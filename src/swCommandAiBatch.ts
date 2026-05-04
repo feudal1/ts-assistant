@@ -1,0 +1,83 @@
+import { appendSwChatLine } from "./aiChatShared";
+import { getElectronApi } from "./electronApi";
+
+/**
+ * 工具栏队列所在 HTTP 根地址（与 C# SwToolbarEnqueueClient 目标一致）。
+ * 优先 VITE_SW_QUEUE_PROXY_BASE（仍要用 chat-proxy 文件队列时可设为 http://127.0.0.1:8787）；
+ * 默认本机 8789（插件 HTTP 命令桥内置 /api/sw-command-enqueue|drain，无需单独起 chat-proxy）。
+ */
+function getChatProxyBase(): string {
+  const explicit = import.meta.env.VITE_SW_QUEUE_PROXY_BASE?.trim() ?? "";
+  if (explicit) {
+    return explicit.replace(/\/$/, "");
+  }
+  return "http://127.0.0.1:8789";
+}
+
+/** 拉取 SolidWorks 工具栏 POST 入队的名称并清空队列（与 C# SwToolbarEnqueueClient 对应） */
+async function pullToolbarQueueFromProxy(): Promise<string[]> {
+  const api = getElectronApi();
+  if (api?.swToolbarDrain) {
+    try {
+      const names = await api.swToolbarDrain();
+      return Array.isArray(names) ? names.map((x) => String(x)) : [];
+    } catch (e) {
+      console.warn("[swToolbarDrain] IPC 失败，回退 fetch", e);
+    }
+  }
+  const base = getChatProxyBase();
+  if (!base) return [];
+  try {
+    const r = await fetch(`${base}/api/sw-command-drain`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!r.ok) return [];
+    const j = (await r.json()) as { names?: unknown };
+    return Array.isArray(j.names) ? j.names.map((x) => String(x)) : [];
+  } catch (e) {
+    console.warn("[sw-command-drain] fetch 失败（请确认 SolidWorks 插件已加载且 HTTP 桥已监听）", e);
+    return [];
+  }
+}
+
+let schedulerStarted = false;
+
+/** @deprecated 历史名保留：现仅启动工具栏队列轮询，不再做整点 AI 汇总。 */
+export const SW_CHAT_HISTORY_EXTERNAL_SYNC = "sw-chat-history-external-sync";
+
+/** 兼容旧调用；已无实际操作。 */
+export async function flushSwCommandAiBatch(): Promise<void> {}
+
+/** 将本应用内通过插件命令桥等方式触发的命令显示名记入 AI 对话（持久化）。 */
+export function recordSwCommandBridgeInvocation(displayName: string): void {
+  const n = displayName.trim();
+  if (!n) return;
+  void appendSwChatLine("[本应用桥接]", n).catch((e) => {
+    console.error("[recordSwCommandBridgeInvocation]", e);
+  });
+}
+
+/**
+ * 启动 SolidWorks 工具栏消息轮询：定期 drain HTTP 队列并写入 AI 对话缓存。
+ * 应在应用根组件 mount 时调用一次。
+ */
+export function ensureSwCommandAiBatchSchedulerStarted(): void {
+  if (typeof window === "undefined") return;
+  if (schedulerStarted) return;
+  schedulerStarted = true;
+
+  const tick = async () => {
+    try {
+      const names = await pullToolbarQueueFromProxy();
+      for (const n of names) {
+        await appendSwChatLine("[SolidWorks 插件]", n);
+      }
+    } catch (e) {
+      console.error("[swToolbarChatPoller] tick failed", e);
+    }
+  };
+
+  window.setInterval(() => void tick(), 4000);
+  void tick();
+}

@@ -69,6 +69,14 @@ ipcMain.handle("dialog:openFiles", async (_e, options) => {
   if (res.canceled) return [];
   return res.filePaths;
 });
+ipcMain.handle("dialog:openDirectory", async (_e, options) => {
+  const res = await dialog.showOpenDialog({
+    properties: ["openDirectory"],
+    ...options
+  });
+  if (res.canceled || !res.filePaths[0]) return null;
+  return res.filePaths[0];
+});
 ipcMain.handle("dialog:saveFile", async (_e, options) => {
   const res = await dialog.showSaveDialog(
     options
@@ -110,5 +118,68 @@ ipcMain.handle("app-cache:remove", async (_e, key) => {
     if (e.code !== "ENOENT") {
       throw e;
     }
+  }
+});
+function swPluginBridgePostUrl() {
+  const raw = String(process.env.SW_PLUGIN_BRIDGE_URL ?? "").trim();
+  const base = (raw || "http://127.0.0.1:8789").replace(/\/$/, "");
+  return `${base}/`;
+}
+function swPluginHttpBase() {
+  return swPluginBridgePostUrl().replace(/\/$/, "");
+}
+ipcMain.handle("sw-toolbar:drain", async () => {
+  if (process.platform !== "win32") {
+    return [];
+  }
+  const url = `${swPluginHttpBase()}/api/sw-command-drain`;
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), 15e3);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      signal: ac.signal
+    });
+    if (!res.ok) {
+      return [];
+    }
+    const data = await res.json();
+    return Array.isArray(data.names) ? data.names.map((x) => String(x)) : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(t);
+  }
+});
+ipcMain.handle("sw-bridge:request", async (_e, body) => {
+  if (process.platform !== "win32") {
+    return {
+      success: false,
+      message: "SolidWorks 命令桥接仅在 Windows 上可用。"
+    };
+  }
+  const url = swPluginBridgePostUrl();
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), 12e4);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      signal: ac.signal
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const msg = typeof data.message === "string" && data.message ? data.message : `HTTP ${res.status}`;
+      return { success: false, message: msg };
+    }
+    return data;
+  } catch (e) {
+    const msg = e instanceof Error ? e.name === "AbortError" ? "SolidWorks 命令桥接超时：请确认 SolidWorks 已启动且本仓库插件已加载。" : e.message : String(e);
+    return { success: false, message: msg };
+  } finally {
+    clearTimeout(t);
   }
 });

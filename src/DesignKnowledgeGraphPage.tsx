@@ -66,7 +66,8 @@ function normalizeTitle(path: string) {
   return file.replace(/\.(txt|png)$/i, "");
 }
 
-function buildAssetNodes() {
+/** 构建时扫描 glob；新建/删除磁盘素材后需重新 build 才能反映，因此配置了代理时会改用 /api/design-notes/list */
+function buildStaticAssetNodesFromGlob() {
   const txtNodes: AssetNode[] = Object.entries(RAW_TXT).map(([path, content]) => ({
     id: path,
     title: normalizeTitle(path),
@@ -422,8 +423,76 @@ export default function DesignKnowledgeGraphPage() {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const noteItemRefs = useRef<Record<string, HTMLLIElement | null>>({});
   const remoteInitDoneRef = useRef(false);
-  const nodes = useMemo(() => buildAssetNodes(), []);
-  const [selectedId, setSelectedId] = useState<string | null>(nodes[0]?.id ?? null);
+  const staticNodes = useMemo(() => buildStaticAssetNodesFromGlob(), []);
+  const designNotesFsApiUrl = useMemo(() => getDesignNotesFsApiUrl(), []);
+  const [remoteAssetNodes, setRemoteAssetNodes] = useState<AssetNode[] | null | undefined>(
+    undefined,
+  );
+
+  useEffect(() => {
+    if (!designNotesFsApiUrl) {
+      setRemoteAssetNodes(undefined);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`${designNotesFsApiUrl}/list`);
+        const data = (await res.json()) as {
+          ok?: boolean;
+          items?: Array<{ id?: string; title?: string; kind?: string; content?: string }>;
+        };
+        if (!res.ok || !Array.isArray(data.items)) {
+          throw new Error("bad list response");
+        }
+        const mapped: AssetNode[] = data.items.map((item) => {
+          const kind = item.kind === "png" ? "png" : "txt";
+          const id = String(item.id ?? "");
+          return {
+            id,
+            title: String(item.title ?? ""),
+            kind,
+            content: kind === "txt" ? String(item.content ?? "") : "",
+            url:
+              kind === "png"
+                ? `${designNotesFsApiUrl}/asset?id=${encodeURIComponent(id)}`
+                : undefined,
+          };
+        });
+        if (!cancelled) {
+          setRemoteAssetNodes(mapped);
+        }
+      } catch {
+        if (!cancelled) {
+          setRemoteAssetNodes(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [designNotesFsApiUrl]);
+
+  const nodes = useMemo(() => {
+    if (!designNotesFsApiUrl) {
+      return staticNodes;
+    }
+    if (remoteAssetNodes === undefined || remoteAssetNodes === null) {
+      return staticNodes;
+    }
+    return remoteAssetNodes;
+  }, [designNotesFsApiUrl, remoteAssetNodes, staticNodes]);
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedId((prev) => {
+      if (prev != null && nodes.some((n) => n.id === prev)) {
+        return prev;
+      }
+      return nodes[0]?.id ?? null;
+    });
+  }, [nodes]);
   const [canvases, setCanvases] = useState<CanvasData[]>([]);
   const [activeCanvasId, setActiveCanvasId] = useState<string>("");
   const [pendingSourceId, setPendingSourceId] = useState<string | null>(null);
@@ -577,7 +646,6 @@ export default function DesignKnowledgeGraphPage() {
   const nodeSize = activeCanvas?.nodeSize ?? "medium";
   const groupNames = activeCanvas?.groupNames ?? {};
   const graphApiUrl = getGraphApiUrl();
-  const designNotesFsApiUrl = getDesignNotesFsApiUrl();
 
   const nodeMap = useMemo(() => new Map(nodes.map((item) => [item.id, item])), [nodes]);
   const placedNodeList = useMemo(

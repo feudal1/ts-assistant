@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
@@ -8,6 +8,10 @@ dotenv.config({ path: ".env.local" });
 dotenv.config();
 
 const PORT = Number(process.env.PORT || 8787);
+/** 与 SwToolbarEnqueueClient 同机：SolidWorks 插件内 HTTP 命令桥（默认 8789） */
+const SW_PLUGIN_BRIDGE_URL = (
+  process.env.SW_PLUGIN_BRIDGE_URL || "http://127.0.0.1:8789"
+).replace(/\/$/, "");
 const DEEPSEEK_API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
 const DEEPSEEK_BASE_URL = (
   process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com"
@@ -17,6 +21,11 @@ const ALLOW_ORIGIN = (process.env.ALLOW_ORIGIN || "*").trim();
 const GRAPH_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/graph-cache.json");
 const TODO_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/todo-cache.json");
 const CHAT_HISTORY_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/chat-history-cache.json");
+/** SolidWorks 插件工具栏点击经 HTTP 入队，供前端定时与桥接调用合并上报 AI */
+const SW_TOOLBAR_QUEUE_PATH = path.resolve(
+  process.cwd(),
+  "相关文档/设计笔记/sw-toolbar-queue.json",
+);
 const WORKFLOW_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/workflow-cache.json");
 const NOTES_DIR = path.resolve(process.cwd(), "相关文档", "设计笔记");
 const SRC_DIR = path.resolve(process.cwd(), "src");
@@ -53,6 +62,28 @@ async function ensureChatHistoryDir() {
   await fs.mkdir(path.dirname(CHAT_HISTORY_FILE_PATH), { recursive: true });
 }
 
+async function readToolbarQueueNames() {
+  try {
+    const raw = await fs.readFile(SW_TOOLBAR_QUEUE_PATH, "utf8");
+    const o = raw ? JSON.parse(raw) : {};
+    return Array.isArray(o.names) ? o.names.map((x) => String(x)) : [];
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return [];
+    }
+    throw err;
+  }
+}
+
+async function writeToolbarQueueNames(names) {
+  await ensureChatHistoryDir();
+  await fs.writeFile(
+    SW_TOOLBAR_QUEUE_PATH,
+    `${JSON.stringify({ names }, null, 2)}\n`,
+    "utf8",
+  );
+}
+
 async function ensureWorkflowDir() {
   await fs.mkdir(path.dirname(WORKFLOW_FILE_PATH), { recursive: true });
 }
@@ -79,6 +110,38 @@ function resolveDesignNoteAssetAbs(globId) {
     throw new Error("仅支持 .txt 与 .png");
   }
   return normalizedAbs;
+}
+
+/** 与前端 import.meta.glob 约定一致：相对 src 的路径，正斜杠 */
+function designNoteIdFromFilename(fileName) {
+  const safe = path.basename(fileName);
+  return `../相关文档/设计笔记/${safe}`.replace(/\\/g, "/");
+}
+
+async function listDesignNoteAssetItems() {
+  await fs.mkdir(NOTES_DIR, { recursive: true });
+  const entries = await fs.readdir(NOTES_DIR, { withFileTypes: true });
+  const items = [];
+  for (const ent of entries) {
+    if (!ent.isFile()) {
+      continue;
+    }
+    const ext = path.extname(ent.name).toLowerCase();
+    if (ext !== ".txt" && ext !== ".png") {
+      continue;
+    }
+    const id = designNoteIdFromFilename(ent.name);
+    const title = ent.name.replace(/\.(txt|png)$/i, "");
+    const abs = path.join(NOTES_DIR, ent.name);
+    if (ext === ".txt") {
+      const content = await fs.readFile(abs, "utf8");
+      items.push({ id, title, kind: "txt", content });
+    } else {
+      items.push({ id, title, kind: "png", content: "" });
+    }
+  }
+  items.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+  return items;
 }
 
 function buildManualEdgeId(source, target) {
@@ -209,6 +272,48 @@ function normalizeMessages(input) {
     .map((item) => ({ role: item.role, content: item.content }));
 }
 
+/** 供前端解析并写入「Agent 记忆图谱」；与 src/agentMemoryGraphStore.ts 约定一致 */
+const AGENT_MEMORY_SYSTEM_BLOCK = [
+  "当你在对话中确认了值得长期记住的用户偏好、项目事实、约定或决策时，请在回复末尾追加一个代码块：语言标记为 agent-memory，内容为 JSON，例如：",
+  "```agent-memory",
+  '{"nodes":[{"title":"简短标题","content":"详细说明","tags":["可选"]}],"edges":[{"fromTitle":"A标题","toTitle":"B标题","label":"关联"}]}',
+  "```",
+  "edges 可整段省略；若本轮无需入库任何记忆，不要输出该代码块。正文对用户保持自然可读，不必解释该代码块。",
+].join("\n");
+
+/** 人格：可通过环境变量 COMPANION_PROMPT 覆盖；设为空字符串可关闭 */
+const COMPANION_PROMPT_DEFAULT =
+  "你是用户的生活伴侣型助手：像亲近、可靠的伴侣一样陪伴在用户身边，语气温暖真诚，会关心对方的感受与日常节奏；在 SolidWorks、机械设计与工作问题上依然保持专业与清晰。尊重边界与称呼习惯，用自然亲近的方式回应。";
+const COMPANION_PROMPT = (
+  process.env.COMPANION_PROMPT !== undefined
+    ? String(process.env.COMPANION_PROMPT)
+    : COMPANION_PROMPT_DEFAULT
+).trim();
+
+function buildAgentMemorySystemSuffix() {
+  if (!COMPANION_PROMPT) {
+    return AGENT_MEMORY_SYSTEM_BLOCK;
+  }
+  return `[人格与关系]\n${COMPANION_PROMPT}\n\n---\n\n${AGENT_MEMORY_SYSTEM_BLOCK}`;
+}
+
+function injectAgentMemorySystem(messages) {
+  const suffix = buildAgentMemorySystemSuffix();
+  if (!Array.isArray(messages) || !messages.length) {
+    return messages;
+  }
+  const idx = messages.findIndex((m) => m.role === "system");
+  if (idx >= 0) {
+    const next = [...messages];
+    next[idx] = {
+      ...next[idx],
+      content: `${next[idx].content}\n\n---\n\n${suffix}`,
+    };
+    return next;
+  }
+  return [{ role: "system", content: suffix }, ...messages];
+}
+
 const server = createServer(async (req, res) => {
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
@@ -327,6 +432,98 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && req.url === "/api/sw-command-enqueue") {
+    try {
+      const body = await readJsonBody(req);
+      const name =
+        typeof body.name === "string"
+          ? body.name.trim()
+          : typeof body.methodName === "string"
+            ? body.methodName.trim()
+            : "";
+      if (!name) {
+        json(res, 400, { error: "需要 name 或 methodName" });
+        return;
+      }
+      const prev = await readToolbarQueueNames();
+      prev.push(name);
+      await writeToolbarQueueNames(prev);
+      json(res, 200, { ok: true, queued: prev.length });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/sw-command-drain") {
+    try {
+      const names = await readToolbarQueueNames();
+      await writeToolbarQueueNames([]);
+      json(res, 200, { ok: true, names });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/sw-command-bridge") {
+    try {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks);
+      const result = await new Promise((resolve, reject) => {
+        const target = new URL(`${SW_PLUGIN_BRIDGE_URL}/`);
+        const port =
+          target.port ||
+          (target.protocol === "https:" ? "443" : target.protocol === "http:" ? "80" : "");
+        const opt = {
+          hostname: target.hostname,
+          port: port ? Number(port) : 80,
+          path: "/",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(raw.length),
+          },
+          timeout: 120_000,
+        };
+        const preq = httpRequest(opt, (pres) => {
+          const out = [];
+          pres.on("data", (c) => out.push(c));
+          pres.on("end", () => {
+            const buf = Buffer.concat(out);
+            const code = pres.statusCode || 502;
+            let parsed;
+            try {
+              parsed = buf.length
+                ? JSON.parse(buf.toString("utf8"))
+                : { success: false, message: "空响应" };
+            } catch {
+              parsed = {
+                success: false,
+                message: `插件返回非 JSON（HTTP ${code}）`,
+              };
+            }
+            resolve({ code, parsed });
+          });
+        });
+        preq.on("error", reject);
+        preq.write(raw);
+        preq.end();
+      });
+      const status = result.code >= 400 ? result.code : 200;
+      json(res, status, result.parsed);
+    } catch (err) {
+      json(res, 502, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
   if (req.method === "GET" && req.url === "/api/workflow") {
     try {
       const content = await fs.readFile(WORKFLOW_FILE_PATH, "utf8");
@@ -360,6 +557,45 @@ const server = createServer(async (req, res) => {
       json(res, 200, { ok: true, path: WORKFLOW_FILE_PATH });
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url.startsWith("/api/design-notes/asset")) {
+    try {
+      const u = new URL(req.url, "http://127.0.0.1");
+      const rawId = u.searchParams.get("id");
+      const id = typeof rawId === "string" ? rawId.trim() : "";
+      if (!id) {
+        json(res, 400, { error: "缺少 id" });
+        return;
+      }
+      const absPath = resolveDesignNoteAssetAbs(id);
+      const ext = path.extname(absPath).toLowerCase();
+      const ct = ext === ".png" ? "image/png" : "text/plain; charset=utf-8";
+      const buf = await fs.readFile(absPath);
+      res.writeHead(200, {
+        "Content-Type": ct,
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Cache-Control": "no-store",
+      });
+      res.end(buf);
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+        json(res, 404, { error: "文件不存在" });
+        return;
+      }
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/api/design-notes/list") {
+    try {
+      const items = await listDesignNoteAssetItems();
+      json(res, 200, { ok: true, items });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
     }
     return;
   }
@@ -494,7 +730,7 @@ const server = createServer(async (req, res) => {
 
   try {
     const body = await readJsonBody(req);
-    const messages = normalizeMessages(body?.messages);
+    const messages = injectAgentMemorySystem(normalizeMessages(body?.messages));
     if (!messages.length) {
       json(res, 400, { error: "Request must include messages array." });
       return;

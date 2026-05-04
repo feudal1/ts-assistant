@@ -5,6 +5,10 @@ interface ImportMetaEnv {
   readonly VITE_CHAT_API_URL?: string;
   /** 图谱文件接口完整 URL，例如 http://127.0.0.1:8787/api/graph */
   readonly VITE_GRAPH_API_URL?: string;
+  /** SolidWorks 插件命令桥 POST 根地址（完整 URL，不设则开发环境直连 http://127.0.0.1:8789/ 或从 VITE_CHAT_API_URL 走 /api/sw-command-bridge） */
+  readonly VITE_SW_BRIDGE_URL?: string;
+  /** 工具栏队列 HTTP 根（/api/sw-command-drain）；不设时从 VITE_CHAT_API_URL 推导，否则默认 http://127.0.0.1:8789（插件桥） */
+  readonly VITE_SW_QUEUE_PROXY_BASE?: string;
 }
 
 interface ImportMeta {
