@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  persistMediumShortLabel,
-  readAppCache,
-  removeAppCache,
-  writeAppCache,
-} from "./appLocalCache";
+  AI_CHAT_STORAGE_KEY,
+  type ChatMessage,
+  loadChatMessagesFromCache,
+  saveChatMessagesToCache,
+  SW_CHAT_PERSISTENCE_UPDATED,
+} from "./aiChatShared";
+import {
+  loadAgentMemoryStore,
+  mergeBundleIntoStore,
+  notifyAgentMemoryStoreChanged,
+  saveAgentMemoryStore,
+} from "./agentMemoryGraphStore";
+import { persistMediumShortLabel, removeAppCache } from "./appLocalCache";
+import { requestAssistantReply, getChatApiUrl } from "./chatAssistantReply";
 
-export interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  createdAt: number;
-}
+export type { ChatMessage } from "./aiChatShared";
 
-const STORAGE_KEY = "work_project_ai_chat_v1";
 const CHAT_HISTORY_API_URL = import.meta.env.VITE_CHAT_HISTORY_API_URL?.trim() ?? "";
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
 
@@ -22,34 +25,6 @@ type ChatHistoryPayload = {
   updatedAt: number;
   messages: ChatMessage[];
 };
-
-function parseMessagesRaw(raw: string | null): ChatMessage[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (m): m is ChatMessage =>
-        m &&
-        typeof m === "object" &&
-        typeof (m as ChatMessage).id === "string" &&
-        ((m as ChatMessage).role === "user" ||
-          (m as ChatMessage).role === "assistant") &&
-        typeof (m as ChatMessage).content === "string",
-    );
-  } catch {
-    return [];
-  }
-}
-
-async function loadMessages(): Promise<ChatMessage[]> {
-  const raw = await readAppCache(STORAGE_KEY);
-  return parseMessagesRaw(raw);
-}
-
-async function saveMessages(messages: ChatMessage[]): Promise<void> {
-  await writeAppCache(STORAGE_KEY, JSON.stringify(messages));
-}
 
 function getChatHistoryApiUrl(): string {
   if (CHAT_HISTORY_API_URL) {
@@ -61,22 +36,19 @@ function getChatHistoryApiUrl(): string {
   return CHAT_API_URL.replace(/\/api\/chat$/i, "/api/chat-history");
 }
 
-const CHAT_API_URL = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
+const CHAT_API_URL = getChatApiUrl();
 
-function extractAssistantText(data: Record<string, unknown>): string | null {
-  if (typeof data.reply === "string" && data.reply.trim()) return data.reply.trim();
-  if (typeof data.content === "string" && data.content.trim()) return data.content.trim();
-  if (typeof data.message === "string" && data.message.trim()) return data.message.trim();
-  const nested = data.message;
-  if (
-    nested &&
-    typeof nested === "object" &&
-    typeof (nested as { content?: unknown }).content === "string"
-  ) {
-    const c = (nested as { content: string }).content.trim();
-    if (c) return c;
+/** 从服务器拉到的对话与本地合并：保留尚未同步到 chat-history 的 SolidWorks 行，避免整表替换把它们冲掉。 */
+function mergeRemoteChatWithLocalSw(
+  prev: ChatMessage[],
+  remote: ChatMessage[],
+): ChatMessage[] {
+  if (remote.length === 0 && prev.length > 0) {
+    return prev;
   }
-  return null;
+  const remoteIds = new Set(remote.map((m) => m.id));
+  const extraSw = prev.filter((m) => m.role === "sw" && !remoteIds.has(m.id));
+  return [...remote, ...extraSw].sort((a, b) => a.createdAt - b.createdAt);
 }
 
 function placeholderReply(): string {
@@ -85,35 +57,10 @@ function placeholderReply(): string {
     : "（未配置 VITE_CHAT_API_URL：当前为本地占位。请在 .env.local 填写你自己的对话后端地址；模型密钥放在服务端，不要写进前端。）";
 }
 
-async function requestAssistantReply(
-  history: ChatMessage[],
-  userText: string,
-): Promise<string> {
-  const payload = {
-    messages: [
-      ...history.map((m) => ({ role: m.role, content: m.content })),
-      { role: "user" as const, content: userText },
-    ],
-  };
-  const res = await fetch(CHAT_API_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const rawText = await res.text();
-  if (!res.ok) {
-    throw new Error(rawText || `HTTP ${res.status}`);
-  }
-  try {
-    const data = JSON.parse(rawText) as Record<string, unknown>;
-    const reply = extractAssistantText(data);
-    if (reply) return reply;
-  } catch {
-    /* 非 JSON，退回原文 */
-  }
-  const t = rawText.trim();
-  if (t) return t;
-  throw new Error("后端返回空内容");
+function chatRoleLabel(role: ChatMessage["role"]): string {
+  if (role === "user") return "你";
+  if (role === "assistant") return "助手";
+  return "SolidWorks";
 }
 
 export default function AiChatPage() {
@@ -130,7 +77,7 @@ export default function AiChatPage() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const local = await loadMessages();
+      const local = await loadChatMessagesFromCache();
       if (cancelled) return;
       setMessages(local);
       setCacheHydrated(true);
@@ -142,8 +89,22 @@ export default function AiChatPage() {
 
   useEffect(() => {
     if (!cacheHydrated) return;
-    void saveMessages(messages);
+    void saveChatMessagesToCache(messages);
   }, [messages, cacheHydrated]);
+
+  useEffect(() => {
+    if (!cacheHydrated) return;
+    const reload = () => {
+      void (async () => {
+        const next = await loadChatMessagesFromCache();
+        setMessages(next);
+      })();
+    };
+    window.addEventListener(SW_CHAT_PERSISTENCE_UPDATED, reload);
+    return () => {
+      window.removeEventListener(SW_CHAT_PERSISTENCE_UPDATED, reload);
+    };
+  }, [cacheHydrated]);
 
   useEffect(() => {
     if (!cacheHydrated) return;
@@ -170,18 +131,15 @@ export default function AiChatPage() {
             m &&
             typeof m === "object" &&
             typeof (m as ChatMessage).id === "string" &&
-            ((m as ChatMessage).role === "user" || (m as ChatMessage).role === "assistant") &&
+            ((m as ChatMessage).role === "user" ||
+              (m as ChatMessage).role === "assistant" ||
+              (m as ChatMessage).role === "sw") &&
             typeof (m as ChatMessage).content === "string",
         );
         if (cancelled) {
           return;
         }
-        setMessages((prev) => {
-          if (safeMessages.length === 0 && prev.length > 0) {
-            return prev;
-          }
-          return safeMessages;
-        });
+        setMessages((prev) => mergeRemoteChatWithLocalSw(prev, safeMessages));
         setRemoteStatus(`已从项目文件加载（${new Date().toLocaleTimeString()}）`);
       } catch (error) {
         if (!cancelled) {
@@ -213,7 +171,7 @@ export default function AiChatPage() {
         });
         const text = await res.text();
         if (!res.ok) {
-          throw new Error(text || `HTTP ${res.status}`);
+          throw new Error(text || `PUT ${res.status}`);
         }
         setRemoteStatus(`已同步到项目文件（${new Date().toLocaleTimeString()}）`);
       } catch (error) {
@@ -239,6 +197,7 @@ export default function AiChatPage() {
       createdAt: Date.now(),
     };
     setDraft("");
+    const historyForApi = [...messages, userMsg];
     setMessages((prev) => [...prev, userMsg]);
 
     if (!CHAT_API_URL) {
@@ -254,14 +213,20 @@ export default function AiChatPage() {
 
     setSending(true);
     try {
-      const replyText = await requestAssistantReply(messages, text);
+      const reply = await requestAssistantReply(historyForApi, text);
       const assistantMsg: ChatMessage = {
         id: `${Date.now()}-a`,
         role: "assistant",
-        content: replyText,
+        content: reply.displayText,
         createdAt: Date.now(),
       };
       setMessages((prev) => [...prev, assistantMsg]);
+      if (reply.memoryBundle) {
+        const store = await loadAgentMemoryStore();
+        const next = mergeBundleIntoStore(store, reply.memoryBundle);
+        await saveAgentMemoryStore(next);
+        notifyAgentMemoryStoreChanged();
+      }
     } catch (e) {
       const assistantMsg: ChatMessage = {
         id: `${Date.now()}-a`,
@@ -279,14 +244,15 @@ export default function AiChatPage() {
     if (!messages.length) return;
     if (!window.confirm("清空当前对话记录？")) return;
     setMessages([]);
-    void removeAppCache(STORAGE_KEY);
+    void removeAppCache(AI_CHAT_STORAGE_KEY);
   }, [messages.length]);
 
   return (
     <div className="chat-shell">
       <div className="chat-header-row">
         <p className="chat-intro">
-          在此与 AI 对话；SolidWorks 出图流程请在顶部切换到「流程管理」子页编辑。
+          在此与 AI 对话；助手在回复末尾使用约定的 agent-memory 代码块时，会自动写入「Agent 记忆图谱」。
+          SolidWorks 插件工具栏与本应用内桥接执行命令会自动出现在下方对话中；出图流程请在「流程管理」编辑。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`
             : " 未配置 VITE_CHAT_API_URL 时使用占位回复；密钥请放服务端。"}
@@ -307,7 +273,7 @@ export default function AiChatPage() {
               key={m.id}
               className={`chat-bubble chat-bubble--${m.role}`}
             >
-              <span className="chat-role">{m.role === "user" ? "你" : "助手"}</span>
+              <span className="chat-role">{chatRoleLabel(m.role)}</span>
               <div className="chat-content">{m.content}</div>
             </div>
           ))

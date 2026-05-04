@@ -103,6 +103,60 @@ body {
   flex-shrink: 0;
 }
 
+.part-status-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  background: #fff;
+}
+
+.part-status-table thead {
+  position: sticky;
+  top: 0;
+  background: #f7f8fa;
+  z-index: 1;
+}
+
+.part-status-table th,
+.part-status-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid #e5e6eb;
+}
+
+.part-status-table tbody tr:hover {
+  background: #fafafa;
+}
+
+.part-status-table tbody tr.part-row--selectable {
+  cursor: pointer;
+}
+
+.part-status-table tbody tr.part-row--active {
+  background: #e8f3ff;
+}
+
+.part-status-table tbody tr.part-row--selectable:hover {
+  background: #f0f7ff;
+}
+
+.part-drawn-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.part-drawn-badge--done {
+  background: #e8ffea;
+  color: #0d7a26;
+}
+
+.part-drawn-badge--todo {
+  background: #fff4e5;
+  color: #a35a00;
+}
+
 .chat-shell {
   flex: 1;
   min-height: 0;
@@ -170,6 +224,13 @@ body {
   border: 1px solid #e5e6eb;
 }
 
+.chat-bubble--sw {
+  align-self: flex-start;
+  background: #f0f7ff;
+  border: 1px solid #b4cdff;
+  color: #1d2129;
+}
+
 .chat-role {
   display: block;
   font-size: 11px;
@@ -179,6 +240,11 @@ body {
 
 .chat-bubble--assistant .chat-role {
   color: #86909c;
+}
+
+.chat-bubble--sw .chat-role {
+  color: #1664ff;
+  font-weight: 600;
 }
 
 .chat-content {
@@ -1140,4 +1206,171 @@ button.primary:hover:not(:disabled) {
 .todo-item--completed .todo-item-note {
   text-decoration: line-through;
   color: #86909c;
+}
+
+/* —— 订单管理 —— */
+.order-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.order-sidebar {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  padding: 12px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+}
+
+.order-sidebar-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1d2129;
+}
+
+.order-new-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.order-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.order-list-item {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+
+.order-list-button {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #e5e6eb;
+  background: #fafbfc;
+  cursor: pointer;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.order-list-button:hover {
+  background: #f2f3f5;
+}
+
+.order-list-button--active {
+  background: #e8f0ff;
+  border-color: #b4cdff;
+  color: #1664ff;
+}
+
+.order-list-button-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-list-button-meta {
+  font-size: 11px;
+  color: #86909c;
+}
+
+.order-list-button--active .order-list-button-meta {
+  color: #4e5969;
+}
+
+.order-delete-btn {
+  flex-shrink: 0;
+  width: 32px;
+  padding: 0;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  color: #c65353;
+}
+
+.order-delete-btn:hover {
+  background: #fff2f0;
+}
+
+.order-editor {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  padding: 12px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.order-editor-empty {
+  flex: 1;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #86909c;
+}
+
+.order-editor-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.order-title-label,
+.order-body-label {
+  font-size: 12px;
+  color: #86909c;
+}
+
+.order-title-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  font: inherit;
+}
+
+.order-body-textarea {
+  flex: 1;
+  min-height: 200px;
+  width: 100%;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  font: inherit;
+  line-height: 1.5;
+  resize: none;
+  box-sizing: border-box;
+}
+
+.order-body-textarea:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(22, 93, 255, 0.18);
 }

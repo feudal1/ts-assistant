@@ -8,6 +8,8 @@ const api: ElectronApi = {
   openFile: (options) => ipcRenderer.invoke("dialog:openFile", options ?? {}),
   openFiles: (options) =>
     ipcRenderer.invoke("dialog:openFiles", options ?? {}),
+  openDirectory: (options) =>
+    ipcRenderer.invoke("dialog:openDirectory", options ?? {}),
   saveFile: (options) => ipcRenderer.invoke("dialog:saveFile", options ?? {}),
   getPath: (name) => ipcRenderer.invoke("app:getPath", name),
   openPath: (filePath) => ipcRenderer.invoke("shell:openPath", filePath),
@@ -17,6 +19,9 @@ const api: ElectronApi = {
   writeAppCacheKey: (key, content) =>
     ipcRenderer.invoke("app-cache:write", key, content),
   removeAppCacheKey: (key) => ipcRenderer.invoke("app-cache:remove", key),
+  swCommandBridge: (payload) =>
+    ipcRenderer.invoke("sw-bridge:request", payload),
+  swToolbarDrain: () => ipcRenderer.invoke("sw-toolbar:drain"),
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);

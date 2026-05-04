@@ -6,7 +6,15 @@ declare global {
   }
 }
 
-export type { ElectronApi, OpenFileDialogOptions, SaveFileDialogOptions } from "./electronApiTypes";
+export type {
+  ElectronApi,
+  OpenDirectoryDialogOptions,
+  OpenFileDialogOptions,
+  SaveFileDialogOptions,
+  SwCommandBridgePayload,
+  SwCommandBridgeResult,
+  SwMcpToolInfo,
+} from "./electronApiTypes";
 
 export function isElectron(): boolean {
   return typeof window !== "undefined" && Boolean(window.electronAPI);

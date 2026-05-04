@@ -1,3 +1,5 @@
+import type { PartDrawingRow } from "./partDrawingStatusTypes";
+
 export type FileFilter = { name: string; extensions: string[] };
 
 export type OpenFileDialogOptions = {
@@ -6,11 +8,44 @@ export type OpenFileDialogOptions = {
   filters?: FileFilter[];
 };
 
+export type OpenDirectoryDialogOptions = {
+  title?: string;
+  defaultPath?: string;
+};
+
 export type SaveFileDialogOptions = {
   title?: string;
   defaultPath?: string;
   filters?: FileFilter[];
   defaultFilename?: string;
+};
+
+/** 与 SolidWorks 插件 CommandBridgeServer 的 JSON 行协议一致 */
+export type SwCommandBridgePayload = Record<string, unknown> & {
+  action: string;
+};
+
+/** 与插件 BridgeMcpToolInfo 对齐 */
+export type SwMcpToolInfo = {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+};
+
+export type SwCommandBridgeResult = {
+  success: boolean;
+  message: string;
+  workProjectsXml?: string;
+  boundAssemblyPath?: string;
+  /** refresh_part_drawing_status、get_active_assembly_path */
+  assemblyPath?: string;
+  /** ai_get_active_assembly_name */
+  assemblyName?: string;
+  partDrawingRows?: PartDrawingRow[];
+  commands?: unknown[];
+  actions?: unknown[];
+  equations?: unknown[];
+  tools?: SwMcpToolInfo[];
 };
 
 export type AppPathName =
@@ -37,10 +72,15 @@ export interface ElectronApi {
   writeTextFile: (filePath: string, content: string) => Promise<void>;
   openFile: (options?: OpenFileDialogOptions) => Promise<string | null>;
   openFiles: (options?: OpenFileDialogOptions) => Promise<string[]>;
+  openDirectory: (options?: OpenDirectoryDialogOptions) => Promise<string | null>;
   saveFile: (options?: SaveFileDialogOptions) => Promise<string | null>;
   getPath: (name: AppPathName) => Promise<string>;
   openPath: (filePath: string) => Promise<string | null>;
   showItemInFolder: (fullPath: string) => Promise<void>;
+  /** 经主进程 HTTP 调用 SolidWorks 插件命令桥（仅 Windows；默认 127.0.0.1:8789） */
+  swCommandBridge: (payload: SwCommandBridgePayload) => Promise<SwCommandBridgeResult>;
+  /** 从插件 HTTP 桥 POST /api/sw-command-drain（与 swCommandBridge 同基址、环境变量 SW_PLUGIN_BRIDGE_URL） */
+  swToolbarDrain: () => Promise<string[]>;
   /** 应用数据目录下 app-cache，与浏览器存储隔离 */
   readAppCacheKey: (key: string) => Promise<string | null>;
   writeAppCacheKey: (key: string, content: string) => Promise<void>;
