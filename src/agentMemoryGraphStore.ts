@@ -173,6 +173,24 @@ export async function saveAgentMemoryStore(store: AgentMemoryStoreV1): Promise<v
   await writeAppCache(AGENT_MEMORY_STORAGE_KEY, JSON.stringify(store));
 }
 
+/** 处理对话接口返回：服务端完整 store 优先覆盖本地，否则合并增量 bundle */
+export async function persistAssistantMemoryResult(reply: {
+  memoryBundle: AgentMemoryBundle | null;
+  memoryStoreReplace: AgentMemoryStoreV1 | null;
+}): Promise<void> {
+  if (reply.memoryStoreReplace) {
+    await saveAgentMemoryStore(reply.memoryStoreReplace);
+    notifyAgentMemoryStoreChanged();
+    return;
+  }
+  if (reply.memoryBundle) {
+    const store = await loadAgentMemoryStore();
+    const next = mergeBundleIntoStore(store, reply.memoryBundle);
+    await saveAgentMemoryStore(next);
+    notifyAgentMemoryStoreChanged();
+  }
+}
+
 /** 将对话中提取的记忆合并进图谱（按标题去重合并正文与标签） */
 export function mergeBundleIntoStore(
   store: AgentMemoryStoreV1,

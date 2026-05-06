@@ -5,15 +5,17 @@ import {
   loadChatMessagesFromCache,
   saveChatMessagesToCache,
   SW_CHAT_PERSISTENCE_UPDATED,
+  SW_CHAT_USAGE_UPDATED,
 } from "./aiChatShared";
-import {
-  loadAgentMemoryStore,
-  mergeBundleIntoStore,
-  notifyAgentMemoryStoreChanged,
-  saveAgentMemoryStore,
-} from "./agentMemoryGraphStore";
+import { persistAssistantMemoryResult } from "./agentMemoryGraphStore";
 import { persistMediumShortLabel, removeAppCache } from "./appLocalCache";
-import { requestAssistantReply, getChatApiUrl } from "./chatAssistantReply";
+import {
+  requestAssistantReply,
+  getChatApiUrl,
+  type LlmToolTraceItem,
+  type ChatUsage,
+} from "./chatAssistantReply";
+import { applyAiClientActions } from "./aiClientActions";
 
 export type { ChatMessage } from "./aiChatShared";
 
@@ -47,7 +49,10 @@ function mergeRemoteChatWithLocalSw(
     return prev;
   }
   const remoteIds = new Set(remote.map((m) => m.id));
-  const extraSw = prev.filter((m) => m.role === "sw" && !remoteIds.has(m.id));
+  const extraSw = prev.filter(
+    (m) =>
+      (m.role === "sw" || m.role === "tool") && !remoteIds.has(m.id),
+  );
   return [...remote, ...extraSw].sort((a, b) => a.createdAt - b.createdAt);
 }
 
@@ -60,7 +65,14 @@ function placeholderReply(): string {
 function chatRoleLabel(role: ChatMessage["role"]): string {
   if (role === "user") return "你";
   if (role === "assistant") return "助手";
+  if (role === "tool") return "工具";
   return "SolidWorks";
+}
+
+function formatLlmToolBubble(t: LlmToolTraceItem): string {
+  const args = t.argsSnippet?.trim();
+  if (args) return `调用：${t.name}\n参数：${args}`;
+  return `调用：${t.name}`;
 }
 
 export default function AiChatPage() {
@@ -71,6 +83,10 @@ export default function AiChatPage() {
   const [remoteStatus, setRemoteStatus] = useState(
     () => `未连接项目级同步（${persistMediumShortLabel()}）`,
   );
+  /** 上一轮对话请求累计（chat-proxy 汇总上游 usage） */
+  const [lastRoundUsage, setLastRoundUsage] = useState<ChatUsage | null>(null);
+  /** 本会话 total_tokens 之和（清空对话时归零） */
+  const [sessionUsageSum, setSessionUsageSum] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const chatHistoryApiUrl = getChatHistoryApiUrl();
 
@@ -107,6 +123,18 @@ export default function AiChatPage() {
   }, [cacheHydrated]);
 
   useEffect(() => {
+    const onUsage = (ev: Event) => {
+      const ce = ev as CustomEvent<ChatUsage>;
+      const usageRound = ce.detail;
+      if (!usageRound) return;
+      setLastRoundUsage(usageRound);
+      setSessionUsageSum((s) => s + usageRound.total_tokens);
+    };
+    window.addEventListener(SW_CHAT_USAGE_UPDATED, onUsage);
+    return () => window.removeEventListener(SW_CHAT_USAGE_UPDATED, onUsage);
+  }, []);
+
+  useEffect(() => {
     if (!cacheHydrated) return;
     let cancelled = false;
     async function loadRemoteMessages() {
@@ -133,7 +161,8 @@ export default function AiChatPage() {
             typeof (m as ChatMessage).id === "string" &&
             ((m as ChatMessage).role === "user" ||
               (m as ChatMessage).role === "assistant" ||
-              (m as ChatMessage).role === "sw") &&
+              (m as ChatMessage).role === "sw" ||
+              (m as ChatMessage).role === "tool") &&
             typeof (m as ChatMessage).content === "string",
         );
         if (cancelled) {
@@ -214,19 +243,37 @@ export default function AiChatPage() {
     setSending(true);
     try {
       const reply = await requestAssistantReply(historyForApi, text);
+      const tsBase = Date.now();
+      const toolMsgs: ChatMessage[] = reply.toolTrace.map((tr, i) => ({
+        id: `${tsBase}-tool-${i}-${Math.random().toString(36).slice(2, 9)}`,
+        role: "tool",
+        content: formatLlmToolBubble(tr),
+        createdAt: tsBase + i,
+      }));
       const assistantMsg: ChatMessage = {
-        id: `${Date.now()}-a`,
+        id: `${tsBase}-a`,
         role: "assistant",
         content: reply.displayText,
-        createdAt: Date.now(),
+        createdAt: tsBase + reply.toolTrace.length,
       };
-      setMessages((prev) => [...prev, assistantMsg]);
-      if (reply.memoryBundle) {
-        const store = await loadAgentMemoryStore();
-        const next = mergeBundleIntoStore(store, reply.memoryBundle);
-        await saveAgentMemoryStore(next);
-        notifyAgentMemoryStoreChanged();
+      if (reply.clearChatContext) {
+        setMessages([...toolMsgs, assistantMsg]);
+        void removeAppCache(AI_CHAT_STORAGE_KEY);
+      } else {
+        const drop =
+          reply.removeChatMessageIds.length > 0 ? new Set(reply.removeChatMessageIds) : null;
+        setMessages((prev) => {
+          const base = drop ? prev.filter((m) => !drop.has(m.id)) : prev;
+          return [...base, ...toolMsgs, assistantMsg];
+        });
       }
+      setLastRoundUsage(reply.usage);
+      const usageRound = reply.usage;
+      if (usageRound) {
+        setSessionUsageSum((s) => s + usageRound.total_tokens);
+      }
+      void applyAiClientActions(reply.clientActions);
+      await persistAssistantMemoryResult(reply);
     } catch (e) {
       const assistantMsg: ChatMessage = {
         id: `${Date.now()}-a`,
@@ -244,6 +291,8 @@ export default function AiChatPage() {
     if (!messages.length) return;
     if (!window.confirm("清空当前对话记录？")) return;
     setMessages([]);
+    setSessionUsageSum(0);
+    setLastRoundUsage(null);
     void removeAppCache(AI_CHAT_STORAGE_KEY);
   }, [messages.length]);
 
@@ -251,8 +300,8 @@ export default function AiChatPage() {
     <div className="chat-shell">
       <div className="chat-header-row">
         <p className="chat-intro">
-          在此与 AI 对话；助手在回复末尾使用约定的 agent-memory 代码块时，会自动写入「Agent 记忆图谱」。
-          SolidWorks 插件工具栏与本应用内桥接执行命令会自动出现在下方对话中；出图流程请在「流程管理」编辑。
+          在此与 AI 对话；使用仓库自带 chat-proxy 时，模型可调 memory_* 整理「Agent 记忆图谱」（服务端约定每轮至少写入一条记忆；每第 5、10… 轮还须遗忘一条）；另有 todo_tasks_get、chat_history_get / chat_history_delete_messages、clear_chat_context 等。
+          SolidWorks 插件工具栏与本应用内桥接执行命令会自动出现在下方对话中；非界面按钮触发的耗时桥接会以「工具」气泡展示请求与响应摘要。出图流程请在「流程管理」编辑。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`
             : " 未配置 VITE_CHAT_API_URL 时使用占位回复；密钥请放服务端。"}
@@ -280,6 +329,30 @@ export default function AiChatPage() {
         )}
         <div ref={bottomRef} />
       </div>
+
+      {CHAT_API_URL ? (
+        <div className="chat-token-meter" role="status" aria-live="polite">
+          {lastRoundUsage ? (
+            <>
+              <span title="上一轮流式请求汇总（含 function calling 多轮上游调用）">
+                上轮 Token：提示 {lastRoundUsage.prompt_tokens.toLocaleString("zh-CN")} · 生成{" "}
+                {lastRoundUsage.completion_tokens.toLocaleString("zh-CN")} · 合计{" "}
+                {lastRoundUsage.total_tokens.toLocaleString("zh-CN")}
+              </span>
+              <span className="chat-token-meter-gap" aria-hidden>
+                |
+              </span>
+              <span title="本次打开页后，各轮「合计」之和">
+                本会话累计：{sessionUsageSum.toLocaleString("zh-CN")}
+              </span>
+            </>
+          ) : (
+            <span className="toolbar-muted">
+              Token：发送消息或定时 SW 上下文完成后显示用量（由 chat-proxy 汇总上游返回；仅文本对话约 1 次调用，带工具时多轮相加）
+            </span>
+          )}
+        </div>
+      ) : null}
 
       <div className="chat-composer">
         <textarea

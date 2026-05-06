@@ -61,9 +61,12 @@ const RAW_PNG = import.meta.glob("../相关文档/设计笔记/*.png", {
   import: "default",
 }) as Record<string, string>;
 
-function normalizeTitle(path: string) {
-  const file = path.split("/").pop() ?? path;
-  return file.replace(/\.(txt|png)$/i, "");
+/** 素材展示名：去掉最后一个后缀（与 chat-proxy 注入 AI 的「设计笔记」文件名规则一致） */
+function normalizeTitle(pathStr: string) {
+  const file = pathStr.split(/[/\\]/).pop() ?? pathStr;
+  const dot = file.lastIndexOf(".");
+  if (dot <= 0) return file;
+  return file.slice(0, dot);
 }
 
 /** 构建时扫描 glob；新建/删除磁盘素材后需重新 build 才能反映，因此配置了代理时会改用 /api/design-notes/list */

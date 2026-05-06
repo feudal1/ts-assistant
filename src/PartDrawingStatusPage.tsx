@@ -83,11 +83,14 @@ export default function PartDrawingStatusPage() {
       setRowActionBusy(true);
       setActiveRowIndex(rowIndex);
       try {
-        const res = await swBridgeRequest({
-          action: "select_part_drawing_row",
-          partName: r.partName,
-          ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
-        });
+        const res = await swBridgeRequest(
+          {
+            action: "select_part_drawing_row",
+            partName: r.partName,
+            ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
+          },
+          { userInitiated: true },
+        );
         if (!res.success) {
           showToast(res.message || "选中失败");
           return;
@@ -113,9 +116,10 @@ export default function PartDrawingStatusPage() {
     setLoading(true);
     setBridgeHint("正在通过插件刷新 BOM 与流程…");
     try {
-      const res = await swBridgeRequest({
-        action: "refresh_model_and_workflow",
-      });
+      const res = await swBridgeRequest(
+        { action: "refresh_model_and_workflow" },
+        { userInitiated: true },
+      );
       if (!res.success) {
         setBridgeHint(res.message || "刷新失败");
         showToast(res.message || "刷新失败");

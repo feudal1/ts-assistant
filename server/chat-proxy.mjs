@@ -1,11 +1,22 @@
 import { createServer, request as httpRequest } from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
+import {
+  mergeBundleIntoStore,
+  stripMemoryMarkersFromAssistantText,
+  deleteNodesByIdsAndTitles,
+  normalizeAgentMemoryStore,
+} from "./agentMemoryMerge.mjs";
 
 // Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载。
-dotenv.config({ path: ".env.local" });
-dotenv.config();
+// 使用项目根绝对路径，避免从其它 cwd 启动 `node server/chat-proxy.mjs` 时读到错误的 .env / 仍用旧进程环境。
+// override：机器环境变量里若已有 DEEPSEEK_API_KEY，默认 dotenv 不会覆盖，会导致「改了 .env.local 仍用旧 key」。
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = path.resolve(__dirname, "..");
+dotenv.config({ path: path.join(PROJECT_ROOT, ".env.local"), override: true });
+dotenv.config({ path: path.join(PROJECT_ROOT, ".env") });
 
 const PORT = Number(process.env.PORT || 8787);
 /** 与 SwToolbarEnqueueClient 同机：SolidWorks 插件内 HTTP 命令桥（默认 8789） */
@@ -13,6 +24,11 @@ const SW_PLUGIN_BRIDGE_URL = (
   process.env.SW_PLUGIN_BRIDGE_URL || "http://127.0.0.1:8789"
 ).replace(/\/$/, "");
 const DEEPSEEK_API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
+if (DEEPSEEK_API_KEY) {
+  console.log(
+    `[chat-proxy] cwd=${process.cwd()} loaded DEEPSEEK_API_KEY suffix=${DEEPSEEK_API_KEY.slice(-4)} len=${DEEPSEEK_API_KEY.length}`,
+  );
+}
 const DEEPSEEK_BASE_URL = (
   process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com"
 ).trim();
@@ -27,6 +43,13 @@ const SW_TOOLBAR_QUEUE_PATH = path.resolve(
   "相关文档/设计笔记/sw-toolbar-queue.json",
 );
 const WORKFLOW_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/workflow-cache.json");
+/** 与前端 Agent 记忆图谱同源文件（Electron/代理同机时双端一致） */
+const AGENT_MEMORY_FILE_PATH = path.resolve(
+  process.cwd(),
+  "相关文档/设计笔记/agent-memory-cache.json",
+);
+const DISABLE_AGENT_MEMORY_TOOLS =
+  String(process.env.DISABLE_AGENT_MEMORY_TOOLS || "").trim() === "1";
 const NOTES_DIR = path.resolve(process.cwd(), "相关文档", "设计笔记");
 const SRC_DIR = path.resolve(process.cwd(), "src");
 
@@ -118,6 +141,36 @@ function designNoteIdFromFilename(fileName) {
   return `../相关文档/设计笔记/${safe}`.replace(/\\/g, "/");
 }
 
+/** 注入 AI 上下文：列出「设计笔记」目录下全部文件的「主题名」（去掉最后一个扩展名；同名不同后缀合并为一行） */
+async function buildDesignNotesIndexBlockForLlm() {
+  await fs.mkdir(NOTES_DIR, { recursive: true });
+  const entries = await fs.readdir(NOTES_DIR, { withFileTypes: true });
+  const bases = new Set();
+  for (const ent of entries) {
+    if (!ent.isFile()) {
+      continue;
+    }
+    const ext = path.extname(ent.name);
+    const base = ext ? ent.name.slice(0, -ext.length) : ent.name;
+    bases.add(base);
+  }
+  const sorted = [...bases].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const max = 500;
+  const shown = sorted.slice(0, max);
+  const extra =
+    sorted.length > max ? `\n… 另有 ${sorted.length - max} 项未列出` : "";
+  if (shown.length === 0) {
+    return "【相关文档/设计笔记】目录当前无文件。";
+  }
+  return [
+    `【相关文档/设计笔记】文件名（已去掉后缀；共 ${sorted.length} 项）`,
+    ...shown.map((n) => `- ${n}`),
+    extra.trim(),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 async function listDesignNoteAssetItems() {
   await fs.mkdir(NOTES_DIR, { recursive: true });
   const entries = await fs.readdir(NOTES_DIR, { withFileTypes: true });
@@ -126,12 +179,12 @@ async function listDesignNoteAssetItems() {
     if (!ent.isFile()) {
       continue;
     }
-    const ext = path.extname(ent.name).toLowerCase();
-    if (ext !== ".txt" && ext !== ".png") {
+    const extLower = path.extname(ent.name).toLowerCase();
+    if (extLower !== ".txt" && extLower !== ".png") {
       continue;
     }
     const id = designNoteIdFromFilename(ent.name);
-    const title = ent.name.replace(/\.(txt|png)$/i, "");
+    const title = path.basename(ent.name, path.extname(ent.name));
     const abs = path.join(NOTES_DIR, ent.name);
     if (ext === ".txt") {
       const content = await fs.readFile(abs, "utf8");
@@ -274,12 +327,188 @@ function normalizeMessages(input) {
 
 /** 供前端解析并写入「Agent 记忆图谱」；与 src/agentMemoryGraphStore.ts 约定一致 */
 const AGENT_MEMORY_SYSTEM_BLOCK = [
-  "当你在对话中确认了值得长期记住的用户偏好、项目事实、约定或决策时，请在回复末尾追加一个代码块：语言标记为 agent-memory，内容为 JSON，例如：",
+  "当对话接口支持函数调用时，请优先用下列工具维护「Agent 记忆图谱」（整理前先 memory_get 查看现状；再 memory_merge 增量合并；需遗忘时调用 memory_forget 按 id 或标题选择性删除；边通过节点 title 关联）：",
+  "- memory_get：读取当前完整节点与边（JSON，节点含 id、title 等）。",
+  '- memory_merge：参数为 JSON，可含 nodes（每项 title 必填，content/tags 可选）与 edges（fromTitle、toTitle、可选 label）。',
+  "- memory_forget：选择性遗忘。参数 nodeIds（来自 memory_get 的 id）与/或 titles（忽略大小写）至少其一非空；可精确删掉用户指定或你认为过时的记忆。",
+  "- memory_delete_nodes：仅按标题批量删除（titles 数组），与 memory_forget 只传 titles 时等价。",
+  "- clear_chat_context：当用户明确要求清空对话上下文、重新开始会话时调用（无参数）；调用后应用会清空界面上的对话历史，请在正文中简短确认即可。",
+  "- chat_history_get：读取项目已同步的对话历史摘要（每条含 id、role、正文节选）。按 id 删消息前应先调用；用户消息正文中也有 [chat_message_id:…] 前缀可对齐 id。",
+  "- chat_history_delete_messages：按消息 id 批量删除（messageIds 数组），写入 chat-history-cache.json 并让界面移除对应气泡；可多选。",
+  "- todo_tasks_get：读取应用「待做任务」页同步到项目的清单（来源 todo-cache.json，不含图片像素）；需要提及待办时必须先调用，勿假定清单已在对话正文里。",
+  "- open_local_folder：在用户电脑上打开本地文件夹，或在资源管理器中选中某个文件/文件夹。参数 folderPath（目录绝对路径）与 selectItemPath（文件或目录绝对路径，会打开父目录并选中该项）二选一；仅在本应用以 Electron 客户端连接时由前端执行。",
+  "工具与正文中的代码块可二选一或混用；若无法调用工具，则在回复末尾追加代码块：语言标记为 agent-memory，内容为 JSON，例如：",
   "```agent-memory",
   '{"nodes":[{"title":"简短标题","content":"详细说明","tags":["可选"]}],"edges":[{"fromTitle":"A标题","toTitle":"B标题","label":"关联"}]}',
   "```",
-  "edges 可整段省略；若本轮无需入库任何记忆，不要输出该代码块。正文对用户保持自然可读，不必解释该代码块。",
+  "edges 可整段省略。正文对用户保持自然可读，不必解释工具调用细节或代码块。若系统追加「回合记忆运维硬性要求」，须服从：该情况下即使信息量很少也要写入至少一条摘要型记忆，而非跳过。",
 ].join("\n");
+
+const MEMORY_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "memory_get",
+      description:
+        "读取当前完整的 Agent 记忆图谱（version、nodes、edges）。整理、合并或删除前应先调用以了解现状。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_merge",
+      description:
+        "向图谱增量合并节点与边：同名标题（忽略大小写）会合并正文与标签；边按节点标题关联，已存在的边不会重复添加。",
+      parameters: {
+        type: "object",
+        properties: {
+          nodes: {
+            type: "array",
+            description: "新增或更新的记忆节点",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string", description: "节点标题（必填）" },
+                content: { type: "string", description: "详细说明" },
+                tags: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "标签列表",
+                },
+              },
+              required: ["title"],
+            },
+          },
+          edges: {
+            type: "array",
+            description: "节点之间的关联（使用标题而非 id）",
+            items: {
+              type: "object",
+              properties: {
+                fromTitle: { type: "string" },
+                toTitle: { type: "string" },
+                label: { type: "string", description: "边上可选说明" },
+              },
+              required: ["fromTitle", "toTitle"],
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_forget",
+      description:
+        "选择性遗忘 Agent 记忆节点：先 memory_get，再传入要删节点的 id（精确）或标题（忽略大小写）。nodeIds 与 titles 至少其一非空；同一条记忆只删一次，关联边会一并移除。",
+      parameters: {
+        type: "object",
+        properties: {
+          nodeIds: {
+            type: "array",
+            items: { type: "string" },
+            description: "要遗忘的节点 id 列表（与 memory_get 返回的 nodes[].id 一致）",
+          },
+          titles: {
+            type: "array",
+            items: { type: "string" },
+            description: "要遗忘的节点标题列表（忽略大小写；标题相同会一并删除）",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_delete_nodes",
+      description:
+        "按标题删除记忆节点（忽略大小写）；关联边一并移除。若需按 id 精确删除请用 memory_forget。",
+      parameters: {
+        type: "object",
+        properties: {
+          titles: {
+            type: "array",
+            items: { type: "string" },
+            description: "要删除的节点标题列表",
+          },
+        },
+        required: ["titles"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "clear_chat_context",
+      description:
+        "清空当前会话在界面上的对话历史（不影响 Agent 记忆图谱文件）。当用户要求清空上下文、忘掉上文、重新开始对话时使用；调用后请用一两句话确认已开始新对话。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "todo_tasks_get",
+      description:
+        "读取「待做任务」列表（与本应用「待做任务」页、项目 todo-cache.json 同步）；不含图片内容，仅标题、备注节选与完成状态。谈及待办前先调用。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "chat_history_get",
+      description:
+        "读取当前同步到项目的对话历史摘要（chat-history-cache.json）：每条含 id、role、时间与正文节选。删除指定消息前应先调用以核对 id；与正文里的 [chat_message_id:…] 一致。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "chat_history_delete_messages",
+      description:
+        "按消息 id 从项目对话历史中批量删除（可多选），并同步前端移除对应气泡。id 来自 chat_history_get 或用户消息行的 [chat_message_id:…]。",
+      parameters: {
+        type: "object",
+        properties: {
+          messageIds: {
+            type: "array",
+            items: { type: "string" },
+            description: "要删除的消息 id 列表（非空）",
+          },
+        },
+        required: ["messageIds"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "open_local_folder",
+      description:
+        "在用户电脑上打开本地文件夹，或在资源管理器中定位并选中某个文件/文件夹（绝对路径）。用户说「打开这个目录」「在文件夹里显示该文件」时使用。非 Electron 客户端不会生效。",
+      parameters: {
+        type: "object",
+        properties: {
+          folderPath: {
+            type: "string",
+            description:
+              "要打开的文件夹绝对路径（与 selectItemPath 二选一；若两者都传则优先 selectItemPath）",
+          },
+          selectItemPath: {
+            type: "string",
+            description:
+              "要在资源管理器中选中并定位的文件或文件夹的绝对路径（与 folderPath 二选一）",
+          },
+        },
+      },
+    },
+  },
+];
 
 /** 人格：可通过环境变量 COMPANION_PROMPT 覆盖；设为空字符串可关闭 */
 const COMPANION_PROMPT_DEFAULT =
@@ -297,8 +526,43 @@ function buildAgentMemorySystemSuffix() {
   return `[人格与关系]\n${COMPANION_PROMPT}\n\n---\n\n${AGENT_MEMORY_SYSTEM_BLOCK}`;
 }
 
-function injectAgentMemorySystem(messages) {
-  const suffix = buildAgentMemorySystemSuffix();
+/** 当前请求里用户消息条数（每条用户发言计为一轮） */
+function countUserTurns(messages) {
+  if (!Array.isArray(messages)) {
+    return 0;
+  }
+  return messages.filter((m) => m && m.role === "user").length;
+}
+
+/**
+ * 每轮要求写入记忆；每 5 轮（第 5、10、15… 轮用户提问）额外要求遗忘一条记忆。
+ * 仅在与 tools 联用时注入（plainCompletion / DISABLE_AGENT_MEMORY_TOOLS 时不注入）。
+ */
+function buildMemoryMaintenanceRhythmPrompt(userTurns) {
+  if (!Number.isFinite(userTurns) || userTurns < 1) {
+    return "";
+  }
+  const lines = [
+    "[回合记忆运维硬性要求]",
+    `当前为用户第 ${userTurns} 轮提问（仅统计对话中的用户消息条数）。在本轮对用户可见的回复定稿之前，你必须至少执行一次「写入记忆」：调用 memory_merge（或等价地在本回复末尾使用 \`\`\`agent-memory 代码块）新增或更新至少一条节点；内容哪怕是极简摘要也必须写入，不得无故跳过。`,
+  ];
+  if (userTurns % 5 === 0) {
+    lines.push(
+      `本轮为第 ${userTurns} 轮，同时触发「每 5 轮遗忘一条」：在完成对用户正文前，请先 memory_get 查看当前节点；再调用 memory_forget（或 memory_delete_nodes）删除恰好 1 个你认为最宜淘汰或已过时的节点；若图谱中没有任何节点可删，则在可见正文中用一句话说明故未执行删除。本条与上条的写入要求同时成立（先删后写或先写后删均可，但两类调用都必须发生）。`,
+    );
+  }
+  return lines.join("\n");
+}
+
+function injectAgentMemorySystem(messages, designNotesPrefix = "", memoryRhythmBlock = "") {
+  const agentSuffix = buildAgentMemorySystemSuffix();
+  let core = agentSuffix;
+  if (memoryRhythmBlock) {
+    core = `${memoryRhythmBlock}\n\n---\n\n${core}`;
+  }
+  const suffix = designNotesPrefix
+    ? `${designNotesPrefix}\n\n---\n\n${core}`
+    : core;
   if (!Array.isArray(messages) || !messages.length) {
     return messages;
   }
@@ -312,6 +576,530 @@ function injectAgentMemorySystem(messages) {
     return next;
   }
   return [{ role: "system", content: suffix }, ...messages];
+}
+
+async function readAgentMemoryFromDisk() {
+  try {
+    const content = await fs.readFile(AGENT_MEMORY_FILE_PATH, "utf8");
+    return normalizeAgentMemoryStore(content ? JSON.parse(content) : {});
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return { version: 1, nodes: [], edges: [] };
+    }
+    throw err;
+  }
+}
+
+async function writeAgentMemoryToDisk(store) {
+  await fs.mkdir(path.dirname(AGENT_MEMORY_FILE_PATH), { recursive: true });
+  await fs.writeFile(
+    AGENT_MEMORY_FILE_PATH,
+    `${JSON.stringify(store, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+async function readTodoTasksSnapshotForTool() {
+  try {
+    const raw = await fs.readFile(TODO_FILE_PATH, "utf8");
+    const parsed = raw ? JSON.parse(raw) : {};
+    const tasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
+    const slim = tasks.map((t) => ({
+      id: typeof t.id === "string" ? t.id : "",
+      title: typeof t.title === "string" ? t.title : "",
+      note: typeof t.note === "string" ? t.note : "",
+      completed: Boolean(t.completed),
+      createdAt: typeof t.createdAt === "number" ? t.createdAt : 0,
+      hasImage: Boolean(
+        typeof t.imageDataUrl === "string" && t.imageDataUrl.length > 0,
+      ),
+    }));
+    const done = slim.filter((x) => x.completed).length;
+    const take = slim.slice(0, 80);
+    const lines = take.map((t) => {
+      const flag = t.completed ? "已完成" : "未完成";
+      const img = t.hasImage ? "（附图）" : "";
+      const note = t.note.trim()
+        ? ` | 备注:${String(t.note).trim().replace(/\s+/g, " ").slice(0, 160)}`
+        : "";
+      return `- [${flag}] ${t.title}${img}${note}`;
+    });
+    const extra =
+      slim.length > take.length ? `\n… 另有 ${slim.length - take.length} 条未列出` : "";
+    const textOut = [
+      `【待做任务】共 ${slim.length} 项，已完成 ${done} 项。（仅文本摘要；含图任务行末标「附图」，详情让用户在「待做任务」页查看）`,
+      ...lines,
+      extra.trim(),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return JSON.stringify({
+      ok: true,
+      updatedAt: parsed.updatedAt ?? null,
+      taskCount: slim.length,
+      text: textOut,
+    });
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return JSON.stringify({
+        ok: true,
+        taskCount: 0,
+        text: "【待做任务】当前无条目（todo-cache 尚未同步或为空）。",
+      });
+    }
+    return JSON.stringify({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function readChatHistoryPayloadFromDisk() {
+  try {
+    const raw = await fs.readFile(CHAT_HISTORY_FILE_PATH, "utf8");
+    const parsed = raw ? JSON.parse(raw) : {};
+    const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+    return {
+      version: typeof parsed.version === "number" ? parsed.version : 1,
+      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+      messages,
+    };
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return { version: 1, updatedAt: Date.now(), messages: [] };
+    }
+    throw err;
+  }
+}
+
+async function writeChatHistoryPayloadToDisk(payload) {
+  await ensureChatHistoryDir();
+  await fs.writeFile(
+    CHAT_HISTORY_FILE_PATH,
+    `${JSON.stringify(payload, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+function summarizeChatMessageForTool(m) {
+  const id = typeof m.id === "string" ? m.id : "";
+  const role =
+    m.role === "assistant" || m.role === "user" || m.role === "sw" || m.role === "tool"
+      ? m.role
+      : "user";
+  const createdAt = typeof m.createdAt === "number" ? m.createdAt : 0;
+  const content = typeof m.content === "string" ? m.content : "";
+  const previewLen = 320;
+  const contentPreview =
+    content.length > previewLen ? `${content.slice(0, previewLen)}…` : content;
+  return { id, role, createdAt, contentLength: content.length, contentPreview };
+}
+
+async function chatHistoryGetToolContent() {
+  const payload = await readChatHistoryPayloadFromDisk();
+  const messages = payload.messages.map(summarizeChatMessageForTool);
+  return JSON.stringify({
+    ok: true,
+    updatedAt: payload.updatedAt,
+    messageCount: messages.length,
+    summary:
+      "每条消息含唯一 id；删除时向 chat_history_delete_messages 传入 messageIds。用户回合正文前缀 [chat_message_id:…] 与之一致。",
+    messages,
+  });
+}
+
+async function chatHistoryDeleteToolExec(argsRaw) {
+  let args = {};
+  try {
+    const s = argsRaw != null ? String(argsRaw).trim() : "";
+    args = s ? JSON.parse(s) : {};
+  } catch {
+    return {
+      toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+      removedIds: [],
+    };
+  }
+  const rawIds = Array.isArray(args.messageIds) ? args.messageIds : [];
+  const messageIds = rawIds
+    .filter((x) => typeof x === "string" && x.trim())
+    .map((x) => String(x).trim());
+  if (!messageIds.length) {
+    return {
+      toolContent: JSON.stringify({ ok: false, error: "messageIds 不能为空" }),
+      removedIds: [],
+    };
+  }
+  const payload = await readChatHistoryPayloadFromDisk();
+  const existingIds = new Set(
+    payload.messages
+      .map((m) => (typeof m.id === "string" ? m.id : ""))
+      .filter(Boolean),
+  );
+  const idSet = new Set(messageIds);
+  const removedIds = [];
+  const kept = [];
+  for (const m of payload.messages) {
+    const mid = typeof m.id === "string" ? m.id : "";
+    if (mid && idSet.has(mid)) {
+      removedIds.push(mid);
+    } else {
+      kept.push(m);
+    }
+  }
+  payload.messages = kept;
+  payload.updatedAt = Date.now();
+  await writeChatHistoryPayloadToDisk(payload);
+  const notFoundIds = messageIds.filter((id) => !existingIds.has(id));
+  return {
+    toolContent: JSON.stringify({
+      ok: true,
+      removedIds,
+      removedCount: removedIds.length,
+      requestedCount: messageIds.length,
+      notFoundIds,
+      remainingCount: kept.length,
+      hint: "前端将移除界面上对应 id 的气泡；界面若未同步可让用户切换页面或依赖自动同步。",
+    }),
+    removedIds,
+  };
+}
+
+async function executeMemoryTool(store, name, argsRaw) {
+  let args = {};
+  try {
+    const s = argsRaw != null ? String(argsRaw).trim() : "";
+    args = s ? JSON.parse(s) : {};
+  } catch {
+    return {
+      store,
+      toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+    };
+  }
+
+  if (name === "memory_get") {
+    return { store, toolContent: JSON.stringify(store) };
+  }
+
+  if (name === "memory_merge") {
+    const bundle = {
+      nodes: Array.isArray(args.nodes) ? args.nodes : undefined,
+      edges: Array.isArray(args.edges) ? args.edges : undefined,
+    };
+    const next = mergeBundleIntoStore(store, bundle);
+    return {
+      store: next,
+      toolContent: JSON.stringify({
+        ok: true,
+        nodeCount: next.nodes.length,
+        edgeCount: next.edges.length,
+      }),
+    };
+  }
+
+  if (name === "memory_forget") {
+    const nodeIds = Array.isArray(args.nodeIds)
+      ? args.nodeIds.filter((x) => typeof x === "string")
+      : [];
+    const titles = Array.isArray(args.titles)
+      ? args.titles.filter((x) => typeof x === "string")
+      : [];
+    if (!nodeIds.length && !titles.length) {
+      return {
+        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          error: "memory_forget 需要非空的 nodeIds 或 titles",
+        }),
+      };
+    }
+    const { store: next, removed } = deleteNodesByIdsAndTitles(store, nodeIds, titles);
+    return {
+      store: next,
+      toolContent: JSON.stringify({
+        ok: true,
+        removed,
+        removedCount: removed.length,
+        nodeCount: next.nodes.length,
+        edgeCount: next.edges.length,
+      }),
+    };
+  }
+
+  if (name === "memory_delete_nodes") {
+    const titles = Array.isArray(args.titles)
+      ? args.titles.filter((x) => typeof x === "string")
+      : [];
+    const { store: next, removed } = deleteNodesByIdsAndTitles(store, [], titles);
+    return {
+      store: next,
+      toolContent: JSON.stringify({
+        ok: true,
+        removed,
+        removedCount: removed.length,
+        requestedTitles: titles.length,
+        nodeCount: next.nodes.length,
+        edgeCount: next.edges.length,
+      }),
+    };
+  }
+
+  if (name === "clear_chat_context") {
+    return {
+      store,
+      toolContent: JSON.stringify({
+        ok: true,
+        clearChatContext: true,
+        hint: "前端将仅在保留本轮助手正文的前提下清空历史；请向用户简短确认。",
+      }),
+    };
+  }
+
+  if (name === "todo_tasks_get") {
+    const toolContent = await readTodoTasksSnapshotForTool();
+    return { store, toolContent };
+  }
+
+  return {
+    store,
+    toolContent: JSON.stringify({ ok: false, error: `未知工具: ${name}` }),
+  };
+}
+
+/** 累加各轮 chat/completions 的 usage（与上游账单口径一致） */
+function mergeChatUsage(acc, raw) {
+  const next = {
+    prompt_tokens: acc.prompt_tokens,
+    completion_tokens: acc.completion_tokens,
+    total_tokens: acc.total_tokens,
+  };
+  if (!raw || typeof raw !== "object") {
+    return next;
+  }
+  const p = Number(raw.prompt_tokens);
+  const c = Number(raw.completion_tokens);
+  const t = Number(raw.total_tokens);
+  if (Number.isFinite(p)) next.prompt_tokens += p;
+  if (Number.isFinite(c)) next.completion_tokens += c;
+  if (Number.isFinite(t)) next.total_tokens += t;
+  return next;
+}
+
+/** DeepSeek 兼容 OpenAI tools；多轮直到助手返回正文（无 tool_calls） */
+async function completeChatWithMemoryTools(initialMessages) {
+  let store = await readAgentMemoryFromDisk();
+  const apiMessages = [...initialMessages];
+  const maxRounds = 12;
+  let clearChatContext = false;
+  const removeChatMessageIds = new Set();
+  /** 供前端对话窗口展示（不含完整 tool 返回正文，避免撑爆界面） */
+  const toolTrace = [];
+  /** 需 Electron 渲染进程执行：打开目录 / 在文件夹中显示 */
+  const clientActions = [];
+  let usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+
+  for (let round = 0; round < maxRounds; round += 1) {
+    const upstream = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: DEEPSEEK_MODEL,
+        messages: apiMessages,
+        tools: MEMORY_TOOLS,
+        tool_choice: "auto",
+        stream: false,
+      }),
+    });
+
+    const raw = await upstream.text();
+    if (!upstream.ok) {
+      throw new Error(raw || `DeepSeek HTTP ${upstream.status}`);
+    }
+
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new Error("DeepSeek 返回非 JSON");
+    }
+
+    usageAcc = mergeChatUsage(usageAcc, data?.usage);
+
+    const choice = data?.choices?.[0];
+    const msg = choice?.message;
+    if (!msg || typeof msg !== "object") {
+      break;
+    }
+
+    const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+    if (toolCalls.length > 0) {
+      apiMessages.push(msg);
+
+      for (const tc of toolCalls) {
+        const tid = tc?.id;
+        const fn = tc?.function?.name;
+        const args = tc?.function?.arguments;
+        if (!tid || !fn) {
+          continue;
+        }
+        const rawArgs = typeof args === "string" ? args : "";
+        toolTrace.push({
+          name: fn,
+          argsSnippet:
+            rawArgs.length > 320 ? `${rawArgs.slice(0, 320)}…` : rawArgs,
+        });
+        if (fn === "clear_chat_context") {
+          clearChatContext = true;
+        }
+        if (fn === "chat_history_get") {
+          const toolContent = await chatHistoryGetToolContent();
+          apiMessages.push({
+            role: "tool",
+            tool_call_id: tid,
+            content: toolContent,
+          });
+          continue;
+        }
+        if (fn === "chat_history_delete_messages") {
+          const { toolContent, removedIds } = await chatHistoryDeleteToolExec(args);
+          for (const rid of removedIds) {
+            removeChatMessageIds.add(rid);
+          }
+          apiMessages.push({
+            role: "tool",
+            tool_call_id: tid,
+            content: toolContent,
+          });
+          continue;
+        }
+        if (fn === "open_local_folder") {
+          let parsed = {};
+          try {
+            const s = args != null ? String(args).trim() : "";
+            parsed = s ? JSON.parse(s) : {};
+          } catch {
+            parsed = {};
+          }
+          const folderPath =
+            typeof parsed.folderPath === "string" ? parsed.folderPath.trim() : "";
+          const selectItemPath =
+            typeof parsed.selectItemPath === "string" ? parsed.selectItemPath.trim() : "";
+          let toolContent;
+          if (selectItemPath) {
+            clientActions.push({ type: "show_item_in_folder", path: selectItemPath });
+            toolContent = JSON.stringify({
+              ok: true,
+              note: "已请求客户端在资源管理器中显示并选中该路径（Electron 下生效）。",
+            });
+          } else if (folderPath) {
+            clientActions.push({ type: "open_folder", path: folderPath });
+            toolContent = JSON.stringify({
+              ok: true,
+              note: "已请求客户端在资源管理器中打开该文件夹（Electron 下生效）。",
+            });
+          } else {
+            toolContent = JSON.stringify({
+              ok: false,
+              error: "需要非空的 folderPath 或 selectItemPath（绝对路径）。",
+            });
+          }
+          apiMessages.push({
+            role: "tool",
+            tool_call_id: tid,
+            content: toolContent,
+          });
+          continue;
+        }
+        const { store: nextStore, toolContent } = await executeMemoryTool(store, fn, args);
+        store = nextStore;
+        await writeAgentMemoryToDisk(store);
+        apiMessages.push({
+          role: "tool",
+          tool_call_id: tid,
+          content: toolContent,
+        });
+      }
+      continue;
+    }
+
+    let content = "";
+    if (msg.content != null) {
+      content = String(msg.content);
+    }
+    const stripped = stripMemoryMarkersFromAssistantText(content);
+    store = mergeBundleIntoStore(store, stripped.bundle);
+    await writeAgentMemoryToDisk(store);
+
+    let displayText = stripped.displayText.trim();
+    if (!displayText) {
+      displayText = "（已根据本轮对话更新 Agent 记忆图谱。）";
+    }
+
+    return {
+      reply: displayText,
+      agentMemoryStore: store,
+      clearChatContext,
+      removeChatMessageIds: Array.from(removeChatMessageIds),
+      toolTrace,
+      clientActions,
+      usage: usageAcc,
+    };
+  }
+
+  return {
+    reply: "（记忆工具调用轮次过多，请简化请求后重试。）",
+    agentMemoryStore: await readAgentMemoryFromDisk(),
+    clearChatContext,
+    removeChatMessageIds: Array.from(removeChatMessageIds),
+    toolTrace,
+    clientActions,
+    usage: usageAcc,
+  };
+}
+
+/** 无 tools 时仍落盘记忆文件并返回完整 store */
+async function completeChatPlain(initialMessages) {
+  const upstream = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+    },
+    body: JSON.stringify({
+      model: DEEPSEEK_MODEL,
+      messages: initialMessages,
+      stream: false,
+    }),
+  });
+
+  const raw = await upstream.text();
+  if (!upstream.ok) {
+    throw new Error(raw || `DeepSeek HTTP ${upstream.status}`);
+  }
+
+  let content = "";
+  let usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  try {
+    const data = JSON.parse(raw);
+    content = data?.choices?.[0]?.message?.content?.toString() ?? "";
+    usageAcc = mergeChatUsage(usageAcc, data?.usage);
+  } catch {
+    content = raw;
+  }
+
+  let store = await readAgentMemoryFromDisk();
+  const stripped = stripMemoryMarkersFromAssistantText(content);
+  store = mergeBundleIntoStore(store, stripped.bundle);
+  await writeAgentMemoryToDisk(store);
+
+  let displayText = stripped.displayText.trim();
+  if (!displayText) {
+    displayText = content.trim() || "（已根据本轮对话更新 Agent 记忆图谱。）";
+  }
+
+  return { reply: displayText, agentMemoryStore: store, toolTrace: [], usage: usageAcc };
 }
 
 const server = createServer(async (req, res) => {
@@ -718,6 +1506,28 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && req.url === "/api/agent-memory") {
+    try {
+      const store = await readAgentMemoryFromDisk();
+      json(res, 200, store);
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "PUT" && req.url === "/api/agent-memory") {
+    try {
+      const body = await readJsonBody(req);
+      const store = normalizeAgentMemoryStore(body);
+      await writeAgentMemoryToDisk(store);
+      json(res, 200, { ok: true, path: AGENT_MEMORY_FILE_PATH });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
   if (req.method !== "POST" || req.url !== "/api/chat") {
     json(res, 404, { error: "Not Found" });
     return;
@@ -730,50 +1540,56 @@ const server = createServer(async (req, res) => {
 
   try {
     const body = await readJsonBody(req);
-    const messages = injectAgentMemorySystem(normalizeMessages(body?.messages));
+    let designNotesPrefix = "";
+    try {
+      designNotesPrefix = await buildDesignNotesIndexBlockForLlm();
+    } catch (e) {
+      console.error("design-notes index for LLM:", e);
+    }
+    const normalized = normalizeMessages(body?.messages);
+    /** 单次 chat/completions，无 tools；用于定时 SW 摘要等，避免一轮对话触发多轮上游请求 */
+    const plainCompletion =
+      body?.plainCompletion === true ||
+      body?.disableTools === true ||
+      body?.disable_tools === true;
+    const userTurns = countUserTurns(normalized);
+    const memoryRhythmBlock =
+      !plainCompletion && !DISABLE_AGENT_MEMORY_TOOLS
+        ? buildMemoryMaintenanceRhythmPrompt(userTurns)
+        : "";
+    const messages = injectAgentMemorySystem(normalized, designNotesPrefix, memoryRhythmBlock);
     if (!messages.length) {
       json(res, 400, { error: "Request must include messages array." });
       return;
     }
 
-    const upstream = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: DEEPSEEK_MODEL,
-        messages,
-        stream: false,
-      }),
+    const result =
+      DISABLE_AGENT_MEMORY_TOOLS || plainCompletion
+        ? await completeChatPlain(messages)
+        : await completeChatWithMemoryTools(messages);
+
+    json(res, 200, {
+      reply: result.reply,
+      agentMemoryStore: result.agentMemoryStore,
+      ...(result.usage && typeof result.usage === "object" ? { usage: result.usage } : {}),
+      ...(Array.isArray(result.toolTrace) && result.toolTrace.length
+        ? { toolTrace: result.toolTrace }
+        : {}),
+      ...(result.clearChatContext ? { clearChatContext: true } : {}),
+      ...(Array.isArray(result.removeChatMessageIds) && result.removeChatMessageIds.length
+        ? { removeChatMessageIds: result.removeChatMessageIds }
+        : {}),
+      ...(Array.isArray(result.clientActions) && result.clientActions.length
+        ? { clientActions: result.clientActions }
+        : {}),
     });
-
-    const raw = await upstream.text();
-    if (!upstream.ok) {
-      text(res, upstream.status, raw || `DeepSeek HTTP ${upstream.status}`);
-      return;
-    }
-
-    let content = "";
-    try {
-      const data = JSON.parse(raw);
-      content = data?.choices?.[0]?.message?.content?.toString().trim() || "";
-    } catch {
-      // 非 JSON 时直接透传
-    }
-
-    if (content) {
-      json(res, 200, { reply: content });
-      return;
-    }
-
-    text(res, 200, raw);
   } catch (err) {
     text(res, 500, err instanceof Error ? err.message : String(err));
   }
 });
 
 server.listen(PORT, () => {
-  console.log(`chat proxy running at http://127.0.0.1:${PORT}/api/chat`);
+  console.log(
+    `chat proxy: http://127.0.0.1:${PORT}/api/chat  agent-memory: GET|PUT /api/agent-memory  tools:${DISABLE_AGENT_MEMORY_TOOLS ? "off" : "on"}`,
+  );
 });

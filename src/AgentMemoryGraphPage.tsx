@@ -258,7 +258,7 @@ export default function AgentMemoryGraphPage() {
         <h3>Agent 记忆图谱</h3>
         <p className="toolbar-muted graph-note-fs-hint">
           本地管理 Agent 长期记忆节点与关联关系；数据保存在{persistMediumShortLabel()}。
-          AI 对话中助手输出的 agent-memory 代码块也会合并到此图谱。
+          chat-proxy 上模型可用 memory_* 工具或 agent-memory 代码块更新图谱；同机代理会将快照写入「相关文档/设计笔记/agent-memory-cache.json」。
         </p>
         <div className="graph-board-toolbar" style={{ marginBottom: 8 }}>
           <input
@@ -305,6 +305,22 @@ export default function AgentMemoryGraphPage() {
         {selected ? (
           <div className="graph-note-inline-detail" style={{ marginTop: 16 }}>
             <h4>编辑选中</h4>
+            <label className="toolbar-muted" style={{ display: "block", marginBottom: 4 }}>
+              节点 ID（memory_get / memory_forget 的 nodeIds）
+            </label>
+            <input
+              type="text"
+              readOnly
+              value={selected.id}
+              onFocus={(e) => e.target.select()}
+              title="复制后可交给 AI 精确删除该记忆"
+              style={{
+                width: "100%",
+                marginBottom: 8,
+                fontFamily: "ui-monospace, monospace",
+                fontSize: 12,
+              }}
+            />
             <label className="toolbar-muted" style={{ display: "block", marginBottom: 4 }}>
               标题
             </label>

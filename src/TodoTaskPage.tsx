@@ -1,16 +1,11 @@
 import { ClipboardEvent, FormEvent, useEffect, useMemo, useState } from "react";
-import { persistMediumShortLabel, readAppCache, writeAppCache } from "./appLocalCache";
+import { persistMediumShortLabel, writeAppCache } from "./appLocalCache";
+import {
+  TODO_TASKS_STORAGE_KEY,
+  type TodoTask,
+  loadTodoTasksFromAppCache,
+} from "./todoTaskLlmContext";
 
-type TodoTask = {
-  id: string;
-  title: string;
-  note: string;
-  imageDataUrl?: string;
-  completed: boolean;
-  createdAt: number;
-};
-
-const TODO_TASKS_STORAGE_KEY = "todo_task_page_tasks_v1";
 const TODO_API_URL = import.meta.env.VITE_TODO_API_URL?.trim() ?? "";
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
 
@@ -19,39 +14,6 @@ type TodoCachePayload = {
   updatedAt: number;
   tasks: TodoTask[];
 };
-
-function parseTodoTasksRaw(raw: string | null): TodoTask[] {
-  if (!raw) {
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed.filter((item): item is TodoTask => {
-      if (!item || typeof item !== "object") {
-        return false;
-      }
-      const task = item as Partial<TodoTask>;
-      return (
-        typeof task.id === "string" &&
-        typeof task.title === "string" &&
-        typeof task.note === "string" &&
-        typeof task.completed === "boolean" &&
-        typeof task.createdAt === "number" &&
-        (typeof task.imageDataUrl === "string" || typeof task.imageDataUrl === "undefined")
-      );
-    });
-  } catch {
-    return [];
-  }
-}
-
-async function loadTodoTasks(): Promise<TodoTask[]> {
-  const raw = await readAppCache(TODO_TASKS_STORAGE_KEY);
-  return parseTodoTasksRaw(raw);
-}
 
 function getTodoApiUrl(): string {
   if (TODO_API_URL) {
@@ -94,7 +56,7 @@ export default function TodoTaskPage() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const local = await loadTodoTasks();
+      const local = await loadTodoTasksFromAppCache();
       if (cancelled) return;
       setTasks(local);
       setCacheHydrated(true);

@@ -162,7 +162,10 @@ export default function WorkflowPage() {
     }
     setSwBridgeStatus("正在刷新 BOM 与流程…");
     try {
-      const res = await swBridgeRequest({ action: "refresh_model_and_workflow" });
+      const res = await swBridgeRequest(
+        { action: "refresh_model_and_workflow" },
+        { userInitiated: true },
+      );
       if (!res.success) {
         showToast(res.message || "刷新失败");
         setSwBridgeStatus(res.message || "刷新失败");

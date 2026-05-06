@@ -9,6 +9,8 @@ interface ImportMetaEnv {
   readonly VITE_SW_BRIDGE_URL?: string;
   /** 工具栏队列 HTTP 根（/api/sw-command-drain）；不设时从 VITE_CHAT_API_URL 推导，否则默认 http://127.0.0.1:8789（插件桥） */
   readonly VITE_SW_QUEUE_PROXY_BASE?: string;
+  /** 设为 "1" 时跳过 SolidWorks 耗时桥接前的人机 confirm（仅开发调试） */
+  readonly VITE_SW_SKIP_HEAVY_CONFIRM?: string;
 }
 
 interface ImportMeta {

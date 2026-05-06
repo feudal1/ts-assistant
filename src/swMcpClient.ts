@@ -5,6 +5,19 @@ import type {
   SwMcpToolInfo,
 } from "./electronApiTypes";
 import { recordSwCommandBridgeInvocation } from "./swCommandAiBatch";
+import {
+  describeHeavySwBridgePayload,
+  isHeavySwBridgePayload,
+} from "./swBridgeHeavyGate";
+import {
+  appendSwBridgeAuditMessage,
+  shouldAuditSwBridgeCall,
+} from "./swBridgeChatAudit";
+
+/** 用户在界面显式点击时可设为 true，跳过耗时 SolidWorks 操作前的 confirm */
+export type SwBridgeRequestOptions = {
+  userInitiated?: boolean;
+};
 
 /** 从 VITE_CHAT_API_URL 推导 chat-proxy 根，与 SwToolbarEnqueueClient 默认 8787 一致 */
 function chatProxyOrigin(): string {
@@ -99,8 +112,41 @@ function maybeRecordSuccessfulSwCommand(
 /** 统一桥接入口：成功执行命令类 action 时在 TS 侧累计方法名，供定时上报 AI（C# 不存队列） */
 export async function swBridgeRequest(
   body: SwCommandBridgePayload,
+  options?: SwBridgeRequestOptions,
 ): Promise<SwCommandBridgeResult> {
+  if (
+    typeof window !== "undefined" &&
+    isHeavySwBridgePayload(body) &&
+    !options?.userInitiated &&
+    import.meta.env.VITE_SW_SKIP_HEAVY_CONFIRM !== "1"
+  ) {
+    const detail = describeHeavySwBridgePayload(body);
+    const ok = window.confirm(
+      [
+        "即将执行可能很耗时的 SolidWorks 操作（重建 BOM、批量导出等，可能数分钟并阻塞界面）。",
+        "",
+        `操作：${detail}`,
+        "",
+        "仅在您明确同意时继续。是否允许执行？",
+      ].join("\n"),
+    );
+    if (!ok) {
+      return {
+        success: false,
+        message:
+          "已取消：未获得您的允许，不会调用该 SolidWorks 耗时命令。（界面按钮「刷新」等可先点允许再执行）",
+      };
+    }
+  }
+
   const data = await rawBridgeRequest(body);
+  if (
+    typeof window !== "undefined" &&
+    !options?.userInitiated &&
+    shouldAuditSwBridgeCall(body)
+  ) {
+    void appendSwBridgeAuditMessage(body, data);
+  }
   maybeRecordSuccessfulSwCommand(body, data);
   return data;
 }
@@ -118,10 +164,14 @@ export async function swListTools(): Promise<SwMcpToolInfo[]> {
 export async function swCallTool(
   toolName: string,
   argumentsObj: Record<string, unknown> = {},
+  options?: SwBridgeRequestOptions,
 ): Promise<SwCommandBridgeResult> {
-  return swBridgeRequest({
-    action: "call_tool",
-    toolName,
-    arguments: argumentsObj,
-  });
+  return swBridgeRequest(
+    {
+      action: "call_tool",
+      toolName,
+      arguments: argumentsObj,
+    },
+    options,
+  );
 }

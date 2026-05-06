@@ -1,5 +1,12 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# 减轻「一体化启动」等中文在本机控制台下的乱码（尽量 UTF-8）
+try {
+    chcp 65001 | Out-Null
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $OutputEncoding = [Console]::OutputEncoding
+} catch {}
 
 Set-Location -LiteralPath $PSScriptRoot
 

@@ -75,13 +75,6 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.PART],
   },
   {
-    id: 1003,
-    name: "工程图转 DWG",
-    localizedName: "drw2dwg",
-    tooltip: "将当前工程图转换为 DWG 格式并打开",
-    documentTypes: [SW_DOC_TYPE.DRAWING],
-  },
-  {
     id: 1004,
     name: "新建工程图",
     localizedName: "newdrw",
