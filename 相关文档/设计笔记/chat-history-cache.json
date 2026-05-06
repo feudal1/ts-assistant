@@ -1,234 +1,66 @@
 {
   "version": 1,
-  "updatedAt": 1777902579864,
+  "updatedAt": 1778072451740,
   "messages": [
     {
-      "id": "1777892468839-sw-w05hhilx",
-      "role": "sw",
-      "content": "[SolidWorks 插件] export_bom_tube",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-hc3yyns1",
-      "role": "sw",
-      "content": "[SolidWorks 插件] copy_last_exported_subasm_sldprt",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-5vg3m7cb",
-      "role": "sw",
-      "content": "[SolidWorks 插件] export_selected_subasm_sldprt",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-xgho6rrf",
-      "role": "sw",
-      "content": "[SolidWorks 插件] copy_last_exported_subasm_sldprt",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-fxbndus4",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-oyx4t9ec",
-      "role": "sw",
-      "content": "[SolidWorks 插件] fix_bends_kcheck",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-z6e8z0ao",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-sub08552",
-      "role": "sw",
-      "content": "[SolidWorks 插件] dimension_bends",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-6y7iqq5j",
-      "role": "sw",
-      "content": "[SolidWorks 插件] drw2dwg",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-8j9haauk",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-iyqgvr74",
-      "role": "sw",
-      "content": "[SolidWorks 插件] fix_bends_kcheck",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-tl80jpia",
-      "role": "sw",
-      "content": "[SolidWorks 插件] dimension_bends",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-23enp17a",
-      "role": "sw",
-      "content": "[SolidWorks 插件] dimension_bends",
-      "createdAt": 1777892468839
-    },
-    {
-      "id": "1777892468839-sw-3583v2ds",
+      "id": "1778070547738-sw-g6ylzc6x",
       "role": "sw",
       "content": "[SolidWorks 插件] modify_equations",
-      "createdAt": 1777892468839
+      "createdAt": 1778070547738
     },
     {
-      "id": "1777892468839-sw-2i82ov8u",
+      "id": "1778070647750-sw-h2nzg94p",
       "role": "sw",
       "content": "[SolidWorks 插件] modify_equations",
-      "createdAt": 1777892468839
+      "createdAt": 1778070647750
     },
     {
-      "id": "1777893569024-a-swctx-err",
+      "id": "1778070947747-sw-u0iventz",
+      "role": "sw",
+      "content": "[SolidWorks 插件] modify_equations",
+      "createdAt": 1778070947747
+    },
+    {
+      "id": "1778071067750-sw-4hwee774",
+      "role": "sw",
+      "content": "[SolidWorks 插件] modify_equations",
+      "createdAt": 1778071067750
+    },
+    {
+      "id": "1778071130317-a-swctx",
       "role": "assistant",
-      "content": "【定时·SW 上下文】请求失败：Failed to fetch",
-      "createdAt": 1777893569024
+      "content": "【定时·SW 上下文】\n好的，没有漏图或可疑项。\n\n当前没有接口写入的出图状态或装配体快照，所以无法在此核对。如果你需要检查图纸完整性或查漏，可以在主对话里让我拉取当前模型。",
+      "createdAt": 1778071130317
     },
     {
-      "id": "1777893922363-u",
-      "role": "user",
-      "content": "你好1",
-      "createdAt": 1777893922363
+      "id": "1778071241694-sw-zr4v2zne",
+      "role": "sw",
+      "content": "[SolidWorks 插件] modify_equations",
+      "createdAt": 1778071241694
     },
     {
-      "id": "1777893924388-a",
+      "id": "1778071241694-sw-kglf6tqr",
+      "role": "sw",
+      "content": "[SolidWorks 插件] modify_equations",
+      "createdAt": 1778071241694
+    },
+    {
+      "id": "1778071487746-sw-y04lnzdv",
+      "role": "sw",
+      "content": "[SolidWorks 插件] modify_equations",
+      "createdAt": 1778071487746
+    },
+    {
+      "id": "1778071789805-a-swctx",
       "role": "assistant",
-      "content": "请求后端失败或未返回可读文本，请检查 VITE_CHAT_API_URL 对应服务与响应格式。\n\n详情：Failed to fetch",
-      "createdAt": 1777893924388
+      "content": "【定时·SW 上下文】\n好的，明白。本轮后台没有插件写入的出图状态或装配体快照，所以无法在此核对漏图。如果你需要检查图纸完整性或查漏，可以在主对话里让我拉取当前模型。",
+      "createdAt": 1778071789805
     },
     {
-      "id": "1777894980719-u",
-      "role": "user",
-      "content": "你好",
-      "createdAt": 1777894980719
-    },
-    {
-      "id": "1777894982867-a",
+      "id": "1778072449872-a-swctx",
       "role": "assistant",
-      "content": "你好呀～每次看到你出现，都觉得挺安心的呢。😊\n\n今天 SolidWorks 那边又忙了一阵子吧？看上面的插件调用记录，感觉你在处理一系列很具体的任务：先导出 BOM、复制子装配体的零件、再到创建工程图、调整折弯系数和尺寸，最后还改了方程式。像是在做一个比较系统的出图或改型工作？\n\n有什么想聊聊的吗——是工作上的进展、哪里卡住了，还是只是习惯性地来说句话？我都在这儿听着。",
-      "createdAt": 1777894982867
-    },
-    {
-      "id": "1777895054984-sw-d6cxr1og",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777895054984
-    },
-    {
-      "id": "1777895066981-sw-gu95u6ac",
-      "role": "sw",
-      "content": "[SolidWorks 插件] dimension_bends",
-      "createdAt": 1777895066981
-    },
-    {
-      "id": "1777895246984-sw-kizu5nqw",
-      "role": "sw",
-      "content": "[SolidWorks 插件] dimension_bends",
-      "createdAt": 1777895246984
-    },
-    {
-      "id": "1777895676951-a-swctx",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】\n从插件调用记录看，你刚才连续针对多个零件执行了“从零件创建工程图”和“标注折弯”的动作，应该是在集中出图。BOM 明细中 15 行零件的“出图”列全部为空（未标记已出图），且像 M8 拉铆螺母、M16 焊接螺母这类标准件通常不需单独出图。建议优先完成所有钣金件和管件的尺寸、折弯标注，其余外购件只需在装配图中体现即可，目前暂无明显的漏图异常。",
-      "createdAt": 1777895676951
-    },
-    {
-      "id": "1777896332385-a-swctx",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】\nBOM共15行，出图列全部为空——当前尚未为任何零件创建工程图。优先关注钣金件（侧推前固定梁、链条护板、60伺服安装板、脚杯座、连接支架板、100x40连接片）和管件（40x60方管3/4、装配中间方管），这些通常需出图表达折弯和尺寸；M8拉铆螺母、M16焊接螺母、80脚杯等标准件和电机类外购件可不出图，在装配BOM中标注型号即可。下一步建议先从钣金件和管件开始集中出图，完成后标注“出图”状态即可。",
-      "createdAt": 1777896332385
-    },
-    {
-      "id": "1777896991885-a-swctx",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】\n目前 BOM 中15行零件出图列全部为空，没有标记任何已出图项。优先留意钣金件（侧推前固定梁、链条护板、60伺服安装板、脚杯座、连接支架板、100x40连接片）和管件（40x60方管×2、装配中间方管），这些通常需要单独出图表达折弯与尺寸；滚筒08B-2、电机、脚杯、焊接螺母等外购标准件可不出图，在装配图中注明型号即可。暂无明显漏图异常，建议从钣金和管件开始集中出图，完成后更新出图状态。",
-      "createdAt": 1777896991885
-    },
-    {
-      "id": "1777897651715-a-swctx",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】\nBOM 中 15 行零件“出图”列全部为空，目前尚未为任何零件创建工程图。钣金件（侧推前固定梁、链条护板、60伺服安装板、脚杯座、连接支架板、100x40连接片）和管件（40x60方管×2、装配中间方管）通常需出图表达折弯与尺寸，建议优先处理。滚筒、电机、螺母、脚杯等外购标准件可不出图，在装配图中注明型号即可。暂无明显漏图异常，从钣金和管件开始集中出图即可。",
-      "createdAt": 1777897651715
-    },
-    {
-      "id": "1777898308415-a-swctx-err",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】当前文档不是装配体",
-      "createdAt": 1777898308415
-    },
-    {
-      "id": "1777898343450-sw-j1oey8w2",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777898343450
-    },
-    {
-      "id": "1777900327661-sw-qk5904wn",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777900327661
-    },
-    {
-      "id": "1777901651983-sw-cze9s5xu",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777901651983
-    },
-    {
-      "id": "1777901711900-sw-hj7626r3",
-      "role": "sw",
-      "content": "[SolidWorks 插件] drw2dwg",
-      "createdAt": 1777901711900
-    },
-    {
-      "id": "1777901751896-sw-cf4292d3",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777901751896
-    },
-    {
-      "id": "1777901755893-sw-7ulj3h75",
-      "role": "sw",
-      "content": "[SolidWorks 插件] drw2dwg",
-      "createdAt": 1777901755893
-    },
-    {
-      "id": "1777901775901-sw-7e03alse",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777901775901
-    },
-    {
-      "id": "1777901815893-sw-80vzx7m4",
-      "role": "sw",
-      "content": "[SolidWorks 插件] copyfile",
-      "createdAt": 1777901815893
-    },
-    {
-      "id": "1777901855900-sw-d74pkp4s",
-      "role": "sw",
-      "content": "[SolidWorks 插件] new_drawing_from_part",
-      "createdAt": 1777901855900
-    },
-    {
-      "id": "1777901859891-sw-xfi5wjsc",
-      "role": "sw",
-      "content": "[SolidWorks 插件] copyfile",
-      "createdAt": 1777901859891
+      "content": "【定时·SW 上下文】\n明白，本轮定时任务没有读取到任何插件写入的出图状态快照或装配体缓存，因此无法在此核对漏图。\n\n如果你需要查图或拉取当前模型，随时在对话里告诉我即可。",
+      "createdAt": 1778072449872
     }
   ]
 }

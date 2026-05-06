@@ -6,9 +6,12 @@ export const AI_CHAT_STORAGE_KEY = "work_project_ai_chat_v1";
 /** SolidWorks / 桥接 写入对话缓存后广播，供 AiChatPage 立即刷新 */
 export const SW_CHAT_PERSISTENCE_UPDATED = "sw-chat-persistence-updated";
 
+/** 非用户发送（如定时 SW 上下文）完成 LLM 后广播 usage，供 Token 统计与手动发送一致 */
+export const SW_CHAT_USAGE_UPDATED = "sw-chat-usage-updated";
+
 export interface ChatMessage {
   id: string;
-  role: "user" | "assistant" | "sw";
+  role: "user" | "assistant" | "sw" | "tool";
   content: string;
   createdAt: number;
 }
@@ -25,7 +28,8 @@ export function parseChatMessagesFromCache(raw: string | null): ChatMessage[] {
         typeof (m as ChatMessage).id === "string" &&
         ((m as ChatMessage).role === "user" ||
           (m as ChatMessage).role === "assistant" ||
-          (m as ChatMessage).role === "sw") &&
+          (m as ChatMessage).role === "sw" ||
+          (m as ChatMessage).role === "tool") &&
         typeof (m as ChatMessage).content === "string",
     );
   } catch {

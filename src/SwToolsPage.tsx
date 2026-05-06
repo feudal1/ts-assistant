@@ -61,7 +61,9 @@ export default function SwToolsPage() {
     }
     setStatus(`正在调用 ${selectedName}…`);
     try {
-      const res = await swCallTool(selectedName.trim(), parsed);
+      const res = await swCallTool(selectedName.trim(), parsed, {
+        userInitiated: true,
+      });
       setLastResult(res);
       setStatus(
         res.success ? res.message || "成功" : res.message || "调用失败",
