@@ -1,4 +1,14 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  shell,
+  Tray,
+  Menu,
+  nativeImage,
+} from "electron";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +19,122 @@ process.env.APP_ROOT = path.join(__dirname, "..");
 
 const RENDERER_DIST = path.join(process.env.APP_ROOT, "dist");
 const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
+
+/** 未找到 favicon 时的托盘占位图（Electron 会缩放） */
+const TRAY_FALLBACK_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+
+function resolveTrayIcon(): Electron.NativeImage {
+  const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
+  /** 与窗口图标一致；此前漏掉 public/*.ico，开发态无 dist 时会误用 SVG → Win 上常为空白 */
+  const icoCandidates = [
+    path.join(root, "public", "favicon.ico"),
+    path.join(root, "dist", "favicon.ico"),
+  ];
+  /** Windows 托盘：nativeImage 对 SVG 往往无效，勿作为回退 */
+  const svgCandidates =
+    process.platform === "win32"
+      ? []
+      : [
+          path.join(root, "public", "favicon.svg"),
+          path.join(root, "dist", "favicon.svg"),
+        ];
+
+  for (const p of [...icoCandidates, ...svgCandidates]) {
+    if (!existsSync(p)) {
+      continue;
+    }
+    try {
+      let img = nativeImage.createFromPath(p);
+      if (img.isEmpty()) {
+        continue;
+      }
+      if (process.platform === "win32") {
+        const { width, height } = img.getSize();
+        if (width > 32 || height > 32) {
+          img = img.resize({ width: 16, height: 16 });
+        }
+      }
+      return img;
+    } catch {
+      // try next
+    }
+  }
+  return nativeImage.createFromBuffer(Buffer.from(TRAY_FALLBACK_PNG_BASE64, "base64"));
+}
+
+/** 窗口/任务栏图标（file:// 加载时页面内 favicon 依赖相对路径；此处保证壳程序图标可见） */
+function resolveWindowIconPath(): string | undefined {
+  const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
+  const candidates = [
+    path.join(root, "public", "favicon.ico"),
+    path.join(root, "dist", "favicon.ico"),
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      return p;
+    }
+  }
+  return undefined;
+}
+
+function showMainWindow(): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) {
+    return;
+  }
+  win.show();
+  win.setSkipTaskbar(false);
+  if (win.isMinimized()) {
+    win.restore();
+  }
+  win.focus();
+}
+
+function hideToTray(): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) {
+    return;
+  }
+  win.hide();
+  win.setSkipTaskbar(true);
+}
+
+function setupTray(): void {
+  if (tray) {
+    return;
+  }
+  const icon = resolveTrayIcon();
+  tray = new Tray(icon);
+  tray.setToolTip(app.name || "应用");
+  tray.on("click", () => {
+    showMainWindow();
+  });
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "显示主窗口", click: () => showMainWindow() },
+      { type: "separator" },
+      {
+        label: "退出",
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+}
+
+function destroyTray(): void {
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+}
 
 function resolveSafePath(requested: string): string {
   const resolved = path.resolve(requested);
@@ -26,34 +152,107 @@ function appCacheFilePath(key: string): string {
   return path.join(app.getPath("userData"), APP_CACHE_SUBDIR, `${safe}.json`);
 }
 
-function createWindow(): void {
+function attachWindowToTray(win: BrowserWindow): void {
+  win.on("close", (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      hideToTray();
+    }
+  });
+
+  /** Windows / Linux：点击最小化时隐藏到托盘（不在任务栏占位） */
+  if (process.platform !== "darwin") {
+    win.on("minimize", () => {
+      hideToTray();
+    });
+  }
+}
+
+const DETACHED_WINDOW_TABS = new Set<string>(["swCommands"]);
+
+function loadRendererInto(
+  win: BrowserWindow,
+  query: Record<string, string>,
+): void {
+  if (VITE_DEV_SERVER_URL) {
+    const u = new URL(VITE_DEV_SERVER_URL);
+    for (const [k, v] of Object.entries(query)) {
+      u.searchParams.set(k, v);
+    }
+    void win.loadURL(u.toString());
+  } else {
+    void win.loadFile(path.join(RENDERER_DIST, "index.html"), { query });
+  }
+}
+
+function createWindow(): BrowserWindow {
+  const iconPath = resolveWindowIconPath();
   const win = new BrowserWindow({
-    width: 1280,
+    ...(iconPath ? { icon: iconPath } : {}),
+    width: 580,
     height: 800,
+    /** 主窗口始终在其他窗口之上（便于与 SolidWorks 等并排对照） */
+    alwaysOnTop: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.mjs"),
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
     },
   });
 
-  if (VITE_DEV_SERVER_URL) {
-    void win.loadURL(VITE_DEV_SERVER_URL);
-  } else {
-    void win.loadFile(path.join(RENDERER_DIST, "index.html"));
+  mainWindow = win;
+  setupTray();
+  attachWindowToTray(win);
+
+  loadRendererInto(win, {});
+
+  return win;
+}
+
+/** 附属窗口：不挂托盘、关闭即销毁（用于单页如 SW 命令） */
+function openDetachedWindow(initialTab: string): void {
+  if (!DETACHED_WINDOW_TABS.has(initialTab)) {
+    return;
   }
+  const iconPath = resolveWindowIconPath();
+  const win = new BrowserWindow({
+    ...(iconPath ? { icon: iconPath } : {}),
+    width: 640,
+    height: 820,
+    alwaysOnTop: true,
+    title: "SW 命令",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  loadRendererInto(win, { initialTab, detached: "1" });
 }
 
 app.whenReady().then(() => {
   createWindow();
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    } else {
+      showMainWindow();
+    }
   });
 });
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
+});
+
+app.on("before-quit", () => {
+  isQuitting = true;
+});
+
+app.on("will-quit", () => {
+  destroyTray();
 });
 
 ipcMain.handle("fs:readText", async (_e, filePath: string) => {
@@ -65,6 +264,12 @@ ipcMain.handle("fs:writeText", async (_e, filePath: string, content: string) => 
   const p = resolveSafePath(String(filePath));
   await ensureParentDir(p);
   await fs.writeFile(p, String(content), "utf8");
+});
+
+ipcMain.handle("fs:writeBinary", async (_e, filePath: string, base64: string) => {
+  const p = resolveSafePath(String(filePath));
+  await ensureParentDir(p);
+  await fs.writeFile(p, Buffer.from(String(base64), "base64"));
 });
 
 ipcMain.handle("dialog:openFile", async (_e, options: object) => {
@@ -154,6 +359,10 @@ function swPluginBridgePostUrl(): string {
 function swPluginHttpBase(): string {
   return swPluginBridgePostUrl().replace(/\/$/, "");
 }
+
+ipcMain.handle("window:openDetached", (_e, tab: unknown) => {
+  openDetachedWindow(String(tab ?? ""));
+});
 
 ipcMain.handle("sw-toolbar:drain", async () => {
   if (process.platform !== "win32") {

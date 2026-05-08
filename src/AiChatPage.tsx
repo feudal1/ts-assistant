@@ -301,7 +301,7 @@ export default function AiChatPage() {
       <div className="chat-header-row">
         <p className="chat-intro">
           在此与 AI 对话；使用仓库自带 chat-proxy 时，模型可调 memory_* 整理「Agent 记忆图谱」（服务端约定每轮至少写入一条记忆；每第 5、10… 轮还须遗忘一条）；另有 todo_tasks_get、chat_history_get / chat_history_delete_messages、clear_chat_context 等。
-          SolidWorks 插件工具栏与本应用内桥接执行命令会自动出现在下方对话中；非界面按钮触发的耗时桥接会以「工具」气泡展示请求与响应摘要。出图流程请在「流程管理」编辑。
+          SolidWorks 插件命令（工具栏或本应用桥接触发）执行成功后由插件入队并出现在下方对话中；非界面按钮触发的耗时桥接会以「工具」气泡展示请求与响应摘要。出图流程请在「流程管理」编辑。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`
             : " 未配置 VITE_CHAT_API_URL 时使用占位回复；密钥请放服务端。"}

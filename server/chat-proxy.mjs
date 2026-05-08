@@ -141,18 +141,66 @@ function designNoteIdFromFilename(fileName) {
   return `../相关文档/设计笔记/${safe}`.replace(/\\/g, "/");
 }
 
+/** relPosix：相对「设计笔记」目录的路径段，使用正斜杠，如 `钣金/示意.png` */
+function designNoteIdFromRelPosix(relPosix) {
+  const posix = String(relPosix ?? "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .trim();
+  if (!posix || posix.includes("..")) {
+    throw new Error("非法相对路径");
+  }
+  return `../相关文档/设计笔记/${posix}`;
+}
+
+function sanitizeDesignNoteRelDirSegments(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) {
+    return [];
+  }
+  return s
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((seg) => sanitizeDesignNoteBasename(seg))
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+async function walkDesignNoteAssetFiles(dirAbs, relParts, out) {
+  let entries;
+  try {
+    entries = await fs.readdir(dirAbs, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    const name = ent.name;
+    if (name.startsWith(".")) {
+      continue;
+    }
+    const abs = path.join(dirAbs, name);
+    if (ent.isDirectory()) {
+      await walkDesignNoteAssetFiles(abs, [...relParts, name], out);
+      continue;
+    }
+    const extLower = path.extname(name).toLowerCase();
+    if (extLower !== ".txt" && extLower !== ".png") {
+      continue;
+    }
+    const relPosix = [...relParts, name].join("/").replace(/\\/g, "/");
+    out.push({ abs, relPosix, extLower });
+  }
+}
+
 /** 注入 AI 上下文：列出「设计笔记」目录下全部文件的「主题名」（去掉最后一个扩展名；同名不同后缀合并为一行） */
 async function buildDesignNotesIndexBlockForLlm() {
   await fs.mkdir(NOTES_DIR, { recursive: true });
-  const entries = await fs.readdir(NOTES_DIR, { withFileTypes: true });
+  const flat = [];
+  await walkDesignNoteAssetFiles(NOTES_DIR, [], flat);
   const bases = new Set();
-  for (const ent of entries) {
-    if (!ent.isFile()) {
-      continue;
-    }
-    const ext = path.extname(ent.name);
-    const base = ext ? ent.name.slice(0, -ext.length) : ent.name;
-    bases.add(base);
+  for (const item of flat) {
+    const rel = item.relPosix.replace(/\.(txt|png)$/i, "");
+    bases.add(rel.replace(/\\/g, "/"));
   }
   const sorted = [...bases].sort((a, b) => a.localeCompare(b, "zh-CN"));
   const max = 500;
@@ -173,21 +221,14 @@ async function buildDesignNotesIndexBlockForLlm() {
 
 async function listDesignNoteAssetItems() {
   await fs.mkdir(NOTES_DIR, { recursive: true });
-  const entries = await fs.readdir(NOTES_DIR, { withFileTypes: true });
+  const flat = [];
+  await walkDesignNoteAssetFiles(NOTES_DIR, [], flat);
   const items = [];
-  for (const ent of entries) {
-    if (!ent.isFile()) {
-      continue;
-    }
-    const extLower = path.extname(ent.name).toLowerCase();
-    if (extLower !== ".txt" && extLower !== ".png") {
-      continue;
-    }
-    const id = designNoteIdFromFilename(ent.name);
-    const title = path.basename(ent.name, path.extname(ent.name));
-    const abs = path.join(NOTES_DIR, ent.name);
-    if (ext === ".txt") {
-      const content = await fs.readFile(abs, "utf8");
+  for (const item of flat) {
+    const id = designNoteIdFromRelPosix(item.relPosix);
+    const title = item.relPosix.replace(/\.(txt|png)$/i, "").replace(/\\/g, "/");
+    if (item.extLower === ".txt") {
+      const content = await fs.readFile(item.abs, "utf8");
       items.push({ id, title, kind: "txt", content });
     } else {
       items.push({ id, title, kind: "png", content: "" });
@@ -1254,6 +1295,49 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  const pathname = String(req.url || "").split(/[?#]/)[0];
+  if (req.method === "GET" && pathname === "/api/sw-plugin-log") {
+    try {
+      const chunks = [];
+      const targetUrl = `${SW_PLUGIN_BRIDGE_URL}/api/sw-plugin-log`;
+      const url = new URL(targetUrl);
+      const portRaw = url.port;
+      const port = portRaw
+        ? Number(portRaw)
+        : url.protocol === "https:"
+          ? 443
+          : 80;
+      await new Promise((resolve, reject) => {
+        const preq = httpRequest(
+          {
+            hostname: url.hostname,
+            port,
+            path: "/api/sw-plugin-log",
+            method: "GET",
+            timeout: 15_000,
+          },
+          (pres) => {
+            pres.on("data", (c) => chunks.push(c));
+            pres.on("end", resolve);
+          },
+        );
+        preq.on("error", reject);
+        preq.end();
+      });
+      const buf = Buffer.concat(chunks);
+      res.writeHead(200, {
+        "Content-Type": "text/plain; charset=utf-8; Cache-Control=no-store",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+      });
+      res.end(buf);
+    } catch (err) {
+      text(res, 502, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/api/sw-command-bridge") {
     try {
       const chunks = [];
@@ -1413,8 +1497,14 @@ const server = createServer(async (req, res) => {
         json(res, 400, { error: "不支持的扩展名" });
         return;
       }
-      const newAbs = path.join(NOTES_DIR, `${newBaseName}${ext}`);
-      const newId = `../相关文档/设计笔记/${newBaseName}${ext}`;
+      const parentDir = path.dirname(oldAbs);
+      const newAbs = path.join(parentDir, `${newBaseName}${ext}`);
+      const relToNotes = path.relative(path.normalize(NOTES_DIR), path.normalize(newAbs));
+      if (relToNotes.startsWith("..") || path.isAbsolute(relToNotes)) {
+        json(res, 400, { error: "非法目标路径" });
+        return;
+      }
+      const newId = designNoteIdFromRelPosix(relToNotes.replace(/\\/g, "/"));
       try {
         await fs.access(oldAbs);
       } catch (accErr) {
@@ -1500,6 +1590,113 @@ const server = createServer(async (req, res) => {
         }
       }
       json(res, 200, { ok: true });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/design-notes/save-png") {
+    try {
+      const body = await readJsonBody(req);
+      const rawBase =
+        typeof body.baseName === "string"
+          ? body.baseName
+          : typeof body.filename === "string"
+            ? body.filename
+            : "";
+      const baseName = sanitizeDesignNoteBasename(rawBase.replace(/\.png$/i, "").trim());
+      const subDirRaw =
+        typeof body.subDir === "string"
+          ? body.subDir
+          : typeof body.relativeDir === "string"
+            ? body.relativeDir
+            : "";
+      const dirSegments = sanitizeDesignNoteRelDirSegments(subDirRaw);
+      let rawB64 = typeof body.pngBase64 === "string" ? body.pngBase64 : "";
+      if (typeof rawB64 === "string" && rawB64.includes(",")) {
+        rawB64 = rawB64.split(",").pop() ?? "";
+      }
+      const overwrite = Boolean(body.overwrite);
+      if (!baseName) {
+        json(res, 400, { error: "文件名无效" });
+        return;
+      }
+      if (!rawB64 || !rawB64.trim()) {
+        json(res, 400, { error: "缺少图片数据" });
+        return;
+      }
+      let buf;
+      try {
+        buf = Buffer.from(String(rawB64).trim(), "base64");
+      } catch {
+        json(res, 400, { error: "无效的 base64" });
+        return;
+      }
+      if (!buf.length) {
+        json(res, 400, { error: "图片数据为空" });
+        return;
+      }
+      if (buf.length > 25 * 1024 * 1024) {
+        json(res, 413, { error: "文件过大（最大 25MB）" });
+        return;
+      }
+      await fs.mkdir(NOTES_DIR, { recursive: true });
+      const targetDir =
+        dirSegments.length > 0 ? path.join(NOTES_DIR, ...dirSegments) : NOTES_DIR;
+      await fs.mkdir(targetDir, { recursive: true });
+      const abs = path.join(targetDir, `${baseName}.png`);
+      const relCheck = path.relative(path.normalize(NOTES_DIR), path.normalize(abs));
+      if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
+        json(res, 400, { error: "非法保存路径" });
+        return;
+      }
+      try {
+        await fs.access(abs);
+        if (!overwrite) {
+          json(res, 409, { error: "文件已存在", exists: true });
+          return;
+        }
+      } catch (accErr) {
+        if (!(accErr && typeof accErr === "object" && "code" in accErr && accErr.code === "ENOENT")) {
+          throw accErr;
+        }
+      }
+      await fs.writeFile(abs, buf);
+      const relPosix = path.relative(NOTES_DIR, abs).replace(/\\/g, "/");
+      const id = designNoteIdFromRelPosix(relPosix);
+      json(res, 200, { ok: true, id, baseName, subDir: dirSegments.join("/") });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  /** 在「设计笔记」下创建子文件夹（与新建图表同名归类）；路径段经 sanitize，可多段如 a/b */
+  if (req.method === "POST" && req.url === "/api/design-notes/mkdir") {
+    try {
+      const body = await readJsonBody(req);
+      const raw =
+        typeof body.relativeDir === "string"
+          ? body.relativeDir
+          : typeof body.folderName === "string"
+            ? body.folderName
+            : "";
+      const segments = sanitizeDesignNoteRelDirSegments(raw);
+      if (!segments.length) {
+        json(res, 400, { error: "文件夹路径无效" });
+        return;
+      }
+      await fs.mkdir(NOTES_DIR, { recursive: true });
+      const targetDir = path.join(NOTES_DIR, ...segments);
+      const relProbe = path.relative(path.normalize(NOTES_DIR), path.normalize(targetDir));
+      if (relProbe.startsWith("..") || path.isAbsolute(relProbe)) {
+        json(res, 400, { error: "非法路径" });
+        return;
+      }
+      await fs.mkdir(targetDir, { recursive: true });
+      const relativePath = relProbe.replace(/\\/g, "/");
+      json(res, 200, { ok: true, relativePath });
     } catch (err) {
       json(res, 500, { error: err instanceof Error ? err.message : String(err) });
     }

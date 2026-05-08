@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } from "electron";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +7,104 @@ const __dirname$1 = path.dirname(fileURLToPath(import.meta.url));
 process.env.APP_ROOT = path.join(__dirname$1, "..");
 const RENDERER_DIST = path.join(process.env.APP_ROOT, "dist");
 const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
+const TRAY_FALLBACK_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+function resolveTrayIcon() {
+  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
+  const icoCandidates = [
+    path.join(root, "public", "favicon.ico"),
+    path.join(root, "dist", "favicon.ico")
+  ];
+  const svgCandidates = process.platform === "win32" ? [] : [
+    path.join(root, "public", "favicon.svg"),
+    path.join(root, "dist", "favicon.svg")
+  ];
+  for (const p of [...icoCandidates, ...svgCandidates]) {
+    if (!existsSync(p)) {
+      continue;
+    }
+    try {
+      let img = nativeImage.createFromPath(p);
+      if (img.isEmpty()) {
+        continue;
+      }
+      if (process.platform === "win32") {
+        const { width, height } = img.getSize();
+        if (width > 32 || height > 32) {
+          img = img.resize({ width: 16, height: 16 });
+        }
+      }
+      return img;
+    } catch {
+    }
+  }
+  return nativeImage.createFromBuffer(Buffer.from(TRAY_FALLBACK_PNG_BASE64, "base64"));
+}
+function resolveWindowIconPath() {
+  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
+  const candidates = [
+    path.join(root, "public", "favicon.ico"),
+    path.join(root, "dist", "favicon.ico")
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      return p;
+    }
+  }
+  return void 0;
+}
+function showMainWindow() {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) {
+    return;
+  }
+  win.show();
+  win.setSkipTaskbar(false);
+  if (win.isMinimized()) {
+    win.restore();
+  }
+  win.focus();
+}
+function hideToTray() {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) {
+    return;
+  }
+  win.hide();
+  win.setSkipTaskbar(true);
+}
+function setupTray() {
+  if (tray) {
+    return;
+  }
+  const icon = resolveTrayIcon();
+  tray = new Tray(icon);
+  tray.setToolTip(app.name || "应用");
+  tray.on("click", () => {
+    showMainWindow();
+  });
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "显示主窗口", click: () => showMainWindow() },
+      { type: "separator" },
+      {
+        label: "退出",
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        }
+      }
+    ])
+  );
+}
+function destroyTray() {
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+}
 function resolveSafePath(requested) {
   const resolved = path.resolve(requested);
   return resolved;
@@ -18,31 +117,90 @@ function appCacheFilePath(key) {
   const safe = key.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 180) || "key";
   return path.join(app.getPath("userData"), APP_CACHE_SUBDIR, `${safe}.json`);
 }
+function attachWindowToTray(win) {
+  win.on("close", (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      hideToTray();
+    }
+  });
+  if (process.platform !== "darwin") {
+    win.on("minimize", () => {
+      hideToTray();
+    });
+  }
+}
+const DETACHED_WINDOW_TABS = /* @__PURE__ */ new Set(["swCommands"]);
+function loadRendererInto(win, query) {
+  if (VITE_DEV_SERVER_URL) {
+    const u = new URL(VITE_DEV_SERVER_URL);
+    for (const [k, v] of Object.entries(query)) {
+      u.searchParams.set(k, v);
+    }
+    void win.loadURL(u.toString());
+  } else {
+    void win.loadFile(path.join(RENDERER_DIST, "index.html"), { query });
+  }
+}
 function createWindow() {
+  const iconPath = resolveWindowIconPath();
   const win = new BrowserWindow({
-    width: 1280,
+    ...iconPath ? { icon: iconPath } : {},
+    width: 580,
     height: 800,
+    /** 主窗口始终在其他窗口之上（便于与 SolidWorks 等并排对照） */
+    alwaysOnTop: true,
     webPreferences: {
-      preload: path.join(__dirname$1, "preload.mjs"),
+      preload: path.join(__dirname$1, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false
     }
   });
-  if (VITE_DEV_SERVER_URL) {
-    void win.loadURL(VITE_DEV_SERVER_URL);
-  } else {
-    void win.loadFile(path.join(RENDERER_DIST, "index.html"));
+  mainWindow = win;
+  setupTray();
+  attachWindowToTray(win);
+  loadRendererInto(win, {});
+  return win;
+}
+function openDetachedWindow(initialTab) {
+  if (!DETACHED_WINDOW_TABS.has(initialTab)) {
+    return;
   }
+  const iconPath = resolveWindowIconPath();
+  const win = new BrowserWindow({
+    ...iconPath ? { icon: iconPath } : {},
+    width: 640,
+    height: 820,
+    alwaysOnTop: true,
+    title: "SW 命令",
+    webPreferences: {
+      preload: path.join(__dirname$1, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+  loadRendererInto(win, { initialTab, detached: "1" });
 }
 app.whenReady().then(() => {
   createWindow();
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    } else {
+      showMainWindow();
+    }
   });
 });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
+});
+app.on("before-quit", () => {
+  isQuitting = true;
+});
+app.on("will-quit", () => {
+  destroyTray();
 });
 ipcMain.handle("fs:readText", async (_e, filePath) => {
   const p = resolveSafePath(String(filePath));
@@ -52,6 +210,11 @@ ipcMain.handle("fs:writeText", async (_e, filePath, content) => {
   const p = resolveSafePath(String(filePath));
   await ensureParentDir(p);
   await fs.writeFile(p, String(content), "utf8");
+});
+ipcMain.handle("fs:writeBinary", async (_e, filePath, base64) => {
+  const p = resolveSafePath(String(filePath));
+  await ensureParentDir(p);
+  await fs.writeFile(p, Buffer.from(String(base64), "base64"));
 });
 ipcMain.handle("dialog:openFile", async (_e, options) => {
   const res = await dialog.showOpenDialog({
@@ -128,6 +291,9 @@ function swPluginBridgePostUrl() {
 function swPluginHttpBase() {
   return swPluginBridgePostUrl().replace(/\/$/, "");
 }
+ipcMain.handle("window:openDetached", (_e, tab) => {
+  openDetachedWindow(String(tab ?? ""));
+});
 ipcMain.handle("sw-toolbar:drain", async () => {
   if (process.platform !== "win32") {
     return [];

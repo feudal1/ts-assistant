@@ -6,6 +6,7 @@ import {
   removeAppCache,
   writeAppCache,
 } from "./appLocalCache";
+import { getElectronApi, isElectron } from "./electronApi";
 
 type AssetNode = {
   id: string;
@@ -14,6 +15,16 @@ type AssetNode = {
   content: string;
   url?: string;
 };
+
+/** 画布上的素材节点：文件素材或指向其它「动作/图表」的引用 */
+type BoardMaterialNode =
+  | AssetNode
+  | {
+      id: string;
+      title: string;
+      kind: "canvas";
+      targetCanvasId: string;
+    };
 
 type ManualEdge = {
   id: string;
@@ -27,6 +38,10 @@ type CanvasData = {
   id: string;
   name: string;
   placedNodes: Record<string, { x: number; y: number }>;
+  /** 子图表节点：点击进入对应动作，可用工具栏「返回上一级」回到来源图表 */
+  placedCanvasRefs?: Record<string, { targetCanvasId: string; x: number; y: number }>;
+  /** 与本动作绑定的「设计笔记」子文件夹（相对路径，正斜杠）；新建图表时在磁盘创建 */
+  designNoteFolderRel?: string;
   manualEdges: ManualEdge[];
   nodeSize: NodeSize;
   groupNames: Record<string, string>;
@@ -38,7 +53,7 @@ type GraphCachePayload = {
   activeCanvasId: string;
   selectedId: string | null;
   canvases: CanvasData[];
-  /** 每个素材最多可放置到多少个画布（同一画布仍只能放一份）；缺省为 1 */
+  /** 每个素材最多可放置到多少个动作（同一动作仍只能放一份）；缺省为 1 */
   assetUseLimits?: Record<string, number>;
 };
 
@@ -50,23 +65,49 @@ const STORAGE_SIZE_KEY = "design-note-node-size-v1";
 const GRAPH_API_URL = import.meta.env.VITE_GRAPH_API_URL?.trim() ?? "";
 const AUTO_SYNC_DEBOUNCE_MS = 1200;
 
-const RAW_TXT = import.meta.glob("../相关文档/设计笔记/*.txt", {
+const RAW_TXT = import.meta.glob("../相关文档/设计笔记/**/*.txt", {
   eager: true,
   query: "?raw",
   import: "default",
 }) as Record<string, string>;
 
-const RAW_PNG = import.meta.glob("../相关文档/设计笔记/*.png", {
+const RAW_PNG = import.meta.glob("../相关文档/设计笔记/**/*.png", {
   eager: true,
   import: "default",
 }) as Record<string, string>;
 
-/** 素材展示名：去掉最后一个后缀（与 chat-proxy 注入 AI 的「设计笔记」文件名规则一致） */
+const DESIGN_NOTE_ID_PREFIX = "../相关文档/设计笔记/";
+
+/** 素材展示名：子路径 + 主文件名（与注入 AI 的笔记列表规则一致，便于区分子文件夹） */
 function normalizeTitle(pathStr: string) {
-  const file = pathStr.split(/[/\\]/).pop() ?? pathStr;
-  const dot = file.lastIndexOf(".");
-  if (dot <= 0) return file;
-  return file.slice(0, dot);
+  const rel = pathStr.includes(DESIGN_NOTE_ID_PREFIX)
+    ? pathStr.slice(DESIGN_NOTE_ID_PREFIX.length)
+    : (pathStr.split(/[/\\]/).pop() ?? pathStr);
+  const dot = rel.lastIndexOf(".");
+  const withoutExt = dot > 0 ? rel.slice(0, dot) : rel;
+  return withoutExt.replace(/\\/g, "/");
+}
+
+/** 素材列表分组标签：根目录文件与其它子文件夹 */
+function folderLabelForAssetId(id: string): string {
+  if (!id.startsWith(DESIGN_NOTE_ID_PREFIX)) {
+    return "其它";
+  }
+  const rest = id.slice(DESIGN_NOTE_ID_PREFIX.length);
+  const slash = rest.lastIndexOf("/");
+  if (slash <= 0) {
+    return "根目录";
+  }
+  return rest.slice(0, slash).replace(/\//g, " / ");
+}
+
+function sortFolderKeys(a: string, b: string) {
+  const score = (k: string) => (k === "根目录" ? 0 : k === "其它" ? 2 : 1);
+  const d = score(a) - score(b);
+  if (d !== 0) {
+    return d;
+  }
+  return a.localeCompare(b, "zh-CN");
 }
 
 /** 构建时扫描 glob；新建/删除磁盘素材后需重新 build 才能反映，因此配置了代理时会改用 /api/design-notes/list */
@@ -237,11 +278,101 @@ function isValidEdge(edge: ManualEdge, nodeIdSet: Set<string>) {
   return nodeIdSet.has(edge.source) && nodeIdSet.has(edge.target) && edge.source !== edge.target;
 }
 
+function boardNodeIdSetForCanvas(c: CanvasData): Set<string> {
+  return new Set([
+    ...Object.keys(c.placedNodes ?? {}),
+    ...Object.keys(c.placedCanvasRefs ?? {}),
+  ]);
+}
+
+function sanitizePlacedCanvasRefs(
+  raw: unknown,
+  canvasIds: Set<string>,
+): Record<string, { targetCanvasId: string; x: number; y: number }> {
+  if (!raw || typeof raw !== "object") {
+    return {};
+  }
+  const out: Record<string, { targetCanvasId: string; x: number; y: number }> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof k !== "string" || !k.startsWith("cref-")) {
+      continue;
+    }
+    const o = v as Record<string, unknown>;
+    const tid = typeof o.targetCanvasId === "string" ? o.targetCanvasId : "";
+    if (!canvasIds.has(tid)) {
+      continue;
+    }
+    const x = typeof o.x === "number" && Number.isFinite(o.x) ? o.x : 0;
+    const y = typeof o.y === "number" && Number.isFinite(o.y) ? o.y : 0;
+    out[k] = { targetCanvasId: tid, x, y };
+  }
+  return out;
+}
+
+function createCanvasRefInstanceId() {
+  return `cref-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function normalizeLoadedCanvases(rawCanvases: unknown, assetIdSet: Set<string>): CanvasData[] {
+  if (!Array.isArray(rawCanvases)) {
+    return [];
+  }
+  const canvasIds = new Set<string>();
+  for (const raw of rawCanvases) {
+    if (raw && typeof raw === "object" && typeof (raw as CanvasData).id === "string") {
+      canvasIds.add((raw as CanvasData).id);
+    }
+  }
+  const result: CanvasData[] = [];
+  for (const raw of rawCanvases) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const item = raw as Partial<CanvasData>;
+    if (!item.id || !item.name) {
+      continue;
+    }
+    const placedCanvasRefs = sanitizePlacedCanvasRefs(item.placedCanvasRefs, canvasIds);
+    const placedNodes = Object.fromEntries(
+      Object.entries(item.placedNodes ?? {}).filter(([id]) => assetIdSet.has(id)),
+    ) as Record<string, { x: number; y: number }>;
+    const nodeSize =
+      item.nodeSize === "small" || item.nodeSize === "medium" || item.nodeSize === "large"
+        ? item.nodeSize
+        : "medium";
+    const groupNames =
+      item.groupNames && typeof item.groupNames === "object"
+        ? (item.groupNames as Record<string, string>)
+        : {};
+    const designNoteFolderRel =
+      typeof item.designNoteFolderRel === "string" && item.designNoteFolderRel.trim()
+        ? item.designNoteFolderRel.trim()
+        : undefined;
+    const draft: CanvasData = {
+      id: item.id,
+      name: item.name,
+      placedNodes,
+      placedCanvasRefs,
+      designNoteFolderRel,
+      manualEdges: item.manualEdges ?? [],
+      nodeSize,
+      groupNames,
+    };
+    const bid = boardNodeIdSetForCanvas(draft);
+    const manualEdges = (item.manualEdges ?? []).filter(
+      (edge) => bid.has(edge.source) && bid.has(edge.target) && edge.source !== edge.target,
+    );
+    result.push({ ...draft, manualEdges });
+  }
+  return result;
+}
+
 function createCanvas(name: string): CanvasData {
   return {
     id: `canvas-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     name,
     placedNodes: {},
+    placedCanvasRefs: {},
     manualEdges: [],
     nodeSize: "medium",
     groupNames: {},
@@ -254,6 +385,146 @@ function buildGroupKey(nodeIds: string[]) {
 
 function sanitizeFilenameSegment(name: string) {
   return name.replace(/[/\\?%*:|"<>]/g, "_").trim().slice(0, 80);
+}
+
+function blobToBase64Raw(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result ?? "");
+      const i = s.indexOf(",");
+      resolve(i >= 0 ? s.slice(i + 1) : s);
+    };
+    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function wrapLinesForCanvas(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = [];
+  for (const para of text.split(/\n/)) {
+    let remaining = para;
+    while (remaining.length) {
+      let line = "";
+      for (const ch of remaining) {
+        const next = line + ch;
+        if (ctx.measureText(next).width <= maxWidth) {
+          line = next;
+        } else {
+          break;
+        }
+      }
+      if (!line && remaining.length) {
+        line = remaining[0] ?? "";
+        remaining = remaining.slice(1);
+      } else {
+        remaining = remaining.slice(line.length);
+      }
+      lines.push(line);
+      if (lines.length > 48) {
+        return lines;
+      }
+    }
+  }
+  return lines;
+}
+
+function buildCompositeScreenshotCanvas(
+  shot: HTMLCanvasElement,
+  actionName: string,
+  imageTitle: string,
+  caption: string,
+): HTMLCanvasElement {
+  const pad = 14;
+  const maxShotW = 1280;
+  const titleFont =
+    '600 14px system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
+  const bodyFont =
+    '13px system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
+
+  const scratch = document.createElement("canvas");
+  const measure = scratch.getContext("2d")!;
+  measure.font = bodyFont;
+  const maxTextW = maxShotW;
+  const captionLines = caption.trim() ? wrapLinesForCanvas(measure, caption.trim(), maxTextW) : [];
+
+  const lineHeightTitle = 20;
+  const lineHeightBody = 19;
+  let headerBottom =
+    pad + lineHeightTitle * 2 + (captionLines.length ? 8 + captionLines.length * lineHeightBody : 0);
+
+  const iw = shot.width;
+  const ih = shot.height;
+  const dw = Math.min(maxShotW, iw);
+  const dh = (ih / iw) * dw;
+  const outW = Math.round(Math.max(dw + pad * 2, 360));
+  const outH = Math.round(headerBottom + 12 + dh + pad);
+
+  const out = document.createElement("canvas");
+  out.width = outW;
+  out.height = outH;
+  const ctx = out.getContext("2d")!;
+  ctx.fillStyle = "#f4f4f5";
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.fillStyle = "#111827";
+  let y = pad + 14;
+  ctx.font = titleFont;
+  ctx.fillText(`动作：${actionName}`, pad, y);
+  y += lineHeightTitle;
+  ctx.fillText(`图片名称：${imageTitle}`, pad, y);
+  y += lineHeightTitle;
+  if (captionLines.length) {
+    ctx.font = bodyFont;
+    for (const line of captionLines) {
+      ctx.fillText(line, pad, y);
+      y += lineHeightBody;
+    }
+  }
+  const imageTop = y + 10;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(pad, imageTop, dw, dh);
+  ctx.drawImage(shot, 0, 0, iw, ih, pad, imageTop, dw, dh);
+  return out;
+}
+
+function cropVideoFrameFromClientRect(
+  video: HTMLVideoElement,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): HTMLCanvasElement | null {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const vr = video.getBoundingClientRect();
+  if (!vw || !vh) {
+    return null;
+  }
+  const scaleX = vw / vr.width;
+  const scaleY = vh / vr.height;
+  const rx0 = Math.min(minX, maxX);
+  const ry0 = Math.min(minY, maxY);
+  const rx1 = Math.max(minX, maxX);
+  const ry1 = Math.max(minY, maxY);
+  const ix0 = (rx0 - vr.left) * scaleX;
+  const iy0 = (ry0 - vr.top) * scaleY;
+  const ix1 = (rx1 - vr.left) * scaleX;
+  const iy1 = (ry1 - vr.top) * scaleY;
+  const sw = ix1 - ix0;
+  const sh = iy1 - iy0;
+  if (sw < 2 || sh < 2) {
+    return null;
+  }
+  const sx = Math.max(0, Math.min(vw - 1, ix0));
+  const sy = Math.max(0, Math.min(vh - 1, iy0));
+  const sww = Math.max(1, Math.min(vw - sx, sw));
+  const shh = Math.max(1, Math.min(vh - sy, sh));
+  const c = document.createElement("canvas");
+  c.width = Math.round(sww);
+  c.height = Math.round(shh);
+  const ctx = c.getContext("2d")!;
+  ctx.drawImage(video, sx, sy, sww, shh, 0, 0, sww, shh);
+  return c;
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -347,7 +618,7 @@ function wrapFilenameForCaptionCanvas(
   return lines;
 }
 
-/** 用画布生成文件名条（避免 jsPDF 内置字体无法显示中文文件名） */
+/** 用离屏 canvas 生成文件名条（避免 jsPDF 内置字体无法显示中文文件名） */
 function renderFilenameCaptionPng(
   fileName: string,
   maxWidthMm: number,
@@ -498,7 +769,11 @@ export default function DesignKnowledgeGraphPage() {
   }, [nodes]);
   const [canvases, setCanvases] = useState<CanvasData[]>([]);
   const [activeCanvasId, setActiveCanvasId] = useState<string>("");
+  /** 从子图表节点进入下级图表时的上一级动作 id 栈，用于「返回上一级」 */
+  const [canvasNavStack, setCanvasNavStack] = useState<string[]>([]);
   const [pendingSourceId, setPendingSourceId] = useState<string | null>(null);
+  /** 画布工具：默认浏览；连线 / 删除由工具栏两个按钮切换 */
+  const [boardTool, setBoardTool] = useState<"none" | "link" | "delete">("none");
   const [selectedGroupKey, setSelectedGroupKey] = useState<string>("");
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
   const [canvasDialog, setCanvasDialog] = useState<{ mode: "create" | "rename"; value: string } | null>(null);
@@ -514,6 +789,23 @@ export default function DesignKnowledgeGraphPage() {
   >(null);
   const [assetFileOpBusy, setAssetFileOpBusy] = useState(false);
 
+  const [f1DialogOpen, setF1DialogOpen] = useState(false);
+  const [f1Step, setF1Step] = useState<"form" | "crop">("form");
+  const [f1ImageName, setF1ImageName] = useState("");
+  const [f1Caption, setF1Caption] = useState("");
+  const [f1NewCanvas, setF1NewCanvas] = useState(false);
+  const [f1NewCanvasName, setF1NewCanvasName] = useState("");
+  const [f1Overwrite, setF1Overwrite] = useState(false);
+  const [f1SubFolder, setF1SubFolder] = useState("");
+  const [f1Busy, setF1Busy] = useState(false);
+  const [f1CropBox, setF1CropBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(
+    null,
+  );
+  const f1DragRef = useRef<{ active: boolean; x0: number; y0: number } | null>(null);
+  const f1StreamRef = useRef<MediaStream | null>(null);
+  const f1VideoRef = useRef<HTMLVideoElement | null>(null);
+  const finalizeF1Ref = useRef<(c: HTMLCanvasElement) => Promise<void>>(async () => {});
+
   useEffect(() => {
     const nodeIdSet = new Set(nodes.map((item) => item.id));
     let cancelled = false;
@@ -524,23 +816,7 @@ export default function DesignKnowledgeGraphPage() {
         if (raw) {
           const parsed = JSON.parse(raw) as GraphCachePayload;
           setAssetUseLimits(sanitizeAssetUseLimits(parsed.assetUseLimits, nodeIdSet));
-          const safeCanvases = (parsed.canvases ?? [])
-            .map((item) => ({
-              ...item,
-              manualEdges: (item.manualEdges ?? []).filter((edge) => isValidEdge(edge, nodeIdSet)),
-              placedNodes: Object.fromEntries(
-                Object.entries(item.placedNodes ?? {}).filter(([id]) => nodeIdSet.has(id)),
-              ) as Record<string, { x: number; y: number }>,
-              nodeSize:
-                item.nodeSize === "small" || item.nodeSize === "medium" || item.nodeSize === "large"
-                  ? item.nodeSize
-                  : "medium",
-              groupNames:
-                item.groupNames && typeof item.groupNames === "object"
-                  ? (item.groupNames as Record<string, string>)
-                  : {},
-            }))
-            .filter((item) => item.id && item.name);
+          const safeCanvases = normalizeLoadedCanvases(parsed.canvases ?? [], nodeIdSet);
           if (safeCanvases.length > 0) {
             setCanvases(safeCanvases);
             const cachedActiveId = safeCanvases.some((item) => item.id === parsed.activeCanvasId)
@@ -558,23 +834,7 @@ export default function DesignKnowledgeGraphPage() {
         if (legacyCanvasRaw) {
           setAssetUseLimits({});
           const parsed = JSON.parse(legacyCanvasRaw) as CanvasData[];
-          const safeCanvases = parsed
-            .map((item) => ({
-              ...item,
-              manualEdges: (item.manualEdges ?? []).filter((edge) => isValidEdge(edge, nodeIdSet)),
-              placedNodes: Object.fromEntries(
-                Object.entries(item.placedNodes ?? {}).filter(([id]) => nodeIdSet.has(id)),
-              ) as Record<string, { x: number; y: number }>,
-              nodeSize:
-                item.nodeSize === "small" || item.nodeSize === "medium" || item.nodeSize === "large"
-                  ? item.nodeSize
-                  : "medium",
-              groupNames:
-                item.groupNames && typeof item.groupNames === "object"
-                  ? (item.groupNames as Record<string, string>)
-                  : {},
-            }))
-            .filter((item) => item.id && item.name);
+          const safeCanvases = normalizeLoadedCanvases(parsed, nodeIdSet);
           if (safeCanvases.length > 0) {
             const now = Date.now();
             setCanvases(safeCanvases);
@@ -594,7 +854,7 @@ export default function DesignKnowledgeGraphPage() {
         const legacyPlaced = legacyPlacedRaw
           ? (JSON.parse(legacyPlacedRaw) as Record<string, { x: number; y: number }>)
           : {};
-        const first = createCanvas("默认画布");
+        const first = createCanvas("默认动作");
         first.manualEdges = legacyEdges.filter((item) => isValidEdge(item, nodeIdSet));
         first.placedNodes = Object.fromEntries(
           Object.entries(legacyPlaced).filter(([id]) => nodeIdSet.has(id)),
@@ -614,7 +874,7 @@ export default function DesignKnowledgeGraphPage() {
       } catch {
         if (cancelled) return;
         setAssetUseLimits({});
-        const first = createCanvas("默认画布");
+        const first = createCanvas("默认动作");
         setCanvases([first]);
         setActiveCanvasId(first.id);
         setLastSyncedAt(Date.now());
@@ -645,28 +905,46 @@ export default function DesignKnowledgeGraphPage() {
     [canvases, activeCanvasId],
   );
   const placedNodes = activeCanvas?.placedNodes ?? {};
+  const placedCanvasRefs = activeCanvas?.placedCanvasRefs ?? {};
   const manualEdges = activeCanvas?.manualEdges ?? [];
+
+  function boardPosForNode(nodeId: string): { x: number; y: number } | undefined {
+    return placedNodes[nodeId] ?? placedCanvasRefs[nodeId];
+  }
   const nodeSize = activeCanvas?.nodeSize ?? "medium";
   const groupNames = activeCanvas?.groupNames ?? {};
   const graphApiUrl = getGraphApiUrl();
 
   const nodeMap = useMemo(() => new Map(nodes.map((item) => [item.id, item])), [nodes]);
-  const placedNodeList = useMemo(
-    () =>
-      Object.entries(placedNodes)
-        .map(([id, pos]) => {
-          const node = nodeMap.get(id);
-          if (!node) {
-            return null;
-          }
-          return { node, pos };
-        })
-        .filter((item): item is { node: AssetNode; pos: { x: number; y: number } } => item !== null),
-    [placedNodes, nodeMap],
-  );
+  const placedNodeList = useMemo(() => {
+    const list: { node: BoardMaterialNode; pos: { x: number; y: number } }[] = [];
+    for (const [id, pos] of Object.entries(placedNodes)) {
+      const node = nodeMap.get(id);
+      if (!node) {
+        continue;
+      }
+      list.push({ node, pos });
+    }
+    for (const [refId, ref] of Object.entries(placedCanvasRefs)) {
+      const target = canvases.find((c) => c.id === ref.targetCanvasId);
+      if (!target) {
+        continue;
+      }
+      list.push({
+        node: {
+          id: refId,
+          kind: "canvas",
+          title: target.name,
+          targetCanvasId: ref.targetCanvasId,
+        },
+        pos: { x: ref.x, y: ref.y },
+      });
+    }
+    return list;
+  }, [placedNodes, placedCanvasRefs, nodeMap, canvases]);
 
   const groups = useMemo(() => {
-    const placedIds = new Set(Object.keys(placedNodes));
+    const placedIds = new Set([...Object.keys(placedNodes), ...Object.keys(placedCanvasRefs)]);
     const adjacency = new Map<string, Set<string>>();
     for (const edge of manualEdges) {
       if (!placedIds.has(edge.source) || !placedIds.has(edge.target)) {
@@ -707,7 +985,7 @@ export default function DesignKnowledgeGraphPage() {
       ...item,
       name: (groupNames[item.key] || "").trim() || `分组${idx + 1}`,
     }));
-  }, [placedNodes, manualEdges, groupNames]);
+  }, [placedNodes, placedCanvasRefs, manualEdges, groupNames]);
 
   const nodeGroupMap = useMemo(() => {
     const map = new Map<string, { key: string; name: string }>();
@@ -718,6 +996,19 @@ export default function DesignKnowledgeGraphPage() {
     }
     return map;
   }, [groups]);
+
+  const assetsByFolder = useMemo(() => {
+    const m = new Map<string, AssetNode[]>();
+    for (const n of nodes) {
+      const label = folderLabelForAssetId(n.id);
+      if (!m.has(label)) {
+        m.set(label, []);
+      }
+      m.get(label)!.push(n);
+    }
+    const keys = [...m.keys()].sort(sortFolderKeys);
+    return keys.map((folder) => ({ folder, items: m.get(folder)! }));
+  }, [nodes]);
 
   useEffect(() => {
     if (!groups.length) {
@@ -742,6 +1033,12 @@ export default function DesignKnowledgeGraphPage() {
     el.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [selectedId]);
 
+  useEffect(() => {
+    if (boardTool !== "link") {
+      setPendingSourceId(null);
+    }
+  }, [boardTool]);
+
   function updateActiveCanvas(updater: (canvas: CanvasData) => CanvasData) {
     if (!activeCanvas) {
       return;
@@ -757,17 +1054,105 @@ export default function DesignKnowledgeGraphPage() {
     updateActiveCanvas((item) => ({ ...item, manualEdges: updater(item.manualEdges) }));
   }
 
+  function setPlacedCanvasRefs(
+    updater: (
+      prev: Record<string, { targetCanvasId: string; x: number; y: number }>,
+    ) => Record<string, { targetCanvasId: string; x: number; y: number }>,
+  ) {
+    updateActiveCanvas((item) => ({
+      ...item,
+      placedCanvasRefs: updater(item.placedCanvasRefs ?? {}),
+    }));
+  }
+
+  function moveBoardNodePosition(nodeId: string, x: number, y: number) {
+    updateActiveCanvas((item) => {
+      if (item.placedNodes[nodeId]) {
+        return {
+          ...item,
+          placedNodes: { ...item.placedNodes, [nodeId]: { x, y } },
+        };
+      }
+      const ref = item.placedCanvasRefs?.[nodeId];
+      if (ref) {
+        return {
+          ...item,
+          placedCanvasRefs: {
+            ...(item.placedCanvasRefs ?? {}),
+            [nodeId]: { ...ref, x, y },
+          },
+        };
+      }
+      return item;
+    });
+  }
+
+  function enterSubCanvas(targetCanvasId: string) {
+    setCanvasNavStack((prev) => [...prev, activeCanvasId]);
+    setActiveCanvasId(targetCanvasId);
+    setPendingSourceId(null);
+    setBoardTool("none");
+  }
+
+  function popCanvasNav() {
+    setCanvasNavStack((prev) => {
+      if (!prev.length) {
+        return prev;
+      }
+      const parentId = prev[prev.length - 1]!;
+      setActiveCanvasId(parentId);
+      return prev.slice(0, -1);
+    });
+    setPendingSourceId(null);
+    setBoardTool("none");
+  }
+
   function setNodeSize(size: NodeSize) {
     updateActiveCanvas((item) => ({ ...item, nodeSize: size }));
   }
 
   function createNewCanvas(rawName: string) {
-    const name = rawName.trim() || `新画布${canvases.length + 1}`;
+    const name = rawName.trim() || `新动作${canvases.length + 1}`;
     const next = createCanvas(name);
     setCanvases((prev) => [...prev, next]);
     setActiveCanvasId(next.id);
+    setCanvasNavStack([]);
     setSelectedId(null);
     setPendingSourceId(null);
+    setBoardTool("none");
+
+    let folderSeg = sanitizeFilenameSegment(name);
+    if (!folderSeg) {
+      folderSeg = `chart_${next.id.replace(/^canvas-/, "").slice(0, 10)}`;
+    }
+    if (designNotesFsApiUrl) {
+      void (async () => {
+        try {
+          const res = await fetch(`${designNotesFsApiUrl}/mkdir`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ relativeDir: folderSeg }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            relativePath?: string;
+            error?: string;
+          };
+          if (!res.ok) {
+            return;
+          }
+          const rel =
+            typeof data.relativePath === "string" && data.relativePath.trim()
+              ? data.relativePath.trim()
+              : folderSeg;
+          setCanvases((prev) =>
+            prev.map((c) => (c.id === next.id ? { ...c, designNoteFolderRel: rel } : c)),
+          );
+        } catch {
+          // 未启动代理时跳过
+        }
+      })();
+    }
   }
 
   function renameActiveCanvas(rawName: string) {
@@ -782,24 +1167,41 @@ export default function DesignKnowledgeGraphPage() {
     if (!activeCanvas) {
       return;
     }
+    const deletedId = activeCanvas.id;
     if (canvases.length <= 1) {
-      const fallback = createCanvas("默认画布");
+      const fallback = createCanvas("默认动作");
       setCanvases([fallback]);
       setActiveCanvasId(fallback.id);
+      setCanvasNavStack([]);
       setSelectedId(null);
       setPendingSourceId(null);
+      setBoardTool("none");
       return;
     }
     const currentIndex = canvases.findIndex((item) => item.id === activeCanvas.id);
     const nextCanvas = canvases[currentIndex - 1] ?? canvases[currentIndex + 1] ?? canvases[0];
-    setCanvases((prev) => prev.filter((item) => item.id !== activeCanvas.id));
+    setCanvases((prev) =>
+      prev
+        .filter((item) => item.id !== deletedId)
+        .map((c) => {
+          const refs = Object.fromEntries(
+            Object.entries(c.placedCanvasRefs ?? {}).filter(([, v]) => v.targetCanvasId !== deletedId),
+          );
+          const edges = (c.manualEdges ?? []).filter(
+            (e) => e.source !== deletedId && e.target !== deletedId,
+          );
+          return { ...c, placedCanvasRefs: refs, manualEdges: edges };
+        }),
+    );
     setActiveCanvasId(nextCanvas.id);
+    setCanvasNavStack((stack) => stack.filter((id) => id !== deletedId));
     setSelectedId(null);
     setPendingSourceId(null);
+    setBoardTool("none");
   }
 
   function openCreateCanvasDialog() {
-    setCanvasDialog({ mode: "create", value: `新画布${canvases.length + 1}` });
+    setCanvasDialog({ mode: "create", value: `新动作${canvases.length + 1}` });
   }
 
   function openRenameCanvasDialog() {
@@ -821,14 +1223,25 @@ export default function DesignKnowledgeGraphPage() {
     setCanvasDialog(null);
   }
 
-  function getNodeDimensions() {
+  /** 画布上节点占位（正方形）：连线锚点为盒子中心 */
+  function getBoardNodeBoxDimensions() {
     if (nodeSize === "small") {
-      return { width: 110, height: 64 };
+      return { width: 32, height: 32 };
     }
     if (nodeSize === "large") {
-      return { width: 180, height: 128 };
+      return { width: 48, height: 48 };
     }
-    return { width: 140, height: 92 };
+    return { width: 40, height: 40 };
+  }
+
+  function getBoardDotDiameterPx() {
+    if (nodeSize === "small") {
+      return 12;
+    }
+    if (nodeSize === "large") {
+      return 22;
+    }
+    return 16;
   }
 
   function addEdge(sourceId: string, targetId: string) {
@@ -849,6 +1262,21 @@ export default function DesignKnowledgeGraphPage() {
   }
 
   function removePlacedNode(nodeId: string) {
+    if (activeCanvas?.placedCanvasRefs?.[nodeId]) {
+      setPlacedCanvasRefs((prev) => {
+        const next = { ...prev };
+        delete next[nodeId];
+        return next;
+      });
+      setManualEdges((prev) => prev.filter((item) => item.source !== nodeId && item.target !== nodeId));
+      if (pendingSourceId === nodeId) {
+        setPendingSourceId(null);
+      }
+      if (selectedId === nodeId) {
+        setSelectedId(null);
+      }
+      return;
+    }
     setPlacedNodes((prev) => {
       const next = { ...prev };
       delete next[nodeId];
@@ -869,7 +1297,30 @@ export default function DesignKnowledgeGraphPage() {
 
   function onDropToBoard(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
-    const nodeId = event.dataTransfer.getData("text/plain");
+    const raw = event.dataTransfer.getData("text/plain");
+    if (raw.startsWith("canvas-ref:")) {
+      const targetCanvasId = raw.slice("canvas-ref:".length);
+      if (!targetCanvasId || targetCanvasId === activeCanvasId) {
+        return;
+      }
+      if (!canvases.some((c) => c.id === targetCanvasId)) {
+        return;
+      }
+      const refId = createCanvasRefInstanceId();
+      const { width: nodeWidth, height: nodeHeight } = getBoardNodeBoxDimensions();
+      const rect = event.currentTarget.getBoundingClientRect();
+      const x = Math.max(
+        16,
+        Math.min(rect.width - nodeWidth - 8, event.clientX - rect.left - nodeWidth / 2),
+      );
+      const y = Math.max(
+        16,
+        Math.min(rect.height - nodeHeight - 8, event.clientY - rect.top - nodeHeight / 2),
+      );
+      setPlacedCanvasRefs((prev) => ({ ...prev, [refId]: { targetCanvasId, x, y } }));
+      return;
+    }
+    const nodeId = raw;
     if (!nodeId || !nodeMap.has(nodeId)) {
       return;
     }
@@ -881,15 +1332,40 @@ export default function DesignKnowledgeGraphPage() {
     if (placedCount >= limit) {
       return;
     }
-    const { width: nodeWidth, height: nodeHeight } = getNodeDimensions();
+    const { width: nodeWidth, height: nodeHeight } = getBoardNodeBoxDimensions();
     const rect = event.currentTarget.getBoundingClientRect();
     const x = Math.max(16, Math.min(rect.width - nodeWidth - 8, event.clientX - rect.left - nodeWidth / 2));
     const y = Math.max(16, Math.min(rect.height - nodeHeight - 8, event.clientY - rect.top - nodeHeight / 2));
     setPlacedNodes((prev) => ({ ...prev, [nodeId]: { x, y } }));
   }
 
-  function onNodeClick(nodeId: string) {
+  function onBoardNodeActivate(nodeId: string) {
+    const refMeta = activeCanvas?.placedCanvasRefs?.[nodeId];
+    if (refMeta) {
+      if (boardTool === "delete") {
+        removePlacedNode(nodeId);
+        return;
+      }
+      if (boardTool === "link") {
+        onNodeLinkClick(nodeId);
+        return;
+      }
+      enterSubCanvas(refMeta.targetCanvasId);
+      return;
+    }
+    if (boardTool === "delete") {
+      removePlacedNode(nodeId);
+      return;
+    }
+    if (boardTool === "link") {
+      onNodeLinkClick(nodeId);
+      return;
+    }
     setSelectedId(nodeId);
+    const node = nodeMap.get(nodeId);
+    if (node?.kind === "png" && node.url) {
+      setPreviewImage({ url: node.url, title: node.title });
+    }
   }
 
   function onNodeLinkClick(nodeId: string) {
@@ -907,10 +1383,15 @@ export default function DesignKnowledgeGraphPage() {
   }
 
   function clearBoard() {
-    setPlacedNodes(() => ({}));
-    setManualEdges(() => []);
-    updateActiveCanvas((item) => ({ ...item, groupNames: {} }));
+    updateActiveCanvas((item) => ({
+      ...item,
+      placedNodes: {},
+      placedCanvasRefs: {},
+      manualEdges: [],
+      groupNames: {},
+    }));
     setPendingSourceId(null);
+    setBoardTool("none");
     setSelectedGroupKey("");
   }
 
@@ -1007,10 +1488,6 @@ export default function DesignKnowledgeGraphPage() {
     if (event.button !== 0) {
       return;
     }
-    const target = event.target as HTMLElement;
-    if (target.closest(".graph-card-remove") || target.closest(".graph-card-link")) {
-      return;
-    }
     const rect = event.currentTarget.getBoundingClientRect();
     setDraggingNode({
       id: nodeId,
@@ -1030,7 +1507,7 @@ export default function DesignKnowledgeGraphPage() {
         return;
       }
       const boardRect = board.getBoundingClientRect();
-      const { width: nodeWidth, height: nodeHeight } = getNodeDimensions();
+      const { width: nodeWidth, height: nodeHeight } = getBoardNodeBoxDimensions();
       const x = Math.max(
         16,
         Math.min(boardRect.width - nodeWidth - 8, event.clientX - boardRect.left - activeDrag.offsetX),
@@ -1039,7 +1516,7 @@ export default function DesignKnowledgeGraphPage() {
         16,
         Math.min(boardRect.height - nodeHeight - 8, event.clientY - boardRect.top - activeDrag.offsetY),
       );
-      setPlacedNodes((prev) => ({ ...prev, [activeDrag.id]: { x, y } }));
+      moveBoardNodePosition(activeDrag.id, x, y);
     }
     function onPointerUp() {
       setDraggingNode(null);
@@ -1187,23 +1664,7 @@ export default function DesignKnowledgeGraphPage() {
       const payload = JSON.parse(text) as GraphCachePayload;
       const nodeIdSet = new Set(nodes.map((item) => item.id));
       setAssetUseLimits(sanitizeAssetUseLimits(payload.assetUseLimits, nodeIdSet));
-      const safeCanvases = (payload.canvases ?? [])
-        .map((item) => ({
-          ...item,
-          manualEdges: (item.manualEdges ?? []).filter((edge) => isValidEdge(edge, nodeIdSet)),
-          placedNodes: Object.fromEntries(
-            Object.entries(item.placedNodes ?? {}).filter(([id]) => nodeIdSet.has(id)),
-          ) as Record<string, { x: number; y: number }>,
-          nodeSize:
-            item.nodeSize === "small" || item.nodeSize === "medium" || item.nodeSize === "large"
-              ? item.nodeSize
-              : "medium",
-          groupNames:
-            item.groupNames && typeof item.groupNames === "object"
-              ? (item.groupNames as Record<string, string>)
-              : {},
-        }))
-        .filter((item) => item.id && item.name);
+      const safeCanvases = normalizeLoadedCanvases(payload.canvases ?? [], nodeIdSet);
       if (!safeCanvases.length) {
         if (!silent) {
           setRemoteSyncStatus("项目文件为空，未导入内容");
@@ -1260,6 +1721,267 @@ export default function DesignKnowledgeGraphPage() {
     };
   }, [canvases, activeCanvasId, selectedId, assetUseLimits, graphApiUrl]);
 
+  function stopF1CaptureStream() {
+    const s = f1StreamRef.current;
+    if (s) {
+      for (const t of s.getTracks()) {
+        t.stop();
+      }
+    }
+    f1StreamRef.current = null;
+    const v = f1VideoRef.current;
+    if (v) {
+      v.srcObject = null;
+    }
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.code !== "F1" && event.key !== "F1") {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (f1Busy || assetFileOpBusy) {
+        return;
+      }
+      if (f1Step === "crop") {
+        return;
+      }
+      if (f1DialogOpen) {
+        return;
+      }
+      const stamp = new Date();
+      const suggest = `截图-${stamp.getMonth() + 1}${String(stamp.getDate()).padStart(2, "0")}-${String(
+        stamp.getHours(),
+      ).padStart(2, "0")}${String(stamp.getMinutes()).padStart(2, "0")}`;
+      setF1ImageName(suggest);
+      setF1Caption("");
+      setF1NewCanvas(false);
+      setF1NewCanvasName(suggest);
+      setF1Overwrite(false);
+      setF1SubFolder(activeCanvas?.designNoteFolderRel ?? "");
+      setF1Step("form");
+      setF1DialogOpen(true);
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [f1Busy, assetFileOpBusy, f1Step, f1DialogOpen, activeCanvas?.designNoteFolderRel]);
+
+  useEffect(() => {
+    if (f1Step !== "crop" || !f1StreamRef.current) {
+      return;
+    }
+    const v = f1VideoRef.current;
+    const stream = f1StreamRef.current;
+    if (v && stream) {
+      v.srcObject = stream;
+      void v.play().catch(() => {});
+    }
+  }, [f1Step]);
+
+  async function finalizeF1Screenshot(cropped: HTMLCanvasElement) {
+    const base = sanitizeFilenameSegment(f1ImageName.replace(/\.png$/i, "").trim());
+    if (!base) {
+      window.alert("请输入有效的图片名称。");
+      return;
+    }
+    const actionLabel = f1NewCanvas
+      ? f1NewCanvasName.trim() || base
+      : activeCanvas?.name ?? "";
+    setF1Busy(true);
+    try {
+      if (f1NewCanvas) {
+        createNewCanvas(f1NewCanvasName.trim() || base);
+      }
+      const composite = buildCompositeScreenshotCanvas(cropped, actionLabel, base, f1Caption);
+      const blob: Blob | null = await new Promise((resolve) =>
+        composite.toBlob((b) => resolve(b), "image/png", 0.92),
+      );
+      if (!blob) {
+        window.alert("生成图片失败。");
+        return;
+      }
+      const b64 = await blobToBase64Raw(blob);
+      if (designNotesFsApiUrl) {
+        let res = await fetch(`${designNotesFsApiUrl}/save-png`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            baseName: base,
+            pngBase64: b64,
+            overwrite: f1Overwrite,
+            subDir: f1SubFolder.trim() || undefined,
+          }),
+        });
+        let data = (await res.json().catch(() => ({}))) as { error?: string; exists?: boolean };
+        if (res.status === 409 && data.exists && !f1Overwrite) {
+          const ok = window.confirm(`文件「${base}.png」已存在，是否覆盖？`);
+          if (!ok) {
+            return;
+          }
+          res = await fetch(`${designNotesFsApiUrl}/save-png`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              baseName: base,
+              pngBase64: b64,
+              overwrite: true,
+              subDir: f1SubFolder.trim() || undefined,
+            }),
+          });
+          data = (await res.json().catch(() => ({}))) as { error?: string };
+        }
+        if (!res.ok) {
+          window.alert(data.error ?? `保存失败（HTTP ${res.status}）`);
+          return;
+        }
+        setF1DialogOpen(false);
+        window.location.reload();
+        return;
+      }
+      const api = getElectronApi();
+      if (isElectron() && api?.writeBinaryFile) {
+        const picked = await api.saveFile({
+          title: "保存截图到设计笔记",
+          defaultFilename: `${base}.png`,
+          filters: [{ name: "PNG 图片", extensions: ["png"] }],
+        });
+        if (!picked) {
+          return;
+        }
+        await api.writeBinaryFile(picked, b64);
+        window.alert(`已保存：\n${picked}`);
+        setF1DialogOpen(false);
+        window.location.reload();
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${base}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+      window.alert(
+        "当前未连接本地代理，已触发浏览器下载。请将文件放入项目的「相关文档/设计笔记」文件夹后刷新页面。",
+      );
+      setF1DialogOpen(false);
+    } finally {
+      setF1Busy(false);
+    }
+  }
+
+  finalizeF1Ref.current = finalizeF1Screenshot;
+
+  useEffect(() => {
+    if (f1Step !== "crop") {
+      return;
+    }
+    function onMove(event: PointerEvent) {
+      const d = f1DragRef.current;
+      if (!d?.active) {
+        return;
+      }
+      setF1CropBox({ x0: d.x0, y0: d.y0, x1: event.clientX, y1: event.clientY });
+    }
+    function onUp(event: PointerEvent) {
+      const d = f1DragRef.current;
+      if (!d?.active) {
+        return;
+      }
+      f1DragRef.current = null;
+      const video = f1VideoRef.current;
+      const x1 = event.clientX;
+      const y1 = event.clientY;
+      const box = { x0: d.x0, y0: d.y0, x1, y1 };
+      setF1CropBox(box);
+      if (!video) {
+        stopF1CaptureStream();
+        setF1Step("form");
+        return;
+      }
+      const w = Math.abs(box.x1 - box.x0);
+      const h = Math.abs(box.y1 - box.y0);
+      if (w < 6 || h < 6) {
+        window.alert("框选区域过小，请重试。");
+        stopF1CaptureStream();
+        setF1Step("form");
+        setF1CropBox(null);
+        return;
+      }
+      const cropped = cropVideoFrameFromClientRect(video, box.x0, box.y0, box.x1, box.y1);
+      stopF1CaptureStream();
+      setF1Step("form");
+      setF1CropBox(null);
+      if (!cropped) {
+        window.alert("无法截取画面，请重试。");
+        return;
+      }
+      void finalizeF1Ref.current(cropped);
+    }
+    function onEsc(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        stopF1CaptureStream();
+        setF1Step("form");
+        setF1CropBox(null);
+        f1DragRef.current = null;
+      }
+    }
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [f1Step]);
+
+  async function startF1ScreenCrop() {
+    const base = sanitizeFilenameSegment(f1ImageName.replace(/\.png$/i, "").trim());
+    if (!base) {
+      window.alert("请先填写图片名称。");
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      window.alert("当前环境不支持屏幕截取（需要 HTTPS 或 localhost，且浏览器允许屏幕共享）。");
+      return;
+    }
+    setF1Busy(true);
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      f1StreamRef.current = stream;
+      const vt = stream.getVideoTracks()[0];
+      if (vt) {
+        vt.addEventListener("ended", () => {
+          stopF1CaptureStream();
+          setF1Step("form");
+          setF1CropBox(null);
+          f1DragRef.current = null;
+        });
+      }
+      setF1CropBox(null);
+      setF1Step("crop");
+    } catch {
+      window.alert("已取消或未授权屏幕共享。");
+    } finally {
+      setF1Busy(false);
+    }
+  }
+
+  function closeF1Dialog() {
+    if (f1Busy) {
+      return;
+    }
+    stopF1CaptureStream();
+    setF1Step("form");
+    setF1CropBox(null);
+    f1DragRef.current = null;
+    setF1DialogOpen(false);
+  }
+
   if (!activeCanvas) {
     return null;
   }
@@ -1267,7 +1989,7 @@ export default function DesignKnowledgeGraphPage() {
   return (
     <div className="graph-shell graph-shell--manual">
       <section className="graph-side-panel">
-        <h3>素材列表（png + txt）</h3>
+        <h3>素材列表（按子文件夹分组）</h3>
         {designNotesFsApiUrl ? (
           <p className="toolbar-muted graph-note-fs-hint">
             选中素材后可「重命名本地文件」或「删除本地文件」（同步改磁盘与图谱缓存，完成后会自动刷新页面）。
@@ -1277,8 +1999,12 @@ export default function DesignKnowledgeGraphPage() {
             配置 VITE_GRAPH_API_URL 或 VITE_CHAT_API_URL 并启动本地代理后，可重命名 / 删除「相关文档/设计笔记」下的素材文件。
           </p>
         )}
-        <ul className="graph-note-list">
-          {nodes.map((item) => (
+        <div className="graph-note-list-root">
+          {assetsByFolder.map(({ folder, items }) => (
+            <div key={folder} className="graph-note-folder-block">
+              <div className="graph-note-folder-label">{folder}</div>
+              <ul className="graph-note-list">
+                {items.map((item) => (
             (() => {
               const placedCount = countAssetPlacements(canvases, item.id);
               const limit = getAssetUseLimit(assetUseLimits, item.id);
@@ -1334,7 +2060,7 @@ export default function DesignKnowledgeGraphPage() {
                   >
                     −
                   </button>
-                  <span className="graph-note-limit-value" title="已用画布数 / 可用总次数">
+                  <span className="graph-note-limit-value" title="已用动作数 / 可用总次数">
                     {placedCount}/{limit}
                   </span>
                   <button
@@ -1348,8 +2074,10 @@ export default function DesignKnowledgeGraphPage() {
                   </button>
                 </div>
               </div>
-              {usedByCurrentCanvas ? <div className="toolbar-muted">已在当前画布使用</div> : null}
-              {usedByOtherCanvas ? <div className="toolbar-muted">已在其他画布使用（仍可拖到未使用的画布）</div> : null}
+              {usedByCurrentCanvas ? <div className="toolbar-muted">已在当前动作使用</div> : null}
+              {usedByOtherCanvas ? (
+                <div className="toolbar-muted">已在其他动作使用（仍可拖到未使用的动作）</div>
+              ) : null}
               {isSelected ? (
                 <div className="graph-note-inline-detail">
                   <h4>{item.title}</h4>
@@ -1381,7 +2109,19 @@ export default function DesignKnowledgeGraphPage() {
                   {item.kind === "txt" ? (
                     <p>{item.content || "该文本为空。"}</p>
                   ) : item.url ? (
-                    <img className="graph-preview-image" src={item.url} alt={item.title} />
+                    <div className="graph-note-png-preview">
+                      <p className="toolbar-muted">图片素材：默认仅显示文字，点击下方可预览。</p>
+                      <button
+                        type="button"
+                        className="graph-note-preview-image-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPreviewImage({ url: item.url!, title: item.title });
+                        }}
+                      >
+                        查看图片
+                      </button>
+                    </div>
                   ) : (
                     <p>图片地址读取失败。</p>
                   )}
@@ -1390,15 +2130,45 @@ export default function DesignKnowledgeGraphPage() {
             </li>
               );
             })()
+                ))}
+              </ul>
+            </div>
           ))}
-        </ul>
+          <h4 className="graph-subchart-heading">子图表</h4>
+          <p className="toolbar-muted graph-note-fs-hint graph-subchart-hint">
+            将其它动作拖到画布显示为菱形节点；浏览模式下点击节点进入该图表，工具栏「返回上一级」可回到来源图表。
+          </p>
+          <ul className="graph-note-list graph-note-subchart-list">
+            {canvases.filter((c) => c.id !== activeCanvasId).length === 0 ? (
+              <li className="toolbar-muted graph-subchart-empty">暂无其它动作（请先新建动作）</li>
+            ) : (
+              canvases
+                .filter((c) => c.id !== activeCanvasId)
+                .map((c) => (
+                  <li
+                    key={c.id}
+                    className="graph-subchart-item"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData("text/plain", `canvas-ref:${c.id}`);
+                    }}
+                  >
+                    <span className="graph-subchart-icon" aria-hidden>
+                      ◇
+                    </span>
+                    {c.name}
+                  </li>
+                ))
+            )}
+          </ul>
+        </div>
       </section>
 
       <section className="graph-canvas-panel">
         <div className="graph-panel-title">
-          图表画布（拖入素材生成节点）
+          图表动作（拖入素材生成节点）
           <span className="toolbar-muted">
-            画布：{activeCanvas.name}，已放置 {placedNodeList.length} 个节点 / 关系 {manualEdges.length} 条（自动保存）
+            动作：{activeCanvas.name}，已放置 {placedNodeList.length} 个节点 / 关系 {manualEdges.length} 条（自动保存）
           </span>
           <span className="toolbar-muted">
             {persistMediumShortLabel()}：
@@ -1410,7 +2180,9 @@ export default function DesignKnowledgeGraphPage() {
             value={activeCanvas.id}
             onChange={(e) => {
               setActiveCanvasId(e.target.value);
+              setCanvasNavStack([]);
               setPendingSourceId(null);
+              setBoardTool("none");
             }}
           >
             {canvases.map((item) => (
@@ -1419,27 +2191,59 @@ export default function DesignKnowledgeGraphPage() {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            onClick={popCanvasNav}
+            disabled={!canvasNavStack.length}
+            title={
+              canvasNavStack.length
+                ? "返回到进入当前图表前的上一个动作"
+                : "请先从画布上的子图表节点进入其它动作"
+            }
+          >
+            ← 返回上一级
+          </button>
           <button type="button" onClick={openCreateCanvasDialog}>
-            创建画布
+            新建动作
           </button>
           <button type="button" onClick={openRenameCanvasDialog}>
             重命名
           </button>
           <button type="button" onClick={deleteActiveCanvas}>
-            删除画布
+            删除动作
           </button>
           <button type="button" onClick={clearBoard}>
             清空图表
           </button>
           <select value={nodeSize} onChange={(e) => setNodeSize(e.target.value as NodeSize)}>
-            <option value="small">节点小</option>
-            <option value="medium">节点中</option>
-            <option value="large">节点大</option>
+            <option value="small">点小</option>
+            <option value="medium">点中</option>
+            <option value="large">点大</option>
           </select>
+          <button
+            type="button"
+            className={boardTool === "link" ? "graph-toolbar-tool graph-toolbar-tool--active" : "graph-toolbar-tool"}
+            aria-pressed={boardTool === "link"}
+            onClick={() => setBoardTool((prev) => (prev === "link" ? "none" : "link"))}
+          >
+            连线
+          </button>
+          <button
+            type="button"
+            className={boardTool === "delete" ? "graph-toolbar-tool graph-toolbar-tool--active" : "graph-toolbar-tool"}
+            aria-pressed={boardTool === "delete"}
+            onClick={() => setBoardTool((prev) => (prev === "delete" ? "none" : "delete"))}
+          >
+            删除
+          </button>
           <span className="toolbar-muted">
-            {pendingSourceId
-              ? "已选起点，请点另一个节点的连线按钮"
-              : "拖动左侧文件到画布，点击节点查看详情；点线中间的 × 可删除连线"}
+            {boardTool === "delete"
+              ? "删除模式：点击节点或连线上的 × 可移除"
+              : boardTool === "link"
+                ? pendingSourceId
+                  ? "连线模式：已选起点，点击另一个点完成连线（再点同一点取消起点）"
+                  : "连线模式：点击第一个点再点击第二个点建立连线"
+                : "拖动左侧素材或「子图表」到画布；素材节点点击看详情，子图表节点点击进入该动作；先点「连线」或「删除」再操作"}
           </span>
           <select
             value={selectedGroupKey}
@@ -1467,6 +2271,9 @@ export default function DesignKnowledgeGraphPage() {
             {exportingGroupPdf ? "导出 PDF…" : "组内图片导出 PDF"}
           </button>
           <span className="toolbar-muted">{remoteSyncStatus}</span>
+          <span className="toolbar-muted" title="在设计知识图谱页按 F1，截图并保存到「相关文档/设计笔记」">
+            F1：截图到设计笔记
+          </span>
         </div>
         <div
           ref={boardRef}
@@ -1474,19 +2281,20 @@ export default function DesignKnowledgeGraphPage() {
           onDragOver={(event) => event.preventDefault()}
           onDrop={onDropToBoard}
           role="region"
-          aria-label="知识图谱画布"
+          aria-label="知识图谱动作区域"
         >
           <svg className="graph-board-lines">
             {manualEdges.map((edge) => {
-              const source = placedNodes[edge.source];
-              const target = placedNodes[edge.target];
+              const source = boardPosForNode(edge.source);
+              const target = boardPosForNode(edge.target);
               if (!source || !target) {
                 return null;
               }
-              const x1 = source.x + getNodeDimensions().width / 2;
-              const y1 = source.y + getNodeDimensions().height / 2;
-              const x2 = target.x + getNodeDimensions().width / 2;
-              const y2 = target.y + getNodeDimensions().height / 2;
+              const { width: bw, height: bh } = getBoardNodeBoxDimensions();
+              const x1 = source.x + bw / 2;
+              const y1 = source.y + bh / 2;
+              const x2 = target.x + bw / 2;
+              const y2 = target.y + bh / 2;
               return (
                 <g key={edge.id}>
                   <line
@@ -1496,90 +2304,93 @@ export default function DesignKnowledgeGraphPage() {
                     y2={y2}
                     className="graph-line graph-line--board"
                   />
-                  <circle cx={x2} cy={y2} r={4} className="graph-line-dot" />
                 </g>
               );
             })}
           </svg>
-          {manualEdges.map((edge) => {
-            const source = placedNodes[edge.source];
-            const target = placedNodes[edge.target];
-            if (!source || !target) {
-              return null;
+          {boardTool === "delete"
+            ? manualEdges.map((edge) => {
+                const source = boardPosForNode(edge.source);
+                const target = boardPosForNode(edge.target);
+                if (!source || !target) {
+                  return null;
+                }
+                const { width: bw, height: bh } = getBoardNodeBoxDimensions();
+                const x1 = source.x + bw / 2;
+                const y1 = source.y + bh / 2;
+                const x2 = target.x + bw / 2;
+                const y2 = target.y + bh / 2;
+                return (
+                  <button
+                    key={`remove-${edge.id}`}
+                    type="button"
+                    className="graph-edge-remove"
+                    style={{ left: `${(x1 + x2) / 2 - 9}px`, top: `${(y1 + y2) / 2 - 9}px` }}
+                    onClick={() => removeEdge(edge.id)}
+                    aria-label="删除连线"
+                  >
+                    ×
+                  </button>
+                );
+              })
+            : null}
+          {placedNodeList.map(({ node, pos }) => {
+            const { width: boxW, height: boxH } = getBoardNodeBoxDimensions();
+            const dotPx = getBoardDotDiameterPx();
+            const activeNode = node.id === selectedId;
+            const pendingNode = boardTool === "link" && pendingSourceId === node.id;
+            let nodeClass = `graph-board-node graph-board-node--${nodeSize}`;
+            if (node.kind === "canvas") {
+              nodeClass += " graph-board-node--chart-link";
             }
-            const x1 = source.x + getNodeDimensions().width / 2;
-            const y1 = source.y + getNodeDimensions().height / 2;
-            const x2 = target.x + getNodeDimensions().width / 2;
-            const y2 = target.y + getNodeDimensions().height / 2;
+            if (pendingNode) {
+              nodeClass += " graph-board-node--pending";
+            } else if (activeNode) {
+              nodeClass += " graph-board-node--active";
+            }
             return (
-              <button
-                key={`remove-${edge.id}`}
-                type="button"
-                className="graph-edge-remove"
-                style={{ left: `${(x1 + x2) / 2 - 9}px`, top: `${(y1 + y2) / 2 - 9}px` }}
-                onClick={() => removeEdge(edge.id)}
-                aria-label="删除连线"
+              <div
+                key={node.id}
+                className={nodeClass}
+                style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
+                onClick={() => onBoardNodeActivate(node.id)}
+                onPointerDown={(event) => onNodePointerDown(node.id, event)}
+                role="button"
+                tabIndex={0}
+                title={
+                  node.kind === "canvas"
+                    ? `${node.title}（点击进入该图表）`
+                    : node.title
+                }
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onBoardNodeActivate(node.id);
+                  }
+                }}
               >
-                ×
-              </button>
+                <div className="graph-board-node-anchor" style={{ width: `${boxW}px`, height: `${boxH}px` }}>
+                  <span className="graph-board-dot-wrap" aria-hidden>
+                    <span
+                      className={
+                        node.kind === "canvas"
+                          ? "graph-board-dot graph-board-dot--diamond"
+                          : "graph-board-dot"
+                      }
+                      style={{ width: dotPx, height: dotPx }}
+                    />
+                  </span>
+                </div>
+                <span className="graph-board-node-title">{node.title}</span>
+                {nodeGroupMap.get(node.id) ? (
+                  <span className="graph-board-node-group">{nodeGroupMap.get(node.id)!.name}</span>
+                ) : null}
+              </div>
             );
           })}
-          {placedNodeList.map(({ node, pos }) => (
-            <div
-              key={node.id}
-              className={
-                node.id === selectedId
-                  ? `graph-card graph-card--${nodeSize} graph-card--active`
-                  : pendingSourceId === node.id
-                    ? `graph-card graph-card--${nodeSize} graph-card--pending`
-                    : `graph-card graph-card--${nodeSize}`
-              }
-              style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-              onClick={() => onNodeClick(node.id)}
-              onDoubleClick={() => {
-                if (node.kind === "png" && node.url) {
-                  setPreviewImage({ url: node.url, title: node.title });
-                }
-              }}
-              onPointerDown={(event) => onNodePointerDown(node.id, event)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onNodeClick(node.id);
-                }
-              }}
-            >
-              <button
-                type="button"
-                className="graph-card-remove"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  removePlacedNode(node.id);
-                }}
-                aria-label={`删除节点 ${node.title}`}
-              >
-                ×
-              </button>
-              <button
-                type="button"
-                className="graph-card-link"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onNodeLinkClick(node.id);
-                }}
-                aria-label={pendingSourceId === node.id ? `取消起点 ${node.title}` : `以 ${node.title} 作为连线节点`}
-              >
-                连
-              </button>
-              {node.kind === "png" && node.url ? <img className="graph-card-thumb" src={node.url} alt={node.title} /> : null}
-              {nodeGroupMap.get(node.id) ? <span className="graph-card-group">{nodeGroupMap.get(node.id)!.name}</span> : null}
-              <span className="graph-card-kind">{node.kind.toUpperCase()}</span>
-              <span className="graph-card-title">{node.title}</span>
-            </div>
-          ))}
-          {placedNodeList.length === 0 ? <div className="graph-board-empty">把左侧文件拖到这里，开始创建图表节点</div> : null}
+          {placedNodeList.length === 0 ? (
+            <div className="graph-board-empty">把左侧素材拖到这里，开始创建图表节点</div>
+          ) : null}
         </div>
       </section>
       {previewImage ? (
@@ -1596,14 +2407,19 @@ export default function DesignKnowledgeGraphPage() {
       {canvasDialog ? (
         <div className="graph-image-modal" onClick={() => setCanvasDialog(null)} role="dialog" aria-modal="true">
           <div className="graph-dialog-panel" onClick={(event) => event.stopPropagation()}>
-            <h4>{canvasDialog.mode === "create" ? "创建画布" : "重命名画布"}</h4>
+            <h4>{canvasDialog.mode === "create" ? "新建动作" : "重命名动作"}</h4>
+            {canvasDialog.mode === "create" && designNotesFsApiUrl ? (
+              <p className="toolbar-muted graph-canvas-dialog-hint">
+                将同时在「设计笔记」下创建与名称对应的子文件夹（非法字符会替换为下划线）。
+              </p>
+            ) : null}
             <input
               type="text"
               value={canvasDialog.value}
               onChange={(event) =>
                 setCanvasDialog((prev) => (prev ? { ...prev, value: event.target.value } : prev))
               }
-              placeholder={canvasDialog.mode === "create" ? "请输入画布名称" : "请输入新的画布名称"}
+              placeholder={canvasDialog.mode === "create" ? "请输入动作名称" : "请输入新的动作名称"}
               autoFocus
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
@@ -1675,7 +2491,7 @@ export default function DesignKnowledgeGraphPage() {
           <div className="graph-dialog-panel" onClick={(event) => event.stopPropagation()}>
             <h4>删除本地素材文件</h4>
             <p>
-              将永久删除磁盘上的该文件，并从所有画布移除对应节点与连线。此操作不可撤销。
+              将永久删除磁盘上的该文件，并从所有动作移除对应节点与连线。此操作不可撤销。
             </p>
             <div className="graph-dialog-actions">
               <button type="button" disabled={assetFileOpBusy} onClick={() => setAssetFileOpDialog(null)}>
@@ -1686,6 +2502,129 @@ export default function DesignKnowledgeGraphPage() {
               </button>
             </div>
           </div>
+        </div>
+      ) : null}
+      {f1DialogOpen && f1Step === "form" ? (
+        <div
+          className="graph-image-modal"
+          onClick={() => !f1Busy && closeF1Dialog()}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="graph-dialog-panel graph-f1-dialog" onClick={(event) => event.stopPropagation()}>
+            <h4>截图到设计笔记（F1）</h4>
+            <p className="toolbar-muted">
+              先填写图片主文件名，点击「选取屏幕区域」共享屏幕后在画面上拖拽框选。合成图含当前动作名、图片名与说明文字。保存至「相关文档/设计笔记」需已配置并启动本地代理（或桌面版另存为）。
+            </p>
+            <label className="graph-f1-label">图片名称（不含 .png）</label>
+            <input
+              type="text"
+              value={f1ImageName}
+              onChange={(event) => setF1ImageName(event.target.value)}
+              disabled={f1Busy}
+              placeholder="例如：孔位避让示意"
+            />
+            <label className="graph-f1-label">说明文字（可选）</label>
+            <textarea
+              className="graph-f1-textarea"
+              value={f1Caption}
+              onChange={(event) => setF1Caption(event.target.value)}
+              disabled={f1Busy}
+              rows={3}
+              placeholder="显示在截图上方的补充说明"
+            />
+            <label className="graph-f1-check">
+              <input
+                type="checkbox"
+                checked={f1NewCanvas}
+                onChange={(event) => setF1NewCanvas(event.target.checked)}
+                disabled={f1Busy}
+              />
+              保存前新建动作画布（截图标题栏使用下方名称）
+            </label>
+            {f1NewCanvas ? (
+              <>
+                <label className="graph-f1-label">新动作名称</label>
+                <input
+                  type="text"
+                  value={f1NewCanvasName}
+                  onChange={(event) => setF1NewCanvasName(event.target.value)}
+                  disabled={f1Busy}
+                  placeholder="与图表动作下拉中的名称一致便于辨认"
+                />
+              </>
+            ) : null}
+            {designNotesFsApiUrl ? (
+              <>
+                <label className="graph-f1-label">子文件夹（可选）</label>
+                <input
+                  type="text"
+                  value={f1SubFolder}
+                  onChange={(event) => setF1SubFolder(event.target.value)}
+                  disabled={f1Busy}
+                  placeholder="例：检查钣金 或 子项目A/版本2"
+                />
+                <p className="toolbar-muted graph-f1-subdir-hint">
+                  相对「设计笔记」的路径，保存时自动创建；用于把新截图归类到独立文件夹，与左侧分组一致。
+                </p>
+              </>
+            ) : null}
+            <label className="graph-f1-check">
+              <input
+                type="checkbox"
+                checked={f1Overwrite}
+                onChange={(event) => setF1Overwrite(event.target.checked)}
+                disabled={f1Busy}
+              />
+              允许直接覆盖同名 png（未勾选时冲突会再询问）
+            </label>
+            <div className="graph-dialog-actions">
+              <button type="button" disabled={f1Busy} onClick={closeF1Dialog}>
+                取消
+              </button>
+              <button type="button" disabled={f1Busy} onClick={() => void startF1ScreenCrop()}>
+                {f1Busy ? "请稍候…" : "选取屏幕区域"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {f1DialogOpen && f1Step === "crop" ? (
+        <div className="graph-screenshot-crop-root" role="presentation">
+          <video
+            ref={f1VideoRef}
+            className="graph-screenshot-crop-video"
+            autoPlay
+            playsInline
+            muted
+            onPointerDown={(event) => {
+              event.preventDefault();
+              try {
+                (event.currentTarget as HTMLVideoElement).setPointerCapture(event.pointerId);
+              } catch {
+                // ignore
+              }
+              f1DragRef.current = { active: true, x0: event.clientX, y0: event.clientY };
+              setF1CropBox({
+                x0: event.clientX,
+                y0: event.clientY,
+                x1: event.clientX,
+                y1: event.clientY,
+              });
+            }}
+          />
+          {f1CropBox ? (
+            <div
+              className="graph-screenshot-crop-rect"
+              style={{
+                left: Math.min(f1CropBox.x0, f1CropBox.x1),
+                top: Math.min(f1CropBox.y0, f1CropBox.y1),
+                width: Math.abs(f1CropBox.x1 - f1CropBox.x0),
+                height: Math.abs(f1CropBox.y1 - f1CropBox.y0),
+              }}
+            />
+          ) : null}
+          <div className="graph-screenshot-crop-hint">拖拽框选区域，松开完成截图；Esc 取消</div>
         </div>
       ) : null}
     </div>

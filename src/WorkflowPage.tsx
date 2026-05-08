@@ -38,22 +38,53 @@ function getWorkflowApiUrl() {
   return chatApiUrl.replace(/\/api\/chat$/i, "/api/workflow");
 }
 
-function projectLabelFromAssemblyPath(assemblyPath: string): string {
-  const t = assemblyPath.trim();
-  if (!t) return "当前装配体";
-  const base = t.replace(/^.*[\\/]/, "");
-  const withoutExt = base.replace(/\.[^.]+$/i, "");
-  return withoutExt || "当前装配体";
+function clampProjectIndex(index: number, length: number): number {
+  if (length <= 0) return -1;
+  return Math.max(0, Math.min(index, length - 1));
 }
 
-function ensureSingleProject(
-  list: WorkProjectItem[],
-  fallbackName: string,
-): WorkProjectItem[] {
-  if (list.length === 0) {
-    return [emptyProjectItem(fallbackName)];
+/** SW 合并 workflow 时保留用户已填的项目名（与装配体文件名无关） */
+function withProjectNamePreserved(
+  merged: WorkProjectItem,
+  previous: WorkProjectItem | undefined,
+): WorkProjectItem {
+  const prevName = (previous?.ProjectName ?? "").trim();
+  if (prevName) {
+    return { ...merged, ProjectName: prevName };
   }
-  return [list[0]!];
+  return merged;
+}
+
+/** 从插件返回的 XML + 刷新结果合并出一条项目记录（用于写入当前选中行） */
+function buildProjectFromSwResponse(
+  xmlText: string,
+  assemblyPathFromRes: string | undefined,
+): WorkProjectItem {
+  const trimmed = xmlText.trim();
+  if (!trimmed) {
+    const ap = typeof assemblyPathFromRes === "string" ? assemblyPathFromRes.trim() : "";
+    return {
+      ...emptyProjectItem("未命名项目"),
+      ProjectAssemblyPath: ap,
+    };
+  }
+  const list = parseWorkProjectsXml(trimmed);
+  const base =
+    list.length > 0
+      ? {
+          ...list[0]!,
+          ProjectAssemblyPath:
+            (list[0]!.ProjectAssemblyPath ?? "").trim() ||
+            (typeof assemblyPathFromRes === "string" ? assemblyPathFromRes.trim() : ""),
+        }
+      : emptyProjectItem("未命名项目");
+  const ap =
+    (base.ProjectAssemblyPath ?? "").trim() ||
+    (typeof assemblyPathFromRes === "string" ? assemblyPathFromRes.trim() : "");
+  if (ap) {
+    base.ProjectAssemblyPath = ap;
+  }
+  return base;
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -76,6 +107,7 @@ export default function WorkflowPage() {
   const [projects, setProjects] = useState<WorkProjectItem[]>(() => [
     emptyProjectItem("当前装配体"),
   ]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [addressReadMode, setAddressReadMode] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [remoteSyncStatus, setRemoteSyncStatus] = useState("未同步到项目文件");
@@ -86,7 +118,8 @@ export default function WorkflowPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const workflowApiUrl = getWorkflowApiUrl();
 
-  const current = projects[0] ?? null;
+  const safeIdx = clampProjectIndex(selectedIndex, projects.length);
+  const current = safeIdx >= 0 ? projects[safeIdx]! : null;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -97,22 +130,20 @@ export default function WorkflowPage() {
     if (!localPersistReadyRef.current) return;
     void saveState({
       projects,
-      selectedIndex: projects.length ? 0 : -1,
+      selectedIndex: projects.length ? clampProjectIndex(selectedIndex, projects.length) : -1,
       addressReadMode,
     });
-  }, [projects, addressReadMode]);
+  }, [projects, selectedIndex, addressReadMode]);
 
   const patchCurrent = useCallback((patch: Partial<WorkProjectItem>) => {
     setProjects((prev) => {
-      if (!prev[0]) return prev;
-      const next = [{ ...prev[0], ...patch }];
-      const asm = (next[0]!.ProjectAssemblyPath ?? "").trim();
-      if (asm) {
-        next[0]!.ProjectName = projectLabelFromAssemblyPath(asm);
-      }
+      const idx = clampProjectIndex(selectedIndex, prev.length);
+      if (idx < 0) return prev;
+      const next = [...prev];
+      next[idx] = { ...next[idx]!, ...patch };
       return next;
     });
-  }, []);
+  }, [selectedIndex]);
 
   const onImportXml: ChangeEventHandler<HTMLInputElement> = async (e) => {
     const f = e.target.files?.[0];
@@ -125,15 +156,13 @@ export default function WorkflowPage() {
         showToast("XML 中未解析到项目");
         return;
       }
-      const one = list[0]!;
-      const asm = (one.ProjectAssemblyPath ?? "").trim();
-      setProjects([
-        {
-          ...one,
-          ProjectName: asm ? projectLabelFromAssemblyPath(asm) : one.ProjectName,
-        },
-      ]);
-      showToast("已导入 XML（取第一项作为当前装配体流程）");
+      const normalized = list.map((one, i) => ({
+        ...one,
+        ProjectName: (one.ProjectName || "").trim() || `项目 ${i + 1}`,
+      }));
+      setProjects(normalized);
+      setSelectedIndex(0);
+      showToast(`已导入 XML（${normalized.length} 个项目）`);
     } catch (err) {
       showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`);
     }
@@ -141,7 +170,9 @@ export default function WorkflowPage() {
 
   const exportXml = () => {
     try {
-      const xml = serializeWorkProjectsXml(ensureSingleProject(projects, "当前装配体"));
+      const xml = serializeWorkProjectsXml(
+        projects.length ? projects : [emptyProjectItem("当前装配体")],
+      );
       const blob = new Blob([xml], { type: "application/xml" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -177,24 +208,17 @@ export default function WorkflowPage() {
           ? xmlRes.workProjectsXml.trim()
           : "";
       if (xmlText.length > 0) {
-        const list = parseWorkProjectsXml(xmlText);
-        const base =
-          list.length > 0
-            ? {
-                ...list[0]!,
-                ProjectAssemblyPath:
-                  (list[0]!.ProjectAssemblyPath ?? "").trim() ||
-                  (typeof res.assemblyPath === "string" ? res.assemblyPath.trim() : ""),
-              }
-            : emptyProjectItem("当前装配体");
-        const ap =
-          (base.ProjectAssemblyPath ?? "").trim() ||
-          (typeof res.assemblyPath === "string" ? res.assemblyPath.trim() : "");
-        if (ap) {
-          base.ProjectAssemblyPath = ap;
-        }
-        base.ProjectName = projectLabelFromAssemblyPath(base.ProjectAssemblyPath ?? "");
-        setProjects([base]);
+        const merged = buildProjectFromSwResponse(
+          xmlText,
+          typeof res.assemblyPath === "string" ? res.assemblyPath : undefined,
+        );
+        setProjects((prev) => {
+          const idx = clampProjectIndex(selectedIndex, prev.length);
+          const next = [...prev];
+          if (next.length === 0) return [merged];
+          next[idx] = withProjectNamePreserved(merged, prev[idx]);
+          return next;
+        });
       }
       showToast(res.message || "已刷新模型并更新流程");
       setSwBridgeStatus("SolidWorks 插件：已刷新出图与流程");
@@ -203,7 +227,7 @@ export default function WorkflowPage() {
       showToast(msg);
       setSwBridgeStatus(msg);
     }
-  }, [showToast]);
+  }, [selectedIndex, showToast]);
 
   const pullActiveAssemblyFromSw = useCallback(async () => {
     if (!isSwBridgeAvailable()) {
@@ -231,6 +255,28 @@ export default function WorkflowPage() {
       showToast(err instanceof Error ? err.message : String(err));
     }
   }, [patchCurrent, showToast]);
+
+  const addProject = useCallback(() => {
+    setProjects((prev) => {
+      const next = [...prev, emptyProjectItem(`新项目 ${prev.length + 1}`)];
+      setSelectedIndex(next.length - 1);
+      return next;
+    });
+  }, []);
+
+  const removeCurrentProject = useCallback(() => {
+    if (projects.length <= 1) {
+      showToast("至少保留一个项目");
+      return;
+    }
+    setProjects((prev) => {
+      if (prev.length <= 1) return prev;
+      const idx = clampProjectIndex(selectedIndex, prev.length);
+      const next = prev.filter((_, i) => i !== idx);
+      setSelectedIndex(Math.max(0, Math.min(idx, next.length - 1)));
+      return next;
+    });
+  }, [projects.length, selectedIndex, showToast]);
 
   const handlePathActivate = useCallback(
     async (field: keyof WorkProjectItem, pathKind: "file" | "folder") => {
@@ -308,9 +354,11 @@ export default function WorkflowPage() {
     return {
       version: 1,
       updatedAt: Date.now(),
-      selectedIndex: projects.length ? 0 : -1,
+      selectedIndex: projects.length
+        ? clampProjectIndex(selectedIndex, projects.length)
+        : -1,
       addressReadMode,
-      projects: ensureSingleProject(projects, "当前装配体"),
+      projects,
     };
   }
 
@@ -361,11 +409,14 @@ export default function WorkflowPage() {
       }
       const payload = JSON.parse(text) as WorkflowRemotePayload;
       const list = Array.isArray(payload.projects) ? payload.projects : [];
-      const single = ensureSingleProject(
-        list,
-        projectLabelFromAssemblyPath(list[0]?.ProjectAssemblyPath ?? ""),
-      );
-      setProjects(single);
+      if (list.length) {
+        const idx = clampProjectIndex(payload.selectedIndex ?? 0, list.length);
+        setProjects(list);
+        setSelectedIndex(idx);
+      } else {
+        setProjects([emptyProjectItem("当前装配体")]);
+        setSelectedIndex(0);
+      }
       setAddressReadMode(Boolean(payload.addressReadMode));
       setRemoteSyncStatus(
         silent
@@ -384,12 +435,14 @@ export default function WorkflowPage() {
     async function bootstrap() {
       const loaded = await loadState();
       if (cancelled) return;
+      let restoredSelected = 0;
       if (loaded?.projects?.length) {
-        const single = ensureSingleProject(
-          loaded.projects,
-          projectLabelFromAssemblyPath(loaded.projects[0]?.ProjectAssemblyPath ?? ""),
+        restoredSelected = clampProjectIndex(
+          loaded.selectedIndex ?? 0,
+          loaded.projects.length,
         );
-        setProjects(single);
+        setProjects(loaded.projects);
+        setSelectedIndex(restoredSelected);
         setAddressReadMode(!!loaded.addressReadMode);
       }
 
@@ -420,32 +473,27 @@ export default function WorkflowPage() {
                 : "";
 
             if (xmlText.length > 0) {
-              const list = parseWorkProjectsXml(xmlText);
-              const base =
-                list.length > 0
-                  ? {
-                      ...list[0]!,
-                      ProjectAssemblyPath:
-                        (list[0]!.ProjectAssemblyPath ?? "").trim() || bound,
-                    }
-                  : emptyProjectItem(
-                      bound ? projectLabelFromAssemblyPath(bound) : "当前装配体",
-                    );
-              if (bound && !(base.ProjectAssemblyPath ?? "").trim()) {
-                base.ProjectAssemblyPath = bound;
-              }
-              base.ProjectName = projectLabelFromAssemblyPath(
-                base.ProjectAssemblyPath ?? "",
-              );
-              setProjects([base]);
+              const merged = buildProjectFromSwResponse(xmlText, bound || undefined);
+              setProjects((prev) => {
+                const base = prev.length ? prev : [emptyProjectItem("当前装配体")];
+                const idx = clampProjectIndex(restoredSelected, base.length);
+                const next = [...base];
+                next[idx] = withProjectNamePreserved(merged, prev[idx]);
+                return next;
+              });
               loadedFromSw = true;
             } else if (bound) {
-              setProjects([
-                {
-                  ...emptyProjectItem(projectLabelFromAssemblyPath(bound)),
-                  ProjectAssemblyPath: bound,
-                },
-              ]);
+              const item = {
+                ...emptyProjectItem("未命名项目"),
+                ProjectAssemblyPath: bound,
+              };
+              setProjects((prev) => {
+                const base = prev.length ? prev : [emptyProjectItem("当前装配体")];
+                const idx = clampProjectIndex(restoredSelected, base.length);
+                const next = [...base];
+                next[idx] = withProjectNamePreserved(item, prev[idx]);
+                return next;
+              });
               loadedFromSw = true;
             }
           } else {
@@ -488,7 +536,7 @@ export default function WorkflowPage() {
       return;
     }
     void saveToProjectFile({ silent: true });
-  }, [projects, addressReadMode, workflowApiUrl]);
+  }, [projects, selectedIndex, addressReadMode, workflowApiUrl]);
 
   useEffect(() => {
     if (!localPersistReadyRef.current || !swBridgeReady) return;
@@ -496,8 +544,9 @@ export default function WorkflowPage() {
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          const list = ensureSingleProject(projects, "当前装配体");
-          const asm = (list[0]?.ProjectAssemblyPath ?? "").trim();
+          const list = projects.length ? projects : [emptyProjectItem("当前装配体")];
+          const cur = clampProjectIndex(selectedIndex, list.length);
+          const asm = (list[cur]?.ProjectAssemblyPath ?? "").trim();
           const ar = await swBridgeRequest({
             action: "set_bound_assembly",
             boundAssemblyPath: asm,
@@ -524,7 +573,7 @@ export default function WorkflowPage() {
       })();
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [projects, swBridgeReady]);
+  }, [projects, selectedIndex, swBridgeReady]);
 
   return (
     <div className="workflow-shell">
@@ -557,7 +606,65 @@ export default function WorkflowPage() {
 
       <div className="main-split workflow-single-column">
         <section className="detail-panel" style={{ gridColumn: "1 / -1" }}>
-          <div className="asm-toolbar">
+          <div
+            className="asm-toolbar"
+            style={{ flexWrap: "wrap", gap: 8, alignItems: "center" }}
+          >
+            <label
+              className="caption"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                margin: 0,
+              }}
+            >
+              项目名称
+              <input
+                type="text"
+                disabled={!current}
+                placeholder="自定义名称（与装配体无关）"
+                value={current?.ProjectName ?? ""}
+                onChange={(e) =>
+                  current &&
+                  patchCurrent({
+                    ProjectName: e.target.value,
+                  } as Partial<WorkProjectItem>)
+                }
+                style={{ minWidth: 160 }}
+              />
+            </label>
+            <label
+              className="caption"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                margin: 0,
+              }}
+            >
+              切换项目
+              <select
+                value={safeIdx >= 0 ? safeIdx : 0}
+                onChange={(e) => setSelectedIndex(Number(e.target.value))}
+              >
+                {projects.map((p, i) => (
+                  <option key={i} value={i}>
+                    {(p.ProjectName || "").trim() || `项目 ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="button" onClick={addProject}>
+              新建项目
+            </button>
+            <button
+              type="button"
+              disabled={projects.length <= 1}
+              onClick={() => void removeCurrentProject()}
+            >
+              删除当前项目
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -570,7 +677,7 @@ export default function WorkflowPage() {
 
           <div className="detail-scroll">
             <div className="category-block">
-              <h3>当前装配体（流程随装配体保存）</h3>
+              <h3>当前项目的装配体（各项目流程独立保存）</h3>
               <div className="field-grid">
                 <label className="caption">装配体路径</label>
                 <input
@@ -645,9 +752,10 @@ export default function WorkflowPage() {
             </div>
 
             <p className="toolbar-muted" style={{ marginTop: 0 }}>
-              流程数据保存在装配体所在文件夹下的「{LOG_FOLDER}」子目录中的{" "}
-              <code>{DEFAULT_XML_FILENAME}</code>
-              （SolidWorks 已加载插件时，经本机 HTTP 命令桥同步；浏览器可走 chat-proxy）。请先绑定已保存的装配体路径；旧版{" "}
+              可新建多个项目；切换「当前项目」后分别填写装配体与各分类出图地址、跟进说明。流程数据保存在装配体所在文件夹下的「
+              {LOG_FOLDER}」子目录中的 <code>{DEFAULT_XML_FILENAME}</code>
+              （SolidWorks 已加载插件时，经本机 HTTP 命令桥同步整份多项目 XML；浏览器可走
+              chat-proxy）。插件绑定的装配体路径与「刷新模型」同步的是当前选中项目。旧版{" "}
               <code>%LOCALAPPDATA%\SolidWorksAddinStudy\work_projects.xml</code>{" "}
               仍会被读取作为迁移。若配置了流程接口，亦会同步到远程。
             </p>
