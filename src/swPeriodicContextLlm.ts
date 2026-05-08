@@ -31,6 +31,17 @@ let schedulerStarted = false;
 let nextFireAt = 0;
 let working = false;
 
+/** HMR / 重复入口：用 window 上唯一 id，避免多套 setInterval 叠加（兼容 DOM number / Node Timer） */
+const WINDOW_INTERVAL_KEY = "__sqhSwPeriodicContextLlmIntervalId" as const;
+
+function takeoverWindowInterval(handle: number): void {
+  if (typeof window === "undefined") return;
+  const w = window as unknown as Record<string, number | undefined>;
+  const prev = w[WINDOW_INTERVAL_KEY];
+  if (prev != null) window.clearInterval(prev);
+  w[WINDOW_INTERVAL_KEY] = handle;
+}
+
 function emit(): void {
   const remainingMs = Math.max(0, nextFireAt - Date.now());
   const detail: SwPeriodicContextLlmDetail = {
@@ -181,5 +192,29 @@ export function ensureSwPeriodicContextLlmStarted(): void {
     emit();
   };
 
-  window.setInterval(oneSecond, 1000);
+  const intervalId = window.setInterval(oneSecond, 1000);
+  const idNum = intervalId as unknown as number;
+  takeoverWindowInterval(idNum);
+
+  /** Vite HMR：旧模块卸载时清掉 Interval，否则会与下一版模块并存 */
+  const hot =
+    typeof import.meta !== "undefined" ? (import.meta as ImportMeta).hot : undefined;
+  if (hot) {
+    hot.dispose(() => {
+      window.clearInterval(intervalId);
+      const w = window as unknown as Record<string, number | undefined>;
+      if (w[WINDOW_INTERVAL_KEY] === idNum) {
+        w[WINDOW_INTERVAL_KEY] = undefined;
+      }
+      schedulerStarted = false;
+    });
+  }
+}
+
+/** 仅本文件 HMR 时父组件未必重挂载，需在替换后重新 arm 定时器 */
+if (typeof import.meta !== "undefined" && import.meta.hot && typeof window !== "undefined") {
+  import.meta.hot.accept(() => {
+    schedulerStarted = false;
+    ensureSwPeriodicContextLlmStarted();
+  });
 }

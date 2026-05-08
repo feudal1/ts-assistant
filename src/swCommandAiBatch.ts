@@ -43,20 +43,21 @@ async function pullToolbarQueueFromProxy(): Promise<string[]> {
 
 let schedulerStarted = false;
 
+const WINDOW_INTERVAL_KEY = "__sqhSwCommandBatchIntervalId" as const;
+
+function takeoverWindowInterval(handle: number): void {
+  if (typeof window === "undefined") return;
+  const w = window as unknown as Record<string, number | undefined>;
+  const prev = w[WINDOW_INTERVAL_KEY];
+  if (prev != null) window.clearInterval(prev);
+  w[WINDOW_INTERVAL_KEY] = handle;
+}
+
 /** @deprecated 历史名保留：现仅启动工具栏队列轮询，不再做整点 AI 汇总。 */
 export const SW_CHAT_HISTORY_EXTERNAL_SYNC = "sw-chat-history-external-sync";
 
 /** 兼容旧调用；已无实际操作。 */
 export async function flushSwCommandAiBatch(): Promise<void> {}
-
-/** 将本应用内通过插件命令桥等方式触发的命令显示名记入 AI 对话（持久化）。 */
-export function recordSwCommandBridgeInvocation(displayName: string): void {
-  const n = displayName.trim();
-  if (!n) return;
-  void appendSwChatLine("[本应用桥接]", n).catch((e) => {
-    console.error("[recordSwCommandBridgeInvocation]", e);
-  });
-}
 
 /**
  * 启动 SolidWorks 工具栏消息轮询：定期 drain HTTP 队列并写入 AI 对话缓存。
@@ -78,6 +79,28 @@ export function ensureSwCommandAiBatchSchedulerStarted(): void {
     }
   };
 
-  window.setInterval(() => void tick(), 4000);
+  const intervalId = window.setInterval(() => void tick(), 4000);
+  const idNum = intervalId as unknown as number;
+  takeoverWindowInterval(idNum);
   void tick();
+
+  const hot =
+    typeof import.meta !== "undefined" ? (import.meta as ImportMeta).hot : undefined;
+  if (hot) {
+    hot.dispose(() => {
+      window.clearInterval(intervalId);
+      const w = window as unknown as Record<string, number | undefined>;
+      if (w[WINDOW_INTERVAL_KEY] === idNum) {
+        w[WINDOW_INTERVAL_KEY] = undefined;
+      }
+      schedulerStarted = false;
+    });
+  }
+}
+
+if (typeof import.meta !== "undefined" && import.meta.hot && typeof window !== "undefined") {
+  import.meta.hot.accept(() => {
+    schedulerStarted = false;
+    ensureSwCommandAiBatchSchedulerStarted();
+  });
 }

@@ -13,6 +13,14 @@ import WorkflowPage from "./WorkflowPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import AgentMemoryGraphPage from "./AgentMemoryGraphPage";
 import OrderPage from "./OrderPage";
+import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
+import SwPluginLogPage from "./SwPluginLogPage";
+import { getElectronApi, isElectron } from "./electronApi";
+
+const DESKTOP_ONLY_POPOUT_HINT =
+  "「SW 命令」独立窗口仅在 Electron 桌面版可用。\n\n" +
+  "若你在浏览器里打开了 localhost：请关掉该标签，改用自动弹出的桌面窗口。\n\n" +
+  "若使用 npm run dev：不要用「--mode web」模式（例如 dev:web+sw 只有浏览器）；可改用 npm run dev:all 或默认 vite（会启动 Electron）。";
 
 type RootTab =
   | "chat"
@@ -21,7 +29,41 @@ type RootTab =
   | "knowledgeGraph"
   | "todoTask"
   | "agentMemoryGraph"
-  | "orders";
+  | "orders"
+  | "swCommands"
+  | "pluginLog";
+
+const ROOT_TAB_IDS: readonly RootTab[] = [
+  "chat",
+  "workflow",
+  "partDrawing",
+  "knowledgeGraph",
+  "todoTask",
+  "agentMemoryGraph",
+  "orders",
+  "swCommands",
+  "pluginLog",
+];
+
+function parseInitialTabFromUrl(): RootTab | null {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("initialTab");
+    if (!raw || !ROOT_TAB_IDS.includes(raw as RootTab)) {
+      return null;
+    }
+    return raw as RootTab;
+  } catch {
+    return null;
+  }
+}
+
+function readDetachedWindowFlag(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("detached") === "1";
+  } catch {
+    return false;
+  }
+}
 
 function formatCountdown(remainingMs: number): string {
   const s = Math.max(0, Math.ceil(remainingMs / 1000));
@@ -31,7 +73,8 @@ function formatCountdown(remainingMs: number): string {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<RootTab>("chat");
+  const [detachedLayout] = useState(() => readDetachedWindowFlag());
+  const [tab, setTab] = useState<RootTab>(() => parseInitialTabFromUrl() ?? "chat");
   const [swLlmTick, setSwLlmTick] = useState<SwPeriodicContextLlmDetail | null>(null);
 
   useEffect(() => {
@@ -52,9 +95,20 @@ export default function App() {
   const goTodoTask = useCallback(() => setTab("todoTask"), []);
   const goAgentMemoryGraph = useCallback(() => setTab("agentMemoryGraph"), []);
   const goOrders = useCallback(() => setTab("orders"), []);
+  const goSwCommands = useCallback(() => setTab("swCommands"), []);
+  const goPluginLog = useCallback(() => setTab("pluginLog"), []);
+
+  const openSwCommandsDetached = useCallback(() => {
+    if (isElectron()) {
+      void getElectronApi()?.openDetachedWindow("swCommands");
+      return;
+    }
+    window.alert(DESKTOP_ONLY_POPOUT_HINT);
+  }, []);
 
   return (
-    <div className="app-shell">
+    <div className={detachedLayout ? "app-shell app-shell--detached" : "app-shell"}>
+      {!detachedLayout ? (
       <nav className="root-nav" aria-label="主导航">
         <div className="root-brand">工作项目助手</div>
         {getChatApiUrl() && swLlmTick ? (
@@ -118,8 +172,46 @@ export default function App() {
           >
             订单管理
           </button>
+          <div className="root-tab-cluster">
+            <button
+              type="button"
+              className={
+                tab === "swCommands" ? "root-tab root-tab--active" : "root-tab"
+              }
+              onClick={goSwCommands}
+            >
+              SW 命令
+            </button>
+            <button
+              type="button"
+              className={
+                isElectron()
+                  ? "root-tab root-tab--popout"
+                  : "root-tab root-tab--popout root-tab--popout-web"
+              }
+              title={
+                isElectron()
+                  ? "在新窗口打开 SW 命令"
+                  : "仅在 Electron 桌面窗口可用（点此查看说明）"
+              }
+              aria-label="在新窗口打开 SW 命令"
+              onClick={openSwCommandsDetached}
+            >
+              新窗口
+            </button>
+          </div>
+          <button
+            type="button"
+            className={
+              tab === "pluginLog" ? "root-tab root-tab--active" : "root-tab"
+            }
+            onClick={goPluginLog}
+          >
+            插件日志
+          </button>
         </div>
       </nav>
+      ) : null}
 
       <main className="root-main">
         {tab === "chat" ? (
@@ -134,8 +226,12 @@ export default function App() {
           <TodoTaskPage />
         ) : tab === "agentMemoryGraph" ? (
           <AgentMemoryGraphPage />
-        ) : (
+        ) : tab === "orders" ? (
           <OrderPage />
+        ) : tab === "swCommands" ? (
+          <SolidWorksCommandsPage />
+        ) : (
+          <SwPluginLogPage />
         )}
       </main>
     </div>

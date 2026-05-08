@@ -1,5 +1,37 @@
 {
   "version": 1,
-  "nodes": [],
-  "edges": []
+  "nodes": [
+    {
+      "id": "mem-1778203647865-luovge7g",
+      "title": "定时任务·SW上下文",
+      "content": "每次后台定时轮询 SolidWorks 插件缓存状态时，若无插件写入的出图快照，则如实说明本轮未拉取装配体/BOM，不添加额外猜测。用户可随时在主对话中发起拉取操作（如 refresh_part_drawing_status、refresh_model_and_workflow 等）来检查出图完整性。",
+      "tags": [
+        "定时任务",
+        "SW上下文",
+        "协作规则"
+      ],
+      "x": 32,
+      "y": 32
+    },
+    {
+      "id": "mem-1778203647865-pdsbxqj1",
+      "title": "出图状态快照缓存（part_drawing_status_latest.json）",
+      "content": "该缓存由 SolidWorks 插件写入，供后台定时任务核对漏图/可疑项。当缓存不存在或为空时，定时任务无法提供任何零件级别的出图结论，需用户在主对话中主动发起拉取。",
+      "tags": [
+        "缓存",
+        "出图状态",
+        "核对基础"
+      ],
+      "x": 180,
+      "y": 32
+    }
+  ],
+  "edges": [
+    {
+      "id": "mem-1778203647865-luovge7g@@mem-1778203647865-pdsbxqj1",
+      "source": "mem-1778203647865-luovge7g",
+      "target": "mem-1778203647865-pdsbxqj1",
+      "label": "读取依赖"
+    }
+  ]
 }

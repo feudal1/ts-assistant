@@ -5,6 +5,8 @@ const api: ElectronApi = {
   readTextFile: (filePath) => ipcRenderer.invoke("fs:readText", filePath),
   writeTextFile: (filePath, content) =>
     ipcRenderer.invoke("fs:writeText", filePath, content),
+  writeBinaryFile: (filePath, base64Content) =>
+    ipcRenderer.invoke("fs:writeBinary", filePath, base64Content),
   openFile: (options) => ipcRenderer.invoke("dialog:openFile", options ?? {}),
   openFiles: (options) =>
     ipcRenderer.invoke("dialog:openFiles", options ?? {}),
@@ -22,6 +24,8 @@ const api: ElectronApi = {
   swCommandBridge: (payload) =>
     ipcRenderer.invoke("sw-bridge:request", payload),
   swToolbarDrain: () => ipcRenderer.invoke("sw-toolbar:drain"),
+  openDetachedWindow: (initialTab: string) =>
+    ipcRenderer.invoke("window:openDetached", initialTab),
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);

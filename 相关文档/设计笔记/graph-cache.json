@@ -1,13 +1,14 @@
 {
   "version": 1,
-  "updatedAt": 1778057856591,
+  "updatedAt": 1778248899555,
   "activeCanvasId": "canvas-1777865631867-g79d9",
-  "selectedId": "../相关文档/设计笔记/左右最好对称.png",
+  "selectedId": "../相关文档/设计笔记/多规格图纸焊接出图错误要开孔透视.png",
   "canvases": [
     {
       "id": "canvas-1777814540010-pe0dg",
       "name": "默认画布",
       "placedNodes": {},
+      "placedCanvasRefs": {},
       "manualEdges": [],
       "nodeSize": "medium",
       "groupNames": {}
@@ -25,8 +26,8 @@
           "y": 16
         },
         "../相关文档/设计笔记/采购忘记买带轮.png": {
-          "x": 84,
-          "y": 147.625
+          "x": 139,
+          "y": 121.625
         },
         "../相关文档/设计笔记/槽位标准.png": {
           "x": 305,
@@ -61,8 +62,8 @@
           "y": 321.625
         },
         "../相关文档/设计笔记/多规格图纸焊接出图错误要开孔透视.png": {
-          "x": 46,
-          "y": 16
+          "x": 16,
+          "y": 29
         },
         "../相关文档/设计笔记/焊接尺寸要按孔位和基准来防止偏差.png": {
           "x": 699,
@@ -81,6 +82,7 @@
           "y": 360.625
         }
       },
+      "placedCanvasRefs": {},
       "manualEdges": [],
       "nodeSize": "medium",
       "groupNames": {}

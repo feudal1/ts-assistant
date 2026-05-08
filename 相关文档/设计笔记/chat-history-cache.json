@@ -1,66 +1,1368 @@
 {
   "version": 1,
-  "updatedAt": 1778072451740,
+  "updatedAt": 1778245356000,
   "messages": [
     {
-      "id": "1778070547738-sw-g6ylzc6x",
+      "id": "1778205135456-sw-nvkf02ve",
       "role": "sw",
-      "content": "[SolidWorks 插件] modify_equations",
-      "createdAt": 1778070547738
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778205135456
     },
     {
-      "id": "1778070647750-sw-h2nzg94p",
+      "id": "1778205143455-sw-8n6r6yik",
       "role": "sw",
-      "content": "[SolidWorks 插件] modify_equations",
-      "createdAt": 1778070647750
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778205143455
     },
     {
-      "id": "1778070947747-sw-u0iventz",
+      "id": "1778205143455-sw-3hfs9lo1",
       "role": "sw",
-      "content": "[SolidWorks 插件] modify_equations",
-      "createdAt": 1778070947747
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778205143455
     },
     {
-      "id": "1778071067750-sw-4hwee774",
+      "id": "1778205348194-sw-8u3b58xj",
       "role": "sw",
-      "content": "[SolidWorks 插件] modify_equations",
-      "createdAt": 1778071067750
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778205348194
     },
     {
-      "id": "1778071130317-a-swctx",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】\n好的，没有漏图或可疑项。\n\n当前没有接口写入的出图状态或装配体快照，所以无法在此核对。如果你需要检查图纸完整性或查漏，可以在主对话里让我拉取当前模型。",
-      "createdAt": 1778071130317
-    },
-    {
-      "id": "1778071241694-sw-zr4v2zne",
+      "id": "1778205352201-sw-hs5cuh09",
       "role": "sw",
-      "content": "[SolidWorks 插件] modify_equations",
-      "createdAt": 1778071241694
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778205352201
     },
     {
-      "id": "1778071241694-sw-kglf6tqr",
+      "id": "1778205520198-sw-7h45v63c",
       "role": "sw",
-      "content": "[SolidWorks 插件] modify_equations",
-      "createdAt": 1778071241694
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778205520198
     },
     {
-      "id": "1778071487746-sw-y04lnzdv",
+      "id": "1778205520198-sw-qesqlhho",
       "role": "sw",
-      "content": "[SolidWorks 插件] modify_equations",
-      "createdAt": 1778071487746
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778205520198
     },
     {
-      "id": "1778071789805-a-swctx",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】\n好的，明白。本轮后台没有插件写入的出图状态或装配体快照，所以无法在此核对漏图。如果你需要检查图纸完整性或查漏，可以在主对话里让我拉取当前模型。",
-      "createdAt": 1778071789805
+      "id": "1778205832677-sw-065z13vt",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778205832677
     },
     {
-      "id": "1778072449872-a-swctx",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】\n明白，本轮定时任务没有读取到任何插件写入的出图状态快照或装配体缓存，因此无法在此核对漏图。\n\n如果你需要查图或拉取当前模型，随时在对话里告诉我即可。",
-      "createdAt": 1778072449872
+      "id": "1778205906390-sw-wzpp37u3",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778205906390
+    },
+    {
+      "id": "1778206138391-sw-9kgldldo",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778206138391
+    },
+    {
+      "id": "1778206222394-sw-1c3k8kmj",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778206222394
+    },
+    {
+      "id": "1778206290390-sw-o1bqup6x",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778206290390
+    },
+    {
+      "id": "1778206598387-sw-yomcm0kz",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778206598387
+    },
+    {
+      "id": "1778207003465-sw-530qhuxl",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778207003465
+    },
+    {
+      "id": "1778207031471-sw-pqfglrzq",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778207031471
+    },
+    {
+      "id": "1778207071462-sw-s9v2plu3",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck",
+      "createdAt": 1778207071462
+    },
+    {
+      "id": "1778207179468-sw-ie9nur5t",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778207179468
+    },
+    {
+      "id": "1778207191474-sw-gp1qtfld",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778207191474
+    },
+    {
+      "id": "1778207247467-sw-1eyqhuc7",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778207247467
+    },
+    {
+      "id": "1778207427464-sw-5kn9ymnh",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck",
+      "createdAt": 1778207427464
+    },
+    {
+      "id": "1778207431473-sw-9kcsu4ng",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778207431473
+    },
+    {
+      "id": "1778207471474-sw-7vb56qzz",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778207471474
+    },
+    {
+      "id": "1778207504878-sw-j7iflkkb",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778207504878
+    },
+    {
+      "id": "1778207532890-sw-xr91mnk6",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778207532890
+    },
+    {
+      "id": "1778207652885-sw-ee0gm91s",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778207652885
+    },
+    {
+      "id": "1778207684886-sw-hlry6xye",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778207684886
+    },
+    {
+      "id": "1778207684886-sw-xy8h5q8u",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778207684886
+    },
+    {
+      "id": "1778207712882-sw-g3y9j4at",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778207712882
+    },
+    {
+      "id": "1778207716889-sw-u4zem941",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778207716889
+    },
+    {
+      "id": "1778220367585-sw-or8exanw",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778220367585
+    },
+    {
+      "id": "1778220511590-sw-7wcvyzs0",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778220511590
+    },
+    {
+      "id": "1778220519592-sw-vc2hecbi",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778220519592
+    },
+    {
+      "id": "1778220523594-sw-7gntoc9r",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778220523594
+    },
+    {
+      "id": "1778220531588-sw-50hbdcho",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778220531588
+    },
+    {
+      "id": "1778220579583-sw-ly9woc6b",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778220579583
+    },
+    {
+      "id": "1778220615584-sw-w454frfq",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778220615584
+    },
+    {
+      "id": "1778220631592-sw-bsa6f4hn",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778220631592
+    },
+    {
+      "id": "1778220647589-sw-u1r2pd0p",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778220647589
+    },
+    {
+      "id": "1778221095597-sw-97o5d9yk",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778221095597
+    },
+    {
+      "id": "1778221183585-sw-0txr9w04",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778221183585
+    },
+    {
+      "id": "1778221431725-sw-o0k5rejr",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778221431725
+    },
+    {
+      "id": "1778223136642-sw-zaxun8o9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778223136642
+    },
+    {
+      "id": "1778223141692-sw-vpyrzl51",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778223141692
+    },
+    {
+      "id": "1778223152653-sw-au588u4c",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778223152653
+    },
+    {
+      "id": "1778223188640-sw-l42qneg6",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778223188640
+    },
+    {
+      "id": "1778223193693-sw-7t9mas38",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223193693
+    },
+    {
+      "id": "1778223196644-sw-pj8cjxqj",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223196644
+    },
+    {
+      "id": "1778223216651-sw-raivyks5",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223216651
+    },
+    {
+      "id": "1778223237696-sw-gz87dvsa",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck",
+      "createdAt": 1778223237696
+    },
+    {
+      "id": "1778223240645-sw-z0gjd0c8",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778223240645
+    },
+    {
+      "id": "1778223248640-sw-bmv9cpsi",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778223248640
+    },
+    {
+      "id": "1778223252642-sw-0fe312yj",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778223252642
+    },
+    {
+      "id": "1778223281685-sw-u249hfn3",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778223281685
+    },
+    {
+      "id": "1778223284647-sw-g5tkw56h",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223284647
+    },
+    {
+      "id": "1778223289687-sw-md2q1hm9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223289687
+    },
+    {
+      "id": "1778223300650-sw-qzkqjhgv",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778223300650
+    },
+    {
+      "id": "1778223312653-sw-xq5cdro7",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778223312653
+    },
+    {
+      "id": "1778223317687-sw-bjxge851",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778223317687
+    },
+    {
+      "id": "1778223376650-sw-oa61lczp",
+      "role": "sw",
+      "content": "[SolidWorks 插件] close_delete_drw",
+      "createdAt": 1778223376650
+    },
+    {
+      "id": "1778223381694-sw-w12uiwkg",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778223381694
+    },
+    {
+      "id": "1778223388643-sw-wltaxbx2",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778223388643
+    },
+    {
+      "id": "1778223432653-sw-qks2580i",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778223432653
+    },
+    {
+      "id": "1778223436640-sw-5vb8dbxk",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223436640
+    },
+    {
+      "id": "1778223440647-sw-amqtudfn",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223440647
+    },
+    {
+      "id": "1778223461685-sw-azqm29sz",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778223461685
+    },
+    {
+      "id": "1778223468656-sw-hd94yyu8",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778223468656
+    },
+    {
+      "id": "1778223480639-sw-2fw23j2l",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778223480639
+    },
+    {
+      "id": "1778223536649-sw-bpcf4xti",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778223536649
+    },
+    {
+      "id": "1778223540649-sw-sd5m5tvn",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223540649
+    },
+    {
+      "id": "1778223544646-sw-djly5czi",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223544646
+    },
+    {
+      "id": "1778223556654-sw-1cdkft6r",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778223556654
+    },
+    {
+      "id": "1778223560645-sw-36gn0fn9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778223560645
+    },
+    {
+      "id": "1778223564652-sw-e4dq7mmd",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778223564652
+    },
+    {
+      "id": "1778223588650-sw-sev43e64",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778223588650
+    },
+    {
+      "id": "1778223592639-sw-v5j72fj5",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223592639
+    },
+    {
+      "id": "1778223592642-sw-52nz8y1l",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223592642
+    },
+    {
+      "id": "1778223604646-sw-qxy597qc",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778223604646
+    },
+    {
+      "id": "1778223608638-sw-3zsf3537",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778223608638
+    },
+    {
+      "id": "1778223633688-sw-2n00m429",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778223633688
+    },
+    {
+      "id": "1778223636638-sw-iuzs4u1w",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223636638
+    },
+    {
+      "id": "1778223636640-sw-d2gg8h5m",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223636640
+    },
+    {
+      "id": "1778223648653-sw-1ps2vfvk",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778223648653
+    },
+    {
+      "id": "1778223652646-sw-kqvx3j15",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778223652646
+    },
+    {
+      "id": "1778223704648-sw-y4oxp7e0",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778223704648
+    },
+    {
+      "id": "1778223708652-sw-p6d27xro",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778223708652
+    },
+    {
+      "id": "1778223712645-sw-f3qomvkw",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778223712645
+    },
+    {
+      "id": "1778223740641-sw-rn4t1cow",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778223740641
+    },
+    {
+      "id": "1778223744638-sw-ntjs3xyp",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223744638
+    },
+    {
+      "id": "1778223744639-sw-2ihoyye9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778223744639
+    },
+    {
+      "id": "1778223752650-sw-rzrp6noe",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck",
+      "createdAt": 1778223752650
+    },
+    {
+      "id": "1778223757688-sw-64qwrl0j",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778223757688
+    },
+    {
+      "id": "1778228053782-sw-8uz5d2pk",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778228053782
+    },
+    {
+      "id": "1778228061774-sw-v2tult9h",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778228061774
+    },
+    {
+      "id": "1778228067673-sw-ei0bmsny",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778228067673
+    },
+    {
+      "id": "1778228091677-sw-4xitdx27",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778228091677
+    },
+    {
+      "id": "1778228095676-sw-x5i9bjmf",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228095676
+    },
+    {
+      "id": "1778228097765-sw-9wlks2ql",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228097765
+    },
+    {
+      "id": "1778228235686-sw-f53lwzfn",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778228235686
+    },
+    {
+      "id": "1778228243675-sw-wu1ymqq7",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778228243675
+    },
+    {
+      "id": "1778228265774-sw-j1c474f3",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778228265774
+    },
+    {
+      "id": "1778228269770-sw-caqfvi1y",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228269770
+    },
+    {
+      "id": "1778228275684-sw-jr12ckjo",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228275684
+    },
+    {
+      "id": "1778228331687-sw-vl4vvyqx",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778228331687
+    },
+    {
+      "id": "1778228349765-sw-qe5rrdki",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778228349765
+    },
+    {
+      "id": "1778228353778-sw-hx8i9x83",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778228353778
+    },
+    {
+      "id": "1778228367687-sw-bq54pgqu",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778228367687
+    },
+    {
+      "id": "1778228371682-sw-d8oar6nn",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228371682
+    },
+    {
+      "id": "1778228373780-sw-2xe6tix5",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228373780
+    },
+    {
+      "id": "1778228417776-sw-fuoo7hs6",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778228417776
+    },
+    {
+      "id": "1778228421767-sw-52vnkj02",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778228421767
+    },
+    {
+      "id": "1778228445769-sw-ixub1525",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778228445769
+    },
+    {
+      "id": "1778228495682-sw-d1p6mxfd",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778228495682
+    },
+    {
+      "id": "1778228497771-sw-x3oy6t9l",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228497771
+    },
+    {
+      "id": "1778228499674-sw-xs18i254",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228499674
+    },
+    {
+      "id": "1778228509772-sw-zttdh48d",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778228509772
+    },
+    {
+      "id": "1778228513768-sw-a7yixfu5",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778228513768
+    },
+    {
+      "id": "1778228567682-sw-q2wln3qj",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778228567682
+    },
+    {
+      "id": "1778228577765-sw-jwfg9s71",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778228577765
+    },
+    {
+      "id": "1778228577767-sw-6t6f6bun",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228577767
+    },
+    {
+      "id": "1778228579672-sw-hiz3ct8h",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778228579672
+    },
+    {
+      "id": "1778229520893-sw-0v0athz1",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778229520893
+    },
+    {
+      "id": "1778229532893-sw-3u77jb42",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778229532893
+    },
+    {
+      "id": "1778229864886-sw-mbp7w7m8",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778229864886
+    },
+    {
+      "id": "1778229884891-sw-l873gp5n",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778229884891
+    },
+    {
+      "id": "1778229949710-sw-8gdy57sd",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778229949710
+    },
+    {
+      "id": "1778229985298-sw-x8dxxtvh",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778229985298
+    },
+    {
+      "id": "1778229993293-sw-p66ibnwn",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778229993293
+    },
+    {
+      "id": "1778229997298-sw-m4ovp62i",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778229997298
+    },
+    {
+      "id": "1778230001293-sw-oa80ktpw",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778230001293
+    },
+    {
+      "id": "1778230025291-sw-lwvgnhhq",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778230025291
+    },
+    {
+      "id": "1778230029300-sw-4wrczpnb",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778230029300
+    },
+    {
+      "id": "1778230033298-sw-hx76v0rd",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778230033298
+    },
+    {
+      "id": "1778230057293-sw-y1fcz7ou",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778230057293
+    },
+    {
+      "id": "1778230061299-sw-nj8fuy1i",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778230061299
+    },
+    {
+      "id": "1778230065674-sw-l3jbzyz9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778230065675
+    },
+    {
+      "id": "1778230117298-sw-fkzto30g",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778230117298
+    },
+    {
+      "id": "1778230129303-sw-hmg04kg3",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778230129303
+    },
+    {
+      "id": "1778230133298-sw-4k3mwtik",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778230133298
+    },
+    {
+      "id": "1778230141301-sw-nw337b9p",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778230141301
+    },
+    {
+      "id": "1778230149303-sw-idxxdzzp",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778230149303
+    },
+    {
+      "id": "1778230153299-sw-j1hxcgz7",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778230153299
+    },
+    {
+      "id": "1778230177300-sw-l2iknnox",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778230177300
+    },
+    {
+      "id": "1778230177304-sw-t8wgffyz",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778230177304
+    },
+    {
+      "id": "1778230181300-sw-0nu5put8",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778230181300
+    },
+    {
+      "id": "1778230237680-sw-z49thlbr",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778230237680
+    },
+    {
+      "id": "1778230245300-sw-qw4lmplx",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778230245300
+    },
+    {
+      "id": "1778230265307-sw-40cixenu",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778230265307
+    },
+    {
+      "id": "1778230273307-sw-zmsdk8ht",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778230273307
+    },
+    {
+      "id": "1778230649294-sw-huygcp4c",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778230649294
+    },
+    {
+      "id": "1778230653306-sw-na6c0lqz",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778230653306
+    },
+    {
+      "id": "1778230701304-sw-1fdngrb6",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778230701304
+    },
+    {
+      "id": "1778230705296-sw-spzdogyb",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778230705296
+    },
+    {
+      "id": "1778230705297-sw-18btyho4",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778230705297
+    },
+    {
+      "id": "1778230709302-sw-lzpgbvjp",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778230709302
+    },
+    {
+      "id": "1778231457674-sw-ftnzb6ja",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778231457674
+    },
+    {
+      "id": "1778231477303-sw-8eexl2bc",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778231477303
+    },
+    {
+      "id": "1778231485296-sw-1t41id1j",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778231485296
+    },
+    {
+      "id": "1778231525307-sw-de77xef4",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778231525307
+    },
+    {
+      "id": "1778231525309-sw-k6rh3ozd",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231525309
+    },
+    {
+      "id": "1778231529304-sw-dbxjualq",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231529304
+    },
+    {
+      "id": "1778231537668-sw-0o24qwif",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778231537668
+    },
+    {
+      "id": "1778231545292-sw-1hrbybac",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778231545292
+    },
+    {
+      "id": "1778231557305-sw-2gmflidq",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778231557305
+    },
+    {
+      "id": "1778231645299-sw-mk5aonq2",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778231645299
+    },
+    {
+      "id": "1778231645675-sw-dti8u4t1",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231645675
+    },
+    {
+      "id": "1778231649298-sw-ibgjshm3",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231649298
+    },
+    {
+      "id": "1778231657305-sw-b5rgjxf0",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778231657305
+    },
+    {
+      "id": "1778231665307-sw-yfkhyisd",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778231665307
+    },
+    {
+      "id": "1778231673304-sw-f9qmjda0",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778231673304
+    },
+    {
+      "id": "1778231677305-sw-we0e38an",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778231677305
+    },
+    {
+      "id": "1778231681297-sw-vdmra657",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231681297
+    },
+    {
+      "id": "1778231681299-sw-mhuppr9t",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231681299
+    },
+    {
+      "id": "1778231769294-sw-n6kevzgq",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778231769294
+    },
+    {
+      "id": "1778231773670-sw-hbp9b01g",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231773670
+    },
+    {
+      "id": "1778231785296-sw-5t70lmaw",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778231785296
+    },
+    {
+      "id": "1778231789300-sw-8svxjj80",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231789300
+    },
+    {
+      "id": "1778231805306-sw-3v3dbrt1",
+      "role": "sw",
+      "content": "[SolidWorks 插件] fix_bends_kcheck_menu",
+      "createdAt": 1778231805306
+    },
+    {
+      "id": "1778231809296-sw-gm1dmuy9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] newdrw",
+      "createdAt": 1778231809296
+    },
+    {
+      "id": "1778231821295-sw-w08jyx40",
+      "role": "sw",
+      "content": "[SolidWorks 插件] dimension_bends",
+      "createdAt": 1778231821295
+    },
+    {
+      "id": "1778231889292-sw-35v6qsyu",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778231889292
+    },
+    {
+      "id": "1778231913668-sw-6esj73ti",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231913668
+    },
+    {
+      "id": "1778231917307-sw-4gaaoe9m",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778231917307
+    },
+    {
+      "id": "1778232909671-sw-e159o34y",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778232909671
+    },
+    {
+      "id": "1778232976392-sw-psl5u871",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778232976392
+    },
+    {
+      "id": "1778232976394-sw-tunip674",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778232976394
+    },
+    {
+      "id": "1778232980396-sw-i2ytpr69",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778232980396
+    },
+    {
+      "id": "1778233134148-sw-a71yqd5m",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778233134148
+    },
+    {
+      "id": "1778233208385-sw-x6bvj9r9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778233208385
+    },
+    {
+      "id": "1778233212390-sw-dzmc5usr",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778233212390
+    },
+    {
+      "id": "1778233240389-sw-jdr04e94",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778233240389
+    },
+    {
+      "id": "1778233244385-sw-w49pd39l",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778233244385
+    },
+    {
+      "id": "1778233300386-sw-ofl82k3w",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778233300386
+    },
+    {
+      "id": "1778233304402-sw-avlvfdyx",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778233304402
+    },
+    {
+      "id": "1778233345671-sw-3hrzw5h7",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778233345671
+    },
+    {
+      "id": "1778233348388-sw-fqvjj3xy",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778233348388
+    },
+    {
+      "id": "1778233484387-sw-mpnvi54n",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778233484387
+    },
+    {
+      "id": "1778233909670-sw-k1j1usc5",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778233909670
+    },
+    {
+      "id": "1778233913672-sw-4zyynfuk",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778233913672
+    },
+    {
+      "id": "1778233920399-sw-om053oeu",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778233920399
+    },
+    {
+      "id": "1778233920400-sw-zpjzlph2",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778233920400
+    },
+    {
+      "id": "1778233985676-sw-mthplypq",
+      "role": "sw",
+      "content": "[SolidWorks 插件] asmnewdrw",
+      "createdAt": 1778233985676
+    },
+    {
+      "id": "1778234021674-sw-rsgl1ziw",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778234021674
+    },
+    {
+      "id": "1778234022749-sw-ryfezafb",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778234022749
+    },
+    {
+      "id": "1778234026758-sw-vl0x5qk5",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778234026758
+    },
+    {
+      "id": "1778234045674-sw-5h22ammn",
+      "role": "sw",
+      "content": "[SolidWorks 插件] asmnewdrw",
+      "createdAt": 1778234045674
+    },
+    {
+      "id": "1778234061671-sw-4nrw6y88",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778234061671
+    },
+    {
+      "id": "1778234062755-sw-yyblhz3z",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778234062755
+    },
+    {
+      "id": "1778234066757-sw-nmnnd7jc",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778234066757
+    },
+    {
+      "id": "1778234073666-sw-jrwt4odf",
+      "role": "sw",
+      "content": "[SolidWorks 插件] asmnewdrw",
+      "createdAt": 1778234073666
+    },
+    {
+      "id": "1778234125668-sw-7u267rwm",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778234125668
+    },
+    {
+      "id": "1778234126752-sw-zrl6n318",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778234126752
+    },
+    {
+      "id": "1778234141673-sw-elsg4v4i",
+      "role": "sw",
+      "content": "[SolidWorks 插件] asmnewdrw",
+      "createdAt": 1778234141673
+    },
+    {
+      "id": "1778234242150-sw-5giac0x9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778234242150
+    },
+    {
+      "id": "1778234242152-sw-1r85halo",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778234242152
+    },
+    {
+      "id": "1778234246146-sw-ui0hsc48",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778234246146
+    },
+    {
+      "id": "1778234250157-sw-yfi7ugz9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778234250157
+    },
+    {
+      "id": "1778234442747-sw-xgn5097y",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778234442747
+    },
+    {
+      "id": "1778234442750-sw-4wh1e7ia",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778234442750
+    },
+    {
+      "id": "1778239184928-sw-50oqaee5",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778239184928
+    },
+    {
+      "id": "1778239213682-sw-qwxynar9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778239213682
+    },
+    {
+      "id": "1778242032933-sw-sf5ra7bf",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778242032933
+    },
+    {
+      "id": "1778242036927-sw-8qcj9d93",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778242036927
+    },
+    {
+      "id": "1778242456919-sw-gkne1hi2",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778242456919
+    },
+    {
+      "id": "1778242460920-sw-0r1eduu9",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778242460920
+    },
+    {
+      "id": "1778242464921-sw-cft1lqo6",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778242464921
+    },
+    {
+      "id": "1778242540932-sw-cxef3ego",
+      "role": "sw",
+      "content": "[SolidWorks 插件] drw2dwg",
+      "createdAt": 1778242540932
+    },
+    {
+      "id": "1778242544918-sw-lso2aied",
+      "role": "sw",
+      "content": "[SolidWorks 插件] save_close_active_doc",
+      "createdAt": 1778242544918
     }
   ]
 }

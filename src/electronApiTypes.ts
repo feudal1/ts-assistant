@@ -42,6 +42,10 @@ export type SwCommandBridgeResult = {
   /** ai_get_active_assembly_name */
   assemblyName?: string;
   partDrawingRows?: PartDrawingRow[];
+  /** read_part_drawing_status_latest：对应插件 JSON 的 updatedAt（毫秒） */
+  partDrawingSnapshotUpdatedAt?: number;
+  /** drw2dwg / opendwg 等：工程图主文件名（无扩展名），供渲染进程按 BOM 名称匹配后标「已出图」 */
+  partDrawingMarkDrawnHints?: string[];
   commands?: unknown[];
   actions?: unknown[];
   equations?: unknown[];
@@ -70,6 +74,8 @@ export type AppPathName =
 export interface ElectronApi {
   readTextFile: (filePath: string) => Promise<string>;
   writeTextFile: (filePath: string, content: string) => Promise<void>;
+  /** Base64 编码的文件内容（不含 data: 前缀） */
+  writeBinaryFile: (filePath: string, base64Content: string) => Promise<void>;
   openFile: (options?: OpenFileDialogOptions) => Promise<string | null>;
   openFiles: (options?: OpenFileDialogOptions) => Promise<string[]>;
   openDirectory: (options?: OpenDirectoryDialogOptions) => Promise<string | null>;
@@ -85,4 +91,6 @@ export interface ElectronApi {
   readAppCacheKey: (key: string) => Promise<string | null>;
   writeAppCacheKey: (key: string, content: string) => Promise<void>;
   removeAppCacheKey: (key: string) => Promise<void>;
+  /** 新开 BrowserWindow 并带上 initialTab（当前仅支持 swCommands） */
+  openDetachedWindow: (initialTab: string) => Promise<void>;
 }

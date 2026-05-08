@@ -3,6 +3,7 @@ const electron = require("electron");
 const api = {
   readTextFile: (filePath) => electron.ipcRenderer.invoke("fs:readText", filePath),
   writeTextFile: (filePath, content) => electron.ipcRenderer.invoke("fs:writeText", filePath, content),
+  writeBinaryFile: (filePath, base64Content) => electron.ipcRenderer.invoke("fs:writeBinary", filePath, base64Content),
   openFile: (options) => electron.ipcRenderer.invoke("dialog:openFile", options ?? {}),
   openFiles: (options) => electron.ipcRenderer.invoke("dialog:openFiles", options ?? {}),
   openDirectory: (options) => electron.ipcRenderer.invoke("dialog:openDirectory", options ?? {}),
@@ -14,6 +15,7 @@ const api = {
   writeAppCacheKey: (key, content) => electron.ipcRenderer.invoke("app-cache:write", key, content),
   removeAppCacheKey: (key) => electron.ipcRenderer.invoke("app-cache:remove", key),
   swCommandBridge: (payload) => electron.ipcRenderer.invoke("sw-bridge:request", payload),
-  swToolbarDrain: () => electron.ipcRenderer.invoke("sw-toolbar:drain")
+  swToolbarDrain: () => electron.ipcRenderer.invoke("sw-toolbar:drain"),
+  openDetachedWindow: (initialTab) => electron.ipcRenderer.invoke("window:openDetached", initialTab)
 };
 electron.contextBridge.exposeInMainWorld("electronAPI", api);

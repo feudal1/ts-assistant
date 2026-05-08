@@ -56,7 +56,9 @@ export function formatSwDocTypes(types: SwDocTypeCode[]): string {
 }
 
 /**
- * 与 function.cs 中 [SolidWorksAddinStudy.Command(...)] 列表同步维护。
+ * 与插件中 [SolidWorksAddinStudy.Command(...)] 同步维护：
+ * - `function.cs`：工具栏命令（常见 10xx）
+ * - `Commands/body_context_menu.cs`：实体右键菜单（20xx，LocalizedName 多为 *_menu / 与工具栏区分）
  * 新增命令时请同时更新 C# 与此数组。
  */
 export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
@@ -73,6 +75,13 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     localizedName: "exportdwg",
     tooltip: "导出展开",
     documentTypes: [SW_DOC_TYPE.PART],
+  },
+  {
+    id: 1003,
+    name: "工程图转DWG",
+    localizedName: "drw2dwg",
+    tooltip: "将当前工程图导出为 DWG（仅导出，不打开 CAD）",
+    documentTypes: [SW_DOC_TYPE.DRAWING],
   },
   {
     id: 1004,
@@ -230,6 +239,79 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     tooltip:
       "将最近一次「导出选中子装配体为SLDPRT」生成的文件复制到剪贴板（可在资源管理器中粘贴）",
     documentTypes: [SW_DOC_TYPE.ANY],
+  },
+  {
+    id: 1030,
+    name: "保存并关闭文档",
+    localizedName: "save_close_active_doc",
+    tooltip: "保存当前文档到磁盘后关闭（从未保存的新文档请先另存为）",
+    documentTypes: [SW_DOC_TYPE.ANY],
+  },
+
+  // --- 实体右键（面/实体/组件选中），与 body_context_menu.cs 中 CommandSource.ContextMenu 对齐 ---
+  {
+    id: 2001,
+    name: "实体新建工程图",
+    localizedName: "new_drawing_from_part",
+    tooltip: "从当前选中实体创建工程图（右键「new_drw」回调）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2002,
+    name: "实体导出STEP",
+    localizedName: "export_selected_to_step",
+    tooltip: "导出当前选中实体为 STEP",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2003,
+    name: "实体检查K因子",
+    localizedName: "check_k_factor",
+    tooltip: "检查当前选中实体的 K 因子",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2004,
+    name: "实体修改方程式",
+    localizedName: "modify_equations",
+    tooltip: "修改当前选中对象相关零件的方程式",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2005,
+    name: "新建工程图(新流程)",
+    localizedName: "new_drw_cnc_menu",
+    tooltip: "为当前零件/装配体创建工程图并添加视图（右键；与工具栏 new_drw_cnc 区分键名）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 2006,
+    name: "标注为方管",
+    localizedName: "mark_square_tube",
+    tooltip: "将当前选中对应零件标注为方管（拓扑识别）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2007,
+    name: "实体修正折弯K",
+    localizedName: "fix_bends_kcheck_menu",
+    tooltip:
+      "默认可按板厚折弯扣除(Type4)，并按 K 检查规则修正折弯（按 body；右键键名带 _menu）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2008,
+    name: "从拓扑库删除零件",
+    localizedName: "mark_part_for_deletion",
+    tooltip: "删除拓扑库中当前零件及其关联数据（级联）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
   },
 ] as const;
 
