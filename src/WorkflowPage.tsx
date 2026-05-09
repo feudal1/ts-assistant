@@ -7,8 +7,12 @@ import {
 } from "react";
 import {
   CATEGORIES,
+  coerceWorkflowOrder,
   emptyProjectItem,
+  emptyWorkflowOrder,
+  migrateLegacyProjectsToOrders,
   type WorkProjectItem,
+  type WorkflowOrder,
 } from "./types";
 import { getElectronApi, isElectron } from "./electronApi";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
@@ -19,13 +23,24 @@ const LOG_FOLDER = "日志";
 const DEFAULT_XML_FILENAME = "work_projects.xml";
 const WORKFLOW_API_URL = import.meta.env.VITE_WORKFLOW_API_URL?.trim() ?? "";
 
-type WorkflowRemotePayload = {
+type WorkflowRemotePayloadV1 = {
   version: 1;
   updatedAt: number;
   selectedIndex: number;
   addressReadMode: boolean;
   projects: WorkProjectItem[];
 };
+
+type WorkflowRemotePayloadV2 = {
+  version: 2;
+  updatedAt: number;
+  selectedOrderIndex: number;
+  selectedProjectIndex: number;
+  addressReadMode: boolean;
+  orders: WorkflowOrder[];
+};
+
+type WorkflowRemotePayload = WorkflowRemotePayloadV1 | WorkflowRemotePayloadV2;
 
 function getWorkflowApiUrl() {
   if (WORKFLOW_API_URL) {
@@ -104,10 +119,11 @@ async function copyText(text: string): Promise<boolean> {
 export default function WorkflowPage() {
   const remoteInitDoneRef = useRef(false);
   const localPersistReadyRef = useRef(false);
-  const [projects, setProjects] = useState<WorkProjectItem[]>(() => [
-    emptyProjectItem("当前装配体"),
+  const [orders, setOrders] = useState<WorkflowOrder[]>(() => [
+    emptyWorkflowOrder("默认订单"),
   ]);
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedOrderIndex, setSelectedOrderIndex] = useState(0);
+  const [selectedProjectIndex, setSelectedProjectIndex] = useState(0);
   const [addressReadMode, setAddressReadMode] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [remoteSyncStatus, setRemoteSyncStatus] = useState("未同步到项目文件");
@@ -118,7 +134,12 @@ export default function WorkflowPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const workflowApiUrl = getWorkflowApiUrl();
 
-  const safeIdx = clampProjectIndex(selectedIndex, projects.length);
+  const safeOrderIdx = clampProjectIndex(selectedOrderIndex, orders.length);
+  const currentOrder =
+    safeOrderIdx >= 0 && orders[safeOrderIdx] ? orders[safeOrderIdx]! : null;
+  const projects =
+    currentOrder?.projects?.length ? currentOrder.projects : [emptyProjectItem("当前装配体")];
+  const safeIdx = clampProjectIndex(selectedProjectIndex, projects.length);
   const current = safeIdx >= 0 ? projects[safeIdx]! : null;
 
   const showToast = useCallback((msg: string) => {
@@ -128,22 +149,35 @@ export default function WorkflowPage() {
 
   useEffect(() => {
     if (!localPersistReadyRef.current) return;
+    const oi = clampProjectIndex(selectedOrderIndex, orders.length);
+    const projs =
+      oi >= 0 && orders[oi]?.projects?.length
+        ? orders[oi]!.projects
+        : [emptyProjectItem("当前装配体")];
+    const pi = clampProjectIndex(selectedProjectIndex, projs.length);
     void saveState({
-      projects,
-      selectedIndex: projects.length ? clampProjectIndex(selectedIndex, projects.length) : -1,
+      schemaVersion: 2,
+      orders,
+      selectedOrderIndex: oi,
+      selectedProjectIndex: pi,
       addressReadMode,
     });
-  }, [projects, selectedIndex, addressReadMode]);
+  }, [orders, selectedOrderIndex, selectedProjectIndex, addressReadMode]);
 
   const patchCurrent = useCallback((patch: Partial<WorkProjectItem>) => {
-    setProjects((prev) => {
-      const idx = clampProjectIndex(selectedIndex, prev.length);
-      if (idx < 0) return prev;
-      const next = [...prev];
-      next[idx] = { ...next[idx]!, ...patch };
-      return next;
+    setOrders((prev) => {
+      const oi = clampProjectIndex(selectedOrderIndex, prev.length);
+      if (oi < 0) return prev;
+      const order = prev[oi]!;
+      const pi = clampProjectIndex(selectedProjectIndex, order.projects.length);
+      if (pi < 0) return prev;
+      const nextProjects = [...order.projects];
+      nextProjects[pi] = { ...nextProjects[pi]!, ...patch };
+      const nextOrders = [...prev];
+      nextOrders[oi] = { ...order, projects: nextProjects };
+      return nextOrders;
     });
-  }, [selectedIndex]);
+  }, [selectedOrderIndex, selectedProjectIndex]);
 
   const onImportXml: ChangeEventHandler<HTMLInputElement> = async (e) => {
     const f = e.target.files?.[0];
@@ -160,9 +194,16 @@ export default function WorkflowPage() {
         ...one,
         ProjectName: (one.ProjectName || "").trim() || `项目 ${i + 1}`,
       }));
-      setProjects(normalized);
-      setSelectedIndex(0);
-      showToast(`已导入 XML（${normalized.length} 个项目）`);
+      setOrders((prev) => {
+        const oi = clampProjectIndex(selectedOrderIndex, prev.length);
+        if (oi < 0) return prev;
+        const next = [...prev];
+        const ord = next[oi]!;
+        next[oi] = { ...ord, projects: normalized };
+        return next;
+      });
+      setSelectedProjectIndex(0);
+      showToast(`已导入 XML 到当前订单（${normalized.length} 个项目）`);
     } catch (err) {
       showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`);
     }
@@ -170,9 +211,8 @@ export default function WorkflowPage() {
 
   const exportXml = () => {
     try {
-      const xml = serializeWorkProjectsXml(
-        projects.length ? projects : [emptyProjectItem("当前装配体")],
-      );
+      const list = projects.length ? projects : [emptyProjectItem("当前装配体")];
+      const xml = serializeWorkProjectsXml(list);
       const blob = new Blob([xml], { type: "application/xml" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -212,12 +252,19 @@ export default function WorkflowPage() {
           xmlText,
           typeof res.assemblyPath === "string" ? res.assemblyPath : undefined,
         );
-        setProjects((prev) => {
-          const idx = clampProjectIndex(selectedIndex, prev.length);
-          const next = [...prev];
-          if (next.length === 0) return [merged];
-          next[idx] = withProjectNamePreserved(merged, prev[idx]);
-          return next;
+        setOrders((prev) => {
+          const oi = clampProjectIndex(selectedOrderIndex, prev.length);
+          if (oi < 0) return prev;
+          const order = prev[oi]!;
+          const pi = clampProjectIndex(selectedProjectIndex, order.projects.length);
+          const nextProjects = [...order.projects];
+          if (nextProjects.length === 0) {
+            return prev;
+          }
+          nextProjects[pi] = withProjectNamePreserved(merged, nextProjects[pi]);
+          const nextOrders = [...prev];
+          nextOrders[oi] = { ...order, projects: nextProjects };
+          return nextOrders;
         });
       }
       showToast(res.message || "已刷新模型并更新流程");
@@ -227,7 +274,7 @@ export default function WorkflowPage() {
       showToast(msg);
       setSwBridgeStatus(msg);
     }
-  }, [selectedIndex, showToast]);
+  }, [selectedOrderIndex, selectedProjectIndex, showToast]);
 
   const pullActiveAssemblyFromSw = useCallback(async () => {
     if (!isSwBridgeAvailable()) {
@@ -257,26 +304,73 @@ export default function WorkflowPage() {
   }, [patchCurrent, showToast]);
 
   const addProject = useCallback(() => {
-    setProjects((prev) => {
-      const next = [...prev, emptyProjectItem(`新项目 ${prev.length + 1}`)];
-      setSelectedIndex(next.length - 1);
-      return next;
+    setOrders((prev) => {
+      const oi = clampProjectIndex(selectedOrderIndex, prev.length);
+      if (oi < 0) return prev;
+      const order = prev[oi]!;
+      const nextProjects = [
+        ...order.projects,
+        emptyProjectItem(`新项目 ${order.projects.length + 1}`),
+      ];
+      const nextOrders = [...prev];
+      nextOrders[oi] = { ...order, projects: nextProjects };
+      setSelectedProjectIndex(nextProjects.length - 1);
+      return nextOrders;
     });
-  }, []);
+  }, [selectedOrderIndex]);
 
   const removeCurrentProject = useCallback(() => {
     if (projects.length <= 1) {
       showToast("至少保留一个项目");
       return;
     }
-    setProjects((prev) => {
-      if (prev.length <= 1) return prev;
-      const idx = clampProjectIndex(selectedIndex, prev.length);
-      const next = prev.filter((_, i) => i !== idx);
-      setSelectedIndex(Math.max(0, Math.min(idx, next.length - 1)));
+    setOrders((prev) => {
+      const oi = clampProjectIndex(selectedOrderIndex, prev.length);
+      if (oi < 0) return prev;
+      const order = prev[oi]!;
+      if (order.projects.length <= 1) return prev;
+      const idx = clampProjectIndex(selectedProjectIndex, order.projects.length);
+      const nextProjects = order.projects.filter((_, i) => i !== idx);
+      const nextOrders = [...prev];
+      nextOrders[oi] = { ...order, projects: nextProjects };
+      setSelectedProjectIndex(Math.max(0, Math.min(idx, nextProjects.length - 1)));
+      return nextOrders;
+    });
+  }, [projects.length, selectedOrderIndex, selectedProjectIndex, showToast]);
+
+  const addOrder = useCallback(() => {
+    setOrders((prev) => {
+      const next = [...prev, emptyWorkflowOrder(`新订单 ${prev.length + 1}`)];
+      setSelectedOrderIndex(next.length - 1);
+      setSelectedProjectIndex(0);
       return next;
     });
-  }, [projects.length, selectedIndex, showToast]);
+  }, []);
+
+  const removeCurrentOrder = useCallback(() => {
+    if (orders.length <= 1) {
+      showToast("至少保留一个订单");
+      return;
+    }
+    setOrders((prev) => {
+      if (prev.length <= 1) return prev;
+      const oi = clampProjectIndex(selectedOrderIndex, prev.length);
+      const next = prev.filter((_, i) => i !== oi);
+      setSelectedOrderIndex(Math.max(0, Math.min(oi, next.length - 1)));
+      setSelectedProjectIndex(0);
+      return next;
+    });
+  }, [orders.length, selectedOrderIndex, showToast]);
+
+  const patchCurrentOrderName = useCallback((orderName: string) => {
+    setOrders((prev) => {
+      const oi = clampProjectIndex(selectedOrderIndex, prev.length);
+      if (oi < 0) return prev;
+      const next = [...prev];
+      next[oi] = { ...next[oi]!, orderName };
+      return next;
+    });
+  }, [selectedOrderIndex]);
 
   const handlePathActivate = useCallback(
     async (field: keyof WorkProjectItem, pathKind: "file" | "folder") => {
@@ -350,15 +444,20 @@ export default function WorkflowPage() {
       ? "地址模式: 读取（点击地址框可复制路径）"
       : "地址模式: 写入（点击地址框查看填写说明）";
 
-  function buildRemotePayload(): WorkflowRemotePayload {
+  function buildRemotePayload(): WorkflowRemotePayloadV2 {
+    const oi = clampProjectIndex(selectedOrderIndex, orders.length);
+    const projs =
+      oi >= 0 && orders[oi]?.projects?.length
+        ? orders[oi]!.projects
+        : [emptyProjectItem("当前装配体")];
+    const pi = clampProjectIndex(selectedProjectIndex, projs.length);
     return {
-      version: 1,
+      version: 2,
       updatedAt: Date.now(),
-      selectedIndex: projects.length
-        ? clampProjectIndex(selectedIndex, projects.length)
-        : -1,
+      selectedOrderIndex: orders.length ? oi : 0,
+      selectedProjectIndex: projs.length ? pi : 0,
       addressReadMode,
-      projects,
+      orders,
     };
   }
 
@@ -408,14 +507,35 @@ export default function WorkflowPage() {
         throw new Error(text || `HTTP ${res.status}`);
       }
       const payload = JSON.parse(text) as WorkflowRemotePayload;
-      const list = Array.isArray(payload.projects) ? payload.projects : [];
-      if (list.length) {
-        const idx = clampProjectIndex(payload.selectedIndex ?? 0, list.length);
-        setProjects(list);
-        setSelectedIndex(idx);
+      if (payload.version === 2 && Array.isArray(payload.orders)) {
+        const list = payload.orders.map((o) => coerceWorkflowOrder(o as Partial<WorkflowOrder>));
+        if (list.length) {
+          const oi = clampProjectIndex(payload.selectedOrderIndex ?? 0, list.length);
+          const pi = clampProjectIndex(
+            payload.selectedProjectIndex ?? 0,
+            list[oi]!.projects.length,
+          );
+          setOrders(list);
+          setSelectedOrderIndex(oi);
+          setSelectedProjectIndex(pi);
+        } else {
+          setOrders([emptyWorkflowOrder("默认订单")]);
+          setSelectedOrderIndex(0);
+          setSelectedProjectIndex(0);
+        }
+      } else if (Array.isArray((payload as WorkflowRemotePayloadV1).projects)) {
+        const v1 = payload as WorkflowRemotePayloadV1;
+        const migrated = migrateLegacyProjectsToOrders(
+          v1.projects as Partial<WorkProjectItem>[],
+          v1.selectedIndex ?? 0,
+        );
+        setOrders(migrated.orders);
+        setSelectedOrderIndex(migrated.selectedOrderIndex);
+        setSelectedProjectIndex(migrated.selectedProjectIndex);
       } else {
-        setProjects([emptyProjectItem("当前装配体")]);
-        setSelectedIndex(0);
+        setOrders([emptyWorkflowOrder("默认订单")]);
+        setSelectedOrderIndex(0);
+        setSelectedProjectIndex(0);
       }
       setAddressReadMode(Boolean(payload.addressReadMode));
       setRemoteSyncStatus(
@@ -435,14 +555,20 @@ export default function WorkflowPage() {
     async function bootstrap() {
       const loaded = await loadState();
       if (cancelled) return;
-      let restoredSelected = 0;
-      if (loaded?.projects?.length) {
-        restoredSelected = clampProjectIndex(
-          loaded.selectedIndex ?? 0,
-          loaded.projects.length,
+      let restoredOrder = 0;
+      let restoredProject = 0;
+      if (loaded?.orders?.length) {
+        restoredOrder = clampProjectIndex(
+          loaded.selectedOrderIndex ?? 0,
+          loaded.orders.length,
         );
-        setProjects(loaded.projects);
-        setSelectedIndex(restoredSelected);
+        restoredProject = clampProjectIndex(
+          loaded.selectedProjectIndex ?? 0,
+          loaded.orders[restoredOrder]!.projects.length,
+        );
+        setOrders(loaded.orders.map((o) => coerceWorkflowOrder(o)));
+        setSelectedOrderIndex(restoredOrder);
+        setSelectedProjectIndex(restoredProject);
         setAddressReadMode(!!loaded.addressReadMode);
       }
 
@@ -474,12 +600,25 @@ export default function WorkflowPage() {
 
             if (xmlText.length > 0) {
               const merged = buildProjectFromSwResponse(xmlText, bound || undefined);
-              setProjects((prev) => {
-                const base = prev.length ? prev : [emptyProjectItem("当前装配体")];
-                const idx = clampProjectIndex(restoredSelected, base.length);
-                const next = [...base];
-                next[idx] = withProjectNamePreserved(merged, prev[idx]);
-                return next;
+              setOrders((prev) => {
+                const base =
+                  prev.length > 0
+                    ? prev.map((o) => ({
+                        ...o,
+                        projects: o.projects.map((p) => ({ ...p })),
+                      }))
+                    : [emptyWorkflowOrder("默认订单")];
+                const oi = clampProjectIndex(restoredOrder, base.length);
+                const order = base[oi]!;
+                let nextProjects = [...order.projects];
+                if (nextProjects.length === 0) {
+                  nextProjects = [emptyProjectItem("当前装配体")];
+                }
+                const pi = clampProjectIndex(restoredProject, nextProjects.length);
+                nextProjects[pi] = withProjectNamePreserved(merged, nextProjects[pi]);
+                const nextOrders = [...base];
+                nextOrders[oi] = { ...order, projects: nextProjects };
+                return nextOrders;
               });
               loadedFromSw = true;
             } else if (bound) {
@@ -487,12 +626,25 @@ export default function WorkflowPage() {
                 ...emptyProjectItem("未命名项目"),
                 ProjectAssemblyPath: bound,
               };
-              setProjects((prev) => {
-                const base = prev.length ? prev : [emptyProjectItem("当前装配体")];
-                const idx = clampProjectIndex(restoredSelected, base.length);
-                const next = [...base];
-                next[idx] = withProjectNamePreserved(item, prev[idx]);
-                return next;
+              setOrders((prev) => {
+                const base =
+                  prev.length > 0
+                    ? prev.map((o) => ({
+                        ...o,
+                        projects: o.projects.map((p) => ({ ...p })),
+                      }))
+                    : [emptyWorkflowOrder("默认订单")];
+                const oi = clampProjectIndex(restoredOrder, base.length);
+                const order = base[oi]!;
+                let nextProjects = [...order.projects];
+                if (nextProjects.length === 0) {
+                  nextProjects = [emptyProjectItem("当前装配体")];
+                }
+                const pi = clampProjectIndex(restoredProject, nextProjects.length);
+                nextProjects[pi] = withProjectNamePreserved(item, nextProjects[pi]);
+                const nextOrders = [...base];
+                nextOrders[oi] = { ...order, projects: nextProjects };
+                return nextOrders;
               });
               loadedFromSw = true;
             }
@@ -536,7 +688,7 @@ export default function WorkflowPage() {
       return;
     }
     void saveToProjectFile({ silent: true });
-  }, [projects, selectedIndex, addressReadMode, workflowApiUrl]);
+  }, [orders, selectedOrderIndex, selectedProjectIndex, addressReadMode, workflowApiUrl]);
 
   useEffect(() => {
     if (!localPersistReadyRef.current || !swBridgeReady) return;
@@ -544,8 +696,11 @@ export default function WorkflowPage() {
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          const list = projects.length ? projects : [emptyProjectItem("当前装配体")];
-          const cur = clampProjectIndex(selectedIndex, list.length);
+          const oi = clampProjectIndex(selectedOrderIndex, orders.length);
+          const ord = oi >= 0 ? orders[oi] : null;
+          const list =
+            ord?.projects?.length ? ord.projects : [emptyProjectItem("当前装配体")];
+          const cur = clampProjectIndex(selectedProjectIndex, list.length);
           const asm = (list[cur]?.ProjectAssemblyPath ?? "").trim();
           const ar = await swBridgeRequest({
             action: "set_bound_assembly",
@@ -573,7 +728,7 @@ export default function WorkflowPage() {
       })();
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [projects, selectedIndex, swBridgeReady]);
+  }, [orders, selectedOrderIndex, selectedProjectIndex, swBridgeReady]);
 
   return (
     <div className="workflow-shell">
@@ -619,6 +774,59 @@ export default function WorkflowPage() {
                 margin: 0,
               }}
             >
+              订单名称
+              <input
+                type="text"
+                disabled={!currentOrder}
+                placeholder="如客户单号或内部编号"
+                value={currentOrder?.orderName ?? ""}
+                onChange={(e) => patchCurrentOrderName(e.target.value)}
+                style={{ minWidth: 140 }}
+              />
+            </label>
+            <label
+              className="caption"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                margin: 0,
+              }}
+            >
+              切换订单
+              <select
+                value={safeOrderIdx >= 0 ? safeOrderIdx : 0}
+                onChange={(e) => {
+                  setSelectedOrderIndex(Number(e.target.value));
+                  setSelectedProjectIndex(0);
+                }}
+              >
+                {orders.map((o, i) => (
+                  <option key={o.id} value={i}>
+                    {(o.orderName || "").trim() || `订单 ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="button" onClick={addOrder}>
+              新建订单
+            </button>
+            <button
+              type="button"
+              disabled={orders.length <= 1}
+              onClick={() => void removeCurrentOrder()}
+            >
+              删除当前订单
+            </button>
+            <label
+              className="caption"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                margin: 0,
+              }}
+            >
               项目名称
               <input
                 type="text"
@@ -643,10 +851,34 @@ export default function WorkflowPage() {
                 margin: 0,
               }}
             >
+              是否完成
+              <select
+                disabled={!current}
+                value={current?.ProjectCompleted ? "1" : "0"}
+                onChange={(e) =>
+                  current &&
+                  patchCurrent({
+                    ProjectCompleted: e.target.value === "1",
+                  } as Partial<WorkProjectItem>)
+                }
+              >
+                <option value="0">未完成</option>
+                <option value="1">已完成</option>
+              </select>
+            </label>
+            <label
+              className="caption"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                margin: 0,
+              }}
+            >
               切换项目
               <select
                 value={safeIdx >= 0 ? safeIdx : 0}
-                onChange={(e) => setSelectedIndex(Number(e.target.value))}
+                onChange={(e) => setSelectedProjectIndex(Number(e.target.value))}
               >
                 {projects.map((p, i) => (
                   <option key={i} value={i}>
@@ -677,7 +909,7 @@ export default function WorkflowPage() {
 
           <div className="detail-scroll">
             <div className="category-block">
-              <h3>当前项目的装配体（各项目流程独立保存）</h3>
+              <h3>当前订单 — 当前项目的装配体（SolidWorks 同步当前订单下的项目列表）</h3>
               <div className="field-grid">
                 <label className="caption">装配体路径</label>
                 <input
@@ -752,12 +984,11 @@ export default function WorkflowPage() {
             </div>
 
             <p className="toolbar-muted" style={{ marginTop: 0 }}>
-              可新建多个项目；切换「当前项目」后分别填写装配体与各分类出图地址、跟进说明。流程数据保存在装配体所在文件夹下的「
-              {LOG_FOLDER}」子目录中的 <code>{DEFAULT_XML_FILENAME}</code>
-              （SolidWorks 已加载插件时，经本机 HTTP 命令桥同步整份多项目 XML；浏览器可走
-              chat-proxy）。插件绑定的装配体路径与「刷新模型」同步的是当前选中项目。旧版{" "}
-              <code>%LOCALAPPDATA%\SolidWorksAddinStudy\work_projects.xml</code>{" "}
-              仍会被读取作为迁移。若配置了流程接口，亦会同步到远程。
+              可先建多个「订单」，每个订单下再建多个「项目」。切换订单后，SolidWorks
+              插件会同步当前订单内的整份项目 XML。同一订单内切换「当前项目」可分别填写装配体与各分类出图地址。流程文件仍在装配体目录「
+              {LOG_FOLDER}」下的 <code>{DEFAULT_XML_FILENAME}</code>
+              。旧版仅项目列表的缓存会自动迁入为单订单。远程流程接口使用 version 2 载荷（含
+              orders）。
             </p>
             {CATEGORIES.map((cat) => {
               const pathKey = cat.pathFields.path;

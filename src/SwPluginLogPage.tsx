@@ -90,6 +90,8 @@ export default function SwPluginLogPage() {
             Console 镜像至 Roaming：<code>SolidWorksAddinStudy/plugin_runtime_log.txt</code>
             ，不再弹出 SW 侧的「实时输出」窗口；本页调用 <code>GET /api/sw-plugin-log</code>{" "}
             拉取末尾约 96KB（或通过 Electron 直接读日志文件）。
+            <strong>仅</strong> <code>Console.WriteLine</code> 会进入此日志；SolidWorks 弹窗{" "}
+            <code>SendMsgToUser</code> 不会，浏览器 DevTools 控制台也看不到插件输出。
             {logUrl ? (
               <>
                 {" "}

@@ -13,6 +13,7 @@ import WorkflowPage from "./WorkflowPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import AgentMemoryGraphPage from "./AgentMemoryGraphPage";
 import OrderPage from "./OrderPage";
+import PartVersionTreePage from "./PartVersionTreePage";
 import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import { getElectronApi, isElectron } from "./electronApi";
@@ -26,6 +27,7 @@ type RootTab =
   | "chat"
   | "workflow"
   | "partDrawing"
+  | "partVersionTree"
   | "knowledgeGraph"
   | "todoTask"
   | "agentMemoryGraph"
@@ -37,6 +39,7 @@ const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
   "workflow",
   "partDrawing",
+  "partVersionTree",
   "knowledgeGraph",
   "todoTask",
   "agentMemoryGraph",
@@ -91,6 +94,7 @@ export default function App() {
   const goChat = useCallback(() => setTab("chat"), []);
   const goWorkflow = useCallback(() => setTab("workflow"), []);
   const goPartDrawing = useCallback(() => setTab("partDrawing"), []);
+  const goPartVersionTree = useCallback(() => setTab("partVersionTree"), []);
   const goKnowledgeGraph = useCallback(() => setTab("knowledgeGraph"), []);
   const goTodoTask = useCallback(() => setTab("todoTask"), []);
   const goAgentMemoryGraph = useCallback(() => setTab("agentMemoryGraph"), []);
@@ -143,6 +147,15 @@ export default function App() {
             onClick={goPartDrawing}
           >
             零件出图状态
+          </button>
+          <button
+            type="button"
+            className={
+              tab === "partVersionTree" ? "root-tab root-tab--active" : "root-tab"
+            }
+            onClick={goPartVersionTree}
+          >
+            零件版本树
           </button>
           <button
             type="button"
@@ -220,6 +233,8 @@ export default function App() {
           <WorkflowPage />
         ) : tab === "partDrawing" ? (
           <PartDrawingStatusPage />
+        ) : tab === "partVersionTree" ? (
+          <PartVersionTreePage />
         ) : tab === "knowledgeGraph" ? (
           <DesignKnowledgeGraphPage />
         ) : tab === "todoTask" ? (

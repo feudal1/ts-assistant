@@ -1404,11 +1404,12 @@ const server = createServer(async (req, res) => {
     } catch (err) {
       if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
         json(res, 200, {
-          version: 1,
+          version: 2,
           updatedAt: Date.now(),
-          selectedIndex: -1,
+          selectedOrderIndex: 0,
+          selectedProjectIndex: 0,
           addressReadMode: false,
-          projects: [],
+          orders: [],
         });
         return;
       }

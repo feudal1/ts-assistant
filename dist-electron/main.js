@@ -1,351 +1,265 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } from "electron";
-import { existsSync } from "node:fs";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-const __dirname$1 = path.dirname(fileURLToPath(import.meta.url));
-process.env.APP_ROOT = path.join(__dirname$1, "..");
-const RENDERER_DIST = path.join(process.env.APP_ROOT, "dist");
-const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
-const TRAY_FALLBACK_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-let mainWindow = null;
-let tray = null;
-let isQuitting = false;
-function resolveTrayIcon() {
-  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
-  const icoCandidates = [
-    path.join(root, "public", "favicon.ico"),
-    path.join(root, "dist", "favicon.ico")
+import { app as c, BrowserWindow as g, ipcMain as r, dialog as p, shell as E, Tray as O, Menu as I, nativeImage as S } from "electron";
+import { existsSync as b } from "node:fs";
+import d from "node:fs/promises";
+import i from "node:path";
+import { fileURLToPath as F } from "node:url";
+const u = i.dirname(F(import.meta.url));
+process.env.APP_ROOT = i.join(u, "..");
+const k = i.join(process.env.APP_ROOT, "dist"), _ = process.env.VITE_DEV_SERVER_URL, B = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+let m = null, l = null, y = !1;
+function W() {
+  const e = process.env.APP_ROOT ?? i.join(u, ".."), t = [
+    i.join(e, "public", "favicon.ico"),
+    i.join(e, "dist", "favicon.ico")
+  ], n = process.platform === "win32" ? [] : [
+    i.join(e, "public", "favicon.svg"),
+    i.join(e, "dist", "favicon.svg")
   ];
-  const svgCandidates = process.platform === "win32" ? [] : [
-    path.join(root, "public", "favicon.svg"),
-    path.join(root, "dist", "favicon.svg")
-  ];
-  for (const p of [...icoCandidates, ...svgCandidates]) {
-    if (!existsSync(p)) {
-      continue;
-    }
-    try {
-      let img = nativeImage.createFromPath(p);
-      if (img.isEmpty()) {
-        continue;
-      }
-      if (process.platform === "win32") {
-        const { width, height } = img.getSize();
-        if (width > 32 || height > 32) {
-          img = img.resize({ width: 16, height: 16 });
+  for (const o of [...t, ...n])
+    if (b(o))
+      try {
+        let a = S.createFromPath(o);
+        if (a.isEmpty())
+          continue;
+        if (process.platform === "win32") {
+          const { width: s, height: f } = a.getSize();
+          (s > 32 || f > 32) && (a = a.resize({ width: 16, height: 16 }));
         }
+        return a;
+      } catch {
       }
-      return img;
-    } catch {
-    }
-  }
-  return nativeImage.createFromBuffer(Buffer.from(TRAY_FALLBACK_PNG_BASE64, "base64"));
+  return S.createFromBuffer(Buffer.from(B, "base64"));
 }
-function resolveWindowIconPath() {
-  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
-  const candidates = [
-    path.join(root, "public", "favicon.ico"),
-    path.join(root, "dist", "favicon.ico")
+function R() {
+  const e = process.env.APP_ROOT ?? i.join(u, ".."), t = [
+    i.join(e, "public", "favicon.ico"),
+    i.join(e, "dist", "favicon.ico")
   ];
-  for (const p of candidates) {
-    if (existsSync(p)) {
-      return p;
-    }
-  }
-  return void 0;
+  for (const n of t)
+    if (b(n))
+      return n;
 }
-function showMainWindow() {
-  const win = mainWindow;
-  if (!win || win.isDestroyed()) {
-    return;
-  }
-  win.show();
-  win.setSkipTaskbar(false);
-  if (win.isMinimized()) {
-    win.restore();
-  }
-  win.focus();
+function w() {
+  const e = m;
+  !e || e.isDestroyed() || (e.show(), e.setSkipTaskbar(!1), e.isMinimized() && e.restore(), e.focus());
 }
-function hideToTray() {
-  const win = mainWindow;
-  if (!win || win.isDestroyed()) {
-    return;
-  }
-  win.hide();
-  win.setSkipTaskbar(true);
+function T() {
+  const e = m;
+  !e || e.isDestroyed() || (e.hide(), e.setSkipTaskbar(!0));
 }
-function setupTray() {
-  if (tray) {
+function C() {
+  if (l)
     return;
-  }
-  const icon = resolveTrayIcon();
-  tray = new Tray(icon);
-  tray.setToolTip(app.name || "应用");
-  tray.on("click", () => {
-    showMainWindow();
-  });
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: "显示主窗口", click: () => showMainWindow() },
+  const e = W();
+  l = new O(e), l.setToolTip(c.name || "应用"), l.on("click", () => {
+    w();
+  }), l.setContextMenu(
+    I.buildFromTemplate([
+      { label: "显示主窗口", click: () => w() },
       { type: "separator" },
       {
         label: "退出",
         click: () => {
-          isQuitting = true;
-          app.quit();
+          y = !0, c.quit();
         }
       }
     ])
   );
 }
-function destroyTray() {
-  if (tray) {
-    tray.destroy();
-    tray = null;
-  }
+function U() {
+  l && (l.destroy(), l = null);
 }
-function resolveSafePath(requested) {
-  const resolved = path.resolve(requested);
-  return resolved;
+function h(e) {
+  return i.resolve(e);
 }
-async function ensureParentDir(filePath) {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
+async function A(e) {
+  await d.mkdir(i.dirname(e), { recursive: !0 });
 }
-const APP_CACHE_SUBDIR = "app-cache";
-function appCacheFilePath(key) {
-  const safe = key.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 180) || "key";
-  return path.join(app.getPath("userData"), APP_CACHE_SUBDIR, `${safe}.json`);
+const N = "app-cache";
+function P(e) {
+  const t = e.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 180) || "key";
+  return i.join(c.getPath("userData"), N, `${t}.json`);
 }
-function attachWindowToTray(win) {
-  win.on("close", (event) => {
-    if (!isQuitting) {
-      event.preventDefault();
-      hideToTray();
-    }
+function x(e) {
+  e.on("close", (t) => {
+    y || (t.preventDefault(), T());
+  }), process.platform !== "darwin" && e.on("minimize", () => {
+    T();
   });
-  if (process.platform !== "darwin") {
-    win.on("minimize", () => {
-      hideToTray();
-    });
-  }
 }
-const DETACHED_WINDOW_TABS = /* @__PURE__ */ new Set(["swCommands"]);
-function loadRendererInto(win, query) {
-  if (VITE_DEV_SERVER_URL) {
-    const u = new URL(VITE_DEV_SERVER_URL);
-    for (const [k, v] of Object.entries(query)) {
-      u.searchParams.set(k, v);
-    }
-    void win.loadURL(u.toString());
-  } else {
-    void win.loadFile(path.join(RENDERER_DIST, "index.html"), { query });
-  }
+const L = /* @__PURE__ */ new Set(["swCommands"]);
+function D(e, t) {
+  if (_) {
+    const n = new URL(_);
+    for (const [o, a] of Object.entries(t))
+      n.searchParams.set(o, a);
+    e.loadURL(n.toString());
+  } else
+    e.loadFile(i.join(k, "index.html"), { query: t });
 }
-function createWindow() {
-  const iconPath = resolveWindowIconPath();
-  const win = new BrowserWindow({
-    ...iconPath ? { icon: iconPath } : {},
+function v() {
+  const e = R(), t = new g({
+    ...e ? { icon: e } : {},
     width: 580,
     height: 800,
     /** 主窗口始终在其他窗口之上（便于与 SolidWorks 等并排对照） */
-    alwaysOnTop: true,
+    alwaysOnTop: !0,
     webPreferences: {
-      preload: path.join(__dirname$1, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false
+      preload: i.join(u, "preload.cjs"),
+      contextIsolation: !0,
+      nodeIntegration: !1,
+      sandbox: !1
     }
   });
-  mainWindow = win;
-  setupTray();
-  attachWindowToTray(win);
-  loadRendererInto(win, {});
-  return win;
+  return m = t, C(), x(t), D(t, {}), t;
 }
-function openDetachedWindow(initialTab) {
-  if (!DETACHED_WINDOW_TABS.has(initialTab)) {
+function V(e) {
+  if (!L.has(e))
     return;
-  }
-  const iconPath = resolveWindowIconPath();
-  const win = new BrowserWindow({
-    ...iconPath ? { icon: iconPath } : {},
+  const t = R(), n = new g({
+    ...t ? { icon: t } : {},
     width: 640,
     height: 820,
-    alwaysOnTop: true,
+    alwaysOnTop: !0,
     title: "SW 命令",
     webPreferences: {
-      preload: path.join(__dirname$1, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false
+      preload: i.join(u, "preload.cjs"),
+      contextIsolation: !0,
+      nodeIntegration: !1,
+      sandbox: !1
     }
   });
-  loadRendererInto(win, { initialTab, detached: "1" });
+  D(n, { initialTab: e, detached: "1" });
 }
-app.whenReady().then(() => {
-  createWindow();
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    } else {
-      showMainWindow();
-    }
+c.whenReady().then(() => {
+  v(), c.on("activate", () => {
+    g.getAllWindows().length === 0 ? v() : w();
   });
 });
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+c.on("window-all-closed", () => {
+  process.platform !== "darwin" && c.quit();
 });
-app.on("before-quit", () => {
-  isQuitting = true;
+c.on("before-quit", () => {
+  y = !0;
 });
-app.on("will-quit", () => {
-  destroyTray();
+c.on("will-quit", () => {
+  U();
 });
-ipcMain.handle("fs:readText", async (_e, filePath) => {
-  const p = resolveSafePath(String(filePath));
-  return await fs.readFile(p, "utf8");
+r.handle("fs:readText", async (e, t) => {
+  const n = h(String(t));
+  return await d.readFile(n, "utf8");
 });
-ipcMain.handle("fs:writeText", async (_e, filePath, content) => {
-  const p = resolveSafePath(String(filePath));
-  await ensureParentDir(p);
-  await fs.writeFile(p, String(content), "utf8");
+r.handle("fs:writeText", async (e, t, n) => {
+  const o = h(String(t));
+  await A(o), await d.writeFile(o, String(n), "utf8");
 });
-ipcMain.handle("fs:writeBinary", async (_e, filePath, base64) => {
-  const p = resolveSafePath(String(filePath));
-  await ensureParentDir(p);
-  await fs.writeFile(p, Buffer.from(String(base64), "base64"));
+r.handle("fs:writeBinary", async (e, t, n) => {
+  const o = h(String(t));
+  await A(o), await d.writeFile(o, Buffer.from(String(n), "base64"));
 });
-ipcMain.handle("dialog:openFile", async (_e, options) => {
-  const res = await dialog.showOpenDialog({
+r.handle("dialog:openFile", async (e, t) => {
+  const n = await p.showOpenDialog({
     properties: ["openFile"],
-    ...options
+    ...t
   });
-  if (res.canceled || !res.filePaths[0]) return null;
-  return res.filePaths[0];
+  return n.canceled || !n.filePaths[0] ? null : n.filePaths[0];
 });
-ipcMain.handle("dialog:openFiles", async (_e, options) => {
-  const res = await dialog.showOpenDialog({
+r.handle("dialog:openFiles", async (e, t) => {
+  const n = await p.showOpenDialog({
     properties: ["openFile", "multiSelections"],
-    ...options
+    ...t
   });
-  if (res.canceled) return [];
-  return res.filePaths;
+  return n.canceled ? [] : n.filePaths;
 });
-ipcMain.handle("dialog:openDirectory", async (_e, options) => {
-  const res = await dialog.showOpenDialog({
+r.handle("dialog:openDirectory", async (e, t) => {
+  const n = await p.showOpenDialog({
     properties: ["openDirectory"],
-    ...options
+    ...t
   });
-  if (res.canceled || !res.filePaths[0]) return null;
-  return res.filePaths[0];
+  return n.canceled || !n.filePaths[0] ? null : n.filePaths[0];
 });
-ipcMain.handle("dialog:saveFile", async (_e, options) => {
-  const res = await dialog.showSaveDialog(
-    options
+r.handle("dialog:saveFile", async (e, t) => {
+  const n = await p.showSaveDialog(
+    t
   );
-  if (res.canceled || !res.filePath) return null;
-  return res.filePath;
+  return n.canceled || !n.filePath ? null : n.filePath;
 });
-ipcMain.handle("app:getPath", (_e, name) => {
-  return app.getPath(name);
+r.handle("app:getPath", (e, t) => c.getPath(t));
+r.handle("shell:openPath", async (e, t) => await E.openPath(h(String(t))) || null);
+r.handle("shell:showItemInFolder", (e, t) => {
+  E.showItemInFolder(h(String(t)));
 });
-ipcMain.handle("shell:openPath", async (_e, targetPath) => {
-  const err = await shell.openPath(resolveSafePath(String(targetPath)));
-  return err || null;
-});
-ipcMain.handle("shell:showItemInFolder", (_e, fullPath) => {
-  shell.showItemInFolder(resolveSafePath(String(fullPath)));
-});
-ipcMain.handle("app-cache:read", async (_e, key) => {
-  const filePath = appCacheFilePath(String(key));
+r.handle("app-cache:read", async (e, t) => {
+  const n = P(String(t));
   try {
-    return await fs.readFile(filePath, "utf8");
-  } catch (e) {
-    if (e.code === "ENOENT") {
+    return await d.readFile(n, "utf8");
+  } catch (o) {
+    if (o.code === "ENOENT")
       return null;
-    }
-    throw e;
+    throw o;
   }
 });
-ipcMain.handle("app-cache:write", async (_e, key, content) => {
-  const filePath = appCacheFilePath(String(key));
-  await ensureParentDir(filePath);
-  await fs.writeFile(filePath, String(content), "utf8");
+r.handle("app-cache:write", async (e, t, n) => {
+  const o = P(String(t));
+  await A(o), await d.writeFile(o, String(n), "utf8");
 });
-ipcMain.handle("app-cache:remove", async (_e, key) => {
-  const filePath = appCacheFilePath(String(key));
+r.handle("app-cache:remove", async (e, t) => {
+  const n = P(String(t));
   try {
-    await fs.unlink(filePath);
-  } catch (e) {
-    if (e.code !== "ENOENT") {
-      throw e;
-    }
+    await d.unlink(n);
+  } catch (o) {
+    if (o.code !== "ENOENT")
+      throw o;
   }
 });
-function swPluginBridgePostUrl() {
-  const raw = String(process.env.SW_PLUGIN_BRIDGE_URL ?? "").trim();
-  const base = (raw || "http://127.0.0.1:8789").replace(/\/$/, "");
-  return `${base}/`;
+function j() {
+  return `${(String(process.env.SW_PLUGIN_BRIDGE_URL ?? "").trim() || "http://127.0.0.1:8789").replace(/\/$/, "")}/`;
 }
-function swPluginHttpBase() {
-  return swPluginBridgePostUrl().replace(/\/$/, "");
+function $() {
+  return j().replace(/\/$/, "");
 }
-ipcMain.handle("window:openDetached", (_e, tab) => {
-  openDetachedWindow(String(tab ?? ""));
+r.handle("window:openDetached", (e, t) => {
+  V(String(t ?? ""));
 });
-ipcMain.handle("sw-toolbar:drain", async () => {
-  if (process.platform !== "win32") {
+r.handle("sw-toolbar:drain", async () => {
+  if (process.platform !== "win32")
     return [];
-  }
-  const url = `${swPluginHttpBase()}/api/sw-command-drain`;
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 15e3);
+  const e = `${$()}/api/sw-command-drain`, t = new AbortController(), n = setTimeout(() => t.abort(), 15e3);
   try {
-    const res = await fetch(url, {
+    const o = await fetch(e, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
-      signal: ac.signal
+      signal: t.signal
     });
-    if (!res.ok) {
+    if (!o.ok)
       return [];
-    }
-    const data = await res.json();
-    return Array.isArray(data.names) ? data.names.map((x) => String(x)) : [];
+    const a = await o.json();
+    return Array.isArray(a.names) ? a.names.map((s) => String(s)) : [];
   } catch {
     return [];
   } finally {
-    clearTimeout(t);
+    clearTimeout(n);
   }
 });
-ipcMain.handle("sw-bridge:request", async (_e, body) => {
-  if (process.platform !== "win32") {
+r.handle("sw-bridge:request", async (e, t) => {
+  if (process.platform !== "win32")
     return {
-      success: false,
+      success: !1,
       message: "SolidWorks 命令桥接仅在 Windows 上可用。"
     };
-  }
-  const url = swPluginBridgePostUrl();
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 12e4);
+  const n = j(), o = new AbortController(), a = setTimeout(() => o.abort(), 12e4);
   try {
-    const res = await fetch(url, {
+    const s = await fetch(n, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body ?? {}),
-      signal: ac.signal
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const msg = typeof data.message === "string" && data.message ? data.message : `HTTP ${res.status}`;
-      return { success: false, message: msg };
-    }
-    return data;
-  } catch (e) {
-    const msg = e instanceof Error ? e.name === "AbortError" ? "SolidWorks 命令桥接超时：请确认 SolidWorks 已启动且本仓库插件已加载。" : e.message : String(e);
-    return { success: false, message: msg };
+      body: JSON.stringify(t ?? {}),
+      signal: o.signal
+    }), f = await s.json();
+    return s.ok ? f : { success: !1, message: typeof f.message == "string" && f.message ? f.message : `HTTP ${s.status}` };
+  } catch (s) {
+    return { success: !1, message: s instanceof Error ? s.name === "AbortError" ? "SolidWorks 命令桥接超时：请确认 SolidWorks 已启动且本仓库插件已加载。" : s.message : String(s) };
   } finally {
-    clearTimeout(t);
+    clearTimeout(a);
   }
 });

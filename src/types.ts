@@ -1,6 +1,8 @@
 /** 与插件 WorkProjectTaskPaneControl / XmlSerializer 字段对齐 */
 export interface WorkProjectItem {
   ProjectName: string;
+  /** 项目是否已完成 */
+  ProjectCompleted: boolean;
   ProjectAssemblyPath: string;
   RollerDrawing: string;
   RollerDrawingUpdatedAt: string;
@@ -33,6 +35,7 @@ export interface WorkProjectItem {
 
 export const emptyProjectItem = (name: string): WorkProjectItem => ({
   ProjectName: name,
+  ProjectCompleted: false,
   ProjectAssemblyPath: "",
   RollerDrawing: "",
   RollerDrawingUpdatedAt: minDateTimeXml(),
@@ -62,6 +65,82 @@ export const emptyProjectItem = (name: string): WorkProjectItem => ({
   CountersinkMarkingDrawingUpdatedAt: minDateTimeXml(),
   CountersinkMarkingFollowUp: "",
 });
+
+/** 兼容旧版缓存/接口中缺少完成态等字段的记录 */
+export function coerceWorkProjectItem(p: Partial<WorkProjectItem>): WorkProjectItem {
+  const name = (p.ProjectName ?? "").trim() || "未命名项目";
+  const base = emptyProjectItem(name);
+  return {
+    ...base,
+    ...p,
+    ProjectName: name,
+    ProjectCompleted:
+      typeof p.ProjectCompleted === "boolean" ? p.ProjectCompleted : base.ProjectCompleted,
+  };
+}
+
+export function newWorkflowOrderId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `order_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+}
+
+/** 一个订单下挂多个流程项目（与 SW 插件 XML 对齐的是 projects 数组） */
+export interface WorkflowOrder {
+  id: string;
+  orderName: string;
+  projects: WorkProjectItem[];
+}
+
+export function emptyWorkflowOrder(name: string): WorkflowOrder {
+  return {
+    id: newWorkflowOrderId(),
+    orderName: name,
+    projects: [emptyProjectItem("当前装配体")],
+  };
+}
+
+export function coerceWorkflowOrder(raw: Partial<WorkflowOrder>): WorkflowOrder {
+  const projectsRaw = Array.isArray(raw.projects) ? raw.projects : [];
+  const projects =
+    projectsRaw.length > 0
+      ? projectsRaw.map((p) => coerceWorkProjectItem(p as Partial<WorkProjectItem>))
+      : [emptyProjectItem("当前装配体")];
+  return {
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : newWorkflowOrderId(),
+    orderName:
+      typeof raw.orderName === "string" && raw.orderName.trim()
+        ? raw.orderName.trim()
+        : "订单",
+    projects,
+  };
+}
+
+/** 将旧版「仅项目列表」升为单订单结构 */
+export function migrateLegacyProjectsToOrders(
+  projects: Partial<WorkProjectItem>[],
+  selectedIndex: number,
+): {
+  orders: WorkflowOrder[];
+  selectedOrderIndex: number;
+  selectedProjectIndex: number;
+} {
+  const coerced = projects.map((p) => coerceWorkProjectItem(p));
+  const list = coerced.length ? coerced : [emptyProjectItem("当前装配体")];
+  const spi = Math.max(0, Math.min(selectedIndex || 0, list.length - 1));
+  return {
+    orders: [
+      {
+        id: newWorkflowOrderId(),
+        orderName: "默认订单",
+        projects: list,
+      },
+    ],
+    selectedOrderIndex: 0,
+    selectedProjectIndex: spi,
+  };
+}
 
 /** 与 .NET DateTime.MinValue / XmlSerializer 常见序列化一致 */
 export function minDateTimeXml(): string {
