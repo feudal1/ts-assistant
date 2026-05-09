@@ -41,6 +41,11 @@ export type SwCommandBridgeResult = {
   assemblyPath?: string;
   /** ai_get_active_assembly_name */
   assemblyName?: string;
+  /** get_active_document_path：当前活动已保存文档 */
+  activeDocumentPath?: string;
+  /** 如 ".sldprt" | ".sldasm" | ".slddrw" */
+  activeDocumentExtension?: string;
+  activeDocumentFileName?: string;
   partDrawingRows?: PartDrawingRow[];
   /** read_part_drawing_status_latest：对应插件 JSON 的 updatedAt（毫秒） */
   partDrawingSnapshotUpdatedAt?: number;

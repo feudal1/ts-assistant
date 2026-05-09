@@ -40,6 +40,15 @@ function pickIso(row: Record<string, unknown>, key: string): string {
   return s;
 }
 
+function pickBool(row: Record<string, unknown>, key: string): boolean {
+  const v = row[key];
+  if (v === true) return true;
+  if (v === false) return false;
+  if (v === undefined || v === null || v === "") return false;
+  const s = String(v).trim().toLowerCase();
+  return s === "true" || s === "1" || s === "yes";
+}
+
 function deserializeWorkProjectItem(row: Record<string, unknown>): WorkProjectItem | null {
   const name = pickStr(row, "ProjectName");
   if (!name) return null;
@@ -49,6 +58,7 @@ function deserializeWorkProjectItem(row: Record<string, unknown>): WorkProjectIt
   return {
     ...base,
     ProjectAssemblyPath: assembly,
+    ProjectCompleted: pickBool(row, "ProjectCompleted"),
     RollerDrawing: pickStr(row, "RollerDrawing"),
     RollerDrawingUpdatedAt: pickIso(row, "RollerDrawingUpdatedAt"),
     RollerFollowUp: pickStr(row, "RollerFollowUp"),
@@ -97,6 +107,7 @@ export function parseWorkProjectsXml(xmlText: string): WorkProjectItem[] {
 function serializeItem(item: WorkProjectItem): Record<string, string> {
   const row: Record<string, string> = {
     ProjectName: item.ProjectName,
+    ProjectCompleted: item.ProjectCompleted ? "true" : "false",
     ProjectAssemblyPath: item.ProjectAssemblyPath,
     FolderPath: item.ProjectAssemblyPath,
     RollerDrawing: item.RollerDrawing,
