@@ -11,7 +11,7 @@ import {
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -181,7 +181,17 @@ function loadRendererInto(
     }
     void win.loadURL(u.toString());
   } else {
-    void win.loadFile(path.join(RENDERER_DIST, "index.html"), { query });
+    /**
+     * Windows 上 `loadFile(..., { query })` 曾有加载失败 / URL 异常报告；
+     * 用 file URL + loadURL 显式拼 search，保证附属窗口能拿到 initialTab / detached。
+     */
+    const indexPath = path.join(RENDERER_DIST, "index.html");
+    const fileHref = pathToFileURL(indexPath).href;
+    const u = new URL(fileHref);
+    for (const [k, v] of Object.entries(query)) {
+      u.searchParams.set(k, String(v));
+    }
+    void win.loadURL(u.toString());
   }
 }
 

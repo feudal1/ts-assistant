@@ -1338,6 +1338,52 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "DELETE" && pathname === "/api/sw-plugin-log") {
+    try {
+      const chunks = [];
+      let upstreamStatus = 502;
+      const targetUrl = `${SW_PLUGIN_BRIDGE_URL}/api/sw-plugin-log`;
+      const url = new URL(targetUrl);
+      const portRaw = url.port;
+      const port = portRaw
+        ? Number(portRaw)
+        : url.protocol === "https:"
+          ? 443
+          : 80;
+      await new Promise((resolve, reject) => {
+        const preq = httpRequest(
+          {
+            hostname: url.hostname,
+            port,
+            path: "/api/sw-plugin-log",
+            method: "DELETE",
+            timeout: 15_000,
+          },
+          (pres) => {
+            upstreamStatus = pres.statusCode ?? 502;
+            pres.on("data", (c) => chunks.push(c));
+            pres.on("end", resolve);
+          },
+        );
+        preq.on("error", reject);
+        preq.end();
+      });
+      const buf = Buffer.concat(chunks);
+      const status =
+        upstreamStatus >= 200 && upstreamStatus < 600 ? upstreamStatus : 502;
+      res.writeHead(status, {
+        "Content-Type": "text/plain; charset=utf-8; Cache-Control=no-store",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+      });
+      res.end(buf);
+    } catch (err) {
+      text(res, 502, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/api/sw-command-bridge") {
     try {
       const chunks = [];
