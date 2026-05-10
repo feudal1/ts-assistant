@@ -103,6 +103,7 @@ export function resolveSwPluginHttpOrigin(): string {
   return "";
 }
 
+/** 插件日志 URL；清空日志时对同一路径使用 `DELETE`（见插件桥与 chat-proxy）。 */
 export function swPluginRuntimeLogGetUrl(): string {
   if (import.meta.env.DEV && typeof window !== "undefined") {
     const proto = window.location.protocol;
