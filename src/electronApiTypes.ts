@@ -51,6 +51,14 @@ export type SwCommandBridgeResult = {
   partDrawingSnapshotUpdatedAt?: number;
   /** drw2dwg / opendwg 等：工程图主文件名（无扩展名），供渲染进程按 BOM 名称匹配后标「已出图」 */
   partDrawingMarkDrawnHints?: string[];
+  /** query_current_part_category_type：拓扑「零件类别」用户标注（如 方管） */
+  partCategoryType?: string;
+  /** query_current_part_category_type：目标零件是否已在拓扑库建档 */
+  topologyPartRegistered?: boolean;
+  /** query_current_part_category_type：解析到的零件完整路径 */
+  resolvedPartPath?: string;
+  /** query_current_part_category_type：零件文件名（无扩展名） */
+  resolvedPartName?: string;
   commands?: unknown[];
   actions?: unknown[];
   equations?: unknown[];
@@ -98,4 +106,12 @@ export interface ElectronApi {
   removeAppCacheKey: (key: string) => Promise<void>;
   /** 新开 BrowserWindow 并带上 initialTab（当前仅支持 swCommands） */
   openDetachedWindow: (initialTab: string) => Promise<void>;
+  /** 订单附图：写入 userData/app-cache/workflow-order-images，返回 id（woi_…，不含 disk: 前缀） */
+  writeWorkflowOrderImage: (base64Content: string, mimeType: string) => Promise<string>;
+  deleteWorkflowOrderImage: (id: string) => Promise<void>;
+  readWorkflowOrderImage: (
+    id: string,
+  ) => Promise<{ mime: string; base64: string } | null>;
+  /** 新建较大预览窗口（本地磁盘上的订单附图） */
+  openWorkflowOrderImageFullscreen: (id: string) => Promise<void>;
 }

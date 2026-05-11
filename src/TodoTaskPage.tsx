@@ -1,4 +1,5 @@
 import { ClipboardEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { fileToDataUrl } from "./clipboardImage";
 import { persistMediumShortLabel, writeAppCache } from "./appLocalCache";
 import {
   TODO_TASKS_STORAGE_KEY,
@@ -24,15 +25,6 @@ function getTodoApiUrl(): string {
     return "";
   }
   return chatApiUrl.replace(/\/api\/chat$/i, "/api/todo");
-}
-
-function toDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(new Error("读取图片失败"));
-    reader.readAsDataURL(file);
-  });
 }
 
 export default function TodoTaskPage() {
@@ -171,7 +163,7 @@ export default function TodoTaskPage() {
     event.preventDefault();
     try {
       setIsReadingImage(true);
-      const dataUrl = await toDataUrl(file);
+      const dataUrl = await fileToDataUrl(file);
       setImageDataUrl(dataUrl);
       setImageName(file.name || "粘贴图片");
     } catch {

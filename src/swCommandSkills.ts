@@ -247,6 +247,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     tooltip: "保存当前文档到磁盘后关闭（从未保存的新文档请先另存为）",
     documentTypes: [SW_DOC_TYPE.ANY],
   },
+  {
+    id: 1035,
+    name: "删除报错配合",
+    localizedName: "delete_broken_mates",
+    tooltip:
+      "重建装配体后删除特征树中带重建错误的配合（GetErrorCode2≠0）；不含仅警告无错误码的配合",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
 
   // --- 实体右键（面/实体/组件选中），与 body_context_menu.cs 中 CommandSource.ContextMenu 对齐 ---
   {
@@ -310,6 +318,15 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "从拓扑库删除零件",
     localizedName: "mark_part_for_deletion",
     tooltip: "删除拓扑库中当前零件及其关联数据（级联）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2009,
+    name: "查询零件拓扑类别",
+    localizedName: "query_current_part_category_type",
+    tooltip:
+      "查询拓扑库「零件类别」标注（如方管）；list_commands/execute_command 与 sw_cmd_2009 同源",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
@@ -381,3 +398,9 @@ export function formatSwCommandSkillsMarkdown(): string {
 export function formatSwCommandSkillOneLiner(skill: SwCommandSkill): string {
   return `[${swCmdToolName(skill.id)}] ${skill.name}（${skill.localizedName}）— ${skill.tooltip}；文档：${formatSwDocTypes(skill.documentTypes)}`;
 }
+
+/**
+ * 插件 HTTP 桥 `list_tools` 中除 `[Command]` 注册外的额外工具名（与 GetMcpToolsSnapshot 人工同步）。
+ * `query_current_part_category_type` 已注册为命令 ID 2009，优先用 `sw_cmd_2009` 或 execute_command。
+ */
+export const SW_BRIDGE_BUILTIN_TOOL_NAMES = [] as const;

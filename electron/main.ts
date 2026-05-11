@@ -3,11 +3,13 @@ import {
   BrowserWindow,
   ipcMain,
   dialog,
+  screen,
   shell,
   Tray,
   Menu,
   nativeImage,
 } from "electron";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -357,6 +359,123 @@ ipcMain.handle("app-cache:remove", async (_e, key: string) => {
       throw e;
     }
   }
+});
+
+const WORKFLOW_ORDER_IMAGES_SUBDIR = path.join(
+  APP_CACHE_SUBDIR,
+  "workflow-order-images",
+);
+
+function workflowOrderImagesDir(): string {
+  return path.join(app.getPath("userData"), WORKFLOW_ORDER_IMAGES_SUBDIR);
+}
+
+function workflowMimeToExt(mime: string): string {
+  const m = String(mime).toLowerCase();
+  if (m === "image/jpeg" || m === "image/jpg") return "jpg";
+  if (m === "image/png") return "png";
+  if (m === "image/gif") return "gif";
+  if (m === "image/webp") return "webp";
+  if (m === "image/bmp") return "bmp";
+  return "img";
+}
+
+function workflowExtToMime(ext: string): string {
+  const e = ext.toLowerCase();
+  if (e === "jpg" || e === "jpeg") return "image/jpeg";
+  if (e === "png") return "image/png";
+  if (e === "gif") return "image/gif";
+  if (e === "webp") return "image/webp";
+  if (e === "bmp") return "image/bmp";
+  return "application/octet-stream";
+}
+
+async function resolveWorkflowImagePath(idRaw: string): Promise<string | null> {
+  const id = String(idRaw)
+    .replace(/^disk:/, "")
+    .trim();
+  if (!/^woi_[a-f0-9-]+$/i.test(id)) {
+    return null;
+  }
+  const dir = workflowOrderImagesDir();
+  let entries: string[];
+  try {
+    entries = await fs.readdir(dir);
+  } catch {
+    return null;
+  }
+  const hit = entries.find((f) => f === id || f.startsWith(`${id}.`));
+  return hit ? path.join(dir, hit) : null;
+}
+
+ipcMain.handle(
+  "workflow-order-image:write",
+  async (_e, base64: unknown, mimeType: unknown) => {
+    const id = `woi_${randomUUID()}`;
+    const ext = workflowMimeToExt(String(mimeType ?? "image/png"));
+    const dir = workflowOrderImagesDir();
+    await fs.mkdir(dir, { recursive: true });
+    const filePath = path.join(dir, `${id}.${ext}`);
+    await fs.writeFile(filePath, Buffer.from(String(base64 ?? ""), "base64"));
+    return id;
+  },
+);
+
+ipcMain.handle("workflow-order-image:delete", async (_e, idRaw: unknown) => {
+  const p = await resolveWorkflowImagePath(String(idRaw ?? ""));
+  if (!p) return;
+  try {
+    await fs.unlink(p);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw e;
+    }
+  }
+});
+
+ipcMain.handle("workflow-order-image:read", async (_e, idRaw: unknown) => {
+  const p = await resolveWorkflowImagePath(String(idRaw ?? ""));
+  if (!p) return null;
+  const buf = await fs.readFile(p);
+  const ext = path.extname(p).replace(/^\./, "");
+  return {
+    mime: workflowExtToMime(ext),
+    base64: buf.toString("base64"),
+  };
+});
+
+ipcMain.handle("workflow-order-image:openFullscreen", async (_e, idRaw: unknown) => {
+  const absPath = await resolveWorkflowImagePath(String(idRaw ?? ""));
+  if (!absPath) return;
+  const fileUrl = pathToFileURL(absPath).href;
+  const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>图片预览</title><style>html,body{margin:0;width:100%;height:100%;overflow:auto;background:#0a0a0a;display:flex;align-items:center;justify-content:center;box-sizing:border-box;}img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;}</style></head><body><img src="${fileUrl.replace(/"/g, "&quot;")}" alt=""/></body></html>`;
+  const tmpHtml = path.join(
+    app.getPath("temp"),
+    `wf-img-view-${Date.now()}.html`,
+  );
+  await fs.writeFile(tmpHtml, html, "utf8");
+  const iconPath = resolveWindowIconPath();
+  const { width: sw, height: sh } = screen.getPrimaryDisplay().workAreaSize;
+  const bw = Math.min(Math.floor(sw * 0.92), 1680);
+  const bh = Math.min(Math.floor(sh * 0.88), 1240);
+  const win = new BrowserWindow({
+    ...(iconPath ? { icon: iconPath } : {}),
+    width: bw,
+    height: bh,
+    center: true,
+    backgroundColor: "#0a0a0a",
+    autoHideMenuBar: true,
+    show: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.loadFile(tmpHtml);
+  win.on("closed", () => {
+    void fs.unlink(tmpHtml).catch(() => {});
+  });
 });
 
 /** 与插件 CommandBridgeHttpServer、chat-proxy 转发一致（环境变量 SW_PLUGIN_BRIDGE_URL） */

@@ -90,6 +90,12 @@ export function newWorkflowOrderId(): string {
 export interface WorkflowOrder {
   id: string;
   orderName: string;
+  /**
+   * 订单级参考图（不参与 SolidWorks XML）。
+   * - 浏览器：`data:…` base64
+   * - Electron：优先 `disk:woi_<uuid>`，文件在 AppData/app-cache/workflow-order-images
+   */
+  orderImages: string[];
   projects: WorkProjectItem[];
 }
 
@@ -97,6 +103,7 @@ export function emptyWorkflowOrder(name: string): WorkflowOrder {
   return {
     id: newWorkflowOrderId(),
     orderName: name,
+    orderImages: [],
     projects: [emptyProjectItem("当前装配体")],
   };
 }
@@ -107,12 +114,17 @@ export function coerceWorkflowOrder(raw: Partial<WorkflowOrder>): WorkflowOrder 
     projectsRaw.length > 0
       ? projectsRaw.map((p) => coerceWorkProjectItem(p as Partial<WorkProjectItem>))
       : [emptyProjectItem("当前装配体")];
+  const imagesRaw = raw.orderImages;
+  const orderImages = Array.isArray(imagesRaw)
+    ? imagesRaw.filter((x): x is string => typeof x === "string" && x.length > 0)
+    : [];
   return {
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : newWorkflowOrderId(),
     orderName:
       typeof raw.orderName === "string" && raw.orderName.trim()
         ? raw.orderName.trim()
         : "订单",
+    orderImages,
     projects,
   };
 }
@@ -134,6 +146,7 @@ export function migrateLegacyProjectsToOrders(
       {
         id: newWorkflowOrderId(),
         orderName: "默认订单",
+        orderImages: [],
         projects: list,
       },
     ],

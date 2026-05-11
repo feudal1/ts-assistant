@@ -139,6 +139,47 @@ body {
   flex-shrink: 0;
 }
 
+.workflow-order-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.workflow-order-image-card {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+}
+
+.workflow-order-image-thumb-btn {
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  cursor: zoom-in;
+  display: block;
+  border-radius: 4px;
+}
+
+.workflow-order-image-thumb-btn:focus-visible {
+  outline: 2px solid #1664ff;
+  outline-offset: 2px;
+}
+
+.workflow-order-image-thumb-btn img {
+  display: block;
+  max-height: 120px;
+  max-width: 160px;
+  object-fit: contain;
+  border: 1px solid #e5e6eb;
+  border-radius: 4px;
+  background: #fafafa;
+  vertical-align: top;
+}
+
 .part-status-table {
   width: 100%;
   border-collapse: collapse;

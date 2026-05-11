@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ChangeEventHandler,
+  type ClipboardEvent,
 } from "react";
 import {
   CATEGORIES,
@@ -14,10 +15,21 @@ import {
   type WorkProjectItem,
   type WorkflowOrder,
 } from "./types";
+import { getChatApiUrl } from "./chatAssistantReply";
 import { getElectronApi, isElectron } from "./electronApi";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 import { loadState, saveState } from "./storage";
 import { parseWorkProjectsXml, serializeWorkProjectsXml } from "./xmlCodec";
+import {
+  deleteWorkflowOrderImageFile,
+  diskIdFromRef,
+  migrateInlineWorkflowImagesToDisk,
+  openImagePreviewWindow,
+  persistWorkflowOrderImagesFromFiles,
+  resolveWorkflowImageDataUrl,
+  resolveWorkflowImageDisplayUrl,
+} from "./workflowOrderImages";
+import { requestWorkflowNamesFromImages } from "./workflowAiNameGenerate";
 
 const LOG_FOLDER = "日志";
 const DEFAULT_XML_FILENAME = "work_projects.xml";
@@ -116,6 +128,8 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+const MAX_ORDER_IMAGE_BYTES = 8 * 1024 * 1024;
+
 export default function WorkflowPage() {
   const remoteInitDoneRef = useRef(false);
   const localPersistReadyRef = useRef(false);
@@ -132,7 +146,14 @@ export default function WorkflowPage() {
   );
   const [swBridgeReady, setSwBridgeReady] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const orderImageInputRef = useRef<HTMLInputElement>(null);
+  const [isReadingOrderImage, setIsReadingOrderImage] = useState(false);
+  const [orderImageDisplayUrls, setOrderImageDisplayUrls] = useState<string[]>(
+    [],
+  );
+  const [aiNamingBusy, setAiNamingBusy] = useState(false);
   const workflowApiUrl = getWorkflowApiUrl();
+  const chatApiUrlForAi = getChatApiUrl();
 
   const safeOrderIdx = clampProjectIndex(selectedOrderIndex, orders.length);
   const currentOrder =
@@ -352,15 +373,22 @@ export default function WorkflowPage() {
       showToast("至少保留一个订单");
       return;
     }
+    const oi = clampProjectIndex(selectedOrderIndex, orders.length);
+    const doomed = orders[oi];
+    if (doomed?.orderImages?.length) {
+      for (const ref of doomed.orderImages) {
+        void deleteWorkflowOrderImageFile(ref);
+      }
+    }
     setOrders((prev) => {
       if (prev.length <= 1) return prev;
-      const oi = clampProjectIndex(selectedOrderIndex, prev.length);
-      const next = prev.filter((_, i) => i !== oi);
-      setSelectedOrderIndex(Math.max(0, Math.min(oi, next.length - 1)));
+      const idx = clampProjectIndex(selectedOrderIndex, prev.length);
+      const next = prev.filter((_, i) => i !== idx);
+      setSelectedOrderIndex(Math.max(0, Math.min(idx, next.length - 1)));
       setSelectedProjectIndex(0);
       return next;
     });
-  }, [orders.length, selectedOrderIndex, showToast]);
+  }, [orders, selectedOrderIndex, showToast]);
 
   const patchCurrentOrderName = useCallback((orderName: string) => {
     setOrders((prev) => {
@@ -371,6 +399,183 @@ export default function WorkflowPage() {
       return next;
     });
   }, [selectedOrderIndex]);
+
+  const removeOrderImage = useCallback(
+    (imageIndex: number) => {
+      setOrders((prev) => {
+        const oi = clampProjectIndex(selectedOrderIndex, prev.length);
+        if (oi < 0) return prev;
+        const order = prev[oi]!;
+        const imgs = [...(order.orderImages ?? [])];
+        const removed = imgs[imageIndex];
+        if (removed) void deleteWorkflowOrderImageFile(removed);
+        imgs.splice(imageIndex, 1);
+        const next = [...prev];
+        next[oi] = { ...order, orderImages: imgs };
+        return next;
+      });
+    },
+    [selectedOrderIndex],
+  );
+
+  const appendOrderImagesFromFiles = useCallback(
+    async (files: ReadonlyArray<File>, targetOi: number) => {
+      const accepted: File[] = [];
+      for (const f of files) {
+        if (f.size > MAX_ORDER_IMAGE_BYTES) {
+          showToast(
+            `跳过过大文件（>${Math.round(MAX_ORDER_IMAGE_BYTES / 1024 / 1024)}MB）：${f.name || "未命名"}`,
+          );
+          continue;
+        }
+        accepted.push(f);
+      }
+      if (!accepted.length) return;
+      let added: string[] = [];
+      try {
+        added = await persistWorkflowOrderImagesFromFiles(accepted);
+      } catch {
+        showToast("图片读取或保存失败");
+        return;
+      }
+      if (!added.length) return;
+      setOrders((prev) => {
+        const oi = clampProjectIndex(targetOi, prev.length);
+        if (oi < 0) return prev;
+        const order = prev[oi]!;
+        const next = [...prev];
+        next[oi] = {
+          ...order,
+          orderImages: [...(order.orderImages ?? []), ...added],
+        };
+        return next;
+      });
+      showToast(`已添加 ${added.length} 张图片`);
+    },
+    [showToast],
+  );
+
+  const orderImageRefs = currentOrder?.orderImages ?? [];
+  const orderImagesFingerprint = orderImageRefs.join("\u0001");
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const urls = await Promise.all(
+        orderImageRefs.map((r) => resolveWorkflowImageDisplayUrl(r)),
+      );
+      if (!cancelled) setOrderImageDisplayUrls(urls);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentOrder?.id, orderImagesFingerprint]);
+
+  const openOrderImageViewer = useCallback((ref: string) => {
+    const api = getElectronApi();
+    const did = diskIdFromRef(ref);
+    if (did && api?.openWorkflowOrderImageFullscreen) {
+      void api.openWorkflowOrderImageFullscreen(did);
+      return;
+    }
+    void (async () => {
+      const url = await resolveWorkflowImageDisplayUrl(ref);
+      openImagePreviewWindow(url);
+    })();
+  }, []);
+
+  const generateNamesFromAi = useCallback(async () => {
+    const refs = currentOrder?.orderImages ?? [];
+    if (!refs.length) {
+      showToast("请先添加订单附图");
+      return;
+    }
+    if (!getChatApiUrl()) {
+      showToast("未配置 VITE_CHAT_API_URL");
+      return;
+    }
+    setAiNamingBusy(true);
+    try {
+      const dataUrls: string[] = [];
+      for (const ref of refs.slice(0, 8)) {
+        dataUrls.push(await resolveWorkflowImageDataUrl(ref));
+      }
+      const { orderName, projectName } =
+        await requestWorkflowNamesFromImages(dataUrls);
+      if (orderName.trim()) {
+        patchCurrentOrderName(orderName);
+      }
+      if (projectName.trim() && current) {
+        patchCurrent({ ProjectName: projectName });
+      }
+      if (!orderName.trim() && !projectName.trim()) {
+        showToast("AI 未返回有效的订单名称或项目名称");
+      } else {
+        showToast("已填入 AI 生成的名称（可在上方修改）");
+      }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAiNamingBusy(false);
+    }
+  }, [
+    current,
+    currentOrder?.orderImages,
+    patchCurrent,
+    patchCurrentOrderName,
+    showToast,
+  ]);
+
+  const onOrderImagesPick: ChangeEventHandler<HTMLInputElement> = useCallback(
+    async (e) => {
+      const files = e.target.files;
+      e.target.value = "";
+      if (!files?.length || !currentOrder) return;
+      const targetOi = clampProjectIndex(selectedOrderIndex, orders.length);
+      await appendOrderImagesFromFiles(Array.from(files), targetOi);
+    },
+    [
+      appendOrderImagesFromFiles,
+      currentOrder,
+      orders.length,
+      selectedOrderIndex,
+    ],
+  );
+
+  /** 与「待做任务」页相同的剪贴板解析：按 image/* 取第一项 */
+  const handleOrderImagePaste = useCallback(
+    async (event: ClipboardEvent<HTMLTextAreaElement>) => {
+      const imageItem = Array.from(event.clipboardData.items).find((item) =>
+        item.type.startsWith("image/"),
+      );
+      if (!imageItem) {
+        return;
+      }
+      const file = imageItem.getAsFile();
+      if (!file) {
+        return;
+      }
+      event.preventDefault();
+      if (!currentOrder) return;
+      const targetOi = clampProjectIndex(selectedOrderIndex, orders.length);
+      if (targetOi < 0) return;
+      try {
+        setIsReadingOrderImage(true);
+        await appendOrderImagesFromFiles([file], targetOi);
+      } catch {
+        showToast("图片读取失败，请重试");
+      } finally {
+        setIsReadingOrderImage(false);
+      }
+    },
+    [
+      appendOrderImagesFromFiles,
+      currentOrder,
+      orders.length,
+      selectedOrderIndex,
+      showToast,
+    ],
+  );
 
   const handlePathActivate = useCallback(
     async (field: keyof WorkProjectItem, pathKind: "file" | "folder") => {
@@ -566,7 +771,14 @@ export default function WorkflowPage() {
           loaded.selectedProjectIndex ?? 0,
           loaded.orders[restoredOrder]!.projects.length,
         );
-        setOrders(loaded.orders.map((o) => coerceWorkflowOrder(o)));
+        const coerced = loaded.orders.map((o) => coerceWorkflowOrder(o));
+        const migrated = await Promise.all(
+          coerced.map(async (o) => ({
+            ...o,
+            orderImages: await migrateInlineWorkflowImagesToDisk(o.orderImages),
+          })),
+        );
+        setOrders(migrated);
         setSelectedOrderIndex(restoredOrder);
         setSelectedProjectIndex(restoredProject);
         setAddressReadMode(!!loaded.addressReadMode);
@@ -908,6 +1120,105 @@ export default function WorkflowPage() {
           </div>
 
           <div className="detail-scroll">
+            <div className="category-block">
+              <h3>订单附图</h3>
+              <p className="toolbar-muted" style={{ marginTop: 0 }}>
+                附在当前订单上，便于留存合同截图、技术要求等；不写入 SolidWorks XML。
+                {isElectron()
+                  ? " 桌面版附图落在本机 AppData（应用缓存/workflow-order-images），JSON 仅存 disk: 引用，体积小、不进仓库。"
+                  : " 浏览器版仍以 data URL 存在本地存储。"}
+                粘贴：点击下方框后 Ctrl+V。点击查看缩略图可在较大新窗口预览（桌面版）。
+              </p>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  alignItems: "center",
+                  marginBottom: 8,
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={
+                    !currentOrder?.orderImages?.length ||
+                    aiNamingBusy ||
+                    !chatApiUrlForAi
+                  }
+                  onClick={() => void generateNamesFromAi()}
+                >
+                  {aiNamingBusy ? "AI 分析附图中…" : "AI 根据附图生成名称"}
+                </button>
+                {!chatApiUrlForAi ? (
+                  <span className="toolbar-muted">
+                    需配置 VITE_CHAT_API_URL；附图识别建议在服务端配置阿里云 DashScope（ALI_VISION_API_KEY
+                    等），见 .env.example。
+                  </span>
+                ) : null}
+              </div>
+              <div className="todo-image-row">
+                <label htmlFor="workflow-order-image-paste">
+                  从剪贴板添加（在下方文本框粘贴）：
+                </label>
+                <textarea
+                  id="workflow-order-image-paste"
+                  className="todo-paste-box"
+                  placeholder="点击这里后，按 Ctrl+V 粘贴图片"
+                  disabled={!currentOrder || isReadingOrderImage}
+                  onPaste={handleOrderImagePaste}
+                />
+                {isReadingOrderImage ? (
+                  <span className="toolbar-muted">读取图片中…</span>
+                ) : null}
+              </div>
+              <div className="workflow-order-images">
+                {(currentOrder?.orderImages ?? []).map((_, idx) => (
+                  <div
+                    key={`order-${currentOrder?.id ?? "x"}-img-${idx}`}
+                    className="workflow-order-image-card"
+                  >
+                    <button
+                      type="button"
+                      className="workflow-order-image-thumb-btn"
+                      title="点击查看大图（桌面版新开较大窗口）"
+                      onClick={() =>
+                        openOrderImageViewer(
+                          (currentOrder?.orderImages ?? [])[idx] ?? "",
+                        )
+                      }
+                    >
+                      <img
+                        src={orderImageDisplayUrls[idx] ?? ""}
+                        alt=""
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!currentOrder}
+                      onClick={() => removeOrderImage(idx)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  disabled={!currentOrder || isReadingOrderImage}
+                  onClick={() => orderImageInputRef.current?.click()}
+                >
+                  添加图片
+                </button>
+                <input
+                  ref={orderImageInputRef}
+                  className="hidden-input"
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={onOrderImagesPick}
+                />
+              </div>
+            </div>
+
             <div className="category-block">
               <h3>当前订单 — 当前项目的装配体（SolidWorks 同步当前订单下的项目列表）</h3>
               <div className="field-grid">
