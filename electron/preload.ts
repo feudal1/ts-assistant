@@ -26,6 +26,14 @@ const api: ElectronApi = {
   swToolbarDrain: () => ipcRenderer.invoke("sw-toolbar:drain"),
   openDetachedWindow: (initialTab: string) =>
     ipcRenderer.invoke("window:openDetached", initialTab),
+  writeWorkflowOrderImage: (base64Content: string, mimeType: string) =>
+    ipcRenderer.invoke("workflow-order-image:write", base64Content, mimeType),
+  deleteWorkflowOrderImage: (id: string) =>
+    ipcRenderer.invoke("workflow-order-image:delete", id),
+  readWorkflowOrderImage: (id: string) =>
+    ipcRenderer.invoke("workflow-order-image:read", id),
+  openWorkflowOrderImageFullscreen: (id: string) =>
+    ipcRenderer.invoke("workflow-order-image:openFullscreen", id),
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);

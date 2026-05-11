@@ -1,0 +1,121 @@
+/**
+ * SolidWorks「命令注册表」程序化接口 —— 与「SolidWorks 命令」页同一数据源与约定：
+ *
+ * - **列表**：插件 `list_commands`（与当前已加载 DLL 一致）。
+ * - **执行**：桥 `execute_command`，`commandName` 填表中的「键名」即 **`localizedName`**（与插件 `CommandAttribute.LocalizedName` 一致；也可用 `name`，插件侧忽略大小写）。
+ * - **置顶顺序**：当前收藏夹里的键（小写）→ MRU → 其余按插件原始顺序。
+ * - **收藏 / MRU**：键名为 **`localizedName` 的小写**；持久化键见 {@link SW_COMMANDS_MRU_CACHE_KEY}、{@link SW_COMMANDS_FAVORITES_CACHE_KEY}（经 {@link readAppCache} / {@link writeAppCache}，Electron 下为本地磁盘）。
+ */
+
+import type { SwBridgeRequestOptions } from "./swMcpClient";
+import { swBridgeRequest } from "./swMcpClient";
+import type { SwCommandBridgeResult } from "./electronApiTypes";
+
+/** MRU / 执行日志（与 SolidWorksCommandsPage 共用） */
+export const SW_COMMANDS_MRU_CACHE_KEY = "sw-commands-mru-v1";
+
+/** 收藏夹多文件夹（与 SolidWorksCommandsPage 共用） */
+export const SW_COMMANDS_FAVORITES_CACHE_KEY = "sw-commands-favorites-v1";
+
+export type BridgeCommandRow = {
+  id: number;
+  name: string;
+  localizedName: string;
+  tooltip: string;
+};
+
+/** 将插件 `list_commands` 响应里的 `commands` 数组规范化为行数据 */
+export function parseBridgeCommands(raw: unknown): BridgeCommandRow[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BridgeCommandRow[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const idRaw = o.id;
+    const id =
+      typeof idRaw === "number"
+        ? idRaw
+        : typeof idRaw === "string"
+          ? Number.parseInt(idRaw, 10)
+          : NaN;
+    if (!Number.isFinite(id)) continue;
+    out.push({
+      id,
+      name: typeof o.name === "string" ? o.name : "",
+      localizedName:
+        typeof o.localizedName === "string" ? o.localizedName : "",
+      tooltip: typeof o.tooltip === "string" ? o.tooltip : "",
+    });
+  }
+  return out;
+}
+
+/**
+ * 拉取插件命令注册表（HTTP 桥 `list_commands`）。
+ */
+export async function fetchSolidWorksBridgeCommands(): Promise<{
+  success: boolean;
+  commands: BridgeCommandRow[];
+  message: string;
+}> {
+  const res = await swBridgeRequest(
+    { action: "list_commands" },
+    { userInitiated: true },
+  );
+  const commands = parseBridgeCommands(res.commands);
+  return {
+    success: res.success,
+    commands,
+    message: res.message ?? "",
+  };
+}
+
+/**
+ * 执行一条已注册命令：`commandName` 推荐使用表中「键名」{@link BridgeCommandRow.localizedName}。
+ */
+export async function executeSolidWorksRegisteredCommand(
+  commandName: string,
+  options?: SwBridgeRequestOptions,
+): Promise<SwCommandBridgeResult> {
+  return swBridgeRequest(
+    { action: "execute_command", commandName },
+    options,
+  );
+}
+
+/**
+ * 与 UI 一致：收藏夹键顺序优先，其次 MRU，再其余插件顺序。
+ *
+ * @param favoriteKeys 当前收藏夹 `keys`（已为小写 localizedName）
+ * @param mruLocalizedNames MRU 列表（可为混合大小写，内部会转小写匹配）
+ */
+export function orderRegisteredCommands(
+  bridgeCommands: BridgeCommandRow[],
+  favoriteKeys: string[],
+  mruLocalizedNames: string[],
+): BridgeCommandRow[] {
+  const byKey = new Map(
+    bridgeCommands.map((c) => [c.localizedName.trim().toLowerCase(), c]),
+  );
+  const seen = new Set<string>();
+  const out: BridgeCommandRow[] = [];
+  const pushIfPresent = (rawKey: string) => {
+    const k = rawKey.trim().toLowerCase();
+    if (!k || seen.has(k)) return;
+    const c = byKey.get(k);
+    if (c) {
+      out.push(c);
+      seen.add(k);
+    }
+  };
+  for (const k of favoriteKeys) pushIfPresent(k);
+  for (const raw of mruLocalizedNames) pushIfPresent(raw);
+  for (const c of bridgeCommands) {
+    const k = c.localizedName.trim().toLowerCase();
+    if (!seen.has(k)) {
+      out.push(c);
+      seen.add(k);
+    }
+  }
+  return out;
+}

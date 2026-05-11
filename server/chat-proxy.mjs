@@ -29,6 +29,16 @@ if (DEEPSEEK_API_KEY) {
     `[chat-proxy] cwd=${process.cwd()} loaded DEEPSEEK_API_KEY suffix=${DEEPSEEK_API_KEY.slice(-4)} len=${DEEPSEEK_API_KEY.length}`,
   );
 }
+const _aliVk = (
+  process.env.ALI_VISION_API_KEY ||
+  process.env.DASHSCOPE_API_KEY ||
+  ""
+).trim();
+if (_aliVk) {
+  console.log(
+    `[chat-proxy] ALI_VISION / DashScope key loaded suffix=${_aliVk.slice(-4)} len=${_aliVk.length} (附图等多模态优先走阿里云)`,
+  );
+}
 const DEEPSEEK_BASE_URL = (
   process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com"
 ).trim();
@@ -360,10 +370,89 @@ function normalizeMessages(input) {
       (item) =>
         item &&
         typeof item === "object" &&
-        (item.role === "user" || item.role === "assistant" || item.role === "system") &&
-        typeof item.content === "string",
+        (item.role === "user" || item.role === "assistant" || item.role === "system"),
     )
-    .map((item) => ({ role: item.role, content: item.content }));
+    .map((item) => {
+      const content = item.content;
+      if (typeof content === "string") {
+        return { role: item.role, content };
+      }
+      if (Array.isArray(content)) {
+        return { role: item.role, content };
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+/** OpenAI 兼容：user 消息中含 image_url 部件 */
+function messagesUseVision(messages) {
+  if (!Array.isArray(messages)) return false;
+  for (const m of messages) {
+    if (!m || typeof m !== "object") continue;
+    const parts = m.content;
+    if (!Array.isArray(parts)) continue;
+    for (const p of parts) {
+      if (p && typeof p === "object" && p.type === "image_url") return true;
+    }
+  }
+  return false;
+}
+
+/** 阿里云 DashScope OpenAI 兼容模式（通义千问 VL 等）；含附图时优先于此处 */
+function resolveAliVisionUpstream() {
+  const apiKey = (process.env.ALI_VISION_API_KEY || process.env.DASHSCOPE_API_KEY || "").trim();
+  const baseUrl = (
+    process.env.ALI_VISION_BASE_URL ||
+    "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  )
+    .trim()
+    .replace(/\/$/, "");
+  const model = (
+    process.env.ALI_VISION_MODEL ||
+    process.env.DEEPSEEK_VISION_MODEL ||
+    "qwen-vl-plus"
+  ).trim();
+  return { apiKey, baseUrl, model };
+}
+
+/**
+ * @returns {{ url: string; apiKey: string; model: string }}
+ */
+function pickUpstreamChat(messages) {
+  const vision = messagesUseVision(messages);
+  if (vision) {
+    const ali = resolveAliVisionUpstream();
+    if (ali.apiKey) {
+      return {
+        url: `${ali.baseUrl}/chat/completions`,
+        apiKey: ali.apiKey,
+        model: ali.model,
+      };
+    }
+    if (!DEEPSEEK_API_KEY) {
+      throw new Error(
+        "附图请求需要 DEEPSEEK_API_KEY，或在环境变量中配置 ALI_VISION_API_KEY（阿里云 DashScope，如通义千问 VL）。",
+      );
+    }
+    return {
+      url: `${DEEPSEEK_BASE_URL.replace(/\/$/, "")}/chat/completions`,
+      apiKey: DEEPSEEK_API_KEY,
+      model: (
+        process.env.DEEPSEEK_VISION_MODEL ||
+        process.env.DEEPSEEK_MODEL ||
+        "deepseek-chat"
+      ).trim(),
+    };
+  }
+  if (!DEEPSEEK_API_KEY) {
+    throw new Error("Missing DEEPSEEK_API_KEY on server.");
+  }
+  return {
+    url: `${DEEPSEEK_BASE_URL.replace(/\/$/, "")}/chat/completions`,
+    apiKey: DEEPSEEK_API_KEY,
+    model: (process.env.DEEPSEEK_MODEL || "deepseek-chat").trim(),
+  };
 }
 
 /** 供前端解析并写入「Agent 记忆图谱」；与 src/agentMemoryGraphStore.ts 约定一致 */
@@ -1102,14 +1191,15 @@ async function completeChatWithMemoryTools(initialMessages) {
 
 /** 无 tools 时仍落盘记忆文件并返回完整 store */
 async function completeChatPlain(initialMessages) {
-  const upstream = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+  const { url, apiKey, model } = pickUpstreamChat(initialMessages);
+  const upstream = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: DEEPSEEK_MODEL,
+      model,
       messages: initialMessages,
       stream: false,
     }),
@@ -1777,11 +1867,6 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (!DEEPSEEK_API_KEY) {
-    json(res, 500, { error: "Missing DEEPSEEK_API_KEY on server." });
-    return;
-  }
-
   try {
     const body = await readJsonBody(req);
     let designNotesPrefix = "";
@@ -1791,17 +1876,35 @@ const server = createServer(async (req, res) => {
       console.error("design-notes index for LLM:", e);
     }
     const normalized = normalizeMessages(body?.messages);
+    const vision = messagesUseVision(normalized);
+    const aliVisionKey = (
+      process.env.ALI_VISION_API_KEY ||
+      process.env.DASHSCOPE_API_KEY ||
+      ""
+    ).trim();
+    if (!DEEPSEEK_API_KEY && !(vision && aliVisionKey)) {
+      json(res, 500, {
+        error:
+          "Missing DEEPSEEK_API_KEY。纯文本对话必填；若仅使用流程「附图→AI 命名」，可只配置 ALI_VISION_API_KEY（阿里云 DashScope）。",
+      });
+      return;
+    }
     /** 单次 chat/completions，无 tools；用于定时 SW 摘要等，避免一轮对话触发多轮上游请求 */
     const plainCompletion =
       body?.plainCompletion === true ||
       body?.disableTools === true ||
-      body?.disable_tools === true;
+      body?.disable_tools === true ||
+      body?.noMemoryInject === true;
+    /** 流程命名等多模态请求：不注入 Agent 记忆等大段 system，减轻 token */
+    const noMemoryInject = body?.noMemoryInject === true;
     const userTurns = countUserTurns(normalized);
     const memoryRhythmBlock =
       !plainCompletion && !DISABLE_AGENT_MEMORY_TOOLS
         ? buildMemoryMaintenanceRhythmPrompt(userTurns)
         : "";
-    const messages = injectAgentMemorySystem(normalized, designNotesPrefix, memoryRhythmBlock);
+    const messages = noMemoryInject
+      ? normalized
+      : injectAgentMemorySystem(normalized, designNotesPrefix, memoryRhythmBlock);
     if (!messages.length) {
       json(res, 400, { error: "Request must include messages array." });
       return;

@@ -13,6 +13,14 @@ import {
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 import type { SwCommandBridgeResult } from "./electronApiTypes";
 import {
+  SW_COMMANDS_FAVORITES_CACHE_KEY,
+  SW_COMMANDS_MRU_CACHE_KEY,
+  executeSolidWorksRegisteredCommand,
+  fetchSolidWorksBridgeCommands,
+  orderRegisteredCommands,
+  type BridgeCommandRow,
+} from "./swCommandRegistry";
+import {
   getElectronApi,
   isDetachedRenderer,
   isElectron,
@@ -22,9 +30,6 @@ const DESKTOP_ONLY_POPOUT_HINT =
   "「SW 命令」独立窗口仅在 Electron 桌面版可用。\n\n" +
   "若你在浏览器里打开了 localhost：请关掉该标签，改用自动弹出的桌面窗口。\n\n" +
   "若使用 npm run dev：不要用「--mode web」模式（例如 dev:web+sw 只有浏览器）；可改用 npm run dev:all 或默认 vite（会启动 Electron）。";
-
-const SW_COMMANDS_MRU_CACHE_KEY = "sw-commands-mru-v1";
-const SW_COMMANDS_FAVORITES_CACHE_KEY = "sw-commands-favorites-v1";
 
 /** 单次执行一条记录，从早到晚追加（最多保留 EXEC_LOG_CAP 条） */
 const EXEC_LOG_CAP = 500;
@@ -71,38 +76,6 @@ function parseSwCommandsCache(raw: string | null): {
   } catch {
     return { localizedNames: [], executionLog: [] };
   }
-}
-
-type BridgeCommandRow = {
-  id: number;
-  name: string;
-  localizedName: string;
-  tooltip: string;
-};
-
-function parseBridgeCommands(raw: unknown): BridgeCommandRow[] {
-  if (!Array.isArray(raw)) return [];
-  const out: BridgeCommandRow[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const o = item as Record<string, unknown>;
-    const idRaw = o.id;
-    const id =
-      typeof idRaw === "number"
-        ? idRaw
-        : typeof idRaw === "string"
-          ? Number.parseInt(idRaw, 10)
-          : NaN;
-    if (!Number.isFinite(id)) continue;
-    out.push({
-      id,
-      name: typeof o.name === "string" ? o.name : "",
-      localizedName:
-        typeof o.localizedName === "string" ? o.localizedName : "",
-      tooltip: typeof o.tooltip === "string" ? o.tooltip : "",
-    });
-  }
-  return out;
 }
 
 type SwCommandFavoriteFolder = {
@@ -241,32 +214,15 @@ export default function SolidWorksCommandsPage() {
     [favoriteKeys],
   );
 
-  const orderedBridgeCommands = useMemo(() => {
-    const byKey = new Map(
-      bridgeCommands.map((c) => [c.localizedName.trim().toLowerCase(), c]),
-    );
-    const seen = new Set<string>();
-    const out: BridgeCommandRow[] = [];
-    const pushIfPresent = (rawKey: string) => {
-      const k = rawKey.trim().toLowerCase();
-      if (!k || seen.has(k)) return;
-      const c = byKey.get(k);
-      if (c) {
-        out.push(c);
-        seen.add(k);
-      }
-    };
-    for (const k of favoriteKeys) pushIfPresent(k);
-    for (const raw of mruLocalizedNames) pushIfPresent(raw);
-    for (const c of bridgeCommands) {
-      const k = c.localizedName.trim().toLowerCase();
-      if (!seen.has(k)) {
-        out.push(c);
-        seen.add(k);
-      }
-    }
-    return out;
-  }, [bridgeCommands, mruLocalizedNames, favoriteKeys]);
+  const orderedBridgeCommands = useMemo(
+    () =>
+      orderRegisteredCommands(
+        bridgeCommands,
+        favoriteKeys,
+        mruLocalizedNames,
+      ),
+    [bridgeCommands, mruLocalizedNames, favoriteKeys],
+  );
 
   const filteredBridgeCommands = useMemo(() => {
     let rows = orderedBridgeCommands;
@@ -316,17 +272,17 @@ export default function SolidWorksCommandsPage() {
     }
     setSyncHint("正在向插件查询 list_commands / list_tools…");
     try {
-      const [cmdRes, toolsRes] = await Promise.all([
-        swBridgeRequest({ action: "list_commands" }, { userInitiated: true }),
+      const [cmdFetch, toolsRes] = await Promise.all([
+        fetchSolidWorksBridgeCommands(),
         swBridgeRequest({ action: "list_tools" }, { userInitiated: true }),
       ]);
-      if (!cmdRes.success) {
+      if (!cmdFetch.success) {
         setBridgeCommands([]);
         setMcpToolCount(null);
-        setSyncHint(cmdRes.message || "list_commands 失败");
+        setSyncHint(cmdFetch.message || "list_commands 失败");
         return;
       }
-      const cmds = parseBridgeCommands(cmdRes.commands);
+      const cmds = cmdFetch.commands;
       setBridgeCommands(cmds);
       setMcpToolCount(
         toolsRes.success ? (toolsRes.tools?.length ?? 0) : null,
@@ -481,10 +437,9 @@ export default function SolidWorksCommandsPage() {
     const key = `exec:${localizedName}`;
     setRunningKey(key);
     try {
-      const res = await swBridgeRequest(
-        { action: "execute_command", commandName: localizedName },
-        { userInitiated: true },
-      );
+      const res = await executeSolidWorksRegisteredCommand(localizedName, {
+        userInitiated: true,
+      });
       setLastResult(res);
       if (res.success && localizedName.trim()) {
         const key = localizedName.trim().toLowerCase();

@@ -16,6 +16,10 @@ const api = {
   removeAppCacheKey: (key) => electron.ipcRenderer.invoke("app-cache:remove", key),
   swCommandBridge: (payload) => electron.ipcRenderer.invoke("sw-bridge:request", payload),
   swToolbarDrain: () => electron.ipcRenderer.invoke("sw-toolbar:drain"),
-  openDetachedWindow: (initialTab) => electron.ipcRenderer.invoke("window:openDetached", initialTab)
+  openDetachedWindow: (initialTab) => electron.ipcRenderer.invoke("window:openDetached", initialTab),
+  writeWorkflowOrderImage: (base64Content, mimeType) => electron.ipcRenderer.invoke("workflow-order-image:write", base64Content, mimeType),
+  deleteWorkflowOrderImage: (id) => electron.ipcRenderer.invoke("workflow-order-image:delete", id),
+  readWorkflowOrderImage: (id) => electron.ipcRenderer.invoke("workflow-order-image:read", id),
+  openWorkflowOrderImageFullscreen: (id) => electron.ipcRenderer.invoke("workflow-order-image:openFullscreen", id)
 };
 electron.contextBridge.exposeInMainWorld("electronAPI", api);
