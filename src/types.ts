@@ -4,6 +4,11 @@ export interface WorkProjectItem {
   /** 项目是否已完成 */
   ProjectCompleted: boolean;
   ProjectAssemblyPath: string;
+  /**
+   * Electron：本项目在订单文件夹下的磁盘子目录（绝对路径）。
+   * 重命名项目时同步改名；不写入 SolidWorks XML。
+   */
+  projectDiskPath?: string;
   RollerDrawing: string;
   RollerDrawingUpdatedAt: string;
   RollerFollowUp: string;
@@ -70,10 +75,14 @@ export const emptyProjectItem = (name: string): WorkProjectItem => ({
 export function coerceWorkProjectItem(p: Partial<WorkProjectItem>): WorkProjectItem {
   const name = (p.ProjectName ?? "").trim() || "未命名项目";
   const base = emptyProjectItem(name);
+  const diskRaw = p.projectDiskPath;
+  const projectDiskPath =
+    typeof diskRaw === "string" && diskRaw.trim() ? diskRaw.trim() : undefined;
   return {
     ...base,
     ...p,
     ProjectName: name,
+    projectDiskPath,
     ProjectCompleted:
       typeof p.ProjectCompleted === "boolean" ? p.ProjectCompleted : base.ProjectCompleted,
   };
@@ -90,6 +99,11 @@ export function newWorkflowOrderId(): string {
 export interface WorkflowOrder {
   id: string;
   orderName: string;
+  /**
+   * Electron：本订单在「订单根目录」下已解析的唯一磁盘文件夹（绝对路径）。
+   * 新建项目时在此路径下创建子文件夹；修改订单名称失焦时可同步重命名该文件夹。
+   */
+  orderDiskPath?: string;
   /**
    * 订单级参考图（不参与 SolidWorks XML）。
    * - 浏览器：`data:…` base64
@@ -118,12 +132,18 @@ export function coerceWorkflowOrder(raw: Partial<WorkflowOrder>): WorkflowOrder 
   const orderImages = Array.isArray(imagesRaw)
     ? imagesRaw.filter((x): x is string => typeof x === "string" && x.length > 0)
     : [];
+  const orderDiskPathRaw = raw.orderDiskPath;
+  const orderDiskPath =
+    typeof orderDiskPathRaw === "string" && orderDiskPathRaw.trim()
+      ? orderDiskPathRaw.trim()
+      : undefined;
   return {
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : newWorkflowOrderId(),
     orderName:
       typeof raw.orderName === "string" && raw.orderName.trim()
         ? raw.orderName.trim()
         : "订单",
+    orderDiskPath,
     orderImages,
     projects,
   };

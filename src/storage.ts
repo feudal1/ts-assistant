@@ -1,4 +1,5 @@
 import { readAppCache, writeAppCache } from "./appLocalCache";
+import { DEFAULT_ORDER_ROOT_DIR } from "./orderFolderUtils";
 import type { WorkflowOrder } from "./types";
 import {
   coerceWorkflowOrder,
@@ -16,6 +17,10 @@ export interface PersistedUiState {
   selectedOrderIndex: number;
   selectedProjectIndex: number;
   addressReadMode: boolean;
+  /** 每个订单文件夹的父目录，默认 `E:\\cqh\\图纸\\订单` */
+  orderRootDir: string;
+  /** 新建项目时在项目子文件夹下预填「文件夹名.SLDASM」 */
+  prefillAssemblyOnNewProject: boolean;
 }
 
 function clampIdx(index: number, length: number): number {
@@ -37,6 +42,11 @@ function parsePersistedJson(raw: string): PersistedUiState | null {
           selectedOrderIndex: 0,
           selectedProjectIndex: 0,
           addressReadMode: Boolean(data.addressReadMode),
+          orderRootDir:
+            typeof data.orderRootDir === "string" && data.orderRootDir.trim()
+              ? data.orderRootDir.trim()
+              : DEFAULT_ORDER_ROOT_DIR,
+          prefillAssemblyOnNewProject: data.prefillAssemblyOnNewProject !== false,
         };
       }
       const oi = clampIdx(Number(data.selectedOrderIndex) || 0, orders.length);
@@ -50,6 +60,11 @@ function parsePersistedJson(raw: string): PersistedUiState | null {
         selectedOrderIndex: oi,
         selectedProjectIndex: pi,
         addressReadMode: Boolean(data.addressReadMode),
+        orderRootDir:
+          typeof data.orderRootDir === "string" && data.orderRootDir.trim()
+            ? data.orderRootDir.trim()
+            : DEFAULT_ORDER_ROOT_DIR,
+        prefillAssemblyOnNewProject: data.prefillAssemblyOnNewProject !== false,
       };
     }
     if (Array.isArray(data.projects)) {
@@ -63,6 +78,11 @@ function parsePersistedJson(raw: string): PersistedUiState | null {
         selectedOrderIndex: migrated.selectedOrderIndex,
         selectedProjectIndex: migrated.selectedProjectIndex,
         addressReadMode: Boolean(data.addressReadMode),
+        orderRootDir:
+          typeof data.orderRootDir === "string" && data.orderRootDir.trim()
+            ? data.orderRootDir.trim()
+            : DEFAULT_ORDER_ROOT_DIR,
+        prefillAssemblyOnNewProject: data.prefillAssemblyOnNewProject !== false,
       };
     }
   } catch {

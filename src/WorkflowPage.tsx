@@ -7,6 +7,12 @@ import {
   type ClipboardEvent,
 } from "react";
 import {
+  DEFAULT_ORDER_ROOT_DIR,
+  pathLeafName,
+  rehomeAbsolutePath,
+  sanitizeFsDirBase,
+} from "./orderFolderUtils";
+import {
   CATEGORIES,
   coerceWorkflowOrder,
   emptyProjectItem,
@@ -139,6 +145,9 @@ export default function WorkflowPage() {
   const [selectedOrderIndex, setSelectedOrderIndex] = useState(0);
   const [selectedProjectIndex, setSelectedProjectIndex] = useState(0);
   const [addressReadMode, setAddressReadMode] = useState(false);
+  const [orderRootDir, setOrderRootDir] = useState(DEFAULT_ORDER_ROOT_DIR);
+  const [prefillAssemblyOnNewProject, setPrefillAssemblyOnNewProject] =
+    useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [remoteSyncStatus, setRemoteSyncStatus] = useState("未同步到项目文件");
   const [swBridgeStatus, setSwBridgeStatus] = useState(
@@ -154,6 +163,8 @@ export default function WorkflowPage() {
   const [aiNamingBusy, setAiNamingBusy] = useState(false);
   const workflowApiUrl = getWorkflowApiUrl();
   const chatApiUrlForAi = getChatApiUrl();
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
 
   const safeOrderIdx = clampProjectIndex(selectedOrderIndex, orders.length);
   const currentOrder =
@@ -182,8 +193,17 @@ export default function WorkflowPage() {
       selectedOrderIndex: oi,
       selectedProjectIndex: pi,
       addressReadMode,
+      orderRootDir,
+      prefillAssemblyOnNewProject,
     });
-  }, [orders, selectedOrderIndex, selectedProjectIndex, addressReadMode]);
+  }, [
+    orders,
+    selectedOrderIndex,
+    selectedProjectIndex,
+    addressReadMode,
+    orderRootDir,
+    prefillAssemblyOnNewProject,
+  ]);
 
   const patchCurrent = useCallback((patch: Partial<WorkProjectItem>) => {
     setOrders((prev) => {
@@ -324,21 +344,74 @@ export default function WorkflowPage() {
     }
   }, [patchCurrent, showToast]);
 
-  const addProject = useCallback(() => {
+  const addProject = useCallback(async () => {
+    const api = getElectronApi();
+    const root = orderRootDir.trim();
+    const disk = Boolean(isElectron() && api?.mkdirUniqueChild && root);
+    const oi = clampProjectIndex(selectedOrderIndex, ordersRef.current.length);
+    if (oi < 0) return;
+    let order = { ...ordersRef.current[oi]! };
+    const newProjIndex = order.projects.length;
+    const projLabel = `新项目 ${newProjIndex + 1}`;
+
+    if (disk) {
+      if (!api) return;
+      if (!order.orderDiskPath?.trim()) {
+        const resO = await api.mkdirUniqueChild(root, order.orderName);
+        if (!resO.ok || !resO.path) {
+          showToast(!resO.ok ? resO.error : "无法创建订单文件夹");
+          return;
+        }
+        order = { ...order, orderDiskPath: resO.path };
+      }
+      const basePath = order.orderDiskPath!.trim();
+      const resP = await api.mkdirUniqueChild(basePath, projLabel);
+      if (!resP.ok || !resP.path) {
+        showToast(!resP.ok ? resP.error : "无法创建项目文件夹");
+        return;
+      }
+      const newItem = emptyProjectItem(projLabel);
+      newItem.projectDiskPath = resP.path;
+      if (prefillAssemblyOnNewProject && api.pathJoin) {
+        const leaf =
+          pathLeafName(resP.path) || sanitizeFsDirBase(projLabel);
+        newItem.ProjectAssemblyPath = await api.pathJoin(
+          resP.path,
+          `${leaf}.SLDASM`,
+        );
+      }
+      setOrders((prev) => {
+        const i = prev.findIndex((o) => o.id === order.id);
+        if (i < 0) return prev;
+        const ord = {
+          ...prev[i]!,
+          ...order,
+          projects: [...prev[i]!.projects, newItem],
+        };
+        const next = [...prev];
+        next[i] = ord;
+        return next;
+      });
+      setSelectedProjectIndex(newProjIndex);
+      return;
+    }
+
     setOrders((prev) => {
-      const oi = clampProjectIndex(selectedOrderIndex, prev.length);
-      if (oi < 0) return prev;
-      const order = prev[oi]!;
-      const nextProjects = [
-        ...order.projects,
-        emptyProjectItem(`新项目 ${order.projects.length + 1}`),
-      ];
+      const idx = clampProjectIndex(selectedOrderIndex, prev.length);
+      if (idx < 0) return prev;
+      const ord = prev[idx]!;
+      const nextProjects = [...ord.projects, emptyProjectItem(projLabel)];
       const nextOrders = [...prev];
-      nextOrders[oi] = { ...order, projects: nextProjects };
-      setSelectedProjectIndex(nextProjects.length - 1);
+      nextOrders[idx] = { ...ord, projects: nextProjects };
       return nextOrders;
     });
-  }, [selectedOrderIndex]);
+    setSelectedProjectIndex(newProjIndex);
+  }, [
+    orderRootDir,
+    prefillAssemblyOnNewProject,
+    selectedOrderIndex,
+    showToast,
+  ]);
 
   const removeCurrentProject = useCallback(() => {
     if (projects.length <= 1) {
@@ -359,14 +432,25 @@ export default function WorkflowPage() {
     });
   }, [projects.length, selectedOrderIndex, selectedProjectIndex, showToast]);
 
-  const addOrder = useCallback(() => {
-    setOrders((prev) => {
-      const next = [...prev, emptyWorkflowOrder(`新订单 ${prev.length + 1}`)];
-      setSelectedOrderIndex(next.length - 1);
-      setSelectedProjectIndex(0);
-      return next;
-    });
-  }, []);
+  const addOrder = useCallback(async () => {
+    const prev = ordersRef.current;
+    const label = `新订单 ${prev.length + 1}`;
+    let newOrder = emptyWorkflowOrder(label);
+    const api = getElectronApi();
+    const root = orderRootDir.trim();
+    if (isElectron() && api?.mkdirUniqueChild && root) {
+      const res = await api.mkdirUniqueChild(root, newOrder.orderName);
+      if (res.ok && res.path) {
+        newOrder = { ...newOrder, orderDiskPath: res.path };
+      } else if (!res.ok) {
+        showToast(res.error || "创建订单文件夹失败");
+      }
+    }
+    const newIdx = prev.length;
+    setOrders((p) => [...p, newOrder]);
+    setSelectedOrderIndex(newIdx);
+    setSelectedProjectIndex(0);
+  }, [orderRootDir, showToast]);
 
   const removeCurrentOrder = useCallback(() => {
     if (orders.length <= 1) {
@@ -399,6 +483,69 @@ export default function WorkflowPage() {
       return next;
     });
   }, [selectedOrderIndex]);
+
+  const renameOrderDiskFolderToMatchName = useCallback(
+    async (orderId: string, orderNameForFolder: string) => {
+      const api = getElectronApi();
+      if (!isElectron() || !api?.renameOrderDirectory) return;
+      const ord = ordersRef.current.find((o) => o.id === orderId);
+      const disk = ord?.orderDiskPath?.trim();
+      if (!disk) return;
+      const res = await api.renameOrderDirectory(disk, orderNameForFolder);
+      if (!res.ok) {
+        showToast(res.error || "重命名订单文件夹失败");
+        return;
+      }
+      if (res.path && res.path !== disk) {
+        setOrders((prev) => {
+          const i = prev.findIndex((o) => o.id === orderId);
+          if (i < 0) return prev;
+          const next = [...prev];
+          next[i] = { ...next[i]!, orderDiskPath: res.path };
+          return next;
+        });
+      }
+    },
+    [showToast],
+  );
+
+  const renameProjectDiskFolderToMatchName = useCallback(
+    async (orderId: string, projectIndex: number, projectNameForFolder: string) => {
+      const api = getElectronApi();
+      if (!isElectron() || !api?.renameOrderDirectory) return;
+      const order = ordersRef.current.find((o) => o.id === orderId);
+      const proj = order?.projects[projectIndex];
+      const oldDisk = proj?.projectDiskPath?.trim();
+      if (!oldDisk) return;
+      const res = await api.renameOrderDirectory(oldDisk, projectNameForFolder);
+      if (!res.ok) {
+        showToast(res.error || "重命名项目文件夹失败");
+        return;
+      }
+      const newDisk = res.path;
+      const asmIn =
+        typeof proj?.ProjectAssemblyPath === "string"
+          ? proj.ProjectAssemblyPath.trim()
+          : "";
+      const newAsm = rehomeAbsolutePath(oldDisk, newDisk, asmIn);
+      setOrders((prev) => {
+        const oi = prev.findIndex((o) => o.id === orderId);
+        if (oi < 0) return prev;
+        const ord = prev[oi]!;
+        if (!ord.projects[projectIndex]) return prev;
+        const nextProjs = [...ord.projects];
+        nextProjs[projectIndex] = {
+          ...nextProjs[projectIndex]!,
+          projectDiskPath: newDisk,
+          ProjectAssemblyPath: newAsm,
+        };
+        const next = [...prev];
+        next[oi] = { ...ord, projects: nextProjs };
+        return next;
+      });
+    },
+    [showToast],
+  );
 
   const removeOrderImage = useCallback(
     (imageIndex: number) => {
@@ -503,10 +650,18 @@ export default function WorkflowPage() {
       const { orderName, projectName } =
         await requestWorkflowNamesFromImages(dataUrls);
       if (orderName.trim()) {
+        const oid = currentOrder?.id;
         patchCurrentOrderName(orderName);
+        if (oid) void renameOrderDiskFolderToMatchName(oid, orderName.trim());
       }
-      if (projectName.trim() && current) {
-        patchCurrent({ ProjectName: projectName });
+      if (projectName.trim() && current && currentOrder?.id) {
+        const pi = selectedProjectIndex;
+        patchCurrent({ ProjectName: projectName.trim() } as Partial<WorkProjectItem>);
+        void renameProjectDiskFolderToMatchName(
+          currentOrder.id,
+          pi,
+          projectName.trim(),
+        );
       }
       if (!orderName.trim() && !projectName.trim()) {
         showToast("AI 未返回有效的订单名称或项目名称");
@@ -520,9 +675,13 @@ export default function WorkflowPage() {
     }
   }, [
     current,
+    currentOrder?.id,
     currentOrder?.orderImages,
     patchCurrent,
     patchCurrentOrderName,
+    renameOrderDiskFolderToMatchName,
+    renameProjectDiskFolderToMatchName,
+    selectedProjectIndex,
     showToast,
   ]);
 
@@ -782,6 +941,8 @@ export default function WorkflowPage() {
         setSelectedOrderIndex(restoredOrder);
         setSelectedProjectIndex(restoredProject);
         setAddressReadMode(!!loaded.addressReadMode);
+        setOrderRootDir(loaded.orderRootDir ?? DEFAULT_ORDER_ROOT_DIR);
+        setPrefillAssemblyOnNewProject(loaded.prefillAssemblyOnNewProject !== false);
       }
 
       let loadedFromSw = false;
@@ -943,7 +1104,7 @@ export default function WorkflowPage() {
   }, [orders, selectedOrderIndex, selectedProjectIndex, swBridgeReady]);
 
   return (
-    <div className="workflow-shell">
+    <div className="workflow-shell workflow-shell--page-scroll">
       <header className="header-panel workflow-toolbar">
         <button type="button" onClick={() => fileRef.current?.click()}>
           导入 XML
@@ -971,6 +1132,75 @@ export default function WorkflowPage() {
         />
       </header>
 
+      <section
+        className="workflow-disk-settings"
+        style={{
+          padding: "8px 12px",
+          borderBottom: "1px solid var(--border-subtle, #2a2a2a)",
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "10px 16px",
+          alignItems: "center",
+        }}
+      >
+        <span className="caption" style={{ fontWeight: 600 }}>
+          订单磁盘
+        </span>
+        <label
+          className="caption"
+          style={{ display: "inline-flex", alignItems: "center", gap: 8, margin: 0 }}
+        >
+          订单根目录
+          <input
+            type="text"
+            spellCheck={false}
+            value={orderRootDir}
+            onChange={(e) => setOrderRootDir(e.target.value)}
+            placeholder={DEFAULT_ORDER_ROOT_DIR}
+            style={{ minWidth: 280 }}
+            title="新建订单时在此路径下创建子文件夹；留空则仅记录订单不写磁盘"
+          />
+        </label>
+        {isElectron() ? (
+          <button
+            type="button"
+            onClick={() =>
+              void (async () => {
+                const api = getElectronApi();
+                if (!api?.openDirectory) return;
+                const picked = await api.openDirectory({
+                  title: "选择订单根目录",
+                  defaultPath: orderRootDir.trim() || DEFAULT_ORDER_ROOT_DIR,
+                });
+                if (picked) setOrderRootDir(picked);
+              })()
+            }
+          >
+            浏览…
+          </button>
+        ) : null}
+        <label
+          className="caption"
+          style={{ display: "inline-flex", alignItems: "center", gap: 6, margin: 0 }}
+        >
+          <input
+            type="checkbox"
+            checked={prefillAssemblyOnNewProject}
+            onChange={(e) => setPrefillAssemblyOnNewProject(e.target.checked)}
+          />
+          新建项目时预填装配体路径（项目文件夹内「文件夹名.SLDASM」）
+        </label>
+        {currentOrder?.orderDiskPath ? (
+          <span className="toolbar-muted" title={currentOrder.orderDiskPath}>
+            当前订单文件夹：{currentOrder.orderDiskPath}
+          </span>
+        ) : isElectron() && orderRootDir.trim() ? (
+          <span className="toolbar-muted">
+            当前订单尚无磁盘根文件夹（保存订单名称后点「新建项目」将按需创建）
+          </span>
+        ) : null}
+      </section>
+
       <div className="main-split workflow-single-column">
         <section className="detail-panel" style={{ gridColumn: "1 / -1" }}>
           <div
@@ -993,6 +1223,13 @@ export default function WorkflowPage() {
                 placeholder="如客户单号或内部编号"
                 value={currentOrder?.orderName ?? ""}
                 onChange={(e) => patchCurrentOrderName(e.target.value)}
+                onBlur={() => {
+                  if (!currentOrder?.id) return;
+                  void renameOrderDiskFolderToMatchName(
+                    currentOrder.id,
+                    currentOrder.orderName ?? "",
+                  );
+                }}
                 style={{ minWidth: 140 }}
               />
             </label>
@@ -1020,7 +1257,7 @@ export default function WorkflowPage() {
                 ))}
               </select>
             </label>
-            <button type="button" onClick={addOrder}>
+            <button type="button" onClick={() => void addOrder()}>
               新建订单
             </button>
             <button
@@ -1051,6 +1288,14 @@ export default function WorkflowPage() {
                     ProjectName: e.target.value,
                   } as Partial<WorkProjectItem>)
                 }
+                onBlur={() => {
+                  if (!currentOrder?.id || !current) return;
+                  void renameProjectDiskFolderToMatchName(
+                    currentOrder.id,
+                    selectedProjectIndex,
+                    current.ProjectName ?? "",
+                  );
+                }}
                 style={{ minWidth: 160 }}
               />
             </label>
@@ -1099,7 +1344,7 @@ export default function WorkflowPage() {
                 ))}
               </select>
             </label>
-            <button type="button" onClick={addProject}>
+            <button type="button" onClick={() => void addProject()}>
               新建项目
             </button>
             <button
@@ -1296,7 +1541,9 @@ export default function WorkflowPage() {
 
             <p className="toolbar-muted" style={{ marginTop: 0 }}>
               可先建多个「订单」，每个订单下再建多个「项目」。切换订单后，SolidWorks
-              插件会同步当前订单内的整份项目 XML。同一订单内切换「当前项目」可分别填写装配体与各分类出图地址。流程文件仍在装配体目录「
+              插件会同步当前订单内的整份项目 XML。同一订单内切换「当前项目」可分别填写装配体与各分类出图地址。Electron
+              下可在上方设置「订单根目录」；新建订单时在该目录下创建唯一子文件夹（重名自动加
+              (2)、(3)…），新建项目时在订单文件夹下再建子文件夹，并可按选项预填装配体路径。修改订单名称后，在订单名称输入框失焦时会将磁盘上的订单文件夹同步重命名（目标名被占用则自动加后缀）。修改项目名称失焦时，若该项目有磁盘目录（由本应用新建），则同步重命名项目文件夹，并更新位于该目录下的装配体路径前缀。流程文件仍在装配体目录「
               {LOG_FOLDER}」下的 <code>{DEFAULT_XML_FILENAME}</code>
               。旧版仅项目列表的缓存会自动迁入为单订单。远程流程接口使用 version 2 载荷（含
               orders）。

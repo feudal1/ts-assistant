@@ -11,19 +11,19 @@
 }
 
 html {
-  height: 100%;
   min-height: 100dvh;
 }
 
 body {
   margin: 0;
-  height: 100%;
   min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
 
 #root {
-  height: 100%;
-  min-height: 100dvh;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -36,7 +36,8 @@ body {
   flex-direction: column;
   padding: 12px;
   gap: 10px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .root-nav {
@@ -124,7 +125,8 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .workflow-shell {
@@ -133,6 +135,28 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* 流程管理：整页在壳内纵向滚动（含工具栏与订单磁盘区） */
+.workflow-shell--page-scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.workflow-shell--page-scroll .main-split {
+  flex: 0 1 auto;
+  min-height: auto;
+}
+
+.workflow-shell--page-scroll .detail-panel {
+  min-height: auto;
+  overflow: visible;
+}
+
+.workflow-shell--page-scroll .detail-scroll {
+  flex: none;
+  min-height: auto;
+  overflow: visible;
 }
 
 .workflow-toolbar {
