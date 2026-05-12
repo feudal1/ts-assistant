@@ -89,6 +89,17 @@ export interface ElectronApi {
   writeTextFile: (filePath: string, content: string) => Promise<void>;
   /** Base64 编码的文件内容（不含 data: 前缀） */
   writeBinaryFile: (filePath: string, base64Content: string) => Promise<void>;
+  /** 在 parent 下创建唯一子文件夹名（重名则加 (2)、(3)…），返回绝对路径 */
+  mkdirUniqueChild: (
+    parentDir: string,
+    baseName: string,
+  ) => Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  /** 将订单磁盘文件夹重命名为与订单名称一致（重名则加 (2)…），成功返回新绝对路径 */
+  renameOrderDirectory: (
+    oldPath: string,
+    newOrderName: string,
+  ) => Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  pathJoin: (...segments: string[]) => Promise<string>;
   openFile: (options?: OpenFileDialogOptions) => Promise<string | null>;
   openFiles: (options?: OpenFileDialogOptions) => Promise<string[]>;
   openDirectory: (options?: OpenDirectoryDialogOptions) => Promise<string | null>;

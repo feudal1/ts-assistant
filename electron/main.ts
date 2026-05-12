@@ -284,6 +284,117 @@ ipcMain.handle("fs:writeBinary", async (_e, filePath: string, base64: string) =>
   await fs.writeFile(p, Buffer.from(String(base64), "base64"));
 });
 
+const INVALID_WIN_DIR_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
+
+function sanitizeFsDirBaseMain(raw: string): string {
+  let s = String(raw ?? "")
+    .replace(INVALID_WIN_DIR_CHARS, "_")
+    .replace(/[. ]+$/g, "")
+    .trim();
+  if (!s) s = "未命名";
+  if (s.length > 180) s = s.slice(0, 180).trim() || "未命名";
+  return s;
+}
+
+async function pathEntryKind(fullPath: string): Promise<"missing" | "dir" | "file"> {
+  try {
+    const st = await fs.stat(fullPath);
+    return st.isDirectory() ? "dir" : "file";
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    throw e;
+  }
+}
+
+function normPathKey(p: string): string {
+  return path.normalize(String(p)).replace(/\\/g, "/").toLowerCase();
+}
+
+ipcMain.handle(
+  "fs:mkdirUniqueChild",
+  async (_e, parentDir: unknown, baseName: unknown) => {
+    const parent = resolveSafePath(String(parentDir ?? ""));
+    const safe = sanitizeFsDirBaseMain(String(baseName ?? ""));
+    try {
+      await fs.mkdir(parent, { recursive: true });
+    } catch (e) {
+      return {
+        ok: false as const,
+        error: `无法创建或访问父目录：${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+    for (let counter = 0; counter < 500; counter++) {
+      const label = counter === 0 ? safe : `${safe} (${counter + 1})`;
+      const candidate = path.join(parent, label);
+      const kind = await pathEntryKind(candidate);
+      if (kind === "missing") {
+        try {
+          await fs.mkdir(candidate, { recursive: true });
+          return { ok: true as const, path: candidate };
+        } catch (e) {
+          return {
+            ok: false as const,
+            error: `创建文件夹失败：${e instanceof Error ? e.message : String(e)}`,
+          };
+        }
+      }
+      if (kind === "file") {
+        continue;
+      }
+    }
+    return { ok: false as const, error: "无法生成唯一文件夹名（重试次数过多）" };
+  },
+);
+
+ipcMain.handle("path:join", (_e, segments: unknown) => {
+  const arr = Array.isArray(segments) ? segments : [];
+  if (!arr.length) return "";
+  return path.join(...arr.map((x) => String(x ?? "")));
+});
+
+ipcMain.handle(
+  "fs:renameOrderDirectory",
+  async (_e, oldPathRaw: unknown, newOrderNameRaw: unknown) => {
+    const oldPath = resolveSafePath(String(oldPathRaw ?? ""));
+    const safeBase = sanitizeFsDirBaseMain(String(newOrderNameRaw ?? ""));
+    let st;
+    try {
+      st = await fs.stat(oldPath);
+    } catch {
+      return { ok: false as const, error: "原订单文件夹不存在或无法访问" };
+    }
+    if (!st.isDirectory()) {
+      return { ok: false as const, error: "原路径不是文件夹" };
+    }
+    const parent = path.dirname(oldPath);
+    const normalizedOldKey = normPathKey(oldPath);
+
+    for (let counter = 0; counter < 500; counter++) {
+      const label = counter === 0 ? safeBase : `${safeBase} (${counter + 1})`;
+      const candidate = path.join(parent, label);
+      if (normPathKey(candidate) === normalizedOldKey) {
+        return { ok: true as const, path: oldPath };
+      }
+      const kind = await pathEntryKind(candidate);
+      if (kind === "missing") {
+        try {
+          await fs.rename(oldPath, candidate);
+          return { ok: true as const, path: candidate };
+        } catch (e) {
+          return {
+            ok: false as const,
+            error: `重命名失败：${e instanceof Error ? e.message : String(e)}`,
+          };
+        }
+      }
+      if (kind === "file") {
+        continue;
+      }
+    }
+    return { ok: false as const, error: "目标文件夹名均被占用，无法重命名" };
+  },
+);
+
 ipcMain.handle("dialog:openFile", async (_e, options: object) => {
   const res = await dialog.showOpenDialog({
     properties: ["openFile"],
