@@ -314,20 +314,22 @@ export default function AiChatPage() {
       </div>
 
       <div className="chat-thread" role="log" aria-live="polite">
-        {messages.length === 0 ? (
-          <p className="toolbar-muted chat-empty">暂无消息，在下方输入开始。</p>
-        ) : (
-          messages.map((m) => (
-            <div
-              key={m.id}
-              className={`chat-bubble chat-bubble--${m.role}`}
-            >
-              <span className="chat-role">{chatRoleLabel(m.role)}</span>
-              <div className="chat-content">{m.content}</div>
-            </div>
-          ))
-        )}
-        <div ref={bottomRef} />
+        <div className="chat-thread-scroll">
+          {messages.length === 0 ? (
+            <p className="toolbar-muted chat-empty">暂无消息，在下方输入开始。</p>
+          ) : (
+            messages.map((m) => (
+              <div
+                key={m.id}
+                className={`chat-bubble chat-bubble--${m.role}`}
+              >
+                <span className="chat-role">{chatRoleLabel(m.role)}</span>
+                <div className="chat-content">{m.content}</div>
+              </div>
+            ))
+          )}
+          <div ref={bottomRef} />
+        </div>
       </div>
 
       {CHAT_API_URL ? (

@@ -37,7 +37,7 @@
 
 结构化动作示例：`create_variant`、`capture_assembly_equations`、`list_current_variant_equations`、`update_current_variant_equation`、`get_work_projects_xml`、`set_work_projects_xml`、`get_bound_assembly`、`set_bound_assembly`。
 
-拓扑查询：`query_current_part_category_type`（也可用 `action` 直调或 `call_tool` / `toolName`），无参数；零件窗口用当前活动零件，装配体须在图中选中目标零件上的对象；响应含 `partCategoryType`、`topologyPartRegistered`、`resolvedPartPath`。
+零件类别查询：`query_current_part_category_type`（也可用 `action` 直调或 `call_tool` / `toolName`），无参数；零件窗口用当前活动零件，装配体须在图中选中目标零件上的对象；响应含与 BOM「类别」一致的 `partCategoryType`、可选 `topologyAnnotatedPartCategory`（拓扑库用户标注）、`bomPartDimensionDisplay`、`topologyPartRegistered`、`resolvedPartPath`。
 
 ---
 

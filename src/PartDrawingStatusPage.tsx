@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SW_PART_DRAWING_ROWS_MARK_DRAWN, SW_PART_DRAWING_STATUS_CACHE_UPDATED } from "./aiChatShared";
+import type { SwCommandBridgeResult } from "./electronApiTypes";
 import { getElectronApi, isElectron } from "./electronApi";
+import {
+  BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST,
+  PART_DRAWING_STATUS_RELATIVE_TO_APPDATA,
+  resolvePartDrawingStatusLatestJsonPath,
+} from "./partDrawingStatusPaths";
 import type { PartDrawingRow, PartDrawingStatusSnapshot } from "./partDrawingStatusTypes";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 
@@ -26,11 +32,45 @@ function statusBadgeClass(isDrawn: string): string {
   return "part-drawn-badge part-drawn-badge--todo";
 }
 
-async function resolveLatestJsonPath(): Promise<string | null> {
-  const api = getElectronApi();
-  if (!api?.getPath) return null;
-  const appData = await api.getPath("appData");
-  return `${appData}\\SolidWorksAddinStudy\\part_drawing_status_latest.json`;
+type DiskReadApi = {
+  readTextFile: (path: string) => Promise<string>;
+  getPath: (name: "appData") => Promise<string>;
+};
+
+async function readSnapshotFromDisk(
+  api: DiskReadApi,
+): Promise<PartDrawingStatusSnapshot | null> {
+  try {
+    const p = await resolvePartDrawingStatusLatestJsonPath(api);
+    if (!p) return null;
+    const text = await api.readTextFile(p);
+    return parsePartDrawingSnapshotJson(text);
+  } catch {
+    return null;
+  }
+}
+
+async function readSnapshotFromBridge(): Promise<PartDrawingStatusSnapshot | null> {
+  if (!isSwBridgeAvailable()) return null;
+  try {
+    const res: SwCommandBridgeResult = await swBridgeRequest(
+      { action: BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST },
+      {},
+    );
+    if (!res.success || !Array.isArray(res.partDrawingRows)) {
+      return null;
+    }
+    return {
+      assemblyPath: res.assemblyPath ?? "",
+      updatedAt:
+        typeof res.partDrawingSnapshotUpdatedAt === "number"
+          ? res.partDrawingSnapshotUpdatedAt
+          : Date.now(),
+      parts: res.partDrawingRows,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function normalizePartNameLoose(name: string): string {
@@ -69,66 +109,96 @@ export default function PartDrawingStatusPage() {
     window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  /** 首次进入：仅读插件落盘 JSON（不做应用内快照缓存，避免与刷新结果不一致）。 */
+  /** 首次进入：读插件落盘 JSON；若无 Electron 读盘则尝试命令桥 read_part_drawing_status_latest（与插件路径同源）。 */
   const hydrateFromPersistentSources = useCallback(async () => {
     const api = getElectronApi();
-    if (api?.readTextFile == null) {
-      setBridgeHint("纯浏览器无法读 AppData 下插件 JSON，请连接插件后点「刷新模型」");
+    let fromDisk: PartDrawingStatusSnapshot | null = null;
+    if (api?.readTextFile != null && api.getPath != null) {
+      fromDisk = await readSnapshotFromDisk(api as DiskReadApi);
+    }
+    if (fromDisk && (fromDisk.parts?.length ?? 0) > 0) {
+      setAssemblyPath(fromDisk.assemblyPath ?? "");
+      setUpdatedAt(typeof fromDisk.updatedAt === "number" ? fromDisk.updatedAt : null);
+      setRows(fromDisk.parts);
+      setBridgeHint(
+        `已从插件落盘 ${PART_DRAWING_STATUS_RELATIVE_TO_APPDATA} 加载（无界面快照缓存）`,
+      );
       return;
     }
-    try {
-      const p = await resolveLatestJsonPath();
-      if (!p) return;
-      const text = await api.readTextFile(p);
-      const fromPlugin = parsePartDrawingSnapshotJson(text);
-      const n = fromPlugin?.parts?.length ?? 0;
-      if (fromPlugin && n > 0) {
-        setAssemblyPath(fromPlugin.assemblyPath ?? "");
-        setUpdatedAt(typeof fromPlugin.updatedAt === "number" ? fromPlugin.updatedAt : null);
-        setRows(fromPlugin.parts);
-        setBridgeHint("已从插件落盘 part_drawing_status_latest.json 加载（无界面快照缓存）");
-      }
-    } catch {
-      /* 尚无文件 */
+
+    const fromBridge = await readSnapshotFromBridge();
+    if (fromBridge && (fromBridge.parts?.length ?? 0) > 0) {
+      setAssemblyPath(fromBridge.assemblyPath ?? "");
+      setUpdatedAt(typeof fromBridge.updatedAt === "number" ? fromBridge.updatedAt : null);
+      setRows(fromBridge.parts);
+      setBridgeHint(
+        `已通过命令桥 ${BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST} 加载（与 %AppData%\\${PART_DRAWING_STATUS_RELATIVE_TO_APPDATA} 同源）`,
+      );
+      return;
+    }
+
+    if (!isSwBridgeAvailable() && api?.readTextFile == null) {
+      setBridgeHint("无法读本地文件且无插件桥，请连接插件后点「刷新模型」");
+    } else {
+      setBridgeHint(
+        "尚无出图状态缓存：请在 SolidWorks 中打开已保存装配体后点「刷新模型」",
+      );
     }
   }, []);
 
   const loadFromDisk = useCallback(async () => {
     const api = getElectronApi();
-    if (api != null) {
+    if (api?.readTextFile != null && api.getPath != null) {
       try {
-        const p = await resolveLatestJsonPath();
-        if (!p) {
-          showToast("无法解析插件缓存路径");
+        const parsed = await readSnapshotFromDisk(api as DiskReadApi);
+        if (parsed) {
+          setAssemblyPath(parsed.assemblyPath ?? "");
+          setUpdatedAt(typeof parsed.updatedAt === "number" ? parsed.updatedAt : null);
+          setRows(parsed.parts ?? []);
+          setBridgeHint("已从插件落盘 JSON 加载");
+          showToast("已从插件 JSON 加载");
           return;
         }
-        const text = await api.readTextFile(p);
-        const parsed = parsePartDrawingSnapshotJson(text);
-        if (!parsed) {
-          showToast("读取失败或尚无插件缓存文件");
-          return;
-        }
-        setAssemblyPath(parsed.assemblyPath ?? "");
-        setUpdatedAt(typeof parsed.updatedAt === "number" ? parsed.updatedAt : null);
-        setRows(parsed.parts ?? []);
-        setBridgeHint("已从插件落盘 JSON 加载");
       } catch {
         showToast("读取失败或尚无插件缓存文件");
       }
+    }
+
+    const fromBridge = await readSnapshotFromBridge();
+    if (fromBridge) {
+      setAssemblyPath(fromBridge.assemblyPath ?? "");
+      setUpdatedAt(typeof fromBridge.updatedAt === "number" ? fromBridge.updatedAt : null);
+      setRows(fromBridge.parts ?? []);
+      setBridgeHint(
+        `已通过命令桥 ${BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST} 加载`,
+      );
+      showToast("已从插件桥加载");
       return;
     }
 
-    showToast("当前环境无法直接读插件 JSON，请在 Electron 中打开或使用「刷新模型」");
+    showToast(
+      "读取失败：请用 Electron 打开、或连接插件后重试（桥 action: read_part_drawing_status_latest）",
+    );
   }, [showToast]);
 
-  /** drw2dwg 等成功后：直接从插件 JSON 刷新表格（静默）；读不到再走 hydrate */
+  /** drw2dwg 等成功后：直接从插件 JSON 刷新表格（静默）；读不到再走桥或 hydrate */
   const reloadSnapshotFromPluginJson = useCallback(async () => {
     const api = getElectronApi();
-    if (api?.readTextFile) {
+    if (api?.readTextFile != null && api.getPath != null) {
       try {
-        const p = await resolveLatestJsonPath();
+        const p = await resolvePartDrawingStatusLatestJsonPath(api.getPath);
         if (!p) {
-          await hydrateFromPersistentSources();
+          const b = await readSnapshotFromBridge();
+          if (b && (b.parts?.length ?? 0) > 0) {
+            setAssemblyPath(b.assemblyPath ?? "");
+            setUpdatedAt(typeof b.updatedAt === "number" ? b.updatedAt : null);
+            setRows(b.parts);
+            setBridgeHint(
+              `已通过命令桥 ${BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST} 刷新出图状态`,
+            );
+          } else {
+            await hydrateFromPersistentSources();
+          }
           return;
         }
         const text = await api.readTextFile(p);
@@ -143,6 +213,17 @@ export default function PartDrawingStatusPage() {
       } catch {
         /* noop */
       }
+    }
+
+    const b = await readSnapshotFromBridge();
+    if (b && (b.parts?.length ?? 0) > 0) {
+      setAssemblyPath(b.assemblyPath ?? "");
+      setUpdatedAt(typeof b.updatedAt === "number" ? b.updatedAt : null);
+      setRows(b.parts);
+      setBridgeHint(
+        `已通过命令桥 ${BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST} 刷新出图状态`,
+      );
+      return;
     }
 
     await hydrateFromPersistentSources();
@@ -286,7 +367,8 @@ export default function PartDrawingStatusPage() {
           <div style={{ fontWeight: 700, marginBottom: 4 }}>零件出图状态</div>
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
             与插件同源：从装配体 BOM
-            采集出图状态；名称含「方管」的管件按同目录下 STEP
+            采集出图状态；钣金工程图 DWG 默认落在主装配体目录下「钣金\工程图」等（与插件
+            DwgOutputPaths 一致）。名称含「方管」的管件按同目录下 STEP
             是否生成判断已出图。点击表格行可在装配体中选中零件。「刷新模型」会同步装配体「日志」下的流程
             XML（钣金/管件进度）。
           </div>
@@ -332,8 +414,12 @@ export default function PartDrawingStatusPage() {
           </p>
         ) : !isElectron() ? (
           <p className="toolbar-muted" style={{ padding: "12px 16px" }}>
-            已通过本机 HTTP 代理连接 SolidWorks 插件。零件表数据来自「刷新模型」响应；不写浏览器快照缓存。
-            Electron 客户端可用「重读插件 JSON」读取 %AppData%\SolidWorksAddinStudy\part_drawing_status_latest.json。
+            已通过本机 HTTP 代理连接 SolidWorks 插件。零件表可点「重读插件 JSON」：优先读 Electron 本地
+            %AppData%\{PART_DRAWING_STATUS_RELATIVE_TO_APPDATA}
+            ；若无读盘能力则向命令桥 POST{" "}
+            <code>action: &quot;{BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST}&quot;</code>
+            （与插件 PartDrawingStatusPublisher 落盘路径同源）。「刷新模型」仍走{" "}
+            <code>refresh_model_and_workflow</code>。
           </p>
         ) : null}
         <div className="detail-scroll" style={{ flex: 1, minHeight: 0 }}>

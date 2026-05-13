@@ -129,6 +129,11 @@ body {
   overflow-y: auto;
 }
 
+/* AI 对话：仅消息列表区域纵向滚动，避免与 root-main 双层整页滚动 */
+.root-main--chat-tab {
+  overflow-y: hidden;
+}
+
 .workflow-shell {
   flex: 1;
   min-height: 0;
@@ -293,12 +298,22 @@ body {
 .chat-thread {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #f7f8fa;
+}
+
+.chat-thread-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: #f7f8fa;
 }
 
 .chat-empty {

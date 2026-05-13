@@ -9,6 +9,9 @@ import {
 import { persistAssistantMemoryResult } from "./agentMemoryGraphStore";
 import { getElectronApi } from "./electronApi";
 import { isSwBridgeAvailable } from "./swMcpClient";
+import {
+  buildPartDrawingStatusLatestJsonFullPath,
+} from "./partDrawingStatusPaths";
 import type {
   PartDrawingRow,
   PartDrawingStatusSnapshot,
@@ -68,7 +71,7 @@ async function loadPartDrawingSnapshotFromPluginCache(): Promise<{
   }
   try {
     const appData = await api.getPath("appData");
-    const p = `${appData}\\SolidWorksAddinStudy\\part_drawing_status_latest.json`;
+    const p = buildPartDrawingStatusLatestJsonFullPath(appData);
     const text = await api.readTextFile(p);
     const parsed = JSON.parse(text) as PartDrawingStatusSnapshot;
     if (!parsed || typeof parsed !== "object") {
