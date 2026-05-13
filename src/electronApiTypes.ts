@@ -47,12 +47,16 @@ export type SwCommandBridgeResult = {
   activeDocumentExtension?: string;
   activeDocumentFileName?: string;
   partDrawingRows?: PartDrawingRow[];
-  /** read_part_drawing_status_latest：对应插件 JSON 的 updatedAt（毫秒） */
+  /** read_part_drawing_status_latest：对应插件 JSON 的 updatedAt（毫秒）；落盘路径见 partDrawingStatusPaths.ts */
   partDrawingSnapshotUpdatedAt?: number;
   /** drw2dwg / opendwg 等：工程图主文件名（无扩展名），供渲染进程按 BOM 名称匹配后标「已出图」 */
   partDrawingMarkDrawnHints?: string[];
-  /** query_current_part_category_type：拓扑「零件类别」用户标注（如 方管） */
+  /** query_current_part_category_type：与 BOM「类别」列一致（钣金件/钣金件展开错误/管件/组合件/其他） */
   partCategoryType?: string;
+  /** query_current_part_category_type：拓扑库用户「零件类别」标注（如方管），无则省略 */
+  topologyAnnotatedPartCategory?: string;
+  /** query_current_part_category_type：与 BOM「规格尺寸」列同源字符串 */
+  bomPartDimensionDisplay?: string;
   /** query_current_part_category_type：目标零件是否已在拓扑库建档 */
   topologyPartRegistered?: boolean;
   /** query_current_part_category_type：解析到的零件完整路径 */

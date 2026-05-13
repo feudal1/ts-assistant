@@ -226,7 +226,7 @@ export default function App() {
       </nav>
       ) : null}
 
-      <main className="root-main">
+      <main className={tab === "chat" ? "root-main root-main--chat-tab" : "root-main"}>
         {tab === "chat" ? (
           <AiChatPage />
         ) : tab === "workflow" ? (
