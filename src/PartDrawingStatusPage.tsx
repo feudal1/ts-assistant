@@ -8,14 +8,36 @@ import {
   resolvePartDrawingStatusLatestJsonPath,
 } from "./partDrawingStatusPaths";
 import type { PartDrawingRow, PartDrawingStatusSnapshot } from "./partDrawingStatusTypes";
+import { executeSolidWorksRegisteredCommand } from "./swCommandRegistry";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
+
+function normalizePartDrawingRow(raw: unknown): PartDrawingRow {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const engineeringDrawing =
+    typeof o.engineeringDrawing === "string"
+      ? o.engineeringDrawing
+      : typeof o.isDrawn === "string"
+        ? o.isDrawn
+        : "未出图";
+  const expanded = typeof o.expanded === "string" ? o.expanded : "未展开";
+  return {
+    partName: typeof o.partName === "string" ? o.partName : "",
+    partType: typeof o.partType === "string" ? o.partType : "",
+    dimension: typeof o.dimension === "string" ? o.dimension : "",
+    engineeringDrawing,
+    expanded,
+    quantity: typeof o.quantity === "string" ? o.quantity : "",
+    checkError: typeof o.checkError === "string" ? o.checkError : "",
+  };
+}
 
 function parsePartDrawingSnapshotJson(text: string): PartDrawingStatusSnapshot | null {
   try {
     const parsed = JSON.parse(text) as unknown;
     if (!parsed || typeof parsed !== "object") return null;
     const o = parsed as Record<string, unknown>;
-    const parts = Array.isArray(o.parts) ? (o.parts as PartDrawingRow[]) : [];
+    const rawParts = Array.isArray(o.parts) ? o.parts : [];
+    const parts = rawParts.map((item) => normalizePartDrawingRow(item));
     return {
       assemblyPath: typeof o.assemblyPath === "string" ? o.assemblyPath : "",
       updatedAt: typeof o.updatedAt === "number" ? o.updatedAt : Date.now(),
@@ -26,9 +48,9 @@ function parsePartDrawingSnapshotJson(text: string): PartDrawingStatusSnapshot |
   }
 }
 
-function statusBadgeClass(isDrawn: string): string {
-  const t = isDrawn.trim();
-  if (t === "已出图") return "part-drawn-badge part-drawn-badge--done";
+function statusBadgeClass(status: string): string {
+  const t = status.trim();
+  if (t === "已出图" || t === "已展开") return "part-drawn-badge part-drawn-badge--done";
   return "part-drawn-badge part-drawn-badge--todo";
 }
 
@@ -66,7 +88,7 @@ async function readSnapshotFromBridge(): Promise<PartDrawingStatusSnapshot | nul
         typeof res.partDrawingSnapshotUpdatedAt === "number"
           ? res.partDrawingSnapshotUpdatedAt
           : Date.now(),
-      parts: res.partDrawingRows,
+      parts: (res.partDrawingRows ?? []).map((item) => normalizePartDrawingRow(item)),
     };
   } catch {
     return null;
@@ -75,6 +97,29 @@ async function readSnapshotFromBridge(): Promise<PartDrawingStatusSnapshot | nul
 
 function normalizePartNameLoose(name: string): string {
   return name.replace(/\s+/g, "").replace(/-/g, "").replace(/_/g, "");
+}
+
+/** 从装配体文件绝对路径得到所在目录（Windows / 混用斜杠） */
+function directoryOfAssemblyPath(filePath: string): string {
+  const t = filePath.trim();
+  if (!t) return "";
+  const i = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
+  if (i <= 0) return "";
+  return t.slice(0, i);
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      void window.prompt("复制以下路径（Ctrl+C）：", text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 function applyMarkDrawnHintsToRows(rows: PartDrawingRow[], hints: string[]): PartDrawingRow[] {
@@ -87,8 +132,8 @@ function applyMarkDrawnHintsToRows(rows: PartDrawingRow[], hints: string[]): Par
       exact.has(n.toLowerCase()) ||
       (loose.has(normalizePartNameLoose(n)) && normalizePartNameLoose(n).length > 0);
     if (!match) return r;
-    if (r.isDrawn?.trim() === "已出图") return r;
-    return { ...r, isDrawn: "已出图" };
+    if (r.engineeringDrawing?.trim() === "已出图") return r;
+    return { ...r, engineeringDrawing: "已出图" };
   });
 }
 
@@ -103,6 +148,8 @@ export default function PartDrawingStatusPage() {
   /** 与 filteredRows 下标对应，点行在 SolidWorks 中选中该 BOM 零件 */
   const [activeRowIndex, setActiveRowIndex] = useState<number | null>(null);
   const [rowActionBusy, setRowActionBusy] = useState(false);
+  /** 装配体一键导出 / 批量检查类命令进行中（与「刷新模型」并列） */
+  const [bulkExportKind, setBulkExportKind] = useState<null | "step" | "expand" | "drw" | "kcheck">(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -145,41 +192,6 @@ export default function PartDrawingStatusPage() {
       );
     }
   }, []);
-
-  const loadFromDisk = useCallback(async () => {
-    const api = getElectronApi();
-    if (api?.readTextFile != null && api.getPath != null) {
-      try {
-        const parsed = await readSnapshotFromDisk(api as DiskReadApi);
-        if (parsed) {
-          setAssemblyPath(parsed.assemblyPath ?? "");
-          setUpdatedAt(typeof parsed.updatedAt === "number" ? parsed.updatedAt : null);
-          setRows(parsed.parts ?? []);
-          setBridgeHint("已从插件落盘 JSON 加载");
-          showToast("已从插件 JSON 加载");
-          return;
-        }
-      } catch {
-        showToast("读取失败或尚无插件缓存文件");
-      }
-    }
-
-    const fromBridge = await readSnapshotFromBridge();
-    if (fromBridge) {
-      setAssemblyPath(fromBridge.assemblyPath ?? "");
-      setUpdatedAt(typeof fromBridge.updatedAt === "number" ? fromBridge.updatedAt : null);
-      setRows(fromBridge.parts ?? []);
-      setBridgeHint(
-        `已通过命令桥 ${BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST} 加载`,
-      );
-      showToast("已从插件桥加载");
-      return;
-    }
-
-    showToast(
-      "读取失败：请用 Electron 打开、或连接插件后重试（桥 action: read_part_drawing_status_latest）",
-    );
-  }, [showToast]);
 
   /** drw2dwg 等成功后：直接从插件 JSON 刷新表格（静默）；读不到再走桥或 hydrate */
   const reloadSnapshotFromPluginJson = useCallback(async () => {
@@ -251,7 +263,7 @@ export default function PartDrawingStatusPage() {
         const next = applyMarkDrawnHintsToRows(prev, hints);
         let changed = false;
         for (let i = 0; i < next.length; i++) {
-          if (next[i]!.isDrawn !== prev[i]!.isDrawn) {
+          if (next[i]!.engineeringDrawing !== prev[i]!.engineeringDrawing) {
             changed = true;
             break;
           }
@@ -317,6 +329,35 @@ export default function PartDrawingStatusPage() {
     [assemblyPath, showToast],
   );
 
+  const openMotherAssemblyFolder = useCallback(async () => {
+    const asm = assemblyPath.trim();
+    if (!asm) {
+      showToast("暂无装配体路径，请先点「刷新模型」");
+      return;
+    }
+    const dir = directoryOfAssemblyPath(asm);
+    if (!dir) {
+      showToast("无法从当前路径解析文件夹");
+      return;
+    }
+    const api = getElectronApi();
+    if (isElectron() && api?.openPath) {
+      try {
+        const err = await api.openPath(dir);
+        showToast(err ? `打开失败：${err}` : "已打开母装配体所在文件夹");
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
+    const ok = await copyText(dir);
+    showToast(
+      ok
+        ? "已复制母装配体所在文件夹路径到剪贴板，可在资源管理器地址栏粘贴打开"
+        : "复制失败，请用 Electron 版打开本页以直接打开文件夹",
+    );
+  }, [assemblyPath, showToast]);
+
   const refreshFromSw = useCallback(async () => {
     if (!isSwBridgeAvailable()) {
       showToast(
@@ -340,7 +381,7 @@ export default function PartDrawingStatusPage() {
       const snap: PartDrawingStatusSnapshot = {
         assemblyPath: res.assemblyPath ?? "",
         updatedAt: Date.now(),
-        parts: res.partDrawingRows ?? [],
+        parts: (res.partDrawingRows ?? []).map((item) => normalizePartDrawingRow(item)),
       };
       setAssemblyPath(snap.assemblyPath);
       setUpdatedAt(snap.updatedAt);
@@ -352,6 +393,106 @@ export default function PartDrawingStatusPage() {
       showToast(msg);
     } finally {
       setLoading(false);
+    }
+  }, [showToast]);
+
+  /** 在 SolidWorks 当前装配体上执行已注册命令，并刷新本页出图状态表（与工具栏键名一致）。 */
+  const runBulkAsmRegisteredCommand = useCallback(
+    async (commandName: string, kind: "step" | "expand" | "drw", busyHint: string) => {
+      if (!isSwBridgeAvailable()) {
+        showToast(
+          "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
+        );
+        return;
+      }
+      setBulkExportKind(kind);
+      setBridgeHint(busyHint);
+      try {
+        const exec = await executeSolidWorksRegisteredCommand(commandName, {
+          userInitiated: true,
+          useMotherAssemblyDwgOutput: true,
+        });
+        if (!exec.success) {
+          setBridgeHint(exec.message || "命令失败");
+          showToast(exec.message || "命令失败");
+          return;
+        }
+        const refresh = await swBridgeRequest(
+          { action: "refresh_part_drawing_status" },
+          { userInitiated: true },
+        );
+        if (refresh.success && Array.isArray(refresh.partDrawingRows)) {
+          setAssemblyPath(refresh.assemblyPath ?? "");
+          setUpdatedAt(
+            typeof refresh.partDrawingSnapshotUpdatedAt === "number"
+              ? refresh.partDrawingSnapshotUpdatedAt
+              : Date.now(),
+          );
+          setRows((refresh.partDrawingRows ?? []).map((item) => normalizePartDrawingRow(item)));
+          setBridgeHint(refresh.message || exec.message || "完成");
+          showToast(refresh.message || exec.message || "完成");
+        } else {
+          setBridgeHint(refresh.message || exec.message || "命令已执行，但刷新出图状态失败");
+          showToast(refresh.message || exec.message || "命令已执行");
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setBridgeHint(msg);
+        showToast(msg);
+      } finally {
+        setBulkExportKind(null);
+      }
+    },
+    [showToast],
+  );
+
+  /** 与 SolidWorks 菜单「装配体批量检查展开」(asm2check) 同源：执行后只读落盘 JSON 刷新表格，避免再跑一遍刷新。 */
+  const runAsm2Check = useCallback(async () => {
+    if (!isSwBridgeAvailable()) {
+      showToast(
+        "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
+      );
+      return;
+    }
+    setBulkExportKind("kcheck");
+    setBridgeHint("正在批量检查展开（K 因子）…");
+    try {
+      const exec = await executeSolidWorksRegisteredCommand("asm2check", { userInitiated: true });
+      if (!exec.success) {
+        setBridgeHint(exec.message || "asm2check 失败");
+        showToast(exec.message || "asm2check 失败");
+        return;
+      }
+      const read: SwCommandBridgeResult = await swBridgeRequest(
+        { action: BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST },
+        { userInitiated: true },
+      );
+      if (!read.success || !Array.isArray(read.partDrawingRows)) {
+        setBridgeHint(read.message || "检查已完成，但读取出图状态缓存失败");
+        showToast(read.message || "读取出图状态失败");
+        return;
+      }
+      setAssemblyPath(read.assemblyPath ?? "");
+      setUpdatedAt(
+        typeof read.partDrawingSnapshotUpdatedAt === "number"
+          ? read.partDrawingSnapshotUpdatedAt
+          : Date.now(),
+      );
+      const normRows = (read.partDrawingRows ?? []).map((item) => normalizePartDrawingRow(item));
+      setRows(normRows);
+      const errCount = normRows.filter((r) => (r.checkError ?? "").trim()).length;
+      const tail =
+        errCount > 0
+          ? `；其中 ${errCount} 行存在检查错误（见「错误」列）`
+          : "；未发现检查错误";
+      setBridgeHint((exec.message ?? "asm2check 已完成") + tail);
+      showToast(`批量检查完成${tail}`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setBridgeHint(msg);
+      showToast(msg);
+    } finally {
+      setBulkExportKind(null);
     }
   }, [showToast]);
 
@@ -367,10 +508,11 @@ export default function PartDrawingStatusPage() {
           <div style={{ fontWeight: 700, marginBottom: 4 }}>零件出图状态</div>
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
             与插件同源：从装配体 BOM
-            采集出图状态；钣金工程图 DWG 默认落在主装配体目录下「钣金\工程图」等（与插件
-            DwgOutputPaths 一致）。名称含「方管」的管件按同目录下 STEP
-            是否生成判断已出图。点击表格行可在装配体中选中零件。「刷新模型」会同步装配体「日志」下的流程
-            XML（钣金/管件进度）。
+            采集工程图与展开状态。本页一键导出时展开与工程图 DWG 落在母装配体侧「钣金\…」；在
+            SolidWorks 工具栏单独执行 exportdwg / drw2dwg 时落在各零件目录。名称含「方管」的管件按同目录下 STEP
+            是否生成判断已出图。点击表格行可在装配体中选中零件。            「刷新模型」会同步装配体「日志」下的流程
+            XML（钣金/管件进度）。「批量检查展开」与插件 asm2check
+            同源，K 因子等问题写入下方「错误」列。
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -391,8 +533,56 @@ export default function PartDrawingStatusPage() {
           <button type="button" className="primary" disabled={loading} onClick={() => void refreshFromSw()}>
             {loading ? "刷新中…" : "刷新模型"}
           </button>
-          <button type="button" onClick={() => void loadFromDisk()} disabled={loading}>
-            重读插件 JSON
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出STEP（方管）」一致：按 BOM 导出名称含「方管」的零件为 STEP"
+            onClick={() =>
+              void runBulkAsmRegisteredCommand(
+                "export_step_square_tube",
+                "step",
+                "正在一键导出管件 STEP…",
+              )
+            }
+          >
+            {bulkExportKind === "step" ? "管件 STEP…" : "一键导出管件 STEP"}
+          </button>
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出展开」asm2export 一致：按 BOM 批量导出钣金展开"
+            onClick={() =>
+              void runBulkAsmRegisteredCommand("asm2export", "expand", "正在一键导出全部展开…")
+            }
+          >
+            {bulkExportKind === "expand" ? "全部展开…" : "一键导出全部展开"}
+          </button>
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「装配体批量检查展开」asm2check 一致：刷新 BOM 并写入 K 因子检查摘要到「错误」列"
+            onClick={() => void runAsm2Check()}
+          >
+            {bulkExportKind === "kcheck" ? "检查展开…" : "批量检查展开"}
+          </button>
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「工程图转DWG（全部DRW）」一致：按 BOM 打开同名 SLDDRW 并批量输出 DWG"
+            onClick={() =>
+              void runBulkAsmRegisteredCommand("asm_all_drw2dwg", "drw", "正在一键导出全部工程图…")
+            }
+          >
+            {bulkExportKind === "drw" ? "全部工程图…" : "一键导出全部工程图"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void openMotherAssemblyFolder()}
+            disabled={loading || !assemblyPath.trim()}
+            title={assemblyPath.trim() ? directoryOfAssemblyPath(assemblyPath.trim()) : undefined}
+            style={{ fontSize: 12, padding: "4px 10px" }}
+          >
+            打开文件夹
           </button>
         </div>
       </header>
@@ -414,11 +604,11 @@ export default function PartDrawingStatusPage() {
           </p>
         ) : !isElectron() ? (
           <p className="toolbar-muted" style={{ padding: "12px 16px" }}>
-            已通过本机 HTTP 代理连接 SolidWorks 插件。零件表可点「重读插件 JSON」：优先读 Electron 本地
+            已通过本机 HTTP 代理连接 SolidWorks 插件。进入本页时会尝试从插件落盘 JSON（Electron 可读
             %AppData%\{PART_DRAWING_STATUS_RELATIVE_TO_APPDATA}
-            ；若无读盘能力则向命令桥 POST{" "}
+            ）或命令桥{" "}
             <code>action: &quot;{BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST}&quot;</code>
-            （与插件 PartDrawingStatusPublisher 落盘路径同源）。「刷新模型」仍走{" "}
+            加载；出图类命令成功后会自动刷新表格。「刷新模型」走{" "}
             <code>refresh_model_and_workflow</code>。
           </p>
         ) : null}
@@ -430,14 +620,16 @@ export default function PartDrawingStatusPage() {
                   <th>零件名称</th>
                   <th>零件类型</th>
                   <th>规格尺寸</th>
-                  <th>是否出图</th>
+                  <th>工程图</th>
+                  <th>展开</th>
                   <th>数量</th>
+                  <th>错误</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="toolbar-muted" style={{ padding: "16px 12px" }}>
+                    <td colSpan={7} className="toolbar-muted" style={{ padding: "16px 12px" }}>
                       暂无数据。请在 SolidWorks 中打开已保存的装配体后，点击「刷新模型」。
                     </td>
                   </tr>
@@ -461,9 +653,25 @@ export default function PartDrawingStatusPage() {
                       <td>{r.partType}</td>
                       <td>{r.dimension}</td>
                       <td>
-                        <span className={statusBadgeClass(r.isDrawn)}>{r.isDrawn}</span>
+                        <span className={statusBadgeClass(r.engineeringDrawing)}>{r.engineeringDrawing}</span>
+                      </td>
+                      <td>
+                        <span className={statusBadgeClass(r.expanded)}>{r.expanded}</span>
                       </td>
                       <td>{r.quantity}</td>
+                      <td
+                        className="toolbar-muted"
+                        style={{
+                          maxWidth: 360,
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-word",
+                          fontSize: 12,
+                          color: (r.checkError ?? "").trim() ? "#c41e3a" : undefined,
+                        }}
+                        title={(r.checkError ?? "").trim() || undefined}
+                      >
+                        {(r.checkError ?? "").trim() || "—"}
+                      </td>
                     </tr>
                   ))
                 )}

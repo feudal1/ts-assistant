@@ -95,7 +95,7 @@ async function buildPeriodicSwUserPrompt(): Promise<string> {
   const take = rows.slice(0, 55);
   const lines = take.map(
     (r) =>
-      `- ${r.partName} | ${r.partType} | ${r.dimension} | 出图:${r.isDrawn} | 数量:${r.quantity}`,
+      `- ${r.partName} | ${r.partType} | ${r.dimension} | 工程图:${r.engineeringDrawing ?? r.isDrawn ?? "—"} | 展开:${r.expanded ?? "—"} | 数量:${r.quantity}`,
   );
   const extra =
     rows.length > take.length ? `\n… 另有 ${rows.length - take.length} 条未列出` : "";

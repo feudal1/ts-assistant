@@ -1,24 +1,5 @@
 {
   "version": 1,
-  "updatedAt": 1778655937354,
-  "messages": [
-    {
-      "id": "1778655481169-a-swctx",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】\n当前没有插件写入的出图状态快照，无法据此核对漏图。如果你需要检查零件出图状态，可以在主对话里让我拉取装配体或 BOM 明细。",
-      "createdAt": 1778655481169
-    },
-    {
-      "id": "1778655837301-sw-ljvq65gv",
-      "role": "sw",
-      "content": "[SolidWorks 插件] open_mother_assembly_folder",
-      "createdAt": 1778655837301
-    },
-    {
-      "id": "1778655877343-sw-f4eo62la",
-      "role": "sw",
-      "content": "[SolidWorks 插件] export_bom_tube",
-      "createdAt": 1778655877343
-    }
-  ]
+  "updatedAt": 1778811162185,
+  "messages": []
 }

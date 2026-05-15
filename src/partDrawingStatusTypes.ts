@@ -3,8 +3,15 @@ export type PartDrawingRow = {
   partName: string;
   partType: string;
   dimension: string;
-  isDrawn: string;
+  /** 工程图列（原「是否出图」；取值如 已出图 / 未出图） */
+  engineeringDrawing: string;
+  /** 展开列：是否已在零件目录下导出展开 DWG */
+  expanded: string;
   quantity: string;
+  /** K 因子展开检查错误摘要；无错误为空字符串 */
+  checkError?: string;
+  /** 兼容旧 JSON / 旧桥接字段；新数据请用 engineeringDrawing */
+  isDrawn?: string;
 };
 
 export type PartDrawingStatusSnapshot = {
