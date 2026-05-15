@@ -53,6 +53,11 @@ const SW_TOOLBAR_QUEUE_PATH = path.resolve(
   "相关文档/设计笔记/sw-toolbar-queue.json",
 );
 const WORKFLOW_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/workflow-cache.json");
+/** 模型通过工具维护的「会话流程」时间线（Markdown，与对话中的 SW 插件行、用户步骤对应） */
+const SESSION_WORKFLOW_MD_PATH = path.resolve(
+  process.cwd(),
+  "相关文档/设计笔记/ai-session-workflow.md",
+);
 /** 与前端 Agent 记忆图谱同源文件（Electron/代理同机时双端一致） */
 const AGENT_MEMORY_FILE_PATH = path.resolve(
   process.cwd(),
@@ -465,6 +470,8 @@ const AGENT_MEMORY_SYSTEM_BLOCK = [
   "- clear_chat_context：当用户明确要求清空对话上下文、重新开始会话时调用（无参数）；调用后应用会清空界面上的对话历史，请在正文中简短确认即可。",
   "- chat_history_get：读取项目已同步的对话历史摘要（每条含 id、role、正文节选）。按 id 删消息前应先调用；用户消息正文中也有 [chat_message_id:…] 前缀可对齐 id。",
   "- chat_history_delete_messages：按消息 id 批量删除（messageIds 数组），写入 chat-history-cache.json 并让界面移除对应气泡；可多选。",
+  "- session_workflow_get：读取「AI 会话流程笔记」Markdown 全文或尾部节选（文件：相关文档/设计笔记/ai-session-workflow.md）。整理时间线前先调用，避免重复记录。",
+  '- session_workflow_append：向该 Markdown 追加一节时间线。参数 markdown（必填，建议含列表：用户意图 / 插件命令如 [SolidWorks 插件] xxx / 助手结论）；可选 heading（短标题，缺省则仅用服务端时间戳）。当用户或上下文涉及 SolidWorks 操作顺序、出图猜流程、定时 SW 上下文摘要时，应在合适轮次追加，与 memory_* 互补（记忆图谱偏语义关联，本文件偏按时间发生的操作流水）。',
   "- todo_tasks_get：读取应用「待做任务」页同步到项目的清单（来源 todo-cache.json，不含图片像素）；需要提及待办时必须先调用，勿假定清单已在对话正文里。",
   "- open_local_folder：在用户电脑上打开本地文件夹，或在资源管理器中选中某个文件/文件夹。参数 folderPath（目录绝对路径）与 selectItemPath（文件或目录绝对路径，会打开父目录并选中该项）二选一；仅在本应用以 Electron 客户端连接时由前端执行。",
   "工具与正文中的代码块可二选一或混用；若无法调用工具，则在回复末尾追加代码块：语言标记为 agent-memory，内容为 JSON，例如：",
@@ -635,6 +642,38 @@ const MEMORY_TOOLS = [
               "要在资源管理器中选中并定位的文件或文件夹的绝对路径（与 folderPath 二选一）",
           },
         },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "session_workflow_get",
+      description:
+        "读取项目内「AI 会话流程笔记」Markdown（SolidWorks 插件点击顺序、用户自述步骤、定时 SW 上下文摘要等时间线）。追加新节前建议先调用，避免重复。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "session_workflow_append",
+      description:
+        "向「AI 会话流程笔记」追加一节：服务端会写入带时间戳的标题；正文由 markdown 参数提供（建议无序列表，每条一行）。",
+      parameters: {
+        type: "object",
+        properties: {
+          markdown: {
+            type: "string",
+            description:
+              "本段流程正文（Markdown）。建议包含：用户目标、出现的 [SolidWorks 插件] 命令名、助手结论或待办。",
+          },
+          heading: {
+            type: "string",
+            description: "可选短标题（会出现在时间戳同一级标题中，便于扫读）",
+          },
+        },
+        required: ["markdown"],
       },
     },
   },
@@ -894,6 +933,93 @@ async function chatHistoryDeleteToolExec(argsRaw) {
   };
 }
 
+const SESSION_WORKFLOW_READ_MAX = 20000;
+const SESSION_WORKFLOW_APPEND_MAX = 12000;
+
+async function readSessionWorkflowMdForTool() {
+  try {
+    const raw = await fs.readFile(SESSION_WORKFLOW_MD_PATH, "utf8");
+    const len = raw.length;
+    const truncated = len > SESSION_WORKFLOW_READ_MAX;
+    const text = truncated ? raw.slice(-SESSION_WORKFLOW_READ_MAX) : raw;
+    return JSON.stringify({
+      ok: true,
+      path: SESSION_WORKFLOW_MD_PATH,
+      charCount: len,
+      truncated,
+      text,
+    });
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return JSON.stringify({
+        ok: true,
+        path: SESSION_WORKFLOW_MD_PATH,
+        charCount: 0,
+        truncated: false,
+        text: "",
+        note: "文件尚未创建；可调用 session_workflow_append 写入第一节。",
+      });
+    }
+    return JSON.stringify({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function appendSessionWorkflowMdToolExec(argsRaw) {
+  let args = {};
+  try {
+    const s = argsRaw != null ? String(argsRaw).trim() : "";
+    args = s ? JSON.parse(s) : {};
+  } catch {
+    return JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" });
+  }
+  const md = typeof args.markdown === "string" ? args.markdown.trim() : "";
+  if (!md) {
+    return JSON.stringify({ ok: false, error: "markdown 不能为空" });
+  }
+  if (md.length > SESSION_WORKFLOW_APPEND_MAX) {
+    return JSON.stringify({
+      ok: false,
+      error: `markdown 过长（>${SESSION_WORKFLOW_APPEND_MAX}），请拆成多次追加或精简。`,
+    });
+  }
+  const headingExtra =
+    typeof args.heading === "string" && args.heading.trim()
+      ? ` · ${args.heading.trim().replace(/[\r\n]+/g, " ").slice(0, 80)}`
+      : "";
+  const stamp = new Date().toISOString();
+  const sectionTitle = `${stamp}${headingExtra}`;
+
+  await fs.mkdir(path.dirname(SESSION_WORKFLOW_MD_PATH), { recursive: true });
+  let prior = "";
+  let existed = true;
+  try {
+    prior = await fs.readFile(SESSION_WORKFLOW_MD_PATH, "utf8");
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      existed = false;
+      prior = "";
+    } else {
+      return JSON.stringify({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  const header =
+    !existed || !prior.trim() ? "# AI 会话流程笔记\n\n" : "";
+  const block = `${header}### ${sectionTitle}\n\n${md}\n\n---\n\n`;
+  await fs.appendFile(SESSION_WORKFLOW_MD_PATH, block, "utf8");
+  return JSON.stringify({
+    ok: true,
+    path: SESSION_WORKFLOW_MD_PATH,
+    sectionTitle,
+    appendedChars: block.length,
+  });
+}
+
 async function executeMemoryTool(store, name, argsRaw) {
   let args = {};
   try {
@@ -1135,6 +1261,24 @@ async function completeChatWithMemoryTools(initialMessages) {
               error: "需要非空的 folderPath 或 selectItemPath（绝对路径）。",
             });
           }
+          apiMessages.push({
+            role: "tool",
+            tool_call_id: tid,
+            content: toolContent,
+          });
+          continue;
+        }
+        if (fn === "session_workflow_get") {
+          const toolContent = await readSessionWorkflowMdForTool();
+          apiMessages.push({
+            role: "tool",
+            tool_call_id: tid,
+            content: toolContent,
+          });
+          continue;
+        }
+        if (fn === "session_workflow_append") {
+          const toolContent = await appendSessionWorkflowMdToolExec(args);
           apiMessages.push({
             role: "tool",
             tool_call_id: tid,
