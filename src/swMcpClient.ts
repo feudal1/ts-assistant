@@ -33,19 +33,19 @@ function shouldDispatchPartDrawingCacheRefresh(body: SwCommandBridgePayload): bo
     )
       .trim()
       .toLowerCase();
-    return n === "drw2dwg" || n === "opendwg" || n === "asm_all_drw2dwg";
+    return n === "drw2dwg" || n === "opendwg" || n === "asm_all_drw2dwg" || n === "part_drawing_bulk_drw2dwg";
   }
   if (action === "invoke_action") {
     const n = String((body as { actionName?: string }).actionName ?? "")
       .trim()
       .toLowerCase();
-    return n === "drw2dwg" || n === "opendwg" || n === "asm_all_drw2dwg";
+    return n === "drw2dwg" || n === "opendwg" || n === "asm_all_drw2dwg" || n === "part_drawing_bulk_drw2dwg";
   }
   if (action === "call_tool") {
     const t = String((body as { toolName?: string }).toolName ?? "")
       .trim()
       .toLowerCase();
-    if (/^sw_cmd_(1003|1006|1019)$/.test(t)) return true;
+    if (/^sw_cmd_(1003|1006|1019|1043)$/.test(t)) return true;
   }
   return false;
 }

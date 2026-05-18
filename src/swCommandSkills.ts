@@ -184,6 +184,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1043,
+    name: "一键导出全部工程图（出图状态）",
+    localizedName: "part_drawing_bulk_drw2dwg",
+    tooltip:
+      "按 BOM 批量打开同名 SLDDRW 转 DWG，DWG 落在母装配体侧钣金目录（与零件出图状态页一致）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1015,
     name: "复制DWG文件到剪贴板",
     localizedName: "copyfile",

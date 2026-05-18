@@ -29,6 +29,7 @@ const HEAVY_SW_CMD_IDS = new Set<number>([
   1013, // STEP 全部零件
   1018, // 名称尺寸匹配
   1019, // 工程图转 DWG（全部 DRW）
+  1043, // 一键导出全部工程图（出图状态，母装配体侧 DWG）
   1020, // STEP 方管
   1025, // 导出子装配体 SLDPRT
   1026, // 修正折弯 K

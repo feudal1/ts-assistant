@@ -568,9 +568,13 @@ export default function PartDrawingStatusPage() {
           <button
             type="button"
             disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「工程图转DWG（全部DRW）」一致：按 BOM 打开同名 SLDDRW 并批量输出 DWG"
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「一键导出全部工程图（出图状态）」一致：按 BOM 打开同名 SLDDRW 批量转 DWG，输出落在母装配体侧钣金目录"
             onClick={() =>
-              void runBulkAsmRegisteredCommand("asm_all_drw2dwg", "drw", "正在一键导出全部工程图…")
+              void runBulkAsmRegisteredCommand(
+                "part_drawing_bulk_drw2dwg",
+                "drw",
+                "正在一键导出全部工程图…",
+              )
             }
           >
             {bulkExportKind === "drw" ? "全部工程图…" : "一键导出全部工程图"}
