@@ -1,14 +1,14 @@
 {
   "version": 2,
-  "updatedAt": 1779088988272,
+  "updatedAt": 1779179126624,
   "selectedOrderIndex": 0,
   "selectedProjectIndex": 0,
   "addressReadMode": false,
   "orders": [
     {
       "id": "decb6151-a9bf-45be-8015-508fe79a72fe",
-      "orderName": "海棠5.27",
-      "orderDiskPath": "E:\\cqh\\图纸\\订单\\海棠5.27",
+      "orderName": "吴卫平6.5",
+      "orderDiskPath": "E:\\cqh\\图纸\\订单\\吴卫平6.5 (2)",
       "orderImages": [],
       "projects": [
         {
@@ -18,11 +18,11 @@
           "RollerDrawing": "",
           "RollerDrawingUpdatedAt": "0001-01-01T00:00:00",
           "RollerFollowUp": "",
-          "PipeDrawing": "",
-          "PipeDrawingUpdatedAt": "0001-01-01T00:00:00",
+          "PipeDrawing": "已出图",
+          "PipeDrawingUpdatedAt": "2026-05-19T15:30:15.8703787+08:00",
           "PipeFollowUp": "",
-          "SheetMetalDrawing": "",
-          "SheetMetalDrawingUpdatedAt": "0001-01-01T00:00:00",
+          "SheetMetalDrawing": "已出图",
+          "SheetMetalDrawingUpdatedAt": "2026-05-19T15:30:15.8703787+08:00",
           "SheetMetalFollowUp": "",
           "MachiningDrawing": "",
           "MachiningDrawingUpdatedAt": "0001-01-01T00:00:00",

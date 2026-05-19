@@ -1,42 +1,5 @@
 {
   "version": 1,
-  "updatedAt": 1779105389844,
-  "messages": [
-    {
-      "id": "1779104068046-a-swctx-err",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】请求失败：{\"error\":{\"message\":\"Authentication Fails, Your api key: ****8754 is invalid\",\"type\":\"authentication_error\",\"param\":null,\"code\":\"invalid_request_error\"}}",
-      "createdAt": 1779104068046
-    },
-    {
-      "id": "1779104128031-a-swctx-err",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】请求失败：{\"error\":{\"message\":\"Authentication Fails, Your api key: ****8754 is invalid\",\"type\":\"authentication_error\",\"param\":null,\"code\":\"invalid_request_error\"}}",
-      "createdAt": 1779104128031
-    },
-    {
-      "id": "1779104728145-a-swctx-err",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】请求失败：{\"error\":{\"message\":\"Authentication Fails, Your api key: ****8754 is invalid\",\"type\":\"authentication_error\",\"param\":null,\"code\":\"invalid_request_error\"}}",
-      "createdAt": 1779104728145
-    },
-    {
-      "id": "1779104728931-a-swctx-err",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】请求失败：{\"error\":{\"message\":\"Authentication Fails, Your api key: ****8754 is invalid\",\"type\":\"authentication_error\",\"param\":null,\"code\":\"invalid_request_error\"}}",
-      "createdAt": 1779104728931
-    },
-    {
-      "id": "1779105388080-a-swctx-err",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】请求失败：{\"error\":{\"message\":\"Authentication Fails, Your api key: ****8754 is invalid\",\"type\":\"authentication_error\",\"param\":null,\"code\":\"invalid_request_error\"}}",
-      "createdAt": 1779105388080
-    },
-    {
-      "id": "1779105388147-a-swctx-err",
-      "role": "assistant",
-      "content": "【定时·SW 上下文】请求失败：{\"error\":{\"message\":\"Authentication Fails, Your api key: ****8754 is invalid\",\"type\":\"authentication_error\",\"param\":null,\"code\":\"invalid_request_error\"}}",
-      "createdAt": 1779105388147
-    }
-  ]
+  "updatedAt": 1779162087745,
+  "messages": []
 }
