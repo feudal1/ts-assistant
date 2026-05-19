@@ -68,7 +68,8 @@
 | 1019 | asm_all_drw2dwg / 工程图转DWG（全部DRW） | 装配体 |
 | 1020 | export_step_square_tube / 导出STEP（方管） | |
 | 1021 | export_bom_tube / 导出BOM（方管） | |
-| 1022 | export_bom_sheet / 导出BOM（钣金） | |
+| 1022 | export_bom_sheet_drawing / 导出BOM（钣金工程图） | 一行/零件，「装配体名_工程图.xlsx」 |
+| 1044 | export_bom_sheet_blanking / 导出BOM（钣金下料） | 一行/实体，「装配体名_下料.xlsx」 |
 | 1023 | set_selected_view_note_size / 选中视图注解字号 | 工程图 |
 | 1024 | close_delete_drw / 关闭并删除工程图 | |
 | 1025 | export_selected_subasm_sldprt / 导出选中子装配体为SLDPRT | |

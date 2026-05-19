@@ -156,9 +156,16 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 1022,
-    name: "导出BOM（钣金）",
-    localizedName: "export_bom_sheet",
-    tooltip: "仅导出装配体中的钣金件BOM到Excel",
+    name: "导出BOM（钣金工程图）",
+    localizedName: "export_bom_sheet_drawing",
+    tooltip: "仅导出装配体中的钣金件BOM到Excel（一行/零件），文件名为「装配体名_工程图.xlsx」",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1044,
+    name: "导出BOM（钣金下料）",
+    localizedName: "export_bom_sheet_blanking",
+    tooltip: "仅导出装配体中的钣金件BOM到Excel（一行/实体，多实体拆行），文件名为「装配体名_下料.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
