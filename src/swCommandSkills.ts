@@ -70,6 +70,13 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1045,
+    name: "选中零件导出展开→剪贴板",
+    localizedName: "asm_export_selected_expand_clipboard",
+    tooltip: "装配体中选中零件：导出展开 DWG 并复制到剪贴板",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1002,
     name: "导出展开",
     localizedName: "exportdwg",
@@ -115,7 +122,16 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 1009,
     name: "装配体批量检查展开",
     localizedName: "asm2check",
-    tooltip: "检查装配体中所有零件的展开情况",
+    tooltip:
+      "刷新零件出图状态并批量 K 因子检查（按 body 板厚；错误写入「错误」列）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1046,
+    name: "装配体批量修正折弯K",
+    localizedName: "asm2fix_bends",
+    tooltip:
+      "装配体钣金件批量修正折弯K：按 body 板厚写回钣金默认与各折弯（与零件「修正折弯K」同源）",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {

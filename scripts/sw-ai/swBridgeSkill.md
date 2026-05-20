@@ -50,13 +50,15 @@
 | Id | name / localizedName | 提要 |
 |----|----------------------|------|
 | 1001 | asm2export / 导出展开 | 装配体批量展开 |
+| 1045 | asm_export_selected_expand_clipboard / 选中零件导出展开→剪贴板 | 装配体选中零件：导出展开 DWG 并复制到剪贴板 |
 | 1002 | exportdwg / 导出展开 | 零件展开 |
 | 1003 | drw2dwg / 工程图转 DWG | 当前工程图转 DWG |
 | 1004 | newdrw / 新建工程图 | 零件新建工程图 |
 | 1005 | new_drw_cnc / 新建工程图 | 零件/装配体新建工程图 |
 | 1006 | opendwg / 打开 DWG工程图 | |
 | 1008 | asmnewdrw / 新建装配体工程图 | BOM |
-| 1009 | asm2check / 装配体批量检查展开 | |
+| 1009 | asm2check / 装配体批量检查展开 | 刷新出图状态 + 按 body 板厚 K 检查 |
+| 1046 | asm2fix_bends / 装配体批量修正折弯K | 按 body 板厚写回各钣金件（展开前置） |
 | 1010 | checkkfactor / 检查K因子 | 零件 |
 | 1011 | export_bom_assembly / 导出BOM（装配体） | |
 | 1012 | export_bom_parts / 导出BOM（零件） | |
