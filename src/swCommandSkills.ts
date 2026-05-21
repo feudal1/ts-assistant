@@ -193,6 +193,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1048,
+    name: "导出BOM（多装配体层级合并）",
+    localizedName: "export_bom_assembly_hierarchical_merged",
+    tooltip:
+      "选中多个子装配体：逐个执行层级 BOM（同1045），合并输出「母装配体名_层级合并.xlsx」",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1013,
     name: "导出STEP（全部零件）",
     localizedName: "export_step_all_parts",
