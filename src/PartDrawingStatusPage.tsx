@@ -509,8 +509,8 @@ export default function PartDrawingStatusPage() {
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
             与插件同源：从装配体 BOM
             采集工程图与展开状态。本页一键导出时展开与工程图 DWG 落在母装配体侧「钣金\…」；在
-            SolidWorks 工具栏单独执行 exportdwg / drw2dwg 时落在各零件目录。名称含「方管」的管件按同目录下 STEP
-            是否生成判断已出图。点击表格行可在装配体中选中零件。            「刷新模型」会同步装配体「日志」下的流程
+            SolidWorks 工具栏单独执行 exportdwg / drw2dwg 时落在各零件目录。BOM 类别为「管件」的零件按母装配体侧「方管」目录下
+            STEP 是否生成判断已出图（与管件 BOM、一键导出管件 STEP 一致）。点击表格行可在装配体中选中零件。            「刷新模型」会同步装配体「日志」下的流程
             XML（钣金/管件进度）。「批量检查展开」与插件 asm2check
             同源，K 因子等问题写入下方「错误」列。
           </div>
@@ -536,7 +536,7 @@ export default function PartDrawingStatusPage() {
           <button
             type="button"
             disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出STEP（方管）」一致：按 BOM 导出名称含「方管」的零件为 STEP"
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出STEP（方管）」一致：按 BOM 类别「管件」批量导出 STEP"
             onClick={() =>
               void runBulkAsmRegisteredCommand(
                 "export_step_square_tube",
