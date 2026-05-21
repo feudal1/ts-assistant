@@ -73,6 +73,7 @@
 | 1022 | export_bom_sheet_drawing / 导出BOM（钣金工程图） | 一行/零件，「装配体名_工程图.xlsx」 |
 | 1044 | export_bom_sheet_blanking / 导出BOM（钣金下料） | 一行/实体，「装配体名_下料.xlsx」 |
 | 1045 | export_bom_assembly_hierarchical / 导出BOM（装配体层级表） | 一级子装配体合并行 + 二级零件三列，「装配体名_层级.xlsx」 |
+| 1048 | export_bom_assembly_hierarchical_merged / 导出BOM（多装配体层级合并） | 多选子装配体，逐个 1045 后合并为「母装配体名_层级合并.xlsx」 |
 | 1023 | set_selected_view_note_size / 选中视图注解字号 | 工程图 |
 | 1024 | close_delete_drw / 关闭并删除工程图 | |
 | 1025 | export_selected_subasm_sldprt / 导出选中子装配体为SLDPRT | |
