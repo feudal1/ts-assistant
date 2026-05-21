@@ -50,7 +50,7 @@
 | Id | name / localizedName | 提要 |
 |----|----------------------|------|
 | 1001 | asm2export / 导出展开 | 装配体批量展开 |
-| 1045 | asm_export_selected_expand_clipboard / 选中零件导出展开→剪贴板 | 装配体选中零件：导出展开 DWG 并复制到剪贴板 |
+| 1047 | asm_export_selected_expand_clipboard / 选中零件导出展开→剪贴板 | 装配体选中零件：导出展开 DWG 并复制到剪贴板 |
 | 1002 | exportdwg / 导出展开 | 零件展开 |
 | 1003 | drw2dwg / 工程图转 DWG | 当前工程图转 DWG |
 | 1004 | newdrw / 新建工程图 | 零件新建工程图 |

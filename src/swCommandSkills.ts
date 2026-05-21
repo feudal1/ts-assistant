@@ -70,7 +70,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
-    id: 1045,
+    id: 1047,
     name: "选中零件导出展开→剪贴板",
     localizedName: "asm_export_selected_expand_clipboard",
     tooltip: "装配体中选中零件：导出展开 DWG 并复制到剪贴板",
