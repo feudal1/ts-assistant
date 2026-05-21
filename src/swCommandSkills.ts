@@ -185,6 +185,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1045,
+    name: "导出BOM（装配体层级表）",
+    localizedName: "export_bom_assembly_hierarchical",
+    tooltip:
+      "一级子装配体合并整行显示名称与套数，二级零件行显示缩略图、零件号、数量；输出「装配体名_层级.xlsx」",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1013,
     name: "导出STEP（全部零件）",
     localizedName: "export_step_all_parts",
