@@ -85,7 +85,7 @@
 
 | Id | name / localizedName |
 |----|----------------------|
-| 2001 | new_drawing_from_part / 实体新建工程图 |
+| 2001 | new_drw_menu / 实体新建工程图（钣金；选中组件打开后出图） |
 | 2002 | export_selected_to_step / 实体导出STEP |
 | 2003 | check_k_factor / 实体检查K因子 |
 | 2004 | modify_equations / 实体修改方程式 |

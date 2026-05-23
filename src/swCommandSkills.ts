@@ -189,7 +189,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "导出BOM（装配体层级表）",
     localizedName: "export_bom_assembly_hierarchical",
     tooltip:
-      "一级子装配体合并整行显示名称与套数，二级零件行显示缩略图、零件号、数量；输出「装配体名_层级.xlsx」",
+      "首行当前装配体名称；其下递归列出喷漆件向量库中的子零件/子装配体（子装配体未标注则继续向下找）；输出「装配体名_层级.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -307,8 +307,9 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   {
     id: 2001,
     name: "实体新建工程图",
-    localizedName: "new_drawing_from_part",
-    tooltip: "从当前选中实体创建工程图（右键「new_drw」回调）",
+    localizedName: "new_drw_menu",
+    tooltip:
+      "从装配体选中组件打开零件并创建工程图（钣金流程；右键与工具栏 newdrw 区分键名）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
