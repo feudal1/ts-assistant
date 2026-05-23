@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": 1779322753162,
+  "updatedAt": 1779527055367,
   "selectedOrderIndex": 0,
   "selectedProjectIndex": 0,
   "addressReadMode": false,
@@ -14,7 +14,7 @@
         {
           "ProjectName": "动力输送台MD-GTX-DL-W800xL1710xH750",
           "ProjectCompleted": false,
-          "ProjectAssemblyPath": "E:\\cqh\\设计模型库\\底座\\前后支撑\\800动力\\前后支撑备料.SLDASM",
+          "ProjectAssemblyPath": "E:\\cqh\\图纸\\机型装配体\\小强M30-D打包机-电刹800x600-钣金(1)\\小强M30-D打包机-电刹800x600-钣金.SLDASM",
           "RollerDrawing": "",
           "RollerDrawingUpdatedAt": "0001-01-01T00:00:00",
           "RollerFollowUp": "",
