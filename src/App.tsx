@@ -15,6 +15,8 @@ import AgentMemoryGraphPage from "./AgentMemoryGraphPage";
 import OrderPage from "./OrderPage";
 import PartVersionTreePage from "./PartVersionTreePage";
 import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
+import PythonCommandsPage from "./PythonCommandsPage";
+import CaxaCommandsPage from "./CaxaCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import { getElectronApi, isElectron } from "./electronApi";
 
@@ -33,6 +35,8 @@ type RootTab =
   | "agentMemoryGraph"
   | "orders"
   | "swCommands"
+  | "pythonCommands"
+  | "caxaCommands"
   | "pluginLog";
 
 const ROOT_TAB_IDS: readonly RootTab[] = [
@@ -45,6 +49,8 @@ const ROOT_TAB_IDS: readonly RootTab[] = [
   "agentMemoryGraph",
   "orders",
   "swCommands",
+  "pythonCommands",
+  "caxaCommands",
   "pluginLog",
 ];
 
@@ -100,6 +106,8 @@ export default function App() {
   const goAgentMemoryGraph = useCallback(() => setTab("agentMemoryGraph"), []);
   const goOrders = useCallback(() => setTab("orders"), []);
   const goSwCommands = useCallback(() => setTab("swCommands"), []);
+  const goPythonCommands = useCallback(() => setTab("pythonCommands"), []);
+  const goCaxaCommands = useCallback(() => setTab("caxaCommands"), []);
   const goPluginLog = useCallback(() => setTab("pluginLog"), []);
 
   const openSwCommandsDetached = useCallback(() => {
@@ -216,6 +224,24 @@ export default function App() {
           <button
             type="button"
             className={
+              tab === "pythonCommands" ? "root-tab root-tab--active" : "root-tab"
+            }
+            onClick={goPythonCommands}
+          >
+            Python 命令
+          </button>
+          <button
+            type="button"
+            className={
+              tab === "caxaCommands" ? "root-tab root-tab--active" : "root-tab"
+            }
+            onClick={goCaxaCommands}
+          >
+            CAXA 命令
+          </button>
+          <button
+            type="button"
+            className={
               tab === "pluginLog" ? "root-tab root-tab--active" : "root-tab"
             }
             onClick={goPluginLog}
@@ -245,6 +271,10 @@ export default function App() {
           <OrderPage />
         ) : tab === "swCommands" ? (
           <SolidWorksCommandsPage />
+        ) : tab === "pythonCommands" ? (
+          <PythonCommandsPage />
+        ) : tab === "caxaCommands" ? (
+          <CaxaCommandsPage />
         ) : (
           <SwPluginLogPage />
         )}

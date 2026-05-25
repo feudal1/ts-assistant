@@ -533,6 +533,71 @@ ipcMain.handle("sw-toolbar:drain", async () => {
     clearTimeout(t);
   }
 });
+function ptoolsBridgePostUrl() {
+  const raw = String(process.env.PTOOLS_BRIDGE_URL ?? "").trim();
+  const base = (raw || "http://127.0.0.1:8790").replace(/\/$/, "");
+  return `${base}/`;
+}
+function caxaPluginBridgePostUrl() {
+  const raw = String(process.env.CAXA_BRIDGE_URL ?? "").trim();
+  const base = (raw || "http://127.0.0.1:8791").replace(/\/$/, "");
+  return `${base}/`;
+}
+ipcMain.handle("caxa-bridge:request", async (_e, body) => {
+  if (process.platform !== "win32") {
+    return {
+      success: false,
+      message: "CAXA 命令桥接仅在 Windows 上可用。"
+    };
+  }
+  const url = caxaPluginBridgePostUrl();
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), 12e4);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      signal: ac.signal
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const msg = typeof data.message === "string" && data.message ? data.message : `HTTP ${res.status}`;
+      return { success: false, message: msg };
+    }
+    return data;
+  } catch (e) {
+    const target = caxaPluginBridgePostUrl();
+    const msg = e instanceof Error ? e.name === "AbortError" ? `CAXA 命令桥接超时（${target}）：请确认 CAXA 已启动且已 CRXLOAD mycaxa.crx，并在 CAXA 命令行执行 BridgeStatus。` : `无法连接 ${target}：${e.message}。请 CRXLOAD 最新 mycaxa.crx；若改端口请设 CAXA_BRIDGE_URL。` : String(e);
+    return { success: false, message: msg };
+  } finally {
+    clearTimeout(t);
+  }
+});
+ipcMain.handle("ptools-bridge:request", async (_e, body) => {
+  const url = ptoolsBridgePostUrl();
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), 6e5);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      signal: ac.signal
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const msg = typeof data.message === "string" && data.message ? data.message : `HTTP ${res.status}`;
+      return { success: false, message: msg };
+    }
+    return data;
+  } catch (e) {
+    const msg = e instanceof Error ? e.name === "AbortError" ? "ptools 命令桥接超时：请确认已运行 python -m ptools.command_bridge_server。" : e.message : String(e);
+    return { success: false, message: msg };
+  } finally {
+    clearTimeout(t);
+  }
+});
 ipcMain.handle("sw-bridge:request", async (_e, body) => {
   if (process.platform !== "win32") {
     return {

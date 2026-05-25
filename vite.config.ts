@@ -23,6 +23,14 @@ export default defineConfig(({ mode }) => ({
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
       },
+      "/api/ptools-command-bridge": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/caxa-command-bridge": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
     },
   },
   plugins: [
