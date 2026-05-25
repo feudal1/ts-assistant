@@ -28,6 +28,10 @@ const api: ElectronApi = {
   removeAppCacheKey: (key) => ipcRenderer.invoke("app-cache:remove", key),
   swCommandBridge: (payload) =>
     ipcRenderer.invoke("sw-bridge:request", payload),
+  ptoolsCommandBridge: (payload) =>
+    ipcRenderer.invoke("ptools-bridge:request", payload),
+  caxaCommandBridge: (payload) =>
+    ipcRenderer.invoke("caxa-bridge:request", payload),
   swToolbarDrain: () => ipcRenderer.invoke("sw-toolbar:drain"),
   openDetachedWindow: (initialTab: string) =>
     ipcRenderer.invoke("window:openDetached", initialTab),

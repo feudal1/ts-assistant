@@ -32,6 +32,31 @@ export type SwMcpToolInfo = {
   inputSchema: Record<string, unknown>;
 };
 
+/** 与 mycaxa CaxaCommandBridge HTTP 桥一致（对齐 SW list_commands / execute_command） */
+export type CaxaCommandBridgePayload = Record<string, unknown> & {
+  action: string;
+};
+
+export type CaxaCommandBridgeResult = {
+  success: boolean;
+  message: string;
+  commands?: unknown[];
+};
+
+/** 与 ptools command_bridge 的 JSON 协议一致（SW 桥子集） */
+export type PtoolsCommandBridgePayload = Record<string, unknown> & {
+  action: string;
+};
+
+export type PtoolsCommandBridgeResult = {
+  success: boolean;
+  message: string;
+  commands?: unknown[];
+  searchResults?: unknown[];
+  exitCode?: number;
+  output?: string;
+};
+
 export type SwCommandBridgeResult = {
   success: boolean;
   message: string;
@@ -113,6 +138,14 @@ export interface ElectronApi {
   showItemInFolder: (fullPath: string) => Promise<void>;
   /** 经主进程 HTTP 调用 SolidWorks 插件命令桥（仅 Windows；默认 127.0.0.1:8789） */
   swCommandBridge: (payload: SwCommandBridgePayload) => Promise<SwCommandBridgeResult>;
+  /** 经主进程 HTTP 调用 ptools Python 命令桥（默认 127.0.0.1:8790） */
+  ptoolsCommandBridge: (
+    payload: PtoolsCommandBridgePayload,
+  ) => Promise<PtoolsCommandBridgeResult>;
+  /** 经主进程 HTTP 调用 CAXA mycaxa CRX 命令桥（默认 127.0.0.1:8791） */
+  caxaCommandBridge: (
+    payload: CaxaCommandBridgePayload,
+  ) => Promise<CaxaCommandBridgeResult>;
   /** 从插件 HTTP 桥 POST /api/sw-command-drain（与 swCommandBridge 同基址、环境变量 SW_PLUGIN_BRIDGE_URL） */
   swToolbarDrain: () => Promise<string[]>;
   /** 应用数据目录下 app-cache，与浏览器存储隔离 */
