@@ -551,13 +551,17 @@ ipcMain.handle("caxa-bridge:request", async (_e, body) => {
     };
   }
   const url = caxaPluginBridgePostUrl();
+  const payload = JSON.stringify(body ?? {});
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), 12e4);
   try {
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body ?? {}),
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": String(Buffer.byteLength(payload, "utf8"))
+      },
+      body: payload,
       signal: ac.signal
     });
     const data = await res.json();

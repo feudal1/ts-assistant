@@ -62,6 +62,12 @@ export default function CaxaCommandsPage() {
     try {
       const ping = await caxaBridgeRequest({ action: "ping" });
       setBridgeOk(ping.success);
+      if (!ping.success) {
+        setCommands([]);
+        setSyncHint(ping.message || "ping 失败");
+        return;
+      }
+
       const res = await fetchCaxaBridgeCommands();
       setCommands(res.commands);
       setSyncHint(
@@ -79,6 +85,12 @@ export default function CaxaCommandsPage() {
   useEffect(() => {
     void syncList();
   }, [syncList]);
+
+  useEffect(() => {
+    if (bridgeOk !== false || !isCaxaBridgeAvailable()) return;
+    const timer = window.setInterval(() => void syncList(), 3000);
+    return () => window.clearInterval(timer);
+  }, [bridgeOk, syncList]);
 
   const ordered = useMemo(
     () => orderCaxaCommands(commands, mruKeys),
