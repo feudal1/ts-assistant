@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": 1779528137394,
+  "updatedAt": 1779694140163,
   "tasks": [
     {
       "id": "1779503708016-a59fcfaa29bc7",
@@ -21,7 +21,7 @@
       "id": "1779373548745-bf3d9abdd5a4d",
       "title": "caxa选中圆标中心线",
       "note": "",
-      "completed": false,
+      "completed": true,
       "createdAt": 1779373548745
     },
     {

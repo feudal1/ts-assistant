@@ -23,6 +23,14 @@ const PORT = Number(process.env.PORT || 8787);
 const SW_PLUGIN_BRIDGE_URL = (
   process.env.SW_PLUGIN_BRIDGE_URL || "http://127.0.0.1:8789"
 ).replace(/\/$/, "");
+/** ptools Python 命令桥（默认 8790） */
+const PTOOLS_BRIDGE_URL = (
+  process.env.PTOOLS_BRIDGE_URL || "http://127.0.0.1:8790"
+).replace(/\/$/, "");
+/** CAXA mycaxa CRX 命令桥（默认 8791，与 ptools 8790 区分） */
+const CAXA_BRIDGE_URL = (
+  process.env.CAXA_BRIDGE_URL || "http://127.0.0.1:8791"
+).replace(/\/$/, "");
 const DEEPSEEK_API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
 if (DEEPSEEK_API_KEY) {
   console.log(
@@ -1614,6 +1622,122 @@ const server = createServer(async (req, res) => {
       res.end(buf);
     } catch (err) {
       text(res, 502, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/ptools-command-bridge") {
+    try {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks);
+      const result = await new Promise((resolve, reject) => {
+        const target = new URL(`${PTOOLS_BRIDGE_URL}/`);
+        const port =
+          target.port ||
+          (target.protocol === "https:" ? "443" : target.protocol === "http:" ? "80" : "");
+        const opt = {
+          hostname: target.hostname,
+          port: port ? Number(port) : 80,
+          path: "/",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(raw.length),
+          },
+          timeout: 600_000,
+        };
+        const preq = httpRequest(opt, (pres) => {
+          const out = [];
+          pres.on("data", (c) => out.push(c));
+          pres.on("end", () => {
+            const buf = Buffer.concat(out);
+            const code = pres.statusCode || 502;
+            let parsed;
+            try {
+              parsed = buf.length
+                ? JSON.parse(buf.toString("utf8"))
+                : { success: false, message: "空响应" };
+            } catch {
+              parsed = {
+                success: false,
+                message: `ptools 桥返回非 JSON（HTTP ${code}）`,
+              };
+            }
+            resolve({ code, parsed });
+          });
+        });
+        preq.on("error", reject);
+        preq.write(raw);
+        preq.end();
+      });
+      const status = result.code >= 400 ? result.code : 200;
+      json(res, status, result.parsed);
+    } catch (err) {
+      json(res, 502, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/caxa-command-bridge") {
+    try {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks);
+      const result = await new Promise((resolve, reject) => {
+        const target = new URL(`${CAXA_BRIDGE_URL}/`);
+        const port =
+          target.port ||
+          (target.protocol === "https:" ? "443" : target.protocol === "http:" ? "80" : "");
+        const opt = {
+          hostname: target.hostname,
+          port: port ? Number(port) : 80,
+          path: "/",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(raw.length),
+          },
+          timeout: 120_000,
+        };
+        const preq = httpRequest(opt, (pres) => {
+          const out = [];
+          pres.on("data", (c) => out.push(c));
+          pres.on("end", () => {
+            const buf = Buffer.concat(out);
+            const code = pres.statusCode || 502;
+            let parsed;
+            try {
+              parsed = buf.length
+                ? JSON.parse(buf.toString("utf8"))
+                : { success: false, message: "空响应" };
+            } catch {
+              parsed = {
+                success: false,
+                message: `CAXA 桥返回非 JSON（HTTP ${code}）`,
+              };
+            }
+            resolve({ code, parsed });
+          });
+        });
+        preq.on("error", reject);
+        preq.write(raw);
+        preq.end();
+      });
+      const status = result.code >= 400 ? result.code : 200;
+      json(res, status, result.parsed);
+    } catch (err) {
+      json(res, 502, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
     return;
   }
