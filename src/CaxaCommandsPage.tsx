@@ -158,8 +158,8 @@ export default function CaxaCommandsPage() {
       <p className="toolbar-muted">
         经 HTTP 桥 <code>list_commands</code> 列出 API，执行时 POST 的{" "}
         <code>action</code> 即为能力名（如 <code>cross_center</code>），默认{" "}
-        <code>127.0.0.1:8791</code>。需选集的 API 会在 CAXA 主线程自动读取当前选集；
-        若无预选则弹出选集提示。
+        <code>127.0.0.1:8791</code>。需选集且未传 <code>objectIds</code> 时，与在 CAXA 命令行执行
+        <code>CrossCenter</code> 相同（可读当前选集或弹出选集提示）；传 <code>objectIds</code> 则全自动。
       </p>
       <p className="toolbar-muted" style={{ fontSize: 12 }}>
         当前请求目标：<code>{describeCaxaBridgeTarget()}</code>
