@@ -189,7 +189,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "导出BOM（装配体层级表）",
     localizedName: "export_bom_assembly_hierarchical",
     tooltip:
-      "首行当前装配体名称；其下递归列出喷漆件向量库中的子零件/子装配体（子装配体未标注则继续向下找）；输出「装配体名_层级.xlsx」",
+      "首行当前装配体名称；其下递归列出喷漆件向量库中的子零件/子装配体（子装配体未标注则继续向下找）；输出「装配体名_喷漆.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {

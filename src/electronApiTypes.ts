@@ -41,6 +41,10 @@ export type CaxaCommandBridgeResult = {
   success: boolean;
   message: string;
   commands?: unknown[];
+  /** execute_command 可选附带的 CAXA 数据库句柄（十六进制字符串） */
+  objectIds?: string[];
+  count?: number;
+  output?: string;
 };
 
 /** 与 ptools command_bridge 的 JSON 协议一致（SW 桥子集） */

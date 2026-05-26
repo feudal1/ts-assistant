@@ -1,5 +1,6 @@
 /**
- * CAXA mycaxa CRX 命令注册表 — 与插件 HTTP 桥 `list_commands` 及 CaxaCommandBridge.cpp 同步。
+ * CAXA mycaxa HTTP API 表 — 与插件 `list_commands` 及 CaxaCommandBridge.cpp 的 kApis 同步。
+ * 调用时用 `name`（如 cross_center）作为 POST 的 action，不再走 CRX 命令名 execute_command。
  */
 
 import type { CaxaCommandBridgeResult } from "./electronApiTypes";
@@ -56,21 +57,50 @@ export async function fetchCaxaBridgeCommands(): Promise<{
   };
 }
 
+export type ExecuteCaxaApiOptions = {
+  /** 可选：显式传入 CAXA 数据库句柄；省略时由桥自动读取当前选集 */
+  objectIds?: string[];
+};
+
+/** 直接以 action 调用桥 API（如 cross_center、cluster_obb）。 */
+export async function executeCaxaBridgeApi(
+  apiAction: string,
+  options?: ExecuteCaxaApiOptions,
+): Promise<CaxaCommandBridgeResult> {
+  const body: Record<string, unknown> = {
+    action: apiAction.trim(),
+  };
+  if (options?.objectIds?.length) {
+    body.objectIds = options.objectIds;
+  }
+  return caxaBridgeRequest(body, { userInitiated: true });
+}
+
+/** @deprecated 请用 executeCaxaBridgeApi(row.name) */
 export async function executeCaxaRegisteredCommand(
   commandName: string,
+  options?: ExecuteCaxaApiOptions,
 ): Promise<CaxaCommandBridgeResult> {
+  const trimmed = commandName.trim();
+  if (/^[a-z][a-z0-9_]*$/i.test(trimmed)) {
+    return executeCaxaBridgeApi(trimmed, options);
+  }
   return caxaBridgeRequest(
-    { action: "execute_command", commandName },
+    {
+      action: "execute_command",
+      commandName: trimmed,
+      ...(options?.objectIds?.length ? { objectIds: options.objectIds } : {}),
+    },
     { userInitiated: true },
   );
 }
 
 export function orderCaxaCommands(
   bridgeCommands: CaxaCommandRow[],
-  mruLocalizedNames: string[],
+  mruActionNames: string[],
 ): CaxaCommandRow[] {
   const byKey = new Map(
-    bridgeCommands.map((c) => [c.localizedName.trim().toLowerCase(), c]),
+    bridgeCommands.map((c) => [c.name.trim().toLowerCase(), c]),
   );
   const seen = new Set<string>();
   const out: CaxaCommandRow[] = [];
@@ -83,9 +113,9 @@ export function orderCaxaCommands(
       seen.add(k);
     }
   };
-  for (const raw of mruLocalizedNames) pushIfPresent(raw);
+  for (const raw of mruActionNames) pushIfPresent(raw);
   for (const c of bridgeCommands) {
-    const k = c.localizedName.trim().toLowerCase();
+    const k = c.name.trim().toLowerCase();
     if (!seen.has(k)) {
       out.push(c);
       seen.add(k);
