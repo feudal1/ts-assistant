@@ -8,7 +8,7 @@ import {
 import type { CaxaCommandBridgeResult } from "./electronApiTypes";
 import {
   CAXA_COMMANDS_MRU_CACHE_KEY,
-  executeCaxaRegisteredCommand,
+  executeCaxaBridgeApi,
   fetchCaxaBridgeCommands,
   orderCaxaCommands,
   type CaxaCommandRow,
@@ -66,7 +66,7 @@ export default function CaxaCommandsPage() {
       setCommands(res.commands);
       setSyncHint(
         res.success
-          ? `已同步 ${res.commands.length} 条 C++ 命令`
+          ? `已同步 ${res.commands.length} 条 API`
           : res.message || "同步失败",
       );
     } catch (e) {
@@ -97,15 +97,15 @@ export default function CaxaCommandsPage() {
   }, [ordered, filter]);
 
   const runCommand = useCallback(async (row: CaxaCommandRow) => {
-    const key = row.localizedName.trim().toLowerCase();
+    const key = row.name.trim().toLowerCase();
     setRunningKey(key);
     try {
-      const res = await executeCaxaRegisteredCommand(row.localizedName);
+      const res = await executeCaxaBridgeApi(row.name);
       setLastResult(res);
       if (res.success) {
         setMruKeys((prev) => [key, ...prev.filter((x) => x !== key)]);
         setExecutionLog((prev) =>
-          [...prev, row.localizedName].slice(-EXEC_LOG_CAP),
+          [...prev, row.name].slice(-EXEC_LOG_CAP),
         );
       }
     } catch (e) {
@@ -144,10 +144,10 @@ export default function CaxaCommandsPage() {
     <div className="workflow-shell">
       <h2>CAXA 命令（C++ / CRX）</h2>
       <p className="toolbar-muted">
-        与 SolidWorks「SW 命令」页相同：经 HTTP 桥 <code>list_commands</code> /{" "}
-        <code>execute_command</code> 调用 mycaxa 注册的 C++ 命令（默认{" "}
-        <code>127.0.0.1:8791</code>）。交互类命令（如聚类 OBB）会在 CAXA
-        内弹出选集提示。
+        经 HTTP 桥 <code>list_commands</code> 列出 API，执行时 POST 的{" "}
+        <code>action</code> 即为能力名（如 <code>cross_center</code>），默认{" "}
+        <code>127.0.0.1:8791</code>。需选集的 API 会在 CAXA 主线程自动读取当前选集；
+        若无预选则弹出选集提示。
       </p>
       <p className="toolbar-muted" style={{ fontSize: 12 }}>
         当前请求目标：<code>{describeCaxaBridgeTarget()}</code>
@@ -176,25 +176,23 @@ export default function CaxaCommandsPage() {
           <thead>
             <tr>
               <th>ID</th>
-              <th>键名（localizedName）</th>
-              <th>全局名</th>
+              <th>action</th>
+              <th>显示名</th>
               <th>说明</th>
               <th />
             </tr>
           </thead>
           <tbody>
             {filtered.map((row) => {
-              const key = row.localizedName.trim().toLowerCase();
+              const key = row.name.trim().toLowerCase();
               const busy = runningKey === key;
               return (
                 <tr key={row.id}>
                   <td>{row.id}</td>
                   <td>
-                    <code>{row.localizedName}</code>
-                  </td>
-                  <td>
                     <code>{row.name}</code>
                   </td>
+                  <td>{row.localizedName}</td>
                   <td>{row.tooltip || "—"}</td>
                   <td>
                     <button
