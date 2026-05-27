@@ -5,6 +5,8 @@ export type PartDrawingRow = {
   dimension: string;
   /** 工程图列（原「是否出图」；取值如 已出图 / 未出图） */
   engineeringDrawing: string;
+  /** 与零件同目录的 .slddrw 是否存在；取值：有SLDDRW / 无SLDDRW */
+  hasSlddrw: string;
   /** 展开列：是否已在零件目录下导出展开 DWG */
   expanded: string;
   quantity: string;

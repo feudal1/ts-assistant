@@ -20,11 +20,20 @@ function normalizePartDrawingRow(raw: unknown): PartDrawingRow {
         ? o.isDrawn
         : "未出图";
   const expanded = typeof o.expanded === "string" ? o.expanded : "未展开";
+  let hasSlddrw =
+    typeof o.hasSlddrw === "string"
+      ? o.hasSlddrw
+      : typeof o.hasDrw === "string"
+        ? o.hasDrw
+        : "无SLDDRW";
+  if (hasSlddrw === "有DRW") hasSlddrw = "有SLDDRW";
+  if (hasSlddrw === "无DRW") hasSlddrw = "无SLDDRW";
   return {
     partName: typeof o.partName === "string" ? o.partName : "",
     partType: typeof o.partType === "string" ? o.partType : "",
     dimension: typeof o.dimension === "string" ? o.dimension : "",
     engineeringDrawing,
+    hasSlddrw,
     expanded,
     quantity: typeof o.quantity === "string" ? o.quantity : "",
     checkError: typeof o.checkError === "string" ? o.checkError : "",
@@ -50,7 +59,7 @@ function parsePartDrawingSnapshotJson(text: string): PartDrawingStatusSnapshot |
 
 function statusBadgeClass(status: string): string {
   const t = status.trim();
-  if (t === "已出图" || t === "已展开") return "part-drawn-badge part-drawn-badge--done";
+  if (t === "已出图" || t === "已展开" || t === "有SLDDRW") return "part-drawn-badge part-drawn-badge--done";
   return "part-drawn-badge part-drawn-badge--todo";
 }
 
@@ -148,8 +157,10 @@ export default function PartDrawingStatusPage() {
   /** 与 filteredRows 下标对应，点行在 SolidWorks 中选中该 BOM 零件 */
   const [activeRowIndex, setActiveRowIndex] = useState<number | null>(null);
   const [rowActionBusy, setRowActionBusy] = useState(false);
-  /** 装配体一键导出 / 批量检查类命令进行中（与「刷新模型」并列） */
-  const [bulkExportKind, setBulkExportKind] = useState<null | "step" | "expand" | "drw" | "kcheck">(null);
+  /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
+  const [bulkExportKind, setBulkExportKind] = useState<
+    null | "step" | "expand" | "drw" | "kcheck" | "bom_tube" | "bom_sheet"
+  >(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -496,6 +507,37 @@ export default function PartDrawingStatusPage() {
     }
   }, [showToast]);
 
+  /** 与 SolidWorks 菜单「导出BOM（方管/钣金工程图）」一致：仅写 Excel，不刷新出图状态表。 */
+  const runBomExportCommand = useCallback(
+    async (commandName: string, kind: "bom_tube" | "bom_sheet", busyHint: string) => {
+      if (!isSwBridgeAvailable()) {
+        showToast(
+          "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
+        );
+        return;
+      }
+      setBulkExportKind(kind);
+      setBridgeHint(busyHint);
+      try {
+        const exec = await executeSolidWorksRegisteredCommand(commandName, { userInitiated: true });
+        if (!exec.success) {
+          setBridgeHint(exec.message || "命令失败");
+          showToast(exec.message || "命令失败");
+          return;
+        }
+        setBridgeHint(exec.message || "BOM 已导出");
+        showToast(exec.message || "BOM 已导出");
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setBridgeHint(msg);
+        showToast(msg);
+      } finally {
+        setBulkExportKind(null);
+      }
+    },
+    [showToast],
+  );
+
   const updatedLabel =
     updatedAt != null
       ? new Date(updatedAt).toLocaleString("zh-CN", { hour12: false })
@@ -508,11 +550,12 @@ export default function PartDrawingStatusPage() {
           <div style={{ fontWeight: 700, marginBottom: 4 }}>零件出图状态</div>
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
             与插件同源：从装配体 BOM
-            采集工程图与展开状态。本页一键导出时展开与工程图 DWG 落在母装配体侧「钣金\…」；在
+            采集工程图与展开状态。「SLDDRW」列检查零件同目录是否存在同名 <code>.slddrw</code>；「工程图」列为 DWG/STEP
+            等导出是否完成。本页一键导出时展开与工程图 DWG 落在母装配体侧「钣金\…」；在
             SolidWorks 工具栏单独执行 exportdwg / drw2dwg 时落在各零件目录。BOM 类别为「管件」的零件按母装配体侧「方管」目录下
-            STEP 是否生成判断已出图（与管件 BOM、一键导出管件 STEP 一致）。点击表格行可在装配体中选中零件。            「刷新模型」会同步装配体「日志」下的流程
+            STEP 是否生成判断已出图（与管件 BOM、一键导出管件 STEP 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
             XML（钣金/管件进度）。「批量检查展开」与插件 asm2check
-            同源，K 因子等问题写入下方「错误」列。
+            同源，K 因子等问题写入下方「错误」列。「导出BOM（方管/钣金工程图）」与插件命令 1021/1022 一致。
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -581,6 +624,34 @@ export default function PartDrawingStatusPage() {
           </button>
           <button
             type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出BOM（方管）」一致：仅导出管件 BOM 到 Excel"
+            onClick={() =>
+              void runBomExportCommand(
+                "export_bom_tube",
+                "bom_tube",
+                "正在导出 BOM（方管）…",
+              )
+            }
+          >
+            {bulkExportKind === "bom_tube" ? "方管 BOM…" : "导出BOM（方管）"}
+          </button>
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出BOM（钣金工程图）」一致：一行/零件，文件名为「装配体名_工程图.xlsx」"
+            onClick={() =>
+              void runBomExportCommand(
+                "export_bom_sheet_drawing",
+                "bom_sheet",
+                "正在导出 BOM（钣金工程图）…",
+              )
+            }
+          >
+            {bulkExportKind === "bom_sheet" ? "钣金工程图 BOM…" : "导出BOM（钣金工程图）"}
+          </button>
+          <button
+            type="button"
             onClick={() => void openMotherAssemblyFolder()}
             disabled={loading || !assemblyPath.trim()}
             title={assemblyPath.trim() ? directoryOfAssemblyPath(assemblyPath.trim()) : undefined}
@@ -624,6 +695,7 @@ export default function PartDrawingStatusPage() {
                   <th>零件名称</th>
                   <th>零件类型</th>
                   <th>规格尺寸</th>
+                  <th title="零件同目录是否存在同名 .slddrw">SLDDRW</th>
                   <th>工程图</th>
                   <th>展开</th>
                   <th>数量</th>
@@ -633,7 +705,7 @@ export default function PartDrawingStatusPage() {
               <tbody>
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="toolbar-muted" style={{ padding: "16px 12px" }}>
+                    <td colSpan={8} className="toolbar-muted" style={{ padding: "16px 12px" }}>
                       暂无数据。请在 SolidWorks 中打开已保存的装配体后，点击「刷新模型」。
                     </td>
                   </tr>
@@ -656,6 +728,9 @@ export default function PartDrawingStatusPage() {
                       <td>{r.partName}</td>
                       <td>{r.partType}</td>
                       <td>{r.dimension}</td>
+                      <td>
+                        <span className={statusBadgeClass(r.hasSlddrw)}>{r.hasSlddrw}</span>
+                      </td>
                       <td>
                         <span className={statusBadgeClass(r.engineeringDrawing)}>{r.engineeringDrawing}</span>
                       </td>

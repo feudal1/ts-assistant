@@ -119,6 +119,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1054,
+    name: "生成焊接图",
+    localizedName: "asm_weld_drw",
+    tooltip:
+      "新建焊接图：总装配体视图+顶层BOM；各一级子装配体视图+各自顶层BOM（不展开二级）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1009,
     name: "装配体批量检查展开",
     localizedName: "asm2check",
@@ -375,6 +383,22 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     localizedName: "query_current_part_category_type",
     tooltip:
       "查询拓扑库「零件类别」标注（如方管）；list_commands/execute_command 与 sw_cmd_2009 同源",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2010,
+    name: "标注为喷漆件",
+    localizedName: "mark_painted_part_menu",
+    tooltip: "按选中组件路径与文档名写入喷漆件向量库（不打开目标文档；右键）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2011,
+    name: "删除喷漆件标注",
+    localizedName: "delete_painted_part_menu",
+    tooltip: "按选中组件路径从喷漆件向量库删除记录（不打开目标文档；右键）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
