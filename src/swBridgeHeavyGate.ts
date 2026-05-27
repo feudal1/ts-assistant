@@ -21,6 +21,7 @@ const HEAVY_INVOKE_ACTION_NAMES = new Set([
 const HEAVY_SW_CMD_IDS = new Set<number>([
   1001, // 导出展开（批量）
   1008, // 新建装配体工程图
+  1054, // 生成焊接图
   1009, // 装配体批量检查展开
   1046, // 装配体批量修正折弯K
   1011,

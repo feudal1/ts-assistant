@@ -37,8 +37,8 @@ import {
 } from "./workflowOrderImages";
 import { requestWorkflowNamesFromImages } from "./workflowAiNameGenerate";
 
-const LOG_FOLDER = "日志";
 const DEFAULT_XML_FILENAME = "work_projects.xml";
+const WORKFLOW_APPDATA_HINT = "AppData\\SolidWorksAddinStudy\\workflow_by_assembly";
 const WORKFLOW_API_URL = import.meta.env.VITE_WORKFLOW_API_URL?.trim() ?? "";
 
 type WorkflowRemotePayloadV1 = {
@@ -1543,9 +1543,9 @@ export default function WorkflowPage() {
               可先建多个「订单」，每个订单下再建多个「项目」。切换订单后，SolidWorks
               插件会同步当前订单内的整份项目 XML。同一订单内切换「当前项目」可分别填写装配体与各分类出图地址。Electron
               下可在上方设置「订单根目录」；新建订单时在该目录下创建唯一子文件夹（重名自动加
-              (2)、(3)…），新建项目时在订单文件夹下再建子文件夹，并可按选项预填装配体路径。修改订单名称后，在订单名称输入框失焦时会将磁盘上的订单文件夹同步重命名（目标名被占用则自动加后缀）。修改项目名称失焦时，若该项目有磁盘目录（由本应用新建），则同步重命名项目文件夹，并更新位于该目录下的装配体路径前缀。流程文件仍在装配体目录「
-              {LOG_FOLDER}」下的 <code>{DEFAULT_XML_FILENAME}</code>
-              。旧版仅项目列表的缓存会自动迁入为单订单。远程流程接口使用 version 2 载荷（含
+              (2)、(3)…），新建项目时在订单文件夹              下再建子文件夹，并可按选项预填装配体路径。修改订单名称后，在订单名称输入框失焦时会将磁盘上的订单文件夹同步重命名（目标名被占用则自动加后缀）。修改项目名称失焦时，若该项目有磁盘目录（由本应用新建），则同步重命名项目文件夹，并更新位于该目录下的装配体路径前缀。流程文件保存在插件 AppData（
+              <code>{WORKFLOW_APPDATA_HINT}</code>）下的 <code>{DEFAULT_XML_FILENAME}</code>
+              ，不再在零件/装配体目录旁创建「日志」文件夹。旧版仅项目列表的缓存会自动迁入为单订单。远程流程接口使用 version 2 载荷（含
               orders）。
             </p>
             {CATEGORIES.map((cat) => {
