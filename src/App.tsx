@@ -1,12 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import AiChatPage from "./AiChatPage";
-import { getChatApiUrl } from "./chatAssistantReply";
-import { ensureSwCommandAiBatchSchedulerStarted } from "./swCommandAiBatch";
-import {
-  ensureSwPeriodicContextLlmStarted,
-  SW_PERIODIC_CONTEXT_LLM_EVENT,
-  type SwPeriodicContextLlmDetail,
-} from "./swPeriodicContextLlm";
+import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
 import WorkflowPage from "./WorkflowPage";
@@ -37,7 +31,8 @@ type RootTab =
   | "swCommands"
   | "pythonCommands"
   | "caxaCommands"
-  | "pluginLog";
+  | "pluginLog"
+  | "imageVector";
 
 const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
@@ -47,6 +42,7 @@ const ROOT_TAB_IDS: readonly RootTab[] = [
   "knowledgeGraph",
   "todoTask",
   "agentMemoryGraph",
+  "imageVector",
   "orders",
   "swCommands",
   "pythonCommands",
@@ -74,28 +70,9 @@ function readDetachedWindowFlag(): boolean {
   }
 }
 
-function formatCountdown(remainingMs: number): string {
-  const s = Math.max(0, Math.ceil(remainingMs / 1000));
-  const m = Math.floor(s / 60);
-  const sec = s % 60;
-  return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
-}
-
 export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
   const [tab, setTab] = useState<RootTab>(() => parseInitialTabFromUrl() ?? "chat");
-  const [swLlmTick, setSwLlmTick] = useState<SwPeriodicContextLlmDetail | null>(null);
-
-  useEffect(() => {
-    const onTick = (ev: Event) => {
-      const e = ev as CustomEvent<SwPeriodicContextLlmDetail>;
-      if (e.detail) setSwLlmTick(e.detail);
-    };
-    window.addEventListener(SW_PERIODIC_CONTEXT_LLM_EVENT, onTick);
-    ensureSwCommandAiBatchSchedulerStarted();
-    ensureSwPeriodicContextLlmStarted();
-    return () => window.removeEventListener(SW_PERIODIC_CONTEXT_LLM_EVENT, onTick);
-  }, []);
 
   const goChat = useCallback(() => setTab("chat"), []);
   const goWorkflow = useCallback(() => setTab("workflow"), []);
@@ -104,6 +81,7 @@ export default function App() {
   const goKnowledgeGraph = useCallback(() => setTab("knowledgeGraph"), []);
   const goTodoTask = useCallback(() => setTab("todoTask"), []);
   const goAgentMemoryGraph = useCallback(() => setTab("agentMemoryGraph"), []);
+  const goImageVector = useCallback(() => setTab("imageVector"), []);
   const goOrders = useCallback(() => setTab("orders"), []);
   const goSwCommands = useCallback(() => setTab("swCommands"), []);
   const goPythonCommands = useCallback(() => setTab("pythonCommands"), []);
@@ -123,17 +101,6 @@ export default function App() {
       {!detachedLayout ? (
       <nav className="root-nav" aria-label="主导航">
         <div className="root-brand">工作项目助手</div>
-        {getChatApiUrl() && swLlmTick ? (
-          <span
-            className="toolbar-muted"
-            style={{ fontSize: 12, whiteSpace: "nowrap", marginRight: 8 }}
-            title="每 10 分钟用 SolidWorks 零件出图状态刷新一次对话（需本机插件桥）。"
-          >
-            {swLlmTick.working
-              ? "SW→AI 汇总：请求中…"
-              : `SW→AI 倒计时 ${formatCountdown(swLlmTick.remainingMs)}`}
-          </span>
-        ) : null}
         <div className="root-tabs">
           <button
             type="button"
@@ -185,6 +152,13 @@ export default function App() {
             onClick={goAgentMemoryGraph}
           >
             Agent 记忆图谱
+          </button>
+          <button
+            type="button"
+            className={tab === "imageVector" ? "root-tab root-tab--active" : "root-tab"}
+            onClick={goImageVector}
+          >
+            图片向量库
           </button>
           <button
             type="button"
@@ -267,6 +241,8 @@ export default function App() {
           <TodoTaskPage />
         ) : tab === "agentMemoryGraph" ? (
           <AgentMemoryGraphPage />
+        ) : tab === "imageVector" ? (
+          <ImageVectorPage />
         ) : tab === "orders" ? (
           <OrderPage />
         ) : tab === "swCommands" ? (

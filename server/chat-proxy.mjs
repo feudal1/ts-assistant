@@ -9,6 +9,17 @@ import {
   deleteNodesByIdsAndTitles,
   normalizeAgentMemoryStore,
 } from "./agentMemoryMerge.mjs";
+import {
+  buildReActSystemBlock,
+  buildReActToolsCatalog,
+  completeChatWithReAct,
+} from "./reactAgent.mjs";
+import {
+  deleteImageVectorByFileName,
+  ingestImageVectorItem,
+  listImageVectorItems,
+  searchImageVectorByImage,
+} from "./imageVectorStore.mjs";
 
 // Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载。
 // 使用项目根绝对路径，避免从其它 cwd 启动 `node server/chat-proxy.mjs` 时读到错误的 .env / 仍用旧进程环境。
@@ -697,10 +708,13 @@ const COMPANION_PROMPT = (
 ).trim();
 
 function buildAgentMemorySystemSuffix() {
+  const reactCatalog = buildReActToolsCatalog(MEMORY_TOOLS);
+  const reactBlock = buildReActSystemBlock(reactCatalog);
+  const memoryBlock = `${AGENT_MEMORY_SYSTEM_BLOCK}\n\n---\n\n${reactBlock}`;
   if (!COMPANION_PROMPT) {
-    return AGENT_MEMORY_SYSTEM_BLOCK;
+    return memoryBlock;
   }
-  return `[人格与关系]\n${COMPANION_PROMPT}\n\n---\n\n${AGENT_MEMORY_SYSTEM_BLOCK}`;
+  return `[人格与关系]\n${COMPANION_PROMPT}\n\n---\n\n${memoryBlock}`;
 }
 
 /** 当前请求里用户消息条数（每条用户发言计为一轮） */
@@ -1148,20 +1162,104 @@ function mergeChatUsage(acc, raw) {
   return next;
 }
 
-/** DeepSeek 兼容 OpenAI tools；多轮直到助手返回正文（无 tool_calls） */
-async function completeChatWithMemoryTools(initialMessages) {
-  let store = await readAgentMemoryFromDisk();
-  const apiMessages = [...initialMessages];
-  const maxRounds = 12;
-  let clearChatContext = false;
-  const removeChatMessageIds = new Set();
-  /** 供前端对话窗口展示（不含完整 tool 返回正文，避免撑爆界面） */
-  const toolTrace = [];
-  /** 需 Electron 渲染进程执行：打开目录 / 在文件夹中显示 */
-  const clientActions = [];
-  let usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+/** ReAct 单步工具执行（原 function calling 逻辑） */
+async function executeReActTool(storeRef, name, argsRaw) {
+  const sideEffects = {
+    clearChatContext: false,
+    removeChatMessageIds: [],
+    clientActions: [],
+  };
+  let store = storeRef.current;
 
-  for (let round = 0; round < maxRounds; round += 1) {
+  if (name === "clear_chat_context") {
+    sideEffects.clearChatContext = true;
+    return {
+      store,
+      toolContent: JSON.stringify({
+        ok: true,
+        clearChatContext: true,
+        hint: "前端将仅在保留本轮助手正文的前提下清空历史；请向用户简短确认。",
+      }),
+      sideEffects,
+    };
+  }
+
+  if (name === "chat_history_get") {
+    return {
+      store,
+      toolContent: await chatHistoryGetToolContent(),
+      sideEffects,
+    };
+  }
+
+  if (name === "chat_history_delete_messages") {
+    const { toolContent, removedIds } = await chatHistoryDeleteToolExec(argsRaw);
+    sideEffects.removeChatMessageIds = removedIds;
+    return { store, toolContent, sideEffects };
+  }
+
+  if (name === "open_local_folder") {
+    let parsed = {};
+    try {
+      const s = argsRaw != null ? String(argsRaw).trim() : "";
+      parsed = s ? JSON.parse(s) : {};
+    } catch {
+      parsed = {};
+    }
+    const folderPath =
+      typeof parsed.folderPath === "string" ? parsed.folderPath.trim() : "";
+    const selectItemPath =
+      typeof parsed.selectItemPath === "string" ? parsed.selectItemPath.trim() : "";
+    let toolContent;
+    if (selectItemPath) {
+      sideEffects.clientActions.push({ type: "show_item_in_folder", path: selectItemPath });
+      toolContent = JSON.stringify({
+        ok: true,
+        note: "已请求客户端在资源管理器中显示并选中该路径（Electron 下生效）。",
+      });
+    } else if (folderPath) {
+      sideEffects.clientActions.push({ type: "open_folder", path: folderPath });
+      toolContent = JSON.stringify({
+        ok: true,
+        note: "已请求客户端在资源管理器中打开该文件夹（Electron 下生效）。",
+      });
+    } else {
+      toolContent = JSON.stringify({
+        ok: false,
+        error: "需要非空的 folderPath 或 selectItemPath（绝对路径）。",
+      });
+    }
+    return { store, toolContent, sideEffects };
+  }
+
+  if (name === "session_workflow_get") {
+    return {
+      store,
+      toolContent: await readSessionWorkflowMdForTool(),
+      sideEffects,
+    };
+  }
+
+  if (name === "session_workflow_append") {
+    return {
+      store,
+      toolContent: await appendSessionWorkflowMdToolExec(argsRaw),
+      sideEffects,
+    };
+  }
+
+  const { store: nextStore, toolContent } = await executeMemoryTool(store, name, argsRaw);
+  store = nextStore;
+  storeRef.current = store;
+  await writeAgentMemoryToDisk(store);
+  return { store, toolContent, sideEffects };
+}
+
+/** ReAct 文本格式多轮推理（替代 OpenAI function calling） */
+async function completeChatWithMemoryTools(initialMessages) {
+  const storeRef = { current: await readAgentMemoryFromDisk() };
+
+  async function fetchCompletion(apiMessages) {
     const upstream = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
       method: "POST",
       headers: {
@@ -1171,8 +1269,6 @@ async function completeChatWithMemoryTools(initialMessages) {
       body: JSON.stringify({
         model: DEEPSEEK_MODEL,
         messages: apiMessages,
-        tools: MEMORY_TOOLS,
-        tool_choice: "auto",
         stream: false,
       }),
     });
@@ -1189,156 +1285,25 @@ async function completeChatWithMemoryTools(initialMessages) {
       throw new Error("DeepSeek 返回非 JSON");
     }
 
-    usageAcc = mergeChatUsage(usageAcc, data?.usage);
-
-    const choice = data?.choices?.[0];
-    const msg = choice?.message;
-    if (!msg || typeof msg !== "object") {
-      break;
-    }
-
-    const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-    if (toolCalls.length > 0) {
-      apiMessages.push(msg);
-
-      for (const tc of toolCalls) {
-        const tid = tc?.id;
-        const fn = tc?.function?.name;
-        const args = tc?.function?.arguments;
-        if (!tid || !fn) {
-          continue;
-        }
-        const rawArgs = typeof args === "string" ? args : "";
-        toolTrace.push({
-          name: fn,
-          argsSnippet:
-            rawArgs.length > 320 ? `${rawArgs.slice(0, 320)}…` : rawArgs,
-        });
-        if (fn === "clear_chat_context") {
-          clearChatContext = true;
-        }
-        if (fn === "chat_history_get") {
-          const toolContent = await chatHistoryGetToolContent();
-          apiMessages.push({
-            role: "tool",
-            tool_call_id: tid,
-            content: toolContent,
-          });
-          continue;
-        }
-        if (fn === "chat_history_delete_messages") {
-          const { toolContent, removedIds } = await chatHistoryDeleteToolExec(args);
-          for (const rid of removedIds) {
-            removeChatMessageIds.add(rid);
-          }
-          apiMessages.push({
-            role: "tool",
-            tool_call_id: tid,
-            content: toolContent,
-          });
-          continue;
-        }
-        if (fn === "open_local_folder") {
-          let parsed = {};
-          try {
-            const s = args != null ? String(args).trim() : "";
-            parsed = s ? JSON.parse(s) : {};
-          } catch {
-            parsed = {};
-          }
-          const folderPath =
-            typeof parsed.folderPath === "string" ? parsed.folderPath.trim() : "";
-          const selectItemPath =
-            typeof parsed.selectItemPath === "string" ? parsed.selectItemPath.trim() : "";
-          let toolContent;
-          if (selectItemPath) {
-            clientActions.push({ type: "show_item_in_folder", path: selectItemPath });
-            toolContent = JSON.stringify({
-              ok: true,
-              note: "已请求客户端在资源管理器中显示并选中该路径（Electron 下生效）。",
-            });
-          } else if (folderPath) {
-            clientActions.push({ type: "open_folder", path: folderPath });
-            toolContent = JSON.stringify({
-              ok: true,
-              note: "已请求客户端在资源管理器中打开该文件夹（Electron 下生效）。",
-            });
-          } else {
-            toolContent = JSON.stringify({
-              ok: false,
-              error: "需要非空的 folderPath 或 selectItemPath（绝对路径）。",
-            });
-          }
-          apiMessages.push({
-            role: "tool",
-            tool_call_id: tid,
-            content: toolContent,
-          });
-          continue;
-        }
-        if (fn === "session_workflow_get") {
-          const toolContent = await readSessionWorkflowMdForTool();
-          apiMessages.push({
-            role: "tool",
-            tool_call_id: tid,
-            content: toolContent,
-          });
-          continue;
-        }
-        if (fn === "session_workflow_append") {
-          const toolContent = await appendSessionWorkflowMdToolExec(args);
-          apiMessages.push({
-            role: "tool",
-            tool_call_id: tid,
-            content: toolContent,
-          });
-          continue;
-        }
-        const { store: nextStore, toolContent } = await executeMemoryTool(store, fn, args);
-        store = nextStore;
-        await writeAgentMemoryToDisk(store);
-        apiMessages.push({
-          role: "tool",
-          tool_call_id: tid,
-          content: toolContent,
-        });
-      }
-      continue;
-    }
-
-    let content = "";
-    if (msg.content != null) {
-      content = String(msg.content);
-    }
-    const stripped = stripMemoryMarkersFromAssistantText(content);
-    store = mergeBundleIntoStore(store, stripped.bundle);
-    await writeAgentMemoryToDisk(store);
-
-    let displayText = stripped.displayText.trim();
-    if (!displayText) {
-      displayText = "（已根据本轮对话更新 Agent 记忆图谱。）";
-    }
-
-    return {
-      reply: displayText,
-      agentMemoryStore: store,
-      clearChatContext,
-      removeChatMessageIds: Array.from(removeChatMessageIds),
-      toolTrace,
-      clientActions,
-      usage: usageAcc,
-    };
+    const content = data?.choices?.[0]?.message?.content?.toString() ?? "";
+    return { content, usage: data?.usage };
   }
 
-  return {
-    reply: "（记忆工具调用轮次过多，请简化请求后重试。）",
-    agentMemoryStore: await readAgentMemoryFromDisk(),
-    clearChatContext,
-    removeChatMessageIds: Array.from(removeChatMessageIds),
-    toolTrace,
-    clientActions,
-    usage: usageAcc,
-  };
+  return completeChatWithReAct({
+    initialMessages,
+    fetchCompletion,
+    executeTool: async (name, argsRaw) => {
+      const { toolContent, sideEffects } = await executeReActTool(storeRef, name, argsRaw);
+      return { toolContent, sideEffects };
+    },
+    stripAssistantText: stripMemoryMarkersFromAssistantText,
+    mergeBundleIntoStore,
+    readStore: async () => storeRef.current,
+    writeStore: async (store) => {
+      storeRef.current = store;
+      await writeAgentMemoryToDisk(store);
+    },
+  });
 }
 
 /** 无 tools 时仍落盘记忆文件并返回完整 store */
@@ -2130,6 +2095,59 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && pathname === "/api/image-vector") {
+    try {
+      const data = await listImageVectorItems();
+      json(res, 200, data);
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/image-vector/ingest") {
+    try {
+      const body = await readJsonBody(req);
+      const items = Array.isArray(body?.items) ? body.items : [body];
+      const results = [];
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        results.push(await ingestImageVectorItem(item));
+      }
+      if (!results.length) {
+        json(res, 400, { ok: false, error: "需要 fileName 与 imageBase64 或 imagePath" });
+        return;
+      }
+      json(res, 200, { ok: true, results });
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/image-vector/search") {
+    try {
+      const body = await readJsonBody(req);
+      const data = await searchImageVectorByImage(body ?? {});
+      json(res, 200, data);
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "DELETE" && pathname.startsWith("/api/image-vector/")) {
+    try {
+      const encoded = pathname.slice("/api/image-vector/".length);
+      const fileName = decodeURIComponent(encoded);
+      const data = await deleteImageVectorByFileName(fileName);
+      json(res, data.ok ? 200 : 404, data);
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if (req.method !== "POST" || req.url !== "/api/chat") {
     json(res, 404, { error: "Not Found" });
     return;
@@ -2205,6 +2223,6 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(
-    `chat proxy: http://127.0.0.1:${PORT}/api/chat  agent-memory: GET|PUT /api/agent-memory  tools:${DISABLE_AGENT_MEMORY_TOOLS ? "off" : "on"}`,
+    `chat proxy: http://127.0.0.1:${PORT}/api/chat  ReAct: on  image-vector: /api/image-vector  agent-memory: GET|PUT /api/agent-memory  tools:${DISABLE_AGENT_MEMORY_TOOLS ? "off" : "on"}`,
   );
 });

@@ -31,6 +31,18 @@ export default defineConfig(({ mode }) => ({
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
       },
+      "/api/image-vector": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/chat": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/chat-history": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
     },
   },
   plugins: [

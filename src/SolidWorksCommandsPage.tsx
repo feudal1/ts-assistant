@@ -81,7 +81,7 @@ function parseSwCommandsCache(raw: string | null): {
 type SwCommandFavoriteFolder = {
   id: string;
   name: string;
-  /** 与 MRU 一致：小写 LocalizedName，顺序即该收藏夹内置顶顺序 */
+  /** 与 MRU 一致：小写 LocalizedName；展示时按最近执行排序，执行成功会前移 */
   keys: string[];
 };
 
@@ -447,6 +447,14 @@ export default function SolidWorksCommandsPage() {
           key,
           ...prev.filter((x) => x.toLowerCase() !== key),
         ]);
+        setFavoriteState((prev) => ({
+          ...prev,
+          folders: prev.folders.map((f) =>
+            f.keys.includes(key)
+              ? { ...f, keys: [key, ...f.keys.filter((x) => x !== key)] }
+              : f,
+          ),
+        }));
         setExecutionLog((prev) =>
           [...prev, localizedName.trim()].slice(-EXEC_LOG_CAP),
         );
@@ -479,7 +487,7 @@ export default function SolidWorksCommandsPage() {
           <h2 style={{ margin: 0, fontSize: 16 }}>SolidWorks 命令注册表</h2>
           <p className="toolbar-muted" style={{ margin: "4px 0 0", fontSize: 12 }}>
             列表来自插件 <code>list_commands</code>（与已加载 DLL 一致）；执行走桥接{" "}
-            <code>execute_command</code>（<code>commandName</code> 为下表「键名」）。当前收藏夹内的命令会置顶；数据写入{" "}
+            <code>execute_command</code>（<code>commandName</code> 为下表「键名」）。收藏夹内命令置顶，且与 MRU 一致按最近执行排前；数据写入{" "}
             {persistMediumShortLabel()}。
           </p>
         </div>
@@ -725,7 +733,7 @@ export default function SolidWorksCommandsPage() {
                   {bridgeCommands.length === 0
                     ? "暂无数据。请点击「同步插件侧列表」或确认 SolidWorks 已加载插件。"
                     : favoritesOnly && favoriteKeys.length === 0
-                      ? "当前收藏夹暂无命令。切换上方收藏夹或点击「☆」加入（顺序由添加先后决定置顶）。"
+                      ? "当前收藏夹暂无命令。切换上方收藏夹或点击「☆」加入（最近执行的会排在最前）。"
                       : favoritesOnly
                         ? "当前筛选下没有匹配的收藏命令。"
                         : "没有匹配筛选条件的命令。"}

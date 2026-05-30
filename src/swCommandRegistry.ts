@@ -3,7 +3,7 @@
  *
  * - **列表**：插件 `list_commands`（与当前已加载 DLL 一致）。
  * - **执行**：桥 `execute_command`，`commandName` 填表中的「键名」即 **`localizedName`**（与插件 `CommandAttribute.LocalizedName` 一致；也可用 `name`，插件侧忽略大小写）。
- * - **置顶顺序**：当前收藏夹里的键（小写）→ MRU → 其余按插件原始顺序。
+ * - **置顶顺序**：当前收藏夹里的键（小写，按 MRU 最近执行在前）→ 其余 MRU → 其余按插件原始顺序。
  * - **收藏 / MRU**：键名为 **`localizedName` 的小写**；持久化键见 {@link SW_COMMANDS_MRU_CACHE_KEY}、{@link SW_COMMANDS_FAVORITES_CACHE_KEY}（经 {@link readAppCache} / {@link writeAppCache}，Electron 下为本地磁盘）。
  */
 
@@ -88,10 +88,40 @@ export async function executeSolidWorksRegisteredCommand(
 }
 
 /**
- * 与 UI 一致：收藏夹键顺序优先，其次 MRU，再其余插件顺序。
+ * 按 MRU 对键名排序：最近执行在前；未出现在 MRU 中的键保持原数组先后。
+ */
+export function sortCommandKeysByMru(
+  keys: string[],
+  mruLocalizedNames: string[],
+): string[] {
+  const mruOrder = new Map<string, number>();
+  for (let i = 0; i < mruLocalizedNames.length; i++) {
+    const k = mruLocalizedNames[i]!.trim().toLowerCase();
+    if (k && !mruOrder.has(k)) mruOrder.set(k, i);
+  }
+  const addOrder = new Map<string, number>();
+  const normalized: string[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!.trim().toLowerCase();
+    if (!k || addOrder.has(k)) continue;
+    addOrder.set(k, normalized.length);
+    normalized.push(k);
+  }
+  return [...normalized].sort((a, b) => {
+    const ma = mruOrder.get(a);
+    const mb = mruOrder.get(b);
+    if (ma !== undefined && mb !== undefined) return ma - mb;
+    if (ma !== undefined) return -1;
+    if (mb !== undefined) return 1;
+    return (addOrder.get(a) ?? 0) - (addOrder.get(b) ?? 0);
+  });
+}
+
+/**
+ * 与 UI 一致：收藏夹（按 MRU）→ 其余 MRU → 其余插件顺序。
  *
  * @param favoriteKeys 当前收藏夹 `keys`（已为小写 localizedName）
- * @param mruLocalizedNames MRU 列表（可为混合大小写，内部会转小写匹配）
+ * @param mruLocalizedNames MRU 列表（索引 0 为最近执行；可为混合大小写）
  */
 export function orderRegisteredCommands(
   bridgeCommands: BridgeCommandRow[],
@@ -112,7 +142,9 @@ export function orderRegisteredCommands(
       seen.add(k);
     }
   };
-  for (const k of favoriteKeys) pushIfPresent(k);
+  for (const k of sortCommandKeysByMru(favoriteKeys, mruLocalizedNames)) {
+    pushIfPresent(k);
+  }
   for (const raw of mruLocalizedNames) pushIfPresent(raw);
   for (const c of bridgeCommands) {
     const k = c.localizedName.trim().toLowerCase();

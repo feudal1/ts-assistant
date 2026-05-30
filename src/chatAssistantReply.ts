@@ -153,6 +153,8 @@ function parseChatUsage(raw: unknown): ChatUsage | null {
 export type LlmToolTraceItem = {
   name: string;
   argsSnippet?: string;
+  /** ReAct Thought 节选 */
+  thought?: string;
 };
 
 export async function requestAssistantReply(
@@ -221,11 +223,13 @@ export async function requestAssistantReply(
 
 
 
+  const historyForLlm = history.filter((m) => m.role !== "sw" && m.role !== "tool");
+
   const payload: Record<string, unknown> = {
 
     messages: [
 
-      ...history.map((m) => toApiRoleContent(m)),
+      ...historyForLlm.map((m) => toApiRoleContent(m)),
 
       { role: "user" as const, content: userText },
 
@@ -318,6 +322,20 @@ export async function requestAssistantReply(
           const argsSnippet =
 
             typeof x.argsSnippet === "string" ? x.argsSnippet : undefined;
+
+          const thought =
+
+            typeof x.thought === "string" ? x.thought : undefined;
+
+          if (thought) {
+
+            return argsSnippet !== undefined
+
+              ? { name, argsSnippet, thought }
+
+              : { name, thought };
+
+          }
 
           return argsSnippet !== undefined ? { name, argsSnippet } : { name };
 
