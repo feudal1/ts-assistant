@@ -69,10 +69,14 @@ function chatRoleLabel(role: ChatMessage["role"]): string {
   return "SolidWorks";
 }
 
-function formatLlmToolBubble(t: LlmToolTraceItem): string {
+function formatLlmToolBubble(t: LlmToolTraceItem & { thought?: string }): string {
+  const thought = t.thought?.trim();
   const args = t.argsSnippet?.trim();
-  if (args) return `调用：${t.name}\n参数：${args}`;
-  return `调用：${t.name}`;
+  const lines: string[] = [];
+  if (thought) lines.push(`思考：${thought}`);
+  lines.push(`Action：${t.name}`);
+  if (args) lines.push(`Action Input：${args}`);
+  return lines.join("\n");
 }
 
 export default function AiChatPage() {
@@ -300,8 +304,8 @@ export default function AiChatPage() {
     <div className="chat-shell">
       <div className="chat-header-row">
         <p className="chat-intro">
-          在此与 AI 对话；使用仓库自带 chat-proxy 时，模型可调 memory_* 整理「Agent 记忆图谱」（服务端约定每轮至少写入一条记忆；每第 5、10… 轮还须遗忘一条）；另有 session_workflow_get / session_workflow_append 将 SolidWorks 操作顺序等写入「相关文档/设计笔记/ai-session-workflow.md」；以及 todo_tasks_get、chat_history_get / chat_history_delete_messages、clear_chat_context 等。
-          SolidWorks 插件命令（工具栏或本应用桥接触发）执行成功后由插件入队并出现在下方对话中；非界面按钮触发的耗时桥接会以「工具」气泡展示请求与响应摘要。出图流程请在「流程管理」编辑。
+          在此与 AI 对话；后端使用 ReAct（Thought / Action / Observation）多轮推理，可调用 memory_*、session_workflow_*、todo_tasks_get 等工具维护记忆与流程笔记。
+          SolidWorks 插件命令不再自动写入本页上下文；出图流程请在「流程管理」编辑。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`
             : " 未配置 VITE_CHAT_API_URL 时使用占位回复；密钥请放服务端。"}
@@ -350,7 +354,7 @@ export default function AiChatPage() {
             </>
           ) : (
             <span className="toolbar-muted">
-              Token：发送消息或定时 SW 上下文完成后显示用量（由 chat-proxy 汇总上游返回；仅文本对话约 1 次调用，带工具时多轮相加）
+              Token：发送消息后显示用量（ReAct 多轮上游调用相加）
             </span>
           )}
         </div>

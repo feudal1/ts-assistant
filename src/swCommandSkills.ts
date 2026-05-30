@@ -80,7 +80,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 1002,
     name: "导出展开",
     localizedName: "exportdwg",
-    tooltip: "导出展开",
+    tooltip: "导出展开 DWG 并复制到剪贴板（可在资源管理器中粘贴）",
     documentTypes: [SW_DOC_TYPE.PART],
   },
   {
