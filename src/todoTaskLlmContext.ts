@@ -44,6 +44,16 @@ export async function loadTodoTasksFromAppCache(): Promise<TodoTask[]> {
   return parseTodoTasksRaw(raw);
 }
 
+/** 未完成在前，同组内按创建时间倒序（新的在前） */
+export function sortTodoTasks(tasks: TodoTask[]): TodoTask[] {
+  return [...tasks].sort((a, b) => {
+    if (a.completed !== b.completed) {
+      return a.completed ? 1 : -1;
+    }
+    return b.createdAt - a.createdAt;
+  });
+}
+
 /**
  * 供 LLM 上下文：标题、备注节选、是否完成（不含图片 base64，避免撑爆 token）。
  * whenEmpty：omit 时无任务返回 null；short 时返回一行说明。
@@ -56,8 +66,9 @@ export function formatTodoTasksForLlmPrompt(
     if (whenEmpty === "omit") return null;
     return "【待做任务】当前无条目。";
   }
-  const done = tasks.filter((t) => t.completed).length;
-  const take = tasks.slice(0, 60);
+  const sorted = sortTodoTasks(tasks);
+  const done = sorted.filter((t) => t.completed).length;
+  const take = sorted.slice(0, 60);
   const lines = take.map((t) => {
     const flag = t.completed ? "已完成" : "未完成";
     const note = t.note.trim()
@@ -66,9 +77,9 @@ export function formatTodoTasksForLlmPrompt(
     return `- [${flag}] ${t.title}${note}`;
   });
   const extra =
-    tasks.length > take.length ? `\n… 另有 ${tasks.length - take.length} 条未列出` : "";
+    sorted.length > take.length ? `\n… 另有 ${sorted.length - take.length} 条未列出` : "";
   return [
-    `【待做任务】来自应用「待做任务」页：共 ${tasks.length} 项，已完成 ${done} 项。`,
+    `【待做任务】来自应用「待做任务」页：共 ${sorted.length} 项，已完成 ${done} 项。`,
     ...lines,
     extra.trim(),
   ]
