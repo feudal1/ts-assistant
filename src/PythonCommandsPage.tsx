@@ -164,7 +164,7 @@ export default function PythonCommandsPage() {
             className="toolbar-muted"
             style={{ margin: "4px 0 0", fontSize: 12 }}
           >
-            列表来自 <code>list_commands</code>；执行走{" "}
+            列表来自 <code>list_commands</code>（每次同步会刷新 Python 侧注册表）；执行走{" "}
             <code>execute_command</code>（键名为 <code>组:命令</code>，如{" "}
             <code>blender:start</code>）。可选「额外参数」会追加到 CLI。数据写入{" "}
             {persistMediumShortLabel()}。
@@ -236,7 +236,7 @@ export default function PythonCommandsPage() {
               <tr>
                 <td colSpan={7} className="toolbar-muted">
                   {commands.length === 0
-                    ? "暂无数据。请启动 python -m ptools.command_bridge_server 后点「同步列表」。"
+                    ? "暂无数据。请启动 python -m ptools.command_bridge_server 后点「同步列表」（更新 Python 命令后重启命令桥或再点一次同步）。"
                     : "无匹配命令"}
                 </td>
               </tr>
