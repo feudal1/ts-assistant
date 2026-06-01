@@ -5,6 +5,7 @@ import {
   TODO_TASKS_STORAGE_KEY,
   type TodoTask,
   loadTodoTasksFromAppCache,
+  sortTodoTasks,
 } from "./todoTaskLlmContext";
 
 const TODO_API_URL = import.meta.env.VITE_TODO_API_URL?.trim() ?? "";
@@ -44,6 +45,8 @@ export default function TodoTaskPage() {
     () => tasks.filter((task) => task.completed).length,
     [tasks],
   );
+
+  const sortedTasks = useMemo(() => sortTodoTasks(tasks), [tasks]);
 
   useEffect(() => {
     let cancelled = false;
@@ -266,7 +269,7 @@ export default function TodoTaskPage() {
           <p className="toolbar-muted">还没有任务，先新建一个吧。</p>
         ) : (
           <ul className="todo-list">
-            {tasks.map((task) => (
+            {sortedTasks.map((task) => (
               <li
                 key={task.id}
                 className={task.completed ? "todo-item todo-item--completed" : "todo-item"}
