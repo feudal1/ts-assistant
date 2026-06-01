@@ -72,7 +72,7 @@
 | 1021 | export_bom_tube / 导出BOM（方管） | |
 | 1022 | export_bom_sheet_drawing / 导出BOM（钣金工程图） | 一行/零件，「装配体名_工程图.xlsx」 |
 | 1044 | export_bom_sheet_blanking / 导出BOM（钣金下料） | 一行/实体，「装配体名_下料.xlsx」 |
-| 1045 | export_bom_assembly_hierarchical / 导出BOM（装配体层级表） | 一级子装配体合并行 + 二级零件三列，「装配体名_喷漆.xlsx」 |
+| 1045 | export_bom_assembly_hierarchical / 导出喷漆bom | 一级子装配体合并行 + 二级零件三列，「装配体名_喷漆.xlsx」 |
 | 1048 | export_bom_assembly_hierarchical_merged / 导出BOM（多装配体层级合并） | 多选子装配体，逐个 1045 后合并为「母装配体名_层级合并.xlsx」 |
 | 1023 | set_selected_view_note_size / 选中视图注解字号 | 工程图 |
 | 1024 | close_delete_drw / 关闭并删除工程图 | |
@@ -86,12 +86,15 @@
 | Id | name / localizedName |
 |----|----------------------|
 | 2001 | new_drw_menu / 实体新建工程图（钣金；选中组件打开后出图） |
-| 2002 | export_selected_to_step / 实体导出STEP |
-| 2003 | check_k_factor / 实体检查K因子 |
-| 2004 | modify_equations / 实体修改方程式 |
-| 2005 | new_drw_cnc_menu / 新建工程图(新流程) |
-| 2006 | mark_square_tube / 标注为方管 |
-| 2007 | fix_bends_kcheck_menu / 实体修正折弯K |
-| 2008 | mark_part_for_deletion / 从拓扑库删除零件 |
+| 2002 | mark_painted_part_menu / 标注为喷漆件 |
+| 2003 | export_selected_to_step / 实体导出STEP |
+| 2004 | check_k_factor / 实体检查K因子 |
+| 2005 | modify_equations / 实体修改方程式 |
+| 2006 | new_drw_cnc_menu / 新建工程图(新流程) |
+| 2007 | mark_square_tube / 标注为方管 |
+| 2008 | fix_bends_kcheck_menu / 实体修正折弯K |
+| 2009 | mark_part_for_deletion / 从拓扑库删除零件 |
+| 2010 | query_current_part_category_type / 查询零件类别 |
+| 2011 | delete_painted_part_menu / 删除喷漆件标注 |
 
 远程 MCP 调用可使用工具名 **`sw_cmd_{Id}`**（无参数，依赖当前文档与选择）。

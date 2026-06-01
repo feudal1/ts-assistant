@@ -805,6 +805,12 @@ async function readTodoTasksSnapshotForTool() {
         typeof t.imageDataUrl === "string" && t.imageDataUrl.length > 0,
       ),
     }));
+    slim.sort((a, b) => {
+      if (a.completed !== b.completed) {
+        return a.completed ? 1 : -1;
+      }
+      return b.createdAt - a.createdAt;
+    });
     const done = slim.filter((x) => x.completed).length;
     const take = slim.slice(0, 80);
     const lines = take.map((t) => {

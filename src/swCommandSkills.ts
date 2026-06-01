@@ -194,7 +194,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 1045,
-    name: "导出BOM（装配体层级表）",
+    name: "导出喷漆bom",
     localizedName: "export_bom_assembly_hierarchical",
     tooltip:
       "首行当前装配体名称；其下递归列出喷漆件向量库中的子零件/子装配体（子装配体未标注则继续向下找）；输出「装配体名_喷漆.xlsx」",
@@ -323,6 +323,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 2002,
+    name: "标注为喷漆件",
+    localizedName: "mark_painted_part_menu",
+    tooltip: "按选中组件路径与文档名写入喷漆件向量库（不打开目标文档；右键）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2003,
     name: "实体导出STEP",
     localizedName: "export_selected_to_step",
     tooltip: "导出当前选中实体为 STEP",
@@ -330,7 +338,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     showOutputWindow: true,
   },
   {
-    id: 2003,
+    id: 2004,
     name: "实体检查K因子",
     localizedName: "check_k_factor",
     tooltip: "检查当前选中实体的 K 因子",
@@ -338,7 +346,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     showOutputWindow: true,
   },
   {
-    id: 2004,
+    id: 2005,
     name: "实体修改方程式",
     localizedName: "modify_equations",
     tooltip: "修改当前选中对象相关零件的方程式",
@@ -346,14 +354,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     showOutputWindow: true,
   },
   {
-    id: 2005,
+    id: 2006,
     name: "新建工程图(新流程)",
     localizedName: "new_drw_cnc_menu",
     tooltip: "为当前零件/装配体创建工程图并添加视图（右键；与工具栏 new_drw_cnc 区分键名）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
   },
   {
-    id: 2006,
+    id: 2007,
     name: "标注为方管",
     localizedName: "mark_square_tube",
     tooltip: "将当前选中对应零件标注为方管（拓扑识别）",
@@ -361,7 +369,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     showOutputWindow: true,
   },
   {
-    id: 2007,
+    id: 2008,
     name: "实体修正折弯K",
     localizedName: "fix_bends_kcheck_menu",
     tooltip:
@@ -370,7 +378,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     showOutputWindow: true,
   },
   {
-    id: 2008,
+    id: 2009,
     name: "从拓扑库删除零件",
     localizedName: "mark_part_for_deletion",
     tooltip: "删除拓扑库中当前零件及其关联数据（级联）",
@@ -378,19 +386,11 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     showOutputWindow: true,
   },
   {
-    id: 2009,
+    id: 2010,
     name: "查询零件拓扑类别",
     localizedName: "query_current_part_category_type",
     tooltip:
-      "查询拓扑库「零件类别」标注（如方管）；list_commands/execute_command 与 sw_cmd_2009 同源",
-    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
-    showOutputWindow: true,
-  },
-  {
-    id: 2010,
-    name: "标注为喷漆件",
-    localizedName: "mark_painted_part_menu",
-    tooltip: "按选中组件路径与文档名写入喷漆件向量库（不打开目标文档；右键）",
+      "查询拓扑库「零件类别」标注（如方管）；list_commands/execute_command 与 sw_cmd_2010 同源",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
