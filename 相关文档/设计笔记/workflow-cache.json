@@ -1,7 +1,7 @@
 {
   "version": 2,
-  "updatedAt": 1780301793690,
-  "selectedOrderIndex": 0,
+  "updatedAt": 1780392781679,
+  "selectedOrderIndex": 1,
   "selectedProjectIndex": 0,
   "addressReadMode": false,
   "orders": [
@@ -10,11 +10,12 @@
       "orderName": "吴卫平6.5",
       "orderDiskPath": "E:\\cqh\\图纸\\订单\\吴卫平6.5 (2)",
       "orderImages": [],
+      "processingFiles": [],
       "projects": [
         {
           "ProjectName": "动力输送台MD-GTX-DL-W800xL1710xH750",
           "ProjectCompleted": false,
-          "ProjectAssemblyPath": "E:\\cqh\\图纸\\散件\\6.1\\M25-L3000框架上横梁----1套\\上横梁固定架-3000.SLDASM",
+          "ProjectAssemblyPath": "E:\\cqh\\图纸\\机型装配体\\M30-800打包机-钣金总成-9002-1套\\M30-800打包机-转轴-钣金总成.SLDASM",
           "RollerDrawing": "",
           "RollerDrawingUpdatedAt": "0001-01-01T00:00:00",
           "RollerFollowUp": "",
@@ -40,6 +41,47 @@
           "CylinderSelectionUpdatedAt": "0001-01-01T00:00:00",
           "CylinderSelectionFollowUp": "",
           "CountersinkMarkingDrawing": "",
+          "CountersinkMarkingDrawingUpdatedAt": "0001-01-01T00:00:00",
+          "CountersinkMarkingFollowUp": ""
+        }
+      ]
+    },
+    {
+      "id": "a28749f6-48e6-4803-8833-181089aa021c",
+      "orderName": "新订单 2",
+      "orderDiskPath": "E:\\cqh\\图纸\\订单\\新订单 2",
+      "orderImages": [],
+      "processingFiles": [],
+      "projects": [
+        {
+          "ProjectName": "当前装配体",
+          "ProjectCompleted": false,
+          "ProjectAssemblyPath": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\拍齐顶升MD25-GTX-PQDS450XW900XL1500-伺服版.SLDASM",
+          "RollerDrawing": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\拍齐顶升MD25-GTX-PQDS450XW900XL1500-伺服版-滚筒.dwg",
+          "RollerDrawingUpdatedAt": "0001-01-01T00:00:00",
+          "RollerFollowUp": "",
+          "PipeDrawing": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\子零件\\子零件方管",
+          "PipeDrawingUpdatedAt": "0001-01-01T00:00:00",
+          "PipeFollowUp": "",
+          "SheetMetalDrawing": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\子零件\\钣金",
+          "SheetMetalDrawingUpdatedAt": "0001-01-01T00:00:00",
+          "SheetMetalFollowUp": "",
+          "MachiningDrawing": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\机加工",
+          "MachiningDrawingUpdatedAt": "0001-01-01T00:00:00",
+          "MachiningFollowUp": "",
+          "PurchasedProcurement": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\同步带5M-35宽-87齿 3条.txt",
+          "PurchasedProcurementUpdatedAt": "0001-01-01T00:00:00",
+          "PurchasedFollowUp": "",
+          "BearingProcurement": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\轴承型号.txt",
+          "BearingProcurementUpdatedAt": "0001-01-01T00:00:00",
+          "BearingFollowUp": "",
+          "TimingBeltProcurement": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\同步带5M-35宽-87齿 3条.txt",
+          "TimingBeltProcurementUpdatedAt": "0001-01-01T00:00:00",
+          "TimingBeltFollowUp": "",
+          "CylinderSelection": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\50x400.txt",
+          "CylinderSelectionUpdatedAt": "0001-01-01T00:00:00",
+          "CylinderSelectionFollowUp": "",
+          "CountersinkMarkingDrawing": "E:\\cqh\\图纸\\流水线-汇总\\顶升+拍齐\\拍齐顶升MD25-GTX-PQDS W900XL1500-伺服版\\打标沉孔",
           "CountersinkMarkingDrawingUpdatedAt": "0001-01-01T00:00:00",
           "CountersinkMarkingFollowUp": ""
         }

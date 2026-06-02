@@ -168,6 +168,45 @@ body {
   flex-shrink: 0;
 }
 
+/* 流程管理：仅 Markdown 编辑区 */
+.workflow-shell--md-only {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workflow-md-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 4px 8px;
+}
+
+.workflow-md-editor {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 14px;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: none;
+  box-sizing: border-box;
+  border: 1px solid var(--border-subtle, #333);
+  border-radius: 6px;
+  background: var(--panel-bg, #1a1a1a);
+  color: inherit;
+}
+
+.workflow-md-editor:focus {
+  outline: 2px solid var(--focus-ring, #4a9eff);
+  outline-offset: 1px;
+}
+
 .workflow-order-images {
   display: flex;
   flex-wrap: wrap;
