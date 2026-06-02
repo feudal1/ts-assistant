@@ -1,5 +1,10 @@
 import { readAppCache, writeAppCache } from "./appLocalCache";
 import { DEFAULT_ORDER_ROOT_DIR } from "./orderFolderUtils";
+import {
+  defaultWorkflowMarkdown,
+  serializeWorkflowMarkdown,
+  type WorkflowMdPayload,
+} from "./workflowMdCodec";
 import type { WorkflowOrder } from "./types";
 import {
   coerceWorkflowOrder,
@@ -13,77 +18,65 @@ const KEY_V1 = "work_project_flow_state_v1";
 
 export interface PersistedUiState {
   schemaVersion: 2;
-  orders: WorkflowOrder[];
-  selectedOrderIndex: number;
-  selectedProjectIndex: number;
-  addressReadMode: boolean;
-  /** 每个订单文件夹的父目录，默认 `E:\\cqh\\图纸\\订单` */
-  orderRootDir: string;
-  /** 新建项目时在项目子文件夹下预填「文件夹名.SLDASM」 */
-  prefillAssemblyOnNewProject: boolean;
+  workflowMarkdown: string;
 }
 
-function clampIdx(index: number, length: number): number {
-  if (length <= 0) return 0;
-  return Math.max(0, Math.min(index, length - 1));
+function legacyOrdersToMarkdown(data: Record<string, unknown>): string | null {
+  if (data.schemaVersion === 2 && Array.isArray(data.orders)) {
+    const orders = (data.orders as unknown[]).map((o) =>
+      coerceWorkflowOrder(o as Partial<WorkflowOrder>),
+    );
+    if (!orders.length) return null;
+    const oi = Math.max(0, Math.min(Number(data.selectedOrderIndex) || 0, orders.length - 1));
+    const pi = Math.max(
+      0,
+      Math.min(Number(data.selectedProjectIndex) || 0, orders[oi]!.projects.length - 1),
+    );
+    const payload: WorkflowMdPayload = {
+      version: 2,
+      updatedAt: Date.now(),
+      selectedOrderIndex: oi,
+      selectedProjectIndex: pi,
+      addressReadMode: Boolean(data.addressReadMode),
+      orderRootDir:
+        typeof data.orderRootDir === "string" && data.orderRootDir.trim()
+          ? data.orderRootDir.trim()
+          : DEFAULT_ORDER_ROOT_DIR,
+      prefillAssemblyOnNewProject: data.prefillAssemblyOnNewProject !== false,
+      orders,
+    };
+    return serializeWorkflowMarkdown(payload);
+  }
+  if (Array.isArray(data.projects)) {
+    const migrated = migrateLegacyProjectsToOrders(
+      data.projects as Partial<WorkProjectItem>[],
+      Number(data.selectedIndex) || 0,
+    );
+    return serializeWorkflowMarkdown({
+      version: 2,
+      updatedAt: Date.now(),
+      selectedOrderIndex: migrated.selectedOrderIndex,
+      selectedProjectIndex: migrated.selectedProjectIndex,
+      addressReadMode: Boolean(data.addressReadMode),
+      orderRootDir: DEFAULT_ORDER_ROOT_DIR,
+      prefillAssemblyOnNewProject: true,
+      orders: migrated.orders.length
+        ? migrated.orders
+        : [emptyWorkflowOrder("默认订单")],
+    });
+  }
+  return null;
 }
 
 function parsePersistedJson(raw: string): PersistedUiState | null {
   try {
     const data = JSON.parse(raw) as Record<string, unknown>;
-    if (data.schemaVersion === 2 && Array.isArray(data.orders)) {
-      const orders = (data.orders as unknown[]).map((o) =>
-        coerceWorkflowOrder(o as Partial<WorkflowOrder>),
-      );
-      if (!orders.length) {
-        return {
-          schemaVersion: 2,
-          orders: [emptyWorkflowOrder("默认订单")],
-          selectedOrderIndex: 0,
-          selectedProjectIndex: 0,
-          addressReadMode: Boolean(data.addressReadMode),
-          orderRootDir:
-            typeof data.orderRootDir === "string" && data.orderRootDir.trim()
-              ? data.orderRootDir.trim()
-              : DEFAULT_ORDER_ROOT_DIR,
-          prefillAssemblyOnNewProject: data.prefillAssemblyOnNewProject !== false,
-        };
-      }
-      const oi = clampIdx(Number(data.selectedOrderIndex) || 0, orders.length);
-      const pi = clampIdx(
-        Number(data.selectedProjectIndex) || 0,
-        orders[oi]!.projects.length,
-      );
-      return {
-        schemaVersion: 2,
-        orders,
-        selectedOrderIndex: oi,
-        selectedProjectIndex: pi,
-        addressReadMode: Boolean(data.addressReadMode),
-        orderRootDir:
-          typeof data.orderRootDir === "string" && data.orderRootDir.trim()
-            ? data.orderRootDir.trim()
-            : DEFAULT_ORDER_ROOT_DIR,
-        prefillAssemblyOnNewProject: data.prefillAssemblyOnNewProject !== false,
-      };
+    if (typeof data.workflowMarkdown === "string" && data.workflowMarkdown.trim()) {
+      return { schemaVersion: 2, workflowMarkdown: data.workflowMarkdown };
     }
-    if (Array.isArray(data.projects)) {
-      const migrated = migrateLegacyProjectsToOrders(
-        data.projects as Partial<WorkProjectItem>[],
-        Number(data.selectedIndex) || 0,
-      );
-      return {
-        schemaVersion: 2,
-        orders: migrated.orders,
-        selectedOrderIndex: migrated.selectedOrderIndex,
-        selectedProjectIndex: migrated.selectedProjectIndex,
-        addressReadMode: Boolean(data.addressReadMode),
-        orderRootDir:
-          typeof data.orderRootDir === "string" && data.orderRootDir.trim()
-            ? data.orderRootDir.trim()
-            : DEFAULT_ORDER_ROOT_DIR,
-        prefillAssemblyOnNewProject: data.prefillAssemblyOnNewProject !== false,
-      };
+    const fromLegacy = legacyOrdersToMarkdown(data);
+    if (fromLegacy) {
+      return { schemaVersion: 2, workflowMarkdown: fromLegacy };
     }
   } catch {
     return null;
@@ -115,4 +108,8 @@ export async function saveState(state: PersistedUiState): Promise<void> {
   } catch {
     // ignore
   }
+}
+
+export function defaultPersistedState(): PersistedUiState {
+  return { schemaVersion: 2, workflowMarkdown: defaultWorkflowMarkdown() };
 }
