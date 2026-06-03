@@ -4,11 +4,11 @@ import electron from "vite-plugin-electron/simple";
 
 export default defineConfig(({ mode }) => ({
   base: "./",
-  /** 开发态页面在 localhost:5173，经代理访问 chat-proxy(8787)→插件(8789)，避免未设 VITE_CHAT_API_URL 时误连 8789 失败 */
+  /** 开发态：SW API 经 chat-proxy(8787)；插件日志直连插件 HTTP(8789)，仅 npm run dev 时也可看日志 */
   server: {
     proxy: {
       "/api/sw-plugin-log": {
-        target: "http://127.0.0.1:8787",
+        target: "http://127.0.0.1:8789",
         changeOrigin: true,
       },
       "/api/sw-command-bridge": {
