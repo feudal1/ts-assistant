@@ -112,6 +112,8 @@ export interface WorkflowOrder {
   orderImages: string[];
   /** 加工相关文件路径（每行一条，写入 workflow.md，不参与 SolidWorks XML） */
   processingFiles: string[];
+  /** 订单说明/备注（自由文档，写入 workflow.md 的「订单文档」节） */
+  orderDoc: string;
   projects: WorkProjectItem[];
 }
 
@@ -121,6 +123,7 @@ export function emptyWorkflowOrder(name: string): WorkflowOrder {
     orderName: name,
     orderImages: [],
     processingFiles: [],
+    orderDoc: "",
     projects: [emptyProjectItem("当前装配体")],
   };
 }
@@ -139,6 +142,8 @@ export function coerceWorkflowOrder(raw: Partial<WorkflowOrder>): WorkflowOrder 
   const processingFiles = Array.isArray(pfRaw)
     ? pfRaw.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim())
     : [];
+  const orderDocRaw = raw.orderDoc;
+  const orderDoc = typeof orderDocRaw === "string" ? orderDocRaw : "";
   const orderDiskPathRaw = raw.orderDiskPath;
   const orderDiskPath =
     typeof orderDiskPathRaw === "string" && orderDiskPathRaw.trim()
@@ -153,6 +158,7 @@ export function coerceWorkflowOrder(raw: Partial<WorkflowOrder>): WorkflowOrder 
     orderDiskPath,
     orderImages,
     processingFiles,
+    orderDoc,
     projects,
   };
 }
@@ -176,6 +182,7 @@ export function migrateLegacyProjectsToOrders(
         orderName: "默认订单",
         orderImages: [],
         processingFiles: [],
+        orderDoc: "",
         projects: list,
       },
     ],

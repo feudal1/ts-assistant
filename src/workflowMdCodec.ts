@@ -78,6 +78,46 @@ function serializeProcessingFiles(files: string[]): string {
   return `${lines.join("\n")}\n`;
 }
 
+function parseOrderDocBlock(body: string): string {
+  const trimmed = body.trim();
+  if (!trimmed || trimmed === "（空）") return "";
+  return trimmed;
+}
+
+function serializeOrderDoc(doc: string | undefined): string {
+  const text = (doc ?? "").trim();
+  return text ? `${text}\n` : "（空）\n";
+}
+
+function parseOrderImagesBlock(body: string): string[] {
+  const trimmed = body.trim();
+  if (!trimmed || trimmed === "（无）") return [];
+  const refs: string[] = [];
+  for (const line of trimmed.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t) continue;
+    const imgM = /!\[[^\]]*\]\(([^)]+)\)/.exec(t);
+    if (imgM?.[1]?.trim()) {
+      refs.push(imgM[1]!.trim());
+      continue;
+    }
+    const listM = /^[-*]\s+(`?)(.+?)\1\s*$/.exec(t);
+    if (listM?.[2]?.trim()) {
+      const ref = listM[2]!.trim();
+      if (ref.startsWith("disk:") || ref.startsWith("data:")) {
+        refs.push(ref);
+      }
+    }
+  }
+  return refs;
+}
+
+function serializeOrderImages(refs: string[] | undefined): string {
+  const list = (refs ?? []).filter((r) => typeof r === "string" && r.length > 0);
+  if (!list.length) return "（无）\n";
+  return `${list.map((r) => `- \`${escapeMdCell(r)}\``).join("\n")}\n`;
+}
+
 function projectFromMdSection(
   title: string,
   body: string,
@@ -134,6 +174,14 @@ function parseOrdersFromMarkdown(text: string): WorkflowOrder[] {
     const diskM = /^\*\*磁盘目录\*\*[：:]\s*`?([^`\n]*)`?/m.exec(body);
     if (diskM?.[1]?.trim()) orderDiskPath = diskM[1]!.trim();
 
+    const docRe = /####\s+订单文档\s*\n([\s\S]*?)(?=\n####\s+|\n###\s+|$)/;
+    const docBlock = docRe.exec(body);
+    const orderDoc = docBlock ? parseOrderDocBlock(docBlock[1]!) : "";
+
+    const imgRe = /####\s+参考图\s*\n([\s\S]*?)(?=\n####\s+|\n###\s+|$)/;
+    const imgBlock = imgRe.exec(body);
+    const orderImages = imgBlock ? parseOrderImagesBlock(imgBlock[1]!) : [];
+
     const pfRe = /####\s+加工文件\s*\n([\s\S]*?)(?=\n####\s+|\n###\s+|$)/;
     const pfBlock = pfRe.exec(body);
     const processingFiles = pfBlock
@@ -155,7 +203,8 @@ function parseOrdersFromMarkdown(text: string): WorkflowOrder[] {
         orderName,
         orderDiskPath,
         processingFiles,
-        orderImages: [],
+        orderDoc,
+        orderImages,
         projects,
       }),
     );
@@ -257,6 +306,12 @@ export function serializeWorkflowMarkdown(payload: WorkflowMdPayload): string {
       lines.push(`**磁盘目录:** \`${order.orderDiskPath.trim()}\``);
     }
     lines.push("");
+    lines.push("#### 订单文档");
+    lines.push("");
+    lines.push(serializeOrderDoc(order.orderDoc));
+    lines.push("#### 参考图");
+    lines.push("");
+    lines.push(serializeOrderImages(order.orderImages));
     lines.push("#### 加工文件");
     lines.push("");
     lines.push(serializeProcessingFiles(order.processingFiles ?? []));
@@ -300,6 +355,97 @@ export function serializeSingleOrderMarkdown(order: WorkflowOrder): string {
     prefillAssemblyOnNewProject: true,
     orders: [order],
   });
+}
+
+/** 单订单流程数据 Markdown（不含订单文档与参考图，供流程编辑区使用） */
+export function serializeOrderFlowMarkdown(order: WorkflowOrder): string {
+  const lines: string[] = [
+    "# 流程管理",
+    "",
+    "| 键 | 值 |",
+    "| --- | --- |",
+    `| version | 2 |`,
+    `| updatedAt | ${Date.now()} |`,
+    "",
+    "---",
+    "",
+    "## 订单列表",
+    "",
+    `### 订单：${order.orderName || "订单"}`,
+    "",
+    `**id:** \`${order.id}\``,
+  ];
+  if (order.orderDiskPath?.trim()) {
+    lines.push(`**磁盘目录:** \`${order.orderDiskPath.trim()}\``);
+  }
+  lines.push("");
+  lines.push("#### 加工文件");
+  lines.push("");
+  lines.push(serializeProcessingFiles(order.processingFiles ?? []));
+  for (const proj of order.projects) {
+    lines.push(`#### 项目：${proj.ProjectName || "未命名项目"}`);
+    lines.push("");
+    lines.push(`**完成:** ${proj.ProjectCompleted ? "是" : "否"}`);
+    if ((proj.ProjectAssemblyPath ?? "").trim()) {
+      lines.push(`**装配体:** \`${proj.ProjectAssemblyPath.trim()}\``);
+    }
+    if (proj.projectDiskPath?.trim()) {
+      lines.push(`**项目磁盘:** \`${proj.projectDiskPath.trim()}\``);
+    }
+    lines.push("");
+    for (const cat of CATEGORIES) {
+      const pathVal = String(proj[cat.pathFields.path] ?? "");
+      const followVal = String(proj[cat.pathFields.followUp] ?? "");
+      lines.push(`#### ${cat.title}`);
+      lines.push("");
+      lines.push(`**地址:** ${pathVal ? `\`${escapeMdCell(pathVal)}\`` : "（空）"}`);
+      lines.push(`**跟进:**`);
+      lines.push(followVal ? followVal : "（空）");
+      lines.push("");
+    }
+  }
+  return `${lines.join("\n").trimEnd()}\n`;
+}
+
+/** 解析单订单 Markdown（编辑区内容） */
+export function parseSingleOrderMarkdown(text: string): WorkflowOrder | null {
+  const payload = parseWorkflowMarkdownOrJson(text);
+  if (!payload?.orders?.length) return null;
+  return payload.orders[0] ?? null;
+}
+
+/** 将编辑区 Markdown 合并回完整载荷中的指定订单；保留 id、orderDoc 与 orderImages */
+export function mergeOrderAtIndex(
+  payload: WorkflowMdPayload,
+  orderIndex: number,
+  orderMdText: string,
+): WorkflowMdPayload | null {
+  const parsed = parseSingleOrderMarkdown(orderMdText);
+  if (!parsed || !payload.orders.length) return null;
+  const idx = Math.max(0, Math.min(orderIndex, payload.orders.length - 1));
+  const existing = payload.orders[idx]!;
+  const merged = coerceWorkflowOrder({
+    ...parsed,
+    id: existing.id,
+    orderDoc: existing.orderDoc,
+    orderImages: existing.orderImages,
+  });
+  const nextOrders = [...payload.orders];
+  nextOrders[idx] = merged;
+  return {
+    ...payload,
+    updatedAt: Date.now(),
+    orders: nextOrders,
+  };
+}
+
+/** 将流程编辑区 Markdown 合并回载荷（不覆盖订单文档与参考图） */
+export function mergeOrderFlowAtIndex(
+  payload: WorkflowMdPayload,
+  orderIndex: number,
+  flowMdText: string,
+): WorkflowMdPayload | null {
+  return mergeOrderAtIndex(payload, orderIndex, flowMdText);
 }
 
 export function parseProcessingFilesText(text: string): string[] {

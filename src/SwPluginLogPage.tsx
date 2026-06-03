@@ -189,7 +189,7 @@ export default function SwPluginLogPage() {
             style={{
               margin: 0,
               padding: 12,
-              fontSize: 12,
+              fontSize: 14,
               fontFamily: "Consolas, ui-monospace, monospace",
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
