@@ -7,7 +7,11 @@ import {
   PART_DRAWING_STATUS_RELATIVE_TO_APPDATA,
   resolvePartDrawingStatusLatestJsonPath,
 } from "./partDrawingStatusPaths";
-import type { PartDrawingRow, PartDrawingStatusSnapshot } from "./partDrawingStatusTypes";
+import {
+  normalizePartDrawingDisplayType,
+  type PartDrawingRow,
+  type PartDrawingStatusSnapshot,
+} from "./partDrawingStatusTypes";
 import { executeSolidWorksRegisteredCommand } from "./swCommandRegistry";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 
@@ -30,7 +34,9 @@ function normalizePartDrawingRow(raw: unknown): PartDrawingRow {
   if (hasSlddrw === "无DRW") hasSlddrw = "无SLDDRW";
   return {
     partName: typeof o.partName === "string" ? o.partName : "",
-    partType: typeof o.partType === "string" ? o.partType : "",
+    partType: normalizePartDrawingDisplayType(
+      typeof o.partType === "string" ? o.partType : "",
+    ),
     dimension: typeof o.dimension === "string" ? o.dimension : "",
     engineeringDrawing,
     hasSlddrw,
@@ -296,7 +302,7 @@ export default function PartDrawingStatusPage() {
   const typeOptions = useMemo(() => {
     const set = new Set<string>();
     for (const r of rows) {
-      const t = (r.partType ?? "").trim();
+      const t = normalizePartDrawingDisplayType(r.partType ?? "");
       if (t) set.add(t);
     }
     return ["", ...Array.from(set).sort((a, b) => a.localeCompare(b, "zh-CN"))];
@@ -305,7 +311,9 @@ export default function PartDrawingStatusPage() {
   const filteredRows = useMemo(() => {
     const f = typeFilter.trim();
     if (!f) return rows;
-    return rows.filter((r) => (r.partType ?? "").trim() === f);
+    return rows.filter(
+      (r) => normalizePartDrawingDisplayType(r.partType ?? "") === f,
+    );
   }, [rows, typeFilter]);
 
   const selectPartInSw = useCallback(

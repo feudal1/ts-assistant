@@ -1384,7 +1384,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": ALLOW_ORIGIN,
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
     });
     res.end();
     return;
@@ -1565,7 +1565,7 @@ const server = createServer(async (req, res) => {
         "Content-Type": "text/plain; charset=utf-8; Cache-Control=no-store",
         "Access-Control-Allow-Origin": ALLOW_ORIGIN,
         "Access-Control-Allow-Headers": "Content-Type, Authorization",
-        "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
       });
       res.end(buf);
     } catch (err) {

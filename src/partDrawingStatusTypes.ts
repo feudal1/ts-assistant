@@ -1,3 +1,10 @@
+/** 零件出图页「零件类型」展示：钣金件展开错误并入钣金件（BOM Excel 仍保留细分类别）。 */
+export function normalizePartDrawingDisplayType(partType: string): string {
+  const t = (partType ?? "").trim();
+  if (t === "钣金件展开错误") return "钣金件";
+  return t;
+}
+
 /** 与插件 BridgePartDrawingRow / part_drawing_status_latest.json 字段对齐 */
 export type PartDrawingRow = {
   partName: string;
