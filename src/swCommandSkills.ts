@@ -282,6 +282,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.DRAWING],
   },
   {
+    id: 1059,
+    name: "标注配合",
+    localizedName: "register_mate_annotation",
+    tooltip:
+      "特征树选中 Mate：记录两侧物体与配合面（面→WL 拓扑，其它→装配坐标点云）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1024,
     name: "关闭并删除工程图",
     localizedName: "close_delete_drw",

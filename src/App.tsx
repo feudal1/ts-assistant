@@ -12,6 +12,7 @@ import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
 import PythonCommandsPage from "./PythonCommandsPage";
 import CaxaCommandsPage from "./CaxaCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
+import MateAnnotationPage from "./MateAnnotationPage";
 import { getElectronApi, isElectron } from "./electronApi";
 
 const DESKTOP_ONLY_POPOUT_HINT =
@@ -23,6 +24,7 @@ type RootTab =
   | "chat"
   | "workflow"
   | "partDrawing"
+  | "mateAnnotation"
   | "partVersionTree"
   | "knowledgeGraph"
   | "todoTask"
@@ -38,6 +40,7 @@ const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
   "workflow",
   "partDrawing",
+  "mateAnnotation",
   "partVersionTree",
   "knowledgeGraph",
   "todoTask",
@@ -77,6 +80,7 @@ export default function App() {
   const goChat = useCallback(() => setTab("chat"), []);
   const goWorkflow = useCallback(() => setTab("workflow"), []);
   const goPartDrawing = useCallback(() => setTab("partDrawing"), []);
+  const goMateAnnotation = useCallback(() => setTab("mateAnnotation"), []);
   const goPartVersionTree = useCallback(() => setTab("partVersionTree"), []);
   const goKnowledgeGraph = useCallback(() => setTab("knowledgeGraph"), []);
   const goTodoTask = useCallback(() => setTab("todoTask"), []);
@@ -122,6 +126,13 @@ export default function App() {
             onClick={goPartDrawing}
           >
             零件出图状态
+          </button>
+          <button
+            type="button"
+            className={tab === "mateAnnotation" ? "root-tab root-tab--active" : "root-tab"}
+            onClick={goMateAnnotation}
+          >
+            配合标注
           </button>
           <button
             type="button"
@@ -233,6 +244,8 @@ export default function App() {
           <WorkflowPage />
         ) : tab === "partDrawing" ? (
           <PartDrawingStatusPage />
+        ) : tab === "mateAnnotation" ? (
+          <MateAnnotationPage />
         ) : tab === "partVersionTree" ? (
           <PartVersionTreePage />
         ) : tab === "knowledgeGraph" ? (
