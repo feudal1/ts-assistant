@@ -1,0 +1,100 @@
+# SolidWorks 插件命令桥（sw-ai / TS AI）
+
+本文档供 **`npm run sw-ai`**（`scripts/sw-ai`）维护者与 LLM 使用：说明本机插件如何通过命名管道暴露命令，以及与本 CLI 的协作方式。
+
+<!-- SW_AI_LLM_BEGIN -->
+
+### SolidWorks 桥接（本 CLI 必读）
+
+- **前提**：Windows；SolidWorks 已打开且 `csharp_sw/sw_plugin` 插件已加载；命名管道 `my_c_sw_command_bridge_v1` 可用（插件连接 SW 后启动）。
+- **本 CLI 不负责手写管道协议**：会话循环里已通过 `SwCommandBridgeClient` 调用 `list_commands`、`execute_command`、`create_variant` 等。你（模型）**不要编造 JSON 管道报文**；应指导用户用自然语言触发已有意图，或说「列一下你能执行的命令」让用户刷新列表。
+- **诚实准则**：只有用户对话上下文里出现「动作成功」「已执行命令」等**明确成功观察**时，才能说「已经执行」；否则说明「需要先在 SW 里打开对应零件/装配/工程图」或「可以说具体一点以便匹配命令」。
+- **命令如何匹配**：插件命令注册为 `name`（英文键）与 `localizedName`（本地化键），执行时二者任一命中即可（忽略大小写）。用户说「导出展开」「转 dwg」等会由程序侧模糊匹配；匹配不准时让用户说「列命令」或更具体的 **name**（如 `exportdwg`、`drw2dwg`）。
+- **机型 / 方程式**：创建机型、采集装配体方程式、列/改当前机型方程式等走**结构化动作名**（不是普通绘图命令），详见下文「结构化动作」表。
+- **文档类型**：装配体-only、零件-only、工程图-only 的命令必须在 SW 里打开对应文档；**实体右键类命令（常见 ID 200x）**通常需要先在图形区选中实体。
+- **自动执行**：开启自动执行时，程序按匹配分阈值决定是否直接执行或先确认；未命中时不要假装执行。
+
+<!-- SW_AI_LLM_END -->
+
+---
+
+## 传输与协议摘要
+
+- **管道**：`\\.\pipe\my_c_sw_command_bridge_v1`，单行 UTF-8 JSON 请求，单行 JSON 响应（与 `pipeBridge.ts` 一致）。
+- **Electron / HTTP**：见 `my_typescript/src/swMcpClient.ts`、`server/sw-bridge-proxy.mjs`；纯 CLI 直接用命名管道即可。
+
+### 常用 action（插件 `CommandBridgeServer`）
+
+| action | 说明 |
+|--------|------|
+| `ping` | 探活 |
+| `list_commands` | 当前插件注册的全部命令（权威列表） |
+| `list_actions` | 机型/项目相关内置动作说明 |
+| `list_tools` | MCP 风格列表（含 `sw_cmd_{Id}`） |
+| `execute_command` | `commandName` = `name` 或 `localizedName` |
+| `call_tool` | `toolName` + `arguments`（插件侧 MCP） |
+| `invoke_action` | `actionName` 为结构化动作或命令名 |
+
+结构化动作示例：`create_variant`、`capture_assembly_equations`、`list_current_variant_equations`、`update_current_variant_equation`、`get_work_projects_xml`、`set_work_projects_xml`、`get_bound_assembly`、`set_bound_assembly`。
+
+零件类别查询：`query_current_part_category_type`（也可用 `action` 直调或 `call_tool` / `toolName`），无参数；零件窗口用当前活动零件，装配体须在图中选中目标零件上的对象；响应含与 BOM「类别」一致的 `partCategoryType`、可选 `topologyAnnotatedPartCategory`（拓扑库用户标注）、`bomPartDimensionDisplay`、`topologyPartRegistered`、`resolvedPartPath`。
+
+---
+
+## 命令 ID / 名称对照（静态参考）
+
+以 **`list_commands`** 实时结果为准；下表便于搜索。
+
+### function.cs（命令栏类）
+
+| Id | name / localizedName | 提要 |
+|----|----------------------|------|
+| 1001 | asm2export / 导出展开 | 装配体批量展开 |
+| 1047 | asm_export_selected_expand_clipboard / 选中零件导出展开→剪贴板 | 装配体选中零件：导出展开 DWG 并复制到剪贴板 |
+| 1002 | exportdwg / 导出展开 | 零件展开 DWG 并复制到剪贴板 |
+| 1003 | drw2dwg / 工程图转 DWG | 当前工程图转 DWG |
+| 1004 | newdrw / 新建工程图 | 零件新建工程图 |
+| 1005 | new_drw_cnc / 新建工程图 | 零件/装配体新建工程图 |
+| 1006 | opendwg / 打开 DWG工程图 | |
+| 1008 | asmnewdrw / 新建装配体工程图 | BOM |
+| 1009 | asm2check / 装配体批量检查展开 | 刷新出图状态 + 按 body 板厚 K 检查 |
+| 1046 | asm2fix_bends / 装配体批量修正折弯K | 按 body 板厚写回各钣金件（展开前置） |
+| 1010 | checkkfactor / 检查K因子 | 零件 |
+| 1011 | export_bom_assembly / 导出BOM（装配体） | |
+| 1012 | export_bom_parts / 导出BOM（零件） | |
+| 1013 | export_step_all_parts / 导出STEP（全部零件） | |
+| 1015 | copyfile / 复制DWG文件到剪贴板 | |
+| 1016 | dimension_bends / 标折弯尺寸 | 工程图 |
+| 1017 | copy_current_sldprt / 复制当前零件 | |
+| 1018 | check_name_size_match / 名称尺寸匹配替换 | 装配体 |
+| 1019 | asm_all_drw2dwg / 工程图转DWG（全部DRW） | 装配体 |
+| 1020 | export_step_square_tube / 导出STEP（方管） | |
+| 1021 | export_bom_tube / 导出BOM（方管） | |
+| 1022 | export_bom_sheet_drawing / 导出BOM（钣金工程图） | 一行/零件，「装配体名_工程图.xlsx」 |
+| 1044 | export_bom_sheet_blanking / 导出BOM（钣金下料） | 一行/实体，「装配体名_下料.xlsx」 |
+| 1045 | export_bom_assembly_hierarchical / 导出喷漆bom | 一级子装配体合并行 + 二级零件三列，「装配体名_喷漆.xlsx」 |
+| 1048 | export_bom_assembly_hierarchical_merged / 导出BOM（多装配体层级合并） | 多选子装配体，逐个 1045 后合并为「母装配体名_层级合并.xlsx」 |
+| 1023 | set_selected_view_note_size / 选中视图注解字号 | 工程图 |
+| 1024 | close_delete_drw / 关闭并删除工程图 | |
+| 1025 | export_selected_subasm_sldprt / 导出选中子装配体为SLDPRT | |
+| 1026 | fix_bends_kcheck / 修正折弯K | 钣金 |
+| 1027 | copy_last_exported_subasm_sldprt / 上次导出机型SLDPRT→剪贴板 | |
+| 1043 | part_drawing_bulk_drw2dwg / 一键导出全部工程图（出图状态） | 装配体；母装配体侧 DWG，与零件出图状态页一致 |
+
+### body_context_menu.cs（实体右键，需选中）
+
+| Id | name / localizedName |
+|----|----------------------|
+| 2001 | new_drw_menu / 实体新建工程图（钣金；选中组件打开后出图） |
+| 2002 | mark_painted_part_menu / 标注为喷漆件 |
+| 2003 | export_selected_to_step / 实体导出STEP |
+| 2004 | check_k_factor / 实体检查K因子 |
+| 2005 | modify_equations / 实体修改方程式 |
+| 2006 | new_drw_cnc_menu / 新建工程图(新流程) |
+| 2007 | mark_square_tube / 标注为方管 |
+| 2008 | fix_bends_kcheck_menu / 实体修正折弯K |
+| 2009 | mark_part_for_deletion / 从拓扑库删除零件 |
+| 2010 | query_current_part_category_type / 查询零件类别 |
+| 2011 | delete_painted_part_menu / 删除喷漆件标注 |
+
+远程 MCP 调用可使用工具名 **`sw_cmd_{Id}`**（无参数，依赖当前文档与选择）。

@@ -1,0 +1,169 @@
+import type { PartDrawingRow } from "./partDrawingStatusTypes";
+
+export type FileFilter = { name: string; extensions: string[] };
+
+export type OpenFileDialogOptions = {
+  title?: string;
+  defaultPath?: string;
+  filters?: FileFilter[];
+};
+
+export type OpenDirectoryDialogOptions = {
+  title?: string;
+  defaultPath?: string;
+};
+
+export type SaveFileDialogOptions = {
+  title?: string;
+  defaultPath?: string;
+  filters?: FileFilter[];
+  defaultFilename?: string;
+};
+
+/** 与 SolidWorks 插件 CommandBridgeServer 的 JSON 行协议一致 */
+export type SwCommandBridgePayload = Record<string, unknown> & {
+  action: string;
+};
+
+/** 与插件 BridgeMcpToolInfo 对齐 */
+export type SwMcpToolInfo = {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+};
+
+/** 与 mycaxa CaxaCommandBridge HTTP 桥一致（对齐 SW list_commands / execute_command） */
+export type CaxaCommandBridgePayload = Record<string, unknown> & {
+  action: string;
+};
+
+export type CaxaCommandBridgeResult = {
+  success: boolean;
+  message: string;
+  commands?: unknown[];
+  /** execute_command 可选附带的 CAXA 数据库句柄（十六进制字符串） */
+  objectIds?: string[];
+  count?: number;
+  output?: string;
+};
+
+/** 与 ptools command_bridge 的 JSON 协议一致（SW 桥子集） */
+export type PtoolsCommandBridgePayload = Record<string, unknown> & {
+  action: string;
+};
+
+export type PtoolsCommandBridgeResult = {
+  success: boolean;
+  message: string;
+  commands?: unknown[];
+  searchResults?: unknown[];
+  exitCode?: number;
+  output?: string;
+};
+
+export type SwCommandBridgeResult = {
+  success: boolean;
+  message: string;
+  workProjectsXml?: string;
+  boundAssemblyPath?: string;
+  /** refresh_part_drawing_status、get_active_assembly_path */
+  assemblyPath?: string;
+  /** ai_get_active_assembly_name */
+  assemblyName?: string;
+  /** get_active_document_path：当前活动已保存文档 */
+  activeDocumentPath?: string;
+  /** 如 ".sldprt" | ".sldasm" | ".slddrw" */
+  activeDocumentExtension?: string;
+  activeDocumentFileName?: string;
+  partDrawingRows?: PartDrawingRow[];
+  /** read_part_drawing_status_latest：对应插件 JSON 的 updatedAt（毫秒）；落盘路径见 partDrawingStatusPaths.ts */
+  partDrawingSnapshotUpdatedAt?: number;
+  /** drw2dwg / opendwg 等：工程图主文件名（无扩展名），供渲染进程按 BOM 名称匹配后标「已出图」 */
+  partDrawingMarkDrawnHints?: string[];
+  /** query_current_part_category_type：与 BOM「类别」列一致（钣金件/钣金件展开错误/管件/组合件/其他） */
+  partCategoryType?: string;
+  /** query_current_part_category_type：拓扑库用户「零件类别」标注（如方管），无则省略 */
+  topologyAnnotatedPartCategory?: string;
+  /** query_current_part_category_type：与 BOM「规格尺寸」列同源字符串 */
+  bomPartDimensionDisplay?: string;
+  /** query_current_part_category_type：目标零件是否已在拓扑库建档 */
+  topologyPartRegistered?: boolean;
+  /** query_current_part_category_type：解析到的零件完整路径 */
+  resolvedPartPath?: string;
+  /** query_current_part_category_type：零件文件名（无扩展名） */
+  resolvedPartName?: string;
+  commands?: unknown[];
+  actions?: unknown[];
+  equations?: unknown[];
+  tools?: SwMcpToolInfo[];
+};
+
+export type AppPathName =
+  | "home"
+  | "appData"
+  | "userData"
+  | "sessionData"
+  | "temp"
+  | "exe"
+  | "module"
+  | "desktop"
+  | "documents"
+  | "downloads"
+  | "music"
+  | "pictures"
+  | "videos"
+  | "recent"
+  | "logs"
+  | "crashDumps";
+
+/** 预加载脚本通过 contextBridge 暴露给渲染进程的 API */
+export interface ElectronApi {
+  readTextFile: (filePath: string) => Promise<string>;
+  writeTextFile: (filePath: string, content: string) => Promise<void>;
+  /** Base64 编码的文件内容（不含 data: 前缀） */
+  writeBinaryFile: (filePath: string, base64Content: string) => Promise<void>;
+  /** 在 parent 下创建唯一子文件夹名（重名则加 (2)、(3)…），返回绝对路径 */
+  mkdirUniqueChild: (
+    parentDir: string,
+    baseName: string,
+  ) => Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  /** 将订单磁盘文件夹重命名为与订单名称一致（重名则加 (2)…），成功返回新绝对路径 */
+  renameOrderDirectory: (
+    oldPath: string,
+    newOrderName: string,
+  ) => Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  pathJoin: (...segments: string[]) => Promise<string>;
+  openFile: (options?: OpenFileDialogOptions) => Promise<string | null>;
+  openFiles: (options?: OpenFileDialogOptions) => Promise<string[]>;
+  openDirectory: (options?: OpenDirectoryDialogOptions) => Promise<string | null>;
+  saveFile: (options?: SaveFileDialogOptions) => Promise<string | null>;
+  getPath: (name: AppPathName) => Promise<string>;
+  openPath: (filePath: string) => Promise<string | null>;
+  showItemInFolder: (fullPath: string) => Promise<void>;
+  /** 经主进程 HTTP 调用 SolidWorks 插件命令桥（仅 Windows；默认 127.0.0.1:8789） */
+  swCommandBridge: (payload: SwCommandBridgePayload) => Promise<SwCommandBridgeResult>;
+  /** 经主进程 HTTP 调用 ptools Python 命令桥（默认 127.0.0.1:8790） */
+  ptoolsCommandBridge: (
+    payload: PtoolsCommandBridgePayload,
+  ) => Promise<PtoolsCommandBridgeResult>;
+  /** 经主进程 HTTP 调用 CAXA mycaxa CRX 命令桥（默认 127.0.0.1:8791） */
+  caxaCommandBridge: (
+    payload: CaxaCommandBridgePayload,
+  ) => Promise<CaxaCommandBridgeResult>;
+  /** 从插件 HTTP 桥 POST /api/sw-command-drain（与 swCommandBridge 同基址、环境变量 SW_PLUGIN_BRIDGE_URL） */
+  swToolbarDrain: () => Promise<string[]>;
+  /** 应用数据目录下 app-cache，与浏览器存储隔离 */
+  readAppCacheKey: (key: string) => Promise<string | null>;
+  writeAppCacheKey: (key: string, content: string) => Promise<void>;
+  removeAppCacheKey: (key: string) => Promise<void>;
+  /** 新开 BrowserWindow 并带上 initialTab（当前仅支持 swCommands） */
+  openDetachedWindow: (initialTab: string) => Promise<void>;
+  /** 订单附图：写入 userData/app-cache/workflow-order-images，返回 id（woi_…，不含 disk: 前缀） */
+  writeWorkflowOrderImage: (base64Content: string, mimeType: string) => Promise<string>;
+  deleteWorkflowOrderImage: (id: string) => Promise<void>;
+  readWorkflowOrderImage: (
+    id: string,
+  ) => Promise<{ mime: string; base64: string } | null>;
+  /** 新建较大预览窗口（本地磁盘上的订单附图） */
+  openWorkflowOrderImageFullscreen: (id: string) => Promise<void>;
+}

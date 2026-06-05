@@ -1,58 +1,59 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AI_CHAT_STORAGE_KEY,
+  type ChatMessage,
+  loadChatMessagesFromCache,
+  saveChatMessagesToCache,
+  SW_CHAT_PERSISTENCE_UPDATED,
+  SW_CHAT_USAGE_UPDATED,
+} from "./aiChatShared";
+import { persistAssistantMemoryResult } from "./agentMemoryGraphStore";
+import { persistMediumShortLabel, removeAppCache } from "./appLocalCache";
+import {
+  requestAssistantReply,
+  getChatApiUrl,
+  type LlmToolTraceItem,
+  type ChatUsage,
+} from "./chatAssistantReply";
+import { applyAiClientActions } from "./aiClientActions";
 
-export interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  createdAt: number;
+export type { ChatMessage } from "./aiChatShared";
+
+const CHAT_HISTORY_API_URL = import.meta.env.VITE_CHAT_HISTORY_API_URL?.trim() ?? "";
+const AUTO_SYNC_DEBOUNCE_MS = 1000;
+
+type ChatHistoryPayload = {
+  version: 1;
+  updatedAt: number;
+  messages: ChatMessage[];
+};
+
+function getChatHistoryApiUrl(): string {
+  if (CHAT_HISTORY_API_URL) {
+    return CHAT_HISTORY_API_URL;
+  }
+  if (!CHAT_API_URL) {
+    return "";
+  }
+  return CHAT_API_URL.replace(/\/api\/chat$/i, "/api/chat-history");
 }
 
-const STORAGE_KEY = "work_project_ai_chat_v1";
+const CHAT_API_URL = getChatApiUrl();
 
-function loadMessages(): ChatMessage[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (m): m is ChatMessage =>
-        m &&
-        typeof m === "object" &&
-        typeof (m as ChatMessage).id === "string" &&
-        ((m as ChatMessage).role === "user" ||
-          (m as ChatMessage).role === "assistant") &&
-        typeof (m as ChatMessage).content === "string",
-    );
-  } catch {
-    return [];
+/** 从服务器拉到的对话与本地合并：保留尚未同步到 chat-history 的 SolidWorks 行，避免整表替换把它们冲掉。 */
+function mergeRemoteChatWithLocalSw(
+  prev: ChatMessage[],
+  remote: ChatMessage[],
+): ChatMessage[] {
+  if (remote.length === 0 && prev.length > 0) {
+    return prev;
   }
-}
-
-function saveMessages(messages: ChatMessage[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
-  } catch {
-    // ignore
-  }
-}
-
-const CHAT_API_URL = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
-
-function extractAssistantText(data: Record<string, unknown>): string | null {
-  if (typeof data.reply === "string" && data.reply.trim()) return data.reply.trim();
-  if (typeof data.content === "string" && data.content.trim()) return data.content.trim();
-  if (typeof data.message === "string" && data.message.trim()) return data.message.trim();
-  const nested = data.message;
-  if (
-    nested &&
-    typeof nested === "object" &&
-    typeof (nested as { content?: unknown }).content === "string"
-  ) {
-    const c = (nested as { content: string }).content.trim();
-    if (c) return c;
-  }
-  return null;
+  const remoteIds = new Set(remote.map((m) => m.id));
+  const extraSw = prev.filter(
+    (m) =>
+      (m.role === "sw" || m.role === "tool") && !remoteIds.has(m.id),
+  );
+  return [...remote, ...extraSw].sort((a, b) => a.createdAt - b.createdAt);
 }
 
 function placeholderReply(): string {
@@ -61,46 +62,159 @@ function placeholderReply(): string {
     : "（未配置 VITE_CHAT_API_URL：当前为本地占位。请在 .env.local 填写你自己的对话后端地址；模型密钥放在服务端，不要写进前端。）";
 }
 
-async function requestAssistantReply(
-  history: ChatMessage[],
-  userText: string,
-): Promise<string> {
-  const payload = {
-    messages: [
-      ...history.map((m) => ({ role: m.role, content: m.content })),
-      { role: "user" as const, content: userText },
-    ],
-  };
-  const res = await fetch(CHAT_API_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const rawText = await res.text();
-  if (!res.ok) {
-    throw new Error(rawText || `HTTP ${res.status}`);
-  }
-  try {
-    const data = JSON.parse(rawText) as Record<string, unknown>;
-    const reply = extractAssistantText(data);
-    if (reply) return reply;
-  } catch {
-    /* 非 JSON，退回原文 */
-  }
-  const t = rawText.trim();
-  if (t) return t;
-  throw new Error("后端返回空内容");
+function chatRoleLabel(role: ChatMessage["role"]): string {
+  if (role === "user") return "你";
+  if (role === "assistant") return "助手";
+  if (role === "tool") return "工具";
+  return "SolidWorks";
+}
+
+function formatLlmToolBubble(t: LlmToolTraceItem & { thought?: string }): string {
+  const thought = t.thought?.trim();
+  const args = t.argsSnippet?.trim();
+  const lines: string[] = [];
+  if (thought) lines.push(`思考：${thought}`);
+  lines.push(`Action：${t.name}`);
+  if (args) lines.push(`Action Input：${args}`);
+  return lines.join("\n");
 }
 
 export default function AiChatPage() {
-  const [messages, setMessages] = useState<ChatMessage[]>(() => loadMessages());
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [cacheHydrated, setCacheHydrated] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [remoteStatus, setRemoteStatus] = useState(
+    () => `未连接项目级同步（${persistMediumShortLabel()}）`,
+  );
+  /** 上一轮对话请求累计（chat-proxy 汇总上游 usage） */
+  const [lastRoundUsage, setLastRoundUsage] = useState<ChatUsage | null>(null);
+  /** 本会话 total_tokens 之和（清空对话时归零） */
+  const [sessionUsageSum, setSessionUsageSum] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const chatHistoryApiUrl = getChatHistoryApiUrl();
 
   useEffect(() => {
-    saveMessages(messages);
-  }, [messages]);
+    let cancelled = false;
+    void (async () => {
+      const local = await loadChatMessagesFromCache();
+      if (cancelled) return;
+      setMessages(local);
+      setCacheHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cacheHydrated) return;
+    void saveChatMessagesToCache(messages);
+  }, [messages, cacheHydrated]);
+
+  useEffect(() => {
+    if (!cacheHydrated) return;
+    const reload = () => {
+      void (async () => {
+        const next = await loadChatMessagesFromCache();
+        setMessages(next);
+      })();
+    };
+    window.addEventListener(SW_CHAT_PERSISTENCE_UPDATED, reload);
+    return () => {
+      window.removeEventListener(SW_CHAT_PERSISTENCE_UPDATED, reload);
+    };
+  }, [cacheHydrated]);
+
+  useEffect(() => {
+    const onUsage = (ev: Event) => {
+      const ce = ev as CustomEvent<ChatUsage>;
+      const usageRound = ce.detail;
+      if (!usageRound) return;
+      setLastRoundUsage(usageRound);
+      setSessionUsageSum((s) => s + usageRound.total_tokens);
+    };
+    window.addEventListener(SW_CHAT_USAGE_UPDATED, onUsage);
+    return () => window.removeEventListener(SW_CHAT_USAGE_UPDATED, onUsage);
+  }, []);
+
+  useEffect(() => {
+    if (!cacheHydrated) return;
+    let cancelled = false;
+    async function loadRemoteMessages() {
+      if (!chatHistoryApiUrl) {
+        setRemoteStatus(
+          `未配置对话历史接口（数据写入 ${persistMediumShortLabel()}）`,
+        );
+        return;
+      }
+      try {
+        const res = await fetch(chatHistoryApiUrl);
+        const text = await res.text();
+        if (!res.ok) {
+          throw new Error(text || `HTTP ${res.status}`);
+        }
+        const payload = JSON.parse(text) as ChatHistoryPayload;
+        if (!Array.isArray(payload.messages)) {
+          throw new Error("返回数据格式无效");
+        }
+        const safeMessages = payload.messages.filter(
+          (m): m is ChatMessage =>
+            m &&
+            typeof m === "object" &&
+            typeof (m as ChatMessage).id === "string" &&
+            ((m as ChatMessage).role === "user" ||
+              (m as ChatMessage).role === "assistant" ||
+              (m as ChatMessage).role === "sw" ||
+              (m as ChatMessage).role === "tool") &&
+            typeof (m as ChatMessage).content === "string",
+        );
+        if (cancelled) {
+          return;
+        }
+        setMessages((prev) => mergeRemoteChatWithLocalSw(prev, safeMessages));
+        setRemoteStatus(`已从项目文件加载（${new Date().toLocaleTimeString()}）`);
+      } catch (error) {
+        if (!cancelled) {
+          setRemoteStatus(`对话历史加载失败：${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+    void loadRemoteMessages();
+    return () => {
+      cancelled = true;
+    };
+  }, [chatHistoryApiUrl, cacheHydrated]);
+
+  useEffect(() => {
+    if (!cacheHydrated || !chatHistoryApiUrl) {
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const payload: ChatHistoryPayload = {
+          version: 1,
+          updatedAt: Date.now(),
+          messages,
+        };
+        const res = await fetch(chatHistoryApiUrl, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          throw new Error(text || `PUT ${res.status}`);
+        }
+        setRemoteStatus(`已同步到项目文件（${new Date().toLocaleTimeString()}）`);
+      } catch (error) {
+        setRemoteStatus(`对话历史同步失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }, AUTO_SYNC_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [messages, chatHistoryApiUrl, cacheHydrated]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -116,6 +230,7 @@ export default function AiChatPage() {
       createdAt: Date.now(),
     };
     setDraft("");
+    const historyForApi = [...messages, userMsg];
     setMessages((prev) => [...prev, userMsg]);
 
     if (!CHAT_API_URL) {
@@ -131,14 +246,38 @@ export default function AiChatPage() {
 
     setSending(true);
     try {
-      const replyText = await requestAssistantReply(messages, text);
+      const reply = await requestAssistantReply(historyForApi, text);
+      const tsBase = Date.now();
+      const toolMsgs: ChatMessage[] = reply.toolTrace.map((tr, i) => ({
+        id: `${tsBase}-tool-${i}-${Math.random().toString(36).slice(2, 9)}`,
+        role: "tool",
+        content: formatLlmToolBubble(tr),
+        createdAt: tsBase + i,
+      }));
       const assistantMsg: ChatMessage = {
-        id: `${Date.now()}-a`,
+        id: `${tsBase}-a`,
         role: "assistant",
-        content: replyText,
-        createdAt: Date.now(),
+        content: reply.displayText,
+        createdAt: tsBase + reply.toolTrace.length,
       };
-      setMessages((prev) => [...prev, assistantMsg]);
+      if (reply.clearChatContext) {
+        setMessages([...toolMsgs, assistantMsg]);
+        void removeAppCache(AI_CHAT_STORAGE_KEY);
+      } else {
+        const drop =
+          reply.removeChatMessageIds.length > 0 ? new Set(reply.removeChatMessageIds) : null;
+        setMessages((prev) => {
+          const base = drop ? prev.filter((m) => !drop.has(m.id)) : prev;
+          return [...base, ...toolMsgs, assistantMsg];
+        });
+      }
+      setLastRoundUsage(reply.usage);
+      const usageRound = reply.usage;
+      if (usageRound) {
+        setSessionUsageSum((s) => s + usageRound.total_tokens);
+      }
+      void applyAiClientActions(reply.clientActions);
+      await persistAssistantMemoryResult(reply);
     } catch (e) {
       const assistantMsg: ChatMessage = {
         id: `${Date.now()}-a`,
@@ -156,17 +295,22 @@ export default function AiChatPage() {
     if (!messages.length) return;
     if (!window.confirm("清空当前对话记录？")) return;
     setMessages([]);
-    localStorage.removeItem(STORAGE_KEY);
+    setSessionUsageSum(0);
+    setLastRoundUsage(null);
+    void removeAppCache(AI_CHAT_STORAGE_KEY);
   }, [messages.length]);
 
   return (
     <div className="chat-shell">
       <div className="chat-header-row">
         <p className="chat-intro">
-          在此与 AI 对话；SolidWorks 出图流程请在顶部切换到「流程管理」子页编辑。
+          在此与 AI 对话；后端使用 ReAct（Thought / Action / Observation）多轮推理，可调用 memory_*、session_workflow_*、todo_tasks_get 等工具维护记忆与流程笔记。
+          SolidWorks 插件命令不再自动写入本页上下文；出图流程请在「流程管理」编辑。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`
             : " 未配置 VITE_CHAT_API_URL 时使用占位回复；密钥请放服务端。"}
+          {" "}
+          {remoteStatus}
         </p>
         <button type="button" className="chat-clear" onClick={clearChat} disabled={!messages.length}>
           清空对话
@@ -174,21 +318,47 @@ export default function AiChatPage() {
       </div>
 
       <div className="chat-thread" role="log" aria-live="polite">
-        {messages.length === 0 ? (
-          <p className="toolbar-muted chat-empty">暂无消息，在下方输入开始。</p>
-        ) : (
-          messages.map((m) => (
-            <div
-              key={m.id}
-              className={`chat-bubble chat-bubble--${m.role}`}
-            >
-              <span className="chat-role">{m.role === "user" ? "你" : "助手"}</span>
-              <div className="chat-content">{m.content}</div>
-            </div>
-          ))
-        )}
-        <div ref={bottomRef} />
+        <div className="chat-thread-scroll">
+          {messages.length === 0 ? (
+            <p className="toolbar-muted chat-empty">暂无消息，在下方输入开始。</p>
+          ) : (
+            messages.map((m) => (
+              <div
+                key={m.id}
+                className={`chat-bubble chat-bubble--${m.role}`}
+              >
+                <span className="chat-role">{chatRoleLabel(m.role)}</span>
+                <div className="chat-content">{m.content}</div>
+              </div>
+            ))
+          )}
+          <div ref={bottomRef} />
+        </div>
       </div>
+
+      {CHAT_API_URL ? (
+        <div className="chat-token-meter" role="status" aria-live="polite">
+          {lastRoundUsage ? (
+            <>
+              <span title="上一轮流式请求汇总（含 function calling 多轮上游调用）">
+                上轮 Token：提示 {lastRoundUsage.prompt_tokens.toLocaleString("zh-CN")} · 生成{" "}
+                {lastRoundUsage.completion_tokens.toLocaleString("zh-CN")} · 合计{" "}
+                {lastRoundUsage.total_tokens.toLocaleString("zh-CN")}
+              </span>
+              <span className="chat-token-meter-gap" aria-hidden>
+                |
+              </span>
+              <span title="本次打开页后，各轮「合计」之和">
+                本会话累计：{sessionUsageSum.toLocaleString("zh-CN")}
+              </span>
+            </>
+          ) : (
+            <span className="toolbar-muted">
+              Token：发送消息后显示用量（ReAct 多轮上游调用相加）
+            </span>
+          )}
+        </div>
+      ) : null}
 
       <div className="chat-composer">
         <textarea
