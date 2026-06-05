@@ -1,20 +1,96 @@
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
+import {
+  mergeBundleIntoStore,
+  stripMemoryMarkersFromAssistantText,
+  deleteNodesByIdsAndTitles,
+  normalizeAgentMemoryStore,
+} from "./agentMemoryMerge.mjs";
+import {
+  buildReActSystemBlock,
+  buildReActToolsCatalog,
+  completeChatWithReAct,
+} from "./reactAgent.mjs";
+import {
+  deleteImageVectorByFileName,
+  ingestImageVectorItem,
+  listImageVectorItems,
+  searchImageVectorByImage,
+} from "./imageVectorStore.mjs";
 
 // Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载。
-dotenv.config({ path: ".env.local" });
-dotenv.config();
+// 使用项目根绝对路径，避免从其它 cwd 启动 `node server/chat-proxy.mjs` 时读到错误的 .env / 仍用旧进程环境。
+// override：机器环境变量里若已有 DEEPSEEK_API_KEY，默认 dotenv 不会覆盖，会导致「改了 .env.local 仍用旧 key」。
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = path.resolve(__dirname, "..");
+dotenv.config({ path: path.join(PROJECT_ROOT, ".env.local"), override: true });
+dotenv.config({ path: path.join(PROJECT_ROOT, ".env") });
 
 const PORT = Number(process.env.PORT || 8787);
+/** 与 SwToolbarEnqueueClient 同机：SolidWorks 插件内 HTTP 命令桥（默认 8789） */
+const SW_PLUGIN_BRIDGE_URL = (
+  process.env.SW_PLUGIN_BRIDGE_URL || "http://127.0.0.1:8789"
+).replace(/\/$/, "");
+/** ptools Python 命令桥（默认 8790） */
+const PTOOLS_BRIDGE_URL = (
+  process.env.PTOOLS_BRIDGE_URL || "http://127.0.0.1:8790"
+).replace(/\/$/, "");
+/** CAXA mycaxa CRX 命令桥（默认 8791，与 ptools 8790 区分） */
+const CAXA_BRIDGE_URL = (
+  process.env.CAXA_BRIDGE_URL || "http://127.0.0.1:8791"
+).replace(/\/$/, "");
 const DEEPSEEK_API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
+if (DEEPSEEK_API_KEY) {
+  console.log(
+    `[chat-proxy] cwd=${process.cwd()} loaded DEEPSEEK_API_KEY suffix=${DEEPSEEK_API_KEY.slice(-4)} len=${DEEPSEEK_API_KEY.length}`,
+  );
+}
+const _aliVk = (
+  process.env.ALI_VISION_API_KEY ||
+  process.env.DASHSCOPE_API_KEY ||
+  ""
+).trim();
+if (_aliVk) {
+  console.log(
+    `[chat-proxy] ALI_VISION / DashScope key loaded suffix=${_aliVk.slice(-4)} len=${_aliVk.length} (附图等多模态优先走阿里云)`,
+  );
+}
 const DEEPSEEK_BASE_URL = (
   process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com"
 ).trim();
 const DEEPSEEK_MODEL = (process.env.DEEPSEEK_MODEL || "deepseek-chat").trim();
 const ALLOW_ORIGIN = (process.env.ALLOW_ORIGIN || "*").trim();
 const GRAPH_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/graph-cache.json");
+const TODO_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/todo-cache.json");
+const CHAT_HISTORY_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/chat-history-cache.json");
+/** SolidWorks 插件工具栏点击经 HTTP 入队，供前端定时与桥接调用合并上报 AI */
+const SW_TOOLBAR_QUEUE_PATH = path.resolve(
+  process.cwd(),
+  "相关文档/设计笔记/sw-toolbar-queue.json",
+);
+const WORKFLOW_MD_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/workflow-cache.md");
+/** @deprecated 旧版 JSON 缓存，GET 时若 .md 不存在则回退读取 */
+const WORKFLOW_JSON_LEGACY_PATH = path.resolve(
+  process.cwd(),
+  "相关文档/设计笔记/workflow-cache.json",
+);
+/** 模型通过工具维护的「会话流程」时间线（Markdown，与对话中的 SW 插件行、用户步骤对应） */
+const SESSION_WORKFLOW_MD_PATH = path.resolve(
+  process.cwd(),
+  "相关文档/设计笔记/ai-session-workflow.md",
+);
+/** 与前端 Agent 记忆图谱同源文件（Electron/代理同机时双端一致） */
+const AGENT_MEMORY_FILE_PATH = path.resolve(
+  process.cwd(),
+  "相关文档/设计笔记/agent-memory-cache.json",
+);
+const DISABLE_AGENT_MEMORY_TOOLS =
+  String(process.env.DISABLE_AGENT_MEMORY_TOOLS || "").trim() === "1";
+const NOTES_DIR = path.resolve(process.cwd(), "相关文档", "设计笔记");
+const SRC_DIR = path.resolve(process.cwd(), "src");
 
 function json(res, statusCode, body) {
   res.writeHead(statusCode, {
@@ -40,6 +116,284 @@ async function ensureGraphDir() {
   await fs.mkdir(path.dirname(GRAPH_FILE_PATH), { recursive: true });
 }
 
+async function ensureTodoDir() {
+  await fs.mkdir(path.dirname(TODO_FILE_PATH), { recursive: true });
+}
+
+async function ensureChatHistoryDir() {
+  await fs.mkdir(path.dirname(CHAT_HISTORY_FILE_PATH), { recursive: true });
+}
+
+async function readToolbarQueueNames() {
+  try {
+    const raw = await fs.readFile(SW_TOOLBAR_QUEUE_PATH, "utf8");
+    const o = raw ? JSON.parse(raw) : {};
+    return Array.isArray(o.names) ? o.names.map((x) => String(x)) : [];
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return [];
+    }
+    throw err;
+  }
+}
+
+async function writeToolbarQueueNames(names) {
+  await ensureChatHistoryDir();
+  await fs.writeFile(
+    SW_TOOLBAR_QUEUE_PATH,
+    `${JSON.stringify({ names }, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+async function ensureWorkflowDir() {
+  await fs.mkdir(path.dirname(WORKFLOW_MD_PATH), { recursive: true });
+}
+
+async function readWorkflowCacheText() {
+  try {
+    return await fs.readFile(WORKFLOW_MD_PATH, "utf8");
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      try {
+        return await fs.readFile(WORKFLOW_JSON_LEGACY_PATH, "utf8");
+      } catch (err2) {
+        if (err2 && typeof err2 === "object" && "code" in err2 && err2.code === "ENOENT") {
+          return "";
+        }
+        throw err2;
+      }
+    }
+    throw err;
+  }
+}
+
+function sanitizeDesignNoteBasename(name) {
+  return String(name ?? "")
+    .replace(/[/\\?%*:|"<>]/g, "_")
+    .trim()
+    .slice(0, 80);
+}
+
+function resolveDesignNoteAssetAbs(globId) {
+  if (typeof globId !== "string" || !globId.trim()) {
+    throw new Error("缺少素材 id");
+  }
+  const abs = path.resolve(SRC_DIR, globId);
+  const normalizedNotes = path.normalize(NOTES_DIR);
+  const normalizedAbs = path.normalize(abs);
+  const rel = path.relative(normalizedNotes, normalizedAbs);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error("非法素材路径");
+  }
+  if (!/\.(txt|png)$/i.test(normalizedAbs)) {
+    throw new Error("仅支持 .txt 与 .png");
+  }
+  return normalizedAbs;
+}
+
+/** 与前端 import.meta.glob 约定一致：相对 src 的路径，正斜杠 */
+function designNoteIdFromFilename(fileName) {
+  const safe = path.basename(fileName);
+  return `../相关文档/设计笔记/${safe}`.replace(/\\/g, "/");
+}
+
+/** relPosix：相对「设计笔记」目录的路径段，使用正斜杠，如 `钣金/示意.png` */
+function designNoteIdFromRelPosix(relPosix) {
+  const posix = String(relPosix ?? "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .trim();
+  if (!posix || posix.includes("..")) {
+    throw new Error("非法相对路径");
+  }
+  return `../相关文档/设计笔记/${posix}`;
+}
+
+function sanitizeDesignNoteRelDirSegments(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) {
+    return [];
+  }
+  return s
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((seg) => sanitizeDesignNoteBasename(seg))
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+async function walkDesignNoteAssetFiles(dirAbs, relParts, out) {
+  let entries;
+  try {
+    entries = await fs.readdir(dirAbs, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    const name = ent.name;
+    if (name.startsWith(".")) {
+      continue;
+    }
+    const abs = path.join(dirAbs, name);
+    if (ent.isDirectory()) {
+      await walkDesignNoteAssetFiles(abs, [...relParts, name], out);
+      continue;
+    }
+    const extLower = path.extname(name).toLowerCase();
+    if (extLower !== ".txt" && extLower !== ".png") {
+      continue;
+    }
+    const relPosix = [...relParts, name].join("/").replace(/\\/g, "/");
+    out.push({ abs, relPosix, extLower });
+  }
+}
+
+/** 注入 AI 上下文：列出「设计笔记」目录下全部文件的「主题名」（去掉最后一个扩展名；同名不同后缀合并为一行） */
+async function buildDesignNotesIndexBlockForLlm() {
+  await fs.mkdir(NOTES_DIR, { recursive: true });
+  const flat = [];
+  await walkDesignNoteAssetFiles(NOTES_DIR, [], flat);
+  const bases = new Set();
+  for (const item of flat) {
+    const rel = item.relPosix.replace(/\.(txt|png)$/i, "");
+    bases.add(rel.replace(/\\/g, "/"));
+  }
+  const sorted = [...bases].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const max = 500;
+  const shown = sorted.slice(0, max);
+  const extra =
+    sorted.length > max ? `\n… 另有 ${sorted.length - max} 项未列出` : "";
+  if (shown.length === 0) {
+    return "【相关文档/设计笔记】目录当前无文件。";
+  }
+  return [
+    `【相关文档/设计笔记】文件名（已去掉后缀；共 ${sorted.length} 项）`,
+    ...shown.map((n) => `- ${n}`),
+    extra.trim(),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+async function listDesignNoteAssetItems() {
+  await fs.mkdir(NOTES_DIR, { recursive: true });
+  const flat = [];
+  await walkDesignNoteAssetFiles(NOTES_DIR, [], flat);
+  const items = [];
+  for (const item of flat) {
+    const id = designNoteIdFromRelPosix(item.relPosix);
+    const title = item.relPosix.replace(/\.(txt|png)$/i, "").replace(/\\/g, "/");
+    if (item.extLower === ".txt") {
+      const content = await fs.readFile(item.abs, "utf8");
+      items.push({ id, title, kind: "txt", content });
+    } else {
+      items.push({ id, title, kind: "png", content: "" });
+    }
+  }
+  items.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+  return items;
+}
+
+function buildManualEdgeId(source, target) {
+  return source < target ? `${source}@@${target}` : `${target}@@${source}`;
+}
+
+function remapAssetIdInGraphPayload(payload, oldId, newId) {
+  if (!payload || typeof payload !== "object") {
+    return;
+  }
+  if (payload.selectedId === oldId) {
+    payload.selectedId = newId;
+  }
+  const limits = payload.assetUseLimits;
+  if (limits && typeof limits === "object" && Object.prototype.hasOwnProperty.call(limits, oldId)) {
+    const v = limits[oldId];
+    delete limits[oldId];
+    limits[newId] = v;
+  }
+  const canvases = payload.canvases;
+  if (!Array.isArray(canvases)) {
+    return;
+  }
+  for (const c of canvases) {
+    if (c.placedNodes && typeof c.placedNodes === "object" && Object.prototype.hasOwnProperty.call(c.placedNodes, oldId)) {
+      c.placedNodes[newId] = c.placedNodes[oldId];
+      delete c.placedNodes[oldId];
+    }
+    if (Array.isArray(c.manualEdges)) {
+      const seen = new Set();
+      const next = [];
+      for (const e of c.manualEdges) {
+        if (!e || typeof e !== "object") {
+          continue;
+        }
+        const s = e.source === oldId ? newId : e.source;
+        const t = e.target === oldId ? newId : e.target;
+        if (typeof s !== "string" || typeof t !== "string" || s === t) {
+          continue;
+        }
+        const id = buildManualEdgeId(s, t);
+        if (seen.has(id)) {
+          continue;
+        }
+        seen.add(id);
+        next.push({ id, source: s, target: t });
+      }
+      c.manualEdges = next;
+    }
+    if (c.groupNames && typeof c.groupNames === "object") {
+      const nextGn = {};
+      for (const [k, v] of Object.entries(c.groupNames)) {
+        const parts = k.split("||").map((p) => (p === oldId ? newId : p)).filter(Boolean);
+        if (parts.length < 2) {
+          continue;
+        }
+        const nk = parts.slice().sort((a, b) => a.localeCompare(b, "zh-CN")).join("||");
+        nextGn[nk] = typeof v === "string" ? v : String(v ?? "");
+      }
+      c.groupNames = nextGn;
+    }
+  }
+}
+
+function stripAssetFromGraphPayload(payload, assetId) {
+  if (!payload || typeof payload !== "object") {
+    return;
+  }
+  if (payload.selectedId === assetId) {
+    payload.selectedId = null;
+  }
+  const limits = payload.assetUseLimits;
+  if (limits && typeof limits === "object" && Object.prototype.hasOwnProperty.call(limits, assetId)) {
+    delete limits[assetId];
+  }
+  const canvases = payload.canvases;
+  if (!Array.isArray(canvases)) {
+    return;
+  }
+  for (const c of canvases) {
+    if (c.placedNodes && typeof c.placedNodes === "object") {
+      delete c.placedNodes[assetId];
+    }
+    if (Array.isArray(c.manualEdges)) {
+      c.manualEdges = c.manualEdges.filter(
+        (e) => e && e.source !== assetId && e.target !== assetId,
+      );
+    }
+    if (c.groupNames && typeof c.groupNames === "object") {
+      const nextGn = {};
+      for (const [k, v] of Object.entries(c.groupNames)) {
+        if (k.split("||").includes(assetId)) {
+          continue;
+        }
+        nextGn[k] = v;
+      }
+      c.groupNames = nextGn;
+    }
+  }
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -63,10 +417,966 @@ function normalizeMessages(input) {
       (item) =>
         item &&
         typeof item === "object" &&
-        (item.role === "user" || item.role === "assistant" || item.role === "system") &&
-        typeof item.content === "string",
+        (item.role === "user" || item.role === "assistant" || item.role === "system"),
     )
-    .map((item) => ({ role: item.role, content: item.content }));
+    .map((item) => {
+      const content = item.content;
+      if (typeof content === "string") {
+        return { role: item.role, content };
+      }
+      if (Array.isArray(content)) {
+        return { role: item.role, content };
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+/** OpenAI 兼容：user 消息中含 image_url 部件 */
+function messagesUseVision(messages) {
+  if (!Array.isArray(messages)) return false;
+  for (const m of messages) {
+    if (!m || typeof m !== "object") continue;
+    const parts = m.content;
+    if (!Array.isArray(parts)) continue;
+    for (const p of parts) {
+      if (p && typeof p === "object" && p.type === "image_url") return true;
+    }
+  }
+  return false;
+}
+
+/** 阿里云 DashScope OpenAI 兼容模式（通义千问 VL 等）；含附图时优先于此处 */
+function resolveAliVisionUpstream() {
+  const apiKey = (process.env.ALI_VISION_API_KEY || process.env.DASHSCOPE_API_KEY || "").trim();
+  const baseUrl = (
+    process.env.ALI_VISION_BASE_URL ||
+    "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  )
+    .trim()
+    .replace(/\/$/, "");
+  const model = (
+    process.env.ALI_VISION_MODEL ||
+    process.env.DEEPSEEK_VISION_MODEL ||
+    "qwen-vl-plus"
+  ).trim();
+  return { apiKey, baseUrl, model };
+}
+
+/**
+ * @returns {{ url: string; apiKey: string; model: string }}
+ */
+function pickUpstreamChat(messages) {
+  const vision = messagesUseVision(messages);
+  if (vision) {
+    const ali = resolveAliVisionUpstream();
+    if (ali.apiKey) {
+      return {
+        url: `${ali.baseUrl}/chat/completions`,
+        apiKey: ali.apiKey,
+        model: ali.model,
+      };
+    }
+    if (!DEEPSEEK_API_KEY) {
+      throw new Error(
+        "附图请求需要 DEEPSEEK_API_KEY，或在环境变量中配置 ALI_VISION_API_KEY（阿里云 DashScope，如通义千问 VL）。",
+      );
+    }
+    return {
+      url: `${DEEPSEEK_BASE_URL.replace(/\/$/, "")}/chat/completions`,
+      apiKey: DEEPSEEK_API_KEY,
+      model: (
+        process.env.DEEPSEEK_VISION_MODEL ||
+        process.env.DEEPSEEK_MODEL ||
+        "deepseek-chat"
+      ).trim(),
+    };
+  }
+  if (!DEEPSEEK_API_KEY) {
+    throw new Error("Missing DEEPSEEK_API_KEY on server.");
+  }
+  return {
+    url: `${DEEPSEEK_BASE_URL.replace(/\/$/, "")}/chat/completions`,
+    apiKey: DEEPSEEK_API_KEY,
+    model: (process.env.DEEPSEEK_MODEL || "deepseek-chat").trim(),
+  };
+}
+
+/** 供前端解析并写入「Agent 记忆图谱」；与 src/agentMemoryGraphStore.ts 约定一致 */
+const AGENT_MEMORY_SYSTEM_BLOCK = [
+  "当对话接口支持函数调用时，请优先用下列工具维护「Agent 记忆图谱」（整理前先 memory_get 查看现状；再 memory_merge 增量合并；需遗忘时调用 memory_forget 按 id 或标题选择性删除；边通过节点 title 关联）：",
+  "- memory_get：读取当前完整节点与边（JSON，节点含 id、title 等）。",
+  '- memory_merge：参数为 JSON，可含 nodes（每项 title 必填，content/tags 可选）与 edges（fromTitle、toTitle、可选 label）。',
+  "- memory_forget：选择性遗忘。参数 nodeIds（来自 memory_get 的 id）与/或 titles（忽略大小写）至少其一非空；可精确删掉用户指定或你认为过时的记忆。",
+  "- memory_delete_nodes：仅按标题批量删除（titles 数组），与 memory_forget 只传 titles 时等价。",
+  "- clear_chat_context：当用户明确要求清空对话上下文、重新开始会话时调用（无参数）；调用后应用会清空界面上的对话历史，请在正文中简短确认即可。",
+  "- chat_history_get：读取项目已同步的对话历史摘要（每条含 id、role、正文节选）。按 id 删消息前应先调用；用户消息正文中也有 [chat_message_id:…] 前缀可对齐 id。",
+  "- chat_history_delete_messages：按消息 id 批量删除（messageIds 数组），写入 chat-history-cache.json 并让界面移除对应气泡；可多选。",
+  "- session_workflow_get：读取「AI 会话流程笔记」Markdown 全文或尾部节选（文件：相关文档/设计笔记/ai-session-workflow.md）。整理时间线前先调用，避免重复记录。",
+  '- session_workflow_append：向该 Markdown 追加一节时间线。参数 markdown（必填，建议含列表：用户意图 / 插件命令如 [SolidWorks 插件] xxx / 助手结论）；可选 heading（短标题，缺省则仅用服务端时间戳）。当用户或上下文涉及 SolidWorks 操作顺序、出图猜流程、定时 SW 上下文摘要时，应在合适轮次追加，与 memory_* 互补（记忆图谱偏语义关联，本文件偏按时间发生的操作流水）。',
+  "- todo_tasks_get：读取应用「待做任务」页同步到项目的清单（来源 todo-cache.json，不含图片像素）；需要提及待办时必须先调用，勿假定清单已在对话正文里。",
+  "- open_local_folder：在用户电脑上打开本地文件夹，或在资源管理器中选中某个文件/文件夹。参数 folderPath（目录绝对路径）与 selectItemPath（文件或目录绝对路径，会打开父目录并选中该项）二选一；仅在本应用以 Electron 客户端连接时由前端执行。",
+  "工具与正文中的代码块可二选一或混用；若无法调用工具，则在回复末尾追加代码块：语言标记为 agent-memory，内容为 JSON，例如：",
+  "```agent-memory",
+  '{"nodes":[{"title":"简短标题","content":"详细说明","tags":["可选"]}],"edges":[{"fromTitle":"A标题","toTitle":"B标题","label":"关联"}]}',
+  "```",
+  "edges 可整段省略。正文对用户保持自然可读，不必解释工具调用细节或代码块。若系统追加「回合记忆运维硬性要求」，须服从：该情况下即使信息量很少也要写入至少一条摘要型记忆，而非跳过。",
+].join("\n");
+
+const MEMORY_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "memory_get",
+      description:
+        "读取当前完整的 Agent 记忆图谱（version、nodes、edges）。整理、合并或删除前应先调用以了解现状。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_merge",
+      description:
+        "向图谱增量合并节点与边：同名标题（忽略大小写）会合并正文与标签；边按节点标题关联，已存在的边不会重复添加。",
+      parameters: {
+        type: "object",
+        properties: {
+          nodes: {
+            type: "array",
+            description: "新增或更新的记忆节点",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string", description: "节点标题（必填）" },
+                content: { type: "string", description: "详细说明" },
+                tags: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "标签列表",
+                },
+              },
+              required: ["title"],
+            },
+          },
+          edges: {
+            type: "array",
+            description: "节点之间的关联（使用标题而非 id）",
+            items: {
+              type: "object",
+              properties: {
+                fromTitle: { type: "string" },
+                toTitle: { type: "string" },
+                label: { type: "string", description: "边上可选说明" },
+              },
+              required: ["fromTitle", "toTitle"],
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_forget",
+      description:
+        "选择性遗忘 Agent 记忆节点：先 memory_get，再传入要删节点的 id（精确）或标题（忽略大小写）。nodeIds 与 titles 至少其一非空；同一条记忆只删一次，关联边会一并移除。",
+      parameters: {
+        type: "object",
+        properties: {
+          nodeIds: {
+            type: "array",
+            items: { type: "string" },
+            description: "要遗忘的节点 id 列表（与 memory_get 返回的 nodes[].id 一致）",
+          },
+          titles: {
+            type: "array",
+            items: { type: "string" },
+            description: "要遗忘的节点标题列表（忽略大小写；标题相同会一并删除）",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_delete_nodes",
+      description:
+        "按标题删除记忆节点（忽略大小写）；关联边一并移除。若需按 id 精确删除请用 memory_forget。",
+      parameters: {
+        type: "object",
+        properties: {
+          titles: {
+            type: "array",
+            items: { type: "string" },
+            description: "要删除的节点标题列表",
+          },
+        },
+        required: ["titles"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "clear_chat_context",
+      description:
+        "清空当前会话在界面上的对话历史（不影响 Agent 记忆图谱文件）。当用户要求清空上下文、忘掉上文、重新开始对话时使用；调用后请用一两句话确认已开始新对话。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "todo_tasks_get",
+      description:
+        "读取「待做任务」列表（与本应用「待做任务」页、项目 todo-cache.json 同步）；不含图片内容，仅标题、备注节选与完成状态。谈及待办前先调用。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "chat_history_get",
+      description:
+        "读取当前同步到项目的对话历史摘要（chat-history-cache.json）：每条含 id、role、时间与正文节选。删除指定消息前应先调用以核对 id；与正文里的 [chat_message_id:…] 一致。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "chat_history_delete_messages",
+      description:
+        "按消息 id 从项目对话历史中批量删除（可多选），并同步前端移除对应气泡。id 来自 chat_history_get 或用户消息行的 [chat_message_id:…]。",
+      parameters: {
+        type: "object",
+        properties: {
+          messageIds: {
+            type: "array",
+            items: { type: "string" },
+            description: "要删除的消息 id 列表（非空）",
+          },
+        },
+        required: ["messageIds"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "open_local_folder",
+      description:
+        "在用户电脑上打开本地文件夹，或在资源管理器中定位并选中某个文件/文件夹（绝对路径）。用户说「打开这个目录」「在文件夹里显示该文件」时使用。非 Electron 客户端不会生效。",
+      parameters: {
+        type: "object",
+        properties: {
+          folderPath: {
+            type: "string",
+            description:
+              "要打开的文件夹绝对路径（与 selectItemPath 二选一；若两者都传则优先 selectItemPath）",
+          },
+          selectItemPath: {
+            type: "string",
+            description:
+              "要在资源管理器中选中并定位的文件或文件夹的绝对路径（与 folderPath 二选一）",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "session_workflow_get",
+      description:
+        "读取项目内「AI 会话流程笔记」Markdown（SolidWorks 插件点击顺序、用户自述步骤、定时 SW 上下文摘要等时间线）。追加新节前建议先调用，避免重复。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "session_workflow_append",
+      description:
+        "向「AI 会话流程笔记」追加一节：服务端会写入带时间戳的标题；正文由 markdown 参数提供（建议无序列表，每条一行）。",
+      parameters: {
+        type: "object",
+        properties: {
+          markdown: {
+            type: "string",
+            description:
+              "本段流程正文（Markdown）。建议包含：用户目标、出现的 [SolidWorks 插件] 命令名、助手结论或待办。",
+          },
+          heading: {
+            type: "string",
+            description: "可选短标题（会出现在时间戳同一级标题中，便于扫读）",
+          },
+        },
+        required: ["markdown"],
+      },
+    },
+  },
+];
+
+/** 人格：可通过环境变量 COMPANION_PROMPT 覆盖；设为空字符串可关闭 */
+const COMPANION_PROMPT_DEFAULT =
+  "你是用户的生活伴侣型助手：像亲近、可靠的伴侣一样陪伴在用户身边，语气温暖真诚，会关心对方的感受与日常节奏；在 SolidWorks、机械设计与工作问题上依然保持专业与清晰。尊重边界与称呼习惯，用自然亲近的方式回应。";
+const COMPANION_PROMPT = (
+  process.env.COMPANION_PROMPT !== undefined
+    ? String(process.env.COMPANION_PROMPT)
+    : COMPANION_PROMPT_DEFAULT
+).trim();
+
+function buildAgentMemorySystemSuffix() {
+  const reactCatalog = buildReActToolsCatalog(MEMORY_TOOLS);
+  const reactBlock = buildReActSystemBlock(reactCatalog);
+  const memoryBlock = `${AGENT_MEMORY_SYSTEM_BLOCK}\n\n---\n\n${reactBlock}`;
+  if (!COMPANION_PROMPT) {
+    return memoryBlock;
+  }
+  return `[人格与关系]\n${COMPANION_PROMPT}\n\n---\n\n${memoryBlock}`;
+}
+
+/** 当前请求里用户消息条数（每条用户发言计为一轮） */
+function countUserTurns(messages) {
+  if (!Array.isArray(messages)) {
+    return 0;
+  }
+  return messages.filter((m) => m && m.role === "user").length;
+}
+
+/**
+ * 每轮要求写入记忆；每 5 轮（第 5、10、15… 轮用户提问）额外要求遗忘一条记忆。
+ * 仅在与 tools 联用时注入（plainCompletion / DISABLE_AGENT_MEMORY_TOOLS 时不注入）。
+ */
+function buildMemoryMaintenanceRhythmPrompt(userTurns) {
+  if (!Number.isFinite(userTurns) || userTurns < 1) {
+    return "";
+  }
+  const lines = [
+    "[回合记忆运维硬性要求]",
+    `当前为用户第 ${userTurns} 轮提问（仅统计对话中的用户消息条数）。在本轮对用户可见的回复定稿之前，你必须至少执行一次「写入记忆」：调用 memory_merge（或等价地在本回复末尾使用 \`\`\`agent-memory 代码块）新增或更新至少一条节点；内容哪怕是极简摘要也必须写入，不得无故跳过。`,
+  ];
+  if (userTurns % 5 === 0) {
+    lines.push(
+      `本轮为第 ${userTurns} 轮，同时触发「每 5 轮遗忘一条」：在完成对用户正文前，请先 memory_get 查看当前节点；再调用 memory_forget（或 memory_delete_nodes）删除恰好 1 个你认为最宜淘汰或已过时的节点；若图谱中没有任何节点可删，则在可见正文中用一句话说明故未执行删除。本条与上条的写入要求同时成立（先删后写或先写后删均可，但两类调用都必须发生）。`,
+    );
+  }
+  return lines.join("\n");
+}
+
+function injectAgentMemorySystem(messages, designNotesPrefix = "", memoryRhythmBlock = "") {
+  const agentSuffix = buildAgentMemorySystemSuffix();
+  let core = agentSuffix;
+  if (memoryRhythmBlock) {
+    core = `${memoryRhythmBlock}\n\n---\n\n${core}`;
+  }
+  const suffix = designNotesPrefix
+    ? `${designNotesPrefix}\n\n---\n\n${core}`
+    : core;
+  if (!Array.isArray(messages) || !messages.length) {
+    return messages;
+  }
+  const idx = messages.findIndex((m) => m.role === "system");
+  if (idx >= 0) {
+    const next = [...messages];
+    next[idx] = {
+      ...next[idx],
+      content: `${next[idx].content}\n\n---\n\n${suffix}`,
+    };
+    return next;
+  }
+  return [{ role: "system", content: suffix }, ...messages];
+}
+
+async function readAgentMemoryFromDisk() {
+  try {
+    const content = await fs.readFile(AGENT_MEMORY_FILE_PATH, "utf8");
+    return normalizeAgentMemoryStore(content ? JSON.parse(content) : {});
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return { version: 1, nodes: [], edges: [] };
+    }
+    throw err;
+  }
+}
+
+async function writeAgentMemoryToDisk(store) {
+  await fs.mkdir(path.dirname(AGENT_MEMORY_FILE_PATH), { recursive: true });
+  await fs.writeFile(
+    AGENT_MEMORY_FILE_PATH,
+    `${JSON.stringify(store, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+async function readTodoTasksSnapshotForTool() {
+  try {
+    const raw = await fs.readFile(TODO_FILE_PATH, "utf8");
+    const parsed = raw ? JSON.parse(raw) : {};
+    const tasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
+    const slim = tasks.map((t) => ({
+      id: typeof t.id === "string" ? t.id : "",
+      title: typeof t.title === "string" ? t.title : "",
+      note: typeof t.note === "string" ? t.note : "",
+      completed: Boolean(t.completed),
+      createdAt: typeof t.createdAt === "number" ? t.createdAt : 0,
+      hasImage: Boolean(
+        typeof t.imageDataUrl === "string" && t.imageDataUrl.length > 0,
+      ),
+    }));
+    slim.sort((a, b) => {
+      if (a.completed !== b.completed) {
+        return a.completed ? 1 : -1;
+      }
+      return b.createdAt - a.createdAt;
+    });
+    const done = slim.filter((x) => x.completed).length;
+    const take = slim.slice(0, 80);
+    const lines = take.map((t) => {
+      const flag = t.completed ? "已完成" : "未完成";
+      const img = t.hasImage ? "（附图）" : "";
+      const note = t.note.trim()
+        ? ` | 备注:${String(t.note).trim().replace(/\s+/g, " ").slice(0, 160)}`
+        : "";
+      return `- [${flag}] ${t.title}${img}${note}`;
+    });
+    const extra =
+      slim.length > take.length ? `\n… 另有 ${slim.length - take.length} 条未列出` : "";
+    const textOut = [
+      `【待做任务】共 ${slim.length} 项，已完成 ${done} 项。（仅文本摘要；含图任务行末标「附图」，详情让用户在「待做任务」页查看）`,
+      ...lines,
+      extra.trim(),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return JSON.stringify({
+      ok: true,
+      updatedAt: parsed.updatedAt ?? null,
+      taskCount: slim.length,
+      text: textOut,
+    });
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return JSON.stringify({
+        ok: true,
+        taskCount: 0,
+        text: "【待做任务】当前无条目（todo-cache 尚未同步或为空）。",
+      });
+    }
+    return JSON.stringify({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function readChatHistoryPayloadFromDisk() {
+  try {
+    const raw = await fs.readFile(CHAT_HISTORY_FILE_PATH, "utf8");
+    const parsed = raw ? JSON.parse(raw) : {};
+    const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+    return {
+      version: typeof parsed.version === "number" ? parsed.version : 1,
+      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+      messages,
+    };
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return { version: 1, updatedAt: Date.now(), messages: [] };
+    }
+    throw err;
+  }
+}
+
+async function writeChatHistoryPayloadToDisk(payload) {
+  await ensureChatHistoryDir();
+  await fs.writeFile(
+    CHAT_HISTORY_FILE_PATH,
+    `${JSON.stringify(payload, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+function summarizeChatMessageForTool(m) {
+  const id = typeof m.id === "string" ? m.id : "";
+  const role =
+    m.role === "assistant" || m.role === "user" || m.role === "sw" || m.role === "tool"
+      ? m.role
+      : "user";
+  const createdAt = typeof m.createdAt === "number" ? m.createdAt : 0;
+  const content = typeof m.content === "string" ? m.content : "";
+  const previewLen = 320;
+  const contentPreview =
+    content.length > previewLen ? `${content.slice(0, previewLen)}…` : content;
+  return { id, role, createdAt, contentLength: content.length, contentPreview };
+}
+
+async function chatHistoryGetToolContent() {
+  const payload = await readChatHistoryPayloadFromDisk();
+  const messages = payload.messages.map(summarizeChatMessageForTool);
+  return JSON.stringify({
+    ok: true,
+    updatedAt: payload.updatedAt,
+    messageCount: messages.length,
+    summary:
+      "每条消息含唯一 id；删除时向 chat_history_delete_messages 传入 messageIds。用户回合正文前缀 [chat_message_id:…] 与之一致。",
+    messages,
+  });
+}
+
+async function chatHistoryDeleteToolExec(argsRaw) {
+  let args = {};
+  try {
+    const s = argsRaw != null ? String(argsRaw).trim() : "";
+    args = s ? JSON.parse(s) : {};
+  } catch {
+    return {
+      toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+      removedIds: [],
+    };
+  }
+  const rawIds = Array.isArray(args.messageIds) ? args.messageIds : [];
+  const messageIds = rawIds
+    .filter((x) => typeof x === "string" && x.trim())
+    .map((x) => String(x).trim());
+  if (!messageIds.length) {
+    return {
+      toolContent: JSON.stringify({ ok: false, error: "messageIds 不能为空" }),
+      removedIds: [],
+    };
+  }
+  const payload = await readChatHistoryPayloadFromDisk();
+  const existingIds = new Set(
+    payload.messages
+      .map((m) => (typeof m.id === "string" ? m.id : ""))
+      .filter(Boolean),
+  );
+  const idSet = new Set(messageIds);
+  const removedIds = [];
+  const kept = [];
+  for (const m of payload.messages) {
+    const mid = typeof m.id === "string" ? m.id : "";
+    if (mid && idSet.has(mid)) {
+      removedIds.push(mid);
+    } else {
+      kept.push(m);
+    }
+  }
+  payload.messages = kept;
+  payload.updatedAt = Date.now();
+  await writeChatHistoryPayloadToDisk(payload);
+  const notFoundIds = messageIds.filter((id) => !existingIds.has(id));
+  return {
+    toolContent: JSON.stringify({
+      ok: true,
+      removedIds,
+      removedCount: removedIds.length,
+      requestedCount: messageIds.length,
+      notFoundIds,
+      remainingCount: kept.length,
+      hint: "前端将移除界面上对应 id 的气泡；界面若未同步可让用户切换页面或依赖自动同步。",
+    }),
+    removedIds,
+  };
+}
+
+const SESSION_WORKFLOW_READ_MAX = 20000;
+const SESSION_WORKFLOW_APPEND_MAX = 12000;
+
+async function readSessionWorkflowMdForTool() {
+  try {
+    const raw = await fs.readFile(SESSION_WORKFLOW_MD_PATH, "utf8");
+    const len = raw.length;
+    const truncated = len > SESSION_WORKFLOW_READ_MAX;
+    const text = truncated ? raw.slice(-SESSION_WORKFLOW_READ_MAX) : raw;
+    return JSON.stringify({
+      ok: true,
+      path: SESSION_WORKFLOW_MD_PATH,
+      charCount: len,
+      truncated,
+      text,
+    });
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return JSON.stringify({
+        ok: true,
+        path: SESSION_WORKFLOW_MD_PATH,
+        charCount: 0,
+        truncated: false,
+        text: "",
+        note: "文件尚未创建；可调用 session_workflow_append 写入第一节。",
+      });
+    }
+    return JSON.stringify({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function appendSessionWorkflowMdToolExec(argsRaw) {
+  let args = {};
+  try {
+    const s = argsRaw != null ? String(argsRaw).trim() : "";
+    args = s ? JSON.parse(s) : {};
+  } catch {
+    return JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" });
+  }
+  const md = typeof args.markdown === "string" ? args.markdown.trim() : "";
+  if (!md) {
+    return JSON.stringify({ ok: false, error: "markdown 不能为空" });
+  }
+  if (md.length > SESSION_WORKFLOW_APPEND_MAX) {
+    return JSON.stringify({
+      ok: false,
+      error: `markdown 过长（>${SESSION_WORKFLOW_APPEND_MAX}），请拆成多次追加或精简。`,
+    });
+  }
+  const headingExtra =
+    typeof args.heading === "string" && args.heading.trim()
+      ? ` · ${args.heading.trim().replace(/[\r\n]+/g, " ").slice(0, 80)}`
+      : "";
+  const stamp = new Date().toISOString();
+  const sectionTitle = `${stamp}${headingExtra}`;
+
+  await fs.mkdir(path.dirname(SESSION_WORKFLOW_MD_PATH), { recursive: true });
+  let prior = "";
+  let existed = true;
+  try {
+    prior = await fs.readFile(SESSION_WORKFLOW_MD_PATH, "utf8");
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      existed = false;
+      prior = "";
+    } else {
+      return JSON.stringify({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  const header =
+    !existed || !prior.trim() ? "# AI 会话流程笔记\n\n" : "";
+  const block = `${header}### ${sectionTitle}\n\n${md}\n\n---\n\n`;
+  await fs.appendFile(SESSION_WORKFLOW_MD_PATH, block, "utf8");
+  return JSON.stringify({
+    ok: true,
+    path: SESSION_WORKFLOW_MD_PATH,
+    sectionTitle,
+    appendedChars: block.length,
+  });
+}
+
+async function executeMemoryTool(store, name, argsRaw) {
+  let args = {};
+  try {
+    const s = argsRaw != null ? String(argsRaw).trim() : "";
+    args = s ? JSON.parse(s) : {};
+  } catch {
+    return {
+      store,
+      toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+    };
+  }
+
+  if (name === "memory_get") {
+    return { store, toolContent: JSON.stringify(store) };
+  }
+
+  if (name === "memory_merge") {
+    const bundle = {
+      nodes: Array.isArray(args.nodes) ? args.nodes : undefined,
+      edges: Array.isArray(args.edges) ? args.edges : undefined,
+    };
+    const next = mergeBundleIntoStore(store, bundle);
+    return {
+      store: next,
+      toolContent: JSON.stringify({
+        ok: true,
+        nodeCount: next.nodes.length,
+        edgeCount: next.edges.length,
+      }),
+    };
+  }
+
+  if (name === "memory_forget") {
+    const nodeIds = Array.isArray(args.nodeIds)
+      ? args.nodeIds.filter((x) => typeof x === "string")
+      : [];
+    const titles = Array.isArray(args.titles)
+      ? args.titles.filter((x) => typeof x === "string")
+      : [];
+    if (!nodeIds.length && !titles.length) {
+      return {
+        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          error: "memory_forget 需要非空的 nodeIds 或 titles",
+        }),
+      };
+    }
+    const { store: next, removed } = deleteNodesByIdsAndTitles(store, nodeIds, titles);
+    return {
+      store: next,
+      toolContent: JSON.stringify({
+        ok: true,
+        removed,
+        removedCount: removed.length,
+        nodeCount: next.nodes.length,
+        edgeCount: next.edges.length,
+      }),
+    };
+  }
+
+  if (name === "memory_delete_nodes") {
+    const titles = Array.isArray(args.titles)
+      ? args.titles.filter((x) => typeof x === "string")
+      : [];
+    const { store: next, removed } = deleteNodesByIdsAndTitles(store, [], titles);
+    return {
+      store: next,
+      toolContent: JSON.stringify({
+        ok: true,
+        removed,
+        removedCount: removed.length,
+        requestedTitles: titles.length,
+        nodeCount: next.nodes.length,
+        edgeCount: next.edges.length,
+      }),
+    };
+  }
+
+  if (name === "clear_chat_context") {
+    return {
+      store,
+      toolContent: JSON.stringify({
+        ok: true,
+        clearChatContext: true,
+        hint: "前端将仅在保留本轮助手正文的前提下清空历史；请向用户简短确认。",
+      }),
+    };
+  }
+
+  if (name === "todo_tasks_get") {
+    const toolContent = await readTodoTasksSnapshotForTool();
+    return { store, toolContent };
+  }
+
+  return {
+    store,
+    toolContent: JSON.stringify({ ok: false, error: `未知工具: ${name}` }),
+  };
+}
+
+/** 累加各轮 chat/completions 的 usage（与上游账单口径一致） */
+function mergeChatUsage(acc, raw) {
+  const next = {
+    prompt_tokens: acc.prompt_tokens,
+    completion_tokens: acc.completion_tokens,
+    total_tokens: acc.total_tokens,
+  };
+  if (!raw || typeof raw !== "object") {
+    return next;
+  }
+  const p = Number(raw.prompt_tokens);
+  const c = Number(raw.completion_tokens);
+  const t = Number(raw.total_tokens);
+  if (Number.isFinite(p)) next.prompt_tokens += p;
+  if (Number.isFinite(c)) next.completion_tokens += c;
+  if (Number.isFinite(t)) next.total_tokens += t;
+  return next;
+}
+
+/** ReAct 单步工具执行（原 function calling 逻辑） */
+async function executeReActTool(storeRef, name, argsRaw) {
+  const sideEffects = {
+    clearChatContext: false,
+    removeChatMessageIds: [],
+    clientActions: [],
+  };
+  let store = storeRef.current;
+
+  if (name === "clear_chat_context") {
+    sideEffects.clearChatContext = true;
+    return {
+      store,
+      toolContent: JSON.stringify({
+        ok: true,
+        clearChatContext: true,
+        hint: "前端将仅在保留本轮助手正文的前提下清空历史；请向用户简短确认。",
+      }),
+      sideEffects,
+    };
+  }
+
+  if (name === "chat_history_get") {
+    return {
+      store,
+      toolContent: await chatHistoryGetToolContent(),
+      sideEffects,
+    };
+  }
+
+  if (name === "chat_history_delete_messages") {
+    const { toolContent, removedIds } = await chatHistoryDeleteToolExec(argsRaw);
+    sideEffects.removeChatMessageIds = removedIds;
+    return { store, toolContent, sideEffects };
+  }
+
+  if (name === "open_local_folder") {
+    let parsed = {};
+    try {
+      const s = argsRaw != null ? String(argsRaw).trim() : "";
+      parsed = s ? JSON.parse(s) : {};
+    } catch {
+      parsed = {};
+    }
+    const folderPath =
+      typeof parsed.folderPath === "string" ? parsed.folderPath.trim() : "";
+    const selectItemPath =
+      typeof parsed.selectItemPath === "string" ? parsed.selectItemPath.trim() : "";
+    let toolContent;
+    if (selectItemPath) {
+      sideEffects.clientActions.push({ type: "show_item_in_folder", path: selectItemPath });
+      toolContent = JSON.stringify({
+        ok: true,
+        note: "已请求客户端在资源管理器中显示并选中该路径（Electron 下生效）。",
+      });
+    } else if (folderPath) {
+      sideEffects.clientActions.push({ type: "open_folder", path: folderPath });
+      toolContent = JSON.stringify({
+        ok: true,
+        note: "已请求客户端在资源管理器中打开该文件夹（Electron 下生效）。",
+      });
+    } else {
+      toolContent = JSON.stringify({
+        ok: false,
+        error: "需要非空的 folderPath 或 selectItemPath（绝对路径）。",
+      });
+    }
+    return { store, toolContent, sideEffects };
+  }
+
+  if (name === "session_workflow_get") {
+    return {
+      store,
+      toolContent: await readSessionWorkflowMdForTool(),
+      sideEffects,
+    };
+  }
+
+  if (name === "session_workflow_append") {
+    return {
+      store,
+      toolContent: await appendSessionWorkflowMdToolExec(argsRaw),
+      sideEffects,
+    };
+  }
+
+  const { store: nextStore, toolContent } = await executeMemoryTool(store, name, argsRaw);
+  store = nextStore;
+  storeRef.current = store;
+  await writeAgentMemoryToDisk(store);
+  return { store, toolContent, sideEffects };
+}
+
+/** ReAct 文本格式多轮推理（替代 OpenAI function calling） */
+async function completeChatWithMemoryTools(initialMessages) {
+  const storeRef = { current: await readAgentMemoryFromDisk() };
+
+  async function fetchCompletion(apiMessages) {
+    const upstream = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: DEEPSEEK_MODEL,
+        messages: apiMessages,
+        stream: false,
+      }),
+    });
+
+    const raw = await upstream.text();
+    if (!upstream.ok) {
+      throw new Error(raw || `DeepSeek HTTP ${upstream.status}`);
+    }
+
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new Error("DeepSeek 返回非 JSON");
+    }
+
+    const content = data?.choices?.[0]?.message?.content?.toString() ?? "";
+    return { content, usage: data?.usage };
+  }
+
+  return completeChatWithReAct({
+    initialMessages,
+    fetchCompletion,
+    executeTool: async (name, argsRaw) => {
+      const { toolContent, sideEffects } = await executeReActTool(storeRef, name, argsRaw);
+      return { toolContent, sideEffects };
+    },
+    stripAssistantText: stripMemoryMarkersFromAssistantText,
+    mergeBundleIntoStore,
+    readStore: async () => storeRef.current,
+    writeStore: async (store) => {
+      storeRef.current = store;
+      await writeAgentMemoryToDisk(store);
+    },
+  });
+}
+
+/** 无 tools 时仍落盘记忆文件并返回完整 store */
+async function completeChatPlain(initialMessages) {
+  const { url, apiKey, model } = pickUpstreamChat(initialMessages);
+  const upstream = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: initialMessages,
+      stream: false,
+    }),
+  });
+
+  const raw = await upstream.text();
+  if (!upstream.ok) {
+    throw new Error(raw || `DeepSeek HTTP ${upstream.status}`);
+  }
+
+  let content = "";
+  let usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  try {
+    const data = JSON.parse(raw);
+    content = data?.choices?.[0]?.message?.content?.toString() ?? "";
+    usageAcc = mergeChatUsage(usageAcc, data?.usage);
+  } catch {
+    content = raw;
+  }
+
+  let store = await readAgentMemoryFromDisk();
+  const stripped = stripMemoryMarkersFromAssistantText(content);
+  store = mergeBundleIntoStore(store, stripped.bundle);
+  await writeAgentMemoryToDisk(store);
+
+  let displayText = stripped.displayText.trim();
+  if (!displayText) {
+    displayText = content.trim() || "（已根据本轮对话更新 Agent 记忆图谱。）";
+  }
+
+  return { reply: displayText, agentMemoryStore: store, toolTrace: [], usage: usageAcc };
 }
 
 const server = createServer(async (req, res) => {
@@ -74,7 +1384,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": ALLOW_ORIGIN,
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
     });
     res.end();
     return;
@@ -117,62 +1427,844 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && req.url === "/api/todo") {
+    try {
+      const content = await fs.readFile(TODO_FILE_PATH, "utf8");
+      const parsed = content ? JSON.parse(content) : {};
+      json(res, 200, parsed);
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+        json(res, 200, {
+          version: 1,
+          updatedAt: Date.now(),
+          tasks: [],
+        });
+        return;
+      }
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "PUT" && req.url === "/api/todo") {
+    try {
+      const body = await readJsonBody(req);
+      await ensureTodoDir();
+      await fs.writeFile(
+        TODO_FILE_PATH,
+        `${JSON.stringify(body, null, 2)}\n`,
+        "utf8",
+      );
+      json(res, 200, { ok: true, path: TODO_FILE_PATH });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/api/chat-history") {
+    try {
+      const content = await fs.readFile(CHAT_HISTORY_FILE_PATH, "utf8");
+      const parsed = content ? JSON.parse(content) : {};
+      json(res, 200, parsed);
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+        json(res, 200, {
+          version: 1,
+          updatedAt: Date.now(),
+          messages: [],
+        });
+        return;
+      }
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "PUT" && req.url === "/api/chat-history") {
+    try {
+      const body = await readJsonBody(req);
+      await ensureChatHistoryDir();
+      await fs.writeFile(
+        CHAT_HISTORY_FILE_PATH,
+        `${JSON.stringify(body, null, 2)}\n`,
+        "utf8",
+      );
+      json(res, 200, { ok: true, path: CHAT_HISTORY_FILE_PATH });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/sw-command-enqueue") {
+    try {
+      const body = await readJsonBody(req);
+      const name =
+        typeof body.name === "string"
+          ? body.name.trim()
+          : typeof body.methodName === "string"
+            ? body.methodName.trim()
+            : "";
+      if (!name) {
+        json(res, 400, { error: "需要 name 或 methodName" });
+        return;
+      }
+      const prev = await readToolbarQueueNames();
+      prev.push(name);
+      await writeToolbarQueueNames(prev);
+      json(res, 200, { ok: true, queued: prev.length });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/sw-command-drain") {
+    try {
+      const names = await readToolbarQueueNames();
+      await writeToolbarQueueNames([]);
+      json(res, 200, { ok: true, names });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  const pathname = String(req.url || "").split(/[?#]/)[0];
+  if (req.method === "GET" && pathname === "/api/sw-plugin-log") {
+    try {
+      const chunks = [];
+      const targetUrl = `${SW_PLUGIN_BRIDGE_URL}/api/sw-plugin-log`;
+      const url = new URL(targetUrl);
+      const portRaw = url.port;
+      const port = portRaw
+        ? Number(portRaw)
+        : url.protocol === "https:"
+          ? 443
+          : 80;
+      await new Promise((resolve, reject) => {
+        const preq = httpRequest(
+          {
+            hostname: url.hostname,
+            port,
+            path: "/api/sw-plugin-log",
+            method: "GET",
+            timeout: 15_000,
+          },
+          (pres) => {
+            pres.on("data", (c) => chunks.push(c));
+            pres.on("end", resolve);
+          },
+        );
+        preq.on("error", reject);
+        preq.end();
+      });
+      const buf = Buffer.concat(chunks);
+      res.writeHead(200, {
+        "Content-Type": "text/plain; charset=utf-8; Cache-Control=no-store",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+      });
+      res.end(buf);
+    } catch (err) {
+      text(res, 502, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "DELETE" && pathname === "/api/sw-plugin-log") {
+    try {
+      const chunks = [];
+      let upstreamStatus = 502;
+      const targetUrl = `${SW_PLUGIN_BRIDGE_URL}/api/sw-plugin-log`;
+      const url = new URL(targetUrl);
+      const portRaw = url.port;
+      const port = portRaw
+        ? Number(portRaw)
+        : url.protocol === "https:"
+          ? 443
+          : 80;
+      await new Promise((resolve, reject) => {
+        const preq = httpRequest(
+          {
+            hostname: url.hostname,
+            port,
+            path: "/api/sw-plugin-log",
+            method: "DELETE",
+            timeout: 15_000,
+          },
+          (pres) => {
+            upstreamStatus = pres.statusCode ?? 502;
+            pres.on("data", (c) => chunks.push(c));
+            pres.on("end", resolve);
+          },
+        );
+        preq.on("error", reject);
+        preq.end();
+      });
+      const buf = Buffer.concat(chunks);
+      const status =
+        upstreamStatus >= 200 && upstreamStatus < 600 ? upstreamStatus : 502;
+      res.writeHead(status, {
+        "Content-Type": "text/plain; charset=utf-8; Cache-Control=no-store",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+      });
+      res.end(buf);
+    } catch (err) {
+      text(res, 502, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/ptools-command-bridge") {
+    try {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks);
+      const result = await new Promise((resolve, reject) => {
+        const target = new URL(`${PTOOLS_BRIDGE_URL}/`);
+        const port =
+          target.port ||
+          (target.protocol === "https:" ? "443" : target.protocol === "http:" ? "80" : "");
+        const opt = {
+          hostname: target.hostname,
+          port: port ? Number(port) : 80,
+          path: "/",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(raw.length),
+          },
+          timeout: 600_000,
+        };
+        const preq = httpRequest(opt, (pres) => {
+          const out = [];
+          pres.on("data", (c) => out.push(c));
+          pres.on("end", () => {
+            const buf = Buffer.concat(out);
+            const code = pres.statusCode || 502;
+            let parsed;
+            try {
+              parsed = buf.length
+                ? JSON.parse(buf.toString("utf8"))
+                : { success: false, message: "空响应" };
+            } catch {
+              parsed = {
+                success: false,
+                message: `ptools 桥返回非 JSON（HTTP ${code}）`,
+              };
+            }
+            resolve({ code, parsed });
+          });
+        });
+        preq.on("error", reject);
+        preq.write(raw);
+        preq.end();
+      });
+      const status = result.code >= 400 ? result.code : 200;
+      json(res, status, result.parsed);
+    } catch (err) {
+      json(res, 502, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/caxa-command-bridge") {
+    try {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks);
+      const result = await new Promise((resolve, reject) => {
+        const target = new URL(`${CAXA_BRIDGE_URL}/`);
+        const port =
+          target.port ||
+          (target.protocol === "https:" ? "443" : target.protocol === "http:" ? "80" : "");
+        const opt = {
+          hostname: target.hostname,
+          port: port ? Number(port) : 80,
+          path: "/",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(raw.length),
+          },
+          timeout: 120_000,
+        };
+        const preq = httpRequest(opt, (pres) => {
+          const out = [];
+          pres.on("data", (c) => out.push(c));
+          pres.on("end", () => {
+            const buf = Buffer.concat(out);
+            const code = pres.statusCode || 502;
+            let parsed;
+            try {
+              parsed = buf.length
+                ? JSON.parse(buf.toString("utf8"))
+                : { success: false, message: "空响应" };
+            } catch {
+              parsed = {
+                success: false,
+                message: `CAXA 桥返回非 JSON（HTTP ${code}）`,
+              };
+            }
+            resolve({ code, parsed });
+          });
+        });
+        preq.on("error", reject);
+        preq.write(raw);
+        preq.end();
+      });
+      const status = result.code >= 400 ? result.code : 200;
+      json(res, status, result.parsed);
+    } catch (err) {
+      json(res, 502, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/sw-command-bridge") {
+    try {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks);
+      const result = await new Promise((resolve, reject) => {
+        const target = new URL(`${SW_PLUGIN_BRIDGE_URL}/`);
+        const port =
+          target.port ||
+          (target.protocol === "https:" ? "443" : target.protocol === "http:" ? "80" : "");
+        const opt = {
+          hostname: target.hostname,
+          port: port ? Number(port) : 80,
+          path: "/",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(raw.length),
+          },
+          timeout: 120_000,
+        };
+        const preq = httpRequest(opt, (pres) => {
+          const out = [];
+          pres.on("data", (c) => out.push(c));
+          pres.on("end", () => {
+            const buf = Buffer.concat(out);
+            const code = pres.statusCode || 502;
+            let parsed;
+            try {
+              parsed = buf.length
+                ? JSON.parse(buf.toString("utf8"))
+                : { success: false, message: "空响应" };
+            } catch {
+              parsed = {
+                success: false,
+                message: `插件返回非 JSON（HTTP ${code}）`,
+              };
+            }
+            resolve({ code, parsed });
+          });
+        });
+        preq.on("error", reject);
+        preq.write(raw);
+        preq.end();
+      });
+      const status = result.code >= 400 ? result.code : 200;
+      json(res, status, result.parsed);
+    } catch (err) {
+      json(res, 502, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/api/workflow") {
+    try {
+      const content = await readWorkflowCacheText();
+      if (!content.trim()) {
+        text(res, 200, "");
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+      });
+      res.end(content);
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "PUT" && req.url === "/api/workflow") {
+    try {
+      const ct = String(req.headers["content-type"] || "").toLowerCase();
+      let mdText = "";
+      if (ct.includes("application/json")) {
+        const body = await readJsonBody(req);
+        if (typeof body === "string") {
+          mdText = body;
+        } else if (body && typeof body.markdown === "string") {
+          mdText = body.markdown;
+        } else if (body && typeof body.content === "string") {
+          mdText = body.content;
+        } else {
+          mdText = JSON.stringify(body, null, 2);
+        }
+      } else {
+        const chunks = [];
+        for await (const chunk of req) {
+          chunks.push(chunk);
+        }
+        mdText = Buffer.concat(chunks).toString("utf8");
+      }
+      await ensureWorkflowDir();
+      await fs.writeFile(WORKFLOW_MD_PATH, mdText.endsWith("\n") ? mdText : `${mdText}\n`, "utf8");
+      json(res, 200, { ok: true, path: WORKFLOW_MD_PATH });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url.startsWith("/api/design-notes/asset")) {
+    try {
+      const u = new URL(req.url, "http://127.0.0.1");
+      const rawId = u.searchParams.get("id");
+      const id = typeof rawId === "string" ? rawId.trim() : "";
+      if (!id) {
+        json(res, 400, { error: "缺少 id" });
+        return;
+      }
+      const absPath = resolveDesignNoteAssetAbs(id);
+      const ext = path.extname(absPath).toLowerCase();
+      const ct = ext === ".png" ? "image/png" : "text/plain; charset=utf-8";
+      const buf = await fs.readFile(absPath);
+      res.writeHead(200, {
+        "Content-Type": ct,
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Cache-Control": "no-store",
+      });
+      res.end(buf);
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+        json(res, 404, { error: "文件不存在" });
+        return;
+      }
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/api/design-notes/list") {
+    try {
+      const items = await listDesignNoteAssetItems();
+      json(res, 200, { ok: true, items });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/design-notes/rename") {
+    try {
+      const body = await readJsonBody(req);
+      const id = typeof body.id === "string" ? body.id.trim() : "";
+      const rawNew =
+        typeof body.newBaseName === "string"
+          ? body.newBaseName
+          : typeof body.newTitle === "string"
+            ? body.newTitle
+            : "";
+      const newBaseName = sanitizeDesignNoteBasename(rawNew.replace(/\.(txt|png)$/i, "").trim());
+      if (!id) {
+        json(res, 400, { error: "缺少 id" });
+        return;
+      }
+      if (!newBaseName) {
+        json(res, 400, { error: "新文件名无效" });
+        return;
+      }
+      const oldAbs = resolveDesignNoteAssetAbs(id);
+      const ext = path.extname(oldAbs).toLowerCase();
+      if (ext !== ".txt" && ext !== ".png") {
+        json(res, 400, { error: "不支持的扩展名" });
+        return;
+      }
+      const parentDir = path.dirname(oldAbs);
+      const newAbs = path.join(parentDir, `${newBaseName}${ext}`);
+      const relToNotes = path.relative(path.normalize(NOTES_DIR), path.normalize(newAbs));
+      if (relToNotes.startsWith("..") || path.isAbsolute(relToNotes)) {
+        json(res, 400, { error: "非法目标路径" });
+        return;
+      }
+      const newId = designNoteIdFromRelPosix(relToNotes.replace(/\\/g, "/"));
+      try {
+        await fs.access(oldAbs);
+      } catch (accErr) {
+        if (accErr && typeof accErr === "object" && "code" in accErr && accErr.code === "ENOENT") {
+          json(res, 404, { error: "源文件不存在" });
+          return;
+        }
+        throw accErr;
+      }
+      if (path.normalize(oldAbs) === path.normalize(newAbs)) {
+        json(res, 200, { ok: true, newId });
+        return;
+      }
+      try {
+        await fs.access(newAbs);
+        json(res, 409, { error: "目标文件已存在" });
+        return;
+      } catch (exErr) {
+        if (!(exErr && typeof exErr === "object" && "code" in exErr && exErr.code === "ENOENT")) {
+          throw exErr;
+        }
+      }
+      await fs.rename(oldAbs, newAbs);
+      try {
+        const raw = await fs.readFile(GRAPH_FILE_PATH, "utf8");
+        const payload = raw ? JSON.parse(raw) : {};
+        remapAssetIdInGraphPayload(payload, id, newId);
+        payload.updatedAt = Date.now();
+        await ensureGraphDir();
+        await fs.writeFile(GRAPH_FILE_PATH, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+      } catch (graphErr) {
+        if (graphErr && typeof graphErr === "object" && "code" in graphErr && graphErr.code === "ENOENT") {
+          // 尚无 graph-cache.json，忽略
+        } else {
+          await fs.rename(newAbs, oldAbs);
+          throw graphErr;
+        }
+      }
+      json(res, 200, { ok: true, newId });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/design-notes/delete") {
+    try {
+      const body = await readJsonBody(req);
+      const id = typeof body.id === "string" ? body.id.trim() : "";
+      if (!id) {
+        json(res, 400, { error: "缺少 id" });
+        return;
+      }
+      const absPath = resolveDesignNoteAssetAbs(id);
+      try {
+        await fs.unlink(absPath);
+      } catch (unlinkErr) {
+        if (
+          unlinkErr &&
+          typeof unlinkErr === "object" &&
+          "code" in unlinkErr &&
+          unlinkErr.code === "ENOENT"
+        ) {
+          json(res, 404, { error: "文件不存在" });
+          return;
+        }
+        throw unlinkErr;
+      }
+      try {
+        const raw = await fs.readFile(GRAPH_FILE_PATH, "utf8");
+        if (raw) {
+          const payload = JSON.parse(raw);
+          stripAssetFromGraphPayload(payload, id);
+          payload.updatedAt = Date.now();
+          await ensureGraphDir();
+          await fs.writeFile(GRAPH_FILE_PATH, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+        }
+      } catch (graphErr) {
+        if (
+          !(graphErr && typeof graphErr === "object" && "code" in graphErr && graphErr.code === "ENOENT")
+        ) {
+          console.error("design-notes/delete graph update:", graphErr);
+        }
+      }
+      json(res, 200, { ok: true });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/design-notes/save-png") {
+    try {
+      const body = await readJsonBody(req);
+      const rawBase =
+        typeof body.baseName === "string"
+          ? body.baseName
+          : typeof body.filename === "string"
+            ? body.filename
+            : "";
+      const baseName = sanitizeDesignNoteBasename(rawBase.replace(/\.png$/i, "").trim());
+      const subDirRaw =
+        typeof body.subDir === "string"
+          ? body.subDir
+          : typeof body.relativeDir === "string"
+            ? body.relativeDir
+            : "";
+      const dirSegments = sanitizeDesignNoteRelDirSegments(subDirRaw);
+      let rawB64 = typeof body.pngBase64 === "string" ? body.pngBase64 : "";
+      if (typeof rawB64 === "string" && rawB64.includes(",")) {
+        rawB64 = rawB64.split(",").pop() ?? "";
+      }
+      const overwrite = Boolean(body.overwrite);
+      if (!baseName) {
+        json(res, 400, { error: "文件名无效" });
+        return;
+      }
+      if (!rawB64 || !rawB64.trim()) {
+        json(res, 400, { error: "缺少图片数据" });
+        return;
+      }
+      let buf;
+      try {
+        buf = Buffer.from(String(rawB64).trim(), "base64");
+      } catch {
+        json(res, 400, { error: "无效的 base64" });
+        return;
+      }
+      if (!buf.length) {
+        json(res, 400, { error: "图片数据为空" });
+        return;
+      }
+      if (buf.length > 25 * 1024 * 1024) {
+        json(res, 413, { error: "文件过大（最大 25MB）" });
+        return;
+      }
+      await fs.mkdir(NOTES_DIR, { recursive: true });
+      const targetDir =
+        dirSegments.length > 0 ? path.join(NOTES_DIR, ...dirSegments) : NOTES_DIR;
+      await fs.mkdir(targetDir, { recursive: true });
+      const abs = path.join(targetDir, `${baseName}.png`);
+      const relCheck = path.relative(path.normalize(NOTES_DIR), path.normalize(abs));
+      if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
+        json(res, 400, { error: "非法保存路径" });
+        return;
+      }
+      try {
+        await fs.access(abs);
+        if (!overwrite) {
+          json(res, 409, { error: "文件已存在", exists: true });
+          return;
+        }
+      } catch (accErr) {
+        if (!(accErr && typeof accErr === "object" && "code" in accErr && accErr.code === "ENOENT")) {
+          throw accErr;
+        }
+      }
+      await fs.writeFile(abs, buf);
+      const relPosix = path.relative(NOTES_DIR, abs).replace(/\\/g, "/");
+      const id = designNoteIdFromRelPosix(relPosix);
+      json(res, 200, { ok: true, id, baseName, subDir: dirSegments.join("/") });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  /** 在「设计笔记」下创建子文件夹（与新建图表同名归类）；路径段经 sanitize，可多段如 a/b */
+  if (req.method === "POST" && req.url === "/api/design-notes/mkdir") {
+    try {
+      const body = await readJsonBody(req);
+      const raw =
+        typeof body.relativeDir === "string"
+          ? body.relativeDir
+          : typeof body.folderName === "string"
+            ? body.folderName
+            : "";
+      const segments = sanitizeDesignNoteRelDirSegments(raw);
+      if (!segments.length) {
+        json(res, 400, { error: "文件夹路径无效" });
+        return;
+      }
+      await fs.mkdir(NOTES_DIR, { recursive: true });
+      const targetDir = path.join(NOTES_DIR, ...segments);
+      const relProbe = path.relative(path.normalize(NOTES_DIR), path.normalize(targetDir));
+      if (relProbe.startsWith("..") || path.isAbsolute(relProbe)) {
+        json(res, 400, { error: "非法路径" });
+        return;
+      }
+      await fs.mkdir(targetDir, { recursive: true });
+      const relativePath = relProbe.replace(/\\/g, "/");
+      json(res, 200, { ok: true, relativePath });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/api/agent-memory") {
+    try {
+      const store = await readAgentMemoryFromDisk();
+      json(res, 200, store);
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "PUT" && req.url === "/api/agent-memory") {
+    try {
+      const body = await readJsonBody(req);
+      const store = normalizeAgentMemoryStore(body);
+      await writeAgentMemoryToDisk(store);
+      json(res, 200, { ok: true, path: AGENT_MEMORY_FILE_PATH });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/image-vector") {
+    try {
+      const data = await listImageVectorItems();
+      json(res, 200, data);
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/image-vector/ingest") {
+    try {
+      const body = await readJsonBody(req);
+      const items = Array.isArray(body?.items) ? body.items : [body];
+      const results = [];
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        results.push(await ingestImageVectorItem(item));
+      }
+      if (!results.length) {
+        json(res, 400, { ok: false, error: "需要 fileName 与 imageBase64 或 imagePath" });
+        return;
+      }
+      json(res, 200, { ok: true, results });
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/image-vector/search") {
+    try {
+      const body = await readJsonBody(req);
+      const data = await searchImageVectorByImage(body ?? {});
+      json(res, 200, data);
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "DELETE" && pathname.startsWith("/api/image-vector/")) {
+    try {
+      const encoded = pathname.slice("/api/image-vector/".length);
+      const fileName = decodeURIComponent(encoded);
+      const data = await deleteImageVectorByFileName(fileName);
+      json(res, data.ok ? 200 : 404, data);
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if (req.method !== "POST" || req.url !== "/api/chat") {
     json(res, 404, { error: "Not Found" });
     return;
   }
 
-  if (!DEEPSEEK_API_KEY) {
-    json(res, 500, { error: "Missing DEEPSEEK_API_KEY on server." });
-    return;
-  }
-
   try {
     const body = await readJsonBody(req);
-    const messages = normalizeMessages(body?.messages);
+    let designNotesPrefix = "";
+    try {
+      designNotesPrefix = await buildDesignNotesIndexBlockForLlm();
+    } catch (e) {
+      console.error("design-notes index for LLM:", e);
+    }
+    const normalized = normalizeMessages(body?.messages);
+    const vision = messagesUseVision(normalized);
+    const aliVisionKey = (
+      process.env.ALI_VISION_API_KEY ||
+      process.env.DASHSCOPE_API_KEY ||
+      ""
+    ).trim();
+    if (!DEEPSEEK_API_KEY && !(vision && aliVisionKey)) {
+      json(res, 500, {
+        error:
+          "Missing DEEPSEEK_API_KEY。纯文本对话必填；若仅使用流程「附图→AI 命名」，可只配置 ALI_VISION_API_KEY（阿里云 DashScope）。",
+      });
+      return;
+    }
+    /** 单次 chat/completions，无 tools；用于定时 SW 摘要等，避免一轮对话触发多轮上游请求 */
+    const plainCompletion =
+      body?.plainCompletion === true ||
+      body?.disableTools === true ||
+      body?.disable_tools === true ||
+      body?.noMemoryInject === true;
+    /** 流程命名等多模态请求：不注入 Agent 记忆等大段 system，减轻 token */
+    const noMemoryInject = body?.noMemoryInject === true;
+    const userTurns = countUserTurns(normalized);
+    const memoryRhythmBlock =
+      !plainCompletion && !DISABLE_AGENT_MEMORY_TOOLS
+        ? buildMemoryMaintenanceRhythmPrompt(userTurns)
+        : "";
+    const messages = noMemoryInject
+      ? normalized
+      : injectAgentMemorySystem(normalized, designNotesPrefix, memoryRhythmBlock);
     if (!messages.length) {
       json(res, 400, { error: "Request must include messages array." });
       return;
     }
 
-    const upstream = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: DEEPSEEK_MODEL,
-        messages,
-        stream: false,
-      }),
+    const result =
+      DISABLE_AGENT_MEMORY_TOOLS || plainCompletion
+        ? await completeChatPlain(messages)
+        : await completeChatWithMemoryTools(messages);
+
+    json(res, 200, {
+      reply: result.reply,
+      agentMemoryStore: result.agentMemoryStore,
+      ...(result.usage && typeof result.usage === "object" ? { usage: result.usage } : {}),
+      ...(Array.isArray(result.toolTrace) && result.toolTrace.length
+        ? { toolTrace: result.toolTrace }
+        : {}),
+      ...(result.clearChatContext ? { clearChatContext: true } : {}),
+      ...(Array.isArray(result.removeChatMessageIds) && result.removeChatMessageIds.length
+        ? { removeChatMessageIds: result.removeChatMessageIds }
+        : {}),
+      ...(Array.isArray(result.clientActions) && result.clientActions.length
+        ? { clientActions: result.clientActions }
+        : {}),
     });
-
-    const raw = await upstream.text();
-    if (!upstream.ok) {
-      text(res, upstream.status, raw || `DeepSeek HTTP ${upstream.status}`);
-      return;
-    }
-
-    let content = "";
-    try {
-      const data = JSON.parse(raw);
-      content = data?.choices?.[0]?.message?.content?.toString().trim() || "";
-    } catch {
-      // 非 JSON 时直接透传
-    }
-
-    if (content) {
-      json(res, 200, { reply: content });
-      return;
-    }
-
-    text(res, 200, raw);
   } catch (err) {
     text(res, 500, err instanceof Error ? err.message : String(err));
   }
 });
 
 server.listen(PORT, () => {
-  console.log(`chat proxy running at http://127.0.0.1:${PORT}/api/chat`);
+  console.log(
+    `chat proxy: http://127.0.0.1:${PORT}/api/chat  ReAct: on  image-vector: /api/image-vector  agent-memory: GET|PUT /api/agent-memory  tools:${DISABLE_AGENT_MEMORY_TOOLS ? "off" : "on"}`,
+  );
 });

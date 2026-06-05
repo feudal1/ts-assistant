@@ -1,379 +1,759 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ChangeEventHandler,
+  type ClipboardEvent,
 } from "react";
 import {
-  CATEGORIES,
   emptyProjectItem,
+  emptyWorkflowOrder,
   type WorkProjectItem,
+  type WorkflowOrder,
 } from "./types";
+import { getElectronApi, isElectron } from "./electronApi";
+import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 import { loadState, saveState } from "./storage";
 import { parseWorkProjectsXml, serializeWorkProjectsXml } from "./xmlCodec";
+import {
+  defaultWorkflowMarkdown,
+  mergeOrderFlowAtIndex,
+  mergeSwProjectIntoPayload,
+  parseWorkflowMarkdownOrJson,
+  serializeOrderFlowMarkdown,
+  serializeWorkflowMarkdown,
+  type WorkflowMdPayload,
+} from "./workflowMdCodec";
+import {
+  deleteWorkflowOrderImageFile,
+  diskIdFromRef,
+  migrateInlineWorkflowImagesToDisk,
+  openImagePreviewWindow,
+  persistWorkflowOrderImagesFromFiles,
+  resolveWorkflowImageDataUrl,
+  resolveWorkflowImageDisplayUrl,
+} from "./workflowOrderImages";
 
-const PLUGIN_XML_RELATIVE = String.raw`SolidWorksAddinStudy\work_projects.xml`;
-const PLUGIN_SHARED_JSON = String.raw`SolidWorksAddinStudy\shared_work_project.json`;
-const DEFAULT_XML_FILENAME = "work_projects.xml";
+const WORKFLOW_API_URL = import.meta.env.VITE_WORKFLOW_API_URL?.trim() ?? "";
+const MAX_ORDER_IMAGE_BYTES = 8 * 1024 * 1024;
 
-function initialLocalState(): {
-  projects: WorkProjectItem[];
-  selectedIndex: number;
-  addressReadMode: boolean;
-} {
-  const loaded = loadState();
-  if (loaded?.projects?.length) {
-    let idx = loaded.selectedIndex;
-    if (idx < 0 || idx >= loaded.projects.length) idx = 0;
-    return {
-      projects: loaded.projects,
-      selectedIndex: idx,
-      addressReadMode: !!loaded.addressReadMode,
-    };
-  }
-  return { projects: [], selectedIndex: -1, addressReadMode: false };
+type EditorTab = "doc" | "flow";
+
+function getWorkflowApiUrl() {
+  if (WORKFLOW_API_URL) return WORKFLOW_API_URL;
+  const chatApiUrl = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
+  if (!chatApiUrl) return "";
+  return chatApiUrl.replace(/\/api\/chat$/i, "/api/workflow");
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      void window.prompt("复制以下路径（Ctrl+C）：", text);
-      return true;
-    } catch {
-      return false;
-    }
+function clampIndex(index: number, length: number): number {
+  if (length <= 0) return 0;
+  return Math.max(0, Math.min(index, length - 1));
+}
+
+function initialPayload(): WorkflowMdPayload {
+  return parseWorkflowMarkdownOrJson(defaultWorkflowMarkdown())!;
+}
+
+function buildProjectFromSwResponse(
+  xmlText: string,
+  assemblyPathFromRes: string | undefined,
+): WorkProjectItem {
+  const trimmed = xmlText.trim();
+  if (!trimmed) {
+    const ap = typeof assemblyPathFromRes === "string" ? assemblyPathFromRes.trim() : "";
+    return { ...emptyProjectItem("未命名项目"), ProjectAssemblyPath: ap };
   }
+  const list = parseWorkProjectsXml(trimmed);
+  const base =
+    list.length > 0
+      ? {
+          ...list[0]!,
+          ProjectAssemblyPath:
+            (list[0]!.ProjectAssemblyPath ?? "").trim() ||
+            (typeof assemblyPathFromRes === "string" ? assemblyPathFromRes.trim() : ""),
+        }
+      : emptyProjectItem("未命名项目");
+  const ap =
+    (base.ProjectAssemblyPath ?? "").trim() ||
+    (typeof assemblyPathFromRes === "string" ? assemblyPathFromRes.trim() : "");
+  if (ap) base.ProjectAssemblyPath = ap;
+  return base;
+}
+
+function projectsForSwSync(payload: WorkflowMdPayload): WorkProjectItem[] {
+  const oi = clampIndex(payload.selectedOrderIndex, payload.orders.length);
+  const order = payload.orders[oi];
+  return order?.projects?.length ? order.projects : [emptyProjectItem("当前装配体")];
 }
 
 export default function WorkflowPage() {
-  const init = useMemo(() => initialLocalState(), []);
-  const [projects, setProjects] = useState<WorkProjectItem[]>(init.projects);
-  const [selectedIndex, setSelectedIndex] = useState(init.selectedIndex);
-  const [addressReadMode, setAddressReadMode] = useState(init.addressReadMode);
-  const [newName, setNewName] = useState("");
+  const remoteInitDoneRef = useRef(false);
+  const localPersistReadyRef = useRef(false);
+  const mdTextRef = useRef("");
+  const skipRemoteSaveRef = useRef(false);
+  const payloadRef = useRef<WorkflowMdPayload>(initialPayload());
+  const orderImageInputRef = useRef<HTMLInputElement>(null);
+
+  const [payload, setPayload] = useState<WorkflowMdPayload>(() => initialPayload());
+  const [editorTab, setEditorTab] = useState<EditorTab>("doc");
+  const [orderFlowMdText, setOrderFlowMdText] = useState(() =>
+    serializeOrderFlowMarkdown(initialPayload().orders[0]!),
+  );
+  const [parseError, setParseError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [remoteSyncStatus, setRemoteSyncStatus] = useState("未同步");
+  const [swBridgeStatus, setSwBridgeStatus] = useState("SolidWorks 插件：未检测");
+  const [swBridgeReady, setSwBridgeReady] = useState(false);
+  const [isReadingOrderImage, setIsReadingOrderImage] = useState(false);
+  const [orderImageDisplayUrls, setOrderImageDisplayUrls] = useState<string[]>([]);
+
+  const workflowApiUrl = getWorkflowApiUrl();
+  payloadRef.current = payload;
+
+  const selectedOrderIndex = clampIndex(payload.selectedOrderIndex, payload.orders.length);
+  const currentOrder = payload.orders[selectedOrderIndex] ?? null;
+  const orderImageRefs = currentOrder?.orderImages ?? [];
+  const orderImagesFingerprint = orderImageRefs.join("\u0001");
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  useEffect(() => {
-    saveState({ projects, selectedIndex, addressReadMode });
-  }, [projects, selectedIndex, addressReadMode]);
-
-  const current =
-    selectedIndex >= 0 && selectedIndex < projects.length
-      ? projects[selectedIndex]
-      : null;
-
-  const patchCurrent = useCallback(
-    (patch: Partial<WorkProjectItem>) => {
-      if (!current || selectedIndex < 0) return;
-      setProjects((prev) => {
-        const next = [...prev];
-        next[selectedIndex] = { ...next[selectedIndex], ...patch };
-        return next;
-      });
+  const syncPayload = useCallback(
+    (
+      next: WorkflowMdPayload,
+      options?: { skipRemote?: boolean; orderIndex?: number },
+    ) => {
+      if (options?.skipRemote) skipRemoteSaveRef.current = true;
+      const oi = clampIndex(options?.orderIndex ?? next.selectedOrderIndex, next.orders.length);
+      const withSelection: WorkflowMdPayload = { ...next, selectedOrderIndex: oi };
+      setPayload(withSelection);
+      payloadRef.current = withSelection;
+      mdTextRef.current = serializeWorkflowMarkdown(withSelection);
+      const order = withSelection.orders[oi];
+      if (order) {
+        setOrderFlowMdText(serializeOrderFlowMarkdown(order));
+      }
+      setParseError(null);
     },
-    [current, selectedIndex],
+    [],
   );
 
-  const syncBoundAssemblyJson = useCallback(() => {
-    if (!current?.ProjectAssemblyPath?.trim()) {
-      showToast("当前项目未填写装配体路径");
-      return;
-    }
-    const json = JSON.stringify(
-      { BoundAssemblyFullPath: current.ProjectAssemblyPath.trim() },
-      null,
-      2,
-    );
-    void copyText(json).then((ok) =>
-      showToast(ok ? "已复制 shared_work_project.json 内容到剪贴板" : "复制失败"),
-    );
-  }, [current, showToast]);
-
-  const copyPluginPathsHint = useCallback(() => {
-    const hint = `%LOCALAPPDATA%\\${PLUGIN_XML_RELATIVE}\n%LOCALAPPDATA%\\${PLUGIN_SHARED_JSON}`;
-    void copyText(hint).then((ok) =>
-      showToast(ok ? "已复制插件数据文件路径说明" : "复制失败"),
-    );
-  }, [showToast]);
-
-  const addProject = () => {
-    const name = newName.trim();
-    if (!name) {
-      showToast("请输入项目名");
-      return;
-    }
-    if (
-      projects.some(
-        (p) => p.ProjectName.trim().toLowerCase() === name.toLowerCase(),
-      )
-    ) {
-      showToast("该项目已存在");
-      return;
-    }
-    const item = emptyProjectItem(name);
-    setProjects((p) => [...p, item]);
-    setSelectedIndex(projects.length);
-    setNewName("");
-    showToast(`已新建项目: ${name}`);
-  };
-
-  const removeProject = () => {
-    if (!current || selectedIndex < 0) return;
-    if (!window.confirm(`确认删除项目「${current.ProjectName}」？`)) return;
-    const r = selectedIndex;
-    const next = projects.filter((_, i) => i !== r);
-    const sel =
-      next.length === 0 ? -1 : r >= next.length ? next.length - 1 : r;
-    setProjects(next);
-    setSelectedIndex(sel);
-    showToast("项目已删除");
-  };
-
-  const onImportXml: ChangeEventHandler<HTMLInputElement> = async (e) => {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f) return;
-    try {
-      const text = await f.text();
-      const list = parseWorkProjectsXml(text);
-      if (!list.length) {
-        showToast("XML 中未解析到项目");
+  const applyMdText = useCallback(
+    (next: string, options?: { skipRemote?: boolean }) => {
+      const parsed = parseWorkflowMarkdownOrJson(next);
+      if (!parsed?.orders?.length) {
+        setParseError("Markdown 格式无法解析，请检查标题与表格结构");
         return;
       }
-      setProjects(list);
-      setSelectedIndex(0);
-      showToast(`已导入 ${list.length} 个项目`);
-    } catch (err) {
-      showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
+      syncPayload(parsed, {
+        skipRemote: options?.skipRemote,
+        orderIndex: parsed.selectedOrderIndex,
+      });
+    },
+    [syncPayload],
+  );
 
-  const exportXml = () => {
-    try {
-      const xml = serializeWorkProjectsXml(projects);
-      const blob = new Blob([xml], { type: "application/xml" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = DEFAULT_XML_FILENAME;
-      a.click();
-      URL.revokeObjectURL(url);
-      showToast(`已下载 ${DEFAULT_XML_FILENAME}`);
-    } catch (err) {
-      showToast(`导出失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
+  const patchCurrentOrder = useCallback(
+    (patch: Partial<WorkflowOrder>) => {
+      const oi = clampIndex(payloadRef.current.selectedOrderIndex, payloadRef.current.orders.length);
+      const existing = payloadRef.current.orders[oi];
+      if (!existing) return;
+      const nextOrders = [...payloadRef.current.orders];
+      nextOrders[oi] = { ...existing, ...patch };
+      syncPayload({
+        ...payloadRef.current,
+        updatedAt: Date.now(),
+        orders: nextOrders,
+      });
+    },
+    [syncPayload],
+  );
 
-  const pasteAsmFromClipboard = async () => {
-    if (!current) return;
-    try {
-      const t = (await navigator.clipboard.readText()).trim();
-      if (!t) {
-        showToast("剪贴板为空");
+  const commitCurrentFlow = useCallback((): WorkflowMdPayload | null => {
+    const merged = mergeOrderFlowAtIndex(
+      payloadRef.current,
+      payloadRef.current.selectedOrderIndex,
+      orderFlowMdText,
+    );
+    if (!merged) {
+      setParseError("流程 Markdown 无法解析，请检查标题与表格结构");
+      return null;
+    }
+    payloadRef.current = merged;
+    setPayload(merged);
+    mdTextRef.current = serializeWorkflowMarkdown(merged);
+    setParseError(null);
+    return merged;
+  }, [orderFlowMdText]);
+
+  const selectOrder = useCallback(
+    (index: number) => {
+      if (index === payloadRef.current.selectedOrderIndex) return;
+      if (editorTab === "flow") {
+        const merged = commitCurrentFlow();
+        if (!merged) {
+          showToast("请先修正流程 Markdown 再切换订单");
+          return;
+        }
+        syncPayload({ ...merged, selectedOrderIndex: index }, { orderIndex: index });
         return;
       }
-      patchCurrent({ ProjectAssemblyPath: t });
-      showToast("已写入装配体路径");
-    } catch {
-      showToast("无法读取剪贴板（需浏览器权限）");
-    }
-  };
+      syncPayload({ ...payloadRef.current, selectedOrderIndex: index }, { orderIndex: index });
+    },
+    [commitCurrentFlow, editorTab, showToast, syncPayload],
+  );
 
-  const handlePathActivate = (
-    field: keyof WorkProjectItem,
-    pathKind: "file" | "folder",
-  ) => {
-    const raw = current?.[field];
-    const path = typeof raw === "string" ? raw.trim() : "";
-    if (addressReadMode) {
-      if (!path) {
-        showToast("请先填写路径");
+  const createOrder = useCallback(() => {
+    const merged =
+      editorTab === "flow" ? commitCurrentFlow() ?? payloadRef.current : payloadRef.current;
+    const label = new Date().toLocaleString("zh-CN", {
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const newOrder = emptyWorkflowOrder(`新订单 ${label}`);
+    const next: WorkflowMdPayload = {
+      ...merged,
+      updatedAt: Date.now(),
+      orders: [...merged.orders, newOrder],
+      selectedOrderIndex: merged.orders.length,
+    };
+    syncPayload(next);
+    setEditorTab("doc");
+    showToast("已创建新订单");
+  }, [commitCurrentFlow, editorTab, showToast, syncPayload]);
+
+  const appendOrderImagesFromFiles = useCallback(
+    async (files: ReadonlyArray<File>) => {
+      const accepted: File[] = [];
+      for (const f of files) {
+        if (!f.type.startsWith("image/")) continue;
+        if (f.size > MAX_ORDER_IMAGE_BYTES) {
+          showToast(`图片过大（>${MAX_ORDER_IMAGE_BYTES / 1024 / 1024}MB）：${f.name}`);
+          continue;
+        }
+        accepted.push(f);
+      }
+      if (!accepted.length) return;
+      let added: string[];
+      try {
+        added = await persistWorkflowOrderImagesFromFiles(accepted);
+      } catch {
+        showToast("图片读取或保存失败");
         return;
       }
-      void copyText(path).then((ok) =>
-        showToast(ok ? "已复制路径到剪贴板，可在资源管理器地址栏粘贴打开" : "复制失败"),
+      const oi = clampIndex(payloadRef.current.selectedOrderIndex, payloadRef.current.orders.length);
+      const order = payloadRef.current.orders[oi];
+      if (!order) return;
+      patchCurrentOrder({
+        orderImages: [...(order.orderImages ?? []), ...added],
+      });
+    },
+    [patchCurrentOrder, showToast],
+  );
+
+  const removeOrderImage = useCallback(
+    (imageIndex: number) => {
+      const oi = clampIndex(payloadRef.current.selectedOrderIndex, payloadRef.current.orders.length);
+      const order = payloadRef.current.orders[oi];
+      if (!order) return;
+      const imgs = [...(order.orderImages ?? [])];
+      const removed = imgs[imageIndex];
+      if (removed) void deleteWorkflowOrderImageFile(removed);
+      imgs.splice(imageIndex, 1);
+      patchCurrentOrder({ orderImages: imgs });
+    },
+    [patchCurrentOrder],
+  );
+
+  const openOrderImageViewer = useCallback((ref: string) => {
+    const api = getElectronApi();
+    const did = diskIdFromRef(ref);
+    if (did && api?.openWorkflowOrderImageFullscreen) {
+      void api.openWorkflowOrderImageFullscreen(did);
+      return;
+    }
+    void (async () => {
+      const url = ref.startsWith("disk:") ? await resolveWorkflowImageDataUrl(ref) : ref;
+      openImagePreviewWindow(url);
+    })();
+  }, []);
+
+  const onOrderImagesPick: ChangeEventHandler<HTMLInputElement> = useCallback(
+    async (e) => {
+      const files = e.target.files;
+      e.target.value = "";
+      if (!files?.length) return;
+      setIsReadingOrderImage(true);
+      try {
+        await appendOrderImagesFromFiles(Array.from(files));
+      } finally {
+        setIsReadingOrderImage(false);
+      }
+    },
+    [appendOrderImagesFromFiles],
+  );
+
+  const handleOrderImagePaste = useCallback(
+    async (event: ClipboardEvent<HTMLTextAreaElement>) => {
+      const imageItem = Array.from(event.clipboardData.items).find((item) =>
+        item.type.startsWith("image/"),
       );
+      if (!imageItem) return;
+      const file = imageItem.getAsFile();
+      if (!file) return;
+      event.preventDefault();
+      setIsReadingOrderImage(true);
+      try {
+        await appendOrderImagesFromFiles([file]);
+      } catch {
+        showToast("图片读取失败，请重试");
+      } finally {
+        setIsReadingOrderImage(false);
+      }
+    },
+    [appendOrderImagesFromFiles, showToast],
+  );
+
+  const saveToProjectFile = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent ?? false;
+      if (!workflowApiUrl) {
+        if (!silent) setRemoteSyncStatus("未配置流程接口");
+        return;
+      }
+      try {
+        const res = await fetch(workflowApiUrl, {
+          method: "PUT",
+          headers: { "Content-Type": "text/markdown; charset=utf-8" },
+          body: mdTextRef.current,
+        });
+        const text = await res.text();
+        if (!res.ok) throw new Error(text || `HTTP ${res.status}`);
+        setRemoteSyncStatus(
+          silent
+            ? `已同步 ${new Date().toLocaleTimeString()}`
+            : `已保存 ${new Date().toLocaleTimeString()}`,
+        );
+      } catch (err) {
+        if (!silent) {
+          setRemoteSyncStatus(
+            `保存失败：${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    },
+    [workflowApiUrl],
+  );
+
+  const loadFromProjectFile = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent ?? false;
+      if (!workflowApiUrl) {
+        if (!silent) setRemoteSyncStatus("未配置流程接口");
+        return false;
+      }
+      try {
+        const res = await fetch(workflowApiUrl);
+        const text = await res.text();
+        if (!res.ok) throw new Error(text || `HTTP ${res.status}`);
+        if (!text.trim()) return false;
+        applyMdText(text, { skipRemote: true });
+        setRemoteSyncStatus(
+          silent
+            ? `已加载 ${new Date().toLocaleTimeString()}`
+            : `已从项目文件加载 ${new Date().toLocaleTimeString()}`,
+        );
+        return true;
+      } catch (err) {
+        if (!silent) {
+          setRemoteSyncStatus(
+            `加载失败：${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        return false;
+      }
+    },
+    [applyMdText, workflowApiUrl],
+  );
+
+  const syncToSolidWorks = useCallback(async () => {
+    if (!isSwBridgeAvailable()) return;
+    const current = payloadRef.current;
+    if (!current.orders.length) return;
+    const list = projectsForSwSync(current);
+    const cur = clampIndex(current.selectedProjectIndex, list.length);
+    const asm = (list[cur]?.ProjectAssemblyPath ?? "").trim();
+    try {
+      const ar = await swBridgeRequest({
+        action: "set_bound_assembly",
+        boundAssemblyPath: asm,
+      });
+      if (!ar.success) {
+        setSwBridgeStatus(`同步绑定失败：${ar.message}`);
+        return;
+      }
+      const wr = await swBridgeRequest({
+        action: "set_work_projects_xml",
+        workProjectsXml: serializeWorkProjectsXml(list),
+      });
+      if (!wr.success) {
+        setSwBridgeStatus(`同步插件失败：${wr.message}`);
+        return;
+      }
+      setSwBridgeStatus("SolidWorks：已同步");
+    } catch (err) {
+      setSwBridgeStatus(`同步失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, []);
+
+  const refreshModelAndWorkflowFromSw = useCallback(async () => {
+    if (!isSwBridgeAvailable()) {
+      showToast("无 SolidWorks 桥，无法刷新");
       return;
     }
-    const suggestion =
-      pathKind === "file"
-        ? "请输入文件完整路径（浏览器无法像插件那样弹出系统文件框）。可从资源管理器地址栏复制。"
-        : "请输入文件夹完整路径，可从资源管理器地址栏复制。";
-    showToast(suggestion);
-    void path;
-  };
+    setSwBridgeStatus("正在刷新…");
+    try {
+      const res = await swBridgeRequest(
+        { action: "refresh_model_and_workflow" },
+        { userInitiated: true },
+      );
+      if (!res.success) {
+        showToast(res.message || "刷新失败");
+        setSwBridgeStatus(res.message || "刷新失败");
+        return;
+      }
+      const xmlRes = await swBridgeRequest({ action: "get_work_projects_xml" });
+      const xmlText =
+        xmlRes.success && typeof xmlRes.workProjectsXml === "string"
+          ? xmlRes.workProjectsXml.trim()
+          : "";
+      if (xmlText.length > 0) {
+        const merged = buildProjectFromSwResponse(
+          xmlText,
+          typeof res.assemblyPath === "string" ? res.assemblyPath : undefined,
+        );
+        const base = payloadRef.current;
+        const nextPayload = mergeSwProjectIntoPayload(base, merged);
+        syncPayload(nextPayload, { skipRemote: true });
+      }
+      showToast(res.message || "已刷新");
+      setSwBridgeStatus("SolidWorks：已刷新");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(msg);
+      setSwBridgeStatus(msg);
+    }
+  }, [showToast, syncPayload]);
 
-  const statusRight =
-    current == null
-      ? "请选择或新建项目"
-      : addressReadMode
-        ? "地址模式: 读取（点击地址框可复制路径）"
-        : "地址模式: 写入（点击地址框查看填写说明）";
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const loaded = await loadState();
+      if (cancelled) return;
+      let initial = loaded?.workflowMarkdown?.trim() || defaultWorkflowMarkdown();
+      if (workflowApiUrl) {
+        const fromRemote = await loadFromProjectFile({ silent: true });
+        if (fromRemote && !cancelled) {
+          initial = mdTextRef.current;
+        }
+      }
+      applyMdText(initial, { skipRemote: true });
+
+      const parsed = parseWorkflowMarkdownOrJson(initial);
+      if (parsed?.orders.length) {
+        const migratedOrders = await Promise.all(
+          parsed.orders.map(async (o) => ({
+            ...o,
+            orderImages: await migrateInlineWorkflowImagesToDisk(o.orderImages),
+          })),
+        );
+        if (!cancelled) {
+          syncPayload({ ...parsed, orders: migratedOrders }, { skipRemote: true });
+        }
+      }
+
+      if (isSwBridgeAvailable()) {
+        try {
+          const ping = await swBridgeRequest({ action: "ping" });
+          if (ping.success) {
+            setSwBridgeStatus(
+              isElectron()
+                ? "SolidWorks：已连接（本机 HTTP）"
+                : "SolidWorks：已连接（经代理）",
+            );
+            const xmlRes = await swBridgeRequest({ action: "get_work_projects_xml" });
+            const xmlText =
+              xmlRes.success && typeof xmlRes.workProjectsXml === "string"
+                ? xmlRes.workProjectsXml.trim()
+                : "";
+            if (xmlText.length > 0 && !cancelled) {
+              const boundRes = await swBridgeRequest({ action: "get_bound_assembly" });
+              const bound =
+                typeof boundRes.boundAssemblyPath === "string"
+                  ? boundRes.boundAssemblyPath.trim()
+                  : "";
+              const merged = buildProjectFromSwResponse(xmlText, bound || undefined);
+              const base = payloadRef.current;
+              syncPayload(mergeSwProjectIntoPayload(base, merged), { skipRemote: true });
+            }
+          } else {
+            setSwBridgeStatus(ping.message || "ping 未成功");
+          }
+        } catch (err) {
+          setSwBridgeStatus(err instanceof Error ? err.message : String(err));
+        }
+      } else if (isElectron()) {
+        setSwBridgeStatus("未检测到 SolidWorks 桥");
+      } else {
+        setSwBridgeStatus("浏览器模式：需 dev:api 或配置 VITE_CHAT_API_URL");
+      }
+
+      if (!cancelled) {
+        remoteInitDoneRef.current = true;
+        localPersistReadyRef.current = true;
+        setSwBridgeReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅启动时引导一次
+  }, []);
+
+  useEffect(() => {
+    if (!localPersistReadyRef.current) return;
+    void saveState({ schemaVersion: 2, workflowMarkdown: serializeWorkflowMarkdown(payload) });
+  }, [payload]);
+
+  useEffect(() => {
+    if (!workflowApiUrl || !remoteInitDoneRef.current) return;
+    if (skipRemoteSaveRef.current) {
+      skipRemoteSaveRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void saveToProjectFile({ silent: true });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [payload, workflowApiUrl, saveToProjectFile]);
+
+  useEffect(() => {
+    if (!localPersistReadyRef.current || !swBridgeReady) return;
+    if (!isSwBridgeAvailable()) return;
+    const timer = window.setTimeout(() => {
+      void syncToSolidWorks();
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [payload, swBridgeReady, syncToSolidWorks]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const urls = await Promise.all(
+        orderImageRefs.map((r) => resolveWorkflowImageDisplayUrl(r)),
+      );
+      if (!cancelled) setOrderImageDisplayUrls(urls);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentOrder?.id, orderImagesFingerprint]);
 
   return (
-    <div className="workflow-shell">
+    <div className="workflow-shell workflow-shell--md-only">
       <header className="header-panel workflow-toolbar">
-        <span>
-          <label htmlFor="pn">项目名:</label>
-          <input
-            id="pn"
-            type="text"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") addProject();
-            }}
-            placeholder="名称"
-          />
-        </span>
-        <button type="button" className="primary" onClick={addProject}>
-          新建项目
-        </button>
-        <button type="button" onClick={removeProject} disabled={!current}>
-          删除项目
-        </button>
-        <button type="button" onClick={() => fileRef.current?.click()}>
-          导入 XML（默认插件格式）
-        </button>
-        <button type="button" onClick={exportXml}>
-          导出 {DEFAULT_XML_FILENAME}
-        </button>
-        <button type="button" onClick={copyPluginPathsHint}>
-          复制插件数据路径
-        </button>
-        <button type="button" onClick={syncBoundAssemblyJson}>
-          复制绑定 JSON
-        </button>
-        <span className="toolbar-muted">{statusRight}</span>
-        <input
-          ref={fileRef}
-          className="hidden-input"
-          type="file"
-          accept=".xml,application/xml,text/xml"
-          onChange={onImportXml}
-        />
+        {isSwBridgeAvailable() ? (
+          <button type="button" onClick={() => void refreshModelAndWorkflowFromSw()}>
+            刷新模型
+          </button>
+        ) : null}
+        <span className="toolbar-muted">{remoteSyncStatus}</span>
+        <span className="toolbar-muted">{swBridgeStatus}</span>
+        {parseError ? (
+          <span className="toolbar-muted" style={{ color: "var(--warn, #e6a23c)" }}>
+            {parseError}
+          </span>
+        ) : null}
       </header>
 
-      <div className="main-split">
-        <aside className="side-list">
-          <ul>
-            {projects.map((p, i) => (
-              <li
-                key={`${p.ProjectName}-${i}`}
-                className={i === selectedIndex ? "active" : ""}
-                onClick={() => setSelectedIndex(i)}
-              >
-                {p.ProjectName}
-              </li>
-            ))}
-          </ul>
-          {projects.length === 0 ? (
-            <p className="toolbar-muted" style={{ padding: "8px 12px", margin: 0 }}>
-              暂无项目
-            </p>
-          ) : null}
+      <div className="workflow-order-shell">
+        <aside className="order-sidebar" aria-label="订单列表">
+          <h2 className="order-sidebar-title">订单</h2>
+          <button type="button" className="primary order-new-btn" onClick={createOrder}>
+            新建订单
+          </button>
+          {payload.orders.length === 0 ? (
+            <p className="toolbar-muted">暂无订单，点击「新建订单」开始。</p>
+          ) : (
+            <ul className="order-list" role="list">
+              {payload.orders.map((order, index) => (
+                <li key={order.id} className="order-list-item">
+                  <button
+                    type="button"
+                    className={
+                      index === selectedOrderIndex
+                        ? "order-list-button order-list-button--active"
+                        : "order-list-button"
+                    }
+                    onClick={() => selectOrder(index)}
+                  >
+                    <span className="order-list-button-title">
+                      {order.orderName || "（未命名订单）"}
+                    </span>
+                    <span className="order-list-button-meta">
+                      {order.projects.length} 个项目
+                      {(order.orderImages?.length ?? 0) > 0
+                        ? ` · ${order.orderImages.length} 图`
+                        : ""}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </aside>
 
-        <section className="detail-panel">
-          <div className="asm-toolbar">
-            <strong style={{ marginRight: 8 }}>项目装配体</strong>
-            <input
-              type="text"
-              placeholder="装配体 .sldasm 完整路径"
-              value={current?.ProjectAssemblyPath ?? ""}
-              disabled={!current}
-              onChange={(e) =>
-                current && patchCurrent({ ProjectAssemblyPath: e.target.value })
-              }
-            />
-            <button type="button" disabled={!current} onClick={pasteAsmFromClipboard}>
-              从剪贴板写入路径
-            </button>
-            <button
-              type="button"
-              disabled={!current || !current.ProjectAssemblyPath.trim()}
-              onClick={() => {
-                const p = current!.ProjectAssemblyPath.trim();
-                void copyText(p).then((ok) =>
-                  showToast(ok ? "已复制装配体路径" : "复制失败"),
-                );
-              }}
-            >
-              复制路径
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAddressReadMode((v) => !v);
-              }}
-            >
-              {addressReadMode ? "模式: 读取" : "模式: 写入"}
-            </button>
-          </div>
+        <section className="workflow-md-panel" aria-label="订单内容">
+          {payload.orders.length === 0 ? (
+            <div className="order-editor-empty">
+              <p>请新建订单后开始编辑。</p>
+            </div>
+          ) : (
+            <>
+              <div className="workflow-editor-tabs" role="tablist" aria-label="编辑模式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={editorTab === "doc"}
+                  className={
+                    editorTab === "doc"
+                      ? "workflow-editor-tab workflow-editor-tab--active"
+                      : "workflow-editor-tab"
+                  }
+                  onClick={() => setEditorTab("doc")}
+                >
+                  订单文档
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={editorTab === "flow"}
+                  className={
+                    editorTab === "flow"
+                      ? "workflow-editor-tab workflow-editor-tab--active"
+                      : "workflow-editor-tab"
+                  }
+                  onClick={() => setEditorTab("flow")}
+                >
+                  流程数据
+                </button>
+              </div>
 
-          <div className="detail-scroll">
-            <p className="toolbar-muted" style={{ marginTop: 0 }}>
-              与 SolidWorks 插件共用数据：将导出的 <code>{DEFAULT_XML_FILENAME}</code>{" "}
-              放到 <code>%LOCALAPPDATA%\{PLUGIN_XML_RELATIVE}</code>
-              （可先备份原文件）。「复制绑定 JSON」对应插件的 shared_work_project.json。
-              列表数据会默认保存在浏览器本地。
-            </p>
-            {CATEGORIES.map((cat) => {
-              const pathKey = cat.pathFields.path;
-              const followKey = cat.pathFields.followUp;
-              const pathVal = current?.[pathKey];
-              const followVal = current?.[followKey];
-              const pathStr = typeof pathVal === "string" ? pathVal : "";
-              const followStr = typeof followVal === "string" ? followVal : "";
-              const kind = cat.pathIsFile ? "file" : "folder";
+              {editorTab === "doc" ? (
+                <div className="workflow-doc-panel">
+                  <label className="workflow-doc-label" htmlFor="workflow-order-doc">
+                    说明 / 规格 / 备注
+                  </label>
+                  <textarea
+                    id="workflow-order-doc"
+                    className="workflow-doc-textarea"
+                    spellCheck={false}
+                    value={currentOrder?.orderDoc ?? ""}
+                    onChange={(e) => patchCurrentOrder({ orderDoc: e.target.value })}
+                    placeholder="在此输入订单说明、规格、备注等文字…"
+                  />
 
-              return (
-                <div key={cat.key} className="category-block">
-                  <h3>{cat.title}</h3>
-                  <div className="field-grid">
-                    <label className="caption">地址</label>
-                    <input
-                      type="text"
-                      disabled={!current}
-                      value={pathStr}
-                      onChange={(e) =>
-                        current &&
-                        patchCurrent({ [pathKey]: e.target.value } as Partial<WorkProjectItem>)
-                      }
-                      onClick={() => handlePathActivate(pathKey, kind)}
-                      onDoubleClick={() => handlePathActivate(pathKey, kind)}
-                      onKeyDown={(ev) => {
-                        if (ev.key === "Enter") {
-                          ev.preventDefault();
-                          handlePathActivate(pathKey, kind);
-                        }
-                      }}
-                    />
-                    <label className="caption">跟进</label>
+                  <div className="workflow-doc-images">
+                    <div className="workflow-doc-images-head">
+                      <span className="workflow-doc-label">参考图</span>
+                      <span className="toolbar-muted">
+                        {isElectron()
+                          ? "桌面版图片存于 AppData，Markdown 仅存引用"
+                          : "浏览器版以 data URL 存本地"}
+                        ；可粘贴或选择文件
+                      </span>
+                    </div>
+                    <label htmlFor="workflow-order-image-paste">从剪贴板添加（点击下方框 Ctrl+V）</label>
                     <textarea
-                      disabled={!current}
-                      value={followStr}
-                      onChange={(e) =>
-                        current &&
-                        patchCurrent({ [followKey]: e.target.value } as Partial<WorkProjectItem>)
-                      }
+                      id="workflow-order-image-paste"
+                      className="todo-paste-box"
+                      placeholder="点击这里后，按 Ctrl+V 粘贴图片"
+                      disabled={!currentOrder || isReadingOrderImage}
+                      onPaste={handleOrderImagePaste}
+                    />
+                    {isReadingOrderImage ? (
+                      <span className="toolbar-muted">读取图片中…</span>
+                    ) : null}
+                    <div className="workflow-order-images">
+                      {orderImageRefs.map((ref, idx) => (
+                        <div key={`${currentOrder?.id ?? "x"}-img-${idx}`} className="workflow-order-image-card">
+                          <button
+                            type="button"
+                            className="workflow-order-image-thumb-btn"
+                            title="点击查看大图"
+                            onClick={() => openOrderImageViewer(ref)}
+                          >
+                            <img src={orderImageDisplayUrls[idx] ?? ""} alt="" />
+                          </button>
+                          <button type="button" onClick={() => removeOrderImage(idx)}>
+                            删除
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!currentOrder || isReadingOrderImage}
+                      onClick={() => orderImageInputRef.current?.click()}
+                    >
+                      添加图片
+                    </button>
+                    <input
+                      ref={orderImageInputRef}
+                      className="hidden-input"
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={onOrderImagesPick}
                     />
                   </div>
                 </div>
-              );
-            })}
-          </div>
+              ) : (
+                <textarea
+                  className="workflow-md-editor"
+                  spellCheck={false}
+                  value={orderFlowMdText}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setOrderFlowMdText(text);
+                    const merged = mergeOrderFlowAtIndex(
+                      payloadRef.current,
+                      payloadRef.current.selectedOrderIndex,
+                      text,
+                    );
+                    if (merged) {
+                      setPayload(merged);
+                      payloadRef.current = merged;
+                      mdTextRef.current = serializeWorkflowMarkdown(merged);
+                      setParseError(null);
+                    } else {
+                      setParseError("流程 Markdown 无法解析，请检查标题与表格结构");
+                    }
+                  }}
+                  onBlur={() => {
+                    void commitCurrentFlow();
+                  }}
+                  placeholder="在此编辑项目、出图路径等结构化流程数据…"
+                />
+              )}
+            </>
+          )}
         </section>
       </div>
 

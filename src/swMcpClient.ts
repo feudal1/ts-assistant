@@ -1,0 +1,226 @@
+import { getElectronApi } from "./electronApi";
+import type {
+  SwCommandBridgePayload,
+  SwCommandBridgeResult,
+  SwMcpToolInfo,
+} from "./electronApiTypes";
+import {
+  describeHeavySwBridgePayload,
+  isHeavySwBridgePayload,
+} from "./swBridgeHeavyGate";
+import {
+  appendSwBridgeAuditMessage,
+  shouldAuditSwBridgeCall,
+} from "./swBridgeChatAudit";
+import {
+  notifyPartDrawingRowsMarkDrawn,
+  notifyPartDrawingStatusSnapshotReload,
+} from "./aiChatShared";
+
+/** 用户在界面显式点击时可设为 true，跳过耗时 SolidWorks 操作前的 confirm */
+export type SwBridgeRequestOptions = {
+  userInitiated?: boolean;
+};
+
+/** 这些命令会更新任务窗格出图状态并写 part_drawing_status_latest.json，前端应重新拉取快照 */
+function shouldDispatchPartDrawingCacheRefresh(body: SwCommandBridgePayload): boolean {
+  const action = String(body.action ?? "")
+    .trim()
+    .toLowerCase();
+  if (action === "execute_command") {
+    const n = String(
+      (body as { commandName?: string }).commandName ?? "",
+    )
+      .trim()
+      .toLowerCase();
+    return n === "drw2dwg" || n === "opendwg" || n === "asm_all_drw2dwg" || n === "part_drawing_bulk_drw2dwg";
+  }
+  if (action === "invoke_action") {
+    const n = String((body as { actionName?: string }).actionName ?? "")
+      .trim()
+      .toLowerCase();
+    return n === "drw2dwg" || n === "opendwg" || n === "asm_all_drw2dwg" || n === "part_drawing_bulk_drw2dwg";
+  }
+  if (action === "call_tool") {
+    const t = String((body as { toolName?: string }).toolName ?? "")
+      .trim()
+      .toLowerCase();
+    if (/^sw_cmd_(1003|1006|1019|1043)$/.test(t)) return true;
+  }
+  return false;
+}
+
+/** 从 VITE_CHAT_API_URL 推导 chat-proxy 根，与 SwToolbarEnqueueClient 默认 8787 一致 */
+function chatProxyOrigin(): string {
+  const u = String(import.meta.env.VITE_CHAT_API_URL ?? "").trim();
+  if (!u) return "";
+  try {
+    const parsed = new URL(u);
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return "";
+  }
+}
+
+/** 浏览器 / 无 Electron IPC 时 POST 的地址：插件本机 HTTP（8789）或经 chat-proxy 转发 */
+function httpBridgeBase(): string {
+  const fromEnv = String(
+    import.meta.env.VITE_SW_BRIDGE_URL ?? "",
+  ).trim();
+  if (fromEnv) return fromEnv.replace(/\/$/, "");
+  const origin = chatProxyOrigin();
+  if (origin) return `${origin}/api/sw-command-bridge`;
+  if (import.meta.env.DEV && typeof window !== "undefined") {
+    const proto = window.location.protocol;
+    if (proto === "http:" || proto === "https:") {
+      return "/api/sw-command-bridge";
+    }
+  }
+  if (import.meta.env.DEV) return "http://127.0.0.1:8789";
+  return "";
+}
+
+function httpBridgePostUrl(base: string): string {
+  const b = base.trim().replace(/\/$/, "");
+  if (!b) return "";
+  if (b.endsWith("sw-command-bridge")) return b;
+  return `${b}/`;
+}
+
+/** 插件 HTTP 根（本机 8789 或经 chat-proxy 的 8787），用于 GET 插件日志等非 sw-command-bridge 路径 */
+export function resolveSwPluginHttpOrigin(): string {
+  const stripBridge = (s: string): string =>
+    s.replace(/\/api\/sw-command-bridge\/?$/i, "").replace(/\/$/, "");
+  const fromEnv = String(import.meta.env.VITE_SW_BRIDGE_URL ?? "").trim();
+  if (fromEnv) {
+    const trimmed = fromEnv.replace(/\/$/, "");
+    const stripped = stripBridge(trimmed);
+    return stripped.length > 0 ? stripped : trimmed;
+  }
+  const origin = chatProxyOrigin();
+  if (origin) return origin.replace(/\/$/, "");
+  if (import.meta.env.DEV) return "http://127.0.0.1:8789";
+  return "";
+}
+
+/** 插件日志 URL；清空日志时对同一路径使用 `DELETE`（见插件桥与 chat-proxy）。 */
+export function swPluginRuntimeLogGetUrl(): string {
+  if (import.meta.env.DEV && typeof window !== "undefined") {
+    const proto = window.location.protocol;
+    if (proto === "http:" || proto === "https:") {
+      return `${window.location.origin}/api/sw-plugin-log`;
+    }
+  }
+  const o = resolveSwPluginHttpOrigin().replace(/\/$/, "");
+  return o ? `${o}/api/sw-plugin-log` : "";
+}
+
+/** 可用 Electron 预加载桥，或本机 HTTP（插件 8789 / chat-proxy 转发） */
+export function isSwBridgeAvailable(): boolean {
+  return Boolean(getElectronApi()?.swCommandBridge || httpBridgeBase());
+}
+
+async function rawBridgeRequest(
+  body: SwCommandBridgePayload,
+): Promise<SwCommandBridgeResult> {
+  const ipc = getElectronApi()?.swCommandBridge;
+  if (ipc) return ipc(body);
+
+  const base = httpBridgeBase();
+  if (!base) {
+    throw new Error(
+      "无 SolidWorks 桥：请用 Electron 打开，或启动 SolidWorks 插件（本机 HTTP），或设置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
+    );
+  }
+  const res = await fetch(httpBridgePostUrl(base), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json()) as SwCommandBridgeResult & { error?: string };
+  if (!res.ok) {
+    throw new Error(
+      typeof data.message === "string" && data.message
+        ? data.message
+        : data.error || `HTTP ${res.status}`,
+    );
+  }
+  return data;
+}
+
+/** 统一桥接入口。成功执行命令时由插件入队 HTTP（SwToolbarEnqueueClient），轮询只写「[SolidWorks 插件]」，勿再记「[本应用桥接]」以免重复。 */
+export async function swBridgeRequest(
+  body: SwCommandBridgePayload,
+  options?: SwBridgeRequestOptions,
+): Promise<SwCommandBridgeResult> {
+  if (
+    typeof window !== "undefined" &&
+    isHeavySwBridgePayload(body) &&
+    !options?.userInitiated &&
+    import.meta.env.VITE_SW_SKIP_HEAVY_CONFIRM !== "1"
+  ) {
+    const detail = describeHeavySwBridgePayload(body);
+    const ok = window.confirm(
+      [
+        "即将执行可能很耗时的 SolidWorks 操作（重建 BOM、批量导出等，可能数分钟并阻塞界面）。",
+        "",
+        `操作：${detail}`,
+        "",
+        "仅在您明确同意时继续。是否允许执行？",
+      ].join("\n"),
+    );
+    if (!ok) {
+      return {
+        success: false,
+        message:
+          "已取消：未获得您的允许，不会调用该 SolidWorks 耗时命令。（界面按钮「刷新」等可先点允许再执行）",
+      };
+    }
+  }
+
+  const data = await rawBridgeRequest(body);
+  if (
+    typeof window !== "undefined" &&
+    !options?.userInitiated &&
+    shouldAuditSwBridgeCall(body)
+  ) {
+    void appendSwBridgeAuditMessage(body, data);
+  }
+  if (typeof window !== "undefined" && data.success && shouldDispatchPartDrawingCacheRefresh(body)) {
+    const rawHints = data.partDrawingMarkDrawnHints;
+    const hints = Array.isArray(rawHints)
+      ? rawHints.filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+      : [];
+    if (hints.length > 0) {
+      notifyPartDrawingRowsMarkDrawn(hints);
+    } else {
+      notifyPartDrawingStatusSnapshotReload();
+    }
+  }
+  return data;
+}
+
+/** MCP 风格：列出插件侧注册的全部工具（含 sw_cmd_{id}）。 */
+export async function swListTools(): Promise<SwMcpToolInfo[]> {
+  const res = await swBridgeRequest({ action: "list_tools" });
+  if (!res.success) {
+    throw new Error(res.message || "list_tools 失败");
+  }
+  return res.tools ?? [];
+}
+
+/** MCP 风格：按工具名调用；arguments 会序列化为 JSON 对象传给插件。 */
+export async function swCallTool(
+  toolName: string,
+  argumentsObj: Record<string, unknown> = {},
+  options?: SwBridgeRequestOptions,
+): Promise<SwCommandBridgeResult> {
+  return swBridgeRequest(
+    {
+      action: "call_tool",
+      toolName,
+      arguments: argumentsObj,
+    },
+    options,
+  );
+}

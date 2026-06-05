@@ -10,18 +10,34 @@
   box-sizing: border-box;
 }
 
+html {
+  min-height: 100dvh;
+}
+
 body {
   margin: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+#root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .app-shell {
-  max-width: 1200px;
-  margin: 0 auto;
-  min-height: 100vh;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 12px;
   gap: 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .root-nav {
@@ -44,7 +60,30 @@ body {
 
 .root-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  align-items: stretch;
+}
+
+.root-tab-cluster {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid transparent;
+}
+
+.root-tab-cluster > .root-tab:first-child {
+  border-radius: 8px 0 0 8px;
+}
+
+.root-tab-cluster > .root-tab--popout {
+  border-radius: 0 8px 8px 0;
+  border-left: 1px solid #e5e6eb;
+  padding: 8px 12px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .root-tab {
@@ -61,6 +100,19 @@ body {
   background: #f2f3f5;
 }
 
+.root-tab--popout-web {
+  color: #86909c;
+  background: #fafafa;
+}
+
+.root-tab--popout-web:hover {
+  background: #f2f3f5;
+}
+
+.app-shell--detached {
+  padding-top: 10px;
+}
+
 .root-tab--active {
   background: #e8f0ff;
   color: #1664ff;
@@ -73,7 +125,13 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* AI 对话：仅消息列表区域纵向滚动，避免与 root-main 双层整页滚动 */
+.root-main--chat-tab {
+  overflow-y: hidden;
 }
 
 .workflow-shell {
@@ -84,8 +142,267 @@ body {
   gap: 10px;
 }
 
+/* 流程管理：整页在壳内纵向滚动（含工具栏与订单磁盘区） */
+.workflow-shell--page-scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.workflow-shell--page-scroll .main-split {
+  flex: 0 1 auto;
+  min-height: auto;
+}
+
+.workflow-shell--page-scroll .detail-panel {
+  min-height: auto;
+  overflow: visible;
+}
+
+.workflow-shell--page-scroll .detail-scroll {
+  flex: none;
+  min-height: auto;
+  overflow: visible;
+}
+
 .workflow-toolbar {
   flex-shrink: 0;
+}
+
+/* 流程管理：仅 Markdown 编辑区 */
+.workflow-shell--md-only {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workflow-order-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) 1fr;
+  gap: 10px;
+}
+
+.workflow-order-shell .workflow-md-panel {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  padding: 8px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workflow-editor-tabs {
+  flex-shrink: 0;
+  display: flex;
+  gap: 6px;
+  padding: 0 4px 8px;
+  border-bottom: 1px solid #e5e6eb;
+  margin-bottom: 8px;
+}
+
+.workflow-editor-tab {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: #4e5969;
+}
+
+.workflow-editor-tab:hover {
+  background: #f2f3f5;
+}
+
+.workflow-editor-tab--active {
+  background: #e8f0ff;
+  color: #1664ff;
+  border-color: #b4cdff;
+  font-weight: 600;
+}
+
+.workflow-doc-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding: 0 4px 8px;
+}
+
+.workflow-doc-label {
+  font-weight: 600;
+  font-size: 13px;
+  color: #1d2129;
+}
+
+.workflow-doc-textarea {
+  width: 100%;
+  min-height: 160px;
+  flex: 1;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  font: inherit;
+  line-height: 1.55;
+  box-sizing: border-box;
+}
+
+.workflow-doc-textarea:focus {
+  outline: 2px solid #1664ff;
+  outline-offset: 1px;
+}
+
+.workflow-doc-images {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid #f0f0f0;
+}
+
+.workflow-doc-images-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.workflow-doc-images .todo-paste-box {
+  min-height: 48px;
+}
+
+.workflow-md-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 4px 8px;
+}
+
+.workflow-md-editor {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 14px;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: none;
+  box-sizing: border-box;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  background: #fff;
+  color: #1a1a1a;
+}
+
+.workflow-md-editor:focus {
+  outline: 2px solid #1664ff;
+  outline-offset: 1px;
+}
+
+.workflow-order-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.workflow-order-image-card {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+}
+
+.workflow-order-image-thumb-btn {
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  cursor: zoom-in;
+  display: block;
+  border-radius: 4px;
+}
+
+.workflow-order-image-thumb-btn:focus-visible {
+  outline: 2px solid #1664ff;
+  outline-offset: 2px;
+}
+
+.workflow-order-image-thumb-btn img {
+  display: block;
+  max-height: 120px;
+  max-width: 160px;
+  object-fit: contain;
+  border: 1px solid #e5e6eb;
+  border-radius: 4px;
+  background: #fafafa;
+  vertical-align: top;
+}
+
+.part-status-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  background: #fff;
+}
+
+.part-status-table thead {
+  position: sticky;
+  top: 0;
+  background: #f7f8fa;
+  z-index: 1;
+}
+
+.part-status-table th,
+.part-status-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid #e5e6eb;
+}
+
+.part-status-table tbody tr:hover {
+  background: #fafafa;
+}
+
+.part-status-table tbody tr.part-row--selectable {
+  cursor: pointer;
+}
+
+.part-status-table tbody tr.part-row--active {
+  background: #e8f3ff;
+}
+
+.part-status-table tbody tr.part-row--selectable:hover {
+  background: #f0f7ff;
+}
+
+.part-drawn-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.part-drawn-badge--done {
+  background: #e8ffea;
+  color: #0d7a26;
+}
+
+.part-drawn-badge--todo {
+  background: #fff4e5;
+  color: #a35a00;
 }
 
 .chat-shell {
@@ -122,14 +439,23 @@ body {
 
 .chat-thread {
   flex: 1;
-  min-height: 240px;
-  max-height: min(55vh, 480px);
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #f7f8fa;
+}
+
+.chat-thread-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: #f7f8fa;
 }
 
 .chat-empty {
@@ -156,6 +482,22 @@ body {
   border: 1px solid #e5e6eb;
 }
 
+.chat-bubble--sw {
+  align-self: flex-start;
+  background: #f0f7ff;
+  border: 1px solid #b4cdff;
+  color: #1d2129;
+}
+
+.chat-bubble--tool {
+  align-self: flex-start;
+  background: #fffbf0;
+  border: 1px solid #e8d4a8;
+  color: #1d2129;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
 .chat-role {
   display: block;
   font-size: 11px;
@@ -167,9 +509,36 @@ body {
   color: #86909c;
 }
 
+.chat-bubble--sw .chat-role {
+  color: #1664ff;
+  font-weight: 600;
+}
+
+.chat-bubble--tool .chat-role {
+  color: #b8860b;
+  font-weight: 600;
+}
+
 .chat-content {
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.chat-token-meter {
+  padding: 8px 14px;
+  font-size: 12px;
+  color: #4e5969;
+  background: #fafafa;
+  border-top: 1px solid #e5e6eb;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-token-meter-gap {
+  opacity: 0.45;
+  user-select: none;
 }
 
 .chat-composer {
@@ -311,6 +680,7 @@ button.primary:hover:not(:disabled) {
 
 .detail-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 8px 12px 16px;
 }
@@ -379,12 +749,18 @@ button.primary:hover:not(:disabled) {
   min-height: 0;
   display: grid;
   grid-template-columns: 1.7fr 1fr;
+  grid-template-rows: minmax(0, 1fr);
   gap: 10px;
   height: 100%;
 }
 
 .graph-shell--manual {
   grid-template-columns: minmax(260px, 340px) minmax(760px, 1fr);
+}
+
+.graph-shell > .graph-side-panel,
+.graph-shell > .graph-canvas-panel {
+  min-width: 0;
 }
 
 .graph-canvas-panel,
@@ -494,6 +870,7 @@ button.primary:hover:not(:disabled) {
   flex-direction: column;
   overflow: hidden;
   height: 100%;
+  min-height: 0;
 }
 
 .graph-side-panel h3 {
@@ -501,6 +878,101 @@ button.primary:hover:not(:disabled) {
   padding: 12px 14px;
   border-bottom: 1px solid #e5e6eb;
   font-size: 14px;
+  flex-shrink: 0;
+}
+
+.graph-canvas-dialog-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.graph-note-fs-hint {
+  margin: 0;
+  padding: 8px 14px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  border-bottom: 1px solid #e5e6eb;
+  flex-shrink: 0;
+}
+
+.graph-note-fs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+.graph-note-fs-actions button {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+
+.graph-note-list-root {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 0 10px;
+}
+
+.graph-note-folder-block {
+  flex-shrink: 0;
+}
+
+.graph-note-folder-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #86909c;
+  padding: 4px 14px 6px;
+}
+
+.graph-note-folder-block .graph-note-list {
+  flex: unset;
+  min-height: unset;
+  overflow-y: visible;
+}
+
+.graph-subchart-heading {
+  margin: 6px 14px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.graph-subchart-hint {
+  border-bottom: none !important;
+  padding-top: 4px !important;
+}
+
+.graph-note-subchart-list {
+  flex: unset;
+}
+
+.graph-subchart-item {
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.graph-subchart-icon {
+  color: #1664ff;
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.graph-subchart-empty {
+  border: none !important;
+  cursor: default !important;
+}
+
+.graph-f1-subdir-hint {
+  margin: 4px 0 8px;
+  font-size: 11px;
 }
 
 .graph-note-list {
@@ -513,6 +985,7 @@ button.primary:hover:not(:disabled) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .graph-note-list li {
@@ -542,8 +1015,61 @@ button.primary:hover:not(:disabled) {
   background: #f2f3f5;
 }
 
+.graph-note-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .graph-note-title {
   font-weight: 600;
+  flex: 1;
+  min-width: 0;
+}
+
+.graph-note-limit-controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.graph-note-limit-label {
+  margin-right: 2px;
+}
+
+.graph-note-limit-value {
+  min-width: 2.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #4e5969;
+}
+
+.graph-note-limit-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #c9cdd4;
+  border-radius: 4px;
+  background: #fff;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  color: #1d2129;
+}
+
+.graph-note-limit-btn:hover:not(:disabled) {
+  background: #f2f3f5;
+  border-color: #1664ff;
+  color: #1664ff;
+}
+
+.graph-note-limit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .graph-note-inline-detail {
@@ -589,6 +1115,29 @@ button.primary:hover:not(:disabled) {
   width: 100%;
   border-radius: 6px;
   border: 1px solid #e5e6eb;
+}
+
+.graph-note-png-preview {
+  margin-top: 8px;
+}
+
+.graph-note-png-preview .toolbar-muted {
+  margin: 0 0 8px;
+}
+
+.graph-note-preview-image-btn {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #c9cdd4;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.graph-note-preview-image-btn:hover {
+  border-color: #1664ff;
+  color: #1664ff;
+  background: #edf3ff;
 }
 
 .graph-board-toolbar {
@@ -640,6 +1189,140 @@ button.primary:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   color: #86909c;
+}
+
+.graph-toolbar-tool {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #c9cdd4;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  color: #1d2129;
+}
+
+.graph-toolbar-tool:hover {
+  border-color: #1664ff;
+  color: #1664ff;
+}
+
+.graph-toolbar-tool--active {
+  border-color: #1664ff;
+  background: #edf3ff;
+  color: #1664ff;
+  font-weight: 600;
+}
+
+.graph-board-node {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+  cursor: grab;
+  user-select: none;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.graph-board-node-anchor {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.graph-board-node:active {
+  cursor: grabbing;
+}
+
+.graph-board-dot-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.graph-board-dot {
+  display: block;
+  border-radius: 50%;
+  background: #1664ff;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(22, 100, 255, 0.35);
+}
+
+.graph-board-node--active .graph-board-dot {
+  background: #0f56d9;
+  box-shadow: 0 0 0 3px rgba(22, 100, 255, 0.35);
+}
+
+.graph-board-node--pending .graph-board-dot {
+  background: #ff7d00;
+  box-shadow: 0 0 0 3px rgba(255, 125, 0, 0.35);
+}
+
+.graph-board-node-title {
+  font-size: 11px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: #1d2129;
+  text-align: center;
+  max-width: 132px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  word-break: break-word;
+}
+
+.graph-board-node--small .graph-board-node-title {
+  max-width: 108px;
+  font-size: 10px;
+}
+
+.graph-board-node--large .graph-board-node-title {
+  max-width: 168px;
+  font-size: 12px;
+}
+
+.graph-board-node-group {
+  font-size: 9px;
+  line-height: 1.2;
+  color: #1664ff;
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.graph-board-node--small .graph-board-node-group {
+  max-width: 108px;
+}
+
+.graph-board-node--large .graph-board-node-group {
+  max-width: 168px;
+}
+
+.graph-board-node--chart-link .graph-board-node-title {
+  color: #0f56d9;
+}
+
+.graph-board-dot--diamond {
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: linear-gradient(145deg, #7ea8ff, #1664ff);
+}
+
+.graph-board-node--chart-link.graph-board-node--active .graph-board-dot--diamond {
+  background: linear-gradient(145deg, #ffc53d, #ff7d00);
+}
+
+.graph-board-node--chart-link.graph-board-node--pending .graph-board-dot--diamond {
+  background: linear-gradient(145deg, #69db7c, #2f9e44);
 }
 
 .graph-card {
@@ -705,6 +1388,12 @@ button.primary:hover:not(:disabled) {
   color: #1d2129;
   padding-right: 14px;
   word-break: break-all;
+}
+
+.graph-card-png-hint {
+  font-size: 10px;
+  color: #86909c;
+  line-height: 1.3;
 }
 
 .graph-card-thumb {
@@ -871,11 +1560,79 @@ button.primary:hover:not(:disabled) {
   gap: 8px;
 }
 
+.graph-f1-dialog {
+  width: min(92vw, 440px);
+}
+
+.graph-f1-label {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 8px;
+}
+
+.graph-f1-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #c9cdd4;
+  font: inherit;
+  resize: vertical;
+  min-height: 72px;
+}
+
+.graph-f1-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.graph-screenshot-crop-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  background: #000;
+}
+
+.graph-screenshot-crop-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: crosshair;
+}
+
+.graph-screenshot-crop-rect {
+  position: absolute;
+  border: 2px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.graph-screenshot-crop-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 16px;
+  text-align: center;
+  color: #e2e8f0;
+  font-size: 14px;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+
 .todo-shell {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(280px, 360px) 1fr;
+  grid-template-rows: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -901,21 +1658,59 @@ button.primary:hover:not(:disabled) {
 
 .todo-form input[type="text"],
 .todo-form textarea,
-.todo-form input[type="file"] {
+.todo-form .todo-paste-box {
   width: 100%;
 }
 
-.todo-form input[type="text"],
-.todo-form textarea {
+.todo-form input[type="text"] {
   padding: 8px 10px;
   border: 1px solid #c9cdd4;
   border-radius: 6px;
   font: inherit;
 }
 
-.todo-form textarea {
-  min-height: 80px;
+.todo-detail-box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #c9cdd4;
+  border-radius: 8px;
+  background: #fafbfc;
+  overflow: hidden;
+}
+
+.todo-detail-box-caption {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #86909c;
+  border-bottom: 1px solid #e5e6eb;
+  background: #f2f3f5;
+}
+
+.todo-detail-box > textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px;
+  min-height: 88px;
   resize: vertical;
+  border: none;
+  border-radius: 0;
+  font: inherit;
+  background: #fff;
+}
+
+.todo-detail-box > textarea:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(22, 93, 255, 0.18);
+}
+
+.todo-detail-box-media {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid #e5e6eb;
+  background: #fafbfc;
 }
 
 .todo-image-row {
@@ -924,13 +1719,32 @@ button.primary:hover:not(:disabled) {
   gap: 4px;
 }
 
+.todo-paste-box {
+  min-height: 56px;
+}
+
 .todo-image-preview {
   width: 100%;
   max-height: 200px;
   object-fit: contain;
   border: 1px solid #e5e6eb;
-  border-radius: 8px;
+  border-radius: 6px;
   background: #f7f8fa;
+}
+
+.todo-item-detail-box {
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #fafbfc;
+}
+
+.todo-item-detail-box .todo-item-image {
+  width: 100%;
+  max-width: none;
 }
 
 .todo-list-panel {
@@ -945,6 +1759,8 @@ button.primary:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -982,4 +1798,231 @@ button.primary:hover:not(:disabled) {
 .todo-item--completed .todo-item-note {
   text-decoration: line-through;
   color: #86909c;
+}
+
+/* —— 订单管理 —— */
+.order-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.order-sidebar {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  padding: 12px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+}
+
+.order-sidebar-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1d2129;
+}
+
+.order-new-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.order-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.order-list-item {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+
+.order-list-button {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #e5e6eb;
+  background: #fafbfc;
+  cursor: pointer;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.order-list-button:hover {
+  background: #f2f3f5;
+}
+
+.order-list-button--active {
+  background: #e8f0ff;
+  border-color: #b4cdff;
+  color: #1664ff;
+}
+
+.order-list-button-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-list-button-meta {
+  font-size: 11px;
+  color: #86909c;
+}
+
+.order-list-button--active .order-list-button-meta {
+  color: #4e5969;
+}
+
+.order-delete-btn {
+  flex-shrink: 0;
+  width: 32px;
+  padding: 0;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  color: #c65353;
+}
+
+.order-delete-btn:hover {
+  background: #fff2f0;
+}
+
+.order-editor {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  padding: 12px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.order-editor-empty {
+  flex: 1;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #86909c;
+}
+
+.order-editor-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.order-title-label,
+.order-body-label {
+  font-size: 12px;
+  color: #86909c;
+}
+
+.order-title-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  font: inherit;
+}
+
+.order-body-textarea {
+  flex: 1;
+  min-height: 200px;
+  width: 100%;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  font: inherit;
+  line-height: 1.5;
+  resize: none;
+  box-sizing: border-box;
+}
+
+.order-body-textarea:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(22, 93, 255, 0.18);
+}
+
+.todo-form textarea:not(.todo-paste-box) {
+  padding: 8px 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  font: inherit;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.partver-section-title {
+  margin: 12px 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1d2129;
+}
+
+.partver-section-title--inline {
+  margin-top: 4px;
+}
+
+.partver-sw-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e5e6eb;
+}
+
+.partver-sw-block--nested {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-top: 4px;
+}
+
+.partver-sw-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.partver-sw-label {
+  flex: 0 0 108px;
+  font-size: 12px;
+  color: #4e5969;
+}
+
+.partver-sw-input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+/* 零件版本树：由 .order-editor 整体纵向滚动，此处不再单独限高 */
+.partver-version-scroll {
+  overflow: visible;
+  max-height: none;
 }
