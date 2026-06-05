@@ -1,4 +1,5 @@
 import type { PartDrawingRow } from "./partDrawingStatusTypes";
+import type { RegisteredMateRow } from "./mateAnnotationTypes";
 
 export type FileFilter = { name: string; extensions: string[] };
 
@@ -78,6 +79,10 @@ export type SwCommandBridgeResult = {
   partDrawingRows?: PartDrawingRow[];
   /** read_part_drawing_status_latest：对应插件 JSON 的 updatedAt（毫秒）；落盘路径见 partDrawingStatusPaths.ts */
   partDrawingSnapshotUpdatedAt?: number;
+  /** read_mate_annotations_latest：已注册配合行 */
+  registeredMateRows?: RegisteredMateRow[];
+  /** read_mate_annotations_latest：配合标注 JSON updatedAt（毫秒） */
+  mateAnnotationSnapshotUpdatedAt?: number;
   /** drw2dwg / opendwg 等：工程图主文件名（无扩展名），供渲染进程按 BOM 名称匹配后标「已出图」 */
   partDrawingMarkDrawnHints?: string[];
   /** query_current_part_category_type：与 BOM「类别」列一致（钣金件/钣金件展开错误/管件/组合件/其他） */
