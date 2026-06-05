@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": 1780565752372,
+  "updatedAt": 1780636384905,
   "tasks": [
     {
       "id": "1780565750508-6c9a9dba85e9e",
@@ -13,7 +13,7 @@
       "id": "1780559841385-7fb490bf3abd7",
       "title": "折弯上90 字体要改小",
       "note": "",
-      "completed": false,
+      "completed": true,
       "createdAt": 1780559841385
     },
     {
