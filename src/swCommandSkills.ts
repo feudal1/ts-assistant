@@ -268,9 +268,17 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 1023,
-    name: "选中视图注解字号",
-    localizedName: "set_selected_view_note_size",
-    tooltip: "仅修改选中视图注解文字大小",
+    name: "选中视图折弯注释字号",
+    localizedName: "set_selected_view_bend_note_size",
+    tooltip: "仅修改选中视图中带上/下折弯注释的字号（3.5mm×图纸比例×3）",
+    documentTypes: [SW_DOC_TYPE.DRAWING],
+  },
+  {
+    id: 1058,
+    name: "选中视图圆弧折弯距检查",
+    localizedName: "check_selected_view_arc_bend_clearance",
+    tooltip:
+      "选中视图：圆心到折弯距离须>4×板厚+圆半径，不足弹窗提示会拉孔",
     documentTypes: [SW_DOC_TYPE.DRAWING],
   },
   {
