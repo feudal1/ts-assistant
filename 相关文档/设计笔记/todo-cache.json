@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": 1780717939949,
+  "updatedAt": 1780737995714,
   "tasks": [
     {
       "id": "1780717938889-4cdc5eb8b937f",
@@ -14,7 +14,7 @@
       "id": "1780708091996-8b82a6aee7139",
       "title": "展开没有折弯缝",
       "note": "",
-      "completed": false,
+      "completed": true,
       "createdAt": 1780708091996
     },
     {
