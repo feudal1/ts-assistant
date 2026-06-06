@@ -75,7 +75,7 @@
 | 1045 | export_bom_assembly_hierarchical / 导出喷漆bom | 一级子装配体合并行 + 二级零件三列，「装配体名_喷漆.xlsx」 |
 | 1048 | export_bom_assembly_hierarchical_merged / 导出BOM（多装配体层级合并） | 多选子装配体，逐个 1045 后合并为「母装配体名_层级合并.xlsx」 |
 | 1023 | set_selected_view_bend_note_size / 选中视图折弯注释字号 | 工程图 |
-| 1058 | check_selected_view_arc_bend_clearance / 选中视图圆弧折弯距检查 | 工程图：圆心到折弯>4×板厚+圆半径 |
+| 1058 | check_selected_view_arc_bend_clearance / 选中视图圆弧折弯距检查 | 工程图：圆心到折弯>2×板厚+圆半径 |
 | 1024 | close_delete_drw / 关闭并删除工程图 | |
 | 1025 | export_selected_subasm_sldprt / 导出选中子装配体为SLDPRT | |
 | 1026 | fix_bends_kcheck / 修正折弯K | 钣金 |
