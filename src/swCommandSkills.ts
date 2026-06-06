@@ -270,7 +270,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 1023,
     name: "选中视图折弯注释字号",
     localizedName: "set_selected_view_bend_note_size",
-    tooltip: "仅修改选中视图中带上/下折弯注释的字号（3.5mm×图纸比例×3）",
+    tooltip: "仅修改选中视图中带上/下折弯注释的字号（3.5mm×图纸比例×3，上限3.5mm）",
     documentTypes: [SW_DOC_TYPE.DRAWING],
   },
   {
