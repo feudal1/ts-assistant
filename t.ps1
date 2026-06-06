@@ -78,6 +78,7 @@ Write-Host @"
 一体化启动（同一终端）：
   • LLM 代理 chat-proxy → http://127.0.0.1:<PORT>/api/chat（PORT 见 .env.local，默认 8787）
   • ptools 命令桥（后台）→ http://127.0.0.1:8790/（供「Python 命令」页；与 Vite 并行，不阻塞桌面窗）
+  • SolidWorks 插件 HTTP → http://127.0.0.1:8789/（供「插件日志」等；须先启动 SolidWorks 并加载插件）
   • CAXA 命令桥 → http://127.0.0.1:8791/（须先在 CAXA 中 CRXLOAD mycaxa.crx，见「CAXA 命令」页）
   • Vite + Electron 桌面窗（勿单独用浏览器开 localhost，除非 npm run dev:web+sw）
 需 .env.local 中 DEEPSEEK_*；若 8787 被占用会先执行 kill-port。
@@ -90,6 +91,13 @@ function Test-CaxaBridgePort {
 }
 
 Start-PtoolsCommandBridgeIfNeeded
+
+$swPluginPort = 8789
+if (Test-TcpPortListening -Port $swPluginPort) {
+    Write-Host "SolidWorks 插件 HTTP 已在 127.0.0.1:$swPluginPort 监听。" -ForegroundColor DarkGray
+} else {
+    Write-Host "SolidWorks 插件 HTTP 127.0.0.1:$swPluginPort 未监听：请启动 SolidWorks 并加载插件；打开「插件日志」页后轮询时会提示断开/恢复。" -ForegroundColor Yellow
+}
 
 if (-not (Test-CaxaBridgePort)) {
     Write-Host "CAXA 命令桥 127.0.0.1:8791 未监听：请启动 CAXA 并 CRXLOAD 最新 mycaxa.crx，在 CAXA 命令行执行 BridgeStatus。" -ForegroundColor Yellow
