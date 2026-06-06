@@ -15,8 +15,27 @@ export default function SwPluginLogPage() {
   const [pollMs, setPollMs] = useState(1200);
   const [clearing, setClearing] = useState(false);
   const bottomRef = useRef<HTMLPreElement>(null);
+  /** HTTP 连通状态：仅在 true↔false 切换时更新 hint，轮询不中断 */
+  const httpUpRef = useRef<boolean | null>(null);
 
   const logUrl = useMemo(() => swPluginRuntimeLogGetUrl(), []);
+
+  const markHttpDown = useCallback((message: string) => {
+    if (httpUpRef.current === false) return;
+    httpUpRef.current = false;
+    setHint(message);
+  }, []);
+
+  const markHttpUp = useCallback((t: string) => {
+    const reconnected = httpUpRef.current === false;
+    httpUpRef.current = true;
+    setText(t);
+    setHint(
+      reconnected
+        ? `已恢复连接 · ${t.length} 字符 · ${logUrl}`
+        : `${t.length} 字符 · ${logUrl}（后端无内容时占位符仍会变灰说明已连通）`,
+    );
+  }, [logUrl]);
 
   const load = useCallback(async () => {
     const tryHttp = async (): Promise<boolean> => {
@@ -30,17 +49,18 @@ export default function SwPluginLogPage() {
         const r = await fetch(logUrl, { cache: "no-store" });
         const t = await r.text().catch(() => "");
         if (!r.ok) {
-          setHint(
-            `HTTP ${r.status} — ${logUrl}${t.trim() ? ` · ${t.trim().slice(0, 200)}` : ""}`,
+          markHttpDown(
+            `HTTP ${r.status} — ${logUrl}${t.trim() ? ` · ${t.trim().slice(0, 200)}` : ""} · 插件 HTTP 不可用，轮询中…`,
           );
           return false;
         }
-        setText(t);
-        setHint(`${t.length} 字符 · ${logUrl}（后端无内容时占位符仍会变灰说明已连通）`);
+        markHttpUp(t);
         return true;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        setHint(`请求失败「${msg}」— ${logUrl} · 请先启动 chat-proxy(8787) 与 SolidWorks 插件监听(8789)`);
+        markHttpDown(
+          `请求失败「${msg}」— ${logUrl} · 请先启动 chat-proxy(8787) 与 SolidWorks 插件监听(8789) · 轮询中…`,
+        );
         return false;
       }
     };
@@ -68,7 +88,7 @@ export default function SwPluginLogPage() {
         ? h
         : `无法通过 HTTP 或读盘加载日志。请求：${logUrl || "—"}`,
     );
-  }, [logUrl]);
+  }, [logUrl, markHttpDown, markHttpUp]);
 
   const clearLog = useCallback(async () => {
     setClearing(true);
