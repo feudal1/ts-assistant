@@ -1,25 +1,49 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import electron from "vite-plugin-electron/simple";
 
 /** 供 Vite 代理与 dedupe 插件共享：null=未知，true=通，false=断 */
 const swPluginLogProxyUp = { current: null as boolean | null };
 
-/** 插件日志代理：断开/恢复各提示一次，持续断开不刷屏 */
+let swPluginLogViteLogger: Logger | undefined;
+
+function stripAnsi(text: string): string {
+  return text.replace(/\u001b\[[0-9;]*m/g, "");
+}
+
+function isSwPluginLogProxyError(text: string): boolean {
+  const plain = stripAnsi(text);
+  return plain.includes("http proxy error") && plain.includes("sw-plugin-log");
+}
+
+function logSwPluginLogDisconnect(err: Error): void {
+  const msg = `[vite] /api/sw-plugin-log 代理已断开 ← 127.0.0.1:8789 (${err.message})`;
+  if (swPluginLogViteLogger) {
+    swPluginLogViteLogger.warn(msg, { timestamp: true });
+  } else {
+    console.warn(msg);
+  }
+}
+
+function logSwPluginLogReconnect(): void {
+  const msg = "[vite] /api/sw-plugin-log 代理已恢复 → 127.0.0.1:8789";
+  if (swPluginLogViteLogger) {
+    swPluginLogViteLogger.info(msg, { timestamp: true });
+  } else {
+    console.log(msg);
+  }
+}
+
+/** 插件日志代理：断开/恢复各提示一次，持续断开不刷屏（自行打印并屏蔽 Vite 默认重复日志） */
 function swPluginLogProxyStatePlugin(): Plugin {
   return {
     name: "sw-plugin-log-proxy-state",
     configureServer(server) {
-      const logger = server.config.logger;
-      const origError = logger.error.bind(logger);
-      logger.error = (msg, options) => {
+      swPluginLogViteLogger = server.config.logger;
+      const origError = swPluginLogViteLogger.error.bind(swPluginLogViteLogger);
+      swPluginLogViteLogger.error = (msg, options) => {
         const text = typeof msg === "string" ? msg : String(msg);
-        if (text.includes("http proxy error") && text.includes("/api/sw-plugin-log")) {
-          if (swPluginLogProxyUp.current === false) return;
-          swPluginLogProxyUp.current = false;
-          origError(msg, options);
-          return;
-        }
+        if (isSwPluginLogProxyError(text)) return;
         origError(msg, options);
       };
     },
@@ -35,10 +59,25 @@ export default defineConfig(({ mode }) => ({
         target: "http://127.0.0.1:8789",
         changeOrigin: true,
         configure: (proxy) => {
+          proxy.on("error", (err, _req, res) => {
+            if (swPluginLogProxyUp.current !== false) {
+              swPluginLogProxyUp.current = false;
+              logSwPluginLogDisconnect(err);
+            }
+            if (
+              res &&
+              "writeHead" in res &&
+              !res.headersSent &&
+              !res.writableEnded
+            ) {
+              res.writeHead(502, { "Content-Type": "text/plain" });
+              res.end("Bad Gateway");
+            }
+          });
           proxy.on("proxyRes", () => {
             if (swPluginLogProxyUp.current !== true) {
               swPluginLogProxyUp.current = true;
-              console.log("[vite] /api/sw-plugin-log 代理已恢复 → 127.0.0.1:8789");
+              logSwPluginLogReconnect();
             }
           });
         },

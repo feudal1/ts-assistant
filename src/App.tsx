@@ -264,9 +264,9 @@ export default function App() {
           <PythonCommandsPage />
         ) : tab === "caxaCommands" ? (
           <CaxaCommandsPage />
-        ) : (
+        ) : tab === "pluginLog" ? (
           <SwPluginLogPage />
-        )}
+        ) : null}
       </main>
     </div>
   );

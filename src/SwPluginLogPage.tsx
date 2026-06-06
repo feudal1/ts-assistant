@@ -24,17 +24,22 @@ export default function SwPluginLogPage() {
     if (httpUpRef.current === false) return;
     httpUpRef.current = false;
     setHint(message);
+    if (import.meta.env.DEV) {
+      console.warn("[sw-plugin-log]", message);
+    }
   }, []);
 
   const markHttpUp = useCallback((t: string) => {
     const reconnected = httpUpRef.current === false;
     httpUpRef.current = true;
     setText(t);
-    setHint(
-      reconnected
-        ? `已恢复连接 · ${t.length} 字符 · ${logUrl}`
-        : `${t.length} 字符 · ${logUrl}（后端无内容时占位符仍会变灰说明已连通）`,
-    );
+    const hint = reconnected
+      ? `已恢复连接 · ${t.length} 字符 · ${logUrl}`
+      : `${t.length} 字符 · ${logUrl}（后端无内容时占位符仍会变灰说明已连通）`;
+    setHint(hint);
+    if (import.meta.env.DEV && reconnected) {
+      console.info("[sw-plugin-log]", hint);
+    }
   }, [logUrl]);
 
   const load = useCallback(async () => {
@@ -73,7 +78,9 @@ export default function SwPluginLogPage() {
         if (!p) return false;
         const raw = await api.readTextFile(p);
         setText(raw);
-        setHint(`来源：本机 ${p}`);
+        if (httpUpRef.current !== false) {
+          setHint(`来源：本机 ${p}`);
+        }
         return true;
       } catch {
         return false;
