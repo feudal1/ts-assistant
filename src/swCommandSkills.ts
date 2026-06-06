@@ -278,7 +278,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "选中视图圆弧折弯距检查",
     localizedName: "check_selected_view_arc_bend_clearance",
     tooltip:
-      "选中视图：圆心到折弯距离须>4×板厚+圆半径，不足弹窗提示会拉孔",
+      "选中视图：圆心到折弯距离须>2×板厚+圆半径，不足弹窗提示会拉孔",
     documentTypes: [SW_DOC_TYPE.DRAWING],
   },
   {
