@@ -83,6 +83,10 @@ export type SwCommandBridgeResult = {
   registeredMateRows?: RegisteredMateRow[];
   /** read_mate_annotations_latest：配合标注 JSON updatedAt（毫秒） */
   mateAnnotationSnapshotUpdatedAt?: number;
+  /** read_bom_export_history_latest：BOM 导出历史行 */
+  bomExportHistoryEntries?: unknown[];
+  /** read_bom_export_history_latest：AppData JSON updatedAt（毫秒） */
+  bomExportHistoryUpdatedAt?: number;
   /** drw2dwg / opendwg 等：工程图主文件名（无扩展名），供渲染进程按 BOM 名称匹配后标「已出图」 */
   partDrawingMarkDrawnHints?: string[];
   /** query_current_part_category_type：与 BOM「类别」列一致（钣金件/钣金件展开错误/管件/机加件/组合件/其他） */

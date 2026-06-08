@@ -13,6 +13,7 @@ import PythonCommandsPage from "./PythonCommandsPage";
 import CaxaCommandsPage from "./CaxaCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
+import WorkflowHallPage from "./WorkflowHallPage";
 import { getElectronApi, isElectron } from "./electronApi";
 
 const DESKTOP_ONLY_POPOUT_HINT =
@@ -23,6 +24,7 @@ const DESKTOP_ONLY_POPOUT_HINT =
 type RootTab =
   | "chat"
   | "workflow"
+  | "workflowHall"
   | "partDrawing"
   | "mateAnnotation"
   | "partVersionTree"
@@ -39,6 +41,7 @@ type RootTab =
 const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
   "workflow",
+  "workflowHall",
   "partDrawing",
   "mateAnnotation",
   "partVersionTree",
@@ -79,6 +82,7 @@ export default function App() {
 
   const goChat = useCallback(() => setTab("chat"), []);
   const goWorkflow = useCallback(() => setTab("workflow"), []);
+  const goWorkflowHall = useCallback(() => setTab("workflowHall"), []);
   const goPartDrawing = useCallback(() => setTab("partDrawing"), []);
   const goMateAnnotation = useCallback(() => setTab("mateAnnotation"), []);
   const goPartVersionTree = useCallback(() => setTab("partVersionTree"), []);
@@ -119,6 +123,13 @@ export default function App() {
             onClick={goWorkflow}
           >
             流程管理
+          </button>
+          <button
+            type="button"
+            className={tab === "workflowHall" ? "root-tab root-tab--active" : "root-tab"}
+            onClick={goWorkflowHall}
+          >
+            流程大厅
           </button>
           <button
             type="button"
@@ -242,6 +253,8 @@ export default function App() {
           <AiChatPage />
         ) : tab === "workflow" ? (
           <WorkflowPage />
+        ) : tab === "workflowHall" ? (
+          <WorkflowHallPage />
         ) : tab === "partDrawing" ? (
           <PartDrawingStatusPage />
         ) : tab === "mateAnnotation" ? (
