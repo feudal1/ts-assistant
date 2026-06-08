@@ -9,6 +9,8 @@ export type RegisteredMateEntityRow = {
   wlLabel: string;
   area: number;
   pointCount: number;
+  /** 装配坐标系 [x,y,z]（毫米）；仅 pointcloud 模式有值 */
+  points?: number[][];
 };
 
 export type RegisteredMateRow = {
@@ -26,4 +28,12 @@ export type MateAnnotationSnapshot = {
   assemblyName: string;
   updatedAt: number;
   mates: RegisteredMateRow[];
+};
+
+/** 装配体零件点云（sample_assembly_mate_point_cloud_preview） */
+export type AssemblyComponentPointCloudRow = {
+  componentName: string;
+  componentPath: string;
+  points?: number[][];
+  isAnnotated: boolean;
 };

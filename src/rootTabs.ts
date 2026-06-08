@@ -1,0 +1,68 @@
+export type RootTab =
+  | "chat"
+  | "workflow"
+  | "workflowHall"
+  | "partDrawing"
+  | "mateAnnotation"
+  | "partVersionTree"
+  | "knowledgeGraph"
+  | "todoTask"
+  | "agentMemoryGraph"
+  | "orders"
+  | "swCommands"
+  | "pythonCommands"
+  | "caxaCommands"
+  | "pluginLog"
+  | "imageVector";
+
+export const ROOT_TAB_IDS: readonly RootTab[] = [
+  "chat",
+  "workflow",
+  "workflowHall",
+  "partDrawing",
+  "mateAnnotation",
+  "partVersionTree",
+  "knowledgeGraph",
+  "todoTask",
+  "agentMemoryGraph",
+  "imageVector",
+  "orders",
+  "swCommands",
+  "pythonCommands",
+  "caxaCommands",
+  "pluginLog",
+];
+
+export const ROOT_TAB_LABELS: Record<RootTab, string> = {
+  chat: "AI 对话",
+  workflow: "流程管理",
+  workflowHall: "流程大厅",
+  partDrawing: "零件出图状态",
+  mateAnnotation: "配合标注",
+  partVersionTree: "零件版本树",
+  knowledgeGraph: "设计笔记图谱",
+  todoTask: "待做任务",
+  agentMemoryGraph: "Agent 记忆图谱",
+  imageVector: "图片向量库",
+  orders: "订单管理",
+  swCommands: "SW 命令",
+  pythonCommands: "Python 命令",
+  caxaCommands: "CAXA 命令",
+  pluginLog: "插件日志",
+};
+
+export function isRootTab(value: string): value is RootTab {
+  return (ROOT_TAB_IDS as readonly string[]).includes(value);
+}
+
+export function parseRootTabFromUrl(): RootTab | null {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("initialTab");
+    if (!raw || !isRootTab(raw)) {
+      return null;
+    }
+    return raw;
+  } catch {
+    return null;
+  }
+}

@@ -14,6 +14,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { ROOT_TAB_LABELS, isRootTab } from "../src/rootTabs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -170,8 +171,6 @@ function attachWindowToTray(win: BrowserWindow): void {
   }
 }
 
-const DETACHED_WINDOW_TABS = new Set<string>(["swCommands"]);
-
 function loadRendererInto(
   win: BrowserWindow,
   query: Record<string, string>,
@@ -222,9 +221,9 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
-/** 附属窗口：不挂托盘、关闭即销毁（用于单页如 SW 命令） */
+/** 附属窗口：不挂托盘、关闭即销毁（任意主导航页） */
 function openDetachedWindow(initialTab: string): void {
-  if (!DETACHED_WINDOW_TABS.has(initialTab)) {
+  if (!isRootTab(initialTab)) {
     return;
   }
   const iconPath = resolveWindowIconPath();
@@ -233,7 +232,7 @@ function openDetachedWindow(initialTab: string): void {
     width: 640,
     height: 820,
     alwaysOnTop: true,
-    title: "SW 命令",
+    title: `${ROOT_TAB_LABELS[initialTab]} · 工作项目助手`,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,

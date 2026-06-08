@@ -65,24 +65,35 @@ body {
   align-items: stretch;
 }
 
-.root-tab-cluster {
-  display: inline-flex;
-  align-items: stretch;
-  gap: 0;
+.root-tabs--detach-ready {
+  outline: 2px dashed #1664ff;
+  outline-offset: 3px;
+  border-radius: 10px;
+}
+
+.root-tab--draggable {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.root-tab--draggable:active {
+  cursor: grabbing;
+}
+
+.root-tab-drag-ghost {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  padding: 8px 14px;
   border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid transparent;
-}
-
-.root-tab-cluster > .root-tab:first-child {
-  border-radius: 8px 0 0 8px;
-}
-
-.root-tab-cluster > .root-tab--popout {
-  border-radius: 0 8px 8px 0;
-  border-left: 1px solid #e5e6eb;
-  padding: 8px 12px;
-  font-size: 12px;
+  border: 1px solid #b4cdff;
+  background: #e8f0ff;
+  color: #1664ff;
+  font: inherit;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(22, 100, 255, 0.22);
   white-space: nowrap;
 }
 
@@ -97,15 +108,6 @@ body {
 }
 
 .root-tab:hover {
-  background: #f2f3f5;
-}
-
-.root-tab--popout-web {
-  color: #86909c;
-  background: #fafafa;
-}
-
-.root-tab--popout-web:hover {
   background: #f2f3f5;
 }
 
@@ -2025,4 +2027,294 @@ button.primary:hover:not(:disabled) {
 .partver-version-scroll {
   overflow: visible;
   max-height: none;
+}
+
+.part-drawing-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+.part-drawing-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  background: #fff;
+  border-radius: 8px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.part-drawing-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #1d2129;
+}
+
+.part-drawing-subtitle {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #86909c;
+}
+
+.part-drawing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.part-drawing-btn {
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid #c9cdd4;
+  background: #fff;
+  cursor: pointer;
+  font: inherit;
+  color: #1d2129;
+}
+
+.part-drawing-btn:hover:not(:disabled) {
+  background: #f2f3f5;
+}
+
+.part-drawing-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.part-drawing-btn--primary {
+  border-color: #165dff;
+  background: #165dff;
+  color: #fff;
+}
+
+.part-drawing-btn--primary:hover:not(:disabled) {
+  background: #0e42d2;
+}
+
+.part-drawing-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  font-size: 12px;
+  color: #4e5969;
+  padding: 0 4px;
+}
+
+.part-drawing-meta-path {
+  max-width: min(100%, 640px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-drawing-bridge-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #86909c;
+  padding: 0 4px;
+}
+
+.part-drawing-empty {
+  background: #fff;
+  border-radius: 8px;
+  padding: 20px 16px;
+  color: #4e5969;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.part-drawing-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(29, 33, 41, 0.92);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  z-index: 1000;
+  max-width: min(92vw, 480px);
+}
+
+.part-drawing-footnote {
+  font-size: 11px;
+  color: #86909c;
+  padding: 0 4px;
+}
+
+.mate-annotation-preview {
+  background: #fff;
+  border-radius: 8px;
+  padding: 12px 14px 14px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.mate-annotation-preview-title {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1d2129;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.mate-annotation-preview-meta {
+  font-size: 12px;
+  font-weight: 400;
+  color: #86909c;
+}
+
+.mate-annotation-preview-img {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  height: auto;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  background: #fafafa;
+}
+
+.mate-annotation-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mate-annotation-viewer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #86909c;
+}
+
+.mate-annotation-viewer-toolbar .part-drawing-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.mate-annotation-viewer-wrap {
+  width: 100%;
+  max-width: 920px;
+}
+
+.mate-annotation-viewer-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  background: #fff;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.mate-annotation-viewer-canvas:active {
+  cursor: grabbing;
+}
+
+.mate-annotation-viewer-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #4e5969;
+}
+
+.mate-annotation-viewer-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mate-annotation-legend-swatch {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.mate-annotation-viewer-legend-more {
+  color: #86909c;
+  padding-left: 18px;
+}
+
+.mate-annotation-preview-empty {
+  margin: 0;
+  font-size: 12px;
+  color: #86909c;
+  padding: 0 4px;
+}
+
+.mate-annotation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mate-annotation-card {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.mate-annotation-card-head {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.mate-annotation-card-head:hover {
+  background: #f7f8fa;
+}
+
+.mate-annotation-name {
+  font-weight: 600;
+  color: #1d2129;
+}
+
+.mate-annotation-type,
+.mate-annotation-align,
+.mate-annotation-entity-count {
+  font-size: 12px;
+  color: #4e5969;
+}
+
+.mate-annotation-entity-count {
+  margin-left: auto;
+}
+
+ul.mate-annotation-entities {
+  list-style: none;
+  margin: 0;
+  padding: 0 14px 12px 28px;
+  font-size: 12px;
+  color: #4e5969;
+}
+
+.mate-annotation-entities li + li {
+  margin-top: 4px;
 }
