@@ -8,7 +8,9 @@ import {
   resolvePartDrawingStatusLatestJsonPath,
 } from "./partDrawingStatusPaths";
 import {
+  formatExpandedStatusForPartType,
   normalizePartDrawingDisplayType,
+  PART_DRAWING_KNOWN_TYPES,
   type PartDrawingRow,
   type PartDrawingStatusSnapshot,
 } from "./partDrawingStatusTypes";
@@ -165,7 +167,7 @@ export default function PartDrawingStatusPage() {
   const [rowActionBusy, setRowActionBusy] = useState(false);
   /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
   const [bulkExportKind, setBulkExportKind] = useState<
-    null | "step" | "expand" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_sheet" | "bom_paint"
+    null | "step" | "expand" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_paint"
   >(null);
 
   const showToast = useCallback((msg: string) => {
@@ -300,7 +302,7 @@ export default function PartDrawingStatusPage() {
   }, [typeFilter, rows]);
 
   const typeOptions = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(PART_DRAWING_KNOWN_TYPES);
     for (const r of rows) {
       const t = normalizePartDrawingDisplayType(r.partType ?? "");
       if (t) set.add(t);
@@ -517,7 +519,7 @@ export default function PartDrawingStatusPage() {
 
   /** 与 SolidWorks 菜单「导出BOM（方管/钣金工程图）」一致：仅写 Excel，不刷新出图状态表。 */
   const runBomExportCommand = useCallback(
-    async (commandName: string, kind: "bom_tube" | "bom_sheet" | "bom_paint", busyHint: string) => {
+    async (commandName: string, kind: "bom_tube" | "bom_machining" | "bom_sheet" | "bom_paint", busyHint: string) => {
       if (!isSwBridgeAvailable()) {
         showToast(
           "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
@@ -561,10 +563,11 @@ export default function PartDrawingStatusPage() {
             采集工程图与展开状态。「SLDDRW」列检查零件同目录是否存在同名 <code>.slddrw</code>；「工程图」列为 DWG/STEP
             等导出是否完成。本页一键导出时展开与工程图 DWG 落在母装配体侧「钣金\…」；在
             SolidWorks 工具栏单独执行 exportdwg / drw2dwg 时落在各零件目录。BOM 类别为「管件」的零件按母装配体侧「方管」目录下
-            STEP 是否生成判断已出图（与管件 BOM、一键导出管件 STEP 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
-            XML（钣金/管件进度）。「批量检查展开」与插件 asm2check
+            STEP 是否生成判断已出图（与管件 BOM、一键导出管件 STEP 一致）；「机加件」按装配体侧「钣金\CNC」或「机加」目录下工程图
+            DWG 判断（与 drw2dwg / 机加 BOM 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
+            XML（钣金/管件/机加进度）。「批量检查展开」与插件 asm2check
             同源，K 因子等问题写入下方「错误」列。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
-            板厚写回各钣金件默认与折弯（展开前置）。「导出BOM（方管/钣金工程图/喷漆）」与插件命令 1021/1022/1045 一致。
+            板厚写回各钣金件默认与折弯（展开前置）。「导出BOM（方管/机加/钣金工程图/喷漆）」与插件命令 1021/1061/1022/1045 一致。
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -658,6 +661,20 @@ export default function PartDrawingStatusPage() {
             }
           >
             {bulkExportKind === "bom_tube" ? "方管 BOM…" : "导出BOM（方管）"}
+          </button>
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出BOM（机加）」一致：仅导出机加件 BOM 到 Excel，文件名为「装配体名_机加.xlsx」"
+            onClick={() =>
+              void runBomExportCommand(
+                "export_bom_machining",
+                "bom_machining",
+                "正在导出 BOM（机加）…",
+              )
+            }
+          >
+            {bulkExportKind === "bom_machining" ? "机加 BOM…" : "导出BOM（机加）"}
           </button>
           <button
             type="button"
@@ -772,7 +789,9 @@ export default function PartDrawingStatusPage() {
                         <span className={statusBadgeClass(r.engineeringDrawing)}>{r.engineeringDrawing}</span>
                       </td>
                       <td>
-                        <span className={statusBadgeClass(r.expanded)}>{r.expanded}</span>
+                        <span className={statusBadgeClass(formatExpandedStatusForPartType(r.partType, r.expanded))}>
+                          {formatExpandedStatusForPartType(r.partType, r.expanded)}
+                        </span>
                       </td>
                       <td>{r.quantity}</td>
                       <td
