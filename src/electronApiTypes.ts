@@ -85,7 +85,7 @@ export type SwCommandBridgeResult = {
   mateAnnotationSnapshotUpdatedAt?: number;
   /** drw2dwg / opendwg 等：工程图主文件名（无扩展名），供渲染进程按 BOM 名称匹配后标「已出图」 */
   partDrawingMarkDrawnHints?: string[];
-  /** query_current_part_category_type：与 BOM「类别」列一致（钣金件/钣金件展开错误/管件/组合件/其他） */
+  /** query_current_part_category_type：与 BOM「类别」列一致（钣金件/钣金件展开错误/管件/机加件/组合件/其他） */
   partCategoryType?: string;
   /** query_current_part_category_type：拓扑库用户「零件类别」标注（如方管），无则省略 */
   topologyAnnotatedPartCategory?: string;

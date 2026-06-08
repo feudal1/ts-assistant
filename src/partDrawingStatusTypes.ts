@@ -5,6 +5,30 @@ export function normalizePartDrawingDisplayType(partType: string): string {
   return t;
 }
 
+/** 类型筛选下拉固定项（与 BOM「类别」列一致；动态行中其它类别也会并入）。 */
+export const PART_DRAWING_KNOWN_TYPES = [
+  "钣金件",
+  "管件",
+  "机加件",
+  "组合件",
+  "其他",
+] as const;
+
+export function isSheetMetalDrawingPartType(partType: string): boolean {
+  const t = normalizePartDrawingDisplayType(partType);
+  return t === "钣金件";
+}
+
+export function formatExpandedStatusForPartType(
+  partType: string,
+  expanded: string,
+): string {
+  if (!isSheetMetalDrawingPartType(partType)) {
+    return "—";
+  }
+  return expanded || "未展开";
+}
+
 /** 与插件 BridgePartDrawingRow / part_drawing_status_latest.json 字段对齐 */
 export type PartDrawingRow = {
   partName: string;
