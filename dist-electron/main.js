@@ -4,6 +4,43 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+const ROOT_TAB_IDS = [
+  "chat",
+  "workflow",
+  "workflowHall",
+  "partDrawing",
+  "mateAnnotation",
+  "partVersionTree",
+  "knowledgeGraph",
+  "todoTask",
+  "agentMemoryGraph",
+  "imageVector",
+  "orders",
+  "swCommands",
+  "pythonCommands",
+  "caxaCommands",
+  "pluginLog"
+];
+const ROOT_TAB_LABELS = {
+  chat: "AI 对话",
+  workflow: "流程管理",
+  workflowHall: "流程大厅",
+  partDrawing: "零件出图状态",
+  mateAnnotation: "配合标注",
+  partVersionTree: "零件版本树",
+  knowledgeGraph: "设计笔记图谱",
+  todoTask: "待做任务",
+  agentMemoryGraph: "Agent 记忆图谱",
+  imageVector: "图片向量库",
+  orders: "订单管理",
+  swCommands: "SW 命令",
+  pythonCommands: "Python 命令",
+  caxaCommands: "CAXA 命令",
+  pluginLog: "插件日志"
+};
+function isRootTab(value) {
+  return ROOT_TAB_IDS.includes(value);
+}
 const __dirname$1 = path.dirname(fileURLToPath(import.meta.url));
 process.env.APP_ROOT = path.join(__dirname$1, "..");
 const RENDERER_DIST = path.join(process.env.APP_ROOT, "dist");
@@ -131,7 +168,6 @@ function attachWindowToTray(win) {
     });
   }
 }
-const DETACHED_WINDOW_TABS = /* @__PURE__ */ new Set(["swCommands"]);
 function loadRendererInto(win, query) {
   if (VITE_DEV_SERVER_URL) {
     const u = new URL(VITE_DEV_SERVER_URL);
@@ -171,7 +207,7 @@ function createWindow() {
   return win;
 }
 function openDetachedWindow(initialTab) {
-  if (!DETACHED_WINDOW_TABS.has(initialTab)) {
+  if (!isRootTab(initialTab)) {
     return;
   }
   const iconPath = resolveWindowIconPath();
@@ -180,7 +216,7 @@ function openDetachedWindow(initialTab) {
     width: 640,
     height: 820,
     alwaysOnTop: true,
-    title: "SW 命令",
+    title: `${ROOT_TAB_LABELS[initialTab]} · 工作项目助手`,
     webPreferences: {
       preload: path.join(__dirname$1, "preload.cjs"),
       contextIsolation: true,

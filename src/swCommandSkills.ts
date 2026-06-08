@@ -297,6 +297,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1062,
+    name: "重建配合",
+    localizedName: "restore_mate_annotations",
+    tooltip:
+      "按 AppData 配合标注：点云/路径找零件、WL 拓扑找面，重新建立配合（可先删配合、改零件名）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1024,
     name: "关闭并删除工程图",
     localizedName: "close_delete_drw",

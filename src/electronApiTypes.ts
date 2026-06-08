@@ -1,5 +1,5 @@
 import type { PartDrawingRow } from "./partDrawingStatusTypes";
-import type { RegisteredMateRow } from "./mateAnnotationTypes";
+import type { AssemblyComponentPointCloudRow, RegisteredMateRow } from "./mateAnnotationTypes";
 
 export type FileFilter = { name: string; extensions: string[] };
 
@@ -83,6 +83,8 @@ export type SwCommandBridgeResult = {
   registeredMateRows?: RegisteredMateRow[];
   /** read_mate_annotations_latest：配合标注 JSON updatedAt（毫秒） */
   mateAnnotationSnapshotUpdatedAt?: number;
+  /** sample_assembly_mate_point_cloud_preview：装配体各零件点云 */
+  assemblyComponentPointClouds?: AssemblyComponentPointCloudRow[];
   /** read_bom_export_history_latest：BOM 导出历史行 */
   bomExportHistoryEntries?: unknown[];
   /** read_bom_export_history_latest：AppData JSON updatedAt（毫秒） */
@@ -165,7 +167,7 @@ export interface ElectronApi {
   readAppCacheKey: (key: string) => Promise<string | null>;
   writeAppCacheKey: (key: string, content: string) => Promise<void>;
   removeAppCacheKey: (key: string) => Promise<void>;
-  /** 新开 BrowserWindow 并带上 initialTab（当前仅支持 swCommands） */
+  /** 新开 BrowserWindow 并带上 initialTab（任意主导航页） */
   openDetachedWindow: (initialTab: string) => Promise<void>;
   /** 订单附图：写入 userData/app-cache/workflow-order-images，返回 id（woi_…，不含 disk: 前缀） */
   writeWorkflowOrderImage: (base64Content: string, mimeType: string) => Promise<string>;

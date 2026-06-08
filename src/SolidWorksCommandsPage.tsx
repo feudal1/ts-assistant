@@ -20,16 +20,6 @@ import {
   orderRegisteredCommands,
   type BridgeCommandRow,
 } from "./swCommandRegistry";
-import {
-  getElectronApi,
-  isDetachedRenderer,
-  isElectron,
-} from "./electronApi";
-
-const DESKTOP_ONLY_POPOUT_HINT =
-  "「SW 命令」独立窗口仅在 Electron 桌面版可用。\n\n" +
-  "若你在浏览器里打开了 localhost：请关掉该标签，改用自动弹出的桌面窗口。\n\n" +
-  "若使用 npm run dev：不要用「--mode web」模式（例如 dev:web+sw 只有浏览器）；可改用 npm run dev:all 或默认 vite（会启动 Electron）。";
 
 /** 单次执行一条记录，从早到晚追加（最多保留 EXEC_LOG_CAP 条） */
 const EXEC_LOG_CAP = 500;
@@ -425,14 +415,6 @@ export default function SolidWorksCommandsPage() {
     setFavoriteState({ activeFolderId, folders: remaining });
   }, []);
 
-  const openDetachedSwCommands = useCallback(() => {
-    if (isElectron()) {
-      void getElectronApi()?.openDetachedWindow("swCommands");
-      return;
-    }
-    window.alert(DESKTOP_ONLY_POPOUT_HINT);
-  }, []);
-
   const runExecuteCommand = useCallback(async (localizedName: string) => {
     const key = `exec:${localizedName}`;
     setRunningKey(key);
@@ -672,40 +654,6 @@ export default function SolidWorksCommandsPage() {
           >
             同步插件侧列表
           </button>
-          {!isDetachedRenderer() ? (
-            <button
-              type="button"
-              style={
-                isElectron()
-                  ? {
-                      padding: "6px 12px",
-                      borderRadius: 6,
-                      border: "1px solid #1664ff",
-                      background: "#fff",
-                      color: "#1664ff",
-                      cursor: "pointer",
-                      font: "inherit",
-                    }
-                  : {
-                      padding: "6px 12px",
-                      borderRadius: 6,
-                      border: "1px dashed #c9cdd4",
-                      background: "#fafafa",
-                      color: "#86909c",
-                      cursor: "pointer",
-                      font: "inherit",
-                    }
-              }
-              title={
-                isElectron()
-                  ? "在新窗口只打开本页（与顶栏「新窗口」相同）"
-                  : "仅在 Electron 桌面窗口可用"
-              }
-              onClick={openDetachedSwCommands}
-            >
-              {isElectron() ? "独立窗口" : "独立窗口（桌面版）"}
-            </button>
-          ) : null}
           <span className="toolbar-muted" style={{ fontSize: 12 }}>
             {syncHint}
           </span>
