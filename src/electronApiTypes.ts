@@ -1,5 +1,12 @@
 import type { PartDrawingRow } from "./partDrawingStatusTypes";
-import type { AssemblyComponentPointCloudRow, RegisteredMateRow } from "./mateAnnotationTypes";
+import type {
+  AssemblyComponentPointCloudRow,
+  MateTemplatePartTopologyRow,
+  MateTemplateRow,
+  RegisteredMateRow,
+  TopologyPartCategorySummary,
+  TopologyRegisteredPartRow,
+} from "./mateAnnotationTypes";
 
 export type FileFilter = { name: string; extensions: string[] };
 
@@ -83,6 +90,24 @@ export type SwCommandBridgeResult = {
   registeredMateRows?: RegisteredMateRow[];
   /** read_mate_annotations_latest：配合标注 JSON updatedAt（毫秒） */
   mateAnnotationSnapshotUpdatedAt?: number;
+  /** 当前/选中的配合模板 id */
+  templateId?: string;
+  /** 当前/选中的配合模板名称 */
+  templateName?: string;
+  /** 当前选中的配合模板 id（列表接口） */
+  selectedTemplateId?: string;
+  /** list_mate_annotation_templates：模板摘要行 */
+  mateTemplateRows?: MateTemplateRow[];
+  /** list_topology_part_categories */
+  topologyPartCategoryTypes?: string[];
+  /** list_topology_part_categories：含缩略图的类型汇总 */
+  topologyPartCategorySummaries?: TopologyPartCategorySummary[];
+  /** list_mate_template_part_topology / bind / register */
+  topologyPartRows?: MateTemplatePartTopologyRow[];
+  /** list_topology_registered_parts */
+  topologyRegisteredParts?: TopologyRegisteredPartRow[];
+  /** export_topology_training_dataset */
+  topologyTrainingExportPath?: string;
   /** sample_assembly_mate_point_cloud_preview：装配体各零件点云 */
   assemblyComponentPointClouds?: AssemblyComponentPointCloudRow[];
   /** read_bom_export_history_latest：BOM 导出历史行 */

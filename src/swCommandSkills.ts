@@ -293,7 +293,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "标注配合",
     localizedName: "register_mate_annotation",
     tooltip:
-      "特征树选中 Mate：记录两侧物体与配合面（面→WL 拓扑，其它→装配坐标点云）",
+      "从当前装配体采集配合方式模板（面→WL 拓扑，其它→点云），可在其它装配体中按相似点云重建",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -301,7 +301,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "重建配合",
     localizedName: "restore_mate_annotations",
     tooltip:
-      "按 AppData 配合标注：点云/路径找零件、WL 拓扑找面，重新建立配合（可先删配合、改零件名）",
+      "按 AppData 配合模板：在当前装配体中用点云/WL 拓扑匹配相似零件与面，重新建立配合",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {

@@ -13,6 +13,7 @@ import PythonCommandsPage from "./PythonCommandsPage";
 import CaxaCommandsPage from "./CaxaCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
+import TopologyRegistryPage from "./TopologyRegistryPage";
 import WorkflowHallPage from "./WorkflowHallPage";
 import {
   ROOT_TAB_IDS,
@@ -115,6 +116,8 @@ export default function App() {
           <PartDrawingStatusPage />
         ) : tab === "mateAnnotation" ? (
           <MateAnnotationPage />
+        ) : tab === "topologyRegistry" ? (
+          <TopologyRegistryPage />
         ) : tab === "partVersionTree" ? (
           <PartVersionTreePage />
         ) : tab === "knowledgeGraph" ? (

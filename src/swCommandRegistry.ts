@@ -75,13 +75,17 @@ export async function fetchSolidWorksBridgeCommands(): Promise<{
  */
 export async function executeSolidWorksRegisteredCommand(
   commandName: string,
-  options?: SwBridgeRequestOptions & { useMotherAssemblyDwgOutput?: boolean },
+  options?: SwBridgeRequestOptions & {
+    useMotherAssemblyDwgOutput?: boolean;
+    templateId?: string;
+  },
 ): Promise<SwCommandBridgeResult> {
   return swBridgeRequest(
     {
       action: "execute_command",
       commandName,
       ...(options?.useMotherAssemblyDwgOutput ? { useMotherAssemblyDwgOutput: true } : {}),
+      ...(options?.templateId?.trim() ? { templateId: options.templateId.trim() } : {}),
     },
     options,
   );
