@@ -3,6 +3,8 @@ import type { AssemblyComponentPointCloudRow, RegisteredMateRow } from "./mateAn
 import {
   BACKGROUND_COLOR,
   collectMatePointCloudLayers,
+  REGISTERED_ONLY_COLOR,
+  REGISTERED_ONLY_STROKE,
   type MatePointCloudLayer,
   type Point3,
 } from "./mateAnnotationPointCloudVisual";
@@ -181,13 +183,20 @@ function drawPointCloud(
     color: string;
     radius: number;
     alpha: number;
+    registeredOnly: boolean;
   };
 
   const items: DrawItem[] = [];
 
   for (const layer of layers) {
-    const baseR = layer.muted ? 1.6 : layer.points.length <= 48 ? 3 : 2.2;
-    const baseAlpha = layer.muted ? 0.5 : 0.92;
+    const baseR = layer.registeredOnly
+      ? 2.2
+      : layer.muted
+        ? 1.6
+        : layer.points.length <= 48
+          ? 3
+          : 2.2;
+    const baseAlpha = layer.muted ? (layer.registeredOnly ? 0.95 : 0.5) : 0.92;
 
     for (const p of layer.points) {
       const local: Point3 = [p[0] - bounds.cx, p[1] - bounds.cy, p[2] - bounds.cz];
@@ -199,6 +208,7 @@ function drawPointCloud(
         color: layer.color,
         radius: baseR,
         alpha: baseAlpha,
+        registeredOnly: layer.registeredOnly === true,
       });
     }
   }
@@ -208,10 +218,15 @@ function drawPointCloud(
   for (const item of items) {
     const depthFactor = 0.72 + 0.28 * (1 / (1 + Math.exp(-item.depth / (bounds.span * 0.08))));
     ctx.globalAlpha = item.alpha * depthFactor;
-    ctx.fillStyle = item.color;
+    ctx.fillStyle = item.registeredOnly ? REGISTERED_ONLY_COLOR : item.color;
     ctx.beginPath();
     ctx.arc(item.sx, item.sy, item.radius, 0, Math.PI * 2);
     ctx.fill();
+    if (item.registeredOnly) {
+      ctx.strokeStyle = REGISTERED_ONLY_STROKE;
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
   }
 
   ctx.globalAlpha = 1;
@@ -245,7 +260,11 @@ export default function MatePointCloudViewer({
 
   const bounds = useMemo(() => computeBounds(layers), [layers]);
   const legendLayers = useMemo(() => layers.filter((l) => !l.muted), [layers]);
-  const mutedLayer = useMemo(() => layers.find((l) => l.muted), [layers]);
+  const unregisteredLayer = useMemo(
+    () => layers.find((l) => l.muted && !l.registeredOnly),
+    [layers],
+  );
+  const registeredOnlyLayer = useMemo(() => layers.find((l) => l.registeredOnly), [layers]);
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -389,10 +408,22 @@ export default function MatePointCloudViewer({
         />
       </div>
       <ul className="mate-annotation-viewer-legend">
-        {hasFullAssembly && mutedLayer ? (
+        {hasFullAssembly && unregisteredLayer ? (
           <li>
             <span className="mate-annotation-legend-swatch" style={{ background: BACKGROUND_COLOR }} />
-            未标注零件（{mutedLayer.points.length} 点）
+            未注册零件（{unregisteredLayer.points.length} 点）
+          </li>
+        ) : null}
+        {hasFullAssembly && registeredOnlyLayer ? (
+          <li>
+            <span
+              className="mate-annotation-legend-swatch"
+              style={{
+                background: REGISTERED_ONLY_COLOR,
+                boxShadow: `inset 0 0 0 1px ${REGISTERED_ONLY_STROKE}`,
+              }}
+            />
+            已注册拓扑·无配合（{registeredOnlyLayer.points.length} 点）
           </li>
         ) : null}
         {legendLayers.slice(0, 10).map((layer) => (
@@ -403,7 +434,7 @@ export default function MatePointCloudViewer({
         ))}
         {legendLayers.length > 10 ? (
           <li className="mate-annotation-viewer-legend-more">
-            … 另有 {legendLayers.length - 10} 个已标注零件
+            … 另有 {legendLayers.length - 10} 个功能构件类型
           </li>
         ) : null}
       </ul>
