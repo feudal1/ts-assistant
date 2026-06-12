@@ -45,6 +45,8 @@ const api: ElectronApi = {
     ipcRenderer.invoke("workflow-order-image:openFullscreen", id),
   queryPartDrawingDimensions: (options) =>
     ipcRenderer.invoke("part-drawing-dimensions:query", options ?? {}),
+  exportPartDrawingDimensionsBomExcel: (options) =>
+    ipcRenderer.invoke("part-drawing-dimensions:export-excel", options),
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);

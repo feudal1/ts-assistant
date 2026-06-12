@@ -17,3 +17,9 @@ export type PartDrawingDimensionQueryResult = {
   dbPath: string;
   rows: PartDrawingDimensionRow[];
 };
+
+export type PartDrawingDimensionExportResult = {
+  success: boolean;
+  message: string;
+  excelPath?: string;
+};
