@@ -1,5 +1,25 @@
 /// <reference types="vite/client" />
 
+declare module "sql.js" {
+  export interface SqlJsStatic {
+    Database: new (data?: ArrayLike<number> | Buffer | null) => Database;
+  }
+  export interface Database {
+    run(sql: string, params?: unknown[]): void;
+    prepare(sql: string): Statement;
+    close(): void;
+  }
+  export interface Statement {
+    bind(params?: unknown[]): boolean;
+    step(): boolean;
+    getAsObject(): Record<string, unknown>;
+    free(): void;
+  }
+  export default function initSqlJs(config?: {
+    locateFile?: (file: string) => string;
+  }): Promise<SqlJsStatic>;
+}
+
 interface ImportMetaEnv {
   /** 对话后端完整 URL，例如 http://127.0.0.1:8787/chat（由你的服务实现 POST） */
   readonly VITE_CHAT_API_URL?: string;

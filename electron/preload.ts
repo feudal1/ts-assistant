@@ -43,6 +43,8 @@ const api: ElectronApi = {
     ipcRenderer.invoke("workflow-order-image:read", id),
   openWorkflowOrderImageFullscreen: (id: string) =>
     ipcRenderer.invoke("workflow-order-image:openFullscreen", id),
+  queryPartDrawingDimensions: (options) =>
+    ipcRenderer.invoke("part-drawing-dimensions:query", options ?? {}),
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);

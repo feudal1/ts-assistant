@@ -1,4 +1,5 @@
 import type { PartDrawingRow } from "./partDrawingStatusTypes";
+import type { PartDrawingDimensionQueryResult } from "./partDrawingDimensionTypes";
 import type {
   AssemblyComponentPointCloudRow,
   MateTemplatePartTopologyRow,
@@ -114,13 +115,17 @@ export type SwCommandBridgeResult = {
   bomExportHistoryEntries?: unknown[];
   /** read_bom_export_history_latest：AppData JSON updatedAt（毫秒） */
   bomExportHistoryUpdatedAt?: number;
+  /** read_part_drawing_dimensions：出图尺寸历史行 */
+  partDrawingDimensionRows?: unknown[];
+  /** read_part_drawing_dimensions：SQLite 路径 */
+  partDrawingDimensionDbPath?: string;
   /** drw2dwg / opendwg 等：工程图主文件名（无扩展名），供渲染进程按 BOM 名称匹配后标「已出图」 */
   partDrawingMarkDrawnHints?: string[];
   /** query_current_part_category_type：与 BOM「类别」列一致（钣金件/钣金件展开错误/管件/机加件/组合件/其他） */
   partCategoryType?: string;
   /** query_current_part_category_type：拓扑库用户「零件类别」标注（如方管），无则省略 */
   topologyAnnotatedPartCategory?: string;
-  /** query_current_part_category_type：与 BOM「规格尺寸」列同源字符串 */
+  /** query_current_part_category_type：钣金为展开尺寸，其它为规格尺寸 */
   bomPartDimensionDisplay?: string;
   /** query_current_part_category_type：目标零件是否已在拓扑库建档 */
   topologyPartRegistered?: boolean;
@@ -202,4 +207,10 @@ export interface ElectronApi {
   ) => Promise<{ mime: string; base64: string } | null>;
   /** 新建较大预览窗口（本地磁盘上的订单附图） */
   openWorkflowOrderImageFullscreen: (id: string) => Promise<void>;
+  /** 读取出图尺寸 SQLite（默认 E:\\my_data\\part_drawing_dimensions.db） */
+  queryPartDrawingDimensions: (options?: {
+    dbPath?: string;
+    search?: string;
+    limit?: number;
+  }) => Promise<PartDrawingDimensionQueryResult>;
 }

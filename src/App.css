@@ -2097,6 +2097,21 @@ button.primary:hover:not(:disabled) {
   background: #0e42d2;
 }
 
+.part-drawing-btn--link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: #165dff;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  word-break: break-all;
+}
+
+.part-drawing-btn--link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
 .part-drawing-meta {
   display: flex;
   flex-wrap: wrap;

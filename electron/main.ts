@@ -14,11 +14,25 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import initSqlJs from "sql.js";
 import { ROOT_TAB_LABELS, isRootTab } from "../src/rootTabs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 process.env.APP_ROOT = path.join(__dirname, "..");
+
+const PART_DRAWING_DIMENSION_DEFAULT_DB = "E:\\my_data\\part_drawing_dimensions.db";
+
+let sqlJsInitPromise: ReturnType<typeof initSqlJs> | null = null;
+
+async function loadSqlJs() {
+  if (!sqlJsInitPromise) {
+    const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
+    const wasmPath = path.join(root, "node_modules", "sql.js", "dist", "sql-wasm.wasm");
+    sqlJsInitPromise = initSqlJs({ locateFile: () => wasmPath });
+  }
+  return sqlJsInitPromise;
+}
 
 const RENDERER_DIST = path.join(process.env.APP_ROOT, "dist");
 const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
@@ -470,6 +484,94 @@ ipcMain.handle("app-cache:remove", async (_e, key: string) => {
     }
   }
 });
+
+type PartDrawingDimensionQueryPayload = {
+  dbPath?: string;
+  search?: string;
+  limit?: number;
+};
+
+ipcMain.handle(
+  "part-drawing-dimensions:query",
+  async (_e, payload: PartDrawingDimensionQueryPayload) => {
+    const dbPath = resolveSafePath(String(payload?.dbPath ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
+    const search = String(payload?.search ?? "").trim();
+    const limit = Math.min(Math.max(Number(payload?.limit ?? 500) || 500, 1), 5000);
+
+    if (!existsSync(dbPath)) {
+      return {
+        success: true,
+        message: "数据库文件尚不存在（请先生成工程图）",
+        dbPath,
+        rows: [] as unknown[],
+      };
+    }
+
+    try {
+      const SQL = await loadSqlJs();
+      const buffer = await fs.readFile(dbPath);
+      const db = new SQL.Database(buffer);
+      try {
+        let sql = `
+          SELECT id, part_name, file_path, drw_path, category, spec_dimension,
+                 unfolded_dimension, surface_area, source, created_at
+          FROM part_drawing_dimensions`;
+        const params: unknown[] = [];
+        if (search) {
+          sql += `
+          WHERE part_name LIKE ? COLLATE NOCASE
+             OR file_path LIKE ? COLLATE NOCASE
+             OR category LIKE ? COLLATE NOCASE
+             OR spec_dimension LIKE ? COLLATE NOCASE
+             OR unfolded_dimension LIKE ? COLLATE NOCASE
+             OR source LIKE ? COLLATE NOCASE`;
+          const pat = `%${search}%`;
+          params.push(pat, pat, pat, pat, pat, pat);
+        }
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ?";
+        params.push(limit);
+
+        const stmt = db.prepare(sql);
+        stmt.bind(params);
+        const rows: Array<Record<string, unknown>> = [];
+        while (stmt.step()) {
+          const r = stmt.getAsObject() as Record<string, unknown>;
+          rows.push({
+            id: Number(r.id),
+            partName: String(r.part_name ?? ""),
+            filePath: String(r.file_path ?? ""),
+            drwPath: r.drw_path == null ? "" : String(r.drw_path),
+            category: String(r.category ?? ""),
+            specDimension: String(r.spec_dimension ?? ""),
+            unfoldedDimension: String(r.unfolded_dimension ?? ""),
+            surfaceArea:
+              r.surface_area == null || r.surface_area === ""
+                ? null
+                : Number(r.surface_area),
+            source: String(r.source ?? ""),
+            createdAt: String(r.created_at ?? ""),
+          });
+        }
+        stmt.free();
+        return {
+          success: true,
+          message: rows.length > 0 ? `共 ${rows.length} 条` : "尚无出图尺寸记录",
+          dbPath,
+          rows,
+        };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+        dbPath,
+        rows: [] as unknown[],
+      };
+    }
+  },
+);
 
 const WORKFLOW_ORDER_IMAGES_SUBDIR = path.join(
   APP_CACHE_SUBDIR,
