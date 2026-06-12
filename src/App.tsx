@@ -5,6 +5,7 @@ import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
 import WorkflowPage from "./WorkflowPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
+import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
 import AgentMemoryGraphPage from "./AgentMemoryGraphPage";
 import OrderPage from "./OrderPage";
 import PartVersionTreePage from "./PartVersionTreePage";
@@ -114,6 +115,8 @@ export default function App() {
           <WorkflowHallPage />
         ) : tab === "partDrawing" ? (
           <PartDrawingStatusPage />
+        ) : tab === "partDrawingDimensions" ? (
+          <PartDrawingDimensionPage />
         ) : tab === "mateAnnotation" ? (
           <MateAnnotationPage />
         ) : tab === "topologyRegistry" ? (

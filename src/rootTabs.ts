@@ -3,6 +3,7 @@ export type RootTab =
   | "workflow"
   | "workflowHall"
   | "partDrawing"
+  | "partDrawingDimensions"
   | "mateAnnotation"
   | "topologyRegistry"
   | "partVersionTree"
@@ -21,6 +22,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "workflow",
   "workflowHall",
   "partDrawing",
+  "partDrawingDimensions",
   "mateAnnotation",
   "topologyRegistry",
   "partVersionTree",
@@ -40,6 +42,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   workflow: "流程管理",
   workflowHall: "流程大厅",
   partDrawing: "零件出图状态",
+  partDrawingDimensions: "出图尺寸记录",
   mateAnnotation: "配合模板",
   topologyRegistry: "拓扑零件库",
   partVersionTree: "零件版本树",

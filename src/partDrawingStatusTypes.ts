@@ -33,6 +33,7 @@ export function formatExpandedStatusForPartType(
 export type PartDrawingRow = {
   partName: string;
   partType: string;
+  /** 钣金件为切割清单展开尺寸；其它类别为规格尺寸 */
   dimension: string;
   /** 工程图列（原「是否出图」；取值如 已出图 / 未出图） */
   engineeringDrawing: string;

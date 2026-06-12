@@ -25,6 +25,7 @@ const api = {
   writeWorkflowOrderImage: (base64Content, mimeType) => electron.ipcRenderer.invoke("workflow-order-image:write", base64Content, mimeType),
   deleteWorkflowOrderImage: (id) => electron.ipcRenderer.invoke("workflow-order-image:delete", id),
   readWorkflowOrderImage: (id) => electron.ipcRenderer.invoke("workflow-order-image:read", id),
-  openWorkflowOrderImageFullscreen: (id) => electron.ipcRenderer.invoke("workflow-order-image:openFullscreen", id)
+  openWorkflowOrderImageFullscreen: (id) => electron.ipcRenderer.invoke("workflow-order-image:openFullscreen", id),
+  queryPartDrawingDimensions: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:query", options ?? {})
 };
 electron.contextBridge.exposeInMainWorld("electronAPI", api);

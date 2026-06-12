@@ -693,7 +693,7 @@ export default function PartDrawingStatusPage() {
           <button
             type="button"
             disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出喷漆bom」一致：递归列出喷漆件向量库子项，输出「装配体名_喷漆.xlsx」"
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出喷漆bom」一致：钣金非不锈钢默认纳入，装配体需标注且不展开子项，输出「装配体名_喷漆.xlsx」"
             onClick={() =>
               void runBomExportCommand(
                 "export_bom_assembly_hierarchical",
@@ -748,7 +748,7 @@ export default function PartDrawingStatusPage() {
                 <tr>
                   <th>零件名称</th>
                   <th>零件类型</th>
-                  <th>规格尺寸</th>
+                  <th>展开尺寸</th>
                   <th title="零件同目录是否存在同名 .slddrw">SLDDRW</th>
                   <th>工程图</th>
                   <th>展开</th>
