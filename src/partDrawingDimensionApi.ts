@@ -1,10 +1,12 @@
 import type { SwCommandBridgeResult } from "./electronApiTypes";
 import { getElectronApi, isElectron } from "./electronApi";
 import {
+  BRIDGE_ACTION_EXPORT_PART_DRAWING_DIMENSIONS_BOM_EXCEL,
   BRIDGE_ACTION_READ_PART_DRAWING_DIMENSIONS,
   PART_DRAWING_DIMENSION_DB_PATH,
 } from "./partDrawingDimensionPaths";
 import type {
+  PartDrawingDimensionExportResult,
   PartDrawingDimensionQueryResult,
   PartDrawingDimensionRow,
 } from "./partDrawingDimensionTypes";
@@ -44,15 +46,27 @@ async function queryViaElectron(
 ): Promise<PartDrawingDimensionQueryResult | null> {
   if (!isElectron()) return null;
   const api = getElectronApi();
-  if (!api?.queryPartDrawingDimensions) return null;
+  if (!api?.queryPartDrawingDimensions) {
+    return {
+      success: false,
+      message: "Electron 预加载未暴露 queryPartDrawingDimensions，请重启桌面应用",
+      dbPath: PART_DRAWING_DIMENSION_DB_PATH,
+      rows: [],
+    };
+  }
   try {
     return await api.queryPartDrawingDimensions({
       dbPath: PART_DRAWING_DIMENSION_DB_PATH,
       search,
       limit,
     });
-  } catch {
-    return null;
+  } catch (e) {
+    return {
+      success: false,
+      message: e instanceof Error ? e.message : String(e),
+      dbPath: PART_DRAWING_DIMENSION_DB_PATH,
+      rows: [],
+    };
   }
 }
 
@@ -79,9 +93,41 @@ async function queryViaBridge(
       dbPath: res.partDrawingDimensionDbPath ?? PART_DRAWING_DIMENSION_DB_PATH,
       rows,
     };
-  } catch {
-    return null;
+  } catch (e) {
+    return {
+      success: false,
+      message: e instanceof Error ? e.message : String(e),
+      dbPath: PART_DRAWING_DIMENSION_DB_PATH,
+      rows: [],
+    };
   }
+}
+
+function pickBestResult(
+  ...candidates: Array<PartDrawingDimensionQueryResult | null>
+): PartDrawingDimensionQueryResult {
+  const available = candidates.filter(
+    (c): c is PartDrawingDimensionQueryResult => c != null,
+  );
+  const withRows = available.find((c) => c.rows.length > 0);
+  if (withRows) {
+    return withRows;
+  }
+  const successful = available.find((c) => c.success);
+  if (successful) {
+    return successful;
+  }
+  if (available.length > 0) {
+    return available[0];
+  }
+  return {
+    success: false,
+    message: isElectron()
+      ? "无法读取出图尺寸库（Electron IPC 与 SolidWorks 桥均不可用）"
+      : "无法读取出图尺寸库：请使用 Electron 桌面版，或启动 SolidWorks 插件命令桥",
+    dbPath: PART_DRAWING_DIMENSION_DB_PATH,
+    rows: [],
+  };
 }
 
 export async function queryPartDrawingDimensions(options?: {
@@ -91,22 +137,72 @@ export async function queryPartDrawingDimensions(options?: {
   const search = (options?.search ?? "").trim();
   const limit = Math.min(Math.max(options?.limit ?? 500, 1), 5000);
 
-  const electronResult = await queryViaElectron(search, limit);
-  if (electronResult) {
-    return electronResult;
+  const [bridgeResult, electronResult] = await Promise.all([
+    queryViaBridge(search, limit),
+    queryViaElectron(search, limit),
+  ]);
+
+  return pickBestResult(bridgeResult, electronResult);
+}
+
+export async function exportPartDrawingDimensionsBomExcel(options: {
+  excelPath: string;
+  search?: string;
+  limit?: number;
+}): Promise<PartDrawingDimensionExportResult> {
+  const excelPath = options.excelPath.trim();
+  if (!excelPath) {
+    return { success: false, message: "未选择保存路径" };
   }
 
-  const bridgeResult = await queryViaBridge(search, limit);
-  if (bridgeResult) {
-    return bridgeResult;
+  const search = (options.search ?? "").trim();
+  const limit = Math.min(Math.max(options.limit ?? 5000, 1), 5000);
+
+  if (isElectron()) {
+    const api = getElectronApi();
+    if (api?.exportPartDrawingDimensionsBomExcel) {
+      try {
+        const res = await api.exportPartDrawingDimensionsBomExcel({
+          excelPath,
+          dbPath: PART_DRAWING_DIMENSION_DB_PATH,
+          search,
+          limit,
+        });
+        if (res.success) {
+          return res;
+        }
+      } catch {
+        // 回退 SW 桥
+      }
+    }
+  }
+
+  if (isSwBridgeAvailable()) {
+    try {
+      const res: SwCommandBridgeResult = await swBridgeRequest(
+        {
+          action: BRIDGE_ACTION_EXPORT_PART_DRAWING_DIMENSIONS_BOM_EXCEL,
+          excelPath,
+          search,
+          limit,
+        },
+        { userInitiated: true },
+      );
+      return {
+        success: res.success,
+        message: res.message || (res.success ? "已导出" : "导出失败"),
+        excelPath: res.partDrawingDimensionExportPath ?? excelPath,
+      };
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
   }
 
   return {
     success: false,
-    message: isElectron()
-      ? "无法读取出图尺寸库（Electron IPC 与 SolidWorks 桥均不可用）"
-      : "无法读取出图尺寸库：请使用 Electron 桌面版，或启动 SolidWorks 插件命令桥",
-    dbPath: PART_DRAWING_DIMENSION_DB_PATH,
-    rows: [],
+    message: "无法导出：请使用 Electron 桌面版或启动 SolidWorks 插件命令桥",
   };
 }

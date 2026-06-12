@@ -15,6 +15,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import initSqlJs from "sql.js";
+import ExcelJS from "exceljs";
 import { ROOT_TAB_LABELS, isRootTab } from "../src/rootTabs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -512,47 +513,54 @@ ipcMain.handle(
       const buffer = await fs.readFile(dbPath);
       const db = new SQL.Database(buffer);
       try {
-        let sql = `
-          SELECT id, part_name, file_path, drw_path, category, spec_dimension,
-                 unfolded_dimension, surface_area, source, created_at
-          FROM part_drawing_dimensions`;
-        const params: unknown[] = [];
-        if (search) {
-          sql += `
-          WHERE part_name LIKE ? COLLATE NOCASE
-             OR file_path LIKE ? COLLATE NOCASE
-             OR category LIKE ? COLLATE NOCASE
-             OR spec_dimension LIKE ? COLLATE NOCASE
-             OR unfolded_dimension LIKE ? COLLATE NOCASE
-             OR source LIKE ? COLLATE NOCASE`;
-          const pat = `%${search}%`;
-          params.push(pat, pat, pat, pat, pat, pat);
-        }
-        sql += " ORDER BY created_at DESC, id DESC LIMIT ?";
-        params.push(limit);
+        const mapRow = (values: unknown[]) => ({
+          id: Number(values[0]),
+          partName: String(values[1] ?? ""),
+          filePath: String(values[2] ?? ""),
+          drwPath: values[3] == null ? "" : String(values[3]),
+          category: String(values[4] ?? ""),
+          specDimension: String(values[5] ?? ""),
+          unfoldedDimension: String(values[6] ?? ""),
+          surfaceArea:
+            values[7] == null || values[7] === ""
+              ? null
+              : Number(values[7]),
+          source: String(values[8] ?? ""),
+          createdAt: String(values[9] ?? ""),
+        });
 
-        const stmt = db.prepare(sql);
-        stmt.bind(params);
-        const rows: Array<Record<string, unknown>> = [];
-        while (stmt.step()) {
-          const r = stmt.getAsObject() as Record<string, unknown>;
-          rows.push({
-            id: Number(r.id),
-            partName: String(r.part_name ?? ""),
-            filePath: String(r.file_path ?? ""),
-            drwPath: r.drw_path == null ? "" : String(r.drw_path),
-            category: String(r.category ?? ""),
-            specDimension: String(r.spec_dimension ?? ""),
-            unfoldedDimension: String(r.unfolded_dimension ?? ""),
-            surfaceArea:
-              r.surface_area == null || r.surface_area === ""
-                ? null
-                : Number(r.surface_area),
-            source: String(r.source ?? ""),
-            createdAt: String(r.created_at ?? ""),
-          });
+        const selectCols = `
+          id, part_name, file_path, drw_path, category, spec_dimension,
+          unfolded_dimension, surface_area, source, created_at`;
+
+        let rows: Array<Record<string, unknown>> = [];
+        if (!search) {
+          const sql = `SELECT ${selectCols}
+            FROM part_drawing_dimensions
+            ORDER BY created_at DESC, id DESC
+            LIMIT ${limit}`;
+          const result = db.exec(sql);
+          if (result.length > 0 && result[0].values.length > 0) {
+            rows = result[0].values.map((v) => mapRow(v as unknown[]));
+          }
+        } else {
+          const pat = `%${search.replace(/'/g, "''")}%`;
+          const sql = `SELECT ${selectCols}
+            FROM part_drawing_dimensions
+            WHERE part_name LIKE '${pat}' COLLATE NOCASE
+               OR file_path LIKE '${pat}' COLLATE NOCASE
+               OR category LIKE '${pat}' COLLATE NOCASE
+               OR spec_dimension LIKE '${pat}' COLLATE NOCASE
+               OR unfolded_dimension LIKE '${pat}' COLLATE NOCASE
+               OR source LIKE '${pat}' COLLATE NOCASE
+            ORDER BY created_at DESC, id DESC
+            LIMIT ${limit}`;
+          const result = db.exec(sql);
+          if (result.length > 0 && result[0].values.length > 0) {
+            rows = result[0].values.map((v) => mapRow(v as unknown[]));
+          }
         }
-        stmt.free();
+
         return {
           success: true,
           message: rows.length > 0 ? `共 ${rows.length} 条` : "尚无出图尺寸记录",
@@ -568,6 +576,176 @@ ipcMain.handle(
         message: e instanceof Error ? e.message : String(e),
         dbPath,
         rows: [] as unknown[],
+      };
+    }
+  },
+);
+
+type PartDrawingDimensionExportPayload = {
+  excelPath?: string;
+  dbPath?: string;
+  search?: string;
+  limit?: number;
+};
+
+type PartDrawingDimensionDbRowForExport = {
+  partName: string;
+  specDimension: string;
+  unfoldedDimension: string;
+  surfaceArea: string;
+  category: string;
+  createdAt: string;
+  source: string;
+  thumbnail: Buffer | null;
+};
+
+async function loadPartDrawingDimensionExportRows(
+  dbPath: string,
+  search: string,
+  limit: number,
+): Promise<PartDrawingDimensionDbRowForExport[]> {
+  const SQL = await loadSqlJs();
+  const buffer = await fs.readFile(dbPath);
+  const db = new SQL.Database(buffer);
+  try {
+    const selectCols = `
+      part_name, spec_dimension, unfolded_dimension, surface_area,
+      category, created_at, source, thumbnail_png`;
+    let sql: string;
+    if (!search) {
+      sql = `SELECT ${selectCols}
+        FROM part_drawing_dimensions
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${limit}`;
+    } else {
+      const pat = `%${search.replace(/'/g, "''")}%`;
+      sql = `SELECT ${selectCols}
+        FROM part_drawing_dimensions
+        WHERE part_name LIKE '${pat}' COLLATE NOCASE
+           OR file_path LIKE '${pat}' COLLATE NOCASE
+           OR category LIKE '${pat}' COLLATE NOCASE
+           OR spec_dimension LIKE '${pat}' COLLATE NOCASE
+           OR unfolded_dimension LIKE '${pat}' COLLATE NOCASE
+           OR source LIKE '${pat}' COLLATE NOCASE
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${limit}`;
+    }
+    const result = db.exec(sql);
+    if (!result.length || !result[0].values.length) {
+      return [];
+    }
+    return result[0].values.map((values) => {
+      const thumbRaw = values[7];
+      let thumbnail: Buffer | null = null;
+      if (thumbRaw instanceof Uint8Array && thumbRaw.length > 0) {
+        thumbnail = Buffer.from(thumbRaw);
+      } else if (Buffer.isBuffer(thumbRaw) && thumbRaw.length > 0) {
+        thumbnail = thumbRaw;
+      }
+      return {
+        partName: String(values[0] ?? ""),
+        specDimension: String(values[1] ?? ""),
+        unfoldedDimension: String(values[2] ?? ""),
+        surfaceArea:
+          values[3] == null || values[3] === "" ? "" : String(values[3]),
+        category: String(values[4] ?? ""),
+        createdAt: String(values[5] ?? ""),
+        source: String(values[6] ?? ""),
+        thumbnail,
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
+ipcMain.handle(
+  "part-drawing-dimensions:export-excel",
+  async (_e, payload: PartDrawingDimensionExportPayload) => {
+    let excelPath = resolveSafePath(String(payload?.excelPath ?? "").trim());
+    if (!excelPath) {
+      return { success: false, message: "excelPath 不能为空" };
+    }
+    if (!excelPath.toLowerCase().endsWith(".xlsx")) {
+      excelPath = `${excelPath}.xlsx`;
+    }
+
+    const dbPath = resolveSafePath(String(payload?.dbPath ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
+    const search = String(payload?.search ?? "").trim();
+    const limit = Math.min(Math.max(Number(payload?.limit ?? 5000) || 5000, 1), 5000);
+
+    if (!existsSync(dbPath)) {
+      return { success: false, message: "数据库文件尚不存在（请先生成工程图）" };
+    }
+
+    try {
+      const rows = await loadPartDrawingDimensionExportRows(dbPath, search, limit);
+      if (rows.length === 0) {
+        return { success: false, message: "没有可导出的出图尺寸记录" };
+      }
+
+      await ensureParentDir(excelPath);
+      const wb = new ExcelJS();
+      const ws = wb.addWorksheet("出图尺寸BOM");
+      ws.columns = [
+        { header: "缩略图", key: "thumb", width: 14 },
+        { header: "零件号", key: "partName", width: 36 },
+        { header: "规格尺寸", key: "specDimension", width: 16 },
+        { header: "展开尺寸", key: "unfoldedDimension", width: 16 },
+        { header: "表面积", key: "surfaceArea", width: 10 },
+        { header: "类别", key: "category", width: 12 },
+        { header: "出图时间", key: "createdAt", width: 20 },
+        { header: "来源", key: "source", width: 12 },
+      ];
+      const headerRow = ws.getRow(1);
+      headerRow.alignment = { vertical: "middle", horizontal: "center" };
+      headerRow.font = { bold: true };
+
+      let embedded = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const excelRowNumber = i + 2;
+        ws.addRow({
+          thumb: "",
+          partName: row.partName,
+          specDimension: row.specDimension,
+          unfoldedDimension: row.unfoldedDimension,
+          surfaceArea: row.surfaceArea,
+          category: row.category,
+          createdAt: row.createdAt,
+          source: row.source,
+        });
+        const dataRow = ws.getRow(excelRowNumber);
+        dataRow.height = 56;
+        dataRow.alignment = { vertical: "middle", horizontal: "center" };
+
+        if (row.thumbnail && row.thumbnail.length > 0) {
+          try {
+            const imageId = wb.addImage({
+              buffer: row.thumbnail,
+              extension: "png",
+            });
+            ws.addImage(imageId, {
+              tl: { col: 0, row: excelRowNumber - 1 },
+              ext: { width: 88, height: 66 },
+            });
+            embedded++;
+          } catch {
+            // 单行缩略图失败不影响整表
+          }
+        }
+      }
+
+      await wb.xlsx.writeFile(excelPath);
+      return {
+        success: true,
+        message: `已导出 BOM Excel（${rows.length} 行，${embedded} 张缩略图）`,
+        excelPath,
+      };
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
       };
     }
   },

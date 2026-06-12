@@ -1,5 +1,5 @@
 import type { PartDrawingRow } from "./partDrawingStatusTypes";
-import type { PartDrawingDimensionQueryResult } from "./partDrawingDimensionTypes";
+import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult } from "./partDrawingDimensionTypes";
 import type {
   AssemblyComponentPointCloudRow,
   MateTemplatePartTopologyRow,
@@ -119,6 +119,8 @@ export type SwCommandBridgeResult = {
   partDrawingDimensionRows?: unknown[];
   /** read_part_drawing_dimensions：SQLite 路径 */
   partDrawingDimensionDbPath?: string;
+  /** export_part_drawing_dimensions_bom_excel：已写入的 Excel 路径 */
+  partDrawingDimensionExportPath?: string;
   /** drw2dwg / opendwg 等：工程图主文件名（无扩展名），供渲染进程按 BOM 名称匹配后标「已出图」 */
   partDrawingMarkDrawnHints?: string[];
   /** query_current_part_category_type：与 BOM「类别」列一致（钣金件/钣金件展开错误/管件/机加件/组合件/其他） */
@@ -213,4 +215,10 @@ export interface ElectronApi {
     search?: string;
     limit?: number;
   }) => Promise<PartDrawingDimensionQueryResult>;
+  exportPartDrawingDimensionsBomExcel: (options: {
+    excelPath: string;
+    dbPath?: string;
+    search?: string;
+    limit?: number;
+  }) => Promise<PartDrawingDimensionExportResult>;
 }

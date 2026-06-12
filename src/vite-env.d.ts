@@ -1,12 +1,39 @@
 /// <reference types="vite/client" />
 
+declare module "exceljs" {
+  export default class Workbook {
+    addWorksheet(name: string): Worksheet;
+    addImage(options: { buffer: Buffer; extension: string }): number;
+    xlsx: { writeFile(path: string): Promise<void> };
+  }
+  export interface Worksheet {
+    columns: unknown;
+    getRow(n: number): Row;
+    addRow(values: Record<string, unknown>): Row;
+    addImage(
+      imageId: number,
+      range: {
+        tl: { col: number; row: number };
+        ext: { width: number; height: number };
+      },
+    ): void;
+  }
+  export interface Row {
+    height: number;
+    alignment: unknown;
+    font: unknown;
+  }
+}
+
 declare module "sql.js" {
   export interface SqlJsStatic {
     Database: new (data?: ArrayLike<number> | Buffer | null) => Database;
+    exec(sql: string): Array<{ columns: string[]; values: unknown[][] }>;
   }
   export interface Database {
     run(sql: string, params?: unknown[]): void;
     prepare(sql: string): Statement;
+    exec(sql: string): Array<{ columns: string[]; values: unknown[][] }>;
     close(): void;
   }
   export interface Statement {
