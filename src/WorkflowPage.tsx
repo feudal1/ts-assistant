@@ -228,6 +228,54 @@ export default function WorkflowPage() {
     showToast("已创建新订单");
   }, [commitCurrentFlow, editorTab, showToast, syncPayload]);
 
+  const deleteOrder = useCallback(
+    (index: number) => {
+      let merged = payloadRef.current;
+      if (editorTab === "flow") {
+        const committed = commitCurrentFlow();
+        if (!committed) {
+          showToast("请先修正流程 Markdown 再删除订单");
+          return;
+        }
+        merged = committed;
+      }
+      const orders = merged.orders;
+      if (index < 0 || index >= orders.length) return;
+      const order = orders[index]!;
+      const label = order.orderName || "（未命名订单）";
+      if (
+        !window.confirm(
+          `确定删除订单「${label}」？\n仅从流程列表移除，不会删除磁盘上的订单文件夹。`,
+        )
+      ) {
+        return;
+      }
+      for (const ref of order.orderImages ?? []) {
+        void deleteWorkflowOrderImageFile(ref);
+      }
+      const nextOrders = orders.filter((_, i) => i !== index);
+      let nextIndex = merged.selectedOrderIndex;
+      if (nextOrders.length === 0) {
+        nextIndex = 0;
+      } else if (index === nextIndex) {
+        nextIndex = Math.min(index, nextOrders.length - 1);
+      } else if (index < nextIndex) {
+        nextIndex -= 1;
+      }
+      syncPayload(
+        {
+          ...merged,
+          updatedAt: Date.now(),
+          orders: nextOrders,
+          selectedOrderIndex: nextIndex,
+        },
+        { orderIndex: nextIndex },
+      );
+      showToast("已删除订单");
+    },
+    [commitCurrentFlow, editorTab, showToast, syncPayload],
+  );
+
   const appendOrderImagesFromFiles = useCallback(
     async (files: ReadonlyArray<File>) => {
       const accepted: File[] = [];
@@ -612,6 +660,14 @@ export default function WorkflowPage() {
                         ? ` · ${order.orderImages.length} 图`
                         : ""}
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="order-delete-btn"
+                    title="删除订单"
+                    onClick={() => deleteOrder(index)}
+                  >
+                    删
                   </button>
                 </li>
               ))}

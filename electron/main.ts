@@ -23,6 +23,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 process.env.APP_ROOT = path.join(__dirname, "..");
 
 const PART_DRAWING_DIMENSION_DEFAULT_DB = "E:\\my_data\\part_drawing_dimensions.db";
+const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB = "E:\\my_data\\assembly_refresh_records.db";
 
 let sqlJsInitPromise: ReturnType<typeof initSqlJs> | null = null;
 
@@ -527,11 +528,15 @@ ipcMain.handle(
               : Number(values[7]),
           source: String(values[8] ?? ""),
           createdAt: String(values[9] ?? ""),
+          quantity:
+            values[10] == null || values[10] === ""
+              ? 1
+              : Math.max(1, Math.floor(Number(values[10]) || 1)),
         });
 
         const selectCols = `
           id, part_name, file_path, drw_path, category, spec_dimension,
-          unfolded_dimension, surface_area, source, created_at`;
+          unfolded_dimension, surface_area, source, created_at, quantity`;
 
         let rows: Array<Record<string, unknown>> = [];
         if (!search) {
@@ -590,6 +595,7 @@ type PartDrawingDimensionExportPayload = {
 
 type PartDrawingDimensionDbRowForExport = {
   partName: string;
+  quantity: number;
   specDimension: string;
   unfoldedDimension: string;
   surfaceArea: string;
@@ -609,7 +615,7 @@ async function loadPartDrawingDimensionExportRows(
   const db = new SQL.Database(buffer);
   try {
     const selectCols = `
-      part_name, spec_dimension, unfolded_dimension, surface_area,
+      part_name, quantity, spec_dimension, unfolded_dimension, surface_area,
       category, created_at, source, thumbnail_png`;
     let sql: string;
     if (!search) {
@@ -635,7 +641,7 @@ async function loadPartDrawingDimensionExportRows(
       return [];
     }
     return result[0].values.map((values) => {
-      const thumbRaw = values[7];
+      const thumbRaw = values[8];
       let thumbnail: Buffer | null = null;
       if (thumbRaw instanceof Uint8Array && thumbRaw.length > 0) {
         thumbnail = Buffer.from(thumbRaw);
@@ -644,13 +650,14 @@ async function loadPartDrawingDimensionExportRows(
       }
       return {
         partName: String(values[0] ?? ""),
-        specDimension: String(values[1] ?? ""),
-        unfoldedDimension: String(values[2] ?? ""),
+        quantity: Math.max(1, Math.floor(Number(values[1]) || 1)),
+        specDimension: String(values[2] ?? ""),
+        unfoldedDimension: String(values[3] ?? ""),
         surfaceArea:
-          values[3] == null || values[3] === "" ? "" : String(values[3]),
-        category: String(values[4] ?? ""),
-        createdAt: String(values[5] ?? ""),
-        source: String(values[6] ?? ""),
+          values[4] == null || values[4] === "" ? "" : String(values[4]),
+        category: String(values[5] ?? ""),
+        createdAt: String(values[6] ?? ""),
+        source: String(values[7] ?? ""),
         thumbnail,
       };
     });
@@ -690,6 +697,7 @@ ipcMain.handle(
       ws.columns = [
         { header: "缩略图", key: "thumb", width: 14 },
         { header: "零件号", key: "partName", width: 36 },
+        { header: "数量", key: "quantity", width: 8 },
         { header: "规格尺寸", key: "specDimension", width: 16 },
         { header: "展开尺寸", key: "unfoldedDimension", width: 16 },
         { header: "表面积", key: "surfaceArea", width: 10 },
@@ -708,6 +716,7 @@ ipcMain.handle(
         ws.addRow({
           thumb: "",
           partName: row.partName,
+          quantity: row.quantity,
           specDimension: row.specDimension,
           unfoldedDimension: row.unfoldedDimension,
           surfaceArea: row.surfaceArea,
@@ -742,6 +751,217 @@ ipcMain.handle(
         message: `已导出 BOM Excel（${rows.length} 行，${embedded} 张缩略图）`,
         excelPath,
       };
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+);
+
+type AssemblyRefreshRecordDbRowForExport = {
+  assemblyName: string;
+  assemblyPath: string;
+  firstRefreshedAt: string;
+  thumbnail: Buffer | null;
+};
+
+async function loadAssemblyRefreshRecordExportRows(
+  dbPath: string,
+  search: string,
+  limit: number,
+): Promise<AssemblyRefreshRecordDbRowForExport[]> {
+  const SQL = await loadSqlJs();
+  const buffer = await fs.readFile(dbPath);
+  const db = new SQL.Database(buffer);
+  try {
+    const selectCols = "assembly_name, assembly_path, first_refreshed_at, thumbnail_png";
+    let sql: string;
+    if (!search) {
+      sql = `SELECT ${selectCols}
+        FROM assembly_refresh_records
+        ORDER BY first_refreshed_at DESC, id DESC
+        LIMIT ${limit}`;
+    } else {
+      const pat = `%${search.replace(/'/g, "''")}%`;
+      sql = `SELECT ${selectCols}
+        FROM assembly_refresh_records
+        WHERE assembly_name LIKE '${pat}' COLLATE NOCASE
+           OR assembly_path LIKE '${pat}' COLLATE NOCASE
+        ORDER BY first_refreshed_at DESC, id DESC
+        LIMIT ${limit}`;
+    }
+    const result = db.exec(sql);
+    if (!result.length || !result[0]?.values?.length) {
+      return [];
+    }
+    const { columns, values } = result[0];
+    const idx = (name: string): number => columns.indexOf(name);
+    return values.map((row) => {
+      const thumbVal = row[idx("thumbnail_png")];
+      let thumbnail: Buffer | null = null;
+      if (thumbVal instanceof Uint8Array) {
+        thumbnail = Buffer.from(thumbVal);
+      } else if (Array.isArray(thumbVal)) {
+        thumbnail = Buffer.from(thumbVal as number[]);
+      }
+      return {
+        assemblyName: String(row[idx("assembly_name")] ?? ""),
+        assemblyPath: String(row[idx("assembly_path")] ?? ""),
+        firstRefreshedAt: String(row[idx("first_refreshed_at")] ?? ""),
+        thumbnail,
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
+ipcMain.handle(
+  "assembly-refresh-records:export-excel",
+  async (
+    _e,
+    payload: {
+      excelPath?: string;
+      dbPath?: string;
+      search?: string;
+      limit?: number;
+    },
+  ) => {
+    let excelPath = resolveSafePath(String(payload?.excelPath ?? "").trim());
+    if (!excelPath) {
+      return { success: false, message: "excelPath 不能为空" };
+    }
+    if (!excelPath.toLowerCase().endsWith(".xlsx")) {
+      excelPath = `${excelPath}.xlsx`;
+    }
+
+    const dbPath = resolveSafePath(
+      String(payload?.dbPath ?? ASSEMBLY_REFRESH_RECORD_DEFAULT_DB),
+    );
+    const search = String(payload?.search ?? "").trim();
+    const limit = Math.min(Math.max(Number(payload?.limit ?? 5000) || 5000, 1), 5000);
+
+    if (!existsSync(dbPath)) {
+      return { success: false, message: "尚无装配体刷新记录（请先对装配体执行「刷新模型」）" };
+    }
+
+    try {
+      const rows = await loadAssemblyRefreshRecordExportRows(dbPath, search, limit);
+      if (rows.length === 0) {
+        return { success: false, message: "没有可导出的装配体刷新记录" };
+      }
+
+      await ensureParentDir(excelPath);
+      const wb = new ExcelJS();
+      const ws = wb.addWorksheet("装配体刷新记录");
+      ws.columns = [
+        { header: "缩略图", key: "thumb", width: 14 },
+        { header: "装配体名称", key: "assemblyName", width: 28 },
+        { header: "装配体路径", key: "assemblyPath", width: 56 },
+        { header: "首次刷新时间", key: "firstRefreshedAt", width: 20 },
+      ];
+      const headerRow = ws.getRow(1);
+      headerRow.alignment = { vertical: "middle", horizontal: "center" };
+      headerRow.font = { bold: true };
+
+      let embedded = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]!;
+        const excelRowNumber = i + 2;
+        ws.addRow({
+          thumb: "",
+          assemblyName: row.assemblyName,
+          assemblyPath: row.assemblyPath,
+          firstRefreshedAt: row.firstRefreshedAt,
+        });
+        const dataRow = ws.getRow(excelRowNumber);
+        dataRow.height = 56;
+        dataRow.alignment = { vertical: "middle", horizontal: "center" };
+
+        if (row.thumbnail && row.thumbnail.length > 0) {
+          try {
+            const imageId = wb.addImage({
+              buffer: row.thumbnail,
+              extension: "png",
+            });
+            ws.addImage(imageId, {
+              tl: { col: 0, row: excelRowNumber - 1 },
+              ext: { width: 88, height: 66 },
+            });
+            embedded++;
+          } catch {
+            // 单行缩略图失败不影响整表
+          }
+        }
+      }
+
+      await wb.xlsx.writeFile(excelPath);
+      return {
+        success: true,
+        message: `已导出装配体刷新记录 Excel（${rows.length} 行，${embedded} 张缩略图）`,
+        excelPath,
+      };
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+);
+
+type PartDrawingDimensionUpdateQuantityPayload = {
+  id?: number;
+  quantity?: number;
+  dbPath?: string;
+};
+
+type SqlJsDatabase = {
+  run: (sql: string, params?: unknown[]) => void;
+  export: () => Uint8Array;
+  getRowsModified: () => number;
+  close: () => void;
+};
+
+async function persistSqliteDatabase(db: SqlJsDatabase, dbPath: string) {
+  const data = db.export();
+  await fs.writeFile(dbPath, Buffer.from(data));
+}
+
+ipcMain.handle(
+  "part-drawing-dimensions:update-quantity",
+  async (_e, payload: PartDrawingDimensionUpdateQuantityPayload) => {
+    const dbPath = resolveSafePath(String(payload?.dbPath ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
+    const id = Math.floor(Number(payload?.id) || 0);
+    const quantity = Math.max(1, Math.floor(Number(payload?.quantity) || 1));
+
+    if (id <= 0) {
+      return { success: false, message: "记录 id 无效" };
+    }
+    if (!existsSync(dbPath)) {
+      return { success: false, message: "数据库文件尚不存在" };
+    }
+
+    try {
+      const SQL = await loadSqlJs();
+      const buffer = await fs.readFile(dbPath);
+      const db = new SQL.Database(buffer) as unknown as SqlJsDatabase;
+      try {
+        db.run(
+          "UPDATE part_drawing_dimensions SET quantity = ? WHERE id = ?",
+          [quantity, id],
+        );
+        const changed = db.getRowsModified();
+        if (changed <= 0) {
+          return { success: false, message: `未找到 id=${id} 的出图尺寸记录` };
+        }
+        await persistSqliteDatabase(db, dbPath);
+        return { success: true, message: `已更新 #${id} 数量为 ${quantity}` };
+      } finally {
+        db.close();
+      }
     } catch (e) {
       return {
         success: false,

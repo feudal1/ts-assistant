@@ -204,7 +204,15 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "导出喷漆bom",
     localizedName: "export_bom_assembly_hierarchical",
     tooltip:
-      "首行当前装配体名称；其下递归列出喷漆件：钣金非不锈钢默认纳入，装配体需向量库标注（标注后不展开子项）；未标注子装配体继续向下找；输出「装配体名_喷漆.xlsx」",
+      "首行当前装配体名称；其下递归列出喷漆件：钣金非不锈钢默认纳入，装配体需向量库标注（标注后不展开子项）；未标注子装配体继续向下找；输出「钣金\\装配体名_喷漆.xlsx」",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1063,
+    name: "导出零件BOM（喷漆单位）",
+    localizedName: "export_bom_paint_unit_parts",
+    tooltip:
+      "与喷漆 BOM 同源逐项输出：喷漆装配体只出装配体一行（缩略图），不展开子零件；独立喷漆零件出该零件一行；尺寸为实体包围盒；钣金件（含不锈钢）、机加件、外购件默认纳入；输出「钣金\\装配体名_零件BOM.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -212,7 +220,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "导出BOM（多装配体层级合并）",
     localizedName: "export_bom_assembly_hierarchical_merged",
     tooltip:
-      "选中多个子装配体：逐个执行层级 BOM（同1045：钣金非不锈钢默认纳入，装配体需标注且不展开子项），合并输出「母装配体名_层级合并.xlsx」",
+      "选中多个装配体：逐个执行层级 BOM（同1045：钣金非不锈钢默认纳入，装配体需标注且不展开子项），合并输出「钣金\\装配体名_层级合并.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -226,7 +234,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 1020,
     name: "导出STEP（方管）",
     localizedName: "export_step_square_tube",
-    tooltip: "仅导出装配体中名称包含「方管」的零件为STEP",
+    tooltip: "各管件导出单个 STEP，并生成 #BatchImportNestPart 导入 BOM（数量在 Excel C 列）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1064,
+    name: "导出管件装配体STEP",
+    localizedName: "export_pipe_assembly_step",
+    tooltip: "隐藏装配体中非管件零件，将整个装配体导出为单个 STEP（输出在「方管」目录）",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -242,7 +257,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "一键导出全部工程图（出图状态）",
     localizedName: "part_drawing_bulk_drw2dwg",
     tooltip:
-      "按 BOM 批量打开同名 SLDDRW 转 DWG，DWG 落在母装配体侧钣金目录（与零件出图状态页一致）",
+      "按 BOM 批量打开同名 SLDDRW 转 DWG，DWG 落在装配体侧钣金目录（与零件出图状态页一致）",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -386,7 +401,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 2006,
-    name: "新建工程图(新流程)",
+    name: "新建cnc图纸",
     localizedName: "new_drw_cnc_menu",
     tooltip: "为当前零件/装配体创建工程图并添加视图（右键；与工具栏 new_drw_cnc 区分键名）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
@@ -395,7 +410,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 2007,
     name: "标注零件类别",
     localizedName: "mark_part_category",
-    tooltip: "将当前选中零件标注为方管或机加件（写入拓扑库「零件类别」；右键弹窗选择）",
+    tooltip: "将当前选中零件标注为方管/机加件/其他/外购件（写入拓扑库「零件类别」；右键弹窗选择）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
@@ -437,7 +452,31 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 2014,
     name: "删除零件类别标注",
     localizedName: "delete_part_category_label",
-    tooltip: "清除拓扑库中当前零件的「零件类别」标注（方管/机加件）",
+    tooltip: "清除拓扑库中当前零件的「零件类别」标注（方管/机加件/其他/外购件）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2016,
+    name: "标注为其他",
+    localizedName: "mark_other_part",
+    tooltip: "将当前选中零件标注为其他（写入拓扑库「零件类别」与 BOM 文档属性；右键）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2017,
+    name: "标注为外购件",
+    localizedName: "mark_purchased_part",
+    tooltip: "将当前选中零件标注为外购件（写入拓扑库「零件类别」与 BOM 文档属性；右键）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2018,
+    name: "标注为方管",
+    localizedName: "mark_square_tube",
+    tooltip: "将当前选中零件标注为方管（写入拓扑库「零件类别」与 BOM 文档属性；右键）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },

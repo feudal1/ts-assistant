@@ -7,6 +7,7 @@ export type PartDrawingDimensionRow = {
   specDimension: string;
   unfoldedDimension: string;
   surfaceArea: number | null;
+  quantity: number;
   source: string;
   createdAt: string;
 };
@@ -22,4 +23,9 @@ export type PartDrawingDimensionExportResult = {
   success: boolean;
   message: string;
   excelPath?: string;
+};
+
+export type PartDrawingDimensionUpdateQuantityResult = {
+  success: boolean;
+  message: string;
 };

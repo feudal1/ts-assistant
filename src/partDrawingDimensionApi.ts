@@ -3,12 +3,14 @@ import { getElectronApi, isElectron } from "./electronApi";
 import {
   BRIDGE_ACTION_EXPORT_PART_DRAWING_DIMENSIONS_BOM_EXCEL,
   BRIDGE_ACTION_READ_PART_DRAWING_DIMENSIONS,
+  BRIDGE_ACTION_UPDATE_PART_DRAWING_DIMENSION_QUANTITY,
   PART_DRAWING_DIMENSION_DB_PATH,
 } from "./partDrawingDimensionPaths";
 import type {
   PartDrawingDimensionExportResult,
   PartDrawingDimensionQueryResult,
   PartDrawingDimensionRow,
+  PartDrawingDimensionUpdateQuantityResult,
 } from "./partDrawingDimensionTypes";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 
@@ -25,6 +27,14 @@ function normalizeRow(raw: unknown): PartDrawingDimensionRow | null {
     const n = Number(surfaceAreaRaw);
     if (Number.isFinite(n)) surfaceArea = n;
   }
+  const quantityRaw = o.quantity;
+  let quantity = 1;
+  if (typeof quantityRaw === "number" && Number.isFinite(quantityRaw)) {
+    quantity = Math.max(1, Math.floor(quantityRaw));
+  } else if (quantityRaw != null && quantityRaw !== "") {
+    const n = Number(quantityRaw);
+    if (Number.isFinite(n)) quantity = Math.max(1, Math.floor(n));
+  }
   return {
     id,
     partName: typeof o.partName === "string" ? o.partName : "",
@@ -35,6 +45,7 @@ function normalizeRow(raw: unknown): PartDrawingDimensionRow | null {
     unfoldedDimension:
       typeof o.unfoldedDimension === "string" ? o.unfoldedDimension : "",
     surfaceArea,
+    quantity,
     source: typeof o.source === "string" ? o.source : "",
     createdAt: typeof o.createdAt === "string" ? o.createdAt : "",
   };
@@ -204,5 +215,61 @@ export async function exportPartDrawingDimensionsBomExcel(options: {
   return {
     success: false,
     message: "无法导出：请使用 Electron 桌面版或启动 SolidWorks 插件命令桥",
+  };
+}
+
+export async function updatePartDrawingDimensionQuantity(options: {
+  id: number;
+  quantity: number;
+}): Promise<PartDrawingDimensionUpdateQuantityResult> {
+  const id = Number(options.id);
+  const quantity = Math.max(1, Math.floor(Number(options.quantity) || 1));
+  if (!Number.isFinite(id) || id <= 0) {
+    return { success: false, message: "记录 id 无效" };
+  }
+
+  if (isElectron()) {
+    const api = getElectronApi();
+    if (api?.updatePartDrawingDimensionQuantity) {
+      try {
+        const res = await api.updatePartDrawingDimensionQuantity({
+          id,
+          quantity,
+          dbPath: PART_DRAWING_DIMENSION_DB_PATH,
+        });
+        if (res.success) {
+          return res;
+        }
+      } catch {
+        // 回退 SW 桥
+      }
+    }
+  }
+
+  if (isSwBridgeAvailable()) {
+    try {
+      const res: SwCommandBridgeResult = await swBridgeRequest(
+        {
+          action: BRIDGE_ACTION_UPDATE_PART_DRAWING_DIMENSION_QUANTITY,
+          recordId: id,
+          quantity,
+        },
+        { userInitiated: true },
+      );
+      return {
+        success: res.success,
+        message: res.message || (res.success ? "已保存数量" : "保存失败"),
+      };
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
+  }
+
+  return {
+    success: false,
+    message: "无法保存：请使用 Electron 桌面版或启动 SolidWorks 插件命令桥",
   };
 }

@@ -27,6 +27,8 @@ const api = {
   readWorkflowOrderImage: (id) => electron.ipcRenderer.invoke("workflow-order-image:read", id),
   openWorkflowOrderImageFullscreen: (id) => electron.ipcRenderer.invoke("workflow-order-image:openFullscreen", id),
   queryPartDrawingDimensions: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:query", options ?? {}),
-  exportPartDrawingDimensionsBomExcel: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:export-excel", options)
+  exportPartDrawingDimensionsBomExcel: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:export-excel", options),
+  updatePartDrawingDimensionQuantity: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:update-quantity", options ?? {}),
+  exportAssemblyRefreshRecordsExcel: (options) => electron.ipcRenderer.invoke("assembly-refresh-records:export-excel", options)
 };
 electron.contextBridge.exposeInMainWorld("electronAPI", api);
