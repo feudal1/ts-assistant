@@ -58,6 +58,7 @@ export function bomExportTypeLabel(exportType: string): string {
     装配体: "装配体 BOM",
     零件: "零件 BOM",
     喷漆: "喷漆 BOM",
+    喷漆单位零件BOM: "零件 BOM（喷漆单位）",
     多装配体层级合并: "层级合并 BOM",
     装配体层级表: "喷漆 BOM",
   };

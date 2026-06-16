@@ -6,3 +6,6 @@ export const BRIDGE_ACTION_READ_PART_DRAWING_DIMENSIONS =
 
 export const BRIDGE_ACTION_EXPORT_PART_DRAWING_DIMENSIONS_BOM_EXCEL =
   "export_part_drawing_dimensions_bom_excel" as const;
+
+export const BRIDGE_ACTION_UPDATE_PART_DRAWING_DIMENSION_QUANTITY =
+  "update_part_drawing_dimension_quantity" as const;

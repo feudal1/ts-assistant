@@ -12,6 +12,7 @@ export const PART_DRAWING_KNOWN_TYPES = [
   "机加件",
   "组合件",
   "其他",
+  "外购件",
 ] as const;
 
 export function isSheetMetalDrawingPartType(partType: string): boolean {

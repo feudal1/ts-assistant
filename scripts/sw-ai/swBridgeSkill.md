@@ -73,14 +73,14 @@
 | 1022 | export_bom_sheet_drawing / 导出BOM（钣金工程图） | 一行/零件，「装配体名_工程图.xlsx」 |
 | 1044 | export_bom_sheet_blanking / 导出BOM（钣金下料） | 一行/实体，「装配体名_下料.xlsx」 |
 | 1045 | export_bom_assembly_hierarchical / 导出喷漆bom | 一级子装配体合并行 + 二级零件三列，「装配体名_喷漆.xlsx」 |
-| 1048 | export_bom_assembly_hierarchical_merged / 导出BOM（多装配体层级合并） | 多选子装配体，逐个 1045 后合并为「母装配体名_层级合并.xlsx」 |
+| 1048 | export_bom_assembly_hierarchical_merged / 导出BOM（多装配体层级合并） | 多选装配体，逐个 1045 后合并为「钣金\装配体名_层级合并.xlsx」 |
 | 1023 | set_selected_view_bend_note_size / 选中视图折弯注释字号 | 工程图 |
 | 1058 | check_selected_view_arc_bend_clearance / 选中视图圆弧折弯距检查 | 工程图：圆心到折弯>2×板厚+圆半径 |
 | 1024 | close_delete_drw / 关闭并删除工程图 | |
 | 1025 | export_selected_subasm_sldprt / 导出选中子装配体为SLDPRT | |
 | 1026 | fix_bends_kcheck / 修正折弯K | 钣金 |
 | 1027 | copy_last_exported_subasm_sldprt / 上次导出机型SLDPRT→剪贴板 | |
-| 1043 | part_drawing_bulk_drw2dwg / 一键导出全部工程图（出图状态） | 装配体；母装配体侧 DWG，与零件出图状态页一致 |
+| 1043 | part_drawing_bulk_drw2dwg / 一键导出全部工程图（出图状态） | 装配体；装配体侧 DWG，与零件出图状态页一致 |
 
 ### body_context_menu.cs（实体右键，需选中）
 
@@ -91,7 +91,7 @@
 | 2003 | export_selected_to_step / 实体导出STEP |
 | 2004 | check_k_factor / 实体检查K因子 |
 | 2005 | modify_equations / 实体修改方程式 |
-| 2006 | new_drw_cnc_menu / 新建工程图(新流程) |
+| 2006 | new_drw_cnc_menu / 新建cnc图纸 |
 | 2007 | mark_square_tube / 标注为方管 |
 | 2008 | fix_bends_kcheck_menu / 实体修正折弯K |
 | 2009 | mark_part_for_deletion / 从拓扑库删除零件 |
