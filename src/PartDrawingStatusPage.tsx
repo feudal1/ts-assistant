@@ -608,7 +608,7 @@ export default function PartDrawingStatusPage() {
             DWG 判断（与 drw2dwg / 机加 BOM 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
             XML（钣金/管件/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
             同源，K 因子等问题写入下方「错误」列。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
-            板厚写回各钣金件默认与折弯（展开前置）。「导出BOM（方管/机加/钣金工程图/喷漆）」与插件命令 1021/1061/1022/1045 一致；「导出零件BOM」与喷漆 BOM 逐项对应（喷漆装配体不展开子件，1063），尺寸为包围盒，机加件与外购件默认纳入。
+            板厚写回各钣金件默认与折弯；「一键导出全部工程图」会先自动执行一次该修正，再批量转 DWG。「导出BOM（方管/机加/钣金工程图/喷漆）」与插件命令 1021/1061/1022/1045 一致；「导出零件BOM」与喷漆 BOM 逐项对应（喷漆装配体不展开子件，1063），尺寸为包围盒，机加件与外购件默认纳入。
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -700,12 +700,12 @@ export default function PartDrawingStatusPage() {
           <button
             type="button"
             disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「一键导出全部工程图（出图状态）」一致：按 BOM 打开同名 SLDDRW 批量转 DWG，输出落在装配体侧钣金目录"
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「一键导出全部工程图（出图状态）」一致：先批量修正折弯K，再按 BOM 打开同名 SLDDRW 转 DWG，输出落在装配体侧钣金目录"
             onClick={() =>
               void runBulkAsmRegisteredCommand(
                 "part_drawing_bulk_drw2dwg",
                 "drw",
-                "正在一键导出全部工程图…",
+                "正在修正折弯K并导出全部工程图…",
               )
             }
           >

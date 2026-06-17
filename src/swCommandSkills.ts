@@ -257,7 +257,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "一键导出全部工程图（出图状态）",
     localizedName: "part_drawing_bulk_drw2dwg",
     tooltip:
-      "按 BOM 批量打开同名 SLDDRW 转 DWG，DWG 落在装配体侧钣金目录（与零件出图状态页一致）",
+      "先批量修正折弯K（asm2fix_bends 同源），再按 BOM 打开同名 SLDDRW 转 DWG，DWG 落在装配体侧钣金目录",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
