@@ -1,4 +1,4 @@
-import type { PartDrawingRow } from "./partDrawingStatusTypes";
+import type { AssemblyPartFileRow, PartDrawingRow } from "./partDrawingStatusTypes";
 import type { AssemblyRefreshRecordExportResult } from "./assemblyRefreshRecordTypes";
 import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
 import type {
@@ -86,6 +86,8 @@ export type SwCommandBridgeResult = {
   activeDocumentExtension?: string;
   activeDocumentFileName?: string;
   partDrawingRows?: PartDrawingRow[];
+  /** list_assembly_part_file_paths：装配体 BOM 零件与工程图磁盘路径 */
+  assemblyPartFileRows?: AssemblyPartFileRow[];
   /** read_part_drawing_status_latest：对应插件 JSON 的 updatedAt（毫秒）；落盘路径见 partDrawingStatusPaths.ts */
   partDrawingSnapshotUpdatedAt?: number;
   /** read_mate_annotations_latest：已注册配合行 */

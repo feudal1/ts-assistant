@@ -45,8 +45,22 @@ export type PartDrawingRow = {
   quantity: string;
   /** K 因子展开检查错误摘要；无错误为空字符串 */
   checkError?: string;
+  /** 零件 .sldprt/.sldasm 完整路径（刷新后写入缓存） */
+  partPath?: string;
+  /** 与零件同目录的 .slddrw 完整路径；无工程图时为空 */
+  drawingPath?: string;
   /** 兼容旧 JSON / 旧桥接字段；新数据请用 engineeringDrawing */
   isDrawn?: string;
+};
+
+/** 与插件 BridgeAssemblyPartFileRow / list_assembly_part_file_paths 对齐 */
+export type AssemblyPartFileRow = {
+  partName: string;
+  partType: string;
+  quantity: string;
+  partPath: string;
+  drawingPath: string;
+  hasDrawing: boolean;
 };
 
 export type PartDrawingStatusSnapshot = {
