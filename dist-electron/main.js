@@ -64171,6 +64171,65 @@ async function loadSqlJs() {
   }
   return sqlJsInitPromise;
 }
+function partDrawingDbColumnExists(db, columnName) {
+  var _a, _b;
+  const safeName = columnName.replace(/'/g, "''");
+  const result = db.exec(
+    `SELECT COUNT(*) FROM pragma_table_info('part_drawing_dimensions') WHERE name='${safeName}'`
+  );
+  const count = (_b = (_a = result[0]) == null ? void 0 : _a.values[0]) == null ? void 0 : _b[0];
+  return Number(count) > 0;
+}
+function ensurePartDrawingDimensionSchema(db) {
+  let modified = false;
+  if (!partDrawingDbColumnExists(db, "assembly_path")) {
+    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN assembly_path TEXT");
+    modified = true;
+  }
+  return modified;
+}
+async function openPartDrawingDimensionDb(dbPath) {
+  const SQL = await loadSqlJs();
+  const buffer = await fs$i.readFile(dbPath);
+  const db = new SQL.Database(buffer);
+  if (ensurePartDrawingDimensionSchema(db)) {
+    await fs$i.writeFile(dbPath, Buffer.from(db.export()));
+  }
+  return db;
+}
+function buildPartDrawingRecentSelectCols(hasAssemblyPath) {
+  const cols = [
+    "id",
+    "part_name",
+    "file_path",
+    "drw_path",
+    "category",
+    "spec_dimension",
+    "unfolded_dimension",
+    "surface_area",
+    "source",
+    "created_at",
+    "quantity"
+  ];
+  if (hasAssemblyPath) {
+    cols.push("assembly_path");
+  }
+  return cols.join(", ");
+}
+function buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat) {
+  const clauses = [
+    `part_name LIKE '${pat}' COLLATE NOCASE`,
+    `file_path LIKE '${pat}' COLLATE NOCASE`,
+    `category LIKE '${pat}' COLLATE NOCASE`,
+    `spec_dimension LIKE '${pat}' COLLATE NOCASE`,
+    `unfolded_dimension LIKE '${pat}' COLLATE NOCASE`,
+    `source LIKE '${pat}' COLLATE NOCASE`
+  ];
+  if (hasAssemblyPath) {
+    clauses.push(`assembly_path LIKE '${pat}' COLLATE NOCASE`);
+  }
+  return `WHERE ${clauses.join(" OR ")}`;
+}
 const RENDERER_DIST = path$d.join(process.env.APP_ROOT, "dist");
 const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
 const TRAY_FALLBACK_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -64569,26 +64628,31 @@ ipcMain.handle(
       };
     }
     try {
-      const SQL = await loadSqlJs();
-      const buffer = await fs$i.readFile(dbPath);
-      const db = new SQL.Database(buffer);
+      const db = await openPartDrawingDimensionDb(dbPath);
       try {
-        const mapRow = (values) => ({
-          id: Number(values[0]),
-          partName: String(values[1] ?? ""),
-          filePath: String(values[2] ?? ""),
-          drwPath: values[3] == null ? "" : String(values[3]),
-          category: String(values[4] ?? ""),
-          specDimension: String(values[5] ?? ""),
-          unfoldedDimension: String(values[6] ?? ""),
-          surfaceArea: values[7] == null || values[7] === "" ? null : Number(values[7]),
-          source: String(values[8] ?? ""),
-          createdAt: String(values[9] ?? ""),
-          quantity: values[10] == null || values[10] === "" ? 1 : Math.max(1, Math.floor(Number(values[10]) || 1))
-        });
-        const selectCols = `
-          id, part_name, file_path, drw_path, category, spec_dimension,
-          unfolded_dimension, surface_area, source, created_at, quantity`;
+        const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
+        const selectCols = buildPartDrawingRecentSelectCols(hasAssemblyPath);
+        const mapRow = (values) => {
+          const byName = {};
+          const names = selectCols.split(",").map((s) => s.trim());
+          names.forEach((name, idx) => {
+            byName[name] = values[idx];
+          });
+          return {
+            id: Number(byName.id),
+            partName: String(byName.part_name ?? ""),
+            filePath: String(byName.file_path ?? ""),
+            drwPath: byName.drw_path == null ? "" : String(byName.drw_path),
+            category: String(byName.category ?? ""),
+            specDimension: String(byName.spec_dimension ?? ""),
+            unfoldedDimension: String(byName.unfolded_dimension ?? ""),
+            surfaceArea: byName.surface_area == null || byName.surface_area === "" ? null : Number(byName.surface_area),
+            source: String(byName.source ?? ""),
+            createdAt: String(byName.created_at ?? ""),
+            quantity: byName.quantity == null || byName.quantity === "" ? 1 : Math.max(1, Math.floor(Number(byName.quantity) || 1)),
+            assemblyPath: byName.assembly_path == null ? "" : String(byName.assembly_path)
+          };
+        };
         let rows = [];
         if (!search) {
           const sql = `SELECT ${selectCols}
@@ -64603,12 +64667,7 @@ ipcMain.handle(
           const pat = `%${search.replace(/'/g, "''")}%`;
           const sql = `SELECT ${selectCols}
             FROM part_drawing_dimensions
-            WHERE part_name LIKE '${pat}' COLLATE NOCASE
-               OR file_path LIKE '${pat}' COLLATE NOCASE
-               OR category LIKE '${pat}' COLLATE NOCASE
-               OR spec_dimension LIKE '${pat}' COLLATE NOCASE
-               OR unfolded_dimension LIKE '${pat}' COLLATE NOCASE
-               OR source LIKE '${pat}' COLLATE NOCASE
+            ${buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat)}
             ORDER BY created_at DESC, id DESC
             LIMIT ${limit}`;
           const result = db.exec(sql);
@@ -64636,13 +64695,21 @@ ipcMain.handle(
   }
 );
 async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
-  const SQL = await loadSqlJs();
-  const buffer = await fs$i.readFile(dbPath);
-  const db = new SQL.Database(buffer);
+  const db = await openPartDrawingDimensionDb(dbPath);
   try {
-    const selectCols = `
-      part_name, quantity, spec_dimension, unfolded_dimension, surface_area,
-      category, created_at, source, thumbnail_png`;
+    const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
+    const selectCols = [
+      "part_name",
+      "quantity",
+      "spec_dimension",
+      "unfolded_dimension",
+      "surface_area",
+      "category",
+      "created_at",
+      "source",
+      ...hasAssemblyPath ? ["assembly_path"] : [],
+      "thumbnail_png"
+    ].join(", ");
     let sql;
     if (!search) {
       sql = `SELECT ${selectCols}
@@ -64653,12 +64720,7 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
       const pat = `%${search.replace(/'/g, "''")}%`;
       sql = `SELECT ${selectCols}
         FROM part_drawing_dimensions
-        WHERE part_name LIKE '${pat}' COLLATE NOCASE
-           OR file_path LIKE '${pat}' COLLATE NOCASE
-           OR category LIKE '${pat}' COLLATE NOCASE
-           OR spec_dimension LIKE '${pat}' COLLATE NOCASE
-           OR unfolded_dimension LIKE '${pat}' COLLATE NOCASE
-           OR source LIKE '${pat}' COLLATE NOCASE
+        ${buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat)}
         ORDER BY created_at DESC, id DESC
         LIMIT ${limit}`;
     }
@@ -64666,8 +64728,13 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
     if (!result.length || !result[0].values.length) {
       return [];
     }
+    const colNames = selectCols.split(",").map((s) => s.trim());
     return result[0].values.map((values) => {
-      const thumbRaw = values[8];
+      const byName = {};
+      colNames.forEach((name, idx) => {
+        byName[name] = values[idx];
+      });
+      const thumbRaw = byName.thumbnail_png;
       let thumbnail = null;
       if (thumbRaw instanceof Uint8Array && thumbRaw.length > 0) {
         thumbnail = Buffer.from(thumbRaw);
@@ -64675,14 +64742,15 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
         thumbnail = thumbRaw;
       }
       return {
-        partName: String(values[0] ?? ""),
-        quantity: Math.max(1, Math.floor(Number(values[1]) || 1)),
-        specDimension: String(values[2] ?? ""),
-        unfoldedDimension: String(values[3] ?? ""),
-        surfaceArea: values[4] == null || values[4] === "" ? "" : String(values[4]),
-        category: String(values[5] ?? ""),
-        createdAt: String(values[6] ?? ""),
-        source: String(values[7] ?? ""),
+        partName: String(byName.part_name ?? ""),
+        quantity: Math.max(1, Math.floor(Number(byName.quantity) || 1)),
+        specDimension: String(byName.spec_dimension ?? ""),
+        unfoldedDimension: String(byName.unfolded_dimension ?? ""),
+        surfaceArea: byName.surface_area == null || byName.surface_area === "" ? "" : String(byName.surface_area),
+        category: String(byName.category ?? ""),
+        createdAt: String(byName.created_at ?? ""),
+        source: String(byName.source ?? ""),
+        assemblyPath: String(byName.assembly_path ?? ""),
         thumbnail
       };
     });
@@ -64723,7 +64791,8 @@ ipcMain.handle(
         { header: "表面积", key: "surfaceArea", width: 10 },
         { header: "类别", key: "category", width: 12 },
         { header: "出图时间", key: "createdAt", width: 20 },
-        { header: "来源", key: "source", width: 12 }
+        { header: "来源", key: "source", width: 12 },
+        { header: "装配体", key: "assemblyPath", width: 48 }
       ];
       const headerRow = ws.getRow(1);
       headerRow.alignment = { vertical: "middle", horizontal: "center" };
@@ -64741,7 +64810,8 @@ ipcMain.handle(
           surfaceArea: row2.surfaceArea,
           category: row2.category,
           createdAt: row2.createdAt,
-          source: row2.source
+          source: row2.source,
+          assemblyPath: row2.assemblyPath
         });
         const dataRow = ws.getRow(excelRowNumber);
         dataRow.height = 56;

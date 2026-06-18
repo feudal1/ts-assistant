@@ -8,6 +8,7 @@ export type PartDrawingDimensionRow = {
   unfoldedDimension: string;
   surfaceArea: number | null;
   quantity: number;
+  assemblyPath: string;
   source: string;
   createdAt: string;
 };

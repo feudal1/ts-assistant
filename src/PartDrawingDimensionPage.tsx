@@ -30,21 +30,34 @@ export default function PartDrawingDimensionPage() {
     window.setTimeout(() => setToast(null), 3200);
   }, []);
 
-  const hydrate = useCallback(async () => {
+  const loadRows = useCallback(async (options?: { notify?: boolean }) => {
     setLoading(true);
     try {
       const res = await queryPartDrawingDimensions({ limit: 2000 });
       setRows(res.rows);
       setDbPath(res.dbPath || PART_DRAWING_DIMENSION_DB_PATH);
       setHint(res.message || (res.success ? "ok" : "读取失败"));
+      if (options?.notify) {
+        if (!res.success) {
+          showToast(res.message || "读取出图尺寸记录失败");
+        } else {
+          showToast(res.message || `共 ${res.rows.length} 条`);
+        }
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setHint(msg);
+      if (options?.notify) {
+        showToast(msg);
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    void loadRows();
+  }, [loadRows]);
 
   const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -57,6 +70,7 @@ export default function PartDrawingDimensionPage() {
         row.category,
         row.specDimension,
         row.unfoldedDimension,
+        row.assemblyPath,
         row.source,
         row.createdAt,
         row.surfaceArea != null ? String(row.surfaceArea) : "",
@@ -181,7 +195,7 @@ export default function PartDrawingDimensionPage() {
             type="button"
             className="part-drawing-btn part-drawing-btn--primary"
             disabled={loading}
-            onClick={() => void hydrate()}
+            onClick={() => void loadRows({ notify: true })}
           >
             {loading ? "刷新中…" : "刷新列表"}
           </button>
@@ -245,13 +259,14 @@ export default function PartDrawingDimensionPage() {
                 <th>展开尺寸</th>
                 <th>表面积</th>
                 <th>来源</th>
+                <th>装配体</th>
                 <th>零件路径</th>
               </tr>
             </thead>
             <tbody>
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="topology-registry-empty-cell">
+                  <td colSpan={10} className="topology-registry-empty-cell">
                     {loading ? "加载中…" : "无匹配记录"}
                   </td>
                 </tr>
@@ -294,6 +309,20 @@ export default function PartDrawingDimensionPage() {
                     <td>{row.unfoldedDimension || "—"}</td>
                     <td>{row.surfaceArea != null ? row.surfaceArea : "—"}</td>
                     <td>{row.source || "—"}</td>
+                    <td>
+                      {row.assemblyPath ? (
+                        <button
+                          type="button"
+                          className="part-drawing-btn part-drawing-btn--link"
+                          title={row.assemblyPath}
+                          onClick={() => void openPath(row.assemblyPath)}
+                        >
+                          {row.assemblyPath}
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td>
                       {row.filePath ? (
                         <button
