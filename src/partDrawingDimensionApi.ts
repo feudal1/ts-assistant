@@ -46,6 +46,7 @@ function normalizeRow(raw: unknown): PartDrawingDimensionRow | null {
       typeof o.unfoldedDimension === "string" ? o.unfoldedDimension : "",
     surfaceArea,
     quantity,
+    assemblyPath: typeof o.assemblyPath === "string" ? o.assemblyPath : "",
     source: typeof o.source === "string" ? o.source : "",
     createdAt: typeof o.createdAt === "string" ? o.createdAt : "",
   };
@@ -120,17 +121,30 @@ function pickBestResult(
   const available = candidates.filter(
     (c): c is PartDrawingDimensionQueryResult => c != null,
   );
+  const bridge = available[0];
+  const electron = available[1];
+
+  const successful = available.filter((c) => c.success);
+  if (successful.length > 0) {
+    const ranked = [...successful].sort((a, b) => b.rows.length - a.rows.length);
+    if (bridge?.success && electron?.success) {
+      return bridge.rows.length >= electron.rows.length ? bridge : electron;
+    }
+    if (bridge?.success) {
+      return bridge;
+    }
+    return ranked[0];
+  }
+
   const withRows = available.find((c) => c.rows.length > 0);
   if (withRows) {
     return withRows;
   }
-  const successful = available.find((c) => c.success);
-  if (successful) {
-    return successful;
-  }
+
   if (available.length > 0) {
     return available[0];
   }
+
   return {
     success: false,
     message: isElectron()
