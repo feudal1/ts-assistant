@@ -305,7 +305,7 @@ export default function AiChatPage() {
       <div className="chat-header-row">
         <p className="chat-intro">
           在此与 AI 对话；后端使用 ReAct（Thought / Action / Observation）多轮推理，可调用 memory_*、session_workflow_*、todo_tasks_get 等工具维护记忆与流程笔记。
-          SolidWorks 插件命令不再自动写入本页上下文；出图流程请在「流程管理」编辑。
+          SolidWorks 插件命令不再自动写入本页上下文。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`
             : " 未配置 VITE_CHAT_API_URL 时使用占位回复；密钥请放服务端。"}

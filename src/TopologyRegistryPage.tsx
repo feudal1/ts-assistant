@@ -131,7 +131,7 @@ export default function TopologyRegistryPage() {
         <div>
           <h1 className="part-drawing-title">拓扑零件库</h1>
           <p className="part-drawing-subtitle">
-            读取 topology_labels.db 中已注册零件及功能构件类型（与右键「注册拓扑零件」同一数据源）。点击表格行可在装配体中选中对应零件。
+            读取 topology_labels.db 中已注册零件及功能构件类型（与右键「拓扑库 → 注册拓扑零件」同一数据源；注册时同步写入喷漆件向量库）。点击表格行可在装配体中选中对应零件。
           </p>
         </div>
         <div className="part-drawing-actions">

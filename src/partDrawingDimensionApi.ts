@@ -14,6 +14,39 @@ import type {
 } from "./partDrawingDimensionTypes";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 
+/** 与 asm2bom 一致：铁 7.85 g/cm³，不锈钢 7.93 g/cm³ */
+const SHEET_METAL_CARBON_DENSITY_KG_PER_MM3 = 7.85 / 1_000_000;
+const SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3 = 7.93 / 1_000_000;
+
+/** 总质量（kg）= 数量 × 板厚 × 表面积 × 密度（与 asm2bom BOM「总重量」同源） */
+export function formatPartDrawingMassKg(row: {
+  quantity: number;
+  thicknessMm: number | null;
+  surfaceArea: number | null;
+  isStainless: boolean;
+}): string {
+  return formatSheetMetalMassKgDisplay(row);
+}
+
+function formatSheetMetalMassKgDisplay(options: {
+  quantity: number;
+  thicknessMm: number | null;
+  surfaceArea: number | null;
+  isStainless: boolean;
+}): string {
+  const quantity = Math.max(1, Math.floor(options.quantity || 1));
+  const thicknessMm = options.thicknessMm ?? 0;
+  const surfaceArea = options.surfaceArea ?? 0;
+  if (quantity <= 0 || thicknessMm <= 0 || surfaceArea <= 0) {
+    return "";
+  }
+  const density = options.isStainless
+    ? SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3
+    : SHEET_METAL_CARBON_DENSITY_KG_PER_MM3;
+  const totalKg = quantity * thicknessMm * surfaceArea * density;
+  return totalKg > 0 ? totalKg.toFixed(2) : "";
+}
+
 function normalizeRow(raw: unknown): PartDrawingDimensionRow | null {
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   if (!o) return null;
@@ -35,6 +68,19 @@ function normalizeRow(raw: unknown): PartDrawingDimensionRow | null {
     const n = Number(quantityRaw);
     if (Number.isFinite(n)) quantity = Math.max(1, Math.floor(n));
   }
+  const thicknessRaw = o.thicknessMm;
+  let thicknessMm: number | null = null;
+  if (typeof thicknessRaw === "number" && Number.isFinite(thicknessRaw) && thicknessRaw > 0) {
+    thicknessMm = thicknessRaw;
+  } else if (thicknessRaw != null && thicknessRaw !== "") {
+    const n = Number(thicknessRaw);
+    if (Number.isFinite(n) && n > 0) thicknessMm = n;
+  }
+  const isStainless = o.isStainless === true || Number(o.isStainless) === 1;
+  const massKgFromApi = typeof o.massKg === "string" ? o.massKg : "";
+  const massKg =
+    massKgFromApi ||
+    formatSheetMetalMassKgDisplay({ quantity, thicknessMm, surfaceArea, isStainless });
   return {
     id,
     partName: typeof o.partName === "string" ? o.partName : "",
@@ -45,6 +91,9 @@ function normalizeRow(raw: unknown): PartDrawingDimensionRow | null {
     unfoldedDimension:
       typeof o.unfoldedDimension === "string" ? o.unfoldedDimension : "",
     surfaceArea,
+    thicknessMm,
+    isStainless,
+    massKg,
     quantity,
     assemblyPath: typeof o.assemblyPath === "string" ? o.assemblyPath : "",
     source: typeof o.source === "string" ? o.source : "",

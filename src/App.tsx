@@ -1,9 +1,11 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { getElectronApi } from "./electronApi";
+import { consumeYesterdayReviewDailyPopupAction } from "./yesterdayReviewDailyPopup";
+import YesterdayReviewPage from "./YesterdayReviewPage";
 import AiChatPage from "./AiChatPage";
 import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
-import WorkflowPage from "./WorkflowPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
 import AgentMemoryGraphPage from "./AgentMemoryGraphPage";
@@ -32,9 +34,18 @@ function readDetachedWindowFlag(): boolean {
   }
 }
 
+function readAutoReviewFlag(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("autoReview") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
   const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "chat");
+  const [yesterdayAutoReview, setYesterdayAutoReview] = useState(() => readAutoReviewFlag());
   const {
     canDragPopout,
     detachReady,
@@ -48,8 +59,42 @@ export default function App() {
 
   const selectTab = useCallback((next: RootTab) => setTab(next), []);
 
+  const isGraphTab = tab === "knowledgeGraph" || tab === "agentMemoryGraph";
+
+  useEffect(() => {
+    if (detachedLayout || !isGraphTab) {
+      document.documentElement.classList.remove("root-tab-graph");
+      return;
+    }
+    document.documentElement.classList.add("root-tab-graph");
+    return () => document.documentElement.classList.remove("root-tab-graph");
+  }, [detachedLayout, isGraphTab]);
+
+  useEffect(() => {
+    if (detachedLayout) {
+      return;
+    }
+    void (async () => {
+      const action = await consumeYesterdayReviewDailyPopupAction();
+      if (action === "detached") {
+        await getElectronApi()?.openDetachedWindow("yesterdayReview", { autoReview: true });
+      } else if (action === "tab") {
+        setYesterdayAutoReview(true);
+        setTab("yesterdayReview");
+      }
+    })();
+  }, [detachedLayout]);
+
   return (
-    <div className={detachedLayout ? "app-shell app-shell--detached" : "app-shell"}>
+    <div
+      className={
+        detachedLayout
+          ? "app-shell app-shell--detached"
+          : isGraphTab
+            ? "app-shell app-shell--graph-tab"
+            : "app-shell"
+      }
+    >
       {!detachedLayout ? (
       <nav className="root-nav" aria-label="主导航">
         <div className="root-brand">工作项目助手</div>
@@ -106,11 +151,17 @@ export default function App() {
         </div>
       ) : null}
 
-      <main className={tab === "chat" ? "root-main root-main--chat-tab" : "root-main"}>
+      <main
+        className={
+          tab === "chat"
+            ? "root-main root-main--chat-tab"
+            : isGraphTab
+              ? "root-main root-main--graph-tab"
+              : "root-main"
+        }
+      >
         {tab === "chat" ? (
           <AiChatPage />
-        ) : tab === "workflow" ? (
-          <WorkflowPage />
         ) : tab === "workflowHall" ? (
           <WorkflowHallPage />
         ) : tab === "partDrawing" ? (
@@ -127,6 +178,8 @@ export default function App() {
           <DesignKnowledgeGraphPage />
         ) : tab === "todoTask" ? (
           <TodoTaskPage />
+        ) : tab === "yesterdayReview" ? (
+          <YesterdayReviewPage autoSummarize={yesterdayAutoReview} />
         ) : tab === "agentMemoryGraph" ? (
           <AgentMemoryGraphPage />
         ) : tab === "imageVector" ? (

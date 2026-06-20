@@ -9,6 +9,7 @@ export type TodoTask = {
   imageDataUrl?: string;
   completed: boolean;
   createdAt: number;
+  completedAt?: number;
 };
 
 export function parseTodoTasksRaw(raw: string | null): TodoTask[] {
@@ -31,6 +32,7 @@ export function parseTodoTasksRaw(raw: string | null): TodoTask[] {
         typeof task.note === "string" &&
         typeof task.completed === "boolean" &&
         typeof task.createdAt === "number" &&
+        (typeof task.completedAt === "number" || typeof task.completedAt === "undefined") &&
         (typeof task.imageDataUrl === "string" || typeof task.imageDataUrl === "undefined")
       );
     });

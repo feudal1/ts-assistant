@@ -29,15 +29,39 @@ export function normalizeBomExportHistoryEntry(raw: unknown): BomExportHistoryEn
   };
 }
 
+/** 去重键：同一装配体 + 同一 BOM 类型视为同一条流程记录 */
+export function bomExportHistoryDedupeKey(entry: BomExportHistoryEntry): string {
+  const asm = (entry.assemblyPath ?? "").trim().replace(/[/\\]+$/, "").toLowerCase();
+  const type = (entry.exportType ?? "").trim().toLowerCase();
+  return `${asm}\0${type}`;
+}
+
+/** 按装配体 + BOM 类型去重，保留 exportedAt 最新的一条（列表已按时间倒序时，先出现的优先） */
+export function dedupeBomExportHistoryEntries(
+  entries: BomExportHistoryEntry[],
+): BomExportHistoryEntry[] {
+  const byKey = new Map<string, BomExportHistoryEntry>();
+  for (const entry of entries) {
+    const key = bomExportHistoryDedupeKey(entry);
+    const existing = byKey.get(key);
+    if (!existing || entry.exportedAt >= existing.exportedAt) {
+      byKey.set(key, entry);
+    }
+  }
+  return [...byKey.values()].sort((a, b) => b.exportedAt - a.exportedAt);
+}
+
 export function parseBomExportHistoryFileJson(text: string): BomExportHistorySnapshot | null {
   try {
     const parsed = JSON.parse(text) as unknown;
     if (!parsed || typeof parsed !== "object") return null;
     const root = parsed as Record<string, unknown>;
     const rawEntries = Array.isArray(root.entries) ? root.entries : [];
-    const entries = rawEntries
-      .map((e) => normalizeBomExportHistoryEntry(e))
-      .filter((e): e is BomExportHistoryEntry => e != null);
+    const entries = dedupeBomExportHistoryEntries(
+      rawEntries
+        .map((e) => normalizeBomExportHistoryEntry(e))
+        .filter((e): e is BomExportHistoryEntry => e != null),
+    );
     return {
       updatedAt: typeof root.updatedAt === "number" ? root.updatedAt : 0,
       entries,

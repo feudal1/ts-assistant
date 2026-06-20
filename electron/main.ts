@@ -3,35 +3,82 @@ import {
   BrowserWindow,
   ipcMain,
   dialog,
-  screen,
   shell,
   Tray,
   Menu,
   nativeImage,
 } from "electron";
-import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import initSqlJs from "sql.js";
+import { createRequire } from "node:module";
 import ExcelJS from "exceljs";
-import { ROOT_TAB_LABELS, isRootTab } from "../src/rootTabs";
+import { ROOT_TAB_LABELS, isRootTab, type RootTab } from "../src/rootTabs";
+import { parseBomExcelMatrix, parsedRowsToWorkflowItems } from "../src/bomExcelImport";
+import {
+  BOM_WORKFLOW_DEFAULT_DB,
+  coerceProductionStatus,
+  defaultProductionStatus,
+  finalProductionStatus,
+  migrateLegacyIsProduced,
+  sortBomWorkflowItems,
+  shouldAppendProductionStatusLog,
+  type BomWorkflowExport,
+  type BomWorkflowItem,
+  type BomWorkflowStatusLogEntry,
+} from "../src/bomWorkflowTypes";
+import {
+  isOrderScopedAbsolutePath,
+  isOrderScopedPartPaths,
+  resolveOrderFolderForPartPaths,
+  resolveOrderFolderFromAbsolutePath,
+} from "../src/orderFolderUtils";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 
 process.env.APP_ROOT = path.join(__dirname, "..");
 
 const PART_DRAWING_DIMENSION_DEFAULT_DB = "E:\\my_data\\part_drawing_dimensions.db";
 const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB = "E:\\my_data\\assembly_refresh_records.db";
+const TODO_TASKS_DEFAULT_DB = "E:\\my_data\\todo_tasks.db";
+const TOPOLOGY_LABELS_DEFAULT_DB = "E:\\my_data\\topology_labels.db";
+/** 与 asm2bom 一致：铁 7.85 g/cm³，不锈钢 7.93 g/cm³ → kg/mm³ */
+const SHEET_METAL_CARBON_DENSITY_KG_PER_MM3 = 7.85 / 1_000_000;
+const SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3 = 7.93 / 1_000_000;
 
-let sqlJsInitPromise: ReturnType<typeof initSqlJs> | null = null;
+function formatSheetMetalMassKgDisplay(options: {
+  quantity: number;
+  thicknessMm: number | null;
+  surfaceArea: number | null;
+  isStainless: boolean;
+}): string {
+  const quantity = Math.max(1, Math.floor(options.quantity || 1));
+  const thicknessMm = options.thicknessMm ?? 0;
+  const surfaceArea = options.surfaceArea ?? 0;
+  if (quantity <= 0 || thicknessMm <= 0 || surfaceArea <= 0) {
+    return "";
+  }
+  const density = options.isStainless
+    ? SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3
+    : SHEET_METAL_CARBON_DENSITY_KG_PER_MM3;
+  const totalKg = quantity * thicknessMm * surfaceArea * density;
+  return totalKg > 0 ? totalKg.toFixed(2) : "";
+}
+
+let sqlJsInitPromise: Promise<Awaited<ReturnType<typeof loadSqlJsModule>>> | null = null;
+
+async function loadSqlJsModule() {
+  const initSqlJs = require("sql.js") as typeof import("sql.js").default;
+  const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
+  const wasmPath = path.join(root, "node_modules", "sql.js", "dist", "sql-wasm.wasm");
+  return initSqlJs({ locateFile: () => wasmPath });
+}
 
 async function loadSqlJs() {
   if (!sqlJsInitPromise) {
-    const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
-    const wasmPath = path.join(root, "node_modules", "sql.js", "dist", "sql-wasm.wasm");
-    sqlJsInitPromise = initSqlJs({ locateFile: () => wasmPath });
+    sqlJsInitPromise = loadSqlJsModule();
   }
   return sqlJsInitPromise;
 }
@@ -48,10 +95,50 @@ function partDrawingDbColumnExists(db: SqlJsDatabase, columnName: string): boole
   return Number(count) > 0;
 }
 
+function partDrawingDbIndexExists(db: SqlJsDatabase, indexName: string): boolean {
+  const safeName = indexName.replace(/'/g, "''");
+  const result = db.exec(
+    `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='${safeName}'`,
+  );
+  const count = result[0]?.values[0]?.[0];
+  return Number(count) > 0;
+}
+
+function dedupePartDrawingDimensionsByFilePath(db: SqlJsDatabase): boolean {
+  const before = db.exec("SELECT COUNT(*) FROM part_drawing_dimensions");
+  const countBefore = Number(before[0]?.values[0]?.[0] ?? 0);
+  db.run(`
+    DELETE FROM part_drawing_dimensions
+    WHERE id NOT IN (
+      SELECT MAX(id) FROM part_drawing_dimensions GROUP BY file_path
+    )`);
+  const after = db.exec("SELECT COUNT(*) FROM part_drawing_dimensions");
+  const countAfter = Number(after[0]?.values[0]?.[0] ?? 0);
+  return countAfter < countBefore;
+}
+
 function ensurePartDrawingDimensionSchema(db: SqlJsDatabase): boolean {
   let modified = false;
   if (!partDrawingDbColumnExists(db, "assembly_path")) {
     db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN assembly_path TEXT");
+    modified = true;
+  }
+  if (!partDrawingDbColumnExists(db, "thickness_mm")) {
+    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN thickness_mm REAL");
+    modified = true;
+  }
+  if (!partDrawingDbColumnExists(db, "is_stainless")) {
+    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_stainless INTEGER NOT NULL DEFAULT 0");
+    modified = true;
+  }
+  const removed = dedupePartDrawingDimensionsByFilePath(db);
+  if (removed) {
+    modified = true;
+  }
+  if (!partDrawingDbIndexExists(db, "idx_pdd_file_path_unique")) {
+    db.run(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_pdd_file_path_unique ON part_drawing_dimensions(file_path)",
+    );
     modified = true;
   }
   return modified;
@@ -67,7 +154,7 @@ async function openPartDrawingDimensionDb(dbPath: string): Promise<SqlJsDatabase
   return db;
 }
 
-function buildPartDrawingRecentSelectCols(hasAssemblyPath: boolean): string {
+function buildPartDrawingRecentSelectCols(hasAssemblyPath: boolean, hasThicknessCols: boolean): string {
   const cols = [
     "id",
     "part_name",
@@ -81,6 +168,9 @@ function buildPartDrawingRecentSelectCols(hasAssemblyPath: boolean): string {
     "created_at",
     "quantity",
   ];
+  if (hasThicknessCols) {
+    cols.push("thickness_mm", "is_stainless");
+  }
   if (hasAssemblyPath) {
     cols.push("assembly_path");
   }
@@ -303,16 +393,26 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
+const DETACHED_WINDOW_DEFAULT = { width: 640, height: 820 };
+const DETACHED_WINDOW_SIZE: Partial<Record<RootTab, { width: number; height: number }>> = {
+  todoTask: { width: 960, height: 820 },
+  yesterdayReview: { width: 920, height: 860 },
+};
+
 /** 附属窗口：不挂托盘、关闭即销毁（任意主导航页） */
-function openDetachedWindow(initialTab: string): void {
+function openDetachedWindow(
+  initialTab: string,
+  extraQuery: Record<string, string> = {},
+): void {
   if (!isRootTab(initialTab)) {
     return;
   }
   const iconPath = resolveWindowIconPath();
+  const size = DETACHED_WINDOW_SIZE[initialTab] ?? DETACHED_WINDOW_DEFAULT;
   const win = new BrowserWindow({
     ...(iconPath ? { icon: iconPath } : {}),
-    width: 640,
-    height: 820,
+    width: size.width,
+    height: size.height,
     alwaysOnTop: true,
     title: `${ROOT_TAB_LABELS[initialTab]} · 工作项目助手`,
     webPreferences: {
@@ -322,7 +422,7 @@ function openDetachedWindow(initialTab: string): void {
       sandbox: false,
     },
   });
-  loadRendererInto(win, { initialTab, detached: "1" });
+  loadRendererInto(win, { initialTab, detached: "1", ...extraQuery });
 }
 
 app.whenReady().then(() => {
@@ -579,7 +679,8 @@ ipcMain.handle(
       const db = await openPartDrawingDimensionDb(dbPath);
       try {
         const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
-        const selectCols = buildPartDrawingRecentSelectCols(hasAssemblyPath);
+        const hasThicknessCols = partDrawingDbColumnExists(db, "thickness_mm");
+        const selectCols = buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols);
 
         const mapRow = (values: unknown[]) => {
           const byName: Record<string, unknown> = {};
@@ -587,6 +688,19 @@ ipcMain.handle(
           names.forEach((name, idx) => {
             byName[name] = values[idx];
           });
+          const quantity =
+            byName.quantity == null || byName.quantity === ""
+              ? 1
+              : Math.max(1, Math.floor(Number(byName.quantity) || 1));
+          const surfaceArea =
+            byName.surface_area == null || byName.surface_area === ""
+              ? null
+              : Number(byName.surface_area);
+          const thicknessMm =
+            byName.thickness_mm == null || byName.thickness_mm === ""
+              ? null
+              : Number(byName.thickness_mm);
+          const isStainless = Number(byName.is_stainless ?? 0) !== 0;
           return {
             id: Number(byName.id),
             partName: String(byName.part_name ?? ""),
@@ -595,16 +709,20 @@ ipcMain.handle(
             category: String(byName.category ?? ""),
             specDimension: String(byName.spec_dimension ?? ""),
             unfoldedDimension: String(byName.unfolded_dimension ?? ""),
-            surfaceArea:
-              byName.surface_area == null || byName.surface_area === ""
-                ? null
-                : Number(byName.surface_area),
+            surfaceArea,
+            thicknessMm: thicknessMm != null && Number.isFinite(thicknessMm) && thicknessMm > 0
+              ? thicknessMm
+              : null,
+            isStainless,
+            massKg: formatSheetMetalMassKgDisplay({
+              quantity,
+              thicknessMm: thicknessMm != null && Number.isFinite(thicknessMm) ? thicknessMm : null,
+              surfaceArea: surfaceArea != null && Number.isFinite(surfaceArea) ? surfaceArea : null,
+              isStainless,
+            }),
             source: String(byName.source ?? ""),
             createdAt: String(byName.created_at ?? ""),
-            quantity:
-              byName.quantity == null || byName.quantity === ""
-                ? 1
-                : Math.max(1, Math.floor(Number(byName.quantity) || 1)),
+            quantity,
             assemblyPath:
               byName.assembly_path == null ? "" : String(byName.assembly_path),
           };
@@ -663,7 +781,7 @@ type PartDrawingDimensionExportPayload = {
 type PartDrawingDimensionDbRowForExport = {
   partName: string;
   quantity: number;
-  specDimension: string;
+  massKg: string;
   unfoldedDimension: string;
   surfaceArea: string;
   category: string;
@@ -681,12 +799,13 @@ async function loadPartDrawingDimensionExportRows(
   const db = await openPartDrawingDimensionDb(dbPath);
   try {
     const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
+    const hasThicknessCols = partDrawingDbColumnExists(db, "thickness_mm");
     const selectCols = [
       "part_name",
       "quantity",
-      "spec_dimension",
       "unfolded_dimension",
       "surface_area",
+      ...(hasThicknessCols ? ["thickness_mm", "is_stainless"] : []),
       "category",
       "created_at",
       "source",
@@ -724,10 +843,31 @@ async function loadPartDrawingDimensionExportRows(
       } else if (Buffer.isBuffer(thumbRaw) && thumbRaw.length > 0) {
         thumbnail = thumbRaw;
       }
+      const quantity = Math.max(1, Math.floor(Number(byName.quantity) || 1));
+      const surfaceAreaNum =
+        byName.surface_area == null || byName.surface_area === ""
+          ? null
+          : Number(byName.surface_area);
+      const thicknessMm =
+        byName.thickness_mm == null || byName.thickness_mm === ""
+          ? null
+          : Number(byName.thickness_mm);
+      const isStainless = Number(byName.is_stainless ?? 0) !== 0;
       return {
         partName: String(byName.part_name ?? ""),
-        quantity: Math.max(1, Math.floor(Number(byName.quantity) || 1)),
-        specDimension: String(byName.spec_dimension ?? ""),
+        quantity,
+        massKg: formatSheetMetalMassKgDisplay({
+          quantity,
+          thicknessMm:
+            thicknessMm != null && Number.isFinite(thicknessMm) && thicknessMm > 0
+              ? thicknessMm
+              : null,
+          surfaceArea:
+            surfaceAreaNum != null && Number.isFinite(surfaceAreaNum) && surfaceAreaNum > 0
+              ? surfaceAreaNum
+              : null,
+          isStainless,
+        }),
         unfoldedDimension: String(byName.unfolded_dimension ?? ""),
         surfaceArea:
           byName.surface_area == null || byName.surface_area === ""
@@ -771,13 +911,13 @@ ipcMain.handle(
       }
 
       await ensureParentDir(excelPath);
-      const wb = new ExcelJS();
+      const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet("出图尺寸BOM");
       ws.columns = [
         { header: "缩略图", key: "thumb", width: 14 },
         { header: "零件号", key: "partName", width: 36 },
         { header: "数量", key: "quantity", width: 8 },
-        { header: "规格尺寸", key: "specDimension", width: 16 },
+        { header: "质量(kg)", key: "massKg", width: 10 },
         { header: "展开尺寸", key: "unfoldedDimension", width: 16 },
         { header: "表面积", key: "surfaceArea", width: 10 },
         { header: "类别", key: "category", width: 12 },
@@ -797,7 +937,7 @@ ipcMain.handle(
           thumb: "",
           partName: row.partName,
           quantity: row.quantity,
-          specDimension: row.specDimension,
+          massKg: row.massKg,
           unfoldedDimension: row.unfoldedDimension,
           surfaceArea: row.surfaceArea,
           category: row.category,
@@ -935,7 +1075,7 @@ ipcMain.handle(
       }
 
       await ensureParentDir(excelPath);
-      const wb = new ExcelJS();
+      const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet("装配体刷新记录");
       ws.columns = [
         { header: "缩略图", key: "thumb", width: 14 },
@@ -983,6 +1123,132 @@ ipcMain.handle(
         success: true,
         message: `已导出装配体刷新记录 Excel（${rows.length} 行，${embedded} 张缩略图）`,
         excelPath,
+      };
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+);
+
+function excelCellToDisplayText(value: unknown): string {
+  if (value == null) {
+    return "";
+  }
+  if (value instanceof Date) {
+    return value.toLocaleString("zh-CN", { hour12: false });
+  }
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    if (Array.isArray(obj.richText)) {
+      return obj.richText
+        .map((part) => {
+          if (part && typeof part === "object" && "text" in part) {
+            return String((part as { text?: unknown }).text ?? "");
+          }
+          return "";
+        })
+        .join("");
+    }
+    if (typeof obj.text === "string") {
+      return obj.text;
+    }
+    if ("result" in obj && obj.result != null) {
+      return excelCellToDisplayText(obj.result);
+    }
+    if (typeof obj.formula === "string") {
+      return obj.formula;
+    }
+  }
+  return String(value);
+}
+
+ipcMain.handle(
+  "excel:read-preview",
+  async (
+    _e,
+    payload: {
+      filePath?: string;
+      maxRows?: number;
+    },
+  ) => {
+    const filePath = resolveSafePath(String(payload?.filePath ?? "").trim());
+    if (!filePath) {
+      return { success: false, message: "filePath 不能为空" };
+    }
+    if (!existsSync(filePath)) {
+      return { success: false, message: "Excel 文件不存在" };
+    }
+    const lower = filePath.toLowerCase();
+    if (!lower.endsWith(".xlsx") && !lower.endsWith(".xlsm")) {
+      return { success: false, message: "仅支持 .xlsx / .xlsm 文件" };
+    }
+
+    const maxRows = Math.min(Math.max(Number(payload?.maxRows ?? 200) || 200, 1), 2000);
+
+    try {
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.readFile(filePath);
+      const ws = wb.worksheets[0];
+      if (!ws) {
+        return { success: false, message: "Excel 中没有工作表" };
+      }
+
+      const matrix: string[][] = [];
+      ws.eachRow({ includeEmpty: true }, (row) => {
+        const cells: string[] = [];
+        row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+          while (cells.length < colNumber - 1) {
+            cells.push("");
+          }
+          cells[colNumber - 1] = excelCellToDisplayText(cell.value);
+        });
+        matrix.push(cells);
+      });
+
+      while (matrix.length > 0 && matrix[matrix.length - 1]!.every((cell) => !cell.trim())) {
+        matrix.pop();
+      }
+
+      if (matrix.length === 0) {
+        return {
+          success: true,
+          message: "工作表为空",
+          sheetName: ws.name,
+          headers: [],
+          rows: [],
+          totalRows: 0,
+          truncated: false,
+        };
+      }
+
+      const colCount = matrix.reduce((max, row) => Math.max(max, row.length), 0);
+      const normalized = matrix.map((row) => {
+        const next = [...row];
+        while (next.length < colCount) {
+          next.push("");
+        }
+        return next;
+      });
+
+      const headers = normalized[0] ?? [];
+      const dataRows = normalized.slice(1);
+      const totalRows = dataRows.length;
+      const truncated = totalRows > maxRows;
+      const rows = truncated ? dataRows.slice(0, maxRows) : dataRows;
+
+      return {
+        success: true,
+        message: truncated
+          ? `已读取 ${maxRows} / ${totalRows} 行（仅预览前 ${maxRows} 行）`
+          : `已读取 ${totalRows} 行`,
+        sheetName: ws.name,
+        headers,
+        rows,
+        totalRows,
+        truncated,
       };
     } catch (e) {
       return {
@@ -1052,122 +1318,641 @@ ipcMain.handle(
   },
 );
 
-const WORKFLOW_ORDER_IMAGES_SUBDIR = path.join(
-  APP_CACHE_SUBDIR,
-  "workflow-order-images",
-);
-
-function workflowOrderImagesDir(): string {
-  return path.join(app.getPath("userData"), WORKFLOW_ORDER_IMAGES_SUBDIR);
+function normalizeDbPath(dbPathRaw: string | undefined, fallback: string): string {
+  const p = String(dbPathRaw ?? "").trim();
+  return p ? resolveSafePath(p) : fallback;
 }
 
-function workflowMimeToExt(mime: string): string {
-  const m = String(mime).toLowerCase();
-  if (m === "image/jpeg" || m === "image/jpg") return "jpg";
-  if (m === "image/png") return "png";
-  if (m === "image/gif") return "gif";
-  if (m === "image/webp") return "webp";
-  if (m === "image/bmp") return "bmp";
-  return "img";
+function bomWorkflowColumnExists(db: SqlJsDatabase, columnName: string): boolean {
+  const safeName = columnName.replace(/'/g, "''");
+  const result = db.exec(
+    `SELECT COUNT(*) FROM pragma_table_info('bom_export_items') WHERE name='${safeName}'`,
+  );
+  return Number(result[0]?.values[0]?.[0] ?? 0) > 0;
 }
 
-function workflowExtToMime(ext: string): string {
-  const e = ext.toLowerCase();
-  if (e === "jpg" || e === "jpeg") return "image/jpeg";
-  if (e === "png") return "image/png";
-  if (e === "gif") return "image/gif";
-  if (e === "webp") return "image/webp";
-  if (e === "bmp") return "image/bmp";
-  return "application/octet-stream";
+function ensureBomWorkflowSchema(db: SqlJsDatabase) {
+  db.run(`
+    CREATE TABLE IF NOT EXISTS bom_exports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      assembly_path TEXT NOT NULL,
+      export_type TEXT NOT NULL,
+      excel_path TEXT NOT NULL,
+      assembly_display_name TEXT,
+      exported_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+      UNIQUE(assembly_path, export_type)
+    );
+  `);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_be_excel_path ON bom_exports(excel_path);`);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS bom_export_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      export_id INTEGER NOT NULL,
+      row_index INTEGER NOT NULL,
+      part_name TEXT NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1,
+      dimension TEXT,
+      category_group TEXT NOT NULL DEFAULT '',
+      paint_status TEXT,
+      paint_color TEXT,
+      production_status TEXT NOT NULL DEFAULT '未提交',
+      UNIQUE(export_id, row_index)
+    );
+  `);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_bei_export_id ON bom_export_items(export_id);`);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS bom_export_item_status_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      export_id INTEGER NOT NULL,
+      part_name TEXT NOT NULL,
+      category_group TEXT NOT NULL,
+      production_status TEXT NOT NULL,
+      changed_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+  `);
+  db.run(
+    `CREATE INDEX IF NOT EXISTS idx_beisl_export_part ON bom_export_item_status_log(export_id, part_name, category_group);`,
+  );
+
+  if (!bomWorkflowColumnExists(db, "production_status")) {
+    db.run(`ALTER TABLE bom_export_items ADD COLUMN production_status TEXT NOT NULL DEFAULT '未提交'`);
+  }
+
+  if (bomWorkflowColumnExists(db, "is_produced")) {
+    const legacy = db.exec(
+      `SELECT id, category_group, is_produced, production_status FROM bom_export_items`,
+    );
+    if (legacy.length && legacy[0].values.length) {
+      for (const row of legacy[0].values) {
+        const v = row as unknown[];
+        const id = Number(v[0] ?? 0);
+        const categoryGroup = String(v[1] ?? "");
+        const isProduced = Number(v[2] ?? 0) !== 0;
+        const current = String(v[3] ?? "").trim();
+        if (!id || (current && current !== defaultProductionStatus(categoryGroup))) {
+          continue;
+        }
+        const next = migrateLegacyIsProduced(categoryGroup, isProduced);
+        db.run(`UPDATE bom_export_items SET production_status = ? WHERE id = ?`, [next, id]);
+      }
+    }
+  }
 }
 
-async function resolveWorkflowImagePath(idRaw: string): Promise<string | null> {
-  const id = String(idRaw)
-    .replace(/^disk:/, "")
-    .trim();
-  if (!/^woi_[a-f0-9-]+$/i.test(id)) {
+async function openBomWorkflowDb(dbPath: string): Promise<SqlJsDatabase> {
+  const SQL = await loadSqlJs();
+  let db: SqlJsDatabase;
+  if (existsSync(dbPath)) {
+    const buffer = await fs.readFile(dbPath);
+    db = new SQL.Database(buffer) as unknown as SqlJsDatabase;
+  } else {
+    const dir = path.dirname(dbPath);
+    await fs.mkdir(dir, { recursive: true });
+    db = new SQL.Database() as unknown as SqlJsDatabase;
+  }
+  ensureBomWorkflowSchema(db);
+  return db;
+}
+
+function bomItemKey(partName: string, categoryGroup: string): string {
+  return `${partName.trim().toLowerCase()}\0${categoryGroup.trim().toLowerCase()}`;
+}
+
+function appendProductionStatusLog(
+  db: SqlJsDatabase,
+  exportId: number,
+  partName: string,
+  categoryGroup: string,
+  productionStatus: string,
+): BomWorkflowStatusLogEntry | null {
+  const status = coerceProductionStatus(categoryGroup, productionStatus);
+  db.run(
+    `INSERT INTO bom_export_item_status_log
+      (export_id, part_name, category_group, production_status, changed_at)
+     VALUES (?, ?, ?, ?, datetime('now','localtime'))`,
+    [exportId, partName, categoryGroup, status],
+  );
+  const result = db.exec(`SELECT last_insert_rowid()`);
+  const logId = Number(result[0]?.values[0]?.[0] ?? 0);
+  const timeResult = db.exec(
+    `SELECT changed_at FROM bom_export_item_status_log WHERE id = ${Math.floor(logId)} LIMIT 1`,
+  );
+  const changedAt = String(timeResult[0]?.values[0]?.[0] ?? "");
+  return logId > 0
+    ? { id: logId, productionStatus: status, changedAt }
+    : null;
+}
+
+function loadStatusHistoryMap(
+  db: SqlJsDatabase,
+  exportId: number,
+): Map<string, BomWorkflowStatusLogEntry[]> {
+  const map = new Map<string, BomWorkflowStatusLogEntry[]>();
+  const result = db.exec(
+    `SELECT id, part_name, category_group, production_status, changed_at
+     FROM bom_export_item_status_log
+     WHERE export_id = ${Math.floor(exportId)}
+     ORDER BY id DESC`,
+  );
+  if (!result.length) {
+    return map;
+  }
+  for (const row of result[0].values) {
+    const v = row as unknown[];
+    const partName = String(v[1] ?? "");
+    const categoryGroup = String(v[2] ?? "");
+    const key = bomItemKey(partName, categoryGroup);
+    const entry: BomWorkflowStatusLogEntry = {
+      id: Number(v[0] ?? 0),
+      productionStatus: String(v[3] ?? ""),
+      changedAt: String(v[4] ?? ""),
+    };
+    const list = map.get(key) ?? [];
+    list.push(entry);
+    map.set(key, list);
+  }
+  return map;
+}
+
+function readBomItemById(
+  db: SqlJsDatabase,
+  itemId: number,
+): {
+  exportId: number;
+  partName: string;
+  categoryGroup: string;
+  productionStatus: string;
+} | null {
+  const hasLegacy = bomWorkflowColumnExists(db, "is_produced");
+  const selectCols = hasLegacy
+    ? "export_id, part_name, category_group, production_status, is_produced"
+    : "export_id, part_name, category_group, production_status";
+  const result = db.exec(
+    `SELECT ${selectCols} FROM bom_export_items WHERE id = ${Math.floor(itemId)} LIMIT 1`,
+  );
+  if (!result.length || !result[0].values.length) {
     return null;
   }
-  const dir = workflowOrderImagesDir();
-  let entries: string[];
-  try {
-    entries = await fs.readdir(dir);
-  } catch {
+  const v = result[0].values[0] as unknown[];
+  const categoryGroup = String(v[2] ?? "");
+  const rowRecord: Record<string, unknown> = { production_status: v[3] };
+  if (hasLegacy) {
+    rowRecord.is_produced = v[4];
+  }
+  return {
+    exportId: Number(v[0] ?? 0),
+    partName: String(v[1] ?? ""),
+    categoryGroup,
+    productionStatus: readBomItemProductionStatus(rowRecord, categoryGroup),
+  };
+}
+
+function readBomItemProductionStatus(row: Record<string, unknown>, categoryGroup: string): string {
+  const fromColumn = String(row.production_status ?? "").trim();
+  if (fromColumn) {
+    return coerceProductionStatus(categoryGroup, fromColumn);
+  }
+  if ("is_produced" in row) {
+    return migrateLegacyIsProduced(categoryGroup, Number(row.is_produced ?? 0) !== 0);
+  }
+  return defaultProductionStatus(categoryGroup);
+}
+
+function readBomExportByExcelPath(db: SqlJsDatabase, excelPath: string): BomWorkflowExport | null {
+  const result = db.exec(
+    `SELECT id, assembly_path, export_type, excel_path, assembly_display_name, exported_at
+     FROM bom_exports
+     WHERE lower(excel_path) = lower('${excelPath.replace(/'/g, "''")}')
+     LIMIT 1`,
+  );
+  if (!result.length || !result[0]?.values.length) {
     return null;
   }
-  const hit = entries.find((f) => f === id || f.startsWith(`${id}.`));
-  return hit ? path.join(dir, hit) : null;
+  const v = result[0].values[0] as unknown[];
+  return {
+    id: Number(v[0] ?? 0),
+    assemblyPath: String(v[1] ?? ""),
+    exportType: String(v[2] ?? ""),
+    excelPath: String(v[3] ?? ""),
+    assemblyDisplayName: String(v[4] ?? ""),
+    exportedAt: String(v[5] ?? ""),
+  };
+}
+
+function readBomItemsByExportId(db: SqlJsDatabase, exportId: number): BomWorkflowItem[] {
+  const hasLegacy = bomWorkflowColumnExists(db, "is_produced");
+  const selectCols = hasLegacy
+    ? "id, export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status, is_produced"
+    : "id, export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status";
+  const result = db.exec(
+    `SELECT ${selectCols}
+     FROM bom_export_items
+     WHERE export_id = ${Math.floor(exportId)}`,
+  );
+  if (!result.length) {
+    return [];
+  }
+  const cols = result[0].columns;
+  const historyMap = loadStatusHistoryMap(db, exportId);
+  const items = result[0].values.map((row) => {
+    const v = row as unknown[];
+    const get = (name: string) => {
+      const idx = cols.indexOf(name);
+      return idx >= 0 ? v[idx] : "";
+    };
+    const categoryGroup = String(get("category_group") ?? "");
+    const partName = String(get("part_name") ?? "");
+    const rowRecord: Record<string, unknown> = {
+      production_status: get("production_status"),
+    };
+    if (hasLegacy) {
+      rowRecord.is_produced = get("is_produced");
+    }
+    return {
+      id: Number(get("id") ?? 0),
+      exportId: Number(get("export_id") ?? 0),
+      rowIndex: Number(get("row_index") ?? 0),
+      partName,
+      quantity: Number(get("quantity") ?? 1) || 1,
+      dimension: String(get("dimension") ?? ""),
+      categoryGroup,
+      paintStatus: String(get("paint_status") ?? ""),
+      paintColor: String(get("paint_color") ?? ""),
+      productionStatus: readBomItemProductionStatus(rowRecord, categoryGroup),
+      statusHistory: historyMap.get(bomItemKey(partName, categoryGroup)) ?? [],
+    };
+  });
+  return sortBomWorkflowItems(items);
+}
+
+function loadProductionStatuses(db: SqlJsDatabase, exportId: number): Map<string, string> {
+  const map = new Map<string, string>();
+  const hasLegacy = bomWorkflowColumnExists(db, "is_produced");
+  const selectCols = hasLegacy
+    ? "part_name, category_group, production_status, is_produced"
+    : "part_name, category_group, production_status";
+  const result = db.exec(
+    `SELECT ${selectCols} FROM bom_export_items WHERE export_id = ${Math.floor(exportId)}`,
+  );
+  if (!result.length) {
+    return map;
+  }
+  const cols = result[0].columns;
+  for (const row of result[0].values) {
+    const v = row as unknown[];
+    const get = (name: string) => {
+      const idx = cols.indexOf(name);
+      return idx >= 0 ? v[idx] : "";
+    };
+    const partName = String(get("part_name") ?? "");
+    const categoryGroup = String(get("category_group") ?? "");
+    const rowRecord: Record<string, unknown> = {
+      production_status: get("production_status"),
+    };
+    if (hasLegacy) {
+      rowRecord.is_produced = get("is_produced");
+    }
+    map.set(bomItemKey(partName, categoryGroup), readBomItemProductionStatus(rowRecord, categoryGroup));
+  }
+  return map;
+}
+
+async function readExcelMatrixFromFile(filePath: string): Promise<string[][]> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.readFile(filePath);
+  const ws = wb.worksheets[0];
+  if (!ws) {
+    return [];
+  }
+  const matrix: string[][] = [];
+  ws.eachRow({ includeEmpty: true }, (row) => {
+    const cells: string[] = [];
+    row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      while (cells.length < colNumber - 1) {
+        cells.push("");
+      }
+      cells[colNumber - 1] = excelCellToDisplayText(cell.value);
+    });
+    matrix.push(cells);
+  });
+  while (matrix.length > 0 && matrix[matrix.length - 1]!.every((cell) => !cell.trim())) {
+    matrix.pop();
+  }
+  return matrix;
+}
+
+function upsertBomExportHeader(
+  db: SqlJsDatabase,
+  assemblyPath: string,
+  exportType: string,
+  excelPath: string,
+  assemblyDisplayName: string,
+): number {
+  db.run(
+    `INSERT INTO bom_exports (assembly_path, export_type, excel_path, assembly_display_name, exported_at)
+     VALUES (?, ?, ?, ?, datetime('now','localtime'))
+     ON CONFLICT(assembly_path, export_type) DO UPDATE SET
+       excel_path = excluded.excel_path,
+       assembly_display_name = excluded.assembly_display_name,
+       exported_at = excluded.exported_at`,
+    [assemblyPath, exportType, excelPath, assemblyDisplayName],
+  );
+  const result = db.exec(
+    `SELECT id FROM bom_exports
+     WHERE lower(assembly_path) = lower('${assemblyPath.replace(/'/g, "''")}')
+       AND lower(export_type) = lower('${exportType.replace(/'/g, "''")}')
+     LIMIT 1`,
+  );
+  const id = result[0]?.values[0]?.[0];
+  return Number(id ?? 0);
 }
 
 ipcMain.handle(
-  "workflow-order-image:write",
-  async (_e, base64: unknown, mimeType: unknown) => {
-    const id = `woi_${randomUUID()}`;
-    const ext = workflowMimeToExt(String(mimeType ?? "image/png"));
-    const dir = workflowOrderImagesDir();
-    await fs.mkdir(dir, { recursive: true });
-    const filePath = path.join(dir, `${id}.${ext}`);
-    await fs.writeFile(filePath, Buffer.from(String(base64 ?? ""), "base64"));
-    return id;
+  "bom-workflow:query-by-excel",
+  async (
+    _e,
+    payload: {
+      excelPath?: string;
+      dbPath?: string;
+    },
+  ) => {
+    const excelPath = resolveSafePath(String(payload?.excelPath ?? "").trim());
+    const dbPath = normalizeDbPath(payload?.dbPath, BOM_WORKFLOW_DEFAULT_DB);
+    if (!excelPath) {
+      return { success: false, message: "excelPath 不能为空" };
+    }
+    if (!existsSync(dbPath)) {
+      return {
+        success: true,
+        message: "数据库尚不存在，预览时将尝试从 Excel 导入",
+        dbPath,
+        export: null,
+        items: [],
+      };
+    }
+    try {
+      const db = await openBomWorkflowDb(dbPath);
+      try {
+        const exp = readBomExportByExcelPath(db, excelPath);
+        if (!exp) {
+          return {
+            success: true,
+            message: "数据库中尚无该 Excel 对应记录",
+            dbPath,
+            export: null,
+            items: [],
+          };
+        }
+        const items = readBomItemsByExportId(db, exp.id);
+        return {
+          success: true,
+          message: items.length > 0 ? `共 ${items.length} 条零件` : "尚无零件明细",
+          dbPath,
+          export: exp,
+          items,
+        };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+        dbPath,
+        export: null,
+        items: [],
+      };
+    }
   },
 );
 
-ipcMain.handle("workflow-order-image:delete", async (_e, idRaw: unknown) => {
-  const p = await resolveWorkflowImagePath(String(idRaw ?? ""));
-  if (!p) return;
-  try {
-    await fs.unlink(p);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw e;
-    }
-  }
-});
-
-ipcMain.handle("workflow-order-image:read", async (_e, idRaw: unknown) => {
-  const p = await resolveWorkflowImagePath(String(idRaw ?? ""));
-  if (!p) return null;
-  const buf = await fs.readFile(p);
-  const ext = path.extname(p).replace(/^\./, "");
-  return {
-    mime: workflowExtToMime(ext),
-    base64: buf.toString("base64"),
-  };
-});
-
-ipcMain.handle("workflow-order-image:openFullscreen", async (_e, idRaw: unknown) => {
-  const absPath = await resolveWorkflowImagePath(String(idRaw ?? ""));
-  if (!absPath) return;
-  const fileUrl = pathToFileURL(absPath).href;
-  const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>图片预览</title><style>html,body{margin:0;width:100%;height:100%;overflow:auto;background:#0a0a0a;display:flex;align-items:center;justify-content:center;box-sizing:border-box;}img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;}</style></head><body><img src="${fileUrl.replace(/"/g, "&quot;")}" alt=""/></body></html>`;
-  const tmpHtml = path.join(
-    app.getPath("temp"),
-    `wf-img-view-${Date.now()}.html`,
-  );
-  await fs.writeFile(tmpHtml, html, "utf8");
-  const iconPath = resolveWindowIconPath();
-  const { width: sw, height: sh } = screen.getPrimaryDisplay().workAreaSize;
-  const bw = Math.min(Math.floor(sw * 0.92), 1680);
-  const bh = Math.min(Math.floor(sh * 0.88), 1240);
-  const win = new BrowserWindow({
-    ...(iconPath ? { icon: iconPath } : {}),
-    width: bw,
-    height: bh,
-    center: true,
-    backgroundColor: "#0a0a0a",
-    autoHideMenuBar: true,
-    show: true,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
+ipcMain.handle(
+  "bom-workflow:sync-from-excel",
+  async (
+    _e,
+    payload: {
+      excelPath?: string;
+      assemblyPath?: string;
+      exportType?: string;
+      assemblyDisplayName?: string;
+      dbPath?: string;
     },
-  });
-  win.loadFile(tmpHtml);
-  win.on("closed", () => {
-    void fs.unlink(tmpHtml).catch(() => {});
-  });
-});
+  ) => {
+    const excelPath = resolveSafePath(String(payload?.excelPath ?? "").trim());
+    const assemblyPath = resolveSafePath(String(payload?.assemblyPath ?? "").trim());
+    const exportType = String(payload?.exportType ?? "").trim();
+    const dbPath = normalizeDbPath(payload?.dbPath, BOM_WORKFLOW_DEFAULT_DB);
+    if (!excelPath || !existsSync(excelPath)) {
+      return { success: false, message: "Excel 文件不存在" };
+    }
+    if (!assemblyPath || !exportType) {
+      return { success: false, message: "assemblyPath 与 exportType 不能为空" };
+    }
+    try {
+      const matrix = await readExcelMatrixFromFile(excelPath);
+      const parsed = parseBomExcelMatrix(matrix, exportType);
+      if (parsed.rows.length === 0) {
+        return { success: false, message: "未能从 Excel 解析出 BOM 零件行" };
+      }
+      const db = await openBomWorkflowDb(dbPath);
+      try {
+        const existing = readBomExportByExcelPath(db, excelPath);
+        const preserved = existing ? loadProductionStatuses(db, existing.id) : new Map<string, string>();
+        const exportId = upsertBomExportHeader(
+          db,
+          assemblyPath,
+          exportType,
+          excelPath,
+          String(payload?.assemblyDisplayName ?? parsed.assemblyDisplayName ?? "").trim(),
+        );
+        db.run(`DELETE FROM bom_export_items WHERE export_id = ?`, [exportId]);
+        const items = sortBomWorkflowItems(
+          parsedRowsToWorkflowItems(exportId, parsed.rows, preserved),
+        );
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]!;
+          db.run(
+            `INSERT INTO bom_export_items
+              (export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              exportId,
+              i,
+              item.partName,
+              item.quantity,
+              item.dimension,
+              item.categoryGroup,
+              item.paintStatus,
+              item.paintColor,
+              coerceProductionStatus(item.categoryGroup, item.productionStatus),
+            ],
+          );
+        }
+        await persistSqliteDatabase(db, dbPath);
+        const exp = readBomExportByExcelPath(db, excelPath);
+        const savedItems = readBomItemsByExportId(db, exportId);
+        return {
+          success: true,
+          message: `已从 Excel 导入 ${savedItems.length} 条零件`,
+          dbPath,
+          export: exp,
+          items: savedItems,
+        };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+);
+
+ipcMain.handle(
+  "bom-workflow:update-production-status",
+  async (
+    _e,
+    payload: {
+      itemId?: number;
+      productionStatus?: string;
+      categoryGroup?: string;
+      dbPath?: string;
+    },
+  ) => {
+    const itemId = Math.floor(Number(payload?.itemId) || 0);
+    const categoryGroup = String(payload?.categoryGroup ?? "").trim();
+    const productionStatus = coerceProductionStatus(
+      categoryGroup,
+      String(payload?.productionStatus ?? ""),
+    );
+    const dbPath = normalizeDbPath(payload?.dbPath, BOM_WORKFLOW_DEFAULT_DB);
+    if (itemId <= 0) {
+      return { success: false, message: "itemId 无效" };
+    }
+    if (!existsSync(dbPath)) {
+      return { success: false, message: "数据库文件尚不存在" };
+    }
+    try {
+      const db = await openBomWorkflowDb(dbPath);
+      try {
+        const current = readBomItemById(db, itemId);
+        if (!current) {
+          return { success: false, message: `未找到 id=${itemId} 的零件记录` };
+        }
+        if (current.productionStatus === productionStatus) {
+          return {
+            success: true,
+            message: `生产状态已是「${productionStatus}」`,
+            logEntry: null,
+          };
+        }
+        db.run(`UPDATE bom_export_items SET production_status = ? WHERE id = ?`, [
+          productionStatus,
+          itemId,
+        ]);
+        let logEntry: BomWorkflowStatusLogEntry | null = null;
+        if (
+          shouldAppendProductionStatusLog(current.productionStatus, productionStatus)
+        ) {
+          logEntry = appendProductionStatusLog(
+            db,
+            current.exportId,
+            current.partName,
+            current.categoryGroup,
+            productionStatus,
+          );
+        }
+        await persistSqliteDatabase(db, dbPath);
+        return {
+          success: true,
+          message: `生产状态已更新为「${productionStatus}」`,
+          changed: 1,
+          logEntry,
+        };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+);
+
+ipcMain.handle(
+  "bom-workflow:mark-category-status",
+  async (
+    _e,
+    payload: {
+      exportId?: number;
+      categoryGroup?: string;
+      productionStatus?: string;
+      dbPath?: string;
+    },
+  ) => {
+    const exportId = Math.floor(Number(payload?.exportId) || 0);
+    const categoryGroup = String(payload?.categoryGroup ?? "").trim();
+    const productionStatus = coerceProductionStatus(
+      categoryGroup,
+      String(payload?.productionStatus ?? finalProductionStatus(categoryGroup)),
+    );
+    const dbPath = normalizeDbPath(payload?.dbPath, BOM_WORKFLOW_DEFAULT_DB);
+    if (exportId <= 0) {
+      return { success: false, message: "exportId 无效" };
+    }
+    if (!categoryGroup) {
+      return { success: false, message: "categoryGroup 不能为空" };
+    }
+    if (!existsSync(dbPath)) {
+      return { success: false, message: "数据库文件尚不存在" };
+    }
+    try {
+      const db = await openBomWorkflowDb(dbPath);
+      try {
+        const beforeItems = readBomItemsByExportId(db, exportId).filter(
+          (x) => x.categoryGroup === categoryGroup,
+        );
+        db.run(
+          `UPDATE bom_export_items SET production_status = ? WHERE export_id = ? AND category_group = ?`,
+          [productionStatus, exportId, categoryGroup],
+        );
+        let changed = 0;
+        for (const item of beforeItems) {
+          if (item.productionStatus === productionStatus) {
+            continue;
+          }
+          if (shouldAppendProductionStatusLog(item.productionStatus, productionStatus)) {
+            appendProductionStatusLog(
+              db,
+              exportId,
+              item.partName,
+              item.categoryGroup,
+              productionStatus,
+            );
+          }
+          changed++;
+        }
+        await persistSqliteDatabase(db, dbPath);
+        return {
+          success: true,
+          message: `已将 ${changed} 条「${categoryGroup}」更新为「${productionStatus}」`,
+          changed,
+        };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+);
 
 /** 与插件 CommandBridgeHttpServer、chat-proxy 转发一致（环境变量 SW_PLUGIN_BRIDGE_URL） */
 function swPluginBridgePostUrl(): string {
@@ -1180,8 +1965,449 @@ function swPluginHttpBase(): string {
   return swPluginBridgePostUrl().replace(/\/$/, "");
 }
 
-ipcMain.handle("window:openDetached", (_e, tab: unknown) => {
-  openDetachedWindow(String(tab ?? ""));
+function localDateKeyFromDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function yesterdayDateKey(now = new Date()): string {
+  const d = new Date(now);
+  d.setDate(d.getDate() - 1);
+  return localDateKeyFromDate(d);
+}
+
+function todayDateKey(now = new Date()): string {
+  return localDateKeyFromDate(now);
+}
+
+function buildReviewPeriodLabel(reviewDate: string, includeToday: boolean): string {
+  const today = todayDateKey();
+  if (includeToday && reviewDate !== today) {
+    return `${reviewDate} ～ ${today}`;
+  }
+  return reviewDate;
+}
+
+function buildSqlDateRangeWhere(
+  column: string,
+  reviewDate: string,
+  includeToday: boolean,
+  useLocaltime = false,
+): string {
+  const safeStart = reviewDate.replace(/'/g, "''");
+  const today = todayDateKey();
+  const endDate = includeToday ? today : reviewDate;
+  const safeEnd = endDate.replace(/'/g, "''");
+  const col = useLocaltime ? `date(${column}, 'localtime')` : `date(${column})`;
+  if (reviewDate === endDate) {
+    return `${col} = date('${safeStart}')`;
+  }
+  return `${col} >= date('${safeStart}') AND ${col} <= date('${safeEnd}')`;
+}
+
+function dayRangeMs(dateKey: string): { startMs: number; endMs: number } {
+  const parts = dateKey.split("-").map((x) => Number(x));
+  const y = parts[0] ?? 1970;
+  const m = parts[1] ?? 1;
+  const day = parts[2] ?? 1;
+  const start = new Date(y, m - 1, day, 0, 0, 0, 0);
+  const end = new Date(y, m - 1, day + 1, 0, 0, 0, 0);
+  return { startMs: start.getTime(), endMs: end.getTime() };
+}
+
+/** 待做任务纳入复盘的窗口：含截止日共 N 个自然日 */
+const YESTERDAY_REVIEW_TODO_PENDING_DAYS = 5;
+
+function dateKeyOffset(dateKey: string, deltaDays: number): string {
+  const { startMs } = dayRangeMs(dateKey);
+  const d = new Date(startMs);
+  d.setDate(d.getDate() + deltaDays);
+  return localDateKeyFromDate(d);
+}
+
+async function openTodoTasksDb(dbPath: string): Promise<SqlJsDatabase> {
+  const SQL = await loadSqlJs();
+  await ensureParentDir(dbPath);
+  let db: SqlJsDatabase;
+  if (existsSync(dbPath)) {
+    const buffer = await fs.readFile(dbPath);
+    db = new SQL.Database(buffer);
+  } else {
+    db = new SQL.Database();
+  }
+  db.run(`
+    CREATE TABLE IF NOT EXISTS todo_tasks (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      image_data_url TEXT,
+      completed INTEGER NOT NULL DEFAULT 0,
+      created_at_ms INTEGER NOT NULL,
+      completed_at_ms INTEGER,
+      updated_at_ms INTEGER NOT NULL
+    )`);
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_todo_created_at_ms ON todo_tasks(created_at_ms)",
+  );
+  return db;
+}
+
+type TodoTaskRowPayload = {
+  id: string;
+  title: string;
+  note: string;
+  imageDataUrl?: string;
+  completed: boolean;
+  createdAt: number;
+  completedAt?: number;
+};
+
+function mapTodoTaskDbRow(values: unknown[]): TodoTaskRowPayload {
+  return {
+    id: String(values[0] ?? ""),
+    title: String(values[1] ?? ""),
+    note: String(values[2] ?? ""),
+    imageDataUrl:
+      values[3] == null || values[3] === "" ? undefined : String(values[3]),
+    completed: Number(values[4] ?? 0) !== 0,
+    createdAt: Number(values[5] ?? 0),
+    completedAt:
+      values[6] == null || values[6] === "" ? undefined : Number(values[6]),
+  };
+}
+
+function listTodoTasksFromDb(db: SqlJsDatabase): TodoTaskRowPayload[] {
+  const result = db.exec(`
+    SELECT id, title, note, image_data_url, completed, created_at_ms, completed_at_ms
+    FROM todo_tasks
+    ORDER BY completed ASC, created_at_ms DESC`);
+  if (!result.length || !result[0].values.length) {
+    return [];
+  }
+  return result[0].values.map((row) => mapTodoTaskDbRow(row as unknown[]));
+}
+
+function replaceTodoTasksInDb(db: SqlJsDatabase, tasks: TodoTaskRowPayload[]): void {
+  db.run("DELETE FROM todo_tasks");
+  const now = Date.now();
+  for (const task of tasks) {
+    const id = String(task.id ?? "").replace(/'/g, "''");
+    if (!id) continue;
+    const title = String(task.title ?? "").replace(/'/g, "''");
+    const note = String(task.note ?? "").replace(/'/g, "''");
+    const image =
+      task.imageDataUrl && task.imageDataUrl.length > 0
+        ? `'${String(task.imageDataUrl).replace(/'/g, "''")}'`
+        : "NULL";
+    const completed = task.completed ? 1 : 0;
+    const createdAt = Math.floor(Number(task.createdAt) || now);
+    const completedAt =
+      task.completedAt != null && Number.isFinite(task.completedAt)
+        ? String(Math.floor(Number(task.completedAt)))
+        : "NULL";
+    const updatedAt = now;
+    db.run(`
+      INSERT INTO todo_tasks (
+        id, title, note, image_data_url, completed, created_at_ms, completed_at_ms, updated_at_ms
+      ) VALUES (
+        '${id}', '${title}', '${note}', ${image}, ${completed}, ${createdAt}, ${completedAt}, ${updatedAt}
+      )`);
+  }
+}
+
+async function openTopologyLabelsDb(dbPath: string): Promise<SqlJsDatabase | null> {
+  if (!existsSync(dbPath)) {
+    return null;
+  }
+  const SQL = await loadSqlJs();
+  const buffer = await fs.readFile(dbPath);
+  return new SQL.Database(buffer);
+}
+
+ipcMain.handle("todo-tasks:list", async (_e, payload: { dbPath?: string }) => {
+  const dbPath = resolveSafePath(String(payload?.dbPath ?? TODO_TASKS_DEFAULT_DB));
+  try {
+    const db = await openTodoTasksDb(dbPath);
+    try {
+      const tasks = listTodoTasksFromDb(db);
+      return { success: true, message: `共 ${tasks.length} 项`, dbPath, tasks };
+    } finally {
+      db.close();
+    }
+  } catch (e) {
+    return {
+      success: false,
+      message: e instanceof Error ? e.message : String(e),
+      dbPath,
+      tasks: [] as TodoTaskRowPayload[],
+    };
+  }
+});
+
+ipcMain.handle(
+  "todo-tasks:save-all",
+  async (_e, payload: { dbPath?: string; tasks?: unknown }) => {
+    const dbPath = resolveSafePath(String(payload?.dbPath ?? TODO_TASKS_DEFAULT_DB));
+    const rawTasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
+    const tasks: TodoTaskRowPayload[] = rawTasks
+      .map((item) => {
+        if (!item || typeof item !== "object") return null;
+        const t = item as Record<string, unknown>;
+        const id = typeof t.id === "string" ? t.id.trim() : "";
+        const title = typeof t.title === "string" ? t.title.trim() : "";
+        if (!id || !title) return null;
+        return {
+          id,
+          title,
+          note: typeof t.note === "string" ? t.note : "",
+          imageDataUrl:
+            typeof t.imageDataUrl === "string" && t.imageDataUrl.length > 0
+              ? t.imageDataUrl
+              : undefined,
+          completed: Boolean(t.completed),
+          createdAt:
+            typeof t.createdAt === "number" && Number.isFinite(t.createdAt)
+              ? t.createdAt
+              : Date.now(),
+          completedAt:
+            typeof t.completedAt === "number" && Number.isFinite(t.completedAt)
+              ? t.completedAt
+              : undefined,
+        };
+      })
+      .filter((t): t is TodoTaskRowPayload => t != null);
+
+    try {
+      const db = await openTodoTasksDb(dbPath);
+      try {
+        replaceTodoTasksInDb(db, tasks);
+        await persistSqliteDatabase(db, dbPath);
+        return { success: true, message: `已保存 ${tasks.length} 项`, dbPath };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+        dbPath,
+      };
+    }
+  },
+);
+
+ipcMain.handle(
+  "yesterday-review:collect",
+  async (
+    _e,
+    payload: {
+      dateKey?: string;
+      includeToday?: boolean;
+      todoDbPath?: string;
+      partDrawingDbPath?: string;
+      topologyDbPath?: string;
+      bomWorkflowDbPath?: string;
+    },
+  ) => {
+    const includeToday = payload?.includeToday !== false;
+    const reviewDate = String(payload?.dateKey ?? yesterdayDateKey()).trim();
+    const throughDate = includeToday ? todayDateKey() : reviewDate;
+    const reviewPeriodLabel = buildReviewPeriodLabel(reviewDate, includeToday);
+    const todoEndMs = dayRangeMs(throughDate).endMs;
+    const todoWindowStartDate = dateKeyOffset(
+      throughDate,
+      -(YESTERDAY_REVIEW_TODO_PENDING_DAYS - 1),
+    );
+    const todoWindowStartMs = dayRangeMs(todoWindowStartDate).startMs;
+    const todoDbPath = resolveSafePath(String(payload?.todoDbPath ?? TODO_TASKS_DEFAULT_DB));
+    const partDrawingDbPath = resolveSafePath(
+      String(payload?.partDrawingDbPath ?? PART_DRAWING_DIMENSION_DEFAULT_DB),
+    );
+    const topologyDbPath = resolveSafePath(
+      String(payload?.topologyDbPath ?? TOPOLOGY_LABELS_DEFAULT_DB),
+    );
+    const bomWorkflowDbPath = resolveSafePath(
+      String(payload?.bomWorkflowDbPath ?? BOM_WORKFLOW_DEFAULT_DB),
+    );
+
+    const newPartDrawingRows: Array<Record<string, unknown>> = [];
+    const newTopologyParts: Array<Record<string, unknown>> = [];
+    const newTodoTasks: TodoTaskRowPayload[] = [];
+    const newWorkflowStatusChanges: Array<Record<string, unknown>> = [];
+
+    try {
+      if (existsSync(partDrawingDbPath)) {
+        const db = await openPartDrawingDimensionDb(partDrawingDbPath);
+        try {
+          const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
+          const selectCols = buildPartDrawingRecentSelectCols(
+            hasAssemblyPath,
+            partDrawingDbColumnExists(db, "thickness_mm"),
+          );
+          const sql = `SELECT ${selectCols}
+            FROM part_drawing_dimensions
+            WHERE ${buildSqlDateRangeWhere("created_at", reviewDate, includeToday)}
+            ORDER BY created_at DESC, id DESC
+            LIMIT 500`;
+          const result = db.exec(sql);
+          if (result.length > 0 && result[0].values.length > 0) {
+            for (const values of result[0].values) {
+              const byName: Record<string, unknown> = {};
+              const names = selectCols.split(",").map((s) => s.trim());
+              names.forEach((name, idx) => {
+                byName[name] = (values as unknown[])[idx];
+              });
+              const filePath = String(byName.file_path ?? "");
+              const assemblyPath =
+                byName.assembly_path == null ? "" : String(byName.assembly_path);
+              if (!isOrderScopedPartPaths(filePath, assemblyPath)) {
+                continue;
+              }
+              const orderFolder = resolveOrderFolderForPartPaths(filePath, assemblyPath);
+              if (!orderFolder) {
+                continue;
+              }
+              newPartDrawingRows.push({
+                partName: String(byName.part_name ?? ""),
+                filePath,
+                orderFolder,
+                category: String(byName.category ?? ""),
+                specDimension: String(byName.spec_dimension ?? ""),
+                source: String(byName.source ?? ""),
+                createdAt: String(byName.created_at ?? ""),
+              });
+            }
+          }
+        } finally {
+          db.close();
+        }
+      }
+
+      const topologyDb = await openTopologyLabelsDb(topologyDbPath);
+      if (topologyDb) {
+        try {
+          const sql = `SELECT part_name, file_path, datetime(created_at, 'localtime') AS created_at
+            FROM parts
+            WHERE ${buildSqlDateRangeWhere("created_at", reviewDate, includeToday, true)}
+            ORDER BY datetime(created_at, 'localtime') DESC, id DESC
+            LIMIT 500`;
+          const result = topologyDb.exec(sql);
+          if (result.length > 0 && result[0].values.length > 0) {
+            for (const values of result[0].values) {
+              const row = values as unknown[];
+              const filePath = String(row[1] ?? "");
+              if (!isOrderScopedAbsolutePath(filePath)) {
+                continue;
+              }
+              const orderFolder = resolveOrderFolderFromAbsolutePath(filePath);
+              if (!orderFolder) {
+                continue;
+              }
+              newTopologyParts.push({
+                partName: String(row[0] ?? ""),
+                filePath,
+                orderFolder,
+                createdAt: String(row[2] ?? ""),
+              });
+            }
+          }
+        } finally {
+          topologyDb.close();
+        }
+      }
+
+      const todoDb = await openTodoTasksDb(todoDbPath);
+      try {
+        const allTasks = listTodoTasksFromDb(todoDb);
+        for (const task of allTasks) {
+          if (
+            !task.completed &&
+            task.createdAt >= todoWindowStartMs &&
+            task.createdAt < todoEndMs
+          ) {
+            newTodoTasks.push(task);
+          }
+        }
+      } finally {
+        todoDb.close();
+      }
+
+      if (existsSync(bomWorkflowDbPath)) {
+        const db = await openBomWorkflowDb(bomWorkflowDbPath);
+        try {
+          const sql = `SELECT e.excel_path, l.part_name, l.category_group, l.production_status, l.changed_at
+            FROM bom_export_item_status_log l
+            INNER JOIN bom_exports e ON e.id = l.export_id
+            WHERE ${buildSqlDateRangeWhere("l.changed_at", reviewDate, includeToday)}
+            ORDER BY l.changed_at DESC, l.id DESC
+            LIMIT 500`;
+          const result = db.exec(sql);
+          if (result.length > 0 && result[0].values.length > 0) {
+            for (const values of result[0].values) {
+              const row = values as unknown[];
+              const excelPath = String(row[0] ?? "").trim();
+              const orderFolder = excelPath ? path.dirname(excelPath) : "";
+              if (!orderFolder || !isOrderScopedAbsolutePath(orderFolder)) {
+                continue;
+              }
+              newWorkflowStatusChanges.push({
+                orderFolder,
+                partName: String(row[1] ?? ""),
+                categoryGroup: String(row[2] ?? ""),
+                productionStatus: String(row[3] ?? ""),
+                changedAt: String(row[4] ?? ""),
+              });
+            }
+          }
+        } finally {
+          db.close();
+        }
+      }
+
+      return {
+        success: true,
+        message: "ok",
+        reviewDate,
+        throughDate,
+        reviewPeriodLabel,
+        includeToday,
+        newPartDrawingRows,
+        newTopologyParts,
+        newTodoTasks,
+        newWorkflowStatusChanges,
+      };
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+        reviewDate,
+        throughDate,
+        reviewPeriodLabel,
+        includeToday,
+        newPartDrawingRows,
+        newTopologyParts,
+        newTodoTasks,
+        newWorkflowStatusChanges,
+      };
+    }
+  },
+);
+
+ipcMain.handle("window:openDetached", (_e, payload: unknown) => {
+  if (typeof payload === "string") {
+    openDetachedWindow(payload);
+    return;
+  }
+  const o =
+    payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  const tab = String(o.tab ?? "");
+  const extraQuery: Record<string, string> = {};
+  if (o.autoReview === true || o.autoReview === "1") {
+    extraQuery.autoReview = "1";
+  }
+  openDetachedWindow(tab, extraQuery);
 });
 
 ipcMain.handle("sw-toolbar:drain", async () => {

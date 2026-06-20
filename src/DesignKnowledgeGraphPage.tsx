@@ -14,6 +14,8 @@ type AssetNode = {
   kind: "txt" | "png";
   content: string;
   url?: string;
+  /** 磁盘修改时间（毫秒）；用于素材列表按新到旧排序 */
+  modifiedAt?: number;
 };
 
 /** 画布上的素材节点：文件素材或指向其它「动作/图表」的引用 */
@@ -45,6 +47,10 @@ type CanvasData = {
   manualEdges: ManualEdge[];
   nodeSize: NodeSize;
   groupNames: Record<string, string>;
+  /** 画布平移偏移（拖动画布空白处） */
+  boardPan?: { x: number; y: number };
+  /** 画布缩放（滚轮缩放） */
+  boardZoom?: number;
 };
 
 type GraphCachePayload = {
@@ -64,6 +70,20 @@ const LEGACY_PLACED_KEY = "design-note-placed-nodes-v1";
 const STORAGE_SIZE_KEY = "design-note-node-size-v1";
 const GRAPH_API_URL = import.meta.env.VITE_GRAPH_API_URL?.trim() ?? "";
 const AUTO_SYNC_DEBOUNCE_MS = 1200;
+const BOARD_ZOOM_MIN = 0.25;
+const BOARD_ZOOM_MAX = 3;
+const BOARD_ZOOM_DEFAULT = 1;
+
+function clampBoardZoom(value: number) {
+  return Math.min(BOARD_ZOOM_MAX, Math.max(BOARD_ZOOM_MIN, value));
+}
+
+function sanitizeBoardZoom(raw: unknown) {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return clampBoardZoom(raw);
+  }
+  return BOARD_ZOOM_DEFAULT;
+}
 
 const RAW_TXT = import.meta.glob("../相关文档/设计笔记/**/*.txt", {
   eager: true,
@@ -110,6 +130,31 @@ function sortFolderKeys(a: string, b: string) {
   return a.localeCompare(b, "zh-CN");
 }
 
+function compareAssetsByNewest(a: AssetNode, b: AssetNode) {
+  const ta = a.modifiedAt ?? 0;
+  const tb = b.modifiedAt ?? 0;
+  if (tb !== ta) {
+    return tb - ta;
+  }
+  return a.title.localeCompare(b.title, "zh-CN");
+}
+
+/** 仅在素材列表滚动区内滚动，避免带动整页或右侧图谱 */
+function scrollAssetListItemIntoView(el: HTMLElement) {
+  const scrollRoot = el.closest(".graph-note-assets-scroll");
+  if (!(scrollRoot instanceof HTMLElement)) {
+    return;
+  }
+  const rootRect = scrollRoot.getBoundingClientRect();
+  const elRect = el.getBoundingClientRect();
+  const padding = 8;
+  if (elRect.top < rootRect.top + padding) {
+    scrollRoot.scrollTop -= rootRect.top + padding - elRect.top;
+  } else if (elRect.bottom > rootRect.bottom - padding) {
+    scrollRoot.scrollTop += elRect.bottom - (rootRect.bottom - padding);
+  }
+}
+
 /** 构建时扫描 glob；新建/删除磁盘素材后需重新 build 才能反映，因此配置了代理时会改用 /api/design-notes/list */
 function buildStaticAssetNodesFromGlob() {
   const txtNodes: AssetNode[] = Object.entries(RAW_TXT).map(([path, content]) => ({
@@ -125,7 +170,7 @@ function buildStaticAssetNodesFromGlob() {
     content: "",
     url,
   }));
-  return [...txtNodes, ...pngNodes].sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+  return [...txtNodes, ...pngNodes].sort(compareAssetsByNewest);
 }
 
 function buildEdgeId(source: string, target: string) {
@@ -348,6 +393,17 @@ function normalizeLoadedCanvases(rawCanvases: unknown, assetIdSet: Set<string>):
       typeof item.designNoteFolderRel === "string" && item.designNoteFolderRel.trim()
         ? item.designNoteFolderRel.trim()
         : undefined;
+    const boardPanRaw = item.boardPan;
+    const boardPan =
+      boardPanRaw &&
+      typeof boardPanRaw === "object" &&
+      typeof boardPanRaw.x === "number" &&
+      typeof boardPanRaw.y === "number" &&
+      Number.isFinite(boardPanRaw.x) &&
+      Number.isFinite(boardPanRaw.y)
+        ? { x: boardPanRaw.x, y: boardPanRaw.y }
+        : { x: 0, y: 0 };
+    const boardZoom = sanitizeBoardZoom(item.boardZoom);
     const draft: CanvasData = {
       id: item.id,
       name: item.name,
@@ -357,6 +413,8 @@ function normalizeLoadedCanvases(rawCanvases: unknown, assetIdSet: Set<string>):
       manualEdges: item.manualEdges ?? [],
       nodeSize,
       groupNames,
+      boardPan,
+      boardZoom,
     };
     const bid = boardNodeIdSetForCanvas(draft);
     const manualEdges = (item.manualEdges ?? []).filter(
@@ -376,7 +434,40 @@ function createCanvas(name: string): CanvasData {
     manualEdges: [],
     nodeSize: "medium",
     groupNames: {},
+    boardPan: { x: 0, y: 0 },
+    boardZoom: BOARD_ZOOM_DEFAULT,
   };
+}
+
+type BoardNodeKind = BoardMaterialNode["kind"];
+
+function getBoardNodeBoxDimensions(nodeSize: NodeSize, kind: BoardNodeKind = "txt") {
+  if (kind === "png") {
+    if (nodeSize === "small") {
+      return { width: 40, height: 40 };
+    }
+    if (nodeSize === "large") {
+      return { width: 56, height: 56 };
+    }
+    return { width: 48, height: 48 };
+  }
+  if (nodeSize === "small") {
+    return { width: 32, height: 32 };
+  }
+  if (nodeSize === "large") {
+    return { width: 48, height: 48 };
+  }
+  return { width: 40, height: 40 };
+}
+
+function getBoardDotDiameterPx(nodeSize: NodeSize) {
+  if (nodeSize === "small") {
+    return 12;
+  }
+  if (nodeSize === "large") {
+    return 22;
+  }
+  return 16;
 }
 
 function buildGroupKey(nodeIds: string[]) {
@@ -714,7 +805,13 @@ export default function DesignKnowledgeGraphPage() {
         const res = await fetch(`${designNotesFsApiUrl}/list`);
         const data = (await res.json()) as {
           ok?: boolean;
-          items?: Array<{ id?: string; title?: string; kind?: string; content?: string }>;
+          items?: Array<{
+            id?: string;
+            title?: string;
+            kind?: string;
+            content?: string;
+            modifiedAt?: number;
+          }>;
         };
         if (!res.ok || !Array.isArray(data.items)) {
           throw new Error("bad list response");
@@ -730,6 +827,10 @@ export default function DesignKnowledgeGraphPage() {
             url:
               kind === "png"
                 ? `${designNotesFsApiUrl}/asset?id=${encodeURIComponent(id)}`
+                : undefined,
+            modifiedAt:
+              typeof item.modifiedAt === "number" && Number.isFinite(item.modifiedAt)
+                ? item.modifiedAt
                 : undefined,
           };
         });
@@ -778,6 +879,13 @@ export default function DesignKnowledgeGraphPage() {
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
   const [canvasDialog, setCanvasDialog] = useState<{ mode: "create" | "rename"; value: string } | null>(null);
   const [draggingNode, setDraggingNode] = useState<{ id: string; offsetX: number; offsetY: number } | null>(null);
+  const [panningBoard, setPanningBoard] = useState<{
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+  } | null>(null);
+  const boardViewRef = useRef({ pan: { x: 0, y: 0 }, zoom: BOARD_ZOOM_DEFAULT });
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [remoteSyncStatus, setRemoteSyncStatus] = useState("未同步到项目文件");
   const [assetUseLimits, setAssetUseLimits] = useState<Record<string, number>>({});
@@ -912,6 +1020,9 @@ export default function DesignKnowledgeGraphPage() {
     return placedNodes[nodeId] ?? placedCanvasRefs[nodeId];
   }
   const nodeSize = activeCanvas?.nodeSize ?? "medium";
+  const boardPan = activeCanvas?.boardPan ?? { x: 0, y: 0 };
+  const boardZoom = activeCanvas?.boardZoom ?? BOARD_ZOOM_DEFAULT;
+  boardViewRef.current = { pan: boardPan, zoom: boardZoom };
   const groupNames = activeCanvas?.groupNames ?? {};
   const graphApiUrl = getGraphApiUrl();
 
@@ -1007,7 +1118,10 @@ export default function DesignKnowledgeGraphPage() {
       m.get(label)!.push(n);
     }
     const keys = [...m.keys()].sort(sortFolderKeys);
-    return keys.map((folder) => ({ folder, items: m.get(folder)! }));
+    return keys.map((folder) => ({
+      folder,
+      items: m.get(folder)!.sort(compareAssetsByNewest),
+    }));
   }, [nodes]);
 
   useEffect(() => {
@@ -1030,7 +1144,7 @@ export default function DesignKnowledgeGraphPage() {
     if (!el) {
       return;
     }
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    scrollAssetListItemIntoView(el);
   }, [selectedId]);
 
   useEffect(() => {
@@ -1223,25 +1337,47 @@ export default function DesignKnowledgeGraphPage() {
     setCanvasDialog(null);
   }
 
-  /** 画布上节点占位（正方形）：连线锚点为盒子中心 */
-  function getBoardNodeBoxDimensions() {
-    if (nodeSize === "small") {
-      return { width: 32, height: 32 };
+  function clientToBoardPoint(clientX: number, clientY: number) {
+    const board = boardRef.current;
+    if (!board) {
+      return { x: 0, y: 0 };
     }
-    if (nodeSize === "large") {
-      return { width: 48, height: 48 };
-    }
-    return { width: 40, height: 40 };
+    const rect = board.getBoundingClientRect();
+    const { pan, zoom } = boardViewRef.current;
+    return {
+      x: (clientX - rect.left - pan.x) / zoom,
+      y: (clientY - rect.top - pan.y) / zoom,
+    };
   }
 
-  function getBoardDotDiameterPx() {
-    if (nodeSize === "small") {
-      return 12;
+  function applyBoardZoomAtClient(clientX: number, clientY: number, nextZoom: number) {
+    const board = boardRef.current;
+    if (!board) {
+      return;
     }
-    if (nodeSize === "large") {
-      return 22;
+    const rect = board.getBoundingClientRect();
+    const cx = clientX - rect.left;
+    const cy = clientY - rect.top;
+    const { pan, zoom: oldZoom } = boardViewRef.current;
+    const clamped = clampBoardZoom(nextZoom);
+    if (Math.abs(clamped - oldZoom) < 0.0001) {
+      return;
     }
-    return 16;
+    const bx = (cx - pan.x) / oldZoom;
+    const by = (cy - pan.y) / oldZoom;
+    updateActiveCanvas((item) => ({
+      ...item,
+      boardZoom: clamped,
+      boardPan: { x: cx - bx * clamped, y: cy - by * clamped },
+    }));
+  }
+
+  function resetBoardView() {
+    updateActiveCanvas((item) => ({
+      ...item,
+      boardPan: { x: 0, y: 0 },
+      boardZoom: BOARD_ZOOM_DEFAULT,
+    }));
   }
 
   function addEdge(sourceId: string, targetId: string) {
@@ -1307,16 +1443,10 @@ export default function DesignKnowledgeGraphPage() {
         return;
       }
       const refId = createCanvasRefInstanceId();
-      const { width: nodeWidth, height: nodeHeight } = getBoardNodeBoxDimensions();
-      const rect = event.currentTarget.getBoundingClientRect();
-      const x = Math.max(
-        16,
-        Math.min(rect.width - nodeWidth - 8, event.clientX - rect.left - nodeWidth / 2),
-      );
-      const y = Math.max(
-        16,
-        Math.min(rect.height - nodeHeight - 8, event.clientY - rect.top - nodeHeight / 2),
-      );
+      const { width: nodeWidth, height: nodeHeight } = getBoardNodeBoxDimensions(nodeSize, "canvas");
+      const pt = clientToBoardPoint(event.clientX, event.clientY);
+      const x = Math.max(0, pt.x - nodeWidth / 2);
+      const y = Math.max(0, pt.y - nodeHeight / 2);
       setPlacedCanvasRefs((prev) => ({ ...prev, [refId]: { targetCanvasId, x, y } }));
       return;
     }
@@ -1332,10 +1462,12 @@ export default function DesignKnowledgeGraphPage() {
     if (placedCount >= limit) {
       return;
     }
-    const { width: nodeWidth, height: nodeHeight } = getBoardNodeBoxDimensions();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = Math.max(16, Math.min(rect.width - nodeWidth - 8, event.clientX - rect.left - nodeWidth / 2));
-    const y = Math.max(16, Math.min(rect.height - nodeHeight - 8, event.clientY - rect.top - nodeHeight / 2));
+    const asset = nodeMap.get(nodeId);
+    const kind = asset?.kind ?? "txt";
+    const { width: nodeWidth, height: nodeHeight } = getBoardNodeBoxDimensions(nodeSize, kind);
+    const pt = clientToBoardPoint(event.clientX, event.clientY);
+    const x = Math.max(0, pt.x - nodeWidth / 2);
+    const y = Math.max(0, pt.y - nodeHeight / 2);
     setPlacedNodes((prev) => ({ ...prev, [nodeId]: { x, y } }));
   }
 
@@ -1389,6 +1521,8 @@ export default function DesignKnowledgeGraphPage() {
       placedCanvasRefs: {},
       manualEdges: [],
       groupNames: {},
+      boardPan: { x: 0, y: 0 },
+      boardZoom: BOARD_ZOOM_DEFAULT,
     }));
     setPendingSourceId(null);
     setBoardTool("none");
@@ -1488,13 +1622,63 @@ export default function DesignKnowledgeGraphPage() {
     if (event.button !== 0) {
       return;
     }
-    const rect = event.currentTarget.getBoundingClientRect();
+    event.stopPropagation();
+    const board = boardRef.current;
+    if (!board) {
+      return;
+    }
+    const boardRect = board.getBoundingClientRect();
+    const { pan, zoom } = boardViewRef.current;
+    const pos = boardPosForNode(nodeId);
+    const pointerBoardX = (event.clientX - boardRect.left - pan.x) / zoom;
+    const pointerBoardY = (event.clientY - boardRect.top - pan.y) / zoom;
     setDraggingNode({
       id: nodeId,
-      offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top,
+      offsetX: pointerBoardX - (pos?.x ?? 0),
+      offsetY: pointerBoardY - (pos?.y ?? 0),
     });
   }
+
+  function onBoardPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || boardTool !== "none" || draggingNode) {
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (target.closest(".graph-board-node") || target.closest(".graph-edge-remove")) {
+      return;
+    }
+    event.preventDefault();
+    setPanningBoard({
+      startX: event.clientX,
+      startY: event.clientY,
+      origPanX: boardViewRef.current.pan.x,
+      origPanY: boardViewRef.current.pan.y,
+    });
+  }
+
+  useEffect(() => {
+    if (!panningBoard) {
+      return;
+    }
+    const activePan = panningBoard;
+    function onPointerMove(event: PointerEvent) {
+      const dx = event.clientX - activePan.startX;
+      const dy = event.clientY - activePan.startY;
+      updateActiveCanvas((item) => ({
+        ...item,
+        boardPan: { x: activePan.origPanX + dx, y: activePan.origPanY + dy },
+      }));
+    }
+    function onPointerUp() {
+      setPanningBoard(null);
+    }
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+  }, [panningBoard, activeCanvasId]);
 
   useEffect(() => {
     if (!draggingNode) {
@@ -1507,15 +1691,9 @@ export default function DesignKnowledgeGraphPage() {
         return;
       }
       const boardRect = board.getBoundingClientRect();
-      const { width: nodeWidth, height: nodeHeight } = getBoardNodeBoxDimensions();
-      const x = Math.max(
-        16,
-        Math.min(boardRect.width - nodeWidth - 8, event.clientX - boardRect.left - activeDrag.offsetX),
-      );
-      const y = Math.max(
-        16,
-        Math.min(boardRect.height - nodeHeight - 8, event.clientY - boardRect.top - activeDrag.offsetY),
-      );
+      const { pan, zoom } = boardViewRef.current;
+      const x = Math.max(0, (event.clientX - boardRect.left - pan.x) / zoom - activeDrag.offsetX);
+      const y = Math.max(0, (event.clientY - boardRect.top - pan.y) / zoom - activeDrag.offsetY);
       moveBoardNodePosition(activeDrag.id, x, y);
     }
     function onPointerUp() {
@@ -1528,6 +1706,35 @@ export default function DesignKnowledgeGraphPage() {
       window.removeEventListener("pointerup", onPointerUp);
     };
   }, [draggingNode, nodeSize, activeCanvasId]);
+
+  useEffect(() => {
+    const board = boardRef.current;
+    if (!board) {
+      return;
+    }
+    function onWheel(event: WheelEvent) {
+      event.preventDefault();
+      event.stopPropagation();
+      const factor = Math.exp(-event.deltaY * 0.001);
+      const { zoom } = boardViewRef.current;
+      applyBoardZoomAtClient(event.clientX, event.clientY, zoom * factor);
+    }
+    board.addEventListener("wheel", onWheel, { passive: false });
+    return () => board.removeEventListener("wheel", onWheel);
+  }, [activeCanvasId]);
+
+  const boardViewportSize = useMemo(() => {
+    const pad = 160;
+    const boardEl = boardRef.current;
+    let width = boardEl?.clientWidth ?? 960;
+    let height = boardEl?.clientHeight ?? 640;
+    for (const { pos, node } of placedNodeList) {
+      const box = getBoardNodeBoxDimensions(nodeSize, node.kind);
+      width = Math.max(width, pos.x + box.width + pad);
+      height = Math.max(height, pos.y + box.height + pad);
+    }
+    return { width, height };
+  }, [placedNodeList, nodeSize]);
 
   function buildCachePayload(): GraphCachePayload {
     return {
@@ -1987,7 +2194,8 @@ export default function DesignKnowledgeGraphPage() {
   }
 
   return (
-    <div className="graph-shell graph-shell--manual">
+    <div className="graph-page-root">
+      <div className="graph-shell graph-shell--manual">
       <section className="graph-side-panel">
         <h3>素材列表（按子文件夹分组）</h3>
         {designNotesFsApiUrl ? (
@@ -1999,7 +2207,7 @@ export default function DesignKnowledgeGraphPage() {
             配置 VITE_GRAPH_API_URL 或 VITE_CHAT_API_URL 并启动本地代理后，可重命名 / 删除「相关文档/设计笔记」下的素材文件。
           </p>
         )}
-        <div className="graph-note-list-root">
+        <div className="graph-note-assets-scroll">
           {assetsByFolder.map(({ folder, items }) => (
             <div key={folder} className="graph-note-folder-block">
               <div className="graph-note-folder-label">{folder}</div>
@@ -2134,6 +2342,8 @@ export default function DesignKnowledgeGraphPage() {
               </ul>
             </div>
           ))}
+        </div>
+        <div className="graph-subchart-block">
           <h4 className="graph-subchart-heading">子图表</h4>
           <p className="toolbar-muted graph-note-fs-hint graph-subchart-hint">
             将其它动作拖到画布显示为菱形节点；浏览模式下点击节点进入该图表，工具栏「返回上一级」可回到来源图表。
@@ -2220,6 +2430,50 @@ export default function DesignKnowledgeGraphPage() {
             <option value="medium">点中</option>
             <option value="large">点大</option>
           </select>
+          <div className="graph-board-zoom-controls" role="group" aria-label="画布缩放">
+            <button
+              type="button"
+              className="graph-board-zoom-btn"
+              aria-label="缩小"
+              onClick={() => {
+                const board = boardRef.current;
+                if (!board) {
+                  return;
+                }
+                const rect = board.getBoundingClientRect();
+                applyBoardZoomAtClient(
+                  rect.left + rect.width / 2,
+                  rect.top + rect.height / 2,
+                  boardViewRef.current.zoom / 1.15,
+                );
+              }}
+            >
+              −
+            </button>
+            <span className="graph-board-zoom-label">{Math.round(boardZoom * 100)}%</span>
+            <button
+              type="button"
+              className="graph-board-zoom-btn"
+              aria-label="放大"
+              onClick={() => {
+                const board = boardRef.current;
+                if (!board) {
+                  return;
+                }
+                const rect = board.getBoundingClientRect();
+                applyBoardZoomAtClient(
+                  rect.left + rect.width / 2,
+                  rect.top + rect.height / 2,
+                  boardViewRef.current.zoom * 1.15,
+                );
+              }}
+            >
+              +
+            </button>
+            <button type="button" className="graph-board-zoom-reset" onClick={resetBoardView}>
+              重置视图
+            </button>
+          </div>
           <button
             type="button"
             className={boardTool === "link" ? "graph-toolbar-tool graph-toolbar-tool--active" : "graph-toolbar-tool"}
@@ -2243,7 +2497,7 @@ export default function DesignKnowledgeGraphPage() {
                 ? pendingSourceId
                   ? "连线模式：已选起点，点击另一个点完成连线（再点同一点取消起点）"
                   : "连线模式：点击第一个点再点击第二个点建立连线"
-                : "拖动左侧素材或「子图表」到画布；素材节点点击看详情，子图表节点点击进入该动作；先点「连线」或「删除」再操作"}
+                : "滚轮缩放；拖动画布空白处平移；拖动节点改位置；左侧素材或「子图表」拖到画布"}
           </span>
           <select
             value={selectedGroupKey}
@@ -2277,24 +2531,40 @@ export default function DesignKnowledgeGraphPage() {
         </div>
         <div
           ref={boardRef}
-          className="graph-board"
+          className={`graph-board${panningBoard ? " graph-board--panning" : ""}`}
           onDragOver={(event) => event.preventDefault()}
           onDrop={onDropToBoard}
+          onPointerDown={onBoardPointerDown}
           role="region"
           aria-label="知识图谱动作区域"
         >
-          <svg className="graph-board-lines">
+          <div
+            className="graph-board-viewport"
+            style={{
+              width: boardViewportSize.width,
+              height: boardViewportSize.height,
+              transform: `translate(${boardPan.x}px, ${boardPan.y}px) scale(${boardZoom})`,
+            }}
+          >
+          <svg
+            className="graph-board-lines"
+            width={boardViewportSize.width}
+            height={boardViewportSize.height}
+          >
             {manualEdges.map((edge) => {
               const source = boardPosForNode(edge.source);
               const target = boardPosForNode(edge.target);
               if (!source || !target) {
                 return null;
               }
-              const { width: bw, height: bh } = getBoardNodeBoxDimensions();
-              const x1 = source.x + bw / 2;
-              const y1 = source.y + bh / 2;
-              const x2 = target.x + bw / 2;
-              const y2 = target.y + bh / 2;
+              const sourceNode = placedNodeList.find((item) => item.node.id === edge.source)?.node;
+              const targetNode = placedNodeList.find((item) => item.node.id === edge.target)?.node;
+              const srcBox = getBoardNodeBoxDimensions(nodeSize, sourceNode?.kind ?? "txt");
+              const tgtBox = getBoardNodeBoxDimensions(nodeSize, targetNode?.kind ?? "txt");
+              const x1 = source.x + srcBox.width / 2;
+              const y1 = source.y + srcBox.height / 2;
+              const x2 = target.x + tgtBox.width / 2;
+              const y2 = target.y + tgtBox.height / 2;
               return (
                 <g key={edge.id}>
                   <line
@@ -2315,11 +2585,14 @@ export default function DesignKnowledgeGraphPage() {
                 if (!source || !target) {
                   return null;
                 }
-                const { width: bw, height: bh } = getBoardNodeBoxDimensions();
-                const x1 = source.x + bw / 2;
-                const y1 = source.y + bh / 2;
-                const x2 = target.x + bw / 2;
-                const y2 = target.y + bh / 2;
+                const sourceNode = placedNodeList.find((item) => item.node.id === edge.source)?.node;
+                const targetNode = placedNodeList.find((item) => item.node.id === edge.target)?.node;
+                const srcBox = getBoardNodeBoxDimensions(nodeSize, sourceNode?.kind ?? "txt");
+                const tgtBox = getBoardNodeBoxDimensions(nodeSize, targetNode?.kind ?? "txt");
+                const x1 = source.x + srcBox.width / 2;
+                const y1 = source.y + srcBox.height / 2;
+                const x2 = target.x + tgtBox.width / 2;
+                const y2 = target.y + tgtBox.height / 2;
                 return (
                   <button
                     key={`remove-${edge.id}`}
@@ -2335,13 +2608,16 @@ export default function DesignKnowledgeGraphPage() {
               })
             : null}
           {placedNodeList.map(({ node, pos }) => {
-            const { width: boxW, height: boxH } = getBoardNodeBoxDimensions();
-            const dotPx = getBoardDotDiameterPx();
+            const { width: boxW, height: boxH } = getBoardNodeBoxDimensions(nodeSize, node.kind);
+            const dotPx = getBoardDotDiameterPx(nodeSize);
             const activeNode = node.id === selectedId;
             const pendingNode = boardTool === "link" && pendingSourceId === node.id;
             let nodeClass = `graph-board-node graph-board-node--${nodeSize}`;
             if (node.kind === "canvas") {
               nodeClass += " graph-board-node--chart-link";
+            }
+            if (node.kind === "png") {
+              nodeClass += " graph-board-node--png";
             }
             if (pendingNode) {
               nodeClass += " graph-board-node--pending";
@@ -2370,16 +2646,26 @@ export default function DesignKnowledgeGraphPage() {
                 }}
               >
                 <div className="graph-board-node-anchor" style={{ width: `${boxW}px`, height: `${boxH}px` }}>
-                  <span className="graph-board-dot-wrap" aria-hidden>
-                    <span
-                      className={
-                        node.kind === "canvas"
-                          ? "graph-board-dot graph-board-dot--diamond"
-                          : "graph-board-dot"
-                      }
-                      style={{ width: dotPx, height: dotPx }}
+                  {node.kind === "png" && node.url ? (
+                    <img
+                      className="graph-board-node-thumb"
+                      src={node.url}
+                      alt=""
+                      draggable={false}
+                      loading="lazy"
                     />
-                  </span>
+                  ) : (
+                    <span className="graph-board-dot-wrap" aria-hidden>
+                      <span
+                        className={
+                          node.kind === "canvas"
+                            ? "graph-board-dot graph-board-dot--diamond"
+                            : "graph-board-dot"
+                        }
+                        style={{ width: dotPx, height: dotPx }}
+                      />
+                    </span>
+                  )}
                 </div>
                 <span className="graph-board-node-title">{node.title}</span>
                 {nodeGroupMap.get(node.id) ? (
@@ -2391,6 +2677,7 @@ export default function DesignKnowledgeGraphPage() {
           {placedNodeList.length === 0 ? (
             <div className="graph-board-empty">把左侧素材拖到这里，开始创建图表节点</div>
           ) : null}
+          </div>
         </div>
       </section>
       {previewImage ? (
@@ -2627,6 +2914,7 @@ export default function DesignKnowledgeGraphPage() {
           <div className="graph-screenshot-crop-hint">拖拽框选区域，松开完成截图；Esc 取消</div>
         </div>
       ) : null}
+    </div>
     </div>
   );
 }

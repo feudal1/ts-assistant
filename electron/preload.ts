@@ -33,16 +33,11 @@ const api: ElectronApi = {
   caxaCommandBridge: (payload) =>
     ipcRenderer.invoke("caxa-bridge:request", payload),
   swToolbarDrain: () => ipcRenderer.invoke("sw-toolbar:drain"),
-  openDetachedWindow: (initialTab: string) =>
-    ipcRenderer.invoke("window:openDetached", initialTab),
-  writeWorkflowOrderImage: (base64Content: string, mimeType: string) =>
-    ipcRenderer.invoke("workflow-order-image:write", base64Content, mimeType),
-  deleteWorkflowOrderImage: (id: string) =>
-    ipcRenderer.invoke("workflow-order-image:delete", id),
-  readWorkflowOrderImage: (id: string) =>
-    ipcRenderer.invoke("workflow-order-image:read", id),
-  openWorkflowOrderImageFullscreen: (id: string) =>
-    ipcRenderer.invoke("workflow-order-image:openFullscreen", id),
+  openDetachedWindow: (initialTab: string, options?: { autoReview?: boolean }) =>
+    ipcRenderer.invoke(
+      "window:openDetached",
+      options?.autoReview ? { tab: initialTab, autoReview: true } : initialTab,
+    ),
   queryPartDrawingDimensions: (options) =>
     ipcRenderer.invoke("part-drawing-dimensions:query", options ?? {}),
   exportPartDrawingDimensionsBomExcel: (options) =>
@@ -51,6 +46,19 @@ const api: ElectronApi = {
     ipcRenderer.invoke("part-drawing-dimensions:update-quantity", options ?? {}),
   exportAssemblyRefreshRecordsExcel: (options) =>
     ipcRenderer.invoke("assembly-refresh-records:export-excel", options),
+  readExcelPreview: (options) => ipcRenderer.invoke("excel:read-preview", options),
+  queryBomWorkflowByExcel: (options) =>
+    ipcRenderer.invoke("bom-workflow:query-by-excel", options),
+  syncBomWorkflowFromExcel: (options) =>
+    ipcRenderer.invoke("bom-workflow:sync-from-excel", options),
+  updateBomWorkflowProductionStatus: (options) =>
+    ipcRenderer.invoke("bom-workflow:update-production-status", options),
+  markBomWorkflowCategoryStatus: (options) =>
+    ipcRenderer.invoke("bom-workflow:mark-category-status", options),
+  listTodoTasks: (options) => ipcRenderer.invoke("todo-tasks:list", options ?? {}),
+  saveAllTodoTasks: (options) => ipcRenderer.invoke("todo-tasks:save-all", options),
+  collectYesterdayReview: (options) =>
+    ipcRenderer.invoke("yesterday-review:collect", options ?? {}),
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);

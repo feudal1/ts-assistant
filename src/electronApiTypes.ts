@@ -1,5 +1,7 @@
 import type { AssemblyPartFileRow, PartDrawingRow } from "./partDrawingStatusTypes";
 import type { AssemblyRefreshRecordExportResult } from "./assemblyRefreshRecordTypes";
+import type { ExcelPreviewResult } from "./excelPreviewTypes";
+import type { BomWorkflowQueryResult, BomWorkflowUpdateResult } from "./bomWorkflowTypes";
 import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
 import type {
   AssemblyComponentPointCloudRow,
@@ -166,6 +168,48 @@ export type AppPathName =
   | "logs"
   | "crashDumps";
 
+export type TodoTasksDbTaskRow = {
+  id: string;
+  title: string;
+  note: string;
+  imageDataUrl?: string;
+  completed: boolean;
+  createdAt: number;
+  completedAt?: number;
+};
+
+export type TodoTasksDbListResult = {
+  success: boolean;
+  message: string;
+  dbPath?: string;
+  tasks: TodoTasksDbTaskRow[];
+};
+
+export type TodoTasksDbSaveResult = {
+  success: boolean;
+  message: string;
+  dbPath?: string;
+};
+
+export type YesterdayReviewCollectResult = {
+  success: boolean;
+  message: string;
+  reviewDate: string;
+  throughDate: string;
+  reviewPeriodLabel: string;
+  includeToday: boolean;
+  newPartDrawingRows: Array<Record<string, unknown>>;
+  newTopologyParts: Array<Record<string, unknown>>;
+  newTodoTasks: TodoTasksDbTaskRow[];
+  newWorkflowStatusChanges: Array<{
+    orderFolder: string;
+    partName: string;
+    categoryGroup: string;
+    productionStatus: string;
+    changedAt: string;
+  }>;
+};
+
 /** 预加载脚本通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronApi {
   readTextFile: (filePath: string) => Promise<string>;
@@ -207,15 +251,10 @@ export interface ElectronApi {
   writeAppCacheKey: (key: string, content: string) => Promise<void>;
   removeAppCacheKey: (key: string) => Promise<void>;
   /** 新开 BrowserWindow 并带上 initialTab（任意主导航页） */
-  openDetachedWindow: (initialTab: string) => Promise<void>;
-  /** 订单附图：写入 userData/app-cache/workflow-order-images，返回 id（woi_…，不含 disk: 前缀） */
-  writeWorkflowOrderImage: (base64Content: string, mimeType: string) => Promise<string>;
-  deleteWorkflowOrderImage: (id: string) => Promise<void>;
-  readWorkflowOrderImage: (
-    id: string,
-  ) => Promise<{ mime: string; base64: string } | null>;
-  /** 新建较大预览窗口（本地磁盘上的订单附图） */
-  openWorkflowOrderImageFullscreen: (id: string) => Promise<void>;
+  openDetachedWindow: (
+    initialTab: string,
+    options?: { autoReview?: boolean },
+  ) => Promise<void>;
   /** 读取出图尺寸 SQLite（默认 E:\\my_data\\part_drawing_dimensions.db） */
   queryPartDrawingDimensions: (options?: {
     dbPath?: string;
@@ -239,4 +278,49 @@ export interface ElectronApi {
     search?: string;
     limit?: number;
   }) => Promise<AssemblyRefreshRecordExportResult>;
+  /** 读取本地 .xlsx 首个工作表，供流程大厅等弹窗预览 */
+  readExcelPreview: (options: {
+    filePath: string;
+    maxRows?: number;
+  }) => Promise<ExcelPreviewResult>;
+  /** 流程大厅：按 Excel 路径读 BOM 明细（E:\\my_data\\bom_workflow.db） */
+  queryBomWorkflowByExcel: (options: {
+    excelPath: string;
+    dbPath?: string;
+  }) => Promise<BomWorkflowQueryResult>;
+  /** 流程大厅：从 Excel 导入/刷新 BOM 明细到数据库 */
+  syncBomWorkflowFromExcel: (options: {
+    excelPath: string;
+    assemblyPath: string;
+    exportType: string;
+    assemblyDisplayName?: string;
+    dbPath?: string;
+  }) => Promise<BomWorkflowQueryResult>;
+  updateBomWorkflowProductionStatus: (options: {
+    itemId: number;
+    categoryGroup: string;
+    productionStatus: string;
+    dbPath?: string;
+  }) => Promise<BomWorkflowUpdateResult>;
+  markBomWorkflowCategoryStatus: (options: {
+    exportId: number;
+    categoryGroup: string;
+    productionStatus?: string;
+    dbPath?: string;
+  }) => Promise<BomWorkflowUpdateResult>;
+  /** 待做任务 SQLite（默认 E:\\my_data\\todo_tasks.db） */
+  listTodoTasks: (options?: { dbPath?: string }) => Promise<TodoTasksDbListResult>;
+  saveAllTodoTasks: (options: {
+    dbPath?: string;
+    tasks: unknown[];
+  }) => Promise<TodoTasksDbSaveResult>;
+  /** 聚合复盘日出图/拓扑/流程大厅；待做任务为截止日往前 5 个自然日内仍未完成项 */
+  collectYesterdayReview: (options?: {
+    dateKey?: string;
+    includeToday?: boolean;
+    todoDbPath?: string;
+    partDrawingDbPath?: string;
+    topologyDbPath?: string;
+    bomWorkflowDbPath?: string;
+  }) => Promise<YesterdayReviewCollectResult>;
 }

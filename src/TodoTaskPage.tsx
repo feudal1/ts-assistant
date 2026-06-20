@@ -7,6 +7,11 @@ import {
   loadTodoTasksFromAppCache,
   sortTodoTasks,
 } from "./todoTaskLlmContext";
+import {
+  listTodoTasksFromDb,
+  saveAllTodoTasksToDb,
+  todoTasksDbAvailable,
+} from "./todoTaskApi";
 
 const TODO_API_URL = import.meta.env.VITE_TODO_API_URL?.trim() ?? "";
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
@@ -28,18 +33,48 @@ function getTodoApiUrl(): string {
   return chatApiUrl.replace(/\/api\/chat$/i, "/api/todo");
 }
 
+function isValidTodoTask(item: unknown): item is TodoTask {
+  if (!item || typeof item !== "object") {
+    return false;
+  }
+  const task = item as Partial<TodoTask>;
+  return (
+    typeof task.id === "string" &&
+    typeof task.title === "string" &&
+    typeof task.note === "string" &&
+    typeof task.completed === "boolean" &&
+    typeof task.createdAt === "number" &&
+    (typeof task.completedAt === "number" || typeof task.completedAt === "undefined") &&
+    (typeof task.imageDataUrl === "string" || typeof task.imageDataUrl === "undefined")
+  );
+}
+
+async function loadRemoteTodoTasks(todoApiUrl: string): Promise<TodoTask[]> {
+  const res = await fetch(todoApiUrl);
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  const payload = JSON.parse(text) as TodoCachePayload;
+  if (!Array.isArray(payload.tasks)) {
+    throw new Error("返回数据格式无效");
+  }
+  return payload.tasks.filter(isValidTodoTask);
+}
+
 export default function TodoTaskPage() {
   const [tasks, setTasks] = useState<TodoTask[]>([]);
-  const [cacheHydrated, setCacheHydrated] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(undefined);
   const [imageName, setImageName] = useState("");
   const [isReadingImage, setIsReadingImage] = useState(false);
-  const [remoteStatus, setRemoteStatus] = useState(
-    () => `未连接项目级同步（${persistMediumShortLabel()}）`,
+  const [storageStatus, setStorageStatus] = useState(
+    () => `加载中…（${persistMediumShortLabel()}）`,
   );
   const todoApiUrl = getTodoApiUrl();
+  const useDb = todoTasksDbAvailable();
 
   const completedCount = useMemo(
     () => tasks.filter((task) => task.completed).length,
@@ -51,106 +86,99 @@ export default function TodoTaskPage() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const local = await loadTodoTasksFromAppCache();
-      if (cancelled) return;
-      setTasks(local);
-      setCacheHydrated(true);
+      try {
+        if (useDb) {
+          const dbRes = await listTodoTasksFromDb();
+          if (cancelled) return;
+          if (dbRes.success && dbRes.tasks.length > 0) {
+            setTasks(dbRes.tasks);
+            setStorageStatus(`已从数据库加载（${dbRes.tasks.length} 项）`);
+            setHydrated(true);
+            return;
+          }
+
+          const legacy = await loadTodoTasksFromAppCache();
+          let merged = legacy;
+          if (todoApiUrl) {
+            try {
+              const remote = await loadRemoteTodoTasks(todoApiUrl);
+              if (remote.length > 0) {
+                merged = remote;
+              }
+            } catch {
+              /* 忽略远程失败，用本地 legacy */
+            }
+          }
+          if (merged.length > 0) {
+            await saveAllTodoTasksToDb(merged);
+            setTasks(merged);
+            setStorageStatus(`已从旧缓存迁移到数据库（${merged.length} 项）`);
+          } else {
+            setStorageStatus("数据库为空，可新建任务");
+          }
+          setHydrated(true);
+          return;
+        }
+
+        const local = await loadTodoTasksFromAppCache();
+        if (cancelled) return;
+        setTasks(local);
+        setStorageStatus(`已从 ${persistMediumShortLabel()} 加载`);
+        setHydrated(true);
+      } catch (error) {
+        if (!cancelled) {
+          setStorageStatus(`加载失败：${error instanceof Error ? error.message : String(error)}`);
+          setHydrated(true);
+        }
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [todoApiUrl, useDb]);
 
   useEffect(() => {
-    if (!cacheHydrated) return;
-    void writeAppCache(TODO_TASKS_STORAGE_KEY, JSON.stringify(tasks));
-  }, [tasks, cacheHydrated]);
+    if (!hydrated) return;
 
-  useEffect(() => {
-    if (!cacheHydrated) return;
-    let cancelled = false;
-    async function loadRemoteTasks() {
-      if (!todoApiUrl) {
-        setRemoteStatus(
-          `未配置待办接口地址（数据写入 ${persistMediumShortLabel()}）`,
-        );
-        return;
-      }
-      try {
-        const res = await fetch(todoApiUrl);
-        const text = await res.text();
-        if (!res.ok) {
-          throw new Error(text || `HTTP ${res.status}`);
-        }
-        const payload = JSON.parse(text) as TodoCachePayload;
-        if (!Array.isArray(payload.tasks)) {
-          throw new Error("返回数据格式无效");
-        }
-        if (cancelled) {
-          return;
-        }
-        const safeTasks = payload.tasks.filter((item): item is TodoTask => {
-          if (!item || typeof item !== "object") {
-            return false;
-          }
-          const task = item as Partial<TodoTask>;
-          return (
-            typeof task.id === "string" &&
-            typeof task.title === "string" &&
-            typeof task.note === "string" &&
-            typeof task.completed === "boolean" &&
-            typeof task.createdAt === "number" &&
-            (typeof task.imageDataUrl === "string" || typeof task.imageDataUrl === "undefined")
-          );
-        });
-        setTasks((prev) => {
-          if (safeTasks.length === 0 && prev.length > 0) {
-            return prev;
-          }
-          return safeTasks;
-        });
-        setRemoteStatus(`已从项目文件加载（${new Date().toLocaleTimeString()}）`);
-      } catch (error) {
-        if (!cancelled) {
-          setRemoteStatus(`项目级加载失败：${error instanceof Error ? error.message : String(error)}`);
-        }
-      }
-    }
-    void loadRemoteTasks();
-    return () => {
-      cancelled = true;
-    };
-  }, [todoApiUrl, cacheHydrated]);
-
-  useEffect(() => {
-    if (!cacheHydrated || !todoApiUrl) {
-      return;
-    }
     const timer = window.setTimeout(async () => {
       try {
-        const payload: TodoCachePayload = {
-          version: 1,
-          updatedAt: Date.now(),
-          tasks,
-        };
-        const res = await fetch(todoApiUrl, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const text = await res.text();
-        if (!res.ok) {
-          throw new Error(text || `HTTP ${res.status}`);
+        if (useDb) {
+          const res = await saveAllTodoTasksToDb(tasks);
+          if (!res.success) {
+            throw new Error(res.message);
+          }
+          setStorageStatus(`已保存到数据库（${new Date().toLocaleTimeString()}）`);
+        } else {
+          await writeAppCache(TODO_TASKS_STORAGE_KEY, JSON.stringify(tasks));
+          setStorageStatus(`已写入 ${persistMediumShortLabel()}（${new Date().toLocaleTimeString()}）`);
         }
-        setRemoteStatus(`已同步到项目文件（${new Date().toLocaleTimeString()}）`);
+
+        if (todoApiUrl) {
+          const payload: TodoCachePayload = {
+            version: 1,
+            updatedAt: Date.now(),
+            tasks,
+          };
+          const res = await fetch(todoApiUrl, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const text = await res.text();
+          if (!res.ok) {
+            throw new Error(text || `HTTP ${res.status}`);
+          }
+          setStorageStatus((prev) => `${prev}；已同步项目文件`);
+        }
       } catch (error) {
-        setRemoteStatus(`项目级同步失败：${error instanceof Error ? error.message : String(error)}`);
+        setStorageStatus(`保存失败：${error instanceof Error ? error.message : String(error)}`);
       }
     }, AUTO_SYNC_DEBOUNCE_MS);
+
     return () => {
       window.clearTimeout(timer);
     };
-  }, [tasks, todoApiUrl, cacheHydrated]);
+  }, [tasks, hydrated, todoApiUrl, useDb]);
 
   async function handleImagePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const imageItem = Array.from(event.clipboardData.items).find((item) =>
@@ -201,9 +229,17 @@ export default function TodoTaskPage() {
 
   function toggleCompleted(taskId: string) {
     setTasks((prev) =>
-      prev.map((task) =>
-        task.id === taskId ? { ...task, completed: !task.completed } : task,
-      ),
+      prev.map((task) => {
+        if (task.id !== taskId) {
+          return task;
+        }
+        const completed = !task.completed;
+        return {
+          ...task,
+          completed,
+          completedAt: completed ? Date.now() : undefined,
+        };
+      }),
     );
   }
 
@@ -213,8 +249,9 @@ export default function TodoTaskPage() {
         <h2>待做任务管理</h2>
         <p className="toolbar-muted">
           共 {tasks.length} 项，已完成 {completedCount} 项
+          {useDb ? " · 存储：SQLite 数据库" : ""}
         </p>
-        <p className="toolbar-muted">{remoteStatus}</p>
+        <p className="toolbar-muted">{storageStatus}</p>
         <form className="todo-form" onSubmit={handleCreateTask}>
           <input
             type="text"
@@ -293,7 +330,10 @@ export default function TodoTaskPage() {
                 ) : null}
 
                 <span className="toolbar-muted">
-                  {new Date(task.createdAt).toLocaleString()}
+                  创建：{new Date(task.createdAt).toLocaleString()}
+                  {task.completedAt
+                    ? ` · 完成：${new Date(task.completedAt).toLocaleString()}`
+                    : ""}
                 </span>
               </li>
             ))}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import {
   exportPartDrawingDimensionsBomExcel,
+  formatPartDrawingMassKg,
   queryPartDrawingDimensions,
   updatePartDrawingDimensionQuantity,
 } from "./partDrawingDimensionApi";
@@ -68,8 +69,8 @@ export default function PartDrawingDimensionPage() {
         row.filePath,
         row.drwPath,
         row.category,
-        row.specDimension,
         row.unfoldedDimension,
+        row.massKg,
         row.assemblyPath,
         row.source,
         row.createdAt,
@@ -86,7 +87,11 @@ export default function PartDrawingDimensionPage() {
     const sheetMetal = filteredRows.filter((r) => r.category.includes("钣金")).length;
     const withArea = filteredRows.filter((r) => r.surfaceArea != null).length;
     const totalQty = filteredRows.reduce((sum, r) => sum + (r.quantity > 0 ? r.quantity : 1), 0);
-    return { total: filteredRows.length, sheetMetal, withArea, totalQty };
+    const totalMassKg = filteredRows.reduce((sum, r) => {
+      const n = Number(r.massKg);
+      return Number.isFinite(n) && n > 0 ? sum + n : sum;
+    }, 0);
+    return { total: filteredRows.length, sheetMetal, withArea, totalQty, totalMassKg };
   }, [filteredRows]);
 
   const openPath = useCallback(async (target: string) => {
@@ -158,7 +163,20 @@ export default function PartDrawingDimensionPage() {
         const res = await updatePartDrawingDimensionQuantity({ id: row.id, quantity: nextQty });
         if (res.success) {
           setRows((prev) =>
-            prev.map((r) => (r.id === row.id ? { ...r, quantity: nextQty } : r)),
+            prev.map((r) =>
+              r.id === row.id
+                ? {
+                    ...r,
+                    quantity: nextQty,
+                    massKg: formatPartDrawingMassKg({
+                      quantity: nextQty,
+                      thicknessMm: r.thicknessMm,
+                      surfaceArea: r.surfaceArea,
+                      isStainless: r.isStainless,
+                    }),
+                  }
+                : r,
+            ),
           );
         } else {
           showToast(res.message || "数量保存失败");
@@ -178,7 +196,7 @@ export default function PartDrawingDimensionPage() {
         <div>
           <h1 className="part-drawing-title">出图尺寸记录</h1>
           <p className="part-drawing-subtitle">
-            每次生成工程图（new_drw / new_drw_cnc）写入 SQLite：规格尺寸、展开尺寸、表面积、数量与出图时间。数量来自 BOM「数量」属性，缺省为 1，可在下表直接修改。
+            每次生成工程图（new_drw / new_drw_cnc）写入 SQLite：展开尺寸、表面积、板厚、质量（表面积×板厚×密度）与出图时间。数量来自 BOM「数量」属性，缺省为 1，可在下表直接修改。
           </p>
         </div>
         <div className="part-drawing-actions">
@@ -216,6 +234,9 @@ export default function PartDrawingDimensionPage() {
         </span>
         <span className="topology-registry-stat">
           <strong>{stats.totalQty}</strong> 件合计
+        </span>
+        <span className="topology-registry-stat">
+          <strong>{stats.totalMassKg > 0 ? stats.totalMassKg.toFixed(2) : "—"}</strong> kg 合计
         </span>
       </div>
 
@@ -255,7 +276,7 @@ export default function PartDrawingDimensionPage() {
                 <th>零件名</th>
                 <th>数量</th>
                 <th>类别</th>
-                <th>规格尺寸</th>
+                <th>质量(kg)</th>
                 <th>展开尺寸</th>
                 <th>表面积</th>
                 <th>来源</th>
@@ -292,7 +313,18 @@ export default function PartDrawingDimensionPage() {
                             : 1;
                           setRows((prev) =>
                             prev.map((r) =>
-                              r.id === row.id ? { ...r, quantity: nextQty } : r,
+                              r.id === row.id
+                                ? {
+                                    ...r,
+                                    quantity: nextQty,
+                                    massKg: formatPartDrawingMassKg({
+                                      quantity: nextQty,
+                                      thicknessMm: r.thicknessMm,
+                                      surfaceArea: r.surfaceArea,
+                                      isStainless: r.isStainless,
+                                    }),
+                                  }
+                                : r,
                             ),
                           );
                         }}
@@ -305,7 +337,7 @@ export default function PartDrawingDimensionPage() {
                       />
                     </td>
                     <td>{row.category || "—"}</td>
-                    <td>{row.specDimension || "—"}</td>
+                    <td>{row.massKg || "—"}</td>
                     <td>{row.unfoldedDimension || "—"}</td>
                     <td>{row.surfaceArea != null ? row.surfaceArea : "—"}</td>
                     <td>{row.source || "—"}</td>

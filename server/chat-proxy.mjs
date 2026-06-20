@@ -71,12 +71,6 @@ const SW_TOOLBAR_QUEUE_PATH = path.resolve(
   process.cwd(),
   "相关文档/设计笔记/sw-toolbar-queue.json",
 );
-const WORKFLOW_MD_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/workflow-cache.md");
-/** @deprecated 旧版 JSON 缓存，GET 时若 .md 不存在则回退读取 */
-const WORKFLOW_JSON_LEGACY_PATH = path.resolve(
-  process.cwd(),
-  "相关文档/设计笔记/workflow-cache.json",
-);
 /** 模型通过工具维护的「会话流程」时间线（Markdown，与对话中的 SW 插件行、用户步骤对应） */
 const SESSION_WORKFLOW_MD_PATH = path.resolve(
   process.cwd(),
@@ -144,28 +138,6 @@ async function writeToolbarQueueNames(names) {
     `${JSON.stringify({ names }, null, 2)}\n`,
     "utf8",
   );
-}
-
-async function ensureWorkflowDir() {
-  await fs.mkdir(path.dirname(WORKFLOW_MD_PATH), { recursive: true });
-}
-
-async function readWorkflowCacheText() {
-  try {
-    return await fs.readFile(WORKFLOW_MD_PATH, "utf8");
-  } catch (err) {
-    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
-      try {
-        return await fs.readFile(WORKFLOW_JSON_LEGACY_PATH, "utf8");
-      } catch (err2) {
-        if (err2 && typeof err2 === "object" && "code" in err2 && err2.code === "ENOENT") {
-          return "";
-        }
-        throw err2;
-      }
-    }
-    throw err;
-  }
 }
 
 function sanitizeDesignNoteBasename(name) {
@@ -245,7 +217,14 @@ async function walkDesignNoteAssetFiles(dirAbs, relParts, out) {
       continue;
     }
     const relPosix = [...relParts, name].join("/").replace(/\\/g, "/");
-    out.push({ abs, relPosix, extLower });
+    let mtimeMs = 0;
+    try {
+      const st = await fs.stat(abs);
+      mtimeMs = st.mtimeMs;
+    } catch {
+      // 忽略 stat 失败，排序时回退到文件名
+    }
+    out.push({ abs, relPosix, extLower, mtimeMs });
   }
 }
 
@@ -284,14 +263,15 @@ async function listDesignNoteAssetItems() {
   for (const item of flat) {
     const id = designNoteIdFromRelPosix(item.relPosix);
     const title = item.relPosix.replace(/\.(txt|png)$/i, "").replace(/\\/g, "/");
+    const modifiedAt = item.mtimeMs || undefined;
     if (item.extLower === ".txt") {
       const content = await fs.readFile(item.abs, "utf8");
-      items.push({ id, title, kind: "txt", content });
+      items.push({ id, title, kind: "txt", content, modifiedAt });
     } else {
-      items.push({ id, title, kind: "png", content: "" });
+      items.push({ id, title, kind: "png", content: "", modifiedAt });
     }
   }
-  items.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+  items.sort((a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0));
   return items;
 }
 
@@ -1790,57 +1770,6 @@ const server = createServer(async (req, res) => {
         success: false,
         message: err instanceof Error ? err.message : String(err),
       });
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url === "/api/workflow") {
-    try {
-      const content = await readWorkflowCacheText();
-      if (!content.trim()) {
-        text(res, 200, "");
-        return;
-      }
-      res.writeHead(200, {
-        "Content-Type": "text/markdown; charset=utf-8",
-        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
-        "Access-Control-Allow-Headers": "Content-Type, Authorization",
-        "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
-      });
-      res.end(content);
-    } catch (err) {
-      text(res, 500, err instanceof Error ? err.message : String(err));
-    }
-    return;
-  }
-
-  if (req.method === "PUT" && req.url === "/api/workflow") {
-    try {
-      const ct = String(req.headers["content-type"] || "").toLowerCase();
-      let mdText = "";
-      if (ct.includes("application/json")) {
-        const body = await readJsonBody(req);
-        if (typeof body === "string") {
-          mdText = body;
-        } else if (body && typeof body.markdown === "string") {
-          mdText = body.markdown;
-        } else if (body && typeof body.content === "string") {
-          mdText = body.content;
-        } else {
-          mdText = JSON.stringify(body, null, 2);
-        }
-      } else {
-        const chunks = [];
-        for await (const chunk of req) {
-          chunks.push(chunk);
-        }
-        mdText = Buffer.concat(chunks).toString("utf8");
-      }
-      await ensureWorkflowDir();
-      await fs.writeFile(WORKFLOW_MD_PATH, mdText.endsWith("\n") ? mdText : `${mdText}\n`, "utf8");
-      json(res, 200, { ok: true, path: WORKFLOW_MD_PATH });
-    } catch (err) {
-      text(res, 500, err instanceof Error ? err.message : String(err));
     }
     return;
   }
