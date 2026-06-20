@@ -126,6 +126,8 @@ export type RequestAssistantReplyOptions = {
    * 用于定时 SW 上下文等，避免 function calling 多轮放大计费。
    */
   plainCompletion?: boolean;
+  /** 不注入 Agent 记忆 / 伴侣等人格 system，用于独立场景（如昨日复盘）自带人设的 prompt */
+  noMemoryInject?: boolean;
 };
 
 /** chat-proxy 透传上游 usage（多轮工具调用时为各轮之和） */
@@ -239,6 +241,9 @@ export async function requestAssistantReply(
 
   if (options?.plainCompletion) {
     payload.plainCompletion = true;
+  }
+  if (options?.noMemoryInject) {
+    payload.noMemoryInject = true;
   }
 
   const res = await fetch(base, {

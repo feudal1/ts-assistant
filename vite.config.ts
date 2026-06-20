@@ -125,6 +125,14 @@ export default defineConfig(({ mode }) => ({
           electron({
             main: {
               entry: "electron/main.ts",
+              vite: {
+                build: {
+                  rollupOptions: {
+                    /** CJS 库（sql.js / exceljs）打进 ESM main 会在运行时 module.exports 报错 */
+                    external: ["sql.js", "exceljs"],
+                  },
+                },
+              },
             },
             preload: {
               input: "electron/preload.ts",

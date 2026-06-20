@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "updatedAt": 1781752891311,
+  "updatedAt": 1781948382504,
   "activeCanvasId": "canvas-1777865631867-g79d9",
-  "selectedId": "../相关文档/设计笔记/多规格图纸焊接出图错误要开孔透视.png",
+  "selectedId": "../相关文档/设计笔记/基准面粗糙度1.6.png",
   "canvases": [
     {
       "id": "canvas-1777814540010-pe0dg",
@@ -11,7 +11,12 @@
       "placedCanvasRefs": {},
       "manualEdges": [],
       "nodeSize": "medium",
-      "groupNames": {}
+      "groupNames": {},
+      "boardPan": {
+        "x": 0,
+        "y": 0
+      },
+      "boardZoom": 1
     },
     {
       "id": "canvas-1777865631867-g79d9",
@@ -85,7 +90,12 @@
       "placedCanvasRefs": {},
       "manualEdges": [],
       "nodeSize": "medium",
-      "groupNames": {}
+      "groupNames": {},
+      "boardPan": {
+        "x": 205,
+        "y": 16
+      },
+      "boardZoom": 1
     }
   ],
   "assetUseLimits": {}

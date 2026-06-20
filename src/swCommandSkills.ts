@@ -212,7 +212,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "导出零件BOM（喷漆单位）",
     localizedName: "export_bom_paint_unit_parts",
     tooltip:
-      "与喷漆 BOM 同源逐项输出：喷漆装配体只出装配体一行（缩略图），不展开子零件；独立喷漆零件出该零件一行；尺寸为实体包围盒；钣金件（含不锈钢）、机加件、外购件默认纳入；输出「钣金\\装配体名_零件BOM.xlsx」",
+      "全部零件纳入（含未标注喷漆件）；向量库标注的喷漆装配体只出装配体一行（缩略图），不展开子零件；尺寸为实体包围盒；输出「钣金\\装配体名_零件BOM.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -371,7 +371,8 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 2002,
     name: "标注为喷漆件",
     localizedName: "mark_painted_part_menu",
-    tooltip: "按选中组件路径与文档名写入喷漆件向量库（不打开目标文档；右键）",
+    tooltip:
+      "仅写入喷漆件向量库，不注册拓扑（零件/子装配体均可；右键「拓扑库」）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
@@ -444,7 +445,16 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 2011,
     name: "删除喷漆件标注",
     localizedName: "delete_painted_part_menu",
-    tooltip: "按选中组件路径从喷漆件向量库删除记录（不打开目标文档；右键）",
+    tooltip: "按选中组件路径从喷漆件向量库删除记录（不打开目标文档；拓扑库子菜单）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2015,
+    name: "注册拓扑零件",
+    localizedName: "register_topology_part_menu",
+    tooltip:
+      "零件：注册拓扑并同步标注喷漆件；子装配体：仅标注喷漆件。仅需喷漆标注时用「标注为喷漆件」",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
@@ -477,6 +487,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "标注为方管",
     localizedName: "mark_square_tube",
     tooltip: "将当前选中零件标注为方管（写入拓扑库「零件类别」与 BOM 文档属性；右键）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2020,
+    name: "标注为机加",
+    localizedName: "mark_machining_part",
+    tooltip: "将当前选中零件标注为机加件（写入拓扑库「零件类别」与 BOM 文档属性；右键）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },

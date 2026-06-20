@@ -1,6 +1,5 @@
 export type RootTab =
   | "chat"
-  | "workflow"
   | "workflowHall"
   | "partDrawing"
   | "partDrawingDimensions"
@@ -9,6 +8,7 @@ export type RootTab =
   | "partVersionTree"
   | "knowledgeGraph"
   | "todoTask"
+  | "yesterdayReview"
   | "agentMemoryGraph"
   | "orders"
   | "swCommands"
@@ -19,7 +19,6 @@ export type RootTab =
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
-  "workflow",
   "workflowHall",
   "partDrawing",
   "partDrawingDimensions",
@@ -28,6 +27,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "partVersionTree",
   "knowledgeGraph",
   "todoTask",
+  "yesterdayReview",
   "agentMemoryGraph",
   "imageVector",
   "orders",
@@ -39,7 +39,6 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   chat: "AI 对话",
-  workflow: "流程管理",
   workflowHall: "流程大厅",
   partDrawing: "零件出图状态",
   partDrawingDimensions: "出图尺寸记录",
@@ -48,6 +47,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记图谱",
   todoTask: "待做任务",
+  yesterdayReview: "昨日复盘",
   agentMemoryGraph: "Agent 记忆图谱",
   imageVector: "图片向量库",
   orders: "订单管理",

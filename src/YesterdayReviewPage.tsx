@@ -1,0 +1,323 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { readAppCache, writeAppCache } from "./appLocalCache";
+import { requestAssistantReply, getChatApiUrl } from "./chatAssistantReply";
+import { collectYesterdayReview, buildReviewSummaryCacheKey } from "./yesterdayReviewApi";
+import { formatYesterdayReviewForLlm } from "./yesterdayReviewContext";
+import type { YesterdayReviewSnapshot } from "./yesterdayReviewApi";
+import { groupRowsByOrderFolder } from "./orderFolderUtils";
+import MarkdownContent from "./MarkdownContent";
+
+const SUMMARY_CACHE_PREFIX = "yesterday_review_summary_";
+
+function yesterdayDateKey(now = new Date()): string {
+  const d = new Date(now);
+  d.setDate(d.getDate() - 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function todayDateKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function summaryCacheKey(reviewDate: string, includeToday: boolean): string {
+  return `${SUMMARY_CACHE_PREFIX}${buildReviewSummaryCacheKey(reviewDate, includeToday)}`;
+}
+
+/** 去掉 AI 偶尔包裹的 ```markdown 围栏 */
+function normalizeAiMarkdown(text: string): string {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i);
+  if (fenced) {
+    return fenced[1].trim();
+  }
+  return trimmed;
+}
+
+type YesterdayReviewPageProps = {
+  autoSummarize?: boolean;
+};
+
+function readAutoReviewFlag(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("autoReview") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function OrderFolderGroupedPanel<T extends { orderFolder: string }>({
+  rows,
+  sectionLabel,
+  emptyText,
+  renderItem,
+  getItemKey,
+}: {
+  rows: T[];
+  sectionLabel: string;
+  emptyText: string;
+  renderItem: (row: T) => ReactNode;
+  getItemKey: (row: T, idx: number) => string;
+}) {
+  const groups = useMemo(() => groupRowsByOrderFolder(rows), [rows]);
+  if (!rows.length) {
+    return <p className="toolbar-muted">{emptyText}</p>;
+  }
+  return (
+    <>
+      {groups.map(({ orderFolder, items }) => (
+        <div key={orderFolder} className="yesterday-review-folder-group">
+          <h4 className="yesterday-review-folder-head">
+            <span className="yesterday-review-path">{orderFolder}</span>
+            <span>
+              {" "}
+              · {sectionLabel}（{items.length}）
+            </span>
+          </h4>
+          <ul className="yesterday-review-list">
+            {items.map((row, idx) => (
+              <li key={getItemKey(row, idx)}>{renderItem(row)}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </>
+  );
+}
+
+export default function YesterdayReviewPage({
+  autoSummarize: autoSummarizeProp = false,
+}: YesterdayReviewPageProps) {
+  const autoSummarize = autoSummarizeProp || readAutoReviewFlag();
+  const [reviewDate, setReviewDate] = useState(() => yesterdayDateKey());
+  const [includeToday, setIncludeToday] = useState(true);
+  const [snapshot, setSnapshot] = useState<YesterdayReviewSnapshot | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [aiSummary, setAiSummary] = useState("");
+  const [aiWorking, setAiWorking] = useState(false);
+  const [status, setStatus] = useState("");
+
+  const totals = useMemo(() => {
+    if (!snapshot) {
+      return { parts: 0, topo: 0, workflow: 0, newTodos: 0 };
+    }
+    return {
+      parts: snapshot.newPartDrawingRows.length,
+      topo: snapshot.newTopologyParts.length,
+      workflow: snapshot.newWorkflowStatusChanges.length,
+      newTodos: snapshot.newTodoTasks.length,
+    };
+  }, [snapshot]);
+
+  const loadSnapshot = useCallback(async (dateKey: string, withToday: boolean) => {
+    setLoading(true);
+    setStatus("正在读取数据库…");
+    try {
+      const data = await collectYesterdayReview(dateKey, { includeToday: withToday });
+      setSnapshot(data);
+      if (!data.success) {
+        setStatus(data.message);
+      } else {
+        setStatus(
+          `${data.reviewPeriodLabel} · 出图 ${data.newPartDrawingRows.length} · 拓扑 ${data.newTopologyParts.length} · 流程状态 ${data.newWorkflowStatusChanges.length} · 待办(5天) ${data.newTodoTasks.length}`,
+        );
+      }
+      const cached = await readAppCache(summaryCacheKey(dateKey, withToday));
+      setAiSummary(cached ? normalizeAiMarkdown(cached) : "");
+    } catch (error) {
+      setStatus(`加载失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const runAiSummary = useCallback(async () => {
+    if (!snapshot?.success) {
+      setStatus("请先成功加载复盘数据");
+      return;
+    }
+    if (!getChatApiUrl()) {
+      setStatus("未配置 VITE_CHAT_API_URL，无法请求 AI");
+      return;
+    }
+    setAiWorking(true);
+    setStatus("AI 总结生成中…");
+    try {
+      const prompt = formatYesterdayReviewForLlm(snapshot);
+      const reply = await requestAssistantReply([], prompt, {
+        plainCompletion: true,
+        noMemoryInject: true,
+      });
+      const text = normalizeAiMarkdown(reply.displayText);
+      setAiSummary(text);
+      await writeAppCache(
+        summaryCacheKey(snapshot.reviewDate, snapshot.includeToday),
+        text,
+      );
+      setStatus("AI 总结已生成");
+    } catch (error) {
+      setStatus(`AI 总结失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setAiWorking(false);
+    }
+  }, [snapshot]);
+
+  useEffect(() => {
+    void loadSnapshot(reviewDate, includeToday);
+  }, [reviewDate, includeToday, loadSnapshot]);
+
+  useEffect(() => {
+    if (!autoSummarize || loading || aiWorking || !snapshot?.success) {
+      return;
+    }
+    if (aiSummary.trim()) {
+      return;
+    }
+    void runAiSummary();
+  }, [autoSummarize, loading, aiWorking, snapshot, aiSummary, runAiSummary]);
+
+  return (
+    <div className="yesterday-review-shell">
+      <header className="yesterday-review-head">
+        <div>
+          <h2>昨日复盘</h2>
+          <p className="toolbar-muted">
+            汇总复盘区间内（默认含昨日与今日）各订单文件夹（路径含「订单」或「散件」）内的出图、拓扑、流程状态变化，以及 5 天内仍未完成的待做任务，并可由 AI 生成总结。
+          </p>
+          {snapshot?.reviewPeriodLabel ? (
+            <p className="toolbar-muted">当前区间：{snapshot.reviewPeriodLabel}</p>
+          ) : null}
+        </div>
+        <div className="yesterday-review-head-actions">
+          <label className="yesterday-review-date-label">
+            起始日期
+            <input
+              type="date"
+              value={reviewDate}
+              max={todayDateKey()}
+              onChange={(event) => setReviewDate(event.target.value)}
+            />
+          </label>
+          <label className="yesterday-review-include-today">
+            <input
+              type="checkbox"
+              checked={includeToday}
+              onChange={(event) => setIncludeToday(event.target.checked)}
+            />
+            含今日
+          </label>
+          <button
+            type="button"
+            onClick={() => void loadSnapshot(reviewDate, includeToday)}
+            disabled={loading}
+          >
+            {loading ? "刷新中…" : "刷新数据"}
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => void runAiSummary()}
+            disabled={aiWorking || loading || !snapshot?.success}
+          >
+            {aiWorking ? "AI 总结中…" : "AI 总结"}
+          </button>
+        </div>
+      </header>
+
+      <p className="toolbar-muted yesterday-review-status">{status}</p>
+
+      <div className="yesterday-review-grid">
+        <section className="yesterday-review-panel">
+          <h3>新增出图/尺寸（{totals.parts}）</h3>
+          <OrderFolderGroupedPanel
+            rows={snapshot?.newPartDrawingRows ?? []}
+            sectionLabel="新增出图/尺寸"
+            emptyText="无记录（仅统计订单/散件文件夹内）"
+            getItemKey={(row, idx) => `${row.filePath}-${idx}`}
+            renderItem={(row) => (
+              <>
+                <strong>{row.partName || "（未命名）"}</strong>
+                <span>{row.category || "未分类"}</span>
+                <span>{row.specDimension || "—"}</span>
+                <span className="toolbar-muted">{row.createdAt}</span>
+              </>
+            )}
+          />
+        </section>
+
+        <section className="yesterday-review-panel">
+          <h3>新增拓扑零件（{totals.topo}）</h3>
+          <OrderFolderGroupedPanel
+            rows={snapshot?.newTopologyParts ?? []}
+            sectionLabel="新增拓扑零件"
+            emptyText="无记录（仅统计订单/散件文件夹内）"
+            getItemKey={(row, idx) => `${row.filePath}-${idx}`}
+            renderItem={(row) => (
+              <>
+                <strong>{row.partName || "（未命名）"}</strong>
+                <span className="yesterday-review-path">{row.filePath || "—"}</span>
+                <span className="toolbar-muted">{row.createdAt}</span>
+              </>
+            )}
+          />
+        </section>
+
+        <section className="yesterday-review-panel yesterday-review-panel--workflow">
+          <h3>流程大厅 · 状态变化（{totals.workflow}）</h3>
+          <OrderFolderGroupedPanel
+            rows={snapshot?.newWorkflowStatusChanges ?? []}
+            sectionLabel="状态变化"
+            emptyText="无记录（仅统计订单/散件文件夹内）"
+            getItemKey={(row, idx) => `${row.orderFolder}-${row.partName}-${row.changedAt}-${idx}`}
+            renderItem={(row) => (
+              <>
+                <strong>
+                  {row.partName || "（未命名）"}
+                  {row.categoryGroup ? ` · ${row.categoryGroup}` : ""}
+                </strong>
+                <span>{row.productionStatus || "—"}</span>
+                <span className="toolbar-muted">{row.changedAt}</span>
+              </>
+            )}
+          />
+        </section>
+
+        <section className="yesterday-review-panel">
+          <h3>5 天内未完成待做（{totals.newTodos}）</h3>
+          {!snapshot?.newTodoTasks.length ? (
+            <p className="toolbar-muted">无未完成项</p>
+          ) : (
+            <ul className="yesterday-review-list">
+              {snapshot.newTodoTasks.map((task) => (
+                <li key={task.id}>
+                  <strong>{task.title}</strong>
+                  {task.note ? <span>{task.note}</span> : null}
+                  <span className="toolbar-muted">
+                    {new Date(task.createdAt).toLocaleString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <section className="yesterday-review-summary-panel">
+        <h3>AI 总结</h3>
+        {aiSummary ? (
+          <MarkdownContent
+            markdown={aiSummary}
+            className="yesterday-review-summary-md"
+          />
+        ) : (
+          <p className="toolbar-muted">点击「AI 总结」生成；每日首次启动会自动尝试生成。</p>
+        )}
+      </section>
+    </div>
+  );
+}

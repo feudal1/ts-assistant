@@ -7,6 +7,9 @@ export type PartDrawingDimensionRow = {
   specDimension: string;
   unfoldedDimension: string;
   surfaceArea: number | null;
+  thicknessMm: number | null;
+  isStainless: boolean;
+  massKg: string;
   quantity: number;
   assemblyPath: string;
   source: string;
