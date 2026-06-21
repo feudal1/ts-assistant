@@ -32,9 +32,72 @@ export const SW_CHAT_USAGE_UPDATED = "sw-chat-usage-updated";
 
 export interface ChatMessage {
   id: string;
-  role: "user" | "assistant" | "sw" | "tool";
+  role: "user" | "assistant" | "sw" | "tool" | "artifact";
   content: string;
   createdAt: number;
+  /** 用户拖入或选择的本地文件绝对路径（供 AI 调用 SW/CAD 桥） */
+  filePaths?: string[];
+  /** 流程产出的本地文件（artifact 气泡或兼容旧缓存） */
+  artifacts?: ChatArtifact[];
+  /** 仅送入 LLM、不在界面展示（如插件 suppress 模式下原 SendMsgToUser 内容） */
+  llmContext?: string;
+}
+
+export type ChatArtifact = {
+  path: string;
+  label?: string;
+  kind?: "dwg" | "folder";
+};
+
+/** 钣金一键流程单步（chat-proxy 流式 progress 与最终 toolTrace 共用） */
+export type SheetMetalPipelineStep = {
+  name: string;
+  ok: boolean;
+  /** 插件在抑制弹窗模式下回传的用户提示（原 SendMsgToUser 内容） */
+  userMessages?: string[];
+};
+
+export const SHEET_METAL_PIPELINE_STEP_LABELS: Record<string, string> = {
+  newdrw: "新建工程图 (newdrw)",
+  exportdwg: "导出展开 (exportdwg)",
+  drw2dwg: "工程图转 DWG (drw2dwg)",
+  mergedwg: "CAD 合并 DWG (mergedwg)",
+};
+
+export function formatSheetMetalPipelineStepBubble(step: SheetMetalPipelineStep): string {
+  const label = SHEET_METAL_PIPELINE_STEP_LABELS[step.name] ?? step.name;
+  return `【钣金流程】${label}\n状态：${step.ok ? "成功" : "失败"}`;
+}
+
+/** 插件抑制弹窗时的提示，仅写入 LLM 上下文 */
+export function buildSheetMetalStepLlmContext(step: SheetMetalPipelineStep): string | undefined {
+  const notes = (step.userMessages ?? []).map((m) => m.trim()).filter(Boolean);
+  if (!notes.length) return undefined;
+  const label = SHEET_METAL_PIPELINE_STEP_LABELS[step.name] ?? step.name;
+  return `【SolidWorks 插件提示 — ${label}】\n${notes.join("\n\n")}`;
+}
+
+export function artifactBubbleHeadline(artifact: ChatArtifact): string {
+  if (artifact.kind === "dwg") return "DWG 已生成";
+  if (artifact.kind === "folder") return "输出文件夹已就绪";
+  return "文件已生成";
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  const t = text.trim();
+  if (!t) return false;
+  try {
+    await navigator.clipboard.writeText(t);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function userMessageWantsPartSheetMetalPipeline(text: string): boolean {
+  return /钣金流程|出图展开合并|导出工程图.*合并|工程图.*展开.*合并|一键.*钣金|sheet\s*metal\s*pipeline/i.test(
+    text,
+  );
 }
 
 export function parseChatMessagesFromCache(raw: string | null): ChatMessage[] {
@@ -50,7 +113,8 @@ export function parseChatMessagesFromCache(raw: string | null): ChatMessage[] {
         ((m as ChatMessage).role === "user" ||
           (m as ChatMessage).role === "assistant" ||
           (m as ChatMessage).role === "sw" ||
-          (m as ChatMessage).role === "tool") &&
+          (m as ChatMessage).role === "tool" ||
+          (m as ChatMessage).role === "artifact") &&
         typeof (m as ChatMessage).content === "string",
     );
   } catch {

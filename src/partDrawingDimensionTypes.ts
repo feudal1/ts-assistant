@@ -9,6 +9,7 @@ export type PartDrawingDimensionRow = {
   surfaceArea: number | null;
   thicknessMm: number | null;
   isStainless: boolean;
+  materialDisplay: string;
   massKg: string;
   quantity: number;
   assemblyPath: string;

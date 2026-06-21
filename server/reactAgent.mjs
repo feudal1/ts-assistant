@@ -15,6 +15,12 @@ const REACT_TOOL_NAMES = [
   "open_local_folder",
   "session_workflow_get",
   "session_workflow_append",
+  "sw_open_document",
+  "sw_execute_command",
+  "sw_newdrw_for_part",
+  "sw_export_unfold_for_part",
+  "sw_part_sheet_metal_pipeline",
+  "cad_execute_command",
 ];
 
 /**
@@ -102,6 +108,7 @@ export function isKnownReActTool(name) {
  *       clearChatContext?: boolean;
  *       removeChatMessageIds?: string[];
  *       clientActions?: object[];
+ *       chatArtifacts?: object[];
  *     };
  *   }>;
  *   stripAssistantText: (text: string) => { displayText: string; bundle?: object };
@@ -126,6 +133,7 @@ export async function completeChatWithReAct(opts) {
   const apiMessages = [...initialMessages];
   const toolTrace = [];
   const clientActions = [];
+  const chatArtifacts = [];
   let clearChatContext = false;
   const removeChatMessageIds = new Set();
   let usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -160,6 +168,7 @@ export async function completeChatWithReAct(opts) {
         removeChatMessageIds: Array.from(removeChatMessageIds),
         toolTrace,
         clientActions,
+        chatArtifacts,
         usage: usageAcc,
       };
     }
@@ -194,6 +203,12 @@ export async function completeChatWithReAct(opts) {
       if (Array.isArray(sideEffects?.clientActions)) {
         clientActions.push(...sideEffects.clientActions);
       }
+      if (Array.isArray(sideEffects?.chatArtifacts)) {
+        chatArtifacts.push(...sideEffects.chatArtifacts);
+      }
+      if (Array.isArray(sideEffects?.extraToolTrace)) {
+        toolTrace.push(...sideEffects.extraToolTrace);
+      }
 
       apiMessages.push({ role: "assistant", content });
       apiMessages.push({ role: "user", content: `Observation: ${toolContent}` });
@@ -214,6 +229,7 @@ export async function completeChatWithReAct(opts) {
       removeChatMessageIds: Array.from(removeChatMessageIds),
       toolTrace,
       clientActions,
+      chatArtifacts,
       usage: usageAcc,
     };
   }
@@ -225,6 +241,7 @@ export async function completeChatWithReAct(opts) {
     removeChatMessageIds: Array.from(removeChatMessageIds),
     toolTrace,
     clientActions,
+    chatArtifacts,
     usage: usageAcc,
   };
 }

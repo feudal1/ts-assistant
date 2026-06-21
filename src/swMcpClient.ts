@@ -16,6 +16,7 @@ import {
   notifyPartDrawingRowsMarkDrawn,
   notifyPartDrawingStatusSnapshotReload,
 } from "./aiChatShared";
+import { dispatchSwBridgeUserMessages } from "./swBridgeUserNotify";
 
 /** 用户在界面显式点击时可设为 true，跳过耗时 SolidWorks 操作前的 confirm */
 export type SwBridgeRequestOptions = {
@@ -120,6 +121,25 @@ export function isSwBridgeAvailable(): boolean {
   return Boolean(getElectronApi()?.swCommandBridge || httpBridgeBase());
 }
 
+/** HTTP 桥默认抑制 SolidWorks 模态框；提示经 userMessages 回传 TS 展示 */
+function withBridgeDialogDefaults(
+  body: SwCommandBridgePayload,
+): SwCommandBridgePayload {
+  if (body.allowSolidWorksDialogs === true) {
+    return body;
+  }
+  return { ...body, suppressUserDialogs: true };
+}
+
+function maybeDispatchBridgeUserMessages(data: SwCommandBridgeResult): void {
+  if (typeof window === "undefined") return;
+  const raw = data.userMessages;
+  if (!Array.isArray(raw) || raw.length === 0) return;
+  dispatchSwBridgeUserMessages(
+    raw.filter((m): m is string => typeof m === "string" && m.trim().length > 0),
+  );
+}
+
 async function rawBridgeRequest(
   body: SwCommandBridgePayload,
 ): Promise<SwCommandBridgeResult> {
@@ -178,7 +198,7 @@ export async function swBridgeRequest(
     }
   }
 
-  const data = await rawBridgeRequest(body);
+  const data = await rawBridgeRequest(withBridgeDialogDefaults(body));
   if (
     typeof window !== "undefined" &&
     !options?.userInitiated &&
@@ -186,6 +206,7 @@ export async function swBridgeRequest(
   ) {
     void appendSwBridgeAuditMessage(body, data);
   }
+  maybeDispatchBridgeUserMessages(data);
   if (typeof window !== "undefined" && data.success && shouldDispatchPartDrawingCacheRefresh(body)) {
     const rawHints = data.partDrawingMarkDrawnHints;
     const hints = Array.isArray(rawHints)

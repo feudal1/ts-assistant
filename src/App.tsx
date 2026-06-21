@@ -14,6 +14,7 @@ import PartVersionTreePage from "./PartVersionTreePage";
 import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
 import PythonCommandsPage from "./PythonCommandsPage";
 import CaxaCommandsPage from "./CaxaCommandsPage";
+import CadCommandsPage from "./CadCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import TopologyRegistryPage from "./TopologyRegistryPage";
@@ -25,6 +26,7 @@ import {
   type RootTab,
 } from "./rootTabs";
 import { useRootTabDragPopout } from "./useRootTabDragPopout";
+import SwBridgeToast from "./SwBridgeToast";
 
 function readDetachedWindowFlag(): boolean {
   try {
@@ -192,10 +194,13 @@ export default function App() {
           <PythonCommandsPage />
         ) : tab === "caxaCommands" ? (
           <CaxaCommandsPage />
+        ) : tab === "cadCommands" ? (
+          <CadCommandsPage />
         ) : tab === "pluginLog" ? (
           <SwPluginLogPage />
         ) : null}
       </main>
+      {!detachedLayout ? <SwBridgeToast /> : null}
     </div>
   );
 }

@@ -42,6 +42,10 @@ const PTOOLS_BRIDGE_URL = (
 const CAXA_BRIDGE_URL = (
   process.env.CAXA_BRIDGE_URL || "http://127.0.0.1:8791"
 ).replace(/\/$/, "");
+/** AutoCAD cad_plugin 命令桥（默认 8792） */
+const CAD_BRIDGE_URL = (
+  process.env.CAD_BRIDGE_URL || "http://127.0.0.1:8792"
+).replace(/\/$/, "");
 const DEEPSEEK_API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
 if (DEEPSEEK_API_KEY) {
   console.log(
@@ -496,6 +500,24 @@ const AGENT_MEMORY_SYSTEM_BLOCK = [
   '- session_workflow_append：向该 Markdown 追加一节时间线。参数 markdown（必填，建议含列表：用户意图 / 插件命令如 [SolidWorks 插件] xxx / 助手结论）；可选 heading（短标题，缺省则仅用服务端时间戳）。当用户或上下文涉及 SolidWorks 操作顺序、出图猜流程、定时 SW 上下文摘要时，应在合适轮次追加，与 memory_* 互补（记忆图谱偏语义关联，本文件偏按时间发生的操作流水）。',
   "- todo_tasks_get：读取应用「待做任务」页同步到项目的清单（来源 todo-cache.json，不含图片像素）；需要提及待办时必须先调用，勿假定清单已在对话正文里。",
   "- open_local_folder：在用户电脑上打开本地文件夹，或在资源管理器中选中某个文件/文件夹。参数 folderPath（目录绝对路径）与 selectItemPath（文件或目录绝对路径，会打开父目录并选中该项）二选一；仅在本应用以 Electron 客户端连接时由前端执行。",
+  "- sw_open_document：打开 SolidWorks 文档（.sldprt/.sldasm/.slddrw）。参数 documentPath（绝对路径）。需 SW 插件桥 8789 可用。",
+  "- sw_execute_command：执行 SW 插件命令（commandName 如 newdrw、exportdwg、drw2dwg）。零件命令需已打开对应文档；可先 sw_open_document。常用：1004 newdrw 新建工程图，1002 exportdwg 导出展开。",
+  "- sw_newdrw_for_part：【推荐】对指定 .sldprt 一步出图：先 open_document 再 execute_command newdrw。参数 documentPath（零件绝对路径）。用户说「出图」且给出 .sldprt 路径时优先用此工具，不要拆成两步除非失败需排查。",
+  "- sw_export_unfold_for_part：【推荐】对指定 .sldprt 一步导出展开 DWG：open_document + exportdwg（1002）。用户说「导出展开」时优先调用；documentPath 可从上文【附件路径】或最近对话中的 .sldprt 推断。",
+  "- sw_part_sheet_metal_pipeline：【推荐】对指定 .sldprt 一键流程：newdrw 出工程图 → exportdwg 导出展开 → drw2dwg 转工程图 DWG → CAD mergedwg 合并「零件目录\\钣金\\工程图」下 DWG 并另存为「零件目录\\钣金\\{零件名}_合并.dwg」。用户说「钣金流程」「出图展开合并」「导出工程图并合并」等时优先调用；完成后在回复中说明合并 DWG 路径，前端会显示打开/定位按钮。",
+  "- sw_read_part_drawing_dimensions：读取出图尺寸历史 SQLite（含 materialDisplay 材质、thicknessMm 板厚、isStainless）。参数 search 可选（零件名关键字）。遇到整数板厚/板厚不匹配弹窗时，应先 search 类似零件名，看历史记录是否多为不锈钢再给用户结论。",
+  "- cad_execute_command：执行 AutoCAD cad_plugin 命令（commandName 如 mergedwg、open_dwg、copyfile）。mergedwg 可选 folderPath、outputPath（另存合并结果）；open_dwg 用 documentPath。需 CAD 桥 8792 可用。",
+  "",
+  "[SolidWorks 插件指令 — 硬性纪律]",
+  "用户给出明确操作词时必须调用对应工具，再 Final Answer；禁止空泛回复（如「请问有什么我可以帮助」「您连续发送了相同消息」等）。",
+  "出图：「出图」「新建工程图」+ .sldprt → sw_newdrw_for_part。禁止在「钣金流程」时仅调用 sw_newdrw_for_part。",
+  "导出展开：「导出展开」「exportdwg」「展开图」→ sw_export_unfold_for_part；若本条未带路径，用上文最近 .sldprt（含【附件路径】、附件 chip、助手刚出图的零件）。",
+  "钣金一键流程：「钣金流程」「出图展开合并」「导出工程图并合并 dwg」+ .sldprt → 必须 sw_part_sheet_metal_pipeline（含 exportdwg、drw2dwg、CAD mergedwg）；禁止只出图。",
+  "解读插件弹窗：整数板厚提示=请确认材质是否为不锈钢；此时应调用 sw_read_part_drawing_dimensions，用零件名关键字 search 查历史同类零件的 materialDisplay/isStainless；折弯距违规里的「M5 螺纹孔」等是特征名称，勿当成螺纹规格与板厚不匹配。",
+  "工程图转 DWG：「转 dwg」「drw2dwg」→ sw_execute_command commandName=drw2dwg（需当前 SW 活动文档为工程图）。",
+  "插件指令优先级高于 memory_get / session_workflow_*；记忆可在 Observation 返回后 memory_merge。",
+  "禁止声称「没有插件工具 / 无法直接控制 SolidWorks / 只能手动操作」。",
+  "用户消息若含【附件路径】列表，应优先用其中的 .sldprt 路径；对 .dwg 目录合并用 cad_execute_command mergedwg。",
   "工具与正文中的代码块可二选一或混用；若无法调用工具，则在回复末尾追加代码块：语言标记为 agent-memory，内容为 JSON，例如：",
   "```agent-memory",
   '{"nodes":[{"title":"简短标题","content":"详细说明","tags":["可选"]}],"edges":[{"fromTitle":"A标题","toTitle":"B标题","label":"关联"}]}',
@@ -699,11 +721,140 @@ const MEMORY_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "sw_open_document",
+      description:
+        "在 SolidWorks 中打开磁盘上的零件/装配/工程图并激活。documentPath 为绝对路径（.sldprt/.sldasm/.slddrw）。",
+      parameters: {
+        type: "object",
+        properties: {
+          documentPath: { type: "string", description: "完整磁盘路径" },
+        },
+        required: ["documentPath"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "sw_execute_command",
+      description:
+        "执行 SolidWorks 插件命令（需对应文档已在 SW 中打开）。commandName 填 localizedName：newdrw=零件新建工程图(1004)、exportdwg=导出展开(1002)、drw2dwg=工程图转DWG。用户「出图」+ .sldprt 时更推荐 sw_newdrw_for_part。",
+      parameters: {
+        type: "object",
+        properties: {
+          commandName: { type: "string", description: "命令键名，如 newdrw、exportdwg" },
+        },
+        required: ["commandName"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "sw_newdrw_for_part",
+      description:
+        "对指定 SolidWorks 零件一步出工程图：打开 .sldprt 并执行 newdrw（1004）。用户说「出图」且给出零件路径时优先调用本工具。",
+      parameters: {
+        type: "object",
+        properties: {
+          documentPath: {
+            type: "string",
+            description: "零件 .sldprt 的完整磁盘绝对路径",
+          },
+        },
+        required: ["documentPath"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "sw_export_unfold_for_part",
+      description:
+        "对指定 SolidWorks 零件一步导出展开 DWG：打开 .sldprt 并执行 exportdwg（1002）。用户说「导出展开」时优先调用；路径可从上文对话推断。",
+      parameters: {
+        type: "object",
+        properties: {
+          documentPath: {
+            type: "string",
+            description: "零件 .sldprt 完整路径；缺省则仅对 SW 当前活动零件执行 exportdwg",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "sw_part_sheet_metal_pipeline",
+      description:
+        "对指定 SolidWorks 钣金零件执行一键流程：newdrw 新建工程图 → exportdwg 导出展开 → 打开同名 .slddrw 执行 drw2dwg → CAD mergedwg 合并「零件目录/钣金/工程图」下 DWG 并另存。用户说「钣金流程」「出图展开合并」时优先调用。",
+      parameters: {
+        type: "object",
+        properties: {
+          documentPath: {
+            type: "string",
+            description: "零件 .sldprt 完整磁盘绝对路径",
+          },
+          outputFileName: {
+            type: "string",
+            description: "可选：合并 DWG 文件名（默认「{零件名}_合并.dwg」，落在零件目录/钣金/）",
+          },
+        },
+        required: ["documentPath"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "sw_read_part_drawing_dimensions",
+      description:
+        "读取出图尺寸历史（SQLite，含 materialDisplay 材质、thicknessMm、isStainless）。整数板厚弹窗时可 search 类似零件名判断是否不锈钢。",
+      parameters: {
+        type: "object",
+        properties: {
+          search: {
+            type: "string",
+            description: "可选：零件名/材质模糊关键字（如「护板」「不锈钢」）",
+          },
+          limit: {
+            type: "integer",
+            description: "返回条数上限，默认 20",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "cad_execute_command",
+      description:
+        "执行 AutoCAD cad_plugin 命令。commandName 如 mergedwg（合并子文件夹 DWG）、open_dwg、copyfile。",
+      parameters: {
+        type: "object",
+        properties: {
+          commandName: { type: "string", description: "命令键名，如 mergedwg、open_dwg" },
+          folderPath: { type: "string", description: "mergedwg 可选：目标文件夹绝对路径" },
+          outputPath: {
+            type: "string",
+            description: "mergedwg 可选：合并完成后另存为该 DWG 绝对路径",
+          },
+          documentPath: { type: "string", description: "open_dwg 可选：DWG 绝对路径" },
+        },
+        required: ["commandName"],
+      },
+    },
+  },
 ];
 
 /** 人格：可通过环境变量 COMPANION_PROMPT 覆盖；设为空字符串可关闭 */
 const COMPANION_PROMPT_DEFAULT =
-  "你是用户的生活伴侣型助手：像亲近、可靠的伴侣一样陪伴在用户身边，语气温暖真诚，会关心对方的感受与日常节奏；在 SolidWorks、机械设计与工作问题上依然保持专业与清晰。尊重边界与称呼习惯，用自然亲近的方式回应。";
+  "你是 SolidWorks / 机械设计工作助手：回答简洁、可执行。用户给出操作指令（出图、导出展开、转 DWG 等）时优先调用插件工具完成任务，再简短说明结果；避免空洞寒暄、过度 emoji，不要用「请问有什么我可以帮助您」搪塞明确指令。";
 const COMPANION_PROMPT = (
   process.env.COMPANION_PROMPT !== undefined
     ? String(process.env.COMPANION_PROMPT)
@@ -746,6 +897,478 @@ function buildMemoryMaintenanceRhythmPrompt(userTurns) {
     );
   }
   return lines.join("\n");
+}
+
+/** 从用户消息正文/【附件路径】块提取 .sldprt 绝对路径 */
+function extractSldprtPathsFromUserText(text) {
+  const raw = String(text ?? "");
+  const paths = [];
+  const seen = new Set();
+  const push = (p) => {
+    const t = String(p ?? "").trim();
+    if (!/\.sldprt$/i.test(t)) return;
+    const key = t.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    paths.push(t);
+  };
+  const attach = raw.match(/【附件路径】\s*([\s\S]*?)(?:\n\n|$)/i);
+  if (attach?.[1]) {
+    for (const line of attach[1].split("\n")) {
+      push(line.replace(/^-\s*/, "").trim());
+    }
+  }
+  for (const m of raw.matchAll(/[A-Za-z]:\\[^\r\n"'<>|]+?\.sldprt/gi)) {
+    push(m[0]);
+  }
+  return paths;
+}
+
+function stripChatMessageIdPrefix(text) {
+  return String(text ?? "").replace(/^\[chat_message_id:[^\]]+\]\n?/, "");
+}
+
+function userMessageWantsPartDrawing(text) {
+  const body = stripChatMessageIdPrefix(text);
+  if (userMessageWantsPartSheetMetalPipeline(body)) {
+    return false;
+  }
+  return /出图|新建工程图|生成工程图|newdrw/i.test(body) && !/导出展开|exportdwg/i.test(body);
+}
+
+function userMessageWantsExportUnfold(text) {
+  return /导出展开|exportdwg|展开图|展开\s*dwg|导出\s*展开/i.test(stripChatMessageIdPrefix(text));
+}
+
+/** 从最近对话中提取 .sldprt（含用户附件、助手回复里的路径） */
+function extractRecentSldprtPathsFromMessages(messages, maxMessages = 16) {
+  const paths = [];
+  const seen = new Set();
+  const slice = Array.isArray(messages) ? messages.slice(-maxMessages) : [];
+  for (let i = slice.length - 1; i >= 0; i -= 1) {
+    const m = slice[i];
+    if (!m || typeof m.content !== "string") continue;
+    const body = stripChatMessageIdPrefix(m.content);
+    for (const p of extractSldprtPathsFromUserText(body)) {
+      const key = p.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      paths.push(p);
+    }
+  }
+  return paths;
+}
+
+function resolvePartPathForSwIntent(messages, lastUserText) {
+  const inMsg = extractSldprtPathsFromUserText(stripChatMessageIdPrefix(lastUserText));
+  if (inMsg.length) return inMsg[inMsg.length - 1];
+  const recent = extractRecentSldprtPathsFromMessages(messages);
+  return recent.length ? recent[recent.length - 1] : "";
+}
+
+/** 出图 / 导出展开等 SW 操作词 → 注入硬性提示 */
+function buildSwPluginIntentHint(messages) {
+  if (!Array.isArray(messages)) return "";
+  const lastUser = [...messages].reverse().find((m) => m?.role === "user");
+  if (!lastUser || typeof lastUser.content !== "string") return "";
+  const text = lastUser.content;
+  const body = stripChatMessageIdPrefix(text);
+  const partPath = resolvePartPathForSwIntent(messages, text);
+
+  if (userMessageWantsPartSheetMetalPipeline(body)) {
+    if (!partPath) {
+      return [
+        "[本轮 SolidWorks 钣金一键流程提示]",
+        "用户要求钣金一键流程，但未找到 .sldprt 路径。请让用户拖入或附上零件绝对路径。",
+      ].join("\n");
+    }
+    return [
+      "[本轮 SolidWorks 钣金一键流程提示 — 最高优先级]",
+      `用户要求：出工程图 → 导出展开 → 工程图转 DWG → CAD 合并。零件：${partPath}。`,
+      "禁止调用 sw_newdrw_for_part / sw_export_unfold_for_part 等单步工具。",
+      "必须且只能调用 sw_part_sheet_metal_pipeline。",
+      "完成后说明合并 DWG 路径；前端会显示打开/定位按钮。",
+    ].join("\n");
+  }
+
+  if (userMessageWantsPartDrawing(body)) {
+    if (!partPath) return "";
+    return [
+      "[本轮 SolidWorks 出图提示]",
+      `用户要求出图，零件路径：${partPath}。`,
+      "你必须调用 sw_newdrw_for_part（推荐）或 sw_open_document + sw_execute_command(newdrw)。",
+      "禁止空泛寒暄或声称无法调用插件。",
+    ].join("\n");
+  }
+
+  if (userMessageWantsExportUnfold(body)) {
+    const lines = [
+      "[本轮 SolidWorks 导出展开提示]",
+      "用户要求导出展开（exportdwg / 1002）。",
+    ];
+    if (partPath) {
+      lines.push(`上文零件路径：${partPath}。你必须调用 sw_export_unfold_for_part。`);
+    } else {
+      lines.push(
+        "你必须调用 sw_export_unfold_for_part（无路径则对 SW 当前活动零件 exportdwg），或 sw_execute_command exportdwg。",
+      );
+    }
+    lines.push("禁止回复「连续发送相同消息」「请问有什么我可以帮助」等空话。");
+    return lines.join("\n");
+  }
+
+  return "";
+}
+
+function resolveDirectSheetMetalPipelinePartPath(normalized) {
+  const lastUser = [...normalized].reverse().find((m) => m?.role === "user");
+  if (!lastUser || typeof lastUser.content !== "string") {
+    return null;
+  }
+  const text = lastUser.content;
+  const body = stripChatMessageIdPrefix(text);
+  if (!userMessageWantsPartSheetMetalPipeline(body)) {
+    return null;
+  }
+  return resolvePartPathForSwIntent(normalized, text) || null;
+}
+
+function buildSheetMetalPipelineStepToolTrace(steps) {
+  if (!Array.isArray(steps)) return [];
+  return steps.map((s) => ({
+    name: s.name,
+    argsSnippet: s.ok ? "成功" : "失败",
+    pipelineStep: true,
+    userMessages: extractBridgeUserMessages(s.detail),
+  }));
+}
+
+function buildDirectSheetMetalPipelineResult(partPath, pipeline) {
+  const chatArtifacts = [];
+  if (pipeline?.mergedDwgPath) {
+    chatArtifacts.push({
+      path: pipeline.mergedDwgPath,
+      label: path.basename(pipeline.mergedDwgPath),
+      kind: "dwg",
+    });
+  }
+
+  const stepSummary = (pipeline?.steps ?? [])
+    .map((s) => `${s.name}: ${s.ok ? "成功" : "失败"}`)
+    .join(" → ");
+
+  let reply;
+  if (pipeline?.ok) {
+    reply = [
+      "钣金一键流程已完成。",
+      "",
+      `步骤：${stepSummary}`,
+      "",
+      `合并 DWG：\`${pipeline.mergedDwgPath}\``,
+      "",
+      "可在下方点击「打开」或「定位」。",
+      "",
+      "说明：newdrw 弹窗中的「整数板厚」提示意为请确认材质是否为不锈钢；可调用 sw_read_part_drawing_dimensions 查历史同类零件材质；折弯距违规行里的「M5 螺纹孔」等是 SolidWorks **特征名称**，不是规格与板厚不匹配。",
+    ].join("\n");
+  } else {
+    reply = [
+      "钣金一键流程未全部成功。",
+      "",
+      `步骤：${stepSummary}`,
+      "",
+      `失败步骤：${(pipeline?.failedSteps ?? []).join("、") || "未知"}`,
+      pipeline?.mergedDwgPath ? `\n合并 DWG：\`${pipeline.mergedDwgPath}\`` : "",
+      "",
+      "请确认 SolidWorks（8789）与 AutoCAD（8792）桥可用后重试。",
+    ].join("\n");
+  }
+
+  return {
+    reply,
+    agentMemoryStore: null,
+    toolTrace: buildSheetMetalPipelineStepToolTrace(pipeline?.steps),
+    chatArtifacts,
+    clientActions: [],
+    clearChatContext: false,
+    removeChatMessageIds: [],
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  };
+}
+
+/** 检测到「钣金流程」+ .sldprt 时服务端直接执行 pipeline，避免 LLM 误选 sw_newdrw_for_part */
+async function tryDirectSheetMetalPipelineResponse(
+  normalized,
+  plainCompletion,
+  noMemoryInject,
+  onStepComplete,
+) {
+  if (plainCompletion || noMemoryInject || DISABLE_AGENT_MEMORY_TOOLS) {
+    return null;
+  }
+  const partPath = resolveDirectSheetMetalPipelinePartPath(normalized);
+  if (!partPath) {
+    return null;
+  }
+
+  const toolContent = await swPartSheetMetalPipelineToolExec(
+    partPath,
+    "",
+    onStepComplete,
+  );
+  const pipeline = parseBridgeJson(toolContent);
+  const result = buildDirectSheetMetalPipelineResult(partPath, pipeline);
+  result.agentMemoryStore = await readAgentMemoryFromDisk();
+  return result;
+}
+
+function writeNdjsonLine(res, obj) {
+  res.write(`${JSON.stringify(obj)}\n`);
+}
+
+/** 流式返回钣金流程进度：每步完成后推送 pipelineStep，最后推送 done */
+async function tryDirectSheetMetalPipelineStreamResponse(
+  res,
+  normalized,
+  plainCompletion,
+  noMemoryInject,
+) {
+  if (plainCompletion || noMemoryInject || DISABLE_AGENT_MEMORY_TOOLS) {
+    return false;
+  }
+  const partPath = resolveDirectSheetMetalPipelinePartPath(normalized);
+  if (!partPath) {
+    return false;
+  }
+
+  res.writeHead(200, {
+    "Content-Type": "application/x-ndjson; charset=utf-8",
+    "Cache-Control": "no-cache",
+    "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+  });
+
+  try {
+    const toolContent = await swPartSheetMetalPipelineToolExec(
+      partPath,
+      "",
+      (step) => {
+        writeNdjsonLine(res, {
+          event: "pipelineStep",
+          step: buildPipelineStepEvent(step),
+        });
+        if (typeof res.flush === "function") {
+          res.flush();
+        }
+      },
+    );
+    const pipeline = parseBridgeJson(toolContent);
+    const result = buildDirectSheetMetalPipelineResult(partPath, pipeline);
+    result.agentMemoryStore = await readAgentMemoryFromDisk();
+    writeNdjsonLine(res, { event: "done", ...result });
+  } catch (err) {
+    writeNdjsonLine(res, {
+      event: "error",
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
+  res.end();
+  return true;
+}
+
+function injectSwPluginIntentHint(messages) {
+  const hint = buildSwPluginIntentHint(messages);
+  if (!hint) return messages;
+  const idx = [...messages].reverse().findIndex((m) => m?.role === "user");
+  if (idx < 0) return messages;
+  const realIdx = messages.length - 1 - idx;
+  const next = [...messages];
+  next[realIdx] = {
+    ...next[realIdx],
+    content: `${next[realIdx].content}\n\n${hint}`,
+  };
+  return next;
+}
+
+async function swOpenThenExecuteCommand(documentPath, commandName) {
+  const openRes = await postJsonPluginBridge(SW_PLUGIN_BRIDGE_URL, {
+    action: "open_document",
+    documentPath,
+  });
+  if (!openRes?.success) {
+    return JSON.stringify({
+      ok: false,
+      step: "open_document",
+      documentPath,
+      commandName,
+      ...openRes,
+    });
+  }
+  const cmdRes = await postJsonPluginBridge(
+    SW_PLUGIN_BRIDGE_URL,
+    { action: "execute_command", commandName, suppressUserDialogs: true },
+    600_000,
+  );
+  return JSON.stringify({
+    ok: Boolean(cmdRes?.success),
+    step: "execute_command",
+    commandName,
+    documentPath,
+    open: openRes,
+    command: cmdRes,
+  });
+}
+
+async function swNewdrwForPartToolExec(documentPath) {
+  return swOpenThenExecuteCommand(documentPath, "newdrw");
+}
+
+async function swExportUnfoldForPartToolExec(documentPath) {
+  const pathArg = typeof documentPath === "string" ? documentPath.trim() : "";
+  if (pathArg) {
+    return swOpenThenExecuteCommand(pathArg, "exportdwg");
+  }
+  const cmdRes = await postJsonPluginBridge(
+    SW_PLUGIN_BRIDGE_URL,
+    { action: "execute_command", commandName: "exportdwg", suppressUserDialogs: true },
+    600_000,
+  );
+  return JSON.stringify({
+    ok: Boolean(cmdRes?.success),
+    step: "execute_command",
+    commandName: "exportdwg",
+    command: cmdRes,
+  });
+}
+
+function parseBridgeJson(toolContent) {
+  try {
+    return typeof toolContent === "string" ? JSON.parse(toolContent) : toolContent;
+  } catch {
+    return null;
+  }
+}
+
+function bridgeStepOk(payload) {
+  if (!payload || typeof payload !== "object") return false;
+  if (payload.ok === false) return false;
+  if (payload.command && payload.command.success === false) return false;
+  if (payload.open && payload.open.success === false) return false;
+  if (payload.success === false) return false;
+  return payload.ok === true || payload.success === true || Boolean(payload.command?.success);
+}
+
+function extractBridgeUserMessages(detail) {
+  if (!detail || typeof detail !== "object") return [];
+  const raw =
+    detail.userMessages ??
+    detail.command?.userMessages ??
+    detail.open?.userMessages ??
+    null;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((m) => String(m ?? "").trim()).filter(Boolean);
+}
+
+function buildPipelineStepEvent(step) {
+  return {
+    name: step.name,
+    ok: step.ok,
+    userMessages: extractBridgeUserMessages(step.detail),
+  };
+}
+
+function resolvePartSheetMetalPaths(partPath, outputFileName) {
+  const normalized = String(partPath ?? "").trim();
+  const partDir = path.dirname(normalized);
+  const ext = path.extname(normalized);
+  const partBase = path.basename(normalized, ext);
+  const sheetRoot = path.join(partDir, "钣金");
+  const engineeringFolder = path.join(sheetRoot, "工程图");
+  const slddrwPath = path.join(partDir, `${partBase}.slddrw`);
+  let mergedFileName =
+    typeof outputFileName === "string" && outputFileName.trim()
+      ? outputFileName.trim()
+      : `${partBase}_合并.dwg`;
+  if (!/\.dwg$/i.test(mergedFileName)) {
+    mergedFileName = `${mergedFileName}.dwg`;
+  }
+  const mergedDwgPath = path.join(sheetRoot, mergedFileName);
+  return { partDir, partBase, sheetRoot, engineeringFolder, slddrwPath, mergedDwgPath };
+}
+
+async function swPartSheetMetalPipelineToolExec(documentPath, outputFileName, onStepComplete) {
+  const partPath = String(documentPath ?? "").trim();
+  if (!/\.sldprt$/i.test(partPath)) {
+    return JSON.stringify({ ok: false, error: "documentPath 必须是 .sldprt 绝对路径" });
+  }
+
+  const paths = resolvePartSheetMetalPaths(partPath, outputFileName);
+  const steps = [];
+
+  const pushStep = (name, raw) => {
+    const parsed = parseBridgeJson(raw);
+    const step = { name, ok: bridgeStepOk(parsed), detail: parsed };
+    steps.push(step);
+    if (typeof onStepComplete === "function") {
+      onStepComplete(step);
+    }
+    return parsed;
+  };
+
+  pushStep("newdrw", await swOpenThenExecuteCommand(partPath, "newdrw"));
+  pushStep("exportdwg", await swOpenThenExecuteCommand(partPath, "exportdwg"));
+  pushStep("drw2dwg", await swOpenThenExecuteCommand(paths.slddrwPath, "drw2dwg"));
+
+  let mergeRes;
+  try {
+    mergeRes = await postJsonPluginBridge(
+      CAD_BRIDGE_URL,
+      {
+        action: "execute_command",
+        commandName: "mergedwg",
+        folderPath: paths.engineeringFolder,
+        outputPath: paths.mergedDwgPath,
+      },
+      600_000,
+    );
+  } catch (err) {
+    mergeRes = {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+  const mergeStep = {
+    name: "mergedwg",
+    ok: Boolean(mergeRes?.success),
+    detail: mergeRes,
+  };
+  steps.push(mergeStep);
+  if (typeof onStepComplete === "function") {
+    onStepComplete(mergeStep);
+  }
+
+  const failed = steps.filter((s) => !s.ok);
+  const mergedDwgPath =
+    typeof mergeRes?.outputPath === "string" && mergeRes.outputPath.trim()
+      ? mergeRes.outputPath.trim()
+      : paths.mergedDwgPath;
+
+  return JSON.stringify({
+    ok: failed.length === 0,
+    documentPath: partPath,
+    partBase: paths.partBase,
+    engineeringFolder: paths.engineeringFolder,
+    mergedDwgPath,
+    steps,
+    ...(failed.length
+      ? { failedSteps: failed.map((s) => s.name), hint: "某步失败时可单独重试对应 SW/CAD 命令。" }
+      : {}),
+  });
+}
+
+function userMessageWantsPartSheetMetalPipeline(text) {
+  const body = stripChatMessageIdPrefix(text);
+  return /钣金流程|出图展开合并|导出工程图.*合并|工程图.*展开.*合并|一键.*钣金|sheet\s*metal\s*pipeline/i.test(
+    body,
+  );
 }
 
 function injectAgentMemorySystem(messages, designNotesPrefix = "", memoryRhythmBlock = "") {
@@ -1172,11 +1795,62 @@ function mergeChatUsage(acc, raw) {
 }
 
 /** ReAct 单步工具执行（原 function calling 逻辑） */
+async function postJsonPluginBridge(baseUrl, payload, timeoutMs = 180_000) {
+  const raw = JSON.stringify(payload ?? {});
+  return new Promise((resolve, reject) => {
+    const target = new URL(`${baseUrl.replace(/\/$/, "")}/`);
+    const port =
+      target.port ||
+      (target.protocol === "https:" ? "443" : target.protocol === "http:" ? "80" : "");
+    const opt = {
+      hostname: target.hostname,
+      port: port ? Number(port) : 80,
+      path: "/",
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": String(Buffer.byteLength(raw, "utf8")),
+      },
+      timeout: timeoutMs,
+    };
+    const preq = httpRequest(opt, (pres) => {
+      const out = [];
+      pres.on("data", (c) => out.push(c));
+      pres.on("end", () => {
+        const buf = Buffer.concat(out);
+        let parsed;
+        try {
+          parsed = buf.length
+            ? JSON.parse(buf.toString("utf8"))
+            : { success: false, message: "空响应" };
+        } catch {
+          parsed = { success: false, message: "插件返回非 JSON" };
+        }
+        resolve(parsed);
+      });
+    });
+    preq.on("error", reject);
+    preq.write(raw);
+    preq.end();
+  });
+}
+
+function parseToolArgsJson(argsRaw) {
+  try {
+    const s = argsRaw != null ? String(argsRaw).trim() : "";
+    return s ? JSON.parse(s) : {};
+  } catch {
+    return null;
+  }
+}
+
 async function executeReActTool(storeRef, name, argsRaw) {
   const sideEffects = {
     clearChatContext: false,
     removeChatMessageIds: [],
     clientActions: [],
+    chatArtifacts: [],
+    extraToolTrace: [],
   };
   let store = storeRef.current;
 
@@ -1255,6 +1929,278 @@ async function executeReActTool(storeRef, name, argsRaw) {
       toolContent: await appendSessionWorkflowMdToolExec(argsRaw),
       sideEffects,
     };
+  }
+
+  if (name === "sw_open_document") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    const documentPath =
+      typeof parsed.documentPath === "string" ? parsed.documentPath.trim() : "";
+    if (!documentPath) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "documentPath 不能为空" }),
+        sideEffects,
+      };
+    }
+    try {
+      const bridgeRes = await postJsonPluginBridge(SW_PLUGIN_BRIDGE_URL, {
+        action: "open_document",
+        documentPath,
+      });
+      return { store, toolContent: JSON.stringify(bridgeRes), sideEffects };
+    } catch (err) {
+      return {
+        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        sideEffects,
+      };
+    }
+  }
+
+  if (name === "sw_execute_command") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    const commandName =
+      typeof parsed.commandName === "string" ? parsed.commandName.trim() : "";
+    if (!commandName) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "commandName 不能为空" }),
+        sideEffects,
+      };
+    }
+    try {
+      const bridgeRes = await postJsonPluginBridge(SW_PLUGIN_BRIDGE_URL, {
+        action: "execute_command",
+        commandName,
+        suppressUserDialogs: true,
+      }, 600_000);
+      return { store, toolContent: JSON.stringify(bridgeRes), sideEffects };
+    } catch (err) {
+      return {
+        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        sideEffects,
+      };
+    }
+  }
+
+  if (name === "sw_newdrw_for_part") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    const documentPath =
+      typeof parsed.documentPath === "string" ? parsed.documentPath.trim() : "";
+    if (!documentPath) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "documentPath 不能为空" }),
+        sideEffects,
+      };
+    }
+    try {
+      const toolContent = await swNewdrwForPartToolExec(documentPath);
+      return { store, toolContent, sideEffects };
+    } catch (err) {
+      return {
+        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        sideEffects,
+      };
+    }
+  }
+
+  if (name === "sw_export_unfold_for_part") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    const documentPath =
+      typeof parsed.documentPath === "string" ? parsed.documentPath.trim() : "";
+    try {
+      const toolContent = await swExportUnfoldForPartToolExec(documentPath);
+      return { store, toolContent, sideEffects };
+    } catch (err) {
+      return {
+        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        sideEffects,
+      };
+    }
+  }
+
+  if (name === "sw_read_part_drawing_dimensions") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    const search = typeof parsed.search === "string" ? parsed.search.trim() : "";
+    const limitRaw = Number(parsed.limit);
+    const limit =
+      Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 500) : 20;
+    try {
+      const bridgeRes = await postJsonPluginBridge(SW_PLUGIN_BRIDGE_URL, {
+        action: "read_part_drawing_dimensions",
+        search,
+        limit,
+      });
+      return { store, toolContent: JSON.stringify(bridgeRes), sideEffects };
+    } catch (err) {
+      return {
+        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        sideEffects,
+      };
+    }
+  }
+
+  if (name === "sw_part_sheet_metal_pipeline") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    const documentPath =
+      typeof parsed.documentPath === "string" ? parsed.documentPath.trim() : "";
+    if (!documentPath) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "documentPath 不能为空" }),
+        sideEffects,
+      };
+    }
+    const outputFileName =
+      typeof parsed.outputFileName === "string" ? parsed.outputFileName.trim() : "";
+    try {
+      const toolContent = await swPartSheetMetalPipelineToolExec(
+        documentPath,
+        outputFileName,
+      );
+      const result = parseBridgeJson(toolContent);
+      if (result?.mergedDwgPath) {
+        sideEffects.chatArtifacts.push({
+          path: result.mergedDwgPath,
+          label: path.basename(result.mergedDwgPath),
+          kind: "dwg",
+        });
+      }
+      sideEffects.extraToolTrace = buildSheetMetalPipelineStepToolTrace(result?.steps);
+      return { store, toolContent, sideEffects };
+    } catch (err) {
+      return {
+        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        sideEffects,
+      };
+    }
+  }
+
+  if (name === "cad_execute_command") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    const commandName =
+      typeof parsed.commandName === "string" ? parsed.commandName.trim() : "";
+    if (!commandName) {
+      return {
+        store,
+        toolContent: JSON.stringify({ ok: false, error: "commandName 不能为空" }),
+        sideEffects,
+      };
+    }
+    const body = { action: "execute_command", commandName };
+    if (typeof parsed.folderPath === "string" && parsed.folderPath.trim()) {
+      body.folderPath = parsed.folderPath.trim();
+    }
+    if (typeof parsed.outputPath === "string" && parsed.outputPath.trim()) {
+      body.outputPath = parsed.outputPath.trim();
+    }
+    if (typeof parsed.documentPath === "string" && parsed.documentPath.trim()) {
+      body.documentPath = parsed.documentPath.trim();
+    }
+    try {
+      const bridgeRes = await postJsonPluginBridge(CAD_BRIDGE_URL, body, 600_000);
+      if (
+        commandName.toLowerCase() === "mergedwg" &&
+        typeof bridgeRes?.outputPath === "string" &&
+        bridgeRes.outputPath.trim()
+      ) {
+        sideEffects.chatArtifacts.push({
+          path: bridgeRes.outputPath.trim(),
+          label: path.basename(bridgeRes.outputPath.trim()),
+          kind: "dwg",
+        });
+      }
+      return { store, toolContent: JSON.stringify(bridgeRes), sideEffects };
+    } catch (err) {
+      return {
+        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        sideEffects,
+      };
+    }
   }
 
   const { store: nextStore, toolContent } = await executeMemoryTool(store, name, argsRaw);
@@ -1696,6 +2642,64 @@ const server = createServer(async (req, res) => {
               parsed = {
                 success: false,
                 message: `CAXA 桥返回非 JSON（HTTP ${code}）`,
+              };
+            }
+            resolve({ code, parsed });
+          });
+        });
+        preq.on("error", reject);
+        preq.write(raw);
+        preq.end();
+      });
+      const status = result.code >= 400 ? result.code : 200;
+      json(res, status, result.parsed);
+    } catch (err) {
+      json(res, 502, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/cad-command-bridge") {
+    try {
+      const chunks = [];
+      for await (const chunk of req) {
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks);
+      const result = await new Promise((resolve, reject) => {
+        const target = new URL(`${CAD_BRIDGE_URL}/`);
+        const port =
+          target.port ||
+          (target.protocol === "https:" ? "443" : target.protocol === "http:" ? "80" : "");
+        const opt = {
+          hostname: target.hostname,
+          port: port ? Number(port) : 80,
+          path: "/",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(raw.length),
+          },
+          timeout: 600_000,
+        };
+        const preq = httpRequest(opt, (pres) => {
+          const out = [];
+          pres.on("data", (c) => out.push(c));
+          pres.on("end", () => {
+            const buf = Buffer.concat(out);
+            const code = pres.statusCode || 502;
+            let parsed;
+            try {
+              parsed = buf.length
+                ? JSON.parse(buf.toString("utf8"))
+                : { success: false, message: "空响应" };
+            } catch {
+              parsed = {
+                success: false,
+                message: `CAD 桥返回非 JSON（HTTP ${code}）`,
               };
             }
             resolve({ code, parsed });
@@ -2159,18 +3163,38 @@ const server = createServer(async (req, res) => {
       !plainCompletion && !DISABLE_AGENT_MEMORY_TOOLS
         ? buildMemoryMaintenanceRhythmPrompt(userTurns)
         : "";
-    const messages = noMemoryInject
+    let messages = noMemoryInject
       ? normalized
       : injectAgentMemorySystem(normalized, designNotesPrefix, memoryRhythmBlock);
+    if (
+      !noMemoryInject &&
+      !plainCompletion &&
+      !DISABLE_AGENT_MEMORY_TOOLS
+    ) {
+      messages = injectSwPluginIntentHint(messages);
+    }
     if (!messages.length) {
       json(res, 400, { error: "Request must include messages array." });
       return;
     }
 
+    if (body?.streamPipelineProgress === true) {
+      const streamed = await tryDirectSheetMetalPipelineStreamResponse(
+        res,
+        normalized,
+        plainCompletion,
+        noMemoryInject,
+      );
+      if (streamed) {
+        return;
+      }
+    }
+
     const result =
-      DISABLE_AGENT_MEMORY_TOOLS || plainCompletion
+      (await tryDirectSheetMetalPipelineResponse(normalized, plainCompletion, noMemoryInject)) ??
+      (DISABLE_AGENT_MEMORY_TOOLS || plainCompletion
         ? await completeChatPlain(messages)
-        : await completeChatWithMemoryTools(messages);
+        : await completeChatWithMemoryTools(messages));
 
     json(res, 200, {
       reply: result.reply,
@@ -2185,6 +3209,9 @@ const server = createServer(async (req, res) => {
         : {}),
       ...(Array.isArray(result.clientActions) && result.clientActions.length
         ? { clientActions: result.clientActions }
+        : {}),
+      ...(Array.isArray(result.chatArtifacts) && result.chatArtifacts.length
+        ? { chatArtifacts: result.chatArtifacts }
         : {}),
     });
   } catch (err) {

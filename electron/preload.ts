@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { ElectronApi } from "../src/electronApiTypes";
 
 const api: ElectronApi = {
@@ -15,6 +15,8 @@ const api: ElectronApi = {
   openFile: (options) => ipcRenderer.invoke("dialog:openFile", options ?? {}),
   openFiles: (options) =>
     ipcRenderer.invoke("dialog:openFiles", options ?? {}),
+  /** Electron 32+ 替代已移除的 File.path（须在 preload 中调用 webUtils） */
+  getPathForFile: (file) => webUtils.getPathForFile(file),
   openDirectory: (options) =>
     ipcRenderer.invoke("dialog:openDirectory", options ?? {}),
   saveFile: (options) => ipcRenderer.invoke("dialog:saveFile", options ?? {}),
@@ -32,6 +34,8 @@ const api: ElectronApi = {
     ipcRenderer.invoke("ptools-bridge:request", payload),
   caxaCommandBridge: (payload) =>
     ipcRenderer.invoke("caxa-bridge:request", payload),
+  cadCommandBridge: (payload) =>
+    ipcRenderer.invoke("cad-bridge:request", payload),
   swToolbarDrain: () => ipcRenderer.invoke("sw-toolbar:drain"),
   openDetachedWindow: (initialTab: string, options?: { autoReview?: boolean }) =>
     ipcRenderer.invoke(

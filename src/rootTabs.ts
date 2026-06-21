@@ -14,6 +14,7 @@ export type RootTab =
   | "swCommands"
   | "pythonCommands"
   | "caxaCommands"
+  | "cadCommands"
   | "pluginLog"
   | "imageVector";
 
@@ -34,6 +35,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "swCommands",
   "pythonCommands",
   "caxaCommands",
+  "cadCommands",
   "pluginLog",
 ];
 
@@ -54,6 +56,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   swCommands: "SW 命令",
   pythonCommands: "Python 命令",
   caxaCommands: "CAXA 命令",
+  cadCommands: "CAD 命令",
   pluginLog: "插件日志",
 };
 
