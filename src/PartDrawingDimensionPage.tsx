@@ -69,6 +69,7 @@ export default function PartDrawingDimensionPage() {
         row.filePath,
         row.drwPath,
         row.category,
+        row.materialDisplay,
         row.unfoldedDimension,
         row.massKg,
         row.assemblyPath,
@@ -276,6 +277,7 @@ export default function PartDrawingDimensionPage() {
                 <th>零件名</th>
                 <th>数量</th>
                 <th>类别</th>
+                <th>材质</th>
                 <th>质量(kg)</th>
                 <th>展开尺寸</th>
                 <th>表面积</th>
@@ -287,7 +289,7 @@ export default function PartDrawingDimensionPage() {
             <tbody>
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="topology-registry-empty-cell">
+                  <td colSpan={11} className="topology-registry-empty-cell">
                     {loading ? "加载中…" : "无匹配记录"}
                   </td>
                 </tr>
@@ -337,6 +339,7 @@ export default function PartDrawingDimensionPage() {
                       />
                     </td>
                     <td>{row.category || "—"}</td>
+                    <td>{row.materialDisplay || (row.isStainless ? "不锈钢" : "—")}</td>
                     <td>{row.massKg || "—"}</td>
                     <td>{row.unfoldedDimension || "—"}</td>
                     <td>{row.surfaceArea != null ? row.surfaceArea : "—"}</td>

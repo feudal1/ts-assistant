@@ -9,6 +9,8 @@ const api = {
   pathJoin: (...segments) => electron.ipcRenderer.invoke("path:join", segments),
   openFile: (options) => electron.ipcRenderer.invoke("dialog:openFile", options ?? {}),
   openFiles: (options) => electron.ipcRenderer.invoke("dialog:openFiles", options ?? {}),
+  /** Electron 32+ 替代已移除的 File.path（须在 preload 中调用 webUtils） */
+  getPathForFile: (file) => electron.webUtils.getPathForFile(file),
   openDirectory: (options) => electron.ipcRenderer.invoke("dialog:openDirectory", options ?? {}),
   saveFile: (options) => electron.ipcRenderer.invoke("dialog:saveFile", options ?? {}),
   getPath: (name) => electron.ipcRenderer.invoke("app:getPath", name),
@@ -20,6 +22,7 @@ const api = {
   swCommandBridge: (payload) => electron.ipcRenderer.invoke("sw-bridge:request", payload),
   ptoolsCommandBridge: (payload) => electron.ipcRenderer.invoke("ptools-bridge:request", payload),
   caxaCommandBridge: (payload) => electron.ipcRenderer.invoke("caxa-bridge:request", payload),
+  cadCommandBridge: (payload) => electron.ipcRenderer.invoke("cad-bridge:request", payload),
   swToolbarDrain: () => electron.ipcRenderer.invoke("sw-toolbar:drain"),
   openDetachedWindow: (initialTab, options) => electron.ipcRenderer.invoke(
     "window:openDetached",

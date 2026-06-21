@@ -77,6 +77,8 @@ function normalizeRow(raw: unknown): PartDrawingDimensionRow | null {
     if (Number.isFinite(n) && n > 0) thicknessMm = n;
   }
   const isStainless = o.isStainless === true || Number(o.isStainless) === 1;
+  const materialDisplay =
+    typeof o.materialDisplay === "string" ? o.materialDisplay : "";
   const massKgFromApi = typeof o.massKg === "string" ? o.massKg : "";
   const massKg =
     massKgFromApi ||
@@ -93,6 +95,7 @@ function normalizeRow(raw: unknown): PartDrawingDimensionRow | null {
     surfaceArea,
     thicknessMm,
     isStainless,
+    materialDisplay,
     massKg,
     quantity,
     assemblyPath: typeof o.assemblyPath === "string" ? o.assemblyPath : "",

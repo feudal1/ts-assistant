@@ -22,6 +22,7 @@ const ROOT_TAB_IDS = [
   "swCommands",
   "pythonCommands",
   "caxaCommands",
+  "cadCommands",
   "pluginLog"
 ];
 const ROOT_TAB_LABELS = {
@@ -41,6 +42,7 @@ const ROOT_TAB_LABELS = {
   swCommands: "SW 命令",
   pythonCommands: "Python 命令",
   caxaCommands: "CAXA 命令",
+  cadCommands: "CAD 命令",
   pluginLog: "插件日志"
 };
 function isRootTab(value) {
@@ -350,6 +352,10 @@ function ensurePartDrawingDimensionSchema(db) {
     db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_stainless INTEGER NOT NULL DEFAULT 0");
     modified = true;
   }
+  if (!partDrawingDbColumnExists(db, "material_display")) {
+    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN material_display TEXT");
+    modified = true;
+  }
   const removed = dedupePartDrawingDimensionsByFilePath(db);
   if (removed) {
     modified = true;
@@ -371,7 +377,7 @@ async function openPartDrawingDimensionDb(dbPath) {
   }
   return db;
 }
-function buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols) {
+function buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols, hasMaterialDisplayCol) {
   const cols = [
     "id",
     "part_name",
@@ -388,6 +394,9 @@ function buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols) {
   if (hasThicknessCols) {
     cols.push("thickness_mm", "is_stainless");
   }
+  if (hasMaterialDisplayCol) {
+    cols.push("material_display");
+  }
   if (hasAssemblyPath) {
     cols.push("assembly_path");
   }
@@ -400,7 +409,8 @@ function buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat) {
     `category LIKE '${pat}' COLLATE NOCASE`,
     `spec_dimension LIKE '${pat}' COLLATE NOCASE`,
     `unfolded_dimension LIKE '${pat}' COLLATE NOCASE`,
-    `source LIKE '${pat}' COLLATE NOCASE`
+    `source LIKE '${pat}' COLLATE NOCASE`,
+    `material_display LIKE '${pat}' COLLATE NOCASE`
   ];
   if (hasAssemblyPath) {
     clauses.push(`assembly_path LIKE '${pat}' COLLATE NOCASE`);
@@ -815,7 +825,12 @@ ipcMain.handle(
       try {
         const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
         const hasThicknessCols = partDrawingDbColumnExists(db, "thickness_mm");
-        const selectCols = buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols);
+        const hasMaterialDisplayCol = partDrawingDbColumnExists(db, "material_display");
+        const selectCols = buildPartDrawingRecentSelectCols(
+          hasAssemblyPath,
+          hasThicknessCols,
+          hasMaterialDisplayCol
+        );
         const mapRow = (values) => {
           const byName = {};
           const names = selectCols.split(",").map((s) => s.trim());
@@ -826,6 +841,7 @@ ipcMain.handle(
           const surfaceArea = byName.surface_area == null || byName.surface_area === "" ? null : Number(byName.surface_area);
           const thicknessMm = byName.thickness_mm == null || byName.thickness_mm === "" ? null : Number(byName.thickness_mm);
           const isStainless = Number(byName.is_stainless ?? 0) !== 0;
+          const materialDisplay = byName.material_display == null ? "" : String(byName.material_display);
           return {
             id: Number(byName.id),
             partName: String(byName.part_name ?? ""),
@@ -837,6 +853,7 @@ ipcMain.handle(
             surfaceArea,
             thicknessMm: thicknessMm != null && Number.isFinite(thicknessMm) && thicknessMm > 0 ? thicknessMm : null,
             isStainless,
+            materialDisplay,
             massKg: formatSheetMetalMassKgDisplay({
               quantity,
               thicknessMm: thicknessMm != null && Number.isFinite(thicknessMm) ? thicknessMm : null,
@@ -895,12 +912,14 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
   try {
     const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
     const hasThicknessCols = partDrawingDbColumnExists(db, "thickness_mm");
+    const hasMaterialDisplayCol = partDrawingDbColumnExists(db, "material_display");
     const selectCols = [
       "part_name",
       "quantity",
       "unfolded_dimension",
       "surface_area",
       ...hasThicknessCols ? ["thickness_mm", "is_stainless"] : [],
+      ...hasMaterialDisplayCol ? ["material_display"] : [],
       "category",
       "created_at",
       "source",
@@ -951,6 +970,7 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
           surfaceArea: surfaceAreaNum != null && Number.isFinite(surfaceAreaNum) && surfaceAreaNum > 0 ? surfaceAreaNum : null,
           isStainless
         }),
+        materialDisplay: hasMaterialDisplayCol && byName.material_display != null ? String(byName.material_display) : "",
         unfoldedDimension: String(byName.unfolded_dimension ?? ""),
         surfaceArea: byName.surface_area == null || byName.surface_area === "" ? "" : String(byName.surface_area),
         category: String(byName.category ?? ""),
@@ -993,6 +1013,7 @@ ipcMain.handle(
         { header: "零件号", key: "partName", width: 36 },
         { header: "数量", key: "quantity", width: 8 },
         { header: "质量(kg)", key: "massKg", width: 10 },
+        { header: "材质", key: "materialDisplay", width: 12 },
         { header: "展开尺寸", key: "unfoldedDimension", width: 16 },
         { header: "表面积", key: "surfaceArea", width: 10 },
         { header: "类别", key: "category", width: 12 },
@@ -1012,6 +1033,7 @@ ipcMain.handle(
           partName: row.partName,
           quantity: row.quantity,
           massKg: row.massKg,
+          materialDisplay: row.materialDisplay,
           unfoldedDimension: row.unfoldedDimension,
           surfaceArea: row.surfaceArea,
           category: row.category,
@@ -2102,7 +2124,8 @@ ipcMain.handle(
           const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
           const selectCols = buildPartDrawingRecentSelectCols(
             hasAssemblyPath,
-            partDrawingDbColumnExists(db, "thickness_mm")
+            partDrawingDbColumnExists(db, "thickness_mm"),
+            partDrawingDbColumnExists(db, "material_display")
           );
           const sql = `SELECT ${selectCols}
             FROM part_drawing_dimensions
@@ -2291,6 +2314,11 @@ function caxaPluginBridgePostUrl() {
   const base = (raw || "http://127.0.0.1:8791").replace(/\/$/, "");
   return `${base}/`;
 }
+function cadPluginBridgePostUrl() {
+  const raw = String(process.env.CAD_BRIDGE_URL ?? "").trim();
+  const base = (raw || "http://127.0.0.1:8792").replace(/\/$/, "");
+  return `${base}/`;
+}
 ipcMain.handle("caxa-bridge:request", async (_e, body) => {
   if (process.platform !== "win32") {
     return {
@@ -2321,6 +2349,41 @@ ipcMain.handle("caxa-bridge:request", async (_e, body) => {
   } catch (e) {
     const target = caxaPluginBridgePostUrl();
     const msg = e instanceof Error ? e.name === "AbortError" ? `CAXA 命令桥接超时（${target}）：请确认 CAXA 已启动且已 CRXLOAD mycaxa.crx，并在 CAXA 命令行执行 BridgeStatus。` : `无法连接 ${target}：${e.message}。请 CRXLOAD 最新 mycaxa.crx；若改端口请设 CAXA_BRIDGE_URL。` : String(e);
+    return { success: false, message: msg };
+  } finally {
+    clearTimeout(t);
+  }
+});
+ipcMain.handle("cad-bridge:request", async (_e, body) => {
+  if (process.platform !== "win32") {
+    return {
+      success: false,
+      message: "CAD 命令桥接仅在 Windows 上可用。"
+    };
+  }
+  const url = cadPluginBridgePostUrl();
+  const payload = JSON.stringify(body ?? {});
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), 18e4);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": String(Buffer.byteLength(payload, "utf8"))
+      },
+      body: payload,
+      signal: ac.signal
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const msg = typeof data.message === "string" && data.message ? data.message : `HTTP ${res.status}`;
+      return { success: false, message: msg };
+    }
+    return data;
+  } catch (e) {
+    const target = cadPluginBridgePostUrl();
+    const msg = e instanceof Error ? e.name === "AbortError" ? `CAD 命令桥接超时（${target}）：请确认 AutoCAD 已启动且已 NETLOAD cad_plugin。` : `无法连接 ${target}：${e.message}。请 NETLOAD cad_plugin；若改端口请设 CAD_BRIDGE_URL。` : String(e);
     return { success: false, message: msg };
   } finally {
     clearTimeout(t);

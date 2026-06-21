@@ -16,7 +16,8 @@ import {
 
 } from "./agentMemoryGraphStore";
 
-import type { ChatMessage } from "./aiChatShared";
+import type { ChatMessage, ChatArtifact, SheetMetalPipelineStep } from "./aiChatShared";
+import { artifactBubbleHeadline } from "./aiChatShared";
 
 import type { AiClientAction } from "./aiClientActions";
 
@@ -107,15 +108,38 @@ function chatMessageIdPrefix(id: string): string {
 
 function toApiRoleContent(m: ChatMessage): { role: "user" | "assistant"; content: string } {
   let body: string;
-  if (m.role === "sw") {
+  if (m.role === "artifact") {
+    const a = m.artifacts?.[0];
+    const path = a?.path?.trim() ?? "";
+    const headline = a ? artifactBubbleHeadline(a) : m.content.trim();
+    body = path
+      ? `${headline}\n路径：${path}`
+      : headline || m.content;
+  } else if (m.role === "sw") {
     body = m.content;
   } else if (m.role === "tool") {
     body = `【工具】\n${m.content}`;
+    if (m.llmContext?.trim()) {
+      body += `\n\n${m.llmContext.trim()}`;
+    }
+  } else if (m.role === "user" && m.filePaths?.length) {
+    body = m.content.includes("【附件路径】")
+      ? m.content
+      : `${m.content}\n\n【附件路径】\n${m.filePaths.map((p) => `- ${p}`).join("\n")}`;
   } else {
     body = m.content;
   }
+  if (m.llmContext?.trim() && m.role !== "tool") {
+    body = `${body}\n\n${m.llmContext.trim()}`;
+  }
   const role: "user" | "assistant" = m.role === "assistant" ? "assistant" : "user";
   return { role, content: chatMessageIdPrefix(m.id) + body };
+}
+
+function shouldIncludeMessageInLlmHistory(m: ChatMessage): boolean {
+  if (m.role === "sw") return false;
+  if (m.role === "tool") return Boolean(m.llmContext?.trim());
+  return true;
 }
 
 
@@ -128,6 +152,8 @@ export type RequestAssistantReplyOptions = {
   plainCompletion?: boolean;
   /** 不注入 Agent 记忆 / 伴侣等人格 system，用于独立场景（如昨日复盘）自带人设的 prompt */
   noMemoryInject?: boolean;
+  /** 钣金流程每步完成时回调（启用 streamPipelineProgress） */
+  onPipelineStep?: (step: SheetMetalPipelineStep) => void;
 };
 
 /** chat-proxy 透传上游 usage（多轮工具调用时为各轮之和） */
@@ -157,7 +183,150 @@ export type LlmToolTraceItem = {
   argsSnippet?: string;
   /** ReAct Thought 节选 */
   thought?: string;
+  /** 钣金流程单步（newdrw / exportdwg 等） */
+  pipelineStep?: boolean;
+  userMessages?: string[];
 };
+
+function parseToolTrace(raw: unknown): LlmToolTraceItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (x): x is Record<string, unknown> =>
+        x !== null && typeof x === "object" && typeof (x as { name?: unknown }).name === "string",
+    )
+    .map((x) => {
+      const name = String(x.name);
+      const argsSnippet = typeof x.argsSnippet === "string" ? x.argsSnippet : undefined;
+      const thought = typeof x.thought === "string" ? x.thought : undefined;
+      const pipelineStep = x.pipelineStep === true;
+      const userMessages = Array.isArray(x.userMessages)
+        ? x.userMessages.map((m) => String(m ?? "").trim()).filter(Boolean)
+        : undefined;
+      const base = pipelineStep ? { name, pipelineStep } : { name };
+      const withNotes =
+        userMessages?.length ? { ...base, userMessages } : base;
+      if (thought) {
+        return argsSnippet !== undefined
+          ? { ...withNotes, argsSnippet, thought }
+          : { ...withNotes, thought };
+      }
+      return argsSnippet !== undefined ? { ...withNotes, argsSnippet } : withNotes;
+    });
+}
+
+type ParsedChatProxyPayload = {
+  stripSource: string;
+  memoryStoreReplace: AgentMemoryStoreV1 | null;
+  apiBundle: AgentMemoryBundle | null;
+  clearChatContext: boolean;
+  removeChatMessageIds: string[];
+  toolTrace: LlmToolTraceItem[];
+  usage: ChatUsage | null;
+  clientActions: AiClientAction[];
+  chatArtifacts: ChatArtifact[];
+};
+
+function parseChatProxyPayload(data: Record<string, unknown>, fallbackText = ""): ParsedChatProxyPayload {
+  const memoryStoreReplace = parseAgentMemoryStorePayload(data);
+  const apiBundle = parseAgentMemoryFromApiPayload(data);
+  let stripSource = fallbackText.trim();
+  const reply = extractAssistantText(data);
+  if (reply != null && reply.trim() !== "") {
+    stripSource = reply.trim();
+  }
+  const rm = data.removeChatMessageIds;
+  return {
+    stripSource,
+    memoryStoreReplace,
+    apiBundle,
+    clearChatContext: data.clearChatContext === true,
+    removeChatMessageIds: Array.isArray(rm)
+      ? rm.filter((x): x is string => typeof x === "string" && x.length > 0)
+      : [],
+    toolTrace: parseToolTrace(data.toolTrace),
+    usage: parseChatUsage(data.usage),
+    clientActions: parseAiClientActions(data.clientActions),
+    chatArtifacts: parseChatArtifacts(data.chatArtifacts),
+  };
+}
+
+async function readNdjsonChatResponse(
+  res: Response,
+  onPipelineStep?: (step: SheetMetalPipelineStep) => void,
+): Promise<Record<string, unknown>> {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    throw new Error("流式响应不可用");
+  }
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let donePayload: Record<string, unknown> | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      if (obj.event === "pipelineStep" && obj.step && typeof obj.step === "object") {
+        const s = obj.step as { name?: unknown; ok?: unknown; userMessages?: unknown };
+        if (typeof s.name === "string") {
+          const userMessages = Array.isArray(s.userMessages)
+            ? s.userMessages
+                .map((m) => String(m ?? "").trim())
+                .filter(Boolean)
+            : undefined;
+          onPipelineStep?.({
+            name: s.name,
+            ok: s.ok !== false,
+            ...(userMessages?.length ? { userMessages } : {}),
+          });
+        }
+      } else if (obj.event === "done") {
+        donePayload = obj;
+      } else if (obj.event === "error") {
+        throw new Error(typeof obj.message === "string" ? obj.message : "钣金流程失败");
+      }
+    }
+  }
+
+  const tail = buffer.trim();
+  if (tail) {
+    const obj = JSON.parse(tail) as Record<string, unknown>;
+    if (obj.event === "done") {
+      donePayload = obj;
+    } else if (obj.event === "error") {
+      throw new Error(typeof obj.message === "string" ? obj.message : "钣金流程失败");
+    }
+  }
+
+  if (!donePayload) {
+    throw new Error("流式响应未收到完成事件");
+  }
+  return donePayload;
+}
+
+function parseChatArtifacts(raw: unknown): ChatArtifact[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChatArtifact[] = [];
+  for (const x of raw) {
+    if (!x || typeof x !== "object") continue;
+    const o = x as { path?: unknown; label?: unknown; kind?: unknown };
+    const p = typeof o.path === "string" ? o.path.trim() : "";
+    if (!p) continue;
+    out.push({
+      path: p,
+      label: typeof o.label === "string" ? o.label.trim() : undefined,
+      kind: o.kind === "dwg" || o.kind === "folder" ? o.kind : undefined,
+    });
+  }
+  return out;
+}
 
 export async function requestAssistantReply(
 
@@ -195,6 +364,10 @@ export async function requestAssistantReply(
 
   clientActions: AiClientAction[];
 
+  /** 流程产物（如合并 DWG），在对话气泡内展示打开/定位 */
+
+  chatArtifacts: ChatArtifact[];
+
 }> {
 
   const base = getChatApiUrl();
@@ -219,13 +392,15 @@ export async function requestAssistantReply(
 
       clientActions: [],
 
+      chatArtifacts: [],
+
     };
 
   }
 
 
 
-  const historyForLlm = history.filter((m) => m.role !== "sw" && m.role !== "tool");
+  const historyForLlm = history.filter(shouldIncludeMessageInLlmHistory);
 
   const payload: Record<string, unknown> = {
 
@@ -245,169 +420,82 @@ export async function requestAssistantReply(
   if (options?.noMemoryInject) {
     payload.noMemoryInject = true;
   }
+  if (options?.onPipelineStep) {
+    payload.streamPipelineProgress = true;
+  }
 
   const res = await fetch(base, {
-
     method: "POST",
-
     headers: { "Content-Type": "application/json" },
-
     body: JSON.stringify(payload),
-
   });
 
-  const rawText = await res.text();
+  const contentType = res.headers.get("content-type") ?? "";
+  const useNdjson = contentType.includes("ndjson");
 
   if (!res.ok) {
-
-    throw new Error(rawText || `HTTP ${res.status}`);
-
+    const errText = useNdjson ? "钣金流程请求失败" : await res.text();
+    if (!useNdjson) {
+      throw new Error(errText || `HTTP ${res.status}`);
+    }
+    throw new Error(errText || `HTTP ${res.status}`);
   }
 
-
-
-  let apiBundle: AgentMemoryBundle | null = null;
-
-  let memoryStoreReplace: AgentMemoryStoreV1 | null = null;
-
-  let clearChatContext = false;
-
-  let removeChatMessageIds: string[] = [];
-
-  let toolTrace: LlmToolTraceItem[] = [];
-
-  let usage: ChatUsage | null = null;
-
-  let clientActions: AiClientAction[] = [];
-
-  let stripSource = rawText.trim();
-
-
-
-  try {
-
-    const data = JSON.parse(rawText) as Record<string, unknown>;
-
-    memoryStoreReplace = parseAgentMemoryStorePayload(data);
-
-    apiBundle = parseAgentMemoryFromApiPayload(data);
-
-    if (data.clearChatContext === true) {
-
-      clearChatContext = true;
-
+  let parsed: ParsedChatProxyPayload;
+  if (useNdjson) {
+    const donePayload = await readNdjsonChatResponse(res, options?.onPipelineStep);
+    parsed = parseChatProxyPayload(donePayload);
+  } else {
+    const rawText = await res.text();
+    try {
+      parsed = parseChatProxyPayload(JSON.parse(rawText) as Record<string, unknown>, rawText);
+    } catch {
+      parsed = {
+        stripSource: rawText.trim(),
+        memoryStoreReplace: null,
+        apiBundle: null,
+        clearChatContext: false,
+        removeChatMessageIds: [],
+        toolTrace: [],
+        usage: null,
+        clientActions: [],
+        chatArtifacts: [],
+      };
     }
-
-    const rm = data.removeChatMessageIds;
-
-    if (Array.isArray(rm)) {
-
-      removeChatMessageIds = rm.filter((x): x is string => typeof x === "string" && x.length > 0);
-
-    }
-
-    const tt = data.toolTrace;
-
-    if (Array.isArray(tt)) {
-
-      toolTrace = tt
-
-        .filter(
-
-          (x): x is Record<string, unknown> =>
-
-            x !== null && typeof x === "object" && typeof (x as { name?: unknown }).name === "string",
-
-        )
-
-        .map((x) => {
-
-          const name = String(x.name);
-
-          const argsSnippet =
-
-            typeof x.argsSnippet === "string" ? x.argsSnippet : undefined;
-
-          const thought =
-
-            typeof x.thought === "string" ? x.thought : undefined;
-
-          if (thought) {
-
-            return argsSnippet !== undefined
-
-              ? { name, argsSnippet, thought }
-
-              : { name, thought };
-
-          }
-
-          return argsSnippet !== undefined ? { name, argsSnippet } : { name };
-
-        });
-
-    }
-
-    usage = parseChatUsage(data.usage);
-
-    clientActions = parseAiClientActions(data.clientActions);
-
-    const reply = extractAssistantText(data);
-
-    if (reply != null && reply.trim() !== "") {
-
-      stripSource = reply.trim();
-
-    }
-
-  } catch {
-
-    /* 非 JSON */
-
   }
 
-
+  const {
+    stripSource,
+    memoryStoreReplace,
+    apiBundle,
+    clearChatContext,
+    removeChatMessageIds,
+    toolTrace,
+    usage,
+    clientActions,
+    chatArtifacts,
+  } = parsed;
 
   const { displayText, bundle: textBundle } = stripMemoryMarkersFromAssistantText(stripSource);
-
-  const memoryBundle = memoryStoreReplace
-
-    ? null
-
-    : mergeBundles(apiBundle, textBundle);
-
+  const memoryBundle = memoryStoreReplace ? null : mergeBundles(apiBundle, textBundle);
   const trimmed = displayText.trim();
-
   const fallback =
-
     trimmed ||
-
     (memoryBundle || memoryStoreReplace
-
       ? "（已根据本轮对话更新「Agent 记忆图谱」）"
-
-      : rawText.trim());
+      : stripSource);
 
   return {
-
     displayText: fallback,
-
     memoryBundle,
-
     memoryStoreReplace,
-
     clearChatContext,
-
     removeChatMessageIds,
-
     toolTrace,
-
     usage,
-
     clientActions,
-
+    chatArtifacts,
   };
-
 }
 
 

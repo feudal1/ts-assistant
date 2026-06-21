@@ -59,6 +59,19 @@ export type CaxaCommandBridgeResult = {
   output?: string;
 };
 
+/** 与 cad_plugin CadCommandBridge HTTP 桥一致 */
+export type CadCommandBridgePayload = Record<string, unknown> & {
+  action: string;
+};
+
+export type CadCommandBridgeResult = {
+  success: boolean;
+  message: string;
+  commands?: unknown[];
+  activeDocumentPath?: string;
+  output?: string;
+};
+
 /** 与 ptools command_bridge 的 JSON 协议一致（SW 桥子集） */
 export type PtoolsCommandBridgePayload = Record<string, unknown> & {
   action: string;
@@ -144,6 +157,8 @@ export type SwCommandBridgeResult = {
   resolvedPartPath?: string;
   /** query_current_part_category_type：零件文件名（无扩展名） */
   resolvedPartName?: string;
+  /** 桥接抑制 SW 弹窗时收集的提示，由 TS 端 toast 展示 */
+  userMessages?: string[];
   commands?: unknown[];
   actions?: unknown[];
   equations?: unknown[];
@@ -229,6 +244,8 @@ export interface ElectronApi {
   pathJoin: (...segments: string[]) => Promise<string>;
   openFile: (options?: OpenFileDialogOptions) => Promise<string | null>;
   openFiles: (options?: OpenFileDialogOptions) => Promise<string[]>;
+  /** 拖放/选择器中的 File → 磁盘绝对路径（Electron 32+ 替代 File.path） */
+  getPathForFile: (file: File) => string;
   openDirectory: (options?: OpenDirectoryDialogOptions) => Promise<string | null>;
   saveFile: (options?: SaveFileDialogOptions) => Promise<string | null>;
   getPath: (name: AppPathName) => Promise<string>;
@@ -244,6 +261,10 @@ export interface ElectronApi {
   caxaCommandBridge: (
     payload: CaxaCommandBridgePayload,
   ) => Promise<CaxaCommandBridgeResult>;
+  /** 经主进程 HTTP 调用 AutoCAD cad_plugin 命令桥（默认 127.0.0.1:8792） */
+  cadCommandBridge: (
+    payload: CadCommandBridgePayload,
+  ) => Promise<CadCommandBridgeResult>;
   /** 从插件 HTTP 桥 POST /api/sw-command-drain（与 swCommandBridge 同基址、环境变量 SW_PLUGIN_BRIDGE_URL） */
   swToolbarDrain: () => Promise<string[]>;
   /** 应用数据目录下 app-cache，与浏览器存储隔离 */
