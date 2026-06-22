@@ -22,14 +22,9 @@ import { artifactBubbleHeadline } from "./aiChatShared";
 import type { AiClientAction } from "./aiClientActions";
 
 import { parseAiClientActions } from "./aiClientActions";
+import { getChatApiUrl } from "./chatProxyUrl";
 
-
-
-export function getChatApiUrl(): string {
-
-  return import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
-
-}
+export { getChatApiUrl } from "./chatProxyUrl";
 
 
 
@@ -154,6 +149,14 @@ export type RequestAssistantReplyOptions = {
   noMemoryInject?: boolean;
   /** 钣金流程每步完成时回调（启用 streamPipelineProgress） */
   onPipelineStep?: (step: SheetMetalPipelineStep) => void;
+  /** ReAct 每执行一个工具时回调 */
+  onToolTrace?: (item: LlmToolTraceItem) => void;
+  /** 流程产物（合并 DWG 等）就绪时回调 */
+  onChatArtifact?: (artifact: ChatArtifact) => void;
+  /** 助手 Final Answer 增量文本 */
+  onAssistantDelta?: (delta: string) => void;
+  /** 请求 chat-proxy NDJSON 流式进度（默认：提供了任一 on* 回调时自动开启） */
+  streamProgress?: boolean;
 };
 
 /** chat-proxy 透传上游 usage（多轮工具调用时为各轮之和） */
@@ -186,33 +189,39 @@ export type LlmToolTraceItem = {
   /** 钣金流程单步（newdrw / exportdwg 等） */
   pipelineStep?: boolean;
   userMessages?: string[];
+  partBase?: string;
 };
+
+function parseLlmToolTraceItem(x: Record<string, unknown>): LlmToolTraceItem | null {
+  if (typeof x.name !== "string") return null;
+  const name = String(x.name);
+  const argsSnippet = typeof x.argsSnippet === "string" ? x.argsSnippet : undefined;
+  const thought = typeof x.thought === "string" ? x.thought : undefined;
+  const pipelineStep = x.pipelineStep === true;
+  const userMessages = Array.isArray(x.userMessages)
+    ? x.userMessages.map((m) => String(m ?? "").trim()).filter(Boolean)
+    : undefined;
+  const partBase = typeof x.partBase === "string" ? x.partBase.trim() : undefined;
+  const base = pipelineStep ? { name, pipelineStep } : { name };
+  const withPart = partBase ? { ...base, partBase } : base;
+  const withNotes = userMessages?.length ? { ...withPart, userMessages } : withPart;
+  if (thought) {
+    return argsSnippet !== undefined
+      ? { ...withNotes, argsSnippet, thought }
+      : { ...withNotes, thought };
+  }
+  return argsSnippet !== undefined ? { ...withNotes, argsSnippet } : withNotes;
+}
 
 function parseToolTrace(raw: unknown): LlmToolTraceItem[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .filter(
-      (x): x is Record<string, unknown> =>
-        x !== null && typeof x === "object" && typeof (x as { name?: unknown }).name === "string",
+    .map((x) =>
+      x !== null && typeof x === "object"
+        ? parseLlmToolTraceItem(x as Record<string, unknown>)
+        : null,
     )
-    .map((x) => {
-      const name = String(x.name);
-      const argsSnippet = typeof x.argsSnippet === "string" ? x.argsSnippet : undefined;
-      const thought = typeof x.thought === "string" ? x.thought : undefined;
-      const pipelineStep = x.pipelineStep === true;
-      const userMessages = Array.isArray(x.userMessages)
-        ? x.userMessages.map((m) => String(m ?? "").trim()).filter(Boolean)
-        : undefined;
-      const base = pipelineStep ? { name, pipelineStep } : { name };
-      const withNotes =
-        userMessages?.length ? { ...base, userMessages } : base;
-      if (thought) {
-        return argsSnippet !== undefined
-          ? { ...withNotes, argsSnippet, thought }
-          : { ...withNotes, thought };
-      }
-      return argsSnippet !== undefined ? { ...withNotes, argsSnippet } : withNotes;
-    });
+    .filter((x): x is LlmToolTraceItem => x !== null);
 }
 
 type ParsedChatProxyPayload = {
@@ -251,9 +260,53 @@ function parseChatProxyPayload(data: Record<string, unknown>, fallbackText = "")
   };
 }
 
+function parsePipelineStepFromNdjson(raw: unknown): SheetMetalPipelineStep | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as { name?: unknown; ok?: unknown; partBase?: unknown; userMessages?: unknown };
+  if (typeof s.name !== "string") return null;
+  const userMessages = Array.isArray(s.userMessages)
+    ? s.userMessages.map((m) => String(m ?? "").trim()).filter(Boolean)
+    : undefined;
+  const partBase = typeof s.partBase === "string" ? s.partBase.trim() : undefined;
+  return {
+    name: s.name,
+    ok: s.ok !== false,
+    ...(partBase ? { partBase } : {}),
+    ...(userMessages?.length ? { userMessages } : {}),
+  };
+}
+
+type ChatNdjsonHandlers = {
+  onPipelineStep?: (step: SheetMetalPipelineStep) => void;
+  onToolTrace?: (item: LlmToolTraceItem) => void;
+  onChatArtifact?: (artifact: ChatArtifact) => void;
+  onAssistantDelta?: (delta: string) => void;
+};
+
+function handleChatNdjsonObject(obj: Record<string, unknown>, handlers: ChatNdjsonHandlers): void {
+  if (obj.event === "pipelineStep") {
+    const step = parsePipelineStepFromNdjson(obj.step);
+    if (step) handlers.onPipelineStep?.(step);
+    return;
+  }
+  if (obj.event === "toolTrace" && obj.item && typeof obj.item === "object") {
+    const item = parseLlmToolTraceItem(obj.item as Record<string, unknown>);
+    if (item) handlers.onToolTrace?.(item);
+    return;
+  }
+  if (obj.event === "chatArtifact" && obj.artifact && typeof obj.artifact === "object") {
+    const artifacts = parseChatArtifacts([obj.artifact]);
+    if (artifacts[0]) handlers.onChatArtifact?.(artifacts[0]);
+    return;
+  }
+  if (obj.event === "assistantDelta" && typeof obj.delta === "string" && obj.delta) {
+    handlers.onAssistantDelta?.(obj.delta);
+  }
+}
+
 async function readNdjsonChatResponse(
   res: Response,
-  onPipelineStep?: (step: SheetMetalPipelineStep) => void,
+  handlers: ChatNdjsonHandlers = {},
 ): Promise<Record<string, unknown>> {
   const reader = res.body?.getReader();
   if (!reader) {
@@ -273,24 +326,12 @@ async function readNdjsonChatResponse(
       const trimmed = line.trim();
       if (!trimmed) continue;
       const obj = JSON.parse(trimmed) as Record<string, unknown>;
-      if (obj.event === "pipelineStep" && obj.step && typeof obj.step === "object") {
-        const s = obj.step as { name?: unknown; ok?: unknown; userMessages?: unknown };
-        if (typeof s.name === "string") {
-          const userMessages = Array.isArray(s.userMessages)
-            ? s.userMessages
-                .map((m) => String(m ?? "").trim())
-                .filter(Boolean)
-            : undefined;
-          onPipelineStep?.({
-            name: s.name,
-            ok: s.ok !== false,
-            ...(userMessages?.length ? { userMessages } : {}),
-          });
-        }
-      } else if (obj.event === "done") {
+      if (obj.event === "done") {
         donePayload = obj;
       } else if (obj.event === "error") {
-        throw new Error(typeof obj.message === "string" ? obj.message : "钣金流程失败");
+        throw new Error(typeof obj.message === "string" ? obj.message : "对话流式请求失败");
+      } else {
+        handleChatNdjsonObject(obj, handlers);
       }
     }
   }
@@ -301,7 +342,9 @@ async function readNdjsonChatResponse(
     if (obj.event === "done") {
       donePayload = obj;
     } else if (obj.event === "error") {
-      throw new Error(typeof obj.message === "string" ? obj.message : "钣金流程失败");
+      throw new Error(typeof obj.message === "string" ? obj.message : "对话流式请求失败");
+    } else {
+      handleChatNdjsonObject(obj, handlers);
     }
   }
 
@@ -401,17 +444,21 @@ export async function requestAssistantReply(
 
 
   const historyForLlm = history.filter(shouldIncludeMessageInLlmHistory);
+  const lastInHistory = historyForLlm[historyForLlm.length - 1];
+  const userTextTrimmed = userText.trim();
+  const userTurnAlreadyInHistory =
+    Boolean(userTextTrimmed) &&
+    lastInHistory?.role === "user" &&
+    (lastInHistory.content.trim() === userTextTrimmed ||
+      lastInHistory.content.includes(userTextTrimmed));
 
   const payload: Record<string, unknown> = {
-
     messages: [
-
       ...historyForLlm.map((m) => toApiRoleContent(m)),
-
-      { role: "user" as const, content: userText },
-
+      ...(userTurnAlreadyInHistory
+        ? []
+        : [{ role: "user" as const, content: userText }]),
     ],
-
   };
 
   if (options?.plainCompletion) {
@@ -420,7 +467,14 @@ export async function requestAssistantReply(
   if (options?.noMemoryInject) {
     payload.noMemoryInject = true;
   }
-  if (options?.onPipelineStep) {
+  const wantsStream =
+    options?.streamProgress === true ||
+    Boolean(options?.onPipelineStep) ||
+    Boolean(options?.onToolTrace) ||
+    Boolean(options?.onChatArtifact) ||
+    Boolean(options?.onAssistantDelta);
+  if (wantsStream) {
+    payload.streamProgress = true;
     payload.streamPipelineProgress = true;
   }
 
@@ -431,19 +485,33 @@ export async function requestAssistantReply(
   });
 
   const contentType = res.headers.get("content-type") ?? "";
-  const useNdjson = contentType.includes("ndjson");
 
   if (!res.ok) {
-    const errText = useNdjson ? "钣金流程请求失败" : await res.text();
-    if (!useNdjson) {
-      throw new Error(errText || `HTTP ${res.status}`);
+    const errText = await res.text();
+    let message = errText || `HTTP ${res.status}`;
+    try {
+      const errJson = JSON.parse(errText) as { error?: unknown; message?: unknown };
+      if (typeof errJson.error === "string" && errJson.error.trim()) {
+        message = errJson.error.trim();
+      } else if (typeof errJson.message === "string" && errJson.message.trim()) {
+        message = errJson.message.trim();
+      }
+    } catch {
+      /* 非 JSON 错误体，沿用原文 */
     }
-    throw new Error(errText || `HTTP ${res.status}`);
+    throw new Error(message);
   }
+
+  const useNdjson = contentType.includes("ndjson") || wantsStream;
 
   let parsed: ParsedChatProxyPayload;
   if (useNdjson) {
-    const donePayload = await readNdjsonChatResponse(res, options?.onPipelineStep);
+    const donePayload = await readNdjsonChatResponse(res, {
+      onPipelineStep: options?.onPipelineStep,
+      onToolTrace: options?.onToolTrace,
+      onChatArtifact: options?.onChatArtifact,
+      onAssistantDelta: options?.onAssistantDelta,
+    });
     parsed = parseChatProxyPayload(donePayload);
   } else {
     const rawText = await res.text();

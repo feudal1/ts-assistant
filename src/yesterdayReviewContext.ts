@@ -66,7 +66,7 @@ export function formatYesterdayReviewForLlm(snapshot: YesterdayReviewSnapshot): 
 
   return [
     `【昨日复盘】复盘区间：${snapshot.reviewPeriodLabel}`,
-    "（以下出图/拓扑/流程变化均已过滤：仅含绝对路径中带「订单」或「散件」的订单文件夹内记录）",
+    "（以下出图/拓扑/流程变化均已过滤：仅含绝对路径中带「订单」「散件」或「打包机」的业务文件夹内记录）",
     "",
     `## 新增出图/尺寸记录（${snapshot.newPartDrawingRows.length} 条，按文件夹）`,
     partLines,

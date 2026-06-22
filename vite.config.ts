@@ -54,7 +54,12 @@ export default defineConfig(({ mode }) => ({
   base: "./",
   /** 开发态：SW API 经 chat-proxy(8787)；插件日志直连插件 HTTP(8789)，仅 npm run dev 时也可看日志 */
   server: {
+    host: true,
     proxy: {
+      "/api/access-info": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
       "/api/sw-plugin-log": {
         target: "http://127.0.0.1:8789",
         changeOrigin: true,
@@ -107,6 +112,14 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
       },
       "/api/chat": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/chat-upload": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/chat-artifact": {
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
       },

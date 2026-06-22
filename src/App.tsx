@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getElectronApi } from "./electronApi";
+import { getElectronApi, isElectron } from "./electronApi";
 import { consumeYesterdayReviewDailyPopupAction } from "./yesterdayReviewDailyPopup";
 import YesterdayReviewPage from "./YesterdayReviewPage";
 import AiChatPage from "./AiChatPage";
@@ -19,6 +19,7 @@ import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import TopologyRegistryPage from "./TopologyRegistryPage";
 import WorkflowHallPage from "./WorkflowHallPage";
+import AboutPage from "./AboutPage";
 import {
   ROOT_TAB_IDS,
   ROOT_TAB_LABELS,
@@ -127,6 +128,9 @@ export default function App() {
               }
               onPointerDown={onTabPointerDown(id)}
               onPointerMove={onTabPointerMove}
+              onClick={() => {
+                if (!isElectron()) selectTab(id);
+              }}
               onPointerUp={(event) =>
                 onTabPointerUp(event, () => selectTab(id))
               }
@@ -198,6 +202,8 @@ export default function App() {
           <CadCommandsPage />
         ) : tab === "pluginLog" ? (
           <SwPluginLogPage />
+        ) : tab === "about" ? (
+          <AboutPage />
         ) : null}
       </main>
       {!detachedLayout ? <SwBridgeToast /> : null}

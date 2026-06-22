@@ -89,6 +89,7 @@ export function useRootTabDragPopout() {
     (event: React.PointerEvent<HTMLButtonElement>, selectTab: () => void) => {
       const session = sessionRef.current;
       if (!session) {
+        selectTab();
         return;
       }
 

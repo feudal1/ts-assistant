@@ -16,7 +16,8 @@ export type RootTab =
   | "caxaCommands"
   | "cadCommands"
   | "pluginLog"
-  | "imageVector";
+  | "imageVector"
+  | "about";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
@@ -37,6 +38,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "caxaCommands",
   "cadCommands",
   "pluginLog",
+  "about",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
@@ -58,6 +60,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   caxaCommands: "CAXA 命令",
   cadCommands: "CAD 命令",
   pluginLog: "插件日志",
+  about: "关于",
 };
 
 export function isRootTab(value: string): value is RootTab {

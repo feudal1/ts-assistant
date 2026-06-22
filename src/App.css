@@ -708,6 +708,12 @@ body {
   display: inline-flex;
   gap: 4px;
   flex-shrink: 0;
+  align-items: center;
+}
+
+.chat-artifact-open-error {
+  font-size: 12px;
+  color: #cf1322;
 }
 
 .btn--xs {
@@ -3330,4 +3336,123 @@ ul.mate-annotation-entities {
   font-size: 13px;
   color: #86909c;
   white-space: nowrap;
+}
+
+.about-page h2 {
+  margin: 0;
+}
+
+.about-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.about-card h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+.about-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.about-card-head h3 {
+  margin: 0;
+}
+
+.about-card--hint ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.about-steps li + li {
+  margin-top: 6px;
+}
+
+.about-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.about-table th {
+  width: 140px;
+  padding: 8px 10px 8px 0;
+  text-align: left;
+  vertical-align: top;
+  color: #4e5969;
+  font-weight: 600;
+}
+
+.about-table td {
+  padding: 8px 0;
+  vertical-align: top;
+}
+
+.about-url-list,
+.about-chip-list,
+.about-service-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.about-url-list li,
+.about-chip-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.about-url {
+  word-break: break-all;
+  background: #f7f8fa;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.about-inline-code {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 12px;
+  background: #f7f8fa;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.about-copy-btn {
+  padding: 2px 8px;
+  font-size: 12px;
+  border: 1px solid #e5e6eb;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.about-copy-btn:hover {
+  background: #f2f3f5;
+}
+
+.about-muted {
+  color: #86909c;
+}
+
+.about-error {
+  margin: 0 0 10px;
+  color: #d4380d;
+  font-size: 13px;
+}
+
+.about-service-list li + li {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #f0f0f0;
 }
