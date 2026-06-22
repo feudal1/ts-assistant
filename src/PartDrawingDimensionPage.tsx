@@ -197,7 +197,7 @@ export default function PartDrawingDimensionPage() {
         <div>
           <h1 className="part-drawing-title">出图尺寸记录</h1>
           <p className="part-drawing-subtitle">
-            每次生成工程图（new_drw / new_drw_cnc）写入 SQLite：展开尺寸、表面积、板厚、质量（表面积×板厚×密度）与出图时间。数量来自 BOM「数量」属性，缺省为 1，可在下表直接修改。
+            每次生成工程图（new_drw / new_drw_cnc）写入 SQLite：展开尺寸、表面积、板厚、质量（表面积×板厚×密度）与出图时间。仅记录路径含「散件」「订单」或「打包机」的零件。数量来自 BOM「数量」属性，缺省为 1，可在下表直接修改。
           </p>
         </div>
         <div className="part-drawing-actions">

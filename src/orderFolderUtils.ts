@@ -1,8 +1,8 @@
 /** 与主进程 `mkdirUniqueChild` 中文件夹名规则保持一致 */
 export const DEFAULT_ORDER_ROOT_DIR = "E:\\cqh\\图纸\\订单";
 
-/** 昨日复盘等场景：只统计绝对路径中含以下标记的订单/散件目录 */
-export const ORDER_SCOPE_PATH_MARKERS = ["订单", "散件"] as const;
+/** 昨日复盘等场景：只统计绝对路径中含以下标记的业务目录（订单 / 散件 / 打包机） */
+export const ORDER_SCOPE_PATH_MARKERS = ["订单", "散件", "打包机"] as const;
 
 const INVALID_WIN_FILE_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
 
@@ -25,14 +25,10 @@ export function pathLeafName(fullPath: string): string {
 
 function isOrderScopeAnchorSegment(segment: string): boolean {
   const seg = String(segment ?? "");
-  return (
-    seg === "订单" ||
-    seg === "散件" ||
-    ORDER_SCOPE_PATH_MARKERS.some((marker) => seg.includes(marker))
-  );
+  return ORDER_SCOPE_PATH_MARKERS.some((marker) => seg === marker || seg.includes(marker));
 }
 
-/** 绝对路径是否落在「订单 / 散件」业务目录树下 */
+/** 绝对路径是否落在「订单 / 散件 / 打包机」业务目录树下 */
 export function isOrderScopedAbsolutePath(fullPath: string): boolean {
   const p = String(fullPath ?? "").trim();
   if (!p) return false;
@@ -40,8 +36,8 @@ export function isOrderScopedAbsolutePath(fullPath: string): boolean {
 }
 
 /**
- * 从零件/Excel 等绝对路径解析订单项目文件夹（锚点「订单|散件」的下一级目录）。
- * 例：E:\\cqh\\图纸\\订单\\项目A\\part.SLDPRT → E:\\cqh\\图纸\\订单\\项目A
+ * 从零件/Excel 等绝对路径解析业务项目文件夹（锚点「订单|散件|打包机」的下一级目录）。
+ * 例：E:\\cqh-图纸\\订单\\项目A\\part.SLDPRT → E:\\cqh-图纸\\订单\\项目A
  */
 export function resolveOrderFolderFromAbsolutePath(fullPath: string): string | null {
   const raw = String(fullPath ?? "").trim();

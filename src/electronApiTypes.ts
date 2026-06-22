@@ -251,6 +251,10 @@ export interface ElectronApi {
   getPath: (name: AppPathName) => Promise<string>;
   openPath: (filePath: string) => Promise<string | null>;
   showItemInFolder: (fullPath: string) => Promise<void>;
+  /** Windows：将磁盘文件复制到剪贴板（可粘贴到资源管理器等） */
+  copyFilesToClipboard: (
+    filePaths: string[],
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   /** 经主进程 HTTP 调用 SolidWorks 插件命令桥（仅 Windows；默认 127.0.0.1:8789） */
   swCommandBridge: (payload: SwCommandBridgePayload) => Promise<SwCommandBridgeResult>;
   /** 经主进程 HTTP 调用 ptools Python 命令桥（默认 127.0.0.1:8790） */

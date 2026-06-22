@@ -16,6 +16,7 @@ const api = {
   getPath: (name) => electron.ipcRenderer.invoke("app:getPath", name),
   openPath: (filePath) => electron.ipcRenderer.invoke("shell:openPath", filePath),
   showItemInFolder: (fullPath) => electron.ipcRenderer.invoke("shell:showItemInFolder", fullPath),
+  copyFilesToClipboard: (filePaths) => electron.ipcRenderer.invoke("shell:copyFilesToClipboard", filePaths),
   readAppCacheKey: (key) => electron.ipcRenderer.invoke("app-cache:read", key),
   writeAppCacheKey: (key, content) => electron.ipcRenderer.invoke("app-cache:write", key, content),
   removeAppCacheKey: (key) => electron.ipcRenderer.invoke("app-cache:remove", key),

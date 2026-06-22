@@ -1,4 +1,5 @@
 import { readAppCache, writeAppCache } from "./appLocalCache";
+import { getElectronApi } from "./electronApi";
 
 /** 与 AiChatPage 原 STORAGE_KEY 一致 */
 export const AI_CHAT_STORAGE_KEY = "work_project_ai_chat_v1";
@@ -53,6 +54,8 @@ export type ChatArtifact = {
 export type SheetMetalPipelineStep = {
   name: string;
   ok: boolean;
+  /** 多钣金件时标识当前零件（不含扩展名） */
+  partBase?: string;
   /** 插件在抑制弹窗模式下回传的用户提示（原 SendMsgToUser 内容） */
   userMessages?: string[];
 };
@@ -62,11 +65,14 @@ export const SHEET_METAL_PIPELINE_STEP_LABELS: Record<string, string> = {
   exportdwg: "导出展开 (exportdwg)",
   drw2dwg: "工程图转 DWG (drw2dwg)",
   mergedwg: "CAD 合并 DWG (mergedwg)",
+  close_sw_docs: "关闭 SW 文档 (slddrw/sldprt)",
+  close_cad_dwg: "关闭 CAD 图纸 (dwg)",
 };
 
 export function formatSheetMetalPipelineStepBubble(step: SheetMetalPipelineStep): string {
   const label = SHEET_METAL_PIPELINE_STEP_LABELS[step.name] ?? step.name;
-  return `【钣金流程】${label}\n状态：${step.ok ? "成功" : "失败"}`;
+  const partHint = step.partBase?.trim() ? `\n零件：${step.partBase.trim()}` : "";
+  return `【钣金流程】${label}${partHint}\n状态：${step.ok ? "成功" : "失败"}`;
 }
 
 /** 插件抑制弹窗时的提示，仅写入 LLM 上下文 */
@@ -89,6 +95,20 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(t);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 将磁盘文件放入剪贴板（Electron/Windows）；失败时返回 false，不复制路径文本。 */
+export async function copyFileToClipboard(filePath: string): Promise<boolean> {
+  const p = filePath.trim();
+  if (!p) return false;
+  const api = getElectronApi();
+  if (!api?.copyFilesToClipboard) return false;
+  try {
+    const res = await api.copyFilesToClipboard([p]);
+    return res.ok;
   } catch {
     return false;
   }

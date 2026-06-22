@@ -1,5 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } from "electron";
 import { existsSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -23,7 +25,8 @@ const ROOT_TAB_IDS = [
   "pythonCommands",
   "caxaCommands",
   "cadCommands",
-  "pluginLog"
+  "pluginLog",
+  "about"
 ];
 const ROOT_TAB_LABELS = {
   chat: "AI 对话",
@@ -43,7 +46,8 @@ const ROOT_TAB_LABELS = {
   pythonCommands: "Python 命令",
   caxaCommands: "CAXA 命令",
   cadCommands: "CAD 命令",
-  pluginLog: "插件日志"
+  pluginLog: "插件日志",
+  about: "关于"
 };
 function isRootTab(value) {
   return ROOT_TAB_IDS.includes(value);
@@ -243,10 +247,10 @@ function parsedRowsToWorkflowItems(exportId, parsed, existingStatuses) {
     };
   });
 }
-const ORDER_SCOPE_PATH_MARKERS = ["订单", "散件"];
+const ORDER_SCOPE_PATH_MARKERS = ["订单", "散件", "打包机"];
 function isOrderScopeAnchorSegment(segment) {
   const seg = String(segment ?? "");
-  return seg === "订单" || seg === "散件" || ORDER_SCOPE_PATH_MARKERS.some((marker) => seg.includes(marker));
+  return ORDER_SCOPE_PATH_MARKERS.some((marker) => seg === marker || seg.includes(marker));
 }
 function isOrderScopedAbsolutePath(fullPath) {
   const p = String(fullPath ?? "").trim();
@@ -779,6 +783,44 @@ ipcMain.handle("shell:openPath", async (_e, targetPath) => {
 });
 ipcMain.handle("shell:showItemInFolder", (_e, fullPath) => {
   shell.showItemInFolder(resolveSafePath(String(fullPath)));
+});
+const execFileAsync = promisify(execFile);
+async function copyFilesToClipboardWin(filePaths) {
+  const safePaths = filePaths.map((p) => resolveSafePath(String(p).trim())).filter((p) => p.length > 0 && existsSync(p));
+  if (safePaths.length === 0) {
+    throw new Error("文件不存在或路径无效");
+  }
+  const addLines = safePaths.map((p) => {
+    const esc = p.replace(/'/g, "''");
+    return `$coll.Add('${esc}')`;
+  }).join("\n");
+  const ps = [
+    "Add-Type -AssemblyName System.Windows.Forms",
+    "$coll = New-Object System.Collections.Specialized.StringCollection",
+    addLines,
+    "[System.Windows.Forms.Clipboard]::SetFileDropList($coll)"
+  ].join("\n");
+  await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-STA", "-Command", ps],
+    { windowsHide: true }
+  );
+}
+ipcMain.handle("shell:copyFilesToClipboard", async (_e, filePaths) => {
+  const list = Array.isArray(filePaths) ? filePaths.map((p) => String(p ?? "").trim()).filter(Boolean) : [];
+  if (list.length === 0) {
+    return { ok: false, error: "未指定文件" };
+  }
+  try {
+    if (process.platform === "win32") {
+      await copyFilesToClipboardWin(list);
+      return { ok: true };
+    }
+    return { ok: false, error: "当前平台不支持复制文件到剪贴板" };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: msg };
+  }
 });
 ipcMain.handle("app-cache:read", async (_e, key) => {
   const filePath = appCacheFilePath(String(key));

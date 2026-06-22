@@ -7,6 +7,7 @@ import {
   formatSheetMetalPipelineStepBubble,
   buildSheetMetalStepLlmContext,
   artifactBubbleHeadline,
+  copyFileToClipboard,
   copyTextToClipboard,
   userMessageWantsPartSheetMetalPipeline,
   loadChatMessagesFromCache,
@@ -22,12 +23,14 @@ import {
   type LlmToolTraceItem,
   type ChatUsage,
 } from "./chatAssistantReply";
+import { getChatHistoryApiUrl, getChatArtifactDownloadUrl, uploadChatAttachmentFiles } from "./chatProxyUrl";
 import { applyAiClientActions } from "./aiClientActions";
+import { executeCadBridgeCommand } from "./cadCommandRegistry";
 import { getElectronApi, getFilePathFromDrag, isElectron } from "./electronApi";
 
 export type { ChatMessage } from "./aiChatShared";
 
-const CHAT_HISTORY_API_URL = import.meta.env.VITE_CHAT_HISTORY_API_URL?.trim() ?? "";
+const CHAT_API_URL = getChatApiUrl();
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
 
 type ChatHistoryPayload = {
@@ -36,32 +39,17 @@ type ChatHistoryPayload = {
   messages: ChatMessage[];
 };
 
-function getChatHistoryApiUrl(): string {
-  if (CHAT_HISTORY_API_URL) {
-    return CHAT_HISTORY_API_URL;
-  }
-  if (!CHAT_API_URL) {
-    return "";
-  }
-  return CHAT_API_URL.replace(/\/api\/chat$/i, "/api/chat-history");
-}
-
-const CHAT_API_URL = getChatApiUrl();
-
-/** 从服务器拉到的对话与本地合并：保留尚未同步到 chat-history 的 SolidWorks 行，避免整表替换把它们冲掉。 */
-function mergeRemoteChatWithLocalSw(
-  prev: ChatMessage[],
-  remote: ChatMessage[],
+/** 合并远端/缓存与当前界面：保留本地尚未出现在 incoming 里的消息（含刚发送的用户句与助手回复）。 */
+function mergeChatMessageLists(
+  incoming: ChatMessage[],
+  local: ChatMessage[],
 ): ChatMessage[] {
-  if (remote.length === 0 && prev.length > 0) {
-    return prev;
+  if (incoming.length === 0 && local.length > 0) {
+    return local;
   }
-  const remoteIds = new Set(remote.map((m) => m.id));
-  const extraSw = prev.filter(
-    (m) =>
-      (m.role === "sw" || m.role === "tool" || m.role === "artifact") && !remoteIds.has(m.id),
-  );
-  return [...remote, ...extraSw].sort((a, b) => a.createdAt - b.createdAt);
+  const incomingIds = new Set(incoming.map((m) => m.id));
+  const localOnly = local.filter((m) => !incomingIds.has(m.id));
+  return [...incoming, ...localOnly].sort((a, b) => a.createdAt - b.createdAt);
 }
 
 function placeholderReply(): string {
@@ -91,6 +79,18 @@ function formatUserMessageForApi(text: string, filePaths: string[]): string {
   const lines = filePaths.map((p) => `- ${p}`).join("\n");
   const block = `【附件路径】\n${lines}`;
   return body ? `${body}\n\n${block}` : block;
+}
+
+function filterChatDropFiles(files: FileList | File[]): File[] {
+  const out: File[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const f = files[i];
+    const name = f.name.trim();
+    const ext = name.includes(".") ? name.slice(name.lastIndexOf(".")).toLowerCase() : "";
+    if (ext && !CHAT_DROP_EXTENSIONS.has(ext)) continue;
+    out.push(f);
+  }
+  return out;
 }
 
 function extractPathsFromFileList(files: FileList | File[]): string[] {
@@ -157,6 +157,39 @@ function createArtifactMessage(artifact: ChatArtifact, tsBase: number, index: nu
   };
 }
 
+function toolTraceDedupeKey(tr: LlmToolTraceItem): string {
+  if (tr.pipelineStep) {
+    return `pipeline:${tr.partBase ?? ""}:${tr.name}`;
+  }
+  return `tool:${tr.name}:${tr.argsSnippet ?? ""}:${tr.thought ?? ""}`;
+}
+
+function createToolTraceMessage(tr: LlmToolTraceItem, tsBase: number, index: number): ChatMessage {
+  if (tr.pipelineStep) {
+    return createPipelineStepMessage(
+      {
+        name: tr.name,
+        ok: tr.argsSnippet !== "失败",
+        ...(tr.partBase ? { partBase: tr.partBase } : {}),
+        ...(tr.userMessages?.length ? { userMessages: tr.userMessages } : {}),
+      },
+      tsBase,
+      index,
+    );
+  }
+  return {
+    id: `${tsBase}-tool-${index}-${Math.random().toString(36).slice(2, 9)}`,
+    role: "tool" as const,
+    content: formatLlmToolBubble(tr),
+    createdAt: tsBase + index,
+  };
+}
+
+function isDwgChatArtifact(artifact: ChatArtifact): boolean {
+  if (artifact.kind === "dwg") return true;
+  return /\.dwg$/i.test(artifact.path.trim());
+}
+
 function ChatArtifactBubble({ message }: { message: ChatMessage }) {
   const artifact = message.artifacts?.[0];
   if (!artifact) {
@@ -164,12 +197,53 @@ function ChatArtifactBubble({ message }: { message: ChatMessage }) {
   }
   const label = artifact.label?.trim() || artifact.path.split(/[/\\]/).pop() || artifact.path;
   const [copied, setCopied] = useState(false);
+  const [openError, setOpenError] = useState("");
+
+  const copyArtifactPath = useCallback(async () => {
+    const ok = await copyTextToClipboard(artifact.path);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }
+  }, [artifact.path]);
+
+  const copyArtifactFile = useCallback(async () => {
+    const ok = await copyFileToClipboard(artifact.path);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+      return;
+    }
+    await copyArtifactPath();
+  }, [artifact.path, copyArtifactPath]);
+
+  const downloadArtifact = useCallback(() => {
+    const url = getChatArtifactDownloadUrl(artifact.path);
+    if (!url) return;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = label;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }, [artifact.path, label]);
 
   const openArtifact = useCallback(async () => {
+    setOpenError("");
+    if (isDwgChatArtifact(artifact)) {
+      const res = await executeCadBridgeCommand("open_dwg", {
+        documentPath: artifact.path,
+      });
+      if (!res.success) {
+        setOpenError(res.message?.trim() || "CAD 打开 DWG 失败");
+      }
+      return;
+    }
     const api = getElectronApi();
     if (!api?.openPath) return;
     await api.openPath(artifact.path);
-  }, [artifact.path]);
+  }, [artifact]);
 
   const locateArtifact = useCallback(async () => {
     const api = getElectronApi();
@@ -177,13 +251,7 @@ function ChatArtifactBubble({ message }: { message: ChatMessage }) {
     await api.showItemInFolder(artifact.path);
   }, [artifact.path]);
 
-  const copyPath = useCallback(async () => {
-    const ok = await copyTextToClipboard(artifact.path);
-    if (ok) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    }
-  }, [artifact.path]);
+  const showOpenButton = isDwgChatArtifact(artifact) || isElectron();
 
   return (
     <div className="chat-content chat-artifact-bubble">
@@ -192,18 +260,30 @@ function ChatArtifactBubble({ message }: { message: ChatMessage }) {
         {label}
       </code>
       <div className="chat-artifact-actions">
-        <button type="button" className="btn btn--xs" onClick={() => void copyPath()}>
-          {copied ? "已复制" : "复制路径"}
+        <button
+          type="button"
+          className="btn btn--xs"
+          onClick={() => void (isElectron() ? copyArtifactFile() : copyArtifactPath())}
+        >
+          {copied ? "已复制" : isElectron() ? "复制文件" : "复制路径"}
         </button>
+        {!isElectron() ? (
+          <button type="button" className="btn btn--xs" onClick={downloadArtifact}>
+            下载
+          </button>
+        ) : null}
+        {showOpenButton ? (
+          <button type="button" className="btn btn--xs" onClick={() => void openArtifact()}>
+            打开
+          </button>
+        ) : null}
         {isElectron() ? (
-          <>
-            <button type="button" className="btn btn--xs" onClick={() => void openArtifact()}>
-              打开
-            </button>
-            <button type="button" className="btn btn--xs" onClick={() => void locateArtifact()}>
-              定位
-            </button>
-          </>
+          <button type="button" className="btn btn--xs" onClick={() => void locateArtifact()}>
+            定位
+          </button>
+        ) : null}
+        {openError ? (
+          <span className="chat-artifact-open-error" title={openError}>打开失败</span>
         ) : null}
       </div>
     </div>
@@ -217,6 +297,7 @@ export default function AiChatPage() {
   const [pendingPaths, setPendingPaths] = useState<string[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [dropHint, setDropHint] = useState("");
+  const [uploadingAttachments, setUploadingAttachments] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendingHint, setSendingHint] = useState("");
   const [remoteStatus, setRemoteStatus] = useState(
@@ -227,7 +308,22 @@ export default function AiChatPage() {
   /** 本会话 total_tokens 之和（清空对话时归零） */
   const [sessionUsageSum, setSessionUsageSum] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const sendingRef = useRef(false);
+  const pendingCacheReloadRef = useRef(false);
   const chatHistoryApiUrl = getChatHistoryApiUrl();
+
+  useEffect(() => {
+    sendingRef.current = sending;
+    if (sending || !pendingCacheReloadRef.current) {
+      return;
+    }
+    pendingCacheReloadRef.current = false;
+    void (async () => {
+      const cached = await loadChatMessagesFromCache();
+      setMessages((prev) => mergeChatMessageLists(cached, prev));
+    })();
+  }, [sending]);
 
   useEffect(() => {
     let cancelled = false;
@@ -250,9 +346,13 @@ export default function AiChatPage() {
   useEffect(() => {
     if (!cacheHydrated) return;
     const reload = () => {
+      if (sendingRef.current) {
+        pendingCacheReloadRef.current = true;
+        return;
+      }
       void (async () => {
-        const next = await loadChatMessagesFromCache();
-        setMessages(next);
+        const cached = await loadChatMessagesFromCache();
+        setMessages((prev) => mergeChatMessageLists(cached, prev));
       })();
     };
     window.addEventListener(SW_CHAT_PERSISTENCE_UPDATED, reload);
@@ -308,7 +408,7 @@ export default function AiChatPage() {
         if (cancelled) {
           return;
         }
-        setMessages((prev) => mergeRemoteChatWithLocalSw(prev, safeMessages));
+        setMessages((prev) => mergeChatMessageLists(safeMessages, prev));
         setRemoteStatus(`已从项目文件加载（${new Date().toLocaleTimeString()}）`);
       } catch (error) {
         if (!cancelled) {
@@ -393,67 +493,127 @@ export default function AiChatPage() {
     const wantsSheetMetalPipeline =
       userMessageWantsPartSheetMetalPipeline(text) &&
       (filePaths.some((p) => /\.sldprt$/i.test(p)) || /\.sldprt/i.test(apiText));
+    const multiPartCount = filePaths.filter((p) => /\.sldprt$/i.test(p)).length;
     setSendingHint(
       wantsSheetMetalPipeline
-        ? "正在执行钣金一键流程（出图→展开→转 DWG→CAD 合并），每步成功会显示在对话中…"
+        ? multiPartCount > 1
+          ? `正在由 AI 推断批次名并执行多钣金流程（${multiPartCount} 件），可能需要数分钟…`
+          : "正在执行钣金一键流程（出图→展开→转 DWG→CAD 合并），每步成功会显示在对话中…"
         : filePaths.some((p) => /\.sldprt$/i.test(p)) ||
             /出图|newdrw|导出展开|exportdwg|工程图/i.test(text)
-          ? "正在调用 SolidWorks 插件，可能需要数分钟；完成后助手才会回复。"
-          : "正在请求助手…",
+          ? "正在调用 SolidWorks 插件，步骤与回复将逐条显示…"
+          : "正在请求助手，工具步骤与回复将逐条显示…",
     );
-    const streamedPipelineSteps = new Set<string>();
-    let pipelineStepIndex = 0;
     const tsBase = Date.now();
+    const streamedPipelineSteps = new Set<string>();
+    const streamedToolKeys = new Set<string>();
+    const streamedArtifactPaths = new Set<string>();
+    let streamBubbleIndex = 0;
+    let assistantMsgId: string | null = null;
+    const assistantCreatedAt = tsBase + 5000;
+
+    const appendStreamMessage = (msg: ChatMessage) => {
+      streamBubbleIndex += 1;
+      setMessages((prev) => [...prev, msg]);
+    };
+
+    const appendPipelineStep = (step: SheetMetalPipelineStep) => {
+      const stepKey = `${step.partBase ?? ""}:${step.name}`;
+      if (streamedPipelineSteps.has(stepKey)) return;
+      streamedPipelineSteps.add(stepKey);
+      streamedToolKeys.add(toolTraceDedupeKey({ name: step.name, pipelineStep: true, partBase: step.partBase }));
+      appendStreamMessage(createPipelineStepMessage(step, tsBase, streamBubbleIndex));
+    };
+
+    const appendToolTrace = (tr: LlmToolTraceItem) => {
+      const key = toolTraceDedupeKey(tr);
+      if (streamedToolKeys.has(key)) return;
+      streamedToolKeys.add(key);
+      if (tr.pipelineStep) {
+        streamedPipelineSteps.add(`${tr.partBase ?? ""}:${tr.name}`);
+      }
+      appendStreamMessage(createToolTraceMessage(tr, tsBase, streamBubbleIndex));
+    };
+
+    const appendArtifact = (artifact: ChatArtifact) => {
+      if (streamedArtifactPaths.has(artifact.path)) return;
+      streamedArtifactPaths.add(artifact.path);
+      appendStreamMessage(createArtifactMessage(artifact, tsBase, streamBubbleIndex));
+    };
+
     try {
       const reply = await requestAssistantReply(historyForApi, apiText, {
-        onPipelineStep: wantsSheetMetalPipeline
-          ? (step) => {
-              if (streamedPipelineSteps.has(step.name)) return;
-              streamedPipelineSteps.add(step.name);
-              const stepMsg = createPipelineStepMessage(step, tsBase, pipelineStepIndex);
-              pipelineStepIndex += 1;
-              setMessages((prev) => [...prev, stepMsg]);
-            }
-          : undefined,
+        streamProgress: true,
+        onPipelineStep: appendPipelineStep,
+        onToolTrace: appendToolTrace,
+        onChatArtifact: appendArtifact,
+        onAssistantDelta: (delta) => {
+          if (!delta) return;
+          if (assistantMsgId) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId ? { ...m, content: m.content + delta } : m,
+              ),
+            );
+            return;
+          }
+          assistantMsgId = `${tsBase}-a`;
+          appendStreamMessage({
+            id: assistantMsgId,
+            role: "assistant",
+            content: delta,
+            createdAt: assistantCreatedAt,
+          });
+        },
       });
-      const toolMsgs: ChatMessage[] = reply.toolTrace
-        .filter((tr) => !tr.pipelineStep || !streamedPipelineSteps.has(tr.name))
-        .map((tr, i) => {
-          const stepContext =
-            tr.pipelineStep && tr.userMessages?.length
-              ? buildSheetMetalStepLlmContext({
-                  name: tr.name,
-                  ok: tr.argsSnippet !== "失败",
-                  userMessages: tr.userMessages,
-                })
-              : undefined;
-          return {
-            id: `${tsBase}-tool-${i}-${Math.random().toString(36).slice(2, 9)}`,
-            role: "tool" as const,
-            content: formatLlmToolBubble(tr),
-            createdAt: tsBase + pipelineStepIndex + i,
-            ...(stepContext ? { llmContext: stepContext } : {}),
-          };
-        });
-      const artifactMsgs: ChatMessage[] = reply.chatArtifacts.map((a, i) =>
-        createArtifactMessage(a, tsBase, pipelineStepIndex + toolMsgs.length + i + 1),
-      );
-      const assistantMsg: ChatMessage = {
-        id: `${tsBase}-a`,
-        role: "assistant",
-        content: reply.displayText,
-        createdAt: tsBase + pipelineStepIndex + toolMsgs.length + artifactMsgs.length,
+
+      const finalAssistantText = reply.displayText.trim() || placeholderReply();
+      const pendingToolMsgs: ChatMessage[] = [];
+      let pendingIndex = streamBubbleIndex;
+      for (const tr of reply.toolTrace) {
+        if (streamedToolKeys.has(toolTraceDedupeKey(tr))) continue;
+        pendingIndex += 1;
+        pendingToolMsgs.push(createToolTraceMessage(tr, tsBase, pendingIndex));
+      }
+      const pendingArtifactMsgs: ChatMessage[] = [];
+      for (const a of reply.chatArtifacts) {
+        if (streamedArtifactPaths.has(a.path)) continue;
+        pendingIndex += 1;
+        pendingArtifactMsgs.push(createArtifactMessage(a, tsBase, pendingIndex));
+      }
+
+      const applyReplyMessages = (prev: ChatMessage[]) => {
+        let base = prev;
+        if (reply.removeChatMessageIds.length > 0) {
+          const drop = new Set(reply.removeChatMessageIds);
+          base = base.filter((m) => !drop.has(m.id));
+        }
+        if (assistantMsgId) {
+          base = base.map((m) =>
+            m.id === assistantMsgId ? { ...m, content: finalAssistantText } : m,
+          );
+        }
+        const pendingAssistant: ChatMessage[] = assistantMsgId
+          ? []
+          : [
+              {
+                id: `${tsBase}-a`,
+                role: "assistant" as const,
+                content: finalAssistantText,
+                createdAt: tsBase + pendingIndex + 1,
+              },
+            ];
+        if (reply.clearChatContext) {
+          return [...pendingToolMsgs, ...pendingAssistant, ...pendingArtifactMsgs];
+        }
+        return [...base, ...pendingToolMsgs, ...pendingAssistant, ...pendingArtifactMsgs];
       };
+
       if (reply.clearChatContext) {
-        setMessages([...toolMsgs, assistantMsg, ...artifactMsgs]);
+        setMessages(applyReplyMessages([]));
         void removeAppCache(AI_CHAT_STORAGE_KEY);
       } else {
-        const drop =
-          reply.removeChatMessageIds.length > 0 ? new Set(reply.removeChatMessageIds) : null;
-        setMessages((prev) => {
-          const base = drop ? prev.filter((m) => !drop.has(m.id)) : prev;
-          return [...base, ...toolMsgs, assistantMsg, ...artifactMsgs];
-        });
+        setMessages((prev) => applyReplyMessages(prev));
       }
       setLastRoundUsage(reply.usage);
       const usageRound = reply.usage;
@@ -476,32 +636,6 @@ export default function AiChatPage() {
     }
   }, [draft, messages, pendingPaths, sending]);
 
-  const handleDroppedFiles = useCallback((files: FileList | File[]) => {
-    const paths = extractPathsFromFileList(files);
-    if (paths.length) {
-      setDropHint("");
-      setPendingPaths((prev) => {
-        const seen = new Set(prev.map((p) => p.toLowerCase()));
-        const next = [...prev];
-        for (const p of paths) {
-          const key = p.toLowerCase();
-          if (!seen.has(key)) {
-            seen.add(key);
-            next.push(p);
-          }
-        }
-        return next;
-      });
-      return;
-    }
-    const count = "length" in files ? files.length : 0;
-    if (count > 0) {
-      setDropHint(
-        "未能识别拖入的文件路径，或扩展名不在支持列表（.sldprt / .sldasm / .slddrw / .dwg / .dxf / .step / .stp / .xlsx / .pdf）",
-      );
-    }
-  }, []);
-
   const addDroppedPaths = useCallback((paths: string[]) => {
     if (!paths.length) return;
     setPendingPaths((prev) => {
@@ -518,23 +652,79 @@ export default function AiChatPage() {
     });
   }, []);
 
+  const handleDroppedFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const filtered = filterChatDropFiles(files);
+      const count = "length" in files ? files.length : 0;
+      if (!filtered.length) {
+        if (count > 0) {
+          setDropHint(
+            "扩展名不在支持列表（.sldprt / .sldasm / .slddrw / .dwg / .dxf / .step / .stp / .xlsx / .pdf）",
+          );
+        }
+        return;
+      }
+
+      if (isElectron()) {
+        const paths = extractPathsFromFileList(filtered);
+        if (paths.length) {
+          setDropHint("");
+          addDroppedPaths(paths);
+          return;
+        }
+        setDropHint("未能识别拖入的文件路径");
+        return;
+      }
+
+      setUploadingAttachments(true);
+      setDropHint("正在上传附件到本机 chat-proxy…");
+      try {
+        const paths = await uploadChatAttachmentFiles(filtered);
+        if (paths.length) {
+          setDropHint("");
+          addDroppedPaths(paths);
+        } else {
+          setDropHint("上传完成但未返回有效路径");
+        }
+      } catch (e) {
+        setDropHint(`上传失败：${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        setUploadingAttachments(false);
+      }
+    },
+    [addDroppedPaths],
+  );
+
   const pickFiles = useCallback(async () => {
     const api = getElectronApi();
-    if (!api?.openFiles) return;
-    const picked = await api.openFiles({
-      title: "选择零件 / 图纸文件",
-      filters: [
-        {
-          name: "SolidWorks / CAD",
-          extensions: ["sldprt", "sldasm", "slddrw", "dwg", "dxf", "step", "stp"],
-        },
-        { name: "所有文件", extensions: ["*"] },
-      ],
-    });
-    if (picked?.length) {
-      addDroppedPaths(picked);
+    if (isElectron() && api?.openFiles) {
+      const picked = await api.openFiles({
+        title: "选择零件 / 图纸文件",
+        filters: [
+          {
+            name: "SolidWorks / CAD",
+            extensions: ["sldprt", "sldasm", "slddrw", "dwg", "dxf", "step", "stp"],
+          },
+          { name: "所有文件", extensions: ["*"] },
+        ],
+      });
+      if (picked?.length) {
+        addDroppedPaths(picked);
+      }
+      return;
     }
+    fileInputRef.current?.click();
   }, [addDroppedPaths]);
+
+  const onFileInputChange = useCallback(
+    (ev: React.ChangeEvent<HTMLInputElement>) => {
+      const list = ev.target.files;
+      ev.target.value = "";
+      if (!list?.length) return;
+      void handleDroppedFiles(list);
+    },
+    [handleDroppedFiles],
+  );
 
   useEffect(() => {
     if (!dropHint) return;
@@ -543,26 +733,23 @@ export default function AiChatPage() {
   }, [dropHint]);
 
   const onChatDragOver = useCallback((e: DragEvent) => {
-    if (!isElectron()) return;
     e.preventDefault();
     e.stopPropagation();
     setDragOver(true);
   }, []);
 
   const onChatDragLeave = useCallback((e: DragEvent) => {
-    if (!isElectron()) return;
     if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
     setDragOver(false);
   }, []);
 
   const onChatDrop = useCallback(
     (e: DragEvent) => {
-      if (!isElectron()) return;
       e.preventDefault();
       e.stopPropagation();
       setDragOver(false);
       if (e.dataTransfer.files?.length) {
-        handleDroppedFiles(e.dataTransfer.files);
+        void handleDroppedFiles(e.dataTransfer.files);
       }
     },
     [handleDroppedFiles],
@@ -587,7 +774,7 @@ export default function AiChatPage() {
       <div className="chat-header-row">
         <p className="chat-intro">
           在此与 AI 对话；可拖入或添加 .sldprt / .dwg 等文件，AI 将读取绝对路径并可通过 SolidWorks / CAD 桥执行命令（如 newdrw、exportdwg、mergedwg）。
-          说「钣金流程」或拖入 .sldprt 可一键：出工程图 → 导出展开 → CAD 合并工程图 DWG；生成文件会以独立气泡展示，可复制路径。
+          说「钣金流程」或拖入 .sldprt 可一键：出工程图 → 导出展开 → CAD 合并；拖入多个 .sldprt 时 AI 会推断批次名（如 M30脚踏），在 E:\cqh-图纸\散件{"{月.日}"}{"{批次名}"}下逐件导出并合并为一个 DWG。
           后端使用 ReAct 多轮推理，可调用 memory_*、sw_part_sheet_metal_pipeline（钣金一键流程）、sw_newdrw_for_part、sw_export_unfold_for_part、cad_execute_command 等工具。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`
@@ -689,7 +876,7 @@ export default function AiChatPage() {
           placeholder={
             isElectron()
               ? "输入消息… 可拖入 .sldprt / .dwg 等文件；Enter 发送"
-              : "输入消息… Enter 发送，Shift+Enter 换行（拖入文件需 Electron 客户端）"
+              : "输入消息… 可拖入或添加 .sldprt / .dwg 等文件（将上传到本机 chat-proxy）；Enter 发送"
           }
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -700,13 +887,21 @@ export default function AiChatPage() {
             }
           }}
         />
-        {isElectron() ? (
-          <button type="button" className="btn" onClick={() => void pickFiles()} disabled={sending}>
-            添加文件
-          </button>
-        ) : null}
-        <button type="button" className="primary" onClick={() => void send()} disabled={sending}>
-          {sending ? "请求中…" : "发送"}
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void pickFiles()}
+          disabled={sending || uploadingAttachments}
+        >
+          添加文件
+        </button>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => void send()}
+          disabled={sending || uploadingAttachments}
+        >
+          {uploadingAttachments ? "上传中…" : sending ? "请求中…" : "发送"}
         </button>
         </div>
         {sendingHint ? (
@@ -715,6 +910,14 @@ export default function AiChatPage() {
           </p>
         ) : null}
       </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".sldprt,.sldasm,.slddrw,.dwg,.dxf,.step,.stp,.xlsx,.pdf"
+        multiple
+        hidden
+        onChange={onFileInputChange}
+      />
     </div>
   );
 }

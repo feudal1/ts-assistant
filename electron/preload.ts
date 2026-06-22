@@ -24,6 +24,8 @@ const api: ElectronApi = {
   openPath: (filePath) => ipcRenderer.invoke("shell:openPath", filePath),
   showItemInFolder: (fullPath) =>
     ipcRenderer.invoke("shell:showItemInFolder", fullPath),
+  copyFilesToClipboard: (filePaths) =>
+    ipcRenderer.invoke("shell:copyFilesToClipboard", filePaths),
   readAppCacheKey: (key) => ipcRenderer.invoke("app-cache:read", key),
   writeAppCacheKey: (key, content) =>
     ipcRenderer.invoke("app-cache:write", key, content),

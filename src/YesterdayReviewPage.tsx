@@ -187,7 +187,7 @@ export default function YesterdayReviewPage({
         <div>
           <h2>昨日复盘</h2>
           <p className="toolbar-muted">
-            汇总复盘区间内（默认含昨日与今日）各订单文件夹（路径含「订单」或「散件」）内的出图、拓扑、流程状态变化，以及 5 天内仍未完成的待做任务，并可由 AI 生成总结。
+            汇总复盘区间内（默认含昨日与今日）各业务文件夹（路径含「订单」「散件」或「打包机」）内的出图、拓扑、流程状态变化，以及 5 天内仍未完成的待做任务，并可由 AI 生成总结。
           </p>
           {snapshot?.reviewPeriodLabel ? (
             <p className="toolbar-muted">当前区间：{snapshot.reviewPeriodLabel}</p>
@@ -237,7 +237,7 @@ export default function YesterdayReviewPage({
           <OrderFolderGroupedPanel
             rows={snapshot?.newPartDrawingRows ?? []}
             sectionLabel="新增出图/尺寸"
-            emptyText="无记录（仅统计订单/散件文件夹内）"
+            emptyText="无记录（仅统计订单/散件/打包机文件夹内）"
             getItemKey={(row, idx) => `${row.filePath}-${idx}`}
             renderItem={(row) => (
               <>
@@ -255,7 +255,7 @@ export default function YesterdayReviewPage({
           <OrderFolderGroupedPanel
             rows={snapshot?.newTopologyParts ?? []}
             sectionLabel="新增拓扑零件"
-            emptyText="无记录（仅统计订单/散件文件夹内）"
+            emptyText="无记录（仅统计订单/散件/打包机文件夹内）"
             getItemKey={(row, idx) => `${row.filePath}-${idx}`}
             renderItem={(row) => (
               <>
@@ -272,7 +272,7 @@ export default function YesterdayReviewPage({
           <OrderFolderGroupedPanel
             rows={snapshot?.newWorkflowStatusChanges ?? []}
             sectionLabel="状态变化"
-            emptyText="无记录（仅统计订单/散件文件夹内）"
+            emptyText="无记录（仅统计订单/散件/打包机文件夹内）"
             getItemKey={(row, idx) => `${row.orderFolder}-${row.partName}-${row.changedAt}-${idx}`}
             renderItem={(row) => (
               <>

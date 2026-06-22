@@ -20,6 +20,7 @@ const REACT_TOOL_NAMES = [
   "sw_newdrw_for_part",
   "sw_export_unfold_for_part",
   "sw_part_sheet_metal_pipeline",
+  "sw_multi_part_sheet_metal_pipeline",
   "cad_execute_command",
 ];
 
@@ -115,6 +116,11 @@ export function isKnownReActTool(name) {
  *   mergeBundleIntoStore: (store: object, bundle: object) => object;
  *   readStore: () => Promise<object>;
  *   writeStore: (store: object) => Promise<void>;
+ *   onProgress?: (event: { type: string; item?: object; artifact?: object; delta?: string }) => void;
+ *   fetchCompletionStream?: (
+ *     messages: object[],
+ *     onAccumulated: (accumulated: string) => void,
+ *   ) => Promise<{ content: string; usage?: object }>;
  * }} opts
  */
 export async function completeChatWithReAct(opts) {
@@ -122,11 +128,13 @@ export async function completeChatWithReAct(opts) {
     initialMessages,
     maxRounds = 12,
     fetchCompletion,
+    fetchCompletionStream,
     executeTool,
     stripAssistantText,
     mergeBundleIntoStore,
     readStore,
     writeStore,
+    onProgress,
   } = opts;
 
   let store = await readStore();
@@ -148,8 +156,48 @@ export async function completeChatWithReAct(opts) {
     if (Number.isFinite(t)) usageAcc.total_tokens += t;
   };
 
+  const pushToolTrace = (item) => {
+    toolTrace.push(item);
+    onProgress?.({ type: "toolTrace", item });
+  };
+
+  const pushChatArtifacts = (items) => {
+    if (!Array.isArray(items)) return;
+    for (const artifact of items) {
+      chatArtifacts.push(artifact);
+      onProgress?.({ type: "chatArtifact", artifact });
+    }
+  };
+
   for (let round = 0; round < maxRounds; round += 1) {
-    const { content, usage } = await fetchCompletion(apiMessages);
+    let content;
+    let usage;
+    if (fetchCompletionStream) {
+      let lastFinalEmitted = 0;
+      let lastPlainEmitted = 0;
+      const streamed = await fetchCompletionStream(apiMessages, (accumulated) => {
+        const step = parseReActStep(accumulated);
+        if (step.hasAction && !step.hasFinalAnswer) {
+          return;
+        }
+        if (step.hasFinalAnswer) {
+          const fa = step.finalAnswer;
+          if (fa.length > lastFinalEmitted) {
+            onProgress?.({ type: "assistantDelta", delta: fa.slice(lastFinalEmitted) });
+            lastFinalEmitted = fa.length;
+          }
+        } else if (!accumulated.includes("Action:") && accumulated.length > lastPlainEmitted) {
+          onProgress?.({ type: "assistantDelta", delta: accumulated.slice(lastPlainEmitted) });
+          lastPlainEmitted = accumulated.length;
+        }
+      });
+      content = streamed.content;
+      usage = streamed.usage;
+    } else {
+      const result = await fetchCompletion(apiMessages);
+      content = result.content;
+      usage = result.usage;
+    }
     mergeUsage(usage);
     const step = parseReActStep(content);
 
@@ -184,7 +232,7 @@ export async function completeChatWithReAct(opts) {
         continue;
       }
 
-      toolTrace.push({
+      pushToolTrace({
         name: action,
         argsSnippet:
           step.actionInputRaw.length > 320
@@ -203,11 +251,11 @@ export async function completeChatWithReAct(opts) {
       if (Array.isArray(sideEffects?.clientActions)) {
         clientActions.push(...sideEffects.clientActions);
       }
-      if (Array.isArray(sideEffects?.chatArtifacts)) {
-        chatArtifacts.push(...sideEffects.chatArtifacts);
-      }
+      pushChatArtifacts(sideEffects?.chatArtifacts);
       if (Array.isArray(sideEffects?.extraToolTrace)) {
-        toolTrace.push(...sideEffects.extraToolTrace);
+        for (const item of sideEffects.extraToolTrace) {
+          pushToolTrace(item);
+        }
       }
 
       apiMessages.push({ role: "assistant", content });
