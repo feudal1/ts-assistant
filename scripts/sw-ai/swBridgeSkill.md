@@ -35,7 +35,9 @@
 | `call_tool` | `toolName` + `arguments`（插件侧 MCP） |
 | `invoke_action` | `actionName` 为结构化动作或命令名 |
 
-结构化动作示例：`create_variant`、`capture_assembly_equations`、`list_current_variant_equations`、`update_current_variant_equation`、`get_work_projects_xml`、`set_work_projects_xml`、`get_bound_assembly`、`set_bound_assembly`、`list_assembly_part_file_paths`（列出装配体各零件 SLDPRT 与同级 SLDDRW 路径，可选 `keyword` 过滤零件名）。
+结构化动作示例：`create_variant`、`capture_assembly_equations`、`list_current_variant_equations`、`update_current_variant_equation`、`get_work_projects_xml`、`set_work_projects_xml`、`get_bound_assembly`、`set_bound_assembly`、`list_assembly_part_file_paths`（列出装配体各零件 SLDPRT 与同级 SLDDRW 路径，可选 `keyword` 过滤零件名）、`list_part_equations`、`apply_part_equation`（改零件全局变量方程式，支持 `equationDelta`）。
+
+**缺 action 时**：允许在 `CommandBridgeServer.cs` + `share/src` 新增桥接方法；改完后用 `.vscode/scripts/reload-sw-plugin.ps1` 重载（不必重启 SW），详见 `.cursor/rules/solidworks-plugin-bridge.mdc`「开发重载」。
 
 零件类别查询：`query_current_part_category_type`（也可用 `action` 直调或 `call_tool` / `toolName`），无参数；零件窗口用当前活动零件，装配体须在图中选中目标零件上的对象；响应含与 BOM「类别」一致的 `partCategoryType`、可选 `topologyAnnotatedPartCategory`（拓扑库用户标注）、`bomPartDimensionDisplay`、`topologyPartRegistered`、`resolvedPartPath`。
 

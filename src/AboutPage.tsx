@@ -9,6 +9,7 @@ import {
   resolveViteDevLanUrls,
   type AccessInfo,
 } from "./aboutAccessInfo";
+import { fetchSwPluginHostInfo, type SwPluginHostInfo } from "./swMcpClient";
 
 function copyText(text: string) {
   void navigator.clipboard?.writeText(text);
@@ -54,6 +55,7 @@ export default function AboutPage() {
   const [openAtLogin, setOpenAtLogin] = useState<OpenAtLoginSettings | null>(null);
   const [openAtLoginBusy, setOpenAtLoginBusy] = useState(false);
   const [openAtLoginError, setOpenAtLoginError] = useState("");
+  const [swPluginInfo, setSwPluginInfo] = useState<SwPluginHostInfo | null>(null);
 
   const runtimeMode = useMemo(() => detectUiRuntimeMode(), []);
   const accessInfoUrl = useMemo(() => resolveAccessInfoUrl(), []);
@@ -92,8 +94,12 @@ export default function AboutPage() {
   const load = useCallback(async () => {
     setRefreshing(true);
     setLoadError("");
-    const info = await fetchAccessInfo();
+    const [info, pluginInfo] = await Promise.all([
+      fetchAccessInfo(),
+      fetchSwPluginHostInfo(),
+    ]);
     setAccessInfo(info);
+    setSwPluginInfo(pluginInfo);
     if (!info) {
       setLoadError(
         accessInfoUrl
@@ -180,6 +186,36 @@ export default function AboutPage() {
                 </td>
               </tr>
             ) : null}
+            <tr>
+              <th>SolidWorks 插件</th>
+              <td>
+                {swPluginInfo?.connected ? (
+                  <>
+                    <div>
+                      版本 <code>{swPluginInfo.pluginVersion ?? "—"}</code>
+                      {swPluginInfo.pluginHostMode ? (
+                        <span className="about-muted"> · {swPluginInfo.pluginHostMode}</span>
+                      ) : null}
+                    </div>
+                    {swPluginInfo.pluginCoreBuildTime ? (
+                      <div className="about-muted" style={{ marginTop: 6 }}>
+                        业务 DLL 构建：{swPluginInfo.pluginCoreBuildTime}
+                      </div>
+                    ) : null}
+                    {swPluginInfo.pluginCorePath ? (
+                      <code className="about-inline-code" style={{ marginTop: 6, display: "inline-block" }}>
+                        {swPluginInfo.pluginCorePath}
+                      </code>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="about-muted">
+                    {swPluginInfo?.message ??
+                      "未连接（请启动 SolidWorks 并加载插件，监听 127.0.0.1:8789）"}
+                  </span>
+                )}
+              </td>
+            </tr>
             <tr>
               <th>本机局域网 IPv4</th>
               <td>
