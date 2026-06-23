@@ -49,6 +49,8 @@ export type PartDrawingRow = {
   partPath?: string;
   /** 与零件同目录的 .slddrw 完整路径；无工程图时为空 */
   drawingPath?: string;
+  /** 用户手动标记（零件出图状态页） */
+  marked?: boolean;
   /** 兼容旧 JSON / 旧桥接字段；新数据请用 engineeringDrawing */
   isDrawn?: string;
 };
