@@ -21,6 +21,8 @@ const api: ElectronApi = {
     ipcRenderer.invoke("dialog:openDirectory", options ?? {}),
   saveFile: (options) => ipcRenderer.invoke("dialog:saveFile", options ?? {}),
   getPath: (name) => ipcRenderer.invoke("app:getPath", name),
+  getOpenAtLogin: () => ipcRenderer.invoke("app:getOpenAtLogin"),
+  setOpenAtLogin: (enabled) => ipcRenderer.invoke("app:setOpenAtLogin", enabled),
   openPath: (filePath) => ipcRenderer.invoke("shell:openPath", filePath),
   showItemInFolder: (fullPath) =>
     ipcRenderer.invoke("shell:showItemInFolder", fullPath),
@@ -34,6 +36,8 @@ const api: ElectronApi = {
     ipcRenderer.invoke("sw-bridge:request", payload),
   ptoolsCommandBridge: (payload) =>
     ipcRenderer.invoke("ptools-bridge:request", payload),
+  runShellCommand: (request) =>
+    ipcRenderer.invoke("shell:runCommand", request),
   caxaCommandBridge: (payload) =>
     ipcRenderer.invoke("caxa-bridge:request", payload),
   cadCommandBridge: (payload) =>

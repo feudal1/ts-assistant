@@ -1,4 +1,5 @@
 import { readAppCache, writeAppCache } from "./appLocalCache";
+import { getChatProxyOrigin } from "./chatProxyUrl";
 import { getElectronApi } from "./electronApi";
 
 /** 与 AiChatPage 原 STORAGE_KEY 一致 */
@@ -61,6 +62,8 @@ export type SheetMetalPipelineStep = {
 };
 
 export const SHEET_METAL_PIPELINE_STEP_LABELS: Record<string, string> = {
+  set_material: "设置材质 (材料属性)",
+  set_quantity: "设置数量 (数量属性)",
   newdrw: "新建工程图 (newdrw)",
   exportdwg: "导出展开 (exportdwg)",
   drw2dwg: "工程图转 DWG (drw2dwg)",
@@ -100,24 +103,96 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-/** 将磁盘文件放入剪贴板（Electron/Windows）；失败时返回 false，不复制路径文本。 */
+/** 将磁盘文件放入剪贴板（Electron 或经 chat-proxy）；失败时返回 false，不复制路径文本。 */
 export async function copyFileToClipboard(filePath: string): Promise<boolean> {
   const p = filePath.trim();
   if (!p) return false;
   const api = getElectronApi();
-  if (!api?.copyFilesToClipboard) return false;
+  if (api?.copyFilesToClipboard) {
+    try {
+      const res = await api.copyFilesToClipboard([p]);
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
   try {
-    const res = await api.copyFilesToClipboard([p]);
-    return res.ok;
+    const res = await fetch(`${getChatProxyOrigin()}/api/chat-artifact-copy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: p }),
+    });
+    const data = (await res.json()) as { ok?: boolean };
+    return res.ok && data.ok === true;
   } catch {
     return false;
   }
 }
 
-export function userMessageWantsPartSheetMetalPipeline(text: string): boolean {
+function stripChatMessageIdPrefix(text: string): string {
+  return String(text ?? "").replace(/^\[chat_message_id:[^\]]+\]\n?/, "");
+}
+
+/** 从用户消息正文 / 【附件路径】块提取 .sldprt 绝对路径 */
+export function extractSldprtPathsFromUserText(text: string): string[] {
+  const raw = String(text ?? "");
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  const push = (p: string) => {
+    const t = String(p ?? "").trim();
+    if (!/\.sldprt$/i.test(t)) return;
+    const key = t.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    paths.push(t);
+  };
+  const attach = raw.match(/【附件路径】\s*([\s\S]*?)(?:\n\n|$)/i);
+  if (attach?.[1]) {
+    for (const line of attach[1].split("\n")) {
+      push(line.replace(/^-\s*/, "").trim());
+    }
+  }
+  for (const m of raw.matchAll(/[A-Za-z]:\\[^\r\n"'<>|]+?\.sldprt/gi)) {
+    push(m[0]);
+  }
+  return paths;
+}
+
+function hasExplicitSheetMetalPipelineIntent(body: string): boolean {
   return /钣金流程|出图展开合并|导出工程图.*合并|工程图.*展开.*合并|一键.*钣金|sheet\s*metal\s*pipeline/i.test(
-    text,
+    body,
   );
+}
+
+/** 拖入 .sldprt 时若含下列操作词，则不默认走钣金一键流程 */
+function hasConflictingSwIntentForDefaultSheetMetal(body: string): boolean {
+  if (/出图|新建工程图|生成工程图|newdrw/i.test(body) && !/导出展开|exportdwg/i.test(body)) {
+    return true;
+  }
+  if (/导出展开|exportdwg|展开图|展开\s*dwg|导出\s*展开/i.test(body)) {
+    return true;
+  }
+  if (/工程图转\s*dwg|转\s*dwg|drw2dwg/i.test(body) && !hasExplicitSheetMetalPipelineIntent(body)) {
+    return true;
+  }
+  if (/打开文档|仅打开|只打开|open_document/i.test(body)) {
+    return true;
+  }
+  if (/设置材质|设置数量|sw_set_part_material|sw_set_part_quantity/i.test(body)) {
+    return true;
+  }
+  if (/合并\s*dwg|mergedwg/i.test(body) && !hasExplicitSheetMetalPipelineIntent(body)) {
+    return true;
+  }
+  return false;
+}
+
+/** 显式「钣金流程」或拖入 .sldprt 且未指定其它 SW 操作时，走钣金一键流程 */
+export function userMessageWantsPartSheetMetalPipeline(text: string): boolean {
+  const body = stripChatMessageIdPrefix(text);
+  if (hasExplicitSheetMetalPipelineIntent(body)) return true;
+  if (!extractSldprtPathsFromUserText(body).length) return false;
+  return !hasConflictingSwIntentForDefaultSheetMetal(body);
 }
 
 export function parseChatMessagesFromCache(raw: string | null): ChatMessage[] {

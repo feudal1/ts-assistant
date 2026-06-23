@@ -21,6 +21,8 @@ const REACT_TOOL_NAMES = [
   "sw_export_unfold_for_part",
   "sw_part_sheet_metal_pipeline",
   "sw_multi_part_sheet_metal_pipeline",
+  "sw_set_part_material",
+  "sw_set_part_quantity",
   "cad_execute_command",
 ];
 

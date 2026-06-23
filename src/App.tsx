@@ -13,6 +13,7 @@ import OrderPage from "./OrderPage";
 import PartVersionTreePage from "./PartVersionTreePage";
 import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
 import PythonCommandsPage from "./PythonCommandsPage";
+import ShellCommandsPage from "./ShellCommandsPage";
 import CaxaCommandsPage from "./CaxaCommandsPage";
 import CadCommandsPage from "./CadCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
@@ -196,6 +197,8 @@ export default function App() {
           <SolidWorksCommandsPage />
         ) : tab === "pythonCommands" ? (
           <PythonCommandsPage />
+        ) : tab === "shellCommands" ? (
+          <ShellCommandsPage />
         ) : tab === "caxaCommands" ? (
           <CaxaCommandsPage />
         ) : tab === "cadCommands" ? (
