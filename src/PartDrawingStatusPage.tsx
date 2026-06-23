@@ -6,6 +6,7 @@ import type { SwCommandBridgeResult } from "./electronApiTypes";
 import { getElectronApi, isElectron } from "./electronApi";
 import {
   BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST,
+  BRIDGE_ACTION_SET_PART_DRAWING_MARK,
   PART_DRAWING_STATUS_RELATIVE_TO_APPDATA,
   resolvePartDrawingStatusLatestJsonPath,
 } from "./partDrawingStatusPaths";
@@ -49,6 +50,7 @@ function normalizePartDrawingRow(raw: unknown): PartDrawingRow {
     checkError: typeof o.checkError === "string" ? o.checkError : "",
     partPath: typeof o.partPath === "string" ? o.partPath : "",
     drawingPath: typeof o.drawingPath === "string" ? o.drawingPath : "",
+    marked: o.marked === true,
   };
 }
 
@@ -166,6 +168,7 @@ export default function PartDrawingStatusPage() {
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState("");
+  const [markedOnlyFilter, setMarkedOnlyFilter] = useState(false);
   /** 与 filteredRows 下标对应，点行在 SolidWorks 中选中该 BOM 零件 */
   const [activeRowIndex, setActiveRowIndex] = useState<number | null>(null);
   const [rowActionBusy, setRowActionBusy] = useState(false);
@@ -304,7 +307,7 @@ export default function PartDrawingStatusPage() {
 
   useEffect(() => {
     setActiveRowIndex(null);
-  }, [typeFilter, rows]);
+  }, [typeFilter, markedOnlyFilter, rows]);
 
   const typeOptions = useMemo(() => {
     const set = new Set<string>(PART_DRAWING_KNOWN_TYPES);
@@ -316,12 +319,81 @@ export default function PartDrawingStatusPage() {
   }, [rows]);
 
   const filteredRows = useMemo(() => {
+    let list = rows;
     const f = typeFilter.trim();
-    if (!f) return rows;
-    return rows.filter(
-      (r) => normalizePartDrawingDisplayType(r.partType ?? "") === f,
-    );
-  }, [rows, typeFilter]);
+    if (f) {
+      list = list.filter(
+        (r) => normalizePartDrawingDisplayType(r.partType ?? "") === f,
+      );
+    }
+    if (markedOnlyFilter) {
+      list = list.filter((r) => r.marked === true);
+    }
+    return list;
+  }, [rows, typeFilter, markedOnlyFilter]);
+
+  const togglePartMark = useCallback(
+    async (r: PartDrawingRow, nextMarked: boolean) => {
+      const partName = r.partName?.trim() ?? "";
+      if (!partName) return;
+
+      setRows((prev) =>
+        prev.map((row) =>
+          row.partName === r.partName && (row.partPath ?? "") === (r.partPath ?? "")
+            ? { ...row, marked: nextMarked }
+            : row,
+        ),
+      );
+
+      if (!isSwBridgeAvailable()) {
+        showToast(nextMarked ? "已标记（仅界面；连接插件后可持久化）" : "已取消标记（仅界面）");
+        return;
+      }
+
+      try {
+        const res = await swBridgeRequest(
+          {
+            action: BRIDGE_ACTION_SET_PART_DRAWING_MARK,
+            partName,
+            marked: nextMarked,
+            ...(r.partPath?.trim() ? { partPath: r.partPath.trim() } : {}),
+            ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
+          },
+          { userInitiated: true },
+        );
+        if (!res.success) {
+          setRows((prev) =>
+            prev.map((row) =>
+              row.partName === r.partName && (row.partPath ?? "") === (r.partPath ?? "")
+                ? { ...row, marked: !nextMarked }
+                : row,
+            ),
+          );
+          showToast(res.message || "标记失败");
+          return;
+        }
+        if (Array.isArray(res.partDrawingRows)) {
+          setRows((res.partDrawingRows ?? []).map((item) => normalizePartDrawingRow(item)));
+          setUpdatedAt(
+            typeof res.partDrawingSnapshotUpdatedAt === "number"
+              ? res.partDrawingSnapshotUpdatedAt
+              : Date.now(),
+          );
+        }
+        showToast(res.message || (nextMarked ? "已标记" : "已取消标记"));
+      } catch (e) {
+        setRows((prev) =>
+          prev.map((row) =>
+            row.partName === r.partName && (row.partPath ?? "") === (r.partPath ?? "")
+              ? { ...row, marked: !nextMarked }
+              : row,
+          ),
+        );
+        showToast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [assemblyPath, showToast],
+  );
 
   const selectPartInSw = useCallback(
     async (r: PartDrawingRow, rowIndex: number) => {
@@ -629,6 +701,14 @@ export default function PartDrawingStatusPage() {
               ))}
             </select>
           </label>
+          <label className="toolbar-muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <input
+              type="checkbox"
+              checked={markedOnlyFilter}
+              onChange={(e) => setMarkedOnlyFilter(e.target.checked)}
+            />
+            仅看标记
+          </label>
           <button type="button" className="primary" disabled={loading} onClick={() => void refreshFromSw()}>
             {loading ? "刷新中…" : "刷新模型"}
           </button>
@@ -826,6 +906,7 @@ export default function PartDrawingStatusPage() {
             <table className="part-status-table">
               <thead>
                 <tr>
+                  <th style={{ width: 44 }} title="点击星标标记/取消标记">标记</th>
                   <th>零件名称</th>
                   <th>零件类型</th>
                   <th>展开尺寸</th>
@@ -839,26 +920,46 @@ export default function PartDrawingStatusPage() {
               <tbody>
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="toolbar-muted" style={{ padding: "16px 12px" }}>
+                    <td colSpan={9} className="toolbar-muted" style={{ padding: "16px 12px" }}>
                       暂无数据。请在 SolidWorks 中打开已保存的装配体后，点击「刷新模型」。
                     </td>
                   </tr>
                 ) : (
                   filteredRows.map((r, i) => (
                     <tr
-                      key={`${r.partName}-${i}`}
+                      key={`${r.partName}-${r.partPath ?? ""}-${i}`}
                       className={
                         isSwBridgeAvailable()
-                          ? activeRowIndex === i
-                            ? "part-row--selectable part-row--active"
-                            : "part-row--selectable"
-                          : undefined
+                          ? [
+                              "part-row--selectable",
+                              activeRowIndex === i ? "part-row--active" : "",
+                              r.marked ? "part-row--marked" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")
+                          : r.marked
+                            ? "part-row--marked"
+                            : undefined
                       }
                       onClick={() => {
                         if (!isSwBridgeAvailable() || rowActionBusy) return;
                         void selectPartInSw(r, i);
                       }}
                     >
+                      <td>
+                        <button
+                          type="button"
+                          className={`part-mark-toggle${r.marked ? " part-mark-toggle--on" : ""}`}
+                          title={r.marked ? "取消标记" : "标记此零件"}
+                          aria-label={r.marked ? "取消标记" : "标记此零件"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void togglePartMark(r, !r.marked);
+                          }}
+                        >
+                          {r.marked ? "★" : "☆"}
+                        </button>
+                      </td>
                       <td>{r.partName}</td>
                       <td>{r.partType}</td>
                       <td>{r.dimension}</td>

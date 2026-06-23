@@ -11,6 +11,9 @@ export const PART_DRAWING_STATUS_LATEST_FILENAME = "part_drawing_status_latest.j
 export const BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST =
   "read_part_drawing_status_latest" as const;
 
+/** 标记/取消标记零件出图状态行（写项目库与 assistant JSON）。 */
+export const BRIDGE_ACTION_SET_PART_DRAWING_MARK = "set_part_drawing_mark" as const;
+
 /** 相对 AppData 根的路径片段，用于界面说明。 */
 export const PART_DRAWING_STATUS_RELATIVE_TO_APPDATA = `${PLUGIN_APPDATA_SUBDIR}\\${PART_DRAWING_STATUS_LATEST_FILENAME}`;
 

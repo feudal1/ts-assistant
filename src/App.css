@@ -418,6 +418,32 @@ body {
   background: #f0f7ff;
 }
 
+.part-status-table tbody tr.part-row--marked {
+  background: #fffbe6;
+}
+
+.part-status-table tbody tr.part-row--marked.part-row--active {
+  background: #fff1b8;
+}
+
+.part-mark-toggle {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 6px;
+  color: #c9cdd4;
+}
+
+.part-mark-toggle:hover {
+  color: #ffb020;
+}
+
+.part-mark-toggle--on {
+  color: #ffb020;
+}
+
 .part-drawn-badge {
   display: inline-block;
   padding: 2px 8px;
