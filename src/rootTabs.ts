@@ -13,6 +13,7 @@ export type RootTab =
   | "orders"
   | "swCommands"
   | "pythonCommands"
+  | "shellCommands"
   | "caxaCommands"
   | "cadCommands"
   | "pluginLog"
@@ -35,6 +36,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "orders",
   "swCommands",
   "pythonCommands",
+  "shellCommands",
   "caxaCommands",
   "cadCommands",
   "pluginLog",
@@ -57,6 +59,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   orders: "订单管理",
   swCommands: "SW 命令",
   pythonCommands: "Python 命令",
+  shellCommands: "Shell 命令",
   caxaCommands: "CAXA 命令",
   cadCommands: "CAD 命令",
   pluginLog: "插件日志",

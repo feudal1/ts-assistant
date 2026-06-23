@@ -55,6 +55,8 @@ export default defineConfig(({ mode }) => ({
   /** 开发态：SW API 经 chat-proxy(8787)；插件日志直连插件 HTTP(8789)，仅 npm run dev 时也可看日志 */
   server: {
     host: true,
+    /** 局域网用计算机名（如 pc-20251107puiw）访问时，Vite 5.4+ 会校验 Host 头 */
+    allowedHosts: true,
     proxy: {
       "/api/access-info": {
         target: "http://127.0.0.1:8787",
@@ -120,6 +122,10 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
       },
       "/api/chat-artifact": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/chat-artifact-copy": {
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
       },

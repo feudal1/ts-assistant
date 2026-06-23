@@ -8,7 +8,6 @@ import {
   buildSheetMetalStepLlmContext,
   artifactBubbleHeadline,
   copyFileToClipboard,
-  copyTextToClipboard,
   userMessageWantsPartSheetMetalPipeline,
   loadChatMessagesFromCache,
   saveChatMessagesToCache,
@@ -199,23 +198,13 @@ function ChatArtifactBubble({ message }: { message: ChatMessage }) {
   const [copied, setCopied] = useState(false);
   const [openError, setOpenError] = useState("");
 
-  const copyArtifactPath = useCallback(async () => {
-    const ok = await copyTextToClipboard(artifact.path);
-    if (ok) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    }
-  }, [artifact.path]);
-
   const copyArtifactFile = useCallback(async () => {
     const ok = await copyFileToClipboard(artifact.path);
     if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
-      return;
     }
-    await copyArtifactPath();
-  }, [artifact.path, copyArtifactPath]);
+  }, [artifact.path]);
 
   const downloadArtifact = useCallback(() => {
     const url = getChatArtifactDownloadUrl(artifact.path);
@@ -263,9 +252,9 @@ function ChatArtifactBubble({ message }: { message: ChatMessage }) {
         <button
           type="button"
           className="btn btn--xs"
-          onClick={() => void (isElectron() ? copyArtifactFile() : copyArtifactPath())}
+          onClick={() => void copyArtifactFile()}
         >
-          {copied ? "已复制" : isElectron() ? "复制文件" : "复制路径"}
+          {copied ? "已复制" : "复制文件"}
         </button>
         {!isElectron() ? (
           <button type="button" className="btn btn--xs" onClick={downloadArtifact}>
@@ -490,9 +479,7 @@ export default function AiChatPage() {
     }
 
     setSending(true);
-    const wantsSheetMetalPipeline =
-      userMessageWantsPartSheetMetalPipeline(text) &&
-      (filePaths.some((p) => /\.sldprt$/i.test(p)) || /\.sldprt/i.test(apiText));
+    const wantsSheetMetalPipeline = userMessageWantsPartSheetMetalPipeline(apiText);
     const multiPartCount = filePaths.filter((p) => /\.sldprt$/i.test(p)).length;
     setSendingHint(
       wantsSheetMetalPipeline
@@ -774,7 +761,7 @@ export default function AiChatPage() {
       <div className="chat-header-row">
         <p className="chat-intro">
           在此与 AI 对话；可拖入或添加 .sldprt / .dwg 等文件，AI 将读取绝对路径并可通过 SolidWorks / CAD 桥执行命令（如 newdrw、exportdwg、mergedwg）。
-          说「钣金流程」或拖入 .sldprt 可一键：出工程图 → 导出展开 → CAD 合并；拖入多个 .sldprt 时 AI 会推断批次名（如 M30脚踏），在 E:\cqh-图纸\散件{"{月.日}"}{"{批次名}"}下逐件导出并合并为一个 DWG。
+          拖入 .sldprt（未说「出图」「导出展开」等其它操作时）默认走钣金一键流程：出工程图 → 导出展开 → CAD 合并；也可明说「钣金流程」。拖入多个 .sldprt 时 AI 会推断批次名（如 M30脚踏），在 E:\cqh-图纸\散件{"{月.日}"}{"{批次名.时.分.秒}"}（如 M30脚踏.17.49.23）下逐件导出并合并为一个 DWG。
           后端使用 ReAct 多轮推理，可调用 memory_*、sw_part_sheet_metal_pipeline（钣金一键流程）、sw_newdrw_for_part、sw_export_unfold_for_part、cad_execute_command 等工具。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`

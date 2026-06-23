@@ -3451,6 +3451,25 @@ ul.mate-annotation-entities {
   font-size: 13px;
 }
 
+.about-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.about-toggle input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.about-toggle input:disabled {
+  cursor: not-allowed;
+}
+
 .about-service-list li + li {
   margin-top: 12px;
   padding-top: 12px;

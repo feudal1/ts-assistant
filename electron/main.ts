@@ -9,7 +9,7 @@ import {
   nativeImage,
 } from "electron";
 import { existsSync } from "node:fs";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -17,6 +17,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import ExcelJS from "exceljs";
 import { ROOT_TAB_LABELS, isRootTab, type RootTab } from "../src/rootTabs";
+import { SHELL_COMMAND_ROWS } from "../src/shellCommandRegistry";
+import type { ShellRunResult } from "../src/electronApiTypes";
 import { parseBomExcelMatrix, parsedRowsToWorkflowItems } from "../src/bomExcelImport";
 import {
   BOM_WORKFLOW_DEFAULT_DB,
@@ -39,6 +41,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
+const execFileAsync = promisify(execFile);
 
 process.env.APP_ROOT = path.join(__dirname, "..");
 
@@ -629,6 +632,120 @@ ipcMain.handle("app:getPath", (_e, name: Parameters<typeof app.getPath>[0]) => {
   return app.getPath(name);
 });
 
+const STARTUP_SHORTCUT_NAME = "工作项目助手.lnk";
+
+function resolveWindowsStartupDir(): string | null {
+  if (process.platform !== "win32") {
+    return null;
+  }
+  const appData = process.env.APPDATA;
+  if (!appData) {
+    return null;
+  }
+  return path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
+}
+
+function resolveBootStartScriptPath(): string {
+  const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
+  return path.join(root, "boot-start.ps1");
+}
+
+function resolveStartupShortcutPath(): string | null {
+  const dir = resolveWindowsStartupDir();
+  if (!dir) {
+    return null;
+  }
+  return path.join(dir, STARTUP_SHORTCUT_NAME);
+}
+
+function shouldUseWindowsStartupScript(): boolean {
+  return process.platform === "win32" && existsSync(resolveBootStartScriptPath());
+}
+
+function readOpenAtLoginSettings(): {
+  enabled: boolean;
+  via?: "startupShortcut" | "loginItem";
+  startupShortcutPath?: string | null;
+} {
+  const shortcutPath = resolveStartupShortcutPath();
+  if (shouldUseWindowsStartupScript() && shortcutPath && existsSync(shortcutPath)) {
+    return { enabled: true, via: "startupShortcut", startupShortcutPath: shortcutPath };
+  }
+  const login = app.getLoginItemSettings();
+  return {
+    enabled: login.openAtLogin,
+    via: login.openAtLogin ? "loginItem" : undefined,
+    startupShortcutPath:
+      shortcutPath && existsSync(shortcutPath) ? shortcutPath : null,
+  };
+}
+
+async function setWindowsStartupShortcut(enabled: boolean): Promise<void> {
+  const shortcutPath = resolveStartupShortcutPath();
+  const bootScript = resolveBootStartScriptPath();
+  if (!shortcutPath) {
+    throw new Error("无法解析 Windows 启动文件夹。");
+  }
+  if (!existsSync(bootScript)) {
+    throw new Error(`缺少启动脚本：${bootScript}`);
+  }
+  if (!enabled) {
+    if (existsSync(shortcutPath)) {
+      await fs.unlink(shortcutPath);
+    }
+    return;
+  }
+
+  const workDir = path.dirname(bootScript);
+  const psScript = `
+$boot = @'
+${bootScript}
+'@
+$work = @'
+${workDir}
+'@
+$lnk = @'
+${shortcutPath}
+'@
+$WshShell = New-Object -ComObject WScript.Shell
+$sc = $WshShell.CreateShortcut($lnk)
+$sc.TargetPath = "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+$sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File \`"$boot\`""
+$sc.WorkingDirectory = $work
+$sc.Description = "工作项目助手开机启动"
+$sc.Save()
+`.trim();
+
+  await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript],
+    { windowsHide: true },
+  );
+}
+
+async function applyOpenAtLogin(enabled: boolean): Promise<ReturnType<typeof readOpenAtLoginSettings>> {
+  if (shouldUseWindowsStartupScript()) {
+    await setWindowsStartupShortcut(enabled);
+    app.setLoginItemSettings({ openAtLogin: false });
+  } else {
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      path: process.execPath,
+      args: enabled ? process.argv.slice(1).filter((arg) => arg !== "--updated") : [],
+    });
+  }
+  return readOpenAtLoginSettings();
+}
+
+ipcMain.handle("app:getOpenAtLogin", () => readOpenAtLoginSettings());
+
+ipcMain.handle("app:setOpenAtLogin", async (_e, enabled: unknown) => {
+  if (typeof enabled !== "boolean") {
+    throw new Error("enabled 须为 boolean");
+  }
+  return applyOpenAtLogin(enabled);
+});
+
 ipcMain.handle("shell:openPath", async (_e, targetPath: string) => {
   const err = await shell.openPath(resolveSafePath(String(targetPath)));
   return err || null;
@@ -638,7 +755,129 @@ ipcMain.handle("shell:showItemInFolder", (_e, fullPath: string) => {
   shell.showItemInFolder(resolveSafePath(String(fullPath)));
 });
 
-const execFileAsync = promisify(execFile);
+function resolveRepoRoot(): string {
+  const appRoot = process.env.APP_ROOT ?? path.join(__dirname, "..");
+  return path.resolve(appRoot, "..");
+}
+
+function joinOutput(stdout: string | Buffer | undefined, stderr: string | Buffer | undefined): string {
+  const parts = [stdout, stderr]
+    .map((chunk) => (chunk == null ? "" : String(chunk)).trim())
+    .filter(Boolean);
+  return parts.join("\n");
+}
+
+async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
+  const ps =
+    "git add -A; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; git commit -m a; git push; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-Command", ps],
+      {
+        cwd: repoRoot,
+        maxBuffer: 10 * 1024 * 1024,
+        windowsHide: true,
+      },
+    );
+    return {
+      success: true,
+      message: "git add / commit / push 已完成",
+      output: joinOutput(stdout, stderr) || undefined,
+    };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & {
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      code?: number | string;
+    };
+    return {
+      success: false,
+      message: err.message || "git 命令失败",
+      output: joinOutput(err.stdout, err.stderr) || undefined,
+      exitCode: typeof err.code === "number" ? err.code : undefined,
+    };
+  }
+}
+
+async function runLcaJupyterNotebook(repoRoot: string): Promise<ShellRunResult> {
+  const lcaDir = path.join(repoRoot, "otherpeople_code", "langchain-academy-main");
+  const python = path.join(lcaDir, "lc-academy-env", "Scripts", "python.exe");
+  if (!existsSync(python)) {
+    return {
+      success: false,
+      message: `虚拟环境 Python 不存在：${python}\n请在 ${lcaDir} 下创建 lc-academy-env 并安装 notebook（pip install notebook）。`,
+    };
+  }
+  if (!existsSync(lcaDir)) {
+    return {
+      success: false,
+      message: `LangChain Academy 目录不存在：${lcaDir}`,
+    };
+  }
+
+  const child = spawn(
+    "cmd.exe",
+    ["/c", "start", "LCA Jupyter", "cmd", "/k", python, "-m", "notebook"],
+    {
+      cwd: lcaDir,
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false,
+    },
+  );
+  child.unref();
+
+  return {
+    success: true,
+    message: "已在新的终端窗口启动 Jupyter Notebook。",
+    detached: true,
+  };
+}
+
+async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
+  if (process.platform !== "win32") {
+    return {
+      success: false,
+      message: "Shell 快捷命令当前仅在 Windows 上可用。",
+    };
+  }
+
+  const known = SHELL_COMMAND_ROWS.find((row) => row.id === commandId);
+  if (!known) {
+    return {
+      success: false,
+      message: `未知命令：${commandId}`,
+    };
+  }
+
+  const repoRoot = resolveRepoRoot();
+  switch (commandId) {
+    case "git-commit-push":
+      return runGitCommitAndPush(repoRoot);
+    case "lca-jupyter-notebook":
+      return runLcaJupyterNotebook(repoRoot);
+    default:
+      return {
+        success: false,
+        message: `命令尚未实现：${commandId}`,
+      };
+  }
+}
+
+ipcMain.handle("shell:runCommand", async (_e, body: unknown) => {
+  const commandId =
+    typeof body === "object" &&
+    body !== null &&
+    "commandId" in body &&
+    typeof (body as { commandId?: unknown }).commandId === "string"
+      ? (body as { commandId: string }).commandId.trim()
+      : "";
+  if (!commandId) {
+    return { success: false, message: "缺少 commandId" } satisfies ShellRunResult;
+  }
+  return runShellCommandById(commandId);
+});
 
 async function copyFilesToClipboardWin(filePaths: string[]): Promise<void> {
   const safePaths = filePaths
@@ -2534,6 +2773,35 @@ function cadPluginBridgePostUrl(): string {
   return `${base}/`;
 }
 
+type EnsureBridgeModule = typeof import("../server/ensurePluginBridge.mjs");
+let ensureBridgeMod: EnsureBridgeModule | null = null;
+
+async function loadEnsureBridgeModule(): Promise<EnsureBridgeModule> {
+  if (!ensureBridgeMod) {
+    const modUrl = pathToFileURL(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "../server/ensurePluginBridge.mjs"),
+    ).href;
+    ensureBridgeMod = await import(modUrl);
+  }
+  return ensureBridgeMod;
+}
+
+async function ensureSwBridgeForIpc(): Promise<{ ok: boolean; message?: string }> {
+  if (process.platform !== "win32") return { ok: true };
+  const mod = await loadEnsureBridgeModule();
+  return mod.ensureSwBridge({
+    bridgeUrl: swPluginBridgePostUrl().replace(/\/$/, ""),
+  });
+}
+
+async function ensureCadBridgeForIpc(): Promise<{ ok: boolean; message?: string }> {
+  if (process.platform !== "win32") return { ok: true };
+  const mod = await loadEnsureBridgeModule();
+  return mod.ensureCadBridge({
+    bridgeUrl: cadPluginBridgePostUrl().replace(/\/$/, ""),
+  });
+}
+
 ipcMain.handle("caxa-bridge:request", async (_e, body: unknown) => {
   if (process.platform !== "win32") {
     return {
@@ -2583,6 +2851,13 @@ ipcMain.handle("cad-bridge:request", async (_e, body: unknown) => {
     return {
       success: false,
       message: "CAD 命令桥接仅在 Windows 上可用。",
+    };
+  }
+  const ensured = await ensureCadBridgeForIpc();
+  if (!ensured.ok) {
+    return {
+      success: false,
+      message: ensured.message || "AutoCAD 桥不可用",
     };
   }
   const url = cadPluginBridgePostUrl();
@@ -2660,6 +2935,13 @@ ipcMain.handle("sw-bridge:request", async (_e, body: unknown) => {
     return {
       success: false,
       message: "SolidWorks 命令桥接仅在 Windows 上可用。",
+    };
+  }
+  const ensured = await ensureSwBridgeForIpc();
+  if (!ensured.ok) {
+    return {
+      success: false,
+      message: ensured.message || "SolidWorks 桥不可用",
     };
   }
   const url = swPluginBridgePostUrl();

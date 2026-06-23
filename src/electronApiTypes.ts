@@ -86,6 +86,19 @@ export type PtoolsCommandBridgeResult = {
   output?: string;
 };
 
+export type ShellRunRequest = {
+  commandId: string;
+};
+
+export type ShellRunResult = {
+  success: boolean;
+  message: string;
+  output?: string;
+  exitCode?: number;
+  /** 长驻进程已在新终端窗口启动 */
+  detached?: boolean;
+};
+
 export type SwCommandBridgeResult = {
   success: boolean;
   message: string;
@@ -163,6 +176,13 @@ export type SwCommandBridgeResult = {
   actions?: unknown[];
   equations?: unknown[];
   tools?: SwMcpToolInfo[];
+};
+
+export type OpenAtLoginSettings = {
+  enabled: boolean;
+  /** Windows 开发态经 Startup 文件夹快捷方式；其它为 Electron loginItem */
+  via?: "startupShortcut" | "loginItem";
+  startupShortcutPath?: string | null;
 };
 
 export type AppPathName =
@@ -249,6 +269,9 @@ export interface ElectronApi {
   openDirectory: (options?: OpenDirectoryDialogOptions) => Promise<string | null>;
   saveFile: (options?: SaveFileDialogOptions) => Promise<string | null>;
   getPath: (name: AppPathName) => Promise<string>;
+  /** 是否已配置开机自启（Windows 开发态为 Startup 快捷方式 → boot-start.ps1） */
+  getOpenAtLogin: () => Promise<OpenAtLoginSettings>;
+  setOpenAtLogin: (enabled: boolean) => Promise<OpenAtLoginSettings>;
   openPath: (filePath: string) => Promise<string | null>;
   showItemInFolder: (fullPath: string) => Promise<void>;
   /** Windows：将磁盘文件复制到剪贴板（可粘贴到资源管理器等） */
@@ -261,6 +284,8 @@ export interface ElectronApi {
   ptoolsCommandBridge: (
     payload: PtoolsCommandBridgePayload,
   ) => Promise<PtoolsCommandBridgeResult>;
+  /** 经主进程执行 launch.json 对齐的 Shell 快捷命令（git、Jupyter 等） */
+  runShellCommand: (request: ShellRunRequest) => Promise<ShellRunResult>;
   /** 经主进程 HTTP 调用 CAXA mycaxa CRX 命令桥（默认 127.0.0.1:8791） */
   caxaCommandBridge: (
     payload: CaxaCommandBridgePayload,

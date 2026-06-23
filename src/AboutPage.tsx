@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { isElectron } from "./electronApi";
+import { getElectronApi, isElectron } from "./electronApi";
+import type { OpenAtLoginSettings } from "./electronApiTypes";
 import {
   describeUiRuntimeMode,
   detectUiRuntimeMode,
@@ -50,9 +51,43 @@ export default function AboutPage() {
   const [accessInfo, setAccessInfo] = useState<AccessInfo | null>(null);
   const [loadError, setLoadError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [openAtLogin, setOpenAtLogin] = useState<OpenAtLoginSettings | null>(null);
+  const [openAtLoginBusy, setOpenAtLoginBusy] = useState(false);
+  const [openAtLoginError, setOpenAtLoginError] = useState("");
 
   const runtimeMode = useMemo(() => detectUiRuntimeMode(), []);
   const accessInfoUrl = useMemo(() => resolveAccessInfoUrl(), []);
+  const electronApi = useMemo(() => getElectronApi(), []);
+
+  const loadOpenAtLogin = useCallback(async () => {
+    if (!isElectron() || !electronApi?.getOpenAtLogin) {
+      setOpenAtLogin(null);
+      return;
+    }
+    try {
+      const settings = await electronApi.getOpenAtLogin();
+      setOpenAtLogin(settings);
+      setOpenAtLoginError("");
+    } catch (err) {
+      setOpenAtLoginError(err instanceof Error ? err.message : String(err));
+    }
+  }, [electronApi]);
+
+  const toggleOpenAtLogin = useCallback(async () => {
+    if (!electronApi?.setOpenAtLogin || openAtLoginBusy || openAtLogin == null) {
+      return;
+    }
+    setOpenAtLoginBusy(true);
+    setOpenAtLoginError("");
+    try {
+      const next = await electronApi.setOpenAtLogin(!openAtLogin.enabled);
+      setOpenAtLogin(next);
+    } catch (err) {
+      setOpenAtLoginError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOpenAtLoginBusy(false);
+    }
+  }, [electronApi, openAtLogin, openAtLoginBusy]);
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -72,6 +107,10 @@ export default function AboutPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void loadOpenAtLogin();
+  }, [loadOpenAtLogin]);
 
   const viteLanUrls = useMemo(() => {
     if (!import.meta.env.DEV) return [];
@@ -107,6 +146,40 @@ export default function AboutPage() {
                 {isElectron() ? "（推荐日常使用）" : null}
               </td>
             </tr>
+            {isElectron() && openAtLogin ? (
+              <tr>
+                <th>开机自启</th>
+                <td>
+                  <label className="about-toggle">
+                    <input
+                      type="checkbox"
+                      checked={openAtLogin.enabled}
+                      disabled={openAtLoginBusy}
+                      onChange={() => void toggleOpenAtLogin()}
+                    />
+                    <span>
+                      {openAtLogin.enabled ? "已开启" : "未开启"}
+                      {openAtLoginBusy ? "（保存中…）" : null}
+                    </span>
+                  </label>
+                  <div className="about-muted" style={{ marginTop: 6 }}>
+                    {openAtLogin.via === "startupShortcut"
+                      ? "登录 Windows 后最小化运行 boot-start.ps1（等同 t.ps1 一体化启动）。"
+                      : "通过系统登录项启动 Electron 应用。"}
+                  </div>
+                  {openAtLogin.startupShortcutPath ? (
+                    <code className="about-inline-code" style={{ marginTop: 6, display: "inline-block" }}>
+                      {openAtLogin.startupShortcutPath}
+                    </code>
+                  ) : null}
+                  {openAtLoginError ? (
+                    <p className="about-error" style={{ marginTop: 6 }}>
+                      {openAtLoginError}
+                    </p>
+                  ) : null}
+                </td>
+              </tr>
+            ) : null}
             <tr>
               <th>本机局域网 IPv4</th>
               <td>
