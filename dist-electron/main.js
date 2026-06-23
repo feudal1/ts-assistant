@@ -2588,12 +2588,24 @@ async function loadEnsureBridgeModule() {
   }
   return ensureBridgeMod;
 }
+let swBridgeEnsureOkUntilMs = 0;
+const SW_BRIDGE_ENSURE_TTL_MS = 3e4;
 async function ensureSwBridgeForIpc() {
   if (process.platform !== "win32") return { ok: true };
+  const now = Date.now();
+  if (swBridgeEnsureOkUntilMs > now) {
+    return { ok: true };
+  }
   const mod = await loadEnsureBridgeModule();
-  return mod.ensureSwBridge({
+  const result = await mod.ensureSwBridge({
     bridgeUrl: swPluginBridgePostUrl().replace(/\/$/, "")
   });
+  if (result.ok) {
+    swBridgeEnsureOkUntilMs = now + SW_BRIDGE_ENSURE_TTL_MS;
+  } else {
+    swBridgeEnsureOkUntilMs = now + 2e3;
+  }
+  return result;
 }
 async function ensureCadBridgeForIpc() {
   if (process.platform !== "win32") return { ok: true };
@@ -2703,20 +2715,7 @@ ipcMain.handle("ptools-bridge:request", async (_e, body) => {
     clearTimeout(t);
   }
 });
-ipcMain.handle("sw-bridge:request", async (_e, body) => {
-  if (process.platform !== "win32") {
-    return {
-      success: false,
-      message: "SolidWorks 命令桥接仅在 Windows 上可用。"
-    };
-  }
-  const ensured = await ensureSwBridgeForIpc();
-  if (!ensured.ok) {
-    return {
-      success: false,
-      message: ensured.message || "SolidWorks 桥不可用"
-    };
-  }
+async function postSwPluginBridge(body) {
   const url = swPluginBridgePostUrl();
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), 12e4);
@@ -2732,6 +2731,7 @@ ipcMain.handle("sw-bridge:request", async (_e, body) => {
       const msg = typeof data.message === "string" && data.message ? data.message : `HTTP ${res.status}`;
       return { success: false, message: msg };
     }
+    swBridgeEnsureOkUntilMs = Date.now() + SW_BRIDGE_ENSURE_TTL_MS;
     return data;
   } catch (e) {
     const msg = e instanceof Error ? e.name === "AbortError" ? "SolidWorks 命令桥接超时：请确认 SolidWorks 已启动且本仓库插件已加载。" : e.message : String(e);
@@ -2739,4 +2739,33 @@ ipcMain.handle("sw-bridge:request", async (_e, body) => {
   } finally {
     clearTimeout(t);
   }
+}
+ipcMain.handle("sw-bridge:request", async (_e, body) => {
+  if (process.platform !== "win32") {
+    return {
+      success: false,
+      message: "SolidWorks 命令桥接仅在 Windows 上可用。"
+    };
+  }
+  const now = Date.now();
+  if (swBridgeEnsureOkUntilMs > now) {
+    return postSwPluginBridge(body);
+  }
+  let data = await postSwPluginBridge(body);
+  if (data.success !== false || !isSwBridgeConnectionError(data.message)) {
+    return data;
+  }
+  const ensured = await ensureSwBridgeForIpc();
+  if (!ensured.ok) {
+    return {
+      success: false,
+      message: ensured.message || data.message || "SolidWorks 桥不可用"
+    };
+  }
+  return postSwPluginBridge(body);
 });
+function isSwBridgeConnectionError(message) {
+  if (typeof message !== "string" || !message.trim()) return true;
+  const m = message.toLowerCase();
+  return m.includes("econnrefused") || m.includes("fetch failed") || m.includes("network") || m.includes("connect") || m.includes("socket") || m.includes("桥接超时");
+}

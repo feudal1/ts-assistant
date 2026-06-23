@@ -47,6 +47,8 @@ function normalizePartDrawingRow(raw: unknown): PartDrawingRow {
     expanded,
     quantity: typeof o.quantity === "string" ? o.quantity : "",
     checkError: typeof o.checkError === "string" ? o.checkError : "",
+    partPath: typeof o.partPath === "string" ? o.partPath : "",
+    drawingPath: typeof o.drawingPath === "string" ? o.drawingPath : "",
   };
 }
 
@@ -334,6 +336,7 @@ export default function PartDrawingStatusPage() {
           {
             action: "select_part_drawing_row",
             partName: r.partName,
+            ...(r.partPath?.trim() ? { partPath: r.partPath.trim() } : {}),
             ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
           },
           { userInitiated: true },

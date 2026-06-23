@@ -245,3 +245,77 @@ export async function swCallTool(
     options,
   );
 }
+
+export type SwPluginHostInfo = {
+  connected: boolean;
+  pluginVersion?: string;
+  pluginHostMode?: string;
+  pluginLoaderPath?: string;
+  pluginCorePath?: string;
+  pluginLoaderBuildTime?: string;
+  pluginCoreBuildTime?: string;
+  message?: string;
+};
+
+function describePluginHostMode(mode?: string): string {
+  switch ((mode ?? "").trim().toLowerCase()) {
+    case "loader":
+      return "Loader 热重载";
+    case "legacy-single-dll":
+      return "旧版单 DLL";
+    default:
+      return mode?.trim() || "—";
+  }
+}
+
+function parsePluginHostInfoMessage(message?: string): Partial<SwPluginHostInfo> {
+  const text = (message ?? "").trim();
+  if (!text) return {};
+  const parsed: Partial<SwPluginHostInfo> = {};
+  for (const part of text.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim().toLowerCase();
+    const value = part.slice(idx + 1).trim();
+    if (!value) continue;
+    if (key === "host") parsed.pluginHostMode = describePluginHostMode(value);
+    else if (key === "version") parsed.pluginVersion = value;
+    else if (key === "loader") parsed.pluginLoaderBuildTime = value;
+    else if (key === "core") parsed.pluginCoreBuildTime = value;
+  }
+  return parsed;
+}
+
+/** 查询当前 SolidWorks 插件版本与 Loader/Core 构建信息（需插件 HTTP 桥可用）。 */
+export async function fetchSwPluginHostInfo(): Promise<SwPluginHostInfo> {
+  if (!isSwBridgeAvailable()) {
+    return { connected: false, message: "无 SolidWorks 桥" };
+  }
+  try {
+    const res = await swBridgeRequest({ action: "get_plugin_host_info" });
+    if (!res.success) {
+      return {
+        connected: false,
+        message: res.message || "get_plugin_host_info 失败",
+      };
+    }
+    const fromMessage = parsePluginHostInfoMessage(res.message);
+    return {
+      connected: true,
+      pluginVersion: res.pluginVersion ?? fromMessage.pluginVersion,
+      pluginHostMode: describePluginHostMode(res.pluginHostMode) !== "—"
+        ? describePluginHostMode(res.pluginHostMode)
+        : fromMessage.pluginHostMode,
+      pluginLoaderPath: res.pluginLoaderPath ?? res.activeDocumentPath,
+      pluginCorePath: res.pluginCorePath ?? res.resolvedPartPath,
+      pluginLoaderBuildTime: res.pluginLoaderBuildTime ?? fromMessage.pluginLoaderBuildTime,
+      pluginCoreBuildTime: res.pluginCoreBuildTime ?? fromMessage.pluginCoreBuildTime,
+      message: res.message,
+    };
+  } catch (err) {
+    return {
+      connected: false,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}

@@ -172,6 +172,14 @@ export type SwCommandBridgeResult = {
   resolvedPartName?: string;
   /** 桥接抑制 SW 弹窗时收集的提示，由 TS 端 toast 展示 */
   userMessages?: string[];
+  /** get_plugin_host_info：loader / legacy-single-dll */
+  pluginHostMode?: string;
+  /** get_plugin_host_info：当前业务 DLL 版本 */
+  pluginVersion?: string;
+  pluginLoaderPath?: string;
+  pluginCorePath?: string;
+  pluginLoaderBuildTime?: string;
+  pluginCoreBuildTime?: string;
   commands?: unknown[];
   actions?: unknown[];
   equations?: unknown[];
