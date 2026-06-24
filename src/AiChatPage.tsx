@@ -601,8 +601,6 @@ export default function AiChatPage() {
               },
             ];
         if (reply.clearChatContext) {
-          resetChatSessionKey();
-        }
           return [...pendingToolMsgs, ...pendingAssistant, ...pendingArtifactMsgs];
         }
         return [...base, ...pendingToolMsgs, ...pendingAssistant, ...pendingArtifactMsgs];
