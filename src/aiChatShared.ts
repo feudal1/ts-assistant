@@ -187,11 +187,24 @@ function hasConflictingSwIntentForDefaultSheetMetal(body: string): boolean {
   return false;
 }
 
-/** 显式「钣金流程」或拖入 .sldprt 且未指定其它 SW 操作时，走钣金一键流程 */
+function hasZipAttachmentInText(text: string): boolean {
+  const raw = String(text ?? "");
+  const attach = raw.match(/【附件路径】\s*([\s\S]*?)(?:\n\n|$)/i);
+  if (attach?.[1]) {
+    for (const line of attach[1].split("\n")) {
+      if (/\.zip$/i.test(line.replace(/^-\s*/, "").trim())) return true;
+    }
+  }
+  return /\.zip$/i.test(raw);
+}
+
+/** 显式「钣金流程」或拖入 .sldprt / .zip 且未指定其它 SW 操作时，走钣金一键流程 */
 export function userMessageWantsPartSheetMetalPipeline(text: string): boolean {
   const body = stripChatMessageIdPrefix(text);
   if (hasExplicitSheetMetalPipelineIntent(body)) return true;
-  if (!extractSldprtPathsFromUserText(body).length) return false;
+  if (!extractSldprtPathsFromUserText(body).length && !hasZipAttachmentInText(body)) {
+    return false;
+  }
   return !hasConflictingSwIntentForDefaultSheetMetal(body);
 }
 

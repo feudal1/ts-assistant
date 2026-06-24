@@ -40,18 +40,84 @@ export function getChatArtifactDownloadUrl(filePath: string): string {
 }
 
 /** 浏览器拖入/选择文件后上传到 chat-proxy，返回本机绝对路径 */
-export async function uploadChatAttachmentFiles(files: File[]): Promise<string[]> {
-  if (!files.length) return [];
+export async function uploadChatAttachmentFiles(
+  files: File[],
+  sessionKey?: string,
+): Promise<{ paths: string[]; sessionKey?: string }> {
+  if (!files.length) return { paths: [] };
   const form = new FormData();
+  if (sessionKey?.trim()) {
+    form.append("sessionKey", sessionKey.trim());
+  }
   for (const f of files) {
     form.append("files", f, f.name);
   }
   const res = await fetch(getChatUploadApiUrl(), { method: "POST", body: form });
-  const data = (await res.json()) as { ok?: boolean; paths?: string[]; error?: string };
+  const data = (await res.json()) as {
+    ok?: boolean;
+    paths?: string[];
+    sessionKey?: string;
+    error?: string;
+  };
   if (!res.ok || !data.ok) {
     throw new Error(data.error || `上传失败 HTTP ${res.status}`);
   }
+  return {
+    paths: Array.isArray(data.paths) ? data.paths : [],
+    sessionKey: typeof data.sessionKey === "string" ? data.sessionKey : sessionKey,
+  };
+}
+
+/** Electron / 本机已有 .zip 路径时，经 chat-proxy 解压并返回其中零件路径 */
+export async function extractChatZipAttachment(
+  zipPath: string,
+  sessionKey?: string,
+): Promise<string[]> {
+  const p = zipPath.trim();
+  if (!p) return [];
+  const res = await fetch(`${getChatProxyOrigin()}/api/chat-extract-zip`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({
+      path: p,
+      ...(sessionKey?.trim() ? { sessionKey: sessionKey.trim() } : {}),
+    }),
+  });
+  const data = (await res.json()) as { ok?: boolean; paths?: string[]; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `ZIP 解压失败 HTTP ${res.status}`);
+  }
   return Array.isArray(data.paths) ? data.paths : [];
+}
+
+/** 将路径列表中的 .zip 展开为其中 .sldprt/.sldasm 路径 */
+export async function expandChatAttachmentPaths(
+  paths: string[],
+  sessionKey?: string,
+): Promise<string[]> {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of paths) {
+    const p = raw.trim();
+    if (!p) continue;
+    if (/\.zip$/i.test(p)) {
+      const extracted = await extractChatZipAttachment(p, sessionKey);
+      for (const ep of extracted) {
+        const key = ep.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(ep);
+        }
+      }
+      continue;
+    }
+    const key = p.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(p);
+    }
+  }
+  return out;
 }
 
 export function getGraphApiUrl(): string {
