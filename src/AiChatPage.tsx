@@ -814,9 +814,6 @@ export default function AiChatPage() {
           {" "}
           {remoteStatus}
         </p>
-        <button type="button" className="chat-clear" onClick={clearChat} disabled={!messages.length}>
-          清空对话
-        </button>
       </div>
 
       <div className="chat-thread" role="log" aria-live="polite">
@@ -903,38 +900,48 @@ export default function AiChatPage() {
           </div>
         ) : null}
         <div className="chat-composer-row">
-        <textarea
-          rows={3}
-          placeholder={
-            isElectron()
-              ? "输入消息… 可拖入 .sldprt / .zip / .dwg 等文件；Enter 发送"
-              : "输入消息… 可拖入或添加 .sldprt / .zip / .dwg 等文件（将上传到本机 chat-proxy）；Enter 发送"
-          }
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              send();
+          <textarea
+            rows={3}
+            placeholder={
+              isElectron()
+                ? "输入消息… 可拖入 .sldprt / .zip / .dwg 等文件；Enter 发送"
+                : "输入消息… 可拖入或添加 .sldprt / .zip / .dwg 等文件（将上传到本机 chat-proxy）；Enter 发送"
             }
-          }}
-        />
-        <button
-          type="button"
-          className="btn"
-          onClick={() => void pickFiles()}
-          disabled={sending || uploadingAttachments}
-        >
-          添加文件
-        </button>
-        <button
-          type="button"
-          className="primary"
-          onClick={() => void send()}
-          disabled={sending || uploadingAttachments}
-        >
-          {uploadingAttachments ? "上传中…" : sending ? "请求中…" : "发送"}
-        </button>
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+          />
+          <div className="chat-composer-actions">
+            <button
+              type="button"
+              className="chat-clear"
+              onClick={clearChat}
+              disabled={!messages.length}
+            >
+              清空对话
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void pickFiles()}
+              disabled={sending || uploadingAttachments}
+            >
+              添加文件
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void send()}
+              disabled={sending || uploadingAttachments}
+            >
+              {uploadingAttachments ? "上传中…" : sending ? "请求中…" : "发送"}
+            </button>
+          </div>
         </div>
         {sendingHint ? (
           <p className="chat-sending-hint" role="status">
