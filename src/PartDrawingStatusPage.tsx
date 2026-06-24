@@ -174,7 +174,7 @@ export default function PartDrawingStatusPage() {
   const [rowActionBusy, setRowActionBusy] = useState(false);
   /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
   const [bulkExportKind, setBulkExportKind] = useState<
-    null | "step" | "asm_pipe_step" | "expand" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_paint" | "bom_part"
+    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_paint" | "bom_part"
   >(null);
   const [exportingAssemblyRecords, setExportingAssemblyRecords] = useState(false);
 
@@ -535,7 +535,7 @@ export default function PartDrawingStatusPage() {
 
   /** 在 SolidWorks 当前装配体上执行已注册命令，并刷新本页出图状态表（与工具栏键名一致）。 */
   const runBulkAsmRegisteredCommand = useCallback(
-    async (commandName: string, kind: "step" | "asm_pipe_step" | "expand" | "drw" | "fix_bends", busyHint: string) => {
+    async (commandName: string, kind: "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "fix_bends", busyHint: string) => {
       if (!isSwBridgeAvailable()) {
         showToast(
           "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
@@ -779,6 +779,20 @@ export default function PartDrawingStatusPage() {
             }
           >
             {bulkExportKind === "fix_bends" ? "修正折弯K…" : "批量修正折弯K"}
+          </button>
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「装配体批量新建工程图」asm2newdrw（1067）一致：对 BOM 中每个钣金件打开零件并执行 newdrw"
+            onClick={() =>
+              void runBulkAsmRegisteredCommand(
+                "asm2newdrw",
+                "newdrw",
+                "正在批量新建工程图（钣金 newdrw）…",
+              )
+            }
+          >
+            {bulkExportKind === "newdrw" ? "批量 newdrw…" : "钣金批量 newdrw"}
           </button>
           <button
             type="button"

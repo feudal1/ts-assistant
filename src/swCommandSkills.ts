@@ -143,6 +143,13 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1067,
+    name: "装配体批量新建工程图",
+    localizedName: "asm2newdrw",
+    tooltip: "对 BOM 中每个尚无 SLDDRW 的钣金件执行 newdrw（同工具栏 1004）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1010,
     name: "检查K因子",
     localizedName: "checkkfactor",
