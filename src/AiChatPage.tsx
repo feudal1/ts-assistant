@@ -22,7 +22,7 @@ import {
   type LlmToolTraceItem,
   type ChatUsage,
 } from "./chatAssistantReply";
-import { getChatHistoryApiUrl, getChatArtifactDownloadUrl, uploadChatAttachmentFiles } from "./chatProxyUrl";
+import { getChatHistoryApiUrl, getChatArtifactDownloadUrl, uploadChatAttachmentFiles, expandChatAttachmentPaths } from "./chatProxyUrl";
 import { applyAiClientActions } from "./aiClientActions";
 import { executeCadBridgeCommand } from "./cadCommandRegistry";
 import { getElectronApi, getFilePathFromDrag, isElectron } from "./electronApi";
@@ -31,6 +31,10 @@ export type { ChatMessage } from "./aiChatShared";
 
 const CHAT_API_URL = getChatApiUrl();
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
+
+function createChatSessionKey(): string {
+  return `chat-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 type ChatHistoryPayload = {
   version: 1;
@@ -68,6 +72,7 @@ const CHAT_DROP_EXTENSIONS = new Set([
   ".stp",
   ".xlsx",
   ".pdf",
+  ".zip",
 ]);
 
 function formatUserMessageForApi(text: string, filePaths: string[]): string {
@@ -298,6 +303,10 @@ export default function AiChatPage() {
   const [sessionUsageSum, setSessionUsageSum] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const chatSessionKeyRef = useRef(createChatSessionKey());
+  const resetChatSessionKey = useCallback(() => {
+    chatSessionKeyRef.current = createChatSessionKey();
+  }, []);
   const sendingRef = useRef(false);
   const pendingCacheReloadRef = useRef(false);
   const chatHistoryApiUrl = getChatHistoryApiUrl();
@@ -531,6 +540,7 @@ export default function AiChatPage() {
     try {
       const reply = await requestAssistantReply(historyForApi, apiText, {
         streamProgress: true,
+        chatSessionKey: chatSessionKeyRef.current,
         onPipelineStep: appendPipelineStep,
         onToolTrace: appendToolTrace,
         onChatArtifact: appendArtifact,
@@ -591,12 +601,15 @@ export default function AiChatPage() {
               },
             ];
         if (reply.clearChatContext) {
+          resetChatSessionKey();
+        }
           return [...pendingToolMsgs, ...pendingAssistant, ...pendingArtifactMsgs];
         }
         return [...base, ...pendingToolMsgs, ...pendingAssistant, ...pendingArtifactMsgs];
       };
 
       if (reply.clearChatContext) {
+        resetChatSessionKey();
         setMessages(applyReplyMessages([]));
         void removeAppCache(AI_CHAT_STORAGE_KEY);
       } else {
@@ -639,6 +652,33 @@ export default function AiChatPage() {
     });
   }, []);
 
+  const ingestAttachmentPaths = useCallback(
+    async (paths: string[]) => {
+      if (!paths.length) return;
+      const hasZip = paths.some((p) => /\.zip$/i.test(p));
+      if (!hasZip) {
+        addDroppedPaths(paths);
+        return;
+      }
+      setUploadingAttachments(true);
+      setDropHint("正在解压 ZIP 并扫描零件…");
+      try {
+        const expanded = await expandChatAttachmentPaths(paths, chatSessionKeyRef.current);
+        if (expanded.length) {
+          setDropHint("");
+          addDroppedPaths(expanded);
+        } else {
+          setDropHint("ZIP 内未找到 .sldprt / .sldasm 零件");
+        }
+      } catch (e) {
+        setDropHint(`ZIP 处理失败：${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        setUploadingAttachments(false);
+      }
+    },
+    [addDroppedPaths],
+  );
+
   const handleDroppedFiles = useCallback(
     async (files: FileList | File[]) => {
       const filtered = filterChatDropFiles(files);
@@ -646,7 +686,7 @@ export default function AiChatPage() {
       if (!filtered.length) {
         if (count > 0) {
           setDropHint(
-            "扩展名不在支持列表（.sldprt / .sldasm / .slddrw / .dwg / .dxf / .step / .stp / .xlsx / .pdf）",
+            "扩展名不在支持列表（.sldprt / .sldasm / .slddrw / .dwg / .dxf / .step / .stp / .xlsx / .pdf / .zip）",
           );
         }
         return;
@@ -656,7 +696,7 @@ export default function AiChatPage() {
         const paths = extractPathsFromFileList(filtered);
         if (paths.length) {
           setDropHint("");
-          addDroppedPaths(paths);
+          await ingestAttachmentPaths(paths);
           return;
         }
         setDropHint("未能识别拖入的文件路径");
@@ -666,7 +706,13 @@ export default function AiChatPage() {
       setUploadingAttachments(true);
       setDropHint("正在上传附件到本机 chat-proxy…");
       try {
-        const paths = await uploadChatAttachmentFiles(filtered);
+        const { paths, sessionKey } = await uploadChatAttachmentFiles(
+          filtered,
+          chatSessionKeyRef.current,
+        );
+        if (sessionKey) {
+          chatSessionKeyRef.current = sessionKey;
+        }
         if (paths.length) {
           setDropHint("");
           addDroppedPaths(paths);
@@ -679,7 +725,7 @@ export default function AiChatPage() {
         setUploadingAttachments(false);
       }
     },
-    [addDroppedPaths],
+    [addDroppedPaths, ingestAttachmentPaths],
   );
 
   const pickFiles = useCallback(async () => {
@@ -689,19 +735,19 @@ export default function AiChatPage() {
         title: "选择零件 / 图纸文件",
         filters: [
           {
-            name: "SolidWorks / CAD",
-            extensions: ["sldprt", "sldasm", "slddrw", "dwg", "dxf", "step", "stp"],
+            name: "SolidWorks / CAD / ZIP",
+            extensions: ["sldprt", "sldasm", "slddrw", "dwg", "dxf", "step", "stp", "zip"],
           },
           { name: "所有文件", extensions: ["*"] },
         ],
       });
       if (picked?.length) {
-        addDroppedPaths(picked);
+        await ingestAttachmentPaths(picked);
       }
       return;
     }
     fileInputRef.current?.click();
-  }, [addDroppedPaths]);
+  }, [ingestAttachmentPaths]);
 
   const onFileInputChange = useCallback(
     (ev: React.ChangeEvent<HTMLInputElement>) => {
@@ -748,8 +794,9 @@ export default function AiChatPage() {
     setMessages([]);
     setSessionUsageSum(0);
     setLastRoundUsage(null);
+    resetChatSessionKey();
     void removeAppCache(AI_CHAT_STORAGE_KEY);
-  }, [messages.length]);
+  }, [messages.length, resetChatSessionKey]);
 
   return (
     <div
@@ -862,8 +909,8 @@ export default function AiChatPage() {
           rows={3}
           placeholder={
             isElectron()
-              ? "输入消息… 可拖入 .sldprt / .dwg 等文件；Enter 发送"
-              : "输入消息… 可拖入或添加 .sldprt / .dwg 等文件（将上传到本机 chat-proxy）；Enter 发送"
+              ? "输入消息… 可拖入 .sldprt / .zip / .dwg 等文件；Enter 发送"
+              : "输入消息… 可拖入或添加 .sldprt / .zip / .dwg 等文件（将上传到本机 chat-proxy）；Enter 发送"
           }
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -900,7 +947,7 @@ export default function AiChatPage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".sldprt,.sldasm,.slddrw,.dwg,.dxf,.step,.stp,.xlsx,.pdf"
+        accept=".sldprt,.sldasm,.slddrw,.dwg,.dxf,.step,.stp,.xlsx,.pdf,.zip"
         multiple
         hidden
         onChange={onFileInputChange}

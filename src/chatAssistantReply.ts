@@ -157,6 +157,8 @@ export type RequestAssistantReplyOptions = {
   onAssistantDelta?: (delta: string) => void;
   /** 请求 chat-proxy NDJSON 流式进度（默认：提供了任一 on* 回调时自动开启） */
   streamProgress?: boolean;
+  /** 同一次对话共用的散件批次目录键（chat-proxy 侧映射） */
+  chatSessionKey?: string;
 };
 
 /** chat-proxy 透传上游 usage（多轮工具调用时为各轮之和） */
@@ -476,6 +478,9 @@ export async function requestAssistantReply(
   if (wantsStream) {
     payload.streamProgress = true;
     payload.streamPipelineProgress = true;
+  }
+  if (options?.chatSessionKey?.trim()) {
+    payload.chatSessionKey = options.chatSessionKey.trim();
   }
 
   const res = await fetch(base, {

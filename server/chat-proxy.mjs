@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";
 import { existsSync, promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
@@ -112,6 +113,17 @@ const CHAT_UPLOAD_DIR = process.env.CHAT_UPLOAD_DIR
   ? path.resolve(process.env.CHAT_UPLOAD_DIR)
   : path.join(PROJECT_ROOT, ".local", "chat-uploads");
 const LEGACY_CHAT_UPLOAD_DIR = path.join(NOTES_DIR, "chat-uploads");
+/** 同一次 AI 对话共用的散件批次目录映射 */
+const CHAT_SESSION_BATCH_FILE = path.join(PROJECT_ROOT, ".local", "chat-session-batches.json");
+const chatRequestContext = new AsyncLocalStorage();
+
+function getChatSessionKey() {
+  return String(chatRequestContext.getStore()?.sessionKey ?? "").trim();
+}
+
+function createChatSessionKey() {
+  return `chat-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 const CHAT_UPLOAD_EXTENSIONS = new Set([
   ".sldprt",
   ".sldasm",
@@ -122,7 +134,10 @@ const CHAT_UPLOAD_EXTENSIONS = new Set([
   ".stp",
   ".xlsx",
   ".pdf",
+  ".zip",
 ]);
+/** ZIP 解压后递归扫描的 SolidWorks 零件扩展名 */
+const CHAT_PART_EXTENSIONS = new Set([".sldprt", ".sldasm"]);
 const DEFAULT_SANJIAN_ROOT = "E:\\cqh-图纸\\散件";
 const INVALID_WIN_FILE_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
 
@@ -467,14 +482,15 @@ function readRawBody(req) {
   });
 }
 
-/** @returns {{ filename: string; data: Buffer }[]} */
-function parseMultipartFiles(buffer, contentType) {
+/** @returns {{ files: { filename: string; data: Buffer }[]; fields: Record<string, string> }} */
+function parseMultipart(buffer, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(contentType || "");
   if (!m) {
     throw new Error("缺少 multipart boundary");
   }
   const boundary = Buffer.from(`--${m[1] || m[2]}`);
   const files = [];
+  const fields = {};
   let pos = 0;
   while (pos < buffer.length) {
     const start = buffer.indexOf(boundary, pos);
@@ -510,19 +526,26 @@ function parseMultipartFiles(buffer, contentType) {
       /filename\*=UTF-8''([^;\r\n]+)/i.exec(headers) ||
       /filename="([^"]*)"/i.exec(headers) ||
       /filename=([^\s;\r\n]+)/i.exec(headers);
-    if (!fnMatch) {
+    if (fnMatch) {
+      const filename = decodeURIComponent(fnMatch[1].trim().replace(/^"|"$/g, ""));
+      if (filename) {
+        files.push({ filename, data: body });
+      }
       pos = next;
       continue;
     }
-    const filename = decodeURIComponent(fnMatch[1].trim().replace(/^"|"$/g, ""));
-    if (!filename) {
-      pos = next;
-      continue;
+    const nameMatch = /name="([^"]+)"/i.exec(headers);
+    if (nameMatch?.[1]) {
+      fields[nameMatch[1]] = body.toString("utf8").trim();
     }
-    files.push({ filename, data: body });
     pos = next;
   }
-  return files;
+  return { files, fields };
+}
+
+/** @returns {{ filename: string; data: Buffer }[]} */
+function parseMultipartFiles(buffer, contentType) {
+  return parseMultipart(buffer, contentType).files;
 }
 
 async function ensureChatUploadDir() {
@@ -605,6 +628,57 @@ async function ensureSanjianBatchFolder(outputRoot, batchName, dateFolder, timeS
   };
 }
 
+async function readChatSessionBatchStore() {
+  try {
+    const raw = await fs.readFile(CHAT_SESSION_BATCH_FILE, "utf8");
+    const o = raw ? JSON.parse(raw) : {};
+    return o && typeof o === "object" ? o : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeChatSessionBatchStore(store) {
+  await fs.mkdir(path.dirname(CHAT_SESSION_BATCH_FILE), { recursive: true });
+  await fs.writeFile(CHAT_SESSION_BATCH_FILE, `${JSON.stringify(store, null, 2)}\n`, "utf8");
+}
+
+/** 同一次 AI 对话内上传/出图的零件共用一个散件批次目录 */
+async function ensureChatSessionBatchFolder(sessionKey) {
+  const key = String(sessionKey ?? "").trim();
+  if (!key) return null;
+  const store = await readChatSessionBatchStore();
+  const existing = store[key];
+  if (existing?.batchDir) {
+    try {
+      const st = await fs.stat(existing.batchDir);
+      if (st.isDirectory()) {
+        return existing;
+      }
+    } catch {
+      // 目录已删，下面重建
+    }
+  }
+  const created = await ensureSanjianBatchFolder(DEFAULT_SANJIAN_ROOT, "AI对话");
+  const entry = {
+    batchDir: created.batchDir,
+    batchName: created.batchName,
+    batchDirName: created.batchDirName,
+    timeStamp: created.timeStamp,
+    dateFolder: created.dateFolder,
+    createdAt: Date.now(),
+  };
+  store[key] = entry;
+  await writeChatSessionBatchStore(store);
+  return entry;
+}
+
+async function resolveChatPartBatchDir(sessionKey) {
+  const key = String(sessionKey ?? getChatSessionKey()).trim();
+  if (!key) return null;
+  return ensureChatSessionBatchFolder(key);
+}
+
 async function clearFileReadOnlyAttribute(filePath) {
   try {
     const stat = await fs.stat(filePath);
@@ -685,7 +759,7 @@ function isPathInSanjianBatchFolder(absPath) {
   return segs.length >= 3;
 }
 
-async function ensurePartInSanjianBatchDir(srcPath, batchName, outputRoot, dateFolder) {
+async function ensurePartInSanjianBatchDir(srcPath, batchName, outputRoot, dateFolder, sessionKey) {
   const resolvedSrc = await resolveSldprtFilePath(srcPath);
   const normalizedSrc = path.normalize(resolvedSrc);
   if (isPathInSanjianBatchFolder(normalizedSrc)) {
@@ -698,6 +772,20 @@ async function ensurePartInSanjianBatchDir(srcPath, batchName, outputRoot, dateF
       batchDirName,
       dateFolder: path.basename(path.dirname(batchDir)),
       copied: false,
+      sourceDocumentPath: normalizedSrc,
+    };
+  }
+  const sessionBatch = await resolveChatPartBatchDir(sessionKey);
+  if (sessionBatch?.batchDir) {
+    const workingPath = await copyPartIntoBatchDir(normalizedSrc, sessionBatch.batchDir);
+    return {
+      workingPath,
+      batchDir: sessionBatch.batchDir,
+      batchName: sessionBatch.batchName,
+      batchDirName: sessionBatch.batchDirName,
+      timeStamp: sessionBatch.timeStamp,
+      dateFolder: sessionBatch.dateFolder,
+      copied: path.normalize(workingPath).toLowerCase() !== normalizedSrc.toLowerCase(),
       sourceDocumentPath: normalizedSrc,
     };
   }
@@ -723,8 +811,120 @@ async function ensurePartInSanjianBatchDir(srcPath, batchName, outputRoot, dateF
   };
 }
 
-async function saveChatUploadFiles(fileParts) {
+async function findPartFilesRecursive(dir, rootDir = dir) {
+  const out = [];
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  const rootResolved = path.resolve(rootDir);
+  for (const ent of entries) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      out.push(...(await findPartFilesRecursive(full, rootDir)));
+      continue;
+    }
+    const rel = path.relative(rootResolved, path.resolve(full));
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      continue;
+    }
+    const ext = path.extname(ent.name).toLowerCase();
+    if (CHAT_PART_EXTENSIONS.has(ext)) {
+      out.push(path.resolve(full));
+    }
+  }
+  return out;
+}
+
+async function extractZipArchive(zipPath, destDir) {
+  await fs.mkdir(destDir, { recursive: true });
+  if (process.platform === "win32") {
+    const esc = (p) => p.replace(/'/g, "''");
+    const ps = [
+      "$ErrorActionPreference = 'Stop'",
+      `Expand-Archive -LiteralPath '${esc(zipPath)}' -DestinationPath '${esc(destDir)}' -Force`,
+    ].join("\n");
+    await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], {
+      windowsHide: true,
+    });
+    return;
+  }
+  await execFileAsync("tar", ["-xf", zipPath, "-C", destDir], { windowsHide: true });
+}
+
+/** 解压 ZIP 并将其中 .sldprt/.sldasm 复制到散件批次目录，返回零件绝对路径 */
+async function extractZipAndCollectPartPaths(zipAbsPath, sessionKey) {
+  const zipPath = path.resolve(String(zipAbsPath ?? "").trim());
+  let stat;
+  try {
+    stat = await fs.stat(zipPath);
+  } catch {
+    throw new Error(`ZIP 不存在: ${zipPath}`);
+  }
+  if (!stat.isFile() || !/\.zip$/i.test(zipPath)) {
+    throw new Error(`不是 .zip 文件: ${zipPath}`);
+  }
   await ensureChatUploadDir();
+  const zipStem = path.basename(zipPath, path.extname(zipPath));
+  const extractDir = path.join(
+    CHAT_UPLOAD_DIR,
+    `extracted-${Date.now()}-${sanitizeFsDirBase(zipStem)}`,
+  );
+  await extractZipArchive(zipPath, extractDir);
+  const found = await findPartFilesRecursive(extractDir);
+  if (!found.length) {
+    throw new Error(`ZIP 内未找到零件（.sldprt / .sldasm）: ${zipPath}`);
+  }
+  const sessionBatch = await resolveChatPartBatchDir(sessionKey);
+  const { batchDir } = sessionBatch
+    ? sessionBatch
+    : await ensureSanjianBatchFolder(DEFAULT_SANJIAN_ROOT, zipStem);
+  const partPaths = [];
+  const seen = new Set();
+  for (const src of found) {
+    const fileName = path.basename(src);
+    const dest = path.join(batchDir, fileName);
+    if (path.normalize(dest).toLowerCase() !== path.normalize(src).toLowerCase()) {
+      await fs.copyFile(src, dest);
+      await clearFileReadOnlyAttribute(dest);
+    }
+    const resolved = path.resolve(dest);
+    const key = resolved.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      partPaths.push(resolved);
+    }
+  }
+  return { partPaths, extractDir, batchDir, zipPath };
+}
+
+async function expandZipPathsInList(paths, sessionKey) {
+  const out = [];
+  const seen = new Set();
+  const push = (p) => {
+    const t = String(p ?? "").trim();
+    if (!t) return;
+    const key = t.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(t);
+  };
+  for (const p of paths) {
+    if (/\.zip$/i.test(p)) {
+      const { partPaths } = await extractZipAndCollectPartPaths(p, sessionKey);
+      for (const pp of partPaths) push(pp);
+    } else {
+      push(p);
+    }
+  }
+  return out;
+}
+
+async function saveChatUploadFiles(fileParts, sessionKey) {
+  await ensureChatUploadDir();
+  const sessionBatch = await resolveChatPartBatchDir(sessionKey);
   const paths = [];
   const stamp = Date.now();
   for (let i = 0; i < fileParts.length; i += 1) {
@@ -734,10 +934,22 @@ async function saveChatUploadFiles(fileParts) {
     if (ext && !CHAT_UPLOAD_EXTENSIONS.has(ext)) {
       continue;
     }
+    if (ext === ".zip") {
+      const zipPath = path.join(CHAT_UPLOAD_DIR, `${stamp}-${i}-${safeName}`);
+      await fs.writeFile(zipPath, data);
+      const { partPaths } = await extractZipAndCollectPartPaths(zipPath, sessionKey);
+      for (const p of partPaths) paths.push(p);
+      continue;
+    }
     if (ext === ".sldprt" || ext === ".sldasm") {
-      const batchName = path.basename(safeName, ext);
-      const { batchDir } = await ensureSanjianBatchFolder(DEFAULT_SANJIAN_ROOT, batchName);
-      const destPath = path.join(batchDir, safeName);
+      let destPath;
+      if (sessionBatch?.batchDir) {
+        destPath = path.join(sessionBatch.batchDir, safeName);
+      } else {
+        const batchName = path.basename(safeName, ext);
+        const { batchDir } = await ensureSanjianBatchFolder(DEFAULT_SANJIAN_ROOT, batchName);
+        destPath = path.join(batchDir, safeName);
+      }
       await fs.writeFile(destPath, data);
       paths.push(path.resolve(destPath));
       continue;
@@ -878,6 +1090,8 @@ const AGENT_MEMORY_SYSTEM_BLOCK = [
   "插件指令优先级高于 memory_get / session_workflow_*；记忆可在 Observation 返回后 memory_merge。",
   "禁止声称「没有插件工具 / 无法直接控制 SolidWorks / 只能手动操作」。",
   "用户消息若含【附件路径】列表，应优先用其中的 .sldprt 路径；对 .dwg 目录合并用 cad_execute_command mergedwg。",
+  "用户拖入 .zip 时服务端会自动解压并扫描其中 .sldprt/.sldasm，【附件路径】里会出现解压后的零件路径；多零件 ZIP 走 sw_multi_part_sheet_metal_pipeline。",
+  "同一次 AI 对话（chatSessionKey）内上传或出图的零件共用散件目录 E:\\cqh-图纸\\散件\\{月.日}\\AI对话.{时.分.秒}，勿为每件单独建批次文件夹。",
   "工具与正文中的代码块可二选一或混用；若无法调用工具，则在回复末尾追加代码块：语言标记为 agent-memory，内容为 JSON，例如：",
   "```agent-memory",
   '{"nodes":[{"title":"简短标题","content":"详细说明","tags":["可选"]}],"edges":[{"fromTitle":"A标题","toTitle":"B标题","label":"关联"}]}',
@@ -1375,6 +1589,35 @@ function extractSldprtPathsFromUserText(text) {
   return paths;
 }
 
+/** 从用户消息提取【附件路径】及 Windows 绝对路径（含 .zip） */
+function extractAttachmentPathsFromUserText(text) {
+  const raw = String(text ?? "");
+  const paths = [];
+  const seen = new Set();
+  const push = (p) => {
+    const t = String(p ?? "").trim();
+    if (!t) return;
+    const key = t.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    paths.push(t);
+  };
+  const attach = raw.match(/【附件路径】\s*([\s\S]*?)(?:\n\n|$)/i);
+  if (attach?.[1]) {
+    for (const line of attach[1].split("\n")) {
+      push(line.replace(/^-\s*/, "").trim());
+    }
+  }
+  for (const m of raw.matchAll(/[A-Za-z]:\\[^\r\n"'<>|]+/gi)) {
+    push(m[0]);
+  }
+  return paths;
+}
+
+function hasZipAttachmentInText(text) {
+  return extractAttachmentPathsFromUserText(text).some((p) => /\.zip$/i.test(p));
+}
+
 function stripChatMessageIdPrefix(text) {
   return String(text ?? "").replace(/^\[chat_message_id:[^\]]+\]\n?/, "");
 }
@@ -1421,6 +1664,23 @@ function resolvePartPathsForSwIntent(messages, lastUserText) {
   if (inMsg.length) return inMsg;
   const recent = extractRecentSldprtPathsFromMessages(messages);
   return recent;
+}
+
+async function resolvePartPathsForSwIntentAsync(messages, lastUserText) {
+  const body = stripChatMessageIdPrefix(lastUserText);
+  const attachPaths = extractAttachmentPathsFromUserText(body);
+  const zipPaths = attachPaths.filter((p) => /\.zip$/i.test(p));
+  const sessionKey = getChatSessionKey();
+  let paths = resolvePartPathsForSwIntent(messages, lastUserText);
+  if (!paths.length && zipPaths.length) {
+    paths = await expandZipPathsInList(zipPaths, sessionKey);
+  } else if (paths.length) {
+    paths = await expandZipPathsInList(paths, sessionKey);
+  } else {
+    const recent = extractRecentSldprtPathsFromMessages(messages);
+    paths = await expandZipPathsInList(recent, sessionKey);
+  }
+  return paths;
 }
 
 function resolvePartPathForSwIntent(messages, lastUserText) {
@@ -1509,6 +1769,19 @@ function resolveDirectSheetMetalPipelinePartPaths(normalized) {
     return [];
   }
   return resolvePartPathsForSwIntent(normalized, text);
+}
+
+async function resolveDirectSheetMetalPipelinePartPathsAsync(normalized) {
+  const lastUser = [...normalized].reverse().find((m) => m?.role === "user");
+  if (!lastUser || typeof lastUser.content !== "string") {
+    return [];
+  }
+  const text = lastUser.content;
+  const body = stripChatMessageIdPrefix(text);
+  if (!userMessageWantsPartSheetMetalPipeline(body)) {
+    return [];
+  }
+  return resolvePartPathsForSwIntentAsync(normalized, text);
 }
 
 function resolveDirectSheetMetalPipelinePartPath(normalized) {
@@ -1650,7 +1923,7 @@ async function tryDirectSheetMetalPipelineResponse(
   if (plainCompletion || noMemoryInject || DISABLE_AGENT_MEMORY_TOOLS) {
     return null;
   }
-  const partPaths = resolveDirectSheetMetalPipelinePartPaths(normalized);
+  const partPaths = await resolveDirectSheetMetalPipelinePartPathsAsync(normalized);
   // 多钣金须由 AI 推断 batchName 后调工具，不走服务端直连
   if (!partPaths.length || partPaths.length > 1) {
     return null;
@@ -1683,7 +1956,7 @@ async function tryDirectSheetMetalPipelineStreamResponse(
   if (plainCompletion || noMemoryInject || DISABLE_AGENT_MEMORY_TOOLS) {
     return false;
   }
-  const partPaths = resolveDirectSheetMetalPipelinePartPaths(normalized);
+  const partPaths = await resolveDirectSheetMetalPipelinePartPathsAsync(normalized);
   // 多钣金须由 AI 推断 batchName，不走流式直连
   if (!partPaths.length || partPaths.length > 1) {
     return false;
@@ -2247,7 +2520,9 @@ function hasConflictingSwIntentForDefaultSheetMetal(body) {
 function userMessageWantsPartSheetMetalPipeline(text) {
   const body = stripChatMessageIdPrefix(text);
   if (hasExplicitSheetMetalPipelineIntent(body)) return true;
-  if (!extractSldprtPathsFromUserText(body).length) return false;
+  if (!extractSldprtPathsFromUserText(body).length && !hasZipAttachmentInText(body)) {
+    return false;
+  }
   return !hasConflictingSwIntentForDefaultSheetMetal(body);
 }
 
@@ -3577,7 +3852,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -3736,7 +4011,9 @@ const server = createServer(async (req, res) => {
         return;
       }
       const raw = await readRawBody(req);
-      const parts = parseMultipartFiles(raw, contentType);
+      const { files: parts, fields } = parseMultipart(raw, contentType);
+      const sessionKey =
+        String(fields.sessionKey ?? fields.chatSessionKey ?? "").trim() || createChatSessionKey();
       if (!parts.length) {
         json(res, 400, {
           ok: false,
@@ -3744,15 +4021,43 @@ const server = createServer(async (req, res) => {
         });
         return;
       }
-      const paths = await saveChatUploadFiles(parts);
+      const paths = await saveChatUploadFiles(parts, sessionKey);
       if (!paths.length) {
         json(res, 400, {
           ok: false,
-          error: `扩展名不在支持列表：${[...CHAT_UPLOAD_EXTENSIONS].join(" ")}`,
+          error: `扩展名不在支持列表或 ZIP 内无零件：${[...CHAT_UPLOAD_EXTENSIONS].join(" ")}`,
         });
         return;
       }
-      json(res, 200, { ok: true, paths });
+      json(res, 200, { ok: true, paths, sessionKey });
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && String(req.url || "").split(/[?#]/)[0] === "/api/chat-extract-zip") {
+    try {
+      const body = await readJsonBody(req);
+      const zipPath = typeof body.path === "string" ? body.path.trim() : "";
+      const sessionKey =
+        typeof body.sessionKey === "string"
+          ? body.sessionKey.trim()
+          : typeof body.chatSessionKey === "string"
+            ? body.chatSessionKey.trim()
+            : "";
+      if (!zipPath) {
+        json(res, 400, { ok: false, error: "缺少 path" });
+        return;
+      }
+      const result = await extractZipAndCollectPartPaths(zipPath, sessionKey);
+      json(res, 200, {
+        ok: true,
+        paths: result.partPaths,
+        extractDir: result.extractDir,
+        batchDir: result.batchDir,
+        ...(sessionKey ? { sessionKey } : {}),
+      });
     } catch (err) {
       json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -4545,6 +4850,13 @@ const server = createServer(async (req, res) => {
 
   try {
     const body = await readJsonBody(req);
+    const sessionKey =
+      typeof body.chatSessionKey === "string"
+        ? body.chatSessionKey.trim()
+        : typeof body.sessionKey === "string"
+          ? body.sessionKey.trim()
+          : createChatSessionKey();
+    await chatRequestContext.run({ sessionKey }, async () => {
     let designNotesPrefix = "";
     try {
       designNotesPrefix = await buildDesignNotesIndexBlockForLlm();
@@ -4638,6 +4950,7 @@ const server = createServer(async (req, res) => {
       ...(Array.isArray(result.chatArtifacts) && result.chatArtifacts.length
         ? { chatArtifacts: result.chatArtifacts }
         : {}),
+    });
     });
   } catch (err) {
     text(res, 500, err instanceof Error ? err.message : String(err));
