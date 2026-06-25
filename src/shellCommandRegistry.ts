@@ -15,6 +15,30 @@ export const SHELL_COMMANDS_MRU_CACHE_KEY = "shell-commands-mru-v1";
 
 export const SHELL_COMMAND_ROWS: readonly ShellCommandRow[] = [
   {
+    id: "sw-plugin-hot-reload",
+    label: "SW插件: 编译并热重载",
+    description:
+      "dotnet build sw_plugin → deploy core slot → Loader 热重载（不经 VS Code 调试器）",
+    kind: "oneshot",
+    launchConfig: "SW插件: 编译并热重载",
+  },
+  {
+    id: "sw-plugin-hot-reload-skip-build",
+    label: "SW插件: 热重载（deploy staging，不编译）",
+    description:
+      "从 hotreload_staging 部署 slot 并触发 reload（已有编译产物时使用）",
+    kind: "oneshot",
+    launchConfig: "SW插件: 热重载（deploy staging，不编译）",
+  },
+  {
+    id: "sw-plugin-bridge-reload",
+    label: "SW插件: 桥接触发 reload_plugin",
+    description:
+      "HTTP 8789 reload_plugin；桥不可达时写 reload.request 由 Loader 拾取",
+    kind: "oneshot",
+    launchConfig: "SW插件: 桥接触发 reload_plugin",
+  },
+  {
     id: "git-commit-push",
     label: "Git: commit a & push",
     description:
