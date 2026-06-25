@@ -767,6 +767,50 @@ function joinOutput(stdout: string | Buffer | undefined, stderr: string | Buffer
   return parts.join("\n");
 }
 
+async function runPowerShellScript(
+  repoRoot: string,
+  scriptRelativePath: string,
+  extraArgs: string[] = [],
+  successMessage: string,
+): Promise<ShellRunResult> {
+  const scriptPath = path.join(repoRoot, scriptRelativePath);
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        scriptPath,
+        ...extraArgs,
+      ],
+      {
+        cwd: repoRoot,
+        maxBuffer: 20 * 1024 * 1024,
+        windowsHide: true,
+      },
+    );
+    return {
+      success: true,
+      message: successMessage,
+      output: joinOutput(stdout, stderr) || undefined,
+    };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & {
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      code?: number | string;
+    };
+    return {
+      success: false,
+      message: err.message || "PowerShell 脚本执行失败",
+      output: joinOutput(err.stdout, err.stderr) || undefined,
+      exitCode: typeof err.code === "number" ? err.code : undefined,
+    };
+  }
+}
+
 async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
   const ps =
     "git add -A; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; git commit -m a; git push; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
@@ -853,6 +897,27 @@ async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
 
   const repoRoot = resolveRepoRoot();
   switch (commandId) {
+    case "sw-plugin-hot-reload":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/reload-sw-plugin.ps1",
+        [],
+        "SW 插件编译并热重载已完成",
+      );
+    case "sw-plugin-hot-reload-skip-build":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/reload-sw-plugin.ps1",
+        ["-SkipBuild"],
+        "SW 插件热重载（SkipBuild）已完成",
+      );
+    case "sw-plugin-bridge-reload":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/sw-bridge-reload-plugin.ps1",
+        [],
+        "桥接触发 reload_plugin 已完成",
+      );
     case "git-commit-push":
       return runGitCommitAndPush(repoRoot);
     case "lca-jupyter-notebook":

@@ -105,7 +105,9 @@ export default function ShellCommandsPage() {
             className="toolbar-muted"
             style={{ margin: "4px 0 0", fontSize: 12 }}
           >
-            与 <code>.vscode/launch.json</code> 调试配置对齐的快捷命令。一次性命令会等待结束并显示输出；Jupyter
+            与 <code>.vscode/launch.json</code> / <code>tasks.json</code>{" "}
+            对齐的本地快捷命令；经 Electron 主进程执行，不会挂上 VS Code
+            调试器。一次性命令会等待结束并显示输出；Jupyter
             等长驻进程会在新终端窗口启动。
           </p>
         </div>

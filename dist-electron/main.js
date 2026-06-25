@@ -56,6 +56,27 @@ function isRootTab(value) {
 }
 const SHELL_COMMAND_ROWS = [
   {
+    id: "sw-plugin-hot-reload",
+    label: "SW插件: 编译并热重载",
+    description: "dotnet build sw_plugin → deploy core slot → Loader 热重载（不经 VS Code 调试器）",
+    kind: "oneshot",
+    launchConfig: "SW插件: 编译并热重载"
+  },
+  {
+    id: "sw-plugin-hot-reload-skip-build",
+    label: "SW插件: 热重载（deploy staging，不编译）",
+    description: "从 hotreload_staging 部署 slot 并触发 reload（已有编译产物时使用）",
+    kind: "oneshot",
+    launchConfig: "SW插件: 热重载（deploy staging，不编译）"
+  },
+  {
+    id: "sw-plugin-bridge-reload",
+    label: "SW插件: 桥接触发 reload_plugin",
+    description: "HTTP 8789 reload_plugin；桥不可达时写 reload.request 由 Loader 拾取",
+    kind: "oneshot",
+    launchConfig: "SW插件: 桥接触发 reload_plugin"
+  },
+  {
     id: "git-commit-push",
     label: "Git: commit a & push",
     description: "git add -A → git commit -m a → git push（工作区根目录，与 launch.json 一致）",
@@ -908,6 +929,40 @@ function joinOutput(stdout, stderr) {
   const parts = [stdout, stderr].map((chunk) => (chunk == null ? "" : String(chunk)).trim()).filter(Boolean);
   return parts.join("\n");
 }
+async function runPowerShellScript(repoRoot, scriptRelativePath, extraArgs = [], successMessage) {
+  const scriptPath = path.join(repoRoot, scriptRelativePath);
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        scriptPath,
+        ...extraArgs
+      ],
+      {
+        cwd: repoRoot,
+        maxBuffer: 20 * 1024 * 1024,
+        windowsHide: true
+      }
+    );
+    return {
+      success: true,
+      message: successMessage,
+      output: joinOutput(stdout, stderr) || void 0
+    };
+  } catch (e) {
+    const err = e;
+    return {
+      success: false,
+      message: err.message || "PowerShell 脚本执行失败",
+      output: joinOutput(err.stdout, err.stderr) || void 0,
+      exitCode: typeof err.code === "number" ? err.code : void 0
+    };
+  }
+}
 async function runGitCommitAndPush(repoRoot) {
   const ps = "git add -A; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; git commit -m a; git push; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
   try {
@@ -984,6 +1039,27 @@ async function runShellCommandById(commandId) {
   }
   const repoRoot = resolveRepoRoot();
   switch (commandId) {
+    case "sw-plugin-hot-reload":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/reload-sw-plugin.ps1",
+        [],
+        "SW 插件编译并热重载已完成"
+      );
+    case "sw-plugin-hot-reload-skip-build":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/reload-sw-plugin.ps1",
+        ["-SkipBuild"],
+        "SW 插件热重载（SkipBuild）已完成"
+      );
+    case "sw-plugin-bridge-reload":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/sw-bridge-reload-plugin.ps1",
+        [],
+        "桥接触发 reload_plugin 已完成"
+      );
     case "git-commit-push":
       return runGitCommitAndPush(repoRoot);
     case "lca-jupyter-notebook":

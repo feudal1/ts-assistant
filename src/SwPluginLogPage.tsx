@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getElectronApi } from "./electronApi";
-import { swPluginRuntimeLogGetUrl } from "./swMcpClient";
+import { getElectronApi, isElectron } from "./electronApi";
+import type { ShellRunResult } from "./electronApiTypes";
+import { SHELL_COMMAND_ROWS } from "./shellCommandRegistry";
+import { fetchSwPluginHostInfo, swPluginRuntimeLogGetUrl } from "./swMcpClient";
+
+const SW_PLUGIN_HOT_RELOAD = SHELL_COMMAND_ROWS.find(
+  (r) => r.id === "sw-plugin-hot-reload",
+)!;
 
 async function resolveRuntimeLogFilePath(): Promise<string | null> {
   const api = getElectronApi();
@@ -9,11 +15,25 @@ async function resolveRuntimeLogFilePath(): Promise<string | null> {
   return `${appData}\\SolidWorksAddinStudy\\plugin_runtime_log.txt`;
 }
 
+/** 从文件绝对路径得到所在目录（Windows / 混用斜杠） */
+function directoryOfFilePath(filePath: string): string {
+  const t = filePath.trim();
+  if (!t) return "";
+  const i = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
+  if (i <= 0) return "";
+  return t.slice(0, i);
+}
+
 export default function SwPluginLogPage() {
   const [text, setText] = useState("");
   const [hint, setHint] = useState("");
   const [pollMs, setPollMs] = useState(1200);
   const [clearing, setClearing] = useState(false);
+  const [hotReloadRunning, setHotReloadRunning] = useState(false);
+  const [hotReloadResult, setHotReloadResult] = useState<ShellRunResult | null>(
+    null,
+  );
+  const [openingSlotFolder, setOpeningSlotFolder] = useState(false);
   const bottomRef = useRef<HTMLPreElement>(null);
   /** HTTP 连通状态：仅在 true↔false 切换时更新 hint，轮询不中断 */
   const httpUpRef = useRef<boolean | null>(null);
@@ -149,6 +169,68 @@ export default function SwPluginLogPage() {
     }
   }, [logUrl]);
 
+  const openCoreSlotFolder = useCallback(async () => {
+    setOpeningSlotFolder(true);
+    try {
+      const info = await fetchSwPluginHostInfo();
+      if (!info.connected) {
+        setHint(info.message || "无法连接插件桥，请先启动 SolidWorks 并加载插件（8789）");
+        return;
+      }
+      const corePath = info.pluginCorePath?.trim();
+      if (!corePath) {
+        setHint("未获取到当前 core DLL 路径");
+        return;
+      }
+      const slotDir = directoryOfFilePath(corePath);
+      if (!slotDir) {
+        setHint(`无法从路径解析 slot 目录：${corePath}`);
+        return;
+      }
+      const api = getElectronApi();
+      if (isElectron() && api?.openPath) {
+        const err = await api.openPath(slotDir);
+        setHint(err ? `打开 slot 文件夹失败：${err}` : `已打开 core slot：${slotDir}`);
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(slotDir);
+        setHint(`已复制 slot 路径到剪贴板：${slotDir}`);
+      } catch {
+        setHint(`slot 路径：${slotDir}（请用 Electron 版直接打开）`);
+      }
+    } finally {
+      setOpeningSlotFolder(false);
+    }
+  }, []);
+
+  const runHotReload = useCallback(async () => {
+    const api = getElectronApi();
+    if (!api?.runShellCommand) {
+      alert("需要 Electron 环境才能执行编译并热重载。");
+      return;
+    }
+    setHotReloadRunning(true);
+    setHotReloadResult(null);
+    try {
+      const res = await api.runShellCommand({
+        commandId: SW_PLUGIN_HOT_RELOAD.id,
+      });
+      setHotReloadResult(res);
+      if (res.success) {
+        setHint(`${SW_PLUGIN_HOT_RELOAD.label} 已完成 · 正在刷新日志…`);
+        window.setTimeout(() => void load(), 800);
+      }
+    } catch (e) {
+      setHotReloadResult({
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setHotReloadRunning(false);
+    }
+  }, [load]);
+
   useEffect(() => {
     void load();
     const id = window.setInterval(() => void load(), pollMs);
@@ -183,8 +265,24 @@ export default function SwPluginLogPage() {
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <button type="button" className="primary" onClick={() => void load()}>
-            立即刷新
+          {isElectron() ? (
+            <button
+              type="button"
+              className="primary"
+              disabled={hotReloadRunning}
+              title={SW_PLUGIN_HOT_RELOAD.description}
+              onClick={() => void runHotReload()}
+            >
+              {hotReloadRunning ? "编译热重载中…" : SW_PLUGIN_HOT_RELOAD.label}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            disabled={openingSlotFolder}
+            title="经 get_plugin_host_info 打开当前加载的 core slot 目录（含 sw_plugin.dll 与调试制品）"
+            onClick={() => void openCoreSlotFolder()}
+          >
+            {openingSlotFolder ? "打开中…" : "打开 slot 文件夹"}
           </button>
           <button
             type="button"
@@ -206,6 +304,30 @@ export default function SwPluginLogPage() {
           </label>
         </div>
       </header>
+      {hotReloadResult && !hotReloadResult.success ? (
+        <div
+          className="header-panel"
+          style={{
+            marginBottom: 8,
+            fontSize: 13,
+            borderLeft: "4px solid #f53f3f",
+          }}
+        >
+          <strong>热重载失败</strong>
+          <pre
+            style={{
+              margin: "8px 0 0",
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+              maxHeight: 160,
+              overflow: "auto",
+            }}
+          >
+            {hotReloadResult.message}
+            {hotReloadResult.output ? `\n\n${hotReloadResult.output}` : ""}
+          </pre>
+        </div>
+      ) : null}
       <section className="detail-panel" style={{ flex: 1, minHeight: 0 }}>
         <div className="asm-toolbar" style={{ flexShrink: 0 }}>
           <span className="toolbar-muted">{hint || "…"}</span>
