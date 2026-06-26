@@ -159,6 +159,14 @@ export type RequestAssistantReplyOptions = {
   streamProgress?: boolean;
   /** 同一次对话共用的散件批次目录键（chat-proxy 侧映射） */
   chatSessionKey?: string;
+  /** 用户已在对话窗口确认执行钣金一键流程 */
+  sheetMetalPipelineConfirmed?: boolean;
+};
+
+/** chat-proxy 返回：AI 尝试调用钣金流程但尚未获得用户确认 */
+export type SheetMetalConfirmRequired = {
+  toolName: string;
+  argsRaw: string;
 };
 
 /** chat-proxy 透传上游 usage（多轮工具调用时为各轮之和） */
@@ -236,7 +244,19 @@ type ParsedChatProxyPayload = {
   usage: ChatUsage | null;
   clientActions: AiClientAction[];
   chatArtifacts: ChatArtifact[];
+  sheetMetalConfirmRequired: SheetMetalConfirmRequired | null;
 };
+
+function parseSheetMetalConfirmRequired(raw: unknown): SheetMetalConfirmRequired | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as { toolName?: unknown; argsRaw?: unknown };
+  const toolName = typeof o.toolName === "string" ? o.toolName.trim() : "";
+  if (!toolName) return null;
+  return {
+    toolName,
+    argsRaw: typeof o.argsRaw === "string" ? o.argsRaw : "",
+  };
+}
 
 function parseChatProxyPayload(data: Record<string, unknown>, fallbackText = ""): ParsedChatProxyPayload {
   const memoryStoreReplace = parseAgentMemoryStorePayload(data);
@@ -259,6 +279,7 @@ function parseChatProxyPayload(data: Record<string, unknown>, fallbackText = "")
     usage: parseChatUsage(data.usage),
     clientActions: parseAiClientActions(data.clientActions),
     chatArtifacts: parseChatArtifacts(data.chatArtifacts),
+    sheetMetalConfirmRequired: parseSheetMetalConfirmRequired(data.sheetMetalConfirmRequired),
   };
 }
 
@@ -413,6 +434,8 @@ export async function requestAssistantReply(
 
   chatArtifacts: ChatArtifact[];
 
+  sheetMetalConfirmRequired: SheetMetalConfirmRequired | null;
+
 }> {
 
   const base = getChatApiUrl();
@@ -438,6 +461,8 @@ export async function requestAssistantReply(
       clientActions: [],
 
       chatArtifacts: [],
+
+      sheetMetalConfirmRequired: null,
 
     };
 
@@ -481,6 +506,9 @@ export async function requestAssistantReply(
   }
   if (options?.chatSessionKey?.trim()) {
     payload.chatSessionKey = options.chatSessionKey.trim();
+  }
+  if (options?.sheetMetalPipelineConfirmed) {
+    payload.sheetMetalPipelineConfirmed = true;
   }
 
   const res = await fetch(base, {
@@ -533,6 +561,7 @@ export async function requestAssistantReply(
         usage: null,
         clientActions: [],
         chatArtifacts: [],
+        sheetMetalConfirmRequired: null,
       };
     }
   }
@@ -547,6 +576,7 @@ export async function requestAssistantReply(
     usage,
     clientActions,
     chatArtifacts,
+    sheetMetalConfirmRequired,
   } = parsed;
 
   const { displayText, bundle: textBundle } = stripMemoryMarkersFromAssistantText(stripSource);
@@ -568,6 +598,7 @@ export async function requestAssistantReply(
     usage,
     clientActions,
     chatArtifacts,
+    sheetMetalConfirmRequired,
   };
 }
 

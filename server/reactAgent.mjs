@@ -21,6 +21,7 @@ const REACT_TOOL_NAMES = [
   "sw_export_unfold_for_part",
   "sw_part_sheet_metal_pipeline",
   "sw_multi_part_sheet_metal_pipeline",
+  "sw_save_chain_plate_to_folder",
   "sw_set_part_material",
   "sw_set_part_quantity",
   "cad_execute_command",
@@ -144,6 +145,7 @@ export async function completeChatWithReAct(opts) {
   const toolTrace = [];
   const clientActions = [];
   const chatArtifacts = [];
+  let sheetMetalConfirmRequired = null;
   let clearChatContext = false;
   const removeChatMessageIds = new Set();
   let usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -220,6 +222,7 @@ export async function completeChatWithReAct(opts) {
         clientActions,
         chatArtifacts,
         usage: usageAcc,
+        ...(sheetMetalConfirmRequired ? { sheetMetalConfirmRequired } : {}),
       };
     }
 
@@ -259,6 +262,9 @@ export async function completeChatWithReAct(opts) {
           pushToolTrace(item);
         }
       }
+      if (sideEffects?.sheetMetalConfirmRequired) {
+        sheetMetalConfirmRequired = sideEffects.sheetMetalConfirmRequired;
+      }
 
       apiMessages.push({ role: "assistant", content });
       apiMessages.push({ role: "user", content: `Observation: ${toolContent}` });
@@ -281,6 +287,7 @@ export async function completeChatWithReAct(opts) {
       clientActions,
       chatArtifacts,
       usage: usageAcc,
+      ...(sheetMetalConfirmRequired ? { sheetMetalConfirmRequired } : {}),
     };
   }
 
@@ -293,5 +300,6 @@ export async function completeChatWithReAct(opts) {
     clientActions,
     chatArtifacts,
     usage: usageAcc,
+    ...(sheetMetalConfirmRequired ? { sheetMetalConfirmRequired } : {}),
   };
 }
