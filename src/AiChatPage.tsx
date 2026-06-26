@@ -32,6 +32,18 @@ export type { ChatMessage } from "./aiChatShared";
 const CHAT_API_URL = getChatApiUrl();
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
 
+function confirmSheetMetalPipelineExecution(): boolean {
+  if (typeof window === "undefined") return true;
+  return window.confirm(
+    [
+      "即将执行钣金一键流程（出工程图 → 导出展开 → 工程图转 DWG → CAD 合并）。",
+      "该过程可能耗时数分钟，并调用 SolidWorks / AutoCAD 插件。",
+      "",
+      "是否允许继续？",
+    ].join("\n"),
+  );
+}
+
 function createChatSessionKey(): string {
   return `chat-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -476,6 +488,18 @@ export default function AiChatPage() {
     const historyForApi = [...messages, userMsg];
     setMessages((prev) => [...prev, userMsg]);
 
+    const wantsSheetMetalPipeline = userMessageWantsPartSheetMetalPipeline(apiText);
+    if (wantsSheetMetalPipeline && !confirmSheetMetalPipelineExecution()) {
+      const assistantMsg: ChatMessage = {
+        id: `${Date.now()}-a`,
+        role: "assistant",
+        content: "已取消钣金一键流程，未调用 SolidWorks 插件。",
+        createdAt: Date.now(),
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+      return;
+    }
+
     if (!CHAT_API_URL) {
       const assistantMsg: ChatMessage = {
         id: `${Date.now()}-a`,
@@ -488,13 +512,13 @@ export default function AiChatPage() {
     }
 
     setSending(true);
-    const wantsSheetMetalPipeline = userMessageWantsPartSheetMetalPipeline(apiText);
     const multiPartCount = filePaths.filter((p) => /\.sldprt$/i.test(p)).length;
+    const sheetMetalPipelineConfirmed = wantsSheetMetalPipeline;
     setSendingHint(
       wantsSheetMetalPipeline
         ? multiPartCount > 1
-          ? `正在由 AI 推断批次名并执行多钣金流程（${multiPartCount} 件），可能需要数分钟…`
-          : "正在执行钣金一键流程（出图→展开→转 DWG→CAD 合并），每步成功会显示在对话中…"
+          ? `已确认，正在由 AI 规划并执行多钣金流程（${multiPartCount} 件），可能需要数分钟…`
+          : "已确认，正在执行钣金一键流程（出图→展开→转 DWG→CAD 合并），每步成功会显示在对话中…"
         : filePaths.some((p) => /\.sldprt$/i.test(p)) ||
             /出图|newdrw|导出展开|exportdwg|工程图/i.test(text)
           ? "正在调用 SolidWorks 插件，步骤与回复将逐条显示…"
@@ -538,13 +562,14 @@ export default function AiChatPage() {
     };
 
     try {
-      const reply = await requestAssistantReply(historyForApi, apiText, {
-        streamProgress: true,
+      const requestOpts = {
+        streamProgress: true as const,
         chatSessionKey: chatSessionKeyRef.current,
+        sheetMetalPipelineConfirmed,
         onPipelineStep: appendPipelineStep,
         onToolTrace: appendToolTrace,
         onChatArtifact: appendArtifact,
-        onAssistantDelta: (delta) => {
+        onAssistantDelta: (delta: string) => {
           if (!delta) return;
           if (assistantMsgId) {
             setMessages((prev) =>
@@ -562,7 +587,18 @@ export default function AiChatPage() {
             createdAt: assistantCreatedAt,
           });
         },
-      });
+      };
+
+      let reply = await requestAssistantReply(historyForApi, apiText, requestOpts);
+
+      if (reply.sheetMetalConfirmRequired && !sheetMetalPipelineConfirmed) {
+        if (confirmSheetMetalPipelineExecution()) {
+          reply = await requestAssistantReply(historyForApi, apiText, {
+            ...requestOpts,
+            sheetMetalPipelineConfirmed: true,
+          });
+        }
+      }
 
       const finalAssistantText = reply.displayText.trim() || placeholderReply();
       const pendingToolMsgs: ChatMessage[] = [];
@@ -806,8 +842,8 @@ export default function AiChatPage() {
       <div className="chat-header-row">
         <p className="chat-intro">
           在此与 AI 对话；可拖入或添加 .sldprt / .dwg 等文件，AI 将读取绝对路径并可通过 SolidWorks / CAD 桥执行命令（如 newdrw、exportdwg、mergedwg）。
-          拖入 .sldprt（未说「出图」「导出展开」等其它操作时）默认走钣金一键流程：出工程图 → 导出展开 → CAD 合并；也可明说「钣金流程」。拖入多个 .sldprt 时 AI 会推断批次名（如 M30脚踏），在 E:\cqh-图纸\散件{"{月.日}"}{"{批次名.时.分.秒}"}（如 M30脚踏.17.49.23）下逐件导出并合并为一个 DWG。
-          后端使用 ReAct 多轮推理，可调用 memory_*、sw_part_sheet_metal_pipeline（钣金一键流程）、sw_newdrw_for_part、sw_export_unfold_for_part、cad_execute_command 等工具。
+          拖入 .sldprt（未说「出图」「导出展开」等其它操作时）可走钣金一键流程，发送前会弹出确认；也可明说「钣金流程」。可说「把链板保存到链板文件夹」归档装配体中的链条护板零件。
+          后端使用 ReAct，可调用 sw_save_chain_plate_to_folder、sw_part_sheet_metal_pipeline（须确认）、sw_newdrw_for_part、cad_execute_command 等工具。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`
             : " 未配置 VITE_CHAT_API_URL 时使用占位回复；密钥请放服务端。"}
