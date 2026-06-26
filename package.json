@@ -7,9 +7,9 @@
   "scripts": {
     "sw-ai": "tsx scripts/sw-ai/cli.ts",
     "dev": "vite",
-    "dev:web+sw": "concurrently -n api,vite -c yellow,cyan \"node server/chat-proxy.mjs\" \"vite --mode web\"",
+    "dev:web+sw": "npx concurrently -n api,vite -c yellow,cyan \"node server/chat-proxy.mjs\" \"vite --mode web\"",
     "dev:api": "node server/chat-proxy.mjs",
-    "dev:all": "npx kill-port 8787 && concurrently -n api,vite -c yellow,cyan \"node server/chat-proxy.mjs\" \"vite\"",
+    "dev:all": "npx kill-port 8787 && npx concurrently -n api,vite -c yellow,cyan \"node server/chat-proxy.mjs\" \"vite\"",
     "dev:desktop": "npm run dev:all",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
