@@ -150,6 +150,20 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1068,
+    name: "选中面法向",
+    localizedName: "get_selected_face_normals",
+    tooltip: "读取当前选择集中各面的法向、主方向轴、面积与参考点",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1069,
+    name: "选中边inter/outer",
+    localizedName: "get_selected_edge_bend_role",
+    tooltip: "选中边：以面积较大相邻面的 Loop2.IsOuter 判断 outer 或 inter",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1010,
     name: "检查K因子",
     localizedName: "checkkfactor",

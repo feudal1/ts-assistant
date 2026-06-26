@@ -819,6 +819,16 @@ button.primary:hover:not(:disabled) {
   background: #1253d6;
 }
 
+button.interrupt {
+  background: #fff;
+  color: #c62828;
+  border-color: #e57373;
+}
+
+button.interrupt:hover:not(:disabled) {
+  background: #ffebee;
+}
+
 .main-split {
   flex: 1;
   display: grid;

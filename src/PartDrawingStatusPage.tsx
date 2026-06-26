@@ -468,7 +468,10 @@ export default function PartDrawingStatusPage() {
     setBridgeHint("正在通过插件刷新 BOM 与流程…");
     try {
       const res = await swBridgeRequest(
-        { action: "refresh_model_and_workflow" },
+        {
+          action: "refresh_model_and_workflow",
+          assemblyPath: assemblyPath.trim() || undefined,
+        },
         { userInitiated: true },
       );
       if (!res.success) {
@@ -493,7 +496,7 @@ export default function PartDrawingStatusPage() {
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [assemblyPath, showToast]);
 
   const runExportAssemblyRecords = useCallback(async () => {
     const api = getElectronApi();
@@ -669,6 +672,24 @@ export default function PartDrawingStatusPage() {
       ? new Date(updatedAt).toLocaleString("zh-CN", { hour12: false })
       : "—";
 
+  const taskRunning = loading || bulkExportKind !== null;
+
+  const requestInterrupt = useCallback(async () => {
+    if (!isSwBridgeAvailable()) {
+      showToast("无 SolidWorks 桥，无法发送中断请求");
+      return;
+    }
+    try {
+      const res = await swBridgeRequest({ action: "cancel_current_command" }, { userInitiated: true });
+      setBridgeHint(res.message || "已请求中断当前任务");
+      showToast(res.message || "已请求中断当前任务");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setBridgeHint(msg);
+      showToast(msg);
+    }
+  }, [showToast]);
+
   return (
     <div className="workflow-shell">
       <header className="header-panel workflow-toolbar">
@@ -712,6 +733,16 @@ export default function PartDrawingStatusPage() {
           <button type="button" className="primary" disabled={loading} onClick={() => void refreshFromSw()}>
             {loading ? "刷新中…" : "刷新模型"}
           </button>
+          {taskRunning ? (
+            <button
+              type="button"
+              className="interrupt"
+              title="中断当前 SolidWorks 批量任务（与 SolidWorks 内按 Esc 相同）"
+              onClick={() => void requestInterrupt()}
+            >
+              中断
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={loading || exportingAssemblyRecords}
