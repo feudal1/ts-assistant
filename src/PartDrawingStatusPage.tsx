@@ -174,7 +174,7 @@ export default function PartDrawingStatusPage() {
   const [rowActionBusy, setRowActionBusy] = useState(false);
   /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
   const [bulkExportKind, setBulkExportKind] = useState<
-    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_paint" | "bom_part"
+    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_paint" | "bom_part"
   >(null);
   const [exportingAssemblyRecords, setExportingAssemblyRecords] = useState(false);
 
@@ -636,9 +636,13 @@ export default function PartDrawingStatusPage() {
     }
   }, [showToast]);
 
-  /** 与 SolidWorks 菜单「导出BOM（方管/钣金工程图）」一致：仅写 Excel，不刷新出图状态表。 */
+  /** 与 SolidWorks 菜单「导出BOM（方管/钣金工程图/钣金下料）」一致：仅写 Excel，不刷新出图状态表。 */
   const runBomExportCommand = useCallback(
-    async (commandName: string, kind: "bom_tube" | "bom_machining" | "bom_sheet" | "bom_paint" | "bom_part", busyHint: string) => {
+    async (
+      commandName: string,
+      kind: "bom_tube" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_paint" | "bom_part",
+      busyHint: string,
+    ) => {
       if (!isSwBridgeAvailable()) {
         showToast(
           "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
@@ -704,7 +708,7 @@ export default function PartDrawingStatusPage() {
             DWG 判断（与 drw2dwg / 机加 BOM 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
             XML（钣金/管件/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
             同源，K 因子等问题写入下方「错误」列。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
-            板厚写回各钣金件默认与折弯；「一键导出全部工程图」会先自动执行一次该修正，再批量转 DWG。「导出BOM（方管/机加/钣金工程图/喷漆）」与插件命令 1021/1061/1022/1045 一致；「导出零件BOM」与喷漆 BOM 逐项对应（喷漆装配体不展开子件，1063），尺寸为包围盒，机加件与外购件默认纳入。
+            板厚写回各钣金件默认与折弯；「一键导出全部工程图」会先自动执行一次该修正，再批量转 DWG。「导出BOM（方管/机加/钣金工程图/钣金下料/喷漆）」与插件命令 1021/1061/1022/1044/1045 一致；「导出零件BOM」与喷漆 BOM 逐项对应（喷漆装配体不展开子件，1063），尺寸为包围盒，机加件与外购件默认纳入。
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -880,6 +884,20 @@ export default function PartDrawingStatusPage() {
             }
           >
             {bulkExportKind === "bom_sheet" ? "钣金工程图 BOM…" : "导出BOM（钣金工程图）"}
+          </button>
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出BOM（钣金下料）」一致：仅钣金件，一行/实体（多实体拆行），文件名为「装配体名_下料.xlsx」"
+            onClick={() =>
+              void runBomExportCommand(
+                "export_bom_sheet_blanking",
+                "bom_sheet_blank",
+                "正在导出 BOM（钣金下料）…",
+              )
+            }
+          >
+            {bulkExportKind === "bom_sheet_blank" ? "钣金下料 BOM…" : "导出BOM（钣金下料）"}
           </button>
           <button
             type="button"
