@@ -381,7 +381,7 @@ export default function WorkflowHallPage() {
 
       {entries.length === 0 ? (
         <div className="empty-hint" style={{ padding: 24 }}>
-          暂无 BOM 导出记录。在 SolidWorks 中执行「导出BOM（方管/机加/钣金工程图/喷漆）」等命令后，将自动写入 AppData。
+          暂无 BOM 导出记录。在 SolidWorks 中执行「导出BOM（方管/机加/钣金工程图/钣金下料/喷漆）」等命令后，将自动写入 AppData。
         </div>
       ) : (
         <div className="workflow-table-wrap" style={{ padding: "0 12px 16px" }}>
