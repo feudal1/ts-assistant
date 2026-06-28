@@ -704,7 +704,7 @@ export default function PartDrawingStatusPage() {
             采集工程图与展开状态。「SLDDRW」列检查零件同目录是否存在同名 <code>.slddrw</code>；「工程图」列为 DWG/STEP
             等导出是否完成。本页一键导出时展开与工程图 DWG 落在装配体侧「钣金\…」；在
             SolidWorks 工具栏单独执行 exportdwg / drw2dwg 时落在各零件目录。BOM 类别为「管件」的零件按装配体侧「方管」目录下
-            STEP 是否生成判断已出图（「刷新模型」会自动导出单个 STEP 并生成导入 BOM 表）；「机加件」按装配体侧「钣金\CNC」或「机加」目录下工程图
+            STEP 是否生成判断已出图（需手动点「一键导出管件 STEP」或插件「导出STEP（方管）」）；「机加件」按装配体侧「钣金\CNC」或「机加」目录下工程图
             DWG 判断（与 drw2dwg / 机加 BOM 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
             XML（钣金/管件/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
             同源，K 因子等问题写入下方「错误」列。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
