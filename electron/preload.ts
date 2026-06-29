@@ -43,17 +43,69 @@ const api: ElectronApi = {
   cadCommandBridge: (payload) =>
     ipcRenderer.invoke("cad-bridge:request", payload),
   swToolbarDrain: () => ipcRenderer.invoke("sw-toolbar:drain"),
-  openDetachedWindow: (initialTab: string, options?: { autoReview?: boolean }) =>
-    ipcRenderer.invoke(
-      "window:openDetached",
-      options?.autoReview ? { tab: initialTab, autoReview: true } : initialTab,
-    ),
+  openDetachedWindow: (
+    initialTab: string,
+    options?: { autoReview?: boolean; mode?: "float" | "popup" },
+  ) => {
+    if (options?.autoReview || options?.mode) {
+      return ipcRenderer.invoke("window:openDetached", {
+        tab: initialTab,
+        ...(options.autoReview ? { autoReview: true } : {}),
+        ...(options.mode ? { mode: options.mode } : {}),
+      });
+    }
+    return ipcRenderer.invoke("window:openDetached", initialTab);
+  },
+  openDetachedPopup: (
+    initialTab: string,
+    options?: { autoReview?: boolean },
+  ) =>
+    ipcRenderer.invoke("window:openDetachedPopup", {
+      tab: initialTab,
+      ...(options?.autoReview ? { autoReview: true } : {}),
+    }),
+  setDetachedWindowOrbMode: (
+    collapsed: boolean,
+    bounds?: { x: number; y: number; width: number; height: number },
+  ) => ipcRenderer.invoke("window:setDetachedOrbMode", { collapsed, bounds }),
+  getDetachedWindowBounds: () => ipcRenderer.invoke("window:getDetachedBounds"),
+  moveDetachedWindowBy: (deltaX: number, deltaY: number) =>
+    ipcRenderer.invoke("window:moveDetachedBy", deltaX, deltaY),
+  getDetachedWindowStatus: (tab: string) =>
+    ipcRenderer.invoke("window:getDetachedStatus", tab),
+  closeDetachedWindow: (tab: string) =>
+    ipcRenderer.invoke("window:closeDetached", tab),
+  closeCurrentDetachedWindow: () =>
+    ipcRenderer.invoke("window:closeCurrentDetached"),
+  onDetachedWindowStatusChanged: (listener) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      listener(payload as import("../src/electronApiTypes").DetachedWindowStatusEvent);
+    };
+    ipcRenderer.on("detached-window:status-changed", handler);
+    return () => {
+      ipcRenderer.removeListener("detached-window:status-changed", handler);
+    };
+  },
+  /** 插件在 SW 内写 part_drawing_status_latest.json 时由主进程 fs.watch 广播 */
+  onPartDrawingStatusCacheUpdated: (listener) => {
+    const handler = (): void => {
+      listener();
+    };
+    ipcRenderer.on("part-drawing-status:cache-updated", handler);
+    return () => {
+      ipcRenderer.removeListener("part-drawing-status:cache-updated", handler);
+    };
+  },
   queryPartDrawingDimensions: (options) =>
     ipcRenderer.invoke("part-drawing-dimensions:query", options ?? {}),
   exportPartDrawingDimensionsBomExcel: (options) =>
     ipcRenderer.invoke("part-drawing-dimensions:export-excel", options),
   updatePartDrawingDimensionQuantity: (options) =>
     ipcRenderer.invoke("part-drawing-dimensions:update-quantity", options ?? {}),
+  updatePartDrawingDimensionIsCut: (options) =>
+    ipcRenderer.invoke("part-drawing-dimensions:update-is-cut", options ?? {}),
+  getPartDrawingDimensionThumbnail: (options) =>
+    ipcRenderer.invoke("part-drawing-dimensions:thumbnail", options ?? {}),
   exportAssemblyRefreshRecordsExcel: (options) =>
     ipcRenderer.invoke("assembly-refresh-records:export-excel", options),
   readExcelPreview: (options) => ipcRenderer.invoke("excel:read-preview", options),

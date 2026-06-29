@@ -9,7 +9,6 @@ export type RootTab =
   | "knowledgeGraph"
   | "todoTask"
   | "yesterdayReview"
-  | "agentMemoryGraph"
   | "orders"
   | "swCommands"
   | "pythonCommands"
@@ -31,7 +30,6 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "knowledgeGraph",
   "todoTask",
   "yesterdayReview",
-  "agentMemoryGraph",
   "imageVector",
   "orders",
   "swCommands",
@@ -54,7 +52,6 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   knowledgeGraph: "设计笔记图谱",
   todoTask: "待做任务",
   yesterdayReview: "昨日复盘",
-  agentMemoryGraph: "Agent 记忆图谱",
   imageVector: "图片向量库",
   orders: "订单管理",
   swCommands: "SW 命令",
@@ -66,8 +63,25 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   about: "关于",
 };
 
+/** 主导航常用页：标签旁显示彩色 * */
+export const ROOT_TAB_PINNED: readonly RootTab[] = [
+  "partDrawing",
+  "partDrawingDimensions",
+  "swCommands",
+  "pluginLog",
+];
+
+export function isRootTabPinned(tab: RootTab): boolean {
+  return (ROOT_TAB_PINNED as readonly string[]).includes(tab);
+}
+
 export function isRootTab(value: string): value is RootTab {
   return (ROOT_TAB_IDS as readonly string[]).includes(value);
+}
+
+/** 桌面圆球浮窗上显示的缩写（标签名首字） */
+export function rootTabOrbChar(tab: RootTab): string {
+  return ROOT_TAB_LABELS[tab].trim().charAt(0) || "?";
 }
 
 export function parseRootTabFromUrl(): RootTab | null {

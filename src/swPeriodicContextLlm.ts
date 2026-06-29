@@ -6,7 +6,6 @@ import {
   SW_CHAT_USAGE_UPDATED,
   type ChatMessage,
 } from "./aiChatShared";
-import { persistAssistantMemoryResult } from "./agentMemoryGraphStore";
 import { getElectronApi } from "./electronApi";
 import { isSwBridgeAvailable } from "./swMcpClient";
 import {
@@ -102,7 +101,7 @@ async function buildPeriodicSwUserPrompt(): Promise<string> {
 
   return `【定时任务：SolidWorks 上下文】你是协作助手。说明：本轮仅为后台把「下方缓存节选」交给模型做摘要，没有调用任何 SolidWorks/工具接口——因此若下面没有零件行，就不要写成「好像查了 BOM 却没查到」的语气；应如实说当前没有插件写入的出图状态快照，无法在此核对漏图，需要的话请用户在主对话里发起拉取。
 
-请用简短中文（2～5 句）：有明细则提醒漏图/可疑项/下一步；无明细则一两句说明「暂无缓存、本轮未拉装配体」即可，避免反复强调「BOM」一词（用户容易误以为后台已经去查了 BOM）。若需「待做任务」或记忆图谱，请用户在主对话里提问。
+请用简短中文（2～5 句）：有明细则提醒漏图/可疑项/下一步；无明细则一两句说明「暂无缓存、本轮未拉装配体」即可，避免反复强调「BOM」一词（用户容易误以为后台已经去查了 BOM）。若需「待做任务」，请用户在主对话里提问。
 
 可选数据源（用户下次在主对话里可自行决定是否让人拉取；本轮定时任务未自动调用任何耗时 SolidWorks 接口）：
 1) 本机缓存：Electron 可读时可能包含插件写入的 part_drawing_status_latest.json（以下为若能读到的节选；读不到则下面明细为空）。
@@ -146,7 +145,6 @@ async function runSwContextRound(): Promise<void> {
         ? [...history.filter((m) => !drop.has(m.id)), assistantMsg]
         : [...history, assistantMsg];
     await saveChatMessagesToCache(next);
-    await persistAssistantMemoryResult(reply);
     if (reply.usage && typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent(SW_CHAT_USAGE_UPDATED, { detail: reply.usage }),

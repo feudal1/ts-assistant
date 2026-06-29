@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import type { RootTab } from "./rootTabs";
-import { ROOT_TAB_LABELS } from "./rootTabs";
 
 const DRAG_START_PX = 6;
 /** 拖出标签栏一定距离后松手即打开独立窗口（类似浏览器标签） */
@@ -17,7 +16,6 @@ type DragSession = {
 
 export type RootTabDragGhost = {
   tab: RootTab;
-  label: string;
   x: number;
   y: number;
 };
@@ -79,7 +77,6 @@ export function useRootTabDragPopout() {
 
     setGhost({
       tab: session.tab,
-      label: ROOT_TAB_LABELS[session.tab],
       x: event.clientX,
       y: event.clientY,
     });

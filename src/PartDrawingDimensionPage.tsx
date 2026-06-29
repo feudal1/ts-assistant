@@ -1,13 +1,72 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { downloadChatArtifactFile } from "./aiChatShared";
+import { getChatArtifactDownloadUrl, getPartDrawingDimensionThumbnailUrl } from "./chatProxyUrl";
 import { getElectronApi, isElectron } from "./electronApi";
 import {
   exportPartDrawingDimensionsBomExcel,
-  formatPartDrawingMassKg,
+  formatPartDrawingPaintDisplay,
   queryPartDrawingDimensions,
-  updatePartDrawingDimensionQuantity,
+  updatePartDrawingDimensionIsCut,
 } from "./partDrawingDimensionApi";
 import { PART_DRAWING_DIMENSION_DB_PATH } from "./partDrawingDimensionPaths";
+import { PART_DRAWING_DIMENSIONS_LAN_URL } from "./partDrawingDimensionsRoute";
+import { isSanjianScopedAbsolutePath } from "./orderFolderUtils";
 import type { PartDrawingDimensionRow } from "./partDrawingDimensionTypes";
+
+function PartDrawingThumbnailCell({ row }: { row: PartDrawingDimensionRow }) {
+  const [src, setSrc] = useState("");
+  const previewUrl = row.hasThumbnail ? getPartDrawingDimensionThumbnailUrl(row.id) : "";
+
+  useEffect(() => {
+    if (!row.hasThumbnail) {
+      setSrc("");
+      return;
+    }
+    setSrc(previewUrl);
+  }, [previewUrl, row.hasThumbnail]);
+
+  const handleImgError = useCallback(() => {
+    if (!isElectron() || !row.hasThumbnail) {
+      return;
+    }
+    const api = getElectronApi();
+    if (!api?.getPartDrawingDimensionThumbnail) {
+      return;
+    }
+    void api
+      .getPartDrawingDimensionThumbnail({ id: row.id, dbPath: PART_DRAWING_DIMENSION_DB_PATH })
+      .then((res) => {
+        if (res.success && res.base64) {
+          setSrc(`data:image/png;base64,${res.base64}`);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+  }, [row.hasThumbnail, row.id]);
+
+  if (!row.hasThumbnail) {
+    return "—";
+  }
+
+  return (
+    <div className="part-drawing-thumb-cell">
+      {src ? (
+        <a href={previewUrl || src} target="_blank" rel="noreferrer" title={previewUrl || "缩略图"}>
+          <img
+            src={src}
+            alt={`${row.partName || "零件"} 缩略图`}
+            className="part-drawing-thumb-img"
+            loading="lazy"
+            onError={handleImgError}
+          />
+        </a>
+      ) : (
+        <span className="part-drawing-thumb-placeholder">加载中…</span>
+      )}
+    </div>
+  );
+}
 
 function buildDefaultExportFileName(): string {
   const d = new Date();
@@ -16,7 +75,7 @@ function buildDefaultExportFileName(): string {
   return `出图尺寸BOM_${stamp}.xlsx`;
 }
 
-export default function PartDrawingDimensionPage() {
+export default function PartDrawingDimensionPage({ standalone = false }: { standalone?: boolean }) {
   const [rows, setRows] = useState<PartDrawingDimensionRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -24,7 +83,9 @@ export default function PartDrawingDimensionPage() {
   const [hint, setHint] = useState("尚未加载");
   const [query, setQuery] = useState("");
   const [toast, setToast] = useState<string | null>(null);
-  const [savingQuantityId, setSavingQuantityId] = useState<number | null>(null);
+  const [savingIsCutId, setSavingIsCutId] = useState<number | null>(null);
+  const [downloadingDwgId, setDownloadingDwgId] = useState<number | null>(null);
+  const [showAll, setShowAll] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -42,7 +103,8 @@ export default function PartDrawingDimensionPage() {
         if (!res.success) {
           showToast(res.message || "读取出图尺寸记录失败");
         } else {
-          showToast(res.message || `共 ${res.rows.length} 条`);
+          const sanjianCount = res.rows.filter((row) => isSanjianScopedAbsolutePath(row.filePath)).length;
+          showToast(res.message || `散件 ${sanjianCount} 条 / 全部 ${res.rows.length} 条`);
         }
       }
     } catch (e) {
@@ -60,39 +122,50 @@ export default function PartDrawingDimensionPage() {
     void loadRows();
   }, [loadRows]);
 
+  const sanjianRows = useMemo(
+    () => rows.filter((row) => isSanjianScopedAbsolutePath(row.filePath || row.partPath || "")),
+    [rows],
+  );
+
+  const scopeRows = useMemo(() => (showAll ? rows : sanjianRows), [rows, sanjianRows, showAll]);
+
   const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((row) => {
+    if (!q) return scopeRows;
+    return scopeRows.filter((row) => {
       const hay = [
         row.partName,
         row.filePath,
+        row.partPath,
         row.drwPath,
         row.category,
         row.materialDisplay,
+        row.paintColor,
+        row.isPainted ? "喷漆" : "",
         row.unfoldedDimension,
         row.massKg,
         row.assemblyPath,
         row.source,
         row.createdAt,
         row.surfaceArea != null ? String(row.surfaceArea) : "",
-        String(row.quantity),
+        row.isCut ? "已切割" : "未切割",
       ]
         .join(" ")
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [query, rows]);
+  }, [query, scopeRows]);
 
   const stats = useMemo(() => {
     const sheetMetal = filteredRows.filter((r) => r.category.includes("钣金")).length;
     const withArea = filteredRows.filter((r) => r.surfaceArea != null).length;
+    const cutDone = filteredRows.filter((r) => r.isCut).length;
     const totalQty = filteredRows.reduce((sum, r) => sum + (r.quantity > 0 ? r.quantity : 1), 0);
     const totalMassKg = filteredRows.reduce((sum, r) => {
       const n = Number(r.massKg);
       return Number.isFinite(n) && n > 0 ? sum + n : sum;
     }, 0);
-    return { total: filteredRows.length, sheetMetal, withArea, totalQty, totalMassKg };
+    return { total: filteredRows.length, sheetMetal, withArea, cutDone, totalQty, totalMassKg };
   }, [filteredRows]);
 
   const openPath = useCallback(async (target: string) => {
@@ -108,8 +181,33 @@ export default function PartDrawingDimensionPage() {
     }
   }, []);
 
+  const canDownloadDwg = useCallback((row: PartDrawingDimensionRow): boolean => {
+    if (isElectron()) {
+      return false;
+    }
+    return /\.dwg$/i.test(row.filePath.trim()) && Boolean(getChatArtifactDownloadUrl(row.filePath));
+  }, []);
+
+  const downloadDwg = useCallback(
+    async (row: PartDrawingDimensionRow) => {
+      if (!canDownloadDwg(row)) {
+        return;
+      }
+      setDownloadingDwgId(row.id);
+      try {
+        const res = await downloadChatArtifactFile(row.filePath);
+        if (!res.ok) {
+          showToast(res.message || "下载失败");
+        }
+      } finally {
+        setDownloadingDwgId(null);
+      }
+    },
+    [canDownloadDwg, showToast],
+  );
+
   const runExportExcel = useCallback(async () => {
-    if (filteredRows.length === 0 && rows.length === 0) {
+    if (rows.length === 0) {
       showToast("没有可导出的记录");
       return;
     }
@@ -152,52 +250,49 @@ export default function PartDrawingDimensionPage() {
     }
   }, [query, rows.length, showToast]);
 
-  const commitQuantity = useCallback(
-    async (row: PartDrawingDimensionRow, rawValue: string) => {
-      const nextQty = Math.max(1, Math.floor(Number(rawValue) || 1));
-      if (nextQty === row.quantity) {
+  const toggleIsCut = useCallback(
+    async (row: PartDrawingDimensionRow, nextIsCut: boolean) => {
+      if (nextIsCut === row.isCut) {
         return;
       }
 
-      setSavingQuantityId(row.id);
+      setSavingIsCutId(row.id);
+      setRows((prev) =>
+        prev.map((r) => (r.id === row.id ? { ...r, isCut: nextIsCut } : r)),
+      );
       try {
-        const res = await updatePartDrawingDimensionQuantity({ id: row.id, quantity: nextQty });
-        if (res.success) {
+        const res = await updatePartDrawingDimensionIsCut({ id: row.id, isCut: nextIsCut });
+        if (!res.success) {
           setRows((prev) =>
-            prev.map((r) =>
-              r.id === row.id
-                ? {
-                    ...r,
-                    quantity: nextQty,
-                    massKg: formatPartDrawingMassKg({
-                      quantity: nextQty,
-                      thicknessMm: r.thicknessMm,
-                      surfaceArea: r.surfaceArea,
-                      isStainless: r.isStainless,
-                    }),
-                  }
-                : r,
-            ),
+            prev.map((r) => (r.id === row.id ? { ...r, isCut: row.isCut } : r)),
           );
-        } else {
-          showToast(res.message || "数量保存失败");
+          showToast(res.message || "保存失败");
         }
       } catch (e) {
+        setRows((prev) =>
+          prev.map((r) => (r.id === row.id ? { ...r, isCut: row.isCut } : r)),
+        );
         showToast(e instanceof Error ? e.message : String(e));
       } finally {
-        setSavingQuantityId(null);
+        setSavingIsCutId(null);
       }
     },
     [showToast],
   );
 
   return (
-    <div className="part-drawing-page">
+    <div className="part-drawing-page part-drawing-dimension-page">
       <header className="part-drawing-header">
         <div>
           <h1 className="part-drawing-title">出图尺寸记录</h1>
           <p className="part-drawing-subtitle">
-            每次生成工程图（new_drw / new_drw_cnc）写入 SQLite：展开尺寸、表面积、板厚、质量（表面积×板厚×密度）与出图时间。仅记录路径含「散件」「订单」或「打包机」的零件。数量来自 BOM「数量」属性，缺省为 1，可在下表直接修改。
+            每次生成工程图（new_drw / new_drw_cnc）写入 SQLite：展开尺寸、表面积、板厚、质量与出图时间。默认仅显示「散件」文件夹内记录；勾选「显示全部」可查看订单/打包机等全部记录。缩略图点击预览；网页端 DWG 可下载（经 chat-proxy）；Electron 点击路径定位文件。
+            局域网独立页：
+            <a href={PART_DRAWING_DIMENSIONS_LAN_URL} target="_blank" rel="noreferrer">
+              {PART_DRAWING_DIMENSIONS_LAN_URL}
+            </a>
+            （需 chat-proxy）。
+            {standalone ? " 本页为独立入口，不含主导航。" : ""}
           </p>
         </div>
         <div className="part-drawing-actions">
@@ -205,7 +300,7 @@ export default function PartDrawingDimensionPage() {
             type="button"
             className="part-drawing-btn"
             disabled={loading || exporting || rows.length === 0}
-            title="导出当前筛选结果为带缩略图列的 BOM Excel（.xlsx）"
+            title="导出全部文件夹记录为带缩略图列的 BOM Excel（.xlsx）"
             onClick={() => void runExportExcel()}
           >
             {exporting ? "导出中…" : "导出 Excel BOM"}
@@ -225,7 +320,10 @@ export default function PartDrawingDimensionPage() {
 
       <div className="topology-registry-stats" aria-label="出图尺寸统计">
         <span className="topology-registry-stat">
-          <strong>{stats.total}</strong> 条记录
+          <strong>{stats.total}</strong> 条{showAll ? "记录" : "散件"}
+        </span>
+        <span className="topology-registry-stat">
+          <strong>{stats.cutDone}</strong> 已切割
         </span>
         <span className="topology-registry-stat">
           <strong>{stats.sheetMetal}</strong> 钣金相关
@@ -247,43 +345,56 @@ export default function PartDrawingDimensionPage() {
           <input
             type="search"
             className="topology-registry-search"
-            placeholder="零件名 / 类别 / 尺寸 / 数量 / 来源 / 时间"
+            placeholder="零件名 / 类别 / 尺寸 / 喷漆颜色 / 切割状态 / 时间"
             value={query}
             disabled={loading}
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
+        <label className="part-drawing-show-all-wrap">
+          <input
+            type="checkbox"
+            checked={showAll}
+            disabled={loading}
+            onChange={(e) => setShowAll(e.target.checked)}
+          />
+          显示全部
+        </label>
         <span className="topology-registry-count">
-          显示 {filteredRows.length} / {rows.length}
+          显示 {filteredRows.length} / {scopeRows.length}（全部 {rows.length} 条）
         </span>
       </div>
 
       <p className="part-drawing-bridge-hint" title={dbPath}>
         {hint} · 库：{dbPath}
-        {!isElectron() ? " · 浏览器模式需 SolidWorks 命令桥" : ""}
+        {!isElectron()
+          ? standalone
+            ? " · 经 chat-proxy 读库（需 npm run dev:api 或 dev:web+sw）"
+            : " · 浏览器模式需 SolidWorks 命令桥或 chat-proxy"
+          : ""}
       </p>
 
-      {rows.length === 0 && !loading ? (
+      {scopeRows.length === 0 && !loading ? (
         <div className="part-drawing-empty">
-          <p>尚无出图尺寸记录。</p>
-          <p>在 SolidWorks 中对零件执行「新建工程图」后会自动写入。</p>
+          <p>{showAll ? "尚无出图尺寸记录。" : "散件文件夹内尚无出图尺寸记录。"}</p>
+          <p>在 SolidWorks 中对散件目录下零件执行「新建工程图」后会自动写入。</p>
         </div>
       ) : (
         <div className="topology-registry-table-wrap">
-          <table className="part-status-table topology-registry-table">
+          <table className="part-status-table topology-registry-table part-drawing-dimension-table">
             <thead>
               <tr>
                 <th>出图时间</th>
+                <th className="part-drawing-thumb-col">缩略图</th>
                 <th>零件名</th>
-                <th>数量</th>
+                <th className="part-drawing-cut-col">是否已切割</th>
                 <th>类别</th>
                 <th>材质</th>
+                <th>喷漆颜色</th>
                 <th>质量(kg)</th>
                 <th>展开尺寸</th>
                 <th>表面积</th>
-                <th>来源</th>
-                <th>装配体</th>
-                <th>零件路径</th>
+                <th className="part-drawing-path-col">DWG 路径</th>
               </tr>
             </thead>
             <tbody>
@@ -295,79 +406,59 @@ export default function PartDrawingDimensionPage() {
                 </tr>
               ) : (
                 filteredRows.map((row) => (
-                  <tr key={row.id}>
+                  <tr key={row.id} className={row.isCut ? "part-drawing-row--cut" : undefined}>
                     <td>{row.createdAt || "—"}</td>
+                    <td className="part-drawing-thumb-col">
+                      <PartDrawingThumbnailCell row={row} />
+                    </td>
                     <td className="topology-registry-part-name">{row.partName || "—"}</td>
-                    <td>
+                    <td className="part-drawing-cut-col">
                       <input
-                        type="number"
-                        min={1}
-                        step={1}
-                        className="topology-registry-search part-drawing-qty-input"
-                        style={{ width: 72 }}
-                        value={row.quantity}
-                        disabled={loading || savingQuantityId === row.id}
-                        title="修改后失焦自动保存"
-                        onChange={(e) => {
-                          const parsed = Number(e.target.value);
-                          const nextQty = Number.isFinite(parsed)
-                            ? Math.max(1, Math.floor(parsed))
-                            : 1;
-                          setRows((prev) =>
-                            prev.map((r) =>
-                              r.id === row.id
-                                ? {
-                                    ...r,
-                                    quantity: nextQty,
-                                    massKg: formatPartDrawingMassKg({
-                                      quantity: nextQty,
-                                      thicknessMm: r.thicknessMm,
-                                      surfaceArea: r.surfaceArea,
-                                      isStainless: r.isStainless,
-                                    }),
-                                  }
-                                : r,
-                            ),
-                          );
-                        }}
-                        onBlur={(e) => void commitQuantity(row, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.currentTarget.blur();
-                          }
-                        }}
+                        type="checkbox"
+                        className="part-drawing-cut-checkbox"
+                        checked={row.isCut}
+                        disabled={loading || savingIsCutId === row.id}
+                        title="人工勾选：是否已完成切割"
+                        onChange={(e) => void toggleIsCut(row, e.target.checked)}
                       />
                     </td>
                     <td>{row.category || "—"}</td>
                     <td>{row.materialDisplay || (row.isStainless ? "不锈钢" : "—")}</td>
+                    <td>{formatPartDrawingPaintDisplay(row) || "—"}</td>
                     <td>{row.massKg || "—"}</td>
                     <td>{row.unfoldedDimension || "—"}</td>
                     <td>{row.surfaceArea != null ? row.surfaceArea : "—"}</td>
-                    <td>{row.source || "—"}</td>
-                    <td>
-                      {row.assemblyPath ? (
-                        <button
-                          type="button"
-                          className="part-drawing-btn part-drawing-btn--link"
-                          title={row.assemblyPath}
-                          onClick={() => void openPath(row.assemblyPath)}
-                        >
-                          {row.assemblyPath}
-                        </button>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td>
+                    <td className="part-drawing-path-col">
                       {row.filePath ? (
-                        <button
-                          type="button"
-                          className="part-drawing-btn part-drawing-btn--link"
-                          title={row.filePath}
-                          onClick={() => void openPath(row.filePath)}
-                        >
-                          {row.filePath}
-                        </button>
+                        <div className="part-drawing-path-cell">
+                          {isElectron() ? (
+                            <button
+                              type="button"
+                              className="part-drawing-btn part-drawing-btn--link"
+                              title={row.filePath}
+                              onClick={() => void openPath(row.filePath)}
+                            >
+                              {row.filePath}
+                            </button>
+                          ) : (
+                            <>
+                              <span className="part-drawing-path-text" title={row.filePath}>
+                                {row.filePath}
+                              </span>
+                              {canDownloadDwg(row) ? (
+                                <button
+                                  type="button"
+                                  className="part-drawing-btn part-drawing-btn--link part-drawing-path-download"
+                                  disabled={downloadingDwgId === row.id}
+                                  title={`下载 ${row.filePath}`}
+                                  onClick={() => void downloadDwg(row)}
+                                >
+                                  {downloadingDwgId === row.id ? "下载中…" : "下载"}
+                                </button>
+                              ) : null}
+                            </>
+                          )}
+                        </div>
                       ) : (
                         "—"
                       )}

@@ -35,6 +35,13 @@ export function isOrderScopedAbsolutePath(fullPath: string): boolean {
   return ORDER_SCOPE_PATH_MARKERS.some((marker) => p.includes(marker));
 }
 
+/** 绝对路径是否落在「散件」业务目录树下（出图尺寸记录页仅展示此类） */
+export function isSanjianScopedAbsolutePath(fullPath: string): boolean {
+  const p = String(fullPath ?? "").trim();
+  if (!p) return false;
+  return p.includes("散件");
+}
+
 /**
  * 从零件/Excel 等绝对路径解析业务项目文件夹（锚点「订单|散件|打包机」的下一级目录）。
  * 例：E:\\cqh-图纸\\订单\\项目A\\part.SLDPRT → E:\\cqh-图纸\\订单\\项目A

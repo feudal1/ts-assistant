@@ -28,25 +28,44 @@ function shouldDispatchPartDrawingCacheRefresh(body: SwCommandBridgePayload): bo
   const action = String(body.action ?? "")
     .trim()
     .toLowerCase();
+  const partDrawingPatchCommands = new Set([
+    "drw2dwg",
+    "opendwg",
+    "asm_all_drw2dwg",
+    "part_drawing_bulk_drw2dwg",
+    "newdrw",
+    "new_drw",
+    "new_drw_menu",
+    "new_drw_cnc",
+    "new_drw_cnc_menu",
+    "asm2newdrw",
+    "mark_part_category",
+    "mark_machining_part",
+    "mark_other_part",
+    "mark_purchased_part",
+    "mark_square_tube",
+  ]);
   if (action === "execute_command") {
     const n = String(
       (body as { commandName?: string }).commandName ?? "",
     )
       .trim()
       .toLowerCase();
-    return n === "drw2dwg" || n === "opendwg" || n === "asm_all_drw2dwg" || n === "part_drawing_bulk_drw2dwg";
+    return partDrawingPatchCommands.has(n);
   }
   if (action === "invoke_action") {
     const n = String((body as { actionName?: string }).actionName ?? "")
       .trim()
       .toLowerCase();
-    return n === "drw2dwg" || n === "opendwg" || n === "asm_all_drw2dwg" || n === "part_drawing_bulk_drw2dwg";
+    return partDrawingPatchCommands.has(n);
   }
   if (action === "call_tool") {
     const t = String((body as { toolName?: string }).toolName ?? "")
       .trim()
       .toLowerCase();
-    if (/^sw_cmd_(1003|1006|1019|1043)$/.test(t)) return true;
+    if (/^sw_cmd_(1003|1004|1005|1006|1019|1043|1067|2001|2006|2007|2016|2017|2018|2020)$/.test(t)) {
+      return true;
+    }
   }
   return false;
 }

@@ -2,7 +2,7 @@ import type { AssemblyPartFileRow, PartDrawingRow } from "./partDrawingStatusTyp
 import type { AssemblyRefreshRecordExportResult } from "./assemblyRefreshRecordTypes";
 import type { ExcelPreviewResult } from "./excelPreviewTypes";
 import type { BomWorkflowQueryResult, BomWorkflowUpdateResult } from "./bomWorkflowTypes";
-import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
+import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateIsCutResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
 import type {
   AssemblyComponentPointCloudRow,
   MateTemplatePartTopologyRow,
@@ -186,6 +186,25 @@ export type SwCommandBridgeResult = {
   tools?: SwMcpToolInfo[];
 };
 
+export type DetachedWindowBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+/** 某主导航页对应的独立浮窗状态（主进程 BrowserWindow） */
+export type DetachedWindowStatus = {
+  open: boolean;
+  orbCollapsed?: boolean;
+  popupOpen?: boolean;
+  visible?: boolean;
+};
+
+export type DetachedWindowStatusEvent = DetachedWindowStatus & {
+  tab: string;
+};
+
 export type OpenAtLoginSettings = {
   enabled: boolean;
   /** Windows 开发态经 Startup 文件夹快捷方式；其它为 Electron loginItem */
@@ -308,11 +327,37 @@ export interface ElectronApi {
   readAppCacheKey: (key: string) => Promise<string | null>;
   writeAppCacheKey: (key: string, content: string) => Promise<void>;
   removeAppCacheKey: (key: string) => Promise<void>;
-  /** 新开 BrowserWindow 并带上 initialTab（任意主导航页） */
+  /** 新开桌面浮游球（拖出标签栏 / 「独立浮窗」）；autoReview 则直接开带标题栏弹窗 */
   openDetachedWindow: (
+    initialTab: string,
+    options?: { autoReview?: boolean; mode?: "float" | "popup" },
+  ) => Promise<void>;
+  /** 浮游球点击：打开对应页的系统标题栏弹窗 */
+  openDetachedPopup: (
     initialTab: string,
     options?: { autoReview?: boolean },
   ) => Promise<void>;
+  /** 附属窗口：展开面板 ↔ 桌面圆球浮窗（可选传入收起前的 bounds） */
+  setDetachedWindowOrbMode: (
+    collapsed: boolean,
+    bounds?: DetachedWindowBounds,
+  ) => Promise<DetachedWindowBounds | null>;
+  /** 读取当前附属窗口外框尺寸 */
+  getDetachedWindowBounds: () => Promise<DetachedWindowBounds | null>;
+  /** 拖动桌面圆球时移动窗口 */
+  moveDetachedWindowBy: (deltaX: number, deltaY: number) => Promise<void>;
+  /** 查询某主导航页是否已有独立浮窗 */
+  getDetachedWindowStatus: (tab: string) => Promise<DetachedWindowStatus>;
+  /** 关闭某主导航页对应的独立浮窗（已打开则聚焦，不重复创建） */
+  closeDetachedWindow: (tab: string) => Promise<void>;
+  /** 在独立浮窗内关闭自身 */
+  closeCurrentDetachedWindow: () => Promise<void>;
+  /** 订阅独立浮窗开/关/收起状态（返回取消订阅函数） */
+  onDetachedWindowStatusChanged: (
+    listener: (event: DetachedWindowStatusEvent) => void,
+  ) => () => void;
+  /** 插件落盘 part_drawing_status_latest.json 变更（SW 右键 newdrw 等，不经命令桥） */
+  onPartDrawingStatusCacheUpdated: (listener: () => void) => () => void;
   /** 读取出图尺寸 SQLite（默认 E:\\my_data\\part_drawing_dimensions.db） */
   queryPartDrawingDimensions: (options?: {
     dbPath?: string;
@@ -330,6 +375,15 @@ export interface ElectronApi {
     quantity: number;
     dbPath?: string;
   }) => Promise<PartDrawingDimensionUpdateQuantityResult>;
+  updatePartDrawingDimensionIsCut: (options: {
+    id: number;
+    isCut: boolean;
+    dbPath?: string;
+  }) => Promise<PartDrawingDimensionUpdateIsCutResult>;
+  getPartDrawingDimensionThumbnail: (options: {
+    id: number;
+    dbPath?: string;
+  }) => Promise<{ success: boolean; message: string; base64?: string }>;
   exportAssemblyRefreshRecordsExcel: (options: {
     excelPath: string;
     dbPath?: string;

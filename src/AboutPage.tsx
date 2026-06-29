@@ -323,6 +323,7 @@ export default function AboutPage() {
           </li>
           <li>
             浏览器访问：同网段设备打开 <code>http://&lt;本机IP&gt;:5173</code>（Vite 开发）或配置静态部署；
+            出图尺寸记录独立页：<code>http://&lt;本机IP&gt;:5173/part-drawing-dimensions</code>（需 chat-proxy）；
             桌面端日常使用 Electron 窗口即可。
           </li>
           <li>

@@ -8,15 +8,10 @@ import { promisify } from "node:util";
 import dotenv from "dotenv";
 import { buildHttpUrls, listLanIpv4Addresses } from "./lanAddresses.mjs";
 import {
-  mergeBundleIntoStore,
-  stripMemoryMarkersFromAssistantText,
-  deleteNodesByIdsAndTitles,
-  normalizeAgentMemoryStore,
-} from "./agentMemoryMerge.mjs";
-import {
   buildReActSystemBlock,
   buildReActToolsCatalog,
   completeChatWithReAct,
+  extractReActToolNames,
 } from "./reactAgent.mjs";
 import {
   deleteImageVectorByFileName,
@@ -24,6 +19,15 @@ import {
   listImageVectorItems,
   searchImageVectorByImage,
 } from "./imageVectorStore.mjs";
+import {
+  SYNC_BELT_PITCH_LENGTH_CHAT_TOOL,
+  executeSyncBeltPitchLengthTool,
+} from "./syncBeltPitchLengthCalc.mjs";
+import {
+  queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
+  readPartDrawingDimensionThumbnailPng,
+  updatePartDrawingDimensionIsCut as updatePartDrawingDimensionIsCutInDb,
+} from "./partDrawingDimensionDb.mjs";
 import { ensureCadBridge, ensureSwBridge } from "./ensurePluginBridge.mjs";
 
 // Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载。
@@ -99,13 +103,6 @@ const SESSION_WORKFLOW_MD_PATH = path.resolve(
   process.cwd(),
   "相关文档/设计笔记/ai-session-workflow.md",
 );
-/** 与前端 Agent 记忆图谱同源文件（Electron/代理同机时双端一致） */
-const AGENT_MEMORY_FILE_PATH = path.resolve(
-  process.cwd(),
-  "相关文档/设计笔记/agent-memory-cache.json",
-);
-const DISABLE_AGENT_MEMORY_TOOLS =
-  String(process.env.DISABLE_AGENT_MEMORY_TOOLS || "").trim() === "1";
 const NOTES_DIR = path.resolve(process.cwd(), "相关文档", "设计笔记");
 const SRC_DIR = path.resolve(process.cwd(), "src");
 /** 浏览器拖入附件暂存目录（返回本机绝对路径供 SW/CAD 桥使用；不落设计笔记源码目录） */
@@ -334,6 +331,75 @@ async function swSaveChainPlateToFolderToolExec(parsed) {
     })),
     copied,
     skipped,
+  });
+}
+
+/** 批量标注喷漆件：按装配体 BOM 名称过滤，写入喷漆件向量库 + 文档「喷漆颜色」 */
+async function swMarkPaintedPartsBatchToolExec(parsed) {
+  const keyword =
+    typeof parsed?.keyword === "string" && parsed.keyword.trim()
+      ? parsed.keyword.trim()
+      : "";
+  const paintColor =
+    typeof parsed?.paintColor === "string" && parsed.paintColor.trim()
+      ? parsed.paintColor.trim()
+      : "";
+  if (!keyword) {
+    return JSON.stringify({ ok: false, success: false, message: "keyword 不能为空" });
+  }
+  if (!paintColor) {
+    return JSON.stringify({
+      ok: false,
+      success: false,
+      message: "paintColor 不能为空（如 7001、RAL7001灰色、喷漆7001）",
+    });
+  }
+  const assemblyPath =
+    typeof parsed?.assemblyPath === "string" ? parsed.assemblyPath.trim() : "";
+  const onlySubAssemblies = parsed?.onlySubAssemblies !== false;
+  const bridgePayload = {
+    action: "mark_painted_parts_batch",
+    keyword,
+    paintColor,
+    onlySubAssemblies,
+  };
+  if (assemblyPath) {
+    bridgePayload.assemblyPath = assemblyPath;
+  }
+  const bridgeRes = await postSwBridge(bridgePayload);
+  return JSON.stringify({
+    ok: Boolean(bridgeRes?.success),
+    success: Boolean(bridgeRes?.success),
+    message: bridgeRes?.message ?? "mark_painted_parts_batch 失败",
+    assemblyPath: bridgeRes?.assemblyPath,
+    paintedPartRows: bridgeRes?.paintedPartRows ?? bridgeRes?.PaintedPartRows,
+    bridge: bridgeRes,
+  });
+}
+
+/** 单件标注喷漆件 */
+async function swMarkPaintedPartToolExec(parsed) {
+  const documentPath =
+    typeof parsed?.documentPath === "string" ? parsed.documentPath.trim() : "";
+  const paintColor =
+    typeof parsed?.paintColor === "string" ? parsed.paintColor.trim() : "";
+  if (!documentPath) {
+    return JSON.stringify({ ok: false, success: false, message: "documentPath 不能为空" });
+  }
+  if (!paintColor) {
+    return JSON.stringify({ ok: false, success: false, message: "paintColor 不能为空" });
+  }
+  const bridgeRes = await postSwBridge({
+    action: "mark_painted_part",
+    documentPath,
+    paintColor,
+  });
+  return JSON.stringify({
+    ok: Boolean(bridgeRes?.success),
+    success: Boolean(bridgeRes?.success),
+    message: bridgeRes?.message ?? "mark_painted_part 失败",
+    paintedPartRows: bridgeRes?.paintedPartRows ?? bridgeRes?.PaintedPartRows,
+    bridge: bridgeRes,
   });
 }
 
@@ -1250,18 +1316,14 @@ function pickUpstreamChat(messages) {
   };
 }
 
-/** 供前端解析并写入「Agent 记忆图谱」；与 src/agentMemoryGraphStore.ts 约定一致 */
-const AGENT_MEMORY_SYSTEM_BLOCK = [
-  "当对话接口支持函数调用时，请优先用下列工具维护「Agent 记忆图谱」（整理前先 memory_get 查看现状；再 memory_merge 增量合并；需遗忘时调用 memory_forget 按 id 或标题选择性删除；边通过节点 title 关联）：",
-  "- memory_get：读取当前完整节点与边（JSON，节点含 id、title 等）。",
-  '- memory_merge：参数为 JSON，可含 nodes（每项 title 必填，content/tags 可选）与 edges（fromTitle、toTitle、可选 label）。',
-  "- memory_forget：选择性遗忘。参数 nodeIds（来自 memory_get 的 id）与/或 titles（忽略大小写）至少其一非空；可精确删掉用户指定或你认为过时的记忆。",
-  "- memory_delete_nodes：仅按标题批量删除（titles 数组），与 memory_forget 只传 titles 时等价。",
+/** ReAct 工具说明与 SolidWorks 插件纪律（注入 system） */
+const AGENT_TOOLS_SYSTEM_BLOCK = [
+  "当对话接口支持函数调用时，可用下列工具（ReAct Action 名称须与下列一致）：",
   "- clear_chat_context：当用户明确要求清空对话上下文、重新开始会话时调用（无参数）；调用后应用会清空界面上的对话历史，请在正文中简短确认即可。",
   "- chat_history_get：读取项目已同步的对话历史摘要（每条含 id、role、正文节选）。按 id 删消息前应先调用；用户消息正文中也有 [chat_message_id:…] 前缀可对齐 id。",
   "- chat_history_delete_messages：按消息 id 批量删除（messageIds 数组），写入 chat-history-cache.json 并让界面移除对应气泡；可多选。",
   "- session_workflow_get：读取「AI 会话流程笔记」Markdown 全文或尾部节选（文件：相关文档/设计笔记/ai-session-workflow.md）。整理时间线前先调用，避免重复记录。",
-  '- session_workflow_append：向该 Markdown 追加一节时间线。参数 markdown（必填，建议含列表：用户意图 / 插件命令如 [SolidWorks 插件] xxx / 助手结论）；可选 heading（短标题，缺省则仅用服务端时间戳）。当用户或上下文涉及 SolidWorks 操作顺序、出图猜流程、定时 SW 上下文摘要时，应在合适轮次追加，与 memory_* 互补（记忆图谱偏语义关联，本文件偏按时间发生的操作流水）。',
+  '- session_workflow_append：向该 Markdown 追加一节时间线。参数 markdown（必填，建议含列表：用户意图 / 插件命令如 [SolidWorks 插件] xxx / 助手结论）；可选 heading（短标题，缺省则仅用服务端时间戳）。当用户或上下文涉及 SolidWorks 操作顺序、出图猜流程、定时 SW 上下文摘要时，可在合适轮次追加。',
   "- todo_tasks_get：读取应用「待做任务」页同步到项目的清单（来源 todo-cache.json，不含图片像素）；需要提及待办时必须先调用，勿假定清单已在对话正文里。",
   "- open_local_folder：在用户电脑上打开本地文件夹，或在资源管理器中选中某个文件/文件夹。参数 folderPath（目录绝对路径）与 selectItemPath（文件或目录绝对路径，会打开父目录并选中该项）二选一；仅在本应用以 Electron 客户端连接时由前端执行。",
   "- sw_open_document：打开 SolidWorks 文档（.sldprt/.sldasm/.slddrw）。参数 documentPath（绝对路径）。需 SW 插件桥 8789 可用。",
@@ -1271,10 +1333,13 @@ const AGENT_MEMORY_SYSTEM_BLOCK = [
   "- sw_part_sheet_metal_pipeline：【推荐】对指定 .sldprt 一键流程：若零件不在散件/{月.日}/{批次名.时.分.秒}/ 下则先复制（单件默认批次名=零件名，第三级目录名含时间戳如 17.49.23）；可选 material（如 201、SUS201）与 quantity（件数）写零件属性后再 newdrw → exportdwg → drw2dwg → CAD mergedwg。",
   "- sw_multi_part_sheet_metal_pipeline：【多钣金】对多个 .sldprt 分别 newdrw/exportdwg/drw2dwg，最后在 E:\\cqh-图纸\\散件\\{月.日}\\{批次名.时.分.秒}\\ 下 mergedwg 合并全部 DWG。batchName 必填；可选 material/quantity 应用于每件。",
   "- sw_save_chain_plate_to_folder：【链板归档】从当前（或指定）装配体 BOM 中按 keyword 过滤链板/链条护板零件，复制 .sldprt（默认含同级 .slddrw）到「链板文件夹」（E:\\cqh-图纸\\设计模型库\\链条护板文件夹；可传 destinationPath 覆盖）。需 SW 桥 8789 且装配体已打开。",
+  "- sw_mark_painted_parts_batch：【喷漆标注】按装配体 BOM 名称 keyword 批量标注喷漆件（默认 onlySubAssemblies=true 仅子装配体 .sldasm）：写入喷漆件向量库 + 文档自定义属性「喷漆颜色」（如 7001→RAL7001灰色）。不是任务窗格「外观」拖拽改色。须顶层装配体已打开并保存。",
+  "- sw_mark_painted_part：单件喷漆标注（documentPath + paintColor）。",
   "- sw_set_part_material：打开 .sldprt 设置材质。201/SUS201 写设计树 sus201 并同步「材料」属性；其它如 SUS 2.00 直接写「材料」。",
   "- sw_set_part_quantity：打开 .sldprt 写入自定义属性「数量」（至少 1 件）。",
   "- sw_read_part_drawing_dimensions：读取出图尺寸历史 SQLite（含 materialDisplay 材质、thicknessMm 板厚、isStainless）。参数 search 可选（零件名关键字）。遇到整数板厚/板厚不匹配弹窗时，应先 search 类似零件名，看历史记录是否多为不锈钢再给用户结论。",
   "- cad_execute_command：执行 AutoCAD cad_plugin 命令（commandName 如 mergedwg、open_dwg、copyfile）。mergedwg 可选 folderPath、outputPath（另存合并结果）；open_dwg 用 documentPath。需 CAD 桥 8792 可用。",
+  "- calc_sync_belt_teeth：同步带节线长与实际齿数（与 Excel「同步带节线长计算」一致）。参数 centerDistanceMm（必填）；可选 specification（默认 5M）、drivingTeeth/drivenTeeth（默认各 20）。用户问「5M 中心距 640 多少齿」时优先调用。",
   "",
   "[SolidWorks 插件指令 — 硬性纪律]",
   "用户给出明确操作词时必须调用对应工具，再 Final Answer；禁止空泛回复（如「请问有什么我可以帮助」「您连续发送了相同消息」等）。",
@@ -1284,120 +1349,24 @@ const AGENT_MEMORY_SYSTEM_BLOCK = [
   "多钣金一键流程：多个 .sldprt（仅附件或「多钣金流程」）→ 必须 sw_multi_part_sheet_metal_pipeline，且必须传入 batchName（你推断，勿留空）；禁止对每个零件单独 mergedwg。可选 material/quantity 应用于各件。",
   "解读插件弹窗：整数板厚提示=请确认材质是否为不锈钢；此时应调用 sw_read_part_drawing_dimensions，用零件名关键字 search 查历史同类零件的 materialDisplay/isStainless；折弯距违规里的「M5 螺纹孔」等是特征名称，勿当成螺纹规格与板厚不匹配。",
   "工程图转 DWG：「转 dwg」「drw2dwg」→ sw_execute_command commandName=drw2dwg（需当前 SW 活动文档为工程图）。",
-  "插件指令优先级高于 memory_get / session_workflow_*；记忆可在 Observation 返回后 memory_merge。",
+  "插件指令优先级高于 session_workflow_*。",
   "禁止声称「没有插件工具 / 无法直接控制 SolidWorks / 只能手动操作」。",
   "用户消息若含【附件路径】列表，应优先用其中的 .sldprt 路径；对 .dwg 目录合并用 cad_execute_command mergedwg。",
   "用户拖入 .zip 时服务端会自动解压并扫描其中 .sldprt/.sldasm，【附件路径】里会出现解压后的零件路径；多零件 ZIP 走 sw_multi_part_sheet_metal_pipeline。",
   "链板归档：用户说「把链板保存到链板文件夹」「链条护板归档」等 → sw_save_chain_plate_to_folder；默认 keyword=链板，目标目录为项目别名「链板文件夹」。可先 list 装配体路径或让用户说明 keyword。",
+  "喷漆标注：用户说「名称带焊接的子装配体设置喷漆 7001」「标注喷漆件」「喷漆颜色 RAL7001」等 → sw_mark_painted_parts_batch（keyword + paintColor；默认 onlySubAssemblies=true）。勿改用「表面处理」「油漆编号」等非插件字段；勿声称只能手动改外观。",
   "同一次 AI 对话（chatSessionKey）内上传或出图的零件共用散件目录 E:\\cqh-图纸\\散件\\{月.日}\\AI对话.{时.分.秒}，勿为每件单独建批次文件夹。",
-  "工具与正文中的代码块可二选一或混用；若无法调用工具，则在回复末尾追加代码块：语言标记为 agent-memory，内容为 JSON，例如：",
-  "```agent-memory",
-  '{"nodes":[{"title":"简短标题","content":"详细说明","tags":["可选"]}],"edges":[{"fromTitle":"A标题","toTitle":"B标题","label":"关联"}]}',
-  "```",
-  "edges 可整段省略。正文对用户保持自然可读，不必解释工具调用细节或代码块。若系统追加「回合记忆运维硬性要求」，须服从：该情况下即使信息量很少也要写入至少一条摘要型记忆，而非跳过。",
+  "正文对用户保持自然可读，不必解释工具调用细节。",
+  "Final Answer 可使用 Markdown（列表、加粗、行内代码）；勿用 ```markdown 代码块包裹整段回复。",
 ].join("\n");
 
-const MEMORY_TOOLS = [
-  {
-    type: "function",
-    function: {
-      name: "memory_get",
-      description:
-        "读取当前完整的 Agent 记忆图谱（version、nodes、edges）。整理、合并或删除前应先调用以了解现状。",
-      parameters: { type: "object", properties: {} },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "memory_merge",
-      description:
-        "向图谱增量合并节点与边：同名标题（忽略大小写）会合并正文与标签；边按节点标题关联，已存在的边不会重复添加。",
-      parameters: {
-        type: "object",
-        properties: {
-          nodes: {
-            type: "array",
-            description: "新增或更新的记忆节点",
-            items: {
-              type: "object",
-              properties: {
-                title: { type: "string", description: "节点标题（必填）" },
-                content: { type: "string", description: "详细说明" },
-                tags: {
-                  type: "array",
-                  items: { type: "string" },
-                  description: "标签列表",
-                },
-              },
-              required: ["title"],
-            },
-          },
-          edges: {
-            type: "array",
-            description: "节点之间的关联（使用标题而非 id）",
-            items: {
-              type: "object",
-              properties: {
-                fromTitle: { type: "string" },
-                toTitle: { type: "string" },
-                label: { type: "string", description: "边上可选说明" },
-              },
-              required: ["fromTitle", "toTitle"],
-            },
-          },
-        },
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "memory_forget",
-      description:
-        "选择性遗忘 Agent 记忆节点：先 memory_get，再传入要删节点的 id（精确）或标题（忽略大小写）。nodeIds 与 titles 至少其一非空；同一条记忆只删一次，关联边会一并移除。",
-      parameters: {
-        type: "object",
-        properties: {
-          nodeIds: {
-            type: "array",
-            items: { type: "string" },
-            description: "要遗忘的节点 id 列表（与 memory_get 返回的 nodes[].id 一致）",
-          },
-          titles: {
-            type: "array",
-            items: { type: "string" },
-            description: "要遗忘的节点标题列表（忽略大小写；标题相同会一并删除）",
-          },
-        },
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "memory_delete_nodes",
-      description:
-        "按标题删除记忆节点（忽略大小写）；关联边一并移除。若需按 id 精确删除请用 memory_forget。",
-      parameters: {
-        type: "object",
-        properties: {
-          titles: {
-            type: "array",
-            items: { type: "string" },
-            description: "要删除的节点标题列表",
-          },
-        },
-        required: ["titles"],
-      },
-    },
-  },
+const AGENT_TOOLS = [
   {
     type: "function",
     function: {
       name: "clear_chat_context",
       description:
-        "清空当前会话在界面上的对话历史（不影响 Agent 记忆图谱文件）。当用户要求清空上下文、忘掉上文、重新开始对话时使用；调用后请用一两句话确认已开始新对话。",
+        "清空当前会话在界面上的对话历史。当用户要求清空上下文、忘掉上文、重新开始对话时使用；调用后请用一两句话确认已开始新对话。",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -1724,6 +1693,58 @@ const MEMORY_TOOLS = [
   {
     type: "function",
     function: {
+      name: "sw_mark_painted_parts_batch",
+      description:
+        "按装配体 BOM 名称关键字批量标注喷漆件：写入喷漆件向量库并在文档自定义属性写入「喷漆颜色」（如 7001→RAL7001灰色）。默认 onlySubAssemblies=true 仅处理 .sldasm 子装配体。不是 SW 任务窗格「外观」改色。需顶层装配体已打开并保存。",
+      parameters: {
+        type: "object",
+        properties: {
+          keyword: {
+            type: "string",
+            description: "名称过滤子串（如「焊接」），匹配子装配体/零件名",
+          },
+          paintColor: {
+            type: "string",
+            description: "喷漆颜色（如 7001、喷漆7001、RAL7001灰色）",
+          },
+          assemblyPath: {
+            type: "string",
+            description: "可选：装配体 .sldasm 绝对路径；缺省用 SW 当前活动装配体",
+          },
+          onlySubAssemblies: {
+            type: "boolean",
+            description: "仅标注 .sldasm 子装配体，默认 true",
+          },
+        },
+        required: ["keyword", "paintColor"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "sw_mark_painted_part",
+      description:
+        "对单个 .sldprt 或 .sldasm 标注喷漆件：向量库 + 文档「喷漆颜色」自定义属性。",
+      parameters: {
+        type: "object",
+        properties: {
+          documentPath: {
+            type: "string",
+            description: "零件或装配体绝对路径",
+          },
+          paintColor: {
+            type: "string",
+            description: "喷漆颜色（如 7001、RAL7001灰色）",
+          },
+        },
+        required: ["documentPath", "paintColor"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "cad_execute_command",
       description:
         "执行 AutoCAD cad_plugin 命令。commandName 如 mergedwg（合并子文件夹 DWG）、open_dwg、copyfile。",
@@ -1742,6 +1763,7 @@ const MEMORY_TOOLS = [
       },
     },
   },
+  SYNC_BELT_PITCH_LENGTH_CHAT_TOOL,
 ];
 
 /** 人格：可通过环境变量 COMPANION_PROMPT 覆盖；设为空字符串可关闭 */
@@ -1753,42 +1775,18 @@ const COMPANION_PROMPT = (
     : COMPANION_PROMPT_DEFAULT
 ).trim();
 
-function buildAgentMemorySystemSuffix() {
-  const reactCatalog = buildReActToolsCatalog(MEMORY_TOOLS);
+function getAgentToolNames() {
+  return extractReActToolNames(AGENT_TOOLS);
+}
+
+function buildAgentToolsSystemSuffix() {
+  const reactCatalog = buildReActToolsCatalog(AGENT_TOOLS);
   const reactBlock = buildReActSystemBlock(reactCatalog);
-  const memoryBlock = `${AGENT_MEMORY_SYSTEM_BLOCK}\n\n---\n\n${reactBlock}`;
+  const toolsBlock = `${AGENT_TOOLS_SYSTEM_BLOCK}\n\n---\n\n${reactBlock}`;
   if (!COMPANION_PROMPT) {
-    return memoryBlock;
+    return toolsBlock;
   }
-  return `[人格与关系]\n${COMPANION_PROMPT}\n\n---\n\n${memoryBlock}`;
-}
-
-/** 当前请求里用户消息条数（每条用户发言计为一轮） */
-function countUserTurns(messages) {
-  if (!Array.isArray(messages)) {
-    return 0;
-  }
-  return messages.filter((m) => m && m.role === "user").length;
-}
-
-/**
- * 每轮要求写入记忆；每 5 轮（第 5、10、15… 轮用户提问）额外要求遗忘一条记忆。
- * 仅在与 tools 联用时注入（plainCompletion / DISABLE_AGENT_MEMORY_TOOLS 时不注入）。
- */
-function buildMemoryMaintenanceRhythmPrompt(userTurns) {
-  if (!Number.isFinite(userTurns) || userTurns < 1) {
-    return "";
-  }
-  const lines = [
-    "[回合记忆运维硬性要求]",
-    `当前为用户第 ${userTurns} 轮提问（仅统计对话中的用户消息条数）。在本轮对用户可见的回复定稿之前，你必须至少执行一次「写入记忆」：调用 memory_merge（或等价地在本回复末尾使用 \`\`\`agent-memory 代码块）新增或更新至少一条节点；内容哪怕是极简摘要也必须写入，不得无故跳过。`,
-  ];
-  if (userTurns % 5 === 0) {
-    lines.push(
-      `本轮为第 ${userTurns} 轮，同时触发「每 5 轮遗忘一条」：在完成对用户正文前，请先 memory_get 查看当前节点；再调用 memory_forget（或 memory_delete_nodes）删除恰好 1 个你认为最宜淘汰或已过时的节点；若图谱中没有任何节点可删，则在可见正文中用一句话说明故未执行删除。本条与上条的写入要求同时成立（先删后写或先写后删均可，但两类调用都必须发生）。`,
-    );
-  }
-  return lines.join("\n");
+  return `[人格与关系]\n${COMPANION_PROMPT}\n\n---\n\n${toolsBlock}`;
 }
 
 /** 从用户消息正文/【附件路径】块提取 .sldprt 绝对路径 */
@@ -1859,6 +1857,34 @@ function userMessageWantsPartDrawing(text) {
 
 function userMessageWantsExportUnfold(text) {
   return /导出展开|exportdwg|展开图|展开\s*dwg|导出\s*展开/i.test(stripChatMessageIdPrefix(text));
+}
+
+function userMessageWantsPaintMarkBatch(text) {
+  const body = stripChatMessageIdPrefix(text);
+  return /喷漆|喷涂|油漆|标注为喷漆|RAL\s*\d{4}|\b70\d{2}\b/i.test(body);
+}
+
+function extractPaintMarkKeywordFromText(text) {
+  const body = stripChatMessageIdPrefix(text);
+  const quoted = body.match(/(?:名称|名字)?(?:含|带|包含|有)[「『"']([^」』"']+)[」』"']/);
+  if (quoted?.[1]?.trim()) {
+    return quoted[1].trim();
+  }
+  const inline = body.match(/带([^\s，,。.的子装配]+)(?:的子装配体|子装配)/);
+  if (inline?.[1]?.trim()) {
+    return inline[1].trim();
+  }
+  return "";
+}
+
+function extractPaintColorFromText(text) {
+  const body = stripChatMessageIdPrefix(text);
+  const m = body.match(/(?:喷漆|喷涂|颜色|RAL)\s*[：:]?\s*(?:RAL\s*)?(\d{4})/i);
+  if (m?.[1]) {
+    return m[1];
+  }
+  const bare = body.match(/\b(70\d{2}|90\d{2}|50\d{2})\b/);
+  return bare?.[1] ?? "";
 }
 
 /** 从最近对话中提取 .sldprt（含用户附件、助手回复里的路径） */
@@ -1982,6 +2008,19 @@ function buildSwPluginIntentHint(messages) {
     return lines.join("\n");
   }
 
+  if (userMessageWantsPaintMarkBatch(body)) {
+    const keyword = extractPaintMarkKeywordFromText(text) || "焊接";
+    const paintColor = extractPaintColorFromText(text) || "7001";
+    return [
+      "[本轮 SolidWorks 喷漆标注提示 — 最高优先级]",
+      `用户要求对名称含「${keyword}」的子装配体设置喷漆颜色 ${paintColor}。`,
+      "必须调用 sw_mark_painted_parts_batch（keyword、paintColor、onlySubAssemblies=true）。",
+      "该工具写入文档自定义属性「喷漆颜色」并登记喷漆件向量库；不是 SW 任务窗格「外观」拖拽改色。",
+      "禁止声称没有插件工具或只能手动设置外观。",
+      "若未找到匹配子装配体，如实报告并说明当前装配体 BOM 中可能无名称含关键字的 .sldasm。",
+    ].join("\n");
+  }
+
   return "";
 }
 
@@ -2100,7 +2139,6 @@ function buildDirectSheetMetalPipelineResult(partPaths, pipeline) {
 
   return {
     reply,
-    agentMemoryStore: null,
     toolTrace: buildSheetMetalPipelineStepToolTrace(pipeline?.steps),
     chatArtifacts,
     clientActions: [],
@@ -2702,15 +2740,11 @@ function userMessageWantsPartSheetMetalPipeline(text) {
   return !hasConflictingSwIntentForDefaultSheetMetal(body);
 }
 
-function injectAgentMemorySystem(messages, designNotesPrefix = "", memoryRhythmBlock = "") {
-  const agentSuffix = buildAgentMemorySystemSuffix();
-  let core = agentSuffix;
-  if (memoryRhythmBlock) {
-    core = `${memoryRhythmBlock}\n\n---\n\n${core}`;
-  }
+function injectAgentToolsSystem(messages, designNotesPrefix = "") {
+  const agentSuffix = buildAgentToolsSystemSuffix();
   const suffix = designNotesPrefix
-    ? `${designNotesPrefix}\n\n---\n\n${core}`
-    : core;
+    ? `${designNotesPrefix}\n\n---\n\n${agentSuffix}`
+    : agentSuffix;
   if (!Array.isArray(messages) || !messages.length) {
     return messages;
   }
@@ -2724,27 +2758,6 @@ function injectAgentMemorySystem(messages, designNotesPrefix = "", memoryRhythmB
     return next;
   }
   return [{ role: "system", content: suffix }, ...messages];
-}
-
-async function readAgentMemoryFromDisk() {
-  try {
-    const content = await fs.readFile(AGENT_MEMORY_FILE_PATH, "utf8");
-    return normalizeAgentMemoryStore(content ? JSON.parse(content) : {});
-  } catch (err) {
-    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
-      return { version: 1, nodes: [], edges: [] };
-    }
-    throw err;
-  }
-}
-
-async function writeAgentMemoryToDisk(store) {
-  await fs.mkdir(path.dirname(AGENT_MEMORY_FILE_PATH), { recursive: true });
-  await fs.writeFile(
-    AGENT_MEMORY_FILE_PATH,
-    `${JSON.stringify(store, null, 2)}\n`,
-    "utf8",
-  );
 }
 
 async function readTodoTasksSnapshotForTool() {
@@ -3005,107 +3018,6 @@ async function appendSessionWorkflowMdToolExec(argsRaw) {
   });
 }
 
-async function executeMemoryTool(store, name, argsRaw) {
-  let args = {};
-  try {
-    const s = argsRaw != null ? String(argsRaw).trim() : "";
-    args = s ? JSON.parse(s) : {};
-  } catch {
-    return {
-      store,
-      toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
-    };
-  }
-
-  if (name === "memory_get") {
-    return { store, toolContent: JSON.stringify(store) };
-  }
-
-  if (name === "memory_merge") {
-    const bundle = {
-      nodes: Array.isArray(args.nodes) ? args.nodes : undefined,
-      edges: Array.isArray(args.edges) ? args.edges : undefined,
-    };
-    const next = mergeBundleIntoStore(store, bundle);
-    return {
-      store: next,
-      toolContent: JSON.stringify({
-        ok: true,
-        nodeCount: next.nodes.length,
-        edgeCount: next.edges.length,
-      }),
-    };
-  }
-
-  if (name === "memory_forget") {
-    const nodeIds = Array.isArray(args.nodeIds)
-      ? args.nodeIds.filter((x) => typeof x === "string")
-      : [];
-    const titles = Array.isArray(args.titles)
-      ? args.titles.filter((x) => typeof x === "string")
-      : [];
-    if (!nodeIds.length && !titles.length) {
-      return {
-        store,
-        toolContent: JSON.stringify({
-          ok: false,
-          error: "memory_forget 需要非空的 nodeIds 或 titles",
-        }),
-      };
-    }
-    const { store: next, removed } = deleteNodesByIdsAndTitles(store, nodeIds, titles);
-    return {
-      store: next,
-      toolContent: JSON.stringify({
-        ok: true,
-        removed,
-        removedCount: removed.length,
-        nodeCount: next.nodes.length,
-        edgeCount: next.edges.length,
-      }),
-    };
-  }
-
-  if (name === "memory_delete_nodes") {
-    const titles = Array.isArray(args.titles)
-      ? args.titles.filter((x) => typeof x === "string")
-      : [];
-    const { store: next, removed } = deleteNodesByIdsAndTitles(store, [], titles);
-    return {
-      store: next,
-      toolContent: JSON.stringify({
-        ok: true,
-        removed,
-        removedCount: removed.length,
-        requestedTitles: titles.length,
-        nodeCount: next.nodes.length,
-        edgeCount: next.edges.length,
-      }),
-    };
-  }
-
-  if (name === "clear_chat_context") {
-    return {
-      store,
-      toolContent: JSON.stringify({
-        ok: true,
-        clearChatContext: true,
-        hint: "前端将仅在保留本轮助手正文的前提下清空历史；请向用户简短确认。",
-      }),
-    };
-  }
-
-  if (name === "todo_tasks_get") {
-    const toolContent = await readTodoTasksSnapshotForTool();
-    return { store, toolContent };
-  }
-
-  return {
-    store,
-    toolContent: JSON.stringify({ ok: false, error: `未知工具: ${name}` }),
-  };
-}
-
 /** 累加各轮 chat/completions 的 usage（与上游账单口径一致） */
 function mergeChatUsage(acc, raw) {
   const next = {
@@ -3197,7 +3109,7 @@ function parseToolArgsJson(argsRaw) {
   }
 }
 
-async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
+async function executeReActTool(name, argsRaw, toolProgress) {
   const sideEffects = {
     clearChatContext: false,
     removeChatMessageIds: [],
@@ -3205,12 +3117,17 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     chatArtifacts: [],
     extraToolTrace: [],
   };
-  let store = storeRef.current;
+
+  if (name === "todo_tasks_get") {
+    return {
+      toolContent: await readTodoTasksSnapshotForTool(),
+      sideEffects,
+    };
+  }
 
   if (name === "clear_chat_context") {
     sideEffects.clearChatContext = true;
     return {
-      store,
       toolContent: JSON.stringify({
         ok: true,
         clearChatContext: true,
@@ -3222,7 +3139,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
 
   if (name === "chat_history_get") {
     return {
-      store,
       toolContent: await chatHistoryGetToolContent(),
       sideEffects,
     };
@@ -3231,7 +3147,7 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
   if (name === "chat_history_delete_messages") {
     const { toolContent, removedIds } = await chatHistoryDeleteToolExec(argsRaw);
     sideEffects.removeChatMessageIds = removedIds;
-    return { store, toolContent, sideEffects };
+    return { toolContent, sideEffects };
   }
 
   if (name === "open_local_folder") {
@@ -3265,12 +3181,11 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
         error: "需要非空的 folderPath 或 selectItemPath（绝对路径）。",
       });
     }
-    return { store, toolContent, sideEffects };
+    return { toolContent, sideEffects };
   }
 
   if (name === "session_workflow_get") {
     return {
-      store,
       toolContent: await readSessionWorkflowMdForTool(),
       sideEffects,
     };
@@ -3278,7 +3193,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
 
   if (name === "session_workflow_append") {
     return {
-      store,
       toolContent: await appendSessionWorkflowMdToolExec(argsRaw),
       sideEffects,
     };
@@ -3288,7 +3202,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3297,7 +3210,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
       typeof parsed.documentPath === "string" ? parsed.documentPath.trim() : "";
     if (!documentPath) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "documentPath 不能为空" }),
         sideEffects,
       };
@@ -3307,10 +3219,9 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
         action: "open_document",
         documentPath,
       });
-      return { store, toolContent: JSON.stringify(bridgeRes), sideEffects };
+      return { toolContent: JSON.stringify(bridgeRes), sideEffects };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3325,7 +3236,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3334,7 +3244,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
       typeof parsed.commandName === "string" ? parsed.commandName.trim() : "";
     if (!commandName) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "commandName 不能为空" }),
         sideEffects,
       };
@@ -3345,10 +3254,9 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
         commandName,
         suppressUserDialogs: true,
       }, 600_000);
-      return { store, toolContent: JSON.stringify(bridgeRes), sideEffects };
+      return { toolContent: JSON.stringify(bridgeRes), sideEffects };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3363,7 +3271,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3372,17 +3279,15 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
       typeof parsed.documentPath === "string" ? parsed.documentPath.trim() : "";
     if (!documentPath) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "documentPath 不能为空" }),
         sideEffects,
       };
     }
     try {
       const toolContent = await swNewdrwForPartToolExec(documentPath);
-      return { store, toolContent, sideEffects };
+      return { toolContent, sideEffects };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3397,7 +3302,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3406,10 +3310,9 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
       typeof parsed.documentPath === "string" ? parsed.documentPath.trim() : "";
     try {
       const toolContent = await swExportUnfoldForPartToolExec(documentPath);
-      return { store, toolContent, sideEffects };
+      return { toolContent, sideEffects };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3424,7 +3327,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3434,7 +3336,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const material = typeof parsed.material === "string" ? parsed.material.trim() : "";
     if (!documentPath || !material) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "documentPath 与 material 均不能为空" }),
         sideEffects,
       };
@@ -3442,13 +3343,11 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     try {
       const bridgeRes = await swSetPartMaterialBridge(documentPath, material);
       return {
-        store,
         toolContent: JSON.stringify({ ok: Boolean(bridgeRes?.success), ...bridgeRes }),
         sideEffects,
       };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3463,7 +3362,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3473,7 +3371,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const qtyRaw = Number(parsed.quantity);
     if (!documentPath || !Number.isFinite(qtyRaw) || qtyRaw < 1) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           error: "documentPath 不能为空，quantity 须为至少 1 的整数",
@@ -3484,13 +3381,11 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     try {
       const bridgeRes = await swSetPartQuantityBridge(documentPath, Math.floor(qtyRaw));
       return {
-        store,
         toolContent: JSON.stringify({ ok: Boolean(bridgeRes?.success), ...bridgeRes }),
         sideEffects,
       };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3505,7 +3400,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3520,10 +3414,9 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
         search,
         limit,
       });
-      return { store, toolContent: JSON.stringify(bridgeRes), sideEffects };
+      return { toolContent: JSON.stringify(bridgeRes), sideEffects };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3538,7 +3431,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3553,10 +3445,55 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
           kind: "folder",
         });
       }
-      return { store, toolContent, sideEffects };
+      return { toolContent, sideEffects };
     } catch (err) {
       return {
-        store,
+        toolContent: JSON.stringify({
+          ok: false,
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        sideEffects,
+      };
+    }
+  }
+
+  if (name === "sw_mark_painted_parts_batch") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    try {
+      const toolContent = await swMarkPaintedPartsBatchToolExec(parsed);
+      return { toolContent, sideEffects };
+    } catch (err) {
+      return {
+        toolContent: JSON.stringify({
+          ok: false,
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        sideEffects,
+      };
+    }
+  }
+
+  if (name === "sw_mark_painted_part") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    try {
+      const toolContent = await swMarkPaintedPartToolExec(parsed);
+      return { toolContent, sideEffects };
+    } catch (err) {
+      return {
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3571,7 +3508,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     if (!isSheetMetalPipelineConfirmedForRequest()) {
       Object.assign(sideEffects, sheetMetalPipelineBlockedSideEffect(name, argsRaw));
       return {
-        store,
         toolContent: sheetMetalPipelineBlockedToolContent(name),
         sideEffects,
       };
@@ -3579,7 +3515,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3588,7 +3523,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
       typeof parsed.documentPath === "string" ? parsed.documentPath.trim() : "";
     if (!documentPath) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "documentPath 不能为空" }),
         sideEffects,
       };
@@ -3621,10 +3555,9 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
         });
       }
       sideEffects.extraToolTrace = buildSheetMetalPipelineStepToolTrace(result?.steps);
-      return { store, toolContent, sideEffects };
+      return { toolContent, sideEffects };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3639,7 +3572,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     if (!isSheetMetalPipelineConfirmedForRequest()) {
       Object.assign(sideEffects, sheetMetalPipelineBlockedSideEffect(name, argsRaw));
       return {
-        store,
         toolContent: sheetMetalPipelineBlockedToolContent(name),
         sideEffects,
       };
@@ -3647,7 +3579,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3660,7 +3591,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
         : [];
     if (!documentPaths.length) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "documentPaths 不能为空" }),
         sideEffects,
       };
@@ -3668,7 +3598,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     const batchName = typeof parsed.batchName === "string" ? parsed.batchName.trim() : "";
     if (!batchName) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           error:
@@ -3708,10 +3637,9 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
         });
       }
       sideEffects.extraToolTrace = buildSheetMetalPipelineStepToolTrace(result?.steps);
-      return { store, toolContent, sideEffects };
+      return { toolContent, sideEffects };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3722,11 +3650,24 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     }
   }
 
+  if (name === "calc_sync_belt_teeth") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    return {
+      toolContent: executeSyncBeltPitchLengthTool(parsed),
+      sideEffects,
+    };
+  }
+
   if (name === "cad_execute_command") {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
         sideEffects,
       };
@@ -3735,7 +3676,6 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
       typeof parsed.commandName === "string" ? parsed.commandName.trim() : "";
     if (!commandName) {
       return {
-        store,
         toolContent: JSON.stringify({ ok: false, error: "commandName 不能为空" }),
         sideEffects,
       };
@@ -3763,10 +3703,9 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
           kind: "dwg",
         });
       }
-      return { store, toolContent: JSON.stringify(bridgeRes), sideEffects };
+      return { toolContent: JSON.stringify(bridgeRes), sideEffects };
     } catch (err) {
       return {
-        store,
         toolContent: JSON.stringify({
           ok: false,
           success: false,
@@ -3777,11 +3716,10 @@ async function executeReActTool(storeRef, name, argsRaw, toolProgress) {
     }
   }
 
-  const { store: nextStore, toolContent } = await executeMemoryTool(store, name, argsRaw);
-  store = nextStore;
-  storeRef.current = store;
-  await writeAgentMemoryToDisk(store);
-  return { store, toolContent, sideEffects };
+  return {
+    toolContent: JSON.stringify({ ok: false, error: `未知工具: ${name}` }),
+    sideEffects,
+  };
 }
 
 async function fetchDeepSeekCompletionStream(apiMessages, onAccumulated) {
@@ -3852,9 +3790,8 @@ function beginNdjsonChatResponse(res) {
 }
 
 /** ReAct 多轮推理 NDJSON 流：toolTrace / pipelineStep / chatArtifact / assistantDelta / done */
-async function completeChatWithMemoryToolsStream(res, initialMessages) {
+async function completeChatWithAgentToolsStream(res, initialMessages) {
   beginNdjsonChatResponse(res);
-  const storeRef = { current: await readAgentMemoryFromDisk() };
   const toolProgress = {
     onPipelineStep: (step) => {
       writeNdjsonLine(res, {
@@ -3883,23 +3820,16 @@ async function completeChatWithMemoryToolsStream(res, initialMessages) {
   try {
     const result = await completeChatWithReAct({
       initialMessages,
+      knownToolNames: getAgentToolNames(),
       fetchCompletionStream: (messages, onAccumulated) =>
         fetchDeepSeekCompletionStream(messages, onAccumulated),
       executeTool: async (name, argsRaw) => {
         const { toolContent, sideEffects } = await executeReActTool(
-          storeRef,
           name,
           argsRaw,
           toolProgress,
         );
         return { toolContent, sideEffects };
-      },
-      stripAssistantText: stripMemoryMarkersFromAssistantText,
-      mergeBundleIntoStore,
-      readStore: async () => storeRef.current,
-      writeStore: async (store) => {
-        storeRef.current = store;
-        await writeAgentMemoryToDisk(store);
       },
       onProgress: emitProgress,
     });
@@ -3917,11 +3847,9 @@ async function completeChatWithMemoryToolsStream(res, initialMessages) {
 async function completeChatPlainStream(res, initialMessages) {
   beginNdjsonChatResponse(res);
   try {
-    let store = await readAgentMemoryFromDisk();
     let lastEmittedLen = 0;
     const { content, usage } = await fetchDeepSeekCompletionStream(initialMessages, (accumulated) => {
-      const stripped = stripMemoryMarkersFromAssistantText(accumulated);
-      const text = stripped.displayText.trim() || accumulated;
+      const text = String(accumulated ?? "").trim();
       if (text.length > lastEmittedLen) {
         writeNdjsonLine(res, { event: "assistantDelta", delta: text.slice(lastEmittedLen) });
         lastEmittedLen = text.length;
@@ -3930,17 +3858,10 @@ async function completeChatPlainStream(res, initialMessages) {
         }
       }
     });
-    const stripped = stripMemoryMarkersFromAssistantText(content);
-    store = mergeBundleIntoStore(store, stripped.bundle);
-    await writeAgentMemoryToDisk(store);
-    let displayText = stripped.displayText.trim();
-    if (!displayText) {
-      displayText = content.trim() || "（已根据本轮对话更新 Agent 记忆图谱。）";
-    }
+    const displayText = String(content ?? "").trim() || "（无回复内容）";
     writeNdjsonLine(res, {
       event: "done",
       reply: displayText,
-      agentMemoryStore: store,
       toolTrace: [],
       usage: mergeChatUsage({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, usage),
     });
@@ -3954,9 +3875,7 @@ async function completeChatPlainStream(res, initialMessages) {
 }
 
 /** ReAct 文本格式多轮推理（替代 OpenAI function calling） */
-async function completeChatWithMemoryTools(initialMessages) {
-  const storeRef = { current: await readAgentMemoryFromDisk() };
-
+async function completeChatWithAgentTools(initialMessages) {
   async function fetchCompletion(apiMessages) {
     const upstream = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
       method: "POST",
@@ -3989,22 +3908,16 @@ async function completeChatWithMemoryTools(initialMessages) {
 
   return completeChatWithReAct({
     initialMessages,
+    knownToolNames: getAgentToolNames(),
     fetchCompletion,
     executeTool: async (name, argsRaw) => {
-      const { toolContent, sideEffects } = await executeReActTool(storeRef, name, argsRaw);
+      const { toolContent, sideEffects } = await executeReActTool(name, argsRaw);
       return { toolContent, sideEffects };
-    },
-    stripAssistantText: stripMemoryMarkersFromAssistantText,
-    mergeBundleIntoStore,
-    readStore: async () => storeRef.current,
-    writeStore: async (store) => {
-      storeRef.current = store;
-      await writeAgentMemoryToDisk(store);
     },
   });
 }
 
-/** 无 tools 时仍落盘记忆文件并返回完整 store */
+/** 无 tools 单次补全 */
 async function completeChatPlain(initialMessages) {
   const { url, apiKey, model } = pickUpstreamChat(initialMessages);
   const upstream = await fetch(url, {
@@ -4035,17 +3948,9 @@ async function completeChatPlain(initialMessages) {
     content = raw;
   }
 
-  let store = await readAgentMemoryFromDisk();
-  const stripped = stripMemoryMarkersFromAssistantText(content);
-  store = mergeBundleIntoStore(store, stripped.bundle);
-  await writeAgentMemoryToDisk(store);
+  const displayText = content.trim() || "（无回复内容）";
 
-  let displayText = stripped.displayText.trim();
-  if (!displayText) {
-    displayText = content.trim() || "（已根据本轮对话更新 Agent 记忆图谱。）";
-  }
-
-  return { reply: displayText, agentMemoryStore: store, toolTrace: [], usage: usageAcc };
+  return { reply: displayText, toolTrace: [], usage: usageAcc };
 }
 
 const server = createServer(async (req, res) => {
@@ -4077,7 +3982,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4387,6 +4292,64 @@ const server = createServer(async (req, res) => {
   }
 
   const pathname = String(req.url || "").split(/[?#]/)[0];
+  if (req.method === "GET" && pathname === "/api/part-drawing-dimensions") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const search = String(u.searchParams.get("search") ?? "").trim();
+      const limit = Math.min(Math.max(Number(u.searchParams.get("limit") || 500) || 500, 1), 5000);
+      const result = await queryPartDrawingDimensionsFromDb({ search, limit });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        rows: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/part-drawing-dimensions/update-is-cut") {
+    try {
+      const body = await readJsonBody(req);
+      const id = Math.floor(Number(body?.id) || 0);
+      const isCut = body?.isCut === true;
+      const result = await updatePartDrawingDimensionIsCutInDb({ id, isCut });
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/part-drawing-dimension-thumbnail") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const recordId = Math.floor(Number(u.searchParams.get("id") || 0));
+      if (recordId <= 0) {
+        json(res, 400, { error: "缺少有效 id" });
+        return;
+      }
+      const png = await readPartDrawingDimensionThumbnailPng(recordId);
+      if (!png || png.length === 0) {
+        json(res, 404, { error: "无缩略图" });
+        return;
+      }
+      const fileName = `part_drawing_${recordId}.png`;
+      const download = u.searchParams.get("download") === "1";
+      res.writeHead(200, {
+        "Content-Type": "image/png",
+        "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Cache-Control": "no-store",
+      });
+      res.end(png);
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
   if (req.method === "GET" && pathname === "/api/sw-plugin-log") {
     try {
       const chunks = [];
@@ -4993,29 +4956,7 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "GET" && req.url === "/api/agent-memory") {
-    try {
-      const store = await readAgentMemoryFromDisk();
-      json(res, 200, store);
-    } catch (err) {
-      text(res, 500, err instanceof Error ? err.message : String(err));
-    }
-    return;
-  }
-
-  if (req.method === "PUT" && req.url === "/api/agent-memory") {
-    try {
-      const body = await readJsonBody(req);
-      const store = normalizeAgentMemoryStore(body);
-      await writeAgentMemoryToDisk(store);
-      json(res, 200, { ok: true, path: AGENT_MEMORY_FILE_PATH });
-    } catch (err) {
-      text(res, 500, err instanceof Error ? err.message : String(err));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && pathname === "/api/image-vector") {
+  if (req.method === "DELETE" && pathname.startsWith("/api/image-vector/")) {
     try {
       const data = await listImageVectorItems();
       json(res, 200, data);
@@ -5113,21 +5054,12 @@ const server = createServer(async (req, res) => {
       body?.disableTools === true ||
       body?.disable_tools === true ||
       body?.noMemoryInject === true;
-    /** 流程命名等多模态请求：不注入 Agent 记忆等大段 system，减轻 token */
+    /** 流程命名等多模态请求：不注入 Agent 工具 system，减轻 token */
     const noMemoryInject = body?.noMemoryInject === true;
-    const userTurns = countUserTurns(normalized);
-    const memoryRhythmBlock =
-      !plainCompletion && !DISABLE_AGENT_MEMORY_TOOLS
-        ? buildMemoryMaintenanceRhythmPrompt(userTurns)
-        : "";
     let messages = noMemoryInject
       ? normalized
-      : injectAgentMemorySystem(normalized, designNotesPrefix, memoryRhythmBlock);
-    if (
-      !noMemoryInject &&
-      !plainCompletion &&
-      !DISABLE_AGENT_MEMORY_TOOLS
-    ) {
+      : injectAgentToolsSystem(normalized, designNotesPrefix);
+    if (!noMemoryInject && !plainCompletion) {
       messages = injectSwPluginIntentHint(messages);
     }
     if (!messages.length) {
@@ -5149,23 +5081,22 @@ const server = createServer(async (req, res) => {
 
     const useStreamProgress = body?.streamProgress === true || body?.streamPipelineProgress === true;
     if (useStreamProgress) {
-      if (DISABLE_AGENT_MEMORY_TOOLS || plainCompletion) {
+      if (plainCompletion) {
         await completeChatPlainStream(res, messages);
         return;
       }
-      await completeChatWithMemoryToolsStream(res, messages);
+      await completeChatWithAgentToolsStream(res, messages);
       return;
     }
 
     const result =
       (await tryDirectSheetMetalPipelineResponse(normalized, plainCompletion, noMemoryInject)) ??
-      (DISABLE_AGENT_MEMORY_TOOLS || plainCompletion
+      (plainCompletion
         ? await completeChatPlain(messages)
-        : await completeChatWithMemoryTools(messages));
+        : await completeChatWithAgentTools(messages));
 
     json(res, 200, {
       reply: result.reply,
-      agentMemoryStore: result.agentMemoryStore,
       ...(result.usage && typeof result.usage === "object" ? { usage: result.usage } : {}),
       ...(Array.isArray(result.toolTrace) && result.toolTrace.length
         ? { toolTrace: result.toolTrace }
@@ -5197,6 +5128,6 @@ server.listen(PORT, HOST, () => {
       ? `  局域网: ${lan.map((ip) => `http://${ip}:${PORT}`).join("  ")}`
       : "";
   console.log(
-    `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector  agent-memory: GET|PUT /api/agent-memory  tools:${DISABLE_AGENT_MEMORY_TOOLS ? "off" : "on"}${lanHint}`,
+    `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector${lanHint}`,
   );
 });
