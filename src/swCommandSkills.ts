@@ -164,6 +164,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1071,
+    name: "生成工艺流程",
+    localizedName: "apply_process_flow",
+    tooltip:
+      "按零件特征与喷漆标注在工程图左上角写入/更新工艺流程注释（与 newdrw 同源）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.DRAWING],
+  },
+  {
     id: 1010,
     name: "检查K因子",
     localizedName: "checkkfactor",
@@ -390,10 +398,10 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 2002,
-    name: "标注为喷漆件",
+    name: "添加喷漆信息",
     localizedName: "mark_painted_part_menu",
     tooltip:
-      "仅写入喷漆件向量库，不注册拓扑（零件/子装配体均可；右键「拓扑库」）",
+      "写入喷漆件向量库并设置文档「喷漆颜色」（零件/子装配体均可；右键「喷漆」）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
@@ -464,9 +472,9 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 2011,
-    name: "删除喷漆件标注",
+    name: "清除喷漆信息",
     localizedName: "delete_painted_part_menu",
-    tooltip: "按选中组件路径从喷漆件向量库删除记录（不打开目标文档；拓扑库子菜单）",
+    tooltip: "从喷漆件向量库删除记录并清除文档「喷漆颜色」（右键「喷漆」子菜单）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
@@ -475,7 +483,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "注册拓扑零件",
     localizedName: "register_topology_part_menu",
     tooltip:
-      "零件：注册拓扑并同步标注喷漆件；子装配体：仅标注喷漆件。仅需喷漆标注时用「标注为喷漆件」",
+      "将选中零件注册到拓扑库（基础型材/功能构件）。喷漆请用「喷漆 → 添加喷漆信息」",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },

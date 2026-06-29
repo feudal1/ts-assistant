@@ -53,6 +53,15 @@ body {
   max-height: 100%;
 }
 
+.app-shell--standalone-dimensions {
+  max-width: none;
+}
+
+.app-shell--standalone-dimensions > .root-main {
+  flex: 1;
+  min-height: 0;
+}
+
 .root-nav {
   background: #fff;
   border-radius: 8px;
@@ -65,10 +74,39 @@ body {
   gap: 10px;
 }
 
+.root-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .root-brand {
   font-weight: 700;
   font-size: 15px;
   color: #1d2129;
+}
+
+.detached-window-toggle {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  background: #fff;
+  color: #4e5969;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.detached-window-toggle:hover {
+  border-color: #1664ff;
+  color: #1664ff;
+}
+
+.detached-window-toggle[aria-pressed="true"] {
+  border-color: #1664ff;
+  background: #eef3ff;
+  color: #1664ff;
 }
 
 .root-tabs {
@@ -128,11 +166,175 @@ body {
   padding-top: 10px;
 }
 
+html.detached-window--float,
+html.detached-window--float body {
+  background: transparent;
+}
+
+html.detached-window--popup,
+html.detached-window--popup body {
+  background: #f0f2f5;
+}
+
+html.detached-window-orb,
+html.detached-window-orb body,
+html.detached-window-orb #root {
+  width: 56px;
+  height: 56px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent !important;
+  border-radius: 50%;
+}
+
+html.detached-window-orb body {
+  display: block;
+}
+
+html.detached-window-orb #root {
+  flex: none;
+  display: block;
+}
+
+.app-shell--detached-popup {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background: #f0f2f5;
+}
+
+.app-shell--detached-float {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid #e5e6eb;
+  background: #f0f2f5;
+  box-shadow: 0 10px 36px rgba(15, 23, 42, 0.22);
+}
+
+.detached-float-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #fff;
+  border-bottom: 1px solid #e5e6eb;
+  -webkit-app-region: drag;
+}
+
+.detached-float-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d2129;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detached-float-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.detached-float-action-btn {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: #eef3ff;
+  color: #1664ff;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.detached-float-action-btn:hover {
+  background: #dce8ff;
+}
+
+.detached-float-action-btn--close {
+  background: #fff;
+  color: #86909c;
+  border: 1px solid #e5e6eb;
+  font-size: 18px;
+}
+
+.detached-float-action-btn--close:hover {
+  color: #f53f3f;
+  border-color: #fbaca3;
+  background: #ffece8;
+}
+
+.app-shell--detached-float > .root-main {
+  flex: 1;
+  min-height: 0;
+}
+
+.detached-orb-ball {
+  display: block;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #5b8cff 0%, #1664ff 55%, #0e42d2 100%);
+  color: #fff;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 56px;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  touch-action: none;
+}
+
+.detached-orb-ball:hover {
+  filter: brightness(1.05);
+}
+
+.detached-orb-ball:active {
+  filter: brightness(0.96);
+}
+
 .root-tab--active {
   background: #e8f0ff;
   color: #1664ff;
   border-color: #b4cdff;
   font-weight: 600;
+}
+
+.root-tab-pin {
+  color: #f77234;
+  font-weight: 700;
+  margin-left: 1px;
+}
+
+.root-tab--active .root-tab-pin {
+  color: #e87040;
+}
+
+.root-tab-drag-ghost .root-tab-pin {
+  color: #ff9a2e;
 }
 
 .root-main {
@@ -149,7 +351,7 @@ body {
   overflow-y: hidden;
 }
 
-/* 设计笔记 / Agent 记忆图谱：锁定画布高度，仅左侧素材列表内部滚动 */
+/* 设计笔记图谱：锁定画布高度，仅左侧素材列表内部滚动 */
 .root-main--graph-tab {
   overflow: hidden;
   flex: 1;
@@ -606,6 +808,11 @@ body {
 .chat-content {
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 助手 Markdown：段落/列表由 markdown-body 排版，勿用 pre-wrap */
+.chat-bubble--assistant .markdown-body.chat-content {
+  white-space: normal;
 }
 
 .chat-token-meter {
@@ -2830,6 +3037,138 @@ button.interrupt:hover:not(:disabled) {
   font-size: 11px;
   color: #86909c;
   padding: 0 4px;
+}
+
+.part-drawing-dimension-page .part-drawing-dimension-table th,
+.part-drawing-dimension-page .part-drawing-dimension-table td {
+  padding: 3px 8px;
+  font-size: 12px;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+
+.part-drawing-dimension-page .part-drawing-dimension-table tbody tr {
+  height: 26px;
+}
+
+.part-drawing-dimension-page .part-drawing-dimension-table tbody td {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.part-drawing-dimension-page .part-drawing-dimension-table .part-drawing-path-col {
+  width: 160px;
+  max-width: 160px;
+  overflow: visible;
+}
+
+.part-drawing-path-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.part-drawing-path-text {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.part-drawing-path-download {
+  flex-shrink: 0;
+  display: inline;
+  overflow: visible;
+  white-space: nowrap;
+}
+
+.part-drawing-dimension-page .part-drawing-dimension-table .part-drawing-btn--link.part-drawing-path-download {
+  display: inline;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.part-drawing-dimension-page .part-drawing-dimension-table .part-drawing-btn--link {
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.25;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: normal;
+}
+
+.part-drawing-dimension-page .part-drawing-dimension-table .part-drawing-cut-col {
+  width: 72px;
+  text-align: center;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.part-drawing-dimension-page .part-drawing-cut-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.part-drawing-dimension-page .part-drawing-row--cut {
+  background: #f6ffed;
+}
+
+.part-drawing-dimension-page .part-drawing-row--cut:hover {
+  background: #eefae6;
+}
+
+.part-drawing-dimension-page .part-drawing-thumb-col {
+  width: 88px;
+  min-width: 88px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.part-drawing-thumb-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.part-drawing-thumb-img {
+  display: block;
+  width: 64px;
+  height: 48px;
+  object-fit: contain;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.part-drawing-thumb-placeholder {
+  font-size: 12px;
+  color: #888;
+}
+
+.part-drawing-show-all-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #4e5969;
+  user-select: none;
 }
 
 .topology-registry-stats {

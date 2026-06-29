@@ -8,7 +8,6 @@ import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
-import AgentMemoryGraphPage from "./AgentMemoryGraphPage";
 import OrderPage from "./OrderPage";
 import PartVersionTreePage from "./PartVersionTreePage";
 import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
@@ -27,8 +26,11 @@ import {
   parseRootTabFromUrl,
   type RootTab,
 } from "./rootTabs";
+import RootTabLabel from "./RootTabLabel";
 import { useRootTabDragPopout } from "./useRootTabDragPopout";
 import SwBridgeToast from "./SwBridgeToast";
+import DetachedFloatingShell from "./DetachedFloatingShell";
+import DetachedWindowToggle from "./DetachedWindowToggle";
 
 function readDetachedWindowFlag(): boolean {
   try {
@@ -63,16 +65,16 @@ export default function App() {
 
   const selectTab = useCallback((next: RootTab) => setTab(next), []);
 
-  const isGraphTab = tab === "knowledgeGraph" || tab === "agentMemoryGraph";
+  const isGraphTab = tab === "knowledgeGraph";
 
   useEffect(() => {
-    if (detachedLayout || !isGraphTab) {
+    if (!isGraphTab) {
       document.documentElement.classList.remove("root-tab-graph");
       return;
     }
     document.documentElement.classList.add("root-tab-graph");
     return () => document.documentElement.classList.remove("root-tab-graph");
-  }, [detachedLayout, isGraphTab]);
+  }, [isGraphTab]);
 
   useEffect(() => {
     if (detachedLayout) {
@@ -89,19 +91,73 @@ export default function App() {
     })();
   }, [detachedLayout]);
 
+  const tabMainClass =
+    tab === "chat"
+      ? "root-main root-main--chat-tab"
+      : isGraphTab
+        ? "root-main root-main--graph-tab"
+        : "root-main";
+
+  const tabContent =
+    tab === "chat" ? (
+      <AiChatPage />
+    ) : tab === "workflowHall" ? (
+      <WorkflowHallPage />
+    ) : tab === "partDrawing" ? (
+      <PartDrawingStatusPage />
+    ) : tab === "partDrawingDimensions" ? (
+      <PartDrawingDimensionPage />
+    ) : tab === "mateAnnotation" ? (
+      <MateAnnotationPage />
+    ) : tab === "topologyRegistry" ? (
+      <TopologyRegistryPage />
+    ) : tab === "partVersionTree" ? (
+      <PartVersionTreePage />
+    ) : tab === "knowledgeGraph" ? (
+      <DesignKnowledgeGraphPage />
+    ) : tab === "todoTask" ? (
+      <TodoTaskPage />
+    ) : tab === "yesterdayReview" ? (
+      <YesterdayReviewPage autoSummarize={yesterdayAutoReview} />
+    ) : tab === "imageVector" ? (
+      <ImageVectorPage />
+    ) : tab === "orders" ? (
+      <OrderPage />
+    ) : tab === "swCommands" ? (
+      <SolidWorksCommandsPage />
+    ) : tab === "pythonCommands" ? (
+      <PythonCommandsPage />
+    ) : tab === "shellCommands" ? (
+      <ShellCommandsPage />
+    ) : tab === "caxaCommands" ? (
+      <CaxaCommandsPage />
+    ) : tab === "cadCommands" ? (
+      <CadCommandsPage />
+    ) : tab === "pluginLog" ? (
+      <SwPluginLogPage />
+    ) : tab === "about" ? (
+      <AboutPage />
+    ) : null;
+
+  if (detachedLayout) {
+    return (
+      <DetachedFloatingShell tab={tab}>
+        <main className={tabMainClass}>{tabContent}</main>
+      </DetachedFloatingShell>
+    );
+  }
+
   return (
     <div
       className={
-        detachedLayout
-          ? "app-shell app-shell--detached"
-          : isGraphTab
-            ? "app-shell app-shell--graph-tab"
-            : "app-shell"
+        isGraphTab ? "app-shell app-shell--graph-tab" : "app-shell"
       }
     >
-      {!detachedLayout ? (
       <nav className="root-nav" aria-label="主导航">
-        <div className="root-brand">工作项目助手</div>
+        <div className="root-brand-row">
+          <div className="root-brand">工作项目助手</div>
+          <DetachedWindowToggle tab={tab} />
+        </div>
         <div
           className={
             detachReady
@@ -124,7 +180,7 @@ export default function App() {
               }
               title={
                 canDragPopout
-                  ? `${ROOT_TAB_LABELS[id]}（按住并拖出标签栏可打开独立窗口，中键亦可）`
+                  ? `${ROOT_TAB_LABELS[id]}（按住并拖出标签栏可放置桌面浮游球，中键亦可）`
                   : ROOT_TAB_LABELS[id]
               }
               onPointerDown={onTabPointerDown(id)}
@@ -138,12 +194,11 @@ export default function App() {
               onPointerCancel={onTabPointerCancel}
               onAuxClick={onTabAuxClick(id)}
             >
-              {ROOT_TAB_LABELS[id]}
+              <RootTabLabel tab={id} />
             </button>
           ))}
         </div>
       </nav>
-      ) : null}
 
       {ghost ? (
         <div
@@ -154,62 +209,12 @@ export default function App() {
           }}
           aria-hidden
         >
-          {ghost.label}
+          <RootTabLabel tab={ghost.tab} />
         </div>
       ) : null}
 
-      <main
-        className={
-          tab === "chat"
-            ? "root-main root-main--chat-tab"
-            : isGraphTab
-              ? "root-main root-main--graph-tab"
-              : "root-main"
-        }
-      >
-        {tab === "chat" ? (
-          <AiChatPage />
-        ) : tab === "workflowHall" ? (
-          <WorkflowHallPage />
-        ) : tab === "partDrawing" ? (
-          <PartDrawingStatusPage />
-        ) : tab === "partDrawingDimensions" ? (
-          <PartDrawingDimensionPage />
-        ) : tab === "mateAnnotation" ? (
-          <MateAnnotationPage />
-        ) : tab === "topologyRegistry" ? (
-          <TopologyRegistryPage />
-        ) : tab === "partVersionTree" ? (
-          <PartVersionTreePage />
-        ) : tab === "knowledgeGraph" ? (
-          <DesignKnowledgeGraphPage />
-        ) : tab === "todoTask" ? (
-          <TodoTaskPage />
-        ) : tab === "yesterdayReview" ? (
-          <YesterdayReviewPage autoSummarize={yesterdayAutoReview} />
-        ) : tab === "agentMemoryGraph" ? (
-          <AgentMemoryGraphPage />
-        ) : tab === "imageVector" ? (
-          <ImageVectorPage />
-        ) : tab === "orders" ? (
-          <OrderPage />
-        ) : tab === "swCommands" ? (
-          <SolidWorksCommandsPage />
-        ) : tab === "pythonCommands" ? (
-          <PythonCommandsPage />
-        ) : tab === "shellCommands" ? (
-          <ShellCommandsPage />
-        ) : tab === "caxaCommands" ? (
-          <CaxaCommandsPage />
-        ) : tab === "cadCommands" ? (
-          <CadCommandsPage />
-        ) : tab === "pluginLog" ? (
-          <SwPluginLogPage />
-        ) : tab === "about" ? (
-          <AboutPage />
-        ) : null}
-      </main>
-      {!detachedLayout ? <SwBridgeToast /> : null}
+      <main className={tabMainClass}>{tabContent}</main>
+      <SwBridgeToast />
     </div>
   );
 }

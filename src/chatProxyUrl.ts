@@ -39,6 +39,21 @@ export function getChatArtifactDownloadUrl(filePath: string): string {
   return `${getChatProxyOrigin()}/api/chat-artifact?path=${encodeURIComponent(p)}`;
 }
 
+/** 出图尺寸记录缩略图（经 chat-proxy 读 SQLite BLOB）；download 为 true 时触发下载 */
+export function getPartDrawingDimensionThumbnailUrl(
+  recordId: number,
+  options?: { download?: boolean },
+): string {
+  const id = Math.floor(Number(recordId) || 0);
+  if (id <= 0) return "";
+  const u = new URL(`${getChatProxyOrigin()}/api/part-drawing-dimension-thumbnail`);
+  u.searchParams.set("id", String(id));
+  if (options?.download) {
+    u.searchParams.set("download", "1");
+  }
+  return u.toString();
+}
+
 /** 浏览器拖入/选择文件后上传到 chat-proxy，返回本机绝对路径 */
 export async function uploadChatAttachmentFiles(
   files: File[],

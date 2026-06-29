@@ -9,3 +9,17 @@ export const BRIDGE_ACTION_EXPORT_PART_DRAWING_DIMENSIONS_BOM_EXCEL =
 
 export const BRIDGE_ACTION_UPDATE_PART_DRAWING_DIMENSION_QUANTITY =
   "update_part_drawing_dimension_quantity" as const;
+
+export const BRIDGE_ACTION_UPDATE_PART_DRAWING_DIMENSION_IS_CUT =
+  "update_part_drawing_dimension_is_cut" as const;
+
+export const BRIDGE_ACTION_READ_PART_DRAWING_DIMENSION_THUMBNAIL =
+  "read_part_drawing_dimension_thumbnail" as const;
+
+export const PART_DRAWING_DIMENSION_THUMBNAIL_API_PATH =
+  "/api/part-drawing-dimension-thumbnail" as const;
+
+export const PART_DRAWING_DIMENSIONS_API_PATH = "/api/part-drawing-dimensions" as const;
+
+export const PART_DRAWING_DIMENSIONS_UPDATE_IS_CUT_API_PATH =
+  "/api/part-drawing-dimensions/update-is-cut" as const;

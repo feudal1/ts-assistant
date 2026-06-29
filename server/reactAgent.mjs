@@ -3,36 +3,27 @@
  * 由模型输出 Thought / Action / Action Input，服务端执行后回写 Observation。
  */
 
-const REACT_TOOL_NAMES = [
-  "memory_get",
-  "memory_merge",
-  "memory_forget",
-  "memory_delete_nodes",
-  "clear_chat_context",
-  "chat_history_get",
-  "chat_history_delete_messages",
-  "todo_tasks_get",
-  "open_local_folder",
-  "session_workflow_get",
-  "session_workflow_append",
-  "sw_open_document",
-  "sw_execute_command",
-  "sw_newdrw_for_part",
-  "sw_export_unfold_for_part",
-  "sw_part_sheet_metal_pipeline",
-  "sw_multi_part_sheet_metal_pipeline",
-  "sw_save_chain_plate_to_folder",
-  "sw_set_part_material",
-  "sw_set_part_quantity",
-  "cad_execute_command",
-];
+/**
+ * 从 chat-proxy 的 AGENT_TOOLS 提取 Action 白名单。
+ * 勿再维护静态 REACT_TOOL_NAMES——新增工具只改 AGENT_TOOLS + executeReActTool 即可。
+ */
+export function extractReActToolNames(agentTools) {
+  const names = [];
+  for (const t of agentTools ?? []) {
+    const n = t?.function?.name;
+    if (typeof n === "string" && n.trim()) {
+      names.push(n.trim());
+    }
+  }
+  return names;
+}
 
 /**
- * @param {Array<{ function?: { name?: string; description?: string; parameters?: object } }>} memoryTools
+ * @param {Array<{ function?: { name?: string; description?: string; parameters?: object } }>} agentTools
  */
-export function buildReActToolsCatalog(memoryTools) {
+export function buildReActToolsCatalog(agentTools) {
   const lines = ["可用工具（Action 名称必须完全一致）："];
-  for (const t of memoryTools) {
+  for (const t of agentTools) {
     const fn = t?.function;
     if (!fn?.name) continue;
     const desc = typeof fn.description === "string" ? fn.description : "";
@@ -55,13 +46,12 @@ export function buildReActSystemBlock(toolsCatalog) {
     "Observation: （工具返回 JSON 或文本）",
     "",
     "可重复 Thought → Action → Action Input；全部工具调用完成后输出：",
-    "Final Answer: （给用户的中文回复，自然可读，勿重复 Observation 全文）",
+    "Final Answer: （给用户的中文回复，自然可读，可用 Markdown 列表/加粗/代码；勿重复 Observation 全文）",
     "",
     "规则：",
     "- 每轮最多一个 Action；Action Input 必须是合法 JSON。",
     "- 若无需工具，直接 Final Answer。",
     "- 正文对用户保持自然；Final Answer 中勿解释 ReAct 格式本身。",
-    "- 仍可在 Final Answer 末尾使用 ```agent-memory 代码块维护记忆（与 memory_merge 二选一或混用）。",
     "",
     toolsCatalog,
   ].join("\n");
@@ -97,8 +87,11 @@ export function parseReActStep(text) {
   };
 }
 
-export function isKnownReActTool(name) {
-  return REACT_TOOL_NAMES.includes(String(name ?? "").trim());
+export function isKnownReActTool(name, knownToolNames) {
+  const key = String(name ?? "").trim();
+  if (!key) return false;
+  if (!knownToolNames || knownToolNames.length === 0) return false;
+  return knownToolNames.includes(key);
 }
 
 /**
@@ -115,10 +108,8 @@ export function isKnownReActTool(name) {
  *       chatArtifacts?: object[];
  *     };
  *   }>;
- *   stripAssistantText: (text: string) => { displayText: string; bundle?: object };
- *   mergeBundleIntoStore: (store: object, bundle: object) => object;
- *   readStore: () => Promise<object>;
- *   writeStore: (store: object) => Promise<void>;
+ *   normalizeAssistantText?: (text: string) => string;
+ *   knownToolNames?: string[]; // 与 AGENT_TOOLS 同步；缺省则拒绝所有 Action
  *   onProgress?: (event: { type: string; item?: object; artifact?: object; delta?: string }) => void;
  *   fetchCompletionStream?: (
  *     messages: object[],
@@ -133,14 +124,11 @@ export async function completeChatWithReAct(opts) {
     fetchCompletion,
     fetchCompletionStream,
     executeTool,
-    stripAssistantText,
-    mergeBundleIntoStore,
-    readStore,
-    writeStore,
+    normalizeAssistantText = (text) => String(text ?? "").trim(),
+    knownToolNames = [],
     onProgress,
   } = opts;
 
-  let store = await readStore();
   const apiMessages = [...initialMessages];
   const toolTrace = [];
   const clientActions = [];
@@ -206,16 +194,12 @@ export async function completeChatWithReAct(opts) {
     const step = parseReActStep(content);
 
     if (step.hasFinalAnswer && !step.hasAction) {
-      const stripped = stripAssistantText(step.finalAnswer || content);
-      store = mergeBundleIntoStore(store, stripped.bundle);
-      await writeStore(store);
-      let displayText = stripped.displayText.trim();
-      if (!displayText) {
-        displayText = "（已根据本轮对话更新 Agent 记忆图谱。）";
-      }
+      const displayText =
+        normalizeAssistantText(step.finalAnswer || content) ||
+        content.trim() ||
+        "（无回复内容）";
       return {
         reply: displayText,
-        agentMemoryStore: store,
         clearChatContext,
         removeChatMessageIds: Array.from(removeChatMessageIds),
         toolTrace,
@@ -228,7 +212,7 @@ export async function completeChatWithReAct(opts) {
 
     if (step.hasAction) {
       const action = step.action;
-      if (!isKnownReActTool(action)) {
+      if (!isKnownReActTool(action, knownToolNames)) {
         apiMessages.push({ role: "assistant", content });
         apiMessages.push({
           role: "user",
@@ -271,16 +255,10 @@ export async function completeChatWithReAct(opts) {
       continue;
     }
 
-    const stripped = stripAssistantText(content);
-    store = mergeBundleIntoStore(store, stripped.bundle);
-    await writeStore(store);
     const displayText =
-      stripped.displayText.trim() ||
-      content.trim() ||
-      "（已根据本轮对话更新 Agent 记忆图谱。）";
+      normalizeAssistantText(content) || content.trim() || "（无回复内容）";
     return {
       reply: displayText,
-      agentMemoryStore: store,
       clearChatContext,
       removeChatMessageIds: Array.from(removeChatMessageIds),
       toolTrace,
@@ -293,7 +271,6 @@ export async function completeChatWithReAct(opts) {
 
   return {
     reply: "（ReAct 工具调用轮次过多，请简化请求后重试。）",
-    agentMemoryStore: await readStore(),
     clearChatContext,
     removeChatMessageIds: Array.from(removeChatMessageIds),
     toolTrace,

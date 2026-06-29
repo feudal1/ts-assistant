@@ -1,5 +1,5 @@
 import { readAppCache, writeAppCache } from "./appLocalCache";
-import { getChatProxyOrigin } from "./chatProxyUrl";
+import { getChatArtifactDownloadUrl, getChatProxyOrigin } from "./chatProxyUrl";
 import { getElectronApi } from "./electronApi";
 
 /** 与 AiChatPage 原 STORAGE_KEY 一致 */
@@ -100,6 +100,49 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** 浏览器经 chat-proxy 下载本机文件（fetch + Blob，比跨域 <a download> 更可靠）。 */
+export async function downloadChatArtifactFile(
+  filePath: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const p = filePath.trim();
+  if (!p) {
+    return { ok: false, message: "路径为空" };
+  }
+  const fileName = p.split(/[/\\]/).pop() || "download";
+  const url = getChatArtifactDownloadUrl(p);
+  if (!url) {
+    return { ok: false, message: "无法生成下载地址" };
+  }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      let message = `下载失败 HTTP ${res.status}`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data.error) {
+          message = data.error;
+        }
+      } catch {
+        // 非 JSON 响应
+      }
+      return { ok: false, message };
+    }
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = fileName;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(blobUrl);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : String(e) };
   }
 }
 

@@ -1,5 +1,5 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage } from "electron";
-import { existsSync } from "node:fs";
+import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, screen, nativeImage } from "electron";
+import { existsSync, mkdirSync, watch } from "node:fs";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
@@ -18,7 +18,6 @@ const ROOT_TAB_IDS = [
   "knowledgeGraph",
   "todoTask",
   "yesterdayReview",
-  "agentMemoryGraph",
   "imageVector",
   "orders",
   "swCommands",
@@ -40,7 +39,6 @@ const ROOT_TAB_LABELS = {
   knowledgeGraph: "设计笔记图谱",
   todoTask: "待做任务",
   yesterdayReview: "昨日复盘",
-  agentMemoryGraph: "Agent 记忆图谱",
   imageVector: "图片向量库",
   orders: "订单管理",
   swCommands: "SW 命令",
@@ -317,11 +315,21 @@ function resolveOrderFolderForPartPaths(filePath, assemblyPath) {
 function isOrderScopedPartPaths(filePath, assemblyPath) {
   return isOrderScopedAbsolutePath(filePath) || isOrderScopedAbsolutePath(assemblyPath ?? "");
 }
+const PLUGIN_APPDATA_SUBDIR = "SolidWorksAddinStudy";
+const PART_DRAWING_STATUS_LATEST_FILENAME = "part_drawing_status_latest.json";
+function buildPartDrawingStatusLatestJsonFullPath(appDataDir) {
+  const trimmed = (appDataDir ?? "").trim().replace(/[/\\]+$/, "");
+  if (!trimmed) {
+    return `${PLUGIN_APPDATA_SUBDIR}\\${PART_DRAWING_STATUS_LATEST_FILENAME}`;
+  }
+  return `${trimmed}\\${PLUGIN_APPDATA_SUBDIR}\\${PART_DRAWING_STATUS_LATEST_FILENAME}`;
+}
 const __dirname$1 = path.dirname(fileURLToPath(import.meta.url));
 const require$1 = createRequire(import.meta.url);
 const execFileAsync = promisify(execFile);
 process.env.APP_ROOT = path.join(__dirname$1, "..");
 const PART_DRAWING_DIMENSION_DEFAULT_DB = "E:\\my_data\\part_drawing_dimensions.db";
+const PAINTED_PARTS_VECTOR_DEFAULT_DB = "E:\\my_data\\painted_parts_vector.db";
 const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB = "E:\\my_data\\assembly_refresh_records.db";
 const TODO_TASKS_DEFAULT_DB = "E:\\my_data\\todo_tasks.db";
 const TOPOLOGY_LABELS_DEFAULT_DB = "E:\\my_data\\topology_labels.db";
@@ -337,6 +345,64 @@ function formatSheetMetalMassKgDisplay(options) {
   const density = options.isStainless ? SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3 : SHEET_METAL_CARBON_DENSITY_KG_PER_MM3;
   const totalKg = quantity * thicknessMm * surfaceArea * density;
   return totalKg > 0 ? totalKg.toFixed(2) : "";
+}
+function formatPartDrawingPaintDisplay(row) {
+  const color = String(row.paintColor ?? "").trim();
+  if (color) {
+    return color;
+  }
+  return row.isPainted ? "喷漆" : "";
+}
+function extractDocumentNameFromPath(filePath) {
+  const base = path.basename(filePath.trim());
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(0, dot) : base;
+}
+async function loadPaintedDocumentNameSet() {
+  const dbPath = PAINTED_PARTS_VECTOR_DEFAULT_DB;
+  if (!existsSync(dbPath)) {
+    return /* @__PURE__ */ new Set();
+  }
+  try {
+    const SQL = await loadSqlJs();
+    const fileBuffer = readFileSync(dbPath);
+    const db = new SQL.Database(fileBuffer);
+    try {
+      const result = db.exec("SELECT document_name FROM painted_parts");
+      const names = /* @__PURE__ */ new Set();
+      if (result.length > 0) {
+        for (const row of result[0].values) {
+          const name = String(row[0] ?? "").trim();
+          if (name) {
+            names.add(name.toLowerCase());
+          }
+        }
+      }
+      return names;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return /* @__PURE__ */ new Set();
+  }
+}
+function enrichPartDrawingRowsWithPaintVectorStore(rows, paintedNames) {
+  if (paintedNames.size === 0) {
+    return;
+  }
+  for (const row of rows) {
+    if (row.isPainted) {
+      continue;
+    }
+    const lookup = (row.partPath || row.partName || "").trim();
+    if (!lookup) {
+      continue;
+    }
+    const docName = extractDocumentNameFromPath(lookup).toLowerCase();
+    if (docName && paintedNames.has(docName)) {
+      row.isPainted = true;
+    }
+  }
 }
 let sqlJsInitPromise = null;
 async function loadSqlJsModule() {
@@ -400,6 +466,30 @@ function ensurePartDrawingDimensionSchema(db) {
     db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN material_display TEXT");
     modified = true;
   }
+  if (!partDrawingDbColumnExists(db, "is_cut")) {
+    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_cut INTEGER NOT NULL DEFAULT 0");
+    modified = true;
+  }
+  if (!partDrawingDbColumnExists(db, "part_path")) {
+    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN part_path TEXT");
+    modified = true;
+  }
+  if (!partDrawingDbColumnExists(db, "paint_color")) {
+    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN paint_color TEXT");
+    modified = true;
+  }
+  if (!partDrawingDbColumnExists(db, "is_painted")) {
+    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_painted INTEGER NOT NULL DEFAULT 0");
+    modified = true;
+  }
+  if (partDrawingDbColumnExists(db, "part_path")) {
+    db.run(`
+      UPDATE part_drawing_dimensions
+      SET part_path = file_path
+      WHERE (part_path IS NULL OR part_path = '')
+        AND lower(file_path) LIKE '%.sldprt'`);
+    modified = true;
+  }
   const removed = dedupePartDrawingDimensionsByFilePath(db);
   if (removed) {
     modified = true;
@@ -421,7 +511,7 @@ async function openPartDrawingDimensionDb(dbPath) {
   }
   return db;
 }
-function buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols, hasMaterialDisplayCol) {
+function buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols, hasMaterialDisplayCol, hasIsCutCol, hasPartPathCol = false, hasPaintCols = false) {
   const cols = [
     "id",
     "part_name",
@@ -435,6 +525,9 @@ function buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols, has
     "created_at",
     "quantity"
   ];
+  if (hasPartPathCol) {
+    cols.push("part_path");
+  }
   if (hasThicknessCols) {
     cols.push("thickness_mm", "is_stainless");
   }
@@ -444,9 +537,18 @@ function buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols, has
   if (hasAssemblyPath) {
     cols.push("assembly_path");
   }
+  if (hasIsCutCol) {
+    cols.push("is_cut");
+  }
+  if (hasPaintCols) {
+    cols.push("paint_color", "is_painted");
+  }
+  cols.push(
+    "(CASE WHEN thumbnail_png IS NOT NULL AND length(thumbnail_png) > 0 THEN 1 ELSE 0 END) AS has_thumbnail"
+  );
   return cols.join(", ");
 }
-function buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat) {
+function buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat, hasPartPathCol = false, hasPaintCols = false) {
   const clauses = [
     `part_name LIKE '${pat}' COLLATE NOCASE`,
     `file_path LIKE '${pat}' COLLATE NOCASE`,
@@ -456,8 +558,14 @@ function buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat) {
     `source LIKE '${pat}' COLLATE NOCASE`,
     `material_display LIKE '${pat}' COLLATE NOCASE`
   ];
+  if (hasPartPathCol) {
+    clauses.push(`part_path LIKE '${pat}' COLLATE NOCASE`);
+  }
   if (hasAssemblyPath) {
     clauses.push(`assembly_path LIKE '${pat}' COLLATE NOCASE`);
+  }
+  if (hasPaintCols) {
+    clauses.push(`paint_color LIKE '${pat}' COLLATE NOCASE`);
   }
   return `WHERE ${clauses.join(" OR ")}`;
 }
@@ -629,18 +737,437 @@ const DETACHED_WINDOW_SIZE = {
   todoTask: { width: 960, height: 820 },
   yesterdayReview: { width: 920, height: 860 }
 };
-function openDetachedWindow(initialTab, extraQuery = {}) {
-  if (!isRootTab(initialTab)) {
+const DETACHED_ORB_SIZE = 56;
+const DETACHED_WINDOWS_SESSION_KEY = "detached_windows.v1";
+const detachedExpandedBounds = /* @__PURE__ */ new Map();
+const detachedOrbPosition = /* @__PURE__ */ new Map();
+const detachedPopupBoundsByTab = /* @__PURE__ */ new Map();
+const detachedWindowMeta = /* @__PURE__ */ new Map();
+let persistDetachedSessionEnabled = true;
+function detachedOrbCacheKey(tab) {
+  return `detached_orb_position.v1.${tab}`;
+}
+async function loadDetachedOrbPosition(tab) {
+  try {
+    const raw = await fs.readFile(appCacheFilePath(detachedOrbCacheKey(tab)), "utf8");
+    const j = JSON.parse(raw);
+    const x = Number(j.x);
+    const y = Number(j.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      return { x: Math.round(x), y: Math.round(y) };
+    }
+  } catch {
+  }
+  return null;
+}
+function saveDetachedOrbPosition(tab, pos) {
+  void (async () => {
+    try {
+      const filePath = appCacheFilePath(detachedOrbCacheKey(tab));
+      await ensureParentDir(filePath);
+      await fs.writeFile(
+        filePath,
+        JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) }),
+        "utf8"
+      );
+    } catch {
+    }
+  })();
+}
+function rememberDetachedOrbPosition(win, bounds) {
+  const b = bounds ?? win.getBounds();
+  const pos = { x: Math.round(b.x), y: Math.round(b.y) };
+  detachedOrbPosition.set(win.id, pos);
+  const meta = detachedWindowMeta.get(win.id);
+  if (meta) {
+    saveDetachedOrbPosition(meta.initialTab, pos);
+  }
+}
+function normalizeOrbPosition(raw) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const o = raw;
+  const x = Number(o.x);
+  const y = Number(o.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    return null;
+  }
+  return { x: Math.round(x), y: Math.round(y) };
+}
+function parseDetachedWindowMode(raw) {
+  return raw === "popup" || raw === "float" ? raw : void 0;
+}
+function resolveDetachedWindowMode(extraQuery, restore, explicit) {
+  return explicit ?? (extraQuery.autoReview === "1" ? "popup" : "float");
+}
+function parseDetachedExtraQuery(raw) {
+  if (!raw || typeof raw !== "object") {
+    return void 0;
+  }
+  const o = raw;
+  const out = {};
+  if (o.autoReview === true || o.autoReview === "1") {
+    out.autoReview = "1";
+  }
+  return Object.keys(out).length > 0 ? out : void 0;
+}
+function collectDetachedWindowsForSession() {
+  const out = [];
+  for (const [winId, meta] of detachedWindowMeta) {
+    if (meta.mode !== "float") {
+      continue;
+    }
+    const win = BrowserWindow.fromId(winId);
+    if (!win || win.isDestroyed()) {
+      continue;
+    }
+    const bounds = win.getBounds();
+    const expandedFromMap = normalizeDetachedBounds(detachedExpandedBounds.get(winId));
+    const expandedBounds = expandedFromMap ?? {
+      x: bounds.x,
+      y: bounds.y,
+      width: meta.defaultWidth,
+      height: meta.defaultHeight
+    };
+    const orbPos = detachedOrbPosition.get(winId) ?? { x: bounds.x, y: bounds.y };
+    const extraQuery = Object.keys(meta.extraQuery).length > 0 ? meta.extraQuery : void 0;
+    out.push({
+      tab: meta.initialTab,
+      orbCollapsed: true,
+      expandedBounds,
+      mode: "float",
+      orbBounds: orbPos,
+      ...extraQuery ? { extraQuery } : {}
+    });
+  }
+  return out;
+}
+function persistDetachedWindowsSession() {
+  if (!persistDetachedSessionEnabled) {
+    return;
+  }
+  void (async () => {
+    try {
+      const filePath = appCacheFilePath(DETACHED_WINDOWS_SESSION_KEY);
+      await ensureParentDir(filePath);
+      await fs.writeFile(
+        filePath,
+        JSON.stringify({ version: 1, windows: collectDetachedWindowsForSession() }),
+        "utf8"
+      );
+    } catch {
+    }
+  })();
+}
+async function loadDetachedWindowsSession() {
+  try {
+    const raw = await fs.readFile(appCacheFilePath(DETACHED_WINDOWS_SESSION_KEY), "utf8");
+    const j = JSON.parse(raw);
+    if (j.version !== 1 || !Array.isArray(j.windows)) {
+      return [];
+    }
+    const out = [];
+    for (const item of j.windows) {
+      if (!item || typeof item !== "object") {
+        continue;
+      }
+      const o = item;
+      const tabRaw = typeof o.tab === "string" ? o.tab : "";
+      if (!isRootTab(tabRaw)) {
+        continue;
+      }
+      const expandedBounds = normalizeDetachedBounds(o.expandedBounds);
+      if (!expandedBounds) {
+        continue;
+      }
+      const orbBounds = normalizeOrbPosition(o.orbBounds) ?? void 0;
+      const extraQuery = parseDetachedExtraQuery(o.extraQuery);
+      const mode = parseDetachedWindowMode(o.mode);
+      out.push({
+        tab: tabRaw,
+        orbCollapsed: o.orbCollapsed === true,
+        expandedBounds,
+        ...mode ? { mode } : {},
+        ...orbBounds ? { orbBounds } : {},
+        ...extraQuery ? { extraQuery } : {}
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+async function restoreDetachedWindowsOnStartup() {
+  persistDetachedSessionEnabled = false;
+  try {
+    const entries = await loadDetachedWindowsSession();
+    for (const entry of entries) {
+      if (entry.mode === "popup") {
+        continue;
+      }
+      openDetachedOrb(entry.tab, entry.extraQuery ?? {}, {
+        orbBounds: entry.orbBounds,
+        expandedBounds: entry.expandedBounds
+      });
+    }
+  } finally {
+    persistDetachedSessionEnabled = true;
+    persistDetachedWindowsSession();
+  }
+}
+function rememberDetachedPopupBoundsFromWindow(win) {
+  const meta = detachedWindowMeta.get(win.id);
+  if (!meta || meta.mode !== "popup") {
+    return;
+  }
+  const bounds = win.getBounds();
+  if (bounds.width <= DETACHED_ORB_SIZE || bounds.height <= DETACHED_ORB_SIZE) {
+    return;
+  }
+  const saved = {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height
+  };
+  detachedExpandedBounds.set(win.id, saved);
+  detachedPopupBoundsByTab.set(meta.initialTab, saved);
+}
+function attachDetachedWindowPersistenceHandlers(win) {
+  const onBoundsChanged = () => {
+    if (win.isDestroyed()) {
+      return;
+    }
+    const meta = detachedWindowMeta.get(win.id);
+    if (!meta) {
+      return;
+    }
+    if (meta.mode === "float") {
+      rememberDetachedOrbPosition(win);
+      persistDetachedWindowsSession();
+      return;
+    }
+    rememberDetachedPopupBoundsFromWindow(win);
+    persistDetachedWindowsSession();
+  };
+  win.on("moved", onBoundsChanged);
+  win.on("resized", onBoundsChanged);
+}
+function setDetachedOrbShape(win) {
+  if (process.platform !== "win32" && process.platform !== "darwin") {
+    return;
+  }
+  const size = DETACHED_ORB_SIZE;
+  const radius = size / 2;
+  const rects = [];
+  for (let y = 0; y < size; y += 1) {
+    const dy = y + 0.5 - radius;
+    const halfWidth = Math.sqrt(Math.max(0, radius * radius - dy * dy));
+    const width = Math.ceil(halfWidth * 2);
+    const x = Math.floor(radius - halfWidth);
+    if (width > 0) {
+      rects.push({ x, y, width, height: 1 });
+    }
+  }
+  win.setShape(rects);
+}
+function normalizeDetachedBounds(raw) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const o = raw;
+  const bounds = {
+    x: Number(o.x),
+    y: Number(o.y),
+    width: Number(o.width),
+    height: Number(o.height)
+  };
+  if (!Number.isFinite(bounds.x) || !Number.isFinite(bounds.y) || !Number.isFinite(bounds.width) || !Number.isFinite(bounds.height) || bounds.width <= DETACHED_ORB_SIZE || bounds.height <= DETACHED_ORB_SIZE) {
+    return null;
+  }
+  return bounds;
+}
+function setupDetachedOrbWindow(win, orbPos) {
+  win.setMinimumSize(DETACHED_ORB_SIZE, DETACHED_ORB_SIZE);
+  win.setMaximumSize(DETACHED_ORB_SIZE, DETACHED_ORB_SIZE);
+  win.setResizable(false);
+  win.setBounds(
+    {
+      x: orbPos.x,
+      y: orbPos.y,
+      width: DETACHED_ORB_SIZE,
+      height: DETACHED_ORB_SIZE
+    },
+    false
+  );
+  rememberDetachedOrbPosition(win, orbPos);
+  setDetachedOrbShape(win);
+}
+function findDetachedWindowByTab(tab, mode) {
+  for (const [winId, meta] of detachedWindowMeta) {
+    if (meta.initialTab !== tab) {
+      continue;
+    }
+    if (mode && meta.mode !== mode) {
+      continue;
+    }
+    const win = BrowserWindow.fromId(winId);
+    if (win && !win.isDestroyed()) {
+      return win;
+    }
+  }
+  return null;
+}
+function getDetachedWindowStatusForTab(tab) {
+  var _a;
+  const orbWin = findDetachedWindowByTab(tab, "float");
+  const popupWin = findDetachedWindowByTab(tab, "popup");
+  if (!orbWin && !popupWin) {
+    return { open: false };
+  }
+  return {
+    open: !!orbWin,
+    orbCollapsed: !!orbWin,
+    popupOpen: !!popupWin,
+    visible: (_a = orbWin ?? popupWin) == null ? void 0 : _a.isVisible()
+  };
+}
+function broadcastDetachedWindowStatus(tab) {
+  const status = { tab, ...getDetachedWindowStatusForTab(tab) };
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send("detached-window:status-changed", status);
+    }
+  }
+}
+const PART_DRAWING_STATUS_IPC_CHANNEL = "part-drawing-status:cache-updated";
+let partDrawingStatusWatchDebounce = null;
+function broadcastPartDrawingStatusCacheUpdated() {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(PART_DRAWING_STATUS_IPC_CHANNEL);
+    }
+  }
+}
+function schedulePartDrawingStatusCacheBroadcast() {
+  if (partDrawingStatusWatchDebounce) {
+    clearTimeout(partDrawingStatusWatchDebounce);
+  }
+  partDrawingStatusWatchDebounce = setTimeout(() => {
+    partDrawingStatusWatchDebounce = null;
+    broadcastPartDrawingStatusCacheUpdated();
+  }, 150);
+}
+function startPartDrawingStatusFileWatcher() {
+  try {
+    const jsonPath = buildPartDrawingStatusLatestJsonFullPath(app.getPath("appData"));
+    const dir = path.dirname(jsonPath);
+    const targetName = PART_DRAWING_STATUS_LATEST_FILENAME.toLowerCase();
+    if (!existsSync(dir)) {
+      try {
+        mkdirSync(dir, { recursive: true });
+      } catch {
+        return;
+      }
+    }
+    const watcher = watch(dir, (eventType, filename) => {
+      if (!filename) {
+        return;
+      }
+      if (String(filename).toLowerCase() !== targetName) {
+        return;
+      }
+      if (eventType !== "change" && eventType !== "rename") {
+        return;
+      }
+      schedulePartDrawingStatusCacheBroadcast();
+    });
+    watcher.on("error", (err) => {
+      console.warn("[part-drawing-status] fs.watch 错误", err);
+    });
+  } catch (e) {
+    console.warn("[part-drawing-status] 监听落盘 JSON 失败", e);
+  }
+}
+function focusDetachedWindow(win) {
+  if (win.isMinimized()) {
+    win.restore();
+  }
+  win.show();
+  win.focus();
+  const meta = detachedWindowMeta.get(win.id);
+  if (meta) {
+    broadcastDetachedWindowStatus(meta.initialTab);
+  }
+}
+function closeDetachedWindowForTab(tab) {
+  for (const [winId, meta] of detachedWindowMeta) {
+    if (meta.initialTab !== tab) {
+      continue;
+    }
+    const win = BrowserWindow.fromId(winId);
+    if (win && !win.isDestroyed()) {
+      win.close();
+    }
+  }
+}
+function attachDetachedWindowClosedHandler(win, initialTab) {
+  win.on("close", () => {
+    if (!win.isDestroyed()) {
+      rememberDetachedPopupBoundsFromWindow(win);
+    }
+  });
+  win.on("closed", () => {
+    detachedExpandedBounds.delete(win.id);
+    detachedOrbPosition.delete(win.id);
+    detachedWindowMeta.delete(win.id);
+    persistDetachedWindowsSession();
+    broadcastDetachedWindowStatus(initialTab);
+  });
+}
+function resolveDetachedPopupBounds(tab, override) {
+  const fromOverride = normalizeDetachedBounds(override);
+  if (fromOverride) {
+    return fromOverride;
+  }
+  const saved = normalizeDetachedBounds(detachedPopupBoundsByTab.get(tab));
+  if (saved) {
+    return saved;
+  }
+  const size = DETACHED_WINDOW_SIZE[tab] ?? DETACHED_WINDOW_DEFAULT;
+  return { width: size.width, height: size.height };
+}
+function openDetachedOrb(initialTab, extraQuery = {}, restore) {
+  const existing = findDetachedWindowByTab(initialTab, "float");
+  if (existing) {
+    focusDetachedWindow(existing);
     return;
   }
   const iconPath = resolveWindowIconPath();
   const size = DETACHED_WINDOW_SIZE[initialTab] ?? DETACHED_WINDOW_DEFAULT;
+  const tabLabel = ROOT_TAB_LABELS[initialTab];
+  const savedOrb = (restore == null ? void 0 : restore.orbBounds) ?? null;
+  const orbPos = savedOrb ?? { x: 0, y: 0 };
   const win = new BrowserWindow({
     ...iconPath ? { icon: iconPath } : {},
-    width: size.width,
-    height: size.height,
+    x: orbPos.x,
+    y: orbPos.y,
+    width: DETACHED_ORB_SIZE,
+    height: DETACHED_ORB_SIZE,
+    minWidth: DETACHED_ORB_SIZE,
+    minHeight: DETACHED_ORB_SIZE,
+    maxWidth: DETACHED_ORB_SIZE,
+    maxHeight: DETACHED_ORB_SIZE,
+    resizable: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
     alwaysOnTop: true,
-    title: `${ROOT_TAB_LABELS[initialTab]} · 工作项目助手`,
+    skipTaskbar: true,
+    title: tabLabel,
+    show: false,
     webPreferences: {
       preload: path.join(__dirname$1, "preload.cjs"),
       contextIsolation: true,
@@ -648,10 +1175,125 @@ function openDetachedWindow(initialTab, extraQuery = {}) {
       sandbox: false
     }
   });
-  loadRendererInto(win, { initialTab, detached: "1", ...extraQuery });
+  if (restore == null ? void 0 : restore.expandedBounds) {
+    detachedExpandedBounds.set(win.id, restore.expandedBounds);
+  } else {
+    detachedExpandedBounds.set(win.id, {
+      x: orbPos.x,
+      y: orbPos.y,
+      width: size.width,
+      height: size.height
+    });
+  }
+  detachedWindowMeta.set(win.id, {
+    initialTab,
+    defaultWidth: size.width,
+    defaultHeight: size.height,
+    extraQuery,
+    orbCollapsed: true,
+    mode: "float"
+  });
+  if (savedOrb) {
+    detachedOrbPosition.set(win.id, savedOrb);
+  } else {
+    void loadDetachedOrbPosition(initialTab).then((pos) => {
+      if (pos && !win.isDestroyed()) {
+        detachedOrbPosition.set(win.id, pos);
+        setupDetachedOrbWindow(win, pos);
+      }
+    });
+  }
+  attachDetachedWindowPersistenceHandlers(win);
+  attachDetachedWindowClosedHandler(win, initialTab);
+  win.once("ready-to-show", () => {
+    const pos = detachedOrbPosition.get(win.id) ?? savedOrb ?? (() => {
+      const display = screen.getPrimaryDisplay();
+      const { width, height } = display.workAreaSize;
+      const { x: wx, y: wy } = display.workArea;
+      return {
+        x: Math.round(wx + width - DETACHED_ORB_SIZE - 24),
+        y: Math.round(wy + height - DETACHED_ORB_SIZE - 24)
+      };
+    })();
+    setupDetachedOrbWindow(win, pos);
+    win.show();
+    persistDetachedWindowsSession();
+    broadcastDetachedWindowStatus(initialTab);
+  });
+  loadRendererInto(win, {
+    initialTab,
+    detached: "1",
+    windowMode: "float",
+    ...extraQuery
+  });
 }
-app.whenReady().then(() => {
+function openDetachedPopup(initialTab, extraQuery = {}) {
+  const existing = findDetachedWindowByTab(initialTab, "popup");
+  if (existing) {
+    focusDetachedWindow(existing);
+    return;
+  }
+  const iconPath = resolveWindowIconPath();
+  const size = DETACHED_WINDOW_SIZE[initialTab] ?? DETACHED_WINDOW_DEFAULT;
+  const tabLabel = ROOT_TAB_LABELS[initialTab];
+  const bounds = resolveDetachedPopupBounds(initialTab);
+  const win = new BrowserWindow({
+    ...iconPath ? { icon: iconPath } : {},
+    ...bounds,
+    minWidth: 320,
+    minHeight: 240,
+    frame: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    title: tabLabel,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname$1, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+  detachedWindowMeta.set(win.id, {
+    initialTab,
+    defaultWidth: size.width,
+    defaultHeight: size.height,
+    extraQuery,
+    orbCollapsed: false,
+    mode: "popup"
+  });
+  detachedPopupBoundsByTab.set(initialTab, bounds);
+  detachedExpandedBounds.set(win.id, bounds);
+  attachDetachedWindowPersistenceHandlers(win);
+  attachDetachedWindowClosedHandler(win, initialTab);
+  win.once("ready-to-show", () => {
+    rememberDetachedPopupBoundsFromWindow(win);
+    win.show();
+    persistDetachedWindowsSession();
+    broadcastDetachedWindowStatus(initialTab);
+  });
+  loadRendererInto(win, {
+    initialTab,
+    detached: "1",
+    windowMode: "popup",
+    ...extraQuery
+  });
+}
+function openDetachedWindow(initialTab, extraQuery = {}, _restore, options) {
+  if (!isRootTab(initialTab)) {
+    return;
+  }
+  const mode = resolveDetachedWindowMode(extraQuery, _restore, options == null ? void 0 : options.mode);
+  if (mode === "popup") {
+    openDetachedPopup(initialTab, extraQuery);
+    return;
+  }
+  openDetachedOrb(initialTab, extraQuery);
+}
+app.whenReady().then(async () => {
+  startPartDrawingStatusFileWatcher();
   createWindow();
+  await restoreDetachedWindowsOnStartup();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
@@ -659,12 +1301,15 @@ app.whenReady().then(() => {
       showMainWindow();
     }
   });
+}).catch((err) => {
+  console.error("[electron] app.whenReady 失败", err);
 });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 app.on("before-quit", () => {
   isQuitting = true;
+  persistDetachedWindowsSession();
 });
 app.on("will-quit", () => {
   destroyTray();
@@ -1161,10 +1806,16 @@ ipcMain.handle(
         const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
         const hasThicknessCols = partDrawingDbColumnExists(db, "thickness_mm");
         const hasMaterialDisplayCol = partDrawingDbColumnExists(db, "material_display");
+        const hasIsCutCol = partDrawingDbColumnExists(db, "is_cut");
+        const hasPartPathCol = partDrawingDbColumnExists(db, "part_path");
+        const hasPaintCols = partDrawingDbColumnExists(db, "paint_color");
         const selectCols = buildPartDrawingRecentSelectCols(
           hasAssemblyPath,
           hasThicknessCols,
-          hasMaterialDisplayCol
+          hasMaterialDisplayCol,
+          hasIsCutCol,
+          hasPartPathCol,
+          hasPaintCols
         );
         const mapRow = (values) => {
           const byName = {};
@@ -1176,11 +1827,16 @@ ipcMain.handle(
           const surfaceArea = byName.surface_area == null || byName.surface_area === "" ? null : Number(byName.surface_area);
           const thicknessMm = byName.thickness_mm == null || byName.thickness_mm === "" ? null : Number(byName.thickness_mm);
           const isStainless = Number(byName.is_stainless ?? 0) !== 0;
+          const isCut = Number(byName.is_cut ?? 0) !== 0;
+          const hasThumbnail = Number(byName.has_thumbnail ?? 0) !== 0;
+          const isPainted = hasPaintCols && Number(byName.is_painted ?? 0) !== 0;
+          const paintColor = hasPaintCols && byName.paint_color != null ? String(byName.paint_color) : "";
           const materialDisplay = byName.material_display == null ? "" : String(byName.material_display);
           return {
             id: Number(byName.id),
             partName: String(byName.part_name ?? ""),
             filePath: String(byName.file_path ?? ""),
+            partPath: byName.part_path == null ? "" : String(byName.part_path),
             drwPath: byName.drw_path == null ? "" : String(byName.drw_path),
             category: String(byName.category ?? ""),
             specDimension: String(byName.spec_dimension ?? ""),
@@ -1198,6 +1854,10 @@ ipcMain.handle(
             source: String(byName.source ?? ""),
             createdAt: String(byName.created_at ?? ""),
             quantity,
+            isCut,
+            hasThumbnail,
+            isPainted,
+            paintColor,
             assemblyPath: byName.assembly_path == null ? "" : String(byName.assembly_path)
           };
         };
@@ -1215,7 +1875,7 @@ ipcMain.handle(
           const pat = `%${search.replace(/'/g, "''")}%`;
           const sql = `SELECT ${selectCols}
             FROM part_drawing_dimensions
-            ${buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat)}
+            ${buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat, hasPartPathCol, hasPaintCols)}
             ORDER BY created_at DESC, id DESC
             LIMIT ${limit}`;
           const result = db.exec(sql);
@@ -1223,6 +1883,8 @@ ipcMain.handle(
             rows = result[0].values.map((v) => mapRow(v));
           }
         }
+        const paintedNames = await loadPaintedDocumentNameSet();
+        enrichPartDrawingRowsWithPaintVectorStore(rows, paintedNames);
         return {
           success: true,
           message: rows.length > 0 ? `共 ${rows.length} 条` : "尚无出图尺寸记录",
@@ -1248,6 +1910,8 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
     const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
     const hasThicknessCols = partDrawingDbColumnExists(db, "thickness_mm");
     const hasMaterialDisplayCol = partDrawingDbColumnExists(db, "material_display");
+    const hasPartPathCol = partDrawingDbColumnExists(db, "part_path");
+    const hasPaintCols = partDrawingDbColumnExists(db, "paint_color");
     const selectCols = [
       "part_name",
       "quantity",
@@ -1255,6 +1919,8 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
       "surface_area",
       ...hasThicknessCols ? ["thickness_mm", "is_stainless"] : [],
       ...hasMaterialDisplayCol ? ["material_display"] : [],
+      ...hasPaintCols ? ["paint_color", "is_painted"] : [],
+      ...hasPartPathCol ? ["part_path"] : [],
       "category",
       "created_at",
       "source",
@@ -1271,7 +1937,7 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
       const pat = `%${search.replace(/'/g, "''")}%`;
       sql = `SELECT ${selectCols}
         FROM part_drawing_dimensions
-        ${buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat)}
+        ${buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat, hasPartPathCol, hasPaintCols)}
         ORDER BY created_at DESC, id DESC
         LIMIT ${limit}`;
     }
@@ -1280,7 +1946,7 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
       return [];
     }
     const colNames = selectCols.split(",").map((s) => s.trim());
-    return result[0].values.map((values) => {
+    const rows = result[0].values.map((values) => {
       const byName = {};
       colNames.forEach((name, idx) => {
         byName[name] = values[idx];
@@ -1296,8 +1962,11 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
       const surfaceAreaNum = byName.surface_area == null || byName.surface_area === "" ? null : Number(byName.surface_area);
       const thicknessMm = byName.thickness_mm == null || byName.thickness_mm === "" ? null : Number(byName.thickness_mm);
       const isStainless = Number(byName.is_stainless ?? 0) !== 0;
-      return {
+      const isPainted = hasPaintCols && Number(byName.is_painted ?? 0) !== 0;
+      const paintColor = hasPaintCols && byName.paint_color != null ? String(byName.paint_color) : "";
+      const row = {
         partName: String(byName.part_name ?? ""),
+        partPath: hasPartPathCol && byName.part_path != null ? String(byName.part_path) : "",
         quantity,
         massKg: formatSheetMetalMassKgDisplay({
           quantity,
@@ -1306,6 +1975,9 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
           isStainless
         }),
         materialDisplay: hasMaterialDisplayCol && byName.material_display != null ? String(byName.material_display) : "",
+        paintDisplay: "",
+        isPainted,
+        paintColor,
         unfoldedDimension: String(byName.unfolded_dimension ?? ""),
         surfaceArea: byName.surface_area == null || byName.surface_area === "" ? "" : String(byName.surface_area),
         category: String(byName.category ?? ""),
@@ -1314,7 +1986,28 @@ async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
         assemblyPath: String(byName.assembly_path ?? ""),
         thumbnail
       };
+      row.paintDisplay = formatPartDrawingPaintDisplay(row);
+      return row;
     });
+    const paintedNames = await loadPaintedDocumentNameSet();
+    enrichPartDrawingRowsWithPaintVectorStore(rows, paintedNames);
+    for (const row of rows) {
+      row.paintDisplay = formatPartDrawingPaintDisplay(row);
+    }
+    return rows.map(({ partName, quantity, massKg, materialDisplay, paintDisplay, unfoldedDimension, surfaceArea, category, createdAt, source, assemblyPath, thumbnail }) => ({
+      partName,
+      quantity,
+      massKg,
+      materialDisplay,
+      paintDisplay,
+      unfoldedDimension,
+      surfaceArea,
+      category,
+      createdAt,
+      source,
+      assemblyPath,
+      thumbnail
+    }));
   } finally {
     db.close();
   }
@@ -1349,6 +2042,7 @@ ipcMain.handle(
         { header: "数量", key: "quantity", width: 8 },
         { header: "质量(kg)", key: "massKg", width: 10 },
         { header: "材质", key: "materialDisplay", width: 12 },
+        { header: "喷漆颜色", key: "paintDisplay", width: 12 },
         { header: "展开尺寸", key: "unfoldedDimension", width: 16 },
         { header: "表面积", key: "surfaceArea", width: 10 },
         { header: "类别", key: "category", width: 12 },
@@ -1369,6 +2063,7 @@ ipcMain.handle(
           quantity: row.quantity,
           massKg: row.massKg,
           materialDisplay: row.materialDisplay,
+          paintDisplay: row.paintDisplay,
           unfoldedDimension: row.unfoldedDimension,
           surfaceArea: row.surfaceArea,
           category: row.category,
@@ -1669,6 +2364,84 @@ ipcMain.handle(
         }
         await persistSqliteDatabase(db, dbPath);
         return { success: true, message: `已更新 #${id} 数量为 ${quantity}` };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e)
+      };
+    }
+  }
+);
+ipcMain.handle(
+  "part-drawing-dimensions:update-is-cut",
+  async (_e, payload) => {
+    const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
+    const id = Math.floor(Number(payload == null ? void 0 : payload.id) || 0);
+    const isCut = (payload == null ? void 0 : payload.isCut) === true;
+    if (id <= 0) {
+      return { success: false, message: "记录 id 无效" };
+    }
+    if (!existsSync(dbPath)) {
+      return { success: false, message: "数据库文件尚不存在" };
+    }
+    try {
+      const db = await openPartDrawingDimensionDb(dbPath);
+      try {
+        db.run(
+          "UPDATE part_drawing_dimensions SET is_cut = ? WHERE id = ?",
+          [isCut ? 1 : 0, id]
+        );
+        const changed = db.getRowsModified();
+        if (changed <= 0) {
+          return { success: false, message: `未找到 id=${id} 的出图尺寸记录` };
+        }
+        await persistSqliteDatabase(db, dbPath);
+        return { success: true, message: `已更新 #${id} 是否已切割为 ${isCut ? "是" : "否"}` };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e)
+      };
+    }
+  }
+);
+ipcMain.handle(
+  "part-drawing-dimensions:thumbnail",
+  async (_e, payload) => {
+    var _a, _b;
+    const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
+    const id = Math.floor(Number(payload == null ? void 0 : payload.id) || 0);
+    if (id <= 0) {
+      return { success: false, message: "记录 id 无效" };
+    }
+    if (!existsSync(dbPath)) {
+      return { success: false, message: "数据库文件尚不存在" };
+    }
+    try {
+      const db = await openPartDrawingDimensionDb(dbPath);
+      try {
+        const result = db.exec(
+          `SELECT thumbnail_png FROM part_drawing_dimensions WHERE id = ${id} AND thumbnail_png IS NOT NULL LIMIT 1`
+        );
+        const raw = (_b = (_a = result[0]) == null ? void 0 : _a.values[0]) == null ? void 0 : _b[0];
+        if (!raw) {
+          return { success: false, message: `id=${id} 无缩略图` };
+        }
+        const buf = raw instanceof Uint8Array ? Buffer.from(raw) : Buffer.from(raw);
+        if (buf.length === 0) {
+          return { success: false, message: `id=${id} 无缩略图` };
+        }
+        return {
+          success: true,
+          message: "ok",
+          base64: buf.toString("base64")
+        };
       } finally {
         db.close();
       }
@@ -2457,10 +3230,13 @@ ipcMain.handle(
         const db = await openPartDrawingDimensionDb(partDrawingDbPath);
         try {
           const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
+          const hasPartPathCol = partDrawingDbColumnExists(db, "part_path");
           const selectCols = buildPartDrawingRecentSelectCols(
             hasAssemblyPath,
             partDrawingDbColumnExists(db, "thickness_mm"),
-            partDrawingDbColumnExists(db, "material_display")
+            partDrawingDbColumnExists(db, "material_display"),
+            partDrawingDbColumnExists(db, "is_cut"),
+            hasPartPathCol
           );
           const sql = `SELECT ${selectCols}
             FROM part_drawing_dimensions
@@ -2476,11 +3252,13 @@ ipcMain.handle(
                 byName[name] = values[idx];
               });
               const filePath = String(byName.file_path ?? "");
+              const partPath = byName.part_path == null ? "" : String(byName.part_path);
               const assemblyPath = byName.assembly_path == null ? "" : String(byName.assembly_path);
-              if (!isOrderScopedPartPaths(filePath, assemblyPath)) {
+              const scopePath = partPath || filePath;
+              if (!isOrderScopedPartPaths(scopePath, assemblyPath)) {
                 continue;
               }
-              const orderFolder = resolveOrderFolderForPartPaths(filePath, assemblyPath);
+              const orderFolder = resolveOrderFolderForPartPaths(scopePath, assemblyPath);
               if (!orderFolder) {
                 continue;
               }
@@ -2612,7 +3390,88 @@ ipcMain.handle("window:openDetached", (_e, payload) => {
   if (o.autoReview === true || o.autoReview === "1") {
     extraQuery.autoReview = "1";
   }
-  openDetachedWindow(tab, extraQuery);
+  const mode = parseDetachedWindowMode(o.mode);
+  openDetachedWindow(tab, extraQuery, void 0, mode ? { mode } : void 0);
+});
+ipcMain.handle("window:openDetachedPopup", (_e, payload) => {
+  const o = payload && typeof payload === "object" ? payload : {};
+  const tab = String(o.tab ?? "");
+  if (!isRootTab(tab)) {
+    return;
+  }
+  const extraQuery = {};
+  if (o.autoReview === true || o.autoReview === "1") {
+    extraQuery.autoReview = "1";
+  }
+  openDetachedPopup(tab, extraQuery);
+});
+ipcMain.handle("window:setDetachedOrbMode", (event, payload) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) {
+    return null;
+  }
+  const meta = detachedWindowMeta.get(win.id);
+  if ((meta == null ? void 0 : meta.mode) === "float") {
+    openDetachedPopup(meta.initialTab, meta.extraQuery);
+  }
+  return win.getBounds();
+});
+ipcMain.handle("window:getDetachedBounds", (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) {
+    return null;
+  }
+  const bounds = win.getBounds();
+  return normalizeDetachedBounds(bounds) ?? bounds;
+});
+ipcMain.handle("window:moveDetachedBy", (event, deltaX, deltaY) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) {
+    return;
+  }
+  const dx = Number(deltaX);
+  const dy = Number(deltaY);
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx === 0 && dy === 0) {
+    return;
+  }
+  const bounds = win.getBounds();
+  const next = {
+    x: Math.round(bounds.x + dx),
+    y: Math.round(bounds.y + dy),
+    width: bounds.width,
+    height: bounds.height
+  };
+  win.setBounds(next);
+  const meta = detachedWindowMeta.get(win.id);
+  if ((meta == null ? void 0 : meta.mode) === "float") {
+    rememberDetachedOrbPosition(win, next);
+    persistDetachedWindowsSession();
+  }
+});
+ipcMain.handle("window:getDetachedStatus", (_event, tabRaw) => {
+  const tab = String(tabRaw ?? "").trim();
+  if (!isRootTab(tab)) {
+    return { open: false };
+  }
+  return getDetachedWindowStatusForTab(tab);
+});
+ipcMain.handle("window:closeDetached", (_event, tabRaw) => {
+  const tab = String(tabRaw ?? "").trim();
+  if (!isRootTab(tab)) {
+    return;
+  }
+  closeDetachedWindowForTab(tab);
+});
+ipcMain.handle("window:closeCurrentDetached", (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) {
+    return;
+  }
+  const meta = detachedWindowMeta.get(win.id);
+  win.close();
+  if (meta) {
+    broadcastDetachedWindowStatus(meta.initialTab);
+  }
 });
 ipcMain.handle("sw-toolbar:drain", async () => {
   if (process.platform !== "win32") {

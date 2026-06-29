@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { exportAssemblyRefreshRecordsExcel } from "./assemblyRefreshRecordApi";
 import { buildDefaultAssemblyRefreshExportFileName } from "./assemblyRefreshRecordPaths";
 import { SW_PART_DRAWING_ROWS_MARK_DRAWN, SW_PART_DRAWING_STATUS_CACHE_UPDATED } from "./aiChatShared";
@@ -177,6 +177,7 @@ export default function PartDrawingStatusPage() {
     null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_paint" | "bom_part"
   >(null);
   const [exportingAssemblyRecords, setExportingAssemblyRecords] = useState(false);
+  const updatedAtRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -273,12 +274,46 @@ export default function PartDrawingStatusPage() {
   }, [hydrateFromPersistentSources]);
 
   useEffect(() => {
+    updatedAtRef.current = updatedAt;
+  }, [updatedAt]);
+
+  useEffect(() => {
     const onCache = (): void => {
       void reloadSnapshotFromPluginJson();
     };
     window.addEventListener(SW_PART_DRAWING_STATUS_CACHE_UPDATED, onCache);
-    return (): void =>
+    const unsubElectron = getElectronApi()?.onPartDrawingStatusCacheUpdated?.(onCache);
+
+    /** 非 Electron（浏览器 dev）：SW 右键写 JSON 时轮询桥接 updatedAt */
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
+    if (!isElectron() && isSwBridgeAvailable()) {
+      pollTimer = setInterval(() => {
+        if (document.hidden) {
+          return;
+        }
+        void (async (): Promise<void> => {
+          try {
+            const res = await swBridgeRequest({
+              action: BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST,
+            });
+            const ts = res.partDrawingSnapshotUpdatedAt;
+            if (typeof ts === "number" && ts !== updatedAtRef.current) {
+              void reloadSnapshotFromPluginJson();
+            }
+          } catch {
+            /* 桥未就绪时忽略 */
+          }
+        })();
+      }, 2000);
+    }
+
+    return (): void => {
       window.removeEventListener(SW_PART_DRAWING_STATUS_CACHE_UPDATED, onCache);
+      unsubElectron?.();
+      if (pollTimer) {
+        clearInterval(pollTimer);
+      }
+    };
   }, [reloadSnapshotFromPluginJson]);
 
   /** drw2dwg 桥接响应带 partDrawingMarkDrawnHints：直接按名称匹配改表格，不读插件 JSON */

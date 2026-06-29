@@ -28,13 +28,50 @@ const api = {
   caxaCommandBridge: (payload) => electron.ipcRenderer.invoke("caxa-bridge:request", payload),
   cadCommandBridge: (payload) => electron.ipcRenderer.invoke("cad-bridge:request", payload),
   swToolbarDrain: () => electron.ipcRenderer.invoke("sw-toolbar:drain"),
-  openDetachedWindow: (initialTab, options) => electron.ipcRenderer.invoke(
-    "window:openDetached",
-    (options == null ? void 0 : options.autoReview) ? { tab: initialTab, autoReview: true } : initialTab
-  ),
+  openDetachedWindow: (initialTab, options) => {
+    if ((options == null ? void 0 : options.autoReview) || (options == null ? void 0 : options.mode)) {
+      return electron.ipcRenderer.invoke("window:openDetached", {
+        tab: initialTab,
+        ...options.autoReview ? { autoReview: true } : {},
+        ...options.mode ? { mode: options.mode } : {}
+      });
+    }
+    return electron.ipcRenderer.invoke("window:openDetached", initialTab);
+  },
+  openDetachedPopup: (initialTab, options) => electron.ipcRenderer.invoke("window:openDetachedPopup", {
+    tab: initialTab,
+    ...(options == null ? void 0 : options.autoReview) ? { autoReview: true } : {}
+  }),
+  setDetachedWindowOrbMode: (collapsed, bounds) => electron.ipcRenderer.invoke("window:setDetachedOrbMode", { collapsed, bounds }),
+  getDetachedWindowBounds: () => electron.ipcRenderer.invoke("window:getDetachedBounds"),
+  moveDetachedWindowBy: (deltaX, deltaY) => electron.ipcRenderer.invoke("window:moveDetachedBy", deltaX, deltaY),
+  getDetachedWindowStatus: (tab) => electron.ipcRenderer.invoke("window:getDetachedStatus", tab),
+  closeDetachedWindow: (tab) => electron.ipcRenderer.invoke("window:closeDetached", tab),
+  closeCurrentDetachedWindow: () => electron.ipcRenderer.invoke("window:closeCurrentDetached"),
+  onDetachedWindowStatusChanged: (listener) => {
+    const handler = (_event, payload) => {
+      listener(payload);
+    };
+    electron.ipcRenderer.on("detached-window:status-changed", handler);
+    return () => {
+      electron.ipcRenderer.removeListener("detached-window:status-changed", handler);
+    };
+  },
+  /** 插件在 SW 内写 part_drawing_status_latest.json 时由主进程 fs.watch 广播 */
+  onPartDrawingStatusCacheUpdated: (listener) => {
+    const handler = () => {
+      listener();
+    };
+    electron.ipcRenderer.on("part-drawing-status:cache-updated", handler);
+    return () => {
+      electron.ipcRenderer.removeListener("part-drawing-status:cache-updated", handler);
+    };
+  },
   queryPartDrawingDimensions: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:query", options ?? {}),
   exportPartDrawingDimensionsBomExcel: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:export-excel", options),
   updatePartDrawingDimensionQuantity: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:update-quantity", options ?? {}),
+  updatePartDrawingDimensionIsCut: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:update-is-cut", options ?? {}),
+  getPartDrawingDimensionThumbnail: (options) => electron.ipcRenderer.invoke("part-drawing-dimensions:thumbnail", options ?? {}),
   exportAssemblyRefreshRecordsExcel: (options) => electron.ipcRenderer.invoke("assembly-refresh-records:export-excel", options),
   readExcelPreview: (options) => electron.ipcRenderer.invoke("excel:read-preview", options),
   queryBomWorkflowByExcel: (options) => electron.ipcRenderer.invoke("bom-workflow:query-by-excel", options),

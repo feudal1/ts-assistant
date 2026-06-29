@@ -14,7 +14,6 @@ import {
   SW_CHAT_PERSISTENCE_UPDATED,
   SW_CHAT_USAGE_UPDATED,
 } from "./aiChatShared";
-import { persistAssistantMemoryResult } from "./agentMemoryGraphStore";
 import { persistMediumShortLabel, removeAppCache } from "./appLocalCache";
 import {
   requestAssistantReply,
@@ -26,8 +25,16 @@ import { getChatHistoryApiUrl, getChatArtifactDownloadUrl, uploadChatAttachmentF
 import { applyAiClientActions } from "./aiClientActions";
 import { executeCadBridgeCommand } from "./cadCommandRegistry";
 import { getElectronApi, getFilePathFromDrag, isElectron } from "./electronApi";
+import MarkdownContent from "./MarkdownContent";
 
 export type { ChatMessage } from "./aiChatShared";
+
+/** 去掉助手偶尔包裹的 ```markdown 围栏 */
+function normalizeAssistantMarkdown(text: string): string {
+  const trimmed = String(text ?? "").trim();
+  const fenced = trimmed.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i);
+  return fenced ? fenced[1].trim() : trimmed;
+}
 
 const CHAT_API_URL = getChatApiUrl();
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
@@ -655,7 +662,6 @@ export default function AiChatPage() {
         setSessionUsageSum((s) => s + usageRound.total_tokens);
       }
       void applyAiClientActions(reply.clientActions);
-      await persistAssistantMemoryResult(reply);
     } catch (e) {
       const assistantMsg: ChatMessage = {
         id: `${Date.now()}-a`,
@@ -865,6 +871,11 @@ export default function AiChatPage() {
                 <span className="chat-role">{chatRoleLabel(m.role)}</span>
                 {m.role === "artifact" ? (
                   <ChatArtifactBubble message={m} />
+                ) : m.role === "assistant" ? (
+                  <MarkdownContent
+                    markdown={normalizeAssistantMarkdown(m.content)}
+                    className="chat-content"
+                  />
                 ) : (
                   <div className="chat-content">
                     {m.content}
