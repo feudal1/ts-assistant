@@ -848,7 +848,7 @@ export default function AiChatPage() {
       <div className="chat-header-row">
         <p className="chat-intro">
           在此与 AI 对话；可拖入或添加 .sldprt / .dwg 等文件，AI 将读取绝对路径并可通过 SolidWorks / CAD 桥执行命令（如 newdrw、exportdwg、mergedwg）。
-          拖入 .sldprt（未说「出图」「导出展开」等其它操作时）可走钣金一键流程，发送前会弹出确认；也可明说「钣金流程」。可说「把链板保存到链板文件夹」归档装配体中的链条护板零件。
+          拖入 .sldprt（未说「出图」「导出展开」等其它操作时）可走钣金一键流程，发送前会弹出确认；也可明说「钣金流程」。可说「把链板保存到链板文件夹」归档当前零件或装配体中的链条护板。
           后端使用 ReAct，可调用 sw_save_chain_plate_to_folder、sw_part_sheet_metal_pipeline（须确认）、sw_newdrw_for_part、cad_execute_command 等工具。
           {CHAT_API_URL
             ? ` 已配置后端：${CHAT_API_URL}`

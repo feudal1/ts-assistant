@@ -240,7 +240,126 @@ async function copyExistingFilesToFolder(sourcePaths, destDir) {
   return { destinationFolder: normalizedDest, copied, skipped };
 }
 
-/** 从当前装配体 BOM 复制链板/链条护板零件（及可选工程图）到链板文件夹 */
+function getSiblingSlddrwPath(modelPath) {
+  const p = path.normalize(String(modelPath ?? "").trim());
+  if (!p) return "";
+  const dir = path.dirname(p);
+  const base = path.basename(p, path.extname(p));
+  return path.join(dir, `${base}.slddrw`);
+}
+
+function fileNameContainsKeyword(filePath, keyword) {
+  const kw = String(keyword ?? "").trim();
+  if (!kw) return true;
+  const base = path.basename(filePath, path.extname(filePath));
+  return base.toLowerCase().includes(kw.toLowerCase());
+}
+
+async function resolveChainPlateDestinationFolder(parsed) {
+  let destinationFolder =
+    typeof parsed?.destinationPath === "string" ? parsed.destinationPath.trim() : "";
+  if (destinationFolder) {
+    return destinationFolder;
+  }
+  const alias =
+    (await resolveProjectPathAlias("链板文件夹")) ??
+    (await resolveProjectPathAlias("链条护板文件夹")) ??
+    (await resolveProjectPathAlias("链板"));
+  return alias?.path ?? "";
+}
+
+async function resolveModelPathFromDrawingOrModel(documentPath) {
+  let modelPath = path.normalize(String(documentPath ?? "").trim());
+  if (!modelPath) {
+    return { ok: false, message: "documentPath 为空" };
+  }
+  const ext = path.extname(modelPath).toLowerCase();
+  if (ext === ".slddrw") {
+    const dir = path.dirname(modelPath);
+    const base = path.basename(modelPath, ext);
+    const sldprt = path.join(dir, `${base}.sldprt`);
+    try {
+      await fs.access(sldprt);
+      modelPath = sldprt;
+    } catch {
+      const sldasm = path.join(dir, `${base}.sldasm`);
+      try {
+        await fs.access(sldasm);
+        modelPath = sldasm;
+      } catch {
+        return { ok: false, message: "工程图同级未找到 .sldprt/.sldasm" };
+      }
+    }
+  } else if (ext !== ".sldprt" && ext !== ".sldasm") {
+    return { ok: false, message: `不支持的文件类型：${ext || "(无扩展名)"}` };
+  }
+  return { ok: true, modelPath };
+}
+
+/** 复制单个零件/子装配（及可选同级工程图）到链板文件夹 */
+async function swSaveChainPlateSingleFileExec({
+  documentPath,
+  destinationFolder,
+  includeDrawings,
+  keyword,
+  skipKeywordCheck = false,
+}) {
+  const resolved = await resolveModelPathFromDrawingOrModel(documentPath);
+  if (!resolved.ok) {
+    return JSON.stringify({ ok: false, success: false, message: resolved.message });
+  }
+  const modelPath = resolved.modelPath;
+
+  if (!skipKeywordCheck && !fileNameContainsKeyword(modelPath, keyword)) {
+    return JSON.stringify({
+      ok: false,
+      success: false,
+      message: `当前文件「${path.basename(modelPath)}」名称不包含「${keyword}」，请调整 keyword 或传入 documentPath 强制归档`,
+      documentPath: modelPath,
+      keyword,
+    });
+  }
+
+  const filesToCopy = [modelPath];
+  const drawingPath = getSiblingSlddrwPath(modelPath);
+  if (includeDrawings && drawingPath) {
+    try {
+      await fs.access(drawingPath);
+      filesToCopy.push(drawingPath);
+    } catch {
+      // 无同级工程图
+    }
+  }
+
+  const { destinationFolder: dest, copied, skipped } = await copyExistingFilesToFolder(
+    filesToCopy,
+    destinationFolder,
+  );
+
+  return JSON.stringify({
+    ok: copied.length > 0,
+    success: copied.length > 0,
+    mode: "single_file",
+    message:
+      copied.length > 0
+        ? `已将当前文件复制到 ${dest}（共 ${copied.length} 个文件）`
+        : "未复制任何文件（源路径可能不存在）",
+    keyword,
+    documentPath: modelPath,
+    destinationFolder: dest,
+    matchedParts: [
+      {
+        partName: path.basename(modelPath, path.extname(modelPath)),
+        partPath: modelPath,
+        drawingPath: includeDrawings ? drawingPath : "",
+      },
+    ],
+    copied,
+    skipped,
+  });
+}
+
+/** 从当前装配体 BOM 或当前打开的单个零件复制链板/链条护板到链板文件夹 */
 async function swSaveChainPlateToFolderToolExec(parsed) {
   const keyword =
     typeof parsed?.keyword === "string" && parsed.keyword.trim()
@@ -248,22 +367,45 @@ async function swSaveChainPlateToFolderToolExec(parsed) {
       : "链板";
   const assemblyPath =
     typeof parsed?.assemblyPath === "string" ? parsed.assemblyPath.trim() : "";
+  const explicitDocumentPath =
+    typeof parsed?.documentPath === "string" ? parsed.documentPath.trim() : "";
   const includeDrawings = parsed?.includeDrawings !== false;
-  let destinationFolder =
-    typeof parsed?.destinationPath === "string" ? parsed.destinationPath.trim() : "";
+  const destinationFolder = await resolveChainPlateDestinationFolder(parsed);
   if (!destinationFolder) {
-    const alias =
-      (await resolveProjectPathAlias("链板文件夹")) ??
-      (await resolveProjectPathAlias("链条护板文件夹")) ??
-      (await resolveProjectPathAlias("链板"));
-    if (!alias?.path) {
-      return JSON.stringify({
-        ok: false,
-        success: false,
-        message: "未找到「链板文件夹」路径别名，请在 .cursor/project-path-aliases.json 配置或传入 destinationPath",
-      });
+    return JSON.stringify({
+      ok: false,
+      success: false,
+      message: "未找到「链板文件夹」路径别名，请在 .cursor/project-path-aliases.json 配置或传入 destinationPath",
+    });
+  }
+
+  if (explicitDocumentPath) {
+    return swSaveChainPlateSingleFileExec({
+      documentPath: explicitDocumentPath,
+      destinationFolder,
+      includeDrawings,
+      keyword,
+      skipKeywordCheck: true,
+    });
+  }
+
+  if (!assemblyPath) {
+    const activeRes = await postSwBridge({ action: "get_active_document_path" });
+    if (activeRes?.success) {
+      const activePath = String(activeRes.activeDocumentPath ?? "").trim();
+      const activeExt = String(
+        activeRes.activeDocumentExtension ?? path.extname(activePath),
+      ).toLowerCase();
+      if ([".sldprt", ".sldasm", ".slddrw"].includes(activeExt)) {
+        return swSaveChainPlateSingleFileExec({
+          documentPath: activePath,
+          destinationFolder,
+          includeDrawings,
+          keyword,
+          skipKeywordCheck: false,
+        });
+      }
     }
-    destinationFolder = alias.path;
   }
 
   const bridgePayload = {
@@ -317,6 +459,7 @@ async function swSaveChainPlateToFolderToolExec(parsed) {
   return JSON.stringify({
     ok: copied.length > 0,
     success: copied.length > 0,
+    mode: "assembly_bom",
     message:
       copied.length > 0
         ? `已将 ${rows.length} 个匹配零件的文件复制到 ${dest}（共 ${copied.length} 个文件）`
@@ -1332,7 +1475,7 @@ const AGENT_TOOLS_SYSTEM_BLOCK = [
   "- sw_export_unfold_for_part：【推荐】对指定 .sldprt 一步导出展开 DWG：open_document + exportdwg（1002）。用户说「导出展开」时优先调用；documentPath 可从上文【附件路径】或最近对话中的 .sldprt 推断。",
   "- sw_part_sheet_metal_pipeline：【推荐】对指定 .sldprt 一键流程：若零件不在散件/{月.日}/{批次名.时.分.秒}/ 下则先复制（单件默认批次名=零件名，第三级目录名含时间戳如 17.49.23）；可选 material（如 201、SUS201）与 quantity（件数）写零件属性后再 newdrw → exportdwg → drw2dwg → CAD mergedwg。",
   "- sw_multi_part_sheet_metal_pipeline：【多钣金】对多个 .sldprt 分别 newdrw/exportdwg/drw2dwg，最后在 E:\\cqh-图纸\\散件\\{月.日}\\{批次名.时.分.秒}\\ 下 mergedwg 合并全部 DWG。batchName 必填；可选 material/quantity 应用于每件。",
-  "- sw_save_chain_plate_to_folder：【链板归档】从当前（或指定）装配体 BOM 中按 keyword 过滤链板/链条护板零件，复制 .sldprt（默认含同级 .slddrw）到「链板文件夹」（E:\\cqh-图纸\\设计模型库\\链条护板文件夹；可传 destinationPath 覆盖）。需 SW 桥 8789 且装配体已打开。",
+  "- sw_save_chain_plate_to_folder：【链板归档】当前活动文档为 .sldprt/.sldasm/.slddrw 时直接复制该文件（默认含同级 .slddrw）到「链板文件夹」；活动文档为装配体时从 BOM 按 keyword 批量过滤。可传 documentPath 指定文件、assemblyPath 指定装配体。",
   "- sw_mark_painted_parts_batch：【喷漆标注】按装配体 BOM 名称 keyword 批量标注喷漆件（默认 onlySubAssemblies=true 仅子装配体 .sldasm）：写入喷漆件向量库 + 文档自定义属性「喷漆颜色」（如 7001→RAL7001灰色）。不是任务窗格「外观」拖拽改色。须顶层装配体已打开并保存。",
   "- sw_mark_painted_part：单件喷漆标注（documentPath + paintColor）。",
   "- sw_set_part_material：打开 .sldprt 设置材质。201/SUS201 写设计树 sus201 并同步「材料」属性；其它如 SUS 2.00 直接写「材料」。",
@@ -1353,7 +1496,7 @@ const AGENT_TOOLS_SYSTEM_BLOCK = [
   "禁止声称「没有插件工具 / 无法直接控制 SolidWorks / 只能手动操作」。",
   "用户消息若含【附件路径】列表，应优先用其中的 .sldprt 路径；对 .dwg 目录合并用 cad_execute_command mergedwg。",
   "用户拖入 .zip 时服务端会自动解压并扫描其中 .sldprt/.sldasm，【附件路径】里会出现解压后的零件路径；多零件 ZIP 走 sw_multi_part_sheet_metal_pipeline。",
-  "链板归档：用户说「把链板保存到链板文件夹」「链条护板归档」等 → sw_save_chain_plate_to_folder；默认 keyword=链板，目标目录为项目别名「链板文件夹」。可先 list 装配体路径或让用户说明 keyword。",
+  "链板归档：用户说「把链板保存到链板文件夹」「打包到链条文件夹」等 → sw_save_chain_plate_to_folder；SW 当前打开单个零件时直接归档该文件；打开装配体时按 BOM 过滤。默认 keyword=链板，目标目录为项目别名「链板文件夹」。",
   "喷漆标注：用户说「名称带焊接的子装配体设置喷漆 7001」「标注喷漆件」「喷漆颜色 RAL7001」等 → sw_mark_painted_parts_batch（keyword + paintColor；默认 onlySubAssemblies=true）。勿改用「表面处理」「油漆编号」等非插件字段；勿声称只能手动改外观。",
   "同一次 AI 对话（chatSessionKey）内上传或出图的零件共用散件目录 E:\\cqh-图纸\\散件\\{月.日}\\AI对话.{时.分.秒}，勿为每件单独建批次文件夹。",
   "正文对用户保持自然可读，不必解释工具调用细节。",
@@ -1666,17 +1809,21 @@ const AGENT_TOOLS = [
     function: {
       name: "sw_save_chain_plate_to_folder",
       description:
-        "从当前或指定装配体 BOM 中复制链板/链条护板零件（.sldprt，默认含同级 .slddrw）到链板文件夹（默认 E:\\cqh-图纸\\设计模型库\\链条护板文件夹）。需 SolidWorks 已打开装配体。",
+        "链板归档：SW 当前活动文档为 .sldprt/.sldasm/.slddrw 时复制该文件（默认含同级 .slddrw）到链板文件夹；活动文档为装配体时从 BOM 按 keyword 批量复制。默认目标 E:\\cqh-图纸\\设计模型库\\链条护板文件夹。",
       parameters: {
         type: "object",
         properties: {
           keyword: {
             type: "string",
-            description: "零件名过滤子串，默认「链板」（可匹配链条护板等）",
+            description: "零件名过滤子串，默认「链板」（可匹配链条护板等）；单文件模式会校验文件名",
+          },
+          documentPath: {
+            type: "string",
+            description: "可选：指定 .sldprt/.sldasm/.slddrw 绝对路径；传入时跳过文件名 keyword 校验",
           },
           assemblyPath: {
             type: "string",
-            description: "可选：装配体 .sldasm 绝对路径；缺省用 SW 当前活动装配体",
+            description: "可选：装配体 .sldasm 绝对路径；缺省且当前非零件/工程图时用 SW 活动装配体",
           },
           destinationPath: {
             type: "string",
