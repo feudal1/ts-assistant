@@ -479,6 +479,15 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     showOutputWindow: true,
   },
   {
+    id: 2023,
+    name: "查询喷漆信息",
+    localizedName: "query_painted_part_menu",
+    tooltip:
+      "查询选中零件/子装配体的喷漆件库标注与文档「喷漆颜色」（右键「喷漆」子菜单）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
     id: 2015,
     name: "注册拓扑零件",
     localizedName: "register_topology_part_menu",
@@ -526,6 +535,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     tooltip: "将当前选中零件标注为机加件（写入拓扑库「零件类别」与 BOM 文档属性；右键）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
+  },
+  {
+    id: 2022,
+    name: "打开零件文件夹",
+    localizedName: "open_part_folder_menu",
+    tooltip: "在资源管理器中打开当前或选中零件/子装配体所在目录（装配体中可选中组件，无选中则打开当前装配体目录）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: false,
   },
 ] as const;
 
