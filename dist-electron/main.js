@@ -630,6 +630,7 @@ function showMainWindow() {
     win.restore();
   }
   win.focus();
+  win.webContents.focus();
 }
 function hideToTray() {
   const win = mainWindow;
@@ -711,6 +712,20 @@ function loadRendererInto(win, query) {
     void win.loadURL(u.toString());
   }
 }
+function attachWebContentsFocusOnActivate(win) {
+  win.on("focus", () => {
+    if (!win.isDestroyed() && win.isFocused()) {
+      win.webContents.focus();
+    }
+  });
+}
+function refocusRendererFromIpc(event) {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed() || !win.isFocused()) {
+    return;
+  }
+  event.sender.focus();
+}
 function createWindow() {
   const iconPath = resolveWindowIconPath();
   const win = new BrowserWindow({
@@ -729,6 +744,7 @@ function createWindow() {
   mainWindow = win;
   setupTray();
   attachWindowToTray(win);
+  attachWebContentsFocusOnActivate(win);
   loadRendererInto(win, {});
   return win;
 }
@@ -1205,6 +1221,7 @@ function openDetachedOrb(initialTab, extraQuery = {}, restore) {
   }
   attachDetachedWindowPersistenceHandlers(win);
   attachDetachedWindowClosedHandler(win, initialTab);
+  attachWebContentsFocusOnActivate(win);
   win.once("ready-to-show", () => {
     const pos = detachedOrbPosition.get(win.id) ?? savedOrb ?? (() => {
       const display = screen.getPrimaryDisplay();
@@ -1266,6 +1283,7 @@ function openDetachedPopup(initialTab, extraQuery = {}) {
   detachedExpandedBounds.set(win.id, bounds);
   attachDetachedWindowPersistenceHandlers(win);
   attachDetachedWindowClosedHandler(win, initialTab);
+  attachWebContentsFocusOnActivate(win);
   win.once("ready-to-show", () => {
     rememberDetachedPopupBoundsFromWindow(win);
     win.show();
@@ -1428,34 +1446,38 @@ ipcMain.handle(
     return { ok: false, error: "目标文件夹名均被占用，无法重命名" };
   }
 );
-ipcMain.handle("dialog:openFile", async (_e, options) => {
+ipcMain.handle("dialog:openFile", async (event, options) => {
   const res = await dialog.showOpenDialog({
     properties: ["openFile"],
     ...options
   });
+  refocusRendererFromIpc(event);
   if (res.canceled || !res.filePaths[0]) return null;
   return res.filePaths[0];
 });
-ipcMain.handle("dialog:openFiles", async (_e, options) => {
+ipcMain.handle("dialog:openFiles", async (event, options) => {
   const res = await dialog.showOpenDialog({
     properties: ["openFile", "multiSelections"],
     ...options
   });
+  refocusRendererFromIpc(event);
   if (res.canceled) return [];
   return res.filePaths;
 });
-ipcMain.handle("dialog:openDirectory", async (_e, options) => {
+ipcMain.handle("dialog:openDirectory", async (event, options) => {
   const res = await dialog.showOpenDialog({
     properties: ["openDirectory"],
     ...options
   });
+  refocusRendererFromIpc(event);
   if (res.canceled || !res.filePaths[0]) return null;
   return res.filePaths[0];
 });
-ipcMain.handle("dialog:saveFile", async (_e, options) => {
+ipcMain.handle("dialog:saveFile", async (event, options) => {
   const res = await dialog.showSaveDialog(
     options
   );
+  refocusRendererFromIpc(event);
   if (res.canceled || !res.filePath) return null;
   return res.filePath;
 });
@@ -3379,6 +3401,9 @@ ipcMain.handle(
     }
   }
 );
+ipcMain.handle("window:focusRenderer", (event) => {
+  refocusRendererFromIpc(event);
+});
 ipcMain.handle("window:openDetached", (_e, payload) => {
   if (typeof payload === "string") {
     openDetachedWindow(payload);

@@ -12,6 +12,8 @@ type DragSession = {
   startY: number;
   dragging: boolean;
   detachReady: boolean;
+  pointerId: number;
+  captureTarget: HTMLButtonElement | null;
 };
 
 export type RootTabDragGhost = {
@@ -31,6 +33,18 @@ export function useRootTabDragPopout() {
     setDetachReady(false);
   }, []);
 
+  const releaseTabPointerCapture = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      const session = sessionRef.current;
+      const target = session?.captureTarget ?? event.currentTarget;
+      const pointerId = session?.pointerId ?? event.pointerId;
+      if (target?.hasPointerCapture(pointerId)) {
+        target.releasePointerCapture(pointerId);
+      }
+    },
+    [],
+  );
+
   const openDetached = useCallback((tab: RootTab) => {
     void getElectronApi()?.openDetachedWindow(tab);
   }, []);
@@ -40,13 +54,14 @@ export function useRootTabDragPopout() {
       if (!isElectron() || event.button !== 0) {
         return;
       }
-      event.currentTarget.setPointerCapture(event.pointerId);
       sessionRef.current = {
         tab,
         startX: event.clientX,
         startY: event.clientY,
         dragging: false,
         detachReady: false,
+        pointerId: event.pointerId,
+        captureTarget: event.currentTarget,
       };
     },
     [],
@@ -63,6 +78,12 @@ export function useRootTabDragPopout() {
 
     if (!session.dragging && distance >= DRAG_START_PX) {
       session.dragging = true;
+      if (
+        session.captureTarget &&
+        !session.captureTarget.hasPointerCapture(event.pointerId)
+      ) {
+        session.captureTarget.setPointerCapture(event.pointerId);
+      }
     }
     if (!session.dragging) {
       return;
@@ -84,6 +105,7 @@ export function useRootTabDragPopout() {
 
   const onTabPointerUp = useCallback(
     (event: React.PointerEvent<HTMLButtonElement>, selectTab: () => void) => {
+      releaseTabPointerCapture(event);
       const session = sessionRef.current;
       if (!session) {
         selectTab();
@@ -103,12 +125,16 @@ export function useRootTabDragPopout() {
       clearSession();
       selectTab();
     },
-    [clearSession, openDetached],
+    [clearSession, openDetached, releaseTabPointerCapture],
   );
 
-  const onTabPointerCancel = useCallback(() => {
-    clearSession();
-  }, [clearSession]);
+  const onTabPointerCancel = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      releaseTabPointerCapture(event);
+      clearSession();
+    },
+    [clearSession, releaseTabPointerCapture],
+  );
 
   const onTabAuxClick = useCallback(
     (tab: RootTab) => (event: React.MouseEvent<HTMLButtonElement>) => {

@@ -125,3 +125,96 @@ export function executeSyncBeltPitchLengthTool(args) {
     }),
   );
 }
+
+const SYNC_BELT_SPEC_RE = /\b(MXL|XL|L|H|XH|XXH|3M|5M|8M)\b/i;
+const SYNC_BELT_INTENT_RE = /同步带|节线长|节线|带齿|多少齿|齿数/i;
+
+/** 用户是否在问同步带节线长 / 齿数（含口语「5m640」） */
+export function userMessageWantsSyncBeltCalc(text) {
+  const body = String(text ?? "").trim();
+  if (!body) return false;
+  if (/\b\d+M\d+/i.test(body)) return true;
+  return SYNC_BELT_INTENT_RE.test(body) && SYNC_BELT_SPEC_RE.test(body);
+}
+
+/**
+ * 从用户句解析 calc_sync_belt_teeth 参数；解析失败返回 null。
+ * 支持：5m640间距同步带多少齿、5M 中心距 640 多少齿 等。
+ */
+export function parseUserSyncBeltCalcIntent(text) {
+  const body = String(text ?? "").trim();
+  if (!userMessageWantsSyncBeltCalc(body)) return null;
+
+  let specification;
+  let centerDistanceMm;
+  let drivingTeeth;
+  let drivenTeeth;
+
+  const compact = body.match(/\b(\d+)M(\d+(?:\.\d+)?)\b/i);
+  if (compact) {
+    specification = `${compact[1]}M`;
+    centerDistanceMm = Number(compact[2]);
+  }
+
+  const specMatch = body.match(SYNC_BELT_SPEC_RE);
+  if (specMatch) {
+    specification = specMatch[1].toUpperCase();
+  }
+
+  if (!Number.isFinite(centerDistanceMm) || centerDistanceMm <= 0) {
+    const centerPatterns = [
+      /(?:中心距|间距|距)\s*[：:=]?\s*(\d+(?:\.\d+)?)/i,
+      /(\d+(?:\.\d+)?)\s*(?:mm\s*)?(?:的?\s*)?(?:中心距|间距)/i,
+    ];
+    for (const re of centerPatterns) {
+      const m = body.match(re);
+      if (m) {
+        centerDistanceMm = Number(m[1]);
+        break;
+      }
+    }
+  }
+
+  if (!Number.isFinite(centerDistanceMm) || centerDistanceMm <= 0) {
+    const nums = [...body.matchAll(/\d+(?:\.\d+)?/g)]
+      .map((m) => Number(m[0]))
+      .filter((n) => n >= 50 && n <= 20_000);
+    if (nums.length) {
+      centerDistanceMm = nums[nums.length - 1];
+    }
+  }
+
+  const z1 = body.match(/(?:主动|小轮|驱动).*?(\d+)\s*齿/i);
+  const z2 = body.match(/(?:从动|大轮).*?(\d+)\s*齿/i);
+  if (z1) drivingTeeth = Number(z1[1]);
+  if (z2) drivenTeeth = Number(z2[1]);
+
+  if (!Number.isFinite(centerDistanceMm) || centerDistanceMm <= 0) {
+    return null;
+  }
+
+  const out = { centerDistanceMm };
+  if (specification) out.specification = specification;
+  if (drivingTeeth != null) out.drivingTeeth = drivingTeeth;
+  if (drivenTeeth != null) out.drivenTeeth = drivenTeeth;
+  return out;
+}
+
+export function formatSyncBeltCalcReply(result) {
+  if (!result?.ok) {
+    return `同步带计算失败：${result?.error ?? "未知错误"}`;
+  }
+  const lines = [
+    `**${result.specification} 同步带**（中心距 ${result.centerDistanceMm} mm，主动轮 ${result.drivingTeeth} 齿，从动轮 ${result.drivenTeeth} 齿）：`,
+    `- 节距：${result.pitchMm} mm`,
+    `- 节线长：约 ${result.pitchLineLengthMm.toFixed(2)} mm`,
+    `- 计算齿数：${result.calculatedTeeth.toFixed(2)}`,
+    `- 实际齿数（取整）：**${result.actualTeeth}** 齿`,
+  ];
+  if (result.drivingTeeth === 20 && result.drivenTeeth === 20) {
+    lines.push(
+      "- 说明：按默认主从动轮各 20 齿计算；若需指定齿数请说明 Z1/Z2。",
+    );
+  }
+  return lines.join("\n");
+}

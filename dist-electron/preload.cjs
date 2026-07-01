@@ -48,6 +48,8 @@ const api = {
   getDetachedWindowStatus: (tab) => electron.ipcRenderer.invoke("window:getDetachedStatus", tab),
   closeDetachedWindow: (tab) => electron.ipcRenderer.invoke("window:closeDetached", tab),
   closeCurrentDetachedWindow: () => electron.ipcRenderer.invoke("window:closeCurrentDetached"),
+  /** 外部程序抢焦后，把键盘焦点还给当前窗口渲染进程 */
+  focusRenderer: () => electron.ipcRenderer.invoke("window:focusRenderer"),
   onDetachedWindowStatusChanged: (listener) => {
     const handler = (_event, payload) => {
       listener(payload);
