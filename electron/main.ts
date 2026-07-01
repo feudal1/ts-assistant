@@ -408,6 +408,7 @@ function showMainWindow(): void {
     win.restore();
   }
   win.focus();
+  win.webContents.focus();
 }
 
 function hideToTray(): void {
@@ -508,6 +509,23 @@ function loadRendererInto(
   }
 }
 
+/** 窗口已是前台时，把键盘焦点还给 webContents（不调用 win.focus，避免抢 SolidWorks 等焦点）。 */
+function attachWebContentsFocusOnActivate(win: BrowserWindow): void {
+  win.on("focus", () => {
+    if (!win.isDestroyed() && win.isFocused()) {
+      win.webContents.focus();
+    }
+  });
+}
+
+function refocusRendererFromIpc(event: Electron.IpcMainInvokeEvent): void {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed() || !win.isFocused()) {
+    return;
+  }
+  event.sender.focus();
+}
+
 function createWindow(): BrowserWindow {
   const iconPath = resolveWindowIconPath();
   const win = new BrowserWindow({
@@ -527,6 +545,7 @@ function createWindow(): BrowserWindow {
   mainWindow = win;
   setupTray();
   attachWindowToTray(win);
+  attachWebContentsFocusOnActivate(win);
 
   loadRendererInto(win, {});
 
@@ -1117,6 +1136,7 @@ function openDetachedOrb(
   }
   attachDetachedWindowPersistenceHandlers(win);
   attachDetachedWindowClosedHandler(win, initialTab);
+  attachWebContentsFocusOnActivate(win);
   win.once("ready-to-show", () => {
     const pos =
       detachedOrbPosition.get(win.id) ??
@@ -1186,6 +1206,7 @@ function openDetachedPopup(
   detachedExpandedBounds.set(win.id, bounds);
   attachDetachedWindowPersistenceHandlers(win);
   attachDetachedWindowClosedHandler(win, initialTab);
+  attachWebContentsFocusOnActivate(win);
   win.once("ready-to-show", () => {
     rememberDetachedPopupBoundsFromWindow(win);
     win.show();
@@ -1373,37 +1394,41 @@ ipcMain.handle(
   },
 );
 
-ipcMain.handle("dialog:openFile", async (_e, options: object) => {
+ipcMain.handle("dialog:openFile", async (event, options: object) => {
   const res = await dialog.showOpenDialog({
     properties: ["openFile"],
     ...(options as Electron.OpenDialogOptions),
   });
+  refocusRendererFromIpc(event);
   if (res.canceled || !res.filePaths[0]) return null;
   return res.filePaths[0];
 });
 
-ipcMain.handle("dialog:openFiles", async (_e, options: object) => {
+ipcMain.handle("dialog:openFiles", async (event, options: object) => {
   const res = await dialog.showOpenDialog({
     properties: ["openFile", "multiSelections"],
     ...(options as Electron.OpenDialogOptions),
   });
+  refocusRendererFromIpc(event);
   if (res.canceled) return [];
   return res.filePaths;
 });
 
-ipcMain.handle("dialog:openDirectory", async (_e, options: object) => {
+ipcMain.handle("dialog:openDirectory", async (event, options: object) => {
   const res = await dialog.showOpenDialog({
     properties: ["openDirectory"],
     ...(options as Electron.OpenDialogOptions),
   });
+  refocusRendererFromIpc(event);
   if (res.canceled || !res.filePaths[0]) return null;
   return res.filePaths[0];
 });
 
-ipcMain.handle("dialog:saveFile", async (_e, options: object) => {
+ipcMain.handle("dialog:saveFile", async (event, options: object) => {
   const res = await dialog.showSaveDialog(
     options as Electron.SaveDialogOptions,
   );
+  refocusRendererFromIpc(event);
   if (res.canceled || !res.filePath) return null;
   return res.filePath;
 });
@@ -3708,6 +3733,10 @@ ipcMain.handle(
     }
   },
 );
+
+ipcMain.handle("window:focusRenderer", (event) => {
+  refocusRendererFromIpc(event);
+});
 
 ipcMain.handle("window:openDetached", (_e, payload: unknown) => {
   if (typeof payload === "string") {

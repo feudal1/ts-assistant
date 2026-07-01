@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import {
   AI_CHAT_STORAGE_KEY,
   type ChatMessage,
@@ -322,6 +322,7 @@ export default function AiChatPage() {
   const [sessionUsageSum, setSessionUsageSum] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const chatSessionKeyRef = useRef(createChatSessionKey());
   const resetChatSessionKey = useCallback(() => {
     chatSessionKeyRef.current = createChatSessionKey();
@@ -473,6 +474,33 @@ export default function AiChatPage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
 
+  const focusTextarea = useCallback(() => {
+    textareaRef.current?.focus();
+    if (document.hasFocus()) {
+      void getElectronApi()?.focusRenderer?.();
+    }
+  }, []);
+
+  useEffect(() => {
+    const resetDragOver = () => setDragOver(false);
+    window.addEventListener("dragend", resetDragOver);
+    return () => window.removeEventListener("dragend", resetDragOver);
+  }, []);
+
+  const onComposerPointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target.closest("button")) return;
+      focusTextarea();
+    },
+    [focusTextarea],
+  );
+
+  const onTextareaPointerDown = useCallback(() => {
+    focusTextarea();
+  }, [focusTextarea]);
+
   const send = useCallback(async () => {
     const text = draft.trim();
     const filePaths = pendingPaths.slice();
@@ -504,6 +532,7 @@ export default function AiChatPage() {
         createdAt: Date.now(),
       };
       setMessages((prev) => [...prev, assistantMsg]);
+      requestAnimationFrame(() => focusTextarea());
       return;
     }
 
@@ -661,7 +690,7 @@ export default function AiChatPage() {
       if (usageRound) {
         setSessionUsageSum((s) => s + usageRound.total_tokens);
       }
-      void applyAiClientActions(reply.clientActions);
+      await applyAiClientActions(reply.clientActions);
     } catch (e) {
       const assistantMsg: ChatMessage = {
         id: `${Date.now()}-a`,
@@ -673,8 +702,9 @@ export default function AiChatPage() {
     } finally {
       setSending(false);
       setSendingHint("");
+      requestAnimationFrame(() => focusTextarea());
     }
-  }, [draft, messages, pendingPaths, sending]);
+  }, [draft, messages, pendingPaths, sending, focusTextarea, resetChatSessionKey]);
 
   const addDroppedPaths = useCallback((paths: string[]) => {
     if (!paths.length) return;
@@ -714,9 +744,10 @@ export default function AiChatPage() {
         setDropHint(`ZIP 处理失败：${e instanceof Error ? e.message : String(e)}`);
       } finally {
         setUploadingAttachments(false);
+        requestAnimationFrame(() => focusTextarea());
       }
     },
-    [addDroppedPaths],
+    [addDroppedPaths, focusTextarea],
   );
 
   const handleDroppedFiles = useCallback(
@@ -763,9 +794,10 @@ export default function AiChatPage() {
         setDropHint(`上传失败：${e instanceof Error ? e.message : String(e)}`);
       } finally {
         setUploadingAttachments(false);
+        requestAnimationFrame(() => focusTextarea());
       }
     },
-    [addDroppedPaths, ingestAttachmentPaths],
+    [addDroppedPaths, ingestAttachmentPaths, focusTextarea],
   );
 
   const pickFiles = useCallback(async () => {
@@ -784,10 +816,11 @@ export default function AiChatPage() {
       if (picked?.length) {
         await ingestAttachmentPaths(picked);
       }
+      requestAnimationFrame(() => focusTextarea());
       return;
     }
     fileInputRef.current?.click();
-  }, [ingestAttachmentPaths]);
+  }, [ingestAttachmentPaths, focusTextarea]);
 
   const onFileInputChange = useCallback(
     (ev: React.ChangeEvent<HTMLInputElement>) => {
@@ -830,13 +863,17 @@ export default function AiChatPage() {
 
   const clearChat = useCallback(() => {
     if (!messages.length) return;
-    if (!window.confirm("清空当前对话记录？")) return;
+    if (!window.confirm("清空当前对话记录？")) {
+      requestAnimationFrame(() => focusTextarea());
+      return;
+    }
     setMessages([]);
     setSessionUsageSum(0);
     setLastRoundUsage(null);
     resetChatSessionKey();
     void removeAppCache(AI_CHAT_STORAGE_KEY);
-  }, [messages.length, resetChatSessionKey]);
+    requestAnimationFrame(() => focusTextarea());
+  }, [messages.length, resetChatSessionKey, focusTextarea]);
 
   return (
     <div
@@ -927,7 +964,10 @@ export default function AiChatPage() {
         </p>
       ) : null}
 
-      <div className="chat-composer">
+      <div
+        className="chat-composer"
+        onPointerDown={onComposerPointerDown}
+      >
         {pendingPaths.length > 0 ? (
           <div className="chat-pending-attachments">
             {pendingPaths.map((p) => (
@@ -948,6 +988,7 @@ export default function AiChatPage() {
         ) : null}
         <div className="chat-composer-row">
           <textarea
+            ref={textareaRef}
             rows={3}
             placeholder={
               isElectron()
@@ -956,6 +997,7 @@ export default function AiChatPage() {
             }
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onPointerDown={onTextareaPointerDown}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type PointerEvent } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import { consumeYesterdayReviewDailyPopupAction } from "./yesterdayReviewDailyPopup";
 import YesterdayReviewPage from "./YesterdayReviewPage";
@@ -64,6 +64,23 @@ export default function App() {
   } = useRootTabDragPopout();
 
   const selectTab = useCallback((next: RootTab) => setTab(next), []);
+
+  const blurFocusedRootTab = useCallback(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLButtonElement && active.classList.contains("root-tab")) {
+      active.blur();
+    }
+  }, []);
+
+  const onMainPointerDown = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      if (event.target instanceof HTMLElement && event.target.closest(".root-nav")) {
+        return;
+      }
+      blurFocusedRootTab();
+    },
+    [blurFocusedRootTab],
+  );
 
   const isGraphTab = tab === "knowledgeGraph";
 
@@ -188,9 +205,10 @@ export default function App() {
               onClick={() => {
                 if (!isElectron()) selectTab(id);
               }}
-              onPointerUp={(event) =>
-                onTabPointerUp(event, () => selectTab(id))
-              }
+              onPointerUp={(event) => {
+                onTabPointerUp(event, () => selectTab(id));
+                event.currentTarget.blur();
+              }}
               onPointerCancel={onTabPointerCancel}
               onAuxClick={onTabAuxClick(id)}
             >
@@ -213,7 +231,9 @@ export default function App() {
         </div>
       ) : null}
 
-      <main className={tabMainClass}>{tabContent}</main>
+      <main className={tabMainClass} onPointerDown={onMainPointerDown}>
+        {tabContent}
+      </main>
       <SwBridgeToast />
     </div>
   );

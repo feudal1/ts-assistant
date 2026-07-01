@@ -22,6 +22,9 @@ import {
 import {
   SYNC_BELT_PITCH_LENGTH_CHAT_TOOL,
   executeSyncBeltPitchLengthTool,
+  formatSyncBeltCalcReply,
+  parseUserSyncBeltCalcIntent,
+  userMessageWantsSyncBeltCalc,
 } from "./syncBeltPitchLengthCalc.mjs";
 import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
@@ -1484,6 +1487,9 @@ const AGENT_TOOLS_SYSTEM_BLOCK = [
   "- cad_execute_command：执行 AutoCAD cad_plugin 命令（commandName 如 mergedwg、open_dwg、copyfile）。mergedwg 可选 folderPath、outputPath（另存合并结果）；open_dwg 用 documentPath。需 CAD 桥 8792 可用。",
   "- calc_sync_belt_teeth：同步带节线长与实际齿数（与 Excel「同步带节线长计算」一致）。参数 centerDistanceMm（必填）；可选 specification（默认 5M）、drivingTeeth/drivenTeeth（默认各 20）。用户问「5M 中心距 640 多少齿」时优先调用。",
   "",
+  "[同步带计算 — 硬性纪律]",
+  "用户问同步带节线长、齿数、中心距（如「5m640 同步带多少齿」「5M 中心距 640」）时，必须先 Action: calc_sync_belt_teeth，禁止心算或凭记忆直接 Final Answer。",
+  "",
   "[SolidWorks 插件指令 — 硬性纪律]",
   "用户给出明确操作词时必须调用对应工具，再 Final Answer；禁止空泛回复（如「请问有什么我可以帮助」「您连续发送了相同消息」等）。",
   "出图：「出图」「新建工程图」+ .sldprt → sw_newdrw_for_part。禁止在「钣金流程」时仅调用 sw_newdrw_for_part。",
@@ -2357,8 +2363,7 @@ async function tryDirectSheetMetalPipelineStreamResponse(
   return false;
 }
 
-function injectSwPluginIntentHint(messages) {
-  const hint = buildSwPluginIntentHint(messages);
+function injectUserMessageHint(messages, hint) {
   if (!hint) return messages;
   const idx = [...messages].reverse().findIndex((m) => m?.role === "user");
   if (idx < 0) return messages;
@@ -2369,6 +2374,79 @@ function injectSwPluginIntentHint(messages) {
     content: `${next[realIdx].content}\n\n${hint}`,
   };
   return next;
+}
+
+function buildSyncBeltIntentHint(messages) {
+  const text = lastUserMessageBody(messages);
+  if (!userMessageWantsSyncBeltCalc(text)) return "";
+  const intent = parseUserSyncBeltCalcIntent(text);
+  if (intent) {
+    return [
+      "[本轮同步带计算提示 — 最高优先级]",
+      "用户询问同步带节线长/齿数。必须先调用 calc_sync_belt_teeth，禁止心算后裸回复。",
+      `建议 Action Input：${JSON.stringify(intent)}`,
+    ].join("\n");
+  }
+  return [
+    "[本轮同步带计算提示]",
+    "用户似乎在问同步带齿数/节线长。若已知规格与中心距，必须调用 calc_sync_belt_teeth；参数不足则 Final Answer 追问。",
+  ].join("\n");
+}
+
+function injectSwPluginIntentHint(messages) {
+  let next = injectUserMessageHint(messages, buildSwPluginIntentHint(messages));
+  next = injectUserMessageHint(next, buildSyncBeltIntentHint(messages));
+  return next;
+}
+
+function buildDirectSyncBeltCalcResult(normalized) {
+  const text = lastUserMessageBody(normalized);
+  const intent = parseUserSyncBeltCalcIntent(text);
+  if (!intent) return null;
+  const toolContent = executeSyncBeltPitchLengthTool(intent);
+  let parsed;
+  try {
+    parsed = JSON.parse(toolContent);
+  } catch {
+    return null;
+  }
+  const argsSnippet = JSON.stringify(intent);
+  return {
+    reply: formatSyncBeltCalcReply(parsed),
+    toolTrace: [
+      {
+        name: "calc_sync_belt_teeth",
+        argsSnippet:
+          argsSnippet.length > 320 ? `${argsSnippet.slice(0, 320)}…` : argsSnippet,
+      },
+    ],
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  };
+}
+
+/** 同步带齿数/节线长：服务端直连 calc_sync_belt_teeth，避免模型跳过工具 */
+function tryDirectSyncBeltCalcResponse(normalized, plainCompletion, noMemoryInject) {
+  if (plainCompletion || noMemoryInject) return null;
+  return buildDirectSyncBeltCalcResult(normalized);
+}
+
+async function tryDirectSyncBeltCalcStreamResponse(
+  res,
+  normalized,
+  plainCompletion,
+  noMemoryInject,
+) {
+  if (plainCompletion || noMemoryInject) return false;
+  const result = buildDirectSyncBeltCalcResult(normalized);
+  if (!result) return false;
+  beginNdjsonChatResponse(res);
+  for (const item of result.toolTrace) {
+    writeNdjsonLine(res, { event: "toolTrace", item });
+  }
+  writeNdjsonLine(res, { event: "assistantDelta", delta: result.reply });
+  writeNdjsonLine(res, { event: "done", ...result });
+  res.end();
+  return true;
 }
 
 async function swSetPartMaterialBridge(documentPath, material) {
@@ -5215,13 +5293,22 @@ const server = createServer(async (req, res) => {
     }
 
     if (body?.streamPipelineProgress === true || body?.streamProgress === true) {
-      const streamed = await tryDirectSheetMetalPipelineStreamResponse(
+      const streamedSheet = await tryDirectSheetMetalPipelineStreamResponse(
         res,
         normalized,
         plainCompletion,
         noMemoryInject,
       );
-      if (streamed) {
+      if (streamedSheet) {
+        return;
+      }
+      const streamedSync = await tryDirectSyncBeltCalcStreamResponse(
+        res,
+        normalized,
+        plainCompletion,
+        noMemoryInject,
+      );
+      if (streamedSync) {
         return;
       }
     }
@@ -5237,6 +5324,7 @@ const server = createServer(async (req, res) => {
     }
 
     const result =
+      tryDirectSyncBeltCalcResponse(normalized, plainCompletion, noMemoryInject) ??
       (await tryDirectSheetMetalPipelineResponse(normalized, plainCompletion, noMemoryInject)) ??
       (plainCompletion
         ? await completeChatPlain(messages)

@@ -137,6 +137,7 @@ export async function completeChatWithReAct(opts) {
   let clearChatContext = false;
   const removeChatMessageIds = new Set();
   let usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  let bareReplyRetried = false;
 
   const mergeUsage = (raw) => {
     if (!raw || typeof raw !== "object") return;
@@ -252,6 +253,24 @@ export async function completeChatWithReAct(opts) {
 
       apiMessages.push({ role: "assistant", content });
       apiMessages.push({ role: "user", content: `Observation: ${toolContent}` });
+      continue;
+    }
+
+    const trimmed = String(content ?? "").trim();
+    if (
+      trimmed &&
+      !bareReplyRetried &&
+      knownToolNames.length > 0 &&
+      !trimmed.includes("Final Answer:") &&
+      !trimmed.includes("Action:")
+    ) {
+      bareReplyRetried = true;
+      apiMessages.push({ role: "assistant", content });
+      apiMessages.push({
+        role: "user",
+        content:
+          "Observation: 你输出了无前缀的裸回复，不符合 ReAct 格式。若需调用工具，请输出 Thought / Action / Action Input；若可直接回答用户，必须以「Final Answer:」开头。请按格式重试。",
+      });
       continue;
     }
 

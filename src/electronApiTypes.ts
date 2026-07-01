@@ -352,6 +352,8 @@ export interface ElectronApi {
   closeDetachedWindow: (tab: string) => Promise<void>;
   /** 在独立浮窗内关闭自身 */
   closeCurrentDetachedWindow: () => Promise<void>;
+  /** 外部程序抢焦后，把键盘焦点还给当前窗口渲染进程（Windows 输入框失灵时用） */
+  focusRenderer: () => Promise<void>;
   /** 订阅独立浮窗开/关/收起状态（返回取消订阅函数） */
   onDetachedWindowStatusChanged: (
     listener: (event: DetachedWindowStatusEvent) => void,
