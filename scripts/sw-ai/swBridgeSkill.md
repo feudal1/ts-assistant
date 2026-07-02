@@ -13,7 +13,7 @@
 - **机型 / 方程式**：创建机型、采集装配体方程式、列/改当前机型方程式等走**结构化动作名**（不是普通绘图命令），详见下文「结构化动作」表。
 - **文档类型**：装配体-only、零件-only、工程图-only 的命令必须在 SW 里打开对应文档；**实体右键类命令（常见 ID 200x）**通常需要先在图形区选中实体。
 - **自动执行**：开启自动执行时，程序按匹配分阈值决定是否直接执行或先确认；未命中时不要假装执行。
-- **喷漆标注（勿说只能手动）**：`mark_painted_parts_batch` 可按装配体 BOM 名称关键字批量标注子装配体（默认 `onlySubAssemblies=true`）：写入喷漆件向量库 + 文档自定义属性「喷漆颜色」（如 `RAL7001灰色`；口语 `7001`/`喷漆7001` 可自动规范）。单件用 `mark_painted_part`。调用前须打开并保存顶层装配体；勿改用「表面处理」「油漆编号」等非插件字段。
+- **喷漆标注（勿说只能手动）**：`mark_painted_parts_batch` 可按装配体 BOM 名称关键字批量标注子装配体（默认 `onlySubAssemblies=true`）：写入喷漆件向量库 + 文档自定义属性「喷漆颜色」（如 `RAL7001灰色`；口语 `7001`/`喷漆7001` 可自动规范）。单件用 `mark_painted_part`；按零件名查询/标注用 `assembly_part_by_name`（`partName`/`keyword`；无 `paintColor` 只查询；有 `paintColor` 则标注；默认 `onlySubAssemblies=false`）。调用前须打开并保存顶层装配体；勿改用「表面处理」「油漆编号」等非插件字段。
 
 <!-- SW_AI_LLM_END -->
 
@@ -36,7 +36,7 @@
 | `call_tool` | `toolName` + `arguments`（插件侧 MCP） |
 | `invoke_action` | `actionName` 为结构化动作或命令名 |
 
-结构化动作示例：`create_variant`、`capture_assembly_equations`、`list_current_variant_equations`、`update_current_variant_equation`、`get_work_projects_xml`、`set_work_projects_xml`、`get_bound_assembly`、`set_bound_assembly`、`list_assembly_part_file_paths`（列出装配体各零件 SLDPRT 与同级 SLDDRW 路径，可选 `keyword` 过滤零件名）、`mark_painted_part`（单件标注喷漆：向量库 + 文档「喷漆颜色」，`documentPath`、`paintColor`）、`mark_painted_parts_batch`（批量：按 `keyword` 过滤子装配体名 + `paintColor`，默认 `onlySubAssemblies=true`）、`list_part_equations`、`apply_part_equation`（改零件全局变量方程式，支持 `equationDelta`）、`lookup_type4_deduction`（查 Type=4 板厚→扣除表，`thicknessMm` 如 2.75→4.6；省略返回完整表）。
+结构化动作示例：`create_variant`、`capture_assembly_equations`、`list_current_variant_equations`、`update_current_variant_equation`、`get_work_projects_xml`、`set_work_projects_xml`、`get_bound_assembly`、`set_bound_assembly`、`list_assembly_part_file_paths`（列出装配体各零件 SLDPRT 与同级 SLDDRW 路径，可选 `keyword` 过滤零件名）、`mark_painted_part`（单件标注喷漆：向量库 + 文档「喷漆颜色」，`documentPath`、`paintColor`）、`mark_painted_parts_batch`（批量：按 `keyword` 过滤子装配体名 + `paintColor`，默认 `onlySubAssemblies=true`）、`assembly_part_by_name`（按 `partName`/`keyword` 查询或标注喷漆件；无 `paintColor` 查询，有则标注）、`list_part_equations`、`apply_part_equation`（改零件全局变量方程式，支持 `equationDelta`）、`lookup_type4_deduction`（查 Type=4 板厚→扣除表，`thicknessMm` 如 2.75→4.6；省略返回完整表）、`calc_fixed_beam_mount_hole_length`（固定梁实际长度，节距 95 mm；`designLengthMm`；返回长度 + 离边=调整量÷2，如 2700→14 齿 2735、离边 37.5）。
 
 **缺 action 时**：允许在 `CommandBridgeServer.cs` + `share/src` 新增桥接方法；改完后用 `.vscode/scripts/reload-sw-plugin.ps1` 重载（不必重启 SW），详见 `.cursor/rules/solidworks-plugin-bridge.mdc`「开发重载」。
 
