@@ -516,7 +516,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 2017,
     name: "标注为外购件",
     localizedName: "mark_purchased_part",
-    tooltip: "将当前选中零件标注为外购件（写入拓扑库「零件类别」与 BOM 文档属性；右键）",
+    tooltip: "将当前选中零件/子装配体标注为外购件（零件写拓扑库+文档属性；装配体写文档属性，零件 BOM 单独一行；右键）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },
