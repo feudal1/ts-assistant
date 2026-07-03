@@ -81,6 +81,10 @@ function rowHasSlddrw(r: PartDrawingRow): boolean {
   return r.hasSlddrw?.trim() === "有SLDDRW";
 }
 
+function rowHasCheckError(r: PartDrawingRow): boolean {
+  return (r.checkError ?? "").trim().length > 0;
+}
+
 type DiskReadApi = {
   readTextFile: (path: string) => Promise<string>;
   getPath: (name: "appData") => Promise<string>;
@@ -181,6 +185,11 @@ export default function PartDrawingStatusPage() {
     null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_paint" | "bom_part"
   >(null);
   const [exportingAssemblyRecords, setExportingAssemblyRecords] = useState(false);
+  /** 点击「有错误」时展示完整检查摘要 */
+  const [checkErrorDetail, setCheckErrorDetail] = useState<{
+    partName: string;
+    checkError: string;
+  } | null>(null);
   const updatedAtRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -639,6 +648,7 @@ export default function PartDrawingStatusPage() {
         const exec = await executeSolidWorksRegisteredCommand(commandName, {
           userInitiated: true,
           useAssemblyDwgOutput: true,
+          ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
         });
         if (!exec.success) {
           setBridgeHint(exec.message || "命令失败");
@@ -671,7 +681,7 @@ export default function PartDrawingStatusPage() {
         setBulkExportKind(null);
       }
     },
-    [showToast],
+    [showToast, assemblyPath],
   );
 
   /** 与 SolidWorks 菜单「装配体批量检查展开」(asm2check) 同源：执行后只读落盘 JSON 刷新表格，避免再跑一遍刷新。 */
@@ -685,7 +695,10 @@ export default function PartDrawingStatusPage() {
     setBulkExportKind("kcheck");
     setBridgeHint("正在批量检查展开（K 因子）…");
     try {
-      const exec = await executeSolidWorksRegisteredCommand("asm2check", { userInitiated: true });
+      const exec = await executeSolidWorksRegisteredCommand("asm2check", {
+        userInitiated: true,
+        ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
+      });
       if (!exec.success) {
         setBridgeHint(exec.message || "asm2check 失败");
         showToast(exec.message || "asm2check 失败");
@@ -711,7 +724,7 @@ export default function PartDrawingStatusPage() {
       const errCount = normRows.filter((r) => (r.checkError ?? "").trim()).length;
       const tail =
         errCount > 0
-          ? `；其中 ${errCount} 行存在检查错误（见「错误」列）`
+          ? `；其中 ${errCount} 行存在检查错误（点击「有错误」查看详情）`
           : "；未发现检查错误";
       setBridgeHint((exec.message ?? "asm2check 已完成") + tail);
       showToast(`批量检查完成${tail}`);
@@ -722,7 +735,7 @@ export default function PartDrawingStatusPage() {
     } finally {
       setBulkExportKind(null);
     }
-  }, [showToast]);
+  }, [showToast, assemblyPath]);
 
   /** 与 SolidWorks 菜单「导出BOM（方管/钣金工程图/钣金下料）」一致：仅写 Excel，不刷新出图状态表。 */
   const runBomExportCommand = useCallback(
@@ -795,7 +808,7 @@ export default function PartDrawingStatusPage() {
             STEP 是否生成判断已出图（需手动点「一键导出管件 STEP」或插件「导出STEP（方管）」）；「机加件」按装配体侧「钣金\CNC」或「机加」目录下工程图
             DWG 判断（与 drw2dwg / 机加 BOM 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
             XML（钣金/管件/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
-            同源，K 因子等问题写入下方「错误」列。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
+            同源，K 因子等问题标红对应行并在「错误」列显示「有错误」（点击查看详情）。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
             板厚写回各钣金件默认与折弯；「一键导出全部工程图」会先自动执行一次该修正，再批量转 DWG。「导出BOM（方管/机加/钣金工程图/钣金下料/喷漆）」与插件命令 1021/1061/1022/1044/1045 一致；「导出零件BOM」与喷漆 BOM 逐项对应（喷漆装配体不展开子件，1063），尺寸为包围盒，机加件与外购件默认纳入。
           </div>
         </div>
@@ -884,7 +897,7 @@ export default function PartDrawingStatusPage() {
           <button
             type="button"
             disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「装配体批量检查展开」asm2check 一致：刷新 BOM 并写入 K 因子检查摘要到「错误」列"
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「装配体批量检查展开」asm2check 一致：刷新 BOM 并标红有 K 因子等检查错误的行"
             onClick={() => void runAsm2Check()}
           >
             {bulkExportKind === "kcheck" ? "检查展开…" : "批量检查展开"}
@@ -1076,21 +1089,20 @@ export default function PartDrawingStatusPage() {
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.map((r, i) => (
+                  filteredRows.map((r, i) => {
+                    const hasCheckError = rowHasCheckError(r);
+                    return (
                     <tr
                       key={`${r.partName}-${r.partPath ?? ""}-${i}`}
                       className={
-                        isSwBridgeAvailable()
-                          ? [
-                              "part-row--selectable",
-                              activeRowIndex === i ? "part-row--active" : "",
-                              r.marked ? "part-row--marked" : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" ")
-                          : r.marked
-                            ? "part-row--marked"
-                            : undefined
+                        [
+                          isSwBridgeAvailable() ? "part-row--selectable" : "",
+                          activeRowIndex === i ? "part-row--active" : "",
+                          r.marked ? "part-row--marked" : "",
+                          hasCheckError ? "part-row--error" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || undefined
                       }
                       onClick={() => {
                         if (!isSwBridgeAvailable() || rowActionBusy) return;
@@ -1145,27 +1157,68 @@ export default function PartDrawingStatusPage() {
                         </span>
                       </td>
                       <td>{r.quantity}</td>
-                      <td
-                        className="toolbar-muted"
-                        style={{
-                          maxWidth: 360,
-                          whiteSpace: "pre-wrap",
-                          wordBreak: "break-word",
-                          fontSize: 12,
-                          color: (r.checkError ?? "").trim() ? "#c41e3a" : undefined,
-                        }}
-                        title={(r.checkError ?? "").trim() || undefined}
-                      >
-                        {(r.checkError ?? "").trim() || "—"}
+                      <td>
+                        {hasCheckError ? (
+                          <button
+                            type="button"
+                            className="part-check-error-badge part-check-error-badge--has"
+                            title="查看检查错误详情"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCheckErrorDetail({
+                                partName: r.partName,
+                                checkError: (r.checkError ?? "").trim(),
+                              });
+                            }}
+                          >
+                            有错误
+                          </button>
+                        ) : (
+                          <span className="part-check-error-badge toolbar-muted">—</span>
+                        )}
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
         </div>
       </section>
+      {checkErrorDetail ? (
+        <div
+          className="graph-image-modal"
+          onClick={() => setCheckErrorDetail(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="part-check-error-title"
+        >
+          <div
+            className="workflow-excel-preview-panel part-check-error-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="workflow-excel-preview-header">
+              <div>
+                <div id="part-check-error-title" style={{ fontWeight: 700 }}>
+                  检查错误
+                </div>
+                <div className="toolbar-muted" style={{ marginTop: 4 }}>
+                  {checkErrorDetail.partName}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setCheckErrorDetail(null)}
+              >
+                关闭
+              </button>
+            </div>
+            <div className="part-check-error-modal-body">{checkErrorDetail.checkError}</div>
+          </div>
+        </div>
+      ) : null}
       {toast ? <div className="toast">{toast}</div> : null}
     </div>
   );
