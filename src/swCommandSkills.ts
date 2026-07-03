@@ -241,15 +241,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "导出零件BOM（喷漆单位）",
     localizedName: "export_bom_paint_unit_parts",
     tooltip:
-      "全部零件纳入（含未标注喷漆件）；向量库标注的喷漆装配体只出装配体一行（缩略图），不展开子零件；尺寸为实体包围盒；输出「钣金\\装配体名_零件BOM.xlsx」",
-    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
-  },
-  {
-    id: 1048,
-    name: "导出BOM（多装配体层级合并）",
-    localizedName: "export_bom_assembly_hierarchical_merged",
-    tooltip:
-      "选中多个装配体：逐个执行层级 BOM（同1045：钣金非不锈钢默认纳入，装配体需标注且不展开子项），合并输出「钣金\\装配体名_层级合并.xlsx」",
+      "全部零件纳入（含未标注喷漆件）；向量库标注的喷漆装配体只出装配体一行；子装配体标注「整机」时按整机分段写出；输出「钣金\\装配体名_零件BOM.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -321,7 +313,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 1023,
     name: "选中视图折弯注释字号",
     localizedName: "set_selected_view_bend_note_size",
-    tooltip: "仅修改选中视图中带上/下折弯注释的字号（3.5mm×图纸比例×3，上限3.5mm）",
+    tooltip: "仅修改选中视图中带上/下折弯注释的字号（纸面固定2mm，自动按视图比例补偿）",
     documentTypes: [SW_DOC_TYPE.DRAWING],
   },
   {
