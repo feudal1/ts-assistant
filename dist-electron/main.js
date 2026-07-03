@@ -10,10 +10,12 @@ import ExcelJS from "exceljs";
 const ROOT_TAB_IDS = [
   "chat",
   "workflowHall",
+  "assemblyBom",
   "partDrawing",
   "partDrawingDimensions",
   "mateAnnotation",
   "topologyRegistry",
+  "dimensionChange",
   "partVersionTree",
   "knowledgeGraph",
   "todoTask",
@@ -31,10 +33,12 @@ const ROOT_TAB_IDS = [
 const ROOT_TAB_LABELS = {
   chat: "AI 对话",
   workflowHall: "流程大厅",
+  assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
   partDrawingDimensions: "出图尺寸记录",
   mateAnnotation: "配合模板",
   topologyRegistry: "拓扑零件库",
+  dimensionChange: "尺寸变更规则",
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记图谱",
   todoTask: "待做任务",
@@ -1346,6 +1350,24 @@ ipcMain.handle("fs:writeBinary", async (_e, filePath, base64) => {
   await ensureParentDir(p);
   await fs.writeFile(p, Buffer.from(String(base64), "base64"));
 });
+ipcMain.handle(
+  "fs:copyFile",
+  async (_e, payload) => {
+    const sourcePath = resolveSafePath(String((payload == null ? void 0 : payload.sourcePath) ?? "").trim());
+    const destPath = resolveSafePath(String((payload == null ? void 0 : payload.destPath) ?? "").trim());
+    if (!sourcePath || !destPath) {
+      return { success: false, message: "sourcePath 与 destPath 不能为空" };
+    }
+    try {
+      await fs.access(sourcePath);
+    } catch {
+      return { success: false, message: `源文件不存在：${sourcePath}` };
+    }
+    await ensureParentDir(destPath);
+    await fs.copyFile(sourcePath, destPath);
+    return { success: true, message: "已复制", destPath };
+  }
+);
 const INVALID_WIN_DIR_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
 function sanitizeFsDirBaseMain(raw) {
   let s = String(raw ?? "").replace(INVALID_WIN_DIR_CHARS, "_").replace(/[. ]+$/g, "").trim();
@@ -2173,6 +2195,46 @@ async function loadAssemblyRefreshRecordExportRows(dbPath, search, limit) {
   }
 }
 ipcMain.handle(
+  "assembly-refresh-records:query",
+  async (_e, payload) => {
+    const dbPath = resolveSafePath(
+      String((payload == null ? void 0 : payload.dbPath) ?? ASSEMBLY_REFRESH_RECORD_DEFAULT_DB).trim()
+    );
+    const search = String((payload == null ? void 0 : payload.search) ?? "").trim();
+    const limit = Math.min(Math.max(Number((payload == null ? void 0 : payload.limit) ?? 500) || 500, 1), 5e3);
+    try {
+      if (!existsSync(dbPath)) {
+        return {
+          success: true,
+          message: "尚无装配体刷新记录（请先对装配体执行「刷新模型」）",
+          dbPath,
+          rows: []
+        };
+      }
+      const rawRows = await loadAssemblyRefreshRecordExportRows(dbPath, search, limit);
+      const rows = rawRows.map((row) => ({
+        assemblyName: row.assemblyName,
+        assemblyPath: row.assemblyPath,
+        firstRefreshedAt: row.firstRefreshedAt,
+        ...row.thumbnail && row.thumbnail.length > 0 ? { thumbnailBase64: row.thumbnail.toString("base64") } : {}
+      }));
+      return {
+        success: true,
+        message: rows.length > 0 ? `共 ${rows.length} 条` : "暂无记录",
+        dbPath,
+        rows
+      };
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+        dbPath,
+        rows: []
+      };
+    }
+  }
+);
+ipcMain.handle(
   "assembly-refresh-records:export-excel",
   async (_e, payload) => {
     let excelPath = resolveSafePath(String((payload == null ? void 0 : payload.excelPath) ?? "").trim());
@@ -2666,6 +2728,30 @@ function readBomExportByExcelPath(db, excelPath) {
     exportedAt: String(v[5] ?? "")
   };
 }
+function readBomExportByAssemblyPath(db, assemblyPath, exportType) {
+  var _a;
+  const asm = assemblyPath.replace(/'/g, "''");
+  const type = exportType.replace(/'/g, "''");
+  const result = db.exec(
+    `SELECT id, assembly_path, export_type, excel_path, assembly_display_name, exported_at
+     FROM bom_exports
+     WHERE lower(assembly_path) = lower('${asm}')
+       AND export_type = '${type}'
+     LIMIT 1`
+  );
+  if (!result.length || !((_a = result[0]) == null ? void 0 : _a.values.length)) {
+    return null;
+  }
+  const v = result[0].values[0];
+  return {
+    id: Number(v[0] ?? 0),
+    assemblyPath: String(v[1] ?? ""),
+    exportType: String(v[2] ?? ""),
+    excelPath: String(v[3] ?? ""),
+    assemblyDisplayName: String(v[4] ?? ""),
+    exportedAt: String(v[5] ?? "")
+  };
+}
 function readBomItemsByExportId(db, exportId) {
   const hasLegacy = bomWorkflowColumnExists(db, "is_produced");
   const selectCols = hasLegacy ? "id, export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status, is_produced" : "id, export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status";
@@ -2818,6 +2904,142 @@ ipcMain.handle(
           dbPath,
           export: exp,
           items
+        };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+        dbPath,
+        export: null,
+        items: []
+      };
+    }
+  }
+);
+ipcMain.handle(
+  "bom-workflow:query-by-assembly",
+  async (_e, payload) => {
+    const assemblyPath = resolveSafePath(String((payload == null ? void 0 : payload.assemblyPath) ?? "").trim());
+    const exportType = String((payload == null ? void 0 : payload.exportType) ?? "喷漆").trim() || "喷漆";
+    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
+    if (!assemblyPath) {
+      return { success: false, message: "assemblyPath 不能为空" };
+    }
+    if (!existsSync(dbPath)) {
+      return {
+        success: true,
+        message: "数据库尚不存在",
+        dbPath,
+        export: null,
+        items: []
+      };
+    }
+    try {
+      const db = await openBomWorkflowDb(dbPath);
+      try {
+        const exp = readBomExportByAssemblyPath(db, assemblyPath, exportType);
+        if (!exp) {
+          return {
+            success: true,
+            message: "数据库中尚无该装配体的喷漆 BOM 记录",
+            dbPath,
+            export: null,
+            items: []
+          };
+        }
+        const items = readBomItemsByExportId(db, exp.id);
+        return {
+          success: true,
+          message: items.length > 0 ? `共 ${items.length} 条零件` : "尚无零件明细",
+          dbPath,
+          export: exp,
+          items
+        };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+        dbPath,
+        export: null,
+        items: []
+      };
+    }
+  }
+);
+const PAINT_BOM_EXPORT_TYPES = ["喷漆单位零件BOM", "喷漆", "装配体层级表"];
+function queryBomWorkflowDetailInDb(db, assemblyPath, excelPaths, exportTypes) {
+  for (const exportType of exportTypes) {
+    const exp = readBomExportByAssemblyPath(db, assemblyPath, exportType);
+    if (!exp) {
+      continue;
+    }
+    const items = readBomItemsByExportId(db, exp.id);
+    if (items.length > 0) {
+      return { export: exp, items };
+    }
+  }
+  const seenExcel = /* @__PURE__ */ new Set();
+  for (const excelPath of excelPaths) {
+    const key = excelPath.trim().toLowerCase();
+    if (!key || seenExcel.has(key)) {
+      continue;
+    }
+    seenExcel.add(key);
+    const exp = readBomExportByExcelPath(db, excelPath);
+    if (!exp) {
+      continue;
+    }
+    const items = readBomItemsByExportId(db, exp.id);
+    if (items.length > 0) {
+      return { export: exp, items };
+    }
+  }
+  return null;
+}
+ipcMain.handle(
+  "bom-workflow:query-detail",
+  async (_e, payload) => {
+    const assemblyPath = resolveSafePath(String((payload == null ? void 0 : payload.assemblyPath) ?? "").trim());
+    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
+    const excelPaths = (Array.isArray(payload == null ? void 0 : payload.excelPaths) ? payload.excelPaths : []).map((p) => resolveSafePath(String(p ?? "").trim())).filter(Boolean);
+    const exportTypes = (Array.isArray(payload == null ? void 0 : payload.exportTypes) && payload.exportTypes.length > 0 ? payload.exportTypes : [...PAINT_BOM_EXPORT_TYPES]).map((t) => String(t ?? "").trim()).filter(Boolean);
+    if (!assemblyPath && excelPaths.length === 0) {
+      return { success: false, message: "assemblyPath 或 excelPaths 不能为空" };
+    }
+    if (!existsSync(dbPath)) {
+      return {
+        success: true,
+        message: "数据库尚不存在",
+        dbPath,
+        export: null,
+        items: []
+      };
+    }
+    try {
+      const db = await openBomWorkflowDb(dbPath);
+      try {
+        const hit = queryBomWorkflowDetailInDb(db, assemblyPath, excelPaths, exportTypes);
+        if (!hit) {
+          return {
+            success: true,
+            message: "数据库中尚无该装配体的 BOM 明细",
+            dbPath,
+            export: null,
+            items: []
+          };
+        }
+        return {
+          success: true,
+          message: `共 ${hit.items.length} 条 BOM 明细`,
+          dbPath,
+          export: hit.export,
+          items: hit.items
         };
       } finally {
         db.close();
@@ -3674,6 +3896,28 @@ ipcMain.handle("ptools-bridge:request", async (_e, body) => {
   } finally {
     clearTimeout(t);
   }
+});
+ipcMain.handle("ptools-bridge:start", async () => {
+  if (process.platform !== "win32") {
+    return {
+      success: false,
+      message: "ptools 命令桥启动当前仅在 Windows 上可用。"
+    };
+  }
+  const mod = await loadEnsureBridgeModule();
+  const result = await mod.ensurePtoolsBridge({
+    bridgeUrl: ptoolsBridgePostUrl().replace(/\/$/, "")
+  });
+  if (result.ok) {
+    return {
+      success: true,
+      message: result.launched ? "ptools 命令桥已启动并就绪（8790）。" : "ptools 命令桥已在运行。"
+    };
+  }
+  return {
+    success: false,
+    message: result.message || "ptools 命令桥启动失败。请确认 my_python/.venv 已创建（setup_venv.ps1）。"
+  };
 });
 async function postSwPluginBridge(body) {
   const url = swPluginBridgePostUrl();

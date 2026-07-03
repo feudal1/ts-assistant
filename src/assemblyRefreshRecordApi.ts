@@ -4,8 +4,41 @@ import {
   ASSEMBLY_REFRESH_RECORD_DB_PATH,
   BRIDGE_ACTION_EXPORT_ASSEMBLY_REFRESH_RECORDS_EXCEL,
 } from "./assemblyRefreshRecordPaths";
-import type { AssemblyRefreshRecordExportResult } from "./assemblyRefreshRecordTypes";
+import type {
+  AssemblyRefreshRecordExportResult,
+  AssemblyRefreshRecordQueryResult,
+} from "./assemblyRefreshRecordTypes";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
+
+export async function queryAssemblyRefreshRecords(options?: {
+  dbPath?: string;
+  search?: string;
+  limit?: number;
+}): Promise<AssemblyRefreshRecordQueryResult> {
+  const search = (options?.search ?? "").trim();
+  const limit = Math.min(Math.max(options?.limit ?? 500, 1), 5000);
+  const dbPath = (options?.dbPath ?? ASSEMBLY_REFRESH_RECORD_DB_PATH).trim();
+
+  if (isElectron()) {
+    const api = getElectronApi();
+    if (api?.queryAssemblyRefreshRecords) {
+      try {
+        return await api.queryAssemblyRefreshRecords({ dbPath, search, limit });
+      } catch (e) {
+        return {
+          success: false,
+          message: e instanceof Error ? e.message : String(e),
+        };
+      }
+    }
+  }
+
+  return {
+    success: false,
+    message: "无法读取装配体列表：请使用 Electron 桌面版",
+    rows: [],
+  };
+}
 
 export async function exportAssemblyRefreshRecordsExcel(options: {
   excelPath: string;

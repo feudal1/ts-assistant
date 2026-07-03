@@ -36,6 +36,7 @@ const api: ElectronApi = {
     ipcRenderer.invoke("sw-bridge:request", payload),
   ptoolsCommandBridge: (payload) =>
     ipcRenderer.invoke("ptools-bridge:request", payload),
+  startPtoolsCommandBridge: () => ipcRenderer.invoke("ptools-bridge:start"),
   runShellCommand: (request) =>
     ipcRenderer.invoke("shell:runCommand", request),
   caxaCommandBridge: (payload) =>
@@ -110,9 +111,16 @@ const api: ElectronApi = {
     ipcRenderer.invoke("part-drawing-dimensions:thumbnail", options ?? {}),
   exportAssemblyRefreshRecordsExcel: (options) =>
     ipcRenderer.invoke("assembly-refresh-records:export-excel", options),
+  queryAssemblyRefreshRecords: (options) =>
+    ipcRenderer.invoke("assembly-refresh-records:query", options ?? {}),
+  copyFile: (options) => ipcRenderer.invoke("fs:copyFile", options),
   readExcelPreview: (options) => ipcRenderer.invoke("excel:read-preview", options),
   queryBomWorkflowByExcel: (options) =>
     ipcRenderer.invoke("bom-workflow:query-by-excel", options),
+  queryBomWorkflowByAssembly: (options) =>
+    ipcRenderer.invoke("bom-workflow:query-by-assembly", options),
+  queryBomWorkflowDetail: (options) =>
+    ipcRenderer.invoke("bom-workflow:query-detail", options),
   syncBomWorkflowFromExcel: (options) =>
     ipcRenderer.invoke("bom-workflow:sync-from-excel", options),
   updateBomWorkflowProductionStatus: (options) =>

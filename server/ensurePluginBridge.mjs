@@ -132,4 +132,15 @@ export function ensureCadBridge(options = {}) {
   });
 }
 
+export function ensurePtoolsBridge(options = {}) {
+  const bridgeUrl =
+    options.bridgeUrl || process.env.PTOOLS_BRIDGE_URL || "http://127.0.0.1:8790";
+  return ensureBridge({
+    bridgeUrl,
+    launchScript: "start-ptools-bridge.ps1",
+    label: "ptools",
+    waitTimeoutMs: options.waitTimeoutMs ?? 30_000,
+  });
+}
+
 export { pingBridge };

@@ -117,6 +117,26 @@ export default function SwPluginLogPage() {
     );
   }, [logUrl, markHttpDown, markHttpUp]);
 
+  const copyLog = useCallback(async () => {
+    const payload = text;
+    if (!payload) {
+      setHint("当前日志为空，无可复制内容");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(payload);
+      setHint(`已复制 ${payload.length} 字符到剪贴板`);
+    } catch (e) {
+      try {
+        window.prompt("复制以下日志（Ctrl+C）：", payload);
+        setHint(`已弹出日志供手动复制 · ${payload.length} 字符`);
+      } catch {
+        const msg = e instanceof Error ? e.message : String(e);
+        setHint(`复制失败：${msg}`);
+      }
+    }
+  }, [text]);
+
   const clearLog = useCallback(async () => {
     setClearing(true);
     try {
@@ -283,6 +303,14 @@ export default function SwPluginLogPage() {
             onClick={() => void openCoreSlotFolder()}
           >
             {openingSlotFolder ? "打开中…" : "打开 slot 文件夹"}
+          </button>
+          <button
+            type="button"
+            disabled={!text}
+            title="将当前显示的日志全文复制到剪贴板"
+            onClick={() => void copyLog()}
+          >
+            复制日志
           </button>
           <button
             type="button"

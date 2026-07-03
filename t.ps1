@@ -28,56 +28,10 @@ function Test-TcpPortListening {
     }
 }
 
-function Resolve-PtoolsPythonExe {
-    param([string]$MyPythonDir)
-    $venvPy = Join-Path -Path $MyPythonDir -ChildPath ".venv\Scripts\python.exe"
-    if (Test-Path -LiteralPath $venvPy) {
-        return $venvPy
-    }
-    $py = Get-Command python -ErrorAction SilentlyContinue
-    if ($py) {
-        return $py.Source
-    }
-    return $null
-}
-
-function Start-PtoolsCommandBridgeIfNeeded {
-    $port = 8790
-    if (Test-TcpPortListening -Port $port) {
-        Write-Host "ptools 命令桥已在 127.0.0.1:$port 监听，跳过启动。" -ForegroundColor DarkGray
-        return
-    }
-
-    $myPython = Join-Path -Path (Split-Path -Parent $PSScriptRoot) -ChildPath "my_python"
-    if (-not (Test-Path -LiteralPath $myPython)) {
-        Write-Host "未找到 my_python，跳过 ptools 命令桥。" -ForegroundColor Yellow
-        return
-    }
-
-    $pythonExe = Resolve-PtoolsPythonExe -MyPythonDir $myPython
-    if (-not $pythonExe) {
-        Write-Host "未找到 Python。请在 my_python 运行 .\setup_venv.ps1 创建 .venv。" -ForegroundColor Yellow
-        return
-    }
-
-    try {
-        npx --yes kill-port $port 2>$null | Out-Null
-    } catch {}
-
-    $venvHint = if ($pythonExe -like "*\.venv\Scripts\python.exe") { " (.venv)" } else { " (系统 python)" }
-    Write-Host "后台启动 ptools 命令桥$venvHint → http://127.0.0.1:$port/ …" -ForegroundColor DarkGray
-    Start-Process `
-        -FilePath $pythonExe `
-        -ArgumentList @("-m", "ptools.command_bridge_server") `
-        -WorkingDirectory $myPython `
-        -WindowStyle Minimized `
-        | Out-Null
-}
-
 Write-Host @"
 一体化启动（同一终端）：
   • LLM 代理 chat-proxy → http://127.0.0.1:<PORT>/api/chat（PORT 见 .env.local，默认 8787）
-  • ptools 命令桥（后台）→ http://127.0.0.1:8790/（供「Python 命令」页；与 Vite 并行，不阻塞桌面窗）
+  • ptools 命令桥 → http://127.0.0.1:8790/（供「Python 命令」页；在页面点「启动 Python 服务」，不随 t.ps1 自动拉起）
   • SolidWorks 插件 HTTP → http://127.0.0.1:8789/（供「插件日志」等；须先启动 SolidWorks 并加载插件）
   • CAXA 命令桥 → http://127.0.0.1:8791/（须先在 CAXA 中 CRXLOAD mycaxa.crx，见「CAXA 命令」页）
   • Vite + Electron 桌面窗（勿单独用浏览器开 localhost，除非 npm run dev:web+sw）
@@ -90,8 +44,6 @@ function Test-CaxaBridgePort {
     param([int]$Port = 8791)
     return Test-TcpPortListening -Port $Port
 }
-
-Start-PtoolsCommandBridgeIfNeeded
 
 $swPluginPort = 8789
 if (Test-TcpPortListening -Port $swPluginPort) {

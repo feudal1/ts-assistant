@@ -1,10 +1,12 @@
 export type RootTab =
   | "chat"
   | "workflowHall"
+  | "assemblyBom"
   | "partDrawing"
   | "partDrawingDimensions"
   | "mateAnnotation"
   | "topologyRegistry"
+  | "dimensionChange"
   | "partVersionTree"
   | "knowledgeGraph"
   | "todoTask"
@@ -22,10 +24,12 @@ export type RootTab =
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
   "workflowHall",
+  "assemblyBom",
   "partDrawing",
   "partDrawingDimensions",
   "mateAnnotation",
   "topologyRegistry",
+  "dimensionChange",
   "partVersionTree",
   "knowledgeGraph",
   "todoTask",
@@ -44,10 +48,12 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   chat: "AI 对话",
   workflowHall: "流程大厅",
+  assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
   partDrawingDimensions: "出图尺寸记录",
   mateAnnotation: "配合模板",
   topologyRegistry: "拓扑零件库",
+  dimensionChange: "尺寸变更规则",
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记图谱",
   todoTask: "待做任务",

@@ -2,6 +2,7 @@ import { getElectronApi } from "./electronApi";
 import type {
   PtoolsCommandBridgePayload,
   PtoolsCommandBridgeResult,
+  ShellRunResult,
 } from "./electronApiTypes";
 
 export type PtoolsBridgeRequestOptions = {
@@ -79,4 +80,17 @@ export async function ptoolsBridgeRequest(
   _options?: PtoolsBridgeRequestOptions,
 ): Promise<PtoolsCommandBridgeResult> {
   return rawPtoolsBridgeRequest(body);
+}
+
+/** Electron 桌面窗：后台启动 ptools 命令桥（8790） */
+export async function startPtoolsCommandBridge(): Promise<ShellRunResult> {
+  const api = getElectronApi()?.startPtoolsCommandBridge;
+  if (!api) {
+    return {
+      success: false,
+      message:
+        "仅 Electron 桌面窗可一键启动。请手动运行：cd my_python && python -m ptools.command_bridge_server",
+    };
+  }
+  return api();
 }

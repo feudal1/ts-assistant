@@ -1,5 +1,5 @@
 import type { AssemblyPartFileRow, PartDrawingRow } from "./partDrawingStatusTypes";
-import type { AssemblyRefreshRecordExportResult } from "./assemblyRefreshRecordTypes";
+import type { AssemblyRefreshRecordExportResult, AssemblyRefreshRecordQueryResult } from "./assemblyRefreshRecordTypes";
 import type { ExcelPreviewResult } from "./excelPreviewTypes";
 import type { BomWorkflowQueryResult, BomWorkflowUpdateResult } from "./bomWorkflowTypes";
 import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateIsCutResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
@@ -11,6 +11,10 @@ import type {
   TopologyPartCategorySummary,
   TopologyRegisteredPartRow,
 } from "./mateAnnotationTypes";
+import type {
+  DimensionChangeHitRow,
+  DimensionChangeRecordRow,
+} from "./dimensionChangeTypes";
 
 export type FileFilter = { name: string; extensions: string[] };
 
@@ -138,6 +142,10 @@ export type SwCommandBridgeResult = {
   topologyPartRows?: MateTemplatePartTopologyRow[];
   /** list_topology_registered_parts */
   topologyRegisteredParts?: TopologyRegisteredPartRow[];
+  /** list_dimension_change_records */
+  dimensionChangeRecords?: DimensionChangeRecordRow[];
+  /** check_dimension_changes */
+  dimensionChangeHits?: DimensionChangeHitRow[];
   /** export_topology_training_dataset */
   topologyTrainingExportPath?: string;
   /** sample_assembly_mate_point_cloud_preview：装配体各零件点云 */
@@ -311,6 +319,8 @@ export interface ElectronApi {
   ptoolsCommandBridge: (
     payload: PtoolsCommandBridgePayload,
   ) => Promise<PtoolsCommandBridgeResult>;
+  /** 后台启动 ptools 命令桥（python -m ptools.command_bridge_server） */
+  startPtoolsCommandBridge: () => Promise<ShellRunResult>;
   /** 经主进程执行 launch.json 对齐的 Shell 快捷命令（git、Jupyter 等） */
   runShellCommand: (request: ShellRunRequest) => Promise<ShellRunResult>;
   /** 经主进程 HTTP 调用 CAXA mycaxa CRX 命令桥（默认 127.0.0.1:8791） */
@@ -392,6 +402,15 @@ export interface ElectronApi {
     search?: string;
     limit?: number;
   }) => Promise<AssemblyRefreshRecordExportResult>;
+  queryAssemblyRefreshRecords: (options?: {
+    dbPath?: string;
+    search?: string;
+    limit?: number;
+  }) => Promise<AssemblyRefreshRecordQueryResult>;
+  copyFile: (options: {
+    sourcePath: string;
+    destPath: string;
+  }) => Promise<{ success: boolean; message: string; destPath?: string }>;
   /** 读取本地 .xlsx 首个工作表，供流程大厅等弹窗预览 */
   readExcelPreview: (options: {
     filePath: string;
@@ -400,6 +419,18 @@ export interface ElectronApi {
   /** 流程大厅：按 Excel 路径读 BOM 明细（E:\\my_data\\bom_workflow.db） */
   queryBomWorkflowByExcel: (options: {
     excelPath: string;
+    dbPath?: string;
+  }) => Promise<BomWorkflowQueryResult>;
+  queryBomWorkflowByAssembly: (options: {
+    assemblyPath: string;
+    exportType?: string;
+    dbPath?: string;
+  }) => Promise<BomWorkflowQueryResult>;
+  /** 单次打开 DB：按装配体 + 多种 exportType / Excel 路径查 BOM 明细 */
+  queryBomWorkflowDetail: (options: {
+    assemblyPath: string;
+    excelPaths?: string[];
+    exportTypes?: string[];
     dbPath?: string;
   }) => Promise<BomWorkflowQueryResult>;
   /** 流程大厅：从 Excel 导入/刷新 BOM 明细到数据库 */
