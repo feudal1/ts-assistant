@@ -77,6 +77,10 @@ function statusBadgeClass(status: string): string {
   return "part-drawn-badge part-drawn-badge--todo";
 }
 
+function rowHasSlddrw(r: PartDrawingRow): boolean {
+  return r.hasSlddrw?.trim() === "有SLDDRW";
+}
+
 type DiskReadApi = {
   readTextFile: (path: string) => Promise<string>;
   getPath: (name: "appData") => Promise<string>;
@@ -425,6 +429,55 @@ export default function PartDrawingStatusPage() {
           ),
         );
         showToast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [assemblyPath, showToast],
+  );
+
+  const handleSlddrwCellClick = useCallback(
+    async (r: PartDrawingRow, rowIndex: number) => {
+      if (!isSwBridgeAvailable()) {
+        showToast("无 SolidWorks 桥。请开插件 8789 或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。");
+        return;
+      }
+
+      setRowActionBusy(true);
+      setActiveRowIndex(rowIndex);
+      try {
+        if (!r.partPath?.trim()) {
+          showToast("无零件路径，请先刷新模型");
+          return;
+        }
+        const res = await swBridgeRequest(
+          {
+            action: "run_part_drawing_newdrw",
+            partName: r.partName,
+            partPath: r.partPath.trim(),
+            ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
+          },
+          { userInitiated: true },
+        );
+        if (!res.success) {
+          showToast(res.message || "newdrw 失败");
+          return;
+        }
+        const read = await swBridgeRequest(
+          { action: "read_part_drawing_status_latest" },
+          { userInitiated: true },
+        );
+        if (read.success && Array.isArray(read.partDrawingRows)) {
+          setRows((read.partDrawingRows ?? []).map((item) => normalizePartDrawingRow(item)));
+          setUpdatedAt(
+            typeof read.partDrawingSnapshotUpdatedAt === "number"
+              ? read.partDrawingSnapshotUpdatedAt
+              : Date.now(),
+          );
+        }
+        showToast(res.message || "newdrw 完成");
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : String(e));
+      } finally {
+        setRowActionBusy(false);
       }
     },
     [assemblyPath, showToast],
@@ -853,7 +906,7 @@ export default function PartDrawingStatusPage() {
           <button
             type="button"
             disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「装配体批量新建工程图」asm2newdrw（1067）一致：对 BOM 中每个钣金件打开零件并执行 newdrw"
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「装配体批量新建工程图」asm2newdrw（1067）一致：对 BOM 中每个钣金件（含已有 SLDDRW）打开零件并执行 newdrw"
             onClick={() =>
               void runBulkAsmRegisteredCommand(
                 "asm2newdrw",
@@ -1008,7 +1061,7 @@ export default function PartDrawingStatusPage() {
                   <th>零件名称</th>
                   <th>零件类型</th>
                   <th>展开尺寸</th>
-                  <th title="零件同目录是否存在同名 .slddrw">SLDDRW</th>
+                  <th title="点击执行 newdrw（已有 SLDDRW 时打开并更新工程图）">SLDDRW</th>
                   <th>工程图</th>
                   <th>展开</th>
                   <th>数量</th>
@@ -1062,7 +1115,26 @@ export default function PartDrawingStatusPage() {
                       <td>{r.partType}</td>
                       <td>{r.dimension}</td>
                       <td>
-                        <span className={statusBadgeClass(r.hasSlddrw)}>{r.hasSlddrw}</span>
+                        {isSwBridgeAvailable() ? (
+                          <button
+                            type="button"
+                            className={`${statusBadgeClass(r.hasSlddrw)} part-drawn-badge--clickable`}
+                            title={
+                              rowHasSlddrw(r)
+                                ? "执行 newdrw（已有 SLDDRW 时打开并更新工程图）"
+                                : "新建工程图 (newdrw)"
+                            }
+                            disabled={rowActionBusy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleSlddrwCellClick(r, i);
+                            }}
+                          >
+                            {r.hasSlddrw}
+                          </button>
+                        ) : (
+                          <span className={statusBadgeClass(r.hasSlddrw)}>{r.hasSlddrw}</span>
+                        )}
                       </td>
                       <td>
                         <span className={statusBadgeClass(r.engineeringDrawing)}>{r.engineeringDrawing}</span>

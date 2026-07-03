@@ -18,7 +18,9 @@ import CadCommandsPage from "./CadCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import TopologyRegistryPage from "./TopologyRegistryPage";
+import DimensionChangePage from "./DimensionChangePage";
 import WorkflowHallPage from "./WorkflowHallPage";
+import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
 import {
   ROOT_TAB_IDS,
@@ -120,6 +122,8 @@ export default function App() {
       <AiChatPage />
     ) : tab === "workflowHall" ? (
       <WorkflowHallPage />
+    ) : tab === "assemblyBom" ? (
+      <AssemblyBomPage />
     ) : tab === "partDrawing" ? (
       <PartDrawingStatusPage />
     ) : tab === "partDrawingDimensions" ? (
@@ -128,6 +132,8 @@ export default function App() {
       <MateAnnotationPage />
     ) : tab === "topologyRegistry" ? (
       <TopologyRegistryPage />
+    ) : tab === "dimensionChange" ? (
+      <DimensionChangePage />
     ) : tab === "partVersionTree" ? (
       <PartVersionTreePage />
     ) : tab === "knowledgeGraph" ? (

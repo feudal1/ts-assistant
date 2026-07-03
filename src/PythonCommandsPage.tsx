@@ -4,7 +4,12 @@ import {
   readAppCache,
   writeAppCache,
 } from "./appLocalCache";
-import { isPtoolsBridgeAvailable, ptoolsBridgeRequest } from "./ptoolsMcpClient";
+import { getElectronApi } from "./electronApi";
+import {
+  isPtoolsBridgeAvailable,
+  ptoolsBridgeRequest,
+  startPtoolsCommandBridge,
+} from "./ptoolsMcpClient";
 import type { PtoolsCommandBridgeResult } from "./electronApiTypes";
 import {
   PTOOLS_COMMANDS_MRU_CACHE_KEY,
@@ -39,6 +44,8 @@ export default function PythonCommandsPage() {
     null,
   );
   const [extraArgs, setExtraArgs] = useState<Record<string, string>>({});
+  const [startingBridge, setStartingBridge] = useState(false);
+  const canStartBridge = Boolean(getElectronApi()?.startPtoolsCommandBridge);
 
   useEffect(() => {
     void readAppCache(PTOOLS_COMMANDS_MRU_CACHE_KEY).then((raw) => {
@@ -79,6 +86,26 @@ export default function PythonCommandsPage() {
 
   useEffect(() => {
     void syncList();
+  }, [syncList]);
+
+  const handleStartBridge = useCallback(async () => {
+    setStartingBridge(true);
+    setSyncHint("正在启动 Python 服务…");
+    try {
+      const res = await startPtoolsCommandBridge();
+      if (res.success) {
+        await syncList();
+        setSyncHint(res.message);
+      } else {
+        setBridgeOk(false);
+        setSyncHint(res.message);
+      }
+    } catch (e) {
+      setBridgeOk(false);
+      setSyncHint(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStartingBridge(false);
+    }
   }, [syncList]);
 
   const ordered = useMemo(
@@ -186,6 +213,20 @@ export default function PythonCommandsPage() {
           <button type="button" className="btn" onClick={() => void syncList()}>
             同步列表
           </button>
+          {canStartBridge ? (
+            <button
+              type="button"
+              className="btn"
+              disabled={startingBridge || bridgeOk === true}
+              onClick={() => void handleStartBridge()}
+            >
+              {startingBridge
+                ? "启动中…"
+                : bridgeOk === true
+                  ? "服务已运行"
+                  : "启动 Python 服务"}
+            </button>
+          ) : null}
           <span className="toolbar-muted" style={{ fontSize: 13 }}>
             {bridgeOk === true ? "桥已连接" : bridgeOk === false ? "桥未连接" : "…"}
             {syncHint ? ` · ${syncHint}` : ""}
@@ -236,7 +277,9 @@ export default function PythonCommandsPage() {
               <tr>
                 <td colSpan={7} className="toolbar-muted">
                   {commands.length === 0
-                    ? "暂无数据。请启动 python -m ptools.command_bridge_server 后点「同步列表」（更新 Python 命令后重启命令桥或再点一次同步）。"
+                    ? canStartBridge
+                      ? "暂无数据。请点击「启动 Python 服务」，就绪后再点「同步列表」。"
+                      : "暂无数据。请启动 python -m ptools.command_bridge_server 后点「同步列表」（更新 Python 命令后重启命令桥或再点一次同步）。"
                     : "无匹配命令"}
                 </td>
               </tr>

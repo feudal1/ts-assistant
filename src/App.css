@@ -663,6 +663,22 @@ html.detached-window-orb #root {
   color: #a35a00;
 }
 
+.part-drawn-badge--clickable {
+  border: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+.part-drawn-badge--clickable:hover:not(:disabled) {
+  filter: brightness(0.95);
+  text-decoration: underline;
+}
+
+.part-drawn-badge--clickable:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
 .chat-shell {
   flex: 1;
   min-height: 0;
@@ -3246,6 +3262,95 @@ button.interrupt:hover:not(:disabled) {
 .topology-registry-empty-cell {
   color: #c9cdd4;
   font-style: italic;
+}
+
+.dimension-change-table th,
+.dimension-change-table td {
+  white-space: nowrap;
+}
+
+.dimension-change-table td.part-drawing-meta-path {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dimension-change-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: #f2f3f5;
+  color: #86909c;
+}
+
+.dimension-change-badge--on {
+  background: #e8ffea;
+  color: #00b42a;
+}
+
+.dimension-change-add-form {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.dimension-change-add-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px 16px;
+}
+
+.dimension-change-add-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: #4e5969;
+}
+
+.dimension-change-add-grid input,
+.dimension-change-add-grid select {
+  padding: 8px 10px;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.dimension-change-add-note {
+  grid-column: 1 / -1;
+}
+
+.dimension-change-add-actions {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dimension-change-hits {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #fff7e8;
+  border: 1px solid #ffcf8b;
+}
+
+.dimension-change-hits-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #d25f00;
+}
+
+.dimension-change-hits-list {
+  margin: 0;
+  padding-left: 18px;
+  color: #4e5969;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .mate-annotation-preview {
