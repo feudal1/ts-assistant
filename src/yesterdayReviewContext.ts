@@ -44,7 +44,22 @@ function formatGroupedSection<T extends { orderFolder: string }>(
     .join("\n\n");
 }
 
-export function formatYesterdayReviewForLlm(snapshot: YesterdayReviewSnapshot): string {
+export function formatYesterdayReviewForLlm(snapshot: YesterdayReviewSnapshot, dailyPopupOnly: boolean = false): string {
+  if (dailyPopupOnly) {
+    return [
+      `【昨日复盘】复盘区间：${snapshot.reviewPeriodLabel}`,
+      "",
+      formatTodoLines(snapshot.newTodoTasks, "## 5 天内未完成待做任务"),
+      "",
+      YESTERDAY_REVIEW_LLM_PERSONA,
+      "",
+      "请按上方「角色与语气」「输出结构」写「昨日复盘」Markdown 总结。内容要点：",
+      "1) 仅关注 5 天内仍未完成的待做任务；",
+      "2) 若无待做任务，如实说明区间内无待办事项，并在「今日优先」里给出建议；",
+      "3) 直接输出 Markdown 正文，不要用 ```markdown 代码块包裹。",
+    ].join("\n");
+  }
+
   const partLines = formatGroupedSection(
     snapshot.newPartDrawingRows,
     "新增出图/尺寸",

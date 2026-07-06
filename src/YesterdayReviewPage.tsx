@@ -148,7 +148,7 @@ export default function YesterdayReviewPage({
     setAiWorking(true);
     setStatus("AI 总结生成中…");
     try {
-      const prompt = formatYesterdayReviewForLlm(snapshot);
+      const prompt = formatYesterdayReviewForLlm(snapshot, autoSummarize);
       const reply = await requestAssistantReply([], prompt, {
         plainCompletion: true,
         noMemoryInject: true,
@@ -165,7 +165,7 @@ export default function YesterdayReviewPage({
     } finally {
       setAiWorking(false);
     }
-  }, [snapshot]);
+  }, [snapshot, autoSummarize]);
 
   useEffect(() => {
     void loadSnapshot(reviewDate, includeToday);
@@ -231,81 +231,83 @@ export default function YesterdayReviewPage({
 
       <p className="toolbar-muted yesterday-review-status">{status}</p>
 
-      <div className="yesterday-review-grid">
-        <section className="yesterday-review-panel">
-          <h3>新增出图/尺寸（{totals.parts}）</h3>
-          <OrderFolderGroupedPanel
-            rows={snapshot?.newPartDrawingRows ?? []}
-            sectionLabel="新增出图/尺寸"
-            emptyText="无记录（仅统计订单/散件/打包机文件夹内）"
-            getItemKey={(row, idx) => `${row.filePath}-${idx}`}
-            renderItem={(row) => (
-              <>
-                <strong>{row.partName || "（未命名）"}</strong>
-                <span>{row.category || "未分类"}</span>
-                <span>{row.specDimension || "—"}</span>
-                <span className="toolbar-muted">{row.createdAt}</span>
-              </>
-            )}
-          />
-        </section>
+      {!autoSummarize && (
+        <div className="yesterday-review-grid">
+          <section className="yesterday-review-panel">
+            <h3>新增出图/尺寸（{totals.parts}）</h3>
+            <OrderFolderGroupedPanel
+              rows={snapshot?.newPartDrawingRows ?? []}
+              sectionLabel="新增出图/尺寸"
+              emptyText="无记录（仅统计订单/散件/打包机文件夹内）"
+              getItemKey={(row, idx) => `${row.filePath}-${idx}`}
+              renderItem={(row) => (
+                <>
+                  <strong>{row.partName || "（未命名）"}</strong>
+                  <span>{row.category || "未分类"}</span>
+                  <span>{row.specDimension || "—"}</span>
+                  <span className="toolbar-muted">{row.createdAt}</span>
+                </>
+              )}
+            />
+          </section>
 
-        <section className="yesterday-review-panel">
-          <h3>新增拓扑零件（{totals.topo}）</h3>
-          <OrderFolderGroupedPanel
-            rows={snapshot?.newTopologyParts ?? []}
-            sectionLabel="新增拓扑零件"
-            emptyText="无记录（仅统计订单/散件/打包机文件夹内）"
-            getItemKey={(row, idx) => `${row.filePath}-${idx}`}
-            renderItem={(row) => (
-              <>
-                <strong>{row.partName || "（未命名）"}</strong>
-                <span className="yesterday-review-path">{row.filePath || "—"}</span>
-                <span className="toolbar-muted">{row.createdAt}</span>
-              </>
-            )}
-          />
-        </section>
+          <section className="yesterday-review-panel">
+            <h3>新增拓扑零件（{totals.topo}）</h3>
+            <OrderFolderGroupedPanel
+              rows={snapshot?.newTopologyParts ?? []}
+              sectionLabel="新增拓扑零件"
+              emptyText="无记录（仅统计订单/散件/打包机文件夹内）"
+              getItemKey={(row, idx) => `${row.filePath}-${idx}`}
+              renderItem={(row) => (
+                <>
+                  <strong>{row.partName || "（未命名）"}</strong>
+                  <span className="yesterday-review-path">{row.filePath || "—"}</span>
+                  <span className="toolbar-muted">{row.createdAt}</span>
+                </>
+              )}
+            />
+          </section>
 
-        <section className="yesterday-review-panel yesterday-review-panel--workflow">
-          <h3>流程大厅 · 状态变化（{totals.workflow}）</h3>
-          <OrderFolderGroupedPanel
-            rows={snapshot?.newWorkflowStatusChanges ?? []}
-            sectionLabel="状态变化"
-            emptyText="无记录（仅统计订单/散件/打包机文件夹内）"
-            getItemKey={(row, idx) => `${row.orderFolder}-${row.partName}-${row.changedAt}-${idx}`}
-            renderItem={(row) => (
-              <>
-                <strong>
-                  {row.partName || "（未命名）"}
-                  {row.categoryGroup ? ` · ${row.categoryGroup}` : ""}
-                </strong>
-                <span>{row.productionStatus || "—"}</span>
-                <span className="toolbar-muted">{row.changedAt}</span>
-              </>
-            )}
-          />
-        </section>
+          <section className="yesterday-review-panel yesterday-review-panel--workflow">
+            <h3>流程大厅 · 状态变化（{totals.workflow}）</h3>
+            <OrderFolderGroupedPanel
+              rows={snapshot?.newWorkflowStatusChanges ?? []}
+              sectionLabel="状态变化"
+              emptyText="无记录（仅统计订单/散件/打包机文件夹内）"
+              getItemKey={(row, idx) => `${row.orderFolder}-${row.partName}-${row.changedAt}-${idx}`}
+              renderItem={(row) => (
+                <>
+                  <strong>
+                    {row.partName || "（未命名）"}
+                    {row.categoryGroup ? ` · ${row.categoryGroup}` : ""}
+                  </strong>
+                  <span>{row.productionStatus || "—"}</span>
+                  <span className="toolbar-muted">{row.changedAt}</span>
+                </>
+              )}
+            />
+          </section>
 
-        <section className="yesterday-review-panel">
-          <h3>5 天内未完成待做（{totals.newTodos}）</h3>
-          {!snapshot?.newTodoTasks.length ? (
-            <p className="toolbar-muted">无未完成项</p>
-          ) : (
-            <ul className="yesterday-review-list">
-              {snapshot.newTodoTasks.map((task) => (
-                <li key={task.id}>
-                  <strong>{task.title}</strong>
-                  {task.note ? <span>{task.note}</span> : null}
-                  <span className="toolbar-muted">
-                    {new Date(task.createdAt).toLocaleString()}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+          <section className="yesterday-review-panel">
+            <h3>5 天内未完成待做（{totals.newTodos}）</h3>
+            {!snapshot?.newTodoTasks.length ? (
+              <p className="toolbar-muted">无未完成项</p>
+            ) : (
+              <ul className="yesterday-review-list">
+                {snapshot.newTodoTasks.map((task) => (
+                  <li key={task.id}>
+                    <strong>{task.title}</strong>
+                    {task.note ? <span>{task.note}</span> : null}
+                    <span className="toolbar-muted">
+                      {new Date(task.createdAt).toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
 
       <section className="yesterday-review-summary-panel">
         <h3>AI 总结</h3>

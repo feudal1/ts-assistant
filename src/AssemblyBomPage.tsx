@@ -10,8 +10,13 @@ import {
   type AssemblyBomListRow,
 } from "./assemblyBomApi";
 import { ASSEMBLY_REFRESH_RECORD_DB_PATH } from "./assemblyRefreshRecordPaths";
+import type { BomWorkflowItem, BomWorkflowItemChild } from "./bomWorkflowTypes";
 import { getElectronApi } from "./electronApi";
 import { isSwBridgeAvailable } from "./swMcpClient";
+
+function bomItemRowKey(item: Pick<BomWorkflowItem, "categoryGroup" | "partName">): string {
+  return `${item.categoryGroup}::${item.partName}`;
+}
 
 function formatTimeText(raw: string | number | undefined): string {
   if (raw == null || raw === "") return "—";
@@ -34,6 +39,11 @@ type DetailState = {
   detail: AssemblyBomDetail | null;
 };
 
+type ChildTableView = {
+  parentName: string;
+  children: BomWorkflowItemChild[];
+};
+
 export default function AssemblyBomPage() {
   const [rows, setRows] = useState<AssemblyBomListRow[]>([]);
   const [hint, setHint] = useState("加载中…");
@@ -42,6 +52,20 @@ export default function AssemblyBomPage() {
   const [busyAssemblyPath, setBusyAssemblyPath] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [detailState, setDetailState] = useState<DetailState | null>(null);
+  const [expandedBomKeys, setExpandedBomKeys] = useState<Set<string>>(() => new Set());
+  const [childTableView, setChildTableView] = useState<ChildTableView | null>(null);
+
+  const toggleBomRowExpanded = useCallback((key: string) => {
+    setExpandedBomKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -66,6 +90,8 @@ export default function AssemblyBomPage() {
   }, [refresh]);
 
   const openDetail = useCallback(async (row: AssemblyBomListRow) => {
+    setExpandedBomKeys(new Set());
+    setChildTableView(null);
     setDetailState({ row, loading: true, error: null, detail: null });
     try {
       const detail = await loadAssemblyBomDetail(row);
@@ -142,7 +168,10 @@ export default function AssemblyBomPage() {
     [showToast],
   );
 
-  const closeDetail = useCallback(() => setDetailState(null), []);
+  const closeDetail = useCallback(() => {
+    setDetailState(null);
+    setChildTableView(null);
+  }, []);
 
   const runExport = useCallback(
     async (row: AssemblyBomListRow) => {
@@ -201,6 +230,66 @@ export default function AssemblyBomPage() {
   }, [showToast]);
 
   const countLabel = useMemo(() => `${rows.length} 个装配体`, [rows.length]);
+
+  const renderBomChildRow = (child: BomWorkflowItemChild, parentKey: string, index: number) => (
+    <tr key={`${parentKey}-child-${index}-${child.partName}`} className="workflow-bom-child-row">
+      <td style={{ paddingLeft: 28, color: "#666" }}>{child.categoryGroup || "—"}</td>
+      <td style={{ paddingLeft: 28 }}>{child.partName}</td>
+      <td>{child.quantity}</td>
+      <td>{child.dimension || "—"}</td>
+      <td>{child.paintStatus || "—"}</td>
+      <td>{child.paintColor || "—"}</td>
+    </tr>
+  );
+
+  const renderBomItemRows = (items: BomWorkflowItem[]) =>
+    items.flatMap((item) => {
+      const rowKey = bomItemRowKey(item);
+      const childList = item.children ?? [];
+      const canExpand = childList.length > 0;
+      const expanded = canExpand && expandedBomKeys.has(rowKey);
+      const mainRow = (
+        <tr key={item.id || `${item.rowIndex}-${item.partName}`}>
+          <td>{item.categoryGroup || "—"}</td>
+          <td>
+            {canExpand ? (
+              <>
+                <button
+                  type="button"
+                  className="btn-link workflow-bom-expand-btn"
+                  title={`展开 ${childList.length} 个子件`}
+                  onClick={() => toggleBomRowExpanded(rowKey)}
+                >
+                  {expanded ? "▾" : "▸"}
+                </button>
+                {" "}
+                <button
+                  type="button"
+                  className="btn-link workflow-bom-child-table-link"
+                  title={`查看 ${childList.length} 个子件明细`}
+                  onClick={() => setChildTableView({ parentName: item.partName, children: childList })}
+                >
+                  {item.partName}
+                </button>
+                <span className="toolbar-muted" style={{ marginLeft: 6, fontSize: 12 }}>
+                  ({childList.length})
+                </span>
+              </>
+            ) : (
+              item.partName
+            )}
+          </td>
+          <td>{item.quantity}</td>
+          <td>{item.dimension || "—"}</td>
+          <td>{item.paintStatus || "—"}</td>
+          <td>{item.paintColor || "—"}</td>
+        </tr>
+      );
+      if (!expanded) {
+        return [mainRow];
+      }
+      return [mainRow, ...childList.map((child, index) => renderBomChildRow(child, rowKey, index))];
+    });
 
   return (
     <div className="workflow-shell">
@@ -273,8 +362,16 @@ export default function AssemblyBomPage() {
                       )}
                     </td>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{row.assemblyName || "—"}</div>
-                      <code style={{ fontSize: 11, wordBreak: "break-all", color: "#666" }}>
+                      <button
+                        type="button"
+                        className="btn-link workflow-bom-child-table-link"
+                        style={{ fontWeight: 600 }}
+                        title="查看 BOM 明细"
+                        onClick={() => void openDetail(row)}
+                      >
+                        {row.assemblyName || "—"}
+                      </button>
+                      <code style={{ fontSize: 11, wordBreak: "break-all", color: "#666", display: "block" }}>
                         {row.assemblyPath}
                       </code>
                     </td>
@@ -419,6 +516,48 @@ export default function AssemblyBomPage() {
               <div className="empty-hint" style={{ padding: 24 }}>
                 {detailState.error}
               </div>
+            ) : childTableView ? (
+              <div className="workflow-excel-preview-table-wrap">
+                <div style={{ padding: "8px 12px 0", display: "flex", alignItems: "center", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setChildTableView(null)}
+                  >
+                    ← 返回主表
+                  </button>
+                  <span style={{ fontWeight: 600 }}>
+                    {childTableView.parentName}
+                  </span>
+                  <span className="toolbar-muted" style={{ fontSize: 13 }}>
+                    共 {childTableView.children.length} 个子件
+                  </span>
+                </div>
+                <table className="workflow-table workflow-excel-preview-table workflow-bom-preview-table">
+                  <thead>
+                    <tr>
+                      <th>生产类型</th>
+                      <th>零件号</th>
+                      <th>数量</th>
+                      <th>尺寸</th>
+                      <th>喷漆</th>
+                      <th>颜色</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {childTableView.children.map((child, index) => (
+                      <tr key={`child-${index}-${child.partName}`}>
+                        <td>{child.categoryGroup || "—"}</td>
+                        <td>{child.partName}</td>
+                        <td>{child.quantity}</td>
+                        <td>{child.dimension || "—"}</td>
+                        <td>{child.paintStatus || "—"}</td>
+                        <td>{child.paintColor || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : detailState.detail && detailState.detail.items.length > 0 ? (
               <div className="workflow-excel-preview-table-wrap">
                 <table className="workflow-table workflow-excel-preview-table workflow-bom-preview-table">
@@ -433,16 +572,7 @@ export default function AssemblyBomPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {detailState.detail.items.map((item) => (
-                      <tr key={item.id || `${item.rowIndex}-${item.partName}`}>
-                        <td>{item.categoryGroup || "—"}</td>
-                        <td>{item.partName}</td>
-                        <td>{item.quantity}</td>
-                        <td>{item.dimension || "—"}</td>
-                        <td>{item.paintStatus || "—"}</td>
-                        <td>{item.paintColor || "—"}</td>
-                      </tr>
-                    ))}
+                    {renderBomItemRows(detailState.detail.items)}
                   </tbody>
                 </table>
               </div>

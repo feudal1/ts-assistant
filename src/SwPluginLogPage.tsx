@@ -1,8 +1,51 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import type { ShellRunResult } from "./electronApiTypes";
 import { SHELL_COMMAND_ROWS } from "./shellCommandRegistry";
 import { fetchSwPluginHostInfo, swPluginRuntimeLogGetUrl } from "./swMcpClient";
+
+function splitLogLines(text: string): string[] {
+  if (!text) return [];
+  return text.split(/\r?\n/);
+}
+
+function countLineMatches(lines: string[], query: string): number[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const hits: number[] = [];
+  lines.forEach((line, index) => {
+    if (line.toLowerCase().includes(q)) hits.push(index);
+  });
+  return hits;
+}
+
+function highlightLine(line: string, query: string, active: boolean) {
+  const q = query.trim();
+  if (!q) return line;
+  const lowerLine = line.toLowerCase();
+  const lowerQ = q.toLowerCase();
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let hit = lowerLine.indexOf(lowerQ, cursor);
+  while (hit >= 0) {
+    if (hit > cursor) parts.push(line.slice(cursor, hit));
+    parts.push(
+      <mark
+        key={`${hit}-${cursor}`}
+        style={{
+          background: active ? "#ffd666" : "#ffe58f",
+          padding: 0,
+        }}
+      >
+        {line.slice(hit, hit + q.length)}
+      </mark>,
+    );
+    cursor = hit + q.length;
+    hit = lowerLine.indexOf(lowerQ, cursor);
+  }
+  if (cursor < line.length) parts.push(line.slice(cursor));
+  return parts.length > 0 ? parts : line;
+}
 
 const SW_PLUGIN_HOT_RELOAD = SHELL_COMMAND_ROWS.find(
   (r) => r.id === "sw-plugin-hot-reload",
@@ -34,11 +77,50 @@ export default function SwPluginLogPage() {
     null,
   );
   const [openingSlotFolder, setOpeningSlotFolder] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [matchCursor, setMatchCursor] = useState(0);
+  const [onlyMatchingLines, setOnlyMatchingLines] = useState(false);
   const bottomRef = useRef<HTMLPreElement>(null);
+  const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   /** HTTP 连通状态：仅在 true↔false 切换时更新 hint，轮询不中断 */
   const httpUpRef = useRef<boolean | null>(null);
 
   const logUrl = useMemo(() => swPluginRuntimeLogGetUrl(), []);
+
+  const logLines = useMemo(() => splitLogLines(text), [text]);
+  const matchLineIndices = useMemo(
+    () => countLineMatches(logLines, searchQuery),
+    [logLines, searchQuery],
+  );
+  const activeMatchLine =
+    matchLineIndices.length > 0
+      ? matchLineIndices[((matchCursor % matchLineIndices.length) + matchLineIndices.length) % matchLineIndices.length]
+      : -1;
+
+  const visibleLineEntries = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!onlyMatchingLines || !q) {
+      return logLines.map((line, index) => ({ line, index }));
+    }
+    return matchLineIndices.map((index) => ({ line: logLines[index] ?? "", index }));
+  }, [logLines, matchLineIndices, onlyMatchingLines, searchQuery]);
+
+  const gotoMatch = useCallback(
+    (direction: 1 | -1) => {
+      if (matchLineIndices.length === 0) return;
+      setMatchCursor((prev) => {
+        const len = matchLineIndices.length;
+        const next = (prev + direction + len) % len;
+        const lineIndex = matchLineIndices[next] ?? -1;
+        window.requestAnimationFrame(() => {
+          const el = lineRefs.current.get(lineIndex);
+          el?.scrollIntoView({ block: "center", behavior: "smooth" });
+        });
+        return next;
+      });
+    },
+    [matchLineIndices],
+  );
 
   const markHttpDown = useCallback((message: string) => {
     if (httpUpRef.current === false) return;
@@ -258,10 +340,24 @@ export default function SwPluginLogPage() {
   }, [load, pollMs]);
 
   useEffect(() => {
+    if (searchQuery.trim()) {
+      setMatchCursor(0);
+    }
+  }, [searchQuery, text]);
+
+  useEffect(() => {
+    if (searchQuery.trim() && matchLineIndices.length > 0) {
+      const lineIndex = matchLineIndices[0] ?? -1;
+      window.requestAnimationFrame(() => {
+        const el = lineRefs.current.get(lineIndex);
+        el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      });
+      return;
+    }
     const el = bottomRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [text]);
+  }, [text, searchQuery, matchLineIndices]);
 
   return (
     <div className="workflow-shell">
@@ -312,6 +408,53 @@ export default function SwPluginLogPage() {
           >
             复制日志
           </button>
+          <label className="toolbar-muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            查找
+            <input
+              type="search"
+              value={searchQuery}
+              placeholder="关键字…"
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  gotoMatch(e.shiftKey ? -1 : 1);
+                }
+              }}
+              style={{ width: 160 }}
+            />
+          </label>
+          {searchQuery.trim() ? (
+            <>
+              <span className="toolbar-muted">
+                {matchLineIndices.length > 0
+                  ? `${matchCursor + 1}/${matchLineIndices.length} 行`
+                  : "无匹配"}
+              </span>
+              <button
+                type="button"
+                disabled={matchLineIndices.length === 0}
+                onClick={() => gotoMatch(-1)}
+              >
+                上一处
+              </button>
+              <button
+                type="button"
+                disabled={matchLineIndices.length === 0}
+                onClick={() => gotoMatch(1)}
+              >
+                下一处
+              </button>
+              <label className="toolbar-muted" style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                <input
+                  type="checkbox"
+                  checked={onlyMatchingLines}
+                  onChange={(e) => setOnlyMatchingLines(e.target.checked)}
+                />
+                仅匹配行
+              </label>
+            </>
+          ) : null}
           <button
             type="button"
             disabled={clearing}
@@ -378,7 +521,28 @@ export default function SwPluginLogPage() {
               background: "#fafafa",
             }}
           >
-            {text || "（暂无内容；插件加载后执行的命令会向日志追加 Console 输出。）"}
+            {visibleLineEntries.length > 0 ? (
+              visibleLineEntries.map(({ line, index }) => (
+                <div
+                  key={`log-line-${index}`}
+                  ref={(el) => {
+                    if (el) lineRefs.current.set(index, el);
+                    else lineRefs.current.delete(index);
+                  }}
+                  style={{
+                    background:
+                      index === activeMatchLine ? "rgba(255, 214, 102, 0.35)" : undefined,
+                  }}
+                >
+                  {highlightLine(line, searchQuery, index === activeMatchLine)}
+                  {index < logLines.length - 1 ? "\n" : null}
+                </div>
+              ))
+            ) : (
+              searchQuery.trim()
+                ? `（无匹配「${searchQuery}」；可取消「仅匹配行」查看全文）`
+                : "（暂无内容；插件加载后执行的命令会向日志追加 Console 输出。）"
+            )}
           </pre>
         </div>
       </section>

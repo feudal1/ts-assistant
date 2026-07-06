@@ -2189,6 +2189,20 @@ button.interrupt:hover:not(:disabled) {
   white-space: normal;
 }
 
+.workflow-bom-child-table-link {
+  color: #1677ff;
+  text-decoration: underline;
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+}
+
+.workflow-bom-child-table-link:hover {
+  color: #4096ff;
+}
+
 .workflow-bom-row--produced {
   background: #f0fdf4;
 }
