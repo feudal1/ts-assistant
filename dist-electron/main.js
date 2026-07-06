@@ -2591,6 +2591,24 @@ function ensureBomWorkflowSchema(db) {
   db.run(
     `CREATE INDEX IF NOT EXISTS idx_beisl_export_part ON bom_export_item_status_log(export_id, part_name, category_group);`
   );
+  db.run(`
+    CREATE TABLE IF NOT EXISTS bom_export_item_children (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      export_id INTEGER NOT NULL,
+      parent_part_name TEXT NOT NULL,
+      row_index INTEGER NOT NULL DEFAULT 0,
+      part_name TEXT NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1,
+      dimension TEXT,
+      category_group TEXT NOT NULL DEFAULT '',
+      paint_status TEXT,
+      paint_color TEXT,
+      FOREIGN KEY(export_id) REFERENCES bom_exports(id) ON DELETE CASCADE
+    );
+  `);
+  db.run(
+    `CREATE INDEX IF NOT EXISTS idx_beic_export_parent ON bom_export_item_children(export_id, parent_part_name);`
+  );
   if (!bomWorkflowColumnExists(db, "production_status")) {
     db.run(`ALTER TABLE bom_export_items ADD COLUMN production_status TEXT NOT NULL DEFAULT '未提交'`);
   }
@@ -2752,6 +2770,39 @@ function readBomExportByAssemblyPath(db, assemblyPath, exportType) {
     exportedAt: String(v[5] ?? "")
   };
 }
+function readBomItemChildrenByExportId(db, exportId) {
+  const map = /* @__PURE__ */ new Map();
+  const result = db.exec(
+    `SELECT parent_part_name, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color
+     FROM bom_export_item_children
+     WHERE export_id = ${Math.floor(exportId)}
+     ORDER BY parent_part_name, row_index`
+  );
+  if (!result.length) {
+    return map;
+  }
+  const cols = result[0].columns;
+  for (const row of result[0].values) {
+    const v = row;
+    const get = (name) => {
+      const idx = cols.indexOf(name);
+      return idx >= 0 ? v[idx] : "";
+    };
+    const parentPartName = String(get("parent_part_name") ?? "");
+    const child = {
+      partName: String(get("part_name") ?? ""),
+      quantity: Number(get("quantity") ?? 1) || 1,
+      dimension: String(get("dimension") ?? ""),
+      categoryGroup: String(get("category_group") ?? ""),
+      paintStatus: String(get("paint_status") ?? ""),
+      paintColor: String(get("paint_color") ?? "")
+    };
+    const bucket = map.get(parentPartName) ?? [];
+    bucket.push(child);
+    map.set(parentPartName, bucket);
+  }
+  return map;
+}
 function readBomItemsByExportId(db, exportId) {
   const hasLegacy = bomWorkflowColumnExists(db, "is_produced");
   const selectCols = hasLegacy ? "id, export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status, is_produced" : "id, export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status";
@@ -2765,6 +2816,7 @@ function readBomItemsByExportId(db, exportId) {
   }
   const cols = result[0].columns;
   const historyMap = loadStatusHistoryMap(db, exportId);
+  const childrenMap = readBomItemChildrenByExportId(db, exportId);
   const items = result[0].values.map((row) => {
     const v = row;
     const get = (name) => {
@@ -2779,6 +2831,7 @@ function readBomItemsByExportId(db, exportId) {
     if (hasLegacy) {
       rowRecord.is_produced = get("is_produced");
     }
+    const children = childrenMap.get(partName) ?? [];
     return {
       id: Number(get("id") ?? 0),
       exportId: Number(get("export_id") ?? 0),
@@ -2790,7 +2843,9 @@ function readBomItemsByExportId(db, exportId) {
       paintStatus: String(get("paint_status") ?? ""),
       paintColor: String(get("paint_color") ?? ""),
       productionStatus: readBomItemProductionStatus(rowRecord, categoryGroup),
-      statusHistory: historyMap.get(bomItemKey(partName, categoryGroup)) ?? []
+      statusHistory: historyMap.get(bomItemKey(partName, categoryGroup)) ?? [],
+      children: children.length > 0 ? children : void 0,
+      childCount: children.length > 0 ? children.length : void 0
     };
   });
   return sortBomWorkflowItems(items);

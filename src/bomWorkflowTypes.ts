@@ -26,6 +26,15 @@ export type BomWorkflowExport = {
   exportedAt: string;
 };
 
+export type BomWorkflowItemChild = {
+  partName: string;
+  quantity: number;
+  dimension: string;
+  categoryGroup: string;
+  paintStatus: string;
+  paintColor: string;
+};
+
 export type BomWorkflowItem = {
   id: number;
   exportId: number;
@@ -37,6 +46,9 @@ export type BomWorkflowItem = {
   paintStatus: string;
   paintColor: string;
   productionStatus: string;
+  /** 组合件 / 喷漆子装配体内部子件（主表不展开，UI 可点开） */
+  children?: BomWorkflowItemChild[];
+  childCount?: number;
   /** 按时间倒序：何时变更为何状态 */
   statusHistory: BomWorkflowStatusLogEntry[];
 };
