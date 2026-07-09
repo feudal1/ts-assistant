@@ -160,6 +160,79 @@ function computeBounds(layers: MatePointCloudLayer[]): Bounds {
   };
 }
 
+/** 最大渲染点数，超出则按比例抽样 */
+const MAX_RENDER_POINTS = 15000;
+
+function drawBoundingBox(
+  ctx: CanvasRenderingContext2D,
+  points: Point3[],
+  bounds: Bounds,
+  view: ViewState,
+  width: number,
+  height: number,
+  color: string,
+  alpha: number,
+) {
+  if (points.length === 0) return;
+
+  // 计算包围盒
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (const p of points) {
+    minX = Math.min(minX, p[0]);
+    minY = Math.min(minY, p[1]);
+    minZ = Math.min(minZ, p[2]);
+    maxX = Math.max(maxX, p[0]);
+    maxY = Math.max(maxY, p[1]);
+    maxZ = Math.max(maxZ, p[2]);
+  }
+
+  const pad = 24;
+  const baseScale = (Math.min(width, height) - pad * 2) / bounds.span;
+  const scale = baseScale * view.zoom;
+
+  // 包围盒的8个角点
+  const corners: Point3[] = [
+    [minX, minY, minZ],
+    [maxX, minY, minZ],
+    [minX, maxY, minZ],
+    [maxX, maxY, minZ],
+    [minX, minY, maxZ],
+    [maxX, minY, maxZ],
+    [minX, maxY, maxZ],
+    [maxX, maxY, maxZ],
+  ];
+
+  // 投影角点
+  const projected = corners.map(p => {
+    const local: Point3 = [p[0] - bounds.cx, p[1] - bounds.cy, p[2] - bounds.cz];
+    const [rx, ry] = quatApply(view.quat, local);
+    return {
+      sx: width / 2 + rx * scale + view.panX,
+      sy: height / 2 - ry * scale + view.panY,
+    };
+  });
+
+  // 绘制包围盒边框（12条边）
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+
+  const edges = [
+    [0, 1], [1, 3], [3, 2], [2, 0], // 底面
+    [4, 5], [5, 7], [7, 6], [6, 4], // 顶面
+    [0, 4], [1, 5], [2, 6], [3, 7], // 连接边
+  ];
+
+  ctx.beginPath();
+  for (const [i, j] of edges) {
+    ctx.moveTo(projected[i].sx, projected[i].sy);
+    ctx.lineTo(projected[j].sx, projected[j].sy);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
 function drawPointCloud(
   ctx: CanvasRenderingContext2D,
   layers: MatePointCloudLayer[],
@@ -176,57 +249,90 @@ function drawPointCloud(
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
 
-  type DrawItem = {
-    sx: number;
-    sy: number;
-    depth: number;
+  // 统计总点数，必要时按比例抽样
+  let totalPoints = 0;
+  for (const layer of layers) totalPoints += layer.points.length;
+
+  type LayerDraw = {
     color: string;
     radius: number;
     alpha: number;
-    registeredOnly: boolean;
+    projected: { sx: number; sy: number }[];
   };
 
-  const items: DrawItem[] = [];
+  const layerDraws: LayerDraw[] = [];
+  const sampleRate = totalPoints > MAX_RENDER_POINTS ? MAX_RENDER_POINTS / totalPoints : 1;
 
   for (const layer of layers) {
-    const baseR = layer.registeredOnly
-      ? 2.2
-      : layer.muted
-        ? 1.6
-        : layer.points.length <= 48
-          ? 3
-          : 2.2;
-    const baseAlpha = layer.muted ? (layer.registeredOnly ? 0.95 : 0.5) : 0.92;
+    const baseR = layer.muted ? 2.0 : layer.points.length <= 48 ? 3 : 2.2;
+    const baseAlpha = layer.muted ? 0.72 : 0.88;
+    const projected: { sx: number; sy: number }[] = [];
 
-    for (const p of layer.points) {
+    const pts = layer.points;
+    const step = sampleRate < 1 ? Math.max(1, Math.floor(1 / sampleRate)) : 1;
+    for (let i = 0; i < pts.length; i += step) {
+      const p = pts[i];
       const local: Point3 = [p[0] - bounds.cx, p[1] - bounds.cy, p[2] - bounds.cz];
-      const [rx, ry, rz] = quatApply(view.quat, local);
-      items.push({
+      const [rx, ry] = quatApply(view.quat, local);
+      projected.push({
         sx: width / 2 + rx * scale + view.panX,
         sy: height / 2 - ry * scale + view.panY,
-        depth: rz,
+      });
+    }
+
+    if (projected.length > 0) {
+      layerDraws.push({
         color: layer.color,
         radius: baseR,
         alpha: baseAlpha,
-        registeredOnly: layer.registeredOnly === true,
+        projected,
       });
     }
   }
 
-  items.sort((a, b) => a.depth - b.depth);
-
-  for (const item of items) {
-    const depthFactor = 0.72 + 0.28 * (1 / (1 + Math.exp(-item.depth / (bounds.span * 0.08))));
-    ctx.globalAlpha = item.alpha * depthFactor;
-    ctx.fillStyle = item.registeredOnly ? REGISTERED_ONLY_COLOR : item.color;
-    ctx.beginPath();
-    ctx.arc(item.sx, item.sy, item.radius, 0, Math.PI * 2);
-    ctx.fill();
-    if (item.registeredOnly) {
-      ctx.strokeStyle = REGISTERED_ONLY_STROKE;
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
+  // 先绘制包围盒（在点云下方）- 为每个零件单独绘制
+  for (const layer of layers) {
+    if (layer.componentPoints && layer.componentPoints.length > 0) {
+      for (const compPoints of layer.componentPoints) {
+        if (compPoints.length > 0) {
+          drawBoundingBox(
+            ctx,
+            compPoints,
+            bounds,
+            view,
+            width,
+            height,
+            layer.color,
+            layer.muted ? 0.5 : 0.7,
+          );
+        }
+      }
+    } else if (layer.points.length > 0) {
+      // 回退：如果没有 componentPoints，使用整体 points
+      drawBoundingBox(
+        ctx,
+        layer.points,
+        bounds,
+        view,
+        width,
+        height,
+        layer.color,
+        layer.muted ? 0.5 : 0.7,
+      );
     }
+  }
+
+  // 批量渲染：同色点合并为一个 path，一次 fill
+  const twoPi = Math.PI * 2;
+  for (const ld of layerDraws) {
+    ctx.globalAlpha = ld.alpha;
+    ctx.fillStyle = ld.color;
+    ctx.beginPath();
+    for (const pt of ld.projected) {
+      ctx.moveTo(pt.sx + ld.radius, pt.sy);
+      ctx.arc(pt.sx, pt.sy, ld.radius, 0, twoPi);
+    }
+    ctx.fill();
   }
 
   ctx.globalAlpha = 1;
@@ -411,7 +517,7 @@ export default function MatePointCloudViewer({
         {hasFullAssembly && unregisteredLayer ? (
           <li>
             <span className="mate-annotation-legend-swatch" style={{ background: BACKGROUND_COLOR }} />
-            未注册零件（{unregisteredLayer.points.length} 点）
+            未入库零件（{unregisteredLayer.points.length} 点）
           </li>
         ) : null}
         {hasFullAssembly && registeredOnlyLayer ? (

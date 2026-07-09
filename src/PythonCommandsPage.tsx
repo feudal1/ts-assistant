@@ -84,9 +84,10 @@ export default function PythonCommandsPage() {
     }
   }, []);
 
-  useEffect(() => {
-    void syncList();
-  }, [syncList]);
+  // 页面打开时不自动同步；用户手动点「同步列表」或「启动 Python 服务」后再连接
+  // useEffect(() => {
+  //   void syncList();
+  // }, [syncList]);
 
   const handleStartBridge = useCallback(async () => {
     setStartingBridge(true);
@@ -158,29 +159,8 @@ export default function PythonCommandsPage() {
     [extraArgs],
   );
 
-  if (!isPtoolsBridgeAvailable()) {
-    return (
-      <div className="workflow-shell">
-        <p className="toolbar-muted">
-          需要 Electron 暴露 <code>ptoolsCommandBridge</code>，或配置{" "}
-          <code>VITE_PTOOLS_BRIDGE_URL</code> / <code>VITE_CHAT_API_URL</code>
-          ，并先在本机启动 Python 命令桥（默认{" "}
-          <code>127.0.0.1:8790</code>）：
-        </p>
-        <pre
-          style={{
-            marginTop: 8,
-            padding: 12,
-            background: "#f7f8fa",
-            borderRadius: 8,
-            fontSize: 13,
-          }}
-        >
-          {`cd my_python\npython -m ptools.command_bridge_server`}
-        </pre>
-      </div>
-    );
-  }
+  // 桥不可用时仍显示页面（用户可先点「启动 Python 服务」）
+  // if (!isPtoolsBridgeAvailable()) { ... }
 
   return (
     <div className="workflow-shell">

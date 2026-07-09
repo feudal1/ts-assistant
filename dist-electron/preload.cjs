@@ -51,6 +51,8 @@ const api = {
   closeCurrentDetachedWindow: () => electron.ipcRenderer.invoke("window:closeCurrentDetached"),
   /** 外部程序抢焦后，把键盘焦点还给当前窗口渲染进程 */
   focusRenderer: () => electron.ipcRenderer.invoke("window:focusRenderer"),
+  /** 调整主窗口宽度（正数变宽、负数变窄），用于展开/收起插件日志面板时补偿宽度 */
+  adjustMainWindowWidth: (delta) => electron.ipcRenderer.invoke("window:adjustWidth", delta),
   onDetachedWindowStatusChanged: (listener) => {
     const handler = (_event, payload) => {
       listener(payload);

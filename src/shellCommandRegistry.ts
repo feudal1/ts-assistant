@@ -39,6 +39,54 @@ export const SHELL_COMMAND_ROWS: readonly ShellCommandRow[] = [
     launchConfig: "SW插件: 桥接触发 reload_plugin",
   },
   {
+    id: "launch-solidworks",
+    label: "打开 SolidWorks",
+    description:
+      "启动 SLDWORKS.exe（如已运行则直接返回 PID）",
+    kind: "oneshot",
+    launchConfig: "打开 SolidWorks",
+  },
+  {
+    id: "launch-autocad",
+    label: "打开 AutoCAD",
+    description:
+      "启动 acad.exe（如已运行则直接返回 PID）",
+    kind: "oneshot",
+    launchConfig: "打开 AutoCAD",
+  },
+  {
+    id: "launch-caxa",
+    label: "打开 CAXA",
+    description:
+      "启动 CDRAFT_M.exe 并等待命令桥就绪（如已运行则直接返回）",
+    kind: "oneshot",
+    launchConfig: "打开 CAXA",
+  },
+  {
+    id: "compile-sw-plugin",
+    label: "编译 SW 插件",
+    description:
+      "dotnet build csharp_sw/sw_plugin/sw_plugin.csproj -c Debug（输出到 hotreload_staging，PostBuild 自动部署+热重载）",
+    kind: "oneshot",
+    launchConfig: "编译 SW 插件",
+  },
+  {
+    id: "compile-cad-plugin",
+    label: "编译 CAD 插件",
+    description:
+      "dotnet build csharp_cad/cad_plugin/cad_plugin.csproj -c Debug",
+    kind: "oneshot",
+    launchConfig: "编译 CAD 插件",
+  },
+  {
+    id: "compile-caxa-plugin",
+    label: "编译 CAXA 插件",
+    description:
+      "msbuild mycaxa/ObjectCRX_Samples/mycaxa/mycaxa.vcxproj -p:Configuration=Debug-VS2022 -p:Platform=x64",
+    kind: "oneshot",
+    launchConfig: "编译 CAXA 插件",
+  },
+  {
     id: "git-commit-push",
     label: "Git: commit a & push",
     description:

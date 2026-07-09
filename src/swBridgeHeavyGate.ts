@@ -6,12 +6,20 @@ const HEAVY_ACTIONS = new Set([
   "refresh_part_drawing_status",
   "refresh_model_and_workflow",
   "execute_command",
+  "sample_assembly_mate_point_cloud_preview",
 ]);
 
 /** invoke_action 子动作：方程式采集 / 建机型等可能长时间占用 SolidWorks */
 const HEAVY_INVOKE_ACTION_NAMES = new Set([
   "capture_assembly_equations",
   "create_variant",
+]);
+
+/** call_tool 命名工具中耗时的（非 sw_cmd_*）；会阻塞 SolidWorks 主线程或弹出 MessageBox */
+const HEAVY_TOOL_NAMES = new Set([
+  "ai_read_all_feature_dimensions", // 遍历特征树，大模型可能慢
+  "ai_create_equation",             // 弹出 MessageBox 确认
+  "ai_link_dimension_to_equation",  // 弹出 MessageBox 确认
 ]);
 
 /**
@@ -56,7 +64,7 @@ export function isHeavySwBridgePayload(body: SwCommandBridgePayload): boolean {
     const toolName = String((body as { toolName?: string }).toolName ?? "").trim();
     const id = parseSwCmdToolName(toolName);
     if (id === undefined) {
-      return false;
+      return HEAVY_TOOL_NAMES.has(toolName.toLowerCase());
     }
     return HEAVY_SW_CMD_IDS.has(id);
   }

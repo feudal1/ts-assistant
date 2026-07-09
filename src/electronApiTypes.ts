@@ -364,6 +364,8 @@ export interface ElectronApi {
   closeCurrentDetachedWindow: () => Promise<void>;
   /** 外部程序抢焦后，把键盘焦点还给当前窗口渲染进程（Windows 输入框失灵时用） */
   focusRenderer: () => Promise<void>;
+  /** 调整主窗口宽度（正数变宽、负数变窄），用于展开/收起插件日志面板时补偿宽度 */
+  adjustMainWindowWidth: (delta: number) => Promise<void>;
   /** 订阅独立浮窗开/关/收起状态（返回取消订阅函数） */
   onDetachedWindowStatusChanged: (
     listener: (event: DetachedWindowStatusEvent) => void,

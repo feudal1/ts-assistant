@@ -13,6 +13,8 @@ export type MatePointCloudLayer = {
   muted?: boolean;
   /** 已绑定功能构件但无配合记录：白点 */
   registeredOnly?: boolean;
+  /** 每个零件的点云数组（用于绘制独立包围盒） */
+  componentPoints?: Point3[][];
 };
 
 const ANNOTATED_COLORS = [
@@ -27,8 +29,8 @@ const ANNOTATED_COLORS = [
 ];
 
 const BACKGROUND_COLOR = "#94a3b8";
-const REGISTERED_ONLY_COLOR = "#ffffff";
-const REGISTERED_ONLY_STROKE = "#64748b";
+const REGISTERED_ONLY_COLOR = "#2563eb";
+const REGISTERED_ONLY_STROKE = "#1e40af";
 
 export { BACKGROUND_COLOR, REGISTERED_ONLY_COLOR, REGISTERED_ONLY_STROKE };
 
@@ -69,6 +71,7 @@ type CategoryLayerAcc = {
   label: string;
   points: Point3[];
   color: string;
+  componentPoints: Point3[][];
 };
 
 function upsertCategoryLayer(
@@ -84,12 +87,14 @@ function upsertCategoryLayer(
       label: category,
       points: [],
       color: colorForCategoryIndex(colorIdx.value),
+      componentPoints: [],
     };
     map.set(category, entry);
     order.push(category);
     colorIdx.value += 1;
   }
   entry.points.push(...points);
+  entry.componentPoints.push(points);
 }
 
 /** 从 SW 采样的整装配体点云 + 标注零件高亮（同功能构件类型同色） */
@@ -101,8 +106,7 @@ export function buildAssemblyMatePointCloudLayers(
   const categoryOrder: string[] = [];
   const colorIdx = { value: 0 };
 
-  const unregisteredPoints: Point3[] = [];
-  const registeredOnlyPoints: Point3[] = [];
+  const unregisteredComponents: Point3[][] = [];
   for (const comp of components) {
     const pts = parsePoints(comp.points);
     if (pts.length === 0) continue;
@@ -115,9 +119,16 @@ export function buildAssemblyMatePointCloudLayers(
         colorIdx,
       );
     } else if (comp.topologyRegistered) {
-      registeredOnlyPoints.push(...pts);
+      // 已入库零件按功能构件类型分类着色
+      upsertCategoryLayer(
+        categoryMap,
+        categoryOrder,
+        resolveComponentCategory(comp),
+        pts,
+        colorIdx,
+      );
     } else {
-      unregisteredPoints.push(...pts);
+      unregisteredComponents.push(pts);
     }
   }
 
@@ -128,25 +139,22 @@ export function buildAssemblyMatePointCloudLayers(
       label: entry.label,
       points: entry.points,
       color: entry.color,
+      componentPoints: entry.componentPoints,
     });
   }
 
-  if (unregisteredPoints.length > 0) {
+  if (unregisteredComponents.length > 0) {
+    // 合并所有未入库零件的点用于显示
+    const allUnregisteredPoints: Point3[] = [];
+    for (const pts of unregisteredComponents) {
+      allUnregisteredPoints.push(...pts);
+    }
     layers.unshift({
-      label: "未注册零件",
-      points: unregisteredPoints,
+      label: "未入库零件",
+      points: allUnregisteredPoints,
       color: BACKGROUND_COLOR,
       muted: true,
-    });
-  }
-
-  if (registeredOnlyPoints.length > 0) {
-    layers.push({
-      label: "已绑定功能构件（无配合记录）",
-      points: registeredOnlyPoints,
-      color: REGISTERED_ONLY_COLOR,
-      muted: true,
-      registeredOnly: true,
+      componentPoints: unregisteredComponents,
     });
   }
 
