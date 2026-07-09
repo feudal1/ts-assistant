@@ -17,8 +17,22 @@ import {
   type PartDrawingRow,
   type PartDrawingStatusSnapshot,
 } from "./partDrawingStatusTypes";
+import { cadBridgeRequest, isCadBridgeAvailable } from "./cadMcpClient";
 import { executeSolidWorksRegisteredCommand } from "./swCommandRegistry";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
+
+/**
+ * 从钣金件尺寸字符串（如 "8x200x500"，已按升序排列）中解析最小边（即板厚）。
+ * 解析失败返回 null。
+ */
+function parseMinDimensionMm(dimension: string): number | null {
+  const d = dimension.trim();
+  if (!d || d === "000") return null;
+  const first = d.split("x")[0]?.trim();
+  if (!first) return null;
+  const n = Number(first);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
 
 function normalizePartDrawingRow(raw: unknown): PartDrawingRow {
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -37,12 +51,21 @@ function normalizePartDrawingRow(raw: unknown): PartDrawingRow {
         : "无SLDDRW";
   if (hasSlddrw === "有DRW") hasSlddrw = "有SLDDRW";
   if (hasSlddrw === "无DRW") hasSlddrw = "无SLDDRW";
+  let partType = normalizePartDrawingDisplayType(
+    typeof o.partType === "string" ? o.partType : "",
+  );
+  const dimension = typeof o.dimension === "string" ? o.dimension : "";
+  // 仅出图状态展示：钣金件板厚 >= 8mm 归入机加件（不影响 BOM 与展开逻辑）
+  if (partType === "钣金件") {
+    const minDim = parseMinDimensionMm(dimension);
+    if (minDim !== null && minDim >= 8 - 1e-9) {
+      partType = "机加件";
+    }
+  }
   return {
     partName: typeof o.partName === "string" ? o.partName : "",
-    partType: normalizePartDrawingDisplayType(
-      typeof o.partType === "string" ? o.partType : "",
-    ),
-    dimension: typeof o.dimension === "string" ? o.dimension : "",
+    partType,
+    dimension,
     engineeringDrawing,
     hasSlddrw,
     expanded,
@@ -139,6 +162,16 @@ function directoryOfAssemblyPath(filePath: string): string {
   return t.slice(0, i);
 }
 
+/** 从装配体文件绝对路径得到不含扩展名的文件名（如 "E:\\a\\b.sldasm" → "b"） */
+function baseNameOfAssemblyPath(filePath: string): string {
+  const t = filePath.trim();
+  if (!t) return "";
+  const sep = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
+  const fileName = sep >= 0 ? t.slice(sep + 1) : t;
+  const dot = fileName.lastIndexOf(".");
+  return dot > 0 ? fileName.slice(0, dot) : fileName;
+}
+
 async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
@@ -182,7 +215,7 @@ export default function PartDrawingStatusPage() {
   const [rowActionBusy, setRowActionBusy] = useState(false);
   /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
   const [bulkExportKind, setBulkExportKind] = useState<
-    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_paint" | "bom_part"
+    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_paint" | "bom_part" | "merge_dwg"
   >(null);
   const [exportingAssemblyRecords, setExportingAssemblyRecords] = useState(false);
   /** 点击「有错误」时展示完整检查摘要 */
@@ -356,6 +389,15 @@ export default function PartDrawingStatusPage() {
   useEffect(() => {
     setActiveRowIndex(null);
   }, [typeFilter, markedOnlyFilter, rows]);
+
+  const typeCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of rows) {
+      const t = normalizePartDrawingDisplayType(r.partType ?? "");
+      if (t) map.set(t, (map.get(t) ?? 0) + 1);
+    }
+    return map;
+  }, [rows]);
 
   const typeOptions = useMemo(() => {
     const set = new Set<string>(PART_DRAWING_KNOWN_TYPES);
@@ -772,6 +814,56 @@ export default function PartDrawingStatusPage() {
     [showToast],
   );
 
+  /** 调用 CAD 插件 mergedwg：合并装配体侧「钣金」目录下全部 DWG 为单个 DWG。 */
+  const runMergeSheetMetalDwg = useCallback(async () => {
+    if (!isCadBridgeAvailable()) {
+      showToast(
+        "无 CAD 桥：请启动 AutoCAD 并加载 cad_plugin（监听 8792），或设置 VITE_CAD_BRIDGE_URL / VITE_CHAT_API_URL。",
+      );
+      return;
+    }
+    const asm = assemblyPath.trim();
+    if (!asm) {
+      showToast("暂无装配体路径，请先点「刷新模型」");
+      return;
+    }
+    const asmDir = directoryOfAssemblyPath(asm);
+    if (!asmDir) {
+      showToast("无法从当前路径解析装配体文件夹");
+      return;
+    }
+    const asmBase = baseNameOfAssemblyPath(asm) || "装配体";
+    const sheetRoot = `${asmDir}\\钣金`;
+    const mergedDwgPath = `${asmDir}\\钣金\\${asmBase}_合并.dwg`;
+    setBulkExportKind("merge_dwg");
+    setBridgeHint(`正在合并钣金工程图（${sheetRoot}）…`);
+    try {
+      const res = await cadBridgeRequest(
+        {
+          action: "execute_command",
+          commandName: "mergedwg",
+          folderPath: sheetRoot,
+          outputPath: mergedDwgPath,
+          keepOpen: true,
+        },
+        { userInitiated: true },
+      );
+      if (!res.success) {
+        setBridgeHint(res.message || "合并失败");
+        showToast(res.message || "合并失败");
+        return;
+      }
+      setBridgeHint(`钣金工程图已合并：${mergedDwgPath}`);
+      showToast(`已合并至 ${asmBase}_合并.dwg`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setBridgeHint(msg);
+      showToast(msg);
+    } finally {
+      setBulkExportKind(null);
+    }
+  }, [assemblyPath, showToast]);
+
   const updatedLabel =
     updatedAt != null
       ? new Date(updatedAt).toLocaleString("zh-CN", { hour12: false })
@@ -813,20 +905,6 @@ export default function PartDrawingStatusPage() {
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <label className="toolbar-muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            类型筛选
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              style={{ minWidth: 120 }}
-            >
-              {typeOptions.map((opt) => (
-                <option key={opt || "__all"} value={opt}>
-                  {opt === "" ? "全部" : opt}
-                </option>
-              ))}
-            </select>
-          </label>
           <label className="toolbar-muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <input
               type="checkbox"
@@ -1030,6 +1108,14 @@ export default function PartDrawingStatusPage() {
           </button>
           <button
             type="button"
+            disabled={loading || bulkExportKind !== null || !isCadBridgeAvailable() || !assemblyPath.trim()}
+            title="调用 CAD 插件 mergedwg：合并装配体侧「钣金」目录下全部 DWG 为单个合并 DWG（输出至钣金目录下「装配体名_合并.dwg」）。需先启动 AutoCAD 并加载 cad_plugin。"
+            onClick={() => void runMergeSheetMetalDwg()}
+          >
+            {bulkExportKind === "merge_dwg" ? "合并钣金DWG…" : "合并钣金工程图"}
+          </button>
+          <button
+            type="button"
             onClick={() => void openAssemblyFolder()}
             disabled={loading || !assemblyPath.trim()}
             title={assemblyPath.trim() ? directoryOfAssemblyPath(assemblyPath.trim()) : undefined}
@@ -1047,6 +1133,51 @@ export default function PartDrawingStatusPage() {
           </span>
           <span className="toolbar-muted">更新时间：{updatedLabel}</span>
           <span className="toolbar-muted">{bridgeHint}</span>
+          {rows.length > 0 ? (
+            <span className="toolbar-muted" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <span
+                onClick={() => setTypeFilter("")}
+                style={{
+                  cursor: "pointer",
+                  padding: "2px 8px",
+                  borderRadius: 4,
+                  background: typeFilter === "" ? "#e8f3ff" : "#f0f1f3",
+                  border: typeFilter === "" ? "1px solid #1664ff" : "1px solid transparent",
+                  color: typeFilter === "" ? "#1664ff" : "#333",
+                  fontWeight: typeFilter === "" ? 600 : 400,
+                  fontSize: 12,
+                  userSelect: "none",
+                }}
+                title={typeFilter === "" ? "当前显示全部" : "点击查看全部"}
+              >
+                全部 {rows.length}
+              </span>
+              {typeOptions.filter(Boolean).map((opt) => {
+                const count = typeCountMap.get(opt) ?? 0;
+                const isActive = typeFilter === opt;
+                return (
+                  <span
+                    key={opt}
+                    onClick={() => setTypeFilter(isActive ? "" : opt)}
+                    style={{
+                      cursor: "pointer",
+                      padding: "2px 8px",
+                      borderRadius: 4,
+                      background: isActive ? "#e8f3ff" : "#f0f1f3",
+                      border: isActive ? "1px solid #1664ff" : "1px solid transparent",
+                      color: isActive ? "#1664ff" : "#333",
+                      fontWeight: isActive ? 600 : 400,
+                      fontSize: 12,
+                      userSelect: "none",
+                    }}
+                    title={isActive ? "点击取消筛选" : `点击筛选${opt}`}
+                  >
+                    {opt} {count}
+                  </span>
+                );
+              })}
+            </span>
+          ) : null}
         </div>
         {!isSwBridgeAvailable() ? (
           <p className="toolbar-muted" style={{ padding: "12px 16px" }}>

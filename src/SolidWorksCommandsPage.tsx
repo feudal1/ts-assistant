@@ -10,8 +10,9 @@ import {
   readAppCache,
   writeAppCache,
 } from "./appLocalCache";
+import { getElectronApi, isElectron } from "./electronApi";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
-import type { SwCommandBridgeResult } from "./electronApiTypes";
+import type { ShellRunResult, SwCommandBridgeResult } from "./electronApiTypes";
 import {
   SW_COMMANDS_FAVORITES_CACHE_KEY,
   SW_COMMANDS_MRU_CACHE_KEY,
@@ -182,6 +183,8 @@ export default function SolidWorksCommandsPage() {
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [mcpToolCount, setMcpToolCount] = useState<number | null>(null);
   const [runningKey, setRunningKey] = useState<string | null>(null);
+  const [shellBusy, setShellBusy] = useState<string | null>(null);
+  const [shellResult, setShellResult] = useState<ShellRunResult | null>(null);
 
   /** Electron 下 window.prompt 不可靠；用页内输入代替 */
   const [folderNameDialog, setFolderNameDialog] = useState<
@@ -291,9 +294,7 @@ export default function SolidWorksCommandsPage() {
     }
   }, []);
 
-  useEffect(() => {
-    void refreshPluginSide();
-  }, [refreshPluginSide]);
+  // 页面打开时不自动同步插件侧；用户手动点「同步插件侧列表」或「打开 SolidWorks」后再连接
 
   useEffect(() => {
     let cancelled = false;
@@ -449,18 +450,25 @@ export default function SolidWorksCommandsPage() {
     }
   }, []);
 
-  if (!isSwBridgeAvailable()) {
-    return (
-      <div className="workflow-shell">
-        <p className="toolbar-muted">
-          需要 Electron 暴露 <code>swCommandBridge</code>，或配置{" "}
-          <code>VITE_SW_BRIDGE_URL</code> / <code>VITE_CHAT_API_URL</code>{" "}
-          以连接本机 SolidWorks 插件 HTTP（默认 <code>127.0.0.1:8789</code>
-          ）。
-        </p>
-      </div>
-    );
-  }
+  const runShell = useCallback(async (commandId: string) => {
+    const api = getElectronApi();
+    if (!api?.runShellCommand) {
+      setShellResult({ success: false, message: "需要 Electron 环境才能执行此操作。" });
+      return;
+    }
+    setShellBusy(commandId);
+    try {
+      const res = await api.runShellCommand({ commandId });
+      setShellResult(res);
+    } catch (e) {
+      setShellResult({ success: false, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setShellBusy(null);
+    }
+  }, []);
+
+  // 桥不可用时仍显示页面（用户可先点「打开 SolidWorks」/「编译插件」）
+  // if (!isSwBridgeAvailable()) { ... }
 
   return (
     <div className="workflow-shell">
@@ -474,6 +482,44 @@ export default function SolidWorksCommandsPage() {
           </p>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          {isElectron() ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={shellBusy === "launch-solidworks"}
+                onClick={() => void runShell("launch-solidworks")}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: 6,
+                  border: "1px solid #e5e6eb",
+                  background: "#fff",
+                  cursor: "pointer",
+                  font: "inherit",
+                  fontSize: 13,
+                }}
+              >
+                {shellBusy === "launch-solidworks" ? "启动中…" : "打开 SolidWorks"}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={shellBusy === "compile-sw-plugin"}
+                onClick={() => void runShell("compile-sw-plugin")}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: 6,
+                  border: "1px solid #e5e6eb",
+                  background: "#fff",
+                  cursor: "pointer",
+                  font: "inherit",
+                  fontSize: 13,
+                }}
+              >
+                {shellBusy === "compile-sw-plugin" ? "编译中…" : "编译插件"}
+              </button>
+            </>
+          ) : null}
           <input
             type="search"
             placeholder="筛选 ID / 名称 / 键名 / 说明…"
@@ -659,6 +705,31 @@ export default function SolidWorksCommandsPage() {
           </span>
         </div>
       </header>
+
+      {shellResult ? (
+        <div
+          className="header-panel"
+          style={{
+            marginBottom: 12,
+            fontSize: 13,
+            borderLeft: `4px solid ${shellResult.success ? "#00b42a" : "#f53f3f"}`,
+          }}
+        >
+          <strong>{shellResult.success ? "成功" : "失败"}</strong>
+          <pre
+            style={{
+              margin: "8px 0 0",
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+              maxHeight: 200,
+              overflow: "auto",
+            }}
+          >
+            {shellResult.message}
+            {shellResult.output ? `\n\n${shellResult.output}` : ""}
+          </pre>
+        </div>
+      ) : null}
 
       <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         <h3 style={{ margin: "12px 0 8px", fontSize: 14 }}>

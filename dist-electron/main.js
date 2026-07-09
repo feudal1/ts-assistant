@@ -79,6 +79,48 @@ const SHELL_COMMAND_ROWS = [
     launchConfig: "SW插件: 桥接触发 reload_plugin"
   },
   {
+    id: "launch-solidworks",
+    label: "打开 SolidWorks",
+    description: "启动 SLDWORKS.exe（如已运行则直接返回 PID）",
+    kind: "oneshot",
+    launchConfig: "打开 SolidWorks"
+  },
+  {
+    id: "launch-autocad",
+    label: "打开 AutoCAD",
+    description: "启动 acad.exe（如已运行则直接返回 PID）",
+    kind: "oneshot",
+    launchConfig: "打开 AutoCAD"
+  },
+  {
+    id: "launch-caxa",
+    label: "打开 CAXA",
+    description: "启动 CDRAFT_M.exe 并等待命令桥就绪（如已运行则直接返回）",
+    kind: "oneshot",
+    launchConfig: "打开 CAXA"
+  },
+  {
+    id: "compile-sw-plugin",
+    label: "编译 SW 插件",
+    description: "dotnet build csharp_sw/sw_plugin/sw_plugin.csproj -c Debug（输出到 hotreload_staging，PostBuild 自动部署+热重载）",
+    kind: "oneshot",
+    launchConfig: "编译 SW 插件"
+  },
+  {
+    id: "compile-cad-plugin",
+    label: "编译 CAD 插件",
+    description: "dotnet build csharp_cad/cad_plugin/cad_plugin.csproj -c Debug",
+    kind: "oneshot",
+    launchConfig: "编译 CAD 插件"
+  },
+  {
+    id: "compile-caxa-plugin",
+    label: "编译 CAXA 插件",
+    description: "msbuild mycaxa/ObjectCRX_Samples/mycaxa/mycaxa.vcxproj -p:Configuration=Debug-VS2022 -p:Platform=x64",
+    kind: "oneshot",
+    launchConfig: "编译 CAXA 插件"
+  },
+  {
     id: "git-commit-push",
     label: "Git: commit a & push",
     description: "git add -A → git commit -m a → git push（工作区根目录，与 launch.json 一致）",
@@ -736,8 +778,6 @@ function createWindow() {
     ...iconPath ? { icon: iconPath } : {},
     width: 580,
     height: 800,
-    /** 主窗口始终在其他窗口之上（便于与 SolidWorks 等并排对照） */
-    alwaysOnTop: true,
     webPreferences: {
       preload: path.join(__dirname$1, "preload.cjs"),
       contextIsolation: true,
@@ -1679,6 +1719,74 @@ async function runGitCommitAndPush(repoRoot) {
     };
   }
 }
+async function runDotnetBuild(csprojPath, successMessage) {
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "dotnet",
+      ["build", csprojPath, "-c", "Debug"],
+      {
+        cwd: path.dirname(csprojPath),
+        maxBuffer: 30 * 1024 * 1024,
+        windowsHide: true
+      }
+    );
+    return {
+      success: true,
+      message: successMessage,
+      output: joinOutput(stdout, stderr) || void 0
+    };
+  } catch (e) {
+    const err = e;
+    return {
+      success: false,
+      message: err.message || "dotnet build 失败",
+      output: joinOutput(err.stdout, err.stderr) || void 0,
+      exitCode: typeof err.code === "number" ? err.code : void 0
+    };
+  }
+}
+async function runMsbuild(vcxprojPath, configuration, platform, successMessage) {
+  var _a;
+  const vsWhere = "C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe";
+  let msbuildExe = "";
+  try {
+    if (existsSync(vsWhere)) {
+      const { stdout } = await execFileAsync(vsWhere, [
+        "-latest",
+        "-requires",
+        "Microsoft.Component.MSBuild",
+        "-find",
+        "MSBuild\\**\\Bin\\MSBuild.exe"
+      ]);
+      msbuildExe = ((_a = stdout.trim().split(/\r?\n/)[0]) == null ? void 0 : _a.trim()) ?? "";
+    }
+  } catch {
+  }
+  if (!msbuildExe || !existsSync(msbuildExe)) {
+    msbuildExe = "msbuild";
+  }
+  try {
+    const args = [vcxprojPath, `-p:Configuration=${configuration}`, `-p:Platform=${platform}`];
+    const { stdout, stderr } = await execFileAsync(msbuildExe, args, {
+      cwd: path.dirname(vcxprojPath),
+      maxBuffer: 30 * 1024 * 1024,
+      windowsHide: true
+    });
+    return {
+      success: true,
+      message: successMessage,
+      output: joinOutput(stdout, stderr) || void 0
+    };
+  } catch (e) {
+    const err = e;
+    return {
+      success: false,
+      message: err.message || "msbuild 编译失败",
+      output: joinOutput(err.stdout, err.stderr) || void 0,
+      exitCode: typeof err.code === "number" ? err.code : void 0
+    };
+  }
+}
 async function runLcaJupyterNotebook(repoRoot) {
   const lcaDir = path.join(repoRoot, "otherpeople_code", "langchain-academy-main");
   const python = path.join(lcaDir, "lc-academy-env", "Scripts", "python.exe");
@@ -1748,6 +1856,44 @@ async function runShellCommandById(commandId) {
         ".vscode/scripts/sw-bridge-reload-plugin.ps1",
         [],
         "桥接触发 reload_plugin 已完成"
+      );
+    case "launch-solidworks":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/launch-solidworks.ps1",
+        [],
+        "SolidWorks 已启动"
+      );
+    case "launch-autocad":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/launch-autocad.ps1",
+        [],
+        "AutoCAD 已启动"
+      );
+    case "launch-caxa":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/launch-caxa.ps1",
+        [],
+        "CAXA 已启动"
+      );
+    case "compile-sw-plugin":
+      return runDotnetBuild(
+        path.join(repoRoot, "csharp_sw", "sw_plugin", "sw_plugin.csproj"),
+        "SW 插件编译完成"
+      );
+    case "compile-cad-plugin":
+      return runDotnetBuild(
+        path.join(repoRoot, "csharp_cad", "cad_plugin", "cad_plugin.csproj"),
+        "CAD 插件编译完成"
+      );
+    case "compile-caxa-plugin":
+      return runMsbuild(
+        path.join(repoRoot, "my_caxa", "ObjectCRX_Samples", "mycaxa", "mycaxa.vcxproj"),
+        "Debug-VS2022",
+        "x64",
+        "CAXA 插件编译完成"
       );
     case "git-commit-push":
       return runGitCommitAndPush(repoRoot);
@@ -3680,6 +3826,25 @@ ipcMain.handle(
 );
 ipcMain.handle("window:focusRenderer", (event) => {
   refocusRendererFromIpc(event);
+});
+ipcMain.handle("window:adjustWidth", (_event, deltaWidth) => {
+  const targetWin = mainWindow;
+  if (!targetWin || targetWin.isDestroyed()) return;
+  if (targetWin.isMaximized()) return;
+  const dw = Number(deltaWidth);
+  if (!Number.isFinite(dw) || dw === 0) return;
+  const bounds = targetWin.getBounds();
+  const display = screen.getDisplayMatching(bounds);
+  const maxW = display.workAreaSize.width;
+  let newWidth = bounds.width + Math.round(dw);
+  if (newWidth > maxW) newWidth = maxW;
+  if (newWidth < 200) newWidth = 200;
+  targetWin.setBounds({
+    x: bounds.x,
+    y: bounds.y,
+    width: newWidth,
+    height: bounds.height
+  });
 });
 ipcMain.handle("window:openDetached", (_e, payload) => {
   if (typeof payload === "string") {

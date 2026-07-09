@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import { consumeYesterdayReviewDailyPopupAction } from "./yesterdayReviewDailyPopup";
 import YesterdayReviewPage from "./YesterdayReviewPage";
@@ -54,6 +54,11 @@ export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
   const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "chat");
   const [yesterdayAutoReview, setYesterdayAutoReview] = useState(() => readAutoReviewFlag());
+  const [showLogPanel, setShowLogPanel] = useState(false);
+  const [logPanelWidth, setLogPanelWidth] = useState(400);
+  const logResizeRef = useRef<{ startX: number; startW: number } | null>(null);
+  const prevShowLogPanelRef = useRef(false);
+  const logPanelWidthAppliedRef = useRef(0);
   const {
     canDragPopout,
     detachReady,
@@ -74,6 +79,24 @@ export default function App() {
     }
   }, []);
 
+  const onLogResizePointerDown = useCallback(
+    (event: React.PointerEvent) => {
+      event.preventDefault();
+      (event.target as HTMLElement).setPointerCapture(event.pointerId);
+      logResizeRef.current = { startX: event.clientX, startW: logPanelWidth };
+    },
+    [logPanelWidth],
+  );
+  const onLogResizePointerMove = useCallback((event: React.PointerEvent) => {
+    const r = logResizeRef.current;
+    if (!r) return;
+    const dx = r.startX - event.clientX;
+    setLogPanelWidth(Math.max(240, Math.min(900, r.startW + dx)));
+  }, []);
+  const onLogResizePointerUp = useCallback(() => {
+    logResizeRef.current = null;
+  }, []);
+
   const onMainPointerDown = useCallback(
     (event: PointerEvent<HTMLElement>) => {
       if (event.target instanceof HTMLElement && event.target.closest(".root-nav")) {
@@ -83,6 +106,18 @@ export default function App() {
     },
     [blurFocusedRootTab],
   );
+
+  useEffect(() => {
+    if (prevShowLogPanelRef.current === showLogPanel) return;
+    prevShowLogPanelRef.current = showLogPanel;
+    if (showLogPanel) {
+      logPanelWidthAppliedRef.current = logPanelWidth;
+      void getElectronApi()?.adjustMainWindowWidth?.(logPanelWidth);
+    } else {
+      void getElectronApi()?.adjustMainWindowWidth?.(-logPanelWidthAppliedRef.current);
+      logPanelWidthAppliedRef.current = 0;
+    }
+  }, [showLogPanel, logPanelWidth]);
 
   const isGraphTab = tab === "knowledgeGraph";
 
@@ -173,12 +208,25 @@ export default function App() {
   return (
     <div
       className={
-        isGraphTab ? "app-shell app-shell--graph-tab" : "app-shell"
+        isGraphTab
+          ? "app-shell app-shell--graph-tab"
+          : showLogPanel
+            ? "app-shell app-shell--with-log"
+            : "app-shell"
       }
     >
+      <div className="app-main-col">
       <nav className="root-nav" aria-label="主导航">
         <div className="root-brand-row">
           <div className="root-brand">工作项目助手</div>
+          <button
+            type="button"
+            className={`app-log-nav-btn ${showLogPanel ? "app-log-nav-btn--active" : ""}`}
+            title={showLogPanel ? "收起插件日志" : "展开插件日志"}
+            onClick={() => setShowLogPanel((v) => !v)}
+          >
+            插件日志
+          </button>
           <DetachedWindowToggle tab={tab} />
         </div>
         <div
@@ -240,6 +288,24 @@ export default function App() {
       <main className={tabMainClass} onPointerDown={onMainPointerDown}>
         {tabContent}
       </main>
+      </div>
+      {showLogPanel ? (
+        <aside className="app-log-panel" style={{ width: logPanelWidth }}>
+          <div
+            className="app-log-resize-handle"
+            onPointerDown={onLogResizePointerDown}
+            onPointerMove={onLogResizePointerMove}
+            onPointerUp={onLogResizePointerUp}
+          />
+          <div className="app-log-panel-head">
+            <span style={{ fontWeight: 700, fontSize: 13 }}>插件日志</span>
+            <button type="button" className="app-log-panel-toggle" title="收起" onClick={() => setShowLogPanel(false)}>✕</button>
+          </div>
+          <div className="app-log-panel-body">
+            <SwPluginLogPage />
+          </div>
+        </aside>
+      ) : null}
       <SwBridgeToast />
     </div>
   );

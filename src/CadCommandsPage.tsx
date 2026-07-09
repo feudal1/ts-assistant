@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { readAppCache, writeAppCache } from "./appLocalCache";
+import { getElectronApi, isElectron } from "./electronApi";
 import {
   describeCadBridgeTarget,
   isCadBridgeAvailable,
   cadBridgeRequest,
 } from "./cadMcpClient";
-import type { CadCommandBridgeResult } from "./electronApiTypes";
+import type { CadCommandBridgeResult, ShellRunResult } from "./electronApiTypes";
 import {
   CAD_COMMANDS_MRU_CACHE_KEY,
   executeCadBridgeCommand,
@@ -38,6 +39,8 @@ export default function CadCommandsPage() {
   const [lastResult, setLastResult] = useState<CadCommandBridgeResult | null>(
     null,
   );
+  const [shellBusy, setShellBusy] = useState<string | null>(null);
+  const [shellResult, setShellResult] = useState<ShellRunResult | null>(null);
 
   useEffect(() => {
     void readAppCache(CAD_COMMANDS_MRU_CACHE_KEY).then((raw) => {
@@ -82,15 +85,7 @@ export default function CadCommandsPage() {
     }
   }, []);
 
-  useEffect(() => {
-    void syncList();
-  }, [syncList]);
-
-  useEffect(() => {
-    if (bridgeOk !== false || !isCadBridgeAvailable()) return;
-    const timer = window.setInterval(() => void syncList(), 3000);
-    return () => window.clearInterval(timer);
-  }, [bridgeOk, syncList]);
+  // 页面打开时不自动连接/轮询；用户手动点「刷新命令列表」或「打开 AutoCAD」后再连接
 
   const ordered = useMemo(
     () => orderCadCommands(commands, mruKeys),
@@ -128,29 +123,22 @@ export default function CadCommandsPage() {
     }
   }, []);
 
-  if (!isCadBridgeAvailable()) {
-    return (
-      <div className="workflow-shell">
-        <h2>AutoCAD 命令</h2>
-        <p className="toolbar-muted">
-          需要 Electron 暴露 <code>cadCommandBridge</code>，或配置{" "}
-          <code>VITE_CAD_BRIDGE_URL</code> / <code>VITE_CHAT_API_URL</code>
-          。请先启动 AutoCAD 并加载 cad_plugin：
-        </p>
-        <pre
-          style={{
-            marginTop: 8,
-            padding: 12,
-            background: "#f7f8fa",
-            borderRadius: 8,
-            fontSize: 13,
-          }}
-        >
-          {`NETLOAD → 选择 cad_plugin.dll\n插件启动后监听 http://127.0.0.1:8792/\n环境变量 MY_C_CAD_BRIDGE_HTTP_PORT 可改端口`}
-        </pre>
-      </div>
-    );
-  }
+  const runShell = useCallback(async (commandId: string) => {
+    const api = getElectronApi();
+    if (!api?.runShellCommand) {
+      setShellResult({ success: false, message: "需要 Electron 环境才能执行此操作。" });
+      return;
+    }
+    setShellBusy(commandId);
+    try {
+      const res = await api.runShellCommand({ commandId });
+      setShellResult(res);
+    } catch (e) {
+      setShellResult({ success: false, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setShellBusy(null);
+    }
+  }, []);
 
   return (
     <div className="workflow-shell">
@@ -164,13 +152,58 @@ export default function CadCommandsPage() {
         当前请求目标：<code>{describeCadBridgeTarget()}</code>
       </p>
       <div className="toolbar-row" style={{ marginTop: 12, gap: 8, flexWrap: "wrap" }}>
+        {isElectron() ? (
+          <>
+            <button
+              type="button"
+              className="btn"
+              disabled={shellBusy === "launch-autocad"}
+              onClick={() => void runShell("launch-autocad")}
+            >
+              {shellBusy === "launch-autocad" ? "启动中…" : "打开 AutoCAD"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={shellBusy === "compile-cad-plugin"}
+              onClick={() => void runShell("compile-cad-plugin")}
+            >
+              {shellBusy === "compile-cad-plugin" ? "编译中…" : "编译插件"}
+            </button>
+          </>
+        ) : null}
         <button type="button" className="btn" onClick={() => void syncList()}>
           刷新命令列表
         </button>
         <span className="toolbar-muted">
-          桥状态：{bridgeOk === null ? "…" : bridgeOk ? "已连接" : "未连接"} — {syncHint}
+          桥状态：{bridgeOk === null ? "未连接" : bridgeOk ? "已连接" : "未连接"} — {syncHint}
         </span>
       </div>
+      {shellResult ? (
+        <div
+          className="header-panel"
+          style={{
+            marginTop: 8,
+            marginBottom: 8,
+            fontSize: 13,
+            borderLeft: `4px solid ${shellResult.success ? "#00b42a" : "#f53f3f"}`,
+          }}
+        >
+          <strong>{shellResult.success ? "成功" : "失败"}</strong>
+          <pre
+            style={{
+              margin: "8px 0 0",
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+              maxHeight: 200,
+              overflow: "auto",
+            }}
+          >
+            {shellResult.message}
+            {shellResult.output ? `\n\n${shellResult.output}` : ""}
+          </pre>
+        </div>
+      ) : null}
       <input
         type="search"
         className="workflow-input"

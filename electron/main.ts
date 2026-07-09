@@ -533,8 +533,6 @@ function createWindow(): BrowserWindow {
     ...(iconPath ? { icon: iconPath } : {}),
     width: 580,
     height: 800,
-    /** 主窗口始终在其他窗口之上（便于与 SolidWorks 等并排对照） */
-    alwaysOnTop: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -1669,6 +1667,97 @@ async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
   }
 }
 
+/** dotnet build 指定 csproj（Debug），返回输出 */
+async function runDotnetBuild(
+  csprojPath: string,
+  successMessage: string,
+): Promise<ShellRunResult> {
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "dotnet",
+      ["build", csprojPath, "-c", "Debug"],
+      {
+        cwd: path.dirname(csprojPath),
+        maxBuffer: 30 * 1024 * 1024,
+        windowsHide: true,
+      },
+    );
+    return {
+      success: true,
+      message: successMessage,
+      output: joinOutput(stdout, stderr) || undefined,
+    };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & {
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      code?: number | string;
+    };
+    return {
+      success: false,
+      message: err.message || "dotnet build 失败",
+      output: joinOutput(err.stdout, err.stderr) || undefined,
+      exitCode: typeof err.code === "number" ? err.code : undefined,
+    };
+  }
+}
+
+/** msbuild 编译指定 vcxproj（C++ / CRX 插件），返回输出 */
+async function runMsbuild(
+  vcxprojPath: string,
+  configuration: string,
+  platform: string,
+  successMessage: string,
+): Promise<ShellRunResult> {
+  // 查找 msbuild：VS 安装目录下 MSBuild\Current\Bin\MSBuild.exe
+  const vsWhere =
+    "C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe";
+  let msbuildExe = "";
+  try {
+    if (existsSync(vsWhere)) {
+      const { stdout } = await execFileAsync(vsWhere, [
+        "-latest",
+        "-requires",
+        "Microsoft.Component.MSBuild",
+        "-find",
+        "MSBuild\\**\\Bin\\MSBuild.exe",
+      ]);
+      msbuildExe = stdout.trim().split(/\r?\n/)[0]?.trim() ?? "";
+    }
+  } catch {
+    /* ignore */
+  }
+  if (!msbuildExe || !existsSync(msbuildExe)) {
+    // 回退到 PATH 中的 msbuild
+    msbuildExe = "msbuild";
+  }
+  try {
+    const args = [vcxprojPath, `-p:Configuration=${configuration}`, `-p:Platform=${platform}`];
+    const { stdout, stderr } = await execFileAsync(msbuildExe, args, {
+      cwd: path.dirname(vcxprojPath),
+      maxBuffer: 30 * 1024 * 1024,
+      windowsHide: true,
+    });
+    return {
+      success: true,
+      message: successMessage,
+      output: joinOutput(stdout, stderr) || undefined,
+    };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & {
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      code?: number | string;
+    };
+    return {
+      success: false,
+      message: err.message || "msbuild 编译失败",
+      output: joinOutput(err.stdout, err.stderr) || undefined,
+      exitCode: typeof err.code === "number" ? err.code : undefined,
+    };
+  }
+}
+
 async function runLcaJupyterNotebook(repoRoot: string): Promise<ShellRunResult> {
   const lcaDir = path.join(repoRoot, "otherpeople_code", "langchain-academy-main");
   const python = path.join(lcaDir, "lc-academy-env", "Scripts", "python.exe");
@@ -1742,6 +1831,44 @@ async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
         ".vscode/scripts/sw-bridge-reload-plugin.ps1",
         [],
         "桥接触发 reload_plugin 已完成",
+      );
+    case "launch-solidworks":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/launch-solidworks.ps1",
+        [],
+        "SolidWorks 已启动",
+      );
+    case "launch-autocad":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/launch-autocad.ps1",
+        [],
+        "AutoCAD 已启动",
+      );
+    case "launch-caxa":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/launch-caxa.ps1",
+        [],
+        "CAXA 已启动",
+      );
+    case "compile-sw-plugin":
+      return runDotnetBuild(
+        path.join(repoRoot, "csharp_sw", "sw_plugin", "sw_plugin.csproj"),
+        "SW 插件编译完成",
+      );
+    case "compile-cad-plugin":
+      return runDotnetBuild(
+        path.join(repoRoot, "csharp_cad", "cad_plugin", "cad_plugin.csproj"),
+        "CAD 插件编译完成",
+      );
+    case "compile-caxa-plugin":
+      return runMsbuild(
+        path.join(repoRoot, "my_caxa", "ObjectCRX_Samples", "mycaxa", "mycaxa.vcxproj"),
+        "Debug-VS2022",
+        "x64",
+        "CAXA 插件编译完成",
       );
     case "git-commit-push":
       return runGitCommitAndPush(repoRoot);
@@ -4064,6 +4191,26 @@ ipcMain.handle(
 
 ipcMain.handle("window:focusRenderer", (event) => {
   refocusRendererFromIpc(event);
+});
+
+ipcMain.handle("window:adjustWidth", (_event, deltaWidth: unknown) => {
+  const targetWin = mainWindow;
+  if (!targetWin || targetWin.isDestroyed()) return;
+  if (targetWin.isMaximized()) return;
+  const dw = Number(deltaWidth);
+  if (!Number.isFinite(dw) || dw === 0) return;
+  const bounds = targetWin.getBounds();
+  const display = screen.getDisplayMatching(bounds);
+  const maxW = display.workAreaSize.width;
+  let newWidth = bounds.width + Math.round(dw);
+  if (newWidth > maxW) newWidth = maxW;
+  if (newWidth < 200) newWidth = 200;
+  targetWin.setBounds({
+    x: bounds.x,
+    y: bounds.y,
+    width: newWidth,
+    height: bounds.height,
+  });
 });
 
 ipcMain.handle("window:openDetached", (_e, payload: unknown) => {
