@@ -34,6 +34,11 @@ import {
   type BomWorkflowItemChild,
   type BomWorkflowStatusLogEntry,
 } from "../src/bomWorkflowTypes";
+import type {
+  GitPushScheduleConfig,
+  GitPushScheduleRunLog,
+  GitPushScheduleStatus,
+} from "../src/electronApiTypes";
 import {
   isOrderScopedAbsolutePath,
   isOrderScopedPartPaths,
@@ -1239,6 +1244,7 @@ function openDetachedWindow(
 
 app.whenReady().then(async () => {
   startPartDrawingStatusFileWatcher();
+  await initGitPushSchedule();
   createWindow();
   await restoreDetachedWindowsOnStartup();
   app.on("activate", () => {
@@ -1263,6 +1269,7 @@ app.on("before-quit", () => {
 
 app.on("will-quit", () => {
   destroyTray();
+  clearGitPushScheduleTimer();
 });
 
 ipcMain.handle("fs:readText", async (_e, filePath: string) => {
@@ -1664,6 +1671,279 @@ async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
       output: joinOutput(err.stdout, err.stderr) || undefined,
       exitCode: typeof err.code === "number" ? err.code : undefined,
     };
+  }
+}
+
+/** Git 每日定时 push：默认 5:30，启用 */
+const GIT_PUSH_SCHEDULE_DEFAULT_CONFIG: GitPushScheduleConfig = {
+  enabled: true,
+  hour: 5,
+  minute: 30,
+};
+
+const GIT_PUSH_SCHEDULE_HISTORY_CAP = 20;
+const GIT_PUSH_SCHEDULE_CONFIG_FILENAME = "git-push-schedule.json";
+
+type GitPushSchedulePersistedState = {
+  config?: Partial<GitPushScheduleConfig> | null;
+  history?: unknown;
+};
+
+const gitPushScheduleState: {
+  config: GitPushScheduleConfig;
+  history: GitPushScheduleRunLog[];
+  running: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+} = {
+  config: { ...GIT_PUSH_SCHEDULE_DEFAULT_CONFIG },
+  history: [],
+  running: false,
+  timer: null,
+};
+
+function gitPushScheduleConfigFilePath(): string {
+  return path.join(app.getPath("userData"), GIT_PUSH_SCHEDULE_CONFIG_FILENAME);
+}
+
+function clampHour(value: unknown, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(23, Math.floor(n)));
+}
+
+function clampMinute(value: unknown, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(59, Math.floor(n)));
+}
+
+function normalizeGitPushScheduleConfig(
+  raw: unknown,
+): GitPushScheduleConfig {
+  const obj =
+    raw && typeof raw === "object"
+      ? (raw as Partial<GitPushScheduleConfig>)
+      : {};
+  return {
+    enabled:
+      typeof obj.enabled === "boolean"
+        ? obj.enabled
+        : GIT_PUSH_SCHEDULE_DEFAULT_CONFIG.enabled,
+    hour: clampHour(obj.hour, GIT_PUSH_SCHEDULE_DEFAULT_CONFIG.hour),
+    minute: clampMinute(
+      obj.minute,
+      GIT_PUSH_SCHEDULE_DEFAULT_CONFIG.minute,
+    ),
+  };
+}
+
+function normalizeGitPushScheduleHistory(raw: unknown): GitPushScheduleRunLog[] {
+  if (!Array.isArray(raw)) return [];
+  const out: GitPushScheduleRunLog[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Partial<GitPushScheduleRunLog>;
+    if (typeof o.timestamp !== "number" || !Number.isFinite(o.timestamp)) continue;
+    if (typeof o.message !== "string") continue;
+    out.push({
+      timestamp: o.timestamp,
+      success: o.success === true,
+      message: o.message,
+      scheduled: o.scheduled === true,
+      output: typeof o.output === "string" ? o.output : undefined,
+    });
+  }
+  return out.slice(0, GIT_PUSH_SCHEDULE_HISTORY_CAP);
+}
+
+async function loadGitPushSchedulePersistedState(): Promise<void> {
+  try {
+    const filePath = gitPushScheduleConfigFilePath();
+    const raw = await fs.readFile(filePath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<GitPushSchedulePersistedState>;
+    gitPushScheduleState.config = normalizeGitPushScheduleConfig(parsed.config);
+    gitPushScheduleState.history = normalizeGitPushScheduleHistory(
+      parsed.history,
+    );
+  } catch {
+    // 文件不存在或格式损坏 → 保留默认值
+  }
+}
+
+async function persistGitPushScheduleState(): Promise<void> {
+  const filePath = gitPushScheduleConfigFilePath();
+  await ensureParentDir(filePath);
+  const payload: GitPushSchedulePersistedState = {
+    config: gitPushScheduleState.config,
+    history: gitPushScheduleState.history,
+  };
+  await fs.writeFile(filePath, JSON.stringify(payload, null, 2), "utf8");
+}
+
+function nextGitPushScheduleRunAt(
+  cfg: GitPushScheduleConfig,
+  fromMs: number = Date.now(),
+): number | null {
+  if (!cfg.enabled) return null;
+  const now = new Date(fromMs);
+  const target = new Date(now);
+  target.setHours(cfg.hour, cfg.minute, 0, 0);
+  if (target.getTime() <= now.getTime()) {
+    target.setDate(target.getDate() + 1);
+  }
+  return target.getTime();
+}
+
+function buildGitPushScheduleStatus(): GitPushScheduleStatus {
+  const cfg = gitPushScheduleState.config;
+  return {
+    config: { ...cfg },
+    running: gitPushScheduleState.running,
+    history: [...gitPushScheduleState.history],
+    nextRunAt: nextGitPushScheduleRunAt(cfg),
+    repoRoot: resolveRepoRoot(),
+  };
+}
+
+function broadcastGitPushScheduleChanged(): void {
+  const status = buildGitPushScheduleStatus();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue;
+    win.webContents.send("git-push-schedule:changed", status);
+  }
+}
+
+function clearGitPushScheduleTimer(): void {
+  if (gitPushScheduleState.timer) {
+    clearTimeout(gitPushScheduleState.timer);
+    gitPushScheduleState.timer = null;
+  }
+}
+
+function armGitPushScheduleTimer(): void {
+  clearGitPushScheduleTimer();
+  const nextAt = nextGitPushScheduleRunAt(gitPushScheduleState.config);
+  if (!nextAt) return;
+  const delay = Math.max(1000, nextAt - Date.now());
+  gitPushScheduleState.timer = setTimeout(() => {
+    gitPushScheduleState.timer = null;
+    void runScheduledGitPush();
+  }, delay);
+}
+
+function appendGitPushHistory(
+  entry: GitPushScheduleRunLog,
+): GitPushScheduleRunLog[] {
+  gitPushScheduleState.history = [entry, ...gitPushScheduleState.history].slice(
+    0,
+    GIT_PUSH_SCHEDULE_HISTORY_CAP,
+  );
+  return gitPushScheduleState.history;
+}
+
+async function runScheduledGitPush(): Promise<void> {
+  if (gitPushScheduleState.running) return;
+  gitPushScheduleState.running = true;
+  broadcastGitPushScheduleChanged();
+  const repoRoot = resolveRepoRoot();
+  const startedAt = Date.now();
+  let result: ShellRunResult;
+  try {
+    result = await runGitCommitAndPush(repoRoot);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    result = { success: false, message };
+  }
+  appendGitPushHistory({
+    timestamp: startedAt,
+    success: result.success,
+    message: result.message,
+    scheduled: true,
+    output: result.output,
+  });
+  try {
+    await persistGitPushScheduleState();
+  } catch {
+    // 持久化失败不影响下一次调度
+  }
+  gitPushScheduleState.running = false;
+  broadcastGitPushScheduleChanged();
+  armGitPushScheduleTimer();
+}
+
+async function triggerGitPushNowFromUi(): Promise<ShellRunResult> {
+  if (gitPushScheduleState.running) {
+    return {
+      success: false,
+      message: "已有 git push 正在执行，请稍候。",
+    };
+  }
+  gitPushScheduleState.running = true;
+  broadcastGitPushScheduleChanged();
+  const repoRoot = resolveRepoRoot();
+  const startedAt = Date.now();
+  let result: ShellRunResult;
+  try {
+    result = await runGitCommitAndPush(repoRoot);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    result = { success: false, message };
+  }
+  appendGitPushHistory({
+    timestamp: startedAt,
+    success: result.success,
+    message: result.message,
+    scheduled: false,
+    output: result.output,
+  });
+  try {
+    await persistGitPushScheduleState();
+  } catch {
+    // ignore
+  }
+  gitPushScheduleState.running = false;
+  broadcastGitPushScheduleChanged();
+  return result;
+}
+
+async function updateGitPushScheduleConfig(
+  patch: unknown,
+): Promise<GitPushScheduleStatus> {
+  const obj =
+    patch && typeof patch === "object"
+      ? (patch as Partial<GitPushScheduleConfig>)
+      : {};
+  const current = gitPushScheduleState.config;
+  const next: GitPushScheduleConfig = {
+    enabled:
+      typeof obj.enabled === "boolean"
+        ? obj.enabled
+        : obj.enabled === undefined
+          ? current.enabled
+          : Boolean(obj.enabled),
+    hour:
+      obj.hour === undefined ? current.hour : clampHour(obj.hour, current.hour),
+    minute:
+      obj.minute === undefined
+        ? current.minute
+        : clampMinute(obj.minute, current.minute),
+  };
+  gitPushScheduleState.config = next;
+  try {
+    await persistGitPushScheduleState();
+  } catch {
+    // ignore
+  }
+  armGitPushScheduleTimer();
+  const status = buildGitPushScheduleStatus();
+  broadcastGitPushScheduleChanged();
+  return status;
+}
+
+async function initGitPushSchedule(): Promise<void> {
+  await loadGitPushSchedulePersistedState();
+  if (gitPushScheduleState.config.enabled) {
+    armGitPushScheduleTimer();
   }
 }
 
@@ -4558,6 +4838,18 @@ ipcMain.handle("ptools-bridge:start", async () => {
       "ptools 命令桥启动失败。请确认 my_python/.venv 已创建（setup_venv.ps1）。",
   } satisfies ShellRunResult;
 });
+
+ipcMain.handle("git-push-schedule:get-status", () =>
+  buildGitPushScheduleStatus(),
+);
+
+ipcMain.handle("git-push-schedule:set-config", async (_e, patch: unknown) =>
+  updateGitPushScheduleConfig(patch),
+);
+
+ipcMain.handle("git-push-schedule:trigger-now", async () =>
+  triggerGitPushNowFromUi(),
+);
 
 async function postSwPluginBridge(body: unknown): Promise<Record<string, unknown>> {
   const url = swPluginBridgePostUrl();

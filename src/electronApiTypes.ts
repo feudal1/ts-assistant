@@ -220,6 +220,37 @@ export type OpenAtLoginSettings = {
   startupShortcutPath?: string | null;
 };
 
+/** Git 每日定时 push：调度配置（小时/分钟，24h 本地时区） */
+export type GitPushScheduleConfig = {
+  enabled: boolean;
+  /** 0–23，本地时区 */
+  hour: number;
+  /** 0–59，本地时区 */
+  minute: number;
+};
+
+/** Git 每日定时 push：单次运行记录 */
+export type GitPushScheduleRunLog = {
+  timestamp: number;
+  success: boolean;
+  message: string;
+  /** 是否由定时触发；false 为手动 */
+  scheduled: boolean;
+  output?: string;
+};
+
+/** Git 每日定时 push：完整状态（前端拉取 / 订阅） */
+export type GitPushScheduleStatus = {
+  config: GitPushScheduleConfig;
+  running: boolean;
+  /** 最近若干次运行（最新在前，最多 20 条） */
+  history: GitPushScheduleRunLog[];
+  /** 下次预定运行时间（epoch ms），enabled=false 时为 null */
+  nextRunAt: number | null;
+  /** git 工作区根目录（用于提示用户） */
+  repoRoot: string;
+};
+
 export type AppPathName =
   | "home"
   | "appData"
@@ -470,4 +501,16 @@ export interface ElectronApi {
     topologyDbPath?: string;
     bomWorkflowDbPath?: string;
   }) => Promise<YesterdayReviewCollectResult>;
+  /** Git 每日定时 push：读取当前状态（config + 上次/下次时间 + 历史） */
+  getGitPushScheduleStatus: () => Promise<GitPushScheduleStatus>;
+  /** Git 每日定时 push：更新定时配置（启用/时间） */
+  setGitPushScheduleConfig: (
+    config: Partial<GitPushScheduleConfig>,
+  ) => Promise<GitPushScheduleStatus>;
+  /** Git 每日定时 push：立即触发一次 push（独立按钮用） */
+  triggerGitPushNow: () => Promise<ShellRunResult>;
+  /** 订阅状态变化（history 新增、running 翻转、config 变化） */
+  onGitPushScheduleChanged: (
+    listener: (status: GitPushScheduleStatus) => void,
+  ) => () => void;
 }

@@ -134,6 +134,22 @@ const api: ElectronApi = {
   saveAllTodoTasks: (options) => ipcRenderer.invoke("todo-tasks:save-all", options),
   collectYesterdayReview: (options) =>
     ipcRenderer.invoke("yesterday-review:collect", options ?? {}),
+  getGitPushScheduleStatus: () =>
+    ipcRenderer.invoke("git-push-schedule:get-status"),
+  setGitPushScheduleConfig: (config) =>
+    ipcRenderer.invoke("git-push-schedule:set-config", config),
+  triggerGitPushNow: () => ipcRenderer.invoke("git-push-schedule:trigger-now"),
+  onGitPushScheduleChanged: (listener) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      listener(
+        payload as import("../src/electronApiTypes").GitPushScheduleStatus,
+      );
+    };
+    ipcRenderer.on("git-push-schedule:changed", handler);
+    return () => {
+      ipcRenderer.removeListener("git-push-schedule:changed", handler);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);

@@ -33,6 +33,7 @@ import { useRootTabDragPopout } from "./useRootTabDragPopout";
 import SwBridgeToast from "./SwBridgeToast";
 import DetachedFloatingShell from "./DetachedFloatingShell";
 import DetachedWindowToggle from "./DetachedWindowToggle";
+import GitPushHeaderButton from "./GitPushHeaderButton";
 
 function readDetachedWindowFlag(): boolean {
   try {
@@ -219,6 +220,7 @@ export default function App() {
       <nav className="root-nav" aria-label="主导航">
         <div className="root-brand-row">
           <div className="root-brand">工作项目助手</div>
+          <GitPushHeaderButton />
           <button
             type="button"
             className={`app-log-nav-btn ${showLogPanel ? "app-log-nav-btn--active" : ""}`}
