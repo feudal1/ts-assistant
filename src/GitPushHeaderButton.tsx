@@ -73,12 +73,12 @@ function formatRelative(ms: number): string {
 
 function mainButtonLabel(s: EmptyStatus): string {
   if (s.running) return "push 中…";
-  return "Git 一键 push";
+  return "git push";
 }
 
 function mainButtonTitle(s: EmptyStatus): string {
   if (s.running) return "正在执行 git push…";
-  return "单击立即执行：git add / commit / push";
+  return "git push（单击立刻执行：git add / commit / push）";
 }
 
 export default function GitPushHeaderButton() {
@@ -185,6 +185,7 @@ export default function GitPushHeaderButton() {
     }
   }, [status.running, busy]);
 
+
   const setConfig = useCallback(
     async (patch: Partial<GitPushScheduleConfig>) => {
       const api = getElectronApi();
@@ -224,7 +225,7 @@ export default function GitPushHeaderButton() {
         }
         title={titleMain}
         role="group"
-        aria-label="Git 一键 push"
+        aria-label="git push"
       >
         <button
           ref={mainBtnRef}
@@ -238,11 +239,6 @@ export default function GitPushHeaderButton() {
         >
           <span className="git-push-header-dot" aria-hidden />
           <span>{mainButtonLabel(status)}</span>
-          {cfg.enabled && !status.running ? (
-            <span className="git-push-header-time">
-              {formatClockTime(cfg.hour, cfg.minute)}
-            </span>
-          ) : null}
         </button>
         <button
           ref={arrowBtnRef}
@@ -284,7 +280,7 @@ export default function GitPushHeaderButton() {
           aria-label="Git push 状态 / 定时设置"
         >
           <header className="git-push-header-popover-head">
-            <strong>Git 一键 push</strong>
+            <strong>git push</strong>
             <span className="git-push-header-popover-sub">
               工作区根目录：
               <code title={status.repoRoot}>{status.repoRoot || "—"}</code>
