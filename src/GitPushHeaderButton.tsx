@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getElectronApi, isElectron } from "./electronApi";
+import type {
+  GitPushScheduleConfig,
+  GitPushScheduleStatus,
+} from "./electronApiTypes";
+
+type EmptyStatus = GitPushScheduleStatus;
+
+const EMPTY_STATUS: EmptyStatus = {
+  config: { enabled: true, hour: 5, minute: 30 },
+  running: false,
+  history: [],
+  nextRunAt: null,
+  repoRoot: "",
+};
+
+const SCHEDULE_EVENT = "git-push-header:toast";
+
+type ToastDetail = {
+  id: number;
+  tone: "success" | "error";
+  text: string;
+};
+
+let toastSeq = 0;
+function emitToast(tone: "success" | "error", text: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<ToastDetail>(SCHEDULE_EVENT, {
+      detail: { id: ++toastSeq, tone, text },
+    }),
+  );
+}
+
+function pad2(n: number): string {
+  return n.toString().padStart(2, "0");
+}
+
+function formatClockTime(hour: number, minute: number): string {
+  return `${pad2(hour)}:${pad2(minute)}`;
+}
+
+function formatDateTime(ms: number): string {
+  return new Date(ms).toLocaleString("zh-CN", { hour12: false });
+}
+
+function formatShortTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+function formatRelative(ms: number): string {
+  const diff = ms - Date.now();
+  const abs = Math.abs(diff);
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  if (abs < minute) return diff >= 0 ? "不到 1 分钟" : "刚刚";
+  if (abs < hour) {
+    const m = Math.round(abs / minute);
+    return diff >= 0 ? `${m} 分钟后` : `${m} 分钟前`;
+  }
+  if (abs < day) {
+    const h = Math.floor(abs / hour);
+    const m = Math.round((abs % hour) / minute);
+    return diff >= 0
+      ? `${h} 小时${m > 0 ? ` ${m} 分` : ""}后`
+      : `${h} 小时${m > 0 ? ` ${m} 分` : ""}前`;
+  }
+  const d = Math.floor(abs / day);
+  return diff >= 0 ? `${d} 天后` : `${d} 天前`;
+}
+
+function mainButtonLabel(s: EmptyStatus): string {
+  if (s.running) return "push 中…";
+  return "Git 一键 push";
+}
+
+function mainButtonTitle(s: EmptyStatus): string {
+  if (s.running) return "正在执行 git push…";
+  return "单击立即执行：git add / commit / push";
+}
+
+export default function GitPushHeaderButton() {
+  const [status, setStatus] = useState<EmptyStatus>(EMPTY_STATUS);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState<number>(Date.now());
+  const [toast, setToast] = useState<ToastDetail | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const mainBtnRef = useRef<HTMLButtonElement | null>(null);
+  const arrowBtnRef = useRef<HTMLButtonElement | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const runningWatchRef = useRef<boolean>(false);
+
+  // 拉取状态 + 订阅变化
+  useEffect(() => {
+    if (!isElectron()) return;
+    const api = getElectronApi();
+    if (!api) return;
+    void api.getGitPushScheduleStatus().then((s) => {
+      if (s) setStatus(s);
+    });
+    const off = api.onGitPushScheduleChanged?.((next) => {
+      setStatus(next);
+    });
+    return () => {
+      off?.();
+    };
+  }, []);
+
+  // 监听 push 结果，弹 toast
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onMsg = (e: Event) => {
+      const detail = (e as CustomEvent<ToastDetail>).detail;
+      if (!detail) return;
+      setToast(detail);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => {
+        setToast((cur) => (cur?.id === detail.id ? null : cur));
+      }, 4500);
+    };
+    window.addEventListener(SCHEDULE_EVENT, onMsg);
+    return () => {
+      window.removeEventListener(SCHEDULE_EVENT, onMsg);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  // 跑过一次完整的 push 后（running: true → false），根据状态推一条 toast
+  useEffect(() => {
+    const wasRunning = runningWatchRef.current;
+    const nowRunning = status.running;
+    runningWatchRef.current = nowRunning;
+    if (wasRunning && !nowRunning) {
+      const last = status.history[0];
+      if (!last || last.scheduled) return;
+      if (last.success) {
+        emitToast("success", `git push 已完成 · ${last.message}`);
+      } else {
+        emitToast(
+          "error",
+          `git push 失败：${last.message}`,
+        );
+      }
+    }
+  }, [status]);
+
+  useEffect(() => {
+    if (!open) return;
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      const t = e.target as Node | null;
+      if (!t) return;
+      if (popoverRef.current?.contains(t)) return;
+      if (mainBtnRef.current?.contains(t)) return;
+      if (arrowBtnRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    window.addEventListener("mousedown", onDocClick);
+    return () => window.removeEventListener("mousedown", onDocClick);
+  }, [open]);
+
+  const triggerPush = useCallback(async () => {
+    const api = getElectronApi();
+    if (!api?.triggerGitPushNow) return;
+    if (status.running || busy) return;
+    setBusy(true);
+    emitToast("success", "正在执行 git push…");
+    try {
+      const result = await api.triggerGitPushNow();
+      if (!result.success) {
+        emitToast("error", `git push 失败：${result.message || "未知错误"}`);
+      }
+    } catch (e) {
+      emitToast("error", e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [status.running, busy]);
+
+  const setConfig = useCallback(
+    async (patch: Partial<GitPushScheduleConfig>) => {
+      const api = getElectronApi();
+      if (!api?.setGitPushScheduleConfig) return;
+      try {
+        const next = await api.setGitPushScheduleConfig(patch);
+        if (next) setStatus(next);
+      } catch {
+        // 失败由 popover 内的反馈呈现
+      }
+    },
+    [],
+  );
+
+  const cfg = status.config;
+  const lastRun = status.history[0] ?? null;
+  const upcoming = useMemo(() => {
+    if (!status.nextRunAt) return null;
+    return {
+      at: status.nextRunAt,
+      label: `${formatDateTime(status.nextRunAt)}（${formatRelative(status.nextRunAt)}）`,
+    };
+  }, [status.nextRunAt]);
+
+  const disabled = busy || status.running;
+  const titleMain = mainButtonTitle(status);
+  const titleArrow = open ? "收起 Git push 状态" : "查看 Git push 状态 / 调整定时";
+
+  return (
+    <div className="git-push-header">
+      <div
+        className={
+          "git-push-header-split" +
+          (status.running ? " git-push-header-split--running" : "") +
+          (!status.running && cfg.enabled ? " git-push-header-split--active" : "") +
+          (disabled ? " git-push-header-split--disabled" : "")
+        }
+        title={titleMain}
+        role="group"
+        aria-label="Git 一键 push"
+      >
+        <button
+          ref={mainBtnRef}
+          type="button"
+          className="git-push-header-main"
+          disabled={disabled}
+          onClick={(e) => {
+            e.stopPropagation();
+            void triggerPush();
+          }}
+        >
+          <span className="git-push-header-dot" aria-hidden />
+          <span>{mainButtonLabel(status)}</span>
+          {cfg.enabled && !status.running ? (
+            <span className="git-push-header-time">
+              {formatClockTime(cfg.hour, cfg.minute)}
+            </span>
+          ) : null}
+        </button>
+        <button
+          ref={arrowBtnRef}
+          type="button"
+          className="git-push-header-arrow"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-label={titleArrow}
+          title={titleArrow}
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpen((v) => !v);
+          }}
+        >
+          <svg
+            viewBox="0 0 12 12"
+            width="10"
+            height="10"
+            aria-hidden
+            focusable="false"
+          >
+            <path
+              d="M2.5 4.25 L6 8 L9.5 4.25"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      </div>
+
+      {open ? (
+        <div
+          ref={popoverRef}
+          className="git-push-header-popover"
+          role="dialog"
+          aria-label="Git push 状态 / 定时设置"
+        >
+          <header className="git-push-header-popover-head">
+            <strong>Git 一键 push</strong>
+            <span className="git-push-header-popover-sub">
+              工作区根目录：
+              <code title={status.repoRoot}>{status.repoRoot || "—"}</code>
+            </span>
+          </header>
+
+          <section className="git-push-header-section">
+            <div className="git-push-header-row">
+              <span className="git-push-header-label">上次运行</span>
+              <span className="git-push-header-value">
+                {lastRun ? (
+                  <>
+                    <span
+                      className={
+                        "git-push-dot " +
+                        (lastRun.success
+                          ? "git-push-dot--ok"
+                          : "git-push-dot--err")
+                      }
+                      aria-hidden
+                    />
+                    {formatDateTime(lastRun.timestamp)}
+                    <span className="git-push-header-tag">
+                      {lastRun.scheduled ? "定时" : "手动"}
+                    </span>
+                  </>
+                ) : (
+                  "—（尚未运行）"
+                )}
+              </span>
+            </div>
+            <div className="git-push-header-row">
+              <span className="git-push-header-label">下次定时</span>
+              <span className="git-push-header-value">
+                {cfg.enabled
+                  ? upcoming
+                    ? upcoming.label
+                    : "计算中…"
+                  : "（定时未启用）"}
+              </span>
+            </div>
+          </section>
+
+          <section className="git-push-header-section">
+            <div className="git-push-header-row git-push-header-row--inline">
+              <label className="git-push-header-toggle">
+                <input
+                  type="checkbox"
+                  checked={cfg.enabled}
+                  onChange={(e) =>
+                    void setConfig({ enabled: e.target.checked })
+                  }
+                />
+                <span>启用每日定时</span>
+              </label>
+              <div className="git-push-header-time-fields">
+                <input
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={cfg.hour}
+                  aria-label="时"
+                  onChange={(e) =>
+                    void setConfig({ hour: Number(e.target.value) })
+                  }
+                />
+                <span>:</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  value={cfg.minute}
+                  aria-label="分"
+                  onChange={(e) =>
+                    void setConfig({ minute: Number(e.target.value) })
+                  }
+                />
+              </div>
+              <button
+                type="button"
+                className="git-push-header-quick"
+                disabled={cfg.minute === 30 && cfg.hour === 5}
+                title="恢复默认 05:30"
+                onClick={() => void setConfig({ hour: 5, minute: 30 })}
+              >
+                5:30
+              </button>
+            </div>
+            <div className="git-push-header-hint">
+              {cfg.enabled
+                ? `当前计划：每天 ${formatClockTime(cfg.hour, cfg.minute)}（本地时区）`
+                : "未启用；点击「启用每日定时」开启。"}
+            </div>
+          </section>
+
+          {status.history.length > 0 ? (
+            <section className="git-push-header-section">
+              <div className="git-push-header-label">最近运行</div>
+              <ol className="git-push-header-history">
+                {status.history.slice(0, 6).map((entry, idx) => (
+                  <li
+                    key={`${entry.timestamp}-${idx}`}
+                    className={
+                      "git-push-header-history-row " +
+                      (entry.success ? "" : "git-push-header-history-row--err")
+                    }
+                    title={entry.output ?? entry.message}
+                  >
+                    <span className="git-push-header-history-time">
+                      {formatShortTime(entry.timestamp)}
+                    </span>
+                    <span
+                      className={
+                        "git-push-dot " +
+                        (entry.success
+                          ? "git-push-dot--ok"
+                          : "git-push-dot--err")
+                      }
+                      aria-hidden
+                    />
+                    <span className="git-push-header-history-msg">
+                      {entry.scheduled ? "定时" : "手动"} · {entry.message}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ) : null}
+
+          <footer className="git-push-header-foot">
+            <span className="git-push-header-foot-hint">
+              上次刷新 {formatRelative(now)}（{formatShortTime(now)}）
+            </span>
+          </footer>
+        </div>
+      ) : null}
+
+      {toast ? (
+        <div
+          className={
+            "git-push-header-toast " +
+            (toast.tone === "success"
+              ? "git-push-header-toast--ok"
+              : "git-push-header-toast--err")
+          }
+          role="status"
+        >
+          {toast.text}
+        </div>
+      ) : null}
+    </div>
+  );
+}
