@@ -499,11 +499,27 @@ export default function PartDrawingStatusPage() {
           showToast("无零件路径，请先刷新模型");
           return;
         }
+
+        // 1. 先选中装配体中的零件组件
+        const selRes = await swBridgeRequest(
+          {
+            action: "select_part_drawing_row",
+            partName: r.partName,
+            partPath: r.partPath.trim(),
+            ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
+          },
+          { userInitiated: true },
+        );
+        if (!selRes.success) {
+          showToast(selRes.message || "选中零件失败");
+          return;
+        }
+
+        // 2. 再执行右键 newdrw（2001 new_drw_menu）
         const res = await swBridgeRequest(
           {
             action: "execute_command",
             commandName: "new_drw_menu",
-            partPath: r.partPath.trim(),
           },
           { userInitiated: true },
         );
