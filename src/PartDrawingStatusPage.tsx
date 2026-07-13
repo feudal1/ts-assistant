@@ -501,10 +501,9 @@ export default function PartDrawingStatusPage() {
         }
         const res = await swBridgeRequest(
           {
-            action: "run_part_drawing_newdrw",
-            partName: r.partName,
+            action: "execute_command",
+            commandName: "new_drw_menu",
             partPath: r.partPath.trim(),
-            ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
           },
           { userInitiated: true },
         );

@@ -292,7 +292,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 1017,
     name: "复制当前零件",
     localizedName: "copy_current_sldprt",
-    tooltip: "复制当前sldprt为新文件",
+    tooltip: "将当前零件文件路径复制到剪贴板（不创建副本）",
     documentTypes: [SW_DOC_TYPE.PART],
   },
   {
