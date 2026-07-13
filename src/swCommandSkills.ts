@@ -112,6 +112,13 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.DRAWING],
   },
   {
+    id: 2001,
+    name: "实体新建工程图",
+    localizedName: "new_drw_menu",
+    tooltip: "从装配体选中组件打开零件并创建工程图（右键 newdrw）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1008,
     name: "新建装配体工程图",
     localizedName: "asmnewdrw",
