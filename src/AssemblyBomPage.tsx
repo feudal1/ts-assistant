@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   downloadPaintBomExcel,
   exportPaintBomForAssembly,
+  getAssemblyBomItemThumbnailUrl,
+  getAssemblyBomThumbnailUrl,
   loadAssemblyBomDetail,
   loadAssemblyBomListRows,
   loadAssemblyBomPartListFromSolidWorks,
@@ -11,8 +13,85 @@ import {
 } from "./assemblyBomApi";
 import { ASSEMBLY_REFRESH_RECORD_DB_PATH } from "./assemblyRefreshRecordPaths";
 import type { BomWorkflowItem, BomWorkflowItemChild } from "./bomWorkflowTypes";
+import { getChatProxyOrigin } from "./chatProxyUrl";
 import { getElectronApi } from "./electronApi";
 import { isSwBridgeAvailable } from "./swMcpClient";
+
+function AssemblyBomThumbnail({ row }: { row: AssemblyBomListRow }) {
+  const [src, setSrc] = useState<string>("");
+  useEffect(() => {
+    if (row.thumbnailBase64) {
+      setSrc(`data:image/png;base64,${row.thumbnailBase64}`);
+      return;
+    }
+    if (typeof row.refreshRecordId === "number" && row.refreshRecordId > 0) {
+      setSrc(getAssemblyBomThumbnailUrl(row.refreshRecordId));
+      return;
+    }
+    setSrc("");
+  }, [row.thumbnailBase64, row.refreshRecordId]);
+  if (!src) return <span aria-hidden>—</span>;
+  return (
+    <img
+      src={src}
+      alt={`${row.assemblyName || "装配体"} 缩略图`}
+      onError={() => setSrc("")}
+      style={{ width: 44, height: 44, objectFit: "contain", background: "#f4f4f4" }}
+    />
+  );
+}
+
+const ITEM_THUMB_SIZE = 44;
+const ITEM_THUMB_PLACEHOLDER = "—";
+
+/** 根据 item 是否有缩略图记录选择最合适的 URL；无图返回空串，UI 走占位符。 */
+function resolveBomItemThumbnailSrc(
+  partName: string,
+  options: { hasThumbnail?: boolean; thumbnailRecordId?: number | null },
+): string {
+  const name = String(partName ?? "").trim();
+  if (!name) return "";
+  if (options.hasThumbnail) {
+    if (typeof options.thumbnailRecordId === "number" && options.thumbnailRecordId > 0) {
+      // 优先走已知 recordId（速度更快、不依赖名字匹配）
+      return `${getChatProxyOrigin()}/api/part-drawing-dimension-thumbnail?id=${options.thumbnailRecordId}`;
+    }
+    return getAssemblyBomItemThumbnailUrl(name);
+  }
+  return "";
+}
+
+function BomItemThumbnail({
+  partName,
+  hasThumbnail,
+  thumbnailRecordId,
+}: {
+  partName: string;
+  hasThumbnail?: boolean;
+  thumbnailRecordId?: number | null;
+}) {
+  const [src, setSrc] = useState<string>("");
+  useEffect(() => {
+    setSrc(resolveBomItemThumbnailSrc(partName, { hasThumbnail, thumbnailRecordId }));
+  }, [partName, hasThumbnail, thumbnailRecordId]);
+  if (!src) return <span aria-hidden style={{ color: "#bbb" }}>{ITEM_THUMB_PLACEHOLDER}</span>;
+  return (
+    <img
+      src={src}
+      alt={`${partName} 缩略图`}
+      loading="lazy"
+      onError={() => setSrc("")}
+      style={{
+        width: ITEM_THUMB_SIZE,
+        height: ITEM_THUMB_SIZE,
+        objectFit: "contain",
+        background: "#f4f4f4",
+        border: "1px solid #e0e0e0",
+        borderRadius: 3,
+      }}
+    />
+  );
+}
 
 function bomItemRowKey(item: Pick<BomWorkflowItem, "categoryGroup" | "partName">): string {
   return `${item.categoryGroup}::${item.partName}`;
@@ -44,7 +123,7 @@ type ChildTableView = {
   children: BomWorkflowItemChild[];
 };
 
-export default function AssemblyBomPage() {
+export default function AssemblyBomPage({ standalone = false }: { standalone?: boolean }) {
   const [rows, setRows] = useState<AssemblyBomListRow[]>([]);
   const [hint, setHint] = useState("加载中…");
   const [loading, setLoading] = useState(false);
@@ -175,18 +254,17 @@ export default function AssemblyBomPage() {
 
   const runExport = useCallback(
     async (row: AssemblyBomListRow) => {
-      if (!isSwBridgeAvailable()) {
-        showToast("无 SolidWorks 桥：请启动 SolidWorks 并加载插件");
-        return;
-      }
       setBusyAssemblyPath(row.assemblyPath);
       try {
-        const res = await exportPaintBomForAssembly(row.assemblyPath);
+        const res = await computePaintBomForAssembly(row.assemblyPath, {
+          preferredExcelPath: row.paintExcelPath,
+          assemblyDisplayName: row.assemblyName,
+        });
         if (!res.success) {
-          showToast(res.message || "导出失败");
+          showToast(res.message || "数据库直算失败");
           return;
         }
-        showToast(res.message || "喷漆 BOM 已导出");
+        showToast(res.message || "喷漆 BOM 已从数据库生成");
         await refresh();
         if (detailState?.row.assemblyPath === row.assemblyPath) {
           await openDetail(row);
@@ -233,6 +311,7 @@ export default function AssemblyBomPage() {
 
   const renderBomChildRow = (child: BomWorkflowItemChild, parentKey: string, index: number) => (
     <tr key={`${parentKey}-child-${index}-${child.partName}`} className="workflow-bom-child-row">
+      <td><BomItemThumbnail partName={child.partName} /></td>
       <td style={{ paddingLeft: 28, color: "#666" }}>{child.categoryGroup || "—"}</td>
       <td style={{ paddingLeft: 28 }}>{child.partName}</td>
       <td>{child.quantity}</td>
@@ -250,6 +329,7 @@ export default function AssemblyBomPage() {
       const expanded = canExpand && expandedBomKeys.has(rowKey);
       const mainRow = (
         <tr key={item.id || `${item.rowIndex}-${item.partName}`}>
+          <td><BomItemThumbnail partName={item.partName} hasThumbnail={item.hasThumbnail} thumbnailRecordId={item.thumbnailRecordId} /></td>
           <td>{item.categoryGroup || "—"}</td>
           <td>
             {canExpand ? (
@@ -299,7 +379,8 @@ export default function AssemblyBomPage() {
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
             列表来自「刷新模型」写入的 <code>{ASSEMBLY_REFRESH_RECORD_DB_PATH}</code>；
             查看明细优先读 <code>E:\my_data\bom_workflow.db</code> 中的喷漆 BOM，无缓存时列出装配体零件路径。
-            「导出喷漆 BOM」需 SolidWorks 插件桥在线（命令 1045）。
+            「导出喷漆 BOM」需 SolidWorks 插件桥在线（命令 1045）
+            {standalone ? "。当前为独立入口，列表 / 明细 / 同步 Excel 均经 chat-proxy 读取本机数据库。" : ""}
           </div>
         </div>
         <div className="workflow-toolbar-actions">
@@ -345,21 +426,10 @@ export default function AssemblyBomPage() {
             <tbody>
               {rows.map((row) => {
                 const busy = busyAssemblyPath === row.assemblyPath;
-                const thumbSrc = row.thumbnailBase64
-                  ? `data:image/png;base64,${row.thumbnailBase64}`
-                  : null;
                 return (
                   <tr key={row.assemblyPath}>
                     <td>
-                      {thumbSrc ? (
-                        <img
-                          src={thumbSrc}
-                          alt=""
-                          style={{ width: 44, height: 44, objectFit: "contain", background: "#f4f4f4" }}
-                        />
-                      ) : (
-                        "—"
-                      )}
+                      <AssemblyBomThumbnail row={row} />
                     </td>
                     <td>
                       <button
@@ -536,6 +606,7 @@ export default function AssemblyBomPage() {
                 <table className="workflow-table workflow-excel-preview-table workflow-bom-preview-table">
                   <thead>
                     <tr>
+                      <th style={{ width: 60 }}>缩略图</th>
                       <th>生产类型</th>
                       <th>零件号</th>
                       <th>数量</th>
@@ -547,6 +618,7 @@ export default function AssemblyBomPage() {
                   <tbody>
                     {childTableView.children.map((child, index) => (
                       <tr key={`child-${index}-${child.partName}`}>
+                        <td><BomItemThumbnail partName={child.partName} /></td>
                         <td>{child.categoryGroup || "—"}</td>
                         <td>{child.partName}</td>
                         <td>{child.quantity}</td>
@@ -563,6 +635,7 @@ export default function AssemblyBomPage() {
                 <table className="workflow-table workflow-excel-preview-table workflow-bom-preview-table">
                   <thead>
                     <tr>
+                      <th style={{ width: 60 }}>缩略图</th>
                       <th>生产类型</th>
                       <th>零件号</th>
                       <th>数量</th>

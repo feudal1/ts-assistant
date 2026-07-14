@@ -51,6 +51,11 @@ export type BomWorkflowItem = {
   childCount?: number;
   /** 按时间倒序：何时变更为何状态 */
   statusHistory: BomWorkflowStatusLogEntry[];
+  /** 后端预判：是否在 part_drawing_dimensions / part_thumbnails 库中存在该零件的缩略图。 */
+  hasThumbnail?: boolean;
+  /** 后端 part_drawing_dimensions 库记录 id；可走 /api/part-drawing-dimension-thumbnail?id=... 拉图。 */
+  thumbnailRecordId?: number | null;
+  thumbnailSource?: string;
 };
 
 export type BomWorkflowStatusLogEntry = {

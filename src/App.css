@@ -3552,6 +3552,23 @@ button.interrupt:hover:not(:disabled) {
   max-width: min(92vw, 480px);
 }
 
+/* 通用顶部 toast：modal / workflow 全局提示，避免被详情框遮住 */
+.toast-banner {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  background: rgba(29, 33, 41, 0.92);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  z-index: 9999;
+  max-width: min(92vw, 480px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  word-break: break-word;
+}
+
 .sw-bridge-user-toast {
   white-space: pre-wrap;
   line-height: 1.45;

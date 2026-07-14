@@ -31,6 +31,14 @@ import {
   readPartDrawingDimensionThumbnailPng,
   updatePartDrawingDimensionIsCut as updatePartDrawingDimensionIsCutInDb,
 } from "./partDrawingDimensionDb.mjs";
+import {
+  queryAssemblyBomList,
+  queryAssemblyBomDetail,
+  syncAssemblyBomFromExcel,
+  readAssemblyBomThumbnailPng,
+  readAssemblyBomItemThumbnailPng,
+  computePaintBomForAssembly,
+} from "./assemblyBomDb.mjs";
 import { ensureCadBridge, ensureSwBridge } from "./ensurePluginBridge.mjs";
 
 // Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载。
@@ -4207,7 +4215,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4428,6 +4436,23 @@ const server = createServer(async (req, res) => {
         json(res, 400, { error: "缺少 path" });
         return;
       }
+      if (u.searchParams.get("probe") === "1") {
+        try {
+          const stat = await fs.stat(filePath);
+          if (!stat.isFile()) {
+            json(res, 404, { ok: false, error: "不是文件" });
+            return;
+          }
+          json(res, 200, { ok: true, size: stat.size, mtimeMs: stat.mtimeMs });
+        } catch (err) {
+          if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+            json(res, 404, { ok: false, error: "文件不存在" });
+            return;
+          }
+          json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
       const stat = await fs.stat(filePath);
       if (!stat.isFile()) {
         json(res, 404, { error: "不是文件" });
@@ -4563,6 +4588,154 @@ const server = createServer(async (req, res) => {
       }
       const fileName = `part_drawing_${recordId}.png`;
       const download = u.searchParams.get("download") === "1";
+      res.writeHead(200, {
+        "Content-Type": "image/png",
+        "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Cache-Control": "no-store",
+      });
+      res.end(png);
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/assembly-bom-list") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const search = String(u.searchParams.get("search") ?? "").trim();
+      const limit = Math.min(Math.max(Number(u.searchParams.get("limit") || 500) || 500, 1), 5000);
+      const result = await queryAssemblyBomList({ search, limit });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        rows: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/assembly-bom-detail") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const assemblyPath = String(u.searchParams.get("assemblyPath") ?? "").trim();
+      const paintExcelPath = String(u.searchParams.get("paintExcelPath") ?? "").trim();
+      const paintExportType = String(u.searchParams.get("paintExportType") ?? "").trim();
+      if (!assemblyPath) {
+        json(res, 400, { success: false, message: "缺少 assemblyPath", items: [], partFileRows: [] });
+        return;
+      }
+      const result = await queryAssemblyBomDetail({
+        assemblyPath,
+        preferredExcelPath: paintExcelPath || undefined,
+        preferredExportType: paintExportType || undefined,
+      });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        items: [],
+        partFileRows: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/assembly-bom-sync-from-excel") {
+    try {
+      const body = await readJsonBody(req);
+      const assemblyPath = String(body?.assemblyPath ?? "").trim();
+      const excelPath = String(body?.excelPath ?? "").trim();
+      const exportType = String(body?.exportType ?? "").trim();
+      const assemblyDisplayName = String(body?.assemblyDisplayName ?? "").trim();
+      if (!assemblyPath || !excelPath) {
+        json(res, 400, { success: false, message: "缺少 assemblyPath 或 excelPath", items: [] });
+        return;
+      }
+      const result = await syncAssemblyBomFromExcel({
+        assemblyPath,
+        excelPath,
+        exportType: exportType || "喷漆",
+        assemblyDisplayName,
+      });
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        items: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/assembly-bom-compute-paint-bom") {
+    try {
+      const body = await readJsonBody(req);
+      const assemblyPath = String(body?.assemblyPath ?? "").trim();
+      if (!assemblyPath) {
+        json(res, 400, { success: false, message: "缺少 assemblyPath", items: [] });
+        return;
+      }
+      const result = await computePaintBomForAssembly({
+        assemblyPath,
+        preferredExcelPath: typeof body?.preferredExcelPath === "string" ? body.preferredExcelPath : undefined,
+        assemblyDisplayName: typeof body?.assemblyDisplayName === "string" ? body.assemblyDisplayName : undefined,
+      });
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        items: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/assembly-bom-thumbnail") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const recordId = Math.floor(Number(u.searchParams.get("id") || 0));
+      if (recordId <= 0) {
+        json(res, 400, { error: "缺少有效 id" });
+        return;
+      }
+      const png = await readAssemblyBomThumbnailPng(recordId);
+      if (!png || png.length === 0) {
+        json(res, 404, { error: "无缩略图" });
+        return;
+      }
+      const download = u.searchParams.get("download") === "1";
+      const fileName = `assembly_bom_${recordId}.png`;
+      res.writeHead(200, {
+        "Content-Type": "image/png",
+        "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Cache-Control": "no-store",
+      });
+      res.end(png);
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/assembly-bom-item-thumbnail") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const partName = String(u.searchParams.get("partName") ?? "").trim();
+      const partPath = String(u.searchParams.get("partPath") ?? "").trim();
+      if (!partName && !partPath) {
+        json(res, 400, { error: "缺少 partName 或 partPath" });
+        return;
+      }
+      const png = await readAssemblyBomItemThumbnailPng({ partName, partPath });
+      if (!png || png.length === 0) {
+        json(res, 404, { error: "无缩略图" });
+        return;
+      }
+      const download = u.searchParams.get("download") === "1";
+      const safeName = (partName || "part").replace(/[^\w\-\.]+/g, "_").slice(0, 60);
+      const fileName = `${safeName}.png`;
       res.writeHead(200, {
         "Content-Type": "image/png",
         "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(fileName)}`,

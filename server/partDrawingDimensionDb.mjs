@@ -491,6 +491,163 @@ export async function updatePartDrawingDimensionIsCut(options) {
   }
 }
 
+function normalizeLookupPartName(raw) {
+  if (!raw) return "";
+  const text = String(raw).trim();
+  return text;
+}
+
+function normalizeLookupPartPath(raw) {
+  if (!raw) return "";
+  const text = String(raw).trim();
+  if (!text) return "";
+  try {
+    return path.resolve(text);
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * 模糊匹配模式选择 part_name 的 SQL 片段。
+ * - exact: 精确（COLLATE NOCASE）
+ * - prefix: 前缀匹配
+ * - contains: 包含匹配
+ * @param {string} partName
+ * @param {string} mode
+ */
+function partNameSqlExpr(partName, mode) {
+  const safe = String(partName ?? "").replace(/'/g, "''");
+  if (mode === "exact") {
+    return `(part_name = '${safe}' COLLATE NOCASE)`;
+  }
+  if (mode === "prefix") {
+    return `(part_name LIKE '${safe}%' COLLATE NOCASE)`;
+  }
+  return `(part_name LIKE '%${safe}%' COLLATE NOCASE)`;
+}
+
+/**
+ * 按 part_name / part_path 查最匹配一条（包含 thumbnail_png）。
+ * 优先精确路径 + 路径匹配 + 文件名匹配 + 名称匹配。
+ * @param {{ partName: string, partPath?: string, dbPath?: string, preferPath?: boolean }} options
+ * @returns {Promise<{ id: number, png: Buffer } | null>}
+ */
+export async function readPartDrawingDimensionThumbnailPngByPartName(options) {
+  const partName = normalizeLookupPartName(options?.partName);
+  const partPath = normalizeLookupPartPath(options?.partPath);
+  const dbPath = path.resolve(String(options?.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+
+  if (!partName && !partPath) return null;
+  if (!existsSync(dbPath)) return null;
+
+  const { db } = await openPartDrawingDimensionDb(dbPath);
+  try {
+    ensurePartDrawingDimensionSchema(db);
+    const hasPartPathCol = partDrawingDbColumnExists(db, "part_path");
+    const nameEsc = partName.replace(/'/g, "''");
+    const pathEsc = partPath.replace(/'/g, "''");
+
+    const whereClauses = [];
+    if (partPath) {
+      whereClauses.push(`part_path = '${pathEsc}' COLLATE NOCASE`);
+    }
+    if (partName) {
+      whereClauses.push(`part_name = '${nameEsc}' COLLATE NOCASE`);
+      if (hasPartPathCol) {
+        const suffix = `%\\${nameEsc}.sldprt`;
+        whereClauses.push(
+          `(file_path LIKE '${suffix}' COLLATE NOCASE OR part_path LIKE '${suffix}' COLLATE NOCASE)`,
+        );
+      }
+    }
+    if (!whereClauses.length) return null;
+
+    const orderBy = ["updated_at DESC, id DESC"];
+    if (partName) {
+      orderBy.unshift(
+        `CASE WHEN part_name = '${nameEsc}' COLLATE NOCASE THEN 0 ELSE 1 END`,
+      );
+    }
+    if (partPath) {
+      orderBy.unshift(
+        `CASE WHEN part_path = '${pathEsc}' COLLATE NOCASE THEN 0 ELSE 1 END`,
+      );
+    }
+
+    const sql =
+      `SELECT id, thumbnail_png FROM part_drawing_dimensions
+       WHERE thumbnail_png IS NOT NULL
+         AND length(thumbnail_png) > 0
+         AND (${whereClauses.join(" OR ")})
+       ORDER BY ${orderBy.join(", ")}
+       LIMIT 1`;
+    const result = db.exec(sql);
+    if (!result.length || !result[0].values.length) return null;
+    const row = result[0].values[0];
+    const id = Number(row[0]);
+    const raw = row[1];
+    if (!raw) return null;
+    if (raw instanceof Uint8Array) {
+      return { id, png: Buffer.from(raw) };
+    }
+    if (Array.isArray(raw)) {
+      return { id, png: Buffer.from(raw) };
+    }
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * 批量按 part_name 查 part_drawing_dimensions 缩略图存在性（不读 BLOB）。
+ * @param {{ partNames: string[], partPathByName?: Record<string,string>, dbPath?: string }} options
+ * @returns {Promise<Map<string, { id: number }>>}
+ */
+export async function hasPartDrawingDimensionThumbnailsByNames(options) {
+  const partNames = Array.isArray(options?.partNames)
+    ? options.partNames.map((n) => String(n || "").trim()).filter(Boolean)
+    : [];
+  const partPathByName =
+    options?.partPathByName && typeof options.partPathByName === "object"
+      ? options.partPathByName
+      : {};
+  const dbPath = path.resolve(String(options?.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  /** @type {Map<string, { id: number }>} */
+  const out = new Map();
+  if (!partNames.length) return out;
+  if (!existsSync(dbPath)) return out;
+
+  const { db } = await openPartDrawingDimensionDb(dbPath);
+  try {
+    ensurePartDrawingDimensionSchema(db);
+    const hasPartPathCol = partDrawingDbColumnExists(db, "part_path");
+    const safeNames = partNames.map((n) => n.replace(/'/g, "''"));
+    const inList = safeNames.map((n) => `'${n}'`).join(",");
+    const sql = `SELECT id, part_name, part_path
+                 FROM part_drawing_dimensions
+                 WHERE thumbnail_png IS NOT NULL
+                   AND length(thumbnail_png) > 0
+                   AND part_name IN (${inList}) COLLATE NOCASE
+                 ORDER BY id DESC`;
+    const result = db.exec(sql);
+    if (!result.length) return out;
+    for (const row of result[0].values) {
+      const id = Number(row[0]);
+      const dbName = String(row[1] ?? "").trim();
+      const dbPath = String(row[2] ?? "").trim();
+      if (!dbName) continue;
+      const key = dbName.toLowerCase();
+      if (out.has(key)) continue;
+      out.set(key, { id });
+    }
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * @param {number} id
  * @param {string} [dbPath]
