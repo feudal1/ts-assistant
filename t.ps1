@@ -56,4 +56,68 @@ if (-not (Test-CaxaBridgePort)) {
     Write-Host "CAXA 命令桥 127.0.0.1:8791 未监听：请启动 CAXA 并 CRXLOAD 最新 mycaxa.crx，在 CAXA 命令行执行 BridgeStatus。" -ForegroundColor Yellow
 }
 
-npm run dev:all
+# ----------------------------------------------------------------------------
+# dev:all 在后台跑(实时日志写到 dev-stdout.log),这样 bom-tunnel.ps1 可以在
+# dev 起来后立刻接上 localhost.run 隧道,并把最新 URL 同步到 Gist
+# ----------------------------------------------------------------------------
+$devStdout = Join-Path -Path $PSScriptRoot -ChildPath "dev-stdout.log"
+$devStderr = Join-Path -Path $PSScriptRoot -ChildPath "dev-stderr.log"
+Write-Host "启动 dev:all（后台，实时日志: $devStdout）..." -ForegroundColor Cyan
+$devProc = Start-Process -FilePath "npm.cmd" `
+    -ArgumentList "run","dev:all" `
+    -WorkingDirectory $PSScriptRoot `
+    -RedirectStandardOutput $devStdout `
+    -RedirectStandardError $devStderr `
+    -NoNewWindow -PassThru
+Write-Host "dev:all 已启动 PID=$($devProc.Id)。" -ForegroundColor DarkGray
+
+# ----------------------------------------------------------------------------
+# 装配体 BOM 公网隧道(由 .gitignore 中标注的 bom-tunnel.config.json 提供配置)
+# ----------------------------------------------------------------------------
+& "$PSScriptRoot\bom-tunnel.ps1"
+
+# ----------------------------------------------------------------------------
+# 隧道守护(独立 PowerShell 进程跑,关掉此窗口不影响): cloudflared 死了自动
+# 重新调 bom-tunnel.ps1,完整走完「杀 stale + 拉新 + 抓 URL + 写 Gist」。
+# ----------------------------------------------------------------------------
+$watcherLog = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.log"
+$watcherErrLog = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.err.log"
+$watcherArgs = @(
+    "-NoProfile",
+    "-ExecutionPolicy", "Bypass",
+    "-File", (Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.ps1")
+)
+# 跳过已存在的 watcher
+$existingWatcher = Get-Process -Name "powershell" -ErrorAction SilentlyContinue | Where-Object {
+    try {
+        $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($_.Id)" -ErrorAction SilentlyContinue).CommandLine
+        $cmd -and $cmd -like '*bom-tunnel-watcher.ps1*'
+    } catch { $false }
+}
+if ($existingWatcher) {
+    Write-Host "bom-tunnel-watcher 已在运行 PID=$($existingWatcher.Id -join ','), 跳过启动。" -ForegroundColor DarkGray
+} else {
+    $watcherProc = Start-Process -FilePath "powershell.exe" `
+        -ArgumentList $watcherArgs `
+        -WorkingDirectory $PSScriptRoot `
+        -WindowStyle Hidden `
+        -RedirectStandardOutput $watcherLog `
+        -RedirectStandardError  $watcherErrLog `
+        -PassThru
+    Write-Host "bom-tunnel-watcher 已启动 PID=$($watcherProc.Id)（独立进程,关此窗口不影响）。" -ForegroundColor DarkGray
+}
+
+Write-Host ""
+Write-Host "============================================================" -ForegroundColor Green
+Write-Host "  dev:all 与 BOM 隧道已在后台运行" -ForegroundColor Green
+Write-Host "  - 关闭开发服务: Get-Process -Name node | Stop-Process -Force" -ForegroundColor DarkGray
+Write-Host "  - 关闭 SSH 隧道: Get-Process -Name ssh | Stop-Process -Force" -ForegroundColor DarkGray
+Write-Host "  - watcher 日志: bom-tunnel-watcher.log" -ForegroundColor DarkGray
+Write-Host "  - 实时日志: dev-stdout.log / bom-tunnel.log" -ForegroundColor DarkGray
+Write-Host "  - 直接关闭此窗口即可，后台服务（dev / cloudflared / watcher）不会被杀" -ForegroundColor Green
+Write-Host "============================================================" -ForegroundColor Green
+
+# 显示结果 5 秒后退出（不再阻塞等回车）：Start-Process 启动的 dev / cloudflared
+# / watcher 全部是独立进程,父 PowerShell 退出不影响它们。
+Start-Sleep -Seconds 5
+exit 0

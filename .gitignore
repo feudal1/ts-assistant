@@ -7,3 +7,11 @@ dist/
 # 若把应用缓存 JSON 拷进仓库备份，勿提交（内含流程 data URL 旧数据或体积较大）
 相关文档/设计笔记/*-cache.json
 相关文档/设计笔记/chat-history-cache.json
+
+# BOM 公网隧道:含 GitHub Token 的本地配置 + 运行时日志
+bom-tunnel.config.json
+bom-tunnel.log
+bom-tunnel.err.log
+cloudflared-app.log
+dev-stdout.log
+dev-stderr.log

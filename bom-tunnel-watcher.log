@@ -1,0 +1,47 @@
+[2026-07-14 11:28:23] watcher started (PID=28512, check=15s, grace=60s)
+[2026-07-14 11:28:54] cloudflared not running, restarting bom-tunnel.ps1
+[2026-07-14 11:28:54]   spawned bom-tunnel.ps1 PID=26404
+[bom-tunnel] Waiting for vite 5173 ...
+[bom-tunnel] vite 5173 is up (waited 0 s).
+mavis-trash: moved to trash: 'E:\code\code\my_typescript\bom-tunnel.log'
+mavis-trash: moved to trash: 'E:\code\code\my_typescript\bom-tunnel.err.log'
+mavis-trash: moved to trash: 'E:\code\code\my_typescript\cloudflared-app.log'
+[bom-tunnel] using cloudflared (Cloudflare quick tunnel) ...
+[bom-tunnel] tunnel PID=2684, backend=cloudflared, URL source: E:\code\code\my_typescript\cloudflared-app.log
+[bom-tunnel] public URL: https://burning-red-grams-songs.trycloudflare.com
+[bom-tunnel] syncing URL to Gist ...
+[bom-tunnel] Gist sync OK.
+
+============================================================
+  Assembly BOM public entry (cloudflared)
+------------------------------------------------------------
+  Direct (current session):
+    https://burning-red-grams-songs.trycloudflare.com/assembly-bom
+  Via rjbbom.ifree.page redirect (after PHP uploaded):
+    https://rjbbom.ifree.page/
+============================================================
+[2026-07-14 13:08:01] cloudflared not running, restarting bom-tunnel.ps1
+[2026-07-14 13:08:01]   spawned bom-tunnel.ps1 PID=23036
+[bom-tunnel] Waiting for vite 5173 ...
+[bom-tunnel] vite 5173 is up (waited 0 s).
+mavis-trash: moved to trash: 'E:\code\code\my_typescript\bom-tunnel.log'
+mavis-trash: moved to trash: 'E:\code\code\my_typescript\bom-tunnel.err.log'
+mavis-trash: moved to trash: 'E:\code\code\my_typescript\cloudflared-app.log'
+[bom-tunnel] using cloudflared (Cloudflare quick tunnel) ...
+[bom-tunnel] tunnel PID=10112, backend=cloudflared, URL source: E:\code\code\my_typescript\cloudflared-app.log
+[bom-tunnel] public URL: https://returns-stylish-impressive-header.trycloudflare.com
+[bom-tunnel] syncing URL to Gist ...
+[bom-tunnel] Gist sync OK.
+
+============================================================
+  Assembly BOM public entry (cloudflared)
+------------------------------------------------------------
+  Direct (current session):
+    https://returns-stylish-impressive-header.trycloudflare.com/assembly-bom
+  Via rjbbom.ifree.page redirect (after PHP uploaded):
+    https://rjbbom.ifree.page/
+============================================================
+[2026-07-14 13:19:02] cloudflared not running, restarting bom-tunnel.ps1
+[2026-07-14 13:19:02]   spawned bom-tunnel.ps1 PID=10376
+[bom-tunnel] Waiting for vite 5173 ...
+[bom-tunnel] vite 5173 is up (waited 17 s).

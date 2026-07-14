@@ -145,6 +145,22 @@ export default defineConfig(({ mode }) => ({
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
       },
+      "/api/assembly-bom-list": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/assembly-bom-detail": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/assembly-bom-sync-from-excel": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/assembly-bom-thumbnail": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
     },
   },
   plugins: [

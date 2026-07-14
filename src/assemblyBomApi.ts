@@ -11,13 +11,22 @@ import {
 } from "./bomExportHistoryTypes";
 import { BOM_WORKFLOW_DEFAULT_DB } from "./bomWorkflowTypes";
 import type { BomWorkflowExport, BomWorkflowItem, BomWorkflowQueryResult } from "./bomWorkflowTypes";
-import { getElectronApi } from "./electronApi";
+import { getChatProxyOrigin, getChatArtifactDownloadUrl } from "./chatProxyUrl";
+import { getElectronApi, isElectron } from "./electronApi";
 import type { SwCommandBridgeResult } from "./electronApiTypes";
 import { queryAssemblyRefreshRecords } from "./assemblyRefreshRecordApi";
 import type { AssemblyRefreshRecordRow } from "./assemblyRefreshRecordTypes";
 import type { AssemblyPartFileRow } from "./partDrawingStatusTypes";
 import { executeSolidWorksRegisteredCommand } from "./swCommandRegistry";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
+import {
+  ASSEMBLY_BOM_DETAIL_API_PATH,
+  ASSEMBLY_BOM_LIST_API_PATH,
+  ASSEMBLY_BOM_SYNC_API_PATH,
+  ASSEMBLY_BOM_COMPUTE_PAINT_BOM_API_PATH,
+  ASSEMBLY_BOM_THUMBNAIL_API_PATH,
+  ASSEMBLY_BOM_ITEM_THUMBNAIL_API_PATH,
+} from "./assemblyBomPaths";
 
 /** 装配体 BOM 页关心的导出类型（与插件写入 bom_workflow.db 的类型对齐） */
 export const PAINT_BOM_EXPORT_TYPES = ["喷漆单位零件BOM", "喷漆", "装配体层级表"] as const;
@@ -25,6 +34,8 @@ export const PAINT_BOM_EXPORT_TYPES = ["喷漆单位零件BOM", "喷漆", "装�
 export type PaintBomExportType = (typeof PAINT_BOM_EXPORT_TYPES)[number];
 
 export type AssemblyBomListRow = AssemblyRefreshRecordRow & {
+  /** 装配体刷新记录主键（仅在通过 chat-proxy / 部分场景下填充；用于浏览器模式请求缩略图 URL） */
+  refreshRecordId?: number;
   paintExcelPath?: string;
   paintExportedAt?: number;
   paintExportType?: string;
@@ -111,6 +122,177 @@ export function collectPaintBomExcelPathCandidates(
   ]);
 }
 
+/* ===================== 浏览器模式：经 chat-proxy 读 / 写 bom_workflow.db ===================== */
+
+type AssemblyBomListProxyResult = {
+  rows: AssemblyBomListRow[];
+  message: string;
+};
+
+function assemblyBomThumbnailApiBase(): string {
+  return `${getChatProxyOrigin()}${ASSEMBLY_BOM_THUMBNAIL_API_PATH}`;
+}
+
+/** 浏览器访问装配体刷新记录的缩略图（PNG） */
+export function getAssemblyBomThumbnailUrl(recordId: number, options?: { download?: boolean }): string {
+  const id = Math.floor(Number(recordId) || 0);
+  if (id <= 0) return "";
+  const u = new URL(assemblyBomThumbnailApiBase());
+  u.searchParams.set("id", String(id));
+  if (options?.download) u.searchParams.set("download", "1");
+  return u.toString();
+}
+
+/** 浏览器按 partName 拉取 BOM 明细行的零件缩略图（PNG，无 recordId 时的回退路径） */
+export function getAssemblyBomItemThumbnailUrl(
+  partName: string,
+  options?: { partPath?: string; download?: boolean },
+): string {
+  const name = String(partName ?? "").trim();
+  if (!name && !options?.partPath) return "";
+  const u = new URL(`${getChatProxyOrigin()}${ASSEMBLY_BOM_ITEM_THUMBNAIL_API_PATH}`);
+  if (name) u.searchParams.set("partName", name);
+  if (options?.partPath) u.searchParams.set("partPath", options.partPath);
+  if (options?.download) u.searchParams.set("download", "1");
+  return u.toString();
+}
+
+async function queryAssemblyBomListViaChatProxy(
+  search?: string,
+): Promise<AssemblyBomListProxyResult | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const u = new URL(`${getChatProxyOrigin()}${ASSEMBLY_BOM_LIST_API_PATH}`);
+    const q = (search ?? "").trim();
+    if (q) u.searchParams.set("search", q);
+    u.searchParams.set("limit", "500");
+    const res = await fetch(u.toString());
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      success?: boolean;
+      message?: string;
+      rows?: Array<{
+        id?: number;
+        assemblyName?: string;
+        assemblyPath?: string;
+        firstRefreshedAt?: string;
+        hasThumbnail?: boolean;
+        paintExcelPath?: string;
+        paintExportedAt?: number;
+        paintExportType?: string;
+      }>;
+    };
+    const rawRows = Array.isArray(data.rows) ? data.rows : [];
+    const rows: AssemblyBomListRow[] = [];
+    for (const row of rawRows) {
+      const assemblyPath = String(row.assemblyPath ?? "").trim();
+      if (!assemblyPath) continue;
+      // 浏览器模式不嵌入缩略图 base64（避免列表一次拉满 N 张大图），
+      // 由 AssemblyBomPage 在 `refreshRecordId > 0` 时单独请求 getAssemblyBomThumbnailUrl。
+      rows.push({
+        assemblyName: String(row.assemblyName ?? "").trim() || assemblyBaseName(assemblyPath),
+        assemblyPath,
+        firstRefreshedAt: String(row.firstRefreshedAt ?? ""),
+        refreshRecordId: typeof row.id === "number" ? row.id : undefined,
+        paintExcelPath: String(row.paintExcelPath ?? predictPaintUnitBomExcelPath(assemblyPath)),
+        paintExportedAt: typeof row.paintExportedAt === "number" ? row.paintExportedAt : undefined,
+        paintExportType: String(row.paintExportType ?? "") || undefined,
+      });
+    }
+    return {
+      rows,
+      message: data.message || (rows.length > 0 ? `共 ${rows.length} 个装配体` : "尚无装配体记录"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryAssemblyBomDetailViaChatProxy(
+  assemblyPath: string,
+  preferredExcelPath?: string,
+): Promise<BomWorkflowQueryResult | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const u = new URL(`${getChatProxyOrigin()}${ASSEMBLY_BOM_DETAIL_API_PATH}`);
+    u.searchParams.set("assemblyPath", assemblyPath);
+    if (preferredExcelPath) u.searchParams.set("paintExcelPath", preferredExcelPath);
+    const res = await fetch(u.toString());
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      success?: boolean;
+      message?: string;
+      source?: string;
+      assemblyPath?: string;
+      assemblyName?: string;
+      excelPath?: string;
+      export?: BomWorkflowExport | null;
+      items?: BomWorkflowItem[];
+      partFileRows?: AssemblyPartFileRow[];
+      dbPath?: string;
+    };
+    if (!data.items) {
+      return { success: data.success !== false, message: data.message || "" };
+    }
+    return {
+      success: data.success !== false,
+      message: data.message || `共 ${data.items.length} 条 BOM 明细`,
+      export: data.export ?? null,
+      items: data.items,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function syncAssemblyBomFromExcelViaChatProxy(options: {
+  assemblyPath: string;
+  excelPath: string;
+  exportType: string;
+  assemblyDisplayName: string;
+}): Promise<BomWorkflowQueryResult | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const res = await fetch(`${getChatProxyOrigin()}${ASSEMBLY_BOM_SYNC_API_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(options),
+    });
+    if (!res.ok) {
+      let message = `同步失败 HTTP ${res.status}`;
+      try {
+        const data = (await res.json()) as { message?: string };
+        if (data.message) message = data.message;
+      } catch {
+        // ignore
+      }
+      return { success: false, message };
+    }
+    const data = (await res.json()) as {
+      success?: boolean;
+      message?: string;
+      export?: BomWorkflowExport | null;
+      items?: BomWorkflowItem[];
+    };
+    if (!data.items) {
+      return { success: data.success !== false, message: data.message || "" };
+    }
+    return {
+      success: data.success !== false,
+      message: data.message || (data.items.length > 0 ? `已从 Excel 导入 ${data.items.length} 条` : "Excel 同步未得到明细"),
+      export: data.export ?? null,
+      items: data.items,
+    };
+  } catch (e) {
+    return {
+      success: false,
+      message: e instanceof Error ? e.message : String(e),
+    };
+  }
+}
+
+/* ===================== 历史 / 列表助手（Electron 分支） ===================== */
+
 export async function readBomExportHistorySnapshot(): Promise<BomExportHistorySnapshot | null> {
   const api = getElectronApi();
   if (api?.readTextFile != null && api.getPath != null) {
@@ -175,6 +357,16 @@ export async function loadAssemblyBomListRows(search?: string): Promise<{
   rows: AssemblyBomListRow[];
   message: string;
 }> {
+  if (!isElectron()) {
+    const fromProxy = await queryAssemblyBomListViaChatProxy(search);
+    if (fromProxy) {
+      return {
+        rows: fromProxy.rows,
+        message: fromProxy.message,
+      };
+    }
+  }
+
   const history = await readBomExportHistorySnapshot();
   const historyByAsm = new Map<string, BomExportHistoryEntry>();
   for (const entry of history?.entries ?? []) {
@@ -240,6 +432,16 @@ async function queryWorkflowDetail(
   excelPaths: string[],
   exportTypes: readonly string[] = PAINT_BOM_EXPORT_TYPES,
 ): Promise<BomWorkflowQueryResult> {
+  if (!isElectron()) {
+    const fromProxy = await queryAssemblyBomDetailViaChatProxy(
+      assemblyPath,
+      excelPaths[0],
+    );
+    if (fromProxy) {
+      return fromProxy;
+    }
+  }
+
   const api = getElectronApi();
   if (api?.queryBomWorkflowDetail) {
     return api.queryBomWorkflowDetail({
@@ -288,6 +490,19 @@ async function syncWorkflowFromExcel(
   assemblyDisplayName: string,
   exportType: string,
 ): Promise<BomWorkflowQueryResult> {
+  if (!isElectron()) {
+    const fromProxy = await syncAssemblyBomFromExcelViaChatProxy({
+      assemblyPath,
+      excelPath,
+      exportType,
+      assemblyDisplayName,
+    });
+    if (fromProxy) {
+      return fromProxy;
+    }
+    return { success: false, message: "需要 chat-proxy 同步：未连接或同步失败" };
+  }
+
   const api = getElectronApi();
   if (api?.syncBomWorkflowFromExcel) {
     return api.syncBomWorkflowFromExcel({
@@ -448,20 +663,88 @@ export async function exportPaintBomForAssembly(assemblyPath: string): Promise<S
   });
 }
 
+export type ComputePaintBomResult = {
+  success: boolean;
+  message: string;
+  assemblyPath?: string;
+  assemblyName?: string;
+  excelPath?: string;
+  itemCount?: number;
+  dbItemCount?: number;
+  cachedItemCount?: number;
+  items?: Array<{
+    partName: string;
+    partPath?: string;
+    color?: string;
+    quantity?: number;
+    categoryGroup?: string;
+    source?: string;
+  }>;
+};
+
+/**
+ * 直接从零件主库（part_assembly_membership + part_drawing_dimensions + painted_parts_vector）计算喷漆件，
+ * 写 4 列 _喷漆.xlsx，不依赖 SolidWorks 插件 1045。
+ * 对于 bom_workflow.db 里有之前 SW cached 的子装配体本身，自动合并补充。
+ */
+export async function computePaintBomForAssembly(
+  assemblyPath: string,
+  options: { preferredExcelPath?: string; assemblyDisplayName?: string } = {},
+): Promise<ComputePaintBomResult> {
+  const trimmed = String(assemblyPath ?? "").trim();
+  if (!trimmed) {
+    return { success: false, message: "缺少 assemblyPath" };
+  }
+  const origin = getChatProxyOrigin();
+  if (!origin) {
+    return { success: false, message: "未配置 chat-proxy 地址，无法调用喷漆 BOM 数据库直算" };
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${origin}${ASSEMBLY_BOM_COMPUTE_PAINT_BOM_API_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        assemblyPath: trimmed,
+        preferredExcelPath: options.preferredExcelPath,
+        assemblyDisplayName: options.assemblyDisplayName,
+      }),
+    });
+  } catch (err) {
+    return {
+      success: false,
+      message: `请求 chat-proxy 失败：${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    return { success: false, message: `chat-proxy 异常 HTTP ${res.status}${text ? "：" + text : ""}` };
+  }
+  let data: ComputePaintBomResult;
+  try {
+    data = (await res.json()) as ComputePaintBomResult;
+  } catch (err) {
+    return { success: false, message: `chat-proxy 返回非 JSON：${err instanceof Error ? err.message : String(err)}` };
+  }
+  return data;
+}
+
 export async function downloadPaintBomExcel(
   assemblyPath: string,
   preferredExcelPath?: string,
 ): Promise<{ success: boolean; message: string; destPath?: string }> {
-  const api = getElectronApi();
-  if (!api?.saveFile || !api.copyFile) {
-    return { success: false, message: "下载需要 Electron 桌面版" };
-  }
-
   const history = await readBomExportHistorySnapshot();
   const histEntry = findBestPaintBomHistoryEntry(history?.entries, assemblyPath);
-  const candidates = collectPaintBomExcelPathCandidates(assemblyPath, preferredExcelPath ?? histEntry?.excelPath);
-  let sourcePath = candidates[0] ?? predictPaintBomExcelPath(assemblyPath);
+  const candidates = collectPaintBomExcelPathCandidates(
+    assemblyPath,
+    preferredExcelPath ?? histEntry?.excelPath,
+  );
   const defaultName = `${assemblyBaseName(assemblyPath)}_喷漆.xlsx`;
+
+  const api = getElectronApi();
+  if (!api?.saveFile || !api.copyFile) {
+    return downloadPaintBomExcelInBrowser({ assemblyPath, candidates, defaultName });
+  }
 
   const destPath = await api.saveFile({
     title: "保存喷漆 BOM",
@@ -481,19 +764,94 @@ export async function downloadPaintBomExcel(
   }
 
   if (!isSwBridgeAvailable()) {
-    return copied;
+    return {
+      success: false,
+      message: copied.message || "未找到喷漆 BOM 文件，且未连接 SolidWorks 桥，无法自动导出。请先在 SolidWorks 中导出。",
+      destPath,
+    };
   }
 
   const exported = await exportPaintBomForAssembly(assemblyPath);
   if (!exported.success) {
-    return { success: false, message: exported.message || "导出失败，无法下载" };
+    return { success: false, message: exported.message || "导出失败，无法下载", destPath };
   }
 
   const refreshed = await readBomExportHistorySnapshot();
   const latest = findBestPaintBomHistoryEntry(refreshed?.entries, assemblyPath);
-  sourcePath = latest?.excelPath ?? predictPaintBomExcelPath(assemblyPath);
+  const sourcePath = latest?.excelPath ?? predictPaintBomExcelPath(assemblyPath);
   copied = await api.copyFile({ sourcePath, destPath });
-  return copied.success
-    ? { success: true, message: "已导出并保存喷漆 BOM", destPath }
-    : { success: false, message: copied.message || "导出完成但复制失败" };
+  if (copied.success) {
+    return { success: true, message: "已导出并保存喷漆 BOM", destPath };
+  }
+  return {
+    success: false,
+    message: copied.message || "导出完成但复制失败",
+    destPath,
+  };
+}
+
+/**
+ * 浏览器模式:经 chat-proxy 探测/下载喷漆 BOM。
+ * - 任一 candidate 文件存在：直接通过隐藏的 <a download> 触发浏览器下载，不弹原生保存框
+ * - 都找不到：返回明确错误提示（不静默失败）
+ */
+async function downloadPaintBomExcelInBrowser(options: {
+  assemblyPath: string;
+  candidates: string[];
+  defaultName: string;
+}): Promise<{ success: boolean; message: string }> {
+  const candidates = options.candidates.filter((p) => p && p.trim());
+  if (!candidates.length) {
+    return { success: false, message: "未找到候选 Excel 路径" };
+  }
+
+  for (const candidate of candidates) {
+    const probe = await probeChatArtifact(candidate);
+    if (probe.ok) {
+      const url = getChatArtifactDownloadUrl(candidate);
+      triggerBrowserFileDownload(url, options.defaultName);
+      return { success: true, message: `已下载 ${options.defaultName}` };
+    }
+  }
+
+  return {
+    success: false,
+    message:
+      "本地尚未生成喷漆 BOM Excel。请先在 SolidWorks 中打开装配体并执行「导出喷漆 BOM」（1045），再回来下载。",
+  };
+}
+
+async function probeChatArtifact(filePath: string): Promise<{ ok: boolean; message: string }> {
+  try {
+    const u = `${getChatProxyOrigin()}/api/chat-artifact?probe=1&path=${encodeURIComponent(filePath)}`;
+    const res = await fetch(u, { method: "GET" });
+    if (res.ok) {
+      return { ok: true, message: "ok" };
+    }
+    let detail = `HTTP ${res.status}`;
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data?.error) detail = data.error;
+    } catch {
+      // ignore
+    }
+    return { ok: false, message: detail };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+function triggerBrowserFileDownload(url: string, fileName: string): void {
+  if (typeof document === "undefined") {
+    window.open(url, "_blank");
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
 }

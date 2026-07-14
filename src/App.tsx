@@ -55,8 +55,8 @@ export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
   const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "chat");
   const [yesterdayAutoReview, setYesterdayAutoReview] = useState(() => readAutoReviewFlag());
-  const [showLogPanel, setShowLogPanel] = useState(false);
-  const [logPanelWidth, setLogPanelWidth] = useState(400);
+  const [showLogPanel, setShowLogPanel] = useState(true);
+  const [logPanelWidth, setLogPanelWidth] = useState(360);
   const logResizeRef = useRef<{ startX: number; startW: number } | null>(null);
   const prevShowLogPanelRef = useRef(false);
   const logPanelWidthAppliedRef = useRef(0);

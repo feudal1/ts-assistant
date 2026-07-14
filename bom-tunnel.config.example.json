@@ -1,0 +1,7 @@
+{
+  "_comment_gistId": "在 https://gist.github.com 建一个公开 Gist,文件名 latest.json,内容 {\"url\":\"\"}。建好后浏览器地址栏 URL 里 /<gistID> 后面那段(32位 hex)就是 gistId。",
+  "_comment_githubToken": "到 https://github.com/settings/tokens 生成 PAT (classic),只勾 gist 一个 scope。生成后只显示一次,务必复制保存。",
+
+  "gistId": "把你的 gist id 粘贴到这里 (32 位 hex)",
+  "githubToken": "ghp_你的token_粘贴到这里"
+}
