@@ -61,7 +61,7 @@ const PAINTED_PARTS_VECTOR_DEFAULT_DB = "E:\\my_data\\painted_parts_vector.db";
 const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB = "E:\\my_data\\assembly_refresh_records.db";
 const TODO_TASKS_DEFAULT_DB = "E:\\my_data\\todo_tasks.db";
 const TOPOLOGY_LABELS_DEFAULT_DB = "E:\\my_data\\topology_labels.db";
-/** 与 asm2bom 一致：铁 7.85 g/cm³，不锈钢 7.93 g/cm³ → kg/mm³ */
+/** 与 asm2bom 一致:铁 7.85 g/cm3,不锈钢 7.93 g/cm3 → kg/mm3 */
 const SHEET_METAL_CARBON_DENSITY_KG_PER_MM3 = 7.85 / 1_000_000;
 const SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3 = 7.93 / 1_000_000;
 
@@ -341,7 +341,7 @@ function buildPartDrawingRecentSearchWhere(
 const RENDERER_DIST = path.join(process.env.APP_ROOT, "dist");
 const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
 
-/** 未找到 favicon 时的托盘占位图（Electron 会缩放） */
+/** 未找到 favicon 时的托盘占位图(Electron 会缩放) */
 const TRAY_FALLBACK_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -351,12 +351,12 @@ let isQuitting = false;
 
 function resolveTrayIcon(): Electron.NativeImage {
   const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
-  /** 与窗口图标一致；此前漏掉 public/*.ico，开发态无 dist 时会误用 SVG → Win 上常为空白 */
+  /** 与窗口图标一致;此前漏掉 public/*.ico,开发态无 dist 时会误用 SVG → Win 上常为空白 */
   const icoCandidates = [
     path.join(root, "public", "favicon.ico"),
     path.join(root, "dist", "favicon.ico"),
   ];
-  /** Windows 托盘：nativeImage 对 SVG 往往无效，勿作为回退 */
+  /** Windows 托盘:nativeImage 对 SVG 往往无效,勿作为回退 */
   const svgCandidates =
     process.platform === "win32"
       ? []
@@ -388,7 +388,7 @@ function resolveTrayIcon(): Electron.NativeImage {
   return nativeImage.createFromBuffer(Buffer.from(TRAY_FALLBACK_PNG_BASE64, "base64"));
 }
 
-/** 窗口/任务栏图标（file:// 加载时页面内 favicon 依赖相对路径；此处保证壳程序图标可见） */
+/** 窗口/任务栏图标(file:// 加载时页面内 favicon 依赖相对路径;此处保证壳程序图标可见) */
 function resolveWindowIconPath(): string | undefined {
   const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
   const candidates = [
@@ -482,7 +482,7 @@ function attachWindowToTray(win: BrowserWindow): void {
     }
   });
 
-  /** Windows / Linux：点击最小化时隐藏到托盘（不在任务栏占位） */
+  /** Windows / Linux:点击最小化时隐藏到托盘(不在任务栏占位) */
   if (process.platform !== "darwin") {
     win.on("minimize", () => {
       hideToTray();
@@ -502,8 +502,8 @@ function loadRendererInto(
     void win.loadURL(u.toString());
   } else {
     /**
-     * Windows 上 `loadFile(..., { query })` 曾有加载失败 / URL 异常报告；
-     * 用 file URL + loadURL 显式拼 search，保证附属窗口能拿到 initialTab / detached。
+     * Windows 上 `loadFile(..., { query })` 曾有加载失败 / URL 异常报告;
+     * 用 file URL + loadURL 显式拼 search,保证附属窗口能拿到 initialTab / detached。
      */
     const indexPath = path.join(RENDERER_DIST, "index.html");
     const fileHref = pathToFileURL(indexPath).href;
@@ -515,7 +515,7 @@ function loadRendererInto(
   }
 }
 
-/** 窗口已是前台时，把键盘焦点还给 webContents（不调用 win.focus，避免抢 SolidWorks 等焦点）。 */
+/** 窗口已是前台时,把键盘焦点还给 webContents(不调用 win.focus,避免抢 SolidWorks 等焦点)。 */
 function attachWebContentsFocusOnActivate(win: BrowserWindow): void {
   win.on("focus", () => {
     if (!win.isDestroyed() && win.isFocused()) {
@@ -906,7 +906,7 @@ function setupDetachedOrbWindow(win: BrowserWindow, orbPos: { x: number; y: numb
   setDetachedOrbShape(win);
 }
 
-/** 附属窗口：按 tab + 模式查找（float=桌面浮游球，popup=带标题栏弹窗） */
+/** 附属窗口:按 tab + 模式查找(float=桌面浮游球,popup=带标题栏弹窗) */
 function findDetachedWindowByTab(
   tab: RootTab,
   mode?: DetachedWindowMode,
@@ -1068,7 +1068,7 @@ function resolveDetachedPopupBounds(
   return { width: size.width, height: size.height };
 }
 
-/** 桌面浮游球：仅 56×56 圆球，点击后另开 popup 弹窗 */
+/** 桌面浮游球:仅 56×56 圆球,点击后另开 popup 弹窗 */
 function openDetachedOrb(
   initialTab: RootTab,
   extraQuery: Record<string, string> = {},
@@ -1167,7 +1167,7 @@ function openDetachedOrb(
   });
 }
 
-/** 带系统标题栏的内容弹窗；由浮游球点击或每日提醒打开 */
+/** 带系统标题栏的内容弹窗;由浮游球点击或每日提醒打开 */
 function openDetachedPopup(
   initialTab: RootTab,
   extraQuery: Record<string, string> = {},
@@ -1300,7 +1300,7 @@ ipcMain.handle(
     try {
       await fs.access(sourcePath);
     } catch {
-      return { success: false, message: `源文件不存在：${sourcePath}` };
+      return { success: false, message: `源文件不存在:${sourcePath}` };
     }
     await ensureParentDir(destPath);
     await fs.copyFile(sourcePath, destPath);
@@ -1344,7 +1344,7 @@ ipcMain.handle(
     } catch (e) {
       return {
         ok: false as const,
-        error: `无法创建或访问父目录：${e instanceof Error ? e.message : String(e)}`,
+        error: `无法创建或访问父目录:${e instanceof Error ? e.message : String(e)}`,
       };
     }
     for (let counter = 0; counter < 500; counter++) {
@@ -1358,7 +1358,7 @@ ipcMain.handle(
         } catch (e) {
           return {
             ok: false as const,
-            error: `创建文件夹失败：${e instanceof Error ? e.message : String(e)}`,
+            error: `创建文件夹失败:${e instanceof Error ? e.message : String(e)}`,
           };
         }
       }
@@ -1366,7 +1366,7 @@ ipcMain.handle(
         continue;
       }
     }
-    return { ok: false as const, error: "无法生成唯一文件夹名（重试次数过多）" };
+    return { ok: false as const, error: "无法生成唯一文件夹名(重试次数过多)" };
   },
 );
 
@@ -1407,7 +1407,7 @@ ipcMain.handle(
         } catch (e) {
           return {
             ok: false as const,
-            error: `重命名失败：${e instanceof Error ? e.message : String(e)}`,
+            error: `重命名失败:${e instanceof Error ? e.message : String(e)}`,
           };
         }
       }
@@ -1415,7 +1415,7 @@ ipcMain.handle(
         continue;
       }
     }
-    return { ok: false as const, error: "目标文件夹名均被占用，无法重命名" };
+    return { ok: false as const, error: "目标文件夹名均被占用,无法重命名" };
   },
 );
 
@@ -1517,7 +1517,7 @@ async function setWindowsStartupShortcut(enabled: boolean): Promise<void> {
     throw new Error("无法解析 Windows 启动文件夹。");
   }
   if (!existsSync(bootScript)) {
-    throw new Error(`缺少启动脚本：${bootScript}`);
+    throw new Error(`缺少启动脚本:${bootScript}`);
   }
   if (!enabled) {
     if (existsSync(shortcutPath)) {
@@ -1642,14 +1642,15 @@ async function runPowerShellScript(
 }
 
 async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
-  // 工作区干净时 `git commit -m a` 会因 "nothing to commit" 失败并 exit 1，
-  // 导致脚本根本到不了 `git push`。先用 `git diff --cached --quiet` 探测：
+  // 工作区干净时 `git commit -m a` 会因 "nothing to commit" 失败并 exit 1,
+  // 导致脚本根本到不了 `git push`。先用 `git diff --cached --quiet` 探测:
   //   退出码 0 = 没有 staged 变化 -> 跳过 commit/push,作为成功返回
   //   退出码 1 = 有 staged 变化     -> 继续 commit + push
-  // `git add -A` 显式排除 dist-electron 等 build 产物目录,避免把
-  // build 出来的 main.js / preload.cjs 误打进 commit。
+  // 用 `git add -A .` 而不是 `git add -A`:前者会先扫描 .gitignore 排除的目录并跳过,
+  // 后者会扫描到被排除的目录然后报错(不管后面是否带 `!` 排除 pathspec)。
+  // `.gitignore` 里已经列出了 my_typescript/dist-electron/、my_typescript/dist/、distribution/。
   const ps =
-    'git add -A -- ":!my_typescript/dist-electron" ":!my_typescript/dist" ":!distribution"; ' +
+    "git add -A .; " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
     "git diff --cached --quiet; " +
     "if ($LASTEXITCODE -eq 0) { Write-Output 'NO_CHANGES_TO_PUSH'; exit 0 }; " +
@@ -1695,7 +1696,7 @@ async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
     return {
       success: false,
       message: stderrHead
-        ? `git push 失败：${stderrHead}`
+        ? `git push 失败:${stderrHead}`
         : err.message || "git 命令失败",
       output: errOut,
       exitCode: typeof err.code === "number" ? err.code : undefined,
@@ -1703,7 +1704,7 @@ async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
   }
 }
 
-/** Git 每日定时 push：默认 5:30，启用 */
+/** Git 每日定时 push:默认 5:30,启用 */
 const GIT_PUSH_SCHEDULE_DEFAULT_CONFIG: GitPushScheduleConfig = {
   enabled: true,
   hour: 5,
@@ -1904,7 +1905,7 @@ async function triggerGitPushNowFromUi(): Promise<ShellRunResult> {
   if (gitPushScheduleState.running) {
     return {
       success: false,
-      message: "已有 git push 正在执行，请稍候。",
+      message: "已有 git push 正在执行,请稍候。",
     };
   }
   gitPushScheduleState.running = true;
@@ -1976,7 +1977,7 @@ async function initGitPushSchedule(): Promise<void> {
   }
 }
 
-/** dotnet build 指定 csproj（Debug），返回输出 */
+/** dotnet build 指定 csproj(Debug),返回输出 */
 async function runDotnetBuild(
   csprojPath: string,
   successMessage: string,
@@ -2011,14 +2012,14 @@ async function runDotnetBuild(
   }
 }
 
-/** msbuild 编译指定 vcxproj（C++ / CRX 插件），返回输出 */
+/** msbuild 编译指定 vcxproj(C++ / CRX 插件),返回输出 */
 async function runMsbuild(
   vcxprojPath: string,
   configuration: string,
   platform: string,
   successMessage: string,
 ): Promise<ShellRunResult> {
-  // 查找 msbuild：VS 安装目录下 MSBuild\Current\Bin\MSBuild.exe
+  // 查找 msbuild:VS 安装目录下 MSBuild\Current\Bin\MSBuild.exe
   const vsWhere =
     "C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe";
   let msbuildExe = "";
@@ -2073,13 +2074,13 @@ async function runLcaJupyterNotebook(repoRoot: string): Promise<ShellRunResult> 
   if (!existsSync(python)) {
     return {
       success: false,
-      message: `虚拟环境 Python 不存在：${python}\n请在 ${lcaDir} 下创建 lc-academy-env 并安装 notebook（pip install notebook）。`,
+      message: `虚拟环境 Python 不存在:${python}\n请在 ${lcaDir} 下创建 lc-academy-env 并安装 notebook(pip install notebook)。`,
     };
   }
   if (!existsSync(lcaDir)) {
     return {
       success: false,
-      message: `LangChain Academy 目录不存在：${lcaDir}`,
+      message: `LangChain Academy 目录不存在:${lcaDir}`,
     };
   }
 
@@ -2114,7 +2115,7 @@ async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
   if (!known) {
     return {
       success: false,
-      message: `未知命令：${commandId}`,
+      message: `未知命令:${commandId}`,
     };
   }
 
@@ -2132,7 +2133,7 @@ async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
         repoRoot,
         ".vscode/scripts/reload-sw-plugin.ps1",
         ["-SkipBuild"],
-        "SW 插件热重载（SkipBuild）已完成",
+        "SW 插件热重载(SkipBuild)已完成",
       );
     case "sw-plugin-bridge-reload":
       return runPowerShellScript(
@@ -2186,7 +2187,7 @@ async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
     default:
       return {
         success: false,
-        message: `命令尚未实现：${commandId}`,
+        message: `命令尚未实现:${commandId}`,
       };
   }
 }
@@ -2297,7 +2298,7 @@ ipcMain.handle(
     if (!existsSync(dbPath)) {
       return {
         success: true,
-        message: "数据库文件尚不存在（请先生成工程图）",
+        message: "数据库文件尚不存在(请先生成工程图)",
         dbPath,
         rows: [] as unknown[],
       };
@@ -2595,7 +2596,7 @@ ipcMain.handle(
     const limit = Math.min(Math.max(Number(payload?.limit ?? 5000) || 5000, 1), 5000);
 
     if (!existsSync(dbPath)) {
-      return { success: false, message: "数据库文件尚不存在（请先生成工程图）" };
+      return { success: false, message: "数据库文件尚不存在(请先生成工程图)" };
     }
 
     try {
@@ -2667,7 +2668,7 @@ ipcMain.handle(
       await wb.xlsx.writeFile(excelPath);
       return {
         success: true,
-        message: `已导出 BOM Excel（${rows.length} 行，${embedded} 张缩略图）`,
+        message: `已导出 BOM Excel(${rows.length} 行,${embedded} 张缩略图)`,
         excelPath,
       };
     } catch (e) {
@@ -2756,7 +2757,7 @@ ipcMain.handle(
       if (!existsSync(dbPath)) {
         return {
           success: true,
-          message: "尚无装配体刷新记录（请先对装配体执行「刷新模型」）",
+          message: "尚无装配体刷新记录(请先对装配体执行「刷新模型」)",
           dbPath,
           rows: [],
         };
@@ -2813,7 +2814,7 @@ ipcMain.handle(
     const limit = Math.min(Math.max(Number(payload?.limit ?? 5000) || 5000, 1), 5000);
 
     if (!existsSync(dbPath)) {
-      return { success: false, message: "尚无装配体刷新记录（请先对装配体执行「刷新模型」）" };
+      return { success: false, message: "尚无装配体刷新记录(请先对装配体执行「刷新模型」)" };
     }
 
     try {
@@ -2869,7 +2870,7 @@ ipcMain.handle(
       await wb.xlsx.writeFile(excelPath);
       return {
         success: true,
-        message: `已导出装配体刷新记录 Excel（${rows.length} 行，${embedded} 张缩略图）`,
+        message: `已导出装配体刷新记录 Excel(${rows.length} 行,${embedded} 张缩略图)`,
         excelPath,
       };
     } catch (e) {
@@ -2990,7 +2991,7 @@ ipcMain.handle(
       return {
         success: true,
         message: truncated
-          ? `已读取 ${maxRows} / ${totalRows} 行（仅预览前 ${maxRows} 行）`
+          ? `已读取 ${maxRows} / ${totalRows} 行(仅预览前 ${maxRows} 行)`
           : `已读取 ${totalRows} 行`,
         sheetName: ws.name,
         headers,
@@ -3610,7 +3611,7 @@ ipcMain.handle(
     if (!existsSync(dbPath)) {
       return {
         success: true,
-        message: "数据库尚不存在，预览时将尝试从 Excel 导入",
+        message: "数据库尚不存在,预览时将尝试从 Excel 导入",
         dbPath,
         export: null,
         items: [],
@@ -4051,7 +4052,7 @@ ipcMain.handle(
   },
 );
 
-/** 与插件 CommandBridgeHttpServer、chat-proxy 转发一致（环境变量 SW_PLUGIN_BRIDGE_URL） */
+/** 与插件 CommandBridgeHttpServer、chat-proxy 转发一致(环境变量 SW_PLUGIN_BRIDGE_URL) */
 function swPluginBridgePostUrl(): string {
   const raw = String(process.env.SW_PLUGIN_BRIDGE_URL ?? "").trim();
   const base = (raw || "http://127.0.0.1:8789").replace(/\/$/, "");
@@ -4082,7 +4083,7 @@ function todayDateKey(now = new Date()): string {
 function buildReviewPeriodLabel(reviewDate: string, includeToday: boolean): string {
   const today = todayDateKey();
   if (includeToday && reviewDate !== today) {
-    return `${reviewDate} ～ ${today}`;
+    return `${reviewDate} ~ ${today}`;
   }
   return reviewDate;
 }
@@ -4114,7 +4115,7 @@ function dayRangeMs(dateKey: string): { startMs: number; endMs: number } {
   return { startMs: start.getTime(), endMs: end.getTime() };
 }
 
-/** 待做任务纳入复盘的窗口：含截止日共 N 个自然日 */
+/** 待做任务纳入复盘的窗口:含截止日共 N 个自然日 */
 const YESTERDAY_REVIEW_TODO_PENDING_DAYS = 5;
 
 function dateKeyOffset(dateKey: string, deltaDays: number): string {
@@ -4683,7 +4684,7 @@ async function loadEnsureBridgeModule(): Promise<EnsureBridgeModule> {
   return ensureBridgeMod;
 }
 
-/** 避免每次 IPC 都 ping 8789（点选出图状态行会双倍 HTTP 往返） */
+/** 避免每次 IPC 都 ping 8789(点选出图状态行会双倍 HTTP 往返) */
 let swBridgeEnsureOkUntilMs = 0;
 const SW_BRIDGE_ENSURE_TTL_MS = 30_000;
 
@@ -4748,8 +4749,8 @@ ipcMain.handle("caxa-bridge:request", async (_e, body: unknown) => {
     const msg =
       e instanceof Error
         ? e.name === "AbortError"
-          ? `CAXA 命令桥接超时（${target}）：请确认 CAXA 已启动且已 CRXLOAD mycaxa.crx，并在 CAXA 命令行执行 BridgeStatus。`
-          : `无法连接 ${target}：${e.message}。请 CRXLOAD 最新 mycaxa.crx；若改端口请设 CAXA_BRIDGE_URL。`
+          ? `CAXA 命令桥接超时(${target}):请确认 CAXA 已启动且已 CRXLOAD mycaxa.crx,并在 CAXA 命令行执行 BridgeStatus。`
+          : `无法连接 ${target}:${e.message}。请 CRXLOAD 最新 mycaxa.crx;若改端口请设 CAXA_BRIDGE_URL。`
         : String(e);
     return { success: false, message: msg };
   } finally {
@@ -4799,8 +4800,8 @@ ipcMain.handle("cad-bridge:request", async (_e, body: unknown) => {
     const msg =
       e instanceof Error
         ? e.name === "AbortError"
-          ? `CAD 命令桥接超时（${target}）：请确认 AutoCAD 已启动且已 NETLOAD cad_plugin。`
-          : `无法连接 ${target}：${e.message}。请 NETLOAD cad_plugin；若改端口请设 CAD_BRIDGE_URL。`
+          ? `CAD 命令桥接超时(${target}):请确认 AutoCAD 已启动且已 NETLOAD cad_plugin。`
+          : `无法连接 ${target}:${e.message}。请 NETLOAD cad_plugin;若改端口请设 CAD_BRIDGE_URL。`
         : String(e);
     return { success: false, message: msg };
   } finally {
@@ -4832,7 +4833,7 @@ ipcMain.handle("ptools-bridge:request", async (_e, body: unknown) => {
     const msg =
       e instanceof Error
         ? e.name === "AbortError"
-          ? "ptools 命令桥接超时：请确认已运行 python -m ptools.command_bridge_server。"
+          ? "ptools 命令桥接超时:请确认已运行 python -m ptools.command_bridge_server。"
           : e.message
         : String(e);
     return { success: false, message: msg };
@@ -4856,7 +4857,7 @@ ipcMain.handle("ptools-bridge:start", async () => {
     return {
       success: true,
       message: result.launched
-        ? "ptools 命令桥已启动并就绪（8790）。"
+        ? "ptools 命令桥已启动并就绪(8790)。"
         : "ptools 命令桥已在运行。",
     } satisfies ShellRunResult;
   }
@@ -4864,7 +4865,7 @@ ipcMain.handle("ptools-bridge:start", async () => {
     success: false,
     message:
       result.message ||
-      "ptools 命令桥启动失败。请确认 my_python/.venv 已创建（setup_venv.ps1）。",
+      "ptools 命令桥启动失败。请确认 my_python/.venv 已创建(setup_venv.ps1)。",
   } satisfies ShellRunResult;
 });
 
@@ -4905,7 +4906,7 @@ async function postSwPluginBridge(body: unknown): Promise<Record<string, unknown
     const msg =
       e instanceof Error
         ? e.name === "AbortError"
-          ? "SolidWorks 命令桥接超时：请确认 SolidWorks 已启动且本仓库插件已加载。"
+          ? "SolidWorks 命令桥接超时:请确认 SolidWorks 已启动且本仓库插件已加载。"
           : e.message
         : String(e);
     return { success: false, message: msg };
