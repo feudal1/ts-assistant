@@ -1642,8 +1642,22 @@ async function runPowerShellScript(
 }
 
 async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
+  // 工作区干净时 `git commit -m a` 会因 "nothing to commit" 失败并 exit 1，
+  // 导致脚本根本到不了 `git push`。先用 `git diff --cached --quiet` 探测：
+  //   退出码 0 = 没有 staged 变化 -> 跳过 commit/push,作为成功返回
+  //   退出码 1 = 有 staged 变化     -> 继续 commit + push
+  // `git add -A` 显式排除 dist-electron 等 build 产物目录,避免把
+  // build 出来的 main.js / preload.cjs 误打进 commit。
   const ps =
-    "git add -A; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; git commit -m a; git push; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
+    'git add -A -- ":!my_typescript/dist-electron" ":!my_typescript/dist" ":!distribution"; ' +
+    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
+    "git diff --cached --quiet; " +
+    "if ($LASTEXITCODE -eq 0) { Write-Output 'NO_CHANGES_TO_PUSH'; exit 0 }; " +
+    "if ($LASTEXITCODE -ne 1) { exit $LASTEXITCODE }; " +
+    "git commit -m a; " +
+    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
+    "git push; " +
+    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
   try {
     const { stdout, stderr } = await execFileAsync(
       "powershell.exe",
@@ -1654,10 +1668,12 @@ async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
         windowsHide: true,
       },
     );
+    const out = joinOutput(stdout, stderr) || undefined;
+    const noChanges = (out ?? "").includes("NO_CHANGES_TO_PUSH");
     return {
       success: true,
-      message: "git add / commit / push 已完成",
-      output: joinOutput(stdout, stderr) || undefined,
+      message: noChanges ? "工作区干净,无需 push" : "git add / commit / push 已完成",
+      output: out,
     };
   } catch (e) {
     const err = e as NodeJS.ErrnoException & {
@@ -1665,10 +1681,23 @@ async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
       stderr?: string | Buffer;
       code?: number | string;
     };
+    const errOut = joinOutput(err.stdout, err.stderr) || undefined;
+    // 把 git 自己的 stderr 关键行摘进 message,不然前端只看到 Node 的
+    // "Command failed: powershell.exe ..." 这种没用的提示
+    const stderrHead = errOut
+      ? errOut
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(-3)
+          .join(" | ")
+      : "";
     return {
       success: false,
-      message: err.message || "git 命令失败",
-      output: joinOutput(err.stdout, err.stderr) || undefined,
+      message: stderrHead
+        ? `git push 失败：${stderrHead}`
+        : err.message || "git 命令失败",
+      output: errOut,
       exitCode: typeof err.code === "number" ? err.code : undefined,
     };
   }
