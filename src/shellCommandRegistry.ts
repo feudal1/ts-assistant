@@ -102,6 +102,14 @@ export const SHELL_COMMAND_ROWS: readonly ShellCommandRow[] = [
     kind: "detached",
     launchConfig: "LCA: Jupyter Notebook",
   },
+  {
+    id: "slot-viz-render",
+    label: "渲染: 方管插槽可视化",
+    description:
+      "python render_slot_viz.py → slot_visualization.png（先用插件桥跑一次 slot 逻辑生成 JSON）",
+    kind: "oneshot",
+    launchConfig: "渲染: 方管插槽可视化",
+  },
 ] as const;
 
 export function orderShellCommands(

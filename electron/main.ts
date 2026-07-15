@@ -1641,6 +1641,45 @@ async function runPowerShellScript(
   }
 }
 
+async function runPythonScript(
+  repoRoot: string,
+  scriptRelativePath: string,
+  venvRelativePath: string,
+  extraArgs: string[] = [],
+  successMessage = "Python 脚本执行完成",
+): Promise<ShellRunResult> {
+  const scriptPath = path.join(repoRoot, scriptRelativePath);
+  const pythonExe = path.join(repoRoot, venvRelativePath);
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      pythonExe,
+      [scriptPath, ...extraArgs],
+      {
+        cwd: path.dirname(scriptPath),
+        maxBuffer: 10 * 1024 * 1024,
+        windowsHide: true,
+      },
+    );
+    return {
+      success: true,
+      message: successMessage,
+      output: joinOutput(stdout, stderr) || undefined,
+    };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & {
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      code?: number | string;
+    };
+    return {
+      success: false,
+      message: err.message || "Python 脚本执行失败",
+      output: joinOutput(err.stdout, err.stderr) || undefined,
+      exitCode: typeof err.code === "number" ? err.code : undefined,
+    };
+  }
+}
+
 async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
   // 工作区干净时 `git commit -m a` 会因 "nothing to commit" 失败并 exit 1,
   // 导致脚本根本到不了 `git push`。先用 `git diff --cached --quiet` 探测:
@@ -2184,6 +2223,20 @@ async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
       return runGitCommitAndPush(repoRoot);
     case "lca-jupyter-notebook":
       return runLcaJupyterNotebook(repoRoot);
+    case "slot-viz-render": {
+      const vizResult = await runPythonScript(
+        repoRoot,
+        "render_slot_viz.py",
+        "my_python/.venv/Scripts/python.exe",
+        [],
+        "方管插槽可视化已生成 → slot_visualization.png",
+      );
+      if (vizResult.success) {
+        const htmlPath = path.join(repoRoot, "slot_visualization.html");
+        await shell.openPath(htmlPath);
+      }
+      return vizResult;
+    }
     default:
       return {
         success: false,
