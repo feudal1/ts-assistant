@@ -2215,7 +2215,7 @@ async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
     case "compile-caxa-plugin":
       return runMsbuild(
         path.join(repoRoot, "my_caxa", "ObjectCRX_Samples", "mycaxa", "mycaxa.vcxproj"),
-        "Debug-VS2022",
+        "Debug-VS2026",
         "x64",
         "CAXA 插件编译完成",
       );
