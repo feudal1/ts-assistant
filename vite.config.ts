@@ -157,7 +157,15 @@ export default defineConfig(({ mode }) => ({
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
       },
+      "/api/assembly-bom-compute-paint-bom": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
       "/api/assembly-bom-thumbnail": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/assembly-bom-item-thumbnail": {
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
       },

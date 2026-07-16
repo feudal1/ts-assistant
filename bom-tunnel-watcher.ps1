@@ -4,17 +4,12 @@ $ErrorActionPreference = "Continue"
 # ============================================================================
 # BOM 公网隧道守护进程
 # ----------------------------------------------------------------------------
-# 每 15 秒检查 cloudflared 进程是否在跑；若发现挂了（cloudflared 进程不存在）
-# 就重新调用 bom-tunnel.ps1，由它处理「杀 stale 隧道 + 拉新 cloudflared +
+# 每 15 秒检查当前配置的隧道后端进程(cloudflared / ngrok / ssh)是否在跑；
+# 若发现挂了，就重新调用 bom-tunnel.ps1，由它处理「杀 stale 隧道 + 拉新隧道 +
 # 取新 URL + 同步 Gist」完整流程。
-#
-# bom-tunnel.ps1 自己的「杀 stale cloudflared」只覆盖 12 小时内的进程；本脚本
-# 是更稳的兜底：即使 cloudflared 自己崩了、过 12 小时又被杀、OS 重启残留
-# 旧进程等场景都能拉起新的 trycloudflare.com URL。
 #
 # 自身被 t.ps1 拉起，独立进程运行；日志写到 bom-tunnel-watcher.log。
 # 关闭时由主进程 Stop-Process 终止；如需手动终止：
-#   Get-Process -Name powershell | Where-Object { $_.Path ... }  # 或者
 #   Get-CimInstance Win32_Process -Filter "Name='powershell.exe' AND CommandLine LIKE '%bom-tunnel-watcher%'" | Stop-Process
 # ============================================================================
 
@@ -38,16 +33,73 @@ function Write-WatcherLog {
     try { Write-Host $line } catch {}
 }
 
-Write-WatcherLog "watcher started (PID=$PID, check=${checkSec}s, grace=${graceSec}s)"
+function Get-ConfigString {
+    param($Config, [string]$Name, [string]$Default = "")
+    $prop = $Config.PSObject.Properties[$Name]
+    if ($prop) { return [string]$prop.Value }
+    return $Default
+}
+
+function Test-NgrokConfigured {
+    $candidates = @(
+        Join-Path $env:LOCALAPPDATA "ngrok\ngrok.yml"
+        Join-Path $env:USERPROFILE ".ngrok2\ngrok.yml"
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c) { return $true }
+    }
+    return $false
+}
+
+function Test-CpolarAvailable {
+    $local = Join-Path -Path $PSScriptRoot -ChildPath "cpolar.exe"
+    if (Test-Path -LiteralPath $local) { return $true }
+    try {
+        $cmd = Get-Command "cpolar.exe" -ErrorAction SilentlyContinue
+        return [bool]$cmd
+    } catch { return $false }
+}
+
+function Get-ExpectedBackend {
+    $configPath = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.config.json"
+    if (-not (Test-Path -LiteralPath $configPath)) { return "cloudflared" }
+    try {
+        $cfg = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+        $backend = Get-ConfigString -Config $cfg -Name "tunnelBackend"
+        if ($backend -in @("cpolar", "ngrok", "cloudflared", "localhost.run")) { return $backend }
+        # 未指定 backend 时的自动优先级: cpolar > ngrok > cloudflared
+        if (Test-CpolarAvailable) { return "cpolar" }
+        $hasToken = [bool](Get-ConfigString -Config $cfg -Name "ngrokAuthToken")
+        if (($hasToken -or (Test-NgrokConfigured))) {
+            $ngrok = Get-Command "ngrok.exe" -ErrorAction SilentlyContinue
+            $localNgrok = Join-Path -Path $PSScriptRoot -ChildPath "ngrok.exe"
+            if ($ngrok -or (Test-Path -LiteralPath $localNgrok)) { return "ngrok" }
+        }
+        return "cloudflared"
+    } catch {
+        return "cloudflared"
+    }
+}
+
+$backend = Get-ExpectedBackend
+Write-WatcherLog "watcher started (PID=$PID, backend=$backend, check=${checkSec}s, grace=${graceSec}s)"
 
 while ($true) {
     Start-Sleep -Seconds $checkSec
     try {
-        $cf = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
-        if ($cf) {
+        # 动态读取配置, 支持用户切换后端后不用重启 watcher
+        $backend = Get-ExpectedBackend
+        $procName = switch ($backend) {
+            "cpolar" { "cpolar" }
+            "ngrok" { "ngrok" }
+            "localhost.run" { "ssh" }
+            default { "cloudflared" }
+        }
+        $running = Get-Process -Name $procName -ErrorAction SilentlyContinue
+        if ($running) {
             continue
         }
-        Write-WatcherLog "cloudflared not running, restarting bom-tunnel.ps1"
+        Write-WatcherLog "$procName not running, restarting bom-tunnel.ps1"
         try {
             $p = Start-Process -FilePath "powershell.exe" `
                 -ArgumentList @("-ExecutionPolicy","Bypass","-File",$restartPs1) `
@@ -59,7 +111,7 @@ while ($true) {
             Write-WatcherLog "  failed to spawn bom-tunnel.ps1: $($_.Exception.Message)"
             continue
         }
-        # 给 bom-tunnel.ps1 充足时间：等 vite + 启 cloudflared + 抓 URL + 写 Gist
+        # 给 bom-tunnel.ps1 充足时间：等 vite + 启隧道 + 抓 URL + 写 Gist
         Start-Sleep -Seconds $graceSec
     } catch {
         Write-WatcherLog "loop error: $($_.Exception.Message)"
