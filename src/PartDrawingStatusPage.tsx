@@ -712,6 +712,11 @@ export default function PartDrawingStatusPage() {
           showToast(exec.message || "命令失败");
           return;
         }
+        if (kind === "step") {
+          setBridgeHint(exec.message || "完成");
+          showToast(exec.message || "完成");
+          return;
+        }
         const refresh = await swBridgeRequest(
           { action: "refresh_part_drawing_status" },
           { userInitiated: true },
