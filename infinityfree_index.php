@@ -18,8 +18,12 @@ $gistId = '41f85a28aeb7530aadba57963275948e';
 // 装配体 BOM 路径(配合前端 AssemblyBomStandaloneApp 路由)
 $targetPath = '/assembly-bom';
 
-// 可选: Gist 同步失败时的备用 URL,留空则显示错误页
+// 可选: Gist 同步失败时的备用 URL,留空则尝试本地缓存
 $fallbackUrl = '';
+
+// 本地缓存文件(用于 GitHub API 偶尔抽风时兜底)
+$cacheFile = __DIR__ . '/bom-url-cache.json';
+$cacheMaxAgeSeconds = 1800; // 缓存最多用 30 分钟
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -29,45 +33,84 @@ if ($gistId === '' || $gistId === '你的 gist id 粘贴到这里') {
     exit;
 }
 
-$apiUrl = "https://api.github.com/gists/$gistId";
-$ctx = stream_context_create([
-    'http' => [
-        'timeout'       => 5,
-        'user_agent'    => 'rjbbom-ifree-redirect/1.0',
-        'header'        => "Accept: application/vnd.github+json\r\n",
-        'ignore_errors' => true,
-    ],
-]);
-$apiResp = @file_get_contents($apiUrl, false, $ctx);
-
-if ($apiResp === false) {
-    showError('BOM 同步服务暂时不可达(可能是 InfinityFree 到 GitHub API 的网络抖动)。稍后再试。', 502);
-    exit;
-}
-
-$gist = json_decode($apiResp, true);
-if (!is_array($gist) || !isset($gist['files']['latest.json']['content'])) {
-    showError('Gist 响应格式异常,请确认 Gist 是 Public,且含 latest.json 文件。', 502);
-    exit;
-}
-
-$inner = json_decode($gist['files']['latest.json']['content'], true);
-$baseUrl = is_array($inner) ? ($inner['url'] ?? null) : null;
-
-// 接受 cloudflared trycloudflare.com 域名 或 localhost.run lhr.life 域名
-$urlPattern = '#^https://[\w-]+\.(trycloudflare\.com|lhr\.life)/?$#';
-
-if (!$baseUrl || !preg_match($urlPattern, (string) $baseUrl)) {
-    if ($fallbackUrl && preg_match('#^https?://#', $fallbackUrl)) {
-        $baseUrl = $fallbackUrl;
-    } else {
-        showError(
-            'BOM 隧道尚未启动,或最近一次同步失败。<br>'
-            . '请确认:①本机 t.ps1 已运行 ②localhost.run 隧道正常 ③bom-tunnel.config.json 配了 Gist + Token。',
-            503
-        );
-        exit;
+function readUrlFromCache(string $cacheFile, int $maxAge): ?string
+{
+    if (!file_exists($cacheFile)) {
+        return null;
     }
+    $data = json_decode((string) file_get_contents($cacheFile), true);
+    if (!is_array($data) || empty($data['url']) || empty($data['updatedAt'])) {
+        return null;
+    }
+    if ((time() - (int)$data['updatedAt']) > $maxAge) {
+        return null;
+    }
+    return $data['url'];
+}
+
+function writeUrlToCache(string $cacheFile, string $url): void
+{
+    @file_put_contents($cacheFile, json_encode([
+        'url'       => $url,
+        'updatedAt' => time(),
+    ], JSON_UNESCAPED_SLASHES));
+}
+
+function fetchUrlFromGist(string $gistId): ?string
+{
+    $apiUrl = "https://api.github.com/gists/$gistId";
+    $ctx = stream_context_create([
+        'http' => [
+            'timeout'       => 8,
+            'user_agent'    => 'rjbbom-ifree-redirect/1.0',
+            'header'        => "Accept: application/vnd.github+json\r\n",
+            'ignore_errors' => true,
+        ],
+    ]);
+    $apiResp = @file_get_contents($apiUrl, false, $ctx);
+    if ($apiResp === false) {
+        return null;
+    }
+    $gist = json_decode($apiResp, true);
+    if (!is_array($gist) || !isset($gist['files']['latest.json']['content'])) {
+        return null;
+    }
+    $inner = json_decode($gist['files']['latest.json']['content'], true);
+    return is_array($inner) ? ($inner['url'] ?? null) : null;
+}
+
+function isValidTunnelUrl(?string $url): bool
+{
+    if (!$url) {
+        return false;
+    }
+    // 支持 cloudflared / localhost.run / cpolar / ngrok 等常见隧道域名
+    $pattern = '#^https://[\w-]+(\.[\w-]+)*\.(trycloudflare\.com|lhr\.life|cpolar\.[a-z]+|ngrok(-free)?\.app|ngrok\.io|ngrok\.dev)/?$#';
+    return (bool) preg_match($pattern, $url);
+}
+
+$baseUrl = fetchUrlFromGist($gistId);
+$fromCache = false;
+
+if ($baseUrl && isValidTunnelUrl($baseUrl)) {
+    writeUrlToCache($cacheFile, $baseUrl);
+} else {
+    $baseUrl = readUrlFromCache($cacheFile, $cacheMaxAgeSeconds);
+    $fromCache = (bool) $baseUrl;
+}
+
+if (!$baseUrl && $fallbackUrl && preg_match('#^https?://#', $fallbackUrl)) {
+    $baseUrl = $fallbackUrl;
+}
+
+if (!$baseUrl || !isValidTunnelUrl($baseUrl)) {
+    showError(
+        'BOM 隧道尚未启动,或最近一次同步失败。<br>'
+        . '请确认:①本机 t.ps1 已运行 ②隧道正常 ③bom-tunnel.config.json 配了 Gist + Token。<br>'
+        . '如果 GitHub API 暂时不可达,可稍后再试;若长期不通,建议换用 Cloudflare Workers/Vercel 做跳转。',
+        503
+    );
+    exit;
 }
 
 $target = rtrim($baseUrl, '/') . $targetPath;

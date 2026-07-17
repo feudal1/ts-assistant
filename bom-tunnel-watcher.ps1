@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = "Continue"
 
 # ============================================================================
@@ -60,6 +60,83 @@ function Test-CpolarAvailable {
     } catch { return $false }
 }
 
+function Get-DeviceId {
+    param($Config)
+    $fromConfig = Get-ConfigString -Config $Config -Name "deviceId"
+    if ($fromConfig) { return $fromConfig }
+    $hash = [System.BitConverter]::ToString(
+        [System.Security.Cryptography.SHA256]::Create().ComputeHash(
+            [System.Text.Encoding]::UTF8.GetBytes("$env:COMPUTERNAME\$env:USERDOMAIN\$env:USERNAME")
+        )
+    ).Replace("-", "").Substring(0, 16)
+    return "$env:COMPUTERNAME-$hash".ToLower()
+}
+
+function Get-GistApiHeaders {
+    param([string]$Token)
+    return @{
+        Authorization  = "Bearer $Token"
+        "User-Agent"   = "bom-tunnel-watcher-ps1"
+        Accept         = "application/vnd.github+json"
+        "X-GitHub-Api-Version" = "2022-11-28"
+    }
+}
+
+function Get-GistLock {
+    param([string]$GistId, [hashtable]$Headers)
+    try {
+        $gist = Invoke-RestMethod -Method GET -Uri "https://api.github.com/gists/$GistId" -Headers $Headers -TimeoutSec 10
+        $lockContent = $gist.files.'lock.json'.content
+        if (-not $lockContent) { return $null }
+        return $lockContent | ConvertFrom-Json
+    } catch {
+        return $null
+    }
+}
+
+function Test-GistLockHeldByOther {
+    param(
+        [object]$Lock,
+        [string]$DeviceId,
+        [int]$TtlSeconds = 300
+    )
+    if (-not $Lock) { return $false }
+    $lockDeviceId = [string]$Lock.deviceId
+    $lockUpdatedAt = [long]$Lock.updatedAt
+    if ($lockDeviceId -eq $DeviceId) { return $false }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    return ($now - $lockUpdatedAt) -lt $TtlSeconds
+}
+
+function Build-GistLockPayload {
+    param(
+        [string]$Backend,
+        [string]$DeviceId,
+        [long]$Now = ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    )
+    return @{
+        files = @{
+            "lock.json" = @{
+                content = "{`"deviceId`":`"$DeviceId`",`"backend`":`"$Backend`",`"updatedAt`":`"$Now`"}"
+            }
+        }
+    } | ConvertTo-Json -Depth 6
+}
+
+function Sync-GistLock {
+    param(
+        [string]$GistId,
+        [hashtable]$Headers,
+        [string]$Payload
+    )
+    return Invoke-RestMethod -Method PATCH `
+        -Uri "https://api.github.com/gists/$GistId" `
+        -Headers $Headers `
+        -ContentType "application/json; charset=utf-8" `
+        -Body $Payload `
+        -TimeoutSec 15
+}
+
 function Get-ExpectedBackend {
     $configPath = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.config.json"
     if (-not (Test-Path -LiteralPath $configPath)) { return "cloudflared" }
@@ -84,6 +161,15 @@ function Get-ExpectedBackend {
 $backend = Get-ExpectedBackend
 Write-WatcherLog "watcher started (PID=$PID, backend=$backend, check=${checkSec}s, grace=${graceSec}s)"
 
+$cfg = $null
+try { $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot "bom-tunnel.config.json") -Raw | ConvertFrom-Json } catch {}
+$deviceId = if ($cfg) { Get-DeviceId -Config $cfg } else { $null }
+$gistId = if ($cfg) { Get-ConfigString -Config $cfg -Name "gistId" } else { $null }
+$githubToken = if ($cfg) { Get-ConfigString -Config $cfg -Name "githubToken" } else { $null }
+$apiHeaders = if ($githubToken) { Get-GistApiHeaders -Token $githubToken } else { $null }
+$lockHeartbeatSec = 120
+$lastLockHeartbeat = [DateTime]::MinValue
+
 while ($true) {
     Start-Sleep -Seconds $checkSec
     try {
@@ -95,17 +181,33 @@ while ($true) {
             "localhost.run" { "ssh" }
             default { "cloudflared" }
         }
+
+        # 每 2 分钟刷新一次 Gist lock,告诉其他设备本设备仍在活跃
+        $shouldHeartbeat = [bool]$apiHeaders -and [bool]$gistId -and [bool]$deviceId
+        $secondsSinceLastHeartbeat = ([DateTime]::UtcNow - $lastLockHeartbeat).TotalSeconds
+        $heartbeatDue = $secondsSinceLastHeartbeat -ge $lockHeartbeatSec
+        if ($shouldHeartbeat -and $heartbeatDue) {
+            try {
+                $lock = Get-GistLock -GistId $gistId -Headers $apiHeaders
+                if (Test-GistLockHeldByOther -Lock $lock -DeviceId $deviceId -TtlSeconds 300) {
+                    Write-WatcherLog "WARNING: Gist lock held by other device '$($lock.deviceId)', this watcher should not be active."
+                } else {
+                    $payload = Build-GistLockPayload -Backend $backend -DeviceId $deviceId
+                    $null = Sync-GistLock -GistId $gistId -Headers $apiHeaders -Payload $payload
+                    $lastLockHeartbeat = [DateTime]::UtcNow
+                }
+            } catch {
+                Write-WatcherLog "lock heartbeat failed: $($_.Exception.Message)"
+            }
+        }
+
         $running = Get-Process -Name $procName -ErrorAction SilentlyContinue
         if ($running) {
             continue
         }
         Write-WatcherLog "$procName not running, restarting bom-tunnel.ps1"
         try {
-            $p = Start-Process -FilePath "powershell.exe" `
-                -ArgumentList @("-ExecutionPolicy","Bypass","-File",$restartPs1) `
-                -WorkingDirectory $PSScriptRoot `
-                -NoNewWindow `
-                -PassThru
+            $p = Start-Process -FilePath "powershell.exe" -ArgumentList @("-ExecutionPolicy","Bypass","-File",$restartPs1) -WorkingDirectory $PSScriptRoot -NoNewWindow -PassThru
             Write-WatcherLog "  spawned bom-tunnel.ps1 PID=$($p.Id)"
         } catch {
             Write-WatcherLog "  failed to spawn bom-tunnel.ps1: $($_.Exception.Message)"

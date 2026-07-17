@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 # ============================================================================
@@ -37,6 +37,102 @@ function Get-ConfigString {
     return $Default
 }
 
+function Get-DeviceId {
+    param($Config)
+    $fromConfig = Get-ConfigString -Config $Config -Name "deviceId"
+    if ($fromConfig) { return $fromConfig }
+    $hash = [System.BitConverter]::ToString(
+        [System.Security.Cryptography.SHA256]::Create().ComputeHash(
+            [System.Text.Encoding]::UTF8.GetBytes("$env:COMPUTERNAME\$env:USERDOMAIN\$env:USERNAME")
+        )
+    ).Replace("-", "").Substring(0, 16)
+    return "$env:COMPUTERNAME-$hash".ToLower()
+}
+
+function Get-GistApiHeaders {
+    param([string]$Token)
+    return @{
+        Authorization  = "Bearer $Token"
+        "User-Agent"   = "bom-tunnel-ps1"
+        Accept         = "application/vnd.github+json"
+        "X-GitHub-Api-Version" = "2022-11-28"
+    }
+}
+
+function Get-GistLock {
+    param([string]$GistId, [hashtable]$Headers)
+    try {
+        $gist = Invoke-RestMethod -Method GET -Uri "https://api.github.com/gists/$GistId" -Headers $Headers -TimeoutSec 10
+        $lockContent = $gist.files.'lock.json'.content
+        if (-not $lockContent) { return $null }
+        return $lockContent | ConvertFrom-Json
+    } catch {
+        return $null
+    }
+}
+
+function Test-GistLockHeldByOther {
+    param(
+        [object]$Lock,
+        [string]$DeviceId,
+        [int]$TtlSeconds = 300
+    )
+    if (-not $Lock) { return $false }
+    $lockDeviceId = [string]$Lock.deviceId
+    $lockUpdatedAt = [long]$Lock.updatedAt
+    if ($lockDeviceId -eq $DeviceId) { return $false }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    return ($now - $lockUpdatedAt) -lt $TtlSeconds
+}
+
+function Build-GistFullPayload {
+    param(
+        [string]$Url,
+        [string]$Backend,
+        [string]$DeviceId,
+        [long]$Now = ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    )
+    return @{
+        files = @{
+            "latest.json" = @{
+                content = "{`"url`":`"$Url`",`"backend`":`"$Backend`",`"updatedAt`":`"$Now`"}"
+            }
+            "lock.json" = @{
+                content = "{`"deviceId`":`"$DeviceId`",`"backend`":`"$Backend`",`"updatedAt`":`"$Now`"}"
+            }
+        }
+    } | ConvertTo-Json -Depth 6
+}
+
+function Build-GistLockPayload {
+    param(
+        [string]$Backend,
+        [string]$DeviceId,
+        [long]$Now = ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    )
+    return @{
+        files = @{
+            "lock.json" = @{
+                content = "{`"deviceId`":`"$DeviceId`",`"backend`":`"$Backend`",`"updatedAt`":`"$Now`"}"
+            }
+        }
+    } | ConvertTo-Json -Depth 6
+}
+
+function Sync-Gist {
+    param(
+        [string]$GistId,
+        [hashtable]$Headers,
+        [string]$Payload
+    )
+    return Invoke-RestMethod -Method PATCH `
+        -Uri "https://api.github.com/gists/$GistId" `
+        -Headers $Headers `
+        -ContentType "application/json; charset=utf-8" `
+        -Body $Payload `
+        -TimeoutSec 15
+}
+
 $configPath = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.config.json"
 if (-not (Test-Path -LiteralPath $configPath)) {
     Write-Host "[bom-tunnel] config not found: $configPath, skip." -ForegroundColor Yellow
@@ -48,6 +144,27 @@ $cfg = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
 if (-not (Get-ConfigString -Config $cfg -Name "gistId") -or -not (Get-ConfigString -Config $cfg -Name "githubToken")) {
     Write-Host "[bom-tunnel] config missing gistId / githubToken, skip." -ForegroundColor Yellow
     return
+}
+
+$gistId = Get-ConfigString -Config $cfg -Name "gistId"
+$githubToken = Get-ConfigString -Config $cfg -Name "githubToken"
+$deviceId = Get-DeviceId -Config $cfg
+$apiHeaders = Get-GistApiHeaders -Token $githubToken
+$forceLock = $args -contains "--force"
+
+# ---------------------------------------------------------------------------
+# Lock check: prevent multiple devices from fighting over the same Gist URL
+# ---------------------------------------------------------------------------
+$lock = Get-GistLock -GistId $gistId -Headers $apiHeaders
+if (-not $forceLock -and (Test-GistLockHeldByOther -Lock $lock -DeviceId $deviceId -TtlSeconds 300)) {
+    $otherDevice = [string]$lock.deviceId
+    $lastSeen = [DateTimeOffset]::FromUnixTimeSeconds([long]$lock.updatedAt).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+    Write-Host "[bom-tunnel] ABORT: Gist lock is held by another device '$otherDevice' (last seen $lastSeen)." -ForegroundColor Red
+    Write-Host "          Wait 5 minutes for the lock to expire, or run with --force to take over." -ForegroundColor DarkGray
+    return
+}
+if ($forceLock -and $lock -and ([string]$lock.deviceId -ne $deviceId)) {
+    Write-Host "[bom-tunnel] --force specified, taking lock from '$($lock.deviceId)' ..." -ForegroundColor Yellow
 }
 
 function Test-TcpPortListening {
@@ -343,31 +460,14 @@ if (-not $url) {
 Write-Host "[bom-tunnel] public URL: $url" -ForegroundColor Green
 
 # ---------------------------------------------------------------------------
-# 5. Sync URL to GitHub Gist
+# 5. Sync URL + lock to GitHub Gist
 # ---------------------------------------------------------------------------
 Write-Host "[bom-tunnel] syncing URL to Gist ..." -ForegroundColor Cyan
 
-$gistId = Get-ConfigString -Config $cfg -Name "gistId"
-$githubToken = Get-ConfigString -Config $cfg -Name "githubToken"
-$payload = @{
-    files = @{
-        "latest.json" = @{
-            content = "{`"url`":`"$url`",`"backend`":`"$backend`",`"updatedAt`":`"$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())`"}"
-        }
-    }
-} | ConvertTo-Json -Depth 6
+$payload = Build-GistFullPayload -Url $url -Backend $backend -DeviceId $deviceId
 
 try {
-    $null = Invoke-RestMethod -Method PATCH `
-        -Uri "https://api.github.com/gists/$gistId" `
-        -Headers @{
-            Authorization  = "Bearer $githubToken"
-            "User-Agent"   = "bom-tunnel-ps1"
-            Accept         = "application/vnd.github+json"
-            "X-GitHub-Api-Version" = "2022-11-28"
-        } `
-        -ContentType "application/json; charset=utf-8" `
-        -Body $payload
+    $null = Sync-Gist -GistId $gistId -Headers $apiHeaders -Payload $payload
 } catch {
     Write-Host "[bom-tunnel] Gist sync failed: $($_.Exception.Message)" -ForegroundColor Red
     return

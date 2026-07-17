@@ -12,6 +12,8 @@
     "dev:all": "npx kill-port 8787 && npx concurrently -n api,vite -c yellow,cyan \"node --watch server/chat-proxy.mjs\" \"vite\"",
     "dev:desktop": "npm run dev:all",
     "build": "tsc -b && vite build",
+    "build:bundle": "vite build",
+    "typecheck": "tsc -b",
     "preview": "vite preview",
     "electron:start": "electron ."
   },
