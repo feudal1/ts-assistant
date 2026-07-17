@@ -17,7 +17,7 @@ export type MatePointCloudLayer = {
   componentPoints?: Point3[][];
 };
 
-const ANNOTATED_COLORS = [
+export const ANNOTATED_COLORS = [
   "#2563eb",
   "#ea580c",
   "#16a34a",
@@ -43,23 +43,23 @@ function parsePoint3(raw: unknown): Point3 | null {
   return [x, y, z];
 }
 
-function parsePoints(raw: unknown): Point3[] {
+export function parsePoints(raw: unknown): Point3[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((p) => parsePoint3(p)).filter((p): p is Point3 => p != null);
 }
 
-function componentDisplayLabel(name: string, path: string): string {
+export function componentDisplayLabel(name: string, path: string): string {
   const n = name.trim();
   if (n) return n;
   const file = path.trim().split(/[/\\]/).pop() ?? "";
   return file.replace(/\.sldprt$/i, "") || path || "零件";
 }
 
-function colorForCategoryIndex(idx: number): string {
+export function colorForCategoryIndex(idx: number): string {
   return ANNOTATED_COLORS[idx % ANNOTATED_COLORS.length];
 }
 
-function resolveComponentCategory(
+export function resolveComponentCategory(
   comp: AssemblyComponentPointCloudRow,
 ): string {
   const type = (comp.partCategoryType ?? "").trim();
