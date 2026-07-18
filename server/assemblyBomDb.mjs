@@ -22,11 +22,13 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.join(__dirname, "..");
 
+const SW_DATA_DIR = (process.env.SW_DATA_DIR ?? "E:\\my_data").trim() || "E:\\my_data";
+
 export const BOM_WORKFLOW_DEFAULT_DB =
-  process.env.BOM_WORKFLOW_DB_PATH || "E:\\my_data\\bom_workflow.db";
+  process.env.BOM_WORKFLOW_DB_PATH || `${SW_DATA_DIR}\\bom_workflow.db`;
 export const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB =
   process.env.ASSEMBLY_REFRESH_RECORD_DB_PATH ||
-  "E:\\my_data\\assembly_refresh_records.db";
+  `${SW_DATA_DIR}\\assembly_refresh_records.db`;
 const PLUGIN_APPDATA_SUBDIR = "work-project-helper";
 const BOM_EXPORT_HISTORY_LATEST_FILENAME = "bom_export_history_latest.json";
 
@@ -924,11 +926,11 @@ function parseBomExcelMatrix(matrix, exportType) {
 // =====================================================================
 
 const PAINT_BOM_PDD_DEFAULT_DB =
-  process.env.PART_DRAWING_DIMENSIONS_DB_PATH || "E:\\my_data\\part_drawing_dimensions.db";
+  process.env.PART_DRAWING_DIMENSIONS_DB_PATH || `${SW_DATA_DIR}\\part_drawing_dimensions.db`;
 const PAINT_BOM_PAM_DEFAULT_DB =
-  process.env.PART_ASSEMBLY_MEMBERSHIP_DB_PATH || "E:\\my_data\\part_assembly_membership.db";
+  process.env.PART_ASSEMBLY_MEMBERSHIP_DB_PATH || `${SW_DATA_DIR}\\part_assembly_membership.db`;
 const PAINT_BOM_PPV_DEFAULT_DB =
-  process.env.PAINTED_PARTS_VECTOR_DB_PATH || "E:\\my_data\\painted_parts_vector.db";
+  process.env.PAINTED_PARTS_VECTOR_DB_PATH || `${SW_DATA_DIR}\\painted_parts_vector.db`;
 
 const PAINT_BOM_CATEGORY_MAP = new Map([
   ["钣金件", "钣金"],

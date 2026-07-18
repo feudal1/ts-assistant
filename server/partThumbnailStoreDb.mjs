@@ -12,8 +12,10 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.join(__dirname, "..");
 
+const SW_DATA_DIR = (process.env.SW_DATA_DIR ?? "E:\\my_data").trim() || "E:\\my_data";
+
 export const PART_THUMBNAIL_STORE_DEFAULT_DB =
-  process.env.PART_THUMBNAILS_DB_PATH || "E:\\my_data\\part_thumbnails.db";
+  process.env.PART_THUMBNAILS_DB_PATH || `${SW_DATA_DIR}\\part_thumbnails.db`;
 
 /** @type {Promise<import("sql.js").SqlJsStatic> | null} */
 let sqlJsInitPromise = null;

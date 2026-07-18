@@ -56,11 +56,13 @@ const execFileAsync = promisify(execFile);
 
 process.env.APP_ROOT = path.join(__dirname, "..");
 
-const PART_DRAWING_DIMENSION_DEFAULT_DB = "E:\\my_data\\part_drawing_dimensions.db";
-const PAINTED_PARTS_VECTOR_DEFAULT_DB = "E:\\my_data\\painted_parts_vector.db";
-const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB = "E:\\my_data\\assembly_refresh_records.db";
-const TODO_TASKS_DEFAULT_DB = "E:\\my_data\\todo_tasks.db";
-const TOPOLOGY_LABELS_DEFAULT_DB = "E:\\my_data\\topology_labels.db";
+const SW_DATA_DIR = (process.env.SW_DATA_DIR?.trim() || "E:\\my_data");
+
+const PART_DRAWING_DIMENSION_DEFAULT_DB = path.join(SW_DATA_DIR, "part_drawing_dimensions.db");
+const PAINTED_PARTS_VECTOR_DEFAULT_DB = path.join(SW_DATA_DIR, "painted_parts_vector.db");
+const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB = path.join(SW_DATA_DIR, "assembly_refresh_records.db");
+const TODO_TASKS_DEFAULT_DB = path.join(SW_DATA_DIR, "todo_tasks.db");
+const TOPOLOGY_LABELS_DEFAULT_DB = path.join(SW_DATA_DIR, "topology_labels.db");
 /** 与 asm2bom 一致:铁 7.85 g/cm3,不锈钢 7.93 g/cm3 → kg/mm3 */
 const SHEET_METAL_CARBON_DENSITY_KG_PER_MM3 = 7.85 / 1_000_000;
 const SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3 = 7.93 / 1_000_000;
@@ -482,12 +484,7 @@ function attachWindowToTray(win: BrowserWindow): void {
     }
   });
 
-  /** Windows / Linux:点击最小化时隐藏到托盘(不在任务栏占位) */
-  if (process.platform !== "darwin") {
-    win.on("minimize", () => {
-      hideToTray();
-    });
-  }
+  // 最小化时保留在任务栏，不再隐藏到托盘
 }
 
 function loadRendererInto(
