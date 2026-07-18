@@ -11,7 +11,9 @@ dist/
 # BOM 公网隧道:含 GitHub Token 的本地配置 + 运行时日志
 bom-tunnel.config.json
 bom-tunnel.log
+bom-tunnel.log.*
 bom-tunnel.err.log
+bom-tunnel.err.log.*
 cloudflared-app.log
 dev-stdout.log
 dev-stderr.log
