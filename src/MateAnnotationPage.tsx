@@ -33,6 +33,17 @@ function parseEntityPoints(raw: unknown): number[][] {
   return out;
 }
 
+function parseNumber3Array(raw: unknown): number[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: number[] = [];
+  for (const v of raw) {
+    const n = typeof v === "number" ? v : Number(v);
+    if (!Number.isFinite(n)) return undefined;
+    out.push(n);
+  }
+  return out.length === 3 ? out : undefined;
+}
+
 function normalizeAssemblyComponentCloud(raw: unknown): AssemblyComponentPointCloudRow | null {
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   if (!o) return null;
@@ -44,6 +55,10 @@ function normalizeAssemblyComponentCloud(raw: unknown): AssemblyComponentPointCl
     isAnnotated: o.isAnnotated === true,
     topologyRegistered: o.topologyRegistered === true,
     partCategoryType: typeof o.partCategoryType === "string" ? o.partCategoryType.trim() : "",
+    partBBoxMin: parseNumber3Array(o.partBBoxMin),
+    partBBoxMax: parseNumber3Array(o.partBBoxMax),
+    assemblyBBoxMin: parseNumber3Array(o.assemblyBBoxMin),
+    assemblyBBoxMax: parseNumber3Array(o.assemblyBBoxMax),
   };
 }
 

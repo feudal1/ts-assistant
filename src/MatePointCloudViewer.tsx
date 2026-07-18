@@ -3,8 +3,12 @@ import type { AssemblyComponentPointCloudRow, RegisteredMateRow } from "./mateAn
 import {
   BACKGROUND_COLOR,
   collectMatePointCloudLayers,
+  colorForCategoryIndex,
+  componentDisplayLabel,
+  parsePoints,
   REGISTERED_ONLY_COLOR,
   REGISTERED_ONLY_STROKE,
+  resolveComponentCategory,
   type MatePointCloudLayer,
   type Point3,
 } from "./mateAnnotationPointCloudVisual";
@@ -356,13 +360,38 @@ export default function MatePointCloudViewer({
 
   const [view, setView] = useState<ViewState>(INITIAL_VIEW);
   const [size, setSize] = useState({ width: 720, height: 420 });
+  const [selectedComponent, setSelectedComponent] = useState<string>("__all__");
 
   viewRef.current = view;
 
-  const layers = useMemo(
+  const allLayers = useMemo(
     () => collectMatePointCloudLayers(mates, assemblyComponents),
     [mates, assemblyComponents],
   );
+
+  const selectedComp = useMemo(() => {
+    if (!assemblyComponents || selectedComponent === "__all__") return null;
+    return assemblyComponents.find((c) => c.componentName === selectedComponent) ?? null;
+  }, [assemblyComponents, selectedComponent]);
+
+  const layers = useMemo<MatePointCloudLayer[]>(() => {
+    if (!assemblyComponents || selectedComponent === "__all__") return allLayers;
+    const comp = selectedComp;
+    if (!comp) return allLayers;
+    const pts = parsePoints(comp.points);
+    if (pts.length === 0) return [];
+    const label = resolveComponentCategory(comp);
+    const colorIdx = assemblyComponents.findIndex((c) => c.componentName === comp.componentName);
+    const color = colorForCategoryIndex(colorIdx >= 0 ? colorIdx : 0);
+    return [
+      {
+        label,
+        points: pts,
+        color,
+        componentPoints: [pts],
+      },
+    ];
+  }, [allLayers, assemblyComponents, selectedComp, selectedComponent]);
 
   const bounds = useMemo(() => computeBounds(layers), [layers]);
   const legendLayers = useMemo(() => layers.filter((l) => !l.muted), [layers]);
@@ -494,10 +523,60 @@ export default function MatePointCloudViewer({
 
   const resetView = () => setView(INITIAL_VIEW);
 
+  const componentTabs = useMemo(() => {
+    if (!assemblyComponents) return [];
+    return assemblyComponents.map((c) => ({
+      key: c.componentName,
+      label: componentDisplayLabel(c.componentName, c.componentPath),
+    }));
+  }, [assemblyComponents]);
+
+  const selectedCompBbox = useMemo(() => {
+    if (!selectedComp) return null;
+    const fmt = (arr?: number[]) =>
+      arr && arr.length >= 3
+        ? `[${arr[0].toFixed(2)}, ${arr[1].toFixed(2)}, ${arr[2].toFixed(2)}]`
+        : "—";
+    return {
+      partMin: fmt(selectedComp.partBBoxMin),
+      partMax: fmt(selectedComp.partBBoxMax),
+      asmMin: fmt(selectedComp.assemblyBBoxMin),
+      asmMax: fmt(selectedComp.assemblyBBoxMax),
+    };
+  }, [selectedComp]);
+
   if (layers.length === 0) return null;
 
   return (
     <div className="mate-annotation-viewer">
+      {componentTabs.length > 0 && (
+        <div className="mate-point-cloud-tabs">
+          <button
+            type="button"
+            className={`mate-point-cloud-tab ${selectedComponent === "__all__" ? "mate-point-cloud-tab--active" : ""}`}
+            onClick={() => {
+              setSelectedComponent("__all__");
+              setView(INITIAL_VIEW);
+            }}
+          >
+            全部
+          </button>
+          {componentTabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className={`mate-point-cloud-tab ${selectedComponent === tab.key ? "mate-point-cloud-tab--active" : ""}`}
+              title={tab.label}
+              onClick={() => {
+                setSelectedComponent(tab.key);
+                setView(INITIAL_VIEW);
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="mate-annotation-viewer-toolbar">
         <span>左拖旋转 · 右拖平移 · Alt 精细旋转 · 滚轮缩放 · 双击重置</span>
         <button type="button" className="part-drawing-btn" onClick={resetView}>
@@ -513,6 +592,22 @@ export default function MatePointCloudViewer({
           aria-label="可旋转的装配体点云预览"
         />
       </div>
+      {selectedCompBbox && (
+        <div className="mate-point-cloud-bbox">
+          <div className="mate-point-cloud-bbox-row">
+            <span className="mate-point-cloud-bbox-label">零件坐标系包围盒 (mm)：</span>
+            <span className="mate-point-cloud-bbox-value">
+              {selectedCompBbox.partMin} - {selectedCompBbox.partMax}
+            </span>
+          </div>
+          <div className="mate-point-cloud-bbox-row">
+            <span className="mate-point-cloud-bbox-label">装配体坐标系包围盒 (mm)：</span>
+            <span className="mate-point-cloud-bbox-value">
+              {selectedCompBbox.asmMin} - {selectedCompBbox.asmMax}
+            </span>
+          </div>
+        </div>
+      )}
       <ul className="mate-annotation-viewer-legend">
         {hasFullAssembly && unregisteredLayer ? (
           <li>
