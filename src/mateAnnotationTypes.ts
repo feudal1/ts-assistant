@@ -88,4 +88,10 @@ export type AssemblyComponentPointCloudRow = {
   topologyRegistered?: boolean;
   /** 功能构件类型（同类型预览同色） */
   partCategoryType?: string;
+  /** 零件坐标系下的包围盒最小/最大角点 [x,y,z]（毫米，两位小数） */
+  partBBoxMin?: number[];
+  partBBoxMax?: number[];
+  /** 装配体坐标系下的包围盒最小/最大角点 [x,y,z]（毫米，两位小数） */
+  assemblyBBoxMin?: number[];
+  assemblyBBoxMax?: number[];
 };
