@@ -7,8 +7,10 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.join(__dirname, "..");
 
+const SW_DATA_DIR = (process.env.SW_DATA_DIR ?? "E:\\my_data").trim() || "E:\\my_data";
+
 export const PART_DRAWING_DIMENSION_DEFAULT_DB =
-  process.env.PART_DRAWING_DIMENSION_DB_PATH || "E:\\my_data\\part_drawing_dimensions.db";
+  process.env.PART_DRAWING_DIMENSION_DB_PATH || `${SW_DATA_DIR}\\part_drawing_dimensions.db`;
 
 const PART_DRAWING_DIMENSION_BACKUP_RETENTION = 14;
 const PART_DRAWING_DIMENSION_BACKUP_INTERVAL_MS = 60 * 60 * 1000;
