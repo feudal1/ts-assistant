@@ -10,13 +10,13 @@ $ErrorActionPreference = "Stop"
 # whatever URL the tunnel assigns.
 #
 # Supported backends:
-#   cpolar        - 国内节点，访问快，无拦截页；免费版可用随机子域名。
+#   frp           - 自建 frp 服务器，稳定可控；需 frpc + frpc.toml/ini。
 #   ngrok         - 国际通用，但免费版会弹警告页，影响图片加载。
 #   cloudflared   - Cloudflare quick tunnel ( bundled cloudflared.exe ).
 #   localhost.run - ssh reverse tunnel fallback.
 #
 # Configure the preferred backend in bom-tunnel.config.json, e.g.:
-#   { "tunnelBackend": "cpolar", "cpolarRegion": "cn" }
+#   { "tunnelBackend": "frp", "frpcConfigPath": "frpc.toml", "frpPublicUrl": "https://xxx.com" }
 #
 # Invoked by t.ps1 after dev:all, or run manually:
 #   powershell -ExecutionPolicy Bypass -File bom-tunnel.ps1
@@ -210,6 +210,56 @@ function Start-NgrokTunnel {
     return $proc
 }
 
+function Resolve-FrpcExecutable {
+    param([string]$ExplicitPath)
+    if ($ExplicitPath -and (Test-Path -LiteralPath $ExplicitPath)) { return $ExplicitPath }
+    try {
+        $fromPath = (Get-Command "frpc.exe" -ErrorAction Stop).Source
+        if ($fromPath) { return $fromPath }
+    } catch {}
+    $local = Join-Path -Path $PSScriptRoot -ChildPath "frpc.exe"
+    if (Test-Path -LiteralPath $local) { return $local }
+    return $null
+}
+
+function Resolve-FrpcConfig {
+    param([string]$ExplicitPath)
+    if ($ExplicitPath -and (Test-Path -LiteralPath $ExplicitPath)) { return $ExplicitPath }
+    foreach ($name in @("frpc.toml", "frpc.ini")) {
+        $local = Join-Path -Path $PSScriptRoot -ChildPath $name
+        if (Test-Path -LiteralPath $local) { return $local }
+    }
+    return $null
+}
+
+function Get-FrpPublicUrl {
+    param([string]$ExplicitUrl, [string]$ConfigPath)
+    if ($ExplicitUrl) { return $ExplicitUrl.TrimEnd('/') }
+    if (-not $ConfigPath -or -not (Test-Path -LiteralPath $ConfigPath)) { return $null }
+    $content = Get-Content -LiteralPath $ConfigPath -Raw -ErrorAction SilentlyContinue
+    if (-not $content) { return $null }
+    # frpc.toml: customDomains = ["vite.example.com"]
+    $toml = [regex]::Match($content, '(?im)^\s*customDomains\s*=\s*\[\s*"([^"]+)"')
+    if ($toml.Success) { return "https://$($toml.Groups[1].Value)".TrimEnd('/') }
+    # frpc.ini: custom_domain = vite.example.com
+    $ini = [regex]::Match($content, '(?im)^\s*custom_domain\s*=\s*([^\s\r\n]+)')
+    if ($ini.Success) { return "https://$($ini.Groups[1].Value)".TrimEnd('/') }
+    return $null
+}
+
+function Start-FrpTunnel {
+    param(
+        [string]$FrpcExe,
+        [string]$ConfigPath
+    )
+    $proc = Start-Process -FilePath $FrpcExe `
+        -ArgumentList @("-c", $ConfigPath) `
+        -RedirectStandardOutput $logFile `
+        -RedirectStandardError $errFile `
+        -NoNewWindow -PassThru
+    return $proc
+}
+
 function Resolve-CpolarExecutable {
     param([string]$ExplicitPath)
     if ($ExplicitPath -and (Test-Path -LiteralPath $ExplicitPath)) { return $ExplicitPath }
@@ -280,7 +330,7 @@ Write-Host "[bom-tunnel] vite 5173 is up (waited $waited s)." -ForegroundColor G
 # ---------------------------------------------------------------------------
 # 2. Kill any stale tunnel processes from previous runs
 # ---------------------------------------------------------------------------
-foreach ($procName in @("cpolar", "ngrok", "cloudflared", "ssh")) {
+foreach ($procName in @("frpc", "cpolar", "ngrok", "cloudflared", "ssh")) {
     $stale = Get-Process -Name $procName -ErrorAction SilentlyContinue | Where-Object {
         $_.StartTime -gt (Get-Date).AddHours(-12)
     }
@@ -324,12 +374,47 @@ function Test-NgrokConfigured {
 $preferredBackend = Get-ConfigString -Config $cfg -Name "tunnelBackend"
 
 # ---------------------------------------------------------------------------
+# frp backend
+# ---------------------------------------------------------------------------
+$frpcExe = Resolve-FrpcExecutable -ExplicitPath (Get-ConfigString -Config $cfg -Name "frpcExePath")
+$frpcConfigPath = Get-ConfigString -Config $cfg -Name "frpcConfigPath"
+$frpcConfigResolved = Resolve-FrpcConfig -ExplicitPath $frpcConfigPath
+$frpPublicUrl = Get-ConfigString -Config $cfg -Name "frpPublicUrl"
+$useFrp = ($preferredBackend -eq "frp" -or ($preferredBackend -eq "" -and $frpcExe))
+
+if ($useFrp -and $frpcExe) {
+    if (-not $frpcConfigResolved) {
+        Write-Host "[bom-tunnel] frp requested but frpc config (frpc.toml / frpc.ini) not found." -ForegroundColor Red
+        return
+    }
+    Write-Host "[bom-tunnel] using frp ..." -ForegroundColor Cyan
+    $tunnelProc = Start-FrpTunnel -FrpcExe $frpcExe -ConfigPath $frpcConfigResolved
+    Start-Sleep -Seconds 1
+    if ($tunnelProc.HasExited) {
+        Write-Host "[bom-tunnel] frpc exited immediately. err: $errFile" -ForegroundColor Red
+        return
+    }
+    $backend = "frp"
+    $urlSource = $logFile
+    $url = Get-FrpPublicUrl -ExplicitUrl $frpPublicUrl -ConfigPath $frpcConfigResolved
+    if (-not $url) {
+        Write-Host "[bom-tunnel] frpPublicUrl missing and cannot parse customDomains/custom_domain from frpc config." -ForegroundColor Red
+        return
+    }
+    $cpolarUrlGetter = $null
+}
+elseif ($preferredBackend -eq "frp") {
+    Write-Host "[bom-tunnel] frp requested but frpc.exe not found. Download frpc and place it in PATH or next to this script." -ForegroundColor Red
+    return
+}
+
+# ---------------------------------------------------------------------------
 # cpolar backend
 # ---------------------------------------------------------------------------
 $cpolarExe = Resolve-CpolarExecutable -ExplicitPath (Get-ConfigString -Config $cfg -Name "cpolarExePath")
 $cpolarRegion = Get-ConfigString -Config $cfg -Name "cpolarRegion" -Default "cn"
 $cpolarSubdomain = Get-ConfigString -Config $cfg -Name "cpolarSubdomain"
-$useCpolar = ($preferredBackend -eq "cpolar" -or ($preferredBackend -eq "" -and $cpolarExe))
+$useCpolar = ($preferredBackend -eq "cpolar")
 
 if ($useCpolar -and $cpolarExe) {
     Write-Host "[bom-tunnel] using cpolar (region=$cpolarRegion) ..." -ForegroundColor Cyan

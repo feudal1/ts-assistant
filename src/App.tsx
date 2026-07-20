@@ -15,6 +15,7 @@ import PythonCommandsPage from "./PythonCommandsPage";
 import ShellCommandsPage from "./ShellCommandsPage";
 import CaxaCommandsPage from "./CaxaCommandsPage";
 import CadCommandsPage from "./CadCommandsPage";
+import CalculationCommandsPage from "./CalculationCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import TopologyRegistryPage from "./TopologyRegistryPage";
@@ -192,6 +193,8 @@ export default function App() {
       <CaxaCommandsPage />
     ) : tab === "cadCommands" ? (
       <CadCommandsPage />
+    ) : tab === "calculationCommands" ? (
+      <CalculationCommandsPage />
     ) : tab === "pluginLog" ? (
       <SwPluginLogPage />
     ) : tab === "about" ? (
