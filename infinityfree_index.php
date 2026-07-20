@@ -84,9 +84,8 @@ function isValidTunnelUrl(?string $url): bool
     if (!$url) {
         return false;
     }
-    // 支持 cloudflared / localhost.run / cpolar / ngrok 等常见隧道域名
-    $pattern = '#^https://[\w-]+(\.[\w-]+)*\.(trycloudflare\.com|lhr\.life|cpolar\.[a-z]+|ngrok(-free)?\.app|ngrok\.io|ngrok\.dev)/?$#';
-    return (bool) preg_match($pattern, $url);
+    // frp 等自定义域名无法用白名单穷举，只要合法 https URL 即可
+    return strpos($url, 'https://') === 0 && filter_var($url, FILTER_VALIDATE_URL) !== false;
 }
 
 $baseUrl = fetchUrlFromGist($gistId);

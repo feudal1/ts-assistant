@@ -77,7 +77,7 @@ Write-Host "dev:all 已启动 PID=$($devProc.Id)。" -ForegroundColor DarkGray
 & "$PSScriptRoot\bom-tunnel.ps1"
 
 # ----------------------------------------------------------------------------
-# 隧道守护(独立 PowerShell 进程跑,关掉此窗口不影响): cloudflared 死了自动
+# 隧道守护(独立 PowerShell 进程跑,关掉此窗口不影响): frpc / cloudflared 死了自动
 # 重新调 bom-tunnel.ps1,完整走完「杀 stale + 拉新 + 抓 URL + 写 Gist」。
 # ----------------------------------------------------------------------------
 $watcherLog = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.log"

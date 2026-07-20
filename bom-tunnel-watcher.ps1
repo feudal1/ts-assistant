@@ -4,7 +4,7 @@ $ErrorActionPreference = "Continue"
 # ============================================================================
 # BOM 公网隧道守护进程
 # ----------------------------------------------------------------------------
-# 每 15 秒检查当前配置的隧道后端进程(cloudflared / ngrok / ssh)是否在跑；
+# 每 15 秒检查当前配置的隧道后端进程(frpc / cloudflared / ngrok / ssh)是否在跑；
 # 若发现挂了，就重新调用 bom-tunnel.ps1，由它处理「杀 stale 隧道 + 拉新隧道 +
 # 取新 URL + 同步 Gist」完整流程。
 #
@@ -51,11 +51,11 @@ function Test-NgrokConfigured {
     return $false
 }
 
-function Test-CpolarAvailable {
-    $local = Join-Path -Path $PSScriptRoot -ChildPath "cpolar.exe"
+function Test-FrpcAvailable {
+    $local = Join-Path -Path $PSScriptRoot -ChildPath "frpc.exe"
     if (Test-Path -LiteralPath $local) { return $true }
     try {
-        $cmd = Get-Command "cpolar.exe" -ErrorAction SilentlyContinue
+        $cmd = Get-Command "frpc.exe" -ErrorAction SilentlyContinue
         return [bool]$cmd
     } catch { return $false }
 }
@@ -143,9 +143,9 @@ function Get-ExpectedBackend {
     try {
         $cfg = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
         $backend = Get-ConfigString -Config $cfg -Name "tunnelBackend"
-        if ($backend -in @("cpolar", "ngrok", "cloudflared", "localhost.run")) { return $backend }
-        # 未指定 backend 时的自动优先级: cpolar > ngrok > cloudflared
-        if (Test-CpolarAvailable) { return "cpolar" }
+        if ($backend -in @("frp", "cpolar", "ngrok", "cloudflared", "localhost.run")) { return $backend }
+        # 未指定 backend 时的自动优先级: frp > ngrok > cloudflared
+        if (Test-FrpcAvailable) { return "frp" }
         $hasToken = [bool](Get-ConfigString -Config $cfg -Name "ngrokAuthToken")
         if (($hasToken -or (Test-NgrokConfigured))) {
             $ngrok = Get-Command "ngrok.exe" -ErrorAction SilentlyContinue
@@ -176,6 +176,7 @@ while ($true) {
         # 动态读取配置, 支持用户切换后端后不用重启 watcher
         $backend = Get-ExpectedBackend
         $procName = switch ($backend) {
+            "frp" { "frpc" }
             "cpolar" { "cpolar" }
             "ngrok" { "ngrok" }
             "localhost.run" { "ssh" }
