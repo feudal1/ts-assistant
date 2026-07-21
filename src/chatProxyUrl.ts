@@ -54,6 +54,21 @@ export function getPartDrawingDimensionThumbnailUrl(
   return u.toString();
 }
 
+/** 出图尺寸记录关联磁盘文件（经 chat-proxy 按 id 读库后转流），避免把 E:\ 等本地路径暴露在公网 */
+export function getPartDrawingDimensionFileUrl(
+  recordId: number,
+  options?: { download?: boolean },
+): string {
+  const id = Math.floor(Number(recordId) || 0);
+  if (id <= 0) return "";
+  const u = new URL(`${getChatProxyOrigin()}/api/part-drawing-dimension-file`);
+  u.searchParams.set("id", String(id));
+  if (options?.download) {
+    u.searchParams.set("download", "1");
+  }
+  return u.toString();
+}
+
 /** 浏览器拖入/选择文件后上传到 chat-proxy，返回本机绝对路径 */
 export async function uploadChatAttachmentFiles(
   files: File[],

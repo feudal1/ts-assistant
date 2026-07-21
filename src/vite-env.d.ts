@@ -62,6 +62,8 @@ interface ImportMetaEnv {
   readonly VITE_SW_QUEUE_PROXY_BASE?: string;
   /** 设为 "1" 时跳过 SolidWorks 耗时桥接前的人机 confirm（仅开发调试） */
   readonly VITE_SW_SKIP_HEAVY_CONFIRM?: string;
+  /** 出图尺寸记录 SQLite 数据库路径/URL（公网或本地）；为空时回退到 E:\\my_data\\part_drawing_dimensions.db */
+  readonly VITE_PART_DRAWING_DIMENSION_DB_PATH?: string;
 }
 
 interface ImportMeta {

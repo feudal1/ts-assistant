@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { downloadChatArtifactFile } from "./aiChatShared";
-import { getChatArtifactDownloadUrl, getPartDrawingDimensionThumbnailUrl } from "./chatProxyUrl";
+import { getPartDrawingDimensionFileUrl, getPartDrawingDimensionThumbnailUrl } from "./chatProxyUrl";
 import { getElectronApi, isElectron } from "./electronApi";
 import {
   exportPartDrawingDimensionsBomExcel,
@@ -10,7 +9,7 @@ import {
 } from "./partDrawingDimensionApi";
 import { PART_DRAWING_DIMENSION_DB_PATH } from "./partDrawingDimensionPaths";
 import { PART_DRAWING_DIMENSIONS_LAN_URL } from "./partDrawingDimensionsRoute";
-import { isSanjianScopedAbsolutePath } from "./orderFolderUtils";
+import { isSanjianScopedAbsolutePath, pathLeafName } from "./orderFolderUtils";
 import type { PartDrawingDimensionRow } from "./partDrawingDimensionTypes";
 
 function PartDrawingThumbnailCell({ row }: { row: PartDrawingDimensionRow }) {
@@ -181,29 +180,45 @@ export default function PartDrawingDimensionPage({ standalone = false }: { stand
     }
   }, []);
 
-  const canDownloadDwg = useCallback((row: PartDrawingDimensionRow): boolean => {
+  const canDownloadFile = useCallback((row: PartDrawingDimensionRow): boolean => {
     if (isElectron()) {
       return false;
     }
-    return /\.dwg$/i.test(row.filePath.trim()) && Boolean(getChatArtifactDownloadUrl(row.filePath));
+    return Boolean(row.filePath.trim()) && Boolean(getPartDrawingDimensionFileUrl(row.id));
   }, []);
 
-  const downloadDwg = useCallback(
+  const downloadFile = useCallback(
     async (row: PartDrawingDimensionRow) => {
-      if (!canDownloadDwg(row)) {
+      if (!canDownloadFile(row)) {
         return;
       }
       setDownloadingDwgId(row.id);
       try {
-        const res = await downloadChatArtifactFile(row.filePath);
+        const url = getPartDrawingDimensionFileUrl(row.id);
+        const fileName = pathLeafName(row.filePath);
+        const res = await fetch(url);
         if (!res.ok) {
-          showToast(res.message || "下载失败");
+          const text = await res.text().catch(() => `HTTP ${res.status}`);
+          showToast(`下载失败：${text}`);
+          return;
         }
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = fileName || "download";
+        a.rel = "noopener";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : String(e));
       } finally {
         setDownloadingDwgId(null);
       }
     },
-    [canDownloadDwg, showToast],
+    [canDownloadFile, showToast],
   );
 
   const runExportExcel = useCallback(async () => {
@@ -365,8 +380,9 @@ export default function PartDrawingDimensionPage({ standalone = false }: { stand
         </span>
       </div>
 
-      <p className="part-drawing-bridge-hint" title={dbPath}>
-        {hint} · 库：{dbPath}
+      <p className="part-drawing-bridge-hint" title={isElectron() ? dbPath : ""}>
+        {hint}
+        {isElectron() ? ` · 库：${dbPath}` : ""}
         {!isElectron()
           ? standalone
             ? " · 经 chat-proxy 读库（需 npm run dev:api 或 dev:web+sw）"
@@ -442,16 +458,16 @@ export default function PartDrawingDimensionPage({ standalone = false }: { stand
                             </button>
                           ) : (
                             <>
-                              <span className="part-drawing-path-text" title={row.filePath}>
-                                {row.filePath}
+                              <span className="part-drawing-path-text">
+                                {pathLeafName(row.filePath)}
                               </span>
-                              {canDownloadDwg(row) ? (
+                              {canDownloadFile(row) ? (
                                 <button
                                   type="button"
                                   className="part-drawing-btn part-drawing-btn--link part-drawing-path-download"
                                   disabled={downloadingDwgId === row.id}
-                                  title={`下载 ${row.filePath}`}
-                                  onClick={() => void downloadDwg(row)}
+                                  title="下载"
+                                  onClick={() => void downloadFile(row)}
                                 >
                                   {downloadingDwgId === row.id ? "下载中…" : "下载"}
                                 </button>

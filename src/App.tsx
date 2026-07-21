@@ -59,8 +59,6 @@ export default function App() {
   const [showLogPanel, setShowLogPanel] = useState(true);
   const [logPanelWidth, setLogPanelWidth] = useState(360);
   const logResizeRef = useRef<{ startX: number; startW: number } | null>(null);
-  const prevShowLogPanelRef = useRef(false);
-  const logPanelWidthAppliedRef = useRef(0);
   const {
     canDragPopout,
     detachReady,
@@ -109,19 +107,59 @@ export default function App() {
     [blurFocusedRootTab],
   );
 
-  useEffect(() => {
-    if (prevShowLogPanelRef.current === showLogPanel) return;
-    prevShowLogPanelRef.current = showLogPanel;
-    if (showLogPanel) {
-      logPanelWidthAppliedRef.current = logPanelWidth;
-      void getElectronApi()?.adjustMainWindowWidth?.(logPanelWidth);
-    } else {
-      void getElectronApi()?.adjustMainWindowWidth?.(-logPanelWidthAppliedRef.current);
-      logPanelWidthAppliedRef.current = 0;
-    }
-  }, [showLogPanel, logPanelWidth]);
-
   const isGraphTab = tab === "knowledgeGraph";
+
+  useEffect(() => {
+    const className = "graph-image-modal-open";
+    let locked = false;
+    const lockedScrollers: { el: HTMLElement; prop: "overflow" | "overflowY"; original: string }[] = [];
+
+    const lockScrollers = () => {
+      const modal = document.querySelector(".graph-image-modal");
+      if (!modal) return;
+
+      [document.documentElement, document.body].forEach((el) => {
+        if (!lockedScrollers.some((l) => l.el === el)) {
+          lockedScrollers.push({ el, prop: "overflow", original: el.style.overflow });
+          el.style.overflow = "hidden";
+        }
+      });
+
+      let parent: HTMLElement | null = modal.parentElement as HTMLElement | null;
+      while (parent) {
+        const computed = window.getComputedStyle(parent).overflowY;
+        if ((computed === "auto" || computed === "scroll") && !lockedScrollers.some((l) => l.el === parent)) {
+          lockedScrollers.push({ el: parent, prop: "overflowY", original: parent.style.overflowY });
+          parent.style.overflowY = "hidden";
+        }
+        parent = parent.parentElement as HTMLElement | null;
+      }
+    };
+
+    const unlockScrollers = () => {
+      lockedScrollers.splice(0).forEach(({ el, prop, original }) => {
+        el.style[prop] = original;
+      });
+    };
+
+    const update = () => {
+      const hasModal = document.querySelector(".graph-image-modal") !== null;
+      if (hasModal === locked) return;
+      locked = hasModal;
+      document.body.classList.toggle(className, hasModal);
+      if (hasModal) lockScrollers();
+      else unlockScrollers();
+    };
+
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      unlockScrollers();
+      document.body.classList.remove(className);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isGraphTab) {
@@ -195,8 +233,6 @@ export default function App() {
       <CadCommandsPage />
     ) : tab === "calculationCommands" ? (
       <CalculationCommandsPage />
-    ) : tab === "pluginLog" ? (
-      <SwPluginLogPage />
     ) : tab === "about" ? (
       <AboutPage />
     ) : null;
@@ -224,14 +260,6 @@ export default function App() {
         <div className="root-brand-row">
           <div className="root-brand">工作项目助手</div>
           <GitPushHeaderButton />
-          <button
-            type="button"
-            className={`app-log-nav-btn ${showLogPanel ? "app-log-nav-btn--active" : ""}`}
-            title={showLogPanel ? "收起插件日志" : "展开插件日志"}
-            onClick={() => setShowLogPanel((v) => !v)}
-          >
-            插件日志
-          </button>
           <DetachedWindowToggle tab={tab} />
         </div>
         <div

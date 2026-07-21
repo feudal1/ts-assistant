@@ -84,8 +84,8 @@ function isValidTunnelUrl(?string $url): bool
     if (!$url) {
         return false;
     }
-    // frp 等自定义域名无法用白名单穷举，只要合法 https URL 即可
-    return strpos($url, 'https://') === 0 && filter_var($url, FILTER_VALIDATE_URL) !== false;
+    // frp / mefrp 等自定义入口可能是 http:// 或 https://
+    return (strpos($url, 'http://') === 0 || strpos($url, 'https://') === 0) && filter_var($url, FILTER_VALIDATE_URL) !== false;
 }
 
 $baseUrl = fetchUrlFromGist($gistId);

@@ -20,6 +20,7 @@ import {
 import { cadBridgeRequest, isCadBridgeAvailable } from "./cadMcpClient";
 import { executeSolidWorksRegisteredCommand } from "./swCommandRegistry";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
+import { RefreshPlanForm } from "./progress/RefreshPlanForm";
 
 /**
  * 从钣金件尺寸字符串（如 "8x200x500"，已按升序排列）中解析最小边（即板厚）。
@@ -618,8 +619,11 @@ export default function PartDrawingStatusPage() {
       );
       return;
     }
+    const planForm = new RefreshPlanForm();
+    planForm.show();
     setLoading(true);
     setBridgeHint("正在通过插件刷新 BOM 与流程…");
+    let succeeded = false;
     try {
       const res = await swBridgeRequest(
         {
@@ -643,11 +647,15 @@ export default function PartDrawingStatusPage() {
       setUpdatedAt(snap.updatedAt);
       setRows(snap.parts);
       showToast(res.message || "已同步");
+      succeeded = true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setBridgeHint(msg);
       showToast(msg);
     } finally {
+      if (succeeded) {
+        planForm.close();
+      }
       setLoading(false);
     }
   }, [assemblyPath, showToast]);

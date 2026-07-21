@@ -11,11 +11,6 @@
 }
 
 html {
-  min-height: 100dvh;
-}
-
-html.root-tab-graph,
-html.root-tab-graph body {
   height: 100dvh;
   max-height: 100dvh;
   overflow: hidden;
@@ -23,7 +18,9 @@ html.root-tab-graph body {
 
 body {
   margin: 0;
-  min-height: 100dvh;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -43,8 +40,7 @@ body {
   flex-direction: column;
   padding: 12px;
   gap: 10px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .app-shell--with-log {
@@ -2551,13 +2547,15 @@ button.interrupt:hover:not(:disabled) {
 
 .graph-image-modal-inner {
   width: min(92vw, 1100px);
-  max-height: 90vh;
+  max-height: calc(100vh - 36px);
   background: #fff;
   border-radius: 10px;
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow: auto;
+  box-sizing: border-box;
 }
 
 .graph-image-modal-inner img {
@@ -2570,6 +2568,11 @@ button.interrupt:hover:not(:disabled) {
 
 .graph-image-close {
   align-self: flex-end;
+}
+
+body.graph-image-modal-open .app-shell,
+body.graph-image-modal-open .root-main {
+  overflow-y: hidden !important;
 }
 
 .workflow-excel-preview-panel {
