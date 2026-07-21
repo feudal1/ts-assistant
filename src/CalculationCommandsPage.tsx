@@ -14,6 +14,9 @@ type FixedBeamRow = {
   deltaFromDesignMm: number;
   formula: string;
   reason: string;
+  mountScrewCount: number;
+  mountScrewPositionsMm: number[];
+  mountScrewReason: string;
 };
 
 type EquationUpdateRow = {
@@ -74,6 +77,10 @@ export default function CalculationCommandsPage() {
   const [loading, setLoading] = useState(false);
   const [applyResult, setApplyResult] = useState<SwCommandBridgeResult | null>(null);
   const [applyLoading, setApplyLoading] = useState(false);
+  const [copyResult, setCopyResult] = useState<SwCommandBridgeResult | null>(null);
+  const [copyLoading, setCopyLoading] = useState(false);
+  const [copyToothKey, setCopyToothKey] = useState<"11" | "14">("11");
+  const [copyDirection, setCopyDirection] = useState("X+");
 
   const handleCalculate = useCallback(async () => {
     const centerDistanceMm = Number.parseFloat(centerDistance);
@@ -193,6 +200,47 @@ export default function CalculationCommandsPage() {
     },
     [result, toothKey, partKeyword, documentPath],
   );
+
+  const handleCopySketchEntities = useCallback(async () => {
+    const allRows =
+      ((result as any).fixedBeamMountHoleRows as FixedBeamRow[] | undefined) ?? [];
+    const selected = allRows.find((r) => r.toothKey === copyToothKey);
+    if (!selected) {
+      alert(`未找到 ${copyToothKey} 齿的计算结果`);
+      return;
+    }
+    if (selected.mountScrewPositionsMm.length === 0) {
+      alert("该齿型没有螺丝位置可复制");
+      return;
+    }
+
+    setCopyLoading(true);
+    setCopyResult(null);
+    try {
+      const res = await swBridgeRequest(
+        {
+          action: "copy_sketch_entities_by_screw_positions",
+          arguments: {
+            mountScrewPositionsMm: selected.mountScrewPositionsMm,
+            direction: copyDirection,
+          },
+        } as any,
+        { userInitiated: true },
+      );
+      setCopyResult(res);
+      if (!res.success) {
+        alert(res.message ?? "复制失败");
+      }
+    } catch (e) {
+      setCopyResult({
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      });
+      alert(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCopyLoading(false);
+    }
+  }, [result, copyToothKey, copyDirection]);
 
   const handleSelectPart = useCallback(
     (selectedPath: string) => {
@@ -322,6 +370,49 @@ export default function CalculationCommandsPage() {
         </div>
       ) : null}
 
+      {result?.success && rows && rows.length > 0 ? (
+        <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+            复制草图线段到螺丝位置（齿型）
+            <select
+              value={copyToothKey}
+              onChange={(e) => setCopyToothKey(e.target.value as "11" | "14")}
+              style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 100 }}
+            >
+              <option value="11">11 齿</option>
+              <option value="14">14 齿</option>
+            </select>
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+            复制方向
+            <select
+              value={copyDirection}
+              onChange={(e) => setCopyDirection(e.target.value)}
+              style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 80 }}
+            >
+              <option value="X+">X+</option>
+              <option value="X-">X-</option>
+              <option value="Y+">Y+</option>
+              <option value="Y-">Y-</option>
+              <option value="Z+">Z+</option>
+              <option value="Z-">Z-</option>
+            </select>
+          </label>
+          <div style={{ fontSize: 12, color: "#666", maxWidth: 260, lineHeight: 1.4 }}>
+            在 SolidWorks 中选择要复制的草图线段，再点此按钮。
+          </div>
+          <button
+            type="button"
+            className="primary"
+            disabled={copyLoading}
+            onClick={() => void handleCopySketchEntities()}
+            style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
+          >
+            {copyLoading ? "复制中…" : "复制到螺丝位置"}
+          </button>
+        </div>
+      ) : null}
+
       {applyResult ? (
         <div
           className="header-panel"
@@ -333,6 +424,20 @@ export default function CalculationCommandsPage() {
         >
           <strong>{applyResult.success ? "应用成功" : "应用失败"}</strong>
           <div style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{applyResult.message}</div>
+        </div>
+      ) : null}
+
+      {copyResult ? (
+        <div
+          className="header-panel"
+          style={{
+            marginBottom: 12,
+            fontSize: 13,
+            borderLeft: `4px solid ${copyResult.success ? "#00b42a" : "#f53f3f"}`,
+          }}
+        >
+          <strong>{copyResult.success ? "复制成功" : "复制失败"}</strong>
+          <div style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{copyResult.message}</div>
         </div>
       ) : null}
 
@@ -388,6 +493,7 @@ export default function CalculationCommandsPage() {
               <th>总离边</th>
               <th>实际长度</th>
               <th>与设计差</th>
+              <th>螺丝数</th>
               <th>公式</th>
               <th>说明</th>
             </tr>
@@ -403,12 +509,38 @@ export default function CalculationCommandsPage() {
                 <td>{r.adjustmentMm.toFixed(2)}</td>
                 <td>{r.actualLengthMm.toFixed(2)}</td>
                 <td>{r.deltaFromDesignMm.toFixed(2)}</td>
+                <td>{r.mountScrewCount}</td>
                 <td>{r.formula}</td>
                 <td>{r.reason}</td>
               </tr>
             ))}
           </tbody>
         </table>
+      ) : null}
+      {result?.success && rows && rows.some((r) => r.mountScrewCount > 0) ? (
+        <>
+          <h3 style={{ marginTop: 16, marginBottom: 8 }}>安装螺丝位置</h3>
+          <table className="part-status-table" style={{ width: "100%", fontSize: 13 }}>
+            <thead>
+              <tr>
+                <th>齿型</th>
+                <th>螺丝序号</th>
+                <th>距左边 (mm)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.flatMap((r) =>
+                r.mountScrewPositionsMm.map((p, idx) => (
+                  <tr key={`${r.toothKey}-${idx}`}>
+                    <td>{r.toothLabel}</td>
+                    <td>{idx + 1}</td>
+                    <td>{p.toFixed(2)}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </>
       ) : null}
     </div>
   );
