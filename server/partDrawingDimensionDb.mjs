@@ -2,6 +2,14 @@ import { createRequire } from "node:module";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  hasPartDrawingDimensionThumbnailsByNamesMysql,
+  queryPartDrawingDimensionsMysql,
+  readPartDrawingDimensionFilePathMysql,
+  readPartDrawingDimensionThumbnailPngByPartNameMysql,
+  readPartDrawingDimensionThumbnailPngMysql,
+  updatePartDrawingDimensionIsCutMysql,
+} from "./partDrawingDimensionDbMySql.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -31,6 +39,38 @@ async function loadSqlJs() {
     })();
   }
   return sqlJsInitPromise;
+}
+
+function isRemoteDbPath(dbPath) {
+  return /^https?:\/\//i.test(String(dbPath ?? ""));
+}
+
+function isMysqlDbPath(dbPath) {
+  return /^mysql:\/\//i.test(String(dbPath ?? ""));
+}
+
+function resolvePartDrawingDimensionDbPath(rawDbPath) {
+  const p = String(rawDbPath || PART_DRAWING_DIMENSION_DEFAULT_DB).trim();
+  if (isRemoteDbPath(p) || isMysqlDbPath(p)) {
+    return p;
+  }
+  return path.resolve(p);
+}
+
+function partDrawingDbExists(dbPath) {
+  return isRemoteDbPath(dbPath) || isMysqlDbPath(dbPath) || existsSync(dbPath);
+}
+
+async function fetchRemoteDbBuffer(dbPath) {
+  const res = await fetch(dbPath, { method: "GET" });
+  if (!res.ok) {
+    throw new Error(`无法从公网读取数据库：HTTP ${res.status} ${res.statusText || ""}`);
+  }
+  const arrayBuffer = await res.arrayBuffer();
+  if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+    throw new Error("公网数据库文件为空");
+  }
+  return Buffer.from(arrayBuffer);
 }
 
 function partDrawingDbColumnExists(db, columnName) {
@@ -146,7 +186,7 @@ function formatSheetMetalMassKgDisplay(options) {
   return totalKg > 0 ? totalKg.toFixed(2) : "";
 }
 
-function mapPartDrawingRow(values, columnNames, hasPaintCols) {
+export function mapPartDrawingRow(values, columnNames, hasPaintCols) {
   const byName = {};
   columnNames.forEach((name, idx) => {
     byName[name] = values[idx];
@@ -202,11 +242,18 @@ function mapPartDrawingRow(values, columnNames, hasPaintCols) {
 }
 
 async function openPartDrawingDimensionDb(dbPath) {
-  const resolvedDbPath = path.resolve(String(dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  const resolvedDbPath = resolvePartDrawingDimensionDbPath(dbPath);
   let fileBuffer;
   try {
-    fileBuffer = await fs.readFile(resolvedDbPath);
+    fileBuffer = isRemoteDbPath(resolvedDbPath)
+      ? await fetchRemoteDbBuffer(resolvedDbPath)
+      : await fs.readFile(resolvedDbPath);
   } catch (err) {
+    if (isRemoteDbPath(resolvedDbPath)) {
+      throw new Error(
+        `读取公网数据库失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
     if (code === "ENOENT") {
       throw new Error("数据库文件不存在");
@@ -302,7 +349,10 @@ function formatPartDrawingBackupStamp(date = new Date()) {
 }
 
 export function getPartDrawingDimensionBackupDirectory(dbPath) {
-  const resolvedDbPath = path.resolve(String(dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  const resolvedDbPath = resolvePartDrawingDimensionDbPath(String(dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  if (isMysqlDbPath(resolvedDbPath)) {
+    return "";
+  }
   return path.join(path.dirname(resolvedDbPath), PART_DRAWING_DIMENSION_BACKUP_DIR_NAME);
 }
 
@@ -339,9 +389,12 @@ async function prunePartDrawingDimensionBackups(backupDir, keepCount = PART_DRAW
  * @returns {Promise<string|null>} 备份文件路径；跳过或失败时返回 null
  */
 export async function backupPartDrawingDimensionDbIfDue(dbPath, options = {}) {
-  const resolvedDbPath = path.resolve(String(dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  const resolvedDbPath = resolvePartDrawingDimensionDbPath(String(dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  if (isRemoteDbPath(resolvedDbPath) || isMysqlDbPath(resolvedDbPath)) {
+    return null;
+  }
   const minIntervalMs = options.minIntervalMs ?? PART_DRAWING_DIMENSION_BACKUP_INTERVAL_MS;
-  if (!existsSync(resolvedDbPath)) {
+  if (!partDrawingDbExists(resolvedDbPath)) {
     return null;
   }
 
@@ -380,6 +433,9 @@ export async function backupPartDrawingDimensionDbIfDue(dbPath, options = {}) {
 }
 
 async function persistPartDrawingDimensionDb(db, dbPath) {
+  if (isRemoteDbPath(dbPath) || isMysqlDbPath(dbPath)) {
+    throw new Error("远程/公网数据库不支持写入");
+  }
   await backupPartDrawingDimensionDbIfDue(dbPath);
   await fs.writeFile(dbPath, Buffer.from(db.export()));
 }
@@ -388,11 +444,14 @@ async function persistPartDrawingDimensionDb(db, dbPath) {
  * @param {{ search?: string, limit?: number, dbPath?: string }} [options]
  */
 export async function queryPartDrawingDimensions(options = {}) {
-  const dbPath = path.resolve(String(options.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  const dbPath = resolvePartDrawingDimensionDbPath(String(options.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  if (isMysqlDbPath(dbPath)) {
+    return queryPartDrawingDimensionsMysql({ search: options.search, limit: options.limit, dbPath });
+  }
   const search = String(options.search ?? "").trim();
   const limit = Math.min(Math.max(Number(options.limit ?? 500) || 500, 1), 5000);
 
-  if (!existsSync(dbPath)) {
+  if (!partDrawingDbExists(dbPath)) {
     return {
       success: true,
       message: "数据库文件尚不存在（请先生成工程图）",
@@ -465,14 +524,17 @@ export async function queryPartDrawingDimensions(options = {}) {
  * @param {{ id: number, isCut: boolean, dbPath?: string }} options
  */
 export async function updatePartDrawingDimensionIsCut(options) {
-  const dbPath = path.resolve(String(options.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  const dbPath = resolvePartDrawingDimensionDbPath(String(options.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  if (isMysqlDbPath(dbPath)) {
+    return updatePartDrawingDimensionIsCutMysql({ id: options.id, isCut: options.isCut, dbPath });
+  }
   const id = Math.floor(Number(options.id) || 0);
   const isCut = options.isCut === true;
 
   if (id <= 0) {
     return { success: false, message: "记录 id 无效" };
   }
-  if (!existsSync(dbPath)) {
+  if (!partDrawingDbExists(dbPath)) {
     return { success: false, message: "数据库文件尚不存在" };
   }
 
@@ -538,10 +600,13 @@ function partNameSqlExpr(partName, mode) {
 export async function readPartDrawingDimensionThumbnailPngByPartName(options) {
   const partName = normalizeLookupPartName(options?.partName);
   const partPath = normalizeLookupPartPath(options?.partPath);
-  const dbPath = path.resolve(String(options?.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  const dbPath = resolvePartDrawingDimensionDbPath(String(options?.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
 
+  if (isMysqlDbPath(dbPath)) {
+    return readPartDrawingDimensionThumbnailPngByPartNameMysql(options);
+  }
   if (!partName && !partPath) return null;
-  if (!existsSync(dbPath)) return null;
+  if (!partDrawingDbExists(dbPath)) return null;
 
   const { db } = await openPartDrawingDimensionDb(dbPath);
   try {
@@ -615,11 +680,14 @@ export async function hasPartDrawingDimensionThumbnailsByNames(options) {
     options?.partPathByName && typeof options.partPathByName === "object"
       ? options.partPathByName
       : {};
-  const dbPath = path.resolve(String(options?.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  const dbPath = resolvePartDrawingDimensionDbPath(String(options?.dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  if (isMysqlDbPath(dbPath)) {
+    return hasPartDrawingDimensionThumbnailsByNamesMysql(options);
+  }
   /** @type {Map<string, { id: number }>} */
   const out = new Map();
   if (!partNames.length) return out;
-  if (!existsSync(dbPath)) return out;
+  if (!partDrawingDbExists(dbPath)) return out;
 
   const { db } = await openPartDrawingDimensionDb(dbPath);
   try {
@@ -664,8 +732,11 @@ export async function readPartDrawingDimensionThumbnailPng(
     return null;
   }
 
-  const resolvedDbPath = path.resolve(String(dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
-  if (!existsSync(resolvedDbPath)) {
+  const resolvedDbPath = resolvePartDrawingDimensionDbPath(String(dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  if (isMysqlDbPath(resolvedDbPath)) {
+    return readPartDrawingDimensionThumbnailPngMysql(recordId, resolvedDbPath);
+  }
+  if (!partDrawingDbExists(resolvedDbPath)) {
     return null;
   }
 
@@ -691,6 +762,50 @@ export async function readPartDrawingDimensionThumbnailPng(
       return Buffer.from(raw);
     }
     return null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * 按 id 读取记录的文件路径（用于浏览器经 chat-proxy 下载而不泄露本地绝对路径）。
+ * @param {number} id
+ * @param {string} [dbPath]
+ * @returns {Promise<string|null>}
+ */
+export async function readPartDrawingDimensionFilePath(
+  id,
+  dbPath = PART_DRAWING_DIMENSION_DEFAULT_DB,
+) {
+  const recordId = Math.floor(Number(id) || 0);
+  if (recordId <= 0) {
+    return null;
+  }
+
+  const resolvedDbPath = resolvePartDrawingDimensionDbPath(String(dbPath || PART_DRAWING_DIMENSION_DEFAULT_DB));
+  if (isMysqlDbPath(resolvedDbPath)) {
+    return readPartDrawingDimensionFilePathMysql(recordId, resolvedDbPath);
+  }
+  if (!partDrawingDbExists(resolvedDbPath)) {
+    return null;
+  }
+
+  const { db } = await openPartDrawingDimensionDb(resolvedDbPath);
+  try {
+    const stmt = db.prepare(
+      "SELECT file_path FROM part_drawing_dimensions WHERE id = ? LIMIT 1",
+    );
+    stmt.bind([recordId]);
+    if (!stmt.step()) {
+      return null;
+    }
+    const row = stmt.get();
+    stmt.free();
+    const raw = row?.[0];
+    if (!raw) {
+      return null;
+    }
+    return String(raw);
   } finally {
     db.close();
   }

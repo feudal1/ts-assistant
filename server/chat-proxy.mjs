@@ -28,6 +28,7 @@ import {
 } from "./syncBeltPitchLengthCalc.mjs";
 import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
+  readPartDrawingDimensionFilePath,
   readPartDrawingDimensionThumbnailPng,
   updatePartDrawingDimensionIsCut as updatePartDrawingDimensionIsCutInDb,
 } from "./partDrawingDimensionDb.mjs";
@@ -4215,7 +4216,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/part-drawing-dimension-file", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4596,6 +4597,44 @@ const server = createServer(async (req, res) => {
       });
       res.end(png);
     } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/part-drawing-dimension-file") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const recordId = Math.floor(Number(u.searchParams.get("id") || 0));
+      if (recordId <= 0) {
+        json(res, 400, { error: "缺少有效 id" });
+        return;
+      }
+      const filePathRaw = await readPartDrawingDimensionFilePath(recordId);
+      if (!filePathRaw) {
+        json(res, 404, { error: "未找到记录或文件路径为空" });
+        return;
+      }
+      const filePath = path.resolve(filePathRaw.trim());
+      const stat = await fs.stat(filePath);
+      if (!stat.isFile()) {
+        json(res, 404, { error: "不是文件" });
+        return;
+      }
+      const buf = await fs.readFile(filePath);
+      const name = path.basename(filePath);
+      const download = u.searchParams.get("download") === "1";
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(name)}`,
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Cache-Control": "no-store",
+      });
+      res.end(buf);
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+        json(res, 404, { error: "文件不存在" });
+        return;
+      }
       json(res, 500, { error: err instanceof Error ? err.message : String(err) });
     }
     return;

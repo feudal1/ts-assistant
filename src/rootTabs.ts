@@ -18,7 +18,6 @@ export type RootTab =
   | "caxaCommands"
   | "cadCommands"
   | "calculationCommands"
-  | "pluginLog"
   | "imageVector"
   | "about";
 
@@ -43,7 +42,6 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "caxaCommands",
   "cadCommands",
   "calculationCommands",
-  "pluginLog",
   "about",
 ];
 
@@ -68,7 +66,6 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   caxaCommands: "CAXA 命令",
   cadCommands: "CAD 命令",
   calculationCommands: "计算命令",
-  pluginLog: "插件日志",
   about: "关于",
 };
 
@@ -77,7 +74,6 @@ export const ROOT_TAB_PINNED: readonly RootTab[] = [
   "partDrawing",
   "partDrawingDimensions",
   "swCommands",
-  "pluginLog",
 ];
 
 export function isRootTabPinned(tab: RootTab): boolean {

@@ -210,6 +210,47 @@ function Start-NgrokTunnel {
     return $proc
 }
 
+function Resolve-MefrpExecutable {
+    param([string]$ExplicitPath)
+    if ($ExplicitPath -and (Test-Path -LiteralPath $ExplicitPath)) { return $ExplicitPath }
+    $candidates = @(
+        (Join-Path -Path $PSScriptRoot -ChildPath "mefrpc.exe")
+        (Join-Path -Path (Split-Path -Parent $PSScriptRoot) -ChildPath "mefrpc.exe")
+    )
+    foreach ($c in $candidates) { if (Test-Path -LiteralPath $c) { return $c } }
+    try { $cmd = (Get-Command "mefrpc.exe" -ErrorAction Stop).Source; if ($cmd) { return $cmd } } catch {}
+    return $null
+}
+
+function Start-MefrpTunnel {
+    param(
+        [string]$MefrpExe,
+        [string]$Token,
+        [string]$TunnelId,
+        [string]$LogFile,
+        [string]$ErrFile
+    )
+    $proc = Start-Process -FilePath $MefrpExe `
+        -ArgumentList @("-t", $Token, "-p", $TunnelId) `
+        -RedirectStandardOutput $LogFile `
+        -RedirectStandardError $ErrFile `
+        -NoNewWindow -PassThru
+    return $proc
+}
+
+function Get-MefrpPublicUrl {
+    param([string]$LogFile)
+    if (-not $LogFile -or -not (Test-Path -LiteralPath $LogFile)) { return $null }
+    $content = Get-Content -LiteralPath $LogFile -Raw -ErrorAction SilentlyContinue
+    if (-not $content) { return $null }
+    # MEFRP 输出类似：您可以使用 [106.15.47.59:41760] 访问您的服务
+    # 不依赖中文字符编码，直接匹配 [IPv4:port]
+    $m = [regex]::Match($content, '\[((?:\d{1,3}\.){3}\d{1,3}:\d+)\]')
+    if (-not $m.Success) { return $null }
+    $endpoint = $m.Groups[1].Value.Trim()
+    return "http://$endpoint".TrimEnd('/')
+}
+
 function Resolve-FrpcExecutable {
     param([string]$ExplicitPath)
     if ($ExplicitPath -and (Test-Path -LiteralPath $ExplicitPath)) { return $ExplicitPath }
@@ -330,7 +371,7 @@ Write-Host "[bom-tunnel] vite 5173 is up (waited $waited s)." -ForegroundColor G
 # ---------------------------------------------------------------------------
 # 2. Kill any stale tunnel processes from previous runs
 # ---------------------------------------------------------------------------
-foreach ($procName in @("frpc", "cpolar", "ngrok", "cloudflared", "ssh")) {
+foreach ($procName in @("mefrpc", "frpc", "cpolar", "ngrok", "cloudflared", "ssh")) {
     $stale = Get-Process -Name $procName -ErrorAction SilentlyContinue | Where-Object {
         $_.StartTime -gt (Get-Date).AddHours(-12)
     }
@@ -358,6 +399,7 @@ $tunnelProc = $null
 $urlPattern = $null
 $backend = ""
 $urlSource = $logFile   # 哪个文件出现 URL 就读哪个
+$mefrpUrlGetter = $null
 $cpolarUrlGetter = $null
 
 function Test-NgrokConfigured {
@@ -372,6 +414,38 @@ function Test-NgrokConfigured {
 }
 
 $preferredBackend = Get-ConfigString -Config $cfg -Name "tunnelBackend"
+
+# ---------------------------------------------------------------------------
+# mefrp backend
+# ---------------------------------------------------------------------------
+$mefrpExe = Resolve-MefrpExecutable -ExplicitPath (Get-ConfigString -Config $cfg -Name "mefrpExePath")
+$mefrpToken = Get-ConfigString -Config $cfg -Name "mefrpToken"
+$mefrpTunnelId = Get-ConfigString -Config $cfg -Name "mefrpTunnelId"
+$mefrpPublicUrl = Get-ConfigString -Config $cfg -Name "mefrpPublicUrl"
+$useMefrp = ($preferredBackend -eq "mefrp" -or ($preferredBackend -eq "" -and $mefrpExe -and $mefrpToken -and $mefrpTunnelId))
+
+if ($useMefrp -and $mefrpExe) {
+    if (-not $mefrpToken -or -not $mefrpTunnelId) {
+        Write-Host "[bom-tunnel] mefrp requested but mefrpToken / mefrpTunnelId missing." -ForegroundColor Red
+        return
+    }
+    Write-Host "[bom-tunnel] using mefrp (tunnelId=$mefrpTunnelId) ..." -ForegroundColor Cyan
+    $tunnelProc = Start-MefrpTunnel -MefrpExe $mefrpExe -Token $mefrpToken -TunnelId $mefrpTunnelId -LogFile $logFile -ErrFile $errFile
+    Start-Sleep -Seconds 1
+    if ($tunnelProc.HasExited) {
+        Write-Host "[bom-tunnel] mefrpc exited immediately. err: $errFile" -ForegroundColor Red
+        return
+    }
+    $backend = "mefrp"
+    $urlSource = $logFile
+    $mefrpUrlGetter = { Get-MefrpPublicUrl -LogFile $logFile }
+    $cpolarUrlGetter = $null
+    if ($mefrpPublicUrl) { $url = $mefrpPublicUrl.TrimEnd('/') }
+}
+elseif ($preferredBackend -eq "mefrp") {
+    Write-Host "[bom-tunnel] mefrp requested but mefrpc.exe not found. Place mefrpc.exe next to this script or in PATH." -ForegroundColor Red
+    return
+}
 
 # ---------------------------------------------------------------------------
 # frp backend
@@ -515,6 +589,10 @@ while ((Get-Date) -lt $deadline -and -not $url) {
     Start-Sleep -Seconds 1
 
     # cpolar 通过本地 4040 的 web UI 取 URL
+    if ($mefrpUrlGetter) {
+        $url = & $mefrpUrlGetter
+        if ($url) { break }
+    }
     if ($cpolarUrlGetter) {
         $url = & $cpolarUrlGetter
         if ($url) { break }
