@@ -81,6 +81,12 @@ export default function CalculationCommandsPage() {
   const [copyLoading, setCopyLoading] = useState(false);
   const [copyToothKey, setCopyToothKey] = useState<"11" | "14">("11");
   const [copyDirection, setCopyDirection] = useState("X+");
+  const [drumCenterDistance, setDrumCenterDistance] = useState("120");
+  const [drumTeeth, setDrumTeeth] = useState("14");
+  const [drumLinks, setDrumLinks] = useState("48");
+  const [drumPitch, setDrumPitch] = useState("12.7");
+  const [drumH, setDrumH] = useState<number | null>(null);
+  const [drumError, setDrumError] = useState("");
 
   const handleCalculate = useCallback(async () => {
     const centerDistanceMm = Number.parseFloat(centerDistance);
@@ -273,8 +279,138 @@ export default function CalculationCommandsPage() {
     [result, toothKey],
   );
 
+  const handleClear = useCallback(() => {
+    setResult(null);
+    setApplyResult(null);
+    setCopyResult(null);
+    setDrumH(null);
+    setDrumError("");
+  }, []);
+
+  const handleCalcDrumH = useCallback(async () => {
+    const a = Number.parseFloat(drumCenterDistance);
+    const z = Number.parseInt(drumTeeth, 10);
+    const n = Number.parseInt(drumLinks, 10);
+    const p = Number.parseFloat(drumPitch);
+    if (!Number.isFinite(a) || a <= 0) {
+      alert("请输入有效的中心距（正数）");
+      return;
+    }
+    if (!Number.isFinite(z) || z <= 0 || !Number.isInteger(z)) {
+      alert("请输入有效的齿数（正整数）");
+      return;
+    }
+    if (!Number.isFinite(n) || n <= 0 || !Number.isInteger(n)) {
+      alert("请输入有效的节数（正整数）");
+      return;
+    }
+    if (!Number.isFinite(p) || p <= 0) {
+      alert("请输入有效的节距（正数）");
+      return;
+    }
+
+    setDrumH(null);
+    setDrumError("");
+    try {
+      const res = await swBridgeRequest(
+        {
+          action: "calculate_drum_vertical_motor_h",
+          arguments: {
+            centerDistanceMm: a,
+            teeth: z,
+            links: n,
+            pitchMm: p,
+          },
+        } as any,
+        { userInitiated: true },
+      );
+      const data = (res as any).data as { vertical_distance_mm?: number } | undefined;
+      if (res.success && data?.vertical_distance_mm != null) {
+        setDrumH(Number(data.vertical_distance_mm));
+      } else {
+        setDrumError(res.message || "计算失败");
+      }
+    } catch (e) {
+      setDrumError(e instanceof Error ? e.message : String(e));
+    }
+  }, [drumCenterDistance, drumTeeth, drumLinks, drumPitch]);
+
   return (
     <div className="workflow-shell" style={{ padding: 16 }}>
+      <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>滚筒垂直电机位置 h 计算（弦长模型）</h2>
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          中心距 a (mm)
+          <input
+            type="number"
+            value={drumCenterDistance}
+            onChange={(e) => setDrumCenterDistance(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 120 }}
+          />
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          齿数 Z
+          <input
+            type="number"
+            value={drumTeeth}
+            onChange={(e) => setDrumTeeth(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 100 }}
+          />
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          节数 N
+          <input
+            type="number"
+            value={drumLinks}
+            onChange={(e) => setDrumLinks(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 100 }}
+          />
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          节距 p (mm)
+          <input
+            type="number"
+            value={drumPitch}
+            onChange={(e) => setDrumPitch(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 120 }}
+          />
+        </label>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => void handleCalcDrumH()}
+          style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
+        >
+          计算 h
+        </button>
+      </div>
+      {drumH !== null ? (
+        <div
+          className="header-panel"
+          style={{
+            marginBottom: 12,
+            fontSize: 13,
+            borderLeft: "4px solid #00b42a",
+          }}
+        >
+          <strong>垂直高度 h</strong>
+          <div style={{ marginTop: 6 }}>{drumH.toFixed(4)} mm</div>
+        </div>
+      ) : null}
+      {drumError ? (
+        <div
+          className="header-panel"
+          style={{
+            marginBottom: 12,
+            fontSize: 13,
+            borderLeft: "4px solid #f53f3f",
+          }}
+        >
+          <strong>计算失败</strong>
+          <div style={{ marginTop: 6 }}>{drumError}</div>
+        </div>
+      ) : null}
+
       <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>固定梁设计计算</h2>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
@@ -325,6 +461,14 @@ export default function CalculationCommandsPage() {
           style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
         >
           {loading ? "计算中…" : "计算"}
+        </button>
+        <button
+          type="button"
+          disabled={!result}
+          onClick={handleClear}
+          style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13, border: "1px solid #e5e6eb", background: "#fff" }}
+        >
+          清空结果
         </button>
       </div>
 
