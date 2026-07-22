@@ -2730,6 +2730,71 @@ ipcMain.handle(
   },
 );
 
+ipcMain.handle(
+  "part-drawing-status:export-roller-bom",
+  async (
+    _e,
+    payload: {
+      excelPath?: string;
+      rows?: unknown[];
+    },
+  ) => {
+    const excelPath = resolveSafePath(String(payload?.excelPath ?? "").trim());
+    if (!excelPath) {
+      return { success: false, message: "未选择保存路径" };
+    }
+    const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+    if (rows.length === 0) {
+      return { success: false, message: "没有可导出的滚筒零件" };
+    }
+    const outPath = excelPath.toLowerCase().endsWith(".xlsx")
+      ? excelPath
+      : `${excelPath}.xlsx`;
+    try {
+      await ensureParentDir(outPath);
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet("滚筒BOM");
+      ws.columns = [
+        { header: "序号", key: "no", width: 8 },
+        { header: "零件名称", key: "partName", width: 36 },
+        { header: "零件类型", key: "partType", width: 12 },
+        { header: "展开尺寸", key: "dimension", width: 16 },
+        { header: "工程图", key: "engineeringDrawing", width: 12 },
+        { header: "SLDDRW", key: "hasSlddrw", width: 12 },
+        { header: "展开", key: "expanded", width: 12 },
+        { header: "数量", key: "quantity", width: 10 },
+      ];
+      const headerRow = ws.getRow(1);
+      headerRow.alignment = { vertical: "middle", horizontal: "center" };
+      headerRow.font = { bold: true };
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i] as Record<string, unknown>;
+        ws.addRow({
+          no: i + 1,
+          partName: String(r.partName ?? ""),
+          partType: String(r.partType ?? ""),
+          dimension: String(r.dimension ?? ""),
+          engineeringDrawing: String(r.engineeringDrawing ?? ""),
+          hasSlddrw: String(r.hasSlddrw ?? ""),
+          expanded: String(r.expanded ?? ""),
+          quantity: String(r.quantity ?? ""),
+        });
+      }
+      await wb.xlsx.writeFile(outPath);
+      return {
+        success: true,
+        message: `已导出滚筒BOM(${rows.length} 行)`,
+        excelPath: outPath,
+      };
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+);
+
 type AssemblyRefreshRecordDbRowForExport = {
   assemblyName: string;
   assemblyPath: string;

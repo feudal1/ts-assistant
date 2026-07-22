@@ -216,7 +216,7 @@ export default function PartDrawingStatusPage() {
   const [rowActionBusy, setRowActionBusy] = useState(false);
   /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
   const [bulkExportKind, setBulkExportKind] = useState<
-    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_paint" | "bom_part" | "merge_dwg"
+    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_paint" | "bom_part" | "merge_dwg" | "roller_bom"
   >(null);
   const [exportingAssemblyRecords, setExportingAssemblyRecords] = useState(false);
   /** 点击「有错误」时展示完整检查摘要 */
@@ -892,6 +892,57 @@ export default function PartDrawingStatusPage() {
     }
   }, [assemblyPath, showToast]);
 
+  const exportRollerBom = useCallback(async () => {
+    const api = getElectronApi();
+    if (!isElectron() || !api) {
+      showToast("请在 Electron 桌面版中使用导出功能");
+      return;
+    }
+    if (rows.length === 0) {
+      showToast("请先刷新模型并加载零件列表");
+      return;
+    }
+    const matches = rows.filter((r) => {
+      const isWaiGou = normalizePartDrawingDisplayType(r.partType ?? "") === "外购件";
+      const hasRoller = normalizePartNameLoose(r.partName)
+        .toLowerCase()
+        .includes(normalizePartNameLoose("滚筒08b").toLowerCase());
+      return isWaiGou && hasRoller;
+    });
+    if (matches.length === 0) {
+      showToast("当前列表中没有「外购件」且名称包含「滚筒08b」的零件");
+      return;
+    }
+
+    const baseName = baseNameOfAssemblyPath(assemblyPath) || "assembly";
+    const defaultDir = directoryOfAssemblyPath(assemblyPath).trim() || "E:\\my_data";
+    const defaultFilename = `${baseName}_滚筒BOM.xlsx`;
+    const excelPath = await api.saveFile({
+      title: "导出滚筒 BOM",
+      defaultPath: `${defaultDir}\\${defaultFilename}`,
+      filters: [{ name: "Excel", extensions: ["xlsx"] }],
+      defaultFilename,
+    });
+    if (!excelPath) return;
+
+    setBulkExportKind("roller_bom");
+    setBridgeHint("正在导出滚筒 BOM…");
+    try {
+      const res = await api.exportRollerBom({ excelPath, rows: matches });
+      setBridgeHint(res.message || "导出完成");
+      showToast(res.message || "导出完成");
+      if (res.success && res.excelPath && api.showItemInFolder) {
+        await api.showItemInFolder(res.excelPath);
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setBridgeHint(msg);
+      showToast(msg);
+    } finally {
+      setBulkExportKind(null);
+    }
+  }, [rows, assemblyPath, showToast]);
+
   const updatedLabel =
     updatedAt != null
       ? new Date(updatedAt).toLocaleString("zh-CN", { hour12: false })
@@ -1141,6 +1192,14 @@ export default function PartDrawingStatusPage() {
             onClick={() => void runMergeSheetMetalDwg()}
           >
             {bulkExportKind === "merge_dwg" ? "合并钣金DWG…" : "合并钣金工程图"}
+          </button>
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null || !isElectron()}
+            title="仅导出当前列表中「类别=外购件」且零件名称包含「滚筒08b」的零件到 Excel"
+            onClick={() => void exportRollerBom()}
+          >
+            {bulkExportKind === "roller_bom" ? "滚筒 BOM…" : "导出滚筒BOM"}
           </button>
           <button
             type="button"

@@ -116,6 +116,8 @@ const api: ElectronApi = {
     ipcRenderer.invoke("assembly-refresh-records:export-excel", options),
   queryAssemblyRefreshRecords: (options) =>
     ipcRenderer.invoke("assembly-refresh-records:query", options ?? {}),
+  exportRollerBom: (options) =>
+    ipcRenderer.invoke("part-drawing-status:export-roller-bom", options),
   copyFile: (options) => ipcRenderer.invoke("fs:copyFile", options),
   readExcelPreview: (options) => ipcRenderer.invoke("excel:read-preview", options),
   queryBomWorkflowByExcel: (options) =>

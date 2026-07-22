@@ -442,6 +442,10 @@ export interface ElectronApi {
     search?: string;
     limit?: number;
   }) => Promise<AssemblyRefreshRecordQueryResult>;
+  exportRollerBom: (options: {
+    excelPath: string;
+    rows: { partName: string; partType: string; dimension: string; engineeringDrawing: string; hasSlddrw: string; expanded: string; quantity: string }[];
+  }) => Promise<{ success: boolean; message: string; excelPath?: string }>;
   copyFile: (options: {
     sourcePath: string;
     destPath: string;
