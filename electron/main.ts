@@ -1686,6 +1686,9 @@ async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
   // 后者会扫描到被排除的目录然后报错(不管后面是否带 `!` 排除 pathspec)。
   // `.gitignore` 里已经列出了 my_typescript/dist-electron/、my_typescript/dist/、distribution/。
   const ps =
+    "$branch = (git symbolic-ref --short HEAD).Trim(); " +
+    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
+    "if ([string]::IsNullOrWhiteSpace($branch)) { Write-Error '当前不在任何 git 分支上（可能处于分离 HEAD 状态）'; exit 1 }; " +
     "git add -A .; " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
     "git diff --cached --quiet; " +
@@ -1693,7 +1696,7 @@ async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
     "if ($LASTEXITCODE -ne 1) { exit $LASTEXITCODE }; " +
     "git commit -m a; " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
-    "git push; " +
+    "git push -u origin $branch; " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
   try {
     const { stdout, stderr } = await execFileAsync(

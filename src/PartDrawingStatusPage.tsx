@@ -21,6 +21,11 @@ import { cadBridgeRequest, isCadBridgeAvailable } from "./cadMcpClient";
 import { executeSolidWorksRegisteredCommand } from "./swCommandRegistry";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 import { RefreshPlanForm } from "./progress/RefreshPlanForm";
+import { adjustPartInventoryItems } from "./partInventoryApi";
+import {
+  PART_INVENTORY_CHANGED_EVENT,
+  PART_INVENTORY_OPEN_INBOUND_EVENT,
+} from "./PartInventoryPage";
 
 /**
  * 从钣金件尺寸字符串（如 "8x200x500"，已按升序排列）中解析最小边（即板厚）。
@@ -224,10 +229,29 @@ export default function PartDrawingStatusPage() {
     partName: string;
     checkError: string;
   } | null>(null);
+  /** 「批量入库 / 出库」二次确认：列出将变更的零件与数量，等待用户确认 */
+  const [changePreview, setChangePreview] = useState<{
+    direction: "inbound" | "outbound";
+    rows: { partName: string; partType: string; quantity: number }[];
+    skipped: { partName: string; reason: string }[];
+  } | null>(null);
+  const [changeBusy, setChangeBusy] = useState(false);
+  /** 批量操作的目标范围：markedOnly 时只取已标记的；否则按当前筛选后的可见行 */
+  const [changeScopeMarkedOnly, setChangeScopeMarkedOnly] = useState(false);
+  /** 「减少库存」单行：单条出库的二次确认（按行 r 的 partName + partType + 数量） */
+  const [singleOutbound, setSingleOutbound] = useState<{
+    partName: string;
+    partType: string;
+    quantity: string;
+  } | null>(null);
   const updatedAtRef = useRef<number | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback((msg: string, kind?: "info" | "success" | "error") => {
+    if (kind) {
+      setToast(`[${kind}] ${msg}`);
+    } else {
+      setToast(msg);
+    }
     window.setTimeout(() => setToast(null), 2600);
   }, []);
 
@@ -966,6 +990,153 @@ export default function PartDrawingStatusPage() {
     }
   }, [showToast]);
 
+  /** 「批量入库 / 出库」预览：按当前筛选（可选仅标记）把所有行按各自数量入/出库。 */
+  const prepareBulkChange = useCallback(
+    (direction: "inbound" | "outbound") => {
+      const scope = changeScopeMarkedOnly
+        ? rows.filter((r) => r.marked === true)
+        : filteredRows;
+      const valid: { partName: string; partType: string; quantity: number }[] = [];
+      const skipped: { partName: string; reason: string }[] = [];
+      for (const r of scope) {
+        const partName = (r.partName ?? "").trim();
+        if (!partName) {
+          skipped.push({ partName: "（空）", reason: "零件名称为空" });
+          continue;
+        }
+        const qNum = Number(String(r.quantity ?? "").trim());
+        if (!Number.isFinite(qNum) || qNum <= 0) {
+          skipped.push({ partName, reason: `数量「${r.quantity}」非正整数` });
+          continue;
+        }
+        valid.push({
+          partName,
+          partType: normalizePartDrawingDisplayType(r.partType ?? "") || "其他",
+          quantity: Math.floor(qNum),
+        });
+      }
+      setChangePreview({ direction, rows: valid, skipped });
+    },
+    [filteredRows, rows, changeScopeMarkedOnly],
+  );
+
+  const confirmBulkChange = useCallback(async () => {
+    if (!changePreview || changePreview.rows.length === 0) {
+      setChangePreview(null);
+      return;
+    }
+    setChangeBusy(true);
+    try {
+      const note = assemblyPath.trim()
+        ? `来自装配体：${baseNameOfAssemblyPath(assemblyPath) || assemblyPath}`
+        : "来自零件出图状态页";
+      const deltaMul = changePreview.direction === "inbound" ? 1 : -1;
+      const res = await adjustPartInventoryItems(
+        changePreview.rows.map((r) => ({
+          partName: r.partName,
+          partType: r.partType,
+          delta: r.quantity * deltaMul,
+          note,
+        })),
+      );
+      if (!res.success) {
+        showToast(res.message || (changePreview.direction === "inbound" ? "入库失败" : "出库失败"), "error");
+        return;
+      }
+      showToast(
+        changePreview.direction === "inbound"
+          ? `已批量入库 ${changePreview.rows.length} 项；受影响条目 ${res.affected}`
+          : `已批量出库 ${changePreview.rows.length} 项；受影响条目 ${res.affected}`,
+        "success",
+      );
+      // 通知「零件库存」页刷新（如已打开）
+      window.dispatchEvent(new CustomEvent(PART_INVENTORY_CHANGED_EVENT));
+      setChangePreview(null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      showToast(msg, "error");
+    } finally {
+      setChangeBusy(false);
+    }
+  }, [changePreview, showToast, assemblyPath]);
+
+  /** 在「零件库存」页打开单行入库对话框（带预填值）。不修改本表的 quantity。 */
+  const openSingleInboundDialog = useCallback(
+    (r: PartDrawingRow) => {
+      const partName = (r.partName ?? "").trim();
+      if (!partName) {
+        showToast("零件名称为空，无法入库", "error");
+        return;
+      }
+      const qNum = Number(String(r.quantity ?? "").trim());
+      const q = Number.isFinite(qNum) && qNum > 0 ? Math.floor(qNum) : 1;
+      const note = assemblyPath.trim()
+        ? `来自装配体：${baseNameOfAssemblyPath(assemblyPath) || assemblyPath}`
+        : "来自零件出图状态页";
+      window.dispatchEvent(
+        new CustomEvent(PART_INVENTORY_OPEN_INBOUND_EVENT, {
+          detail: {
+            defaultPartType: normalizePartDrawingDisplayType(r.partType ?? "") || "",
+            defaultPartName: partName,
+            defaultQuantity: q,
+            note,
+          },
+        }),
+      );
+      showToast("已切换到「零件库存」页并预填该零件", "info");
+    },
+    [showToast, assemblyPath],
+  );
+
+  /** 单行出库：在本行右侧打开数量确认弹窗（数量默认 1，可改）。 */
+  const openSingleOutboundDialog = useCallback(
+    (r: PartDrawingRow) => {
+      const partName = (r.partName ?? "").trim();
+      if (!partName) {
+        showToast("零件名称为空，无法出库", "error");
+        return;
+      }
+      setSingleOutbound({
+        partName,
+        partType: normalizePartDrawingDisplayType(r.partType ?? "") || "其他",
+        quantity: "1",
+      });
+    },
+    [showToast],
+  );
+
+  const confirmSingleOutbound = useCallback(async () => {
+    if (!singleOutbound) return;
+    const q = Math.floor(Number(singleOutbound.quantity) || 0);
+    if (q <= 0) {
+      showToast("出库数量必须 > 0", "error");
+      return;
+    }
+    const note = assemblyPath.trim()
+      ? `来自装配体：${baseNameOfAssemblyPath(assemblyPath) || assemblyPath}`
+      : "来自零件出图状态页";
+    try {
+      const res = await adjustPartInventoryItems([
+        {
+          partName: singleOutbound.partName,
+          partType: singleOutbound.partType,
+          delta: -q,
+          note,
+        },
+      ]);
+      if (!res.success) {
+        showToast(res.message || "出库失败", "error");
+        return;
+      }
+      showToast(`已出库 ${q} 个（${singleOutbound.partName}）`, "success");
+      window.dispatchEvent(new CustomEvent(PART_INVENTORY_CHANGED_EVENT));
+      setSingleOutbound(null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      showToast(msg, "error");
+    }
+  }, [singleOutbound, showToast, assemblyPath]);
+
   return (
     <div className="workflow-shell">
       <header className="header-panel workflow-toolbar">
@@ -1210,6 +1381,35 @@ export default function PartDrawingStatusPage() {
           >
             打开文件夹
           </button>
+          <label
+            className="toolbar-muted"
+            style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}
+            title="勾选后「批量入库/出库」仅作用于已标记的零件"
+          >
+            <input
+              type="checkbox"
+              checked={changeScopeMarkedOnly}
+              onChange={(e) => setChangeScopeMarkedOnly(e.target.checked)}
+            />
+            仅标记行
+          </label>
+          <button
+            type="button"
+            className="primary"
+            disabled={rows.length === 0 || loading}
+            onClick={() => prepareBulkChange("inbound")}
+            title="按当前筛选（可勾选「仅标记行」）把所有行按各自数量入库；已存在则累加"
+          >
+            增加库存（批量入库）
+          </button>
+          <button
+            type="button"
+            disabled={rows.length === 0 || loading}
+            onClick={() => prepareBulkChange("outbound")}
+            title="按当前筛选（可勾选「仅标记行」）把所有行按各自数量出库；扣到 0 为止"
+          >
+            减少库存（批量出库）
+          </button>
         </div>
       </header>
 
@@ -1374,7 +1574,38 @@ export default function PartDrawingStatusPage() {
                           {formatExpandedStatusForPartType(r.partType, r.expanded)}
                         </span>
                       </td>
-                      <td>{r.quantity}</td>
+                      <td>
+                        {r.quantity ? (
+                          <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                            <button
+                              type="button"
+                              className="part-drawn-badge part-drawn-badge--done part-drawn-badge--clickable"
+                              style={{ cursor: "pointer", minWidth: 28 }}
+                              title="点击将该零件按此数量入库（单条）"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openSingleInboundDialog(r);
+                              }}
+                            >
+                              +{r.quantity}
+                            </button>
+                            <button
+                              type="button"
+                              className="part-drawn-badge part-drawn-badge--todo part-drawn-badge--clickable"
+                              style={{ cursor: "pointer", minWidth: 24 }}
+                              title="单条出库：手动指定数量"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openSingleOutboundDialog(r);
+                              }}
+                            >
+                              −
+                            </button>
+                          </div>
+                        ) : (
+                          r.quantity
+                        )}
+                      </td>
                       <td>
                         {hasCheckError ? (
                           <button
@@ -1438,6 +1669,199 @@ export default function PartDrawingStatusPage() {
         </div>
       ) : null}
       {toast ? <div className="toast">{toast}</div> : null}
+      {changePreview ? (
+        <div
+          className="graph-image-modal"
+          onClick={() => {
+            if (!changeBusy) setChangePreview(null);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="part-bulk-change-title"
+        >
+          <div
+            className="workflow-excel-preview-panel"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 640, maxWidth: "92vw", maxHeight: "80vh" }}
+          >
+            <div className="workflow-excel-preview-header">
+              <div>
+                <div id="part-bulk-change-title" style={{ fontWeight: 700 }}>
+                  {changePreview.direction === "inbound"
+                    ? "批量入库预览（按零件自身数量）"
+                    : "批量出库预览（按零件自身数量）"}
+                </div>
+                <div className="toolbar-muted" style={{ marginTop: 4 }}>
+                  范围：
+                  {changeScopeMarkedOnly ? "已标记行" : "当前筛选后可见行"}；
+                  共 {changePreview.rows.length} 项将{changePreview.direction === "inbound" ? "入库" : "出库"}，
+                  {changePreview.skipped.length > 0
+                    ? `${changePreview.skipped.length} 项被跳过（见下方）`
+                    : "无跳过项"}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setChangePreview(null)}
+                disabled={changeBusy}
+              >
+                关闭
+              </button>
+            </div>
+            <div className="detail-scroll" style={{ maxHeight: "55vh" }}>
+              <table className="part-status-table">
+                <thead>
+                  <tr>
+                    <th>零件名称</th>
+                    <th>零件类别</th>
+                    <th style={{ width: 100 }}>
+                      {changePreview.direction === "inbound" ? "入库数量" : "出库数量"}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {changePreview.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="toolbar-muted" style={{ padding: 16 }}>
+                        没有可{changePreview.direction === "inbound" ? "入库" : "出库"}的零件（请确认是否有数量&nbsp;&gt;&nbsp;0 的可见行）。
+                      </td>
+                    </tr>
+                  ) : (
+                    changePreview.rows.map((r, i) => (
+                      <tr key={`${r.partName}-${r.partType}-${i}`}>
+                        <td>{r.partName}</td>
+                        <td>{r.partType}</td>
+                        <td style={{ textAlign: "right" }}>
+                          {changePreview.direction === "inbound"
+                            ? `+${r.quantity}`
+                            : `-${r.quantity}`}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+              {changePreview.skipped.length > 0 ? (
+                <div style={{ padding: "8px 12px", borderTop: "1px solid #e5e6eb" }}>
+                  <div className="toolbar-muted" style={{ fontWeight: 600, marginBottom: 4 }}>
+                    跳过的项
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#a40000" }}>
+                    {changePreview.skipped.map((s, i) => (
+                      <li key={`${s.partName}-${i}`}>
+                        {s.partName}：{s.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+            <div
+              style={{
+                display: "flex",
+                gap: 8,
+                justifyContent: "flex-end",
+                padding: "10px 16px",
+                borderTop: "1px solid #e5e6eb",
+              }}
+            >
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setChangePreview(null)}
+                disabled={changeBusy}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={changeBusy || changePreview.rows.length === 0}
+                onClick={() => void confirmBulkChange()}
+              >
+                {changeBusy
+                  ? "处理中…"
+                  : changePreview.direction === "inbound"
+                    ? `确认入库 ${changePreview.rows.length} 项`
+                    : `确认出库 ${changePreview.rows.length} 项`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {singleOutbound ? (
+        <div
+          className="graph-image-modal"
+          onClick={() => setSingleOutbound(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="part-single-outbound-title"
+        >
+          <div
+            className="workflow-excel-preview-panel"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 420, maxWidth: "92vw" }}
+          >
+            <div className="workflow-excel-preview-header">
+              <div>
+                <div id="part-single-outbound-title" style={{ fontWeight: 700 }}>
+                  减少库存（单条出库）
+                </div>
+                <div className="toolbar-muted" style={{ marginTop: 4 }}>
+                  {singleOutbound.partName}（{singleOutbound.partType}）
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setSingleOutbound(null)}
+              >
+                关闭
+              </button>
+            </div>
+            <div style={{ padding: "12px 16px", display: "flex", flexDirection: "column", gap: 10 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <span className="toolbar-muted">出库数量（&gt; 0）</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  className="form-input"
+                  autoFocus
+                  value={singleOutbound.quantity}
+                  onChange={(e) =>
+                    setSingleOutbound({ ...singleOutbound, quantity: e.target.value })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void confirmSingleOutbound();
+                    }
+                  }}
+                  style={{ padding: "4px 8px" }}
+                />
+              </label>
+              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setSingleOutbound(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void confirmSingleOutbound()}
+                >
+                  确认出库
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

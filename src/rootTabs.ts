@@ -12,6 +12,7 @@ export type RootTab =
   | "todoTask"
   | "yesterdayReview"
   | "orders"
+  | "partInventory"
   | "swCommands"
   | "pythonCommands"
   | "shellCommands"
@@ -36,6 +37,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "yesterdayReview",
   "imageVector",
   "orders",
+  "partInventory",
   "swCommands",
   "pythonCommands",
   "shellCommands",
@@ -60,6 +62,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   yesterdayReview: "昨日复盘",
   imageVector: "图片向量库",
   orders: "订单管理",
+  partInventory: "零件库存",
   swCommands: "SW 命令",
   pythonCommands: "Python 命令",
   shellCommands: "Shell 命令",

@@ -159,3 +159,8 @@ export function getGraphApiUrl(): string {
 export function getAccessInfoApiUrl(): string {
   return `${getChatProxyOrigin()}/api/access-info`;
 }
+
+/** 零件库存（公网 MySQL，经 chat-proxy 转发）API URL */
+export function getPartInventoryApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/part-inventory`;
+}

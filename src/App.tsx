@@ -9,6 +9,7 @@ import TodoTaskPage from "./TodoTaskPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
 import OrderPage from "./OrderPage";
+import PartInventoryPage from "./PartInventoryPage";
 import PartVersionTreePage from "./PartVersionTreePage";
 import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
 import PythonCommandsPage from "./PythonCommandsPage";
@@ -221,6 +222,8 @@ export default function App() {
       <ImageVectorPage />
     ) : tab === "orders" ? (
       <OrderPage />
+    ) : tab === "partInventory" ? (
+      <PartInventoryPage />
     ) : tab === "swCommands" ? (
       <SolidWorksCommandsPage />
     ) : tab === "pythonCommands" ? (
