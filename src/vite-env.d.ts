@@ -64,6 +64,8 @@ interface ImportMetaEnv {
   readonly VITE_SW_SKIP_HEAVY_CONFIRM?: string;
   /** 出图尺寸记录 SQLite 数据库路径/URL（公网或本地）；为空时回退到 E:\\my_data\\part_drawing_dimensions.db */
   readonly VITE_PART_DRAWING_DIMENSION_DB_PATH?: string;
+  /** 零件库存 API 完整 URL（覆盖默认 chat-proxy 推导的 /api/part-inventory） */
+  readonly VITE_PART_INVENTORY_API_URL?: string;
 }
 
 interface ImportMeta {

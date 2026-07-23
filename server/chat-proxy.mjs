@@ -33,6 +33,17 @@ import {
   updatePartDrawingDimensionIsCut as updatePartDrawingDimensionIsCutInDb,
 } from "./partDrawingDimensionDb.mjs";
 import {
+  ensureCloudInventoryTable,
+  getCloudInventoryEndpoint,
+  insertCloudInventoryBatch,
+  pingCloudInventory,
+  REMOTE_TABLE_NAME as PART_INVENTORY_REMOTE_TABLE,
+  selectAllCloudInventory,
+  selectCloudInventoryByKey,
+  updateCloudInventoryWhere,
+  deleteCloudInventoryWhere,
+} from "./partInventoryCloudDb.mjs";
+import {
   queryAssemblyBomList,
   queryAssemblyBomDetail,
   syncAssemblyBomFromExcel,
@@ -4216,7 +4227,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/part-drawing-dimension-file", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/part-drawing-dimension-file", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4787,6 +4798,219 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
+  // ======================== 零件库存（公网 MySQL） =========================
+  if (req.method === "GET" && pathname === "/api/part-inventory/ping") {
+    try {
+      const result = await pingCloudInventory();
+      json(res, 200, {
+        success: result.ok,
+        message: result.ok ? "公网 MySQL 可达" : "公网 MySQL 不可达",
+        endpoint: getCloudInventoryEndpoint(),
+        table: PART_INVENTORY_REMOTE_TABLE,
+        version: result.version,
+      });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/part-inventory/ensure-table") {
+    try {
+      await ensureCloudInventoryTable();
+      json(res, 200, {
+        success: true,
+        message: `已确保公网表 ${PART_INVENTORY_REMOTE_TABLE} 存在`,
+        endpoint: getCloudInventoryEndpoint(),
+        table: PART_INVENTORY_REMOTE_TABLE,
+      });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/part-inventory") {
+    try {
+      const rows = await selectAllCloudInventory();
+      const items = rows.map((r) => ({
+        id: r.id != null ? String(r.id) : "",
+        partName: r.part_name ?? "",
+        partType: r.part_type ?? "",
+        quantity: Number(r.quantity ?? 0),
+        note: r.note ?? "",
+        createdAt: r.created_at ? Date.parse(r.created_at) || 0 : 0,
+        updatedAt: r.updated_at ? Date.parse(r.updated_at) || 0 : 0,
+      }));
+      json(res, 200, {
+        success: true,
+        message: "ok",
+        items,
+        updatedAt: Date.now(),
+        endpoint: getCloudInventoryEndpoint(),
+        table: PART_INVENTORY_REMOTE_TABLE,
+      });
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        items: [],
+        updatedAt: null,
+      });
+    }
+    return;
+  }
+  /** upsert 单条：按 part_name + part_type 唯一；先 select 后 update 或 insert。 */
+  if (req.method === "POST" && pathname === "/api/part-inventory/upsert") {
+    try {
+      const body = await readJsonBody(req);
+      const partName = String(body?.partName ?? "").trim();
+      const partType = String(body?.partType ?? "").trim() || "其他";
+      const quantity = Math.max(0, Math.floor(Number(body?.quantity) || 0));
+      const note = body?.note == null ? "" : String(body.note);
+      if (!partName) {
+        json(res, 400, { success: false, message: "零件名称不能为空", item: null });
+        return;
+      }
+      const existing = await selectCloudInventoryByKey(partName, partType);
+      if (existing) {
+        await updateCloudInventoryWhere(partName, {
+          part_type: partType,
+          quantity,
+          note,
+        });
+      } else {
+        await insertCloudInventoryBatch([{ part_name: partName, part_type: partType, quantity, note }]);
+      }
+      json(res, 200, {
+        success: true,
+        message: `已写入 ${partName}（${partType}）数量 ${quantity}`,
+        item: {
+          id: existing ? String(existing.id) : "",
+          partName,
+          partType,
+          quantity,
+          note,
+          createdAt: existing ? Date.parse(existing.created_at) || 0 : Date.now(),
+          updatedAt: Date.now(),
+        },
+      });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err), item: null });
+    }
+    return;
+  }
+  /** 批量按 delta 调整：正数入库（自动新建），负数出库（扣到 0）。 */
+  if (req.method === "POST" && pathname === "/api/part-inventory/adjust") {
+    try {
+      const body = await readJsonBody(req);
+      const adjusts = Array.isArray(body?.adjusts) ? body.adjusts : [];
+      if (adjusts.length === 0) {
+        json(res, 400, { success: false, message: "无调整项", affected: 0, items: [] });
+        return;
+      }
+      let affected = 0;
+      const toInsert = [];
+      for (const adj of adjusts) {
+        const partName = String(adj?.partName ?? "").trim();
+        if (!partName) continue;
+        const partType = String(adj?.partType ?? "").trim() || "其他";
+        const delta = Math.floor(Number(adj?.delta) || 0);
+        if (delta === 0) continue;
+        const note = adj?.note == null ? "" : String(adj.note);
+        const existing = await selectCloudInventoryByKey(partName, partType);
+        if (existing) {
+          const cur = Math.max(0, Math.floor(Number(existing.quantity) || 0));
+          const next = Math.max(0, cur + delta);
+          await updateCloudInventoryWhere(partName, {
+            part_type: partType,
+            quantity: next,
+            note: note || existing.note || "",
+          });
+          affected += 1;
+        } else if (delta > 0) {
+          toInsert.push({ part_name: partName, part_type: partType, quantity: delta, note });
+          affected += 1;
+        }
+      }
+      if (toInsert.length > 0) {
+        await insertCloudInventoryBatch(toInsert);
+      }
+      const all = await selectAllCloudInventory();
+      const items = all.map((r) => ({
+        id: r.id != null ? String(r.id) : "",
+        partName: r.part_name ?? "",
+        partType: r.part_type ?? "",
+        quantity: Number(r.quantity ?? 0),
+        note: r.note ?? "",
+        createdAt: r.created_at ? Date.parse(r.created_at) || 0 : 0,
+        updatedAt: r.updated_at ? Date.parse(r.updated_at) || 0 : 0,
+      }));
+      json(res, 200, {
+        success: true,
+        message: `已应用 ${affected} 项变更`,
+        affected,
+        items,
+      });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err), affected: 0, items: [] });
+    }
+    return;
+  }
+  /** 直接设置某条数量（按 part_name+part_type 唯一定位） */
+  if (req.method === "POST" && pathname === "/api/part-inventory/set") {
+    try {
+      const body = await readJsonBody(req);
+      const partName = String(body?.partName ?? "").trim();
+      const partType = String(body?.partType ?? "").trim() || "其他";
+      const quantity = Math.max(0, Math.floor(Number(body?.quantity) || 0));
+      if (!partName) {
+        json(res, 400, { success: false, message: "零件名称不能为空", item: null });
+        return;
+      }
+      const existing = await selectCloudInventoryByKey(partName, partType);
+      if (!existing) {
+        json(res, 400, { success: false, message: "未找到该零件", item: null });
+        return;
+      }
+      await updateCloudInventoryWhere(partName, { part_type: partType, quantity });
+      json(res, 200, {
+        success: true,
+        message: `已修改 ${partName} 数量为 ${quantity}`,
+        item: {
+          id: String(existing.id),
+          partName,
+          partType,
+          quantity,
+          note: existing.note ?? "",
+          createdAt: Date.parse(existing.created_at) || 0,
+          updatedAt: Date.now(),
+        },
+      });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err), item: null });
+    }
+    return;
+  }
+  /** 按 part_name + part_type 删除 */
+  if (req.method === "POST" && pathname === "/api/part-inventory/delete") {
+    try {
+      const body = await readJsonBody(req);
+      const partName = String(body?.partName ?? "").trim();
+      const partType = String(body?.partType ?? "").trim() || "其他";
+      if (!partName) {
+        json(res, 400, { success: false, message: "零件名称不能为空" });
+        return;
+      }
+      const deleted = await deleteCloudInventoryWhere(partName, partType);
+      json(res, 200, {
+        success: deleted > 0,
+        message: deleted > 0 ? "已删除一条库存记录" : "未找到该零件",
+      });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  // ======================== /零件库存 =========================
   if (req.method === "GET" && pathname === "/api/sw-plugin-log") {
     try {
       const chunks = [];

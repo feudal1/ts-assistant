@@ -173,6 +173,34 @@ export default defineConfig(({ mode }) => ({
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
       },
+      "/api/part-inventory": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/part-inventory/ping": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/part-inventory/ensure-table": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/part-inventory/upsert": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/part-inventory/adjust": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/part-inventory/set": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+      "/api/part-inventory/delete": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
     },
   },
   plugins: [
