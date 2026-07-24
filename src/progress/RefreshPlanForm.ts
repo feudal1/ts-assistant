@@ -74,6 +74,10 @@ export class RefreshPlanForm {
     this.dispose();
   }
 
+  public get isOpen(): boolean {
+    return !this.disposed;
+  }
+
   public dispose(): void {
     if (this.disposed) {
       return;
@@ -103,7 +107,8 @@ export class RefreshPlanForm {
         { userInitiated: true },
       );
       const progress = (res.progress ?? undefined) as RefreshPlanProgress | undefined;
-      if (progress && progress.startedAt >= this.openedAt - 5000) {
+      // 放宽为打开弹窗前后 60 秒内产生/更新的进度，避免 SW 端先开始后 TS 端才弹出窗口导致错过
+      if (progress && progress.updatedAt >= this.openedAt - 60000) {
         this.render(progress);
         if (progress.finished && this.timer) {
           clearInterval(this.timer);

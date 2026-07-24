@@ -21,6 +21,7 @@ import { cadBridgeRequest, isCadBridgeAvailable } from "./cadMcpClient";
 import { executeSolidWorksRegisteredCommand } from "./swCommandRegistry";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 import { RefreshPlanForm } from "./progress/RefreshPlanForm";
+import { SW_TOOLBAR_REFRESH_MODEL } from "./swCommandAiBatch";
 import { adjustPartInventoryItems } from "./partInventoryApi";
 import {
   PART_INVENTORY_CHANGED_EVENT,
@@ -245,6 +246,18 @@ export default function PartDrawingStatusPage() {
     quantity: string;
   } | null>(null);
   const updatedAtRef = useRef<number | null>(null);
+  const activeRefreshPlanRef = useRef<RefreshPlanForm | null>(null);
+
+  useEffect(() => {
+    const onToolbarRefresh = () => {
+      if (activeRefreshPlanRef.current?.isOpen) return;
+      const form = new RefreshPlanForm();
+      form.show();
+      activeRefreshPlanRef.current = form;
+    };
+    window.addEventListener(SW_TOOLBAR_REFRESH_MODEL, onToolbarRefresh);
+    return () => window.removeEventListener(SW_TOOLBAR_REFRESH_MODEL, onToolbarRefresh);
+  }, []);
 
   const showToast = useCallback((msg: string, kind?: "info" | "success" | "error") => {
     if (kind) {
