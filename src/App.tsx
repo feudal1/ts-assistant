@@ -33,6 +33,7 @@ import {
 import RootTabLabel from "./RootTabLabel";
 import { useRootTabDragPopout } from "./useRootTabDragPopout";
 import SwBridgeToast from "./SwBridgeToast";
+import { ensureSwCommandAiBatchSchedulerStarted } from "./swCommandAiBatch";
 import DetachedFloatingShell from "./DetachedFloatingShell";
 import DetachedWindowToggle from "./DetachedWindowToggle";
 import GitPushHeaderButton from "./GitPushHeaderButton";
@@ -109,6 +110,10 @@ export default function App() {
   );
 
   const isGraphTab = tab === "knowledgeGraph";
+
+  useEffect(() => {
+    ensureSwCommandAiBatchSchedulerStarted();
+  }, []);
 
   useEffect(() => {
     const className = "graph-image-modal-open";

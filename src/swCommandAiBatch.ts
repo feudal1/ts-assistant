@@ -53,6 +53,9 @@ function takeoverWindowInterval(handle: number): void {
   w[WINDOW_INTERVAL_KEY] = handle;
 }
 
+/** SW 工具栏主动触发刷新模型/出图状态刷新，通知 PartDrawingStatusPage 打开进度弹窗。 */
+export const SW_TOOLBAR_REFRESH_MODEL = "sw-toolbar-refresh-model";
+
 /** @deprecated 历史名保留：现仅启动工具栏队列轮询，不再做整点 AI 汇总。 */
 export const SW_CHAT_HISTORY_EXTERNAL_SYNC = "sw-chat-history-external-sync";
 
@@ -72,6 +75,18 @@ export function ensureSwCommandAiBatchSchedulerStarted(): void {
     try {
       const names = await pullToolbarQueueFromProxy();
       for (const n of names) {
+        const baseName = n.split("|")[0];
+        if (
+          baseName === "refresh_model_and_workflow" ||
+          baseName === "refresh_part_drawing_status"
+        ) {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent(SW_TOOLBAR_REFRESH_MODEL, { detail: n }),
+            );
+          }
+          continue;
+        }
         await appendSwChatLine("[SolidWorks 插件]", n);
       }
     } catch (e) {
