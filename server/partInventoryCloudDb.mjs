@@ -131,13 +131,19 @@ export async function selectCloudInventoryByKey(partName, partType) {
   ) || null;
 }
 
-export async function updateCloudInventoryWhere(whereValue, set) {
+/**
+ * 按 id 精确更新（避开 part_name 单字段 where 会误改同名不同 part_type 行的坑）。
+ * 所有 /api/part-inventory/* 写操作都应走这里。
+ */
+export async function updateCloudInventoryById(id, set) {
+  const idStr = String(id ?? "").trim();
+  if (!idStr) return 0;
   if (!set || Object.keys(set).length === 0) return 0;
   const data = await apiCall("update_where", {
     table: REMOTE_TABLE_NAME,
     set,
-    where_column: "part_name",
-    where_value: String(whereValue),
+    where_column: "id",
+    where_value: idStr,
   });
   return Number(data.updated ?? 0);
 }

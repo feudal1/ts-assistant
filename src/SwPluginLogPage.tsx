@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { getElectronApi, isElectron } from "./electronApi";
 import type { ShellRunResult } from "./electronApiTypes";
 import { SHELL_COMMAND_ROWS } from "./shellCommandRegistry";
-import { fetchSwPluginHostInfo, swPluginRuntimeLogGetUrl } from "./swMcpClient";
+import { fetchSwPluginHostInfo, swPluginRuntimeLogGetUrl, type SwPluginHostInfo } from "./swMcpClient";
 
 function splitLogLines(text: string): string[] {
   if (!text) return [];
@@ -77,6 +77,7 @@ export default function SwPluginLogPage() {
     null,
   );
   const [openingSlotFolder, setOpeningSlotFolder] = useState(false);
+  const [hostInfo, setHostInfo] = useState<SwPluginHostInfo | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [matchCursor, setMatchCursor] = useState(0);
   const [onlyMatchingLines, setOnlyMatchingLines] = useState(false);
@@ -306,6 +307,10 @@ export default function SwPluginLogPage() {
     }
   }, []);
 
+  const refreshHostInfo = useCallback(async () => {
+    setHostInfo(await fetchSwPluginHostInfo());
+  }, [setHostInfo]);
+
   const runHotReload = useCallback(async () => {
     const api = getElectronApi();
     if (!api?.runShellCommand) {
@@ -321,7 +326,7 @@ export default function SwPluginLogPage() {
       setHotReloadResult(res);
       if (res.success) {
         setHint(`${SW_PLUGIN_HOT_RELOAD.label} 已完成 · 正在刷新日志…`);
-        window.setTimeout(() => void load(), 800);
+        window.setTimeout(() => { void load(); void refreshHostInfo(); }, 1200);
       }
     } catch (e) {
       setHotReloadResult({
@@ -331,13 +336,19 @@ export default function SwPluginLogPage() {
     } finally {
       setHotReloadRunning(false);
     }
-  }, [load]);
+  }, [load, refreshHostInfo]);
 
   useEffect(() => {
     void load();
     const id = window.setInterval(() => void load(), pollMs);
     return () => window.clearInterval(id);
   }, [load, pollMs]);
+
+  useEffect(() => {
+    void refreshHostInfo();
+    const id = window.setInterval(() => void refreshHostInfo(), pollMs);
+    return () => window.clearInterval(id);
+  }, [refreshHostInfo, pollMs]);
 
   useEffect(() => {
     if (searchQuery.trim()) {
@@ -364,6 +375,13 @@ export default function SwPluginLogPage() {
       <header className="header-panel workflow-toolbar">
         <div>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>SolidWorks 插件日志</div>
+          <div className="toolbar-muted" style={{ fontSize: 12, marginBottom: 8 }}>
+            {hostInfo?.connected
+              ? `当前 SW 插件：版本 ${hostInfo.pluginVersion ?? "—"} · 创建时间 ${hostInfo.pluginCoreBuildTime ?? "—"}`
+              : hostInfo
+                ? `未连接：${hostInfo.message ?? "—"}`
+                : "正在获取插件信息…"}
+          </div>
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
             Console 镜像至 Roaming：<code>SolidWorksAddinStudy/plugin_runtime_log.txt</code>
             ，不再弹出 SW 侧的「实时输出」窗口；本页调用 <code>GET /api/sw-plugin-log</code>{" "}

@@ -40,7 +40,7 @@ import {
   REMOTE_TABLE_NAME as PART_INVENTORY_REMOTE_TABLE,
   selectAllCloudInventory,
   selectCloudInventoryByKey,
-  updateCloudInventoryWhere,
+  updateCloudInventoryById,
   deleteCloudInventoryWhere,
 } from "./partInventoryCloudDb.mjs";
 import {
@@ -4872,11 +4872,8 @@ const server = createServer(async (req, res) => {
       }
       const existing = await selectCloudInventoryByKey(partName, partType);
       if (existing) {
-        await updateCloudInventoryWhere(partName, {
-          part_type: partType,
-          quantity,
-          note,
-        });
+        // 按 id 精确更新：避开 part_name 单字段 where 会误改同名不同 part_type 行的坑
+        await updateCloudInventoryById(existing.id, { quantity, note });
       } else {
         await insertCloudInventoryBatch([{ part_name: partName, part_type: partType, quantity, note }]);
       }
@@ -4920,8 +4917,8 @@ const server = createServer(async (req, res) => {
         if (existing) {
           const cur = Math.max(0, Math.floor(Number(existing.quantity) || 0));
           const next = Math.max(0, cur + delta);
-          await updateCloudInventoryWhere(partName, {
-            part_type: partType,
+          // 按 id 精确更新：避开 part_name 单字段 where 会误改同名不同 part_type 行的坑
+          await updateCloudInventoryById(existing.id, {
             quantity: next,
             note: note || existing.note || "",
           });
@@ -4971,7 +4968,8 @@ const server = createServer(async (req, res) => {
         json(res, 400, { success: false, message: "未找到该零件", item: null });
         return;
       }
-      await updateCloudInventoryWhere(partName, { part_type: partType, quantity });
+      // 按 id 精确更新：避开 part_name 单字段 where 会误改同名不同 part_type 行的坑
+      await updateCloudInventoryById(existing.id, { quantity });
       json(res, 200, {
         success: true,
         message: `已修改 ${partName} 数量为 ${quantity}`,
