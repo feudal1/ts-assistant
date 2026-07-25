@@ -25,11 +25,11 @@ function AssemblyBomThumbnail({ row }: { row: AssemblyBomListRow }) {
       return;
     }
     if (typeof row.refreshRecordId === "number" && row.refreshRecordId > 0) {
-      setSrc(getAssemblyBomThumbnailUrl(row.refreshRecordId));
+      setSrc(getAssemblyBomThumbnailUrl(row.refreshRecordId, { assemblyPath: row.assemblyPath }));
       return;
     }
     setSrc("");
-  }, [row.thumbnailBase64, row.refreshRecordId]);
+  }, [row.thumbnailBase64, row.refreshRecordId, row.assemblyPath]);
   if (!src) return <span aria-hidden>—</span>;
   return (
     <img

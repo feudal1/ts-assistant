@@ -17,12 +17,17 @@ import {
 import {
   readPartThumbnailStorePngByPartName,
 } from "./partThumbnailStoreDb.mjs";
+import {
+  hasPartThumbnailNames,
+  readAssemblyThumbnailPngByPath,
+} from "./thumbnailCloudDb.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.join(__dirname, "..");
 
 const SW_DATA_DIR = (process.env.SW_DATA_DIR ?? "E:\\my_data").trim() || "E:\\my_data";
+const THUMBNAIL_DISABLE_LOCAL = process.env.THUMBNAIL_DISABLE_LOCAL !== "0";
 
 export const BOM_WORKFLOW_DEFAULT_DB =
   process.env.BOM_WORKFLOW_DB_PATH || `${SW_DATA_DIR}\\bom_workflow.db`;
@@ -735,22 +740,51 @@ function ensureBomWorkflowSchema(db) {
   }
 }
 
-export async function readAssemblyBomThumbnailPng(recordId) {
+export async function readAssemblyBomThumbnailPng(recordId, options = {}) {
   const id = Math.floor(Number(recordId) || 0);
+  const assemblyPath = String(options?.assemblyPath ?? "").trim();
   if (id <= 0) return null;
-  const { db } = await openDb(ASSEMBLY_REFRESH_RECORD_DEFAULT_DB, "refresh");
-  if (!db) return null;
-  try {
-    const r = db.exec(`SELECT thumbnail_png FROM assembly_refresh_records WHERE id = ${id}`);
-    if (!r.length || !r[0].values.length) return null;
-    const blob = r[0].values[0][0];
-    if (blob == null) return null;
-    if (Buffer.isBuffer(blob)) return blob;
-    if (blob instanceof Uint8Array) return Buffer.from(blob);
-    return null;
-  } catch {
-    return null;
+
+  // 1) 公网缓存优先命中（按用户要求：不要本地）
+  if (assemblyPath) {
+    try {
+      const fromCloud = await readAssemblyThumbnailPngByPath(assemblyPath);
+      if (fromCloud && fromCloud.length > 0) return fromCloud;
+    } catch {
+      // fall through
+    }
   }
+
+  if (THUMBNAIL_DISABLE_LOCAL) return null;
+
+  // 2) 本地 SQLite 兜底
+  let fallbackAssemblyPath = "";
+  const { db } = await openDb(ASSEMBLY_REFRESH_RECORD_DEFAULT_DB, "refresh");
+  if (db) {
+    try {
+      const r = db.exec(`SELECT thumbnail_png, assembly_path FROM assembly_refresh_records WHERE id = ${id}`);
+      if (r.length && r[0].values.length) {
+        const blob = r[0].values[0][0];
+        if (blob != null) {
+          if (Buffer.isBuffer(blob)) return blob;
+          if (blob instanceof Uint8Array) return Buffer.from(blob);
+        }
+        fallbackAssemblyPath = String(r[0].values[0][1] ?? "").trim();
+      }
+    } catch {
+      // fall through
+    }
+  }
+  const pathToQuery = assemblyPath || fallbackAssemblyPath;
+  if (pathToQuery) {
+    try {
+      const fromCloud = await readAssemblyThumbnailPngByPath(pathToQuery);
+      if (fromCloud && fromCloud.length > 0) return fromCloud;
+    } catch {
+      // fall through
+    }
+  }
+  return null;
 }
 
 /**
@@ -775,22 +809,51 @@ export async function annotateBomItemsWithThumbnails(items) {
   const partNames = [...names];
   if (!partNames.length) return;
 
+  // 1) 公网缓存优先命中
   /** @type {Map<string, { id: number }>} */
-  let partDrawingMap = new Map();
+  let cloudDrawingMap = new Map();
   try {
-    partDrawingMap = await hasPartDrawingDimensionThumbnailsByNames({ partNames });
+    cloudDrawingMap = await hasPartDrawingDimensionThumbnailsByNames({
+      partNames,
+      dbPath: "mysql://public",
+    });
   } catch {
-    partDrawingMap = new Map();
+    cloudDrawingMap = new Map();
+  }
+
+  /** @type {Set<string>} */
+  let cloudThumbnailNames = new Set();
+  try {
+    cloudThumbnailNames = await hasPartThumbnailNames(partNames);
+  } catch {
+    cloudThumbnailNames = new Set();
+  }
+
+  /** @type {Map<string, { id: number }>} */
+  let localDrawingMap = new Map();
+  if (!THUMBNAIL_DISABLE_LOCAL) {
+    try {
+      localDrawingMap = await hasPartDrawingDimensionThumbnailsByNames({ partNames });
+    } catch {
+      localDrawingMap = new Map();
+    }
   }
 
   for (const it of items) {
     const mainName = String(it?.partName ?? "").trim();
     const key = mainName.toLowerCase();
-    const hit = partDrawingMap.get(key);
-    if (hit) {
+    const localHit = localDrawingMap.get(key);
+    const cloudHit = cloudDrawingMap.get(key);
+    if (localHit) {
+      // 本地 id 有效，前端可用 /api/part-drawing-dimension-thumbnail?id=... 直接拉图
       it.hasThumbnail = true;
-      it.thumbnailRecordId = hit.id;
+      it.thumbnailRecordId = localHit.id;
       it.thumbnailSource = "part_drawing_dimensions";
+    } else if (cloudHit || cloudThumbnailNames.has(key)) {
+      // 公网缓存命中，id 来自远端不能直接走本地 endpoint，让前端走 name 路径
+      it.hasThumbnail = true;
+      it.thumbnailRecordId = null;
+      it.thumbnailSource = cloudHit ? "part_drawing_dimensions_cloud" : "part_thumbnails_cloud";
     } else {
       it.hasThumbnail = false;
       it.thumbnailRecordId = null;
@@ -799,29 +862,49 @@ export async function annotateBomItemsWithThumbnails(items) {
   }
 }
 
-/** 单条明细缩略图读取（前端无 recordId 时按 partName 查询）。合并两个库：先 part_drawing_dimensions，后 part_thumbnails。 */
+/** 单条明细缩略图读取（前端无 recordId 时按 partName 查询）。公网优先，本地兜底（受 THUMBNAIL_DISABLE_LOCAL 控制）。 */
 export async function readAssemblyBomItemThumbnailPng({ partName, partPath }) {
   const trimmedName = String(partName ?? "").trim();
   const trimmedPath = String(partPath ?? "").trim();
   if (!trimmedName && !trimmedPath) return null;
+
+  // 1) 公网 part_drawing_dimensions
   try {
     const fromDrawing = await readPartDrawingDimensionThumbnailPngByPartName({
       partName: trimmedName,
       partPath: trimmedPath,
+      dbPath: "mysql://public",
     });
     if (fromDrawing?.png) return fromDrawing.png;
   } catch {
     // fall through
   }
+
+  // 2) 公网 part_thumbnails（其内部默认已禁用本地，仅当 THUMBNAIL_DISABLE_LOCAL=0 时本地兜底）
   try {
     const fromStore = await readPartThumbnailStorePngByPartName({
       partName: trimmedName,
       partPath: trimmedPath,
     });
-    return fromStore || null;
+    if (fromStore) return fromStore;
   } catch {
-    return null;
+    // fall through
   }
+
+  if (THUMBNAIL_DISABLE_LOCAL) return null;
+
+  // 3) 本地 part_drawing_dimensions
+  try {
+    const fromDrawingLocal = await readPartDrawingDimensionThumbnailPngByPartName({
+      partName: trimmedName,
+      partPath: trimmedPath,
+    });
+    if (fromDrawingLocal?.png) return fromDrawingLocal.png;
+  } catch {
+    // fall through
+  }
+
+  return null;
 }
 
 /* ===== 与 src/bomExcelImport.ts 对齐的纯 JS 解析 ===== */

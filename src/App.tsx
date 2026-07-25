@@ -8,6 +8,7 @@ import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
+import BenddimVisualsPage from "./BenddimVisualsPage";
 import OrderPage from "./OrderPage";
 import PartInventoryPage from "./PartInventoryPage";
 import PartVersionTreePage from "./PartVersionTreePage";
@@ -20,6 +21,7 @@ import CalculationCommandsPage from "./CalculationCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import TopologyRegistryPage from "./TopologyRegistryPage";
+import VectorLabelsPage from "./VectorLabelsPage";
 import DimensionChangePage from "./DimensionChangePage";
 import WorkflowHallPage from "./WorkflowHallPage";
 import AssemblyBomPage from "./AssemblyBomPage";
@@ -37,6 +39,7 @@ import { ensureSwCommandAiBatchSchedulerStarted } from "./swCommandAiBatch";
 import DetachedFloatingShell from "./DetachedFloatingShell";
 import DetachedWindowToggle from "./DetachedWindowToggle";
 import GitPushHeaderButton from "./GitPushHeaderButton";
+import DistributionBuildButton from "./DistributionBuildButton";
 
 function readDetachedWindowFlag(): boolean {
   try {
@@ -209,10 +212,14 @@ export default function App() {
       <PartDrawingStatusPage />
     ) : tab === "partDrawingDimensions" ? (
       <PartDrawingDimensionPage />
+    ) : tab === "benddimVisuals" ? (
+      <BenddimVisualsPage />
     ) : tab === "mateAnnotation" ? (
       <MateAnnotationPage />
     ) : tab === "topologyRegistry" ? (
       <TopologyRegistryPage />
+    ) : tab === "vectorLabels" ? (
+      <VectorLabelsPage />
     ) : tab === "dimensionChange" ? (
       <DimensionChangePage />
     ) : tab === "partVersionTree" ? (
@@ -268,6 +275,7 @@ export default function App() {
         <div className="root-brand-row">
           <div className="root-brand">工作项目助手</div>
           <GitPushHeaderButton />
+          <DistributionBuildButton />
           <DetachedWindowToggle tab={tab} />
         </div>
         <div

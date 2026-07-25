@@ -53,7 +53,7 @@ function takeoverWindowInterval(handle: number): void {
   w[WINDOW_INTERVAL_KEY] = handle;
 }
 
-/** SW 工具栏主动触发刷新模型/出图状态刷新，通知 PartDrawingStatusPage 打开进度弹窗。 */
+/** SW 工具栏触发刷新模型 / 钣金批量 newdrw 等，通知 PartDrawingStatusPage 打开进度弹窗。 */
 export const SW_TOOLBAR_REFRESH_MODEL = "sw-toolbar-refresh-model";
 
 /** @deprecated 历史名保留：现仅启动工具栏队列轮询，不再做整点 AI 汇总。 */
@@ -78,7 +78,9 @@ export function ensureSwCommandAiBatchSchedulerStarted(): void {
         const baseName = n.split("|")[0];
         if (
           baseName === "refresh_model_and_workflow" ||
-          baseName === "refresh_part_drawing_status"
+          baseName === "refresh_part_drawing_status" ||
+          baseName === "asm2newdrw" ||
+          baseName === "part_drawing_bulk_drw2dwg"
         ) {
           if (typeof window !== "undefined") {
             window.dispatchEvent(

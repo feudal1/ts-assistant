@@ -33,6 +33,15 @@ import {
   updatePartDrawingDimensionIsCut as updatePartDrawingDimensionIsCutInDb,
 } from "./partDrawingDimensionDb.mjs";
 import {
+  queryBenddimVisualizations,
+  readBenddimVisualizationImage,
+} from "./benddimVisualizationDb.mjs";
+import { forwardDbProxyRequest } from "./dbProxyForward.mjs";
+import {
+  handleLocalVectorDbProxy,
+  isLocalVectorTable,
+} from "./localVectorDbProxy.mjs";
+import {
   ensureCloudInventoryTable,
   getCloudInventoryEndpoint,
   insertCloudInventoryBatch,
@@ -4227,7 +4236,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/part-drawing-dimension-file", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4607,6 +4616,70 @@ const server = createServer(async (req, res) => {
         "Cache-Control": "no-store",
       });
       res.end(png);
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/db-proxy-forward") {
+    try {
+      const body = await readJsonBody(req);
+      const result = isLocalVectorTable(body?.table)
+        ? await handleLocalVectorDbProxy(body)
+        : await forwardDbProxyRequest(body);
+      const status = Number(result?.status) || 200;
+      const text = typeof result?.text === "string" ? result.text : JSON.stringify(result ?? {});
+      res.writeHead(status, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Cache-Control": "no-store",
+      });
+      res.end(text);
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/benddim-visualizations") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const search = String(u.searchParams.get("search") ?? "").trim();
+      const limit = Math.min(Math.max(Number(u.searchParams.get("limit") || 500) || 500, 1), 2000);
+      const result = await queryBenddimVisualizations({ search, limit });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        runs: [],
+        rows: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/benddim-visualization-image") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const recordId = Math.floor(Number(u.searchParams.get("id") || 0));
+      if (recordId <= 0) {
+        json(res, 400, { error: "缺少有效 id" });
+        return;
+      }
+      const img = await readBenddimVisualizationImage(recordId);
+      if (!img || !img.body || img.body.length === 0) {
+        json(res, 404, { error: "无图片" });
+        return;
+      }
+      const ext = img.format === "svg" ? "svg" : "png";
+      const fileName = `benddim_${recordId}.${ext}`;
+      const download = u.searchParams.get("download") === "1";
+      res.writeHead(200, {
+        "Content-Type": img.contentType,
+        "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Cache-Control": "no-store",
+      });
+      res.end(img.body);
     } catch (err) {
       json(res, 500, { error: err instanceof Error ? err.message : String(err) });
     }

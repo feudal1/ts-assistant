@@ -103,6 +103,12 @@ export type ShellRunResult = {
   detached?: boolean;
 };
 
+export type DistributionBuildResult = {
+  success: boolean;
+  message: string;
+  zipPath?: string;
+};
+
 export type SwCommandBridgeResult = {
   success: boolean;
   message: string;
@@ -346,6 +352,8 @@ export interface ElectronApi {
   copyFilesToClipboard: (
     filePaths: string[],
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** 构建分发包并把生成的 ZIP 复制到剪贴板（仅 Windows） */
+  buildDistributionAndCopy: () => Promise<DistributionBuildResult>;
   /** 经主进程 HTTP 调用 SolidWorks 插件命令桥（仅 Windows；默认 127.0.0.1:8789） */
   swCommandBridge: (payload: SwCommandBridgePayload) => Promise<SwCommandBridgeResult>;
   /** 经主进程 HTTP 调用 ptools Python 命令桥（默认 127.0.0.1:8790） */

@@ -83,7 +83,7 @@
 | 1025 | export_selected_subasm_sldprt / 导出选中子装配体为SLDPRT | |
 | 1026 | fix_bends_kcheck / 修正折弯K | 钣金 |
 | 1027 | copy_last_exported_subasm_sldprt / 上次导出机型SLDPRT→剪贴板 | |
-| 1043 | part_drawing_bulk_drw2dwg / 一键导出全部工程图（出图状态） | 装配体；先 asm2fix_bends 同源修正折弯K，再装配体侧 DWG |
+| 1043 | part_drawing_bulk_drw2dwg / 导出全部钣金工程图 | 装配体；仅 BOM 钣金件同名 SLDDRW→DWG（装配体侧，不含展开下料） |
 
 ### body_context_menu.cs（实体右键，需选中）
 

@@ -4,8 +4,10 @@ export type RootTab =
   | "assemblyBom"
   | "partDrawing"
   | "partDrawingDimensions"
+  | "benddimVisuals"
   | "mateAnnotation"
   | "topologyRegistry"
+  | "vectorLabels"
   | "dimensionChange"
   | "partVersionTree"
   | "knowledgeGraph"
@@ -28,8 +30,10 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "assemblyBom",
   "partDrawing",
   "partDrawingDimensions",
+  "benddimVisuals",
   "mateAnnotation",
   "topologyRegistry",
+  "vectorLabels",
   "dimensionChange",
   "partVersionTree",
   "knowledgeGraph",
@@ -53,8 +57,10 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
   partDrawingDimensions: "出图尺寸记录",
+  benddimVisuals: "折弯标注可视化",
   mateAnnotation: "配合模板",
   topologyRegistry: "拓扑零件库",
+  vectorLabels: "向量标注库",
   dimensionChange: "尺寸变更规则",
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记图谱",
