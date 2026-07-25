@@ -62,10 +62,10 @@ function normalizePartDrawingRow(raw: unknown): PartDrawingRow {
     typeof o.partType === "string" ? o.partType : "",
   );
   const dimension = typeof o.dimension === "string" ? o.dimension : "";
-  // 仅出图状态展示：钣金件板厚 >= 8mm 归入机加件（不影响 BOM 与展开逻辑）
+  // 与 BOM 一致：钣金件板厚 > 5.5mm 归入机加件（展示用尺寸串最小边近似板厚）
   if (partType === "钣金件") {
     const minDim = parseMinDimensionMm(dimension);
-    if (minDim !== null && minDim >= 8 - 1e-9) {
+    if (minDim !== null && minDim > 5.5 + 1e-9) {
       partType = "机加件";
     }
   }
@@ -249,9 +249,17 @@ export default function PartDrawingStatusPage() {
   const activeRefreshPlanRef = useRef<RefreshPlanForm | null>(null);
 
   useEffect(() => {
-    const onToolbarRefresh = () => {
+    const onToolbarRefresh = (ev: Event) => {
       if (activeRefreshPlanRef.current?.isOpen) return;
-      const form = new RefreshPlanForm();
+      const detail = String((ev as CustomEvent).detail ?? "");
+      const baseName = detail.split("|")[0];
+      const title =
+        baseName === "asm2newdrw"
+          ? "钣金批量 newdrw 执行计划"
+          : baseName === "part_drawing_bulk_drw2dwg"
+            ? "导出全部钣金工程图执行计划"
+            : "刷新模型执行计划";
+      const form = new RefreshPlanForm(title);
       form.show();
       activeRefreshPlanRef.current = form;
     };
@@ -744,6 +752,13 @@ export default function PartDrawingStatusPage() {
         );
         return;
       }
+      if ((kind === "newdrw" || kind === "drw") && !activeRefreshPlanRef.current?.isOpen) {
+        const title =
+          kind === "newdrw" ? "钣金批量 newdrw 执行计划" : "导出全部钣金工程图执行计划";
+        const planForm = new RefreshPlanForm(title);
+        planForm.show();
+        activeRefreshPlanRef.current = planForm;
+      }
       setBulkExportKind(kind);
       setBridgeHint(busyHint);
       try {
@@ -760,6 +775,17 @@ export default function PartDrawingStatusPage() {
         if (kind === "step") {
           setBridgeHint(exec.message || "完成");
           showToast(exec.message || "完成");
+          return;
+        }
+        if (kind === "newdrw" || kind === "drw") {
+          // 进度弹窗保留供查看每件/方法耗时，仅读落盘刷新表格，避免再跑一遍刷新模型
+          const doneHint =
+            kind === "newdrw"
+              ? exec.message || "批量 newdrw 完成"
+              : exec.message || "钣金工程图导出完成";
+          setBridgeHint(doneHint);
+          showToast(doneHint);
+          await reloadSnapshotFromPluginJson();
           return;
         }
         const refresh = await swBridgeRequest(
@@ -788,7 +814,7 @@ export default function PartDrawingStatusPage() {
         setBulkExportKind(null);
       }
     },
-    [showToast, assemblyPath],
+    [showToast, assemblyPath, reloadSnapshotFromPluginJson],
   );
 
   /** 与 SolidWorks 菜单「装配体批量检查展开」(asm2check) 同源：执行后只读落盘 JSON 刷新表格，避免再跑一遍刷新。 */
@@ -1164,7 +1190,7 @@ export default function PartDrawingStatusPage() {
             DWG 判断（与 drw2dwg / 机加 BOM 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
             XML（钣金/管件/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
             同源，K 因子等问题标红对应行并在「错误」列显示「有错误」（点击查看详情）。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
-            板厚写回各钣金件默认与折弯；「一键导出全部工程图」会先自动执行一次该修正，再批量转 DWG。「导出BOM（方管/机加/钣金工程图/钣金下料/喷漆）」与插件命令 1021/1061/1022/1044/1045 一致；「导出零件BOM」与喷漆 BOM 逐项对应（喷漆装配体不展开子件，1063），尺寸为包围盒，机加件与外购件默认纳入。
+            板厚写回各钣金件默认与折弯；「导出全部钣金工程图」仅将 BOM 钣金件同名 SLDDRW 转 DWG（不含展开下料，也不再前置修正折弯K）。「导出BOM（方管/机加/钣金工程图/钣金下料/喷漆）」与插件命令 1021/1061/1022/1044/1045 一致；「导出零件BOM」与喷漆 BOM 逐项对应（喷漆装配体不展开子件，1063），尺寸为包围盒，机加件与外购件默认纳入。
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1274,16 +1300,16 @@ export default function PartDrawingStatusPage() {
           <button
             type="button"
             disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「一键导出全部工程图（出图状态）」一致：先批量修正折弯K，再按 BOM 打开同名 SLDDRW 转 DWG，输出落在装配体侧钣金目录"
+            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出全部钣金工程图」一致：仅 BOM 钣金件打开同名 SLDDRW 转 DWG，输出落在装配体侧钣金目录（不含展开下料）"
             onClick={() =>
               void runBulkAsmRegisteredCommand(
                 "part_drawing_bulk_drw2dwg",
                 "drw",
-                "正在修正折弯K并导出全部工程图…",
+                "正在导出全部钣金工程图…",
               )
             }
           >
-            {bulkExportKind === "drw" ? "全部工程图…" : "一键导出全部工程图"}
+            {bulkExportKind === "drw" ? "钣金工程图…" : "导出全部钣金工程图"}
           </button>
           <button
             type="button"

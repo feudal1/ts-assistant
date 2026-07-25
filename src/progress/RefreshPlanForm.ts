@@ -47,6 +47,11 @@ export class RefreshPlanForm {
   private cancelRequested = false;
   private openedAt = 0;
   private selectedStageName?: string;
+  private readonly titleText: string;
+
+  constructor(titleText = "刷新模型执行计划") {
+    this.titleText = titleText;
+  }
 
   public show(): void {
     if (this.disposed || typeof document === "undefined") {
@@ -63,7 +68,7 @@ export class RefreshPlanForm {
     this.statusLabel = this.dialog?.querySelector('[data-role="status"]') as HTMLDivElement | undefined;
     this.closeButton = this.dialog?.querySelector('[data-role="close"]') as HTMLButtonElement | undefined;
     if (this.closeButton) {
-      this.closeButton.textContent = "取消刷新";
+      this.closeButton.textContent = "取消";
       this.closeButton.disabled = false;
       this.closeButton.addEventListener("click", () => this.handleCloseOrCancel());
     }
@@ -141,7 +146,7 @@ export class RefreshPlanForm {
 
     this.leftPane.innerHTML = "";
     const note = document.createElement("div");
-    note.textContent = `已采集 ${progress.parts?.length ?? 0} 个原始 BOM 零件`;
+    note.textContent = `清单 ${progress.parts?.length ?? 0} 项`;
     this.applyStyle(note, {
       fontSize: "12px",
       color: "#666",
@@ -506,7 +511,7 @@ export class RefreshPlanForm {
       fontWeight: "700",
     });
     const title = document.createElement("span");
-    title.textContent = "刷新模型执行计划";
+    title.textContent = this.titleText;
     header.appendChild(title);
 
     const closeBtn = document.createElement("button");

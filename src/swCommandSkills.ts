@@ -222,6 +222,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1077,
+    name: "导出BOM（外购）",
+    localizedName: "export_bom_purchased",
+    tooltip:
+      "仅导出外购件BOM到Excel（零件类别外购件，或名称/文档属性含外购的子装配体整行），输出「外购\\装配体名_外购.xlsx」",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1022,
     name: "导出BOM（钣金工程图）",
     localizedName: "export_bom_sheet_drawing",
@@ -248,7 +256,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "导出零件BOM（喷漆单位）",
     localizedName: "export_bom_paint_unit_parts",
     tooltip:
-      "全部零件纳入（含未标注喷漆件）；向量库标注的喷漆装配体只出装配体一行；子装配体标注「整机」时按整机分段写出；输出「钣金\\装配体名_零件BOM.xlsx」",
+      "全部零件纳入（含未标注喷漆件）；喷漆/外购/焊接/标注为装配体 的子装配体只出一行（标注为装配体时无子链接）；子装配体标注「整机」时按整机分段写出；输出「钣金\\装配体名_零件BOM.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -282,10 +290,10 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 1043,
-    name: "一键导出全部工程图（出图状态）",
+    name: "导出全部钣金工程图",
     localizedName: "part_drawing_bulk_drw2dwg",
     tooltip:
-      "先批量修正折弯K（asm2fix_bends 同源），再按 BOM 打开同名 SLDDRW 转 DWG，DWG 落在装配体侧钣金目录",
+      "仅 BOM 钣金件：打开同名 SLDDRW 转 DWG，DWG 落在装配体侧钣金目录（不含展开下料）",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
@@ -516,6 +524,32 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "标注为外购件",
     localizedName: "mark_purchased_part",
     tooltip: "将当前选中零件/子装配体标注为外购件（零件写拓扑库+文档属性；装配体写文档属性，零件 BOM 单独一行；右键）",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2031,
+    name: "标注为装配体",
+    localizedName: "mark_assembly_unit",
+    tooltip:
+      "将选中子装配体标注为装配体（文档属性「装配体类型」=装配体；零件 BOM 单独一行、不展开子件、不显示子链接；右键）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2032,
+    name: "清除装配体标注",
+    localizedName: "clear_assembly_unit",
+    tooltip: "清除选中子装配体的「装配体类型」=装配体标注（文档属性；右键）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
+    id: 2033,
+    name: "生成缩略图",
+    localizedName: "generate_part_thumbnail",
+    tooltip:
+      "等轴测居中 SaveBMP 截图并上传到缩略图库 part_thumbnails（单独给选中零件/子装配体；右键）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },

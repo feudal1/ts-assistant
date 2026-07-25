@@ -7,12 +7,16 @@ import { createRequire } from "node:module";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPartThumbnailPngByPartName } from "./thumbnailCloudDb.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.join(__dirname, "..");
 
 const SW_DATA_DIR = (process.env.SW_DATA_DIR ?? "E:\\my_data").trim() || "E:\\my_data";
+const THUMBNAIL_CLOUD_FALLBACK = process.env.THUMBNAIL_CLOUD_FALLBACK !== "0";
+const THUMBNAIL_PREFER_CLOUD = process.env.THUMBNAIL_PREFER_CLOUD !== "0";
+const THUMBNAIL_DISABLE_LOCAL = process.env.THUMBNAIL_DISABLE_LOCAL !== "0";
 
 export const PART_THUMBNAIL_STORE_DEFAULT_DB =
   process.env.PART_THUMBNAILS_DB_PATH || `${SW_DATA_DIR}\\part_thumbnails.db`;
@@ -69,52 +73,76 @@ function normalizePartPath(raw) {
 export async function readPartThumbnailStorePngByPartName(options) {
   const partName = normalizePartName(options?.partName);
   const partPath = normalizePartPath(options?.partPath);
-  const { db, dbPath } = await openDb(options?.dbPath);
-  if (!db) return null;
-  try {
-    const nameEsc = partName.replace(/'/g, "''");
-    const pathEsc = partPath.replace(/'/g, "''");
 
-    const where = [];
-    if (partPath) {
-      where.push(`part_path = '${pathEsc}' COLLATE NOCASE`);
+  // 1) 公网缓存优先命中（按用户要求：不要本地）
+  if (THUMBNAIL_PREFER_CLOUD && THUMBNAIL_CLOUD_FALLBACK && (partName || partPath)) {
+    try {
+      const cloud = await readPartThumbnailPngByPartName({ partName, partPath });
+      if (cloud && cloud.length > 0) return cloud;
+    } catch {
+      // 公网失败继续兜底
     }
-    if (partName) {
-      where.push(`part_name = '${nameEsc}' COLLATE NOCASE`);
-      const suffix = `%\\${nameEsc}.sldprt`;
-      where.push(
-        `(part_path LIKE '${suffix}' COLLATE NOCASE OR part_path LIKE '%\\${nameEsc}.SLDPRT' COLLATE NOCASE)`,
-      );
-    }
-    if (!where.length) return null;
-
-    const order = ["updated_at DESC, id DESC"];
-    if (partName) {
-      order.unshift(
-        `CASE WHEN part_name = '${nameEsc}' COLLATE NOCASE THEN 0 ELSE 1 END`,
-      );
-    }
-    if (partPath) {
-      order.unshift(
-        `CASE WHEN part_path = '${pathEsc}' COLLATE NOCASE THEN 0 ELSE 1 END`,
-      );
-    }
-
-    const sql =
-      `SELECT thumbnail_png FROM part_thumbnails
-       WHERE thumbnail_png IS NOT NULL
-         AND length(thumbnail_png) > 0
-         AND (${where.join(" OR ")})
-       ORDER BY ${order.join(", ")}
-       LIMIT 1`;
-    const result = db.exec(sql);
-    if (!result.length || !result[0].values.length) return null;
-    const raw = result[0].values[0][0];
-    if (!raw) return null;
-    if (raw instanceof Uint8Array) return Buffer.from(raw);
-    if (Array.isArray(raw)) return Buffer.from(raw);
-    return null;
-  } finally {
-    db.close();
   }
+
+  if (THUMBNAIL_DISABLE_LOCAL) return null;
+
+  // 2) 本地 SQLite（仅当显式允许时作为兜底）
+  const { db } = await openDb(options?.dbPath);
+  if (db) {
+    try {
+      const nameEsc = partName.replace(/'/g, "''");
+      const pathEsc = partPath.replace(/'/g, "''");
+
+      const where = [];
+      if (partPath) {
+        where.push(`part_path = '${pathEsc}' COLLATE NOCASE`);
+      }
+      if (partName) {
+        where.push(`part_name = '${nameEsc}' COLLATE NOCASE`);
+        const suffix = `%\\${nameEsc}.sldprt`;
+        where.push(
+          `(part_path LIKE '${suffix}' COLLATE NOCASE OR part_path LIKE '%\\${nameEsc}.SLDPRT' COLLATE NOCASE)`,
+        );
+      }
+      if (!where.length) return null;
+
+      const order = ["updated_at DESC, id DESC"];
+      if (partName) {
+        order.unshift(
+          `CASE WHEN part_name = '${nameEsc}' COLLATE NOCASE THEN 0 ELSE 1 END`,
+        );
+      }
+      if (partPath) {
+        order.unshift(
+          `CASE WHEN part_path = '${pathEsc}' COLLATE NOCASE THEN 0 ELSE 1 END`,
+        );
+      }
+
+      const sql =
+        `SELECT thumbnail_png FROM part_thumbnails
+         WHERE thumbnail_png IS NOT NULL
+           AND length(thumbnail_png) > 0
+           AND (${where.join(" OR ")})
+         ORDER BY ${order.join(", ")}
+         LIMIT 1`;
+      const result = db.exec(sql);
+      if (result.length && result[0].values.length) {
+        const raw = result[0].values[0][0];
+        if (raw instanceof Uint8Array) return Buffer.from(raw);
+        if (Array.isArray(raw)) return Buffer.from(raw);
+      }
+    } finally {
+      db.close();
+    }
+  }
+
+  // 3) 本地未命中且未优先公网时，回源公网缓存
+  if (!THUMBNAIL_PREFER_CLOUD && THUMBNAIL_CLOUD_FALLBACK && (partName || partPath)) {
+    try {
+      return await readPartThumbnailPngByPartName({ partName, partPath });
+    } catch {
+      // 公网兜底失败保持 null，不阻断流程
+    }
+  }
+  return null;
 }

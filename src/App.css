@@ -3789,6 +3789,23 @@ body.graph-image-modal-open .root-main {
   white-space: nowrap;
 }
 
+.vector-labels-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.vector-labels-delete-btn {
+  color: #c45656;
+  border-color: #f0b4b4;
+}
+
+.vector-labels-delete-btn:hover:not(:disabled) {
+  background: #fff1f0;
+  border-color: #e88;
+}
+
 .topology-registry-empty-cell {
   color: #c9cdd4;
   font-style: italic;

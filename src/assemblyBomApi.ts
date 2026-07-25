@@ -134,11 +134,15 @@ function assemblyBomThumbnailApiBase(): string {
 }
 
 /** 浏览器访问装配体刷新记录的缩略图（PNG） */
-export function getAssemblyBomThumbnailUrl(recordId: number, options?: { download?: boolean }): string {
+export function getAssemblyBomThumbnailUrl(
+  recordId: number,
+  options?: { assemblyPath?: string; download?: boolean },
+): string {
   const id = Math.floor(Number(recordId) || 0);
   if (id <= 0) return "";
   const u = new URL(assemblyBomThumbnailApiBase());
   u.searchParams.set("id", String(id));
+  if (options?.assemblyPath) u.searchParams.set("assemblyPath", options.assemblyPath);
   if (options?.download) u.searchParams.set("download", "1");
   return u.toString();
 }

@@ -2306,6 +2306,89 @@ ipcMain.handle("shell:copyFilesToClipboard", async (_e, filePaths: unknown) => {
   }
 });
 
+type DistributionBuildResult = {
+  success: boolean;
+  message: string;
+  zipPath?: string;
+};
+
+async function findLatestDistributionZip(repoRoot: string): Promise<string | undefined> {
+  const distDir = path.join(repoRoot, "distribution");
+  if (!existsSync(distDir)) {
+    return undefined;
+  }
+  const entries = await fs.readdir(distDir, { withFileTypes: true });
+  let latest: { name: string; mtimeMs: number } | null = null;
+  for (const entry of entries) {
+    if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== ".zip") {
+      continue;
+    }
+    const stat = await fs.stat(path.join(distDir, entry.name));
+    if (!latest || stat.mtimeMs > latest.mtimeMs) {
+      latest = { name: entry.name, mtimeMs: stat.mtimeMs };
+    }
+  }
+  return latest ? path.join(distDir, latest.name) : undefined;
+}
+
+function resolveBuildDistributionRoot(): string | undefined {
+  const candidates = [resolveRepoRoot(), path.resolve(resolveRepoRoot(), ".."), process.cwd()];
+  const seen = new Set<string>();
+  for (const root of candidates) {
+    const normalized = path.resolve(root);
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    if (existsSync(path.join(normalized, "build_distribution.ps1"))) {
+      return normalized;
+    }
+  }
+  return undefined;
+}
+
+async function buildDistributionAndCopy(): Promise<DistributionBuildResult> {
+  if (process.platform !== "win32") {
+    return { success: false, message: "仅 Windows 支持分发包构建" };
+  }
+  const repoRoot = resolveBuildDistributionRoot();
+  if (!repoRoot) {
+    return { success: false, message: "未找到 build_distribution.ps1" };
+  }
+  const scriptPath = path.join(repoRoot, "build_distribution.ps1");
+  let runOutput = "";
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-NoWait"],
+      {
+        cwd: repoRoot,
+        maxBuffer: 80 * 1024 * 1024,
+        windowsHide: true,
+      },
+    );
+    runOutput = joinOutput(stdout, stderr);
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { stdout?: string | Buffer; stderr?: string | Buffer };
+    return {
+      success: false,
+      message: err.message || "构建分发包失败",
+      ...(joinOutput(err.stdout, err.stderr) ? { zipPath: joinOutput(err.stdout, err.stderr) } : {}),
+    };
+  }
+  const zipPath = await findLatestDistributionZip(repoRoot);
+  if (!zipPath) {
+    return { success: false, message: "未找到生成的 ZIP 文件" };
+  }
+  try {
+    await copyFilesToClipboardWin([zipPath]);
+    return { success: true, message: "分发包已构建并复制到剪贴板", zipPath };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { success: false, message: `构建完成但复制到剪贴板失败：${msg}`, zipPath };
+  }
+}
+
+ipcMain.handle("distribution:build-and-copy", async () => buildDistributionAndCopy());
+
 ipcMain.handle("app-cache:read", async (_e, key: string) => {
   const filePath = appCacheFilePath(String(key));
   try {
