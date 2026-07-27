@@ -2548,6 +2548,20 @@ async function swApplyOptionalPartProps(partPath, partProps, onStepComplete, par
   return steps;
 }
 
+/** 单张新建工程图须在 SW 内弹窗；批量 asm2newdrw 除外。 */
+function isSingleNewDrwCommandName(commandName) {
+  const n = String(commandName ?? "")
+    .trim()
+    .toLowerCase();
+  return (
+    n === "newdrw" ||
+    n === "new_drw" ||
+    n === "new_drw_menu" ||
+    n === "new_drw_cnc" ||
+    n === "new_drw_cnc_menu"
+  );
+}
+
 async function swOpenThenExecuteCommand(documentPath, commandName) {
   const openRes = await postSwBridge({
     action: "open_document",
@@ -2562,8 +2576,16 @@ async function swOpenThenExecuteCommand(documentPath, commandName) {
       ...openRes,
     });
   }
+  const allowDialogs = isSingleNewDrwCommandName(commandName);
   const cmdRes = await postSwBridge(
-    { action: "execute_command", commandName, suppressUserDialogs: true },
+    allowDialogs
+      ? {
+          action: "execute_command",
+          commandName,
+          allowSolidWorksDialogs: true,
+          suppressUserDialogs: false,
+        }
+      : { action: "execute_command", commandName, suppressUserDialogs: true },
     600_000,
   );
   return JSON.stringify({
@@ -3503,11 +3525,22 @@ async function executeReActTool(name, argsRaw, toolProgress) {
       };
     }
     try {
-      const bridgeRes = await postSwBridge({
-        action: "execute_command",
-        commandName,
-        suppressUserDialogs: true,
-      }, 600_000);
+      const allowDialogs = isSingleNewDrwCommandName(commandName);
+      const bridgeRes = await postSwBridge(
+        allowDialogs
+          ? {
+              action: "execute_command",
+              commandName,
+              allowSolidWorksDialogs: true,
+              suppressUserDialogs: false,
+            }
+          : {
+              action: "execute_command",
+              commandName,
+              suppressUserDialogs: true,
+            },
+        600_000,
+      );
       return { toolContent: JSON.stringify(bridgeRes), sideEffects };
     } catch (err) {
       return {

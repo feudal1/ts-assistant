@@ -140,12 +140,61 @@ export function isSwBridgeAvailable(): boolean {
   return Boolean(getElectronApi()?.swCommandBridge || httpBridgeBase());
 }
 
-/** HTTP 桥默认抑制 SolidWorks 模态框；提示经 userMessages 回传 TS 展示 */
+/** 单张新建工程图命令：须在 SW 内弹窗（板厚/材质等）；批量 asm2newdrw 除外。 */
+const SINGLE_NEWDRW_COMMAND_KEYS = new Set([
+  "newdrw",
+  "new_drw",
+  "new_drw_menu",
+  "new_drw_cnc",
+  "new_drw_cnc_menu",
+]);
+
+const SINGLE_NEWDRW_TOOL_IDS = new Set([
+  "1004", // newdrw
+  "1005", // new_drw_cnc
+  "2001", // new_drw_menu
+  "2006", // new_drw_cnc_menu
+]);
+
+function isSingleNewDrwBridgePayload(body: SwCommandBridgePayload): boolean {
+  const action = String(body.action ?? "")
+    .trim()
+    .toLowerCase();
+  if (action === "execute_command" || action === "invoke_action") {
+    const n = String(
+      (body as { commandName?: string; actionName?: string }).commandName ??
+        (body as { actionName?: string }).actionName ??
+        "",
+    )
+      .trim()
+      .toLowerCase();
+    return SINGLE_NEWDRW_COMMAND_KEYS.has(n);
+  }
+  if (action === "call_tool") {
+    const t = String((body as { toolName?: string }).toolName ?? "")
+      .trim()
+      .toLowerCase();
+    const m = /^sw_cmd_(\d+)$/.exec(t);
+    return Boolean(m && SINGLE_NEWDRW_TOOL_IDS.has(m[1]!));
+  }
+  return false;
+}
+
+/**
+ * HTTP 桥默认抑制 SolidWorks 模态框；提示经 userMessages 回传 TS 展示。
+ * 例外：单张 newdrw 须弹窗（改为不锈钢 / 改铁板厚等）；批量 asm2newdrw 仍抑制并由 C# 写蓝底状态。
+ */
 function withBridgeDialogDefaults(
   body: SwCommandBridgePayload,
 ): SwCommandBridgePayload {
   if (body.allowSolidWorksDialogs === true) {
-    return body;
+    return { ...body, suppressUserDialogs: false };
+  }
+  if (body.allowSolidWorksDialogs === false) {
+    return { ...body, suppressUserDialogs: true };
+  }
+  if (isSingleNewDrwBridgePayload(body)) {
+    return { ...body, allowSolidWorksDialogs: true, suppressUserDialogs: false };
   }
   return { ...body, suppressUserDialogs: true };
 }
