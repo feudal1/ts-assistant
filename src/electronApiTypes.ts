@@ -184,6 +184,11 @@ export type SwCommandBridgeResult = {
   resolvedPartPath?: string;
   /** query_current_part_category_type：零件文件名（无扩展名） */
   resolvedPartName?: string;
+  /** apply_fixed_beam_equations：需打开 AI 尺寸映射 */
+  needsDimensionMapping?: boolean;
+  /** apply_fixed_beam_equations：dimension / equation */
+  fixedBeamApplyMode?: string;
+  fixedBeamEquationUpdates?: unknown[];
   /** 桥接抑制 SW 弹窗时收集的提示，由 TS 端 toast 展示 */
   userMessages?: string[];
   /** read_refresh_plan_progress：刷新模型 plan 窗口进度 */

@@ -33,8 +33,13 @@ export interface RefreshPlanProgress {
 
 /**
  * 刷新模型执行计划弹窗：列出 BOM 零件及每个阶段的状态灯，轮询后端进度 JSON。
+ *
+ * 只接受「本会话」进度：`startedAt` 须接近弹窗打开时间，避免把上一次已完成的 JSON 当成本次显示。
  */
 export class RefreshPlanForm {
+  /** SW 可能先 TryStart 再通知前端弹窗；允许会话开始略早于 openedAt。 */
+  private static readonly SESSION_SLACK_MS = 15000;
+
   private overlay?: HTMLDivElement;
   private dialog?: HTMLDivElement;
   private statusLabel?: HTMLDivElement;
@@ -48,6 +53,7 @@ export class RefreshPlanForm {
   private openedAt = 0;
   private selectedStageName?: string;
   private readonly titleText: string;
+  private boundCloseHandler?: () => void;
 
   constructor(titleText = "刷新模型执行计划") {
     this.titleText = titleText;
@@ -65,13 +71,19 @@ export class RefreshPlanForm {
     this.isRunning = true;
     this.cancelRequested = false;
     this.openedAt = Date.now();
+    this.selectedStageName = undefined;
     this.statusLabel = this.dialog?.querySelector('[data-role="status"]') as HTMLDivElement | undefined;
     this.closeButton = this.dialog?.querySelector('[data-role="close"]') as HTMLButtonElement | undefined;
     if (this.closeButton) {
       this.closeButton.textContent = "取消";
       this.closeButton.disabled = false;
-      this.closeButton.addEventListener("click", () => this.handleCloseOrCancel());
+      if (this.boundCloseHandler) {
+        this.closeButton.removeEventListener("click", this.boundCloseHandler);
+      }
+      this.boundCloseHandler = () => this.handleCloseOrCancel();
+      this.closeButton.addEventListener("click", this.boundCloseHandler);
     }
+    this.renderWaiting();
     this.startPolling();
   }
 
@@ -98,8 +110,49 @@ export class RefreshPlanForm {
   }
 
   private startPolling(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
     void this.poll();
     this.timer = setInterval(() => void this.poll(), 800);
+  }
+
+  /** 是否属于本次弹窗对应的刷新会话（忽略上一次已完成的落盘 JSON）。 */
+  private isCurrentSession(progress: RefreshPlanProgress): boolean {
+    const startedAt = typeof progress.startedAt === "number" ? progress.startedAt : 0;
+    if (startedAt <= 0) {
+      return false;
+    }
+    // 会话须在弹窗打开前后的宽松窗口内启动（允许 SW 先 TryStart）
+    if (startedAt < this.openedAt - RefreshPlanForm.SESSION_SLACK_MS) {
+      return false;
+    }
+    // 打开弹窗前就已经 Finished 的是上一轮结果，等本次 TryStart 再显示
+    if (progress.finished && progress.updatedAt < this.openedAt) {
+      return false;
+    }
+    return true;
+  }
+
+  private renderWaiting(): void {
+    if (this.statusLabel) {
+      this.statusLabel.textContent = "等待中…";
+    }
+    if (this.leftPane) {
+      this.leftPane.innerHTML = "";
+      const note = document.createElement("div");
+      note.textContent = "正在等待本次刷新进度…";
+      this.applyStyle(note, { fontSize: "13px", color: "#666" });
+      this.leftPane.appendChild(note);
+    }
+    if (this.rightPane) {
+      this.rightPane.innerHTML = "";
+    }
+    if (this.closeButton) {
+      this.closeButton.textContent = "取消";
+      this.closeButton.disabled = false;
+    }
   }
 
   private async poll(): Promise<void> {
@@ -112,8 +165,8 @@ export class RefreshPlanForm {
         { userInitiated: true },
       );
       const progress = (res.progress ?? undefined) as RefreshPlanProgress | undefined;
-      // 放宽为打开弹窗前后 60 秒内产生/更新的进度，避免 SW 端先开始后 TS 端才弹出窗口导致错过
-      if (progress && progress.updatedAt >= this.openedAt - 60000) {
+      // 用 startedAt（会话起点）而非 updatedAt，避免把上一轮「已完成」误当成当前进度
+      if (progress && this.isCurrentSession(progress)) {
         this.render(progress);
         if (progress.finished && this.timer) {
           clearInterval(this.timer);

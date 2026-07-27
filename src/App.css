@@ -1081,6 +1081,24 @@ html.detached-window-orb #root {
   background: #fff1f0;
 }
 
+.part-status-table tbody tr.part-row--plate-thickness {
+  background: #e8f3ff;
+}
+
+.part-status-table tbody tr.part-row--plate-thickness:hover,
+.part-status-table tbody tr.part-row--plate-thickness.part-row--selectable:hover {
+  background: #d6e8ff;
+}
+
+.part-status-table tbody tr.part-row--plate-thickness.part-row--active,
+.part-status-table tbody tr.part-row--plate-thickness.part-row--marked.part-row--active {
+  background: #b8d7ff;
+}
+
+.part-status-table tbody tr.part-row--plate-thickness.part-row--marked {
+  background: #e8f3ff;
+}
+
 .part-check-error-badge {
   display: inline-block;
   padding: 2px 8px;
@@ -1102,8 +1120,26 @@ html.detached-window-orb #root {
   text-decoration: underline;
 }
 
+.part-check-error-badge--plate-thickness {
+  background: #e8f3ff;
+  color: #1664ff;
+  border: 1px solid #91caff;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.part-check-error-badge--plate-thickness:hover {
+  filter: brightness(0.97);
+  text-decoration: underline;
+}
+
 .part-check-error-modal {
   width: min(92vw, 640px);
+}
+
+.part-check-error-modal--plate-thickness {
+  border-color: #91caff;
 }
 
 .part-check-error-modal-body {
@@ -1118,6 +1154,12 @@ html.detached-window-orb #root {
   background: #fff7f6;
   border: 1px solid #ffccc7;
   border-radius: 8px;
+}
+
+.part-check-error-modal-body--plate-thickness {
+  background: #e8f3ff;
+  border: 1px solid #91caff;
+  color: #0b3d91;
 }
 
 .part-mark-toggle {

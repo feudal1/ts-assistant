@@ -115,6 +115,11 @@ function rowHasCheckError(r: PartDrawingRow): boolean {
   return (r.checkError ?? "").trim().length > 0;
 }
 
+/** 批量 newdrw 板厚对不上：出图状态用蓝底展示（与 C# PlateThicknessMismatchStatusPrefix 对齐）。 */
+function isPlateThicknessMismatchCheckError(checkError: string): boolean {
+  return checkError.trim().startsWith("板厚对不上") || checkError.includes("板厚对不上");
+}
+
 type DiskReadApi = {
   readTextFile: (path: string) => Promise<string>;
   getPath: (name: "appData") => Promise<string>;
@@ -230,6 +235,8 @@ export default function PartDrawingStatusPage() {
     partName: string;
     checkError: string;
   } | null>(null);
+  const checkErrorDetailIsPlateThickness =
+    !!checkErrorDetail && isPlateThicknessMismatchCheckError(checkErrorDetail.checkError);
   /** 「批量入库 / 出库」二次确认：列出将变更的零件与数量，等待用户确认 */
   const [changePreview, setChangePreview] = useState<{
     direction: "inbound" | "outbound";
@@ -248,9 +255,18 @@ export default function PartDrawingStatusPage() {
   const updatedAtRef = useRef<number | null>(null);
   const activeRefreshPlanRef = useRef<RefreshPlanForm | null>(null);
 
+  const openRefreshPlanForm = useCallback((title: string) => {
+    // 重新刷新时必须关掉上一轮弹窗并新建，否则会一直停在「已完成」且不再轮询
+    activeRefreshPlanRef.current?.close();
+    activeRefreshPlanRef.current = null;
+    const form = new RefreshPlanForm(title);
+    form.show();
+    activeRefreshPlanRef.current = form;
+    return form;
+  }, []);
+
   useEffect(() => {
     const onToolbarRefresh = (ev: Event) => {
-      if (activeRefreshPlanRef.current?.isOpen) return;
       const detail = String((ev as CustomEvent).detail ?? "");
       const baseName = detail.split("|")[0];
       const title =
@@ -259,13 +275,11 @@ export default function PartDrawingStatusPage() {
           : baseName === "part_drawing_bulk_drw2dwg"
             ? "导出全部钣金工程图执行计划"
             : "刷新模型执行计划";
-      const form = new RefreshPlanForm(title);
-      form.show();
-      activeRefreshPlanRef.current = form;
+      openRefreshPlanForm(title);
     };
     window.addEventListener(SW_TOOLBAR_REFRESH_MODEL, onToolbarRefresh);
     return () => window.removeEventListener(SW_TOOLBAR_REFRESH_MODEL, onToolbarRefresh);
-  }, []);
+  }, [openRefreshPlanForm]);
 
   const showToast = useCallback((msg: string, kind?: "info" | "success" | "error") => {
     if (kind) {
@@ -664,17 +678,14 @@ export default function PartDrawingStatusPage() {
       );
       return;
     }
-    const planForm = new RefreshPlanForm();
-    planForm.show();
+    const planForm = openRefreshPlanForm("刷新模型执行计划");
     setLoading(true);
     setBridgeHint("正在通过插件刷新 BOM 与流程…");
     let succeeded = false;
     try {
+      // 不传页面缓存的 assemblyPath：以 SW 当前活动装配体为准，避免上次子装配体结果把上一级总装拽回去
       const res = await swBridgeRequest(
-        {
-          action: "refresh_model_and_workflow",
-          assemblyPath: assemblyPath.trim() || undefined,
-        },
+        { action: "refresh_model_and_workflow" },
         { userInitiated: true },
       );
       if (!res.success) {
@@ -700,10 +711,13 @@ export default function PartDrawingStatusPage() {
     } finally {
       if (succeeded) {
         planForm.close();
+        if (activeRefreshPlanRef.current === planForm) {
+          activeRefreshPlanRef.current = null;
+        }
       }
       setLoading(false);
     }
-  }, [assemblyPath, showToast]);
+  }, [showToast, openRefreshPlanForm]);
 
   const runExportAssemblyRecords = useCallback(async () => {
     const api = getElectronApi();
@@ -752,12 +766,10 @@ export default function PartDrawingStatusPage() {
         );
         return;
       }
-      if ((kind === "newdrw" || kind === "drw") && !activeRefreshPlanRef.current?.isOpen) {
+      if (kind === "newdrw" || kind === "drw") {
         const title =
           kind === "newdrw" ? "钣金批量 newdrw 执行计划" : "导出全部钣金工程图执行计划";
-        const planForm = new RefreshPlanForm(title);
-        planForm.show();
-        activeRefreshPlanRef.current = planForm;
+        openRefreshPlanForm(title);
       }
       setBulkExportKind(kind);
       setBridgeHint(busyHint);
@@ -814,7 +826,7 @@ export default function PartDrawingStatusPage() {
         setBulkExportKind(null);
       }
     },
-    [showToast, assemblyPath, reloadSnapshotFromPluginJson],
+    [showToast, assemblyPath, reloadSnapshotFromPluginJson, openRefreshPlanForm],
   );
 
   /** 与 SolidWorks 菜单「装配体批量检查展开」(asm2check) 同源：执行后只读落盘 JSON 刷新表格，避免再跑一遍刷新。 */
@@ -1189,7 +1201,8 @@ export default function PartDrawingStatusPage() {
             STEP 是否生成判断已出图（需手动点「一键导出管件 STEP」或插件「导出STEP（方管）」）；「机加件」按装配体侧「钣金\CNC」或「机加」目录下工程图
             DWG 判断（与 drw2dwg / 机加 BOM 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
             XML（钣金/管件/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
-            同源，K 因子等问题标红对应行并在「错误」列显示「有错误」（点击查看详情）。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
+            同源，K 因子等问题标红对应行并在「错误」列显示「有错误」（点击查看详情）。钣金批量 newdrw
+            遇板厚对不上时不中止，继续出图，并在「错误」列以蓝底显示「板厚对不上」。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
             板厚写回各钣金件默认与折弯；「导出全部钣金工程图」仅将 BOM 钣金件同名 SLDDRW 转 DWG（不含展开下料，也不再前置修正折弯K）。「导出BOM（方管/机加/钣金工程图/钣金下料/喷漆）」与插件命令 1021/1061/1022/1044/1045 一致；「导出零件BOM」与喷漆 BOM 逐项对应（喷漆装配体不展开子件，1063），尺寸为包围盒，机加件与外购件默认纳入。
           </div>
         </div>
@@ -1548,6 +1561,9 @@ export default function PartDrawingStatusPage() {
                 ) : (
                   filteredRows.map((r, i) => {
                     const hasCheckError = rowHasCheckError(r);
+                    const checkErrorText = (r.checkError ?? "").trim();
+                    const isPlateThicknessMismatch =
+                      hasCheckError && isPlateThicknessMismatchCheckError(checkErrorText);
                     return (
                     <tr
                       key={`${r.partName}-${r.partPath ?? ""}-${i}`}
@@ -1556,7 +1572,11 @@ export default function PartDrawingStatusPage() {
                           isSwBridgeAvailable() ? "part-row--selectable" : "",
                           activeRowIndex === i ? "part-row--active" : "",
                           r.marked ? "part-row--marked" : "",
-                          hasCheckError ? "part-row--error" : "",
+                          hasCheckError
+                            ? isPlateThicknessMismatch
+                              ? "part-row--plate-thickness"
+                              : "part-row--error"
+                            : "",
                         ]
                           .filter(Boolean)
                           .join(" ") || undefined
@@ -1649,17 +1669,25 @@ export default function PartDrawingStatusPage() {
                         {hasCheckError ? (
                           <button
                             type="button"
-                            className="part-check-error-badge part-check-error-badge--has"
-                            title="查看检查错误详情"
+                            className={
+                              isPlateThicknessMismatch
+                                ? "part-check-error-badge part-check-error-badge--plate-thickness"
+                                : "part-check-error-badge part-check-error-badge--has"
+                            }
+                            title={
+                              isPlateThicknessMismatch
+                                ? "查看板厚对不上详情"
+                                : "查看检查错误详情"
+                            }
                             onClick={(e) => {
                               e.stopPropagation();
                               setCheckErrorDetail({
                                 partName: r.partName,
-                                checkError: (r.checkError ?? "").trim(),
+                                checkError: checkErrorText,
                               });
                             }}
                           >
-                            有错误
+                            {isPlateThicknessMismatch ? "板厚对不上" : "有错误"}
                           </button>
                         ) : (
                           <span className="part-check-error-badge toolbar-muted">—</span>
@@ -1683,13 +1711,17 @@ export default function PartDrawingStatusPage() {
           aria-labelledby="part-check-error-title"
         >
           <div
-            className="workflow-excel-preview-panel part-check-error-modal"
+            className={
+              checkErrorDetailIsPlateThickness
+                ? "workflow-excel-preview-panel part-check-error-modal part-check-error-modal--plate-thickness"
+                : "workflow-excel-preview-panel part-check-error-modal"
+            }
             onClick={(e) => e.stopPropagation()}
           >
             <div className="workflow-excel-preview-header">
               <div>
                 <div id="part-check-error-title" style={{ fontWeight: 700 }}>
-                  检查错误
+                  {checkErrorDetailIsPlateThickness ? "板厚对不上" : "检查错误"}
                 </div>
                 <div className="toolbar-muted" style={{ marginTop: 4 }}>
                   {checkErrorDetail.partName}
@@ -1703,7 +1735,15 @@ export default function PartDrawingStatusPage() {
                 关闭
               </button>
             </div>
-            <div className="part-check-error-modal-body">{checkErrorDetail.checkError}</div>
+            <div
+              className={
+                checkErrorDetailIsPlateThickness
+                  ? "part-check-error-modal-body part-check-error-modal-body--plate-thickness"
+                  : "part-check-error-modal-body"
+              }
+            >
+              {checkErrorDetail.checkError}
+            </div>
           </div>
         </div>
       ) : null}
