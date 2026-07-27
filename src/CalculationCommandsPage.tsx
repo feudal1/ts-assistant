@@ -59,9 +59,9 @@ function ApplyUpdatesTable({ updates }: { updates: EquationUpdateRow[] }) {
 
 export default function CalculationCommandsPage() {
   const [toothKey, setToothKey] = useState<"all" | "11" | "14">("all");
-  const [centerDistance, setCenterDistance] = useState("63.2");
+  const [centerDistance, setCenterDistance] = useState("95");
   const [designLength, setDesignLength] = useState("1700");
-  const [partKeyword, setPartKeyword] = useState("固定梁");
+  const [partKeyword, setPartKeyword] = useState("");
   const [documentPath, setDocumentPath] = useState("");
   const [partCandidates, setPartCandidates] = useState<{ path: string; name: string }[]>([]);
   const [mappingOpen, setMappingOpen] = useState(false);
@@ -121,7 +121,8 @@ export default function CalculationCommandsPage() {
       const listRes = await swBridgeRequest(
         {
           action: "list_fixed_beam_parts",
-          keyword: partKeyword.trim() || "固定梁",
+          // 空关键字 → 固定梁 + 链条护板，供下拉选择（一次只应用到所选那一个）
+          keyword: partKeyword.trim(),
         } as any,
         { userInitiated: true },
       );
@@ -130,6 +131,9 @@ export default function CalculationCommandsPage() {
         | undefined;
       if (candidates && candidates.length > 0) {
         setPartCandidates(candidates);
+        if (candidates.length === 1) {
+          setDocumentPath(candidates[0].path);
+        }
       }
     } catch (e) {
       setResult({
@@ -170,21 +174,38 @@ export default function CalculationCommandsPage() {
         if (docPath) {
           payload.documentPath = docPath;
         } else {
-          payload.keyword = partKeyword.trim() || "固定梁";
+          // 空关键字列出固定梁+链条护板供选择；有选中路径时只改那一个
+          const kw = partKeyword.trim();
+          if (kw) {
+            payload.keyword = kw;
+          }
         }
         const res = await swBridgeRequest(payload as any, { userInitiated: true });
         setApplyResult(res);
         const candidates = (res as any).data?.fixedBeamPartCandidates as { path: string; name: string }[] | undefined;
         if (candidates && candidates.length > 0) {
           setPartCandidates(candidates);
+          if (candidates.length === 1) {
+            setDocumentPath(candidates[0].path);
+          }
         }
 
         const msg = (res.message ?? "").toString();
-        if (!res.success && msg.includes("缺少方程式变量")) {
+        const needsMapping =
+          !res.success &&
+          (((res as any).needsDimensionMapping as boolean | undefined) === true ||
+            msg.includes("缺少尺寸映射") ||
+            msg.includes("缺少方程式变量") ||
+            msg.includes("没有全局变量方程式"));
+        if (needsMapping) {
           const resolvedPartName = ((res as any).resolvedPartName as string | undefined) ?? "";
           const resolvedPartPath = ((res as any).resolvedPartPath as string | undefined) ?? "";
           const targetPath = documentPath.trim() || resolvedPartPath;
-          const fileName = targetPath.split(/[/\\\\]/).pop()?.replace(/\.sldprt$/i, "");
+          if (!targetPath) {
+            // 还没定位到零件，等用户选零件后再开映射
+            return;
+          }
+          const fileName = targetPath.split(/[/\\]/).pop()?.replace(/\.sldprt$/i, "");
           setMappingPartIdentifier(resolvedPartName || fileName || partKeyword.trim() || "固定梁");
           setMappingDocumentPath(targetPath);
           setMappingExpected({
@@ -419,8 +440,9 @@ export default function CalculationCommandsPage() {
             type="text"
             value={partKeyword}
             onChange={(e) => setPartKeyword(e.target.value)}
-            placeholder="固定梁"
-            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 120 }}
+            placeholder="留空列出固定梁与链条护板"
+            title="留空：下拉同时列出固定梁和链条护板，选中一个再应用。可只填「固定梁」或「链条护板」过滤"
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 160 }}
           />
         </label>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
@@ -476,7 +498,7 @@ export default function CalculationCommandsPage() {
         <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
           {partCandidates.length > 0 ? (
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-              选择固定梁零件
+              选择零件（固定梁/链条护板）
               <select
                 value={documentPath}
                 onChange={(e) => handleSelectPart(e.target.value)}
@@ -568,6 +590,9 @@ export default function CalculationCommandsPage() {
         >
           <strong>{applyResult.success ? "应用成功" : "应用失败"}</strong>
           <div style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{applyResult.message}</div>
+          {!applyResult.success && mappingOpen ? (
+            <div style={{ marginTop: 6, color: "#86909c" }}>未找到齐备的尺寸名/方程式，已打开下方 AI 尺寸映射供选择后应用。</div>
+          ) : null}
         </div>
       ) : null}
 
