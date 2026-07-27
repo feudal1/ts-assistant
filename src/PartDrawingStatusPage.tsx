@@ -575,11 +575,12 @@ export default function PartDrawingStatusPage() {
           return;
         }
 
-        // 2. 再执行右键 newdrw（2001 new_drw_menu）
+        // 2. 再执行右键 newdrw（2001 new_drw_menu）；单张须弹窗（板厚/材质），勿抑制
         const res = await swBridgeRequest(
           {
             action: "execute_command",
             commandName: "new_drw_menu",
+            allowSolidWorksDialogs: true,
           },
           { userInitiated: true },
         );
