@@ -2845,7 +2845,7 @@ ipcMain.handle(
         { header: "零件名称", key: "partName", width: 36 },
         { header: "零件类型", key: "partType", width: 12 },
         { header: "展开尺寸", key: "dimension", width: 16 },
-        { header: "工程图", key: "engineeringDrawing", width: 12 },
+        { header: "DWG", key: "engineeringDrawing", width: 12 },
         { header: "SLDDRW", key: "hasSlddrw", width: 12 },
         { header: "展开", key: "expanded", width: 12 },
         { header: "数量", key: "quantity", width: 10 },

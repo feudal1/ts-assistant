@@ -256,7 +256,11 @@ export default function PartDrawingStatusPage() {
   const activeRefreshPlanRef = useRef<RefreshPlanForm | null>(null);
 
   const openRefreshPlanForm = useCallback((title: string) => {
-    // 重新刷新时必须关掉上一轮弹窗并新建，否则会一直停在「已完成」且不再轮询
+    // 同一次运行中工具栏入队会再次触发本事件：已有弹窗则复用，避免重置 openedAt 后轮询匹配失败
+    const existing = activeRefreshPlanRef.current;
+    if (existing && existing.isOpen && existing.isRunning) {
+      return existing;
+    }
     activeRefreshPlanRef.current?.close();
     activeRefreshPlanRef.current = null;
     const form = new RefreshPlanForm(title);
@@ -1196,11 +1200,11 @@ export default function PartDrawingStatusPage() {
           <div style={{ fontWeight: 700, marginBottom: 4 }}>零件出图状态</div>
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
             与插件同源：从装配体 BOM
-            采集工程图与展开状态。「SLDDRW」列检查零件同目录是否存在同名 <code>.slddrw</code>；「工程图」列为 DWG/STEP
-            等导出是否完成。本页一键导出时展开与工程图 DWG 落在装配体侧「钣金\…」；在
-            SolidWorks 工具栏单独执行 exportdwg / drw2dwg 时落在各零件目录。BOM 类别为「管件」的零件按装配体侧「方管」目录下
-            STEP 是否生成判断已出图（需手动点「一键导出管件 STEP」或插件「导出STEP（方管）」）；「机加件」按装配体侧「钣金\CNC」或「机加」目录下工程图
-            DWG 判断（与 drw2dwg / 机加 BOM 一致）。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
+            采集 SLDDRW / DWG 与展开状态。「SLDDRW」列检查零件同目录是否存在同名 <code>.slddrw</code>；「DWG」列扫描装配体文件夹下「钣金\工程图|CNC|焊接」或「机加」等目录（不认零件目录下的
+            DWG）。本页一键导出时展开与工程图 DWG 落在装配体侧「钣金\…」；在 SolidWorks
+            工具栏单独执行 exportdwg / drw2dwg 时仍可能落在各零件目录，但本页状态不以零件侧为准。BOM 类别为「管件」的零件按装配体侧「方管」目录下
+            STEP 是否生成判断已出图（需手动点「一键导出管件 STEP」或插件「导出STEP（方管）」）；「机加件」按装配体侧「钣金\CNC」或「机加」目录下
+            DWG 判断。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
             XML（钣金/管件/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
             同源，K 因子等问题标红对应行并在「错误」列显示「有错误」（点击查看详情）。钣金批量 newdrw
             遇板厚对不上时不中止，继续出图，并在「错误」列以蓝底显示「板厚对不上」。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
@@ -1546,7 +1550,7 @@ export default function PartDrawingStatusPage() {
                   <th>零件类型</th>
                   <th>展开尺寸</th>
                   <th title="点击执行 newdrw（已有 SLDDRW 时打开并更新工程图）">SLDDRW</th>
-                  <th>工程图</th>
+                  <th title="扫描装配体侧「钣金\…」下是否已有同名 DWG（不认零件目录）">DWG</th>
                   <th>展开</th>
                   <th>数量</th>
                   <th>错误</th>
