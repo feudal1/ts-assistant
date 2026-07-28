@@ -248,7 +248,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     name: "导出喷漆bom",
     localizedName: "export_bom_assembly_hierarchical",
     tooltip:
-      "首行当前装配体名称；其下递归列出喷漆件：钣金非不锈钢默认纳入，装配体需向量库标注（标注后不展开子项）；未标注子装配体继续向下找；输出「钣金\\装配体名_喷漆.xlsx」",
+      "按缩进 BOM 筛选喷漆件：钣金非不锈钢默认纳入；整件喷漆装配体与名称带「焊接」的装配体保留一行并跳过子项；未标注子装配体继续向下找；输出「钣金\\装配体名_喷漆.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
