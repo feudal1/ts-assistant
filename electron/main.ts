@@ -3748,25 +3748,35 @@ function loadProductionStatuses(db: SqlJsDatabase, exportId: number): Map<string
 async function readExcelMatrixFromFile(filePath: string): Promise<string[][]> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(filePath);
-  const ws = wb.worksheets[0];
-  if (!ws) {
-    return [];
-  }
-  const matrix: string[][] = [];
-  ws.eachRow({ includeEmpty: true }, (row) => {
-    const cells: string[] = [];
-    row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-      while (cells.length < colNumber - 1) {
-        cells.push("");
-      }
-      cells[colNumber - 1] = excelCellToDisplayText(cell.value);
+  // 优先含「零件号」表头的 sheet（跳过零件 BOM 的「目录」页）
+  const matrices: string[][][] = [];
+  for (const ws of wb.worksheets) {
+    const matrix: string[][] = [];
+    ws.eachRow({ includeEmpty: true }, (row) => {
+      const cells: string[] = [];
+      row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        while (cells.length < colNumber - 1) {
+          cells.push("");
+        }
+        cells[colNumber - 1] = excelCellToDisplayText(cell.value);
+      });
+      matrix.push(cells);
     });
-    matrix.push(cells);
-  });
-  while (matrix.length > 0 && matrix[matrix.length - 1]!.every((cell) => !cell.trim())) {
-    matrix.pop();
+    while (matrix.length > 0 && matrix[matrix.length - 1]!.every((cell) => !cell.trim())) {
+      matrix.pop();
+    }
+    if (matrix.length) matrices.push(matrix);
   }
-  return matrix;
+  if (!matrices.length) return [];
+  const withPartHeader = matrices.find((m) =>
+    m.slice(0, 8).some((row) =>
+      row.some((cell) => {
+        const h = String(cell ?? "").trim().replace(/\s+/g, "");
+        return h === "零件号" || h === "零件名称" || h === "零件名";
+      }),
+    ),
+  );
+  return withPartHeader ?? matrices[0]!;
 }
 
 function upsertBomExportHeader(
@@ -3923,14 +3933,40 @@ function queryBomWorkflowDetailInDb(
   excelPaths: string[],
   exportTypes: readonly string[],
 ): { export: BomWorkflowExport; items: BomWorkflowItem[] } | null {
-  for (const exportType of exportTypes) {
-    const exp = readBomExportByAssemblyPath(db, assemblyPath, exportType);
-    if (!exp) {
-      continue;
-    }
-    const items = readBomItemsByExportId(db, exp.id);
-    if (items.length > 0) {
-      return { export: exp, items };
+  // 优先「喷漆单位零件BOM」，再按导出时间；避免较新的「喷漆」盖住零件 BOM
+  if (assemblyPath.trim() && exportTypes.length > 0) {
+    const asm = assemblyPath.replace(/'/g, "''");
+    const typeList = exportTypes
+      .map((t) => `'${String(t ?? "").trim().replace(/'/g, "''").toLowerCase()}'`)
+      .filter((t) => t !== "''")
+      .join(", ");
+    const typeOrder = exportTypes
+      .map((t, i) => `WHEN lower(export_type) = '${String(t ?? "").trim().replace(/'/g, "''").toLowerCase()}' THEN ${i}`)
+      .join(" ");
+    if (typeList) {
+      const result = db.exec(
+        `SELECT id, assembly_path, export_type, excel_path, assembly_display_name, exported_at
+         FROM bom_exports
+         WHERE lower(assembly_path) = lower('${asm}')
+           AND lower(export_type) IN (${typeList})
+         ORDER BY CASE ${typeOrder} ELSE 99 END, exported_at DESC, id DESC
+         LIMIT 1`,
+      );
+      if (result.length && result[0]?.values.length) {
+        const v = result[0].values[0] as unknown[];
+        const exp: BomWorkflowExport = {
+          id: Number(v[0] ?? 0),
+          assemblyPath: String(v[1] ?? ""),
+          exportType: String(v[2] ?? ""),
+          excelPath: String(v[3] ?? ""),
+          assemblyDisplayName: String(v[4] ?? ""),
+          exportedAt: String(v[5] ?? ""),
+        };
+        const items = readBomItemsByExportId(db, exp.id);
+        if (items.length > 0) {
+          return { export: exp, items };
+        }
+      }
     }
   }
 

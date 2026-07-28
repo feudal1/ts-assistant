@@ -50,6 +50,8 @@ export type AssemblyBomDetail = {
   excelPath: string;
   export: BomWorkflowExport | null;
   items: BomWorkflowItem[];
+  /** 与零件 BOM Excel 一致的分页（目录 + 各整机） */
+  pages?: Array<{ name: string; items: BomWorkflowItem[] }>;
   partFileRows: AssemblyPartFileRow[];
   message: string;
 };
@@ -85,12 +87,30 @@ export function isPaintBomExportType(exportType: string): boolean {
   return (PAINT_BOM_EXPORT_TYPES as readonly string[]).includes(exportType.trim());
 }
 
+export function isPartBomExportType(exportType: string): boolean {
+  return String(exportType ?? "").trim() === "喷漆单位零件BOM";
+}
+
+/** 列表/详情展示用：喷漆单位零件BOM → 零件 BOM */
+export function formatAssemblyBomExportTypeLabel(exportType: string): string {
+  const t = String(exportType ?? "").trim();
+  if (t === "喷漆单位零件BOM") return "零件 BOM";
+  if (t === "喷漆" || t === "装配体层级表") return "喷漆 BOM";
+  return t || "BOM";
+}
+
 export function inferExportTypeFromExcelPath(excelPath: string): PaintBomExportType {
   const name = excelPath.trim().toLowerCase();
   if (name.includes("_零件bom.xlsx") || name.includes("_零件bom.xls")) {
     return "喷漆单位零件BOM";
   }
   return "喷漆";
+}
+
+function predictExcelPathForExportType(assemblyPath: string, exportType?: string): string {
+  return isPartBomExportType(exportType ?? "")
+    ? predictPaintUnitBomExcelPath(assemblyPath)
+    : predictPaintBomExcelPath(assemblyPath);
 }
 
 function pathsEqual(a: string, b: string): boolean {
@@ -215,12 +235,14 @@ async function queryAssemblyBomListViaChatProxy(
 async function queryAssemblyBomDetailViaChatProxy(
   assemblyPath: string,
   preferredExcelPath?: string,
+  preferredExportType?: string,
 ): Promise<BomWorkflowQueryResult | null> {
   if (typeof window === "undefined") return null;
   try {
     const u = new URL(`${getChatProxyOrigin()}${ASSEMBLY_BOM_DETAIL_API_PATH}`);
     u.searchParams.set("assemblyPath", assemblyPath);
     if (preferredExcelPath) u.searchParams.set("paintExcelPath", preferredExcelPath);
+    if (preferredExportType) u.searchParams.set("paintExportType", preferredExportType);
     const res = await fetch(u.toString());
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -232,6 +254,7 @@ async function queryAssemblyBomDetailViaChatProxy(
       excelPath?: string;
       export?: BomWorkflowExport | null;
       items?: BomWorkflowItem[];
+      pages?: Array<{ name: string; items: BomWorkflowItem[] }>;
       partFileRows?: AssemblyPartFileRow[];
       dbPath?: string;
     };
@@ -243,6 +266,7 @@ async function queryAssemblyBomDetailViaChatProxy(
       message: data.message || `共 ${data.items.length} 条 BOM 明细`,
       export: data.export ?? null,
       items: data.items,
+      pages: data.pages,
     };
   } catch {
     return null;
@@ -277,6 +301,7 @@ async function syncAssemblyBomFromExcelViaChatProxy(options: {
       message?: string;
       export?: BomWorkflowExport | null;
       items?: BomWorkflowItem[];
+      pages?: Array<{ name: string; items: BomWorkflowItem[] }>;
     };
     if (!data.items) {
       return { success: data.success !== false, message: data.message || "" };
@@ -286,6 +311,7 @@ async function syncAssemblyBomFromExcelViaChatProxy(options: {
       message: data.message || (data.items.length > 0 ? `已从 Excel 导入 ${data.items.length} 条` : "Excel 同步未得到明细"),
       export: data.export ?? null,
       items: data.items,
+      pages: data.pages,
     };
   } catch (e) {
     return {
@@ -435,11 +461,13 @@ async function queryWorkflowDetail(
   assemblyPath: string,
   excelPaths: string[],
   exportTypes: readonly string[] = PAINT_BOM_EXPORT_TYPES,
+  preferredExportType?: string,
 ): Promise<BomWorkflowQueryResult> {
   if (!isElectron()) {
     const fromProxy = await queryAssemblyBomDetailViaChatProxy(
       assemblyPath,
       excelPaths[0],
+      preferredExportType || "喷漆单位零件BOM",
     );
     if (fromProxy) {
       return fromProxy;
@@ -448,10 +476,14 @@ async function queryWorkflowDetail(
 
   const api = getElectronApi();
   if (api?.queryBomWorkflowDetail) {
+    // 零件 BOM 优先：把 preferred 提到 exportTypes 最前
+    const orderedTypes = preferredExportType
+      ? [preferredExportType, ...exportTypes.filter((t) => t !== preferredExportType)]
+      : ["喷漆单位零件BOM", ...exportTypes.filter((t) => t !== "喷漆单位零件BOM")];
     return api.queryBomWorkflowDetail({
       assemblyPath,
       excelPaths,
-      exportTypes: [...exportTypes],
+      exportTypes: orderedTypes,
       dbPath: BOM_WORKFLOW_DEFAULT_DB,
     });
   }
@@ -554,14 +586,50 @@ export async function listAssemblyPartFilePaths(assemblyPath: string): Promise<A
   }
 }
 
-/** 只读 bom_workflow.db，不解析 Excel、不访问 SolidWorks */
-export async function loadAssemblyBomDetail(row: AssemblyBomListRow): Promise<AssemblyBomDetail> {
+/** 读装配体 BOM 明细（零件 BOM 或喷漆 BOM）；库空时 chat-proxy 会尝试从对应 Excel 同步 */
+export async function loadAssemblyBomDetail(
+  row: AssemblyBomListRow,
+  preferredExportType: PaintBomExportType = "喷漆单位零件BOM",
+): Promise<AssemblyBomDetail> {
   const assemblyPath = row.assemblyPath.trim();
   const assemblyName = row.assemblyName.trim() || assemblyBaseName(assemblyPath);
   const excelPaths = collectPaintBomExcelPathCandidates(assemblyPath, row.paintExcelPath);
+  const preferPart = preferredExportType === "喷漆单位零件BOM";
+  excelPaths.sort((a, b) => {
+    const score = (p: string) => {
+      if (/_零件bom\.xlsx?$/i.test(p)) return preferPart ? 0 : 2;
+      if (/_喷漆\.xlsx?$/i.test(p)) return preferPart ? 2 : 0;
+      return 1;
+    };
+    return score(a) - score(b);
+  });
 
-  const result = await queryWorkflowDetail(assemblyPath, excelPaths);
+  const result = await queryWorkflowDetail(
+    assemblyPath,
+    excelPaths,
+    PAINT_BOM_EXPORT_TYPES,
+    preferredExportType,
+  );
+  const typeLabel = preferredExportType === "喷漆" ? "喷漆 BOM" : "零件 BOM";
   if (result.items && result.items.length > 0) {
+    const pages =
+      result.pages && result.pages.length > 0
+        ? result.pages
+        : (() => {
+            const bySection = new Map<string, BomWorkflowItem[]>();
+            for (const it of result.items!) {
+              const sec = String(it.sectionName ?? "").trim() || "全部";
+              if (!bySection.has(sec)) bySection.set(sec, []);
+              bySection.get(sec)!.push(it);
+            }
+            const out: Array<{ name: string; items: BomWorkflowItem[] }> = [];
+            if (bySection.has("目录")) {
+              out.push({ name: "目录", items: bySection.get("目录")! });
+              bySection.delete("目录");
+            }
+            for (const [name, list] of bySection) out.push({ name, items: list });
+            return out.length ? out : [{ name: "全部", items: result.items! }];
+          })();
     return {
       source: "workflow_db",
       assemblyPath,
@@ -569,8 +637,9 @@ export async function loadAssemblyBomDetail(row: AssemblyBomListRow): Promise<As
       excelPath: result.export?.excelPath ?? excelPaths[0] ?? "",
       export: result.export ?? null,
       items: result.items,
+      pages,
       partFileRows: [],
-      message: result.message || `共 ${result.items.length} 条 BOM 明细`,
+      message: result.message || `共 ${result.items.length} 条${typeLabel}明细`,
     };
   }
 
@@ -582,21 +651,40 @@ export async function loadAssemblyBomDetail(row: AssemblyBomListRow): Promise<As
     export: null,
     items: [],
     partFileRows: [],
-    message: "数据库中尚无 BOM 明细；可点「从 Excel 同步」导入，或「从 SW 列出零件」",
+    message:
+      result.message ||
+      `尚无${typeLabel}明细；可点「从 Excel 同步」从磁盘 Excel 导入`,
   };
 }
 
 /** 从磁盘 Excel 导入/刷新到 bom_workflow.db（较慢，需用户主动触发） */
 export async function syncAssemblyBomDetailFromExcel(
   row: AssemblyBomListRow,
+  preferredExportType?: PaintBomExportType,
 ): Promise<AssemblyBomDetail> {
   const assemblyPath = row.assemblyPath.trim();
   const assemblyName = row.assemblyName.trim() || assemblyBaseName(assemblyPath);
   const excelPaths = collectPaintBomExcelPathCandidates(assemblyPath, row.paintExcelPath);
-  const exportTypeHint = row.paintExportType?.trim();
+  const exportTypeHint =
+    preferredExportType
+    || (row.paintExportType?.trim() as PaintBomExportType | undefined)
+    || "喷漆单位零件BOM";
+  const preferPart = exportTypeHint === "喷漆单位零件BOM";
+  excelPaths.sort((a, b) => {
+    const score = (p: string) => {
+      if (/_零件bom\.xlsx?$/i.test(p)) return preferPart ? 0 : 2;
+      if (/_喷漆\.xlsx?$/i.test(p)) return preferPart ? 2 : 0;
+      return 1;
+    };
+    return score(a) - score(b);
+  });
 
   for (const excelPath of excelPaths) {
-    const exportType = exportTypeHint || inferExportTypeFromExcelPath(excelPath);
+    const inferred = inferExportTypeFromExcelPath(excelPath);
+    // 只同步与当前查看类型匹配的 Excel，避免把喷漆文件写进零件 BOM
+    if (preferPart && inferred !== "喷漆单位零件BOM") continue;
+    if (!preferPart && inferred === "喷漆单位零件BOM") continue;
+    const exportType = exportTypeHint || inferred;
     const synced = await syncWorkflowFromExcel(excelPath, assemblyPath, assemblyName, exportType);
     if (synced.items && synced.items.length > 0) {
       return {
@@ -606,6 +694,7 @@ export async function syncAssemblyBomDetailFromExcel(
         excelPath: synced.export?.excelPath ?? excelPath,
         export: synced.export ?? null,
         items: synced.items,
+        pages: synced.pages,
         partFileRows: [],
         message: synced.message || `已从 Excel 导入 ${synced.items.length} 条 BOM 明细`,
       };
@@ -620,7 +709,7 @@ export async function syncAssemblyBomDetailFromExcel(
     export: null,
     items: [],
     partFileRows: [],
-    message: "未能从 Excel 解析 BOM；请确认已导出喷漆 BOM 或零件 BOM",
+    message: `未能从 Excel 解析${preferPart ? "零件" : "喷漆"} BOM；请确认钣金目录下已有对应 xlsx`,
   };
 }
 
@@ -663,6 +752,20 @@ export async function exportPaintBomForAssembly(assemblyPath: string): Promise<S
     return open;
   }
   return executeSolidWorksRegisteredCommand("export_bom_assembly_hierarchical", {
+    userInitiated: true,
+  });
+}
+
+/** 在 SolidWorks 中打开装配体并执行「导出零件BOM」（1063） */
+export async function exportPartBomForAssembly(assemblyPath: string): Promise<SwCommandBridgeResult> {
+  if (!isSwBridgeAvailable()) {
+    return { success: false, message: "无 SolidWorks 桥：请启动 SolidWorks 并加载插件" };
+  }
+  const open = await openAssemblyInSolidWorks(assemblyPath);
+  if (!open.success) {
+    return open;
+  }
+  return executeSolidWorksRegisteredCommand("export_bom_paint_unit_parts", {
     userInitiated: true,
   });
 }
@@ -736,22 +839,43 @@ export async function computePaintBomForAssembly(
 export async function downloadPaintBomExcel(
   assemblyPath: string,
   preferredExcelPath?: string,
+  exportTypeHint?: string,
 ): Promise<{ success: boolean; message: string; destPath?: string }> {
   const history = await readBomExportHistorySnapshot();
   const histEntry = findBestPaintBomHistoryEntry(history?.entries, assemblyPath);
-  const candidates = collectPaintBomExcelPathCandidates(
-    assemblyPath,
-    preferredExcelPath ?? histEntry?.excelPath,
-  );
-  const defaultName = `${assemblyBaseName(assemblyPath)}_喷漆.xlsx`;
+  const exportType =
+    String(exportTypeHint ?? "").trim()
+    || histEntry?.exportType
+    || inferExportTypeFromExcelPath(preferredExcelPath ?? histEntry?.excelPath ?? "");
+  const preferPart = isPartBomExportType(exportType);
+  const candidates = preferPart
+    ? dedupePaths([
+        preferredExcelPath ?? "",
+        histEntry?.excelPath ?? "",
+        predictPaintUnitBomExcelPath(assemblyPath),
+        predictPaintBomExcelPath(assemblyPath),
+      ])
+    : collectPaintBomExcelPathCandidates(
+        assemblyPath,
+        preferredExcelPath ?? histEntry?.excelPath,
+      );
+  const defaultName = preferPart
+    ? `${assemblyBaseName(assemblyPath)}_零件BOM.xlsx`
+    : `${assemblyBaseName(assemblyPath)}_喷漆.xlsx`;
+  const label = formatAssemblyBomExportTypeLabel(exportType);
 
   const api = getElectronApi();
   if (!api?.saveFile || !api.copyFile) {
-    return downloadPaintBomExcelInBrowser({ assemblyPath, candidates, defaultName });
+    return downloadPaintBomExcelInBrowser({
+      assemblyPath,
+      candidates,
+      defaultName,
+      exportType,
+    });
   }
 
   const destPath = await api.saveFile({
-    title: "保存喷漆 BOM",
+    title: `保存${label}`,
     defaultFilename: defaultName,
     filters: [{ name: "Excel", extensions: ["xlsx"] }],
   });
@@ -763,29 +887,34 @@ export async function downloadPaintBomExcel(
   for (const candidate of candidates) {
     copied = await api.copyFile({ sourcePath: candidate, destPath });
     if (copied.success) {
-      return { success: true, message: "已保存喷漆 BOM", destPath };
+      return { success: true, message: `已保存${label}`, destPath };
     }
   }
 
   if (!isSwBridgeAvailable()) {
     return {
       success: false,
-      message: copied.message || "未找到喷漆 BOM 文件，且未连接 SolidWorks 桥，无法自动导出。请先在 SolidWorks 中导出。",
+      message:
+        copied.message
+        || `未找到${label}文件，且未连接 SolidWorks 桥，无法自动导出。请先在 SolidWorks 中导出。`,
       destPath,
     };
   }
 
-  const exported = await exportPaintBomForAssembly(assemblyPath);
+  const exported = preferPart
+    ? await exportPartBomForAssembly(assemblyPath)
+    : await exportPaintBomForAssembly(assemblyPath);
   if (!exported.success) {
     return { success: false, message: exported.message || "导出失败，无法下载", destPath };
   }
 
   const refreshed = await readBomExportHistorySnapshot();
   const latest = findBestPaintBomHistoryEntry(refreshed?.entries, assemblyPath);
-  const sourcePath = latest?.excelPath ?? predictPaintBomExcelPath(assemblyPath);
+  const sourcePath =
+    latest?.excelPath ?? predictExcelPathForExportType(assemblyPath, preferPart ? "喷漆单位零件BOM" : "喷漆");
   copied = await api.copyFile({ sourcePath, destPath });
   if (copied.success) {
-    return { success: true, message: "已导出并保存喷漆 BOM", destPath };
+    return { success: true, message: `已导出并保存${label}`, destPath };
   }
   return {
     success: false,
@@ -803,6 +932,7 @@ async function downloadPaintBomExcelInBrowser(options: {
   assemblyPath: string;
   candidates: string[];
   defaultName: string;
+  exportType?: string;
 }): Promise<{ success: boolean; message: string }> {
   const candidates = options.candidates.filter((p) => p && p.trim());
   if (!candidates.length) {
@@ -818,10 +948,13 @@ async function downloadPaintBomExcelInBrowser(options: {
     }
   }
 
+  const label = formatAssemblyBomExportTypeLabel(options.exportType ?? "");
+  const cmdHint = isPartBomExportType(options.exportType ?? "")
+    ? "「导出零件BOM」（1063）"
+    : "「导出喷漆 BOM」（1045）";
   return {
     success: false,
-    message:
-      "本地尚未生成喷漆 BOM Excel。请先在 SolidWorks 中打开装配体并执行「导出喷漆 BOM」（1045），再回来下载。",
+    message: `本地尚未生成${label} Excel。请先在 SolidWorks 中打开装配体并执行${cmdHint}，再回来下载。`,
   };
 }
 

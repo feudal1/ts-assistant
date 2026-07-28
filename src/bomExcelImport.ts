@@ -68,6 +68,10 @@ export function parseBomExcelMatrix(
   const headerRowIndex = findHeaderRowIndex(matrix);
   const headers = matrix[headerRowIndex] ?? [];
   const partCol = columnIndex(headers, ["零件号", "零件名称", "零件名"]);
+  // 无零件号表头（如「目录」页）跳过
+  if (partCol < 0) {
+    return { assemblyDisplayName: "", headerRowIndex: -1, rows: [] };
+  }
   const qtyCol = columnIndex(headers, ["数量", "总数"]);
   const dimCol = columnIndex(headers, ["尺寸", "规格尺寸", "展开尺寸"]);
   const catCol = columnIndex(headers, ["类别", "生产类型"]);
@@ -87,10 +91,7 @@ export function parseBomExcelMatrix(
       continue;
     }
 
-    const partName =
-      partCol >= 0
-        ? cellAt(row, partCol)
-        : cellAt(row, 1) || cellAt(row, 0);
+    const partName = cellAt(row, partCol);
     if (!partName || isPartNameHeader(partName)) {
       continue;
     }
