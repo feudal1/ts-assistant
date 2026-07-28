@@ -36,7 +36,7 @@ export type PartDrawingRow = {
   partType: string;
   /** 钣金件为切割清单展开尺寸；其它类别为规格尺寸 */
   dimension: string;
-  /** 工程图列（原「是否出图」；取值如 已出图 / 未出图） */
+  /** DWG 列（界面列名「DWG」；取值如 已出图 / 未出图；按装配体侧 DWG 扫描） */
   engineeringDrawing: string;
   /** 与零件同目录的 .slddrw 是否存在；取值：有SLDDRW / 无SLDDRW */
   hasSlddrw: string;

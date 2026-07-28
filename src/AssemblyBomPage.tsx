@@ -887,7 +887,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                       <th>类型</th>
                       <th>数量</th>
                       <th>零件路径</th>
-                      <th>工程图</th>
+                      <th title="零件同目录是否有同名 .slddrw">SLDDRW</th>
                     </tr>
                   </thead>
                   <tbody>

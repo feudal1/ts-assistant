@@ -39,6 +39,8 @@ export interface RefreshPlanProgress {
 export class RefreshPlanForm {
   /** SW 可能先 TryStart 再通知前端弹窗；允许会话开始略早于 openedAt。 */
   private static readonly SESSION_SLACK_MS = 15000;
+  /** 取消后若进度未结束，超时后允许强制关闭，避免卡在「正在取消…」。 */
+  private static readonly CANCEL_FORCE_CLOSE_MS = 8000;
 
   private overlay?: HTMLDivElement;
   private dialog?: HTMLDivElement;
@@ -47,9 +49,11 @@ export class RefreshPlanForm {
   private leftPane?: HTMLDivElement;
   private rightPane?: HTMLDivElement;
   private timer?: ReturnType<typeof setInterval>;
+  private cancelForceTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
-  private isRunning = false;
+  private running = false;
   private cancelRequested = false;
+  private forceCloseAllowed = false;
   private openedAt = 0;
   private selectedStageName?: string;
   private readonly titleText: string;
@@ -68,8 +72,13 @@ export class RefreshPlanForm {
     if (this.overlay && this.overlay.parentElement !== root) {
       root.appendChild(this.overlay);
     }
-    this.isRunning = true;
+    this.running = true;
     this.cancelRequested = false;
+    this.forceCloseAllowed = false;
+    if (this.cancelForceTimer) {
+      clearTimeout(this.cancelForceTimer);
+      this.cancelForceTimer = undefined;
+    }
     this.openedAt = Date.now();
     this.selectedStageName = undefined;
     this.statusLabel = this.dialog?.querySelector('[data-role="status"]') as HTMLDivElement | undefined;
@@ -95,14 +104,28 @@ export class RefreshPlanForm {
     return !this.disposed;
   }
 
+  /** 仍在等待/执行中（未收到 finished）。 */
+  public get isRunning(): boolean {
+    return !this.disposed && this.running;
+  }
+
+  public get title(): string {
+    return this.titleText;
+  }
+
   public dispose(): void {
     if (this.disposed) {
       return;
     }
     this.disposed = true;
+    this.running = false;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = undefined;
+    }
+    if (this.cancelForceTimer) {
+      clearTimeout(this.cancelForceTimer);
+      this.cancelForceTimer = undefined;
     }
     if (this.overlay && this.overlay.parentElement) {
       this.overlay.parentElement.removeChild(this.overlay);
@@ -124,12 +147,19 @@ export class RefreshPlanForm {
     if (startedAt <= 0) {
       return false;
     }
-    // 会话须在弹窗打开前后的宽松窗口内启动（允许 SW 先 TryStart）
-    if (startedAt < this.openedAt - RefreshPlanForm.SESSION_SLACK_MS) {
+    // 进行中：工具栏入队可能晚于 TryStart 才弹窗，一律接受未完成进度，避免卡在「正在等待本次刷新进度…」
+    if (!progress.finished) {
+      return true;
+    }
+    // 已结束：打开弹窗前就已经 Finished 的是上一轮结果
+    if (progress.updatedAt < this.openedAt) {
       return false;
     }
-    // 打开弹窗前就已经 Finished 的是上一轮结果，等本次 TryStart 再显示
-    if (progress.finished && progress.updatedAt < this.openedAt) {
+    // 会话须在弹窗打开前后的宽松窗口内启动（允许 SW 先 TryStart）；取消中则放宽以解锁按钮
+    if (
+      !this.cancelRequested
+      && startedAt < this.openedAt - RefreshPlanForm.SESSION_SLACK_MS
+    ) {
       return false;
     }
     return true;
@@ -168,18 +198,34 @@ export class RefreshPlanForm {
       // 用 startedAt（会话起点）而非 updatedAt，避免把上一轮「已完成」误当成当前进度
       if (progress && this.isCurrentSession(progress)) {
         this.render(progress);
-        if (progress.finished && this.timer) {
-          clearInterval(this.timer);
-          this.timer = undefined;
-          this.isRunning = false;
-          if (this.closeButton) {
-            this.closeButton.textContent = progress.success ? "完成" : "关闭";
-            this.closeButton.disabled = false;
-          }
+        if (progress.finished) {
+          this.markFinishedUi(progress.success);
+        } else if (this.cancelRequested && this.statusLabel) {
+          this.statusLabel.textContent = `正在取消…${progress.message ? ` · ${progress.message}` : ""}`;
         }
+      } else if (this.cancelRequested && this.forceCloseAllowed && this.closeButton) {
+        this.closeButton.textContent = "强制关闭";
+        this.closeButton.disabled = false;
       }
     } catch {
       // 轮询失败时静默，不打扰主流程
+    }
+  }
+
+  private markFinishedUi(success: boolean): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
+    if (this.cancelForceTimer) {
+      clearTimeout(this.cancelForceTimer);
+      this.cancelForceTimer = undefined;
+    }
+    this.running = false;
+    this.forceCloseAllowed = false;
+    if (this.closeButton) {
+      this.closeButton.textContent = success ? "完成" : "关闭";
+      this.closeButton.disabled = false;
     }
   }
 
@@ -500,11 +546,16 @@ export class RefreshPlanForm {
     if (this.disposed) {
       return;
     }
-    if (!this.isRunning) {
+    if (!this.running) {
       this.close();
       return;
     }
-    this.requestCancel();
+    // 取消超时后允许再点一次强制关掉弹窗（后台任务可能仍在跑，但 UI 不再卡死）
+    if (this.cancelRequested && this.forceCloseAllowed) {
+      this.close();
+      return;
+    }
+    void this.requestCancel();
   }
 
   private async requestCancel(): Promise<void> {
@@ -512,14 +563,34 @@ export class RefreshPlanForm {
       return;
     }
     this.cancelRequested = true;
+    this.forceCloseAllowed = false;
+    if (this.statusLabel) {
+      this.statusLabel.textContent = "正在取消…";
+    }
     if (this.closeButton) {
       this.closeButton.textContent = "正在取消…";
       this.closeButton.disabled = true;
     }
+    if (this.cancelForceTimer) {
+      clearTimeout(this.cancelForceTimer);
+    }
+    this.cancelForceTimer = setTimeout(() => {
+      if (this.disposed || !this.running) {
+        return;
+      }
+      this.forceCloseAllowed = true;
+      if (this.closeButton) {
+        this.closeButton.textContent = "强制关闭";
+        this.closeButton.disabled = false;
+      }
+      if (this.statusLabel) {
+        this.statusLabel.textContent = "取消超时：可强制关闭窗口（后台若仍在跑将继续协作式中止）";
+      }
+    }, RefreshPlanForm.CANCEL_FORCE_CLOSE_MS);
     try {
       await swBridgeRequest({ action: "cancel_current_command" }, { userInitiated: true });
     } catch {
-      // 取消请求失败也继续等待后端状态
+      // 取消请求失败也继续等待后端状态；超时后仍可强制关闭
     }
   }
 
