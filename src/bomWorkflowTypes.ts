@@ -46,6 +46,8 @@ export type BomWorkflowItem = {
   paintStatus: string;
   paintColor: string;
   productionStatus: string;
+  /** Excel 分页名（目录 / 整机 sheet 名） */
+  sectionName?: string;
   /** 组合件 / 喷漆子装配体内部子件（主表不展开，UI 可点开） */
   children?: BomWorkflowItemChild[];
   childCount?: number;
@@ -70,6 +72,7 @@ export type BomWorkflowQueryResult = {
   dbPath?: string;
   export?: BomWorkflowExport | null;
   items?: BomWorkflowItem[];
+  pages?: Array<{ name: string; items: BomWorkflowItem[] }>;
 };
 
 export type BomWorkflowUpdateResult = {

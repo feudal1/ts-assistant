@@ -7,7 +7,7 @@
  * 重型操作（解析 Excel）走 `syncAssemblyBomFromExcel`，写入时使用 sql.js 内存库 → 原子写回磁盘。
  */
 import { createRequire } from "node:module";
-import { existsSync, promises as fs } from "node:fs";
+import { existsSync, readdirSync, statSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -93,6 +93,50 @@ function tableColumnExists(db, tableName, columnName) {
   }
 }
 
+/**
+ * 旧库 bom_exports.id 可能不是 PRIMARY KEY，sql.js INSERT 后 id 一直为 NULL，
+ * 明细却写在 last_insert_rowid() 上，导致「有写入但查不到行」。
+ */
+function repairBomExportsIdColumn(db) {
+  try {
+    db.run(`UPDATE bom_exports SET id = rowid WHERE id IS NULL OR id = 0`);
+  } catch {
+    /* ignore */
+  }
+  // 同装配体+类型只保留最大 id（避免反复同步产生重复行）
+  try {
+    db.run(`
+      DELETE FROM bom_export_items WHERE export_id IN (
+        SELECT e.id FROM bom_exports e
+        WHERE e.id NOT IN (
+          SELECT MAX(e2.id) FROM bom_exports e2
+          GROUP BY LOWER(e2.assembly_path), LOWER(e2.export_type)
+        )
+      )
+    `);
+    db.run(`
+      DELETE FROM bom_export_item_children WHERE export_id IN (
+        SELECT e.id FROM bom_exports e
+        WHERE e.id NOT IN (
+          SELECT MAX(e2.id) FROM bom_exports e2
+          GROUP BY LOWER(e2.assembly_path), LOWER(e2.export_type)
+        )
+      )
+    `);
+    db.run(`
+      DELETE FROM bom_exports WHERE id NOT IN (
+        SELECT MAX(e2.id) FROM bom_exports e2
+        GROUP BY LOWER(e2.assembly_path), LOWER(e2.export_type)
+      )
+    `);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 统一取 export 主键（兼容 id 为空的旧行） */
+const BOM_EXPORT_ID_EXPR = "COALESCE(id, rowid)";
+
 function coerceProductionStatus(categoryGroup, raw) {
   const text = String(raw ?? "").trim();
   const cat = String(categoryGroup ?? "").trim();
@@ -148,19 +192,76 @@ function predictPaintUnitBomExcelPath(assemblyPath) {
 function collectPaintBomExcelPathCandidates(assemblyPath, preferred) {
   const out = [];
   const seen = new Set();
-  for (const p of [preferred, predictPaintUnitBomExcelPath(assemblyPath), predictPaintBomExcelPath(assemblyPath)]) {
-    const key = String(p ?? "").trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
+  const push = (p) => {
+    const trimmed = String(p ?? "").trim();
+    const key = trimmed.toLowerCase();
+    if (!key || seen.has(key)) return;
     seen.add(key);
-    out.push(String(p).trim());
+    out.push(trimmed);
+  };
+  for (const p of [preferred, predictPaintUnitBomExcelPath(assemblyPath), predictPaintBomExcelPath(assemblyPath)]) {
+    push(p);
+  }
+  // 同目录钣金文件夹里，文件名包含装配体名的 *_零件BOM.xlsx / *_喷漆.xlsx
+  try {
+    const asmDir = path.dirname(String(assemblyPath ?? "").trim());
+    const stem = assemblyBaseName(assemblyPath).toLowerCase();
+    const sheetDir = path.join(asmDir, "钣金");
+    if (stem && existsSync(sheetDir)) {
+      for (const name of readdirSync(sheetDir)) {
+        const lower = name.toLowerCase();
+        if (!lower.endsWith(".xlsx") && !lower.endsWith(".xlsm")) continue;
+        if (!lower.includes(stem)) continue;
+        if (!/_零件bom\./i.test(lower) && !/_喷漆\./i.test(lower)) continue;
+        push(path.join(sheetDir, name));
+      }
+    }
+  } catch {
+    // ignore filesystem errors
   }
   return out;
+}
+
+/** Excel 是否比库里 exported_at 更新（判定需要重新导入） */
+function isExcelNewerThanExport(excelPath, exportedAt) {
+  const excel = String(excelPath ?? "").trim();
+  const at = String(exportedAt ?? "").trim();
+  if (!excel || !at || !existsSync(excel)) return false;
+  try {
+    const mtimeMs = statSync(excel).mtimeMs;
+    // SQLite localtime："YYYY-MM-DD HH:mm:ss" —— 勿用 Date.parse（无时区时 Node 常当 UTC）
+    const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(at);
+    if (!m) return false;
+    const exportedMs = new Date(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4]),
+      Number(m[5]),
+      Number(m[6]),
+    ).getTime();
+    if (!Number.isFinite(exportedMs)) return false;
+    return mtimeMs > exportedMs + 5000;
+  } catch {
+    return false;
+  }
 }
 
 function inferExportTypeFromExcelPath(excelPath) {
   const name = String(excelPath ?? "").trim().toLowerCase();
   if (name.includes("_零件bom.xlsx") || name.includes("_零件bom.xls")) return "喷漆单位零件BOM";
   return "喷漆";
+}
+
+/** 折叠路径中的重复反斜杠，避免写入非法 assembly_path */
+function normalizeFsPath(p) {
+  const s = String(p ?? "").trim();
+  if (!s) return "";
+  // 保留 UNC \\server\share 前缀
+  if (s.startsWith("\\\\")) {
+    return `\\\\${s.slice(2).replace(/\\+/g, "\\")}`;
+  }
+  return s.replace(/\\+/g, "\\");
 }
 
 const PAINT_BOM_EXPORT_TYPES = new Set(["喷漆单位零件BOM", "喷漆", "装配体层级表"]);
@@ -253,7 +354,13 @@ export async function queryAssemblyBomList(options = {}) {
         SELECT id, assembly_path, export_type, excel_path, assembly_display_name, exported_at
         FROM bom_exports
         WHERE LOWER(export_type) IN ('喷漆', '喷漆单位零件bom', '装配体层级表')
-        ORDER BY exported_at DESC, id DESC
+        ORDER BY
+          CASE LOWER(export_type)
+            WHEN '喷漆单位零件bom' THEN 0
+            WHEN '喷漆' THEN 1
+            ELSE 2
+          END,
+          exported_at DESC, id DESC
       `);
       if (res.length) {
         for (const row of res[0].values) {
@@ -291,9 +398,11 @@ export async function queryAssemblyBomList(options = {}) {
     });
   }
 
-  // 装配体列表首选 assembly_refresh_records
+  // 装配体列表 = assembly_refresh_records ∪ bom_exports/history（导出零件/喷漆 BOM 即可出现，不必先刷新模型）
   /** @type {any[]} */
   let rows = [];
+  /** @type {Set<string>} */
+  const seenAsm = new Set();
   if (refresh.db) {
     try {
       const res = refresh.db.exec(`
@@ -313,7 +422,9 @@ export async function queryAssemblyBomList(options = {}) {
             const q = search.toLowerCase();
             if (!rec.toLowerCase().includes(q) && !asm.toLowerCase().includes(q)) continue;
           }
-          const hist = latestExportByAsm.get(asm.toLowerCase());
+          const key = asm.toLowerCase();
+          seenAsm.add(key);
+          const hist = latestExportByAsm.get(key);
           const paintExcelPath = hist?.excelPath || predictPaintUnitBomExcelPath(asm);
           rows.push({
             id: Number(row[0]),
@@ -332,53 +443,88 @@ export async function queryAssemblyBomList(options = {}) {
     }
   }
 
-  // 没有 refresh 记录时退回 bom_exports / history
-  if (rows.length === 0) {
-    for (const [key, hist] of latestExportByAsm) {
-      if (search) {
-        const q = search.toLowerCase();
-        const name = assemblyBaseName(hist.assemblyPath).toLowerCase();
-        if (!name.includes(q) && !key.includes(q)) continue;
-      }
-      rows.push({
-        id: 0,
-        assemblyName: hist.assemblyDisplayName || assemblyBaseName(hist.assemblyPath),
-        assemblyPath: hist.assemblyPath,
-        firstRefreshedAt: "",
-        hasThumbnail: false,
-        paintExcelPath: hist.excelPath,
-        paintExportedAt: hist.exportedAt ? Date.parse(hist.exportedAt.replace(" ", "T")) || 0 : 0,
-        paintExportType: hist.exportType,
-      });
+  // 仅有 BOM 导出、尚未进入 refresh 库的装配体也并入列表
+  for (const [key, hist] of latestExportByAsm) {
+    if (seenAsm.has(key)) continue;
+    if (search) {
+      const q = search.toLowerCase();
+      const name = (hist.assemblyDisplayName || assemblyBaseName(hist.assemblyPath)).toLowerCase();
+      if (!name.includes(q) && !key.includes(q)) continue;
     }
-    rows.sort((a, b) => (b.paintExportedAt || 0) - (a.paintExportedAt || 0));
+    seenAsm.add(key);
+    rows.push({
+      id: 0,
+      assemblyName: hist.assemblyDisplayName || assemblyBaseName(hist.assemblyPath),
+      assemblyPath: hist.assemblyPath,
+      firstRefreshedAt: hist.exportedAt || "",
+      hasThumbnail: false,
+      paintExcelPath: hist.excelPath,
+      paintExportedAt: hist.exportedAt ? Date.parse(hist.exportedAt.replace(" ", "T")) || 0 : 0,
+      paintExportType: hist.exportType,
+    });
+  }
+
+  // 有导出时间的排前面，其次按首次刷新时间
+  rows.sort((a, b) => {
+    const ae = Number(a.paintExportedAt || 0);
+    const be = Number(b.paintExportedAt || 0);
+    if (ae !== be) return be - ae;
+    const at = String(a.firstRefreshedAt || "");
+    const bt = String(b.firstRefreshedAt || "");
+    return bt.localeCompare(at);
+  });
+  if (rows.length > limit) {
+    rows = rows.slice(0, limit);
   }
 
   return {
     success: true,
-    message: rows.length > 0 ? `共 ${rows.length} 个装配体` : "尚无装配体记录，请先在 SolidWorks 中对装配体执行「刷新模型」",
+    message: rows.length > 0
+      ? `共 ${rows.length} 个装配体`
+      : "尚无装配体记录，请先导出零件/喷漆 BOM，或执行「刷新模型」",
     dbPath: BOM_WORKFLOW_DEFAULT_DB,
     rows,
   };
 }
 
 /**
- * 单个装配体的 BOM 明细：先查 bom_workflow.db，无结果时返回空 + partFileRows
- * @param {{ assemblyPath: string, preferredExcelPath?: string, preferredExportType?: string }} options
+ * 单个装配体的 BOM 明细：优先零件 BOM（喷漆单位零件BOM），无缓存时自动从 Excel 同步。
+ * @param {{ assemblyPath: string, preferredExcelPath?: string, preferredExportType?: string, skipAutoExcelRefresh?: boolean }} options
  */
 export async function queryAssemblyBomDetail(options) {
-  const assemblyPath = String(options.assemblyPath ?? "").trim();
+  const assemblyPath = normalizeFsPath(String(options.assemblyPath ?? "").trim());
   if (!assemblyPath) {
     return { success: false, message: "缺少 assemblyPath", source: "workflow_db", items: [], partFileRows: [] };
   }
+  const preferredExportType = String(options.preferredExportType ?? "").trim();
+  const skipAutoExcelRefresh = options.skipAutoExcelRefresh === true;
   const excelPaths = collectPaintBomExcelPathCandidates(assemblyPath, options.preferredExcelPath);
-  const exportTypes = ["喷漆", "喷漆单位零件BOM", "装配体层级表"];
+  // 零件 BOM 优先于喷漆（装配体 BOM 页以零件明细为主）
+  const exportTypeOrderSql = preferredExportType
+    ? `CASE
+         WHEN LOWER(export_type) = '${preferredExportType.toLowerCase().replace(/'/g, "''")}' THEN 0
+         WHEN LOWER(export_type) = '喷漆单位零件bom' THEN 1
+         WHEN LOWER(export_type) = '喷漆' THEN 2
+         ELSE 3 END`
+    : `CASE
+         WHEN LOWER(export_type) = '喷漆单位零件bom' THEN 0
+         WHEN LOWER(export_type) = '喷漆' THEN 1
+         ELSE 2 END`;
+  const exportTypeFilterSql = `LOWER(export_type) IN ('喷漆', '喷漆单位零件bom', '装配体层级表')`;
 
   const { db, dbPath } = await openDb(BOM_WORKFLOW_DEFAULT_DB, "workflow");
   if (!db) {
+    // 无库时尝试从 Excel 建库同步
+    const synced = await tryAutoSyncAssemblyBomFromExcel({
+      assemblyPath,
+      excelPaths,
+      preferredExportType,
+      assemblyDisplayName: assemblyBaseName(assemblyPath),
+    });
+    if (synced?.items?.length) return synced;
     return {
       success: true,
-      message: "数据库文件尚不存在（请先在 SolidWorks 中执行「刷新模型」并导出喷漆 BOM）",
+      message: "数据库文件尚不存在；请先导出零件 BOM，或点「从 Excel 同步」",
       source: "workflow_db",
       assemblyPath,
       assemblyName: assemblyBaseName(assemblyPath),
@@ -391,16 +537,24 @@ export async function queryAssemblyBomDetail(options) {
   }
 
   try {
+    const nullIdRes = db.exec(`SELECT COUNT(*) FROM bom_exports WHERE id IS NULL OR id = 0`);
+    const nullIds = nullIdRes.length ? Number(nullIdRes[0].values[0][0]) || 0 : 0;
+    ensureBomWorkflowSchema(db);
+    if (nullIds > 0) {
+      await persistDb(db, dbPath);
+    }
+
     const key = assemblyPath.toLowerCase();
-    // 优先按 assembly_path 找最近一条
+    const baseName = assemblyBaseName(assemblyPath);
+    const baseKey = baseName.toLowerCase().replace(/'/g, "''");
     let exportRow = null;
-    for (const exportType of exportTypes) {
+    {
       const r = db.exec(
-        `SELECT id, assembly_path, export_type, excel_path, assembly_display_name, exported_at
+        `SELECT ${BOM_EXPORT_ID_EXPR}, assembly_path, export_type, excel_path, assembly_display_name, exported_at
          FROM bom_exports
          WHERE LOWER(assembly_path) = '${key.replace(/'/g, "''")}'
-           AND LOWER(export_type) = '${exportType.toLowerCase().replace(/'/g, "''")}'
-         ORDER BY exported_at DESC, id DESC
+           AND ${exportTypeFilterSql}
+         ORDER BY ${exportTypeOrderSql}, exported_at DESC, ${BOM_EXPORT_ID_EXPR} DESC
          LIMIT 1`,
       );
       if (r.length && r[0].values.length) {
@@ -413,18 +567,42 @@ export async function queryAssemblyBomDetail(options) {
           assemblyDisplayName: String(row[4] ?? ""),
           exportedAt: String(row[5] ?? ""),
         };
-        break;
       }
     }
-    // 退而求其次：按 excel_path 找
+    // 路径变了（文件夹改名）但文件名相同：按 basename / 显示名回退
+    if (!exportRow && baseKey) {
+      const r = db.exec(
+        `SELECT ${BOM_EXPORT_ID_EXPR}, assembly_path, export_type, excel_path, assembly_display_name, exported_at
+         FROM bom_exports
+         WHERE ${exportTypeFilterSql}
+           AND (
+             LOWER(assembly_display_name) = '${baseKey}'
+             OR LOWER(assembly_path) LIKE '%\\${baseKey}.sldasm'
+             OR LOWER(assembly_path) LIKE '%/${baseKey}.sldasm'
+           )
+         ORDER BY ${exportTypeOrderSql}, exported_at DESC, ${BOM_EXPORT_ID_EXPR} DESC
+         LIMIT 1`,
+      );
+      if (r.length && r[0].values.length) {
+        const row = r[0].values[0];
+        exportRow = {
+          id: Number(row[0]),
+          assemblyPath: String(row[1] ?? ""),
+          exportType: String(row[2] ?? ""),
+          excelPath: String(row[3] ?? ""),
+          assemblyDisplayName: String(row[4] ?? ""),
+          exportedAt: String(row[5] ?? ""),
+        };
+      }
+    }
     if (!exportRow) {
       for (const ep of excelPaths) {
         const epKey = ep.toLowerCase().replace(/'/g, "''");
         const r = db.exec(
-          `SELECT id, assembly_path, export_type, excel_path, assembly_display_name, exported_at
+          `SELECT ${BOM_EXPORT_ID_EXPR}, assembly_path, export_type, excel_path, assembly_display_name, exported_at
            FROM bom_exports
            WHERE LOWER(excel_path) = '${epKey}'
-           ORDER BY exported_at DESC, id DESC
+           ORDER BY exported_at DESC, ${BOM_EXPORT_ID_EXPR} DESC
            LIMIT 1`,
         );
         if (r.length && r[0].values.length) {
@@ -442,119 +620,157 @@ export async function queryAssemblyBomDetail(options) {
       }
     }
 
-    if (!exportRow) {
-      return {
-        success: true,
-        message: "数据库中尚无该装配体的 BOM 明细；可点「从 Excel 同步」",
-        source: "workflow_db",
-        assemblyPath,
-        assemblyName: assemblyBaseName(assemblyPath),
-        excelPath: excelPaths[0] ?? "",
-        export: null,
-        items: [],
-        partFileRows: [],
-        dbPath,
-      };
-    }
-
-    // 拉 items
-    const itemsRes = db.exec(
-      `SELECT id, export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status
-       FROM bom_export_items
-       WHERE export_id = ${exportRow.id}
-       ORDER BY row_index`,
-    );
-    const itemRows = itemsRes.length ? itemsRes[0].values : [];
-
-    // 拉 children
-    const childrenRes = db.exec(
-      `SELECT parent_part_name, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color
-       FROM bom_export_item_children
-       WHERE export_id = ${exportRow.id}
-       ORDER BY parent_part_name, row_index`,
-    );
-    /** @type {Map<string, any[]>} */
-    const childrenByParent = new Map();
-    if (childrenRes.length) {
-      for (const row of childrenRes[0].values) {
-        const parent = String(row[0] ?? "").trim();
-        const child = {
-          partName: String(row[2] ?? ""),
-          quantity: Number(row[3] ?? 1) || 1,
-          dimension: String(row[4] ?? ""),
-          categoryGroup: String(row[5] ?? ""),
-          paintStatus: String(row[6] ?? ""),
-          paintColor: String(row[7] ?? ""),
-        };
-        if (!childrenByParent.has(parent)) childrenByParent.set(parent, []);
-        childrenByParent.get(parent).push(child);
+    if (exportRow) {
+      const itemsRes = db.exec(
+        `SELECT id, export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status,
+                COALESCE(section_name, '') AS section_name
+         FROM bom_export_items
+         WHERE export_id = ${exportRow.id}
+         ORDER BY row_index`,
+      );
+      const itemRows = itemsRes.length ? itemsRes[0].values : [];
+      // 把库里记录的 excel 也加入候选，便于判定是否过期
+      if (exportRow.excelPath) {
+        const ep = exportRow.excelPath.trim();
+        if (ep && !excelPaths.some((p) => p.toLowerCase() === ep.toLowerCase())) {
+          excelPaths.unshift(ep);
+        }
       }
-    }
-
-    // 拉 status log（最近 20 条）
-    const logRes = db.exec(
-      `SELECT part_name, category_group, production_status, changed_at
-       FROM bom_export_item_status_log
-       WHERE export_id = ${exportRow.id}
-       ORDER BY changed_at DESC, id DESC
-       LIMIT 200`,
-    );
-    /** @type {Map<string, any[]>} */
-    const logByPart = new Map();
-    if (logRes.length) {
-      for (const row of logRes[0].values) {
-        const partName = String(row[0] ?? "").trim();
-        const categoryGroup = String(row[1] ?? "").trim();
-        const key = `${partName}\0${categoryGroup}`;
-        if (!logByPart.has(key)) logByPart.set(key, []);
-        logByPart.get(key).push({
-          productionStatus: String(row[2] ?? ""),
-          changedAt: String(row[3] ?? ""),
+      const newerExcel = skipAutoExcelRefresh
+        ? null
+        : excelPaths.find((p) => isExcelNewerThanExport(p, exportRow.exportedAt));
+      // 旧缓存无分页 section_name：若磁盘有零件 BOM Excel，自动重同步一次以恢复分页
+      const hasSection = itemRows.some((row) => String(row[10] ?? "").trim());
+      let needSectionResync =
+        !skipAutoExcelRefresh
+        && itemRows.length > 0
+        && !hasSection
+        && String(exportRow.exportType ?? "").includes("零件")
+        && excelPaths.some((p) => /_零件bom\.xlsx?$/i.test(p) && existsSync(p));
+      // 记录的 Excel 丢了，但同名装配体另有带 section 的导出（文件夹改名）→ 改用那份
+      if (!skipAutoExcelRefresh && itemRows.length > 0 && !hasSection && baseKey) {
+        const alt = db.exec(
+          `SELECT ${BOM_EXPORT_ID_EXPR}, assembly_path, export_type, excel_path, assembly_display_name, exported_at
+           FROM bom_exports
+           WHERE ${exportTypeFilterSql}
+             AND ${BOM_EXPORT_ID_EXPR} != ${Number(exportRow.id) || 0}
+             AND (
+               LOWER(assembly_display_name) = '${baseKey}'
+               OR LOWER(assembly_path) LIKE '%\\${baseKey}.sldasm'
+               OR LOWER(assembly_path) LIKE '%/${baseKey}.sldasm'
+             )
+           ORDER BY ${exportTypeOrderSql}, exported_at DESC, ${BOM_EXPORT_ID_EXPR} DESC
+           LIMIT 5`,
+        );
+        if (alt.length && alt[0].values.length) {
+          for (const row of alt[0].values) {
+            const altId = Number(row[0]);
+            if (!altId) continue;
+            const altItems = db.exec(
+              `SELECT COUNT(*) FROM bom_export_items
+               WHERE export_id = ${altId}
+                 AND TRIM(COALESCE(section_name, '')) != ''`,
+            );
+            const withSec = altItems.length ? Number(altItems[0].values[0][0]) || 0 : 0;
+            if (withSec <= 0) continue;
+            exportRow = {
+              id: altId,
+              assemblyPath: String(row[1] ?? ""),
+              exportType: String(row[2] ?? ""),
+              excelPath: String(row[3] ?? ""),
+              assemblyDisplayName: String(row[4] ?? ""),
+              exportedAt: String(row[5] ?? ""),
+            };
+            const refreshed = db.exec(
+              `SELECT id, export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status,
+                      COALESCE(section_name, '') AS section_name
+               FROM bom_export_items
+               WHERE export_id = ${altId}
+               ORDER BY row_index`,
+            );
+            if (refreshed.length && refreshed[0].values.length) {
+              return await buildAssemblyBomDetailResponse({
+                db,
+                dbPath,
+                assemblyPath,
+                exportRow,
+                itemRows: refreshed[0].values,
+              });
+            }
+          }
+        }
+      }
+      if (needSectionResync) {
+        const synced = await tryAutoSyncAssemblyBomFromExcel({
+          assemblyPath,
+          excelPaths,
+          preferredExportType: "喷漆单位零件BOM",
+          assemblyDisplayName: exportRow.assemblyDisplayName || assemblyBaseName(assemblyPath),
         });
+        if (synced?.items?.length) return synced;
+      }
+      if (itemRows.length > 0) {
+        const localExcelExists = excelPaths.some((p) => existsSync(p));
+        const recordedExcelMissing = exportRow.excelPath && !existsSync(exportRow.excelPath);
+        // 记录路径已失效（如文件夹改名），但当前目录有 Excel → 重新同步到新路径
+        if (!skipAutoExcelRefresh && recordedExcelMissing && localExcelExists) {
+          const synced = await tryAutoSyncAssemblyBomFromExcel({
+            assemblyPath,
+            excelPaths,
+            preferredExportType: preferredExportType || exportRow.exportType || "喷漆单位零件BOM",
+            assemblyDisplayName: exportRow.assemblyDisplayName || assemblyBaseName(assemblyPath),
+          });
+          if (synced?.items?.length) return synced;
+        }
+        const cached = await buildAssemblyBomDetailResponse({
+          db,
+          dbPath,
+          assemblyPath,
+          exportRow,
+          itemRows,
+        });
+        // 有旧明细时不自动覆盖（避免误解析/死循环）；仅提示 Excel 已更新
+        if (newerExcel) {
+          cached.message = `${cached.message} · 磁盘 Excel 已更新，请点「从 Excel 同步」刷新`;
+          cached.excelStale = true;
+        }
+        return cached;
+      }
+      // 无明细 → 自动从 Excel 导入
+      if (!skipAutoExcelRefresh) {
+        const synced = await tryAutoSyncAssemblyBomFromExcel({
+          assemblyPath,
+          excelPaths: newerExcel ? [newerExcel, ...excelPaths] : excelPaths,
+          preferredExportType: preferredExportType || exportRow.exportType || "喷漆单位零件BOM",
+          assemblyDisplayName: exportRow.assemblyDisplayName || assemblyBaseName(assemblyPath),
+        });
+        if (synced?.items?.length) return synced;
       }
     }
 
-    const items = itemRows.map((row) => {
-      const id = Number(row[0]);
-      const partName = String(row[3] ?? "");
-      const categoryGroup = String(row[6] ?? "");
-      const children = childrenByParent.get(partName) ?? [];
-      return {
-        id,
-        exportId: Number(row[1]),
-        rowIndex: Number(row[2]),
-        partName,
-        quantity: Number(row[4] ?? 1) || 1,
-        dimension: String(row[5] ?? ""),
-        categoryGroup,
-        paintStatus: String(row[7] ?? ""),
-        paintColor: String(row[8] ?? ""),
-        productionStatus: String(row[9] ?? "") || PRODUCTION_DEFAULT,
-        children,
-        childCount: children.length,
-        statusHistory: logByPart.get(`${partName}\0${categoryGroup}`) ?? [],
-      };
-    });
-    items.sort(compareItemsByCategoryThenName);
+    // 无 export / 无 items：自动从磁盘 Excel 同步（优先 _零件BOM.xlsx）
+    if (!skipAutoExcelRefresh) {
+      const synced = await tryAutoSyncAssemblyBomFromExcel({
+        assemblyPath,
+        excelPaths,
+        preferredExportType: preferredExportType || exportRow?.exportType || "喷漆单位零件BOM",
+        assemblyDisplayName: exportRow?.assemblyDisplayName || assemblyBaseName(assemblyPath),
+      });
+      if (synced?.items?.length) return synced;
+    }
 
-    await annotateBomItemsWithThumbnails(items);
-
+    const existingExcels = excelPaths.filter((p) => existsSync(p));
     return {
       success: true,
-      message: `共 ${items.length} 条 BOM 明细（来自 ${exportRow.excelPath}）`,
+      message: existingExcels.length
+        ? `数据库中尚无该装配体明细；已找到 Excel 但未能解析，可点「从 Excel 同步」：${existingExcels[0]}`
+        : "数据库中尚无零件 BOM 明细；请先「导出零件BOM」，或确认钣金目录下有 *_零件BOM.xlsx",
       source: "workflow_db",
       assemblyPath,
-      assemblyName: exportRow.assemblyDisplayName || assemblyBaseName(assemblyPath),
-      excelPath: exportRow.excelPath,
-      export: {
-        id: exportRow.id,
-        assemblyPath: exportRow.assemblyPath,
-        exportType: exportRow.exportType,
-        excelPath: exportRow.excelPath,
-        assemblyDisplayName: exportRow.assemblyDisplayName,
-        exportedAt: exportRow.exportedAt,
-      },
-      items,
+      assemblyName: assemblyBaseName(assemblyPath),
+      excelPath: excelPaths[0] ?? "",
+      export: null,
+      items: [],
       partFileRows: [],
       dbPath,
     };
@@ -570,50 +786,257 @@ export async function queryAssemblyBomDetail(options) {
   }
 }
 
+async function buildAssemblyBomDetailResponse({ db, dbPath, assemblyPath, exportRow, itemRows }) {
+  const childrenRes = db.exec(
+    `SELECT parent_part_name, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color
+     FROM bom_export_item_children
+     WHERE export_id = ${exportRow.id}
+     ORDER BY parent_part_name, row_index`,
+  );
+  /** @type {Map<string, any[]>} */
+  const childrenByParent = new Map();
+  if (childrenRes.length) {
+    for (const row of childrenRes[0].values) {
+      const parent = String(row[0] ?? "").trim();
+      const child = {
+        partName: String(row[2] ?? ""),
+        quantity: Number(row[3] ?? 1) || 1,
+        dimension: String(row[4] ?? ""),
+        categoryGroup: String(row[5] ?? ""),
+        paintStatus: String(row[6] ?? ""),
+        paintColor: String(row[7] ?? ""),
+      };
+      if (!childrenByParent.has(parent)) childrenByParent.set(parent, []);
+      childrenByParent.get(parent).push(child);
+    }
+  }
+
+  const logRes = db.exec(
+    `SELECT part_name, category_group, production_status, changed_at
+     FROM bom_export_item_status_log
+     WHERE export_id = ${exportRow.id}
+     ORDER BY changed_at DESC, id DESC
+     LIMIT 200`,
+  );
+  /** @type {Map<string, any[]>} */
+  const logByPart = new Map();
+  if (logRes.length) {
+    for (const row of logRes[0].values) {
+      const partName = String(row[0] ?? "").trim();
+      const categoryGroup = String(row[1] ?? "").trim();
+      const key = `${partName}\0${categoryGroup}`;
+      if (!logByPart.has(key)) logByPart.set(key, []);
+      logByPart.get(key).push({
+        productionStatus: String(row[2] ?? ""),
+        changedAt: String(row[3] ?? ""),
+      });
+    }
+  }
+
+  const items = itemRows.map((row) => {
+    const id = Number(row[0]);
+    const partName = String(row[3] ?? "");
+    const categoryGroup = String(row[6] ?? "");
+    const sectionName = String(row[10] ?? "").trim();
+    const children = childrenByParent.get(partName) ?? [];
+    return {
+      id,
+      exportId: Number(row[1]),
+      rowIndex: Number(row[2]),
+      partName,
+      quantity: Number(row[4] ?? 1) || 1,
+      dimension: String(row[5] ?? ""),
+      categoryGroup,
+      paintStatus: String(row[7] ?? ""),
+      paintColor: String(row[8] ?? ""),
+      productionStatus: String(row[9] ?? "") || PRODUCTION_DEFAULT,
+      sectionName,
+      children,
+      childCount: children.length,
+      statusHistory: logByPart.get(`${partName}\0${categoryGroup}`) ?? [],
+    };
+  });
+  // 分页内排序；目录页保持原顺序
+  const bySection = new Map();
+  for (const it of items) {
+    const sec = it.sectionName || "全部";
+    if (!bySection.has(sec)) bySection.set(sec, []);
+    bySection.get(sec).push(it);
+  }
+  for (const [sec, list] of bySection) {
+    if (sec !== "目录") list.sort(compareItemsByCategoryThenName);
+  }
+  /** @type {{ name: string, items: any[] }[]} */
+  const pages = [];
+  if (bySection.has("目录")) {
+    pages.push({ name: "目录", items: bySection.get("目录") });
+    bySection.delete("目录");
+  }
+  for (const [sec, list] of bySection) {
+    pages.push({ name: sec, items: list });
+  }
+  if (pages.length === 0 && items.length) {
+    pages.push({ name: "全部", items });
+  }
+  await annotateBomItemsWithThumbnails(items);
+
+  const typeLabel = exportRow.exportType === "喷漆单位零件BOM" ? "零件 BOM" : exportRow.exportType;
+  const pageHint = pages.length > 1 ? `，${pages.length} 页` : "";
+  return {
+    success: true,
+    message: `共 ${items.length} 条 ${typeLabel} 明细${pageHint}（来自 ${exportRow.excelPath}）`,
+    source: "workflow_db",
+    assemblyPath,
+    assemblyName: exportRow.assemblyDisplayName || assemblyBaseName(assemblyPath),
+    excelPath: exportRow.excelPath,
+    export: {
+      id: exportRow.id,
+      assemblyPath: exportRow.assemblyPath,
+      exportType: exportRow.exportType,
+      excelPath: exportRow.excelPath,
+      assemblyDisplayName: exportRow.assemblyDisplayName,
+      exportedAt: exportRow.exportedAt,
+    },
+    items,
+    pages,
+    partFileRows: [],
+    dbPath,
+  };
+}
+
+/** 详情无缓存时：按候选 Excel 自动同步（按 preferredExportType 优先对应文件） */
+async function tryAutoSyncAssemblyBomFromExcel(options) {
+  const assemblyPath = String(options.assemblyPath ?? "").trim();
+  const excelPaths = Array.isArray(options.excelPaths) ? options.excelPaths : [];
+  const preferredExportType = String(options.preferredExportType ?? "").trim();
+  const assemblyDisplayName = String(options.assemblyDisplayName ?? "").trim();
+  if (!assemblyPath || !excelPaths.length) return null;
+
+  const preferPart = preferredExportType !== "喷漆";
+  const ordered = [...excelPaths];
+  ordered.sort((a, b) => {
+    const score = (p) => {
+      if (/_零件bom\.xlsx?$/i.test(p)) return preferPart ? 0 : 2;
+      if (/_喷漆\.xlsx?$/i.test(p)) return preferPart ? 2 : 0;
+      return 1;
+    };
+    return score(a) - score(b);
+  });
+
+  for (const excelPath of ordered) {
+    if (!excelPath || !existsSync(excelPath)) continue;
+    const inferred = inferExportTypeFromExcelPath(excelPath);
+    if (preferPart && inferred !== "喷漆单位零件BOM") continue;
+    if (!preferPart && inferred === "喷漆单位零件BOM") continue;
+    const exportType = preferredExportType || inferred;
+    const synced = await syncAssemblyBomFromExcel({
+      assemblyPath,
+      excelPath,
+      exportType,
+      assemblyDisplayName: assemblyDisplayName || assemblyBaseName(assemblyPath),
+    });
+    if (synced?.success && Array.isArray(synced.items) && synced.items.length > 0) {
+      const label = exportType === "喷漆" ? "喷漆 BOM" : "零件 BOM";
+      synced.message = `已自动从 Excel 导入 ${synced.items.length} 条${label}明细`;
+      return synced;
+    }
+  }
+  return null;
+}
+
 /**
  * 从磁盘 Excel 解析并写入 bom_workflow.db（覆盖原 exportId 的 items / children）。
  * @param {{ assemblyPath: string, excelPath: string, exportType?: string, assemblyDisplayName?: string }} options
  */
 export async function syncAssemblyBomFromExcel(options) {
-  const assemblyPath = String(options.assemblyPath ?? "").trim();
-  const excelPath = String(options.excelPath ?? "").trim();
+  const assemblyPath = normalizeFsPath(String(options.assemblyPath ?? "").trim());
+  const excelPath = normalizeFsPath(String(options.excelPath ?? "").trim());
   if (!assemblyPath || !excelPath) {
     return { success: false, message: "缺少 assemblyPath 或 excelPath", items: [] };
+  }
+  if (!existsSync(excelPath)) {
+    return { success: false, message: `Excel 不存在：${excelPath}`, items: [] };
   }
   const exportType = String(options.exportType ?? inferExportTypeFromExcelPath(excelPath)).trim() || "喷漆";
   const assemblyDisplayName = String(options.assemblyDisplayName ?? assemblyBaseName(assemblyPath)).trim();
 
-  // 1) 读 Excel
+  // 1) 读 Excel（跳过「目录」等无零件号表头的 sheet；多整机时合并各明细 sheet）
   let parsed;
   try {
     const ExcelJS = require("exceljs");
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.readFile(excelPath);
-    const ws = wb.worksheets[0];
-    if (!ws) {
+    if (!wb.worksheets.length) {
       return { success: false, message: `Excel 无工作表：${excelPath}`, items: [] };
     }
-    const matrix = [];
-    ws.eachRow({ includeEmpty: false }, (row) => {
-      const arr = [];
-      row.eachCell({ includeEmpty: true }, (cell) => {
-        arr.push(cell.text == null ? "" : String(cell.text));
+    /** @type {{ assemblyDisplayName: string, headerRowIndex: number, rows: any[] }} */
+    parsed = { assemblyDisplayName: "", headerRowIndex: -1, rows: [] };
+    let sheetOrder = 0;
+    for (const ws of wb.worksheets) {
+      const matrix = [];
+      ws.eachRow({ includeEmpty: false }, (row) => {
+        const arr = [];
+        // 按列号填充，避免缩略图空列导致「零件号」错位
+        row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+          while (arr.length < colNumber - 1) arr.push("");
+          arr[colNumber - 1] = cell.text == null ? "" : String(cell.text);
+        });
+        matrix.push(arr);
       });
-      matrix.push(arr);
-    });
-    parsed = parseBomExcelMatrix(matrix, exportType);
+      const one = parseBomExcelMatrix(matrix, exportType);
+      if (!one.rows.length) continue;
+      if (!parsed.assemblyDisplayName && one.assemblyDisplayName) {
+        parsed.assemblyDisplayName = one.assemblyDisplayName;
+      }
+      if (parsed.headerRowIndex < 0) parsed.headerRowIndex = one.headerRowIndex;
+      const sectionName =
+        one.kind === "目录"
+          ? "目录"
+          : (String(ws.name ?? "").trim()
+            || String(one.assemblyDisplayName ?? "").replace(/\s+\d+套$/, "").trim()
+            || `页${sheetOrder + 1}`);
+      sheetOrder += 1;
+      for (const row of one.rows) {
+        parsed.rows.push({
+          ...row,
+          sectionName,
+          // 目录页不按零件名合并；明细页同 sheet 内同名合并数量
+        });
+      }
+    }
+    // 同 section 内按零件+类别合并数量（目录页不合并不同行）
+    /** @type {Map<string, any>} */
+    const mergedByKey = new Map();
+    for (const row of parsed.rows) {
+      const section = String(row.sectionName ?? "").trim() || "全部";
+      if (section === "目录") {
+        const key = `目录\0${row.partName}\0${mergedByKey.size}`;
+        mergedByKey.set(key, { ...row, sectionName: section });
+        continue;
+      }
+      const key = `${section}\0${String(row.partName ?? "").trim().toLowerCase()}\0${String(row.categoryGroup ?? "").trim().toLowerCase()}`;
+      const prev = mergedByKey.get(key);
+      if (!prev) {
+        mergedByKey.set(key, { ...row, sectionName: section });
+      } else {
+        prev.quantity = (Number(prev.quantity) || 0) + (Number(row.quantity) || 0);
+      }
+    }
+    parsed.rows = [...mergedByKey.values()];
   } catch (err) {
     return { success: false, message: `Excel 解析失败：${err instanceof Error ? err.message : String(err)}`, items: [] };
   }
 
   if (!parsed.rows.length) {
-    return { success: false, message: `Excel 未解析到零件行：${excelPath}`, items: [] };
+    return { success: false, message: `Excel 未解析到零件行（请确认含「零件号」明细表，而非仅目录页）：${excelPath}`, items: [] };
   }
 
-  // 2) 写 bom_workflow.db
-  const { db, dbPath } = await openDb(BOM_WORKFLOW_DEFAULT_DB, "workflow");
+  // 2) 写 bom_workflow.db（库不存在则新建）
+  let { db, dbPath } = await openDb(BOM_WORKFLOW_DEFAULT_DB, "workflow");
   if (!db) {
-    return { success: false, message: `bom_workflow.db 不存在，请先由 SolidWorks 插件创建：${BOM_WORKFLOW_DEFAULT_DB}`, items: [] };
+    const SQL = await loadSqlJs();
+    db = new SQL.Database();
+    ensureBomWorkflowSchema(db);
   }
 
   try {
@@ -626,31 +1049,41 @@ export async function syncAssemblyBomFromExcel(options) {
     // 找到现有 export（先按 excel_path 找，再按 assembly_path + export_type）
     let exportId = 0;
     const findRes = db.exec(
-      `SELECT id FROM bom_exports
+      `SELECT ${BOM_EXPORT_ID_EXPR} FROM bom_exports
        WHERE LOWER(excel_path) = '${excelKey}'
           OR (LOWER(assembly_path) = '${asmKey}' AND LOWER(export_type) = '${typeKey}')
-       ORDER BY exported_at DESC, id DESC
+       ORDER BY exported_at DESC, ${BOM_EXPORT_ID_EXPR} DESC
        LIMIT 1`,
     );
     if (findRes.length && findRes[0].values.length) {
-      exportId = Number(findRes[0].values[0][0]);
+      exportId = Number(findRes[0].values[0][0]) || 0;
     }
 
     db.run("BEGIN");
     if (exportId > 0) {
-      db.run(`UPDATE bom_exports SET assembly_path = ?, export_type = ?, excel_path = ?, assembly_display_name = ?, exported_at = datetime('now','localtime') WHERE id = ?`,
-        [assemblyPath, exportType, excelPath, assemblyDisplayName, exportId]);
+      db.run(
+        `UPDATE bom_exports SET id = ?, assembly_path = ?, export_type = ?, excel_path = ?, assembly_display_name = ?, exported_at = datetime('now','localtime')
+         WHERE ${BOM_EXPORT_ID_EXPR} = ?`,
+        [exportId, assemblyPath, exportType, excelPath, assemblyDisplayName, exportId],
+      );
     } else {
-      db.run(`INSERT INTO bom_exports (assembly_path, export_type, excel_path, assembly_display_name, exported_at)
-              VALUES (?, ?, ?, ?, datetime('now','localtime'))`,
-        [assemblyPath, exportType, excelPath, assemblyDisplayName]);
-      const idRes = db.exec(`SELECT last_insert_rowid()`);
-      exportId = idRes.length ? Number(idRes[0].values[0][0]) : 0;
+      const nextIdRes = db.exec(`SELECT IFNULL(MAX(${BOM_EXPORT_ID_EXPR}), 0) + 1 FROM bom_exports`);
+      exportId = nextIdRes.length ? Number(nextIdRes[0].values[0][0]) || 1 : 1;
+      db.run(
+        `INSERT INTO bom_exports (id, assembly_path, export_type, excel_path, assembly_display_name, exported_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now','localtime'))`,
+        [exportId, assemblyPath, exportType, excelPath, assemblyDisplayName],
+      );
+    }
+
+    if (!(exportId > 0)) {
+      db.run("ROLLBACK");
+      return { success: false, message: "写入 bom_exports 失败：无法分配 id", items: [] };
     }
 
     // 保留 production_status
     const preserved = new Map();
-    if (exportId > 0) {
+    {
       const r = db.exec(`SELECT part_name, category_group, production_status FROM bom_export_items WHERE export_id = ${exportId}`);
       if (r.length) {
         for (const row of r[0].values) {
@@ -669,9 +1102,20 @@ export async function syncAssemblyBomFromExcel(options) {
       const key = `${partName.trim().toLowerCase()}\0${cat.trim().toLowerCase()}`;
       const status = preserved.get(key) || coerceProductionStatus(cat, PRODUCTION_DEFAULT);
       db.run(
-        `INSERT INTO bom_export_items (export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [exportId, rowIndex, partName, row.quantity, row.dimension, cat, row.paintStatus, row.paintColor, status],
+        `INSERT INTO bom_export_items (export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status, section_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          exportId,
+          rowIndex,
+          partName,
+          row.quantity,
+          row.dimension,
+          cat,
+          row.paintStatus,
+          row.paintColor,
+          status,
+          String(row.sectionName ?? "").trim(),
+        ],
       );
       rowIndex++;
     }
@@ -683,7 +1127,12 @@ export async function syncAssemblyBomFromExcel(options) {
     return { success: false, message: `写入 bom_workflow.db 失败：${err instanceof Error ? err.message : String(err)}`, items: [] };
   }
 
-  return await queryAssemblyBomDetail({ assemblyPath, preferredExcelPath: excelPath, preferredExportType: exportType });
+  return await queryAssemblyBomDetail({
+    assemblyPath,
+    preferredExcelPath: excelPath,
+    preferredExportType: exportType,
+    skipAutoExcelRefresh: true,
+  });
 }
 
 function ensureBomWorkflowSchema(db) {
@@ -735,8 +1184,12 @@ function ensureBomWorkflowSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_beisl_export_part ON bom_export_item_status_log(export_id, part_name, category_group);
   `);
+  repairBomExportsIdColumn(db);
   if (!tableColumnExists(db, "bom_export_items", "production_status")) {
     try { db.run(`ALTER TABLE bom_export_items ADD COLUMN production_status TEXT NOT NULL DEFAULT '未提交'`); } catch { /* ignore */ }
+  }
+  if (!tableColumnExists(db, "bom_export_items", "section_name")) {
+    try { db.run(`ALTER TABLE bom_export_items ADD COLUMN section_name TEXT NOT NULL DEFAULT ''`); } catch { /* ignore */ }
   }
 }
 
@@ -745,19 +1198,7 @@ export async function readAssemblyBomThumbnailPng(recordId, options = {}) {
   const assemblyPath = String(options?.assemblyPath ?? "").trim();
   if (id <= 0) return null;
 
-  // 1) 公网缓存优先命中（按用户要求：不要本地）
-  if (assemblyPath) {
-    try {
-      const fromCloud = await readAssemblyThumbnailPngByPath(assemblyPath);
-      if (fromCloud && fromCloud.length > 0) return fromCloud;
-    } catch {
-      // fall through
-    }
-  }
-
-  if (THUMBNAIL_DISABLE_LOCAL) return null;
-
-  // 2) 本地 SQLite 兜底
+  // 1) 优先读本机 assembly_refresh_records.db（列表 id 即本地主键；含 thumbnail_png）
   let fallbackAssemblyPath = "";
   const { db } = await openDb(ASSEMBLY_REFRESH_RECORD_DEFAULT_DB, "refresh");
   if (db) {
@@ -765,16 +1206,18 @@ export async function readAssemblyBomThumbnailPng(recordId, options = {}) {
       const r = db.exec(`SELECT thumbnail_png, assembly_path FROM assembly_refresh_records WHERE id = ${id}`);
       if (r.length && r[0].values.length) {
         const blob = r[0].values[0][0];
-        if (blob != null) {
-          if (Buffer.isBuffer(blob)) return blob;
-          if (blob instanceof Uint8Array) return Buffer.from(blob);
-        }
         fallbackAssemblyPath = String(r[0].values[0][1] ?? "").trim();
+        if (blob != null) {
+          if (Buffer.isBuffer(blob) && blob.length > 0) return blob;
+          if (blob instanceof Uint8Array && blob.length > 0) return Buffer.from(blob);
+        }
       }
     } catch {
       // fall through
     }
   }
+
+  // 2) 公网缓存兜底
   const pathToQuery = assemblyPath || fallbackAssemblyPath;
   if (pathToQuery) {
     try {
@@ -829,14 +1272,13 @@ export async function annotateBomItemsWithThumbnails(items) {
     cloudThumbnailNames = new Set();
   }
 
+  // 2) 本地库始终查（装配体 BOM 页主要在本机看图；不再被 THUMBNAIL_DISABLE_LOCAL 挡住）
   /** @type {Map<string, { id: number }>} */
   let localDrawingMap = new Map();
-  if (!THUMBNAIL_DISABLE_LOCAL) {
-    try {
-      localDrawingMap = await hasPartDrawingDimensionThumbnailsByNames({ partNames });
-    } catch {
-      localDrawingMap = new Map();
-    }
+  try {
+    localDrawingMap = await hasPartDrawingDimensionThumbnailsByNames({ partNames });
+  } catch {
+    localDrawingMap = new Map();
   }
 
   for (const it of items) {
@@ -845,19 +1287,18 @@ export async function annotateBomItemsWithThumbnails(items) {
     const localHit = localDrawingMap.get(key);
     const cloudHit = cloudDrawingMap.get(key);
     if (localHit) {
-      // 本地 id 有效，前端可用 /api/part-drawing-dimension-thumbnail?id=... 直接拉图
       it.hasThumbnail = true;
       it.thumbnailRecordId = localHit.id;
       it.thumbnailSource = "part_drawing_dimensions";
     } else if (cloudHit || cloudThumbnailNames.has(key)) {
-      // 公网缓存命中，id 来自远端不能直接走本地 endpoint，让前端走 name 路径
       it.hasThumbnail = true;
       it.thumbnailRecordId = null;
       it.thumbnailSource = cloudHit ? "part_drawing_dimensions_cloud" : "part_thumbnails_cloud";
     } else {
-      it.hasThumbnail = false;
+      // 仍标记可尝试按名拉取（本地 part_thumbnails / 模糊名），前端走 URL，404 再占位
+      it.hasThumbnail = true;
       it.thumbnailRecordId = null;
-      it.thumbnailSource = "";
+      it.thumbnailSource = "name_lookup";
     }
   }
 }
@@ -891,9 +1332,7 @@ export async function readAssemblyBomItemThumbnailPng({ partName, partPath }) {
     // fall through
   }
 
-  if (THUMBNAIL_DISABLE_LOCAL) return null;
-
-  // 3) 本地 part_drawing_dimensions
+  // 3) 本地 part_drawing_dimensions（装配体 BOM 页始终尝试本地）
   try {
     const fromDrawingLocal = await readPartDrawingDimensionThumbnailPngByPartName({
       partName: trimmedName,
@@ -904,7 +1343,60 @@ export async function readAssemblyBomItemThumbnailPng({ partName, partPath }) {
     // fall through
   }
 
+  // 4) 本地 part_thumbnails（整机装配体缩略图在此；BOM 页强制可读，不受 THUMBNAIL_DISABLE_LOCAL 挡）
+  try {
+    const fromStoreLocal = await readPartThumbnailStorePngByPartName({
+      partName: trimmedName,
+      partPath: trimmedPath,
+      forceLocal: true,
+    });
+    if (fromStoreLocal) return fromStoreLocal;
+  } catch {
+    // fall through
+  }
+
+  // 5) 本地 assembly_refresh_records（按装配体名 / 路径 basename）
+  try {
+    const fromAsm = await readAssemblyRefreshThumbnailPngByName(trimmedName);
+    if (fromAsm) return fromAsm;
+  } catch {
+    // fall through
+  }
+
   return null;
+}
+
+/** 从 assembly_refresh_records 按装配体名取缩略图（目录整机常用） */
+async function readAssemblyRefreshThumbnailPngByName(assemblyName) {
+  const name = String(assemblyName ?? "").trim();
+  if (!name) return null;
+  const { db } = await openDb(ASSEMBLY_REFRESH_RECORD_DEFAULT_DB, "refresh");
+  if (!db) return null;
+  try {
+    const esc = name.replace(/'/g, "''");
+    const r = db.exec(
+      `SELECT thumbnail_png FROM assembly_refresh_records
+       WHERE thumbnail_png IS NOT NULL AND length(thumbnail_png) > 0
+         AND (
+           assembly_name = '${esc}' COLLATE NOCASE
+           OR assembly_path LIKE '%\\${esc}.sldasm' COLLATE NOCASE
+           OR assembly_path LIKE '%/${esc}.sldasm' COLLATE NOCASE
+           OR assembly_path LIKE '%\\${esc}\\%' COLLATE NOCASE
+         )
+       ORDER BY
+         CASE WHEN assembly_name = '${esc}' COLLATE NOCASE THEN 0 ELSE 1 END,
+         CASE WHEN assembly_path LIKE '%\\${esc}.sldasm' COLLATE NOCASE THEN 0 ELSE 1 END,
+         id DESC
+       LIMIT 1`,
+    );
+    if (!r.length || !r[0].values.length) return null;
+    const raw = r[0].values[0][0];
+    if (raw instanceof Uint8Array) return Buffer.from(raw);
+    if (Array.isArray(raw)) return Buffer.from(raw);
+    return null;
+  } finally {
+    db.close();
+  }
 }
 
 /* ===== 与 src/bomExcelImport.ts 对齐的纯 JS 解析 ===== */
@@ -959,10 +1451,18 @@ function mapExcelCategoryToGroup(raw, exportType) {
   return "其他";
 }
 function parseBomExcelMatrix(matrix, exportType) {
-  if (!matrix.length) return { assemblyDisplayName: "", headerRowIndex: -1, rows: [] };
+  if (!matrix.length) return { assemblyDisplayName: "", headerRowIndex: -1, rows: [], kind: "empty" };
+  // 目录页：序号 | 整机名称 | 缩略图 | 套数
+  const toc = parseDirectorySheetMatrix(matrix);
+  if (toc.rows.length) return toc;
+
   const headerRowIndex = findHeaderRowIndex(matrix);
   const headers = matrix[headerRowIndex] ?? [];
   const partCol = columnIndex(headers, ["零件号", "零件名称", "零件名"]);
+  // 无零件号表头直接跳过
+  if (partCol < 0) {
+    return { assemblyDisplayName: "", headerRowIndex: -1, rows: [], kind: "empty" };
+  }
   const qtyCol = columnIndex(headers, ["数量", "总数"]);
   const dimCol = columnIndex(headers, ["尺寸", "规格尺寸", "展开尺寸"]);
   const catCol = columnIndex(headers, ["类别", "生产类型"]);
@@ -977,10 +1477,9 @@ function parseBomExcelMatrix(matrix, exportType) {
   for (let r = headerRowIndex + 1; r < matrix.length; r++) {
     const row = matrix[r] ?? [];
     if (row.every((c) => !String(c ?? "").trim())) continue;
-    const partName = partCol >= 0
-      ? cellAt(row, partCol)
-      : (cellAt(row, 1) || cellAt(row, 0));
+    const partName = cellAt(row, partCol);
     if (!partName || isPartNameHeader(partName)) continue;
+    if (partName === "返回目录") continue;
     rows.push({
       partName,
       quantity: qtyCol >= 0 ? parseQuantity(cellAt(row, qtyCol)) : parseQuantity(cellAt(row, 2)),
@@ -990,7 +1489,53 @@ function parseBomExcelMatrix(matrix, exportType) {
       paintColor: paintColorCol >= 0 ? cellAt(row, paintColorCol) : "",
     });
   }
-  return { assemblyDisplayName, headerRowIndex, rows };
+  return { assemblyDisplayName, headerRowIndex, rows, kind: "parts" };
+}
+
+/** 解析零件 BOM「目录」页 */
+function parseDirectorySheetMatrix(matrix) {
+  const limit = Math.min(matrix.length, 8);
+  let headerRowIndex = -1;
+  for (let i = 0; i < limit; i++) {
+    const row = matrix[i] ?? [];
+    const headers = row.map((c) => normalizeHeader(c));
+    const hasName = headers.some((h) => h === "整机名称" || h === "整机名" || h === "名称");
+    const hasIndex = headers.some((h) => h === "序号");
+    const hasSuite = headers.some((h) => h === "套数" || h === "数量");
+    if (hasName && (hasIndex || hasSuite)) {
+      headerRowIndex = i;
+      break;
+    }
+  }
+  if (headerRowIndex < 0) {
+    return { assemblyDisplayName: "", headerRowIndex: -1, rows: [], kind: "empty" };
+  }
+  const headers = matrix[headerRowIndex] ?? [];
+  const nameCol = columnIndex(headers, ["整机名称", "整机名", "名称"]);
+  const qtyCol = columnIndex(headers, ["套数", "数量"]);
+  if (nameCol < 0) {
+    return { assemblyDisplayName: "", headerRowIndex: -1, rows: [], kind: "empty" };
+  }
+  let assemblyDisplayName = "";
+  if (headerRowIndex > 0) {
+    const titleRow = matrix[headerRowIndex - 1] ?? [];
+    assemblyDisplayName = cellAt(titleRow, 0) || "";
+  }
+  const rows = [];
+  for (let r = headerRowIndex + 1; r < matrix.length; r++) {
+    const row = matrix[r] ?? [];
+    const partName = cellAt(row, nameCol);
+    if (!partName || partName === "整机名称") continue;
+    rows.push({
+      partName,
+      quantity: qtyCol >= 0 ? parseQuantity(cellAt(row, qtyCol)) : 1,
+      dimension: "",
+      categoryGroup: "目录",
+      paintStatus: "",
+      paintColor: "",
+    });
+  }
+  return { assemblyDisplayName, headerRowIndex, rows, kind: "目录" };
 }
 
 // =====================================================================

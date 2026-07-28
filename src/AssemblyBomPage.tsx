@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   downloadPaintBomExcel,
-  exportPaintBomForAssembly,
+  formatAssemblyBomExportTypeLabel,
   getAssemblyBomItemThumbnailUrl,
   getAssemblyBomThumbnailUrl,
   loadAssemblyBomDetail,
@@ -10,6 +10,7 @@ import {
   syncAssemblyBomDetailFromExcel,
   type AssemblyBomDetail,
   type AssemblyBomListRow,
+  type PaintBomExportType,
 } from "./assemblyBomApi";
 import { ASSEMBLY_REFRESH_RECORD_DB_PATH } from "./assemblyRefreshRecordPaths";
 import type { BomWorkflowItem, BomWorkflowItemChild } from "./bomWorkflowTypes";
@@ -17,7 +18,13 @@ import { getChatProxyOrigin } from "./chatProxyUrl";
 import { getElectronApi } from "./electronApi";
 import { isSwBridgeAvailable } from "./swMcpClient";
 
-function AssemblyBomThumbnail({ row }: { row: AssemblyBomListRow }) {
+function AssemblyBomThumbnail({
+  row,
+  onPreview,
+}: {
+  row: AssemblyBomListRow;
+  onPreview?: (url: string, title: string) => void;
+}) {
   const [src, setSrc] = useState<string>("");
   useEffect(() => {
     if (row.thumbnailBase64) {
@@ -31,44 +38,54 @@ function AssemblyBomThumbnail({ row }: { row: AssemblyBomListRow }) {
     setSrc("");
   }, [row.thumbnailBase64, row.refreshRecordId, row.assemblyPath]);
   if (!src) return <span aria-hidden>—</span>;
+  const title = row.assemblyName || "装配体";
   return (
-    <img
-      src={src}
-      alt={`${row.assemblyName || "装配体"} 缩略图`}
-      onError={() => setSrc("")}
-      style={{ width: 44, height: 44, objectFit: "contain", background: "#f4f4f4" }}
-    />
+    <button
+      type="button"
+      className="btn-link"
+      title="点击查看大图"
+      onClick={(e) => {
+        e.stopPropagation();
+        onPreview?.(src, title);
+      }}
+      style={{ padding: 0, border: "none", background: "transparent", cursor: "zoom-in", lineHeight: 0 }}
+    >
+      <img
+        src={src}
+        alt={`${title} 缩略图`}
+        onError={() => setSrc("")}
+        style={{ width: 44, height: 44, objectFit: "contain", background: "#f4f4f4" }}
+      />
+    </button>
   );
 }
 
 const ITEM_THUMB_SIZE = 44;
 const ITEM_THUMB_PLACEHOLDER = "—";
 
-/** 根据 item 是否有缩略图记录选择最合适的 URL；无图返回空串，UI 走占位符。 */
+/** 根据 item 是否有缩略图记录选择最合适的 URL；始终尝试按零件名拉取。 */
 function resolveBomItemThumbnailSrc(
   partName: string,
   options: { hasThumbnail?: boolean; thumbnailRecordId?: number | null },
 ): string {
   const name = String(partName ?? "").trim();
   if (!name) return "";
-  if (options.hasThumbnail) {
-    if (typeof options.thumbnailRecordId === "number" && options.thumbnailRecordId > 0) {
-      // 优先走已知 recordId（速度更快、不依赖名字匹配）
-      return `${getChatProxyOrigin()}/api/part-drawing-dimension-thumbnail?id=${options.thumbnailRecordId}`;
-    }
-    return getAssemblyBomItemThumbnailUrl(name);
+  if (typeof options.thumbnailRecordId === "number" && options.thumbnailRecordId > 0) {
+    return `${getChatProxyOrigin()}/api/part-drawing-dimension-thumbnail?id=${options.thumbnailRecordId}`;
   }
-  return "";
+  return getAssemblyBomItemThumbnailUrl(name);
 }
 
 function BomItemThumbnail({
   partName,
   hasThumbnail,
   thumbnailRecordId,
+  onPreview,
 }: {
   partName: string;
   hasThumbnail?: boolean;
   thumbnailRecordId?: number | null;
+  onPreview?: (url: string, title: string) => void;
 }) {
   const [src, setSrc] = useState<string>("");
   useEffect(() => {
@@ -76,25 +93,135 @@ function BomItemThumbnail({
   }, [partName, hasThumbnail, thumbnailRecordId]);
   if (!src) return <span aria-hidden style={{ color: "#bbb" }}>{ITEM_THUMB_PLACEHOLDER}</span>;
   return (
-    <img
-      src={src}
-      alt={`${partName} 缩略图`}
-      loading="lazy"
-      onError={() => setSrc("")}
-      style={{
-        width: ITEM_THUMB_SIZE,
-        height: ITEM_THUMB_SIZE,
-        objectFit: "contain",
-        background: "#f4f4f4",
-        border: "1px solid #e0e0e0",
-        borderRadius: 3,
+    <button
+      type="button"
+      className="btn-link"
+      title="点击查看大图"
+      onClick={(e) => {
+        e.stopPropagation();
+        onPreview?.(src, partName);
       }}
-    />
+      style={{ padding: 0, border: "none", background: "transparent", cursor: "zoom-in", lineHeight: 0 }}
+    >
+      <img
+        src={src}
+        alt={`${partName} 缩略图`}
+        loading="lazy"
+        onError={() => setSrc("")}
+        style={{
+          width: ITEM_THUMB_SIZE,
+          height: ITEM_THUMB_SIZE,
+          objectFit: "contain",
+          background: "#f4f4f4",
+          border: "1px solid #e0e0e0",
+          borderRadius: 3,
+        }}
+      />
+    </button>
   );
 }
 
 function bomItemRowKey(item: Pick<BomWorkflowItem, "categoryGroup" | "partName">): string {
   return `${item.categoryGroup}::${item.partName}`;
+}
+
+/** 从明细 sectionName 组装分页（后端未回传 pages 时前端兜底） */
+function buildBomPagesFromItems(
+  items: BomWorkflowItem[],
+  pagesFromApi?: Array<{ name: string; items: BomWorkflowItem[] }>,
+): Array<{ name: string; items: BomWorkflowItem[] }> {
+  if (pagesFromApi && pagesFromApi.length > 1) return pagesFromApi;
+  if (pagesFromApi && pagesFromApi.length === 1 && pagesFromApi[0]!.name !== "全部") {
+    return pagesFromApi;
+  }
+  const bySection = new Map<string, BomWorkflowItem[]>();
+  for (const it of items) {
+    const sec = String(it.sectionName ?? "").trim() || "全部";
+    if (!bySection.has(sec)) bySection.set(sec, []);
+    bySection.get(sec)!.push(it);
+  }
+  if (bySection.size <= 1) {
+    const only = bySection.values().next().value as BomWorkflowItem[] | undefined;
+    return [{ name: bySection.keys().next().value as string || "全部", items: only ?? items }];
+  }
+  const pages: Array<{ name: string; items: BomWorkflowItem[] }> = [];
+  if (bySection.has("目录")) {
+    pages.push({ name: "目录", items: bySection.get("目录")! });
+    bySection.delete("目录");
+  }
+  for (const [name, list] of bySection) {
+    pages.push({ name, items: list });
+  }
+  return pages;
+}
+
+/** 目录整机名 → 对应 sheet 分页名（Excel sheet 名常被截断到 31 字符；优先用目录行序） */
+function findBomPageNameForMachine(
+  machineName: string,
+  pages: Array<{ name: string; items: BomWorkflowItem[] }>,
+  directoryRowIndex?: number,
+): string | null {
+  const sheetPages = pages.filter((p) => p.name !== "目录");
+  // 目录行顺序通常与 sheet 顺序一致（比截断名匹配更准，尤其「…_2」镜像页）
+  if (
+    typeof directoryRowIndex === "number"
+    && directoryRowIndex >= 0
+    && directoryRowIndex < sheetPages.length
+  ) {
+    return sheetPages[directoryRowIndex]!.name;
+  }
+  const name = String(machineName ?? "").trim();
+  if (!name || !sheetPages.length) return null;
+  const exact = sheetPages.find((p) => p.name === name);
+  if (exact) return exact.name;
+  // 最长前缀：sheet 名是整机名截断
+  let best: string | null = null;
+  let bestLen = 0;
+  for (const p of sheetPages) {
+    if (name.startsWith(p.name) && p.name.length > bestLen) {
+      best = p.name;
+      bestLen = p.name.length;
+    }
+  }
+  if (best) return best;
+  const loose = sheetPages.find(
+    (p) => name.includes(p.name) || p.name.includes(name.slice(0, 12)),
+  );
+  return loose?.name ?? null;
+}
+
+function BomSheetTabs({
+  pages,
+  activeName,
+  onSelect,
+}: {
+  pages: Array<{ name: string; items: BomWorkflowItem[] }>;
+  activeName: string;
+  onSelect: (name: string) => void;
+}) {
+  if (pages.length <= 1) return null;
+  return (
+    <div className="bom-sheet-tabs" role="tablist" aria-label="BOM 工作表分页">
+      {pages.map((page) => {
+        const active = activeName === page.name;
+        const label = page.name.length > 22 ? `${page.name.slice(0, 20)}…` : page.name;
+        return (
+          <button
+            key={page.name}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={active ? "bom-sheet-tab bom-sheet-tab-active" : "bom-sheet-tab"}
+            title={`${page.name}（${page.items.length} 行）`}
+            onClick={() => onSelect(page.name)}
+          >
+            <span className="bom-sheet-tab-name">{label}</span>
+            <span className="bom-sheet-tab-count">{page.items.length}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function formatTimeText(raw: string | number | undefined): string {
@@ -116,6 +243,8 @@ type DetailState = {
   loading: boolean;
   error: string | null;
   detail: AssemblyBomDetail | null;
+  /** 当前查看的 BOM 类型：零件 / 喷漆 */
+  bomViewType: PaintBomExportType;
 };
 
 type ChildTableView = {
@@ -133,6 +262,24 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
   const [detailState, setDetailState] = useState<DetailState | null>(null);
   const [expandedBomKeys, setExpandedBomKeys] = useState<Set<string>>(() => new Set());
   const [childTableView, setChildTableView] = useState<ChildTableView | null>(null);
+  const [activeBomPage, setActiveBomPage] = useState<string>("");
+  const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
+
+  const openThumbPreview = useCallback((url: string, title: string) => {
+    if (!url) return;
+    setPreviewImage({ url, title });
+  }, []);
+
+  const detailPages = useMemo(() => {
+    if (!detailState?.detail?.items?.length) return [];
+    return buildBomPagesFromItems(detailState.detail.items, detailState.detail.pages);
+  }, [detailState?.detail?.items, detailState?.detail?.pages]);
+
+  const currentPageName = activeBomPage || detailPages[0]?.name || "";
+  const currentPageItems = useMemo(() => {
+    if (!detailPages.length) return detailState?.detail?.items ?? [];
+    return detailPages.find((p) => p.name === currentPageName)?.items ?? detailPages[0]!.items;
+  }, [detailPages, currentPageName, detailState?.detail?.items]);
 
   const toggleBomRowExpanded = useCallback((key: string) => {
     setExpandedBomKeys((prev) => {
@@ -168,25 +315,59 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
     void refresh();
   }, [refresh]);
 
-  const openDetail = useCallback(async (row: AssemblyBomListRow) => {
+  const openDetail = useCallback(async (
+    row: AssemblyBomListRow,
+    bomViewType: PaintBomExportType = "喷漆单位零件BOM",
+  ) => {
     setExpandedBomKeys(new Set());
     setChildTableView(null);
-    setDetailState({ row, loading: true, error: null, detail: null });
+    setActiveBomPage("");
+    setDetailState({ row, loading: true, error: null, detail: null, bomViewType });
     try {
-      const detail = await loadAssemblyBomDetail(row);
-      setDetailState({ row, loading: false, error: null, detail });
+      const detail = await loadAssemblyBomDetail(row, bomViewType);
+      const pages = buildBomPagesFromItems(detail.items, detail.pages);
+      setActiveBomPage(pages.find((p) => p.name === "目录")?.name ?? pages[0]?.name ?? "");
+      setDetailState({ row, loading: false, error: null, detail: { ...detail, pages }, bomViewType });
     } catch (e) {
       setDetailState({
         row,
         loading: false,
         error: e instanceof Error ? e.message : String(e),
         detail: null,
+        bomViewType,
       });
     }
   }, []);
 
+  const switchBomView = useCallback(
+    async (bomViewType: PaintBomExportType) => {
+      if (!detailState) return;
+      const row = detailState.row;
+      setExpandedBomKeys(new Set());
+      setChildTableView(null);
+      setActiveBomPage("");
+      setDetailState({ row, loading: true, error: null, detail: null, bomViewType });
+      try {
+        const detail = await loadAssemblyBomDetail(row, bomViewType);
+        const pages = buildBomPagesFromItems(detail.items, detail.pages);
+        setActiveBomPage(pages.find((p) => p.name === "目录")?.name ?? pages[0]?.name ?? "");
+        setDetailState({ row, loading: false, error: null, detail: { ...detail, pages }, bomViewType });
+      } catch (e) {
+        setDetailState({
+          row,
+          loading: false,
+          error: e instanceof Error ? e.message : String(e),
+          detail: null,
+          bomViewType,
+        });
+      }
+    },
+    [detailState],
+  );
+
   const runSyncFromExcel = useCallback(
     async (row: AssemblyBomListRow) => {
+      const bomViewType = detailState?.bomViewType ?? "喷漆单位零件BOM";
       setBusyAssemblyPath(row.assemblyPath);
       setDetailState((prev) =>
         prev && prev.row.assemblyPath === row.assemblyPath
@@ -194,8 +375,10 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
           : prev,
       );
       try {
-        const detail = await syncAssemblyBomDetailFromExcel(row);
-        setDetailState({ row, loading: false, error: null, detail });
+        const detail = await syncAssemblyBomDetailFromExcel(row, bomViewType);
+        const pages = buildBomPagesFromItems(detail.items, detail.pages);
+        setActiveBomPage(pages.find((p) => p.name === "目录")?.name ?? pages[0]?.name ?? "");
+        setDetailState({ row, loading: false, error: null, detail: { ...detail, pages }, bomViewType });
         if (detail.items.length > 0) {
           showToast(detail.message);
         } else {
@@ -213,7 +396,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
         setBusyAssemblyPath(null);
       }
     },
-    [showToast],
+    [detailState?.bomViewType, showToast],
   );
 
   const runLoadFromSolidWorks = useCallback(
@@ -222,6 +405,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
         showToast("无 SolidWorks 桥：请启动 SolidWorks 并加载插件");
         return;
       }
+      const bomViewType = detailState?.bomViewType ?? "喷漆单位零件BOM";
       setBusyAssemblyPath(row.assemblyPath);
       setDetailState((prev) =>
         prev && prev.row.assemblyPath === row.assemblyPath
@@ -230,7 +414,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
       );
       try {
         const detail = await loadAssemblyBomPartListFromSolidWorks(row);
-        setDetailState({ row, loading: false, error: null, detail });
+        setDetailState({ row, loading: false, error: null, detail, bomViewType });
         showToast(detail.message);
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
@@ -244,7 +428,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
         setBusyAssemblyPath(null);
       }
     },
-    [showToast],
+    [detailState?.bomViewType, showToast],
   );
 
   const closeDetail = useCallback(() => {
@@ -252,37 +436,19 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
     setChildTableView(null);
   }, []);
 
-  const runExport = useCallback(
-    async (row: AssemblyBomListRow) => {
-      setBusyAssemblyPath(row.assemblyPath);
-      try {
-        const res = await computePaintBomForAssembly(row.assemblyPath, {
-          preferredExcelPath: row.paintExcelPath,
-          assemblyDisplayName: row.assemblyName,
-        });
-        if (!res.success) {
-          showToast(res.message || "数据库直算失败");
-          return;
-        }
-        showToast(res.message || "喷漆 BOM 已从数据库生成");
-        await refresh();
-        if (detailState?.row.assemblyPath === row.assemblyPath) {
-          await openDetail(row);
-        }
-      } catch (e) {
-        showToast(e instanceof Error ? e.message : String(e));
-      } finally {
-        setBusyAssemblyPath(null);
-      }
-    },
-    [detailState?.row.assemblyPath, openDetail, refresh, showToast],
-  );
-
   const runDownload = useCallback(
     async (row: AssemblyBomListRow) => {
       setBusyAssemblyPath(row.assemblyPath);
       try {
-        const res = await downloadPaintBomExcel(row.assemblyPath, row.paintExcelPath);
+        const viewType =
+          detailState?.row.assemblyPath === row.assemblyPath
+            ? detailState.bomViewType
+            : row.paintExportType;
+        const res = await downloadPaintBomExcel(
+          row.assemblyPath,
+          row.paintExcelPath,
+          viewType,
+        );
         if (!res.success) {
           showToast(res.message);
           return;
@@ -295,7 +461,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
         setBusyAssemblyPath(null);
       }
     },
-    [refresh, showToast],
+    [detailState, refresh, showToast],
   );
 
   const revealExcel = useCallback(async (excelPath: string) => {
@@ -311,7 +477,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
 
   const renderBomChildRow = (child: BomWorkflowItemChild, parentKey: string, index: number) => (
     <tr key={`${parentKey}-child-${index}-${child.partName}`} className="workflow-bom-child-row">
-      <td><BomItemThumbnail partName={child.partName} /></td>
+      <td><BomItemThumbnail partName={child.partName} onPreview={openThumbPreview} /></td>
       <td style={{ paddingLeft: 28, color: "#666" }}>{child.categoryGroup || "—"}</td>
       <td style={{ paddingLeft: 28 }}>{child.partName}</td>
       <td>{child.quantity}</td>
@@ -322,14 +488,14 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
   );
 
   const renderBomItemRows = (items: BomWorkflowItem[]) =>
-    items.flatMap((item) => {
+    items.flatMap((item, itemIndex) => {
       const rowKey = bomItemRowKey(item);
       const childList = item.children ?? [];
       const canExpand = childList.length > 0;
       const expanded = canExpand && expandedBomKeys.has(rowKey);
       const mainRow = (
         <tr key={item.id || `${item.rowIndex}-${item.partName}`}>
-          <td><BomItemThumbnail partName={item.partName} hasThumbnail={item.hasThumbnail} thumbnailRecordId={item.thumbnailRecordId} /></td>
+          <td><BomItemThumbnail partName={item.partName} hasThumbnail={item.hasThumbnail} thumbnailRecordId={item.thumbnailRecordId} onPreview={openThumbPreview} /></td>
           <td>{item.categoryGroup || "—"}</td>
           <td>
             {canExpand ? (
@@ -355,6 +521,22 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                   ({childList.length})
                 </span>
               </>
+            ) : item.categoryGroup === "目录" ? (
+              <button
+                type="button"
+                className="btn-link workflow-bom-child-table-link"
+                title={`打开「${item.partName}」工作表`}
+                onClick={() => {
+                  const hit = findBomPageNameForMachine(item.partName, detailPages, itemIndex);
+                  if (hit) {
+                    setActiveBomPage(hit);
+                    setChildTableView(null);
+                    setExpandedBomKeys(new Set());
+                  }
+                }}
+              >
+                {item.partName}
+              </button>
             ) : (
               item.partName
             )}
@@ -377,10 +559,10 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
         <div>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>装配体 BOM</div>
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
-            列表来自「刷新模型」写入的 <code>{ASSEMBLY_REFRESH_RECORD_DB_PATH}</code>；
-            查看明细优先读 <code>E:\my_data\bom_workflow.db</code> 中的喷漆 BOM，无缓存时列出装配体零件路径。
-            「导出喷漆 BOM」需 SolidWorks 插件桥在线（命令 1045）
-            {standalone ? "。当前为独立入口，列表 / 明细 / 同步 Excel 均经 chat-proxy 读取本机数据库。" : ""}
+            列表来自「刷新模型」/已有零件·喷漆 BOM 写入的 <code>{ASSEMBLY_REFRESH_RECORD_DB_PATH}</code>
+            （并合并 <code>bom_workflow.db</code>）；点「查看零件BOM」或「查看喷漆BOM」直接读库/Excel，无需再导出。
+            明细为空或 Excel 已更新时，可在详情里「从 Excel 同步」。
+            {standalone ? " 当前为独立入口，列表 / 明细 / 同步 Excel 均经 chat-proxy 读取本机数据库。" : ""}
           </div>
         </div>
         <div className="workflow-toolbar-actions">
@@ -419,17 +601,18 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                 <th style={{ width: 56 }}>缩略图</th>
                 <th>装配体名称</th>
                 <th>首次刷新</th>
-                <th>喷漆 BOM</th>
+                <th>BOM 导出</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => {
                 const busy = busyAssemblyPath === row.assemblyPath;
+                const exportLabel = formatAssemblyBomExportTypeLabel(row.paintExportType ?? "");
                 return (
                   <tr key={row.assemblyPath}>
                     <td>
-                      <AssemblyBomThumbnail row={row} />
+                      <AssemblyBomThumbnail row={row} onPreview={openThumbPreview} />
                     </td>
                     <td>
                       <button
@@ -437,7 +620,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                         className="btn-link workflow-bom-child-table-link"
                         style={{ fontWeight: 600 }}
                         title="查看 BOM 明细"
-                        onClick={() => void openDetail(row)}
+                        onClick={() => void openDetail(row, "喷漆单位零件BOM")}
                       >
                         {row.assemblyName || "—"}
                       </button>
@@ -449,7 +632,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                     <td>
                       {row.paintExportedAt ? (
                         <span title={row.paintExcelPath}>
-                          已导出 · {formatTimeText(row.paintExportedAt)}
+                          {exportLabel} · {formatTimeText(row.paintExportedAt)}
                         </span>
                       ) : (
                         <span className="toolbar-muted">未导出</span>
@@ -461,25 +644,26 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                         className="btn-secondary"
                         style={{ marginRight: 6 }}
                         disabled={busy}
-                        onClick={() => void openDetail(row)}
+                        title="查看零件 BOM 明细（读库 / Excel）"
+                        onClick={() => void openDetail(row, "喷漆单位零件BOM")}
                       >
-                        查看 BOM
+                        查看零件BOM
                       </button>
                       <button
                         type="button"
                         className="btn-secondary"
                         style={{ marginRight: 6 }}
-                        disabled={busy || !isSwBridgeAvailable()}
-                        title="在 SolidWorks 中打开并导出喷漆 BOM（1045）"
-                        onClick={() => void runExport(row)}
+                        disabled={busy}
+                        title="查看喷漆 BOM 明细（读库 / Excel）"
+                        onClick={() => void openDetail(row, "喷漆")}
                       >
-                        {busy ? "处理中…" : "导出喷漆 BOM"}
+                        查看喷漆BOM
                       </button>
                       <button
                         type="button"
                         className="btn-secondary"
                         disabled={busy}
-                        title="另存为本地 xlsx（无文件时会先导出）"
+                        title="另存为本地 xlsx（优先最近一次零件/喷漆 BOM）"
                         onClick={() => void runDownload(row)}
                       >
                         下载
@@ -523,6 +707,34 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                 ) : null}
               </div>
               <div className="workflow-toolbar-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={
+                    detailState.bomViewType === "喷漆单位零件BOM"
+                      ? { fontWeight: 700, borderColor: "#333", background: "#eef3ff" }
+                      : undefined
+                  }
+                  disabled={detailState.loading || busyAssemblyPath === detailState.row.assemblyPath}
+                  title="查看零件 BOM"
+                  onClick={() => void switchBomView("喷漆单位零件BOM")}
+                >
+                  零件BOM
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={
+                    detailState.bomViewType === "喷漆"
+                      ? { fontWeight: 700, borderColor: "#333", background: "#eef3ff" }
+                      : undefined
+                  }
+                  disabled={detailState.loading || busyAssemblyPath === detailState.row.assemblyPath}
+                  title="查看喷漆 BOM"
+                  onClick={() => void switchBomView("喷漆")}
+                >
+                  喷漆BOM
+                </button>
                 {detailState.detail?.excelPath ? (
                   <button
                     type="button"
@@ -532,38 +744,32 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                     定位 Excel
                   </button>
                 ) : null}
-                {detailState.detail && detailState.detail.items.length === 0 ? (
+                {detailState.detail ? (
                   <>
                     <button
                       type="button"
                       className="btn-secondary"
                       disabled={busyAssemblyPath === detailState.row.assemblyPath}
-                      title="从磁盘 Excel 解析并写入 bom_workflow.db（较慢）"
+                      title="从磁盘 Excel 重新解析并覆盖写入 bom_workflow.db（Excel 更新后点此刷新）"
                       onClick={() => void runSyncFromExcel(detailState.row)}
                     >
                       从 Excel 同步
                     </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      disabled={
-                        busyAssemblyPath === detailState.row.assemblyPath || !isSwBridgeAvailable()
-                      }
-                      title="遍历 SolidWorks 装配体列出零件路径（最慢）"
-                      onClick={() => void runLoadFromSolidWorks(detailState.row)}
-                    >
-                      从 SW 列出零件
-                    </button>
+                    {detailState.detail.items.length === 0 ? (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={
+                          busyAssemblyPath === detailState.row.assemblyPath || !isSwBridgeAvailable()
+                        }
+                        title="遍历 SolidWorks 装配体列出零件路径（最慢）"
+                        onClick={() => void runLoadFromSolidWorks(detailState.row)}
+                      >
+                        从 SW 列出零件
+                      </button>
+                    ) : null}
                   </>
                 ) : null}
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={busyAssemblyPath === detailState.row.assemblyPath || !isSwBridgeAvailable()}
-                  onClick={() => void runExport(detailState.row)}
-                >
-                  导出喷漆 BOM
-                </button>
                 <button
                   type="button"
                   className="btn-secondary"
@@ -618,7 +824,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                   <tbody>
                     {childTableView.children.map((child, index) => (
                       <tr key={`child-${index}-${child.partName}`}>
-                        <td><BomItemThumbnail partName={child.partName} /></td>
+                        <td><BomItemThumbnail partName={child.partName} onPreview={openThumbPreview} /></td>
                         <td>{child.categoryGroup || "—"}</td>
                         <td>{child.partName}</td>
                         <td>{child.quantity}</td>
@@ -631,23 +837,46 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                 </table>
               </div>
             ) : detailState.detail && detailState.detail.items.length > 0 ? (
-              <div className="workflow-excel-preview-table-wrap">
-                <table className="workflow-table workflow-excel-preview-table workflow-bom-preview-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 60 }}>缩略图</th>
-                      <th>生产类型</th>
-                      <th>零件号</th>
-                      <th>数量</th>
-                      <th>尺寸</th>
-                      <th>喷漆</th>
-                      <th>颜色</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {renderBomItemRows(detailState.detail.items)}
-                  </tbody>
-                </table>
+              <div className="bom-detail-body">
+                {detailPages.length > 1 ? (
+                  <div className="bom-current-sheet-bar">
+                    <span className="bom-current-sheet-label">当前工作表</span>
+                    <strong>{currentPageName || "—"}</strong>
+                    <span className="toolbar-muted">
+                      本页 {currentPageItems.length} 行
+                      {" · "}
+                      共 {detailPages.length} 个工作表 / {detailState.detail.items.length} 行
+                      （点底部标签或目录整机名切换，与 Excel sheet 对应）
+                    </span>
+                  </div>
+                ) : null}
+                <div className="workflow-excel-preview-table-wrap bom-detail-table-wrap">
+                  <table className="workflow-table workflow-excel-preview-table workflow-bom-preview-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 60 }}>缩略图</th>
+                        <th>{currentPageName === "目录" ? "类型" : "生产类型"}</th>
+                        <th>{currentPageName === "目录" ? "整机名称" : "零件号"}</th>
+                        <th>{currentPageName === "目录" ? "套数" : "数量"}</th>
+                        <th>尺寸</th>
+                        <th>喷漆</th>
+                        <th>颜色</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {renderBomItemRows(currentPageItems)}
+                    </tbody>
+                  </table>
+                </div>
+                <BomSheetTabs
+                  pages={detailPages}
+                  activeName={currentPageName}
+                  onSelect={(name) => {
+                    setActiveBomPage(name);
+                    setChildTableView(null);
+                    setExpandedBomKeys(new Set());
+                  }}
+                />
               </div>
             ) : detailState.detail && detailState.detail.partFileRows.length > 0 ? (
               <div className="workflow-excel-preview-table-wrap">
@@ -679,9 +908,27 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
             ) : (
               <div className="empty-hint" style={{ padding: 24 }}>
                 {detailState.detail?.message
-                  || "无 BOM 明细。可点「从 Excel 同步」，或「从 SW 列出零件」，或「导出喷漆 BOM」"}
+                  || "无 BOM 明细。可点「从 Excel 同步」，或切换「零件BOM / 喷漆BOM」查看"}
               </div>
             )}
+          </div>
+        </div>
+      ) : null}
+
+      {previewImage ? (
+        <div
+          className="graph-image-modal"
+          onClick={() => setPreviewImage(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="缩略图大图"
+        >
+          <div className="graph-image-modal-inner" onClick={(event) => event.stopPropagation()}>
+            <button type="button" className="graph-image-close" onClick={() => setPreviewImage(null)}>
+              关闭
+            </button>
+            <img src={previewImage.url} alt={previewImage.title} />
+            <div className="toolbar-muted">{previewImage.title}</div>
           </div>
         </div>
       ) : null}

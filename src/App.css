@@ -2650,6 +2650,94 @@ body.graph-image-modal-open .root-main {
   border-radius: 8px;
 }
 
+.bom-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.bom-current-sheet-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  font-size: 13px;
+}
+
+.bom-current-sheet-label {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.bom-detail-table-wrap {
+  max-height: calc(90vh - 220px);
+  border-radius: 0;
+  border-bottom: none;
+}
+
+.bom-sheet-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 6px 6px 0;
+  background: #e8edf3;
+  border: 1px solid #e5e7eb;
+  border-top: 1px solid #cbd5e1;
+  border-radius: 0 0 8px 8px;
+  min-height: 36px;
+}
+
+.bom-sheet-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: #dbe3ee;
+  color: #334155;
+  border-radius: 6px 6px 0 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+}
+
+.bom-sheet-tab:hover {
+  background: #f1f5f9;
+}
+
+.bom-sheet-tab-active {
+  background: #fff;
+  border-color: #cbd5e1;
+  font-weight: 700;
+  color: #0f172a;
+  box-shadow: 0 -1px 0 #fff;
+}
+
+.bom-sheet-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bom-sheet-tab-count {
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.bom-sheet-tab-active .bom-sheet-tab-count {
+  color: #334155;
+}
+
 .workflow-excel-preview-table {
   width: max-content;
   min-width: 100%;
@@ -2666,6 +2754,8 @@ body.graph-image-modal-open .root-main {
 .workflow-bom-preview-panel {
   width: min(96vw, 1200px);
   max-height: min(88vh, 900px);
+  display: flex;
+  flex-direction: column;
 }
 
 .workflow-bom-preview-table td:nth-child(2) {

@@ -66,16 +66,17 @@ function normalizePartPath(raw) {
 
 /**
  * 按 part_name / part_path 查最匹配一条。
- * 优先：路径精确 > 路径以 "\<partName>.sldprt" 结尾 > 名称精确。
- * @param {{ partName?: string, partPath?: string, dbPath?: string }} options
+ * 优先：路径精确 > 路径以 "\<partName>.sldprt|.sldasm" 结尾 > 名称精确。
+ * @param {{ partName?: string, partPath?: string, dbPath?: string, forceLocal?: boolean }} options
  * @returns {Promise<Buffer|null>}
  */
 export async function readPartThumbnailStorePngByPartName(options) {
   const partName = normalizePartName(options?.partName);
   const partPath = normalizePartPath(options?.partPath);
+  const forceLocal = options?.forceLocal === true;
 
-  // 1) 公网缓存优先命中（按用户要求：不要本地）
-  if (THUMBNAIL_PREFER_CLOUD && THUMBNAIL_CLOUD_FALLBACK && (partName || partPath)) {
+  // 1) 公网缓存优先命中（按用户要求：不要本地）；BOM 页可 forceLocal 跳过此偏好
+  if (!forceLocal && THUMBNAIL_PREFER_CLOUD && THUMBNAIL_CLOUD_FALLBACK && (partName || partPath)) {
     try {
       const cloud = await readPartThumbnailPngByPartName({ partName, partPath });
       if (cloud && cloud.length > 0) return cloud;
@@ -84,9 +85,9 @@ export async function readPartThumbnailStorePngByPartName(options) {
     }
   }
 
-  if (THUMBNAIL_DISABLE_LOCAL) return null;
+  if (!forceLocal && THUMBNAIL_DISABLE_LOCAL) return null;
 
-  // 2) 本地 SQLite（仅当显式允许时作为兜底）
+  // 2) 本地 SQLite（BOM 明细 / 显式 forceLocal 时始终可读）
   const { db } = await openDb(options?.dbPath);
   if (db) {
     try {
@@ -99,10 +100,13 @@ export async function readPartThumbnailStorePngByPartName(options) {
       }
       if (partName) {
         where.push(`part_name = '${nameEsc}' COLLATE NOCASE`);
-        const suffix = `%\\${nameEsc}.sldprt`;
-        where.push(
-          `(part_path LIKE '${suffix}' COLLATE NOCASE OR part_path LIKE '%\\${nameEsc}.SLDPRT' COLLATE NOCASE)`,
-        );
+        // 零件 .sldprt 与整机装配体 .sldasm 都认
+        for (const ext of ["sldprt", "sldasm"]) {
+          const suffix = `%\\${nameEsc}.${ext}`;
+          where.push(
+            `(part_path LIKE '${suffix}' COLLATE NOCASE OR part_path LIKE '%\\${nameEsc}.${ext.toUpperCase()}' COLLATE NOCASE)`,
+          );
+        }
       }
       if (!where.length) return null;
 

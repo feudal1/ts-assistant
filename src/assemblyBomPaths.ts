@@ -23,3 +23,5 @@ export const BRIDGE_ACTION_LIST_ASSEMBLY_PART_FILE_PATHS =
 export const BRIDGE_ACTION_OPEN_DOCUMENT = "open_document" as const;
 export const BRIDGE_ACTION_EXPORT_BOM_ASSEMBLY_HIERARCHICAL =
   "export_bom_assembly_hierarchical" as const;
+export const BRIDGE_ACTION_EXPORT_BOM_PAINT_UNIT_PARTS =
+  "export_bom_paint_unit_parts" as const;
