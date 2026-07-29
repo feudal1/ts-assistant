@@ -3372,6 +3372,51 @@ function bomWorkflowColumnExists(db: SqlJsDatabase, columnName: string): boolean
   return Number(result[0]?.values[0]?.[0] ?? 0) > 0;
 }
 
+/** 旧库可能无 UNIQUE(assembly_path, export_type)，ON CONFLICT 会失败。 */
+function ensureBomExportsUniqueConstraint(db: SqlJsDatabase) {
+  try {
+    const idx = db.exec(
+      `SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_be_assembly_export_uq' LIMIT 1`,
+    );
+    if (idx.length && idx[0]?.values?.length) {
+      return;
+    }
+
+    const tableSql = db.exec(
+      `SELECT sql FROM sqlite_master WHERE type='table' AND name='bom_exports' LIMIT 1`,
+    );
+    const createSql = String(tableSql[0]?.values?.[0]?.[0] ?? "");
+    if (createSql.toUpperCase().includes("UNIQUE(ASSEMBLY_PATH, EXPORT_TYPE)")) {
+      return;
+    }
+
+    const orphans = db.exec(`
+      SELECT id FROM bom_exports
+      WHERE id NOT IN (
+        SELECT MAX(id) FROM bom_exports GROUP BY assembly_path, export_type
+      )
+    `);
+    const orphanIds = (orphans[0]?.values ?? [])
+      .map((row) => Number(row[0] ?? 0))
+      .filter((id) => id > 0);
+    for (const id of orphanIds) {
+      db.run(`DELETE FROM bom_export_item_children WHERE export_id = ?`, [id]);
+      db.run(`DELETE FROM bom_export_items WHERE export_id = ?`, [id]);
+      db.run(`DELETE FROM bom_export_item_status_log WHERE export_id = ?`, [id]);
+      db.run(`DELETE FROM bom_exports WHERE id = ?`, [id]);
+    }
+
+    db.run(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_be_assembly_export_uq ON bom_exports(assembly_path, export_type)`,
+    );
+  } catch (e) {
+    console.warn(
+      "[bom_workflow] ensureBomExportsUniqueConstraint failed:",
+      e instanceof Error ? e.message : e,
+    );
+  }
+}
+
 function ensureBomWorkflowSchema(db: SqlJsDatabase) {
   db.run(`
     CREATE TABLE IF NOT EXISTS bom_exports (
@@ -3432,6 +3477,8 @@ function ensureBomWorkflowSchema(db: SqlJsDatabase) {
   db.run(
     `CREATE INDEX IF NOT EXISTS idx_beic_export_parent ON bom_export_item_children(export_id, parent_part_name);`,
   );
+
+  ensureBomExportsUniqueConstraint(db);
 
   if (!bomWorkflowColumnExists(db, "production_status")) {
     db.run(`ALTER TABLE bom_export_items ADD COLUMN production_status TEXT NOT NULL DEFAULT '未提交'`);
