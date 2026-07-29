@@ -200,6 +200,7 @@ async function queryAssemblyBomListViaChatProxy(
         assemblyName?: string;
         assemblyPath?: string;
         firstRefreshedAt?: string;
+        lastRefreshedAt?: string;
         hasThumbnail?: boolean;
         paintExcelPath?: string;
         paintExportedAt?: number;
@@ -217,6 +218,7 @@ async function queryAssemblyBomListViaChatProxy(
         assemblyName: String(row.assemblyName ?? "").trim() || assemblyBaseName(assemblyPath),
         assemblyPath,
         firstRefreshedAt: String(row.firstRefreshedAt ?? ""),
+        lastRefreshedAt: String(row.lastRefreshedAt ?? row.firstRefreshedAt ?? ""),
         refreshRecordId: typeof row.id === "number" ? row.id : undefined,
         paintExcelPath: String(row.paintExcelPath ?? predictPaintUnitBomExcelPath(assemblyPath)),
         paintExportedAt: typeof row.paintExportedAt === "number" ? row.paintExportedAt : undefined,
@@ -440,6 +442,7 @@ export async function loadAssemblyBomListRows(search?: string): Promise<{
       assemblyName: assemblyBaseName(entry.assemblyPath),
       assemblyPath: entry.assemblyPath,
       firstRefreshedAt: "",
+      lastRefreshedAt: "",
       paintExcelPath: entry.excelPath,
       paintExportedAt: entry.exportedAt,
       paintExportType: entry.exportType,

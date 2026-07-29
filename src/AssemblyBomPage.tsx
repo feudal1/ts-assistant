@@ -600,6 +600,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
               <tr>
                 <th style={{ width: 56 }}>缩略图</th>
                 <th>装配体名称</th>
+                <th>最近更新</th>
                 <th>首次刷新</th>
                 <th>BOM 导出</th>
                 <th>操作</th>
@@ -628,7 +629,8 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
                         {row.assemblyPath}
                       </code>
                     </td>
-                    <td>{formatTimeText(row.firstRefreshedAt)}</td>
+                    <td>{formatTimeText(row.lastRefreshedAt || row.firstRefreshedAt)}</td>
+                    <td className="toolbar-muted">{formatTimeText(row.firstRefreshedAt)}</td>
                     <td>
                       {row.paintExportedAt ? (
                         <span title={row.paintExcelPath}>
