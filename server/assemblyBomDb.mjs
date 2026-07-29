@@ -405,18 +405,30 @@ export async function queryAssemblyBomList(options = {}) {
   const seenAsm = new Set();
   if (refresh.db) {
     try {
-      const res = refresh.db.exec(`
-        SELECT id, assembly_name, assembly_path, first_refreshed_at, length(thumbnail_png)
-        FROM assembly_refresh_records
-        ORDER BY first_refreshed_at DESC, id DESC
-        LIMIT ${limit}
-      `);
+      // 兼容旧库无 last_refreshed_at：查询失败则回退只读 first
+      let res;
+      try {
+        res = refresh.db.exec(`
+          SELECT id, assembly_name, assembly_path, first_refreshed_at, last_refreshed_at, length(thumbnail_png)
+          FROM assembly_refresh_records
+          ORDER BY COALESCE(NULLIF(TRIM(last_refreshed_at), ''), first_refreshed_at) DESC, id DESC
+          LIMIT ${limit}
+        `);
+      } catch {
+        res = refresh.db.exec(`
+          SELECT id, assembly_name, assembly_path, first_refreshed_at, first_refreshed_at, length(thumbnail_png)
+          FROM assembly_refresh_records
+          ORDER BY first_refreshed_at DESC, id DESC
+          LIMIT ${limit}
+        `);
+      }
       if (res.length) {
         for (const row of res[0].values) {
           const rec = String(row[1] ?? "").trim();
           const asm = String(row[2] ?? "").trim();
-          const stamped = String(row[3] ?? "").trim();
-          const hasThumb = Number(row[4] ?? 0) > 0;
+          const firstAt = String(row[3] ?? "").trim();
+          const lastAt = String(row[4] ?? "").trim() || firstAt;
+          const hasThumb = Number(row[5] ?? 0) > 0;
           if (!asm) continue;
           if (search) {
             const q = search.toLowerCase();
@@ -430,7 +442,8 @@ export async function queryAssemblyBomList(options = {}) {
             id: Number(row[0]),
             assemblyName: rec || assemblyBaseName(asm),
             assemblyPath: asm,
-            firstRefreshedAt: stamped,
+            firstRefreshedAt: firstAt,
+            lastRefreshedAt: lastAt,
             hasThumbnail: hasThumb,
             paintExcelPath,
             paintExportedAt: hist?.exportedAt ? Date.parse(hist.exportedAt.replace(" ", "T")) || 0 : 0,
@@ -452,11 +465,13 @@ export async function queryAssemblyBomList(options = {}) {
       if (!name.includes(q) && !key.includes(q)) continue;
     }
     seenAsm.add(key);
+    const stamped = hist.exportedAt || "";
     rows.push({
       id: 0,
       assemblyName: hist.assemblyDisplayName || assemblyBaseName(hist.assemblyPath),
       assemblyPath: hist.assemblyPath,
-      firstRefreshedAt: hist.exportedAt || "",
+      firstRefreshedAt: stamped,
+      lastRefreshedAt: stamped,
       hasThumbnail: false,
       paintExcelPath: hist.excelPath,
       paintExportedAt: hist.exportedAt ? Date.parse(hist.exportedAt.replace(" ", "T")) || 0 : 0,
@@ -464,14 +479,15 @@ export async function queryAssemblyBomList(options = {}) {
     });
   }
 
-  // 有导出时间的排前面，其次按首次刷新时间
+  // 优先按最近更新（refresh 库），再按 BOM 导出时间
   rows.sort((a, b) => {
+    const al = String(a.lastRefreshedAt || a.firstRefreshedAt || "");
+    const bl = String(b.lastRefreshedAt || b.firstRefreshedAt || "");
+    if (al !== bl) return bl.localeCompare(al);
     const ae = Number(a.paintExportedAt || 0);
     const be = Number(b.paintExportedAt || 0);
     if (ae !== be) return be - ae;
-    const at = String(a.firstRefreshedAt || "");
-    const bt = String(b.firstRefreshedAt || "");
-    return bt.localeCompare(at);
+    return 0;
   });
   if (rows.length > limit) {
     rows = rows.slice(0, limit);

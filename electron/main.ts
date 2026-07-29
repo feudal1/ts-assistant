@@ -2885,6 +2885,7 @@ type AssemblyRefreshRecordDbRowForExport = {
   assemblyName: string;
   assemblyPath: string;
   firstRefreshedAt: string;
+  lastRefreshedAt: string;
   thumbnail: Buffer | null;
 };
 
@@ -2897,12 +2898,15 @@ async function loadAssemblyRefreshRecordExportRows(
   const buffer = await fs.readFile(dbPath);
   const db = new SQL.Database(buffer);
   try {
-    const selectCols = "assembly_name, assembly_path, first_refreshed_at, thumbnail_png";
+    const selectCols =
+      "assembly_name, assembly_path, first_refreshed_at, last_refreshed_at, thumbnail_png";
     let sql: string;
+    const orderBy =
+      "ORDER BY COALESCE(NULLIF(TRIM(last_refreshed_at), ''), first_refreshed_at) DESC, id DESC";
     if (!search) {
       sql = `SELECT ${selectCols}
         FROM assembly_refresh_records
-        ORDER BY first_refreshed_at DESC, id DESC
+        ${orderBy}
         LIMIT ${limit}`;
     } else {
       const pat = `%${search.replace(/'/g, "''")}%`;
@@ -2910,10 +2914,31 @@ async function loadAssemblyRefreshRecordExportRows(
         FROM assembly_refresh_records
         WHERE assembly_name LIKE '${pat}' COLLATE NOCASE
            OR assembly_path LIKE '${pat}' COLLATE NOCASE
-        ORDER BY first_refreshed_at DESC, id DESC
+        ${orderBy}
         LIMIT ${limit}`;
     }
-    const result = db.exec(sql);
+    let result;
+    try {
+      result = db.exec(sql);
+    } catch {
+      // 旧库无 last_refreshed_at
+      const legacyCols = "assembly_name, assembly_path, first_refreshed_at, thumbnail_png";
+      if (!search) {
+        sql = `SELECT ${legacyCols}
+          FROM assembly_refresh_records
+          ORDER BY first_refreshed_at DESC, id DESC
+          LIMIT ${limit}`;
+      } else {
+        const pat = `%${search.replace(/'/g, "''")}%`;
+        sql = `SELECT ${legacyCols}
+          FROM assembly_refresh_records
+          WHERE assembly_name LIKE '${pat}' COLLATE NOCASE
+             OR assembly_path LIKE '${pat}' COLLATE NOCASE
+          ORDER BY first_refreshed_at DESC, id DESC
+          LIMIT ${limit}`;
+      }
+      result = db.exec(sql);
+    }
     if (!result.length || !result[0]?.values?.length) {
       return [];
     }
@@ -2927,10 +2952,15 @@ async function loadAssemblyRefreshRecordExportRows(
       } else if (Array.isArray(thumbVal)) {
         thumbnail = Buffer.from(thumbVal as number[]);
       }
+      const firstRefreshedAt = String(row[idx("first_refreshed_at")] ?? "");
+      const lastIdx = idx("last_refreshed_at");
+      const lastRefreshedAt =
+        lastIdx >= 0 ? String(row[lastIdx] ?? "").trim() || firstRefreshedAt : firstRefreshedAt;
       return {
         assemblyName: String(row[idx("assembly_name")] ?? ""),
         assemblyPath: String(row[idx("assembly_path")] ?? ""),
-        firstRefreshedAt: String(row[idx("first_refreshed_at")] ?? ""),
+        firstRefreshedAt,
+        lastRefreshedAt,
         thumbnail,
       };
     });
@@ -2968,6 +2998,7 @@ ipcMain.handle(
         assemblyName: row.assemblyName,
         assemblyPath: row.assemblyPath,
         firstRefreshedAt: row.firstRefreshedAt,
+        lastRefreshedAt: row.lastRefreshedAt,
         ...(row.thumbnail && row.thumbnail.length > 0
           ? { thumbnailBase64: row.thumbnail.toString("base64") }
           : {}),
@@ -3031,6 +3062,7 @@ ipcMain.handle(
         { header: "缩略图", key: "thumb", width: 14 },
         { header: "装配体名称", key: "assemblyName", width: 28 },
         { header: "装配体路径", key: "assemblyPath", width: 56 },
+        { header: "最近更新时间", key: "lastRefreshedAt", width: 20 },
         { header: "首次刷新时间", key: "firstRefreshedAt", width: 20 },
       ];
       const headerRow = ws.getRow(1);
@@ -3045,6 +3077,7 @@ ipcMain.handle(
           thumb: "",
           assemblyName: row.assemblyName,
           assemblyPath: row.assemblyPath,
+          lastRefreshedAt: row.lastRefreshedAt || row.firstRefreshedAt,
           firstRefreshedAt: row.firstRefreshedAt,
         });
         const dataRow = ws.getRow(excelRowNumber);
