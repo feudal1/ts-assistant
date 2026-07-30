@@ -4,6 +4,7 @@ import { buildDefaultAssemblyRefreshExportFileName } from "./assemblyRefreshReco
 import { SW_PART_DRAWING_ROWS_MARK_DRAWN, SW_PART_DRAWING_STATUS_CACHE_UPDATED } from "./aiChatShared";
 import type { SwCommandBridgeResult } from "./electronApiTypes";
 import { getElectronApi, isElectron } from "./electronApi";
+import { BRIDGE_ACTION_OPEN_DOCUMENT } from "./assemblyBomPaths";
 import {
   BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST,
   BRIDGE_ACTION_SET_PART_DRAWING_MARK,
@@ -109,6 +110,17 @@ function statusBadgeClass(status: string): string {
 
 function rowHasSlddrw(r: PartDrawingRow): boolean {
   return r.hasSlddrw?.trim() === "有SLDDRW";
+}
+
+/** 解析行对应 .slddrw 路径：优先 drawingPath，否则由 partPath 同目录同名推导。 */
+function resolveRowDrawingPath(r: PartDrawingRow): string {
+  const fromField = (r.drawingPath ?? "").trim();
+  if (fromField) return fromField;
+  const partPath = (r.partPath ?? "").trim();
+  if (!partPath || !rowHasSlddrw(r)) return "";
+  const dot = partPath.lastIndexOf(".");
+  const base = dot > 0 ? partPath.slice(0, dot) : partPath;
+  return `${base}.slddrw`;
 }
 
 function rowHasCheckError(r: PartDrawingRow): boolean {
@@ -616,6 +628,42 @@ export default function PartDrawingStatusPage() {
       }
     },
     [assemblyPath, showToast],
+  );
+
+  /** 在 SolidWorks 中打开该行对应的 .slddrw 工程图。 */
+  const openDrawingInSw = useCallback(
+    async (r: PartDrawingRow, rowIndex: number) => {
+      if (!isSwBridgeAvailable()) {
+        showToast("无 SolidWorks 桥。请开插件 8789 或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。");
+        return;
+      }
+      const drwPath = resolveRowDrawingPath(r);
+      if (!drwPath) {
+        showToast("无工程图路径（请先有 SLDDRW 并刷新模型）");
+        return;
+      }
+      setRowActionBusy(true);
+      setActiveRowIndex(rowIndex);
+      try {
+        const res = await swBridgeRequest(
+          {
+            action: BRIDGE_ACTION_OPEN_DOCUMENT,
+            documentPath: drwPath,
+          },
+          { userInitiated: true },
+        );
+        if (!res.success) {
+          showToast(res.message || "打开工程图失败");
+          return;
+        }
+        showToast(res.message || "已打开工程图");
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : String(e));
+      } finally {
+        setRowActionBusy(false);
+      }
+    },
+    [showToast],
   );
 
   const selectPartInSw = useCallback(
@@ -1573,6 +1621,7 @@ export default function PartDrawingStatusPage() {
                     const checkErrorText = (r.checkError ?? "").trim();
                     const isPlateThicknessMismatch =
                       hasCheckError && isPlateThicknessMismatchCheckError(checkErrorText);
+                    const rowDrwPath = resolveRowDrawingPath(r);
                     return (
                     <tr
                       key={`${r.partName}-${r.partPath ?? ""}-${i}`}
@@ -1613,26 +1662,43 @@ export default function PartDrawingStatusPage() {
                       <td>{r.partType}</td>
                       <td>{r.dimension}</td>
                       <td>
-                        {isSwBridgeAvailable() ? (
-                          <button
-                            type="button"
-                            className={`${statusBadgeClass(r.hasSlddrw)} part-drawn-badge--clickable`}
-                            title={
-                              rowHasSlddrw(r)
-                                ? "执行 newdrw（已有 SLDDRW 时打开并更新工程图）"
-                                : "新建工程图 (newdrw)"
-                            }
-                            disabled={rowActionBusy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleSlddrwCellClick(r, i);
-                            }}
-                          >
-                            {r.hasSlddrw}
-                          </button>
-                        ) : (
-                          <span className={statusBadgeClass(r.hasSlddrw)}>{r.hasSlddrw}</span>
-                        )}
+                        <div className="part-slddrw-cell">
+                          {isSwBridgeAvailable() ? (
+                            <button
+                              type="button"
+                              className={`${statusBadgeClass(r.hasSlddrw)} part-drawn-badge--clickable`}
+                              title={
+                                rowHasSlddrw(r)
+                                  ? "执行 newdrw（已有 SLDDRW 时打开并更新工程图）"
+                                  : "新建工程图 (newdrw)"
+                              }
+                              disabled={rowActionBusy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleSlddrwCellClick(r, i);
+                              }}
+                            >
+                              {r.hasSlddrw}
+                            </button>
+                          ) : (
+                            <span className={statusBadgeClass(r.hasSlddrw)}>{r.hasSlddrw}</span>
+                          )}
+                          {isSwBridgeAvailable() ? (
+                            <button
+                              type="button"
+                              className="part-open-drw-btn"
+                              title={rowDrwPath ? `打开工程图：${rowDrwPath}` : "无对应 SLDDRW"}
+                              aria-label="打开工程图"
+                              disabled={rowActionBusy || !rowDrwPath}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void openDrawingInSw(r, i);
+                              }}
+                            >
+                              开
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                       <td>
                         <span className={statusBadgeClass(r.engineeringDrawing)}>{r.engineeringDrawing}</span>
