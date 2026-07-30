@@ -76,9 +76,10 @@ function mainButtonLabel(s: EmptyStatus): string {
   return "git push";
 }
 
-function mainButtonTitle(s: EmptyStatus): string {
+function mainButtonTitle(s: EmptyStatus, commitMessage: string): string {
   if (s.running) return "正在执行 git push…";
-  return "git push（单击立刻执行：git add / commit / push）";
+  const msg = commitMessage.trim() || "a";
+  return `git push（单击立刻执行：git add / commit -m "${msg}" / push）`;
 }
 
 export default function GitPushHeaderButton() {
@@ -87,6 +88,7 @@ export default function GitPushHeaderButton() {
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState<number>(Date.now());
   const [toast, setToast] = useState<ToastDetail | null>(null);
+  const [commitMessage, setCommitMessage] = useState("");
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const mainBtnRef = useRef<HTMLButtonElement | null>(null);
   const arrowBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -172,9 +174,10 @@ export default function GitPushHeaderButton() {
     if (!api?.triggerGitPushNow) return;
     if (status.running || busy) return;
     setBusy(true);
-    emitToast("success", "正在执行 git push…");
+    const msg = commitMessage.trim() || "a";
+    emitToast("success", `正在执行 git push（commit: ${msg}）…`);
     try {
-      const result = await api.triggerGitPushNow();
+      const result = await api.triggerGitPushNow(commitMessage);
       if (!result.success) {
         emitToast("error", `git push 失败：${result.message || "未知错误"}`);
       }
@@ -183,7 +186,7 @@ export default function GitPushHeaderButton() {
     } finally {
       setBusy(false);
     }
-  }, [status.running, busy]);
+  }, [status.running, busy, commitMessage]);
 
 
   const setConfig = useCallback(
@@ -211,8 +214,8 @@ export default function GitPushHeaderButton() {
   }, [status.nextRunAt]);
 
   const disabled = busy || status.running;
-  const titleMain = mainButtonTitle(status);
-  const titleArrow = open ? "收起 Git push 状态" : "查看 Git push 状态 / 调整定时";
+  const titleMain = mainButtonTitle(status, commitMessage);
+  const titleArrow = open ? "收起 Git push 状态" : "查看 Git push 状态 / 填写 commit / 调整定时";
 
   return (
     <div className="git-push-header">
@@ -321,6 +324,28 @@ export default function GitPushHeaderButton() {
                     : "计算中…"
                   : "（定时未启用）"}
               </span>
+            </div>
+          </section>
+
+          <section className="git-push-header-section">
+            <label className="git-push-header-commit">
+              <span className="git-push-header-label">commit 信息</span>
+              <input
+                type="text"
+                value={commitMessage}
+                placeholder="默认 a"
+                aria-label="commit 信息，留空则用 a"
+                disabled={disabled}
+                onChange={(e) => setCommitMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  e.preventDefault();
+                  if (!disabled) void triggerPush();
+                }}
+              />
+            </label>
+            <div className="git-push-header-hint">
+              手动 push 时使用；留空则 commit -m a。Enter 也可立刻执行。
             </div>
           </section>
 

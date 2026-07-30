@@ -255,15 +255,19 @@ export default function PartDrawingStatusPage() {
   const updatedAtRef = useRef<number | null>(null);
   const activeRefreshPlanRef = useRef<RefreshPlanForm | null>(null);
 
-  const openRefreshPlanForm = useCallback((title: string) => {
-    // 同一次运行中工具栏入队会再次触发本事件：已有弹窗则复用，避免重置 openedAt 后轮询匹配失败
+  const openRefreshPlanForm = useCallback((
+    title: string,
+    options?: { expectNewSession?: boolean },
+  ) => {
+    // 同一次运行中工具栏入队会再次触发本事件：已有弹窗则复用。
+    // 含「已完成」：勿因延迟 drain 重建弹窗（重置 openedAt → 卡在「正在等待本次刷新进度…」）
     const existing = activeRefreshPlanRef.current;
-    if (existing && existing.isOpen && existing.isRunning) {
+    if (existing && existing.isOpen) {
       return existing;
     }
     activeRefreshPlanRef.current?.close();
     activeRefreshPlanRef.current = null;
-    const form = new RefreshPlanForm(title);
+    const form = new RefreshPlanForm(title, options);
     form.show();
     activeRefreshPlanRef.current = form;
     return form;
@@ -683,7 +687,7 @@ export default function PartDrawingStatusPage() {
       );
       return;
     }
-    const planForm = openRefreshPlanForm("刷新模型执行计划");
+    const planForm = openRefreshPlanForm("刷新模型执行计划", { expectNewSession: true });
     setLoading(true);
     setBridgeHint("正在通过插件刷新 BOM 与流程…");
     let succeeded = false;
@@ -774,7 +778,7 @@ export default function PartDrawingStatusPage() {
       if (kind === "newdrw" || kind === "drw") {
         const title =
           kind === "newdrw" ? "钣金批量 newdrw 执行计划" : "导出全部钣金工程图执行计划";
-        openRefreshPlanForm(title);
+        openRefreshPlanForm(title, { expectNewSession: true });
       }
       setBulkExportKind(kind);
       setBridgeHint(busyHint);

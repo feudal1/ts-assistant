@@ -36,9 +36,22 @@ export interface RefreshPlanProgress {
  *
  * 只接受「本会话」进度：`startedAt` 须接近弹窗打开时间，避免把上一次已完成的 JSON 当成本次显示。
  */
+export type RefreshPlanFormOptions = {
+  /**
+   * true：界面已先开窗再跑命令，勿把上一轮刚结束的进度当成完成态。
+   * false/缺省：工具栏 drain 可能晚于 Finish，需接受「刚结束」的进度以免卡在等待。
+   */
+  expectNewSession?: boolean;
+};
+
 export class RefreshPlanForm {
   /** SW 可能先 TryStart 再通知前端弹窗；允许会话开始略早于 openedAt。 */
   private static readonly SESSION_SLACK_MS = 15000;
+  /**
+   * 工具栏 drain / 页面晚挂载时，弹窗可能在任务已 Finish 之后才打开。
+   * 仅在 expectNewSession=false 时启用。
+   */
+  private static readonly LATE_OPEN_FINISHED_SLACK_MS = 10 * 60 * 1000;
   /** 取消后若进度未结束，超时后允许强制关闭，避免卡在「正在取消…」。 */
   private static readonly CANCEL_FORCE_CLOSE_MS = 8000;
 
@@ -55,12 +68,16 @@ export class RefreshPlanForm {
   private cancelRequested = false;
   private forceCloseAllowed = false;
   private openedAt = 0;
+  /** 已绑定的会话 startedAt；绑定后直至 Finish 都认同一会话（不受 SESSION_SLACK 限制）。 */
+  private boundStartedAt: number | null = null;
   private selectedStageName?: string;
   private readonly titleText: string;
+  private readonly expectNewSession: boolean;
   private boundCloseHandler?: () => void;
 
-  constructor(titleText = "刷新模型执行计划") {
+  constructor(titleText = "刷新模型执行计划", options?: RefreshPlanFormOptions) {
     this.titleText = titleText;
+    this.expectNewSession = options?.expectNewSession === true;
   }
 
   public show(): void {
@@ -75,6 +92,7 @@ export class RefreshPlanForm {
     this.running = true;
     this.cancelRequested = false;
     this.forceCloseAllowed = false;
+    this.boundStartedAt = null;
     if (this.cancelForceTimer) {
       clearTimeout(this.cancelForceTimer);
       this.cancelForceTimer = undefined;
@@ -147,11 +165,27 @@ export class RefreshPlanForm {
     if (startedAt <= 0) {
       return false;
     }
-    // 进行中：工具栏入队可能晚于 TryStart 才弹窗，一律接受未完成进度，避免卡在「正在等待本次刷新进度…」
+    // 已绑定本会话：跑完 Finish 也继续认，避免「弹窗晚于 TryStart 15s+」时结束瞬间被 SESSION_SLACK 拒掉
+    if (this.boundStartedAt != null && startedAt === this.boundStartedAt) {
+      return true;
+    }
+    // 进行中：工具栏入队可能晚于 TryStart 才弹窗，一律接受未完成进度
     if (!progress.finished) {
       return true;
     }
-    // 已结束：打开弹窗前就已经 Finished 的是上一轮结果
+    // 尚未绑定且弹窗仍在等待：工具栏/晚挂载场景下任务可能已在打开前结束
+    if (this.boundStartedAt == null && !this.expectNewSession) {
+      const updatedAt = typeof progress.updatedAt === "number" ? progress.updatedAt : 0;
+      const now = Date.now();
+      if (
+        updatedAt > 0
+        && updatedAt >= this.openedAt - RefreshPlanForm.LATE_OPEN_FINISHED_SLACK_MS
+        && now - updatedAt <= RefreshPlanForm.LATE_OPEN_FINISHED_SLACK_MS
+      ) {
+        return true;
+      }
+    }
+    // 已结束：打开弹窗前很久就已经 Finished 的是上一轮结果
     if (progress.updatedAt < this.openedAt) {
       return false;
     }
@@ -197,6 +231,28 @@ export class RefreshPlanForm {
       const progress = (res.progress ?? undefined) as RefreshPlanProgress | undefined;
       // 用 startedAt（会话起点）而非 updatedAt，避免把上一轮「已完成」误当成当前进度
       if (progress && this.isCurrentSession(progress)) {
+        const startedAt = typeof progress.startedAt === "number" ? progress.startedAt : 0;
+        if (startedAt > 0) {
+          // 新未完成会话可覆盖误绑的旧完成态
+          if (
+            this.boundStartedAt == null
+            || (!progress.finished && startedAt !== this.boundStartedAt)
+          ) {
+            this.boundStartedAt = startedAt;
+          }
+        }
+        if (!progress.finished && !this.running) {
+          this.running = true;
+          this.forceCloseAllowed = false;
+          if (this.cancelForceTimer) {
+            clearTimeout(this.cancelForceTimer);
+            this.cancelForceTimer = undefined;
+          }
+          if (this.closeButton) {
+            this.closeButton.textContent = "取消";
+            this.closeButton.disabled = false;
+          }
+        }
         this.render(progress);
         if (progress.finished) {
           this.markFinishedUi(progress.success);
