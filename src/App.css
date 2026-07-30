@@ -334,6 +334,35 @@ body {
   line-height: 1.5;
 }
 
+.git-push-header-commit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.git-push-header-commit input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid #e5e6eb;
+  border-radius: 4px;
+  font: inherit;
+  color: #1d2129;
+  background: #fff;
+}
+.git-push-header-commit input:focus {
+  outline: none;
+  border-color: #1664ff;
+  box-shadow: 0 0 0 2px rgba(22, 100, 255, 0.15);
+}
+.git-push-header-commit input:disabled {
+  background: #f7f8fa;
+  color: #c9cdd4;
+  cursor: not-allowed;
+}
+.git-push-header-commit input::placeholder {
+  color: #c9cdd4;
+}
+
 .git-push-header-toggle {
   display: inline-flex;
   align-items: center;

@@ -1677,14 +1677,30 @@ async function runPythonScript(
   }
 }
 
-async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
-  // 工作区干净时 `git commit -m a` 会因 "nothing to commit" 失败并 exit 1,
+/** git commit -m 文案：空白则回退为 "a"；去掉换行以免破坏 PowerShell 命令行。 */
+function normalizeGitCommitMessage(raw: unknown): string {
+  if (typeof raw !== "string") return "a";
+  const trimmed = raw.trim().replace(/\r?\n/g, " ");
+  return trimmed.length > 0 ? trimmed : "a";
+}
+
+function escapePowerShellSingleQuoted(value: string): string {
+  return value.replace(/'/g, "''");
+}
+
+async function runGitCommitAndPush(
+  repoRoot: string,
+  commitMessage?: string | null,
+): Promise<ShellRunResult> {
+  // 工作区干净时 `git commit -m …` 会因 "nothing to commit" 失败并 exit 1,
   // 导致脚本根本到不了 `git push`。先用 `git diff --cached --quiet` 探测:
   //   退出码 0 = 没有 staged 变化 -> 跳过 commit/push,作为成功返回
   //   退出码 1 = 有 staged 变化     -> 继续 commit + push
   // 用 `git add -A .` 而不是 `git add -A`:前者会先扫描 .gitignore 排除的目录并跳过,
   // 后者会扫描到被排除的目录然后报错(不管后面是否带 `!` 排除 pathspec)。
   // `.gitignore` 里已经列出了 my_typescript/dist-electron/、my_typescript/dist/、distribution/。
+  const message = normalizeGitCommitMessage(commitMessage);
+  const messageLiteral = `'${escapePowerShellSingleQuoted(message)}'`;
   const ps =
     "$branch = (git symbolic-ref --short HEAD).Trim(); " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
@@ -1694,7 +1710,7 @@ async function runGitCommitAndPush(repoRoot: string): Promise<ShellRunResult> {
     "git diff --cached --quiet; " +
     "if ($LASTEXITCODE -eq 0) { Write-Output 'NO_CHANGES_TO_PUSH'; exit 0 }; " +
     "if ($LASTEXITCODE -ne 1) { exit $LASTEXITCODE }; " +
-    "git commit -m a; " +
+    `git commit -m ${messageLiteral}; ` +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
     "git push -u origin $branch; " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
@@ -1940,7 +1956,9 @@ async function runScheduledGitPush(): Promise<void> {
   armGitPushScheduleTimer();
 }
 
-async function triggerGitPushNowFromUi(): Promise<ShellRunResult> {
+async function triggerGitPushNowFromUi(
+  commitMessage?: string | null,
+): Promise<ShellRunResult> {
   if (gitPushScheduleState.running) {
     return {
       success: false,
@@ -1953,7 +1971,7 @@ async function triggerGitPushNowFromUi(): Promise<ShellRunResult> {
   const startedAt = Date.now();
   let result: ShellRunResult;
   try {
-    result = await runGitCommitAndPush(repoRoot);
+    result = await runGitCommitAndPush(repoRoot, commitMessage);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     result = { success: false, message };
@@ -5194,8 +5212,12 @@ ipcMain.handle("git-push-schedule:set-config", async (_e, patch: unknown) =>
   updateGitPushScheduleConfig(patch),
 );
 
-ipcMain.handle("git-push-schedule:trigger-now", async () =>
-  triggerGitPushNowFromUi(),
+ipcMain.handle(
+  "git-push-schedule:trigger-now",
+  async (_e, commitMessage?: unknown) =>
+    triggerGitPushNowFromUi(
+      typeof commitMessage === "string" ? commitMessage : undefined,
+    ),
 );
 
 async function postSwPluginBridge(body: unknown): Promise<Record<string, unknown>> {

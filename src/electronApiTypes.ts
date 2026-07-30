@@ -526,8 +526,8 @@ export interface ElectronApi {
   setGitPushScheduleConfig: (
     config: Partial<GitPushScheduleConfig>,
   ) => Promise<GitPushScheduleStatus>;
-  /** Git 每日定时 push：立即触发一次 push（独立按钮用） */
-  triggerGitPushNow: () => Promise<ShellRunResult>;
+  /** Git 每日定时 push：立即触发一次 push（独立按钮用；可选 commit 信息，空则默认 a） */
+  triggerGitPushNow: (commitMessage?: string) => Promise<ShellRunResult>;
   /** 订阅状态变化（history 新增、running 翻转、config 变化） */
   onGitPushScheduleChanged: (
     listener: (status: GitPushScheduleStatus) => void,
