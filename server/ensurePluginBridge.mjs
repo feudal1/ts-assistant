@@ -76,9 +76,18 @@ async function ensureBridge({
   launchScript,
   label,
   waitTimeoutMs = 180_000,
+  /** false：只探测桥，不拉起宿主进程（TS 助手打开时不应自动开 SolidWorks） */
+  autoLaunch = true,
 }) {
   if (await pingBridge(bridgeUrl)) {
     return { ok: true, launched: false };
+  }
+  if (!autoLaunch) {
+    return {
+      ok: false,
+      launched: false,
+      message: `${label} 桥不可用（未自动启动；请先打开软件并加载插件，或点「打开 SolidWorks」）`,
+    };
   }
   if (process.platform !== "win32") {
     return { ok: false, launched: false, message: `${label} 桥不可用（非 Windows）` };
@@ -113,11 +122,18 @@ export function ensureSwBridge(options = {}) {
     options.bridgeUrl ||
     process.env.SW_PLUGIN_BRIDGE_URL ||
     "http://127.0.0.1:8789";
+  // SolidWorks 默认不自动启动：右侧日志轮询 get_plugin_host_info 会走到这里，
+  // 若 autoLaunch 为 true，打开 TS 助手就会把 SLDWORKS.exe 拉起来。
+  // 需要时请用户手动「打开 SolidWorks」，或显式传 autoLaunch: true。
+  const autoLaunch =
+    options.autoLaunch === true ||
+    process.env.SW_BRIDGE_AUTO_LAUNCH === "1";
   return ensureBridge({
     bridgeUrl,
     launchScript: "launch-solidworks.ps1",
     label: "SolidWorks",
     waitTimeoutMs: options.waitTimeoutMs ?? 180_000,
+    autoLaunch,
   });
 }
 
