@@ -23,6 +23,14 @@ export const BRIDGE_ACTION_DELETE_MATE_ANNOTATION_TEMPLATE =
 export const BRIDGE_ACTION_DELETE_MATE_ANNOTATIONS =
   "delete_mate_annotations" as const;
 
+/** 静默采集配合（无选中=全部根配合） */
+export const BRIDGE_ACTION_REGISTER_MATE_ANNOTATIONS =
+  "register_mate_annotations" as const;
+
+/** 静默按模板重建配合 */
+export const BRIDGE_ACTION_RESTORE_MATE_ANNOTATIONS =
+  "restore_mate_annotations" as const;
+
 export const BRIDGE_ACTION_SAMPLE_ASSEMBLY_MATE_POINT_CLOUD_PREVIEW =
   "sample_assembly_mate_point_cloud_preview" as const;
 

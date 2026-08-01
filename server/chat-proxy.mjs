@@ -42,6 +42,10 @@ import {
   isLocalVectorTable,
 } from "./localVectorDbProxy.mjs";
 import {
+  handleLocalTopologyDbProxy,
+  isLocalTopologyTable,
+} from "./localTopologyDbProxy.mjs";
+import {
   ensureCloudInventoryTable,
   getCloudInventoryEndpoint,
   insertCloudInventoryBatch,
@@ -4657,9 +4661,18 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST" && pathname === "/api/db-proxy-forward") {
     try {
       const body = await readJsonBody(req);
-      const result = isLocalVectorTable(body?.table)
-        ? await handleLocalVectorDbProxy(body)
-        : await forwardDbProxyRequest(body);
+      const action = String(body?.action ?? "").trim();
+      let result;
+      if (isLocalTopologyTable(body?.table) || (action === "ping" && !body?.table)) {
+        // ping 无 table：本机拓扑库健康检查（不再打 InfinityFree）
+        result = isLocalTopologyTable(body?.table)
+          ? await handleLocalTopologyDbProxy(body)
+          : await handleLocalTopologyDbProxy({ action: "ping" });
+      } else if (isLocalVectorTable(body?.table)) {
+        result = await handleLocalVectorDbProxy(body);
+      } else {
+        result = await forwardDbProxyRequest(body);
+      }
       const status = Number(result?.status) || 200;
       const text = typeof result?.text === "string" ? result.text : JSON.stringify(result ?? {});
       res.writeHead(status, {

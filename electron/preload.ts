@@ -7,6 +7,9 @@ const api: ElectronApi = {
     ipcRenderer.invoke("fs:writeText", filePath, content),
   writeBinaryFile: (filePath, base64Content) =>
     ipcRenderer.invoke("fs:writeBinary", filePath, base64Content),
+  pathExists: (filePath) => ipcRenderer.invoke("fs:pathExists", filePath),
+  readdir: (dirPath, options) =>
+    ipcRenderer.invoke("fs:readdir", dirPath, options),
   mkdirUniqueChild: (parentDir, baseName) =>
     ipcRenderer.invoke("fs:mkdirUniqueChild", parentDir, baseName),
   renameOrderDirectory: (oldPath, newOrderName) =>
