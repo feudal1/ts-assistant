@@ -1,12 +1,14 @@
 import type { SwCommandBridgePayload } from "./electronApiTypes";
 import { parseSwCmdToolName } from "./swCommandSkills";
 
-/** 始终视为耗时：刷新 BOM / 走插件批量执行 */
+/**
+ * 始终视为耗时：刷新 BOM / 走插件批量执行。
+ * 不含 sample_assembly_mate_point_cloud_preview：配合模板页会自动采样，页内已有进度提示，不弹 confirm。
+ */
 const HEAVY_ACTIONS = new Set([
   "refresh_part_drawing_status",
   "refresh_model_and_workflow",
   "execute_command",
-  "sample_assembly_mate_point_cloud_preview",
 ]);
 
 /** invoke_action 子动作：方程式采集 / 建机型等可能长时间占用 SolidWorks */

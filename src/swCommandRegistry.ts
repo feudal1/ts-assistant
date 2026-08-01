@@ -79,9 +79,14 @@ export async function executeSolidWorksRegisteredCommand(
     useAssemblyDwgOutput?: boolean;
     templateId?: string;
     assemblyPath?: string;
+    /** 重建配合时仅处理这些 mate 名 */
+    mateNames?: string[];
   },
 ): Promise<SwCommandBridgeResult> {
   const assemblyPath = options?.assemblyPath?.trim();
+  const mateNames = (options?.mateNames ?? [])
+    .map((n) => n.trim())
+    .filter((n) => n.length > 0);
   return swBridgeRequest(
     {
       action: "execute_command",
@@ -89,6 +94,7 @@ export async function executeSolidWorksRegisteredCommand(
       ...(options?.useAssemblyDwgOutput ? { useAssemblyDwgOutput: true } : {}),
       ...(options?.templateId?.trim() ? { templateId: options.templateId.trim() } : {}),
       ...(assemblyPath ? { assemblyPath } : {}),
+      ...(mateNames.length > 0 ? { mateNames } : {}),
     },
     options,
   );

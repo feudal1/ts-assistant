@@ -9,15 +9,20 @@ import {
 import MatePointCloudViewer from "./MatePointCloudViewer";
 import type {
   AssemblyComponentPointCloudRow,
+  MateAnnotationSnapshot,
+  RegisteredMateRow,
 } from "./mateAnnotationTypes";
 import {
   loadMateAnnotationLibrary,
+  loadMateAnnotationSnapshot,
   type DiskApi,
 } from "./mateAnnotationStorage";
 import { executeSolidWorksRegisteredCommand } from "./swCommandRegistry";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 
 const REGISTER_TOPOLOGY_PART_COMMAND = "register_topology_part_menu";
+const REGISTER_MATE_COMMAND = "register_mate_annotation";
+const RESTORE_MATE_COMMAND = "restore_mate_annotations";
 
 function parseEntityPoints(raw: unknown): number[][] {
   if (!Array.isArray(raw)) return [];
@@ -70,6 +75,18 @@ function getDiskApi(): (DiskApi & { writeTextFile: (path: string, content: strin
   return null;
 }
 
+function mateOptionLabel(mate: RegisteredMateRow): string {
+  const ents = mate.entities ?? [];
+  const parts = ents
+    .map((e) => e.componentName?.trim())
+    .filter((n): n is string => Boolean(n));
+  const uniqueParts = [...new Set(parts)];
+  const partHint = uniqueParts.length > 0 ? uniqueParts.join(" × ") : "";
+  const typeHint = mate.mateType?.trim() || "";
+  const bits = [mate.mateName, typeHint, partHint].filter(Boolean);
+  return bits.join(" · ");
+}
+
 export default function MateAnnotationPage() {
   const [bridgeHint, setBridgeHint] = useState("尚未加载点云");
   const [loading, setLoading] = useState(false);
@@ -77,17 +94,33 @@ export default function MateAnnotationPage() {
   const [assemblyComponentClouds, setAssemblyComponentClouds] = useState<
     AssemblyComponentPointCloudRow[]
   >([]);
+  const [snapshot, setSnapshot] = useState<MateAnnotationSnapshot | null>(null);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [selectedMateName, setSelectedMateName] = useState("");
   const hydratingPromiseRef = useRef<Promise<void> | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 2600);
+    window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const reloadMateSnapshot = useCallback(async (templateId = "") => {
+    const diskApi = getDiskApi();
+    const library = await loadMateAnnotationLibrary(diskApi);
+    const id = (templateId || library.selectedTemplateId || "").trim();
+    setSelectedTemplateId(id);
+    const snap = await loadMateAnnotationSnapshot(id, diskApi);
+    setSnapshot(snap);
+    const mates = snap?.mates ?? [];
+    setSelectedMateName((prev) => {
+      if (prev && mates.some((m) => m.mateName === prev)) return prev;
+      return mates[0]?.mateName ?? "";
+    });
+    return { library, snap };
   }, []);
 
   const loadAssemblyPointCloudPreview = useCallback(async (templateId: string, userInitiated = false): Promise<{ clouds: AssemblyComponentPointCloudRow[]; message?: string }> => {
-    console.log("[MateAnnotationPage] loadAssemblyPointCloudPreview called, templateId:", templateId, "userInitiated:", userInitiated);
     if (!isSwBridgeAvailable()) {
-      console.log("[MateAnnotationPage] SW bridge not available in loadAssemblyPointCloudPreview");
       setAssemblyComponentClouds([]);
       return { clouds: [] };
     }
@@ -99,13 +132,9 @@ export default function MateAnnotationPage() {
         },
         { userInitiated },
       );
-      console.log("[MateAnnotationPage] swBridgeRequest response:", { success: res.success, hasData: !!res.assemblyComponentPointClouds, message: res.message });
 
-      // 如果锁卡住了，自动重置并重试
       if (!res.success && res.message?.includes("点云采样正在执行中")) {
-        console.log("[MateAnnotationPage] Sampling lock stuck, resetting and retrying...");
         await swBridgeRequest({ action: "reset_point_cloud_sampling_lock" }, {});
-        // 重试一次
         const retryRes: SwCommandBridgeResult = await swBridgeRequest(
           {
             action: BRIDGE_ACTION_SAMPLE_ASSEMBLY_MATE_POINT_CLOUD_PREVIEW,
@@ -113,7 +142,6 @@ export default function MateAnnotationPage() {
           },
           { userInitiated },
         );
-        console.log("[MateAnnotationPage] Retry response:", { success: retryRes.success, hasData: !!retryRes.assemblyComponentPointClouds, message: retryRes.message });
         if (!retryRes.success || !Array.isArray(retryRes.assemblyComponentPointClouds)) {
           setAssemblyComponentClouds([]);
           return { clouds: [], message: retryRes.message || undefined };
@@ -121,7 +149,6 @@ export default function MateAnnotationPage() {
         const clouds = retryRes.assemblyComponentPointClouds
           .map((row) => normalizeAssemblyComponentCloud(row))
           .filter((row): row is AssemblyComponentPointCloudRow => row != null);
-        console.log("[MateAnnotationPage] Normalized clouds after retry:", clouds.length);
         setAssemblyComponentClouds(clouds);
         return { clouds };
       }
@@ -133,27 +160,24 @@ export default function MateAnnotationPage() {
       const clouds = res.assemblyComponentPointClouds
         .map((row) => normalizeAssemblyComponentCloud(row))
         .filter((row): row is AssemblyComponentPointCloudRow => row != null);
-      console.log("[MateAnnotationPage] Normalized clouds:", clouds.length);
       setAssemblyComponentClouds(clouds);
       return { clouds };
     } catch (err) {
-      console.error("[MateAnnotationPage] loadAssemblyPointCloudPreview error:", err);
       setAssemblyComponentClouds([]);
       return { clouds: [], message: err instanceof Error ? err.message : String(err) };
     }
   }, []);
 
   const hydrate = useCallback(async (userInitiated = false) => {
-    console.log("[MateAnnotationPage] hydrate called, userInitiated:", userInitiated);
     const diskApi = getDiskApi();
-    const library = await loadMateAnnotationLibrary(diskApi);
+    const { library, snap } = await reloadMateSnapshot();
 
+    const mateCount = snap?.mates?.length ?? 0;
     const listHint = diskApi
-      ? `已从 ${MATE_ANNOTATION_RELATIVE_TO_APPDATA} 加载`
-      : `已通过命令桥 ${BRIDGE_ACTION_READ_MATE_ANNOTATIONS_LATEST} 加载`;
+      ? `已从 ${MATE_ANNOTATION_RELATIVE_TO_APPDATA} 加载（${mateCount} 条配合）`
+      : `已通过命令桥 ${BRIDGE_ACTION_READ_MATE_ANNOTATIONS_LATEST} 加载（${mateCount} 条配合）`;
 
     if (!isSwBridgeAvailable()) {
-      console.log("[MateAnnotationPage] SW bridge not available");
       setBridgeHint(`${listHint}（无 SW 桥，未采样点云）`);
       return;
     }
@@ -161,7 +185,6 @@ export default function MateAnnotationPage() {
     setBridgeHint(`${listHint} · 正在采样点云…（大装配体可能需要数分钟）`);
     try {
       const { clouds, message } = await loadAssemblyPointCloudPreview(library.selectedTemplateId, userInitiated);
-      console.log("[MateAnnotationPage] loadAssemblyPointCloudPreview returned:", { cloudsCount: clouds.length, message });
       if (clouds.length > 0) {
         setBridgeHint(
           `${listHint} · 当前装配体 ${clouds.length} 零件点云（灰=未入库 · 彩色=已入库）`,
@@ -177,12 +200,11 @@ export default function MateAnnotationPage() {
         );
       }
     } catch (err) {
-      console.error("[MateAnnotationPage] hydrate error:", err);
       setBridgeHint(
         `${listHint}（点云采样异常: ${err instanceof Error ? err.message : String(err)}）`,
       );
     }
-  }, [loadAssemblyPointCloudPreview]);
+  }, [loadAssemblyPointCloudPreview, reloadMateSnapshot]);
 
   useEffect(() => {
     const p = hydrate();
@@ -191,8 +213,6 @@ export default function MateAnnotationPage() {
   }, [hydrate]);
 
   const refreshFromBridge = useCallback(async () => {
-    console.log("[MateAnnotationPage] refreshFromBridge called");
-    // 如果上一次 hydrate 还在进行，等待它结束后再重新触发
     if (hydratingPromiseRef.current) {
       try { await hydratingPromiseRef.current; } catch { /* ignore */ }
     }
@@ -219,7 +239,7 @@ export default function MateAnnotationPage() {
       });
       showToast(res.message || (res.success ? "注册拓扑完成" : "注册拓扑失败"));
       if (res.success) {
-        await hydrate();
+        await hydrate(true);
       }
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e));
@@ -227,6 +247,63 @@ export default function MateAnnotationPage() {
       setLoading(false);
     }
   }, [hydrate, showToast]);
+
+  const runRecordMate = useCallback(async () => {
+    if (!isSwBridgeAvailable()) {
+      showToast("无 SolidWorks 桥，无法记录配合");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await executeSolidWorksRegisteredCommand(REGISTER_MATE_COMMAND, {
+        userInitiated: true,
+        ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
+      });
+      showToast(res.message || (res.success ? "已记录配合" : "记录配合失败"));
+      if (res.success) {
+        await reloadMateSnapshot(selectedTemplateId);
+        await hydrate(true);
+      }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [hydrate, reloadMateSnapshot, selectedTemplateId, showToast]);
+
+  const runGenerateMate = useCallback(async () => {
+    if (!isSwBridgeAvailable()) {
+      showToast("无 SolidWorks 桥，无法生成配合");
+      return;
+    }
+    const mateName = selectedMateName.trim();
+    if (!mateName) {
+      showToast("请先在下拉框选择要生成的配合");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await executeSolidWorksRegisteredCommand(RESTORE_MATE_COMMAND, {
+        userInitiated: true,
+        ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
+        mateNames: [mateName],
+      });
+      showToast(res.message || (res.success ? `已生成配合：${mateName}` : "生成配合失败"));
+      if (res.success) {
+        await hydrate(true);
+      }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [hydrate, selectedMateName, selectedTemplateId, showToast]);
+
+  const mates = snapshot?.mates ?? [];
+  const selectedMate = useMemo(
+    () => mates.find((m) => m.mateName === selectedMateName) ?? null,
+    [mates, selectedMateName],
+  );
 
   const inDbComponentCount = useMemo(
     () => assemblyComponentClouds.filter((c) => c.topologyRegistered).length,
@@ -242,9 +319,10 @@ export default function MateAnnotationPage() {
     <div className="part-drawing-page">
       <header className="part-drawing-header">
         <div>
-          <h1 className="part-drawing-title">装配体点云预览</h1>
+          <h1 className="part-drawing-title">配合模板</h1>
           <p className="part-drawing-subtitle">
-            直接显示当前装配体的零件点云；彩色=已入库，灰色=未入库
+            在 SolidWorks 特征树选中配合后点「记录配合」（面→WL 拓扑，边/点→零件坐标系点云）；
+            目标装配体中用下拉选择后「生成配合」（零件按功能构件或名称去英文数字匹配）。
           </p>
         </div>
         <div className="part-drawing-actions">
@@ -269,6 +347,65 @@ export default function MateAnnotationPage() {
         </div>
       </header>
 
+      <div className="mate-template-toolbar">
+        <button
+          type="button"
+          className="part-drawing-btn part-drawing-btn--primary"
+          disabled={loading || !isSwBridgeAvailable()}
+          title="请先在 SolidWorks 装配体特征树中选中一个（或多个）配合特征，再点击记录"
+          onClick={() => void runRecordMate()}
+        >
+          记录配合
+        </button>
+
+        <div className="mate-template-select-wrap">
+          <label className="mate-template-select-label" htmlFor="mate-restore-select">
+            生成哪个配合
+          </label>
+          <select
+            id="mate-restore-select"
+            className="mate-template-select"
+            disabled={loading || mates.length === 0}
+            value={selectedMateName}
+            onChange={(e) => setSelectedMateName(e.target.value)}
+          >
+            {mates.length === 0 ? (
+              <option value="">（尚无已记录配合）</option>
+            ) : (
+              mates.map((m) => (
+                <option key={m.mateName} value={m.mateName}>
+                  {mateOptionLabel(m)}
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+
+        <button
+          type="button"
+          className="part-drawing-btn part-drawing-btn--primary"
+          disabled={loading || !isSwBridgeAvailable() || !selectedMateName}
+          title="在当前打开的目标装配体中，按所选配合的拓扑/点云信息重建该配合"
+          onClick={() => void runGenerateMate()}
+        >
+          生成配合
+        </button>
+      </div>
+
+      {selectedMate ? (
+        <p className="mate-template-parts-hint">
+          已选：{selectedMate.mateName}
+          {selectedMate.mateType ? ` · ${selectedMate.mateType}` : ""}
+          {" · "}
+          {(selectedMate.entities ?? [])
+            .map((e) => {
+              const mode = e.recordMode === "topology" ? "拓扑" : "点云";
+              return `${e.componentName || "?"}(${e.entityType || "?"}·${mode})`;
+            })
+            .join(" ↔ ") || "无实体"}
+        </p>
+      ) : null}
+
       <p className="part-drawing-bridge-hint">{bridgeHint}</p>
 
       {assemblyComponentClouds.length > 0 ? (
@@ -280,7 +417,7 @@ export default function MateAnnotationPage() {
             </span>
           </h2>
           <MatePointCloudViewer
-            mates={[]}
+            mates={mates}
             assemblyComponents={assemblyComponentClouds}
             hasFullAssembly
           />
