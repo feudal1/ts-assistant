@@ -4778,3 +4778,265 @@ ul.mate-annotation-entities {
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
   color: #1d2129;
 }
+
+/* —— 建模工作流 —— */
+.modeling-workflow-page {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 24px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.modeling-wf-panel {
+  flex-shrink: 0;
+  width: 100%;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.modeling-wf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modeling-wf-toolbar-text {
+  flex: 1;
+  min-width: 200px;
+}
+
+.modeling-wf-page-title {
+  font-weight: 700;
+  font-size: 15px;
+  color: #1d2129;
+  margin-bottom: 4px;
+}
+
+.modeling-wf-page-sub {
+  font-size: 12px;
+  color: #86909c;
+  line-height: 1.45;
+}
+
+.modeling-wf-section-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: #1d2129;
+  margin-bottom: 12px;
+}
+
+.modeling-workflow-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.modeling-workflow-inputs {
+  display: block;
+}
+
+.modeling-workflow-input-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px 18px;
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.modeling-wf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.modeling-wf-field-label {
+  font-size: 12px;
+  color: #4e5969;
+  font-weight: 500;
+}
+
+.modeling-workflow-input-grid input,
+.modeling-workflow-input-grid select {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  font-size: 14px;
+  color: #1d2129;
+  background: #fff;
+  box-sizing: border-box;
+}
+
+.modeling-workflow-input-grid input:focus,
+.modeling-workflow-input-grid select:focus {
+  outline: none;
+  border-color: #1664ff;
+  box-shadow: 0 0 0 2px rgba(22, 100, 255, 0.15);
+}
+
+.modeling-workflow-input-grid input:disabled,
+.modeling-workflow-input-grid select:disabled {
+  background: #f7f8fa;
+  color: #86909c;
+}
+
+.modeling-workflow-tree-panel {
+  display: block;
+}
+
+.modeling-workflow-tree {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 4px;
+}
+
+.modeling-wf-node {
+  position: relative;
+  padding-left: 4px;
+}
+
+.modeling-wf-edge {
+  width: 3px;
+  height: 22px;
+  margin: 0 0 0 13px;
+  border-radius: 2px;
+  background: #e5e6eb;
+}
+
+.modeling-wf-edge--idle {
+  background: #e5e6eb;
+}
+
+.modeling-wf-edge--walked {
+  background: #00b42a;
+}
+
+.modeling-wf-edge--active {
+  background: linear-gradient(180deg, #00b42a 0%, #1664ff 100%);
+}
+
+.modeling-wf-node-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.modeling-wf-dot {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 3px solid #c9cdd4;
+  background: #fff;
+  box-sizing: border-box;
+}
+
+.modeling-wf-node--done .modeling-wf-dot {
+  border-color: #00b42a;
+  background: #00b42a;
+  box-shadow: inset 0 0 0 4px #fff;
+}
+
+.modeling-wf-node--active .modeling-wf-dot {
+  border-color: #1664ff;
+  background: #1664ff;
+  box-shadow: 0 0 0 4px rgba(22, 100, 255, 0.18);
+}
+
+.modeling-wf-node--blocked .modeling-wf-dot {
+  border-color: #f53f3f;
+  background: #fff;
+}
+
+.modeling-wf-node--skipped .modeling-wf-dot {
+  border-color: #c9cdd4;
+  background: #f2f3f5;
+}
+
+.modeling-wf-node-body {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0 14px;
+}
+
+.modeling-wf-node-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.modeling-wf-node-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1d2129;
+}
+
+.modeling-wf-node--pending .modeling-wf-node-title {
+  color: #4e5969;
+}
+
+.modeling-wf-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f2f3f5;
+  color: #86909c;
+}
+
+.modeling-wf-badge--done {
+  background: #e8ffea;
+  color: #00b42a;
+}
+
+.modeling-wf-badge--active {
+  background: #e8f3ff;
+  color: #1664ff;
+}
+
+.modeling-wf-badge--blocked {
+  background: #ffece8;
+  color: #f53f3f;
+}
+
+.modeling-wf-badge--skipped {
+  background: #f2f3f5;
+  color: #86909c;
+}
+
+.modeling-wf-node-desc {
+  margin-top: 4px;
+  line-height: 1.45;
+}
+
+.modeling-wf-node-detail {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #1d2129;
+  line-height: 1.45;
+  word-break: break-all;
+}
+
+.modeling-wf-node-actions {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

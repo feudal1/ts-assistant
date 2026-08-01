@@ -1305,6 +1305,46 @@ ipcMain.handle(
   },
 );
 
+ipcMain.handle("fs:pathExists", async (_e, filePath: string) => {
+  const p = resolveSafePath(String(filePath ?? "").trim());
+  if (!p) return false;
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+});
+
+ipcMain.handle(
+  "fs:readdir",
+  async (_e, dirPath: string, options?: { extension?: string }) => {
+    const p = resolveSafePath(String(dirPath ?? "").trim());
+    if (!p) {
+      return { success: false, message: "dirPath 不能为空", names: [] as string[] };
+    }
+    try {
+      const st = await fs.stat(p);
+      if (!st.isDirectory()) {
+        return { success: false, message: "路径不是文件夹", names: [] as string[] };
+      }
+      let names = await fs.readdir(p);
+      const ext = String(options?.extension ?? "").trim().toLowerCase();
+      if (ext) {
+        const withDot = ext.startsWith(".") ? ext : `.${ext}`;
+        names = names.filter((n) => n.toLowerCase().endsWith(withDot));
+      }
+      return { success: true, message: `ok:${names.length}`, names };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        names: [] as string[],
+      };
+    }
+  },
+);
+
 const INVALID_WIN_DIR_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
 
 function sanitizeFsDirBaseMain(raw: string): string {

@@ -205,6 +205,12 @@ export type SwCommandBridgeResult = {
   actions?: unknown[];
   equations?: unknown[];
   tools?: SwMcpToolInfo[];
+  /** insert_assembly_component */
+  insertedComponentName?: string;
+  insertedComponentPath?: string;
+  /** pack_assembly */
+  packAndGoDestinationPath?: string;
+  packAndGoFileCount?: number;
 };
 
 export type DetachedWindowBounds = {
@@ -330,6 +336,11 @@ export interface ElectronApi {
   writeTextFile: (filePath: string, content: string) => Promise<void>;
   /** Base64 编码的文件内容（不含 data: 前缀） */
   writeBinaryFile: (filePath: string, base64Content: string) => Promise<void>;
+  pathExists: (filePath: string) => Promise<boolean>;
+  readdir: (
+    dirPath: string,
+    options?: { extension?: string },
+  ) => Promise<{ success: boolean; message: string; names: string[] }>;
   /** 在 parent 下创建唯一子文件夹名（重名则加 (2)、(3)…），返回绝对路径 */
   mkdirUniqueChild: (
     parentDir: string,

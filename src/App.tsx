@@ -24,6 +24,7 @@ import TopologyRegistryPage from "./TopologyRegistryPage";
 import VectorLabelsPage from "./VectorLabelsPage";
 import DimensionChangePage from "./DimensionChangePage";
 import WorkflowHallPage from "./WorkflowHallPage";
+import ModelingWorkflowPage from "./ModelingWorkflowPage";
 import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
 import {
@@ -206,6 +207,8 @@ export default function App() {
       <AiChatPage />
     ) : tab === "workflowHall" ? (
       <WorkflowHallPage />
+    ) : tab === "modelingWorkflow" ? (
+      <ModelingWorkflowPage />
     ) : tab === "assemblyBom" ? (
       <AssemblyBomPage />
     ) : tab === "partDrawing" ? (
