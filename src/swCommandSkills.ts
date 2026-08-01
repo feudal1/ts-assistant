@@ -244,6 +244,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1078,
+    name: "导出BOM（钣金报价）",
+    localizedName: "export_bom_sheet_quote",
+    tooltip:
+      "与下料同源（一行/实体），列对齐生产记录：日期/零件名/长宽厚/材质/重量/单价/原材费用/数量/总价；输出「钣金\\装配体名_钣金报价.xlsx」",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1045,
     name: "导出喷漆bom",
     localizedName: "export_bom_assembly_hierarchical",
@@ -300,7 +308,8 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 1015,
     name: "复制DWG文件到剪贴板",
     localizedName: "copyfile",
-    tooltip: "将当前文档对应的DWG文件路径复制到剪贴板",
+    tooltip:
+      "将当前工程图导出为 DWG 并复制到剪贴板；同时复制一份到当前出图状态装配体的钣金目录",
     documentTypes: [SW_DOC_TYPE.ANY],
   },
   {
@@ -523,7 +532,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 2017,
     name: "标注为外购件",
     localizedName: "mark_purchased_part",
-    tooltip: "将当前选中零件/子装配体标注为外购件（零件写拓扑库+文档属性；装配体写文档属性，零件 BOM 单独一行；右键）",
+    tooltip: "将当前选中零件/子装配体标注为外购件（零件写拓扑库+文档属性；装配体写文档属性，零件 BOM 单独一行、不开子表；右键）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },

@@ -40,6 +40,7 @@ const HEAVY_SW_CMD_IDS = new Set<number>([
   1077, // 外购 BOM
   1022, // 各类 BOM 导出（钣金工程图）
   1044, // 钣金下料 BOM
+  1078, // 钣金报价 BOM
   1045, // 喷漆 BOM
   1063, // 零件 BOM（喷漆单位）
   1013, // STEP 全部零件

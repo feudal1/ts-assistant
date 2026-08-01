@@ -79,6 +79,7 @@ export function bomExportTypeLabel(exportType: string): string {
     机加件: "机加 BOM",
     钣金件工程图: "钣金工程图 BOM",
     钣金件下料: "钣金下料 BOM",
+    钣金件报价: "钣金报价 BOM",
     装配体: "装配体 BOM",
     零件: "零件 BOM",
     喷漆: "喷漆 BOM",
