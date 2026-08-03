@@ -7,6 +7,8 @@ export type ParsedBomExcelRow = {
   categoryGroup: string;
   paintStatus: string;
   paintColor: string;
+  /** Excel 工作表名 / 整机段 */
+  sectionName?: string;
 };
 
 export type ParsedBomExcel = {
@@ -118,8 +120,10 @@ export function parsedRowsToWorkflowItems(
   existingStatuses: Map<string, string>,
 ): BomWorkflowItem[] {
   return parsed.map((row, index) => {
-    const key = `${row.partName.trim().toLowerCase()}\0${row.categoryGroup.trim().toLowerCase()}`;
-    const preserved = existingStatuses.get(key);
+    const section = String(row.sectionName ?? "").trim();
+    const key = `${section}\0${row.partName.trim().toLowerCase()}\0${row.categoryGroup.trim().toLowerCase()}`;
+    const legacyKey = `${row.partName.trim().toLowerCase()}\0${row.categoryGroup.trim().toLowerCase()}`;
+    const preserved = existingStatuses.get(key) ?? existingStatuses.get(legacyKey);
     return {
       id: 0,
       exportId,
@@ -131,6 +135,7 @@ export function parsedRowsToWorkflowItems(
       paintStatus: row.paintStatus,
       paintColor: row.paintColor,
       productionStatus: preserved ?? defaultProductionStatus(row.categoryGroup),
+      sectionName: section || undefined,
       statusHistory: [],
     };
   });

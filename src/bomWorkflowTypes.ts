@@ -24,6 +24,61 @@ export type BomWorkflowExport = {
   excelPath: string;
   assemblyDisplayName: string;
   exportedAt: string;
+  /** 流程大厅：整张零件 BOM 表是否已勾选完成（备料时排除） */
+  workflowComplete?: boolean;
+};
+
+/** 流程大厅 · 零件 BOM 表列表行 */
+export type PartBomExportListRow = {
+  exportId: number;
+  assemblyPath: string;
+  assemblyDisplayName: string;
+  excelPath: string;
+  exportType: string;
+  exportedAt: string;
+  workflowComplete: boolean;
+  itemCount: number;
+  completedItemCount: number;
+  /** 订单/散件/打包机 下一级文件夹（若路径可解析） */
+  orderFolder: string | null;
+  orderFolderName: string | null;
+};
+
+/** 备料汇总：零件 → 来自哪些整机/装配体 */
+export type PartBomMaterialSource = {
+  exportId: number;
+  assemblyPath: string;
+  assemblyDisplayName: string;
+  excelPath: string;
+  /** Excel 分页 / 整机名；空或「全部」表示未分段 */
+  sectionName: string;
+  quantity: number;
+  orderFolder: string | null;
+  orderFolderName: string | null;
+};
+
+export type PartBomMaterialAggregateRow = {
+  partName: string;
+  categoryGroup: string;
+  totalQuantity: number;
+  /** 规格/展开尺寸（同零件多来源时合并去重） */
+  dimension: string;
+  sources: PartBomMaterialSource[];
+};
+
+export type PartBomExportListResult = {
+  success: boolean;
+  message: string;
+  dbPath?: string;
+  rows?: PartBomExportListRow[];
+};
+
+export type PartBomMaterialAggregateResult = {
+  success: boolean;
+  message: string;
+  dbPath?: string;
+  incompleteExportCount?: number;
+  rows?: PartBomMaterialAggregateRow[];
 };
 
 export type BomWorkflowItemChild = {
@@ -80,6 +135,7 @@ export type BomWorkflowUpdateResult = {
   message: string;
   changed?: number;
   logEntry?: BomWorkflowStatusLogEntry | null;
+  workflowComplete?: boolean;
 };
 
 /** 是否写入状态变更流水（跳过重复状态；默认状态首次导入不写） */
@@ -117,6 +173,7 @@ export const PRODUCTION_CATEGORY_ORDER = [
   "机加",
   "外购",
   "喷漆",
+  "焊接件",
   "装配体",
   "组合件",
   "其他",

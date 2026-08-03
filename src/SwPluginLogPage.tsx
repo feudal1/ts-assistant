@@ -51,6 +51,11 @@ const SW_PLUGIN_HOT_RELOAD = SHELL_COMMAND_ROWS.find(
   (r) => r.id === "sw-plugin-hot-reload",
 )!;
 
+/** 断连状态文案：固定一条，勿轮询切换 fetch failed / 桥不可用等 */
+const DISCONNECT_STATUS = "未连接（SolidWorks 插件桥不可用）";
+const CONNECT_STREAK_NEEDED = 2;
+const DISCONNECT_STREAK_NEEDED = 3;
+
 async function resolveRuntimeLogFilePath(): Promise<string | null> {
   const api = getElectronApi();
   if (!api?.getPath) return null;
@@ -77,14 +82,18 @@ export default function SwPluginLogPage() {
     null,
   );
   const [openingSlotFolder, setOpeningSlotFolder] = useState(false);
+  /** unknown | up | down —— 与 hostInfo 分离，避免 message 文案抖动 */
+  const [linkStatus, setLinkStatus] = useState<"unknown" | "up" | "down">("unknown");
   const [hostInfo, setHostInfo] = useState<SwPluginHostInfo | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [matchCursor, setMatchCursor] = useState(0);
   const [onlyMatchingLines, setOnlyMatchingLines] = useState(false);
   const bottomRef = useRef<HTMLPreElement>(null);
   const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
-  /** HTTP 连通状态：仅在 true↔false 切换时更新 hint，轮询不中断 */
-  const httpUpRef = useRef<boolean | null>(null);
+  const linkStatusRef = useRef<"unknown" | "up" | "down">("unknown");
+  const upStreakRef = useRef(0);
+  const downStreakRef = useRef(0);
+  const pollGenRef = useRef(0);
 
   const logUrl = useMemo(() => swPluginRuntimeLogGetUrl(), []);
 
@@ -123,82 +132,103 @@ export default function SwPluginLogPage() {
     [matchLineIndices],
   );
 
-  const markHttpDown = useCallback((message: string) => {
-    if (httpUpRef.current === false) return;
-    httpUpRef.current = false;
-    setHint(message);
-    if (import.meta.env.DEV) {
-      console.warn("[sw-plugin-log]", message);
+  const applyLinkDown = useCallback(() => {
+    if (linkStatusRef.current === "down") return;
+    linkStatusRef.current = "down";
+    upStreakRef.current = 0;
+    setLinkStatus("down");
+    setHostInfo({ connected: false, message: DISCONNECT_STATUS });
+    setHint(DISCONNECT_STATUS);
+  }, []);
+
+  const applyLinkUp = useCallback((t: string, info: SwPluginHostInfo) => {
+    const wasDown = linkStatusRef.current !== "up";
+    linkStatusRef.current = "up";
+    downStreakRef.current = 0;
+    setLinkStatus("up");
+    setText((prev) => (prev === t ? prev : t));
+    setHostInfo((prev) => {
+      if (
+        prev &&
+        prev.connected === info.connected &&
+        prev.pluginVersion === info.pluginVersion &&
+        prev.pluginCoreBuildTime === info.pluginCoreBuildTime &&
+        prev.pluginCorePath === info.pluginCorePath
+      ) {
+        return prev;
+      }
+      return info;
+    });
+    const nextHint = wasDown ? `已恢复连接 · ${t.length} 字符` : `${t.length} 字符`;
+    setHint((prev) => (prev === nextHint ? prev : nextHint));
+  }, []);
+
+  const readLogFromFileQuiet = useCallback(async (): Promise<string | null> => {
+    const api = getElectronApi();
+    if (!api?.readTextFile) return null;
+    try {
+      const p = await resolveRuntimeLogFilePath();
+      if (!p) return null;
+      return await api.readTextFile(p);
+    } catch {
+      return null;
     }
   }, []);
 
-  const markHttpUp = useCallback((t: string) => {
-    const reconnected = httpUpRef.current === false;
-    httpUpRef.current = true;
-    setText(t);
-    const hint = reconnected
-      ? `已恢复连接 · ${t.length} 字符 · ${logUrl}`
-      : `${t.length} 字符 · ${logUrl}（后端无内容时占位符仍会变灰说明已连通）`;
-    setHint(hint);
-    if (import.meta.env.DEV && reconnected) {
-      console.info("[sw-plugin-log]", hint);
-    }
-  }, [logUrl]);
+  /** 合并轮询：宿主 + 日志；升/降连都要连续多次才改状态条 */
+  const poll = useCallback(async () => {
+    const gen = ++pollGenRef.current;
 
-  const load = useCallback(async () => {
-    const tryHttp = async (): Promise<boolean> => {
-      if (!logUrl) {
-        setHint(
-          "未解析到日志地址（非浏览器环境？）。请在 .env 配置 VITE_CHAT_API_URL 或 VITE_SW_BRIDGE_URL。",
-        );
-        return false;
-      }
+    const info = await fetchSwPluginHostInfo();
+    if (gen !== pollGenRef.current) return;
+
+    let logText: string | null = null;
+    if (logUrl) {
       try {
         const r = await fetch(logUrl, { cache: "no-store" });
-        const t = await r.text().catch(() => "");
-        if (!r.ok) {
-          markHttpDown(
-            `HTTP ${r.status} — ${logUrl}${t.trim() ? ` · ${t.trim().slice(0, 200)}` : ""} · 插件 HTTP 不可用，轮询中…`,
-          );
-          return false;
+        if (gen !== pollGenRef.current) return;
+        if (r.ok) {
+          logText = await r.text().catch(() => "");
         }
-        markHttpUp(t);
-        return true;
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        markHttpDown(
-          `请求失败「${msg}」— ${logUrl} · 请先启动 chat-proxy(8787) 与 SolidWorks 插件监听(8789) · 轮询中…`,
-        );
-        return false;
-      }
-    };
-
-    const tryFile = async (): Promise<boolean> => {
-      const api = getElectronApi();
-      if (!api?.readTextFile) return false;
-      try {
-        const p = await resolveRuntimeLogFilePath();
-        if (!p) return false;
-        const raw = await api.readTextFile(p);
-        setText(raw);
-        if (httpUpRef.current !== false) {
-          setHint(`来源：本机 ${p}`);
-        }
-        return true;
       } catch {
-        return false;
+        // 代理/桥不可用
       }
-    };
+    }
+    if (gen !== pollGenRef.current) return;
 
-    if (await tryHttp()) return;
-    if (await tryFile()) return;
+    const probeOk = info.connected && logText !== null;
 
-    setHint((h) =>
-      h.trim().length > 0
-        ? h
-        : `无法通过 HTTP 或读盘加载日志。请求：${logUrl || "—"}`,
-    );
-  }, [logUrl, markHttpDown, markHttpUp]);
+    if (probeOk) {
+      downStreakRef.current = 0;
+      upStreakRef.current += 1;
+      if (linkStatusRef.current === "up" || upStreakRef.current >= CONNECT_STREAK_NEEDED) {
+        applyLinkUp(logText!, info);
+      } else {
+        // 尚未达到升连阈值：只静默刷新正文，状态条保持未连接
+        setText((prev) => (prev === logText! ? prev : logText!));
+      }
+      return;
+    }
+
+    upStreakRef.current = 0;
+    downStreakRef.current += 1;
+    // 首次检测或已连续失败够次数 → 钉死未连接；已连接时偶发失败不立刻翻脸
+    if (
+      linkStatusRef.current === "unknown" ||
+      linkStatusRef.current === "down" ||
+      downStreakRef.current >= DISCONNECT_STREAK_NEEDED
+    ) {
+      applyLinkDown();
+    }
+
+    const fromFile = await readLogFromFileQuiet();
+    if (gen !== pollGenRef.current) return;
+    if (fromFile !== null) {
+      setText((prev) => (prev === fromFile ? prev : fromFile));
+    }
+  }, [applyLinkDown, applyLinkUp, logUrl, readLogFromFileQuiet]);
+
+  const load = poll;
 
   const copyLog = useCallback(async () => {
     const payload = text;
@@ -277,7 +307,7 @@ export default function SwPluginLogPage() {
     try {
       const info = await fetchSwPluginHostInfo();
       if (!info.connected) {
-        setHint(info.message || "无法连接插件桥，请先启动 SolidWorks 并加载插件（8789）");
+        setHint(DISCONNECT_STATUS);
         return;
       }
       const corePath = info.pluginCorePath?.trim();
@@ -307,10 +337,6 @@ export default function SwPluginLogPage() {
     }
   }, []);
 
-  const refreshHostInfo = useCallback(async () => {
-    setHostInfo(await fetchSwPluginHostInfo());
-  }, [setHostInfo]);
-
   const runHotReload = useCallback(async () => {
     const api = getElectronApi();
     if (!api?.runShellCommand) {
@@ -326,7 +352,8 @@ export default function SwPluginLogPage() {
       setHotReloadResult(res);
       if (res.success) {
         setHint(`${SW_PLUGIN_HOT_RELOAD.label} 已完成 · 正在刷新日志…`);
-        window.setTimeout(() => { void load(); void refreshHostInfo(); }, 1200);
+        upStreakRef.current = CONNECT_STREAK_NEEDED;
+        window.setTimeout(() => { void poll(); }, 1200);
       }
     } catch (e) {
       setHotReloadResult({
@@ -336,19 +363,15 @@ export default function SwPluginLogPage() {
     } finally {
       setHotReloadRunning(false);
     }
-  }, [load, refreshHostInfo]);
+  }, [poll]);
 
   useEffect(() => {
-    void load();
-    const id = window.setInterval(() => void load(), pollMs);
+    void poll();
+    // 断连时放慢轮询，减少无意义请求与 UI 抖动
+    const ms = linkStatus === "down" ? Math.max(pollMs, 4000) : pollMs;
+    const id = window.setInterval(() => void poll(), ms);
     return () => window.clearInterval(id);
-  }, [load, pollMs]);
-
-  useEffect(() => {
-    void refreshHostInfo();
-    const id = window.setInterval(() => void refreshHostInfo(), pollMs);
-    return () => window.clearInterval(id);
-  }, [refreshHostInfo, pollMs]);
+  }, [poll, pollMs, linkStatus]);
 
   useEffect(() => {
     if (searchQuery.trim()) {
@@ -356,6 +379,7 @@ export default function SwPluginLogPage() {
     }
   }, [searchQuery, text]);
 
+  const prevTextLenRef = useRef(0);
   useEffect(() => {
     if (searchQuery.trim() && matchLineIndices.length > 0) {
       const lineIndex = matchLineIndices[0] ?? -1;
@@ -363,12 +387,26 @@ export default function SwPluginLogPage() {
         const el = lineRefs.current.get(lineIndex);
         el?.scrollIntoView({ block: "center", behavior: "smooth" });
       });
+      prevTextLenRef.current = text.length;
       return;
     }
     const el = bottomRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    const grew = text.length > prevTextLenRef.current;
+    prevTextLenRef.current = text.length;
+    if (!grew && text.length > 0) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 48 || text.length === 0) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [text, searchQuery, matchLineIndices]);
+
+  const statusLine =
+    linkStatus === "up"
+      ? `当前 SW 插件：版本 ${hostInfo?.pluginVersion ?? "—"} · 创建时间 ${hostInfo?.pluginCoreBuildTime ?? "—"}`
+      : linkStatus === "down"
+        ? DISCONNECT_STATUS
+        : "正在检测插件桥…";
 
   return (
     <div className="workflow-shell">
@@ -376,27 +414,23 @@ export default function SwPluginLogPage() {
         <div>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>SolidWorks 插件日志</div>
           <div className="toolbar-muted" style={{ fontSize: 12, marginBottom: 8 }}>
-            {hostInfo?.connected
-              ? `当前 SW 插件：版本 ${hostInfo.pluginVersion ?? "—"} · 创建时间 ${hostInfo.pluginCoreBuildTime ?? "—"}`
-              : hostInfo
-                ? `未连接：${hostInfo.message ?? "—"}`
-                : "正在获取插件信息…"}
+            {statusLine}
           </div>
-          <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
-            Console 镜像至 Roaming：<code>SolidWorksAddinStudy/plugin_runtime_log.txt</code>
-            ，不再弹出 SW 侧的「实时输出」窗口；本页调用 <code>GET /api/sw-plugin-log</code>{" "}
-            拉取末尾约 96KB（或通过 Electron 直接读日志文件）；「清空」对应{" "}
-            <code>DELETE /api/sw-plugin-log</code>
-            （Electron 下亦可直接写空文件）。
-            <strong>仅</strong> <code>Console.WriteLine</code> 会进入此日志；SolidWorks 弹窗{" "}
-            <code>SendMsgToUser</code> 不会，浏览器 DevTools 控制台也看不到插件输出。
-            {logUrl ? (
-              <>
-                {" "}
-                当前请求：<code style={{ wordBreak: "break-all" }}>{logUrl}</code>
-              </>
-            ) : null}
-          </div>
+          <details className="toolbar-muted" style={{ maxWidth: "72vw", fontSize: 12 }}>
+            <summary style={{ cursor: "pointer", userSelect: "none" }}>
+              日志说明（展开）
+            </summary>
+            <div style={{ marginTop: 6 }}>
+              Console 镜像文件：<code>Roaming/SolidWorksAddinStudy/plugin_runtime_log.txt</code>
+              ；本页 <code>GET/DELETE /api/sw-plugin-log</code>。
+              {logUrl ? (
+                <>
+                  {" "}
+                  请求：<code style={{ wordBreak: "break-all" }}>{logUrl}</code>
+                </>
+              ) : null}
+            </div>
+          </details>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           {isElectron() ? (
@@ -521,7 +555,11 @@ export default function SwPluginLogPage() {
         <div className="asm-toolbar" style={{ flexShrink: 0 }}>
           <span className="toolbar-muted">{hint || "…"}</span>
         </div>
-        <div className="detail-scroll" style={{ flex: 1, minHeight: 0 }}>
+        {/* 外层不滚动，避免与 pre 双滚筒条在临界高度显隐闪烁 */}
+        <div
+          className="detail-scroll"
+          style={{ flex: 1, minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}
+        >
           <pre
             ref={bottomRef}
             style={{
@@ -533,9 +571,10 @@ export default function SwPluginLogPage() {
               wordBreak: "break-word",
               border: "1px solid #e5e6eb",
               borderRadius: 8,
-              minHeight: "48vh",
-              maxHeight: "72vh",
-              overflow: "auto",
+              flex: 1,
+              minHeight: 0,
+              overflowX: "hidden",
+              overflowY: "auto",
               background: "#fafafa",
             }}
           >

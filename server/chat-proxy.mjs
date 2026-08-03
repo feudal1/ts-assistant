@@ -64,7 +64,16 @@ import {
   readAssemblyBomItemThumbnailPng,
   computePaintBomForAssembly,
 } from "./assemblyBomDb.mjs";
+import {
+  listPartBomExports,
+  setExportWorkflowComplete,
+  aggregateIncompletePartBom,
+} from "./partBomMaterialPrep.mjs";
 import { ensureCadBridge, ensureSwBridge } from "./ensurePluginBridge.mjs";
+import {
+  getBomTunnelStatus,
+  reconnectBomTunnel,
+} from "./bomTunnelControl.mjs";
 
 // Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载。
 // 使用项目根绝对路径，避免从其它 cwd 启动 `node server/chat-proxy.mjs` 时读到错误的 .env / 仍用旧进程环境。
@@ -1518,7 +1527,7 @@ const AGENT_TOOLS_SYSTEM_BLOCK = [
   "- sw_set_part_quantity：打开 .sldprt 写入自定义属性「数量」（至少 1 件）。",
   "- sw_read_part_drawing_dimensions：读取出图尺寸历史 SQLite（含 materialDisplay 材质、thicknessMm 板厚、isStainless）。参数 search 可选（零件名关键字）。遇到整数板厚/板厚不匹配弹窗时，应先 search 类似零件名，看历史记录是否多为不锈钢再给用户结论。",
   "- cad_execute_command：执行 AutoCAD cad_plugin 命令（commandName 如 mergedwg、open_dwg、copyfile）。mergedwg 可选 folderPath、outputPath（另存合并结果）；open_dwg 用 documentPath。需 CAD 桥 8792 可用。",
-  "- calc_sync_belt_teeth：同步带节线长与实际齿数（与 Excel「同步带节线长计算」一致）。参数 centerDistanceMm（必填）；可选 specification（默认 5M）、drivingTeeth/drivenTeeth（默认各 20）。用户问「5M 中心距 640 多少齿」时优先调用。",
+  "- calc_sync_belt_teeth：同步带节线长与实际齿数。四参数 pitchMm（节距）、drivingTeeth（主动轮齿数）、drivenTeeth（从动轮齿数）、centerDistanceMm（中心距）；也可用 specification（如 5M）代替 pitchMm。默认规格 5M、主从动轮各 20。用户问「5M 中心距 640 多少齿」时优先调用。",
   "",
   "[同步带计算 — 硬性纪律]",
   "用户问同步带节线长、齿数、中心距（如「5m640 同步带多少齿」「5M 中心距 640」）时，必须先 Action: calc_sync_belt_teeth，禁止心算或凭记忆直接 Final Answer。",
@@ -4273,7 +4282,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-material-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4314,6 +4323,32 @@ const server = createServer(async (req, res) => {
         },
       ],
     });
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/api/bom-tunnel-status") {
+    try {
+      const status = await getBomTunnelStatus(PROJECT_ROOT);
+      json(res, 200, status);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/bom-tunnel-reconnect") {
+    try {
+      const result = await reconnectBomTunnel(PROJECT_ROOT);
+      json(res, result.ok ? 200 : 502, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
     return;
   }
 
@@ -4774,7 +4809,60 @@ const server = createServer(async (req, res) => {
       const u = new URL(req.url || "", "http://127.0.0.1");
       const search = String(u.searchParams.get("search") ?? "").trim();
       const limit = Math.min(Math.max(Number(u.searchParams.get("limit") || 500) || 500, 1), 5000);
-      const result = await queryAssemblyBomList({ search, limit });
+      const bomTypeRaw = String(u.searchParams.get("bomType") ?? "all").trim().toLowerCase();
+      const bomType = bomTypeRaw === "part" || bomTypeRaw === "paint" ? bomTypeRaw : "all";
+      const includeCompleted = u.searchParams.get("includeCompleted") !== "0";
+      const result = await queryAssemblyBomList({ search, limit, bomType, includeCompleted });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        rows: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/part-bom-exports") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const includeCompleted = u.searchParams.get("includeCompleted") !== "0";
+      const result = await listPartBomExports({ includeCompleted });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        rows: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/part-bom-set-complete") {
+    try {
+      const body = await readJsonBody(req);
+      const result = await setExportWorkflowComplete({
+        exportId: body?.exportId,
+        excelPath: body?.excelPath,
+        assemblyPath: body?.assemblyPath,
+        exportType: body?.exportType,
+        assemblyDisplayName: body?.assemblyDisplayName,
+        workflowComplete: Boolean(body?.workflowComplete),
+      });
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/part-bom-material-aggregate") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const partNameKeyword = String(u.searchParams.get("partNameKeyword") ?? "").trim();
+      const result = await aggregateIncompletePartBom({ partNameKeyword });
       json(res, 200, result);
     } catch (err) {
       json(res, 500, {

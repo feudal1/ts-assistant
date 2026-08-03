@@ -354,17 +354,19 @@ function parsePluginHostInfoMessage(message?: string): Partial<SwPluginHostInfo>
   return parsed;
 }
 
+const SW_PLUGIN_BRIDGE_DOWN = "未连接（SolidWorks 插件桥不可用）";
+
 /** 查询当前 SolidWorks 插件版本与 Loader/Core 构建信息（需插件 HTTP 桥可用）。 */
 export async function fetchSwPluginHostInfo(): Promise<SwPluginHostInfo> {
   if (!isSwBridgeAvailable()) {
-    return { connected: false, message: "无 SolidWorks 桥" };
+    return { connected: false, message: SW_PLUGIN_BRIDGE_DOWN };
   }
   try {
     const res = await swBridgeRequest({ action: "get_plugin_host_info" });
     if (!res.success) {
       return {
         connected: false,
-        message: res.message || "get_plugin_host_info 失败",
+        message: SW_PLUGIN_BRIDGE_DOWN,
       };
     }
     const fromMessage = parsePluginHostInfoMessage(res.message);
@@ -380,10 +382,11 @@ export async function fetchSwPluginHostInfo(): Promise<SwPluginHostInfo> {
       pluginCoreBuildTime: res.pluginCoreBuildTime ?? fromMessage.pluginCoreBuildTime,
       message: res.message,
     };
-  } catch (err) {
+  } catch {
+    // 勿把 fetch failed 等原始英文错误抛到 UI，避免状态条来回跳文案
     return {
       connected: false,
-      message: err instanceof Error ? err.message : String(err),
+      message: SW_PLUGIN_BRIDGE_DOWN,
     };
   }
 }

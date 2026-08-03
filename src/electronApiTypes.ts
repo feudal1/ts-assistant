@@ -1,7 +1,12 @@
 import type { AssemblyPartFileRow, PartDrawingRow } from "./partDrawingStatusTypes";
 import type { AssemblyRefreshRecordExportResult, AssemblyRefreshRecordQueryResult } from "./assemblyRefreshRecordTypes";
 import type { ExcelPreviewResult } from "./excelPreviewTypes";
-import type { BomWorkflowQueryResult, BomWorkflowUpdateResult } from "./bomWorkflowTypes";
+import type {
+  BomWorkflowQueryResult,
+  BomWorkflowUpdateResult,
+  PartBomExportListResult,
+  PartBomMaterialAggregateResult,
+} from "./bomWorkflowTypes";
 import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateIsCutResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
 import type {
   AssemblyComponentPointCloudRow,
@@ -397,12 +402,17 @@ export interface ElectronApi {
   /** 新开桌面浮游球（拖出标签栏 / 「独立浮窗」）；autoReview 则直接开带标题栏弹窗 */
   openDetachedWindow: (
     initialTab: string,
-    options?: { autoReview?: boolean; mode?: "float" | "popup" },
+    options?: {
+      autoReview?: boolean;
+      mode?: "float" | "popup";
+      /** 流程大厅子页：tables | material */
+      hallTab?: string;
+    },
   ) => Promise<void>;
   /** 浮游球点击：打开对应页的系统标题栏弹窗 */
   openDetachedPopup: (
     initialTab: string,
-    options?: { autoReview?: boolean },
+    options?: { autoReview?: boolean; hallTab?: string },
   ) => Promise<void>;
   /** 附属窗口：展开面板 ↔ 桌面圆球浮窗（可选传入收起前的 bounds） */
   setDetachedWindowOrbMode: (
@@ -516,6 +526,26 @@ export interface ElectronApi {
     productionStatus?: string;
     dbPath?: string;
   }) => Promise<BomWorkflowUpdateResult>;
+  /** 流程大厅：仅零件 BOM 表列表（含完成勾选与进度） */
+  listPartBomExports: (options?: {
+    dbPath?: string;
+    includeCompleted?: boolean;
+  }) => Promise<PartBomExportListResult>;
+  /** 流程大厅：勾选/取消整张零件 BOM 表完成 */
+  setBomExportWorkflowComplete: (options: {
+    exportId?: number;
+    excelPath?: string;
+    assemblyPath?: string;
+    exportType?: string;
+    assemblyDisplayName?: string;
+    workflowComplete: boolean;
+    dbPath?: string;
+  }) => Promise<BomWorkflowUpdateResult>;
+  /** 备料：汇总所有未完成零件 BOM 的零件需求，并反查整机来源 */
+  aggregateIncompletePartBom: (options?: {
+    dbPath?: string;
+    partNameKeyword?: string;
+  }) => Promise<PartBomMaterialAggregateResult>;
   /** 待做任务 SQLite（默认 E:\\my_data\\todo_tasks.db） */
   listTodoTasks: (options?: { dbPath?: string }) => Promise<TodoTasksDbListResult>;
   saveAllTodoTasks: (options: {
