@@ -6,7 +6,7 @@
  *   1. 把下面 $gistId 改成你的 gist id(32 位 hex)
  *   2. 文件改名为 index.php
  *   3. FTP 上传到 InfinityFree 主机 /htdocs/ 根目录
- *   4. 访问 https://rjbbom.ifree.page/  验证能否 302 跳到 BOM 页面
+ *   4. 访问 https://rjbbom.ifree.page/  验证能否 302 跳到隧道根地址 http://IP:端口
  */
 
 declare(strict_types=1);
@@ -14,9 +14,6 @@ declare(strict_types=1);
 // === 配置区(上传前请改这一行)============================================
 $gistId = '41f85a28aeb7530aadba57963275948e';
 // =========================================================================
-
-// 装配体 BOM 路径(配合前端 AssemblyBomStandaloneApp 路由)
-$targetPath = '/assembly-bom';
 
 // 可选: Gist 同步失败时的备用 URL,留空则尝试本地缓存
 $fallbackUrl = '';
@@ -112,7 +109,8 @@ if (!$baseUrl || !isValidTunnelUrl($baseUrl)) {
     exit;
 }
 
-$target = rtrim($baseUrl, '/') . $targetPath;
+// 直接跳到隧道根地址 http://IP:端口（不再追加 /assembly-bom）
+$target = rtrim($baseUrl, '/');
 header('Location: ' . $target, true, 302);
 exit;
 
