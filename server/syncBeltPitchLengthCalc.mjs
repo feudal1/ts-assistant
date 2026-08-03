@@ -27,21 +27,16 @@ export function normalizeSyncBeltSpecification(raw) {
   return null;
 }
 
+/**
+ * Excel：L = 2*C + 1.57*((Z1*P)/π + (Z2*P)/π) + ((Z1*P)/π - (Z2*P)/π)² / (4*C)
+ * 计算齿数 = L / P；实际齿数 = round(计算齿数)
+ */
 export function calcSyncBeltPitchLength(input) {
-  const specification = normalizeSyncBeltSpecification(input?.specification);
-  if (!specification) {
-    return {
-      ok: false,
-      error: `未知同步带规格：${String(input?.specification ?? "").trim() || "（空）"}`,
-      supportedSpecifications: Object.keys(SYNC_BELT_PITCH_MM),
-    };
-  }
-
   const centerDistanceMm = Number(input?.centerDistanceMm);
   if (!Number.isFinite(centerDistanceMm) || centerDistanceMm <= 0) {
     return {
       ok: false,
-      error: "centerDistanceMm 须为大于 0 的数字（设计中心距，单位 mm）",
+      error: "centerDistanceMm 须为大于 0 的数字（同步带中心距，单位 mm）",
       supportedSpecifications: Object.keys(SYNC_BELT_PITCH_MM),
     };
   }
@@ -51,12 +46,34 @@ export function calcSyncBeltPitchLength(input) {
   if (drivingTeeth < 1 || drivenTeeth < 1) {
     return {
       ok: false,
-      error: "drivingTeeth / drivenTeeth 须为至少 1 的整数",
+      error: "drivingTeeth / drivenTeeth 须为至少 1 的整数（主动轮/从动轮齿数）",
       supportedSpecifications: Object.keys(SYNC_BELT_PITCH_MM),
     };
   }
 
-  const pitchMm = SYNC_BELT_PITCH_MM[specification];
+  let pitchMm;
+  let specification;
+
+  const rawPitch = input?.pitchMm != null ? Number(input.pitchMm) : NaN;
+  if (Number.isFinite(rawPitch) && rawPitch > 0) {
+    pitchMm = rawPitch;
+    const matched = Object.entries(SYNC_BELT_PITCH_MM).find(
+      ([, p]) => Math.abs(p - pitchMm) < 1e-9,
+    );
+    specification = matched?.[0] ?? `P=${pitchMm}`;
+  } else {
+    const spec = normalizeSyncBeltSpecification(input?.specification);
+    if (!spec) {
+      return {
+        ok: false,
+        error: `未知同步带规格：${String(input?.specification ?? "").trim() || "（空）"}；也可直接传 pitchMm（节距）`,
+        supportedSpecifications: Object.keys(SYNC_BELT_PITCH_MM),
+      };
+    }
+    specification = spec;
+    pitchMm = SYNC_BELT_PITCH_MM[specification];
+  }
+
   const pitchDiameter1Mm = (drivingTeeth * pitchMm) / PI;
   const pitchDiameter2Mm = (drivenTeeth * pitchMm) / PI;
   const dDiff = pitchDiameter1Mm - pitchDiameter2Mm;
@@ -87,17 +104,21 @@ export const SYNC_BELT_PITCH_LENGTH_CHAT_TOOL = {
   function: {
     name: "calc_sync_belt_teeth",
     description:
-      "计算同步带节线长与实际齿数（与 Excel「同步带节线长计算」一致）。用户问「5M 中心距 640 多少齿」等时使用；默认规格 5M、主从动轮各 20 齿。",
+      "计算同步带节线长与实际齿数。四参数：pitchMm（节距）、drivingTeeth（主动轮齿数）、drivenTeeth（从动轮齿数）、centerDistanceMm（中心距）；也可传 specification（如 5M）代替 pitchMm。默认规格 5M、主从动轮各 20 齿。",
     parameters: {
       type: "object",
       properties: {
+        pitchMm: {
+          type: "number",
+          description: "节距 P，单位 mm；与 specification 二选一，优先本字段",
+        },
         specification: {
           type: "string",
-          description: "同步带规格：MXL/XL/L/H/XH/XXH/3M/5M/8M，默认 5M",
+          description: "同步带规格：MXL/XL/L/H/XH/XXH/3M/5M/8M，默认 5M（未给 pitchMm 时）",
         },
         centerDistanceMm: {
           type: "number",
-          description: "设计中心距 C，单位 mm（必填）",
+          description: "同步带中心距 C，单位 mm（必填）",
         },
         drivingTeeth: {
           type: "integer",
@@ -116,6 +137,7 @@ export const SYNC_BELT_PITCH_LENGTH_CHAT_TOOL = {
 export function executeSyncBeltPitchLengthTool(args) {
   return JSON.stringify(
     calcSyncBeltPitchLength({
+      pitchMm: args?.pitchMm != null ? Number(args.pitchMm) : undefined,
       specification:
         typeof args?.specification === "string" ? args.specification : undefined,
       centerDistanceMm: Number(args?.centerDistanceMm),

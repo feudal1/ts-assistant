@@ -20,6 +20,7 @@ $ErrorActionPreference = "Stop"
 #
 # Invoked by t.ps1 after dev:all, or run manually:
 #   powershell -ExecutionPolicy Bypass -File bom-tunnel.ps1
+#   powershell -ExecutionPolicy Bypass -File bom-tunnel.ps1 --kick   # 先强制下线再连（关于页重连按钮）
 # ============================================================================
 
 try {
@@ -29,6 +30,9 @@ try {
 } catch {}
 
 Set-Location -LiteralPath $PSScriptRoot
+
+$forceLock = $args -contains "--force"
+$kickRequested = $args -contains "--kick"
 
 function Get-ConfigString {
     param($Config, [string]$Name, [string]$Default = "")
@@ -150,7 +154,6 @@ $gistId = Get-ConfigString -Config $cfg -Name "gistId"
 $githubToken = Get-ConfigString -Config $cfg -Name "githubToken"
 $deviceId = Get-DeviceId -Config $cfg
 $apiHeaders = Get-GistApiHeaders -Token $githubToken
-$forceLock = $args -contains "--force"
 
 # ---------------------------------------------------------------------------
 # Lock check: prevent multiple devices from fighting over the same Gist URL
@@ -227,15 +230,67 @@ function Start-MefrpTunnel {
         [string]$MefrpExe,
         [string]$Token,
         [string]$TunnelId,
+        [string]$ConfigPath,
         [string]$LogFile,
         [string]$ErrFile
     )
+    # Next 核心：用 -c 直连 frps，绕过快捷启动 API「隧道当前在线」锁
+    if ($ConfigPath) {
+        $proc = Start-Process -FilePath $MefrpExe `
+            -ArgumentList @("-c", $ConfigPath) `
+            -RedirectStandardOutput $LogFile `
+            -RedirectStandardError $ErrFile `
+            -NoNewWindow -PassThru
+        return $proc
+    }
     $proc = Start-Process -FilePath $MefrpExe `
         -ArgumentList @("-t", $Token, "-p", $TunnelId) `
         -RedirectStandardOutput $LogFile `
         -RedirectStandardError $ErrFile `
         -NoNewWindow -PassThru
     return $proc
+}
+
+function Resolve-MefrpConfigPath {
+    param([string]$ExplicitPath)
+    if ($ExplicitPath) {
+        if ([System.IO.Path]::IsPathRooted($ExplicitPath)) {
+            if (Test-Path -LiteralPath $ExplicitPath) { return $ExplicitPath }
+        } else {
+            $joined = Join-Path -Path $PSScriptRoot -ChildPath $ExplicitPath
+            if (Test-Path -LiteralPath $joined) { return $joined }
+        }
+    }
+    foreach ($name in @("mefrp-next.json", "mefrp-next.toml", "mefrp.toml", "mefrp.json")) {
+        $local = Join-Path -Path $PSScriptRoot -ChildPath $name
+        if (Test-Path -LiteralPath $local) { return $local }
+    }
+    return $null
+}
+
+function Get-MefrpPublicUrlFromConfig {
+    param([string]$ConfigPath, [string]$ExplicitUrl)
+    if ($ExplicitUrl) { return $ExplicitUrl.TrimEnd('/') }
+    if (-not $ConfigPath -or -not (Test-Path -LiteralPath $ConfigPath)) { return $null }
+    $content = Get-Content -LiteralPath $ConfigPath -Raw -ErrorAction SilentlyContinue
+    if (-not $content) { return $null }
+    # JSON Next 核心
+    try {
+        $json = $content | ConvertFrom-Json
+        $addr = [string]$json.serverAddr
+        $remote = $null
+        if ($json.proxies -and $json.proxies.Count -gt 0) {
+            $remote = $json.proxies[0].remotePort
+        }
+        if ($addr -and $remote) { return ("http://{0}:{1}" -f $addr, $remote).TrimEnd('/') }
+    } catch {}
+    # TOML: serverAddr = "x" / remotePort = N
+    $addrM = [regex]::Match($content, '(?im)^\s*serverAddr\s*=\s*"([^"]+)"')
+    $portM = [regex]::Match($content, '(?im)^\s*remotePort\s*=\s*(\d+)')
+    if ($addrM.Success -and $portM.Success) {
+        return ("http://{0}:{1}" -f $addrM.Groups[1].Value, $portM.Groups[1].Value).TrimEnd('/')
+    }
+    return $null
 }
 
 function Get-MefrpPublicUrl {
@@ -249,6 +304,58 @@ function Get-MefrpPublicUrl {
     if (-not $m.Success) { return $null }
     $endpoint = $m.Groups[1].Value.Trim()
     return "http://$endpoint".TrimEnd('/')
+}
+
+function Test-MefrpOnlineLockError {
+    param([string]$LogFile)
+    if (-not $LogFile -or -not (Test-Path -LiteralPath $LogFile)) { return $false }
+    $content = Get-Content -LiteralPath $LogFile -Raw -ErrorAction SilentlyContinue
+    if (-not $content) { return $false }
+    return $content -match '隧道当前在线|强制下线'
+}
+
+function Invoke-MefrpKick {
+    param(
+        [string]$ApiToken,
+        [string]$TunnelId
+    )
+    if (-not $ApiToken -or -not $TunnelId) {
+        return @{ ok = $false; skipped = $true; message = "缺少 mefrpApiToken / mefrpTunnelId，跳过 kick" }
+    }
+    $proxyId = 0
+    if (-not [int]::TryParse($TunnelId, [ref]$proxyId)) {
+        return @{ ok = $false; skipped = $false; message = "mefrpTunnelId 不是数字: $TunnelId" }
+    }
+    $headers = @{
+        Authorization = "Bearer $ApiToken"
+        "User-Agent"  = "bom-tunnel-ps1/1.0"
+        Accept        = "application/json"
+    }
+    $body = (@{ proxyId = $proxyId } | ConvertTo-Json -Compress)
+    try {
+        $resp = Invoke-RestMethod -Method POST `
+            -Uri "https://api.mefrp.com/api/auth/proxy/kick" `
+            -Headers $headers `
+            -ContentType "application/json; charset=utf-8" `
+            -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) `
+            -TimeoutSec 20
+        $code = [int]($resp.code)
+        $msg = [string]($resp.message)
+        if ($code -eq 200) {
+            return @{ ok = $true; skipped = $false; message = $(if ($msg) { $msg } else { "强制下线成功" }) }
+        }
+        return @{ ok = $false; skipped = $false; message = $(if ($msg) { $msg } else { "kick 失败 code=$code" }) }
+    } catch {
+        $detail = $_.Exception.Message
+        try {
+            $errBody = $_.ErrorDetails.Message
+            if ($errBody) {
+                $parsed = $errBody | ConvertFrom-Json
+                if ($parsed.message) { $detail = [string]$parsed.message }
+            }
+        } catch {}
+        return @{ ok = $false; skipped = $false; message = $detail }
+    }
 }
 
 function Resolve-FrpcExecutable {
@@ -422,25 +529,60 @@ $mefrpExe = Resolve-MefrpExecutable -ExplicitPath (Get-ConfigString -Config $cfg
 $mefrpToken = Get-ConfigString -Config $cfg -Name "mefrpToken"
 $mefrpTunnelId = Get-ConfigString -Config $cfg -Name "mefrpTunnelId"
 $mefrpPublicUrl = Get-ConfigString -Config $cfg -Name "mefrpPublicUrl"
-$useMefrp = ($preferredBackend -eq "mefrp" -or ($preferredBackend -eq "" -and $mefrpExe -and $mefrpToken -and $mefrpTunnelId))
+$mefrpConfigPath = Resolve-MefrpConfigPath -ExplicitPath (Get-ConfigString -Config $cfg -Name "mefrpConfigPath")
+# kick API 需要「访问密钥」(Bearer)，与快捷启动用的 frpToken(-t) 不同；优先 mefrpApiToken
+$mefrpApiToken = Get-ConfigString -Config $cfg -Name "mefrpApiToken"
+if (-not $mefrpApiToken) { $mefrpApiToken = $mefrpToken }
+$useMefrp = ($preferredBackend -eq "mefrp" -or ($preferredBackend -eq "" -and $mefrpExe -and (($mefrpToken -and $mefrpTunnelId) -or $mefrpConfigPath)))
+$mefrpKickRetried = $false
 
 if ($useMefrp -and $mefrpExe) {
-    if (-not $mefrpToken -or -not $mefrpTunnelId) {
-        Write-Host "[bom-tunnel] mefrp requested but mefrpToken / mefrpTunnelId missing." -ForegroundColor Red
+    if (-not $mefrpConfigPath -and (-not $mefrpToken -or -not $mefrpTunnelId)) {
+        Write-Host "[bom-tunnel] mefrp requested but need mefrpConfigPath (Next 核心) or mefrpToken+mefrpTunnelId." -ForegroundColor Red
         return
     }
-    Write-Host "[bom-tunnel] using mefrp (tunnelId=$mefrpTunnelId) ..." -ForegroundColor Cyan
-    $tunnelProc = Start-MefrpTunnel -MefrpExe $mefrpExe -Token $mefrpToken -TunnelId $mefrpTunnelId -LogFile $logFile -ErrFile $errFile
-    Start-Sleep -Seconds 1
-    if ($tunnelProc.HasExited) {
-        Write-Host "[bom-tunnel] mefrpc exited immediately. err: $errFile" -ForegroundColor Red
+    if ($kickRequested -and $mefrpTunnelId) {
+        Write-Host "[bom-tunnel] --kick: forcing ME Frp offline (tunnelId=$mefrpTunnelId) ..." -ForegroundColor Yellow
+        $kickResult = Invoke-MefrpKick -ApiToken $mefrpApiToken -TunnelId $mefrpTunnelId
+        if ($kickResult.ok) {
+            Write-Host "[bom-tunnel] kick OK: $($kickResult.message)" -ForegroundColor Green
+            Start-Sleep -Seconds 2
+        } elseif ($kickResult.skipped) {
+            Write-Host "[bom-tunnel] kick skipped: $($kickResult.message)" -ForegroundColor DarkGray
+        } else {
+            Write-Host "[bom-tunnel] kick failed: $($kickResult.message)" -ForegroundColor Yellow
+            Write-Host "          请在 bom-tunnel.config.json 填写 mefrpApiToken（ME Frp 控制台访问密钥，不是 frpToken），或先在网页强制下线。" -ForegroundColor DarkGray
+        }
+    }
+    if ($mefrpConfigPath) {
+        Write-Host "[bom-tunnel] using mefrp Next core (-c $mefrpConfigPath) ..." -ForegroundColor Cyan
+    } else {
+        Write-Host "[bom-tunnel] using mefrp shortcut (tunnelId=$mefrpTunnelId) ..." -ForegroundColor Cyan
+    }
+    $tunnelProc = Start-MefrpTunnel -MefrpExe $mefrpExe -Token $mefrpToken -TunnelId $mefrpTunnelId -ConfigPath $mefrpConfigPath -LogFile $logFile -ErrFile $errFile
+    # Next 核心登记成功会写「您可以使用 [ip:port]」；勿仅凭 1s 内 HasExited 误判
+    $bootDeadline = (Get-Date).AddSeconds(8)
+    $bootUrl = $null
+    while ((Get-Date) -lt $bootDeadline -and -not $bootUrl) {
+        Start-Sleep -Milliseconds 400
+        $bootUrl = Get-MefrpPublicUrl -LogFile $logFile
+        try { $tunnelProc.Refresh() } catch {}
+        if ($tunnelProc.HasExited -and -not $bootUrl) { break }
+    }
+    try { $tunnelProc.Refresh() } catch {}
+    if ($tunnelProc.HasExited -and -not $bootUrl) {
+        Write-Host "[bom-tunnel] mefrpc exited immediately. log: $logFile / err: $errFile" -ForegroundColor Red
         return
+    }
+    if ($tunnelProc.HasExited -and $bootUrl) {
+        Write-Host "[bom-tunnel] mefrpc process exited but log already has URL $bootUrl — check if another mefrpc holds the tunnel." -ForegroundColor Yellow
     }
     $backend = "mefrp"
     $urlSource = $logFile
     $mefrpUrlGetter = { Get-MefrpPublicUrl -LogFile $logFile }
     $cpolarUrlGetter = $null
-    if ($mefrpPublicUrl) { $url = $mefrpPublicUrl.TrimEnd('/') }
+    $url = Get-MefrpPublicUrlFromConfig -ConfigPath $mefrpConfigPath -ExplicitUrl $mefrpPublicUrl
+    if (-not $url -and $bootUrl) { $url = $bootUrl }
 }
 elseif ($preferredBackend -eq "mefrp") {
     Write-Host "[bom-tunnel] mefrp requested but mefrpc.exe not found. Place mefrpc.exe next to this script or in PATH." -ForegroundColor Red
@@ -583,7 +725,8 @@ Write-Host "[bom-tunnel] tunnel PID=$($tunnelProc.Id), backend=$backend, URL sou
 # ---------------------------------------------------------------------------
 # 4. Grab public URL from log / cpolar web UI
 # ---------------------------------------------------------------------------
-$url = $null
+# frp / mefrp Next 核心可能已从配置得到固定公网 URL，勿无 $null 覆盖
+if (-not $url) {
 $deadline = (Get-Date).AddSeconds(60)
 while ((Get-Date) -lt $deadline -and -not $url) {
     Start-Sleep -Seconds 1
@@ -609,10 +752,41 @@ while ((Get-Date) -lt $deadline -and -not $url) {
         }
     }
     if ($url) { break }
+
+    # --kick 场景：若仍报「隧道当前在线」，再 kick 一次并重启 mefrpc
+    if (
+        $kickRequested -and
+        -not $mefrpKickRetried -and
+        $backend -eq "mefrp" -and
+        $mefrpExe -and
+        (Test-MefrpOnlineLockError -LogFile $logFile)
+    ) {
+        $mefrpKickRetried = $true
+        Write-Host "[bom-tunnel] detected online-lock in log, kick + restart mefrpc ..." -ForegroundColor Yellow
+        try { Stop-Process -Id $tunnelProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+        Get-Process -Name "mefrpc" -ErrorAction SilentlyContinue | ForEach-Object {
+            try { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } catch {}
+        }
+        $kickResult = Invoke-MefrpKick -ApiToken $mefrpApiToken -TunnelId $mefrpTunnelId
+        if ($kickResult.ok) {
+            Write-Host "[bom-tunnel] kick OK: $($kickResult.message)" -ForegroundColor Green
+        } else {
+            Write-Host "[bom-tunnel] kick result: $($kickResult.message)" -ForegroundColor Yellow
+        }
+        Start-Sleep -Seconds 2
+        if (Test-Path -LiteralPath $logFile) { Remove-Item -LiteralPath $logFile -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $errFile) { Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue }
+        $tunnelProc = Start-MefrpTunnel -MefrpExe $mefrpExe -Token $mefrpToken -TunnelId $mefrpTunnelId -ConfigPath $mefrpConfigPath -LogFile $logFile -ErrFile $errFile
+        Start-Sleep -Seconds 1
+        $deadline = (Get-Date).AddSeconds(60)
+        continue
+    }
+
     if ($tunnelProc.HasExited) {
         Write-Host "[bom-tunnel] tunnel exited unexpectedly. log: $logFile / err: $errFile / app: $cfAppLog" -ForegroundColor Red
         return
     }
+}
 }
 
 if (-not $url) {

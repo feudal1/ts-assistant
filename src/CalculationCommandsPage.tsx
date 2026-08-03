@@ -2,6 +2,10 @@ import { useCallback, useState } from "react";
 import { swBridgeRequest } from "./swMcpClient";
 import type { SwCommandBridgeResult } from "./electronApiTypes";
 import BeamDimensionMapper from "./BeamDimensionMapper";
+import {
+  calcSyncBeltPitchLength,
+  type SyncBeltPitchLengthResult,
+} from "./syncBeltPitchLengthCalc";
 
 type FixedBeamRow = {
   toothKey: string;
@@ -87,6 +91,12 @@ export default function CalculationCommandsPage() {
   const [drumPitch, setDrumPitch] = useState("12.7");
   const [drumH, setDrumH] = useState<number | null>(null);
   const [drumError, setDrumError] = useState("");
+  const [beltPitch, setBeltPitch] = useState("5");
+  const [beltDrivingTeeth, setBeltDrivingTeeth] = useState("20");
+  const [beltDrivenTeeth, setBeltDrivenTeeth] = useState("20");
+  const [beltCenterDistance, setBeltCenterDistance] = useState("640");
+  const [beltResult, setBeltResult] = useState<SyncBeltPitchLengthResult | null>(null);
+  const [beltError, setBeltError] = useState("");
 
   const handleCalculate = useCallback(async () => {
     const centerDistanceMm = Number.parseFloat(centerDistance);
@@ -306,7 +316,46 @@ export default function CalculationCommandsPage() {
     setCopyResult(null);
     setDrumH(null);
     setDrumError("");
+    setBeltResult(null);
+    setBeltError("");
   }, []);
+
+  const handleCalcSyncBeltTeeth = useCallback(() => {
+    const pitchMm = Number.parseFloat(beltPitch);
+    const drivingTeeth = Number.parseInt(beltDrivingTeeth, 10);
+    const drivenTeeth = Number.parseInt(beltDrivenTeeth, 10);
+    const centerDistanceMm = Number.parseFloat(beltCenterDistance);
+    if (!Number.isFinite(pitchMm) || pitchMm <= 0) {
+      alert("请输入有效的节距（正数）");
+      return;
+    }
+    if (!Number.isFinite(drivingTeeth) || drivingTeeth < 1) {
+      alert("请输入有效的主动轮齿数（正整数）");
+      return;
+    }
+    if (!Number.isFinite(drivenTeeth) || drivenTeeth < 1) {
+      alert("请输入有效的从动轮齿数（正整数）");
+      return;
+    }
+    if (!Number.isFinite(centerDistanceMm) || centerDistanceMm <= 0) {
+      alert("请输入有效的同步带中心距（正数）");
+      return;
+    }
+
+    setBeltError("");
+    const res = calcSyncBeltPitchLength({
+      pitchMm,
+      drivingTeeth,
+      drivenTeeth,
+      centerDistanceMm,
+    });
+    if (!res.ok) {
+      setBeltResult(null);
+      setBeltError(res.error);
+      return;
+    }
+    setBeltResult(res);
+  }, [beltPitch, beltDrivingTeeth, beltDrivenTeeth, beltCenterDistance]);
 
   const handleCalcDrumH = useCallback(async () => {
     const a = Number.parseFloat(drumCenterDistance);
@@ -358,6 +407,90 @@ export default function CalculationCommandsPage() {
 
   return (
     <div className="workflow-shell" style={{ padding: 16 }}>
+      <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>同步带齿数计算</h2>
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          节距 pitchMm (mm)
+          <input
+            type="number"
+            value={beltPitch}
+            onChange={(e) => setBeltPitch(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 120 }}
+          />
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          主动轮齿数 drivingTeeth
+          <input
+            type="number"
+            value={beltDrivingTeeth}
+            onChange={(e) => setBeltDrivingTeeth(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 100 }}
+          />
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          从动轮齿数 drivenTeeth
+          <input
+            type="number"
+            value={beltDrivenTeeth}
+            onChange={(e) => setBeltDrivenTeeth(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 100 }}
+          />
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          中心距 centerDistanceMm (mm)
+          <input
+            type="number"
+            value={beltCenterDistance}
+            onChange={(e) => setBeltCenterDistance(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 140 }}
+          />
+        </label>
+        <button
+          type="button"
+          className="primary"
+          onClick={handleCalcSyncBeltTeeth}
+          style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
+        >
+          计算齿数
+        </button>
+      </div>
+      {beltResult ? (
+        <div
+          className="header-panel"
+          style={{
+            marginBottom: 12,
+            fontSize: 13,
+            borderLeft: "4px solid #00b42a",
+          }}
+        >
+          <strong>实际齿数：{beltResult.actualTeeth}</strong>
+          <div style={{ marginTop: 6, lineHeight: 1.6 }}>
+            <div>节线长：{beltResult.pitchLineLengthMm.toFixed(4)} mm</div>
+            <div>计算齿数：{beltResult.calculatedTeeth.toFixed(4)}</div>
+            <div>
+              节圆直径 d1={beltResult.pitchDiameter1Mm.toFixed(4)} mm，d2=
+              {beltResult.pitchDiameter2Mm.toFixed(4)} mm
+            </div>
+            <div style={{ marginTop: 4, color: "#86909c", fontSize: 12 }}>
+              L = 2×C + 1.57×(d1+d2) + (d1−d2)²/(4×C)；齿数 = L / 节距
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {beltError ? (
+        <div
+          className="header-panel"
+          style={{
+            marginBottom: 12,
+            fontSize: 13,
+            borderLeft: "4px solid #f53f3f",
+          }}
+        >
+          <strong>计算失败</strong>
+          <div style={{ marginTop: 6 }}>{beltError}</div>
+        </div>
+      ) : null}
+
       <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>滚筒垂直电机位置 h 计算（弦长模型）</h2>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>

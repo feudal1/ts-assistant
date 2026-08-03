@@ -9,7 +9,30 @@ import {
   resolveViteDevLanUrls,
   type AccessInfo,
 } from "./aboutAccessInfo";
+import {
+  getBomTunnelReconnectApiUrl,
+  getBomTunnelStatusApiUrl,
+} from "./chatProxyUrl";
 import { fetchSwPluginHostInfo, type SwPluginHostInfo } from "./swMcpClient";
+
+type BomTunnelStatus = {
+  ok?: boolean;
+  state?: string;
+  backend?: string;
+  tunnelId?: string;
+  mefrpcRunning?: boolean;
+  publicUrl?: string | null;
+  redirectUrl?: string;
+  assemblyBomPath?: string | null;
+  gistUrl?: string | null;
+  onlineLocked?: boolean;
+  hasMefrpApiToken?: boolean;
+  reconnecting?: boolean;
+  logTail?: string;
+  hint?: string;
+  message?: string;
+  configPresent?: boolean;
+};
 
 function copyText(text: string) {
   void navigator.clipboard?.writeText(text);
@@ -48,6 +71,25 @@ function AddressRow({ label, urls }: { label: string; urls: string[] }) {
   );
 }
 
+function describeTunnelState(state?: string): string {
+  switch (state) {
+    case "up":
+      return "已连接";
+    case "online_locked":
+      return "被占用（隧道仍在线）";
+    case "starting_or_stuck":
+      return "启动中 / 卡住";
+    case "down_stale_url":
+      return "未运行（有旧 URL）";
+    case "down":
+      return "未运行";
+    case "reconnecting":
+      return "重连中…";
+    default:
+      return "未知";
+  }
+}
+
 export default function AboutPage() {
   const [accessInfo, setAccessInfo] = useState<AccessInfo | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -56,6 +98,10 @@ export default function AboutPage() {
   const [openAtLoginBusy, setOpenAtLoginBusy] = useState(false);
   const [openAtLoginError, setOpenAtLoginError] = useState("");
   const [swPluginInfo, setSwPluginInfo] = useState<SwPluginHostInfo | null>(null);
+  const [tunnelStatus, setTunnelStatus] = useState<BomTunnelStatus | null>(null);
+  const [tunnelError, setTunnelError] = useState("");
+  const [tunnelBusy, setTunnelBusy] = useState(false);
+  const [tunnelMsg, setTunnelMsg] = useState("");
 
   const runtimeMode = useMemo(() => detectUiRuntimeMode(), []);
   const accessInfoUrl = useMemo(() => resolveAccessInfoUrl(), []);
@@ -91,12 +137,63 @@ export default function AboutPage() {
     }
   }, [electronApi, openAtLogin, openAtLoginBusy]);
 
+  const loadTunnelStatus = useCallback(async () => {
+    setTunnelError("");
+    try {
+      const res = await fetch(getBomTunnelStatusApiUrl(), { cache: "no-store" });
+      if (!res.ok) {
+        setTunnelStatus(null);
+        setTunnelError(`隧道状态 HTTP ${res.status}`);
+        return;
+      }
+      const data = (await res.json()) as BomTunnelStatus;
+      setTunnelStatus(data);
+    } catch (err) {
+      setTunnelStatus(null);
+      setTunnelError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const reconnectTunnel = useCallback(async () => {
+    if (tunnelBusy) return;
+    setTunnelBusy(true);
+    setTunnelMsg("正在强制下线并重连（最多约 2 分钟）…");
+    setTunnelError("");
+    try {
+      const res = await fetch(getBomTunnelReconnectApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = (await res.json()) as BomTunnelStatus & {
+        ok?: boolean;
+        message?: string;
+        status?: BomTunnelStatus;
+        publicUrl?: string | null;
+      };
+      if (data.status) setTunnelStatus(data.status);
+      else await loadTunnelStatus();
+      setTunnelMsg(data.message || (data.ok ? "重连完成" : "重连失败"));
+      if (!data.ok) {
+        setTunnelError(data.message || `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setTunnelError(msg);
+      setTunnelMsg("");
+      await loadTunnelStatus();
+    } finally {
+      setTunnelBusy(false);
+    }
+  }, [loadTunnelStatus, tunnelBusy]);
+
   const load = useCallback(async () => {
     setRefreshing(true);
     setLoadError("");
     const [info, pluginInfo] = await Promise.all([
       fetchAccessInfo(),
       fetchSwPluginHostInfo(),
+      loadTunnelStatus(),
     ]);
     setAccessInfo(info);
     setSwPluginInfo(pluginInfo);
@@ -108,7 +205,7 @@ export default function AboutPage() {
       );
     }
     setRefreshing(false);
-  }, [accessInfoUrl]);
+  }, [accessInfoUrl, loadTunnelStatus]);
 
   useEffect(() => {
     void load();
@@ -232,6 +329,128 @@ export default function AboutPage() {
                 )}
               </td>
             </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section className="about-card">
+        <div className="about-card-head">
+          <h3>BOM 公网隧道</h3>
+          <div className="about-card-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={refreshing || tunnelBusy}
+              onClick={() => void loadTunnelStatus()}
+            >
+              刷新状态
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={tunnelBusy || !tunnelStatus?.configPresent}
+              onClick={() => void reconnectTunnel()}
+              title="调用 bom-tunnel.ps1 --kick：强制下线后重连"
+            >
+              {tunnelBusy ? "重连中…" : "强制下线并重连"}
+            </button>
+          </div>
+        </div>
+        {tunnelError ? <p className="about-error">{tunnelError}</p> : null}
+        {tunnelMsg ? <p className="about-muted">{tunnelMsg}</p> : null}
+        <table className="about-table">
+          <tbody>
+            <tr>
+              <th>状态</th>
+              <td>
+                {describeTunnelState(tunnelStatus?.state)}
+                {tunnelStatus?.backend ? (
+                  <span className="about-muted"> · {tunnelStatus.backend}</span>
+                ) : null}
+                {tunnelStatus?.tunnelId ? (
+                  <span className="about-muted"> · id {tunnelStatus.tunnelId}</span>
+                ) : null}
+                {tunnelStatus?.mefrpcRunning ? (
+                  <span className="about-muted"> · mefrpc 运行中</span>
+                ) : (
+                  <span className="about-muted"> · mefrpc 未运行</span>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <th>公网入口</th>
+              <td>
+                {tunnelStatus?.publicUrl ? (
+                  <ul className="about-url-list">
+                    <li>
+                      <code className="about-url">{tunnelStatus.publicUrl}</code>
+                      <button
+                        type="button"
+                        className="about-copy-btn"
+                        onClick={() => copyText(tunnelStatus.publicUrl || "")}
+                      >
+                        复制
+                      </button>
+                    </li>
+                    {tunnelStatus.assemblyBomPath ? (
+                      <li>
+                        <code className="about-url">{tunnelStatus.assemblyBomPath}</code>
+                        <button
+                          type="button"
+                          className="about-copy-btn"
+                          onClick={() => copyText(tunnelStatus.assemblyBomPath || "")}
+                        >
+                          复制
+                        </button>
+                      </li>
+                    ) : null}
+                  </ul>
+                ) : (
+                  <span className="about-muted">—</span>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <th>固定跳转</th>
+              <td>
+                {tunnelStatus?.redirectUrl ? (
+                  <ul className="about-url-list">
+                    <li>
+                      <code className="about-url">{tunnelStatus.redirectUrl}</code>
+                      <button
+                        type="button"
+                        className="about-copy-btn"
+                        onClick={() => copyText(tunnelStatus.redirectUrl || "")}
+                      >
+                        复制
+                      </button>
+                    </li>
+                  </ul>
+                ) : (
+                  <span className="about-muted">—</span>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <th>说明</th>
+              <td>
+                <div className="about-muted">{tunnelStatus?.hint ?? "需 chat-proxy 在线。"}</div>
+                {!tunnelStatus?.hasMefrpApiToken ? (
+                  <div className="about-muted" style={{ marginTop: 6 }}>
+                    未配置 <code>mefrpApiToken</code>（访问密钥）。若报「隧道当前在线」，kick
+                    可能失败，请填入后重试，或先到 ME Frp 网页强制下线。
+                  </div>
+                ) : null}
+              </td>
+            </tr>
+            {tunnelStatus?.logTail ? (
+              <tr>
+                <th>最近日志</th>
+                <td>
+                  <pre className="about-log-tail">{tunnelStatus.logTail}</pre>
+                </td>
+              </tr>
+            ) : null}
           </tbody>
         </table>
       </section>

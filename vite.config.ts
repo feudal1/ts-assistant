@@ -58,10 +58,7 @@ export default defineConfig(({ mode }) => ({
     /** 局域网用计算机名（如 pc-20251107puiw）访问时，Vite 5.4+ 会校验 Host 头 */
     allowedHosts: true,
     proxy: {
-      "/api/access-info": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
+      /** 插件日志直连 8789；须写在通配 /api 之前 */
       "/api/sw-plugin-log": {
         target: "http://127.0.0.1:8789",
         changeOrigin: true,
@@ -89,125 +86,15 @@ export default defineConfig(({ mode }) => ({
           });
         },
       },
-      "/api/sw-command-bridge": {
+      /**
+       * 其余 /api/*（含流程大厅 part-bom-*、装配体 BOM、对话等）统一转到 chat-proxy。
+       * 用通配避免再漏路由：浏览器/内网穿透只映射 Vite:5173 时依赖此代理。
+       */
+      "/api": {
         target: "http://127.0.0.1:8787",
         changeOrigin: true,
-      },
-      "/api/sw-command-enqueue": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/sw-command-drain": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/ptools-command-bridge": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/caxa-command-bridge": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/image-vector": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/chat": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/chat-upload": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/chat-extract-zip": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/chat-artifact": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/chat-artifact-copy": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/chat-history": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-drawing-dimensions": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-drawing-dimension-thumbnail": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-drawing-dimension-file": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/benddim-visualizations": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/benddim-visualization-image": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/assembly-bom-list": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/assembly-bom-detail": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/assembly-bom-sync-from-excel": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/assembly-bom-compute-paint-bom": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/assembly-bom-thumbnail": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/assembly-bom-item-thumbnail": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-inventory": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-inventory/ping": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-inventory/ensure-table": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-inventory/upsert": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-inventory/adjust": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-inventory/set": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-      },
-      "/api/part-inventory/delete": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
+        timeout: 130_000,
+        proxyTimeout: 130_000,
       },
     },
   },

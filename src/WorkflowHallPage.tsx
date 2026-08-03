@@ -1,19 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { SwCommandBridgeResult } from "./electronApiTypes";
 import { getElectronApi } from "./electronApi";
-import {
-  BOM_EXPORT_HISTORY_RELATIVE_TO_APPDATA,
-  BRIDGE_ACTION_READ_BOM_EXPORT_HISTORY_LATEST,
-  resolveBomExportHistoryLatestJsonPath,
-} from "./bomExportHistoryPaths";
-import {
-  bomExportTypeLabel,
-  dedupeBomExportHistoryEntries,
-  normalizeBomExportHistoryEntry,
-  parseBomExportHistoryFileJson,
-  type BomExportHistoryEntry,
-  type BomExportHistorySnapshot,
-} from "./bomExportHistoryTypes";
+import { getChatProxyOrigin } from "./chatProxyUrl";
+import { isPartBomExportType } from "./assemblyBomApi";
 import {
   BOM_WORKFLOW_DEFAULT_DB,
   finalProductionStatus,
@@ -23,86 +11,164 @@ import {
   statusHistoryTooltip,
   type BomWorkflowExport,
   type BomWorkflowItem,
+  type PartBomExportListRow,
 } from "./bomWorkflowTypes";
-import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
+import {
+  pathLeafName,
+  resolveOrderFolderFromAbsolutePath,
+} from "./orderFolderUtils";
+import MaterialPrepPage from "./MaterialPrepPage";
 
-type DiskReadApi = {
-  readTextFile: (path: string) => Promise<string>;
-  getPath: (name: "appData") => Promise<string>;
-};
+type HallTab = "tables" | "material";
+
+function parseHallTabFromUrl(): HallTab {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("hallTab");
+    if (raw === "material" || raw === "tables") return raw;
+  } catch {
+    // ignore
+  }
+  return "tables";
+}
 
 type BomPreviewState = {
   title: string;
-  row: BomExportHistoryEntry;
+  row: PartBomExportListRow;
   loading: boolean;
   error: string | null;
   exportInfo: BomWorkflowExport | null;
   items: BomWorkflowItem[];
 };
 
-async function readSnapshotFromAppDataDisk(
-  api: DiskReadApi,
-): Promise<BomExportHistorySnapshot | null> {
-  try {
-    const p = await resolveBomExportHistoryLatestJsonPath(api);
-    if (!p) return null;
-    const text = await api.readTextFile(p);
-    return parseBomExportHistoryFileJson(text);
-  } catch {
-    return null;
+function formatTime(msOrText: number | string): string {
+  if (typeof msOrText === "number") {
+    if (!msOrText) return "—";
+    return new Date(msOrText).toLocaleString("zh-CN", { hour12: false });
   }
-}
-
-async function readSnapshotFromBridge(): Promise<BomExportHistorySnapshot | null> {
-  if (!isSwBridgeAvailable()) return null;
-  try {
-    const res: SwCommandBridgeResult = await swBridgeRequest(
-      { action: BRIDGE_ACTION_READ_BOM_EXPORT_HISTORY_LATEST },
-      {},
-    );
-    if (!res.success) return null;
-    const rawEntries = Array.isArray(res.bomExportHistoryEntries)
-      ? res.bomExportHistoryEntries
-      : [];
-    const entries = dedupeBomExportHistoryEntries(
-      rawEntries
-        .map((e) => normalizeBomExportHistoryEntry(e))
-        .filter((e): e is BomExportHistoryEntry => e != null),
-    );
-    return {
-      updatedAt:
-        typeof res.bomExportHistoryUpdatedAt === "number"
-          ? res.bomExportHistoryUpdatedAt
-          : 0,
-      entries,
-    };
-  } catch {
-    return null;
+  const text = String(msOrText ?? "").trim();
+  if (!text) return "—";
+  const asNum = Number(text);
+  if (Number.isFinite(asNum) && asNum > 1e11) {
+    return new Date(asNum).toLocaleString("zh-CN", { hour12: false });
   }
-}
-
-function formatTime(ms: number): string {
-  if (!ms) return "—";
-  return new Date(ms).toLocaleString("zh-CN", { hour12: false });
+  return text;
 }
 
 function assemblyFileName(path: string): string {
-  const p = (path ?? "").trim().replace(/[/\\]+$/, "");
-  if (!p) return "—";
-  const parts = p.split(/[/\\]/);
-  return parts[parts.length - 1] || p;
+  return pathLeafName(path) || "—";
 }
 
 function countCompleted(items: BomWorkflowItem[]): { done: number; total: number } {
-  const total = items.length;
-  const done = items.filter((x) => isProductionComplete(x.categoryGroup, x.productionStatus)).length;
+  const visible = items.filter((x) => String(x.sectionName ?? "").trim() !== "目录");
+  const total = visible.length;
+  const done = visible.filter((x) =>
+    isProductionComplete(x.categoryGroup, x.productionStatus),
+  ).length;
   return { done, total };
 }
 
+async function listPartBomExportsApi(includeCompleted: boolean): Promise<{
+  success: boolean;
+  message: string;
+  rows: PartBomExportListRow[];
+}> {
+  // 优先 chat-proxy：会把「导出历史有、库漏写」的 Excel 自动补入库
+  try {
+    const u = new URL(`${getChatProxyOrigin()}/api/part-bom-exports`);
+    if (!includeCompleted) u.searchParams.set("includeCompleted", "0");
+    const res = await fetch(u.toString());
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    // Vite 未代理时会把 SPA HTML 以 200 返回，不能当 JSON 成功
+    if (res.ok && ct.includes("application/json")) {
+      const data = (await res.json()) as {
+        success?: boolean;
+        message?: string;
+        rows?: PartBomExportListRow[];
+      };
+      if (data.success !== false) {
+        return {
+          success: true,
+          message: data.message || "",
+          rows: data.rows ?? [],
+        };
+      }
+    }
+  } catch {
+    // fall through to Electron
+  }
+
+  const api = getElectronApi();
+  if (api?.listPartBomExports) {
+    const res = await api.listPartBomExports({ includeCompleted });
+    return {
+      success: res.success !== false,
+      message: res.message || "",
+      rows: res.rows ?? [],
+    };
+  }
+  return {
+    success: false,
+    message: "无法读取零件 BOM 列表（需要 chat-proxy 或 Electron）",
+    rows: [],
+  };
+}
+
+async function setExportCompleteApi(options: {
+  exportId?: number;
+  excelPath?: string;
+  assemblyPath?: string;
+  exportType?: string;
+  assemblyDisplayName?: string;
+  workflowComplete: boolean;
+}): Promise<{ success: boolean; message: string; exportId?: number }> {
+  // 与列表一致：优先 chat-proxy（会补入库 / 历史空文件写 stub）
+  try {
+    const res = await fetch(`${getChatProxyOrigin()}/api/part-bom-set-complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(options),
+    });
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("application/json")) {
+      const data = (await res.json()) as {
+        success?: boolean;
+        message?: string;
+        exportId?: number;
+      };
+      if (data.success !== false) {
+        return {
+          success: true,
+          message: data.message || "",
+          exportId: Number(data.exportId) || undefined,
+        };
+      }
+      return { success: false, message: data.message || "更新失败" };
+    }
+  } catch {
+    // fall through to Electron
+  }
+
+  const api = getElectronApi();
+  if (api?.setBomExportWorkflowComplete) {
+    try {
+      const res = await api.setBomExportWorkflowComplete(options);
+      return {
+        success: res.success !== false,
+        message: res.message || "",
+        exportId: Number((res as { exportId?: number }).exportId) || undefined,
+      };
+    } catch (e) {
+      return { success: false, message: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  return { success: false, message: "无法更新完成状态（需要 chat-proxy 或 Electron）" };
+}
+
 export default function WorkflowHallPage() {
-  const [entries, setEntries] = useState<BomExportHistoryEntry[]>([]);
-  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const [bridgeHint, setBridgeHint] = useState("尚未加载 BOM 导出历史");
+  const [tab, setTab] = useState<HallTab>(() => parseHallTabFromUrl());
+  const [rows, setRows] = useState<PartBomExportListRow[]>([]);
+  const [showCompleted, setShowCompleted] = useState(true);
+  const [bridgeHint, setBridgeHint] = useState("尚未加载零件 BOM");
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bomPreview, setBomPreview] = useState<BomPreviewState | null>(null);
@@ -112,53 +178,70 @@ export default function WorkflowHallPage() {
     window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  const hydrate = useCallback(async () => {
-    const api = getElectronApi();
-    if (api?.readTextFile != null && api.getPath != null) {
-      const fromDisk = await readSnapshotFromAppDataDisk(api as DiskReadApi);
-      if (fromDisk) {
-        setEntries(fromDisk.entries);
-        setUpdatedAt(fromDisk.updatedAt || null);
-        setBridgeHint(
-          fromDisk.entries.length > 0
-            ? `已从 AppData\\${BOM_EXPORT_HISTORY_RELATIVE_TO_APPDATA} 加载`
-            : `AppData 中尚无记录（${BOM_EXPORT_HISTORY_RELATIVE_TO_APPDATA}）`,
-        );
-        return;
-      }
-    }
-
-    const fromBridge = await readSnapshotFromBridge();
-    if (fromBridge) {
-      setEntries(fromBridge.entries);
-      setUpdatedAt(fromBridge.updatedAt || null);
-      setBridgeHint(
-        fromBridge.entries.length > 0
-          ? `已通过命令桥 ${BRIDGE_ACTION_READ_BOM_EXPORT_HISTORY_LATEST} 加载`
-          : "插件 AppData 中尚无 BOM 导出记录",
-      );
-      return;
-    }
-
-    setEntries([]);
-    setUpdatedAt(null);
-    setBridgeHint(
-      "无法读取 BOM 导出历史：请在 SolidWorks 中执行导出 BOM，数据将写入 AppData\\SolidWorksAddinStudy\\bom_export_history_latest.json",
+  const hydrateTables = useCallback(async () => {
+    const res = await listPartBomExportsApi(showCompleted);
+    const filtered = (res.rows ?? []).filter(
+      (r) => isPartBomExportType(r.exportType) && Boolean(r.orderFolder),
     );
-  }, []);
+    setRows(filtered);
+    setBridgeHint(
+      res.success
+        ? res.message ||
+            `共 ${filtered.length} 张有订单/项目的零件 BOM（${BOM_WORKFLOW_DEFAULT_DB}）`
+        : res.message || "加载失败",
+    );
+  }, [showCompleted]);
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    void hydrateTables();
+  }, [hydrateTables]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      await hydrate();
+      await hydrateTables();
     } finally {
       setLoading(false);
     }
-  }, [hydrate]);
+  }, [hydrateTables]);
+
+  const toggleComplete = useCallback(
+    async (row: PartBomExportListRow, next: boolean) => {
+      const res = await setExportCompleteApi({
+        exportId: row.exportId,
+        excelPath: row.excelPath,
+        assemblyPath: row.assemblyPath,
+        exportType: row.exportType || "喷漆单位零件BOM",
+        assemblyDisplayName: row.assemblyDisplayName,
+        workflowComplete: next,
+      });
+      if (!res.success) {
+        showToast(res.message || "更新失败");
+        return;
+      }
+      setRows((prev) =>
+        prev
+          .map((x) =>
+            x.exportId === row.exportId || x.excelPath === row.excelPath
+              ? {
+                  ...x,
+                  exportId: res.exportId && res.exportId > 0 ? res.exportId : x.exportId,
+                  workflowComplete: next,
+                }
+              : x,
+          )
+          .filter((x) => showCompleted || !x.workflowComplete)
+          .sort((a, b) => {
+            if (a.workflowComplete !== b.workflowComplete) {
+              return a.workflowComplete ? 1 : -1;
+            }
+            return String(b.exportedAt).localeCompare(String(a.exportedAt));
+          }),
+      );
+      showToast(next ? "已勾选完成" : "已取消完成");
+    },
+    [showCompleted, showToast],
+  );
 
   const openExcel = useCallback(
     async (excelPath: string) => {
@@ -168,9 +251,7 @@ export default function WorkflowHallPage() {
         return;
       }
       const err = await api.openPath(excelPath);
-      if (err) {
-        showToast(`打开失败：${err}`);
-      }
+      if (err) showToast(`打开失败：${err}`);
     },
     [showToast],
   );
@@ -188,14 +269,14 @@ export default function WorkflowHallPage() {
   );
 
   const loadBomPreview = useCallback(
-    async (row: BomExportHistoryEntry) => {
+    async (row: PartBomExportListRow) => {
       const api = getElectronApi();
       if (!api?.queryBomWorkflowByExcel || !api.syncBomWorkflowFromExcel) {
         showToast("当前环境无法读取 BOM 数据库，请使用 Electron 桌面窗口");
         return;
       }
 
-      const title = `${bomExportTypeLabel(row.exportType)} · ${assemblyFileName(row.assemblyPath)}`;
+      const title = `零件 BOM · ${row.orderFolderName || assemblyFileName(row.assemblyPath)}`;
       setBomPreview({
         title,
         row,
@@ -211,7 +292,7 @@ export default function WorkflowHallPage() {
           result = await api.syncBomWorkflowFromExcel({
             excelPath: row.excelPath,
             assemblyPath: row.assemblyPath,
-            exportType: row.exportType,
+            exportType: row.exportType || "喷漆单位零件BOM",
           });
         }
         if (!result.success) {
@@ -288,6 +369,16 @@ export default function WorkflowHallPage() {
     [showToast],
   );
 
+  const toggleItemComplete = useCallback(
+    async (item: BomWorkflowItem, checked: boolean) => {
+      const next = checked
+        ? finalProductionStatus(item.categoryGroup)
+        : "未提交";
+      await updateItemProductionStatus(item, next);
+    },
+    [updateItemProductionStatus],
+  );
+
   const markAllSheetMetalPainted = useCallback(async () => {
     const api = getElectronApi();
     if (!bomPreview?.exportInfo?.id || !api?.markBomWorkflowCategoryStatus) {
@@ -311,9 +402,11 @@ export default function WorkflowHallPage() {
       if (!prev) return prev;
       return {
         ...prev,
-        items: refreshed.items ?? prev.items.map((x) =>
-          x.categoryGroup === "钣金" ? { ...x, productionStatus: nextStatus } : x,
-        ),
+        items:
+          refreshed.items ??
+          prev.items.map((x) =>
+            x.categoryGroup === "钣金" ? { ...x, productionStatus: nextStatus } : x,
+          ),
       };
     });
     showToast(res.message || `已将钣金件更新为「${nextStatus}」`);
@@ -327,7 +420,7 @@ export default function WorkflowHallPage() {
     const result = await api.syncBomWorkflowFromExcel({
       excelPath: bomPreview.row.excelPath,
       assemblyPath: bomPreview.row.assemblyPath,
-      exportType: bomPreview.row.exportType,
+      exportType: bomPreview.row.exportType || "喷漆单位零件BOM",
     });
     setBomPreview((prev) =>
       prev
@@ -341,99 +434,163 @@ export default function WorkflowHallPage() {
         : prev,
     );
     showToast(result.message || (result.success ? "已刷新" : "刷新失败"));
-  }, [bomPreview, showToast]);
+    void hydrateTables();
+  }, [bomPreview, showToast, hydrateTables]);
 
-  const updatedLabel = useMemo(
-    () => (updatedAt != null ? formatTime(updatedAt) : "—"),
-    [updatedAt],
+  const incompleteCount = useMemo(
+    () => rows.filter((r) => !r.workflowComplete).length,
+    [rows],
   );
-
-  const countLabel = useMemo(() => `${entries.length} 条记录`, [entries.length]);
 
   const previewProgress = useMemo(() => {
     if (!bomPreview?.items.length) return null;
     return countCompleted(bomPreview.items);
   }, [bomPreview?.items]);
 
+  const incompleteOrdersLabel = useMemo(() => {
+    const names = new Set<string>();
+    for (const r of rows) {
+      if (r.workflowComplete) continue;
+      const name =
+        r.orderFolderName ||
+        pathLeafName(resolveOrderFolderFromAbsolutePath(r.assemblyPath) ?? "") ||
+        assemblyFileName(r.assemblyPath);
+      if (name) names.add(name);
+    }
+    return names.size;
+  }, [rows]);
+
   return (
     <div className="workflow-shell">
       <header className="header-panel workflow-toolbar">
         <div>
-          <div style={{ fontWeight: 700, marginBottom: 4 }}>流程大厅</div>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>流程大厅 · 零件 BOM</div>
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
-            记录 SolidWorks 插件导出 BOM 的时间与 Excel 路径；导出时零件明细写入{" "}
-            <code>{BOM_WORKFLOW_DEFAULT_DB}</code>，可按生产类型排序并维护各零件生产状态。
-            历史索引仍由插件写入 <code>{BOM_EXPORT_HISTORY_RELATIVE_TO_APPDATA}</code>。
+            只显示零件 BOM；勾选表完成状态。备料时汇总未完成表的零件需求，点零件可反查来自哪些整机及数量。
           </div>
         </div>
         <div className="workflow-toolbar-actions">
-          <span className="toolbar-muted">{countLabel}</span>
-          <span className="toolbar-muted">最近更新：{updatedLabel}</span>
+          <span className="toolbar-muted">
+            未完成 {incompleteCount} 张 · 涉及约 {incompleteOrdersLabel} 个订单/项目
+          </span>
           <button type="button" className="btn-secondary" disabled={loading} onClick={() => void refresh()}>
             {loading ? "刷新中…" : "刷新"}
           </button>
         </div>
       </header>
 
-      <div className="toolbar-muted" style={{ padding: "0 12px 8px", fontSize: 13 }}>
-        {bridgeHint}
+      <div className="workflow-editor-tabs" style={{ padding: "0 12px 8px" }}>
+        <button
+          type="button"
+          className={`workflow-editor-tab${tab === "tables" ? " workflow-editor-tab--active" : ""}`}
+          onClick={() => setTab("tables")}
+        >
+          零件 BOM 表
+        </button>
+        <button
+          type="button"
+          className={`workflow-editor-tab${tab === "material" ? " workflow-editor-tab--active" : ""}`}
+          onClick={() => setTab("material")}
+        >
+          备料汇总
+        </button>
       </div>
 
-      {entries.length === 0 ? (
-        <div className="empty-hint" style={{ padding: 24 }}>
-          暂无 BOM 导出记录。在 SolidWorks 中执行「导出BOM（方管/机加/钣金工程图/钣金下料/喷漆）」等命令后，将自动写入 AppData。
-        </div>
+      {tab === "tables" ? (
+        <>
+          <div className="toolbar-muted" style={{ padding: "0 12px 8px", fontSize: 13 }}>
+            {bridgeHint}
+          </div>
+
+          <div style={{ padding: "0 12px 8px", display: "flex", gap: 12, alignItems: "center" }}>
+            <label className="workflow-bom-produced-toggle">
+              <input
+                type="checkbox"
+                checked={showCompleted}
+                onChange={(e) => setShowCompleted(e.target.checked)}
+              />
+              显示已完成表
+            </label>
+          </div>
+
+          {rows.length === 0 ? (
+            <div className="empty-hint" style={{ padding: 24 }}>
+              暂无带「订单/项目」的零件 BOM（路径需落在订单、散件或打包机下）。在 SolidWorks
+              中导出零件 BOM 后，记录会写入 <code>{BOM_WORKFLOW_DEFAULT_DB}</code>。
+            </div>
+          ) : (
+            <div className="workflow-table-wrap" style={{ padding: "0 12px 16px" }}>
+              <table className="workflow-table" style={{ width: "100%" }}>
+                <thead>
+                  <tr>
+                    <th style={{ width: 72 }}>完成</th>
+                    <th>导出时间</th>
+                    <th>订单/项目</th>
+                    <th>装配体</th>
+                    <th>进度</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr
+                      key={row.exportId || row.excelPath}
+                      className={row.workflowComplete ? "workflow-bom-row--produced" : undefined}
+                    >
+                      <td>
+                        <label className="workflow-bom-produced-toggle">
+                          <input
+                            type="checkbox"
+                            checked={row.workflowComplete}
+                            onChange={(e) => void toggleComplete(row, e.target.checked)}
+                          />
+                          {row.workflowComplete ? "已完成" : "未完成"}
+                        </label>
+                      </td>
+                      <td>{formatTime(row.exportedAt)}</td>
+                      <td title={row.orderFolder ?? undefined}>
+                        {row.orderFolderName || "—"}
+                      </td>
+                      <td title={row.assemblyPath}>
+                        {row.assemblyDisplayName || assemblyFileName(row.assemblyPath)}
+                      </td>
+                      <td>
+                        {row.completedItemCount}/{row.itemCount}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ marginRight: 6 }}
+                          onClick={() => void loadBomPreview(row)}
+                        >
+                          查明细
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ marginRight: 6 }}
+                          onClick={() => void openExcel(row.excelPath)}
+                        >
+                          打开
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => void revealInFolder(row.excelPath)}
+                        >
+                          定位
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       ) : (
-        <div className="workflow-table-wrap" style={{ padding: "0 12px 16px" }}>
-          <table className="workflow-table" style={{ width: "100%" }}>
-            <thead>
-              <tr>
-                <th>导出时间</th>
-                <th>BOM 类型</th>
-                <th>装配体</th>
-                <th>保存路径</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((row) => (
-                <tr key={row.id || `${row.exportedAt}-${row.excelPath}`}>
-                  <td>{formatTime(row.exportedAt)}</td>
-                  <td>{bomExportTypeLabel(row.exportType)}</td>
-                  <td title={row.assemblyPath}>{assemblyFileName(row.assemblyPath)}</td>
-                  <td>
-                    <code style={{ fontSize: 12, wordBreak: "break-all" }}>{row.excelPath}</code>
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      style={{ marginRight: 6 }}
-                      onClick={() => void loadBomPreview(row)}
-                    >
-                      预览
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      style={{ marginRight: 6 }}
-                      onClick={() => void openExcel(row.excelPath)}
-                    >
-                      打开
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => void revealInFolder(row.excelPath)}
-                    >
-                      定位
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <MaterialPrepPage />
       )}
 
       {toast ? <div className="toast-banner">{toast}</div> : null}
@@ -474,7 +631,10 @@ export default function WorkflowHallPage() {
                 <button
                   type="button"
                   className="btn-secondary"
-                  disabled={bomPreview.loading || !bomPreview.items.some((x) => x.categoryGroup === "钣金")}
+                  disabled={
+                    bomPreview.loading ||
+                    !bomPreview.items.some((x) => x.categoryGroup === "钣金")
+                  }
                   onClick={() => void markAllSheetMetalPainted()}
                 >
                   钣金全部已喷漆入库
@@ -502,9 +662,11 @@ export default function WorkflowHallPage() {
                 <table className="workflow-table workflow-excel-preview-table workflow-bom-preview-table">
                   <thead>
                     <tr>
+                      <th style={{ width: 64 }}>完成</th>
                       <th>生产类型</th>
                       <th>零件号</th>
                       <th>数量</th>
+                      <th>整机</th>
                       <th>尺寸</th>
                       <th>喷漆</th>
                       <th>颜色</th>
@@ -512,48 +674,68 @@ export default function WorkflowHallPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {bomPreview.items.map((item) => (
-                      <tr
-                        key={item.id || `${item.rowIndex}-${item.partName}`}
-                        className={
-                          isProductionComplete(item.categoryGroup, item.productionStatus)
-                            ? "workflow-bom-row--produced"
-                            : undefined
-                        }
-                      >
-                        <td>{item.categoryGroup || "—"}</td>
-                        <td>{item.partName}</td>
-                        <td>{item.quantity}</td>
-                        <td>{item.dimension || "—"}</td>
-                        <td>{item.paintStatus || "—"}</td>
-                        <td>{item.paintColor || "—"}</td>
-                        <td className="workflow-bom-status-cell">
-                          <select
-                            className="workflow-bom-status-select"
-                            value={item.productionStatus}
-                            title={statusHistoryTooltip(item.statusHistory)}
-                            onChange={(e) =>
-                              void updateItemProductionStatus(item, e.target.value)
-                            }
+                    {bomPreview.items
+                      .filter((item) => String(item.sectionName ?? "").trim() !== "目录")
+                      .map((item) => {
+                        const done = isProductionComplete(
+                          item.categoryGroup,
+                          item.productionStatus,
+                        );
+                        return (
+                          <tr
+                            key={item.id || `${item.rowIndex}-${item.partName}-${item.sectionName}`}
+                            className={done ? "workflow-bom-row--produced" : undefined}
                           >
-                            {productionStatusOptions(item.categoryGroup).map((status) => (
-                              <option key={status} value={status}>
-                                {status}
-                              </option>
-                            ))}
-                          </select>
-                          {item.statusHistory.length > 0 ? (
-                            <ul className="workflow-bom-status-history" aria-label="状态变更记录">
-                              {item.statusHistory.map((entry) => (
-                                <li key={entry.id}>{formatStatusHistoryLabel(entry)}</li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <div className="workflow-bom-status-history-empty">暂无变更记录</div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                            <td>
+                              <input
+                                type="checkbox"
+                                checked={done}
+                                title={done ? "取消完成" : "标记完成"}
+                                onChange={(e) =>
+                                  void toggleItemComplete(item, e.target.checked)
+                                }
+                              />
+                            </td>
+                            <td>{item.categoryGroup || "—"}</td>
+                            <td>{item.partName}</td>
+                            <td>{item.quantity}</td>
+                            <td>{item.sectionName || "—"}</td>
+                            <td>{item.dimension || "—"}</td>
+                            <td>{item.paintStatus || "—"}</td>
+                            <td>{item.paintColor || "—"}</td>
+                            <td className="workflow-bom-status-cell">
+                              <select
+                                className="workflow-bom-status-select"
+                                value={item.productionStatus}
+                                title={statusHistoryTooltip(item.statusHistory)}
+                                onChange={(e) =>
+                                  void updateItemProductionStatus(item, e.target.value)
+                                }
+                              >
+                                {productionStatusOptions(item.categoryGroup).map((status) => (
+                                  <option key={status} value={status}>
+                                    {status}
+                                  </option>
+                                ))}
+                              </select>
+                              {item.statusHistory.length > 0 ? (
+                                <ul
+                                  className="workflow-bom-status-history"
+                                  aria-label="状态变更记录"
+                                >
+                                  {item.statusHistory.map((entry) => (
+                                    <li key={entry.id}>{formatStatusHistoryLabel(entry)}</li>
+                                  ))}
+                                </ul>
+                              ) : (
+                                <div className="workflow-bom-status-history-empty">
+                                  暂无变更记录
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>

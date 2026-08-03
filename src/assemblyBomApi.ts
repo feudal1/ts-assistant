@@ -33,12 +33,25 @@ export const PAINT_BOM_EXPORT_TYPES = ["喷漆单位零件BOM", "喷漆", "装�
 
 export type PaintBomExportType = (typeof PAINT_BOM_EXPORT_TYPES)[number];
 
+export type AssemblyBomListBomTypeFilter = "all" | "part" | "paint";
+
 export type AssemblyBomListRow = AssemblyRefreshRecordRow & {
   /** 装配体刷新记录主键（仅在通过 chat-proxy / 部分场景下填充；用于浏览器模式请求缩略图 URL） */
   refreshRecordId?: number;
   paintExcelPath?: string;
   paintExportedAt?: number;
   paintExportType?: string;
+  /** 零件 BOM（喷漆单位零件BOM）导出 id，与流程大厅完成勾选共用 */
+  partExportId?: number;
+  partExcelPath?: string;
+  partExportedAt?: number;
+  paintBomExcelPath?: string;
+  paintBomExportedAt?: number;
+  paintBomExportType?: string;
+  hasPartBom?: boolean;
+  hasPaintBom?: boolean;
+  /** 与流程大厅零件 BOM 订单完成状态同步（bom_exports.workflow_complete） */
+  workflowComplete?: boolean;
 };
 
 export type AssemblyBomDetailSource = "workflow_db" | "excel_sync" | "assembly_parts";
@@ -181,15 +194,20 @@ export function getAssemblyBomItemThumbnailUrl(
   return u.toString();
 }
 
-async function queryAssemblyBomListViaChatProxy(
-  search?: string,
-): Promise<AssemblyBomListProxyResult | null> {
+async function queryAssemblyBomListViaChatProxy(options?: {
+  search?: string;
+  bomType?: AssemblyBomListBomTypeFilter;
+  includeCompleted?: boolean;
+}): Promise<AssemblyBomListProxyResult | null> {
   if (typeof window === "undefined") return null;
   try {
     const u = new URL(`${getChatProxyOrigin()}${ASSEMBLY_BOM_LIST_API_PATH}`);
-    const q = (search ?? "").trim();
+    const q = (options?.search ?? "").trim();
     if (q) u.searchParams.set("search", q);
     u.searchParams.set("limit", "500");
+    const bomType = options?.bomType ?? "all";
+    if (bomType === "part" || bomType === "paint") u.searchParams.set("bomType", bomType);
+    if (options?.includeCompleted === false) u.searchParams.set("includeCompleted", "0");
     const res = await fetch(u.toString());
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -205,6 +223,15 @@ async function queryAssemblyBomListViaChatProxy(
         paintExcelPath?: string;
         paintExportedAt?: number;
         paintExportType?: string;
+        partExportId?: number;
+        partExcelPath?: string;
+        partExportedAt?: number;
+        paintBomExcelPath?: string;
+        paintBomExportedAt?: number;
+        paintBomExportType?: string;
+        hasPartBom?: boolean;
+        hasPaintBom?: boolean;
+        workflowComplete?: boolean;
       }>;
     };
     const rawRows = Array.isArray(data.rows) ? data.rows : [];
@@ -223,6 +250,15 @@ async function queryAssemblyBomListViaChatProxy(
         paintExcelPath: String(row.paintExcelPath ?? predictPaintUnitBomExcelPath(assemblyPath)),
         paintExportedAt: typeof row.paintExportedAt === "number" ? row.paintExportedAt : undefined,
         paintExportType: String(row.paintExportType ?? "") || undefined,
+        partExportId: typeof row.partExportId === "number" && row.partExportId > 0 ? row.partExportId : undefined,
+        partExcelPath: String(row.partExcelPath ?? "").trim() || undefined,
+        partExportedAt: typeof row.partExportedAt === "number" ? row.partExportedAt : undefined,
+        paintBomExcelPath: String(row.paintBomExcelPath ?? "").trim() || undefined,
+        paintBomExportedAt: typeof row.paintBomExportedAt === "number" ? row.paintBomExportedAt : undefined,
+        paintBomExportType: String(row.paintBomExportType ?? "").trim() || undefined,
+        hasPartBom: Boolean(row.hasPartBom),
+        hasPaintBom: Boolean(row.hasPaintBom),
+        workflowComplete: Boolean(row.workflowComplete),
       });
     }
     return {
@@ -385,79 +421,192 @@ export function findPaintBomHistoryEntry(
   return findBestPaintBomHistoryEntry(history, assemblyPath);
 }
 
-export async function loadAssemblyBomListRows(search?: string): Promise<{
+export async function loadAssemblyBomListRows(options?: {
+  search?: string;
+  bomType?: AssemblyBomListBomTypeFilter;
+  includeCompleted?: boolean;
+}): Promise<{
   rows: AssemblyBomListRow[];
   message: string;
 }> {
+  const search = options?.search;
+  const bomType = options?.bomType ?? "all";
+  const includeCompleted = options?.includeCompleted !== false;
+
+  // 优先 chat-proxy：含零件/喷漆拆分、workflowComplete，与流程大厅同源
+  const fromProxy = await queryAssemblyBomListViaChatProxy({
+    search,
+    bomType,
+    includeCompleted,
+  });
+  if (fromProxy) {
+    return {
+      rows: fromProxy.rows,
+      message: fromProxy.message,
+    };
+  }
+
   if (!isElectron()) {
-    const fromProxy = await queryAssemblyBomListViaChatProxy(search);
-    if (fromProxy) {
-      return {
-        rows: fromProxy.rows,
-        message: fromProxy.message,
-      };
-    }
+    return { rows: [], message: "无法连接 chat-proxy 读取装配体 BOM 列表" };
   }
 
   const history = await readBomExportHistorySnapshot();
-  const historyByAsm = new Map<string, BomExportHistoryEntry>();
+  const historyByAsm = new Map<
+    string,
+    { part?: BomExportHistoryEntry; paint?: BomExportHistoryEntry }
+  >();
   for (const entry of history?.entries ?? []) {
     if (!isPaintBomExportType(entry.exportType)) continue;
     const key = entry.assemblyPath.trim().toLowerCase();
     if (!key) continue;
-    const existing = historyByAsm.get(key);
-    if (!existing || entry.exportedAt >= existing.exportedAt) {
-      historyByAsm.set(key, entry);
+    let slot = historyByAsm.get(key);
+    if (!slot) {
+      slot = {};
+      historyByAsm.set(key, slot);
+    }
+    if (isPartBomExportType(entry.exportType)) {
+      if (!slot.part || entry.exportedAt >= slot.part.exportedAt) slot.part = entry;
+    } else if (!slot.paint || entry.exportedAt >= slot.paint.exportedAt) {
+      slot.paint = entry;
     }
   }
 
   const query = await queryAssemblyRefreshRecords({ search, limit: 500 });
   const baseRows = query.rows ?? [];
-  if (baseRows.length > 0) {
-    const rows: AssemblyBomListRow[] = baseRows.map((row) => {
-      const hist = historyByAsm.get(row.assemblyPath.trim().toLowerCase());
-      return {
-        ...row,
-        paintExcelPath: hist?.excelPath ?? predictPaintUnitBomExcelPath(row.assemblyPath),
-        paintExportedAt: hist?.exportedAt,
-        paintExportType: hist?.exportType,
-      };
-    });
-    return { rows, message: query.message || `共 ${rows.length} 个装配体` };
-  }
-
-  const fromHistory: AssemblyBomListRow[] = [];
-  const seen = new Set<string>();
-  for (const entry of history?.entries ?? []) {
-    if (!isPaintBomExportType(entry.exportType)) continue;
-    const key = entry.assemblyPath.trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
-    if (search) {
-      const q = search.toLowerCase();
-      const name = assemblyBaseName(entry.assemblyPath).toLowerCase();
-      if (!name.includes(q) && !key.includes(q)) continue;
-    }
-    seen.add(key);
-    fromHistory.push({
-      assemblyName: assemblyBaseName(entry.assemblyPath),
-      assemblyPath: entry.assemblyPath,
-      firstRefreshedAt: "",
-      lastRefreshedAt: "",
-      paintExcelPath: entry.excelPath,
-      paintExportedAt: entry.exportedAt,
-      paintExportType: entry.exportType,
-    });
-  }
-  if (fromHistory.length > 0) {
+  const mapRow = (row: {
+    assemblyName: string;
+    assemblyPath: string;
+    firstRefreshedAt: string;
+    lastRefreshedAt: string;
+  }): AssemblyBomListRow => {
+    const slot = historyByAsm.get(row.assemblyPath.trim().toLowerCase());
+    const prefer = slot?.part || slot?.paint;
     return {
-      rows: fromHistory,
-      message: "来自 BOM 导出历史（尚无「刷新模型」记录时可显示此项）",
+      ...row,
+      paintExcelPath: prefer?.excelPath ?? predictPaintUnitBomExcelPath(row.assemblyPath),
+      paintExportedAt: prefer?.exportedAt,
+      paintExportType: prefer?.exportType,
+      partExcelPath: slot?.part?.excelPath,
+      partExportedAt: slot?.part?.exportedAt,
+      paintBomExcelPath: slot?.paint?.excelPath,
+      paintBomExportedAt: slot?.paint?.exportedAt,
+      paintBomExportType: slot?.paint?.exportType,
+      hasPartBom: Boolean(slot?.part),
+      hasPaintBom: Boolean(slot?.paint),
+      workflowComplete: false,
+    };
+  };
+
+  let rows: AssemblyBomListRow[] =
+    baseRows.length > 0
+      ? baseRows.map((row) => mapRow(row))
+      : (() => {
+          const fromHistory: AssemblyBomListRow[] = [];
+          const seen = new Set<string>();
+          for (const entry of history?.entries ?? []) {
+            if (!isPaintBomExportType(entry.exportType)) continue;
+            const key = entry.assemblyPath.trim().toLowerCase();
+            if (!key || seen.has(key)) continue;
+            if (search) {
+              const q = search.toLowerCase();
+              const name = assemblyBaseName(entry.assemblyPath).toLowerCase();
+              if (!name.includes(q) && !key.includes(q)) continue;
+            }
+            seen.add(key);
+            fromHistory.push(
+              mapRow({
+                assemblyName: assemblyBaseName(entry.assemblyPath),
+                assemblyPath: entry.assemblyPath,
+                firstRefreshedAt: "",
+                lastRefreshedAt: "",
+              }),
+            );
+          }
+          return fromHistory;
+        })();
+
+  rows = rows.filter((row) => {
+    if (bomType === "part" && !row.hasPartBom) return false;
+    if (bomType === "paint" && !row.hasPaintBom) return false;
+    if (!includeCompleted && row.hasPartBom && row.workflowComplete) return false;
+    return true;
+  });
+  rows.sort((a, b) => {
+    const ac = Boolean(a.hasPartBom && a.workflowComplete);
+    const bc = Boolean(b.hasPartBom && b.workflowComplete);
+    if (ac !== bc) return ac ? 1 : -1;
+    return String(b.lastRefreshedAt || "").localeCompare(String(a.lastRefreshedAt || ""));
+  });
+
+  if (rows.length > 0) {
+    return {
+      rows,
+      message:
+        baseRows.length > 0
+          ? query.message || `共 ${rows.length} 个装配体`
+          : "来自 BOM 导出历史（尚无「刷新模型」记录时可显示此项；完成状态需 chat-proxy）",
     };
   }
   return {
     rows: [],
     message: query.message || "尚无装配体记录，请先在 SolidWorks 中对装配体执行「刷新模型」",
   };
+}
+
+/** 与流程大厅共用：勾选零件 BOM 表完成状态 */
+export async function setAssemblyBomWorkflowComplete(options: {
+  exportId?: number;
+  excelPath?: string;
+  assemblyPath?: string;
+  exportType?: string;
+  assemblyDisplayName?: string;
+  workflowComplete: boolean;
+}): Promise<{ success: boolean; message: string; exportId?: number }> {
+  try {
+    const res = await fetch(`${getChatProxyOrigin()}/api/part-bom-set-complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({
+        ...options,
+        exportType: options.exportType || "喷漆单位零件BOM",
+      }),
+    });
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("application/json")) {
+      const data = (await res.json()) as {
+        success?: boolean;
+        message?: string;
+        exportId?: number;
+      };
+      if (data.success !== false) {
+        return {
+          success: true,
+          message: data.message || "",
+          exportId: Number(data.exportId) || undefined,
+        };
+      }
+      return { success: false, message: data.message || "更新失败" };
+    }
+  } catch {
+    // fall through
+  }
+  const api = getElectronApi();
+  if (api?.setBomExportWorkflowComplete) {
+    try {
+      const res = await api.setBomExportWorkflowComplete({
+        ...options,
+        exportType: options.exportType || "喷漆单位零件BOM",
+      });
+      return {
+        success: res.success !== false,
+        message: res.message || "",
+        exportId: Number((res as { exportId?: number }).exportId) || undefined,
+      };
+    } catch (e) {
+      return { success: false, message: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  return { success: false, message: "无法更新完成状态（需要 chat-proxy 或 Electron）" };
 }
 
 async function queryWorkflowDetail(

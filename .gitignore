@@ -14,6 +14,9 @@ bom-tunnel.log
 bom-tunnel.log.*
 bom-tunnel.err.log
 bom-tunnel.err.log.*
+mefrp-next.json
+mefrp-next.toml
+mefrp-next.ini
 cloudflared-app.log
 dev-stdout.log
 dev-stderr.log

@@ -51,24 +51,30 @@ const api: ElectronApi = {
   swToolbarDrain: () => ipcRenderer.invoke("sw-toolbar:drain"),
   openDetachedWindow: (
     initialTab: string,
-    options?: { autoReview?: boolean; mode?: "float" | "popup" },
+    options?: {
+      autoReview?: boolean;
+      mode?: "float" | "popup";
+      hallTab?: string;
+    },
   ) => {
-    if (options?.autoReview || options?.mode) {
+    if (options?.autoReview || options?.mode || options?.hallTab) {
       return ipcRenderer.invoke("window:openDetached", {
         tab: initialTab,
         ...(options.autoReview ? { autoReview: true } : {}),
         ...(options.mode ? { mode: options.mode } : {}),
+        ...(options.hallTab ? { hallTab: options.hallTab } : {}),
       });
     }
     return ipcRenderer.invoke("window:openDetached", initialTab);
   },
   openDetachedPopup: (
     initialTab: string,
-    options?: { autoReview?: boolean },
+    options?: { autoReview?: boolean; hallTab?: string },
   ) =>
     ipcRenderer.invoke("window:openDetachedPopup", {
       tab: initialTab,
       ...(options?.autoReview ? { autoReview: true } : {}),
+      ...(options?.hallTab ? { hallTab: options.hallTab } : {}),
     }),
   setDetachedWindowOrbMode: (
     collapsed: boolean,
@@ -137,6 +143,12 @@ const api: ElectronApi = {
     ipcRenderer.invoke("bom-workflow:update-production-status", options),
   markBomWorkflowCategoryStatus: (options) =>
     ipcRenderer.invoke("bom-workflow:mark-category-status", options),
+  listPartBomExports: (options) =>
+    ipcRenderer.invoke("bom-workflow:list-part-bom-exports", options ?? {}),
+  setBomExportWorkflowComplete: (options) =>
+    ipcRenderer.invoke("bom-workflow:set-export-workflow-complete", options),
+  aggregateIncompletePartBom: (options) =>
+    ipcRenderer.invoke("bom-workflow:aggregate-incomplete-parts", options ?? {}),
   listTodoTasks: (options) => ipcRenderer.invoke("todo-tasks:list", options ?? {}),
   saveAllTodoTasks: (options) => ipcRenderer.invoke("todo-tasks:save-all", options),
   collectYesterdayReview: (options) =>
