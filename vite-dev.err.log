@@ -1,0 +1,13 @@
+17:08:53 [vite] [vite] /api/sw-plugin-log 代理已断开 ← 127.0.0.1:8789 (connect ECONNREFUSED 127.0.0.1:8789)
+17:17:00 [vite] http proxy error: /api/access-info
+Error: connect ECONNREFUSED 127.0.0.1:8787
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1705:16)
+17:17:00 [vite] http proxy error: /api/bom-tunnel-status
+Error: connect ECONNREFUSED 127.0.0.1:8787
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1705:16)
+17:17:00 [vite] http proxy error: /api/access-info
+Error: connect ECONNREFUSED 127.0.0.1:8787
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1705:16)
+17:17:00 [vite] http proxy error: /api/bom-tunnel-status
+Error: connect ECONNREFUSED 127.0.0.1:8787
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1705:16)
