@@ -289,6 +289,21 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1079,
+    name: "生成钣金总成",
+    localizedName: "suppress_non_sheet_metal",
+    tooltip:
+      "另存钣金总成→解散（名称焊接无标注才保留；标注非钣金整件待删）→删除非钣金（用户标注优先于 BOM/名称）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1080,
+    name: "零件出图状态",
+    localizedName: "part_drawing_status",
+    tooltip: "打开零件出图状态窗口（筛选 / 刷新 / 选中 / 标记 / SLDDRW）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1019,
     name: "工程图转DWG（全部DRW）",
     localizedName: "asm_all_drw2dwg",

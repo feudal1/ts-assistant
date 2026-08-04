@@ -3,8 +3,10 @@ import { getElectronApi, isElectron } from "./electronApi";
 import { getChatProxyOrigin } from "./chatProxyUrl";
 import { getAssemblyBomItemThumbnailUrl } from "./assemblyBomApi";
 import {
+  compareSpecDimension,
   productionCategoryRank,
   type PartBomMaterialAggregateRow,
+  type PartBomMaterialSource,
 } from "./bomWorkflowTypes";
 import { pathLeafName } from "./orderFolderUtils";
 
@@ -168,11 +170,55 @@ export default function MaterialPrepPage() {
       const url = new URL(window.location.href);
       url.searchParams.set("initialTab", "workflowHall");
       url.searchParams.set("hallTab", "material");
+      // 无主导航的附属页，只显示备料汇总
+      url.searchParams.set("detached", "1");
+      url.searchParams.set("windowMode", "popup");
       window.open(url.toString(), "_blank", "noopener,noreferrer");
     } catch {
       showToast("无法打开独立页面");
     }
   }, [showToast]);
+
+  const openOrderPartBom = useCallback(
+    (source: PartBomMaterialSource) => {
+      const excelPath = String(source.excelPath ?? "").trim();
+      if (!excelPath) {
+        showToast("该来源缺少零件 BOM 路径");
+        return;
+      }
+      const orderFolderName =
+        String(source.orderFolderName ?? "").trim() ||
+        assemblyFileName(source.assemblyPath);
+      const assemblyPath = String(source.assemblyPath ?? "").trim();
+      const api = getElectronApi();
+      if (api?.openDetachedWindow) {
+        void api.openDetachedWindow("workflowHall", {
+          mode: "popup",
+          hallTab: "partBom",
+          excelPath,
+          assemblyPath: assemblyPath || undefined,
+          orderFolderName,
+        });
+        return;
+      }
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("initialTab", "workflowHall");
+        url.searchParams.set("hallTab", "partBom");
+        url.searchParams.set("excelPath", excelPath);
+        if (assemblyPath) url.searchParams.set("assemblyPath", assemblyPath);
+        if (orderFolderName) {
+          url.searchParams.set("orderFolderName", orderFolderName);
+        }
+        url.searchParams.set("detached", "1");
+        url.searchParams.set("windowMode", "popup");
+        window.open(url.toString(), "_blank", "noopener,noreferrer");
+      } catch {
+        showToast("无法打开零件 BOM 页面");
+      }
+    },
+    [showToast],
+  );
 
   const materialCategoryOptions = useMemo(() => {
     const set = new Set<string>();
@@ -198,9 +244,15 @@ export default function MaterialPrepPage() {
 
   const filteredMaterialRows = useMemo(() => {
     const cat = materialCategory.trim();
-    if (!cat) return materialRows;
-    return materialRows.filter(
-      (row) => (row.categoryGroup ?? "").trim() === cat,
+    const rows = cat
+      ? materialRows.filter((row) => (row.categoryGroup ?? "").trim() === cat)
+      : materialRows;
+    return [...rows].sort(
+      (a, b) =>
+        productionCategoryRank(a.categoryGroup) -
+          productionCategoryRank(b.categoryGroup) ||
+        compareSpecDimension(a.dimension, b.dimension) ||
+        a.partName.localeCompare(b.partName, "zh-CN"),
     );
   }, [materialRows, materialCategory]);
 
@@ -327,6 +379,7 @@ export default function MaterialPrepPage() {
                                 <th>装配体</th>
                                 <th>整机</th>
                                 <th>数量</th>
+                                <th style={{ width: 88 }}>零件 BOM</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -341,6 +394,24 @@ export default function MaterialPrepPage() {
                                   </td>
                                   <td>{s.sectionName || "全部"}</td>
                                   <td>{s.quantity}</td>
+                                  <td>
+                                    <button
+                                      type="button"
+                                      className="btn-secondary material-prep-open-bom-btn"
+                                      title={
+                                        isElectron()
+                                          ? "在独立弹窗中打开该订单零件 BOM"
+                                          : "在新标签页打开该订单零件 BOM"
+                                      }
+                                      disabled={!String(s.excelPath ?? "").trim()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openOrderPartBom(s);
+                                      }}
+                                    >
+                                      打开
+                                    </button>
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>

@@ -55,26 +55,57 @@ const api: ElectronApi = {
       autoReview?: boolean;
       mode?: "float" | "popup";
       hallTab?: string;
+      excelPath?: string;
+      assemblyPath?: string;
+      orderFolderName?: string;
+      exportType?: string;
     },
   ) => {
-    if (options?.autoReview || options?.mode || options?.hallTab) {
+    const hasExtra =
+      options?.autoReview ||
+      options?.mode ||
+      options?.hallTab ||
+      options?.excelPath ||
+      options?.assemblyPath ||
+      options?.orderFolderName ||
+      options?.exportType;
+    if (hasExtra) {
       return ipcRenderer.invoke("window:openDetached", {
         tab: initialTab,
         ...(options.autoReview ? { autoReview: true } : {}),
         ...(options.mode ? { mode: options.mode } : {}),
         ...(options.hallTab ? { hallTab: options.hallTab } : {}),
+        ...(options.excelPath ? { excelPath: options.excelPath } : {}),
+        ...(options.assemblyPath ? { assemblyPath: options.assemblyPath } : {}),
+        ...(options.orderFolderName
+          ? { orderFolderName: options.orderFolderName }
+          : {}),
+        ...(options.exportType ? { exportType: options.exportType } : {}),
       });
     }
     return ipcRenderer.invoke("window:openDetached", initialTab);
   },
   openDetachedPopup: (
     initialTab: string,
-    options?: { autoReview?: boolean; hallTab?: string },
+    options?: {
+      autoReview?: boolean;
+      hallTab?: string;
+      excelPath?: string;
+      assemblyPath?: string;
+      orderFolderName?: string;
+      exportType?: string;
+    },
   ) =>
     ipcRenderer.invoke("window:openDetachedPopup", {
       tab: initialTab,
       ...(options?.autoReview ? { autoReview: true } : {}),
       ...(options?.hallTab ? { hallTab: options.hallTab } : {}),
+      ...(options?.excelPath ? { excelPath: options.excelPath } : {}),
+      ...(options?.assemblyPath ? { assemblyPath: options.assemblyPath } : {}),
+      ...(options?.orderFolderName
+        ? { orderFolderName: options.orderFolderName }
+        : {}),
+      ...(options?.exportType ? { exportType: options.exportType } : {}),
     }),
   setDetachedWindowOrbMode: (
     collapsed: boolean,
@@ -149,6 +180,8 @@ const api: ElectronApi = {
     ipcRenderer.invoke("bom-workflow:set-export-workflow-complete", options),
   aggregateIncompletePartBom: (options) =>
     ipcRenderer.invoke("bom-workflow:aggregate-incomplete-parts", options ?? {}),
+  aggregateIncompleteMachineCatalog: (options) =>
+    ipcRenderer.invoke("bom-workflow:aggregate-incomplete-machines", options ?? {}),
   listTodoTasks: (options) => ipcRenderer.invoke("todo-tasks:list", options ?? {}),
   saveAllTodoTasks: (options) => ipcRenderer.invoke("todo-tasks:save-all", options),
   collectYesterdayReview: (options) =>

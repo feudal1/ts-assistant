@@ -24,6 +24,7 @@ import { parseBomExcelMatrix, parsedRowsToWorkflowItems } from "../src/bomExcelI
 import {
   BOM_WORKFLOW_DEFAULT_DB,
   coerceProductionStatus,
+  compareSpecDimension,
   defaultProductionStatus,
   finalProductionStatus,
   isProductionComplete,
@@ -38,6 +39,8 @@ import {
   type PartBomExportListRow,
   type PartBomMaterialAggregateRow,
   type PartBomMaterialSource,
+  type PartBomMachineCatalogAggregateRow,
+  type PartBomMachineCatalogSource,
 } from "../src/bomWorkflowTypes";
 import type {
   GitPushScheduleConfig,
@@ -909,16 +912,27 @@ function setupDetachedOrbWindow(win: BrowserWindow, orbPos: { x: number; y: numb
   setDetachedOrbShape(win);
 }
 
-/** 附属窗口:按 tab + 模式查找(float=桌面浮游球,popup=带标题栏弹窗) */
+/** 附属窗口:按 tab + 模式查找(float=桌面浮游球,popup=带标题栏弹窗)；hallTab / excelPath 不同则视为不同窗口 */
 function findDetachedWindowByTab(
   tab: RootTab,
   mode?: DetachedWindowMode,
+  extraQuery?: Record<string, string>,
 ): BrowserWindow | null {
+  const wantHall = (extraQuery?.hallTab ?? "").trim();
+  const wantExcel = (extraQuery?.excelPath ?? "").trim().toLowerCase();
   for (const [winId, meta] of detachedWindowMeta) {
     if (meta.initialTab !== tab) {
       continue;
     }
     if (mode && meta.mode !== mode) {
+      continue;
+    }
+    const haveHall = (meta.extraQuery?.hallTab ?? "").trim();
+    if (wantHall !== haveHall) {
+      continue;
+    }
+    const haveExcel = (meta.extraQuery?.excelPath ?? "").trim().toLowerCase();
+    if (wantExcel !== haveExcel) {
       continue;
     }
     const win = BrowserWindow.fromId(winId);
@@ -927,6 +941,54 @@ function findDetachedWindowByTab(
     }
   }
   return null;
+}
+
+function detachedWindowTitle(
+  initialTab: RootTab,
+  extraQuery: Record<string, string>,
+): string {
+  if (extraQuery.hallTab === "material") {
+    return "备料汇总";
+  }
+  if (extraQuery.hallTab === "catalog") {
+    return "整机目录BOM";
+  }
+  if (extraQuery.hallTab === "partBom") {
+    const order = (extraQuery.orderFolderName ?? "").trim();
+    return order ? `零件 BOM · ${order}` : "零件 BOM";
+  }
+  return ROOT_TAB_LABELS[initialTab];
+}
+
+function fillDetachedHallExtraQuery(
+  o: Record<string, unknown>,
+  extraQuery: Record<string, string>,
+): void {
+  const hallTab = String(o.hallTab ?? "").trim();
+  if (
+    hallTab === "tables"
+    || hallTab === "material"
+    || hallTab === "catalog"
+    || hallTab === "partBom"
+  ) {
+    extraQuery.hallTab = hallTab;
+  }
+  const excelPath = String(o.excelPath ?? "").trim();
+  if (excelPath) {
+    extraQuery.excelPath = excelPath;
+  }
+  const assemblyPath = String(o.assemblyPath ?? "").trim();
+  if (assemblyPath) {
+    extraQuery.assemblyPath = assemblyPath;
+  }
+  const orderFolderName = String(o.orderFolderName ?? "").trim();
+  if (orderFolderName) {
+    extraQuery.orderFolderName = orderFolderName;
+  }
+  const exportType = String(o.exportType ?? "").trim();
+  if (exportType) {
+    extraQuery.exportType = exportType;
+  }
 }
 
 function getDetachedWindowStatusForTab(tab: RootTab): {
@@ -1077,14 +1139,14 @@ function openDetachedOrb(
   extraQuery: Record<string, string> = {},
   restore?: { orbBounds?: { x: number; y: number }; expandedBounds?: { x: number; y: number; width: number; height: number } },
 ): void {
-  const existing = findDetachedWindowByTab(initialTab, "float");
+  const existing = findDetachedWindowByTab(initialTab, "float", extraQuery);
   if (existing) {
     focusDetachedWindow(existing);
     return;
   }
   const iconPath = resolveWindowIconPath();
   const size = DETACHED_WINDOW_SIZE[initialTab] ?? DETACHED_WINDOW_DEFAULT;
-  const tabLabel = ROOT_TAB_LABELS[initialTab];
+  const tabLabel = detachedWindowTitle(initialTab, extraQuery);
   const savedOrb = restore?.orbBounds ?? null;
   const orbPos = savedOrb ?? { x: 0, y: 0 };
   const win = new BrowserWindow({
@@ -1175,14 +1237,14 @@ function openDetachedPopup(
   initialTab: RootTab,
   extraQuery: Record<string, string> = {},
 ): void {
-  const existing = findDetachedWindowByTab(initialTab, "popup");
+  const existing = findDetachedWindowByTab(initialTab, "popup", extraQuery);
   if (existing) {
     focusDetachedWindow(existing);
     return;
   }
   const iconPath = resolveWindowIconPath();
   const size = DETACHED_WINDOW_SIZE[initialTab] ?? DETACHED_WINDOW_DEFAULT;
-  const tabLabel = ROOT_TAB_LABELS[initialTab];
+  const tabLabel = detachedWindowTitle(initialTab, extraQuery);
   const bounds = resolveDetachedPopupBounds(initialTab);
   const win = new BrowserWindow({
     ...(iconPath ? { icon: iconPath } : {}),
@@ -4014,8 +4076,7 @@ function upsertBomExportHeader(
        ON CONFLICT(assembly_path, export_type) DO UPDATE SET
          excel_path = excluded.excel_path,
          assembly_display_name = excluded.assembly_display_name,
-         exported_at = excluded.exported_at,
-         workflow_complete = 0`,
+         exported_at = excluded.exported_at`,
       [assemblyPath, exportType, excelPath, assemblyDisplayName],
     );
   } else {
@@ -4611,22 +4672,29 @@ function dedupePartBomsByOrderFolder(
 ): number {
   const keepHint = Math.floor(Number(options?.keepExportId) || 0);
   const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
+  const hasComplete = bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete");
+  const cols = hasComplete
+    ? "id, assembly_path, excel_path, exported_at, COALESCE(workflow_complete, 0)"
+    : "id, assembly_path, excel_path, exported_at";
   const res = db.exec(
-    `SELECT id, assembly_path, excel_path, exported_at
+    `SELECT ${cols}
      FROM bom_exports
      WHERE lower(export_type) = lower('${typeKey}')
      ORDER BY exported_at DESC, id DESC`,
   );
   if (!res.length) return 0;
   const keepByFolder = new Map<string, number>();
+  const folderHadComplete = new Map<string, boolean>();
   const victims: number[] = [];
   for (const row of res[0].values) {
     const id = Number(row[0] ?? 0);
     const assemblyPath = String(row[1] ?? "");
     const excelPath = String(row[2] ?? "");
+    const complete = hasComplete ? Number(row[4] ?? 0) !== 0 : false;
     const order = orderFolderMeta(assemblyPath, excelPath);
     if (!order.orderFolder) continue;
     const key = order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
+    if (complete) folderHadComplete.set(key, true);
     if (keepHint > 0 && id === keepHint) {
       const prev = keepByFolder.get(key);
       if (prev && prev !== id) victims.push(prev);
@@ -4639,10 +4707,40 @@ function dedupePartBomsByOrderFolder(
       victims.push(id);
     }
   }
+  if (hasComplete) {
+    for (const [folderKey, keepId] of keepByFolder) {
+      if (!folderHadComplete.get(folderKey)) continue;
+      db.run(`UPDATE bom_exports SET workflow_complete = 1 WHERE id = ?`, [keepId]);
+    }
+  }
   for (const id of victims) {
     deleteBomExportCascade(db, id);
   }
   return victims.length;
+}
+
+function listPartBomExportIdsInOrderFolder(
+  db: SqlJsDatabase,
+  orderFolder: string,
+): number[] {
+  const key = orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
+  if (!key) return [];
+  const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
+  const res = db.exec(
+    `SELECT id, assembly_path, excel_path
+     FROM bom_exports
+     WHERE lower(export_type) = lower('${typeKey}')`,
+  );
+  if (!res.length) return [];
+  const ids: number[] = [];
+  for (const row of res[0].values) {
+    const id = Number(row[0] ?? 0);
+    const order = orderFolderMeta(String(row[1] ?? ""), String(row[2] ?? ""));
+    if (!order.orderFolder) continue;
+    if (order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase() !== key) continue;
+    if (id > 0) ids.push(id);
+  }
+  return ids;
 }
 
 function sortPartBomExportRows(rows: PartBomExportListRow[]): PartBomExportListRow[] {
@@ -4833,11 +4931,34 @@ ipcMain.handle(
           workflowComplete ? 1 : 0,
           exportId,
         ]);
+        const header = db.exec(
+          `SELECT assembly_path, excel_path FROM bom_exports WHERE id = ${exportId} LIMIT 1`,
+        );
+        const headerAsm = String(header[0]?.values?.[0]?.[0] ?? assemblyPath);
+        const headerExcel = String(header[0]?.values?.[0]?.[1] ?? excelPath);
+        const order = orderFolderMeta(headerAsm, headerExcel);
+        let changed = 1;
+        if (order.orderFolder) {
+          for (const id of listPartBomExportIdsInOrderFolder(db, order.orderFolder)) {
+            if (id === exportId) continue;
+            db.run(`UPDATE bom_exports SET workflow_complete = ? WHERE id = ?`, [
+              workflowComplete ? 1 : 0,
+              id,
+            ]);
+            changed += 1;
+          }
+        }
         await persistSqliteDatabase(db, dbPath);
         return {
           success: true,
-          message: workflowComplete ? "已勾选为完成" : "已取消完成",
-          changed: 1,
+          message: workflowComplete
+            ? changed > 1
+              ? `已勾选为完成（同订单共 ${changed} 张）`
+              : "已勾选为完成"
+            : changed > 1
+              ? `已取消完成（同订单共 ${changed} 张）`
+              : "已取消完成",
+          changed,
           exportId,
           workflowComplete,
         };
@@ -4964,7 +5085,7 @@ ipcMain.handle(
             partName: row.partName,
             categoryGroup: row.categoryGroup,
             totalQuantity: row.totalQuantity,
-            dimension: [...row._dims].join(" / "),
+            dimension: [...row._dims].sort(compareSpecDimension).join(" / "),
             sources: row.sources.sort(
               (a, b) =>
                 a.assemblyDisplayName.localeCompare(b.assemblyDisplayName, "zh-CN") ||
@@ -4975,6 +5096,7 @@ ipcMain.handle(
         rows.sort(
           (a, b) =>
             productionCategoryRank(a.categoryGroup) - productionCategoryRank(b.categoryGroup) ||
+            compareSpecDimension(a.dimension, b.dimension) ||
             a.partName.localeCompare(b.partName, "zh-CN"),
         );
 
@@ -4998,6 +5120,209 @@ ipcMain.handle(
               ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种零件`
               : scopedIncompleteCount > 0
                 ? "未完成订单表中尚无零件明细"
+                : "没有未完成且带订单/项目的零件 BOM 表",
+          dbPath,
+          incompleteExportCount: scopedIncompleteCount,
+          rows,
+        };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+        dbPath,
+        incompleteExportCount: 0,
+        rows: [],
+      };
+    }
+  },
+);
+
+ipcMain.handle(
+  "bom-workflow:aggregate-incomplete-machines",
+  async (
+    _e,
+    payload?: {
+      dbPath?: string;
+      machineNameKeyword?: string;
+    },
+  ) => {
+    const dbPath = normalizeDbPath(payload?.dbPath, BOM_WORKFLOW_DEFAULT_DB);
+    const keyword = String(payload?.machineNameKeyword ?? "").trim().toLowerCase();
+    if (!existsSync(dbPath)) {
+      return {
+        success: true,
+        message: "数据库尚不存在",
+        dbPath,
+        incompleteExportCount: 0,
+        rows: [] as PartBomMachineCatalogAggregateRow[],
+      };
+    }
+    try {
+      const db = await openBomWorkflowDb(dbPath);
+      try {
+        const hasComplete = bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete");
+        const hasSection = bomWorkflowColumnExists(db, "section_name");
+        if (!hasSection) {
+          return {
+            success: true,
+            message: "数据库尚无目录分页字段，请先从 Excel 刷新零件 BOM",
+            dbPath,
+            incompleteExportCount: 0,
+            rows: [] as PartBomMachineCatalogAggregateRow[],
+          };
+        }
+        const completeFilter = hasComplete ? "AND COALESCE(e.workflow_complete, 0) = 0" : "";
+
+        const detail = db.exec(
+          `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
+                  i.part_name, i.category_group, i.quantity,
+                  COALESCE(TRIM(i.dimension), '') AS dimension,
+                  COALESCE(TRIM(i.paint_status), '') AS paint_status,
+                  COALESCE(TRIM(i.paint_color), '') AS paint_color
+           FROM bom_export_items i
+           INNER JOIN bom_exports e ON e.id = i.export_id
+           WHERE lower(e.export_type) = lower('${PART_BOM_EXPORT_TYPE.replace(/'/g, "''")}')
+             ${completeFilter}
+             AND TRIM(COALESCE(i.section_name, '')) = '目录'
+           ORDER BY i.part_name COLLATE NOCASE, e.id`,
+        );
+
+        // 无独立「目录」行时：从零件行的 section_name（整机分段名）推导
+        const fallbackDetail =
+          detail.length && detail[0].values.length
+            ? null
+            : db.exec(
+                `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
+                        TRIM(i.section_name) AS machine_name,
+                        '目录' AS category_group,
+                        1 AS quantity,
+                        '' AS dimension,
+                        '' AS paint_status,
+                        '' AS paint_color
+                 FROM bom_export_items i
+                 INNER JOIN bom_exports e ON e.id = i.export_id
+                 WHERE lower(e.export_type) = lower('${PART_BOM_EXPORT_TYPE.replace(/'/g, "''")}')
+                   ${completeFilter}
+                   AND TRIM(COALESCE(i.section_name, '')) NOT IN ('', '目录', '零件BOM', '全部')
+                   AND TRIM(i.section_name) NOT LIKE '子机_%'
+                 GROUP BY e.id, e.assembly_path, e.assembly_display_name, e.excel_path, TRIM(i.section_name)
+                 ORDER BY machine_name COLLATE NOCASE, e.id`,
+              );
+
+        const sourceDetail = fallbackDetail ?? detail;
+
+        type AggBucket = PartBomMachineCatalogAggregateRow & {
+          _dims: Set<string>;
+          _paints: Set<string>;
+          _colors: Set<string>;
+        };
+        const agg = new Map<string, AggBucket>();
+        if (sourceDetail.length) {
+          for (const row of sourceDetail[0].values) {
+            const v = row as unknown[];
+            const exportId = Number(v[0] ?? 0);
+            const assemblyPath = String(v[1] ?? "");
+            const assemblyDisplayName =
+              String(v[2] ?? "").trim() || pathLeafNameLocal(assemblyPath);
+            const excelPath = String(v[3] ?? "");
+            const machineName = String(v[4] ?? "").trim();
+            const categoryGroup = String(v[5] ?? "").trim() || "目录";
+            const quantity = Number(v[6] ?? 0) || 0;
+            const dimension = String(v[7] ?? "").trim();
+            const paintStatus = String(v[8] ?? "").trim();
+            const paintColor = String(v[9] ?? "").trim();
+            if (!machineName || quantity <= 0) continue;
+            if (keyword && !machineName.toLowerCase().includes(keyword)) continue;
+            const order = orderFolderMeta(assemblyPath, excelPath);
+            if (!order.orderFolder) continue;
+
+            const key = machineName.toLowerCase();
+            let bucket = agg.get(key);
+            if (!bucket) {
+              bucket = {
+                machineName,
+                categoryGroup,
+                totalQuantity: 0,
+                dimension: "",
+                paintStatus: "",
+                paintColor: "",
+                _dims: new Set<string>(),
+                _paints: new Set<string>(),
+                _colors: new Set<string>(),
+                sources: [],
+              };
+              agg.set(key, bucket);
+            }
+            bucket.totalQuantity += quantity;
+            if (dimension) bucket._dims.add(dimension);
+            if (paintStatus) bucket._paints.add(paintStatus);
+            if (paintColor) bucket._colors.add(paintColor);
+            if (categoryGroup && categoryGroup !== "目录") {
+              bucket.categoryGroup = categoryGroup;
+            }
+            const source: PartBomMachineCatalogSource = {
+              exportId,
+              assemblyPath,
+              assemblyDisplayName,
+              excelPath,
+              quantity,
+              orderFolder: order.orderFolder,
+              orderFolderName: order.orderFolderName,
+              categoryGroup,
+              dimension,
+              paintStatus,
+              paintColor,
+            };
+            const existingSrc = bucket.sources.find((s) => s.exportId === exportId);
+            if (existingSrc) {
+              existingSrc.quantity += quantity;
+            } else {
+              bucket.sources.push(source);
+            }
+          }
+        }
+
+        const rows = [...agg.values()].map((row) => ({
+          machineName: row.machineName,
+          categoryGroup: row.categoryGroup,
+          totalQuantity: row.totalQuantity,
+          dimension: [...row._dims].join(" / "),
+          paintStatus: [...row._paints].join(" / "),
+          paintColor: [...row._colors].join(" / "),
+          sources: row.sources.sort(
+            (a, b) =>
+              String(a.orderFolderName || "").localeCompare(String(b.orderFolderName || ""), "zh-CN") ||
+              a.assemblyDisplayName.localeCompare(b.assemblyDisplayName, "zh-CN"),
+          ),
+        }));
+        rows.sort((a, b) => a.machineName.localeCompare(b.machineName, "zh-CN"));
+
+        const scopedIncomplete = db.exec(
+          `SELECT e.id, e.assembly_path, e.excel_path FROM bom_exports e
+           WHERE lower(e.export_type) = lower('${PART_BOM_EXPORT_TYPE.replace(/'/g, "''")}')
+           ${completeFilter}`,
+        );
+        let scopedIncompleteCount = 0;
+        if (scopedIncomplete.length) {
+          for (const row of scopedIncomplete[0].values) {
+            const order = orderFolderMeta(String(row[1] ?? ""), String(row[2] ?? ""));
+            if (order.orderFolder) scopedIncompleteCount += 1;
+          }
+        }
+
+        const usedFallback = Boolean(fallbackDetail);
+        return {
+          success: true,
+          message:
+            rows.length > 0
+              ? usedFallback
+                ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机（由分段名推导；重新从 Excel 同步可写入目录套数）`
+                : `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机`
+              : scopedIncompleteCount > 0
+                ? "未完成订单表中尚无整机分段（零件行无 section_name，且无目录页）"
                 : "没有未完成且带订单/项目的零件 BOM 表",
           dbPath,
           incompleteExportCount: scopedIncompleteCount,
@@ -5501,10 +5826,7 @@ ipcMain.handle("window:openDetached", (_e, payload: unknown) => {
   if (o.autoReview === true || o.autoReview === "1") {
     extraQuery.autoReview = "1";
   }
-  const hallTab = String(o.hallTab ?? "").trim();
-  if (hallTab === "tables" || hallTab === "material") {
-    extraQuery.hallTab = hallTab;
-  }
+  fillDetachedHallExtraQuery(o, extraQuery);
   const mode = parseDetachedWindowMode(o.mode);
   openDetachedWindow(tab, extraQuery, undefined, mode ? { mode } : undefined);
 });
@@ -5520,10 +5842,7 @@ ipcMain.handle("window:openDetachedPopup", (_e, payload: unknown) => {
   if (o.autoReview === true || o.autoReview === "1") {
     extraQuery.autoReview = "1";
   }
-  const hallTab = String(o.hallTab ?? "").trim();
-  if (hallTab === "tables" || hallTab === "material") {
-    extraQuery.hallTab = hallTab;
-  }
+  fillDetachedHallExtraQuery(o, extraQuery);
   openDetachedPopup(tab, extraQuery);
 });
 

@@ -28,6 +28,78 @@ function Test-TcpPortListening {
     }
 }
 
+function Stop-PreviousStack {
+    # 本次 t.ps1 自带 kill：清掉上次留下的 dev / 隧道 / watcher，再干净启动。
+    # 不杀当前进程；不碰 SolidWorks / 无关 node。
+    $selfPid = $PID
+    $rootHint = $PSScriptRoot
+    $killed = New-Object System.Collections.Generic.List[string]
+
+    function Stop-PidSafe {
+        param([int]$ProcessId, [string]$Label)
+        if ($ProcessId -le 0 -or $ProcessId -eq $selfPid) { return }
+        try {
+            Stop-Process -Id $ProcessId -Force -ErrorAction Stop
+            $killed.Add("${Label}:${ProcessId}")
+        } catch {}
+    }
+
+    Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
+        $cmd = [string]$_.CommandLine
+        if (-not $cmd) { return }
+        if ($cmd -like '*bom-tunnel-watcher.ps1*' -or
+            ($cmd -like '*bom-tunnel.ps1*' -and $cmd -notlike '*bom-tunnel-watcher*') -or
+            ($cmd -like '*\t.ps1*' -or $cmd -like '*/t.ps1*' -or $cmd -like '* t.ps1*')) {
+            # 别杀正在跑本脚本的外壳
+            if ([int]$_.ProcessId -eq $selfPid) { return }
+            if ($cmd -like "*$rootHint*" -or $cmd -like '*my_typescript*t.ps1*' -or $cmd -like '*bom-tunnel*') {
+                Stop-PidSafe -ProcessId ([int]$_.ProcessId) -Label 'powershell'
+            }
+        }
+    }
+
+    foreach ($name in @('mefrpc', 'frpc', 'cloudflared', 'ngrok')) {
+        Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object {
+            Stop-PidSafe -ProcessId $_.Id -Label $name
+        }
+    }
+
+    Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
+        $cmd = [string]$_.CommandLine
+        if (-not $cmd) { return }
+        if ($cmd -like "*$rootHint*" -or
+            $cmd -like '*my_typescript*' -or
+            $cmd -like '*chat-proxy.mjs*' -or
+            ($cmd -like '*vite*' -and $cmd -like '*my_typescript*')) {
+            Stop-PidSafe -ProcessId ([int]$_.ProcessId) -Label 'node'
+        }
+    }
+
+    Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
+        $cmd = [string]$_.CommandLine
+        if ($cmd -and ($cmd -like '*dev:all*' -or ($cmd -like '*npm*' -and $cmd -like "*$rootHint*"))) {
+            Stop-PidSafe -ProcessId ([int]$_.ProcessId) -Label 'cmd'
+        }
+    }
+
+    # 释放常见开发端口（dev:all 里也会 kill 8787，这里提前清干净）
+    foreach ($port in @(8787, 5173)) {
+        try {
+            $conns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+            foreach ($c in $conns) {
+                Stop-PidSafe -ProcessId ([int]$c.OwningProcess) -Label "port$port"
+            }
+        } catch {}
+    }
+
+    if ($killed.Count -gt 0) {
+        Write-Host ("已清理旧进程: {0}" -f ($killed -join ', ')) -ForegroundColor Yellow
+        Start-Sleep -Seconds 1
+    } else {
+        Write-Host "无旧进程需要清理。" -ForegroundColor DarkGray
+    }
+}
+
 Write-Host @"
 一体化启动（同一终端）：
   • LLM 代理 chat-proxy → http://127.0.0.1:<PORT>/api/chat（PORT 见 .env.local，默认 8787）
@@ -35,10 +107,13 @@ Write-Host @"
   • SolidWorks 插件 HTTP → http://127.0.0.1:8789/（供「插件日志」等；须先启动 SolidWorks 并加载插件）
   • CAXA 命令桥 → http://127.0.0.1:8791/（须先在 CAXA 中 CRXLOAD mycaxa.crx，见「CAXA 命令」页）
   • Vite + Electron 桌面窗（勿单独用浏览器开 localhost，除非 npm run dev:web+sw）
-需 .env.local 中 DEEPSEEK_*；若 8787 被占用会先执行 kill-port。
+需 .env.local 中 DEEPSEEK_*；启动前会 kill 上次的 dev/隧道/watcher。
 chat-proxy 使用 node --watch：改 server/*.mjs 后会自动重启（进行中的对话请求可能中断）。
 首次 Python：在 my_python 目录执行 .\setup_venv.ps1（创建 .venv 并安装 requirements.txt）。
 "@ -ForegroundColor Cyan
+
+Write-Host "清理上次残留进程..." -ForegroundColor Cyan
+Stop-PreviousStack
 
 function Test-CaxaBridgePort {
     param([int]$Port = 8791)
@@ -74,38 +149,46 @@ Write-Host "dev:all 已启动 PID=$($devProc.Id)。" -ForegroundColor DarkGray
 # ----------------------------------------------------------------------------
 # 装配体 BOM 公网隧道(由 .gitignore 中标注的 bom-tunnel.config.json 提供配置)
 # ----------------------------------------------------------------------------
-& "$PSScriptRoot\bom-tunnel.ps1"
+# 若杀毒/索引短暂锁 .ps1，重试即可（启动前已 kill 旧实例）。
+$bomTunnelPs1 = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.ps1"
+$maxAttempts = 8
+for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+    try {
+        & $bomTunnelPs1
+        break
+    } catch {
+        $msg = [string]$_.Exception.Message
+        $sharing = $msg -match '正由另一进程使用|being used by another process|Sharing violation'
+        if ($sharing -and (Test-Path -LiteralPath $bomTunnelPs1) -and $attempt -lt $maxAttempts) {
+            Write-Host "bom-tunnel.ps1 暂时被占用，重试 $attempt/$maxAttempts ..." -ForegroundColor Yellow
+            Start-Sleep -Milliseconds (400 * $attempt)
+            continue
+        }
+        throw
+    }
+}
 
 # ----------------------------------------------------------------------------
 # 隧道守护(独立 PowerShell 进程跑,关掉此窗口不影响): frpc / cloudflared 死了自动
 # 重新调 bom-tunnel.ps1,完整走完「杀 stale + 拉新 + 抓 URL + 写 Gist」。
 # ----------------------------------------------------------------------------
-$watcherLog = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.log"
+# 注意：不要把 RedirectStandardOutput 指到 bom-tunnel-watcher.log —— watcher 自己
+# 用 Add-Content 写该文件；Start-Process 重定向会独占打开，导致双方都写失败。
+$watcherStdoutLog = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.stdout.log"
 $watcherErrLog = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.err.log"
 $watcherArgs = @(
     "-NoProfile",
     "-ExecutionPolicy", "Bypass",
     "-File", (Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.ps1")
 )
-# 跳过已存在的 watcher
-$existingWatcher = Get-Process -Name "powershell" -ErrorAction SilentlyContinue | Where-Object {
-    try {
-        $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($_.Id)" -ErrorAction SilentlyContinue).CommandLine
-        $cmd -and $cmd -like '*bom-tunnel-watcher.ps1*'
-    } catch { $false }
-}
-if ($existingWatcher) {
-    Write-Host "bom-tunnel-watcher 已在运行 PID=$($existingWatcher.Id -join ','), 跳过启动。" -ForegroundColor DarkGray
-} else {
-    $watcherProc = Start-Process -FilePath "powershell.exe" `
-        -ArgumentList $watcherArgs `
-        -WorkingDirectory $PSScriptRoot `
-        -WindowStyle Hidden `
-        -RedirectStandardOutput $watcherLog `
-        -RedirectStandardError  $watcherErrLog `
-        -PassThru
-    Write-Host "bom-tunnel-watcher 已启动 PID=$($watcherProc.Id)（独立进程,关此窗口不影响）。" -ForegroundColor DarkGray
-}
+$watcherProc = Start-Process -FilePath "powershell.exe" `
+    -ArgumentList $watcherArgs `
+    -WorkingDirectory $PSScriptRoot `
+    -WindowStyle Hidden `
+    -RedirectStandardOutput $watcherStdoutLog `
+    -RedirectStandardError  $watcherErrLog `
+    -PassThru
+Write-Host "bom-tunnel-watcher 已启动 PID=$($watcherProc.Id)（独立进程,关此窗口不影响）。" -ForegroundColor DarkGray
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green

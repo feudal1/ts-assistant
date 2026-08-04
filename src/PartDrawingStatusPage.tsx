@@ -233,6 +233,7 @@ export default function PartDrawingStatusPage() {
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState("");
+  const [nameFilter, setNameFilter] = useState("");
   const [markedOnlyFilter, setMarkedOnlyFilter] = useState(false);
   /** 与 filteredRows 下标对应，点行在 SolidWorks 中选中该 BOM 零件 */
   const [activeRowIndex, setActiveRowIndex] = useState<number | null>(null);
@@ -468,7 +469,7 @@ export default function PartDrawingStatusPage() {
 
   useEffect(() => {
     setActiveRowIndex(null);
-  }, [typeFilter, markedOnlyFilter, rows]);
+  }, [typeFilter, nameFilter, markedOnlyFilter, rows]);
 
   const typeCountMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -499,8 +500,12 @@ export default function PartDrawingStatusPage() {
     if (markedOnlyFilter) {
       list = list.filter((r) => r.marked === true);
     }
+    const nameQ = nameFilter.trim().toLowerCase();
+    if (nameQ) {
+      list = list.filter((r) => (r.partName ?? "").toLowerCase().includes(nameQ));
+    }
     return list;
-  }, [rows, typeFilter, markedOnlyFilter]);
+  }, [rows, typeFilter, markedOnlyFilter, nameFilter]);
 
   const togglePartMark = useCallback(
     async (r: PartDrawingRow, nextMarked: boolean) => {
@@ -1544,12 +1549,23 @@ export default function PartDrawingStatusPage() {
       </header>
 
       <section className="detail-panel" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-        <div className="asm-toolbar" style={{ flexShrink: 0 }}>
+        <div className="asm-toolbar" style={{ flexShrink: 0, gap: 12, flexWrap: "wrap" }}>
           <span className="toolbar-muted">
             装配体：<strong>{assemblyPath ? assemblyPath : "—"}</strong>
           </span>
           <span className="toolbar-muted">更新时间：{updatedLabel}</span>
           <span className="toolbar-muted">{bridgeHint}</span>
+          {rows.length > 0 ? (
+            <input
+              type="text"
+              className="form-input"
+              placeholder="搜索零件名称…"
+              value={nameFilter}
+              onChange={(e) => setNameFilter(e.target.value)}
+              title="按零件名称模糊筛选（不区分大小写）"
+              style={{ minWidth: 180, maxWidth: 280, padding: "4px 8px" }}
+            />
+          ) : null}
           {rows.length > 0 ? (
             <span className="toolbar-muted" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <span
@@ -1568,6 +1584,7 @@ export default function PartDrawingStatusPage() {
                 title={typeFilter === "" ? "当前显示全部" : "点击查看全部"}
               >
                 全部 {rows.length}
+                {filteredRows.length !== rows.length ? ` · 显示 ${filteredRows.length}` : ""}
               </span>
               {typeOptions.filter(Boolean).map((opt) => {
                 const count = typeCountMap.get(opt) ?? 0;
@@ -1633,7 +1650,9 @@ export default function PartDrawingStatusPage() {
                 {filteredRows.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="toolbar-muted" style={{ padding: "16px 12px" }}>
-                      暂无数据。请在 SolidWorks 中打开已保存的装配体后，点击「刷新模型」。
+                      {rows.length === 0
+                        ? "暂无数据。请在 SolidWorks 中打开已保存的装配体后，点击「刷新模型」。"
+                        : "当前筛选无匹配零件，可清空名称搜索或切换类型筛选。"}
                     </td>
                   </tr>
                 ) : (

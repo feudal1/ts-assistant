@@ -29,7 +29,16 @@ $graceSec   = 60   # 调起 bom-tunnel.ps1 后给它完成启动的宽限
 function Write-WatcherLog {
     param([string]$Message)
     $line = "[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
-    Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8
+    for ($i = 1; $i -le 5; $i++) {
+        try {
+            Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 -ErrorAction Stop
+            break
+        } catch {
+            # 偶发与外部读日志/杀毒争用；短暂退避后重试
+            if ($i -ge 5) { break }
+            Start-Sleep -Milliseconds (50 * $i)
+        }
+    }
     try { Write-Host $line } catch {}
 }
 

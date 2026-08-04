@@ -6,6 +6,7 @@ import type {
   BomWorkflowUpdateResult,
   PartBomExportListResult,
   PartBomMaterialAggregateResult,
+  PartBomMachineCatalogAggregateResult,
 } from "./bomWorkflowTypes";
 import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateIsCutResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
 import type {
@@ -405,14 +406,26 @@ export interface ElectronApi {
     options?: {
       autoReview?: boolean;
       mode?: "float" | "popup";
-      /** 流程大厅子页：tables | material */
+      /** 流程大厅子页：tables | material | catalog | partBom */
       hallTab?: string;
+      /** hallTab=partBom 时打开指定订单零件 BOM */
+      excelPath?: string;
+      assemblyPath?: string;
+      orderFolderName?: string;
+      exportType?: string;
     },
   ) => Promise<void>;
   /** 浮游球点击：打开对应页的系统标题栏弹窗 */
   openDetachedPopup: (
     initialTab: string,
-    options?: { autoReview?: boolean; hallTab?: string },
+    options?: {
+      autoReview?: boolean;
+      hallTab?: string;
+      excelPath?: string;
+      assemblyPath?: string;
+      orderFolderName?: string;
+      exportType?: string;
+    },
   ) => Promise<void>;
   /** 附属窗口：展开面板 ↔ 桌面圆球浮窗（可选传入收起前的 bounds） */
   setDetachedWindowOrbMode: (
@@ -546,6 +559,11 @@ export interface ElectronApi {
     dbPath?: string;
     partNameKeyword?: string;
   }) => Promise<PartBomMaterialAggregateResult>;
+  /** 整机目录：汇总未完成零件 BOM「目录」页整机，并反查订单来源 */
+  aggregateIncompleteMachineCatalog: (options?: {
+    dbPath?: string;
+    machineNameKeyword?: string;
+  }) => Promise<PartBomMachineCatalogAggregateResult>;
   /** 待做任务 SQLite（默认 E:\\my_data\\todo_tasks.db） */
   listTodoTasks: (options?: { dbPath?: string }) => Promise<TodoTasksDbListResult>;
   saveAllTodoTasks: (options: {

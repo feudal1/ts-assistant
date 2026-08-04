@@ -11,3 +11,11 @@ Error: connect ECONNREFUSED 127.0.0.1:8787
 17:17:00 [vite] http proxy error: /api/bom-tunnel-status
 Error: connect ECONNREFUSED 127.0.0.1:8787
     at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1705:16)
+17:45:58 [vite] http proxy error: /api/access-info
+Error: connect ECONNREFUSED 127.0.0.1:8787
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1705:16)
+17:45:58 [vite] http proxy error: /api/bom-tunnel-status
+Error: connect ECONNREFUSED 127.0.0.1:8787
+    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1705:16)
+18:07:04 [vite] [vite] /api/sw-plugin-log ‰ª£ÁêÜÂ∑≤Êñ≠ÂºÄ ‚Üê 127.0.0.1:8789 (connect ECONNREFUSED 127.0.0.1:8789)
+¥ÌŒÛ: √ª”–’“µΩΩ¯≥Ã "12316"°£

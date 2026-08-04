@@ -529,7 +529,15 @@ $mefrpExe = Resolve-MefrpExecutable -ExplicitPath (Get-ConfigString -Config $cfg
 $mefrpToken = Get-ConfigString -Config $cfg -Name "mefrpToken"
 $mefrpTunnelId = Get-ConfigString -Config $cfg -Name "mefrpTunnelId"
 $mefrpPublicUrl = Get-ConfigString -Config $cfg -Name "mefrpPublicUrl"
-$mefrpConfigPath = Resolve-MefrpConfigPath -ExplicitPath (Get-ConfigString -Config $cfg -Name "mefrpConfigPath")
+# mefrpConfigPath 显式留空 + 已有 token/tunnelId → 用快捷启动 (-t/-p)，勿自动捡 mefrp-next.json
+$mefrpConfigPathRaw = Get-ConfigString -Config $cfg -Name "mefrpConfigPath"
+if ($mefrpConfigPathRaw) {
+    $mefrpConfigPath = Resolve-MefrpConfigPath -ExplicitPath $mefrpConfigPathRaw
+} elseif ($mefrpToken -and $mefrpTunnelId) {
+    $mefrpConfigPath = $null
+} else {
+    $mefrpConfigPath = Resolve-MefrpConfigPath -ExplicitPath ""
+}
 # kick API 需要「访问密钥」(Bearer)，与快捷启动用的 frpToken(-t) 不同；优先 mefrpApiToken
 $mefrpApiToken = Get-ConfigString -Config $cfg -Name "mefrpApiToken"
 if (-not $mefrpApiToken) { $mefrpApiToken = $mefrpToken }
