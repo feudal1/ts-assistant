@@ -274,6 +274,7 @@ async function queryAssemblyBomDetailViaChatProxy(
   assemblyPath: string,
   preferredExcelPath?: string,
   preferredExportType?: string,
+  options?: { skipAutoExcelRefresh?: boolean },
 ): Promise<BomWorkflowQueryResult | null> {
   if (typeof window === "undefined") return null;
   try {
@@ -281,6 +282,7 @@ async function queryAssemblyBomDetailViaChatProxy(
     u.searchParams.set("assemblyPath", assemblyPath);
     if (preferredExcelPath) u.searchParams.set("paintExcelPath", preferredExcelPath);
     if (preferredExportType) u.searchParams.set("paintExportType", preferredExportType);
+    if (options?.skipAutoExcelRefresh) u.searchParams.set("skipAutoExcelRefresh", "1");
     const res = await fetch(u.toString());
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -309,6 +311,79 @@ async function queryAssemblyBomDetailViaChatProxy(
   } catch {
     return null;
   }
+}
+
+/**
+ * 只读 bom_workflow.db 中的零件 BOM 明细（不自动从 Excel 导入）。
+ * Electron 优先按 excelPath；否则走 chat-proxy /api/assembly-bom-detail。
+ */
+export async function loadPartBomOrderFromDb(options: {
+  excelPath: string;
+  assemblyPath?: string;
+  exportType?: string;
+}): Promise<BomWorkflowQueryResult> {
+  const excelPath = String(options.excelPath ?? "").trim();
+  const assemblyPath = String(options.assemblyPath ?? "").trim();
+  const exportType =
+    String(options.exportType ?? "").trim() || "喷漆单位零件BOM";
+
+  const api = getElectronApi();
+  if (api?.queryBomWorkflowByExcel && excelPath) {
+    try {
+      const byExcel = await api.queryBomWorkflowByExcel({ excelPath });
+      if (byExcel.success !== false && (byExcel.items?.length ?? 0) > 0) {
+        return byExcel;
+      }
+      // 库中无该 Excel 记录时，再按装配体查（仍不读 Excel）
+      if (assemblyPath && api.queryBomWorkflowByAssembly) {
+        const byAsm = await api.queryBomWorkflowByAssembly({
+          assemblyPath,
+          exportType,
+        });
+        if (byAsm.success !== false && (byAsm.items?.length ?? 0) > 0) {
+          return byAsm;
+        }
+      }
+      if (byExcel.success !== false) {
+        return {
+          ...byExcel,
+          message:
+            byExcel.message ||
+            "数据库中尚无该订单零件 BOM 明细（未自动读 Excel）",
+        };
+      }
+    } catch {
+      // 回退 chat-proxy
+    }
+  }
+
+  if (assemblyPath) {
+    const fromProxy = await queryAssemblyBomDetailViaChatProxy(
+      assemblyPath,
+      excelPath || undefined,
+      exportType,
+      { skipAutoExcelRefresh: true },
+    );
+    if (fromProxy) {
+      return {
+        ...fromProxy,
+        message:
+          fromProxy.message ||
+          ((fromProxy.items?.length ?? 0) > 0
+            ? `共 ${fromProxy.items!.length} 条零件`
+            : "数据库中尚无该订单零件 BOM 明细"),
+      };
+    }
+  }
+
+  return {
+    success: false,
+    message: assemblyPath
+      ? "无法读取 BOM 数据库（chat-proxy / Electron 均不可用）"
+      : "缺少装配体路径，无法查询 BOM 数据库",
+    export: null,
+    items: [],
+  };
 }
 
 async function syncAssemblyBomFromExcelViaChatProxy(options: {

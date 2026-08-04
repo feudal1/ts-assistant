@@ -68,6 +68,7 @@ import {
   listPartBomExports,
   setExportWorkflowComplete,
   aggregateIncompletePartBom,
+  aggregateIncompleteMachineCatalog,
 } from "./partBomMaterialPrep.mjs";
 import { ensureCadBridge, ensureSwBridge } from "./ensurePluginBridge.mjs";
 import {
@@ -4282,7 +4283,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-material-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4873,12 +4874,30 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
+  if (req.method === "GET" && pathname === "/api/part-bom-machine-catalog-aggregate") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const machineNameKeyword = String(u.searchParams.get("machineNameKeyword") ?? "").trim();
+      const result = await aggregateIncompleteMachineCatalog({ machineNameKeyword });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        rows: [],
+      });
+    }
+    return;
+  }
   if (req.method === "GET" && pathname === "/api/assembly-bom-detail") {
     try {
       const u = new URL(req.url || "", "http://127.0.0.1");
       const assemblyPath = String(u.searchParams.get("assemblyPath") ?? "").trim();
       const paintExcelPath = String(u.searchParams.get("paintExcelPath") ?? "").trim();
       const paintExportType = String(u.searchParams.get("paintExportType") ?? "").trim();
+      const skipAutoExcelRefresh =
+        u.searchParams.get("skipAutoExcelRefresh") === "1" ||
+        u.searchParams.get("skipAutoExcelRefresh") === "true";
       if (!assemblyPath) {
         json(res, 400, { success: false, message: "缺少 assemblyPath", items: [], partFileRows: [] });
         return;
@@ -4887,6 +4906,7 @@ const server = createServer(async (req, res) => {
         assemblyPath,
         preferredExcelPath: paintExcelPath || undefined,
         preferredExportType: paintExportType || undefined,
+        skipAutoExcelRefresh,
       });
       json(res, 200, result);
     } catch (err) {

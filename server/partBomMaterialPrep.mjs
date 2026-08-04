@@ -41,6 +41,27 @@ function productionCategoryRank(categoryGroup) {
   return idx >= 0 ? idx : PRODUCTION_CATEGORY_ORDER.length;
 }
 
+/** 规格/展开尺寸：按数字分量升序，空尺寸靠后（如 8x200x500） */
+function compareSpecDimension(a, b) {
+  const da = String(a ?? "").trim();
+  const db = String(b ?? "").trim();
+  if (!da && !db) return 0;
+  if (!da) return 1;
+  if (!db) return -1;
+  const numsA = da.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const numsB = db.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const n = Math.max(numsA.length, numsB.length);
+  for (let i = 0; i < n; i++) {
+    const xa = numsA[i];
+    const xb = numsB[i];
+    if (xa === undefined && xb === undefined) break;
+    if (xa === undefined) return -1;
+    if (xb === undefined) return 1;
+    if (xa !== xb) return xa - xb;
+  }
+  return da.localeCompare(db, "zh-CN", { numeric: true, sensitivity: "base" });
+}
+
 let _SQL = null;
 async function loadSqlJs() {
   if (_SQL) return _SQL;
@@ -74,6 +95,102 @@ function ensureSchema(db) {
       /* ignore */
     }
   }
+  return repairDuplicateBomExportIds(db);
+}
+
+/**
+ * 无主键时可能出现同 id 多行（如 6.13 与 8.9吴卫平 都是 178）。
+ * 保留最小 rowid 的原 id，其余改成新 id，并尽量重建 PRIMARY KEY。
+ * @returns {boolean} 是否改写了库内容（调用方应 persist）
+ */
+function repairDuplicateBomExportIds(db) {
+  let changed = false;
+  try {
+    const nullIds = db.exec(
+      `SELECT COUNT(*) FROM bom_exports WHERE id IS NULL OR id = 0`,
+    );
+    if (Number(nullIds[0]?.values?.[0]?.[0] ?? 0) > 0) {
+      db.run(`UPDATE bom_exports SET id = rowid WHERE id IS NULL OR id = 0`);
+      changed = true;
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    const dups = db.exec(`
+      SELECT id FROM bom_exports
+      WHERE id IS NOT NULL AND id > 0
+      GROUP BY id HAVING COUNT(*) > 1
+    `);
+    if (dups.length && dups[0].values.length) {
+      let nextId = Number(
+        db.exec(`SELECT IFNULL(MAX(id), 0) FROM bom_exports`)[0]?.values?.[0]?.[0] ?? 0,
+      );
+      for (const row of dups[0].values) {
+        const badId = Number(row[0] ?? 0);
+        if (badId <= 0) continue;
+        const rows = db.exec(
+          `SELECT rowid FROM bom_exports WHERE id = ${badId} ORDER BY rowid ASC`,
+        );
+        if (!rows.length || rows[0].values.length < 2) continue;
+        for (let i = 1; i < rows[0].values.length; i++) {
+          const rid = Number(rows[0].values[i][0] ?? 0);
+          if (rid <= 0) continue;
+          nextId += 1;
+          db.run(`UPDATE bom_exports SET id = ${nextId} WHERE rowid = ${rid}`);
+          changed = true;
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    const info = db.exec(`PRAGMA table_info(bom_exports)`);
+    if (!info.length) return changed;
+    const idCol = info[0].values.find((r) => String(r[1]) === "id");
+    const isPk = idCol && Number(idCol[5] ?? 0) === 1;
+    if (isPk) return changed;
+    const hasComplete = info[0].values.some((r) => String(r[1]) === "workflow_complete");
+    db.run(`
+      CREATE TABLE bom_exports__pk_fix (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        assembly_path TEXT NOT NULL,
+        export_type TEXT NOT NULL,
+        excel_path TEXT NOT NULL,
+        assembly_display_name TEXT,
+        exported_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        ${hasComplete ? ", workflow_complete INTEGER NOT NULL DEFAULT 0" : ""}
+      );
+    `);
+    if (hasComplete) {
+      db.run(`
+        INSERT INTO bom_exports__pk_fix
+          (id, assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete)
+        SELECT id, assembly_path, export_type, excel_path, assembly_display_name, exported_at,
+               COALESCE(workflow_complete, 0)
+        FROM bom_exports
+        WHERE id IS NOT NULL AND id > 0
+        ORDER BY id
+      `);
+    } else {
+      db.run(`
+        INSERT INTO bom_exports__pk_fix
+          (id, assembly_path, export_type, excel_path, assembly_display_name, exported_at)
+        SELECT id, assembly_path, export_type, excel_path, assembly_display_name, exported_at
+        FROM bom_exports
+        WHERE id IS NOT NULL AND id > 0
+        ORDER BY id
+      `);
+    }
+    db.run(`DROP TABLE bom_exports`);
+    db.run(`ALTER TABLE bom_exports__pk_fix RENAME TO bom_exports`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_be_excel_path ON bom_exports(excel_path)`);
+    changed = true;
+  } catch {
+    /* ignore */
+  }
+  return changed;
 }
 
 async function openWorkflowDb({ createIfMissing = false } = {}) {
@@ -104,24 +221,32 @@ async function openWorkflowDb({ createIfMissing = false } = {}) {
     return { db, dbPath, missing: false };
   }
   const db = new SQL.Database(buf);
-  ensureSchema(db);
+  const repaired = ensureSchema(db);
+  if (repaired) {
+    try {
+      await persistDb(db, dbPath);
+    } catch {
+      /* ignore */
+    }
+  }
   return { db, dbPath, missing: false };
 }
 
 function resolveExportId(db, { exportIdHint = 0, excelPath = "", assemblyPath = "", exportType = "" } = {}) {
+  // 优先 Excel 路径：避免历史重复 id 误命中其它订单
+  if (excelPath) {
+    const key = excelPath.replace(/'/g, "''");
+    const hit = db.exec(
+      `SELECT id FROM bom_exports WHERE lower(excel_path) = lower('${key}') ORDER BY id DESC LIMIT 1`,
+    );
+    const byExcel = Number(hit[0]?.values?.[0]?.[0] ?? 0);
+    if (byExcel > 0) return byExcel;
+  }
   let exportId = Math.floor(Number(exportIdHint) || 0);
   if (exportId > 0) {
     const hit = db.exec(`SELECT id FROM bom_exports WHERE id = ${exportId} LIMIT 1`);
     if (hit[0]?.values?.length) return exportId;
     exportId = 0;
-  }
-  if (excelPath) {
-    const key = excelPath.replace(/'/g, "''");
-    const hit = db.exec(
-      `SELECT id FROM bom_exports WHERE lower(excel_path) = lower('${key}') LIMIT 1`,
-    );
-    exportId = Number(hit[0]?.values?.[0]?.[0] ?? 0);
-    if (exportId > 0) return exportId;
   }
   if (assemblyPath) {
     const asm = assemblyPath.replace(/'/g, "''");
@@ -225,14 +350,26 @@ function deleteExportCascade(db, exportId) {
   db.run(`DELETE FROM bom_exports WHERE id = ?`, [id]);
 }
 
+function normalizeOrderFolderKey(folder) {
+  return String(folder ?? "")
+    .trim()
+    .replace(/[/\\]+$/, "")
+    .toLowerCase();
+}
+
 /**
- * 同一订单/项目只保留一张零件 BOM：删除同 orderFolder 下较旧的记录（覆盖库内容）。
+ * 同一订单/项目只保留一张零件 BOM：删除同 orderFolder 下较旧的记录。
+ * 若被删记录已勾选完成，把完成态继承到保留的那张，避免「点完成 → 刷新又冒出未完成」。
  * @returns 删除条数
  */
 function dedupePartBomsByOrderFolder(db, { keepExportId = 0 } = {}) {
   const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
+  const hasComplete = tableColumnExists(db, "bom_exports", "workflow_complete");
+  const cols = hasComplete
+    ? "id, assembly_path, excel_path, exported_at, COALESCE(workflow_complete, 0)"
+    : "id, assembly_path, excel_path, exported_at";
   const res = db.exec(
-    `SELECT id, assembly_path, excel_path, exported_at
+    `SELECT ${cols}
      FROM bom_exports
      WHERE lower(export_type) = lower('${typeKey}')
      ORDER BY exported_at DESC, id DESC`,
@@ -241,6 +378,9 @@ function dedupePartBomsByOrderFolder(db, { keepExportId = 0 } = {}) {
 
   /** @type {Map<string, number>} orderFolderLower -> keepId */
   const keepByFolder = new Map();
+  /** @type {Map<string, boolean>} 该订单是否曾有完成勾选 */
+  const folderHadComplete = new Map();
+  /** @type {{ id: number, folderKey: string }[]} */
   const victims = [];
   const keepHint = Math.floor(Number(keepExportId) || 0);
 
@@ -248,27 +388,58 @@ function dedupePartBomsByOrderFolder(db, { keepExportId = 0 } = {}) {
     const id = Number(row[0] ?? 0);
     const assemblyPath = String(row[1] ?? "");
     const excelPath = String(row[2] ?? "");
+    const complete = hasComplete ? Number(row[4] ?? 0) !== 0 : false;
     const order = orderFolderMeta(assemblyPath, excelPath);
     if (!order.orderFolder) continue;
-    const key = order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
+    const key = normalizeOrderFolderKey(order.orderFolder);
+    if (complete) folderHadComplete.set(key, true);
     if (keepHint > 0 && id === keepHint) {
       // 强制保留当前写入的 id；若该项目此前已有 keep，则旧 keep 改列为 victim
       const prev = keepByFolder.get(key);
-      if (prev && prev !== id) victims.push(prev);
+      if (prev && prev !== id) victims.push({ id: prev, folderKey: key });
       keepByFolder.set(key, id);
       continue;
     }
     if (!keepByFolder.has(key)) {
       keepByFolder.set(key, id);
     } else if (keepByFolder.get(key) !== id) {
-      victims.push(id);
+      victims.push({ id, folderKey: key });
     }
   }
 
-  for (const id of victims) {
+  if (hasComplete) {
+    for (const [folderKey, keepId] of keepByFolder) {
+      if (!folderHadComplete.get(folderKey)) continue;
+      db.run(`UPDATE bom_exports SET workflow_complete = 1 WHERE id = ?`, [keepId]);
+    }
+  }
+
+  for (const { id } of victims) {
     deleteExportCascade(db, id);
   }
   return victims.length;
+}
+
+/** 列出同订单/项目下全部零件 BOM 导出 id（用于整单勾选完成） */
+function listPartBomExportIdsInOrderFolder(db, orderFolder) {
+  const key = normalizeOrderFolderKey(orderFolder);
+  if (!key) return [];
+  const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
+  const res = db.exec(
+    `SELECT id, assembly_path, excel_path
+     FROM bom_exports
+     WHERE lower(export_type) = lower('${typeKey}')`,
+  );
+  if (!res.length) return [];
+  const ids = [];
+  for (const row of res[0].values) {
+    const id = Number(row[0] ?? 0);
+    const order = orderFolderMeta(String(row[1] ?? ""), String(row[2] ?? ""));
+    if (!order.orderFolder) continue;
+    if (normalizeOrderFolderKey(order.orderFolder) !== key) continue;
+    if (id > 0) ids.push(id);
+  }
+  return ids;
 }
 
 function sortPartBomExportRows(rows) {
@@ -349,21 +520,29 @@ export async function listPartBomExports(options = {}) {
   const includeCompleted = options.includeCompleted !== false;
   const history = await readPartBomExportHistoryEntries();
 
-  // 导出历史有、库里没有：自动从 Excel 补入库（最多 8 张）
+  // 导出历史有、库里没有：自动从 Excel 补入库。
+  // 同订单已有零件 BOM 时不再补其它装配体，否则会顶掉刚勾选的完成态。
   if (history.length) {
     const openedProbe = await openWorkflowDb();
     const known = new Set();
+    const knownOrderFolders = new Set();
     if (openedProbe.db) {
       try {
         const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
         const res = openedProbe.db.exec(
-          `SELECT lower(excel_path), lower(assembly_path) FROM bom_exports
+          `SELECT excel_path, assembly_path FROM bom_exports
            WHERE lower(export_type) = lower('${typeKey}')`,
         );
         if (res.length) {
           for (const row of res[0].values) {
-            known.add(String(row[0] ?? ""));
-            known.add(String(row[1] ?? ""));
+            const excelPath = String(row[0] ?? "");
+            const assemblyPath = String(row[1] ?? "");
+            known.add(excelPath.toLowerCase());
+            known.add(assemblyPath.toLowerCase());
+            const order = orderFolderMeta(assemblyPath, excelPath);
+            if (order.orderFolder) {
+              knownOrderFolders.add(normalizeOrderFolderKey(order.orderFolder));
+            }
           }
         }
       } finally {
@@ -382,6 +561,8 @@ export async function listPartBomExports(options = {}) {
       if (known.has(excelKey) || known.has(asmKey)) continue;
       const order = orderFolderMeta(h.assemblyPath, h.excelPath);
       if (!order.orderFolder || !existsSync(h.excelPath)) continue;
+      const folderKey = normalizeOrderFolderKey(order.orderFolder);
+      if (folderKey && knownOrderFolders.has(folderKey)) continue;
       try {
         const sync = await syncAssemblyBomFromExcel({
           assemblyPath: h.assemblyPath,
@@ -392,6 +573,7 @@ export async function listPartBomExports(options = {}) {
         if (sync?.success) {
           known.add(excelKey);
           known.add(asmKey);
+          if (folderKey) knownOrderFolders.add(folderKey);
           repaired += 1;
         }
       } catch {
@@ -601,11 +783,38 @@ export async function setExportWorkflowComplete(options = {}) {
       workflowComplete ? 1 : 0,
       exportId,
     ]);
+
+    // 同订单可能有多张零件 BOM：整单一起勾选/取消，避免勾一张又冒出另一张
+    const header = db.exec(
+      `SELECT assembly_path, excel_path FROM bom_exports WHERE id = ${exportId} LIMIT 1`,
+    );
+    const headerAsm = String(header[0]?.values?.[0]?.[0] ?? assemblyPath);
+    const headerExcel = String(header[0]?.values?.[0]?.[1] ?? excelPath);
+    const order = orderFolderMeta(headerAsm, headerExcel);
+    let changed = 1;
+    if (order.orderFolder) {
+      const siblingIds = listPartBomExportIdsInOrderFolder(db, order.orderFolder);
+      for (const id of siblingIds) {
+        if (id === exportId) continue;
+        db.run(`UPDATE bom_exports SET workflow_complete = ? WHERE id = ?`, [
+          workflowComplete ? 1 : 0,
+          id,
+        ]);
+        changed += 1;
+      }
+    }
+
     await persistDb(db, opened.dbPath);
     return {
       success: true,
-      message: workflowComplete ? "已勾选为完成" : "已取消完成",
-      changed: 1,
+      message: workflowComplete
+        ? changed > 1
+          ? `已勾选为完成（同订单共 ${changed} 张）`
+          : "已勾选为完成"
+        : changed > 1
+          ? `已取消完成（同订单共 ${changed} 张）`
+          : "已取消完成",
+      changed,
       exportId,
       workflowComplete,
     };
@@ -719,7 +928,7 @@ export async function aggregateIncompletePartBom(options = {}) {
     }
 
     const rows = [...agg.values()].map((row) => {
-      const dims = [...row._dims];
+      const dims = [...row._dims].sort(compareSpecDimension);
       return {
         partName: row.partName,
         categoryGroup: row.categoryGroup,
@@ -735,6 +944,7 @@ export async function aggregateIncompletePartBom(options = {}) {
     rows.sort(
       (a, b) =>
         productionCategoryRank(a.categoryGroup) - productionCategoryRank(b.categoryGroup) ||
+        compareSpecDimension(a.dimension, b.dimension) ||
         String(a.partName).localeCompare(String(b.partName), "zh-CN"),
     );
 
@@ -758,6 +968,195 @@ export async function aggregateIncompletePartBom(options = {}) {
           ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种零件`
           : scopedIncompleteCount > 0
             ? "未完成订单表中尚无零件明细"
+            : "没有未完成且带订单/项目的零件 BOM 表",
+      dbPath: opened.dbPath,
+      incompleteExportCount: scopedIncompleteCount,
+      rows,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+      dbPath: opened.dbPath,
+      incompleteExportCount: 0,
+      rows: [],
+    };
+  } finally {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 整机目录：未完成表 Excel「目录」页整机汇总 + 订单来源反查 */
+export async function aggregateIncompleteMachineCatalog(options = {}) {
+  const keyword = String(options.machineNameKeyword ?? "").trim().toLowerCase();
+  const opened = await openWorkflowDb();
+  if (!opened.db) {
+    return {
+      success: true,
+      message: "数据库尚不存在",
+      dbPath: opened.dbPath,
+      incompleteExportCount: 0,
+      rows: [],
+    };
+  }
+  const db = opened.db;
+  try {
+    const hasComplete = tableColumnExists(db, "bom_exports", "workflow_complete");
+    const hasSection = tableColumnExists(db, "bom_export_items", "section_name");
+    if (!hasSection) {
+      return {
+        success: true,
+        message: "数据库尚无目录分页字段，请先从 Excel 刷新零件 BOM",
+        dbPath: opened.dbPath,
+        incompleteExportCount: 0,
+        rows: [],
+      };
+    }
+    const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
+    const completeFilter = hasComplete ? "AND COALESCE(e.workflow_complete, 0) = 0" : "";
+
+    const detail = db.exec(
+      `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
+              i.part_name, i.category_group, i.quantity,
+              COALESCE(TRIM(i.dimension), '') AS dimension,
+              COALESCE(TRIM(i.paint_status), '') AS paint_status,
+              COALESCE(TRIM(i.paint_color), '') AS paint_color
+       FROM bom_export_items i
+       INNER JOIN bom_exports e ON e.id = i.export_id
+       WHERE lower(e.export_type) = lower('${typeKey}')
+         ${completeFilter}
+         AND TRIM(COALESCE(i.section_name, '')) = '目录'
+       ORDER BY i.part_name COLLATE NOCASE, e.id`,
+    );
+
+    const fallbackDetail =
+      detail.length && detail[0].values.length
+        ? null
+        : db.exec(
+            `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
+                    TRIM(i.section_name) AS machine_name,
+                    '目录' AS category_group,
+                    1 AS quantity,
+                    '' AS dimension,
+                    '' AS paint_status,
+                    '' AS paint_color
+             FROM bom_export_items i
+             INNER JOIN bom_exports e ON e.id = i.export_id
+             WHERE lower(e.export_type) = lower('${typeKey}')
+               ${completeFilter}
+               AND TRIM(COALESCE(i.section_name, '')) NOT IN ('', '目录', '零件BOM', '全部')
+               AND TRIM(i.section_name) NOT LIKE '子机_%'
+             GROUP BY e.id, e.assembly_path, e.assembly_display_name, e.excel_path, TRIM(i.section_name)
+             ORDER BY machine_name COLLATE NOCASE, e.id`,
+          );
+
+    const sourceDetail = fallbackDetail ?? detail;
+
+    const agg = new Map();
+    if (sourceDetail.length) {
+      for (const row of sourceDetail[0].values) {
+        const exportId = Number(row[0] ?? 0);
+        const assemblyPath = String(row[1] ?? "");
+        const assemblyDisplayName =
+          String(row[2] ?? "").trim() || pathLeafName(assemblyPath);
+        const excelPath = String(row[3] ?? "");
+        const machineName = String(row[4] ?? "").trim();
+        const categoryGroup = String(row[5] ?? "").trim() || "目录";
+        const quantity = Number(row[6] ?? 0) || 0;
+        const dimension = String(row[7] ?? "").trim();
+        const paintStatus = String(row[8] ?? "").trim();
+        const paintColor = String(row[9] ?? "").trim();
+        if (!machineName || quantity <= 0) continue;
+        if (keyword && !machineName.toLowerCase().includes(keyword)) continue;
+        const order = orderFolderMeta(assemblyPath, excelPath);
+        if (!order.orderFolder) continue;
+
+        const key = machineName.toLowerCase();
+        let bucket = agg.get(key);
+        if (!bucket) {
+          bucket = {
+            machineName,
+            categoryGroup,
+            totalQuantity: 0,
+            _dims: new Set(),
+            _paints: new Set(),
+            _colors: new Set(),
+            sources: [],
+          };
+          agg.set(key, bucket);
+        }
+        bucket.totalQuantity += quantity;
+        if (dimension) bucket._dims.add(dimension);
+        if (paintStatus) bucket._paints.add(paintStatus);
+        if (paintColor) bucket._colors.add(paintColor);
+        if (categoryGroup && categoryGroup !== "目录") {
+          bucket.categoryGroup = categoryGroup;
+        }
+        const existingSrc = bucket.sources.find((s) => s.exportId === exportId);
+        if (existingSrc) {
+          existingSrc.quantity += quantity;
+        } else {
+          bucket.sources.push({
+            exportId,
+            assemblyPath,
+            assemblyDisplayName,
+            excelPath,
+            quantity,
+            orderFolder: order.orderFolder,
+            orderFolderName: order.orderFolderName,
+            categoryGroup,
+            dimension,
+            paintStatus,
+            paintColor,
+          });
+        }
+      }
+    }
+
+    const rows = [...agg.values()].map((row) => ({
+      machineName: row.machineName,
+      categoryGroup: row.categoryGroup,
+      totalQuantity: row.totalQuantity,
+      dimension: [...row._dims].join(" / "),
+      paintStatus: [...row._paints].join(" / "),
+      paintColor: [...row._colors].join(" / "),
+      sources: row.sources.sort(
+        (a, b) =>
+          String(a.orderFolderName || "").localeCompare(String(b.orderFolderName || ""), "zh-CN") ||
+          String(a.assemblyDisplayName).localeCompare(String(b.assemblyDisplayName), "zh-CN"),
+      ),
+    }));
+    rows.sort((a, b) =>
+      String(a.machineName).localeCompare(String(b.machineName), "zh-CN"),
+    );
+
+    const scopedIncomplete = db.exec(
+      `SELECT e.id, e.assembly_path, e.excel_path FROM bom_exports e
+       WHERE lower(e.export_type) = lower('${typeKey}')
+       ${completeFilter}`,
+    );
+    let scopedIncompleteCount = 0;
+    if (scopedIncomplete.length) {
+      for (const row of scopedIncomplete[0].values) {
+        const order = orderFolderMeta(String(row[1] ?? ""), String(row[2] ?? ""));
+        if (order.orderFolder) scopedIncompleteCount += 1;
+      }
+    }
+
+    const usedFallback = Boolean(fallbackDetail);
+    return {
+      success: true,
+      message:
+        rows.length > 0
+          ? usedFallback
+            ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机（由分段名推导；重新从 Excel 同步可写入目录套数）`
+            : `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机`
+          : scopedIncompleteCount > 0
+            ? "未完成订单表中尚无整机分段（零件行无 section_name，且无目录页）"
             : "没有未完成且带订单/项目的零件 BOM 表",
       dbPath: opened.dbPath,
       incompleteExportCount: scopedIncompleteCount,

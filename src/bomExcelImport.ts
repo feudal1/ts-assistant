@@ -26,10 +26,15 @@ function isPartNameHeader(cell: string): boolean {
   return h === "零件号" || h === "零件名称" || h === "零件名";
 }
 
+function isMachineNameHeader(cell: string): boolean {
+  const h = normalizeHeader(cell);
+  return h === "整机名称" || h === "整机名" || h === "机型名称";
+}
+
 function findHeaderRowIndex(matrix: string[][]): number {
   for (let i = 0; i < Math.min(matrix.length, 8); i++) {
     const row = matrix[i] ?? [];
-    if (row.some((cell) => isPartNameHeader(cell))) {
+    if (row.some((cell) => isPartNameHeader(cell) || isMachineNameHeader(cell))) {
       return i;
     }
   }
@@ -70,7 +75,44 @@ export function parseBomExcelMatrix(
   const headerRowIndex = findHeaderRowIndex(matrix);
   const headers = matrix[headerRowIndex] ?? [];
   const partCol = columnIndex(headers, ["零件号", "零件名称", "零件名"]);
-  // 无零件号表头（如「目录」页）跳过
+  const machineCol = columnIndex(headers, ["整机名称", "整机名", "机型名称"]);
+
+  // 「目录」页：整机名称 + 套数（无零件号）
+  if (partCol < 0 && machineCol >= 0) {
+    const qtyCol = columnIndex(headers, ["套数", "数量", "总数"]);
+    const dimCol = columnIndex(headers, ["尺寸", "规格尺寸", "展开尺寸"]);
+    const catCol = columnIndex(headers, ["类别", "类型", "生产类型"]);
+    const paintStatusCol = columnIndex(headers, ["喷漆/非喷漆", "喷漆状态"]);
+    const paintColorCol = columnIndex(headers, ["喷漆颜色", "颜色"]);
+
+    let assemblyDisplayName = "";
+    if (headerRowIndex > 0) {
+      const titleRow = matrix[headerRowIndex - 1] ?? [];
+      assemblyDisplayName = cellAt(titleRow, 0) || titleRow.find((c) => c.trim()) || "";
+    }
+
+    const rows: ParsedBomExcelRow[] = [];
+    for (let r = headerRowIndex + 1; r < matrix.length; r++) {
+      const row = matrix[r] ?? [];
+      if (row.every((c) => !String(c ?? "").trim())) continue;
+      const machineName = cellAt(row, machineCol);
+      if (!machineName || isMachineNameHeader(machineName)) continue;
+      rows.push({
+        partName: machineName,
+        quantity: qtyCol >= 0 ? parseQuantity(cellAt(row, qtyCol)) : 1,
+        dimension: dimCol >= 0 ? cellAt(row, dimCol) : "",
+        categoryGroup:
+          catCol >= 0
+            ? mapExcelCategoryToGroup(cellAt(row, catCol), exportType) || "目录"
+            : "目录",
+        paintStatus: paintStatusCol >= 0 ? cellAt(row, paintStatusCol) : "",
+        paintColor: paintColorCol >= 0 ? cellAt(row, paintColorCol) : "",
+      });
+    }
+    return { assemblyDisplayName, headerRowIndex, rows };
+  }
+
+  // 无零件号表头且非目录页 → 跳过
   if (partCol < 0) {
     return { assemblyDisplayName: "", headerRowIndex: -1, rows: [] };
   }

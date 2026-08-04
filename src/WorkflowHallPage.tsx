@@ -18,17 +18,123 @@ import {
   resolveOrderFolderFromAbsolutePath,
 } from "./orderFolderUtils";
 import MaterialPrepPage from "./MaterialPrepPage";
+import MachineCatalogPage from "./MachineCatalogPage";
+import PartBomOrderPage, {
+  readPartBomOrderParamsFromUrl,
+} from "./PartBomOrderPage";
 
-type HallTab = "tables" | "material";
+type HallTab = "tables" | "material" | "catalog";
 
 function parseHallTabFromUrl(): HallTab {
   try {
     const raw = new URLSearchParams(window.location.search).get("hallTab");
-    if (raw === "material" || raw === "tables") return raw;
+    if (raw === "material" || raw === "tables" || raw === "catalog") return raw;
   } catch {
     // ignore
   }
   return "tables";
+}
+
+/** 独立弹窗/标签：只显示备料汇总，不整页复制流程大厅 */
+function isMaterialOnlyDetached(): boolean {
+  try {
+    const p = new URLSearchParams(window.location.search);
+    return p.get("detached") === "1" && p.get("hallTab") === "material";
+  } catch {
+    return false;
+  }
+}
+
+/** 独立弹窗/标签：只显示整机目录 BOM */
+function isCatalogOnlyDetached(): boolean {
+  try {
+    const p = new URLSearchParams(window.location.search);
+    return p.get("detached") === "1" && p.get("hallTab") === "catalog";
+  } catch {
+    return false;
+  }
+}
+
+/** 独立弹窗/标签：只显示某一订单的零件 BOM */
+function isPartBomOrderOnlyDetached(): boolean {
+  try {
+    const p = new URLSearchParams(window.location.search);
+    return p.get("detached") === "1" && p.get("hallTab") === "partBom";
+  } catch {
+    return false;
+  }
+}
+
+function MaterialPrepDetachedPage() {
+  return (
+    <div className="workflow-shell material-prep-detached-shell">
+      <header className="header-panel workflow-toolbar">
+        <div>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>备料汇总</div>
+          <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
+            未完成零件 BOM 的需求汇总；可与主窗口流程大厅对照查看。
+          </div>
+        </div>
+      </header>
+      <MaterialPrepPage />
+    </div>
+  );
+}
+
+function MachineCatalogDetachedPage() {
+  return (
+    <div className="workflow-shell material-prep-detached-shell">
+      <header className="header-panel workflow-toolbar">
+        <div>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>整机目录BOM</div>
+          <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
+            未完成零件 BOM 目录页整机汇总；可与主窗口流程大厅对照查看。
+          </div>
+        </div>
+      </header>
+      <MachineCatalogPage />
+    </div>
+  );
+}
+
+function PartBomOrderDetachedPage() {
+  const params = readPartBomOrderParamsFromUrl();
+  if (!params?.excelPath) {
+    return (
+      <div className="workflow-shell material-prep-detached-shell">
+        <header className="header-panel workflow-toolbar">
+          <div>
+            <div style={{ fontWeight: 700, marginBottom: 4 }}>零件 BOM</div>
+            <div className="toolbar-muted">缺少 excelPath，无法打开订单零件 BOM。</div>
+          </div>
+        </header>
+      </div>
+    );
+  }
+  const titleName =
+    params.orderFolderName?.trim() ||
+    pathLeafName(params.assemblyPath ?? "") ||
+    "订单";
+  return (
+    <div className="workflow-shell material-prep-detached-shell">
+      <header className="header-panel workflow-toolbar">
+        <div>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>
+            零件 BOM · {titleName}
+          </div>
+          <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
+            该订单的零件 BOM 明细；可与备料汇总对照查看。
+          </div>
+        </div>
+      </header>
+      <PartBomOrderPage
+        excelPath={params.excelPath}
+        assemblyPath={params.assemblyPath}
+        orderFolderName={params.orderFolderName}
+        exportType={params.exportType}
+      />
+    </div>
+  );
 }
 
 type BomPreviewState = {
@@ -56,6 +162,33 @@ function formatTime(msOrText: number | string): string {
 
 function assemblyFileName(path: string): string {
   return pathLeafName(path) || "—";
+}
+
+/** 列表行稳定键：勿单独用 exportId（历史幽灵行多为 0，会撞键导致勾选乱跳） */
+function partBomRowKey(row: Pick<PartBomExportListRow, "exportId" | "excelPath" | "assemblyPath">): string {
+  const excel = String(row.excelPath ?? "").trim().toLowerCase();
+  if (excel) return `excel:${excel}`;
+  const asm = String(row.assemblyPath ?? "").trim().toLowerCase();
+  if (asm) return `asm:${asm}`;
+  const id = Math.floor(Number(row.exportId) || 0);
+  return id > 0 ? `id:${id}` : `row:${excel}|${asm}`;
+}
+
+/** 只更新被点的那一行；优先 Excel 路径，避免历史重复 exportId 误伤其它订单 */
+function isSamePartBomRow(
+  a: Pick<PartBomExportListRow, "exportId" | "excelPath" | "assemblyPath">,
+  b: Pick<PartBomExportListRow, "exportId" | "excelPath" | "assemblyPath">,
+): boolean {
+  const aExcel = String(a.excelPath ?? "").trim().toLowerCase();
+  const bExcel = String(b.excelPath ?? "").trim().toLowerCase();
+  if (aExcel && bExcel) return aExcel === bExcel;
+  const aAsm = String(a.assemblyPath ?? "").trim().toLowerCase();
+  const bAsm = String(b.assemblyPath ?? "").trim().toLowerCase();
+  if (aAsm && bAsm && aAsm === bAsm) return true;
+  const aId = Math.floor(Number(a.exportId) || 0);
+  const bId = Math.floor(Number(b.exportId) || 0);
+  // 仅当双方都没有 Excel 路径时才用 id（避免重复 id 串改）
+  return Boolean(aId > 0 && bId > 0 && aId === bId && !aExcel && !bExcel);
 }
 
 function countCompleted(items: BomWorkflowItem[]): { done: number; total: number } {
@@ -165,6 +298,19 @@ async function setExportCompleteApi(options: {
 }
 
 export default function WorkflowHallPage() {
+  if (isMaterialOnlyDetached()) {
+    return <MaterialPrepDetachedPage />;
+  }
+  if (isCatalogOnlyDetached()) {
+    return <MachineCatalogDetachedPage />;
+  }
+  if (isPartBomOrderOnlyDetached()) {
+    return <PartBomOrderDetachedPage />;
+  }
+  return <WorkflowHallMain />;
+}
+
+function WorkflowHallMain() {
   const [tab, setTab] = useState<HallTab>(() => parseHallTabFromUrl());
   const [rows, setRows] = useState<PartBomExportListRow[]>([]);
   const [showCompleted, setShowCompleted] = useState(true);
@@ -172,6 +318,7 @@ export default function WorkflowHallPage() {
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bomPreview, setBomPreview] = useState<BomPreviewState | null>(null);
+  const [completingKey, setCompletingKey] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -207,38 +354,52 @@ export default function WorkflowHallPage() {
 
   const toggleComplete = useCallback(
     async (row: PartBomExportListRow, next: boolean) => {
-      const res = await setExportCompleteApi({
-        exportId: row.exportId,
-        excelPath: row.excelPath,
-        assemblyPath: row.assemblyPath,
-        exportType: row.exportType || "喷漆单位零件BOM",
-        assemblyDisplayName: row.assemblyDisplayName,
-        workflowComplete: next,
-      });
-      if (!res.success) {
-        showToast(res.message || "更新失败");
-        return;
-      }
+      const rowKey = partBomRowKey(row);
+      setCompletingKey(rowKey);
+      // 先本地更新，避免等待接口时看起来像「没反应」
       setRows((prev) =>
         prev
           .map((x) =>
-            x.exportId === row.exportId || x.excelPath === row.excelPath
+            isSamePartBomRow(x, row) ? { ...x, workflowComplete: next } : x,
+          )
+          .filter((x) => showCompleted || !x.workflowComplete),
+      );
+      try {
+        const res = await setExportCompleteApi({
+          exportId: row.exportId,
+          excelPath: row.excelPath,
+          assemblyPath: row.assemblyPath,
+          exportType: row.exportType || "喷漆单位零件BOM",
+          assemblyDisplayName: row.assemblyDisplayName,
+          workflowComplete: next,
+        });
+        if (!res.success) {
+          // 回滚
+          setRows((prev) =>
+            prev
+              .map((x) =>
+                isSamePartBomRow(x, row) ? { ...x, workflowComplete: !next } : x,
+              )
+              .filter((x) => showCompleted || !x.workflowComplete),
+          );
+          showToast(res.message || "更新失败");
+          return;
+        }
+        setRows((prev) =>
+          prev.map((x) =>
+            isSamePartBomRow(x, row)
               ? {
                   ...x,
                   exportId: res.exportId && res.exportId > 0 ? res.exportId : x.exportId,
                   workflowComplete: next,
                 }
               : x,
-          )
-          .filter((x) => showCompleted || !x.workflowComplete)
-          .sort((a, b) => {
-            if (a.workflowComplete !== b.workflowComplete) {
-              return a.workflowComplete ? 1 : -1;
-            }
-            return String(b.exportedAt).localeCompare(String(a.exportedAt));
-          }),
-      );
-      showToast(next ? "已勾选完成" : "已取消完成");
+          ),
+        );
+        showToast(next ? "已勾选完成" : "已取消完成");
+      } finally {
+        setCompletingKey(null);
+      }
     },
     [showCompleted, showToast],
   );
@@ -494,6 +655,13 @@ export default function WorkflowHallPage() {
         >
           备料汇总
         </button>
+        <button
+          type="button"
+          className={`workflow-editor-tab${tab === "catalog" ? " workflow-editor-tab--active" : ""}`}
+          onClick={() => setTab("catalog")}
+        >
+          整机目录BOM
+        </button>
       </div>
 
       {tab === "tables" ? (
@@ -534,7 +702,7 @@ export default function WorkflowHallPage() {
                 <tbody>
                   {rows.map((row) => (
                     <tr
-                      key={row.exportId || row.excelPath}
+                      key={partBomRowKey(row)}
                       className={row.workflowComplete ? "workflow-bom-row--produced" : undefined}
                     >
                       <td>
@@ -542,9 +710,14 @@ export default function WorkflowHallPage() {
                           <input
                             type="checkbox"
                             checked={row.workflowComplete}
+                            disabled={completingKey === partBomRowKey(row)}
                             onChange={(e) => void toggleComplete(row, e.target.checked)}
                           />
-                          {row.workflowComplete ? "已完成" : "未完成"}
+                          {completingKey === partBomRowKey(row)
+                            ? "保存中…"
+                            : row.workflowComplete
+                              ? "已完成"
+                              : "未完成"}
                         </label>
                       </td>
                       <td>{formatTime(row.exportedAt)}</td>
@@ -589,8 +762,10 @@ export default function WorkflowHallPage() {
             </div>
           )}
         </>
-      ) : (
+      ) : tab === "material" ? (
         <MaterialPrepPage />
+      ) : (
+        <MachineCatalogPage />
       )}
 
       {toast ? <div className="toast-banner">{toast}</div> : null}

@@ -81,6 +81,40 @@ export type PartBomMaterialAggregateResult = {
   rows?: PartBomMaterialAggregateRow[];
 };
 
+/** 整机目录 BOM：未完成表「目录」页整机 → 来自哪些订单/装配体 */
+export type PartBomMachineCatalogSource = {
+  exportId: number;
+  assemblyPath: string;
+  assemblyDisplayName: string;
+  excelPath: string;
+  /** 该订单装配体中的套数 */
+  quantity: number;
+  orderFolder: string | null;
+  orderFolderName: string | null;
+  categoryGroup: string;
+  dimension: string;
+  paintStatus: string;
+  paintColor: string;
+};
+
+export type PartBomMachineCatalogAggregateRow = {
+  machineName: string;
+  categoryGroup: string;
+  totalQuantity: number;
+  dimension: string;
+  paintStatus: string;
+  paintColor: string;
+  sources: PartBomMachineCatalogSource[];
+};
+
+export type PartBomMachineCatalogAggregateResult = {
+  success: boolean;
+  message: string;
+  dbPath?: string;
+  incompleteExportCount?: number;
+  rows?: PartBomMachineCatalogAggregateRow[];
+};
+
 export type BomWorkflowItemChild = {
   partName: string;
   quantity: number;
@@ -185,6 +219,30 @@ export function productionCategoryRank(categoryGroup: string): number {
     (x) => x.toLowerCase() === c.toLowerCase(),
   );
   return idx >= 0 ? idx : PRODUCTION_CATEGORY_ORDER.length;
+}
+
+/**
+ * 规格/展开尺寸比较（如 8x200x500）：按数字分量升序，空尺寸靠后。
+ * 备料汇总：同类内先按尺寸再按零件名。
+ */
+export function compareSpecDimension(a: string, b: string): number {
+  const da = (a ?? "").trim();
+  const db = (b ?? "").trim();
+  if (!da && !db) return 0;
+  if (!da) return 1;
+  if (!db) return -1;
+  const numsA = da.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const numsB = db.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const n = Math.max(numsA.length, numsB.length);
+  for (let i = 0; i < n; i++) {
+    const xa = numsA[i];
+    const xb = numsB[i];
+    if (xa === undefined && xb === undefined) break;
+    if (xa === undefined) return -1;
+    if (xb === undefined) return 1;
+    if (xa !== xb) return xa - xb;
+  }
+  return da.localeCompare(db, "zh-CN", { numeric: true, sensitivity: "base" });
 }
 
 export function productionStatusOptions(categoryGroup: string): readonly string[] {

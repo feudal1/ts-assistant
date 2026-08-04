@@ -36,7 +36,22 @@ export default function DetachedFloatingShell({ tab, children }: Props) {
   const isFloat = windowMode === "float";
 
   useEffect(() => {
-    document.title = label;
+    try {
+      const p = new URLSearchParams(window.location.search);
+      const hallTab = p.get("hallTab");
+      if (hallTab === "material") {
+        document.title = "备料汇总";
+      } else if (hallTab === "catalog") {
+        document.title = "整机目录BOM";
+      } else if (hallTab === "partBom") {
+        const order = (p.get("orderFolderName") ?? "").trim();
+        document.title = order ? `零件 BOM · ${order}` : "零件 BOM";
+      } else {
+        document.title = label;
+      }
+    } catch {
+      document.title = label;
+    }
   }, [label]);
 
   useEffect(() => {

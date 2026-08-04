@@ -7,7 +7,6 @@ import {
   loadAssemblyBomDetail,
   loadAssemblyBomListRows,
   loadAssemblyBomPartListFromSolidWorks,
-  setAssemblyBomWorkflowComplete,
   syncAssemblyBomDetailFromExcel,
   type AssemblyBomDetail,
   type AssemblyBomListBomTypeFilter,
@@ -261,8 +260,6 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
   const [search, setSearch] = useState("");
   /** 列表 BOM 类型筛选：全部 / 零件 BOM / 喷漆 BOM */
   const [bomTypeFilter, setBomTypeFilter] = useState<AssemblyBomListBomTypeFilter>("all");
-  /** 与流程大厅一致：是否显示已勾选完成的零件 BOM 订单 */
-  const [showCompleted, setShowCompleted] = useState(true);
   const [busyAssemblyPath, setBusyAssemblyPath] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [detailState, setDetailState] = useState<DetailState | null>(null);
@@ -310,7 +307,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
       const res = await loadAssemblyBomListRows({
         search: search.trim() || undefined,
         bomType: bomTypeFilter,
-        includeCompleted: showCompleted,
+        includeCompleted: true,
       });
       setRows(res.rows);
       setHint(res.message);
@@ -319,55 +316,11 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
     } finally {
       setLoading(false);
     }
-  }, [search, bomTypeFilter, showCompleted]);
+  }, [search, bomTypeFilter]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  const toggleComplete = useCallback(
-    async (row: AssemblyBomListRow, next: boolean) => {
-      if (!row.hasPartBom && !row.partExportId && !row.partExcelPath) {
-        showToast("该装配体尚无零件 BOM，无法同步流程大厅完成状态");
-        return;
-      }
-      const res = await setAssemblyBomWorkflowComplete({
-        exportId: row.partExportId,
-        excelPath: row.partExcelPath || row.paintExcelPath,
-        assemblyPath: row.assemblyPath,
-        exportType: "喷漆单位零件BOM",
-        assemblyDisplayName: row.assemblyName,
-        workflowComplete: next,
-      });
-      if (!res.success) {
-        showToast(res.message || "更新失败");
-        return;
-      }
-      setRows((prev) =>
-        prev
-          .map((x) =>
-            x.assemblyPath === row.assemblyPath
-              ? {
-                  ...x,
-                  partExportId:
-                    res.exportId && res.exportId > 0 ? res.exportId : x.partExportId,
-                  workflowComplete: next,
-                  hasPartBom: true,
-                }
-              : x,
-          )
-          .filter((x) => showCompleted || !x.workflowComplete)
-          .sort((a, b) => {
-            const ac = Boolean(a.hasPartBom && a.workflowComplete);
-            const bc = Boolean(b.hasPartBom && b.workflowComplete);
-            if (ac !== bc) return ac ? 1 : -1;
-            return String(b.lastRefreshedAt || "").localeCompare(String(a.lastRefreshedAt || ""));
-          }),
-      );
-      showToast(next ? "已勾选完成（与流程大厅同步）" : "已取消完成（与流程大厅同步）");
-    },
-    [showCompleted, showToast],
-  );
 
   const openDetail = useCallback(async (
     row: AssemblyBomListRow,
@@ -528,8 +481,9 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
   }, [showToast]);
 
   const countLabel = useMemo(() => {
-    const incomplete = rows.filter((r) => r.hasPartBom && !r.workflowComplete).length;
-    return `${rows.length} 个装配体 · 未完成 ${incomplete}`;
+    const withPart = rows.filter((r) => r.hasPartBom).length;
+    const withPaint = rows.filter((r) => r.hasPaintBom).length;
+    return `${rows.length} 个装配体 · 零件 BOM ${withPart} · 喷漆 BOM ${withPaint}`;
   }, [rows]);
 
   const bomTypeTabClass = (value: AssemblyBomListBomTypeFilter) =>
@@ -637,7 +591,7 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
           <div style={{ fontWeight: 700, marginBottom: 4 }}>装配体 BOM</div>
           <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
             列表来自「刷新模型」/已有零件·喷漆 BOM 写入的 <code>{ASSEMBLY_REFRESH_RECORD_DB_PATH}</code>
-            （并合并 <code>bom_workflow.db</code>）；可按零件/喷漆 BOM 筛选，完成状态与流程大厅同源，未完成排上。
+            （并合并 <code>bom_workflow.db</code>）。零件 BOM 明细直接读流程大厅同一库表；完成勾选请在「流程大厅 · 零件 BOM」操作。
             点「查看零件BOM」或「查看喷漆BOM」直接读库/Excel。明细为空或 Excel 已更新时，可在详情里「从 Excel 同步」。
             {standalone ? " 当前为独立入口，列表 / 明细 / 同步 Excel 均经 chat-proxy 读取本机数据库。" : ""}
           </div>
@@ -685,17 +639,6 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
         </button>
       </div>
 
-      <div style={{ padding: "0 12px 8px", display: "flex", gap: 12, alignItems: "center" }}>
-        <label className="workflow-bom-produced-toggle">
-          <input
-            type="checkbox"
-            checked={showCompleted}
-            onChange={(e) => setShowCompleted(e.target.checked)}
-          />
-          显示已完成（与流程大厅同步）
-        </label>
-      </div>
-
       <div className="toolbar-muted" style={{ padding: "0 12px 8px", fontSize: 13 }}>
         {hint}
         {!isSwBridgeAvailable() ? " · SolidWorks 桥未连接，导出/零件列表不可用" : ""}
@@ -714,7 +657,6 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
           <table className="workflow-table" style={{ width: "100%" }}>
             <thead>
               <tr>
-                <th style={{ width: 72 }}>完成</th>
                 <th style={{ width: 56 }}>缩略图</th>
                 <th>装配体名称</th>
                 <th>最近更新</th>
@@ -727,30 +669,8 @@ export default function AssemblyBomPage({ standalone = false }: { standalone?: b
               {rows.map((row) => {
                 const busy = busyAssemblyPath === row.assemblyPath;
                 const exportCell = formatBomExportCell(row);
-                const canToggleComplete = Boolean(
-                  row.hasPartBom || row.partExportId || row.partExcelPath,
-                );
                 return (
-                  <tr
-                    key={row.assemblyPath}
-                    className={row.workflowComplete ? "workflow-bom-row--produced" : undefined}
-                  >
-                    <td>
-                      {canToggleComplete ? (
-                        <label className="workflow-bom-produced-toggle">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(row.workflowComplete)}
-                            onChange={(e) => void toggleComplete(row, e.target.checked)}
-                          />
-                          {row.workflowComplete ? "已完成" : "未完成"}
-                        </label>
-                      ) : (
-                        <span className="toolbar-muted" title="需有零件 BOM 才能与流程大厅同步完成状态">
-                          —
-                        </span>
-                      )}
-                    </td>
+                  <tr key={row.assemblyPath}>
                     <td>
                       <AssemblyBomThumbnail row={row} onPreview={openThumbPreview} />
                     </td>
