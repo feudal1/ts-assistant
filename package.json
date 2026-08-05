@@ -13,8 +13,11 @@
     "dev:desktop": "npm run dev:all",
     "build": "tsc -b && vite build",
     "build:bundle": "vite build",
+    "build:web": "vite build --mode web --outDir dist-web",
     "typecheck": "tsc -b",
     "preview": "vite preview",
+    "preview:web": "vite preview --mode web --outDir dist-web --port 4173 --strictPort --host",
+    "publish:bom": "npm run build:web && npm run preview:web",
     "electron:start": "electron ."
   },
   "dependencies": {

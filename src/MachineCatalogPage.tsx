@@ -63,6 +63,26 @@ function assemblyFileName(path: string): string {
   return pathLeafName(path) || "—";
 }
 
+/** 订单名通常以「月.日」开头；按日期段比较，避免字符串排序把 8.17 排到 8.9 前面。 */
+function orderDateParts(orderName: string): [number, number] | null {
+  const match = String(orderName ?? "")
+    .trim()
+    .match(/^(\d{1,2})[.月](\d{1,2})(?=\D|$)/);
+  if (!match) return null;
+  const month = Number(match[1]);
+  const day = Number(match[2]);
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31 ? [month, day] : null;
+}
+
+function compareOrderNames(a: string, b: string): number {
+  const aDate = orderDateParts(a);
+  const bDate = orderDateParts(b);
+  if (aDate && bDate) {
+    return aDate[0] - bDate[0] || aDate[1] - bDate[1];
+  }
+  return String(a).localeCompare(String(b), "zh-CN");
+}
+
 async function aggregateMachineCatalogApi(keyword: string): Promise<{
   success: boolean;
   message: string;
@@ -144,32 +164,33 @@ export default function MachineCatalogPage() {
     void hydrate();
   }, [hydrate]);
 
-  /** 展平为「整机 × 来源」行，同整机相邻 */
+  /** 展平为「订单 × 整机 × 来源」行，让同一订单的整机目录连续显示 */
   const flatRows = useMemo(() => {
     const out: Array<{
       machineName: string;
       source: PartBomMachineCatalogSource;
     }> = [];
-    const sorted = [...rows].sort((a, b) =>
-      a.machineName.localeCompare(b.machineName, "zh-CN"),
-    );
-    for (const row of sorted) {
-      const sources = [...row.sources].sort(
-        (a, b) =>
-          String(a.orderFolderName || "").localeCompare(
-            String(b.orderFolderName || ""),
-            "zh-CN",
-          ) ||
-          String(a.assemblyDisplayName || "").localeCompare(
-            String(b.assemblyDisplayName || ""),
-            "zh-CN",
-          ),
-      );
-      for (const source of sources) {
+    for (const row of rows) {
+      for (const source of row.sources) {
         out.push({ machineName: row.machineName, source });
       }
     }
-    return out;
+    return out.sort((a, b) => {
+      const aOrder = String(a.source.orderFolder || a.source.orderFolderName || "").trim();
+      const bOrder = String(b.source.orderFolder || b.source.orderFolderName || "").trim();
+      const aOrderName = String(a.source.orderFolderName || "").trim();
+      const bOrderName = String(b.source.orderFolderName || "").trim();
+      return (
+        (aOrder ? 0 : 1) - (bOrder ? 0 : 1) ||
+        compareOrderNames(aOrderName, bOrderName) ||
+        aOrder.localeCompare(bOrder, "zh-CN") ||
+        a.machineName.localeCompare(b.machineName, "zh-CN") ||
+        String(a.source.assemblyDisplayName || "").localeCompare(
+          String(b.source.assemblyDisplayName || ""),
+          "zh-CN",
+        )
+      );
+    });
   }, [rows]);
 
   const alreadyDetached = useMemo(() => {
@@ -306,8 +327,17 @@ export default function MachineCatalogPage() {
             </thead>
             <tbody>
               {flatRows.map(({ machineName, source: s }, idx) => {
-                const prevName = idx > 0 ? flatRows[idx - 1]!.machineName : null;
-                const showName = prevName !== machineName;
+                const previous = idx > 0 ? flatRows[idx - 1] : null;
+                const orderKey = String(s.orderFolder || s.orderFolderName || "").trim();
+                const previousOrderKey = previous
+                  ? String(
+                      previous.source.orderFolder || previous.source.orderFolderName || "",
+                    ).trim()
+                  : null;
+                const showName =
+                  !previous ||
+                  previous.machineName !== machineName ||
+                  previousOrderKey !== orderKey;
                 return (
                   <tr key={`${machineName}-${s.exportId}-${idx}`}>
                     <td>
