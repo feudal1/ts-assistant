@@ -82,8 +82,8 @@ function Stop-PreviousStack {
         }
     }
 
-    # 释放常见开发端口（dev:all 里也会 kill 8787，这里提前清干净）
-    foreach ($port in @(8787, 5173)) {
+    # 释放常见开发端口（dev:all 里也会 kill 8787，这里提前清干净；4173 是 BOM 隧道生产预览端口）
+    foreach ($port in @(8787, 5173, 4173)) {
         try {
             $conns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
             foreach ($c in $conns) {
@@ -147,6 +147,33 @@ $devProc = Start-Process -FilePath "npm.cmd" `
 Write-Host "dev:all 已启动 PID=$($devProc.Id)。" -ForegroundColor DarkGray
 
 # ----------------------------------------------------------------------------
+# 若 bom-tunnel.config.json 里 bomTargetPort 指向生产预览(如 4173，而非 dev 的
+# 5173)，这里自动跑 npm run publish:bom（build:web + preview:web）后台常驻，
+# 这样每次 t.ps1 都是最新打包内容，不用手动开另一个终端。
+# ----------------------------------------------------------------------------
+$bomTunnelConfigPath = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.config.json"
+$bomTargetPort = "5173"
+if (Test-Path -LiteralPath $bomTunnelConfigPath) {
+    try {
+        $bomCfg = Get-Content -LiteralPath $bomTunnelConfigPath -Raw | ConvertFrom-Json
+        $prop = $bomCfg.PSObject.Properties["bomTargetPort"]
+        if ($prop -and [string]$prop.Value) { $bomTargetPort = [string]$prop.Value }
+    } catch {}
+}
+if ($bomTargetPort -ne "5173") {
+    $bomPublishStdout = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stdout.log"
+    $bomPublishStderr = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stderr.log"
+    Write-Host "bomTargetPort=$bomTargetPort，启动 npm run publish:bom（后台，实时日志: $bomPublishStdout）..." -ForegroundColor Cyan
+    $bomPublishProc = Start-Process -FilePath "npm.cmd" `
+        -ArgumentList "run","publish:bom" `
+        -WorkingDirectory $PSScriptRoot `
+        -RedirectStandardOutput $bomPublishStdout `
+        -RedirectStandardError $bomPublishStderr `
+        -NoNewWindow -PassThru
+    Write-Host "publish:bom 已启动 PID=$($bomPublishProc.Id)（build:web 需数秒，bom-tunnel.ps1 会自动等端口 $bomTargetPort 就绪）。" -ForegroundColor DarkGray
+}
+
+# ----------------------------------------------------------------------------
 # 装配体 BOM 公网隧道(由 .gitignore 中标注的 bom-tunnel.config.json 提供配置)
 # ----------------------------------------------------------------------------
 # 若杀毒/索引短暂锁 .ps1，重试即可（启动前已 kill 旧实例）。
@@ -196,7 +223,7 @@ Write-Host "  dev:all 与 BOM 隧道已在后台运行" -ForegroundColor Green
 Write-Host "  - 关闭开发服务: Get-Process -Name node | Stop-Process -Force" -ForegroundColor DarkGray
 Write-Host "  - 关闭 SSH 隧道: Get-Process -Name ssh | Stop-Process -Force" -ForegroundColor DarkGray
 Write-Host "  - watcher 日志: bom-tunnel-watcher.log" -ForegroundColor DarkGray
-Write-Host "  - 实时日志: dev-stdout.log / bom-tunnel.log" -ForegroundColor DarkGray
+Write-Host "  - 实时日志: dev-stdout.log / bom-tunnel.log / bom-publish-stdout.log" -ForegroundColor DarkGray
 Write-Host "  - 直接关闭此窗口即可，后台服务（dev / cloudflared / watcher）不会被杀" -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
 

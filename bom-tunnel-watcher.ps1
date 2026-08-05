@@ -49,6 +49,18 @@ function Get-ConfigString {
     return $Default
 }
 
+function Test-TcpPortListening {
+    param([int]$Port)
+    try {
+        $client = New-Object System.Net.Sockets.TcpClient
+        $client.Connect("127.0.0.1", $Port)
+        $client.Close()
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Test-NgrokConfigured {
     $candidates = @(
         Join-Path $env:LOCALAPPDATA "ngrok\ngrok.yml"
@@ -180,10 +192,11 @@ function Get-ExpectedBackend {
 }
 
 $backend = Get-ExpectedBackend
-Write-WatcherLog "watcher started (PID=$PID, backend=$backend, check=${checkSec}s, grace=${graceSec}s)"
 
 $cfg = $null
 try { $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot "bom-tunnel.config.json") -Raw | ConvertFrom-Json } catch {}
+$bomTargetPort = if ($cfg) { [string](Get-ConfigString -Config $cfg -Name "bomTargetPort" -Default "5173") } else { "5173" }
+Write-WatcherLog "watcher started (PID=$PID, backend=$backend, targetPort=$bomTargetPort, check=${checkSec}s, grace=${graceSec}s)"
 $deviceId = if ($cfg) { Get-DeviceId -Config $cfg } else { $null }
 $gistId = if ($cfg) { Get-ConfigString -Config $cfg -Name "gistId" } else { $null }
 $githubToken = if ($cfg) { Get-ConfigString -Config $cfg -Name "githubToken" } else { $null }
@@ -196,6 +209,10 @@ while ($true) {
     try {
         # 动态读取配置, 支持用户切换后端后不用重启 watcher
         $backend = Get-ExpectedBackend
+        try {
+            $liveCfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot "bom-tunnel.config.json") -Raw | ConvertFrom-Json
+            $bomTargetPort = [string](Get-ConfigString -Config $liveCfg -Name "bomTargetPort" -Default "5173")
+        } catch {}
         $procName = switch ($backend) {
             "mefrp" { "mefrpc" }
             "frp" { "frpc" }
@@ -222,6 +239,22 @@ while ($true) {
             } catch {
                 Write-WatcherLog "lock heartbeat failed: $($_.Exception.Message)"
             }
+        }
+
+        # bomTargetPort != 5173 时是 npm run publish:bom 的 vite preview：进程可能还在但监听已掉（如被手动杀/异常退出），
+        # 单凭 进程存在不能保证可访问，要再检一道端口
+        if ($bomTargetPort -ne "5173" -and -not (Test-TcpPortListening -Port ([int]$bomTargetPort))) {
+            Write-WatcherLog "port $bomTargetPort not listening, restarting npm run publish:bom"
+            try {
+                $pubOut = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stdout.log"
+                $pubErr = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stderr.log"
+                $pp = Start-Process -FilePath "npm.cmd" -ArgumentList "run","publish:bom" -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $pubOut -RedirectStandardError $pubErr -NoNewWindow -PassThru
+                Write-WatcherLog "  spawned publish:bom PID=$($pp.Id)"
+            } catch {
+                Write-WatcherLog "  failed to spawn publish:bom: $($_.Exception.Message)"
+            }
+            Start-Sleep -Seconds $graceSec
+            continue
         }
 
         $running = Get-Process -Name $procName -ErrorAction SilentlyContinue

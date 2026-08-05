@@ -1,7 +1,12 @@
-/** 开发态浏览器经 Vite 同源代理访问 chat-proxy，避免局域网打开时请求到访客本机 127.0.0.1 */
+/**
+ * 浏览器（开发态 或 生产 vite preview）经同源 /api 代理访问 chat-proxy，避免局域网/隧道
+ * 打开时请求到访客本机 127.0.0.1（这台设备自己的回环地址，不是跑服务的那台机器）。
+ * 只有非 Electron 的普通网页(http/https)才用同源；Electron 渲染进程走 file:// 协议，
+ * 不受此分支影响，仍会落到下面 fromEnv / 127.0.0.1 兜底。
+ */
 export function getChatProxyOrigin(): string {
   const fromEnv = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
-  if (typeof window !== "undefined" && import.meta.env.DEV) {
+  if (typeof window !== "undefined") {
     const { protocol } = window.location;
     if (protocol === "http:" || protocol === "https:") {
       return window.location.origin;

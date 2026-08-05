@@ -200,9 +200,10 @@ function Start-NgrokTunnel {
         [string]$AuthToken,
         [string]$Domain,
         [string]$LogFile,
-        [string]$ErrFile
+        [string]$ErrFile,
+        [int]$Port = 5173
     )
-    $args = @("http", "5173", "--log-format", "logfmt", "--log", "stdout")
+    $args = @("http", "$Port", "--log-format", "logfmt", "--log", "stdout")
     if ($AuthToken) { $args += @("--authtoken", $AuthToken) }
     if ($Domain) { $args += @("--domain", $Domain) }
     $proc = Start-Process -FilePath $NgrokExe `
@@ -312,6 +313,15 @@ function Test-MefrpOnlineLockError {
     $content = Get-Content -LiteralPath $LogFile -Raw -ErrorAction SilentlyContinue
     if (-not $content) { return $false }
     return $content -match '隧道当前在线|强制下线'
+}
+
+function Test-MefrpLoginFailed {
+    param([string]$LogFile)
+    if (-not $LogFile -or -not (Test-Path -LiteralPath $LogFile)) { return $false }
+    $content = Get-Content -LiteralPath $LogFile -Raw -ErrorAction SilentlyContinue
+    if (-not $content) { return $false }
+    # mefrpc 的中文错误在非 UTF8 控制台下可能乱码,故用不受编码影响的 ASCII 关键字判定
+    return $content -match 'i/o timeout|connection refused|dial tcp|no such host'
 }
 
 function Invoke-MefrpKick {
@@ -425,9 +435,10 @@ function Start-CpolarTunnel {
         [string]$CpolarExe,
         [string]$Region,
         [string]$Subdomain,
-        [string]$LogFile
+        [string]$LogFile,
+        [int]$Port = 5173
     )
-    $args = @("http", "5173", "-log", $LogFile, "-log-level", "INFO")
+    $args = @("http", "$Port", "-log", $LogFile, "-log-level", "INFO")
     if ($Region) { $args += @("-region", $Region) }
     if ($Subdomain) { $args += @("-subdomain", $Subdomain) }
     $proc = Start-Process -FilePath $CpolarExe `
@@ -461,19 +472,21 @@ function Get-CpolarTunnelUrl {
 }
 
 # ---------------------------------------------------------------------------
-# 1. Wait for vite (5173)
+# 1. Wait for target port (dev vite=5173，或 npm run publish:bom 起的生产预览=4173)
 # ---------------------------------------------------------------------------
-Write-Host "[bom-tunnel] Waiting for vite 5173 ..." -ForegroundColor Cyan
+$targetPort = [int](Get-ConfigString -Config $cfg -Name "bomTargetPort" -Default "5173")
+Write-Host "[bom-tunnel] Waiting for target port $targetPort ..." -ForegroundColor Cyan
 $waited = 0
-while (-not (Test-TcpPortListening -Port 5173)) {
+while (-not (Test-TcpPortListening -Port $targetPort)) {
     Start-Sleep -Seconds 1
     $waited++
     if ($waited -gt 45) {
-        Write-Host "[bom-tunnel] vite 5173 not up after 45s, abort." -ForegroundColor Red
+        Write-Host "[bom-tunnel] port $targetPort not up after 45s, abort." -ForegroundColor Red
+        Write-Host "          若 bomTargetPort=4173，请先在另一个终端跑 npm run publish:bom。" -ForegroundColor DarkGray
         return
     }
 }
-Write-Host "[bom-tunnel] vite 5173 is up (waited $waited s)." -ForegroundColor Green
+Write-Host "[bom-tunnel] port $targetPort is up (waited $waited s)." -ForegroundColor Green
 
 # ---------------------------------------------------------------------------
 # 2. Kill any stale tunnel processes from previous runs
@@ -506,6 +519,7 @@ $tunnelProc = $null
 $urlPattern = $null
 $backend = ""
 $urlSource = $logFile   # 哪个文件出现 URL 就读哪个
+$url = $null
 $mefrpUrlGetter = $null
 $cpolarUrlGetter = $null
 
@@ -568,16 +582,24 @@ if ($useMefrp -and $mefrpExe) {
         Write-Host "[bom-tunnel] using mefrp shortcut (tunnelId=$mefrpTunnelId) ..." -ForegroundColor Cyan
     }
     $tunnelProc = Start-MefrpTunnel -MefrpExe $mefrpExe -Token $mefrpToken -TunnelId $mefrpTunnelId -ConfigPath $mefrpConfigPath -LogFile $logFile -ErrFile $errFile
-    # Next 核心登记成功会写「您可以使用 [ip:port]」；勿仅凭 1s 内 HasExited 误判
-    $bootDeadline = (Get-Date).AddSeconds(8)
+    # Next 核心登记成功会写「您可以使用 [ip:port]」；登录失败（如 dial tcp ... i/o timeout）通常在
+    # 10s 左右才写入日志，故等待窗口需覆盖该时长，且不能仅凭 1s 内 HasExited 误判
+    $bootDeadline = (Get-Date).AddSeconds(15)
     $bootUrl = $null
-    while ((Get-Date) -lt $bootDeadline -and -not $bootUrl) {
+    $loginFailed = $false
+    while ((Get-Date) -lt $bootDeadline -and -not $bootUrl -and -not $loginFailed) {
         Start-Sleep -Milliseconds 400
         $bootUrl = Get-MefrpPublicUrl -LogFile $logFile
+        if (-not $bootUrl) { $loginFailed = Test-MefrpLoginFailed -LogFile $logFile }
         try { $tunnelProc.Refresh() } catch {}
         if ($tunnelProc.HasExited -and -not $bootUrl) { break }
     }
     try { $tunnelProc.Refresh() } catch {}
+    if ($loginFailed -and -not $bootUrl) {
+        Write-Host "[bom-tunnel] mefrpc 登录节点失败（网络无法连接节点，非在线状态）。log: $logFile" -ForegroundColor Red
+        Write-Host "          请检查节点地址是否可达（防火墙/ISP 是否拦截了对应端口），或在 ME Frp 控制台确认节点状态。" -ForegroundColor DarkGray
+        return
+    }
     if ($tunnelProc.HasExited -and -not $bootUrl) {
         Write-Host "[bom-tunnel] mefrpc exited immediately. log: $logFile / err: $errFile" -ForegroundColor Red
         return
@@ -585,12 +607,18 @@ if ($useMefrp -and $mefrpExe) {
     if ($tunnelProc.HasExited -and $bootUrl) {
         Write-Host "[bom-tunnel] mefrpc process exited but log already has URL $bootUrl — check if another mefrpc holds the tunnel." -ForegroundColor Yellow
     }
+    if (-not $bootUrl) {
+        Write-Host "[bom-tunnel] mefrpc 在 15s 内未确认登录成功（无 [ip:port] 成功标志），不采用配置里预填的 mefrpPublicUrl，视为失败。" -ForegroundColor Red
+        Write-Host "          log: $logFile" -ForegroundColor DarkGray
+        return
+    }
     $backend = "mefrp"
     $urlSource = $logFile
     $mefrpUrlGetter = { Get-MefrpPublicUrl -LogFile $logFile }
     $cpolarUrlGetter = $null
+    # 仅在已确认真实登录成功(拿到 bootUrl)后,才允许用配置里更好看的固定 mefrpPublicUrl 展示
     $url = Get-MefrpPublicUrlFromConfig -ConfigPath $mefrpConfigPath -ExplicitUrl $mefrpPublicUrl
-    if (-not $url -and $bootUrl) { $url = $bootUrl }
+    if (-not $url) { $url = $bootUrl }
 }
 elseif ($preferredBackend -eq "mefrp") {
     Write-Host "[bom-tunnel] mefrp requested but mefrpc.exe not found. Place mefrpc.exe next to this script or in PATH." -ForegroundColor Red
@@ -646,7 +674,8 @@ if ($useCpolar -and $cpolarExe) {
         -CpolarExe $cpolarExe `
         -Region $cpolarRegion `
         -Subdomain $cpolarSubdomain `
-        -LogFile $logFile
+        -LogFile $logFile `
+        -Port $targetPort
     $backend = "cpolar"
     $urlSource = $null
     $cpolarUrlGetter = { Get-CpolarTunnelUrl -TimeoutSec 45 }
@@ -679,9 +708,10 @@ if (-not $tunnelProc) {
                 -AuthToken $ngrokAuthToken `
                 -Domain $ngrokDomain `
                 -LogFile $logFile `
-                -ErrFile $errFile
+                -ErrFile $errFile `
+                -Port $targetPort
             # ngrok logfmt: url=https://xxxx.ngrok-free.app
-            $urlPattern = 'https://[A-Za-z0-9-]+\.[A-Za-z0-9-]+\.ngrok\.io|https://[A-Za-z0-9-]+\.ngrok(-free)?\.app|https://[A-Za-z0-9-]+\.ngrok\.dev'
+            $urlPattern = 'https://[A-Za-z0-9-]+\.[A-Za-z0-9-]+\.ngrok\.io|https://[A-Za-z0-9-]+\.ngrok(-free)?\.app|https://[A-Za-z0-9-]+\.ngrok(-free)?\.dev'
             $backend = "ngrok"
             $urlSource = $logFile
         }
@@ -699,7 +729,7 @@ if (-not $tunnelProc) {
         # (stdout 通常是空的,只有 --logfile 才有 URL 横幅)
         $tunnelProc = Start-Process -FilePath $cfExe `
             -ArgumentList @(
-                "tunnel", "--url", "http://localhost:5173",
+                "tunnel", "--url", "http://localhost:$targetPort",
                 "--no-autoupdate", "--protocol", "http2",
                 "--logfile", $cfAppLog
             ) `
@@ -717,7 +747,7 @@ if (-not $tunnelProc) {
                 "-o", "ServerAliveInterval=30",
                 "-o", "ServerAliveCountMax=3",
                 "-o", "ExitOnForwardFailure=yes",
-                "-R", "80:localhost:5173",
+                "-R", "80:localhost:$targetPort",
                 "nokey@localhost.run"
             ) `
             -RedirectStandardOutput $logFile `

@@ -50,6 +50,53 @@ function swPluginLogProxyStatePlugin(): Plugin {
   };
 }
 
+/**
+ * 开发态与生产预览（vite preview）共用的代理规则：SW API 经 chat-proxy(8787)；
+ * 插件日志直连插件 HTTP(8789)。抽成函数避免 server/preview 两处配置漂移。
+ */
+function buildApiProxy() {
+  return {
+    /** 插件日志直连 8789；须写在通配 /api 之前 */
+    "/api/sw-plugin-log": {
+      target: "http://127.0.0.1:8789",
+      changeOrigin: true,
+      configure: (proxy: any) => {
+        proxy.on("error", (err: Error, _req: any, res: any) => {
+          if (swPluginLogProxyUp.current !== false) {
+            swPluginLogProxyUp.current = false;
+            logSwPluginLogDisconnect(err);
+          }
+          if (
+            res &&
+            "writeHead" in res &&
+            !res.headersSent &&
+            !res.writableEnded
+          ) {
+            res.writeHead(502, { "Content-Type": "text/plain" });
+            res.end("Bad Gateway");
+          }
+        });
+        proxy.on("proxyRes", () => {
+          if (swPluginLogProxyUp.current !== true) {
+            swPluginLogProxyUp.current = true;
+            logSwPluginLogReconnect();
+          }
+        });
+      },
+    },
+    /**
+     * 其余 /api/*（含流程大厅 part-bom-*、装配体 BOM、对话等）统一转到 chat-proxy。
+     * 用通配避免再漏路由：浏览器/内网穿透只映射 Vite 端口时依赖此代理。
+     */
+    "/api": {
+      target: "http://127.0.0.1:8787",
+      changeOrigin: true,
+      timeout: 130_000,
+      proxyTimeout: 130_000,
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   base: "./",
   /** 开发态：SW API 经 chat-proxy(8787)；插件日志直连插件 HTTP(8789)，仅 npm run dev 时也可看日志 */
@@ -57,46 +104,16 @@ export default defineConfig(({ mode }) => ({
     host: true,
     /** 局域网用计算机名（如 pc-20251107puiw）访问时，Vite 5.4+ 会校验 Host 头 */
     allowedHosts: true,
-    proxy: {
-      /** 插件日志直连 8789；须写在通配 /api 之前 */
-      "/api/sw-plugin-log": {
-        target: "http://127.0.0.1:8789",
-        changeOrigin: true,
-        configure: (proxy) => {
-          proxy.on("error", (err, _req, res) => {
-            if (swPluginLogProxyUp.current !== false) {
-              swPluginLogProxyUp.current = false;
-              logSwPluginLogDisconnect(err);
-            }
-            if (
-              res &&
-              "writeHead" in res &&
-              !res.headersSent &&
-              !res.writableEnded
-            ) {
-              res.writeHead(502, { "Content-Type": "text/plain" });
-              res.end("Bad Gateway");
-            }
-          });
-          proxy.on("proxyRes", () => {
-            if (swPluginLogProxyUp.current !== true) {
-              swPluginLogProxyUp.current = true;
-              logSwPluginLogReconnect();
-            }
-          });
-        },
-      },
-      /**
-       * 其余 /api/*（含流程大厅 part-bom-*、装配体 BOM、对话等）统一转到 chat-proxy。
-       * 用通配避免再漏路由：浏览器/内网穿透只映射 Vite:5173 时依赖此代理。
-       */
-      "/api": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
-        timeout: 130_000,
-        proxyTimeout: 130_000,
-      },
-    },
+    proxy: buildApiProxy(),
+  },
+  /**
+   * 生产预览（npm run preview:web，供 BOM 公网隧道使用，比 dev 未打包模块走隧道快很多）
+   * 需要和 dev 一样代理 /api，否则打包页面的 BOM/对话请求会 404。
+   */
+  preview: {
+    host: true,
+    allowedHosts: true,
+    proxy: buildApiProxy(),
   },
   plugins: [
     swPluginLogProxyStatePlugin(),
