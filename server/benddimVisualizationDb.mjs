@@ -19,12 +19,15 @@ export const BENDDIM_VIS_REMOTE_TABLE = "benddim_visualizations";
 
 const KIND_LABELS = {
   graph: "折弯图",
+  first_first: "一级—一级",
   first_secondary: "一级—二级",
   inter_node: "节点间",
 };
 
 function getKindLabel(kind) {
   if (KIND_LABELS[kind]) return KIND_LABELS[kind];
+  const firstFirst = /^first_first_(\d+)$/i.exec(kind);
+  if (firstFirst) return `一级—一级 · ${firstFirst[1]}`;
   const firstSecondary = /^first_secondary_(\d+)$/i.exec(kind);
   if (firstSecondary) return `一级—二级 · ${firstSecondary[1]}`;
   const interNode = /^inter_node_(\d+)$/i.exec(kind);
