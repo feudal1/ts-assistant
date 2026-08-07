@@ -3,6 +3,7 @@ import {
   fetchBenddimVisualizations,
   getBenddimVisualizationImageUrl,
   getBenddimVisualsApiBase,
+  type BenddimVisualImage,
   type BenddimVisualRun,
 } from "./benddimVisualsApi";
 
@@ -14,13 +15,23 @@ function clampPreviewZoom(z: number): number {
   return Math.min(PREVIEW_ZOOM_MAX, Math.max(PREVIEW_ZOOM_MIN, Math.round(z / 0.05) * 0.05));
 }
 
+function navigationGroupKey(kind: string): string {
+  if (kind === "graph") return "graph";
+  return "bend_dimension_case";
+}
+
 export default function BenddimVisualsPage() {
   const [runs, setRuns] = useState<BenddimVisualRun[]>([]);
   const [loading, setLoading] = useState(false);
   const [draftQuery, setDraftQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [hint, setHint] = useState("尚未加载");
-  const [preview, setPreview] = useState<{ url: string; title: string } | null>(null);
+  const [preview, setPreview] = useState<{
+    url: string;
+    title: string;
+    images: BenddimVisualImage[];
+    index: number;
+  } | null>(null);
   const [previewZoom, setPreviewZoom] = useState(1);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -44,12 +55,37 @@ export default function BenddimVisualsPage() {
     dragRef.current = null;
   }, []);
 
-  const openPreview = useCallback((url: string, title: string) => {
+  const openPreview = useCallback((images: BenddimVisualImage[], index: number) => {
+    const image = images[index];
+    if (!image) return;
     previewZoomRef.current = 1;
     setPreviewZoom(1);
     setNaturalSize(null);
     dragRef.current = null;
-    setPreview({ url, title });
+    setPreview({
+      url: getBenddimVisualizationImageUrl(image.id),
+      title: `${image.partName} · ${image.kindLabel} · ${image.createdAt}`,
+      images,
+      index,
+    });
+  }, []);
+
+  const movePreview = useCallback((delta: number) => {
+    setPreview((current) => {
+      if (!current || current.images.length === 0) return current;
+      const index = (current.index + delta + current.images.length) % current.images.length;
+      const image = current.images[index];
+      previewZoomRef.current = 1;
+      setPreviewZoom(1);
+      setNaturalSize(null);
+      dragRef.current = null;
+      return {
+        url: getBenddimVisualizationImageUrl(image.id),
+        title: `${image.partName} · ${image.kindLabel} · ${image.createdAt}`,
+        images: current.images,
+        index,
+      };
+    });
   }, []);
 
   const adjustPreviewZoom = useCallback((next: number, anchor?: { x: number; y: number }) => {
@@ -86,6 +122,16 @@ export default function BenddimVisualsPage() {
         closePreview();
         return;
       }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        movePreview(-1);
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        movePreview(1);
+        return;
+      }
       if (e.key === "+" || e.key === "=") {
         e.preventDefault();
         adjustPreviewZoom(previewZoomRef.current + PREVIEW_ZOOM_STEP);
@@ -99,7 +145,7 @@ export default function BenddimVisualsPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [preview, closePreview, adjustPreviewZoom]);
+  }, [preview, closePreview, adjustPreviewZoom, movePreview]);
 
   useEffect(() => {
     if (!preview) return;
@@ -219,9 +265,12 @@ export default function BenddimVisualsPage() {
                       type="button"
                       className="benddim-vis-thumb"
                       title={img.kindLabel}
-                      onClick={() =>
-                        openPreview(url, `${run.partName} · ${img.kindLabel} · ${run.createdAt}`)
-                      }
+                      onClick={() => {
+                        const group = run.images.filter(
+                          (item) => navigationGroupKey(item.kind) === navigationGroupKey(img.kind),
+                        );
+                        openPreview(group, group.findIndex((item) => item.id === img.id));
+                      }}
                     >
                       <img src={url} alt={img.kindLabel} loading="lazy" />
                       <span>{img.kindLabel}</span>
@@ -245,7 +294,28 @@ export default function BenddimVisualsPage() {
           <div className="benddim-vis-lightbox-inner" onClick={(e) => e.stopPropagation()}>
             <header>
               <span className="benddim-vis-lightbox-title">{preview.title}</span>
-              <div className="benddim-vis-zoom-bar" role="group" aria-label="图片缩放">
+              <div className="benddim-vis-zoom-bar" role="group" aria-label="图片缩放与节点切换">
+                <button
+                  type="button"
+                  className="part-drawing-btn"
+                  onClick={() => movePreview(-1)}
+                  disabled={preview.images.length < 2}
+                  title="上一个节点（←）"
+                >
+                  ←
+                </button>
+                <span className="benddim-vis-nav-label">
+                  {preview.index + 1}/{preview.images.length}
+                </span>
+                <button
+                  type="button"
+                  className="part-drawing-btn"
+                  onClick={() => movePreview(1)}
+                  disabled={preview.images.length < 2}
+                  title="下一个节点（→）"
+                >
+                  →
+                </button>
                 <button
                   type="button"
                   className="part-drawing-btn"
@@ -316,10 +386,9 @@ export default function BenddimVisualsPage() {
                 className="benddim-vis-zoom-stage"
                 style={
                   naturalSize
-                    ? {
-                        width: naturalSize.w * previewZoom,
-                        height: naturalSize.h * previewZoom,
-                      }
+                    ? previewZoom <= 1
+                      ? { width: "100%", height: "100%" }
+                      : { width: naturalSize.w * previewZoom, height: naturalSize.h * previewZoom }
                     : undefined
                 }
               >
@@ -330,13 +399,23 @@ export default function BenddimVisualsPage() {
                   onLoad={(e) => {
                     const img = e.currentTarget;
                     setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+                    const viewport = viewportRef.current;
+                    if (viewport && img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      const fit = Math.min(
+                        (viewport.clientWidth - 16) / img.naturalWidth,
+                        (viewport.clientHeight - 16) / img.naturalHeight,
+                        1,
+                      );
+                      const z = clampPreviewZoom(fit);
+                      previewZoomRef.current = z;
+                      setPreviewZoom(z);
+                    }
                   }}
                   style={
                     naturalSize
-                      ? {
-                          width: naturalSize.w * previewZoom,
-                          height: naturalSize.h * previewZoom,
-                        }
+                      ? previewZoom <= 1
+                        ? { maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto" }
+                        : { width: naturalSize.w * previewZoom, height: naturalSize.h * previewZoom }
                       : undefined
                   }
                 />
@@ -394,6 +473,9 @@ export default function BenddimVisualsPage() {
         }
         .benddim-vis-zoom-label {
           min-width: 3.2rem; text-align: center; font-variant-numeric: tabular-nums;
+        }
+        .benddim-vis-nav-label {
+          min-width: 3.2rem; text-align: center; font-variant-numeric: tabular-nums; color: #ddd;
         }
         .benddim-vis-viewport {
           flex: 1; min-height: 0; overflow: auto; background: #1a1a1a;

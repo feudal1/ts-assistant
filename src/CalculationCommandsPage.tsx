@@ -10,6 +10,10 @@ import {
   calculateParallelKeyway,
   type ParallelKeywayRow,
 } from "./parallelKeywayCalc";
+import {
+  calculateDrumCenterDistance,
+  type DrumCenterDistanceRow,
+} from "./drumCenterDistanceCalc";
 
 type FixedBeamRow = {
   toothKey: string;
@@ -104,6 +108,12 @@ export default function CalculationCommandsPage() {
   const [keywayDiameter, setKeywayDiameter] = useState("20");
   const [keywayRows, setKeywayRows] = useState<ParallelKeywayRow[]>([]);
   const [keywayError, setKeywayError] = useState("");
+  const [drumDistanceTeeth, setDrumDistanceTeeth] = useState<"11" | "14">("11");
+  const [drumDistanceLinks, setDrumDistanceLinks] = useState("32");
+  const [drumDistanceRow, setDrumDistanceRow] = useState<DrumCenterDistanceRow | null>(null);
+  const [drumDistanceError, setDrumDistanceError] = useState("");
+  const [drumPartResult, setDrumPartResult] = useState<SwCommandBridgeResult | null>(null);
+  const [drumPartLoading, setDrumPartLoading] = useState(false);
 
   const handleCalculate = useCallback(async () => {
     const centerDistanceMm = Number.parseFloat(centerDistance);
@@ -323,6 +333,9 @@ export default function CalculationCommandsPage() {
     setCopyResult(null);
     setDrumH(null);
     setDrumError("");
+    setDrumDistanceRow(null);
+    setDrumDistanceError("");
+    setDrumPartResult(null);
     setBeltResult(null);
     setBeltError("");
   }, []);
@@ -375,6 +388,45 @@ export default function CalculationCommandsPage() {
     setKeywayError("");
     setKeywayRows(calculation.rows);
   }, [keywayDiameter]);
+
+  const handleCalcDrumCenterDistance = useCallback(() => {
+    const teeth = Number(drumDistanceTeeth);
+    const links = Number(drumDistanceLinks);
+    const calculation = calculateDrumCenterDistance(teeth, links);
+    if (!calculation.ok) {
+      setDrumDistanceRow(null);
+      setDrumDistanceError(calculation.error);
+      return;
+    }
+    setDrumDistanceError("");
+    setDrumDistanceRow(calculation.row);
+  }, [drumDistanceTeeth, drumDistanceLinks]);
+
+  const handleCreateDrumPart = useCallback(async () => {
+    if (!drumDistanceRow) {
+      setDrumDistanceError("请先计算中心距");
+      return;
+    }
+    const referenceCenterDistanceMm = Math.round(drumDistanceRow.centerDistanceParameterMm * 10) / 10;
+    const centerDistanceMm = Math.round((referenceCenterDistanceMm - 0.2) * 10) / 10;
+    setDrumPartLoading(true);
+    setDrumPartResult(null);
+    try {
+      const res = await swBridgeRequest({
+        action: "create_drum_surface_part_and_insert",
+        templateAssemblyPath: "E:\\cqh-图纸\\设计模型库\\传动链条设计\\两头\\12齿两头模拟.SLDASM",
+        teeth: Number(drumDistanceRow.teeth),
+        links: drumDistanceRow.links,
+        centerDistanceMm,
+        activeAssemblyPath: undefined,
+      } as any, { userInitiated: true });
+      setDrumPartResult(res);
+    } catch (e) {
+      setDrumPartResult({ success: false, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setDrumPartLoading(false);
+    }
+  }, [drumDistanceRow]);
 
   const handleCalcDrumH = useCallback(async () => {
     const a = Number.parseFloat(drumCenterDistance);
@@ -572,7 +624,71 @@ export default function CalculationCommandsPage() {
         </div>
       ) : null}
 
-      <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>滚筒垂直电机位置 h 计算（弦长模型）</h2>
+      <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>两滚筒中心距计算（08B 链条表）</h2>
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          齿轮类型
+          <select
+            value={drumDistanceTeeth}
+            onChange={(e) => setDrumDistanceTeeth(e.target.value as "11" | "14")}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 100 }}
+          >
+            <option value="11">11 齿</option>
+            <option value="14">14 齿</option>
+          </select>
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          节数
+          <input
+            type="number"
+            step="1"
+            value={drumDistanceLinks}
+            onChange={(e) => setDrumDistanceLinks(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 100 }}
+          />
+        </label>
+        <button
+          type="button"
+          className="primary"
+          onClick={handleCalcDrumCenterDistance}
+          style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
+        >
+          计算中心距
+        </button>
+      </div>
+      {drumDistanceRow ? (
+        <div className="header-panel" style={{ marginBottom: 12, fontSize: 13, borderLeft: "4px solid #00b42a" }}>
+          <strong>中心距参数弧长：{drumDistanceRow.centerDistanceParameterMm.toFixed(2)} mm</strong>
+          <div style={{ marginTop: 6, lineHeight: 1.6 }}>
+            <div>齿轮类型：{drumDistanceRow.teeth} 齿</div>
+            <div>链条节数：{drumDistanceRow.links} 节</div>
+            <div>用于模型的中心距：{(Math.round(drumDistanceRow.centerDistanceParameterMm * 10) / 10 - 0.2).toFixed(1)} mm</div>
+          </div>
+          <button
+            type="button"
+            className="primary"
+            disabled={drumPartLoading}
+            onClick={() => void handleCreateDrumPart()}
+            style={{ marginTop: 10, padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
+          >
+            {drumPartLoading ? "生成并导入中…" : "生成曲面 SLDPRT 并导入当前装配体"}
+          </button>
+        </div>
+      ) : null}
+      {drumDistanceError ? (
+        <div className="header-panel" style={{ marginBottom: 12, fontSize: 13, borderLeft: "4px solid #f53f3f" }}>
+          <strong>计算失败</strong>
+          <div style={{ marginTop: 6 }}>{drumDistanceError}</div>
+        </div>
+      ) : null}
+      {drumPartResult ? (
+        <div className="header-panel" style={{ marginBottom: 12, fontSize: 13, borderLeft: `4px solid ${drumPartResult.success ? "#00b42a" : "#f53f3f"}` }}>
+          <strong>{drumPartResult.success ? "生成并导入成功" : "生成并导入失败"}</strong>
+          <div style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{drumPartResult.message}</div>
+        </div>
+      ) : null}
+
+      <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>滚筒垂直电机位置 h 计算（弦长模型）</h2>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
           中心距 a (mm)
