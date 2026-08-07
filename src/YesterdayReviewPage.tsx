@@ -6,6 +6,8 @@ import { formatYesterdayReviewForLlm } from "./yesterdayReviewContext";
 import type { YesterdayReviewSnapshot } from "./yesterdayReviewApi";
 import { groupRowsByOrderFolder } from "./orderFolderUtils";
 import MarkdownContent from "./MarkdownContent";
+import { fetchTodayArxivCadPapers } from "./arxivCadApi";
+import type { ArxivCadResult } from "./arxivCadApi";
 
 const SUMMARY_CACHE_PREFIX = "yesterday_review_summary_";
 
@@ -100,6 +102,8 @@ export default function YesterdayReviewPage({
   const [loading, setLoading] = useState(false);
   const [aiSummary, setAiSummary] = useState("");
   const [aiWorking, setAiWorking] = useState(false);
+  const [arxivResult, setArxivResult] = useState<ArxivCadResult | null>(null);
+  const [arxivLoading, setArxivLoading] = useState(false);
   const [status, setStatus] = useState("");
 
   const totals = useMemo(() => {
@@ -133,6 +137,15 @@ export default function YesterdayReviewPage({
       setStatus(`加载失败：${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const loadTodayArxivCadPapers = useCallback(async () => {
+    setArxivLoading(true);
+    try {
+      setArxivResult(await fetchTodayArxivCadPapers());
+    } finally {
+      setArxivLoading(false);
     }
   }, []);
 
@@ -170,6 +183,10 @@ export default function YesterdayReviewPage({
   useEffect(() => {
     void loadSnapshot(reviewDate, includeToday);
   }, [reviewDate, includeToday, loadSnapshot]);
+
+  useEffect(() => {
+    void loadTodayArxivCadPapers();
+  }, [loadTodayArxivCadPapers]);
 
   useEffect(() => {
     if (!autoSummarize || loading || aiWorking || !snapshot?.success) {
@@ -230,6 +247,43 @@ export default function YesterdayReviewPage({
       </header>
 
       <p className="toolbar-muted yesterday-review-status">{status}</p>
+
+      <section className="yesterday-review-panel yesterday-review-arxiv-panel">
+        <div className="yesterday-review-arxiv-head">
+          <div>
+            <h3>今日 arXiv · CAD 相关论文</h3>
+            <p className="toolbar-muted">
+              按 arXiv 当日提交记录筛选计算机辅助设计、参数化 CAD 与 CAD 模型相关论文。
+              {arxivResult?.dateKey ? `（${arxivResult.dateKey}）` : ""}
+            </p>
+          </div>
+          <button type="button" onClick={() => void loadTodayArxivCadPapers()} disabled={arxivLoading}>
+            {arxivLoading ? "读取中…" : "刷新论文"}
+          </button>
+        </div>
+        {!arxivResult ? (
+          <p className="toolbar-muted">正在读取今日论文…</p>
+        ) : !arxivResult.success ? (
+          <p className="toolbar-muted">读取失败：{arxivResult.message}</p>
+        ) : !arxivResult.papers.length ? (
+          <p className="toolbar-muted">{arxivResult.message}。</p>
+        ) : (
+          <ul className="yesterday-review-list yesterday-review-arxiv-list">
+            {arxivResult.papers.map((paper) => (
+              <li key={paper.id}>
+                <a href={paper.absUrl} target="_blank" rel="noreferrer">
+                  <strong>{paper.title}</strong>
+                </a>
+                <span>{paper.authors.slice(0, 5).join("、") || "作者信息未提供"}</span>
+                <span className="toolbar-muted">
+                  {paper.categories.join(", ")} · {paper.publishedAt || paper.updatedAt}
+                </span>
+                {paper.summary ? <span>{paper.summary}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {!autoSummarize && (
         <div className="yesterday-review-grid">

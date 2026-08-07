@@ -20,6 +20,7 @@ export type RootTab =
   | "pythonCommands"
   | "shellCommands"
   | "caxaCommands"
+  | "caxaAnnotation"
   | "cadCommands"
   | "calculationCommands"
   | "imageVector"
@@ -48,6 +49,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "pythonCommands",
   "shellCommands",
   "caxaCommands",
+  "caxaAnnotation",
   "cadCommands",
   "calculationCommands",
   "about",
@@ -76,6 +78,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   pythonCommands: "Python 命令",
   shellCommands: "Shell 命令",
   caxaCommands: "CAXA 命令",
+  caxaAnnotation: "CAXA 几何标注",
   cadCommands: "CAD 命令",
   calculationCommands: "计算命令",
   about: "关于",

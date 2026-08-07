@@ -6,6 +6,10 @@ import {
   calcSyncBeltPitchLength,
   type SyncBeltPitchLengthResult,
 } from "./syncBeltPitchLengthCalc";
+import {
+  calculateParallelKeyway,
+  type ParallelKeywayRow,
+} from "./parallelKeywayCalc";
 
 type FixedBeamRow = {
   toothKey: string;
@@ -97,6 +101,9 @@ export default function CalculationCommandsPage() {
   const [beltCenterDistance, setBeltCenterDistance] = useState("640");
   const [beltResult, setBeltResult] = useState<SyncBeltPitchLengthResult | null>(null);
   const [beltError, setBeltError] = useState("");
+  const [keywayDiameter, setKeywayDiameter] = useState("20");
+  const [keywayRows, setKeywayRows] = useState<ParallelKeywayRow[]>([]);
+  const [keywayError, setKeywayError] = useState("");
 
   const handleCalculate = useCallback(async () => {
     const centerDistanceMm = Number.parseFloat(centerDistance);
@@ -357,6 +364,18 @@ export default function CalculationCommandsPage() {
     setBeltResult(res);
   }, [beltPitch, beltDrivingTeeth, beltDrivenTeeth, beltCenterDistance]);
 
+  const handleCalcParallelKeyway = useCallback(() => {
+    const diameterMm = Number.parseFloat(keywayDiameter);
+    const calculation = calculateParallelKeyway(diameterMm);
+    if (!calculation.ok) {
+      setKeywayRows([]);
+      setKeywayError(calculation.error);
+      return;
+    }
+    setKeywayError("");
+    setKeywayRows(calculation.rows);
+  }, [keywayDiameter]);
+
   const handleCalcDrumH = useCallback(async () => {
     const a = Number.parseFloat(drumCenterDistance);
     const z = Number.parseInt(drumTeeth, 10);
@@ -488,6 +507,68 @@ export default function CalculationCommandsPage() {
         >
           <strong>计算失败</strong>
           <div style={{ marginTop: 6 }}>{beltError}</div>
+        </div>
+      ) : null}
+
+      <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>平键和键槽标准尺寸计算</h2>
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          轴/孔直径 d (mm)
+          <input
+            type="number"
+            min="11"
+            max="30"
+            step="0.1"
+            value={keywayDiameter}
+            onChange={(e) => setKeywayDiameter(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 120 }}
+          />
+        </label>
+        <button
+          type="button"
+          className="primary"
+          onClick={handleCalcParallelKeyway}
+          style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
+        >
+          计算平键尺寸
+        </button>
+        <span style={{ fontSize: 12, color: "#86909c", paddingBottom: 7 }}>
+          适用直径：11–30 mm；按图纸标准尺寸表显示当前标准档及小一档
+        </span>
+      </div>
+      {keywayError ? (
+        <div className="header-panel" style={{ marginBottom: 12, fontSize: 13, borderLeft: "4px solid #f53f3f" }}>
+          <strong>计算失败</strong>
+          <div style={{ marginTop: 6 }}>{keywayError}</div>
+        </div>
+      ) : null}
+      {keywayRows.length > 0 ? (
+        <table className="part-status-table" style={{ width: "100%", fontSize: 13, marginBottom: 16 }}>
+          <thead>
+            <tr>
+              <th>类型</th>
+              <th>标准档</th>
+              <th>键宽 b</th>
+              <th>剩余尺寸</th>
+              <th>适用轴径</th>
+            </tr>
+          </thead>
+          <tbody>
+            {keywayRows.map((row) => (
+              <tr key={`${row.option}-${row.kind}`}>
+                <td>{row.kindLabel}</td>
+                <td>{row.option}（{row.keySize}）</td>
+                <td>{row.bMm.toFixed(1)} mm</td>
+                <td>{row.remainingMm.toFixed(1)} mm</td>
+                <td>{row.standardRange} mm</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {keywayRows.length > 0 ? (
+        <div style={{ fontSize: 12, color: "#86909c", marginBottom: 16, lineHeight: 1.6 }}>
+          轴截面剩余尺寸 = 直径 − 轴槽深度；毂孔剩余尺寸 = 直径 + 毂槽深度。实际配合请以选定的平键公差及图纸要求为准。
         </div>
       ) : null}
 
