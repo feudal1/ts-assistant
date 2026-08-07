@@ -519,6 +519,15 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     showOutputWindow: true,
   },
   {
+    id: 2012,
+    name: "复制当前sldprt",
+    localizedName: "copy_current_sldprt_menu",
+    tooltip:
+      "零件直接复制路径；装配体按外部面片导出为轻量 SLDPRT 后复制到剪贴板",
+    documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
     id: 2015,
     name: "注册拓扑零件",
     localizedName: "register_topology_part_menu",
@@ -597,7 +606,7 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     id: 2022,
     name: "打开零件文件夹",
     localizedName: "open_part_folder_menu",
-    tooltip: "在资源管理器中打开当前或选中零件/子装配体所在目录（装配体中可选中组件，无选中则打开当前装配体目录）",
+    tooltip: "在资源管理器中打开当前或选中零件/子装配体所在目录，并定位对应文件（装配体中可选中组件，无选中则定位当前装配体）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: false,
   },

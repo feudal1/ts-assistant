@@ -23,6 +23,15 @@ const KIND_LABELS = {
   inter_node: "节点间",
 };
 
+function getKindLabel(kind) {
+  if (KIND_LABELS[kind]) return KIND_LABELS[kind];
+  const firstSecondary = /^first_secondary_(\d+)$/i.exec(kind);
+  if (firstSecondary) return `一级—二级 · ${firstSecondary[1]}`;
+  const interNode = /^inter_node_(\d+)$/i.exec(kind);
+  if (interNode) return `节点间 · ${interNode[1]}`;
+  return kind || "未知";
+}
+
 /** @type {Promise<import("sql.js").SqlJsStatic> | null} */
 let sqlJsInitPromise = null;
 
@@ -94,7 +103,7 @@ function mapRow(row) {
     drwPath: String(row.drw_path ?? ""),
     viewName: String(row.view_name ?? ""),
     kind,
-    kindLabel: KIND_LABELS[kind] || kind || "未知",
+    kindLabel: getKindLabel(kind),
     format: hasSvg ? "svg" : "png",
     dimensionCount:
       row.dimension_count == null || row.dimension_count === ""
