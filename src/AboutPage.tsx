@@ -14,6 +14,7 @@ import {
   getBomTunnelStatusApiUrl,
 } from "./chatProxyUrl";
 import { fetchSwPluginHostInfo, type SwPluginHostInfo } from "./swMcpClient";
+import { fetchCaxaPluginInfo, type CaxaPluginInfo } from "./caxaMcpClient";
 
 type BomTunnelStatus = {
   ok?: boolean;
@@ -98,6 +99,7 @@ export default function AboutPage() {
   const [openAtLoginBusy, setOpenAtLoginBusy] = useState(false);
   const [openAtLoginError, setOpenAtLoginError] = useState("");
   const [swPluginInfo, setSwPluginInfo] = useState<SwPluginHostInfo | null>(null);
+  const [caxaPluginInfo, setCaxaPluginInfo] = useState<CaxaPluginInfo | null>(null);
   const [tunnelStatus, setTunnelStatus] = useState<BomTunnelStatus | null>(null);
   const [tunnelError, setTunnelError] = useState("");
   const [tunnelBusy, setTunnelBusy] = useState(false);
@@ -190,13 +192,15 @@ export default function AboutPage() {
   const load = useCallback(async () => {
     setRefreshing(true);
     setLoadError("");
-    const [info, pluginInfo] = await Promise.all([
+    const [info, pluginInfo, caxaInfo] = await Promise.all([
       fetchAccessInfo(),
       fetchSwPluginHostInfo(),
+      fetchCaxaPluginInfo(),
       loadTunnelStatus(),
     ]);
     setAccessInfo(info);
     setSwPluginInfo(pluginInfo);
+    setCaxaPluginInfo(caxaInfo);
     if (!info) {
       setLoadError(
         accessInfoUrl
@@ -309,6 +313,24 @@ export default function AboutPage() {
                   <span className="about-muted">
                     {swPluginInfo?.message ??
                       "未连接（请启动 SolidWorks 并加载插件，监听 127.0.0.1:8789）"}
+                  </span>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <th>CAXA 插件</th>
+              <td>
+                {caxaPluginInfo?.connected ? (
+                  <>
+                    <div>
+                      版本 <code>{caxaPluginInfo.version ?? "—"}</code>
+                    </div>
+                    {caxaPluginInfo.name ? <div className="about-muted" style={{ marginTop: 6 }}>插件：{caxaPluginInfo.name}</div> : null}
+                    {caxaPluginInfo.build ? <div className="about-muted" style={{ marginTop: 6 }}>构建：{caxaPluginInfo.build}</div> : null}
+                  </>
+                ) : (
+                  <span className="about-muted">
+                    {caxaPluginInfo?.message ?? "未连接（请启动 CAXA 并加载 mycaxa.crx，监听 127.0.0.1:8791）"}
                   </span>
                 )}
               </td>

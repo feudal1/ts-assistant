@@ -16,6 +16,7 @@ import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
 import PythonCommandsPage from "./PythonCommandsPage";
 import ShellCommandsPage from "./ShellCommandsPage";
 import CaxaCommandsPage from "./CaxaCommandsPage";
+import CaxaAnnotationPage from "./CaxaAnnotationPage";
 import CadCommandsPage from "./CadCommandsPage";
 import CalculationCommandsPage from "./CalculationCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
@@ -247,6 +248,8 @@ export default function App() {
       <ShellCommandsPage />
     ) : tab === "caxaCommands" ? (
       <CaxaCommandsPage />
+    ) : tab === "caxaAnnotation" ? (
+      <CaxaAnnotationPage />
     ) : tab === "cadCommands" ? (
       <CadCommandsPage />
     ) : tab === "calculationCommands" ? (

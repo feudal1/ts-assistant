@@ -3328,6 +3328,34 @@ body.graph-image-modal-open .root-main {
   margin: 0;
 }
 
+.yesterday-review-arxiv-panel {
+  margin-bottom: 10px;
+}
+
+.yesterday-review-arxiv-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.yesterday-review-arxiv-head p {
+  margin: 0 0 8px;
+}
+
+.yesterday-review-arxiv-list {
+  max-height: 360px;
+}
+
+.yesterday-review-arxiv-list a {
+  color: #165dff;
+  text-decoration: none;
+}
+
+.yesterday-review-arxiv-list a:hover {
+  text-decoration: underline;
+}
+
 .yesterday-review-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -8,6 +8,14 @@ export type CaxaBridgeRequestOptions = {
   userInitiated?: boolean;
 };
 
+export type CaxaPluginInfo = {
+  connected: boolean;
+  name?: string;
+  version?: string;
+  build?: string;
+  message?: string;
+};
+
 function chatProxyOrigin(): string {
   const u = String(import.meta.env.VITE_CHAT_API_URL ?? "").trim();
   if (!u) return "";
@@ -98,4 +106,29 @@ export async function caxaBridgeRequest(
     };
   }
   return data;
+}
+
+export async function fetchCaxaPluginInfo(): Promise<CaxaPluginInfo> {
+  if (!isCaxaBridgeAvailable()) {
+    return { connected: false, message: "未连接（CAXA 插件桥不可用）" };
+  }
+  try {
+    const result = await caxaBridgeRequest({ action: "plugin_info" });
+    const raw = result.output || result.message || "";
+    const marker = "CAXA_PLUGIN_INFO:";
+    const start = raw.indexOf(marker);
+    if (!result.success || start < 0) {
+      return { connected: false, message: result.message || "未读取到 CAXA 插件信息" };
+    }
+    const parsed = JSON.parse(raw.slice(start + marker.length).trim()) as Partial<CaxaPluginInfo>;
+    return {
+      connected: true,
+      name: typeof parsed.name === "string" ? parsed.name : undefined,
+      version: typeof parsed.version === "string" ? parsed.version : undefined,
+      build: typeof parsed.build === "string" ? parsed.build : undefined,
+      message: result.message,
+    };
+  } catch (error) {
+    return { connected: false, message: error instanceof Error ? error.message : String(error) };
+  }
 }
