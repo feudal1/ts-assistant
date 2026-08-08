@@ -578,6 +578,15 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     showOutputWindow: true,
   },
   {
+    id: 2034,
+    name: "增加装配体数量",
+    localizedName: "append_assembly_quantity",
+    tooltip:
+      "弹窗输入数量 n，并将选中子装配体实例名称追加为「(总共n台per)」（右键）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+    showOutputWindow: true,
+  },
+  {
     id: 2033,
     name: "生成缩略图",
     localizedName: "generate_part_thumbnail",

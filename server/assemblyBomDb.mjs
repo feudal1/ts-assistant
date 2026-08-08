@@ -1181,11 +1181,11 @@ export async function syncAssemblyBomFromExcel(options) {
       }
       if (parsed.headerRowIndex < 0) parsed.headerRowIndex = one.headerRowIndex;
       const sectionName =
-        one.kind === "零件"
-      ? "零件"
-          : (String(ws.name ?? "").trim()
+        one.kind === "目录"
+          ? "目录"
+          : String(ws.name ?? "").trim()
             || String(one.assemblyDisplayName ?? "").replace(/\s+\d+?$/, "").trim()
-            || `?${sheetOrder + 1}`);
+            || `?${sheetOrder + 1}`;
       sheetOrder += 1;
       for (const row of one.rows) {
         parsed.rows.push({

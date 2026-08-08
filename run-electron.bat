@@ -12,22 +12,40 @@ if not defined ELECTRON_EXECUTABLE if exist "%~dp0..\..\node_modules\electron\di
 if not defined ELECTRON_EXECUTABLE if exist "%~dp0..\node_modules\electron\dist\electron.exe" set "ELECTRON_EXECUTABLE=%~dp0..\node_modules\electron\dist\electron.exe"
 if not defined ELECTRON_EXECUTABLE if exist "node_modules\electron\dist\electron.exe" set "ELECTRON_EXECUTABLE=%~dp0node_modules\electron\dist\electron.exe"
 
-if not defined ELECTRON_EXECUTABLE (
-  echo No global or nearby Electron found. Installing project dependencies...
-  where npm >nul 2>nul
-  if errorlevel 1 (
-    echo npm was not found. Install Node.js first.
-    pause
-    exit /b 1
+REM The Vite Electron main bundle keeps CJS runtime dependencies external.
+REM Prefer the shared dependency cache before falling back to npm ci.
+set "LOCAL_NODE_MODULES=%~dp0node_modules"
+set "SHARED_NODE_MODULES=%~dp0..\..\node_modules"
+if exist "%LOCAL_NODE_MODULES%\exceljs\package.json" goto runtime_deps_ready
+if exist "%SHARED_NODE_MODULES%\exceljs\package.json" (
+  echo Linking runtime dependencies from %SHARED_NODE_MODULES% ...
+  if not exist "%LOCAL_NODE_MODULES%" mkdir "%LOCAL_NODE_MODULES%"
+  for %%P in (dotenv exceljs fast-xml-parser jspdf react react-dom react-markdown sql.js) do (
+    if exist "%SHARED_NODE_MODULES%\%%P" if not exist "%LOCAL_NODE_MODULES%\%%P" mklink /J "%LOCAL_NODE_MODULES%\%%P" "%SHARED_NODE_MODULES%\%%P" >nul
   )
-  call npm ci --ignore-scripts=false
-  if errorlevel 1 (
-    echo npm ci failed.
-    pause
-    exit /b 1
-  )
-  if exist "node_modules\electron\dist\electron.exe" set "ELECTRON_EXECUTABLE=%~dp0node_modules\electron\dist\electron.exe"
+  goto runtime_deps_ready
 )
+
+echo Shared runtime dependencies are unavailable. Installing project dependencies...
+where npm >nul 2>nul
+if errorlevel 1 (
+  echo npm was not found. Install Node.js first.
+  pause
+  exit /b 1
+)
+if defined ELECTRON_EXECUTABLE (
+  call npm ci --omit=dev --ignore-scripts=false
+) else (
+  call npm ci --ignore-scripts=false
+)
+if errorlevel 1 (
+  echo npm ci failed.
+  pause
+  exit /b 1
+)
+if not defined ELECTRON_EXECUTABLE if exist "node_modules\electron\dist\electron.exe" set "ELECTRON_EXECUTABLE=%~dp0node_modules\electron\dist\electron.exe"
+
+:runtime_deps_ready
 
 if not defined ELECTRON_EXECUTABLE (
   echo Electron is not available globally or locally. Cannot start.
