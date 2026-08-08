@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
-import { getElectronApi, isElectron } from "./electronApi";
-import { consumeYesterdayReviewDailyPopupAction } from "./yesterdayReviewDailyPopup";
+import { isElectron } from "./electronApi";
 import YesterdayReviewPage from "./YesterdayReviewPage";
 import AiChatPage from "./AiChatPage";
 import ImageVectorPage from "./ImageVectorPage";
@@ -62,7 +61,7 @@ function readAutoReviewFlag(): boolean {
 export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
   const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "chat");
-  const [yesterdayAutoReview, setYesterdayAutoReview] = useState(() => readAutoReviewFlag());
+  const [yesterdayAutoReview] = useState(() => readAutoReviewFlag());
   const [showLogPanel, setShowLogPanel] = useState(true);
   const [logPanelWidth, setLogPanelWidth] = useState(360);
   const logResizeRef = useRef<{ startX: number; startW: number } | null>(null);
@@ -180,21 +179,6 @@ export default function App() {
     document.documentElement.classList.add("root-tab-graph");
     return () => document.documentElement.classList.remove("root-tab-graph");
   }, [isGraphTab]);
-
-  useEffect(() => {
-    if (detachedLayout) {
-      return;
-    }
-    void (async () => {
-      const action = await consumeYesterdayReviewDailyPopupAction();
-      if (action === "detached") {
-        await getElectronApi()?.openDetachedWindow("yesterdayReview", { autoReview: true });
-      } else if (action === "tab") {
-        setYesterdayAutoReview(true);
-        setTab("yesterdayReview");
-      }
-    })();
-  }, [detachedLayout]);
 
   const tabMainClass =
     tab === "chat"

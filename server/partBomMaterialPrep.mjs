@@ -1033,31 +1033,12 @@ export async function aggregateIncompleteMachineCatalog(options = {}) {
        ORDER BY i.part_name COLLATE NOCASE, e.id`,
     );
 
-    const fallbackDetail =
-      detail.length && detail[0].values.length
-        ? null
-        : db.exec(
-            `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
-                    TRIM(i.section_name) AS machine_name,
-                    '目录' AS category_group,
-                    1 AS quantity,
-                    '' AS dimension,
-                    '' AS paint_status,
-                    '' AS paint_color
-             FROM bom_export_items i
-             INNER JOIN bom_exports e ON e.id = i.export_id
-             WHERE lower(e.export_type) = lower('${typeKey}')
-               ${completeFilter}
-               AND TRIM(COALESCE(i.section_name, '')) NOT IN ('', '目录', '零件BOM', '全部')
-               AND TRIM(i.section_name) NOT LIKE '子机_%'
-             GROUP BY e.id, e.assembly_path, e.assembly_display_name, e.excel_path, TRIM(i.section_name)
-             ORDER BY machine_name COLLATE NOCASE, e.id`,
-          );
-
-    const sourceDetail = fallbackDetail ?? detail;
+    const sourceDetails = [detail].filter(
+      (result) => result.length && result[0].values.length,
+    );
 
     const agg = new Map();
-    if (sourceDetail.length) {
+    for (const sourceDetail of sourceDetails) {
       for (const row of sourceDetail[0].values) {
         const exportId = Number(row[0] ?? 0);
         const assemblyPath = String(row[1] ?? "");
@@ -1147,14 +1128,11 @@ export async function aggregateIncompleteMachineCatalog(options = {}) {
       }
     }
 
-    const usedFallback = Boolean(fallbackDetail);
     return {
       success: true,
       message:
         rows.length > 0
-          ? usedFallback
-            ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机（由分段名推导；重新从 Excel 同步可写入目录套数）`
-            : `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机`
+          ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机`
           : scopedIncompleteCount > 0
             ? "未完成订单表中尚无整机分段（零件行无 section_name，且无目录页）"
             : "没有未完成且带订单/项目的零件 BOM 表",

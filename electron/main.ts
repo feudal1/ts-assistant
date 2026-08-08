@@ -9,14 +9,31 @@ import {
   nativeImage,
   screen,
 } from "electron";
-import { existsSync, mkdirSync, watch } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, watch } from "node:fs";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
-import ExcelJS from "exceljs";
+type ExcelReadCell = { value: unknown };
+type ExcelReadRow = {
+  eachCell: (
+    options: { includeEmpty: boolean },
+    callback: (cell: ExcelReadCell, colNumber: number) => void,
+  ) => void;
+};
+type ExcelReadWorksheet = {
+  name: string;
+  eachRow: (
+    options: { includeEmpty: boolean },
+    callback: (row: ExcelReadRow) => void,
+  ) => void;
+};
+type ExcelReadWorkbook = {
+  xlsx: { readFile: (filePath: string) => Promise<void> };
+  worksheets: ExcelReadWorksheet[];
+};
 import { ROOT_TAB_LABELS, isRootTab, type RootTab } from "../src/rootTabs";
 import { SHELL_COMMAND_ROWS } from "../src/shellCommandRegistry";
 import type { ShellRunResult } from "../src/electronApiTypes";
@@ -60,6 +77,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
+const ExcelJSWorkbook = (require("exceljs") as { Workbook: new () => any }).Workbook;
 const execFileAsync = promisify(execFile);
 
 process.env.APP_ROOT = path.join(__dirname, "..");
@@ -161,7 +179,7 @@ function enrichPartDrawingRowsWithPaintVectorStore<
   }
 }
 
-let sqlJsInitPromise: Promise<Awaited<ReturnType<typeof loadSqlJsModule>>> | null = null;
+let sqlJsInitPromise: ReturnType<typeof loadSqlJsModule> | null = null;
 
 async function loadSqlJsModule() {
   const initSqlJs = require("sql.js") as typeof import("sql.js").default;
@@ -271,7 +289,8 @@ async function openPartDrawingDimensionDb(dbPath: string): Promise<SqlJsDatabase
   const buffer = await fs.readFile(dbPath);
   const db = new SQL.Database(buffer);
   if (ensurePartDrawingDimensionSchema(db)) {
-    await fs.writeFile(dbPath, Buffer.from(db.export()));
+    const exported = (db as unknown as { export: () => Uint8Array }).export();
+    await fs.writeFile(dbPath, Buffer.from(exported));
   }
   return db;
 }
@@ -1271,8 +1290,11 @@ function openDetachedPopup(
     orbCollapsed: false,
     mode: "popup",
   });
-  detachedPopupBoundsByTab.set(initialTab, bounds);
-  detachedExpandedBounds.set(win.id, bounds);
+  const persistentBounds = normalizeDetachedBounds(bounds);
+  if (persistentBounds) {
+    detachedPopupBoundsByTab.set(initialTab, persistentBounds);
+    detachedExpandedBounds.set(win.id, persistentBounds);
+  }
   attachDetachedWindowPersistenceHandlers(win);
   attachDetachedWindowClosedHandler(win, initialTab);
   attachWebContentsFocusOnActivate(win);
@@ -2480,9 +2502,8 @@ async function buildDistributionAndCopy(): Promise<DistributionBuildResult> {
     return { success: false, message: "未找到 build_distribution.ps1" };
   }
   const scriptPath = path.join(repoRoot, "build_distribution.ps1");
-  let runOutput = "";
   try {
-    const { stdout, stderr } = await execFileAsync(
+    await execFileAsync(
       "powershell.exe",
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-NoWait"],
       {
@@ -2491,7 +2512,6 @@ async function buildDistributionAndCopy(): Promise<DistributionBuildResult> {
         windowsHide: true,
       },
     );
-    runOutput = joinOutput(stdout, stderr);
   } catch (e) {
     const err = e as NodeJS.ErrnoException & { stdout?: string | Buffer; stderr?: string | Buffer };
     return {
@@ -2868,7 +2888,7 @@ ipcMain.handle(
       }
 
       await ensureParentDir(excelPath);
-      const wb = new ExcelJS.Workbook();
+      const wb = new ExcelJSWorkbook();
       const ws = wb.addWorksheet("出图尺寸BOM");
       ws.columns = [
         { header: "缩略图", key: "thumb", width: 14 },
@@ -2964,7 +2984,7 @@ ipcMain.handle(
       : `${excelPath}.xlsx`;
     try {
       await ensureParentDir(outPath);
-      const wb = new ExcelJS.Workbook();
+      const wb = new ExcelJSWorkbook();
       const ws = wb.addWorksheet("滚筒BOM");
       ws.columns = [
         { header: "序号", key: "no", width: 8 },
@@ -3182,7 +3202,7 @@ ipcMain.handle(
       }
 
       await ensureParentDir(excelPath);
-      const wb = new ExcelJS.Workbook();
+      const wb = new ExcelJSWorkbook();
       const ws = wb.addWorksheet("装配体刷新记录");
       ws.columns = [
         { header: "缩略图", key: "thumb", width: 14 },
@@ -3298,7 +3318,7 @@ ipcMain.handle(
     const maxRows = Math.min(Math.max(Number(payload?.maxRows ?? 200) || 200, 1), 2000);
 
     try {
-      const wb = new ExcelJS.Workbook();
+      const wb = new ExcelJSWorkbook() as ExcelReadWorkbook;
       await wb.xlsx.readFile(filePath);
       const ws = wb.worksheets[0];
       if (!ws) {
@@ -3380,15 +3400,8 @@ type PartDrawingDimensionUpdateIsCutPayload = {
   dbPath?: string;
 };
 
-type SqlJsDatabase = {
-  run: (sql: string, params?: unknown[]) => void;
-  export: () => Uint8Array;
-  getRowsModified: () => number;
-  close: () => void;
-};
-
 async function persistSqliteDatabase(db: SqlJsDatabase, dbPath: string) {
-  const data = db.export();
+  const data = (db as unknown as { export: () => Uint8Array }).export();
   await fs.writeFile(dbPath, Buffer.from(data));
 }
 
@@ -3415,7 +3428,7 @@ ipcMain.handle(
           "UPDATE part_drawing_dimensions SET quantity = ? WHERE id = ?",
           [quantity, id],
         );
-        const changed = db.getRowsModified();
+        const changed = (db as unknown as { getRowsModified: () => number }).getRowsModified();
         if (changed <= 0) {
           return { success: false, message: `未找到 id=${id} 的出图尺寸记录` };
         }
@@ -3454,7 +3467,7 @@ ipcMain.handle(
           "UPDATE part_drawing_dimensions SET is_cut = ? WHERE id = ?",
           [isCut ? 1 : 0, id],
         );
-        const changed = db.getRowsModified();
+        const changed = (db as unknown as { getRowsModified: () => number }).getRowsModified();
         if (changed <= 0) {
           return { success: false, message: `未找到 id=${id} 的出图尺寸记录` };
         }
@@ -4003,7 +4016,7 @@ function loadProductionStatuses(db: SqlJsDatabase, exportId: number): Map<string
 async function readExcelMatricesWithSheetNames(
   filePath: string,
 ): Promise<Array<{ sheetName: string; matrix: string[][] }>> {
-  const wb = new ExcelJS.Workbook();
+  const wb = new ExcelJSWorkbook() as ExcelReadWorkbook;
   await wb.xlsx.readFile(filePath);
   const out: Array<{ sheetName: string; matrix: string[][] }> = [];
   for (const ws of wb.worksheets) {
@@ -4026,20 +4039,6 @@ async function readExcelMatricesWithSheetNames(
     }
   }
   return out;
-}
-
-async function readExcelMatrixFromFile(filePath: string): Promise<string[][]> {
-  const sheets = await readExcelMatricesWithSheetNames(filePath);
-  if (!sheets.length) return [];
-  const withPartHeader = sheets.find((s) =>
-    s.matrix.slice(0, 8).some((row) =>
-      row.some((cell) => {
-        const h = String(cell ?? "").trim().replace(/\s+/g, "");
-        return h === "零件号" || h === "零件名称" || h === "零件名";
-      }),
-    ),
-  );
-  return (withPartHeader ?? sheets[0]!).matrix;
 }
 
 function pathLeafNameLocal(fullPath: string): string {
@@ -4398,9 +4397,11 @@ ipcMain.handle(
           assemblyDisplayName = one.assemblyDisplayName;
         }
         const sectionName =
-          String(sheet.sheetName ?? "").trim() ||
-          String(one.assemblyDisplayName ?? "").replace(/\s+\d+套$/, "").trim() ||
-          `页${sheetOrder + 1}`;
+          one.kind === "目录"
+            ? "目录"
+            : String(sheet.sheetName ?? "").trim() ||
+              String(one.assemblyDisplayName ?? "").replace(/\s+\d+套$/, "").trim() ||
+              `页${sheetOrder + 1}`;
         sheetOrder += 1;
         for (const row of one.rows) {
           mergedRows.push({ ...row, sectionName });
@@ -5190,29 +5191,9 @@ ipcMain.handle(
            ORDER BY i.part_name COLLATE NOCASE, e.id`,
         );
 
-        // 无独立「目录」行时：从零件行的 section_name（整机分段名）推导
-        const fallbackDetail =
-          detail.length && detail[0].values.length
-            ? null
-            : db.exec(
-                `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
-                        TRIM(i.section_name) AS machine_name,
-                        '目录' AS category_group,
-                        1 AS quantity,
-                        '' AS dimension,
-                        '' AS paint_status,
-                        '' AS paint_color
-                 FROM bom_export_items i
-                 INNER JOIN bom_exports e ON e.id = i.export_id
-                 WHERE lower(e.export_type) = lower('${PART_BOM_EXPORT_TYPE.replace(/'/g, "''")}')
-                   ${completeFilter}
-                   AND TRIM(COALESCE(i.section_name, '')) NOT IN ('', '目录', '零件BOM', '全部')
-                   AND TRIM(i.section_name) NOT LIKE '子机_%'
-                 GROUP BY e.id, e.assembly_path, e.assembly_display_name, e.excel_path, TRIM(i.section_name)
-                 ORDER BY machine_name COLLATE NOCASE, e.id`,
-              );
-
-        const sourceDetail = fallbackDetail ?? detail;
+        const sourceDetails = [detail].filter(
+          (result) => result.length && result[0].values.length,
+        );
 
         type AggBucket = PartBomMachineCatalogAggregateRow & {
           _dims: Set<string>;
@@ -5220,7 +5201,7 @@ ipcMain.handle(
           _colors: Set<string>;
         };
         const agg = new Map<string, AggBucket>();
-        if (sourceDetail.length) {
+        for (const sourceDetail of sourceDetails) {
           for (const row of sourceDetail[0].values) {
             const v = row as unknown[];
             const exportId = Number(v[0] ?? 0);
@@ -5313,14 +5294,11 @@ ipcMain.handle(
           }
         }
 
-        const usedFallback = Boolean(fallbackDetail);
         return {
           success: true,
           message:
             rows.length > 0
-              ? usedFallback
-                ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机（由分段名推导；重新从 Excel 同步可写入目录套数）`
-                : `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机`
+              ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机`
               : scopedIncompleteCount > 0
                 ? "未完成订单表中尚无整机分段（零件行无 section_name，且无目录页）"
                 : "没有未完成且带订单/项目的零件 BOM 表",
@@ -5541,7 +5519,7 @@ ipcMain.handle(
     const dbPath = resolveSafePath(String(payload?.dbPath ?? TODO_TASKS_DEFAULT_DB));
     const rawTasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
     const tasks: TodoTaskRowPayload[] = rawTasks
-      .map((item) => {
+      .map((item): TodoTaskRowPayload | null => {
         if (!item || typeof item !== "object") return null;
         const t = item as Record<string, unknown>;
         const id = typeof t.id === "string" ? t.id.trim() : "";
@@ -5831,9 +5809,9 @@ ipcMain.handle("window:openDetached", (_e, payload: unknown) => {
   openDetachedWindow(tab, extraQuery, undefined, mode ? { mode } : undefined);
 });
 
-ipcMain.handle("window:openDetachedPopup", (_e, payload: unknown) => {
+ipcMain.handle("window:openDetachedPopup", (_e, _payload: unknown) => {
   const o =
-    payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    _payload && typeof _payload === "object" ? (_payload as Record<string, unknown>) : {};
   const tab = String(o.tab ?? "");
   if (!isRootTab(tab)) {
     return;
@@ -5964,7 +5942,12 @@ function cadPluginBridgePostUrl(): string {
   return `${base}/`;
 }
 
-type EnsureBridgeModule = typeof import("../server/ensurePluginBridge.mjs");
+type EnsureBridgeResult = { ok: boolean; launched?: boolean; message?: string };
+type EnsureBridgeModule = {
+  ensureSwBridge(options: { bridgeUrl: string }): Promise<EnsureBridgeResult>;
+  ensureCadBridge(options: { bridgeUrl: string }): Promise<EnsureBridgeResult>;
+  ensurePtoolsBridge(options: { bridgeUrl: string }): Promise<EnsureBridgeResult>;
+};
 let ensureBridgeMod: EnsureBridgeModule | null = null;
 
 async function loadEnsureBridgeModule(): Promise<EnsureBridgeModule> {
@@ -5974,7 +5957,7 @@ async function loadEnsureBridgeModule(): Promise<EnsureBridgeModule> {
     ).href;
     ensureBridgeMod = await import(modUrl);
   }
-  return ensureBridgeMod;
+  return ensureBridgeMod!;
 }
 
 /** 避免每次 IPC 都 ping 8789(点选出图状态行会双倍 HTTP 往返) */

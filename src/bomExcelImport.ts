@@ -15,6 +15,7 @@ export type ParsedBomExcel = {
   assemblyDisplayName: string;
   headerRowIndex: number;
   rows: ParsedBomExcelRow[];
+  kind: "empty" | "目录" | "parts";
 };
 
 function normalizeHeader(cell: string): string {
@@ -69,7 +70,7 @@ export function parseBomExcelMatrix(
   exportType: string,
 ): ParsedBomExcel {
   if (matrix.length === 0) {
-    return { assemblyDisplayName: "", headerRowIndex: -1, rows: [] };
+    return { assemblyDisplayName: "", headerRowIndex: -1, rows: [], kind: "empty" };
   }
 
   const headerRowIndex = findHeaderRowIndex(matrix);
@@ -109,12 +110,12 @@ export function parseBomExcelMatrix(
         paintColor: paintColorCol >= 0 ? cellAt(row, paintColorCol) : "",
       });
     }
-    return { assemblyDisplayName, headerRowIndex, rows };
+    return { assemblyDisplayName, headerRowIndex, rows, kind: "目录" };
   }
 
   // 无零件号表头且非目录页 → 跳过
   if (partCol < 0) {
-    return { assemblyDisplayName: "", headerRowIndex: -1, rows: [] };
+    return { assemblyDisplayName: "", headerRowIndex: -1, rows: [], kind: "empty" };
   }
   const qtyCol = columnIndex(headers, ["数量", "总数"]);
   const dimCol = columnIndex(headers, ["尺寸", "规格尺寸", "展开尺寸"]);
@@ -153,7 +154,7 @@ export function parseBomExcelMatrix(
     });
   }
 
-  return { assemblyDisplayName, headerRowIndex, rows };
+  return { assemblyDisplayName, headerRowIndex, rows, kind: "parts" };
 }
 
 export function parsedRowsToWorkflowItems(
