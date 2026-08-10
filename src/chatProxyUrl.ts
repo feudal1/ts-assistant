@@ -4,6 +4,43 @@
  * 只有非 Electron 的普通网页(http/https)才用同源；Electron 渲染进程走 file:// 协议，
  * 不受此分支影响，仍会落到下面 fromEnv / 127.0.0.1 兜底。
  */
+const SERVER_URL_STORAGE_KEY = "work-project-server-url";
+
+function normalizeServerOrigin(raw: string): string {
+  const value = raw.trim().replace(/\/$/, "");
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    return url.origin;
+  } catch {
+    return "";
+  }
+}
+
+/** 客户端启动时从公开 Gist 读取服务器当前地址；Gist 只存地址，不存业务数据。 */
+export async function hydrateChatProxyOriginFromGist(): Promise<string> {
+  const gistId = import.meta.env.VITE_SERVER_GIST_ID?.trim() ?? "";
+  if (!gistId || typeof window === "undefined") return "";
+  try {
+    const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+      cache: "no-store",
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) return "";
+    const data = (await res.json()) as { files?: Record<string, { content?: string }> };
+    const content = data.files?.["latest.json"]?.content;
+    if (!content) return "";
+    const parsed = JSON.parse(content) as { url?: unknown };
+    const origin = normalizeServerOrigin(typeof parsed.url === "string" ? parsed.url : "");
+    if (!origin) return "";
+    window.sessionStorage.setItem(SERVER_URL_STORAGE_KEY, origin);
+    return origin;
+  } catch {
+    return "";
+  }
+}
+
 export function getChatProxyOrigin(): string {
   const fromEnv = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
   if (typeof window !== "undefined") {
@@ -11,6 +48,10 @@ export function getChatProxyOrigin(): string {
     if (protocol === "http:" || protocol === "https:") {
       return window.location.origin;
     }
+    const fromGist = normalizeServerOrigin(
+      window.sessionStorage.getItem(SERVER_URL_STORAGE_KEY) ?? "",
+    );
+    if (fromGist) return fromGist;
   }
   if (fromEnv) {
     try {

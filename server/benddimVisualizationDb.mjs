@@ -22,7 +22,20 @@ const KIND_LABELS = {
   first_first: "一级—一级",
   first_secondary: "一级—二级",
   inter_node: "节点间",
+  slot_result: "方管插槽结果",
+  slot_diagnostic_candidates: "方管插槽诊断（候选面）",
 };
+
+/** 可视化来源标签；未知来源直接显示原始值。 */
+export const SOURCE_LABELS = {
+  benddim: "折弯标注",
+  square_tube_slot: "方管插槽",
+};
+
+export function getSourceLabel(source) {
+  const key = String(source ?? "").trim() || "benddim";
+  return SOURCE_LABELS[key] || key;
+}
 
 function getKindLabel(kind) {
   if (KIND_LABELS[kind]) return KIND_LABELS[kind];
@@ -49,11 +62,11 @@ async function loadSqlJs() {
   return sqlJsInitPromise;
 }
 
-function ensureSvgColumn(db) {
+function ensureColumn(db, columnName, columnTypeSql) {
   const info = db.exec("PRAGMA table_info(benddim_visualizations);");
   const cols = info[0]?.values?.map((row) => String(row[1] ?? "")) ?? [];
-  if (!cols.some((c) => c.toLowerCase() === "svg_text")) {
-    db.run("ALTER TABLE benddim_visualizations ADD COLUMN svg_text TEXT;");
+  if (!cols.some((c) => c.toLowerCase() === columnName.toLowerCase())) {
+    db.run(`ALTER TABLE benddim_visualizations ADD COLUMN ${columnName} ${columnTypeSql};`);
   }
 }
 
@@ -86,7 +99,9 @@ async function openDb() {
     CREATE INDEX IF NOT EXISTS idx_bdv_part_name ON benddim_visualizations(part_name COLLATE NOCASE);
     CREATE INDEX IF NOT EXISTS idx_bdv_created_at ON benddim_visualizations(created_at);
   `);
-  ensureSvgColumn(db);
+  ensureColumn(db, "svg_text", "TEXT");
+  ensureColumn(db, "source", "TEXT");
+  db.run("UPDATE benddim_visualizations SET source = 'benddim' WHERE source IS NULL OR trim(source) = '';");
   return { db, dbPath: resolved };
 }
 
@@ -97,6 +112,7 @@ async function persistDb(db, dbPath) {
 
 function mapRow(row) {
   const kind = String(row.kind ?? "");
+  const source = String(row.source ?? "").trim() || "benddim";
   const hasSvg = Boolean(String(row.has_svg ?? row.svg_text ?? "").trim());
   return {
     id: Number(row.id),
@@ -107,6 +123,8 @@ function mapRow(row) {
     viewName: String(row.view_name ?? ""),
     kind,
     kindLabel: getKindLabel(kind),
+    source,
+    sourceLabel: getSourceLabel(source),
     format: hasSvg ? "svg" : "png",
     dimensionCount:
       row.dimension_count == null || row.dimension_count === ""
@@ -139,15 +157,16 @@ function blobToBuffer(value) {
 }
 
 /**
- * @param {{ search?: string, limit?: number }} options
+ * @param {{ search?: string, limit?: number, source?: string }} options
  */
 export async function queryBenddimVisualizations(options = {}) {
   const search = String(options.search ?? "").trim().toLowerCase();
   const limit = Math.min(Math.max(Number(options.limit) || 200, 1), 2000);
+  const source = String(options.source ?? "").trim();
   const { db, dbPath } = await openDb();
   try {
     const result = db.exec(`
-      SELECT id, run_id, part_name, part_path, drw_path, view_name, kind, dimension_count, created_at,
+      SELECT id, run_id, part_name, part_path, drw_path, view_name, kind, dimension_count, created_at, source,
              CASE WHEN svg_text IS NOT NULL AND length(trim(svg_text)) > 0 THEN 1 ELSE 0 END AS has_svg
       FROM benddim_visualizations
       ORDER BY created_at DESC, id DESC
@@ -163,9 +182,24 @@ export async function queryBenddimVisualizations(options = {}) {
       return mapRow(obj);
     });
 
+    if (source) {
+      rows = rows.filter((r) => r.source === source);
+    }
+
     if (search) {
       rows = rows.filter((r) => {
-        const hay = [r.partName, r.partPath, r.drwPath, r.viewName, r.kind, r.kindLabel, r.runId, r.createdAt]
+        const hay = [
+          r.partName,
+          r.partPath,
+          r.drwPath,
+          r.viewName,
+          r.kind,
+          r.kindLabel,
+          r.source,
+          r.sourceLabel,
+          r.runId,
+          r.createdAt,
+        ]
           .join("\n")
           .toLowerCase();
         return hay.includes(search);
@@ -188,6 +222,8 @@ export async function queryBenddimVisualizations(options = {}) {
           viewName: r.viewName,
           createdAt: r.createdAt,
           dimensionCount: r.dimensionCount,
+          source: r.source,
+          sourceLabel: r.sourceLabel,
           images: [],
         };
         groups.set(key, g);
@@ -257,7 +293,7 @@ export async function readBenddimVisualizationPng(id) {
 
 /**
  * 供手工/脚本写入本机库（调试用）。
- * @param {Array<{ runId?: string, partName?: string, partPath?: string, drwPath?: string, viewName?: string, kind: string, dimensionCount?: number, png?: Buffer, svgText?: string, createdAt?: string }>} items
+ * @param {Array<{ runId?: string, partName?: string, partPath?: string, drwPath?: string, viewName?: string, kind: string, dimensionCount?: number, png?: Buffer, svgText?: string, createdAt?: string, source?: string }>} items
  */
 export async function insertBenddimVisualizationLocal(items) {
   const list = Array.isArray(items) ? items : [];
@@ -273,8 +309,8 @@ export async function insertBenddimVisualizationLocal(items) {
       if (!svgText.trim() && !png.length) continue;
       db.run(
         `INSERT INTO benddim_visualizations
-          (run_id, part_name, part_path, drw_path, view_name, kind, dimension_count, png_blob, svg_text, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (run_id, part_name, part_path, drw_path, view_name, kind, dimension_count, png_blob, svg_text, created_at, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           String(item.runId ?? runIdDefault),
           String(item.partName ?? ""),
@@ -286,6 +322,7 @@ export async function insertBenddimVisualizationLocal(items) {
           png.length ? png : null,
           svgText.trim() || null,
           String(item.createdAt ?? createdAtDefault),
+          String(item.source ?? "benddim"),
         ],
       );
       inserted += 1;

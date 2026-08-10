@@ -8,7 +8,7 @@
 
 import path from "node:path";
 
-const API_BASE_URL = (process.env.DB_SYNC_API_BASE_URL || "https://rjbbom.ifree.page/api_db_proxy.php").trim();
+const API_BASE_URL = (process.env.DB_SYNC_API_BASE_URL || "").trim();
 const API_AUTH_TOKEN = (process.env.DB_SYNC_API_AUTH_TOKEN || "sw_sync_2026_8f3a").trim();
 
 const PART_THUMBNAILS_TABLE = "part_thumbnails__part_thumbnails";
@@ -40,6 +40,7 @@ async function solveChallengeCookie(html) {
 }
 
 async function apiCall(action, extra = {}) {
+  if (!API_BASE_URL) return {};
   const body = JSON.stringify({ action, ...extra });
   const headers = {
     "Content-Type": "application/json; charset=utf-8",

@@ -4727,7 +4727,8 @@ const server = createServer(async (req, res) => {
       const u = new URL(req.url || "", "http://127.0.0.1");
       const search = String(u.searchParams.get("search") ?? "").trim();
       const limit = Math.min(Math.max(Number(u.searchParams.get("limit") || 500) || 500, 1), 2000);
-      const result = await queryBenddimVisualizations({ search, limit });
+      const source = String(u.searchParams.get("source") ?? "").trim();
+      const result = await queryBenddimVisualizations({ search, limit, source });
       json(res, 200, result);
     } catch (err) {
       json(res, 500, {
