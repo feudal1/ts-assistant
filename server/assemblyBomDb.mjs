@@ -1449,7 +1449,6 @@ export async function annotateBomItemsWithThumbnails(items) {
   try {
     cloudDrawingMap = await hasPartDrawingDimensionThumbnailsByNames({
       partNames,
-      dbPath: "mysql://public",
     });
   } catch {
     cloudDrawingMap = new Map();
@@ -1505,7 +1504,6 @@ export async function readAssemblyBomItemThumbnailPng({ partName, partPath }) {
     const fromDrawing = await readPartDrawingDimensionThumbnailPngByPartName({
       partName: trimmedName,
       partPath: trimmedPath,
-      dbPath: "mysql://public",
     });
     if (fromDrawing?.png) return fromDrawing.png;
   } catch {

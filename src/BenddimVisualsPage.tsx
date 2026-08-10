@@ -5,11 +5,19 @@ import {
   getBenddimVisualsApiBase,
   type BenddimVisualImage,
   type BenddimVisualRun,
+  type BenddimVisualSource,
 } from "./benddimVisualsApi";
 
 const PREVIEW_ZOOM_MIN = 0.25;
 const PREVIEW_ZOOM_MAX = 8;
 const PREVIEW_ZOOM_STEP = 0.25;
+
+/** 来源筛选选项；"" = 全部。新增来源时在此追加即可，未列出的来源仍会在「全部」里显示。 */
+const SOURCE_FILTERS: { value: string; label: string }[] = [
+  { value: "", label: "全部" },
+  { value: "benddim", label: "折弯标注" },
+  { value: "square_tube_slot", label: "方管插槽" },
+];
 
 function clampPreviewZoom(z: number): number {
   return Math.min(PREVIEW_ZOOM_MAX, Math.max(PREVIEW_ZOOM_MIN, Math.round(z / 0.05) * 0.05));
@@ -25,6 +33,7 @@ export default function BenddimVisualsPage() {
   const [loading, setLoading] = useState(false);
   const [draftQuery, setDraftQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<BenddimVisualSource>("");
   const [hint, setHint] = useState("尚未加载");
   const [preview, setPreview] = useState<{
     url: string;
@@ -170,6 +179,7 @@ export default function BenddimVisualsPage() {
       const res = await fetchBenddimVisualizations({
         search: appliedQuery,
         limit: 500,
+        source: sourceFilter,
       });
       if (!res.success) {
         setRuns([]);
@@ -177,14 +187,14 @@ export default function BenddimVisualsPage() {
         return;
       }
       setRuns(res.runs);
-      setHint(res.message || `共 ${res.runs.length} 次标注`);
+      setHint(res.message || `共 ${res.runs.length} 次记录`);
     } catch (e) {
       setRuns([]);
       setHint(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, [appliedQuery]);
+  }, [appliedQuery, sourceFilter]);
 
   useEffect(() => {
     void hydrate();
@@ -204,9 +214,9 @@ export default function BenddimVisualsPage() {
     <div className="part-drawing-page">
       <header className="part-drawing-header">
         <div>
-          <h1 className="part-drawing-title">折弯标注可视化</h1>
+          <h1 className="part-drawing-title">可视化</h1>
           <p className="part-drawing-subtitle">
-            benddim 标注结束后写入本机库的 SVG（折弯图 / 一级—二级 / 节点间；旧记录回退 PNG）。经{" "}
+            各功能（折弯标注 / 方管插槽等）写入本机库的 SVG 可视化记录（旧记录回退 PNG）。经{" "}
             <code>{apiBase}/api/benddim-visualizations</code> 读取{" "}
             <code>SW_DATA_DIR/benddim_visualizations.db</code>。
           </p>
@@ -219,6 +229,20 @@ export default function BenddimVisualsPage() {
       </header>
 
       <div className="part-drawing-toolbar">
+        <div className="benddim-vis-source-tabs" role="group" aria-label="来源筛选">
+          {SOURCE_FILTERS.map((opt) => (
+            <button
+              key={opt.value || "all"}
+              type="button"
+              className={
+                "part-drawing-btn benddim-vis-source-tab" + (sourceFilter === opt.value ? " is-active" : "")
+              }
+              onClick={() => setSourceFilter(opt.value)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
         <label htmlFor={inputId} className="part-drawing-search-label">
           筛选
         </label>
@@ -243,18 +267,20 @@ export default function BenddimVisualsPage() {
 
       <div className="benddim-vis-list">
         {runs.length === 0 && !loading ? (
-          <p className="part-drawing-empty">暂无记录。请在工程图中执行折弯标注（非批量轻量模式）。</p>
+          <p className="part-drawing-empty">暂无记录。请在工程图中执行折弯标注，或运行方管插槽命令。</p>
         ) : (
           runs.map((run) => (
             <section key={run.runId} className="benddim-vis-run">
               <header className="benddim-vis-run-head">
                 <strong>{run.partName || "(未命名零件)"}</strong>
+                {run.sourceLabel ? <span className="benddim-vis-source-badge">{run.sourceLabel}</span> : null}
                 <span>
                   {run.createdAt}
                   {run.viewName ? ` · 视图 ${run.viewName}` : ""}
                   {run.dimensionCount > 0 ? ` · ${run.dimensionCount} 尺寸` : ""}
                 </span>
                 {run.drwPath ? <code title={run.drwPath}>{run.drwPath}</code> : null}
+                {!run.drwPath && run.partPath ? <code title={run.partPath}>{run.partPath}</code> : null}
               </header>
               <div className="benddim-vis-thumbs">
                 {run.images.map((img) => {
@@ -427,6 +453,14 @@ export default function BenddimVisualsPage() {
       ) : null}
 
       <style>{`
+        .benddim-vis-source-tabs { display: flex; gap: 0.35rem; margin-right: 0.5rem; }
+        .benddim-vis-source-tab.is-active {
+          background: var(--accent, #1f77b4); color: #fff; border-color: var(--accent, #1f77b4);
+        }
+        .benddim-vis-source-badge {
+          font-size: 0.72rem; padding: 0.1rem 0.5rem; border-radius: 999px;
+          background: var(--chip-bg, #eef2f7); color: var(--chip-fg, #445); white-space: nowrap;
+        }
         .benddim-vis-list { display: flex; flex-direction: column; gap: 1.25rem; padding: 0 0 2rem; }
         .benddim-vis-run {
           border: 1px solid var(--border, #d8d8d8);

@@ -5,6 +5,7 @@ import AssemblyBomStandaloneApp from "./AssemblyBomStandaloneApp";
 import PartDrawingDimensionsStandaloneApp from "./PartDrawingDimensionsStandaloneApp";
 import { isAssemblyBomStandaloneRoute } from "./assemblyBomRoute";
 import { isPartDrawingDimensionsStandaloneRoute } from "./partDrawingDimensionsRoute";
+import { hydrateChatProxyOriginFromGist } from "./chatProxyUrl";
 import "./App.css";
 
 const root = document.getElementById("root")!;
@@ -19,8 +20,13 @@ function resolveStandaloneApp() {
   return <App />;
 }
 
-createRoot(root).render(
-  <StrictMode>
-    {resolveStandaloneApp()}
-  </StrictMode>,
-);
+async function bootstrap() {
+  await hydrateChatProxyOriginFromGist();
+  createRoot(root).render(
+    <StrictMode>
+      {resolveStandaloneApp()}
+    </StrictMode>,
+  );
+}
+
+void bootstrap();
