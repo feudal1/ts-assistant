@@ -108,13 +108,14 @@ export default function YesterdayReviewPage({
 
   const totals = useMemo(() => {
     if (!snapshot) {
-      return { parts: 0, topo: 0, workflow: 0, newTodos: 0 };
+      return { parts: 0, topo: 0, workflow: 0, newTodos: 0, todoImages: 0 };
     }
     return {
       parts: snapshot.newPartDrawingRows.length,
       topo: snapshot.newTopologyParts.length,
       workflow: snapshot.newWorkflowStatusChanges.length,
       newTodos: snapshot.newTodoTasks.length,
+      todoImages: snapshot.newTodoTasks.filter((task) => Boolean(task.imageDataUrl)).length,
     };
   }, [snapshot]);
 
@@ -343,7 +344,10 @@ export default function YesterdayReviewPage({
           </section>
 
           <section className="yesterday-review-panel">
-            <h3>5 天内未完成待做（{totals.newTodos}）</h3>
+            <h3>
+              5 天内未完成待做（{totals.newTodos}）
+              {totals.todoImages ? ` · 图片 ${totals.todoImages} 张` : ""}
+            </h3>
             {!snapshot?.newTodoTasks.length ? (
               <p className="toolbar-muted">无未完成项</p>
             ) : (
@@ -352,6 +356,14 @@ export default function YesterdayReviewPage({
                   <li key={task.id}>
                     <strong>{task.title}</strong>
                     {task.note ? <span>{task.note}</span> : null}
+                    {task.imageDataUrl ? (
+                      <img
+                        className="yesterday-review-todo-image"
+                        src={task.imageDataUrl}
+                        alt={`${task.title} 附件图片`}
+                        loading="lazy"
+                      />
+                    ) : null}
                     <span className="toolbar-muted">
                       {new Date(task.createdAt).toLocaleString()}
                     </span>

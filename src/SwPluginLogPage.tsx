@@ -63,6 +63,23 @@ async function resolveRuntimeLogFilePath(): Promise<string | null> {
   return `${appData}\\SolidWorksAddinStudy\\plugin_runtime_log.txt`;
 }
 
+async function resolveCaxaBridgeLogFilePath(): Promise<string | null> {
+  const api = getElectronApi();
+  if (!api?.getPath) return null;
+  const temp = await api.getPath("temp");
+  return `${temp}\\mycaxa-bridge.log`;
+}
+
+function mergePluginLogText(swText: string, caxaText: string): string {
+  const sw = swText.trimEnd();
+  const caxa = sw.includes("[CAXA]") ? "" : caxaText.trimEnd();
+  if (!caxa) return swText;
+  const sections: string[] = [];
+  if (sw) sections.push(`===== SolidWorks 插件日志 =====\n${sw}`);
+  sections.push(`===== CAXA 命令桥日志 =====\n${caxa}`);
+  return sections.join("\n\n");
+}
+
 /** 从文件绝对路径得到所在目录（Windows / 混用斜杠） */
 function directoryOfFilePath(filePath: string): string {
   const t = filePath.trim();
@@ -163,17 +180,31 @@ export default function SwPluginLogPage() {
     setHint((prev) => (prev === nextHint ? prev : nextHint));
   }, []);
 
-  const readLogFromFileQuiet = useCallback(async (): Promise<string | null> => {
+  const readCaxaLogFromFileQuiet = useCallback(async (): Promise<string | null> => {
     const api = getElectronApi();
     if (!api?.readTextFile) return null;
     try {
-      const p = await resolveRuntimeLogFilePath();
+      const p = await resolveCaxaBridgeLogFilePath();
       if (!p) return null;
       return await api.readTextFile(p);
     } catch {
       return null;
     }
   }, []);
+
+  const readLogFromFileQuiet = useCallback(async (): Promise<string | null> => {
+    const api = getElectronApi();
+    if (!api?.readTextFile) return null;
+    try {
+      const p = await resolveRuntimeLogFilePath();
+      const swText = p ? await api.readTextFile(p) : "";
+      const caxaText = await readCaxaLogFromFileQuiet();
+      if (!swText && caxaText === null) return null;
+      return mergePluginLogText(swText, caxaText ?? "");
+    } catch {
+      return null;
+    }
+  }, [readCaxaLogFromFileQuiet]);
 
   /** 合并轮询：宿主 + 日志；升/降连都要连续多次才改状态条 */
   const poll = useCallback(async () => {
@@ -195,6 +226,13 @@ export default function SwPluginLogPage() {
       }
     }
     if (gen !== pollGenRef.current) return;
+    if (logText !== null) {
+      const caxaText = await readCaxaLogFromFileQuiet();
+      if (gen !== pollGenRef.current) return;
+      if (caxaText !== null) {
+        logText = mergePluginLogText(logText, caxaText);
+      }
+    }
 
     const probeOk = info.connected && logText !== null;
 
@@ -226,9 +264,7 @@ export default function SwPluginLogPage() {
     if (fromFile !== null) {
       setText((prev) => (prev === fromFile ? prev : fromFile));
     }
-  }, [applyLinkDown, applyLinkUp, logUrl, readLogFromFileQuiet]);
-
-  const load = poll;
+  }, [applyLinkDown, applyLinkUp, logUrl, readCaxaLogFromFileQuiet, readLogFromFileQuiet]);
 
   const copyLog = useCallback(async () => {
     const payload = text;
@@ -253,50 +289,50 @@ export default function SwPluginLogPage() {
   const clearLog = useCallback(async () => {
     setClearing(true);
     try {
+      let detail = "";
       const tryHttp = async (): Promise<boolean> => {
         if (!logUrl) return false;
         try {
           const r = await fetch(logUrl, { method: "DELETE", cache: "no-store" });
           const t = await r.text().catch(() => "");
           if (!r.ok) {
-            setHint(
-              `清空失败 HTTP ${r.status} — ${logUrl}${t.trim() ? ` · ${t.trim().slice(0, 200)}` : ""}`,
-            );
+            detail = `HTTP ${r.status} — ${logUrl}${t.trim() ? ` · ${t.trim().slice(0, 200)}` : ""}`;
             return false;
           }
-          setText("");
-          setHint(`已清空 · ${t.trim() || "ok"} · ${logUrl}`);
           return true;
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          setHint(`清空请求失败「${msg}」— ${logUrl}`);
+          detail = `请求失败「${msg}」— ${logUrl}`;
           return false;
         }
       };
 
-      const tryFile = async (): Promise<boolean> => {
+      const tryFile = async (pathResolver: () => Promise<string | null>): Promise<boolean> => {
         const api = getElectronApi();
         if (!api?.writeTextFile) return false;
         try {
-          const p = await resolveRuntimeLogFilePath();
+          const p = await pathResolver();
           if (!p) return false;
           await api.writeTextFile(p, "");
-          setText("");
-          setHint(`已清空 · ${p}`);
           return true;
         } catch {
           return false;
         }
       };
 
-      if (await tryHttp()) return;
-      if (await tryFile()) return;
+      let clearedSw = await tryHttp();
+      if (!clearedSw) {
+        clearedSw = await tryFile(resolveRuntimeLogFilePath);
+      }
+      const clearedCaxa = await tryFile(resolveCaxaBridgeLogFilePath);
+      if (clearedSw || clearedCaxa) {
+        setText("");
+        const parts = [clearedSw ? "SolidWorks" : "", clearedCaxa ? "CAXA" : ""].filter(Boolean);
+        setHint(`已清空 ${parts.join(" + ")} 日志`);
+        return;
+      }
 
-      setHint((h) =>
-        h.trim().length > 0
-          ? h
-          : `无法清空（HTTP DELETE 与写盘均失败）。请求：${logUrl || "—"}`,
-      );
+      setHint(`无法清空日志${detail ? `：${detail}` : `（请求：${logUrl || "—"}）`}`);
     } finally {
       setClearing(false);
     }
@@ -412,7 +448,7 @@ export default function SwPluginLogPage() {
     <div className="workflow-shell">
       <header className="header-panel workflow-toolbar">
         <div>
-          <div style={{ fontWeight: 700, marginBottom: 4 }}>SolidWorks 插件日志</div>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>插件日志（SolidWorks + CAXA）</div>
           <div className="toolbar-muted" style={{ fontSize: 12, marginBottom: 8 }}>
             {statusLine}
           </div>
@@ -421,8 +457,8 @@ export default function SwPluginLogPage() {
               日志说明（展开）
             </summary>
             <div style={{ marginTop: 6 }}>
-              Console 镜像文件：<code>Roaming/SolidWorksAddinStudy/plugin_runtime_log.txt</code>
-              ；本页 <code>GET/DELETE /api/sw-plugin-log</code>。
+              SolidWorks Console 镜像文件：<code>Roaming/SolidWorksAddinStudy/plugin_runtime_log.txt</code>；
+              Electron 版同时读取 CAXA：<code>Temp/mycaxa-bridge.log</code>；本页 <code>GET/DELETE /api/sw-plugin-log</code>。
               {logUrl ? (
                 <>
                   {" "}

@@ -22,6 +22,7 @@ export type RootTab =
   | "caxaCommands"
   | "caxaAnnotation"
   | "cadCommands"
+  | "cadAnnotation"
   | "calculationCommands"
   | "imageVector"
   | "about";
@@ -51,6 +52,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "caxaCommands",
   "caxaAnnotation",
   "cadCommands",
+  "cadAnnotation",
   "calculationCommands",
   "about",
 ];
@@ -80,6 +82,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   caxaCommands: "CAXA 命令",
   caxaAnnotation: "CAXA 几何标注",
   cadCommands: "CAD 命令",
+  cadAnnotation: "CAD 几何标注",
   calculationCommands: "计算命令",
   about: "关于",
 };
