@@ -2199,6 +2199,68 @@ async function runDotnetBuild(
   }
 }
 
+async function resolveMsbuildExecutable(): Promise<string> {
+  const candidates = new Set<string>();
+  const addCandidate = (value: string | undefined) => {
+    const candidate = String(value ?? "").trim();
+    if (candidate) candidates.add(candidate);
+  };
+
+  addCandidate(process.env.MSBUILD_EXE_PATH);
+  addCandidate(process.env.MSBUILD_PATH);
+  addCandidate(
+    process.env.VSINSTALLDIR
+      ? path.join(process.env.VSINSTALLDIR, "MSBuild", "Current", "Bin", "MSBuild.exe")
+      : "",
+  );
+  addCandidate("F:\\vsstudio\\MSBuild\\Current\\Bin\\MSBuild.exe");
+
+  const programFiles = process.env.ProgramFiles;
+  const programFilesX86 = process.env["ProgramFiles(x86)"];
+  for (const root of [programFiles, programFilesX86]) {
+    if (!root) continue;
+    for (const edition of ["2022\\Community", "2022\\Professional", "2022\\Enterprise", "2022\\BuildTools"]) {
+      addCandidate(path.join(root, "Microsoft Visual Studio", edition, "MSBuild", "Current", "Bin", "MSBuild.exe"));
+    }
+  }
+
+  const vsWhereCandidates = [
+    process.env["ProgramFiles(x86)"]
+      ? path.join(process.env["ProgramFiles(x86)"]!, "Microsoft Visual Studio", "Installer", "vswhere.exe")
+      : "",
+    process.env.ProgramFiles
+      ? path.join(process.env.ProgramFiles, "Microsoft Visual Studio", "Installer", "vswhere.exe")
+      : "",
+  ];
+  for (const vsWhere of vsWhereCandidates) {
+    if (!existsSync(vsWhere)) continue;
+    try {
+      const { stdout } = await execFileAsync(vsWhere, [
+        "-latest",
+        "-products",
+        "*",
+        "-requires",
+        "Microsoft.Component.MSBuild",
+        "-find",
+        "MSBuild\\**\\Bin\\MSBuild.exe",
+      ]);
+      for (const line of String(stdout).split(/\r?\n/)) addCandidate(line);
+    } catch {
+    }
+  }
+
+  try {
+    const { stdout } = await execFileAsync("where.exe", ["msbuild.exe"]);
+    for (const line of String(stdout).split(/\r?\n/)) addCandidate(line);
+  } catch {
+  }
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return "";
+}
+
 /** msbuild 编译指定 vcxproj(C++ / CRX 插件),返回输出 */
 async function runMsbuild(
   vcxprojPath: string,
@@ -2206,28 +2268,14 @@ async function runMsbuild(
   platform: string,
   successMessage: string,
 ): Promise<ShellRunResult> {
-  // 查找 msbuild:VS 安装目录下 MSBuild\Current\Bin\MSBuild.exe
-  const vsWhere =
-    "C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe";
-  let msbuildExe = "";
-  try {
-    if (existsSync(vsWhere)) {
-      const { stdout } = await execFileAsync(vsWhere, [
-        "-latest",
-        "-requires",
-        "Microsoft.Component.MSBuild",
-        "-find",
-        "MSBuild\\**\\Bin\\MSBuild.exe",
-      ]);
-      msbuildExe = stdout.trim().split(/\r?\n/)[0]?.trim() ?? "";
-    }
-  } catch {
-    /* ignore */
+  const msbuildExe = await resolveMsbuildExecutable();
+  if (!msbuildExe) {
+    return {
+      success: false,
+      message: "未找到 MSBuild.exe。请设置 MSBUILD_EXE_PATH，或安装 Visual Studio C++/MSBuild。",
+    };
   }
-  if (!msbuildExe || !existsSync(msbuildExe)) {
-    // 回退到 PATH 中的 msbuild
-    msbuildExe = "msbuild";
-  }
+
   try {
     const args = [vcxprojPath, `-p:Configuration=${configuration}`, `-p:Platform=${platform}`];
     const { stdout, stderr } = await execFileAsync(msbuildExe, args, {
@@ -2235,10 +2283,19 @@ async function runMsbuild(
       maxBuffer: 30 * 1024 * 1024,
       windowsHide: true,
     });
+    const outputPath = path.join(path.dirname(vcxprojPath), "x64", configuration, "mycaxa.crx");
+    const output = joinOutput(stdout, stderr);
+    if (!existsSync(outputPath)) {
+      return {
+        success: false,
+        message: `MSBuild 返回成功，但未找到 CAXA 输出：${outputPath}`,
+        output: output || undefined,
+      };
+    }
     return {
       success: true,
-      message: successMessage,
-      output: joinOutput(stdout, stderr) || undefined,
+      message: `${successMessage}：${outputPath}`,
+      output: output || undefined,
     };
   } catch (e) {
     const err = e as NodeJS.ErrnoException & {

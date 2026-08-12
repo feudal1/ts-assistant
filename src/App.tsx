@@ -17,6 +17,7 @@ import ShellCommandsPage from "./ShellCommandsPage";
 import CaxaCommandsPage from "./CaxaCommandsPage";
 import CaxaAnnotationPage from "./CaxaAnnotationPage";
 import CadCommandsPage from "./CadCommandsPage";
+import CadAnnotationPage from "./CadAnnotationPage";
 import CalculationCommandsPage from "./CalculationCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
@@ -236,6 +237,8 @@ export default function App() {
       <CaxaAnnotationPage />
     ) : tab === "cadCommands" ? (
       <CadCommandsPage />
+    ) : tab === "cadAnnotation" ? (
+      <CadAnnotationPage />
     ) : tab === "calculationCommands" ? (
       <CalculationCommandsPage />
     ) : tab === "about" ? (

@@ -240,7 +240,7 @@ export default function PartDrawingStatusPage() {
   const [rowActionBusy, setRowActionBusy] = useState(false);
   /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
   const [bulkExportKind, setBulkExportKind] = useState<
-    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_sheet_quote" | "bom_paint" | "bom_part" | "merge_dwg" | "roller_bom"
+    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_tube_step" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_sheet_quote" | "bom_paint" | "bom_part" | "merge_dwg" | "roller_bom"
   >(null);
   const [exportingAssemblyRecords, setExportingAssemblyRecords] = useState(false);
   /** 点击「有错误」时展示完整检查摘要 */
@@ -986,6 +986,53 @@ export default function PartDrawingStatusPage() {
     [showToast],
   );
 
+  /** 合并「导出BOM（方管）」+「一键导出管件STEP」：先导出方管 BOM，再导出管件 STEP（导出前插件会清空方管文件夹旧图）。 */
+  const runBomTubeAndStepExport = useCallback(async () => {
+    if (!isSwBridgeAvailable()) {
+      showToast(
+        "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
+      );
+      return;
+    }
+    setBulkExportKind("bom_tube_step");
+    try {
+      // 1. 导出方管 BOM
+      setBridgeHint("正在导出 BOM（方管）…");
+      const bomResult = await executeSolidWorksRegisteredCommand("export_bom_tube", {
+        userInitiated: true,
+      });
+      if (!bomResult.success) {
+        setBridgeHint(bomResult.message || "方管 BOM 导出失败");
+        showToast(bomResult.message || "方管 BOM 导出失败");
+        return;
+      }
+      // 2. 导出管件 STEP（插件会先清空方管文件夹旧 STEP）
+      setBridgeHint("BOM 已导出，正在导出管件 STEP…");
+      const stepResult = await executeSolidWorksRegisteredCommand(
+        "export_step_square_tube",
+        {
+          userInitiated: true,
+          useAssemblyDwgOutput: true,
+          ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
+        },
+      );
+      if (!stepResult.success) {
+        setBridgeHint(`BOM 已导出；STEP 导出失败：${stepResult.message || "未知错误"}`);
+        showToast(`BOM 已导出；STEP 导出失败：${stepResult.message || "未知错误"}`);
+        return;
+      }
+      const msg = stepResult.message || "方管 BOM + STEP 导出完成";
+      setBridgeHint(msg);
+      showToast(msg);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setBridgeHint(msg);
+      showToast(msg);
+    } finally {
+      setBulkExportKind(null);
+    }
+  }, [showToast, assemblyPath]);
+
   /** 调用 CAD 插件 mergedwg：合并装配体侧「钣金」目录下全部 DWG 为单个 DWG。 */
   const runMergeSheetMetalDwg = useCallback(async () => {
     if (!isCadBridgeAvailable()) {
@@ -1308,16 +1355,10 @@ export default function PartDrawingStatusPage() {
           <button
             type="button"
             disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；各管件导出单个 STEP，并生成 #BatchImportNestPart 导入 BOM（方管目录，数量在 C 列）"
-            onClick={() =>
-              void runBulkAsmRegisteredCommand(
-                "export_step_square_tube",
-                "step",
-                "正在一键导出管件 STEP…",
-              )
-            }
+            title="需在 SolidWorks 中打开已保存的装配体；先导出方管 BOM 到 Excel，再清空方管文件夹旧图后逐件导出 STEP，并生成 #BatchImportNestPart 导入 BOM（数量在 C 列）"
+            onClick={() => void runBomTubeAndStepExport()}
           >
-            {bulkExportKind === "step" ? "管件 STEP…" : "一键导出管件 STEP"}
+            {bulkExportKind === "bom_tube_step" ? "方管 BOM+STEP…" : "导出方管 BOM+STEP"}
           </button>
           <button
             type="button"
@@ -1392,20 +1433,6 @@ export default function PartDrawingStatusPage() {
             }
           >
             {bulkExportKind === "drw" ? "钣金工程图…" : "导出全部钣金工程图"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出BOM（方管）」一致：仅导出管件 BOM 到 Excel"
-            onClick={() =>
-              void runBomExportCommand(
-                "export_bom_tube",
-                "bom_tube",
-                "正在导出 BOM（方管）…",
-              )
-            }
-          >
-            {bulkExportKind === "bom_tube" ? "方管 BOM…" : "导出BOM（方管）"}
           </button>
           <button
             type="button"

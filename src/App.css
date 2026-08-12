@@ -3419,6 +3419,17 @@ body.graph-image-modal-open .root-main {
   word-break: break-all;
 }
 
+.yesterday-review-todo-image {
+  display: block;
+  width: min(100%, 320px);
+  max-height: 180px;
+  object-fit: contain;
+  align-self: flex-start;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  background: #f7f8fa;
+}
+
 .yesterday-review-summary-panel {
   background: #fff;
   border-radius: 8px;

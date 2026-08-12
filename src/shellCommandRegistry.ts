@@ -82,7 +82,7 @@ export const SHELL_COMMAND_ROWS: readonly ShellCommandRow[] = [
     id: "compile-caxa-plugin",
     label: "编译 CAXA 插件",
     description:
-      "msbuild mycaxa/ObjectCRX_Samples/mycaxa/mycaxa.vcxproj -p:Configuration=Debug-VS2026 -p:Platform=x64",
+      "自动查找 MSBuild，编译 Debug-VS2026|x64，并检查输出 x64/Debug-VS2026/mycaxa.crx",
     kind: "oneshot",
     launchConfig: "编译 CAXA 插件",
   },
