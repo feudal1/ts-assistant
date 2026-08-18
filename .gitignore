@@ -17,6 +17,8 @@ bom-tunnel.err.log.*
 bom-tunnel-watcher.log
 bom-tunnel-watcher.err.log
 bom-tunnel-watcher.stdout.log
+bom-publish-stdout.log
+bom-publish-stderr.log
 mefrp-next.json
 mefrp-next.toml
 mefrp-next.ini
