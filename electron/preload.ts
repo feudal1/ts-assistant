@@ -192,6 +192,7 @@ const api: ElectronApi = {
     ipcRenderer.invoke("git-push-schedule:set-config", config),
   triggerGitPushNow: (commitMessage) =>
     ipcRenderer.invoke("git-push-schedule:trigger-now", commitMessage),
+  triggerGitPullNow: () => ipcRenderer.invoke("git-pull:trigger-now"),
   onGitPushScheduleChanged: (listener) => {
     const handler = (_event: unknown, payload: unknown) => {
       listener(

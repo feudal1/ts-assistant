@@ -24,6 +24,33 @@ import type {
 
 export type FileFilter = { name: string; extensions: string[] };
 
+/** 工程图尺寸公差记录行（插件 drawing_tolerances.db；scan/list_drawing_tolerances）。 */
+export type DrawingToleranceRow = {
+  id: number;
+  partName: string;
+  partPath?: string;
+  drwPath?: string;
+  assemblyPath?: string;
+  dimensionFullName: string;
+  /** 标称值：线性 mm / 角度 ° */
+  dimensionValue?: number;
+  isAngular?: boolean;
+  /** 无公差/对称/双边/极限/基础/最小/最大/配合/配合带公差/配合仅公差/块/通用 */
+  toleranceType: string;
+  /** 上偏差（线性 mm / 角度 °） */
+  upperDev?: number;
+  /** 下偏差（线性 mm / 角度 °） */
+  lowerDev?: number;
+  /** 极限公差文本（如 31.98~32.02） */
+  limitText?: string;
+  /** 配合标注（如 H7 / g6 / H7-g6） */
+  fitText?: string;
+  /** 展示文本（如 ±0.05 / +0.02/-0.01 / 32H7） */
+  toleranceText: string;
+  source?: string;
+  updatedAt?: string;
+};
+
 export type OpenFileDialogOptions = {
   title?: string;
   defaultPath?: string;
@@ -130,6 +157,10 @@ export type SwCommandBridgeResult = {
   activeDocumentExtension?: string;
   activeDocumentFileName?: string;
   partDrawingRows?: PartDrawingRow[];
+  /** scan_drawing_tolerances / list_drawing_tolerances：工程图尺寸公差记录行 */
+  drawingToleranceRows?: DrawingToleranceRow[];
+  /** scan/list_drawing_tolerances：公差库 SQLite 路径 */
+  drawingToleranceDbPath?: string;
   /** list_assembly_part_file_paths：装配体 BOM 零件与工程图磁盘路径 */
   assemblyPartFileRows?: AssemblyPartFileRow[];
   /** read_part_drawing_status_latest：对应插件 JSON 的 updatedAt（毫秒）；落盘路径见 partDrawingStatusPaths.ts */
@@ -587,6 +618,8 @@ export interface ElectronApi {
   ) => Promise<GitPushScheduleStatus>;
   /** Git 每日定时 push：立即触发一次 push（独立按钮用；可选 commit 信息，空则默认 a） */
   triggerGitPushNow: (commitMessage?: string) => Promise<ShellRunResult>;
+  /** Git pull：立即拉取一次（与 push 按钮并列的独立按钮） */
+  triggerGitPullNow: () => Promise<ShellRunResult>;
   /** 订阅状态变化（history 新增、running 翻转、config 变化） */
   onGitPushScheduleChanged: (
     listener: (status: GitPushScheduleStatus) => void,

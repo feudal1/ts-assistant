@@ -1916,6 +1916,9 @@ const gitPushScheduleState: {
   timer: null,
 };
 
+/** git pull 进行中标记:与 push 共用工作区 git,互斥防并发。 */
+let gitPullRunning = false;
+
 function gitPushScheduleConfigFilePath(): string {
   return path.join(app.getPath("userData"), GIT_PUSH_SCHEDULE_CONFIG_FILENAME);
 }
@@ -2058,6 +2061,11 @@ function appendGitPushHistory(
 
 async function runScheduledGitPush(): Promise<void> {
   if (gitPushScheduleState.running) return;
+  // pull 进行中时跳过本次定时,并重新排下一次
+  if (gitPullRunning) {
+    armGitPushScheduleTimer();
+    return;
+  }
   gitPushScheduleState.running = true;
   broadcastGitPushScheduleChanged();
   const repoRoot = resolveRepoRoot();
@@ -2095,6 +2103,12 @@ async function triggerGitPushNowFromUi(
       message: "已有 git push 正在执行,请稍候。",
     };
   }
+  if (gitPullRunning) {
+    return {
+      success: false,
+      message: "已有 git pull 正在执行,请稍候。",
+    };
+  }
   gitPushScheduleState.running = true;
   broadcastGitPushScheduleChanged();
   const repoRoot = resolveRepoRoot();
@@ -2121,6 +2135,80 @@ async function triggerGitPushNowFromUi(
   gitPushScheduleState.running = false;
   broadcastGitPushScheduleChanged();
   return result;
+}
+
+/** git pull：解析当前分支后拉取 origin 对应分支，与 push 共用同一套错误摘取逻辑。 */
+async function runGitPull(repoRoot: string): Promise<ShellRunResult> {
+  const ps =
+    "$branch = (git symbolic-ref --short HEAD).Trim(); " +
+    "if ($LASTEXITCODE -ne 0) { Write-Error '当前不在任何 git 分支上（可能处于分离 HEAD 状态）'; exit 1 }; " +
+    "if ([string]::IsNullOrWhiteSpace($branch)) { Write-Error '当前不在任何 git 分支上'; exit 1 }; " +
+    "git pull origin $branch; " +
+    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-Command", ps],
+      {
+        cwd: repoRoot,
+        maxBuffer: 10 * 1024 * 1024,
+        windowsHide: true,
+      },
+    );
+    const out = joinOutput(stdout, stderr) || undefined;
+    return {
+      success: true,
+      message: "git pull 已完成",
+      output: out,
+    };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & {
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      code?: number | string;
+    };
+    const errOut = joinOutput(err.stdout, err.stderr) || undefined;
+    const stderrHead = errOut
+      ? errOut
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(-3)
+          .join(" | ")
+      : "";
+    return {
+      success: false,
+      message: stderrHead
+        ? `git pull 失败:${stderrHead}`
+        : err.message || "git 命令失败",
+      output: errOut,
+      exitCode: typeof err.code === "number" ? err.code : undefined,
+    };
+  }
+}
+
+async function triggerGitPullNowFromUi(): Promise<ShellRunResult> {
+  if (gitPushScheduleState.running) {
+    return {
+      success: false,
+      message: "已有 git push 正在执行,请稍候。",
+    };
+  }
+  if (gitPullRunning) {
+    return {
+      success: false,
+      message: "已有 git pull 正在执行,请稍候。",
+    };
+  }
+  gitPullRunning = true;
+  try {
+    return await runGitPull(resolveRepoRoot());
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    return { success: false, message };
+  } finally {
+    gitPullRunning = false;
+  }
 }
 
 async function updateGitPushScheduleConfig(
@@ -6217,6 +6305,8 @@ ipcMain.handle(
       typeof commitMessage === "string" ? commitMessage : undefined,
     ),
 );
+
+ipcMain.handle("git-pull:trigger-now", async () => triggerGitPullNowFromUi());
 
 async function postSwPluginBridge(body: unknown): Promise<Record<string, unknown>> {
   const url = swPluginBridgePostUrl();

@@ -203,6 +203,7 @@ $githubToken = if ($cfg) { Get-ConfigString -Config $cfg -Name "githubToken" } e
 $apiHeaders = if ($githubToken) { Get-GistApiHeaders -Token $githubToken } else { $null }
 $lockHeartbeatSec = 120
 $lastLockHeartbeat = [DateTime]::MinValue
+$tunnelDisabledLogged = $false
 
 while ($true) {
     Start-Sleep -Seconds $checkSec
@@ -213,6 +214,19 @@ while ($true) {
             $liveCfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot "bom-tunnel.config.json") -Raw | ConvertFrom-Json
             $bomTargetPort = [string](Get-ConfigString -Config $liveCfg -Name "bomTargetPort" -Default "5173")
         } catch {}
+        # 本地模式:缺少 gistId / githubToken(未配 GitHub PAT)时,不启动公网隧道,
+        # 只守护本地端口(bomTargetPort)供局域网 / 手机测试;填入 token 后自动恢复。
+        $liveGistId = if ($liveCfg) { Get-ConfigString -Config $liveCfg -Name "gistId" } else { "" }
+        $liveGithubToken = if ($liveCfg) { Get-ConfigString -Config $liveCfg -Name "githubToken" } else { "" }
+        $tunnelEnabled = [bool]($liveCfg -and $liveGistId -and $liveGithubToken)
+        if (-not $tunnelEnabled) {
+            if (-not $tunnelDisabledLogged) {
+                Write-WatcherLog "本地模式:bom-tunnel.config.json 缺少 gistId / githubToken(未配 GitHub PAT),公网隧道不启动,仅保持本地端口 $bomTargetPort 供局域网/手机测试;填入 token 后约 1 分钟内自动恢复隧道守护。"
+                $tunnelDisabledLogged = $true
+            }
+        } else {
+            $tunnelDisabledLogged = $false
+        }
         $procName = switch ($backend) {
             "mefrp" { "mefrpc" }
             "frp" { "frpc" }
@@ -254,6 +268,11 @@ while ($true) {
                 Write-WatcherLog "  failed to spawn publish:bom: $($_.Exception.Message)"
             }
             Start-Sleep -Seconds $graceSec
+            continue
+        }
+
+        if (-not $tunnelEnabled) {
+            # 本地模式:守护完本地端口后不再尝试拉起隧道进程
             continue
         }
 

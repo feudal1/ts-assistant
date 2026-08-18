@@ -61,6 +61,7 @@ export default function BeamDimensionMapper(props: {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<BeamDimensionCandidate[]>([]);
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [aiMapping, setAiMapping] = useState<BeamDimensionMatchResult | null>(null);
@@ -70,6 +71,7 @@ export default function BeamDimensionMapper(props: {
   const handleLoad = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setApplyError(null);
     setCandidates([]);
     setSelected({});
     setAiMapping(null);
@@ -144,7 +146,19 @@ export default function BeamDimensionMapper(props: {
   }, [partIdentifier, selected]);
 
   const handleApply = useCallback(async () => {
+    // 应用前校验：4 个尺寸（中心距/离边/总长/孔数）必须全部选择，
+    // 缺任意一个 → 报错，不执行任何尺寸值修改。
+    const missingRoles = ROLES.filter((role) => !selected[role.key]?.trim());
+    if (missingRoles.length > 0) {
+      setApplyError(
+        `缺少尺寸：${missingRoles.map((r) => r.label).join("、")}。` +
+          `请为全部 4 个尺寸选择后再应用，未选择完整前不执行任何尺寸值修改。`,
+      );
+      return;
+    }
+
     setApplying(true);
+    setApplyError(null);
     try {
       const values: Record<string, number> = {
         centerDistance: expected.centerDistanceMm,
@@ -155,7 +169,9 @@ export default function BeamDimensionMapper(props: {
 
       for (const role of ROLES) {
         const fullName = selected[role.key]?.trim();
-        if (!fullName) continue;
+        if (!fullName) {
+          throw new Error(`${role.label} 未选择尺寸，已中止应用（不执行任何尺寸值修改）`);
+        }
         const res = await swBridgeRequest(
           {
             action: "set_dimension_value",
@@ -173,7 +189,7 @@ export default function BeamDimensionMapper(props: {
       saveConfirmedMapping();
       onApplied();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setApplyError(e instanceof Error ? e.message : String(e));
     } finally {
       setApplying(false);
     }
@@ -267,9 +283,10 @@ export default function BeamDimensionMapper(props: {
                 <td>
                   <select
                     value={fullName}
-                    onChange={(e) =>
-                      setSelected((prev) => ({ ...prev, [role.key]: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      setApplyError(null);
+                      setSelected((prev) => ({ ...prev, [role.key]: e.target.value }));
+                    }}
                     style={{ padding: "4px 8px", borderRadius: 4, border: "1px solid #e5e6eb", minWidth: 220 }}
                   >
                     <option value="">不设置</option>
@@ -292,6 +309,20 @@ export default function BeamDimensionMapper(props: {
           })}
         </tbody>
       </table>
+      {applyError ? (
+        <div
+          className="header-panel"
+          style={{
+            marginBottom: 8,
+            fontSize: 13,
+            color: "#f53f3f",
+            borderLeft: "4px solid #f53f3f",
+            whiteSpace: "pre-wrap",
+          }}
+        >
+          {applyError}
+        </div>
+      ) : null}
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <button
           type="button"

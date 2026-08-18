@@ -141,12 +141,15 @@ $configPath = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.config.json"
 if (-not (Test-Path -LiteralPath $configPath)) {
     Write-Host "[bom-tunnel] config not found: $configPath, skip." -ForegroundColor Yellow
     Write-Host "          Copy bom-tunnel.config.example.json to bom-tunnel.config.json and fill in values." -ForegroundColor Yellow
+    Write-Host "          (根因: 该文件被 .gitignore 忽略,不会随 git 提交;克隆/清理目录后就会消失,需重建并填入 githubToken)" -ForegroundColor DarkGray
     return
 }
 
 $cfg = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
 if (-not (Get-ConfigString -Config $cfg -Name "gistId") -or -not (Get-ConfigString -Config $cfg -Name "githubToken")) {
     Write-Host "[bom-tunnel] config missing gistId / githubToken, skip." -ForegroundColor Yellow
+    Write-Host "          本地模式:未配 GitHub PAT,公网隧道不启动;本地端口照常开启(dev 5173 / 生产预览 4173),手机连同一 WiFi 用局域网地址即可测试。" -ForegroundColor DarkGray
+    Write-Host "          填好 githubToken 后重新运行 t.ps1 即可开启隧道。" -ForegroundColor DarkGray
     return
 }
 
