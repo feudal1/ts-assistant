@@ -140,7 +140,7 @@ computing gzip size...
 [2mdist-web/[22m[36massets/index.es-C5DP9Hh8.js                 [39m[1m[2m  150.69 kB[22m[1m[22m[2m │ gzip:  51.55 kB[22m
 [2mdist-web/[22m[36massets/html2canvas.esm-CBrSDip1.js          [39m[1m[2m  201.42 kB[22m[1m[22m[2m │ gzip:  48.03 kB[22m
 [2mdist-web/[22m[36massets/index-Bdfgl39V.js                    [39m[1m[33m1,235.35 kB[39m[22m[2m │ gzip: 404.39 kB[22m
-[32m✓ built in 38.27s[39m
+[32m✓ built in 2.42s[39m
 
 > work-project-flow@1.0.0 preview:web
 > vite preview --mode web --outDir dist-web --port 4173 --strictPort --host
