@@ -511,6 +511,75 @@ body {
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* 工作项目助手首页：git pull 按钮（与 git push 拆分按钮同视觉族，单击直接 pull） */
+.git-pull-header {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.git-pull-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #fff;
+  border: 1px solid #c9cdd4;
+  border-radius: 4px;
+  padding: 2px 8px;
+  line-height: 1.2;
+  font-size: 11px;
+  font-weight: 600;
+  color: #4e5969;
+  cursor: pointer;
+}
+.git-pull-header-btn:hover:not(:disabled) {
+  background: #f2f3f5;
+  color: #1d2129;
+}
+.git-pull-header-btn:disabled {
+  cursor: progress;
+  color: #c9cdd4;
+}
+
+.git-pull-header-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c9cdd4;
+  display: inline-block;
+}
+.git-pull-header-btn--running .git-pull-header-dot {
+  background: #ff7d00;
+  animation: git-push-pulse 1s ease-in-out infinite;
+}
+
+.git-pull-header-toast {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 110;
+  max-width: 320px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.15);
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  color: #1d2129;
+  animation: git-push-toast-in 0.16s ease-out;
+}
+.git-pull-header-toast--ok {
+  background: #e8ffea;
+  border-color: #00b42a;
+  color: #0a7d20;
+}
+.git-pull-header-toast--err {
+  background: #ffece8;
+  border-color: #f53f3f;
+  color: #b21c1c;
+}
+
 .app-shell--graph-tab {
   overflow: hidden;
   height: 100%;
@@ -5210,4 +5279,169 @@ ul.mate-annotation-entities {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* ============================================================================
+   移动端适配（手机 / 平板）
+   ----------------------------------------------------------------------------
+   - ≤1023px：平板微调（日志面板限宽）
+   - ≤767px ：手机布局（日志面板改为底部横条、标签横向滚动、
+              双栏 grid 全部改单列、输入框防 iOS 聚焦缩放等）
+   - ≤479px ：小屏手机进一步收紧留白
+   同一套 dist 产物同时服务桌面与手机（内网穿透/局域网访问同源），
+   因此全部用 CSS 媒体查询，不改动页面组件结构。
+   ============================================================================ */
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* ---- 平板：日志面板限宽，避免过度挤压主区 ---- */
+@media (max-width: 1023px) {
+  .app-log-panel {
+    width: 45%;
+  }
+}
+
+/* ---- 手机 ---- */
+@media (max-width: 767px) {
+  /* 整体外壳：收紧留白 */
+  .app-shell {
+    padding: 6px;
+    gap: 8px;
+  }
+
+  /* 日志面板：从右侧栏改为底部横条，不再挤占主区宽度 */
+  .app-shell--with-log {
+    flex-direction: column;
+  }
+  .app-log-panel {
+    min-width: 0;
+    width: 100%;
+    height: 38dvh;
+    flex: 0 0 auto;
+  }
+  .app-log-resize-handle {
+    display: none;
+  }
+
+  /* 主导航：标签横向滚动，节省纵向空间（28 个标签若换行会占满整屏） */
+  .root-nav {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .root-brand-row {
+    gap: 6px;
+  }
+  .root-brand {
+    font-size: 14px;
+  }
+  .root-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .root-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .root-tab {
+    flex: 0 0 auto;
+    padding: 7px 12px;
+    white-space: nowrap;
+  }
+
+  /* 主区允许横向滚动，个别宽表格不再被裁掉 */
+  .root-main {
+    overflow-x: auto;
+  }
+
+  /* 双栏 grid 布局全部改单列（上列表 / 下详情），避免两栏被挤成细条 */
+  .main-split,
+  .workflow-order-shell,
+  .todo-shell,
+  .order-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(150px, 36dvh) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .graph-shell,
+  .graph-shell--manual {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(180px, 40dvh) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .graph-canvas {
+    min-height: 40dvh;
+  }
+
+  /* 昨日复盘：两列卡片改单列 */
+  .yesterday-review-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 表单与输入 */
+  .header-panel input[type="text"],
+  .asm-toolbar input[type="text"] {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  /* 防止 iOS 聚焦自动放大（字号 <16px 会触发） */
+  input[type="text"],
+  input[type="search"],
+  input[type="number"],
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  .chat-composer textarea {
+    min-height: 44px;
+    max-height: 120px;
+  }
+
+  /* 主要操作按钮加大触控面积 */
+  .chat-composer button.primary {
+    min-height: 40px;
+    padding: 8px 18px;
+  }
+
+  /* 长 URL / 代码折行，避免横向溢出 */
+  code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  /* 图片弹层贴边 */
+  .graph-image-modal {
+    padding: 8px;
+  }
+  .graph-image-modal-inner {
+    max-height: calc(100dvh - 16px);
+  }
+
+  /* 详情区间距收紧 */
+  .detail-scroll {
+    padding: 6px 8px 12px;
+  }
+}
+
+/* ---- 小屏手机 ---- */
+@media (max-width: 479px) {
+  .app-shell {
+    padding: 4px;
+    gap: 6px;
+  }
+  .root-nav {
+    padding: 6px 8px;
+  }
+  .app-log-panel {
+    height: 32dvh;
+  }
+  .root-tab {
+    padding: 6px 10px;
+  }
 }

@@ -7,6 +7,7 @@ import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
+import DrawingTolerancePage from "./DrawingTolerancePage";
 import BenddimVisualsPage from "./BenddimVisualsPage";
 import OrderPage from "./OrderPage";
 import PartInventoryPage from "./PartInventoryPage";
@@ -41,6 +42,7 @@ import { ensureSwCommandAiBatchSchedulerStarted } from "./swCommandAiBatch";
 import DetachedFloatingShell from "./DetachedFloatingShell";
 import DetachedWindowToggle from "./DetachedWindowToggle";
 import GitPushHeaderButton from "./GitPushHeaderButton";
+import GitPullHeaderButton from "./GitPullHeaderButton";
 import DistributionBuildButton from "./DistributionBuildButton";
 
 function readDetachedWindowFlag(): boolean {
@@ -63,7 +65,14 @@ export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
   const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "chat");
   const [yesterdayAutoReview] = useState(() => readAutoReviewFlag());
-  const [showLogPanel, setShowLogPanel] = useState(true);
+  // 手机（窄屏）默认收起右侧插件日志面板，避免占掉近半屏幕；桌面保持默认展开
+  const [showLogPanel, setShowLogPanel] = useState(() => {
+    try {
+      return !window.matchMedia("(max-width: 767px)").matches;
+    } catch {
+      return true;
+    }
+  });
   const [logPanelWidth, setLogPanelWidth] = useState(360);
   const logResizeRef = useRef<{ startX: number; startW: number } | null>(null);
   const {
@@ -201,6 +210,8 @@ export default function App() {
       <PartDrawingStatusPage />
     ) : tab === "partDrawingDimensions" ? (
       <PartDrawingDimensionPage />
+    ) : tab === "drawingTolerance" ? (
+      <DrawingTolerancePage />
     ) : tab === "benddimVisuals" ? (
       <BenddimVisualsPage />
     ) : tab === "mateAnnotation" ? (
@@ -268,6 +279,7 @@ export default function App() {
         <div className="root-brand-row">
           <div className="root-brand">工作项目助手</div>
           <GitPushHeaderButton />
+          <GitPullHeaderButton />
           <DistributionBuildButton />
           <DetachedWindowToggle tab={tab} />
         </div>

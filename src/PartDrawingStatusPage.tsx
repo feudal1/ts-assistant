@@ -8,6 +8,7 @@ import { BRIDGE_ACTION_OPEN_DOCUMENT } from "./assemblyBomPaths";
 import {
   BRIDGE_ACTION_READ_PART_DRAWING_STATUS_LATEST,
   BRIDGE_ACTION_SET_PART_DRAWING_MARK,
+  BRIDGE_ACTION_CLEAR_PART_DRAWING_STATUS,
   PART_DRAWING_STATUS_RELATIVE_TO_APPDATA,
   resolvePartDrawingStatusLatestJsonPath,
 } from "./partDrawingStatusPaths";
@@ -731,6 +732,46 @@ export default function PartDrawingStatusPage() {
         ? "已复制装配体所在文件夹路径到剪贴板，可在资源管理器地址栏粘贴打开"
         : "复制失败，请用 Electron 版打开本页以直接打开文件夹",
     );
+  }, [assemblyPath, showToast]);
+
+  /** 清除出图状态：插件侧删除最新快照 JSON 与当前装配体持久化项目、清空绑定装配体；之后在 SolidWorks 复制工程图（copyfile）不再把 DWG 额外复制到订单文件夹。 */
+  const clearDrawingStatus = useCallback(async () => {
+    if (!isSwBridgeAvailable()) {
+      showToast(
+        "无 SolidWorks 桥：请启动 SolidWorks 并加载插件（本机 HTTP 8789），或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
+      );
+      return;
+    }
+    const asm = assemblyPath.trim();
+    const name = asm ? baseNameOfAssemblyPath(asm) : "";
+    const ok = window.confirm(
+      name
+        ? `确定清除装配体「${name}」的出图状态？\n将清空零件列表与已标记、解除装配体绑定；之后复制工程图（copyfile）不再把 DWG 额外复制到订单文件夹。`
+        : "确定清除当前出图状态？\n将清空零件列表并解除装配体绑定；之后复制工程图（copyfile）不再把 DWG 额外复制到订单文件夹。",
+    );
+    if (!ok) return;
+    try {
+      const res = await swBridgeRequest(
+        { action: BRIDGE_ACTION_CLEAR_PART_DRAWING_STATUS },
+        { userInitiated: true },
+      );
+      if (!res.success) {
+        setBridgeHint(res.message || "清除出图状态失败");
+        showToast(res.message || "清除出图状态失败", "error");
+        return;
+      }
+      setRows([]);
+      setAssemblyPath("");
+      setUpdatedAt(null);
+      setTypeFilter("");
+      setNameFilter("");
+      setBridgeHint(res.message || "已清除出图状态");
+      showToast(res.message || "已清除出图状态", "success");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setBridgeHint(msg);
+      showToast(msg, "error");
+    }
   }, [assemblyPath, showToast]);
 
   const refreshFromSw = useCallback(async () => {
@@ -1542,6 +1583,15 @@ export default function PartDrawingStatusPage() {
             style={{ fontSize: 12, padding: "4px 10px" }}
           >
             打开文件夹
+          </button>
+          <button
+            type="button"
+            disabled={loading || bulkExportKind !== null}
+            title="清空零件列表与已标记、解除装配体绑定；之后在 SolidWorks 中复制工程图（copyfile）不再把 DWG 额外复制到订单（装配体）文件夹"
+            onClick={() => void clearDrawingStatus()}
+            style={{ fontSize: 12, padding: "4px 10px", color: "#a40000" }}
+          >
+            清除出图状态
           </button>
           <label
             className="toolbar-muted"

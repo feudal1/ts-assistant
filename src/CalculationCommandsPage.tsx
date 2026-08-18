@@ -921,7 +921,7 @@ export default function CalculationCommandsPage() {
           <strong>{applyResult.success ? "应用成功" : "应用失败"}</strong>
           <div style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{applyResult.message}</div>
           {!applyResult.success && mappingOpen ? (
-            <div style={{ marginTop: 6, color: "#86909c" }}>未找到齐备的尺寸名/方程式，已打开下方 AI 尺寸映射供选择后应用。</div>
+            <div style={{ marginTop: 6, color: "#86909c" }}>缺少尺寸（总长/离边/孔数/中心距 缺一不可），已打开下方 AI 尺寸映射；未选全 4 个尺寸前不会执行任何尺寸值修改。</div>
           ) : null}
         </div>
       ) : null}

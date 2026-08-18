@@ -70,14 +70,23 @@ async function resolveCaxaBridgeLogFilePath(): Promise<string | null> {
   return `${temp}\\mycaxa-bridge.log`;
 }
 
-function mergePluginLogText(swText: string, caxaText: string): string {
+async function resolveCadBridgeLogFilePath(): Promise<string | null> {
+  const api = getElectronApi();
+  if (!api?.getPath) return null;
+  const temp = await api.getPath("temp");
+  return `${temp}\\mycad-bridge.log`;
+}
+
+function mergePluginLogText(swText: string, caxaText: string, cadText: string): string {
   const sw = swText.trimEnd();
+  // CAD / CAXA 若已写入共享 plugin_runtime_log.txt（带 [CAD] / [CAXA] 标记），不再重复拼专属文件
   const caxa = sw.includes("[CAXA]") ? "" : caxaText.trimEnd();
-  if (!caxa) return swText;
+  const cad = sw.includes("[CAD]") ? "" : cadText.trimEnd();
   const sections: string[] = [];
   if (sw) sections.push(`===== SolidWorks 插件日志 =====\n${sw}`);
-  sections.push(`===== CAXA 命令桥日志 =====\n${caxa}`);
-  return sections.join("\n\n");
+  if (caxa) sections.push(`===== CAXA 命令桥日志 =====\n${caxa}`);
+  if (cad) sections.push(`===== CAD 插件日志 =====\n${cad}`);
+  return sections.length > 0 ? sections.join("\n\n") : "";
 }
 
 /** 从文件绝对路径得到所在目录（Windows / 混用斜杠） */
@@ -192,6 +201,18 @@ export default function SwPluginLogPage() {
     }
   }, []);
 
+  const readCadLogFromFileQuiet = useCallback(async (): Promise<string | null> => {
+    const api = getElectronApi();
+    if (!api?.readTextFile) return null;
+    try {
+      const p = await resolveCadBridgeLogFilePath();
+      if (!p) return null;
+      return await api.readTextFile(p);
+    } catch {
+      return null;
+    }
+  }, []);
+
   const readLogFromFileQuiet = useCallback(async (): Promise<string | null> => {
     const api = getElectronApi();
     if (!api?.readTextFile) return null;
@@ -199,12 +220,13 @@ export default function SwPluginLogPage() {
       const p = await resolveRuntimeLogFilePath();
       const swText = p ? await api.readTextFile(p) : "";
       const caxaText = await readCaxaLogFromFileQuiet();
-      if (!swText && caxaText === null) return null;
-      return mergePluginLogText(swText, caxaText ?? "");
+      const cadText = await readCadLogFromFileQuiet();
+      if (!swText && caxaText === null && cadText === null) return null;
+      return mergePluginLogText(swText, caxaText ?? "", cadText ?? "");
     } catch {
       return null;
     }
-  }, [readCaxaLogFromFileQuiet]);
+  }, [readCaxaLogFromFileQuiet, readCadLogFromFileQuiet]);
 
   /** 合并轮询：宿主 + 日志；升/降连都要连续多次才改状态条 */
   const poll = useCallback(async () => {
@@ -228,9 +250,10 @@ export default function SwPluginLogPage() {
     if (gen !== pollGenRef.current) return;
     if (logText !== null) {
       const caxaText = await readCaxaLogFromFileQuiet();
+      const cadText = await readCadLogFromFileQuiet();
       if (gen !== pollGenRef.current) return;
-      if (caxaText !== null) {
-        logText = mergePluginLogText(logText, caxaText);
+      if (caxaText !== null || cadText !== null) {
+        logText = mergePluginLogText(logText, caxaText ?? "", cadText ?? "");
       }
     }
 
@@ -264,7 +287,7 @@ export default function SwPluginLogPage() {
     if (fromFile !== null) {
       setText((prev) => (prev === fromFile ? prev : fromFile));
     }
-  }, [applyLinkDown, applyLinkUp, logUrl, readCaxaLogFromFileQuiet, readLogFromFileQuiet]);
+  }, [applyLinkDown, applyLinkUp, logUrl, readCaxaLogFromFileQuiet, readCadLogFromFileQuiet, readLogFromFileQuiet]);
 
   const copyLog = useCallback(async () => {
     const payload = text;
@@ -325,9 +348,14 @@ export default function SwPluginLogPage() {
         clearedSw = await tryFile(resolveRuntimeLogFilePath);
       }
       const clearedCaxa = await tryFile(resolveCaxaBridgeLogFilePath);
-      if (clearedSw || clearedCaxa) {
+      const clearedCad = await tryFile(resolveCadBridgeLogFilePath);
+      if (clearedSw || clearedCaxa || clearedCad) {
         setText("");
-        const parts = [clearedSw ? "SolidWorks" : "", clearedCaxa ? "CAXA" : ""].filter(Boolean);
+        const parts = [
+          clearedSw ? "SolidWorks" : "",
+          clearedCaxa ? "CAXA" : "",
+          clearedCad ? "CAD" : "",
+        ].filter(Boolean);
         setHint(`已清空 ${parts.join(" + ")} 日志`);
         return;
       }
@@ -448,7 +476,7 @@ export default function SwPluginLogPage() {
     <div className="workflow-shell">
       <header className="header-panel workflow-toolbar">
         <div>
-          <div style={{ fontWeight: 700, marginBottom: 4 }}>插件日志（SolidWorks + CAXA）</div>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>插件日志（SolidWorks + CAXA + CAD）</div>
           <div className="toolbar-muted" style={{ fontSize: 12, marginBottom: 8 }}>
             {statusLine}
           </div>
@@ -458,7 +486,9 @@ export default function SwPluginLogPage() {
             </summary>
             <div style={{ marginTop: 6 }}>
               SolidWorks Console 镜像文件：<code>Roaming/SolidWorksAddinStudy/plugin_runtime_log.txt</code>；
-              Electron 版同时读取 CAXA：<code>Temp/mycaxa-bridge.log</code>；本页 <code>GET/DELETE /api/sw-plugin-log</code>。
+              Electron 版同时读取 CAXA：<code>Temp/mycaxa-bridge.log</code>、CAD：<code>Temp/mycad-bridge.log</code>；
+              CAXA/CAD 亦写入共享日志（带 <code>[CAXA]</code> / <code>[CAD]</code> 标记）。
+              本页 <code>GET/DELETE /api/sw-plugin-log</code>。
               {logUrl ? (
                 <>
                   {" "}
