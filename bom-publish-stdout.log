@@ -1,7 +1,149 @@
 
+> work-project-flow@1.0.0 publish:bom
+> npm run build:web && npm run preview:web
+
+
+> work-project-flow@1.0.0 build:web
+> vite build --mode web --outDir dist-web
+
+[36mvite v5.4.21 [32mbuilding for web...[36m[39m
+transforming...
+[32m✓[39m 851 modules transformed.
+rendering chunks...
+computing gzip size...
+[2mdist-web/[22m[32mindex.html                                  [39m[1m[2m    0.56 kB[22m[1m[22m[2m │ gzip:   0.36 kB[22m
+[2mdist-web/[22m[32massets/中心线-INDAuumC.png                     [39m[1m[2m    4.20 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/槽位标准-DiO1TZJt.png                    [39m[1m[2m    4.34 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/透视防孔位错误-CcJaQ2ek.png                 [39m[1m[2m    5.57 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/焊接尺寸要按孔位和基准来防止偏差-CCl_O79x.png        [39m[1m[2m    5.60 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/缝改小一点-DyGgkBh2.png                   [39m[1m[2m    5.62 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/名字体现参数-CTtJPGrz.png                  [39m[1m[2m    5.65 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/基准面粗糙度1.6-1feoOgmk.png               [39m[1m[2m    5.78 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/m6内六角头是10.2的要避让-Ddb9vK7L.png         [39m[1m[2m    5.80 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/轴标尺寸以及中位线-kmtitjJ7.png               [39m[1m[2m    5.86 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/机加宽度要括号-BIfG0VUK.png                 [39m[1m[2m    6.01 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/槽口要向内扩大-BwnUZiWK.png                 [39m[1m[2m    6.81 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/成品太薄3mm会无法加工-BafVU2Fx.png            [39m[1m[2m    7.02 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/处理焊接完镀白锌-DW2ZI0Sp.png                [39m[1m[2m    7.14 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/小近大远-AXM0oW0Y.png                    [39m[1m[2m    7.75 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/改成锁的就没焊接了-BKLzkPAv.png               [39m[1m[2m    7.85 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/双塔型号是08b-2-I-D94cxh.png              [39m[1m[2m    8.61 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/标注放在里面-CorAwKMd.png                  [39m[1m[2m    8.70 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/要标直径符号-BKdL_SNt.png                  [39m[1m[2m    8.71 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/机加标注相关-DqHsKQWL.png                  [39m[1m[2m    8.77 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/9.75车完9-CB4ozpdX.png                 [39m[1m[2m    8.86 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/订单漏下-跟到对方接收到模型-P7Hu17ld.png          [39m[1m[2m    9.22 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/保证尺寸-wAoNhffG.png                    [39m[1m[2m   10.36 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/横着排版-BmYcXkG2.png                    [39m[1m[2m   10.50 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/轴承要做得更紧一点-BwG139A4.png               [39m[1m[2m   12.11 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/闭合角短边包长边-BnmgrSFq.png                [39m[1m[2m   12.46 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/掉错图纸，尾巴不一样-rMfjr09M.png              [39m[1m[2m   13.16 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/安装位矩形虚线-BYfl-svZ.png                 [39m[1m[2m   13.56 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/定心打点-Co4IzVr4.png                    [39m[1m[2m   13.92 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/孔位最进点离折弯线需要下模的一半-D61EHzQF.png        [39m[1m[2m   14.32 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/尺寸标准大一点-BFVwSWHN.png                 [39m[1m[2m   15.63 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/面板改板厚结果是以另一面为基准点-DI4TXRrT.png        [39m[1m[2m   15.70 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/焊普通螺母孔大0.1就行了--GfkePSc.png           [39m[1m[2m   16.22 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/上下方向无法区分-bLPkW0J_.png                [39m[1m[2m   16.66 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/设计错误标记-BkgtimJw.png                  [39m[1m[2m   17.42 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/4等分-B4Ooqko9.png                     [39m[1m[2m   17.69 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/高3个-DWBCmv2s.png                     [39m[1m[2m   18.09 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/材质问题-B56iRyqN.png                    [39m[1m[2m   18.59 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/承重方管厚度2mm-BkuVdBF8.png               [39m[1m[2m   19.21 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/画图没设置孔大小-UsYRBEFB.png                [39m[1m[2m   19.22 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/安装孔画十字用十字配合-DvThlmA3.png             [39m[1m[2m   19.35 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/激光材料要比成品厚一毫-fYupQwdj.png             [39m[1m[2m   19.49 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/不能依赖斜口打标-DUcSzoIl.png                [39m[1m[2m   20.00 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/多规格图纸焊接出图错误要开孔透视-Ce5cNvHz.png        [39m[1m[2m   21.46 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/面板亮面-BfSAq36q.png                    [39m[1m[2m   21.68 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/调整让位-ruz7hS0w.png                    [39m[1m[2m   24.59 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/bom套数没确认-BDicSj1A.png                [39m[1m[2m   25.90 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/带道短了一截-RHStTUzh.png                  [39m[1m[2m   27.13 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/方管攻牙沉头导致割大-CMN-XOe-.png              [39m[1m[2m   27.62 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/插槽让位3厘-TvHb-9R3.png                  [39m[1m[2m   28.02 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/装配文件独立于子零件-ug0x_GNm.png              [39m[1m[2m   30.04 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/没按图纸比例-DoxYyXfy.png                  [39m[1m[2m   30.81 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/插槽要多下层1mm-BQJJ3G6L.png               [39m[1m[2m   33.59 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/间距太大要用1420的-CwRGcJGV.png             [39m[1m[2m   35.41 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/斜滚筒口要扩8-CqfeHgNF.png                 [39m[1m[2m   36.57 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/漏出图-KMNcLoPR.png                     [39m[1m[2m   37.05 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/两边没对称的情况没发现对面的装配问题-CXdlbXQg.png      [39m[1m[2m   37.08 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/出图漏键槽-DuEU2mpm.png                   [39m[1m[2m   37.57 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/偏移改错尺寸-要用块-Cl09xGRV.png              [39m[1m[2m   38.76 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/焊接片要用插的-GtSFR4hh.png                 [39m[1m[2m   39.24 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/电箱下部和梁底没对齐-D_g5jMbz.png              [39m[1m[2m   41.50 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/6会刮到-IciWGFTt.png                    [39m[1m[2m   44.78 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/拉铆螺母让位-BLRIeIVt.png                  [39m[1m[2m   47.19 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/要记录订单和加工文件的对应关系-CtfoWgND.png         [39m[1m[2m   49.04 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/焊接3个角要在头尾两个位置有焊接-BZPzkJM8.png        [39m[1m[2m   50.56 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/攻牙漏标-CnHGmDes.png                    [39m[1m[2m   55.38 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/螺丝不够长-QizLtsgx.png                   [39m[1m[2m   55.52 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/螺丝干涉-1ws-QD5P.png                    [39m[1m[2m   56.88 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/机架要做轧带孔-CeldFnPK.png                 [39m[1m[2m   57.47 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/焊接片要外面包折弯-ClqwhmGa.png               [39m[1m[2m   58.37 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/尺寸修改不确定点焊不要满焊-DJHltXzC.png           [39m[1m[2m   58.71 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/里面多加一层垫片的方案会导致装配很难装被否决-6XTOhr_1.png  [39m[1m[2m   58.83 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/没经过打样直接批量制作导致批量报废-91DWCwtz.png       [39m[1m[2m   59.47 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/左右最好对称-B9MXhzLf.png                  [39m[1m[2m   60.03 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/工艺插口要画侧面图，宽度图可能会有断边-Df70OSBU.png     [39m[1m[2m   60.61 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/带固定要在不同的边-DUWgByPW.png               [39m[1m[2m   62.32 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/拉铆让位要大于18-DrshxxG6.png               [39m[1m[2m   63.81 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/14齿滚轴会变大，护罩会干涉-CcJvk4bn.png          [39m[1m[2m   65.41 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/焊接螺母漏标-aNLukgxL.png                  [39m[1m[2m   68.65 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/气缸可以控制单方向不到位，电磁阀-D4YsaW0J.png        [39m[1m[2m   71.35 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/槽正反颠倒-CkoCHMzY.png                   [39m[1m[2m   76.53 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/轴段尺寸错误没有重新装配模拟-BOR4xu52.png          [39m[1m[2m   76.70 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/没有留间隙，焊歪一点就装不上去了-B1LcLujK.png        [39m[1m[2m   77.86 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/大电箱显示器太靠边难装配问题-Btk_a5ln.png          [39m[1m[2m   82.32 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/斜齿轮面对不平-dHjkD56o.png                 [39m[1m[2m   83.48 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/气缸干涉-JvU--yJd.png                    [39m[1m[2m   83.68 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/底座模型变形变成450高度没和订单确认-BuzF5lZA.png     [39m[1m[2m   88.50 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/卡簧漏买-BeQttwY9.png                    [39m[1m[2m   89.97 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/有焊接小配件的要放在一个装配体里-xVSSkzyb.png        [39m[1m[2m   92.67 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/图没提现尺寸左右焊错-CQwn1geG.png              [39m[1m[2m   98.76 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/安装孔要改成长条孔-D7R253ee.png               [39m[1m[2m  101.63 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/移动导轨-BnF7mLx4.png                    [39m[1m[2m  103.19 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/链轮护板-BR-LdOcR.png                    [39m[1m[2m  113.08 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/气缸与安装面要平不然回来就会撞到-UqWdHWLF.png        [39m[1m[2m  113.54 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/旧的错了用新的补结果对不上-OgrGJqS5.png           [39m[1m[2m  114.41 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/漏下井字方管-mb8qHhN1.png                  [39m[1m[2m  117.51 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/先配合再生成装配孔-BSI48gvQ.png               [39m[1m[2m  119.06 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/滑块气缸尽可能间距大一点-CWwnW6fk.png            [39m[1m[2m  119.61 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/安装位-DiIdI5O-.png                     [39m[1m[2m  121.09 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/一个固定板一个挂板-BzoWCUvr.png               [39m[1m[2m  121.43 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/链条中心距设计问题-BVFqUUr2.png               [39m[1m[2m  123.47 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/没留缝隙导致孔位偏移卡死-BQAOo2ud.png            [39m[1m[2m  130.27 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/卡簧槽此处要打0.1-aCLonQSR.png              [39m[1m[2m  130.58 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/同步轮内槽不匹配问题-fnMvcOAv.png              [39m[1m[2m  131.47 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/安装孔左右镜像都可以装-Cc-5ewug.png             [39m[1m[2m  132.33 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/方管最后检查-CCad8N4k.png                  [39m[1m[2m  132.61 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/不同机台间连接间距过大-DyDOE_om.png             [39m[1m[2m  134.19 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/实物比模型小2厘米导致设计变长-BDG96v3q.png         [39m[1m[2m  135.38 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/修改零件隐藏部分零件导致装配不上-孔太大-CypteuFo.png    [39m[1m[2m  160.16 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/干涉-BdfgXGOw.png                      [39m[1m[2m  162.23 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/超宽侧面要有不超过200的叉车用杆-dJTzr5Ii.png       [39m[1m[2m  163.05 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/居中-3VbAeZZ8.png                      [39m[1m[2m  170.61 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/采购忘记买带轮-DirUCjuO.png                 [39m[1m[2m  173.98 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/气缸电箱不要放一起-BA_8VTA7.png               [39m[1m[2m  180.51 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/错误设计-挡到带轮-C7eZPDzZ.png               [39m[1m[2m  183.80 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/实物是凸出来的-CabOB3Tv.png                 [39m[1m[2m  187.50 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/直径没给同步带长算错安装位差太多重新转孔-IuNXGK78.png    [39m[1m[2m  196.95 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/补订的尾巴订错和现成对不上-DnJPix5C.png           [39m[1m[2m  228.54 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/14齿到旁边内侧36-BKW4FzbE.png              [39m[1m[2m  232.28 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/连气缸的要用细牙螺母-BvsrdysD.png              [39m[1m[2m  243.19 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/带轮漏画键槽-EWHyyo3X.png                  [39m[1m[2m  266.89 kB[22m[1m[22m
+[2mdist-web/[22m[32massets/管槽让位-DK9ef5Je.png                    [39m[1m[2m  657.20 kB[22m[1m[22m
+[2mdist-web/[22m[35massets/index-BcEttYf_.css                   [39m[1m[2m   74.91 kB[22m[1m[22m[2m │ gzip:  12.99 kB[22m
+[2mdist-web/[22m[36massets/purify.es-BaNf_EpD.js                [39m[1m[2m   24.29 kB[22m[1m[22m[2m │ gzip:   9.18 kB[22m
+[2mdist-web/[22m[36massets/index.es-CgC0lvzs.js                 [39m[1m[2m  150.69 kB[22m[1m[22m[2m │ gzip:  51.55 kB[22m
+[2mdist-web/[22m[36massets/html2canvas.esm-CBrSDip1.js          [39m[1m[2m  201.42 kB[22m[1m[22m[2m │ gzip:  48.03 kB[22m
+[2mdist-web/[22m[36massets/index-BYmwCrKB.js                    [39m[1m[33m1,257.62 kB[39m[22m[2m │ gzip: 411.47 kB[22m
+[32m✓ built in 3.27s[39m
+
 > work-project-flow@1.0.0 preview:web
 > vite preview --mode web --outDir dist-web --port 4173 --strictPort --host
 
-  ➜  Local:   http://localhost:4173/
-  ➜  Network: http://169.254.32.245:4173/
-  ➜  Network: http://192.168.1.5:4173/
+  [32m➜[39m  [1mLocal[22m:   [36mhttp://localhost:[1m4173[22m/[39m
+  [32m➜[39m  [1mNetwork[22m: [36mhttp://169.254.32.245:[1m4173[22m/[39m
+  [32m➜[39m  [1mNetwork[22m: [36mhttp://192.168.1.5:[1m4173[22m/[39m
+[2m[32m  ➜[39m[22m[2m  press [22m[1mh + enter[22m[2m to show help[22m
