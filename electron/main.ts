@@ -2525,6 +2525,27 @@ async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
         "x64",
         "CAXA 插件编译完成",
       );
+    case "register-cad-plugin":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/register-cad-plugin.ps1",
+        [],
+        "CAD 插件注册完成",
+      );
+    case "register-sw-plugin":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/register-sw-plugin.ps1",
+        [],
+        "SW 插件注册完成",
+      );
+    case "register-caxa-plugin":
+      return runPowerShellScript(
+        repoRoot,
+        ".vscode/scripts/register-caxa-plugin.ps1",
+        [],
+        "CAXA 插件注册完成",
+      );
     case "git-commit-push":
       return runGitCommitAndPush(repoRoot);
     case "lca-jupyter-notebook":

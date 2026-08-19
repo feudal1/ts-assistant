@@ -170,6 +170,15 @@ export default function CadCommandsPage() {
             >
               {shellBusy === "compile-cad-plugin" ? "编译中…" : "编译插件"}
             </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={shellBusy === "register-cad-plugin"}
+              onClick={() => void runShell("register-cad-plugin")}
+              title="把 cad_loader.dll 写入所有已装 AutoCAD 版本的注册表（需 UAC 确认）"
+            >
+              {shellBusy === "register-cad-plugin" ? "注册中…" : "注册插件"}
+            </button>
           </>
         ) : null}
         <button type="button" className="btn" onClick={() => void syncList()}>
