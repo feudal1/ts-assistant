@@ -62,6 +62,16 @@ export const SW_CHAT_HISTORY_EXTERNAL_SYNC = "sw-chat-history-external-sync";
 /** 兼容旧调用；已无实际操作。 */
 export async function flushSwCommandAiBatch(): Promise<void> {}
 
+/** 不写入 AI 对话窗口的命令（纯本地 UI 动作，无 AI 上下文价值；与插件 C# EnqueueToolbarName 过滤保持一致）。 */
+const SW_CHAT_WINDOW_SUPPRESSED_COMMANDS = new Set([
+  "open_part_folder_menu",
+]);
+
+function isSuppressedFromAiChatWindow(name: string): boolean {
+  const base = String(name).split("|")[0].trim().toLowerCase();
+  return SW_CHAT_WINDOW_SUPPRESSED_COMMANDS.has(base);
+}
+
 /**
  * 启动 SolidWorks 工具栏消息轮询：定期 drain HTTP 队列并写入 AI 对话缓存。
  * 应在应用根组件 mount 时调用一次。
@@ -76,6 +86,9 @@ export function ensureSwCommandAiBatchSchedulerStarted(): void {
       const names = await pullToolbarQueueFromProxy();
       for (const n of names) {
         const baseName = n.split("|")[0];
+        if (isSuppressedFromAiChatWindow(baseName)) {
+          continue;
+        }
         if (
           baseName === "refresh_model_and_workflow" ||
           baseName === "refresh_part_drawing_status" ||

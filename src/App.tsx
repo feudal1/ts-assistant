@@ -278,6 +278,15 @@ export default function App() {
       <nav className="root-nav" aria-label="主导航">
         <div className="root-brand-row">
           <div className="root-brand">工作项目助手</div>
+          <button
+            type="button"
+            className="app-log-header-toggle"
+            title={showLogPanel ? "收起插件日志面板" : "显示插件日志面板"}
+            aria-pressed={showLogPanel}
+            onClick={() => setShowLogPanel((v) => !v)}
+          >
+            {showLogPanel ? "收起日志" : "插件日志"}
+          </button>
           <GitPushHeaderButton />
           <GitPullHeaderButton />
           <DistributionBuildButton />
