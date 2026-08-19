@@ -57,6 +57,7 @@ body {
   gap: 10px;
 }
 
+/* 插件日志面板：右侧并排栏，主内容区让位，互不遮挡 */
 .app-log-panel {
   min-width: 240px;
   flex-shrink: 0;
@@ -637,6 +638,27 @@ body {
 }
 
 .detached-window-toggle[aria-pressed="true"] {
+  border-color: #1664ff;
+  background: #eef3ff;
+  color: #1664ff;
+}
+
+/* 插件日志面板：顶部显示/收起切换按钮（收起后仍可从顶部重新打开） */
+.app-log-header-toggle {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+  background: #fff;
+  color: #4e5969;
+  font-size: 12px;
+  cursor: pointer;
+}
+.app-log-header-toggle:hover {
+  border-color: #1664ff;
+  color: #1664ff;
+}
+.app-log-header-toggle[aria-pressed="true"] {
   border-color: #1664ff;
   background: #eef3ff;
   color: #1664ff;
@@ -5312,7 +5334,7 @@ html {
     gap: 8px;
   }
 
-  /* 日志面板：从右侧栏改为底部横条，不再挤占主区宽度 */
+  /* 日志面板：手机上从右侧栏改为底部横条，不再挤占主区宽度 */
   .app-shell--with-log {
     flex-direction: column;
   }
