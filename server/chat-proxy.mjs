@@ -69,6 +69,10 @@ import {
   setExportWorkflowComplete,
   aggregateIncompletePartBom,
   aggregateIncompleteMachineCatalog,
+  queryPartBomWorkflowByExcel,
+  syncPartBomWorkflowFromExcel,
+  updatePartBomProductionStatus,
+  markPartBomCategoryStatus,
 } from "./partBomMaterialPrep.mjs";
 import { ensureCadBridge, ensureSwBridge } from "./ensurePluginBridge.mjs";
 import {
@@ -4283,7 +4287,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4850,6 +4854,76 @@ const server = createServer(async (req, res) => {
         exportType: body?.exportType,
         assemblyDisplayName: body?.assemblyDisplayName,
         workflowComplete: Boolean(body?.workflowComplete),
+      });
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/part-bom-query-by-excel") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const excelPath = String(u.searchParams.get("excelPath") ?? "").trim();
+      const result = await queryPartBomWorkflowByExcel({ excelPath });
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        export: null,
+        items: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/part-bom-sync-from-excel") {
+    try {
+      const body = await readJsonBody(req);
+      const result = await syncPartBomWorkflowFromExcel({
+        excelPath: body?.excelPath,
+        assemblyPath: body?.assemblyPath,
+        exportType: body?.exportType,
+        assemblyDisplayName: body?.assemblyDisplayName,
+      });
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        export: null,
+        items: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/part-bom-update-production-status") {
+    try {
+      const body = await readJsonBody(req);
+      const result = await updatePartBomProductionStatus({
+        itemId: body?.itemId,
+        categoryGroup: body?.categoryGroup,
+        productionStatus: body?.productionStatus,
+      });
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/part-bom-mark-category-status") {
+    try {
+      const body = await readJsonBody(req);
+      const result = await markPartBomCategoryStatus({
+        exportId: body?.exportId,
+        categoryGroup: body?.categoryGroup,
+        productionStatus: body?.productionStatus,
       });
       json(res, result.success ? 200 : 400, result);
     } catch (err) {

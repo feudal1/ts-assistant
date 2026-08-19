@@ -28,6 +28,36 @@ function arcCenter(item: GeometryItem): Pt | null {
   return Array.isArray(item.center) ? { x: item.center[0], y: item.center[1] } : null;
 }
 
+/** 尺寸线位置点太远时拉回测量段附近（保持所在侧），避免延伸线穿过整个图形。 */
+function clampDimLinePoint(
+  dimLinePoint: number[],
+  p1w: Pt,
+  p2w: Pt,
+  rotation?: number,
+): Pt {
+  let ux = p2w.x - p1w.x;
+  let uy = p2w.y - p1w.y;
+  const ulen = Math.hypot(ux, uy);
+  if (typeof rotation === "number") {
+    ux = Math.cos(rotation);
+    uy = Math.sin(rotation);
+  } else if (ulen > 1e-9) {
+    ux /= ulen;
+    uy /= ulen;
+  }
+  // 法线（WCS，逆时针 90°）
+  const nx = -uy;
+  const ny = ux;
+  const mid = { x: (p1w.x + p2w.x) / 2, y: (p1w.y + p2w.y) / 2 };
+  const dlp = { x: dimLinePoint[0], y: dimLinePoint[1] };
+  const offset = (dlp.x - mid.x) * nx + (dlp.y - mid.y) * ny;
+  // 允许的最大垂向距离：测量段长度的 15% 或 2mm（取大者）——保证延伸线短、零件占满视图
+  const maxOff = Math.max(2, ulen * 0.15);
+  if (Math.abs(offset) <= maxOff) return dlp;
+  const clamped = offset > 0 ? maxOff : -maxOff;
+  return { x: mid.x + nx * clamped, y: mid.y + ny * clamped };
+}
+
 function allItemPoints(items: GeometryItem[]): Pt[] {
   const pts: Pt[] = [];
   for (const it of items) pts.push(...endpointPts(it));
@@ -82,7 +112,7 @@ export default function CadGeometryVisualizer({
   const SVG_H = 480;
 
   const view = useMemo<View | null>(() => {
-    if (items.length === 0) return null;
+    if (items.length === 0 && annotations.length === 0) return null;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -100,6 +130,43 @@ export default function CadGeometryVisualizer({
         maxX = Math.max(maxX, c.x + it.radius);
         minY = Math.min(minY, c.y - it.radius);
         maxY = Math.max(maxY, c.y + it.radius);
+      }
+    }
+    // 尺寸位置也要纳入视图范围，避免尺寸线画到可视化区域外
+    for (const a of annotations) {
+      if (Array.isArray(a.defPoints)) {
+        for (const dp of a.defPoints) {
+          if (!dp) continue;
+          minX = Math.min(minX, dp[0]);
+          maxX = Math.max(maxX, dp[0]);
+          minY = Math.min(minY, dp[1]);
+          maxY = Math.max(maxY, dp[1]);
+        }
+      }
+      if (Array.isArray(a.dimLinePoint) && a.dimLinePoint.length >= 2) {
+        // 尺寸线位置点：视野用"拉回测量段附近"的版本，避免远处尺寸线把图形撑小
+        let dp1w: Pt | null = null;
+        let dp2w: Pt | null = null;
+        if (Array.isArray(a.defPoints) && a.defPoints.length >= 2) {
+          const d0 = a.defPoints[0];
+          const d1 = a.defPoints[1];
+          if (d0 && d1) {
+            dp1w = { x: d0[0], y: d0[1] };
+            dp2w = { x: d1[0], y: d1[1] };
+          }
+        }
+        if (dp1w && dp2w) {
+          const cp = clampDimLinePoint(a.dimLinePoint, dp1w, dp2w, a.dimRotation);
+          minX = Math.min(minX, cp.x);
+          maxX = Math.max(maxX, cp.x);
+          minY = Math.min(minY, cp.y);
+          maxY = Math.max(maxY, cp.y);
+        } else {
+          minX = Math.min(minX, a.dimLinePoint[0]);
+          maxX = Math.max(maxX, a.dimLinePoint[0]);
+          minY = Math.min(minY, a.dimLinePoint[1]);
+          maxY = Math.max(maxY, a.dimLinePoint[1]);
+        }
       }
     }
     if (!Number.isFinite(minX)) return null;
@@ -162,7 +229,7 @@ export default function CadGeometryVisualizer({
     const end = { x: c.x + it.radius * Math.cos(a1), y: c.y + it.radius * Math.sin(a1) };
     const s = { x: sx(start), y: sy(start) };
     const e = { x: sx(end), y: sy(end) };
-    // 屏幕坐标（y 翻转）下 CAD 逆时针弧恒为 sweep-flag=0
+    // 屏幕映射保向（WCS 上=屏幕上），CAD 逆时针（CCW）弧在屏幕上仍为逆时针 → sweep-flag=0
     return `M ${s.x} ${s.y} A ${it.radius * geo.scale} ${it.radius * geo.scale} 0 ${large} 0 ${e.x} ${e.y}`;
   };
 
@@ -194,30 +261,84 @@ export default function CadGeometryVisualizer({
     return { x: m.x, y: m.y };
   };
 
-  // 尺寸线：取标注关联线段的最远端点对，在屏幕空间垂直偏移一段距离绘制
+  // 尺寸线：优先用尺寸真实定义点（捕捉点）定位，缺失时取关联图元的最远端点对，
+  // 在屏幕空间垂直偏移一段距离绘制
   const dimensionRects = annotations.flatMap((a) => {
     if (a.geometryIds.length === 0) return [];
-    const ext = farthestExtent(items, a.geometryIds);
+    let p1w: Pt | null = null;
+    let p2w: Pt | null = null;
+    if (Array.isArray(a.defPoints) && a.defPoints.length >= 2) {
+      const d0 = a.defPoints[0];
+      const d1 = a.defPoints[1];
+      if (d0 && d1) {
+        p1w = { x: d0[0], y: d0[1] };
+        p2w = { x: d1[0], y: d1[1] };
+      }
+    }
+    const ext = p1w && p2w ? { p1: p1w, p2: p2w } : farthestExtent(items, a.geometryIds);
     if (!ext) return [];
+    const hasDefPoints = Boolean(p1w && p2w);
     const p1 = { x: sx(ext.p1), y: sy(ext.p1) };
     const p2 = { x: sx(ext.p2), y: sy(ext.p2) };
     let dx = p2.x - p1.x;
     let dy = p2.y - p1.y;
+    // 测量方向：旋转线性尺寸用 AutoCAD 的 Rotation（屏幕 y 翻转 → y 取反）；其余用两点方向
+    if (typeof a.dimRotation === "number") {
+      dx = Math.cos(a.dimRotation);
+      dy = -Math.sin(a.dimRotation);
+    }
     const len = Math.hypot(dx, dy);
     if (len < 1e-9) return [];
     dx /= len;
     dy /= len;
-    // 法线方向取远离图形重心的一侧
-    let nx = -dy;
-    let ny = dx;
-    const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-    const cg = { x: sx(centroid), y: sy(centroid) };
-    if ((mid.x - cg.x) * nx + (mid.y - cg.y) * ny < 0) {
-      nx = -nx;
-      ny = -ny;
+    // 箭头刻度方向：垂直于尺寸线方向（恒可用，与偏移分支无关）
+    const tickX = -dy;
+    const tickY = dx;
+    // 尺寸线头尾（q1/q2）：
+    //  ① 有 AutoCAD 尺寸线位置点 → 过该点、平行于测量方向的投影线（线性尺寸精确位置）
+    //  ② 有实测头尾点（定义点）→ 直接画在头尾线段上（直径/半径标注穿过圆心/圆弧）
+    //  ③ 都没有（回忆组等）→ 取关联图元最远端点对，垂直偏移远离图形重心
+    let q1: Pt;
+    let q2: Pt;
+    const dimLinePt =
+      Array.isArray(a.dimLinePoint) && a.dimLinePoint.length >= 2
+        ? (() => {
+            const cp = clampDimLinePoint(a.dimLinePoint, ext.p1, ext.p2, a.dimRotation);
+            return { x: sx(cp), y: sy(cp) };
+          })()
+        : null;
+    if (dimLinePt) {
+      // 垂足投影：q = dlp + u * ((p - dlp)·u)，即 p 到"过 dlp、方向 u"的直线的垂足
+      const t1 = (p1.x - dimLinePt.x) * dx + (p1.y - dimLinePt.y) * dy;
+      const t2 = (p2.x - dimLinePt.x) * dx + (p2.y - dimLinePt.y) * dy;
+      q1 = { x: dimLinePt.x + dx * t1, y: dimLinePt.y + dy * t1 };
+      q2 = { x: dimLinePt.x + dx * t2, y: dimLinePt.y + dy * t2 };
+    } else if (hasDefPoints) {
+      q1 = p1;
+      q2 = p2;
+    } else {
+      let nx = tickX;
+      let ny = tickY;
+      const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+      const cg = { x: sx(centroid), y: sy(centroid) };
+      if ((mid.x - cg.x) * nx + (mid.y - cg.y) * ny < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      q1 = { x: p1.x + nx * dimOffset, y: p1.y + ny * dimOffset };
+      q2 = { x: p2.x + nx * dimOffset, y: p2.y + ny * dimOffset };
     }
-    const q1 = { x: p1.x + nx * dimOffset, y: p1.y + ny * dimOffset };
-    const q2 = { x: p2.x + nx * dimOffset, y: p2.y + ny * dimOffset };
+    // 箭头方向沿实际绘制的尺寸线
+    let adx = q2.x - q1.x;
+    let ady = q2.y - q1.y;
+    const alen = Math.hypot(adx, ady);
+    if (alen > 1e-9) {
+      adx /= alen;
+      ady /= alen;
+    } else {
+      adx = dx;
+      ady = dy;
+    }
     const color = colorOf(a);
     // 箭头：尺寸线两端各两条短斜线
     const arrow = (q: Pt, dir: Pt) => {
@@ -225,12 +346,12 @@ export default function CadGeometryVisualizer({
       const bx = -dir.x;
       const by = -dir.y;
       const c1 = {
-        x: q.x + (bx + nx * 0.55) * al,
-        y: q.y + (by + ny * 0.55) * al,
+        x: q.x + (bx + tickX * 0.55) * al,
+        y: q.y + (by + tickY * 0.55) * al,
       };
       const c2 = {
-        x: q.x + (bx - nx * 0.55) * al,
-        y: q.y + (by - ny * 0.55) * al,
+        x: q.x + (bx - tickX * 0.55) * al,
+        y: q.y + (by - tickY * 0.55) * al,
       };
       return (
         <g key={`${a.id}-arrow-${q.x.toFixed(1)}`} stroke={color} strokeWidth={1.4}>
@@ -252,8 +373,15 @@ export default function CadGeometryVisualizer({
             <line x1={p1.x} y1={p1.y} x2={q1.x} y2={q1.y} stroke={color} strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
             <line x1={p2.x} y1={p2.y} x2={q2.x} y2={q2.y} stroke={color} strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
             <line x1={q1.x} y1={q1.y} x2={q2.x} y2={q2.y} stroke={color} strokeWidth={2} />
-            {arrow(q1, { x: dx, y: dy })}
-            {arrow(q2, { x: -dx, y: -dy })}
+            {arrow(q1, { x: adx, y: ady })}
+            {arrow(q2, { x: -adx, y: -ady })}
+            {/* 锚点标记：尺寸定义点（AutoCAD 捕捉点）——逆标注需要知道尺寸从哪到哪 */}
+            {hasDefPoints ? (
+              <g key={`${a.id}-anchors`} fill={color} stroke="#ffffff" strokeWidth={1.2} opacity={0.95}>
+                <circle cx={p1.x} cy={p1.y} r={Math.max(3.5, strokeW * 2.4)} />
+                <circle cx={p2.x} cy={p2.y} r={Math.max(3.5, strokeW * 2.4)} />
+              </g>
+            ) : null}
             <text
               x={tp.x}
               y={tp.y}
@@ -286,12 +414,33 @@ export default function CadGeometryVisualizer({
         {items.map((it) => {
           const pts = endpointPts(it);
           const isArc = it.type === "arc";
+          const isCircle = it.type === "circle";
           const a = annotationOfItem(it);
           const selected = selectedId != null;
           const isSel = selected && a != null && a.id === selectedId;
           const color = a && (selected ? isSel : true) ? colorOf(a) : "#94a3b8";
           const opacity = selected && !isSel ? 0.25 : 1;
           const width = selected && isSel ? strokeW * 1.8 : strokeW;
+          if (isCircle && it.center && typeof it.radius === "number") {
+            const c = arcCenter(it)!;
+            return (
+              <circle
+                key={it.id}
+                cx={sx(c)}
+                cy={sy(c)}
+                r={it.radius * geo.scale}
+                fill="none"
+                stroke={color}
+                strokeWidth={width}
+                opacity={opacity}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (a) onSelect(a.id);
+                }}
+                style={{ cursor: a ? "pointer" : "default" }}
+              />
+            );
+          }
           if (isArc) {
             const d = arcPath(it);
             if (!d) return null;

@@ -11,6 +11,8 @@ import {
   statusHistoryTooltip,
   type BomWorkflowExport,
   type BomWorkflowItem,
+  type BomWorkflowQueryResult,
+  type BomWorkflowUpdateResult,
   type PartBomExportListRow,
 } from "./bomWorkflowTypes";
 import {
@@ -297,6 +299,182 @@ async function setExportCompleteApi(options: {
   return { success: false, message: "无法更新完成状态（需要 chat-proxy 或 Electron）" };
 }
 
+/** 网页端「查明细」：按 Excel 路径查 BOM 明细，优先 chat-proxy，失败回退 Electron */
+async function queryBomWorkflowByExcelApi(options: {
+  excelPath: string;
+}): Promise<BomWorkflowQueryResult> {
+  try {
+    const u = new URL(`${getChatProxyOrigin()}/api/part-bom-query-by-excel`);
+    u.searchParams.set("excelPath", options.excelPath);
+    const res = await fetch(u.toString());
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    // Vite 未代理时会把 SPA HTML 以 200 返回，不能当 JSON 成功
+    if (res.ok && ct.includes("application/json")) {
+      const data = (await res.json()) as BomWorkflowQueryResult;
+      if (data.success !== false) {
+        return {
+          success: true,
+          message: data.message || "",
+          export: data.export ?? null,
+          items: data.items ?? [],
+        };
+      }
+    }
+  } catch {
+    // fall through to Electron
+  }
+  const api = getElectronApi();
+  if (api?.queryBomWorkflowByExcel) {
+    const res = await api.queryBomWorkflowByExcel({ excelPath: options.excelPath });
+    return {
+      success: res.success !== false,
+      message: res.message || "",
+      export: res.export ?? null,
+      items: res.items ?? [],
+    };
+  }
+  return {
+    success: false,
+    message: "无法读取 BOM 明细（需要 chat-proxy 或 Electron）",
+    export: null,
+    items: [],
+  };
+}
+
+/** 网页端「从 Excel 刷新/导入」：优先 chat-proxy，失败回退 Electron */
+async function syncBomWorkflowFromExcelApi(options: {
+  excelPath: string;
+  assemblyPath: string;
+  exportType: string;
+  assemblyDisplayName?: string;
+}): Promise<BomWorkflowQueryResult> {
+  try {
+    const res = await fetch(`${getChatProxyOrigin()}/api/part-bom-sync-from-excel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(options),
+    });
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (res.ok && ct.includes("application/json")) {
+      const data = (await res.json()) as BomWorkflowQueryResult;
+      if (data.success !== false) {
+        return {
+          success: true,
+          message: data.message || "",
+          export: data.export ?? null,
+          items: data.items ?? [],
+        };
+      }
+    }
+  } catch {
+    // fall through to Electron
+  }
+  const api = getElectronApi();
+  if (api?.syncBomWorkflowFromExcel) {
+    const res = await api.syncBomWorkflowFromExcel(options);
+    return {
+      success: res.success !== false,
+      message: res.message || "",
+      export: res.export ?? null,
+      items: res.items ?? [],
+    };
+  }
+  return {
+    success: false,
+    message: "无法从 Excel 导入（需要 chat-proxy 或 Electron）",
+    export: null,
+    items: [],
+  };
+}
+
+/** 网页端：更新单条生产状态，优先 chat-proxy，失败回退 Electron */
+async function updateBomWorkflowProductionStatusApi(options: {
+  itemId: number;
+  categoryGroup: string;
+  productionStatus: string;
+}): Promise<BomWorkflowUpdateResult> {
+  try {
+    const res = await fetch(
+      `${getChatProxyOrigin()}/api/part-bom-update-production-status`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify(options),
+      },
+    );
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (res.ok && ct.includes("application/json")) {
+      const data = (await res.json()) as BomWorkflowUpdateResult;
+      if (data.success !== false) {
+        return {
+          success: true,
+          message: data.message || "",
+          changed: Number(data.changed) || 0,
+          logEntry: data.logEntry ?? null,
+        };
+      }
+      return { success: false, message: data.message || "更新失败" };
+    }
+  } catch {
+    // fall through to Electron
+  }
+  const api = getElectronApi();
+  if (api?.updateBomWorkflowProductionStatus) {
+    const res = await api.updateBomWorkflowProductionStatus(options);
+    return {
+      success: res.success !== false,
+      message: res.message || "",
+      changed: Number(res.changed) || 0,
+      logEntry: res.logEntry ?? null,
+    };
+  }
+  return { success: false, message: "无法更新生产状态（需要 chat-proxy 或 Electron）" };
+}
+
+/** 网页端：整类批量更新生产状态，优先 chat-proxy，失败回退 Electron */
+async function markBomWorkflowCategoryStatusApi(options: {
+  exportId: number;
+  categoryGroup: string;
+  productionStatus?: string;
+}): Promise<BomWorkflowUpdateResult> {
+  try {
+    const res = await fetch(
+      `${getChatProxyOrigin()}/api/part-bom-mark-category-status`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify(options),
+      },
+    );
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (res.ok && ct.includes("application/json")) {
+      const data = (await res.json()) as BomWorkflowUpdateResult;
+      if (data.success !== false) {
+        return {
+          success: true,
+          message: data.message || "",
+          changed: Number(data.changed) || 0,
+          logEntry: data.logEntry ?? null,
+        };
+      }
+      return { success: false, message: data.message || "批量更新失败" };
+    }
+  } catch {
+    // fall through to Electron
+  }
+  const api = getElectronApi();
+  if (api?.markBomWorkflowCategoryStatus) {
+    const res = await api.markBomWorkflowCategoryStatus(options);
+    return {
+      success: res.success !== false,
+      message: res.message || "",
+      changed: Number(res.changed) || 0,
+      logEntry: res.logEntry ?? null,
+    };
+  }
+  return { success: false, message: "无法批量更新（需要 chat-proxy 或 Electron）" };
+}
+
 export default function WorkflowHallPage() {
   if (isMaterialOnlyDetached()) {
     return <MaterialPrepDetachedPage />;
@@ -407,12 +585,15 @@ function WorkflowHallMain() {
   const openExcel = useCallback(
     async (excelPath: string) => {
       const api = getElectronApi();
-      if (!api?.openPath) {
-        showToast("当前环境无法打开文件，请手动在资源管理器中打开");
+      if (api?.openPath) {
+        const err = await api.openPath(excelPath);
+        if (err) showToast(`打开失败：${err}`);
         return;
       }
-      const err = await api.openPath(excelPath);
-      if (err) showToast(`打开失败：${err}`);
+      // 网页端：经 chat-proxy 读盘下载 Excel
+      const u = new URL(`${getChatProxyOrigin()}/api/chat-artifact`);
+      u.searchParams.set("path", excelPath);
+      window.open(u.toString(), "_blank");
     },
     [showToast],
   );
@@ -421,7 +602,7 @@ function WorkflowHallMain() {
     async (excelPath: string) => {
       const api = getElectronApi();
       if (!api?.showItemInFolder) {
-        showToast("当前环境无法在文件夹中显示");
+        showToast("网页端不支持定位到文件夹，可点「打开」下载 Excel");
         return;
       }
       await api.showItemInFolder(excelPath);
@@ -431,12 +612,6 @@ function WorkflowHallMain() {
 
   const loadBomPreview = useCallback(
     async (row: PartBomExportListRow) => {
-      const api = getElectronApi();
-      if (!api?.queryBomWorkflowByExcel || !api.syncBomWorkflowFromExcel) {
-        showToast("当前环境无法读取 BOM 数据库，请使用 Electron 桌面窗口");
-        return;
-      }
-
       const title = `零件 BOM · ${row.orderFolderName || assemblyFileName(row.assemblyPath)}`;
       setBomPreview({
         title,
@@ -448,12 +623,13 @@ function WorkflowHallMain() {
       });
 
       try {
-        let result = await api.queryBomWorkflowByExcel({ excelPath: row.excelPath });
+        let result = await queryBomWorkflowByExcelApi({ excelPath: row.excelPath });
         if (!result.items?.length) {
-          result = await api.syncBomWorkflowFromExcel({
+          result = await syncBomWorkflowFromExcelApi({
             excelPath: row.excelPath,
             assemblyPath: row.assemblyPath,
             exportType: row.exportType || "喷漆单位零件BOM",
+            assemblyDisplayName: row.assemblyDisplayName,
           });
         }
         if (!result.success) {
@@ -495,12 +671,7 @@ function WorkflowHallMain() {
 
   const updateItemProductionStatus = useCallback(
     async (item: BomWorkflowItem, nextStatus: string) => {
-      const api = getElectronApi();
-      if (!api?.updateBomWorkflowProductionStatus) {
-        showToast("当前环境无法更新生产状态");
-        return;
-      }
-      const res = await api.updateBomWorkflowProductionStatus({
+      const res = await updateBomWorkflowProductionStatusApi({
         itemId: item.id,
         categoryGroup: item.categoryGroup,
         productionStatus: nextStatus,
@@ -541,13 +712,12 @@ function WorkflowHallMain() {
   );
 
   const markAllSheetMetalPainted = useCallback(async () => {
-    const api = getElectronApi();
-    if (!bomPreview?.exportInfo?.id || !api?.markBomWorkflowCategoryStatus) {
+    if (!bomPreview?.exportInfo?.id) {
       showToast("无法批量更新：缺少导出记录");
       return;
     }
     const nextStatus = finalProductionStatus("钣金");
-    const res = await api.markBomWorkflowCategoryStatus({
+    const res = await markBomWorkflowCategoryStatusApi({
       exportId: bomPreview.exportInfo.id,
       categoryGroup: "钣金",
       productionStatus: nextStatus,
@@ -556,7 +726,7 @@ function WorkflowHallMain() {
       showToast(res.message || "批量更新失败");
       return;
     }
-    const refreshed = await api.queryBomWorkflowByExcel({
+    const refreshed = await queryBomWorkflowByExcelApi({
       excelPath: bomPreview.row.excelPath,
     });
     setBomPreview((prev) => {
@@ -575,13 +745,12 @@ function WorkflowHallMain() {
 
   const resyncFromExcel = useCallback(async () => {
     if (!bomPreview) return;
-    const api = getElectronApi();
-    if (!api?.syncBomWorkflowFromExcel) return;
     setBomPreview((prev) => (prev ? { ...prev, loading: true } : prev));
-    const result = await api.syncBomWorkflowFromExcel({
+    const result = await syncBomWorkflowFromExcelApi({
       excelPath: bomPreview.row.excelPath,
       assemblyPath: bomPreview.row.assemblyPath,
       exportType: bomPreview.row.exportType || "喷漆单位零件BOM",
+      assemblyDisplayName: bomPreview.row.assemblyDisplayName,
     });
     setBomPreview((prev) =>
       prev

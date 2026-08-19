@@ -39,6 +39,12 @@ export type AnnotationGroup = {
   toleranceText?: string;
   toleranceUpper?: number;
   toleranceLower?: number;
+  /** 尺寸定义点（AutoCAD 捕捉点，WCS），用于可视化时把尺寸线画在真实测量位置 */
+  defPoints?: number[][];
+  /** 尺寸线位置点（WCS）：前端把尺寸线画在 AutoCAD 实际位置 */
+  dimLinePoint?: number[];
+  /** 旋转线性尺寸的测量方向（弧度，WCS）；无则按 defPoints 两点方向 */
+  dimRotation?: number;
 };
 
 type PatternNode = {
@@ -62,6 +68,10 @@ type StoredGroup = {
   toleranceText?: string;
   toleranceUpper?: number;
   toleranceLower?: number;
+  /** 尺寸方向信息（逆标注需要）：定义点（捕捉点）/尺寸线位置点/旋转角 */
+  defPoints?: number[][];
+  dimLinePoint?: number[];
+  dimRotation?: number;
 };
 
 type StoredPattern = {
@@ -174,6 +184,20 @@ function normalizeAnnotations(raw: unknown): AnnotationGroup[] {
       toleranceText: typeof o.toleranceText === "string" ? o.toleranceText : "",
       toleranceUpper: Number.isFinite(upper) ? upper : undefined,
       toleranceLower: Number.isFinite(lower) ? lower : undefined,
+      defPoints: Array.isArray(o.dimDefPoints)
+        ? o.dimDefPoints.filter(
+            (v): v is number[] => Array.isArray(v) && v.length >= 2 && v.every((n) => Number.isFinite(Number(n))),
+          )
+        : Array.isArray(o.defPoints)
+          ? o.defPoints.filter(
+              (v): v is number[] => Array.isArray(v) && v.length >= 2 && v.every((n) => Number.isFinite(Number(n))),
+            )
+          : undefined,
+      dimLinePoint:
+        Array.isArray(o.dimLinePoint) && o.dimLinePoint.length >= 2
+          ? o.dimLinePoint.slice(0, 3)
+          : undefined,
+      dimRotation: typeof o.dimRotation === "number" && Number.isFinite(o.dimRotation) ? o.dimRotation : undefined,
     } satisfies AnnotationGroup];
   });
 }
@@ -230,6 +254,17 @@ function normalizeStoredPatterns(raw: unknown): StoredPattern[] {
             toleranceText: typeof go.toleranceText === "string" ? go.toleranceText : "",
             toleranceUpper: Number.isFinite(upper) ? upper : undefined,
             toleranceLower: Number.isFinite(lower) ? lower : undefined,
+            defPoints: Array.isArray(go.defPoints)
+              ? go.defPoints.filter(
+                  (v): v is number[] => Array.isArray(v) && v.length >= 2 && v.every((n) => Number.isFinite(Number(n))),
+                )
+              : undefined,
+            dimLinePoint:
+              Array.isArray(go.dimLinePoint) && go.dimLinePoint.length >= 2
+                ? go.dimLinePoint.slice(0, 3)
+                : undefined,
+            dimRotation:
+              typeof go.dimRotation === "number" && Number.isFinite(go.dimRotation) ? go.dimRotation : undefined,
           } satisfies StoredGroup];
         })
       : [];
@@ -271,7 +306,7 @@ function shortSignature(signature: string): string {
 }
 
 function typeLabel(type: string): string {
-  return type === "line" ? "线段" : type === "arc" ? "圆弧" : type;
+  return type === "line" ? "线段" : type === "arc" ? "圆弧" : type === "circle" ? "圆" : type;
 }
 
 export default function CadAnnotationPage() {
@@ -438,6 +473,9 @@ export default function CadAnnotationPage() {
               toleranceText: g.toleranceText,
               toleranceUpper: g.toleranceUpper,
               toleranceLower: g.toleranceLower,
+              defPoints: g.defPoints,
+              dimLinePoint: g.dimLinePoint,
+              dimRotation: g.dimRotation,
             });
             recalledCount += 1;
           }
@@ -487,6 +525,9 @@ export default function CadAnnotationPage() {
         toleranceText: a.toleranceText,
         toleranceUpper: a.toleranceUpper,
         toleranceLower: a.toleranceLower,
+        defPoints: a.defPoints ? a.defPoints.map((dp) => [...dp]) : undefined,
+        dimLinePoint: a.dimLinePoint ? [...a.dimLinePoint] : undefined,
+        dimRotation: a.dimRotation,
       }));
     if (groups.length === 0) {
       setHint("当前结果没有标注文字；请在图面同时选中尺寸标注后再记录");

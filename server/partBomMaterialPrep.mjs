@@ -1156,3 +1156,509 @@ export async function aggregateIncompleteMachineCatalog(options = {}) {
     }
   }
 }
+
+/* ------------------------------------------------------------------ *
+ * 流程大厅 · 零件 BOM 明细（网页端支持）
+ * 与 Electron main.ts 的 bom-workflow:* IPC 保持同形状，让浏览器
+ * 「查明细 / 勾选完成 / 从 Excel 刷新」无需 Electron 也能工作。
+ * ------------------------------------------------------------------ */
+
+/** 分类可选生产状态（与 src/bomWorkflowTypes.ts productionStatusOptions 一致） */
+function productionStatusOptionsFor(categoryGroup) {
+  const c = String(categoryGroup ?? "").trim();
+  if (c === "钣金") return PRODUCTION_STATUSES.sheetMetal;
+  if (c === "方管") return PRODUCTION_STATUSES.pipe;
+  return PRODUCTION_STATUSES.purchased;
+}
+
+function productionStatusRank(categoryGroup, status) {
+  const options = productionStatusOptionsFor(categoryGroup);
+  const idx = options.indexOf(coerceProductionStatus(categoryGroup, status));
+  return idx >= 0 ? idx : options.length;
+}
+
+function sortBomWorkflowItems(items) {
+  return [...items].sort((a, b) => {
+    const cat =
+      productionCategoryRank(a.categoryGroup) - productionCategoryRank(b.categoryGroup);
+    if (cat !== 0) return cat;
+    const status =
+      productionStatusRank(a.categoryGroup, a.productionStatus) -
+      productionStatusRank(b.categoryGroup, b.productionStatus);
+    if (status !== 0) return status;
+    return String(a.partName).localeCompare(String(b.partName), "zh-CN");
+  });
+}
+
+function bomItemKey(partName, categoryGroup) {
+  return `${String(partName ?? "").trim().toLowerCase()}\0${String(categoryGroup ?? "").trim().toLowerCase()}`;
+}
+
+function migrateLegacyIsProduced(categoryGroup, isProduced) {
+  return isProduced
+    ? finalProductionStatus(categoryGroup)
+    : PRODUCTION_DEFAULT;
+}
+
+function readBomItemProductionStatus(row, categoryGroup) {
+  const fromColumn = String(row.production_status ?? "").trim();
+  if (fromColumn) return coerceProductionStatus(categoryGroup, fromColumn);
+  if (Object.prototype.hasOwnProperty.call(row, "is_produced")) {
+    return migrateLegacyIsProduced(categoryGroup, Number(row.is_produced ?? 0) !== 0);
+  }
+  return PRODUCTION_DEFAULT;
+}
+
+/** 与 src/bomWorkflowTypes.ts shouldAppendProductionStatusLog 一致 */
+function shouldAppendProductionStatusLog(previousStatus, nextStatus, options = {}) {
+  const prev = String(previousStatus ?? "").trim();
+  const next = String(nextStatus ?? "").trim();
+  if (!next || prev === next) return false;
+  if (!options.allowInitialDefault && !prev && next === PRODUCTION_DEFAULT) return false;
+  return true;
+}
+
+/** 明细读取/写日志依赖的两张附表（旧库可能没有） */
+function ensureBomWorkflowAuxTables(db) {
+  try {
+    db.run(`
+      CREATE TABLE IF NOT EXISTS bom_export_item_children (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        export_id INTEGER NOT NULL,
+        parent_part_name TEXT NOT NULL,
+        row_index INTEGER NOT NULL DEFAULT 0,
+        part_name TEXT NOT NULL,
+        quantity INTEGER NOT NULL DEFAULT 1,
+        dimension TEXT,
+        category_group TEXT NOT NULL DEFAULT '',
+        paint_status TEXT,
+        paint_color TEXT
+      );
+      CREATE TABLE IF NOT EXISTS bom_export_item_status_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        export_id INTEGER NOT NULL,
+        part_name TEXT NOT NULL,
+        category_group TEXT NOT NULL,
+        production_status TEXT NOT NULL,
+        changed_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+      );
+    `);
+  } catch {
+    /* ignore */
+  }
+}
+
+function appendProductionStatusLog(db, exportId, partName, categoryGroup, productionStatus) {
+  const status = coerceProductionStatus(categoryGroup, productionStatus);
+  try {
+    db.run(
+      `INSERT INTO bom_export_item_status_log
+        (export_id, part_name, category_group, production_status, changed_at)
+       VALUES (?, ?, ?, ?, datetime('now','localtime'))`,
+      [Math.floor(exportId), String(partName ?? ""), String(categoryGroup ?? ""), status],
+    );
+    const idRes = db.exec("SELECT last_insert_rowid()");
+    const logId = Number(idRes[0]?.values?.[0]?.[0] ?? 0);
+    const timeRes = db.exec(
+      `SELECT changed_at FROM bom_export_item_status_log WHERE id = ${logId} LIMIT 1`,
+    );
+    const changedAt = String(timeRes[0]?.values?.[0]?.[0] ?? "");
+    return logId > 0 ? { id: logId, productionStatus: status, changedAt } : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadStatusHistoryMap(db, exportId) {
+  const map = new Map();
+  try {
+    const res = db.exec(
+      `SELECT id, part_name, category_group, production_status, changed_at
+       FROM bom_export_item_status_log
+       WHERE export_id = ${Math.floor(exportId)}
+       ORDER BY id DESC`,
+    );
+    if (!res.length) return map;
+    for (const row of res[0].values) {
+      const entry = {
+        id: Number(row[0] ?? 0),
+        productionStatus: String(row[3] ?? ""),
+        changedAt: String(row[4] ?? ""),
+      };
+      const key = bomItemKey(String(row[1] ?? ""), String(row[2] ?? ""));
+      const list = map.get(key) ?? [];
+      list.push(entry);
+      map.set(key, list);
+    }
+  } catch {
+    /* ignore */
+  }
+  return map;
+}
+
+function readBomItemChildrenByExportId(db, exportId) {
+  const map = new Map();
+  try {
+    const res = db.exec(
+      `SELECT parent_part_name, part_name, quantity, dimension, category_group, paint_status, paint_color
+       FROM bom_export_item_children
+       WHERE export_id = ${Math.floor(exportId)}
+       ORDER BY parent_part_name, row_index`,
+    );
+    if (!res.length) return map;
+    for (const row of res[0].values) {
+      const child = {
+        partName: String(row[1] ?? ""),
+        quantity: Number(row[2] ?? 1) || 1,
+        dimension: String(row[3] ?? ""),
+        categoryGroup: String(row[4] ?? ""),
+        paintStatus: String(row[5] ?? ""),
+        paintColor: String(row[6] ?? ""),
+      };
+      const parent = String(row[0] ?? "");
+      const bucket = map.get(parent) ?? [];
+      bucket.push(child);
+      map.set(parent, bucket);
+    }
+  } catch {
+    /* ignore */
+  }
+  return map;
+}
+
+function readBomItemsByExportId(db, exportId) {
+  const hasSection = tableColumnExists(db, "bom_export_items", "section_name");
+  const hasLegacy = tableColumnExists(db, "bom_export_items", "is_produced");
+  const selectCols = [
+    "id",
+    "export_id",
+    "row_index",
+    "part_name",
+    "quantity",
+    "dimension",
+    "category_group",
+    "paint_status",
+    "paint_color",
+    "production_status",
+    ...(hasLegacy ? ["is_produced"] : []),
+    ...(hasSection ? ["section_name"] : []),
+  ].join(", ");
+  let res;
+  try {
+    res = db.exec(
+      `SELECT ${selectCols} FROM bom_export_items WHERE export_id = ${Math.floor(exportId)}`,
+    );
+  } catch {
+    return [];
+  }
+  if (!res.length) return [];
+  const cols = res[0].columns;
+  const get = (row, name) => {
+    const idx = cols.indexOf(name);
+    return idx >= 0 ? row[idx] : "";
+  };
+  const historyMap = loadStatusHistoryMap(db, exportId);
+  const childrenMap = readBomItemChildrenByExportId(db, exportId);
+  const items = res[0].values.map((row) => {
+    const partName = String(get(row, "part_name") ?? "");
+    const categoryGroup = String(get(row, "category_group") ?? "");
+    const sectionName = hasSection ? String(get(row, "section_name") ?? "").trim() : "";
+    const children = childrenMap.get(partName) ?? [];
+    const statusRecord = { production_status: get(row, "production_status") };
+    if (hasLegacy) statusRecord.is_produced = get(row, "is_produced");
+    return {
+      id: Number(get(row, "id") ?? 0),
+      exportId: Number(get(row, "export_id") ?? 0),
+      rowIndex: Number(get(row, "row_index") ?? 0),
+      partName,
+      quantity: Number(get(row, "quantity") ?? 1) || 1,
+      dimension: String(get(row, "dimension") ?? ""),
+      categoryGroup,
+      paintStatus: String(get(row, "paint_status") ?? ""),
+      paintColor: String(get(row, "paint_color") ?? ""),
+      productionStatus: readBomItemProductionStatus(statusRecord, categoryGroup),
+      sectionName: sectionName || undefined,
+      statusHistory: historyMap.get(bomItemKey(partName, categoryGroup)) ?? [],
+      children: children.length > 0 ? children : undefined,
+      childCount: children.length > 0 ? children.length : undefined,
+    };
+  });
+  return sortBomWorkflowItems(items);
+}
+
+function readBomExportByExcelPath(db, excelPath) {
+  const hasComplete = tableColumnExists(db, "bom_exports", "workflow_complete");
+  const cols = hasComplete
+    ? "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete"
+    : "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at";
+  const key = String(excelPath ?? "").trim().replace(/'/g, "''");
+  if (!key) return null;
+  const res = db.exec(
+    `SELECT ${cols} FROM bom_exports WHERE lower(excel_path) = lower('${key}') LIMIT 1`,
+  );
+  if (!res.length || !res[0].values.length) return null;
+  const row = res[0].values[0];
+  return {
+    id: Number(row[0] ?? 0),
+    assemblyPath: String(row[1] ?? ""),
+    exportType: String(row[2] ?? ""),
+    excelPath: String(row[3] ?? ""),
+    assemblyDisplayName: String(row[4] ?? ""),
+    exportedAt: String(row[5] ?? ""),
+    workflowComplete: hasComplete ? Number(row[6] ?? 0) !== 0 : false,
+  };
+}
+
+function readBomItemById(db, itemId) {
+  const id = Math.floor(Number(itemId) || 0);
+  if (id <= 0) return null;
+  let res;
+  try {
+    res = db.exec(
+      `SELECT export_id, part_name, category_group, production_status
+       FROM bom_export_items WHERE id = ${id} LIMIT 1`,
+    );
+  } catch {
+    return null;
+  }
+  if (!res.length || !res[0].values.length) return null;
+  const row = res[0].values[0];
+  const categoryGroup = String(row[2] ?? "");
+  return {
+    exportId: Number(row[0] ?? 0),
+    partName: String(row[1] ?? ""),
+    categoryGroup,
+    productionStatus: readBomItemProductionStatus(
+      { production_status: row[3] },
+      categoryGroup,
+    ),
+  };
+}
+
+/** 网页端「查明细」：按 Excel 路径查 bom_workflow.db */
+export async function queryPartBomWorkflowByExcel(options = {}) {
+  const excelPath = String(options.excelPath ?? "").trim();
+  if (!excelPath) {
+    return { success: false, message: "excelPath 不能为空", export: null, items: [] };
+  }
+  const opened = await openWorkflowDb();
+  if (!opened.db) {
+    return {
+      success: true,
+      message: "数据库尚不存在，预览时将尝试从 Excel 导入",
+      dbPath: opened.dbPath,
+      export: null,
+      items: [],
+    };
+  }
+  const db = opened.db;
+  try {
+    ensureBomWorkflowAuxTables(db);
+    const exp = readBomExportByExcelPath(db, excelPath);
+    if (!exp) {
+      return {
+        success: true,
+        message: "数据库中尚无该 Excel 对应记录",
+        dbPath: opened.dbPath,
+        export: null,
+        items: [],
+      };
+    }
+    const items = readBomItemsByExportId(db, exp.id);
+    return {
+      success: true,
+      message: items.length > 0 ? `共 ${items.length} 条零件` : "尚无零件明细",
+      dbPath: opened.dbPath,
+      export: exp,
+      items,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+      dbPath: opened.dbPath,
+      export: null,
+      items: [],
+    };
+  } finally {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 网页端「从 Excel 刷新/导入」：解析 Excel 写库后按标准形状返回明细 */
+export async function syncPartBomWorkflowFromExcel(options = {}) {
+  const excelPath = String(options.excelPath ?? "").trim();
+  const assemblyPath = String(options.assemblyPath ?? "").trim();
+  const exportType =
+    String(options.exportType ?? "").trim() || PART_BOM_EXPORT_TYPE;
+  const assemblyDisplayName = String(options.assemblyDisplayName ?? "").trim();
+  if (!excelPath || !existsSync(excelPath)) {
+    return { success: false, message: "Excel 文件不存在", export: null, items: [] };
+  }
+  if (!assemblyPath) {
+    return { success: false, message: "assemblyPath 不能为空", export: null, items: [] };
+  }
+  try {
+    const synced = await syncAssemblyBomFromExcel({
+      assemblyPath,
+      excelPath,
+      exportType,
+      assemblyDisplayName,
+    });
+    if (!synced?.success) {
+      console.error("[part-bom] sync-from-excel failed:", synced?.message ?? "unknown");
+      return { success: false, message: "从 Excel 导入失败", export: null, items: [] };
+    }
+    // 用标准读取函数回查，保证与 Electron 端同形状（含 statusHistory.id / children）
+    const queried = await queryPartBomWorkflowByExcel({ excelPath });
+    if (queried.success && queried.export && queried.items.length > 0) {
+      queried.message = `已从 Excel 导入 ${queried.items.length} 条零件`;
+      return queried;
+    }
+    return {
+      success: true,
+      message: "已从 Excel 导入（暂无零件明细）",
+      dbPath: queried.dbPath,
+      export: queried.export,
+      items: queried.items ?? [],
+    };
+  } catch (err) {
+    console.error("[part-bom] sync-from-excel error:", err);
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+      export: null,
+      items: [],
+    };
+  }
+}
+
+/** 网页端：更新单条零件生产状态（写状态日志） */
+export async function updatePartBomProductionStatus(options = {}) {
+  const itemId = Math.floor(Number(options.itemId) || 0);
+  const categoryGroup = String(options.categoryGroup ?? "").trim();
+  const productionStatus = coerceProductionStatus(
+    categoryGroup,
+    String(options.productionStatus ?? ""),
+  );
+  if (itemId <= 0) {
+    return { success: false, message: "itemId 无效" };
+  }
+  const opened = await openWorkflowDb();
+  if (!opened.db) {
+    return { success: false, message: "数据库文件尚不存在" };
+  }
+  const db = opened.db;
+  try {
+    ensureBomWorkflowAuxTables(db);
+    const current = readBomItemById(db, itemId);
+    if (!current) {
+      return { success: false, message: `未找到 id=${itemId} 的零件记录` };
+    }
+    if (current.productionStatus === productionStatus) {
+      return {
+        success: true,
+        message: `生产状态已是「${productionStatus}」`,
+        logEntry: null,
+      };
+    }
+    db.run(`UPDATE bom_export_items SET production_status = ? WHERE id = ?`, [
+      productionStatus,
+      itemId,
+    ]);
+    let logEntry = null;
+    if (shouldAppendProductionStatusLog(current.productionStatus, productionStatus)) {
+      logEntry = appendProductionStatusLog(
+        db,
+        current.exportId,
+        current.partName,
+        current.categoryGroup,
+        productionStatus,
+      );
+    }
+    await persistDb(db, opened.dbPath);
+    return {
+      success: true,
+      message: `生产状态已更新为「${productionStatus}」`,
+      changed: 1,
+      logEntry,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 网页端：整类批量更新生产状态（如钣金全部已喷漆入库） */
+export async function markPartBomCategoryStatus(options = {}) {
+  const exportId = Math.floor(Number(options.exportId) || 0);
+  const categoryGroup = String(options.categoryGroup ?? "").trim();
+  const productionStatus = coerceProductionStatus(
+    categoryGroup,
+    String(options.productionStatus ?? finalProductionStatus(categoryGroup)),
+  );
+  if (exportId <= 0) {
+    return { success: false, message: "exportId 无效" };
+  }
+  if (!categoryGroup) {
+    return { success: false, message: "categoryGroup 不能为空" };
+  }
+  const opened = await openWorkflowDb();
+  if (!opened.db) {
+    return { success: false, message: "数据库文件尚不存在" };
+  }
+  const db = opened.db;
+  try {
+    ensureBomWorkflowAuxTables(db);
+    const beforeItems = readBomItemsByExportId(db, exportId).filter(
+      (x) => x.categoryGroup === categoryGroup,
+    );
+    db.run(
+      `UPDATE bom_export_items SET production_status = ? WHERE export_id = ? AND category_group = ?`,
+      [productionStatus, exportId, categoryGroup],
+    );
+    let changed = 0;
+    for (const item of beforeItems) {
+      if (item.productionStatus === productionStatus) continue;
+      if (shouldAppendProductionStatusLog(item.productionStatus, productionStatus)) {
+        appendProductionStatusLog(
+          db,
+          exportId,
+          item.partName,
+          item.categoryGroup,
+          productionStatus,
+        );
+      }
+      changed += 1;
+    }
+    await persistDb(db, opened.dbPath);
+    return {
+      success: true,
+      message: `已将 ${changed} 条「${categoryGroup}」更新为「${productionStatus}」`,
+      changed,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
