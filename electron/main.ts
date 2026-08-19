@@ -1829,6 +1829,14 @@ async function runGitCommitAndPush(
   // 用 `git add -A .` 而不是 `git add -A`:前者会先扫描 .gitignore 排除的目录并跳过,
   // 后者会扫描到被排除的目录然后报错(不管后面是否带 `!` 排除 pathspec)。
   // `.gitignore` 里已经列出了 my_typescript/dist-electron/、my_typescript/dist/、distribution/。
+  // push 前先 `git pull --rebase --autostash origin $branch`:如果远端有本地没有的新提交,
+  // 直接 push 会被拒(non-fast-forward,即 "hint: Updates were rejected …"),
+  // Gitee 上自然看不到新提交。rebase 会把刚 commit 的本地提交叠到远端之上,
+  // 双方改动不重叠时零冲突;有冲突则 abort 回滚,保留本地提交并报错由用户处理。
+  // `--autostash` 兜底工作区残留的未暂存改动(如 skip-worktree 文件):自动暂存 →
+  // rebase → 恢复,避免 "cannot pull with rebase: You have unstaged changes"。
+  // 仅当远端已存在同名分支时才 pull,首次 push 新分支时跳过(否则远端没有该分支,
+  // pull 会失败,反而挡掉首次创建)。
   const message = normalizeGitCommitMessage(commitMessage);
   const messageLiteral = `'${escapePowerShellSingleQuoted(message)}'`;
   const ps =
@@ -1842,6 +1850,11 @@ async function runGitCommitAndPush(
     "if ($LASTEXITCODE -ne 1) { exit $LASTEXITCODE }; " +
     `git commit -m ${messageLiteral}; ` +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
+    "git ls-remote --exit-code origin \"refs/heads/$branch\" > $null 2>&1; " +
+    "if ($LASTEXITCODE -eq 0) { " +
+    "  git pull --rebase --autostash origin $branch; " +
+    "  if ($LASTEXITCODE -ne 0) { $pullExit = $LASTEXITCODE; git rebase --abort 2>$null; exit $pullExit }; " +
+    "}; " +
     "git push -u origin $branch; " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
   try {
@@ -1858,7 +1871,7 @@ async function runGitCommitAndPush(
     const noChanges = (out ?? "").includes("NO_CHANGES_TO_PUSH");
     return {
       success: true,
-      message: noChanges ? "工作区干净,无需 push" : "git add / commit / push 已完成",
+      message: noChanges ? "工作区干净,无需 push" : "git add / commit / pull --rebase / push 已完成",
       output: out,
     };
   } catch (e) {
