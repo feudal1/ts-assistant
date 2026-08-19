@@ -518,6 +518,24 @@ export default function SolidWorksCommandsPage() {
               >
                 {shellBusy === "compile-sw-plugin" ? "编译中…" : "编译插件"}
               </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={shellBusy === "register-sw-plugin"}
+                onClick={() => void runShell("register-sw-plugin")}
+                title="RegAsm sw_plugin_loader.dll /codebase 注册 Loader 壳（需 UAC 确认）"
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: 6,
+                  border: "1px solid #e5e6eb",
+                  background: "#fff",
+                  cursor: "pointer",
+                  font: "inherit",
+                  fontSize: 13,
+                }}
+              >
+                {shellBusy === "register-sw-plugin" ? "注册中…" : "注册插件"}
+              </button>
             </>
           ) : null}
           <input

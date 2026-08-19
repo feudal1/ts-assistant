@@ -65,6 +65,8 @@ export async function flushSwCommandAiBatch(): Promise<void> {}
 /** 不写入 AI 对话窗口的命令（纯本地 UI 动作，无 AI 上下文价值；与插件 C# EnqueueToolbarName 过滤保持一致）。 */
 const SW_CHAT_WINDOW_SUPPRESSED_COMMANDS = new Set([
   "open_part_folder_menu",
+  "opendwg",
+  "sw_cmd_1006",
 ]);
 
 function isSuppressedFromAiChatWindow(name: string): boolean {

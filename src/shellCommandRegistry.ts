@@ -87,6 +87,30 @@ export const SHELL_COMMAND_ROWS: readonly ShellCommandRow[] = [
     launchConfig: "编译 CAXA 插件",
   },
   {
+    id: "register-cad-plugin",
+    label: "注册 CAD 插件",
+    description:
+      "把 cad_loader.dll 写入所有已装 AutoCAD 版本的 HKLM 注册表 Applications\\mycad（自动提权，需 UAC）",
+    kind: "oneshot",
+    launchConfig: "注册 CAD 插件",
+  },
+  {
+    id: "register-sw-plugin",
+    label: "注册 SW 插件",
+    description:
+      "RegAsm sw_plugin_loader.dll /codebase 注册 SolidWorks Loader 壳（自动提权，需 UAC）",
+    kind: "oneshot",
+    launchConfig: "注册 SW 插件",
+  },
+  {
+    id: "register-caxa-plugin",
+    label: "注册 CAXA 插件",
+    description:
+      "编译 mycaxa.crx → 部署 caxa_loader core 槽 → 触发 reload（首次需在 CAXA 命令行 CRXLOAD caxa_loader.crx）",
+    kind: "oneshot",
+    launchConfig: "注册 CAXA 插件",
+  },
+  {
     id: "git-commit-push",
     label: "Git: commit a & push",
     description:

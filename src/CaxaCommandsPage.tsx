@@ -171,6 +171,15 @@ export default function CaxaCommandsPage() {
             >
               {shellBusy === "compile-caxa-plugin" ? "编译中…" : "编译插件"}
             </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={shellBusy === "register-caxa-plugin"}
+              onClick={() => void runShell("register-caxa-plugin")}
+              title="编译 mycaxa.crx → 部署 caxa_loader core 槽 → 触发重载（首次需在 CAXA 命令行 CRXLOAD caxa_loader.crx）"
+            >
+              {shellBusy === "register-caxa-plugin" ? "注册中…" : "注册插件"}
+            </button>
           </>
         ) : null}
         <button type="button" className="btn" onClick={() => void syncList()}>
