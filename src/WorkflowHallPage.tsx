@@ -22,6 +22,7 @@ import {
 import MaterialPrepPage from "./MaterialPrepPage";
 import MachineCatalogPage from "./MachineCatalogPage";
 import PartBomOrderPage, {
+  PartBomItemThumbnail,
   readPartBomOrderParamsFromUrl,
 } from "./PartBomOrderPage";
 
@@ -496,6 +497,8 @@ function WorkflowHallMain() {
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bomPreview, setBomPreview] = useState<BomPreviewState | null>(null);
+  const [catalogPreviewOpen, setCatalogPreviewOpen] = useState(false);
+  const [thumbPreview, setThumbPreview] = useState<{ url: string; title: string } | null>(null);
   const [completingKey, setCompletingKey] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -505,14 +508,12 @@ function WorkflowHallMain() {
 
   const hydrateTables = useCallback(async () => {
     const res = await listPartBomExportsApi(showCompleted);
-    const filtered = (res.rows ?? []).filter(
-      (r) => isPartBomExportType(r.exportType) && Boolean(r.orderFolder),
-    );
+    const filtered = (res.rows ?? []).filter((r) => isPartBomExportType(r.exportType));
     setRows(filtered);
     setBridgeHint(
       res.success
         ? res.message ||
-            `共 ${filtered.length} 张有订单/项目的零件 BOM（${BOM_WORKFLOW_DEFAULT_DB}）`
+            `共 ${filtered.length} 张服务器零件 BOM（${BOM_WORKFLOW_DEFAULT_DB}）`
         : res.message || "加载失败",
     );
   }, [showCompleted]);
@@ -777,6 +778,38 @@ function WorkflowHallMain() {
     return countCompleted(bomPreview.items);
   }, [bomPreview?.items]);
 
+  const previewCatalogItems = useMemo(() => {
+    if (!bomPreview) return [];
+    const catalogRows = bomPreview.items.filter(
+      (item) => String(item.sectionName ?? "").trim() === "目录",
+    );
+    if (catalogRows.length > 0) return catalogRows;
+
+    const byMachine = new Map<string, BomWorkflowItem>();
+    for (const item of bomPreview.items) {
+      const section = String(item.sectionName ?? "").trim();
+      if (!section || section === "零件BOM" || section === "全部" || section.startsWith("子机_")) {
+        continue;
+      }
+      const key = section.toLocaleLowerCase();
+      if (!byMachine.has(key)) {
+        byMachine.set(key, {
+          ...item,
+          id: 0,
+          partName: section,
+          quantity: 1,
+          dimension: "",
+          categoryGroup: "目录",
+          paintStatus: "",
+          paintColor: "",
+          sectionName: "目录",
+          statusHistory: [],
+        });
+      }
+    }
+    return [...byMachine.values()].sort((a, b) => a.partName.localeCompare(b.partName, "zh-CN"));
+  }, [bomPreview]);
+
   const incompleteOrdersLabel = useMemo(() => {
     const names = new Set<string>();
     for (const r of rows) {
@@ -852,8 +885,8 @@ function WorkflowHallMain() {
 
           {rows.length === 0 ? (
             <div className="empty-hint" style={{ padding: 24 }}>
-              暂无带「订单/项目」的零件 BOM（路径需落在订单、散件或打包机下）。在 SolidWorks
-              中导出零件 BOM 后，记录会写入 <code>{BOM_WORKFLOW_DEFAULT_DB}</code>。
+              服务器暂无零件 BOM。请在 SolidWorks 中导出零件 BOM，记录会写入服务器的
+              <code>{BOM_WORKFLOW_DEFAULT_DB}</code>。
             </div>
           ) : (
             <div className="workflow-table-wrap" style={{ padding: "0 12px 16px" }}>
@@ -975,6 +1008,15 @@ function WorkflowHallMain() {
                 <button
                   type="button"
                   className="btn-secondary"
+                  disabled={bomPreview.loading || previewCatalogItems.length === 0}
+                  title="查看当前订单下的全部整机目录"
+                  onClick={() => setCatalogPreviewOpen(true)}
+                >
+                  查看订单整机目录
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
                   disabled={
                     bomPreview.loading ||
                     !bomPreview.items.some((x) => x.categoryGroup === "钣金")
@@ -1006,6 +1048,7 @@ function WorkflowHallMain() {
                 <table className="workflow-table workflow-excel-preview-table workflow-bom-preview-table">
                   <thead>
                     <tr>
+                      <th style={{ width: 64 }}>缩略图</th>
                       <th style={{ width: 64 }}>完成</th>
                       <th>生产类型</th>
                       <th>零件号</th>
@@ -1030,6 +1073,14 @@ function WorkflowHallMain() {
                             key={item.id || `${item.rowIndex}-${item.partName}-${item.sectionName}`}
                             className={done ? "workflow-bom-row--produced" : undefined}
                           >
+                            <td>
+                              <PartBomItemThumbnail
+                                partName={item.partName}
+                                hasThumbnail={item.hasThumbnail}
+                                thumbnailRecordId={item.thumbnailRecordId}
+                                onPreview={(url, title) => setThumbPreview({ url, title })}
+                              />
+                            </td>
                             <td>
                               <input
                                 type="checkbox"
@@ -1084,6 +1135,100 @@ function WorkflowHallMain() {
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      ) : null}
+
+      {catalogPreviewOpen && bomPreview ? (
+        <div
+          className="graph-image-modal"
+          onClick={() => setCatalogPreviewOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="订单整机目录"
+          style={{ zIndex: 1300 }}
+        >
+          <div
+            className="workflow-excel-preview-panel"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="workflow-excel-preview-header">
+              <div>
+                <div style={{ fontWeight: 700 }}>订单整机目录</div>
+                <div className="toolbar-muted" style={{ fontSize: 13, marginTop: 4 }}>
+                  {bomPreview.title} · 共 {previewCatalogItems.length} 台
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setCatalogPreviewOpen(false)}
+              >
+                关闭
+              </button>
+            </div>
+            <div className="workflow-excel-preview-table-wrap">
+              {previewCatalogItems.length === 0 ? (
+                <div className="empty-hint" style={{ padding: 24 }}>
+                  当前订单没有可识别的整机目录。
+                </div>
+              ) : (
+                <table className="workflow-table workflow-excel-preview-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 64 }}>缩略图</th>
+                      <th>整机名称</th>
+                      <th>套数</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {previewCatalogItems.map((item) => (
+                      <tr key={item.id || `${item.rowIndex}-${item.partName}`}>
+                        <td>
+                          <PartBomItemThumbnail
+                            partName={item.partName}
+                            hasThumbnail={item.hasThumbnail}
+                            thumbnailRecordId={item.thumbnailRecordId}
+                            onPreview={(url, title) => setThumbPreview({ url, title })}
+                          />
+                        </td>
+                        <td>{item.partName}</td>
+                        <td>{item.quantity}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {thumbPreview ? (
+        <div
+          className="graph-image-modal"
+          onClick={() => setThumbPreview(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="缩略图大图"
+          style={{ zIndex: 1400 }}
+        >
+          <div
+            className="graph-image-modal-inner"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="graph-image-close"
+              onClick={() => setThumbPreview(null)}
+              aria-label="关闭缩略图"
+            >
+              ×
+            </button>
+            <img src={thumbPreview.url} alt={`${thumbPreview.title} 大图`} />
+            <div className="toolbar-muted" style={{ marginTop: 8, textAlign: "center" }}>
+              {thumbPreview.title}
+            </div>
           </div>
         </div>
       ) : null}

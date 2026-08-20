@@ -54,7 +54,7 @@ function resolveBomItemThumbnailSrc(
   return getAssemblyBomItemThumbnailUrl(name);
 }
 
-function PartBomItemThumbnail({
+export function PartBomItemThumbnail({
   partName,
   hasThumbnail,
   thumbnailRecordId,

@@ -1033,6 +1033,11 @@ export default function CadAnnotationPage() {
       const result = await cadBridgeRequest({ action: GEOMETRY_ACTION }, { userInitiated: true });
       setLastResult(result);
       const { items, annotations, pattern } = parsePayload(result.output ?? result.message);
+      // 记录按钮可能会在本次读取结束后立即继续执行；React state/effect 此时
+      // 还未必已经完成提交，所以同步更新 refs，避免记录流程读到旧快照。
+      currentItemsRef.current = items;
+      currentAnnotationsRef.current = annotations;
+      currentPatternRef.current = pattern;
       setCurrentItems(items);
       setCurrentAnnotations(annotations);
       setCurrentPattern(pattern);
@@ -1136,6 +1141,7 @@ export default function CadAnnotationPage() {
             dimRotation: typeof g.dimRotation === "number" ? g.dimRotation + displayTheta : undefined,
           };
         });
+        currentAnnotationsRef.current = displayGroups;
         setCurrentAnnotations(displayGroups);
         setMatchedPattern(found);
         const pairing = groups
@@ -1218,6 +1224,11 @@ export default function CadAnnotationPage() {
   }, []);
 
   const recordCurrent = useCallback(async () => {
+    console.info("[cad-geometry] recordCurrent clicked", {
+      hasPattern: Boolean(currentPatternRef.current),
+      itemCount: currentItemsRef.current.length,
+      annotationCount: currentAnnotationsRef.current.length,
+    });
     if (!currentPatternRef.current || currentItemsRef.current.length === 0) {
       // 尚无读取数据：先自动读取当前选中（同时刷新表格）
       await readCurrent();
@@ -1226,6 +1237,11 @@ export default function CadAnnotationPage() {
     const items = currentItemsRef.current;
     const annotations = currentAnnotationsRef.current;
     if (!pattern || items.length === 0) {
+      console.warn("[cad-geometry] recordCurrent aborted: no topology", {
+        hasPattern: Boolean(pattern),
+        itemCount: items.length,
+        annotationCount: annotations.length,
+      });
       setHint(
         "未能读取到拓扑图案：请先在 AutoCAD 中选中线条/圆弧（和尺寸标注），再点一次“记录当前图案”或先点“识别当前选择”",
       );
@@ -1261,6 +1277,10 @@ export default function CadAnnotationPage() {
       }));
 
     if (groups.length === 0) {
+      console.warn("[cad-geometry] recordCurrent aborted: no real dimensions", {
+        annotationCount: annotations.length,
+        derivedSkipped,
+      });
       setHint(
         derivedSkipped > 0
           ? `本次选择没有真实标注（${derivedSkipped} 个几何推导候选不记录）：请选中带尺寸标注的线条后再记录`
@@ -1312,6 +1332,11 @@ export default function CadAnnotationPage() {
     setHint(
       `已记录图案（${groups.length} 组标注配对、${recordNodes.length} 个有标注线条${skipNote}，签名 ${shortSignature(recordSignature)}）`,
     );
+    console.info("[cad-geometry] pattern recorded", {
+      signature: recordSignature,
+      groupCount: groups.length,
+      nodeCount: recordNodes.length,
+    });
   }, [readCurrent]);
 
   const matches = useMemo(() => {
