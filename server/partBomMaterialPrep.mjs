@@ -623,12 +623,14 @@ export async function listPartBomExports(options = {}) {
           seenOrderFolder.add(order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase());
         }
         if (!includeCompleted && workflowComplete) continue;
-        if (!order.orderFolder) continue;
+      // 有订单目录时同一订单只展示一张（库内已按 exported_at 排序）；
+      // 无法按目录归类的服务器 BOM 也要展示，不能因路径不含「订单/散件/打包机」而丢失。
+      if (order.orderFolder) {
         const folderKey = order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
-        // 同订单只展示一张（库内已按 exported_at 排序）
         if (rows.some((r) => (r.orderFolder || "").trim().replace(/[/\\]+$/, "").toLowerCase() === folderKey)) {
           continue;
         }
+      }
         const progress = countPartBomProgress(db, exportId);
         rows.push({
           exportId,
@@ -651,10 +653,11 @@ export async function listPartBomExports(options = {}) {
         continue;
       }
       const order = orderFolderMeta(h.assemblyPath, h.excelPath);
-      if (!order.orderFolder) continue;
-      const folderKey = order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
-      if (seenOrderFolder.has(folderKey)) continue;
-      seenOrderFolder.add(folderKey);
+      if (order.orderFolder) {
+        const folderKey = order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
+        if (seenOrderFolder.has(folderKey)) continue;
+        seenOrderFolder.add(folderKey);
+      }
       rows.push({
         exportId: 0,
         assemblyPath: h.assemblyPath,
@@ -676,8 +679,8 @@ export async function listPartBomExports(options = {}) {
       success: true,
       message:
         rows.length > 0
-          ? `共 ${rows.length} 张有订单/项目的零件 BOM`
-          : "尚无落在订单/散件/打包机下的零件 BOM",
+          ? `共 ${rows.length} 张服务器零件 BOM`
+          : "服务器尚无零件 BOM",
       dbPath: opened.dbPath,
       rows,
     };

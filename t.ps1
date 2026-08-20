@@ -8,9 +8,16 @@ try {
     $OutputEncoding = [Console]::OutputEncoding
 } catch {}
 
-Set-Location -LiteralPath $PSScriptRoot
+# 定位脚本所在目录：直接运行 t.ps1 时用 $PSScriptRoot；
+# 用 ps2exe 编译成 t.exe 后 $PSScriptRoot 为空，回退到 exe 所在目录。
+$script:Root = $PSScriptRoot
+if (-not $script:Root) {
+    $script:Root = Split-Path -Parent ([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+}
 
-$packageJson = Join-Path -Path $PSScriptRoot -ChildPath "package.json"
+Set-Location -LiteralPath $script:Root
+
+$packageJson = Join-Path -Path $script:Root -ChildPath "package.json"
 if (-not (Test-Path -LiteralPath $packageJson)) {
     Write-Error "package.json not found. Put t.ps1 in my_typescript folder."
     exit 1
@@ -32,7 +39,7 @@ function Stop-PreviousStack {
     # 本次 t.ps1 自带 kill：清掉上次留下的 dev / 隧道 / watcher，再干净启动。
     # 不杀当前进程；不碰 SolidWorks / 无关 node。
     $selfPid = $PID
-    $rootHint = $PSScriptRoot
+    $rootHint = $script:Root
     $killed = New-Object System.Collections.Generic.List[string]
 
     function Stop-PidSafe {
@@ -135,12 +142,12 @@ if (-not (Test-CaxaBridgePort)) {
 # dev:all 在后台跑(实时日志写到 dev-stdout.log),这样 bom-tunnel.ps1 可以在
 # dev 起来后立刻接上 localhost.run 隧道,并把最新 URL 同步到 Gist
 # ----------------------------------------------------------------------------
-$devStdout = Join-Path -Path $PSScriptRoot -ChildPath "dev-stdout.log"
-$devStderr = Join-Path -Path $PSScriptRoot -ChildPath "dev-stderr.log"
+$devStdout = Join-Path -Path $script:Root -ChildPath "dev-stdout.log"
+$devStderr = Join-Path -Path $script:Root -ChildPath "dev-stderr.log"
 Write-Host "启动 dev:all（后台，实时日志: $devStdout）..." -ForegroundColor Cyan
 $devProc = Start-Process -FilePath "npm.cmd" `
     -ArgumentList "run","dev:all" `
-    -WorkingDirectory $PSScriptRoot `
+    -WorkingDirectory $script:Root `
     -RedirectStandardOutput $devStdout `
     -RedirectStandardError $devStderr `
     -NoNewWindow -PassThru
@@ -151,7 +158,7 @@ Write-Host "dev:all 已启动 PID=$($devProc.Id)。" -ForegroundColor DarkGray
 # 5173)，这里自动跑 npm run publish:bom（build:web + preview:web）后台常驻，
 # 这样每次 t.ps1 都是最新打包内容，不用手动开另一个终端。
 # ----------------------------------------------------------------------------
-$bomTunnelConfigPath = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.config.json"
+$bomTunnelConfigPath = Join-Path -Path $script:Root -ChildPath "bom-tunnel.config.json"
 $bomTargetPort = "5173"
 if (Test-Path -LiteralPath $bomTunnelConfigPath) {
     try {
@@ -161,12 +168,12 @@ if (Test-Path -LiteralPath $bomTunnelConfigPath) {
     } catch {}
 }
 if ($bomTargetPort -ne "5173") {
-    $bomPublishStdout = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stdout.log"
-    $bomPublishStderr = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stderr.log"
+    $bomPublishStdout = Join-Path -Path $script:Root -ChildPath "bom-publish-stdout.log"
+    $bomPublishStderr = Join-Path -Path $script:Root -ChildPath "bom-publish-stderr.log"
     Write-Host "bomTargetPort=$bomTargetPort，启动 npm run publish:bom（后台，实时日志: $bomPublishStdout）..." -ForegroundColor Cyan
     $bomPublishProc = Start-Process -FilePath "npm.cmd" `
         -ArgumentList "run","publish:bom" `
-        -WorkingDirectory $PSScriptRoot `
+        -WorkingDirectory $script:Root `
         -RedirectStandardOutput $bomPublishStdout `
         -RedirectStandardError $bomPublishStderr `
         -NoNewWindow -PassThru
@@ -177,7 +184,7 @@ if ($bomTargetPort -ne "5173") {
 # 装配体 BOM 公网隧道(由 .gitignore 中标注的 bom-tunnel.config.json 提供配置)
 # ----------------------------------------------------------------------------
 # 若杀毒/索引短暂锁 .ps1，重试即可（启动前已 kill 旧实例）。
-$bomTunnelPs1 = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.ps1"
+$bomTunnelPs1 = Join-Path -Path $script:Root -ChildPath "bom-tunnel.ps1"
 $maxAttempts = 8
 for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
     try {
@@ -201,16 +208,16 @@ for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
 # ----------------------------------------------------------------------------
 # 注意：不要把 RedirectStandardOutput 指到 bom-tunnel-watcher.log —— watcher 自己
 # 用 Add-Content 写该文件；Start-Process 重定向会独占打开，导致双方都写失败。
-$watcherStdoutLog = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.stdout.log"
-$watcherErrLog = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.err.log"
+$watcherStdoutLog = Join-Path -Path $script:Root -ChildPath "bom-tunnel-watcher.stdout.log"
+$watcherErrLog = Join-Path -Path $script:Root -ChildPath "bom-tunnel-watcher.err.log"
 $watcherArgs = @(
     "-NoProfile",
     "-ExecutionPolicy", "Bypass",
-    "-File", (Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel-watcher.ps1")
+    "-File", (Join-Path -Path $script:Root -ChildPath "bom-tunnel-watcher.ps1")
 )
 $watcherProc = Start-Process -FilePath "powershell.exe" `
     -ArgumentList $watcherArgs `
-    -WorkingDirectory $PSScriptRoot `
+    -WorkingDirectory $script:Root `
     -WindowStyle Hidden `
     -RedirectStandardOutput $watcherStdoutLog `
     -RedirectStandardError  $watcherErrLog `
