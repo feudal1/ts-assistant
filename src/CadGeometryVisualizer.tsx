@@ -265,6 +265,53 @@ export default function CadGeometryVisualizer({
   // 在屏幕空间垂直偏移一段距离绘制
   const dimensionRects = annotations.flatMap((a) => {
     if (a.geometryIds.length === 0) return [];
+
+    // 角度标注：顶点 + 两条射线点 → 画过两射线的小角弧（屏幕空间采样，避开 SVG 弧旗标换算）
+    if (a.kind === "angle" && Array.isArray(a.defPoints) && a.defPoints.length >= 3) {
+      const apex = { x: a.defPoints[0][0], y: a.defPoints[0][1] };
+      const r1 = { x: a.defPoints[1][0], y: a.defPoints[1][1] };
+      const r2 = { x: a.defPoints[2][0], y: a.defPoints[2][1] };
+      const apexS = { x: sx(apex), y: sy(apex) };
+      const r1s = { x: sx(r1), y: sy(r1) };
+      const r2s = { x: sx(r2), y: sy(r2) };
+      const rad = Math.max(fontSize * 1.5, Math.hypot(r1s.x - apexS.x, r1s.y - apexS.y));
+      const a1s = Math.atan2(r1s.y - apexS.y, r1s.x - apexS.x);
+      const a2s = Math.atan2(r2s.y - apexS.y, r2s.x - apexS.x);
+      let dAng = a2s - a1s;
+      while (dAng > Math.PI) dAng -= Math.PI * 2;
+      while (dAng < -Math.PI) dAng += Math.PI * 2;
+      if (Math.abs(dAng) < 0.02) return [];
+      const steps = 12;
+      const path: string[] = [];
+      for (let k = 0; k <= steps; k++) {
+        const ang = a1s + dAng * (k / steps);
+        path.push(`${(apexS.x + rad * Math.cos(ang)).toFixed(2)} ${(apexS.y + rad * Math.sin(ang)).toFixed(2)}`);
+      }
+      const midAng = a1s + dAng / 2;
+      const tp = {
+        x: apexS.x + Math.cos(midAng) * rad * 1.45,
+        y: apexS.y + Math.sin(midAng) * rad * 1.45,
+      };
+      const color = colorOf(a);
+      const text = `${a.text}${a.hasTolerance && a.toleranceText ? ` ${a.toleranceText}` : ""}`;
+      return [{
+        key: a.id,
+        color,
+        text,
+        tp,
+        elements: (
+          <g key={a.id}>
+            <line x1={apexS.x} y1={apexS.y} x2={r1s.x} y2={r1s.y} stroke={color} strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
+            <line x1={apexS.x} y1={apexS.y} x2={r2s.x} y2={r2s.y} stroke={color} strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
+            <path d={`M ${path[0]} L ${path.slice(1).join(" L ")}`} fill="none" stroke={color} strokeWidth={2} />
+            <text x={tp.x} y={tp.y} textAnchor="middle" fontSize={fontSize} fontWeight={600} fill={color} stroke="#ffffff" strokeWidth={3} paintOrder="stroke">
+              {text}
+            </text>
+          </g>
+        ),
+      }];
+    }
+
     let p1w: Pt | null = null;
     let p2w: Pt | null = null;
     if (Array.isArray(a.defPoints) && a.defPoints.length >= 2) {
