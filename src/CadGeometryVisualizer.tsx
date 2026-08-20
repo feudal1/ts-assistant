@@ -111,13 +111,19 @@ export default function CadGeometryVisualizer({
   const SVG_W = 560;
   const SVG_H = 480;
 
+  // 可视化只展示有标注关联的图元；完整选集仍由上层用于识别和应用标注。
+  const annotatedItems = useMemo(
+    () => items.filter((it) => annotations.some((a) => a.geometryIds.includes(it.id))),
+    [items, annotations],
+  );
+
   const view = useMemo<View | null>(() => {
-    if (items.length === 0 && annotations.length === 0) return null;
+    if (annotatedItems.length === 0 && annotations.length === 0) return null;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (const it of items) {
+    for (const it of annotatedItems) {
       for (const p of endpointPts(it)) {
         minX = Math.min(minX, p.x);
         maxX = Math.max(maxX, p.x);
@@ -173,7 +179,7 @@ export default function CadGeometryVisualizer({
     const padX = Math.max((maxX - minX) * 0.08, 1e-6);
     const padY = Math.max((maxY - minY) * 0.08, 1e-6);
     return { minX: minX - padX, minY: minY - padY, maxX: maxX + padX, maxY: maxY + padY };
-  }, [items]);
+  }, [annotatedItems, annotations]);
 
   const geo = useMemo(() => {
     if (!view) return null;
@@ -192,12 +198,12 @@ export default function CadGeometryVisualizer({
   }, [view]);
 
   const centroid = useMemo(() => {
-    const pts = allItemPoints(items);
+    const pts = allItemPoints(annotatedItems);
     if (pts.length === 0) return { x: 0, y: 0 };
     const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
     const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
     return { x: cx, y: cy };
-  }, [items]);
+  }, [annotatedItems]);
 
   if (!view || !geo) {
     return (
@@ -322,7 +328,7 @@ export default function CadGeometryVisualizer({
         p2w = { x: d1[0], y: d1[1] };
       }
     }
-    const ext = p1w && p2w ? { p1: p1w, p2: p2w } : farthestExtent(items, a.geometryIds);
+    const ext = p1w && p2w ? { p1: p1w, p2: p2w } : farthestExtent(annotatedItems, a.geometryIds);
     if (!ext) return [];
     const hasDefPoints = Boolean(p1w && p2w);
     const p1 = { x: sx(ext.p1), y: sy(ext.p1) };
@@ -458,7 +464,7 @@ export default function CadGeometryVisualizer({
         onClick={() => onSelect(null)}
       >
         {/* 关联线段：选中某个标注时只高亮它对应的线段，其余压暗 */}
-        {items.map((it) => {
+        {annotatedItems.map((it) => {
           const pts = endpointPts(it);
           const isArc = it.type === "arc";
           const isCircle = it.type === "circle";
@@ -533,8 +539,8 @@ export default function CadGeometryVisualizer({
         {dimensionRects.map((d) => d.elements)}
 
         {/* 线条 handle 标签 */}
-        {items.length <= 24
-          ? items.map((it) => {
+        {annotatedItems.length <= 24
+          ? annotatedItems.map((it) => {
               const p = itemLabel(it);
               if (!p) return null;
               const a = annotationOfItem(it);
