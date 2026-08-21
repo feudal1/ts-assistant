@@ -71,6 +71,21 @@ function formatRelative(ms: number): string {
   return diff >= 0 ? `${d} 天后` : `${d} 天前`;
 }
 
+async function copyText(payload: string): Promise<boolean> {
+  if (!payload) return false;
+  try {
+    await navigator.clipboard.writeText(payload);
+    return true;
+  } catch {
+    try {
+      window.prompt("复制以下内容（Ctrl+C）：", payload);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 function mainButtonLabel(s: EmptyStatus): string {
   if (s.running) return "push 中…";
   return "git push";
@@ -89,6 +104,7 @@ export default function GitPushHeaderButton() {
   const [now, setNow] = useState<number>(Date.now());
   const [toast, setToast] = useState<ToastDetail | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
+  const [copiedHistoryKey, setCopiedHistoryKey] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const mainBtnRef = useRef<HTMLButtonElement | null>(null);
   const arrowBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -202,6 +218,13 @@ export default function GitPushHeaderButton() {
     },
     [],
   );
+
+  const copyHistoryEntry = useCallback(async (entry: EmptyStatus["history"][number], key: string) => {
+    const payload = entry.output?.trim() || `${entry.message}\n`;
+    const ok = await copyText(payload);
+    setCopiedHistoryKey(ok ? key : null);
+    window.setTimeout(() => setCopiedHistoryKey((current) => current === key ? null : current), 1600);
+  }, []);
 
   const cfg = status.config;
   const lastRun = status.history[0] ?? null;
@@ -429,6 +452,15 @@ export default function GitPushHeaderButton() {
                     <span className="git-push-header-history-msg">
                       {entry.scheduled ? "定时" : "手动"} · {entry.message}
                     </span>
+                    <button
+                      type="button"
+                      className="git-push-header-history-copy"
+                      title="复制本次 git push 日志"
+                      aria-label="复制本次 git push 日志"
+                      onClick={() => void copyHistoryEntry(entry, `${entry.timestamp}-${idx}`)}
+                    >
+                      {copiedHistoryKey === `${entry.timestamp}-${idx}` ? "已复制" : "复制"}
+                    </button>
                   </li>
                 ))}
               </ol>

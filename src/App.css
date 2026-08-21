@@ -426,7 +426,7 @@ body {
 }
 .git-push-header-history-row {
   display: grid;
-  grid-template-columns: 60px 8px 1fr;
+  grid-template-columns: 60px 8px minmax(0, 1fr) auto;
   align-items: center;
   gap: 5px;
   padding: 3px 5px;
@@ -448,6 +448,47 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.git-push-header-history-copy {
+  border: 1px solid #d9dfe8;
+  background: #fff;
+  color: #4e5969;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.git-push-header-history-copy:hover {
+  color: #165dff;
+  border-color: #85a5ff;
+}
+
+.plugin-log-record {
+  border-bottom: 1px solid #e5e6eb;
+  padding: 6px 0;
+}
+.plugin-log-record-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.plugin-log-record-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plugin-log-record-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.plugin-log-record-detail {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: Consolas, ui-monospace, monospace;
 }
 .git-push-dot {
   width: 6px;

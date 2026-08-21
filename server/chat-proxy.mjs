@@ -5347,6 +5347,24 @@ const server = createServer(async (req, res) => {
     return;
   }
   // ======================== /零件库存 =========================
+  if ((req.method === "GET" || req.method === "DELETE") && pathname === "/api/sw-plugin-logs") {
+    try {
+      const upstream = await fetch(`${SW_PLUGIN_BRIDGE_URL}/api/sw-plugin-logs`, { method: req.method });
+      const body = Buffer.from(await upstream.arrayBuffer());
+      res.writeHead(upstream.status, {
+        "Content-Type": upstream.headers.get("content-type") || "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+      });
+      res.end(body);
+    } catch (err) {
+      text(res, 502, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
   if (req.method === "GET" && pathname === "/api/sw-plugin-log") {
     try {
       const chunks = [];

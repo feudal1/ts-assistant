@@ -2,11 +2,58 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { getElectronApi, isElectron } from "./electronApi";
 import type { ShellRunResult } from "./electronApiTypes";
 import { SHELL_COMMAND_ROWS } from "./shellCommandRegistry";
-import { fetchSwPluginHostInfo, swPluginRuntimeLogGetUrl, type SwPluginHostInfo } from "./swMcpClient";
+import { fetchSwPluginHostInfo, swPluginLogsGetUrl, swPluginRuntimeLogGetUrl, type SwPluginHostInfo } from "./swMcpClient";
 
 function splitLogLines(text: string): string[] {
   if (!text) return [];
   return text.split(/\r?\n/);
+}
+
+type PluginLogGroup = {
+  id: string;
+  title: string;
+  lines: string[];
+};
+
+type PluginLogRecord = {
+  id: number;
+  timestamp: number;
+  plugin: string;
+  title: string;
+  content: string;
+};
+
+function splitLogGroups(lines: string[]): PluginLogGroup[] {
+  const groups: PluginLogGroup[] = [];
+  let current: PluginLogGroup | null = null;
+  let other: string[] = [];
+  const flushOther = () => {
+    if (other.length > 0) {
+      groups.push({ id: `other-${groups.length}`, title: "其他日志", lines: other });
+      other = [];
+    }
+  };
+  lines.forEach((line, index) => {
+    const start = line.match(/\[插件方法开始\]\s*(.*)$/)?.[1]?.trim();
+    if (start) {
+      flushOther();
+      if (current) groups.push(current);
+      current = { id: `method-${index}`, title: start || "未命名方法", lines: [line] };
+      return;
+    }
+    if (current) {
+      current.lines.push(line);
+      if (line.includes("[插件方法结束]")) {
+        groups.push(current);
+        current = null;
+      }
+    } else {
+      other.push(line);
+    }
+  });
+  if (current) groups.push(current);
+  flushOther();
+  return groups;
 }
 
 function countLineMatches(lines: string[], query: string): number[] {
@@ -100,6 +147,8 @@ function directoryOfFilePath(filePath: string): string {
 
 export default function SwPluginLogPage() {
   const [text, setText] = useState("");
+  const [records, setRecords] = useState<PluginLogRecord[]>([]);
+  const [expandedRecordId, setExpandedRecordId] = useState<number | null>(null);
   const [hint, setHint] = useState("");
   const [pollMs, setPollMs] = useState(1200);
   const [clearing, setClearing] = useState(false);
@@ -114,7 +163,7 @@ export default function SwPluginLogPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [matchCursor, setMatchCursor] = useState(0);
   const [onlyMatchingLines, setOnlyMatchingLines] = useState(false);
-  const bottomRef = useRef<HTMLPreElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const linkStatusRef = useRef<"unknown" | "up" | "down">("unknown");
   const upStreakRef = useRef(0);
@@ -122,8 +171,10 @@ export default function SwPluginLogPage() {
   const pollGenRef = useRef(0);
 
   const logUrl = useMemo(() => swPluginRuntimeLogGetUrl(), []);
+  const recordsUrl = useMemo(() => swPluginLogsGetUrl(), []);
 
   const logLines = useMemo(() => splitLogLines(text), [text]);
+  const logGroups = useMemo(() => splitLogGroups(logLines), [logLines]);
   const matchLineIndices = useMemo(
     () => countLineMatches(logLines, searchQuery),
     [logLines, searchQuery],
@@ -257,6 +308,27 @@ export default function SwPluginLogPage() {
       }
     }
 
+    if (recordsUrl) {
+      try {
+        const r = await fetch(recordsUrl, { cache: "no-store" });
+        if (gen !== pollGenRef.current) return;
+        if (r.ok) {
+          const raw: unknown = await r.json();
+          if (Array.isArray(raw)) {
+            setRecords(raw.filter((item): item is PluginLogRecord => {
+              if (!item || typeof item !== "object") return false;
+              const o = item as Partial<PluginLogRecord>;
+              return typeof o.id === "number" && typeof o.timestamp === "number" &&
+                typeof o.plugin === "string" && typeof o.title === "string" &&
+                typeof o.content === "string";
+            }));
+          }
+        }
+      } catch {
+        // 数据库接口不可用时继续使用旧文本日志回退
+      }
+    }
+
     const probeOk = info.connected && logText !== null;
 
     if (probeOk) {
@@ -287,7 +359,7 @@ export default function SwPluginLogPage() {
     if (fromFile !== null) {
       setText((prev) => (prev === fromFile ? prev : fromFile));
     }
-  }, [applyLinkDown, applyLinkUp, logUrl, readCaxaLogFromFileQuiet, readCadLogFromFileQuiet, readLogFromFileQuiet]);
+  }, [applyLinkDown, applyLinkUp, logUrl, recordsUrl, readCaxaLogFromFileQuiet, readCadLogFromFileQuiet, readLogFromFileQuiet]);
 
   const copyLog = useCallback(async () => {
     const payload = text;
@@ -308,6 +380,31 @@ export default function SwPluginLogPage() {
       }
     }
   }, [text]);
+
+  const copyLogGroup = useCallback(async (group: PluginLogGroup) => {
+    const payload = group.lines.join("\n").trim();
+    if (!payload) return;
+    try {
+      await navigator.clipboard.writeText(payload);
+      setHint(`已复制「${group.title}」· ${payload.length} 字符`);
+    } catch (e) {
+      try {
+        window.prompt(`复制「${group.title}」日志（Ctrl+C）：`, payload);
+        setHint(`已弹出「${group.title}」日志供手动复制`);
+      } catch {
+        setHint(`复制失败：${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }, []);
+
+  const copyRecord = useCallback(async (record: PluginLogRecord) => {
+    try {
+      await navigator.clipboard.writeText(record.content);
+      setHint(`已复制「${record.title}」· ${record.content.length} 字符`);
+    } catch {
+      window.prompt(`复制「${record.title}」日志（Ctrl+C）：`, record.content);
+    }
+  }, []);
 
   const clearLog = useCallback(async () => {
     setClearing(true);
@@ -330,6 +427,17 @@ export default function SwPluginLogPage() {
         }
       };
 
+      const clearDatabase = async (): Promise<boolean> => {
+        if (!recordsUrl) return false;
+        try {
+          const r = await fetch(recordsUrl, { method: "DELETE", cache: "no-store" });
+          if (!r.ok) return false;
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
       const tryFile = async (pathResolver: () => Promise<string | null>): Promise<boolean> => {
         const api = getElectronApi();
         if (!api?.writeTextFile) return false;
@@ -343,16 +451,18 @@ export default function SwPluginLogPage() {
         }
       };
 
+      const clearedRecords = await clearDatabase();
       let clearedSw = await tryHttp();
       if (!clearedSw) {
         clearedSw = await tryFile(resolveRuntimeLogFilePath);
       }
       const clearedCaxa = await tryFile(resolveCaxaBridgeLogFilePath);
       const clearedCad = await tryFile(resolveCadBridgeLogFilePath);
-      if (clearedSw || clearedCaxa || clearedCad) {
+      if (clearedRecords || clearedSw || clearedCaxa || clearedCad) {
         setText("");
+        setRecords([]);
         const parts = [
-          clearedSw ? "SolidWorks" : "",
+          clearedRecords || clearedSw ? "SolidWorks" : "",
           clearedCaxa ? "CAXA" : "",
           clearedCad ? "CAD" : "",
         ].filter(Boolean);
@@ -364,7 +474,7 @@ export default function SwPluginLogPage() {
     } finally {
       setClearing(false);
     }
-  }, [logUrl]);
+  }, [logUrl, recordsUrl]);
 
   const openCoreSlotFolder = useCallback(async () => {
     setOpeningSlotFolder(true);
@@ -488,7 +598,7 @@ export default function SwPluginLogPage() {
               SolidWorks Console 镜像文件：<code>Roaming/SolidWorksAddinStudy/plugin_runtime_log.txt</code>；
               Electron 版同时读取 CAXA：<code>Temp/mycaxa-bridge.log</code>、CAD：<code>Temp/mycad-bridge.log</code>；
               CAXA/CAD 亦写入共享日志（带 <code>[CAXA]</code> / <code>[CAD]</code> 标记）。
-              本页 <code>GET/DELETE /api/sw-plugin-log</code>。
+              本页优先读取插件日志数据库 <code>GET/DELETE /api/sw-plugin-logs</code>，旧版文本接口 <code>/api/sw-plugin-log</code> 作回退。
               {logUrl ? (
                 <>
                   {" "}
@@ -626,7 +736,7 @@ export default function SwPluginLogPage() {
           className="detail-scroll"
           style={{ flex: 1, minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}
         >
-          <pre
+          <div
             ref={bottomRef}
             style={{
               margin: 0,
@@ -644,7 +754,51 @@ export default function SwPluginLogPage() {
               background: "#fafafa",
             }}
           >
-            {visibleLineEntries.length > 0 ? (
+            {!searchQuery.trim() && records.length > 0 ? (
+              records.map((record) => {
+                const expanded = expandedRecordId === record.id;
+                return (
+                  <section key={record.id} className="plugin-log-record">
+                    <div className="plugin-log-record-summary">
+                      <button type="button" onClick={() => setExpandedRecordId(expanded ? null : record.id)}>
+                        {expanded ? "收起" : "查看"}
+                      </button>
+                      <strong className="plugin-log-record-title" title={record.title}>{record.title}</strong>
+                      <span className="toolbar-muted plugin-log-record-meta">
+                        {record.plugin} · {new Date(record.timestamp).toLocaleString("zh-CN", { hour12: false })}
+                      </span>
+                      <button type="button" onClick={() => void copyRecord(record)}>复制</button>
+                    </div>
+                    {expanded ? (
+                      <pre className="plugin-log-record-detail">
+                        {record.content}
+                      </pre>
+                    ) : null}
+                  </section>
+                );
+              })
+            ) : !searchQuery.trim() && logGroups.length > 0 ? (
+              logGroups.map((group) => (
+                <section
+                  key={group.id}
+                  style={{ borderBottom: "1px solid #e5e6eb", paddingBottom: 8, marginBottom: 8 }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
+                    <strong style={{ fontSize: 13 }}>{group.title}</strong>
+                    <button
+                      type="button"
+                      onClick={() => void copyLogGroup(group)}
+                      title="复制这一组方法日志"
+                    >
+                      复制本组
+                    </button>
+                  </div>
+                  <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                    {group.lines.join("\n")}
+                  </div>
+                </section>
+              ))
+            ) : visibleLineEntries.length > 0 ? (
               visibleLineEntries.map(({ line, index }) => (
                 <div
                   key={`log-line-${index}`}
@@ -666,7 +820,7 @@ export default function SwPluginLogPage() {
                 ? `（无匹配「${searchQuery}」；可取消「仅匹配行」查看全文）`
                 : "（暂无内容；插件加载后执行的命令会向日志追加 Console 输出。）"
             )}
-          </pre>
+          </div>
         </div>
       </section>
     </div>
