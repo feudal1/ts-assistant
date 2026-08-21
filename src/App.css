@@ -3691,6 +3691,82 @@ body.graph-image-modal-open .root-main {
   overflow: auto;
 }
 
+.yesterday-review-chat {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e5e6eb;
+}
+
+.yesterday-review-chat-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.yesterday-review-chat-head h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.yesterday-review-chat-head button {
+  margin-left: auto;
+}
+
+.yesterday-review-chat-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow: auto;
+  margin: 10px 0;
+}
+
+.yesterday-review-chat-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.yesterday-review-chat-message--user {
+  align-self: flex-end;
+  max-width: 85%;
+  background: #e8f3ff;
+}
+
+.yesterday-review-chat-message--assistant {
+  align-self: stretch;
+  background: #f7f8fa;
+}
+
+.yesterday-review-chat-message .markdown-body p:last-child {
+  margin-bottom: 0;
+}
+
+.yesterday-review-chat-role {
+  flex: 0 0 auto;
+  color: #4e5969;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.yesterday-review-chat-form {
+  display: flex;
+  gap: 8px;
+}
+
+.yesterday-review-chat-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+}
+
 /* —— 订单管理 —— */
 .order-shell {
   flex: 1;

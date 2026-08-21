@@ -2,18 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { getElectronApi, isElectron } from "./electronApi";
 import type { ShellRunResult } from "./electronApiTypes";
 import { SHELL_COMMAND_ROWS } from "./shellCommandRegistry";
-import { fetchSwPluginHostInfo, swPluginLogsGetUrl, swPluginRuntimeLogGetUrl, type SwPluginHostInfo } from "./swMcpClient";
-
-function splitLogLines(text: string): string[] {
-  if (!text) return [];
-  return text.split(/\r?\n/);
-}
-
-type PluginLogGroup = {
-  id: string;
-  title: string;
-  lines: string[];
-};
+import { fetchSwPluginHostInfo, swPluginLogsGetUrl, type SwPluginHostInfo } from "./swMcpClient";
 
 type PluginLogRecord = {
   id: number;
@@ -22,39 +11,6 @@ type PluginLogRecord = {
   title: string;
   content: string;
 };
-
-function splitLogGroups(lines: string[]): PluginLogGroup[] {
-  const groups: PluginLogGroup[] = [];
-  let current: PluginLogGroup | null = null;
-  let other: string[] = [];
-  const flushOther = () => {
-    if (other.length > 0) {
-      groups.push({ id: `other-${groups.length}`, title: "其他日志", lines: other });
-      other = [];
-    }
-  };
-  lines.forEach((line, index) => {
-    const start = line.match(/\[插件方法开始\]\s*(.*)$/)?.[1]?.trim();
-    if (start) {
-      flushOther();
-      if (current) groups.push(current);
-      current = { id: `method-${index}`, title: start || "未命名方法", lines: [line] };
-      return;
-    }
-    if (current) {
-      current.lines.push(line);
-      if (line.includes("[插件方法结束]")) {
-        groups.push(current);
-        current = null;
-      }
-    } else {
-      other.push(line);
-    }
-  });
-  if (current) groups.push(current);
-  flushOther();
-  return groups;
-}
 
 function countLineMatches(lines: string[], query: string): number[] {
   const q = query.trim().toLowerCase();
@@ -103,50 +59,14 @@ const DISCONNECT_STATUS = "未连接（SolidWorks 插件桥不可用）";
 const CONNECT_STREAK_NEEDED = 2;
 const DISCONNECT_STREAK_NEEDED = 3;
 
-async function resolveRuntimeLogFilePath(): Promise<string | null> {
-  const api = getElectronApi();
-  if (!api?.getPath) return null;
-  const appData = await api.getPath("appData");
-  return `${appData}\\SolidWorksAddinStudy\\plugin_runtime_log.txt`;
-}
-
-async function resolveCaxaBridgeLogFilePath(): Promise<string | null> {
-  const api = getElectronApi();
-  if (!api?.getPath) return null;
-  const temp = await api.getPath("temp");
-  return `${temp}\\mycaxa-bridge.log`;
-}
-
-async function resolveCadBridgeLogFilePath(): Promise<string | null> {
-  const api = getElectronApi();
-  if (!api?.getPath) return null;
-  const temp = await api.getPath("temp");
-  return `${temp}\\mycad-bridge.log`;
-}
-
-function mergePluginLogText(swText: string, caxaText: string, cadText: string): string {
-  const sw = swText.trimEnd();
-  // CAD / CAXA 若已写入共享 plugin_runtime_log.txt（带 [CAD] / [CAXA] 标记），不再重复拼专属文件
-  const caxa = sw.includes("[CAXA]") ? "" : caxaText.trimEnd();
-  const cad = sw.includes("[CAD]") ? "" : cadText.trimEnd();
-  const sections: string[] = [];
-  if (sw) sections.push(`===== SolidWorks 插件日志 =====\n${sw}`);
-  if (caxa) sections.push(`===== CAXA 命令桥日志 =====\n${caxa}`);
-  if (cad) sections.push(`===== CAD 插件日志 =====\n${cad}`);
-  return sections.length > 0 ? sections.join("\n\n") : "";
-}
-
-/** 从文件绝对路径得到所在目录（Windows / 混用斜杠） */
 function directoryOfFilePath(filePath: string): string {
   const t = filePath.trim();
   if (!t) return "";
   const i = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
-  if (i <= 0) return "";
-  return t.slice(0, i);
+  return i > 0 ? t.slice(0, i) : "";
 }
 
 export default function SwPluginLogPage() {
-  const [text, setText] = useState("");
   const [records, setRecords] = useState<PluginLogRecord[]>([]);
   const [expandedRecordId, setExpandedRecordId] = useState<number | null>(null);
   const [hint, setHint] = useState("");
@@ -170,11 +90,13 @@ export default function SwPluginLogPage() {
   const downStreakRef = useRef(0);
   const pollGenRef = useRef(0);
 
-  const logUrl = useMemo(() => swPluginRuntimeLogGetUrl(), []);
   const recordsUrl = useMemo(() => swPluginLogsGetUrl(), []);
+  const recordText = useMemo(
+    () => records.map((record) => `[${record.plugin}] ${record.title}\n${record.content}`).join("\n\n"),
+    [records],
+  );
 
-  const logLines = useMemo(() => splitLogLines(text), [text]);
-  const logGroups = useMemo(() => splitLogGroups(logLines), [logLines]);
+  const logLines = useMemo(() => recordText.split(/\r?\n/).filter(Boolean), [recordText]);
   const matchLineIndices = useMemo(
     () => countLineMatches(logLines, searchQuery),
     [logLines, searchQuery],
@@ -218,12 +140,11 @@ export default function SwPluginLogPage() {
     setHint(DISCONNECT_STATUS);
   }, []);
 
-  const applyLinkUp = useCallback((t: string, info: SwPluginHostInfo) => {
+  const applyLinkUp = useCallback((info: SwPluginHostInfo) => {
     const wasDown = linkStatusRef.current !== "up";
     linkStatusRef.current = "up";
     downStreakRef.current = 0;
     setLinkStatus("up");
-    setText((prev) => (prev === t ? prev : t));
     setHostInfo((prev) => {
       if (
         prev &&
@@ -236,78 +157,17 @@ export default function SwPluginLogPage() {
       }
       return info;
     });
-    const nextHint = wasDown ? `已恢复连接 · ${t.length} 字符` : `${t.length} 字符`;
+    const nextHint = wasDown ? "已恢复连接 · 日志数据库已连接" : "日志数据库已连接";
     setHint((prev) => (prev === nextHint ? prev : nextHint));
   }, []);
 
-  const readCaxaLogFromFileQuiet = useCallback(async (): Promise<string | null> => {
-    const api = getElectronApi();
-    if (!api?.readTextFile) return null;
-    try {
-      const p = await resolveCaxaBridgeLogFilePath();
-      if (!p) return null;
-      return await api.readTextFile(p);
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const readCadLogFromFileQuiet = useCallback(async (): Promise<string | null> => {
-    const api = getElectronApi();
-    if (!api?.readTextFile) return null;
-    try {
-      const p = await resolveCadBridgeLogFilePath();
-      if (!p) return null;
-      return await api.readTextFile(p);
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const readLogFromFileQuiet = useCallback(async (): Promise<string | null> => {
-    const api = getElectronApi();
-    if (!api?.readTextFile) return null;
-    try {
-      const p = await resolveRuntimeLogFilePath();
-      const swText = p ? await api.readTextFile(p) : "";
-      const caxaText = await readCaxaLogFromFileQuiet();
-      const cadText = await readCadLogFromFileQuiet();
-      if (!swText && caxaText === null && cadText === null) return null;
-      return mergePluginLogText(swText, caxaText ?? "", cadText ?? "");
-    } catch {
-      return null;
-    }
-  }, [readCaxaLogFromFileQuiet, readCadLogFromFileQuiet]);
-
-  /** 合并轮询：宿主 + 日志；升/降连都要连续多次才改状态条 */
+  /** 轮询宿主状态与插件日志数据库；页面不再读取任何文本日志文件。 */
   const poll = useCallback(async () => {
     const gen = ++pollGenRef.current;
 
     const info = await fetchSwPluginHostInfo();
     if (gen !== pollGenRef.current) return;
-
-    let logText: string | null = null;
-    if (logUrl) {
-      try {
-        const r = await fetch(logUrl, { cache: "no-store" });
-        if (gen !== pollGenRef.current) return;
-        if (r.ok) {
-          logText = await r.text().catch(() => "");
-        }
-      } catch {
-        // 代理/桥不可用
-      }
-    }
-    if (gen !== pollGenRef.current) return;
-    if (logText !== null) {
-      const caxaText = await readCaxaLogFromFileQuiet();
-      const cadText = await readCadLogFromFileQuiet();
-      if (gen !== pollGenRef.current) return;
-      if (caxaText !== null || cadText !== null) {
-        logText = mergePluginLogText(logText, caxaText ?? "", cadText ?? "");
-      }
-    }
-
+    let databaseOk = false;
     if (recordsUrl) {
       try {
         const r = await fetch(recordsUrl, { cache: "no-store" });
@@ -315,6 +175,7 @@ export default function SwPluginLogPage() {
         if (r.ok) {
           const raw: unknown = await r.json();
           if (Array.isArray(raw)) {
+            databaseOk = true;
             setRecords(raw.filter((item): item is PluginLogRecord => {
               if (!item || typeof item !== "object") return false;
               const o = item as Partial<PluginLogRecord>;
@@ -325,20 +186,17 @@ export default function SwPluginLogPage() {
           }
         }
       } catch {
-        // 数据库接口不可用时继续使用旧文本日志回退
+        // 数据库接口不可用时显示断连状态，不回退到文本日志
       }
     }
 
-    const probeOk = info.connected && logText !== null;
+    const probeOk = info.connected && databaseOk;
 
     if (probeOk) {
       downStreakRef.current = 0;
       upStreakRef.current += 1;
       if (linkStatusRef.current === "up" || upStreakRef.current >= CONNECT_STREAK_NEEDED) {
-        applyLinkUp(logText!, info);
-      } else {
-        // 尚未达到升连阈值：只静默刷新正文，状态条保持未连接
-        setText((prev) => (prev === logText! ? prev : logText!));
+        applyLinkUp(info);
       }
       return;
     }
@@ -354,15 +212,12 @@ export default function SwPluginLogPage() {
       applyLinkDown();
     }
 
-    const fromFile = await readLogFromFileQuiet();
-    if (gen !== pollGenRef.current) return;
-    if (fromFile !== null) {
-      setText((prev) => (prev === fromFile ? prev : fromFile));
-    }
-  }, [applyLinkDown, applyLinkUp, logUrl, recordsUrl, readCaxaLogFromFileQuiet, readCadLogFromFileQuiet, readLogFromFileQuiet]);
+  }, [applyLinkDown, applyLinkUp, recordsUrl]);
 
   const copyLog = useCallback(async () => {
-    const payload = text;
+    const payload = records.map((record) =>
+      `[${record.plugin}] ${record.title}\n${record.content}`,
+    ).join("\n\n");
     if (!payload) {
       setHint("当前日志为空，无可复制内容");
       return;
@@ -379,23 +234,7 @@ export default function SwPluginLogPage() {
         setHint(`复制失败：${msg}`);
       }
     }
-  }, [text]);
-
-  const copyLogGroup = useCallback(async (group: PluginLogGroup) => {
-    const payload = group.lines.join("\n").trim();
-    if (!payload) return;
-    try {
-      await navigator.clipboard.writeText(payload);
-      setHint(`已复制「${group.title}」· ${payload.length} 字符`);
-    } catch (e) {
-      try {
-        window.prompt(`复制「${group.title}」日志（Ctrl+C）：`, payload);
-        setHint(`已弹出「${group.title}」日志供手动复制`);
-      } catch {
-        setHint(`复制失败：${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
-  }, []);
+  }, [records]);
 
   const copyRecord = useCallback(async (record: PluginLogRecord) => {
     try {
@@ -409,72 +248,23 @@ export default function SwPluginLogPage() {
   const clearLog = useCallback(async () => {
     setClearing(true);
     try {
-      let detail = "";
-      const tryHttp = async (): Promise<boolean> => {
-        if (!logUrl) return false;
-        try {
-          const r = await fetch(logUrl, { method: "DELETE", cache: "no-store" });
-          const t = await r.text().catch(() => "");
-          if (!r.ok) {
-            detail = `HTTP ${r.status} — ${logUrl}${t.trim() ? ` · ${t.trim().slice(0, 200)}` : ""}`;
-            return false;
-          }
-          return true;
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          detail = `请求失败「${msg}」— ${logUrl}`;
-          return false;
-        }
-      };
-
-      const clearDatabase = async (): Promise<boolean> => {
-        if (!recordsUrl) return false;
-        try {
-          const r = await fetch(recordsUrl, { method: "DELETE", cache: "no-store" });
-          if (!r.ok) return false;
-          return true;
-        } catch {
-          return false;
-        }
-      };
-
-      const tryFile = async (pathResolver: () => Promise<string | null>): Promise<boolean> => {
-        const api = getElectronApi();
-        if (!api?.writeTextFile) return false;
-        try {
-          const p = await pathResolver();
-          if (!p) return false;
-          await api.writeTextFile(p, "");
-          return true;
-        } catch {
-          return false;
-        }
-      };
-
-      const clearedRecords = await clearDatabase();
-      let clearedSw = await tryHttp();
-      if (!clearedSw) {
-        clearedSw = await tryFile(resolveRuntimeLogFilePath);
-      }
-      const clearedCaxa = await tryFile(resolveCaxaBridgeLogFilePath);
-      const clearedCad = await tryFile(resolveCadBridgeLogFilePath);
-      if (clearedRecords || clearedSw || clearedCaxa || clearedCad) {
-        setText("");
-        setRecords([]);
-        const parts = [
-          clearedRecords || clearedSw ? "SolidWorks" : "",
-          clearedCaxa ? "CAXA" : "",
-          clearedCad ? "CAD" : "",
-        ].filter(Boolean);
-        setHint(`已清空 ${parts.join(" + ")} 日志`);
+      if (!recordsUrl) {
+        setHint("日志数据库接口不可用");
         return;
       }
-
-      setHint(`无法清空日志${detail ? `：${detail}` : `（请求：${logUrl || "—"}）`}`);
+      const r = await fetch(recordsUrl, { method: "DELETE", cache: "no-store" });
+      if (r.ok) {
+        setRecords([]);
+        setHint("已清空日志数据库");
+        return;
+      }
+      setHint(`无法清空日志数据库（HTTP ${r.status}）`);
+    } catch (e) {
+      setHint(`无法清空日志数据库：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setClearing(false);
     }
-  }, [logUrl, recordsUrl]);
+  }, [recordsUrl]);
 
   const openCoreSlotFolder = useCallback(async () => {
     setOpeningSlotFolder(true);
@@ -551,7 +341,7 @@ export default function SwPluginLogPage() {
     if (searchQuery.trim()) {
       setMatchCursor(0);
     }
-  }, [searchQuery, text]);
+  }, [searchQuery, recordText]);
 
   const prevTextLenRef = useRef(0);
   useEffect(() => {
@@ -561,19 +351,19 @@ export default function SwPluginLogPage() {
         const el = lineRefs.current.get(lineIndex);
         el?.scrollIntoView({ block: "center", behavior: "smooth" });
       });
-      prevTextLenRef.current = text.length;
+      prevTextLenRef.current = recordText.length;
       return;
     }
     const el = bottomRef.current;
     if (!el) return;
-    const grew = text.length > prevTextLenRef.current;
-    prevTextLenRef.current = text.length;
-    if (!grew && text.length > 0) return;
+    const grew = recordText.length > prevTextLenRef.current;
+    prevTextLenRef.current = recordText.length;
+    if (!grew && recordText.length > 0) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceFromBottom < 48 || text.length === 0) {
+    if (distanceFromBottom < 48 || recordText.length === 0) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [text, searchQuery, matchLineIndices]);
+  }, [recordText, searchQuery, matchLineIndices]);
 
   const statusLine =
     linkStatus === "up"
@@ -595,16 +385,8 @@ export default function SwPluginLogPage() {
               日志说明（展开）
             </summary>
             <div style={{ marginTop: 6 }}>
-              SolidWorks Console 镜像文件：<code>Roaming/SolidWorksAddinStudy/plugin_runtime_log.txt</code>；
-              Electron 版同时读取 CAXA：<code>Temp/mycaxa-bridge.log</code>、CAD：<code>Temp/mycad-bridge.log</code>；
-              CAXA/CAD 亦写入共享日志（带 <code>[CAXA]</code> / <code>[CAD]</code> 标记）。
-              本页优先读取插件日志数据库 <code>GET/DELETE /api/sw-plugin-logs</code>，旧版文本接口 <code>/api/sw-plugin-log</code> 作回退。
-              {logUrl ? (
-                <>
-                  {" "}
-                  请求：<code style={{ wordBreak: "break-all" }}>{logUrl}</code>
-                </>
-              ) : null}
+              本页只读取插件日志数据库 <code>GET/DELETE /api/sw-plugin-logs</code>；
+              每次命令一条记录，详情内容保存在数据库中。
             </div>
           </details>
         </div>
@@ -630,8 +412,8 @@ export default function SwPluginLogPage() {
           </button>
           <button
             type="button"
-            disabled={!text}
-            title="将当前显示的日志全文复制到剪贴板"
+            disabled={records.length === 0}
+            title="复制日志数据库中的全部记录"
             onClick={() => void copyLog()}
           >
             复制日志
@@ -777,27 +559,6 @@ export default function SwPluginLogPage() {
                   </section>
                 );
               })
-            ) : !searchQuery.trim() && logGroups.length > 0 ? (
-              logGroups.map((group) => (
-                <section
-                  key={group.id}
-                  style={{ borderBottom: "1px solid #e5e6eb", paddingBottom: 8, marginBottom: 8 }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
-                    <strong style={{ fontSize: 13 }}>{group.title}</strong>
-                    <button
-                      type="button"
-                      onClick={() => void copyLogGroup(group)}
-                      title="复制这一组方法日志"
-                    >
-                      复制本组
-                    </button>
-                  </div>
-                  <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-                    {group.lines.join("\n")}
-                  </div>
-                </section>
-              ))
             ) : visibleLineEntries.length > 0 ? (
               visibleLineEntries.map(({ line, index }) => (
                 <div

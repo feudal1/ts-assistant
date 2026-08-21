@@ -8,8 +8,10 @@ import { groupRowsByOrderFolder } from "./orderFolderUtils";
 import MarkdownContent from "./MarkdownContent";
 import { fetchTodayArxivCadPapers } from "./arxivCadApi";
 import type { ArxivCadResult } from "./arxivCadApi";
+import { parseChatMessagesFromCache, type ChatMessage } from "./aiChatShared";
 
 const SUMMARY_CACHE_PREFIX = "yesterday_review_summary_";
+const DAILY_REVIEW_CHAT_PREFIX = "yesterday_review_ai_chat_";
 
 function yesterdayDateKey(now = new Date()): string {
   const d = new Date(now);
@@ -25,6 +27,10 @@ function todayDateKey(now = new Date()): string {
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function dailyReviewChatCacheKey(dateKey = todayDateKey()): string {
+  return `${DAILY_REVIEW_CHAT_PREFIX}${dateKey}`;
 }
 
 function summaryCacheKey(reviewDate: string, includeToday: boolean): string {
@@ -104,6 +110,9 @@ export default function YesterdayReviewPage({
   const [aiWorking, setAiWorking] = useState(false);
   const [arxivResult, setArxivResult] = useState<ArxivCadResult | null>(null);
   const [arxivLoading, setArxivLoading] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatWorking, setChatWorking] = useState(false);
   const [status, setStatus] = useState("");
 
   const totals = useMemo(() => {
@@ -162,7 +171,7 @@ export default function YesterdayReviewPage({
     setAiWorking(true);
     setStatus("AI 总结生成中…");
     try {
-      const prompt = formatYesterdayReviewForLlm(snapshot, autoSummarize);
+      const prompt = formatYesterdayReviewForLlm(snapshot, autoSummarize, arxivResult?.papers ?? []);
       const reply = await requestAssistantReply([], prompt, {
         plainCompletion: true,
         noMemoryInject: true,
@@ -179,7 +188,60 @@ export default function YesterdayReviewPage({
     } finally {
       setAiWorking(false);
     }
-  }, [snapshot, autoSummarize]);
+  }, [snapshot, autoSummarize, arxivResult]);
+
+  const reviewAiContext = useMemo(
+    () => (snapshot?.success ? formatYesterdayReviewForLlm(snapshot, false, arxivResult?.papers ?? []) : ""),
+    [snapshot, arxivResult],
+  );
+
+  const sendReviewChat = useCallback(async () => {
+    const input = chatInput.trim();
+    if (!input || chatWorking) return;
+    if (!getChatApiUrl()) {
+      setStatus("未配置 VITE_CHAT_API_URL，无法请求 AI");
+      return;
+    }
+    const userMessage: ChatMessage = {
+      id: `review-chat-user-${Date.now()}`,
+      role: "user",
+      content: input,
+      createdAt: Date.now(),
+      ...(chatMessages.length === 0 && reviewAiContext ? { llmContext: reviewAiContext } : {}),
+    };
+    const nextMessages = [...chatMessages, userMessage];
+    setChatMessages(nextMessages);
+    setChatInput("");
+    setChatWorking(true);
+    try {
+      const reply = await requestAssistantReply(nextMessages, input, {
+        plainCompletion: true,
+        noMemoryInject: true,
+      });
+      const assistantMessage: ChatMessage = {
+        id: `review-chat-assistant-${Date.now()}`,
+        role: "assistant",
+        content: normalizeAiMarkdown(reply.displayText),
+        createdAt: Date.now(),
+      };
+      const completed = reply.clearChatContext ? [assistantMessage] : [...nextMessages, assistantMessage];
+      setChatMessages(completed);
+      await writeAppCache(dailyReviewChatCacheKey(), JSON.stringify(completed));
+      setStatus("AI 对话已更新");
+    } catch (error) {
+      setChatMessages(chatMessages);
+      setChatInput(input);
+      setStatus(`AI 对话失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setChatWorking(false);
+    }
+  }, [chatInput, chatWorking, chatMessages, reviewAiContext]);
+
+  const clearReviewChat = useCallback(async () => {
+    setChatMessages([]);
+    await writeAppCache(dailyReviewChatCacheKey(), "[]");
+    setStatus("今日 AI 对话已清空");
+  }, []);
 
   useEffect(() => {
     void loadSnapshot(reviewDate, includeToday);
@@ -190,14 +252,20 @@ export default function YesterdayReviewPage({
   }, [loadTodayArxivCadPapers]);
 
   useEffect(() => {
-    if (!autoSummarize || loading || aiWorking || !snapshot?.success) {
+    void readAppCache(dailyReviewChatCacheKey()).then((raw) => {
+      setChatMessages(parseChatMessagesFromCache(raw));
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!autoSummarize || loading || aiWorking || arxivLoading || !arxivResult || !snapshot?.success) {
       return;
     }
     if (aiSummary.trim()) {
       return;
     }
     void runAiSummary();
-  }, [autoSummarize, loading, aiWorking, snapshot, aiSummary, runAiSummary]);
+  }, [autoSummarize, loading, aiWorking, arxivLoading, arxivResult, snapshot, aiSummary, runAiSummary]);
 
   return (
     <div className="yesterday-review-shell">
@@ -385,6 +453,39 @@ export default function YesterdayReviewPage({
         ) : (
           <p className="toolbar-muted">点击「AI 总结」生成；每日首次启动会自动尝试生成。</p>
         )}
+        <div className="yesterday-review-chat">
+          <div className="yesterday-review-chat-head">
+            <h4>继续和 AI 对话</h4>
+            <span className="toolbar-muted">仅保留今天的对话，明天自动清空</span>
+            <button type="button" onClick={() => void clearReviewChat()} disabled={chatWorking || !chatMessages.length}>
+              清空今日对话
+            </button>
+          </div>
+          {chatMessages.length ? (
+            <div className="yesterday-review-chat-messages">
+              {chatMessages.map((message) => (
+                <div key={message.id} className={`yesterday-review-chat-message yesterday-review-chat-message--${message.role}`}>
+                  <span className="yesterday-review-chat-role">{message.role === "assistant" ? "AI" : "我"}</span>
+                  {message.role === "assistant" ? <MarkdownContent markdown={message.content} /> : <span>{message.content}</span>}
+                </div>
+              ))}
+              {chatWorking ? <p className="toolbar-muted">AI 思考中…</p> : null}
+            </div>
+          ) : (
+            <p className="toolbar-muted">可以直接询问论文启发、任务优先级，或让 AI 结合今日复盘展开说明。</p>
+          )}
+          <form className="yesterday-review-chat-form" onSubmit={(event) => { event.preventDefault(); void sendReviewChat(); }}>
+            <input
+              value={chatInput}
+              onChange={(event) => setChatInput(event.target.value)}
+              placeholder="输入问题，和 AI 继续聊…"
+              disabled={chatWorking}
+            />
+            <button type="submit" className="primary" disabled={chatWorking || !chatInput.trim()}>
+              {chatWorking ? "发送中…" : "发送"}
+            </button>
+          </form>
+        </div>
       </section>
     </div>
   );

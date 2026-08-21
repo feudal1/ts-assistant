@@ -5,6 +5,8 @@ const api: ElectronApi = {
   readTextFile: (filePath) => ipcRenderer.invoke("fs:readText", filePath),
   writeTextFile: (filePath, content) =>
     ipcRenderer.invoke("fs:writeText", filePath, content),
+  readPluginLogs: () => ipcRenderer.invoke("plugin-logs:read"),
+  clearPluginLogs: () => ipcRenderer.invoke("plugin-logs:clear"),
   writeBinaryFile: (filePath, base64Content) =>
     ipcRenderer.invoke("fs:writeBinary", filePath, base64Content),
   pathExists: (filePath) => ipcRenderer.invoke("fs:pathExists", filePath),
