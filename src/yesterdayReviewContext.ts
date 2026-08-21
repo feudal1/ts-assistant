@@ -1,5 +1,6 @@
 import type { YesterdayReviewSnapshot } from "./yesterdayReviewApi";
 import { groupRowsByOrderFolder } from "./orderFolderUtils";
+import type { ArxivCadPaper } from "./arxivCadApi";
 
 /** 昨日复盘 AI 总结的人设与输出规范（注入 user prompt） */
 export const YESTERDAY_REVIEW_LLM_PERSONA = `[角色与语气]
@@ -44,12 +45,31 @@ function formatGroupedSection<T extends { orderFolder: string }>(
     .join("\n\n");
 }
 
-export function formatYesterdayReviewForLlm(snapshot: YesterdayReviewSnapshot, dailyPopupOnly: boolean = false): string {
+function formatArxivSection(papers: ArxivCadPaper[]): string {
+  if (!papers.length) {
+    return "## 今日 arXiv · CAD 相关论文\n（暂无匹配论文）";
+  }
+  return [
+    `## 今日 arXiv · CAD 相关论文（${papers.length} 篇）`,
+    ...papers.slice(0, 30).map((paper, index) => {
+      const abstract = paper.summary.trim().slice(0, 700);
+      return `${index + 1}. ${paper.title} | 作者：${paper.authors.slice(0, 5).join("、") || "未提供"} | 分类：${paper.categories.join(", ") || "未提供"}\n   摘要：${abstract || "未提供"}\n   链接：${paper.absUrl}`;
+    }),
+  ].join("\n");
+}
+
+export function formatYesterdayReviewForLlm(
+  snapshot: YesterdayReviewSnapshot,
+  dailyPopupOnly: boolean = false,
+  arxivPapers: ArxivCadPaper[] = [],
+): string {
   if (dailyPopupOnly) {
     return [
       `【昨日复盘】复盘区间：${snapshot.reviewPeriodLabel}`,
       "",
       formatTodoLines(snapshot.newTodoTasks, "## 5 天内未完成待做任务"),
+      "",
+      formatArxivSection(arxivPapers),
       "",
       YESTERDAY_REVIEW_LLM_PERSONA,
       "",
@@ -94,12 +114,15 @@ export function formatYesterdayReviewForLlm(snapshot: YesterdayReviewSnapshot, d
     "",
     formatTodoLines(snapshot.newTodoTasks, "## 5 天内未完成待做任务"),
     "",
+    formatArxivSection(arxivPapers),
+    "",
     YESTERDAY_REVIEW_LLM_PERSONA,
     "",
     "请按上方「角色与语气」「输出结构」写「昨日复盘」Markdown 总结。内容要点：",
     "1) 概括复盘区间内（含昨日与今日）各订单文件夹内的出图/拓扑/流程进展；",
     "2) 按文件夹归纳状态变更与新增零件，并关注 5 天内仍未完成的待做任务；",
-    "3) 若以上均为空，如实说明区间内无相关记录，并在「今日优先」里给出建议；",
-    "4) 直接输出 Markdown 正文，不要用 ```markdown 代码块包裹。",
+    "3) 结合今日 arXiv CAD 论文，挑选与当前工作最相关的研究方向，并用 1～2 句说明可落地的启发；",
+    "4) 若以上均为空，如实说明区间内无相关记录，并在「今日优先」里给出建议；",
+    "5) 直接输出 Markdown 正文，不要用 ```markdown 代码块包裹。",
   ].join("\n");
 }

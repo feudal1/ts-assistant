@@ -1373,6 +1373,33 @@ ipcMain.handle("fs:writeText", async (_e, filePath: string, content: string) => 
   await fs.writeFile(p, String(content), "utf8");
 });
 
+ipcMain.handle("plugin-logs:read", async () => {
+  const dbPath = path.join(app.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
+  try {
+    const SQL = await loadSqlJs();
+    const db = new SQL.Database(await fs.readFile(dbPath));
+    const result = db.exec("SELECT id, timestamp_ms, plugin, title, content FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
+    const rows = result[0]?.values ?? [];
+    db.close();
+    return rows.map((row) => ({
+      id: Number(row[0]), timestamp: Number(row[1]), plugin: String(row[2] ?? ""),
+      title: String(row[3] ?? ""), content: String(row[4] ?? ""),
+    }));
+  } catch {
+    return [];
+  }
+});
+
+ipcMain.handle("plugin-logs:clear", async () => {
+  const dbPath = path.join(app.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
+  const SQL = await loadSqlJs();
+  const db = new SQL.Database(await fs.readFile(dbPath));
+  db.run("DELETE FROM plugin_logs");
+  const exported = (db as unknown as { export: () => Uint8Array }).export();
+  db.close();
+  await fs.writeFile(dbPath, Buffer.from(exported));
+});
+
 ipcMain.handle("fs:writeBinary", async (_e, filePath: string, base64: string) => {
   const p = resolveSafePath(String(filePath));
   await ensureParentDir(p);

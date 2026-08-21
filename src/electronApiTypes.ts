@@ -371,6 +371,8 @@ export type YesterdayReviewCollectResult = {
 export interface ElectronApi {
   readTextFile: (filePath: string) => Promise<string>;
   writeTextFile: (filePath: string, content: string) => Promise<void>;
+  readPluginLogs: () => Promise<unknown[]>;
+  clearPluginLogs: () => Promise<void>;
   /** Base64 编码的文件内容（不含 data: 前缀） */
   writeBinaryFile: (filePath: string, base64Content: string) => Promise<void>;
   pathExists: (filePath: string) => Promise<boolean>;
