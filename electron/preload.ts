@@ -37,6 +37,9 @@ const api: ElectronApi = {
   writeAppCacheKey: (key, content) =>
     ipcRenderer.invoke("app-cache:write", key, content),
   removeAppCacheKey: (key) => ipcRenderer.invoke("app-cache:remove", key),
+  listCadGeometryPatterns: () => ipcRenderer.invoke("cad-patterns:list"),
+  saveCadGeometryPattern: (payload) => ipcRenderer.invoke("cad-patterns:save", payload),
+  removeCadGeometryPattern: (signature) => ipcRenderer.invoke("cad-patterns:remove", signature),
   swCommandBridge: (payload) =>
     ipcRenderer.invoke("sw-bridge:request", payload),
   ptoolsCommandBridge: (payload) =>

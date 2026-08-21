@@ -6,6 +6,7 @@ import {
   cadBridgeRequest,
 } from "./cadMcpClient";
 import type { CadCommandBridgeResult } from "./electronApiTypes";
+import { getElectronApi } from "./electronApi";
 import CadGeometryVisualizer from "./CadGeometryVisualizer";
 
 export type GeometryItem = {
@@ -111,6 +112,8 @@ type PatternGeometryPoint = {
   end?: number[];
   center?: number[];
   radius?: number;
+  startAngle?: number;
+  endAngle?: number;
 };
 
 type StoredPattern = {
@@ -120,6 +123,86 @@ type StoredPattern = {
   geometryPoints?: Record<string, PatternGeometryPoint>;
   updatedAt: number;
 };
+
+/** 将已保存的图案转换为绘图组件使用的几何数据。
+ * 记录图案时保存的是拓扑和几何锚点，不要求当前仍连接 AutoCAD。
+ */
+function patternPreviewData(pattern: StoredPattern): {
+  items: GeometryItem[];
+  annotations: AnnotationGroup[];
+} {
+  const points = pattern.geometryPoints ?? {};
+  const items: GeometryItem[] = pattern.nodes.flatMap((node) => {
+    const gp = points[node.id] ?? {};
+    const item: GeometryItem = {
+      id: node.id,
+      type: node.type,
+      length: node.length,
+      start: gp.start,
+      end: gp.end,
+      center: gp.center,
+      radius: gp.radius,
+      startAngle: gp.startAngle,
+      endAngle: gp.endAngle,
+    };
+    if (/arc|圆弧/i.test(node.type) && gp.center && gp.radius && gp.radius > 0 && gp.start) {
+      const startAngle = Math.atan2(gp.start[1] - gp.center[1], gp.start[0] - gp.center[0]);
+      const endAngle = gp.end
+        ? Math.atan2(gp.end[1] - gp.center[1], gp.end[0] - gp.center[0])
+        : startAngle + node.length / gp.radius;
+      return [{ ...item, startAngle, endAngle }];
+    }
+    return [item];
+  });
+  const annotations: AnnotationGroup[] = pattern.groups.map((group, index) => ({
+    id: `stored-pattern-group-${index}`,
+    text: group.text,
+    measurement: group.measurement ?? (Number.parseFloat(group.text) || 0),
+    geometryIds: group.geometryIds,
+    source: "dimension",
+    hasTolerance: group.hasTolerance,
+    toleranceText: group.toleranceText,
+    toleranceUpper: group.toleranceUpper,
+    toleranceLower: group.toleranceLower,
+    kind: group.kind,
+    defPoints: group.defPoints,
+    dimLinePoint: group.dimLinePoint,
+    dimRotation: group.dimRotation,
+    entityType: group.entityType,
+    anchorSpecs: group.anchorSpecs,
+    dimLineSpec: group.dimLineSpec,
+    rotationDelta: group.rotationDelta,
+  }));
+
+  // 旧记录的圆弧可能只保存圆心/半径。优先用关联尺寸的定义点作为起点，
+  // 再按记录弧长恢复扫过角度，这样即使没有 AutoCAD 当前选集也能画出原始弧形。
+  const previewItems = items.map((item) => {
+    if (!/arc|圆弧/i.test(item.type) || !item.center || !item.radius || item.radius <= 0) return item;
+    if (typeof item.startAngle === "number" && typeof item.endAngle === "number") {
+      const start = item.start ?? [item.center[0] + item.radius, item.center[1]];
+      const end = item.end ?? [item.center[0] + item.radius * Math.cos(item.endAngle), item.center[1] + item.radius * Math.sin(item.endAngle)];
+      return { ...item, start, end };
+    }
+    if (item.start && item.end) return item;
+    const group = annotations.find((a) =>
+      a.geometryIds.includes(item.id) && Array.isArray(a.defPoints) && a.defPoints.length >= 1,
+    );
+    const anchor = group?.defPoints?.[0];
+    const start = anchor && anchor.length >= 2
+      ? [anchor[0], anchor[1]]
+      : [item.center[0] + item.radius, item.center[1]];
+    const startAngle = Math.atan2(start[1] - item.center[1], start[0] - item.center[0]);
+    const sweep = Math.min(Math.PI * 2 - 0.01, Math.max(0.08, item.length / item.radius));
+    return {
+      ...item,
+      start,
+      end: [item.center[0] + item.radius * Math.cos(startAngle + sweep), item.center[1] + item.radius * Math.sin(startAngle + sweep)],
+      startAngle,
+      endAngle: startAngle + sweep,
+    };
+  });
+  return { items: previewItems, annotations };
+}
 
 type LegacyAnnotation = {
   text: string;
@@ -313,7 +396,15 @@ function normalizeStoredPatterns(raw: unknown): StoredPattern[] {
           const lower = Number(go.toleranceLower);
           return [{
             text,
-            measurement: Number.isFinite(measurement) ? measurement : undefined,
+            // 早期记录没有写入 measurement；对纯数字/带前缀的尺寸文字做兼容恢复，
+            // 避免把圆弧长度或多条线长度误当成原尺寸值。
+            measurement: Number.isFinite(measurement)
+              ? measurement
+              : (() => {
+                  const match = text.match(/[+-]?(?:\d+\.?\d*|\.\d+)/);
+                  const parsed = match ? Number(match[0]) : NaN;
+                  return Number.isFinite(parsed) ? parsed : undefined;
+                })(),
             geometryIds: Array.isArray(go.geometryIds)
               ? go.geometryIds.filter((v): v is string => typeof v === "string")
               : [],
@@ -369,6 +460,8 @@ function normalizeStoredPatterns(raw: unknown): StoredPattern[] {
           end: Array.isArray(gp.end) ? gp.end.map(Number) : undefined,
           center: Array.isArray(gp.center) ? gp.center.map(Number) : undefined,
           radius: typeof gp.radius === "number" ? gp.radius : undefined,
+          startAngle: typeof gp.startAngle === "number" ? gp.startAngle : undefined,
+          endAngle: typeof gp.endAngle === "number" ? gp.endAngle : undefined,
         };
       }
     }
@@ -755,6 +848,7 @@ export default function CadAnnotationPage() {
   const [currentPattern, setCurrentPattern] = useState<PatternInfo | null>(null);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [matchedPattern, setMatchedPattern] = useState<StoredPattern | null>(null);
+  const [viewedPattern, setViewedPattern] = useState<StoredPattern | null>(null);
   const [query, setQuery] = useState("");
   const [tolerance, setTolerance] = useState("0.2");
   const [hint, setHint] = useState("尚未读取 AutoCAD 当前选集");
@@ -784,10 +878,12 @@ export default function CadAnnotationPage() {
   useEffect(() => {
     void (async () => {
       const raw = await readAppCache(CACHE_KEY);
+      let cachedPatterns: StoredPattern[] = [];
       if (raw) {
         try {
           const parsed = JSON.parse(raw) as { patterns?: unknown; legacy?: unknown };
-          setPatterns(normalizeStoredPatterns(parsed.patterns));
+          cachedPatterns = normalizeStoredPatterns(parsed.patterns);
+          setPatterns(cachedPatterns);
           const legacyParsed = Array.isArray(parsed.legacy)
             ? parsed.legacy.flatMap((l) => {
                 if (!l || typeof l !== "object") return [];
@@ -808,6 +904,23 @@ export default function CadAnnotationPage() {
           setLegacy(legacyParsed);
         } catch {
           /* 缓存损坏则忽略 */
+        }
+      }
+
+      const api = getElectronApi();
+      if (api) {
+        try {
+          const dbResult = await api.listCadGeometryPatterns();
+          const dbPatterns = dbResult.patterns.flatMap((payload) => {
+            try {
+              return normalizeStoredPatterns([JSON.parse(payload)]);
+            } catch {
+              return [];
+            }
+          });
+          if (dbPatterns.length > 0 || cachedPatterns.length === 0) setPatterns(dbPatterns);
+        } catch {
+          /* 数据库不可用时继续使用缓存 */
         }
       }
 
@@ -847,6 +960,26 @@ export default function CadAnnotationPage() {
   }, [patterns, legacy]);
 
   const matchTolerance = useMemo(() => Math.max(0, Number(tolerance) || 0.2), [tolerance]);
+  const viewedPreview = useMemo(
+    () => {
+      if (!viewedPattern) return null;
+      const saved = patternPreviewData(viewedPattern);
+      // 如果当前页面刚从 AutoCAD 读过同一图案，优先使用实时几何，
+      // 其中包含 AutoCAD 返回的真实圆弧起止点，避免旧记录缺字段导致变形。
+      if (currentPattern?.signature === viewedPattern.signature) {
+        const nodeIds = new Set(viewedPattern.nodes.map((node) => node.id));
+        const liveItems = currentItems.filter((item) => nodeIds.has(item.id));
+        if (liveItems.length === nodeIds.size) return { ...saved, items: liveItems };
+      }
+      return saved;
+    },
+    [viewedPattern, currentPattern, currentItems],
+  );
+  // 几何推导尺寸只作为内部识别/应用的辅助，不在页面标注区展示。
+  const visibleAnnotations = useMemo(
+    () => currentAnnotations.filter((a) => a.source !== "derived"),
+    [currentAnnotations],
+  );
 
   /**
    * 把已记录图案的标注套用到当前读取结果：
@@ -877,7 +1010,7 @@ export default function CadAnnotationPage() {
       // 记录不存尺寸值：按 kind 从当前几何重算（长度/间距/半径/角度/总长…）
       const target = groupTargetValue(items, g, newIds, scale);
       const dim = groups.find(
-        (a) => !usedDims.has(a.id) && Math.abs(a.measurement - target) <= matchTol,
+        (a) => a.source === "dimension" && !usedDims.has(a.id) && Math.abs(a.measurement - target) <= matchTol,
       );
       if (dim) {
         usedDims.add(dim.id);
@@ -977,6 +1110,24 @@ export default function CadAnnotationPage() {
           const spanAng = Math.atan2(resolved[1][1] - resolved[0][1], resolved[1][0] - resolved[0][0]);
           dimRotation = g.rotationDelta + spanAng;
         }
+      } else if (
+        newIds.length === 1 &&
+        (g.entityType === "AlignedDimension" || !g.entityType)
+      ) {
+        // 旧记录的 AlignedDimension 可能引用了未进入保存拓扑的邻接节点，
+        // 例如 6 这个尺寸的 anchorSpecs 指向 143/145。此时不能用整体相似变换，
+        // 直接用当前映射到的线段端点，保证实际测量值仍等于线长。
+        const source = currentItems.find((item) => item.id === newIds[0]);
+        if (source && Array.isArray(source.start) && Array.isArray(source.end)) {
+          defPoints = [source.start.slice(0, 3), source.end.slice(0, 3)];
+          dimLinePoint = resolveDimLineFromSpecs(defPoints, g.dimLineSpec);
+          if (typeof g.rotationDelta === "number") {
+            dimRotation = g.rotationDelta + Math.atan2(
+              defPoints[1][1] - defPoints[0][1],
+              defPoints[1][0] - defPoints[0][0],
+            );
+          }
+        }
       } else if (g.defPoints && g.defPoints.length >= 2 && tfRes) {
         defPoints = g.defPoints.map((p) => tfRes.apply(p));
         dimLinePoint = g.dimLinePoint ? tfRes.apply(g.dimLinePoint) : null;
@@ -1032,7 +1183,45 @@ export default function CadAnnotationPage() {
     try {
       const result = await cadBridgeRequest({ action: GEOMETRY_ACTION }, { userInitiated: true });
       setLastResult(result);
-      const { items, annotations, pattern } = parsePayload(result.output ?? result.message);
+      const rawGeometryResult = result.output ?? result.message;
+      const { items, annotations, pattern } = parsePayload(rawGeometryResult);
+      const dimensionAnnotations = annotations.filter((a) => a.source === "dimension");
+      console.groupCollapsed("[cad-geometry] readCurrent 识别诊断");
+      console.info("桥响应", {
+        success: result.success,
+        message: result.message,
+        outputLength: rawGeometryResult?.length ?? 0,
+        outputPreview: rawGeometryResult?.slice(0, 2000),
+      });
+      console.info("解析结果", {
+        itemCount: items.length,
+        dimensionAnnotationCount: dimensionAnnotations.length,
+        derivedAnnotationCount: annotations.length - dimensionAnnotations.length,
+        annotations: annotations.map((a) => ({
+          id: a.id, source: a.source, text: a.text, measurement: a.measurement,
+          geometryIds: a.geometryIds, defPointCount: a.defPoints?.length ?? 0,
+        })),
+        items: items.map((it) => ({
+          id: it.id, type: it.type, length: it.length,
+          start: it.start, end: it.end, center: it.center, radius: it.radius,
+        })),
+        pattern: pattern
+          ? {
+              signature: pattern.signature,
+              nodeCount: pattern.nodes.length,
+              nodes: pattern.nodes.map((n) => ({ id: n.id, type: n.type, length: n.length, degree: n.degree })),
+              annotatedSignature: pattern.annotatedSignature,
+              annotatedNodeCount: pattern.annotatedNodes?.length ?? 0,
+            }
+          : null,
+      });
+      console.info("已保存图案候选", patternsRef.current.map((p) => ({
+        signature: p.signature,
+        nodeCount: p.nodes.length,
+        groupCount: p.groups.length,
+        groups: p.groups.map((g) => ({ text: g.text, geometryIds: g.geometryIds })),
+      })));
+      console.groupEnd();
       // 记录按钮可能会在本次读取结束后立即继续执行；React state/effect 此时
       // 还未必已经完成提交，所以同步更新 refs，避免记录流程读到旧快照。
       currentItemsRef.current = items;
@@ -1051,7 +1240,7 @@ export default function CadAnnotationPage() {
 
       if (!pattern || items.length === 0) {
         setMatchedPattern(null);
-        setHint(`已读取 ${items.length} 个几何、${annotations.length} 个标注（没有可拓扑的线条图案）`);
+        setHint(`已读取 ${items.length} 个几何、${annotations.filter((a) => a.source === "dimension").length} 个尺寸标注（没有可拓扑的线条图案）`);
         return;
       }
 
@@ -1063,7 +1252,7 @@ export default function CadAnnotationPage() {
           : null) ??
         null;
       let matchedByLength = false;
-      if (!found && annotations.length === 0 && patternsRef.current.length > 0) {
+      if (!found && dimensionAnnotations.length === 0 && patternsRef.current.length > 0) {
         // 无标注（多半是为"应用"而识别）：按"有标注线条"长度子集兜底匹配——
         // 记录里标注组引用的线条必须在场（可多选无关线），其余线条缺失不影响命中
         let best: StoredPattern | null = null;
@@ -1094,6 +1283,14 @@ export default function CadAnnotationPage() {
             }
             if (ok) hits++;
           }
+          console.info("[cad-geometry] 长度匹配候选", {
+            signature: p.signature,
+            essentialNodes: essentialNodes.map((n) => ({ id: n.id, length: n.length })),
+            currentItems: items.map((it) => ({ id: it.id, length: it.length })),
+            hits,
+            required: essentialNodes.length,
+            tolerance: matchTolerance,
+          });
           if (hits === essentialNodes.length && hits > bestCount) {
             best = p;
             bestCount = hits;
@@ -1104,6 +1301,13 @@ export default function CadAnnotationPage() {
           matchedByLength = true;
         }
       }
+      console.info("[cad-geometry] 匹配结论", {
+        exactSignature: pattern.signature,
+        annotatedSignature: pattern.annotatedSignature,
+        foundSignature: found?.signature ?? null,
+        matchedByLength,
+        dimensionAnnotationCount: dimensionAnnotations.length,
+      });
       if (found) {
         // 识别到已记录图案：套用记录（配对线条；无当前尺寸时补"回忆组"供应用创建）
         const { groups, recalledCount } = applyRecordedPattern(found, items, annotations, matchTolerance);
@@ -1123,12 +1327,54 @@ export default function CadAnnotationPage() {
           found.nodes.map((n) => n.length),
           items.map((it) => it.length),
         );
+        const displayIdMap = computeLengthIdMap(found, items, matchTolerance);
         const displayGroups = groups.map((g) => {
           const base = { ...g };
           if (g.source === "recalled") {
             const value = groupTargetValue(items, g, g.geometryIds, recallScale);
             base.measurement = value;
             base.text = recomputeText(g.kind, value, g.text);
+          }
+          // 识别回忆组优先按当前几何的相对锚点重算；旧记录的 6 尺寸可能引用
+          // 未保存进拓扑的邻接节点，单线 AlignedDimension 直接取当前线段端点。
+          let visualDefPoints: number[][] | undefined;
+          let visualDimLinePoint: number[] | undefined;
+          let visualRotation: number | undefined;
+          if (g.source === "recalled") {
+            const resolved = resolveAnchorsFromSpecs(g.anchorSpecs, displayIdMap, items);
+            if (resolved) {
+              visualDefPoints = resolved;
+              visualDimLinePoint = resolveDimLineFromSpecs(resolved, g.dimLineSpec) ?? undefined;
+              if (typeof g.rotationDelta === "number") {
+                visualRotation = g.rotationDelta + Math.atan2(
+                  resolved[1][1] - resolved[0][1],
+                  resolved[1][0] - resolved[0][0],
+                );
+              }
+            } else if (
+              g.geometryIds.length === 1 &&
+              (g.entityType === "AlignedDimension" || !g.entityType)
+            ) {
+              const source = items.find((item) => item.id === g.geometryIds[0]);
+              if (source && Array.isArray(source.start) && Array.isArray(source.end)) {
+                visualDefPoints = [source.start.slice(0, 3), source.end.slice(0, 3)];
+                visualDimLinePoint = resolveDimLineFromSpecs(visualDefPoints, g.dimLineSpec) ?? undefined;
+                if (typeof g.rotationDelta === "number") {
+                  visualRotation = g.rotationDelta + Math.atan2(
+                    visualDefPoints[1][1] - visualDefPoints[0][1],
+                    visualDefPoints[1][0] - visualDefPoints[0][0],
+                  );
+                }
+              }
+            }
+          }
+          if (visualDefPoints) {
+            return {
+              ...base,
+              defPoints: visualDefPoints,
+              dimLinePoint: visualDimLinePoint,
+              dimRotation: visualRotation,
+            };
           }
           if (!displayTf || !g.defPoints) {
             // 无变换可用：清掉原坐标，可视化回退到按当前图元画
@@ -1150,15 +1396,15 @@ export default function CadAnnotationPage() {
         setHint(
           matchedByLength
             ? `按线条长度识别到已记录图案（当前选择含记录的 ${found.nodes.length} 个线条，可能多选了无关线条）。配对：${pairing}。点“应用识别图案”可在 CAD 创建标注`
-            : `识别到已记录图案（${found.groups.length} 组标注配对；本次 ${annotations.length} 个标注、回忆 ${recalledCount} 个）。配对：${pairing}。点“应用识别图案”可在 CAD 创建回忆组标注`,
+            : `识别到已记录图案（${found.groups.length} 组标注配对；本次 ${annotations.filter((a) => a.source === "dimension").length} 个尺寸标注、回忆 ${recalledCount} 个）。配对：${pairing}。点“应用识别图案”可在 CAD 创建回忆组标注`,
         );
       } else {
         setMatchedPattern(null);
         const annCount = pattern.annotatedNodes?.length ?? items.length;
         const annSig = pattern.annotatedSignature ?? pattern.signature;
-        if (annotations.length === 0) {
+        if (dimensionAnnotations.length === 0) {
           setHint(
-            `已读取 ${items.length} 个几何、0 个标注，未匹配到已记录图案。若要“应用识别图案”：请选中与已记录一致的线条（记录的有标注子集线条数见下方“已保存拓扑图案”，可多选但不能少选），再点识别；若要“记录”新图案：请同时选中线条和对应尺寸标注`,
+            `已读取 ${items.length} 个几何、0 个真实标注，未匹配到已记录图案。控制台日志已打印匹配详情；请确认选中的线条长度/拓扑与已保存图案一致`,
           );
         } else {
           setHint(
@@ -1214,6 +1460,8 @@ export default function CadAnnotationPage() {
   /** 删除一条已保存图案记录（按签名）。 */
   const removePattern = useCallback((signature: string) => {
     setPatterns((prev) => prev.filter((p) => p.signature !== signature));
+    const api = getElectronApi();
+    if (api) void api.removeCadGeometryPattern(signature).catch(() => undefined);
     setHint(`已删除图案记录（签名 ${shortSignature(signature)}）`);
   }, []);
 
@@ -1250,7 +1498,6 @@ export default function CadAnnotationPage() {
 
     // 没标的不用记录：只保留图纸真实标注对应的组（本次尺寸 / 继承了标注的推导组），
     // 纯几何推导候选一律不记录（即使手动编辑过）
-    const derivedSkipped = annotations.filter((a) => a.source === "derived").length;
     const groups: StoredGroup[] = annotations
       .filter(
         (a) =>
@@ -1260,7 +1507,9 @@ export default function CadAnnotationPage() {
       )
       .map((a) => ({
         text: a.text.trim(),
-        // 记录拓扑+文字+公差，不存尺寸值：应用时按 kind 从当前几何重算
+        // 真实尺寸也保存测量值：没有 kind 的 AutoCAD 原生标注不能靠线条长度反推，
+        // 例如直径 20 不能被误算成圆弧长度 56.738。
+        measurement: a.measurement,
         geometryIds: [...a.geometryIds],
         kind: a.kind,
         hasTolerance: a.hasTolerance,
@@ -1279,12 +1528,9 @@ export default function CadAnnotationPage() {
     if (groups.length === 0) {
       console.warn("[cad-geometry] recordCurrent aborted: no real dimensions", {
         annotationCount: annotations.length,
-        derivedSkipped,
       });
       setHint(
-        derivedSkipped > 0
-          ? `本次选择没有真实标注（${derivedSkipped} 个几何推导候选不记录）：请选中带尺寸标注的线条后再记录`
-          : "本次选择没有尺寸标注，无需记录：请先选中带尺寸标注的线条/圆弧",
+        "本次选择没有尺寸标注，无需记录：请先选中带尺寸标注的线条/圆弧",
       );
       return;
     }
@@ -1297,6 +1543,8 @@ export default function CadAnnotationPage() {
       if (Array.isArray(it.end)) gp.end = [...it.end];
       if (Array.isArray(it.center)) gp.center = [...it.center];
       if (typeof it.radius === "number") gp.radius = it.radius;
+      if (typeof it.startAngle === "number") gp.startAngle = it.startAngle;
+      if (typeof it.endAngle === "number") gp.endAngle = it.endAngle;
       geometryPoints[it.id] = gp;
     }
 
@@ -1308,29 +1556,32 @@ export default function CadAnnotationPage() {
         : pattern.nodes;
 
     const now = Date.now();
-    setPatterns((prev) => {
-      const rest = prev.filter((p) => p.signature !== recordSignature);
-      return [
-        ...rest,
-        {
-          signature: recordSignature,
-          nodes: recordNodes,
-          groups,
-          geometryPoints,
-          updatedAt: now,
-        },
-      ];
-    });
-    setMatchedPattern({
+    const storedPattern: StoredPattern = {
       signature: recordSignature,
       nodes: recordNodes,
       groups,
       geometryPoints,
       updatedAt: now,
+    };
+    setPatterns((prev) => {
+      const rest = prev.filter((p) => p.signature !== recordSignature);
+      return [...rest, storedPattern];
     });
-    const skipNote = derivedSkipped > 0 ? `，跳过 ${derivedSkipped} 个几何推导候选` : "";
+    setMatchedPattern(storedPattern);
+    const api = getElectronApi();
+    let databaseSaveError = "";
+    if (api) {
+      try {
+        const dbResult = await api.saveCadGeometryPattern(JSON.stringify(storedPattern));
+        if (!dbResult.success) databaseSaveError = dbResult.message || "未知错误";
+      } catch (e) {
+        databaseSaveError = e instanceof Error ? e.message : String(e);
+      }
+    }
     setHint(
-      `已记录图案（${groups.length} 组标注配对、${recordNodes.length} 个有标注线条${skipNote}，签名 ${shortSignature(recordSignature)}）`,
+      databaseSaveError
+        ? `图案已记录，但数据库保存失败：${databaseSaveError}`
+        : `已记录图案（${groups.length} 组标注配对、${recordNodes.length} 个有标注线条，签名 ${shortSignature(recordSignature)}）`,
     );
     console.info("[cad-geometry] pattern recorded", {
       signature: recordSignature,
@@ -1353,14 +1604,13 @@ export default function CadAnnotationPage() {
     <div className="workflow-shell">
       <h2>CAD 几何标注</h2>
       <p className="toolbar-muted" style={{ fontSize: 12 }}>
-        界面版本 v5：靠几何推导尺寸识别、记录只存拓扑+文字+公差、数值按当前几何重算、公差可编辑并随标注创建
+        界面版本 v5：按本次真实尺寸标注记录拓扑、文字与公差，数值按当前几何重算并随标注创建
       </p>
       <p className="toolbar-muted">
         在 AutoCAD 中预选线条、圆弧和<b>对应尺寸标注</b>，再点击读取。<b>靠几何自身识别</b>：
-        读取时自动从几何推导候选尺寸（线长 / 半径 / 直径 / 平行间距 / 跨度 / 夹角 / 折线总长）供预览，
-        图纸真实标注的文字与公差自动继承到对应推导组。一个标注可对应一个或多个线条；
+        读取本次真实尺寸标注的文字与公差。一个标注可对应一个或多个线条；
         整组线条按<b>拓扑签名</b>记录为图案（记录只存拓扑+文字+公差，不存尺寸值；<b>没标的不用记录</b>——
-        只有图纸真实标注对应的组才写入记录，几何推导候选不记录），
+        只有本次真实尺寸标注对应的组才写入记录），
         下次遇到相同拓扑自动识别并按当前几何重算数值，可在 CAD 创建带公差的真实标注。
       </p>
       <p className="toolbar-muted" style={{ fontSize: 12 }}>
@@ -1372,7 +1622,7 @@ export default function CadAnnotationPage() {
           className="btn btn--primary"
           disabled={busy}
           onClick={recordCurrent}
-          title="记录当前图案：只记录图纸真实标注对应的组（没标的不用记录，几何推导候选自动剔除）"
+          title="记录当前图案：只记录本次真实尺寸标注对应的组"
         >
           记录当前图案
         </button>
@@ -1388,7 +1638,7 @@ export default function CadAnnotationPage() {
         <button
           type="button"
           className="btn"
-          disabled={busy || !currentPattern || currentAnnotations.length === 0}
+          disabled={busy || !currentPattern || visibleAnnotations.length === 0}
           onClick={() => void applyToCad()}
           title="把识别出的图案回忆组在 CAD 里创建为真实尺寸标注（文字+公差）"
         >
@@ -1434,7 +1684,7 @@ export default function CadAnnotationPage() {
               </tr>
             </thead>
             <tbody>
-              {currentAnnotations.map((a) => {
+              {visibleAnnotations.map((a) => {
                 const selected = a.id === selectedAnnotationId;
                 return (
                   <tr
@@ -1516,16 +1766,16 @@ export default function CadAnnotationPage() {
               })}
             </tbody>
           </table>
-          {currentAnnotations.length === 0 ? (
+          {visibleAnnotations.length === 0 ? (
             <p className="toolbar-muted" style={{ padding: 12 }}>
-              请在 AutoCAD 中预选线条/圆弧和尺寸标注后点击"识别当前选择"。
+              请在 AutoCAD 中预选线条/圆弧和真实尺寸标注后点击“识别当前选择”。
             </p>
           ) : null}
         </div>
 
         <CadGeometryVisualizer
           items={currentItems}
-          annotations={currentAnnotations}
+          annotations={visibleAnnotations}
           selectedId={selectedAnnotationId}
           onSelect={setSelectedAnnotationId}
         />
@@ -1600,6 +1850,14 @@ export default function CadAnnotationPage() {
                     <button
                       type="button"
                       className="btn btn--small"
+                      onClick={() => setViewedPattern(p)}
+                      title="查看这条图案的拓扑节点和标注明细"
+                    >
+                      查看图案
+                    </button>{" "}
+                    <button
+                      type="button"
+                      className="btn btn--small"
                       onClick={() => removePattern(p.signature)}
                       title="删除这条图案记录"
                     >
@@ -1635,6 +1893,59 @@ export default function CadAnnotationPage() {
             </tbody>
           </table>
         </div>
+        {viewedPattern ? (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="图案绘制窗口"
+            style={{
+              position: "fixed", inset: 0, zIndex: 30, background: "rgba(15, 23, 42, .35)",
+              display: "flex", alignItems: "center", justifyContent: "center", padding: 24,
+            }}
+            onMouseDown={(e) => { if (e.target === e.currentTarget) setViewedPattern(null); }}
+          >
+            <div style={{ width: "min(1080px, 96vw)", maxHeight: "92vh", overflow: "auto", background: "#fff", borderRadius: 10, boxShadow: "0 18px 60px rgba(15,23,42,.25)", padding: 18 }}>
+              <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
+                <div>
+                  <strong>图案绘制窗口</strong>{" "}<code>{shortSignature(viewedPattern.signature)}</code>
+                  <div className="toolbar-muted" style={{ marginTop: 4 }}>
+                    {viewedPattern.nodes.length} 个线条节点 · {viewedPattern.groups.length} 组标注配对 · 更新于 {new Date(viewedPattern.updatedAt).toLocaleString()}
+                  </div>
+                </div>
+                <button type="button" className="btn btn--small" onClick={() => setViewedPattern(null)}>关闭</button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(560px, 1fr) minmax(280px, .7fr)", gap: 18, marginTop: 14, alignItems: "start" }}>
+                <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, background: "#fbfcfe", overflowX: "auto" }}>
+                  <CadGeometryVisualizer
+                    items={viewedPreview?.items ?? []}
+                    annotations={viewedPreview?.annotations ?? []}
+                    selectedId={selectedAnnotationId}
+                    onSelect={setSelectedAnnotationId}
+                  />
+                </div>
+                <div>
+                  <strong>节点明细</strong>
+                  <div className="workflow-table-wrap" style={{ maxHeight: 240, overflow: "auto", marginTop: 8 }}>
+                    <table className="workflow-table">
+                      <thead><tr><th>节点</th><th>类型</th><th>长度</th><th>连接度</th></tr></thead>
+                      <tbody>{viewedPattern.nodes.map((n) => <tr key={n.id}><td><code>{n.id}</code></td><td>{typeLabel(n.type)}</td><td>{n.length.toFixed(3)} mm</td><td>{n.degree}</td></tr>)}</tbody>
+                    </table>
+                  </div>
+                  <strong style={{ display: "block", marginTop: 16 }}>标注配对</strong>
+                  <div style={{ marginTop: 8, display: "grid", gap: 6 }}>
+                    {viewedPattern.groups.map((g, i) => (
+                      <div key={`${g.text}-${i}`} style={{ padding: "7px 9px", border: "1px solid #e2e8f0", borderRadius: 6 }}>
+                        <strong>{g.text}</strong>{g.hasTolerance ? <span className="toolbar-muted"> {g.toleranceText || "±"}</span> : null}
+                        <div className="toolbar-muted">→ {g.geometryIds.join(", ")}</div>
+                      </div>
+                    ))}
+                    {viewedPattern.groups.length === 0 ? <span className="toolbar-muted">暂无标注配对</span> : null}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

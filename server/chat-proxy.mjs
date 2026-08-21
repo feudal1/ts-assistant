@@ -4269,6 +4269,42 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && String(req.url || "").split(/[?#]/)[0] === "/api/arxiv-cad") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      const dateKey = requestUrl.searchParams.get("date") || "";
+      const startDate = requestUrl.searchParams.get("startDate") || dateKey;
+      const endDate = requestUrl.searchParams.get("endDate") || dateKey;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+        json(res, 400, { message: "date/startDate/endDate 参数必须是 YYYY-MM-DD" });
+        return;
+      }
+      const compactStartDate = startDate.replace(/-/g, "");
+      const compactEndDate = endDate.replace(/-/g, "");
+      const searchQuery = `(all:"computer-aided design" OR all:"computer aided design" OR all:"parametric CAD" OR all:"CAD model") AND submittedDate:[${compactStartDate}0000 TO ${compactEndDate}2359]`;
+      const upstreamUrl = new URL("https://export.arxiv.org/api/query");
+      upstreamUrl.searchParams.set("search_query", searchQuery);
+      upstreamUrl.searchParams.set("start", "0");
+      upstreamUrl.searchParams.set("max_results", "50");
+      upstreamUrl.searchParams.set("sortBy", "submittedDate");
+      upstreamUrl.searchParams.set("sortOrder", "descending");
+      const upstream = await fetch(upstreamUrl, {
+        headers: { Accept: "application/atom+xml" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await upstream.text();
+      res.writeHead(upstream.status, {
+        "Content-Type": "application/atom+xml; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+      });
+      res.end(body);
+    } catch (error) {
+      json(res, 502, { message: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
+
   if (req.method === "GET" && req.url === "/api/access-info") {
     const lanAddresses = listLanIpv4Addresses();
     json(res, 200, {

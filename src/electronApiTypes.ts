@@ -431,6 +431,10 @@ export interface ElectronApi {
   readAppCacheKey: (key: string) => Promise<string | null>;
   writeAppCacheKey: (key: string, content: string) => Promise<void>;
   removeAppCacheKey: (key: string) => Promise<void>;
+  /** CAD 几何拓扑图案 SQLite 持久化（每行 payload 为一个 StoredPattern JSON） */
+  listCadGeometryPatterns: () => Promise<{ success: boolean; patterns: string[]; message?: string }>;
+  saveCadGeometryPattern: (payload: string) => Promise<{ success: boolean; message?: string }>;
+  removeCadGeometryPattern: (signature: string) => Promise<{ success: boolean; message?: string }>;
   /** 新开桌面浮游球（拖出标签栏 / 「独立浮窗」）；autoReview 则直接开带标题栏弹窗 */
   openDetachedWindow: (
     initialTab: string,
