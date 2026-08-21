@@ -23,6 +23,82 @@ if (-not (Test-Path -LiteralPath $packageJson)) {
     exit 1
 }
 
+# ----------------------------------------------------------------------------
+# 依赖自举：node_modules 缺失或不完整时自动 npm install。
+# 防止「脚本能跑、但 dev:all 全挂」的情况（vite 找不到、Electron 不弹窗等）。
+# 用 vite + electron 作为标志：两者都在 devDependencies，缺一就触发安装。
+# 关键：不抑制 npm 输出，下载/解压进度要实时打印到控制台。
+# ----------------------------------------------------------------------------
+$nodeModulesPath = Join-Path -Path $script:Root -ChildPath "node_modules"
+$criticalMarkers = @(
+    (Join-Path -Path $nodeModulesPath -ChildPath "vite\package.json"),
+    (Join-Path -Path $nodeModulesPath -ChildPath "electron\package.json")
+)
+$needsInstall = $false
+foreach ($m in $criticalMarkers) {
+    if (-not (Test-Path -LiteralPath $m)) { $needsInstall = $true; break }
+}
+if ($needsInstall) {
+    Write-Host ""
+    Write-Host "============================================================" -ForegroundColor Yellow
+    Write-Host "  node_modules 缺失或不完整,开始 npm install" -ForegroundColor Yellow
+    Write-Host "  首次安装 3-5 分钟,electron 较大,请耐心等待" -ForegroundColor Yellow
+    Write-Host "============================================================" -ForegroundColor Yellow
+    Write-Host ""
+    $installLog = Join-Path -Path $script:Root -ChildPath "npm-install.log"
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    # 关键:不接 Out-Null,让 npm 的下载/解压/警告实时显示在控制台
+    # Tee-Object 同步落盘,失败后可查
+    # 临时把 ErrorActionPreference 放宽到 Continue,避免脚本顶部 Set-StrictMode + Stop
+    # 把 npm 的 deprecation 警告当成 RemoteCommandError 误杀整个脚本
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        npm.cmd install --no-audit --no-fund 2>&1 | Tee-Object -FilePath $installLog
+        $ec = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEAP
+    }
+    $sw.Stop()
+    Write-Host ""
+    if ($ec -ne 0) {
+        Write-Host "============================================================" -ForegroundColor Red
+        Write-Host "  ✗ npm install 失败,退出码 $ec,耗时 $([int]$sw.Elapsed.TotalSeconds) 秒" -ForegroundColor Red
+        Write-Host "  详细日志: $installLog" -ForegroundColor Red
+        Write-Host "" -ForegroundColor Red
+        Write-Host "  常见原因:" -ForegroundColor Yellow
+        Write-Host "    1) 杀毒/Windows 索引服务锁住文件 (EPERM/EBUSY)" -ForegroundColor Yellow
+        Write-Host "    2) node_modules 是半装状态,需要先清掉" -ForegroundColor Yellow
+        Write-Host "    3) 上一轮 npm install 异常退出留了 lock 文件" -ForegroundColor Yellow
+        Write-Host "" -ForegroundColor Yellow
+        Write-Host "  恢复步骤 (在 $script:Root 下执行):" -ForegroundColor Yellow
+        Write-Host "    1) 关闭本目录的「资源管理器」窗口,临时关掉杀毒实时扫描" -ForegroundColor Yellow
+        Write-Host "    2) Remove-Item node_modules -Recurse -Force" -ForegroundColor Yellow
+        Write-Host "    3) npm cache clean --force" -ForegroundColor Yellow
+        Write-Host "    4) 重新跑 t.ps1" -ForegroundColor Yellow
+        Write-Host "============================================================" -ForegroundColor Red
+        Write-Host "  15 秒后自动关闭,先看上面信息..." -ForegroundColor DarkGray
+        Start-Sleep -Seconds 15
+        exit $ec
+    }
+    $stillMissing = $false
+    foreach ($m in $criticalMarkers) {
+        if (-not (Test-Path -LiteralPath $m)) {
+            Write-Host "  ✗ npm install 退出 0 但仍缺少关键依赖: $m" -ForegroundColor Red
+            $stillMissing = $true
+        }
+    }
+    if ($stillMissing) {
+        Write-Host "  15 秒后自动关闭..." -ForegroundColor DarkGray
+        Start-Sleep -Seconds 15
+        exit 1
+    }
+    Write-Host "============================================================" -ForegroundColor Green
+    Write-Host "  ✓ npm install 完成,耗时 $([int]$sw.Elapsed.TotalSeconds) 秒" -ForegroundColor Green
+    Write-Host "============================================================" -ForegroundColor Green
+    Write-Host ""
+}
+
 function Test-TcpPortListening {
     param([int]$Port)
     try {
