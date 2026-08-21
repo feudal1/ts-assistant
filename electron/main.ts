@@ -1852,17 +1852,21 @@ async function runGitCommitAndPush(
   repoRoot: string,
   commitMessage?: string | null,
 ): Promise<ShellRunResult> {
-  // 工作区干净时 `git commit -m …` 会因 "nothing to commit" 失败并 exit 1,
-  // 导致脚本根本到不了 `git push`。先用 `git diff --cached --quiet` 探测:
-  //   退出码 0 = 没有 staged 变化 -> 跳过 commit/push,作为成功返回
-  //   退出码 1 = 有 staged 变化     -> 继续 commit + push
+  // "工作区干净"其实有两层含义,必须同时为空才跳过 push:
+  //   a) 没有 staged 改动  -> 用 `git diff --cached --quiet` 探测(退出码 0 = 无)
+  //   b) 没有未推送的本地 commit -> 用 `git status --porcelain --branch` 看
+  //      行尾是否带 "[ahead N]";本地与 upstream 一致时这行没有方括号
+  // 早期实现只看 (a),漏掉了"工作区没改动、但已有本地 commit 没推上去"的情况,
+  // 那种情况下手动按 push 按钮会被错判成"无需 push",本地 commit 永远上不了远端。
+  // 此次只调整"是否需要 push"的判断,commit / pull --rebase / push 流程保持不变,
+  // 不会引入 --force / --force-with-lease 之类的非快进推送。
   // 用 `git add -A .` 而不是 `git add -A`:前者会先扫描 .gitignore 排除的目录并跳过,
   // 后者会扫描到被排除的目录然后报错(不管后面是否带 `!` 排除 pathspec)。
   // `.gitignore` 里已经列出了 my_typescript/dist-electron/、my_typescript/dist/、distribution/。
   // push 前先 `git pull --rebase --autostash origin $branch`:如果远端有本地没有的新提交,
   // 直接 push 会被拒(non-fast-forward,即 "hint: Updates were rejected …"),
   // Gitee 上自然看不到新提交。rebase 会把刚 commit 的本地提交叠到远端之上,
-  // 双方改动不重叠时零冲突;有冲突则 abort 回滚,保留本地提交并报错由用户处理。
+  // 双方改动不重叠时零冲突;有冲突则 abort 回滚,保留本地 commit 并报错由用户处理。
   // `--autostash` 兜底工作区残留的未暂存改动(如 skip-worktree 文件):自动暂存 →
   // rebase → 恢复,避免 "cannot pull with rebase: You have unstaged changes"。
   // 仅当远端已存在同名分支时才 pull,首次 push 新分支时跳过(否则远端没有该分支,
@@ -1875,11 +1879,20 @@ async function runGitCommitAndPush(
     "if ([string]::IsNullOrWhiteSpace($branch)) { Write-Error '当前不在任何 git 分支上（可能处于分离 HEAD 状态）'; exit 1 }; " +
     "git add -A .; " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
+    // 探测:既要判断 staged 改动,也要判断未推送的本地 commit,任一存在就继续
+    "$hasStaged = $false; " +
     "git diff --cached --quiet; " +
-    "if ($LASTEXITCODE -eq 0) { Write-Output 'NO_CHANGES_TO_PUSH'; exit 0 }; " +
-    "if ($LASTEXITCODE -ne 1) { exit $LASTEXITCODE }; " +
-    `git commit -m ${messageLiteral}; ` +
-    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
+    "if ($LASTEXITCODE -eq 1) { $hasStaged = $true } " +
+    "elseif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
+    "$hasUnpushed = $false; " +
+    "$branchStatus = git status --porcelain --branch; " +
+    "if ($branchStatus -match '\\[ahead [0-9]+') { $hasUnpushed = $true }; " +
+    "if (-not $hasStaged -and -not $hasUnpushed) { Write-Output 'NO_CHANGES_TO_PUSH'; exit 0 }; " +
+    // 只有在有 staged 改动时才 commit,避免尝试空提交
+    "if ($hasStaged) { " +
+    `  git commit -m ${messageLiteral}; ` +
+    "  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } " +
+    "}; " +
     "git ls-remote --exit-code origin \"refs/heads/$branch\" > $null 2>&1; " +
     "if ($LASTEXITCODE -eq 0) { " +
     "  git pull --rebase --autostash origin $branch; " +
