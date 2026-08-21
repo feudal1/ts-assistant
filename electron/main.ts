@@ -89,6 +89,7 @@ const PAINTED_PARTS_VECTOR_DEFAULT_DB = path.join(SW_DATA_DIR, "painted_parts_ve
 const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB = path.join(SW_DATA_DIR, "assembly_refresh_records.db");
 const TODO_TASKS_DEFAULT_DB = path.join(SW_DATA_DIR, "todo_tasks.db");
 const TOPOLOGY_LABELS_DEFAULT_DB = path.join(SW_DATA_DIR, "topology_labels.db");
+const CAD_GEOMETRY_PATTERNS_DEFAULT_DB = path.join(SW_DATA_DIR, "cad_geometry_patterns.db");
 /** 与 asm2bom 一致:铁 7.85 g/cm3,不锈钢 7.93 g/cm3 → kg/mm3 */
 const SHEET_METAL_CARBON_DENSITY_KG_PER_MM3 = 7.85 / 1_000_000;
 const SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3 = 7.93 / 1_000_000;
@@ -497,6 +498,7 @@ async function ensureParentDir(filePath: string): Promise<void> {
 }
 
 const APP_CACHE_SUBDIR = "app-cache";
+const YESTERDAY_REVIEW_DAILY_POPUP_KEY = "yesterday_review_daily_popup_last_date_v2";
 
 function appCacheFilePath(key: string): string {
   const safe = key.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 180) || "key";
@@ -1334,6 +1336,7 @@ app.whenReady().then(async () => {
   await initGitPushSchedule();
   createWindow();
   await restoreDetachedWindowsOnStartup();
+  await openDailyYesterdayReviewIfNeeded();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
@@ -2740,6 +2743,95 @@ ipcMain.handle("app-cache:remove", async (_e, key: string) => {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
       throw e;
     }
+  }
+});
+
+async function openCadGeometryPatternsDb(): Promise<SqlJsDatabase> {
+  const SQL = await loadSqlJs();
+  let db: SqlJsDatabase;
+  try {
+    db = new SQL.Database(await fs.readFile(CAD_GEOMETRY_PATTERNS_DEFAULT_DB));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    db = new SQL.Database();
+  }
+  db.run(`CREATE TABLE IF NOT EXISTS cad_geometry_patterns (
+    signature TEXT PRIMARY KEY NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`);
+  return db;
+}
+
+function localDateKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** 主进程每日只打开一次；提醒状态不依赖渲染端 localStorage。 */
+async function openDailyYesterdayReviewIfNeeded(): Promise<void> {
+  const today = localDateKey();
+  const cachePath = appCacheFilePath(YESTERDAY_REVIEW_DAILY_POPUP_KEY);
+  let last = "";
+  try {
+    last = (await fs.readFile(cachePath, "utf8")).trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (last === today) return;
+  await ensureParentDir(cachePath);
+  await fs.writeFile(cachePath, today, "utf8");
+  openDetachedPopup("yesterdayReview", { autoReview: "1" });
+}
+
+async function persistCadGeometryPatternsDb(db: SqlJsDatabase): Promise<void> {
+  await ensureParentDir(CAD_GEOMETRY_PATTERNS_DEFAULT_DB);
+  const exported = (db as unknown as { export: () => Uint8Array }).export();
+  await fs.writeFile(CAD_GEOMETRY_PATTERNS_DEFAULT_DB, Buffer.from(exported));
+}
+
+ipcMain.handle("cad-patterns:list", async () => {
+  const db = await openCadGeometryPatternsDb();
+  try {
+    const result = db.exec("SELECT payload FROM cad_geometry_patterns ORDER BY updated_at DESC");
+    return {
+      success: true,
+      patterns: (result[0]?.values ?? []).map((row) => String(row[0] ?? "")),
+    };
+  } finally {
+    db.close();
+  }
+});
+
+ipcMain.handle("cad-patterns:save", async (_e, payload: string) => {
+  try {
+    const parsed = JSON.parse(String(payload));
+    const signature = typeof parsed?.signature === "string" ? parsed.signature.trim() : "";
+    const updatedAt = Number(parsed?.updatedAt);
+    if (!signature || !Number.isFinite(updatedAt)) return { success: false, message: "图案数据无效" };
+    const db = await openCadGeometryPatternsDb();
+    try {
+      db.run("INSERT INTO cad_geometry_patterns(signature, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(signature) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at", [signature, String(payload), updatedAt]);
+      await persistCadGeometryPatternsDb(db);
+      return { success: true };
+    } finally {
+      db.close();
+    }
+  } catch (e) {
+    return { success: false, message: e instanceof Error ? e.message : String(e) };
+  }
+});
+
+ipcMain.handle("cad-patterns:remove", async (_e, signature: string) => {
+  const db = await openCadGeometryPatternsDb();
+  try {
+    db.run("DELETE FROM cad_geometry_patterns WHERE signature = ?", [String(signature)]);
+    await persistCadGeometryPatternsDb(db);
+    return { success: true };
+  } finally {
+    db.close();
   }
 });
 

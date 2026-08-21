@@ -227,16 +227,17 @@ export default function CadGeometryVisualizer({
       return null;
     }
     const a0 = it.startAngle;
-    const a1 = it.endAngle;
-    let sweep = a1 - a0;
+    let sweep = it.endAngle - a0;
     while (sweep <= 0) sweep += Math.PI * 2;
-    const large = sweep > Math.PI ? 1 : 0;
-    const start = { x: c.x + it.radius * Math.cos(a0), y: c.y + it.radius * Math.sin(a0) };
-    const end = { x: c.x + it.radius * Math.cos(a1), y: c.y + it.radius * Math.sin(a1) };
-    const s = { x: sx(start), y: sy(start) };
-    const e = { x: sx(end), y: sy(end) };
-    // 屏幕映射保向（WCS 上=屏幕上），CAD 逆时针（CCW）弧在屏幕上仍为逆时针 → sweep-flag=0
-    return `M ${s.x} ${s.y} A ${it.radius * geo.scale} ${it.radius * geo.scale} 0 ${large} 0 ${e.x} ${e.y}`;
+    // 不使用 SVG 的 large-arc/sweep 标志：屏幕坐标的 Y 轴与 CAD WCS 相反，
+    // 大弧和方向很容易被翻转。逐点采样 WCS 角度可以严格保持 AutoCAD 的弧向。
+    const steps = Math.max(24, Math.ceil((sweep / (Math.PI * 2)) * 96));
+    const points = Array.from({ length: steps + 1 }, (_, index) => {
+      const angle = a0 + sweep * index / steps;
+      const world = { x: c.x + it.radius! * Math.cos(angle), y: c.y + it.radius! * Math.sin(angle) };
+      return { x: sx(world), y: sy(world) };
+    });
+    return points.map((p, index) => `${index === 0 ? "M" : "L"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(" ");
   };
 
   const midPoint = (it: GeometryItem): Pt | null => {

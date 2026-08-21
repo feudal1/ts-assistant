@@ -11,6 +11,7 @@ import {
 import {
   MODELING_WORKFLOW_MATE_TEMPLATE_NAME,
   MODELING_WORKFLOW_STATE_PATH,
+  MODELING_WORKFLOW_TRIALS_DIR,
 } from "./modelingWorkflowPaths";
 import {
   appendWorkflowLog,
@@ -29,6 +30,7 @@ import {
   type ModelingStepStatus,
   type ModelingWorkflowInputs,
 } from "./modelingWorkflowTypes";
+import { getElectronApi } from "./electronApi";
 import { isSwBridgeAvailable } from "./swMcpClient";
 
 const EMPTY_INPUTS: ModelingWorkflowInputs = {
@@ -97,6 +99,7 @@ export default function ModelingWorkflowPage() {
   const [started, setStarted] = useState(false);
   const [steps, setSteps] = useState<ModelingStepRuntime[]>([]);
   const [busy, setBusy] = useState(false);
+  const [openingTrialsFolder, setOpeningTrialsFolder] = useState(false);
   const [hint, setHint] = useState("填写参数后开始工作流");
   const [toast, setToast] = useState<string | null>(null);
   const [assemblyPath, setAssemblyPath] = useState("");
@@ -675,6 +678,25 @@ export default function ModelingWorkflowPage() {
     void saveModelingWorkflowState(createEmptyPersistedState(inputs));
   }, [inputs]);
 
+  const openTrialsFolder = useCallback(async () => {
+    const api = getElectronApi();
+    if (!api?.openPath) {
+      showToast("网页端无法直接打开本地文件夹，请使用 Electron 版");
+      return;
+    }
+    setOpeningTrialsFolder(true);
+    try {
+      const error = await api.openPath(MODELING_WORKFLOW_TRIALS_DIR);
+      showToast(
+        error
+          ? `打开试做文件夹失败：${error}`
+          : `已打开试做文件夹：${MODELING_WORKFLOW_TRIALS_DIR}`,
+      );
+    } finally {
+      setOpeningTrialsFolder(false);
+    }
+  }, [showToast]);
+
   const displaySteps = started
     ? steps
     : previewDefs.map((d) => ({
@@ -696,6 +718,15 @@ export default function ModelingWorkflowPage() {
           </div>
         </div>
         <div className="modeling-workflow-toolbar-actions">
+          <button
+            type="button"
+            className="part-drawing-btn"
+            disabled={openingTrialsFolder}
+            title={MODELING_WORKFLOW_TRIALS_DIR}
+            onClick={() => void openTrialsFolder()}
+          >
+            {openingTrialsFolder ? "打开中…" : "打开试做文件夹"}
+          </button>
           {started ? (
             <>
               <button

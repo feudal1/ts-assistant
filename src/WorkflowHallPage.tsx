@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getElectronApi } from "./electronApi";
 import { getChatProxyOrigin } from "./chatProxyUrl";
+import { downloadChatArtifactFile } from "./aiChatShared";
 import { isPartBomExportType } from "./assemblyBomApi";
 import {
   BOM_WORKFLOW_DEFAULT_DB,
@@ -599,6 +600,18 @@ function WorkflowHallMain() {
     [showToast],
   );
 
+  const downloadExcel = useCallback(
+    async (excelPath: string) => {
+      const result = await downloadChatArtifactFile(excelPath);
+      if (!result.ok) {
+        showToast(`下载失败：${result.message || "无法读取 Excel"}`);
+        return;
+      }
+      showToast("Excel 已开始下载");
+    },
+    [showToast],
+  );
+
   const revealInFolder = useCallback(
     async (excelPath: string) => {
       const api = getElectronApi();
@@ -948,6 +961,14 @@ function WorkflowHallMain() {
                           onClick={() => void openExcel(row.excelPath)}
                         >
                           打开
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ marginRight: 6 }}
+                          onClick={() => void downloadExcel(row.excelPath)}
+                        >
+                          下载 Excel
                         </button>
                         <button
                           type="button"

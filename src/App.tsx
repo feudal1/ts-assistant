@@ -65,12 +65,13 @@ export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
   const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "chat");
   const [yesterdayAutoReview] = useState(() => readAutoReviewFlag());
-  // 手机（窄屏）默认收起右侧插件日志面板，避免占掉近半屏幕；桌面保持默认展开
+  // 网页端默认收起右侧插件日志面板，避免打开工作项目助手时占用主工作区；
+  // Electron 桌面版保留原来的桌面默认展开行为，仍可通过顶部按钮手动切换。
   const [showLogPanel, setShowLogPanel] = useState(() => {
     try {
-      return !window.matchMedia("(max-width: 767px)").matches;
+      return isElectron() && !window.matchMedia("(max-width: 767px)").matches;
     } catch {
-      return true;
+      return isElectron();
     }
   });
   const [logPanelWidth, setLogPanelWidth] = useState(360);

@@ -3369,6 +3369,10 @@ body.graph-image-modal-open .root-main {
   overflow: auto;
 }
 
+.yesterday-review-shell > * {
+  min-width: 0;
+}
+
 .yesterday-review-head {
   display: flex;
   flex-wrap: wrap;
@@ -3421,6 +3425,7 @@ body.graph-image-modal-open .root-main {
 
 .yesterday-review-arxiv-panel {
   margin-bottom: 10px;
+  min-width: 0;
 }
 
 .yesterday-review-arxiv-head {
@@ -3436,11 +3441,23 @@ body.graph-image-modal-open .root-main {
 
 .yesterday-review-arxiv-list {
   max-height: 360px;
+  min-width: 0;
 }
 
 .yesterday-review-arxiv-list a {
   color: #165dff;
   text-decoration: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.yesterday-review-arxiv-list li,
+.yesterday-review-arxiv-list li > span,
+.yesterday-review-arxiv-list li strong {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .yesterday-review-arxiv-list a:hover {

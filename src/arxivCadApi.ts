@@ -1,4 +1,5 @@
 import { XMLParser } from "fast-xml-parser";
+import { getChatProxyOrigin } from "./chatProxyUrl";
 
 export type ArxivCadPaper = {
   id: string;
@@ -20,7 +21,6 @@ export type ArxivCadResult = {
 
 type AtomEntry = Record<string, unknown>;
 
-const ARXIV_API_URL = "https://export.arxiv.org/api/query";
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: "@_",
@@ -33,6 +33,12 @@ function todayDateKey(now = new Date()): string {
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function shiftDateKey(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return todayDateKey(date);
 }
 
 function asString(value: unknown): string {
@@ -79,14 +85,10 @@ export async function fetchTodayArxivCadPapers(
   dateKey = todayDateKey(),
   signal?: AbortSignal,
 ): Promise<ArxivCadResult> {
-  const compactDate = dateKey.replace(/-/g, "");
-  const searchQuery = `(all:"computer-aided design" OR all:"computer aided design" OR all:"parametric CAD" OR all:"CAD model") AND submittedDate:[${compactDate}0000 TO ${compactDate}2359]`;
-  const url = new URL(ARXIV_API_URL);
-  url.searchParams.set("search_query", searchQuery);
-  url.searchParams.set("start", "0");
-  url.searchParams.set("max_results", "50");
-  url.searchParams.set("sortBy", "submittedDate");
-  url.searchParams.set("sortOrder", "descending");
+  const url = new URL(`${getChatProxyOrigin()}/api/arxiv-cad`);
+  const recentStartDate = shiftDateKey(dateKey, -29);
+  url.searchParams.set("startDate", recentStartDate);
+  url.searchParams.set("endDate", dateKey);
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15_000);
@@ -98,7 +100,13 @@ export async function fetchTodayArxivCadPapers(
       headers: { Accept: "application/atom+xml" },
     });
     if (!response.ok) {
-      throw new Error(`arXiv 请求失败（HTTP ${response.status}）`);
+      let detail = "";
+      try {
+        detail = asString((await response.json())?.message);
+      } catch {
+        /* ignore non-JSON proxy errors */
+      }
+      throw new Error(detail || `arXiv 请求失败（HTTP ${response.status}）`);
     }
     const parsed = parser.parse(await response.text()) as Record<string, unknown>;
     const feed = (parsed.feed ?? {}) as Record<string, unknown>;
@@ -108,9 +116,11 @@ export async function fetchTodayArxivCadPapers(
       .filter((paper) => paper.title && paper.absUrl);
     return {
       success: true,
-      dateKey,
+      dateKey: `${recentStartDate} ~ ${dateKey}`,
       papers,
-      message: papers.length ? `找到 ${papers.length} 篇今日 CAD 相关论文` : "今天暂未找到 CAD 相关论文",
+      message: papers.length
+        ? `找到最近 30 天的 ${papers.length} 篇 CAD 相关论文`
+        : "最近 30 天暂未找到 CAD 相关论文",
     };
   } catch (error) {
     return {
