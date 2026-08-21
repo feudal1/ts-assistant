@@ -266,7 +266,13 @@ export function parseChatMessagesFromCache(raw: string | null): ChatMessage[] {
           (m as ChatMessage).role === "sw" ||
           (m as ChatMessage).role === "tool" ||
           (m as ChatMessage).role === "artifact") &&
-        typeof (m as ChatMessage).content === "string",
+        typeof (m as ChatMessage).content === "string" &&
+        !(
+          (m as ChatMessage).role === "sw" &&
+          /^\[SolidWorks 插件\]\s*new_drw_menu(?:\||\s|$)/i.test(
+            (m as ChatMessage).content.trim(),
+          )
+        ),
     );
   } catch {
     return [];
@@ -290,6 +296,7 @@ export async function appendSwChatLine(
 ): Promise<void> {
   const name = commandDisplayName.trim();
   if (!name) return;
+  if (/^new_drw_menu(?:\||\s|$)/i.test(name)) return;
   const content = `${prefix} ${name}`.trim();
   const prev = await loadChatMessagesFromCache();
   const next: ChatMessage[] = [

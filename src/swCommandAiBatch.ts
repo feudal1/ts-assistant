@@ -67,6 +67,7 @@ const SW_CHAT_WINDOW_SUPPRESSED_COMMANDS = new Set([
   "open_part_folder_menu",
   "opendwg",
   "sw_cmd_1006",
+  "new_drw_menu",
 ]);
 
 function isSuppressedFromAiChatWindow(name: string): boolean {

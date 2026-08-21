@@ -209,23 +209,38 @@ export default function MateAnnotationPage() {
   useEffect(() => {
     const p = hydrate();
     hydratingPromiseRef.current = p;
-    p.finally(() => { if (hydratingPromiseRef.current === p) hydratingPromiseRef.current = null; });
+    // finally() 返回的 Promise 仍会在原始请求失败时 rejected；显式 catch，
+    // 避免初始化失败只出现在控制台而界面没有任何反馈。
+    void p
+      .catch((err) => {
+        setBridgeHint(`点云采样异常: ${err instanceof Error ? err.message : String(err)}`);
+      })
+      .finally(() => {
+        if (hydratingPromiseRef.current === p) hydratingPromiseRef.current = null;
+      });
   }, [hydrate]);
 
   const refreshFromBridge = useCallback(async () => {
+    // 先更新 UI，再等待页面初始化时已经发出的采样请求；否则大装配体
+    // 采样期间点击按钮完全没有可见反馈，会被误认为按钮失效。
+    setLoading(true);
+    setBridgeHint("正在等待当前点云采样完成…");
     if (hydratingPromiseRef.current) {
       try { await hydratingPromiseRef.current; } catch { /* ignore */ }
     }
-    setLoading(true);
     try {
       const p = hydrate(true);
       hydratingPromiseRef.current = p;
       await p;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setBridgeHint(`点云采样异常: ${message}`);
+      showToast(`加载点云失败：${message}`);
     } finally {
       hydratingPromiseRef.current = null;
       setLoading(false);
     }
-  }, [hydrate]);
+  }, [hydrate, showToast]);
 
   const runRegisterTopologyPart = useCallback(async () => {
     if (!isSwBridgeAvailable()) {

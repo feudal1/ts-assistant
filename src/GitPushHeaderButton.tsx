@@ -153,7 +153,7 @@ export default function GitPushHeaderButton() {
     runningWatchRef.current = nowRunning;
     if (wasRunning && !nowRunning) {
       const last = status.history[0];
-      if (!last || last.scheduled) return;
+      if (!last || last.scheduled || last.operation === "pull") return;
       if (last.success) {
         emitToast("success", `git push 已完成 · ${last.message}`);
       } else {
@@ -330,6 +330,7 @@ export default function GitPushHeaderButton() {
                     />
                     {formatDateTime(lastRun.timestamp)}
                     <span className="git-push-header-tag">
+                      {lastRun.operation === "pull" ? "git pull" : "git push"} ·{" "}
                       {lastRun.scheduled ? "定时" : "手动"}
                     </span>
                   </>
@@ -450,13 +451,14 @@ export default function GitPushHeaderButton() {
                       aria-hidden
                     />
                     <span className="git-push-header-history-msg">
+                      {entry.operation === "pull" ? "git pull" : "git push"} ·{" "}
                       {entry.scheduled ? "定时" : "手动"} · {entry.message}
                     </span>
                     <button
                       type="button"
                       className="git-push-header-history-copy"
-                      title="复制本次 git push 日志"
-                      aria-label="复制本次 git push 日志"
+                      title={`复制本次 ${entry.operation === "pull" ? "git pull" : "git push"} 日志`}
+                      aria-label={`复制本次 ${entry.operation === "pull" ? "git pull" : "git push"} 日志`}
                       onClick={() => void copyHistoryEntry(entry, `${entry.timestamp}-${idx}`)}
                     >
                       {copiedHistoryKey === `${entry.timestamp}-${idx}` ? "已复制" : "复制"}

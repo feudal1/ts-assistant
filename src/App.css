@@ -3460,6 +3460,15 @@ body.graph-image-modal-open .root-main {
   user-select: none;
 }
 
+.yesterday-review-daily-popup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #4e5969;
+  user-select: none;
+}
+
 .yesterday-review-status {
   margin: 0;
 }

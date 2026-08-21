@@ -1516,6 +1516,7 @@ const AGENT_TOOLS_SYSTEM_BLOCK = [
   "- chat_history_get：读取项目已同步的对话历史摘要（每条含 id、role、正文节选）。按 id 删消息前应先调用；用户消息正文中也有 [chat_message_id:…] 前缀可对齐 id。",
   "- chat_history_delete_messages：按消息 id 批量删除（messageIds 数组），写入 chat-history-cache.json 并让界面移除对应气泡；可多选。",
   "- session_workflow_get：读取「AI 会话流程笔记」Markdown 全文或尾部节选（文件：相关文档/设计笔记/ai-session-workflow.md）。整理时间线前先调用，避免重复记录。",
+  "- plugin_logs_get：查询统一插件日志数据库（SolidWorks/CAXA/CAD），按关键词、插件名和数量筛选；需要排查插件执行结果或历史日志时直接调用，不依赖 AI 对话中的插件提示行。",
   '- session_workflow_append：向该 Markdown 追加一节时间线。参数 markdown（必填，建议含列表：用户意图 / 插件命令如 [SolidWorks 插件] xxx / 助手结论）；可选 heading（短标题，缺省则仅用服务端时间戳）。当用户或上下文涉及 SolidWorks 操作顺序、出图猜流程、定时 SW 上下文摘要时，可在合适轮次追加。',
   "- todo_tasks_get：读取应用「待做任务」页同步到项目的清单（来源 todo-cache.json，不含图片像素）；需要提及待办时必须先调用，勿假定清单已在对话正文里。",
   "- open_local_folder：在用户电脑上打开本地文件夹，或在资源管理器中选中某个文件/文件夹。参数 folderPath（目录绝对路径）与 selectItemPath（文件或目录绝对路径，会打开父目录并选中该项）二选一；仅在本应用以 Electron 客户端连接时由前端执行。",
@@ -1655,6 +1656,33 @@ const AGENT_TOOLS = [
           },
         },
         required: ["markdown"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "plugin_logs_get",
+      description:
+        "查询统一插件日志数据库中的最近记录。用于读取 SolidWorks、CAXA、CAD 插件执行日志；不需要依赖 AI 对话窗口里显示的插件提示。",
+      parameters: {
+        type: "object",
+        properties: {
+          plugin: {
+            type: "string",
+            description: "可选插件名：SolidWorks、CAXA 或 CAD",
+          },
+          query: {
+            type: "string",
+            description: "可选关键词，同时搜索日志标题和内容",
+          },
+          limit: {
+            type: "integer",
+            minimum: 1,
+            maximum: 200,
+            description: "返回条数，默认 50",
+          },
+        },
       },
     },
   },
@@ -3403,6 +3431,52 @@ function parseToolArgsJson(argsRaw) {
   }
 }
 
+/** AI 查询统一插件日志数据库；实际数据由 SolidWorks 插件桥提供，CAD/CAXA 也共用该库。 */
+async function readPluginLogsForTool(argsRaw) {
+  const parsed = parseToolArgsJson(argsRaw);
+  if (!parsed) {
+    return JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" });
+  }
+  const plugin = typeof parsed.plugin === "string" ? parsed.plugin.trim().toLowerCase() : "";
+  const query = typeof parsed.query === "string" ? parsed.query.trim().toLowerCase() : "";
+  const requestedLimit = Number(parsed.limit);
+  const limit = Number.isFinite(requestedLimit)
+    ? Math.max(1, Math.min(200, Math.floor(requestedLimit)))
+    : 50;
+  try {
+    const response = await fetch(`${SW_PLUGIN_BRIDGE_URL}/api/sw-plugin-logs`, {
+      method: "GET",
+      signal: AbortSignal.timeout(15_000),
+    });
+    const raw = await response.text();
+    if (!response.ok) {
+      return JSON.stringify({ ok: false, error: `日志数据库接口 HTTP ${response.status}`, detail: raw.slice(0, 500) });
+    }
+    const rows = JSON.parse(raw);
+    if (!Array.isArray(rows)) {
+      return JSON.stringify({ ok: false, error: "日志数据库接口返回格式错误" });
+    }
+    const filtered = rows
+      .filter((row) => {
+        if (!row || typeof row !== "object") return false;
+        const item = row;
+        if (plugin && String(item.plugin ?? "").toLowerCase() !== plugin) return false;
+        if (!query) return true;
+        return `${item.plugin ?? ""} ${item.title ?? ""} ${item.content ?? ""}`
+          .toLowerCase()
+          .includes(query);
+      })
+      .slice(0, limit);
+    return JSON.stringify({ ok: true, count: filtered.length, records: filtered });
+  } catch (error) {
+    return JSON.stringify({
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+      hint: "请确认 SolidWorks 插件桥已启动；统一日志数据库接口为 /api/sw-plugin-logs。",
+    });
+  }
+}
+
 async function executeReActTool(name, argsRaw, toolProgress) {
   const sideEffects = {
     clearChatContext: false,
@@ -3481,6 +3555,13 @@ async function executeReActTool(name, argsRaw, toolProgress) {
   if (name === "session_workflow_get") {
     return {
       toolContent: await readSessionWorkflowMdForTool(),
+      sideEffects,
+    };
+  }
+
+  if (name === "plugin_logs_get") {
+    return {
+      toolContent: await readPluginLogsForTool(argsRaw),
       sideEffects,
     };
   }

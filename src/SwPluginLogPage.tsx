@@ -66,9 +66,21 @@ function directoryOfFilePath(filePath: string): string {
   return i > 0 ? t.slice(0, i) : "";
 }
 
+function displayPluginName(plugin: string): string {
+  return plugin.trim().toLowerCase() === "solidworks" ? "SW" : plugin;
+}
+
+function displayLogTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
 export default function SwPluginLogPage() {
   const [records, setRecords] = useState<PluginLogRecord[]>([]);
-  const [expandedRecordId, setExpandedRecordId] = useState<number | null>(null);
+  const [detailPopupRecord, setDetailPopupRecord] = useState<PluginLogRecord | null>(null);
   const [hint, setHint] = useState("");
   const [pollMs, setPollMs] = useState(1200);
   const [clearing, setClearing] = useState(false);
@@ -83,12 +95,15 @@ export default function SwPluginLogPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [matchCursor, setMatchCursor] = useState(0);
   const [onlyMatchingLines, setOnlyMatchingLines] = useState(false);
+  const [newLogPopup, setNewLogPopup] = useState<PluginLogRecord | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const linkStatusRef = useRef<"unknown" | "up" | "down">("unknown");
   const upStreakRef = useRef(0);
   const downStreakRef = useRef(0);
   const pollGenRef = useRef(0);
+  const newestLogIdRef = useRef<number | null>(null);
+  const popupTimerRef = useRef<number | null>(null);
 
   const recordsUrl = useMemo(() => swPluginLogsGetUrl(), []);
   const recordText = useMemo(
@@ -176,13 +191,23 @@ export default function SwPluginLogPage() {
           const raw: unknown = await r.json();
           if (Array.isArray(raw)) {
             databaseOk = true;
-            setRecords(raw.filter((item): item is PluginLogRecord => {
+            const nextRecords = raw.filter((item): item is PluginLogRecord => {
               if (!item || typeof item !== "object") return false;
               const o = item as Partial<PluginLogRecord>;
               return typeof o.id === "number" && typeof o.timestamp === "number" &&
                 typeof o.plugin === "string" && typeof o.title === "string" &&
                 typeof o.content === "string";
-            }));
+            }).sort((a, b) => b.timestamp - a.timestamp || b.id - a.id);
+            const newest = nextRecords[0] ?? null;
+            if (newestLogIdRef.current == null) {
+              newestLogIdRef.current = newest?.id ?? null;
+            } else if (newest && newest.id > newestLogIdRef.current) {
+              newestLogIdRef.current = newest.id;
+              setNewLogPopup(newest);
+              if (popupTimerRef.current != null) window.clearTimeout(popupTimerRef.current);
+              popupTimerRef.current = window.setTimeout(() => setNewLogPopup(null), 6000);
+            }
+            setRecords(nextRecords);
           }
         }
       } catch {
@@ -338,6 +363,12 @@ export default function SwPluginLogPage() {
   }, [poll, pollMs, linkStatus]);
 
   useEffect(() => {
+    return () => {
+      if (popupTimerRef.current != null) window.clearTimeout(popupTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     if (searchQuery.trim()) {
       setMatchCursor(0);
     }
@@ -374,6 +405,98 @@ export default function SwPluginLogPage() {
 
   return (
     <div className="workflow-shell">
+      {detailPopupRecord ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="插件日志详情"
+          onClick={() => setDetailPopupRecord(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 30,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24,
+            background: "rgba(0, 0, 0, .38)",
+          }}
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            style={{
+              width: "min(1000px, 92vw)",
+              maxHeight: "82vh",
+              display: "flex",
+              flexDirection: "column",
+              padding: 16,
+              borderRadius: 12,
+              background: "#fff",
+              boxShadow: "0 16px 48px rgba(0,0,0,.28)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
+              <div>
+                <strong>{detailPopupRecord.title}</strong>
+                <span className="toolbar-muted" style={{ marginLeft: 10 }}>
+                  {displayPluginName(detailPopupRecord.plugin)} · {displayLogTime(detailPopupRecord.timestamp)}
+                </span>
+              </div>
+              <button type="button" onClick={() => setDetailPopupRecord(null)}>关闭</button>
+            </div>
+            <pre
+              style={{
+                margin: "12px 0 0",
+                padding: 12,
+                flex: 1,
+                minHeight: 160,
+                overflow: "auto",
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+                border: "1px solid #e5e6eb",
+                borderRadius: 8,
+                background: "#fafafa",
+                fontFamily: "Consolas, ui-monospace, monospace",
+                fontSize: 13,
+              }}
+            >
+              {detailPopupRecord.content}
+            </pre>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10 }}>
+              <button type="button" onClick={() => void copyRecord(detailPopupRecord)}>复制日志</button>
+              <button type="button" className="primary" onClick={() => setDetailPopupRecord(null)}>完成</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {newLogPopup ? (
+        <div
+          role="status"
+          style={{
+            position: "fixed",
+            top: 18,
+            right: 24,
+            zIndex: 20,
+            width: 360,
+            padding: "12px 14px",
+            border: "1px solid #91caff",
+            borderRadius: 10,
+            background: "#eaf4ff",
+            boxShadow: "0 8px 28px rgba(0,0,0,.18)",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+            <strong>新插件日志</strong>
+            <button type="button" onClick={() => setNewLogPopup(null)} aria-label="关闭">×</button>
+          </div>
+          <div style={{ marginTop: 6, fontSize: 13 }}>
+            {displayPluginName(newLogPopup.plugin)} · {newLogPopup.title}
+          </div>
+          <div className="toolbar-muted" style={{ marginTop: 4, fontSize: 12 }}>
+            {displayLogTime(newLogPopup.timestamp)}
+          </div>
+        </div>
+      ) : null}
       <header className="header-panel workflow-toolbar">
         <div>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>插件日志（SolidWorks + CAXA + CAD）</div>
@@ -538,24 +661,27 @@ export default function SwPluginLogPage() {
           >
             {!searchQuery.trim() && records.length > 0 ? (
               records.map((record) => {
-                const expanded = expandedRecordId === record.id;
                 return (
-                  <section key={record.id} className="plugin-log-record">
+                  <section
+                    key={record.id}
+                    className="plugin-log-record"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setDetailPopupRecord(record)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setDetailPopupRecord(record);
+                      }
+                    }}
+                    style={{ cursor: "pointer" }}
+                  >
                     <div className="plugin-log-record-summary">
-                      <button type="button" onClick={() => setExpandedRecordId(expanded ? null : record.id)}>
-                        {expanded ? "收起" : "查看"}
-                      </button>
                       <strong className="plugin-log-record-title" title={record.title}>{record.title}</strong>
                       <span className="toolbar-muted plugin-log-record-meta">
-                        {record.plugin} · {new Date(record.timestamp).toLocaleString("zh-CN", { hour12: false })}
+                        {displayPluginName(record.plugin)} · {displayLogTime(record.timestamp)}
                       </span>
-                      <button type="button" onClick={() => void copyRecord(record)}>复制</button>
                     </div>
-                    {expanded ? (
-                      <pre className="plugin-log-record-detail">
-                        {record.content}
-                      </pre>
-                    ) : null}
                   </section>
                 );
               })

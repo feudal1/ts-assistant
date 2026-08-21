@@ -2,6 +2,7 @@ import { readAppCache, writeAppCache } from "./appLocalCache";
 import { getElectronApi, isDetachedRenderer } from "./electronApi";
 
 export const YESTERDAY_REVIEW_DAILY_POPUP_KEY = "yesterday_review_daily_popup_last_date_v1";
+export const YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY = "yesterday_review_daily_popup_enabled_v1";
 
 function localDateKey(now = new Date()): string {
   const y = now.getFullYear();
@@ -15,6 +16,11 @@ export async function consumeYesterdayReviewDailyPopupAction(): Promise<
   "detached" | "tab" | null
 > {
   if (isDetachedRenderer()) {
+    return null;
+  }
+
+  const enabled = await readAppCache(YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY);
+  if (enabled !== "1") {
     return null;
   }
 

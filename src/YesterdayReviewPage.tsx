@@ -9,6 +9,7 @@ import MarkdownContent from "./MarkdownContent";
 import { fetchTodayArxivCadPapers } from "./arxivCadApi";
 import type { ArxivCadResult } from "./arxivCadApi";
 import { parseChatMessagesFromCache, type ChatMessage } from "./aiChatShared";
+import { YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY } from "./yesterdayReviewDailyPopup";
 
 const SUMMARY_CACHE_PREFIX = "yesterday_review_summary_";
 const DAILY_REVIEW_CHAT_PREFIX = "yesterday_review_ai_chat_";
@@ -104,6 +105,7 @@ export default function YesterdayReviewPage({
   const autoSummarize = autoSummarizeProp || readAutoReviewFlag();
   const [reviewDate, setReviewDate] = useState(() => yesterdayDateKey());
   const [includeToday, setIncludeToday] = useState(true);
+  const [dailyPopupEnabled, setDailyPopupEnabled] = useState(false);
   const [snapshot, setSnapshot] = useState<YesterdayReviewSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [aiSummary, setAiSummary] = useState("");
@@ -258,6 +260,17 @@ export default function YesterdayReviewPage({
   }, []);
 
   useEffect(() => {
+    void readAppCache(YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY).then((value) => {
+      setDailyPopupEnabled(value === "1");
+    });
+  }, []);
+
+  const toggleDailyPopup = useCallback((enabled: boolean) => {
+    setDailyPopupEnabled(enabled);
+    void writeAppCache(YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY, enabled ? "1" : "0");
+  }, []);
+
+  useEffect(() => {
     if (!autoSummarize || loading || aiWorking || arxivLoading || !arxivResult || !snapshot?.success) {
       return;
     }
@@ -296,6 +309,15 @@ export default function YesterdayReviewPage({
               onChange={(event) => setIncludeToday(event.target.checked)}
             />
             含今日
+          </label>
+          <label className="yesterday-review-daily-popup">
+            <input
+              type="checkbox"
+              checked={dailyPopupEnabled}
+              title="开启后，应用每天首次启动时弹出昨日复盘"
+              onChange={(event) => toggleDailyPopup(event.target.checked)}
+            />
+            每日弹窗
           </label>
           <button
             type="button"
@@ -451,7 +473,7 @@ export default function YesterdayReviewPage({
             className="yesterday-review-summary-md"
           />
         ) : (
-          <p className="toolbar-muted">点击「AI 总结」生成；每日首次启动会自动尝试生成。</p>
+          <p className="toolbar-muted">点击「AI 总结」生成；开启「每日弹窗」后，每天首次启动会自动尝试生成。</p>
         )}
         <div className="yesterday-review-chat">
           <div className="yesterday-review-chat-head">
