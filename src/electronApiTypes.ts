@@ -309,6 +309,23 @@ export type GitPushScheduleStatus = {
   repoRoot: string;
 };
 
+export type CodeSyncRole = "source" | "copy";
+
+export type CodeSyncConfig = {
+  role: CodeSyncRole;
+  localPath: string;
+  peerPath: string;
+  enabled: boolean;
+};
+
+export type CodeSyncStatus = {
+  config: CodeSyncConfig;
+  running: boolean;
+  lastRunAt: number | null;
+  lastSuccess: boolean | null;
+  lastMessage: string;
+};
+
 export type AppPathName =
   | "home"
   | "appData"
@@ -632,4 +649,10 @@ export interface ElectronApi {
   onGitPushScheduleChanged: (
     listener: (status: GitPushScheduleStatus) => void,
   ) => () => void;
+  getCodeSyncStatus: () => Promise<CodeSyncStatus>;
+  setCodeSyncConfig: (
+    patch: Partial<CodeSyncConfig>,
+  ) => Promise<CodeSyncStatus>;
+  triggerCodeSyncNow: () => Promise<ShellRunResult>;
+  onCodeSyncChanged: (listener: (status: CodeSyncStatus) => void) => () => void;
 }

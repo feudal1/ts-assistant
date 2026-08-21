@@ -209,6 +209,17 @@ const api: ElectronApi = {
       ipcRenderer.removeListener("git-push-schedule:changed", handler);
     };
   },
+  getCodeSyncStatus: () => ipcRenderer.invoke("code-sync:get-status"),
+  setCodeSyncConfig: (patch) =>
+    ipcRenderer.invoke("code-sync:set-config", patch),
+  triggerCodeSyncNow: () => ipcRenderer.invoke("code-sync:trigger-now"),
+  onCodeSyncChanged: (listener) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      listener(payload as import("../src/electronApiTypes").CodeSyncStatus);
+    };
+    ipcRenderer.on("code-sync:changed", handler);
+    return () => ipcRenderer.removeListener("code-sync:changed", handler);
+  },
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);
