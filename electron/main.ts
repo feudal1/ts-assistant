@@ -60,6 +60,9 @@ import {
   type PartBomMachineCatalogSource,
 } from "../src/bomWorkflowTypes";
 import type {
+  CodeSyncConfig,
+  CodeSyncRole,
+  CodeSyncStatus,
   GitPushScheduleConfig,
   GitPushScheduleRunLog,
   GitPushScheduleStatus,
@@ -1335,6 +1338,8 @@ function openDetachedWindow(
 app.whenReady().then(async () => {
   startPartDrawingStatusFileWatcher();
   await initGitPushSchedule();
+  await loadCodeSyncConfig();
+  startCodeSyncWatcher();
   createWindow();
   await restoreDetachedWindowsOnStartup();
   await openDailyYesterdayReviewIfNeeded();
@@ -1361,6 +1366,7 @@ app.on("before-quit", () => {
 app.on("will-quit", () => {
   destroyTray();
   clearGitPushScheduleTimer();
+  stopCodeSyncWatcher();
 });
 
 ipcMain.handle("fs:readText", async (_e, filePath: string) => {
@@ -2286,6 +2292,184 @@ async function triggerGitPullNowFromUi(): Promise<ShellRunResult> {
   }
   broadcastGitPushScheduleChanged();
   return result;
+}
+
+const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
+  role: "source",
+  localPath: "",
+  peerPath: "",
+  enabled: false,
+};
+const CODE_SYNC_CONFIG_FILENAME = "code-sync-config.json";
+
+const codeSyncState: {
+  config: CodeSyncConfig;
+  running: boolean;
+  lastRunAt: number | null;
+  lastSuccess: boolean | null;
+  lastMessage: string;
+  watcher: ReturnType<typeof watch> | null;
+  debounce: ReturnType<typeof setTimeout> | null;
+} = {
+  config: { ...CODE_SYNC_DEFAULT_CONFIG },
+  running: false,
+  lastRunAt: null,
+  lastSuccess: null,
+  lastMessage: "尚未同步",
+  watcher: null,
+  debounce: null,
+};
+
+function codeSyncConfigFilePath(): string {
+  return path.join(app.getPath("userData"), CODE_SYNC_CONFIG_FILENAME);
+}
+
+function normalizeCodeSyncConfig(raw: unknown): CodeSyncConfig {
+  const obj = raw && typeof raw === "object" ? (raw as Partial<CodeSyncConfig>) : {};
+  const role: CodeSyncRole = obj.role === "copy" ? "copy" : "source";
+  return {
+    role,
+    localPath: typeof obj.localPath === "string" ? obj.localPath.trim() : "",
+    peerPath: typeof obj.peerPath === "string" ? obj.peerPath.trim() : "",
+    enabled: obj.enabled === true,
+  };
+}
+
+function buildCodeSyncStatus(): CodeSyncStatus {
+  return {
+    config: { ...codeSyncState.config },
+    running: codeSyncState.running,
+    lastRunAt: codeSyncState.lastRunAt,
+    lastSuccess: codeSyncState.lastSuccess,
+    lastMessage: codeSyncState.lastMessage,
+  };
+}
+
+function broadcastCodeSyncChanged(): void {
+  const status = buildCodeSyncStatus();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send("code-sync:changed", status);
+  }
+}
+
+async function persistCodeSyncConfig(): Promise<void> {
+  const filePath = codeSyncConfigFilePath();
+  await ensureParentDir(filePath);
+  await fs.writeFile(filePath, JSON.stringify(codeSyncState.config, null, 2), "utf8");
+}
+
+async function loadCodeSyncConfig(): Promise<void> {
+  try {
+    const raw = await fs.readFile(codeSyncConfigFilePath(), "utf8");
+    codeSyncState.config = normalizeCodeSyncConfig(JSON.parse(raw));
+  } catch {
+    // 首次运行或配置损坏时使用默认值。
+  }
+}
+
+function stopCodeSyncWatcher(): void {
+  if (codeSyncState.debounce) clearTimeout(codeSyncState.debounce);
+  codeSyncState.debounce = null;
+  codeSyncState.watcher?.close();
+  codeSyncState.watcher = null;
+}
+
+function codeSyncPaths(): { source: string; target: string } {
+  const { role, localPath, peerPath } = codeSyncState.config;
+  return role === "source"
+    ? { source: localPath, target: peerPath }
+    : { source: peerPath, target: localPath };
+}
+
+async function runCodeSync(): Promise<ShellRunResult> {
+  if (codeSyncState.running) {
+    return { success: false, message: "代码同步正在执行中，请稍候。" };
+  }
+  const { source, target } = codeSyncPaths();
+  if (!source || !target) {
+    return { success: false, message: "请先配置本机目录和对端目录。" };
+  }
+  codeSyncState.running = true;
+  broadcastCodeSyncChanged();
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "robocopy.exe",
+      [
+        source,
+        target,
+        "/E",
+        "/XO",
+        "/Z",
+        "/FFT",
+        "/R:2",
+        "/W:1",
+        "/XJ",
+        "/XD",
+        ".git",
+        "node_modules",
+        "dist",
+        "dist-electron",
+      ],
+      { windowsHide: true, maxBuffer: 20 * 1024 * 1024 },
+    );
+    const output = joinOutput(stdout, stderr) || undefined;
+    codeSyncState.lastRunAt = Date.now();
+    codeSyncState.lastSuccess = true;
+    codeSyncState.lastMessage = "代码已同步";
+    return { success: true, message: "代码已同步", output };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { stdout?: string | Buffer; stderr?: string | Buffer; code?: number | string };
+    const output = joinOutput(err.stdout, err.stderr) || undefined;
+    const exitCode = typeof err.code === "number" ? err.code : Number(err.code);
+    // robocopy 0–7 都代表成功或有文件被复制，只有 8 以上才是失败。
+    const success = Number.isFinite(exitCode) && exitCode < 8;
+    codeSyncState.lastRunAt = Date.now();
+    codeSyncState.lastSuccess = success;
+    codeSyncState.lastMessage = success ? "代码已同步" : `同步失败：${err.message || "robocopy 执行失败"}`;
+    return {
+      success,
+      message: codeSyncState.lastMessage,
+      output,
+      exitCode: Number.isFinite(exitCode) ? exitCode : undefined,
+    };
+  } finally {
+    codeSyncState.running = false;
+    broadcastCodeSyncChanged();
+  }
+}
+
+function startCodeSyncWatcher(): void {
+  stopCodeSyncWatcher();
+  if (!codeSyncState.config.enabled) return;
+  const watchedPath = codeSyncState.config.role === "source"
+    ? codeSyncState.config.localPath
+    : codeSyncState.config.peerPath;
+  if (!watchedPath) return;
+  try {
+    codeSyncState.watcher = watch(watchedPath, { recursive: true }, () => {
+      if (codeSyncState.debounce) clearTimeout(codeSyncState.debounce);
+      codeSyncState.debounce = setTimeout(() => {
+        codeSyncState.debounce = null;
+        void runCodeSync();
+      }, 800);
+    });
+    codeSyncState.watcher.on("error", (err) => {
+      codeSyncState.lastMessage = `自动监听失败：${err.message}`;
+      broadcastCodeSyncChanged();
+    });
+  } catch (e) {
+    codeSyncState.lastMessage = `无法监听目录：${e instanceof Error ? e.message : String(e)}`;
+    broadcastCodeSyncChanged();
+  }
+}
+
+async function setCodeSyncConfig(patch: unknown): Promise<CodeSyncStatus> {
+  const obj = patch && typeof patch === "object" ? (patch as Partial<CodeSyncConfig>) : {};
+  codeSyncState.config = normalizeCodeSyncConfig({ ...codeSyncState.config, ...obj });
+  await persistCodeSyncConfig();
+  startCodeSyncWatcher();
+  broadcastCodeSyncChanged();
+  return buildCodeSyncStatus();
 }
 
 async function updateGitPushScheduleConfig(
@@ -6503,6 +6687,12 @@ ipcMain.handle(
 );
 
 ipcMain.handle("git-pull:trigger-now", async () => triggerGitPullNowFromUi());
+
+ipcMain.handle("code-sync:get-status", () => buildCodeSyncStatus());
+ipcMain.handle("code-sync:set-config", async (_e, patch: unknown) =>
+  setCodeSyncConfig(patch),
+);
+ipcMain.handle("code-sync:trigger-now", async () => runCodeSync());
 
 async function postSwPluginBridge(body: unknown): Promise<Record<string, unknown>> {
   const url = swPluginBridgePostUrl();

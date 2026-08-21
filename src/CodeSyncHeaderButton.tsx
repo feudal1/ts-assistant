@@ -1,0 +1,102 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getElectronApi, isElectron } from "./electronApi";
+import type { CodeSyncConfig, CodeSyncStatus } from "./electronApiTypes";
+
+const EMPTY_STATUS: CodeSyncStatus = {
+  config: { role: "source", localPath: "", peerPath: "", enabled: false },
+  running: false,
+  lastRunAt: null,
+  lastSuccess: null,
+  lastMessage: "尚未同步",
+};
+
+export default function CodeSyncHeaderButton() {
+  const [status, setStatus] = useState<CodeSyncStatus>(EMPTY_STATUS);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isElectron()) return;
+    const api = getElectronApi();
+    if (!api) return;
+    void api.getCodeSyncStatus().then((next) => next && setStatus(next));
+    return api.onCodeSyncChanged?.((next) => setStatus(next));
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (!popoverRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+
+  const update = useCallback(async (patch: Partial<CodeSyncConfig>) => {
+    const api = getElectronApi();
+    if (!api?.setCodeSyncConfig) return;
+    const next = await api.setCodeSyncConfig(patch);
+    if (next) setStatus(next);
+  }, []);
+
+  const register = useCallback(async (role: CodeSyncConfig["role"]) => {
+    await update({ role, enabled: true });
+    setOpen(true);
+  }, [update]);
+
+  const syncNow = useCallback(async () => {
+    const api = getElectronApi();
+    if (!api?.triggerCodeSyncNow || busy || status.running) return;
+    setBusy(true);
+    try {
+      const result = await api.triggerCodeSyncNow();
+      if (!result.success) window.alert(result.message || "同步失败");
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, status.running]);
+
+  const cfg = status.config;
+  const label = status.running ? "同步中…" : cfg.role === "source" ? "代码上传" : "代码下载";
+  const lastRunLabel = status.lastRunAt
+    ? new Date(status.lastRunAt).toLocaleString("zh-CN", { hour12: false })
+    : "尚未拷贝";
+  return (
+    <div className="code-sync-header" ref={popoverRef}>
+      <button
+        type="button"
+        className={"code-sync-header-btn" + (cfg.enabled ? " code-sync-header-btn--active" : "")}
+        disabled={busy || status.running}
+        title="代码自动同步设置"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="code-sync-header-dot" aria-hidden />
+        {label}
+      </button>
+      {open ? (
+        <div className="code-sync-header-popover" role="dialog" aria-label="代码同步设置">
+          <strong>代码自动同步</strong>
+          <div className="code-sync-header-role">当前角色：{cfg.role === "source" ? "源代码机（上传）" : "拷贝机（下载）"}</div>
+          <label>本机目录<input value={cfg.localPath} placeholder="例如 E:\\code\\code" onChange={(e) => void update({ localPath: e.target.value })} /></label>
+          <label>对端目录<input value={cfg.peerPath} placeholder="例如 \\\\测试机\\共享目录\\code" onChange={(e) => void update({ peerPath: e.target.value })} /></label>
+          <div className="code-sync-header-actions">
+            <button type="button" onClick={() => void register("source")}>注册源代码机</button>
+            <button type="button" onClick={() => void register("copy")}>注册拷贝机</button>
+          </div>
+          <label className="code-sync-header-check">
+            <input type="checkbox" checked={cfg.enabled} onChange={(e) => void update({ enabled: e.target.checked })} />
+            保存后自动同步
+          </label>
+          <button type="button" className="code-sync-header-sync" disabled={busy || status.running} onClick={() => void syncNow()}>
+            {status.running ? "同步中…" : "立即同步"}
+          </button>
+          <div className="code-sync-header-status">
+            <div>{status.lastMessage}</div>
+            {cfg.role === "copy" ? <div>本次拷贝时间：{lastRunLabel}</div> : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
