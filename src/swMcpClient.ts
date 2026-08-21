@@ -135,6 +135,18 @@ export function swPluginRuntimeLogGetUrl(): string {
   return o ? `${o}/api/sw-plugin-log` : "";
 }
 
+/** 插件日志数据库：每条方法/插件日志一条记录，GET 返回 JSON。 */
+export function swPluginLogsGetUrl(): string {
+  if (import.meta.env.DEV && typeof window !== "undefined") {
+    const proto = window.location.protocol;
+    if (proto === "http:" || proto === "https:") {
+      return `${window.location.origin}/api/sw-plugin-logs`;
+    }
+  }
+  const o = resolveSwPluginHttpOrigin().replace(/\/$/, "");
+  return o ? `${o}/api/sw-plugin-logs` : "";
+}
+
 /** 可用 Electron 预加载桥，或本机 HTTP（插件 8789 / chat-proxy 转发） */
 export function isSwBridgeAvailable(): boolean {
   return Boolean(getElectronApi()?.swCommandBridge || httpBridgeBase());
