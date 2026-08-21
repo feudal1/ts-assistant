@@ -290,6 +290,8 @@ export type GitPushScheduleRunLog = {
   timestamp: number;
   success: boolean;
   message: string;
+  /** 执行的 git 操作；旧版历史没有此字段时按 push 兼容处理 */
+  operation?: "push" | "pull";
   /** 是否由定时触发；false 为手动 */
   scheduled: boolean;
   output?: string;

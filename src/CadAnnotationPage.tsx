@@ -516,15 +516,125 @@ function estimateLengthScale(recLens: number[], curLens: number[]): number {
   const r = [...recLens].sort((a, b) => b - a).filter((x) => x > 1e-9);
   const c = [...curLens].sort((a, b) => b - a).filter((x) => x > 1e-9);
   if (r.length === 0 || c.length === 0) return 1;
-  const ratios: number[] = [];
-  const n = Math.min(r.length, c.length);
-  for (let k = 0; k < n; k++) ratios.push(c[k] / r[k]);
-  ratios.sort((a, b) => a - b);
-  const med = ratios[Math.floor(ratios.length / 2)] ?? 1;
-  if (med <= 0) return 1;
-  const within = ratios.filter((x) => Math.abs(x - med) / med < 0.02);
-  if (within.length === 0) return med;
-  return within.reduce((sum, x) => sum + x, 0) / within.length;
+  // 当前选择可能包含额外线条，不能按降序位置硬配。
+  const candidates = [1];
+  for (const rv of r) for (const cv of c) {
+    const ratio = cv / rv;
+    if (Number.isFinite(ratio) && ratio > 1e-9) candidates.push(ratio);
+  }
+  let best = 1;
+  let bestHits = -1;
+  for (const scale of candidates) {
+    const used = new Set<number>();
+    let hits = 0;
+    for (const rv of r) {
+      let hit = -1;
+      let delta = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < c.length; i++) {
+        if (used.has(i)) continue;
+        const d = Math.abs(c[i] - rv * scale) / Math.max(rv * scale, 1e-9);
+        if (d < 0.02 && d < delta) { hit = i; delta = d; }
+      }
+      if (hit >= 0) { used.add(hit); hits++; }
+    }
+    if (hits > bestHits || (hits === bestHits && Math.abs(scale - 1) < Math.abs(best - 1))) {
+      best = scale;
+      bestHits = hits;
+    }
+  }
+  return best > 0 ? best : 1;
+}
+
+/** 当前选择可比记录图案多出无关线条时，寻找长度/类型匹配的子集。 */
+function findPatternBySubset(
+  patterns: StoredPattern[],
+  items: GeometryItem[],
+  tolerance: number,
+): StoredPattern | null {
+  let best: { pattern: StoredPattern; hits: number; error: number } | null = null;
+  for (const pattern of patterns) {
+    const essentialIds = new Set(pattern.groups.flatMap((group) => group.geometryIds));
+    const nodes = pattern.groups.length > 0
+      ? pattern.nodes.filter((node) => essentialIds.has(node.id))
+      : pattern.nodes;
+    if (nodes.length === 0 || nodes.length > items.length) continue;
+    const scales = [1];
+    for (const node of nodes) for (const item of items) {
+      if (node.type !== item.type) continue;
+      const scale = item.length / node.length;
+      if (Number.isFinite(scale) && scale > 1e-9) scales.push(scale);
+    }
+    for (const scale of scales) {
+      const used = new Set<string>();
+      let hits = 0;
+      let error = 0;
+      for (const node of nodes) {
+        let bestItem: GeometryItem | null = null;
+        let bestDelta = Number.POSITIVE_INFINITY;
+        for (const item of items) {
+          if (used.has(item.id) || item.type !== node.type) continue;
+          const delta = Math.abs(item.length - node.length * scale);
+          if (delta <= tolerance && delta < bestDelta) {
+            bestItem = item;
+            bestDelta = delta;
+          }
+        }
+        if (bestItem) {
+          used.add(bestItem.id);
+          hits++;
+          error += bestDelta;
+        }
+      }
+      if (hits !== nodes.length) continue;
+      if (!best || hits > best.hits || (hits === best.hits && error < best.error)) {
+        best = { pattern, hits, error };
+      }
+    }
+  }
+  return best?.pattern ?? null;
+}
+
+function geometryEndpointsTouch(a: GeometryItem, b: GeometryItem, tolerance: number): boolean {
+  const ap = endpointsOf(a);
+  const bp = endpointsOf(b);
+  return ap.some((p) => bp.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= Math.max(tolerance, 0.05)));
+}
+
+/** 长度改变或保存记录没有可靠长度时，按图元类型和端点拓扑寻找子图。 */
+function findPatternByTopologySubset(
+  patterns: StoredPattern[],
+  items: GeometryItem[],
+  tolerance: number,
+): StoredPattern | null {
+  for (const pattern of patterns) {
+    const essentialIds = new Set(pattern.groups.flatMap((group) => group.geometryIds));
+    const nodes = pattern.groups.length > 0
+      ? pattern.nodes.filter((node) => essentialIds.has(node.id))
+      : pattern.nodes;
+    if (nodes.length === 0 || nodes.length > items.length) continue;
+
+    // 当前案例是 n2：保存的是两条相连线段，当前选择可以包含额外的圆弧/线段。
+    if (nodes.length === 2) {
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const pair = [items[i], items[j]];
+          if (!geometryEndpointsTouch(pair[0], pair[1], tolerance)) continue;
+          const types = pair.map((item) => item.type).sort().join("|");
+          const expected = nodes.map((node) => node.type).sort().join("|");
+          if (types === expected) return pattern;
+        }
+      }
+      continue;
+    }
+
+    const available = items.filter((item) => nodes.some((node) => node.type === item.type));
+    if (available.length >= nodes.length) {
+      const currentTypes = available.map((item) => item.type).sort().slice(0, nodes.length).join("|");
+      const expectedTypes = nodes.map((node) => node.type).sort().join("|");
+      if (currentTypes === expectedTypes) return pattern;
+    }
+  }
+  return null;
 }
 
 /**
@@ -554,6 +664,16 @@ function computeLengthIdMap(
     if (best) {
       idMap.set(node.id, best.id);
       usedNew.add(best.id);
+    }
+  }
+  // 记录图案可能是拓扑模板：尺寸变化后长度不再相等时，不能让整个图案
+  // 因为长度映射为空而无法应用。剩余节点按几何类型补配，保持旧记录兼容。
+  for (const node of pattern.nodes) {
+    if (idMap.has(node.id)) continue;
+    const fallback = items.find((it) => !usedNew.has(it.id) && it.type === node.type);
+    if (fallback) {
+      idMap.set(node.id, fallback.id);
+      usedNew.add(fallback.id);
     }
   }
   return idMap;
@@ -1252,53 +1372,29 @@ export default function CadAnnotationPage() {
           : null) ??
         null;
       let matchedByLength = false;
-      if (!found && dimensionAnnotations.length === 0 && patternsRef.current.length > 0) {
-        // 无标注（多半是为"应用"而识别）：按"有标注线条"长度子集兜底匹配——
-        // 记录里标注组引用的线条必须在场（可多选无关线），其余线条缺失不影响命中
-        let best: StoredPattern | null = null;
-        let bestCount = 0;
-        for (const p of patternsRef.current) {
-          if (p.nodes.length === 0) continue;
-          // 有标注的线条 = 各标注组引用的图元；纯几何记录则用全部节点
-          const essentialIds = new Set<string>();
-          for (const g of p.groups) {
-            for (const id of g.geometryIds) essentialIds.add(id);
-          }
-          const essentialNodes =
-            p.groups.length > 0
-              ? p.nodes.filter((n) => essentialIds.has(n.id))
-              : p.nodes;
-          if (essentialNodes.length === 0) continue;
-          const used = new Set<string>();
-          let hits = 0;
-          for (const node of essentialNodes) {
-            let ok = false;
-            for (const it of items) {
-              if (used.has(it.id)) continue;
-              if (Math.abs(it.length - node.length) <= matchTolerance) {
-                used.add(it.id);
-                ok = true;
-                break;
-              }
-            }
-            if (ok) hits++;
-          }
-          console.info("[cad-geometry] 长度匹配候选", {
-            signature: p.signature,
-            essentialNodes: essentialNodes.map((n) => ({ id: n.id, length: n.length })),
-            currentItems: items.map((it) => ({ id: it.id, length: it.length })),
-            hits,
-            required: essentialNodes.length,
-            tolerance: matchTolerance,
-          });
-          if (hits === essentialNodes.length && hits > bestCount) {
-            best = p;
-            bestCount = hits;
-          }
-        }
+      if (!found && patternsRef.current.length > 0) {
+        // 当前选择可同时包含真实尺寸标注和额外线条，按有标注图元寻找子集。
+        const best =
+          findPatternBySubset(patternsRef.current, items, matchTolerance) ??
+          findPatternByTopologySubset(patternsRef.current, items, matchTolerance);
         if (best) {
           found = best;
           matchedByLength = true;
+          console.info("[cad-geometry] 子集长度匹配", {
+            signature: best.signature,
+            currentItems: items.map((it) => ({ id: it.id, type: it.type, length: it.length })),
+            tolerance: matchTolerance,
+          });
+        } else {
+          console.info("[cad-geometry] 子图匹配失败", {
+            saved: patternsRef.current.map((p) => ({
+              signature: p.signature,
+              nodes: p.nodes.map((n) => ({ id: n.id, type: n.type, length: n.length })),
+              groups: p.groups.map((g) => ({ text: g.text, geometryIds: g.geometryIds })),
+            })),
+            current: items.map((it) => ({ id: it.id, type: it.type, length: it.length })),
+            tolerance: matchTolerance,
+          });
         }
       }
       console.info("[cad-geometry] 匹配结论", {

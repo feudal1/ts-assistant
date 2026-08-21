@@ -499,6 +499,7 @@ async function ensureParentDir(filePath: string): Promise<void> {
 
 const APP_CACHE_SUBDIR = "app-cache";
 const YESTERDAY_REVIEW_DAILY_POPUP_KEY = "yesterday_review_daily_popup_last_date_v2";
+const YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY = "yesterday_review_daily_popup_enabled_v1";
 
 function appCacheFilePath(key: string): string {
   const safe = key.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 180) || "key";
@@ -2023,6 +2024,7 @@ function normalizeGitPushScheduleHistory(raw: unknown): GitPushScheduleRunLog[] 
       timestamp: o.timestamp,
       success: o.success === true,
       message: o.message,
+      operation: o.operation === "pull" ? "pull" : "push",
       scheduled: o.scheduled === true,
       output: typeof o.output === "string" ? o.output : undefined,
     });
@@ -2137,6 +2139,7 @@ async function runScheduledGitPush(): Promise<void> {
     timestamp: startedAt,
     success: result.success,
     message: result.message,
+    operation: "push",
     scheduled: true,
     output: result.output,
   });
@@ -2180,6 +2183,7 @@ async function triggerGitPushNowFromUi(
     timestamp: startedAt,
     success: result.success,
     message: result.message,
+    operation: "push",
     scheduled: false,
     output: result.output,
   });
@@ -2257,14 +2261,31 @@ async function triggerGitPullNowFromUi(): Promise<ShellRunResult> {
     };
   }
   gitPullRunning = true;
+  const startedAt = Date.now();
+  let result: ShellRunResult;
   try {
-    return await runGitPull(resolveRepoRoot());
+    result = await runGitPull(resolveRepoRoot());
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    return { success: false, message };
+    result = { success: false, message };
   } finally {
     gitPullRunning = false;
   }
+  appendGitPushHistory({
+    timestamp: startedAt,
+    success: result.success,
+    message: result.message,
+    operation: "pull",
+    scheduled: false,
+    output: result.output,
+  });
+  try {
+    await persistGitPushScheduleState();
+  } catch {
+    // 日志持久化失败不影响 pull 结果
+  }
+  broadcastGitPushScheduleChanged();
+  return result;
 }
 
 async function updateGitPushScheduleConfig(
@@ -2812,6 +2833,15 @@ function localDateKey(now = new Date()): string {
 
 /** 主进程每日只打开一次；提醒状态不依赖渲染端 localStorage。 */
 async function openDailyYesterdayReviewIfNeeded(): Promise<void> {
+  const enabledPath = appCacheFilePath(YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY);
+  let enabled = "";
+  try {
+    enabled = (await fs.readFile(enabledPath, "utf8")).trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (enabled !== "1") return;
+
   const today = localDateKey();
   const cachePath = appCacheFilePath(YESTERDAY_REVIEW_DAILY_POPUP_KEY);
   let last = "";
