@@ -13,6 +13,9 @@ export type GeometryItem = {
   id: string;
   type: "line" | "arc" | string;
   length: number;
+  /** 当前拓扑节点特征；用于尺寸变化后仍稳定地映射记录节点。 */
+  degree?: number;
+  wlColor?: string;
   annotation?: string;
   annotations?: {
     id: string;
@@ -232,11 +235,21 @@ function parsePayload(raw: string | undefined): {
       annotations?: unknown[];
       pattern?: unknown;
     };
-    return {
-      items: normalizeItems(parsed.items),
-      annotations: normalizeAnnotations(parsed.annotations),
-      pattern: normalizePattern(parsed.pattern),
-    };
+    const items = normalizeItems(parsed.items);
+    const pattern = normalizePattern(parsed.pattern);
+    // CAD 返回的 pattern.nodes 带有当前节点的 WL/度数特征，补回到 items，
+    // 让记录节点在长度变化时仍按拓扑身份配对，而不是按句柄或任意同类型线段配对。
+    if (pattern) {
+      const byId = new Map(pattern.nodes.map((node) => [node.id, node]));
+      for (const item of items) {
+        const node = byId.get(item.id);
+        if (node) {
+          item.degree = node.degree;
+          item.wlColor = node.wlColor;
+        }
+      }
+    }
+    return { items, annotations: normalizeAnnotations(parsed.annotations), pattern };
   } catch {
     return { items: [], annotations: [], pattern: null };
   }
@@ -253,6 +266,8 @@ function normalizeItems(raw: unknown): GeometryItem[] {
       id: o.id,
       type: typeof o.type === "string" ? o.type : "unknown",
       length,
+      degree: Number.isFinite(Number(o.degree)) ? Number(o.degree) : undefined,
+      wlColor: typeof o.wlColor === "string" ? o.wlColor : undefined,
       annotation: typeof o.annotation === "string" ? o.annotation : undefined,
       annotations: Array.isArray(o.annotations)
         ? o.annotations.flatMap((a) => {
@@ -652,7 +667,25 @@ function computeLengthIdMap(
   );
   const idMap = new Map<string, string>();
   const usedNew = new Set<string>();
+  // 优先使用拓扑节点特征映射。旧逻辑仅按长度并在最后按类型补配，
+  // 当同一图案的尺寸发生变化时会把相邻线段互换，进而导致标注落点/测量值偏移。
   for (const node of pattern.nodes) {
+    if (!node.id) continue;
+    const candidates = items.filter((it) =>
+      !usedNew.has(it.id) &&
+      it.type === node.type &&
+      (typeof it.degree !== "number" || it.degree === node.degree) &&
+      (!node.wlColor || !it.wlColor || it.wlColor === node.wlColor),
+    );
+    if (candidates.length === 0) continue;
+    const best = candidates.reduce((a, b) =>
+      Math.abs(a.length - node.length * scale) <= Math.abs(b.length - node.length * scale) ? a : b,
+    );
+    idMap.set(node.id, best.id);
+    usedNew.add(best.id);
+  }
+  for (const node of pattern.nodes) {
+    if (idMap.has(node.id)) continue;
     if (!node.id) continue;
     let best: GeometryItem | null = null;
     for (const it of items) {
@@ -1129,7 +1162,16 @@ export default function CadAnnotationPage() {
       if (newIds.length === 0) continue;
       // 记录不存尺寸值：按 kind 从当前几何重算（长度/间距/半径/角度/总长…）
       const target = groupTargetValue(items, g, newIds, scale);
-      const dim = groups.find(
+      const newIdSet = new Set(newIds);
+      // 当前 CAD 标注的测量值才是事实来源。先按当前读取到的几何关联配对，
+      // 再用数值做兼容回退；否则历史 15.5/20 等值会把当前拓扑标注错配。
+      const dim = groups.find((a) =>
+        a.source === "dimension" &&
+        !usedDims.has(a.id) &&
+        a.geometryIds.length > 0 &&
+        a.geometryIds.length === newIds.length &&
+        a.geometryIds.every((id) => newIdSet.has(id)),
+      ) ?? groups.find(
         (a) => a.source === "dimension" && !usedDims.has(a.id) && Math.abs(a.measurement - target) <= matchTol,
       );
       if (dim) {
@@ -1212,8 +1254,11 @@ export default function CadAnnotationPage() {
       const target = groupTargetValue(currentItems, g, newIds, scale);
       // 仅当当前图面已有真实尺寸（本次尺寸，含折叠了已有标注的推导组）时才跳过创建；
       // 几何推导候选不在图面上，应用时应创建为真实标注
+      const newIdSet = new Set(newIds);
       const existing = currentAnnotations.some(
-        (a) => a.source === "dimension" && Math.abs(a.measurement - target) <= matchTolerance,
+        (a) => a.source === "dimension" &&
+          ((a.geometryIds.length === newIds.length && a.geometryIds.every((id) => newIdSet.has(id))) ||
+            Math.abs(a.measurement - target) <= matchTolerance),
       );
       if (existing) continue;
 
