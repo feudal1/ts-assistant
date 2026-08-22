@@ -857,6 +857,15 @@ function endpointsOf(item: GeometryItem): number[][] {
   return pts;
 }
 
+function definitionPointsMatch(a: number[][] | undefined, b: number[][] | undefined, tolerance: number): boolean {
+  if (!a || !b || a.length < 2 || b.length < 2 || a.length !== b.length) return false;
+  const tol = Math.max(0.05, tolerance * 3);
+  return a.every((pa, i) => {
+    const pb = b[i];
+    return Array.isArray(pb) && Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) <= tol;
+  });
+}
+
 /** 线段单位方向；非线段返回 null。 */
 function lineDirection(item: GeometryItem): [number, number] | null {
   if (!Array.isArray(item.start) || !Array.isArray(item.end)) return null;
@@ -991,6 +1000,34 @@ function groupTargetValue(
   if (g.kind) return computeGroupMeasurement(items, geometryIds, g.kind);
   if (typeof g.measurement === "number") return g.measurement * scale;
   return computeGroupMeasurement(items, geometryIds, undefined);
+}
+
+/** 旧记录没有 kind 时，从记录时的几何关系推断尺寸类型，再按当前几何重算。 */
+function legacyGroupTargetValue(
+  items: GeometryItem[],
+  g: StoredGroup,
+  geometryIds: string[],
+  scale: number,
+  found: StoredPattern,
+): number {
+  if (g.kind || typeof g.measurement !== "number") {
+    return groupTargetValue(items, g, geometryIds, scale);
+  }
+  const recorded = patternPreviewData(found).items;
+  const recordedIds = new Set(g.geometryIds);
+  const sourceIds = recorded.filter((it) => recordedIds.has(it.id)).map((it) => it.id);
+  const candidates = [undefined, "distance", "span", "angle", "sum", "radius", "diameter"];
+  let bestKind: string | undefined;
+  let bestError = Number.POSITIVE_INFINITY;
+  for (const kind of candidates) {
+    const value = computeGroupMeasurement(recorded, sourceIds, kind);
+    const error = Math.abs(value - g.measurement);
+    if (error < bestError) {
+      bestError = error;
+      bestKind = kind;
+    }
+  }
+  return computeGroupMeasurement(items, geometryIds, bestKind);
 }
 
 export default function CadAnnotationPage() {
@@ -1161,8 +1198,9 @@ export default function CadAnnotationPage() {
         .filter((x): x is string => Boolean(x));
       if (newIds.length === 0) continue;
       // 记录不存尺寸值：按 kind 从当前几何重算（长度/间距/半径/角度/总长…）
-      const target = groupTargetValue(items, g, newIds, scale);
+      const target = legacyGroupTargetValue(items, g, newIds, scale, found);
       const newIdSet = new Set(newIds);
+      const currentDefPoints = resolveAnchorsFromSpecs(g.anchorSpecs, idMap, items);
       // 当前 CAD 标注的测量值才是事实来源。先按当前读取到的几何关联配对，
       // 再用数值做兼容回退；否则历史 15.5/20 等值会把当前拓扑标注错配。
       const dim = groups.find((a) =>
@@ -1171,6 +1209,10 @@ export default function CadAnnotationPage() {
         a.geometryIds.length > 0 &&
         a.geometryIds.length === newIds.length &&
         a.geometryIds.every((id) => newIdSet.has(id)),
+      ) ?? groups.find((a) =>
+        a.source === "dimension" &&
+        !usedDims.has(a.id) &&
+        definitionPointsMatch(a.defPoints, currentDefPoints ?? undefined, matchTol),
       ) ?? groups.find(
         (a) => a.source === "dimension" && !usedDims.has(a.id) && Math.abs(a.measurement - target) <= matchTol,
       );
@@ -1251,7 +1293,7 @@ export default function CadAnnotationPage() {
         .map((id) => idMap.get(id))
         .filter((x): x is string => Boolean(x));
       if (newIds.length === 0) continue;
-      const target = groupTargetValue(currentItems, g, newIds, scale);
+      const target = legacyGroupTargetValue(currentItems, g, newIds, scale, found);
       // 仅当当前图面已有真实尺寸（本次尺寸，含折叠了已有标注的推导组）时才跳过创建；
       // 几何推导候选不在图面上，应用时应创建为真实标注
       const newIdSet = new Set(newIds);
@@ -1472,7 +1514,7 @@ export default function CadAnnotationPage() {
         const displayGroups = groups.map((g) => {
           const base = { ...g };
           if (g.source === "recalled") {
-            const value = groupTargetValue(items, g, g.geometryIds, recallScale);
+            const value = legacyGroupTargetValue(items, g, g.geometryIds, recallScale, found);
             base.measurement = value;
             base.text = recomputeText(g.kind, value, g.text);
           }

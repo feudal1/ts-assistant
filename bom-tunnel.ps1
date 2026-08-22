@@ -31,6 +31,14 @@ try {
 
 Set-Location -LiteralPath $PSScriptRoot
 
+# 只有在工作项目助手中注册为「内网穿透机」的电脑才允许启动隧道。
+# 源代码机/拷贝机即使误启动脚本，也不会占用隧道或使用本机的穿透凭据。
+$tunnelMachineMarker = Join-Path -Path $PSScriptRoot -ChildPath "tunnel-machine.enabled"
+if (-not (Test-Path -LiteralPath $tunnelMachineMarker)) {
+    Write-Host "[bom-tunnel] 当前电脑未注册为内网穿透机，跳过启动。" -ForegroundColor DarkGray
+    return
+}
+
 $forceLock = $args -contains "--force"
 $kickRequested = $args -contains "--kick"
 

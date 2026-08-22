@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";
-import { existsSync, promises as fs, readFileSync } from "node:fs";
+import { existsSync, promises as fs, readFileSync, watch as fsWatch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -80,9 +80,8 @@ import {
   reconnectBomTunnel,
 } from "./bomTunnelControl.mjs";
 
-// Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载。
+// Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载其它运行配置。
 // 使用项目根绝对路径，避免从其它 cwd 启动 `node server/chat-proxy.mjs` 时读到错误的 .env / 仍用旧进程环境。
-// override：机器环境变量里若已有 DEEPSEEK_API_KEY，默认 dotenv 不会覆盖，会导致「改了 .env.local 仍用旧 key」。
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 dotenv.config({ path: path.join(PROJECT_ROOT, ".env.local"), override: true });
@@ -93,6 +92,85 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 8787);
 /** 监听地址；0.0.0.0 表示局域网可访问 chat-proxy */
 const HOST = (process.env.HOST || "0.0.0.0").trim() || "0.0.0.0";
+
+const codeSyncSubscribers = new Set();
+let codeSyncWatcher = null;
+let codeSyncWatchedRoot = "";
+let codeSyncWatchTimer = null;
+
+async function readCodeSyncServerConfig() {
+  try {
+    let raw;
+    try {
+      raw = await fs.readFile(path.join(PROJECT_ROOT, "code-sync-relay.json"), "utf8");
+    } catch {
+      raw = await fs.readFile(path.join(PROJECT_ROOT, "code-sync-server.json"), "utf8");
+    }
+    const cfg = JSON.parse(raw);
+    return {
+      root: path.resolve(String(cfg.root || "")),
+      projectId: String(cfg.projectId || "work-project"),
+      token: String(cfg.token || ""),
+    };
+  } catch {
+    const root = String(process.env.CODE_SYNC_RELAY_ROOT || "").trim();
+    const token = String(process.env.CODE_SYNC_RELAY_TOKEN || "").trim();
+    return root
+      ? { root: path.resolve(root), projectId: String(process.env.CODE_SYNC_PROJECT_ID || "work-project"), token }
+      : null;
+  }
+}
+
+function codeSyncAuthorized(req, cfg, projectId) {
+  const auth = String(req.headers.authorization || "");
+  return Boolean(cfg && projectId === cfg.projectId && (!cfg.token || auth === `Bearer ${cfg.token}`));
+}
+
+function publishCodeSyncEvent() {
+  for (const res of codeSyncSubscribers) {
+    if (res.writableEnded) { codeSyncSubscribers.delete(res); continue; }
+    res.write(`event: changed\ndata: {"at":${Date.now()}}\n\n`);
+  }
+}
+
+async function ensureCodeSyncWatcher(cfg) {
+  if (!cfg?.root || !existsSync(cfg.root) || codeSyncWatchedRoot === cfg.root) return;
+  codeSyncWatcher?.close();
+  codeSyncWatchedRoot = cfg.root;
+  try {
+    codeSyncWatcher = fsWatch(cfg.root, { recursive: true }, () => {
+      if (codeSyncWatchTimer) clearTimeout(codeSyncWatchTimer);
+      codeSyncWatchTimer = setTimeout(() => {
+        codeSyncWatchTimer = null;
+        publishCodeSyncEvent();
+      }, 500);
+    });
+    codeSyncWatcher.on("error", () => { codeSyncWatchedRoot = ""; });
+  } catch {
+    codeSyncWatchedRoot = "";
+  }
+}
+
+const CODE_SYNC_IGNORED = new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
+async function listCodeSyncFiles(root, current = root, out = []) {
+  for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+    if (CODE_SYNC_IGNORED.has(entry.name)) continue;
+    const full = path.join(current, entry.name);
+    if (entry.isDirectory()) await listCodeSyncFiles(root, full, out);
+    else if (entry.isFile()) {
+      const stat = await fs.stat(full);
+      out.push({ path: path.relative(root, full).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs });
+    }
+  }
+  return out;
+}
+
+function resolveCodeSyncFile(root, relativePath) {
+  const rel = String(relativePath || "").replace(/\\/g, "/");
+  const full = path.resolve(root, ...rel.split("/"));
+  if (!rel || rel.includes("..") || path.isAbsolute(rel) || !full.startsWith(`${root}${path.sep}`)) return null;
+  return full;
+}
 
 function readAppPackageVersion() {
   try {
@@ -119,10 +197,20 @@ const CAXA_BRIDGE_URL = (
 const CAD_BRIDGE_URL = (
   process.env.CAD_BRIDGE_URL || "http://127.0.0.1:8792"
 ).replace(/\/$/, "");
-const DEEPSEEK_API_KEY = (process.env.DEEPSEEK_API_KEY || "").trim();
+// DeepSeek Key 由网页设置写入本机文件，不读取 DEEPSEEK_API_KEY 环境变量。
+const DEEPSEEK_CONFIG_PATH = path.join(PROJECT_ROOT, ".local", "deepseek-config.json");
+function readDeepSeekApiKey() {
+  try {
+    const config = JSON.parse(readFileSync(DEEPSEEK_CONFIG_PATH, "utf8"));
+    return String(config?.apiKey || "").trim();
+  } catch {
+    return "";
+  }
+}
+let DEEPSEEK_API_KEY = readDeepSeekApiKey();
 if (DEEPSEEK_API_KEY) {
   console.log(
-    `[chat-proxy] cwd=${process.cwd()} loaded DEEPSEEK_API_KEY suffix=${DEEPSEEK_API_KEY.slice(-4)} len=${DEEPSEEK_API_KEY.length}`,
+    `[chat-proxy] loaded DeepSeek API key suffix=${DEEPSEEK_API_KEY.slice(-4)} len=${DEEPSEEK_API_KEY.length}`,
   );
 }
 const _aliVk = (
@@ -1532,6 +1620,7 @@ const AGENT_TOOLS_SYSTEM_BLOCK = [
   "- sw_set_part_material：打开 .sldprt 设置材质。201/SUS201 写设计树 sus201 并同步「材料」属性；其它如 SUS 2.00 直接写「材料」。",
   "- sw_set_part_quantity：打开 .sldprt 写入自定义属性「数量」（至少 1 件）。",
   "- sw_read_part_drawing_dimensions：读取出图尺寸历史 SQLite（含 materialDisplay 材质、thicknessMm 板厚、isStainless）。参数 search 可选（零件名关键字）。遇到整数板厚/板厚不匹配弹窗时，应先 search 类似零件名，看历史记录是否多为不锈钢再给用户结论。",
+  "- cad_convert_dwg_version：【DWG 降版】对附件中的 .dwg 调用 AutoCAD 另存为低版本。sourcePath 必填；targetVersion 可选，省略默认 2018；不得覆盖源文件。需 CAD 桥 8792 可用。",
   "- cad_execute_command：执行 AutoCAD cad_plugin 命令（commandName 如 mergedwg、open_dwg、copyfile）。mergedwg 可选 folderPath、outputPath（另存合并结果）；open_dwg 用 documentPath。需 CAD 桥 8792 可用。",
   "- calc_sync_belt_teeth：同步带节线长与实际齿数。四参数 pitchMm（节距）、drivingTeeth（主动轮齿数）、drivenTeeth（从动轮齿数）、centerDistanceMm（中心距）；也可用 specification（如 5M）代替 pitchMm。默认规格 5M、主从动轮各 20。用户问「5M 中心距 640 多少齿」时优先调用。",
   "",
@@ -1967,6 +2056,23 @@ const AGENT_TOOLS = [
           },
         },
         required: ["documentPath", "paintColor"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "cad_convert_dwg_version",
+      description:
+        "调用 AutoCAD 将附件中的高版本 DWG 另存为低版本 DWG。用户只说转低版本时默认 2018；不会覆盖源文件。",
+      parameters: {
+        type: "object",
+        properties: {
+          sourcePath: { type: "string", description: "源 DWG 绝对路径，优先使用用户消息中的【附件路径】" },
+          targetVersion: { type: "string", description: "目标版本：2000、2004、2007、2010、2013、2018、2021、2024；可省略，默认 2018" },
+          outputPath: { type: "string", description: "可选，输出 DWG 绝对路径；省略时自动生成 *_R版本.dwg" },
+        },
+        required: ["sourcePath"],
       },
     },
   },
@@ -4050,6 +4156,44 @@ async function executeReActTool(name, argsRaw, toolProgress) {
     };
   }
 
+  if (name === "cad_convert_dwg_version") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return { toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }), sideEffects };
+    }
+    const sourcePath = typeof parsed.sourcePath === "string" ? parsed.sourcePath.trim() : "";
+    if (!sourcePath) {
+      return { toolContent: JSON.stringify({ ok: false, error: "sourcePath 不能为空" }), sideEffects };
+    }
+    const body = {
+      action: "convert_dwg_version",
+      sourcePath,
+      documentPath: sourcePath,
+      ...(typeof parsed.targetVersion === "string" && parsed.targetVersion.trim()
+        ? { targetVersion: parsed.targetVersion.trim() }
+        : {}),
+      ...(typeof parsed.outputPath === "string" && parsed.outputPath.trim()
+        ? { outputPath: parsed.outputPath.trim() }
+        : {}),
+    };
+    try {
+      const bridgeRes = await postCadBridge(body, 600_000);
+      if (typeof bridgeRes?.outputPath === "string" && bridgeRes.outputPath.trim()) {
+        sideEffects.chatArtifacts.push({
+          path: bridgeRes.outputPath.trim(),
+          label: path.basename(bridgeRes.outputPath.trim()),
+          kind: "dwg",
+        });
+      }
+      return { toolContent: JSON.stringify(bridgeRes), sideEffects };
+    } catch (err) {
+      return {
+        toolContent: JSON.stringify({ ok: false, success: false, message: err instanceof Error ? err.message : String(err) }),
+        sideEffects,
+      };
+    }
+  }
+
   if (name === "cad_execute_command") {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
@@ -4382,6 +4526,143 @@ const server = createServer(async (req, res) => {
       res.end(body);
     } catch (error) {
       json(res, 502, { message: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
+
+  const codeSyncPath = String(req.url || "").split(/[?#]/)[0];
+  if (codeSyncPath === "/api/code-sync/events" || codeSyncPath === "/api/code-sync/manifest" || codeSyncPath === "/api/code-sync/file" || codeSyncPath === "/api/code-sync/agent/file") {
+    const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+    const projectId = requestUrl.searchParams.get("projectId") || "";
+    const cfg = await readCodeSyncServerConfig();
+    if (!codeSyncAuthorized(req, cfg, projectId)) {
+      json(res, 401, { success: false, message: "代码同步鉴权失败" });
+      return;
+    }
+    await ensureCodeSyncWatcher(cfg);
+    if (codeSyncPath === "/api/code-sync/events") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+      });
+      res.write(`retry: 3000\ndata: {"at":${Date.now()}}\n\n`);
+      codeSyncSubscribers.add(res);
+      req.on("close", () => codeSyncSubscribers.delete(res));
+      return;
+    }
+    if (codeSyncPath === "/api/code-sync/manifest") {
+      try {
+        json(res, 200, { success: true, projectId: cfg.projectId, files: await listCodeSyncFiles(cfg.root) });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (codeSyncPath === "/api/code-sync/agent/file") {
+      const fullPath = resolveCodeSyncFile(cfg.root, requestUrl.searchParams.get("path"));
+      if (!fullPath) {
+        json(res, 400, { success: false, message: "文件路径无效" });
+        return;
+      }
+      try {
+        await fs.mkdir(path.dirname(fullPath), { recursive: true });
+        const body = await readRawBody(req);
+        await fs.writeFile(fullPath, body);
+        const mtimeMs = Number(requestUrl.searchParams.get("mtimeMs"));
+        if (Number.isFinite(mtimeMs)) await fs.utimes(fullPath, new Date(), new Date(mtimeMs));
+        publishCodeSyncEvent();
+        json(res, 200, { success: true, size: body.length });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    const fullPath = resolveCodeSyncFile(cfg.root, requestUrl.searchParams.get("path"));
+    if (!fullPath) {
+      json(res, 400, { success: false, message: "文件路径无效" });
+      return;
+    }
+    try {
+      const stat = await fs.stat(fullPath);
+      if (!stat.isFile()) throw new Error("不是文件");
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(stat.size),
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+      });
+      res.end(await fs.readFile(fullPath));
+    } catch (err) {
+      json(res, 404, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && codeSyncPath === "/api/code-sync/status") {
+    const cfg = await readCodeSyncServerConfig();
+    const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+    if (!codeSyncAuthorized(req, cfg, requestUrl.searchParams.get("projectId") || "")) {
+      json(res, 401, { success: false, message: "代码同步鉴权失败" });
+      return;
+    }
+    const tunnel = await getBomTunnelStatus(PROJECT_ROOT);
+    json(res, 200, { success: true, tunnel });
+    return;
+  }
+
+  if (req.method === "POST" && codeSyncPath === "/api/code-sync/control") {
+    const cfg = await readCodeSyncServerConfig();
+    const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+    if (!codeSyncAuthorized(req, cfg, requestUrl.searchParams.get("projectId") || "")) {
+      json(res, 401, { success: false, message: "代码同步鉴权失败" });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      if (body?.action !== "tunnel-status" && body?.action !== "tunnel-reconnect") {
+        json(res, 400, { success: false, message: "只允许 tunnel-status / tunnel-reconnect" });
+        return;
+      }
+      if (body.action === "tunnel-status") {
+        json(res, 200, { success: true, tunnel: await getBomTunnelStatus(PROJECT_ROOT) });
+        return;
+      }
+      const result = await reconnectBomTunnel(PROJECT_ROOT);
+      json(res, result.ok ? 200 : 502, result);
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if ((req.method === "GET" || req.method === "PUT") && req.url === "/api/chat-config") {
+    if (req.method === "GET") {
+      json(res, 200, {
+        success: true,
+        configured: Boolean(DEEPSEEK_API_KEY),
+        masked: DEEPSEEK_API_KEY ? `********${DEEPSEEK_API_KEY.slice(-4)}` : "",
+      });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const apiKey = String(body?.apiKey || "").trim();
+      if (apiKey.length > 500) {
+        json(res, 400, { success: false, message: "DeepSeek API Key 格式无效" });
+        return;
+      }
+      await fs.mkdir(path.dirname(DEEPSEEK_CONFIG_PATH), { recursive: true });
+      await fs.writeFile(DEEPSEEK_CONFIG_PATH, JSON.stringify({ apiKey }, null, 2) + "\n", "utf8");
+      DEEPSEEK_API_KEY = apiKey;
+      json(res, 200, {
+        success: true,
+        configured: Boolean(apiKey),
+        masked: apiKey ? `********${apiKey.slice(-4)}` : "",
+      });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
     }
     return;
   }

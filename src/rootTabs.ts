@@ -26,6 +26,7 @@ export type RootTab =
   | "cadAnnotation"
   | "calculationCommands"
   | "imageVector"
+  | "deepseekSettings"
   | "about";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
@@ -57,6 +58,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "cadAnnotation",
   "calculationCommands",
   "about",
+  "deepseekSettings",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
@@ -87,6 +89,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   cadCommands: "CAD 命令",
   cadAnnotation: "CAD 几何标注",
   calculationCommands: "计算命令",
+  deepseekSettings: "DeepSeek 设置",
   about: "关于",
 };
 

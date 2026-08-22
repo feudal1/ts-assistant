@@ -3,7 +3,7 @@
  * 调用时用 `name`（如 cross_center）作为 POST 的 action，不再走 CRX 命令名 execute_command。
  */
 
-import type { CaxaCommandBridgeResult } from "./electronApiTypes";
+import type { CaxaCommandBridgePayload, CaxaCommandBridgeResult } from "./electronApiTypes";
 import { caxaBridgeRequest } from "./caxaMcpClient";
 
 export const CAXA_COMMANDS_MRU_CACHE_KEY = "caxa-commands-mru-v1";
@@ -67,7 +67,7 @@ export async function executeCaxaBridgeApi(
   apiAction: string,
   options?: ExecuteCaxaApiOptions,
 ): Promise<CaxaCommandBridgeResult> {
-  const body: Record<string, unknown> = {
+  const body: CaxaCommandBridgePayload = {
     action: apiAction.trim(),
   };
   if (options?.objectIds?.length) {

@@ -3,7 +3,7 @@ import { getElectronApi, isElectron } from "./electronApi";
 import type { CodeSyncConfig, CodeSyncStatus } from "./electronApiTypes";
 
 const EMPTY_STATUS: CodeSyncStatus = {
-  config: { role: "source", localPath: "", peerPath: "", enabled: false },
+  config: { role: "source", tunnelMachine: false, localPath: "", peerUrl: "", projectId: "work-project", token: "", enabled: false },
   running: false,
   lastRunAt: null,
   lastSuccess: null,
@@ -41,7 +41,12 @@ export default function CodeSyncHeaderButton() {
   }, []);
 
   const register = useCallback(async (role: CodeSyncConfig["role"]) => {
-    await update({ role, enabled: true });
+    await update({ role, tunnelMachine: false, enabled: true });
+    setOpen(true);
+  }, [update]);
+
+  const registerTunnelMachine = useCallback(async () => {
+    await update({ tunnelMachine: true });
     setOpen(true);
   }, [update]);
 
@@ -79,11 +84,12 @@ export default function CodeSyncHeaderButton() {
           <strong>代码自动同步</strong>
           <div className="code-sync-header-role">当前角色：{cfg.role === "source" ? "源代码机（上传）" : "拷贝机（下载）"}</div>
           <label>本机目录<input value={cfg.localPath} placeholder="例如 E:\\code\\code" onChange={(e) => void update({ localPath: e.target.value })} /></label>
-          <label>对端目录<input value={cfg.peerPath} placeholder="例如 \\\\测试机\\共享目录\\code" onChange={(e) => void update({ peerPath: e.target.value })} /></label>
           <div className="code-sync-header-actions">
             <button type="button" onClick={() => void register("source")}>注册源代码机</button>
             <button type="button" onClick={() => void register("copy")}>注册拷贝机</button>
+            <button type="button" onClick={() => void registerTunnelMachine()}>注册内网穿透机</button>
           </div>
+          <div className="code-sync-header-status">内网穿透机：{cfg.tunnelMachine ? "已注册，本机允许启动隧道" : "未注册，本机不启动隧道"}</div>
           <label className="code-sync-header-check">
             <input type="checkbox" checked={cfg.enabled} onChange={(e) => void update({ enabled: e.target.checked })} />
             保存后自动同步

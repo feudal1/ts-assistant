@@ -25,6 +25,9 @@ mefrp-next.json
 mefrp-next.toml
 mefrp-next.ini
 cloudflared-app.log
+code-sync-server.json
+code-sync-relay.json
+tunnel-machine.enabled
 dev-stdout.log
 dev-stderr.log
 
