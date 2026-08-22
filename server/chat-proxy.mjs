@@ -4604,8 +4604,6 @@ const server = createServer(async (req, res) => {
         await fs.mkdir(path.dirname(fullPath), { recursive: true });
         const body = await readRawBody(req);
         await fs.writeFile(fullPath, body);
-        const mtimeMs = Number(requestUrl.searchParams.get("mtimeMs"));
-        if (Number.isFinite(mtimeMs)) await fs.utimes(fullPath, new Date(), new Date(mtimeMs));
         publishCodeSyncEvent();
         json(res, 200, { success: true, size: body.length });
       } catch (err) {
