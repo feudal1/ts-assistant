@@ -2442,12 +2442,23 @@ async function resolveCodeSyncTunnelGistId(): Promise<string> {
   // 与 t.ps1 共用 bom-tunnel.config.json，避免 Electron 继续读另一套写死的 Gist。
   try {
     const raw = await fs.readFile(path.join(resolveRepoRoot(), "my_typescript", "bom-tunnel.config.json"), "utf8");
-    const cfg = JSON.parse(raw) as { gistId?: unknown };
+    const cfg = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw) as { gistId?: unknown };
     if (typeof cfg.gistId === "string" && /^[a-f0-9]{32}$/i.test(cfg.gistId.trim())) return cfg.gistId.trim();
   } catch {
     // 拷贝机可能没有隧道配置文件，继续使用兼容旧版本的默认 ID。
   }
   return CODE_SYNC_TUNNEL_GIST_ID;
+}
+
+async function resolveCodeSyncTunnelToken(): Promise<string> {
+  try {
+    const raw = await fs.readFile(path.join(resolveRepoRoot(), "my_typescript", "bom-tunnel.config.json"), "utf8");
+    const cfg = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw) as { githubToken?: unknown };
+    if (typeof cfg.githubToken === "string" && cfg.githubToken.trim()) return cfg.githubToken.trim();
+  } catch {
+    // 拷贝机可能没有隧道配置文件，使用未认证请求作为兜底。
+  }
+  return "";
 }
 
 function normalizeCodeSyncPeerUrl(raw: string): string {
@@ -2500,8 +2511,14 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
   const gistId = await resolveCodeSyncTunnelGistId();
   let gistRawUrl = "";
   try {
+    const token = await resolveCodeSyncTunnelToken();
+    const gistHeaders: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "work-project-flow-code-sync",
+    };
+    if (token) gistHeaders.Authorization = `Bearer ${token}`;
     const res = await fetch(`https://api.github.com/gists/${gistId}?t=${Date.now()}`, {
-      headers: { Accept: "application/vnd.github+json", "User-Agent": "work-project-flow-code-sync" },
+      headers: gistHeaders,
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) {
