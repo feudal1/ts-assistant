@@ -2421,7 +2421,7 @@ async function persistCodeSyncServerConfig(): Promise<void> {
     return;
   }
   await fs.writeFile(codeSyncServerConfigPath(), JSON.stringify({
-    root: path.resolve(cfg.localPath), projectId: cfg.projectId,
+    root: path.resolve(cfg.localPath), projectId: cfg.projectId, token: cfg.token,
   }, null, 2), "utf8");
 }
 
@@ -2457,19 +2457,22 @@ async function runCodeSync(): Promise<ShellRunResult> {
     broadcastCodeSyncChanged();
     try {
       const base = `${relayUrl}/api/code-sync`;
-      const headers: Record<string, string> = cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {};
       const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
-      const manifestRes = await fetch(`${base}/manifest?projectId=${encodeURIComponent(cfg.projectId)}`, { headers, signal: AbortSignal.timeout(30_000) });
+      const manifestRes = await fetch(`${base}/manifest`, { signal: AbortSignal.timeout(30_000) });
       const remoteManifest = await manifestRes.json() as { files?: Array<{ path: string; size: number; mtimeMs: number }> };
-      if (!manifestRes.ok) throw new Error(`API 服务器清单失败 HTTP ${manifestRes.status}`);
+      if (!manifestRes.ok) {
+        const detail = typeof (remoteManifest as { message?: unknown }).message === "string"
+          ? `：${(remoteManifest as { message: string }).message}` : "";
+        throw new Error(`API 服务器清单失败 HTTP ${manifestRes.status}${detail}`);
+      }
       const remote = new Map((remoteManifest.files ?? []).map((item) => [item.path, item]));
       let uploaded = 0;
       for (const item of localFiles) {
         const old = remote.get(item.path);
         if (old && old.size === item.size && Math.abs(old.mtimeMs - item.mtimeMs) < 1500) continue;
         const body = await fs.readFile(item.fullPath);
-        const result = await fetch(`${base}/agent/file?projectId=${encodeURIComponent(cfg.projectId)}&path=${encodeURIComponent(item.path)}&mtimeMs=${item.mtimeMs}`, {
-          method: "PUT", headers: { ...headers, "Content-Type": "application/octet-stream" }, body, signal: AbortSignal.timeout(120_000),
+        const result = await fetch(`${base}/agent/file?path=${encodeURIComponent(item.path)}&mtimeMs=${item.mtimeMs}`, {
+          method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body, signal: AbortSignal.timeout(120_000),
         });
         if (!result.ok) throw new Error(`上传 ${item.path} 失败 HTTP ${result.status}`);
         uploaded += 1;
@@ -2496,8 +2499,7 @@ async function runCodeSync(): Promise<ShellRunResult> {
   broadcastCodeSyncChanged();
   try {
     const base = `${relayUrl}/api/code-sync`;
-    const headers: Record<string, string> = cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {};
-    const manifestRes = await fetch(`${base}/manifest?projectId=${encodeURIComponent(cfg.projectId)}`, { headers, signal: AbortSignal.timeout(30_000) });
+    const manifestRes = await fetch(`${base}/manifest`, { signal: AbortSignal.timeout(30_000) });
     const manifest = await manifestRes.json() as { files?: Array<{ path: string; size: number; mtimeMs: number }> };
     if (!manifestRes.ok) throw new Error(`同步清单失败 HTTP ${manifestRes.status}`);
     const root = path.resolve(cfg.localPath);
@@ -2510,7 +2512,7 @@ async function runCodeSync(): Promise<ShellRunResult> {
       let same = false;
       try { const stat = await fs.stat(dest); same = stat.size === item.size && Math.abs(stat.mtimeMs - item.mtimeMs) < 1500; } catch { /* new */ }
       if (same) continue;
-      const fileRes = await fetch(`${base}/file?projectId=${encodeURIComponent(cfg.projectId)}&path=${encodeURIComponent(rel)}`, { headers, signal: AbortSignal.timeout(120_000) });
+      const fileRes = await fetch(`${base}/file?path=${encodeURIComponent(rel)}`, { signal: AbortSignal.timeout(120_000) });
       if (!fileRes.ok) throw new Error(`下载 ${rel} 失败 HTTP ${fileRes.status}`);
       await fs.mkdir(path.dirname(dest), { recursive: true });
       await fs.writeFile(dest, Buffer.from(await fileRes.arrayBuffer()));
@@ -2572,8 +2574,8 @@ async function connectCodeSyncEvents(): Promise<void> {
   const abort = new AbortController();
   codeSyncState.eventAbort = abort;
   try {
-    const res = await fetch(`${relayUrl}/api/code-sync/events?projectId=${encodeURIComponent(cfg.projectId)}`, {
-      headers: { ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}), Accept: "text/event-stream" }, signal: abort.signal,
+    const res = await fetch(`${relayUrl}/api/code-sync/events`, {
+      headers: { Accept: "text/event-stream" }, signal: abort.signal,
     });
     if (!res.ok || !res.body) throw new Error(`事件连接 HTTP ${res.status}`);
     const reader = res.body.getReader();
