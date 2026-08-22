@@ -2498,15 +2498,17 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
   };
   addCandidate(codeSyncState.config.peerUrl);
   const gistId = await resolveCodeSyncTunnelGistId();
-  const gistRawUrl = `https://gist.githubusercontent.com/feudal1/${gistId}/raw/latest.json`;
+  let gistRawUrl = "";
   try {
     const res = await fetch(`https://api.github.com/gists/${gistId}?t=${Date.now()}`, {
       headers: { Accept: "application/vnd.github+json", "User-Agent": "work-project-flow-code-sync" },
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) {
-      const gist = await res.json() as { files?: Record<string, { content?: string }> };
-      const raw = gist.files?.["latest.json"]?.content || "";
+      const gist = await res.json() as { files?: Record<string, { content?: string; raw_url?: string }> };
+      const rawFile = gist.files?.["latest.json"];
+      gistRawUrl = typeof rawFile?.raw_url === "string" ? rawFile.raw_url : "";
+      const raw = rawFile?.content || "";
       const parsed = JSON.parse(raw) as { url?: string };
       addCandidate(typeof parsed.url === "string" ? parsed.url : "");
     }
@@ -2514,23 +2516,25 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
     // 某些内网环境无法访问 api.github.com，继续尝试 PHP 跳转入口。
   }
   try {
-    const res = await fetch(`${gistRawUrl}?t=${Date.now()}`, {
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (res.ok) {
-      const parsed = await res.json() as { url?: string };
-      addCandidate(typeof parsed.url === "string" ? parsed.url : "");
+    if (gistRawUrl) {
+      const res = await fetch(`${gistRawUrl}${gistRawUrl.includes("?") ? "&" : "?"}t=${Date.now()}`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) {
+        const parsed = await res.json() as { url?: string };
+        addCandidate(typeof parsed.url === "string" ? parsed.url : "");
+      }
     }
   } catch {
     // Raw Gist 也不可用时，再尝试 PHP 跳转入口。
   }
   try {
     const res = await fetch(`${CODE_SYNC_TUNNEL_REDIRECT_URL}?t=${Date.now()}`, {
-      redirect: "manual",
+      redirect: "follow",
       signal: AbortSignal.timeout(10_000),
     });
-    const location = res.headers.get("location")?.trim().replace(/\/$/, "") || "";
-    addCandidate(location);
+    // 跟随 302 后，Response.url 就是 PHP 跳转到的当前隧道地址。
+    if (res.url && !res.url.startsWith(CODE_SYNC_TUNNEL_REDIRECT_URL)) addCandidate(res.url);
   } catch {
     // 两个地址簿都不可用时，由调用方给出配置提示。
   }
