@@ -2425,6 +2425,7 @@ function codeSyncServerConfigPath(): string {
 }
 
 const CODE_SYNC_IGNORED_NAMES = new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
+let codeSyncResolveDiagnostic = "";
 async function readCodeSyncJson(response: Response, requestUrl = ""): Promise<{ files?: Array<{ path: string; size: number; mtimeMs: number }>; message?: string }> {
   const body = await response.text();
   try {
@@ -2534,6 +2535,7 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
     // 两个地址簿都不可用时，由调用方给出配置提示。
   }
   // URL 仅格式正确并不代表隧道仍在线；旧 cpolar 域名会返回 HTML 404，必须跳过。
+  const failedCandidates: string[] = [];
   for (const candidate of candidates) {
     try {
       const probe = await fetch(`${candidate}/api/code-sync/manifest`, {
@@ -2543,10 +2545,12 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
       if (!probe.ok) continue;
       const body = await probe.json() as { files?: unknown };
       if (Array.isArray(body.files)) return candidate;
+      failedCandidates.push(`${candidate}（JSON 无 files）`);
     } catch {
-      // 尝试下一个候选地址。
+      failedCandidates.push(candidate);
     }
   }
+  codeSyncResolveDiagnostic = `Gist ${gistId}；候选 ${candidates.length} 个均不可用${failedCandidates.length ? `：${failedCandidates.join("、")}` : "（Gist/API/跳转均未返回地址）"}`;
   return "";
 }
 
@@ -2558,7 +2562,7 @@ async function runCodeSync(): Promise<ShellRunResult> {
   if (cfg.role === "source") {
     const relayUrl = await resolveCodeSyncPeerUrl();
     if (!cfg.localPath) return { success: false, message: "请先配置源代码目录。" };
-    if (!relayUrl) return { success: false, message: "未获取到 API 地址。请确认内网穿透已启动并已同步 Gist；也可以在“同步 API 地址”中直接填写公网地址。" };
+    if (!relayUrl) return { success: false, message: `未获取到 API 地址。${codeSyncResolveDiagnostic || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。` };
     codeSyncState.running = true;
     broadcastCodeSyncChanged();
     try {
@@ -2600,7 +2604,7 @@ async function runCodeSync(): Promise<ShellRunResult> {
   }
   const relayUrl = await resolveCodeSyncPeerUrl();
   if (!cfg.localPath) return { success: false, message: "请先配置拷贝目录。" };
-  if (!relayUrl) return { success: false, message: "未获取到 API 地址。请确认内网穿透已启动并已同步 Gist；也可以在“同步 API 地址”中直接填写公网地址。" };
+  if (!relayUrl) return { success: false, message: `未获取到 API 地址。${codeSyncResolveDiagnostic || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。` };
   codeSyncState.running = true;
   broadcastCodeSyncChanged();
   try {
