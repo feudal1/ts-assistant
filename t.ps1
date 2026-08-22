@@ -43,6 +43,19 @@ if (-not (Test-Path -LiteralPath $packageJson)) {
     exit 1
 }
 
+# chat-proxy 的代码同步接口需要这个本机配置；统一入口首次运行时自动补齐，
+# 避免公网请求返回 401「代码同步服务未配置」。配置只写 root，不需要 projectId。
+$codeSyncConfigPath = Join-Path -Path $script:Root -ChildPath "code-sync-server.json"
+if (-not (Test-Path -LiteralPath $codeSyncConfigPath)) {
+    $codeSyncRoot = Split-Path -Parent $script:Root
+    try {
+        @{ root = $codeSyncRoot } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $codeSyncConfigPath -Encoding UTF8
+        Write-Host "已创建代码同步配置: $codeSyncConfigPath（root=$codeSyncRoot）" -ForegroundColor Green
+    } catch {
+        Write-Host "无法创建代码同步配置: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
 # ----------------------------------------------------------------------------
 # 依赖自举：node_modules 缺失或不完整时自动 npm install。
 # 防止「脚本能跑、但 dev:all 全挂」的情况（vite 找不到、Electron 不弹窗等）。
