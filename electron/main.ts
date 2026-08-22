@@ -2459,9 +2459,8 @@ async function runCodeSync(): Promise<ShellRunResult> {
   const cfg = codeSyncState.config;
   if (cfg.role === "source") {
     const relayUrl = await resolveCodeSyncPeerUrl();
-    if (!cfg.localPath || !relayUrl) {
-      return { success: false, message: "请先启动内网穿透。API 地址可自动从 Gist 获取。" };
-    }
+    if (!cfg.localPath) return { success: false, message: "请先配置源代码目录。" };
+    if (!relayUrl) return { success: false, message: "未获取到 API 地址，请先启动内网穿透。" };
     codeSyncState.running = true;
     broadcastCodeSyncChanged();
     try {
@@ -2501,9 +2500,8 @@ async function runCodeSync(): Promise<ShellRunResult> {
     }
   }
   const relayUrl = await resolveCodeSyncPeerUrl();
-  if (!cfg.localPath || !relayUrl) {
-    return { success: false, message: "请先配置拷贝目录，并确认内网穿透已启动。API 地址可自动从 Gist 获取。" };
-  }
+  if (!cfg.localPath) return { success: false, message: "请先配置拷贝目录。" };
+  if (!relayUrl) return { success: false, message: "未获取到 API 地址，请确认内网穿透已启动。" };
   codeSyncState.running = true;
   broadcastCodeSyncChanged();
   try {
