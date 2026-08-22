@@ -2547,9 +2547,12 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(8_000),
       });
-      if (!probe.ok) continue;
-      const body = await probe.json() as { files?: unknown };
+      const body = await probe.json() as { files?: unknown; message?: unknown };
       if (Array.isArray(body.files)) return candidate;
+      if (typeof body.message === "string") {
+        codeSyncResolveDiagnostic = `Gist ${gistId}；隧道地址 ${candidate} 可达，但服务端返回 HTTP ${probe.status}：${body.message}`;
+        return candidate;
+      }
       failedCandidates.push(`${candidate}（JSON 无 files）`);
     } catch {
       failedCandidates.push(candidate);
