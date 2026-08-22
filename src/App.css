@@ -688,6 +688,7 @@ body {
 .code-sync-header-check input { margin: 0; }
 .code-sync-header-sync { width: 100%; margin-top: 10px; background: #eef3ff; border-color: #1664ff; color: #1664ff; }
 .code-sync-header-status { margin-top: 8px; color: #86909c; word-break: break-all; }
+.code-sync-header-status--copyable { user-select: text; white-space: pre-wrap; color: #4e5969; }
 
 .app-shell--graph-tab {
   overflow: hidden;
