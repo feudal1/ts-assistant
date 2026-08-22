@@ -29,6 +29,7 @@ import WorkflowHallPage from "./WorkflowHallPage";
 import ModelingWorkflowPage from "./ModelingWorkflowPage";
 import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
+import DeepSeekSettingsPage from "./DeepSeekSettingsPage";
 import {
   ROOT_TAB_IDS,
   ROOT_TAB_LABELS,
@@ -256,6 +257,8 @@ export default function App() {
       <CalculationCommandsPage />
     ) : tab === "about" ? (
       <AboutPage />
+    ) : tab === "deepseekSettings" ? (
+      <DeepSeekSettingsPage />
     ) : null;
 
   if (detachedLayout) {

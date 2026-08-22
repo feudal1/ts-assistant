@@ -552,7 +552,7 @@ export async function loadAssemblyBomListRows(options?: {
     assemblyName: string;
     assemblyPath: string;
     firstRefreshedAt: string;
-    lastRefreshedAt: string;
+    lastRefreshedAt?: string;
   }): AssemblyBomListRow => {
     const slot = historyByAsm.get(row.assemblyPath.trim().toLowerCase());
     const prefer = slot?.part || slot?.paint;

@@ -49,7 +49,7 @@ export function calculateParallelKeyway(diameterMm: number):
   const selected = KEY_SIZES.slice(Math.max(0, standardIndex - 1), standardIndex + 1);
   const rows: ParallelKeywayRow[] = [];
 
-  selected.forEach((size, index) => {
+  selected.forEach((size) => {
     rows.push({
       kind: "shaft",
       kindLabel: "轴截面",

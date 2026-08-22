@@ -2296,11 +2296,15 @@ async function triggerGitPullNowFromUi(): Promise<ShellRunResult> {
 
 const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
   role: "source",
+  tunnelMachine: false,
   localPath: "",
-  peerPath: "",
+  peerUrl: "",
+  projectId: "work-project",
+  token: "",
   enabled: false,
 };
 const CODE_SYNC_CONFIG_FILENAME = "code-sync-config.json";
+const CODE_SYNC_TUNNEL_GIST_ID = "41f85a28aeb7530aadba57963275948e";
 
 const codeSyncState: {
   config: CodeSyncConfig;
@@ -2310,6 +2314,8 @@ const codeSyncState: {
   lastMessage: string;
   watcher: ReturnType<typeof watch> | null;
   debounce: ReturnType<typeof setTimeout> | null;
+  eventAbort: AbortController | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
 } = {
   config: { ...CODE_SYNC_DEFAULT_CONFIG },
   running: false,
@@ -2318,6 +2324,8 @@ const codeSyncState: {
   lastMessage: "尚未同步",
   watcher: null,
   debounce: null,
+  eventAbort: null,
+  reconnectTimer: null,
 };
 
 function codeSyncConfigFilePath(): string {
@@ -2329,8 +2337,11 @@ function normalizeCodeSyncConfig(raw: unknown): CodeSyncConfig {
   const role: CodeSyncRole = obj.role === "copy" ? "copy" : "source";
   return {
     role,
+    tunnelMachine: obj.tunnelMachine === true,
     localPath: typeof obj.localPath === "string" ? obj.localPath.trim() : "",
-    peerPath: typeof obj.peerPath === "string" ? obj.peerPath.trim() : "",
+    peerUrl: typeof obj.peerUrl === "string" ? obj.peerUrl.trim().replace(/\/$/, "") : "",
+    projectId: "work-project",
+    token: typeof obj.token === "string" ? obj.token.trim() : "",
     enabled: obj.enabled === true,
   };
 }
@@ -2372,65 +2383,150 @@ function stopCodeSyncWatcher(): void {
   codeSyncState.debounce = null;
   codeSyncState.watcher?.close();
   codeSyncState.watcher = null;
+  codeSyncState.eventAbort?.abort();
+  codeSyncState.eventAbort = null;
+  if (codeSyncState.reconnectTimer) clearTimeout(codeSyncState.reconnectTimer);
+  codeSyncState.reconnectTimer = null;
 }
 
-function codeSyncPaths(): { source: string; target: string } {
-  const { role, localPath, peerPath } = codeSyncState.config;
-  return role === "source"
-    ? { source: localPath, target: peerPath }
-    : { source: peerPath, target: localPath };
+function codeSyncServerConfigPath(): string {
+  const repoRoot = resolveRepoRoot();
+  const appRootConfig = path.join(repoRoot, "my_typescript", "code-sync-server.json");
+  return existsSync(path.dirname(appRootConfig))
+    ? appRootConfig
+    : path.join(repoRoot, "code-sync-server.json");
+}
+
+const CODE_SYNC_IGNORED_NAMES = new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
+async function listLocalCodeSyncFiles(root: string, current = root, out: Array<{ path: string; size: number; mtimeMs: number; fullPath: string }> = []) {
+  for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+    if (CODE_SYNC_IGNORED_NAMES.has(entry.name)) continue;
+    const fullPath = path.join(current, entry.name);
+    if (entry.isDirectory()) await listLocalCodeSyncFiles(root, fullPath, out);
+    else if (entry.isFile()) {
+      const stat = await fs.stat(fullPath);
+      out.push({ path: path.relative(root, fullPath).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, fullPath });
+    }
+  }
+  return out;
+}
+
+async function persistCodeSyncServerConfig(): Promise<void> {
+  const cfg = codeSyncState.config;
+  const tunnelMarker = path.join(path.dirname(codeSyncServerConfigPath()), "tunnel-machine.enabled");
+  if (cfg.tunnelMachine) await fs.writeFile(tunnelMarker, "enabled\n", "utf8");
+  else { try { await fs.unlink(tunnelMarker); } catch { /* no marker */ } }
+  if (cfg.role !== "source" || !cfg.localPath) {
+    try { await fs.unlink(codeSyncServerConfigPath()); } catch { /* no file */ }
+    return;
+  }
+  await fs.writeFile(codeSyncServerConfigPath(), JSON.stringify({
+    root: path.resolve(cfg.localPath), projectId: cfg.projectId,
+  }, null, 2), "utf8");
+}
+
+async function resolveCodeSyncPeerUrl(): Promise<string> {
+  const configured = codeSyncState.config.peerUrl.trim().replace(/\/$/, "");
+  if (configured) return configured;
+  try {
+    const res = await fetch(`https://api.github.com/gists/${CODE_SYNC_TUNNEL_GIST_ID}`, {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "work-project-flow-code-sync" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return "";
+    const gist = await res.json() as { files?: Record<string, { content?: string }> };
+    const raw = gist.files?.["latest.json"]?.content || "";
+    const parsed = JSON.parse(raw) as { url?: string };
+    return typeof parsed.url === "string" ? parsed.url.trim().replace(/\/$/, "") : "";
+  } catch {
+    return "";
+  }
 }
 
 async function runCodeSync(): Promise<ShellRunResult> {
   if (codeSyncState.running) {
     return { success: false, message: "代码同步正在执行中，请稍候。" };
   }
-  const { source, target } = codeSyncPaths();
-  if (!source || !target) {
-    return { success: false, message: "请先配置本机目录和对端目录。" };
+  const cfg = codeSyncState.config;
+  if (cfg.role === "source") {
+    const relayUrl = await resolveCodeSyncPeerUrl();
+    if (!cfg.localPath || !relayUrl) {
+      return { success: false, message: "请先启动内网穿透。API 地址可自动从 Gist 获取。" };
+    }
+    codeSyncState.running = true;
+    broadcastCodeSyncChanged();
+    try {
+      const base = `${relayUrl}/api/code-sync`;
+      const headers: Record<string, string> = cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {};
+      const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
+      const manifestRes = await fetch(`${base}/manifest?projectId=${encodeURIComponent(cfg.projectId)}`, { headers, signal: AbortSignal.timeout(30_000) });
+      const remoteManifest = await manifestRes.json() as { files?: Array<{ path: string; size: number; mtimeMs: number }> };
+      if (!manifestRes.ok) throw new Error(`API 服务器清单失败 HTTP ${manifestRes.status}`);
+      const remote = new Map((remoteManifest.files ?? []).map((item) => [item.path, item]));
+      let uploaded = 0;
+      for (const item of localFiles) {
+        const old = remote.get(item.path);
+        if (old && old.size === item.size && Math.abs(old.mtimeMs - item.mtimeMs) < 1500) continue;
+        const body = await fs.readFile(item.fullPath);
+        const result = await fetch(`${base}/agent/file?projectId=${encodeURIComponent(cfg.projectId)}&path=${encodeURIComponent(item.path)}&mtimeMs=${item.mtimeMs}`, {
+          method: "PUT", headers: { ...headers, "Content-Type": "application/octet-stream" }, body, signal: AbortSignal.timeout(120_000),
+        });
+        if (!result.ok) throw new Error(`上传 ${item.path} 失败 HTTP ${result.status}`);
+        uploaded += 1;
+      }
+      codeSyncState.lastRunAt = Date.now();
+      codeSyncState.lastSuccess = true;
+      codeSyncState.lastMessage = `已发布（${uploaded} 个文件）`;
+      return { success: true, message: codeSyncState.lastMessage };
+    } catch (e) {
+      codeSyncState.lastRunAt = Date.now();
+      codeSyncState.lastSuccess = false;
+      codeSyncState.lastMessage = `发布失败：${e instanceof Error ? e.message : String(e)}`;
+      return { success: false, message: codeSyncState.lastMessage };
+    } finally {
+      codeSyncState.running = false;
+      broadcastCodeSyncChanged();
+    }
+  }
+  const relayUrl = await resolveCodeSyncPeerUrl();
+  if (!cfg.localPath || !relayUrl) {
+    return { success: false, message: "请先配置拷贝目录，并确认内网穿透已启动。API 地址可自动从 Gist 获取。" };
   }
   codeSyncState.running = true;
   broadcastCodeSyncChanged();
   try {
-    const { stdout, stderr } = await execFileAsync(
-      "robocopy.exe",
-      [
-        source,
-        target,
-        "/E",
-        "/XO",
-        "/Z",
-        "/FFT",
-        "/R:2",
-        "/W:1",
-        "/XJ",
-        "/XD",
-        ".git",
-        "node_modules",
-        "dist",
-        "dist-electron",
-      ],
-      { windowsHide: true, maxBuffer: 20 * 1024 * 1024 },
-    );
-    const output = joinOutput(stdout, stderr) || undefined;
+    const base = `${relayUrl}/api/code-sync`;
+    const headers: Record<string, string> = cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {};
+    const manifestRes = await fetch(`${base}/manifest?projectId=${encodeURIComponent(cfg.projectId)}`, { headers, signal: AbortSignal.timeout(30_000) });
+    const manifest = await manifestRes.json() as { files?: Array<{ path: string; size: number; mtimeMs: number }> };
+    if (!manifestRes.ok) throw new Error(`同步清单失败 HTTP ${manifestRes.status}`);
+    const root = path.resolve(cfg.localPath);
+    let copied = 0;
+    for (const item of manifest.files ?? []) {
+      const rel = String(item.path || "").replace(/\\/g, "/");
+      if (!rel || rel.includes("..") || path.isAbsolute(rel)) continue;
+      const dest = path.resolve(root, ...rel.split("/"));
+      if (!dest.startsWith(`${root}${path.sep}`)) continue;
+      let same = false;
+      try { const stat = await fs.stat(dest); same = stat.size === item.size && Math.abs(stat.mtimeMs - item.mtimeMs) < 1500; } catch { /* new */ }
+      if (same) continue;
+      const fileRes = await fetch(`${base}/file?projectId=${encodeURIComponent(cfg.projectId)}&path=${encodeURIComponent(rel)}`, { headers, signal: AbortSignal.timeout(120_000) });
+      if (!fileRes.ok) throw new Error(`下载 ${rel} 失败 HTTP ${fileRes.status}`);
+      await fs.mkdir(path.dirname(dest), { recursive: true });
+      await fs.writeFile(dest, Buffer.from(await fileRes.arrayBuffer()));
+      copied += 1;
+    }
     codeSyncState.lastRunAt = Date.now();
     codeSyncState.lastSuccess = true;
-    codeSyncState.lastMessage = "代码已同步";
-    return { success: true, message: "代码已同步", output };
+    codeSyncState.lastMessage = `代码已下载（${copied} 个文件）`;
+    return { success: true, message: codeSyncState.lastMessage };
   } catch (e) {
-    const err = e as NodeJS.ErrnoException & { stdout?: string | Buffer; stderr?: string | Buffer; code?: number | string };
-    const output = joinOutput(err.stdout, err.stderr) || undefined;
-    const exitCode = typeof err.code === "number" ? err.code : Number(err.code);
-    // robocopy 0–7 都代表成功或有文件被复制，只有 8 以上才是失败。
-    const success = Number.isFinite(exitCode) && exitCode < 8;
     codeSyncState.lastRunAt = Date.now();
-    codeSyncState.lastSuccess = success;
-    codeSyncState.lastMessage = success ? "代码已同步" : `同步失败：${err.message || "robocopy 执行失败"}`;
+    codeSyncState.lastSuccess = false;
+    codeSyncState.lastMessage = `同步失败：${e instanceof Error ? e.message : String(e)}`;
     return {
-      success,
+      success: false,
       message: codeSyncState.lastMessage,
-      output,
-      exitCode: Number.isFinite(exitCode) ? exitCode : undefined,
     };
   } finally {
     codeSyncState.running = false;
@@ -2441,9 +2537,11 @@ async function runCodeSync(): Promise<ShellRunResult> {
 function startCodeSyncWatcher(): void {
   stopCodeSyncWatcher();
   if (!codeSyncState.config.enabled) return;
-  const watchedPath = codeSyncState.config.role === "source"
-    ? codeSyncState.config.localPath
-    : codeSyncState.config.peerPath;
+  if (codeSyncState.config.role === "copy") {
+    void connectCodeSyncEvents();
+    return;
+  }
+  const watchedPath = codeSyncState.config.localPath;
   if (!watchedPath) return;
   try {
     codeSyncState.watcher = watch(watchedPath, { recursive: true }, () => {
@@ -2463,10 +2561,44 @@ function startCodeSyncWatcher(): void {
   }
 }
 
+async function connectCodeSyncEvents(): Promise<void> {
+  const cfg = codeSyncState.config;
+  if (cfg.role !== "copy" || !cfg.enabled) return;
+  const relayUrl = await resolveCodeSyncPeerUrl();
+  if (!relayUrl) {
+    codeSyncState.reconnectTimer = setTimeout(() => void connectCodeSyncEvents(), 3000);
+    return;
+  }
+  const abort = new AbortController();
+  codeSyncState.eventAbort = abort;
+  try {
+    const res = await fetch(`${relayUrl}/api/code-sync/events?projectId=${encodeURIComponent(cfg.projectId)}`, {
+      headers: { ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}), Accept: "text/event-stream" }, signal: abort.signal,
+    });
+    if (!res.ok || !res.body) throw new Error(`事件连接 HTTP ${res.status}`);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      buffer += decoder.decode(part.value, { stream: true });
+      const events = buffer.split(/\r?\n\r?\n/);
+      buffer = events.pop() || "";
+      for (const event of events) if (event.includes("data:")) void runCodeSync();
+    }
+  } catch {
+    if (!abort.signal.aborted && codeSyncState.config.enabled) {
+      codeSyncState.reconnectTimer = setTimeout(() => void connectCodeSyncEvents(), 3000);
+    }
+  }
+}
+
 async function setCodeSyncConfig(patch: unknown): Promise<CodeSyncStatus> {
   const obj = patch && typeof patch === "object" ? (patch as Partial<CodeSyncConfig>) : {};
   codeSyncState.config = normalizeCodeSyncConfig({ ...codeSyncState.config, ...obj });
   await persistCodeSyncConfig();
+  await persistCodeSyncServerConfig();
   startCodeSyncWatcher();
   broadcastCodeSyncChanged();
   return buildCodeSyncStatus();
@@ -6349,7 +6481,7 @@ ipcMain.handle("window:openDetachedPopup", (_e, _payload: unknown) => {
   openDetachedPopup(tab, extraQuery);
 });
 
-ipcMain.handle("window:setDetachedOrbMode", (event, payload: unknown) => {
+ipcMain.handle("window:setDetachedOrbMode", (event, _payload: unknown) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win) {
     return null;

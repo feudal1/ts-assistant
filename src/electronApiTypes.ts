@@ -313,8 +313,12 @@ export type CodeSyncRole = "source" | "copy";
 
 export type CodeSyncConfig = {
   role: CodeSyncRole;
+  tunnelMachine: boolean;
   localPath: string;
-  peerPath: string;
+  /** 源代码机的公网隧道地址，例如 https://xxx.trycloudflare.com */
+  peerUrl: string;
+  projectId: string;
+  token: string;
   enabled: boolean;
 };
 

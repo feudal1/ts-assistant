@@ -1,4 +1,4 @@
-import type { CadCommandBridgeResult } from "./electronApiTypes";
+import type { CadCommandBridgePayload, CadCommandBridgeResult } from "./electronApiTypes";
 import { cadBridgeRequest } from "./cadMcpClient";
 
 export const CAD_COMMANDS_MRU_CACHE_KEY = "cad-commands-mru-v1";
@@ -61,7 +61,7 @@ export async function executeCadBridgeCommand(
   commandName: string,
   options?: ExecuteCadCommandOptions,
 ): Promise<CadCommandBridgeResult> {
-  const body: Record<string, unknown> = {
+  const body: CadCommandBridgePayload = {
     action: "execute_command",
     commandName: commandName.trim(),
   };

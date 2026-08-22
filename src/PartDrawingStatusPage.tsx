@@ -142,7 +142,7 @@ async function readSnapshotFromDisk(
   api: DiskReadApi,
 ): Promise<PartDrawingStatusSnapshot | null> {
   try {
-    const p = await resolvePartDrawingStatusLatestJsonPath(api);
+    const p = await resolvePartDrawingStatusLatestJsonPath(api.getPath);
     if (!p) return null;
     const text = await api.readTextFile(p);
     return parsePartDrawingSnapshotJson(text);

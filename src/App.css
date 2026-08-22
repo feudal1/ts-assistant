@@ -5051,6 +5051,27 @@ ul.mate-annotation-entities {
   align-items: center;
 }
 
+.about-form-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.about-form-row label {
+  color: #4e5969;
+  font-weight: 600;
+}
+
+.about-form-row input {
+  min-width: 280px;
+  flex: 1 1 320px;
+  padding: 7px 9px;
+  border: 1px solid #d9dfe8;
+  border-radius: 6px;
+  font: inherit;
+}
+
 .about-log-tail {
   margin: 0;
   max-height: 160px;

@@ -68,6 +68,10 @@ export function getChatApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat`;
 }
 
+export function getChatConfigApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/chat-config`;
+}
+
 export function getChatHistoryApiUrl(): string {
   const explicit = import.meta.env.VITE_CHAT_HISTORY_API_URL?.trim() ?? "";
   if (explicit) return explicit;
