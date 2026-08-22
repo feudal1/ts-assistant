@@ -16,6 +16,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
+import { createServer, type Server } from "node:http";
 type ExcelReadCell = { value: unknown };
 type ExcelReadRow = {
   eachCell: (
@@ -1340,6 +1341,7 @@ app.whenReady().then(async () => {
   await initGitPushSchedule();
   await loadCodeSyncConfig();
   startCodeSyncWatcher();
+  startCodeSyncLocalTriggerServer();
   createWindow();
   await restoreDetachedWindowsOnStartup();
   await openDailyYesterdayReviewIfNeeded();
@@ -1367,6 +1369,7 @@ app.on("will-quit", () => {
   destroyTray();
   clearGitPushScheduleTimer();
   stopCodeSyncWatcher();
+  stopCodeSyncLocalTriggerServer();
 });
 
 ipcMain.handle("fs:readText", async (_e, filePath: string) => {
@@ -2339,6 +2342,7 @@ const codeSyncState: {
   lastRunAt: number | null;
   lastSuccess: boolean | null;
   lastMessage: string;
+  pendingFiles: number | null;
   watcher: ReturnType<typeof watch> | null;
   debounce: ReturnType<typeof setTimeout> | null;
   eventAbort: AbortController | null;
@@ -2349,11 +2353,15 @@ const codeSyncState: {
   lastRunAt: null,
   lastSuccess: null,
   lastMessage: "尚未同步",
+  pendingFiles: null,
   watcher: null,
   debounce: null,
   eventAbort: null,
   reconnectTimer: null,
 };
+
+let codeSyncLocalTriggerServer: Server | null = null;
+const CODE_SYNC_LOCAL_TRIGGER_PORT = Number(process.env.CODE_SYNC_LOCAL_TRIGGER_PORT || 8790);
 
 function codeSyncConfigFilePath(): string {
   return path.join(app.getPath("userData"), CODE_SYNC_CONFIG_FILENAME);
@@ -2380,6 +2388,7 @@ function buildCodeSyncStatus(): CodeSyncStatus {
     lastRunAt: codeSyncState.lastRunAt,
     lastSuccess: codeSyncState.lastSuccess,
     lastMessage: codeSyncState.lastMessage,
+    pendingFiles: codeSyncState.pendingFiles,
   };
 }
 
@@ -2475,6 +2484,30 @@ function normalizeCodeSyncPeerUrl(raw: string): string {
 }
 
 async function listLocalCodeSyncFiles(root: string, current = root, out: Array<{ path: string; size: number; mtimeMs: number; fullPath: string }> = []) {
+  if (current === root && out.length === 0) {
+    try {
+      const { stdout } = await execFileAsync("git", ["-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
+        windowsHide: true,
+        maxBuffer: 30 * 1024 * 1024,
+      });
+      const { stdout: ignoredStdout } = await execFileAsync("git", ["-C", root, "ls-files", "-ci", "--exclude-standard", "-z"], {
+        windowsHide: true,
+        maxBuffer: 30 * 1024 * 1024,
+      });
+      const ignored = new Set(String(ignoredStdout).split("\0").filter(Boolean));
+      const files = String(stdout).split("\0").filter((relativePath) => relativePath && !ignored.has(relativePath));
+      for (const relativePath of files) {
+        const fullPath = path.resolve(root, ...relativePath.replace(/\\/g, "/").split("/"));
+        try {
+          const stat = await fs.stat(fullPath);
+          if (stat.isFile()) out.push({ path: path.relative(root, fullPath).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, fullPath });
+        } catch { /* 文件在扫描期间消失 */ }
+      }
+      return out;
+    } catch {
+      // 非 Git 目录仍使用固定目录排除规则。
+    }
+  }
   for (const entry of await fs.readdir(current, { withFileTypes: true })) {
     if (CODE_SYNC_IGNORED_NAMES.has(entry.name)) continue;
     const fullPath = path.join(current, entry.name);
@@ -2608,10 +2641,25 @@ async function runCodeSync(): Promise<ShellRunResult> {
         const old = remote.get(item.path);
         if (old && old.size === item.size && Math.abs(old.mtimeMs - item.mtimeMs) < 1500) continue;
         const body = await fs.readFile(item.fullPath);
-        const result = await fetch(`${base}/agent/file?${projectQuery}&path=${encodeURIComponent(item.path)}&mtimeMs=${item.mtimeMs}`, {
-          method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body, signal: AbortSignal.timeout(120_000),
-        });
-        if (!result.ok) throw new Error(`上传 ${item.path} 失败 HTTP ${result.status}`);
+        const uploadUrl = `${base}/agent/file?${projectQuery}&path=${encodeURIComponent(item.path)}&mtimeMs=${item.mtimeMs}`;
+        let result: Response | null = null;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          result = await fetch(uploadUrl, {
+            method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body, signal: AbortSignal.timeout(120_000),
+          });
+          if (result.status !== 429 || attempt === 4) break;
+          const retryAfter = Number(result.headers.get("retry-after") || "");
+          const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, 30_000)
+            : Math.min(2 ** attempt * 2_000, 30_000);
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
+        }
+        const finalResult = result;
+        if (!finalResult) throw new Error(`上传 ${item.path} 失败：没有收到服务器响应`);
+        if (!finalResult.ok) {
+          const detail = (await finalResult.text()).replace(/\s+/g, " ").trim().slice(0, 240);
+          throw new Error(`上传 ${item.path} 失败 HTTP ${finalResult.status}${detail ? `：${detail}` : ""}`);
+        }
         uploaded += 1;
       }
       codeSyncState.lastRunAt = Date.now();
@@ -2672,6 +2720,135 @@ async function runCodeSync(): Promise<ShellRunResult> {
     codeSyncState.running = false;
     broadcastCodeSyncChanged();
   }
+}
+
+async function refreshCodeSyncPendingCount(): Promise<number | null> {
+  const cfg = codeSyncState.config;
+  try {
+    const relayUrl = await resolveCodeSyncPeerUrl();
+    if (!cfg.localPath || !relayUrl) throw new Error("同步配置未就绪");
+    const base = `${relayUrl}/api/code-sync`;
+    const projectQuery = `projectId=${encodeURIComponent(cfg.projectId)}`;
+    const manifestUrl = `${base}/manifest?${projectQuery}`;
+    const manifestRes = await fetch(manifestUrl, { signal: AbortSignal.timeout(30_000) });
+    const manifest = await readCodeSyncJson(manifestRes, manifestUrl);
+    if (!manifestRes.ok) throw new Error(`同步清单失败 HTTP ${manifestRes.status}`);
+    const remote = new Map((manifest.files ?? []).map((item) => [item.path, item]));
+    let pending = 0;
+    if (cfg.role === "source") {
+      const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
+      for (const item of localFiles) {
+        const old = remote.get(item.path);
+        if (!old || old.size !== item.size || Math.abs(old.mtimeMs - item.mtimeMs) >= 1500) pending += 1;
+      }
+    } else {
+      const root = path.resolve(cfg.localPath);
+      for (const item of manifest.files ?? []) {
+        const rel = String(item.path || "").replace(/\\/g, "/");
+        if (!rel || rel.includes("..") || path.isAbsolute(rel)) continue;
+        const dest = path.resolve(root, ...rel.split("/"));
+        if (!dest.startsWith(`${root}${path.sep}`)) continue;
+        try {
+          const stat = await fs.stat(dest);
+          if (stat.size !== item.size || Math.abs(stat.mtimeMs - item.mtimeMs) >= 1500) pending += 1;
+        } catch { pending += 1; }
+      }
+    }
+    codeSyncState.pendingFiles = pending;
+  } catch {
+    codeSyncState.pendingFiles = null;
+  }
+  broadcastCodeSyncChanged();
+  return codeSyncState.pendingFiles;
+}
+
+async function inspectCodeSyncFiles(): Promise<Record<string, unknown>> {
+  const cfg = codeSyncState.config;
+  const relayUrl = await resolveCodeSyncPeerUrl();
+  if (!cfg.localPath || !relayUrl) throw new Error("同步配置未就绪");
+  const base = `${relayUrl}/api/code-sync`;
+  const projectQuery = `projectId=${encodeURIComponent(cfg.projectId)}`;
+  const manifestUrl = `${base}/manifest?${projectQuery}`;
+  const manifestRes = await fetch(manifestUrl, { signal: AbortSignal.timeout(30_000) });
+  const manifest = await readCodeSyncJson(manifestRes, manifestUrl);
+  if (!manifestRes.ok) throw new Error(`客户端清单失败 HTTP ${manifestRes.status}`);
+  const remoteFiles = manifest.files ?? [];
+  const remote = new Map(remoteFiles.map((item) => [item.path, item]));
+  const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
+  const local = new Map(localFiles.map((item) => [item.path, item]));
+  const toUpload = localFiles.filter((item) => {
+    const old = remote.get(item.path);
+    return !old || old.size !== item.size || Math.abs(old.mtimeMs - item.mtimeMs) >= 1500;
+  });
+  const remoteOnly = remoteFiles.filter((item) => !local.has(item.path));
+  return {
+    success: true,
+    role: cfg.role,
+    localRoot: path.resolve(cfg.localPath),
+    remoteRoot: "客户端同步服务配置的 root",
+    localCount: localFiles.length,
+    remoteCount: remoteFiles.length,
+    toUploadCount: toUpload.length,
+    remoteOnlyCount: remoteOnly.length,
+    toUpload: toUpload.map((item) => ({ path: item.path, size: item.size, mtimeMs: item.mtimeMs })),
+    remoteOnly: remoteOnly.map((item) => ({ path: item.path, size: item.size, mtimeMs: item.mtimeMs })),
+    remoteFiles: remoteFiles.map((item) => ({ path: item.path, size: item.size, mtimeMs: item.mtimeMs })),
+  };
+}
+
+function startCodeSyncLocalTriggerServer(): void {
+  if (codeSyncLocalTriggerServer) return;
+  if (!Number.isInteger(CODE_SYNC_LOCAL_TRIGGER_PORT) || CODE_SYNC_LOCAL_TRIGGER_PORT < 1 || CODE_SYNC_LOCAL_TRIGGER_PORT > 65535) {
+    console.warn(`[code-sync] 本机触发接口端口无效：${CODE_SYNC_LOCAL_TRIGGER_PORT}`);
+    return;
+  }
+  codeSyncLocalTriggerServer = createServer((req, res) => {
+    const requestUrl = new URL(req.url || "/", "http://127.0.0.1");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    if (req.method === "GET" && requestUrl.pathname === "/api/code-sync/pending") {
+      void refreshCodeSyncPendingCount().then((pendingFiles) => {
+        res.writeHead(pendingFiles === null ? 503 : 200);
+        res.end(JSON.stringify({ success: pendingFiles !== null, pendingFiles }));
+      });
+      return;
+    }
+    if (req.method === "GET" && requestUrl.pathname === "/api/code-sync/inspect") {
+      void inspectCodeSyncFiles().then((result) => {
+        res.writeHead(200);
+        res.end(JSON.stringify(result));
+      }).catch((error) => {
+        res.writeHead(502);
+        res.end(JSON.stringify({ success: false, message: error instanceof Error ? error.message : String(error) }));
+      });
+      return;
+    }
+    if (req.method !== "POST" || requestUrl.pathname !== "/api/code-sync/trigger") {
+      res.writeHead(req.method === "POST" ? 404 : 405);
+      res.end(JSON.stringify({ success: false, message: "仅支持 POST /api/code-sync/trigger" }));
+      return;
+    }
+    void runCodeSync().then((result) => {
+      res.writeHead(result.success ? 200 : 409);
+      res.end(JSON.stringify(result));
+    }).catch((error) => {
+      res.writeHead(500);
+      res.end(JSON.stringify({ success: false, message: error instanceof Error ? error.message : String(error) }));
+    });
+  });
+  codeSyncLocalTriggerServer.on("error", (error) => {
+    console.error("[code-sync] 本机触发接口启动失败", error);
+    codeSyncLocalTriggerServer = null;
+  });
+  codeSyncLocalTriggerServer.listen(CODE_SYNC_LOCAL_TRIGGER_PORT, "127.0.0.1", () => {
+    console.log(`[code-sync] 本机触发接口已启动：http://127.0.0.1:${CODE_SYNC_LOCAL_TRIGGER_PORT}/api/code-sync/trigger`);
+  });
+}
+
+function stopCodeSyncLocalTriggerServer(): void {
+  const server = codeSyncLocalTriggerServer;
+  codeSyncLocalTriggerServer = null;
+  server?.close();
 }
 
 function startCodeSyncWatcher(): void {
@@ -6965,6 +7142,7 @@ ipcMain.handle("code-sync:set-config", async (_e, patch: unknown) =>
   setCodeSyncConfig(patch),
 );
 ipcMain.handle("code-sync:trigger-now", async () => runCodeSync());
+ipcMain.handle("code-sync:refresh-pending", async () => refreshCodeSyncPendingCount());
 
 async function postSwPluginBridge(body: unknown): Promise<Record<string, unknown>> {
   const url = swPluginBridgePostUrl();

@@ -213,6 +213,7 @@ const api: ElectronApi = {
   setCodeSyncConfig: (patch) =>
     ipcRenderer.invoke("code-sync:set-config", patch),
   triggerCodeSyncNow: () => ipcRenderer.invoke("code-sync:trigger-now"),
+  refreshCodeSyncPending: () => ipcRenderer.invoke("code-sync:refresh-pending"),
   onCodeSyncChanged: (listener) => {
     const handler = (_event: unknown, payload: unknown) => {
       listener(payload as import("../src/electronApiTypes").CodeSyncStatus);

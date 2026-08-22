@@ -328,6 +328,7 @@ export type CodeSyncStatus = {
   lastRunAt: number | null;
   lastSuccess: boolean | null;
   lastMessage: string;
+  pendingFiles: number | null;
 };
 
 export type AppPathName =
@@ -658,5 +659,6 @@ export interface ElectronApi {
     patch: Partial<CodeSyncConfig>,
   ) => Promise<CodeSyncStatus>;
   triggerCodeSyncNow: () => Promise<ShellRunResult>;
+  refreshCodeSyncPending: () => Promise<number | null>;
   onCodeSyncChanged: (listener: (status: CodeSyncStatus) => void) => () => void;
 }
