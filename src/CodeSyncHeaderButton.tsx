@@ -41,7 +41,8 @@ export default function CodeSyncHeaderButton() {
   }, []);
 
   const register = useCallback(async (role: CodeSyncConfig["role"]) => {
-    await update({ role, tunnelMachine: false, enabled: true });
+    // 代码机角色与内网穿透机资格相互独立，注册代码机时保留已有隧道机状态。
+    await update({ role, enabled: true });
     setOpen(true);
   }, [update]);
 
