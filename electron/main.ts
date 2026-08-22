@@ -2329,7 +2329,6 @@ const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
 };
 const CODE_SYNC_CONFIG_FILENAME = "code-sync-config.json";
 const CODE_SYNC_TUNNEL_GIST_ID = "41f85a28aeb7530aadba57963275948e";
-const CODE_SYNC_TUNNEL_GIST_RAW_URL = "https://gist.githubusercontent.com/feudal1/41f85a28aeb7530aadba57963275948e/raw/latest.json";
 // Gist 直连失败时，使用已经部署的 PHP 跳转入口获取当前隧道地址。
 // 该入口自身会跟随 Gist 的最新内容，因此可绕过部分网络环境对 api.github.com 的限制。
 const CODE_SYNC_TUNNEL_REDIRECT_URL = "https://rjbbom.ifree.page/";
@@ -2438,6 +2437,18 @@ async function readCodeSyncJson(response: Response, requestUrl = ""): Promise<{ 
   }
 }
 
+async function resolveCodeSyncTunnelGistId(): Promise<string> {
+  // 与 t.ps1 共用 bom-tunnel.config.json，避免 Electron 继续读另一套写死的 Gist。
+  try {
+    const raw = await fs.readFile(path.join(resolveRepoRoot(), "my_typescript", "bom-tunnel.config.json"), "utf8");
+    const cfg = JSON.parse(raw) as { gistId?: unknown };
+    if (typeof cfg.gistId === "string" && /^[a-f0-9]{32}$/i.test(cfg.gistId.trim())) return cfg.gistId.trim();
+  } catch {
+    // 拷贝机可能没有隧道配置文件，继续使用兼容旧版本的默认 ID。
+  }
+  return CODE_SYNC_TUNNEL_GIST_ID;
+}
+
 function normalizeCodeSyncPeerUrl(raw: string): string {
   const value = raw.trim();
   if (!value) return "";
@@ -2485,8 +2496,10 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
     if (url && !candidates.includes(url)) candidates.push(url);
   };
   addCandidate(codeSyncState.config.peerUrl);
+  const gistId = await resolveCodeSyncTunnelGistId();
+  const gistRawUrl = `https://gist.githubusercontent.com/feudal1/${gistId}/raw/latest.json`;
   try {
-    const res = await fetch(`https://api.github.com/gists/${CODE_SYNC_TUNNEL_GIST_ID}?t=${Date.now()}`, {
+    const res = await fetch(`https://api.github.com/gists/${gistId}?t=${Date.now()}`, {
       headers: { Accept: "application/vnd.github+json", "User-Agent": "work-project-flow-code-sync" },
       signal: AbortSignal.timeout(10_000),
     });
@@ -2500,7 +2513,7 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
     // 某些内网环境无法访问 api.github.com，继续尝试 PHP 跳转入口。
   }
   try {
-    const res = await fetch(`${CODE_SYNC_TUNNEL_GIST_RAW_URL}?t=${Date.now()}`, {
+    const res = await fetch(`${gistRawUrl}?t=${Date.now()}`, {
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) {
