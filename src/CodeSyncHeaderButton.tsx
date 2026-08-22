@@ -3,7 +3,7 @@ import { getElectronApi, isElectron } from "./electronApi";
 import type { CodeSyncConfig, CodeSyncStatus } from "./electronApiTypes";
 
 const EMPTY_STATUS: CodeSyncStatus = {
-  config: { role: "source", tunnelMachine: false, localPath: "", peerUrl: "", projectId: "work-project", token: "", enabled: false },
+  config: { role: "copy", tunnelMachine: false, localPath: "", peerUrl: "", projectId: "work-project", token: "", enabled: false },
   running: false,
   lastRunAt: null,
   lastSuccess: null,

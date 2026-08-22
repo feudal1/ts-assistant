@@ -2295,7 +2295,7 @@ async function triggerGitPullNowFromUi(): Promise<ShellRunResult> {
 }
 
 const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
-  role: "source",
+  role: "copy",
   tunnelMachine: false,
   localPath: "",
   peerUrl: "",
@@ -2334,7 +2334,7 @@ function codeSyncConfigFilePath(): string {
 
 function normalizeCodeSyncConfig(raw: unknown): CodeSyncConfig {
   const obj = raw && typeof raw === "object" ? (raw as Partial<CodeSyncConfig>) : {};
-  const role: CodeSyncRole = obj.role === "copy" ? "copy" : "source";
+  const role: CodeSyncRole = obj.role === "source" ? "source" : "copy";
   return {
     role,
     tunnelMachine: obj.tunnelMachine === true,
