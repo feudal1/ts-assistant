@@ -2479,8 +2479,12 @@ async function persistCodeSyncServerConfig(): Promise<void> {
 }
 
 async function resolveCodeSyncPeerUrl(): Promise<string> {
-  const configured = normalizeCodeSyncPeerUrl(codeSyncState.config.peerUrl);
-  if (configured) return configured;
+  const candidates: string[] = [];
+  const addCandidate = (raw: string) => {
+    const url = normalizeCodeSyncPeerUrl(raw);
+    if (url && !candidates.includes(url)) candidates.push(url);
+  };
+  addCandidate(codeSyncState.config.peerUrl);
   try {
     const res = await fetch(`https://api.github.com/gists/${CODE_SYNC_TUNNEL_GIST_ID}?t=${Date.now()}`, {
       headers: { Accept: "application/vnd.github+json", "User-Agent": "work-project-flow-code-sync" },
@@ -2490,8 +2494,7 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
       const gist = await res.json() as { files?: Record<string, { content?: string }> };
       const raw = gist.files?.["latest.json"]?.content || "";
       const parsed = JSON.parse(raw) as { url?: string };
-      const url = normalizeCodeSyncPeerUrl(typeof parsed.url === "string" ? parsed.url : "");
-      if (url) return url;
+      addCandidate(typeof parsed.url === "string" ? parsed.url : "");
     }
   } catch {
     // 某些内网环境无法访问 api.github.com，继续尝试 PHP 跳转入口。
@@ -2502,8 +2505,7 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
     });
     if (res.ok) {
       const parsed = await res.json() as { url?: string };
-      const url = normalizeCodeSyncPeerUrl(typeof parsed.url === "string" ? parsed.url : "");
-      if (url) return url;
+      addCandidate(typeof parsed.url === "string" ? parsed.url : "");
     }
   } catch {
     // Raw Gist 也不可用时，再尝试 PHP 跳转入口。
@@ -2514,9 +2516,23 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
       signal: AbortSignal.timeout(10_000),
     });
     const location = res.headers.get("location")?.trim().replace(/\/$/, "") || "";
-    if (/^https?:\/\/[^\s]+$/i.test(location)) return location;
+    addCandidate(location);
   } catch {
     // 两个地址簿都不可用时，由调用方给出配置提示。
+  }
+  // URL 仅格式正确并不代表隧道仍在线；旧 cpolar 域名会返回 HTML 404，必须跳过。
+  for (const candidate of candidates) {
+    try {
+      const probe = await fetch(`${candidate}/api/code-sync/manifest`, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!probe.ok) continue;
+      const body = await probe.json() as { files?: unknown };
+      if (Array.isArray(body.files)) return candidate;
+    } catch {
+      // 尝试下一个候选地址。
+    }
   }
   return "";
 }
