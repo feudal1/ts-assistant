@@ -17,7 +17,7 @@
     "typecheck": "tsc -b",
     "preview": "vite preview",
     "preview:web": "vite preview --mode web --outDir dist-web --port 4173 --strictPort --host",
-    "publish:bom": "npm run build:web && npm run preview:web",
+    "publish:bom": "npm run build:web && concurrently -n api,web -c yellow,cyan \"node server/chat-proxy.mjs\" \"vite preview --mode web --outDir dist-web --port 4173 --strictPort --host\"",
     "electron:start": "electron ."
   },
   "dependencies": {
