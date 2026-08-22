@@ -23,6 +23,23 @@ if (-not (Test-Path -LiteralPath $packageJson)) {
     exit 1
 }
 
+# 启动时打印当前代码版本，便于确认运行的确实是最新提交。
+# .git 既可能是目录，也可能是 worktree 的文本指针文件。
+$gitPath = Join-Path -Path $script:Root -ChildPath ".git"
+if (Test-Path -LiteralPath $gitPath) {
+    try {
+        $gitCommit = (git rev-parse --short HEAD 2>$null | Select-Object -First 1).ToString().Trim()
+        if ($LASTEXITCODE -eq 0 -and $gitCommit) {
+            $gitBranch = (git branch --show-current 2>$null | Select-Object -First 1).ToString().Trim()
+            if (-not $gitBranch) { $gitBranch = "detached" }
+            $gitDirty = @(git status --porcelain --untracked-files=no 2>$null).Count -gt 0
+            Write-Host "代码版本: $gitCommit ($gitBranch)$(if ($gitDirty) { '，有未提交修改' } else { '' })" -ForegroundColor Cyan
+        }
+    } catch {
+        # git 不可用或当前目录不是有效仓库时不影响启动。
+    }
+}
+
 # ----------------------------------------------------------------------------
 # 依赖自举：node_modules 缺失或不完整时自动 npm install。
 # 防止「脚本能跑、但 dev:all 全挂」的情况（vite 找不到、Electron 不弹窗等）。
