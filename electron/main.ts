@@ -2329,6 +2329,9 @@ const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
 };
 const CODE_SYNC_CONFIG_FILENAME = "code-sync-config.json";
 const CODE_SYNC_TUNNEL_GIST_ID = "41f85a28aeb7530aadba57963275948e";
+// Gist 直连失败时，使用已经部署的 PHP 跳转入口获取当前隧道地址。
+// 该入口自身会跟随 Gist 的最新内容，因此可绕过部分网络环境对 api.github.com 的限制。
+const CODE_SYNC_TUNNEL_REDIRECT_URL = "https://rjbbom.ifree.page/";
 
 const codeSyncState: {
   config: CodeSyncConfig;
@@ -2462,18 +2465,31 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
   const configured = codeSyncState.config.peerUrl.trim().replace(/\/$/, "");
   if (configured) return configured;
   try {
-    const res = await fetch(`https://api.github.com/gists/${CODE_SYNC_TUNNEL_GIST_ID}`, {
+    const res = await fetch(`https://api.github.com/gists/${CODE_SYNC_TUNNEL_GIST_ID}?t=${Date.now()}`, {
       headers: { Accept: "application/vnd.github+json", "User-Agent": "work-project-flow-code-sync" },
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) return "";
-    const gist = await res.json() as { files?: Record<string, { content?: string }> };
-    const raw = gist.files?.["latest.json"]?.content || "";
-    const parsed = JSON.parse(raw) as { url?: string };
-    return typeof parsed.url === "string" ? parsed.url.trim().replace(/\/$/, "") : "";
+    if (res.ok) {
+      const gist = await res.json() as { files?: Record<string, { content?: string }> };
+      const raw = gist.files?.["latest.json"]?.content || "";
+      const parsed = JSON.parse(raw) as { url?: string };
+      const url = typeof parsed.url === "string" ? parsed.url.trim().replace(/\/$/, "") : "";
+      if (/^https?:\/\/[^\s]+$/i.test(url)) return url;
+    }
   } catch {
-    return "";
+    // 某些内网环境无法访问 api.github.com，继续尝试 PHP 跳转入口。
   }
+  try {
+    const res = await fetch(`${CODE_SYNC_TUNNEL_REDIRECT_URL}?t=${Date.now()}`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    const location = res.headers.get("location")?.trim().replace(/\/$/, "") || "";
+    if (/^https?:\/\/[^\s]+$/i.test(location)) return location;
+  } catch {
+    // 两个地址簿都不可用时，由调用方给出配置提示。
+  }
+  return "";
 }
 
 async function runCodeSync(): Promise<ShellRunResult> {
@@ -2484,7 +2500,7 @@ async function runCodeSync(): Promise<ShellRunResult> {
   if (cfg.role === "source") {
     const relayUrl = await resolveCodeSyncPeerUrl();
     if (!cfg.localPath) return { success: false, message: "请先配置源代码目录。" };
-    if (!relayUrl) return { success: false, message: "未获取到 API 地址，请先启动内网穿透。" };
+    if (!relayUrl) return { success: false, message: "未获取到 API 地址。请确认内网穿透已启动并已同步 Gist；也可以在“同步 API 地址”中直接填写公网地址。" };
     codeSyncState.running = true;
     broadcastCodeSyncChanged();
     try {
@@ -2525,7 +2541,7 @@ async function runCodeSync(): Promise<ShellRunResult> {
   }
   const relayUrl = await resolveCodeSyncPeerUrl();
   if (!cfg.localPath) return { success: false, message: "请先配置拷贝目录。" };
-  if (!relayUrl) return { success: false, message: "未获取到 API 地址，请确认内网穿透已启动。" };
+  if (!relayUrl) return { success: false, message: "未获取到 API 地址。请确认内网穿透已启动并已同步 Gist；也可以在“同步 API 地址”中直接填写公网地址。" };
   codeSyncState.running = true;
   broadcastCodeSyncChanged();
   try {
