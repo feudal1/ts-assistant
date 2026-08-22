@@ -49,21 +49,27 @@ function parseNumber3Array(raw: unknown): number[] | undefined {
   return out.length === 3 ? out : undefined;
 }
 
+function getField(o: Record<string, unknown>, name: string): unknown {
+  if (name in o) return o[name];
+  const key = Object.keys(o).find((k) => k.toLowerCase() === name.toLowerCase());
+  return key ? o[key] : undefined;
+}
+
 function normalizeAssemblyComponentCloud(raw: unknown): AssemblyComponentPointCloudRow | null {
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   if (!o) return null;
-  const points = parseEntityPoints(o.points);
+  const points = parseEntityPoints(getField(o, "points"));
   return {
-    componentName: typeof o.componentName === "string" ? o.componentName : "",
-    componentPath: typeof o.componentPath === "string" ? o.componentPath : "",
+    componentName: typeof getField(o, "componentName") === "string" ? getField(o, "componentName") as string : "",
+    componentPath: typeof getField(o, "componentPath") === "string" ? getField(o, "componentPath") as string : "",
     points: points.length > 0 ? points : undefined,
-    isAnnotated: o.isAnnotated === true,
-    topologyRegistered: o.topologyRegistered === true,
-    partCategoryType: typeof o.partCategoryType === "string" ? o.partCategoryType.trim() : "",
-    partBBoxMin: parseNumber3Array(o.partBBoxMin),
-    partBBoxMax: parseNumber3Array(o.partBBoxMax),
-    assemblyBBoxMin: parseNumber3Array(o.assemblyBBoxMin),
-    assemblyBBoxMax: parseNumber3Array(o.assemblyBBoxMax),
+    isAnnotated: getField(o, "isAnnotated") === true,
+    topologyRegistered: getField(o, "topologyRegistered") === true,
+    partCategoryType: typeof getField(o, "partCategoryType") === "string" ? (getField(o, "partCategoryType") as string).trim() : "",
+    partBBoxMin: parseNumber3Array(getField(o, "partBBoxMin")),
+    partBBoxMax: parseNumber3Array(getField(o, "partBBoxMax")),
+    assemblyBBoxMin: parseNumber3Array(getField(o, "assemblyBBoxMin")),
+    assemblyBBoxMax: parseNumber3Array(getField(o, "assemblyBBoxMax")),
   };
 }
 

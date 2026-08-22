@@ -533,15 +533,23 @@ export default function MatePointCloudViewer({
 
   const selectedCompBbox = useMemo(() => {
     if (!selectedComp) return null;
+    const pointBox = (raw?: number[][]) => {
+      const pts = raw?.filter((p) => Array.isArray(p) && p.length >= 3) ?? [];
+      if (pts.length === 0) return undefined;
+      const min = [0, 1, 2].map((i) => Math.min(...pts.map((p) => Number(p[i]))));
+      const max = [0, 1, 2].map((i) => Math.max(...pts.map((p) => Number(p[i]))));
+      return { min, max };
+    };
     const fmt = (arr?: number[]) =>
       arr && arr.length >= 3
         ? `[${arr[0].toFixed(2)}, ${arr[1].toFixed(2)}, ${arr[2].toFixed(2)}]`
         : "—";
+    const asmPointBox = pointBox(selectedComp.points);
     return {
       partMin: fmt(selectedComp.partBBoxMin),
       partMax: fmt(selectedComp.partBBoxMax),
-      asmMin: fmt(selectedComp.assemblyBBoxMin),
-      asmMax: fmt(selectedComp.assemblyBBoxMax),
+      asmMin: fmt(selectedComp.assemblyBBoxMin ?? asmPointBox?.min),
+      asmMax: fmt(selectedComp.assemblyBBoxMax ?? asmPointBox?.max),
     };
   }, [selectedComp]);
 
