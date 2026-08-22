@@ -106,6 +106,8 @@ async function readCodeSyncServerConfig() {
     } catch {
       raw = await fs.readFile(path.join(PROJECT_ROOT, "code-sync-server.json"), "utf8");
     }
+    // 兼容 Windows PowerShell 5.1 Set-Content -Encoding UTF8 写出的 BOM。
+    if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
     const cfg = JSON.parse(raw);
     return {
       root: path.resolve(String(cfg.root || "")),

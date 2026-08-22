@@ -49,8 +49,11 @@ $codeSyncConfigPath = Join-Path -Path $script:Root -ChildPath "code-sync-server.
 if (-not (Test-Path -LiteralPath $codeSyncConfigPath)) {
     $codeSyncRoot = Split-Path -Parent $script:Root
     try {
-        @{ root = $codeSyncRoot } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $codeSyncConfigPath -Encoding UTF8
-        Write-Host "已创建代码同步配置: $codeSyncConfigPath（root=$codeSyncRoot）" -ForegroundColor Green
+        # Windows PowerShell 5.1 的 Set-Content -Encoding UTF8 会写 BOM，Node JSON.parse 无法直接解析。
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        $cfg = @{ root = $codeSyncRoot }
+        [System.IO.File]::WriteAllText($codeSyncConfigPath, (ConvertTo-Json -InputObject $cfg -Depth 3), $utf8NoBom)
+        Write-Host "已创建代码同步配置: $codeSyncConfigPath（root=$codeSyncRoot，无 BOM）" -ForegroundColor Green
     } catch {
         Write-Host "无法创建代码同步配置: $($_.Exception.Message)" -ForegroundColor Yellow
     }
