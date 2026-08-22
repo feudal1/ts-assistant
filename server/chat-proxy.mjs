@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";
-import { existsSync, promises as fs, readFileSync, watch as fsWatch } from "node:fs";
+import { createReadStream, existsSync, promises as fs, readFileSync, watch as fsWatch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { createHash } from "node:crypto";
 import dotenv from "dotenv";
 import { buildHttpUrls, listLanIpv4Addresses } from "./lanAddresses.mjs";
 import {
@@ -153,6 +154,15 @@ async function ensureCodeSyncWatcher(cfg) {
 }
 
 const CODE_SYNC_IGNORED = new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
+async function sha256CodeSyncFile(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash("sha256");
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
 async function listCodeSyncFiles(root, current = root, out = []) {
   if (current === root && out.length === 0) {
     try {
@@ -169,7 +179,7 @@ async function listCodeSyncFiles(root, current = root, out = []) {
         const full = path.resolve(root, ...relativePath.replace(/\\/g, "/").split("/"));
         try {
           const stat = await fs.stat(full);
-          if (stat.isFile()) out.push({ path: path.relative(root, full).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs });
+          if (stat.isFile()) out.push({ path: path.relative(root, full).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, hash: await sha256CodeSyncFile(full) });
         } catch { /* 文件在扫描期间消失 */ }
       }
       return out;
@@ -183,7 +193,7 @@ async function listCodeSyncFiles(root, current = root, out = []) {
     if (entry.isDirectory()) await listCodeSyncFiles(root, full, out);
     else if (entry.isFile()) {
       const stat = await fs.stat(full);
-      out.push({ path: path.relative(root, full).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs });
+      out.push({ path: path.relative(root, full).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, hash: await sha256CodeSyncFile(full) });
     }
   }
   return out;
