@@ -121,9 +121,8 @@ async function readCodeSyncServerConfig() {
   }
 }
 
-function codeSyncAuthorized(req, cfg, projectId) {
-  const auth = String(req.headers.authorization || "");
-  return Boolean(cfg && projectId === cfg.projectId && (!cfg.token || auth === `Bearer ${cfg.token}`));
+function codeSyncAuthorized(_req, cfg, _projectId) {
+  return Boolean(cfg);
 }
 
 function publishCodeSyncEvent() {
@@ -4536,7 +4535,7 @@ const server = createServer(async (req, res) => {
     const projectId = requestUrl.searchParams.get("projectId") || "";
     const cfg = await readCodeSyncServerConfig();
     if (!codeSyncAuthorized(req, cfg, projectId)) {
-      json(res, 401, { success: false, message: "代码同步鉴权失败" });
+      json(res, 401, { success: false, message: "代码同步服务未配置" });
       return;
     }
     await ensureCodeSyncWatcher(cfg);
@@ -4604,7 +4603,7 @@ const server = createServer(async (req, res) => {
     const cfg = await readCodeSyncServerConfig();
     const requestUrl = new URL(req.url || "", "http://127.0.0.1");
     if (!codeSyncAuthorized(req, cfg, requestUrl.searchParams.get("projectId") || "")) {
-      json(res, 401, { success: false, message: "代码同步鉴权失败" });
+      json(res, 401, { success: false, message: "代码同步服务未配置" });
       return;
     }
     const tunnel = await getBomTunnelStatus(PROJECT_ROOT);
@@ -4616,7 +4615,7 @@ const server = createServer(async (req, res) => {
     const cfg = await readCodeSyncServerConfig();
     const requestUrl = new URL(req.url || "", "http://127.0.0.1");
     if (!codeSyncAuthorized(req, cfg, requestUrl.searchParams.get("projectId") || "")) {
-      json(res, 401, { success: false, message: "代码同步鉴权失败" });
+      json(res, 401, { success: false, message: "代码同步服务未配置" });
       return;
     }
     try {
