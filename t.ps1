@@ -17,27 +17,30 @@ if (-not $script:Root) {
 
 Set-Location -LiteralPath $script:Root
 
+# 在最前面用醒目颜色打印当前代码版本，便于确认启动脚本与代码是否一致。
+# t.ps1 位于仓库子目录时，通过 rev-parse 自动向上查找 .git。
+try {
+    $gitRoot = (git rev-parse --show-toplevel 2>$null | Select-Object -First 1).ToString().Trim()
+    if ($LASTEXITCODE -eq 0 -and $gitRoot) {
+        $gitCommit = (git rev-parse --short HEAD 2>$null | Select-Object -First 1).ToString().Trim()
+        $gitBranch = (git branch --show-current 2>$null | Select-Object -First 1).ToString().Trim()
+        if (-not $gitBranch) { $gitBranch = "detached" }
+        $gitDirty = @(git status --porcelain --untracked-files=no 2>$null).Count -gt 0
+        Write-Host ""
+        Write-Host "============================================================" -ForegroundColor Yellow
+        Write-Host "代码版本: $gitCommit ($gitBranch)$(if ($gitDirty) { '，有未提交修改' } else { '' })" -ForegroundColor Yellow
+        Write-Host "Git 根目录: $gitRoot" -ForegroundColor DarkYellow
+        Write-Host "============================================================" -ForegroundColor Yellow
+        Write-Host ""
+    }
+} catch {
+    # git 不可用或当前目录不是有效仓库时不影响启动。
+}
+
 $packageJson = Join-Path -Path $script:Root -ChildPath "package.json"
 if (-not (Test-Path -LiteralPath $packageJson)) {
     Write-Error "package.json not found. Put t.ps1 in my_typescript folder."
     exit 1
-}
-
-# 启动时打印当前代码版本，便于确认运行的确实是最新提交。
-# .git 既可能是目录，也可能是 worktree 的文本指针文件。
-$gitPath = Join-Path -Path $script:Root -ChildPath ".git"
-if (Test-Path -LiteralPath $gitPath) {
-    try {
-        $gitCommit = (git rev-parse --short HEAD 2>$null | Select-Object -First 1).ToString().Trim()
-        if ($LASTEXITCODE -eq 0 -and $gitCommit) {
-            $gitBranch = (git branch --show-current 2>$null | Select-Object -First 1).ToString().Trim()
-            if (-not $gitBranch) { $gitBranch = "detached" }
-            $gitDirty = @(git status --porcelain --untracked-files=no 2>$null).Count -gt 0
-            Write-Host "代码版本: $gitCommit ($gitBranch)$(if ($gitDirty) { '，有未提交修改' } else { '' })" -ForegroundColor Cyan
-        }
-    } catch {
-        # git 不可用或当前目录不是有效仓库时不影响启动。
-    }
 }
 
 # ----------------------------------------------------------------------------
