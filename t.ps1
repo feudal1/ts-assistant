@@ -277,19 +277,6 @@ if (Test-Path -LiteralPath $bomTunnelConfigPath) {
     } catch {}
 }
 if ($bomTargetPort -ne "5173") {
-    # 生产预览端口在部分 Vite 版本中会把 /api/code-sync 当成静态页面返回 404。
-    # t.ps1 的一体化启动统一使用 dev:all 的 5173：该入口明确带有 /api -> 8787 代理，
-    # 这样同一条公网隧道同时支持前端页面和代码同步 API。
-    Write-Host "bomTargetPort=$bomTargetPort，t.ps1 强制改用 5173（Vite API 代理端口），跳过 4173 生产预览。" -ForegroundColor Yellow
-    try {
-        $bomCfg.bomTargetPort = "5173"
-        Set-Content -LiteralPath $bomTunnelConfigPath -Value ($bomCfg | ConvertTo-Json -Depth 10) -Encoding UTF8
-        $bomTargetPort = "5173"
-    } catch {
-        Write-Host "无法更新 bomTargetPort，仍按配置启动生产预览：$($_.Exception.Message)" -ForegroundColor Yellow
-    }
-}
-if ($bomTargetPort -ne "5173") {
     $bomPublishStdout = Join-Path -Path $script:Root -ChildPath "bom-publish-stdout.log"
     $bomPublishStderr = Join-Path -Path $script:Root -ChildPath "bom-publish-stderr.log"
     Write-Host "bomTargetPort=$bomTargetPort，启动 npm run publish:bom（后台，实时日志: $bomPublishStdout）..." -ForegroundColor Cyan

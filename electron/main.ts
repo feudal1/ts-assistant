@@ -2426,12 +2426,28 @@ function codeSyncServerConfigPath(): string {
 }
 
 const CODE_SYNC_IGNORED_NAMES = new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
-async function readCodeSyncJson(response: Response): Promise<{ files?: Array<{ path: string; size: number; mtimeMs: number }>; message?: string }> {
+async function readCodeSyncJson(response: Response, requestUrl = ""): Promise<{ files?: Array<{ path: string; size: number; mtimeMs: number }>; message?: string }> {
   const body = await response.text();
   try {
     return JSON.parse(body) as { files?: Array<{ path: string; size: number; mtimeMs: number }>; message?: string };
   } catch {
-    throw new Error(`API 服务器清单失败 HTTP ${response.status}：返回了非 JSON 内容，请检查隧道地址是否指向 chat-proxy`);
+    const contentType = response.headers.get("content-type") || "未知 Content-Type";
+    const preview = body.replace(/\s+/g, " ").trim().slice(0, 160);
+    const suffix = preview ? `，内容片段：${preview}` : "，响应为空";
+    throw new Error(`API 服务器清单失败 HTTP ${response.status}（${contentType}）${requestUrl ? `：${requestUrl}` : ""}：返回了非 JSON 内容${suffix}。请检查隧道地址是否指向 chat-proxy`);
+  }
+}
+
+function normalizeCodeSyncPeerUrl(raw: string): string {
+  const value = raw.trim();
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    // 同步接口挂在 chat-proxy 的 /api 下；兼容误填 /api/chat、/assembly-bom 等旧地址。
+    return url.origin;
+  } catch {
+    return "";
   }
 }
 
@@ -2463,7 +2479,7 @@ async function persistCodeSyncServerConfig(): Promise<void> {
 }
 
 async function resolveCodeSyncPeerUrl(): Promise<string> {
-  const configured = codeSyncState.config.peerUrl.trim().replace(/\/$/, "");
+  const configured = normalizeCodeSyncPeerUrl(codeSyncState.config.peerUrl);
   if (configured) return configured;
   try {
     const res = await fetch(`https://api.github.com/gists/${CODE_SYNC_TUNNEL_GIST_ID}?t=${Date.now()}`, {
@@ -2474,8 +2490,8 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
       const gist = await res.json() as { files?: Record<string, { content?: string }> };
       const raw = gist.files?.["latest.json"]?.content || "";
       const parsed = JSON.parse(raw) as { url?: string };
-      const url = typeof parsed.url === "string" ? parsed.url.trim().replace(/\/$/, "") : "";
-      if (/^https?:\/\/[^\s]+$/i.test(url)) return url;
+      const url = normalizeCodeSyncPeerUrl(typeof parsed.url === "string" ? parsed.url : "");
+      if (url) return url;
     }
   } catch {
     // 某些内网环境无法访问 api.github.com，继续尝试 PHP 跳转入口。
@@ -2486,8 +2502,8 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
     });
     if (res.ok) {
       const parsed = await res.json() as { url?: string };
-      const url = typeof parsed.url === "string" ? parsed.url.trim().replace(/\/$/, "") : "";
-      if (/^https?:\/\/[^\s]+$/i.test(url)) return url;
+      const url = normalizeCodeSyncPeerUrl(typeof parsed.url === "string" ? parsed.url : "");
+      if (url) return url;
     }
   } catch {
     // Raw Gist 也不可用时，再尝试 PHP 跳转入口。
@@ -2519,8 +2535,9 @@ async function runCodeSync(): Promise<ShellRunResult> {
     try {
       const base = `${relayUrl}/api/code-sync`;
       const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
-      const manifestRes = await fetch(`${base}/manifest`, { signal: AbortSignal.timeout(30_000) });
-      const remoteManifest = await readCodeSyncJson(manifestRes);
+      const manifestUrl = `${base}/manifest`;
+      const manifestRes = await fetch(manifestUrl, { signal: AbortSignal.timeout(30_000) });
+      const remoteManifest = await readCodeSyncJson(manifestRes, manifestUrl);
       if (!manifestRes.ok) {
         const detail = typeof (remoteManifest as { message?: unknown }).message === "string"
           ? `：${(remoteManifest as { message: string }).message}` : "";
@@ -2559,8 +2576,9 @@ async function runCodeSync(): Promise<ShellRunResult> {
   broadcastCodeSyncChanged();
   try {
     const base = `${relayUrl}/api/code-sync`;
-    const manifestRes = await fetch(`${base}/manifest`, { signal: AbortSignal.timeout(30_000) });
-    const manifest = await readCodeSyncJson(manifestRes);
+    const manifestUrl = `${base}/manifest`;
+    const manifestRes = await fetch(manifestUrl, { signal: AbortSignal.timeout(30_000) });
+    const manifest = await readCodeSyncJson(manifestRes, manifestUrl);
     if (!manifestRes.ok) throw new Error(`同步清单失败 HTTP ${manifestRes.status}`);
     const root = path.resolve(cfg.localPath);
     let copied = 0;
