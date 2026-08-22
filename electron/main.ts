@@ -2212,55 +2212,69 @@ async function triggerGitPushNowFromUi(
 
 /** git pull：解析当前分支后拉取 origin 对应分支，与 push 共用同一套错误摘取逻辑。 */
 async function runGitPull(repoRoot: string): Promise<ShellRunResult> {
-  const ps =
-    "$gitRoot = (git rev-parse --show-toplevel 2>$null | Select-Object -First 1); " +
-    "if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$gitRoot)) { Write-Error '当前目录不是 git 仓库'; exit 1 }; " +
-    "$branchRaw = (git symbolic-ref --short HEAD 2>$null | Select-Object -First 1); " +
-    "$branch = if ($null -eq $branchRaw) { '' } else { ([string]$branchRaw).Trim() }; " +
-    "if ($LASTEXITCODE -ne 0) { Write-Error '当前不在任何 git 分支上（可能处于分离 HEAD 状态）'; exit 1 }; " +
-    "if ([string]::IsNullOrWhiteSpace($branch)) { Write-Error '当前不在任何 git 分支上'; exit 1 }; " +
-    "git pull origin $branch; " +
-    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
-  try {
-    const { stdout, stderr } = await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-Command", ps],
-      {
-        cwd: repoRoot,
+  // 直接调用 git，避免 PowerShell 管道覆盖 $LASTEXITCODE，且避免中文错误信息乱码。
+  const runGit = async (
+    args: string[],
+    cwd: string,
+  ): Promise<{ ok: boolean; stdout: string; stderr: string; code?: number | string }> => {
+    try {
+      const result = await execFileAsync("git", args, {
+        cwd,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
-      },
-    );
-    const out = joinOutput(stdout, stderr) || undefined;
-    return {
-      success: true,
-      message: "git pull 已完成",
-      output: out,
-    };
-  } catch (e) {
-    const err = e as NodeJS.ErrnoException & {
-      stdout?: string | Buffer;
-      stderr?: string | Buffer;
-      code?: number | string;
-    };
-    const errOut = joinOutput(err.stdout, err.stderr) || undefined;
-    const stderrHead = errOut
-      ? errOut
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .slice(-3)
-          .join(" | ")
-      : "";
+        encoding: "utf8",
+      });
+      return { ok: true, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException & { stdout?: string | Buffer; stderr?: string | Buffer; code?: number | string };
+      return {
+        ok: false,
+        stdout: err.stdout == null ? "" : String(err.stdout),
+        stderr: err.stderr == null ? "" : String(err.stderr),
+        code: err.code,
+      };
+    }
+  };
+
+  const gitRootResult = await runGit(["rev-parse", "--show-toplevel"], repoRoot);
+  const gitRoot = gitRootResult.stdout.trim();
+  if (!gitRootResult.ok || !gitRoot) {
+    const detail = (gitRootResult.stderr || gitRootResult.stdout).trim();
     return {
       success: false,
-      message: stderrHead
-        ? `git pull 失败:${stderrHead}`
-        : err.message || "git 命令失败",
-      output: errOut,
-      exitCode: typeof err.code === "number" ? err.code : undefined,
+      message: `git pull 失败：找不到 Git 仓库（检查目录：${repoRoot}）${detail ? `：${detail}` : ""}`,
+      output: detail || undefined,
+      exitCode: typeof gitRootResult.code === "number" ? gitRootResult.code : 1,
     };
   }
+
+  const branchResult = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], gitRoot);
+  const branch = branchResult.stdout.trim();
+  if (!branchResult.ok || !branch) {
+    return {
+      success: false,
+      message: `git pull 失败：仓库 ${gitRoot} 当前不在任何分支上（可能处于分离 HEAD 状态）。请先执行 git switch <分支名>。`,
+      output: branchResult.stderr.trim() || undefined,
+      exitCode: typeof branchResult.code === "number" ? branchResult.code : 1,
+    };
+  }
+
+  const pullResult = await runGit(["pull", "origin", branch], gitRoot);
+  if (!pullResult.ok) {
+    const detail = (pullResult.stderr || pullResult.stdout).trim();
+    return {
+      success: false,
+      message: detail ? `git pull 失败：${detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
+      output: [pullResult.stdout, pullResult.stderr].filter(Boolean).join("\n") || undefined,
+      exitCode: typeof pullResult.code === "number" ? pullResult.code : 1,
+    };
+  }
+
+  return {
+    success: true,
+    message: `git pull 已完成（${branch}）`,
+    output: [pullResult.stdout, pullResult.stderr].filter(Boolean).join("\n") || undefined,
+  };
 }
 
 async function triggerGitPullNowFromUi(): Promise<ShellRunResult> {
