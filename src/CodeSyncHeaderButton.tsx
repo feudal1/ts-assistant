@@ -84,6 +84,7 @@ export default function CodeSyncHeaderButton() {
           <strong>代码自动同步</strong>
           <div className="code-sync-header-role">当前角色：{cfg.role === "source" ? "源代码机（上传）" : "拷贝机（下载）"}</div>
           <label>本机目录<input value={cfg.localPath} placeholder="例如 E:\\code\\code" onChange={(e) => void update({ localPath: e.target.value })} /></label>
+          <label>同步 API 地址<input value={cfg.peerUrl} placeholder="留空自动获取；或填 https://域名" onChange={(e) => void update({ peerUrl: e.target.value })} /></label>
           <div className="code-sync-header-actions">
             <button type="button" onClick={() => void register("source")}>注册源代码机</button>
             <button type="button" onClick={() => void register("copy")}>注册拷贝机</button>

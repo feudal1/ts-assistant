@@ -2398,6 +2398,15 @@ function codeSyncServerConfigPath(): string {
 }
 
 const CODE_SYNC_IGNORED_NAMES = new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
+async function readCodeSyncJson(response: Response): Promise<{ files?: Array<{ path: string; size: number; mtimeMs: number }>; message?: string }> {
+  const body = await response.text();
+  try {
+    return JSON.parse(body) as { files?: Array<{ path: string; size: number; mtimeMs: number }>; message?: string };
+  } catch {
+    throw new Error(`API 服务器清单失败 HTTP ${response.status}：返回了非 JSON 内容，请检查隧道地址是否指向 chat-proxy`);
+  }
+}
+
 async function listLocalCodeSyncFiles(root: string, current = root, out: Array<{ path: string; size: number; mtimeMs: number; fullPath: string }> = []) {
   for (const entry of await fs.readdir(current, { withFileTypes: true })) {
     if (CODE_SYNC_IGNORED_NAMES.has(entry.name)) continue;
@@ -2459,7 +2468,7 @@ async function runCodeSync(): Promise<ShellRunResult> {
       const base = `${relayUrl}/api/code-sync`;
       const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
       const manifestRes = await fetch(`${base}/manifest`, { signal: AbortSignal.timeout(30_000) });
-      const remoteManifest = await manifestRes.json() as { files?: Array<{ path: string; size: number; mtimeMs: number }> };
+      const remoteManifest = await readCodeSyncJson(manifestRes);
       if (!manifestRes.ok) {
         const detail = typeof (remoteManifest as { message?: unknown }).message === "string"
           ? `：${(remoteManifest as { message: string }).message}` : "";
@@ -2500,7 +2509,7 @@ async function runCodeSync(): Promise<ShellRunResult> {
   try {
     const base = `${relayUrl}/api/code-sync`;
     const manifestRes = await fetch(`${base}/manifest`, { signal: AbortSignal.timeout(30_000) });
-    const manifest = await manifestRes.json() as { files?: Array<{ path: string; size: number; mtimeMs: number }> };
+    const manifest = await readCodeSyncJson(manifestRes);
     if (!manifestRes.ok) throw new Error(`同步清单失败 HTTP ${manifestRes.status}`);
     const root = path.resolve(cfg.localPath);
     let copied = 0;
