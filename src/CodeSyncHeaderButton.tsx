@@ -14,6 +14,7 @@ export default function CodeSyncHeaderButton() {
   const [status, setStatus] = useState<CodeSyncStatus>(EMPTY_STATUS);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [actionMessage, setActionMessage] = useState("");
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -55,9 +56,10 @@ export default function CodeSyncHeaderButton() {
     const api = getElectronApi();
     if (!api?.triggerCodeSyncNow || busy || status.running) return;
     setBusy(true);
+    setActionMessage("");
     try {
       const result = await api.triggerCodeSyncNow();
-      if (!result.success) window.alert(result.message || "同步失败");
+      setActionMessage(result.message || (result.success ? "同步完成" : "同步失败"));
     } finally {
       setBusy(false);
     }
@@ -99,6 +101,7 @@ export default function CodeSyncHeaderButton() {
           <button type="button" className="code-sync-header-sync" disabled={busy || status.running} onClick={() => void syncNow()}>
             {status.running ? "同步中…" : "立即同步"}
           </button>
+          {actionMessage ? <div className="code-sync-header-status code-sync-header-status--copyable">{actionMessage}</div> : null}
           <div className="code-sync-header-status">
             <div>{status.lastMessage}</div>
             {cfg.role === "copy" ? <div>本次拷贝时间：{lastRunLabel}</div> : null}
