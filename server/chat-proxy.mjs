@@ -154,6 +154,29 @@ async function ensureCodeSyncWatcher(cfg) {
 
 const CODE_SYNC_IGNORED = new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
 async function listCodeSyncFiles(root, current = root, out = []) {
+  if (current === root && out.length === 0) {
+    try {
+      const { stdout } = await execFileAsync("git", ["-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
+        windowsHide: true,
+        maxBuffer: 30 * 1024 * 1024,
+      });
+      const { stdout: ignoredStdout } = await execFileAsync("git", ["-C", root, "ls-files", "-ci", "--exclude-standard", "-z"], {
+        windowsHide: true,
+        maxBuffer: 30 * 1024 * 1024,
+      });
+      const ignored = new Set(String(ignoredStdout).split("\0").filter(Boolean));
+      for (const relativePath of String(stdout).split("\0").filter((item) => item && !ignored.has(item))) {
+        const full = path.resolve(root, ...relativePath.replace(/\\/g, "/").split("/"));
+        try {
+          const stat = await fs.stat(full);
+          if (stat.isFile()) out.push({ path: path.relative(root, full).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs });
+        } catch { /* 文件在扫描期间消失 */ }
+      }
+      return out;
+    } catch {
+      // 非 Git 目录仍使用固定目录排除规则。
+    }
+  }
   for (const entry of await fs.readdir(current, { withFileTypes: true })) {
     if (CODE_SYNC_IGNORED.has(entry.name)) continue;
     const full = path.join(current, entry.name);

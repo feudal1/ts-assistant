@@ -686,6 +686,7 @@ body {
 .code-sync-header-sync:hover:not(:disabled) { border-color: #1664ff; color: #1664ff; }
 .code-sync-header-check { display: flex !important; align-items: center; gap: 5px; }
 .code-sync-header-check input { margin: 0; }
+.code-sync-header-pending { margin-top: 8px; color: #4e5969; font-weight: 600; }
 .code-sync-header-sync { width: 100%; margin-top: 10px; background: #eef3ff; border-color: #1664ff; color: #1664ff; }
 .code-sync-header-status { margin-top: 8px; color: #86909c; word-break: break-all; }
 .code-sync-header-status--copyable { user-select: text; white-space: pre-wrap; color: #4e5969; }

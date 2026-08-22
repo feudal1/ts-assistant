@@ -454,9 +454,9 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 2005,
-    name: "实体修改方程式",
+    name: "实体修改尺寸",
     localizedName: "modify_equations",
-    tooltip: "修改当前选中对象相关零件的方程式",
+    tooltip: "按尺寸修改当前选中对象相关零件/装配体（不使用方程式）",
     documentTypes: [SW_DOC_TYPE.PART, SW_DOC_TYPE.ASSEMBLY],
     showOutputWindow: true,
   },

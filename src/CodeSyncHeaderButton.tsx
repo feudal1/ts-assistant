@@ -8,6 +8,7 @@ const EMPTY_STATUS: CodeSyncStatus = {
   lastRunAt: null,
   lastSuccess: null,
   lastMessage: "尚未同步",
+  pendingFiles: null,
 };
 
 export default function CodeSyncHeaderButton() {
@@ -22,6 +23,7 @@ export default function CodeSyncHeaderButton() {
     const api = getElectronApi();
     if (!api) return;
     void api.getCodeSyncStatus().then((next) => next && setStatus(next));
+    void api.refreshCodeSyncPending?.();
     return api.onCodeSyncChanged?.((next) => setStatus(next));
   }, []);
 
@@ -39,6 +41,7 @@ export default function CodeSyncHeaderButton() {
     if (!api?.setCodeSyncConfig) return;
     const next = await api.setCodeSyncConfig(patch);
     if (next) setStatus(next);
+    void api.refreshCodeSyncPending?.();
   }, []);
 
   const register = useCallback(async (role: CodeSyncConfig["role"]) => {
@@ -60,6 +63,7 @@ export default function CodeSyncHeaderButton() {
     try {
       const result = await api.triggerCodeSyncNow();
       setActionMessage(result.message || (result.success ? "同步完成" : "同步失败"));
+      void api.refreshCodeSyncPending?.();
     } finally {
       setBusy(false);
     }
@@ -98,6 +102,10 @@ export default function CodeSyncHeaderButton() {
             <input type="checkbox" checked={cfg.enabled} onChange={(e) => void update({ enabled: e.target.checked })} />
             保存后自动同步
           </label>
+          <div className="code-sync-header-pending">
+            {cfg.role === "source" ? "待上传文件：" : "待下载文件："}
+            {status.pendingFiles === null ? "计算中…" : `${status.pendingFiles} 个`}
+          </div>
           <button type="button" className="code-sync-header-sync" disabled={busy || status.running} onClick={() => void syncNow()}>
             {status.running ? "同步中…" : "立即同步"}
           </button>
