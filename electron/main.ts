@@ -2329,6 +2329,7 @@ const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
 };
 const CODE_SYNC_CONFIG_FILENAME = "code-sync-config.json";
 const CODE_SYNC_TUNNEL_GIST_ID = "41f85a28aeb7530aadba57963275948e";
+const CODE_SYNC_TUNNEL_GIST_RAW_URL = "https://gist.githubusercontent.com/feudal1/41f85a28aeb7530aadba57963275948e/raw/latest.json";
 // Gist 直连失败时，使用已经部署的 PHP 跳转入口获取当前隧道地址。
 // 该入口自身会跟随 Gist 的最新内容，因此可绕过部分网络环境对 api.github.com 的限制。
 const CODE_SYNC_TUNNEL_REDIRECT_URL = "https://rjbbom.ifree.page/";
@@ -2478,6 +2479,18 @@ async function resolveCodeSyncPeerUrl(): Promise<string> {
     }
   } catch {
     // 某些内网环境无法访问 api.github.com，继续尝试 PHP 跳转入口。
+  }
+  try {
+    const res = await fetch(`${CODE_SYNC_TUNNEL_GIST_RAW_URL}?t=${Date.now()}`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.ok) {
+      const parsed = await res.json() as { url?: string };
+      const url = typeof parsed.url === "string" ? parsed.url.trim().replace(/\/$/, "") : "";
+      if (/^https?:\/\/[^\s]+$/i.test(url)) return url;
+    }
+  } catch {
+    // Raw Gist 也不可用时，再尝试 PHP 跳转入口。
   }
   try {
     const res = await fetch(`${CODE_SYNC_TUNNEL_REDIRECT_URL}?t=${Date.now()}`, {
