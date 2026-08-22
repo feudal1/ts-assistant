@@ -9,6 +9,7 @@ const EMPTY_STATUS: CodeSyncStatus = {
   lastSuccess: null,
   lastMessage: "尚未同步",
   pendingFiles: null,
+  pendingMessage: null,
 };
 
 export default function CodeSyncHeaderButton() {
@@ -104,7 +105,7 @@ export default function CodeSyncHeaderButton() {
           </label>
           <div className="code-sync-header-pending">
             {cfg.role === "source" ? "待上传文件：" : "待下载文件："}
-            {status.pendingFiles === null ? "计算中…" : `${status.pendingFiles} 个`}
+            {status.pendingMessage ? `计算失败：${status.pendingMessage}` : status.pendingFiles === null ? "计算中…" : `${status.pendingFiles} 个`}
           </div>
           <button type="button" className="code-sync-header-sync" disabled={busy || status.running} onClick={() => void syncNow()}>
             {status.running ? "同步中…" : "立即同步"}

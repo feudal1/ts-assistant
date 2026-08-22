@@ -2344,6 +2344,7 @@ const codeSyncState: {
   lastSuccess: boolean | null;
   lastMessage: string;
   pendingFiles: number | null;
+  pendingMessage: string | null;
   watcher: ReturnType<typeof watch> | null;
   debounce: ReturnType<typeof setTimeout> | null;
   eventAbort: AbortController | null;
@@ -2355,6 +2356,7 @@ const codeSyncState: {
   lastSuccess: null,
   lastMessage: "尚未同步",
   pendingFiles: null,
+  pendingMessage: null,
   watcher: null,
   debounce: null,
   eventAbort: null,
@@ -2390,6 +2392,7 @@ function buildCodeSyncStatus(): CodeSyncStatus {
     lastSuccess: codeSyncState.lastSuccess,
     lastMessage: codeSyncState.lastMessage,
     pendingFiles: codeSyncState.pendingFiles,
+    pendingMessage: codeSyncState.pendingMessage,
   };
 }
 
@@ -2738,6 +2741,9 @@ async function runCodeSync(): Promise<ShellRunResult> {
 
 async function refreshCodeSyncPendingCount(): Promise<number | null> {
   const cfg = codeSyncState.config;
+  codeSyncState.pendingFiles = null;
+  codeSyncState.pendingMessage = null;
+  broadcastCodeSyncChanged();
   try {
     const relayUrl = await resolveCodeSyncPeerUrl();
     if (!cfg.localPath || !relayUrl) throw new Error("同步配置未就绪");
@@ -2772,8 +2778,9 @@ async function refreshCodeSyncPendingCount(): Promise<number | null> {
       }
     }
     codeSyncState.pendingFiles = pending;
-  } catch {
+  } catch (error) {
     codeSyncState.pendingFiles = null;
+    codeSyncState.pendingMessage = error instanceof Error ? error.message : String(error);
   }
   broadcastCodeSyncChanged();
   return codeSyncState.pendingFiles;
