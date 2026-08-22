@@ -9,7 +9,7 @@ import {
   nativeImage,
   screen,
 } from "electron";
-import { existsSync, mkdirSync, readFileSync, watch } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, watch } from "node:fs";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
@@ -17,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
+import { createHash } from "node:crypto";
 type ExcelReadCell = { value: unknown };
 type ExcelReadRow = {
   eachCell: (
@@ -2435,10 +2436,10 @@ function codeSyncServerConfigPath(): string {
 
 const CODE_SYNC_IGNORED_NAMES = new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
 let codeSyncResolveDiagnostic = "";
-async function readCodeSyncJson(response: Response, requestUrl = ""): Promise<{ files?: Array<{ path: string; size: number; mtimeMs: number }>; message?: string }> {
+async function readCodeSyncJson(response: Response, requestUrl = ""): Promise<{ files?: Array<{ path: string; size: number; mtimeMs: number; hash?: string }>; message?: string }> {
   const body = await response.text();
   try {
-    return JSON.parse(body) as { files?: Array<{ path: string; size: number; mtimeMs: number }>; message?: string };
+    return JSON.parse(body) as { files?: Array<{ path: string; size: number; mtimeMs: number; hash?: string }>; message?: string };
   } catch {
     const contentType = response.headers.get("content-type") || "未知 Content-Type";
     const preview = body.replace(/\s+/g, " ").trim().slice(0, 160);
@@ -2483,7 +2484,19 @@ function normalizeCodeSyncPeerUrl(raw: string): string {
   }
 }
 
-async function listLocalCodeSyncFiles(root: string, current = root, out: Array<{ path: string; size: number; mtimeMs: number; fullPath: string }> = []) {
+async function sha256CodeSyncFile(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash("sha256");
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
+
+type LocalCodeSyncFile = { path: string; size: number; mtimeMs: number; fullPath: string; hash: string };
+
+async function listLocalCodeSyncFiles(root: string, current = root, out: LocalCodeSyncFile[] = []) {
   if (current === root && out.length === 0) {
     try {
       const { stdout } = await execFileAsync("git", ["-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
@@ -2500,7 +2513,7 @@ async function listLocalCodeSyncFiles(root: string, current = root, out: Array<{
         const fullPath = path.resolve(root, ...relativePath.replace(/\\/g, "/").split("/"));
         try {
           const stat = await fs.stat(fullPath);
-          if (stat.isFile()) out.push({ path: path.relative(root, fullPath).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, fullPath });
+          if (stat.isFile()) out.push({ path: path.relative(root, fullPath).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, fullPath, hash: await sha256CodeSyncFile(fullPath) });
         } catch { /* 文件在扫描期间消失 */ }
       }
       return out;
@@ -2514,7 +2527,7 @@ async function listLocalCodeSyncFiles(root: string, current = root, out: Array<{
     if (entry.isDirectory()) await listLocalCodeSyncFiles(root, fullPath, out);
     else if (entry.isFile()) {
       const stat = await fs.stat(fullPath);
-      out.push({ path: path.relative(root, fullPath).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, fullPath });
+      out.push({ path: path.relative(root, fullPath).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, fullPath, hash: await sha256CodeSyncFile(fullPath) });
     }
   }
   return out;
@@ -2639,7 +2652,8 @@ async function runCodeSync(): Promise<ShellRunResult> {
       let uploaded = 0;
       for (const item of localFiles) {
         const old = remote.get(item.path);
-        if (old && old.size === item.size && Math.abs(old.mtimeMs - item.mtimeMs) < 1500) continue;
+        if (old && old.size === item.size && old.hash && old.hash === item.hash) continue;
+        if (old && old.size === item.size && !old.hash && Math.abs(old.mtimeMs - item.mtimeMs) < 1500) continue;
         const body = await fs.readFile(item.fullPath);
         const uploadUrl = `${base}/agent/file?${projectQuery}&path=${encodeURIComponent(item.path)}&mtimeMs=${item.mtimeMs}`;
         let result: Response | null = null;
@@ -2739,7 +2753,7 @@ async function refreshCodeSyncPendingCount(): Promise<number | null> {
       const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
       for (const item of localFiles) {
         const old = remote.get(item.path);
-        if (!old || old.size !== item.size || Math.abs(old.mtimeMs - item.mtimeMs) >= 1500) pending += 1;
+        if (!old || old.size !== item.size || (old.hash ? old.hash !== item.hash : Math.abs(old.mtimeMs - item.mtimeMs) >= 1500)) pending += 1;
       }
     } else {
       const root = path.resolve(cfg.localPath);
@@ -2750,7 +2764,10 @@ async function refreshCodeSyncPendingCount(): Promise<number | null> {
         if (!dest.startsWith(`${root}${path.sep}`)) continue;
         try {
           const stat = await fs.stat(dest);
-          if (stat.size !== item.size || Math.abs(stat.mtimeMs - item.mtimeMs) >= 1500) pending += 1;
+          if (stat.size !== item.size) pending += 1;
+          else if (item.hash) {
+            if (await sha256CodeSyncFile(dest) !== item.hash) pending += 1;
+          } else if (Math.abs(stat.mtimeMs - item.mtimeMs) >= 1500) pending += 1;
         } catch { pending += 1; }
       }
     }
@@ -2778,7 +2795,7 @@ async function inspectCodeSyncFiles(): Promise<Record<string, unknown>> {
   const local = new Map(localFiles.map((item) => [item.path, item]));
   const toUpload = localFiles.filter((item) => {
     const old = remote.get(item.path);
-    return !old || old.size !== item.size || Math.abs(old.mtimeMs - item.mtimeMs) >= 1500;
+    return !old || old.size !== item.size || (old.hash ? old.hash !== item.hash : Math.abs(old.mtimeMs - item.mtimeMs) >= 1500);
   });
   const remoteOnly = remoteFiles.filter((item) => !local.has(item.path));
   return {
