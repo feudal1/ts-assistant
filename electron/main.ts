@@ -1751,6 +1751,13 @@ ipcMain.handle("shell:showItemInFolder", (_e, fullPath: string) => {
 
 function resolveRepoRoot(): string {
   const appRoot = process.env.APP_ROOT ?? path.join(__dirname, "..");
+  let current = path.resolve(appRoot);
+  for (let i = 0; i < 6; i += 1) {
+    if (existsSync(path.join(current, ".git"))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
   return path.resolve(appRoot, "..");
 }
 
@@ -2206,7 +2213,10 @@ async function triggerGitPushNowFromUi(
 /** git pull：解析当前分支后拉取 origin 对应分支，与 push 共用同一套错误摘取逻辑。 */
 async function runGitPull(repoRoot: string): Promise<ShellRunResult> {
   const ps =
-    "$branch = (git symbolic-ref --short HEAD).Trim(); " +
+    "$gitRoot = (git rev-parse --show-toplevel 2>$null | Select-Object -First 1); " +
+    "if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$gitRoot)) { Write-Error '当前目录不是 git 仓库'; exit 1 }; " +
+    "$branchRaw = (git symbolic-ref --short HEAD 2>$null | Select-Object -First 1); " +
+    "$branch = if ($null -eq $branchRaw) { '' } else { ([string]$branchRaw).Trim() }; " +
     "if ($LASTEXITCODE -ne 0) { Write-Error '当前不在任何 git 分支上（可能处于分离 HEAD 状态）'; exit 1 }; " +
     "if ([string]::IsNullOrWhiteSpace($branch)) { Write-Error '当前不在任何 git 分支上'; exit 1 }; " +
     "git pull origin $branch; " +
