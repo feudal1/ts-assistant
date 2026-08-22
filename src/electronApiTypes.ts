@@ -329,6 +329,7 @@ export type CodeSyncStatus = {
   lastSuccess: boolean | null;
   lastMessage: string;
   pendingFiles: number | null;
+  pendingMessage: string | null;
 };
 
 export type AppPathName =
