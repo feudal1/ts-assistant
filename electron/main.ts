@@ -1441,13 +1441,21 @@ ipcMain.handle("plugin-logs:read", async () => {
     const db = new SQL.Database(await fs.readFile(dbPath));
     let rows: unknown[][] = [];
     let withDate = false;
+    let withCaller = false;
     try {
-      const dated = db.exec("SELECT id, timestamp_ms, plugin, title, content, year, month, day, local_date FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
+      const dated = db.exec("SELECT id, timestamp_ms, plugin, title, content, year, month, day, local_date, caller_folder FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
       rows = dated[0]?.values ?? [];
       withDate = true;
+      withCaller = true;
     } catch {
-      const result = db.exec("SELECT id, timestamp_ms, plugin, title, content FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
-      rows = result[0]?.values ?? [];
+      try {
+        const dated = db.exec("SELECT id, timestamp_ms, plugin, title, content, year, month, day, local_date FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
+        rows = dated[0]?.values ?? [];
+        withDate = true;
+      } catch {
+        const result = db.exec("SELECT id, timestamp_ms, plugin, title, content FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
+        rows = result[0]?.values ?? [];
+      }
     }
     db.close();
     return rows.map((row) => ({
@@ -1457,6 +1465,7 @@ ipcMain.handle("plugin-logs:read", async () => {
       month: withDate && row[6] != null ? Number(row[6]) : undefined,
       day: withDate && row[7] != null ? Number(row[7]) : undefined,
       localDate: withDate && row[8] != null ? String(row[8]) : undefined,
+      callerFolder: withCaller && row[9] != null ? String(row[9]) : undefined,
     }));
   } catch {
     return [];
