@@ -10,6 +10,7 @@ import { fetchTodayArxivCadPapers } from "./arxivCadApi";
 import type { ArxivCadResult } from "./arxivCadApi";
 import { parseChatMessagesFromCache, type ChatMessage } from "./aiChatShared";
 import { YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY } from "./yesterdayReviewDailyPopup";
+import { openUrlInDefaultBrowser } from "./electronApi";
 
 const SUMMARY_CACHE_PREFIX = "yesterday_review_summary_";
 const DAILY_REVIEW_CHAT_PREFIX = "yesterday_review_ai_chat_";
@@ -362,7 +363,15 @@ export default function YesterdayReviewPage({
           <ul className="yesterday-review-list yesterday-review-arxiv-list">
             {arxivResult.papers.map((paper) => (
               <li key={paper.id}>
-                <a href={paper.absUrl} target="_blank" rel="noreferrer">
+                <a
+                  href={paper.absUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    openUrlInDefaultBrowser(paper.absUrl);
+                  }}
+                >
                   <strong>{paper.title}</strong>
                 </a>
                 <span>{paper.authors.slice(0, 5).join("、") || "作者信息未提供"}</span>

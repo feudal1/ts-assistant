@@ -30,13 +30,9 @@ import ModelingWorkflowPage from "./ModelingWorkflowPage";
 import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
 import DeepSeekSettingsPage from "./DeepSeekSettingsPage";
-import {
-  ROOT_TAB_IDS,
-  ROOT_TAB_LABELS,
-  parseRootTabFromUrl,
-  type RootTab,
-} from "./rootTabs";
+import { parseRootTabFromUrl, type RootTab } from "./rootTabs";
 import RootTabLabel from "./RootTabLabel";
+import RootNavTabs from "./RootNavTabs";
 import { useRootTabDragPopout } from "./useRootTabDragPopout";
 import SwBridgeToast from "./SwBridgeToast";
 import { ensureSwCommandAiBatchSchedulerStarted } from "./swCommandAiBatch";
@@ -78,16 +74,8 @@ export default function App() {
   });
   const [logPanelWidth, setLogPanelWidth] = useState(360);
   const logResizeRef = useRef<{ startX: number; startW: number } | null>(null);
-  const {
-    canDragPopout,
-    detachReady,
-    ghost,
-    onTabAuxClick,
-    onTabPointerCancel,
-    onTabPointerDown,
-    onTabPointerMove,
-    onTabPointerUp,
-  } = useRootTabDragPopout();
+  const drag = useRootTabDragPopout();
+  const { ghost } = drag;
 
   const selectTab = useCallback((next: RootTab) => setTab(next), []);
 
@@ -298,47 +286,7 @@ export default function App() {
           <DistributionBuildButton />
           <DetachedWindowToggle tab={tab} />
         </div>
-        <div
-          className={
-            detachReady
-              ? "root-tabs root-tabs--detach-ready"
-              : "root-tabs"
-          }
-        >
-          {ROOT_TAB_IDS.map((id) => (
-            <button
-              key={id}
-              type="button"
-              className={
-                tab === id
-                  ? canDragPopout
-                    ? "root-tab root-tab--active root-tab--draggable"
-                    : "root-tab root-tab--active"
-                  : canDragPopout
-                    ? "root-tab root-tab--draggable"
-                    : "root-tab"
-              }
-              title={
-                canDragPopout
-                  ? `${ROOT_TAB_LABELS[id]}（按住并拖出标签栏可放置桌面浮游球，中键亦可）`
-                  : ROOT_TAB_LABELS[id]
-              }
-              onPointerDown={onTabPointerDown(id)}
-              onPointerMove={onTabPointerMove}
-              onClick={() => {
-                if (!isElectron()) selectTab(id);
-              }}
-              onPointerUp={(event) => {
-                onTabPointerUp(event, () => selectTab(id));
-                event.currentTarget.blur();
-              }}
-              onPointerCancel={onTabPointerCancel}
-              onAuxClick={onTabAuxClick(id)}
-            >
-              <RootTabLabel tab={id} />
-            </button>
-          ))}
-        </div>
+        <RootNavTabs tab={tab} selectTab={selectTab} drag={drag} />
       </nav>
 
       {ghost ? (

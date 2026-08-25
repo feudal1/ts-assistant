@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import type { ShellRunResult } from "./electronApiTypes";
 import { SHELL_COMMAND_ROWS } from "./shellCommandRegistry";
@@ -7,6 +7,10 @@ import { fetchSwPluginHostInfo, swPluginLogsGetUrl, type SwPluginHostInfo } from
 type PluginLogRecord = {
   id: number;
   timestamp: number;
+  year?: number;
+  month?: number;
+  day?: number;
+  localDate?: string;
   plugin: string;
   title: string;
   content: string;
@@ -76,6 +80,39 @@ function displayLogTime(timestamp: number): string {
     minute: "2-digit",
     hour12: false,
   });
+}
+
+function localDayKeyFromTimestamp(timestamp: number): string {
+  const d = new Date(timestamp);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function recordDayKey(record: PluginLogRecord): string {
+  const stored = record.localDate?.trim() ?? "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(stored)) return stored;
+  if (record.year && record.month && record.day) {
+    return `${record.year}-${String(record.month).padStart(2, "0")}-${String(record.day).padStart(2, "0")}`;
+  }
+  return localDayKeyFromTimestamp(record.timestamp);
+}
+
+function formatDayDividerLabel(record: PluginLogRecord): string {
+  const key = recordDayKey(record);
+  const now = new Date();
+  const todayKey = localDayKeyFromTimestamp(now.getTime());
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yesterdayKey = localDayKeyFromTimestamp(yesterday.getTime());
+  const weekday = new Date(`${key}T00:00:00`).toLocaleDateString("zh-CN", { weekday: "short" });
+  if (key === todayKey) return `今天 ${key} ${weekday}`;
+  if (key === yesterdayKey) return `昨天 ${key} ${weekday}`;
+  return `${key} ${weekday}`;
+}
+
+function displayLogStamp(record: PluginLogRecord): string {
+  return `${recordDayKey(record)} ${displayLogTime(record.timestamp)}`;
 }
 
 export default function SwPluginLogPage() {
@@ -197,6 +234,15 @@ export default function SwPluginLogPage() {
               return typeof o.id === "number" && typeof o.timestamp === "number" &&
                 typeof o.plugin === "string" && typeof o.title === "string" &&
                 typeof o.content === "string";
+            }).map((item) => {
+              const o = item as PluginLogRecord;
+              return {
+                ...o,
+                year: typeof o.year === "number" ? o.year : undefined,
+                month: typeof o.month === "number" ? o.month : undefined,
+                day: typeof o.day === "number" ? o.day : undefined,
+                localDate: typeof o.localDate === "string" ? o.localDate : undefined,
+              };
             }).sort((a, b) => b.timestamp - a.timestamp || b.id - a.id);
             const newest = nextRecords[0] ?? null;
             if (newestLogIdRef.current == null) {
@@ -439,7 +485,7 @@ export default function SwPluginLogPage() {
               <div>
                 <strong>{detailPopupRecord.title}</strong>
                 <span className="toolbar-muted" style={{ marginLeft: 10 }}>
-                  {displayPluginName(detailPopupRecord.plugin)} · {displayLogTime(detailPopupRecord.timestamp)}
+                  {displayPluginName(detailPopupRecord.plugin)} · {displayLogStamp(detailPopupRecord)}
                 </span>
               </div>
               <button type="button" onClick={() => setDetailPopupRecord(null)}>关闭</button>
@@ -493,7 +539,7 @@ export default function SwPluginLogPage() {
             {displayPluginName(newLogPopup.plugin)} · {newLogPopup.title}
           </div>
           <div className="toolbar-muted" style={{ marginTop: 4, fontSize: 12 }}>
-            {displayLogTime(newLogPopup.timestamp)}
+            {displayLogStamp(newLogPopup)}
           </div>
         </div>
       ) : null}
@@ -660,29 +706,38 @@ export default function SwPluginLogPage() {
             }}
           >
             {!searchQuery.trim() && records.length > 0 ? (
-              records.map((record) => {
+              records.map((record, index) => {
+                const dayKey = recordDayKey(record);
+                const prevDayKey = index > 0 ? recordDayKey(records[index - 1]!) : "";
+                const showDayDivider = dayKey !== prevDayKey;
                 return (
-                  <section
-                    key={record.id}
-                    className="plugin-log-record"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setDetailPopupRecord(record)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        setDetailPopupRecord(record);
-                      }
-                    }}
-                    style={{ cursor: "pointer" }}
-                  >
-                    <div className="plugin-log-record-summary">
-                      <strong className="plugin-log-record-title" title={record.title}>{record.title}</strong>
-                      <span className="toolbar-muted plugin-log-record-meta">
-                        {displayPluginName(record.plugin)} · {displayLogTime(record.timestamp)}
-                      </span>
-                    </div>
-                  </section>
+                  <Fragment key={record.id}>
+                    {showDayDivider ? (
+                      <div className="plugin-log-day-divider" role="separator" aria-label={dayKey}>
+                        <span>{formatDayDividerLabel(record)}</span>
+                      </div>
+                    ) : null}
+                    <section
+                      className="plugin-log-record"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setDetailPopupRecord(record)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setDetailPopupRecord(record);
+                        }
+                      }}
+                      style={{ cursor: "pointer" }}
+                    >
+                      <div className="plugin-log-record-summary">
+                        <strong className="plugin-log-record-title" title={record.title}>{record.title}</strong>
+                        <span className="toolbar-muted plugin-log-record-meta">
+                          {displayPluginName(record.plugin)} · {displayLogStamp(record)}
+                        </span>
+                      </div>
+                    </section>
+                  </Fragment>
                 );
               })
             ) : visibleLineEntries.length > 0 ? (

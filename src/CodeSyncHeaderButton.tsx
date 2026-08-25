@@ -18,6 +18,17 @@ export default function CodeSyncHeaderButton() {
   const [busy, setBusy] = useState(false);
   const [actionMessage, setActionMessage] = useState("");
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const pendingRefreshTimer = useRef<number | null>(null);
+
+  const schedulePendingRefresh = useCallback(() => {
+    const api = getElectronApi();
+    if (!api?.refreshCodeSyncPending) return;
+    if (pendingRefreshTimer.current) window.clearTimeout(pendingRefreshTimer.current);
+    pendingRefreshTimer.current = window.setTimeout(() => {
+      pendingRefreshTimer.current = null;
+      void api.refreshCodeSyncPending?.();
+    }, 800);
+  }, []);
 
   useEffect(() => {
     if (!isElectron()) return;
@@ -25,7 +36,11 @@ export default function CodeSyncHeaderButton() {
     if (!api) return;
     void api.getCodeSyncStatus().then((next) => next && setStatus(next));
     void api.refreshCodeSyncPending?.();
-    return api.onCodeSyncChanged?.((next) => setStatus(next));
+    const unsubscribe = api.onCodeSyncChanged?.((next) => setStatus(next));
+    return () => {
+      if (pendingRefreshTimer.current) window.clearTimeout(pendingRefreshTimer.current);
+      unsubscribe?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -42,8 +57,8 @@ export default function CodeSyncHeaderButton() {
     if (!api?.setCodeSyncConfig) return;
     const next = await api.setCodeSyncConfig(patch);
     if (next) setStatus(next);
-    void api.refreshCodeSyncPending?.();
-  }, []);
+    schedulePendingRefresh();
+  }, [schedulePendingRefresh]);
 
   const register = useCallback(async (role: CodeSyncConfig["role"]) => {
     // 代码机角色与内网穿透机资格相互独立，注册代码机时保留已有隧道机状态。

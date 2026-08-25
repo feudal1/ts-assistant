@@ -29,6 +29,7 @@ const api: ElectronApi = {
   getOpenAtLogin: () => ipcRenderer.invoke("app:getOpenAtLogin"),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("app:setOpenAtLogin", enabled),
   openPath: (filePath) => ipcRenderer.invoke("shell:openPath", filePath),
+  openExternalUrl: (url) => ipcRenderer.invoke("shell:openExternal", url),
   showItemInFolder: (fullPath) =>
     ipcRenderer.invoke("shell:showItemInFolder", fullPath),
   copyFilesToClipboard: (filePaths) =>

@@ -11,6 +11,7 @@ import type {
 import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateIsCutResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
 import type {
   AssemblyComponentPointCloudRow,
+  AssemblyMateRow,
   MateTemplatePartTopologyRow,
   MateTemplateRow,
   RegisteredMateRow,
@@ -193,6 +194,8 @@ export type SwCommandBridgeResult = {
   topologyTrainingExportPath?: string;
   /** sample_assembly_mate_point_cloud_preview：装配体各零件点云 */
   assemblyComponentPointClouds?: AssemblyComponentPointCloudRow[];
+  /** list_assembly_mates：当前装配体特征树配合 */
+  assemblyMateRows?: AssemblyMateRow[];
   /** read_bom_export_history_latest：BOM 导出历史行 */
   bomExportHistoryEntries?: unknown[];
   /** read_bom_export_history_latest：AppData JSON updatedAt（毫秒） */
@@ -427,6 +430,10 @@ export interface ElectronApi {
   getOpenAtLogin: () => Promise<OpenAtLoginSettings>;
   setOpenAtLogin: (enabled: boolean) => Promise<OpenAtLoginSettings>;
   openPath: (filePath: string) => Promise<string | null>;
+  /** 用系统默认浏览器打开 http(s) 外链（不走 Electron 内置窗口） */
+  openExternalUrl: (
+    url: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   showItemInFolder: (fullPath: string) => Promise<void>;
   /** Windows：将磁盘文件复制到剪贴板（可粘贴到资源管理器等） */
   copyFilesToClipboard: (

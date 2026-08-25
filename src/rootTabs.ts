@@ -101,6 +101,111 @@ export const ROOT_TAB_PINNED: readonly RootTab[] = [
   "swCommands",
 ];
 
+export type RootNavGroup = {
+  kind: "group";
+  id: string;
+  label: string;
+  tabs: readonly RootTab[];
+};
+
+export type RootNavItem = { kind: "tab"; id: RootTab } | RootNavGroup;
+
+/**
+ * 顶部导航：常用页直达，其余按业务收进下拉，避免 29 个按钮平铺。
+ * 增删页面时同步改这里；ROOT_TAB_IDS 仍是全部页的权威列表。
+ */
+export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
+  { kind: "tab", id: "chat" },
+  { kind: "tab", id: "workflowHall" },
+  { kind: "tab", id: "partDrawing" },
+  { kind: "tab", id: "todoTask" },
+  {
+    kind: "group",
+    id: "drawing",
+    label: "出图",
+    tabs: [
+      "partDrawingDimensions",
+      "drawingTolerance",
+      "benddimVisuals",
+      "modelingWorkflow",
+    ],
+  },
+  {
+    kind: "group",
+    id: "parts",
+    label: "零件",
+    tabs: [
+      "assemblyBom",
+      "mateAnnotation",
+      "partVersionTree",
+      "partInventory",
+      "orders",
+    ],
+  },
+  {
+    kind: "group",
+    id: "knowledge",
+    label: "知识库",
+    tabs: [
+      "yesterdayReview",
+      "topologyRegistry",
+      "vectorLabels",
+      "dimensionChange",
+      "knowledgeGraph",
+      "imageVector",
+    ],
+  },
+  {
+    kind: "group",
+    id: "commands",
+    label: "命令",
+    tabs: [
+      "swCommands",
+      "pythonCommands",
+      "shellCommands",
+      "caxaCommands",
+      "caxaAnnotation",
+      "cadCommands",
+      "cadAnnotation",
+      "calculationCommands",
+    ],
+  },
+  {
+    kind: "group",
+    id: "settings",
+    label: "设置",
+    tabs: ["deepseekSettings", "about"],
+  },
+];
+
+export function findRootNavGroup(tab: RootTab): RootNavGroup | null {
+  for (const item of ROOT_NAV_ITEMS) {
+    if (item.kind === "group" && item.tabs.includes(tab)) {
+      return item;
+    }
+  }
+  return null;
+}
+
+function collectNavTabIds(): Set<RootTab> {
+  const seen = new Set<RootTab>();
+  for (const item of ROOT_NAV_ITEMS) {
+    if (item.kind === "tab") {
+      seen.add(item.id);
+    } else {
+      for (const id of item.tabs) seen.add(id);
+    }
+  }
+  return seen;
+}
+
+const NAV_TAB_IDS = collectNavTabIds();
+for (const id of ROOT_TAB_IDS) {
+  if (!NAV_TAB_IDS.has(id)) {
+    console.warn(`[rootTabs] 页面「${id}」未放入 ROOT_NAV_ITEMS，顶部导航会找不到它`);
+  }
+}
+
 export function isRootTabPinned(tab: RootTab): boolean {
   return (ROOT_TAB_PINNED as readonly string[]).includes(tab);
 }

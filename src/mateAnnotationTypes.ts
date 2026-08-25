@@ -77,6 +77,16 @@ export type MateAnnotationSnapshot = {
   mates: RegisteredMateRow[];
 };
 
+/** 当前装配体特征树配合（list_assembly_mates） */
+export type AssemblyMateRow = {
+  mateName: string;
+  mateType: string;
+  alignment: string;
+  suppressed: boolean;
+  errorCode: number;
+  isError: boolean;
+};
+
 /** 装配体零件点云（sample_assembly_mate_point_cloud_preview） */
 export type AssemblyComponentPointCloudRow = {
   componentName: string;

@@ -420,9 +420,10 @@ export default function MatePointCloudViewer({
     const ro = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
-      const w = Math.max(320, Math.floor(entry.contentRect.width));
-      const h = Math.max(280, Math.min(520, Math.floor(w * 0.58)));
-      setSize({ width: w, height: h });
+      const w = Math.max(240, Math.floor(entry.contentRect.width));
+      const h = Math.max(160, Math.floor(entry.contentRect.height));
+      if (w <= 0 || h <= 0) return;
+      setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
     });
     ro.observe(wrap);
     return () => ro.disconnect();
