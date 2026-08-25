@@ -508,13 +508,6 @@ body {
   text-overflow: ellipsis;
   min-width: 0;
 }
-.plugin-log-record-folder {
-  margin-left: auto;
-  max-width: 42%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
 .plugin-log-record-detail {
   margin: 8px 0 0;
   white-space: pre-wrap;
