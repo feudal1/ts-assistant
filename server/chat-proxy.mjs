@@ -3602,7 +3602,7 @@ async function readPluginLogsForTool(argsRaw) {
         const item = row;
         if (plugin && String(item.plugin ?? "").toLowerCase() !== plugin) return false;
         if (!query) return true;
-        return `${item.plugin ?? ""} ${item.title ?? ""} ${item.content ?? ""}`
+        return `${item.plugin ?? ""} ${item.title ?? ""} ${item.callerFolder ?? ""} ${item.localDate ?? ""}`
           .toLowerCase()
           .includes(query);
       })
