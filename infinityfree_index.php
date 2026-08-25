@@ -20,7 +20,8 @@ $fallbackUrl = '';
 
 // 本地缓存文件(用于 GitHub API 偶尔抽风时兜底)
 $cacheFile = __DIR__ . '/bom-url-cache.json';
-$cacheMaxAgeSeconds = 1800; // 缓存最多用 30 分钟
+$cacheMaxAgeSeconds = 1800; // 优先使用 30 分钟内的新鲜缓存
+$staleCacheMaxAgeSeconds = 7 * 86400; // GitHub 抽风时允许用最多 7 天的旧地址
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -95,6 +96,11 @@ if ($baseUrl && isValidTunnelUrl($baseUrl)) {
     $fromCache = (bool) $baseUrl;
 }
 
+if (!$baseUrl) {
+    $baseUrl = readUrlFromCache($cacheFile, $staleCacheMaxAgeSeconds);
+    $fromCache = (bool) $baseUrl;
+}
+
 if (!$baseUrl && $fallbackUrl && preg_match('#^https?://#', $fallbackUrl)) {
     $baseUrl = $fallbackUrl;
 }
@@ -111,6 +117,13 @@ if (!$baseUrl || !isValidTunnelUrl($baseUrl)) {
 
 // 直接跳到隧道根地址 http://IP:端口（不再追加 /assembly-bom）
 $target = rtrim($baseUrl, '/');
+$wantJson = (isset($_GET['format']) && $_GET['format'] === 'json')
+    || (isset($_SERVER['HTTP_ACCEPT']) && stripos((string) $_SERVER['HTTP_ACCEPT'], 'application/json') !== false);
+if ($wantJson) {
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['url' => $target, 'fromCache' => $fromCache], JSON_UNESCAPED_SLASHES);
+    exit;
+}
 header('Location: ' . $target, true, 302);
 exit;
 

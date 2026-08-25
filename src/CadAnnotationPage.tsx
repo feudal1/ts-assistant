@@ -53,6 +53,8 @@ export type AnnotationGroup = {
   dimRotation?: number;
   /** AutoCAD 尺寸实体类型（DiametricDimension/RotatedDimension/AlignedDimension/…） */
   entityType?: string;
+  /** 原生尺寸的真实测量语义；ArcDimension 的 Measurement 是弧长。 */
+  measurementKind?: "arcLength" | string;
   /** 相对锚点描述（与图纸坐标无关）：定义点相对所属图元的位置，应用时按当前图元重算 */
   anchorSpecs?: { nodeId: string; kind: "line" | "arc" | "center"; param: number }[];
   /** 尺寸线位置点相对测量段的编码（沿向/法向，按段长归一） */
@@ -80,12 +82,22 @@ type PatternNode = {
   wlColor: string;
 };
 
+type PatternEdge = {
+  a: string;
+  b: string;
+  aEnd: -1 | 0 | 1;
+  bEnd: -1 | 0 | 1;
+  relation: "coincident" | "parallel" | "collinear" | string;
+};
+
 type PatternInfo = {
   signature: string;
   nodes: PatternNode[];
+  edges: PatternEdge[];
   /** 只含参与标注的线条的子图签名/节点（记录时用这个，避免冗余线条污染图案） */
   annotatedSignature?: string | null;
   annotatedNodes?: PatternNode[] | null;
+  annotatedEdges?: PatternEdge[] | null;
 };
 
 type StoredGroup = {
@@ -103,6 +115,7 @@ type StoredGroup = {
   dimLinePoint?: number[];
   dimRotation?: number;
   entityType?: string;
+  measurementKind?: "arcLength" | string;
   /** 相对锚点描述（与图纸坐标无关），应用时按当前图元重算 */
   anchorSpecs?: { nodeId: string; kind: "line" | "arc" | "center"; param: number }[];
   dimLineSpec?: { along: number; normal: number };
@@ -122,6 +135,7 @@ type PatternGeometryPoint = {
 type StoredPattern = {
   signature: string;
   nodes: PatternNode[];
+  edges: PatternEdge[];
   groups: StoredGroup[];
   geometryPoints?: Record<string, PatternGeometryPoint>;
   updatedAt: number;
@@ -168,6 +182,7 @@ function patternPreviewData(pattern: StoredPattern): {
     toleranceUpper: group.toleranceUpper,
     toleranceLower: group.toleranceLower,
     kind: group.kind,
+    measurementKind: group.measurementKind,
     defPoints: group.defPoints,
     dimLinePoint: group.dimLinePoint,
     dimRotation: group.dimRotation,
@@ -205,6 +220,41 @@ function patternPreviewData(pattern: StoredPattern): {
     };
   });
   return { items: previewItems, annotations };
+}
+
+function PatternThumbButton({
+  pattern,
+  onOpen,
+}: {
+  pattern: StoredPattern;
+  onOpen: () => void;
+}) {
+  const preview = useMemo(() => patternPreviewData(pattern), [pattern]);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title="点击放大查看"
+      style={{
+        padding: 0,
+        border: "1px solid #e2e8f0",
+        borderRadius: 6,
+        background: "#fbfcfe",
+        cursor: "zoom-in",
+        overflow: "hidden",
+        lineHeight: 0,
+        flex: "0 0 auto",
+      }}
+    >
+      <CadGeometryVisualizer
+        items={preview.items}
+        annotations={preview.annotations}
+        selectedId={null}
+        onSelect={() => {}}
+        variant="thumb"
+      />
+    </button>
+  );
 }
 
 type LegacyAnnotation = {
@@ -338,6 +388,9 @@ function normalizeAnnotations(raw: unknown): AnnotationGroup[] {
           : undefined,
       dimRotation: typeof o.dimRotation === "number" && Number.isFinite(o.dimRotation) ? o.dimRotation : undefined,
       entityType: typeof o.dimEntityType === "string" ? o.dimEntityType : undefined,
+      measurementKind: typeof o.measurementKind === "string" && o.measurementKind.length > 0
+        ? o.measurementKind
+        : undefined,
       anchorSpecs: Array.isArray(o.anchorSpecs)
         ? o.anchorSpecs.filter(
             (v): v is { nodeId: string; kind: "line" | "arc" | "center"; param: number } =>
@@ -384,11 +437,27 @@ function normalizePattern(raw: unknown): PatternInfo | null {
           } satisfies PatternNode];
         })
       : [];
+  const normalizeEdges = (value: unknown): PatternEdge[] =>
+    Array.isArray(value)
+      ? value.flatMap((e) => {
+          if (!e || typeof e !== "object") return [];
+          const eo = e as Record<string, unknown>;
+          const aEnd = eo.aEnd === 1 ? 1 : eo.aEnd === 0 ? 0 : -1;
+          const bEnd = eo.bEnd === 1 ? 1 : eo.bEnd === 0 ? 0 : -1;
+          if (typeof eo.a !== "string" || typeof eo.b !== "string") return [];
+          return [{
+            a: eo.a, b: eo.b, aEnd, bEnd,
+            relation: typeof eo.relation === "string" ? eo.relation : "coincident",
+          } satisfies PatternEdge];
+        })
+      : [];
   return {
     signature,
     nodes: normalizeNodes(o.nodes),
+    edges: normalizeEdges(o.edges),
     annotatedSignature: typeof o.annotatedSignature === "string" ? o.annotatedSignature : null,
     annotatedNodes: normalizeNodes(o.annotatedNodes),
+    annotatedEdges: normalizeEdges(o.annotatedEdges),
   };
 }
 
@@ -424,6 +493,9 @@ function normalizeStoredPatterns(raw: unknown): StoredPattern[] {
               ? go.geometryIds.filter((v): v is string => typeof v === "string")
               : [],
             kind: typeof go.kind === "string" && go.kind.length > 0 ? go.kind : undefined,
+            measurementKind: typeof go.measurementKind === "string" && go.measurementKind.length > 0
+              ? go.measurementKind
+              : undefined,
             hasTolerance:
               go.hasTolerance === true ||
               typeof go.toleranceText === "string" && go.toleranceText.trim().length > 0,
@@ -484,6 +556,7 @@ function normalizeStoredPatterns(raw: unknown): StoredPattern[] {
     return [{
       signature: pat.signature,
       nodes: pat.nodes,
+      edges: pat.edges,
       groups,
       geometryPoints,
       updatedAt: typeof o.updatedAt === "number" ? o.updatedAt : Date.now(),
@@ -615,6 +688,25 @@ function geometryEndpointsTouch(a: GeometryItem, b: GeometryItem, tolerance: num
   return ap.some((p) => bp.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= Math.max(tolerance, 0.05)));
 }
 
+function geometryRelationMatches(
+  a: GeometryItem,
+  b: GeometryItem,
+  relation: string,
+  tolerance: number,
+): boolean {
+  if (relation === "coincident") return geometryEndpointsTouch(a, b, tolerance);
+  if (relation !== "parallel" && relation !== "collinear") return false;
+  const da = lineDirection(a);
+  const db = lineDirection(b);
+  if (!da || !db) return false;
+  if (Math.abs(da[0] * db[0] + da[1] * db[1]) < 0.999) return false;
+  const distance = parallelLineDistance(a, b);
+  if (distance == null) return false;
+  return relation === "collinear"
+    ? distance <= Math.max(tolerance, 0.05)
+    : distance > Math.max(tolerance, 0.05);
+}
+
 /** 长度改变或保存记录没有可靠长度时，按图元类型和端点拓扑寻找子图。 */
 function findPatternByTopologySubset(
   patterns: StoredPattern[],
@@ -630,13 +722,20 @@ function findPatternByTopologySubset(
 
     // 当前案例是 n2：保存的是两条相连线段，当前选择可以包含额外的圆弧/线段。
     if (nodes.length === 2) {
+      const nodeIds = new Set(nodes.map((node) => node.id));
+      const subsetEdges = pattern.edges.filter((edge) => nodeIds.has(edge.a) && nodeIds.has(edge.b));
       for (let i = 0; i < items.length; i++) {
         for (let j = i + 1; j < items.length; j++) {
           const pair = [items[i], items[j]];
-          if (!geometryEndpointsTouch(pair[0], pair[1], tolerance)) continue;
           const types = pair.map((item) => item.type).sort().join("|");
           const expected = nodes.map((node) => node.type).sort().join("|");
-          if (types === expected) return pattern;
+          if (types !== expected) continue;
+          const edge = subsetEdges.length === 1 ? subsetEdges[0] : undefined;
+          if (edge
+            ? geometryRelationMatches(pair[0], pair[1], edge.relation, tolerance)
+            : geometryEndpointsTouch(pair[0], pair[1], tolerance)) {
+            return pattern;
+          }
         }
       }
       continue;
@@ -667,20 +766,44 @@ function computeLengthIdMap(
   );
   const idMap = new Map<string, string>();
   const usedNew = new Set<string>();
+  const preservesMappedTopology = (nodeId: string, itemId: string): boolean => {
+    if (pattern.edges.length === 0) return true;
+    const candidate = items.find((item) => item.id === itemId);
+    if (!candidate) return false;
+    return pattern.edges.every((edge) => {
+      let otherId: string | undefined;
+      if (edge.a === nodeId) otherId = idMap.get(edge.b);
+      else if (edge.b === nodeId) otherId = idMap.get(edge.a);
+      else return true;
+      if (!otherId) return true;
+      const other = items.find((item) => item.id === otherId);
+      return Boolean(other && geometryRelationMatches(candidate, other, edge.relation, tolerance));
+    });
+  };
+  const closestByScaledLength = (candidates: GeometryItem[], nodeLength: number): GeometryItem => {
+    const target = nodeLength * scale;
+    return candidates.reduce((a, b) =>
+      Math.abs(a.length - target) <= Math.abs(b.length - target) ? a : b,
+    );
+  };
   // 优先使用拓扑节点特征映射。旧逻辑仅按长度并在最后按类型补配，
   // 当同一图案的尺寸发生变化时会把相邻线段互换，进而导致标注落点/测量值偏移。
+  // 存库若只保留了有标注子图，孤立节点 degree 会变成 0、WL 颜色也会随整图变化，
+  // 这两项只能当软约束：筛空时回退到类型+拓扑，再按缩放后的长度取最近。
   for (const node of pattern.nodes) {
     if (!node.id) continue;
-    const candidates = items.filter((it) =>
+    const typeTopo = items.filter((it) =>
       !usedNew.has(it.id) &&
       it.type === node.type &&
-      (typeof it.degree !== "number" || it.degree === node.degree) &&
+      preservesMappedTopology(node.id, it.id),
+    );
+    const withFeatures = typeTopo.filter((it) =>
+      (typeof it.degree !== "number" || node.degree <= 0 || it.degree === node.degree) &&
       (!node.wlColor || !it.wlColor || it.wlColor === node.wlColor),
     );
+    const candidates = withFeatures.length > 0 ? withFeatures : typeTopo;
     if (candidates.length === 0) continue;
-    const best = candidates.reduce((a, b) =>
-      Math.abs(a.length - node.length * scale) <= Math.abs(b.length - node.length * scale) ? a : b,
-    );
+    const best = closestByScaledLength(candidates, node.length);
     idMap.set(node.id, best.id);
     usedNew.add(best.id);
   }
@@ -690,6 +813,7 @@ function computeLengthIdMap(
     let best: GeometryItem | null = null;
     for (const it of items) {
       if (usedNew.has(it.id)) continue;
+      if (!preservesMappedTopology(node.id, it.id)) continue;
       const delta = Math.abs(it.length - node.length * scale);
       if (delta > tolerance) continue;
       if (!best || delta < Math.abs(best.length - node.length * scale)) best = it;
@@ -699,15 +823,17 @@ function computeLengthIdMap(
       usedNew.add(best.id);
     }
   }
-  // 记录图案可能是拓扑模板：尺寸变化后长度不再相等时，不能让整个图案
-  // 因为长度映射为空而无法应用。剩余节点按几何类型补配，保持旧记录兼容。
+  // 旧记录没有边信息时保留类型兜底；新记录必须有完整拓扑映射，
+  // 禁止把任意同类型线条补进来造成尺寸错配。兜底也按缩放长度取最近，
+  // 避免 items 顺序把竖槽 8 错配成相邻短横边 3.343。
   for (const node of pattern.nodes) {
     if (idMap.has(node.id)) continue;
-    const fallback = items.find((it) => !usedNew.has(it.id) && it.type === node.type);
-    if (fallback) {
-      idMap.set(node.id, fallback.id);
-      usedNew.add(fallback.id);
-    }
+    if (pattern.edges.length > 0) continue;
+    const fallbacks = items.filter((it) => !usedNew.has(it.id) && it.type === node.type);
+    if (fallbacks.length === 0) continue;
+    const fallback = closestByScaledLength(fallbacks, node.length);
+    idMap.set(node.id, fallback.id);
+    usedNew.add(fallback.id);
   }
   return idMap;
 }
@@ -770,13 +896,42 @@ function computeSimilarityTransform(
 }
 
 /**
+ * 图案从记录姿态转到当前图纸的转角。圆/弧锚点的 param 是记录时的 WCS 方位角，
+ * 必须叠这个转角，否则图形转 90° 后仍会钉在原来的右侧象限。
+ */
+function patternRotationTheta(
+  pattern: StoredPattern,
+  items: GeometryItem[],
+  tolerance: number,
+): number {
+  const tf = computeSimilarityTransform(pattern, items, tolerance);
+  if (tf) return tf.theta;
+  const idMap = computeLengthIdMap(pattern, items, tolerance);
+  for (const node of pattern.nodes) {
+    const gp = pattern.geometryPoints?.[node.id];
+    const curId = idMap.get(node.id);
+    const cur = curId ? items.find((it) => it.id === curId) : undefined;
+    if (!gp?.start || !gp?.end || !cur?.start || !cur?.end) continue;
+    const a0x = gp.end[0] - gp.start[0];
+    const a0y = gp.end[1] - gp.start[1];
+    const a1x = cur.end[0] - cur.start[0];
+    const a1y = cur.end[1] - cur.start[1];
+    if (Math.hypot(a0x, a0y) < 1e-12 || Math.hypot(a1x, a1y) < 1e-12) continue;
+    return Math.atan2(a1y, a1x) - Math.atan2(a0y, a0x);
+  }
+  return 0;
+}
+
+/**
  * 按"相对锚点描述"在当前图元上重算定义点坐标（与记录时的图纸坐标无关）：
- * line → 线段 start + t·(end-start)；arc → 圆心 + r·(cos θ, sin θ)；center → 圆心。
+ * line → 线段 start + t·(end-start)；arc → 圆心 + r·(cos(θ+转角), sin(θ+转角))；center → 圆心。
+ * arc.param 是记录时的绝对方位角，须传入图案转角 theta，随图形旋转。
  */
 function resolveAnchorsFromSpecs(
   specs: { nodeId: string; kind: "line" | "arc" | "center"; param: number }[] | undefined,
   idMap: Map<string, string>,
   items: GeometryItem[],
+  theta = 0,
 ): number[][] | null {
   if (!specs || specs.length < 2) return null;
   const pts: number[][] = [];
@@ -794,9 +949,10 @@ function resolveAnchorsFromSpecs(
     } else if (spec.kind === "center" && Array.isArray(it.center)) {
       pts.push([it.center[0], it.center[1], 0]);
     } else if (spec.kind === "arc" && Array.isArray(it.center) && typeof it.radius === "number") {
+      const ang = spec.param + theta;
       pts.push([
-        it.center[0] + it.radius * Math.cos(spec.param),
-        it.center[1] + it.radius * Math.sin(spec.param),
+        it.center[0] + it.radius * Math.cos(ang),
+        it.center[1] + it.radius * Math.sin(ang),
         0,
       ]);
     } else {
@@ -922,6 +1078,8 @@ function computeGroupMeasurement(items: GeometryItem[], ids: string[], kind?: st
     .filter((x): x is GeometryItem => Boolean(x));
   if (geos.length === 0) return 0;
   switch (kind) {
+    case "arcLength":
+      return geos[0].length;
     case "radius":
       return typeof geos[0].radius === "number" ? geos[0].radius : geos[0].length;
     case "diameter":
@@ -964,6 +1122,28 @@ function computeGroupMeasurement(items: GeometryItem[], ids: string[], kind?: st
   }
 }
 
+/** 长度回忆标注使用原图线段的对向侧；避免斜线长度标注总跑到左上/右上。 */
+function resolveGroupDimLine(
+  pts: number[][],
+  group: { kind?: string; dimLineSpec?: { along: number; normal: number } },
+): number[] | null {
+  if (!group.dimLineSpec) return null;
+  const spec = group.kind === "length"
+    ? { along: group.dimLineSpec.along, normal: -group.dimLineSpec.normal }
+    : group.dimLineSpec;
+  return resolveDimLineFromSpecs(pts, spec);
+}
+
+/** 原生尺寸类型的语义映射；避免旧记录按当前几何形状重新猜测。 */
+function measurementKindForEntityType(entityType?: string): string | undefined {
+  switch (entityType) {
+    case "ArcDimension": return "arcLength";
+    case "DiametricDimension": return "diameter";
+    case "RadialDimension": return "radius";
+    default: return undefined;
+  }
+}
+
 /** 解析公差输入：±x → 对称（upper=x, lower=-x）；+上/-下（或 ^ 分隔）→ 双边；其他按原文。 */
 function parseToleranceText(input: string): {
   hasTolerance: boolean;
@@ -993,10 +1173,15 @@ function parseToleranceText(input: string): {
  */
 function groupTargetValue(
   items: GeometryItem[],
-  g: { kind?: string; measurement?: number },
+  g: { kind?: string; measurementKind?: string; entityType?: string; measurement?: number },
   geometryIds: string[],
   scale: number,
 ): number {
+  // 兼容旧记录：以前没有 measurementKind，但已经保存了实体类型。
+  const nativeKind = g.measurementKind ?? measurementKindForEntityType(g.entityType);
+  if (nativeKind) {
+    return computeGroupMeasurement(items, geometryIds, nativeKind);
+  }
   if (g.kind) return computeGroupMeasurement(items, geometryIds, g.kind);
   if (typeof g.measurement === "number") return g.measurement * scale;
   return computeGroupMeasurement(items, geometryIds, undefined);
@@ -1009,7 +1194,35 @@ function legacyGroupTargetValue(
   geometryIds: string[],
   scale: number,
   found: StoredPattern,
+  theta = 0,
 ): number {
+  const nativeKind = g.measurementKind ?? measurementKindForEntityType(g.entityType);
+  if (nativeKind) {
+    return computeGroupMeasurement(items, geometryIds, nativeKind);
+  }
+  // 对齐/旋转尺寸的定义点就是原标注实际测量的两端。
+  // 线—点、线—线以及跨图元尺寸不能用圆弧 length 或多条线长度代替。
+  if ((g.entityType === "AlignedDimension" || g.entityType === "RotatedDimension")
+      && g.anchorSpecs && g.anchorSpecs.length >= 2) {
+    const points = resolveAnchorsFromSpecs(
+      g.anchorSpecs,
+      computeLengthIdMap(found, items, scale),
+      items,
+      theta,
+    );
+    if (points && points.length >= 2) {
+      // RotatedDimension 的 Measurement 不是两定义点的欧氏距离，而是
+      // 两点在 Dimension.Rotation 轴上的投影。用斜边长度会把例如 18.5
+      // 误报成 18.7，创建回 CAD 后 AutoCAD 又会按投影重算成另一个值。
+      if (g.entityType === "RotatedDimension" && typeof g.dimRotation === "number") {
+        const dx = points[1][0] - points[0][0];
+        const dy = points[1][1] - points[0][1];
+        const rot = g.dimRotation + theta;
+        return Math.abs(dx * Math.cos(rot) + dy * Math.sin(rot));
+      }
+      return Math.hypot(points[1][0] - points[0][0], points[1][1] - points[0][1]);
+    }
+  }
   if (g.kind || typeof g.measurement !== "number") {
     return groupTargetValue(items, g, geometryIds, scale);
   }
@@ -1192,15 +1405,16 @@ export default function CadAnnotationPage() {
     const groups: AnnotationGroup[] = annotations.map((a) => ({ ...a }));
     const usedDims = new Set<string>();
     let recalledCount = 0;
+    const theta = patternRotationTheta(found, items, matchTol);
     for (const g of found.groups) {
       const newIds = g.geometryIds
         .map((id) => idMap.get(id))
         .filter((x): x is string => Boolean(x));
       if (newIds.length === 0) continue;
       // 记录不存尺寸值：按 kind 从当前几何重算（长度/间距/半径/角度/总长…）
-      const target = legacyGroupTargetValue(items, g, newIds, scale, found);
+      const target = legacyGroupTargetValue(items, g, newIds, scale, found, theta);
       const newIdSet = new Set(newIds);
-      const currentDefPoints = resolveAnchorsFromSpecs(g.anchorSpecs, idMap, items);
+      const currentDefPoints = resolveAnchorsFromSpecs(g.anchorSpecs, idMap, items, theta);
       // 当前 CAD 标注的测量值才是事实来源。先按当前读取到的几何关联配对，
       // 再用数值做兼容回退；否则历史 15.5/20 等值会把当前拓扑标注错配。
       const dim = groups.find((a) =>
@@ -1228,6 +1442,7 @@ export default function CadAnnotationPage() {
           geometryIds: newIds,
           source: "recalled",
           kind: g.kind,
+          measurementKind: g.measurementKind,
           hasTolerance: g.hasTolerance,
           toleranceText: g.toleranceText,
           toleranceUpper: g.toleranceUpper,
@@ -1271,8 +1486,9 @@ export default function CadAnnotationPage() {
       found.nodes.map((n) => n.length),
       currentItems.map((it) => it.length),
     );
-    // 相似变换仅在旧记录（无相对锚点）回退时使用
+    // 相似变换仅在旧记录（无相对锚点）回退时使用；转角同时用于圆/弧象限锚点
     const tfRes = computeSimilarityTransform(found, currentItems, matchTolerance);
+    const theta = tfRes?.theta ?? patternRotationTheta(found, currentItems, matchTolerance);
 
     // 需要创建的组：记录里"当前没有对应尺寸"的组（回忆组）——
     // 按长度映射后，若当前存在测量值≈重算值的尺寸则视为已存在，跳过创建
@@ -1293,7 +1509,7 @@ export default function CadAnnotationPage() {
         .map((id) => idMap.get(id))
         .filter((x): x is string => Boolean(x));
       if (newIds.length === 0) continue;
-      const target = legacyGroupTargetValue(currentItems, g, newIds, scale, found);
+      const target = legacyGroupTargetValue(currentItems, g, newIds, scale, found, theta);
       // 仅当当前图面已有真实尺寸（本次尺寸，含折叠了已有标注的推导组）时才跳过创建；
       // 几何推导候选不在图面上，应用时应创建为真实标注
       const newIdSet = new Set(newIds);
@@ -1309,11 +1525,27 @@ export default function CadAnnotationPage() {
       let defPoints: number[][] | null = null;
       let dimLinePoint: number[] | null = null;
       let dimRotation: number | null = null;
-      const resolved = resolveAnchorsFromSpecs(g.anchorSpecs, idMap, currentItems);
+      const resolved = resolveAnchorsFromSpecs(g.anchorSpecs, idMap, currentItems, theta);
+      const mappedGeometry = newIds.length === 1
+        ? currentItems.find((item) => item.id === newIds[0])
+        : undefined;
+      const singleLineLength = newIds.length === 1 && mappedGeometry?.type === "line"
+        && (g.kind === "length" || !g.measurementKind);
       if (resolved) {
         defPoints = resolved;
-        dimLinePoint = resolveDimLineFromSpecs(resolved, g.dimLineSpec);
-        if (typeof g.rotationDelta === "number") {
+        dimLinePoint = resolveGroupDimLine(resolved, g);
+        if (singleLineLength && mappedGeometry && Array.isArray(mappedGeometry.start) && Array.isArray(mappedGeometry.end)) {
+          // 这类组的语义就是“这条线的长度”：不能继承旧 RotatedDimension
+          // 的固定轴，否则图形旋转后会继续横着/竖着标。
+          defPoints = [mappedGeometry.start.slice(0, 3), mappedGeometry.end.slice(0, 3)];
+          dimLinePoint = resolveGroupDimLine(defPoints, g);
+          dimRotation = null;
+        } else if (g.entityType === "RotatedDimension" && typeof g.dimRotation === "number") {
+          // RotatedDimension 的方向是固定测量轴，不能按定义线方向套
+          // rotationDelta，否则会把它错误变成“沿斜线测量”。图案整体
+          // 发生旋转时，仅随相似变换旋转该轴。
+          dimRotation = g.dimRotation + theta;
+        } else if (typeof g.rotationDelta === "number") {
           const spanAng = Math.atan2(resolved[1][1] - resolved[0][1], resolved[1][0] - resolved[0][0]);
           dimRotation = g.rotationDelta + spanAng;
         }
@@ -1327,8 +1559,10 @@ export default function CadAnnotationPage() {
         const source = currentItems.find((item) => item.id === newIds[0]);
         if (source && Array.isArray(source.start) && Array.isArray(source.end)) {
           defPoints = [source.start.slice(0, 3), source.end.slice(0, 3)];
-          dimLinePoint = resolveDimLineFromSpecs(defPoints, g.dimLineSpec);
-          if (typeof g.rotationDelta === "number") {
+          dimLinePoint = resolveGroupDimLine(defPoints, g);
+          if (g.entityType === "RotatedDimension" && typeof g.dimRotation === "number") {
+            dimRotation = g.dimRotation + theta;
+          } else if (typeof g.rotationDelta === "number") {
             dimRotation = g.rotationDelta + Math.atan2(
               defPoints[1][1] - defPoints[0][1],
               defPoints[1][0] - defPoints[0][0],
@@ -1349,7 +1583,7 @@ export default function CadAnnotationPage() {
         toleranceText: g.toleranceText,
         toleranceUpper: g.toleranceUpper,
         toleranceLower: g.toleranceLower,
-        entityType: g.entityType ?? "",
+        entityType: singleLineLength ? "AlignedDimension" : (g.entityType ?? ""),
         defPoints,
         dimLinePoint,
         dimRotation,
@@ -1497,7 +1731,7 @@ export default function CadAnnotationPage() {
         // 显示变换：把回忆组的定义点从记录坐标变换到当前坐标系，
         // 否则锚点/尺寸线会画在记录时的原位置
         let displayTf: ((p: number[]) => number[]) | null = null;
-        let displayTheta = 0;
+        let displayTheta = patternRotationTheta(found, items, matchTolerance);
         if (found.geometryPoints) {
           const tfRes = computeSimilarityTransform(found, items, matchTolerance);
           if (tfRes) {
@@ -1514,7 +1748,7 @@ export default function CadAnnotationPage() {
         const displayGroups = groups.map((g) => {
           const base = { ...g };
           if (g.source === "recalled") {
-            const value = legacyGroupTargetValue(items, g, g.geometryIds, recallScale, found);
+            const value = legacyGroupTargetValue(items, g, g.geometryIds, recallScale, found, displayTheta);
             base.measurement = value;
             base.text = recomputeText(g.kind, value, g.text);
           }
@@ -1524,11 +1758,22 @@ export default function CadAnnotationPage() {
           let visualDimLinePoint: number[] | undefined;
           let visualRotation: number | undefined;
           if (g.source === "recalled") {
-            const resolved = resolveAnchorsFromSpecs(g.anchorSpecs, displayIdMap, items);
+            const resolved = resolveAnchorsFromSpecs(g.anchorSpecs, displayIdMap, items, displayTheta);
+            const mappedGeometry = g.geometryIds.length === 1
+              ? items.find((item) => item.id === g.geometryIds[0])
+              : undefined;
+            const singleLineLength = g.geometryIds.length === 1 && mappedGeometry?.type === "line"
+              && (g.kind === "length" || !g.measurementKind);
             if (resolved) {
               visualDefPoints = resolved;
-              visualDimLinePoint = resolveDimLineFromSpecs(resolved, g.dimLineSpec) ?? undefined;
-              if (typeof g.rotationDelta === "number") {
+              visualDimLinePoint = resolveGroupDimLine(resolved, g) ?? undefined;
+              if (singleLineLength && mappedGeometry && Array.isArray(mappedGeometry.start) && Array.isArray(mappedGeometry.end)) {
+                visualDefPoints = [mappedGeometry.start.slice(0, 3), mappedGeometry.end.slice(0, 3)];
+                visualDimLinePoint = resolveGroupDimLine(visualDefPoints, g) ?? undefined;
+                visualRotation = undefined;
+              } else if (g.entityType === "RotatedDimension" && typeof g.dimRotation === "number") {
+                visualRotation = g.dimRotation + displayTheta;
+              } else if (typeof g.rotationDelta === "number") {
                 visualRotation = g.rotationDelta + Math.atan2(
                   resolved[1][1] - resolved[0][1],
                   resolved[1][0] - resolved[0][0],
@@ -1541,8 +1786,14 @@ export default function CadAnnotationPage() {
               const source = items.find((item) => item.id === g.geometryIds[0]);
               if (source && Array.isArray(source.start) && Array.isArray(source.end)) {
                 visualDefPoints = [source.start.slice(0, 3), source.end.slice(0, 3)];
-                visualDimLinePoint = resolveDimLineFromSpecs(visualDefPoints, g.dimLineSpec) ?? undefined;
-                if (typeof g.rotationDelta === "number") {
+                visualDimLinePoint = resolveGroupDimLine(visualDefPoints, g) ?? undefined;
+                if (singleLineLength && mappedGeometry && Array.isArray(mappedGeometry.start) && Array.isArray(mappedGeometry.end)) {
+                  visualDefPoints = [mappedGeometry.start.slice(0, 3), mappedGeometry.end.slice(0, 3)];
+                  visualDimLinePoint = resolveGroupDimLine(visualDefPoints, g) ?? undefined;
+                  visualRotation = undefined;
+                } else if (g.entityType === "RotatedDimension" && typeof g.dimRotation === "number") {
+                  visualRotation = g.dimRotation + displayTheta;
+                } else if (typeof g.rotationDelta === "number") {
                   visualRotation = g.rotationDelta + Math.atan2(
                     visualDefPoints[1][1] - visualDefPoints[0][1],
                     visualDefPoints[1][0] - visualDefPoints[0][0],
@@ -1695,6 +1946,7 @@ export default function CadAnnotationPage() {
         measurement: a.measurement,
         geometryIds: [...a.geometryIds],
         kind: a.kind,
+        measurementKind: a.measurementKind,
         hasTolerance: a.hasTolerance,
         toleranceText: a.toleranceText,
         toleranceUpper: a.toleranceUpper,
@@ -1737,11 +1989,17 @@ export default function CadAnnotationPage() {
       pattern.annotatedNodes && pattern.annotatedNodes.length > 0
         ? pattern.annotatedNodes
         : pattern.nodes;
+    const recordNodeIds = new Set(recordNodes.map((node) => node.id));
+    const recordEdges =
+      pattern.annotatedNodes && pattern.annotatedNodes.length > 0
+        ? (pattern.annotatedEdges ?? []).filter((edge) => recordNodeIds.has(edge.a) && recordNodeIds.has(edge.b))
+        : pattern.edges;
 
     const now = Date.now();
     const storedPattern: StoredPattern = {
       signature: recordSignature,
       nodes: recordNodes,
+      edges: recordEdges,
       groups,
       geometryPoints,
       updatedAt: now,
@@ -2002,7 +2260,12 @@ export default function CadAnnotationPage() {
 
       <div style={{ marginTop: 16 }}>
         <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
-          <strong>已保存拓扑图案（{patterns.length}）</strong>
+          <strong>
+            已保存拓扑图案（{patterns.length}）
+            <span className="toolbar-muted" style={{ marginLeft: 8, fontWeight: 400, fontSize: 12 }}>
+              点击缩略图放大查看
+            </span>
+          </strong>
           <input
             className="workflow-input"
             style={{ width: 230 }}
@@ -2011,7 +2274,7 @@ export default function CadAnnotationPage() {
             placeholder="筛选标注/签名…"
           />
         </div>
-        <div className="workflow-table-wrap" style={{ maxHeight: 260, overflow: "auto", marginTop: 8 }}>
+        <div className="workflow-table-wrap" style={{ maxHeight: 360, overflow: "auto", marginTop: 8 }}>
           <table className="workflow-table">
             <thead>
               <tr><th>图案（线条数）</th><th>标注配对</th><th>更新时间</th><th>操作</th></tr>
@@ -2020,8 +2283,13 @@ export default function CadAnnotationPage() {
               {matches.map((p) => (
                 <tr key={p.signature}>
                   <td>
-                    <code>{shortSignature(p.signature)}</code>
-                    <span className="toolbar-muted">（{p.nodes.length} 线条）</span>
+                    <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                      <PatternThumbButton pattern={p} onOpen={() => setViewedPattern(p)} />
+                      <div>
+                        <code>{shortSignature(p.signature)}</code>
+                        <div className="toolbar-muted">（{p.nodes.length} 线条）</div>
+                      </div>
+                    </div>
                   </td>
                   <td>
                     {p.groups.map((g) =>
@@ -2030,14 +2298,6 @@ export default function CadAnnotationPage() {
                   </td>
                   <td>{new Date(p.updatedAt).toLocaleString()}</td>
                   <td>
-                    <button
-                      type="button"
-                      className="btn btn--small"
-                      onClick={() => setViewedPattern(p)}
-                      title="查看这条图案的拓扑节点和标注明细"
-                    >
-                      查看图案
-                    </button>{" "}
                     <button
                       type="button"
                       className="btn btn--small"

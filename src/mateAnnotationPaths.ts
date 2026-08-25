@@ -34,6 +34,9 @@ export const BRIDGE_ACTION_RESTORE_MATE_ANNOTATIONS =
 export const BRIDGE_ACTION_SAMPLE_ASSEMBLY_MATE_POINT_CLOUD_PREVIEW =
   "sample_assembly_mate_point_cloud_preview" as const;
 
+/** 列出当前装配体特征树中的配合 */
+export const BRIDGE_ACTION_LIST_ASSEMBLY_MATES = "list_assembly_mates" as const;
+
 export const BRIDGE_ACTION_LIST_TOPOLOGY_PART_CATEGORIES =
   "list_topology_part_categories" as const;
 

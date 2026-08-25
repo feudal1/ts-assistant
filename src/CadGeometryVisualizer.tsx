@@ -102,14 +102,18 @@ export default function CadGeometryVisualizer({
   annotations,
   selectedId,
   onSelect,
+  variant = "full",
 }: {
   items: GeometryItem[];
   annotations: AnnotationGroup[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** thumb：列表缩略图（无图例/句柄/尺寸文字，点击由外层放大） */
+  variant?: "full" | "thumb";
 }) {
-  const SVG_W = 560;
-  const SVG_H = 480;
+  const isThumb = variant === "thumb";
+  const SVG_W = isThumb ? 112 : 560;
+  const SVG_H = isThumb ? 84 : 480;
 
   // 可视化只展示有标注关联的图元；完整选集仍由上层用于识别和应用标注。
   const annotatedItems = useMemo(
@@ -138,40 +142,43 @@ export default function CadGeometryVisualizer({
         maxY = Math.max(maxY, c.y + it.radius);
       }
     }
-    // 尺寸位置也要纳入视图范围，避免尺寸线画到可视化区域外
-    for (const a of annotations) {
-      if (Array.isArray(a.defPoints)) {
-        for (const dp of a.defPoints) {
-          if (!dp) continue;
-          minX = Math.min(minX, dp[0]);
-          maxX = Math.max(maxX, dp[0]);
-          minY = Math.min(minY, dp[1]);
-          maxY = Math.max(maxY, dp[1]);
-        }
-      }
-      if (Array.isArray(a.dimLinePoint) && a.dimLinePoint.length >= 2) {
-        // 尺寸线位置点：视野用"拉回测量段附近"的版本，避免远处尺寸线把图形撑小
-        let dp1w: Pt | null = null;
-        let dp2w: Pt | null = null;
-        if (Array.isArray(a.defPoints) && a.defPoints.length >= 2) {
-          const d0 = a.defPoints[0];
-          const d1 = a.defPoints[1];
-          if (d0 && d1) {
-            dp1w = { x: d0[0], y: d0[1] };
-            dp2w = { x: d1[0], y: d1[1] };
+    // 尺寸位置也要纳入视图范围，避免尺寸线画到可视化区域外。
+    // 缩略图只展示几何轮廓，不把尺寸线撑进视野，否则图形会被压得很小。
+    if (!isThumb) {
+      for (const a of annotations) {
+        if (Array.isArray(a.defPoints)) {
+          for (const dp of a.defPoints) {
+            if (!dp) continue;
+            minX = Math.min(minX, dp[0]);
+            maxX = Math.max(maxX, dp[0]);
+            minY = Math.min(minY, dp[1]);
+            maxY = Math.max(maxY, dp[1]);
           }
         }
-        if (dp1w && dp2w) {
-          const cp = clampDimLinePoint(a.dimLinePoint, dp1w, dp2w, a.dimRotation);
-          minX = Math.min(minX, cp.x);
-          maxX = Math.max(maxX, cp.x);
-          minY = Math.min(minY, cp.y);
-          maxY = Math.max(maxY, cp.y);
-        } else {
-          minX = Math.min(minX, a.dimLinePoint[0]);
-          maxX = Math.max(maxX, a.dimLinePoint[0]);
-          minY = Math.min(minY, a.dimLinePoint[1]);
-          maxY = Math.max(maxY, a.dimLinePoint[1]);
+        if (Array.isArray(a.dimLinePoint) && a.dimLinePoint.length >= 2) {
+          // 尺寸线位置点：视野用"拉回测量段附近"的版本，避免远处尺寸线把图形撑小
+          let dp1w: Pt | null = null;
+          let dp2w: Pt | null = null;
+          if (Array.isArray(a.defPoints) && a.defPoints.length >= 2) {
+            const d0 = a.defPoints[0];
+            const d1 = a.defPoints[1];
+            if (d0 && d1) {
+              dp1w = { x: d0[0], y: d0[1] };
+              dp2w = { x: d1[0], y: d1[1] };
+            }
+          }
+          if (dp1w && dp2w) {
+            const cp = clampDimLinePoint(a.dimLinePoint, dp1w, dp2w, a.dimRotation);
+            minX = Math.min(minX, cp.x);
+            maxX = Math.max(maxX, cp.x);
+            minY = Math.min(minY, cp.y);
+            maxY = Math.max(maxY, cp.y);
+          } else {
+            minX = Math.min(minX, a.dimLinePoint[0]);
+            maxX = Math.max(maxX, a.dimLinePoint[0]);
+            minY = Math.min(minY, a.dimLinePoint[1]);
+            maxY = Math.max(maxY, a.dimLinePoint[1]);
+          }
         }
       }
     }
@@ -179,7 +186,7 @@ export default function CadGeometryVisualizer({
     const padX = Math.max((maxX - minX) * 0.08, 1e-6);
     const padY = Math.max((maxY - minY) * 0.08, 1e-6);
     return { minX: minX - padX, minY: minY - padY, maxX: maxX + padX, maxY: maxY + padY };
-  }, [annotatedItems, annotations]);
+  }, [annotatedItems, annotations, isThumb]);
 
   const geo = useMemo(() => {
     if (!view) return null;
@@ -191,11 +198,15 @@ export default function CadGeometryVisualizer({
     const sx = (p: Pt) => ox + (p.x - view.minX) * scale;
     const sy = (p: Pt) => oy + (view.maxY - p.y) * scale;
     // 像素级尺寸（viewBox 与像素 1:1）
-    const fontSize = Math.max(10, Math.min(15, Math.max(w, h) * scale * 0.022));
-    const strokeW = Math.max(1.2, Math.max(w, h) * scale * 0.003);
+    const fontSize = isThumb
+      ? Math.max(3, Math.min(7, Math.max(w, h) * scale * 0.03))
+      : Math.max(10, Math.min(15, Math.max(w, h) * scale * 0.022));
+    const strokeW = isThumb
+      ? Math.max(1.15, Math.max(w, h) * scale * 0.012)
+      : Math.max(1.2, Math.max(w, h) * scale * 0.003);
     const dimOffset = fontSize * 2.6;
     return { sx, sy, fontSize, strokeW, dimOffset, scale };
-  }, [view]);
+  }, [view, isThumb]);
 
   const centroid = useMemo(() => {
     const pts = allItemPoints(annotatedItems);
@@ -206,6 +217,24 @@ export default function CadGeometryVisualizer({
   }, [annotatedItems]);
 
   if (!view || !geo) {
+    if (isThumb) {
+      return (
+        <div
+          className="toolbar-muted"
+          style={{
+            width: SVG_W,
+            height: SVG_H,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontSize: 11,
+            background: "#f8fafc",
+          }}
+        >
+          无预览
+        </div>
+      );
+    }
     return (
       <div className="toolbar-muted" style={{ padding: 16 }}>
         没有可绘制的几何：请先在 AutoCAD 中预选线条/圆弧和尺寸标注后点击读取。
@@ -310,10 +339,12 @@ export default function CadGeometryVisualizer({
           <g key={a.id}>
             <line x1={apexS.x} y1={apexS.y} x2={r1s.x} y2={r1s.y} stroke={color} strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
             <line x1={apexS.x} y1={apexS.y} x2={r2s.x} y2={r2s.y} stroke={color} strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
-            <path d={`M ${path[0]} L ${path.slice(1).join(" L ")}`} fill="none" stroke={color} strokeWidth={2} />
-            <text x={tp.x} y={tp.y} textAnchor="middle" fontSize={fontSize} fontWeight={600} fill={color} stroke="#ffffff" strokeWidth={3} paintOrder="stroke">
-              {text}
-            </text>
+            <path d={`M ${path[0]} L ${path.slice(1).join(" L ")}`} fill="none" stroke={color} strokeWidth={isThumb ? 1.2 : 2} />
+            {isThumb ? null : (
+              <text x={tp.x} y={tp.y} textAnchor="middle" fontSize={fontSize} fontWeight={600} fill={color} stroke="#ffffff" strokeWidth={3} paintOrder="stroke">
+                {text}
+              </text>
+            )}
           </g>
         ),
       }];
@@ -427,28 +458,30 @@ export default function CadGeometryVisualizer({
             <line x1={p1.x} y1={p1.y} x2={q1.x} y2={q1.y} stroke={color} strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
             <line x1={p2.x} y1={p2.y} x2={q2.x} y2={q2.y} stroke={color} strokeWidth={1} strokeDasharray="3 2" opacity={0.7} />
             <line x1={q1.x} y1={q1.y} x2={q2.x} y2={q2.y} stroke={color} strokeWidth={2} />
-            {arrow(q1, { x: adx, y: ady })}
-            {arrow(q2, { x: -adx, y: -ady })}
+            {isThumb ? null : arrow(q1, { x: adx, y: ady })}
+            {isThumb ? null : arrow(q2, { x: -adx, y: -ady })}
             {/* 锚点标记：尺寸定义点（AutoCAD 捕捉点）——逆标注需要知道尺寸从哪到哪 */}
-            {hasDefPoints ? (
+            {hasDefPoints && !isThumb ? (
               <g key={`${a.id}-anchors`} fill={color} stroke="#ffffff" strokeWidth={1.2} opacity={0.95}>
                 <circle cx={p1.x} cy={p1.y} r={Math.max(3.5, strokeW * 2.4)} />
                 <circle cx={p2.x} cy={p2.y} r={Math.max(3.5, strokeW * 2.4)} />
               </g>
             ) : null}
-            <text
-              x={tp.x}
-              y={tp.y}
-              textAnchor="middle"
-              fontSize={fontSize}
-              fontWeight={600}
-              fill={color}
-              stroke="#ffffff"
-              strokeWidth={3}
-              paintOrder="stroke"
-            >
-              {text}
-            </text>
+            {isThumb ? null : (
+              <text
+                x={tp.x}
+                y={tp.y}
+                textAnchor="middle"
+                fontSize={fontSize}
+                fontWeight={600}
+                fill={color}
+                stroke="#ffffff"
+                strokeWidth={3}
+                paintOrder="stroke"
+              >
+                {text}
+              </text>
+            )}
           </g>
         ),
       },
@@ -461,8 +494,14 @@ export default function CadGeometryVisualizer({
         width={SVG_W}
         height={SVG_H}
         viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-        style={{ background: "#fbfcfe", border: "1px solid #e2e8f0", borderRadius: 8, display: "block" }}
-        onClick={() => onSelect(null)}
+        style={{
+          background: isThumb ? "transparent" : "#fbfcfe",
+          border: isThumb ? "none" : "1px solid #e2e8f0",
+          borderRadius: isThumb ? 0 : 8,
+          display: "block",
+          pointerEvents: isThumb ? "none" : undefined,
+        }}
+        onClick={isThumb ? undefined : () => onSelect(null)}
       >
         {/* 关联线段：选中某个标注时只高亮它对应的线段，其余压暗 */}
         {annotatedItems.map((it) => {
@@ -537,10 +576,10 @@ export default function CadGeometryVisualizer({
         })}
 
         {/* 尺寸线 + 公差文字（在几何之上，避免被压暗） */}
-        {dimensionRects.map((d) => d.elements)}
+        {isThumb ? null : dimensionRects.map((d) => d.elements)}
 
         {/* 线条 handle 标签 */}
-        {annotatedItems.length <= 24
+        {!isThumb && annotatedItems.length <= 24
           ? annotatedItems.map((it) => {
               const p = itemLabel(it);
               if (!p) return null;
@@ -563,7 +602,7 @@ export default function CadGeometryVisualizer({
       </svg>
 
       {/* 图例 */}
-      {annotations.length > 0 ? (
+      {!isThumb && annotations.length > 0 ? (
         <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: "4px 14px", fontSize: 12 }}>
           {annotations.map((a) => {
             const color = colorOf(a);

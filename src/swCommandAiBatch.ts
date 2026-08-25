@@ -62,12 +62,19 @@ export const SW_CHAT_HISTORY_EXTERNAL_SYNC = "sw-chat-history-external-sync";
 /** 兼容旧调用；已无实际操作。 */
 export async function flushSwCommandAiBatch(): Promise<void> {}
 
-/** 不写入 AI 对话窗口的命令（纯本地 UI 动作，无 AI 上下文价值；与插件 C# EnqueueToolbarName 过滤保持一致）。 */
+/** 不写入 AI 对话窗口的命令（纯本地 UI / 过程日志已入 plugin_logs.db；与插件 C# EnqueueToolbarName 过滤保持一致）。 */
 const SW_CHAT_WINDOW_SUPPRESSED_COMMANDS = new Set([
   "open_part_folder_menu",
   "opendwg",
   "sw_cmd_1006",
   "new_drw_menu",
+  "register_mate_annotation",
+  "register_mate_annotations",
+  "register_all_mate_annotations",
+  "标注配合",
+  "sw_cmd_1059",
+  "query_plugin_logs",
+  "list_plugin_logs",
 ]);
 
 function isSuppressedFromAiChatWindow(name: string): boolean {

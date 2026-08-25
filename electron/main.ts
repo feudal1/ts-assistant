@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
-import { createHash } from "node:crypto";
+import { createDecipheriv, createHash } from "node:crypto";
 type ExcelReadCell = { value: unknown };
 type ExcelReadRow = {
   eachCell: (
@@ -553,6 +553,52 @@ function attachWebContentsFocusOnActivate(win: BrowserWindow): void {
     if (!win.isDestroyed() && win.isFocused()) {
       win.webContents.focus();
     }
+  });
+}
+
+function isHttpOrHttpsUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isAppRendererUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "file:") {
+      return true;
+    }
+    if (!VITE_DEV_SERVER_URL) {
+      return false;
+    }
+    return parsed.origin === new URL(VITE_DEV_SERVER_URL).origin;
+  } catch {
+    return false;
+  }
+}
+
+/** arXiv 等外链走系统默认浏览器，不新建 Electron 窗口。 */
+function shouldOpenInDefaultBrowser(url: string): boolean {
+  return isHttpOrHttpsUrl(url) && !isAppRendererUrl(url);
+}
+
+function attachOpenExternalLinksInDefaultBrowser(contents: Electron.WebContents): void {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (shouldOpenInDefaultBrowser(url)) {
+      void shell.openExternal(url);
+      return { action: "deny" };
+    }
+    return { action: "allow" };
+  });
+  contents.on("will-navigate", (event, url) => {
+    if (!shouldOpenInDefaultBrowser(url)) {
+      return;
+    }
+    event.preventDefault();
+    void shell.openExternal(url);
   });
 }
 
@@ -1337,6 +1383,10 @@ function openDetachedWindow(
   openDetachedOrb(initialTab, extraQuery);
 }
 
+app.on("web-contents-created", (_event, contents) => {
+  attachOpenExternalLinksInDefaultBrowser(contents);
+});
+
 app.whenReady().then(async () => {
   startPartDrawingStatusFileWatcher();
   await initGitPushSchedule();
@@ -1389,12 +1439,24 @@ ipcMain.handle("plugin-logs:read", async () => {
   try {
     const SQL = await loadSqlJs();
     const db = new SQL.Database(await fs.readFile(dbPath));
-    const result = db.exec("SELECT id, timestamp_ms, plugin, title, content FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
-    const rows = result[0]?.values ?? [];
+    let rows: unknown[][] = [];
+    let withDate = false;
+    try {
+      const dated = db.exec("SELECT id, timestamp_ms, plugin, title, content, year, month, day, local_date FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
+      rows = dated[0]?.values ?? [];
+      withDate = true;
+    } catch {
+      const result = db.exec("SELECT id, timestamp_ms, plugin, title, content FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
+      rows = result[0]?.values ?? [];
+    }
     db.close();
     return rows.map((row) => ({
       id: Number(row[0]), timestamp: Number(row[1]), plugin: String(row[2] ?? ""),
       title: String(row[3] ?? ""), content: String(row[4] ?? ""),
+      year: withDate && row[5] != null ? Number(row[5]) : undefined,
+      month: withDate && row[6] != null ? Number(row[6]) : undefined,
+      day: withDate && row[7] != null ? Number(row[7]) : undefined,
+      localDate: withDate && row[8] != null ? String(row[8]) : undefined,
     }));
   } catch {
     return [];
@@ -1747,6 +1809,21 @@ ipcMain.handle("app:setOpenAtLogin", async (_e, enabled: unknown) => {
 ipcMain.handle("shell:openPath", async (_e, targetPath: string) => {
   const err = await shell.openPath(resolveSafePath(String(targetPath)));
   return err || null;
+});
+
+ipcMain.handle("shell:openExternal", async (_e, rawUrl: unknown) => {
+  if (typeof rawUrl !== "string" || !shouldOpenInDefaultBrowser(rawUrl)) {
+    return { ok: false as const, error: "仅支持用默认浏览器打开 http(s) 外链" };
+  }
+  try {
+    await shell.openExternal(rawUrl);
+    return { ok: true as const };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 });
 
 ipcMain.handle("shell:showItemInFolder", (_e, fullPath: string) => {
@@ -2438,7 +2515,15 @@ function codeSyncServerConfigPath(): string {
 }
 
 const CODE_SYNC_IGNORED_NAMES = new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
+const CODE_SYNC_BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+const CODE_SYNC_PEER_CACHE_FILENAME = "code-sync-peer-cache.json";
 let codeSyncResolveDiagnostic = "";
+let codeSyncResolveInFlight: Promise<string> | null = null;
+let codeSyncGithubRateLimitedUntil = 0;
+let codeSyncEventBackoffMs = 3_000;
+let codeSyncIfreeCookie = "";
+let codeSyncIfreeCookieUntil = 0;
 async function readCodeSyncJson(response: Response, requestUrl = ""): Promise<{ files?: Array<{ path: string; size: number; mtimeMs: number; hash?: string }>; message?: string }> {
   const body = await response.text();
   try {
@@ -2550,82 +2635,218 @@ async function persistCodeSyncServerConfig(): Promise<void> {
   }, null, 2), "utf8");
 }
 
-async function resolveCodeSyncPeerUrl(): Promise<string> {
+function codeSyncPeerCachePath(): string {
+  return path.join(app.getPath("userData"), CODE_SYNC_PEER_CACHE_FILENAME);
+}
+
+async function readCodeSyncLastKnownPeerUrl(): Promise<string> {
+  try {
+    const raw = await fs.readFile(codeSyncPeerCachePath(), "utf8");
+    const parsed = JSON.parse(raw) as { url?: unknown };
+    return typeof parsed.url === "string" ? normalizeCodeSyncPeerUrl(parsed.url) : "";
+  } catch {
+    return "";
+  }
+}
+
+async function writeCodeSyncLastKnownPeerUrl(url: string): Promise<void> {
+  const normalized = normalizeCodeSyncPeerUrl(url);
+  if (!normalized) return;
+  try {
+    await fs.writeFile(codeSyncPeerCachePath(), JSON.stringify({ url: normalized, updatedAt: Date.now() }, null, 2), "utf8");
+  } catch {
+    // 缓存失败不影响同步。
+  }
+}
+
+function parseCodeSyncTunnelUrlFromText(raw: string): string {
+  const text = raw.trim();
+  if (!text) return "";
+  try {
+    const parsed = JSON.parse(text) as { url?: unknown };
+    return typeof parsed.url === "string" ? parsed.url : "";
+  } catch {
+    return "";
+  }
+}
+
+function solveInfinityFreeTestCookie(html: string): string {
+  const nums = [...html.matchAll(/toNumbers\("([0-9a-f]+)"\)/gi)].map((match) => match[1]);
+  const keyHex = nums[0];
+  const ivHex = nums[1];
+  const dataHex = nums[2];
+  if (!keyHex || !ivHex || !dataHex) return "";
+  try {
+    const decipher = createDecipheriv("aes-128-cbc", Buffer.from(keyHex, "hex"), Buffer.from(ivHex, "hex"));
+    decipher.setAutoPadding(false);
+    return Buffer.concat([decipher.update(Buffer.from(dataHex, "hex")), decipher.final()]).toString("hex");
+  } catch {
+    return "";
+  }
+}
+
+async function fetchCodeSyncUrlFromGithubGist(gistId: string): Promise<{ url: string; note: string }> {
+  if (Date.now() < codeSyncGithubRateLimitedUntil) {
+    return { url: "", note: `GitHub API 限额冷却中（约 ${Math.max(1, Math.ceil((codeSyncGithubRateLimitedUntil - Date.now()) / 60_000))} 分钟）` };
+  }
+  const token = await resolveCodeSyncTunnelToken();
+  const gistHeaders: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "work-project-flow-code-sync",
+  };
+  if (token) gistHeaders.Authorization = `Bearer ${token}`;
+  const res = await fetch(`https://api.github.com/gists/${gistId}?t=${Date.now()}`, {
+    headers: gistHeaders,
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (res.status === 403) {
+    const resetSec = Number(res.headers.get("x-ratelimit-reset") || 0);
+    codeSyncGithubRateLimitedUntil = (Number.isFinite(resetSec) && resetSec > 0 ? resetSec * 1000 : Date.now() + 60_000);
+    const body = await res.text().catch(() => "");
+    const rateLimited = /rate limit/i.test(body) || res.headers.get("x-ratelimit-remaining") === "0";
+    return { url: "", note: rateLimited ? "GitHub API HTTP 403（未认证限额 60 次/小时已用尽）" : `GitHub API HTTP 403` };
+  }
+  if (!res.ok) return { url: "", note: `GitHub API HTTP ${res.status}` };
+  const gist = await res.json() as { files?: Record<string, { content?: string; raw_url?: string }> };
+  const rawFile = gist.files?.["latest.json"];
+  const fromContent = parseCodeSyncTunnelUrlFromText(rawFile?.content || "");
+  if (fromContent) return { url: fromContent, note: "" };
+  const rawUrl = typeof rawFile?.raw_url === "string" ? rawFile.raw_url : "";
+  if (!rawUrl) return { url: "", note: "GitHub API 未包含 latest.json" };
+  const rawRes = await fetch(`${rawUrl}${rawUrl.includes("?") ? "&" : "?"}t=${Date.now()}`, {
+    signal: AbortSignal.timeout(6_000),
+  });
+  if (!rawRes.ok) return { url: "", note: `Gist raw HTTP ${rawRes.status}` };
+  return { url: parseCodeSyncTunnelUrlFromText(await rawRes.text()), note: "" };
+}
+
+async function fetchCodeSyncUrlFromGistRawPage(gistId: string): Promise<{ url: string; note: string }> {
+  const res = await fetch(`https://gist.github.com/${gistId}/raw/latest.json?t=${Date.now()}`, {
+    headers: { "User-Agent": CODE_SYNC_BROWSER_UA, Accept: "application/json,text/plain" },
+    signal: AbortSignal.timeout(3_000),
+  });
+  if (!res.ok) return { url: "", note: `Gist 直链 HTTP ${res.status}` };
+  return { url: parseCodeSyncTunnelUrlFromText(await res.text()), note: "" };
+}
+
+async function fetchCodeSyncUrlFromPhpRedirect(): Promise<{ url: string; note: string }> {
+  const headers: Record<string, string> = {
+    "User-Agent": CODE_SYNC_BROWSER_UA,
+    Accept: "application/json,text/html",
+  };
+  if (codeSyncIfreeCookie && Date.now() < codeSyncIfreeCookieUntil) {
+    headers.Cookie = `__test=${codeSyncIfreeCookie}`;
+  }
+  const requestUrl = `${CODE_SYNC_TUNNEL_REDIRECT_URL}?format=json&t=${Date.now()}`;
+  let res = await fetch(requestUrl, {
+    headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(10_000),
+  });
+  let body = await res.text();
+  if (/toNumbers\("/i.test(body) && /__test=/.test(body)) {
+    const cookie = solveInfinityFreeTestCookie(body);
+    if (!cookie) return { url: "", note: "跳转入口返回 InfinityFree 验证页，但未能解开 cookie" };
+    codeSyncIfreeCookie = cookie;
+    codeSyncIfreeCookieUntil = Date.now() + 5 * 60 * 60 * 1000;
+    res = await fetch(requestUrl, {
+      headers: { ...headers, Cookie: `__test=${cookie}` },
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    body = await res.text();
+  }
+  const location = res.headers.get("location") || "";
+  if (location && !location.startsWith(CODE_SYNC_TUNNEL_REDIRECT_URL)) return { url: location, note: "" };
+  const fromJson = parseCodeSyncTunnelUrlFromText(body);
+  if (fromJson) return { url: fromJson, note: "" };
+  if (res.url && !res.url.startsWith(CODE_SYNC_TUNNEL_REDIRECT_URL)) return { url: res.url, note: "" };
+  if (/This site requires Javascript/i.test(body) || /slowAES\.decrypt/i.test(body)) {
+    return { url: "", note: "跳转入口仍停在 InfinityFree JS 验证页" };
+  }
+  return { url: "", note: `跳转入口 HTTP ${res.status} 未返回地址` };
+}
+
+async function probeCodeSyncPeerUrl(candidate: string): Promise<{ ok: boolean; detail: string }> {
+  try {
+    const probeUrl = `${candidate}/api/code-sync/manifest?projectId=${encodeURIComponent(codeSyncState.config.projectId)}`;
+    const probe = await fetch(probeUrl, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(8_000),
+    });
+    const body = await probe.json() as { files?: unknown; message?: unknown };
+    if (Array.isArray(body.files)) return { ok: true, detail: "" };
+    if (typeof body.message === "string") return { ok: true, detail: `HTTP ${probe.status}：${body.message}` };
+    return { ok: false, detail: `${candidate}（JSON 无 files）` };
+  } catch {
+    return { ok: false, detail: candidate };
+  }
+}
+
+async function resolveCodeSyncPeerUrlUncached(): Promise<string> {
   const candidates: string[] = [];
+  const notes: string[] = [];
   const addCandidate = (raw: string) => {
     const url = normalizeCodeSyncPeerUrl(raw);
     if (url && !candidates.includes(url)) candidates.push(url);
   };
   addCandidate(codeSyncState.config.peerUrl);
-  const gistId = await resolveCodeSyncTunnelGistId();
-  let gistRawUrl = "";
-  try {
-    const token = await resolveCodeSyncTunnelToken();
-    const gistHeaders: Record<string, string> = {
-      Accept: "application/vnd.github+json",
-      "User-Agent": "work-project-flow-code-sync",
-    };
-    if (token) gistHeaders.Authorization = `Bearer ${token}`;
-    const res = await fetch(`https://api.github.com/gists/${gistId}?t=${Date.now()}`, {
-      headers: gistHeaders,
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (res.ok) {
-      const gist = await res.json() as { files?: Record<string, { content?: string; raw_url?: string }> };
-      const rawFile = gist.files?.["latest.json"];
-      gistRawUrl = typeof rawFile?.raw_url === "string" ? rawFile.raw_url : "";
-      const raw = rawFile?.content || "";
-      const parsed = JSON.parse(raw) as { url?: string };
-      addCandidate(typeof parsed.url === "string" ? parsed.url : "");
-    }
-  } catch {
-    // 某些内网环境无法访问 api.github.com，继续尝试 PHP 跳转入口。
-  }
-  try {
-    if (gistRawUrl) {
-      const res = await fetch(`${gistRawUrl}${gistRawUrl.includes("?") ? "&" : "?"}t=${Date.now()}`, {
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (res.ok) {
-        const parsed = await res.json() as { url?: string };
-        addCandidate(typeof parsed.url === "string" ? parsed.url : "");
-      }
-    }
-  } catch {
-    // Raw Gist 也不可用时，再尝试 PHP 跳转入口。
-  }
-  try {
-    const res = await fetch(`${CODE_SYNC_TUNNEL_REDIRECT_URL}?t=${Date.now()}`, {
-      redirect: "follow",
-      signal: AbortSignal.timeout(10_000),
-    });
-    // 跟随 302 后，Response.url 就是 PHP 跳转到的当前隧道地址。
-    if (res.url && !res.url.startsWith(CODE_SYNC_TUNNEL_REDIRECT_URL)) addCandidate(res.url);
-  } catch {
-    // 两个地址簿都不可用时，由调用方给出配置提示。
-  }
-  // URL 仅格式正确并不代表隧道仍在线；旧 cpolar 域名会返回 HTML 404，必须跳过。
-  const failedCandidates: string[] = [];
-  for (const candidate of candidates) {
-    try {
-      const probeUrl = `${candidate}/api/code-sync/manifest?projectId=${encodeURIComponent(codeSyncState.config.projectId)}`;
-      const probe = await fetch(probeUrl, {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(8_000),
-      });
-      const body = await probe.json() as { files?: unknown; message?: unknown };
-      if (Array.isArray(body.files)) return candidate;
-      if (typeof body.message === "string") {
-        codeSyncResolveDiagnostic = `Gist ${gistId}；隧道地址 ${candidate} 可达，但服务端返回 HTTP ${probe.status}：${body.message}`;
+  addCandidate(await readCodeSyncLastKnownPeerUrl());
+  const cachedCandidates = [...candidates];
+
+  const probeList = async (urls: string[], label: string): Promise<string> => {
+    const failed: string[] = [];
+    for (const candidate of urls) {
+      const probed = await probeCodeSyncPeerUrl(candidate);
+      if (probed.ok) {
+        if (probed.detail) codeSyncResolveDiagnostic = `隧道地址 ${candidate} 可达，但服务端返回 ${probed.detail}`;
+        await writeCodeSyncLastKnownPeerUrl(candidate);
         return candidate;
       }
-      failedCandidates.push(`${candidate}（JSON 无 files）`);
-    } catch {
-      failedCandidates.push(candidate);
+      failed.push(probed.detail);
     }
-  }
-  codeSyncResolveDiagnostic = `Gist ${gistId}；候选 ${candidates.length} 个均不可用${failedCandidates.length ? `：${failedCandidates.join("、")}` : "（Gist/API/跳转均未返回地址）"}`;
+    if (failed.length) notes.push(`${label}：${failed.join("、")}`);
+    return "";
+  };
+
+  const existing = await probeList(cachedCandidates, "已缓存地址不可用");
+  if (existing) return existing;
+
+  const gistId = await resolveCodeSyncTunnelGistId();
+  const discovered = await Promise.allSettled([
+    fetchCodeSyncUrlFromGithubGist(gistId),
+    fetchCodeSyncUrlFromGistRawPage(gistId),
+    fetchCodeSyncUrlFromPhpRedirect(),
+  ]);
+  const labels = ["GitHub API", "Gist 直链", "PHP 跳转"];
+  discovered.forEach((result, index) => {
+    if (result.status === "fulfilled") {
+      addCandidate(result.value.url);
+      if (result.value.note) notes.push(result.value.note);
+      else if (!result.value.url) notes.push(`${labels[index]}未返回地址`);
+    } else {
+      const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      notes.push(`${labels[index]}失败：${reason.replace(/\s+/g, " ").slice(0, 120)}`);
+    }
+  });
+
+  const freshCandidates = candidates.filter((url) => !cachedCandidates.includes(url));
+  const found = await probeList(freshCandidates, "新解析地址不可用");
+  if (found) return found;
+
+  const failedCandidates: string[] = [];
+  for (const candidate of candidates) failedCandidates.push(candidate);
+  const extra = notes.filter(Boolean).slice(0, 4).join("；");
+  codeSyncResolveDiagnostic = `Gist ${gistId}；候选 ${candidates.length} 个均不可用${failedCandidates.length ? `：${failedCandidates.join("、")}` : "（Gist/API/跳转均未返回地址）"}${extra ? `。${extra}` : ""}`;
   return "";
+}
+
+async function resolveCodeSyncPeerUrl(): Promise<string> {
+  if (codeSyncResolveInFlight) return codeSyncResolveInFlight;
+  codeSyncResolveInFlight = resolveCodeSyncPeerUrlUncached().finally(() => {
+    codeSyncResolveInFlight = null;
+  });
+  return codeSyncResolveInFlight;
 }
 
 async function runCodeSync(): Promise<ShellRunResult> {
@@ -2902,14 +3123,23 @@ function startCodeSyncWatcher(): void {
   }
 }
 
+function scheduleCodeSyncEventReconnect(resolveFailed: boolean): void {
+  if (codeSyncState.reconnectTimer) clearTimeout(codeSyncState.reconnectTimer);
+  const delay = resolveFailed ? codeSyncEventBackoffMs : 3_000;
+  if (resolveFailed) codeSyncEventBackoffMs = Math.min(codeSyncEventBackoffMs * 2, 5 * 60 * 1000);
+  else codeSyncEventBackoffMs = 3_000;
+  codeSyncState.reconnectTimer = setTimeout(() => void connectCodeSyncEvents(), delay);
+}
+
 async function connectCodeSyncEvents(): Promise<void> {
   const cfg = codeSyncState.config;
   if (cfg.role !== "copy" || !cfg.enabled) return;
   const relayUrl = await resolveCodeSyncPeerUrl();
   if (!relayUrl) {
-    codeSyncState.reconnectTimer = setTimeout(() => void connectCodeSyncEvents(), 3000);
+    scheduleCodeSyncEventReconnect(true);
     return;
   }
+  codeSyncEventBackoffMs = 3_000;
   const abort = new AbortController();
   codeSyncState.eventAbort = abort;
   try {
@@ -2930,7 +3160,7 @@ async function connectCodeSyncEvents(): Promise<void> {
     }
   } catch {
     if (!abort.signal.aborted && codeSyncState.config.enabled) {
-      codeSyncState.reconnectTimer = setTimeout(() => void connectCodeSyncEvents(), 3000);
+      scheduleCodeSyncEventReconnect(false);
     }
   }
 }

@@ -33,6 +33,20 @@ export function getFilePathFromDrag(file: File): string {
   return (file as File & { path?: string }).path?.trim() ?? "";
 }
 
+/** 用系统默认浏览器打开外链；Electron 内不新建内置窗口。 */
+export function openUrlInDefaultBrowser(url: string): void {
+  const trimmed = url.trim();
+  if (!trimmed) {
+    return;
+  }
+  const api = getElectronApi();
+  if (api?.openExternalUrl) {
+    void api.openExternalUrl(trimmed);
+    return;
+  }
+  window.open(trimmed, "_blank", "noopener,noreferrer");
+}
+
 /** URL 含 ?detached=1 时为 Electron 附属窗口 */
 export function isDetachedRenderer(): boolean {
   if (typeof window === "undefined") return false;
