@@ -142,13 +142,10 @@ export default function SwPluginLogPage() {
   const [linkStatus, setLinkStatus] = useState<"unknown" | "up" | "down">("unknown");
   const [hostInfo, setHostInfo] = useState<SwPluginHostInfo | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [matchCursor, setMatchCursor] = useState(0);
-  const [onlyMatchingRows, setOnlyMatchingRows] = useState(false);
   const [detailSearchQuery, setDetailSearchQuery] = useState("");
   const [detailMatchCursor, setDetailMatchCursor] = useState(0);
   const [newLogPopup, setNewLogPopup] = useState<PluginLogRecord | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const rowRefs = useRef<Map<number, HTMLElement>>(new Map());
   const detailLineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const linkStatusRef = useRef<"unknown" | "up" | "down">("unknown");
   const upStreakRef = useRef(0);
@@ -158,22 +155,11 @@ export default function SwPluginLogPage() {
   const popupTimerRef = useRef<number | null>(null);
 
   const recordsUrl = useMemo(() => swPluginLogsGetUrl(), []);
-  const matchRecordIds = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [] as number[];
-    return records
-      .filter((record) => recordSearchHaystack(record).toLowerCase().includes(q))
-      .map((record) => record.id);
-  }, [records, searchQuery]);
-  const activeMatchRecordId =
-    matchRecordIds.length > 0
-      ? matchRecordIds[((matchCursor % matchRecordIds.length) + matchRecordIds.length) % matchRecordIds.length]
-      : -1;
   const visibleRecords = useMemo(() => {
-    if (!onlyMatchingRows || !searchQuery.trim()) return records;
-    const hits = new Set(matchRecordIds);
-    return records.filter((record) => hits.has(record.id));
-  }, [matchRecordIds, onlyMatchingRows, records, searchQuery]);
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return records;
+    return records.filter((record) => recordSearchHaystack(record).toLowerCase().includes(q));
+  }, [records, searchQuery]);
 
   const detailLines = useMemo(
     () => (detailPopupRecord ? detailPopupRecord.content.split(/\r?\n/) : []),
@@ -190,22 +176,6 @@ export default function SwPluginLogPage() {
             % detailMatchLineIndices.length
         ]
       : -1;
-
-  const gotoMatch = useCallback(
-    (direction: 1 | -1) => {
-      if (matchRecordIds.length === 0) return;
-      setMatchCursor((prev) => {
-        const len = matchRecordIds.length;
-        const next = (prev + direction + len) % len;
-        const recordId = matchRecordIds[next] ?? -1;
-        window.requestAnimationFrame(() => {
-          rowRefs.current.get(recordId)?.scrollIntoView({ block: "center", behavior: "smooth" });
-        });
-        return next;
-      });
-    },
-    [matchRecordIds],
-  );
 
   const gotoDetailMatch = useCallback(
     (direction: 1 | -1) => {
@@ -456,37 +426,24 @@ export default function SwPluginLogPage() {
   }, []);
 
   useEffect(() => {
-    if (searchQuery.trim()) {
-      setMatchCursor(0);
-    }
-  }, [searchQuery, records]);
-
-  useEffect(() => {
     setDetailSearchQuery("");
     setDetailMatchCursor(0);
     detailLineRefs.current.clear();
   }, [detailPopupRecord?.id]);
 
-  const prevTextLenRef = useRef(0);
+  const prevCountRef = useRef(0);
   useEffect(() => {
-    if (searchQuery.trim() && matchRecordIds.length > 0) {
-      const recordId = matchRecordIds[0] ?? -1;
-      window.requestAnimationFrame(() => {
-        rowRefs.current.get(recordId)?.scrollIntoView({ block: "center", behavior: "smooth" });
-      });
-      prevTextLenRef.current = records.length;
-      return;
-    }
     const el = bottomRef.current;
     if (!el) return;
-    const grew = records.length > prevTextLenRef.current;
-    prevTextLenRef.current = records.length;
-    if (!grew && records.length > 0) return;
+    const grew = visibleRecords.length > prevCountRef.current;
+    prevCountRef.current = visibleRecords.length;
+    if (searchQuery.trim()) return;
+    if (!grew && visibleRecords.length > 0) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceFromBottom < 48 || records.length === 0) {
+    if (distanceFromBottom < 48 || visibleRecords.length === 0) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [records, searchQuery, matchRecordIds]);
+  }, [visibleRecords, searchQuery]);
 
   useEffect(() => {
     if (!detailSearchQuery.trim() || detailMatchLineIndices.length === 0) return;
@@ -542,8 +499,18 @@ export default function SwPluginLogPage() {
                   {displayPluginName(detailPopupRecord.plugin)} · {displayLogStamp(detailPopupRecord)}
                 </span>
                 {detailPopupRecord.callerFolder ? (
-                  <div className="toolbar-muted" style={{ marginTop: 4, fontSize: 12 }} title={detailPopupRecord.callerFolder}>
-                    调用文件夹：{detailPopupRecord.callerFolder}
+                  <div
+                    style={{
+                      marginTop: 8,
+                      fontSize: 12,
+                      lineHeight: 1.45,
+                      wordBreak: "break-all",
+                      color: "#4e5969",
+                    }}
+                    title={detailPopupRecord.callerFolder}
+                  >
+                    调用文件夹
+                    <div style={{ marginTop: 2, color: "#1d2129" }}>{detailPopupRecord.callerFolder}</div>
                   </div>
                 ) : null}
               </div>
@@ -659,7 +626,6 @@ export default function SwPluginLogPage() {
           </div>
           <div className="toolbar-muted" style={{ marginTop: 4, fontSize: 12 }}>
             {displayLogStamp(newLogPopup)}
-            {newLogPopup.callerFolder ? ` · ${newLogPopup.callerFolder}` : ""}
           </div>
         </div>
       ) : null}
@@ -675,7 +641,7 @@ export default function SwPluginLogPage() {
             </summary>
             <div style={{ marginTop: 6 }}>
               本页只读取插件日志数据库 <code>GET/DELETE /api/sw-plugin-logs</code>；
-              每次命令一条记录。顶部查找按日志行（标题/插件/调用文件夹/日期），打开后弹窗内查找正文。
+              每次命令一条记录。顶部查找直接过滤日志行；打开后弹窗显示调用文件夹，并可查找正文。
             </div>
           </details>
         </div>
@@ -712,47 +678,17 @@ export default function SwPluginLogPage() {
             <input
               type="search"
               value={searchQuery}
-              placeholder="按行查找标题/文件夹…"
+              placeholder="过滤标题/插件/日期…"
               onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  gotoMatch(e.shiftKey ? -1 : 1);
-                }
-              }}
-              style={{ width: 160 }}
+              style={{ width: 180 }}
             />
           </label>
           {searchQuery.trim() ? (
-            <>
-              <span className="toolbar-muted">
-                {matchRecordIds.length > 0
-                  ? `${matchCursor + 1}/${matchRecordIds.length} 行`
-                  : "无匹配"}
-              </span>
-              <button
-                type="button"
-                disabled={matchRecordIds.length === 0}
-                onClick={() => gotoMatch(-1)}
-              >
-                上一处
-              </button>
-              <button
-                type="button"
-                disabled={matchRecordIds.length === 0}
-                onClick={() => gotoMatch(1)}
-              >
-                下一处
-              </button>
-              <label className="toolbar-muted" style={{ display: "flex", gap: 4, alignItems: "center" }}>
-                <input
-                  type="checkbox"
-                  checked={onlyMatchingRows}
-                  onChange={(e) => setOnlyMatchingRows(e.target.checked)}
-                />
-                仅匹配行
-              </label>
-            </>
+            <span className="toolbar-muted">
+              {visibleRecords.length > 0
+                ? `${visibleRecords.length}/${records.length} 行`
+                : "无匹配"}
+            </span>
           ) : null}
           <button
             type="button"
@@ -825,15 +761,13 @@ export default function SwPluginLogPage() {
               background: "#fafafa",
             }}
           >
-            {!searchQuery.trim() && visibleRecords.length === 0 && records.length === 0 ? (
+            {!searchQuery.trim() && records.length === 0 ? (
               "（暂无内容；插件加载后执行的命令会向日志追加 Console 输出。）"
             ) : visibleRecords.length > 0 ? (
               visibleRecords.map((record, index) => {
                 const dayKey = recordDayKey(record);
                 const prevDayKey = index > 0 ? recordDayKey(visibleRecords[index - 1]!) : "";
                 const showDayDivider = dayKey !== prevDayKey;
-                const isActiveMatch = record.id === activeMatchRecordId;
-                const isMatch = matchRecordIds.includes(record.id);
                 return (
                   <Fragment key={record.id}>
                     {showDayDivider ? (
@@ -845,10 +779,6 @@ export default function SwPluginLogPage() {
                       className="plugin-log-record"
                       role="button"
                       tabIndex={0}
-                      ref={(el) => {
-                        if (el) rowRefs.current.set(record.id, el);
-                        else rowRefs.current.delete(record.id);
-                      }}
                       onClick={() => setDetailPopupRecord(record)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
@@ -856,32 +786,20 @@ export default function SwPluginLogPage() {
                           setDetailPopupRecord(record);
                         }
                       }}
-                      style={{
-                        cursor: "pointer",
-                        background: isActiveMatch
-                          ? "rgba(255, 214, 102, 0.35)"
-                          : isMatch
-                            ? "rgba(255, 229, 143, 0.35)"
-                            : undefined,
-                      }}
+                      style={{ cursor: "pointer" }}
                     >
                       <div className="plugin-log-record-summary">
                         <strong className="plugin-log-record-title" title={record.title}>{record.title}</strong>
                         <span className="toolbar-muted plugin-log-record-meta">
                           {displayPluginName(record.plugin)} · {displayLogStamp(record)}
                         </span>
-                        {record.callerFolder ? (
-                          <span className="toolbar-muted plugin-log-record-folder" title={record.callerFolder}>
-                            {record.callerFolder}
-                          </span>
-                        ) : null}
                       </div>
                     </section>
                   </Fragment>
                 );
               })
             ) : (
-              `（无匹配「${searchQuery}」；可取消「仅匹配行」查看全部日志行）`
+              `（无匹配「${searchQuery}」）`
             )}
           </div>
         </div>
