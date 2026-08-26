@@ -248,7 +248,7 @@ async function rawBridgeRequest(
   return data;
 }
 
-/** 统一桥接入口。成功执行命令时由插件入队 HTTP（SwToolbarEnqueueClient），轮询只写「[SolidWorks 插件]」，勿再记「[本应用桥接]」以免重复。 */
+/** 统一桥接入口。插件命令不再写入 AI 对话窗口（过程日志见 plugin_logs.db）。 */
 export async function swBridgeRequest(
   body: SwCommandBridgePayload,
   options?: SwBridgeRequestOptions,

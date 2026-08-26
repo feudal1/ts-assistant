@@ -6,8 +6,8 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 const BOM_REDIRECT_URL = "https://rjbbom.ifree.page/";
-const MEFRP_KICK_URL = "https://api.mefrp.com/api/auth/proxy/kick";
-const MEFRP_UA = "bom-tunnel-control/1.0";
+const CONTROL_UA = "bom-tunnel-control/1.0";
+const CPOLAR_URL_RE = /https:\/\/[A-Za-z0-9-]+\.r\d+\.cpolar\.(?:cn|top)/i;
 
 let reconnectInFlight = null;
 
@@ -39,15 +39,16 @@ function cfgStr(cfg, name, fallback = "") {
   return v == null ? fallback : String(v).trim();
 }
 
-function parseMefrpUrlFromLog(content) {
-  if (!content) return null;
-  const m = content.match(/\[((?:\d{1,3}\.){3}\d{1,3}:\d+)\]/);
-  return m ? `http://${m[1]}` : null;
+function resolveBackend(cfg) {
+  const raw = cfgStr(cfg, "tunnelBackend", "cpolar");
+  if (!raw || raw === "mefrp" || raw === "frp") return "cpolar";
+  return raw;
 }
 
-function detectOnlineLock(content) {
-  if (!content) return false;
-  return /隧道当前在线|强制下线/.test(content);
+function parseCpolarUrlFromLog(content) {
+  if (!content) return null;
+  const m = content.match(CPOLAR_URL_RE);
+  return m ? m[0] : null;
 }
 
 function tailLines(content, n = 8) {
@@ -60,7 +61,7 @@ function tailLines(content, n = 8) {
   return lines.slice(-n).join("\n");
 }
 
-async function listMefrpcPids() {
+async function listProcessPids(processName) {
   if (process.platform !== "win32") return [];
   try {
     const { stdout } = await execFileAsync(
@@ -68,7 +69,7 @@ async function listMefrpcPids() {
       [
         "-NoProfile",
         "-Command",
-        "(Get-Process -Name mefrpc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ','",
+        `(Get-Process -Name ${processName} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ','`,
       ],
       { windowsHide: true, timeout: 8000 },
     );
@@ -82,6 +83,19 @@ async function listMefrpcPids() {
   }
 }
 
+function processNameForBackend(backend) {
+  switch (backend) {
+    case "ngrok":
+      return "ngrok";
+    case "cloudflared":
+      return "cloudflared";
+    case "localhost.run":
+      return "ssh";
+    default:
+      return "cpolar";
+  }
+}
+
 async function fetchGistLatestUrl(gistId, githubToken) {
   if (!gistId || !githubToken) return null;
   try {
@@ -89,7 +103,7 @@ async function fetchGistLatestUrl(gistId, githubToken) {
       headers: {
         Authorization: `Bearer ${githubToken}`,
         Accept: "application/vnd.github+json",
-        "User-Agent": MEFRP_UA,
+        "User-Agent": CONTROL_UA,
         "X-GitHub-Api-Version": "2022-11-28",
       },
     });
@@ -117,51 +131,54 @@ export async function getBomTunnelStatus(projectRoot) {
     logContent = "";
   }
 
-  const mefrpcPids = await listMefrpcPids();
-  const logUrl = parseMefrpUrlFromLog(logContent);
-  const onlineLocked = detectOnlineLock(logContent);
+  const backend = resolveBackend(cfg);
+  const procName = processNameForBackend(backend);
+  const clientPids = await listProcessPids(procName);
+  const leftoverFrpPids = [
+    ...(await listProcessPids("mefrpc")),
+    ...(await listProcessPids("frpc")),
+  ];
+  const logUrl = parseCpolarUrlFromLog(logContent);
   const gistId = cfgStr(cfg, "gistId");
   const githubToken = cfgStr(cfg, "githubToken");
   const gist = await fetchGistLatestUrl(gistId, githubToken);
-  const publicUrl = logUrl || gist?.url || cfgStr(cfg, "mefrpPublicUrl") || "";
-  const hasApiToken = Boolean(cfgStr(cfg, "mefrpApiToken"));
-  const backend = cfgStr(cfg, "tunnelBackend", "mefrp");
-  const tunnelId = cfgStr(cfg, "mefrpTunnelId");
+  const publicUrl = logUrl || gist?.url || "";
+  const clientRunning = clientPids.length > 0;
 
   let state = "unknown";
   if (reconnectInFlight) state = "reconnecting";
-  else if (onlineLocked && !logUrl) state = "online_locked";
-  else if (mefrpcPids.length > 0 && publicUrl) state = "up";
-  else if (mefrpcPids.length > 0) state = "starting_or_stuck";
+  else if (clientRunning && publicUrl) state = "up";
+  else if (clientRunning) state = "starting_or_stuck";
   else if (publicUrl) state = "down_stale_url";
   else state = "down";
+
+  const leftoverHint =
+    leftoverFrpPids.length > 0
+      ? ` 检测到残留 mefrpc/frpc（PID ${leftoverFrpPids.join(",")}），请停掉，避免和 cpolar 抢连接。`
+      : "";
 
   return {
     ok: true,
     state,
     backend,
-    tunnelId,
-    mefrpcRunning: mefrpcPids.length > 0,
-    mefrpcPids,
+    clientRunning,
+    clientPids,
+    leftoverFrpPids,
     publicUrl: publicUrl || null,
     redirectUrl: BOM_REDIRECT_URL,
     assemblyBomPath: publicUrl ? `${publicUrl.replace(/\/$/, "")}/assembly-bom` : null,
     gistUrl: gist?.url || null,
     gistBackend: gist?.backend || null,
     gistUpdatedAt: gist?.updatedAt ?? null,
-    onlineLocked,
-    hasMefrpApiToken: hasApiToken,
     reconnecting: Boolean(reconnectInFlight),
     logTail: tailLines(logContent, 10),
     configPresent: Boolean(cfg),
     hint:
-      state === "online_locked"
-        ? "ME Frp 判定隧道仍在线。点「强制下线并重连」；若失败请在 bom-tunnel.config.json 填写 mefrpApiToken（控制台访问密钥）。"
-        : state === "down" || state === "down_stale_url"
-          ? "隧道客户端未运行。可点「强制下线并重连」重新拉起。"
-          : state === "up"
-            ? "隧道客户端在跑，可用下方公网地址访问装配体 BOM。"
-            : "状态不明，可尝试重连。",
+      state === "down" || state === "down_stale_url"
+        ? `隧道客户端未运行。可点「重启隧道」重新拉起。${leftoverHint}`
+        : state === "up"
+          ? `隧道客户端在跑，可用下方公网地址访问装配体 BOM。${leftoverHint}`
+          : `状态不明，可尝试重连。${leftoverHint}`,
   };
 }
 
@@ -224,25 +241,18 @@ export async function reconnectBomTunnel(projectRoot) {
 
     const status = await getBomTunnelStatus(projectRoot);
     const out = `${scriptResult.stdout}\n${scriptResult.stderr}`;
-    const kickedOk = /kick OK/i.test(out);
-    const kickFailed = /kick failed/i.test(out);
     const urlFromOut = (() => {
       const m = out.match(/public URL:\s*(\S+)/i);
       return m ? m[1].trim() : null;
     })();
     const publicUrl = status.publicUrl || urlFromOut;
-    const ok = Boolean(publicUrl) && status.mefrpcRunning && !status.onlineLocked;
+    const ok = Boolean(publicUrl) && status.clientRunning;
 
     return {
       ok,
       message: ok
         ? `重连成功: ${publicUrl}`
-        : kickFailed && !status.hasMefrpApiToken
-          ? "重连未完成：kick 需要 mefrpApiToken（ME Frp 访问密钥）。可先在网页强制下线，填好密钥后再点重连。"
-          : status.onlineLocked
-            ? "仍报隧道在线。请填写 mefrpApiToken 或到 ME Frp 控制台强制下线后再试。"
-            : "脚本已执行，但未拿到可用公网 URL，请查看日志。",
-      kickedOk,
+        : "脚本已执行，但未拿到可用公网 URL，请查看日志。",
       publicUrl: publicUrl || null,
       redirectUrl: BOM_REDIRECT_URL,
       status,

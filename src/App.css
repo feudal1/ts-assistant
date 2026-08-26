@@ -6001,3 +6001,289 @@ html {
     padding: 6px 10px;
   }
 }
+
+.part-face-annotation-page.mate-annotation-page {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.part-face-annotation-page > .part-drawing-header,
+.part-face-annotation-page > .part-face-category-bar,
+.part-face-annotation-page > .topology-registry-stats,
+.part-face-annotation-page > .part-drawing-bridge-hint,
+.part-face-annotation-page > .part-drawing-footnote {
+  flex-shrink: 0;
+}
+
+.part-face-annotation-work {
+  flex: 1 0 auto;
+  min-height: min(560px, 70dvh);
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(280px, 0.9fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.part-face-preview {
+  min-height: 0;
+}
+
+.part-face-viewer-wrap {
+  min-height: 320px;
+}
+
+.part-face-side {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.part-face-editor,
+.part-face-list-block {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  padding: 12px 14px;
+}
+
+.part-face-list-block {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.part-face-table-wrap {
+  flex: 1;
+}
+
+.part-face-table-wrap .topology-registry-table {
+  min-width: 0;
+}
+
+.part-face-table-wrap .part-status-table th,
+.part-face-table-wrap .part-status-table td {
+  padding: 4px 6px;
+  vertical-align: middle;
+}
+
+.part-face-table-wrap .part-status-table th:nth-child(1),
+.part-face-table-wrap .part-status-table td:nth-child(1),
+.part-face-table-wrap .part-status-table th:nth-child(2),
+.part-face-table-wrap .part-status-table td:nth-child(2) {
+  width: 1%;
+  white-space: nowrap;
+  padding-right: 8px;
+}
+
+.part-face-table-wrap .part-status-table th:nth-child(3),
+.part-face-table-wrap .part-status-table td:nth-child(3) {
+  padding-left: 4px;
+}
+
+.part-face-side-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.part-face-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  margin: 0 0 10px;
+}
+
+.part-face-meta dt {
+  font-size: 12px;
+  color: #86909c;
+}
+
+.part-face-meta dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+
+.part-face-predict {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #1d4ed8;
+}
+
+.part-face-label-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.part-face-label-wrap .topology-registry-search {
+  max-width: none;
+}
+
+.part-face-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.part-face-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.part-face-labeled-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #4e5969;
+}
+
+.part-face-labeled-parts select {
+  min-width: 220px;
+  max-width: 320px;
+}
+
+.part-face-category-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  padding: 10px 14px;
+}
+
+.part-face-category-label {
+  font-size: 12px;
+  color: #86909c;
+  flex-shrink: 0;
+}
+
+.part-face-category-bar .part-face-chips {
+  margin-top: 0;
+}
+
+.part-face-add-category {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.part-face-add-category input {
+  width: 140px;
+}
+
+.part-face-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.part-face-chip {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid #c9cdd4;
+  background: #f7f8fa;
+  border-radius: 999px;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  font-size: 12px;
+}
+
+.part-face-chip-pick,
+.part-face-chip-remove {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.part-face-chip-pick {
+  padding: 3px 8px 3px 10px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.part-face-chip-tol {
+  font-size: 11px;
+  color: #86909c;
+  font-weight: 500;
+}
+
+.part-face-chip--active .part-face-chip-tol {
+  color: inherit;
+}
+
+.part-face-category-tolerance {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed #e5e6eb;
+  flex-wrap: wrap;
+}
+
+.part-face-dev-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #4e5969;
+  white-space: nowrap;
+}
+
+.part-face-dev-field input {
+  width: 88px;
+}
+
+.part-face-chip-remove {
+  padding: 3px 8px 3px 4px;
+  color: #86909c;
+}
+
+.part-face-chip-remove:hover:not(:disabled) {
+  color: #c0392b;
+}
+
+.part-face-chip--active,
+.part-face-chip:hover {
+  border-color: #1d4ed8;
+  color: #1d4ed8;
+}
+
+.part-face-empty-side {
+  margin: 0;
+  color: #86909c;
+  font-size: 13px;
+}
+
+.part-face-predicted {
+  color: #1d4ed8;
+}
+
+.part-face-hidden-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+@media (max-width: 959px) {
+  .part-face-annotation-work {
+    grid-template-columns: 1fr;
+  }
+}

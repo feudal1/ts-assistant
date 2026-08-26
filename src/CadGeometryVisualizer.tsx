@@ -97,6 +97,12 @@ type View = {
   maxY: number;
 };
 
+function lineDash(style: string | undefined, strokeW: number): string | undefined {
+  if (style === "dashed") return `${Math.max(4, strokeW * 3)} ${Math.max(3, strokeW * 2)}`;
+  if (style === "center") return `${Math.max(8, strokeW * 6)} ${Math.max(3, strokeW * 2)} ${Math.max(2, strokeW)} ${Math.max(3, strokeW * 2)}`;
+  return undefined;
+}
+
 export default function CadGeometryVisualizer({
   items,
   annotations,
@@ -115,19 +121,31 @@ export default function CadGeometryVisualizer({
   const SVG_W = isThumb ? 112 : 560;
   const SVG_H = isThumb ? 84 : 480;
 
-  // 可视化只展示有标注关联的图元；完整选集仍由上层用于识别和应用标注。
+  // 始终画出完整选集（含攻牙虚线/中心线）；有标注的图元再上色。
+  const drawItems = items;
   const annotatedItems = useMemo(
     () => items.filter((it) => annotations.some((a) => a.geometryIds.includes(it.id))),
     [items, annotations],
   );
 
   const view = useMemo<View | null>(() => {
-    if (annotatedItems.length === 0 && annotations.length === 0) return null;
+    const lineLengths = drawItems
+      .filter((it) => it.type === "line" && Number.isFinite(it.length) && it.length > 0)
+      .map((it) => it.length)
+      .sort((a, b) => a - b);
+    const medianLen = lineLengths.length > 0 ? lineLengths[Math.floor(lineLengths.length / 2)] : 0;
+    const viewSource = drawItems.filter((it) => {
+      if (it.lineStyle === "center") return false;
+      if (it.type === "line" && medianLen > 0 && it.length > medianLen * 4) return false;
+      return true;
+    });
+    const forView = viewSource.length > 0 ? viewSource : drawItems;
+    if (forView.length === 0 && annotations.length === 0) return null;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (const it of annotatedItems) {
+    for (const it of forView) {
       for (const p of endpointPts(it)) {
         minX = Math.min(minX, p.x);
         maxX = Math.max(maxX, p.x);
@@ -186,7 +204,7 @@ export default function CadGeometryVisualizer({
     const padX = Math.max((maxX - minX) * 0.08, 1e-6);
     const padY = Math.max((maxY - minY) * 0.08, 1e-6);
     return { minX: minX - padX, minY: minY - padY, maxX: maxX + padX, maxY: maxY + padY };
-  }, [annotatedItems, annotations, isThumb]);
+  }, [drawItems, annotations, isThumb]);
 
   const geo = useMemo(() => {
     if (!view) return null;
@@ -209,12 +227,12 @@ export default function CadGeometryVisualizer({
   }, [view, isThumb]);
 
   const centroid = useMemo(() => {
-    const pts = allItemPoints(annotatedItems);
+    const pts = allItemPoints(drawItems.length > 0 ? drawItems : annotatedItems);
     if (pts.length === 0) return { x: 0, y: 0 };
     const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
     const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
     return { x: cx, y: cy };
-  }, [annotatedItems]);
+  }, [drawItems, annotatedItems]);
 
   if (!view || !geo) {
     if (isThumb) {
@@ -504,16 +522,21 @@ export default function CadGeometryVisualizer({
         onClick={isThumb ? undefined : () => onSelect(null)}
       >
         {/* 关联线段：选中某个标注时只高亮它对应的线段，其余压暗 */}
-        {annotatedItems.map((it) => {
+        {drawItems.map((it) => {
           const pts = endpointPts(it);
           const isArc = it.type === "arc";
           const isCircle = it.type === "circle";
           const a = annotationOfItem(it);
           const selected = selectedId != null;
           const isSel = selected && a != null && a.id === selectedId;
-          const color = a && (selected ? isSel : true) ? colorOf(a) : "#94a3b8";
-          const opacity = selected && !isSel ? 0.25 : 1;
+          const color = a && (selected ? isSel : true)
+            ? colorOf(a)
+            : it.lineStyle === "center"
+              ? "#c45c5c"
+              : "#64748b";
+          const opacity = selected && !isSel ? 0.25 : a ? 1 : 0.85;
           const width = selected && isSel ? strokeW * 1.8 : strokeW;
+          const dash = lineDash(it.lineStyle, width);
           if (isCircle && it.center && typeof it.radius === "number") {
             const c = arcCenter(it)!;
             return (
@@ -525,6 +548,7 @@ export default function CadGeometryVisualizer({
                 fill="none"
                 stroke={color}
                 strokeWidth={width}
+                strokeDasharray={dash}
                 opacity={opacity}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -544,6 +568,7 @@ export default function CadGeometryVisualizer({
                 fill="none"
                 stroke={color}
                 strokeWidth={width}
+                strokeDasharray={dash}
                 opacity={opacity}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -563,6 +588,7 @@ export default function CadGeometryVisualizer({
                 y2={sy(pts[1])}
                 stroke={color}
                 strokeWidth={width}
+                strokeDasharray={dash}
                 opacity={opacity}
                 onClick={(e) => {
                   e.stopPropagation();

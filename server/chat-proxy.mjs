@@ -4540,7 +4540,7 @@ const server = createServer(async (req, res) => {
       }
       const compactStartDate = startDate.replace(/-/g, "");
       const compactEndDate = endDate.replace(/-/g, "");
-      const searchQuery = `(all:"computer-aided design" OR all:"computer aided design" OR all:"parametric CAD" OR all:"CAD model") AND submittedDate:[${compactStartDate}0000 TO ${compactEndDate}2359]`;
+      const searchQuery = `(all:"computer-aided design" OR all:"computer aided design") AND submittedDate:[${compactStartDate}0000 TO ${compactEndDate}2359]`;
       const upstreamUrl = new URL("https://export.arxiv.org/api/query");
       upstreamUrl.searchParams.set("search_query", searchQuery);
       upstreamUrl.searchParams.set("start", "0");

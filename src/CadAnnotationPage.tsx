@@ -16,6 +16,8 @@ export type GeometryItem = {
   /** 当前拓扑节点特征；用于尺寸变化后仍稳定地映射记录节点。 */
   degree?: number;
   wlColor?: string;
+  /** continuous / dashed / center。攻牙剖视虚线与中心线。 */
+  lineStyle?: string;
   annotation?: string;
   annotations?: {
     id: string;
@@ -43,7 +45,7 @@ export type AnnotationGroup = {
   toleranceText?: string;
   toleranceUpper?: number;
   toleranceLower?: number;
-  /** 尺寸类型（几何推导专用）：length/radius/diameter/distance/span/angle/sum */
+  /** 尺寸类型（几何推导专用）：length/radius/diameter/distance/span/angle/sum/thread/threadDepth */
   kind?: string;
   /** 尺寸定义点（AutoCAD 捕捉点，WCS），用于可视化时把尺寸线画在真实测量位置 */
   defPoints?: number[][];
@@ -72,7 +74,13 @@ const KIND_LABEL: Record<string, string> = {
   span: "跨度",
   angle: "角度",
   sum: "总长",
+  thread: "螺纹规格",
+  threadDepth: "攻牙深度",
 };
+
+function isTapHoleKind(kind?: string): boolean {
+  return kind === "thread" || kind === "threadDepth";
+}
 
 type PatternNode = {
   id: string;
@@ -80,6 +88,7 @@ type PatternNode = {
   length: number;
   degree: number;
   wlColor: string;
+  lineStyle?: string;
 };
 
 type PatternEdge = {
@@ -155,6 +164,7 @@ function patternPreviewData(pattern: StoredPattern): {
       id: node.id,
       type: node.type,
       length: node.length,
+      lineStyle: node.lineStyle,
       start: gp.start,
       end: gp.end,
       center: gp.center,
@@ -296,6 +306,7 @@ function parsePayload(raw: string | undefined): {
         if (node) {
           item.degree = node.degree;
           item.wlColor = node.wlColor;
+          if (node.lineStyle) item.lineStyle = node.lineStyle;
         }
       }
     }
@@ -318,6 +329,7 @@ function normalizeItems(raw: unknown): GeometryItem[] {
       length,
       degree: Number.isFinite(Number(o.degree)) ? Number(o.degree) : undefined,
       wlColor: typeof o.wlColor === "string" ? o.wlColor : undefined,
+      lineStyle: typeof o.lineStyle === "string" ? o.lineStyle : undefined,
       annotation: typeof o.annotation === "string" ? o.annotation : undefined,
       annotations: Array.isArray(o.annotations)
         ? o.annotations.flatMap((a) => {
@@ -434,6 +446,7 @@ function normalizePattern(raw: unknown): PatternInfo | null {
             type: typeof no.type === "string" ? no.type : "unknown",
             degree: typeof no.degree === "number" ? no.degree : 0,
             wlColor: typeof no.wlColor === "string" ? no.wlColor : "",
+            lineStyle: typeof no.lineStyle === "string" ? no.lineStyle : undefined,
           } satisfies PatternNode];
         })
       : [];
@@ -646,8 +659,11 @@ function findPatternBySubset(
       ? pattern.nodes.filter((node) => essentialIds.has(node.id))
       : pattern.nodes;
     if (nodes.length === 0 || nodes.length > items.length) continue;
+    const maxNode = Math.max(...nodes.map((n) => n.length), 1e-9);
+    const pool = items.filter((it) => it.lineStyle !== "center" && it.length <= maxNode * 3);
+    if (nodes.length > pool.length) continue;
     const scales = [1];
-    for (const node of nodes) for (const item of items) {
+    for (const node of nodes) for (const item of pool) {
       if (node.type !== item.type) continue;
       const scale = item.length / node.length;
       if (Number.isFinite(scale) && scale > 1e-9) scales.push(scale);
@@ -659,7 +675,7 @@ function findPatternBySubset(
       for (const node of nodes) {
         let bestItem: GeometryItem | null = null;
         let bestDelta = Number.POSITIVE_INFINITY;
-        for (const item of items) {
+        for (const item of pool) {
           if (used.has(item.id) || item.type !== node.type) continue;
           const delta = Math.abs(item.length - node.length * scale);
           if (delta <= tolerance && delta < bestDelta) {
@@ -674,6 +690,8 @@ function findPatternBySubset(
         }
       }
       if (hits !== nodes.length) continue;
+      const idMap = computeLengthIdMap(pattern, items, tolerance);
+      if (!patternEdgesPreserved(pattern, items, idMap, tolerance)) continue;
       if (!best || hits > best.hits || (hits === best.hits && error < best.error)) {
         best = { pattern, hits, error };
       }
@@ -741,12 +759,8 @@ function findPatternByTopologySubset(
       continue;
     }
 
-    const available = items.filter((item) => nodes.some((node) => node.type === item.type));
-    if (available.length >= nodes.length) {
-      const currentTypes = available.map((item) => item.type).sort().slice(0, nodes.length).join("|");
-      const expectedTypes = nodes.map((node) => node.type).sort().join("|");
-      if (currentTypes === expectedTypes) return pattern;
-    }
+    const idMap = computeLengthIdMap(pattern, items, tolerance);
+    if (patternEdgesPreserved(pattern, items, idMap, tolerance)) return pattern;
   }
   return null;
 }
@@ -760,9 +774,13 @@ function computeLengthIdMap(
   items: GeometryItem[],
   tolerance: number,
 ): Map<string, string> {
+  const maxPattern = Math.max(...pattern.nodes.map((n) => n.length), 1e-9);
+  const pool = items.filter((it) =>
+    it.lineStyle !== "center" && it.length <= maxPattern * 3,
+  );
   const scale = estimateLengthScale(
     pattern.nodes.map((n) => n.length),
-    items.map((it) => it.length),
+    (pool.length > 0 ? pool : items).map((it) => it.length),
   );
   const idMap = new Map<string, string>();
   const usedNew = new Set<string>();
@@ -792,16 +810,22 @@ function computeLengthIdMap(
   // 这两项只能当软约束：筛空时回退到类型+拓扑，再按缩放后的长度取最近。
   for (const node of pattern.nodes) {
     if (!node.id) continue;
-    const typeTopo = items.filter((it) =>
+    const typeTopo = pool.filter((it) =>
       !usedNew.has(it.id) &&
       it.type === node.type &&
+      it.lineStyle !== "center" &&
+      lineStyleCompatible(node.lineStyle, it.lineStyle) &&
       preservesMappedTopology(node.id, it.id),
     );
-    const withFeatures = typeTopo.filter((it) =>
+    const sameStyle = typeTopo.filter((it) =>
+      !node.lineStyle || !it.lineStyle || node.lineStyle === it.lineStyle,
+    );
+    const featuredPool = sameStyle.length > 0 ? sameStyle : typeTopo;
+    const withFeatures = featuredPool.filter((it) =>
       (typeof it.degree !== "number" || node.degree <= 0 || it.degree === node.degree) &&
       (!node.wlColor || !it.wlColor || it.wlColor === node.wlColor),
     );
-    const candidates = withFeatures.length > 0 ? withFeatures : typeTopo;
+    const candidates = withFeatures.length > 0 ? withFeatures : featuredPool;
     if (candidates.length === 0) continue;
     const best = closestByScaledLength(candidates, node.length);
     idMap.set(node.id, best.id);
@@ -811,8 +835,9 @@ function computeLengthIdMap(
     if (idMap.has(node.id)) continue;
     if (!node.id) continue;
     let best: GeometryItem | null = null;
-    for (const it of items) {
-      if (usedNew.has(it.id)) continue;
+    for (const it of pool) {
+      if (usedNew.has(it.id) || it.lineStyle === "center") continue;
+      if (!lineStyleCompatible(node.lineStyle, it.lineStyle)) continue;
       if (!preservesMappedTopology(node.id, it.id)) continue;
       const delta = Math.abs(it.length - node.length * scale);
       if (delta > tolerance) continue;
@@ -829,7 +854,7 @@ function computeLengthIdMap(
   for (const node of pattern.nodes) {
     if (idMap.has(node.id)) continue;
     if (pattern.edges.length > 0) continue;
-    const fallbacks = items.filter((it) => !usedNew.has(it.id) && it.type === node.type);
+    const fallbacks = pool.filter((it) => !usedNew.has(it.id) && it.type === node.type);
     if (fallbacks.length === 0) continue;
     const fallback = closestByScaledLength(fallbacks, node.length);
     idMap.set(node.id, fallback.id);
@@ -996,11 +1021,50 @@ function formatDim(value: number): string {
  * 重算标注文字：kind 前缀/后缀 + 当前数值；文字含多数字（如 "2×φ8"、"100±0.05"）
  * 视为自定义内容，保留原样。
  */
+function lineStyleCompatible(recorded?: string, current?: string): boolean {
+  if (current === "center") return recorded === "center";
+  if (recorded === "center") return current === "center";
+  return true;
+}
+
+function patternEdgesPreserved(
+  pattern: StoredPattern,
+  items: GeometryItem[],
+  idMap: Map<string, string>,
+  tolerance: number,
+): boolean {
+  const essential = new Set(pattern.groups.flatMap((group) => group.geometryIds));
+  const needed = essential.size > 0 ? essential : new Set(pattern.nodes.map((node) => node.id));
+  for (const id of needed) {
+    if (!idMap.has(id)) return false;
+  }
+  for (const edge of pattern.edges) {
+    if (!needed.has(edge.a) || !needed.has(edge.b)) continue;
+    const a = items.find((it) => it.id === idMap.get(edge.a));
+    const b = items.find((it) => it.id === idMap.get(edge.b));
+    if (!a || !b || !geometryRelationMatches(a, b, edge.relation, tolerance)) return false;
+  }
+  return true;
+}
+
+function isThreadCallout(text: string): boolean {
+  return /^\s*\d*\s*-?\s*M\d/i.test(text.trim());
+}
+
 function recomputeText(kind: string | undefined, value: number, oldText?: string): string {
   const base = formatDim(value);
+  const roundedMajor = Math.abs(value - Math.round(value)) < 0.05 ? String(Math.round(value)) : base;
   const plain =
-    kind === "radius" ? `R${base}` : kind === "diameter" ? `φ${base}` : kind === "angle" ? `${base}°` : base;
+    kind === "radius" ? `R${base}`
+      : kind === "diameter" ? `φ${base}`
+        : kind === "angle" ? `${base}°`
+          : kind === "thread" ? `M${roundedMajor}`
+            : base;
   if (!oldText) return plain;
+  if (isThreadCallout(oldText)) {
+    return oldText.replace(/M\d+(?:\.\d+)?/i, `M${roundedMajor}`);
+  }
+  if (kind === "thread") return plain;
   const m = /^([^\d]*)(\d+(?:\.\d+)?)(\D*)$/.exec(oldText.trim());
   if (!m) return oldText;
   return `${m[1]}${base}${m[3]}`;
@@ -1084,6 +1148,7 @@ function computeGroupMeasurement(items: GeometryItem[], ids: string[], kind?: st
       return typeof geos[0].radius === "number" ? geos[0].radius : geos[0].length;
     case "diameter":
       return typeof geos[0].radius === "number" ? 2 * geos[0].radius : geos[0].length;
+    case "thread":
     case "distance": {
       const [a, b] = geos;
       if (a && b) {
@@ -1378,9 +1443,9 @@ export default function CadAnnotationPage() {
     },
     [viewedPattern, currentPattern, currentItems],
   );
-  // 几何推导尺寸只作为内部识别/应用的辅助，不在页面标注区展示。
+  // 几何推导尺寸默认不展示；攻牙规格/深度是要标的语义尺寸，必须可见可记录。
   const visibleAnnotations = useMemo(
-    () => currentAnnotations.filter((a) => a.source !== "derived"),
+    () => currentAnnotations.filter((a) => a.source !== "derived" || isTapHoleKind(a.kind)),
     [currentAnnotations],
   );
 
@@ -1418,23 +1483,27 @@ export default function CadAnnotationPage() {
       // 当前 CAD 标注的测量值才是事实来源。先按当前读取到的几何关联配对，
       // 再用数值做兼容回退；否则历史 15.5/20 等值会把当前拓扑标注错配。
       const dim = groups.find((a) =>
-        a.source === "dimension" &&
+        (a.source === "dimension" || isTapHoleKind(a.kind)) &&
         !usedDims.has(a.id) &&
         a.geometryIds.length > 0 &&
         a.geometryIds.length === newIds.length &&
         a.geometryIds.every((id) => newIdSet.has(id)),
       ) ?? groups.find((a) =>
-        a.source === "dimension" &&
+        (a.source === "dimension" || isTapHoleKind(a.kind)) &&
         !usedDims.has(a.id) &&
         definitionPointsMatch(a.defPoints, currentDefPoints ?? undefined, matchTol),
       ) ?? groups.find(
-        (a) => a.source === "dimension" && !usedDims.has(a.id) && Math.abs(a.measurement - target) <= matchTol,
+        (a) => (a.source === "dimension" || isTapHoleKind(a.kind)) && !usedDims.has(a.id) && Math.abs(a.measurement - target) <= matchTol,
       );
       if (dim) {
         usedDims.add(dim.id);
         // 识别只为应用铺路：只套对应线条，不覆盖当前尺寸的文字/公差
         dim.geometryIds = newIds;
       } else {
+        const hasTapLive = groups.some((a) => isTapHoleKind(a.kind));
+        if (hasTapLive && !isTapHoleKind(g.kind)) {
+          continue;
+        }
         groups.push({
           id: `recall:${g.text}:${groups.length}`,
           text: recomputeText(g.kind, target, g.text),
@@ -1470,28 +1539,18 @@ export default function CadAnnotationPage() {
       setHint("请先读取当前选中几何（识别当前选择）");
       return;
     }
+    const tapDerived = currentAnnotations.filter(
+      (a) => isTapHoleKind(a.kind) && a.source === "derived" && (a.defPoints?.length ?? 0) >= 2,
+    );
     const found =
       matchedPattern ??
       patternsRef.current.find((p) => p.signature === currentPattern.signature) ??
       null;
-    if (!found) {
+    if (!found && tapDerived.length === 0) {
       setHint("没有与当前拓扑匹配的已记录图案");
       return;
     }
 
-    const idMap = computeLengthIdMap(found, currentItems, matchTolerance);
-    // 记录只存拓扑+文字+公差：数值按 kind 从当前几何重算，不再用记录里的尺寸值乘缩放比；
-    // 旧记录（无 kind、带存库值）仍按 v4 行为（存库值×缩放比）兜底
-    const scale = estimateLengthScale(
-      found.nodes.map((n) => n.length),
-      currentItems.map((it) => it.length),
-    );
-    // 相似变换仅在旧记录（无相对锚点）回退时使用；转角同时用于圆/弧象限锚点
-    const tfRes = computeSimilarityTransform(found, currentItems, matchTolerance);
-    const theta = tfRes?.theta ?? patternRotationTheta(found, currentItems, matchTolerance);
-
-    // 需要创建的组：记录里"当前没有对应尺寸"的组（回忆组）——
-    // 按长度映射后，若当前存在测量值≈重算值的尺寸则视为已存在，跳过创建
     const toCreate: {
       text: string;
       measurement: number;
@@ -1504,6 +1563,33 @@ export default function CadAnnotationPage() {
       dimLinePoint: number[] | null;
       dimRotation: number | null;
     }[] = [];
+
+    if (tapDerived.length > 0) {
+      for (const a of tapDerived) {
+        toCreate.push({
+          text: a.text,
+          measurement: a.measurement,
+          hasTolerance: a.hasTolerance === true,
+          toleranceText: a.toleranceText,
+          toleranceUpper: a.toleranceUpper,
+          toleranceLower: a.toleranceLower,
+          entityType: a.entityType || "AlignedDimension",
+          defPoints: a.defPoints!,
+          dimLinePoint: a.dimLinePoint ?? null,
+          dimRotation: a.dimRotation ?? null,
+        });
+      }
+    } else if (found) {
+    const idMap = computeLengthIdMap(found, currentItems, matchTolerance);
+    // 记录只存拓扑+文字+公差：数值按 kind 从当前几何重算，不再用记录里的尺寸值乘缩放比；
+    // 旧记录（无 kind、带存库值）仍按 v4 行为（存库值×缩放比）兜底
+    const scale = estimateLengthScale(
+      found.nodes.map((n) => n.length),
+      currentItems.map((it) => it.length),
+    );
+    // 相似变换仅在旧记录（无相对锚点）回退时使用；转角同时用于圆/弧象限锚点
+    const tfRes = computeSimilarityTransform(found, currentItems, matchTolerance);
+    const theta = tfRes?.theta ?? patternRotationTheta(found, currentItems, matchTolerance);
     for (const g of found.groups) {
       const newIds = g.geometryIds
         .map((id) => idMap.get(id))
@@ -1588,6 +1674,7 @@ export default function CadAnnotationPage() {
         dimLinePoint,
         dimRotation,
       });
+    }
     }
     if (toCreate.length === 0) {
       setHint("没有需要创建的标注（当前尺寸都已存在，或记录缺定义点）");
@@ -1726,6 +1813,19 @@ export default function CadAnnotationPage() {
         dimensionAnnotationCount: dimensionAnnotations.length,
       });
       if (found) {
+        const hasTapLive = annotations.some((a) => isTapHoleKind(a.kind));
+        if (hasTapLive) {
+          // 攻牙现场推导已经是当前图纸坐标。旧记录的相似变换会把定义点拧到别的位置。
+          currentAnnotationsRef.current = annotations;
+          setCurrentAnnotations(annotations);
+          setMatchedPattern(found);
+          const pairing = annotations
+            .filter((a) => isTapHoleKind(a.kind) || a.source === "dimension")
+            .map((a) => `${a.text}→${a.geometryIds.join("+") || "（未关联）"}`)
+            .join("；");
+          setHint(`攻牙已按当前几何推导（${pairing}）。点“应用识别图案”在图形旁创建；不会套用旧记录坐标。`);
+          return;
+        }
         // 识别到已记录图案：套用记录（配对线条；无当前尺寸时补"回忆组"供应用创建）
         const { groups, recalledCount } = applyRecordedPattern(found, items, annotations, matchTolerance);
         // 显示变换：把回忆组的定义点从记录坐标变换到当前坐标系，
@@ -1801,6 +1901,10 @@ export default function CadAnnotationPage() {
                 }
               }
             }
+          }
+          if (g.source !== "recalled") {
+            // 本次尺寸/现场推导已是当前 WCS，不能再用记录图的相似变换
+            return base;
           }
           if (visualDefPoints) {
             return {
@@ -1930,12 +2034,11 @@ export default function CadAnnotationPage() {
       return;
     }
 
-    // 没标的不用记录：只保留图纸真实标注对应的组（本次尺寸 / 继承了标注的推导组），
-    // 纯几何推导候选一律不记录（即使手动编辑过）
+    // 图纸真实尺寸 + 攻牙规格/深度（现场推导，即使图上还没标）
     const groups: StoredGroup[] = annotations
       .filter(
         (a) =>
-          a.source === "dimension" &&
+          (a.source === "dimension" || isTapHoleKind(a.kind)) &&
           a.text.trim().length > 0 &&
           a.geometryIds.length > 0,
       )
@@ -2045,7 +2148,7 @@ export default function CadAnnotationPage() {
     <div className="workflow-shell">
       <h2>CAD 几何标注</h2>
       <p className="toolbar-muted" style={{ fontSize: 12 }}>
-        界面版本 v5：按本次真实尺寸标注记录拓扑、文字与公差，数值按当前几何重算并随标注创建
+        界面版本 v8：攻牙尺寸贴在当前图形旁，不再被旧记录坐标拧飞
       </p>
       <p className="toolbar-muted">
         在 AutoCAD 中预选线条、圆弧和<b>对应尺寸标注</b>，再点击读取。<b>靠几何自身识别</b>：
@@ -2053,6 +2156,7 @@ export default function CadAnnotationPage() {
         整组线条按<b>拓扑签名</b>记录为图案（记录只存拓扑+文字+公差，不存尺寸值；<b>没标的不用记录</b>——
         只有本次真实尺寸标注对应的组才写入记录），
         下次遇到相同拓扑自动识别并按当前几何重算数值，可在 CAD 创建带公差的真实标注。
+        攻牙剖视请把螺纹虚线、底孔和钻尖选上（中心线、外轮廓等多出来的线会自动从拓扑里剔除）。
       </p>
       <p className="toolbar-muted" style={{ fontSize: 12 }}>
         当前请求目标：<code>{describeCadBridgeTarget()}</code>

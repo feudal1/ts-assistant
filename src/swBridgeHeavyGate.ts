@@ -9,6 +9,7 @@ const HEAVY_ACTIONS = new Set([
   "refresh_part_drawing_status",
   "refresh_model_and_workflow",
   "execute_command",
+  "pack_model",
 ]);
 
 /** invoke_action 子动作：方程式采集 / 建机型等可能长时间占用 SolidWorks */

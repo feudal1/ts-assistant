@@ -9,6 +9,17 @@ import type {
   PartBomMachineCatalogAggregateResult,
 } from "./bomWorkflowTypes";
 import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateIsCutResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
+import type { AssemblyPartFileRow, PartDrawingRow } from "./partDrawingStatusTypes";
+import type { AssemblyRefreshRecordExportResult, AssemblyRefreshRecordQueryResult } from "./assemblyRefreshRecordTypes";
+import type { ExcelPreviewResult } from "./excelPreviewTypes";
+import type {
+  BomWorkflowQueryResult,
+  BomWorkflowUpdateResult,
+  PartBomExportListResult,
+  PartBomMaterialAggregateResult,
+  PartBomMachineCatalogAggregateResult,
+} from "./bomWorkflowTypes";
+import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateIsCutResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
 import type {
   AssemblyComponentPointCloudRow,
   AssemblyMateRow,
@@ -18,6 +29,7 @@ import type {
   TopologyPartCategorySummary,
   TopologyRegisteredPartRow,
 } from "./mateAnnotationTypes";
+import type { PartFaceCloudRow, PartFaceLabeledPartRow } from "./partFaceAnnotationTypes";
 import type {
   DimensionChangeHitRow,
   DimensionChangeRecordRow,
@@ -194,6 +206,19 @@ export type SwCommandBridgeResult = {
   topologyTrainingExportPath?: string;
   /** sample_assembly_mate_point_cloud_preview：装配体各零件点云 */
   assemblyComponentPointClouds?: AssemblyComponentPointCloudRow[];
+  /** sample_part_face_point_cloud：当前零件各面点云 */
+  partFaceCloudRows?: PartFaceCloudRow[];
+  /** sample_part_face_point_cloud：面名称补全 */
+  partFaceLabelVocabulary?: string[];
+  /** list_part_face_label_catalog：面名称类别及上下公差 */
+  partFaceCategoryRows?: {
+    name: string;
+    toleranceUpper?: number | null;
+    toleranceLower?: number | null;
+    toleranceText: string;
+  }[];
+  /** list_part_face_label_catalog：已标注面名称的零件 */
+  partFaceLabeledParts?: PartFaceLabeledPartRow[];
   /** list_assembly_mates：当前装配体特征树配合 */
   assemblyMateRows?: AssemblyMateRow[];
   /** read_bom_export_history_latest：BOM 导出历史行 */
@@ -251,6 +276,12 @@ export type SwCommandBridgeResult = {
   /** pack_assembly */
   packAndGoDestinationPath?: string;
   packAndGoFileCount?: number;
+  /** pack_model：已复制的同级输出文件夹名（钣金/方管） */
+  copiedOutputFolders?: string[];
+  /** pack_model：装配体同级缺失、已跳过复制的输出文件夹名 */
+  missingOutputFolders?: string[];
+  /** pack_model：打包后生成的 zip 完整路径 */
+  zipPath?: string;
 };
 
 export type DetachedWindowBounds = {
