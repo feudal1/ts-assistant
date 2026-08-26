@@ -277,7 +277,7 @@ async function readGitCodeVersion() {
 
 const GIT_PULL_OPTS = { windowsHide: true, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 };
 
-/** 远程 git pull：与 Electron 顶栏同一仓库，rebase + autostash 减少脏工作区冲突。 */
+/** 远程 git pull：fetch + rebase origin/<branch>（避开 FETCH_HEAD 与 IDE 后台 fetch 抢写）。 */
 async function runGitPullNow() {
   const gitRoot = await gitStdout(["rev-parse", "--show-toplevel"], PROJECT_ROOT);
   if (!gitRoot) {
@@ -293,13 +293,29 @@ async function runGitPullNow() {
     throw new Error(`仓库 ${gitRoot} 当前不在任何分支上（可能处于分离 HEAD）`);
   }
   try {
-    const { stdout, stderr } = await execFileAsync(
-      "git",
-      ["pull", "--rebase", "--autostash", "origin", branch],
-      { ...GIT_PULL_OPTS, cwd: gitRoot },
-    );
+    const fetch = await execFileAsync("git", ["fetch", "origin", branch], {
+      ...GIT_PULL_OPTS,
+      cwd: gitRoot,
+    });
+    let rebase;
+    try {
+      rebase = await execFileAsync("git", ["rebase", "--autostash", `origin/${branch}`], {
+        ...GIT_PULL_OPTS,
+        cwd: gitRoot,
+      });
+    } catch (rebaseErr) {
+      try {
+        await execFileAsync("git", ["rebase", "--abort"], { ...GIT_PULL_OPTS, cwd: gitRoot });
+      } catch {
+        // ignore abort failure
+      }
+      throw rebaseErr;
+    }
     gitCodeVersionCache = { at: 0, value: null };
-    const output = [stdout, stderr].filter(Boolean).join("\n").trim();
+    const output = [fetch.stdout, fetch.stderr, rebase.stdout, rebase.stderr]
+      .filter(Boolean)
+      .join("\n")
+      .trim();
     return {
       ok: true,
       success: true,
@@ -4963,7 +4979,7 @@ const server = createServer(async (req, res) => {
     json(res, 200, {
       ok: true,
       method: "POST",
-      hint: "POST 此接口会在本机对当前分支执行 git pull --rebase --autostash origin <branch>。",
+      hint: "POST 此接口会在本机对当前分支执行 git fetch origin <branch> + git rebase --autostash origin/<branch>。",
     });
     return;
   }

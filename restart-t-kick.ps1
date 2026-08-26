@@ -58,7 +58,7 @@ if ($GitPull) {
         exit 1
     }
 
-    Write-KickLog "git pull --rebase --autostash origin $branch (root=$gitRoot)"
+    Write-KickLog "git fetch origin $branch + rebase --autostash origin/$branch (root=$gitRoot)"
     $outFile = Join-Path -LiteralPath $root -ChildPath "restart-t-git-pull.stdout.log"
     $errFile = Join-Path -LiteralPath $root -ChildPath "restart-t-git-pull.stderr.log"
     foreach ($f in @($outFile, $errFile)) {
@@ -66,23 +66,32 @@ if ($GitPull) {
             Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
         }
     }
-    $p = Start-Process -FilePath "git.exe" `
-        -ArgumentList @("-C", $gitRoot, "pull", "--rebase", "--autostash", "origin", $branch) `
-        -WorkingDirectory $gitRoot `
-        -Wait -PassThru -NoNewWindow `
-        -RedirectStandardOutput $outFile `
-        -RedirectStandardError $errFile
-    $ec = 1
-    if ($p) { $ec = [int]$p.ExitCode }
-    $outText = ""
-    $errText = ""
-    try { $outText = [string](Get-Content -LiteralPath $outFile -Raw -ErrorAction SilentlyContinue) } catch {}
-    try { $errText = [string](Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue) } catch {}
-    if ($outText.Trim()) { Write-KickLog ("git stdout: " + $outText.Trim()) }
-    if ($errText.Trim()) { Write-KickLog ("git stderr: " + $errText.Trim()) }
-    if ($ec -ne 0) {
-        Write-KickLog "git pull 失败，退出码 $ec，中止重启（现有服务保持运行）"
-        exit $ec
+    $steps = @(
+        @{ Name = "fetch"; Args = @("-C", $gitRoot, "fetch", "origin", $branch) },
+        @{ Name = "rebase"; Args = @("-C", $gitRoot, "rebase", "--autostash", "origin/$branch") }
+    )
+    foreach ($step in $steps) {
+        $p = Start-Process -FilePath "git.exe" `
+            -ArgumentList $step.Args `
+            -WorkingDirectory $gitRoot `
+            -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $outFile `
+            -RedirectStandardError $errFile
+        $ec = 1
+        if ($p) { $ec = [int]$p.ExitCode }
+        $outText = ""
+        $errText = ""
+        try { $outText = [string](Get-Content -LiteralPath $outFile -Raw -ErrorAction SilentlyContinue) } catch {}
+        try { $errText = [string](Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue) } catch {}
+        if ($outText.Trim()) { Write-KickLog ("git $($step.Name) stdout: " + $outText.Trim()) }
+        if ($errText.Trim()) { Write-KickLog ("git $($step.Name) stderr: " + $errText.Trim()) }
+        if ($ec -ne 0) {
+            if ($step.Name -eq "rebase") {
+                try { git -C $gitRoot rebase --abort 2>$null } catch {}
+            }
+            Write-KickLog "git $($step.Name) 失败，退出码 $ec，中止重启（现有服务保持运行）"
+            exit $ec
+        }
     }
     Write-KickLog "git pull 完成"
 }
