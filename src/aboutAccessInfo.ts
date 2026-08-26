@@ -9,9 +9,19 @@ export type AccessInfoService = {
   note: string;
 };
 
+export type GitCodeVersion = {
+  commit: string;
+  branch: string;
+  dirty: boolean;
+  gitRoot: string;
+  label: string;
+};
+
 export type AccessInfo = {
   appName: string;
   appVersion: string;
+  /** 与 t.ps1 启动横幅同一套 git 信息；读不到时为 null */
+  codeVersion?: GitCodeVersion | null;
   host: string;
   port: number;
   lanAddresses: string[];
