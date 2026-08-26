@@ -222,7 +222,16 @@ export function getRestartTApiUrl(): string {
   return `${getChatProxyOrigin()}/api/restart-t`;
 }
 
+export function getGitPullApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/git-pull`;
+}
+
 /** 零件库存（公网 MySQL，经 chat-proxy 转发）API URL */
 export function getPartInventoryApiUrl(): string {
   return `${getChatProxyOrigin()}/api/part-inventory`;
+}
+
+/** 手动备料（本机 SQLite，经 chat-proxy）API URL */
+export function getManualMaterialPrepApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/manual-material-prep`;
 }

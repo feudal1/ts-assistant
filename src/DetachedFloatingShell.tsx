@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import {
+  formatCodeVersionShort,
+  joinWindowTitle,
+  type GitCodeVersion,
+} from "./aboutAccessInfo";
 import { getElectronApi } from "./electronApi";
 import { ROOT_TAB_LABELS, rootTabOrbChar, type RootTab } from "./rootTabs";
 
@@ -6,6 +11,7 @@ const ORB_DRAG_THRESHOLD_PX = 5;
 
 type Props = {
   tab: RootTab;
+  codeVersion?: GitCodeVersion | null;
   children: ReactNode;
 };
 
@@ -28,31 +34,33 @@ function readDetachedWindowMode(): "float" | "popup" {
   }
 }
 
-export default function DetachedFloatingShell({ tab, children }: Props) {
+export default function DetachedFloatingShell({ tab, codeVersion, children }: Props) {
   const windowMode = readDetachedWindowMode();
   const dragRef = useRef<WindowDragSession | null>(null);
   const label = ROOT_TAB_LABELS[tab];
   const orbChar = rootTabOrbChar(tab);
   const isFloat = windowMode === "float";
+  const codeVersionShort = formatCodeVersionShort(codeVersion);
 
   useEffect(() => {
+    const withVersion = (name: string) => joinWindowTitle(name, codeVersionShort);
     try {
       const p = new URLSearchParams(window.location.search);
       const hallTab = p.get("hallTab");
       if (hallTab === "material") {
-        document.title = "备料汇总";
+        document.title = withVersion("备料汇总");
       } else if (hallTab === "catalog") {
-        document.title = "整机目录BOM";
+        document.title = withVersion("整机目录BOM");
       } else if (hallTab === "partBom") {
         const order = (p.get("orderFolderName") ?? "").trim();
-        document.title = order ? `零件 BOM · ${order}` : "零件 BOM";
+        document.title = withVersion(order ? `零件 BOM · ${order}` : "零件 BOM");
       } else {
-        document.title = label;
+        document.title = withVersion(label);
       }
     } catch {
-      document.title = label;
+      document.title = withVersion(label);
     }
-  }, [label]);
+  }, [label, codeVersionShort]);
 
   useEffect(() => {
     document.documentElement.classList.add("detached-window");

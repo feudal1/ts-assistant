@@ -19,6 +19,8 @@ export type RootTab =
   | "yesterdayReview"
   | "orders"
   | "partInventory"
+  | "manualMaterialPrep"
+  | "materialPrepCalc"
   | "swCommands"
   | "pythonCommands"
   | "shellCommands"
@@ -53,6 +55,8 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "imageVector",
   "orders",
   "partInventory",
+  "manualMaterialPrep",
+  "materialPrepCalc",
   "swCommands",
   "pythonCommands",
   "shellCommands",
@@ -87,6 +91,8 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   imageVector: "图片向量库",
   orders: "订单管理",
   partInventory: "零件库存",
+  manualMaterialPrep: "手动备料",
+  materialPrepCalc: "备料计算",
   swCommands: "SW 命令",
   pythonCommands: "Python 命令",
   shellCommands: "Shell 命令",
@@ -125,6 +131,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
   { kind: "tab", id: "workflowHall" },
   { kind: "tab", id: "partDrawing" },
   { kind: "tab", id: "todoTask" },
+  { kind: "tab", id: "materialPrepCalc" },
   {
     kind: "group",
     id: "drawing",
@@ -145,6 +152,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       "mateAnnotation",
       "partVersionTree",
       "partInventory",
+      "manualMaterialPrep",
       "orders",
     ],
   },
@@ -220,6 +228,13 @@ export function isRootTabPinned(tab: RootTab): boolean {
 
 export function isRootTab(value: string): value is RootTab {
   return (ROOT_TAB_IDS as readonly string[]).includes(value);
+}
+
+/** 子页面请求切换主导航（如手动备料 → 备料计算） */
+export const ROOT_TAB_SELECT_EVENT = "root-tab:select";
+
+export function requestRootTab(tab: RootTab): void {
+  window.dispatchEvent(new CustomEvent(ROOT_TAB_SELECT_EVENT, { detail: tab }));
 }
 
 /** 桌面圆球浮窗上显示的缩写（标签名首字） */

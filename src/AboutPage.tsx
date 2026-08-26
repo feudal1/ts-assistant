@@ -104,6 +104,7 @@ export default function AboutPage() {
   const [tunnelBusy, setTunnelBusy] = useState(false);
   const [tunnelMsg, setTunnelMsg] = useState("");
   const [restartTBusy, setRestartTBusy] = useState(false);
+  const [restartTGitPull, setRestartTGitPull] = useState(false);
 
   const runtimeMode = useMemo(() => detectUiRuntimeMode(), []);
   const accessInfoUrl = useMemo(() => resolveAccessInfoUrl(), []);
@@ -189,20 +190,27 @@ export default function AboutPage() {
     }
   }, [loadTunnelStatus, tunnelBusy]);
 
-  const restartT = useCallback(async () => {
+  const restartT = useCallback(async (gitPull: boolean) => {
     if (restartTBusy || tunnelBusy) return;
     const ok = window.confirm(
-      "确定远程重启 t.ps1？会杀掉当前开发服务、隧道并重新编译（约 1–3 分钟后恢复）。",
+      gitPull
+        ? "确定拉取 origin 当前分支并重启 t.ps1？会先 git pull，再杀掉开发服务 / 隧道并重新编译（约 1–3 分钟后恢复）。pull 失败则中止，现有服务保持运行。"
+        : "确定远程重启 t.ps1（不 git pull）？会杀掉当前开发服务、隧道并重新编译（约 1–3 分钟后恢复）。",
     );
     if (!ok) return;
     setRestartTBusy(true);
-    setTunnelMsg("已请求重启 t.ps1，约 2 秒后本机服务会断开并重新编译…");
+    setRestartTGitPull(gitPull);
+    setTunnelMsg(
+      gitPull
+        ? "已请求：约 2 秒后 git pull，再重启 t.ps1。本页即将断开…"
+        : "已请求重启 t.ps1，约 2 秒后本机服务会断开并重新编译…",
+    );
     setTunnelError("");
     try {
       const res = await fetch(getRestartTApiUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ gitPull }),
       });
       const data = (await res.json()) as { ok?: boolean; message?: string; alreadyQueued?: boolean };
       setTunnelMsg(data.message || (data.ok ? "已接受重启请求" : "重启请求失败"));
@@ -404,6 +412,41 @@ export default function AboutPage() {
       </section>
 
       <section className="about-card">
+        <h3>远程维护</h3>
+        <p className="about-muted" style={{ marginTop: 0 }}>
+          远程改完代码并 push 后，点「拉取并重启」会在本机 git pull，再跑 t.ps1（约 1–3 分钟后恢复）。
+          pull 失败则中止，现有服务保持运行；详情见 <code>restart-t.log</code>。
+        </p>
+        <div className="about-card-actions" style={{ margin: "10px 0 8px" }}>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={tunnelBusy || restartTBusy}
+            onClick={() => void restartT(true)}
+            title="先 git pull origin 当前分支，再跑 t.ps1 重新编译并拉起隧道"
+          >
+            {restartTBusy && restartTGitPull ? "已排队拉取并重启…" : "拉取并重启 t.ps1"}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={tunnelBusy || restartTBusy}
+            onClick={() => void restartT(false)}
+            title="不 git pull，只杀掉 dev/隧道并重新 build:web"
+          >
+            {restartTBusy && !restartTGitPull ? "已排队重启…" : "仅重启"}
+          </button>
+        </div>
+        {accessInfo?.codeVersion?.label ? (
+          <p className="about-muted" style={{ marginTop: 0 }}>
+            当前代码：<code>{accessInfo.codeVersion.label}</code>
+          </p>
+        ) : null}
+        {tunnelError ? <p className="about-error">{tunnelError}</p> : null}
+        {tunnelMsg ? <p className="about-muted">{tunnelMsg}</p> : null}
+      </section>
+
+      <section className="about-card">
         <div className="about-card-head">
           <h3>BOM 公网隧道</h3>
           <div className="about-card-actions">
@@ -423,15 +466,6 @@ export default function AboutPage() {
               title="杀掉旧隧道进程后重新拉起 cpolar"
             >
               {tunnelBusy ? "重连中…" : "重启隧道"}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={tunnelBusy || restartTBusy}
-              onClick={() => void restartT()}
-              title="远程重启 t.ps1：杀掉 dev/隧道并重新 build:web"
-            >
-              {restartTBusy ? "已排队重启…" : "重启 t.ps1"}
             </button>
           </div>
         </div>
@@ -623,6 +657,9 @@ export default function AboutPage() {
             <code>http://&lt;本机IP&gt;:8787/api/chat</code>（仅当需要在另一台机器跑前端时）。
           </li>
           <li>SolidWorks / CAXA / CAD 插件桥仍只监听本机，不可跨机器直连。</li>
+          <li>
+            远程改完代码后，打开「关于」页点「拉取并重启 t.ps1」，会先 git pull 再跑一体化启动（约 1–3 分钟）。
+          </li>
         </ol>
       </section>
     </div>

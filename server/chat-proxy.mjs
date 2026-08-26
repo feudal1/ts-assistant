@@ -58,6 +58,15 @@ import {
   deleteCloudInventoryWhere,
 } from "./partInventoryCloudDb.mjs";
 import {
+  deleteManualPrepItem,
+  getManualMaterialPrepDbPath,
+  listManualPrepEvents,
+  listManualPrepItems,
+  listManualPrepThumbnails,
+  setManualPrepQuantity,
+  upsertManualPrepItem,
+} from "./manualMaterialPrepDb.mjs";
+import {
   queryAssemblyBomList,
   queryAssemblyBomDetail,
   syncAssemblyBomFromExcel,
@@ -70,6 +79,8 @@ import {
   setExportWorkflowComplete,
   aggregateIncompletePartBom,
   aggregateIncompleteMachineCatalog,
+  lookupPartBomMachinesForPart,
+  computeManualPrepMachineCapacity,
   queryPartBomWorkflowByExcel,
   syncPartBomWorkflowFromExcel,
   updatePartBomProductionStatus,
@@ -263,6 +274,53 @@ async function readGitCodeVersion() {
     return null;
   }
 }
+
+const GIT_PULL_OPTS = { windowsHide: true, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 };
+
+/** 远程 git pull：与 Electron 顶栏同一仓库，rebase + autostash 减少脏工作区冲突。 */
+async function runGitPullNow() {
+  const gitRoot = await gitStdout(["rev-parse", "--show-toplevel"], PROJECT_ROOT);
+  if (!gitRoot) {
+    throw new Error("找不到 Git 仓库");
+  }
+  let branch = "";
+  try {
+    branch = await gitStdout(["symbolic-ref", "--quiet", "--short", "HEAD"], gitRoot);
+  } catch {
+    branch = "";
+  }
+  if (!branch) {
+    throw new Error(`仓库 ${gitRoot} 当前不在任何分支上（可能处于分离 HEAD）`);
+  }
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "git",
+      ["pull", "--rebase", "--autostash", "origin", branch],
+      { ...GIT_PULL_OPTS, cwd: gitRoot },
+    );
+    gitCodeVersionCache = { at: 0, value: null };
+    const output = [stdout, stderr].filter(Boolean).join("\n").trim();
+    return {
+      ok: true,
+      success: true,
+      branch,
+      gitRoot,
+      message: `git pull 已完成（${branch}）`,
+      output: output || undefined,
+    };
+  } catch (e) {
+    const err = e;
+    const detail = [err.stderr, err.stdout, err.message]
+      .map((x) => (x == null ? "" : String(x).trim()))
+      .filter(Boolean)
+      .join("\n");
+    const short = detail
+      ? detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")
+      : "未知错误";
+    throw new Error(`git pull 失败：${short}`);
+  }
+}
+
 /** 与 SwToolbarEnqueueClient 同机：SolidWorks 插件内 HTTP 命令桥（默认 8789） */
 const SW_PLUGIN_BRIDGE_URL = (
   process.env.SW_PLUGIN_BRIDGE_URL || "http://127.0.0.1:8789"
@@ -4728,13 +4786,16 @@ const server = createServer(async (req, res) => {
         return;
       }
       if (body.action === "restart-t") {
-        const result = spawnRestartTPs1(PROJECT_ROOT);
+        const gitPull = Boolean(body.gitPull);
+        const result = spawnRestartTPs1(PROJECT_ROOT, { gitPull });
         json(res, 202, {
           success: true,
           ...result,
           message: result.alreadyQueued
             ? "已有一次重启在排队，请稍候。"
-            : "已接受：约 2 秒后重启 t.ps1（重新编译并拉起隧道）。当前连接即将断开。",
+            : gitPull
+              ? "已接受：约 2 秒后 git pull，再重启 t.ps1。当前连接即将断开。"
+              : "已接受：约 2 秒后重启 t.ps1（重新编译并拉起隧道）。当前连接即将断开。",
         });
         return;
       }
@@ -4795,7 +4856,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/restart-t"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4870,23 +4931,51 @@ const server = createServer(async (req, res) => {
     json(res, 200, {
       ok: true,
       method: "POST",
-      hint: "POST 此接口会在约 2 秒后重启 t.ps1（杀掉 dev/隧道并重新 build:web）。",
+      hint: "POST { gitPull?: boolean }：约 2 秒后可选 git pull，再重启 t.ps1（杀掉 dev/隧道并重新 build:web）。",
     });
     return;
   }
 
   if (req.method === "POST" && restartTPath === "/api/restart-t") {
     try {
-      const result = spawnRestartTPs1(PROJECT_ROOT);
+      const body = await readJsonBody(req);
+      const gitPull = Boolean(body?.gitPull);
+      const result = spawnRestartTPs1(PROJECT_ROOT, { gitPull });
       json(res, 202, {
         ...result,
         message: result.alreadyQueued
           ? "已有一次重启在排队，请稍候。"
-          : "已接受：约 2 秒后重启 t.ps1（重新编译并拉起隧道）。当前连接即将断开。",
+          : gitPull
+            ? "已接受：约 2 秒后 git pull，再重启 t.ps1。当前连接即将断开。"
+            : "已接受：约 2 秒后重启 t.ps1（重新编译并拉起隧道）。当前连接即将断开。",
       });
     } catch (err) {
       json(res, 500, {
         ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  const gitPullPath = String(req.url || "").split(/[?#]/)[0];
+  if (req.method === "GET" && gitPullPath === "/api/git-pull") {
+    json(res, 200, {
+      ok: true,
+      method: "POST",
+      hint: "POST 此接口会在本机对当前分支执行 git pull --rebase --autostash origin <branch>。",
+    });
+    return;
+  }
+
+  if (req.method === "POST" && gitPullPath === "/api/git-pull") {
+    try {
+      const result = await runGitPullNow();
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        success: false,
         message: err instanceof Error ? err.message : String(err),
       });
     }
@@ -5847,6 +5936,155 @@ const server = createServer(async (req, res) => {
     return;
   }
   // ======================== /零件库存 =========================
+  // ======================== 手动备料（本机 SQLite） =========================
+  if (req.method === "GET" && pathname === "/api/manual-material-prep") {
+    try {
+      const result = await listManualPrepItems();
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        dbPath: getManualMaterialPrepDbPath(),
+        items: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/manual-material-prep/events") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const limit = Math.min(Math.max(Number(u.searchParams.get("limit") || 200) || 200, 1), 2000);
+      const result = await listManualPrepEvents({ limit });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        events: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/manual-material-prep/machines") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const partName = String(u.searchParams.get("partName") ?? "").trim();
+      const result = await lookupPartBomMachinesForPart(partName);
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        partName: "",
+        matchedPartNames: [],
+        machines: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/manual-material-prep/capacity") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const syncFromSw = u.searchParams.get("syncFromSw") === "1";
+      let syncNote = "";
+      if (syncFromSw) {
+        try {
+          const sync = await postSwBridge({ action: "sync_whole_machine_part_bom" }, 180_000);
+          if (sync && sync.success) {
+            syncNote = String(sync.message || "已从当前装配体同步整机").trim();
+          } else {
+            const fail = String(sync?.message || "").trim();
+            if (fail && !/桥不可用|未连接|SolidWorks/i.test(fail)) {
+              syncNote = fail;
+            }
+          }
+        } catch {
+          /* SW 未开或同步失败时仍用库内已有整机 BOM 计算 */
+        }
+      }
+      const result = await computeManualPrepMachineCapacity({
+        keyword: String(u.searchParams.get("keyword") ?? "").trim(),
+        machineName: String(u.searchParams.get("machineName") ?? "").trim(),
+        targetUnits: Number(u.searchParams.get("targetUnits") || 1),
+        includeAllParts: u.searchParams.get("includeAllParts") !== "0",
+      });
+      if (syncNote) {
+        result.message = result.message ? `${syncNote}；${result.message}` : syncNote;
+      }
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        prepItemCount: 0,
+        targetUnits: 1,
+        makeableMachineCount: 0,
+        makeableUnitTotal: 0,
+        machines: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/manual-material-prep/thumbnails") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const keyword = String(u.searchParams.get("keyword") ?? "").trim();
+      const limit = Math.min(Math.max(Number(u.searchParams.get("limit") || 400) || 400, 1), 2000);
+      const result = await listManualPrepThumbnails({ keyword, limit });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        items: [],
+        total: 0,
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/manual-material-prep/upsert") {
+    try {
+      const body = await readJsonBody(req);
+      const result = await upsertManualPrepItem(body || {});
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        item: null,
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/manual-material-prep/set") {
+    try {
+      const body = await readJsonBody(req);
+      const result = await setManualPrepQuantity(body || {});
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        item: null,
+      });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/manual-material-prep/delete") {
+    try {
+      const body = await readJsonBody(req);
+      const result = await deleteManualPrepItem(body || {});
+      json(res, result.success ? 200 : 400, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+  // ======================== /手动备料 =========================
   if ((req.method === "GET" || req.method === "DELETE") && pathname === "/api/sw-plugin-logs") {
     try {
       const upstream = await fetch(`${SW_PLUGIN_BRIDGE_URL}/api/sw-plugin-logs`, { method: req.method });

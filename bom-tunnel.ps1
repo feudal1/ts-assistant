@@ -148,6 +148,40 @@ function Sync-Gist {
         -TimeoutSec 15
 }
 
+function Get-GistLatestUrl {
+    param([string]$GistId, [hashtable]$Headers)
+    try {
+        $gist = Invoke-RestMethod -Method GET -Uri "https://api.github.com/gists/$GistId" -Headers $Headers -TimeoutSec 10
+        $content = $gist.files.'latest.json'.content
+        if (-not $content) { return $null }
+        $parsed = $content | ConvertFrom-Json
+        return [string]$parsed.url
+    } catch {
+        return $null
+    }
+}
+
+function Format-GistApiError {
+    param($ErrorRecord)
+    $msg = [string]$ErrorRecord.Exception.Message
+    $body = ""
+    try {
+        $resp = $ErrorRecord.Exception.Response
+        if ($resp) {
+            $stream = $resp.GetResponseStream()
+            if ($stream -and $stream.CanRead) {
+                $reader = New-Object System.IO.StreamReader($stream)
+                $body = $reader.ReadToEnd()
+            }
+        }
+    } catch {}
+    if ($body -match "rate limit exceeded") {
+        return "GitHub Gist 本小时更新次数已用完（约 100 次）。隧道本身还在，等额度恢复后再同步网址。详情: $msg"
+    }
+    if ($body) { return "$msg $body" }
+    return $msg
+}
+
 $configPath = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.config.json"
 if (-not (Test-Path -LiteralPath $configPath)) {
     Write-Host "[bom-tunnel] config not found: $configPath, skip." -ForegroundColor Yellow
@@ -712,16 +746,19 @@ Write-Host "[bom-tunnel] public URL: $url" -ForegroundColor Green
 # ---------------------------------------------------------------------------
 Write-Host "[bom-tunnel] syncing URL to Gist ..." -ForegroundColor Cyan
 
-$payload = Build-GistFullPayload -Url $url -Backend $backend -DeviceId $deviceId
-
-try {
-    $null = Sync-Gist -GistId $gistId -Headers $apiHeaders -Payload $payload
-} catch {
-    Write-Host "[bom-tunnel] Gist sync failed: $($_.Exception.Message)" -ForegroundColor Red
-    return
+$existingUrl = Get-GistLatestUrl -GistId $gistId -Headers $apiHeaders
+if ($existingUrl -and ($existingUrl.TrimEnd("/") -eq $url.TrimEnd("/"))) {
+    Write-Host "[bom-tunnel] Gist 已是当前地址，跳过写入（避免打满每小时 100 次额度）。" -ForegroundColor DarkGray
+} else {
+    $payload = Build-GistFullPayload -Url $url -Backend $backend -DeviceId $deviceId
+    try {
+        $null = Sync-Gist -GistId $gistId -Headers $apiHeaders -Payload $payload
+        Write-Host "[bom-tunnel] Gist sync OK." -ForegroundColor Green
+    } catch {
+        Write-Host "[bom-tunnel] Gist sync failed: $(Format-GistApiError $_)" -ForegroundColor Red
+        return
+    }
 }
-
-Write-Host "[bom-tunnel] Gist sync OK." -ForegroundColor Green
 Write-Host "          公网请打开下面 Direct 地址；rjbbom.ifree.page 若仍跳旧域名，硬刷新或加 ?refresh=1。" -ForegroundColor DarkGray
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green

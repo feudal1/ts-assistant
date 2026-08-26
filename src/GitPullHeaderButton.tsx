@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
+import { getGitPullApiUrl } from "./chatProxyUrl";
 
 const PULL_TOAST_EVENT = "git-pull-header:toast";
 
@@ -58,13 +59,26 @@ export default function GitPullHeaderButton() {
   }, []);
 
   const triggerPull = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.triggerGitPullNow) return;
     if (running || pushRunning) return;
     setRunning(true);
     emitToast("success", "正在执行 git pull…");
     try {
-      const result = await api.triggerGitPullNow();
+      const api = getElectronApi();
+      let result: { success?: boolean; message?: string };
+      if (api?.triggerGitPullNow) {
+        result = await api.triggerGitPullNow();
+      } else {
+        const res = await fetch(getGitPullApiUrl(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = (await res.json()) as { ok?: boolean; success?: boolean; message?: string };
+        result = {
+          success: Boolean(data.success ?? data.ok),
+          message: data.message || (res.ok ? "git pull 已完成" : `HTTP ${res.status}`),
+        };
+      }
       if (result.success) {
         emitToast("success", `git pull 已完成 · ${result.message}`);
       } else {

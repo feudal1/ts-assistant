@@ -150,3 +150,46 @@ export async function readPartThumbnailStorePngByPartName(options) {
   }
   return null;
 }
+
+/**
+ * 列出缩略图元数据（不含 BLOB），按零件名去重。供手动备料缩略图点选。
+ * @param {{ keyword?: string, limit?: number, dbPath?: string }} [options]
+ */
+export async function listPartThumbnailsMeta(options = {}) {
+  const keyword = String(options?.keyword ?? "").trim();
+  const limit = Math.min(Math.max(Number(options?.limit) || 2000, 1), 5000);
+  const { db } = await openDb(options?.dbPath);
+  if (!db) return [];
+  try {
+    let sql = `SELECT id, part_name, part_path, source, updated_at
+      FROM part_thumbnails
+      WHERE thumbnail_png IS NOT NULL AND length(thumbnail_png) > 0`;
+    if (keyword) {
+      const esc = keyword.replace(/'/g, "''");
+      sql += ` AND (part_name LIKE '%${esc}%' COLLATE NOCASE OR part_path LIKE '%${esc}%' COLLATE NOCASE)`;
+    }
+    sql += ` ORDER BY updated_at DESC, id DESC LIMIT ${limit}`;
+    const result = db.exec(sql);
+    if (!result.length || !result[0].values.length) return [];
+    const cols = result[0].columns;
+    const idx = (name) => cols.indexOf(name);
+    const seen = new Set();
+    const out = [];
+    for (const v of result[0].values) {
+      const partName = String(v[idx("part_name")] ?? "").trim();
+      if (!partName) continue;
+      const key = partName.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: Number(v[idx("id")]) || 0,
+        partName,
+        partPath: String(v[idx("part_path")] ?? ""),
+        source: String(v[idx("source")] ?? ""),
+      });
+    }
+    return out;
+  } finally {
+    db.close();
+  }
+}
