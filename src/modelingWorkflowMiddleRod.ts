@@ -1,4 +1,4 @@
-import { MIDDLE_ROD_LIB_DIR } from "./modelingWorkflowPaths";
+import { getMiddleRodLibDir } from "./modelingWorkflowConfig";
 
 export type MiddleRodEntry = {
   fileName: string;
@@ -85,7 +85,7 @@ export function parseMiddleRodFileName(
 
 export function parseMiddleRodEntries(
   fileNames: string[],
-  libDir: string = MIDDLE_ROD_LIB_DIR,
+  libDir: string = getMiddleRodLibDir(),
 ): MiddleRodEntry[] {
   const entries: MiddleRodEntry[] = [];
   for (const fileName of fileNames) {

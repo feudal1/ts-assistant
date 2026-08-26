@@ -674,7 +674,9 @@ body {
   top: calc(100% + 7px);
   left: 0;
   z-index: 120;
-  width: 330px;
+  width: 360px;
+  max-height: min(80vh, 640px);
+  overflow: auto;
   padding: 12px;
   border: 1px solid #e5e6eb;
   border-radius: 7px;
@@ -712,6 +714,43 @@ body {
 .code-sync-header-check input { margin: 0; }
 .code-sync-header-pending { margin-top: 8px; color: #4e5969; font-weight: 600; }
 .code-sync-header-sync { width: 100%; margin-top: 10px; background: #eef3ff; border-color: #1664ff; color: #1664ff; }
+.code-sync-header-undo {
+  width: 100%;
+  margin-top: 6px;
+  padding: 5px 8px;
+  border: 1px solid #ff7d00;
+  border-radius: 4px;
+  background: #fff7e8;
+  color: #d25f00;
+  cursor: pointer;
+  font-size: 12px;
+}
+.code-sync-header-undo:hover:not(:disabled) { background: #fff1d6; }
+.code-sync-header-undo:disabled { cursor: not-allowed; opacity: .55; }
+.code-sync-header-history { margin-top: 10px; }
+.code-sync-header-history-title { color: #4e5969; font-weight: 600; }
+.code-sync-header-history-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #f2f3f5;
+}
+.code-sync-header-history-files { margin-top: 2px; color: #86909c; word-break: break-all; }
+.code-sync-header-history-item button {
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid #c9cdd4;
+  border-radius: 4px;
+  background: #fff;
+  color: #4e5969;
+  cursor: pointer;
+  font-size: 12px;
+}
+.code-sync-header-history-item button:hover:not(:disabled) { border-color: #ff7d00; color: #d25f00; }
+.code-sync-header-history-item button:disabled { cursor: not-allowed; opacity: .55; }
 .code-sync-header-status { margin-top: 8px; color: #86909c; word-break: break-all; }
 .code-sync-header-status--copyable { user-select: text; white-space: pre-wrap; color: #4e5969; }
 
@@ -5922,6 +5961,28 @@ ul.mate-annotation-entities {
   font-size: 12px;
   color: #4e5969;
   font-weight: 500;
+}
+
+.modeling-wf-field--wide {
+  grid-column: 1 / -1;
+}
+
+.modeling-wf-paths-hint {
+  margin-bottom: 10px;
+}
+
+.modeling-wf-path-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+
+.modeling-wf-path-resolved {
+  font-size: 12px;
+  color: #86909c;
+  line-height: 1.5;
+  word-break: break-all;
 }
 
 .modeling-workflow-input-grid input,

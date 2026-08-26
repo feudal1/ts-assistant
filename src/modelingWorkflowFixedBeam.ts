@@ -1,4 +1,4 @@
-import { FIXED_BEAM_LIB_DIR } from "./modelingWorkflowPaths";
+import { getFixedBeamLibDir } from "./modelingWorkflowConfig";
 
 export type FixedBeamEntry = {
   fileName: string;
@@ -40,7 +40,7 @@ export function parseFixedBeamFileName(
 
 export function parseFixedBeamEntries(
   fileNames: string[],
-  libDir: string = FIXED_BEAM_LIB_DIR,
+  libDir: string = getFixedBeamLibDir(),
 ): FixedBeamEntry[] {
   const entries: FixedBeamEntry[] = [];
   const root = libDir.replace(/[/\\]+$/, "");

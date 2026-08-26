@@ -1,11 +1,13 @@
 import { getElectronApi } from "./electronApi";
 import {
-  FIXED_BEAM_LIB_DIR,
-  FRONT_REAR_SUPPORT_LIB_DIR,
-  MIDDLE_ROD_LIB_DIR,
-  MODELING_WORKFLOW_MATE_TEMPLATE_NAME,
-  MODELING_WORKFLOW_TRIALS_DIR,
-} from "./modelingWorkflowPaths";
+  ensureModelingWorkflowPathsLoaded,
+  getFixedBeamLibDir,
+  getFrontRearSupportLibDir,
+  getMiddleRodLibDir,
+  getModelingWorkflowTrialsDir,
+} from "./modelingWorkflowConfig";
+import { getElectronFsApi } from "./modelingWorkflowElectronFs";
+import { MODELING_WORKFLOW_MATE_TEMPLATE_NAME } from "./modelingWorkflowPaths";
 import {
   buildFixedBeamFileName,
   parseFixedBeamEntries,
@@ -78,6 +80,13 @@ export async function createEmptyAssembly(documentPath: string): Promise<{
   if (!isSwBridgeAvailable()) {
     return { ok: false, path: "", message: "无 SolidWorks 桥" };
   }
+  const fsApi = getElectronFsApi();
+  if (fsApi?.ensureDir) {
+    const parent = documentPath.replace(/[/\\][^/\\]+$/, "");
+    if (parent && parent !== documentPath) {
+      await fsApi.ensureDir(parent);
+    }
+  }
   const res = await swBridgeRequest(
     { action: "create_empty_assembly", documentPath },
     { userInitiated: true },
@@ -108,7 +117,7 @@ export function buildTrialAssemblyPath(
   kind: ModelingConveyorKind,
   centerDistanceMm: number | string,
 ): string {
-  return `${MODELING_WORKFLOW_TRIALS_DIR}\\${buildTrialAssemblyFileName(
+  return `${getModelingWorkflowTrialsDir()}\\${buildTrialAssemblyFileName(
     widthMm,
     totalLengthMm,
     kind,
@@ -120,12 +129,15 @@ export async function resolveAndPrepareFrontRearSupport(options: {
   widthMm: number;
   kind: ModelingConveyorKind;
 }): Promise<ResolveFrontRearSupportResult> {
-  const names = await listLibSldasmFileNames(FRONT_REAR_SUPPORT_LIB_DIR);
+  await ensureModelingWorkflowPathsLoaded();
+  const libDir = getFrontRearSupportLibDir();
+  const names = await listLibSldasmFileNames(libDir);
   if (names.length === 0) {
     const resolved = resolveFrontRearSupport({
       widthMm: options.widthMm,
       kind: options.kind,
       entries: [],
+      libDir,
     });
     return {
       ok: false,
@@ -141,11 +153,12 @@ export async function resolveAndPrepareFrontRearSupport(options: {
     };
   }
 
-  const entries = parseFrontRearSupportEntries(names);
+  const entries = parseFrontRearSupportEntries(names, libDir);
   const resolved = resolveFrontRearSupport({
     widthMm: options.widthMm,
     kind: options.kind,
     entries,
+    libDir,
   });
   if (!resolved.source) {
     return {
@@ -316,8 +329,10 @@ export async function resolveAndPrepareMiddleRod(options: {
     options.totalLengthMm,
   );
   const key = `${options.widthMm}x${options.totalLengthMm}`;
-  const names = await listLibSldasmInDir(MIDDLE_ROD_LIB_DIR);
-  const entries = parseMiddleRodEntries(names);
+  await ensureModelingWorkflowPathsLoaded();
+  const middleRodLibDir = getMiddleRodLibDir();
+  const names = await listLibSldasmInDir(middleRodLibDir);
+  const entries = parseMiddleRodEntries(names, middleRodLibDir);
   const resolved = resolveMiddleRodSource({ targetLengthMm, entries });
 
   if (resolved.exactMatch && resolved.source) {
@@ -344,7 +359,7 @@ export async function resolveAndPrepareMiddleRod(options: {
         ok: true,
         message: `库无 ${buildMiddleRodFileName(targetLengthMm)}，使用现网参考：${refPath}`,
         componentPath: refPath,
-        sourcePath: resolved.source?.fullPath ?? MIDDLE_ROD_LIB_DIR,
+        sourcePath: resolved.source?.fullPath ?? middleRodLibDir,
         exactMatch: false,
         packed: false,
         needsDimensionAdjust: false,
@@ -517,9 +532,12 @@ export async function resolveCopyAndApplyFixedBeam(options: {
   }
 
   const api = getElectronApi();
-  const names = await listLibSldprtInDir(FIXED_BEAM_LIB_DIR);
-  const entries = parseFixedBeamEntries(names);
-  const trialCandidate = `${MODELING_WORKFLOW_TRIALS_DIR.replace(
+  await ensureModelingWorkflowPathsLoaded();
+  const fixedBeamLibDir = getFixedBeamLibDir();
+  const trialsDir = getModelingWorkflowTrialsDir();
+  const names = await listLibSldprtInDir(fixedBeamLibDir);
+  const entries = parseFixedBeamEntries(names, fixedBeamLibDir);
+  const trialCandidate = `${trialsDir.replace(
     /[/\\]+$/,
     "",
   )}\\${buildFixedBeamFileName(actualLengthMm)}`;
@@ -530,7 +548,7 @@ export async function resolveCopyAndApplyFixedBeam(options: {
   const plan = planFixedBeamTrialCopy({
     targetLengthMm: actualLengthMm,
     entries,
-    trialsDir: MODELING_WORKFLOW_TRIALS_DIR,
+    trialsDir,
     trialExists,
   });
   if (!plan.ok) {
@@ -587,7 +605,7 @@ export async function resolveCopyAndApplyFixedBeam(options: {
 
   // 二次确认：只允许对试做路径 apply
   const applyPath = (plan.trialPath || "").trim();
-  const libNorm = FIXED_BEAM_LIB_DIR.replace(/[/\\]+$/, "").toLowerCase();
+  const libNorm = fixedBeamLibDir.replace(/[/\\]+$/, "").toLowerCase();
   if (
     !applyPath ||
     applyPath.toLowerCase().startsWith(libNorm + "\\") ||

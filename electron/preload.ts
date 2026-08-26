@@ -167,6 +167,8 @@ const api: ElectronApi = {
   exportRollerBom: (options) =>
     ipcRenderer.invoke("part-drawing-status:export-roller-bom", options),
   copyFile: (options) => ipcRenderer.invoke("fs:copyFile", options),
+  copyDirectory: (options) => ipcRenderer.invoke("fs:copyDirectory", options),
+  ensureDir: (dirPath) => ipcRenderer.invoke("fs:ensureDir", dirPath),
   readExcelPreview: (options) => ipcRenderer.invoke("excel:read-preview", options),
   queryBomWorkflowByExcel: (options) =>
     ipcRenderer.invoke("bom-workflow:query-by-excel", options),
@@ -214,6 +216,7 @@ const api: ElectronApi = {
   setCodeSyncConfig: (patch) =>
     ipcRenderer.invoke("code-sync:set-config", patch),
   triggerCodeSyncNow: () => ipcRenderer.invoke("code-sync:trigger-now"),
+  undoCodeSync: (payload) => ipcRenderer.invoke("code-sync:undo", payload),
   refreshCodeSyncPending: () => ipcRenderer.invoke("code-sync:refresh-pending"),
   onCodeSyncChanged: (listener) => {
     const handler = (_event: unknown, payload: unknown) => {

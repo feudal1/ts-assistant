@@ -10,6 +10,7 @@ const EMPTY_STATUS: CodeSyncStatus = {
   lastMessage: "尚未同步",
   pendingFiles: null,
   pendingMessage: null,
+  history: [],
 };
 
 export default function CodeSyncHeaderButton() {
@@ -85,6 +86,20 @@ export default function CodeSyncHeaderButton() {
     }
   }, [busy, status.running]);
 
+  const undoSync = useCallback(async (payload?: { steps?: number; sessionId?: string }) => {
+    const api = getElectronApi();
+    if (!api?.undoCodeSync || busy || status.running) return;
+    setBusy(true);
+    setActionMessage("");
+    try {
+      const result = await api.undoCodeSync(payload);
+      setActionMessage(result.message || (result.success ? "已撤回" : "撤回失败"));
+      void api.refreshCodeSyncPending?.();
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, status.running]);
+
   const cfg = status.config;
   const label = status.running ? "同步中…" : cfg.role === "source" ? "代码上传" : "代码下载";
   const lastRunLabel = status.lastRunAt
@@ -125,6 +140,40 @@ export default function CodeSyncHeaderButton() {
           <button type="button" className="code-sync-header-sync" disabled={busy || status.running} onClick={() => void syncNow()}>
             {status.running ? "同步中…" : "立即同步"}
           </button>
+          <button
+            type="button"
+            className="code-sync-header-undo"
+            disabled={busy || status.running || (status.history ?? []).length === 0}
+            onClick={() => void undoSync({ steps: 1 })}
+          >
+            撤回上一步
+          </button>
+          <div className="code-sync-header-status">撤回会还原本机文件并写回同步服务，其它拷贝机将收到还原后的版本。</div>
+          {(status.history ?? []).length ? (
+            <div className="code-sync-header-history">
+              <div className="code-sync-header-history-title">可还原的同步记录（从新到旧，最多 10 步）</div>
+              {(status.history ?? []).map((entry, index) => (
+                <div key={entry.id} className="code-sync-header-history-item">
+                  <div>
+                    <div>{new Date(entry.at).toLocaleString("zh-CN", { hour12: false })} · {entry.label}</div>
+                    <div className="code-sync-header-history-files">
+                      {entry.files.slice(0, 3).join("、")}
+                      {entry.fileCount > 3 ? ` 等 ${entry.fileCount} 个` : ""}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy || status.running}
+                    onClick={() => void undoSync({ sessionId: entry.id })}
+                  >
+                    {index === 0 ? "还原" : `还原 ${index + 1} 步`}
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="code-sync-header-status">尚无同步快照，成功同步后可撤回。</div>
+          )}
           {actionMessage ? <div className="code-sync-header-status code-sync-header-status--copyable">{actionMessage}</div> : null}
           <div className="code-sync-header-status">
             <div>{status.lastMessage}</div>

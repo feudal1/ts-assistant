@@ -1,9 +1,10 @@
 import { getElectronApi } from "./electronApi";
 import { writeAppCache, readAppCache } from "./appLocalCache";
 import {
-  MODELING_WORKFLOW_APP_CACHE_KEY,
-  MODELING_WORKFLOW_STATE_PATH,
-} from "./modelingWorkflowPaths";
+  ensureModelingWorkflowPathsLoaded,
+  getModelingWorkflowStatePath,
+} from "./modelingWorkflowConfig";
+import { MODELING_WORKFLOW_APP_CACHE_KEY } from "./modelingWorkflowPaths";
 import type {
   ModelingStepRuntime,
   ModelingWorkflowInputs,
@@ -104,11 +105,12 @@ function normalizeLoadedInputs(raw: Partial<ModelingWorkflowInputs>): ModelingWo
 }
 
 export async function loadModelingWorkflowState(): Promise<ModelingWorkflowPersistedState | null> {
+  await ensureModelingWorkflowPathsLoaded();
   const api = getElectronApi();
   let parsed: ModelingWorkflowPersistedState | null = null;
   if (api?.readTextFile) {
     try {
-      const raw = await api.readTextFile(MODELING_WORKFLOW_STATE_PATH);
+      const raw = await api.readTextFile(getModelingWorkflowStatePath());
       if (raw?.trim()) {
         parsed = JSON.parse(raw) as ModelingWorkflowPersistedState;
       }
@@ -135,6 +137,7 @@ export async function loadModelingWorkflowState(): Promise<ModelingWorkflowPersi
 export async function saveModelingWorkflowState(
   state: ModelingWorkflowPersistedState,
 ): Promise<void> {
+  await ensureModelingWorkflowPathsLoaded();
   const payload: ModelingWorkflowPersistedState = {
     ...state,
     updatedAt: new Date().toISOString(),
@@ -146,7 +149,7 @@ export async function saveModelingWorkflowState(
   const api = getElectronApi();
   if (api?.writeTextFile) {
     try {
-      await api.writeTextFile(MODELING_WORKFLOW_STATE_PATH, text);
+      await api.writeTextFile(getModelingWorkflowStatePath(), text);
     } catch {
       /* 至少 cache 已写；writeTextFile 内部会 ensureParentDir */
     }

@@ -9,17 +9,6 @@ import type {
   PartBomMachineCatalogAggregateResult,
 } from "./bomWorkflowTypes";
 import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateIsCutResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
-import type { AssemblyPartFileRow, PartDrawingRow } from "./partDrawingStatusTypes";
-import type { AssemblyRefreshRecordExportResult, AssemblyRefreshRecordQueryResult } from "./assemblyRefreshRecordTypes";
-import type { ExcelPreviewResult } from "./excelPreviewTypes";
-import type {
-  BomWorkflowQueryResult,
-  BomWorkflowUpdateResult,
-  PartBomExportListResult,
-  PartBomMaterialAggregateResult,
-  PartBomMachineCatalogAggregateResult,
-} from "./bomWorkflowTypes";
-import type { PartDrawingDimensionExportResult, PartDrawingDimensionQueryResult, PartDrawingDimensionUpdateIsCutResult, PartDrawingDimensionUpdateQuantityResult } from "./partDrawingDimensionTypes";
 import type {
   AssemblyComponentPointCloudRow,
   AssemblyMateRow,
@@ -356,6 +345,19 @@ export type CodeSyncConfig = {
   enabled: boolean;
 };
 
+/** 一次同步可撤回的文件动作 */
+export type CodeSyncHistoryFileAction = "modify" | "create";
+
+/** 同步历史条目（最新在前），用于撤回上一步或还原到某步之前 */
+export type CodeSyncHistoryEntry = {
+  id: string;
+  at: number;
+  role: CodeSyncRole;
+  fileCount: number;
+  files: string[];
+  label: string;
+};
+
 export type CodeSyncStatus = {
   config: CodeSyncConfig;
   running: boolean;
@@ -364,6 +366,7 @@ export type CodeSyncStatus = {
   lastMessage: string;
   pendingFiles: number | null;
   pendingMessage: string | null;
+  history: CodeSyncHistoryEntry[];
 };
 
 export type AppPathName =
@@ -698,6 +701,11 @@ export interface ElectronApi {
     patch: Partial<CodeSyncConfig>,
   ) => Promise<CodeSyncStatus>;
   triggerCodeSyncNow: () => Promise<ShellRunResult>;
+  /** 撤回最近一次或指定步数/某条历史之前的同步 */
+  undoCodeSync: (payload?: {
+    steps?: number;
+    sessionId?: string;
+  }) => Promise<ShellRunResult>;
   refreshCodeSyncPending: () => Promise<number | null>;
   onCodeSyncChanged: (listener: (status: CodeSyncStatus) => void) => () => void;
 }

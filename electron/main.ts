@@ -63,6 +63,8 @@ import {
 } from "../src/bomWorkflowTypes";
 import type {
   CodeSyncConfig,
+  CodeSyncHistoryEntry,
+  CodeSyncHistoryFileAction,
   CodeSyncRole,
   CodeSyncStatus,
   GitPushScheduleConfig,
@@ -1508,6 +1510,88 @@ ipcMain.handle(
   },
 );
 
+function isPathInside(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child);
+  return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+async function copyDirectoryRecursive(
+  sourceDir: string,
+  destDir: string,
+): Promise<number> {
+  await fs.mkdir(destDir, { recursive: true });
+  let fileCount = 0;
+  const entries = await fs.readdir(sourceDir, { withFileTypes: true });
+  for (const ent of entries) {
+    if (ent.name.startsWith("~$")) continue;
+    if (ent.isSymbolicLink()) continue;
+    const src = path.join(sourceDir, ent.name);
+    const dest = path.join(destDir, ent.name);
+    if (ent.isDirectory()) {
+      fileCount += await copyDirectoryRecursive(src, dest);
+    } else if (ent.isFile()) {
+      await fs.copyFile(src, dest);
+      fileCount += 1;
+    }
+  }
+  return fileCount;
+}
+
+ipcMain.handle("fs:ensureDir", async (_e, dirPath: string) => {
+  const p = resolveSafePath(String(dirPath ?? "").trim());
+  if (!p) {
+    return { success: false, message: "dirPath 不能为空" };
+  }
+  try {
+    await fs.mkdir(p, { recursive: true });
+    return { success: true, message: "ok", path: p };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+});
+
+ipcMain.handle(
+  "fs:copyDirectory",
+  async (_e, payload: { sourceDir?: string; destDir?: string }) => {
+    const sourceDir = resolveSafePath(String(payload?.sourceDir ?? "").trim());
+    const destDir = resolveSafePath(String(payload?.destDir ?? "").trim());
+    if (!sourceDir || !destDir) {
+      return { success: false, message: "sourceDir 与 destDir 不能为空" };
+    }
+    if (sourceDir.toLowerCase() === destDir.toLowerCase()) {
+      return { success: false, message: "目标目录不能与源目录相同" };
+    }
+    if (isPathInside(destDir, sourceDir)) {
+      return { success: false, message: "目标目录不能位于源目录内" };
+    }
+    try {
+      const st = await fs.stat(sourceDir);
+      if (!st.isDirectory()) {
+        return { success: false, message: "源路径不是文件夹" };
+      }
+    } catch {
+      return { success: false, message: `源目录不存在:${sourceDir}` };
+    }
+    try {
+      const fileCount = await copyDirectoryRecursive(sourceDir, destDir);
+      return {
+        success: true,
+        message: `已复制 ${fileCount} 个文件`,
+        destDir,
+        fileCount,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
+);
+
 ipcMain.handle("fs:pathExists", async (_e, filePath: string) => {
   const p = resolveSafePath(String(filePath ?? "").trim());
   if (!p) return false;
@@ -2419,6 +2503,8 @@ const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
   enabled: false,
 };
 const CODE_SYNC_CONFIG_FILENAME = "code-sync-config.json";
+const CODE_SYNC_HISTORY_DIRNAME = "code-sync-history";
+const CODE_SYNC_HISTORY_MAX_SESSIONS = 10;
 const CODE_SYNC_TUNNEL_GIST_ID = "41f85a28aeb7530aadba57963275948e";
 // Gist 直连失败时，使用已经部署的 PHP 跳转入口获取当前隧道地址。
 // 该入口自身会跟随 Gist 的最新内容，因此可绕过部分网络环境对 api.github.com 的限制。
@@ -2480,6 +2566,7 @@ function buildCodeSyncStatus(): CodeSyncStatus {
     lastMessage: codeSyncState.lastMessage,
     pendingFiles: codeSyncState.pendingFiles,
     pendingMessage: codeSyncState.pendingMessage,
+    history: listVisibleCodeSyncHistory(),
   };
 }
 
@@ -2502,6 +2589,367 @@ async function loadCodeSyncConfig(): Promise<void> {
     codeSyncState.config = normalizeCodeSyncConfig(JSON.parse(raw));
   } catch {
     // 首次运行或配置损坏时使用默认值。
+  }
+  await loadCodeSyncHistory();
+}
+
+type CodeSyncHistoryFile = { path: string; action: CodeSyncHistoryFileAction };
+type LocalCodeSyncFile = { path: string; size: number; mtimeMs: number; fullPath: string; hash: string };
+type CodeSyncHistorySession = {
+  id: string;
+  at: number;
+  role: CodeSyncRole;
+  localPath: string;
+  files: CodeSyncHistoryFile[];
+};
+
+let codeSyncHistory: CodeSyncHistorySession[] = [];
+
+function codeSyncHistoryRoot(): string {
+  return path.join(app.getPath("userData"), CODE_SYNC_HISTORY_DIRNAME);
+}
+
+function codeSyncHistoryIndexPath(): string {
+  return path.join(codeSyncHistoryRoot(), "index.json");
+}
+
+function codeSyncHistorySessionDir(sessionId: string): string {
+  return path.join(codeSyncHistoryRoot(), "sessions", sessionId);
+}
+
+function codeSyncLastKnownRoot(): string {
+  const key = createHash("sha256")
+    .update(codeSyncState.config.localPath.trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 16);
+  return path.join(codeSyncHistoryRoot(), "last-known", key);
+}
+
+function resolveSafeRelFile(root: string, relativePath: string): string | null {
+  const rel = String(relativePath || "").replace(/\\/g, "/");
+  if (!rel || rel.includes("..") || path.isAbsolute(rel)) return null;
+  const full = path.resolve(root, ...rel.split("/"));
+  const prefix = `${root}${path.sep}`;
+  if (full !== root && !full.startsWith(prefix)) return null;
+  return full;
+}
+
+function newCodeSyncHistoryId(): string {
+  return `${Date.now().toString(36)}-${createHash("sha1")
+    .update(`${process.hrtime.bigint()}-${Math.random()}`)
+    .digest("hex")
+    .slice(0, 8)}`;
+}
+
+function normalizeCodeSyncHistorySession(raw: unknown): CodeSyncHistorySession | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Partial<CodeSyncHistorySession>;
+  if (typeof obj.id !== "string" || !obj.id.trim()) return null;
+  if (typeof obj.at !== "number" || !Number.isFinite(obj.at)) return null;
+  const files = Array.isArray(obj.files)
+    ? obj.files.flatMap((item): CodeSyncHistoryFile[] => {
+        if (!item || typeof item !== "object") return [];
+        const file = item as Partial<CodeSyncHistoryFile>;
+        if (typeof file.path !== "string" || !file.path.trim()) return [];
+        const action: CodeSyncHistoryFileAction = file.action === "create" ? "create" : "modify";
+        return [{ path: file.path.replace(/\\/g, "/"), action }];
+      })
+    : [];
+  if (!files.length) return null;
+  return {
+    id: obj.id.trim(),
+    at: obj.at,
+    role: obj.role === "source" ? "source" : "copy",
+    localPath: typeof obj.localPath === "string" ? obj.localPath : "",
+    files,
+  };
+}
+
+function listVisibleCodeSyncHistory(): CodeSyncHistoryEntry[] {
+  const localPath = codeSyncState.config.localPath.trim().toLowerCase();
+  return codeSyncHistory
+    .filter((session) => !localPath || session.localPath.trim().toLowerCase() === localPath)
+    .slice(0, CODE_SYNC_HISTORY_MAX_SESSIONS)
+    .map((session) => {
+      const verb = session.role === "source" ? "上传" : "下载";
+      return {
+        id: session.id,
+        at: session.at,
+        role: session.role,
+        fileCount: session.files.length,
+        files: session.files.slice(0, 8).map((item) => item.path),
+        label: `${verb} ${session.files.length} 个文件`,
+      };
+    });
+}
+
+async function persistCodeSyncHistory(): Promise<void> {
+  const filePath = codeSyncHistoryIndexPath();
+  await ensureParentDir(filePath);
+  await fs.writeFile(filePath, JSON.stringify({ sessions: codeSyncHistory }, null, 2), "utf8");
+}
+
+async function loadCodeSyncHistory(): Promise<void> {
+  try {
+    const raw = await fs.readFile(codeSyncHistoryIndexPath(), "utf8");
+    const parsed = JSON.parse(raw) as { sessions?: unknown };
+    codeSyncHistory = Array.isArray(parsed.sessions)
+      ? parsed.sessions.flatMap((item) => {
+          const session = normalizeCodeSyncHistorySession(item);
+          return session ? [session] : [];
+        })
+      : [];
+  } catch {
+    codeSyncHistory = [];
+  }
+}
+
+async function pruneCodeSyncHistory(): Promise<void> {
+  while (codeSyncHistory.length > CODE_SYNC_HISTORY_MAX_SESSIONS) {
+    const oldest = codeSyncHistory.pop();
+    if (!oldest) break;
+    try {
+      await fs.rm(codeSyncHistorySessionDir(oldest.id), { recursive: true, force: true });
+    } catch {
+      // 旧快照目录缺失时忽略。
+    }
+  }
+}
+
+async function commitCodeSyncHistory(sessionId: string, files: CodeSyncHistoryFile[]): Promise<void> {
+  if (!files.length) {
+    try {
+      await fs.rm(codeSyncHistorySessionDir(sessionId), { recursive: true, force: true });
+    } catch {
+      /* no session dir */
+    }
+    return;
+  }
+  codeSyncHistory.unshift({
+    id: sessionId,
+    at: Date.now(),
+    role: codeSyncState.config.role,
+    localPath: codeSyncState.config.localPath,
+    files,
+  });
+  await pruneCodeSyncHistory();
+  await persistCodeSyncHistory();
+}
+
+async function copyToCodeSyncLastKnown(relativePath: string, sourceFile: string): Promise<void> {
+  const dest = resolveSafeRelFile(codeSyncLastKnownRoot(), relativePath);
+  if (!dest) return;
+  await ensureParentDir(dest);
+  await fs.copyFile(sourceFile, dest);
+}
+
+async function snapshotFileToHistorySession(
+  sessionDir: string,
+  relativePath: string,
+  sourceFile: string,
+): Promise<boolean> {
+  const dest = resolveSafeRelFile(sessionDir, relativePath);
+  if (!dest) return false;
+  try {
+    await fs.stat(sourceFile);
+  } catch {
+    return false;
+  }
+  await ensureParentDir(dest);
+  await fs.copyFile(sourceFile, dest);
+  return true;
+}
+
+async function capturePreviousForSourceUpload(
+  item: LocalCodeSyncFile,
+  remote: Map<string, { path: string; size: number; mtimeMs: number; hash?: string }>,
+  fileBase: string,
+  projectQuery: string,
+  sessionDir: string,
+): Promise<CodeSyncHistoryFile | null> {
+  const lastKnown = resolveSafeRelFile(codeSyncLastKnownRoot(), item.path);
+  if (lastKnown) {
+    try {
+      const oldHash = await sha256CodeSyncFile(lastKnown);
+      if (oldHash !== item.hash && (await snapshotFileToHistorySession(sessionDir, item.path, lastKnown))) {
+        return { path: item.path, action: "modify" };
+      }
+      if (oldHash === item.hash) return null;
+    } catch {
+      // last-known 缺失时改从远端取上一版。
+    }
+  }
+  if (!remote.has(item.path)) return { path: item.path, action: "create" };
+  try {
+    const fileRes = await fetch(`${fileBase}/file?${projectQuery}&path=${encodeURIComponent(item.path)}`, {
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!fileRes.ok) return null;
+    const body = Buffer.from(await fileRes.arrayBuffer());
+    const oldHash = createHash("sha256").update(body).digest("hex");
+    if (oldHash === item.hash) return null;
+    const dest = resolveSafeRelFile(sessionDir, item.path);
+    if (!dest) return null;
+    await ensureParentDir(dest);
+    await fs.writeFile(dest, body);
+    return { path: item.path, action: "modify" };
+  } catch {
+    return null;
+  }
+}
+
+async function putCodeSyncRemoteFile(
+  base: string,
+  projectQuery: string,
+  relativePath: string,
+  body: Buffer,
+  mtimeMs: number,
+): Promise<void> {
+  const uploadUrl = `${base}/agent/file?${projectQuery}&path=${encodeURIComponent(relativePath)}&mtimeMs=${mtimeMs}`;
+  let result: Response | null = null;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    result = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream" },
+      body,
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (result.status !== 429 || attempt === 4) break;
+    const retryAfter = Number(result.headers.get("retry-after") || "");
+    const waitMs =
+      Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter * 1000, 30_000)
+        : Math.min(2 ** attempt * 2_000, 30_000);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  if (!result) throw new Error(`上传 ${relativePath} 失败：没有收到服务器响应`);
+  if (!result.ok) {
+    const detail = (await result.text()).replace(/\s+/g, " ").trim().slice(0, 240);
+    throw new Error(`上传 ${relativePath} 失败 HTTP ${result.status}${detail ? `：${detail}` : ""}`);
+  }
+}
+
+async function deleteCodeSyncRemoteFile(base: string, projectQuery: string, relativePath: string): Promise<void> {
+  const deleteUrl = `${base}/agent/file?${projectQuery}&path=${encodeURIComponent(relativePath)}`;
+  const result = await fetch(deleteUrl, { method: "DELETE", signal: AbortSignal.timeout(30_000) });
+  if (result.ok || result.status === 404) return;
+  const detail = (await result.text()).replace(/\s+/g, " ").trim().slice(0, 240);
+  throw new Error(`删除远端 ${relativePath} 失败 HTTP ${result.status}${detail ? `：${detail}` : ""}`);
+}
+
+async function undoCodeSync(payload: unknown): Promise<ShellRunResult> {
+  if (codeSyncState.running) {
+    return { success: false, message: "代码同步正在执行中，请稍候。" };
+  }
+  const cfg = codeSyncState.config;
+  if (!cfg.localPath) return { success: false, message: "请先配置本机目录。" };
+  const obj = payload && typeof payload === "object" ? (payload as { steps?: unknown; sessionId?: unknown }) : {};
+  const localPath = cfg.localPath.trim().toLowerCase();
+  const visible = codeSyncHistory.filter(
+    (session) => !localPath || session.localPath.trim().toLowerCase() === localPath,
+  );
+  if (!visible.length) return { success: false, message: "没有可撤回的同步记录。" };
+
+  let count = 1;
+  if (typeof obj.sessionId === "string" && obj.sessionId.trim()) {
+    const sessionId = obj.sessionId.trim();
+    const index = visible.findIndex((session) => session.id === sessionId);
+    if (index < 0) return { success: false, message: "找不到该同步记录。" };
+    count = index + 1;
+  } else if (typeof obj.steps === "number" && Number.isFinite(obj.steps)) {
+    count = Math.max(1, Math.min(Math.floor(obj.steps), visible.length));
+  }
+  const sessions = visible.slice(0, count);
+  const root = path.resolve(cfg.localPath);
+  const relayUrl = await resolveCodeSyncPeerUrl();
+  if (!relayUrl) {
+    return {
+      success: false,
+      message: `未获取到 API 地址。${codeSyncResolveDiagnostic || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。`,
+    };
+  }
+
+  codeSyncState.running = true;
+  broadcastCodeSyncChanged();
+  stopCodeSyncWatcher();
+  try {
+    const base = `${relayUrl}/api/code-sync`;
+    const projectQuery = `projectId=${encodeURIComponent(cfg.projectId)}`;
+    const affected = new Set<string>();
+    for (const session of sessions) {
+      const sessionDir = codeSyncHistorySessionDir(session.id);
+      for (const file of session.files) {
+        const dest = resolveSafeRelFile(root, file.path);
+        if (!dest) continue;
+        if (file.action === "create") {
+          try {
+            await fs.unlink(dest);
+          } catch {
+            /* 本地已不存在 */
+          }
+          affected.add(file.path);
+          continue;
+        }
+        const blob = resolveSafeRelFile(sessionDir, file.path);
+        if (!blob) continue;
+        try {
+          await ensureParentDir(dest);
+          await fs.copyFile(blob, dest);
+          affected.add(file.path);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+          throw error;
+        }
+      }
+    }
+
+    for (const relativePath of affected) {
+      const dest = resolveSafeRelFile(root, relativePath);
+      if (!dest) continue;
+      try {
+        const stat = await fs.stat(dest);
+        const body = await fs.readFile(dest);
+        await putCodeSyncRemoteFile(base, projectQuery, relativePath, body, stat.mtimeMs);
+        await copyToCodeSyncLastKnown(relativePath, dest);
+      } catch (error) {
+        const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+        if (!missing) throw error;
+        await deleteCodeSyncRemoteFile(base, projectQuery, relativePath);
+        const lastKnown = resolveSafeRelFile(codeSyncLastKnownRoot(), relativePath);
+        if (lastKnown) {
+          try {
+            await fs.unlink(lastKnown);
+          } catch {
+            /* no last-known */
+          }
+        }
+      }
+    }
+
+    const undoneIds = new Set(sessions.map((session) => session.id));
+    codeSyncHistory = codeSyncHistory.filter((session) => !undoneIds.has(session.id));
+    await persistCodeSyncHistory();
+    for (const session of sessions) {
+      try {
+        await fs.rm(codeSyncHistorySessionDir(session.id), { recursive: true, force: true });
+      } catch {
+        /* no session dir */
+      }
+    }
+
+    codeSyncState.lastRunAt = Date.now();
+    codeSyncState.lastSuccess = true;
+    codeSyncState.lastMessage = `已撤回 ${sessions.length} 步（${affected.size} 个文件）`;
+    return { success: true, message: codeSyncState.lastMessage };
+  } catch (e) {
+    codeSyncState.lastRunAt = Date.now();
+    codeSyncState.lastSuccess = false;
+    codeSyncState.lastMessage = `撤回失败：${e instanceof Error ? e.message : String(e)}`;
+    return { success: false, message: codeSyncState.lastMessage };
+  } finally {
+    codeSyncState.running = false;
+    startCodeSyncWatcher();
+    broadcastCodeSyncChanged();
   }
 }
 
@@ -2591,8 +3039,6 @@ async function sha256CodeSyncFile(filePath: string): Promise<string> {
     stream.on("error", reject);
   });
 }
-
-type LocalCodeSyncFile = { path: string; size: number; mtimeMs: number; fullPath: string; hash: string };
 
 async function listLocalCodeSyncFiles(root: string, current = root, out: LocalCodeSyncFile[] = []) {
   if (current === root && out.length === 0) {
@@ -2884,31 +3330,31 @@ async function runCodeSync(): Promise<ShellRunResult> {
       }
       const remote = new Map((remoteManifest.files ?? []).map((item) => [item.path, item]));
       let uploaded = 0;
-      for (const item of localFiles) {
-        const old = remote.get(item.path);
-        if (old && old.size === item.size && old.hash && old.hash === item.hash) continue;
-        if (old && old.size === item.size && !old.hash && Math.abs(old.mtimeMs - item.mtimeMs) < 1500) continue;
-        const body = await fs.readFile(item.fullPath);
-        const uploadUrl = `${base}/agent/file?${projectQuery}&path=${encodeURIComponent(item.path)}&mtimeMs=${item.mtimeMs}`;
-        let result: Response | null = null;
-        for (let attempt = 0; attempt < 5; attempt += 1) {
-          result = await fetch(uploadUrl, {
-            method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body, signal: AbortSignal.timeout(120_000),
-          });
-          if (result.status !== 429 || attempt === 4) break;
-          const retryAfter = Number(result.headers.get("retry-after") || "");
-          const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-            ? Math.min(retryAfter * 1000, 30_000)
-            : Math.min(2 ** attempt * 2_000, 30_000);
-          await new Promise((resolve) => setTimeout(resolve, waitMs));
+      const sessionId = newCodeSyncHistoryId();
+      const sessionDir = codeSyncHistorySessionDir(sessionId);
+      const pendingHistory: CodeSyncHistoryFile[] = [];
+      let historyCommitted = false;
+      const commitHistory = async () => {
+        if (historyCommitted) return;
+        historyCommitted = true;
+        await commitCodeSyncHistory(sessionId, pendingHistory);
+      };
+      try {
+        for (const item of localFiles) {
+          const old = remote.get(item.path);
+          if (old && old.size === item.size && old.hash && old.hash === item.hash) continue;
+          if (old && old.size === item.size && !old.hash && Math.abs(old.mtimeMs - item.mtimeMs) < 1500) continue;
+          const previous = await capturePreviousForSourceUpload(item, remote, base, projectQuery, sessionDir);
+          const body = await fs.readFile(item.fullPath);
+          await putCodeSyncRemoteFile(base, projectQuery, item.path, body, item.mtimeMs);
+          if (previous) pendingHistory.push(previous);
+          await copyToCodeSyncLastKnown(item.path, item.fullPath);
+          uploaded += 1;
         }
-        const finalResult = result;
-        if (!finalResult) throw new Error(`上传 ${item.path} 失败：没有收到服务器响应`);
-        if (!finalResult.ok) {
-          const detail = (await finalResult.text()).replace(/\s+/g, " ").trim().slice(0, 240);
-          throw new Error(`上传 ${item.path} 失败 HTTP ${finalResult.status}${detail ? `：${detail}` : ""}`);
-        }
-        uploaded += 1;
+        await commitHistory();
+      } catch (error) {
+        await commitHistory();
+        throw error;
       }
       codeSyncState.lastRunAt = Date.now();
       codeSyncState.lastSuccess = true;
@@ -2929,6 +3375,15 @@ async function runCodeSync(): Promise<ShellRunResult> {
   if (!relayUrl) return { success: false, message: `未获取到 API 地址。${codeSyncResolveDiagnostic || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。` };
   codeSyncState.running = true;
   broadcastCodeSyncChanged();
+  const sessionId = newCodeSyncHistoryId();
+  const sessionDir = codeSyncHistorySessionDir(sessionId);
+  const pendingHistory: CodeSyncHistoryFile[] = [];
+  let historyCommitted = false;
+  const commitHistory = async () => {
+    if (historyCommitted) return;
+    historyCommitted = true;
+    await commitCodeSyncHistory(sessionId, pendingHistory);
+  };
   try {
     const base = `${relayUrl}/api/code-sync`;
     const projectQuery = `projectId=${encodeURIComponent(cfg.projectId)}`;
@@ -2946,17 +3401,22 @@ async function runCodeSync(): Promise<ShellRunResult> {
       let same = false;
       try { const stat = await fs.stat(dest); same = stat.size === item.size && Math.abs(stat.mtimeMs - item.mtimeMs) < 1500; } catch { /* new */ }
       if (same) continue;
+      const existed = await snapshotFileToHistorySession(sessionDir, rel, dest);
       const fileRes = await fetch(`${base}/file?${projectQuery}&path=${encodeURIComponent(rel)}`, { signal: AbortSignal.timeout(120_000) });
       if (!fileRes.ok) throw new Error(`下载 ${rel} 失败 HTTP ${fileRes.status}`);
       await fs.mkdir(path.dirname(dest), { recursive: true });
       await fs.writeFile(dest, Buffer.from(await fileRes.arrayBuffer()));
+      pendingHistory.push({ path: rel, action: existed ? "modify" : "create" });
+      await copyToCodeSyncLastKnown(rel, dest);
       copied += 1;
     }
+    await commitHistory();
     codeSyncState.lastRunAt = Date.now();
     codeSyncState.lastSuccess = true;
     codeSyncState.lastMessage = `代码已下载（${copied} 个文件）`;
     return { success: true, message: codeSyncState.lastMessage };
   } catch (e) {
+    await commitHistory();
     codeSyncState.lastRunAt = Date.now();
     codeSyncState.lastSuccess = false;
     codeSyncState.lastMessage = `同步失败：${e instanceof Error ? e.message : String(e)}`;
@@ -7406,6 +7866,7 @@ ipcMain.handle("code-sync:set-config", async (_e, patch: unknown) =>
   setCodeSyncConfig(patch),
 );
 ipcMain.handle("code-sync:trigger-now", async () => runCodeSync());
+ipcMain.handle("code-sync:undo", async (_e, payload: unknown) => undoCodeSync(payload));
 ipcMain.handle("code-sync:refresh-pending", async () => refreshCodeSyncPendingCount());
 
 async function postSwPluginBridge(body: unknown): Promise<Record<string, unknown>> {

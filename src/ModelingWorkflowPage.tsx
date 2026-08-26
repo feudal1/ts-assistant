@@ -13,6 +13,12 @@ import {
   MODELING_WORKFLOW_STATE_PATH,
   MODELING_WORKFLOW_TRIALS_DIR,
 } from "./modelingWorkflowPaths";
+import ModelingWorkflowPathsPanel from "./ModelingWorkflowPathsPanel";
+import {
+  loadModelingWorkflowPathSettings,
+  type ModelingWorkflowResolvedPaths,
+} from "./modelingWorkflowConfig";
+import { getElectronFsApi } from "./modelingWorkflowElectronFs";
 import {
   appendWorkflowLog,
   createEmptyPersistedState,
@@ -115,6 +121,7 @@ export default function ModelingWorkflowPage() {
   const [fixedBeamInfo, setFixedBeamInfo] = useState<
     ModelingWorkflowPersistedState["fixedBeam"]
   >(undefined);
+  const [paths, setPaths] = useState<ModelingWorkflowResolvedPaths | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -158,6 +165,8 @@ export default function ModelingWorkflowPage() {
 
   useEffect(() => {
     void (async () => {
+      const resolved = await loadModelingWorkflowPathSettings();
+      setPaths(resolved);
       const saved = await loadModelingWorkflowState();
       if (saved) {
         setInputs(saved.inputs ?? EMPTY_INPUTS);
@@ -684,18 +693,23 @@ export default function ModelingWorkflowPage() {
       showToast("网页端无法直接打开本地文件夹，请使用 Electron 版");
       return;
     }
+    const trialsDir = paths?.trialsDir ?? MODELING_WORKFLOW_TRIALS_DIR;
+    const fsApi = getElectronFsApi();
+    if (fsApi?.ensureDir) {
+      await fsApi.ensureDir(trialsDir);
+    }
     setOpeningTrialsFolder(true);
     try {
-      const error = await api.openPath(MODELING_WORKFLOW_TRIALS_DIR);
+      const error = await api.openPath(trialsDir);
       showToast(
         error
           ? `打开试做文件夹失败：${error}`
-          : `已打开试做文件夹：${MODELING_WORKFLOW_TRIALS_DIR}`,
+          : `已打开试做文件夹：${trialsDir}`,
       );
     } finally {
       setOpeningTrialsFolder(false);
     }
-  }, [showToast]);
+  }, [paths?.trialsDir, showToast]);
 
   const displaySteps = started
     ? steps
@@ -713,7 +727,7 @@ export default function ModelingWorkflowPage() {
         <div className="modeling-wf-toolbar-text">
           <div className="modeling-wf-page-title">建模工作流</div>
           <div className="modeling-wf-page-sub">
-            状态同步：{MODELING_WORKFLOW_STATE_PATH}
+            状态同步：{paths?.statePath ?? MODELING_WORKFLOW_STATE_PATH}
             {!isSwBridgeAvailable() ? " · 桥未连接" : ""}
           </div>
         </div>
@@ -722,7 +736,7 @@ export default function ModelingWorkflowPage() {
             type="button"
             className="part-drawing-btn"
             disabled={openingTrialsFolder}
-            title={MODELING_WORKFLOW_TRIALS_DIR}
+            title={paths?.trialsDir ?? MODELING_WORKFLOW_TRIALS_DIR}
             onClick={() => void openTrialsFolder()}
           >
             {openingTrialsFolder ? "打开中…" : "打开试做文件夹"}
@@ -752,6 +766,11 @@ export default function ModelingWorkflowPage() {
           </button>
         </div>
       </header>
+
+      <ModelingWorkflowPathsPanel
+        showToast={showToast}
+        onPathsChange={setPaths}
+      />
 
       <section className="modeling-wf-panel modeling-workflow-inputs">
         <div className="modeling-wf-section-title">参数输入</div>
