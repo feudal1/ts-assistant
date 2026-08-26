@@ -215,6 +215,53 @@ function readAppPackageVersion() {
     return "1.0.0";
   }
 }
+
+const GIT_CODE_VERSION_OPTS = { windowsHide: true, timeout: 5000, maxBuffer: 1024 * 1024 };
+let gitCodeVersionCache = { at: 0, value: null };
+
+async function gitStdout(args, cwd) {
+  const { stdout } = await execFileAsync("git", args, { ...GIT_CODE_VERSION_OPTS, cwd });
+  return String(stdout || "").trim();
+}
+
+/** 与 t.ps1 启动横幅一致：短哈希 + 分支 + 是否有未提交修改。 */
+async function readGitCodeVersion() {
+  const now = Date.now();
+  if (gitCodeVersionCache.value && now - gitCodeVersionCache.at < 3000) {
+    return gitCodeVersionCache.value;
+  }
+  try {
+    const gitRoot = await gitStdout(["rev-parse", "--show-toplevel"], PROJECT_ROOT);
+    if (!gitRoot) {
+      gitCodeVersionCache = { at: now, value: null };
+      return null;
+    }
+    const commit = await gitStdout(["rev-parse", "--short", "HEAD"], gitRoot);
+    if (!commit) {
+      gitCodeVersionCache = { at: now, value: null };
+      return null;
+    }
+    let branch = "detached";
+    try {
+      branch = (await gitStdout(["branch", "--show-current"], gitRoot)) || "detached";
+    } catch {
+      branch = "detached";
+    }
+    let dirty = false;
+    try {
+      dirty = Boolean(await gitStdout(["status", "--porcelain", "--untracked-files=no"], gitRoot));
+    } catch {
+      dirty = false;
+    }
+    const label = `${commit} (${branch})${dirty ? "，有未提交修改" : ""}`;
+    const value = { commit, branch, dirty, gitRoot, label };
+    gitCodeVersionCache = { at: now, value };
+    return value;
+  } catch {
+    gitCodeVersionCache = { at: now, value: null };
+    return null;
+  }
+}
 /** 与 SwToolbarEnqueueClient 同机：SolidWorks 插件内 HTTP 命令桥（默认 8789） */
 const SW_PLUGIN_BRIDGE_URL = (
   process.env.SW_PLUGIN_BRIDGE_URL || "http://127.0.0.1:8789"
@@ -4704,6 +4751,7 @@ const server = createServer(async (req, res) => {
     json(res, 200, {
       appName: "工作项目助手",
       appVersion: readAppPackageVersion(),
+      codeVersion: await readGitCodeVersion(),
       host: HOST,
       port: PORT,
       lanAddresses,

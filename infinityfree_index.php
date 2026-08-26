@@ -11,17 +11,18 @@
 
 declare(strict_types=1);
 
-// === 配置区(上传前请改这一行)============================================
+// === 配置区(上传前请改这两行)============================================
 $gistId = '41f85a28aeb7530aadba57963275948e';
+$gistUser = 'feudal1'; // gist.githubusercontent.com/{user}/{id}/raw/latest.json
 // =========================================================================
 
 // 可选: Gist 同步失败时的备用 URL,留空则尝试本地缓存
 $fallbackUrl = '';
 
-// 本地缓存文件(用于 GitHub API 偶尔抽风时兜底)
+// 本地缓存文件(用于 GitHub 偶尔抽风时兜底)。切勿用很长的 TTL，否则会一直跳到旧 cpolar 域名。
 $cacheFile = __DIR__ . '/bom-url-cache.json';
-$cacheMaxAgeSeconds = 1800; // 优先使用 30 分钟内的新鲜缓存
-$staleCacheMaxAgeSeconds = 7 * 86400; // GitHub 抽风时允许用最多 7 天的旧地址
+$cacheMaxAgeSeconds = 60;
+$staleCacheMaxAgeSeconds = 0;
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -54,13 +55,34 @@ function writeUrlToCache(string $cacheFile, string $url): void
     ], JSON_UNESCAPED_SLASHES));
 }
 
+function fetchUrlFromGistRaw(string $gistUser, string $gistId): ?string
+{
+    if ($gistUser === '' || $gistId === '') {
+        return null;
+    }
+    $rawUrl = 'https://gist.githubusercontent.com/' . rawurlencode($gistUser) . '/' . rawurlencode($gistId) . '/raw/latest.json?t=' . time();
+    $ctx = stream_context_create([
+        'http' => [
+            'timeout'       => 8,
+            'user_agent'    => 'rjbbom-ifree-redirect/1.1',
+            'ignore_errors' => true,
+        ],
+    ]);
+    $resp = @file_get_contents($rawUrl, false, $ctx);
+    if ($resp === false) {
+        return null;
+    }
+    $inner = json_decode($resp, true);
+    return is_array($inner) ? ($inner['url'] ?? null) : null;
+}
+
 function fetchUrlFromGist(string $gistId): ?string
 {
     $apiUrl = "https://api.github.com/gists/$gistId";
     $ctx = stream_context_create([
         'http' => [
             'timeout'       => 8,
-            'user_agent'    => 'rjbbom-ifree-redirect/1.0',
+            'user_agent'    => 'rjbbom-ifree-redirect/1.1',
             'header'        => "Accept: application/vnd.github+json\r\n",
             'ignore_errors' => true,
         ],
@@ -86,17 +108,21 @@ function isValidTunnelUrl(?string $url): bool
     return (strpos($url, 'http://') === 0 || strpos($url, 'https://') === 0) && filter_var($url, FILTER_VALIDATE_URL) !== false;
 }
 
-$baseUrl = fetchUrlFromGist($gistId);
+$skipCache = isset($_GET['refresh']) && $_GET['refresh'] === '1';
+$baseUrl = fetchUrlFromGistRaw($gistUser, $gistId);
+if (!$baseUrl) {
+    $baseUrl = fetchUrlFromGist($gistId);
+}
 $fromCache = false;
 
 if ($baseUrl && isValidTunnelUrl($baseUrl)) {
     writeUrlToCache($cacheFile, $baseUrl);
-} else {
+} elseif (!$skipCache) {
     $baseUrl = readUrlFromCache($cacheFile, $cacheMaxAgeSeconds);
     $fromCache = (bool) $baseUrl;
 }
 
-if (!$baseUrl) {
+if (!$baseUrl && !$skipCache && $staleCacheMaxAgeSeconds > 0) {
     $baseUrl = readUrlFromCache($cacheFile, $staleCacheMaxAgeSeconds);
     $fromCache = (bool) $baseUrl;
 }

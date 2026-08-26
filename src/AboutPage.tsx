@@ -245,6 +245,25 @@ export default function AboutPage() {
               <td>{accessInfo?.appVersion ?? "—"}</td>
             </tr>
             <tr>
+              <th>代码版本</th>
+              <td>
+                {accessInfo?.codeVersion?.label ? (
+                  <>
+                    <code>{accessInfo.codeVersion.label}</code>
+                    {accessInfo.codeVersion.gitRoot ? (
+                      <div className="about-muted" style={{ marginTop: 6 }}>
+                        Git 根目录：{accessInfo.codeVersion.gitRoot}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="about-muted">
+                    {accessInfo ? "无法读取（未安装 git 或当前目录不是仓库）" : "—"}
+                  </span>
+                )}
+              </td>
+            </tr>
+            <tr>
               <th>运行方式</th>
               <td>
                 {describeUiRuntimeMode(runtimeMode)}

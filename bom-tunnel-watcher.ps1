@@ -192,6 +192,7 @@ $githubToken = if ($cfg) { Get-ConfigString -Config $cfg -Name "githubToken" } e
 $apiHeaders = if ($githubToken) { Get-GistApiHeaders -Token $githubToken } else { $null }
 $lockHeartbeatSec = 120
 $lastLockHeartbeat = [DateTime]::MinValue
+$lastCpolarSync = [DateTime]::MinValue
 $tunnelDisabledLogged = $false
 
 while ($true) {
@@ -266,6 +267,21 @@ while ($true) {
 
         $running = Get-Process -Name $procName -ErrorAction SilentlyContinue
         if ($running) {
+            if ($backend -eq "cpolar" -and $tunnelEnabled) {
+                $secondsSinceSync = ([DateTime]::UtcNow - $lastCpolarSync).TotalSeconds
+                if ($secondsSinceSync -ge 30) {
+                    try {
+                        Write-WatcherLog "cpolar already up, syncing 4040 URL to Gist"
+                        $sp = Start-Process -FilePath "powershell.exe" `
+                            -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File",$restartPs1,"--sync-only") `
+                            -WorkingDirectory $PSScriptRoot -Wait -PassThru -NoNewWindow
+                        Write-WatcherLog "  sync-only exit=$($sp.ExitCode)"
+                    } catch {
+                        Write-WatcherLog "  sync-only failed: $($_.Exception.Message)"
+                    }
+                    $lastCpolarSync = [DateTime]::UtcNow
+                }
+            }
             continue
         }
         Write-WatcherLog "$procName not running, restarting bom-tunnel.ps1"

@@ -21,7 +21,8 @@ $ErrorActionPreference = "Stop"
 #
 # Invoked by t.ps1 after dev:all, or run manually:
 #   powershell -ExecutionPolicy Bypass -File bom-tunnel.ps1
-#   powershell -ExecutionPolicy Bypass -File bom-tunnel.ps1 --kick   # 杀旧进程后重连（关于页按钮）
+#   powershell -ExecutionPolicy Bypass -File bom-tunnel.ps1 --kick        # 杀掉重建
+#   powershell -ExecutionPolicy Bypass -File bom-tunnel.ps1 --sync-only   # 不重启，把 4040 上已有地址写入 Gist
 # ============================================================================
 
 try {
@@ -42,6 +43,7 @@ if (-not (Test-Path -LiteralPath $tunnelMachineMarker)) {
 
 $forceLock = $args -contains "--force"
 $kickRequested = $args -contains "--kick"
+$syncOnly = $args -contains "--sync-only"
 
 function Get-ConfigString {
     param($Config, [string]$Name, [string]$Default = "")
@@ -238,42 +240,181 @@ function Resolve-CpolarExecutable {
     return $null
 }
 
+function Read-SharedText {
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $null }
+    try {
+        $fs = [System.IO.File]::Open(
+            $Path,
+            [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read,
+            [System.IO.FileShare]::ReadWrite
+        )
+        $sr = $null
+        try {
+            $sr = New-Object System.IO.StreamReader($fs)
+            return $sr.ReadToEnd()
+        } finally {
+            if ($null -ne $sr) { $sr.Dispose() }
+            $fs.Dispose()
+        }
+    } catch {
+        return $null
+    }
+}
+
+function ConvertTo-CpolarHttpsUrl {
+    param([string]$Url)
+    if (-not $Url) { return $null }
+    $u = $Url.Trim().TrimEnd('/')
+    if ($u -match '^http://([A-Za-z0-9.-]+\.cpolar\.(?:cn|top))$') {
+        return "https://$($Matches[1])"
+    }
+    if ($u -match '^https://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top)$') {
+        return $u
+    }
+    return $null
+}
+
+function Get-CpolarInspectHttpsUrls {
+    $pages = @(
+        "http://127.0.0.1:4040/api/tunnels",
+        "http://127.0.0.1:4040/",
+        "http://127.0.0.1:4040/status"
+    )
+    $urls = @()
+    foreach ($page in $pages) {
+        try {
+            $resp = Invoke-WebRequest -Uri $page -Method GET -UseBasicParsing -TimeoutSec 2
+            $text = [string]$resp.Content
+            if (-not $text) { continue }
+            $trim = $text.TrimStart()
+            if ($trim.StartsWith('{') -or $trim.StartsWith('[')) {
+                try {
+                    $json = $text | ConvertFrom-Json
+                    $tunnels = $json.tunnels
+                    if (-not $tunnels) { $tunnels = $json.UiState.Tunnels }
+                    foreach ($t in @($tunnels)) {
+                        $u = [string]$t.public_url
+                        if (-not $u) { $u = [string]$t.PublicUrl }
+                        $https = ConvertTo-CpolarHttpsUrl -Url $u
+                        if ($https) { $urls += $https }
+                    }
+                } catch {}
+            }
+            $fromHtml = @([regex]::Matches($text, 'https?://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top)') | ForEach-Object {
+                ConvertTo-CpolarHttpsUrl -Url $_.Value
+            } | Where-Object { $_ })
+            if ($fromHtml.Count -gt 0) { $urls += $fromHtml }
+            if ($urls.Count -gt 0) { break }
+        } catch {}
+    }
+    return @($urls | Select-Object -Unique)
+}
+
+function Get-LiveCpolarHttpsUrl {
+    $urls = @(Get-CpolarInspectHttpsUrls)
+    if ($urls.Count -eq 0) { return $null }
+    return $urls[-1]
+}
+
+function Wait-UntilCpolarGone {
+    param([int]$TimeoutSec = 12)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $left = @(Get-Process -Name cpolar -ErrorAction SilentlyContinue)
+        $portBusy = Test-TcpPortListening -Port 4040
+        if ($left.Count -eq 0 -and -not $portBusy) { return $true }
+        foreach ($p in $left) {
+            try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+        }
+        Start-Sleep -Milliseconds 400
+    }
+    return $false
+}
+
+function Test-CpolarAlive {
+    param($Proc)
+    try { if ($Proc) { $Proc.Refresh() } } catch {}
+    if ($Proc -and -not $Proc.HasExited) { return $true }
+    if (Get-Process -Name cpolar -ErrorAction SilentlyContinue) { return $true }
+    if (Test-TcpPortListening -Port 4040) { return $true }
+    return $false
+}
+
+function Write-CpolarLogTail {
+    param([string[]]$Files)
+    foreach ($f in @($Files)) {
+        $text = Read-SharedText -Path $f
+        if (-not $text) { continue }
+        $lines = $text -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 } | Select-Object -Last 20
+        if ($lines) {
+            Write-Host "[bom-tunnel] tail $f :" -ForegroundColor DarkGray
+            $lines | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
+        }
+    }
+}
+
 function Start-CpolarTunnel {
     param(
         [string]$CpolarExe,
         [string]$Region,
         [string]$Subdomain,
         [string]$LogFile,
-        [string]$ErrFile,
         [int]$Port = 5173
     )
-    # 不用 -log：把 stdout 接到同一文件，才能读到 Tunnel established / Forwarding
-    $args = @("http", "$Port", "-log-level", "INFO")
+    # -log 写 logrus（含 Tunnel established）；Forwarding 表仍打控制台，不要 RedirectStandardOutput（会锁文件导致读不到）
+    $args = @("http", "$Port", "-log", $LogFile, "-log-level", "INFO")
     if ($Region) { $args += @("-region", $Region) }
     if ($Subdomain) { $args += @("-subdomain", $Subdomain) }
     $proc = Start-Process -FilePath $CpolarExe `
         -ArgumentList $args `
-        -RedirectStandardOutput $LogFile `
-        -RedirectStandardError $ErrFile `
         -NoNewWindow -PassThru
     return $proc
 }
 
-function Get-CpolarEstablishedUrlFromLog {
-    param([string[]]$LogFiles)
+function Get-CpolarPublicUrl {
+    param(
+        [string[]]$LogFiles,
+        [string[]]$UrlsBefore = @()
+    )
     $combined = ""
     foreach ($f in @($LogFiles)) {
-        if ($f -and (Test-Path -LiteralPath $f)) {
-            $part = Get-Content -LiteralPath $f -Raw -ErrorAction SilentlyContinue
-            if ($part) { $combined += "`n$part" }
+        $part = Read-SharedText -Path $f
+        if ($part) { $combined += "`n$part" }
+    }
+    $httpsUrl = $null
+    $httpHost = $null
+    if ($combined) {
+        $estHttps = [regex]::Matches($combined, 'Tunnel established at (https://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top))')
+        if ($estHttps.Count -gt 0) {
+            $httpsUrl = $estHttps[$estHttps.Count - 1].Groups[1].Value.TrimEnd('/')
+        }
+        if (-not $httpsUrl) {
+            $estHttp = [regex]::Matches($combined, 'Tunnel established at (http://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top))')
+            if ($estHttp.Count -gt 0) {
+                $httpsUrl = ConvertTo-CpolarHttpsUrl -Url $estHttp[$estHttp.Count - 1].Groups[1].Value
+            }
+        }
+        if (-not $httpsUrl) {
+            $any = [regex]::Matches($combined, 'https?://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top)')
+            if ($any.Count -gt 0) {
+                $httpsUrl = ConvertTo-CpolarHttpsUrl -Url $any[$any.Count - 1].Value
+            }
+        }
+        if ($httpsUrl -and $httpsUrl -match '^https://([^/]+)') {
+            $httpHost = $Matches[1]
         }
     }
-    if (-not $combined) { return $null }
-    # 以最后一次「Tunnel established at https://」为准，避免 4040 控制台里残留的旧隧道
-    $found = [regex]::Matches($combined, 'Tunnel established at (https://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top))')
-    if ($found.Count -gt 0) {
-        return $found[$found.Count - 1].Groups[1].Value.TrimEnd('/')
+    $nowUrls = @(Get-CpolarInspectHttpsUrls)
+    $fresh = @($nowUrls | Where-Object { $UrlsBefore -notcontains $_ })
+    if ($httpHost) {
+        $match = @($fresh | Where-Object { $_ -like "*${httpHost}*" })
+        if ($match.Count -gt 0) { return $match[-1] }
+        if ($httpsUrl -and ($UrlsBefore -notcontains $httpsUrl)) { return $httpsUrl }
     }
+    if ($fresh.Count -gt 0) { return $fresh[-1] }
+    if ($httpsUrl -and ($UrlsBefore -notcontains $httpsUrl)) { return $httpsUrl }
     return $null
 }
 
@@ -281,56 +422,32 @@ function Get-CpolarEstablishedUrlFromLog {
 # 1. Wait for target port (dev vite=5173，或 npm run publish:bom 起的生产预览=4173)
 # ---------------------------------------------------------------------------
 $targetPort = [int](Get-ConfigString -Config $cfg -Name "bomTargetPort" -Default "5173")
-Write-Host "[bom-tunnel] Waiting for target port $targetPort ..." -ForegroundColor Cyan
-$waited = 0
-while (-not (Test-TcpPortListening -Port $targetPort)) {
-    Start-Sleep -Seconds 1
-    $waited++
-    if ($waited -gt 45) {
-        Write-Host "[bom-tunnel] port $targetPort not up after 45s, abort." -ForegroundColor Red
-        Write-Host "          若 bomTargetPort=4173，请先在另一个终端跑 npm run publish:bom。" -ForegroundColor DarkGray
-        return
+if (-not $syncOnly) {
+    Write-Host "[bom-tunnel] Waiting for target port $targetPort ..." -ForegroundColor Cyan
+    $waited = 0
+    while (-not (Test-TcpPortListening -Port $targetPort)) {
+        Start-Sleep -Seconds 1
+        $waited++
+        if ($waited -gt 45) {
+            Write-Host "[bom-tunnel] port $targetPort not up after 45s, abort." -ForegroundColor Red
+            Write-Host "          若 bomTargetPort=4173，请先在另一个终端跑 npm run publish:bom。" -ForegroundColor DarkGray
+            return
+        }
     }
+    Write-Host "[bom-tunnel] port $targetPort is up (waited $waited s)." -ForegroundColor Green
 }
-Write-Host "[bom-tunnel] port $targetPort is up (waited $waited s)." -ForegroundColor Green
 
-# ---------------------------------------------------------------------------
-# 2. Kill any stale tunnel processes from previous runs
-#    mefrpc/frpc 不再启动，但仍杀掉残留进程，避免和 cpolar 抢同一控制台/端口。
-# ---------------------------------------------------------------------------
-foreach ($procName in @("mefrpc", "frpc", "cpolar", "ngrok", "cloudflared", "ssh")) {
-    $stale = Get-Process -Name $procName -ErrorAction SilentlyContinue
-    if ($procName -eq "ssh") {
-        $stale = @($stale | Where-Object {
-            $_.Path -like '*\OpenSSH\*' -and $_.StartTime -gt (Get-Date).AddHours(-12)
-        })
-    }
-    foreach ($p in $stale) {
-        if ($procName -eq "ssh" -and $p.Path -notlike '*\OpenSSH\*') { continue }
-        try {
-            Write-Host "[bom-tunnel] killing stale $procName PID=$($p.Id)" -ForegroundColor DarkGray
-            Stop-Process -Id $p.Id -Force -ErrorAction Stop
-        } catch {}
-    }
-}
-Start-Sleep -Seconds 2
-if ($kickRequested) {
-    Write-Host "[bom-tunnel] --kick: 已清理残留隧道进程，准备重连。" -ForegroundColor Yellow
-}
-# ---------------------------------------------------------------------------
 $logFile = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.log"
 $errFile = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.err.log"
 $cfAppLog = Join-Path -Path $PSScriptRoot -ChildPath "cloudflared-app.log"
-if (Test-Path -LiteralPath $logFile) { Remove-Item -LiteralPath $logFile -Force }
-if (Test-Path -LiteralPath $errFile) { Remove-Item -LiteralPath $errFile -Force }
-if (Test-Path -LiteralPath $cfAppLog) { Remove-Item -LiteralPath $cfAppLog -Force }
 
 $tunnelProc = $null
 $urlPattern = $null
 $backend = ""
-$urlSource = $logFile   # 哪个文件出现 URL 就读哪个
+$urlSource = $logFile
 $url = $null
 $cpolarUrlGetter = $null
+$skipStart = $false
 
 function Test-NgrokConfigured {
     $candidates = @(
@@ -351,37 +468,93 @@ if ($preferredBackend -in @("", "mefrp", "frp")) {
     $preferredBackend = "cpolar"
 }
 
-# ---------------------------------------------------------------------------
-# cpolar backend（默认）
-# ---------------------------------------------------------------------------
 $cpolarExe = Resolve-CpolarExecutable -ExplicitPath (Get-ConfigString -Config $cfg -Name "cpolarExePath")
 $cpolarRegion = Get-ConfigString -Config $cfg -Name "cpolarRegion" -Default "cn"
 $cpolarSubdomain = Get-ConfigString -Config $cfg -Name "cpolarSubdomain"
 $useCpolar = ($preferredBackend -eq "cpolar")
 
-if ($useCpolar -and $cpolarExe) {
-    Write-Host "[bom-tunnel] using cpolar (region=$cpolarRegion) ..." -ForegroundColor Cyan
-    $tunnelProc = Start-CpolarTunnel `
-        -CpolarExe $cpolarExe `
-        -Region $cpolarRegion `
-        -Subdomain $cpolarSubdomain `
-        -LogFile $logFile `
-        -ErrFile $errFile `
-        -Port $targetPort
-    $backend = "cpolar"
-    $urlSource = $logFile
-    $urlPattern = $null
-    $cpolarUrlGetter = { Get-CpolarEstablishedUrlFromLog -LogFiles @($logFile, $errFile) }
+# cpolar 已经在线时：直接把 4040 上的地址交给现有 Sync-Gist，不要先杀掉。
+if ($useCpolar -and -not $kickRequested) {
+    $liveUrl = Get-LiveCpolarHttpsUrl
+    if ($liveUrl) {
+        Write-Host "[bom-tunnel] 复用已在线的 cpolar，同步 Gist: $liveUrl" -ForegroundColor Cyan
+        $url = $liveUrl
+        $backend = "cpolar"
+        $skipStart = $true
+    }
 }
-elseif ($preferredBackend -eq "cpolar") {
-    Write-Host "[bom-tunnel] cpolar requested but cpolar.exe not found. Download from https://www.cpolar.com/download and place it in PATH or next to this script." -ForegroundColor Red
+if ($syncOnly -and -not $url) {
+    Write-Host "[bom-tunnel] --sync-only: 本机 4040 没有 cpolar 公网地址。" -ForegroundColor Red
     return
+}
+
+# ---------------------------------------------------------------------------
+# 2. Kill stale + start（仅当没有可复用的在线隧道）
+# ---------------------------------------------------------------------------
+if (-not $skipStart) {
+    foreach ($procName in @("mefrpc", "frpc", "cpolar", "ngrok", "cloudflared", "ssh")) {
+        $stale = Get-Process -Name $procName -ErrorAction SilentlyContinue
+        if ($procName -eq "ssh") {
+            $stale = @($stale | Where-Object {
+                $_.Path -like '*\OpenSSH\*' -and $_.StartTime -gt (Get-Date).AddHours(-12)
+            })
+        }
+        foreach ($p in $stale) {
+            if ($procName -eq "ssh" -and $p.Path -notlike '*\OpenSSH\*') { continue }
+            try {
+                Write-Host "[bom-tunnel] killing stale $procName PID=$($p.Id)" -ForegroundColor DarkGray
+                Stop-Process -Id $p.Id -Force -ErrorAction Stop
+            } catch {}
+        }
+    }
+    Start-Sleep -Seconds 2
+    if (-not (Wait-UntilCpolarGone -TimeoutSec 12)) {
+        Write-Host "[bom-tunnel] warning: cpolar/4040 still busy after kill; new client may fail to bind." -ForegroundColor Yellow
+    }
+    if ($kickRequested) {
+        Write-Host "[bom-tunnel] --kick: 已清理残留隧道进程，准备重连。" -ForegroundColor Yellow
+    }
+    if (Test-Path -LiteralPath $logFile) { Remove-Item -LiteralPath $logFile -Force }
+    if (Test-Path -LiteralPath $errFile) { Remove-Item -LiteralPath $errFile -Force }
+    if (Test-Path -LiteralPath $cfAppLog) { Remove-Item -LiteralPath $cfAppLog -Force }
+
+    if ($useCpolar -and $cpolarExe) {
+        $cpolarUrlsBefore = @()
+        Write-Host "[bom-tunnel] using cpolar (region=$cpolarRegion) ..." -ForegroundColor Cyan
+        $tunnelProc = Start-CpolarTunnel `
+            -CpolarExe $cpolarExe `
+            -Region $cpolarRegion `
+            -Subdomain $cpolarSubdomain `
+            -LogFile $logFile `
+            -Port $targetPort
+        Start-Sleep -Seconds 2
+        if (-not (Test-CpolarAlive -Proc $tunnelProc)) {
+            Write-Host "[bom-tunnel] cpolar 启动后立刻退出，等待 4040 释放后重试一次。" -ForegroundColor Yellow
+            Write-CpolarLogTail -Files @($logFile, $errFile)
+            $null = Wait-UntilCpolarGone -TimeoutSec 8
+            $tunnelProc = Start-CpolarTunnel `
+                -CpolarExe $cpolarExe `
+                -Region $cpolarRegion `
+                -Subdomain $cpolarSubdomain `
+                -LogFile $logFile `
+                -Port $targetPort
+            Start-Sleep -Seconds 2
+        }
+        $backend = "cpolar"
+        $urlSource = $logFile
+        $urlPattern = $null
+        $cpolarUrlGetter = { Get-CpolarPublicUrl -LogFiles @($logFile, $errFile) -UrlsBefore $cpolarUrlsBefore }
+    }
+    elseif ($preferredBackend -eq "cpolar") {
+        Write-Host "[bom-tunnel] cpolar requested but cpolar.exe not found. Download from https://www.cpolar.com/download and place it in PATH or next to this script." -ForegroundColor Red
+        return
+    }
 }
 
 # ---------------------------------------------------------------------------
 # ngrok backend
 # ---------------------------------------------------------------------------
-if (-not $tunnelProc) {
+if (-not $skipStart -and -not $tunnelProc) {
     $ngrokAuthToken = Get-ConfigString -Config $cfg -Name "ngrokAuthToken"
     $ngrokDomain = Get-ConfigString -Config $cfg -Name "ngrokDomain"
     $ngrokExePath = Get-ConfigString -Config $cfg -Name "ngrokExePath"
@@ -414,7 +587,7 @@ if (-not $tunnelProc) {
 # ---------------------------------------------------------------------------
 # cloudflared / localhost.run fallback
 # ---------------------------------------------------------------------------
-if (-not $tunnelProc) {
+if (-not $skipStart -and -not $tunnelProc) {
     $cfExe = Join-Path -Path $PSScriptRoot -ChildPath "cloudflared.exe"
     if (Test-Path -LiteralPath $cfExe) {
         Write-Host "[bom-tunnel] using cloudflared (Cloudflare quick tunnel) ..." -ForegroundColor Cyan
@@ -451,7 +624,11 @@ if (-not $tunnelProc) {
         $urlSource = $logFile
     }
 }
-Write-Host "[bom-tunnel] tunnel PID=$($tunnelProc.Id), backend=$backend, URL source: $urlSource" -ForegroundColor DarkGray
+if ($tunnelProc) {
+    Write-Host "[bom-tunnel] tunnel PID=$($tunnelProc.Id), backend=$backend, URL source: $urlSource" -ForegroundColor DarkGray
+} elseif ($skipStart) {
+    Write-Host "[bom-tunnel] skip start, backend=$backend" -ForegroundColor DarkGray
+}
 
 # ---------------------------------------------------------------------------
 # 4. Grab public URL from log / cpolar web UI
@@ -479,8 +656,10 @@ while ((Get-Date) -lt $deadline -and -not $url) {
     }
     if ($url) { break }
 
-    if ($tunnelProc.HasExited) {
+    if (-not (Test-CpolarAlive -Proc $tunnelProc)) {
         Write-Host "[bom-tunnel] tunnel exited unexpectedly. log: $logFile / err: $errFile / app: $cfAppLog" -ForegroundColor Red
+        try { $tunnelProc.Refresh(); Write-Host "          exitCode=$($tunnelProc.ExitCode)" -ForegroundColor DarkGray } catch {}
+        Write-CpolarLogTail -Files @($logFile, $errFile, $cfAppLog)
         return
     }
 }
@@ -508,6 +687,7 @@ try {
 }
 
 Write-Host "[bom-tunnel] Gist sync OK." -ForegroundColor Green
+Write-Host "          若浏览器打开 rjbbom.ifree.page 仍是旧域名，先硬刷新；仍旧则上传新 index.php 并删掉主机上的 bom-url-cache.json。" -ForegroundColor DarkGray
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "  Assembly BOM public entry ($backend)" -ForegroundColor Green
