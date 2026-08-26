@@ -266,7 +266,15 @@ while ($true) {
         }
 
         $running = Get-Process -Name $procName -ErrorAction SilentlyContinue
-        if ($running) {
+        $alive = [bool]$running
+        if ($backend -eq "cpolar") {
+            $inspectUp = Test-TcpPortListening -Port 4040
+            $alive = $alive -and $inspectUp
+            if ($running -and -not $inspectUp) {
+                Write-WatcherLog "cpolar process present but 4040 down, treating as dead"
+            }
+        }
+        if ($alive) {
             if ($backend -eq "cpolar" -and $tunnelEnabled) {
                 $secondsSinceSync = ([DateTime]::UtcNow - $lastCpolarSync).TotalSeconds
                 if ($secondsSinceSync -ge 30) {
@@ -284,10 +292,10 @@ while ($true) {
             }
             continue
         }
-        Write-WatcherLog "$procName not running, restarting bom-tunnel.ps1"
+        Write-WatcherLog "$procName not running, restarting bom-tunnel.ps1 --kick"
         try {
-            $p = Start-Process -FilePath "powershell.exe" -ArgumentList @("-ExecutionPolicy","Bypass","-File",$restartPs1) -WorkingDirectory $PSScriptRoot -NoNewWindow -PassThru
-            Write-WatcherLog "  spawned bom-tunnel.ps1 PID=$($p.Id)"
+            $p = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File",$restartPs1,"--kick") -WorkingDirectory $PSScriptRoot -NoNewWindow -PassThru
+            Write-WatcherLog "  spawned bom-tunnel.ps1 --kick PID=$($p.Id)"
         } catch {
             Write-WatcherLog "  failed to spawn bom-tunnel.ps1: $($_.Exception.Message)"
             continue

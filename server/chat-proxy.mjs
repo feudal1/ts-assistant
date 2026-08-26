@@ -4648,6 +4648,24 @@ const server = createServer(async (req, res) => {
         json(res, 400, { success: false, message: "文件路径无效" });
         return;
       }
+      if (req.method === "DELETE") {
+        try {
+          await fs.unlink(fullPath);
+          publishCodeSyncEvent();
+          json(res, 200, { success: true });
+        } catch (err) {
+          if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+            json(res, 200, { success: true });
+            return;
+          }
+          json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+      if (req.method !== "PUT" && req.method !== "POST") {
+        json(res, 405, { success: false, message: "仅支持 PUT/DELETE" });
+        return;
+      }
       try {
         await fs.mkdir(path.dirname(fullPath), { recursive: true });
         const body = await readRawBody(req);

@@ -1,7 +1,5 @@
-import {
-  FRONT_REAR_SUPPORT_HEIGHT_MM,
-  FRONT_REAR_SUPPORT_LIB_DIR,
-} from "./modelingWorkflowPaths";
+import { getFrontRearSupportLibDir } from "./modelingWorkflowConfig";
+import { FRONT_REAR_SUPPORT_HEIGHT_MM } from "./modelingWorkflowPaths";
 import {
   modelingConveyorKindLabel,
   type ModelingConveyorKind,
@@ -70,7 +68,7 @@ export function buildFrontRearSupportFileName(
 
 export function parseFrontRearSupportEntries(
   fileNames: string[],
-  libDir: string = FRONT_REAR_SUPPORT_LIB_DIR,
+  libDir: string = getFrontRearSupportLibDir(),
 ): FrontRearSupportEntry[] {
   const entries: FrontRearSupportEntry[] = [];
   for (const fileName of fileNames) {
@@ -108,6 +106,7 @@ export function resolveFrontRearSupport(options: {
   kind: ModelingConveyorKind;
   entries: FrontRearSupportEntry[];
   heightMm?: number;
+  libDir?: string;
 }): {
   source: FrontRearSupportEntry | null;
   exactMatch: boolean;
@@ -117,12 +116,16 @@ export function resolveFrontRearSupport(options: {
   message: string;
 } {
   const heightMm = options.heightMm ?? FRONT_REAR_SUPPORT_HEIGHT_MM;
+  const libDir = (options.libDir ?? getFrontRearSupportLibDir()).replace(
+    /[/\\]+$/,
+    "",
+  );
   const targetFileName = buildFrontRearSupportFileName(
     options.widthMm,
     options.kind,
     heightMm,
   );
-  const targetPath = `${FRONT_REAR_SUPPORT_LIB_DIR}\\${targetFileName}`;
+  const targetPath = `${libDir}\\${targetFileName}`;
 
   const sameKind = options.entries.filter(
     (e) => e.kind === options.kind && e.heightMm === heightMm,

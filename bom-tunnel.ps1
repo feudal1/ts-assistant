@@ -278,9 +278,10 @@ function ConvertTo-CpolarHttpsUrl {
 
 function Get-CpolarInspectHttpsUrls {
     $pages = @(
+        "http://127.0.0.1:4040/http/in",
+        "http://127.0.0.1:4040/status",
         "http://127.0.0.1:4040/api/tunnels",
-        "http://127.0.0.1:4040/",
-        "http://127.0.0.1:4040/status"
+        "http://127.0.0.1:4040/"
     )
     $urls = @()
     foreach ($page in $pages) {
@@ -312,25 +313,41 @@ function Get-CpolarInspectHttpsUrls {
     return @($urls | Select-Object -Unique)
 }
 
-function Get-LatestEstablishedCpolarUrl {
+function Get-EstablishedCpolarHttpsUrls {
     param([string]$LogFile)
     $text = Read-SharedText -Path $LogFile
-    if (-not $text) { return $null }
-    $found = [regex]::Matches($text, 'Tunnel established at (https://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top))')
-    if ($found.Count -eq 0) { return $null }
-    return $found[$found.Count - 1].Groups[1].Value
+    if (-not $text) { return @() }
+    $urls = @()
+    foreach ($m in [regex]::Matches($text, 'Tunnel established at (https://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top))')) {
+        $urls += $m.Groups[1].Value.TrimEnd('/')
+    }
+    foreach ($m in [regex]::Matches($text, 'Tunnel established at (http://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top))')) {
+        $https = ConvertTo-CpolarHttpsUrl -Url $m.Groups[1].Value
+        if ($https) { $urls += $https }
+    }
+    return @($urls | Select-Object -Unique)
+}
+
+function Get-LatestEstablishedCpolarUrl {
+    param([string]$LogFile)
+    $urls = @(Get-EstablishedCpolarHttpsUrls -LogFile $LogFile)
+    if ($urls.Count -eq 0) { return $null }
+    return $urls[-1]
 }
 
 function Get-LiveCpolarHttpsUrl {
+    # 只信正在跑的 cpolar + 本机 4040 检查页。bom-tunnel.log 里的
+    # "Tunnel established" 会在进程退出后残留，不能当在线依据，
+    # 否则会 skipStart，并把已失效的免费域名继续写入 Gist（公网 404）。
+    if (-not (Get-Process -Name cpolar -ErrorAction SilentlyContinue)) { return $null }
+    $urls = @(Get-CpolarInspectHttpsUrls)
+    if ($urls.Count -eq 0) { return $null }
     $logFile = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.log"
     $logUrl = Get-LatestEstablishedCpolarUrl -LogFile $logFile
-    $urls = @(Get-CpolarInspectHttpsUrls)
+    if ($logUrl -and ($urls -contains $logUrl)) { return $logUrl }
     if ($logUrl) {
-        if ($urls.Count -eq 0 -or ($urls -contains $logUrl)) { return $logUrl }
-        Write-Host "[bom-tunnel] 4040 仍是旧地址 $($urls[-1])，日志最新为 $logUrl，改用日志。" -ForegroundColor Yellow
-        return $logUrl
+        Write-Host "[bom-tunnel] 4040 地址 $($urls[-1]) 与日志最新 $logUrl 不一致，改用 4040。" -ForegroundColor Yellow
     }
-    if ($urls.Count -eq 0) { return $null }
     return $urls[-1]
 }
 
@@ -535,7 +552,9 @@ if (-not $skipStart) {
     if (Test-Path -LiteralPath $cfAppLog) { Remove-Item -LiteralPath $cfAppLog -Force }
 
     if ($useCpolar -and $cpolarExe) {
-        $cpolarUrlsBefore = @()
+        # 日志删不掉时旧 "Tunnel established" 仍在；必须先快照，只接受启动后新出现的域名。
+        $cpolarUrlsBefore = @(Get-EstablishedCpolarHttpsUrls -LogFile $logFile) + @(Get-CpolarInspectHttpsUrls)
+        $cpolarUrlsBefore = @($cpolarUrlsBefore | Where-Object { $_ } | Select-Object -Unique)
         Write-Host "[bom-tunnel] using cpolar (region=$cpolarRegion) ..." -ForegroundColor Cyan
         $tunnelProc = Start-CpolarTunnel `
             -CpolarExe $cpolarExe `
