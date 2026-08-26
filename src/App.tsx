@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { isElectron } from "./electronApi";
 import YesterdayReviewPage from "./YesterdayReviewPage";
+import DiaryPage from "./DiaryPage";
 import AiChatPage from "./AiChatPage";
 import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
@@ -222,6 +223,8 @@ export default function App() {
       <DesignKnowledgeGraphPage />
     ) : tab === "todoTask" ? (
       <TodoTaskPage />
+    ) : tab === "diary" ? (
+      <DiaryPage />
     ) : tab === "yesterdayReview" ? (
       <YesterdayReviewPage autoSummarize={yesterdayAutoReview} />
     ) : tab === "imageVector" ? (

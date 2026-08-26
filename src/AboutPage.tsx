@@ -12,6 +12,7 @@ import {
 import {
   getBomTunnelReconnectApiUrl,
   getBomTunnelStatusApiUrl,
+  getRestartTApiUrl,
 } from "./chatProxyUrl";
 import { fetchSwPluginHostInfo, type SwPluginHostInfo } from "./swMcpClient";
 import { fetchCaxaPluginInfo, type CaxaPluginInfo } from "./caxaMcpClient";
@@ -102,6 +103,7 @@ export default function AboutPage() {
   const [tunnelError, setTunnelError] = useState("");
   const [tunnelBusy, setTunnelBusy] = useState(false);
   const [tunnelMsg, setTunnelMsg] = useState("");
+  const [restartTBusy, setRestartTBusy] = useState(false);
 
   const runtimeMode = useMemo(() => detectUiRuntimeMode(), []);
   const accessInfoUrl = useMemo(() => resolveAccessInfoUrl(), []);
@@ -186,6 +188,35 @@ export default function AboutPage() {
       setTunnelBusy(false);
     }
   }, [loadTunnelStatus, tunnelBusy]);
+
+  const restartT = useCallback(async () => {
+    if (restartTBusy || tunnelBusy) return;
+    const ok = window.confirm(
+      "确定远程重启 t.ps1？会杀掉当前开发服务、隧道并重新编译（约 1–3 分钟后恢复）。",
+    );
+    if (!ok) return;
+    setRestartTBusy(true);
+    setTunnelMsg("已请求重启 t.ps1，约 2 秒后本机服务会断开并重新编译…");
+    setTunnelError("");
+    try {
+      const res = await fetch(getRestartTApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string; alreadyQueued?: boolean };
+      setTunnelMsg(data.message || (data.ok ? "已接受重启请求" : "重启请求失败"));
+      if (!res.ok && !data.ok) {
+        setTunnelError(data.message || `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setTunnelError(msg);
+      setTunnelMsg("");
+    } finally {
+      setRestartTBusy(false);
+    }
+  }, [restartTBusy, tunnelBusy]);
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -379,7 +410,7 @@ export default function AboutPage() {
             <button
               type="button"
               className="btn"
-              disabled={refreshing || tunnelBusy}
+              disabled={refreshing || tunnelBusy || restartTBusy}
               onClick={() => void loadTunnelStatus()}
             >
               刷新状态
@@ -387,11 +418,20 @@ export default function AboutPage() {
             <button
               type="button"
               className="btn"
-              disabled={tunnelBusy || !tunnelStatus?.configPresent}
+              disabled={tunnelBusy || restartTBusy || !tunnelStatus?.configPresent}
               onClick={() => void reconnectTunnel()}
               title="杀掉旧隧道进程后重新拉起 cpolar"
             >
               {tunnelBusy ? "重连中…" : "重启隧道"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={tunnelBusy || restartTBusy}
+              onClick={() => void restartT()}
+              title="远程重启 t.ps1：杀掉 dev/隧道并重新 build:web"
+            >
+              {restartTBusy ? "已排队重启…" : "重启 t.ps1"}
             </button>
           </div>
         </div>

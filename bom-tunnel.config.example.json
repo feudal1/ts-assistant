@@ -2,7 +2,7 @@
   "_comment_gistId": "在 https://gist.github.com 建一个公开 Gist,文件名 latest.json,内容 {\"url\":\"\"}。建好后浏览器地址栏 URL 里 /<gistID> 后面那段(32位 hex)就是 gistId。",
   "_comment_githubToken": "到 https://github.com/settings/tokens 生成 PAT (classic),只勾 gist 一个 scope。生成后只显示一次,务必复制保存。",
   "_comment_tunnelBackend": "可选: cpolar / ngrok / cloudflared / localhost.run。不填或仍写 mefrp/frp 时一律走 cpolar。",
-  "_comment_bomTargetPort": "隧道对准的本地端口。默认 5173(vite dev,未打包,走隧道慢)。若先跑 npm run publish:bom(生产构建+预览),改成 4173 会快很多。",
+  "_comment_bomTargetPort": "隧道对准的本地端口。默认 5173。公网 Host（cpolar 等）由 Vite 直接吐 dist-web 打包页；t.ps1 会后台跑 build:web。",
   "_comment_deviceId": "设备标识,用于 Gist 锁。可留空,脚本会自动根据机器名生成。",
   "_comment_cpolarExePath": "cpolar.exe 路径,留空则自动从 PATH 或同级目录查找。",
   "_comment_cpolarRegion": "cpolar 区域，一般 cn。",

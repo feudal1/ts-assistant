@@ -30,6 +30,10 @@ code-sync-relay.json
 tunnel-machine.enabled
 dev-stdout.log
 dev-stderr.log
+tunnel-serve.log
+restart-t.log
+restart-t.stdout.log
+restart-t.stderr.log
 
 # frp 客户端配置与可执行文件（含服务器 token/密钥）
 frpc.toml
