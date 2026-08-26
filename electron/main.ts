@@ -2052,18 +2052,18 @@ async function runGitCommitAndPush(
   // 用 `git add -A .` 而不是 `git add -A`:前者会先扫描 .gitignore 排除的目录并跳过,
   // 后者会扫描到被排除的目录然后报错(不管后面是否带 `!` 排除 pathspec)。
   // `.gitignore` 里已经列出了 my_typescript/dist-electron/、my_typescript/dist/、distribution/。
-  // push 前先 `git pull --rebase --autostash origin $branch`:如果远端有本地没有的新提交,
-  // 直接 push 会被拒(non-fast-forward,即 "hint: Updates were rejected …"),
-  // Gitee 上自然看不到新提交。rebase 会把刚 commit 的本地提交叠到远端之上,
-  // 双方改动不重叠时零冲突;有冲突则 abort 回滚,保留本地 commit 并报错由用户处理。
-  // `--autostash` 兜底工作区残留的未暂存改动(如 skip-worktree 文件):自动暂存 →
-  // rebase → 恢复,避免 "cannot pull with rebase: You have unstaged changes"。
-  // 仅当远端已存在同名分支时才 pull,首次 push 新分支时跳过(否则远端没有该分支,
-  // pull 会失败,反而挡掉首次创建)。
+  // push 前先 `git fetch` + `git rebase --autostash origin/$branch`:如果远端有本地
+  // 没有的新提交,直接 push 会被拒(non-fast-forward)。rebase 把刚 commit 的本地提交
+  // 叠到远端之上;双方改动不重叠时零冲突;有冲突则 abort 回滚,保留本地 commit。
+  // 不用 `git pull --rebase`:它按 FETCH_HEAD 选 rebase 目标,Cursor/VS Code 后台
+  // `git fetch` 会并发写入 FETCH_HEAD,偶发 `fatal: Cannot rebase onto multiple branches`。
+  // `git rebase origin/$branch` 只看远程跟踪分支,不受 FETCH_HEAD 污染。
+  // `--autostash` 兜底工作区残留的未暂存改动(如 skip-worktree 文件)。
+  // 仅当远端已存在同名分支时才 fetch/rebase,首次 push 新分支时跳过。
   const message = normalizeGitCommitMessage(commitMessage);
   const messageLiteral = `'${escapePowerShellSingleQuoted(message)}'`;
   const ps =
-    "$branch = (git symbolic-ref --short HEAD).Trim(); " +
+    "$branch = ([string](git symbolic-ref --quiet --short HEAD | Select-Object -First 1)).Trim(); " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
     "if ([string]::IsNullOrWhiteSpace($branch)) { Write-Error '当前不在任何 git 分支上（可能处于分离 HEAD 状态）'; exit 1 }; " +
     "git add -A .; " +
@@ -2084,7 +2084,9 @@ async function runGitCommitAndPush(
     "}; " +
     "git ls-remote --exit-code origin \"refs/heads/$branch\" > $null 2>&1; " +
     "if ($LASTEXITCODE -eq 0) { " +
-    "  git pull --rebase --autostash origin $branch; " +
+    "  git fetch origin $branch; " +
+    "  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
+    "  git rebase --autostash \"origin/$branch\"; " +
     "  if ($LASTEXITCODE -ne 0) { $pullExit = $LASTEXITCODE; git rebase --abort 2>$null; exit $pullExit }; " +
     "}; " +
     "git push -u origin $branch; " +
@@ -2434,21 +2436,33 @@ async function runGitPull(repoRoot: string): Promise<ShellRunResult> {
     };
   }
 
-  const pullResult = await runGit(["pull", "origin", branch], gitRoot);
-  if (!pullResult.ok) {
-    const detail = (pullResult.stderr || pullResult.stdout).trim();
+  const fetchResult = await runGit(["fetch", "origin", branch], gitRoot);
+  if (!fetchResult.ok) {
+    const detail = (fetchResult.stderr || fetchResult.stdout).trim();
     return {
       success: false,
       message: detail ? `git pull 失败：${detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
-      output: [pullResult.stdout, pullResult.stderr].filter(Boolean).join("\n") || undefined,
-      exitCode: typeof pullResult.code === "number" ? pullResult.code : 1,
+      output: [fetchResult.stdout, fetchResult.stderr].filter(Boolean).join("\n") || undefined,
+      exitCode: typeof fetchResult.code === "number" ? fetchResult.code : 1,
+    };
+  }
+
+  const rebaseResult = await runGit(["rebase", "--autostash", `origin/${branch}`], gitRoot);
+  if (!rebaseResult.ok) {
+    await runGit(["rebase", "--abort"], gitRoot);
+    const detail = (rebaseResult.stderr || rebaseResult.stdout).trim();
+    return {
+      success: false,
+      message: detail ? `git pull 失败：${detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
+      output: [fetchResult.stdout, fetchResult.stderr, rebaseResult.stdout, rebaseResult.stderr].filter(Boolean).join("\n") || undefined,
+      exitCode: typeof rebaseResult.code === "number" ? rebaseResult.code : 1,
     };
   }
 
   return {
     success: true,
     message: `git pull 已完成（${branch}）`,
-    output: [pullResult.stdout, pullResult.stderr].filter(Boolean).join("\n") || undefined,
+    output: [fetchResult.stdout, fetchResult.stderr, rebaseResult.stdout, rebaseResult.stderr].filter(Boolean).join("\n") || undefined,
   };
 }
 
