@@ -9,6 +9,7 @@ export type RootTab =
   | "benddimVisuals"
   | "mateAnnotation"
   | "topologyRegistry"
+  | "partFaceAnnotation"
   | "vectorLabels"
   | "dimensionChange"
   | "partVersionTree"
@@ -40,6 +41,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "benddimVisuals",
   "mateAnnotation",
   "topologyRegistry",
+  "partFaceAnnotation",
   "vectorLabels",
   "dimensionChange",
   "partVersionTree",
@@ -72,6 +74,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   benddimVisuals: "可视化",
   mateAnnotation: "配合模板",
   topologyRegistry: "拓扑零件库",
+  partFaceAnnotation: "零件面标注",
   vectorLabels: "向量标注库",
   dimensionChange: "尺寸变更规则",
   partVersionTree: "零件版本树",
@@ -149,6 +152,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
     tabs: [
       "yesterdayReview",
       "topologyRegistry",
+      "partFaceAnnotation",
       "vectorLabels",
       "dimensionChange",
       "knowledgeGraph",

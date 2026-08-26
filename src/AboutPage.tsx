@@ -20,14 +20,12 @@ type BomTunnelStatus = {
   ok?: boolean;
   state?: string;
   backend?: string;
-  tunnelId?: string;
-  mefrpcRunning?: boolean;
+  clientRunning?: boolean;
+  leftoverFrpPids?: number[];
   publicUrl?: string | null;
   redirectUrl?: string;
   assemblyBomPath?: string | null;
   gistUrl?: string | null;
-  onlineLocked?: boolean;
-  hasMefrpApiToken?: boolean;
   reconnecting?: boolean;
   logTail?: string;
   hint?: string;
@@ -77,7 +75,7 @@ function describeTunnelState(state?: string): string {
     case "up":
       return "已连接";
     case "online_locked":
-      return "被占用（隧道仍在线）";
+      return "未运行（旧状态）";
     case "starting_or_stuck":
       return "启动中 / 卡住";
     case "down_stale_url":
@@ -372,9 +370,9 @@ export default function AboutPage() {
               className="btn"
               disabled={tunnelBusy || !tunnelStatus?.configPresent}
               onClick={() => void reconnectTunnel()}
-              title="调用 bom-tunnel.ps1 --kick：强制下线后重连"
+              title="杀掉旧隧道进程后重新拉起 cpolar"
             >
-              {tunnelBusy ? "重连中…" : "强制下线并重连"}
+              {tunnelBusy ? "重连中…" : "重启隧道"}
             </button>
           </div>
         </div>
@@ -389,14 +387,14 @@ export default function AboutPage() {
                 {tunnelStatus?.backend ? (
                   <span className="about-muted"> · {tunnelStatus.backend}</span>
                 ) : null}
-                {tunnelStatus?.tunnelId ? (
-                  <span className="about-muted"> · id {tunnelStatus.tunnelId}</span>
-                ) : null}
-                {tunnelStatus?.mefrpcRunning ? (
-                  <span className="about-muted"> · mefrpc 运行中</span>
+                {tunnelStatus?.clientRunning ? (
+                  <span className="about-muted"> · 客户端运行中</span>
                 ) : (
-                  <span className="about-muted"> · mefrpc 未运行</span>
+                  <span className="about-muted"> · 客户端未运行</span>
                 )}
+                {tunnelStatus?.leftoverFrpPids && tunnelStatus.leftoverFrpPids.length > 0 ? (
+                  <span className="about-muted"> · 残留 frp PID {tunnelStatus.leftoverFrpPids.join(",")}</span>
+                ) : null}
               </td>
             </tr>
             <tr>
@@ -457,12 +455,6 @@ export default function AboutPage() {
               <th>说明</th>
               <td>
                 <div className="about-muted">{tunnelStatus?.hint ?? "需 chat-proxy 在线。"}</div>
-                {!tunnelStatus?.hasMefrpApiToken ? (
-                  <div className="about-muted" style={{ marginTop: 6 }}>
-                    未配置 <code>mefrpApiToken</code>（访问密钥）。若报「隧道当前在线」，kick
-                    可能失败，请填入后重试，或先到 ME Frp 网页强制下线。
-                  </div>
-                ) : null}
               </td>
             </tr>
             {tunnelStatus?.logTail ? (

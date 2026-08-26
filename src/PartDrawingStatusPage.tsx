@@ -241,9 +241,11 @@ export default function PartDrawingStatusPage() {
   const [rowActionBusy, setRowActionBusy] = useState(false);
   /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
   const [bulkExportKind, setBulkExportKind] = useState<
-    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_tube_step" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_sheet_quote" | "bom_paint" | "bom_part" | "merge_dwg" | "roller_bom"
+    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_tube_step" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_sheet_quote" | "bom_paint" | "bom_part" | "merge_dwg" | "roller_bom" | "pack_model"
   >(null);
   const [exportingAssemblyRecords, setExportingAssemblyRecords] = useState(false);
+  /** 打包模型：询问是否同时复制钣金/方管文件夹 */
+  const [packModelPrompt, setPackModelPrompt] = useState(false);
   /** 点击「有错误」时展示完整检查摘要 */
   const [checkErrorDetail, setCheckErrorDetail] = useState<{
     partName: string;
@@ -732,6 +734,78 @@ export default function PartDrawingStatusPage() {
         ? "已复制装配体所在文件夹路径到剪贴板，可在资源管理器地址栏粘贴打开"
         : "复制失败，请用 Electron 版打开本页以直接打开文件夹",
     );
+  }, [assemblyPath, showToast]);
+
+  const runPackModel = useCallback(async (copySheetAndTubeFolders: boolean) => {
+    if (!isSwBridgeAvailable()) {
+      showToast(
+        "无 SolidWorks 桥：请启动 SolidWorks 并加载插件（本机 HTTP 8789），或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
+      );
+      return;
+    }
+    const compressToZip = window.confirm(
+      "打包后是否压缩成 zip？\n\n确定 = 在装配体目录生成同名 zip（与打包文件夹并列）\n取消 = 只保留打包文件夹",
+    );
+    setPackModelPrompt(false);
+    setBulkExportKind("pack_model");
+    setBridgeHint(
+      copySheetAndTubeFolders
+        ? compressToZip
+          ? "正在打包模型、复制钣金/方管并压缩 zip…"
+          : "正在打包模型并复制钣金/方管文件夹…"
+        : compressToZip
+          ? "正在打包模型并压缩 zip…"
+          : "正在打包模型（单一文件夹）…",
+    );
+    try {
+      const res = await swBridgeRequest(
+        {
+          action: "pack_model",
+          copySheetAndTubeFolders,
+          compressToZip,
+          ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
+        },
+        { userInitiated: true },
+      );
+      if (!res.success) {
+        const failMsg = res.message || "打包模型失败";
+        setBridgeHint(failMsg);
+        showToast(failMsg, "error");
+        window.alert(`${failMsg}\n详情已写入插件日志。`);
+        return;
+      }
+      const dest = (res.packAndGoDestinationPath ?? "").replace(/[\\/]+$/, "");
+      const zipPath = (res.zipPath ?? "").trim();
+      const missing = Array.isArray(res.missingOutputFolders)
+        ? res.missingOutputFolders.map((n) => String(n ?? "").trim()).filter(Boolean)
+        : [];
+      setBridgeHint(res.message || "打包完成");
+      showToast(res.message || "打包完成", "success");
+      if (copySheetAndTubeFolders && missing.length > 0) {
+        const names = missing.map((n) => `「${n}」`).join("、");
+        window.alert(
+          `模型已打包。\n装配体目录下没有${names}文件夹，已跳过复制。\n详情已写入插件日志。`,
+        );
+      }
+      const openTarget = zipPath || dest;
+      if (openTarget) {
+        const api = getElectronApi();
+        if (isElectron() && api?.openPath) {
+          try {
+            await api.openPath(openTarget);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setBridgeHint(msg);
+      showToast(msg, "error");
+      window.alert(`${msg}\n详情已写入插件日志。`);
+    } finally {
+      setBulkExportKind(null);
+    }
   }, [assemblyPath, showToast]);
 
   /** 清除出图状态：插件侧删除最新快照 JSON 与当前装配体持久化项目、清空绑定装配体；之后在 SolidWorks 复制工程图（copyfile）不再把 DWG 额外复制到订单文件夹。 */
@@ -1577,6 +1651,14 @@ export default function PartDrawingStatusPage() {
           </button>
           <button
             type="button"
+            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
+            title="在当前装配体所在目录创建同名子文件夹，单一文件夹模式 Pack and Go；弹窗可选是否复制钣金/方管，以及是否压缩成 zip"
+            onClick={() => setPackModelPrompt(true)}
+          >
+            {bulkExportKind === "pack_model" ? "打包中…" : "打包模型"}
+          </button>
+          <button
+            type="button"
             onClick={() => void openAssemblyFolder()}
             disabled={loading || !assemblyPath.trim()}
             title={assemblyPath.trim() ? directoryOfAssemblyPath(assemblyPath.trim()) : undefined}
@@ -1940,6 +2022,63 @@ export default function PartDrawingStatusPage() {
         </div>
       ) : null}
       {toast ? <div className="toast">{toast}</div> : null}
+      {packModelPrompt ? (
+        <div
+          className="graph-image-modal"
+          onClick={() => {
+            if (bulkExportKind !== "pack_model") setPackModelPrompt(false);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pack-model-title"
+        >
+          <div
+            className="workflow-excel-preview-panel"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 480, maxWidth: "92vw" }}
+          >
+            <div className="workflow-excel-preview-header">
+              <div>
+                <div id="pack-model-title" style={{ fontWeight: 700 }}>
+                  打包模型
+                </div>
+                <div className="toolbar-muted" style={{ marginTop: 4 }}>
+                  将在装配体所在目录创建同名文件夹，并以单一文件夹模式打包。
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={bulkExportKind === "pack_model"}
+                onClick={() => setPackModelPrompt(false)}
+              >
+                取消
+              </button>
+            </div>
+            <p style={{ margin: "12px 0 16px", lineHeight: 1.5 }}>
+              是否把装配体文件夹内的「钣金」和「方管」目录一起复制到这个打包子文件夹？
+            </p>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={bulkExportKind === "pack_model"}
+                onClick={() => void runPackModel(false)}
+              >
+                仅打包模型
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={bulkExportKind === "pack_model"}
+                onClick={() => void runPackModel(true)}
+              >
+                打包并复制钣金/方管
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {changePreview ? (
         <div
           className="graph-image-modal"

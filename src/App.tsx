@@ -23,6 +23,7 @@ import CalculationCommandsPage from "./CalculationCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import TopologyRegistryPage from "./TopologyRegistryPage";
+import PartFaceAnnotationPage from "./PartFaceAnnotationPage";
 import VectorLabelsPage from "./VectorLabelsPage";
 import DimensionChangePage from "./DimensionChangePage";
 import WorkflowHallPage from "./WorkflowHallPage";
@@ -209,6 +210,8 @@ export default function App() {
       <MateAnnotationPage />
     ) : tab === "topologyRegistry" ? (
       <TopologyRegistryPage />
+    ) : tab === "partFaceAnnotation" ? (
+      <PartFaceAnnotationPage />
     ) : tab === "vectorLabels" ? (
       <VectorLabelsPage />
     ) : tab === "dimensionChange" ? (

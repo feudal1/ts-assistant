@@ -32,13 +32,18 @@
 | `list_commands` | 当前插件注册的全部命令（权威列表） |
 | `list_actions` | 机型/项目相关内置动作说明 |
 | `sample_assembly_mate_point_cloud_preview` | 当前装配体零件点云；`summaryOnly=true` 只返回点数/包围盒 |
+| `sample_part_face_point_cloud` | 当前零件各面三角网格 + 边环 + 已标注/拓扑召回名称；可选 `documentPath` |
+| `list_part_face_label_catalog` | 面名称类别（默认含轴承孔面/普通孔面/配合面/轴承轴面/外攻牙面/内攻牙面及各类公差）和已标注零件 |
+| `add_part_face_label_category` / `delete_part_face_label_category` | 增删面名称类别；删除会清掉该名称的面标注 |
+| `set_part_face_category_tolerance` | 为面名称类别设置上下偏差（`faceLabel` + `upperDev`/`lowerDev`，单位 mm；两边空则清除）。`new_drw_cnc` 标注该类面时写入工程图尺寸上下公差 |
+| `label_part_face` | 把选中面名称写入 `topology_labels.db`（`faceIndex` + `faceLabel` 如 轴承孔面；可选 `bodyName`） |
 | `list_tools` | MCP 风格列表（含 `sw_cmd_{Id}`） |
 | `execute_command` | `commandName` = `name` 或 `localizedName` |
 | `call_tool` | `toolName` + `arguments`（插件侧 MCP） |
 | `invoke_action` | `actionName` 为结构化动作或命令名 |
 | `query_plugin_logs` | 查 `plugin_logs.db`（`keyword`/`search`、`recordId`、`summaryOnly`、`limit`；别名 `list_plugin_logs`）。`register_mate_annotation` 等过程日志不进对话窗口，用本动作查。 |
 
-结构化动作示例：`create_variant`、`capture_assembly_equations`、`list_current_variant_equations`、`update_current_variant_equation`、`get_work_projects_xml`、`set_work_projects_xml`、`get_bound_assembly`、`set_bound_assembly`、`list_assembly_part_file_paths`（列出装配体各零件 SLDPRT 与同级 SLDDRW 路径，可选 `keyword` 过滤零件名）、`mark_painted_part`（单件标注喷漆：向量库 + 文档「喷漆颜色」，`documentPath`、`paintColor`）、`mark_painted_parts_batch`（批量：按 `keyword` 过滤子装配体名 + `paintColor`，默认 `onlySubAssemblies=true`）、`assembly_part_by_name`（按 `partName`/`keyword` 查询或标注喷漆件；无 `paintColor` 查询，有则标注）、`list_part_equations`、`apply_part_equation`（改零件全局变量方程式，支持 `equationDelta`）、`lookup_type4_deduction`（查 Type=4 板厚→扣除表，`thicknessMm` 如 2.75→4.6；省略返回完整表）、`calc_fixed_beam_mount_hole_length`（固定梁实际长度，中心距默认 95 mm，可传 `centerDistanceMm`；11 齿 65–中心距、14 齿 75–中心距；`designLengthMm`；返回长度 + 离边=调整量÷2）、`apply_fixed_beam_equations`（按 11 齿规则计算并写入固定梁零件方程式：总长、离边、孔数=段数+1、中心距；`designLengthMm` + `keyword`/`documentPath`）、`apply_power_roller_line_equations`（动力滚筒线整体改：固定梁+链条护板 11 齿规则 + 拉杆方管「拉杆总长」= 设计总长 − (离边+中心距+81.25)×2，离边来自 11 齿计算；`designLengthMm` + `centerDistanceMm` 必填）。
+结构化动作示例：`create_variant`、`capture_assembly_equations`、`list_current_variant_equations`、`update_current_variant_equation`、`get_work_projects_xml`、`set_work_projects_xml`、`get_bound_assembly`、`set_bound_assembly`、`list_assembly_part_file_paths`（列出装配体各零件 SLDPRT 与同级 SLDDRW 路径，可选 `keyword` 过滤零件名）、`mark_painted_part`（单件标注喷漆：向量库 + 文档「喷漆颜色」，`documentPath`、`paintColor`）、`mark_painted_parts_batch`（批量：按 `keyword` 过滤子装配体名 + `paintColor`，默认 `onlySubAssemblies=true`）、`assembly_part_by_name`（按 `partName`/`keyword` 查询或标注喷漆件；无 `paintColor` 查询，有则标注）、`list_part_equations`、`apply_part_equation`（改零件全局变量方程式，支持 `equationDelta`）、`lookup_type4_deduction`（查 Type=4 板厚→扣除表，`thicknessMm` 如 2.75→4.6；省略返回完整表）、`calc_fixed_beam_mount_hole_length`（固定梁实际长度，中心距默认 95 mm，可传 `centerDistanceMm`；11 齿 65–中心距、14 齿 75–中心距；`designLengthMm`；返回长度 + 离边=调整量÷2）、`apply_fixed_beam_equations`（按 11 齿规则计算并写入固定梁零件方程式：总长、离边、孔数=段数+1、中心距；`designLengthMm` + `keyword`/`documentPath`）、`apply_power_roller_line_equations`（动力滚筒线整体改：固定梁+链条护板 11 齿规则 + 拉杆方管「拉杆总长」= 设计总长 − (离边+中心距+81.25)×2，离边来自 11 齿计算；`designLengthMm` + `centerDistanceMm` 必填）、`pack_model`（装配体同名子文件夹 + 单一文件夹 Pack and Go；`copySheetAndTubeFolders=true` 复制同级钣金/方管）。
 
 **缺 action 时**：允许在 `CommandBridgeServer.cs` + `share/src` 新增桥接方法；改完后用 `.vscode/scripts/reload-sw-plugin.ps1` 重载（不必重启 SW），详见 `.cursor/rules/solidworks-plugin-bridge.mdc`「开发重载」。
 

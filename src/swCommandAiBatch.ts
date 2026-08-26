@@ -1,4 +1,3 @@
-import { appendSwChatLine } from "./aiChatShared";
 import { getElectronApi } from "./electronApi";
 
 /**
@@ -62,28 +61,15 @@ export const SW_CHAT_HISTORY_EXTERNAL_SYNC = "sw-chat-history-external-sync";
 /** 兼容旧调用；已无实际操作。 */
 export async function flushSwCommandAiBatch(): Promise<void> {}
 
-/** 不写入 AI 对话窗口的命令（纯本地 UI / 过程日志已入 plugin_logs.db；与插件 C# EnqueueToolbarName 过滤保持一致）。 */
-const SW_CHAT_WINDOW_SUPPRESSED_COMMANDS = new Set([
-  "open_part_folder_menu",
-  "opendwg",
-  "sw_cmd_1006",
-  "new_drw_menu",
-  "register_mate_annotation",
-  "register_mate_annotations",
-  "register_all_mate_annotations",
-  "标注配合",
-  "sw_cmd_1059",
-  "query_plugin_logs",
-  "list_plugin_logs",
+const FRONTEND_SIDE_EFFECT_COMMANDS = new Set([
+  "refresh_model_and_workflow",
+  "refresh_part_drawing_status",
+  "asm2newdrw",
+  "part_drawing_bulk_drw2dwg",
 ]);
 
-function isSuppressedFromAiChatWindow(name: string): boolean {
-  const base = String(name).split("|")[0].trim().toLowerCase();
-  return SW_CHAT_WINDOW_SUPPRESSED_COMMANDS.has(base);
-}
-
 /**
- * 启动 SolidWorks 工具栏消息轮询：定期 drain HTTP 队列并写入 AI 对话缓存。
+ * 启动 SolidWorks 工具栏队列轮询：drain 后只派发出图进度事件，不再写入 AI 对话。
  * 应在应用根组件 mount 时调用一次。
  */
 export function ensureSwCommandAiBatchSchedulerStarted(): void {
@@ -95,24 +81,13 @@ export function ensureSwCommandAiBatchSchedulerStarted(): void {
     try {
       const names = await pullToolbarQueueFromProxy();
       for (const n of names) {
-        const baseName = n.split("|")[0];
-        if (isSuppressedFromAiChatWindow(baseName)) {
+        const baseName = n.split("|")[0].trim().toLowerCase();
+        if (!FRONTEND_SIDE_EFFECT_COMMANDS.has(baseName)) {
           continue;
         }
-        if (
-          baseName === "refresh_model_and_workflow" ||
-          baseName === "refresh_part_drawing_status" ||
-          baseName === "asm2newdrw" ||
-          baseName === "part_drawing_bulk_drw2dwg"
-        ) {
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent(SW_TOOLBAR_REFRESH_MODEL, { detail: n }),
-            );
-          }
-          continue;
-        }
-        await appendSwChatLine("[SolidWorks 插件]", n);
+        window.dispatchEvent(
+          new CustomEvent(SW_TOOLBAR_REFRESH_MODEL, { detail: n }),
+        );
       }
     } catch (e) {
       console.error("[swToolbarChatPoller] tick failed", e);

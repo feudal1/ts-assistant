@@ -4,7 +4,7 @@ $ErrorActionPreference = "Continue"
 # ============================================================================
 # BOM 公网隧道守护进程
 # ----------------------------------------------------------------------------
-# 每 15 秒检查当前配置的隧道后端进程(mefrpc / frpc / cloudflared / ngrok / ssh)是否在跑；
+# 每 15 秒检查当前配置的隧道后端进程(cpolar / cloudflared / ngrok / ssh)是否在跑；
 # 若发现挂了，就重新调用 bom-tunnel.ps1，由它处理「杀 stale 隧道 + 拉新隧道 +
 # 取新 URL + 同步 Gist」完整流程。
 #
@@ -72,22 +72,11 @@ function Test-NgrokConfigured {
     return $false
 }
 
-function Test-FrpcAvailable {
-    $local = Join-Path -Path $PSScriptRoot -ChildPath "frpc.exe"
+function Test-CpolarAvailable {
+    $local = Join-Path -Path $PSScriptRoot -ChildPath "cpolar.exe"
     if (Test-Path -LiteralPath $local) { return $true }
     try {
-        $cmd = Get-Command "frpc.exe" -ErrorAction SilentlyContinue
-        return [bool]$cmd
-    } catch { return $false }
-}
-
-function Test-MefrpAvailable {
-    $local = Join-Path -Path $PSScriptRoot -ChildPath "mefrpc.exe"
-    if (Test-Path -LiteralPath $local) { return $true }
-    $parent = Join-Path -Path (Split-Path -Parent $PSScriptRoot) -ChildPath "mefrpc.exe"
-    if (Test-Path -LiteralPath $parent) { return $true }
-    try {
-        $cmd = Get-Command "mefrpc.exe" -ErrorAction SilentlyContinue
+        $cmd = Get-Command "cpolar.exe" -ErrorAction SilentlyContinue
         return [bool]$cmd
     } catch { return $false }
 }
@@ -171,23 +160,23 @@ function Sync-GistLock {
 
 function Get-ExpectedBackend {
     $configPath = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.config.json"
-    if (-not (Test-Path -LiteralPath $configPath)) { return "cloudflared" }
+    if (-not (Test-Path -LiteralPath $configPath)) { return "cpolar" }
     try {
         $cfg = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
         $backend = Get-ConfigString -Config $cfg -Name "tunnelBackend"
-        if ($backend -in @("mefrp", "frp", "cpolar", "ngrok", "cloudflared", "localhost.run")) { return $backend }
-        # 未指定 backend 时的自动优先级: mefrp > frp > ngrok > cloudflared
-        if (Test-MefrpAvailable -and (Get-ConfigString -Config $cfg -Name "mefrpToken") -and (Get-ConfigString -Config $cfg -Name "mefrpTunnelId")) { return "mefrp" }
-        if (Test-FrpcAvailable) { return "frp" }
+        if ($backend -in @("mefrp", "frp", "")) { $backend = "cpolar" }
+        if ($backend -in @("cpolar", "ngrok", "cloudflared", "localhost.run")) { return $backend }
+        # 未指定或已停用的 mefrp/frp：优先 cpolar
+        if (Test-CpolarAvailable) { return "cpolar" }
         $hasToken = [bool](Get-ConfigString -Config $cfg -Name "ngrokAuthToken")
         if (($hasToken -or (Test-NgrokConfigured))) {
             $ngrok = Get-Command "ngrok.exe" -ErrorAction SilentlyContinue
             $localNgrok = Join-Path -Path $PSScriptRoot -ChildPath "ngrok.exe"
             if ($ngrok -or (Test-Path -LiteralPath $localNgrok)) { return "ngrok" }
         }
-        return "cloudflared"
+        return "cpolar"
     } catch {
-        return "cloudflared"
+        return "cpolar"
     }
 }
 
@@ -228,12 +217,11 @@ while ($true) {
             $tunnelDisabledLogged = $false
         }
         $procName = switch ($backend) {
-            "mefrp" { "mefrpc" }
-            "frp" { "frpc" }
             "cpolar" { "cpolar" }
             "ngrok" { "ngrok" }
             "localhost.run" { "ssh" }
-            default { "cloudflared" }
+            "cloudflared" { "cloudflared" }
+            default { "cpolar" }
         }
 
         # 每 2 分钟刷新一次 Gist lock,告诉其他设备本设备仍在活跃

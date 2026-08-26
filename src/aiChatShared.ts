@@ -269,9 +269,7 @@ export function parseChatMessagesFromCache(raw: string | null): ChatMessage[] {
         typeof (m as ChatMessage).content === "string" &&
         !(
           (m as ChatMessage).role === "sw" &&
-          /^\[SolidWorks 插件\]\s*new_drw_menu(?:\||\s|$)/i.test(
-            (m as ChatMessage).content.trim(),
-          )
+          /^\[SolidWorks 插件\]/i.test((m as ChatMessage).content.trim())
         ),
     );
   } catch {
@@ -290,26 +288,8 @@ export async function saveChatMessagesToCache(messages: ChatMessage[]): Promise<
 
 export type SwChatLinePrefix = "[SolidWorks 插件]";
 
+/** 已停用：插件命令不再写入 AI 对话窗口。 */
 export async function appendSwChatLine(
-  prefix: SwChatLinePrefix,
-  commandDisplayName: string,
-): Promise<void> {
-  const name = commandDisplayName.trim();
-  if (!name) return;
-  if (/^new_drw_menu(?:\||\s|$)/i.test(name)) return;
-  const content = `${prefix} ${name}`.trim();
-  const prev = await loadChatMessagesFromCache();
-  const next: ChatMessage[] = [
-    ...prev,
-    {
-      id: `${Date.now()}-sw-${Math.random().toString(36).slice(2, 10)}`,
-      role: "sw",
-      content,
-      createdAt: Date.now(),
-    },
-  ];
-  await saveChatMessagesToCache(next);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(SW_CHAT_PERSISTENCE_UPDATED));
-  }
-}
+  _prefix: SwChatLinePrefix,
+  _commandDisplayName: string,
+): Promise<void> {}

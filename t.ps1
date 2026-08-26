@@ -177,7 +177,7 @@ function Stop-PreviousStack {
         }
     }
 
-    foreach ($name in @('mefrpc', 'frpc', 'cloudflared', 'ngrok')) {
+    foreach ($name in @('cpolar', 'mefrpc', 'frpc', 'cloudflared', 'ngrok')) {
         Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object {
             Stop-PidSafe -ProcessId $_.Id -Label $name
         }
@@ -315,7 +315,7 @@ for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
 }
 
 # ----------------------------------------------------------------------------
-# 隧道守护(独立 PowerShell 进程跑,关掉此窗口不影响): frpc / cloudflared 死了自动
+# 隧道守护(独立 PowerShell 进程跑,关掉此窗口不影响): cpolar / cloudflared 死了自动
 # 重新调 bom-tunnel.ps1,完整走完「杀 stale + 拉新 + 抓 URL + 写 Gist」。
 # ----------------------------------------------------------------------------
 # 注意：不要把 RedirectStandardOutput 指到 bom-tunnel-watcher.log —— watcher 自己
