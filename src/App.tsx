@@ -12,6 +12,8 @@ import DrawingTolerancePage from "./DrawingTolerancePage";
 import BenddimVisualsPage from "./BenddimVisualsPage";
 import OrderPage from "./OrderPage";
 import PartInventoryPage from "./PartInventoryPage";
+import ManualMaterialPrepPage from "./ManualMaterialPrepPage";
+import MaterialPrepCalcPage from "./MaterialPrepCalcPage";
 import PartVersionTreePage from "./PartVersionTreePage";
 import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
 import PythonCommandsPage from "./PythonCommandsPage";
@@ -32,7 +34,20 @@ import ModelingWorkflowPage from "./ModelingWorkflowPage";
 import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
 import DeepSeekSettingsPage from "./DeepSeekSettingsPage";
-import { parseRootTabFromUrl, type RootTab } from "./rootTabs";
+import {
+  isRootTab,
+  parseRootTabFromUrl,
+  ROOT_TAB_LABELS,
+  ROOT_TAB_SELECT_EVENT,
+  type RootTab,
+} from "./rootTabs";
+import {
+  APP_DISPLAY_NAME,
+  fetchAccessInfo,
+  formatCodeVersionShort,
+  joinWindowTitle,
+  type GitCodeVersion,
+} from "./aboutAccessInfo";
 import RootTabLabel from "./RootTabLabel";
 import RootNavTabs from "./RootNavTabs";
 import { useRootTabDragPopout } from "./useRootTabDragPopout";
@@ -75,11 +90,41 @@ export default function App() {
     }
   });
   const [logPanelWidth, setLogPanelWidth] = useState(360);
+  const [codeVersion, setCodeVersion] = useState<GitCodeVersion | null>(null);
   const logResizeRef = useRef<{ startX: number; startW: number } | null>(null);
   const drag = useRootTabDragPopout();
   const { ghost } = drag;
+  const codeVersionShort = formatCodeVersionShort(codeVersion);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchAccessInfo().then((info) => {
+      if (!cancelled) setCodeVersion(info?.codeVersion ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (detachedLayout) return;
+    document.title = joinWindowTitle(
+      APP_DISPLAY_NAME,
+      codeVersionShort,
+      ROOT_TAB_LABELS[tab],
+    );
+  }, [detachedLayout, codeVersionShort, tab]);
 
   const selectTab = useCallback((next: RootTab) => setTab(next), []);
+
+  useEffect(() => {
+    const onSelect = (event: Event) => {
+      const id = (event as CustomEvent).detail;
+      if (typeof id === "string" && isRootTab(id)) setTab(id);
+    };
+    window.addEventListener(ROOT_TAB_SELECT_EVENT, onSelect);
+    return () => window.removeEventListener(ROOT_TAB_SELECT_EVENT, onSelect);
+  }, []);
 
   const blurFocusedRootTab = useCallback(() => {
     const active = document.activeElement;
@@ -233,6 +278,10 @@ export default function App() {
       <OrderPage />
     ) : tab === "partInventory" ? (
       <PartInventoryPage />
+    ) : tab === "manualMaterialPrep" ? (
+      <ManualMaterialPrepPage />
+    ) : tab === "materialPrepCalc" ? (
+      <MaterialPrepCalcPage />
     ) : tab === "swCommands" ? (
       <SolidWorksCommandsPage />
     ) : tab === "pythonCommands" ? (
@@ -257,7 +306,7 @@ export default function App() {
 
   if (detachedLayout) {
     return (
-      <DetachedFloatingShell tab={tab}>
+      <DetachedFloatingShell tab={tab} codeVersion={codeVersion}>
         <main className={tabMainClass}>{tabContent}</main>
       </DetachedFloatingShell>
     );

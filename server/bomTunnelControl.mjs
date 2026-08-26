@@ -297,17 +297,20 @@ function tPs1Path(projectRoot) {
 /**
  * 远程重启一体化入口：detached 拉起 restart-t-kick.ps1（先等 2 秒再跑 t.ps1）。
  * 必须 detached：t.ps1 会杀掉 chat-proxy（本进程），子进程若不脱离会被一起干掉。
+ * gitPull: 先 git pull --rebase --autostash，失败则中止、不杀现有服务。
  */
-export function spawnRestartTPs1(projectRoot) {
+export function spawnRestartTPs1(projectRoot, options = {}) {
   if (process.platform !== "win32") {
     throw new Error("重启 t.ps1 仅支持 Windows");
   }
+  const gitPull = Boolean(options.gitPull);
   const now = Date.now();
   if (now < restartTInFlightUntil) {
     return {
       ok: true,
       accepted: true,
       alreadyQueued: true,
+      gitPull,
       pid: null,
       delaySeconds: 2,
     };
@@ -322,22 +325,22 @@ export function spawnRestartTPs1(projectRoot) {
     throw new Error(`找不到 ${kick}`);
   }
 
-  const child = spawn(
-    "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", kick],
-    {
-      cwd: projectRoot,
-      windowsHide: true,
-      detached: true,
-      stdio: "ignore",
-    },
-  );
+  const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", kick];
+  if (gitPull) args.push("-GitPull");
+
+  const child = spawn("powershell.exe", args, {
+    cwd: projectRoot,
+    windowsHide: true,
+    detached: true,
+    stdio: "ignore",
+  });
   child.unref();
   restartTInFlightUntil = now + 60_000;
   return {
     ok: true,
     accepted: true,
     alreadyQueued: false,
+    gitPull,
     pid: child.pid ?? null,
     delaySeconds: 2,
   };

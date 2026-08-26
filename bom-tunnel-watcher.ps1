@@ -190,9 +190,11 @@ $deviceId = if ($cfg) { Get-DeviceId -Config $cfg } else { $null }
 $gistId = if ($cfg) { Get-ConfigString -Config $cfg -Name "gistId" } else { $null }
 $githubToken = if ($cfg) { Get-ConfigString -Config $cfg -Name "githubToken" } else { $null }
 $apiHeaders = if ($githubToken) { Get-GistApiHeaders -Token $githubToken } else { $null }
-$lockHeartbeatSec = 120
+$lockHeartbeatSec = 180
 $lastLockHeartbeat = [DateTime]::MinValue
 $lastCpolarSync = [DateTime]::MinValue
+$lastSyncedPublicUrl = ""
+$gistPatchBackoffUntil = [DateTime]::MinValue
 $tunnelDisabledLogged = $false
 
 while ($true) {
@@ -225,22 +227,33 @@ while ($true) {
             default { "cpolar" }
         }
 
-        # 每 2 分钟刷新一次 Gist lock,告诉其他设备本设备仍在活跃
-        $shouldHeartbeat = [bool]$apiHeaders -and [bool]$gistId -and [bool]$deviceId
-        $secondsSinceLastHeartbeat = ([DateTime]::UtcNow - $lastLockHeartbeat).TotalSeconds
+        $nowUtc = [DateTime]::UtcNow
+        $gistPatchAllowed = $nowUtc -ge $gistPatchBackoffUntil
+
+        # 每 3 分钟刷新一次 Gist lock；失败也记时间，避免 15 秒一轮狂打 PATCH 打满额度
+        $shouldHeartbeat = [bool]$apiHeaders -and [bool]$gistId -and [bool]$deviceId -and $gistPatchAllowed
+        $secondsSinceLastHeartbeat = ($nowUtc - $lastLockHeartbeat).TotalSeconds
         $heartbeatDue = $secondsSinceLastHeartbeat -ge $lockHeartbeatSec
         if ($shouldHeartbeat -and $heartbeatDue) {
             try {
                 $lock = Get-GistLock -GistId $gistId -Headers $apiHeaders
                 if (Test-GistLockHeldByOther -Lock $lock -DeviceId $deviceId -TtlSeconds 300) {
                     Write-WatcherLog "WARNING: Gist lock held by other device '$($lock.deviceId)', this watcher should not be active."
+                    $lastLockHeartbeat = $nowUtc
                 } else {
                     $payload = Build-GistLockPayload -Backend $backend -DeviceId $deviceId
                     $null = Sync-GistLock -GistId $gistId -Headers $apiHeaders -Payload $payload
-                    $lastLockHeartbeat = [DateTime]::UtcNow
+                    $lastLockHeartbeat = $nowUtc
                 }
             } catch {
-                Write-WatcherLog "lock heartbeat failed: $($_.Exception.Message)"
+                $lastLockHeartbeat = $nowUtc
+                $err = [string]$_.Exception.Message
+                if ($err -match "403") {
+                    $gistPatchBackoffUntil = $nowUtc.AddMinutes(20)
+                    Write-WatcherLog "lock heartbeat 403，暂停 Gist 写入 20 分钟（多半是每小时 100 次额度用尽）: $err"
+                } else {
+                    Write-WatcherLog "lock heartbeat failed: $err"
+                }
             }
         }
 
@@ -276,14 +289,29 @@ while ($true) {
         }
         if ($alive) {
             if ($backend -eq "cpolar" -and $tunnelEnabled) {
+                $liveUrl = $null
+                try {
+                    $insp = Invoke-WebRequest -Uri "http://127.0.0.1:4040/api/tunnels" -UseBasicParsing -TimeoutSec 2
+                    $json = $insp.Content | ConvertFrom-Json
+                    foreach ($t in @($json.tunnels)) {
+                        $u = [string]$t.public_url
+                        if ($u -like "https://*") { $liveUrl = $u; break }
+                    }
+                } catch {}
+                $urlChanged = [bool]$liveUrl -and ($liveUrl -ne $lastSyncedPublicUrl)
                 $secondsSinceSync = ([DateTime]::UtcNow - $lastCpolarSync).TotalSeconds
-                if ($secondsSinceSync -ge 30) {
+                if ($urlChanged -or ($secondsSinceSync -ge 600 -and $gistPatchAllowed)) {
                     try {
-                        Write-WatcherLog "cpolar already up, syncing 4040 URL to Gist"
+                        if ($urlChanged) {
+                            Write-WatcherLog "cpolar URL 变为 $liveUrl，同步到 Gist"
+                        } else {
+                            Write-WatcherLog "cpolar 定时对账 Gist"
+                        }
                         $sp = Start-Process -FilePath "powershell.exe" `
                             -ArgumentList @("-NoProfile","-ExecutionPolicy","Bypass","-File",$restartPs1,"--sync-only") `
                             -WorkingDirectory $PSScriptRoot -Wait -PassThru -NoNewWindow
                         Write-WatcherLog "  sync-only exit=$($sp.ExitCode)"
+                        if ($liveUrl) { $lastSyncedPublicUrl = $liveUrl }
                     } catch {
                         Write-WatcherLog "  sync-only failed: $($_.Exception.Message)"
                     }

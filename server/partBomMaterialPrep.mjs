@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { syncAssemblyBomFromExcel } from "./assemblyBomDb.mjs";
+import { listManualPrepItems } from "./manualMaterialPrepDb.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -318,6 +319,26 @@ function pathLeafName(fullPath) {
   const t = String(fullPath ?? "").replace(/[/\\]+$/, "");
   const parts = t.split(/[/\\]/);
   return parts[parts.length - 1] ?? "";
+}
+
+function stripCadExt(name) {
+  return String(name ?? "")
+    .trim()
+    .replace(/\.(sldprt|sldasm|prt|asm)$/i, "");
+}
+
+function mostFrequentNumber(nums) {
+  const counts = new Map();
+  for (const n of nums) counts.set(n, (counts.get(n) || 0) + 1);
+  let best = nums[0] || 0;
+  let bestC = 0;
+  for (const [n, c] of counts) {
+    if (c > bestC || (c === bestC && n < best)) {
+      best = n;
+      bestC = c;
+    }
+  }
+  return best;
 }
 
 function resolveOrderFolderFromPath(fullPath) {
@@ -1150,6 +1171,431 @@ export async function aggregateIncompleteMachineCatalog(options = {}) {
       dbPath: opened.dbPath,
       incompleteExportCount: 0,
       rows: [],
+    };
+  } finally {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
+ * 手动备料：按零件名反查整机 BOM（喷漆单位零件BOM 的 section_name）。
+ * 含已完成表；不限订单路径。目录页排除。无分段时回退为装配体名。
+ */
+export async function lookupPartBomMachinesForPart(partName) {
+  const rawName = String(partName ?? "").trim();
+  const normalized = stripCadExt(rawName);
+  if (!normalized) {
+    return {
+      success: false,
+      message: "缺少零件名称",
+      partName: rawName,
+      matchedPartNames: [],
+      machines: [],
+    };
+  }
+  const opened = await openWorkflowDb();
+  if (!opened.db) {
+    return {
+      success: true,
+      message: "整机 BOM 数据库尚不存在",
+      dbPath: opened.dbPath,
+      partName: rawName,
+      matchedPartNames: [],
+      machines: [],
+    };
+  }
+  const db = opened.db;
+  try {
+    const hasSection = tableColumnExists(db, "bom_export_items", "section_name");
+    const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
+    const nameKey = normalized.toLowerCase().replace(/'/g, "''");
+    const sectionSelect = hasSection
+      ? "COALESCE(NULLIF(TRIM(i.section_name), ''), '')"
+      : "''";
+    const sectionFilter = hasSection
+      ? "AND TRIM(COALESCE(i.section_name, '')) != '目录'"
+      : "";
+
+    const detail = db.exec(
+      `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
+              i.part_name, i.category_group, i.quantity, ${sectionSelect} AS section_name,
+              COALESCE(TRIM(i.dimension), '') AS dimension
+       FROM bom_export_items i
+       INNER JOIN bom_exports e ON e.id = i.export_id
+       WHERE lower(e.export_type) = lower('${typeKey}')
+         ${sectionFilter}
+         AND (
+           LOWER(TRIM(i.part_name)) = '${nameKey}'
+           OR LOWER(TRIM(i.part_name)) = '${nameKey}.sldprt'
+           OR LOWER(TRIM(i.part_name)) = '${nameKey}.sldasm'
+         )
+       ORDER BY section_name COLLATE NOCASE, e.id`,
+    );
+
+    const matchedNames = new Set();
+    /** @type {Map<string, any>} */
+    const agg = new Map();
+    if (detail.length) {
+      for (const row of detail[0].values) {
+        const exportId = Number(row[0] ?? 0);
+        const assemblyPath = String(row[1] ?? "");
+        const assemblyDisplayName =
+          String(row[2] ?? "").trim() || pathLeafName(assemblyPath).replace(/\.sldasm$/i, "");
+        const excelPath = String(row[3] ?? "");
+        const itemPartName = String(row[4] ?? "").trim();
+        const categoryGroup = String(row[5] ?? "").trim();
+        const quantity = Number(row[6] ?? 0) || 0;
+        const sectionName = String(row[7] ?? "").trim();
+        const dimension = String(row[8] ?? "").trim();
+        if (!itemPartName || quantity <= 0) continue;
+        if (stripCadExt(itemPartName).toLowerCase() !== normalized.toLowerCase()) continue;
+        matchedNames.add(itemPartName);
+
+        const machineName =
+          sectionName && sectionName !== "全部" ? sectionName : assemblyDisplayName || "未分段";
+        if (!machineName) continue;
+
+        const order = orderFolderMeta(assemblyPath, excelPath);
+        const key = machineName.toLowerCase();
+        let bucket = agg.get(key);
+        if (!bucket) {
+          bucket = {
+            machineName,
+            categoryGroup,
+            _qtys: [],
+            _dims: new Set(),
+            sources: [],
+          };
+          agg.set(key, bucket);
+        }
+        if (categoryGroup && !bucket.categoryGroup) bucket.categoryGroup = categoryGroup;
+        bucket._qtys.push(quantity);
+        if (dimension) bucket._dims.add(dimension);
+        const existingSrc = bucket.sources.find(
+          (s) =>
+            s.exportId === exportId &&
+            String(s.sectionName).toLowerCase() === (sectionName || machineName).toLowerCase(),
+        );
+        if (existingSrc) {
+          existingSrc.quantity += quantity;
+        } else {
+          bucket.sources.push({
+            exportId,
+            assemblyPath,
+            assemblyDisplayName,
+            excelPath,
+            sectionName: sectionName || machineName,
+            quantity,
+            orderFolder: order.orderFolder,
+            orderFolderName: order.orderFolderName,
+          });
+        }
+      }
+    }
+
+    const machines = [...agg.values()].map((row) => {
+      const qtys = row._qtys;
+      const quantityPerMachine = mostFrequentNumber(qtys);
+      return {
+        machineName: row.machineName,
+        quantityPerMachine,
+        quantityMin: qtys.length ? Math.min(...qtys) : 0,
+        quantityMax: qtys.length ? Math.max(...qtys) : 0,
+        categoryGroup: row.categoryGroup || "",
+        dimension: [...row._dims].sort(compareSpecDimension).join(" / "),
+        sourceCount: row.sources.length,
+        sources: row.sources.sort(
+          (a, b) =>
+            String(a.orderFolderName || "").localeCompare(String(b.orderFolderName || ""), "zh-CN") ||
+            String(a.assemblyDisplayName).localeCompare(String(b.assemblyDisplayName), "zh-CN"),
+        ),
+      };
+    });
+    machines.sort((a, b) =>
+      String(a.machineName).localeCompare(String(b.machineName), "zh-CN"),
+    );
+
+    const matchedPartNames = [...matchedNames];
+    return {
+      success: true,
+      message: machines.length
+        ? `在 ${machines.length} 种整机 BOM 中找到「${rawName}」`
+        : `整机 BOM 中未找到零件「${rawName}」`,
+      dbPath: opened.dbPath,
+      partName: rawName,
+      matchedPartNames,
+      machines,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+      dbPath: opened.dbPath,
+      partName: rawName,
+      matchedPartNames: [],
+      machines: [],
+    };
+  } finally {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function partMatchKey(name) {
+  return stripCadExt(name).toLowerCase();
+}
+
+function prepQuantityFor(stock, partName) {
+  const hit = stock.get(partMatchKey(partName));
+  return hit ? hit.quantity : 0;
+}
+
+/**
+ * 手动备料 × 整机 BOM：每种整机独立计算「当前备料能做几台」（向下取整，不够为 0），
+ * 以及按目标台数还差哪些零件、差几个。
+ * 可做台数互斥：同一批零件不能同时计入多种整机。
+ */
+export async function computeManualPrepMachineCapacity(options = {}) {
+  const keyword = String(options.keyword ?? "").trim().toLowerCase();
+  const machineNameFilter = String(options.machineName ?? "").trim();
+  const targetUnits = Math.max(1, Math.floor(Number(options.targetUnits) || 1));
+  const includeAllParts = options.includeAllParts !== false;
+
+  const prep = await listManualPrepItems();
+  /** @type {Map<string, { partName: string, quantity: number }>} */
+  const stock = new Map();
+  for (const it of prep.items || []) {
+    const key = partMatchKey(it.partName);
+    if (!key) continue;
+    const prev = stock.get(key);
+    if (prev) prev.quantity += Number(it.quantity) || 0;
+    else stock.set(key, { partName: it.partName, quantity: Number(it.quantity) || 0 });
+  }
+
+  const opened = await openWorkflowDb();
+  if (!opened.db) {
+    return {
+      success: true,
+      message: "整机 BOM 数据库尚不存在",
+      dbPath: opened.dbPath,
+      prepDbPath: prep.dbPath || "",
+      prepItemCount: stock.size,
+      targetUnits,
+      makeableMachineCount: 0,
+      makeableUnitTotal: 0,
+      machines: [],
+    };
+  }
+
+  const db = opened.db;
+  try {
+    const hasSection = tableColumnExists(db, "bom_export_items", "section_name");
+    const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
+    const sectionSelect = hasSection
+      ? "COALESCE(NULLIF(TRIM(i.section_name), ''), '')"
+      : "''";
+    const sectionFilter = hasSection
+      ? "AND TRIM(COALESCE(i.section_name, '')) != '目录'"
+      : "";
+
+    const detail = db.exec(
+      `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
+              i.part_name, i.category_group, i.quantity, ${sectionSelect} AS section_name,
+              COALESCE(TRIM(i.dimension), '') AS dimension
+       FROM bom_export_items i
+       INNER JOIN bom_exports e ON e.id = i.export_id
+       WHERE lower(e.export_type) = lower('${typeKey}')
+         ${sectionFilter}
+       ORDER BY e.id, section_name COLLATE NOCASE, i.part_name COLLATE NOCASE`,
+    );
+
+    /**
+     * machineKey -> {
+     *   machineName,
+     *   templates: Map<exportKey, template>
+     * }
+     */
+    const machinesAgg = new Map();
+    if (detail.length) {
+      for (const row of detail[0].values) {
+        const exportId = Number(row[0] ?? 0);
+        const assemblyPath = String(row[1] ?? "");
+        const assemblyDisplayName =
+          String(row[2] ?? "").trim() || pathLeafName(assemblyPath).replace(/\.sldasm$/i, "");
+        const excelPath = String(row[3] ?? "");
+        const itemPartName = String(row[4] ?? "").trim();
+        const categoryGroup = String(row[5] ?? "").trim();
+        const quantity = Number(row[6] ?? 0) || 0;
+        const sectionName = String(row[7] ?? "").trim();
+        const dimension = String(row[8] ?? "").trim();
+        if (!itemPartName || quantity <= 0) continue;
+        const partKey = partMatchKey(itemPartName);
+        if (!partKey) continue;
+        // 只认整机分段（section_name），避免把订单装配体名 / 工作表名当成一种整机
+        if (
+          !sectionName ||
+          sectionName === "全部" ||
+          sectionName === "目录" ||
+          /^零件\s*BOM$/i.test(sectionName)
+        ) {
+          continue;
+        }
+        const machineName = sectionName;
+        if (machineNameFilter && machineName.toLowerCase() !== machineNameFilter.toLowerCase()) {
+          continue;
+        }
+        if (keyword && !machineName.toLowerCase().includes(keyword)) continue;
+
+        const order = orderFolderMeta(assemblyPath, excelPath);
+        const orderKey =
+          normalizeOrderFolderKey(order.orderFolder) ||
+          assemblyPath.trim().replace(/[/\\]+$/, "").toLowerCase() ||
+          `export:${exportId}`;
+        // 同一整机名可出现在多个订单；按订单分行，避免旧单把新单盖掉。
+        const machineKey = `${orderKey}\0${machineName.toLowerCase()}`;
+        let machine = machinesAgg.get(machineKey);
+        if (!machine) {
+          machine = { machineName, machineKey, templates: new Map() };
+          machinesAgg.set(machineKey, machine);
+        }
+
+        const exportKey = `${exportId}\0${(sectionName || machineName).toLowerCase()}`;
+        let tpl = machine.templates.get(exportKey);
+        if (!tpl) {
+          tpl = {
+            exportId,
+            assemblyPath,
+            assemblyDisplayName,
+            excelPath,
+            sectionName: sectionName || machineName,
+            orderFolder: order.orderFolder,
+            orderFolderName: order.orderFolderName,
+            parts: new Map(),
+          };
+          machine.templates.set(exportKey, tpl);
+        }
+
+        let part = tpl.parts.get(partKey);
+        if (!part) {
+          part = {
+            partName: stripCadExt(itemPartName),
+            categoryGroup,
+            dimension,
+            quantity: 0,
+          };
+          tpl.parts.set(partKey, part);
+        }
+        part.quantity += quantity;
+        if (categoryGroup && !part.categoryGroup) part.categoryGroup = categoryGroup;
+        if (dimension && !part.dimension) part.dimension = dimension;
+      }
+    }
+
+    const machines = [];
+    for (const machine of machinesAgg.values()) {
+      /** @type {any} */
+      let canonical = null;
+      for (const tpl of machine.templates.values()) {
+        if (
+          !canonical ||
+          tpl.parts.size > canonical.parts.size ||
+          (tpl.parts.size === canonical.parts.size && tpl.exportId > canonical.exportId)
+        ) {
+          canonical = tpl;
+        }
+      }
+      if (!canonical || canonical.parts.size === 0) continue;
+
+      const parts = [];
+      let canMakeCount = Number.POSITIVE_INFINITY;
+      let missingPartCount = 0;
+      for (const part of canonical.parts.values()) {
+        const need = part.quantity;
+        if (need <= 0) continue;
+        const prepQuantity = prepQuantityFor(stock, part.partName);
+        const partCanMake = Math.floor(prepQuantity / need);
+        if (partCanMake < canMakeCount) canMakeCount = partCanMake;
+        const shortage = Math.max(0, need * targetUnits - prepQuantity);
+        if (shortage > 0) missingPartCount += 1;
+        if (includeAllParts || shortage > 0) {
+          parts.push({
+            partName: part.partName,
+            categoryGroup: part.categoryGroup || "",
+            dimension: part.dimension || "",
+            quantityPerMachine: need,
+            prepQuantity,
+            canMakeCount: partCanMake,
+            shortage,
+          });
+        }
+      }
+      if (!Number.isFinite(canMakeCount)) canMakeCount = 0;
+      canMakeCount = Math.max(0, Math.floor(canMakeCount));
+
+      parts.sort((a, b) => {
+        const ds = (b.shortage || 0) - (a.shortage || 0);
+        if (ds !== 0) return ds;
+        const cat = productionCategoryRank(a.categoryGroup) - productionCategoryRank(b.categoryGroup);
+        if (cat !== 0) return cat;
+        return String(a.partName).localeCompare(String(b.partName), "zh-CN");
+      });
+
+      machines.push({
+        machineKey: machine.machineKey,
+        machineName: machine.machineName,
+        partCount: canonical.parts.size,
+        canMakeCount,
+        missingPartCount,
+        sourceCount: machine.templates.size,
+        assemblyDisplayName: canonical.assemblyDisplayName || "",
+        sectionName: canonical.sectionName || machine.machineName,
+        orderFolderName: canonical.orderFolderName || "",
+        parts,
+      });
+    }
+
+    machines.sort((a, b) => {
+      const byOrder = String(a.orderFolderName || "").localeCompare(
+        String(b.orderFolderName || ""),
+        "zh-CN",
+      );
+      if (byOrder !== 0) return byOrder;
+      return String(a.machineName).localeCompare(String(b.machineName), "zh-CN");
+    });
+
+    const makeable = machines.filter((m) => m.canMakeCount > 0);
+    const makeableUnitTotal = makeable.reduce((sum, m) => sum + m.canMakeCount, 0);
+    return {
+      success: true,
+      message: machines.length
+        ? `对照 ${machines.length} 条整机（同名可对应多个订单）：${makeable.length} 条可做至少 1 台`
+        : "整机 BOM 中没有带分段名称的整机（请在 SolidWorks 里标注为整机）",
+      dbPath: opened.dbPath,
+      prepDbPath: prep.dbPath || "",
+      prepItemCount: stock.size,
+      targetUnits,
+      makeableMachineCount: makeable.length,
+      makeableUnitTotal,
+      machines,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+      dbPath: opened.dbPath,
+      prepDbPath: prep.dbPath || "",
+      prepItemCount: stock.size,
+      targetUnits,
+      makeableMachineCount: 0,
+      makeableUnitTotal: 0,
+      machines: [],
     };
   } finally {
     try {

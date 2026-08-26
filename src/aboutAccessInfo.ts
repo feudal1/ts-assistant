@@ -17,6 +17,8 @@ export type GitCodeVersion = {
   label: string;
 };
 
+export const APP_DISPLAY_NAME = "工作项目助手";
+
 export type AccessInfo = {
   appName: string;
   appVersion: string;
@@ -82,6 +84,21 @@ export function describeUiRuntimeMode(mode: UiRuntimeMode): string {
     default:
       return "浏览器（静态构建）";
   }
+}
+
+/** 窗口标题 / 品牌旁用的短版本：短哈希 + 分支，有未提交修改时加 * */
+export function formatCodeVersionShort(v?: GitCodeVersion | null): string {
+  if (!v?.commit) return "";
+  const branch = v.branch?.trim() ? ` (${v.branch.trim()})` : "";
+  return `${v.commit}${branch}${v.dirty ? "*" : ""}`;
+}
+
+/** 用 · 拼接非空段，作为浏览器 / Electron 窗口标题。 */
+export function joinWindowTitle(...parts: Array<string | null | undefined>): string {
+  return parts
+    .map((p) => (p ?? "").trim())
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function resolveViteDevLanUrls(lanAddresses: string[]): string[] {
