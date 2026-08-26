@@ -637,6 +637,7 @@ function createWindow(): BrowserWindow {
 const DETACHED_WINDOW_DEFAULT = { width: 640, height: 820 };
 const DETACHED_WINDOW_SIZE: Partial<Record<RootTab, { width: number; height: number }>> = {
   todoTask: { width: 960, height: 820 },
+  diary: { width: 1100, height: 860 },
   yesterdayReview: { width: 920, height: 860 },
   workflowHall: { width: 1100, height: 860 },
 };

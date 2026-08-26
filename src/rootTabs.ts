@@ -15,6 +15,7 @@ export type RootTab =
   | "partVersionTree"
   | "knowledgeGraph"
   | "todoTask"
+  | "diary"
   | "yesterdayReview"
   | "orders"
   | "partInventory"
@@ -47,6 +48,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "partVersionTree",
   "knowledgeGraph",
   "todoTask",
+  "diary",
   "yesterdayReview",
   "imageVector",
   "orders",
@@ -80,6 +82,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记图谱",
   todoTask: "待做任务",
+  diary: "日记",
   yesterdayReview: "昨日复盘",
   imageVector: "图片向量库",
   orders: "订单管理",
@@ -150,6 +153,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
     id: "knowledge",
     label: "知识库",
     tabs: [
+      "diary",
       "yesterdayReview",
       "topologyRegistry",
       "partFaceAnnotation",

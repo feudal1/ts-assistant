@@ -312,8 +312,24 @@ function Get-CpolarInspectHttpsUrls {
     return @($urls | Select-Object -Unique)
 }
 
+function Get-LatestEstablishedCpolarUrl {
+    param([string]$LogFile)
+    $text = Read-SharedText -Path $LogFile
+    if (-not $text) { return $null }
+    $found = [regex]::Matches($text, 'Tunnel established at (https://[A-Za-z0-9.-]+\.cpolar\.(?:cn|top))')
+    if ($found.Count -eq 0) { return $null }
+    return $found[$found.Count - 1].Groups[1].Value
+}
+
 function Get-LiveCpolarHttpsUrl {
+    $logFile = Join-Path -Path $PSScriptRoot -ChildPath "bom-tunnel.log"
+    $logUrl = Get-LatestEstablishedCpolarUrl -LogFile $logFile
     $urls = @(Get-CpolarInspectHttpsUrls)
+    if ($logUrl) {
+        if ($urls.Count -eq 0 -or ($urls -contains $logUrl)) { return $logUrl }
+        Write-Host "[bom-tunnel] 4040 仍是旧地址 $($urls[-1])，日志最新为 $logUrl，改用日志。" -ForegroundColor Yellow
+        return $logUrl
+    }
     if ($urls.Count -eq 0) { return $null }
     return $urls[-1]
 }
@@ -687,7 +703,7 @@ try {
 }
 
 Write-Host "[bom-tunnel] Gist sync OK." -ForegroundColor Green
-Write-Host "          若浏览器打开 rjbbom.ifree.page 仍是旧域名，先硬刷新；仍旧则上传新 index.php 并删掉主机上的 bom-url-cache.json。" -ForegroundColor DarkGray
+Write-Host "          公网请打开下面 Direct 地址；rjbbom.ifree.page 若仍跳旧域名，硬刷新或加 ?refresh=1。" -ForegroundColor DarkGray
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "  Assembly BOM public entry ($backend)" -ForegroundColor Green

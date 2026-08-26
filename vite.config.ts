@@ -1,6 +1,12 @@
+import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import electron from "vite-plugin-electron/simple";
+
+const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
 /** 供 Vite 代理与 dedupe 插件共享：null=未知，true=通，false=断 */
 const swPluginLogProxyUp = { current: null as boolean | null };
@@ -54,6 +60,130 @@ function swPluginLogProxyStatePlugin(): Plugin {
  * 开发态与生产预览（vite preview）共用的代理规则：SW API 经 chat-proxy(8787)；
  * 插件日志直连插件 HTTP(8789)。抽成函数避免 server/preview 两处配置漂移。
  */
+function isPublicTunnelHost(hostHeader: string): boolean {
+  const host = hostHeader.split(":")[0].toLowerCase();
+  return (
+    host.endsWith(".cpolar.cn") ||
+    host.endsWith(".cpolar.top") ||
+    host.endsWith(".trycloudflare.com") ||
+    host.endsWith(".ngrok-free.app") ||
+    host.endsWith(".ngrok.app") ||
+    host.endsWith(".ngrok.io") ||
+    host.endsWith(".lhr.life")
+  );
+}
+
+const TUNNEL_STATIC_MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".map": "application/json",
+};
+
+function sendTunnelIndexHtml(res: ServerResponse, filePath: string): void {
+  const html = fs.readFileSync(filePath, "utf8");
+  const js = html.match(/assets\/index-[^"']+\.js/)?.[0] ?? "?";
+  const marked = html.replace(
+    "<head>",
+    `<head>\n    <!-- tunnel-packed ${js} -->`,
+  );
+  res.statusCode = 200;
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.end(marked);
+}
+
+function sendTunnelFile(res: ServerResponse, filePath: string): void {
+  const ext = path.extname(filePath).toLowerCase();
+  res.statusCode = 200;
+  res.setHeader("Content-Type", TUNNEL_STATIC_MIME[ext] || "application/octet-stream");
+  res.setHeader("Cache-Control", ext === ".html" ? "no-store" : "public, max-age=120");
+  fs.createReadStream(filePath).pipe(res);
+}
+
+/**
+ * cpolar 等隧道扛不住 Vite 开发态成百上千个未打包模块（连接被掐、页面黑屏）。
+ * 公网 Host 直接吐 dist-web；本机 localhost / 局域网仍走 HMR。
+ */
+function servePackedBuildOnTunnelPlugin(): Plugin {
+  return {
+    name: "serve-web-build-on-tunnel",
+    configureServer(server) {
+      const distDir = path.resolve(projectRoot, "dist-web");
+      let logged = false;
+      server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
+        if (!isPublicTunnelHost(String(req.headers.host || ""))) {
+          next();
+          return;
+        }
+        const urlPath = decodeURIComponent((req.url || "/").split("?")[0] || "/");
+        if (
+          urlPath.startsWith("/api") ||
+          urlPath.startsWith("/@") ||
+          urlPath.startsWith("/node_modules")
+        ) {
+          next();
+          return;
+        }
+        if (!logged) {
+          logged = true;
+          server.config.logger.info("[vite] 公网隧道 Host 改走 dist-web 打包页（避免开发模块被掐断）");
+        }
+        const indexHtml = path.join(distDir, "index.html");
+        if (!fs.existsSync(indexHtml)) {
+          res.statusCode = 503;
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cache-Control", "no-store");
+          res.end(
+            "<!doctype html><meta charset=utf-8><title>正在打包</title>" +
+              "<body style='font:16px/1.6 sans-serif;max-width:560px;margin:48px auto;padding:0 16px'>" +
+              "<h2>公网入口正在准备</h2>" +
+              "<p>隧道已通，但还没有打包产物。本机执行 <code>npm run build:web</code>，或重新跑 t.ps1。</p>" +
+              "<p>开发调试请用 <code>http://127.0.0.1:5173</code>。</p>" +
+              "</body>",
+          );
+          return;
+        }
+        const relative = urlPath === "/" ? "" : urlPath.replace(/^\/+/, "").replace(/\\/g, "/");
+        const candidate = path.resolve(distDir, relative);
+        const distPrefix = distDir.endsWith(path.sep) ? distDir : distDir + path.sep;
+        if (candidate !== distDir && !candidate.startsWith(distPrefix)) {
+          res.statusCode = 400;
+          res.end("Bad path");
+          return;
+        }
+        if (relative && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          sendTunnelFile(res, candidate);
+          return;
+        }
+        const ext = path.extname(urlPath);
+        if (ext && ext !== ".html") {
+          res.statusCode = 404;
+          res.end("Not found");
+          return;
+        }
+        sendTunnelIndexHtml(res, indexHtml);
+      });
+    },
+  };
+}
+
+/**
+ * 开发态与生产预览（vite preview）共用的代理规则：SW API 经 chat-proxy(8787)；
+ * 插件日志直连插件 HTTP(8789)。抽成函数避免 server/preview 两处配置漂移。
+ */
 function buildApiProxy() {
   return {
     /** 插件日志直连 8789；须写在通配 /api 之前 */
@@ -98,7 +228,8 @@ function buildApiProxy() {
 }
 
 export default defineConfig(({ mode }) => ({
-  base: "./",
+  /** Electron file:// 要相对路径；浏览器 / 公网隧道用绝对路径，避免 /assembly-bom 下资源 404 */
+  base: mode === "web" ? "/" : "./",
   /** 开发态：SW API 经 chat-proxy(8787)；插件日志直连插件 HTTP(8789)，仅 npm run dev 时也可看日志 */
   server: {
     host: true,
@@ -116,6 +247,7 @@ export default defineConfig(({ mode }) => ({
     proxy: buildApiProxy(),
   },
   plugins: [
+    servePackedBuildOnTunnelPlugin(),
     swPluginLogProxyStatePlugin(),
     react(),
     ...(mode === "web"

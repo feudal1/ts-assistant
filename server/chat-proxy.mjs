@@ -79,6 +79,7 @@ import { ensureCadBridge, ensureSwBridge } from "./ensurePluginBridge.mjs";
 import {
   getBomTunnelStatus,
   reconnectBomTunnel,
+  spawnRestartTPs1,
 } from "./bomTunnelControl.mjs";
 
 // Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载其它运行配置。
@@ -4700,12 +4701,23 @@ const server = createServer(async (req, res) => {
     }
     try {
       const body = await readJsonBody(req);
-      if (body?.action !== "tunnel-status" && body?.action !== "tunnel-reconnect") {
-        json(res, 400, { success: false, message: "只允许 tunnel-status / tunnel-reconnect" });
+      if (body?.action !== "tunnel-status" && body?.action !== "tunnel-reconnect" && body?.action !== "restart-t") {
+        json(res, 400, { success: false, message: "只允许 tunnel-status / tunnel-reconnect / restart-t" });
         return;
       }
       if (body.action === "tunnel-status") {
         json(res, 200, { success: true, tunnel: await getBomTunnelStatus(PROJECT_ROOT) });
+        return;
+      }
+      if (body.action === "restart-t") {
+        const result = spawnRestartTPs1(PROJECT_ROOT);
+        json(res, 202, {
+          success: true,
+          ...result,
+          message: result.alreadyQueued
+            ? "已有一次重启在排队，请稍候。"
+            : "已接受：约 2 秒后重启 t.ps1（重新编译并拉起隧道）。当前连接即将断开。",
+        });
         return;
       }
       const result = await reconnectBomTunnel(PROJECT_ROOT);
@@ -4765,7 +4777,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/restart-t"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4826,6 +4838,34 @@ const server = createServer(async (req, res) => {
     try {
       const result = await reconnectBomTunnel(PROJECT_ROOT);
       json(res, result.ok ? 200 : 502, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  const restartTPath = String(req.url || "").split(/[?#]/)[0];
+  if (req.method === "GET" && restartTPath === "/api/restart-t") {
+    json(res, 200, {
+      ok: true,
+      method: "POST",
+      hint: "POST 此接口会在约 2 秒后重启 t.ps1（杀掉 dev/隧道并重新 build:web）。",
+    });
+    return;
+  }
+
+  if (req.method === "POST" && restartTPath === "/api/restart-t") {
+    try {
+      const result = spawnRestartTPs1(PROJECT_ROOT);
+      json(res, 202, {
+        ...result,
+        message: result.alreadyQueued
+          ? "已有一次重启在排队，请稍候。"
+          : "已接受：约 2 秒后重启 t.ps1（重新编译并拉起隧道）。当前连接即将断开。",
+      });
     } catch (err) {
       json(res, 500, {
         ok: false,

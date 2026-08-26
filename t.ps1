@@ -265,10 +265,22 @@ $devProc = Start-Process -FilePath "npm.cmd" `
     -NoNewWindow -PassThru
 Write-Host "dev:all 已启动 PID=$($devProc.Id)。" -ForegroundColor DarkGray
 
+# 公网 cpolar 走 dist-web 打包页（Vite 开发模块会被隧道掐断导致黑屏）。
+# 与 dev:all 并行，不另起 chat-proxy，避免抢 8787。
+$bomPublishStdout = Join-Path -Path $script:Root -ChildPath "bom-publish-stdout.log"
+$bomPublishStderr = Join-Path -Path $script:Root -ChildPath "bom-publish-stderr.log"
+Write-Host "后台 npm run build:web（公网隧道用打包产物，实时日志: $bomPublishStdout）..." -ForegroundColor Cyan
+$bomPublishProc = Start-Process -FilePath "npm.cmd" `
+    -ArgumentList "run","build:web" `
+    -WorkingDirectory $script:Root `
+    -RedirectStandardOutput $bomPublishStdout `
+    -RedirectStandardError $bomPublishStderr `
+    -NoNewWindow -PassThru
+Write-Host "build:web 已启动 PID=$($bomPublishProc.Id)。" -ForegroundColor DarkGray
+
 # ----------------------------------------------------------------------------
 # 若 bom-tunnel.config.json 里 bomTargetPort 指向生产预览(如 4173，而非 dev 的
-# 5173)，这里自动跑 npm run publish:bom（build:web + preview:web）后台常驻，
-# 这样每次 t.ps1 都是最新打包内容，不用手动开另一个终端。
+# 5173)，这里再跑 vite preview（API 已由 dev:all 提供）。
 # ----------------------------------------------------------------------------
 $bomTunnelConfigPath = Join-Path -Path $script:Root -ChildPath "bom-tunnel.config.json"
 $bomTargetPort = "5173"
@@ -280,16 +292,16 @@ if (Test-Path -LiteralPath $bomTunnelConfigPath) {
     } catch {}
 }
 if ($bomTargetPort -ne "5173") {
-    $bomPublishStdout = Join-Path -Path $script:Root -ChildPath "bom-publish-stdout.log"
-    $bomPublishStderr = Join-Path -Path $script:Root -ChildPath "bom-publish-stderr.log"
-    Write-Host "bomTargetPort=$bomTargetPort，启动 npm run publish:bom（后台，实时日志: $bomPublishStdout）..." -ForegroundColor Cyan
-    $bomPublishProc = Start-Process -FilePath "npm.cmd" `
-        -ArgumentList "run","publish:bom" `
+    $previewStdout = Join-Path -Path $script:Root -ChildPath "bom-preview-stdout.log"
+    $previewStderr = Join-Path -Path $script:Root -ChildPath "bom-preview-stderr.log"
+    Write-Host "bomTargetPort=$bomTargetPort，启动 npm run preview:web（API 已由 dev:all 提供）..." -ForegroundColor Cyan
+    $null = Start-Process -FilePath "npm.cmd" `
+        -ArgumentList "run","preview:web" `
         -WorkingDirectory $script:Root `
-        -RedirectStandardOutput $bomPublishStdout `
-        -RedirectStandardError $bomPublishStderr `
+        -RedirectStandardOutput $previewStdout `
+        -RedirectStandardError $previewStderr `
         -NoNewWindow -PassThru
-    Write-Host "publish:bom 已启动 PID=$($bomPublishProc.Id)（build:web 需数秒，bom-tunnel.ps1 会自动等端口 $bomTargetPort 就绪）。" -ForegroundColor DarkGray
+    Write-Host "preview:web 已启动，bom-tunnel.ps1 会等待端口 $bomTargetPort。" -ForegroundColor DarkGray
 }
 
 # ----------------------------------------------------------------------------

@@ -141,8 +141,14 @@ if (!$baseUrl || !isValidTunnelUrl($baseUrl)) {
     exit;
 }
 
-// 直接跳到隧道根地址 http://IP:端口（不再追加 /assembly-bom）
+// 跳到隧道上的装配体 BOM 独立页
 $target = rtrim($baseUrl, '/');
+if (!preg_match('#/assembly-bom/?$#i', $target)) {
+    $target .= '/assembly-bom';
+}
+if (!preg_match('#/assembly-bom/?$#i', $target)) {
+    $target .= '/assembly-bom';
+}
 $wantJson = (isset($_GET['format']) && $_GET['format'] === 'json')
     || (isset($_SERVER['HTTP_ACCEPT']) && stripos((string) $_SERVER['HTTP_ACCEPT'], 'application/json') !== false);
 if ($wantJson) {

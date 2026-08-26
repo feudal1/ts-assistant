@@ -283,3 +283,62 @@ export function spawnBomTunnelKickDetached(projectRoot) {
   child.unref();
   return child.pid ?? null;
 }
+
+let restartTInFlightUntil = 0;
+
+function restartTKickPath(projectRoot) {
+  return path.join(projectRoot, "restart-t-kick.ps1");
+}
+
+function tPs1Path(projectRoot) {
+  return path.join(projectRoot, "t.ps1");
+}
+
+/**
+ * 远程重启一体化入口：detached 拉起 restart-t-kick.ps1（先等 2 秒再跑 t.ps1）。
+ * 必须 detached：t.ps1 会杀掉 chat-proxy（本进程），子进程若不脱离会被一起干掉。
+ */
+export function spawnRestartTPs1(projectRoot) {
+  if (process.platform !== "win32") {
+    throw new Error("重启 t.ps1 仅支持 Windows");
+  }
+  const now = Date.now();
+  if (now < restartTInFlightUntil) {
+    return {
+      ok: true,
+      accepted: true,
+      alreadyQueued: true,
+      pid: null,
+      delaySeconds: 2,
+    };
+  }
+
+  const kick = restartTKickPath(projectRoot);
+  const tps1 = tPs1Path(projectRoot);
+  if (!existsSync(tps1)) {
+    throw new Error(`找不到 ${tps1}`);
+  }
+  if (!existsSync(kick)) {
+    throw new Error(`找不到 ${kick}`);
+  }
+
+  const child = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", kick],
+    {
+      cwd: projectRoot,
+      windowsHide: true,
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  child.unref();
+  restartTInFlightUntil = now + 60_000;
+  return {
+    ok: true,
+    accepted: true,
+    alreadyQueued: false,
+    pid: child.pid ?? null,
+    delaySeconds: 2,
+  };
+}
