@@ -642,6 +642,7 @@ const DETACHED_WINDOW_SIZE: Partial<Record<RootTab, { width: number; height: num
   diary: { width: 1100, height: 860 },
   yesterdayReview: { width: 920, height: 860 },
   workflowHall: { width: 1100, height: 860 },
+  materialPrepCalc: { width: 980, height: 820 },
 };
 const DETACHED_ORB_SIZE = 56;
 const DETACHED_WINDOWS_SESSION_KEY = "detached_windows.v1";
@@ -988,7 +989,7 @@ function setupDetachedOrbWindow(win: BrowserWindow, orbPos: { x: number; y: numb
   setDetachedOrbShape(win);
 }
 
-/** 附属窗口:按 tab + 模式查找(float=桌面浮游球,popup=带标题栏弹窗)；hallTab / excelPath 不同则视为不同窗口 */
+/** 附属窗口:按 tab + 模式查找(float=桌面浮游球,popup=带标题栏弹窗)；hallTab / excelPath / 备料计算整机 不同则视为不同窗口 */
 function findDetachedWindowByTab(
   tab: RootTab,
   mode?: DetachedWindowMode,
@@ -996,6 +997,8 @@ function findDetachedWindowByTab(
 ): BrowserWindow | null {
   const wantHall = (extraQuery?.hallTab ?? "").trim();
   const wantExcel = (extraQuery?.excelPath ?? "").trim().toLowerCase();
+  const wantPrepMachine = (extraQuery?.prepMachineName ?? "").trim();
+  const wantPrepOrder = (extraQuery?.prepOrderFolderName ?? "").trim();
   for (const [winId, meta] of detachedWindowMeta) {
     if (meta.initialTab !== tab) {
       continue;
@@ -1009,6 +1012,14 @@ function findDetachedWindowByTab(
     }
     const haveExcel = (meta.extraQuery?.excelPath ?? "").trim().toLowerCase();
     if (wantExcel !== haveExcel) {
+      continue;
+    }
+    const havePrepMachine = (meta.extraQuery?.prepMachineName ?? "").trim();
+    if (wantPrepMachine !== havePrepMachine) {
+      continue;
+    }
+    const havePrepOrder = (meta.extraQuery?.prepOrderFolderName ?? "").trim();
+    if (wantPrepOrder !== havePrepOrder) {
       continue;
     }
     const win = BrowserWindow.fromId(winId);
@@ -1032,6 +1043,11 @@ function detachedWindowTitle(
   if (extraQuery.hallTab === "partBom") {
     const order = (extraQuery.orderFolderName ?? "").trim();
     return order ? `零件 BOM · ${order}` : "零件 BOM";
+  }
+  const prepMachine = (extraQuery.prepMachineName ?? "").trim();
+  if (prepMachine) {
+    const order = (extraQuery.prepOrderFolderName ?? "").trim();
+    return order ? `${prepMachine} · ${order}` : prepMachine;
   }
   return ROOT_TAB_LABELS[initialTab];
 }
@@ -1064,6 +1080,18 @@ function fillDetachedHallExtraQuery(
   const exportType = String(o.exportType ?? "").trim();
   if (exportType) {
     extraQuery.exportType = exportType;
+  }
+  const prepMachineName = String(o.prepMachineName ?? "").trim();
+  if (prepMachineName) {
+    extraQuery.prepMachineName = prepMachineName;
+  }
+  const prepOrderFolderName = String(o.prepOrderFolderName ?? "").trim();
+  if (prepOrderFolderName) {
+    extraQuery.prepOrderFolderName = prepOrderFolderName;
+  }
+  const targetUnits = String(o.targetUnits ?? "").trim();
+  if (targetUnits) {
+    extraQuery.targetUnits = targetUnits;
   }
 }
 

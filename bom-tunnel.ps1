@@ -430,8 +430,10 @@ function Start-CpolarTunnel {
         [string]$LogFile,
         [int]$Port = 5173
     )
+    # 必须写 127.0.0.1，不能只写端口：cpolar 会连 localhost，Windows 优先走 [::1]，
+    # 而 Vite host:true 只听 IPv4，隧道就会报 connectex refused。
     # -log 写 logrus（含 Tunnel established）；Forwarding 表仍打控制台，不要 RedirectStandardOutput（会锁文件导致读不到）
-    $args = @("http", "$Port", "-log", $LogFile, "-log-level", "INFO")
+    $args = @("http", "127.0.0.1:$Port", "-log", $LogFile, "-log-level", "INFO")
     if ($Region) { $args += @("-region", $Region) }
     if ($Subdomain) { $args += @("-subdomain", $Subdomain) }
     $proc = Start-Process -FilePath $CpolarExe `

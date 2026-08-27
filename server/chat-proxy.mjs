@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";
-import { createReadStream, existsSync, promises as fs, readFileSync, watch as fsWatch } from "node:fs";
+import { createReadStream, existsSync, promises as fs, readFileSync, statSync, watch as fsWatch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -276,6 +276,68 @@ async function readGitCodeVersion() {
 }
 
 const GIT_PULL_OPTS = { windowsHide: true, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 };
+const BUILD_WEB_OPTS = { windowsHide: true, timeout: 180_000, maxBuffer: 20 * 1024 * 1024 };
+
+/** 进行中的 `npm run build:web`，避免连点重复打包。 */
+let buildWebInFlight = null;
+
+function readDistWebBuiltAt() {
+  try {
+    const st = statSync(path.join(PROJECT_ROOT, "dist-web", "index.html"));
+    return Number.isFinite(st.mtimeMs) ? st.mtimeMs : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 重新打包 dist-web，供公网隧道 / iPad 使用。 */
+async function runBuildWebNow() {
+  if (buildWebInFlight) return buildWebInFlight;
+  buildWebInFlight = (async () => {
+    // Node 20.12+/22+/24 在 Windows 上 execFile("npm.cmd") 会抛 spawn EINVAL
+    //（CVE-2024-27980：.cmd/.bat 不能无 shell 直接 spawn）。改走 node.exe + 本地 vite。
+    const viteJs = path.join(PROJECT_ROOT, "node_modules", "vite", "bin", "vite.js");
+    if (!existsSync(viteJs)) {
+      return {
+        success: false,
+        message: `找不到 ${viteJs}，请先在项目目录执行 npm install`,
+        builtAt: readDistWebBuiltAt(),
+      };
+    }
+    try {
+      const { stdout, stderr } = await execFileAsync(
+        process.execPath,
+        [viteJs, "build", "--mode", "web", "--outDir", "dist-web"],
+        {
+          ...BUILD_WEB_OPTS,
+          cwd: PROJECT_ROOT,
+        },
+      );
+      const combined = `${stdout || ""}\n${stderr || ""}`.trim();
+      const lastLine = combined.split(/\r?\n/).filter(Boolean).pop() || "";
+      return {
+        success: true,
+        message: lastLine.includes("built in")
+          ? `网页已更新 · ${lastLine}。公网/iPad 刷新即可`
+          : "网页已更新，公网/iPad 刷新即可",
+        builtAt: readDistWebBuiltAt(),
+      };
+    } catch (err) {
+      const stdout = err && typeof err === "object" && "stdout" in err ? String(err.stdout || "") : "";
+      const stderr = err && typeof err === "object" && "stderr" in err ? String(err.stderr || "") : "";
+      const msg = err instanceof Error ? err.message : String(err);
+      const detail = (stderr || stdout || msg).trim().slice(-800);
+      return {
+        success: false,
+        message: detail || "打包失败",
+        builtAt: readDistWebBuiltAt(),
+      };
+    }
+  })().finally(() => {
+    buildWebInFlight = null;
+  });
+  return buildWebInFlight;
+}
 
 /** 远程 git pull：fetch + rebase origin/<branch>（避开 FETCH_HEAD 与 IDE 后台 fetch 抢写）。 */
 async function runGitPullNow() {
@@ -4872,7 +4934,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull", "/api/build-web"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -4993,6 +5055,32 @@ const server = createServer(async (req, res) => {
         ok: false,
         success: false,
         message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  const buildWebPath = String(req.url || "").split(/[?#]/)[0];
+  if (req.method === "GET" && buildWebPath === "/api/build-web") {
+    json(res, 200, {
+      ok: true,
+      method: "POST",
+      hint: "POST 此接口会在本机执行 npm run build:web，更新公网隧道 / iPad 用的 dist-web。",
+      builtAt: readDistWebBuiltAt(),
+      running: Boolean(buildWebInFlight),
+    });
+    return;
+  }
+
+  if (req.method === "POST" && buildWebPath === "/api/build-web") {
+    try {
+      const result = await runBuildWebNow();
+      json(res, result.success ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        builtAt: readDistWebBuiltAt(),
       });
     }
     return;

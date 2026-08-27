@@ -226,6 +226,11 @@ export function getGitPullApiUrl(): string {
   return `${getChatProxyOrigin()}/api/git-pull`;
 }
 
+/** 重新打包 dist-web（公网隧道 / iPad 用） */
+export function getBuildWebApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/build-web`;
+}
+
 /** 零件库存（公网 MySQL，经 chat-proxy 转发）API URL */
 export function getPartInventoryApiUrl(): string {
   return `${getChatProxyOrigin()}/api/part-inventory`;

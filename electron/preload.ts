@@ -65,6 +65,9 @@ const api: ElectronApi = {
       assemblyPath?: string;
       orderFolderName?: string;
       exportType?: string;
+      prepMachineName?: string;
+      prepOrderFolderName?: string;
+      targetUnits?: string;
     },
   ) => {
     const hasExtra =
@@ -74,7 +77,10 @@ const api: ElectronApi = {
       options?.excelPath ||
       options?.assemblyPath ||
       options?.orderFolderName ||
-      options?.exportType;
+      options?.exportType ||
+      options?.prepMachineName ||
+      options?.prepOrderFolderName ||
+      options?.targetUnits;
     if (hasExtra) {
       return ipcRenderer.invoke("window:openDetached", {
         tab: initialTab,
@@ -87,6 +93,13 @@ const api: ElectronApi = {
           ? { orderFolderName: options.orderFolderName }
           : {}),
         ...(options.exportType ? { exportType: options.exportType } : {}),
+        ...(options.prepMachineName
+          ? { prepMachineName: options.prepMachineName }
+          : {}),
+        ...(options.prepOrderFolderName
+          ? { prepOrderFolderName: options.prepOrderFolderName }
+          : {}),
+        ...(options.targetUnits ? { targetUnits: options.targetUnits } : {}),
       });
     }
     return ipcRenderer.invoke("window:openDetached", initialTab);
@@ -100,6 +113,9 @@ const api: ElectronApi = {
       assemblyPath?: string;
       orderFolderName?: string;
       exportType?: string;
+      prepMachineName?: string;
+      prepOrderFolderName?: string;
+      targetUnits?: string;
     },
   ) =>
     ipcRenderer.invoke("window:openDetachedPopup", {
@@ -112,6 +128,13 @@ const api: ElectronApi = {
         ? { orderFolderName: options.orderFolderName }
         : {}),
       ...(options?.exportType ? { exportType: options.exportType } : {}),
+      ...(options?.prepMachineName
+        ? { prepMachineName: options.prepMachineName }
+        : {}),
+      ...(options?.prepOrderFolderName
+        ? { prepOrderFolderName: options.prepOrderFolderName }
+        : {}),
+      ...(options?.targetUnits ? { targetUnits: options.targetUnits } : {}),
     }),
   setDetachedWindowOrbMode: (
     collapsed: boolean,
