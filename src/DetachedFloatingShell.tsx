@@ -55,7 +55,13 @@ export default function DetachedFloatingShell({ tab, codeVersion, children }: Pr
         const order = (p.get("orderFolderName") ?? "").trim();
         document.title = withVersion(order ? `零件 BOM · ${order}` : "零件 BOM");
       } else {
-        document.title = withVersion(label);
+        const prepMachine = (p.get("prepMachineName") ?? "").trim();
+        if (prepMachine) {
+          const order = (p.get("prepOrderFolderName") ?? "").trim();
+          document.title = withVersion(order ? `${prepMachine} · ${order}` : prepMachine);
+        } else {
+          document.title = withVersion(label);
+        }
       }
     } catch {
       document.title = withVersion(label);

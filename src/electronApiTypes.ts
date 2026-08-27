@@ -516,6 +516,10 @@ export interface ElectronApi {
       assemblyPath?: string;
       orderFolderName?: string;
       exportType?: string;
+      /** 备料计算：打开某整机零件对照弹窗 */
+      prepMachineName?: string;
+      prepOrderFolderName?: string;
+      targetUnits?: string;
     },
   ) => Promise<void>;
   /** 浮游球点击：打开对应页的系统标题栏弹窗 */
@@ -528,6 +532,9 @@ export interface ElectronApi {
       assemblyPath?: string;
       orderFolderName?: string;
       exportType?: string;
+      prepMachineName?: string;
+      prepOrderFolderName?: string;
+      targetUnits?: string;
     },
   ) => Promise<void>;
   /** 附属窗口：展开面板 ↔ 桌面圆球浮窗（可选传入收起前的 bounds） */

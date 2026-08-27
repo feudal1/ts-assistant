@@ -257,17 +257,29 @@ while ($true) {
             }
         }
 
-        # bomTargetPort != 5173 时是 npm run publish:bom 的 vite preview：进程可能还在但监听已掉（如被手动杀/异常退出），
-        # 单凭 进程存在不能保证可访问，要再检一道端口
-        if ($bomTargetPort -ne "5173" -and -not (Test-TcpPortListening -Port ([int]$bomTargetPort))) {
-            Write-WatcherLog "port $bomTargetPort not listening, restarting npm run publish:bom"
-            try {
-                $pubOut = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stdout.log"
-                $pubErr = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stderr.log"
-                $pp = Start-Process -FilePath "npm.cmd" -ArgumentList "run","publish:bom" -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $pubOut -RedirectStandardError $pubErr -NoNewWindow -PassThru
-                Write-WatcherLog "  spawned publish:bom PID=$($pp.Id)"
-            } catch {
-                Write-WatcherLog "  failed to spawn publish:bom: $($_.Exception.Message)"
+        # 目标端口掉了就要拉起来：5173 是 vite（dev:all 里 electron 插件 IPC 崩了会把 vite 一起带走），
+        # 非 5173 才是 npm run publish:bom 的 vite preview。
+        if (-not (Test-TcpPortListening -Port ([int]$bomTargetPort))) {
+            if ($bomTargetPort -eq "5173") {
+                Write-WatcherLog "port 5173 not listening, restarting vite --host"
+                try {
+                    $viteOut = Join-Path -Path $PSScriptRoot -ChildPath "dev-stdout.log"
+                    $viteErr = Join-Path -Path $PSScriptRoot -ChildPath "dev-stderr.log"
+                    $vp = Start-Process -FilePath "npx.cmd" -ArgumentList "vite","--host" -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $viteOut -RedirectStandardError $viteErr -NoNewWindow -PassThru
+                    Write-WatcherLog "  spawned vite PID=$($vp.Id)"
+                } catch {
+                    Write-WatcherLog "  failed to spawn vite: $($_.Exception.Message)"
+                }
+            } else {
+                Write-WatcherLog "port $bomTargetPort not listening, restarting npm run publish:bom"
+                try {
+                    $pubOut = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stdout.log"
+                    $pubErr = Join-Path -Path $PSScriptRoot -ChildPath "bom-publish-stderr.log"
+                    $pp = Start-Process -FilePath "npm.cmd" -ArgumentList "run","publish:bom" -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $pubOut -RedirectStandardError $pubErr -NoNewWindow -PassThru
+                    Write-WatcherLog "  spawned publish:bom PID=$($pp.Id)"
+                } catch {
+                    Write-WatcherLog "  failed to spawn publish:bom: $($_.Exception.Message)"
+                }
             }
             Start-Sleep -Seconds $graceSec
             continue

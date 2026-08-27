@@ -136,6 +136,12 @@ export default function ManualMaterialPrepPage() {
   const [pickQty, setPickQty] = useState("1");
   const [pickNote, setPickNote] = useState("");
   const [pickBusy, setPickBusy] = useState(false);
+  const [pickMachines, setPickMachines] = useState<{
+    partName: string;
+    loading: boolean;
+    error: string;
+    machines: ManualPrepMachineRow[];
+  } | null>(null);
 
   const [thumbPreview, setThumbPreview] = useState<{ url: string; title: string } | null>(null);
   const [machineQuery, setMachineQuery] = useState<{
@@ -215,6 +221,28 @@ export default function ManualMaterialPrepPage() {
       if (toastTimerRef.current != null) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!picked) {
+      setPickMachines(null);
+      return;
+    }
+    const partName = picked.partName;
+    let cancelled = false;
+    setPickMachines({ partName, loading: true, error: "", machines: [] });
+    void lookupManualPrepMachines(partName).then((res) => {
+      if (cancelled) return;
+      setPickMachines({
+        partName,
+        loading: false,
+        error: res.success ? "" : res.message,
+        machines: res.machines,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [picked]);
 
   const qtyByName = useMemo(() => {
     const m = new Map<string, number>();
@@ -716,7 +744,9 @@ export default function ManualMaterialPrepPage() {
                 <div style={{ fontWeight: 600 }}>{picked.partName}</div>
                 <div className="toolbar-muted">{picked.partType || "未分类"}</div>
                 {picked.unfoldedDimension || picked.specDimension ? (
-                  <div className="toolbar-muted">{picked.unfoldedDimension || picked.specDimension}</div>
+                  <div className="toolbar-muted">
+                    规格 {picked.unfoldedDimension || picked.specDimension}
+                  </div>
                 ) : null}
                 {existingQty != null ? (
                   <div className="toolbar-muted">清单中已有 {existingQty}，本次将累加。</div>
@@ -724,6 +754,46 @@ export default function ManualMaterialPrepPage() {
                   <div className="toolbar-muted">将作为新零件写入手动备料库。</div>
                 )}
               </div>
+            </div>
+            <div className="manual-prep-dialog-machines">
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>来自整机</div>
+              {pickMachines?.loading ? (
+                <div className="toolbar-muted">正在对照零件 BOM 查询所属整机…</div>
+              ) : pickMachines?.error ? (
+                <div className="toolbar-muted">{pickMachines.error}</div>
+              ) : !pickMachines?.machines.length ? (
+                <div className="toolbar-muted">整机 BOM 中未找到该零件（已排除目录页）。</div>
+              ) : (
+                pickMachines.machines.map((row) => {
+                  const qtyLabel =
+                    row.quantityMin !== row.quantityMax
+                      ? `每台 ${row.quantityPerMachine}（${row.quantityMin}–${row.quantityMax}）`
+                      : `每台 ${row.quantityPerMachine}`;
+                  const orders = [
+                    ...new Set(
+                      row.sources
+                        .map((s) => s.orderFolderName)
+                        .filter((n): n is string => Boolean(n)),
+                    ),
+                  ];
+                  return (
+                    <div key={row.machineName} className="manual-prep-dialog-machine-row">
+                      <div>
+                        <div>{row.machineName}</div>
+                        {orders.length ? (
+                          <div className="toolbar-muted">{orders.join("、")}</div>
+                        ) : null}
+                        <div className="toolbar-muted">
+                          {row.dimension ? `规格 ${row.dimension}` : "规格 —"}
+                        </div>
+                      </div>
+                      <span className="toolbar-muted" style={{ flexShrink: 0 }}>
+                        {qtyLabel}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
             </div>
             <label className="manual-prep-dialog-field">
               数量

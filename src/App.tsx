@@ -59,6 +59,7 @@ import GitPushHeaderButton from "./GitPushHeaderButton";
 import GitPullHeaderButton from "./GitPullHeaderButton";
 import DistributionBuildButton from "./DistributionBuildButton";
 import CodeSyncHeaderButton from "./CodeSyncHeaderButton";
+import BuildWebHeaderButton from "./BuildWebHeaderButton";
 
 function readDetachedWindowFlag(): boolean {
   try {
@@ -338,6 +339,7 @@ export default function App() {
           <GitPushHeaderButton />
           <GitPullHeaderButton />
           <CodeSyncHeaderButton />
+          <BuildWebHeaderButton />
           <DistributionBuildButton />
           <DetachedWindowToggle tab={tab} />
         </div>
