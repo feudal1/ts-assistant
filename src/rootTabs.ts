@@ -8,6 +8,7 @@ export type RootTab =
   | "drawingTolerance"
   | "benddimVisuals"
   | "mateAnnotation"
+  | "mateFaceVisual"
   | "topologyRegistry"
   | "partFaceAnnotation"
   | "vectorLabels"
@@ -43,6 +44,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "drawingTolerance",
   "benddimVisuals",
   "mateAnnotation",
+  "mateFaceVisual",
   "topologyRegistry",
   "partFaceAnnotation",
   "vectorLabels",
@@ -79,6 +81,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   drawingTolerance: "公差记录",
   benddimVisuals: "可视化",
   mateAnnotation: "配合模板",
+  mateFaceVisual: "配合面核对",
   topologyRegistry: "拓扑零件库",
   partFaceAnnotation: "零件面标注",
   vectorLabels: "向量标注库",
@@ -150,6 +153,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
     tabs: [
       "assemblyBom",
       "mateAnnotation",
+      "mateFaceVisual",
       "partVersionTree",
       "partInventory",
       "manualMaterialPrep",
