@@ -271,6 +271,31 @@ export type SwCommandBridgeResult = {
   missingOutputFolders?: string[];
   /** pack_model：打包后生成的 zip 完整路径 */
   zipPath?: string;
+  /** capture_active_view / visualize_mate_faces：当前图形窗口 PNG 或配合面历史 PNG */
+  screenshotPath?: string;
+  mateFaceVisualHistoryId?: string;
+  mateFaceVisualHistoryRows?: Array<{
+    id: string;
+    createdAt: string;
+    source: string;
+    keyword: string;
+    assemblyPath: string;
+    previewPng: string;
+    entityCount: number;
+    summary: string;
+  }>;
+  /** visualize_mate_faces：配合实体点云与着色 */
+  mateFaceVisualRows?: Array<{
+    mateName: string;
+    mateType: string;
+    componentName: string;
+    componentPath: string;
+    entityType: string;
+    colorHex: string;
+    colored: boolean;
+    pointCount: number;
+    points?: number[][];
+  }>;
 };
 
 export type DetachedWindowBounds = {

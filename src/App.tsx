@@ -25,6 +25,7 @@ import CadAnnotationPage from "./CadAnnotationPage";
 import CalculationCommandsPage from "./CalculationCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
+import MateFaceVisualPage from "./MateFaceVisualPage";
 import TopologyRegistryPage from "./TopologyRegistryPage";
 import PartFaceAnnotationPage from "./PartFaceAnnotationPage";
 import VectorLabelsPage from "./VectorLabelsPage";
@@ -255,6 +256,8 @@ export default function App() {
       <BenddimVisualsPage />
     ) : tab === "mateAnnotation" ? (
       <MateAnnotationPage />
+    ) : tab === "mateFaceVisual" ? (
+      <MateFaceVisualPage />
     ) : tab === "topologyRegistry" ? (
       <TopologyRegistryPage />
     ) : tab === "partFaceAnnotation" ? (

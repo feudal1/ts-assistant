@@ -5098,7 +5098,7 @@ body.graph-image-modal-open .root-main {
   min-height: 0;
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.3fr) minmax(220px, 0.7fr) minmax(240px, 0.75fr);
   gap: 12px;
   align-items: stretch;
 }
@@ -5147,6 +5147,82 @@ body.graph-image-modal-open .root-main {
 .mate-annotation-preview-actions .part-drawing-btn {
   padding: 4px 10px;
   font-size: 12px;
+}
+
+.mate-face-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: #4e5969;
+  overflow: auto;
+}
+
+.mate-face-legend li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.45;
+}
+
+.mate-face-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+  min-height: 0;
+}
+
+.mate-face-history-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 1px solid #e5e6eb;
+  background: #fafbfc;
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+
+.mate-face-history-item:hover {
+  border-color: #94bfff;
+  background: #f2f7ff;
+}
+
+.mate-face-history-item.is-active {
+  border-color: #165dff;
+  background: #e8f3ff;
+}
+
+.mate-face-history-item strong {
+  display: block;
+  font-size: 13px;
+  color: #1d2129;
+}
+
+.mate-face-history-item span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #86909c;
+  line-height: 1.4;
+}
+
+.mate-face-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex: 0 0 14px;
+  margin-top: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
 }
 
 .mate-annotation-viewer {

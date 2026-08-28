@@ -346,12 +346,15 @@ type MatePointCloudViewerProps = {
   mates: RegisteredMateRow[];
   assemblyComponents?: AssemblyComponentPointCloudRow[];
   hasFullAssembly?: boolean;
+  /** 直接指定图层（配合面上色预览） */
+  layersOverride?: MatePointCloudLayer[];
 };
 
 export default function MatePointCloudViewer({
   mates,
   assemblyComponents,
   hasFullAssembly = false,
+  layersOverride,
 }: MatePointCloudViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -365,8 +368,11 @@ export default function MatePointCloudViewer({
   viewRef.current = view;
 
   const allLayers = useMemo(
-    () => collectMatePointCloudLayers(mates, assemblyComponents),
-    [mates, assemblyComponents],
+    () =>
+      layersOverride && layersOverride.length > 0
+        ? layersOverride
+        : collectMatePointCloudLayers(mates, assemblyComponents),
+    [layersOverride, mates, assemblyComponents],
   );
 
   const selectedComp = useMemo(() => {
