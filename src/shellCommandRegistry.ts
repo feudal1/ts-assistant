@@ -98,7 +98,7 @@ export const SHELL_COMMAND_ROWS: readonly ShellCommandRow[] = [
     id: "register-sw-plugin",
     label: "注册 SW 插件",
     description:
-      "RegAsm sw_plugin_loader.dll /codebase 注册 SolidWorks Loader 壳（自动提权，需 UAC）",
+      "编译最新 Loader+core → 清掉旧备份 CodeBase → RegAsm 仓库 DLL → 启动或重启 SolidWorks 加载（需 UAC）",
     kind: "oneshot",
     launchConfig: "注册 SW 插件",
   },
