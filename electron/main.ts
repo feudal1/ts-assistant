@@ -1978,6 +1978,7 @@ async function runPowerShellScript(
   successMessage: string,
 ): Promise<ShellRunResult> {
   const scriptPath = path.join(repoRoot, scriptRelativePath);
+  const dotnetExe = await resolveDotnetExecutable();
   try {
     const { stdout, stderr } = await execFileAsync(
       "powershell.exe",
@@ -1993,6 +1994,7 @@ async function runPowerShellScript(
         cwd: repoRoot,
         maxBuffer: 20 * 1024 * 1024,
         windowsHide: true,
+        env: dotnetExe ? envWithDotnet(dotnetExe) : process.env,
       },
     );
     return {
@@ -3728,19 +3730,95 @@ async function initGitPushSchedule(): Promise<void> {
   }
 }
 
+function dotnetRootHasSdk(dotnetRoot: string): boolean {
+  return existsSync(path.join(dotnetRoot, "sdk"));
+}
+
+/**
+ * PATH 里的 C:\Program Files\dotnet 经常只有运行时、没有 SDK。
+ * 用户级 %USERPROFILE%\.dotnet（dotnet-install.ps1）才有 SDK。
+ * 必须调用带 sdk 目录的 host，否则 `dotnet build` 报 No .NET SDKs were found。
+ */
+async function resolveDotnetExecutable(): Promise<string> {
+  const candidates: string[] = [];
+  const add = (value: string | undefined) => {
+    const raw = String(value ?? "").trim();
+    if (!raw) return;
+    const exe =
+      /\.exe$/i.test(raw) || /(^|[\\/])dotnet$/i.test(raw)
+        ? raw
+        : path.join(raw, process.platform === "win32" ? "dotnet.exe" : "dotnet");
+    candidates.push(path.normalize(exe));
+  };
+
+  add(process.env.DOTNET_EXE_PATH);
+  add(process.env.DOTNET_ROOT);
+  add(process.env.DOTNET_ROOT_X64);
+  const home = process.env.USERPROFILE || process.env.HOME;
+  if (home) add(path.join(home, ".dotnet"));
+  if (process.env.ProgramFiles) add(path.join(process.env.ProgramFiles, "dotnet"));
+  add("C:\\Program Files\\dotnet");
+
+  try {
+    const { stdout } = await execFileAsync("where.exe", ["dotnet"]);
+    for (const line of String(stdout).split(/\r?\n/)) add(line);
+  } catch {
+  }
+
+  const unique = [...new Set(candidates)];
+  for (const exe of unique) {
+    if (existsSync(exe) && dotnetRootHasSdk(path.dirname(exe))) return exe;
+  }
+  for (const exe of unique) {
+    if (existsSync(exe)) return exe;
+  }
+  return "";
+}
+
+function envWithDotnet(dotnetExe: string): NodeJS.ProcessEnv {
+  const root = path.dirname(dotnetExe);
+  const current = process.env.PATH || process.env.Path || "";
+  const first = (current.split(path.delimiter)[0] || "").trim();
+  const alreadyFirst =
+    path.normalize(first).toLowerCase() === path.normalize(root).toLowerCase();
+  return {
+    ...process.env,
+    DOTNET_ROOT: root,
+    PATH: alreadyFirst ? current : `${root}${path.delimiter}${current}`,
+  };
+}
+
 /** dotnet build 指定 csproj(Debug),返回输出 */
 async function runDotnetBuild(
   csprojPath: string,
   successMessage: string,
 ): Promise<ShellRunResult> {
+  const dotnetExe = await resolveDotnetExecutable();
+  if (!dotnetExe) {
+    return {
+      success: false,
+      message:
+        "未找到 dotnet.exe。请安装 .NET SDK（https://aka.ms/dotnet-download），或设置 DOTNET_ROOT / DOTNET_EXE_PATH。",
+    };
+  }
+  if (!dotnetRootHasSdk(path.dirname(dotnetExe))) {
+    return {
+      success: false,
+      message:
+        `找到的 dotnet 没有 SDK：${dotnetExe}\n` +
+        "C:\\Program Files\\dotnet 经常只有运行时。请安装 SDK，或使用用户级安装（%USERPROFILE%\\.dotnet）。",
+    };
+  }
+
   try {
     const { stdout, stderr } = await execFileAsync(
-      "dotnet",
+      dotnetExe,
       ["build", csprojPath, "-c", "Debug"],
       {
         cwd: path.dirname(csprojPath),
         maxBuffer: 30 * 1024 * 1024,
         windowsHide: true,
+        env: envWithDotnet(dotnetExe),
       },
     );
     return {
@@ -4000,7 +4078,7 @@ async function runShellCommandById(commandId: string): Promise<ShellRunResult> {
         repoRoot,
         ".vscode/scripts/register-sw-plugin.ps1",
         [],
-        "SW 插件注册完成",
+        "SW 插件已注册并加载仓库最新版",
       );
     case "register-caxa-plugin":
       return runPowerShellScript(

@@ -523,7 +523,7 @@ export default function SolidWorksCommandsPage() {
                 className="btn"
                 disabled={shellBusy === "register-sw-plugin"}
                 onClick={() => void runShell("register-sw-plugin")}
-                title="RegAsm sw_plugin_loader.dll /codebase 注册 Loader 壳（需 UAC 确认）"
+                title="编译仓库最新 Loader+业务插件，把 COM 注册改到仓库 DLL，并启动或重启 SolidWorks 加载（需 UAC）"
                 style={{
                   padding: "6px 10px",
                   borderRadius: 6,
