@@ -21,6 +21,8 @@
     "electron:start": "electron ."
   },
   "dependencies": {
+    "@react-three/drei": "^9.122.0",
+    "@react-three/fiber": "^8.18.0",
     "dotenv": "^17.4.2",
     "exceljs": "^4.4.0",
     "fast-xml-parser": "^4.5.0",
@@ -30,7 +32,8 @@
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "sql.js": "^1.14.1"
+    "sql.js": "^1.14.1",
+    "three": "^0.185.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

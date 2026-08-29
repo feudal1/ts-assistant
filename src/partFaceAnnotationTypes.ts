@@ -33,4 +33,8 @@ export type PartFaceCloudRow = {
   predictedFaceLabel?: string;
   predictedSimilarity?: number;
   predictedFromPartName?: string;
+  /** 配合面核对等预览指定颜色；有值时优先于标签调色 */
+  colorHex?: string;
+  /** 配合面核对中的零件面片外形：只作为半透明底图，不参与选面。 */
+  isBackground?: boolean;
 };

@@ -51,6 +51,17 @@ const DRUM_CENTER_DISTANCE_ROWS: DrumCenterDistanceRow[] = [
   { teeth: 14, links: 45, centerDistanceParameterMm: 196.85 },
 ];
 
+/**
+ * 用于模型的中心距 = 中心距参数弧长 − 0.2（留间隙防链条拉死）。
+ * 结果与 0.5 或整数相差不超过 0.1 时取该 0.5/整数，但不往上取整到更大的整数：
+ * 101.6 → 101.4 → 取 101.5（而不是 102）。
+ */
+export function getDrumModelCenterDistanceMm(centerDistanceParameterMm: number): number {
+  const valueMm = Math.round(centerDistanceParameterMm * 10) / 10 - 0.2;
+  const snappedMm = Math.round(valueMm * 2) / 2;
+  return Math.abs(valueMm - snappedMm) <= 0.1 + 1e-9 ? snappedMm : valueMm;
+}
+
 export function calculateDrumCenterDistance(
   teeth: number,
   links: number,

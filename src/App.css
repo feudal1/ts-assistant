@@ -5099,6 +5099,9 @@ body.graph-image-modal-open .root-main {
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(220px, 0.7fr) minmax(240px, 0.75fr);
+  /* 行高钉死为容器高度：默认 auto 行会被内容撑高，列内滚动条永远不生效 */
+  grid-template-rows: minmax(0, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
   gap: 12px;
   align-items: stretch;
 }
@@ -5147,6 +5150,18 @@ body.graph-image-modal-open .root-main {
 .mate-annotation-preview-actions .part-drawing-btn {
   padding: 4px 10px;
   font-size: 12px;
+}
+
+.mate-face-part-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+  min-height: 0;
+  max-height: 45%;
 }
 
 .mate-face-legend {

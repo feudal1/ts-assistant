@@ -12,6 +12,7 @@ import {
 } from "./parallelKeywayCalc";
 import {
   calculateDrumCenterDistance,
+  getDrumModelCenterDistanceMm,
   type DrumCenterDistanceRow,
 } from "./drumCenterDistanceCalc";
 
@@ -93,8 +94,8 @@ export default function CalculationCommandsPage() {
   const [copyLoading, setCopyLoading] = useState(false);
   const [copyToothKey, setCopyToothKey] = useState<"11" | "14">("11");
   const [copyDirection, setCopyDirection] = useState("X+");
-  const [drumCenterDistance, setDrumCenterDistance] = useState("120");
-  const [drumTeeth, setDrumTeeth] = useState("14");
+  const [drumCenterDistance, setDrumCenterDistance] = useState("95");
+  const [drumTeeth, setDrumTeeth] = useState("11");
   const [drumLinks, setDrumLinks] = useState("48");
   const [drumPitch, setDrumPitch] = useState("12.7");
   const [drumH, setDrumH] = useState<number | null>(null);
@@ -407,8 +408,7 @@ export default function CalculationCommandsPage() {
       setDrumDistanceError("请先计算中心距");
       return;
     }
-    const referenceCenterDistanceMm = Math.round(drumDistanceRow.centerDistanceParameterMm * 10) / 10;
-    const centerDistanceMm = Math.round((referenceCenterDistanceMm - 0.2) * 10) / 10;
+    const centerDistanceMm = getDrumModelCenterDistanceMm(drumDistanceRow.centerDistanceParameterMm);
     setDrumPartLoading(true);
     setDrumPartResult(null);
     try {
@@ -662,7 +662,7 @@ export default function CalculationCommandsPage() {
           <div style={{ marginTop: 6, lineHeight: 1.6 }}>
             <div>齿轮类型：{drumDistanceRow.teeth} 齿</div>
             <div>链条节数：{drumDistanceRow.links} 节</div>
-            <div>用于模型的中心距：{(Math.round(drumDistanceRow.centerDistanceParameterMm * 10) / 10 - 0.2).toFixed(1)} mm</div>
+            <div>用于模型的中心距：{getDrumModelCenterDistanceMm(drumDistanceRow.centerDistanceParameterMm).toFixed(1)} mm</div>
           </div>
           <button
             type="button"

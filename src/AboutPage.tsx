@@ -216,6 +216,9 @@ export default function AboutPage() {
       setTunnelMsg(data.message || (data.ok ? "已接受重启请求" : "重启请求失败"));
       if (!res.ok && !data.ok) {
         setTunnelError(data.message || `HTTP ${res.status}`);
+      } else if (data.ok && window.electronAPI?.relaunchApp) {
+        setTunnelMsg("t.ps1 已排队重启；桌面应用正在重新启动以加载新主进程和预加载脚本…");
+        await window.electronAPI.relaunchApp();
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

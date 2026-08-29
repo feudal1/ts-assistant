@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from "rea
 import { isElectron } from "./electronApi";
 import YesterdayReviewPage from "./YesterdayReviewPage";
 import DiaryPage from "./DiaryPage";
-import AiChatPage from "./AiChatPage";
 import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
@@ -26,6 +25,7 @@ import CalculationCommandsPage from "./CalculationCommandsPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import MateFaceVisualPage from "./MateFaceVisualPage";
+import AiWorkflowPage from "./AiWorkflowPage";
 import TopologyRegistryPage from "./TopologyRegistryPage";
 import PartFaceAnnotationPage from "./PartFaceAnnotationPage";
 import VectorLabelsPage from "./VectorLabelsPage";
@@ -80,7 +80,7 @@ function readAutoReviewFlag(): boolean {
 
 export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
-  const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "chat");
+  const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "aiWorkflow");
   const [yesterdayAutoReview] = useState(() => readAutoReviewFlag());
   // 网页端默认收起右侧插件日志面板，避免打开工作项目助手时占用主工作区；
   // Electron 桌面版保留原来的桌面默认展开行为，仍可通过顶部按钮手动切换。
@@ -238,10 +238,10 @@ export default function App() {
         : "root-main";
 
   const tabContent =
-    tab === "chat" ? (
-      <AiChatPage />
-    ) : tab === "workflowHall" ? (
+    tab === "workflowHall" ? (
       <WorkflowHallPage />
+    ) : tab === "aiWorkflow" ? (
+      <AiWorkflowPage />
     ) : tab === "modelingWorkflow" ? (
       <ModelingWorkflowPage />
     ) : tab === "assemblyBom" ? (

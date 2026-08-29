@@ -1,6 +1,7 @@
 export type RootTab =
   | "chat"
   | "workflowHall"
+  | "aiWorkflow"
   | "modelingWorkflow"
   | "assemblyBom"
   | "partDrawing"
@@ -37,6 +38,7 @@ export type RootTab =
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
   "workflowHall",
+  "aiWorkflow",
   "modelingWorkflow",
   "assemblyBom",
   "partDrawing",
@@ -74,6 +76,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   chat: "AI 对话",
   workflowHall: "流程大厅",
+  aiWorkflow: "AI 工作流程",
   modelingWorkflow: "建模工作流",
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
@@ -130,8 +133,8 @@ export type RootNavItem = { kind: "tab"; id: RootTab } | RootNavGroup;
  * 增删页面时同步改这里；ROOT_TAB_IDS 仍是全部页的权威列表。
  */
 export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
-  { kind: "tab", id: "chat" },
   { kind: "tab", id: "workflowHall" },
+  { kind: "tab", id: "aiWorkflow" },
   { kind: "tab", id: "partDrawing" },
   { kind: "tab", id: "todoTask" },
   { kind: "tab", id: "materialPrepCalc" },
