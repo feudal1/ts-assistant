@@ -3,6 +3,7 @@ import type { ElectronApi } from "../src/electronApiTypes";
 
 const api: ElectronApi = {
   readTextFile: (filePath) => ipcRenderer.invoke("fs:readText", filePath),
+  readBinaryFile: (filePath) => ipcRenderer.invoke("fs:readBinary", filePath),
   writeTextFile: (filePath, content) =>
     ipcRenderer.invoke("fs:writeText", filePath, content),
   readPluginLogs: () => ipcRenderer.invoke("plugin-logs:read"),
@@ -26,6 +27,7 @@ const api: ElectronApi = {
     ipcRenderer.invoke("dialog:openDirectory", options ?? {}),
   saveFile: (options) => ipcRenderer.invoke("dialog:saveFile", options ?? {}),
   getPath: (name) => ipcRenderer.invoke("app:getPath", name),
+  relaunchApp: () => ipcRenderer.invoke("app:relaunch"),
   getOpenAtLogin: () => ipcRenderer.invoke("app:getOpenAtLogin"),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("app:setOpenAtLogin", enabled),
   openPath: (filePath) => ipcRenderer.invoke("shell:openPath", filePath),

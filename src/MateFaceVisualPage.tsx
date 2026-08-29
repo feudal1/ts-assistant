@@ -1,13 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SwCommandBridgeResult } from "./electronApiTypes";
-import type { AssemblyComponentPointCloudRow, RegisteredMateRow } from "./mateAnnotationTypes";
-import {
-  BACKGROUND_COLOR,
-  parsePoints,
-  type MatePointCloudLayer,
-  type Point3,
-} from "./mateAnnotationPointCloudVisual";
-import MatePointCloudViewer from "./MatePointCloudViewer";
+import type { AssemblyComponentPointCloudRow } from "./mateAnnotationTypes";
+import { BACKGROUND_COLOR } from "./mateAnnotationPointCloudVisual";
+import PartFacePointCloudViewer from "./PartFacePointCloudViewer";
+import MateFaceGlbViewer from "./MateFaceGlbViewer";
+import type { PartFaceCloudRow } from "./partFaceAnnotationTypes";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 
 export type MateFaceVisualRow = {
@@ -19,12 +16,46 @@ export type MateFaceVisualRow = {
   colorHex: string;
   pointCount: number;
   points?: number[][];
+  meshVertices?: number[][];
+  meshIndices?: number[];
+  loops?: Array<{ isOuter?: boolean; points?: number[][] }>;
 };
 
 function getField(o: Record<string, unknown>, name: string): unknown {
   if (name in o) return o[name];
   const key = Object.keys(o).find((k) => k.toLowerCase() === name.toLowerCase());
   return key ? o[key] : undefined;
+}
+
+function parseIndexList(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const out: number[] = [];
+  const walk = (item: unknown) => {
+    if (Array.isArray(item)) {
+      for (const x of item) walk(x);
+      return;
+    }
+    const n = Number(item);
+    if (Number.isFinite(n)) out.push(Math.trunc(n));
+  };
+  walk(raw);
+  return out;
+}
+
+function parseLoops(raw: unknown): Array<{ isOuter?: boolean; points: number[][] }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ isOuter?: boolean; points: number[][] }> = [];
+  for (const item of raw) {
+    const o = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
+    if (!o) continue;
+    const points = parseNumberGrid(getField(o, "points"));
+    if (points.length < 2) continue;
+    out.push({
+      isOuter: getField(o, "isOuter") !== false,
+      points,
+    });
+  }
+  return out;
 }
 
 function parseNumberGrid(raw: unknown): number[][] {
@@ -57,6 +88,9 @@ function normalizeRow(raw: unknown): MateFaceVisualRow | null {
     colorHex: typeof getField(o, "colorHex") === "string" ? (getField(o, "colorHex") as string) : "#2563eb",
     pointCount: typeof getField(o, "pointCount") === "number" ? (getField(o, "pointCount") as number) : 0,
     points: parseNumberGrid(getField(o, "points")),
+    meshVertices: parseNumberGrid(getField(o, "meshVertices")),
+    meshIndices: parseIndexList(getField(o, "meshIndices")),
+    loops: parseLoops(getField(o, "loops")),
   };
 }
 
@@ -64,82 +98,85 @@ function normalizeComponentCloud(raw: unknown): AssemblyComponentPointCloudRow |
   const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   if (!o) return null;
   const points = parseNumberGrid(getField(o, "points"));
+  const meshVertices = parseNumberGrid(getField(o, "meshVertices"));
+  const meshIndices = parseIndexList(getField(o, "meshIndices"));
+  const rawGroups = getField(o, "bodyPointGroups");
+  const bodyPointGroups = Array.isArray(rawGroups)
+    ? rawGroups.map((group) => parseNumberGrid(group)).filter((group) => group.length >= 2)
+    : undefined;
   return {
     componentName: typeof getField(o, "componentName") === "string" ? (getField(o, "componentName") as string) : "",
     componentPath: typeof getField(o, "componentPath") === "string" ? (getField(o, "componentPath") as string) : "",
+    glbPath: typeof getField(o, "glbPath") === "string" ? (getField(o, "glbPath") as string) : undefined,
     points: points.length > 0 ? points : undefined,
+    bodyPointGroups,
+    meshVertices: meshVertices.length > 0 ? meshVertices : undefined,
+    meshIndices: meshIndices.length >= 3 ? meshIndices : undefined,
     isAnnotated: false,
   };
 }
 
-function rowsToMates(rows: MateFaceVisualRow[]): RegisteredMateRow[] {
-  const map = new Map<string, RegisteredMateRow>();
-  for (const row of rows) {
-    const key = row.mateName.trim() || `mate-${map.size}`;
-    let mate = map.get(key);
-    if (!mate) {
-      mate = {
-        mateName: row.mateName,
-        mateType: row.mateType,
-        alignment: "",
-        mateValueUnit: "",
-        registeredAt: "",
-        entities: [],
-      };
-      map.set(key, mate);
-    }
-    mate.entities.push({
-      componentName: row.componentName,
-      componentPath: row.componentPath,
-      entityType: row.entityType,
-      recordMode: "pointcloud",
-      bodyName: "",
-      faceIndex: mate.entities.length,
-      faceType: row.entityType,
-      wlLabel: "",
-      area: 0,
-      pointCount: row.pointCount,
-      points: row.points,
-      partCategoryType: `${row.mateName} · ${row.componentName} ${row.entityType}`.trim(),
-    });
-  }
-  return [...map.values()];
-}
-
-function buildLayers(
+function toPartFaceRows(
   rows: MateFaceVisualRow[],
   backgrounds: AssemblyComponentPointCloudRow[],
-): MatePointCloudLayer[] {
-  const layers: MatePointCloudLayer[] = [];
-  const bgPts: Point3[][] = [];
-  const allBg: Point3[] = [];
-  for (const comp of backgrounds) {
-    const pts = parsePoints(comp.points);
-    if (pts.length === 0) continue;
-    bgPts.push(pts);
-    allBg.push(...pts);
-  }
-  if (allBg.length > 0) {
-    layers.push({
-      label: "零件外形",
-      points: allBg,
-      color: BACKGROUND_COLOR,
-      muted: true,
-      componentPoints: bgPts,
+): PartFaceCloudRow[] {
+  const faces: PartFaceCloudRow[] = [];
+  backgrounds.forEach((comp, i) => {
+    const rawVertices = comp.meshVertices ?? [];
+    const rawIndices = comp.meshIndices ?? [];
+    const rawPoints = comp.points ?? [];
+    const meshVertices = rawVertices;
+    const meshIndices = rawIndices;
+    if ((meshVertices.length < 3 || meshIndices.length < 3) && (comp.points?.length ?? 0) === 0) return;
+    faces.push({
+      partName: comp.componentName,
+      partPath: comp.componentPath,
+      bodyName: "零件外形",
+      faceIndex: -1 - i,
+      faceType: "外形",
+      areaMm2: 0,
+      meshVertices,
+      meshIndices,
+      loops: (comp.bodyPointGroups ?? []).map((points) => ({ isOuter: true, points })),
+      points: rawPoints,
+      faceLabel: "",
+      colorHex: BACKGROUND_COLOR,
+      isBackground: true,
     });
-  }
-
-  for (const row of rows) {
-    const points = parsePoints(row.points);
-    if (points.length === 0) continue;
-    layers.push({
-      label: `${row.mateName} · ${row.componentName} ${row.entityType}`.trim(),
-      points,
-      color: row.colorHex || "#2563eb",
-      componentPoints: [points],
+  });
+  rows.forEach((row, i) => {
+    const meshVertices = row.meshVertices ?? [];
+    let meshIndices = row.meshIndices && row.meshIndices.length >= 3 ? row.meshIndices : undefined;
+    if (!meshIndices && meshVertices.length >= 3 && meshVertices.length % 3 === 0) {
+      meshIndices = meshVertices.map((_, idx) => idx);
+    }
+    const loops = (row.loops ?? [])
+      .map((loop) => ({
+        isOuter: loop.isOuter !== false,
+        points: loop.points ?? [],
+      }))
+      .filter((loop) => loop.points.length >= 2);
+    if (meshVertices.length === 0 && loops.length === 0 && !(row.points && row.points.length > 0)) {
+      return;
+    }
+    faces.push({
+      partName: row.componentName,
+      partPath: row.componentPath,
+      bodyName: row.mateName || "mate",
+      faceIndex: i,
+      faceType: row.entityType,
+      areaMm2: 0,
+      points: row.points,
+      pointCount: row.pointCount,
+      loops,
+      meshVertices: meshVertices.length > 0 ? meshVertices : undefined,
+      meshIndices,
+      faceLabel: `${row.entityType} · ${row.mateType} ${row.mateName}`.trim(),
+      colorHex: row.colorHex || "#2563eb",
+      isBackground: false,
     });
-  }
-  return layers;
+  });
+  return faces;
 }
 
 type MateFaceHistoryRow = {
@@ -153,12 +190,21 @@ type MateFaceHistoryRow = {
   summary: string;
 };
 
+/** 与 MateFaceGlbViewer.faceKey 同一格式：bodyName\0faceIndex */
+function faceKeyOf(face: PartFaceCloudRow): string {
+  return `${face.bodyName}\0${face.faceIndex}`;
+}
+
 function sourceLabel(source: string): string {
   switch (source) {
     case "visualize_mate_faces":
       return "采样";
     case "copy_mated":
       return "邻格复制";
+    case "copy_target":
+      return "装配拟用面";
+    case "planned_mate":
+      return "配合前拟用面";
     case "stagger_target":
       return "错层拟用面";
     case "stagger_after":
@@ -190,6 +236,7 @@ function normalizeHistory(raw: unknown): MateFaceHistoryRow | null {
 function applyVisualResult(res: SwCommandBridgeResult): {
   rows: MateFaceVisualRow[];
   clouds: AssemblyComponentPointCloudRow[];
+  previews: Array<{ mateName: string; mateType: string; componentNames: string[]; highlightedComponent: string; screenshotDataUrl: string }>;
 } {
   const rows = Array.isArray(res.mateFaceVisualRows)
     ? res.mateFaceVisualRows.map((row) => normalizeRow(row)).filter((row): row is MateFaceVisualRow => row != null)
@@ -199,7 +246,15 @@ function applyVisualResult(res: SwCommandBridgeResult): {
         .map((row) => normalizeComponentCloud(row))
         .filter((row): row is AssemblyComponentPointCloudRow => row != null)
     : [];
-  return { rows, clouds };
+  const previews = Array.isArray(res.mateFaceVisualPreviews)
+    ? res.mateFaceVisualPreviews.filter((p) => !!p?.screenshotDataUrl)
+    : [];
+  return { rows, clouds, previews };
+}
+
+function localImageSrc(path: string): string {
+  const normalized = path.trim().replace(/\\/g, "/");
+  return normalized ? `file:///${encodeURI(normalized)}` : "";
 }
 
 export default function MateFaceVisualPage() {
@@ -210,9 +265,27 @@ export default function MateFaceVisualPage() {
   const [backgrounds, setBackgrounds] = useState<AssemblyComponentPointCloudRow[]>([]);
   const [history, setHistory] = useState<MateFaceHistoryRow[]>([]);
   const [activeHistoryId, setActiveHistoryId] = useState("");
+  const [selectedFaceKey, setSelectedFaceKey] = useState<string | null>(null);
+  const [nativePreview, setNativePreview] = useState("");
+  const [installPreview, setInstallPreview] = useState<{
+    planId: string;
+    planLines: string[];
+    screenshot: string;
+    rows: MateFaceVisualRow[];
+    clouds: AssemblyComponentPointCloudRow[];
+  } | null>(null);
+  const [installBusy, setInstallBusy] = useState(false);
+  const [installMsg, setInstallMsg] = useState("");
 
-  const mates = useMemo(() => rowsToMates(rows), [rows]);
-  const layers = useMemo(() => buildLayers(rows, backgrounds), [rows, backgrounds]);
+  // 以「配合零件面」为基本单位：每个零件的每个配合面各出一个面片预览。
+  const faceRows = useMemo(() => toPartFaceRows(rows, backgrounds), [rows, backgrounds]);
+  const matedFaces = useMemo(() => faceRows.filter((face) => !face.isBackground), [faceRows]);
+  const glbBackgrounds = useMemo(() => backgrounds.filter((background) => !!background.glbPath), [backgrounds]);
+  const viewerRefs = useRef(new Map<string, HTMLDivElement>());
+
+  useEffect(() => {
+    setSelectedFaceKey(null);
+  }, [activeHistoryId, rows]);
 
   const loadHistory = useCallback(async () => {
     if (!isSwBridgeAvailable()) return;
@@ -249,6 +322,13 @@ export default function MateFaceVisualPage() {
       const next = applyVisualResult(res);
       setRows(next.rows);
       setBackgrounds(next.clouds);
+      setNativePreview(
+        typeof res.screenshotDataUrl === "string"
+          ? res.screenshotDataUrl
+          : typeof res.screenshotPath === "string"
+            ? res.screenshotPath
+            : "",
+      );
       setActiveHistoryId(typeof res.mateFaceVisualHistoryId === "string" ? res.mateFaceVisualHistoryId : "");
       setHint(res.message || (res.success ? "ok" : "失败"));
       await loadHistory();
@@ -258,6 +338,72 @@ export default function MateFaceVisualPage() {
       setLoading(false);
     }
   }, [keyword, loadHistory]);
+
+  // 装配预览：先看拟安装面，确认后才真正邻格复制装配。
+  const previewFaceRows = useMemo(
+    () => (installPreview ? toPartFaceRows(installPreview.rows, installPreview.clouds) : []),
+    [installPreview],
+  );
+
+  const runInstallPreview = useCallback(async () => {
+    if (!isSwBridgeAvailable()) {
+      setInstallMsg("无 SolidWorks 桥：请启动 SolidWorks 并加载插件");
+      return;
+    }
+    setInstallBusy(true);
+    try {
+      const res: SwCommandBridgeResult = await swBridgeRequest(
+        { action: "copy_mated_component_adjacent", keyword: keyword.trim() },
+        { userInitiated: true },
+      );
+      if (!res.copyPlanId) {
+        setInstallPreview(null);
+        setInstallMsg(res.message || "未返回装配计划");
+        return;
+      }
+      const parsed = applyVisualResult(res);
+      setInstallPreview({
+        planId: res.copyPlanId,
+        planLines: Array.isArray(res.assemblyPlanLines)
+          ? res.assemblyPlanLines.filter((line) => typeof line === "string")
+          : [],
+        screenshot: typeof res.screenshotDataUrl === "string" ? res.screenshotDataUrl : "",
+        rows: parsed.rows,
+        clouds: parsed.clouds,
+      });
+      setInstallMsg(res.message || "已解析装配计划，请核对拟安装面");
+    } catch (err) {
+      setInstallPreview(null);
+      setInstallMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstallBusy(false);
+    }
+  }, [keyword]);
+
+  const confirmInstall = useCallback(async () => {
+    if (!installPreview) return;
+    setInstallBusy(true);
+    try {
+      const res: SwCommandBridgeResult = await swBridgeRequest(
+        { action: "copy_mated_component_adjacent", keyword: keyword.trim(), copyPlanId: installPreview.planId },
+        { userInitiated: true },
+      );
+      setInstallMsg(res.message || (res.success ? "装配完成" : "装配失败"));
+      setInstallPreview(null);
+      if (res.success) {
+        const next = applyVisualResult(res);
+        if (next.rows.length > 0 || next.clouds.length > 0) {
+          setRows(next.rows);
+          setBackgrounds(next.clouds);
+        }
+        await loadHistory();
+      }
+    } catch (err) {
+      setInstallMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstallBusy(false);
+    }
+  }, [installPreview, keyword, loadHistory]);
 
   const openHistory = useCallback(
     async (id: string) => {
@@ -271,6 +417,13 @@ export default function MateFaceVisualPage() {
         const next = applyVisualResult(res);
         setRows(next.rows);
         setBackgrounds(next.clouds);
+        setNativePreview(
+          typeof res.screenshotDataUrl === "string"
+            ? res.screenshotDataUrl
+            : typeof res.screenshotPath === "string"
+              ? res.screenshotPath
+              : "",
+        );
         setActiveHistoryId(id.trim());
         setHint(res.message || (res.success ? "ok" : "失败"));
       } catch (err) {
@@ -296,7 +449,7 @@ export default function MateFaceVisualPage() {
         <div>
           <h1 className="part-drawing-title">配合面核对</h1>
           <p className="part-drawing-subtitle">
-            灰色为零件外形，彩色为配合选中的面。加配合会自动存一条历史，点右侧即可回看。不改 SolidWorks 里的零件颜色。
+            以配合零件面为单位：每个零件的每个配合面各出一个面片预览。灰色是零件完整外形，琥珀色是当前核对的面，其余配合面按颜色浮于其上。
           </p>
         </div>
         <div className="part-drawing-actions">
@@ -322,40 +475,151 @@ export default function MateFaceVisualPage() {
 
       <p className="part-drawing-bridge-hint">{hint}</p>
 
+      <section className="mate-annotation-preview" style={{ marginBottom: 12 }}>
+        <h2 className="mate-annotation-preview-title">
+          装配预览 · 邻格复制
+          <span className="mate-annotation-preview-meta">
+            {installPreview ? "待确认：请核对拟安装面" : "先预览拟安装面，确认后才装配"}
+          </span>
+        </h2>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+          <button type="button" className="part-drawing-btn" disabled={installBusy} onClick={() => void runInstallPreview()}>
+            {installBusy ? "解析中…" : "预览安装面"}
+          </button>
+          <button
+            type="button"
+            className="part-drawing-btn"
+            disabled={installBusy || !installPreview}
+            onClick={() => void confirmInstall()}
+          >
+            确认装配
+          </button>
+          <button
+            type="button"
+            className="part-drawing-btn"
+            disabled={installBusy || !installPreview}
+            onClick={() => {
+              setInstallPreview(null);
+              setInstallMsg("已取消，未装配");
+            }}
+          >
+            取消
+          </button>
+        </div>
+        {installMsg ? <p className="part-drawing-bridge-hint" style={{ margin: "0 0 8px" }}>{installMsg}</p> : null}
+        {installPreview ? (
+          <div style={{ display: "grid", gap: 10, alignContent: "start", flex: 1, minHeight: 0, maxHeight: "45dvh", overflowY: "auto" }}>
+            <ul className="mate-face-legend">
+              {installPreview.planLines.map((line, i) => (
+                <li key={`${line}-${i}`}><span>{line}</span></li>
+              ))}
+            </ul>
+            {installPreview.screenshot ? (
+              <img
+                src={installPreview.screenshot}
+                alt="SolidWorks 拟安装面高亮截图"
+                style={{ display: "block", width: "100%", maxHeight: 360, objectFit: "contain", background: "#f8fafc" }}
+              />
+            ) : null}
+            {installPreview.clouds
+              .filter((background) => !!background.glbPath)
+              .map((background) => (
+                <MateFaceGlbViewer
+                  key={`${background.componentName}\0${background.componentPath}`}
+                  title={`${background.componentName} · 拟安装面`}
+                  glbPath={background.glbPath!}
+                  faces={previewFaceRows.filter(
+                    (face) => !face.isBackground && face.partName === background.componentName,
+                  )}
+                  selectedKey={null}
+                  onSelect={() => {}}
+                />
+              ))}
+          </div>
+        ) : null}
+      </section>
+
       <div className="mate-annotation-work">
         <div className="mate-annotation-preview-grid">
           <section className="mate-annotation-preview">
             <h2 className="mate-annotation-preview-title">
-              点云预览
+              面片预览
               <span className="mate-annotation-preview-meta">
-                {backgrounds.length} 零件 · {rows.length} 个配合实体
+                {glbBackgrounds.length} 个零件 · {matedFaces.length} 个配合面
               </span>
             </h2>
-            {layers.length > 0 ? (
-              <MatePointCloudViewer mates={mates} layersOverride={layers} />
+            {glbBackgrounds.length > 0 ? (
+              <div style={{ display: "grid", gap: 12, alignContent: "start", flex: 1, minHeight: 0, overflowY: "auto" }}>
+                {glbBackgrounds.flatMap((background) =>
+                  matedFaces
+                    .filter((face) => face.partName === background.componentName)
+                    .map((face) => {
+                      const key = faceKeyOf(face);
+                      return (
+                        <div
+                          key={key}
+                          ref={(el) => {
+                            if (el) viewerRefs.current.set(key, el);
+                            else viewerRefs.current.delete(key);
+                          }}
+                        >
+                          <MateFaceGlbViewer
+                            title={`${background.componentName} · ${face.faceLabel || face.faceType || "配合面"}`}
+                            glbPath={background.glbPath!}
+                            faces={[face]}
+                            primaryKey={key}
+                            selectedKey={selectedFaceKey}
+                            onSelect={setSelectedFaceKey}
+                          />
+                        </div>
+                      );
+                    }),
+                )}
+              </div>
+            ) : faceRows.length > 0 ? (
+              <PartFacePointCloudViewer
+                faces={faceRows}
+                selectedKey={selectedFaceKey}
+                onSelect={setSelectedFaceKey}
+              />
+            ) : nativePreview ? (
+              <img
+                src={nativePreview.startsWith("data:image/") ? nativePreview : localImageSrc(nativePreview)}
+                alt="SolidWorks 原生配合面高亮截图"
+                style={{ display: "block", width: "100%", maxHeight: 560, objectFit: "contain", background: "#f8fafc" }}
+              />
             ) : (
               <p className="mate-annotation-preview-empty">尚未采样。点「采样点云」。</p>
             )}
           </section>
           <section className="mate-annotation-preview">
-            <h2 className="mate-annotation-preview-title">图例</h2>
-            {rows.length === 0 ? (
+            <h2 className="mate-annotation-preview-title">
+              配合面
+              <span className="mate-annotation-preview-meta">{matedFaces.length} 个</span>
+            </h2>
+            {matedFaces.length === 0 ? (
               <p className="mate-annotation-preview-empty">无</p>
             ) : (
-              <ul className="mate-face-legend">
-                <li>
-                  <span className="mate-face-swatch" style={{ background: BACKGROUND_COLOR }} />
-                  <span>零件外形</span>
-                </li>
-                {rows.map((row, i) => (
-                  <li key={`${row.mateName}-${row.componentName}-${i}`}>
-                    <span className="mate-face-swatch" style={{ background: row.colorHex }} />
-                    <span>
-                      <strong>{row.mateName}</strong> {row.mateType} · {row.componentName} · {row.entityType} ·{" "}
-                      {row.pointCount} 点
-                    </span>
-                  </li>
-                ))}
+              <ul className="mate-face-part-list">
+                {matedFaces.map((face) => {
+                  const key = faceKeyOf(face);
+                  return (
+                    <li key={key}>
+                      <button
+                        type="button"
+                        className={`mate-face-history-item${key === selectedFaceKey ? " is-active" : ""}`}
+                        disabled={loading}
+                        onClick={() => {
+                          setSelectedFaceKey(key);
+                          viewerRefs.current.get(key)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }}
+                      >
+                        <strong>{face.partName} · {face.faceType || "面"}</strong>
+                        <span>{face.faceLabel || face.bodyName}</span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>

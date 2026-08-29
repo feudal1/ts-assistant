@@ -4885,6 +4885,19 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && req.url === "/api/agent-tools") {
+    /** 供「AI 工作流程」页展示原 AI 窗口（ReAct）可调用的工具目录 */
+    json(res, 200, {
+      success: true,
+      tools: AGENT_TOOLS.map((tool) => ({
+        name: tool?.function?.name ?? "",
+        description: tool?.function?.description ?? "",
+        parameters: tool?.function?.parameters ?? {},
+      })).filter((tool) => tool.name),
+    });
+    return;
+  }
+
   if ((req.method === "GET" || req.method === "PUT") && req.url === "/api/chat-config") {
     if (req.method === "GET") {
       json(res, 200, {

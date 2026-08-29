@@ -15,6 +15,10 @@ export type MatePointCloudLayer = {
   registeredOnly?: boolean;
   /** 每个零件的点云数组（用于绘制独立包围盒） */
   componentPoints?: Point3[][];
+  /** 三角网格：画成带边框的面（配合面核对） */
+  meshVertices?: Point3[];
+  meshIndices?: number[];
+  loops?: Array<{ isOuter?: boolean; points: Point3[] }>;
 };
 
 export const ANNOTATED_COLORS = [

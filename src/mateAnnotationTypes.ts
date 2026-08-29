@@ -91,7 +91,11 @@ export type AssemblyMateRow = {
 export type AssemblyComponentPointCloudRow = {
   componentName: string;
   componentPath: string;
+  /** 配合面核对：SolidWorks 导出的零件局部坐标 GLB 缓存。 */
+  glbPath?: string;
   points?: number[][];
+  /** 每个面片实体独立采样的点组；快速预览时按实体连线。 */
+  bodyPointGroups?: number[][][];
   /** 命中配合模板（有 Mate 记录） */
   isAnnotated: boolean;
   /** 已在拓扑库注册 */
@@ -104,4 +108,7 @@ export type AssemblyComponentPointCloudRow = {
   /** 装配体坐标系下的包围盒最小/最大角点 [x,y,z]（毫米，两位小数） */
   assemblyBBoxMin?: number[];
   assemblyBBoxMax?: number[];
+  /** 零件外形三角网格（面片体没有 B-rep 顶点时用这个画灰色外形） */
+  meshVertices?: number[][];
+  meshIndices?: number[];
 };

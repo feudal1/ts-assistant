@@ -273,7 +273,26 @@ export type SwCommandBridgeResult = {
   zipPath?: string;
   /** capture_active_view / visualize_mate_faces：当前图形窗口 PNG 或配合面历史 PNG */
   screenshotPath?: string;
+  screenshotDataUrl?: string;
+  /** copy_mated_component_adjacent：预览阶段返回的装配计划 ID；确认时原样携带 */
+  copyPlanId?: string;
+  /** copy_mated_component_adjacent：预览阶段为 true，必须核对拟安装面后确认 */
+  needsConfirmation?: boolean;
+  /** copy_mated_component_adjacent：装配计划逐行说明 */
+  assemblyPlanLines?: string[];
+  mateFaceVisualPreviews?: Array<{
+    mateName: string;
+    mateType: string;
+    componentNames: string[];
+    highlightedComponent: string;
+    screenshotDataUrl: string;
+  }>;
   mateFaceVisualHistoryId?: string;
+  mateFaceVisualPartPngs?: Array<{
+    componentName: string;
+    previewPng: string;
+    faceCount: number;
+  }>;
   mateFaceVisualHistoryRows?: Array<{
     id: string;
     createdAt: string;
@@ -283,6 +302,11 @@ export type SwCommandBridgeResult = {
     previewPng: string;
     entityCount: number;
     summary: string;
+    partPngs?: Array<{
+      componentName: string;
+      previewPng: string;
+      faceCount: number;
+    }>;
   }>;
   /** visualize_mate_faces：配合实体点云与着色 */
   mateFaceVisualRows?: Array<{
@@ -295,6 +319,9 @@ export type SwCommandBridgeResult = {
     colored: boolean;
     pointCount: number;
     points?: number[][];
+    meshVertices?: number[][];
+    meshIndices?: number[];
+    loops?: Array<{ isOuter?: boolean; points?: number[][] }>;
   }>;
 };
 
@@ -457,6 +484,8 @@ export type YesterdayReviewCollectResult = {
 /** 预加载脚本通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronApi {
   readTextFile: (filePath: string) => Promise<string>;
+  /** Base64 编码的二进制文件内容（不含 data: 前缀）。 */
+  readBinaryFile: (filePath: string) => Promise<string>;
   writeTextFile: (filePath: string, content: string) => Promise<void>;
   readPluginLogs: () => Promise<unknown[]>;
   clearPluginLogs: () => Promise<void>;
@@ -485,6 +514,8 @@ export interface ElectronApi {
   openDirectory: (options?: OpenDirectoryDialogOptions) => Promise<string | null>;
   saveFile: (options?: SaveFileDialogOptions) => Promise<string | null>;
   getPath: (name: AppPathName) => Promise<string>;
+  /** 重新启动 Electron，加载新的主进程、预加载脚本和前端资源。 */
+  relaunchApp: () => Promise<void>;
   /** 是否已配置开机自启（Windows 开发态为 Startup 快捷方式 → boot-start.ps1） */
   getOpenAtLogin: () => Promise<OpenAtLoginSettings>;
   setOpenAtLogin: (enabled: boolean) => Promise<OpenAtLoginSettings>;

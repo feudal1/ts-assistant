@@ -1459,6 +1459,20 @@ ipcMain.handle("fs:readText", async (_e, filePath: string) => {
   return await fs.readFile(p, "utf8");
 });
 
+ipcMain.handle("fs:readBinary", async (_e, filePath: string) => {
+  const p = resolveSafePath(String(filePath));
+  return (await fs.readFile(p)).toString("base64");
+});
+
+ipcMain.handle("app:relaunch", () => {
+  // 延迟到 IPC 响应已写回后再退出，避免 renderer 一直等待而没有重启。
+  setTimeout(() => {
+    isQuitting = true;
+    app.relaunch();
+    app.quit();
+  }, 120);
+});
+
 ipcMain.handle("fs:writeText", async (_e, filePath: string, content: string) => {
   const p = resolveSafePath(String(filePath));
   await ensureParentDir(p);

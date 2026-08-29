@@ -146,13 +146,20 @@ function computeBounds(layers: MatePointCloudLayer[]): Bounds {
   let maxZ = -Infinity;
 
   for (const layer of layers) {
-    for (const p of layer.points) {
-      minX = Math.min(minX, p[0]);
-      minY = Math.min(minY, p[1]);
-      minZ = Math.min(minZ, p[2]);
-      maxX = Math.max(maxX, p[0]);
-      maxY = Math.max(maxY, p[1]);
-      maxZ = Math.max(maxZ, p[2]);
+    const extra: Point3[][] = [layer.points];
+    if (layer.meshVertices) extra.push(layer.meshVertices);
+    if (layer.loops) {
+      for (const loop of layer.loops) extra.push(loop.points);
+    }
+    for (const pts of extra) {
+      for (const p of pts) {
+        minX = Math.min(minX, p[0]);
+        minY = Math.min(minY, p[1]);
+        minZ = Math.min(minZ, p[2]);
+        maxX = Math.max(maxX, p[0]);
+        maxY = Math.max(maxY, p[1]);
+        maxZ = Math.max(maxZ, p[2]);
+      }
     }
   }
 
@@ -237,6 +244,45 @@ function drawBoundingBox(
   ctx.globalAlpha = 1;
 }
 
+function parseHexRgb(hex: string): [number, number, number] {
+  const h = hex.replace("#", "").trim();
+  if (h.length !== 6) return [37, 99, 235];
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+
+function shadeFill(hex: string, lambert: number, muted?: boolean): string {
+  const [r, g, b] = parseHexRgb(hex);
+  const k = muted ? 0.55 + 0.45 * Math.max(0.2, lambert) : 0.34 + 0.66 * Math.max(0.12, lambert);
+  const alpha = muted ? 0.62 : 0.9;
+  return `rgba(${Math.min(255, Math.round(r * k))},${Math.min(255, Math.round(g * k))},${Math.min(255, Math.round(b * k))},${alpha})`;
+}
+
+function resolveLayerMesh(layer: MatePointCloudLayer): { verts: Point3[]; indices: number[] } {
+  const verts = layer.meshVertices ?? [];
+  const indices = (layer.meshIndices ?? [])
+    .map((n) => Math.trunc(Number(n)))
+    .filter((n) => Number.isFinite(n));
+  if (verts.length >= 3 && indices.length >= 3) return { verts, indices };
+  return { verts, indices: [] };
+}
+
+function projectPoint(
+  p: Point3,
+  bounds: Bounds,
+  view: ViewState,
+  width: number,
+  height: number,
+  scale: number,
+): { sx: number; sy: number; z: number } {
+  const local: Point3 = [p[0] - bounds.cx, p[1] - bounds.cy, p[2] - bounds.cz];
+  const [rx, ry, rz] = quatApply(view.quat, local);
+  return {
+    sx: width / 2 + rx * scale + view.panX,
+    sy: height / 2 - ry * scale + view.panY,
+    z: rz,
+  };
+}
+
 function drawPointCloud(
   ctx: CanvasRenderingContext2D,
   layers: MatePointCloudLayer[],
@@ -266,8 +312,14 @@ function drawPointCloud(
 
   const layerDraws: LayerDraw[] = [];
   const sampleRate = totalPoints > MAX_RENDER_POINTS ? MAX_RENDER_POINTS / totalPoints : 1;
+  const meshByLayer = layers.map((layer) => resolveLayerMesh(layer));
 
-  for (const layer of layers) {
+  for (let li = 0; li < layers.length; li++) {
+    const layer = layers[li];
+    const mesh = meshByLayer[li];
+    const hasFace = mesh.indices.length >= 3 || (layer.loops ?? []).some((l) => l.points.length >= 3);
+    if (hasFace) continue;
+
     const baseR = layer.muted ? 2.0 : layer.points.length <= 48 ? 3 : 2.2;
     const baseAlpha = layer.muted ? 0.72 : 0.88;
     const projected: { sx: number; sy: number }[] = [];
@@ -295,7 +347,10 @@ function drawPointCloud(
   }
 
   // 先绘制包围盒（在点云下方）- 为每个零件单独绘制
-  for (const layer of layers) {
+  for (let li = 0; li < layers.length; li++) {
+    const layer = layers[li];
+    const mesh = meshByLayer[li];
+    if (mesh.indices.length >= 3) continue;
     if (layer.componentPoints && layer.componentPoints.length > 0) {
       for (const compPoints of layer.componentPoints) {
         if (compPoints.length > 0) {
@@ -311,8 +366,7 @@ function drawPointCloud(
           );
         }
       }
-    } else if (layer.points.length > 0) {
-      // 回退：如果没有 componentPoints，使用整体 points
+    } else if (layer.points.length > 0 && layer.muted) {
       drawBoundingBox(
         ctx,
         layer.points,
@@ -321,10 +375,95 @@ function drawPointCloud(
         width,
         height,
         layer.color,
-        layer.muted ? 0.5 : 0.7,
+        0.5,
       );
     }
   }
+
+  const light: Point3 = [0.28, 0.46, 0.84];
+  type FillTri = {
+    depth: number;
+    ax: number;
+    ay: number;
+    bx: number;
+    by: number;
+    cx: number;
+    cy: number;
+    fill: string;
+  };
+  type StrokeLoop = { depth: number; isOuter: boolean; pts: { sx: number; sy: number }[] };
+  const fillTris: FillTri[] = [];
+  const strokeLoops: StrokeLoop[] = [];
+  for (let li = 0; li < layers.length; li++) {
+    const layer = layers[li];
+    const { verts, indices } = meshByLayer[li];
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      const pa = verts[indices[i]];
+      const pb = verts[indices[i + 1]];
+      const pc = verts[indices[i + 2]];
+      if (!pa || !pb || !pc) continue;
+      const a = projectPoint(pa, bounds, view, width, height, scale);
+      const b = projectPoint(pb, bounds, view, width, height, scale);
+      const c = projectPoint(pc, bounds, view, width, height, scale);
+      const e1x = b.sx - a.sx;
+      const e1y = b.sy - a.sy;
+      const e1z = b.z - a.z;
+      const e2x = c.sx - a.sx;
+      const e2y = c.sy - a.sy;
+      const e2z = c.z - a.z;
+      const nx = e1y * e2z - e1z * e2y;
+      const ny = e1z * e2x - e1x * e2z;
+      const nz = e1x * e2y - e1y * e2x;
+      const nlen = Math.hypot(nx, ny, nz) || 1;
+      const lambert = Math.abs((nx * light[0] + ny * light[1] + nz * light[2]) / nlen);
+      fillTris.push({
+        depth: (a.z + b.z + c.z) / 3,
+        ax: a.sx,
+        ay: a.sy,
+        bx: b.sx,
+        by: b.sy,
+        cx: c.sx,
+        cy: c.sy,
+        fill: shadeFill(layer.color, lambert, layer.muted),
+      });
+    }
+
+    for (const loop of layer.loops ?? []) {
+      const pts = loop.points.map((p) => projectPoint(p, bounds, view, width, height, scale));
+      if (pts.length < 2) continue;
+      strokeLoops.push({
+        depth: pts.reduce((s, p) => s + p.z, 0) / pts.length,
+        isOuter: loop.isOuter !== false,
+        pts,
+      });
+    }
+  }
+
+  fillTris.sort((a, b) => a.depth - b.depth);
+  for (const tri of fillTris) {
+    ctx.beginPath();
+    ctx.moveTo(tri.ax, tri.ay);
+    ctx.lineTo(tri.bx, tri.by);
+    ctx.lineTo(tri.cx, tri.cy);
+    ctx.closePath();
+    ctx.fillStyle = tri.fill;
+    ctx.fill();
+  }
+
+  strokeLoops.sort((a, b) => a.depth - b.depth);
+  for (const loop of strokeLoops) {
+    if (loop.pts.length < 2) continue;
+    ctx.beginPath();
+    ctx.moveTo(loop.pts[0].sx, loop.pts[0].sy);
+    for (let i = 1; i < loop.pts.length; i++) {
+      ctx.lineTo(loop.pts[i].sx, loop.pts[i].sy);
+    }
+    ctx.strokeStyle = loop.isOuter ? "#0f172a" : "#334155";
+    ctx.lineWidth = loop.isOuter ? 1.2 : 0.9;
+    ctx.globalAlpha = 0.9;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
 
   // 批量渲染：同色点合并为一个 path，一次 fill
   const twoPi = Math.PI * 2;
@@ -593,7 +732,11 @@ export default function MatePointCloudViewer({
         </div>
       )}
       <div className="mate-annotation-viewer-toolbar">
-        <span>左拖旋转 · 右拖平移 · Alt 精细旋转 · 滚轮缩放 · 双击重置</span>
+        <span>
+          {layers.some((l) => resolveLayerMesh(l).indices.length >= 3)
+            ? "色块=配合面 · 黑线=三角网/边框 · 左拖旋转 · 右拖平移 · 滚轮缩放"
+            : "左拖旋转 · 右拖平移 · Alt 精细旋转 · 滚轮缩放 · 双击重置"}
+        </span>
         <button type="button" className="part-drawing-btn" onClick={resetView}>
           重置视角
         </button>
@@ -642,12 +785,15 @@ export default function MatePointCloudViewer({
             已注册拓扑·无配合（{registeredOnlyLayer.points.length} 点）
           </li>
         ) : null}
-        {legendLayers.slice(0, 10).map((layer) => (
-          <li key={layer.label}>
-            <span className="mate-annotation-legend-swatch" style={{ background: layer.color }} />
-            {layer.label}（{layer.points.length} 点）
-          </li>
-        ))}
+        {legendLayers.slice(0, 10).map((layer) => {
+          const triCount = Math.floor(resolveLayerMesh(layer).indices.length / 3);
+          return (
+            <li key={layer.label}>
+              <span className="mate-annotation-legend-swatch" style={{ background: layer.color }} />
+              {layer.label}（{triCount > 0 ? `${triCount} 面` : `${layer.points.length} 点`}）
+            </li>
+          );
+        })}
         {legendLayers.length > 10 ? (
           <li className="mate-annotation-viewer-legend-more">
             … 另有 {legendLayers.length - 10} 个功能构件类型

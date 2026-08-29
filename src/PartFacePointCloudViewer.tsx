@@ -22,10 +22,12 @@ type DragSession = {
 const IDENTITY_QUAT: Quat = [1, 0, 0, 0];
 const INITIAL_VIEW: ViewState = {
   quat: quatFromYawPitch(0.55, -0.32),
-  zoom: 1,
+  zoom: 1.8,
   panX: 0,
   panY: 0,
 };
+const MIN_ZOOM = 0.08;
+const MAX_ZOOM = 24;
 const SELECTED_STROKE = "#f59e0b";
 const EDGE_COLOR = "#0f172a";
 const HOLE_COLOR = "#334155";
@@ -65,6 +67,8 @@ function hashString(s: string): number {
 }
 
 function colorForFace(face: PartFaceCloudRow): string {
+  const custom = (face.colorHex ?? "").trim();
+  if (custom) return custom.startsWith("#") ? custom : `#${custom}`;
   const labeled = face.faceLabel.trim();
   if (labeled) return colorForCategoryIndex(hashString(labeled));
   const predicted = face.predictedFaceLabel?.trim() ?? "";
@@ -226,6 +230,8 @@ function computeBounds(faces: PartFaceCloudRow[]): Bounds | null {
   let maxX = -Infinity;
   let maxY = -Infinity;
   let maxZ = -Infinity;
+  // 面片件的外形常比配合小数十倍。必须一起参与取景，否则外形会被裁掉，
+  // 用户也无法判断彩色配合面在链条/面片上的实际位置。
   for (const face of faces) {
     for (const p of collectFacePoints(face)) {
       minX = Math.min(minX, p[0]);
@@ -285,6 +291,11 @@ export default function PartFacePointCloudViewer({
   viewRef.current = view;
 
   const bounds = useMemo(() => computeBounds(faces), [faces]);
+  const frameKey = faces.map((f) => `${f.bodyName}:${f.faceIndex}`).join("|");
+
+  useEffect(() => {
+    setView(INITIAL_VIEW);
+  }, [frameKey]);
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -389,9 +400,9 @@ export default function PartFacePointCloudViewer({
 
     const onWheel = (ev: WheelEvent) => {
       ev.preventDefault();
-      const step = ev.ctrlKey ? 0.04 : 0.1;
+      const step = ev.ctrlKey ? 0.06 : 0.16;
       const factor = ev.deltaY > 0 ? 1 - step : 1 + step;
-      setView((prev) => ({ ...prev, zoom: Math.max(0.2, Math.min(5, prev.zoom * factor)) }));
+      setView((prev) => ({ ...prev, zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prev.zoom * factor)) }));
     };
 
     const onDoubleClick = (ev: MouseEvent) => {
@@ -436,7 +447,7 @@ export default function PartFacePointCloudViewer({
   return (
     <div className="mate-annotation-viewer">
       <div className="mate-annotation-viewer-toolbar">
-        <span>色块=曲面 · 黑线=边框（细线=孔）· 单击选面 · 左拖旋转 · 右拖平移 · 滚轮缩放</span>
+        <span>色块=曲面 · 黑线=边框（细线=孔）· 单击选面 · 左拖旋转 · 右拖平移 · 滚轮放大看细节</span>
         <button type="button" className="part-drawing-btn" onClick={() => setView(INITIAL_VIEW)}>
           重置视角
         </button>
@@ -498,6 +509,7 @@ function drawFaces(
   };
 
   type FillTri = {
+    background: boolean;
     selected: boolean;
     fill: string;
     depth: number;
@@ -522,6 +534,7 @@ function drawFaces(
 
   for (const face of faces) {
     const key = faceKey(face);
+    const background = face.isBackground === true;
     const selected = key === selectedKey;
     const labeled = !!face.faceLabel.trim();
     const base = colorForFace(face);
@@ -551,8 +564,11 @@ function drawFaces(
       const lambert = Math.abs((nx * light[0] + ny * light[1] + nz * light[2]) / nlen);
       const depth = (a.z + b.z + c.z) / 3;
       fillTris.push({
-        selected,
-        fill: shadeFill(base, lambert, selected, labeled),
+        background,
+        selected: background ? false : selected,
+        fill: background
+          ? `rgba(51, 65, 85, ${0.72 + 0.20 * Math.max(0.12, lambert)})`
+          : shadeFill(base, lambert, selected, labeled),
         depth,
         ax: a.sx,
         ay: a.sy,
@@ -561,16 +577,18 @@ function drawFaces(
         cx: c.sx,
         cy: c.sy,
       });
-      pick.tris.push({
-        key,
-        depth,
-        ax: a.sx,
-        ay: a.sy,
-        bx: b.sx,
-        by: b.sy,
-        cx: c.sx,
-        cy: c.sy,
-      });
+      if (!background) {
+        pick.tris.push({
+          key,
+          depth,
+          ax: a.sx,
+          ay: a.sy,
+          bx: b.sx,
+          by: b.sy,
+          cx: c.sx,
+          cy: c.sy,
+        });
+      }
     }
 
     const loops = face.loops ?? [];
@@ -579,24 +597,26 @@ function drawFaces(
       if (pts.length < 2) continue;
       const depth = pts.reduce((s, p) => s + p.z, 0) / pts.length;
       strokeLoops.push({
-        selected,
+        selected: background ? false : selected,
         isOuter: loop.isOuter !== false,
-        depth,
+        depth: background ? depth - 1_000_000 : depth,
         pts,
       });
-      for (let i = 0; i < pts.length - 1; i++) {
-        pick.edges.push({
-          key,
-          depth: (pts[i].z + pts[i + 1].z) / 2,
-          x1: pts[i].sx,
-          y1: pts[i].sy,
-          x2: pts[i + 1].sx,
-          y2: pts[i + 1].sy,
-        });
+      if (!background) {
+        for (let i = 0; i < pts.length - 1; i++) {
+          pick.edges.push({
+            key,
+            depth: (pts[i].z + pts[i + 1].z) / 2,
+            x1: pts[i].sx,
+            y1: pts[i].sy,
+            x2: pts[i + 1].sx,
+            y2: pts[i + 1].sy,
+          });
+        }
       }
     }
 
-    if (verts.length === 0 && loops.length === 0) {
+    if (!background && verts.length === 0 && loops.length === 0) {
       const pts = parsePoints(face.points);
       for (const p of pts) {
         const q = project(p);
@@ -612,7 +632,10 @@ function drawFaces(
     }
   }
 
-  fillTris.sort((a, b) => a.depth - b.depth || Number(a.selected) - Number(b.selected));
+  // 面片外形先画成半透明底图；配合面后画，不能被外形网格遮住。
+  fillTris.sort(
+    (a, b) => Number(b.background) - Number(a.background) || a.depth - b.depth || Number(a.selected) - Number(b.selected),
+  );
   for (const tri of fillTris) {
     ctx.beginPath();
     ctx.moveTo(tri.ax, tri.ay);
@@ -631,6 +654,7 @@ function drawFaces(
     for (let i = 1; i < loop.pts.length; i++) {
       ctx.lineTo(loop.pts[i].sx, loop.pts[i].sy);
     }
+    ctx.closePath();
     ctx.strokeStyle = loop.selected ? SELECTED_STROKE : loop.isOuter ? EDGE_COLOR : HOLE_COLOR;
     ctx.lineWidth = loop.selected ? (loop.isOuter ? 2.4 : 1.8) : loop.isOuter ? 1.15 : 0.9;
     ctx.globalAlpha = loop.selected ? 1 : 0.88;
@@ -645,13 +669,14 @@ function drawFaces(
   );
   for (const face of fallbackFaces) {
     const key = faceKey(face);
+    const background = face.isBackground === true;
     const selected = key === selectedKey;
     const pts = parsePoints(face.points).map(project);
     if (pts.length === 0) continue;
-    ctx.fillStyle = selected ? SELECTED_STROKE : colorForFace(face);
-    ctx.globalAlpha = selected ? 1 : 0.75;
+    ctx.fillStyle = background ? "#64748b" : selected ? SELECTED_STROKE : colorForFace(face);
+    ctx.globalAlpha = background ? 0.34 : selected ? 1 : 0.75;
     ctx.beginPath();
-    const r = selected ? 3.4 : 2.4;
+    const r = background ? 1.1 : selected ? 3.4 : 2.4;
     for (const p of pts) {
       ctx.moveTo(p.sx + r, p.sy);
       ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
