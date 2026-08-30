@@ -35,6 +35,7 @@ import ModelingWorkflowPage from "./ModelingWorkflowPage";
 import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
 import DeepSeekSettingsPage from "./DeepSeekSettingsPage";
+import GeneralSettingsPage from "./GeneralSettingsPage";
 import {
   isRootTab,
   parseRootTabFromUrl,
@@ -306,6 +307,8 @@ export default function App() {
       <AboutPage />
     ) : tab === "deepseekSettings" ? (
       <DeepSeekSettingsPage />
+    ) : tab === "generalSettings" ? (
+      <GeneralSettingsPage />
     ) : null;
 
   if (detachedLayout) {
