@@ -14,6 +14,8 @@
 - **文档类型**：装配体-only、零件-only、工程图-only 的命令必须在 SW 里打开对应文档；**实体右键类命令（常见 ID 200x）**通常需要先在图形区选中实体。
 - **自动执行**：开启自动执行时，程序按匹配分阈值决定是否直接执行或先确认；未命中时不要假装执行。
 - **喷漆标注（勿说只能手动）**：`mark_painted_parts_batch` 可按装配体 BOM 名称关键字批量标注子装配体（默认 `onlySubAssemblies=true`）：写入喷漆件向量库 + 文档自定义属性「喷漆颜色」（如 `RAL7001灰色`；口语 `7001`/`喷漆7001` 可自动规范）。单件用 `mark_painted_part`；按零件名查询/标注用 `assembly_part_by_name`（`partName`/`keyword`；无 `paintColor` 只查询；有 `paintColor` 则标注；默认 `onlySubAssemblies=false`）。调用前须打开并保存顶层装配体；勿改用「表面处理」「油漆编号」等非插件字段。
+- **AI 工作流程**：编号手册在 `scripts/sw-ai/NN-*.md`（如 `06-mate-clone.md` = 滚筒-链条配合复制）。用户说「执行 AI 工作流程 N」→ 读对应编号文件按手册执行；tool 步骤用下表 action 经 `pipeRequest` 调用，「AI 核对」节点由你（模型）看图自行裁决，不必等外部确认。
+- **调用日志**：`pipeRequest` 每次调用自动落盘 `E:\my_data\ai_workflow_runs\calls.jsonl`（`runLog.ts`；响应截图/预览图存 `images/`，日志只记路径，Electron「AI 工作流程」页·调用日志面板回显）。执行工作流程时参数带 `_wf:{num, step, note, images}` 标注归属（只进日志，插件收不到）；流程开始/AI 核对/结束用 `runLog.js` 的 `logWorkflowEvent({event:'start'|'ai'|'end', num, step, pass, note, images})` 打点。
 
 <!-- SW_AI_LLM_END -->
 

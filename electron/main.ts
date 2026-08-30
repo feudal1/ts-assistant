@@ -2595,7 +2595,7 @@ const codeSyncState: {
 };
 
 let codeSyncLocalTriggerServer: Server | null = null;
-const CODE_SYNC_LOCAL_TRIGGER_PORT = Number(process.env.CODE_SYNC_LOCAL_TRIGGER_PORT || 8790);
+const CODE_SYNC_LOCAL_TRIGGER_PORT = Number(process.env.CODE_SYNC_LOCAL_TRIGGER_PORT || 8793);
 
 function codeSyncConfigFilePath(): string {
   return path.join(app.getPath("userData"), CODE_SYNC_CONFIG_FILENAME);

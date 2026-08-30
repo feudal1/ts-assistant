@@ -1,19 +1,46 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { SwCommandBridgePayload, SwCommandBridgeResult, SwMcpToolInfo } from "./electronApiTypes";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SwMcpToolInfo } from "./electronApiTypes";
 import { getElectronApi } from "./electronApi";
-import { isSwBridgeAvailable, swBridgeRequest, swListTools } from "./swMcpClient";
+import { isSwBridgeAvailable, swListTools } from "./swMcpClient";
 import { getChatApiUrl } from "./chatProxyUrl";
 
 /**
  * AI 工作流程 = harness 的 skill 列表。
  * 一条「流程（skill）」= 什么情况下使用（触发场景）+ 一串可解耦的节点（tool / AI）。
- * 页面用气泡 + 指向箭头把流程画出来：每个节点显示输入、说明、输出给谁、下一步是 tool 还是 AI。
- * 运行时按顺序真实调用（tool 走 SolidWorks 命令桥，AI 节点走 .harness-ai 队列由本机 ZCode 裁决）。
+ * 页面只负责定义与展示（气泡图标注输入与输出流向）；执行在 ZCode 会话里触发——
+ * 说「执行 AI 工作流程 N」，ZCode 按 scripts/sw-ai/ 下的编号手册执行 tool（SolidWorks 命令桥）并自行完成 AI 核对。
+ * 「同步流程到 ZCode」把当前流程定义导出为编号手册 NN-*.md（带 hand-maintained 标记的人工文件跳过）。
  */
 
-const HARNESS_AI_ROOT = "E:/code/code/my_typescript/.harness-ai";
-const HARNESS_AI_TIMEOUT_MS = 300_000;
-const STORAGE_KEY = "ai-workflow-skills-v2";
+const SW_AI_ROOT = "E:/code/code/my_typescript/scripts/sw-ai";
+/** 导出时目标文件内容含此标记 = 人工维护手册，同步跳过 */
+const HAND_MAINTAINED_MARKER = "<!-- hand-maintained";
+/** v3：v2 缓存里还存着已删除的 1-5 号老流程，换 key 直接弃用旧缓存 */
+const STORAGE_KEY = "ai-workflow-skills-v3";
+
+/** ZCode 执行工作流程的调用日志（scripts/sw-ai/runLog.ts + pipeBridge.ts 自动落盘） */
+const RUN_LOG_FILE = "E:/my_data/ai_workflow_runs/calls.jsonl";
+
+type RunLogImage = { name?: string; path: string };
+
+type RunLogEntry = {
+  kind?: "call" | "event";
+  ts: number;
+  action?: string;
+  keyword?: string;
+  event?: "start" | "ai" | "end" | "note";
+  wfNum?: number;
+  wfStep?: string;
+  wfNote?: string;
+  pass?: boolean;
+  success?: boolean;
+  message?: string;
+  durationMs?: number;
+  images?: RunLogImage[];
+  args?: string;
+  result?: Record<string, unknown>;
+  note?: string;
+};
 
 type AiTarget = "harness" | "chat-proxy";
 
@@ -37,6 +64,8 @@ type SkillStep =
     };
 
 type Skill = {
+  /** 流程编号（展示/引用用，创建后不变；删除后号不回收） */
+  num: number;
   id: string;
   name: string;
   trigger: string;
@@ -45,105 +74,60 @@ type Skill = {
   updatedAt: number;
 };
 
-type StepRun = {
-  stepId: string;
-  status: "pending" | "running" | "ok" | "fail" | "skipped";
-  output: string;
-};
-
 function newId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** 种子流程：只保留 6 号「滚筒-链条配合复制」（编号固定 6，对应人工手册 06-mate-clone.md，同步时跳过）。原 1-5 号已删，号不回收，新建流程从 7 往后排 */
 const SEED_SKILLS: Skill[] = [
   {
-    id: "skill-mate-visual",
-    name: "配合面采样核对",
-    trigger: "想知道某零件上有哪些配合面、配合位置是否正确时（如核对链条与滚筒的配合）",
+    num: 6,
+    id: "skill-mate-clone",
+    name: "滚筒-链条配合复制（拟用面→AI 核对→补配合）",
+    trigger:
+      "新插入一条同型号链条（如 11齿26节-22）只配了同心+相切，要把源链条的同款配合补上（源件如 11齿26节-21 已有 同心+相切+重合）。撤销已加的配合用 delete_mate 传新配合名（如 重合161）",
     steps: [
+      {
+        kind: "tool",
+        id: "st-probe",
+        tool: "list_assembly_mates",
+        label: "摸底：源配合长什么样、目标件已有哪几条（缺哪条补哪条）",
+        argsJson: '{\n  "latestInserted": true\n}',
+        outputs: "message",
+      },
       {
         kind: "tool",
         id: "st-visualize",
-        tool: "visualize_mate_faces",
-        label: "采样配合实体并生成面片/GLB 预览（不改 SW 颜色）",
-        argsJson: '{\n  "keyword": "11齿26节-22"\n}',
-        outputs: "mateFaceVisualHistoryId, screenshotDataUrl",
-      },
-      {
-        kind: "tool",
-        id: "st-read",
-        tool: "read_mate_face_visual",
-        label: "读取上一步存下的采样历史，回看拟用面",
-        argsJson: '{\n  "argument": "{{mateFaceVisualHistoryId}}"\n}',
-        outputs: "message",
-      },
-    ],
-    createdAt: 0,
-    updatedAt: 0,
-  },
-  {
-    id: "skill-copy-ai-confirm",
-    name: "链条邻格复制（预览→AI 确认→装配）",
-    trigger: "把已配合的短链条复制安装到相邻同型号滚筒；装配前由 AI 核对拟安装面，防止装到同一层",
-    steps: [
-      {
-        kind: "tool",
-        id: "st-preview",
-        tool: "copy_mated_component_adjacent",
-        label: "解析装配计划并高亮「拟安装面」（不装配）",
-        argsJson: '{\n  "keyword": "11齿26节-22"\n}',
-        outputs: "copyPlanId, screenshotDataUrl",
+        tool: "visualize_planned_mate_faces",
+        label: "解析拟用面（拓扑映射 + 双塔同向端面），采样 GLB/点并存历史，不改配合",
+        argsJson:
+          '{\n  "mateNames": ["重合158"],\n  "replacements": {\n    "11齿26节-21": "11齿26节-22",\n    "滚筒08A-1-双塔-17": "滚筒08A-1-双塔-16@同向"\n  },\n  "keyword": "11齿26节-22"\n}',
+        outputs: "mateFaceVisualHistoryId, message, screenshotDataUrl",
       },
       {
         kind: "ai",
         id: "st-judge",
-        label: "AI 核对拟安装面（harness）",
+        label: "AI 核对拟用面（层位/贴合面）",
         prompt:
-          "用户指令：{{instruction}}\n\n装配计划：{{_context}}\n\n附图高亮面即本次装配将使用的面。请核对是否符合指令（特别注意双塔滚筒的层位，要求错层时不得与源链同层）。只输出 JSON：{\"pass\": true|false, \"reason\": \"理由\"}",
+          "用户指令：{{instruction}}\n\n拟补配合解析：{{message}}\n\n配合面采样历史：{{mateFaceVisualHistoryId}}（灰=零件外形，彩色=拟配合面）。请核对：1) 滚筒侧端面必须换到第二层链轮（与源链条不同层，解析行应含「双塔同向…端面」且轴向距离明显非 0）；2) 链板侧为链板上的贴合平面（拓扑同面即可）；3) 目标件最终应为 同心+相切+重合 三条。\n不通过时的建议：滚筒层位不对 → 滚筒侧旗标改 @同向近（第二层朝向第一塔的面）或 @就近（贴链板的就近平行面）。\n只输出 JSON：{\"pass\": true|false, \"reason\": \"理由\"}",
         aiTarget: "harness",
         usesScreenshot: true,
       },
       {
         kind: "tool",
-        id: "st-confirm",
-        tool: "copy_mated_component_adjacent",
-        label: "AI 确认通过后，携带 copyPlanId 执行装配",
-        argsJson: '{\n  "keyword": "11齿26节-22",\n  "copyPlanId": "{{copyPlanId}}"\n}',
-        outputs: "insertedComponentName, message",
-      },
-    ],
-    createdAt: 0,
-    updatedAt: 0,
-  },
-  {
-    id: "skill-stagger",
-    name: "链条错层修正",
-    trigger: "链条已经装到了与另一条相同的层（如右侧链条与左侧同层），需要沿滚筒轴错开到下层链轮",
-    steps: [
-      {
-        kind: "tool",
-        id: "st-stagger",
-        tool: "stagger_chain_to_lower_sprocket",
-        label: "将链条错开到双塔滚筒下层链轮并重建配合",
-        argsJson: '{\n  "keyword": "11齿26节-22"\n}',
+        id: "st-add",
+        tool: "add_planned_mate",
+        label: "AI 核对通过后，按同一映射真正补配合（AddMate5，自动重建保存）",
+        argsJson:
+          '{\n  "mateNames": ["重合158"],\n  "replacements": {\n    "11齿26节-21": "11齿26节-22",\n    "滚筒08A-1-双塔-17": "滚筒08A-1-双塔-16@同向"\n  },\n  "keyword": "11齿26节-22"\n}',
         outputs: "message",
       },
-    ],
-    createdAt: 0,
-    updatedAt: 0,
-  },
-  {
-    id: "skill-open-asm",
-    name: "打开装配体",
-    trigger: "命令桥提示「请先打开装配体」，或需要切换到指定装配体时",
-    steps: [
       {
         kind: "tool",
-        id: "st-open",
-        tool: "open_document",
-        label: "打开并激活指定装配体",
-        argsJson:
-          '{\n  "documentPath": "E:/工作/测试/配合链条测试/配合链条测试/拍齐顶升MD25-GTX-PQDSW800XL1500X750.SLDASM"\n}',
+        id: "st-verify",
+        tool: "list_assembly_mates",
+        label: "验收：目标件应有三条配合；err=51 是过定义/冗余标记，能解算且位置正确即可接受",
+        argsJson: "{}",
         outputs: "message",
       },
     ],
@@ -152,12 +136,28 @@ const SEED_SKILLS: Skill[] = [
   },
 ];
 
+/** 给缺编号的流程补号（老缓存迁移/新合并种子），从现有最大号往后排，不与已有号冲突 */
+function withNums(skills: Skill[]): Skill[] {
+  let next = Math.max(0, ...skills.map((s) => (typeof s.num === "number" ? s.num : 0))) + 1;
+  return skills.map((s) => (typeof s.num === "number" ? s : { ...s, num: next++ }));
+}
+
 function loadSkills(): Skill[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as { skills?: Skill[] };
-      if (Array.isArray(parsed.skills) && parsed.skills.length > 0) return parsed.skills;
+      if (Array.isArray(parsed.skills) && parsed.skills.length > 0) {
+        // 种子里新增的流程合并进本地缓存（按 id 补缺），用户自建/修改过的保留不动
+        const missing = SEED_SKILLS.filter((seed) => !parsed.skills!.some((s) => s.id === seed.id));
+        const merged =
+          missing.length === 0
+            ? parsed.skills
+            : [...parsed.skills, ...missing.map((s) => ({ ...s, createdAt: Date.now(), updatedAt: Date.now() }))];
+        const result = withNums(merged);
+        persistSkills(result);
+        return result;
+      }
     }
   } catch {
     // 重置
@@ -174,58 +174,6 @@ function persistSkills(skills: Skill[]): void {
   } catch {
     // 忽略
   }
-}
-
-function substitute(text: string, vars: Record<string, string>): string {
-  return text.replace(/\{\{(\w+)\}\}/g, (whole, name: string) => vars[name] ?? whole);
-}
-
-function collectVarsFromResult(res: SwCommandBridgeResult, vars: Record<string, string>): void {
-  for (const [key, value] of Object.entries(res)) {
-    if (value == null) continue;
-    const t = typeof value;
-    if (t === "string") vars[key] = value as string;
-    else if (t === "number" || t === "boolean") vars[key] = String(value);
-  }
-}
-
-function extractJsonVerdict(reply: string): { pass: boolean; reason: string } {
-  const start = reply.indexOf("{");
-  const end = reply.lastIndexOf("}");
-  if (start >= 0 && end > start) {
-    try {
-      const obj = JSON.parse(reply.slice(start, end + 1)) as { pass?: unknown; decision?: unknown; reason?: unknown };
-      const pass =
-        obj.pass === true || obj.pass === "true" || obj.pass === 1 || obj.decision === "confirm" || obj.decision === "pass";
-      const reason = typeof obj.reason === "string" ? obj.reason : reply.trim().slice(0, 200);
-      return { pass, reason };
-    } catch {
-      // 兜底
-    }
-  }
-  const lowered = reply.toLowerCase();
-  const pass = /\bpass\b|通过|确认无误|符合/.test(lowered) && !/不通过|pass["']?\s*[:：]\s*false/.test(lowered);
-  return { pass, reason: reply.trim().slice(0, 200) };
-}
-
-async function pollHarnessVerdict(reqId: string): Promise<{ pass: boolean; reason: string; reply: string }> {
-  const api = getElectronApi();
-  if (!api?.pathExists || !api.readTextFile) throw new Error("harness AI 需要 Electron 文件 API");
-  const respPath = `${HARNESS_AI_ROOT}/responses/resp-${reqId}.json`;
-  const deadline = Date.now() + HARNESS_AI_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    if (await api.pathExists(respPath)) {
-      const raw = await api.readTextFile(respPath);
-      const obj = JSON.parse(raw) as { pass?: unknown; reason?: unknown; reply?: unknown };
-      return {
-        pass: obj.pass === true,
-        reason: typeof obj.reason === "string" ? obj.reason : "",
-        reply: typeof obj.reply === "string" ? obj.reply : raw.slice(0, 800),
-      };
-    }
-  }
-  throw new Error(`harness AI 超时（${Math.round(HARNESS_AI_TIMEOUT_MS / 1000)}s）：请在 ZCode 会话里说「处理审查请求」`);
 }
 
 /** 某步骤的输出字段中，被后续步骤 {{引用}} 或被 AI 节点附图使用的那些（画在箭头上） */
@@ -249,20 +197,239 @@ function oneLine(json: string, max = 110): string {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
+/** 当前流程渲染成 Markdown（复制 / 同步到 scripts/sw-ai/ 用） */
+function skillToMarkdown(skill: Skill): string {
+  const lines: string[] = [];
+  lines.push(`# AI 工作流程 ${skill.num} · ${skill.name}`);
+  lines.push("");
+  lines.push(`> 触发场景：${skill.trigger || "（未填写）"}`);
+  lines.push(
+    "> 执行：tool 步骤通过 SolidWorks 命令桥 action 执行（见 swBridgeSkill.md / AGENTS.md）；AI 节点由 Agent 看图自行裁决。",
+  );
+  lines.push("");
+  skill.steps.forEach((step, i) => {
+    if (step.kind === "tool") {
+      lines.push(`## ${i + 1}. [TOOL] ${step.label}`);
+      lines.push("");
+      lines.push(`- action: \`${step.tool}\``);
+      lines.push("- 输入:");
+      lines.push("  ```json");
+      for (const line of step.argsJson.split("\n")) lines.push(`  ${line}`);
+      lines.push("  ```");
+      if (step.outputs.trim()) lines.push(`- 输出字段: ${step.outputs}`);
+    } else {
+      lines.push(`## ${i + 1}. [AI] ${step.label}`);
+      lines.push("");
+      lines.push(
+        `- 裁决方: ${step.aiTarget === "harness" ? "harness ZCode" : "chat-proxy"}${step.usesScreenshot ? "（附截图）" : ""}`,
+      );
+      lines.push("- 提示词:");
+      lines.push("  ```");
+      for (const line of step.prompt.split("\n")) lines.push(`  ${line}`);
+      lines.push("  ```");
+    }
+    lines.push("");
+  });
+  return lines.join("\n");
+}
+
+/** Electron 的 file:// 下 navigator.clipboard 可能不可用，回退 execCommand */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // 回退
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function formatRunLogTime(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function runEntryTitle(entry: RunLogEntry): string {
+  if (entry.kind === "event") {
+    return entry.event === "start" ? "开始" : entry.event === "ai" ? "AI 核对" : entry.event === "end" ? "结束" : "备注";
+  }
+  return entry.action || "call";
+}
+
+/** 执行图片缩略图列表：未加载显示…、读取失败标红、点击放大 */
+function RunLogImageList({
+  images,
+  cache,
+  onZoom,
+  thumbHeight = 64,
+}: {
+  images: RunLogImage[];
+  cache: Record<string, string>;
+  onZoom: (src: string) => void;
+  thumbHeight?: number;
+}) {
+  return (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+      {images.map((img) => {
+        const src = cache[img.path];
+        return (
+          <figure key={img.path} style={{ margin: 0 }}>
+            {src === undefined ? (
+              <span className="flow-chip" style={{ color: "#94a3b8" }}>
+                …
+              </span>
+            ) : src === "" ? (
+              <span className="flow-chip" style={{ color: "#b91c1c" }}>
+                图片读取失败
+              </span>
+            ) : (
+              <img
+                src={src}
+                alt={img.name ?? "执行图片"}
+                title={img.path}
+                style={{
+                  height: thumbHeight,
+                  maxWidth: 180,
+                  objectFit: "cover",
+                  borderRadius: 6,
+                  border: "1px solid #cbd5e1",
+                  cursor: "zoom-in",
+                }}
+                onClick={() => onZoom(src)}
+              />
+            )}
+            {img.name ? <figcaption style={{ fontSize: 10, color: "#94a3b8" }}>{img.name}</figcaption> : null}
+          </figure>
+        );
+      })}
+    </div>
+  );
+}
+
 type CatalogEntry = { name: string; description: string; source: "agent" | "bridge" };
 
 export default function AiWorkflowPage() {
   const [skills, setSkills] = useState<Skill[]>(() => loadSkills());
   const [selectedId, setSelectedId] = useState<string>(() => loadSkills()[0]?.id ?? "");
-  const [runs, setRuns] = useState<Record<string, StepRun[]>>({});
-  const [running, setRunning] = useState(false);
-  const [runSummary, setRunSummary] = useState<{ ok: boolean; text: string } | null>(null);
+  const [syncState, setSyncState] = useState<{ ok: boolean; text: string } | null>(null);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [catalogFilter, setCatalogFilter] = useState("");
+  const [mdState, setMdState] = useState<"" | "ok" | "fail">("");
+  const [runLog, setRunLog] = useState<RunLogEntry[]>([]);
+  const [runLogImages, setRunLogImages] = useState<Record<string, string>>({});
+  const runLogImageCacheRef = useRef<Record<string, string>>({});
+  const [runLogFilter, setRunLogFilter] = useState("");
+  const [runLogOnlySelected, setRunLogOnlySelected] = useState(false);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
   const selected = useMemo(
     () => skills.find((skill) => skill.id === selectedId) ?? skills[0] ?? null,
     [skills, selectedId],
+  );
+
+  const copySkillMd = useCallback(async () => {
+    if (!selected) return;
+    const ok = await copyText(skillToMarkdown(selected));
+    setMdState(ok ? "ok" : "fail");
+    window.setTimeout(() => setMdState(""), 2000);
+  }, [selected]);
+
+  const loadRunLog = useCallback(async () => {
+    const api = getElectronApi();
+    if (!api?.readTextFile || !api?.pathExists) return;
+    try {
+      if (!(await api.pathExists(RUN_LOG_FILE))) {
+        setRunLog([]);
+        return;
+      }
+      const text = await api.readTextFile(RUN_LOG_FILE);
+      const entries: RunLogEntry[] = [];
+      for (const line of text.split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t) continue;
+        try {
+          entries.push(JSON.parse(t) as RunLogEntry);
+        } catch {
+          // 跳过坏行
+        }
+      }
+      entries.reverse();
+      setRunLog(entries.slice(0, 400));
+    } catch {
+      setRunLog([]);
+    }
+  }, []);
+
+  const ensureImages = useCallback(async (entries: RunLogEntry[]) => {
+    const api = getElectronApi();
+    if (!api?.readBinaryFile) return;
+    const pending: string[] = [];
+    for (const entry of entries) {
+      for (const img of entry.images ?? []) {
+        if (img.path && !(img.path in runLogImageCacheRef.current)) pending.push(img.path);
+      }
+    }
+    for (const p of pending.slice(0, 40)) {
+      if (runLogImageCacheRef.current[p] !== undefined) continue;
+      try {
+        const b64 = await api.readBinaryFile(p);
+        runLogImageCacheRef.current[p] = `data:image/png;base64,${b64}`;
+      } catch {
+        runLogImageCacheRef.current[p] = "";
+      }
+    }
+    setRunLogImages({ ...runLogImageCacheRef.current });
+  }, []);
+
+  useEffect(() => {
+    void loadRunLog();
+    const timer = window.setInterval(() => void loadRunLog(), 20_000);
+    return () => window.clearInterval(timer);
+  }, [loadRunLog]);
+
+  useEffect(() => {
+    void ensureImages(runLog.slice(0, 80));
+  }, [runLog, ensureImages]);
+
+  const selectedLogEntries = useMemo(
+    () => runLog.filter((entry) => entry.wfNum === selected?.num),
+    [runLog, selected?.num],
+  );
+
+  const visibleLogEntries = useMemo(() => {
+    const kw = runLogFilter.trim().toLowerCase();
+    return runLog.filter((entry) => {
+      if (runLogOnlySelected && entry.wfNum !== selected?.num) return false;
+      if (!kw) return true;
+      const hay =
+        `${entry.action ?? ""} ${entry.event ?? ""} ${entry.wfNum ?? ""} ${entry.wfStep ?? ""} ` +
+        `${entry.wfNote ?? ""} ${entry.note ?? ""} ${entry.message ?? ""} ${entry.keyword ?? ""}`.toLowerCase();
+      return hay.includes(kw);
+    });
+  }, [runLog, runLogFilter, runLogOnlySelected, selected?.num]);
+
+  /** 某步骤节点的最近执行：优先 _wf.step 精确匹配，未标注的按 action 对应 tool 兜底 */
+  const entriesForStep = useCallback(
+    (step: SkillStep): RunLogEntry[] =>
+      selectedLogEntries.filter(
+        (entry) =>
+          entry.wfStep === step.id ||
+          (!entry.wfStep && step.kind === "tool" && entry.action === step.tool),
+      ),
+    [selectedLogEntries],
   );
 
   useEffect(() => {
@@ -332,17 +499,23 @@ export default function AiWorkflowPage() {
 
   const createSkill = useCallback(() => {
     const now = Date.now();
-    const skill: Skill = {
-      id: newId(),
-      name: `新流程 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`,
-      trigger: "",
-      steps: [],
-      createdAt: now,
-      updatedAt: now,
-    };
-    setSkills((prev) => [...prev, skill]);
-    setSelectedId(skill.id);
-    setRunSummary(null);
+    const id = newId();
+    setSkills((prev) => {
+      const num = prev.reduce((max, s) => Math.max(max, s.num ?? 0), 0) + 1;
+      return [
+        ...prev,
+        {
+          num,
+          id,
+          name: `新流程 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`,
+          trigger: "",
+          steps: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ];
+    });
+    setSelectedId(id);
   }, []);
 
   const deleteSkill = useCallback((id: string) => {
@@ -404,167 +577,36 @@ export default function AiWorkflowPage() {
     [selected, patchSelected],
   );
 
-  const runChain = useCallback(async () => {
-    if (!selected || running) return;
-    if (selected.steps.some((step) => step.kind === "tool") && !isSwBridgeAvailable()) {
-      setRunSummary({ ok: false, text: "无 SolidWorks 桥：请启动 SolidWorks 并加载插件后再运行" });
+  /** 把全部流程定义同步为 scripts/sw-ai/ 下的编号手册（NN-*.md）；人工维护文件跳过 */
+  const syncSkillsToZCode = useCallback(async () => {
+    const api = getElectronApi();
+    if (!api?.pathExists || !api.readTextFile || !api.writeTextFile) {
+      setSyncState({ ok: false, text: "同步需要 Electron 文件 API" });
       return;
     }
-    setRunning(true);
-    setRunSummary(null);
-    let runList: StepRun[] = selected.steps.map((step) => ({
-      stepId: step.id,
-      status: "pending",
-      output: "",
-    }));
-    setRuns((prev) => ({ ...prev, [selected.id]: runList }));
-    const patchRun = (index: number, patch: Partial<StepRun>) => {
-      runList = runList.map((run, i) => (i === index ? { ...run, ...patch } : run));
-      setRuns((prev) => ({ ...prev, [selected.id]: runList }));
-    };
-
-    const vars: Record<string, string> = {};
-    let aborted = false;
-    let summary: { ok: boolean; text: string } = { ok: true, text: "流程执行完成" };
-
-    try {
-      for (let i = 0; i < selected.steps.length; i++) {
-        const step = selected.steps[i];
-        if (aborted) {
-          patchRun(i, { status: "skipped", output: "前序步骤失败，已跳过" });
-          continue;
-        }
-        patchRun(i, { status: "running" });
-
-        if (step.kind === "tool") {
-          try {
-            const rawArgs = JSON.parse(substitute(step.argsJson || "{}", vars) || "{}") as Record<string, unknown>;
-            const res: SwCommandBridgeResult = await swBridgeRequest(
-              { action: step.tool, ...rawArgs } as SwCommandBridgePayload,
-              { userInitiated: true },
-            );
-            collectVarsFromResult(res, vars);
-            const brief = typeof res.message === "string" ? res.message : "";
-            patchRun(i, {
-              status: res.success === false ? "fail" : "ok",
-              output: `输出: ${brief || "（无 message）"}\n${JSON.stringify(res).slice(0, 1000)}`,
-            });
-            if (res.success === false) {
-              summary = { ok: false, text: `tool ${step.tool} 失败：${brief || "success=false"}` };
-              aborted = true;
-            }
-          } catch (err) {
-            patchRun(i, { status: "fail", output: err instanceof Error ? err.message : String(err) });
-            summary = { ok: false, text: `tool ${step.tool} 异常：${err instanceof Error ? err.message : String(err)}` };
-            aborted = true;
+    const parts: string[] = [];
+    let allOk = true;
+    for (const skill of skills) {
+      const nn = String(skill.num).padStart(2, "0");
+      const path = `${SW_AI_ROOT}/${nn}-${skill.id.replace(/^skill-/, "")}.md`;
+      try {
+        if (await api.pathExists(path)) {
+          const existing = await api.readTextFile(path);
+          if (existing.includes(HAND_MAINTAINED_MARKER)) {
+            parts.push(`${nn} 人工维护·跳过`);
+            continue;
           }
-          continue;
         }
-
-        // AI 节点：把上下文（与可选截图）交给 AI 裁决
-        const contextLines = Object.entries(vars)
-          .filter(([key]) => !key.startsWith("_") && key !== "screenshotDataUrl")
-          .map(([key, value]) => `${key}: ${value.length > 260 ? `${value.slice(0, 260)}…` : value}`);
-        const promptText = substitute(step.prompt, vars);
-        try {
-          let verdict: { pass: boolean; reason: string; reply: string };
-          if (step.aiTarget === "harness") {
-            const api = getElectronApi();
-            if (!api?.writeTextFile || !api.readTextFile || !api.pathExists || !api.writeBinaryFile) {
-              throw new Error("harness AI 需要 Electron 文件 API");
-            }
-            const reqId = newId();
-            let screenshotPath: string | null = null;
-            if (
-              step.usesScreenshot &&
-              typeof vars.screenshotDataUrl === "string" &&
-              vars.screenshotDataUrl.startsWith("data:image/")
-            ) {
-              const base64 = vars.screenshotDataUrl.slice(vars.screenshotDataUrl.indexOf(",") + 1);
-              screenshotPath = `${HARNESS_AI_ROOT}/shots/${reqId}.png`;
-              await api.writeBinaryFile(screenshotPath, base64);
-            }
-            await api.writeTextFile(
-              `${HARNESS_AI_ROOT}/pending/req-${reqId}.json`,
-              JSON.stringify(
-                {
-                  id: reqId,
-                  createdAt: new Date().toISOString(),
-                  workflowName: selected.name,
-                  stepLabel: step.label,
-                  instruction: vars.instruction ?? "",
-                  prompt: promptText,
-                  contextVars: Object.fromEntries(contextLines.map((line) => line.split(": ", 2) as [string, string])),
-                  screenshotPath,
-                },
-                null,
-                2,
-              ),
-            );
-            verdict = await pollHarnessVerdict(reqId);
-          } else {
-            const content: Array<
-              | { type: "text"; text: string }
-              | { type: "image_url"; image_url: { url: string } }
-            > = [
-              {
-                type: "text",
-                text: `${promptText}\n\n【此前步骤的输出字段】\n${contextLines.join("\n") || "（无）"}`,
-              },
-            ];
-            if (step.usesScreenshot && vars.screenshotDataUrl) {
-              content.push({ type: "image_url", image_url: { url: vars.screenshotDataUrl } });
-            }
-            const res = await fetch(getChatApiUrl(), {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                messages: [
-                  {
-                    role: "system",
-                    content:
-                      "你是 AI 工作流程中的审查节点。最终只输出一个 JSON 对象：{\"pass\": true|false, \"reason\": \"一句话理由\"}。",
-                  },
-                  { role: "user", content },
-                ],
-                plainCompletion: true,
-                noMemoryInject: true,
-              }),
-            });
-            if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
-            const data = (await res.json()) as { reply?: unknown; error?: unknown };
-            if (typeof data.error === "string" && data.error) throw new Error(data.error);
-            const reply = typeof data.reply === "string" ? data.reply : JSON.stringify(data);
-            verdict = { ...extractJsonVerdict(reply), reply };
-          }
-          vars.aiReason = verdict.reason;
-          patchRun(i, {
-            status: verdict.pass ? "ok" : "fail",
-            output: `AI 裁定：${verdict.pass ? "通过" : "不通过"}\n理由：${verdict.reason}\n回复：${verdict.reply.slice(0, 600)}`,
-          });
-          if (!verdict.pass) {
-            summary = { ok: false, text: `AI 未确认，流程在「${step.label}」中止：${verdict.reason}` };
-            aborted = true;
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          patchRun(i, { status: "fail", output: `AI 调用失败：${message}` });
-          summary = { ok: false, text: `AI 节点「${step.label}」失败：${message}` };
-          aborted = true;
-        }
+        await api.writeTextFile(path, skillToMarkdown(skill));
+        parts.push(`${nn} ✓`);
+      } catch (err) {
+        allOk = false;
+        parts.push(`${nn} ✗ ${err instanceof Error ? err.message : String(err)}`);
       }
-    } finally {
-      setRunning(false);
-      setRunSummary(aborted ? summary : { ok: true, text: "流程执行完成" });
     }
-  }, [selected, running]);
-
-  const runsForSelected = selected ? runs[selected.id] ?? [] : [];
-  const runByStepId = useMemo(() => {
-    const map = new Map<string, StepRun>();
-    for (const run of runsForSelected) map.set(run.stepId, run);
-    return map;
-  }, [runsForSelected]);
+    setSyncState({ ok: allOk, text: `已同步到 scripts/sw-ai/：${parts.join("，")}` });
+    window.setTimeout(() => setSyncState(null), 8000);
+  }, [skills]);
 
   const filteredCatalog = useMemo(() => {
     const kw = catalogFilter.trim().toLowerCase();
@@ -573,24 +615,6 @@ export default function AiWorkflowPage() {
       (entry) => entry.name.toLowerCase().includes(kw) || entry.description.toLowerCase().includes(kw),
     );
   }, [catalog, catalogFilter]);
-
-  const statusBadge = (stepId: string) => {
-    const run = runByStepId.get(stepId);
-    if (!run) return null;
-    const map: Record<StepRun["status"], [string, string]> = {
-      pending: ["等待", "#64748b"],
-      running: ["调用中…", "#1d4ed8"],
-      ok: ["✅", "#166534"],
-      fail: ["⛔", "#b91c1c"],
-      skipped: ["已跳过", "#64748b"],
-    };
-    const [text, color] = map[run.status];
-    return (
-      <span style={{ color, fontSize: 12, fontWeight: 700 }} title={run.output}>
-        {text}
-      </span>
-    );
-  };
 
   if (!selected) {
     return (
@@ -618,8 +642,6 @@ export default function AiWorkflowPage() {
         .flow-bubble.tool { background: #eff6ff; border: 1.5px solid #3b82f6; }
         .flow-bubble.ai { background: #ede9fe; border: 1.5px solid #7c3aed; }
         .flow-bubble.start { background: #f1f5f9; border: 1.5px solid #94a3b8; }
-        .flow-bubble.run-ok { box-shadow: 0 0 0 2px #22c55e inset; }
-        .flow-bubble.run-fail { box-shadow: 0 0 0 2px #ef4444 inset; }
         .flow-bubble::after { content: ""; position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%);
           width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-top: 9px solid; }
         .flow-bubble.tool::after { border-top-color: #3b82f6; }
@@ -636,6 +658,7 @@ export default function AiWorkflowPage() {
           <h1 className="part-drawing-title">AI 工作流程</h1>
           <p className="part-drawing-subtitle">
             harness 的流程（skill）列表：每条流程展示什么情况下使用、由哪些可解耦节点组成，气泡图标注输入与输出流向。
+            执行在 ZCode 会话里触发——说「执行 AI 工作流程 N」按 scripts/sw-ai/ 编号手册执行。
           </p>
         </div>
         <div className="part-drawing-actions">
@@ -661,12 +684,11 @@ export default function AiWorkflowPage() {
                     <button
                       type="button"
                       className={`mate-face-history-item${skill.id === selected.id ? " is-active" : ""}`}
-                      onClick={() => {
-                        setSelectedId(skill.id);
-                        setRunSummary(null);
-                      }}
+                      onClick={() => setSelectedId(skill.id)}
                     >
-                      <strong>{skill.name}</strong>
+                      <strong>
+                        {skill.num}. {skill.name}
+                      </strong>
                       <span>{skill.trigger || "（未填写触发场景）"}</span>
                       <span>
                         {skill.steps.filter((s) => s.kind === "tool").length} tool ·{" "}
@@ -694,6 +716,7 @@ export default function AiWorkflowPage() {
             <h2 className="mate-annotation-preview-title">
               流程图
               <span className="mate-annotation-preview-meta">{selected.name}</span>
+              <span className="mate-annotation-preview-meta">{selectedLogEntries.length} 条执行</span>
             </h2>
 
             {/* 气泡流程图：触发 → 节点（tool/AI）→ 结束，箭头标注流向字段 */}
@@ -705,8 +728,6 @@ export default function AiWorkflowPage() {
               {selected.steps.map((step, index) => {
                 const flowing = fieldsFlowingToLater(selected.steps, index);
                 const next = selected.steps[index + 1];
-                const run = runByStepId.get(step.id);
-                const runClass = run?.status === "ok" ? " run-ok" : run?.status === "fail" ? " run-fail" : "";
                 const isAi = step.kind === "ai";
                 return (
                   <div key={step.id} style={{ display: "contents" }}>
@@ -714,7 +735,7 @@ export default function AiWorkflowPage() {
                       <div className="line" />
                       <div className="head" />
                     </div>
-                    <div className={`flow-bubble ${isAi ? "ai" : "tool"}${runClass}`}>
+                    <div className={`flow-bubble ${isAi ? "ai" : "tool"}`}>
                       <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
                         <span
                           style={{
@@ -731,7 +752,6 @@ export default function AiWorkflowPage() {
                         <strong style={{ fontSize: 13 }}>
                           {index + 1}. {step.label}
                         </strong>
-                        {statusBadge(step.id)}
                       </div>
                       {step.kind === "tool" ? (
                         <>
@@ -763,6 +783,42 @@ export default function AiWorkflowPage() {
                           <>流程结束</>
                         )}
                       </div>
+                      {(() => {
+                        const stepEntries = entriesForStep(step).slice(0, 3);
+                        if (stepEntries.length === 0) return null;
+                        return (
+                          <div style={{ marginTop: 6, borderTop: "1px dashed #e2e8f0", paddingTop: 6 }}>
+                            <div style={{ fontSize: 11, color: "#64748b", marginBottom: 4 }}>最近执行</div>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                              {stepEntries.map((entry) => (
+                                <div key={`${entry.ts}-${entry.action ?? entry.event ?? ""}`} style={{ fontSize: 11, color: "#334155" }}>
+                                  <span style={{ fontFamily: "monospace" }}>{formatRunLogTime(entry.ts)}</span>{" "}
+                                  <span style={{ color: entry.success === false || entry.pass === false ? "#b91c1c" : "#166534" }}>
+                                    {entry.kind === "event"
+                                      ? entry.pass === undefined
+                                        ? "•"
+                                        : entry.pass
+                                          ? "✓ 通过"
+                                          : "✗ 不通过"
+                                      : entry.success === false
+                                        ? "✗ 失败"
+                                        : "✓"}
+                                  </span>{" "}
+                                  {entry.wfNote ?? entry.note ?? (entry.message ?? "").slice(0, 80)}
+                                  {(entry.images?.length ?? 0) > 0 ? (
+                                    <RunLogImageList
+                                      images={entry.images!}
+                                      cache={runLogImages}
+                                      onZoom={setLightboxSrc}
+                                      thumbHeight={56}
+                                    />
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                     {flowing.length > 0 ? (
                       <div className="flow-arrow" style={{ padding: "1px 0" }}>
@@ -785,29 +841,12 @@ export default function AiWorkflowPage() {
                 <div className="head" />
               </div>
               <div className="flow-bubble start" style={{ textAlign: "center" }}>
-                <div style={{ fontSize: 13, color: "#0f172a" }}>
-                  {runSummary ? `${runSummary.ok ? "✅" : "⛔"} ${runSummary.text}` : "流程结束"}
+                <div style={{ fontSize: 13, color: "#0f172a" }}>流程结束</div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>
+                  执行：在 ZCode 会话里说「执行 AI 工作流程 N」，按 scripts/sw-ai/ 编号手册跑
                 </div>
               </div>
             </div>
-
-            {/* 运行明细 */}
-            {runsForSelected.some((run) => run.output) ? (
-              <div style={{ display: "grid", gap: 6, marginBottom: 12 }}>
-                {runsForSelected.map((run, index) =>
-                  run.output ? (
-                    <details key={`${run.stepId}-${index}`}>
-                      <summary style={{ fontSize: 12, color: "#475569", cursor: "pointer" }}>
-                        步骤 {index + 1} 输出明细
-                      </summary>
-                      <pre style={{ whiteSpace: "pre-wrap", margin: "4px 0 0", fontSize: 12, color: "#334155" }}>
-                        {run.output}
-                      </pre>
-                    </details>
-                  ) : null,
-                )}
-              </div>
-            ) : null}
 
             {/* 编辑区 */}
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
@@ -820,11 +859,27 @@ export default function AiWorkflowPage() {
               <button
                 type="button"
                 className="part-drawing-btn"
-                disabled={running || selected.steps.length === 0}
-                onClick={() => void runChain()}
+                onClick={() => void copySkillMd()}
+                title="把当前流程复制成 Markdown 到剪贴板"
               >
-                {running ? "运行中…" : "运行流程"}
+                {mdState === "ok" ? "已复制 ✓" : mdState === "fail" ? "复制失败" : "复制流程MD"}
               </button>
+              <button
+                type="button"
+                className="part-drawing-btn"
+                onClick={() => void syncSkillsToZCode()}
+                title="把全部流程导出为 scripts/sw-ai/ 下的编号手册（NN-*.md），供 ZCode 会话「执行 AI 工作流程 N」；人工维护文件跳过"
+              >
+                同步流程到 ZCode
+              </button>
+              {syncState ? (
+                <span
+                  style={{ fontSize: 12, color: syncState.ok ? "#166534" : "#b91c1c", alignSelf: "center" }}
+                  title={syncState.text}
+                >
+                  {syncState.text}
+                </span>
+              ) : null}
             </div>
 
             <details>
@@ -924,6 +979,98 @@ export default function AiWorkflowPage() {
               ))}
             </details>
 
+            {/* 调用日志：ZCode 执行工作流程的 tool 调用与 AI 核对打点（pipeBridge → my_data/ai_workflow_runs） */}
+            <details style={{ marginTop: 10 }} open>
+              <summary style={{ cursor: "pointer", fontWeight: 700 }}>
+                调用日志
+                <span className="mate-annotation-preview-meta">{runLog.length} 条</span>
+              </summary>
+              <div style={{ fontSize: 11, color: "#94a3b8", margin: "4px 0 8px" }}>
+                ZCode 经 pipeBridge 调 SolidWorks 桥的每次 tool 步骤自动落盘 {RUN_LOG_FILE}；执行时带 _wf 标注可归属到具体流程步骤。
+              </div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
+                <button type="button" className="part-drawing-btn" onClick={() => void loadRunLog()}>
+                  刷新
+                </button>
+                <label style={{ fontSize: 12, color: "#334155" }}>
+                  <input
+                    type="checkbox"
+                    checked={runLogOnlySelected}
+                    onChange={(e) => setRunLogOnlySelected(e.target.checked)}
+                  />{" "}
+                  只看当前流程（{selected.num}）
+                </label>
+                <input
+                  className="part-drawing-search"
+                  style={{ flex: 1, minWidth: 160 }}
+                  value={runLogFilter}
+                  onChange={(e) => setRunLogFilter(e.target.value)}
+                  placeholder="筛选 action / 备注 / 消息…"
+                />
+              </div>
+              {visibleLogEntries.length === 0 ? (
+                <p className="mate-annotation-preview-empty">
+                  还没有执行记录。在 ZCode 会话里执行工作流程后回来「刷新」。
+                </p>
+              ) : (
+                <ul className="mate-face-legend" style={{ maxHeight: 420, overflow: "auto" }}>
+                  {visibleLogEntries.slice(0, 200).map((entry, idx) => (
+                    <li key={`${entry.ts}-${idx}`} style={{ alignItems: "flex-start" }}>
+                      <span style={{ fontFamily: "monospace", fontSize: 11, color: "#64748b", flexShrink: 0 }}>
+                        {formatRunLogTime(entry.ts)}
+                      </span>
+                      <span style={{ flex: 1, fontSize: 12 }}>
+                        <span style={{ fontWeight: 700 }}>
+                          {entry.kind === "event" ? `【${runEntryTitle(entry)}】` : <span style={{ fontFamily: "monospace" }}>{entry.action}</span>}
+                        </span>
+                        {typeof entry.wfNum === "number" ? (
+                          <span className="flow-chip" style={{ marginLeft: 6 }}>
+                            流程{entry.wfNum}
+                            {entry.wfStep ? `·${entry.wfStep}` : ""}
+                          </span>
+                        ) : null}
+                        {" "}
+                        <span style={{ color: entry.success === false || entry.pass === false ? "#b91c1c" : "#166534" }}>
+                          {entry.kind === "event"
+                            ? entry.pass === false
+                              ? "✗ 不通过"
+                              : entry.pass === true
+                                ? "✓ 通过"
+                                : "•"
+                            : entry.success === false
+                              ? "✗ 失败"
+                              : "✓"}
+                        </span>
+                        {(entry.durationMs ?? 0) > 0 ? (
+                          <span style={{ color: "#94a3b8" }}> {((entry.durationMs ?? 0) / 1000).toFixed(1)}s</span>
+                        ) : null}
+                        <div style={{ color: "#475569" }}>{entry.wfNote ?? entry.note ?? (entry.message ?? "").slice(0, 200)}</div>
+                        {entry.result ? (
+                          <div style={{ fontFamily: "monospace", fontSize: 11, color: "#64748b" }}>
+                            {Object.entries(entry.result)
+                              .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)
+                              .join(" · ")
+                              .slice(0, 200)}
+                          </div>
+                        ) : null}
+                        {entry.args ? (
+                          <details>
+                            <summary style={{ cursor: "pointer", fontSize: 11, color: "#94a3b8" }}>参数</summary>
+                            <pre style={{ whiteSpace: "pre-wrap", fontSize: 11, color: "#475569", margin: "2px 0 0" }}>
+                              {entry.args}
+                            </pre>
+                          </details>
+                        ) : null}
+                        {(entry.images?.length ?? 0) > 0 ? (
+                          <RunLogImageList images={entry.images!} cache={runLogImages} onZoom={setLightboxSrc} />
+                        ) : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </details>
+
             {/* 工具目录：原 AI 窗口 ReAct 工具 + SolidWorks 桥工具 */}
             <details style={{ marginTop: 10 }}>
               <summary style={{ cursor: "pointer", fontWeight: 700 }}>
@@ -973,6 +1120,23 @@ export default function AiWorkflowPage() {
           </section>
         </div>
       </div>
+      {lightboxSrc ? (
+        <div
+          onClick={() => setLightboxSrc(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15,23,42,.75)",
+            zIndex: 60,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "zoom-out",
+          }}
+        >
+          <img src={lightboxSrc} alt="执行图片放大" style={{ maxWidth: "94vw", maxHeight: "94vh", borderRadius: 8 }} />
+        </div>
+      ) : null}
     </div>
   );
 }
