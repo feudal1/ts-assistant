@@ -33,6 +33,7 @@ export type RootTab =
   | "calculationCommands"
   | "imageVector"
   | "deepseekSettings"
+  | "generalSettings"
   | "about";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
@@ -71,6 +72,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "calculationCommands",
   "about",
   "deepseekSettings",
+  "generalSettings",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
@@ -108,6 +110,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   cadAnnotation: "CAD 几何标注",
   calculationCommands: "计算命令",
   deepseekSettings: "DeepSeek 设置",
+  generalSettings: "通用设置",
   about: "关于",
 };
 
@@ -197,7 +200,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
     kind: "group",
     id: "settings",
     label: "设置",
-    tabs: ["deepseekSettings", "about"],
+    tabs: ["generalSettings", "deepseekSettings", "about"],
   },
 ];
 
