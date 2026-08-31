@@ -67,6 +67,7 @@ import type {
   CodeSyncHistoryFileAction,
   CodeSyncRole,
   CodeSyncStatus,
+  GitBehindStatus,
   GitPushScheduleConfig,
   GitPushScheduleRunLog,
   GitPushScheduleStatus,
@@ -2384,6 +2385,7 @@ async function runScheduledGitPush(): Promise<void> {
   }
   gitPushScheduleState.running = false;
   broadcastGitPushScheduleChanged();
+  broadcastGitBehindChanged();
   armGitPushScheduleTimer();
 }
 
@@ -2428,6 +2430,7 @@ async function triggerGitPushNowFromUi(
   }
   gitPushScheduleState.running = false;
   broadcastGitPushScheduleChanged();
+  broadcastGitBehindChanged();
   return result;
 }
 
@@ -2542,13 +2545,110 @@ async function triggerGitPullNowFromUi(): Promise<ShellRunResult> {
     scheduled: false,
     output: result.output,
   });
-  try {
+    try {
     await persistGitPushScheduleState();
   } catch {
     // 日志持久化失败不影响 pull 结果
   }
   broadcastGitPushScheduleChanged();
+  broadcastGitBehindChanged();
   return result;
+}
+
+/** 落后检测进行中的合并标记：并发请求（打开应用 + 定时刷新）共用一次 git fetch。 */
+let gitBehindCheckInFlight: Promise<GitBehindStatus> | null = null;
+
+/**
+ * 检测本地代码相对远程 origin 当前分支的领先/落后：
+ * fetch 后用 rev-list 双向计数。仅做只读检测，不改工作区；
+ * 离线 / 无 origin / 分离 HEAD 时 ok=false，前端据此隐藏提示。
+ */
+async function checkGitBehindStatus(): Promise<GitBehindStatus> {
+  if (gitBehindCheckInFlight) return gitBehindCheckInFlight;
+  gitBehindCheckInFlight = (async (): Promise<GitBehindStatus> => {
+    const checkedAt = Date.now();
+    const fail = (message: string): GitBehindStatus => ({
+      ok: false,
+      branch: "",
+      behind: 0,
+      ahead: 0,
+      message,
+      checkedAt,
+    });
+    const runGit = async (
+      args: string[],
+      timeoutMs?: number,
+    ): Promise<{ ok: boolean; stdout: string; stderr: string }> => {
+      try {
+        const result = await execFileAsync("git", args, {
+          cwd: resolveRepoRoot(),
+          maxBuffer: 10 * 1024 * 1024,
+          windowsHide: true,
+          encoding: "utf8",
+          // fetch 走网络，给足超时避免打开应用时 IPC 久挂；rev-list 不会触发
+          timeout: timeoutMs,
+        });
+        return { ok: true, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
+      } catch (e) {
+        const err = e as NodeJS.ErrnoException & { stdout?: string | Buffer; stderr?: string | Buffer };
+        return {
+          ok: false,
+          stdout: err.stdout == null ? "" : String(err.stdout),
+          stderr: err.stderr == null ? "" : String(err.stderr),
+        };
+      }
+    };
+
+    const gitRootResult = await runGit(["rev-parse", "--show-toplevel"]);
+    const gitRoot = gitRootResult.stdout.trim();
+    if (!gitRootResult.ok || !gitRoot) {
+      return fail(`找不到 Git 仓库：${(gitRootResult.stderr || gitRootResult.stdout).trim()}`);
+    }
+
+    const branchResult = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    const branch = branchResult.stdout.trim();
+    if (!branchResult.ok || !branch) {
+      return fail("当前不在任何分支上（分离 HEAD），无法比较远程");
+    }
+
+    // fetch 只拉当前分支的引用即可判断落后；离线/无远程时失败但不算致命
+    const fetchResult = await runGit(["fetch", "origin", branch], 20_000);
+    if (!fetchResult.ok) {
+      const detail = (fetchResult.stderr || fetchResult.stdout).trim();
+      return fail(detail ? detail.split(/\r?\n/).filter(Boolean).slice(-2).join(" | ") : "git fetch 失败");
+    }
+
+    const behindResult = await runGit(["rev-list", "--count", `HEAD..origin/${branch}`]);
+    const aheadResult = await runGit(["rev-list", "--count", `origin/${branch}..HEAD`]);
+    if (!behindResult.ok || !aheadResult.ok) {
+      return fail(`无法比较 origin/${branch}（远程可能没有该分支）`);
+    }
+    const behind = Number.parseInt(behindResult.stdout.trim(), 10);
+    const ahead = Number.parseInt(aheadResult.stdout.trim(), 10);
+    if (!Number.isFinite(behind) || !Number.isFinite(ahead)) {
+      return fail("rev-list 输出无法解析");
+    }
+    return { ok: true, branch, behind, ahead, message: "", checkedAt };
+  })();
+  try {
+    return await gitBehindCheckInFlight;
+  } finally {
+    gitBehindCheckInFlight = null;
+  }
+}
+
+/** pull / push 完成后重新检测落后状态并推给所有窗口，头部徽标随之刷新。 */
+function broadcastGitBehindChanged(): void {
+  void checkGitBehindStatus()
+    .then((status) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win.isDestroyed()) continue;
+        win.webContents.send("git-behind:changed", status);
+      }
+    })
+    .catch(() => {
+      // 检测失败（如离线）不打扰用户，徽标保持上一次结果
+    });
 }
 
 const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
@@ -7994,6 +8094,8 @@ ipcMain.handle(
 );
 
 ipcMain.handle("git-pull:trigger-now", async () => triggerGitPullNowFromUi());
+
+ipcMain.handle("git-behind:check", async () => checkGitBehindStatus());
 
 ipcMain.handle("code-sync:get-status", () => buildCodeSyncStatus());
 ipcMain.handle("code-sync:set-config", async (_e, patch: unknown) =>

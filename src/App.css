@@ -646,6 +646,42 @@ body {
   color: #b21c1c;
 }
 
+/* 工作项目助手首页：本地代码落后远程时的头部提示徽标（橙色醒目），点击直接 git pull */
+.git-behind-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #fff7e8;
+  border: 1px solid #ff7d00;
+  border-radius: 4px;
+  padding: 2px 8px;
+  line-height: 1.2;
+  font-size: 11px;
+  font-weight: 600;
+  color: #d25f00;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.git-behind-badge:hover {
+  background: #ffe4ba;
+  color: #ad4e00;
+}
+.git-behind-badge--pulling {
+  cursor: progress;
+  opacity: 0.75;
+}
+
+.git-behind-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff7d00;
+  display: inline-block;
+}
+.git-behind-badge--pulling .git-behind-badge-dot {
+  animation: git-push-pulse 1s ease-in-out infinite;
+}
+
 .code-sync-header {
   position: relative;
   display: inline-flex;
@@ -3553,13 +3589,10 @@ body.graph-image-modal-open .root-main {
 .todo-shell {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(280px, 360px) 1fr;
-  grid-template-rows: minmax(0, 1fr);
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
 }
 
-.todo-create-panel,
 .todo-list-panel {
   background: #fff;
   border-radius: 8px;
@@ -3568,9 +3601,8 @@ body.graph-image-modal-open .root-main {
   min-height: 0;
 }
 
-.todo-create-panel h2,
 .todo-list-panel h3 {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
 }
 
 .todo-form {
@@ -3673,6 +3705,27 @@ body.graph-image-modal-open .root-main {
 .todo-list-panel {
   display: flex;
   flex-direction: column;
+  flex: 1;
+}
+
+.todo-list-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.todo-list-head-info {
+  min-width: 0;
+}
+
+.todo-list-head-info p {
+  margin: 0 0 2px;
+}
+
+.todo-add-button {
+  flex-shrink: 0;
 }
 
 .todo-list {
@@ -3721,6 +3774,69 @@ body.graph-image-modal-open .root-main {
 .todo-item--completed .todo-item-note {
   text-decoration: line-through;
   color: #86909c;
+}
+
+/* —— 添加任务弹窗 —— */
+.todo-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.todo-modal {
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
+  width: min(520px, 100%);
+  max-height: min(86vh, 86dvh);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px 16px;
+}
+
+.todo-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.todo-modal-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.todo-modal-close {
+  border: none;
+  background: transparent;
+  color: #4e5969;
+  font-size: 14px;
+  line-height: 1;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.todo-modal-close:hover {
+  background: #f2f3f5;
+  color: #1d2129;
+}
+
+.todo-modal .todo-form {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.todo-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* —— 昨日复盘 —— */
@@ -6416,7 +6532,6 @@ html {
   /* 双栏 grid 布局全部改单列（上列表 / 下详情），避免两栏被挤成细条 */
   .main-split,
   .workflow-order-shell,
-  .todo-shell,
   .order-shell {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(150px, 36dvh) minmax(0, 1fr);

@@ -384,6 +384,22 @@ export type GitPushScheduleStatus = {
   repoRoot: string;
 };
 
+/** 本地代码与远程 origin 分支的领先/落后状态（git fetch + rev-list 检测） */
+export type GitBehindStatus = {
+  /** 检测是否成功执行（离线 / 无 origin / 无分支时为 false，此时无法判断落后） */
+  ok: boolean;
+  /** 当前分支名（分离 HEAD 时为空串） */
+  branch: string;
+  /** 落后远程的提交数（HEAD..origin/branch） */
+  behind: number;
+  /** 领先远程的提交数（origin/branch..HEAD） */
+  ahead: number;
+  /** 检测失败原因（ok=true 时为空） */
+  message: string;
+  /** 本次检测完成时间（epoch ms） */
+  checkedAt: number;
+};
+
 export type CodeSyncRole = "source" | "copy";
 
 export type CodeSyncConfig = {
@@ -755,6 +771,12 @@ export interface ElectronApi {
   triggerGitPushNow: (commitMessage?: string) => Promise<ShellRunResult>;
   /** Git pull：立即拉取一次（与 push 按钮并列的独立按钮） */
   triggerGitPullNow: () => Promise<ShellRunResult>;
+  /** 代码落后检测：fetch 远程后比较 HEAD 与 origin/当前分支（打开应用时用于头部提示） */
+  getGitBehindStatus: () => Promise<GitBehindStatus>;
+  /** 订阅落后检测结果变化（pull / push 完成后主进程主动重新检测并广播） */
+  onGitBehindChanged: (
+    listener: (status: GitBehindStatus) => void,
+  ) => () => void;
   /** 订阅状态变化（history 新增、running 翻转、config 变化） */
   onGitPushScheduleChanged: (
     listener: (status: GitPushScheduleStatus) => void,
