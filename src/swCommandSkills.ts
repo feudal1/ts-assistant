@@ -268,6 +268,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1082,
+    name: "导出备料BOM",
+    localizedName: "export_material_prep_bom",
+    tooltip:
+      "复用零件 BOM 的收集、整机分段与缩略图，在明细页追加手动备料清单中的「备料数量」列；输出「钣金\\装配体名_备料BOM.xlsx」",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1013,
     name: "导出STEP（全部零件）",
     localizedName: "export_step_all_parts",
