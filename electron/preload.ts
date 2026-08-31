@@ -226,6 +226,18 @@ const api: ElectronApi = {
   triggerGitPushNow: (commitMessage) =>
     ipcRenderer.invoke("git-push-schedule:trigger-now", commitMessage),
   triggerGitPullNow: () => ipcRenderer.invoke("git-pull:trigger-now"),
+  getGitBehindStatus: () => ipcRenderer.invoke("git-behind:check"),
+  onGitBehindChanged: (listener) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      listener(
+        payload as import("../src/electronApiTypes").GitBehindStatus,
+      );
+    };
+    ipcRenderer.on("git-behind:changed", handler);
+    return () => {
+      ipcRenderer.removeListener("git-behind:changed", handler);
+    };
+  },
   onGitPushScheduleChanged: (listener) => {
     const handler = (_event: unknown, payload: unknown) => {
       listener(

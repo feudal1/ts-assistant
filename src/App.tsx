@@ -59,6 +59,7 @@ import DetachedFloatingShell from "./DetachedFloatingShell";
 import DetachedWindowToggle from "./DetachedWindowToggle";
 import GitPushHeaderButton from "./GitPushHeaderButton";
 import GitPullHeaderButton from "./GitPullHeaderButton";
+import GitBehindBadge from "./GitBehindBadge";
 import DistributionBuildButton from "./DistributionBuildButton";
 import CodeSyncHeaderButton from "./CodeSyncHeaderButton";
 import BuildWebHeaderButton from "./BuildWebHeaderButton";
@@ -81,7 +82,7 @@ function readAutoReviewFlag(): boolean {
 
 export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
-  const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "aiWorkflow");
+  const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "todoTask");
   const [yesterdayAutoReview] = useState(() => readAutoReviewFlag());
   // 网页端默认收起右侧插件日志面板，避免打开工作项目助手时占用主工作区；
   // Electron 桌面版保留原来的桌面默认展开行为，仍可通过顶部按钮手动切换。
@@ -342,6 +343,7 @@ export default function App() {
           >
             {showLogPanel ? "收起日志" : "插件日志"}
           </button>
+          <GitBehindBadge />
           <GitPushHeaderButton />
           <GitPullHeaderButton />
           <CodeSyncHeaderButton />

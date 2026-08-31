@@ -70,6 +70,7 @@ export default function TodoTaskPage() {
   const [imageDataUrl, setImageDataUrl] = useState<string | undefined>(undefined);
   const [imageName, setImageName] = useState("");
   const [isReadingImage, setIsReadingImage] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
   const [storageStatus, setStorageStatus] = useState(
     () => `加载中…（${persistMediumShortLabel()}）`,
   );
@@ -180,6 +181,17 @@ export default function TodoTaskPage() {
     };
   }, [tasks, hydrated, todoApiUrl, useDb]);
 
+  useEffect(() => {
+    if (!showCreateModal) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowCreateModal(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showCreateModal]);
+
   async function handleImagePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const imageItem = Array.from(event.clipboardData.items).find((item) =>
       item.type.startsWith("image/"),
@@ -225,6 +237,7 @@ export default function TodoTaskPage() {
     setNote("");
     setImageDataUrl(undefined);
     setImageName("");
+    setShowCreateModal(false);
   }
 
   function toggleCompleted(taskId: string) {
@@ -245,65 +258,27 @@ export default function TodoTaskPage() {
 
   return (
     <div className="todo-shell">
-      <section className="todo-create-panel">
-        <h2>待做任务管理</h2>
-        <p className="toolbar-muted">
-          共 {tasks.length} 项，已完成 {completedCount} 项
-          {useDb ? " · 存储：SQLite 数据库" : ""}
-        </p>
-        <p className="toolbar-muted">{storageStatus}</p>
-        <form className="todo-form" onSubmit={handleCreateTask}>
-          <input
-            type="text"
-            placeholder="任务标题（必填）"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-          <textarea
-            placeholder="任务说明（可选）"
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-          />
-
-          <div className="todo-image-row">
-            <label htmlFor="todo-image-paste">任务图片（在下方文本框粘贴）：</label>
-            <textarea
-              id="todo-image-paste"
-              className="todo-paste-box"
-              placeholder="点击这里后，按 Ctrl+V 粘贴图片"
-              onPaste={handleImagePaste}
-            />
-            {imageName ? (
-              <span className="toolbar-muted">已粘贴：{imageName}</span>
-            ) : (
-              <span className="toolbar-muted">未粘贴图片</span>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setImageDataUrl(undefined);
-                setImageName("");
-              }}
-              disabled={!imageDataUrl}
-            >
-              清空图片
-            </button>
-          </div>
-
-          {imageDataUrl ? (
-            <img className="todo-image-preview" src={imageDataUrl} alt="任务图片预览" />
-          ) : null}
-
-          <button className="primary" type="submit" disabled={!title.trim() || isReadingImage}>
-            {isReadingImage ? "读取图片中..." : "新建任务"}
-          </button>
-        </form>
-      </section>
-
       <section className="todo-list-panel">
-        <h3>任务列表</h3>
+        <div className="todo-list-head">
+          <div className="todo-list-head-info">
+            <h3>任务列表</h3>
+            <p className="toolbar-muted">
+              共 {tasks.length} 项，已完成 {completedCount} 项
+              {useDb ? " · 存储：SQLite 数据库" : ""}
+            </p>
+            <p className="toolbar-muted">{storageStatus}</p>
+          </div>
+          <button
+            type="button"
+            className="primary todo-add-button"
+            onClick={() => setShowCreateModal(true)}
+          >
+            ＋ 添加任务
+          </button>
+        </div>
+
         {tasks.length === 0 ? (
-          <p className="toolbar-muted">还没有任务，先新建一个吧。</p>
+          <p className="toolbar-muted">还没有任务，点击右上角「添加任务」新建。</p>
         ) : (
           <ul className="todo-list">
             {sortedTasks.map((task) => (
@@ -340,6 +315,87 @@ export default function TodoTaskPage() {
           </ul>
         )}
       </section>
+
+      {showCreateModal ? (
+        <div
+          className="todo-modal-overlay"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setShowCreateModal(false);
+            }
+          }}
+        >
+          <section className="todo-modal" role="dialog" aria-modal="true" aria-label="添加任务">
+            <div className="todo-modal-head">
+              <h2>添加任务</h2>
+              <button
+                type="button"
+                className="todo-modal-close"
+                title="关闭"
+                onClick={() => setShowCreateModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <form className="todo-form" onSubmit={handleCreateTask}>
+              <input
+                type="text"
+                placeholder="任务标题（必填）"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                autoFocus
+              />
+              <textarea
+                placeholder="任务说明（可选）"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+
+              <div className="todo-image-row">
+                <label htmlFor="todo-image-paste">任务图片（在下方文本框粘贴）：</label>
+                <textarea
+                  id="todo-image-paste"
+                  className="todo-paste-box"
+                  placeholder="点击这里后，按 Ctrl+V 粘贴图片"
+                  onPaste={handleImagePaste}
+                />
+                {imageName ? (
+                  <span className="toolbar-muted">已粘贴：{imageName}</span>
+                ) : (
+                  <span className="toolbar-muted">未粘贴图片</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageDataUrl(undefined);
+                    setImageName("");
+                  }}
+                  disabled={!imageDataUrl}
+                >
+                  清空图片
+                </button>
+              </div>
+
+              {imageDataUrl ? (
+                <img className="todo-image-preview" src={imageDataUrl} alt="任务图片预览" />
+              ) : null}
+
+              <div className="todo-modal-actions">
+                <button type="button" onClick={() => setShowCreateModal(false)}>
+                  取消
+                </button>
+                <button
+                  className="primary"
+                  type="submit"
+                  disabled={!title.trim() || isReadingImage}
+                >
+                  {isReadingImage ? "读取图片中..." : "新建任务"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }
