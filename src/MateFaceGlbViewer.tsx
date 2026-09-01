@@ -2,65 +2,11 @@ import { OrbitControls } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
-import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { loadGlbScene } from "./glbLoader";
 import type { PartFaceCloudRow } from "./partFaceAnnotationTypes";
-import { getElectronApi } from "./electronApi";
 
 function faceKey(face: PartFaceCloudRow): string {
   return `${face.bodyName}\0${face.faceIndex}`;
-}
-
-function fileUrl(path: string): string {
-  return `file:///${encodeURI(path.trim().replace(/\\/g, "/"))}`;
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
-function urlPathToFileSystemPath(u: URL): string {
-  let p = decodeURIComponent(u.pathname);
-  if (/^\/[A-Za-z]:/.test(p)) p = p.slice(1);
-  return p;
-}
-
-let dracoLoaderPromise: Promise<DRACOLoader> | null = null;
-
-/** SolidWorks 2025 XR 导出默认带 Draco；解码器随应用打包，不能依赖外网。 */
-function getDracoLoader(): Promise<DRACOLoader> {
-  dracoLoaderPromise ??= (async () => {
-    const base = new URL("draco/", window.location.href).href;
-    if (window.location.protocol !== "file:") {
-      const loader = new DRACOLoader();
-      loader.setDecoderPath(base);
-      return loader;
-    }
-    // file:// 下 fetch 无法读取本地解码器文件，改经 IPC 读盘后用 blob: URL。
-    const api = getElectronApi();
-    if (!api?.readBinaryFile) throw new Error("打包模式缺少 readBinaryFile，无法加载 Draco 解码器");
-    const [wrapper, wasm] = await Promise.all([
-      api.readBinaryFile(urlPathToFileSystemPath(new URL("draco_wasm_wrapper.js", base))),
-      api.readBinaryFile(urlPathToFileSystemPath(new URL("draco_decoder.wasm", base))),
-    ]);
-    const manager = new THREE.LoadingManager();
-    manager.setURLModifier((url) => {
-      if (url.endsWith("draco_wasm_wrapper.js")) {
-        return URL.createObjectURL(new Blob([base64ToBytes(wrapper)], { type: "text/javascript" }));
-      }
-      if (url.endsWith("draco_decoder.wasm")) {
-        return URL.createObjectURL(new Blob([base64ToBytes(wasm)], { type: "application/wasm" }));
-      }
-      return url;
-    });
-    const loader = new DRACOLoader(manager);
-    loader.setDecoderPath("");
-    return loader;
-  })();
-  return dracoLoaderPromise;
 }
 
 function GlbModel({ scene, onOverlayMatrix }: { scene: THREE.Group; onOverlayMatrix: (m: THREE.Matrix4) => void }) {
@@ -172,50 +118,22 @@ export default function MateFaceGlbViewer({
   selectedKey: string | null;
   onSelect: (key: string) => void;
 }) {
-  const [source, setSource] = useState("");
   const [scene, setScene] = useState<THREE.Group | null>(null);
-  const [dracoLoader, setDracoLoader] = useState<DRACOLoader | null>(null);
   const [loadError, setLoadError] = useState("");
   const [overlayMatrix, setOverlayMatrix] = useState<THREE.Matrix4 | null>(null);
   useEffect(() => {
     let disposed = false;
     setScene(null);
-    setDracoLoader(null);
     setLoadError("");
-    const api = getElectronApi();
-    const glbReady: Promise<string> = api?.readBinaryFile
-      ? api.readBinaryFile(glbPath).then((base64) => `data:model/gltf-binary;base64,${base64}`)
-      : Promise.resolve(fileUrl(glbPath));
-    void Promise.all([glbReady, getDracoLoader()])
-      .then(([src, loader]) => {
-        if (!disposed) {
-          setSource(src);
-          setDracoLoader(loader);
-        }
+    loadGlbScene(glbPath)
+      .then((loaded) => {
+        if (!disposed) setScene(loaded);
       })
       .catch((err: unknown) => {
         if (!disposed) setLoadError(err instanceof Error ? err.message : "GLB 文件读取失败");
       });
     return () => { disposed = true; };
   }, [glbPath]);
-
-  useEffect(() => {
-    if (!source || !dracoLoader) return;
-    let disposed = false;
-    const loader = new GLTFLoader();
-    loader.setDRACOLoader(dracoLoader);
-    loader.load(
-      source,
-      (gltf) => { if (!disposed) setScene(gltf.scene); },
-      undefined,
-      (err: unknown) => {
-        if (!disposed) {
-          setLoadError(err instanceof Error ? err.message : typeof err === "string" ? err : "GLB 解析失败");
-        }
-      },
-    );
-    return () => { disposed = true; };
-  }, [source, dracoLoader]);
 
   // 对焦几何：当前高亮的配合面。面可能极小（如相切接触条只有几个三角形），
   // 相机必须放大到面包围盒，否则整件视图里看不见。包围盒要变换到 GLB 世界坐标。
@@ -266,12 +184,17 @@ export default function MateFaceGlbViewer({
               })}
             </group>
           )}
-          <OrbitControls makeDefault enableDamping />
+          <OrbitControls
+            makeDefault
+            enableDamping
+            // 默认中键是缩放；中键拖动平移更顺手（右键仍平移）
+            mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }}
+          />
           <FaceFocus box={focusBox} />
           <CameraResetOnLoad />
         </Canvas>}
       </div>
-      <small>左拖旋转 · 右拖平移 · 滚轮缩放 · 单击彩色面核对 ID</small>
+      <small>左拖旋转 · 中键/右拖平移 · 滚轮缩放 · 单击彩色面核对 ID</small>
     </figure>
   );
 }

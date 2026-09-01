@@ -11,6 +11,7 @@ import { getElectronApi, isElectron } from "./electronApi";
 import { listManualPrepItems, upsertManualPrepItem } from "./manualMaterialPrepApi";
 import { executeSolidWorksRegisteredCommand } from "./swCommandRegistry";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
+import BlankingGlbViewer from "./BlankingGlbViewer";
 
 type MaterialRow = {
   key: string;
@@ -185,10 +186,48 @@ export default function CustomBlankingBomPage() {
   const [categorySaving, setCategorySaving] = useState(false);
   /** 自动识别的 categoryGroup（按零件名归一键），清除覆盖时恢复显示 */
   const [autoCategoryGroups, setAutoCategoryGroups] = useState<Map<string, string>>(() => new Map());
+  /** 3D 选件视图：整机 GLB 缓存路径 / 导出中 / 面板展开 / 悬停零件对应行 key */
+  const [assemblyGlbPath, setAssemblyGlbPath] = useState("");
+  const [glbBusy, setGlbBusy] = useState(false);
+  const [glbViewerOpen, setGlbViewerOpen] = useState(true);
+  const [glbHoverKey, setGlbHoverKey] = useState<string | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
     window.setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  /** 勾选/取消一行（明细表行点击、复选框与 3D 视图点零件共用同一口径） */
+  const toggleRowKey = useCallback((rowKey: string) => {
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (next.has(rowKey)) next.delete(rowKey);
+      else next.add(rowKey);
+      return next;
+    });
+  }, []);
+
+  /** 取缓存或导出整机 GLB（SolidWorks 原生 SaveAs）供 3D 选件视图；失败不阻断页面。 */
+  const ensureAssemblyGlb = useCallback(async (asmPath: string) => {
+    if (!isSwBridgeAvailable() || !asmPath.trim()) return;
+    setGlbBusy(true);
+    try {
+      const result = await swBridgeRequest(
+        { action: "export_assembly_glb", assemblyPath: asmPath.trim() },
+        { userInitiated: true },
+      );
+      if (result.success && result.assemblyGlbPath) {
+        setAssemblyGlbPath(result.assemblyGlbPath);
+      } else {
+        setAssemblyGlbPath("");
+        setStatus(result.message || "整机 GLB 导出失败");
+      }
+    } catch (error) {
+      setAssemblyGlbPath("");
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGlbBusy(false);
+    }
   }, []);
 
   const loadData = useCallback(async (refreshModel = false) => {
@@ -244,6 +283,8 @@ export default function CustomBlankingBomPage() {
       nextItems = applyCategoryOverridesToItems(nextItems, overrides);
       setBomItems(nextItems);
       setSelected(new Set());
+      setGlbHoverKey(null);
+      setAssemblyGlbPath("");
       const materialCount = nextItems
         .filter((item) => displayTypeFromCategory(item.categoryGroup).isBlankingMaterial)
         .length;
@@ -264,12 +305,15 @@ export default function CustomBlankingBomPage() {
       }
       setPrepQuantities(nextPrep);
       if (!prep.success) showToast(`备料数量加载失败，未建记录按 0：${prep.message}`);
+
+      // 行数据就绪后加载 3D 选件视图（首次导出整机 GLB 约半分钟，之后走缓存）
+      void ensureAssemblyGlb(nextAssemblyPath);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [showToast, ensureAssemblyGlb]);
 
   useEffect(() => {
     // 打开页面即刷新模型：模型可能在上次刷新后改动过，不展示旧缓存列表。
@@ -667,12 +711,13 @@ export default function CustomBlankingBomPage() {
 
   return (
     <div className="workflow-shell">
-      <header className="header-panel workflow-toolbar">
-        <div>
-          <div style={{ fontWeight: 700, marginBottom: 4 }}>自选下料（导出 BOM）</div>
-          <div className="toolbar-muted">
-            打开页面会自动按零件 BOM 粒度刷新模型：焊接/喷漆装配体整件一行（不展开子件），普通零件单独一行；每行对应一个 BOM 原始单位，显示缩略图，可按名称、类别筛选，可点击「类别」列改类别（写入数据库，影响下料/方管导出筛选），可一键选择零备料项目，可弹窗隐藏全部外购件（勾选例外继续显示），备料数量可点击行内直接修改。
-          </div>
+      <header className="header-panel workflow-toolbar blanking-topbar">
+        <div style={{ fontWeight: 700, whiteSpace: "nowrap" }}>自选下料（导出 BOM）</div>
+        <div
+          className="toolbar-muted blanking-topbar-hint"
+          title="左侧明细表勾选，右侧 3D 视图点零件选下料（选中变橙、双向同步）；类别点击可改（写入数据库），备料数量点击可改，可一键选零备料、隐藏外购件。"
+        >
+          左侧明细表勾选，右侧 3D 视图点零件选下料（选中变橙、双向同步）；类别、备料数量点击可改。
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="primary" disabled={loading || busy !== null || !isSwBridgeAvailable()} onClick={() => void loadData(true)}>
@@ -693,12 +738,16 @@ export default function CustomBlankingBomPage() {
         </div>
       </header>
 
-      <section className="content-panel" style={{ padding: 14 }}>
-        <div className="toolbar-muted" style={{ marginBottom: 6 }}>{status}</div>
-        {assemblyPath ? <div className="toolbar-muted" style={{ marginBottom: 12 }}>装配体：<strong>{assemblyPath}</strong></div> : null}
+      <section className="content-panel blanking-split-panel">
+        {/* 左：明细表（勾选即下料选择） */}
+        <div className="blanking-left-col">
+        <div className="toolbar-muted" style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 8 }}>
+          <span>{status}</span>
+          {assemblyPath ? <span>装配体：<strong>{assemblyPath}</strong></span> : null}
+        </div>
 
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
-          <input value={nameFilter} onChange={(event) => setNameFilter(event.target.value)} placeholder="筛选零件名称" style={{ minWidth: 240, flex: "1 1 300px" }} />
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
+          <input value={nameFilter} onChange={(event) => setNameFilter(event.target.value)} placeholder="筛选零件名称" style={{ minWidth: 200, flex: "1 1 220px" }} />
           <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as "" | "钣金件" | "管件")}>
             <option value="">全部类别</option>
             <option value="钣金件">钣金件</option>
@@ -707,7 +756,7 @@ export default function CustomBlankingBomPage() {
           <span className="toolbar-muted">当前筛选 {visibleRows.length} 项</span>
         </div>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
           <button type="button" className="primary" disabled={visibleRows.length === 0 || busy !== null} onClick={() => updateVisibleSelection(true)}>＋ 全选当前筛选</button>
           <button type="button" disabled={visibleRows.length === 0 || busy !== null} onClick={() => updateVisibleSelection(false)}>－ 移除当前筛选</button>
           <button type="button" disabled={materialRows.length === 0 || busy !== null} onClick={selectZeroPrepRows}>选择0备料</button>
@@ -726,17 +775,21 @@ export default function CustomBlankingBomPage() {
           <span className="toolbar-muted" style={{ alignSelf: "center" }}>已选 {selectedRows.length} 项（钣金 {selectedSheetCount}，方管 {selectedTubeCount}）</span>
         </div>
 
-        <div style={{ overflow: "auto", maxHeight: "58vh", border: "1px solid var(--border-color, #d8dde6)" }}>
+        <div style={{ overflow: "auto", flex: 1, minHeight: 140, border: "1px solid var(--border-color, #d8dde6)" }}>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead style={{ position: "sticky", top: 0, zIndex: 1, background: "var(--panel-bg, #fff)" }}>
-              <tr><th style={{ width: 58 }}>选择</th><th style={{ width: 72 }}>缩略图</th><th style={{ width: 88 }}>类别</th><th>零件名称</th><th style={{ minWidth: 130 }}>零件 BOM 页</th><th>规格</th><th style={{ width: 90 }}>BOM 数量</th><th style={{ width: 90 }}>备料数量</th></tr>
+              <tr><th style={{ width: 58 }}>选择</th><th style={{ width: 72 }}>缩略图</th><th style={{ width: 88 }}>类别</th><th>零件名称</th><th style={{ minWidth: 120 }}>零件 BOM 页</th><th>规格</th><th style={{ width: 90 }}>BOM 数量</th><th style={{ width: 90 }}>备料数量</th></tr>
             </thead>
             <tbody>
               {visibleRows.length === 0 ? (
                 <tr><td colSpan={8} style={{ padding: 28, textAlign: "center" }} className="toolbar-muted">没有符合当前筛选的零件明细</td></tr>
               ) : visibleRows.map((row) => (
-                <tr key={row.key} onClick={() => setSelected((previous) => { const next = new Set(previous); if (next.has(row.key)) next.delete(row.key); else next.add(row.key); return next; })} style={{ cursor: "pointer" }}>
-                  <td style={{ textAlign: "center" }}><input type="checkbox" checked={selected.has(row.key)} onClick={(event) => event.stopPropagation()} onChange={() => setSelected((previous) => { const next = new Set(previous); if (next.has(row.key)) next.delete(row.key); else next.add(row.key); return next; })} /></td>
+                <tr
+                  key={row.key}
+                  onClick={() => toggleRowKey(row.key)}
+                  style={{ cursor: "pointer", ...(glbHoverKey === row.key ? { background: "#e8f3ff" } : {}) }}
+                >
+                  <td style={{ textAlign: "center" }}><input type="checkbox" checked={selected.has(row.key)} onClick={(event) => event.stopPropagation()} onChange={() => toggleRowKey(row.key)} /></td>
                   <td style={{ textAlign: "center" }}><BomPartThumbnail row={row} /></td>
                   <td
                     style={{ cursor: categoryEditingKey === row.key ? "default" : "pointer" }}
@@ -811,15 +864,58 @@ export default function CustomBlankingBomPage() {
           </table>
         </div>
 
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
           <button type="button" disabled={selectedSheetCount === 0 || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportSelected(["sheet"])}>导出钣金 BOM</button>
           <button type="button" disabled={selectedTubeCount === 0 || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportSelected(["tube"])}>导出方管 BOM</button>
           <button type="button" className="primary" disabled={selectedSheetCount + selectedTubeCount === 0 || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportSelected(["sheet", "tube"])}>{busy === "bom" ? "正在导出…" : "全部导出（钣金＋方管）"}</button>
         </div>
+        </div>
+
+        {/* 右：3D 选件视图（点零件＝勾选下料） */}
+        <div className="blanking-right-col" style={glbViewerOpen ? undefined : { flex: "0 0 auto" }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
+            <div style={{ fontWeight: 700 }}>3D 选件视图</div>
+            {glbBusy ? <span className="toolbar-muted">整机 GLB 导出中…</span> : null}
+            <span style={{ flex: 1 }} />
+            <button
+              type="button"
+              disabled={glbBusy || loading || !assemblyPath.trim()}
+              title="重新导出整机 GLB（模型改动后使用；平时自动走缓存）"
+              onClick={() => void ensureAssemblyGlb(assemblyPath)}
+            >
+              {glbBusy ? "导出中…" : "重导整机 GLB"}
+            </button>
+            {assemblyGlbPath ? (
+              <button type="button" onClick={() => setGlbViewerOpen((open) => !open)}>
+                {glbViewerOpen ? "收起" : "展开"}
+              </button>
+            ) : null}
+          </div>
+          {glbViewerOpen ? (
+            assemblyGlbPath ? (
+              <BlankingGlbViewer
+                glbPath={assemblyGlbPath}
+                rows={materialRows}
+                selectedKeys={selected}
+                onToggleRowKey={toggleRowKey}
+                onHoverRowKey={setGlbHoverKey}
+              />
+            ) : (
+              <div
+                className="toolbar-muted"
+                style={{ flex: 1, minHeight: 280, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 20, border: "1px dashed #d8dde6", borderRadius: 6 }}
+              >
+                {glbBusy
+                  ? "正在导出整机 GLB（首次约半分钟，之后走缓存秒开）…"
+                  : "暂无整机 GLB。刷新零件 BOM 后会自动生成，也可点「重导整机 GLB」。"}
+              </div>
+            )
+          ) : null}
+        </div>
       </section>
 
-      <section className="content-panel" style={{ padding: 12 }}>
-        <div style={{ fontWeight: 700, marginBottom: 8 }}>整机 BOM 导出</div>
+      <section className="content-panel blanking-bottombar">
+        <span style={{ fontWeight: 700, whiteSpace: "nowrap" }}>整机 BOM 导出</span>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => void runRegisteredBomExport("export_bom_machining", "导出机加 BOM")}>导出BOM（机加）</button>
           <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => void runRegisteredBomExport("export_bom_sheet_drawing", "导出钣金工程图 BOM")}>导出BOM（钣金工程图）</button>

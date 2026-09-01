@@ -1732,6 +1732,78 @@ html.detached-window-orb #root {
   opacity: 0.35;
 }
 
+/* 自选下料页主体：左明细表 + 右 3D 视图，均撑满剩余高度 */
+.blanking-split-panel {
+  flex: 1;
+  min-height: 380px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: stretch;
+  padding: 12px;
+}
+
+/* 顶部/底部单行细条：标题+提示+按钮一行放下，少占纵向空间 */
+.blanking-topbar {
+  padding: 6px 12px;
+  gap: 12px;
+}
+
+.blanking-topbar-hint {
+  flex: 1;
+  min-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.blanking-bottombar {
+  padding: 6px 12px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* 左：明细表列（表格弹性填充剩余高度） */
+.blanking-left-col {
+  flex: 1 1 520px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 右：3D 选件视图列（占约一半宽度，撑满高度） */
+.blanking-right-col {
+  flex: 1 1 460px;
+  max-width: 56%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 窄窗口：上下堆叠，3D 视图占满整行宽 */
+@media (max-width: 1100px) {
+  .blanking-left-col {
+    flex: 1 1 100%;
+  }
+
+  .blanking-right-col {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+}
+
+/* 自选下料页 3D 选件视图：悬停零件信息浮标 + 横排图例 */
+.blanking-glb-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 280px;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
 .part-drawn-badge {
   display: inline-block;
   padding: 2px 8px;
@@ -6644,6 +6716,31 @@ html {
 
 .part-face-viewer-wrap {
   min-height: 320px;
+}
+
+/* 自选下料页 3D 视图：悬停零件信息浮标 */
+.blanking-glb-hover-tip {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  max-width: calc(100% - 20px);
+  padding: 5px 10px;
+  border-radius: 4px;
+  background: rgba(17, 24, 39, 0.82);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mate-annotation-viewer-legend-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 14px;
+  max-height: none;
+  overflow: visible;
 }
 
 .part-face-side {

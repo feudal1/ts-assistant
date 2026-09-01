@@ -1,38 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { OrbitControls } from "@react-three/drei";
+import { Canvas, useThree } from "@react-three/fiber";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
 import { colorForCategoryIndex, parsePoints, type Point3 } from "./mateAnnotationPointCloudVisual";
 import type { PartFaceCloudRow } from "./partFaceAnnotationTypes";
 
-type Quat = [number, number, number, number];
-type Vec3 = [number, number, number];
-type ViewState = { quat: Quat; zoom: number; panX: number; panY: number };
-type Bounds = { cx: number; cy: number; cz: number; span: number };
-type DragMode = "orbit" | "pan";
-type DragSession = {
-  mode: DragMode;
-  pointerId: number;
-  startQuat: Quat;
-  startBall: Vec3;
-  startPanX: number;
-  startPanY: number;
-  startClientX: number;
-  startClientY: number;
-  fine: boolean;
-};
-
-const IDENTITY_QUAT: Quat = [1, 0, 0, 0];
-const INITIAL_VIEW: ViewState = {
-  quat: quatFromYawPitch(0.55, -0.32),
-  zoom: 1.8,
-  panX: 0,
-  panY: 0,
-};
-const MIN_ZOOM = 0.08;
-const MAX_ZOOM = 24;
-const SELECTED_STROKE = "#f59e0b";
-const EDGE_COLOR = "#0f172a";
-const HOLE_COLOR = "#334155";
+const SELECTED_COLOR = "#f59e0b";
+const BODY_COLOR = "#94a3b8";
+const EDGE_OUTER_COLOR = "#111827";
+const EDGE_HOLE_COLOR = "#64748b";
+const CAMERA_DIR: Point3 = [0.55, 0.42, 0.72];
 const CLICK_MOVE_PX = 6;
-const PICK_RADIUS_PX = 12;
 const FACE_PALETTE = [
   "#3b82f6",
   "#f97316",
@@ -52,11 +30,11 @@ const FACE_PALETTE = [
   "#fb7185",
 ];
 
-function faceKey(face: PartFaceCloudRow): string {
+export function faceKey(face: PartFaceCloudRow): string {
   return `${face.bodyName}\0${face.faceIndex}`;
 }
 
-function displayName(face: PartFaceCloudRow): string {
+export function displayName(face: PartFaceCloudRow): string {
   return face.faceLabel.trim() || face.predictedFaceLabel?.trim() || `面 ${face.faceIndex}`;
 }
 
@@ -76,6 +54,11 @@ function colorForFace(face: PartFaceCloudRow): string {
   return FACE_PALETTE[Math.abs(face.faceIndex) % FACE_PALETTE.length];
 }
 
+type Bounds = { cx: number; cy: number; cz: number; radius: number };
+
+type Guard = { x: number; y: number } | null;
+type GuardRef = { current: Guard };
+
 function collectFacePoints(face: PartFaceCloudRow): Point3[] {
   const out: Point3[] = [];
   const push = (raw?: number[][]) => {
@@ -89,140 +72,6 @@ function collectFacePoints(face: PartFaceCloudRow): Point3[] {
   return out;
 }
 
-function parseHex(color: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(color.trim());
-  if (!m) return [59, 130, 246];
-  const n = parseInt(m[1], 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-function shadeFill(hex: string, lambert: number, selected: boolean, labeled: boolean): string {
-  const [r, g, b] = parseHex(hex);
-  const k = 0.34 + 0.66 * Math.max(0.12, lambert);
-  const boost = selected ? 1.1 : labeled ? 1 : 0.96;
-  const a = selected ? 0.9 : labeled ? 0.82 : 0.72;
-  return `rgba(${Math.min(255, Math.round(r * k * boost))},${Math.min(255, Math.round(g * k * boost))},${Math.min(255, Math.round(b * k * boost))},${a})`;
-}
-
-function pointInTriangle(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number,
-): boolean {
-  const v0x = cx - ax;
-  const v0y = cy - ay;
-  const v1x = bx - ax;
-  const v1y = by - ay;
-  const v2x = px - ax;
-  const v2y = py - ay;
-  const dot00 = v0x * v0x + v0y * v0y;
-  const dot01 = v0x * v1x + v0y * v1y;
-  const dot02 = v0x * v2x + v0y * v2y;
-  const dot11 = v1x * v1x + v1y * v1y;
-  const dot12 = v1x * v2x + v1y * v2y;
-  const denom = dot00 * dot11 - dot01 * dot01;
-  if (Math.abs(denom) < 1e-12) return false;
-  const u = (dot11 * dot02 - dot01 * dot12) / denom;
-  const v = (dot00 * dot12 - dot01 * dot02) / denom;
-  return u >= 0 && v >= 0 && u + v <= 1;
-}
-
-function distToSegment(
-  px: number,
-  py: number,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): number {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const len2 = dx * dx + dy * dy;
-  if (len2 < 1e-8) return Math.hypot(px - x1, py - y1);
-  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-}
-
-function quatFromAxisAngle(ax: number, ay: number, az: number, angle: number): Quat {
-  const half = angle * 0.5;
-  const s = Math.sin(half);
-  const len = Math.hypot(ax, ay, az);
-  if (len < 1e-8) return IDENTITY_QUAT;
-  const inv = s / len;
-  return [Math.cos(half), ax * inv, ay * inv, az * inv];
-}
-
-function quatMultiply(a: Quat, b: Quat): Quat {
-  const [w1, x1, y1, z1] = a;
-  const [w2, x2, y2, z2] = b;
-  return [
-    w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
-    w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
-    w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
-    w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
-  ];
-}
-
-function quatApply(q: Quat, p: Point3): Point3 {
-  const [w, x, y, z] = q;
-  const [px, py, pz] = p;
-  const ix = w * px + y * pz - z * py;
-  const iy = w * py + z * px - x * pz;
-  const iz = w * pz + x * py - y * px;
-  const iw = -x * px - y * py - z * pz;
-  return [
-    ix * w + iw * -x + iy * -z - iz * -y,
-    iy * w + iw * -y + iz * -x - ix * -z,
-    iz * w + iw * -z + ix * -y - iy * -x,
-  ];
-}
-
-function quatFromYawPitch(yaw: number, pitch: number): Quat {
-  return quatMultiply(quatFromAxisAngle(0, 1, 0, yaw), quatFromAxisAngle(1, 0, 0, pitch));
-}
-
-function quatFromTwoVectors(v0: Vec3, v1: Vec3, fine: boolean): Quat {
-  const dot = Math.max(-1, Math.min(1, v0[0] * v1[0] + v0[1] * v1[1] + v0[2] * v1[2]));
-  if (dot > 0.99995) return IDENTITY_QUAT;
-  let angle = Math.acos(dot);
-  if (fine) angle *= 0.32;
-  if (dot < -0.99995) {
-    const ortho: Vec3 = Math.abs(v0[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-    const ax = v0[1] * ortho[2] - v0[2] * ortho[1];
-    const ay = v0[2] * ortho[0] - v0[0] * ortho[2];
-    const az = v0[0] * ortho[1] - v0[1] * ortho[0];
-    return quatFromAxisAngle(ax, ay, az, fine ? Math.PI * 0.32 : Math.PI);
-  }
-  const ax = v0[1] * v1[2] - v0[2] * v1[1];
-  const ay = v0[2] * v1[0] - v0[0] * v1[2];
-  const az = v0[0] * v1[1] - v0[1] * v1[0];
-  return quatFromAxisAngle(ax, ay, az, angle);
-}
-
-function canvasPointerPos(ev: PointerEvent, canvas: HTMLCanvasElement): [number, number] {
-  const rect = canvas.getBoundingClientRect();
-  const x = ((ev.clientX - rect.left) / rect.width) * canvas.width;
-  const y = ((ev.clientY - rect.top) / rect.height) * canvas.height;
-  return [x, y];
-}
-
-function mapToTrackball(x: number, y: number, width: number, height: number): Vec3 {
-  const cx = width * 0.5;
-  const cy = height * 0.5;
-  const r = Math.min(width, height) * 0.46;
-  let nx = (x - cx) / r;
-  let ny = (cy - y) / r;
-  const d2 = nx * nx + ny * ny;
-  if (d2 <= 1) return [nx, ny, Math.sqrt(1 - d2)];
-  const d = Math.sqrt(d2);
-  return [nx / d, ny / d, 0];
-}
-
 function computeBounds(faces: PartFaceCloudRow[]): Bounds | null {
   let minX = Infinity;
   let minY = Infinity;
@@ -230,8 +79,7 @@ function computeBounds(faces: PartFaceCloudRow[]): Bounds | null {
   let maxX = -Infinity;
   let maxY = -Infinity;
   let maxZ = -Infinity;
-  // 面片件的外形常比配合小数十倍。必须一起参与取景，否则外形会被裁掉，
-  // 用户也无法判断彩色配合面在链条/面片上的实际位置。
+  // 面片件的外形常比配合面大数十倍，必须一起参与取景，否则看不到配合面在零件上的位置。
   for (const face of faces) {
     for (const p of collectFacePoints(face)) {
       minX = Math.min(minX, p[0]);
@@ -243,34 +91,269 @@ function computeBounds(faces: PartFaceCloudRow[]): Bounds | null {
     }
   }
   if (!Number.isFinite(minX)) return null;
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  const cz = (minZ + maxZ) / 2;
-  const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1);
-  return { cx, cy, cz, span };
+  return {
+    cx: (minX + maxX) / 2,
+    cy: (minY + maxY) / 2,
+    cz: (minZ + maxZ) / 2,
+    radius: Math.max(Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) / 2, 1e-4),
+  };
 }
 
-type PickTri = {
-  key: string;
-  depth: number;
-  ax: number;
-  ay: number;
-  bx: number;
-  by: number;
-  cx: number;
-  cy: number;
-};
+type FaceTriangles = { verts: Point3[]; indices: number[] };
 
-type PickEdge = {
-  key: string;
-  depth: number;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-};
+function faceTriangles(face: PartFaceCloudRow): FaceTriangles | null {
+  const verts = parsePoints(face.meshVertices);
+  if (verts.length < 3) return null;
+  const raw = face.meshIndices ?? [];
+  const indices: number[] = [];
+  if (raw.length >= 3) {
+    for (let i = 0; i + 2 < raw.length; i += 3) {
+      if (verts[raw[i]] && verts[raw[i + 1]] && verts[raw[i + 2]]) {
+        indices.push(raw[i], raw[i + 1], raw[i + 2]);
+      }
+    }
+  } else {
+    for (let i = 0; i + 2 < verts.length; i += 3) indices.push(i, i + 1, i + 2);
+  }
+  return indices.length > 0 ? { verts, indices } : null;
+}
 
-type PickSet = { tris: PickTri[]; edges: PickEdge[] };
+/** 多个面的三角网格合并成一件实体底模；面之间顶点不共享，法线只面内平滑（圆柱光滑、棱边硬）。 */
+function mergeFaceGeometry(rows: PartFaceCloudRow[]): THREE.BufferGeometry | null {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  let offset = 0;
+  for (const face of rows) {
+    const tris = faceTriangles(face);
+    if (!tris) continue;
+    for (const p of tris.verts) positions.push(p[0], p[1], p[2]);
+    for (const idx of tris.indices) indices.push(idx + offset);
+    offset += tris.verts.length;
+  }
+  if (indices.length === 0) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+function loopSegments(rows: PartFaceCloudRow[], outer: boolean): THREE.BufferGeometry | null {
+  const positions: number[] = [];
+  for (const face of rows) {
+    for (const loop of face.loops ?? []) {
+      if ((loop.isOuter !== false) !== outer) continue;
+      const pts = parsePoints(loop.points);
+      for (let i = 0; i + 1 < pts.length; i++) {
+        positions.push(pts[i][0], pts[i][1], pts[i][2], pts[i + 1][0], pts[i + 1][1], pts[i + 1][2]);
+      }
+      if (pts.length > 2) {
+        const last = pts[pts.length - 1];
+        const first = pts[0];
+        positions.push(last[0], last[1], last[2], first[0], first[1], first[2]);
+      }
+    }
+  }
+  if (positions.length === 0) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  return g;
+}
+
+function faceLoopSegments(face: PartFaceCloudRow): THREE.BufferGeometry | null {
+  const positions: number[] = [];
+  for (const loop of face.loops ?? []) {
+    const pts = parsePoints(loop.points);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      positions.push(pts[i][0], pts[i][1], pts[i][2], pts[i + 1][0], pts[i + 1][1], pts[i + 1][2]);
+    }
+    if (pts.length > 2) {
+      const last = pts[pts.length - 1];
+      const first = pts[0];
+      positions.push(last[0], last[1], last[2], first[0], first[1], first[2]);
+    }
+  }
+  if (positions.length === 0) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  return g;
+}
+
+function cameraPoseFor(bounds: Bounds): { position: [number, number, number]; near: number; far: number } {
+  const len = Math.hypot(CAMERA_DIR[0], CAMERA_DIR[1], CAMERA_DIR[2]) || 1;
+  const dir = new THREE.Vector3(CAMERA_DIR[0] / len, CAMERA_DIR[1] / len, CAMERA_DIR[2] / len);
+  const dist = (bounds.radius / Math.sin((38 / 2) * (Math.PI / 180))) * 1.22;
+  return {
+    position: [bounds.cx + dir.x * dist, bounds.cy + dir.y * dist, bounds.cz + dir.z * dist],
+    near: Math.max(bounds.radius / 400, 0.002),
+    far: dist + bounds.radius * 40,
+  };
+}
+
+type OrbitLike = { target: THREE.Vector3; update: () => void };
+
+/** 相机取景：整个零件（含面片底图）都在视野内。换零件或重置视角时重新取景，标注前后不乱跳。 */
+function CameraRig({ sig, bounds, resetKey }: { sig: string; bounds: Bounds; resetKey: number }) {
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const controls = useThree((s) => s.controls) as OrbitLike | null;
+  useLayoutEffect(() => {
+    if (!controls) return;
+    const pose = cameraPoseFor(bounds);
+    camera.near = pose.near;
+    camera.far = pose.far;
+    camera.updateProjectionMatrix();
+    camera.position.set(...pose.position);
+    controls.target.set(bounds.cx, bounds.cy, bounds.cz);
+    controls.update();
+  }, [sig, resetKey, controls, camera, bounds]);
+  return null;
+}
+
+/** 无网格面的拾取半径：按零件尺寸比例换算成世界单位。 */
+function PointsThreshold({ value }: { value: number }) {
+  const raycaster = useThree((s) => s.raycaster);
+  useEffect(() => {
+    raycaster.params.Points = { threshold: value };
+  }, [raycaster, value]);
+  return null;
+}
+
+type GuardedEvent = { clientX: number; clientY: number; nativeEvent: MouseEvent; stopPropagation: () => void };
+
+function useGuardedSelect(guardRef: GuardRef, onSelect: (key: string) => void, key: string) {
+  return useCallback(
+    (e: GuardedEvent) => {
+      e.stopPropagation();
+      const g = guardRef.current;
+      if (!g) return;
+      // 拖拽旋转结束的 click 不当作选面，和旧 canvas 版的 6px 判别一致。
+      if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > CLICK_MOVE_PX) return;
+      onSelect(key);
+    },
+    [guardRef, key, onSelect],
+  );
+}
+
+const FaceOverlay = memo(function FaceOverlay({
+  face,
+  sig,
+  selected,
+  hovered,
+  guardRef,
+  onSelect,
+  onHover,
+}: {
+  face: PartFaceCloudRow;
+  sig: string;
+  selected: boolean;
+  hovered: boolean;
+  guardRef: GuardRef;
+  onSelect: (key: string) => void;
+  onHover: (key: string | null) => void;
+}) {
+  const key = faceKey(face);
+  const onClick = useGuardedSelect(guardRef, onSelect, key);
+  const geometry = useMemo(() => {
+    const tris = faceTriangles(face);
+    if (!tris) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(tris.verts.flat(), 3));
+    g.setIndex(tris.indices);
+    g.computeVertexNormals();
+    return g;
+    // 几何只取决于采样数据，标注名称变化时复用，避免每次保存重建全部网格。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  if (!geometry) return null;
+  const labeled = !!face.faceLabel.trim();
+  return (
+    <mesh
+      geometry={geometry}
+      renderOrder={selected ? 3 : 2}
+      onClick={onClick}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        onHover(key);
+      }}
+      onPointerOut={() => onHover(null)}
+    >
+      <meshStandardMaterial
+        color={selected || hovered ? SELECTED_COLOR : colorForFace(face)}
+        transparent
+        opacity={selected ? 0.95 : hovered ? 0.78 : labeled ? 0.55 : 0.4}
+        depthWrite={false}
+        side={THREE.DoubleSide}
+        polygonOffset
+        polygonOffsetFactor={-2}
+        polygonOffsetUnits={-2}
+      />
+    </mesh>
+  );
+});
+
+const FacePoints = memo(function FacePoints({
+  face,
+  sig,
+  selected,
+  guardRef,
+  onSelect,
+}: {
+  face: PartFaceCloudRow;
+  sig: string;
+  selected: boolean;
+  guardRef: GuardRef;
+  onSelect: (key: string) => void;
+}) {
+  const key = faceKey(face);
+  const onClick = useGuardedSelect(guardRef, onSelect, key);
+  const geometry = useMemo(() => {
+    const pts = parsePoints(face.points);
+    if (pts.length === 0) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pts.flat(), 3));
+    return g;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  if (!geometry) return null;
+  return (
+    <points geometry={geometry} renderOrder={2} onClick={onClick}>
+      <pointsMaterial
+        color={selected ? SELECTED_COLOR : colorForFace(face)}
+        size={5}
+        sizeAttenuation={false}
+        transparent
+        opacity={0.85}
+        depthWrite={false}
+      />
+    </points>
+  );
+});
+
+function useGeomSignature(faces: PartFaceCloudRow[]): string {
+  return useMemo(
+    () =>
+      faces
+        .map(
+          (f) =>
+            `${faceKey(f)}#${f.meshVertices?.length ?? 0}#${f.meshIndices?.length ?? 0}#${
+              f.loops?.length ?? 0
+            }#${f.points?.length ?? 0}`,
+        )
+        .join("|"),
+    [faces],
+  );
+}
+
+function useDisposableGeometry(
+  build: () => THREE.BufferGeometry | null,
+  sig: string,
+): THREE.BufferGeometry | null {
+  const geometry = useMemo(build, [sig]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  return geometry;
+}
 
 export default function PartFacePointCloudViewer({
   faces,
@@ -282,153 +365,63 @@ export default function PartFacePointCloudViewer({
   onSelect: (key: string) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [size, setSize] = useState({ width: 640, height: 420 });
-  const [view, setView] = useState<ViewState>(INITIAL_VIEW);
-  const viewRef = useRef(view);
-  const dragRef = useRef<DragSession | null>(null);
-  const hitsRef = useRef<PickSet>({ tris: [], edges: [] });
-  viewRef.current = view;
+  const guardRef = useRef<Guard>(null);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [resetKey, setResetKey] = useState(0);
 
-  const bounds = useMemo(() => computeBounds(faces), [faces]);
-  const frameKey = faces.map((f) => `${f.bodyName}:${f.faceIndex}`).join("|");
+  const geomSig = useGeomSignature(faces);
+  const facesRef = useRef(faces);
+  facesRef.current = faces;
 
-  useEffect(() => {
-    setView(INITIAL_VIEW);
-  }, [frameKey]);
+  const bounds = useMemo(() => computeBounds(facesRef.current), [geomSig]);
 
-  const redraw = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !bounds) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    hitsRef.current = drawFaces(ctx, faces, selectedKey, bounds, viewRef.current, size.width, size.height);
-  }, [bounds, faces, selectedKey, size.height, size.width]);
+  const bodyGeometry = useDisposableGeometry(
+    () => mergeFaceGeometry(facesRef.current.filter((f) => f.isBackground !== true)),
+    geomSig,
+  );
+  const outerEdges = useDisposableGeometry(() => loopSegments(facesRef.current, true), geomSig);
+  const holeEdges = useDisposableGeometry(() => loopSegments(facesRef.current, false), geomSig);
 
-  useEffect(() => {
-    redraw();
-  }, [redraw, view]);
+  const bgGroups = useMemo(() => {
+    const byColor = new Map<string, PartFaceCloudRow[]>();
+    for (const face of facesRef.current) {
+      if (face.isBackground !== true || !faceTriangles(face)) continue;
+      const color = (face.colorHex ?? "").trim() || BODY_COLOR;
+      const rows = byColor.get(color) ?? [];
+      rows.push(face);
+      byColor.set(color, rows);
+    }
+    return [...byColor.entries()].map(([color, rows]) => ({
+      color,
+      geometry: mergeFaceGeometry(rows),
+    }));
+  }, [geomSig]);
+  useEffect(
+    () => () => {
+      for (const g of bgGroups) g.geometry?.dispose();
+    },
+    [bgGroups],
+  );
 
-  useEffect(() => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const w = Math.max(240, Math.floor(entry.contentRect.width));
-      const h = Math.max(220, Math.floor(entry.contentRect.height));
-      if (w <= 0 || h <= 0) return;
-      setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
-    });
-    ro.observe(wrap);
-    return () => ro.disconnect();
-  }, []);
+  const selectedFace = useMemo(
+    () => faces.find((f) => !f.isBackground && faceKey(f) === selectedKey) ?? null,
+    [faces, selectedKey],
+  );
+  const selectedLoops = useDisposableGeometry(
+    () => (selectedFace ? faceLoopSegments(selectedFace) : null),
+    `${geomSig}\0${selectedKey ?? ""}`,
+  );
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const onPointerDown = (ev: PointerEvent) => {
-      if (ev.button !== 0 && ev.button !== 2) return;
-      ev.preventDefault();
-      const [x, y] = canvasPointerPos(ev, canvas);
-      dragRef.current = {
-        mode: ev.button === 2 ? "pan" : "orbit",
-        pointerId: ev.pointerId,
-        startQuat: viewRef.current.quat,
-        startBall: mapToTrackball(x, y, canvas.width, canvas.height),
-        startPanX: viewRef.current.panX,
-        startPanY: viewRef.current.panY,
-        startClientX: ev.clientX,
-        startClientY: ev.clientY,
-        fine: ev.altKey,
-      };
-      canvas.setPointerCapture(ev.pointerId);
-    };
-
-    const onPointerMove = (ev: PointerEvent) => {
-      const session = dragRef.current;
-      if (!session || session.pointerId !== ev.pointerId) return;
-      if (session.mode === "pan") {
-        setView((prev) => ({
-          ...prev,
-          panX: session.startPanX + (ev.clientX - session.startClientX),
-          panY: session.startPanY + (ev.clientY - session.startClientY),
-        }));
-        return;
-      }
-      const [x, y] = canvasPointerPos(ev, canvas);
-      const endBall = mapToTrackball(x, y, canvas.width, canvas.height);
-      const deltaQ = quatFromTwoVectors(session.startBall, endBall, session.fine);
-      setView((prev) => ({ ...prev, quat: quatMultiply(deltaQ, session.startQuat) }));
-    };
-
-    const onPointerUp = (ev: PointerEvent) => {
-      const session = dragRef.current;
-      if (!session || session.pointerId !== ev.pointerId) return;
-      dragRef.current = null;
-      try {
-        canvas.releasePointerCapture(ev.pointerId);
-      } catch {
-        /* noop */
-      }
-      if (session.mode !== "orbit") return;
-      const moved = Math.hypot(ev.clientX - session.startClientX, ev.clientY - session.startClientY);
-      if (moved > CLICK_MOVE_PX) return;
-      const [x, y] = canvasPointerPos(ev, canvas);
-      const { tris, edges } = hitsRef.current;
-      const frontTris = [...tris].sort((a, b) => b.depth - a.depth);
-      for (const tri of frontTris) {
-        if (pointInTriangle(x, y, tri.ax, tri.ay, tri.bx, tri.by, tri.cx, tri.cy)) {
-          onSelect(tri.key);
-          return;
-        }
-      }
-      let bestKey: string | null = null;
-      let bestD = PICK_RADIUS_PX;
-      let bestDepth = -Infinity;
-      for (const edge of edges) {
-        const d = distToSegment(x, y, edge.x1, edge.y1, edge.x2, edge.y2);
-        if (d < bestD - 0.4 || (Math.abs(d - bestD) < 0.4 && edge.depth > bestDepth)) {
-          bestD = d;
-          bestDepth = edge.depth;
-          bestKey = edge.key;
-        }
-      }
-      if (bestKey) onSelect(bestKey);
-    };
-
-    const onWheel = (ev: WheelEvent) => {
-      ev.preventDefault();
-      const step = ev.ctrlKey ? 0.06 : 0.16;
-      const factor = ev.deltaY > 0 ? 1 - step : 1 + step;
-      setView((prev) => ({ ...prev, zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prev.zoom * factor)) }));
-    };
-
-    const onDoubleClick = (ev: MouseEvent) => {
-      ev.preventDefault();
-      setView(INITIAL_VIEW);
-    };
-
-    const onContextMenu = (ev: MouseEvent) => ev.preventDefault();
-
-    canvas.addEventListener("pointerdown", onPointerDown);
-    canvas.addEventListener("pointermove", onPointerMove);
-    canvas.addEventListener("pointerup", onPointerUp);
-    canvas.addEventListener("pointercancel", onPointerUp);
-    canvas.addEventListener("wheel", onWheel, { passive: false });
-    canvas.addEventListener("dblclick", onDoubleClick);
-    canvas.addEventListener("contextmenu", onContextMenu);
-    return () => {
-      canvas.removeEventListener("pointerdown", onPointerDown);
-      canvas.removeEventListener("pointermove", onPointerMove);
-      canvas.removeEventListener("pointerup", onPointerUp);
-      canvas.removeEventListener("pointercancel", onPointerUp);
-      canvas.removeEventListener("wheel", onWheel);
-      canvas.removeEventListener("dblclick", onDoubleClick);
-      canvas.removeEventListener("contextmenu", onContextMenu);
-    };
-  }, [onSelect]);
+  const meshlessFaces = useMemo(
+    () =>
+      faces.filter(
+        (f) =>
+          f.isBackground !== true
+          && !faceTriangles(f)
+          && parsePoints(f.points).length > 0,
+      ),
+    [faces],
+  );
 
   const labeledNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -444,22 +437,125 @@ export default function PartFacePointCloudViewer({
     return <div className="mate-annotation-preview-empty">当前零件没有可显示的面几何。</div>;
   }
 
+  const initialPose = cameraPoseFor(bounds);
+  const rigSig = `${geomSig}\0${faces[0]?.partPath ?? ""}`;
+
   return (
     <div className="mate-annotation-viewer">
       <div className="mate-annotation-viewer-toolbar">
-        <span>色块=曲面 · 黑线=边框（细线=孔）· 单击选面 · 左拖旋转 · 右拖平移 · 滚轮放大看细节</span>
-        <button type="button" className="part-drawing-btn" onClick={() => setView(INITIAL_VIEW)}>
+        <span>实体着色 · 彩色=各面 · 悬停高亮 · 单击选面 · 左拖旋转 · 中键/右拖平移 · 滚轮缩放 · 双击复位</span>
+        <button type="button" className="part-drawing-btn" onClick={() => setResetKey((k) => k + 1)}>
           重置视角
         </button>
       </div>
-      <div ref={wrapRef} className="mate-annotation-viewer-wrap part-face-viewer-wrap">
-        <canvas
-          ref={canvasRef}
-          className="mate-annotation-viewer-canvas"
-          width={size.width}
-          height={size.height}
-          aria-label="零件面曲面与边框，单击选中一个面"
-        />
+      <div
+        ref={wrapRef}
+        className="mate-annotation-viewer-wrap part-face-viewer-wrap"
+        style={{ cursor: hoveredKey ? "pointer" : "grab" }}
+        onPointerDownCapture={(e) => {
+          guardRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onDoubleClick={() => setResetKey((k) => k + 1)}
+      >
+        <Canvas
+          camera={{
+            position: initialPose.position,
+            fov: 38,
+            near: initialPose.near,
+            far: initialPose.far,
+          }}
+          dpr={[1, 2]}
+          gl={{ antialias: true }}
+        >
+          <color attach="background" args={["#f8fafc"]} />
+          <hemisphereLight intensity={1.4} groundColor="#cbd5e1" />
+          <directionalLight position={[3, 4, 5]} intensity={2.2} />
+          {bodyGeometry ? (
+            <mesh geometry={bodyGeometry} renderOrder={0}>
+              <meshStandardMaterial color={BODY_COLOR} roughness={0.72} metalness={0.04} />
+            </mesh>
+          ) : null}
+          {bgGroups.map(
+            (g) =>
+              g.geometry ? (
+                <mesh key={`bg-${g.color}`} geometry={g.geometry} renderOrder={1}>
+                  <meshStandardMaterial
+                    color={g.color}
+                    transparent
+                    opacity={0.3}
+                    depthWrite={false}
+                    side={THREE.DoubleSide}
+                  />
+                </mesh>
+              ) : null,
+          )}
+          {outerEdges ? (
+            <lineSegments geometry={outerEdges} renderOrder={1}>
+              <lineBasicMaterial
+                color={EDGE_OUTER_COLOR}
+                transparent
+                opacity={0.9}
+                polygonOffset
+                polygonOffsetFactor={-1}
+                polygonOffsetUnits={-4}
+              />
+            </lineSegments>
+          ) : null}
+          {holeEdges ? (
+            <lineSegments geometry={holeEdges} renderOrder={1}>
+              <lineBasicMaterial
+                color={EDGE_HOLE_COLOR}
+                transparent
+                opacity={0.8}
+                polygonOffset
+                polygonOffsetFactor={-1}
+                polygonOffsetUnits={-4}
+              />
+            </lineSegments>
+          ) : null}
+          {faces.map((face) => {
+            if (face.isBackground === true || !faceTriangles(face)) return null;
+            const key = faceKey(face);
+            return (
+              <FaceOverlay
+                key={key}
+                face={face}
+                sig={geomSig}
+                selected={key === selectedKey}
+                hovered={key === hoveredKey}
+                guardRef={guardRef}
+                onSelect={onSelect}
+                onHover={setHoveredKey}
+              />
+            );
+          })}
+          {meshlessFaces.map((face) => {
+            const key = faceKey(face);
+            return (
+              <FacePoints
+                key={key}
+                face={face}
+                sig={geomSig}
+                selected={key === selectedKey}
+                guardRef={guardRef}
+                onSelect={onSelect}
+              />
+            );
+          })}
+          {selectedLoops ? (
+            <lineSegments geometry={selectedLoops} renderOrder={4}>
+              <lineBasicMaterial color={SELECTED_COLOR} transparent />
+            </lineSegments>
+          ) : null}
+          <PointsThreshold value={bounds.radius * 0.012} />
+          <OrbitControls
+            makeDefault
+            enableDamping
+            // 默认中键是缩放；中键拖动平移更顺手（右键仍平移）
+            mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }}
+          />
+          <CameraRig sig={rigSig} bounds={bounds} resetKey={resetKey} />
+        </Canvas>
       </div>
       <ul className="mate-annotation-viewer-legend">
         <li>
@@ -467,7 +563,7 @@ export default function PartFacePointCloudViewer({
           未标注面（按索引上色）
         </li>
         <li>
-          <span className="mate-annotation-legend-swatch" style={{ background: SELECTED_STROKE }} />
+          <span className="mate-annotation-legend-swatch" style={{ background: SELECTED_COLOR }} />
           当前选中
         </li>
         {labeledNames.slice(0, 8).map(([name, color]) => (
@@ -481,210 +577,3 @@ export default function PartFacePointCloudViewer({
   );
 }
 
-function drawFaces(
-  ctx: CanvasRenderingContext2D,
-  faces: PartFaceCloudRow[],
-  selectedKey: string | null,
-  bounds: Bounds,
-  view: ViewState,
-  width: number,
-  height: number,
-): PickSet {
-  const pad = 24;
-  const scale = ((Math.min(width, height) - pad * 2) / bounds.span) * view.zoom;
-  ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = "#f8fafc";
-  ctx.fillRect(0, 0, width, height);
-
-  const project = (p: Point3) => {
-    const local: Point3 = [p[0] - bounds.cx, p[1] - bounds.cy, p[2] - bounds.cz];
-    const [rx, ry, rz] = quatApply(view.quat, local);
-    return {
-      sx: width / 2 + rx * scale + view.panX,
-      sy: height / 2 - ry * scale + view.panY,
-      x: rx,
-      y: ry,
-      z: rz,
-    };
-  };
-
-  type FillTri = {
-    background: boolean;
-    selected: boolean;
-    fill: string;
-    depth: number;
-    ax: number;
-    ay: number;
-    bx: number;
-    by: number;
-    cx: number;
-    cy: number;
-  };
-  type StrokeLoop = {
-    selected: boolean;
-    isOuter: boolean;
-    depth: number;
-    pts: { sx: number; sy: number }[];
-  };
-
-  const fillTris: FillTri[] = [];
-  const strokeLoops: StrokeLoop[] = [];
-  const pick: PickSet = { tris: [], edges: [] };
-  const light: Point3 = [0.28, 0.46, 0.84];
-
-  for (const face of faces) {
-    const key = faceKey(face);
-    const background = face.isBackground === true;
-    const selected = key === selectedKey;
-    const labeled = !!face.faceLabel.trim();
-    const base = colorForFace(face);
-    const verts = parsePoints(face.meshVertices);
-    const indices = face.meshIndices ?? [];
-    for (let i = 0; i + 2 < indices.length; i += 3) {
-      const ia = indices[i];
-      const ib = indices[i + 1];
-      const ic = indices[i + 2];
-      const pa = verts[ia];
-      const pb = verts[ib];
-      const pc = verts[ic];
-      if (!pa || !pb || !pc) continue;
-      const a = project(pa);
-      const b = project(pb);
-      const c = project(pc);
-      const e1x = b.x - a.x;
-      const e1y = b.y - a.y;
-      const e1z = b.z - a.z;
-      const e2x = c.x - a.x;
-      const e2y = c.y - a.y;
-      const e2z = c.z - a.z;
-      const nx = e1y * e2z - e1z * e2y;
-      const ny = e1z * e2x - e1x * e2z;
-      const nz = e1x * e2y - e1y * e2x;
-      const nlen = Math.hypot(nx, ny, nz) || 1;
-      const lambert = Math.abs((nx * light[0] + ny * light[1] + nz * light[2]) / nlen);
-      const depth = (a.z + b.z + c.z) / 3;
-      fillTris.push({
-        background,
-        selected: background ? false : selected,
-        fill: background
-          ? `rgba(51, 65, 85, ${0.72 + 0.20 * Math.max(0.12, lambert)})`
-          : shadeFill(base, lambert, selected, labeled),
-        depth,
-        ax: a.sx,
-        ay: a.sy,
-        bx: b.sx,
-        by: b.sy,
-        cx: c.sx,
-        cy: c.sy,
-      });
-      if (!background) {
-        pick.tris.push({
-          key,
-          depth,
-          ax: a.sx,
-          ay: a.sy,
-          bx: b.sx,
-          by: b.sy,
-          cx: c.sx,
-          cy: c.sy,
-        });
-      }
-    }
-
-    const loops = face.loops ?? [];
-    for (const loop of loops) {
-      const pts = parsePoints(loop.points).map(project);
-      if (pts.length < 2) continue;
-      const depth = pts.reduce((s, p) => s + p.z, 0) / pts.length;
-      strokeLoops.push({
-        selected: background ? false : selected,
-        isOuter: loop.isOuter !== false,
-        depth: background ? depth - 1_000_000 : depth,
-        pts,
-      });
-      if (!background) {
-        for (let i = 0; i < pts.length - 1; i++) {
-          pick.edges.push({
-            key,
-            depth: (pts[i].z + pts[i + 1].z) / 2,
-            x1: pts[i].sx,
-            y1: pts[i].sy,
-            x2: pts[i + 1].sx,
-            y2: pts[i + 1].sy,
-          });
-        }
-      }
-    }
-
-    if (!background && verts.length === 0 && loops.length === 0) {
-      const pts = parsePoints(face.points);
-      for (const p of pts) {
-        const q = project(p);
-        pick.edges.push({
-          key,
-          depth: q.z,
-          x1: q.sx,
-          y1: q.sy,
-          x2: q.sx,
-          y2: q.sy,
-        });
-      }
-    }
-  }
-
-  // 面片外形先画成半透明底图；配合面后画，不能被外形网格遮住。
-  fillTris.sort(
-    (a, b) => Number(b.background) - Number(a.background) || a.depth - b.depth || Number(a.selected) - Number(b.selected),
-  );
-  for (const tri of fillTris) {
-    ctx.beginPath();
-    ctx.moveTo(tri.ax, tri.ay);
-    ctx.lineTo(tri.bx, tri.by);
-    ctx.lineTo(tri.cx, tri.cy);
-    ctx.closePath();
-    ctx.fillStyle = tri.fill;
-    ctx.fill();
-  }
-
-  strokeLoops.sort((a, b) => a.depth - b.depth || Number(a.selected) - Number(b.selected));
-  for (const loop of strokeLoops) {
-    if (loop.pts.length < 2) continue;
-    ctx.beginPath();
-    ctx.moveTo(loop.pts[0].sx, loop.pts[0].sy);
-    for (let i = 1; i < loop.pts.length; i++) {
-      ctx.lineTo(loop.pts[i].sx, loop.pts[i].sy);
-    }
-    ctx.closePath();
-    ctx.strokeStyle = loop.selected ? SELECTED_STROKE : loop.isOuter ? EDGE_COLOR : HOLE_COLOR;
-    ctx.lineWidth = loop.selected ? (loop.isOuter ? 2.4 : 1.8) : loop.isOuter ? 1.15 : 0.9;
-    ctx.globalAlpha = loop.selected ? 1 : 0.88;
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-
-  const fallbackFaces = faces.filter(
-    (face) =>
-      (!face.meshIndices || face.meshIndices.length < 3) &&
-      (!face.loops || face.loops.length === 0),
-  );
-  for (const face of fallbackFaces) {
-    const key = faceKey(face);
-    const background = face.isBackground === true;
-    const selected = key === selectedKey;
-    const pts = parsePoints(face.points).map(project);
-    if (pts.length === 0) continue;
-    ctx.fillStyle = background ? "#64748b" : selected ? SELECTED_STROKE : colorForFace(face);
-    ctx.globalAlpha = background ? 0.34 : selected ? 1 : 0.75;
-    ctx.beginPath();
-    const r = background ? 1.1 : selected ? 3.4 : 2.4;
-    for (const p of pts) {
-      ctx.moveTo(p.sx + r, p.sy);
-      ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
-    }
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  return pick;
-}
-
-export { displayName, faceKey };

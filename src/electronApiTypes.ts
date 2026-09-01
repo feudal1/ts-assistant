@@ -170,6 +170,13 @@ export type BridgePartCategoryOverrideRow = {
   updatedAt?: string;
 };
 
+/** 与插件 BridgeAssemblyGlbComponentRow 对齐：export_assembly_glb 装配树组件行 */
+export type AssemblyGlbComponentRow = {
+  componentName: string;
+  componentPath: string;
+  isSubAssembly: boolean;
+};
+
 export type SwCommandBridgeResult = {
   success: boolean;
   message: string;
@@ -177,6 +184,10 @@ export type SwCommandBridgeResult = {
   boundAssemblyPath?: string;
   /** refresh_part_drawing_status、get_active_assembly_path */
   assemblyPath?: string;
+  /** export_assembly_glb：整机 GLB 缓存路径（自选下料页 3D 点选用） */
+  assemblyGlbPath?: string;
+  /** export_assembly_glb：装配树全量组件行（GLB 节点名 ↔ BOM 行名映射对照） */
+  assemblyGlbComponentRows?: AssemblyGlbComponentRow[];
   /** ai_get_active_assembly_name */
   assemblyName?: string;
   /** get_active_document_path：当前活动已保存文档 */
