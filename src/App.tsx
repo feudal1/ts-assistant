@@ -5,6 +5,7 @@ import DiaryPage from "./DiaryPage";
 import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
+import PcMonitorPage from "./PcMonitorPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import CustomBlankingBomPage from "./CustomBlankingBomPage";
 import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
@@ -277,6 +278,8 @@ export default function App() {
       <DesignKnowledgeGraphPage />
     ) : tab === "todoTask" ? (
       <TodoTaskPage />
+    ) : tab === "pcMonitor" ? (
+      <PcMonitorPage />
     ) : tab === "diary" ? (
       <DiaryPage />
     ) : tab === "yesterdayReview" ? (
