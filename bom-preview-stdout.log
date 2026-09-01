@@ -1,8 +1,0 @@
-
-> work-project-flow@1.0.0 preview:web
-> vite preview --mode web --outDir dist-web --port 4173 --strictPort --host
-
-  [32m➜[39m  [1mLocal[22m:   [36mhttp://localhost:[1m4173[22m/[39m
-  [32m➜[39m  [1mNetwork[22m: [36mhttp://169.254.32.245:[1m4173[22m/[39m
-  [32m➜[39m  [1mNetwork[22m: [36mhttp://192.168.1.5:[1m4173[22m/[39m
-[2m[32m  ➜[39m[22m[2m  press [22m[1mh + enter[22m[2m to show help[22m

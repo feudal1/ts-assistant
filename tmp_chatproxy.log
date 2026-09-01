@@ -1,5 +1,0 @@
-◇ injected env (11) from .env.local // tip: ⌘ custom filepath { path: '/custom/path/.env' }
-◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
-[chat-proxy] cwd=E:\code\code\my_typescript loaded DEEPSEEK_API_KEY suffix=ae2f len=35
-[chat-proxy] ALI_VISION / DashScope key loaded suffix=bc7a len=35 (附图等多模态优先走阿里云)
-chat proxy: http://127.0.0.1:8787/api/chat  listen=127.0.0.1:8787  ReAct: on  image-vector: /api/image-vector  局域网: http://192.168.237.1:8787  http://192.168.126.1:8787  http://192.168.0.234:8787
