@@ -268,6 +268,14 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {
+    id: 1084,
+    name: "备料BOM（喷漆版）",
+    localizedName: "export_bom_assembly_hierarchical_material_prep",
+    tooltip:
+      "按导出喷漆bom的代码重新收集喷漆件，在末尾追加手动备料清单中的「备料数」列；缩略图缺失时自动补图并输出分步骤耗时；输出「钣金\\装配体名_备料BOM（喷漆版）.xlsx」",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
     id: 1082,
     name: "导出备料BOM",
     localizedName: "export_material_prep_bom",
@@ -325,6 +333,35 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
     localizedName: "part_drawing_bulk_drw2dwg",
     tooltip:
       "仅 BOM 钣金件：打开同名 SLDDRW 转 DWG，DWG 落在装配体侧钣金目录（不含展开下料）",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1083,
+    name: "导出0备料钣金工程图",
+    localizedName: "part_drawing_bulk_drw2dwg_prep_zero",
+    tooltip:
+      "仅导出手动备料数量为0的 BOM 钣金件同名 SLDDRW，DWG 落在装配体侧钣金目录",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1085,
+    name: "导出0备料方管BOM+STEP",
+    localizedName: "export_tube_bom_step_prep_zero",
+    tooltip: "仅导出手动备料数量为0的方管 BOM 与 STEP",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1086,
+    name: "导出备料为0零件BOM",
+    localizedName: "export_material_prep_zero_bom",
+    tooltip: "仅导出手动备料数量为0的零件 BOM，并添加备料数量列",
+    documentTypes: [SW_DOC_TYPE.ASSEMBLY],
+  },
+  {
+    id: 1087,
+    name: "导出备料为0喷漆BOM",
+    localizedName: "export_paint_material_prep_zero_bom",
+    tooltip: "仅导出手动备料数量为0的喷漆 BOM，并添加备料数量列",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {

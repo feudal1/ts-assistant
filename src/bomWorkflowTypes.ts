@@ -140,6 +140,8 @@ export type BomWorkflowItem = {
   /** 组合件 / 喷漆子装配体内部子件（主表不展开，UI 可点开） */
   children?: BomWorkflowItemChild[];
   childCount?: number;
+  /** 零件/装配体模型文件完整路径（自选下料桥接行携带；用于缩略图按路径精确匹配） */
+  partPath?: string;
   /** 按时间倒序：何时变更为何状态 */
   statusHistory: BomWorkflowStatusLogEntry[];
   /** 后端预判：是否在 part_drawing_dimensions / part_thumbnails 库中存在该零件的缩略图。 */

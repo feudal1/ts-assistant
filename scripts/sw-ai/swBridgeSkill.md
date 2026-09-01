@@ -51,6 +51,8 @@
 | `list_mate_face_visuals` | 列出配合面核对历史（`E:\my_data\mate_face_visuals`；可选 `keyword`；响应 `mateFaceVisualHistoryRows`） |
 | `read_mate_face_visual` | 按历史 id 读取点云（`argument` 或 `keyword` 为 id） |
 | `sync_whole_machine_part_bom` | 从当前装配体收集已标注整机的零件 BOM 写入备料计算库（不导出 Excel；可选 `assemblyPath`） |
+| `set_part_category_override` | 人工改零件 BOM 类别并写库（`bom_workflow.db` 表 `bom_part_category_overrides`）：`partName` + `partPath`（可选）+ `category`（钣金件/管件/机加件/外购件/组合件/其他；空串=清除覆盖恢复自动识别）。自选下料页刷新与钣金/方管导出筛选会优先采用覆盖类别 |
+| `list_part_category_overrides` | 列出全部类别覆盖（响应 `partCategoryOverrides`：`partName`/`partPath`/`category`/`updatedAt`） |
 
 结构化动作示例：`create_variant`、`capture_assembly_equations`、`list_current_variant_equations`、`update_current_variant_equation`、`get_work_projects_xml`、`set_work_projects_xml`、`get_bound_assembly`、`set_bound_assembly`、`list_assembly_part_file_paths`（列出装配体各零件 SLDPRT 与同级 SLDDRW 路径，可选 `keyword` 过滤零件名）、`mark_painted_part`（单件标注喷漆：向量库 + 文档「喷漆颜色」，`documentPath`、`paintColor`）、`mark_painted_parts_batch`（批量：按 `keyword` 过滤子装配体名 + `paintColor`，默认 `onlySubAssemblies=true`）、`assembly_part_by_name`（按 `partName`/`keyword` 查询或标注喷漆件；无 `paintColor` 查询，有则标注）、`list_part_equations`、`apply_part_equation`（改零件全局变量方程式，支持 `equationDelta`）、`lookup_type4_deduction`（查 Type=4 板厚→扣除表，`thicknessMm` 如 2.75→4.6；省略返回完整表）、`calc_fixed_beam_mount_hole_length`（固定梁实际长度，中心距默认 95 mm，可传 `centerDistanceMm`；11 齿 65–中心距、14 齿 75–中心距；`designLengthMm`；返回长度 + 离边=调整量÷2）、`apply_fixed_beam_equations`（按 11 齿规则计算并写入固定梁零件方程式：总长、离边、孔数=段数+1、中心距；`designLengthMm` + `keyword`/`documentPath`）、`apply_power_roller_line_equations`（动力滚筒线整体改：固定梁+链条护板 11 齿规则 + 拉杆方管「拉杆总长」= 设计总长 − (离边+中心距+81.25)×2，离边来自 11 齿计算；`designLengthMm` + `centerDistanceMm` 必填）、`pack_model`（装配体同名子文件夹 + 单一文件夹 Pack and Go；`copySheetAndTubeFolders=true` 复制同级钣金/方管）。
 
@@ -75,7 +77,7 @@
 | 1004 | newdrw / 新建工程图 | 零件新建工程图 |
 | 1005 | new_drw_cnc / 新建工程图 | 零件/装配体新建工程图 |
 | 1006 | opendwg / 打开 DWG工程图 | |
-| 1008 | asmnewdrw / 新建装配体工程图 | BOM |
+| 1008 | asmnewdrw / 新建装配体工程图 | 三视图 + BOM；有爆炸视图时各视图按爆炸状态显示、右下角加爆炸等轴侧，三视图与等轴侧统一按包络自适应缩小 |
 | 1009 | asm2check / 装配体批量检查展开 | 刷新出图状态 + 按 body 板厚 K 检查 |
 | 1046 | asm2fix_bends / 装配体批量修正折弯K | 按 body 板厚写回各钣金件（展开前置） |
 | 1010 | checkkfactor / 检查K因子 | 零件 |
@@ -92,6 +94,7 @@
 | 1022 | export_bom_sheet_drawing / 导出BOM（钣金工程图） | 一行/零件，「装配体名_工程图.xlsx」 |
 | 1044 | export_bom_sheet_blanking / 导出BOM（钣金下料） | 一行/实体，「装配体名_下料.xlsx」 |
 | 1045 | export_bom_assembly_hierarchical / 导出喷漆bom | 一级子装配体合并行 + 二级零件三列，「装配体名_喷漆.xlsx」 |
+| 1084 | export_bom_assembly_hierarchical_material_prep / 备料BOM（喷漆版） | 按 1045 代码重新生成并追加「备料数」列，「装配体名_备料BOM（喷漆版）.xlsx」 |
 | 1048 | export_bom_assembly_hierarchical_merged / 导出BOM（多装配体层级合并） | 多选装配体，逐个 1045 后合并为「钣金\装配体名_层级合并.xlsx」 |
 | 1023 | set_selected_view_bend_note_size / 选中视图折弯注释字号 | 工程图 |
 | 1058 | check_selected_view_arc_bend_clearance / 选中视图圆弧折弯距检查 | 工程图：圆心到折弯>2×板厚+圆半径 |
@@ -100,6 +103,10 @@
 | 1026 | fix_bends_kcheck / 修正折弯K | 钣金 |
 | 1027 | copy_last_exported_subasm_sldprt / 上次导出机型SLDPRT→剪贴板 | |
 | 1043 | part_drawing_bulk_drw2dwg / 导出全部钣金工程图 | 装配体；仅 BOM 钣金件同名 SLDDRW→DWG（装配体侧，不含展开下料） |
+| 1083 | part_drawing_bulk_drw2dwg_prep_zero / 导出0备料钣金工程图 | 装配体；仅手动备料数量为0的 BOM 钣金件同名 SLDDRW→DWG（装配体侧） |
+| 1085 | export_tube_bom_step_prep_zero / 导出0备料方管BOM+STEP | 装配体；仅导出手动备料数量为0的方管 BOM 与 STEP |
+| 1086 | export_material_prep_zero_bom / 导出备料为0零件BOM | 装配体；仅导出手动备料数量为0的零件 BOM，并添加备料数量列 |
+| 1087 | export_paint_material_prep_zero_bom / 导出备料为0喷漆BOM | 装配体；仅导出手动备料数量为0的喷漆 BOM，并添加备料数量列 |
 
 ### body_context_menu.cs（实体右键，需选中）
 

@@ -5,6 +5,7 @@ export type RootTab =
   | "modelingWorkflow"
   | "assemblyBom"
   | "partDrawing"
+  | "customBlankingBom"
   | "partDrawingDimensions"
   | "drawingTolerance"
   | "benddimVisuals"
@@ -43,6 +44,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "modelingWorkflow",
   "assemblyBom",
   "partDrawing",
+  "customBlankingBom",
   "partDrawingDimensions",
   "drawingTolerance",
   "benddimVisuals",
@@ -82,6 +84,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   modelingWorkflow: "建模工作流",
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
+  customBlankingBom: "自选下料（导出BOM）",
   partDrawingDimensions: "出图尺寸记录",
   drawingTolerance: "公差记录",
   benddimVisuals: "可视化",
@@ -117,6 +120,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
 /** 主导航常用页：标签旁显示彩色 * */
 export const ROOT_TAB_PINNED: readonly RootTab[] = [
   "partDrawing",
+  "customBlankingBom",
   "partDrawingDimensions",
   "drawingTolerance",
   "swCommands",
@@ -139,6 +143,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
   { kind: "tab", id: "workflowHall" },
   { kind: "tab", id: "aiWorkflow" },
   { kind: "tab", id: "partDrawing" },
+  { kind: "tab", id: "customBlankingBom" },
   { kind: "tab", id: "todoTask" },
   { kind: "tab", id: "materialPrepCalc" },
   {

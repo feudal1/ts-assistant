@@ -241,11 +241,12 @@ export default function PartDrawingStatusPage() {
   const [rowActionBusy, setRowActionBusy] = useState(false);
   /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
   const [bulkExportKind, setBulkExportKind] = useState<
-    null | "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "bom_tube" | "bom_tube_step" | "bom_machining" | "bom_sheet" | "bom_sheet_blank" | "bom_sheet_quote" | "bom_paint" | "bom_part" | "bom_material_prep" | "merge_dwg" | "roller_bom" | "pack_model"
+    null | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "merge_dwg" | "pack_model"
   >(null);
   const [exportingAssemblyRecords, setExportingAssemblyRecords] = useState(false);
   /** 打包模型：询问是否同时复制钣金/方管文件夹 */
   const [packModelPrompt, setPackModelPrompt] = useState(false);
+  const [exportChoicePrompt, setExportChoicePrompt] = useState<null | "drawing">(null);
   /** 点击「有错误」时展示完整检查摘要 */
   const [checkErrorDetail, setCheckErrorDetail] = useState<{
     partName: string;
@@ -296,8 +297,10 @@ export default function PartDrawingStatusPage() {
       const title =
         baseName === "asm2newdrw"
           ? "钣金批量 newdrw 执行计划"
-          : baseName === "part_drawing_bulk_drw2dwg"
-            ? "导出全部钣金工程图执行计划"
+          : baseName === "part_drawing_bulk_drw2dwg_prep_zero"
+            ? "导出0备料钣金工程图执行计划"
+            : baseName === "part_drawing_bulk_drw2dwg"
+              ? "导出全部钣金工程图执行计划"
             : "刷新模型执行计划";
       openRefreshPlanForm(title);
     };
@@ -474,26 +477,32 @@ export default function PartDrawingStatusPage() {
     setActiveRowIndex(null);
   }, [typeFilter, nameFilter, markedOnlyFilter, rows]);
 
+  /** 方管已拆到“自选下料（导出 BOM）”独立页，本页只处理非方管零件。 */
+  const statusRows = useMemo(
+    () => rows.filter((row) => normalizePartDrawingDisplayType(row.partType ?? "") !== "管件"),
+    [rows],
+  );
+
   const typeCountMap = useMemo(() => {
     const map = new Map<string, number>();
-    for (const r of rows) {
+    for (const r of statusRows) {
       const t = normalizePartDrawingDisplayType(r.partType ?? "");
       if (t) map.set(t, (map.get(t) ?? 0) + 1);
     }
     return map;
-  }, [rows]);
+  }, [statusRows]);
 
   const typeOptions = useMemo(() => {
-    const set = new Set<string>(PART_DRAWING_KNOWN_TYPES);
-    for (const r of rows) {
+    const set = new Set<string>(PART_DRAWING_KNOWN_TYPES.filter((type) => type !== "管件"));
+    for (const r of statusRows) {
       const t = normalizePartDrawingDisplayType(r.partType ?? "");
       if (t) set.add(t);
     }
     return ["", ...Array.from(set).sort((a, b) => a.localeCompare(b, "zh-CN"))];
-  }, [rows]);
+  }, [statusRows]);
 
   const filteredRows = useMemo(() => {
-    let list = rows;
+    let list = statusRows;
     const f = typeFilter.trim();
     if (f) {
       list = list.filter(
@@ -508,7 +517,7 @@ export default function PartDrawingStatusPage() {
       list = list.filter((r) => (r.partName ?? "").toLowerCase().includes(nameQ));
     }
     return list;
-  }, [rows, typeFilter, markedOnlyFilter, nameFilter]);
+  }, [statusRows, typeFilter, markedOnlyFilter, nameFilter]);
 
   const togglePartMark = useCallback(
     async (r: PartDrawingRow, nextMarked: boolean) => {
@@ -936,7 +945,7 @@ export default function PartDrawingStatusPage() {
 
   /** 在 SolidWorks 当前装配体上执行已注册命令，并刷新本页出图状态表（与工具栏键名一致）。 */
   const runBulkAsmRegisteredCommand = useCallback(
-    async (commandName: string, kind: "step" | "asm_pipe_step" | "expand" | "newdrw" | "drw" | "fix_bends", busyHint: string) => {
+    async (commandName: string, kind: "expand" | "newdrw" | "drw" | "fix_bends", busyHint: string) => {
       if (!isSwBridgeAvailable()) {
         showToast(
           "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
@@ -945,7 +954,9 @@ export default function PartDrawingStatusPage() {
       }
       if (kind === "newdrw" || kind === "drw") {
         const title =
-          kind === "newdrw" ? "钣金批量 newdrw 执行计划" : "导出全部钣金工程图执行计划";
+          kind === "newdrw"
+            ? "钣金批量 newdrw 执行计划"
+            : "导出全部钣金工程图执行计划";
         openRefreshPlanForm(title, { expectNewSession: true });
       }
       setBulkExportKind(kind);
@@ -959,11 +970,6 @@ export default function PartDrawingStatusPage() {
         if (!exec.success) {
           setBridgeHint(exec.message || "命令失败");
           showToast(exec.message || "命令失败");
-          return;
-        }
-        if (kind === "step") {
-          setBridgeHint(exec.message || "完成");
-          showToast(exec.message || "完成");
           return;
         }
         if (kind === "newdrw" || kind === "drw") {
@@ -1059,96 +1065,6 @@ export default function PartDrawingStatusPage() {
     }
   }, [showToast, assemblyPath]);
 
-  /** 与 SolidWorks 菜单「导出BOM（方管/钣金工程图/钣金下料）」一致：仅写 Excel，不刷新出图状态表。 */
-  const runBomExportCommand = useCallback(
-    async (
-      commandName: string,
-      kind:
-        | "bom_tube"
-        | "bom_machining"
-        | "bom_sheet"
-        | "bom_sheet_blank"
-        | "bom_sheet_quote"
-        | "bom_paint"
-        | "bom_part"
-        | "bom_material_prep",
-      busyHint: string,
-    ) => {
-      if (!isSwBridgeAvailable()) {
-        showToast(
-          "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
-        );
-        return;
-      }
-      setBulkExportKind(kind);
-      setBridgeHint(busyHint);
-      try {
-        const exec = await executeSolidWorksRegisteredCommand(commandName, { userInitiated: true });
-        if (!exec.success) {
-          setBridgeHint(exec.message || "命令失败");
-          showToast(exec.message || "命令失败");
-          return;
-        }
-        setBridgeHint(exec.message || "BOM 已导出");
-        showToast(exec.message || "BOM 已导出");
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        setBridgeHint(msg);
-        showToast(msg);
-      } finally {
-        setBulkExportKind(null);
-      }
-    },
-    [showToast],
-  );
-
-  /** 合并「导出BOM（方管）」+「一键导出管件STEP」：先导出方管 BOM，再导出管件 STEP（导出前插件会清空方管文件夹旧图）。 */
-  const runBomTubeAndStepExport = useCallback(async () => {
-    if (!isSwBridgeAvailable()) {
-      showToast(
-        "无 SolidWorks 桥：请启动 SolidWorks 并加载插件，或配置 VITE_SW_BRIDGE_URL / VITE_CHAT_API_URL。",
-      );
-      return;
-    }
-    setBulkExportKind("bom_tube_step");
-    try {
-      // 1. 导出方管 BOM
-      setBridgeHint("正在导出 BOM（方管）…");
-      const bomResult = await executeSolidWorksRegisteredCommand("export_bom_tube", {
-        userInitiated: true,
-      });
-      if (!bomResult.success) {
-        setBridgeHint(bomResult.message || "方管 BOM 导出失败");
-        showToast(bomResult.message || "方管 BOM 导出失败");
-        return;
-      }
-      // 2. 导出管件 STEP（插件会先清空方管文件夹旧 STEP）
-      setBridgeHint("BOM 已导出，正在导出管件 STEP…");
-      const stepResult = await executeSolidWorksRegisteredCommand(
-        "export_step_square_tube",
-        {
-          userInitiated: true,
-          useAssemblyDwgOutput: true,
-          ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
-        },
-      );
-      if (!stepResult.success) {
-        setBridgeHint(`BOM 已导出；STEP 导出失败：${stepResult.message || "未知错误"}`);
-        showToast(`BOM 已导出；STEP 导出失败：${stepResult.message || "未知错误"}`);
-        return;
-      }
-      const msg = stepResult.message || "方管 BOM + STEP 导出完成";
-      setBridgeHint(msg);
-      showToast(msg);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setBridgeHint(msg);
-      showToast(msg);
-    } finally {
-      setBulkExportKind(null);
-    }
-  }, [showToast, assemblyPath]);
-
   /** 调用 CAD 插件 mergedwg：合并装配体侧「钣金」目录下全部 DWG 为单个 DWG。 */
   const runMergeSheetMetalDwg = useCallback(async () => {
     if (!isCadBridgeAvailable()) {
@@ -1199,57 +1115,6 @@ export default function PartDrawingStatusPage() {
     }
   }, [assemblyPath, showToast]);
 
-  const exportRollerBom = useCallback(async () => {
-    const api = getElectronApi();
-    if (!isElectron() || !api) {
-      showToast("请在 Electron 桌面版中使用导出功能");
-      return;
-    }
-    if (rows.length === 0) {
-      showToast("请先刷新模型并加载零件列表");
-      return;
-    }
-    const matches = rows.filter((r) => {
-      const isWaiGou = normalizePartDrawingDisplayType(r.partType ?? "") === "外购件";
-      const hasRoller = normalizePartNameLoose(r.partName)
-        .toLowerCase()
-        .includes(normalizePartNameLoose("滚筒08b").toLowerCase());
-      return isWaiGou && hasRoller;
-    });
-    if (matches.length === 0) {
-      showToast("当前列表中没有「外购件」且名称包含「滚筒08b」的零件");
-      return;
-    }
-
-    const baseName = baseNameOfAssemblyPath(assemblyPath) || "assembly";
-    const defaultDir = directoryOfAssemblyPath(assemblyPath).trim() || "E:\\my_data";
-    const defaultFilename = `${baseName}_滚筒BOM.xlsx`;
-    const excelPath = await api.saveFile({
-      title: "导出滚筒 BOM",
-      defaultPath: `${defaultDir}\\${defaultFilename}`,
-      filters: [{ name: "Excel", extensions: ["xlsx"] }],
-      defaultFilename,
-    });
-    if (!excelPath) return;
-
-    setBulkExportKind("roller_bom");
-    setBridgeHint("正在导出滚筒 BOM…");
-    try {
-      const res = await api.exportRollerBom({ excelPath, rows: matches });
-      setBridgeHint(res.message || "导出完成");
-      showToast(res.message || "导出完成");
-      if (res.success && res.excelPath && api.showItemInFolder) {
-        await api.showItemInFolder(res.excelPath);
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setBridgeHint(msg);
-      showToast(msg);
-    } finally {
-      setBulkExportKind(null);
-    }
-  }, [rows, assemblyPath, showToast]);
-
   const updatedLabel =
     updatedAt != null
       ? new Date(updatedAt).toLocaleString("zh-CN", { hour12: false })
@@ -1277,7 +1142,7 @@ export default function PartDrawingStatusPage() {
   const prepareBulkChange = useCallback(
     (direction: "inbound" | "outbound") => {
       const scope = changeScopeMarkedOnly
-        ? rows.filter((r) => r.marked === true)
+        ? statusRows.filter((r) => r.marked === true)
         : filteredRows;
       const valid: { partName: string; partType: string; quantity: number }[] = [];
       const skipped: { partName: string; reason: string }[] = [];
@@ -1300,7 +1165,7 @@ export default function PartDrawingStatusPage() {
       }
       setChangePreview({ direction, rows: valid, skipped });
     },
-    [filteredRows, rows, changeScopeMarkedOnly],
+    [filteredRows, statusRows, changeScopeMarkedOnly],
   );
 
   const confirmBulkChange = useCallback(async () => {
@@ -1418,7 +1283,7 @@ export default function PartDrawingStatusPage() {
       const msg = e instanceof Error ? e.message : String(e);
       showToast(msg, "error");
     }
-  }, [singleOutbound, showToast, assemblyPath]);
+  }, [statusRows, showToast, assemblyPath]);
 
   return (
     <div className="workflow-shell">
@@ -1429,13 +1294,12 @@ export default function PartDrawingStatusPage() {
             与插件同源：从装配体 BOM
             采集 SLDDRW / DWG 与展开状态。「SLDDRW」列检查零件同目录是否存在同名 <code>.slddrw</code>；「DWG」列扫描装配体文件夹下「钣金\工程图|CNC|焊接」或「机加」等目录（不认零件目录下的
             DWG）。本页一键导出时展开与工程图 DWG 落在装配体侧「钣金\…」；在 SolidWorks
-            工具栏单独执行 exportdwg / drw2dwg 时仍可能落在各零件目录，但本页状态不以零件侧为准。BOM 类别为「管件」的零件按装配体侧「方管」目录下
-            STEP 是否生成判断已出图（需手动点「一键导出管件 STEP」或插件「导出STEP（方管）」）；「机加件」按装配体侧「钣金\CNC」或「机加」目录下
-            DWG 判断。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
-            XML（钣金/管件/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
+            工具栏单独执行 exportdwg / drw2dwg 时仍可能落在各零件目录，但本页状态不以零件侧为准。本页只显示钣金、机加及其他非方管零件；方管已移至「自选下料（导出 BOM）」页。
+            「机加件」按装配体侧「钣金\CNC」或「机加」目录下 DWG 判断。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
+            XML（钣金/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
             同源，K 因子等问题标红对应行并在「错误」列显示「有错误」（点击查看详情）。钣金批量 newdrw
             遇板厚对不上时不中止，继续出图，并在「错误」列以蓝底显示「板厚对不上」。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
-            板厚写回各钣金件默认与折弯；「导出全部钣金工程图」仅将 BOM 钣金件同名 SLDDRW 转 DWG（不含展开下料，也不再前置修正折弯K）。「导出BOM（方管/机加/钣金工程图/钣金下料/钣金报价/喷漆）」与插件命令 1021/1061/1022/1044/1078/1045 一致；「导出钣金报价BOM」仅含生产记录前 11 列（日期/零件名/长宽厚/材质/重量/单价/原材费用/数量/总价），输出装配体侧「钣金\装配体名_钣金报价.xlsx」；「导出零件BOM」与喷漆 BOM 逐项对应（喷漆装配体不展开子件，1063），尺寸为包围盒，机加件与外购件默认纳入；「导出备料BOM」使用同一清单并追加手动备料数量列。
+            板厚写回各钣金件默认与折弯；「导出全部钣金工程图」仅将 BOM 钣金件同名 SLDDRW 转 DWG（不含展开下料，也不再前置修正折弯K）。所有 BOM 导出已经统一移动到「自选下料（导出 BOM）」页。
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1467,28 +1331,6 @@ export default function PartDrawingStatusPage() {
             onClick={() => void runExportAssemblyRecords()}
           >
             {exportingAssemblyRecords ? "导出中…" : "装配体记录查看"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；先导出方管 BOM 到 Excel，再清空方管文件夹旧图后逐件导出 STEP，并生成 #BatchImportNestPart 导入 BOM（数量在 C 列）"
-            onClick={() => void runBomTubeAndStepExport()}
-          >
-            {bulkExportKind === "bom_tube_step" ? "方管 BOM+STEP…" : "导出方管 BOM+STEP"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出管件装配体STEP」一致：隐藏非管件零件后将整个装配体导出为单个 STEP，输出在装配体侧「方管」目录"
-            onClick={() =>
-              void runBulkAsmRegisteredCommand(
-                "export_pipe_assembly_step",
-                "asm_pipe_step",
-                "正在导出管件装配体 STEP…",
-              )
-            }
-          >
-            {bulkExportKind === "asm_pipe_step" ? "管件装配 STEP…" : "导出管件装配体STEP"}
           </button>
           <button
             type="button"
@@ -1540,113 +1382,9 @@ export default function PartDrawingStatusPage() {
             type="button"
             disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
             title="需在 SolidWorks 中打开已保存的装配体；与插件「导出全部钣金工程图」一致：仅 BOM 钣金件打开同名 SLDDRW 转 DWG，输出落在装配体侧钣金目录（不含展开下料）"
-            onClick={() =>
-              void runBulkAsmRegisteredCommand(
-                "part_drawing_bulk_drw2dwg",
-                "drw",
-                "正在导出全部钣金工程图…",
-              )
-            }
+            onClick={() => setExportChoicePrompt("drawing")}
           >
             {bulkExportKind === "drw" ? "钣金工程图…" : "导出全部钣金工程图"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出BOM（机加）」一致：仅导出机加件 BOM 到 Excel，文件名为「装配体名_机加.xlsx」"
-            onClick={() =>
-              void runBomExportCommand(
-                "export_bom_machining",
-                "bom_machining",
-                "正在导出 BOM（机加）…",
-              )
-            }
-          >
-            {bulkExportKind === "bom_machining" ? "机加 BOM…" : "导出BOM（机加）"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出BOM（钣金工程图）」一致：一行/零件，文件名为「装配体名_工程图.xlsx」"
-            onClick={() =>
-              void runBomExportCommand(
-                "export_bom_sheet_drawing",
-                "bom_sheet",
-                "正在导出 BOM（钣金工程图）…",
-              )
-            }
-          >
-            {bulkExportKind === "bom_sheet" ? "钣金工程图 BOM…" : "导出BOM（钣金工程图）"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出BOM（钣金下料）」一致：仅钣金件，一行/实体（多实体拆行），文件名为「装配体名_下料.xlsx」"
-            onClick={() =>
-              void runBomExportCommand(
-                "export_bom_sheet_blanking",
-                "bom_sheet_blank",
-                "正在导出 BOM（钣金下料）…",
-              )
-            }
-          >
-            {bulkExportKind === "bom_sheet_blank" ? "钣金下料 BOM…" : "导出BOM（钣金下料）"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出BOM（钣金报价）」一致：列对齐生产记录（日期/零件名/长宽厚/材质/重量/单价/原材费用/数量/总价），输出「钣金\\装配体名_钣金报价.xlsx」"
-            onClick={() =>
-              void runBomExportCommand(
-                "export_bom_sheet_quote",
-                "bom_sheet_quote",
-                "正在导出 BOM（钣金报价）…",
-              )
-            }
-          >
-            {bulkExportKind === "bom_sheet_quote" ? "钣金报价 BOM…" : "导出钣金报价BOM"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出喷漆bom」一致：钣金非不锈钢默认纳入，装配体需标注且不展开子项，输出「钣金\\装配体名_喷漆.xlsx」"
-            onClick={() =>
-              void runBomExportCommand(
-                "export_bom_assembly_hierarchical",
-                "bom_paint",
-                "正在导出喷漆 BOM…",
-              )
-            }
-          >
-            {bulkExportKind === "bom_paint" ? "喷漆 BOM…" : "导出喷漆bom"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="需在 SolidWorks 中打开已保存的装配体；与插件「导出零件BOM（喷漆单位）」一致：逐项对应喷漆 BOM，尺寸为实体包围盒，钣金件（含不锈钢）、机加件与外购件默认纳入，输出「钣金\\装配体名_零件BOM.xlsx」"
-            onClick={() =>
-              void runBomExportCommand(
-                "export_bom_paint_unit_parts",
-                "bom_part",
-                "正在导出零件 BOM…",
-              )
-            }
-          >
-            {bulkExportKind === "bom_part" ? "零件 BOM…" : "导出零件BOM"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isSwBridgeAvailable()}
-            title="复用零件 BOM 的收集、整机分段和缩略图，在每个明细工作表末尾追加手动备料清单中的「备料数量」，输出「钣金\\装配体名_备料BOM.xlsx」"
-            onClick={() =>
-              void runBomExportCommand(
-                "export_material_prep_bom",
-                "bom_material_prep",
-                "正在导出备料 BOM…",
-              )
-            }
-          >
-            {bulkExportKind === "bom_material_prep" ? "备料 BOM…" : "导出备料BOM"}
           </button>
           <button
             type="button"
@@ -1655,14 +1393,6 @@ export default function PartDrawingStatusPage() {
             onClick={() => void runMergeSheetMetalDwg()}
           >
             {bulkExportKind === "merge_dwg" ? "合并钣金DWG…" : "合并钣金工程图"}
-          </button>
-          <button
-            type="button"
-            disabled={loading || bulkExportKind !== null || !isElectron()}
-            title="仅导出当前列表中「类别=外购件」且零件名称包含「滚筒08b」的零件到 Excel"
-            onClick={() => void exportRollerBom()}
-          >
-            {bulkExportKind === "roller_bom" ? "滚筒 BOM…" : "导出滚筒BOM"}
           </button>
           <button
             type="button"
@@ -1705,7 +1435,7 @@ export default function PartDrawingStatusPage() {
           <button
             type="button"
             className="primary"
-            disabled={rows.length === 0 || loading}
+            disabled={statusRows.length === 0 || loading}
             onClick={() => prepareBulkChange("inbound")}
             title="按当前筛选（可勾选「仅标记行」）把所有行按各自数量入库；已存在则累加"
           >
@@ -1713,7 +1443,7 @@ export default function PartDrawingStatusPage() {
           </button>
           <button
             type="button"
-            disabled={rows.length === 0 || loading}
+            disabled={statusRows.length === 0 || loading}
             onClick={() => prepareBulkChange("outbound")}
             title="按当前筛选（可勾选「仅标记行」）把所有行按各自数量出库；扣到 0 为止"
           >
@@ -1729,7 +1459,7 @@ export default function PartDrawingStatusPage() {
           </span>
           <span className="toolbar-muted">更新时间：{updatedLabel}</span>
           <span className="toolbar-muted">{bridgeHint}</span>
-          {rows.length > 0 ? (
+          {statusRows.length > 0 ? (
             <input
               type="text"
               className="form-input"
@@ -1740,7 +1470,7 @@ export default function PartDrawingStatusPage() {
               style={{ minWidth: 180, maxWidth: 280, padding: "4px 8px" }}
             />
           ) : null}
-          {rows.length > 0 ? (
+          {statusRows.length > 0 ? (
             <span className="toolbar-muted" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <span
                 onClick={() => setTypeFilter("")}
@@ -1757,8 +1487,8 @@ export default function PartDrawingStatusPage() {
                 }}
                 title={typeFilter === "" ? "当前显示全部" : "点击查看全部"}
               >
-                全部 {rows.length}
-                {filteredRows.length !== rows.length ? ` · 显示 ${filteredRows.length}` : ""}
+                全部 {statusRows.length}
+                {filteredRows.length !== statusRows.length ? ` · 显示 ${filteredRows.length}` : ""}
               </span>
               {typeOptions.filter(Boolean).map((opt) => {
                 const count = typeCountMap.get(opt) ?? 0;
@@ -1824,7 +1554,7 @@ export default function PartDrawingStatusPage() {
                 {filteredRows.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="toolbar-muted" style={{ padding: "16px 12px" }}>
-                      {rows.length === 0
+                      {statusRows.length === 0
                         ? "暂无数据。请在 SolidWorks 中打开已保存的装配体后，点击「刷新模型」。"
                         : "当前筛选无匹配零件，可清空名称搜索或切换类型筛选。"}
                     </td>
@@ -2037,6 +1767,29 @@ export default function PartDrawingStatusPage() {
         </div>
       ) : null}
       {toast ? <div className="toast">{toast}</div> : null}
+      {exportChoicePrompt ? (
+        <div className="graph-image-modal" onClick={() => setExportChoicePrompt(null)} role="dialog" aria-modal="true">
+          <div className="workflow-excel-preview-panel" onClick={(event) => event.stopPropagation()} style={{ width: 500, maxWidth: "92vw" }}>
+            <div className="workflow-excel-preview-header">
+              <div>
+                <div style={{ fontWeight: 700 }}>导出钣金工程图</div>
+                <div className="toolbar-muted" style={{ marginTop: 4 }}>是否只处理手动备料数量为 0 的项目？未建立备料记录按 0 处理。</div>
+              </div>
+              <button type="button" className="btn-secondary" onClick={() => setExportChoicePrompt(null)}>取消</button>
+            </div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap", marginTop: 16 }}>
+              <button type="button" className="btn-secondary" onClick={() => {
+                setExportChoicePrompt(null);
+                void runBulkAsmRegisteredCommand("part_drawing_bulk_drw2dwg", "drw", "正在导出全部钣金工程图…");
+              }}>全部导出</button>
+              <button type="button" className="primary" onClick={() => {
+                setExportChoicePrompt(null);
+                void runBulkAsmRegisteredCommand("part_drawing_bulk_drw2dwg_prep_zero", "drw", "正在导出0备料钣金工程图…");
+              }}>只导出备料为0</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {packModelPrompt ? (
         <div
           className="graph-image-modal"

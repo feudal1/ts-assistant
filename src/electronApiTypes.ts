@@ -144,6 +144,32 @@ export type DistributionBuildResult = {
   zipPath?: string;
 };
 
+/** 与插件 BridgePartBomUnitRow 对齐：零件 BOM（喷漆单位）粒度明细行 */
+export type BridgePartBomUnitRow = {
+  partName: string;
+  quantity: number;
+  dimension: string;
+  /** 钣金 / 方管 / 机加 / 外购 / 焊接件 / 组合件 / 装配体 / 其他… */
+  categoryGroup: string;
+  /** 喷漆 / 非喷漆 */
+  paintStatus: string;
+  paintColor: string;
+  /** 所属整机分组（空 = 未分段），与 bom_workflow.db 记录口径一致 */
+  sectionName: string;
+  /** 焊接/喷漆装配体收起的内部子件数 */
+  childCount: number;
+  partPath?: string;
+};
+
+/** 与插件 BridgePartCategoryOverrideRow 对齐：零件类别人工覆盖行（bom_workflow.db） */
+export type BridgePartCategoryOverrideRow = {
+  partName: string;
+  partPath?: string;
+  /** 钣金件 / 管件 / 机加件 / 外购件 / 组合件 / 其他 */
+  category: string;
+  updatedAt?: string;
+};
+
 export type SwCommandBridgeResult = {
   success: boolean;
   message: string;
@@ -159,6 +185,10 @@ export type SwCommandBridgeResult = {
   activeDocumentExtension?: string;
   activeDocumentFileName?: string;
   partDrawingRows?: PartDrawingRow[];
+  /** refresh_part_bom_unit_rows：零件 BOM（喷漆单位）粒度明细行，焊接/喷漆装配体整件一行 */
+  partBomUnitRows?: BridgePartBomUnitRow[];
+  /** list_part_category_overrides：零件类别人工覆盖行 */
+  partCategoryOverrides?: BridgePartCategoryOverrideRow[];
   /** scan_drawing_tolerances / list_drawing_tolerances：工程图尺寸公差记录行 */
   drawingToleranceRows?: DrawingToleranceRow[];
   /** scan/list_drawing_tolerances：公差库 SQLite 路径 */

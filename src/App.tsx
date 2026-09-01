@@ -6,6 +6,7 @@ import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
+import CustomBlankingBomPage from "./CustomBlankingBomPage";
 import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
 import DrawingTolerancePage from "./DrawingTolerancePage";
 import BenddimVisualsPage from "./BenddimVisualsPage";
@@ -250,6 +251,8 @@ export default function App() {
       <AssemblyBomPage />
     ) : tab === "partDrawing" ? (
       <PartDrawingStatusPage />
+    ) : tab === "customBlankingBom" ? (
+      <CustomBlankingBomPage />
     ) : tab === "partDrawingDimensions" ? (
       <PartDrawingDimensionPage />
     ) : tab === "drawingTolerance" ? (

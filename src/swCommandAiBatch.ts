@@ -66,6 +66,7 @@ const FRONTEND_SIDE_EFFECT_COMMANDS = new Set([
   "refresh_part_drawing_status",
   "asm2newdrw",
   "part_drawing_bulk_drw2dwg",
+  "part_drawing_bulk_drw2dwg_prep_zero",
 ]);
 
 /**

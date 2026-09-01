@@ -326,12 +326,18 @@ export async function loadPartBomOrderFromDb(options: {
   const assemblyPath = String(options.assemblyPath ?? "").trim();
   const exportType =
     String(options.exportType ?? "").trim() || "喷漆单位零件BOM";
+  const matchesRequestedExport = (result: BomWorkflowQueryResult): boolean =>
+    String(result.export?.exportType ?? "").trim() === exportType;
 
   const api = getElectronApi();
   if (api?.queryBomWorkflowByExcel && excelPath) {
     try {
       const byExcel = await api.queryBomWorkflowByExcel({ excelPath });
-      if (byExcel.success !== false && (byExcel.items?.length ?? 0) > 0) {
+      if (
+        byExcel.success !== false
+        && (byExcel.items?.length ?? 0) > 0
+        && matchesRequestedExport(byExcel)
+      ) {
         return byExcel;
       }
       // 库中无该 Excel 记录时，再按装配体查（仍不读 Excel）
@@ -340,18 +346,20 @@ export async function loadPartBomOrderFromDb(options: {
           assemblyPath,
           exportType,
         });
-        if (byAsm.success !== false && (byAsm.items?.length ?? 0) > 0) {
+        if (
+          byAsm.success !== false
+          && (byAsm.items?.length ?? 0) > 0
+          && matchesRequestedExport(byAsm)
+        ) {
           return byAsm;
         }
       }
-      if (byExcel.success !== false) {
-        return {
-          ...byExcel,
-          message:
-            byExcel.message ||
-            "数据库中尚无该订单零件 BOM 明细（未自动读 Excel）",
-        };
-      }
+      return {
+        success: true,
+        message: "数据库中尚无该订单零件 BOM 明细（不会改用喷漆 BOM）",
+        export: null,
+        items: [],
+      };
     } catch {
       // 回退 chat-proxy
     }
@@ -364,7 +372,7 @@ export async function loadPartBomOrderFromDb(options: {
       exportType,
       { skipAutoExcelRefresh: true },
     );
-    if (fromProxy) {
+    if (fromProxy && matchesRequestedExport(fromProxy)) {
       return {
         ...fromProxy,
         message:
@@ -372,6 +380,14 @@ export async function loadPartBomOrderFromDb(options: {
           ((fromProxy.items?.length ?? 0) > 0
             ? `共 ${fromProxy.items!.length} 条零件`
             : "数据库中尚无该订单零件 BOM 明细"),
+      };
+    }
+    if (fromProxy) {
+      return {
+        success: true,
+        message: "当前装配体尚未生成零件 BOM，请先导出零件 BOM",
+        export: null,
+        items: [],
       };
     }
   }

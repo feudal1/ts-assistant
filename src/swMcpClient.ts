@@ -33,6 +33,7 @@ function shouldDispatchPartDrawingCacheRefresh(body: SwCommandBridgePayload): bo
     "opendwg",
     "asm_all_drw2dwg",
     "part_drawing_bulk_drw2dwg",
+    "part_drawing_bulk_drw2dwg_prep_zero",
     "newdrw",
     "new_drw",
     "new_drw_menu",
