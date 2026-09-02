@@ -950,11 +950,11 @@ export default function CalculationCommandsPage() {
           documentPath={mappingDocumentPath}
           expected={mappingExpected}
           onClose={() => setMappingOpen(false)}
-          onApplied={() => {
+          onApplied={(summary) => {
             setMappingOpen(false);
             setApplyResult({
               success: true,
-              message: "尺寸映射已应用并写入零件（通过 set_dimension_value）",
+              message: summary ?? "尺寸映射已应用并写入零件（通过 set_dimension_value）",
             });
           }}
         />

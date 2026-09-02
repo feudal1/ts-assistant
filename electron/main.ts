@@ -8108,7 +8108,8 @@ ipcMain.handle("code-sync:refresh-pending", async () => refreshCodeSyncPendingCo
 async function postSwPluginBridge(body: unknown): Promise<Record<string, unknown>> {
   const url = swPluginBridgePostUrl();
   const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 120_000);
+  // 方管 BOM/STEP 等重命令在插件侧同步执行（约 1-5 分钟），超时需覆盖最长导出
+  const t = setTimeout(() => ac.abort(), 600_000);
   try {
     const res = await fetch(url, {
       method: "POST",

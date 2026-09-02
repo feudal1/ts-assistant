@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SW_PART_DRAWING_STATUS_CACHE_UPDATED } from "./aiChatShared";
 import type { BridgePartBomUnitRow } from "./electronApiTypes";
 import {
@@ -89,6 +89,11 @@ function categoryGroupFromCategory(category: string): string {
   return c || "其他";
 }
 
+/** 焊接/组合装配体行：方管通常藏在其中，导出方管 BOM 时随选中行送插件展开为内部管件 */
+function isWeldedAssemblyRow(row: MaterialRow): boolean {
+  return row.childCount > 0 || /\.sldasm$/i.test(row.partPath);
+}
+
 type PartCategoryOverrideMap = Map<string, string>;
 
 /** 读取全部零件类别覆盖（bom_workflow.db，经插件桥接）；失败时返回空表不阻断。 */
@@ -149,20 +154,56 @@ function partBomUnitRowsToBomItems(rows: BridgePartBomUnitRow[]): BomWorkflowIte
   }));
 }
 
-function BomPartThumbnail({ row }: { row: MaterialRow }) {
-  const [failed, setFailed] = useState(false);
-  const src = failed ? "" : getAssemblyBomItemThumbnailUrl(row.partName, { partPath: row.partPath || undefined });
-  if (!src) return <span className="toolbar-muted">—</span>;
+/** 缩略图加载失败后的重试间隔：chat-proxy 偶发抖动或图刚生成未及落库时自动重试，重试耗尽才显示「—」 */
+const THUMBNAIL_RETRY_DELAYS_MS = [1500, 4000, 8000];
+
+function BomPartThumbnail({ row, epoch }: { row: MaterialRow; epoch: number }) {
+  const [failCount, setFailCount] = useState(0);
+  /** 请求序号：变化即换 URL 重新请求（缓存穿透） */
+  const [nonce, setNonce] = useState(0);
+  const erroredRef = useRef(false);
+  const baseSrc = getAssemblyBomItemThumbnailUrl(row.partName, { partPath: row.partPath || undefined });
+  const retrying = failCount > 0 && failCount <= THUMBNAIL_RETRY_DELAYS_MS.length;
+
+  useEffect(() => {
+    if (!retrying) return;
+    const timer = window.setTimeout(
+      () => setNonce((n) => n + 1),
+      THUMBNAIL_RETRY_DELAYS_MS[failCount - 1],
+    );
+    return () => window.clearTimeout(timer);
+  }, [retrying, failCount]);
+
+  // 后台补图完成（epoch 递增）：仅曾失败的行重新请求一次，已显示的图不动
+  const lastEpochRef = useRef(epoch);
+  useEffect(() => {
+    if (epoch === lastEpochRef.current) return;
+    lastEpochRef.current = epoch;
+    if (!erroredRef.current) return;
+    erroredRef.current = false;
+    setFailCount(0);
+    setNonce((n) => n + 1);
+  }, [epoch]);
+
+  if (!baseSrc || retrying || failCount > THUMBNAIL_RETRY_DELAYS_MS.length) {
+    return <span className="toolbar-muted">—</span>;
+  }
   return (
     <img
-      src={src}
+      src={`${baseSrc}${baseSrc.includes("?") ? "&" : "?"}r=${nonce}`}
       alt={`${row.partName} 缩略图`}
       loading="lazy"
-      onError={() => setFailed(true)}
+      onError={() => {
+        erroredRef.current = true;
+        setFailCount((n) => n + 1);
+      }}
       style={{ width: 54, height: 54, objectFit: "contain", background: "#f4f4f4", borderRadius: 4 }}
     />
   );
 }
+
+/** 本会话内整机 GLB 导出失败过的装配体路径：自动流程跳过重试（部分 SolidWorks 版本/机器不支持），手动「重导整机 GLB」仍可强制重试 */
+const assemblyGlbFailedPaths = new Set<string>();
 
 export default function CustomBlankingBomPage() {
   const [bomItems, setBomItems] = useState<BomWorkflowItem[]>([]);
@@ -191,6 +232,8 @@ export default function CustomBlankingBomPage() {
   const [glbBusy, setGlbBusy] = useState(false);
   const [glbViewerOpen, setGlbViewerOpen] = useState(true);
   const [glbHoverKey, setGlbHoverKey] = useState<string | null>(null);
+  /** 后台补图完成序号：递增时让此前加载失败的缩略图重新请求 */
+  const [thumbEpoch, setThumbEpoch] = useState(0);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -208,8 +251,10 @@ export default function CustomBlankingBomPage() {
   }, []);
 
   /** 取缓存或导出整机 GLB（SolidWorks 原生 SaveAs）供 3D 选件视图；失败不阻断页面。 */
-  const ensureAssemblyGlb = useCallback(async (asmPath: string) => {
+  const ensureAssemblyGlb = useCallback(async (asmPath: string, force = false) => {
     if (!isSwBridgeAvailable() || !asmPath.trim()) return;
+    // 失败过的装配体不再自动重试：SW 主线程被占住会拖慢 BOM/STEP 等命令
+    if (!force && assemblyGlbFailedPaths.has(asmPath.trim())) return;
     setGlbBusy(true);
     try {
       const result = await swBridgeRequest(
@@ -217,18 +262,40 @@ export default function CustomBlankingBomPage() {
         { userInitiated: true },
       );
       if (result.success && result.assemblyGlbPath) {
+        assemblyGlbFailedPaths.delete(asmPath.trim());
         setAssemblyGlbPath(result.assemblyGlbPath);
       } else {
+        assemblyGlbFailedPaths.add(asmPath.trim());
         setAssemblyGlbPath("");
         setStatus(result.message || "整机 GLB 导出失败");
       }
     } catch (error) {
+      assemblyGlbFailedPaths.add(asmPath.trim());
       setAssemblyGlbPath("");
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
       setGlbBusy(false);
     }
   }, []);
+
+  /** 行渲染后的后台补图：新生成缩略图很慢（开零件 SaveBMP），不阻塞刷新；完成且确有新图时提示并重试失败图 */
+  const ensureMissingThumbnails = useCallback(async (asmPath: string) => {
+    if (!isSwBridgeAvailable() || !asmPath.trim()) return;
+    try {
+      const result = await swBridgeRequest(
+        { action: "ensure_part_bom_missing_thumbnails", assemblyPath: asmPath.trim() },
+        { userInitiated: true },
+      );
+      if (!result.success) return;
+      const summary = /缩略图：(.+)$/.exec(result.message ?? "")?.[1]?.trim() ?? "";
+      if (/新生成 [1-9]|同名补全 [1-9]/.test(summary)) {
+        setThumbEpoch((epoch) => epoch + 1);
+        showToast(`已补齐缺失缩略图（${summary}）`);
+      }
+    } catch {
+      // 后台任务失败不打扰用户，下次刷新会再补
+    }
+  }, [showToast]);
 
   const loadData = useCallback(async (refreshModel = false) => {
     if (!isSwBridgeAvailable()) {
@@ -240,15 +307,18 @@ export default function CustomBlankingBomPage() {
     try {
       let nextAssemblyPath = "";
       let nextItems: BomWorkflowItem[] = [];
+      let thumbnailSummary = "";
       if (refreshModel) {
+        // 快速路径：ensureThumbnails=false 不当场补图（很慢），渲染后由 ensureMissingThumbnails 后台补
         const result = await swBridgeRequest(
-          { action: "refresh_part_bom_unit_rows" },
+          { action: "refresh_part_bom_unit_rows", ensureThumbnails: false },
           { userInitiated: true },
         );
         if (!result.success || !Array.isArray(result.partBomUnitRows)) {
           setStatus(result.message || "刷新失败");
           return;
         }
+        thumbnailSummary = /缩略图：(.+)$/.exec(result.message ?? "")?.[1]?.trim() ?? "";
         nextAssemblyPath = result.assemblyPath ?? "";
         nextItems = partBomUnitRowsToBomItems(result.partBomUnitRows);
       } else {
@@ -288,14 +358,14 @@ export default function CustomBlankingBomPage() {
       const materialCount = nextItems
         .filter((item) => displayTypeFromCategory(item.categoryGroup).isBlankingMaterial)
         .length;
-      setStatus(nextItems.length === 0
+      const baseStatus = nextItems.length === 0
         ? (dbMessage || "当前装配体没有采集到零件明细，请确认装配体已保存并包含 BOM 表。")
         : fromDbFallback
           ? `模型刷新明细为空，已按数据库零件 BOM 记录显示 ${nextItems.length} 行，其中可下料钣金/方管 ${materialCount} 行。`
           : refreshModel
             ? `已按零件 BOM 粒度刷新 ${nextItems.length} 行（焊接/喷漆装配体整件一行），其中可下料钣金/方管 ${materialCount} 行。`
-            : `已按最近一次零件 BOM 加载 ${nextItems.length} 行，其中可下料钣金/方管 ${materialCount} 行。`
-      );
+            : `已按最近一次零件 BOM 加载 ${nextItems.length} 行，其中可下料钣金/方管 ${materialCount} 行。`;
+      setStatus(thumbnailSummary ? `${baseStatus}；缩略图：${thumbnailSummary}` : baseStatus);
 
       const prep = await listManualPrepItems();
       const nextPrep = new Map<string, number>();
@@ -308,12 +378,14 @@ export default function CustomBlankingBomPage() {
 
       // 行数据就绪后加载 3D 选件视图（首次导出整机 GLB 约半分钟，之后走缓存）
       void ensureAssemblyGlb(nextAssemblyPath);
+      // 后台补缺失缩略图（不阻塞页面）：补完自动重试此前失败的缩略图
+      if (refreshModel) void ensureMissingThumbnails(nextAssemblyPath);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
       setLoading(false);
     }
-  }, [showToast, ensureAssemblyGlb]);
+  }, [showToast, ensureAssemblyGlb, ensureMissingThumbnails]);
 
   useEffect(() => {
     // 打开页面即刷新模型：模型可能在上次刷新后改动过，不展示旧缓存列表。
@@ -382,6 +454,7 @@ export default function CustomBlankingBomPage() {
   );
   const selectedSheetCount = selectedRows.filter((row) => row.partType === "钣金件").length;
   const selectedTubeCount = selectedRows.filter((row) => row.partType === "方管").length;
+  const selectedAssemblyCount = selectedRows.filter(isWeldedAssemblyRow).length;
 
   const updateVisibleSelection = useCallback((add: boolean) => {
     setSelected((previous) => {
@@ -529,24 +602,37 @@ export default function CustomBlankingBomPage() {
     }
   }, [autoCategoryGroups, cancelCategoryEdit, showToast]);
 
-  const exportSelected = useCallback(async (requestedKinds: Array<"sheet" | "tube">) => {
+  const exportSelected = useCallback(async (requestedKinds: Array<"sheet" | "tube" | "paint">) => {
+    // 各类别的候选行：sheet=钣金件；tube=方管＋焊接整体（插件把整体展开为内部方管）；paint=全部选中行
+    const sheetRows = selectedRows.filter((row) => row.partType === "钣金件");
+    const tubeRows = selectedRows.filter((row) => row.partType === "方管" || isWeldedAssemblyRow(row));
     const actualKinds = requestedKinds.filter((kind) =>
-      selectedRows.some((row) => row.partType === (kind === "sheet" ? "钣金件" : "方管")),
+      kind === "sheet"
+        ? sheetRows.length > 0
+        : kind === "tube"
+          ? tubeRows.length > 0
+          : selectedRows.length > 0,
     );
-    const wanted = new Set<string>(actualKinds.map((kind) => (kind === "sheet" ? "钣金件" : "方管")));
-    const exportRows = selectedRows.filter((row) => wanted.has(row.partType));
-    if (actualKinds.length === 0 || exportRows.length === 0) {
+    if (actualKinds.length === 0 || selectedRows.length === 0) {
       showToast("当前导出类别中没有已选择的零件");
       return;
     }
+    const wantedNames = new Set<string>();
+    for (const kind of actualKinds) {
+      for (const row of kind === "sheet" ? sheetRows : kind === "tube" ? tubeRows : selectedRows) {
+        wantedNames.add(row.partName);
+      }
+    }
     setBusy("bom");
-    setStatus(`正在按选择的 ${exportRows.length} 个零件导出 BOM…`);
+    setStatus(`正在按选择的 ${wantedNames.size} 个零件导出 BOM…`);
     try {
       const result = await swBridgeRequest(
         {
           action: "export_selected_material_bom",
           bomKinds: actualKinds,
-          selectedPartNames: exportRows.map((row) => row.partName),
+          selectedPartNames: [...wantedNames],
+          // 插件侧解析装配体优先用该路径，避免活动窗口停在零件/工程图时命令空跑
+          ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
         },
         { userInitiated: true },
       );
@@ -559,14 +645,19 @@ export default function CustomBlankingBomPage() {
     } finally {
       setBusy(null);
     }
-  }, [selectedRows, showToast]);
+  }, [selectedRows, assemblyPath, showToast]);
 
   const exportTubeBomStep = useCallback(async (zeroPrepOnly: boolean) => {
     setBusy("tube_step");
+    setStatus(zeroPrepOnly ? "正在导出零备料方管 BOM+STEP（约 1-2 分钟，请勿切换装配体窗口）…" : "正在导出全部方管 BOM+STEP（约 1-2 分钟，请勿切换装配体窗口）…");
     try {
       const result = await executeSolidWorksRegisteredCommand(
         zeroPrepOnly ? "export_tube_bom_step_prep_zero" : "export_bom_tube",
-        { userInitiated: true },
+        {
+          userInitiated: true,
+          // 插件侧解析装配体优先用该路径，避免活动窗口停在零件/工程图时命令空跑
+          ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
+        },
       );
       if (!result.success) {
         setStatus(result.message || "方管导出失败");
@@ -723,9 +814,9 @@ export default function CustomBlankingBomPage() {
           <button type="button" className="primary" disabled={loading || busy !== null || !isSwBridgeAvailable()} onClick={() => void loadData(true)}>
             {loading ? "加载中…" : "刷新零件 BOM"}
           </button>
-          <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => void exportTubeBomStep(false)}>全部方管 BOM+STEP</button>
-          <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => void exportTubeBomStep(true)}>零备料方管 BOM+STEP</button>
-          <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => void exportPipeAssemblyStep()}>管件装配体 STEP</button>
+          <button type="button" disabled={loading || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportTubeBomStep(false)}>全部方管 BOM+STEP</button>
+          <button type="button" disabled={loading || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportTubeBomStep(true)}>零备料方管 BOM+STEP</button>
+          <button type="button" disabled={loading || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportPipeAssemblyStep()}>管件装配体 STEP</button>
           <button
             type="button"
             onClick={() => void openAssemblyFolder()}
@@ -790,7 +881,7 @@ export default function CustomBlankingBomPage() {
                   style={{ cursor: "pointer", ...(glbHoverKey === row.key ? { background: "#e8f3ff" } : {}) }}
                 >
                   <td style={{ textAlign: "center" }}><input type="checkbox" checked={selected.has(row.key)} onClick={(event) => event.stopPropagation()} onChange={() => toggleRowKey(row.key)} /></td>
-                  <td style={{ textAlign: "center" }}><BomPartThumbnail row={row} /></td>
+                  <td style={{ textAlign: "center" }}><BomPartThumbnail row={row} epoch={thumbEpoch} /></td>
                   <td
                     style={{ cursor: categoryEditingKey === row.key ? "default" : "pointer" }}
                     title={categoryEditingKey === row.key ? undefined : "点击修改类别（写入数据库）"}
@@ -865,9 +956,31 @@ export default function CustomBlankingBomPage() {
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-          <button type="button" disabled={selectedSheetCount === 0 || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportSelected(["sheet"])}>导出钣金 BOM</button>
-          <button type="button" disabled={selectedTubeCount === 0 || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportSelected(["tube"])}>导出方管 BOM</button>
-          <button type="button" className="primary" disabled={selectedSheetCount + selectedTubeCount === 0 || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportSelected(["sheet", "tube"])}>{busy === "bom" ? "正在导出…" : "全部导出（钣金＋方管）"}</button>
+          <button type="button" disabled={selectedSheetCount === 0 || busy !== null || !isSwBridgeAvailable()} onClick={() => void exportSelected(["sheet"])}>导出钣金下料 BOM</button>
+          <button
+            type="button"
+            disabled={selectedTubeCount + selectedAssemblyCount === 0 || busy !== null || !isSwBridgeAvailable()}
+            title="可只勾选焊接整体：插件会展开其中的方管一并导出"
+            onClick={() => void exportSelected(["tube"])}
+          >
+            导出方管 BOM
+          </button>
+          <button
+            type="button"
+            disabled={selectedRows.length === 0 || busy !== null || !isSwBridgeAvailable()}
+            title="按选中的行导出喷漆 BOM（与零件 BOM 同粒度），写 钣金\装配体名_自选喷漆.xlsx"
+            onClick={() => void exportSelected(["paint"])}
+          >
+            导出喷漆 BOM
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={selectedSheetCount + selectedTubeCount + selectedAssemblyCount === 0 || busy !== null || !isSwBridgeAvailable()}
+            onClick={() => void exportSelected(["sheet", "tube"])}
+          >
+            {busy === "bom" ? "正在导出…" : "全部导出（钣金＋方管）"}
+          </button>
         </div>
         </div>
 
@@ -880,8 +993,8 @@ export default function CustomBlankingBomPage() {
             <button
               type="button"
               disabled={glbBusy || loading || !assemblyPath.trim()}
-              title="重新导出整机 GLB（模型改动后使用；平时自动走缓存）"
-              onClick={() => void ensureAssemblyGlb(assemblyPath)}
+              title="重新导出整机 GLB（模型改动后使用；平时自动走缓存；此前失败过时点击可强制重试）"
+              onClick={() => void ensureAssemblyGlb(assemblyPath, true)}
             >
               {glbBusy ? "导出中…" : "重导整机 GLB"}
             </button>
@@ -1011,7 +1124,7 @@ export default function CustomBlankingBomPage() {
                             onChange={() => toggleDialogKeepVisible(nameKey)}
                           />
                         </td>
-                        <td style={{ textAlign: "center" }}><BomPartThumbnail row={row} /></td>
+                        <td style={{ textAlign: "center" }}><BomPartThumbnail row={row} epoch={thumbEpoch} /></td>
                         <td>{row.partName}</td>
                         <td>{row.dimension || "—"}</td>
                         <td style={{ textAlign: "center" }}>{row.quantity || "—"}</td>

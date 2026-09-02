@@ -1732,10 +1732,18 @@ html.detached-window-orb #root {
   opacity: 0.35;
 }
 
-/* 自选下料页主体：左明细表 + 右 3D 视图，均撑满剩余高度 */
+/* 自选下料页通用面板：与其他页 header-panel/detail-panel 同一款白底圆角 */
+.content-panel {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+/* 自选下料页主体：左明细表 + 右 3D 视图，均撑满剩余高度。
+   min-height 必须 0：否则表格行撑破面板，把底部导出条顶进页面中间。 */
 .blanking-split-panel {
   flex: 1;
-  min-height: 380px;
+  min-height: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
@@ -1757,18 +1765,25 @@ html.detached-window-orb #root {
   white-space: nowrap;
 }
 
+/* 底部整机 BOM 导出条：sticky 钉在可视区底部，内容超高时也不随页面滚走 */
 .blanking-bottombar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
   padding: 6px 12px;
   display: flex;
   gap: 12px;
   align-items: center;
   flex-wrap: wrap;
+  border-top: 1px solid #e5e6eb;
 }
 
-/* 左：明细表列（表格弹性填充剩余高度） */
+/* 左：明细表列（表格弹性填充剩余高度）；height 100% 锁定行高，表格内部滚动而非把行撑破 */
 .blanking-left-col {
   flex: 1 1 520px;
+  height: 100%;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -1776,20 +1791,28 @@ html.detached-window-orb #root {
 /* 右：3D 选件视图列（占约一半宽度，撑满高度） */
 .blanking-right-col {
   flex: 1 1 460px;
+  height: 100%;
   max-width: 56%;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
-/* 窄窗口：上下堆叠，3D 视图占满整行宽 */
+/* 窄窗口：上下堆叠，3D 视图占满整行宽；面板按内容自然高度，整页滚动 + 底部条 sticky 钉底 */
 @media (max-width: 1100px) {
+  .blanking-split-panel {
+    flex: 0 0 auto;
+  }
+
   .blanking-left-col {
     flex: 1 1 100%;
+    height: auto;
   }
 
   .blanking-right-col {
     flex: 1 1 100%;
+    height: auto;
     max-width: none;
   }
 }

@@ -26,6 +26,12 @@ type SwFeatureDimension = {
   linkedVariableName?: string;
 };
 
+function renamedFullName(fullName: string, newName: string): string {
+  // dimensionFullName 格式为「尺寸名@特征名@...」，重命名只改首段尺寸名
+  const idx = fullName.indexOf("@");
+  return idx === -1 ? newName : `${newName}${fullName.slice(idx)}`;
+}
+
 function getMappingHistory(): BeamDimensionConfirmedMapping[] {
   try {
     const raw = localStorage.getItem(BEAM_DIMENSION_MAPPING_STORAGE_KEY);
@@ -55,7 +61,7 @@ export default function BeamDimensionMapper(props: {
     holeCount: number;
   };
   onClose: () => void;
-  onApplied: () => void;
+  onApplied: (summary?: string) => void;
 }) {
   const { partIdentifier, documentPath, expected, onClose, onApplied } = props;
 
@@ -123,17 +129,18 @@ export default function BeamDimensionMapper(props: {
     void handleLoad();
   }, [handleLoad]);
 
-  const saveConfirmedMapping = useCallback(() => {
+  const saveConfirmedMapping = useCallback((mappingOverride?: Record<string, string | undefined>) => {
     const history = getMappingHistory();
     const existingIndex = history.findIndex((h) => h.partIdentifier === partIdentifier);
+    const mapping = mappingOverride ?? {
+      centerDistance: selected.centerDistance || undefined,
+      edgeDistance: selected.edgeDistance || undefined,
+      totalLength: selected.totalLength || undefined,
+      holeCount: selected.holeCount || undefined,
+    };
     const confirmed: BeamDimensionConfirmedMapping = {
       partIdentifier,
-      mapping: {
-        centerDistance: selected.centerDistance || undefined,
-        edgeDistance: selected.edgeDistance || undefined,
-        totalLength: selected.totalLength || undefined,
-        holeCount: selected.holeCount || undefined,
-      },
+      mapping,
       updatedAt: Date.now(),
     };
     if (existingIndex >= 0) {
@@ -186,8 +193,29 @@ export default function BeamDimensionMapper(props: {
         }
       }
 
-      saveConfirmedMapping();
-      onApplied();
+      // 值写入成功后，顺便把尺寸名也映射为 中心距/离边/总长/孔数，
+      // 后续可按名称定位尺寸（与「重命名尺寸名称」按钮同一 action）。
+      const renamedFullNames: Record<string, string | undefined> = {};
+      for (const role of ROLES) {
+        const fullName = selected[role.key]?.trim() ?? "";
+        const res = await swBridgeRequest(
+          {
+            action: "rename_dimension",
+            documentPath,
+            dimensionFullName: fullName,
+            variableName: role.targetName,
+          } as any,
+          { userInitiated: true },
+        );
+        if (!res.success) {
+          throw new Error(`${role.label} 尺寸值已写入，但重命名为「${role.targetName}」失败：${res.message}`);
+        }
+        renamedFullNames[role.key] = renamedFullName(fullName, role.targetName);
+      }
+
+      // 历史里存重命名后的新全名，旧全名已失效，避免误导下次 AI 匹配
+      saveConfirmedMapping(renamedFullNames);
+      onApplied("尺寸映射已应用并写入零件（set_dimension_value 写值 + rename_dimension 已把尺寸名映射为 中心距/离边/总长/孔数）");
     } catch (e) {
       setApplyError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -215,8 +243,13 @@ export default function BeamDimensionMapper(props: {
         }
       }
 
-      saveConfirmedMapping();
-      onApplied();
+      const renamedFullNames: Record<string, string | undefined> = {};
+      for (const role of ROLES) {
+        const fullName = selected[role.key]?.trim();
+        if (fullName) renamedFullNames[role.key] = renamedFullName(fullName, role.targetName);
+      }
+      saveConfirmedMapping(renamedFullNames);
+      onApplied("尺寸名称已映射并写入零件（rename_dimension）");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
