@@ -575,6 +575,8 @@ export interface ElectronApi {
   getComputerName: () => Promise<string>;
   /** 重新启动 Electron，加载新的主进程、预加载脚本和前端资源。 */
   relaunchApp: () => Promise<void>;
+  /** KiraAI 自动登录：读本机访问令牌换 WebUI JWT */
+  kiraAutoLogin: () => Promise<{ jwt?: string; error?: string }>;
   /** 是否已配置开机自启（Windows 开发态为 Startup 快捷方式 → boot-start.ps1） */
   getOpenAtLogin: () => Promise<OpenAtLoginSettings>;
   setOpenAtLogin: (enabled: boolean) => Promise<OpenAtLoginSettings>;

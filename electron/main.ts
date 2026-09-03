@@ -1540,6 +1540,41 @@ ipcMain.handle("plugin-logs:clear", async () => {
   await fs.writeFile(dbPath, Buffer.from(exported));
 });
 
+// KiraAI 自动登录：读本机访问令牌换 WebUI JWT，给嵌入页面注入 localStorage 用。
+// 不改 KiraAI 代码，走它自带的 /api/auth/login 接口。
+ipcMain.handle("kira:auto-login", async (): Promise<{ jwt?: string; error?: string }> => {
+  try {
+    const candidates = [
+      path.join(app.getAppPath(), "..", "..", "KiraAI", "data", "webui.json"),
+      "E:\\code\\KiraAI\\data\\webui.json",
+    ];
+    let accessToken = "";
+    for (const p of candidates) {
+      try {
+        const parsed = JSON.parse(await fs.readFile(p, "utf-8")) as { access_token?: string };
+        if (parsed.access_token) {
+          accessToken = parsed.access_token;
+          break;
+        }
+      } catch {}
+    }
+    if (!accessToken) {
+      return { error: "未找到 KiraAI 访问令牌（E:\\code\\KiraAI\\data\\webui.json）" };
+    }
+    const resp = await fetch("http://127.0.0.1:5267/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ access_token: accessToken }),
+    });
+    if (!resp.ok) return { error: `KiraAI 登录失败（HTTP ${resp.status}）` };
+    const data = (await resp.json()) as { access_token?: string };
+    if (!data.access_token) return { error: "KiraAI 登录响应缺少 token" };
+    return { jwt: data.access_token };
+  } catch (err) {
+    return { error: `KiraAI 登录异常：${String(err)}` };
+  }
+});
+
 ipcMain.handle("fs:writeBinary", async (_e, filePath: string, base64: string) => {
   const p = resolveSafePath(String(filePath));
   await ensureParentDir(p);

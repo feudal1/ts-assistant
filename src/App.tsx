@@ -24,6 +24,7 @@ import CaxaAnnotationPage from "./CaxaAnnotationPage";
 import CadCommandsPage from "./CadCommandsPage";
 import CadAnnotationPage from "./CadAnnotationPage";
 import CalculationCommandsPage from "./CalculationCommandsPage";
+import KiraConsolePage from "./KiraConsolePage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import MateFaceVisualPage from "./MateFaceVisualPage";
@@ -310,6 +311,8 @@ export default function App() {
       <CadAnnotationPage />
     ) : tab === "calculationCommands" ? (
       <CalculationCommandsPage />
+    ) : tab === "kiraConsole" ? (
+      <KiraConsolePage />
     ) : tab === "about" ? (
       <AboutPage />
     ) : tab === "deepseekSettings" ? (

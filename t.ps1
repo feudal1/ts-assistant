@@ -90,7 +90,8 @@ if ($needsInstall) {
     $prevEAP = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        npm.cmd install --no-audit --no-fund 2>&1 | Tee-Object -FilePath $installLog
+        # 经 cmd 合并 stderr,避免 PS5.1 把 npm 警告包装成 NativeCommandError 红屏
+        cmd /c "npm.cmd install --no-audit --no-fund 2>&1" | Tee-Object -FilePath $installLog
         $ec = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prevEAP

@@ -36,6 +36,7 @@ export type RootTab =
   | "imageVector"
   | "deepseekSettings"
   | "generalSettings"
+  | "kiraConsole"
   | "about";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
@@ -74,6 +75,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "cadCommands",
   "cadAnnotation",
   "calculationCommands",
+  "kiraConsole",
   "about",
   "deepseekSettings",
   "generalSettings",
@@ -117,6 +119,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   calculationCommands: "计算命令",
   deepseekSettings: "DeepSeek 设置",
   generalSettings: "通用设置",
+  kiraConsole: "KiraAI",
   about: "关于",
 };
 
@@ -150,6 +153,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
   { kind: "tab", id: "todoTask" },
   { kind: "tab", id: "pcMonitor" },
   { kind: "tab", id: "materialPrepCalc" },
+  { kind: "tab", id: "kiraConsole" },
   {
     kind: "group",
     id: "drawing",
