@@ -8,6 +8,7 @@ import {
   Menu,
   nativeImage,
   screen,
+  session,
 } from "electron";
 import { createReadStream, existsSync, mkdirSync, readFileSync, watch } from "node:fs";
 import os from "node:os";
@@ -1421,6 +1422,16 @@ app.on("web-contents-created", (_event, contents) => {
 });
 
 app.whenReady().then(async () => {
+  // 开发模式下启动时清空 HTTP 缓存：dev 响应本应 no-cache，但 dev 栈被
+  // 杀/重启的窗口期可能缓存进坏响应（曾导致主窗口整页显示原始 HTTP 报文
+  // 乱码，普通重启仍复用坏缓存），启动时清掉杜绝复发。
+  if (VITE_DEV_SERVER_URL) {
+    try {
+      await session.defaultSession.clearCache();
+    } catch (err) {
+      console.warn("[electron] 清空 HTTP 缓存失败（忽略）", err);
+    }
+  }
   startPartDrawingStatusFileWatcher();
   await initGitPushSchedule();
   await loadCodeSyncConfig();
