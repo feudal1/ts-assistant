@@ -224,8 +224,9 @@ const api: ElectronApi = {
     ipcRenderer.invoke("git-push-schedule:get-status"),
   setGitPushScheduleConfig: (config) =>
     ipcRenderer.invoke("git-push-schedule:set-config", config),
-  triggerGitPushNow: (commitMessage) =>
-    ipcRenderer.invoke("git-push-schedule:trigger-now", commitMessage),
+  triggerGitPushNow: (commitMessage, opts) =>
+    ipcRenderer.invoke("git-push-schedule:trigger-now", commitMessage, opts),
+  cancelSystemShutdown: () => ipcRenderer.invoke("system:shutdown-cancel"),
   triggerGitPullNow: () => ipcRenderer.invoke("git-pull:trigger-now"),
   getGitBehindStatus: () => ipcRenderer.invoke("git-behind:check"),
   onGitBehindChanged: (listener) => {

@@ -157,10 +157,20 @@ function partBomUnitRowsToBomItems(rows: BridgePartBomUnitRow[]): BomWorkflowIte
 /** 缩略图加载失败后的重试间隔：chat-proxy 偶发抖动或图刚生成未及落库时自动重试，重试耗尽才显示「—」 */
 const THUMBNAIL_RETRY_DELAYS_MS = [1500, 4000, 8000];
 
-function BomPartThumbnail({ row, epoch }: { row: MaterialRow; epoch: number }) {
+function BomPartThumbnail({
+  row,
+  epoch,
+  onZoom,
+}: {
+  row: MaterialRow;
+  epoch: number;
+  onZoom?: (url: string, title: string) => void;
+}) {
   const [failCount, setFailCount] = useState(0);
   /** 请求序号：变化即换 URL 重新请求（缓存穿透） */
   const [nonce, setNonce] = useState(0);
+  /** 最近一次加载成功的完整 URL：点击放大时复用（含 cache-bust 参数，保证大图与小图同源可用） */
+  const [loadedSrc, setLoadedSrc] = useState("");
   const erroredRef = useRef(false);
   const baseSrc = getAssemblyBomItemThumbnailUrl(row.partName, { partPath: row.partPath || undefined });
   const retrying = failCount > 0 && failCount <= THUMBNAIL_RETRY_DELAYS_MS.length;
@@ -188,16 +198,30 @@ function BomPartThumbnail({ row, epoch }: { row: MaterialRow; epoch: number }) {
   if (!baseSrc || retrying || failCount > THUMBNAIL_RETRY_DELAYS_MS.length) {
     return <span className="toolbar-muted">—</span>;
   }
+  const src = `${baseSrc}${baseSrc.includes("?") ? "&" : "?"}r=${nonce}`;
   return (
     <img
-      src={`${baseSrc}${baseSrc.includes("?") ? "&" : "?"}r=${nonce}`}
+      src={src}
       alt={`${row.partName} 缩略图`}
       loading="lazy"
+      title={loadedSrc && onZoom ? "点击放大" : undefined}
+      onLoad={() => setLoadedSrc(src)}
       onError={() => {
         erroredRef.current = true;
         setFailCount((n) => n + 1);
       }}
-      style={{ width: 54, height: 54, objectFit: "contain", background: "#f4f4f4", borderRadius: 4 }}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (loadedSrc && onZoom) onZoom(loadedSrc, row.partName);
+      }}
+      style={{
+        width: 54,
+        height: 54,
+        objectFit: "contain",
+        background: "#f4f4f4",
+        borderRadius: 4,
+        cursor: loadedSrc && onZoom ? "zoom-in" : undefined,
+      }}
     />
   );
 }
@@ -234,6 +258,8 @@ export default function CustomBlankingBomPage() {
   const [glbHoverKey, setGlbHoverKey] = useState<string | null>(null);
   /** 后台补图完成序号：递增时让此前加载失败的缩略图重新请求 */
   const [thumbEpoch, setThumbEpoch] = useState(0);
+  /** 缩略图大图预览：点击明细表/外购件弹窗里的缩略图放大查看 */
+  const [previewThumb, setPreviewThumb] = useState<{ url: string; title: string } | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -881,7 +907,7 @@ export default function CustomBlankingBomPage() {
                   style={{ cursor: "pointer", ...(glbHoverKey === row.key ? { background: "#e8f3ff" } : {}) }}
                 >
                   <td style={{ textAlign: "center" }}><input type="checkbox" checked={selected.has(row.key)} onClick={(event) => event.stopPropagation()} onChange={() => toggleRowKey(row.key)} /></td>
-                  <td style={{ textAlign: "center" }}><BomPartThumbnail row={row} epoch={thumbEpoch} /></td>
+                  <td style={{ textAlign: "center" }}><BomPartThumbnail row={row} epoch={thumbEpoch} onZoom={(url, title) => setPreviewThumb({ url, title })} /></td>
                   <td
                     style={{ cursor: categoryEditingKey === row.key ? "default" : "pointer" }}
                     title={categoryEditingKey === row.key ? undefined : "点击修改类别（写入数据库）"}
@@ -1124,7 +1150,7 @@ export default function CustomBlankingBomPage() {
                             onChange={() => toggleDialogKeepVisible(nameKey)}
                           />
                         </td>
-                        <td style={{ textAlign: "center" }}><BomPartThumbnail row={row} epoch={thumbEpoch} /></td>
+                        <td style={{ textAlign: "center" }}><BomPartThumbnail row={row} epoch={thumbEpoch} onZoom={(url, title) => setPreviewThumb({ url, title })} /></td>
                         <td>{row.partName}</td>
                         <td>{row.dimension || "—"}</td>
                         <td style={{ textAlign: "center" }}>{row.quantity || "—"}</td>
@@ -1142,6 +1168,26 @@ export default function CustomBlankingBomPage() {
                   : `隐藏其余 ${Math.max(0, purchasedRows.length - hidePurchasedDialog.keep.size)} 个外购件`}
               </button>
             </div>
+          </div>
+        </div>
+      ) : null}
+      {previewThumb ? (
+        <div className="graph-image-modal" role="dialog" aria-modal="true" onClick={() => setPreviewThumb(null)}>
+          <div
+            className="graph-image-modal-inner"
+            style={{ width: "auto", maxWidth: "92vw" }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+              <div style={{ fontWeight: 700, wordBreak: "break-all" }}>{previewThumb.title}</div>
+              <span style={{ flex: 1 }} />
+              <button type="button" className="graph-image-close" onClick={() => setPreviewThumb(null)}>关闭</button>
+            </div>
+            <img
+              src={previewThumb.url}
+              alt={`${previewThumb.title} 大图`}
+              style={{ width: "auto", maxWidth: "100%", height: "auto", maxHeight: "76vh", objectFit: "contain" }}
+            />
           </div>
         </div>
       ) : null}

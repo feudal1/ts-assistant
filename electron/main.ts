@@ -2393,8 +2393,73 @@ async function runScheduledGitPush(): Promise<void> {
   armGitPushScheduleTimer();
 }
 
+/** Windows 计划关机：shutdown /s /t <seconds>；期间可用 shutdown /a 取消。 */
+async function armWindowsShutdown(
+  seconds: number,
+  comment: string,
+): Promise<ShellRunResult> {
+  if (process.platform !== "win32") {
+    return { success: false, message: "当前系统不支持 shutdown 命令" };
+  }
+  try {
+    const { stdout } = await execFileAsync(
+      "shutdown",
+      ["/s", "/t", String(seconds), "/c", comment.slice(0, 200)],
+      { windowsHide: true, encoding: "utf8" },
+    );
+    return { success: true, message: stdout.trim() || `${seconds} 秒后关机` };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { stderr?: string | Buffer };
+    return {
+      success: false,
+      message:
+        String(err.stderr ?? err.message ?? e).trim() || "shutdown 执行失败",
+    };
+  }
+}
+
+/** 取消已计划的 Windows 关机（shutdown /a）。 */
+async function cancelWindowsShutdown(): Promise<ShellRunResult> {
+  if (process.platform !== "win32") {
+    return { success: false, message: "当前系统不支持 shutdown 命令" };
+  }
+  try {
+    await execFileAsync("shutdown", ["/a"], {
+      windowsHide: true,
+      encoding: "utf8",
+    });
+    return { success: true, message: "已取消关机" };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { stderr?: string | Buffer };
+    return {
+      success: false,
+      message:
+        String(err.stderr ?? err.message ?? e).trim() ||
+        "没有正在进行的计划关机",
+    };
+  }
+}
+
+/** push 后关机：仅在 push 成功时计划关机；失败保持开机，便于先修问题。 */
+async function applyShutdownAfterPush(
+  result: ShellRunResult,
+): Promise<ShellRunResult> {
+  if (!result.success) {
+    return { ...result, message: `${result.message}（push 未成功，不关机）` };
+  }
+  const shutdown = await armWindowsShutdown(60, "git push 已完成，60 秒后关机");
+  if (!shutdown.success) {
+    return {
+      ...result,
+      message: `${result.message}；但计划关机失败：${shutdown.message}`,
+    };
+  }
+  return { ...result, message: `${result.message}；60 秒后关机（可取消）` };
+}
+
 async function triggerGitPushNowFromUi(
   commitMessage?: string | null,
+  opts?: { shutdownAfter?: boolean } | null,
 ): Promise<ShellRunResult> {
   if (gitPushScheduleState.running) {
     return {
@@ -2418,6 +2483,9 @@ async function triggerGitPushNowFromUi(
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     result = { success: false, message };
+  }
+  if (opts?.shutdownAfter) {
+    result = await applyShutdownAfterPush(result);
   }
   appendGitPushHistory({
     timestamp: startedAt,
@@ -8091,11 +8159,17 @@ ipcMain.handle("git-push-schedule:set-config", async (_e, patch: unknown) =>
 
 ipcMain.handle(
   "git-push-schedule:trigger-now",
-  async (_e, commitMessage?: unknown) =>
+  async (_e, commitMessage?: unknown, opts?: unknown) =>
     triggerGitPushNowFromUi(
       typeof commitMessage === "string" ? commitMessage : undefined,
+      opts && typeof opts === "object" &&
+        (opts as { shutdownAfter?: unknown }).shutdownAfter === true
+        ? { shutdownAfter: true }
+        : undefined,
     ),
 );
+
+ipcMain.handle("system:shutdown-cancel", async () => cancelWindowsShutdown());
 
 ipcMain.handle("git-pull:trigger-now", async () => triggerGitPullNowFromUi());
 

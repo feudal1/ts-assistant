@@ -810,8 +810,14 @@ export interface ElectronApi {
   setGitPushScheduleConfig: (
     config: Partial<GitPushScheduleConfig>,
   ) => Promise<GitPushScheduleStatus>;
-  /** Git 每日定时 push：立即触发一次 push（独立按钮用；可选 commit 信息，空则默认 a） */
-  triggerGitPushNow: (commitMessage?: string) => Promise<ShellRunResult>;
+  /** Git 每日定时 push：立即触发一次 push（独立按钮用；可选 commit 信息，空则默认 a）。
+   * opts.shutdownAfter 为 true 时，push 成功后计划 60 秒后关机（shutdown /s /t 60，可取消）；push 失败不关机。 */
+  triggerGitPushNow: (
+    commitMessage?: string,
+    opts?: { shutdownAfter?: boolean },
+  ) => Promise<ShellRunResult>;
+  /** 取消已计划的 Windows 关机（shutdown /a） */
+  cancelSystemShutdown: () => Promise<ShellRunResult>;
   /** Git pull：立即拉取一次（与 push 按钮并列的独立按钮） */
   triggerGitPullNow: () => Promise<ShellRunResult>;
   /** 代码落后检测：fetch 远程后比较 HEAD 与 origin/当前分支（打开应用时用于头部提示） */
