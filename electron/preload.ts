@@ -38,6 +38,8 @@ const api: ElectronApi = {
   copyFilesToClipboard: (filePaths) =>
     ipcRenderer.invoke("shell:copyFilesToClipboard", filePaths),
   kiraAutoLogin: () => ipcRenderer.invoke("kira:auto-login"),
+  kiraStart: (payload) => ipcRenderer.invoke("kira:start", payload ?? {}),
+  kiraRestart: (payload) => ipcRenderer.invoke("kira:restart", payload ?? {}),
   buildDistributionAndCopy: () =>
     ipcRenderer.invoke("distribution:build-and-copy"),
   readAppCacheKey: (key) => ipcRenderer.invoke("app-cache:read", key),

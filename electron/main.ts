@@ -1575,6 +1575,144 @@ ipcMain.handle("kira:auto-login", async (): Promise<{ jwt?: string; error?: stri
   }
 });
 
+// KiraAI 一键启动：等价 bin\kira.bat —— 在新终端窗口里用项目自带 venv 跑
+// main.py --disable-webui-auth（嵌入页静默登录依赖该参数）。窗口保留可看日志。
+ipcMain.handle(
+  "kira:start",
+  async (_e, payload?: { projectPath?: string }): Promise<ShellRunResult> => {
+    if (process.platform !== "win32") {
+      return { success: false, message: "KiraAI 启动当前仅在 Windows 上可用。" };
+    }
+    const candidates = [
+      typeof payload?.projectPath === "string" ? payload.projectPath.trim() : "",
+      path.join(app.getAppPath(), "..", "..", "KiraAI"),
+      "E:\\code\\KiraAI",
+    ].filter((candidate) => candidate.length > 0);
+    for (const projectDir of candidates) {
+      const python = path.join(projectDir, "venv", "Scripts", "python.exe");
+      const mainPy = path.join(projectDir, "main.py");
+      if (!existsSync(python) || !existsSync(mainPy)) continue;
+      try {
+        // start 的第一个带引号参数才是窗口标题；"KiraAI" 无空格不会被自动加引号，
+        // 会被 start 误当作程序名（Windows 找不到文件 'KiraAI'）。
+        // 因此用 verbatim 单参数原样传整条命令行，标题与 python 路径都显式加引号。
+        const child = spawn(
+          "cmd.exe",
+          [`/c start "KiraAI" cmd /k "${python}" main.py --disable-webui-auth`],
+          {
+            cwd: projectDir,
+            detached: true,
+            stdio: "ignore",
+            windowsHide: false,
+            windowsVerbatimArguments: true,
+          },
+        );
+        child.unref();
+        return {
+          success: true,
+          message: "已在新终端窗口启动 KiraAI，服务就绪后本页面会自动加载。",
+          detached: true,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          message: `KiraAI 启动失败：${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+    return {
+      success: false,
+      message:
+        "未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。",
+    };
+  },
+);
+
+// KiraAI 重启：监听 WebUI 端口的进程即本机 KiraAI，结束其进程树、等端口释放，
+// 再按 kira:start 相同方式重新拉起。不依赖 KiraAI 侧任何插件或代码改动。
+const KIRA_WEBUI_PORT = 5267;
+
+async function findKiraPidByPort(): Promise<number | null> {
+  try {
+    const { stdout } = await execFileAsync("netstat.exe", ["-ano"]);
+    for (const line of stdout.split("\n")) {
+      if (!line.includes(`:${KIRA_WEBUI_PORT} `) || !line.includes("LISTENING")) continue;
+      const columns = line.trim().split(/\s+/);
+      const pid = Number(columns[columns.length - 1]);
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    }
+  } catch {}
+  return null;
+}
+
+ipcMain.handle(
+  "kira:restart",
+  async (_e, payload?: { projectPath?: string }): Promise<ShellRunResult> => {
+    if (process.platform !== "win32") {
+      return { success: false, message: "KiraAI 重启当前仅在 Windows 上可用。" };
+    }
+    const pid = await findKiraPidByPort();
+    if (pid === null) {
+      return {
+        success: false,
+        message: `未发现正在运行的 KiraAI（端口 ${KIRA_WEBUI_PORT} 无监听进程）。`,
+      };
+    }
+    try {
+      await execFileAsync("taskkill", ["/F", "/T", "/PID", String(pid)]);
+    } catch (err) {
+      return {
+        success: false,
+        message: `结束 KiraAI 进程失败：${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+    // 等端口释放（最多 10 秒），避免新进程绑不上端口
+    for (let i = 0; i < 20; i++) {
+      if ((await findKiraPidByPort()) === null) break;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    const candidates = [
+      typeof payload?.projectPath === "string" ? payload.projectPath.trim() : "",
+      path.join(app.getAppPath(), "..", "..", "KiraAI"),
+      "E:\\code\\KiraAI",
+    ].filter((candidate) => candidate.length > 0);
+    for (const projectDir of candidates) {
+      const python = path.join(projectDir, "venv", "Scripts", "python.exe");
+      const mainPy = path.join(projectDir, "main.py");
+      if (!existsSync(python) || !existsSync(mainPy)) continue;
+      try {
+        const child = spawn(
+          "cmd.exe",
+          [`/c start "KiraAI" cmd /k "${python}" main.py --disable-webui-auth`],
+          {
+            cwd: projectDir,
+            detached: true,
+            stdio: "ignore",
+            windowsHide: false,
+            windowsVerbatimArguments: true,
+          },
+        );
+        child.unref();
+        return {
+          success: true,
+          message: "已重启 KiraAI，服务就绪后本页面会自动恢复。",
+          detached: true,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          message: `KiraAI 重新启动失败：${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+    return {
+      success: false,
+      message:
+        "重启时未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。",
+    };
+  },
+);
+
 ipcMain.handle("fs:writeBinary", async (_e, filePath: string, base64: string) => {
   const p = resolveSafePath(String(filePath));
   await ensureParentDir(p);

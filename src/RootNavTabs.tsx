@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isElectron } from "./electronApi";
+import { useKiraProjectPath } from "./kiraSettings";
 import RootTabLabel from "./RootTabLabel";
 import {
   ROOT_NAV_ITEMS,
@@ -131,6 +132,7 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
     onTabPointerUp,
   } = drag;
   const compact = useCompactNav();
+  const kiraProjectPath = useKiraProjectPath();
   const [openGroupId, setOpenGroupId] = useState<string | null>(null);
   const [closeArmed, setCloseArmed] = useState(false);
   const navRef = useRef<HTMLDivElement | null>(null);
@@ -216,6 +218,14 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
         (item): item is RootNavGroup => item.kind === "group" && item.id === openGroupId,
       ) ?? null
     : null;
+
+  // 未配置 KiraAI 本地项目地址时不显示 KiraAI 页（配置入口在通用设置）
+  const kiraVisible = kiraProjectPath !== "";
+  const navItems = kiraVisible
+    ? ROOT_NAV_ITEMS
+    : ROOT_NAV_ITEMS.filter(
+        (item) => !(item.kind === "tab" && item.id === "kiraConsole"),
+      );
 
   const renderTabButton = (id: RootTab) => (
     <button
@@ -308,7 +318,7 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
       ref={navRef}
       className={detachReady ? "root-tabs root-tabs--detach-ready" : "root-tabs"}
     >
-      {ROOT_NAV_ITEMS.map((item) => {
+      {navItems.map((item) => {
         if (item.kind === "tab") {
           return renderTabButton(item.id);
         }

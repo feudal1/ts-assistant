@@ -577,6 +577,10 @@ export interface ElectronApi {
   relaunchApp: () => Promise<void>;
   /** KiraAI 自动登录：读本机访问令牌换 WebUI JWT */
   kiraAutoLogin: () => Promise<{ jwt?: string; error?: string }>;
+  /** 在新终端窗口启动 KiraAI（venv python main.py --disable-webui-auth）；不传 projectPath 时用默认位置 */
+  kiraStart: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
+  /** 重启 KiraAI：结束监听 WebUI 端口的进程树，等端口释放后按 kiraStart 同样方式重新拉起 */
+  kiraRestart: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
   /** 是否已配置开机自启（Windows 开发态为 Startup 快捷方式 → boot-start.ps1） */
   getOpenAtLogin: () => Promise<OpenAtLoginSettings>;
   setOpenAtLogin: (enabled: boolean) => Promise<OpenAtLoginSettings>;
