@@ -1031,7 +1031,7 @@ export default function CustomBlankingBomPage() {
         <span style={{ fontWeight: 700, whiteSpace: "nowrap" }}>整机 BOM 导出</span>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => void runRegisteredBomExport("export_bom_machining", "导出机加 BOM")}>导出BOM（机加）</button>
-          <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => void runRegisteredBomExport("export_bom_sheet_drawing", "导出钣金工程图 BOM")}>导出BOM（钣金工程图）</button>
+          <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => void runRegisteredBomExport("export_bom_sheet_drawing", "导出钣金重量喷漆面积 BOM")}>导出BOM（钣金重量喷漆面积）</button>
           <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => void runRegisteredBomExport("export_bom_sheet_quote", "导出钣金报价 BOM")}>导出钣金报价BOM</button>
           <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => setBomChoice("paint")}>导出喷漆BOM</button>
           <button type="button" disabled={busy !== null || !isSwBridgeAvailable()} onClick={() => setBomChoice("part")}>导出零件BOM</button>

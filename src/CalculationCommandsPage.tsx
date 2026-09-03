@@ -15,6 +15,14 @@ import {
   getDrumModelCenterDistanceMm,
   type DrumCenterDistanceRow,
 } from "./drumCenterDistanceCalc";
+import {
+  calcSocketHeadScrewSize,
+  type SocketHeadScrewSizeRow,
+} from "./socketHeadScrewCalc";
+import {
+  calcWasherOuterDiameter,
+  type WasherOuterDiameterRow,
+} from "./washerOuterDiaCalc";
 
 type FixedBeamRow = {
   toothKey: string;
@@ -109,6 +117,14 @@ export default function CalculationCommandsPage() {
   const [keywayDiameter, setKeywayDiameter] = useState("20");
   const [keywayRows, setKeywayRows] = useState<ParallelKeywayRow[]>([]);
   const [keywayError, setKeywayError] = useState("");
+  const [screwSpec, setScrewSpec] = useState("M5");
+  const [screwRows, setScrewRows] = useState<SocketHeadScrewSizeRow[]>([]);
+  const [screwMatched, setScrewMatched] = useState<string | null>(null);
+  const [screwError, setScrewError] = useState("");
+  const [washerSpec, setWasherSpec] = useState("M6");
+  const [washerRows, setWasherRows] = useState<WasherOuterDiameterRow[]>([]);
+  const [washerMatched, setWasherMatched] = useState<string | null>(null);
+  const [washerError, setWasherError] = useState("");
   const [drumDistanceTeeth, setDrumDistanceTeeth] = useState<"11" | "14">("11");
   const [drumDistanceLinks, setDrumDistanceLinks] = useState("32");
   const [drumDistanceRow, setDrumDistanceRow] = useState<DrumCenterDistanceRow | null>(null);
@@ -339,6 +355,12 @@ export default function CalculationCommandsPage() {
     setDrumPartResult(null);
     setBeltResult(null);
     setBeltError("");
+    setScrewRows([]);
+    setScrewMatched(null);
+    setScrewError("");
+    setWasherRows([]);
+    setWasherMatched(null);
+    setWasherError("");
   }, []);
 
   const handleCalcSyncBeltTeeth = useCallback(() => {
@@ -389,6 +411,34 @@ export default function CalculationCommandsPage() {
     setKeywayError("");
     setKeywayRows(calculation.rows);
   }, [keywayDiameter]);
+
+  const handleCalcSocketHeadScrew = useCallback(() => {
+    const specInput = screwSpec.trim();
+    const calculation = calcSocketHeadScrewSize(specInput ? { specification: specInput } : {});
+    if (!calculation.ok) {
+      setScrewRows([]);
+      setScrewMatched(null);
+      setScrewError(calculation.error);
+      return;
+    }
+    setScrewError("");
+    setScrewRows(calculation.sizes);
+    setScrewMatched(calculation.specification);
+  }, [screwSpec]);
+
+  const handleCalcWasherOuterDia = useCallback(() => {
+    const specInput = washerSpec.trim();
+    const calculation = calcWasherOuterDiameter(specInput ? { specification: specInput } : {});
+    if (!calculation.ok) {
+      setWasherRows([]);
+      setWasherMatched(null);
+      setWasherError(calculation.error);
+      return;
+    }
+    setWasherError("");
+    setWasherRows(calculation.sizes);
+    setWasherMatched(calculation.specification);
+  }, [washerSpec]);
 
   const handleCalcDrumCenterDistance = useCallback(() => {
     const teeth = Number(drumDistanceTeeth);
@@ -622,6 +672,142 @@ export default function CalculationCommandsPage() {
         <div style={{ fontSize: 12, color: "#86909c", marginBottom: 16, lineHeight: 1.6 }}>
           轴截面剩余尺寸 = 直径 − 轴槽深度；毂孔剩余尺寸 = 直径 + 毂槽深度。实际配合请以选定的平键公差及图纸要求为准。
         </div>
+      ) : null}
+
+      <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>内六角圆柱头大小</h2>
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          螺纹规格
+          <input
+            type="text"
+            value={screwSpec}
+            onChange={(e) => setScrewSpec(e.target.value)}
+            placeholder="如 M5、m6、8；留空显示全部"
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 160 }}
+          />
+        </label>
+        <button
+          type="button"
+          className="primary"
+          onClick={handleCalcSocketHeadScrew}
+          style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
+        >
+          查头部大小
+        </button>
+        <span style={{ fontSize: 12, color: "#86909c", paddingBottom: 7 }}>
+          支持 M3–M12；头部最大值 = 国标 dk 最大值 + h13 上偏差（GB/T 70.1）
+        </span>
+      </div>
+      {screwError ? (
+        <div className="header-panel" style={{ marginBottom: 12, fontSize: 13, borderLeft: "4px solid #f53f3f" }}>
+          <strong>查询失败</strong>
+          <div style={{ marginTop: 6 }}>{screwError}</div>
+        </div>
+      ) : null}
+      {screwRows.length > 0 ? (
+        <>
+          {screwMatched ? (
+            <div className="header-panel" style={{ marginBottom: 12, fontSize: 13, borderLeft: "4px solid #00b42a" }}>
+              <strong>
+                {screwMatched} 头部最大直径：
+                {screwRows.find((r) => r.specification === screwMatched)?.headSizeMm} mm
+              </strong>
+              <div style={{ marginTop: 6, color: "#86909c" }}>
+                dk 最大值 {screwRows.find((r) => r.specification === screwMatched)?.dkMaxMm} mm + h13 上偏差 +
+                {screwRows.find((r) => r.specification === screwMatched)?.h13UpperToleranceMm.toFixed(2)} mm（GB/T 70.1 / ISO 4762）
+              </div>
+            </div>
+          ) : null}
+          <table className="part-status-table" style={{ width: "100%", fontSize: 13, marginBottom: 16 }}>
+            <thead>
+              <tr>
+                <th>规格</th>
+                <th>螺纹公称直径</th>
+                <th>dk 最大值</th>
+                <th>h13 上偏差</th>
+                <th>头部最大值（dk+h13）</th>
+              </tr>
+            </thead>
+            <tbody>
+              {screwRows.map((row) => (
+                <tr
+                  key={row.specification}
+                  style={row.specification === screwMatched ? { background: "#e8ffea" } : undefined}
+                >
+                  <td>{row.specification}</td>
+                  <td>{row.threadNominalDiameterMm} mm</td>
+                  <td>{row.dkMaxMm} mm</td>
+                  <td>+{row.h13UpperToleranceMm.toFixed(2)} mm</td>
+                  <td>{row.headSizeMm} mm</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      ) : null}
+
+      <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>垫片外径</h2>
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          螺纹规格
+          <input
+            type="text"
+            value={washerSpec}
+            onChange={(e) => setWasherSpec(e.target.value)}
+            placeholder="如 M5、m6、4；留空显示全部"
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 160 }}
+          />
+        </label>
+        <button
+          type="button"
+          className="primary"
+          onClick={handleCalcWasherOuterDia}
+          style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
+        >
+          查垫片外径
+        </button>
+        <span style={{ fontSize: 12, color: "#86909c", paddingBottom: 7 }}>
+          支持 M4–M12；按 GB/T 97.1（ISO 7089）平垫圈外径 d2 (mm)
+        </span>
+      </div>
+      {washerError ? (
+        <div className="header-panel" style={{ marginBottom: 12, fontSize: 13, borderLeft: "4px solid #f53f3f" }}>
+          <strong>查询失败</strong>
+          <div style={{ marginTop: 6 }}>{washerError}</div>
+        </div>
+      ) : null}
+      {washerRows.length > 0 ? (
+        <>
+          {washerMatched ? (
+            <div className="header-panel" style={{ marginBottom: 12, fontSize: 13, borderLeft: "4px solid #00b42a" }}>
+              <strong>
+                {washerMatched} 垫片外径：
+                {washerRows.find((r) => r.specification === washerMatched)?.outerDiameterMm} mm
+              </strong>
+            </div>
+          ) : null}
+          <table className="part-status-table" style={{ width: "100%", fontSize: 13, marginBottom: 16 }}>
+            <thead>
+              <tr>
+                <th>规格</th>
+                <th>螺纹公称直径</th>
+                <th>垫片外径</th>
+              </tr>
+            </thead>
+            <tbody>
+              {washerRows.map((row) => (
+                <tr
+                  key={row.specification}
+                  style={row.specification === washerMatched ? { background: "#e8ffea" } : undefined}
+                >
+                  <td>{row.specification}</td>
+                  <td>{row.threadNominalDiameterMm} mm</td>
+                  <td>{row.outerDiameterMm} mm</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       ) : null}
 
       <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>两滚筒中心距计算（08B 链条表）</h2>

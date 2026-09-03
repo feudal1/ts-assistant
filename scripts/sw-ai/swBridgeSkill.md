@@ -92,7 +92,7 @@
 | 1019 | asm_all_drw2dwg / 工程图转DWG（全部DRW） | 装配体 |
 | 1020 | export_step_square_tube / 导出STEP（方管） | |
 | 1021 | export_bom_tube / 导出BOM（方管） | |
-| 1022 | export_bom_sheet_drawing / 导出BOM（钣金工程图） | 一行/零件，「装配体名_工程图.xlsx」 |
+| 1022 | export_bom_sheet_drawing / 导出BOM（钣金重量喷漆面积） | 一行/零件，底部合计行算喷漆面积（m²）与总重量（kg），「装配体名_重量喷漆面积BOM.xlsx」 |
 | 1044 | export_bom_sheet_blanking / 导出BOM（钣金下料） | 一行/实体，「装配体名_下料.xlsx」 |
 | 1045 | export_bom_assembly_hierarchical / 导出喷漆bom | 一级子装配体合并行 + 二级零件三列，「装配体名_喷漆.xlsx」 |
 | 1084 | export_bom_assembly_hierarchical_material_prep / 备料BOM（喷漆版） | 按 1045 代码重新生成并追加「备料数」列，「装配体名_备料BOM（喷漆版）.xlsx」 |

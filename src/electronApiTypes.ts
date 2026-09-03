@@ -571,6 +571,8 @@ export interface ElectronApi {
   openDirectory: (options?: OpenDirectoryDialogOptions) => Promise<string | null>;
   saveFile: (options?: SaveFileDialogOptions) => Promise<string | null>;
   getPath: (name: AppPathName) => Promise<string>;
+  /** 本机计算机名（Windows 系统属性里的设备名称），用于电脑监控操作记录标注调用来源 */
+  getComputerName: () => Promise<string>;
   /** 重新启动 Electron，加载新的主进程、预加载脚本和前端资源。 */
   relaunchApp: () => Promise<void>;
   /** 是否已配置开机自启（Windows 开发态为 Startup 快捷方式 → boot-start.ps1） */

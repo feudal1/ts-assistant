@@ -27,6 +27,7 @@ const api: ElectronApi = {
     ipcRenderer.invoke("dialog:openDirectory", options ?? {}),
   saveFile: (options) => ipcRenderer.invoke("dialog:saveFile", options ?? {}),
   getPath: (name) => ipcRenderer.invoke("app:getPath", name),
+  getComputerName: () => ipcRenderer.invoke("system:hostname"),
   relaunchApp: () => ipcRenderer.invoke("app:relaunch"),
   getOpenAtLogin: () => ipcRenderer.invoke("app:getOpenAtLogin"),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("app:setOpenAtLogin", enabled),

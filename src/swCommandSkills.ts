@@ -231,9 +231,10 @@ export const SW_COMMAND_SKILLS: readonly SwCommandSkill[] = [
   },
   {
     id: 1022,
-    name: "导出BOM（钣金工程图）",
+    name: "导出BOM（钣金重量喷漆面积）",
     localizedName: "export_bom_sheet_drawing",
-    tooltip: "仅导出装配体中的钣金件BOM到Excel（一行/零件），文件名为「装配体名_工程图.xlsx」",
+    tooltip:
+      "仅导出装配体中的钣金件BOM到Excel（一行/零件），含总重量/总喷涂面积列，底部合计行计算喷漆面积合计（m²）与总重量合计（kg）；文件名为「装配体名_重量喷漆面积BOM.xlsx」",
     documentTypes: [SW_DOC_TYPE.ASSEMBLY],
   },
   {

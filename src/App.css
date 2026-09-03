@@ -7494,3 +7494,42 @@ html {
   border-radius: 999px;
   padding: 1px 10px;
 }
+
+.pcm-badge--public {
+  color: #1f8a4c;
+  border-color: rgba(35, 178, 109, 0.5);
+}
+
+.pcm-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pcm-name-input {
+  width: 110px;
+  font-size: 12px;
+  padding: 3px 8px;
+  border: 1px solid #d0d7e0;
+  border-radius: 6px;
+  outline: none;
+}
+
+.pcm-name-input:focus {
+  border-color: #1a66ff;
+}
+
+.pcm-name-static {
+  font-size: 12px;
+  color: #86909c;
+}
+
+.pcm-log-pc {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 11px;
+  color: #1a66ff;
+  background: rgba(26, 102, 255, 0.08);
+  border-radius: 999px;
+  padding: 0 8px;
+}

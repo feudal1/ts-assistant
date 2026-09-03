@@ -28,6 +28,14 @@ import {
   userMessageWantsSyncBeltCalc,
 } from "./syncBeltPitchLengthCalc.mjs";
 import {
+  SOCKET_HEAD_SCREW_CHAT_TOOL,
+  executeSocketHeadScrewTool,
+} from "./socketHeadScrewCalc.mjs";
+import {
+  WASHER_OUTER_DIAMETER_CHAT_TOOL,
+  executeWasherOuterDiameterTool,
+} from "./washerOuterDiaCalc.mjs";
+import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
   readPartDrawingDimensionFilePath,
   readPartDrawingDimensionThumbnailPng,
@@ -449,6 +457,9 @@ const ALLOW_ORIGIN = (process.env.ALLOW_ORIGIN || "*").trim();
 const GRAPH_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/graph-cache.json");
 const TODO_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/todo-cache.json");
 const CHAT_HISTORY_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/chat-history-cache.json");
+/** 电脑监控「操作记录」：经隧道后所有电脑（公网网页端 / 各台 Electron）共享读写 */
+const PC_MONITOR_LOGS_PATH = path.resolve(process.cwd(), "相关文档/电脑监控/操作记录.json");
+const PC_MONITOR_LOGS_LIMIT = 200;
 /** SolidWorks 插件工具栏点击经 HTTP 入队，供前端定时与桥接调用合并上报 AI */
 const SW_TOOLBAR_QUEUE_PATH = path.resolve(
   process.cwd(),
@@ -957,6 +968,33 @@ async function ensureTodoDir() {
 
 async function ensureChatHistoryDir() {
   await fs.mkdir(path.dirname(CHAT_HISTORY_FILE_PATH), { recursive: true });
+}
+
+/** 电脑监控操作记录：{logs:[{t,ok,msg,computer}]}, t 为 ISO 时间,新记录在前 */
+function clampPcMonitorStr(v, max) {
+  return typeof v === "string" ? v.trim().slice(0, max) : "";
+}
+
+async function readPcMonitorLogs() {
+  try {
+    const raw = await fs.readFile(PC_MONITOR_LOGS_PATH, "utf8");
+    const o = raw ? JSON.parse(raw) : {};
+    return Array.isArray(o.logs) ? o.logs : [];
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return [];
+    }
+    throw err;
+  }
+}
+
+async function writePcMonitorLogs(logs) {
+  await fs.mkdir(path.dirname(PC_MONITOR_LOGS_PATH), { recursive: true });
+  await fs.writeFile(
+    PC_MONITOR_LOGS_PATH,
+    `${JSON.stringify({ logs }, null, 2)}\n`,
+    "utf8",
+  );
 }
 
 async function readToolbarQueueNames() {
@@ -1841,6 +1879,8 @@ const AGENT_TOOLS_SYSTEM_BLOCK = [
   "- cad_convert_dwg_version：【DWG 降版】对附件中的 .dwg 调用 AutoCAD 另存为低版本。sourcePath 必填；targetVersion 可选，省略默认 2018；不得覆盖源文件。需 CAD 桥 8792 可用。",
   "- cad_execute_command：执行 AutoCAD cad_plugin 命令（commandName 如 mergedwg、open_dwg、copyfile）。mergedwg 可选 folderPath、outputPath（另存合并结果）；open_dwg 用 documentPath。需 CAD 桥 8792 可用。",
   "- calc_sync_belt_teeth：同步带节线长与实际齿数。四参数 pitchMm（节距）、drivingTeeth（主动轮齿数）、drivenTeeth（从动轮齿数）、centerDistanceMm（中心距）；也可用 specification（如 5M）代替 pitchMm。默认规格 5M、主从动轮各 20。用户问「5M 中心距 640 多少齿」时优先调用。",
+  "- calc_socket_head_screw_size：内六角圆柱头螺钉头部大小（头部直径 dk，mm）标准数值表。参数 specification（如 M5/M8/6，省略=返回 M3–M12 全表）。用户问「内六角头多大」「M6 内六角圆柱头大小」时必须先调用本工具查表，禁止凭记忆回答。",
+  "- calc_washer_outer_diameter：垫片（平垫圈）外径 d2（mm），按 GB/T 97.1（ISO 7089）。参数 specification（如 M5/M8/4，省略=返回 M4–M12 全表）。用户问「垫片外径多大」「M6 垫片多大」时必须先调用本工具查表，禁止凭记忆回答。",
   "",
   "[同步带计算 — 硬性纪律]",
   "用户问同步带节线长、齿数、中心距（如「5m640 同步带多少齿」「5M 中心距 640」）时，必须先 Action: calc_sync_belt_teeth，禁止心算或凭记忆直接 Final Answer。",
@@ -2316,6 +2356,8 @@ const AGENT_TOOLS = [
     },
   },
   SYNC_BELT_PITCH_LENGTH_CHAT_TOOL,
+  SOCKET_HEAD_SCREW_CHAT_TOOL,
+  WASHER_OUTER_DIAMETER_CHAT_TOOL,
 ];
 
 /** 人格：可通过环境变量 COMPANION_PROMPT 覆盖；设为空字符串可关闭 */
@@ -4374,6 +4416,34 @@ async function executeReActTool(name, argsRaw, toolProgress) {
     };
   }
 
+  if (name === "calc_socket_head_screw_size") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    return {
+      toolContent: executeSocketHeadScrewTool(parsed),
+      sideEffects,
+    };
+  }
+
+  if (name === "calc_washer_outer_diameter") {
+    const parsed = parseToolArgsJson(argsRaw);
+    if (!parsed) {
+      return {
+        toolContent: JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" }),
+        sideEffects,
+      };
+    }
+    return {
+      toolContent: executeWasherOuterDiameterTool(parsed),
+      sideEffects,
+    };
+  }
+
   if (name === "cad_convert_dwg_version") {
     const parsed = parseToolArgsJson(argsRaw);
     if (!parsed) {
@@ -5375,6 +5445,49 @@ const server = createServer(async (req, res) => {
       const names = await readToolbarQueueNames();
       await writeToolbarQueueNames([]);
       json(res, 200, { ok: true, names });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/api/pc-monitor/logs") {
+    try {
+      json(res, 200, { ok: true, logs: await readPcMonitorLogs() });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/pc-monitor/logs") {
+    try {
+      const body = await readJsonBody(req);
+      const msg = clampPcMonitorStr(body.msg, 300);
+      if (!msg) {
+        json(res, 400, { error: "需要 msg" });
+        return;
+      }
+      const entry = {
+        t: new Date().toISOString(),
+        ok: body.ok !== false,
+        msg,
+        computer: clampPcMonitorStr(body.computer, 80) || "未知电脑",
+      };
+      const prev = await readPcMonitorLogs();
+      const next = [entry, ...prev].slice(0, PC_MONITOR_LOGS_LIMIT);
+      await writePcMonitorLogs(next);
+      json(res, 200, { ok: true, logs: next });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "DELETE" && req.url === "/api/pc-monitor/logs") {
+    try {
+      await writePcMonitorLogs([]);
+      json(res, 200, { ok: true, logs: [] });
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
     }

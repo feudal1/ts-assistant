@@ -10,6 +10,7 @@ import {
   screen,
 } from "electron";
 import { createReadStream, existsSync, mkdirSync, readFileSync, watch } from "node:fs";
+import os from "node:os";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
@@ -1828,6 +1829,9 @@ ipcMain.handle("dialog:saveFile", async (event, options: object) => {
 ipcMain.handle("app:getPath", (_e, name: Parameters<typeof app.getPath>[0]) => {
   return app.getPath(name);
 });
+
+/** 调用电脑的计算机名：电脑监控操作记录里标注是哪台电脑发起的开机 */
+ipcMain.handle("system:hostname", () => os.hostname());
 
 const STARTUP_SHORTCUT_NAME = "工作项目助手.lnk";
 

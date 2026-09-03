@@ -1,25 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  appendPcMonitorLog,
+  clearPcMonitorLogs,
   fetchPcMonitorDevice,
+  fetchPcMonitorLogs,
+  formatPcMonitorLogTime,
   formatPcMonitorMac,
+  getPcMonitorComputerName,
+  isPcMonitorComputerNameEditable,
   pcMonitorPowerOn,
+  setPcMonitorComputerName,
   type PcMonitorDevice,
+  type PcMonitorLogEntry,
 } from "./pcMonitorApi";
 
 type PowerPhase = "idle" | "armed" | "busy";
-
-type PcMonitorLogEntry = {
-  t: string;
-  ok: boolean;
-  msg: string;
-};
+/** public = 公网共享记录（chat-proxy 经隧道）；local = 公网不可达时的本机 localStorage 兜底 */
+type LogsSource = "public" | "local";
 
 const LOG_STORAGE_KEY = "pcMonitor.logs";
 const LOG_LIMIT = 50;
 const ARM_TIMEOUT_MS = 5000;
 const DEVICE_REFRESH_MS = 30000;
 
-function readLogs(): PcMonitorLogEntry[] {
+function readLocalLogs(): PcMonitorLogEntry[] {
   try {
     const raw = window.localStorage.getItem(LOG_STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as PcMonitorLogEntry[]) : [];
@@ -29,8 +33,11 @@ function readLogs(): PcMonitorLogEntry[] {
   }
 }
 
-function appendLog(ok: boolean, msg: string): PcMonitorLogEntry[] {
-  const next = [{ t: new Date().toLocaleString("zh-CN", { hour12: false }), ok, msg }, ...readLogs()];
+function appendLocalLog(ok: boolean, msg: string): PcMonitorLogEntry[] {
+  const next = [
+    { t: new Date().toLocaleString("zh-CN", { hour12: false }), ok, msg },
+    ...readLocalLogs(),
+  ];
   const trimmed = next.slice(0, LOG_LIMIT);
   try {
     window.localStorage.setItem(LOG_STORAGE_KEY, JSON.stringify(trimmed));
@@ -38,6 +45,14 @@ function appendLog(ok: boolean, msg: string): PcMonitorLogEntry[] {
     // 存储满等异常不影响页面功能
   }
   return trimmed;
+}
+
+function clearLocalLogs(): void {
+  try {
+    window.localStorage.removeItem(LOG_STORAGE_KEY);
+  } catch {
+    // 忽略存储异常
+  }
 }
 
 function formatHintTime(): string {
@@ -52,7 +67,10 @@ export default function PcMonitorPage() {
     text: "点击按钮后 5 秒内再点一次确认，防止误触",
     kind: "",
   });
-  const [logs, setLogs] = useState<PcMonitorLogEntry[]>(readLogs);
+  const [logs, setLogs] = useState<PcMonitorLogEntry[]>(readLocalLogs);
+  const [logsSource, setLogsSource] = useState<LogsSource>("local");
+  const [computerName, setComputerName] = useState("");
+  const computerNameRef = useRef("");
   const armTimerRef = useRef<number | null>(null);
 
   const loadDevice = useCallback(async () => {
@@ -65,11 +83,33 @@ export default function PcMonitorPage() {
     }
   }, []);
 
+  const refreshLogs = useCallback(async () => {
+    try {
+      const serverLogs = await fetchPcMonitorLogs();
+      setLogs(serverLogs);
+      setLogsSource("public");
+    } catch {
+      setLogs(readLocalLogs());
+      setLogsSource("local");
+    }
+  }, []);
+
+  useEffect(() => {
+    void getPcMonitorComputerName().then((name) => {
+      computerNameRef.current = name;
+      setComputerName(name);
+    });
+  }, []);
+
   useEffect(() => {
     void loadDevice();
-    const timer = window.setInterval(() => void loadDevice(), DEVICE_REFRESH_MS);
+    void refreshLogs();
+    const timer = window.setInterval(() => {
+      void loadDevice();
+      void refreshLogs();
+    }, DEVICE_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [loadDevice]);
+  }, [loadDevice, refreshLogs]);
 
   const disarm = useCallback(() => {
     if (armTimerRef.current != null) {
@@ -85,14 +125,33 @@ export default function PcMonitorPage() {
     void loadDevice();
   }, [loadDevice]);
 
-  const handleClearLogs = useCallback(() => {
-    try {
-      window.localStorage.removeItem(LOG_STORAGE_KEY);
-    } catch {
-      // 忽略存储异常
-    }
-    setLogs([]);
+  /** 本地留底 + 写入公网共享记录；公网写入失败时回退展示本地记录 */
+  const recordPowerResult = useCallback((ok: boolean, msg: string) => {
+    const local = appendLocalLog(ok, msg);
+    appendPcMonitorLog({
+      ok,
+      msg,
+      computer: computerNameRef.current || "未知电脑",
+    })
+      .then((serverLogs) => {
+        setLogs(serverLogs);
+        setLogsSource("public");
+      })
+      .catch(() => {
+        setLogs(local);
+        setLogsSource("local");
+      });
   }, []);
+
+  const handleClearLogs = useCallback(async () => {
+    clearLocalLogs();
+    try {
+      await clearPcMonitorLogs();
+    } catch {
+      // 公网不可达时仅清了本地
+    }
+    await refreshLogs();
+  }, [refreshLogs]);
 
   const handlePowerClick = useCallback(async () => {
     if (phase === "busy") return;
@@ -115,19 +174,20 @@ export default function PcMonitorPage() {
     setHint({ text: `${formatHintTime()} 指令发送中，一般 10 秒内返回…`, kind: "" });
     try {
       await pcMonitorPowerOn();
-      setLogs(appendLog(true, "远程开机"));
+      recordPowerResult(true, "远程开机");
       setHint({ text: `指令已下发，电脑正在启动（约 1 分钟）· ${formatHintTime()}`, kind: "ok" });
       window.setTimeout(() => void loadDevice(), 3000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setLogs(appendLog(false, `远程开机：${msg}`));
+      recordPowerResult(false, `远程开机：${msg}`);
       setHint({ text: `开机失败：${msg}`, kind: "err" });
     } finally {
       setPhase("idle");
     }
-  }, [phase, loadDevice]);
+  }, [phase, loadDevice, recordPowerResult]);
 
   const powerLabel = phase === "busy" ? "下发中" : phase === "armed" ? "确认开机？" : "开机";
+  const nameEditable = isPcMonitorComputerNameEditable();
 
   return (
     <div className="workflow-shell workflow-shell--page-scroll pc-monitor-page">
@@ -195,21 +255,49 @@ export default function PcMonitorPage() {
 
       <section className="pcm-card">
         <div className="pcm-card-head">
-          <h3>操作记录</h3>
-          <button type="button" className="pcm-mini-btn" onClick={handleClearLogs}>
-            清空
-          </button>
+          <h3>
+            操作记录
+            <span className={`pcm-badge${logsSource === "public" ? " pcm-badge--public" : ""}`}>
+              {logsSource === "public" ? "公网共享" : "本地（公网暂不可达）"}
+            </span>
+          </h3>
+          <div className="pcm-head-actions">
+            {nameEditable ? (
+              <input
+                className="pcm-name-input"
+                value={computerName}
+                placeholder="本机名称"
+                title="记录到公网操作记录里，标识是哪台电脑发起的开机"
+                aria-label="本机名称"
+                onChange={(e) => {
+                  setComputerName(e.target.value);
+                  setPcMonitorComputerName(e.target.value);
+                  computerNameRef.current = e.target.value.trim();
+                }}
+              />
+            ) : (
+              <span className="pcm-name-static">本机 {computerName}</span>
+            )}
+            <button type="button" className="pcm-mini-btn" onClick={() => void handleClearLogs()}>
+              清空
+            </button>
+          </div>
         </div>
         {logs.length === 0 ? (
-          <p className="pcm-note">暂无记录</p>
+          <p className="pcm-note">
+            {logsSource === "public" ? "暂无记录：任何电脑点开机都会记到这里" : "暂无记录"}
+          </p>
         ) : (
           <ul className="pcm-log">
             {logs.map((entry, i) => (
               <li key={`${entry.t}-${i}`}>
-                <span className="pcm-log-msg">{entry.msg}</span>
+                <span className="pcm-log-msg">
+                  {entry.msg}
+                  {entry.computer ? <span className="pcm-log-pc">{entry.computer}</span> : null}
+                </span>
                 <span className={`pcm-log-time${entry.ok ? "" : " pcm-log-time--fail"}`}>
                   {entry.ok ? "成功 " : "失败 "}
-                  {entry.t}
+                  {formatPcMonitorLogTime(entry.t)}
                 </span>
               </li>
             ))}
