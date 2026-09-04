@@ -810,7 +810,7 @@ export default function CalculationCommandsPage() {
         </>
       ) : null}
 
-      <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>两滚筒中心距计算（08B 链条表）</h2>
+      <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>两滚筒中心距计算（08B 链条）</h2>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12, flexWrap: "wrap" }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
           齿轮类型

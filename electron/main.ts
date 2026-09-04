@@ -2324,8 +2324,12 @@ async function runGitCommitAndPush(
     "if ($LASTEXITCODE -eq 0) { " +
     "  git fetch origin $branch; " +
     "  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
-    "  git rebase --autostash \"origin/$branch\"; " +
-    "  if ($LASTEXITCODE -ne 0) { $pullExit = $LASTEXITCODE; git rebase --abort 2>$null; exit $pullExit }; " +
+    // 先数提交：已是最新就不做 rebase（autostash rebase 在大仓库 + 杀软扫描下可能长时间卡顿）
+    "  $behindCount = git rev-list --count \"HEAD..origin/$branch\"; " +
+    "  if ([int]$behindCount -gt 0) { " +
+    "    git rebase --autostash \"origin/$branch\"; " +
+    "    if ($LASTEXITCODE -ne 0) { $pullExit = $LASTEXITCODE; git rebase --abort 2>$null; exit $pullExit } " +
+    "  }; " +
     "}; " +
     "git push -u origin $branch; " +
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
@@ -2367,7 +2371,7 @@ async function runGitCommitAndPush(
       success: false,
       message: stderrHead
         ? `git push 失败:${stderrHead}`
-        : err.message || "git 命令失败",
+        : `git push 进程无任何输出即退出（exitCode=${typeof err.code === "number" ? err.code : "?"}）——多半是应用重启/关闭打断了 push，请重试；若反复出现，在该电脑手动执行 git status 检查`,
       output: errOut,
       exitCode: typeof err.code === "number" ? err.code : undefined,
     };
