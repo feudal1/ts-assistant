@@ -789,11 +789,11 @@ export default function CustomBlankingBomPage() {
     }
     const matches = bomItems.filter((item) => {
       const category = item.categoryGroup.trim();
-      return (category === "外购" || category === "外购件")
-        && normalizePartName(item.partName).includes(normalizePartName("滚筒08b"));
+      return (category === "外购" || category === "外购件" || category === "其他")
+        && normalizePartName(item.partName).includes("滚筒");
     });
     if (matches.length === 0) {
-      showToast("当前零件 BOM 中没有外购且名称包含“滚筒08B”的零件");
+      showToast("当前零件 BOM 中没有类别为外购/其他且名称包含“滚筒”的零件");
       return;
     }
     const defaultDir = assemblyPath.replace(/[\\/][^\\/]+$/, "") || "E:\\my_data";
@@ -807,17 +807,37 @@ export default function CustomBlankingBomPage() {
     if (!excelPath) return;
     setBusy("roller_bom");
     try {
+      setStatus("正在收集滚筒缩略图…");
+      // 缩略图 PNG → base64（经 chat-proxy 缩略图接口；失败留空，不阻断导出）
+      const fetchThumbnailBase64 = async (partName: string, partPath?: string): Promise<string> => {
+        try {
+          const url = getAssemblyBomItemThumbnailUrl(partName, { partPath: partPath || undefined });
+          if (!url) return "";
+          const res = await fetch(url);
+          if (!res.ok) return "";
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          let binary = "";
+          const chunkSize = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunkSize) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+          }
+          return binary ? btoa(binary) : "";
+        } catch {
+          return "";
+        }
+      };
+      const rows = await Promise.all(matches.map(async (item) => ({
+        partName: item.partName,
+        partType: item.categoryGroup.trim() || "外购件",
+        dimension: item.dimension,
+        quantity: String(item.quantity),
+        sectionName: (item.sectionName ?? "").trim(),
+        thumbnailBase64: await fetchThumbnailBase64(item.partName, item.partPath || undefined),
+      })));
       const result = await api.exportRollerBom({
         excelPath,
-        rows: matches.map((item) => ({
-          partName: item.partName,
-          partType: "外购件",
-          dimension: item.dimension,
-          engineeringDrawing: "",
-          hasSlddrw: "",
-          expanded: "",
-          quantity: String(item.quantity),
-        })),
+        assemblyName: assemblyBaseName(assemblyPath),
+        rows,
       });
       setStatus(result.message || "滚筒 BOM 已导出");
       showToast(result.message || "滚筒 BOM 已导出");

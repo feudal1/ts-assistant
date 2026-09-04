@@ -3,6 +3,94 @@
     {
       "queue": [],
       "sent": [],
+      "lastCommand": null,
+      "id": "PC-20251107PUIW",
+      "name": "PC-20251107PUIW",
+      "lastSeen": 1788514187028,
+      "status": {
+        "name": "PC-20251107PUIW",
+        "platform": "win32 10.0.19045",
+        "appVersion": "1.0.0",
+        "repoRoot": "E:\\code\\code",
+        "git": {
+          "ok": true,
+          "message": "",
+          "branch": "master",
+          "commit": "f26c672",
+          "dirtyCount": 9,
+          "behind": 0,
+          "ahead": 0
+        },
+        "activity": [
+          {
+            "ts": 1788334229455,
+            "kind": "call",
+            "action": "refresh_part_bom_unit_rows",
+            "success": true
+          },
+          {
+            "ts": 1788334712940,
+            "kind": "call",
+            "action": "refresh_part_bom_unit_rows",
+            "success": true
+          },
+          {
+            "ts": 1788334750318,
+            "kind": "call",
+            "action": "ensure_part_bom_missing_thumbnails",
+            "success": true
+          },
+          {
+            "ts": 1788334960061,
+            "kind": "call",
+            "action": "refresh_part_bom_unit_rows",
+            "success": true
+          },
+          {
+            "ts": 1788334998100,
+            "kind": "call",
+            "action": "ensure_part_bom_missing_thumbnails",
+            "success": true
+          },
+          {
+            "ts": 1788503385200,
+            "kind": "call",
+            "action": "ping",
+            "success": true
+          },
+          {
+            "ts": 1788503400934,
+            "kind": "call",
+            "action": "get_bound_assembly",
+            "success": true
+          },
+          {
+            "ts": 1788503407283,
+            "kind": "call",
+            "action": "capture_active_view",
+            "success": true
+          },
+          {
+            "ts": 1788503794688,
+            "kind": "call",
+            "action": "execute_command",
+            "success": true
+          },
+          {
+            "ts": 1788504469190,
+            "kind": "call",
+            "action": "get_active_document_path",
+            "success": true
+          }
+        ],
+        "pullRunning": false,
+        "pushRunning": false,
+        "ts": 1788514187026
+      }
+    },
+    {
+      "queue": [],
+      "sent": [],
       "lastCommand": {
         "cmdId": "mtmc1e9z-9vytsg",
         "cmd": "git-pull",

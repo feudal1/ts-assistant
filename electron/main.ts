@@ -5477,7 +5477,8 @@ ipcMain.handle(
             });
             ws.addImage(imageId, {
               tl: { col: 0, row: excelRowNumber - 1 },
-              ext: { width: 88, height: 66 },
+              br: { col: 1, row: excelRowNumber },
+              editAs: "twoCell", // 图片随单元格移动且缩放（move and size with cells）
             });
             embedded++;
           } catch {
@@ -5507,6 +5508,7 @@ ipcMain.handle(
     _e,
     payload: {
       excelPath?: string;
+      assemblyName?: string;
       rows?: unknown[];
     },
   ) => {
@@ -5514,8 +5516,8 @@ ipcMain.handle(
     if (!excelPath) {
       return { success: false, message: "未选择保存路径" };
     }
-    const rows = Array.isArray(payload?.rows) ? payload.rows : [];
-    if (rows.length === 0) {
+    const rawRows = Array.isArray(payload?.rows) ? payload.rows : [];
+    if (rawRows.length === 0) {
       return { success: false, message: "没有可导出的滚筒零件" };
     }
     const outPath = excelPath.toLowerCase().endsWith(".xlsx")
@@ -5523,38 +5525,143 @@ ipcMain.handle(
       : `${excelPath}.xlsx`;
     try {
       await ensureParentDir(outPath);
+      type RollerBomRow = {
+        partName: string;
+        partType: string;
+        dimension: string;
+        quantity: string;
+        /** 所属整机分组（空 = 未分段） */
+        sectionName: string;
+        thumbnail: Buffer | null;
+      };
+      const decodeBase64Image = (raw: unknown): Buffer | null => {
+        const s = String(raw ?? "").trim();
+        if (!s) return null;
+        try {
+          const buf = Buffer.from(s, "base64");
+          return buf.length > 0 ? buf : null;
+        } catch {
+          return null;
+        }
+      };
+      const rows: RollerBomRow[] = rawRows.map((r) => {
+        const row = r as Record<string, unknown>;
+        const section = String(row.sectionName ?? "").trim();
+        return {
+          partName: String(row.partName ?? ""),
+          partType: String(row.partType ?? ""),
+          dimension: String(row.dimension ?? ""),
+          quantity: String(row.quantity ?? ""),
+          sectionName: section === "全部" ? "" : section,
+          thumbnail: decodeBase64Image(row.thumbnailBase64),
+        };
+      });
+
       const wb = new ExcelJSWorkbook();
-      const ws = wb.addWorksheet("滚筒BOM");
-      ws.columns = [
-        { header: "序号", key: "no", width: 8 },
-        { header: "零件名称", key: "partName", width: 36 },
-        { header: "零件类型", key: "partType", width: 12 },
-        { header: "展开尺寸", key: "dimension", width: 16 },
-        { header: "DWG", key: "engineeringDrawing", width: 12 },
-        { header: "SLDDRW", key: "hasSlddrw", width: 12 },
-        { header: "展开", key: "expanded", width: 12 },
-        { header: "数量", key: "quantity", width: 10 },
+      const sheet = wb.addWorksheet("滚筒BOM");
+      let embeddedThumbnails = 0;
+      // 与喷漆 BOM 同款单页结构：标题合并行 + 表头 + 整机合并分组行 + 组内零件行（缩略图第 2 列）
+      const boldCentered = {
+        font: { bold: true },
+        alignment: { vertical: "middle", horizontal: "center" as const },
+      };
+      const columns = [
+        { header: "序号", width: 8 },
+        { header: "缩略图", width: 14 },
+        { header: "零件名称", width: 36 },
+        { header: "零件类型", width: 12 },
+        { header: "展开尺寸", width: 16 },
+        { header: "数量", width: 10 },
       ];
-      const headerRow = ws.getRow(1);
-      headerRow.alignment = { vertical: "middle", horizontal: "center" };
-      headerRow.font = { bold: true };
-      for (let i = 0; i < rows.length; i++) {
-        const r = rows[i] as Record<string, unknown>;
-        ws.addRow({
-          no: i + 1,
-          partName: String(r.partName ?? ""),
-          partType: String(r.partType ?? ""),
-          dimension: String(r.dimension ?? ""),
-          engineeringDrawing: String(r.engineeringDrawing ?? ""),
-          hasSlddrw: String(r.hasSlddrw ?? ""),
-          expanded: String(r.expanded ?? ""),
-          quantity: String(r.quantity ?? ""),
-        });
+      sheet.columns = columns.map((c) => ({ header: c.header, key: c.header, width: c.width }));
+
+      // 按整机分组（保持出现顺序）；无任何整机行时整体平铺，不写分组行（与喷漆 BOM 一致）
+      const groupOrder: string[] = [];
+      const rowsByGroup = new Map<string, RollerBomRow[]>();
+      for (const r of rows) {
+        let bucket = rowsByGroup.get(r.sectionName);
+        if (!bucket) {
+          bucket = [];
+          rowsByGroup.set(r.sectionName, bucket);
+          groupOrder.push(r.sectionName);
+        }
+        bucket.push(r);
+      }
+      const hasWholeMachineGroups = groupOrder.some((g) => g !== "");
+
+      const assemblyTitle = String(payload?.assemblyName ?? "").trim();
+      let rowIdx = 0;
+      if (assemblyTitle) {
+        rowIdx++;
+        sheet.mergeCells(rowIdx, 1, rowIdx, columns.length);
+        const titleCell = sheet.getCell(rowIdx, 1);
+        titleCell.value = assemblyTitle;
+        titleCell.font = boldCentered.font;
+        titleCell.alignment = boldCentered.alignment;
+        sheet.getRow(rowIdx).height = 24;
+      }
+      rowIdx++;
+      for (let c = 0; c < columns.length; c++) {
+        const hc = sheet.getCell(rowIdx, c + 1);
+        hc.value = columns[c]!.header;
+        hc.font = boldCentered.font;
+        hc.alignment = boldCentered.alignment;
+      }
+      let serialNo = 0;
+      for (const group of groupOrder) {
+        const bucket = rowsByGroup.get(group)!;
+        if (bucket.length === 0) continue;
+        if (hasWholeMachineGroups) {
+          rowIdx++; // 分组间空行（与喷漆 BOM 一致）
+          rowIdx++;
+          sheet.mergeCells(rowIdx, 1, rowIdx, columns.length);
+          const groupCell = sheet.getCell(rowIdx, 1);
+          groupCell.value = group || "其它";
+          groupCell.font = boldCentered.font;
+          groupCell.alignment = boldCentered.alignment;
+        }
+        for (const r of bucket) {
+          rowIdx++;
+          serialNo++;
+          sheet.getRow(rowIdx).height = 56;
+          const values = [
+            serialNo,
+            "",
+            r.partName,
+            r.partType,
+            r.dimension,
+            r.quantity,
+          ];
+          for (let c = 0; c < values.length; c++) {
+            const cell = sheet.getCell(rowIdx, c + 1);
+            cell.value = values[c] as string | number;
+            cell.alignment = { vertical: "middle", horizontal: "center" };
+          }
+          if (r.thumbnail) {
+            try {
+              const imageId = wb.addImage({
+                buffer: r.thumbnail,
+                extension: "png",
+              });
+              sheet.addImage(imageId, {
+                tl: { col: 1, row: rowIdx - 1 },
+                br: { col: 2, row: rowIdx },
+                editAs: "twoCell", // 图片随单元格移动且缩放（move and size with cells）
+              });
+              embeddedThumbnails++;
+            } catch {
+              // 单行缩略图失败不影响整表
+            }
+          }
+        }
       }
       await wb.xlsx.writeFile(outPath);
+      const machineCount = groupOrder.filter((g) => g !== "").length;
       return {
         success: true,
-        message: `已导出滚筒BOM(${rows.length} 行)`,
+        message: hasWholeMachineGroups
+          ? `已导出滚筒BOM(${rows.length} 行，${machineCount} 个整机分组，${embeddedThumbnails} 张缩略图)`
+          : `已导出滚筒BOM(${rows.length} 行，${embeddedThumbnails} 张缩略图)`,
         excelPath: outPath,
       };
     } catch (e) {
@@ -5777,7 +5884,8 @@ ipcMain.handle(
             });
             ws.addImage(imageId, {
               tl: { col: 0, row: excelRowNumber - 1 },
-              ext: { width: 88, height: 66 },
+              br: { col: 1, row: excelRowNumber },
+              editAs: "twoCell", // 图片随单元格移动且缩放（move and size with cells）
             });
             embedded++;
           } catch {

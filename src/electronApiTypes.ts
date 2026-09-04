@@ -804,7 +804,18 @@ export interface ElectronApi {
   }) => Promise<AssemblyRefreshRecordQueryResult>;
   exportRollerBom: (options: {
     excelPath: string;
-    rows: { partName: string; partType: string; dimension: string; engineeringDrawing: string; hasSlddrw: string; expanded: string; quantity: string }[];
+    /** 装配体名（写首行合并标题，与喷漆 BOM 一致；空 = 不写标题行） */
+    assemblyName?: string;
+    rows: {
+      partName: string;
+      partType: string;
+      dimension: string;
+      quantity: string;
+      /** 所属整机分组（空/「全部」= 未分段）；有整机时在同一页内按整机写合并分组行（喷漆 BOM 口径） */
+      sectionName?: string;
+      /** 零件缩略图 PNG base64（空 = 无图）；主进程嵌入 Excel 缩略图列 */
+      thumbnailBase64?: string;
+    }[];
   }) => Promise<{ success: boolean; message: string; excelPath?: string }>;
   copyFile: (options: {
     sourcePath: string;

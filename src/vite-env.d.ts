@@ -14,7 +14,11 @@ declare module "exceljs" {
       imageId: number,
       range: {
         tl: { col: number; row: number };
-        ext: { width: number; height: number };
+        /** 右下角锚点（0 起）；提供时为 twoCellAnchor，图片嵌入并充满 tl~br 单元格范围 */
+        br?: { col: number; row: number };
+        /** twoCell=随单元格移动且缩放；oneCell=只随移动不缩放；absolute=不随 */
+        editAs?: "twoCell" | "oneCell" | "absolute";
+        ext?: { width: number; height: number };
       },
     ): void;
   }
