@@ -73,6 +73,14 @@ export default function BeamDimensionMapper(props: {
   const [aiMapping, setAiMapping] = useState<BeamDimensionMatchResult | null>(null);
   const [applying, setApplying] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [locatingKey, setLocatingKey] = useState<string | null>(null);
+  const [locateError, setLocateError] = useState<string | null>(null);
+  const [locatePreview, setLocatePreview] = useState<{
+    roleLabel: string;
+    fullName: string;
+    valueText: string;
+    dataUrl: string;
+  } | null>(null);
 
   const handleLoad = useCallback(async () => {
     setLoading(true);
@@ -81,6 +89,9 @@ export default function BeamDimensionMapper(props: {
     setCandidates([]);
     setSelected({});
     setAiMapping(null);
+    setLocatingKey(null);
+    setLocateError(null);
+    setLocatePreview(null);
     try {
       const res = await swBridgeRequest(
         {
@@ -128,6 +139,46 @@ export default function BeamDimensionMapper(props: {
   useEffect(() => {
     void handleLoad();
   }, [handleLoad]);
+
+  // 定位：让 SolidWorks 在图形区选中并缩放到该尺寸，并回传截图供面板预览
+  const handleLocate = useCallback(
+    async (role: (typeof ROLES)[number]) => {
+      const fullName = (selected[role.key] ?? "").trim();
+      if (!fullName) return;
+      const dim = candidates.find((c) => c.dimensionFullName === fullName);
+      setLocatingKey(role.key);
+      setLocateError(null);
+      try {
+        const res = await swBridgeRequest(
+          {
+            action: "locate_dimension",
+            documentPath,
+            dimensionFullName: fullName,
+          } as any,
+          { userInitiated: true },
+        );
+        if (!res.success) {
+          setLocateError(`定位失败：${res.message || "未知错误"}`);
+          return;
+        }
+        setLocatePreview({
+          roleLabel: role.label,
+          fullName,
+          valueText: dim
+            ? dim.valueType === "阵列数"
+              ? `${dim.valueMm.toFixed(0)} 个`
+              : `${dim.valueMm.toFixed(2)} mm`
+            : "",
+          dataUrl: typeof res.screenshotDataUrl === "string" ? res.screenshotDataUrl : "",
+        });
+      } catch (e) {
+        setLocateError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setLocatingKey(null);
+      }
+    },
+    [candidates, documentPath, selected],
+  );
 
   const saveConfirmedMapping = useCallback((mappingOverride?: Record<string, string | undefined>) => {
     const history = getMappingHistory();
@@ -288,6 +339,9 @@ export default function BeamDimensionMapper(props: {
       <div style={{ marginBottom: 8 }}>
         <strong>AI 尺寸映射</strong>
         {aiMapping ? " — 可下拉修正后应用" : ""}
+        <span style={{ marginLeft: 8, fontSize: 12, color: "#86909c" }}>
+          不确定尺寸在哪：选中尺寸后点「定位」，SolidWorks 会高亮并缩放到该尺寸，截图回显在下方
+        </span>
       </div>
       <table className="part-status-table" style={{ width: "100%", fontSize: 13, marginBottom: 8 }}>
         <thead>
@@ -297,6 +351,7 @@ export default function BeamDimensionMapper(props: {
             <th>选择尺寸</th>
             <th>当前尺寸值</th>
             <th>AI 理由</th>
+            <th>定位</th>
           </tr>
         </thead>
         <tbody>
@@ -337,11 +392,81 @@ export default function BeamDimensionMapper(props: {
                 <td style={{ maxWidth: 200, whiteSpace: "normal" }}>
                   {ai?.reason ?? "—"}
                 </td>
+                <td>
+                  <button
+                    type="button"
+                    disabled={!fullName || locatingKey === role.key}
+                    onClick={() => void handleLocate(role)}
+                    title={
+                      fullName
+                        ? `在 SolidWorks 中定位 ${fullName}`
+                        : "先选择尺寸后再定位"
+                    }
+                    style={{
+                      padding: "3px 10px",
+                      borderRadius: 4,
+                      fontSize: 12,
+                      border: "1px solid #e5e6eb",
+                      background: "#fff",
+                      cursor: fullName ? "pointer" : "not-allowed",
+                      opacity: fullName ? 1 : 0.5,
+                    }}
+                  >
+                    {locatingKey === role.key ? "定位中…" : "定位"}
+                  </button>
+                </td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      {locateError ? (
+        <div
+          className="header-panel"
+          style={{
+            marginBottom: 8,
+            fontSize: 13,
+            color: "#f53f3f",
+            borderLeft: "4px solid #f53f3f",
+            whiteSpace: "pre-wrap",
+          }}
+        >
+          {locateError}
+        </div>
+      ) : null}
+      {locatePreview ? (
+        <div
+          style={{
+            marginBottom: 8,
+            border: "1px solid #e5e6eb",
+            borderRadius: 6,
+            padding: 8,
+            background: "#fff",
+          }}
+        >
+          <div style={{ fontSize: 12, color: "#4e5969", marginBottom: 6 }}>
+            定位预览 — {locatePreview.roleLabel} → {locatePreview.fullName}
+            {locatePreview.valueText ? `（当前值 ${locatePreview.valueText}）` : ""}
+            ；SolidWorks 图形区已选中该尺寸并缩放，切到 SW 窗口可看高亮。
+          </div>
+          {locatePreview.dataUrl ? (
+            <img
+              src={locatePreview.dataUrl}
+              alt="尺寸定位截图"
+              style={{
+                maxWidth: "100%",
+                maxHeight: 360,
+                display: "block",
+                border: "1px solid #f0f1f3",
+              }}
+            />
+          ) : (
+            <div style={{ fontSize: 12, color: "#86909c" }}>
+              插件未返回截图（可在 SolidWorks 窗口直接查看高亮与缩放结果）。
+            </div>
+          )}
+        </div>
+      ) : null}
       {applyError ? (
         <div
           className="header-panel"

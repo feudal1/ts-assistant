@@ -46,6 +46,7 @@
 | `query_plugin_logs` | 查 `plugin_logs.db`（`keyword`/`search`、`recordId`、`summaryOnly`、`limit`；别名 `list_plugin_logs`）。`register_mate_annotation` 等过程日志不进对话窗口，用本动作查。 |
 | `list_assembly_mates` | 特征树配合（含零件名/实体）；`latestInsertedMateGroups` 为按组件 ID 最近插入的顶层件；`latestInserted=true` 只返回后者；可选 `limit`、`mateNames` |
 | `capture_active_view` | 截取当前图形窗口 PNG（不改视角；可选 `destinationPath`；响应 `screenshotPath`；别名 `screenshot_active_view`） |
+| `locate_dimension` | 在图形区定位尺寸：`dimensionFullName`（可选 `documentPath`/`destinationPath`）；选中该尺寸并缩放到选区（草图未显示时自动进入所属草图编辑，阵列数退化为选中所属特征），响应 `screenshotPath`/`screenshotDataUrl` 定位截图；别名 `show_dimension` |
 | `visualize_mate_faces` | 采样配合实体点云并写入历史 PNG（不改 SW 颜色；`keyword` 过滤零件名；响应 `mateFaceVisualRows` / `screenshotPath`）。**加配合前先看面是否正确。** `copy_mated` / `stagger` / `restore` 成功后也会自动存一条。 |
 | `visualize_planned_mate_faces` | 配合前拟用面预览：`mateNames`（如 `["重合158"]`）+ `replacements`（源组件短名→目标组件短名，如 `{"11齿26节-21":"11齿26节-22","滚筒08A-1-双塔-17":"滚筒08A-1-双塔-16"}`），把现有配合的引用实体映射到目标实例后采样 GLB+点云（不新增/修改配合）。replacements 值可带旗标：`@同向`=双塔另一层同方向最远端面（如 `滚筒08A-1-双塔-16@同向`）；`@就近`=换成与端面平行距离最近的替代面（默认不用，拓扑映射面即正确面）。历史 `source=planned_mate`；GLB 可用 `scripts/render-mate-face-visual.mjs` 离屏渲染成面片预览 PNG，`--combine <out.png> --labels 行1,行2 "json|零件,零件|配合名" json2` 可把多行多格合成一张四宫格对照图（如现有重合158 vs 拟用新建） |
 | `list_mate_face_visuals` | 列出配合面核对历史（`E:\my_data\mate_face_visuals`；可选 `keyword`；响应 `mateFaceVisualHistoryRows`） |
