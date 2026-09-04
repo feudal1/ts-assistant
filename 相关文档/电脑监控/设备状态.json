@@ -13,7 +13,7 @@
       },
       "id": "WIN-OMD7FBORB2F",
       "name": "WIN-OMD7FBORB2F",
-      "lastSeen": 1788498355371,
+      "lastSeen": 1788498386330,
       "status": {
         "name": "WIN-OMD7FBORB2F",
         "platform": "win32 10.0.26200",
@@ -92,7 +92,7 @@
         ],
         "pullRunning": false,
         "pushRunning": false,
-        "ts": 1788498355366
+        "ts": 1788498386327
       }
     }
   ]
