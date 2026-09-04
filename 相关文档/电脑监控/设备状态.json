@@ -13,7 +13,7 @@
       },
       "id": "WIN-OMD7FBORB2F",
       "name": "WIN-OMD7FBORB2F",
-      "lastSeen": 1788493689579,
+      "lastSeen": 1788498355371,
       "status": {
         "name": "WIN-OMD7FBORB2F",
         "platform": "win32 10.0.26200",
@@ -23,8 +23,8 @@
           "ok": true,
           "message": "",
           "branch": "master",
-          "commit": "c09ff78",
-          "dirtyCount": 4,
+          "commit": "670d4cc",
+          "dirtyCount": 2,
           "behind": 0,
           "ahead": 0
         },
@@ -92,7 +92,7 @@
         ],
         "pullRunning": false,
         "pushRunning": false,
-        "ts": 1788493689576
+        "ts": 1788498355366
       }
     }
   ]

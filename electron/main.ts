@@ -2271,10 +2271,6 @@ function normalizeGitCommitMessage(raw: unknown): string {
   return trimmed.length > 0 ? trimmed : "a";
 }
 
-function escapePowerShellSingleQuoted(value: string): string {
-  return value.replace(/'/g, "''");
-}
-
 async function runGitCommitAndPush(
   repoRoot: string,
   commitMessage?: string | null,
@@ -2298,83 +2294,151 @@ async function runGitCommitAndPush(
   // `git rebase origin/$branch` 只看远程跟踪分支,不受 FETCH_HEAD 污染。
   // `--autostash` 兜底工作区残留的未暂存改动(如 skip-worktree 文件)。
   // 仅当远端已存在同名分支时才 fetch/rebase,首次 push 新分支时跳过。
+  // 2026-09-04 起不再经 powershell.exe 包装：PS 进程在应用重启窗口期会以
+  // exitCode -1 无输出告终（连带被杀/初始化失败），且失败时 git 的报错全部丢失。
+  // 改为与 runGitPull 同款的直接逐步调用，每步带超时，stderr 全程可捕获。
   const message = normalizeGitCommitMessage(commitMessage);
-  const messageLiteral = `'${escapePowerShellSingleQuoted(message)}'`;
-  const ps =
-    "$branch = ([string](git symbolic-ref --quiet --short HEAD | Select-Object -First 1)).Trim(); " +
-    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
-    "if ([string]::IsNullOrWhiteSpace($branch)) { Write-Error '当前不在任何 git 分支上（可能处于分离 HEAD 状态）'; exit 1 }; " +
-    "git add -A .; " +
-    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
-    // 探测:既要判断 staged 改动,也要判断未推送的本地 commit,任一存在就继续
-    "$hasStaged = $false; " +
-    "git diff --cached --quiet; " +
-    "if ($LASTEXITCODE -eq 1) { $hasStaged = $true } " +
-    "elseif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
-    "$hasUnpushed = $false; " +
-    "$branchStatus = git status --porcelain --branch; " +
-    "if ($branchStatus -match '\\[ahead [0-9]+') { $hasUnpushed = $true }; " +
-    "if (-not $hasStaged -and -not $hasUnpushed) { Write-Output 'NO_CHANGES_TO_PUSH'; exit 0 }; " +
-    // 只有在有 staged 改动时才 commit,避免尝试空提交
-    "if ($hasStaged) { " +
-    `  git commit -m ${messageLiteral}; ` +
-    "  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } " +
-    "}; " +
-    "git ls-remote --exit-code origin \"refs/heads/$branch\" > $null 2>&1; " +
-    "if ($LASTEXITCODE -eq 0) { " +
-    "  git fetch origin $branch; " +
-    "  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; " +
-    // 先数提交：已是最新就不做 rebase（autostash rebase 在大仓库 + 杀软扫描下可能长时间卡顿）
-    "  $behindCount = git rev-list --count \"HEAD..origin/$branch\"; " +
-    "  if ([int]$behindCount -gt 0) { " +
-    "    git rebase --autostash \"origin/$branch\"; " +
-    "    if ($LASTEXITCODE -ne 0) { $pullExit = $LASTEXITCODE; git rebase --abort 2>$null; exit $pullExit } " +
-    "  }; " +
-    "}; " +
-    "git push -u origin $branch; " +
-    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }";
-  try {
-    const { stdout, stderr } = await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-Command", ps],
-      {
+  const outputParts: string[] = [];
+  const runGit = async (
+    args: string[],
+    timeoutMs = 300_000,
+  ): Promise<{
+    ok: boolean;
+    stdout: string;
+    stderr: string;
+    code?: number | string;
+  }> => {
+    try {
+      const result = await execFileAsync("git", args, {
         cwd: repoRoot,
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
-      },
-    );
-    const out = joinOutput(stdout, stderr) || undefined;
-    const noChanges = (out ?? "").includes("NO_CHANGES_TO_PUSH");
-    return {
-      success: true,
-      message: noChanges ? "工作区干净,无需 push" : "git add / commit / pull --rebase / push 已完成",
-      output: out,
-    };
-  } catch (e) {
-    const err = e as NodeJS.ErrnoException & {
-      stdout?: string | Buffer;
-      stderr?: string | Buffer;
-      code?: number | string;
-    };
-    const errOut = joinOutput(err.stdout, err.stderr) || undefined;
-    // 把 git 自己的 stderr 关键行摘进 message,不然前端只看到 Node 的
-    // "Command failed: powershell.exe ..." 这种没用的提示
-    const stderrHead = errOut
-      ? errOut
+        encoding: "utf8",
+        timeout: timeoutMs,
+      });
+      return {
+        ok: true,
+        stdout: String(result.stdout ?? ""),
+        stderr: String(result.stderr ?? ""),
+      };
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException & {
+        stdout?: string | Buffer;
+        stderr?: string | Buffer;
+        code?: number | string;
+      };
+      return {
+        ok: false,
+        stdout: err.stdout == null ? "" : String(err.stdout),
+        stderr: err.stderr == null ? "" : String(err.stderr),
+        code: err.code,
+      };
+    }
+  };
+  const fail = (
+    step: string,
+    r: { stdout: string; stderr: string; code?: number | string },
+  ): ShellRunResult => {
+    const detail = [r.stderr, r.stdout]
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .join("\n");
+    const head = detail
+      ? detail
           .split(/\r?\n/)
-          .map((s) => s.trim())
           .filter(Boolean)
           .slice(-3)
           .join(" | ")
-      : "";
+      : `${step} 失败`;
     return {
       success: false,
-      message: stderrHead
-        ? `git push 失败:${stderrHead}`
-        : `git push 进程无任何输出即退出（exitCode=${typeof err.code === "number" ? err.code : "?"}）——多半是应用重启/关闭打断了 push，请重试；若反复出现，在该电脑手动执行 git status 检查`,
-      output: errOut,
-      exitCode: typeof err.code === "number" ? err.code : undefined,
+      message: `git push 失败：${head}`,
+      output: [...outputParts, detail].filter(Boolean).join("\n") || undefined,
+      exitCode: typeof r.code === "number" ? r.code : undefined,
     };
+  };
+
+  // 1) 当前分支
+  const branchResult = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], 15_000);
+  const branch = branchResult.stdout.trim();
+  if (!branchResult.ok || !branch) {
+    return {
+      success: false,
+      message: "git push 失败：当前不在任何 git 分支上（可能处于分离 HEAD 状态）",
+    };
+  }
+  // 2) add -A .（带点：先按 .gitignore 排除再扫描，避免扫到被排除目录时报错）
+  const addResult = await runGit(["add", "-A", "."]);
+  if (!addResult.ok) return fail("git add", addResult);
+  outputParts.push(
+    ...[addResult.stdout, addResult.stderr].map((s) => s.trim()).filter(Boolean),
+  );
+  // 3) 既要判断 staged 改动，也要判断未推送的本地 commit，任一存在才继续
+  //    （diff --cached --quiet 退出码 1 = 有暂存，属预期分支）
+  const diffCached = await runGit(["diff", "--cached", "--quiet"], 60_000);
+  const hasStaged = !diffCached.ok && diffCached.code === 1;
+  if (!diffCached.ok && diffCached.code !== 1) {
+    return fail("git diff --cached", diffCached);
+  }
+  const statusResult = await runGit(["status", "--porcelain", "--branch"], 60_000);
+  const hasUnpushed = /\[ahead \d+\]/.test(statusResult.stdout);
+  if (!hasStaged && !hasUnpushed) {
+    return { success: true, message: "工作区干净,无需 push", output: "NO_CHANGES_TO_PUSH" };
+  }
+  // 4) commit
+  if (hasStaged) {
+    const commitResult = await runGit(["commit", "-m", message]);
+    if (!commitResult.ok) return fail("git commit", commitResult);
+    outputParts.push(
+      ...[commitResult.stdout, commitResult.stderr]
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+  }
+  // 5) 远端已有该分支时先 fetch；落后才 rebase --autostash（保留本地提交）。
+  //    不用 git pull --rebase：FETCH_HEAD 会被 IDE 后台 fetch 并发写入，偶发
+  //    "Cannot rebase onto multiple branches"；origin/$branch 不受影响。
+  //    已是最新时跳过 rebase（autostash rebase 在大仓库 + 杀软扫描下可能卡顿）。
+  const lsRemote = await runGit(
+    ["ls-remote", "--exit-code", "origin", `refs/heads/${branch}`],
+    60_000,
+  );
+  if (lsRemote.ok) {
+    const fetchResult = await runGit(["fetch", "origin", branch]);
+    if (!fetchResult.ok) return fail("git fetch", fetchResult);
+    outputParts.push(
+      ...[fetchResult.stdout, fetchResult.stderr]
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    const behindResult = await runGit(
+      ["rev-list", "--count", `HEAD..origin/${branch}`],
+      60_000,
+    );
+    const behind = Number.parseInt(behindResult.stdout.trim(), 10);
+    if (behindResult.ok && Number.isFinite(behind) && behind > 0) {
+      const rebaseResult = await runGit(["rebase", "--autostash", `origin/${branch}`]);
+      if (!rebaseResult.ok) {
+        await runGit(["rebase", "--abort"], 30_000);
+        return fail(`git rebase（落后 ${behind} 个提交）`, rebaseResult);
+      }
+      outputParts.push(
+        ...[rebaseResult.stdout, rebaseResult.stderr]
+          .map((s) => s.trim())
+          .filter(Boolean),
+      );
+    }
+  }
+  // 6) push
+  const pushResult = await runGit(["push", "-u", "origin", branch]);
+  if (!pushResult.ok) return fail("git push", pushResult);
+  outputParts.push(
+    ...[pushResult.stdout, pushResult.stderr].map((s) => s.trim()).filter(Boolean),
+  );
+  return {
+    success: true,
+    message: "git add / commit / pull --rebase / push 已完成",
+    output: outputParts.join("\n") || undefined,
   }
 }
 
