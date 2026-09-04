@@ -321,6 +321,24 @@ export type SwCommandBridgeResult = {
   needsConfirmation?: boolean;
   /** copy_mated_component_adjacent：装配计划逐行说明 */
   assemblyPlanLines?: string[];
+  /** export_dimension_visual：模型 GLB 缓存路径（尺寸标注几何与其同一模型坐标系） */
+  dimensionVisualGlbPath?: string;
+  /** export_dimension_visual：逐尺寸可视化几何行（画线/画点/画区域，模型空间米） */
+  dimensionVisualRows?: Array<{
+    dimensionFullName: string;
+    label: string;
+    colorHex: string;
+    valueText: string;
+    featureName: string;
+    matchLevel: string;
+    geometryType: string;
+    lines?: number[][];
+    points?: number[][];
+    labelAnchor?: number[];
+    regionVertices?: number[][];
+    regionIndices?: number[];
+    error?: string;
+  }>;
   mateFaceVisualPreviews?: Array<{
     mateName: string;
     mateType: string;
@@ -442,6 +460,70 @@ export type GitBehindStatus = {
 };
 
 export type CodeSyncRole = "source" | "copy";
+
+// ---------------------------------------------------------------------------
+// 「电脑状态」fleet：每台运行工作项目助手的电脑定时上报心跳（名称 + git 版本 +
+// 最近执行的命令），chat-proxy 集中登记；页面可远程下发 git pull 命令。
+// ---------------------------------------------------------------------------
+
+/** 本机最近一条 AI 工作流命令/事件（来自 my_data/ai_workflow_runs/calls.jsonl 尾部） */
+export type FleetActivityEntry = {
+  ts: number;
+  kind?: "call" | "event";
+  /** kind=call：SolidWorks 桥 action 名 */
+  action?: string;
+  /** kind=event：start / ai / end / note */
+  event?: string;
+  wfNum?: number;
+  wfStep?: string;
+  success?: boolean;
+  note?: string;
+};
+
+/** 本机 git 版本快照（behind/ahead 为缓存值，最多落后约 3 分钟） */
+export type FleetGitSnapshot = {
+  ok: boolean;
+  message: string;
+  branch: string;
+  commit: string;
+  /** 未提交修改文件数（不含 untracked） */
+  dirtyCount: number;
+  behind: number;
+  ahead: number;
+};
+
+/** 一次心跳携带的本机完整状态 */
+export type FleetHeartbeatStatus = {
+  /** 电脑名称（Windows 系统计算机名），同时作为机器唯一 id */
+  name: string;
+  platform: string;
+  appVersion: string;
+  repoRoot: string;
+  git: FleetGitSnapshot;
+  /** 最近执行的命令（旧→新，最多 10 条） */
+  activity: FleetActivityEntry[];
+  pullRunning: boolean;
+  pushRunning: boolean;
+  ts: number;
+};
+
+/** chat-proxy 下发给本机的远程命令 */
+export type FleetCommand = {
+  cmdId: string;
+  /** 目前仅支持 "git-pull" */
+  cmd: string;
+  requestedAt: number;
+};
+
+/** 本机执行完远程命令后的回报 */
+export type FleetCommandResult = {
+  cmdId: string;
+  cmd: string;
+  ok: boolean;
+  message: string;
+  output?: string;
+  finishedAt: number;
+};
 
 export type CodeSyncConfig = {
   role: CodeSyncRole;
@@ -828,6 +910,10 @@ export interface ElectronApi {
   triggerGitPullNow: () => Promise<ShellRunResult>;
   /** 代码落后检测：fetch 远程后比较 HEAD 与 origin/当前分支（打开应用时用于头部提示） */
   getGitBehindStatus: () => Promise<GitBehindStatus>;
+  /** 「电脑状态」：采集本机心跳状态（电脑名 + git 快照 + 最近执行的命令） */
+  collectFleetHeartbeat: () => Promise<FleetHeartbeatStatus>;
+  /** 「电脑状态」：执行 chat-proxy 下发的远程命令（目前仅 git-pull） */
+  fleetExecuteCommand: (command: FleetCommand) => Promise<FleetCommandResult>;
   /** 订阅落后检测结果变化（pull / push 完成后主进程主动重新检测并广播） */
   onGitBehindChanged: (
     listener: (status: GitBehindStatus) => void,

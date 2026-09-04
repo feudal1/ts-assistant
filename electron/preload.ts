@@ -232,6 +232,9 @@ const api: ElectronApi = {
   cancelSystemShutdown: () => ipcRenderer.invoke("system:shutdown-cancel"),
   triggerGitPullNow: () => ipcRenderer.invoke("git-pull:trigger-now"),
   getGitBehindStatus: () => ipcRenderer.invoke("git-behind:check"),
+  collectFleetHeartbeat: () => ipcRenderer.invoke("fleet:collect-heartbeat"),
+  fleetExecuteCommand: (command) =>
+    ipcRenderer.invoke("fleet:execute-command", command),
   onGitBehindChanged: (listener) => {
     const handler = (_event: unknown, payload: unknown) => {
       listener(

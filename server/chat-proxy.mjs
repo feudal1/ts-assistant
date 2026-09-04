@@ -347,7 +347,8 @@ async function runBuildWebNow() {
   return buildWebInFlight;
 }
 
-/** 远程 git pull：fetch + rebase origin/<branch>（避开 FETCH_HEAD 与 IDE 后台 fetch 抢写）。 */
+/** 远程 git pull：fetch 后先数提交——已是最新 / 纯快进不碰工作区（绕开 autostash
+ * rebase 在大仓库 + 杀软扫描下的卡顿）；分叉时才 rebase --autostash 保留本地提交。 */
 async function runGitPullNow() {
   const gitRoot = await gitStdout(["rev-parse", "--show-toplevel"], PROJECT_ROOT);
   if (!gitRoot) {
@@ -362,27 +363,117 @@ async function runGitPullNow() {
   if (!branch) {
     throw new Error(`仓库 ${gitRoot} 当前不在任何分支上（可能处于分离 HEAD）`);
   }
+  // 前置自检：上次 pull 被硬杀可能留下变基残留。「真变基中」直接报错；
+  // 只剩 autostash 残留则自动恢复（改动已在工作区则丢弃冗余 stash）。
+  const rebaseMergeDir = path.join(gitRoot, ".git", "rebase-merge");
+  const rebaseApplyDir = path.join(gitRoot, ".git", "rebase-apply");
+  if (existsSync(path.join(rebaseMergeDir, "head-name")) || existsSync(path.join(rebaseApplyDir, "applying"))) {
+    throw new Error("仓库处于未完成的变基状态（上一次操作可能被中断），请执行 git rebase --continue 或 --abort 后重试");
+  }
+  const autostashFile = path.join(rebaseMergeDir, "autostash");
+  if (existsSync(autostashFile)) {
+    const stashSha = readFileSync(autostashFile, "utf8").trim();
+    try {
+      await execFileAsync("git", ["rebase", "--quit"], { ...GIT_PULL_OPTS, cwd: gitRoot });
+      if (stashSha) {
+        try {
+          await execFileAsync("git", ["stash", "apply", stashSha], { ...GIT_PULL_OPTS, cwd: gitRoot });
+          await execFileAsync("git", ["stash", "drop"], { ...GIT_PULL_OPTS, cwd: gitRoot });
+        } catch {
+          // apply 失败：改动可能已弹回工作区（被杀在弹回后、清理前）——工作区不空即安全
+          const dirty = await gitStdout(["status", "--porcelain", "--untracked-files=no"], gitRoot);
+          if (dirty) {
+            await execFileAsync("git", ["stash", "drop"], { ...GIT_PULL_OPTS, cwd: gitRoot });
+          } else {
+            throw new Error(`发现被中断的变基残留（autostash=${stashSha.slice(0, 8)}）且自动恢复失败，请检查 git stash list 后重试`);
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("autostash=")) throw err;
+      if (err instanceof Error && err.message.includes("变基残留")) throw err;
+      throw new Error(`清理变基残留失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   try {
     const fetch = await execFileAsync("git", ["fetch", "origin", branch], {
       ...GIT_PULL_OPTS,
       cwd: gitRoot,
     });
-    let rebase;
-    try {
-      rebase = await execFileAsync("git", ["rebase", "--autostash", `origin/${branch}`], {
-        ...GIT_PULL_OPTS,
-        cwd: gitRoot,
-      });
-    } catch (rebaseErr) {
-      try {
-        await execFileAsync("git", ["rebase", "--abort"], { ...GIT_PULL_OPTS, cwd: gitRoot });
-      } catch {
-        // ignore abort failure
-      }
-      throw rebaseErr;
+    const behindStdout = await gitStdout(["rev-list", "--count", `HEAD..origin/${branch}`], gitRoot);
+    const aheadStdout = await gitStdout(["rev-list", "--count", `origin/${branch}..HEAD`], gitRoot);
+    const behind = Number.parseInt(behindStdout, 10);
+    const ahead = Number.parseInt(aheadStdout, 10);
+    let output = [fetch.stdout, fetch.stderr].filter(Boolean).join("\n").trim();
+    if (Number.isFinite(behind) && Number.isFinite(ahead) && behind === 0) {
+      gitCodeVersionCache = { at: 0, value: null };
+      return {
+        ok: true,
+        success: true,
+        branch,
+        gitRoot,
+        message: ahead > 0
+          ? `git pull 已完成（${branch}，已是最新；本地有 ${ahead} 个未推送提交）`
+          : `git pull 已完成（${branch}，已是最新）`,
+        output: output || undefined,
+      };
     }
+    if (Number.isFinite(behind) && Number.isFinite(ahead) && ahead === 0) {
+      // 纯快进：工作区干净直接 ff；有未提交修改则显式 stash push/pop 包裹
+      const dirty = await gitStdout(["status", "--porcelain", "--untracked-files=no"], gitRoot);
+      let stashed = false;
+      if (dirty) {
+        await execFileAsync("git", ["stash", "push", "-m", "fleet pull autostash", "--"], {
+          ...GIT_PULL_OPTS,
+          cwd: gitRoot,
+        });
+        stashed = true;
+      }
+      try {
+        const merge = await execFileAsync("git", ["merge", "--ff-only", `origin/${branch}`], {
+          ...GIT_PULL_OPTS,
+          cwd: gitRoot,
+        });
+        output = [output, merge.stdout, merge.stderr].filter(Boolean).join("\n").trim();
+      } catch (mergeErr) {
+        if (stashed) {
+          await execFileAsync("git", ["stash", "pop"], { ...GIT_PULL_OPTS, cwd: gitRoot }).catch(() => {});
+        }
+        throw mergeErr;
+      }
+      if (stashed) {
+        try {
+          const pop = await execFileAsync("git", ["stash", "pop"], { ...GIT_PULL_OPTS, cwd: gitRoot });
+          output = [output, pop.stdout, pop.stderr].filter(Boolean).join("\n").trim();
+        } catch (popErr) {
+          gitCodeVersionCache = { at: 0, value: null };
+          return {
+            ok: true,
+            success: true,
+            branch,
+            gitRoot,
+            message: `git pull 已完成（${branch}），但本地修改恢复失败：修改保留在 stash 里，请执行 git stash pop`,
+            output: output || undefined,
+          };
+        }
+      }
+      gitCodeVersionCache = { at: 0, value: null };
+      return {
+        ok: true,
+        success: true,
+        branch,
+        gitRoot,
+        message: `git pull 已完成（${branch}，快进 ${behind} 个提交）`,
+        output: output || undefined,
+      };
+    }
+    // 本地有未推送提交（或计数失败）→ autostash rebase 保留本地提交
+    const rebase = await execFileAsync("git", ["rebase", "--autostash", `origin/${branch}`], {
+      ...GIT_PULL_OPTS,
+      cwd: gitRoot,
+    });
     gitCodeVersionCache = { at: 0, value: null };
-    const output = [fetch.stdout, fetch.stderr, rebase.stdout, rebase.stderr]
+    const allOutput = [output, rebase.stdout, rebase.stderr]
       .filter(Boolean)
       .join("\n")
       .trim();
@@ -392,10 +483,23 @@ async function runGitPullNow() {
       branch,
       gitRoot,
       message: `git pull 已完成（${branch}）`,
-      output: output || undefined,
+      output: allOutput || undefined,
     };
   } catch (e) {
     const err = e;
+    try {
+      const abort = await execFileAsync("git", ["rebase", "--abort"], { ...GIT_PULL_OPTS, cwd: gitRoot });
+      return {
+        ok: false,
+        success: false,
+        message: `git pull 失败（已执行 rebase --abort 恢复工作区）：${[err.stderr, err.stdout, err.message].map((x) => (x == null ? "" : String(x).trim())).filter(Boolean).pop() || "未知错误"}`,
+        output: [abort.stdout, abort.stderr].filter(Boolean).join("\n") || undefined,
+      };
+    } catch {
+      try {
+        await execFileAsync("git", ["rebase", "--quit"], { ...GIT_PULL_OPTS, cwd: gitRoot });
+      } catch {}
+    }
     const detail = [err.stderr, err.stdout, err.message]
       .map((x) => (x == null ? "" : String(x).trim()))
       .filter(Boolean)
@@ -460,6 +564,8 @@ const CHAT_HISTORY_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计�
 /** 电脑监控「操作记录」：经隧道后所有电脑（公网网页端 / 各台 Electron）共享读写 */
 const PC_MONITOR_LOGS_PATH = path.resolve(process.cwd(), "相关文档/电脑监控/操作记录.json");
 const PC_MONITOR_LOGS_LIMIT = 200;
+/** 「电脑状态」设备注册表：各台 Electron 助手心跳登记（在线/git 版本/最近命令）+ 待下发命令 */
+const FLEET_MACHINES_PATH = path.resolve(process.cwd(), "相关文档/电脑监控/设备状态.json");
 /** SolidWorks 插件工具栏点击经 HTTP 入队，供前端定时与桥接调用合并上报 AI */
 const SW_TOOLBAR_QUEUE_PATH = path.resolve(
   process.cwd(),
@@ -995,6 +1101,73 @@ async function writePcMonitorLogs(logs) {
     `${JSON.stringify({ logs }, null, 2)}\n`,
     "utf8",
   );
+}
+
+// ---------------------------------------------------------------------------
+// 「电脑状态」fleet：各台 Electron 助手心跳登记 + 远程命令（git pull）下发队列。
+// 内存 Map + 落盘 相关文档/电脑监控/设备状态.json，chat-proxy 重启不丢「最后在线」。
+// 命令靠心跳捎带下发（客户端主动拉），机器在 NAT/隧道后也收得到。
+// ---------------------------------------------------------------------------
+const FLEET_ONLINE_WINDOW_MS = 60_000;
+const FLEET_CMD_EXPIRE_MS = 5 * 60_000;
+/** 已下发超过 90s（约 4 次心跳）仍无回报 → 视为丢失（窗口中途被销毁/回报失败），重新投递 */
+const FLEET_CMD_RESEND_MS = 90_000;
+const FLEET_CMD_QUEUE_CAP = 5;
+const fleetMachines = new Map();
+let fleetPersistTimer = null;
+
+function fleetStr(v, max) {
+  return typeof v === "string" ? v.trim().slice(0, max) : "";
+}
+
+async function loadFleetMachines() {
+  try {
+    const raw = await fs.readFile(FLEET_MACHINES_PATH, "utf8");
+    const o = raw ? JSON.parse(raw) : {};
+    if (Array.isArray(o.machines)) {
+      for (const m of o.machines) {
+        if (m && typeof m.id === "string" && m.id && !fleetMachines.has(m.id)) {
+          fleetMachines.set(m.id, { queue: [], sent: [], lastCommand: null, ...m });
+        }
+      }
+    }
+  } catch {
+    // 文件不存在或损坏 → 空表起步
+  }
+}
+
+function schedulePersistFleetMachines() {
+  if (fleetPersistTimer) return;
+  fleetPersistTimer = setTimeout(() => {
+    fleetPersistTimer = null;
+    const machines = [...fleetMachines.values()].sort((a, b) => b.lastSeen - a.lastSeen);
+    fs.mkdir(path.dirname(FLEET_MACHINES_PATH), { recursive: true })
+      .then(() =>
+        fs.writeFile(FLEET_MACHINES_PATH, `${JSON.stringify({ machines }, null, 2)}\n`, "utf8"),
+      )
+      .catch(() => {});
+  }, 500);
+}
+
+function fleetPruneCommands(machine, now) {
+  machine.queue = (machine.queue || []).filter(
+    (c) => now - (c.requestedAt || 0) < FLEET_CMD_EXPIRE_MS,
+  );
+  const alive = [];
+  const resend = [];
+  for (const c of machine.sent || []) {
+    if (now - (c.sentAt || 0) >= FLEET_CMD_EXPIRE_MS) continue;
+    // 超时无回报的命令重新入队（pull 幂等，重复执行无害）；cmdId 不变，迟到回报仍可对上
+    if (now - (c.sentAt || 0) >= FLEET_CMD_RESEND_MS) {
+      resend.push({ cmdId: c.cmdId, cmd: c.cmd, requestedAt: c.requestedAt });
+    } else {
+      alive.push(c);
+    }
+  }
+  machine.sent = alive;
+  if (resend.length) {
+    machine.queue = [...(machine.queue || []), ...resend].slice(-FLEET_CMD_QUEUE_CAP);
+  }
 }
 
 async function readToolbarQueueNames() {
@@ -5017,7 +5190,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull", "/api/build-web"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull", "/api/build-web", "/api/fleet/heartbeat", "/api/fleet/machines", "/api/fleet/command"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -5495,6 +5668,124 @@ const server = createServer(async (req, res) => {
   }
 
   const pathname = String(req.url || "").split(/[?#]/)[0];
+
+  // ----------------------- 「电脑状态」fleet -------------------------------
+  // 心跳：客户端登记本机状态并顺路取走远程命令；回报结果可捎在同一路径。
+  if (req.method === "POST" && pathname === "/api/fleet/heartbeat") {
+    try {
+      const body = await readJsonBody(req);
+      const id = fleetStr(body?.id, 80);
+      if (!id) {
+        json(res, 400, { ok: false, message: "缺少机器 id" });
+        return;
+      }
+      const now = Date.now();
+      let machine = fleetMachines.get(id);
+      if (!machine) {
+        machine = { id, name: id, lastSeen: 0, status: null, queue: [], sent: [], lastCommand: null };
+        fleetMachines.set(id, machine);
+      }
+      machine.name = fleetStr(body?.status?.name, 80) || machine.name || id;
+      machine.lastSeen = now;
+      machine.status = body?.status && typeof body.status === "object" ? body.status : null;
+      // 执行回报：按 cmdId 记录最近一次远程命令结果
+      const result = body?.result;
+      if (result && typeof result.cmdId === "string" && result.cmdId) {
+        machine.sent = (machine.sent || []).filter((c) => c.cmdId !== result.cmdId);
+        machine.lastCommand = {
+          cmdId: fleetStr(result.cmdId, 80),
+          cmd: fleetStr(result.cmd, 40) || "git-pull",
+          ok: result.ok === true,
+          message: fleetStr(result.message, 500),
+          output: fleetStr(result.output, 2000) || undefined,
+          finishedAt: Number(result.finishedAt) || now,
+        };
+      }
+      fleetPruneCommands(machine, now);
+      // 取走待下发命令（本次响应带回；标记 sent 等回报，超时未回报自动过期）
+      const commands = machine.queue;
+      if (commands.length) {
+        machine.queue = [];
+        machine.sent = [
+          ...(machine.sent || []),
+          ...commands.map((c) => ({ ...c, sentAt: now })),
+        ];
+      }
+      schedulePersistFleetMachines();
+      json(res, 200, { ok: true, commands });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  // 列表：电脑名 / 在线 / git 版本 / 最近命令 / 最近一次远程命令结果
+  if (req.method === "GET" && pathname === "/api/fleet/machines") {
+    const now = Date.now();
+    const machines = [...fleetMachines.values()]
+      .map((m) => ({
+        id: m.id,
+        name: m.name || m.id,
+        online: now - m.lastSeen < FLEET_ONLINE_WINDOW_MS,
+        lastSeen: m.lastSeen,
+        pendingCommands: (m.queue || []).length + (m.sent || []).length,
+        lastCommand: m.lastCommand || null,
+        status: m.status || null,
+      }))
+      .sort((a, b) => b.lastSeen - a.lastSeen);
+    json(res, 200, { ok: true, now, machines });
+    return;
+  }
+
+  // 下发命令：目前仅 git-pull。命令入队，等目标电脑下次心跳取走执行。
+  if (req.method === "POST" && pathname === "/api/fleet/command") {
+    try {
+      const body = await readJsonBody(req);
+      const id = fleetStr(body?.id, 80);
+      const cmd = fleetStr(body?.cmd, 40) || "git-pull";
+      if (!id) {
+        json(res, 400, { ok: false, message: "缺少机器 id" });
+        return;
+      }
+      const machine = fleetMachines.get(id);
+      if (!machine) {
+        json(res, 404, { ok: false, message: `未知电脑 ${id}（等它上线一次后再试）` });
+        return;
+      }
+      const now = Date.now();
+      fleetPruneCommands(machine, now);
+      const pending = [
+        ...(machine.queue || []),
+        ...(machine.sent || []),
+      ];
+      if (pending.some((c) => c.cmd === cmd)) {
+        json(res, 200, {
+          ok: true,
+          queued: false,
+          message: "该电脑已有同类命令在等待执行，忽略重复下发。",
+        });
+        return;
+      }
+      const entry = {
+        cmdId: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        cmd,
+        requestedAt: now,
+      };
+      machine.queue = [...(machine.queue || []), entry].slice(-FLEET_CMD_QUEUE_CAP);
+      schedulePersistFleetMachines();
+      json(res, 202, {
+        ok: true,
+        queued: true,
+        cmdId: entry.cmdId,
+        message: "命令已排队，等待该电脑心跳取走（约 20 秒内），结果稍后回显在该行。",
+      });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  // -------------------------------------------------------------------------
+
   if (req.method === "GET" && pathname === "/api/part-drawing-dimensions") {
     try {
       const u = new URL(req.url || "", "http://127.0.0.1");
@@ -7113,6 +7404,9 @@ const server = createServer(async (req, res) => {
     text(res, 500, err instanceof Error ? err.message : String(err));
   }
 });
+
+// 「电脑状态」注册表：先读盘再监听，重启后仍显示各电脑最后在线时间
+void loadFleetMachines();
 
 server.listen(PORT, HOST, () => {
   const lan = listLanIpv4Addresses();

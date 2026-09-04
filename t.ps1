@@ -17,6 +17,71 @@ if (-not $script:Root) {
 
 Set-Location -LiteralPath $script:Root
 
+# ----------------------------------------------------------------------------
+# 自动更新：启动前 git fetch + rebase --autostash origin/<branch>。
+# 未提交修改自动 stash 并恢复；本地已有提交会被变基到远端之上，不丢。
+# 离线/冲突/超时都不阻塞启动：警告后继续用本地代码。
+# ----------------------------------------------------------------------------
+function Invoke-GitWithTimeout {
+    param([string[]]$GitArgs, [int]$TimeoutSec = 90)
+    $outFile = [IO.Path]::GetTempFileName()
+    $errFile = [IO.Path]::GetTempFileName()
+    try {
+        $proc = Start-Process -FilePath "git" -ArgumentList $GitArgs `
+            -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+            try { $proc.Kill() } catch {}
+            return @{ ok = $false; detail = "git 超时（>${TimeoutSec}s）" }
+        }
+        # 超时版 WaitForExit 成功后补一次无参等待，确保 ExitCode / 输出句柄就绪
+        $proc.WaitForExit() | Out-Null
+        $detail = ((Get-Content -LiteralPath $outFile -Raw -ErrorAction SilentlyContinue) + " " +
+                   (Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue)).Trim()
+        return @{ ok = ($proc.ExitCode -eq 0); detail = $detail }
+    } finally {
+        Remove-Item -LiteralPath $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+try {
+    $gitRoot = (git rev-parse --show-toplevel 2>$null | Select-Object -First 1).ToString().Trim()
+    if ($LASTEXITCODE -eq 0 -and $gitRoot) {
+        $autoBranch = (git branch --show-current 2>$null | Select-Object -First 1).ToString().Trim()
+        $hasOriginBranch = $false
+        if ($autoBranch) {
+            git rev-parse --verify --quiet "origin/$autoBranch" *> $null
+            $hasOriginBranch = ($LASTEXITCODE -eq 0)
+        }
+        if ($autoBranch -and $hasOriginBranch) {
+            $beforeCommit = (git rev-parse --short HEAD 2>$null | Select-Object -First 1).ToString().Trim()
+            Write-Host "自动 git pull（$autoBranch）..." -ForegroundColor Cyan
+            $fetchResult = Invoke-GitWithTimeout -GitArgs @("fetch", "origin", $autoBranch) -TimeoutSec 90
+            if ($fetchResult.ok) {
+                $rebaseResult = Invoke-GitWithTimeout -GitArgs @("rebase", "--autostash", "origin/$autoBranch") -TimeoutSec 120
+                if ($rebaseResult.ok) {
+                    $afterCommit = (git rev-parse --short HEAD 2>$null | Select-Object -First 1).ToString().Trim()
+                    if ($afterCommit -ne $beforeCommit) {
+                        Write-Host "自动 git pull 完成：$beforeCommit → $afterCommit" -ForegroundColor Green
+                    } else {
+                        Write-Host "自动 git pull 完成：已是最新（$afterCommit）。" -ForegroundColor Green
+                    }
+                } else {
+                    # 失败可能把仓库留在变基中途，abort 恢复（未在变基时该命令静默失败）
+                    git rebase --abort 2>$null | Out-Null
+                    Write-Host "自动 git pull 失败（rebase）：$($rebaseResult.detail)" -ForegroundColor Yellow
+                    Write-Host "继续用本地代码启动；稍后可手动 git pull。" -ForegroundColor Yellow
+                }
+            } else {
+                Write-Host "自动 git pull 跳过（fetch）：$($fetchResult.detail)" -ForegroundColor Yellow
+                Write-Host "继续用本地代码启动。" -ForegroundColor Yellow
+            }
+        }
+    }
+} catch {
+    Write-Host "自动 git pull 出错（不影响启动）：$($_.Exception.Message)" -ForegroundColor Yellow
+}
+
 # 在最前面用醒目颜色打印当前代码版本，便于确认启动脚本与代码是否一致。
 # t.ps1 位于仓库子目录时，通过 rev-parse 自动向上查找 .git。
 try {

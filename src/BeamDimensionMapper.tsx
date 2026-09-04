@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { swBridgeRequest } from "./swMcpClient";
+import DimensionVisualGlbViewer, { type DimensionVisualRow } from "./DimensionVisualGlbViewer";
 import {
   askDeepSeekForBeamDimensions,
   type BeamDimensionCandidate,
@@ -8,11 +9,11 @@ import {
   BEAM_DIMENSION_MAPPING_STORAGE_KEY,
 } from "./beamDimensionDeepSeek";
 
-const ROLES: { key: keyof BeamDimensionMatchResult; label: string; unit: string; targetName: string }[] = [
-  { key: "centerDistance", label: "中心距", unit: "mm", targetName: "中心距" },
-  { key: "edgeDistance", label: "单边离边", unit: "mm", targetName: "离边" },
-  { key: "totalLength", label: "总长", unit: "mm", targetName: "总长" },
-  { key: "holeCount", label: "孔数", unit: "", targetName: "孔数" },
+const ROLES: { key: keyof BeamDimensionMatchResult; label: string; unit: string; targetName: string; colorHex: string }[] = [
+  { key: "centerDistance", label: "中心距", unit: "mm", targetName: "中心距", colorHex: "#2563eb" },
+  { key: "edgeDistance", label: "单边离边", unit: "mm", targetName: "离边", colorHex: "#f97316" },
+  { key: "totalLength", label: "总长", unit: "mm", targetName: "总长", colorHex: "#16a34a" },
+  { key: "holeCount", label: "孔数", unit: "", targetName: "孔数", colorHex: "#9333ea" },
 ];
 
 type SwFeatureDimension = {
@@ -74,13 +75,11 @@ export default function BeamDimensionMapper(props: {
   const [applying, setApplying] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [locatingKey, setLocatingKey] = useState<string | null>(null);
-  const [locateError, setLocateError] = useState<string | null>(null);
-  const [locatePreview, setLocatePreview] = useState<{
-    roleLabel: string;
-    fullName: string;
-    valueText: string;
-    dataUrl: string;
-  } | null>(null);
+  const [visLoading, setVisLoading] = useState(false);
+  const [visError, setVisError] = useState<string | null>(null);
+  const [visGlbPath, setVisGlbPath] = useState("");
+  const [visRows, setVisRows] = useState<DimensionVisualRow[]>([]);
+  const [focusFullName, setFocusFullName] = useState<string | null>(null);
 
   const handleLoad = useCallback(async () => {
     setLoading(true);
@@ -90,8 +89,11 @@ export default function BeamDimensionMapper(props: {
     setSelected({});
     setAiMapping(null);
     setLocatingKey(null);
-    setLocateError(null);
-    setLocatePreview(null);
+    setVisLoading(false);
+    setVisError(null);
+    setVisGlbPath("");
+    setVisRows([]);
+    setFocusFullName(null);
     try {
       const res = await swBridgeRequest(
         {
@@ -140,44 +142,78 @@ export default function BeamDimensionMapper(props: {
     void handleLoad();
   }, [handleLoad]);
 
-  // 定位：让 SolidWorks 在图形区选中并缩放到该尺寸，并回传截图供面板预览
+  // 尺寸可视化：导出模型 GLB 并逐尺寸提取标注几何（画线/画点/画区域），在面板内 3D 显示。
+  // 插件侧 GLB 按文件修改时间缓存，二次调用很快。
+  const loadDimensionVisual = useCallback(async (): Promise<boolean> => {
+    const items = ROLES
+      .map((role) => {
+        const fullName = (selected[role.key] ?? "").trim();
+        return fullName ? { dimensionFullName: fullName, label: role.label, colorHex: role.colorHex } : null;
+      })
+      .filter((x): x is { dimensionFullName: string; label: string; colorHex: string } => x !== null);
+    if (items.length === 0) {
+      setVisError("先为至少一个目标选择尺寸后再可视化");
+      return false;
+    }
+    setVisLoading(true);
+    setVisError(null);
+    try {
+      const res = await swBridgeRequest(
+        {
+          action: "export_dimension_visual",
+          documentPath,
+          dimensions: items,
+        } as any,
+        { userInitiated: true },
+      );
+      if (!res.success) {
+        setVisError(`尺寸可视化失败：${res.message || "未知错误"}`);
+        return false;
+      }
+      const rows = (res.dimensionVisualRows as DimensionVisualRow[] | undefined) ?? [];
+      if (rows.length === 0) {
+        setVisError("插件未返回任何尺寸几何行");
+        return false;
+      }
+      // 以请求里的标签/颜色为准（插件缺省时补齐），避免展示串位
+      const byName = new Map(items.map((i) => [i.dimensionFullName, i]));
+      setVisRows(rows.map((r) => {
+        const req = byName.get(r.dimensionFullName);
+        return {
+          ...r,
+          label: req?.label ?? r.label ?? r.dimensionFullName,
+          colorHex: req?.colorHex ?? (r.colorHex || "#2563eb"),
+        };
+      }));
+      const glb = typeof res.dimensionVisualGlbPath === "string" ? res.dimensionVisualGlbPath : "";
+      if (!glb) {
+        setVisError("插件未返回模型 GLB 路径");
+        return false;
+      }
+      setVisGlbPath(glb);
+      return true;
+    } catch (e) {
+      setVisError(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      setVisLoading(false);
+    }
+  }, [documentPath, selected]);
+
+  // 定位：加载（或复用）GLB 可视化并把相机聚焦到该尺寸
   const handleLocate = useCallback(
     async (role: (typeof ROLES)[number]) => {
       const fullName = (selected[role.key] ?? "").trim();
       if (!fullName) return;
-      const dim = candidates.find((c) => c.dimensionFullName === fullName);
       setLocatingKey(role.key);
-      setLocateError(null);
       try {
-        const res = await swBridgeRequest(
-          {
-            action: "locate_dimension",
-            documentPath,
-            dimensionFullName: fullName,
-          } as any,
-          { userInitiated: true },
-        );
-        if (!res.success) {
-          setLocateError(`定位失败：${res.message || "未知错误"}`);
-          return;
-        }
-        setLocatePreview({
-          roleLabel: role.label,
-          fullName,
-          valueText: dim
-            ? dim.valueType === "阵列数"
-              ? `${dim.valueMm.toFixed(0)} 个`
-              : `${dim.valueMm.toFixed(2)} mm`
-            : "",
-          dataUrl: typeof res.screenshotDataUrl === "string" ? res.screenshotDataUrl : "",
-        });
-      } catch (e) {
-        setLocateError(e instanceof Error ? e.message : String(e));
+        const ok = await loadDimensionVisual();
+        if (ok) setFocusFullName(fullName);
       } finally {
         setLocatingKey(null);
       }
     },
-    [candidates, documentPath, selected],
+    [loadDimensionVisual, selected],
   );
 
   const saveConfirmedMapping = useCallback((mappingOverride?: Record<string, string | undefined>) => {
@@ -340,7 +376,7 @@ export default function BeamDimensionMapper(props: {
         <strong>AI 尺寸映射</strong>
         {aiMapping ? " — 可下拉修正后应用" : ""}
         <span style={{ marginLeft: 8, fontSize: 12, color: "#86909c" }}>
-          不确定尺寸在哪：选中尺寸后点「定位」，SolidWorks 会高亮并缩放到该尺寸，截图回显在下方
+          不确定尺寸在哪：选中尺寸后点「定位」，在导出的 GLB 模型上画线/画区域显示 AI 预测的尺寸，可旋转缩放
         </span>
       </div>
       <table className="part-status-table" style={{ width: "100%", fontSize: 13, marginBottom: 8 }}>
@@ -395,11 +431,11 @@ export default function BeamDimensionMapper(props: {
                 <td>
                   <button
                     type="button"
-                    disabled={!fullName || locatingKey === role.key}
+                    disabled={!fullName || locatingKey === role.key || visLoading}
                     onClick={() => void handleLocate(role)}
                     title={
                       fullName
-                        ? `在 SolidWorks 中定位 ${fullName}`
+                        ? `在 GLB 模型上显示 ${fullName} 并聚焦（其余已选尺寸一同显示）`
                         : "先选择尺寸后再定位"
                     }
                     style={{
@@ -420,7 +456,7 @@ export default function BeamDimensionMapper(props: {
           })}
         </tbody>
       </table>
-      {locateError ? (
+      {visError ? (
         <div
           className="header-panel"
           style={{
@@ -431,10 +467,15 @@ export default function BeamDimensionMapper(props: {
             whiteSpace: "pre-wrap",
           }}
         >
-          {locateError}
+          {visError}
         </div>
       ) : null}
-      {locatePreview ? (
+      {visLoading ? (
+        <div className="header-panel" style={{ marginBottom: 8, fontSize: 13 }}>
+          正在导出模型 GLB 并提取尺寸标注几何（首次导出稍慢，之后走缓存）…
+        </div>
+      ) : null}
+      {visGlbPath && visRows.length > 0 ? (
         <div
           style={{
             marginBottom: 8,
@@ -444,27 +485,13 @@ export default function BeamDimensionMapper(props: {
             background: "#fff",
           }}
         >
-          <div style={{ fontSize: 12, color: "#4e5969", marginBottom: 6 }}>
-            定位预览 — {locatePreview.roleLabel} → {locatePreview.fullName}
-            {locatePreview.valueText ? `（当前值 ${locatePreview.valueText}）` : ""}
-            ；SolidWorks 图形区已选中该尺寸并缩放，切到 SW 窗口可看高亮。
-          </div>
-          {locatePreview.dataUrl ? (
-            <img
-              src={locatePreview.dataUrl}
-              alt="尺寸定位截图"
-              style={{
-                maxWidth: "100%",
-                maxHeight: 360,
-                display: "block",
-                border: "1px solid #f0f1f3",
-              }}
-            />
-          ) : (
-            <div style={{ fontSize: 12, color: "#86909c" }}>
-              插件未返回截图（可在 SolidWorks 窗口直接查看高亮与缩放结果）。
-            </div>
-          )}
+          <DimensionVisualGlbViewer
+            title="AI 预测尺寸可视化"
+            glbPath={visGlbPath}
+            visuals={visRows}
+            selectedKey={focusFullName}
+            onSelect={setFocusFullName}
+          />
         </div>
       ) : null}
       {applyError ? (

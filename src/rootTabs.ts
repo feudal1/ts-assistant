@@ -19,6 +19,7 @@ export type RootTab =
   | "knowledgeGraph"
   | "todoTask"
   | "pcMonitor"
+  | "fleetMachines"
   | "diary"
   | "yesterdayReview"
   | "orders"
@@ -60,6 +61,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "knowledgeGraph",
   "todoTask",
   "pcMonitor",
+  "fleetMachines",
   "diary",
   "yesterdayReview",
   "imageVector",
@@ -102,6 +104,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   knowledgeGraph: "设计笔记图谱",
   todoTask: "待做任务",
   pcMonitor: "电脑监控",
+  fleetMachines: "电脑状态",
   diary: "日记",
   yesterdayReview: "昨日复盘",
   imageVector: "图片向量库",
@@ -152,6 +155,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
   { kind: "tab", id: "customBlankingBom" },
   { kind: "tab", id: "todoTask" },
   { kind: "tab", id: "pcMonitor" },
+  { kind: "tab", id: "fleetMachines" },
   { kind: "tab", id: "materialPrepCalc" },
   { kind: "tab", id: "kiraConsole" },
   {

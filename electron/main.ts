@@ -69,6 +69,11 @@ import type {
   CodeSyncHistoryFileAction,
   CodeSyncRole,
   CodeSyncStatus,
+  FleetActivityEntry,
+  FleetCommand,
+  FleetCommandResult,
+  FleetGitSnapshot,
+  FleetHeartbeatStatus,
   GitBehindStatus,
   GitPushScheduleConfig,
   GitPushScheduleRunLog,
@@ -2693,9 +2698,11 @@ async function triggerGitPushNowFromUi(
 /** git pull：解析当前分支后拉取 origin 对应分支，与 push 共用同一套错误摘取逻辑。 */
 async function runGitPull(repoRoot: string): Promise<ShellRunResult> {
   // 直接调用 git，避免 PowerShell 管道覆盖 $LASTEXITCODE，且避免中文错误信息乱码。
+  // 超时必须有：进程被杀（如重启 Electron）可能留下 index.lock/变基残留，宁可失败也要能自恢复。
   const runGit = async (
     args: string[],
     cwd: string,
+    timeoutMs = 120_000,
   ): Promise<{ ok: boolean; stdout: string; stderr: string; code?: number | string }> => {
     try {
       const result = await execFileAsync("git", args, {
@@ -2703,6 +2710,7 @@ async function runGitPull(repoRoot: string): Promise<ShellRunResult> {
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
         encoding: "utf8",
+        timeout: timeoutMs,
       });
       return { ok: true, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
     } catch (e) {
@@ -2750,9 +2758,131 @@ async function runGitPull(repoRoot: string): Promise<ShellRunResult> {
     };
   }
 
+  // 前置自检：上一次 pull 若被硬杀（如重启应用），可能留下变基残留导致本次 rebase 直接失败。
+  // 「真变基中」（head-name 存在）→ 明确报错让人处理；只有 autostash 残留 → 自动恢复后继续。
+  const rebaseMergeDir = path.join(gitRoot, ".git", "rebase-merge");
+  if (existsSync(path.join(rebaseMergeDir, "head-name"))) {
+    return {
+      success: false,
+      message:
+        "git pull 失败：仓库处于未完成的变基状态（上一次操作可能被中断）。请在该电脑上执行 git rebase --continue 或 git rebase --abort 后重试。",
+    };
+  }
+  const autostashFile = path.join(rebaseMergeDir, "autostash");
+  if (existsSync(autostashFile)) {
+    const stashSha = readFileSync(autostashFile, "utf8").trim();
+    const quitResult = await runGit(["rebase", "--quit"], gitRoot, 30_000);
+    let recovered = quitResult.ok;
+    if (recovered && stashSha) {
+      const applyResult = await runGit(["stash", "apply", stashSha], gitRoot, 120_000);
+      recovered = applyResult.ok;
+      if (applyResult.ok) {
+        await runGit(["stash", "drop"], gitRoot, 30_000);
+      } else {
+        // apply 失败可能是改动其实已经弹回工作区（被杀在「弹回后、清理前」）。
+        // 工作区不空则残留是冗余的，安全丢弃继续；工作区为空才视为恢复失败。
+        const dirtyAfter = await runGit(
+          ["status", "--porcelain", "--untracked-files=no"],
+          gitRoot,
+        );
+        if (dirtyAfter.ok && dirtyAfter.stdout.trim()) {
+          await runGit(["stash", "drop"], gitRoot, 30_000);
+          recovered = true;
+        }
+      }
+    }
+    if (!recovered) {
+      return {
+        success: false,
+        message: `git pull 失败：发现被中断的变基残留（autostash=${stashSha.slice(0, 8) || "?"}），自动恢复失败。请在该电脑上检查 git stash list 与 git status 后重试。`,
+      };
+    }
+  }
+
+  // fetch 后先做双向计数：多数情况（已是最新 / 纯快进）不碰工作区，绕开
+  // autostash rebase 在大仓库 + 杀软扫描下可能长时间卡顿的问题。
+  const behindCountResult = await runGit(["rev-list", "--count", `HEAD..origin/${branch}`], gitRoot);
+  const aheadCountResult = await runGit(["rev-list", "--count", `origin/${branch}..HEAD`], gitRoot);
+  const behindCount = Number.parseInt(behindCountResult.stdout.trim(), 10);
+  const aheadCount = Number.parseInt(aheadCountResult.stdout.trim(), 10);
+  if (
+    behindCountResult.ok &&
+    aheadCountResult.ok &&
+    Number.isFinite(behindCount) &&
+    Number.isFinite(aheadCount) &&
+    behindCount === 0
+  ) {
+    // 已是最新（含本地有未推送提交的情况），完全不触碰工作区
+    return {
+      success: true,
+      message:
+        aheadCount > 0
+          ? `git pull 已完成（${branch}，已是最新；本地有 ${aheadCount} 个未推送提交）`
+          : `git pull 已完成（${branch}，已是最新）`,
+      output: joinOutput(fetchResult.stdout, fetchResult.stderr) || undefined,
+    };
+  }
+  if (
+    behindCountResult.ok &&
+    aheadCountResult.ok &&
+    Number.isFinite(behindCount) &&
+    Number.isFinite(aheadCount) &&
+    aheadCount === 0
+  ) {
+    // 纯快进：工作区干净直接 ff；有未提交修改则显式 stash push/pop 包裹
+    const dirtyResult = await runGit(["status", "--porcelain", "--untracked-files=no"], gitRoot);
+    let stashed = false;
+    if (dirtyResult.ok && dirtyResult.stdout.trim()) {
+      const stashResult = await runGit(
+        ["stash", "push", "-m", "fleet pull autostash", "--"],
+        gitRoot,
+        120_000,
+      );
+      if (!stashResult.ok) {
+        return {
+          success: false,
+          message: "git pull 失败：本地修改暂存（stash push）失败，未改动工作区。",
+          output: joinOutput(stashResult.stdout, stashResult.stderr) || undefined,
+        };
+      }
+      stashed = true;
+    }
+    const mergeResult = await runGit(["merge", "--ff-only", `origin/${branch}`], gitRoot);
+    if (stashed) {
+      const popResult = await runGit(["stash", "pop"], gitRoot, 120_000);
+      if (!popResult.ok) {
+        return {
+          success: true,
+          message: `git pull 已完成（${branch}），但本地修改恢复失败：修改保留在 stash 里，请执行 git stash pop`,
+          output: [mergeResult.stdout, mergeResult.stderr, popResult.stdout, popResult.stderr].filter(Boolean).join("\n") || undefined,
+        };
+      }
+    }
+    if (!mergeResult.ok) {
+      const detail = (mergeResult.stderr || mergeResult.stdout).trim();
+      return {
+        success: false,
+        message: detail ? `git pull 失败：${detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
+        output: joinOutput(mergeResult.stdout, mergeResult.stderr) || undefined,
+      };
+    }
+    return {
+      success: true,
+      message: `git pull 已完成（${branch}，快进 ${behindCount} 个提交）`,
+      output: [fetchResult.stdout, fetchResult.stderr, mergeResult.stdout, mergeResult.stderr]
+        .filter(Boolean)
+        .join("\n") || undefined,
+    };
+  }
+  // 本地有未推送提交（或计数失败）→ 走 autostash rebase 保留本地提交
   const rebaseResult = await runGit(["rebase", "--autostash", `origin/${branch}`], gitRoot);
   if (!rebaseResult.ok) {
-    await runGit(["rebase", "--abort"], gitRoot);
+    // abort 恢复变基前状态（含 autostash）；abort 本身失败（如进程被杀留下半残状态）
+    // 时用 --quit 兜底清掉变基标记，避免仓库卡死在变基中途、后续 pull 全部报错。
+    const abortResult = await runGit(["rebase", "--abort"], gitRoot, 30_000);
+    if (!abortResult.ok) {
+      await runGit(["rebase", "--quit"], gitRoot, 30_000);
+    }
     const detail = (rebaseResult.stderr || rebaseResult.stdout).trim();
     return {
       success: false,
@@ -2905,6 +3035,159 @@ function broadcastGitBehindChanged(): void {
     .catch(() => {
       // 检测失败（如离线）不打扰用户，徽标保持上一次结果
     });
+}
+
+// ---------------------------------------------------------------------------
+// 「电脑状态」fleet 心跳采集：本机 git 快照 + 最近执行的 AI 工作流命令。
+// 渲染进程定时 POST 到 chat-proxy /api/fleet/heartbeat（所有电脑的注册表都在
+// 源码机 chat-proxy 上），同时取回远程下发的命令（如远程 git pull）在本机执行。
+// ---------------------------------------------------------------------------
+
+/** behind 检测含 git fetch（走网络），心跳 20s 一次，快照至少缓存 3 分钟 */
+const FLEET_GIT_SNAPSHOT_TTL_MS = 180_000;
+/** 调用日志尾读字节数：只取文件末尾，避免大文件全量读入 */
+const FLEET_ACTIVITY_TAIL_BYTES = 64 * 1024;
+const FLEET_ACTIVITY_LIMIT = 10;
+
+let fleetGitSnapshotCache: { at: number; value: FleetGitSnapshot } | null = null;
+
+async function runFleetGit(args: string[]): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync("git", args, {
+      cwd: resolveRepoRoot(),
+      maxBuffer: 10 * 1024 * 1024,
+      windowsHide: true,
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    return String(stdout ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** 本机 git 版本快照；rev-parse 失败（无仓库/git 缺失）时 ok=false，其余字段尽力填 */
+async function collectFleetGitSnapshot(): Promise<FleetGitSnapshot> {
+  const now = Date.now();
+  if (fleetGitSnapshotCache && now - fleetGitSnapshotCache.at < FLEET_GIT_SNAPSHOT_TTL_MS) {
+    return fleetGitSnapshotCache.value;
+  }
+  const commit = await runFleetGit(["rev-parse", "--short", "HEAD"]);
+  if (!commit) {
+    const value: FleetGitSnapshot = {
+      ok: false,
+      message: "未找到 Git 仓库（非 git 检出安装？）",
+      branch: "",
+      commit: "",
+      dirtyCount: 0,
+      behind: 0,
+      ahead: 0,
+    };
+    fleetGitSnapshotCache = { at: now, value };
+    return value;
+  }
+  let branch = await runFleetGit(["branch", "--show-current"]);
+  if (!branch) branch = "detached";
+  const porcelain = await runFleetGit(["status", "--porcelain", "--untracked-files=no"]);
+  const dirtyCount = porcelain ? porcelain.split("\n").filter(Boolean).length : 0;
+  // behind/ahead 复用头部徽标的检测（含缓存去重）；离线时保留旧值语义：置 -1 表示未知
+  const behindStatus = await checkGitBehindStatus();
+  const value: FleetGitSnapshot = {
+    ok: true,
+    message: "",
+    branch,
+    commit,
+    dirtyCount,
+    behind: behindStatus.ok ? behindStatus.behind : -1,
+    ahead: behindStatus.ok ? behindStatus.ahead : -1,
+  };
+  fleetGitSnapshotCache = { at: now, value };
+  return value;
+}
+
+/** 最近执行的 AI 工作流命令：尾读 calls.jsonl（路径规则同 scripts/sw-ai/runLog.ts） */
+async function readFleetRecentActivity(): Promise<FleetActivityEntry[]> {
+  const base = process.env.MY_DATA_DIR || "E:/my_data";
+  const file = path.join(base, "ai_workflow_runs", "calls.jsonl");
+  let text = "";
+  try {
+    const stat = await fs.stat(file);
+    const start = Math.max(0, stat.size - FLEET_ACTIVITY_TAIL_BYTES);
+    const handle = await fs.open(file, "r");
+    try {
+      const buffer = Buffer.alloc(stat.size - start);
+      await handle.read(buffer, 0, buffer.length, start);
+      text = buffer.toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return [];
+  }
+  const lines = text.split(/\r?\n/).filter(Boolean);
+  const out: FleetActivityEntry[] = [];
+  for (const line of lines.slice(-FLEET_ACTIVITY_LIMIT * 2)) {
+    try {
+      const raw = JSON.parse(line) as Record<string, unknown>;
+      const entry: FleetActivityEntry = { ts: Number(raw.ts) || 0 };
+      if (raw.kind === "event") {
+        entry.kind = "event";
+        entry.event = typeof raw.event === "string" ? raw.event : "";
+        if (typeof raw.note === "string") entry.note = raw.note.slice(0, 160);
+      } else {
+        entry.kind = "call";
+        entry.action = typeof raw.action === "string" ? raw.action : "";
+        entry.success = raw.success === true;
+      }
+      if (typeof raw.wfNum === "number") entry.wfNum = raw.wfNum;
+      if (typeof raw.wfStep === "string") entry.wfStep = raw.wfStep;
+      out.push(entry);
+    } catch {
+      // 半行/坏行跳过
+    }
+  }
+  return out.slice(-FLEET_ACTIVITY_LIMIT);
+}
+
+async function collectFleetHeartbeatStatus(): Promise<FleetHeartbeatStatus> {
+  const [git, activity] = await Promise.all([
+    collectFleetGitSnapshot(),
+    readFleetRecentActivity(),
+  ]);
+  return {
+    name: os.hostname(),
+    platform: `${process.platform} ${os.release()}`,
+    appVersion: app.getVersion(),
+    repoRoot: resolveRepoRoot(),
+    git,
+    activity,
+    pullRunning: gitPullRunning,
+    pushRunning: gitPushScheduleState.running,
+    ts: Date.now(),
+  };
+}
+
+/** 执行 chat-proxy 下发的远程命令；目前仅支持 git-pull（复用头部 pull 按钮的完整链路） */
+async function executeFleetCommand(command: FleetCommand): Promise<FleetCommandResult> {
+  const finishedAt = Date.now();
+  if (command.cmd !== "git-pull") {
+    return {
+      cmdId: command.cmdId,
+      cmd: command.cmd,
+      ok: false,
+      message: `未知命令 ${command.cmd}`,
+      finishedAt,
+    };
+  }
+  const result = await triggerGitPullNowFromUi();
+  return {
+    cmdId: command.cmdId,
+    cmd: command.cmd,
+    ok: result.success,
+    message: result.message,
+    output: result.output,
+    finishedAt: Date.now(),
+  };
 }
 
 const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
@@ -8358,6 +8641,12 @@ ipcMain.handle("system:shutdown-cancel", async () => cancelWindowsShutdown());
 ipcMain.handle("git-pull:trigger-now", async () => triggerGitPullNowFromUi());
 
 ipcMain.handle("git-behind:check", async () => checkGitBehindStatus());
+
+ipcMain.handle("fleet:collect-heartbeat", async () => collectFleetHeartbeatStatus());
+
+ipcMain.handle("fleet:execute-command", async (_e, command: FleetCommand) =>
+  executeFleetCommand(command),
+);
 
 ipcMain.handle("code-sync:get-status", () => buildCodeSyncStatus());
 ipcMain.handle("code-sync:set-config", async (_e, patch: unknown) =>

@@ -1,0 +1,99 @@
+{
+  "machines": [
+    {
+      "queue": [],
+      "sent": [],
+      "lastCommand": {
+        "cmdId": "mtmc1e9z-9vytsg",
+        "cmd": "git-pull",
+        "ok": false,
+        "message": "git pull 失败：\trm -fr \".git/rebase-merge\" | and run me again.  I am stopping in case you still have something | valuable there.",
+        "output": "From gitee.com:feudal_1/code\n * branch            master     -> FETCH_HEAD\n\nfatal: It seems that there is already a rebase-merge directory, and\nI wonder if you are in the middle of another rebase.  If that is the\ncase, please try\n\tgit rebase (--continue | --abort | --skip)\nIf that is not the case, please\n\trm -fr \".git/rebase-merge\"\nand run me again.  I am stopping in case you still have something\nvaluable there.",
+        "finishedAt": 1788488893756
+      },
+      "id": "WIN-OMD7FBORB2F",
+      "name": "WIN-OMD7FBORB2F",
+      "lastSeen": 1788491925074,
+      "status": {
+        "name": "WIN-OMD7FBORB2F",
+        "platform": "win32 10.0.26200",
+        "appVersion": "1.0.0",
+        "repoRoot": "E:\\code\\code",
+        "git": {
+          "ok": true,
+          "message": "",
+          "branch": "master",
+          "commit": "8961037",
+          "dirtyCount": 13,
+          "behind": 0,
+          "ahead": 0
+        },
+        "activity": [
+          {
+            "ts": 1788485370399,
+            "kind": "call",
+            "action": "list_commands",
+            "success": true
+          },
+          {
+            "ts": 1788485387366,
+            "kind": "call",
+            "action": "list_commands",
+            "success": true
+          },
+          {
+            "ts": 1788486574819,
+            "kind": "call",
+            "action": "ping",
+            "success": true
+          },
+          {
+            "ts": 1788486597558,
+            "kind": "call",
+            "action": "ping",
+            "success": true
+          },
+          {
+            "ts": 1788486597569,
+            "kind": "call",
+            "action": "get_active_document_path",
+            "success": true
+          },
+          {
+            "ts": 1788486635390,
+            "kind": "call",
+            "action": "ai_read_all_feature_dimensions",
+            "success": true
+          },
+          {
+            "ts": 1788486663516,
+            "kind": "call",
+            "action": "export_dimension_visual",
+            "success": true
+          },
+          {
+            "ts": 1788486809456,
+            "kind": "call",
+            "action": "export_dimension_visual",
+            "success": true
+          },
+          {
+            "ts": 1788486906144,
+            "kind": "call",
+            "action": "export_dimension_visual",
+            "success": true
+          },
+          {
+            "ts": 1788486919824,
+            "kind": "call",
+            "action": "export_dimension_visual",
+            "success": true
+          }
+        ],
+        "pullRunning": false,
+        "pushRunning": false,
+        "ts": 1788491925070
+      }
+    }
+  ]
+}

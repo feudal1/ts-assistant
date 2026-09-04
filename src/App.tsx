@@ -6,6 +6,8 @@ import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
 import PcMonitorPage from "./PcMonitorPage";
+import FleetMachinesPage from "./FleetMachinesPage";
+import { useFleetHeartbeat } from "./fleetMachinesApi";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import CustomBlankingBomPage from "./CustomBlankingBomPage";
 import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
@@ -174,6 +176,9 @@ export default function App() {
     ensureSwCommandAiBatchSchedulerStarted();
   }, []);
 
+  // 「电脑状态」：本机每 20 秒向源码机登记心跳，并取回远程下发的命令（git pull）
+  useFleetHeartbeat();
+
   useEffect(() => {
     const className = "graph-image-modal-open";
     let locked = false;
@@ -281,6 +286,8 @@ export default function App() {
       <TodoTaskPage />
     ) : tab === "pcMonitor" ? (
       <PcMonitorPage />
+    ) : tab === "fleetMachines" ? (
+      <FleetMachinesPage />
     ) : tab === "diary" ? (
       <DiaryPage />
     ) : tab === "yesterdayReview" ? (
