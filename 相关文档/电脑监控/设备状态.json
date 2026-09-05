@@ -3,94 +3,6 @@
     {
       "queue": [],
       "sent": [],
-      "lastCommand": null,
-      "id": "PC-20251107PUIW",
-      "name": "PC-20251107PUIW",
-      "lastSeen": 1788571411626,
-      "status": {
-        "name": "PC-20251107PUIW",
-        "platform": "win32 10.0.19045",
-        "appVersion": "1.0.0",
-        "repoRoot": "E:\\code\\code",
-        "git": {
-          "ok": true,
-          "message": "",
-          "branch": "master",
-          "commit": "845c85f",
-          "dirtyCount": 4,
-          "behind": 0,
-          "ahead": 0
-        },
-        "activity": [
-          {
-            "ts": 1788334229455,
-            "kind": "call",
-            "action": "refresh_part_bom_unit_rows",
-            "success": true
-          },
-          {
-            "ts": 1788334712940,
-            "kind": "call",
-            "action": "refresh_part_bom_unit_rows",
-            "success": true
-          },
-          {
-            "ts": 1788334750318,
-            "kind": "call",
-            "action": "ensure_part_bom_missing_thumbnails",
-            "success": true
-          },
-          {
-            "ts": 1788334960061,
-            "kind": "call",
-            "action": "refresh_part_bom_unit_rows",
-            "success": true
-          },
-          {
-            "ts": 1788334998100,
-            "kind": "call",
-            "action": "ensure_part_bom_missing_thumbnails",
-            "success": true
-          },
-          {
-            "ts": 1788503385200,
-            "kind": "call",
-            "action": "ping",
-            "success": true
-          },
-          {
-            "ts": 1788503400934,
-            "kind": "call",
-            "action": "get_bound_assembly",
-            "success": true
-          },
-          {
-            "ts": 1788503407283,
-            "kind": "call",
-            "action": "capture_active_view",
-            "success": true
-          },
-          {
-            "ts": 1788503794688,
-            "kind": "call",
-            "action": "execute_command",
-            "success": true
-          },
-          {
-            "ts": 1788504469190,
-            "kind": "call",
-            "action": "get_active_document_path",
-            "success": true
-          }
-        ],
-        "pullRunning": false,
-        "pushRunning": false,
-        "ts": 1788571411625
-      }
-    },
-    {
-      "queue": [],
-      "sent": [],
       "lastCommand": {
         "cmdId": "mtmc1e9z-9vytsg",
         "cmd": "git-pull",
@@ -101,7 +13,7 @@
       },
       "id": "WIN-OMD7FBORB2F",
       "name": "WIN-OMD7FBORB2F",
-      "lastSeen": 1788498386330,
+      "lastSeen": 1788599028227,
       "status": {
         "name": "WIN-OMD7FBORB2F",
         "platform": "win32 10.0.26200",
@@ -111,36 +23,12 @@
           "ok": true,
           "message": "",
           "branch": "master",
-          "commit": "670d4cc",
-          "dirtyCount": 2,
-          "behind": 0,
+          "commit": "845c85f",
+          "dirtyCount": 5,
+          "behind": 1,
           "ahead": 0
         },
         "activity": [
-          {
-            "ts": 1788485370399,
-            "kind": "call",
-            "action": "list_commands",
-            "success": true
-          },
-          {
-            "ts": 1788485387366,
-            "kind": "call",
-            "action": "list_commands",
-            "success": true
-          },
-          {
-            "ts": 1788486574819,
-            "kind": "call",
-            "action": "ping",
-            "success": true
-          },
-          {
-            "ts": 1788486597558,
-            "kind": "call",
-            "action": "ping",
-            "success": true
-          },
           {
             "ts": 1788486597569,
             "kind": "call",
@@ -176,11 +64,35 @@
             "kind": "call",
             "action": "export_dimension_visual",
             "success": true
+          },
+          {
+            "ts": 1788572271352,
+            "kind": "call",
+            "action": "list_commands",
+            "success": true
+          },
+          {
+            "ts": 1788574197927,
+            "kind": "call",
+            "action": "list_commands",
+            "success": true
+          },
+          {
+            "ts": 1788576927495,
+            "kind": "call",
+            "action": "list_commands",
+            "success": true
+          },
+          {
+            "ts": 1788577667382,
+            "kind": "call",
+            "action": "list_commands",
+            "success": true
           }
         ],
         "pullRunning": false,
         "pushRunning": false,
-        "ts": 1788498386327
+        "ts": 1788599028224
       }
     }
   ]

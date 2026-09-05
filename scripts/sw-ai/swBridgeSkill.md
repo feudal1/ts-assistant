@@ -119,7 +119,7 @@
 | 2002 | mark_painted_part_menu / 标注为喷漆件 |
 | 2003 | export_selected_to_step / 实体导出STEP |
 | 2004 | check_k_factor / 实体检查K因子 |
-| 2005 | modify_equations / 实体修改方程式 |
+| 2005 | modify_equations / 实体修改零件尺寸 | 独立新文件按新尺寸命名（名称最大数→新包围盒最大边，同 asm2bom 规则；一致/无数字/取不到框时弹窗必填新名，取消则中止并清理）并切换装配体引用后改尺寸（原文件不变，临时文件即时改名、交付不带 _副本/_临时 后缀；返回信息含改名与引用切换清单） |
 | 2006 | new_drw_cnc_menu / 新建cnc图纸 |
 | 2007 | mark_square_tube / 标注为方管 |
 | 2008 | fix_bends_kcheck_menu / 实体修正折弯K |
