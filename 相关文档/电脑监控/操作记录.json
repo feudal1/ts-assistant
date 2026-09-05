@@ -1,3 +1,10 @@
 {
-  "logs": []
+  "logs": [
+    {
+      "t": "2026-09-05T00:29:54.933Z",
+      "ok": false,
+      "msg": "远程开机：Failed to fetch",
+      "computer": "PC-20251107PUIW"
+    }
+  ]
 }

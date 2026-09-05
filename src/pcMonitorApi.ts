@@ -80,9 +80,15 @@ export async function fetchPcMonitorDevice(): Promise<PcMonitorDevice> {
 
 /** 下发远程开机指令；resolve = 成功，reject = 失败（带原因） */
 export async function pcMonitorPowerOn(): Promise<void> {
+  // 云端只认表单编码：发 JSON 会被后端晾 60 秒直到 nginx 504
+  // （504 响应无 CORS 头，浏览器端表现为 "Failed to fetch"）
   const json = await saygiftRequest("/api/dvsn/excuteMac", {
     method: "POST",
-    body: JSON.stringify({ serialNumber: SERIAL_NUMBER, mac: DEVICE_MAC }),
+    body: new URLSearchParams({
+      serialNumber: SERIAL_NUMBER,
+      mac: DEVICE_MAC,
+    }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
   });
   if (json.flag !== false && json.data?.errMessage !== "error") {
     return;
