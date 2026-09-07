@@ -6,7 +6,7 @@
       "lastCommand": null,
       "id": "PC-20251107PUIW",
       "name": "PC-20251107PUIW",
-      "lastSeen": 1788773398154,
+      "lastSeen": 1788774321151,
       "status": {
         "name": "PC-20251107PUIW",
         "platform": "win32 10.0.19045",
@@ -16,8 +16,8 @@
           "ok": true,
           "message": "",
           "branch": "master",
-          "commit": "fbaf3bd",
-          "dirtyCount": 17,
+          "commit": "d181bcf",
+          "dirtyCount": 1,
           "behind": 0,
           "ahead": 0
         },
@@ -85,7 +85,7 @@
         ],
         "pullRunning": false,
         "pushRunning": false,
-        "ts": 1788773398152
+        "ts": 1788774321149
       }
     },
     {
