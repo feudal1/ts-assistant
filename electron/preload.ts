@@ -13,6 +13,7 @@ const api: ElectronApi = {
   pathExists: (filePath) => ipcRenderer.invoke("fs:pathExists", filePath),
   readdir: (dirPath, options) =>
     ipcRenderer.invoke("fs:readdir", dirPath, options),
+  deleteFiles: (filePaths) => ipcRenderer.invoke("fs:deleteFiles", filePaths),
   mkdirUniqueChild: (parentDir, baseName) =>
     ipcRenderer.invoke("fs:mkdirUniqueChild", parentDir, baseName),
   renameOrderDirectory: (oldPath, newOrderName) =>
@@ -160,6 +161,9 @@ const api: ElectronApi = {
   /** 调整主窗口宽度（正数变宽、负数变窄），用于展开/收起插件日志面板时补偿宽度 */
   adjustMainWindowWidth: (delta: number) =>
     ipcRenderer.invoke("window:adjustWidth", delta),
+  getWindowAlwaysOnTop: () => ipcRenderer.invoke("window:getAlwaysOnTop"),
+  setWindowAlwaysOnTop: (on: boolean) =>
+    ipcRenderer.invoke("window:setAlwaysOnTop", on),
   onDetachedWindowStatusChanged: (listener) => {
     const handler = (_event: unknown, payload: unknown) => {
       listener(payload as import("../src/electronApiTypes").DetachedWindowStatusEvent);

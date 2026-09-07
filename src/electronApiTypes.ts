@@ -633,8 +633,21 @@ export interface ElectronApi {
   pathExists: (filePath: string) => Promise<boolean>;
   readdir: (
     dirPath: string,
-    options?: { extension?: string },
-  ) => Promise<{ success: boolean; message: string; names: string[] }>;
+    options?: { extension?: string; withFileTypes?: boolean },
+  ) => Promise<{
+    success: boolean;
+    message: string;
+    names: string[];
+    /** withFileTypes=true 时返回，names 同序；标记每项是否为子目录 */
+    entries?: Array<{ name: string; isDirectory: boolean }>;
+  }>;
+  /** 删除磁盘文件（仅文件，不删目录；已不存在的路径视为成功）。 */
+  deleteFiles: (filePaths: string[]) => Promise<{
+    success: boolean;
+    message: string;
+    deleted: string[];
+    errors: Array<{ path: string; message: string }>;
+  }>;
   /** 在 parent 下创建唯一子文件夹名（重名则加 (2)、(3)…），返回绝对路径 */
   mkdirUniqueChild: (
     parentDir: string,
@@ -759,6 +772,10 @@ export interface ElectronApi {
   focusRenderer: () => Promise<void>;
   /** 调整主窗口宽度（正数变宽、负数变窄），用于展开/收起插件日志面板时补偿宽度 */
   adjustMainWindowWidth: (delta: number) => Promise<void>;
+  /** 查询当前窗口是否置顶 */
+  getWindowAlwaysOnTop: () => Promise<boolean>;
+  /** 切换当前窗口置顶（返回置顶后的最新状态） */
+  setWindowAlwaysOnTop: (on: boolean) => Promise<boolean>;
   /** 订阅独立浮窗开/关/收起状态（返回取消订阅函数） */
   onDetachedWindowStatusChanged: (
     listener: (event: DetachedWindowStatusEvent) => void,

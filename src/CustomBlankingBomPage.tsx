@@ -414,8 +414,8 @@ export default function CustomBlankingBomPage() {
   }, [showToast, ensureAssemblyGlb, ensureMissingThumbnails]);
 
   useEffect(() => {
-    // 打开页面即刷新模型：模型可能在上次刷新后改动过，不展示旧缓存列表。
-    void loadData(true);
+    // 打开页面只读最近一次缓存的零件 BOM，不自动刷新模型；需要最新数据时手动点「刷新零件 BOM」。
+    void loadData(false);
   }, [loadData]);
 
   useEffect(() => {

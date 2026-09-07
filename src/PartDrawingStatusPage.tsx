@@ -31,6 +31,11 @@ import {
 } from "./PartInventoryPage";
 
 /**
+ * 页头完整说明（悬停提示用）：页面内只展示精简版一行，避免头部占太高。
+ */
+const PART_DRAWING_FULL_HINT = `与插件同源：从装配体 BOM 采集 SLDDRW / DWG 与展开状态。「SLDDRW」列检查零件同目录是否存在同名 .slddrw；「DWG」列扫描装配体文件夹下「钣金\\工程图|CNC|焊接」或「机加」等目录（不认零件目录下的 DWG）。本页一键导出时展开与工程图 DWG 落在装配体侧「钣金\\…」；在 SolidWorks 工具栏单独执行 exportdwg / drw2dwg 时仍可能落在各零件目录，但本页状态不以零件侧为准。本页只显示钣金、机加及其他非方管零件；方管已移至「自选下料（导出 BOM）」页。「机加件」按装配体侧「钣金\\CNC」或「机加」目录下 DWG 判断。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程 XML（钣金/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check 同源，K 因子等问题标红对应行并在「错误」列显示「有错误」（点击查看详情）。钣金批量 newdrw 遇板厚对不上时不中止，继续出图，并在「错误」列以蓝底显示「板厚对不上」。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body 板厚写回各钣金件默认与折弯；「导出全部钣金工程图」仅将 BOM 钣金件同名 SLDDRW 转 DWG（不含展开下料，也不再前置修正折弯K）。所有 BOM 导出已经统一移动到「自选下料（导出 BOM）」页。`;
+
+/**
  * 从钣金件尺寸字符串（如 "8x200x500"，已按升序排列）中解析最小边（即板厚）。
  * 解析失败返回 null。
  */
@@ -122,6 +127,127 @@ function resolveRowDrawingPath(r: PartDrawingRow): string {
   const dot = partPath.lastIndexOf(".");
   const base = dot > 0 ? partPath.slice(0, dot) : partPath;
   return `${base}.slddrw`;
+}
+
+// ---------------------------------------------------------------------------
+// DWG 列「删」：与插件 DwgOutputPaths 同源，在装配体侧目录按零件名找 DWG 后经
+// Electron 主进程删除。仅复刻插件扫描口径（钣金\工程图|CNC|焊接 + 机加，含一层子目录）。
+// ---------------------------------------------------------------------------
+
+const DWG_ASSEMBLY_ROOT_NAME = "钣金";
+const DWG_SUBFOLDER_NAMES = ["工程图", "CNC", "焊接"] as const;
+const DWG_MACHINING_FOLDER_NAME = "机加";
+
+type DwgDirListApi = {
+  readdir: (
+    dirPath: string,
+    options?: { withFileTypes?: boolean },
+  ) => Promise<{
+    success: boolean;
+    message: string;
+    names: string[];
+    entries?: Array<{ name: string; isDirectory: boolean }>;
+  }>;
+};
+
+/** 与 C# SanitizeDwgOutputFileName 一致：全角括号类转半角 + 非法字符转下划线（DWG 输出名清洗）。 */
+function sanitizeDwgBaseName(name: string): string {
+  let cleaned = (name ?? "").trim();
+  cleaned = cleaned
+    .replace(/（/g, "(")
+    .replace(/）/g, ")")
+    .replace(/〔/g, "[")
+    .replace(/〕/g, "]")
+    .replace(/【/g, "[")
+    .replace(/】/g, "]")
+    .replace(/《/g, "<")
+    .replace(/》/g, ">")
+    .replace(/「/g, "[")
+    .replace(/」/g, "]");
+  return cleaned.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim();
+}
+
+/** DWG 文件名是否命中零件名：完全同名，或多图纸导出的「名_sheet」后缀。 */
+function dwgNameMatches(name: string, base: string): boolean {
+  const lower = name.toLowerCase();
+  const baseLower = base.toLowerCase();
+  if (lower === `${baseLower}.dwg`) return true;
+  return lower.startsWith(`${baseLower}_`) && lower.endsWith(".dwg");
+}
+
+/** 与 C# ResolveOutputRoot 一致：装配体目录本身叫「钣金」时根就是它自己，否则取其下「钣金」。 */
+function resolveDwgAssemblyRoot(assemblyDir: string): string {
+  const dir = assemblyDir.trim().replace(/[\\/]+$/, "");
+  if (!dir) return "";
+  const sep = Math.max(dir.lastIndexOf("\\"), dir.lastIndexOf("/"));
+  const leaf = sep >= 0 ? dir.slice(sep + 1) : dir;
+  if (leaf.toLowerCase() === DWG_ASSEMBLY_ROOT_NAME.toLowerCase()) return dir;
+  return `${dir}\\${DWG_ASSEMBLY_ROOT_NAME}`;
+}
+
+/** 列出目录下的 .dwg 文件名与一层子目录名；目录不存在或读失败返回空。 */
+async function listDwgDirEntry(
+  api: DwgDirListApi,
+  dir: string,
+): Promise<{ dwgFiles: string[]; subDirs: string[] }> {
+  try {
+    const res = await api.readdir(dir, { withFileTypes: true });
+    if (!res.success) return { dwgFiles: [], subDirs: [] };
+    const dwgFiles: string[] = [];
+    const subDirs: string[] = [];
+    for (const e of res.entries ?? []) {
+      if (e.isDirectory) {
+        subDirs.push(e.name);
+      } else if (e.name.toLowerCase().endsWith(".dwg")) {
+        dwgFiles.push(e.name);
+      }
+    }
+    return { dwgFiles, subDirs };
+  } catch {
+    return { dwgFiles: [], subDirs: [] };
+  }
+}
+
+/**
+ * 在装配体侧按零件主文件名找 DWG 完整路径（与插件
+ * DwgOutputPaths.AssemblySideDrawingDwgExists 扫描口径一致，仅不打开模型）：
+ * 「钣金\工程图|CNC|焊接」与「机加」，各含一层子目录；含多图纸「名_sheet.dwg」。
+ */
+async function findAssemblySideDwgPaths(
+  api: DwgDirListApi,
+  partPath: string,
+  assemblyDir: string,
+): Promise<string[]> {
+  const cleanPartPath = partPath.trim();
+  const asmDir = assemblyDir.trim();
+  if (!cleanPartPath || !asmDir) return [];
+  const sep = Math.max(cleanPartPath.lastIndexOf("\\"), cleanPartPath.lastIndexOf("/"));
+  const fileName = sep >= 0 ? cleanPartPath.slice(sep + 1) : cleanPartPath;
+  const dot = fileName.lastIndexOf(".");
+  const base = sanitizeDwgBaseName(dot > 0 ? fileName.slice(0, dot) : fileName);
+  if (!base) return [];
+
+  const root = resolveDwgAssemblyRoot(asmDir);
+  const searchRoots = [
+    ...DWG_SUBFOLDER_NAMES.map((sub) => `${root}\\${sub}`),
+    `${asmDir}\\${DWG_MACHINING_FOLDER_NAME}`,
+  ];
+
+  const hits: string[] = [];
+  for (const searchRoot of searchRoots) {
+    const { dwgFiles, subDirs } = await listDwgDirEntry(api, searchRoot);
+    for (const name of dwgFiles) {
+      if (dwgNameMatches(name, base)) hits.push(`${searchRoot}\\${name}`);
+    }
+    for (const sub of subDirs) {
+      const subDir = `${searchRoot}\\${sub}`;
+      const nested = await listDwgDirEntry(api, subDir);
+      for (const name of nested.dwgFiles) {
+        if (dwgNameMatches(name, base)) hits.push(`${subDir}\\${name}`);
+      }
+    }
+  }
+  return hits.sort((a, b) => a.localeCompare(b, "zh-CN"));
 }
 
 function rowHasCheckError(r: PartDrawingRow): boolean {
@@ -236,9 +362,13 @@ export default function PartDrawingStatusPage() {
   const [typeFilter, setTypeFilter] = useState("");
   const [nameFilter, setNameFilter] = useState("");
   const [markedOnlyFilter, setMarkedOnlyFilter] = useState(false);
+  /** 页头两级栏（说明文字 + 操作按钮）收起状态：收起后只留标题行，给表格腾出纵向空间 */
+  const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
   /** 与 filteredRows 下标对应，点行在 SolidWorks 中选中该 BOM 零件 */
   const [activeRowIndex, setActiveRowIndex] = useState<number | null>(null);
   const [rowActionBusy, setRowActionBusy] = useState(false);
+  /** DWG 列单行删除进行中（扫描 + 确认 + 主进程删文件） */
+  const [dwgDeleteBusy, setDwgDeleteBusy] = useState(false);
   /** 装配体一键导出 / 批量检查 / BOM 导出类命令进行中（与「刷新模型」并列） */
   const [bulkExportKind, setBulkExportKind] = useState<
     null | "expand" | "newdrw" | "drw" | "kcheck" | "fix_bends" | "merge_dwg" | "pack_model"
@@ -580,6 +710,67 @@ export default function PartDrawingStatusPage() {
       }
     },
     [assemblyPath, showToast],
+  );
+
+  /**
+   * DWG 列「删」：按插件同源口径在装配体侧找该零件的工程图 DWG，确认后经
+   * Electron 主进程删除文件，并把行内状态即时降为「未出图」（插件刷新时会按磁盘事实复核）。
+   */
+  const deleteRowDwg = useCallback(
+    async (r: PartDrawingRow) => {
+      if (dwgDeleteBusy) return;
+      const api = getElectronApi();
+      if (!api?.readdir || !api?.deleteFiles) {
+        showToast("删除 DWG 需要 Electron 环境（经主进程删文件），网页模式不可用", "error");
+        return;
+      }
+      const asm = assemblyPath.trim();
+      const partPath = (r.partPath ?? "").trim();
+      if (!asm || !partPath) {
+        showToast("缺少装配体路径或零件路径，无法定位 DWG（请先「刷新模型」）", "error");
+        return;
+      }
+
+      setDwgDeleteBusy(true);
+      try {
+        const paths = await findAssemblySideDwgPaths(api, partPath, directoryOfAssemblyPath(asm));
+        if (paths.length === 0) {
+          showToast(
+            `未在装配体侧找到「${r.partName}」的 DWG（钣金\\工程图|CNC|焊接、机加）`,
+            "error",
+          );
+          return;
+        }
+        const ok = window.confirm(
+          `确定删除零件「${r.partName}」的 ${paths.length} 个 DWG 文件？\n${paths.join("\n")}`,
+        );
+        if (!ok) return;
+        const res = await api.deleteFiles(paths);
+        if (res.deleted.length > 0) {
+          setRows((prev) =>
+            prev.map((row) =>
+              row.partName === r.partName && (row.partPath ?? "") === (r.partPath ?? "")
+                ? { ...row, engineeringDrawing: "未出图" }
+                : row,
+            ),
+          );
+          setUpdatedAt(Date.now());
+        }
+        if (!res.success) {
+          const failed = (res.errors ?? [])
+            .map((x) => `${x.path}：${x.message}`)
+            .join("\n");
+          showToast(`部分 DWG 删除失败：\n${failed}`, "error");
+          return;
+        }
+        showToast(res.message || `已删除「${r.partName}」的 DWG`, "success");
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : String(e), "error");
+      } finally {
+        setDwgDeleteBusy(false);
+      }
+    },
+    [assemblyPath, dwgDeleteBusy, showToast],
   );
 
   const handleSlddrwCellClick = useCallback(
@@ -1288,21 +1479,54 @@ export default function PartDrawingStatusPage() {
   return (
     <div className="workflow-shell">
       <header className="header-panel workflow-toolbar">
-        <div>
-          <div style={{ fontWeight: 700, marginBottom: 4 }}>零件出图状态</div>
-          <div className="toolbar-muted" style={{ maxWidth: "72vw" }}>
-            与插件同源：从装配体 BOM
-            采集 SLDDRW / DWG 与展开状态。「SLDDRW」列检查零件同目录是否存在同名 <code>.slddrw</code>；「DWG」列扫描装配体文件夹下「钣金\工程图|CNC|焊接」或「机加」等目录（不认零件目录下的
-            DWG）。本页一键导出时展开与工程图 DWG 落在装配体侧「钣金\…」；在 SolidWorks
-            工具栏单独执行 exportdwg / drw2dwg 时仍可能落在各零件目录，但本页状态不以零件侧为准。本页只显示钣金、机加及其他非方管零件；方管已移至「自选下料（导出 BOM）」页。
-            「机加件」按装配体侧「钣金\CNC」或「机加」目录下 DWG 判断。点击表格行可在装配体中选中零件。「刷新模型」会同步 AppData 下的流程
-            XML（钣金/机加进度）。每次首次「刷新模型」会记录装配体路径与时间到数据库，可通过「装配体记录查看」导出 Excel。「批量检查展开」与插件 asm2check
-            同源，K 因子等问题标红对应行并在「错误」列显示「有错误」（点击查看详情）。钣金批量 newdrw
-            遇板厚对不上时不中止，继续出图，并在「错误」列以蓝底显示「板厚对不上」。「批量修正折弯K」与插件 asm2fix_bends（1046）一致，按 body
-            板厚写回各钣金件默认与折弯；「导出全部钣金工程图」仅将 BOM 钣金件同名 SLDDRW 转 DWG（不含展开下料，也不再前置修正折弯K）。所有 BOM 导出已经统一移动到「自选下料（导出 BOM）」页。
-          </div>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            flexWrap: "wrap",
+            width: "100%",
+            minWidth: 0,
+          }}
+        >
+          <div style={{ fontWeight: 700, whiteSpace: "nowrap" }}>零件出图状态</div>
+          <span
+            className="toolbar-muted"
+            style={{ minWidth: 0, maxWidth: "34vw", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            title={assemblyPath || "尚未加载：请在 SolidWorks 中打开已保存装配体后点「刷新模型」"}
+          >
+            装配体：<strong>{assemblyPath ? assemblyPath : "—"}</strong>
+          </span>
+          <span className="toolbar-muted" style={{ whiteSpace: "nowrap" }}>更新时间：{updatedLabel}</span>
+          <span
+            className="toolbar-muted"
+            style={{ minWidth: 0, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            title={bridgeHint}
+          >
+            {bridgeHint}
+          </span>
+          <button
+            type="button"
+            onClick={() => setToolbarCollapsed((v) => !v)}
+            title={
+              toolbarCollapsed
+                ? "展开本页说明与全部操作按钮"
+                : "收起本页说明与全部操作按钮，给表格腾出纵向空间"
+            }
+            style={{ marginLeft: "auto", fontSize: 12, padding: "4px 10px", flexShrink: 0 }}
+          >
+            {toolbarCollapsed ? "展开工具栏 ▼" : "收起工具栏 ▲"}
+          </button>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        {!toolbarCollapsed ? (
+          <div className="toolbar-muted" style={{ maxWidth: "72vw" }} title={PART_DRAWING_FULL_HINT}>
+            与插件同源：从装配体 BOM 采集 SLDDRW / DWG
+            与展开状态，只显示钣金、机加等非方管零件（方管在「自选下料（导出 BOM）」页）；点表格行可在装配体中选中零件，「批量检查展开」=
+            asm2check，「批量修正折弯K」= asm2fix_bends。完整说明见鼠标悬停提示。
+          </div>
+        ) : null}
+        {!toolbarCollapsed ? (
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <label className="toolbar-muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <input
               type="checkbox"
@@ -1449,16 +1673,12 @@ export default function PartDrawingStatusPage() {
           >
             减少库存（批量出库）
           </button>
-        </div>
+          </div>
+        ) : null}
       </header>
 
       <section className="detail-panel" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
         <div className="asm-toolbar" style={{ flexShrink: 0, gap: 12, flexWrap: "wrap" }}>
-          <span className="toolbar-muted">
-            装配体：<strong>{assemblyPath ? assemblyPath : "—"}</strong>
-          </span>
-          <span className="toolbar-muted">更新时间：{updatedLabel}</span>
-          <span className="toolbar-muted">{bridgeHint}</span>
           {statusRows.length > 0 ? (
             <input
               type="text"
@@ -1645,7 +1865,26 @@ export default function PartDrawingStatusPage() {
                         </div>
                       </td>
                       <td>
-                        <span className={statusBadgeClass(r.engineeringDrawing)}>{r.engineeringDrawing}</span>
+                        <div className="part-slddrw-cell">
+                          <span className={statusBadgeClass(r.engineeringDrawing)}>
+                            {r.engineeringDrawing}
+                          </span>
+                          {r.engineeringDrawing?.trim() === "已出图" && isElectron() ? (
+                            <button
+                              type="button"
+                              className="part-open-drw-btn part-delete-dwg-btn"
+                              title="删除该零件在装配体侧的工程图 DWG（钣金\工程图|CNC|焊接、机加）"
+                              aria-label="删除 DWG"
+                              disabled={rowActionBusy || dwgDeleteBusy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void deleteRowDwg(r);
+                              }}
+                            >
+                              删
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                       <td>
                         <span className={statusBadgeClass(formatExpandedStatusForPartType(r.partType, r.expanded))}>

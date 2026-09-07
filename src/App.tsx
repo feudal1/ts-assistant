@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
-import { isElectron } from "./electronApi";
+import { getElectronApi, isElectron } from "./electronApi";
 import YesterdayReviewPage from "./YesterdayReviewPage";
 import DiaryPage from "./DiaryPage";
 import ImageVectorPage from "./ImageVectorPage";
@@ -37,6 +37,7 @@ import VectorLabelsPage from "./VectorLabelsPage";
 import DimensionChangePage from "./DimensionChangePage";
 import WorkflowHallPage from "./WorkflowHallPage";
 import ModelingWorkflowPage from "./ModelingWorkflowPage";
+import InsertMachinePage from "./InsertMachinePage";
 import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
 import DeepSeekSettingsPage from "./DeepSeekSettingsPage";
@@ -98,6 +99,26 @@ export default function App() {
       return isElectron();
     }
   });
+  /** 顶部导航「工作项目助手」行收起状态：收起后只留标题与页签，git push / 更新网页等按钮隐藏 */
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  /** 窗口置顶状态（仅 Electron；启动时读一次主进程真实状态） */
+  const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+  useEffect(() => {
+    const api = getElectronApi();
+    if (!api?.getWindowAlwaysOnTop) return;
+    api
+      .getWindowAlwaysOnTop()
+      .then(setAlwaysOnTop)
+      .catch(() => {});
+  }, []);
+  const toggleAlwaysOnTop = useCallback(() => {
+    const api = getElectronApi();
+    if (!api?.setWindowAlwaysOnTop) return;
+    api
+      .setWindowAlwaysOnTop(!alwaysOnTop)
+      .then(setAlwaysOnTop)
+      .catch(() => {});
+  }, [alwaysOnTop]);
   const [logPanelWidth, setLogPanelWidth] = useState(360);
   const [codeVersion, setCodeVersion] = useState<GitCodeVersion | null>(null);
   const logResizeRef = useRef<{ startX: number; startW: number } | null>(null);
@@ -302,6 +323,8 @@ export default function App() {
       <ManualMaterialPrepPage />
     ) : tab === "materialPrepCalc" ? (
       <MaterialPrepCalcPage />
+    ) : tab === "insertMachine" ? (
+      <InsertMachinePage />
     ) : tab === "swCommands" ? (
       <SolidWorksCommandsPage />
     ) : tab === "pythonCommands" ? (
@@ -350,24 +373,57 @@ export default function App() {
       <nav className="root-nav" aria-label="主导航">
         <div className="root-brand-row">
           <div className="root-brand">工作项目助手</div>
+          {!navCollapsed ? (
+            <>
+              <button
+                type="button"
+                className="app-log-header-toggle"
+                title={showLogPanel ? "收起插件日志面板" : "显示插件日志面板"}
+                aria-pressed={showLogPanel}
+                onClick={() => setShowLogPanel((v) => !v)}
+              >
+                {showLogPanel ? "收起日志" : "插件日志"}
+              </button>
+              <GitBehindBadge />
+              <GitPushHeaderButton />
+              <GitPullHeaderButton />
+              <CodeSyncHeaderButton />
+              <BuildWebHeaderButton />
+              <DistributionBuildButton />
+              <DetachedWindowToggle tab={tab} />
+              {isElectron() ? (
+                <button
+                  type="button"
+                  className="app-log-header-toggle"
+                  title={
+                    alwaysOnTop
+                      ? "取消置顶：恢复窗口常规层级"
+                      : "窗口置顶：工作项目助手始终显示在其他窗口之上"
+                  }
+                  aria-pressed={alwaysOnTop}
+                  onClick={toggleAlwaysOnTop}
+                >
+                  {alwaysOnTop ? "已置顶" : "窗口置顶"}
+                </button>
+              ) : null}
+            </>
+          ) : null}
           <button
             type="button"
             className="app-log-header-toggle"
-            title={showLogPanel ? "收起插件日志面板" : "显示插件日志面板"}
-            aria-pressed={showLogPanel}
-            onClick={() => setShowLogPanel((v) => !v)}
+            title={
+              navCollapsed
+                ? "展开顶部工具栏（插件日志 / git push / 更新网页 等）"
+                : "收起顶部工具栏（插件日志 / git push / 更新网页 等），只留标题与页签"
+            }
+            aria-pressed={navCollapsed}
+            onClick={() => setNavCollapsed((v) => !v)}
+            style={{ marginLeft: "auto" }}
           >
-            {showLogPanel ? "收起日志" : "插件日志"}
+            {navCollapsed ? "展开顶栏 ▼" : "收起顶栏 ▲"}
           </button>
-          <GitBehindBadge />
-          <GitPushHeaderButton />
-          <GitPullHeaderButton />
-          <CodeSyncHeaderButton />
-          <BuildWebHeaderButton />
-          <DistributionBuildButton />
-          <DetachedWindowToggle tab={tab} />
         </div>
-        <RootNavTabs tab={tab} selectTab={selectTab} drag={drag} />
+        {!navCollapsed ? <RootNavTabs tab={tab} selectTab={selectTab} drag={drag} /> : null}
       </nav>
 
       {ghost ? (

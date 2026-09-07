@@ -6,7 +6,7 @@
       "lastCommand": null,
       "id": "PC-20251107PUIW",
       "name": "PC-20251107PUIW",
-      "lastSeen": 1788600593983,
+      "lastSeen": 1788773398154,
       "status": {
         "name": "PC-20251107PUIW",
         "platform": "win32 10.0.19045",
@@ -16,76 +16,76 @@
           "ok": true,
           "message": "",
           "branch": "master",
-          "commit": "48682c7",
-          "dirtyCount": 1,
+          "commit": "fbaf3bd",
+          "dirtyCount": 17,
           "behind": 0,
           "ahead": 0
         },
         "activity": [
           {
-            "ts": 1788334229455,
+            "ts": 1788744606518,
             "kind": "call",
-            "action": "refresh_part_bom_unit_rows",
+            "action": "get_active_document_path",
+            "success": false
+          },
+          {
+            "ts": 1788744606565,
+            "kind": "call",
+            "action": "get_active_assembly_path",
+            "success": false
+          },
+          {
+            "ts": 1788744695355,
+            "kind": "call",
+            "action": "open_document",
             "success": true
           },
           {
-            "ts": 1788334712940,
+            "ts": 1788744753755,
             "kind": "call",
-            "action": "refresh_part_bom_unit_rows",
-            "success": true
+            "action": "calculate_part_quantity",
+            "success": false
           },
           {
-            "ts": 1788334750318,
+            "ts": 1788747196771,
             "kind": "call",
-            "action": "ensure_part_bom_missing_thumbnails",
-            "success": true
+            "action": "open_document",
+            "success": false
           },
           {
-            "ts": 1788334960061,
+            "ts": 1788747196773,
             "kind": "call",
-            "action": "refresh_part_bom_unit_rows",
-            "success": true
+            "action": "calculate_part_quantity",
+            "success": false
           },
           {
-            "ts": 1788334998100,
+            "ts": 1788747209057,
             "kind": "call",
-            "action": "ensure_part_bom_missing_thumbnails",
-            "success": true
+            "action": "ping",
+            "success": false
           },
           {
-            "ts": 1788503385200,
+            "ts": 1788747463023,
             "kind": "call",
             "action": "ping",
             "success": true
           },
           {
-            "ts": 1788503400934,
+            "ts": 1788747469376,
             "kind": "call",
-            "action": "get_bound_assembly",
+            "action": "open_document",
             "success": true
           },
           {
-            "ts": 1788503407283,
+            "ts": 1788747534317,
             "kind": "call",
-            "action": "capture_active_view",
-            "success": true
-          },
-          {
-            "ts": 1788503794688,
-            "kind": "call",
-            "action": "execute_command",
-            "success": true
-          },
-          {
-            "ts": 1788504469190,
-            "kind": "call",
-            "action": "get_active_document_path",
+            "action": "calculate_part_quantity",
             "success": true
           }
         ],
         "pullRunning": false,
         "pushRunning": false,
-        "ts": 1788600593979
+        "ts": 1788773398152
       }
     },
     {

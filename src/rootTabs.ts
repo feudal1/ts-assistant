@@ -26,6 +26,7 @@ export type RootTab =
   | "partInventory"
   | "manualMaterialPrep"
   | "materialPrepCalc"
+  | "insertMachine"
   | "swCommands"
   | "pythonCommands"
   | "shellCommands"
@@ -69,6 +70,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "partInventory",
   "manualMaterialPrep",
   "materialPrepCalc",
+  "insertMachine",
   "swCommands",
   "pythonCommands",
   "shellCommands",
@@ -112,6 +114,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   partInventory: "零件库存",
   manualMaterialPrep: "手动备料",
   materialPrepCalc: "备料计算",
+  insertMachine: "插入整机",
   swCommands: "SW 命令",
   pythonCommands: "Python 命令",
   shellCommands: "Shell 命令",
@@ -180,6 +183,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       "partVersionTree",
       "partInventory",
       "manualMaterialPrep",
+      "insertMachine",
       "orders",
     ],
   },

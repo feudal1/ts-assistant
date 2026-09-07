@@ -1778,6 +1778,18 @@ html.detached-window-orb #root {
   opacity: 0.35;
 }
 
+/* 零件出图状态页 DWG 列「删」：危险操作红色小按钮（与 part-open-drw-btn 同尺寸） */
+.part-delete-dwg-btn {
+  color: #b42318;
+  border-color: #f0b3ae;
+}
+
+.part-delete-dwg-btn:hover:not(:disabled) {
+  border-color: #d92d20;
+  color: #d92d20;
+  background: #fef3f2;
+}
+
 /* 自选下料页通用面板：与其他页 header-panel/detail-panel 同一款白底圆角 */
 .content-panel {
   background: #fff;

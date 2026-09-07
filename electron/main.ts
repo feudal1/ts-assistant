@@ -1838,15 +1838,29 @@ ipcMain.handle("fs:pathExists", async (_e, filePath: string) => {
 
 ipcMain.handle(
   "fs:readdir",
-  async (_e, dirPath: string, options?: { extension?: string }) => {
+  async (
+    _e,
+    dirPath: string,
+    options?: { extension?: string; withFileTypes?: boolean },
+  ) => {
     const p = resolveSafePath(String(dirPath ?? "").trim());
     if (!p) {
-      return { success: false, message: "dirPath 不能为空", names: [] as string[] };
+      return {
+        success: false,
+        message: "dirPath 不能为空",
+        names: [] as string[],
+        entries: [] as Array<{ name: string; isDirectory: boolean }>,
+      };
     }
     try {
       const st = await fs.stat(p);
       if (!st.isDirectory()) {
-        return { success: false, message: "路径不是文件夹", names: [] as string[] };
+        return {
+          success: false,
+          message: "路径不是文件夹",
+          names: [] as string[],
+          entries: [] as Array<{ name: string; isDirectory: boolean }>,
+        };
       }
       let names = await fs.readdir(p);
       const ext = String(options?.extension ?? "").trim().toLowerCase();
@@ -1854,18 +1868,77 @@ ipcMain.handle(
         const withDot = ext.startsWith(".") ? ext : `.${ext}`;
         names = names.filter((n) => n.toLowerCase().endsWith(withDot));
       }
-      return { success: true, message: `ok:${names.length}`, names };
+      const result: {
+        success: boolean;
+        message: string;
+        names: string[];
+        entries?: Array<{ name: string; isDirectory: boolean }>;
+      } = { success: true, message: `ok:${names.length}`, names };
+      if (options?.withFileTypes) {
+        result.entries = await Promise.all(
+          names.map(async (name) => ({
+            name,
+            isDirectory: await pathEntryKind(path.join(p, name))
+              .then((kind) => kind === "dir")
+              .catch(() => false),
+          })),
+        );
+      }
+      return result;
     } catch (err) {
       return {
         success: false,
         message: err instanceof Error ? err.message : String(err),
         names: [] as string[],
+        entries: [] as Array<{ name: string; isDirectory: boolean }>,
       };
     }
   },
 );
 
 const INVALID_WIN_DIR_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
+
+/** 删除磁盘文件（零件出图状态页「删 DWG」等）：逐个删除并回报结果，不删目录。 */
+ipcMain.handle(
+  "fs:deleteFiles",
+  async (_e, filePaths: unknown) => {
+    const list = Array.isArray(filePaths) ? filePaths.map((x) => String(x ?? "").trim()) : [];
+    const cleaned = list.filter((x) => x.length > 0);
+    if (!cleaned.length) {
+      return { success: false, message: "filePaths 不能为空", deleted: [], errors: [] };
+    }
+    const deleted: string[] = [];
+    const errors: Array<{ path: string; message: string }> = [];
+    for (const raw of cleaned) {
+      const p = resolveSafePath(raw);
+      try {
+        const st = await fs.stat(p);
+        if (st.isDirectory()) {
+          errors.push({ path: p, message: "路径是文件夹，拒绝删除" });
+          continue;
+        }
+        await fs.rm(p, { force: true });
+        deleted.push(p);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+          // 已不存在视为已删除（幂等）
+          deleted.push(p);
+          continue;
+        }
+        errors.push({ path: p, message: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    return {
+      success: errors.length === 0,
+      message:
+        errors.length === 0
+          ? `已删除 ${deleted.length} 个文件`
+          : `已删除 ${deleted.length} 个，${errors.length} 个失败`,
+      deleted,
+      errors,
+    };
+  },
+);
 
 function sanitizeFsDirBaseMain(raw: string): string {
   let s = String(raw ?? "")
@@ -8437,6 +8510,20 @@ ipcMain.handle("window:adjustWidth", (_event, deltaWidth: unknown) => {
     width: newWidth,
     height: bounds.height,
   });
+});
+
+/** 窗口置顶：读当前状态（取发送方窗口，浮窗内调用则作用于该浮窗） */
+ipcMain.handle("window:getAlwaysOnTop", (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+  if (!win || win.isDestroyed()) return false;
+  return win.isAlwaysOnTop();
+});
+
+ipcMain.handle("window:setAlwaysOnTop", (event, on: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+  if (!win || win.isDestroyed()) return false;
+  win.setAlwaysOnTop(Boolean(on));
+  return win.isAlwaysOnTop();
 });
 
 ipcMain.handle("window:openDetached", (_e, payload: unknown) => {
