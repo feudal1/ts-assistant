@@ -1114,10 +1114,10 @@ async function writePcMonitorLogs(logs) {
 // 内存 Map + 落盘 相关文档/电脑监控/设备状态.json，chat-proxy 重启不丢「最后在线」。
 // 命令靠心跳捎带下发（客户端主动拉），机器在 NAT/隧道后也收得到。
 // ---------------------------------------------------------------------------
-const FLEET_ONLINE_WINDOW_MS = 60_000;
-const FLEET_CMD_EXPIRE_MS = 5 * 60_000;
-/** 已下发超过 90s（约 4 次心跳）仍无回报 → 视为丢失（窗口中途被销毁/回报失败），重新投递 */
-const FLEET_CMD_RESEND_MS = 90_000;
+const FLEET_ONLINE_WINDOW_MS = 3 * 3_600_000;
+const FLEET_CMD_EXPIRE_MS = 15 * 3_600_000;
+/** 已下发超过 4 小时（约 4 次心跳）仍无回报 → 视为丢失（窗口中途被销毁/回报失败），重新投递 */
+const FLEET_CMD_RESEND_MS = 4 * 3_600_000;
 const FLEET_CMD_QUEUE_CAP = 5;
 const fleetMachines = new Map();
 let fleetPersistTimer = null;
@@ -5818,7 +5818,7 @@ const server = createServer(async (req, res) => {
         ok: true,
         queued: true,
         cmdId: entry.cmdId,
-        message: "命令已排队，等待该电脑心跳取走（约 20 秒内），结果稍后回显在该行。",
+        message: "命令已排队，等待该电脑心跳取走（最长约 1 小时），结果执行后随即回显在该行。",
       });
     } catch (err) {
       json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });

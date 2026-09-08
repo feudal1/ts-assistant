@@ -1,5 +1,5 @@
 /**
- * 「电脑状态」fleet：每台运行工作项目助手的电脑（Electron 端）每 20 秒向 chat-proxy
+ * 「电脑状态」fleet：每台运行工作项目助手的电脑（Electron 端）每小时向 chat-proxy
  * 上报一次心跳（电脑名 + git 快照 + 最近执行的 AI 工作流命令），chat-proxy 统一登记在
  * 源码机（所有电脑的 chat-proxy origin 都指向它，见 chatProxyUrl 的地址发现）。
  * 心跳响应顺路捎回远程下发的命令（目前仅 git-pull），本机执行后把结果随下次心跳回报。
@@ -15,8 +15,8 @@ import type {
   FleetHeartbeatStatus,
 } from "./electronApiTypes";
 
-/** 与 chat-proxy 的 FLEET_ONLINE_WINDOW_MS（60s）对齐：3 次心跳未到即离线 */
-const HEARTBEAT_INTERVAL_MS = 20_000;
+/** 与 chat-proxy 的 FLEET_ONLINE_WINDOW_MS（3 小时）对齐：3 次心跳未到即离线 */
+const HEARTBEAT_INTERVAL_MS = 3_600_000;
 
 export type FleetMachineRow = {
   id: string;

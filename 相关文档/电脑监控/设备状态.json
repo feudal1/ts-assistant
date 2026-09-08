@@ -1,6 +1,33 @@
 {
   "machines": [
     {
+      "id": "DESKTOP-680MECS",
+      "name": "DESKTOP-680MECS",
+      "lastSeen": 1788873679284,
+      "status": {
+        "name": "DESKTOP-680MECS",
+        "platform": "win32 10.0.26200",
+        "appVersion": "1.0.0",
+        "repoRoot": "E:\\code\\code",
+        "git": {
+          "ok": true,
+          "message": "",
+          "branch": "master",
+          "commit": "d733e93",
+          "dirtyCount": 1,
+          "behind": 0,
+          "ahead": 0
+        },
+        "activity": [],
+        "pullRunning": false,
+        "pushRunning": false,
+        "ts": 1788873679240
+      },
+      "queue": [],
+      "sent": [],
+      "lastCommand": null
+    },
+    {
       "queue": [],
       "sent": [],
       "lastCommand": null,

@@ -45,7 +45,7 @@ function GitVersionCell({ row }: { row: FleetMachineRow }): JSX.Element {
 
 /**
  * 电脑状态 · 正在运行工作项目助手的电脑一览（源码机集中登记）。
- * 每台电脑的 Electron 每 20 秒心跳上报电脑名 / git 版本 / 最近执行的命令；
+ * 每台电脑的 Electron 每小时心跳上报电脑名 / git 版本 / 最近执行的命令；
  * 可远程下发 git pull（命令经心跳捎带到目标电脑执行，结果回显在行内）。
  */
 export default function FleetMachinesPage() {
@@ -130,9 +130,9 @@ export default function FleetMachinesPage() {
   return (
     <div className="material-prep-embedded">
       <div className="toolbar-muted material-prep-hint">
-        正在运行工作项目助手的电脑每 20 秒心跳上报一次（电脑名 · git 版本 ·
+        正在运行工作项目助手的电脑每小时心跳上报一次（电脑名 · git 版本 ·
         最近执行的命令）；启动 t.ps1 时会自动 git pull，这里可随时远程补拉——命令经心跳
-        捎带到目标电脑执行，结果约 20 秒内回显在行内。
+        捎带到目标电脑执行（最长约 1 小时后取走），结果随即回显在行内。
       </div>
 
       <div className="material-prep-toolbar">
@@ -168,7 +168,7 @@ export default function FleetMachinesPage() {
       {rows.length === 0 && !error ? (
         <div className="empty-hint" style={{ padding: 24 }}>
           还没有电脑上线。各台电脑需先更新到含「电脑状态」功能的版本并打开工作项目助手，
-          约 20 秒后即可在这里看到它们。
+          打开后首次心跳立即上报，即可在这里看到它们。
         </div>
       ) : (
         <div className="workflow-table-wrap material-prep-table-wrap">

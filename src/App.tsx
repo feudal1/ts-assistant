@@ -198,7 +198,7 @@ export default function App() {
     ensureSwCommandAiBatchSchedulerStarted();
   }, []);
 
-  // 「电脑状态」：本机每 20 秒向源码机登记心跳，并取回远程下发的命令（git pull）
+  // 「电脑状态」：本机每小时向源码机登记心跳，并取回远程下发的命令（git pull）
   useFleetHeartbeat();
 
   useEffect(() => {
