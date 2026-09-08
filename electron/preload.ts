@@ -225,6 +225,10 @@ const api: ElectronApi = {
     ipcRenderer.invoke("bom-workflow:aggregate-incomplete-machines", options ?? {}),
   listTodoTasks: (options) => ipcRenderer.invoke("todo-tasks:list", options ?? {}),
   saveAllTodoTasks: (options) => ipcRenderer.invoke("todo-tasks:save-all", options),
+  listExtraPartItems: (options) =>
+    ipcRenderer.invoke("extra-part-items:list", options ?? {}),
+  saveAllExtraPartItems: (options) =>
+    ipcRenderer.invoke("extra-part-items:save-all", options),
   collectYesterdayReview: (options) =>
     ipcRenderer.invoke("yesterday-review:collect", options ?? {}),
   getGitPushScheduleStatus: () =>

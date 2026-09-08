@@ -6,7 +6,7 @@
       "lastCommand": null,
       "id": "PC-20251107PUIW",
       "name": "PC-20251107PUIW",
-      "lastSeen": 1788774321151,
+      "lastSeen": 1788846676989,
       "status": {
         "name": "PC-20251107PUIW",
         "platform": "win32 10.0.19045",
@@ -16,54 +16,12 @@
           "ok": true,
           "message": "",
           "branch": "master",
-          "commit": "d181bcf",
-          "dirtyCount": 1,
+          "commit": "2c47888",
+          "dirtyCount": 12,
           "behind": 0,
           "ahead": 0
         },
         "activity": [
-          {
-            "ts": 1788744606518,
-            "kind": "call",
-            "action": "get_active_document_path",
-            "success": false
-          },
-          {
-            "ts": 1788744606565,
-            "kind": "call",
-            "action": "get_active_assembly_path",
-            "success": false
-          },
-          {
-            "ts": 1788744695355,
-            "kind": "call",
-            "action": "open_document",
-            "success": true
-          },
-          {
-            "ts": 1788744753755,
-            "kind": "call",
-            "action": "calculate_part_quantity",
-            "success": false
-          },
-          {
-            "ts": 1788747196771,
-            "kind": "call",
-            "action": "open_document",
-            "success": false
-          },
-          {
-            "ts": 1788747196773,
-            "kind": "call",
-            "action": "calculate_part_quantity",
-            "success": false
-          },
-          {
-            "ts": 1788747209057,
-            "kind": "call",
-            "action": "ping",
-            "success": false
-          },
           {
             "ts": 1788747463023,
             "kind": "call",
@@ -81,11 +39,53 @@
             "kind": "call",
             "action": "calculate_part_quantity",
             "success": true
+          },
+          {
+            "ts": 1788827850472,
+            "kind": "call",
+            "action": "ping",
+            "success": true
+          },
+          {
+            "ts": 1788827850482,
+            "kind": "call",
+            "action": "list_commands",
+            "success": true
+          },
+          {
+            "ts": 1788827867306,
+            "kind": "call",
+            "action": "select_part_drawing_row",
+            "success": true
+          },
+          {
+            "ts": 1788827953093,
+            "kind": "call",
+            "action": "execute_command",
+            "success": true
+          },
+          {
+            "ts": 1788828243686,
+            "kind": "call",
+            "action": "ping",
+            "success": true
+          },
+          {
+            "ts": 1788828243749,
+            "kind": "call",
+            "action": "select_part_drawing_row",
+            "success": true
+          },
+          {
+            "ts": 1788828259806,
+            "kind": "call",
+            "action": "execute_command",
+            "success": true
           }
         ],
         "pullRunning": false,
         "pushRunning": false,
-        "ts": 1788774321149
+        "ts": 1788846676983
       }
     },
     {

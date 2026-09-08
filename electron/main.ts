@@ -103,6 +103,7 @@ const PART_DRAWING_DIMENSION_DEFAULT_DB = path.join(SW_DATA_DIR, "part_drawing_d
 const PAINTED_PARTS_VECTOR_DEFAULT_DB = path.join(SW_DATA_DIR, "painted_parts_vector.db");
 const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB = path.join(SW_DATA_DIR, "assembly_refresh_records.db");
 const TODO_TASKS_DEFAULT_DB = path.join(SW_DATA_DIR, "todo_tasks.db");
+const EXTRA_PART_ITEMS_DEFAULT_DB = path.join(SW_DATA_DIR, "extra_part_items.db");
 const TOPOLOGY_LABELS_DEFAULT_DB = path.join(SW_DATA_DIR, "topology_labels.db");
 const CAD_GEOMETRY_PATTERNS_DEFAULT_DB = path.join(SW_DATA_DIR, "cad_geometry_patterns.db");
 /** 与 asm2bom 一致:铁 7.85 g/cm3,不锈钢 7.93 g/cm3 → kg/mm3 */
@@ -647,6 +648,7 @@ function createWindow(): BrowserWindow {
 const DETACHED_WINDOW_DEFAULT = { width: 640, height: 820 };
 const DETACHED_WINDOW_SIZE: Partial<Record<RootTab, { width: number; height: number }>> = {
   todoTask: { width: 960, height: 820 },
+  extraPartList: { width: 960, height: 820 },
   diary: { width: 1100, height: 860 },
   yesterdayReview: { width: 920, height: 860 },
   workflowHall: { width: 1100, height: 860 },
@@ -8272,6 +8274,178 @@ ipcMain.handle(
         replaceTodoTasksInDb(db, tasks);
         await persistSqliteDatabase(db, dbPath);
         return { success: true, message: `已保存 ${tasks.length} 项`, dbPath };
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : String(e),
+        dbPath,
+      };
+    }
+  },
+);
+
+/** 多做零件清单：与待做任务同构，多一个数量字段 */
+async function openExtraPartItemsDb(dbPath: string): Promise<SqlJsDatabase> {
+  const SQL = await loadSqlJs();
+  await ensureParentDir(dbPath);
+  let db: SqlJsDatabase;
+  if (existsSync(dbPath)) {
+    const buffer = await fs.readFile(dbPath);
+    db = new SQL.Database(buffer);
+  } else {
+    db = new SQL.Database();
+  }
+  db.run(`
+    CREATE TABLE IF NOT EXISTS extra_part_items (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      qty REAL NOT NULL DEFAULT 1,
+      note TEXT NOT NULL DEFAULT '',
+      image_data_url TEXT,
+      completed INTEGER NOT NULL DEFAULT 0,
+      created_at_ms INTEGER NOT NULL,
+      completed_at_ms INTEGER,
+      updated_at_ms INTEGER NOT NULL
+    )`);
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_extra_part_created_at_ms ON extra_part_items(created_at_ms)",
+  );
+  return db;
+}
+
+type ExtraPartItemRowPayload = {
+  id: string;
+  title: string;
+  qty: number;
+  note: string;
+  imageDataUrl?: string;
+  completed: boolean;
+  createdAt: number;
+  completedAt?: number;
+};
+
+function mapExtraPartItemDbRow(values: unknown[]): ExtraPartItemRowPayload {
+  return {
+    id: String(values[0] ?? ""),
+    title: String(values[1] ?? ""),
+    qty: Number(values[2] ?? 1) || 0,
+    note: String(values[3] ?? ""),
+    imageDataUrl:
+      values[4] == null || values[4] === "" ? undefined : String(values[4]),
+    completed: Number(values[5] ?? 0) !== 0,
+    createdAt: Number(values[6] ?? 0),
+    completedAt:
+      values[7] == null || values[7] === "" ? undefined : Number(values[7]),
+  };
+}
+
+function listExtraPartItemsFromDb(db: SqlJsDatabase): ExtraPartItemRowPayload[] {
+  const result = db.exec(`
+    SELECT id, title, qty, note, image_data_url, completed, created_at_ms, completed_at_ms
+    FROM extra_part_items
+    ORDER BY completed ASC, created_at_ms DESC`);
+  if (!result.length || !result[0].values.length) {
+    return [];
+  }
+  return result[0].values.map((row) => mapExtraPartItemDbRow(row as unknown[]));
+}
+
+function replaceExtraPartItemsInDb(
+  db: SqlJsDatabase,
+  items: ExtraPartItemRowPayload[],
+): void {
+  db.run("DELETE FROM extra_part_items");
+  const now = Date.now();
+  for (const item of items) {
+    const id = String(item.id ?? "").replace(/'/g, "''");
+    if (!id) continue;
+    const title = String(item.title ?? "").replace(/'/g, "''");
+    const qty = Number(item.qty) > 0 ? Number(item.qty) : 1;
+    const note = String(item.note ?? "").replace(/'/g, "''");
+    const image =
+      item.imageDataUrl && item.imageDataUrl.length > 0
+        ? `'${String(item.imageDataUrl).replace(/'/g, "''")}'`
+        : "NULL";
+    const completed = item.completed ? 1 : 0;
+    const createdAt = Math.floor(Number(item.createdAt) || now);
+    const completedAt =
+      item.completedAt != null && Number.isFinite(item.completedAt)
+        ? String(Math.floor(Number(item.completedAt)))
+        : "NULL";
+    const updatedAt = now;
+    db.run(`
+      INSERT INTO extra_part_items (
+        id, title, qty, note, image_data_url, completed, created_at_ms, completed_at_ms, updated_at_ms
+      ) VALUES (
+        '${id}', '${title}', ${qty}, '${note}', ${image}, ${completed}, ${createdAt}, ${completedAt}, ${updatedAt}
+      )`);
+  }
+}
+
+ipcMain.handle("extra-part-items:list", async (_e, payload: { dbPath?: string }) => {
+  const dbPath = resolveSafePath(String(payload?.dbPath ?? EXTRA_PART_ITEMS_DEFAULT_DB));
+  try {
+    const db = await openExtraPartItemsDb(dbPath);
+    try {
+      const items = listExtraPartItemsFromDb(db);
+      return { success: true, message: `共 ${items.length} 项`, dbPath, items };
+    } finally {
+      db.close();
+    }
+  } catch (e) {
+    return {
+      success: false,
+      message: e instanceof Error ? e.message : String(e),
+      dbPath,
+      items: [] as ExtraPartItemRowPayload[],
+    };
+  }
+});
+
+ipcMain.handle(
+  "extra-part-items:save-all",
+  async (_e, payload: { dbPath?: string; items?: unknown }) => {
+    const dbPath = resolveSafePath(String(payload?.dbPath ?? EXTRA_PART_ITEMS_DEFAULT_DB));
+    const rawItems = Array.isArray(payload?.items) ? payload.items : [];
+    const items: ExtraPartItemRowPayload[] = rawItems
+      .map((item): ExtraPartItemRowPayload | null => {
+        if (!item || typeof item !== "object") return null;
+        const t = item as Record<string, unknown>;
+        const id = typeof t.id === "string" ? t.id.trim() : "";
+        const title = typeof t.title === "string" ? t.title.trim() : "";
+        if (!id || !title) return null;
+        const qty = Number(t.qty);
+        return {
+          id,
+          title,
+          qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
+          note: typeof t.note === "string" ? t.note : "",
+          imageDataUrl:
+            typeof t.imageDataUrl === "string" && t.imageDataUrl.length > 0
+              ? t.imageDataUrl
+              : undefined,
+          completed: Boolean(t.completed),
+          createdAt:
+            typeof t.createdAt === "number" && Number.isFinite(t.createdAt)
+              ? t.createdAt
+              : Date.now(),
+          completedAt:
+            typeof t.completedAt === "number" && Number.isFinite(t.completedAt)
+              ? t.completedAt
+              : undefined,
+        };
+      })
+      .filter((t): t is ExtraPartItemRowPayload => t != null);
+
+    try {
+      const db = await openExtraPartItemsDb(dbPath);
+      try {
+        replaceExtraPartItemsInDb(db, items);
+        await persistSqliteDatabase(db, dbPath);
+        return { success: true, message: `已保存 ${items.length} 项`, dbPath };
       } finally {
         db.close();
       }

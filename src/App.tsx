@@ -5,6 +5,7 @@ import DiaryPage from "./DiaryPage";
 import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
+import ExtraPartListPage from "./ExtraPartListPage";
 import PcMonitorPage from "./PcMonitorPage";
 import FleetMachinesPage from "./FleetMachinesPage";
 import { useFleetHeartbeat } from "./fleetMachinesApi";
@@ -305,6 +306,8 @@ export default function App() {
       <DesignKnowledgeGraphPage />
     ) : tab === "todoTask" ? (
       <TodoTaskPage />
+    ) : tab === "extraPartList" ? (
+      <ExtraPartListPage />
     ) : tab === "pcMonitor" ? (
       <PcMonitorPage />
     ) : tab === "fleetMachines" ? (

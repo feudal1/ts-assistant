@@ -18,6 +18,7 @@ export type RootTab =
   | "partVersionTree"
   | "knowledgeGraph"
   | "todoTask"
+  | "extraPartList"
   | "pcMonitor"
   | "fleetMachines"
   | "diary"
@@ -61,6 +62,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "partVersionTree",
   "knowledgeGraph",
   "todoTask",
+  "extraPartList",
   "pcMonitor",
   "fleetMachines",
   "diary",
@@ -105,6 +107,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记图谱",
   todoTask: "待做任务",
+  extraPartList: "多做零件清单",
   pcMonitor: "电脑监控",
   fleetMachines: "电脑状态",
   diary: "日记",
@@ -157,6 +160,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
   { kind: "tab", id: "partDrawing" },
   { kind: "tab", id: "customBlankingBom" },
   { kind: "tab", id: "todoTask" },
+  { kind: "tab", id: "extraPartList" },
   { kind: "tab", id: "pcMonitor" },
   { kind: "tab", id: "fleetMachines" },
   { kind: "tab", id: "materialPrepCalc" },

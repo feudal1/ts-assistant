@@ -87,6 +87,7 @@ import {
   setExportWorkflowComplete,
   aggregateIncompletePartBom,
   aggregateIncompleteMachineCatalog,
+  listRegisteredWholeMachines,
   lookupPartBomMachinesForPart,
   computeManualPrepMachineCapacity,
   queryPartBomWorkflowByExcel,
@@ -560,6 +561,7 @@ const DEEPSEEK_MODEL = (process.env.DEEPSEEK_MODEL || "deepseek-chat").trim();
 const ALLOW_ORIGIN = (process.env.ALLOW_ORIGIN || "*").trim();
 const GRAPH_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/graph-cache.json");
 const TODO_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/todo-cache.json");
+const EXTRA_PART_LIST_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/extra-part-list-cache.json");
 const CHAT_HISTORY_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/chat-history-cache.json");
 /** 电脑监控「操作记录」：经隧道后所有电脑（公网网页端 / 各台 Electron）共享读写 */
 const PC_MONITOR_LOGS_PATH = path.resolve(process.cwd(), "相关文档/电脑监控/操作记录.json");
@@ -1070,6 +1072,10 @@ async function ensureGraphDir() {
 
 async function ensureTodoDir() {
   await fs.mkdir(path.dirname(TODO_FILE_PATH), { recursive: true });
+}
+
+async function ensureExtraPartListDir() {
+  await fs.mkdir(path.dirname(EXTRA_PART_LIST_FILE_PATH), { recursive: true });
 }
 
 async function ensureChatHistoryDir() {
@@ -5190,7 +5196,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull", "/api/build-web", "/api/fleet/heartbeat", "/api/fleet/machines", "/api/fleet/command"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/whole-machine-registry", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull", "/api/build-web", "/api/fleet/heartbeat", "/api/fleet/machines", "/api/fleet/command"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -5408,6 +5414,41 @@ const server = createServer(async (req, res) => {
         "utf8",
       );
       json(res, 200, { ok: true, path: TODO_FILE_PATH });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/api/extra-part-list") {
+    try {
+      const content = await fs.readFile(EXTRA_PART_LIST_FILE_PATH, "utf8");
+      const parsed = content ? JSON.parse(content) : {};
+      json(res, 200, parsed);
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+        json(res, 200, {
+          version: 1,
+          updatedAt: Date.now(),
+          items: [],
+        });
+        return;
+      }
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "PUT" && req.url === "/api/extra-part-list") {
+    try {
+      const body = await readJsonBody(req);
+      await ensureExtraPartListDir();
+      await fs.writeFile(
+        EXTRA_PART_LIST_FILE_PATH,
+        `${JSON.stringify(body, null, 2)}\n`,
+        "utf8",
+      );
+      json(res, 200, { ok: true, path: EXTRA_PART_LIST_FILE_PATH });
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
@@ -6085,6 +6126,19 @@ const server = createServer(async (req, res) => {
       const u = new URL(req.url || "", "http://127.0.0.1");
       const partNameKeyword = String(u.searchParams.get("partNameKeyword") ?? "").trim();
       const result = await aggregateIncompletePartBom({ partNameKeyword });
+      json(res, 200, result);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+        rows: [],
+      });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/whole-machine-registry") {
+    try {
+      const result = await listRegisteredWholeMachines();
       json(res, 200, result);
     } catch (err) {
       json(res, 500, {

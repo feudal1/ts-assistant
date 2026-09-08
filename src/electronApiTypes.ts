@@ -601,6 +601,30 @@ export type TodoTasksDbSaveResult = {
   dbPath?: string;
 };
 
+export type ExtraPartItemDbRow = {
+  id: string;
+  title: string;
+  qty: number;
+  note: string;
+  imageDataUrl?: string;
+  completed: boolean;
+  createdAt: number;
+  completedAt?: number;
+};
+
+export type ExtraPartItemListResult = {
+  success: boolean;
+  message: string;
+  dbPath?: string;
+  items: ExtraPartItemDbRow[];
+};
+
+export type ExtraPartItemSaveResult = {
+  success: boolean;
+  message: string;
+  dbPath?: string;
+};
+
 export type YesterdayReviewCollectResult = {
   success: boolean;
   message: string;
@@ -911,6 +935,12 @@ export interface ElectronApi {
     dbPath?: string;
     tasks: unknown[];
   }) => Promise<TodoTasksDbSaveResult>;
+  /** 多做零件清单 SQLite（默认 E:\\my_data\\extra_part_items.db） */
+  listExtraPartItems: (options?: { dbPath?: string }) => Promise<ExtraPartItemListResult>;
+  saveAllExtraPartItems: (options: {
+    dbPath?: string;
+    items: unknown[];
+  }) => Promise<ExtraPartItemSaveResult>;
   /** 聚合复盘日出图/拓扑/流程大厅；待做任务为截止日往前 5 个自然日内仍未完成项 */
   collectYesterdayReview: (options?: {
     dateKey?: string;

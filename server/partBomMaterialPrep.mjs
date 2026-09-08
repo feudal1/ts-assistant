@@ -1182,6 +1182,56 @@ export async function aggregateIncompleteMachineCatalog(options = {}) {
 }
 
 /**
+ * 右键「标注为整机」登记清单：bom_workflow.db 中「喷漆单位零件BOM」导出记录的
+ * assembly_path 即整机（含零件整机）自身完整路径；同名多路径全保留，按路径去重。
+ */
+export async function listRegisteredWholeMachines() {
+  const opened = await openWorkflowDb();
+  if (!opened.db) {
+    return { success: true, message: "bom_workflow.db 尚不存在", rows: [] };
+  }
+  const db = opened.db;
+  try {
+    const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
+    const detail = db.exec(
+      `SELECT assembly_display_name, assembly_path, exported_at FROM bom_exports
+       WHERE lower(export_type) = lower('${typeKey}')
+       ORDER BY assembly_display_name COLLATE NOCASE, exported_at DESC`,
+    );
+    const rows = [];
+    const seen = new Set();
+    for (const row of detail[0]?.values ?? []) {
+      const assemblyPath = String(row[1] ?? "").trim();
+      if (!assemblyPath) continue;
+      const key = assemblyPath.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const displayName =
+        String(row[0] ?? "").trim() ||
+        pathLeafName(assemblyPath).replace(/\.(sldasm|sldprt)$/i, "");
+      rows.push({
+        machineName: displayName,
+        assemblyPath,
+        exportedAt: String(row[2] ?? ""),
+      });
+    }
+    return { success: true, message: `登记整机 ${rows.length} 台`, rows };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : String(err),
+      rows: [],
+    };
+  } finally {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
  * 手动备料：按零件名反查整机 BOM（喷漆单位零件BOM 的 section_name）。
  * 含已完成表；不限订单路径。目录页排除。无分段时回退为装配体名。
  */
