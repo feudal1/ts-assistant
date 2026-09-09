@@ -1,39 +1,12 @@
 {
   "machines": [
     {
-      "id": "DESKTOP-680MECS",
-      "name": "DESKTOP-680MECS",
-      "lastSeen": 1788873679284,
-      "status": {
-        "name": "DESKTOP-680MECS",
-        "platform": "win32 10.0.26200",
-        "appVersion": "1.0.0",
-        "repoRoot": "E:\\code\\code",
-        "git": {
-          "ok": true,
-          "message": "",
-          "branch": "master",
-          "commit": "d733e93",
-          "dirtyCount": 1,
-          "behind": 0,
-          "ahead": 0
-        },
-        "activity": [],
-        "pullRunning": false,
-        "pushRunning": false,
-        "ts": 1788873679240
-      },
-      "queue": [],
-      "sent": [],
-      "lastCommand": null
-    },
-    {
       "queue": [],
       "sent": [],
       "lastCommand": null,
       "id": "PC-20251107PUIW",
       "name": "PC-20251107PUIW",
-      "lastSeen": 1788912419157,
+      "lastSeen": 1788942609502,
       "status": {
         "name": "PC-20251107PUIW",
         "platform": "win32 10.0.19045",
@@ -43,9 +16,9 @@
           "ok": true,
           "message": "",
           "branch": "master",
-          "commit": "d733e93",
+          "commit": "72e14d5",
           "dirtyCount": 1,
-          "behind": 1,
+          "behind": 0,
           "ahead": 0
         },
         "activity": [
@@ -112,7 +85,34 @@
         ],
         "pullRunning": false,
         "pushRunning": false,
-        "ts": 1788912419137
+        "ts": 1788942609464
+      }
+    },
+    {
+      "queue": [],
+      "sent": [],
+      "lastCommand": null,
+      "id": "DESKTOP-680MECS",
+      "name": "DESKTOP-680MECS",
+      "lastSeen": 1788873679284,
+      "status": {
+        "name": "DESKTOP-680MECS",
+        "platform": "win32 10.0.26200",
+        "appVersion": "1.0.0",
+        "repoRoot": "E:\\code\\code",
+        "git": {
+          "ok": true,
+          "message": "",
+          "branch": "master",
+          "commit": "d733e93",
+          "dirtyCount": 1,
+          "behind": 0,
+          "ahead": 0
+        },
+        "activity": [],
+        "pullRunning": false,
+        "pushRunning": false,
+        "ts": 1788873679240
       }
     },
     {
