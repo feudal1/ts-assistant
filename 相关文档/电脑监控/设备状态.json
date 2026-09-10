@@ -6,7 +6,7 @@
       "lastCommand": null,
       "id": "PC-20251107PUIW",
       "name": "PC-20251107PUIW",
-      "lastSeen": 1788942609502,
+      "lastSeen": 1789029695094,
       "status": {
         "name": "PC-20251107PUIW",
         "platform": "win32 10.0.19045",
@@ -16,30 +16,12 @@
           "ok": true,
           "message": "",
           "branch": "master",
-          "commit": "72e14d5",
-          "dirtyCount": 1,
+          "commit": "5ae03cb",
+          "dirtyCount": 4,
           "behind": 0,
           "ahead": 0
         },
         "activity": [
-          {
-            "ts": 1788747463023,
-            "kind": "call",
-            "action": "ping",
-            "success": true
-          },
-          {
-            "ts": 1788747469376,
-            "kind": "call",
-            "action": "open_document",
-            "success": true
-          },
-          {
-            "ts": 1788747534317,
-            "kind": "call",
-            "action": "calculate_part_quantity",
-            "success": true
-          },
           {
             "ts": 1788827850472,
             "kind": "call",
@@ -81,11 +63,32 @@
             "kind": "call",
             "action": "execute_command",
             "success": true
+          },
+          {
+            "ts": 1789014706370,
+            "kind": "event",
+            "event": "start",
+            "note": "导出滚筒BOM：按零件BOM粒度刷新9.30吴伟平并补齐缩略图（ensureThumbnails=true）",
+            "wfStep": "roller-bom-export"
+          },
+          {
+            "ts": 1789014941108,
+            "kind": "event",
+            "event": "end",
+            "note": "refresh完成 rows=24 msg=已按零件 BOM 粒度刷新 24 行；缩略图：扫描 110 候选（去重 43），新生成 16，同名补全 0，已有跳过 27，条件跳过 17，失败 0",
+            "wfStep": "roller-bom-export"
+          },
+          {
+            "ts": 1789014968867,
+            "kind": "event",
+            "event": "end",
+            "note": "已导出滚筒BOM(2 行，2 个整机分组，2 张缩略图) -> E:\\cqh-图纸\\订单\\9.30吴伟平\\9.30吴伟平_滚筒BOM.xlsx",
+            "wfStep": "roller-bom-export"
           }
         ],
         "pullRunning": false,
         "pushRunning": false,
-        "ts": 1788942609464
+        "ts": 1789029695092
       }
     },
     {

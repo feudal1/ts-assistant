@@ -787,26 +787,55 @@ export default function CustomBlankingBomPage() {
       showToast("请在 Electron 桌面版中使用滚筒 BOM 导出");
       return;
     }
-    const matches = bomItems.filter((item) => {
-      const category = item.categoryGroup.trim();
-      return (category === "外购" || category === "外购件" || category === "其他")
-        && normalizePartName(item.partName).includes("滚筒");
-    });
-    if (matches.length === 0) {
-      showToast("当前零件 BOM 中没有类别为外购/其他且名称包含“滚筒”的零件");
+    if (!isSwBridgeAvailable()) {
+      showToast("未连接 SolidWorks 插件，请启动 SolidWorks 并加载插件。");
       return;
     }
-    const defaultDir = assemblyPath.replace(/[\\/][^\\/]+$/, "") || "E:\\my_data";
-    const defaultFilename = `${assemblyBaseName(assemblyPath)}_滚筒BOM.xlsx`;
-    const excelPath = await api.saveFile({
-      title: "导出滚筒 BOM",
-      defaultPath: `${defaultDir}\\${defaultFilename}`,
-      defaultFilename,
-      filters: [{ name: "Excel", extensions: ["xlsx"] }],
-    });
-    if (!excelPath) return;
     setBusy("roller_bom");
     try {
+      // 不依赖页面缓存：与「刷新零件 BOM」同链路直接刷新模型；ensureThumbnails=true
+      // 走零件 BOM 同款补图（C# EnsureMissingThumbnails 入库，随后缩略图接口才取得到图）。
+      setStatus("正在按零件 BOM 粒度刷新模型并补齐缩略图（缺失图需开零件生成，请稍候）…");
+      const refresh = await swBridgeRequest(
+        {
+          action: "refresh_part_bom_unit_rows",
+          ensureThumbnails: true,
+          // 插件侧解析装配体优先用该路径，避免活动窗口停在零件/工程图时刷新到别的装配体
+          ...(assemblyPath.trim() ? { assemblyPath: assemblyPath.trim() } : {}),
+        },
+        { userInitiated: true },
+      );
+      if (!refresh.success || !Array.isArray(refresh.partBomUnitRows)) {
+        const message = refresh.message || "刷新零件 BOM 失败";
+        setStatus(message);
+        showToast(message);
+        return;
+      }
+      const refreshedAsmPath = String(refresh.assemblyPath ?? "").trim() || assemblyPath.trim();
+      // 与明细表同口径：套用类别覆盖（bom_workflow.db）后再按「外购/其他 + 名称含滚筒」过滤
+      const overrides = await fetchPartCategoryOverrides();
+      const freshItems = applyCategoryOverridesToItems(
+        partBomUnitRowsToBomItems(refresh.partBomUnitRows),
+        overrides,
+      );
+      const matches = freshItems.filter((item) => {
+        const category = item.categoryGroup.trim();
+        return (category === "外购" || category === "外购件" || category === "其他")
+          && normalizePartName(item.partName).includes("滚筒");
+      });
+      if (matches.length === 0) {
+        showToast("当前零件 BOM 中没有类别为外购/其他且名称包含“滚筒”的零件");
+        return;
+      }
+      const defaultDir = refreshedAsmPath.replace(/[\\/][^\\/]+$/, "") || "E:\\my_data";
+      const defaultFilename = `${assemblyBaseName(refreshedAsmPath)}_滚筒BOM.xlsx`;
+      const excelPath = await api.saveFile({
+        title: "导出滚筒 BOM",
+        defaultPath: `${defaultDir}\\${defaultFilename}`,
+        defaultFilename,
+        filters: [{ name: "Excel", extensions: ["xlsx"] }],
+      });
+      if (!excelPath) return;
       setStatus("正在收集滚筒缩略图…");
       // 缩略图 PNG → base64（经 chat-proxy 缩略图接口；失败留空，不阻断导出）
       const fetchThumbnailBase64 = async (partName: string, partPath?: string): Promise<string> => {
@@ -836,15 +865,19 @@ export default function CustomBlankingBomPage() {
       })));
       const result = await api.exportRollerBom({
         excelPath,
-        assemblyName: assemblyBaseName(assemblyPath),
+        assemblyName: assemblyBaseName(refreshedAsmPath),
         rows,
       });
       setStatus(result.message || "滚筒 BOM 已导出");
       showToast(result.message || "滚筒 BOM 已导出");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStatus(message);
+      showToast(message);
     } finally {
       setBusy(null);
     }
-  }, [assemblyPath, bomItems, showToast]);
+  }, [assemblyPath, showToast]);
 
   return (
     <div className="workflow-shell">

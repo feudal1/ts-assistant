@@ -5731,12 +5731,40 @@ ipcMain.handle(
         }
       }
       await wb.xlsx.writeFile(outPath);
+      // 导出完成后：文件复制到剪贴板（CF_HDROP，微信/资源管理器可直接粘贴发送）并自动打开；失败不影响导出结果
+      const extras: string[] = [];
+      try {
+        await execFileAsync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-STA",
+            "-Command",
+            "Add-Type -AssemblyName System.Windows.Forms; $list = New-Object 'System.Collections.Specialized.StringCollection'; $null = $list.Add($env:ROLLER_BOM_CLIP); [System.Windows.Forms.Clipboard]::SetFileDropList($list)",
+          ],
+          {
+            timeout: 8000,
+            windowsHide: true,
+            env: { ...process.env, ROLLER_BOM_CLIP: outPath },
+          },
+        );
+        extras.push("文件已复制到剪贴板");
+      } catch {
+        // 剪贴板被占用等导致失败：忽略
+      }
+      try {
+        const openErr = await shell.openPath(outPath);
+        if (!openErr) extras.push("已打开");
+      } catch {
+        // 打开失败忽略
+      }
+      const suffix = extras.length > 0 ? `，${extras.join("，")}` : "";
       const machineCount = groupOrder.filter((g) => g !== "").length;
       return {
         success: true,
         message: hasWholeMachineGroups
-          ? `已导出滚筒BOM(${rows.length} 行，${machineCount} 个整机分组，${embeddedThumbnails} 张缩略图)`
-          : `已导出滚筒BOM(${rows.length} 行，${embeddedThumbnails} 张缩略图)`,
+          ? `已导出滚筒BOM(${rows.length} 行，${machineCount} 个整机分组，${embeddedThumbnails} 张缩略图)${suffix}`
+          : `已导出滚筒BOM(${rows.length} 行，${embeddedThumbnails} 张缩略图)${suffix}`,
         excelPath: outPath,
       };
     } catch (e) {
