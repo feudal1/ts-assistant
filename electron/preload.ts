@@ -57,8 +57,6 @@ const api: ElectronApi = {
   startPtoolsCommandBridge: () => ipcRenderer.invoke("ptools-bridge:start"),
   runShellCommand: (request) =>
     ipcRenderer.invoke("shell:runCommand", request),
-  caxaCommandBridge: (payload) =>
-    ipcRenderer.invoke("caxa-bridge:request", payload),
   cadCommandBridge: (payload) =>
     ipcRenderer.invoke("cad-bridge:request", payload),
   swToolbarDrain: () => ipcRenderer.invoke("sw-toolbar:drain"),

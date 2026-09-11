@@ -8866,12 +8866,6 @@ function ptoolsBridgePostUrl(): string {
   return `${base}/`;
 }
 
-function caxaPluginBridgePostUrl(): string {
-  const raw = String(process.env.CAXA_BRIDGE_URL ?? "").trim();
-  const base = (raw || "http://127.0.0.1:8791").replace(/\/$/, "");
-  return `${base}/`;
-}
-
 function cadPluginBridgePostUrl(): string {
   const raw = String(process.env.CAD_BRIDGE_URL ?? "").trim();
   const base = (raw || "http://127.0.0.1:8792").replace(/\/$/, "");
@@ -8925,50 +8919,6 @@ async function ensureCadBridgeForIpc(): Promise<{ ok: boolean; message?: string 
     bridgeUrl: cadPluginBridgePostUrl().replace(/\/$/, ""),
   });
 }
-
-ipcMain.handle("caxa-bridge:request", async (_e, body: unknown) => {
-  if (process.platform !== "win32") {
-    return {
-      success: false,
-      message: "CAXA 命令桥接仅在 Windows 上可用。",
-    };
-  }
-  const url = caxaPluginBridgePostUrl();
-  const payload = JSON.stringify(body ?? {});
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 120_000);
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Content-Length": String(Buffer.byteLength(payload, "utf8")),
-      },
-      body: payload,
-      signal: ac.signal,
-    });
-    const data = (await res.json()) as Record<string, unknown>;
-    if (!res.ok) {
-      const msg =
-        typeof data.message === "string" && data.message
-          ? data.message
-          : `HTTP ${res.status}`;
-      return { success: false, message: msg };
-    }
-    return data;
-  } catch (e) {
-    const target = caxaPluginBridgePostUrl();
-    const msg =
-      e instanceof Error
-        ? e.name === "AbortError"
-          ? `CAXA 命令桥接超时(${target}):请确认 CAXA 已启动且已 CRXLOAD mycaxa.crx,并在 CAXA 命令行执行 BridgeStatus。`
-          : `无法连接 ${target}:${e.message}。请 CRXLOAD 最新 mycaxa.crx;若改端口请设 CAXA_BRIDGE_URL。`
-        : String(e);
-    return { success: false, message: msg };
-  } finally {
-    clearTimeout(t);
-  }
-});
 
 ipcMain.handle("cad-bridge:request", async (_e, body: unknown) => {
   if (process.platform !== "win32") {

@@ -83,21 +83,6 @@ export type SwMcpToolInfo = {
   inputSchema: Record<string, unknown>;
 };
 
-/** 与 mycaxa CaxaCommandBridge HTTP 桥一致（对齐 SW list_commands / execute_command） */
-export type CaxaCommandBridgePayload = Record<string, unknown> & {
-  action: string;
-};
-
-export type CaxaCommandBridgeResult = {
-  success: boolean;
-  message: string;
-  commands?: unknown[];
-  /** execute_command 可选附带的 CAXA 数据库句柄（十六进制字符串） */
-  objectIds?: string[];
-  count?: number;
-  output?: string;
-};
-
 /** 与 cad_plugin CadCommandBridge HTTP 桥一致 */
 export type CadCommandBridgePayload = Record<string, unknown> & {
   action: string;
@@ -725,10 +710,6 @@ export interface ElectronApi {
   startPtoolsCommandBridge: () => Promise<ShellRunResult>;
   /** 经主进程执行 launch.json 对齐的 Shell 快捷命令（git、Jupyter 等） */
   runShellCommand: (request: ShellRunRequest) => Promise<ShellRunResult>;
-  /** 经主进程 HTTP 调用 CAXA mycaxa CRX 命令桥（默认 127.0.0.1:8791） */
-  caxaCommandBridge: (
-    payload: CaxaCommandBridgePayload,
-  ) => Promise<CaxaCommandBridgeResult>;
   /** 经主进程 HTTP 调用 AutoCAD cad_plugin 命令桥（默认 127.0.0.1:8792） */
   cadCommandBridge: (
     payload: CadCommandBridgePayload,

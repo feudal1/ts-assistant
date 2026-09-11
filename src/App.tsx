@@ -22,8 +22,6 @@ import PartVersionTreePage from "./PartVersionTreePage";
 import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
 import PythonCommandsPage from "./PythonCommandsPage";
 import ShellCommandsPage from "./ShellCommandsPage";
-import CaxaCommandsPage from "./CaxaCommandsPage";
-import CaxaAnnotationPage from "./CaxaAnnotationPage";
 import CadCommandsPage from "./CadCommandsPage";
 import CadAnnotationPage from "./CadAnnotationPage";
 import CalculationCommandsPage from "./CalculationCommandsPage";
@@ -334,10 +332,6 @@ export default function App() {
       <PythonCommandsPage />
     ) : tab === "shellCommands" ? (
       <ShellCommandsPage />
-    ) : tab === "caxaCommands" ? (
-      <CaxaCommandsPage />
-    ) : tab === "caxaAnnotation" ? (
-      <CaxaAnnotationPage />
     ) : tab === "cadCommands" ? (
       <CadCommandsPage />
     ) : tab === "cadAnnotation" ? (

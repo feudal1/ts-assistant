@@ -14,7 +14,6 @@ import {
   getRestartTApiUrl,
 } from "./chatProxyUrl";
 import { fetchSwPluginHostInfo, type SwPluginHostInfo } from "./swMcpClient";
-import { fetchCaxaPluginInfo, type CaxaPluginInfo } from "./caxaMcpClient";
 
 type BomTunnelStatus = {
   ok?: boolean;
@@ -94,7 +93,6 @@ export default function AboutPage() {
   const [loadError, setLoadError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [swPluginInfo, setSwPluginInfo] = useState<SwPluginHostInfo | null>(null);
-  const [caxaPluginInfo, setCaxaPluginInfo] = useState<CaxaPluginInfo | null>(null);
   const [tunnelStatus, setTunnelStatus] = useState<BomTunnelStatus | null>(null);
   const [tunnelError, setTunnelError] = useState("");
   const [tunnelBusy, setTunnelBusy] = useState(false);
@@ -197,15 +195,13 @@ export default function AboutPage() {
   const load = useCallback(async () => {
     setRefreshing(true);
     setLoadError("");
-    const [info, pluginInfo, caxaInfo] = await Promise.all([
+    const [info, pluginInfo] = await Promise.all([
       fetchAccessInfo(),
       fetchSwPluginHostInfo(),
-      fetchCaxaPluginInfo(),
       loadTunnelStatus(),
     ]);
     setAccessInfo(info);
     setSwPluginInfo(pluginInfo);
-    setCaxaPluginInfo(caxaInfo);
     if (!info) {
       setLoadError(
         accessInfoUrl
@@ -231,7 +227,7 @@ export default function AboutPage() {
     <div className="workflow-shell workflow-shell--page-scroll about-page">
       <h2>关于</h2>
       <p className="toolbar-muted">
-        工作项目助手整合 AI 对话、SolidWorks / CAXA / CAD 插件桥、流程大厅与出图管理等能力。
+        工作项目助手整合 AI 对话、SolidWorks / CAD 插件桥、流程大厅与出图管理等能力。
         同一局域网内的设备可访问下方列出的 HTTP 服务（须本机已启动对应进程）。
       </p>
 
@@ -299,24 +295,6 @@ export default function AboutPage() {
                   <span className="about-muted">
                     {swPluginInfo?.message ??
                       "未连接（请启动 SolidWorks 并加载插件，监听 127.0.0.1:8789）"}
-                  </span>
-                )}
-              </td>
-            </tr>
-            <tr>
-              <th>CAXA 插件</th>
-              <td>
-                {caxaPluginInfo?.connected ? (
-                  <>
-                    <div>
-                      版本 <code>{caxaPluginInfo.version ?? "—"}</code>
-                    </div>
-                    {caxaPluginInfo.name ? <div className="about-muted" style={{ marginTop: 6 }}>插件：{caxaPluginInfo.name}</div> : null}
-                    {caxaPluginInfo.build ? <div className="about-muted" style={{ marginTop: 6 }}>构建：{caxaPluginInfo.build}</div> : null}
-                  </>
-                ) : (
-                  <span className="about-muted">
-                    {caxaPluginInfo?.message ?? "未连接（请启动 CAXA 并加载 mycaxa.crx，监听 127.0.0.1:8791）"}
                   </span>
                 )}
               </td>
@@ -586,7 +564,7 @@ export default function AboutPage() {
             其它设备调用 API：将 <code>.env.local</code> 中 <code>VITE_CHAT_API_URL</code> 改为{" "}
             <code>http://&lt;本机IP&gt;:8787/api/chat</code>（仅当需要在另一台机器跑前端时）。
           </li>
-          <li>SolidWorks / CAXA / CAD 插件桥仍只监听本机，不可跨机器直连。</li>
+          <li>SolidWorks / CAD 插件桥仍只监听本机，不可跨机器直连。</li>
           <li>
             远程改完代码后，打开「关于」页点「拉取并重启 t.ps1」，会先 git pull 再跑一体化启动（约 1–3 分钟）。
           </li>

@@ -60,8 +60,6 @@ interface ImportMetaEnv {
   readonly VITE_SW_BRIDGE_URL?: string;
   /** ptools Python 命令桥 POST 根地址（完整 URL，不设则直连 8790 或走 /api/ptools-command-bridge） */
   readonly VITE_PTOOLS_BRIDGE_URL?: string;
-  /** CAXA mycaxa CRX 命令桥（完整 URL，不设则直连 8791 或走 /api/caxa-command-bridge） */
-  readonly VITE_CAXA_BRIDGE_URL?: string;
   /** 工具栏队列 HTTP 根（/api/sw-command-drain）；不设时从 VITE_CHAT_API_URL 推导，否则默认 http://127.0.0.1:8789（插件桥） */
   readonly VITE_SW_QUEUE_PROXY_BASE?: string;
   /** 设为 "1" 时跳过 SolidWorks 耗时桥接前的人机 confirm（仅开发调试） */
