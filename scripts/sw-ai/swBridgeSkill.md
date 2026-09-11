@@ -31,6 +31,8 @@
 | action | 说明 |
 |--------|------|
 | `ping` | 探活 |
+| `create_guide_roller` | 新建尼龙导向滚轮并保存 SLDPRT/STEP，不覆盖已有文件。`documentPath` 必填；`arguments` 可传 `templatePath`、`outerDiameterMm`/`lengthMm`/`boreDiameterMm`/`seatDiameterMm`/`seatDepthMm`/`edgeRadiusMm`（默认70/120/27/47/14/8 mm，圆角0表示直角）。两端沉孔分别写入+0.030/+0.015 mm尺寸公差，材料属性为尼龙、数量4；默认R8来自本次用户确认，其他图纸应核对R值。按平面类型、法向、位置唯一识别端面；测量圆柱面检查同轴与孔深、检查单实体及重建状态。响应`data`含实测尺寸/圆柱面区间/公差及文件路径。可传`arguments.inspectConnection=true`只读连接诊断。 |
+| `create_hex_step_shaft` | 新建并保存单实体六角阶梯轴（SLDPRT + STEP，不覆盖文件）。`documentPath` 必填；`arguments` 可传 `templatePath`、`acrossFlatsMm`/`hexLengthMm`/`shaftDiameterMm`/`shaftLengthMm`（默认 24/95/20/120 mm）。两端固定 ISO M12×1.75 深24、M16×2 深32，底孔深30/38、118°钻尖为建模假设；使用孔向导与装饰螺纹，圆轴尺寸写入 −0.03/−0.05 mm 公差。材料牌号未指定；表面处理属性镀锌、数量属性2。响应 `data` 含实测总长/对边、孔参数与输出路径；失败保留新建文档供检查。 |
 | `list_commands` | 当前插件注册的全部命令（权威列表） |
 | `list_actions` | 机型/项目相关内置动作说明 |
 | `sample_assembly_mate_point_cloud_preview` | 当前装配体零件点云；`summaryOnly=true` 只返回点数/包围盒 |
