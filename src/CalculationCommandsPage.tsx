@@ -12,6 +12,7 @@ import {
 } from "./parallelKeywayCalc";
 import {
   calculateDrumCenterDistance,
+  getDrumCenterDistanceAdvisories,
   getDrumModelCenterDistanceMm,
   type DrumCenterDistanceRow,
 } from "./drumCenterDistanceCalc";
@@ -23,6 +24,10 @@ import {
   calcWasherOuterDiameter,
   type WasherOuterDiameterRow,
 } from "./washerOuterDiaCalc";
+import {
+  selectDeepGrooveBearings,
+  type DeepGrooveBearingRow,
+} from "./deepGrooveBearingCalc";
 
 type FixedBeamRow = {
   toothKey: string;
@@ -125,6 +130,11 @@ export default function CalculationCommandsPage() {
   const [washerRows, setWasherRows] = useState<WasherOuterDiameterRow[]>([]);
   const [washerMatched, setWasherMatched] = useState<string | null>(null);
   const [washerError, setWasherError] = useState("");
+  const [bearingBore, setBearingBore] = useState("20");
+  const [bearingRequiredCr, setBearingRequiredCr] = useState("");
+  const [bearingSpeed, setBearingSpeed] = useState("");
+  const [bearingRows, setBearingRows] = useState<DeepGrooveBearingRow[]>([]);
+  const [bearingError, setBearingError] = useState("");
   const [drumDistanceTeeth, setDrumDistanceTeeth] = useState<"11" | "14">("11");
   const [drumDistanceLinks, setDrumDistanceLinks] = useState("32");
   const [drumDistanceRow, setDrumDistanceRow] = useState<DrumCenterDistanceRow | null>(null);
@@ -361,6 +371,8 @@ export default function CalculationCommandsPage() {
     setWasherRows([]);
     setWasherMatched(null);
     setWasherError("");
+    setBearingRows([]);
+    setBearingError("");
   }, []);
 
   const handleCalcSyncBeltTeeth = useCallback(() => {
@@ -439,6 +451,26 @@ export default function CalculationCommandsPage() {
     setWasherRows(calculation.sizes);
     setWasherMatched(calculation.specification);
   }, [washerSpec]);
+
+  const handleCalcDeepGrooveBearing = useCallback(() => {
+    const boreDiameterMm = Number.parseFloat(bearingBore);
+    const requiredDynamicLoadKn =
+      bearingRequiredCr.trim() === "" ? undefined : Number.parseFloat(bearingRequiredCr);
+    const requiredSpeedRpm =
+      bearingSpeed.trim() === "" ? undefined : Number.parseFloat(bearingSpeed);
+    const calculation = selectDeepGrooveBearings({
+      boreDiameterMm,
+      requiredDynamicLoadKn,
+      requiredSpeedRpm,
+    });
+    if (!calculation.ok) {
+      setBearingRows([]);
+      setBearingError(calculation.error);
+      return;
+    }
+    setBearingError("");
+    setBearingRows(calculation.rows);
+  }, [bearingBore, bearingRequiredCr, bearingSpeed]);
 
   const handleCalcDrumCenterDistance = useCallback(() => {
     const teeth = Number(drumDistanceTeeth);
@@ -810,6 +842,100 @@ export default function CalculationCommandsPage() {
         </>
       ) : null}
 
+      <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>深沟球轴承选型</h2>
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12, flexWrap: "wrap" }}>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          轴径 d (mm)
+          <input
+            type="number"
+            step="0.1"
+            value={bearingBore}
+            onChange={(e) => setBearingBore(e.target.value)}
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 120 }}
+          />
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          所需 Cr (kN，可选)
+          <input
+            type="number"
+            step="0.1"
+            value={bearingRequiredCr}
+            onChange={(e) => setBearingRequiredCr(e.target.value)}
+            placeholder="留空不过滤"
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 130 }}
+          />
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+          工作转速 (rpm，可选)
+          <input
+            type="number"
+            value={bearingSpeed}
+            onChange={(e) => setBearingSpeed(e.target.value)}
+            placeholder="留空不过滤"
+            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #e5e6eb", minWidth: 130 }}
+          />
+        </label>
+        <button
+          type="button"
+          className="primary"
+          onClick={handleCalcDeepGrooveBearing}
+          style={{ padding: "6px 14px", borderRadius: 6, fontSize: 13 }}
+        >
+          查轴承型号
+        </button>
+        <span style={{ fontSize: 12, color: "#86909c", paddingBottom: 7 }}>
+          支持轴径 10–120 mm（60/62/63 系列共 50 型，数据源：怡合达 F01F5 选型表），按 Cr、极限转速过滤后列出选型参数
+        </span>
+      </div>
+      {bearingError ? (
+        <div className="header-panel" style={{ marginBottom: 12, fontSize: 13, borderLeft: "4px solid #f53f3f" }}>
+          <strong>选型失败</strong>
+          <div style={{ marginTop: 6 }}>{bearingError}</div>
+        </div>
+      ) : null}
+      {bearingRows.length > 0 ? (
+        <table className="part-status-table" style={{ width: "100%", fontSize: 13, marginBottom: 16 }}>
+          <thead>
+            <tr>
+              <th rowSpan={2}>轴承型号</th>
+              <th rowSpan={2}>d</th>
+              <th rowSpan={2}>D</th>
+              <th rowSpan={2}>B</th>
+              <th rowSpan={2}>r1 (min)</th>
+              <th colSpan={2}>基本额定负载 (kN)</th>
+              <th rowSpan={2}>极限转速 rpm (参考)</th>
+              <th colSpan={4}>安装尺寸 (mm)</th>
+            </tr>
+            <tr>
+              <th>Cr (动)</th>
+              <th>Co (静)</th>
+              <th>db (min)</th>
+              <th>db (max)</th>
+              <th>da (max)</th>
+              <th>r (max)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bearingRows.map((row) => (
+              <tr key={row.model}>
+                <td style={{ fontWeight: 600, color: "#1d6feb" }}>{row.model}</td>
+                <td>{row.boreDiameterMm}</td>
+                <td>{row.outerDiameterMm}</td>
+                <td>{row.widthMm}</td>
+                <td>{row.r1MinMm}</td>
+                <td>{row.dynamicLoadRatingKn}</td>
+                <td>{row.staticLoadRatingKn}</td>
+                <td>{row.limitSpeedRpm}</td>
+                <td>{row.dbMinMm}</td>
+                <td>{row.dbMaxMm}</td>
+                <td>{row.daMaxMm}</td>
+                <td>{row.filletRMaxMm}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+
       <h2 style={{ margin: "20px 0 12px", fontSize: 16 }}>两滚筒中心距计算（08B 链条）</h2>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-end", marginBottom: 12, flexWrap: "wrap" }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
@@ -848,8 +974,26 @@ export default function CalculationCommandsPage() {
           <div style={{ marginTop: 6, lineHeight: 1.6 }}>
             <div>齿轮类型：{drumDistanceRow.teeth} 齿</div>
             <div>链条节数：{drumDistanceRow.links} 节</div>
-            <div>用于模型的中心距：{getDrumModelCenterDistanceMm(drumDistanceRow.centerDistanceParameterMm).toFixed(1)} mm</div>
+            <div>小轮包角：180°（同齿数恒定，满足 ≥120°）</div>
+            <div>
+              用于模型的中心距：
+              {getDrumModelCenterDistanceMm(drumDistanceRow.centerDistanceParameterMm).toFixed(1)} mm
+              （比设计参考小 {(drumDistanceRow.centerDistanceParameterMm - getDrumModelCenterDistanceMm(drumDistanceRow.centerDistanceParameterMm)).toFixed(2)} mm）
+            </div>
           </div>
+          {getDrumCenterDistanceAdvisories(drumDistanceRow.teeth, drumDistanceRow.links).length > 0 ? (
+            <div style={{ marginTop: 6, lineHeight: 1.6 }}>
+              {getDrumCenterDistanceAdvisories(drumDistanceRow.teeth, drumDistanceRow.links).map((advisory, index) => (
+                <div
+                  key={index}
+                  style={{ color: advisory.level === "warn" ? "#d4820a" : "#8c8a84" }}
+                >
+                  {advisory.level === "warn" ? "⚠ " : "· "}
+                  {advisory.message}
+                </div>
+              ))}
+            </div>
+          ) : null}
           <button
             type="button"
             className="primary"

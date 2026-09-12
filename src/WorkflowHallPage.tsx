@@ -204,6 +204,11 @@ function countCompleted(items: BomWorkflowItem[]): { done: number; total: number
   return { done, total };
 }
 
+/** 整机名归一化键：目录行 partName 与明细行 sectionName 大小写可能不一致 */
+function machineKey(name: string): string {
+  return String(name ?? "").trim().toLocaleLowerCase();
+}
+
 async function listPartBomExportsApi(includeCompleted: boolean): Promise<{
   success: boolean;
   message: string;
@@ -498,7 +503,9 @@ function WorkflowHallMain() {
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bomPreview, setBomPreview] = useState<BomPreviewState | null>(null);
-  const [catalogPreviewOpen, setCatalogPreviewOpen] = useState(false);
+  /** 明细弹窗视图：先展示整机目录，再按整机下钻或切到全部明细 */
+  const [previewView, setPreviewView] = useState<"catalog" | "parts">("catalog");
+  const [previewMachine, setPreviewMachine] = useState<string | null>(null);
   const [thumbPreview, setThumbPreview] = useState<{ url: string; title: string } | null>(null);
   const [completingKey, setCompletingKey] = useState<string | null>(null);
 
@@ -635,6 +642,9 @@ function WorkflowHallMain() {
         exportInfo: null,
         items: [],
       });
+      // 每次打开明细都回到首屏：整机目录
+      setPreviewView("catalog");
+      setPreviewMachine(null);
 
       try {
         let result = await queryBomWorkflowByExcelApi({ excelPath: row.excelPath });
@@ -804,7 +814,7 @@ function WorkflowHallMain() {
       if (!section || section === "零件BOM" || section === "全部" || section.startsWith("子机_")) {
         continue;
       }
-      const key = section.toLocaleLowerCase();
+      const key = machineKey(section);
       if (!byMachine.has(key)) {
         byMachine.set(key, {
           ...item,
@@ -822,6 +832,33 @@ function WorkflowHallMain() {
     }
     return [...byMachine.values()].sort((a, b) => a.partName.localeCompare(b.partName, "zh-CN"));
   }, [bomPreview]);
+
+  /** 各整机明细的完工进度（目录行不计入），键与 previewCatalogItems 对齐 */
+  const previewMachineProgress = useMemo(() => {
+    const map = new Map<string, { done: number; total: number }>();
+    if (!bomPreview) return map;
+    for (const item of bomPreview.items) {
+      const key = machineKey(item.sectionName ?? "");
+      if (!key || key === machineKey("目录")) continue;
+      const agg = map.get(key) ?? { done: 0, total: 0 };
+      agg.total += 1;
+      if (isProductionComplete(item.categoryGroup, item.productionStatus)) agg.done += 1;
+      map.set(key, agg);
+    }
+    return map;
+  }, [bomPreview]);
+
+  /** 明细表数据：选中整机时只看该整机的零件，未选中时看全部 */
+  const previewMachineItems = useMemo(() => {
+    if (!bomPreview) return [];
+    if (!previewMachine) return bomPreview.items;
+    const key = machineKey(previewMachine);
+    return bomPreview.items.filter((item) => machineKey(item.sectionName ?? "") === key);
+  }, [bomPreview, previewMachine]);
+
+  const activeMachineProgress = previewMachine
+    ? previewMachineProgress.get(machineKey(previewMachine))
+    : undefined;
 
   const incompleteOrdersLabel = useMemo(() => {
     const names = new Set<string>();
@@ -1026,15 +1063,31 @@ function WorkflowHallMain() {
                 >
                   从 Excel 刷新
                 </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={bomPreview.loading || previewCatalogItems.length === 0}
-                  title="查看当前订单下的全部整机目录"
-                  onClick={() => setCatalogPreviewOpen(true)}
+                <div
+                  className="workflow-editor-tabs"
+                  style={{ padding: 0, borderBottom: "none", marginBottom: 0 }}
                 >
-                  查看订单整机目录
-                </button>
+                  <button
+                    type="button"
+                    className={`workflow-editor-tab${previewView === "catalog" ? " workflow-editor-tab--active" : ""}`}
+                    disabled={bomPreview.loading}
+                    title="查看当前订单下的全部整机目录"
+                    onClick={() => {
+                      setPreviewView("catalog");
+                      setPreviewMachine(null);
+                    }}
+                  >
+                    整机目录
+                  </button>
+                  <button
+                    type="button"
+                    className={`workflow-editor-tab${previewView === "parts" ? " workflow-editor-tab--active" : ""}`}
+                    disabled={bomPreview.loading}
+                    onClick={() => setPreviewView("parts")}
+                  >
+                    全部明细
+                  </button>
+                </div>
                 <button
                   type="button"
                   className="btn-secondary"
@@ -1064,7 +1117,96 @@ function WorkflowHallMain() {
               <div className="empty-hint" style={{ padding: 24 }}>
                 无零件明细。可点击「从 Excel 刷新」尝试导入。
               </div>
+            ) : previewView === "catalog" ? (
+              <div className="workflow-excel-preview-table-wrap">
+                {previewCatalogItems.length === 0 ? (
+                  <div className="empty-hint" style={{ padding: 24 }}>
+                    当前订单没有可识别的整机目录。
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ marginLeft: 8 }}
+                      onClick={() => setPreviewView("parts")}
+                    >
+                      查看全部明细
+                    </button>
+                  </div>
+                ) : (
+                  <table className="workflow-table workflow-excel-preview-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 64 }}>缩略图</th>
+                        <th>整机名称</th>
+                        <th style={{ width: 72 }}>套数</th>
+                        <th style={{ width: 96 }}>完工进度</th>
+                        <th style={{ width: 90 }}>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {previewCatalogItems.map((item) => {
+                        const progress = previewMachineProgress.get(
+                          machineKey(item.partName),
+                        );
+                        return (
+                          <tr key={item.id || `${item.rowIndex}-${item.partName}`}>
+                            <td>
+                              <PartBomItemThumbnail
+                                partName={item.partName}
+                                hasThumbnail={item.hasThumbnail}
+                                thumbnailRecordId={item.thumbnailRecordId}
+                                onPreview={(url, title) => setThumbPreview({ url, title })}
+                              />
+                            </td>
+                            <td>{item.partName}</td>
+                            <td>{item.quantity}</td>
+                            <td className="toolbar-muted">
+                              {progress ? `${progress.done} / ${progress.total}` : "—"}
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                onClick={() => {
+                                  setPreviewMachine(item.partName);
+                                  setPreviewView("parts");
+                                }}
+                              >
+                                查明细
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
             ) : (
+              <>
+                {previewMachine ? (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      padding: "0 16px 10px",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setPreviewMachine(null)}
+                    >
+                      ← 返回整机目录
+                    </button>
+                    <span style={{ fontWeight: 600 }}>{previewMachine}</span>
+                    {activeMachineProgress ? (
+                      <span className="toolbar-muted" style={{ fontSize: 13 }}>
+                        完工进度：{activeMachineProgress.done} / {activeMachineProgress.total}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               <div className="workflow-excel-preview-table-wrap">
                 <table className="workflow-table workflow-excel-preview-table workflow-bom-preview-table">
                   <thead>
@@ -1082,7 +1224,7 @@ function WorkflowHallMain() {
                     </tr>
                   </thead>
                   <tbody>
-                    {bomPreview.items
+                    {previewMachineItems
                       .filter((item) => String(item.sectionName ?? "").trim() !== "目录")
                       .map((item) => {
                         const done = isProductionComplete(
@@ -1155,72 +1297,8 @@ function WorkflowHallMain() {
                   </tbody>
                 </table>
               </div>
+              </>
             )}
-          </div>
-        </div>
-      ) : null}
-
-      {catalogPreviewOpen && bomPreview ? (
-        <div
-          className="graph-image-modal"
-          onClick={() => setCatalogPreviewOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="订单整机目录"
-          style={{ zIndex: 1300 }}
-        >
-          <div
-            className="workflow-excel-preview-panel"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="workflow-excel-preview-header">
-              <div>
-                <div style={{ fontWeight: 700 }}>订单整机目录</div>
-                <div className="toolbar-muted" style={{ fontSize: 13, marginTop: 4 }}>
-                  {bomPreview.title} · 共 {previewCatalogItems.length} 台
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setCatalogPreviewOpen(false)}
-              >
-                关闭
-              </button>
-            </div>
-            <div className="workflow-excel-preview-table-wrap">
-              {previewCatalogItems.length === 0 ? (
-                <div className="empty-hint" style={{ padding: 24 }}>
-                  当前订单没有可识别的整机目录。
-                </div>
-              ) : (
-                <table className="workflow-table workflow-excel-preview-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 64 }}>缩略图</th>
-                      <th>整机名称</th>
-                      <th>套数</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {previewCatalogItems.map((item) => (
-                      <tr key={item.id || `${item.rowIndex}-${item.partName}`}>
-                        <td>
-                          <PartBomItemThumbnail
-                            partName={item.partName}
-                            hasThumbnail={item.hasThumbnail}
-                            thumbnailRecordId={item.thumbnailRecordId}
-                            onPreview={(url, title) => setThumbPreview({ url, title })}
-                          />
-                        </td>
-                        <td>{item.partName}</td>
-                        <td>{item.quantity}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
           </div>
         </div>
       ) : null}
