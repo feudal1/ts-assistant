@@ -3,6 +3,8 @@ export type RootTab =
   | "workflowHall"
   | "aiWorkflow"
   | "modelingWorkflow"
+  | "chili3d"
+  | "feudal3d"
   | "assemblyBom"
   | "partDrawing"
   | "customBlankingBom"
@@ -45,6 +47,8 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "workflowHall",
   "aiWorkflow",
   "modelingWorkflow",
+  "chili3d",
+  "feudal3d",
   "assemblyBom",
   "partDrawing",
   "customBlankingBom",
@@ -88,6 +92,8 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   workflowHall: "流程大厅",
   aiWorkflow: "AI 工作流程",
   modelingWorkflow: "建模工作流",
+  chili3d: "Chili3D",
+  feudal3d: "Feudal3D",
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
   customBlankingBom: "自选下料（导出BOM）",
@@ -135,95 +141,106 @@ export const ROOT_TAB_PINNED: readonly RootTab[] = [
   "swCommands",
 ];
 
+export type RootNavSection = {
+  label: string;
+  tabs: readonly RootTab[];
+};
+
 export type RootNavGroup = {
   kind: "group";
   id: string;
   label: string;
   tabs: readonly RootTab[];
+  /** 可选：分组内再分节展示（下拉里带小节标题），tabs 与 sections 同时有效 */
+  sections?: readonly RootNavSection[];
 };
 
 export type RootNavItem = { kind: "tab"; id: RootTab } | RootNavGroup;
 
+/** 分组内全部页面（含 sections） */
+export function groupAllTabs(group: RootNavGroup): readonly RootTab[] {
+  if (!group.sections?.length) return group.tabs;
+  return [...group.tabs, ...group.sections.flatMap((s) => s.tabs)];
+}
+
 /**
- * 顶部导航：常用页直达，其余按业务收进下拉，避免 29 个按钮平铺。
+ * 顶部导航整行只放 1 个按钮：「菜单」大分组（带分节），按钮上显示当前页名。
+ * 常用高频页放「常用」节最前，点分组主按钮打开组内最近使用的页。
  * 增删页面时同步改这里；ROOT_TAB_IDS 仍是全部页的权威列表。
  */
 export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
-  { kind: "tab", id: "workflowHall" },
-  { kind: "tab", id: "aiWorkflow" },
-  { kind: "tab", id: "partDrawing" },
-  { kind: "tab", id: "customBlankingBom" },
-  { kind: "tab", id: "todoTask" },
-  { kind: "tab", id: "extraPartList" },
-  { kind: "tab", id: "pcMonitor" },
-  { kind: "tab", id: "fleetMachines" },
-  { kind: "tab", id: "materialPrepCalc" },
-  { kind: "tab", id: "kiraConsole" },
   {
     kind: "group",
-    id: "drawing",
-    label: "出图",
-    tabs: [
-      "partDrawingDimensions",
-      "drawingTolerance",
-      "benddimVisuals",
-      "modelingWorkflow",
+    id: "all",
+    label: "菜单",
+    tabs: [],
+    sections: [
+      {
+        label: "常用",
+        tabs: [
+          "todoTask",
+          "partDrawing",
+          "customBlankingBom",
+          "partDrawingDimensions",
+          "drawingTolerance",
+          "benddimVisuals",
+        ],
+      },
+      {
+        label: "工作流",
+        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "kiraConsole", "chili3d", "feudal3d"],
+      },
+      {
+        label: "零件",
+        tabs: [
+          "extraPartList",
+          "assemblyBom",
+          "mateAnnotation",
+          "mateFaceVisual",
+          "partVersionTree",
+          "partInventory",
+          "manualMaterialPrep",
+          "materialPrepCalc",
+          "insertMachine",
+          "orders",
+        ],
+      },
+      { label: "监控", tabs: ["pcMonitor", "fleetMachines"] },
+      {
+        label: "知识库",
+        tabs: [
+          "diary",
+          "yesterdayReview",
+          "topologyRegistry",
+          "partFaceAnnotation",
+          "vectorLabels",
+          "dimensionChange",
+          "knowledgeGraph",
+          "imageVector",
+        ],
+      },
+      {
+        label: "命令",
+        tabs: [
+          "swCommands",
+          "pythonCommands",
+          "shellCommands",
+          "cadCommands",
+          "cadAnnotation",
+          "calculationCommands",
+        ],
+      },
+      {
+        label: "设置",
+        tabs: ["generalSettings", "deepseekSettings", "about"],
+      },
     ],
-  },
-  {
-    kind: "group",
-    id: "parts",
-    label: "零件",
-    tabs: [
-      "assemblyBom",
-      "mateAnnotation",
-      "mateFaceVisual",
-      "partVersionTree",
-      "partInventory",
-      "manualMaterialPrep",
-      "insertMachine",
-      "orders",
-    ],
-  },
-  {
-    kind: "group",
-    id: "knowledge",
-    label: "知识库",
-    tabs: [
-      "diary",
-      "yesterdayReview",
-      "topologyRegistry",
-      "partFaceAnnotation",
-      "vectorLabels",
-      "dimensionChange",
-      "knowledgeGraph",
-      "imageVector",
-    ],
-  },
-  {
-    kind: "group",
-    id: "commands",
-    label: "命令",
-    tabs: [
-      "swCommands",
-      "pythonCommands",
-      "shellCommands",
-      "cadCommands",
-      "cadAnnotation",
-      "calculationCommands",
-    ],
-  },
-  {
-    kind: "group",
-    id: "settings",
-    label: "设置",
-    tabs: ["generalSettings", "deepseekSettings", "about"],
   },
 ];
 
 export function findRootNavGroup(tab: RootTab): RootNavGroup | null {
   for (const item of ROOT_NAV_ITEMS) {
-    if (item.kind === "group" && item.tabs.includes(tab)) {
+    if (item.kind === "group" && groupAllTabs(item).includes(tab)) {
       return item;
     }
   }
@@ -236,7 +253,7 @@ function collectNavTabIds(): Set<RootTab> {
     if (item.kind === "tab") {
       seen.add(item.id);
     } else {
-      for (const id of item.tabs) seen.add(id);
+      for (const id of groupAllTabs(item)) seen.add(id);
     }
   }
   return seen;
@@ -251,6 +268,46 @@ for (const id of ROOT_TAB_IDS) {
 
 export function isRootTabPinned(tab: RootTab): boolean {
   return (ROOT_TAB_PINNED as readonly string[]).includes(tab);
+}
+
+/** 无 initialTab 时的默认页（也是页签全关后的兜底页） */
+export const DEFAULT_ROOT_TAB: RootTab = "todoTask";
+
+/** 已打开页签（类浏览器）的 localStorage 键：用户不关就一直留着，重启后恢复 */
+const OPEN_TABS_STORAGE_KEY = "root-open-tabs-v1";
+
+export type OpenTabsStorage = { tabs: RootTab[]; active: RootTab | null };
+
+export function readOpenTabsStorage(): OpenTabsStorage {
+  try {
+    const raw = localStorage.getItem(OPEN_TABS_STORAGE_KEY);
+    if (!raw) return { tabs: [], active: null };
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return { tabs: [], active: null };
+    const obj = parsed as { tabs?: unknown; active?: unknown };
+    const tabs: RootTab[] = [];
+    if (Array.isArray(obj.tabs)) {
+      for (const id of obj.tabs) {
+        if (typeof id === "string" && isRootTab(id) && !tabs.includes(id)) {
+          tabs.push(id);
+        }
+      }
+    }
+    const active =
+      typeof obj.active === "string" && isRootTab(obj.active) ? obj.active : null;
+    // active 可以是主页（不在 tabs 里），普通页必须已在 tabs 中
+    return { tabs, active: active && active !== DEFAULT_ROOT_TAB && !tabs.includes(active) ? null : active };
+  } catch {
+    return { tabs: [], active: null };
+  }
+}
+
+export function writeOpenTabsStorage(storage: OpenTabsStorage): void {
+  try {
+    localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(storage));
+  } catch {
+    /* 隐私模式等写失败时忽略 */
+  }
 }
 
 export function isRootTab(value: string): value is RootTab {

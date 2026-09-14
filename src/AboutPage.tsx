@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { isElectron } from "./electronApi";
+import { getElectronApi, isElectron } from "./electronApi";
 import {
   describeUiRuntimeMode,
   detectUiRuntimeMode,
@@ -99,6 +99,9 @@ export default function AboutPage() {
   const [tunnelMsg, setTunnelMsg] = useState("");
   const [restartTBusy, setRestartTBusy] = useState(false);
   const [restartTGitPull, setRestartTGitPull] = useState(false);
+  const [shortcutBusy, setShortcutBusy] = useState(false);
+  const [shortcutMsg, setShortcutMsg] = useState("");
+  const [shortcutErr, setShortcutErr] = useState("");
 
   const runtimeMode = useMemo(() => detectUiRuntimeMode(), []);
   const accessInfoUrl = useMemo(() => resolveAccessInfoUrl(), []);
@@ -191,6 +194,26 @@ export default function AboutPage() {
       setRestartTBusy(false);
     }
   }, [restartTBusy, tunnelBusy]);
+
+  const createDesktopShortcut = useCallback(async () => {
+    if (shortcutBusy) return;
+    const api = getElectronApi();
+    if (!api?.createDesktopShortcut) {
+      setShortcutErr("仅桌面版（Electron）支持生成桌面快捷方式。");
+      return;
+    }
+    setShortcutBusy(true);
+    setShortcutMsg("");
+    setShortcutErr("");
+    try {
+      const lnkPath = await api.createDesktopShortcut();
+      setShortcutMsg(`已生成：${lnkPath}`);
+    } catch (err) {
+      setShortcutErr(err instanceof Error ? err.message : String(err));
+    } finally {
+      setShortcutBusy(false);
+    }
+  }, [shortcutBusy]);
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -317,6 +340,29 @@ export default function AboutPage() {
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section className="about-card">
+        <div className="about-card-head">
+          <h3>桌面快捷方式</h3>
+          <div className="about-card-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={shortcutBusy}
+              onClick={() => void createDesktopShortcut()}
+              title="在桌面生成「工作项目助手」快捷方式：powershell -File t.ps1 一体化启动（接口 / 桌面窗 / 隧道）"
+            >
+              {shortcutBusy ? "生成中…" : "生成桌面快捷方式"}
+            </button>
+          </div>
+        </div>
+        <p className="about-muted" style={{ marginTop: 0 }}>
+          快捷方式指向 <code>t.ps1</code>（一体化启动：chat-proxy 接口 + Vite/Electron
+          桌面窗 + BOM 隧道）；桌面已有同名快捷方式时会覆盖更新。
+        </p>
+        {shortcutErr ? <p className="about-error">{shortcutErr}</p> : null}
+        {shortcutMsg ? <p className="about-muted">{shortcutMsg}</p> : null}
       </section>
 
       <section className="about-card">

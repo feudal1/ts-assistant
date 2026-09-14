@@ -489,6 +489,9 @@ export type FleetHeartbeatStatus = {
   activity: FleetActivityEntry[];
   pullRunning: boolean;
   pushRunning: boolean;
+  /** 本机 chat-proxy 的局域网地址（如 http://192.168.1.3:8787）。
+   *  空/缺省 = 本机接口未运行或仅回环监听，其他电脑无法把数据接口切到这台。 */
+  lanUrls?: string[];
   ts: number;
 };
 
@@ -685,9 +688,13 @@ export interface ElectronApi {
   kiraStart: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
   /** 重启 KiraAI：结束监听 WebUI 端口的进程树，等端口释放后按 kiraStart 同样方式重新拉起 */
   kiraRestart: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
+  /** Chili3D 本地静态服务：托管 chili3d 的 dist 产物（不改其源码），供内嵌页面从固定端口加载；同目录幂等，异目录重启 */
+  chili3dServe: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
   /** 是否已配置开机自启（Windows 开发态为 Startup 快捷方式 → boot-start.ps1） */
   getOpenAtLogin: () => Promise<OpenAtLoginSettings>;
   setOpenAtLogin: (enabled: boolean) => Promise<OpenAtLoginSettings>;
+  /** Windows：在桌面生成「工作项目助手」快捷方式（powershell -File t.ps1 一体化启动），返回 .lnk 路径 */
+  createDesktopShortcut: () => Promise<string>;
   openPath: (filePath: string) => Promise<string | null>;
   /** 用系统默认浏览器打开 http(s) 外链（不走 Electron 内置窗口） */
   openExternalUrl: (

@@ -32,6 +32,7 @@ const api: ElectronApi = {
   relaunchApp: () => ipcRenderer.invoke("app:relaunch"),
   getOpenAtLogin: () => ipcRenderer.invoke("app:getOpenAtLogin"),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("app:setOpenAtLogin", enabled),
+  createDesktopShortcut: () => ipcRenderer.invoke("app:createDesktopShortcut"),
   openPath: (filePath) => ipcRenderer.invoke("shell:openPath", filePath),
   openExternalUrl: (url) => ipcRenderer.invoke("shell:openExternal", url),
   showItemInFolder: (fullPath) =>
@@ -41,6 +42,7 @@ const api: ElectronApi = {
   kiraAutoLogin: () => ipcRenderer.invoke("kira:auto-login"),
   kiraStart: (payload) => ipcRenderer.invoke("kira:start", payload ?? {}),
   kiraRestart: (payload) => ipcRenderer.invoke("kira:restart", payload ?? {}),
+  chili3dServe: (payload) => ipcRenderer.invoke("chili3d:serve", payload ?? {}),
   buildDistributionAndCopy: () =>
     ipcRenderer.invoke("distribution:build-and-copy"),
   readAppCacheKey: (key) => ipcRenderer.invoke("app-cache:read", key),

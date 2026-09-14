@@ -10,7 +10,7 @@ import {
   screen,
   session,
 } from "electron";
-import { createReadStream, existsSync, mkdirSync, readFileSync, watch } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, watch } from "node:fs";
 import os from "node:os";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -1440,6 +1440,7 @@ app.whenReady().then(async () => {
     }
   }
   startPartDrawingStatusFileWatcher();
+  startTStartupLogWatcher();
   await initGitPushSchedule();
   await loadCodeSyncConfig();
   startCodeSyncWatcher();
@@ -1546,6 +1547,175 @@ ipcMain.handle("plugin-logs:clear", async () => {
   db.close();
   await fs.writeFile(dbPath, Buffer.from(exported));
 });
+
+// t.ps1 隐藏启动：桌面快捷方式经 launch-t.vbs 无窗口运行 t.ps1，全部输出重定向到
+// t-startup.log；这里 tail 该文件并把新增行写进 plugin_logs.db，与 SW 插件日志在
+// 「插件日志」面板同一列表展示（运行时不弹终端，日志照常可见）。
+const T_STARTUP_LOG_FILE = "t-startup.log";
+const T_STARTUP_IMPORT_MAX_LINES = 200;
+let tStartupConsumedLines = 0;
+let tStartupFileHash = "";
+let tStartupWatchDebounce: ReturnType<typeof setTimeout> | null = null;
+let tStartupImportChain: Promise<void> = Promise.resolve();
+let tStartupWatcherStarted = false;
+
+function resolveTStartupLogPath(): string {
+  const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
+  return path.join(root, T_STARTUP_LOG_FILE);
+}
+
+function resolveTStartupLogStatePath(): string {
+  return path.join(app.getPath("userData"), "t-startup-log.state.json");
+}
+
+async function appendPluginLogRows(
+  entries: { plugin: string; title: string; content: string }[],
+): Promise<void> {
+  if (!entries.length) return;
+  const dbPath = path.join(app.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
+  const SQL = await loadSqlJs();
+  let db;
+  if (existsSync(dbPath)) {
+    db = new SQL.Database(await fs.readFile(dbPath));
+  } else {
+    // 插件日志库由 SolidWorks 插件写入；不存在时按最新读取路径的 schema 建库，
+    // 保证本机的 t.ps1 日志也能在「插件日志」面板展示
+    await fs.mkdir(path.dirname(dbPath), { recursive: true });
+    db = new SQL.Database();
+    db.run(
+      "CREATE TABLE IF NOT EXISTS plugin_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp_ms INTEGER NOT NULL, plugin TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, year INTEGER, month INTEGER, day INTEGER, local_date TEXT, caller_folder TEXT)",
+    );
+  }
+  try {
+    const now = Date.now();
+    const date = new Date(now);
+    const year = date.getFullYear();
+    const month = date.getMonth() + 1;
+    const day = date.getDate();
+    const localDate = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    let fullColumns: boolean | null = null;
+    for (const entry of entries) {
+      if (fullColumns !== false) {
+        try {
+          db.run(
+            "INSERT INTO plugin_logs (timestamp_ms, plugin, title, content, year, month, day, local_date) VALUES (?,?,?,?,?,?,?,?)",
+            [now, entry.plugin, entry.title, entry.content, year, month, day, localDate],
+          );
+          fullColumns = true;
+          continue;
+        } catch {
+          fullColumns = false;
+        }
+      }
+      db.run("INSERT INTO plugin_logs (timestamp_ms, plugin, title, content) VALUES (?,?,?,?)", [
+        now,
+        entry.plugin,
+        entry.title,
+        entry.content,
+      ]);
+    }
+    const exported = (db as unknown as { export: () => Uint8Array }).export();
+    await fs.writeFile(dbPath, Buffer.from(exported));
+  } finally {
+    db.close();
+  }
+}
+
+/** 解码 t-startup.log（PS 5.1 的 *> 重定向默认写 UTF-16LE，按 BOM 自适应），返回非空行 */
+function decodeTStartupLog(raw: Buffer): string[] {
+  const text =
+    raw[0] === 0xff && raw[1] === 0xfe ? raw.toString("utf16le").slice(1) : raw.toString("utf8");
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+$/, ""))
+    .filter(Boolean);
+}
+
+async function importTStartupLog(): Promise<void> {
+  const file = resolveTStartupLogPath();
+  if (!existsSync(file)) return;
+  const raw = await fs.readFile(file);
+  const allLines = decodeTStartupLog(raw);
+  // 行数游标：重跑覆盖（行数变少）时从头导入；正常增量只取新行
+  if (allLines.length < tStartupConsumedLines) {
+    tStartupConsumedLines = 0;
+  }
+  const newLines = allLines.slice(tStartupConsumedLines);
+  if (newLines.length) {
+    tStartupConsumedLines = allLines.length;
+    const entries = newLines.slice(-T_STARTUP_IMPORT_MAX_LINES).map((line) => ({
+      plugin: "启动脚本",
+      title: "t.ps1",
+      content: line,
+    }));
+    try {
+      await appendPluginLogRows(entries);
+    } catch (err) {
+      console.warn("[electron] t.ps1 日志写入插件日志失败（忽略）", err);
+    }
+  }
+  // 记录整文件 SHA1 指纹：重启后指纹一致（同一份日志）就不再导入
+  try {
+    tStartupFileHash = createHash("sha1").update(raw).digest("hex");
+    await fs.writeFile(
+      resolveTStartupLogStatePath(),
+      JSON.stringify({ hash: tStartupFileHash }),
+      "utf8",
+    );
+  } catch {
+    /* 指纹记录失败只影响一次防重，忽略 */
+  }
+}
+
+/** 串行化导入：boot 补导入与 watcher 导入共用一条 Promise 链，避免并发重复入库 */
+function scheduleTStartupImport(): void {
+  if (tStartupWatchDebounce) clearTimeout(tStartupWatchDebounce);
+  tStartupWatchDebounce = setTimeout(() => {
+    tStartupImportChain = tStartupImportChain
+      .then(() => importTStartupLog())
+      .catch((err) => console.warn("[electron] 导入 t.ps1 日志失败（忽略）", err));
+  }, 300);
+}
+
+function startTStartupLogWatcher(): void {
+  if (tStartupWatcherStarted) return;
+  tStartupWatcherStarted = true;
+  const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
+  const file = resolveTStartupLogPath();
+  const boot = async () => {
+    try {
+      // 启动补导入上次运行的日志；整文件指纹一致则只同步偏移，避免重复入库
+      const statePath = resolveTStartupLogStatePath();
+      const state = existsSync(statePath)
+        ? (JSON.parse(await fs.readFile(statePath, "utf8")) as { hash?: string })
+        : null;
+      if (existsSync(file)) {
+        const raw = await fs.readFile(file);
+        const fileHash = createHash("sha1").update(raw).digest("hex");
+        if (state?.hash === fileHash) {
+          // 同一份日志已入库，只对齐行游标
+          tStartupConsumedLines = decodeTStartupLog(raw).length;
+        } else {
+          await importTStartupLog();
+        }
+      }
+    } catch (err) {
+      console.warn("[electron] 导入 t.ps1 启动日志失败（忽略）", err);
+    }
+    try {
+      // 监听目录而非文件：t-startup.log 可能还没创建（首次隐藏运行时才落盘）
+      watch(root, { persistent: false }, (_event, filename) => {
+        if (filename && String(filename) !== T_STARTUP_LOG_FILE) return;
+        scheduleTStartupImport();
+      });
+    } catch (err) {
+      console.warn("[electron] 监听 t.ps1 日志失败（忽略）", err);
+    }
+  };
+  tStartupImportChain = tStartupImportChain.then(boot).catch((err) =>
+    console.warn("[electron] 启动导入 t.ps1 日志失败（忽略）", err),
+  );
+}
 
 // KiraAI 自动登录：读本机访问令牌换 WebUI JWT，给嵌入页面注入 localStorage 用。
 // 不改 KiraAI 代码，走它自带的 /api/auth/login 接口。
@@ -1717,6 +1887,126 @@ ipcMain.handle(
       message:
         "重启时未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。",
     };
+  },
+);
+
+// Chili3D 内嵌：主进程内置静态服务器直接托管 chili3d 的 dist 产物（OpenCascade WASM，
+// index.html 全部相对路径引用），不改 Chili3D 任何源代码。iframe 从固定端口加载。
+const CHILI3D_PORT = 5273;
+let chili3dServer: Server | null = null;
+let chili3dServerDir = "";
+
+const CHILI3D_MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".ico": "image/x-icon",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".map": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml",
+  ".webmanifest": "application/manifest+json",
+};
+
+/** 解析 chili3d 项目目录对应的 dist 产物目录：兼容选项目根（含 dist\）或直接选 dist */
+function resolveChili3dDistDir(payloadProjectPath: string): string | null {
+  const candidates = [
+    typeof payloadProjectPath === "string" ? payloadProjectPath.trim() : "",
+    "C:\\othercode\\chili3d-0.7.0",
+  ].filter((candidate) => candidate.length > 0);
+  for (const projectDir of candidates) {
+    if (existsSync(path.join(projectDir, "dist", "index.html"))) {
+      return path.join(projectDir, "dist");
+    }
+    if (existsSync(path.join(projectDir, "index.html"))) {
+      return projectDir;
+    }
+  }
+  return null;
+}
+
+function startChili3dStaticServer(distDir: string): Promise<ShellRunResult> {
+  return new Promise((resolve) => {
+    const previous = chili3dServer;
+    const boot = () => {
+      const server = createServer((req, res) => {
+        try {
+          const rawUrl = decodeURIComponent((req.url ?? "/").split("?")[0]);
+          const relative = rawUrl === "/" ? "index.html" : rawUrl.replace(/^\/+/, "");
+          const filePath = path.normalize(path.join(distDir, relative));
+          if (!filePath.startsWith(path.normalize(distDir + path.sep)) && filePath !== path.normalize(distDir)) {
+            res.writeHead(403);
+            res.end("Forbidden");
+            return;
+          }
+          if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+            res.writeHead(404);
+            res.end("Not Found");
+            return;
+          }
+          const mime = CHILI3D_MIME_TYPES[path.extname(filePath).toLowerCase()] ?? "application/octet-stream";
+          res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-cache" });
+          createReadStream(filePath).pipe(res);
+        } catch (err) {
+          res.writeHead(500);
+          res.end(`Internal Error: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      });
+      server.once("error", (err) => {
+        resolve({
+          success: false,
+          message: `Chili3D 本地服务启动失败（端口 ${CHILI3D_PORT}）：${err instanceof Error ? err.message : String(err)}`,
+        });
+      });
+      server.listen(CHILI3D_PORT, "127.0.0.1", () => {
+        chili3dServer = server;
+        chili3dServerDir = distDir;
+        resolve({
+          success: true,
+          message: `Chili3D 本地服务已就绪（http://127.0.0.1:${CHILI3D_PORT}，托管 ${distDir}）。`,
+        });
+      });
+    };
+    if (previous) {
+      // 重启语义：先关旧服务器（含正在进行的连接），再起新的
+      chili3dServer = null;
+      previous.close(() => boot());
+    } else {
+      boot();
+    }
+  });
+}
+
+ipcMain.handle(
+  "chili3d:serve",
+  async (_e, payload?: { projectPath?: string }): Promise<ShellRunResult> => {
+    const distDir = resolveChili3dDistDir(
+      typeof payload?.projectPath === "string" ? payload.projectPath : "",
+    );
+    if (!distDir) {
+      return {
+        success: false,
+        message:
+          "未找到 Chili3D（目录下需存在 dist\\index.html，或本身就是含 index.html 的 dist 目录）。请在通用设置中填写正确的本地项目地址。",
+      };
+    }
+    // 同目录且仍在监听：幂等返回，避免 iframe 无谓重载
+    if (chili3dServer && chili3dServerDir === distDir) {
+      return { success: true, message: "Chili3D 本地服务已在运行。" };
+    }
+    return startChili3dStaticServer(distDir);
   },
 );
 
@@ -2210,6 +2500,70 @@ ipcMain.handle("app:setOpenAtLogin", async (_e, enabled: unknown) => {
   }
   return applyOpenAtLogin(enabled);
 });
+
+/** 一体化启动脚本 t.ps1 的位置（与 boot-start.ps1 同目录，即项目根） */
+function resolveLauncherScriptPath(): string {
+  const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
+  return path.join(root, "t.ps1");
+}
+
+/** 在桌面生成「工作项目助手」快捷方式：wscript 隐藏运行 t.ps1（不弹终端，输出落盘 t-startup.log 供插件日志面板展示），返回 .lnk 路径 */
+async function createDesktopShortcut(): Promise<string> {
+  if (process.platform !== "win32") {
+    throw new Error("仅支持 Windows。");
+  }
+  const launcher = resolveLauncherScriptPath();
+  if (!existsSync(launcher)) {
+    throw new Error(`缺少启动脚本:${launcher}`);
+  }
+  const workDir = path.dirname(launcher);
+  const desktop = app.getPath("desktop");
+  const lnkPath = path.join(desktop, STARTUP_SHORTCUT_NAME);
+  const electronExe = path.join(workDir, "node_modules", "electron", "dist", "electron.exe");
+  const icon = existsSync(electronExe) ? `${electronExe},0` : "";
+  // 生成无窗口启动器：wscript（GUI 子系统，不创建控制台）拉起隐藏的 PowerShell，
+  // 把 t.ps1 全部输出（含 Write-Host）重定向到 t-startup.log，主进程会导入插件日志面板。
+  const vbsPath = path.join(workDir, "launch-t.vbs");
+  const logPath = path.join(workDir, T_STARTUP_LOG_FILE);
+  const vbsContent = [
+    `'hidden launcher for t.ps1 (no console window); output -> t-startup.log`,
+    `Set sh = CreateObject("WScript.Shell")`,
+    `sh.CurrentDirectory = "${workDir.replace(/"/g, '')}"`,
+    `sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ""& '${launcher.replace(/'/g, "")}' *> '${logPath.replace(/'/g, "")}'"" ", 0, False`,
+  ].join("\r\n");
+  await fs.writeFile(vbsPath, vbsContent, "utf8");
+  const psScript = `
+$lnk = @'
+${lnkPath}
+'@
+$vbs = @'
+${vbsPath}
+'@
+$work = @'
+${workDir}
+'@
+$icon = @'
+${icon}
+'@
+$WshShell = New-Object -ComObject WScript.Shell
+$sc = $WshShell.CreateShortcut($lnk)
+$sc.TargetPath = "$env:SystemRoot\\System32\\wscript.exe"
+$sc.Arguments = "\`"$vbs\`""
+$sc.WorkingDirectory = $work
+$sc.Description = "工作项目助手"
+if ($icon) { $sc.IconLocation = $icon }
+$sc.Save()
+`.trim();
+
+  await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript],
+    { windowsHide: true },
+  );
+  return lnkPath;
+}
+
+ipcMain.handle("app:createDesktopShortcut", () => createDesktopShortcut());
 
 ipcMain.handle("shell:openPath", async (_e, targetPath: string) => {
   const err = await shell.openPath(resolveSafePath(String(targetPath)));
@@ -3292,10 +3646,35 @@ async function readFleetRecentActivity(): Promise<FleetActivityEntry[]> {
   return out.slice(-FLEET_ACTIVITY_LIMIT);
 }
 
+/** 探测本机 chat-proxy：返回可供其他电脑使用的局域网地址（未运行或仅回环监听时为空） */
+async function probeLocalChatProxyLanUrls(): Promise<string[]> {
+  const port = Number(process.env.CHAT_PROXY_PORT || 8787);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/access-info`, {
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { host?: unknown; lanUrls?: unknown };
+    const host = typeof data.host === "string" ? data.host.trim() : "";
+    if (host === "127.0.0.1" || host === "localhost") return [];
+    if (!Array.isArray(data.lanUrls)) return [];
+    return data.lanUrls.filter(
+      (u): u is string => typeof u === "string" && /^https?:\/\//i.test(u.trim()) && !!u.trim(),
+    );
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function collectFleetHeartbeatStatus(): Promise<FleetHeartbeatStatus> {
-  const [git, activity] = await Promise.all([
+  const [git, activity, lanUrls] = await Promise.all([
     collectFleetGitSnapshot(),
     readFleetRecentActivity(),
+    probeLocalChatProxyLanUrls(),
   ]);
   return {
     name: os.hostname(),
@@ -3306,6 +3685,7 @@ async function collectFleetHeartbeatStatus(): Promise<FleetHeartbeatStatus> {
     activity,
     pullRunning: gitPullRunning,
     pushRunning: gitPushScheduleState.running,
+    lanUrls,
     ts: Date.now(),
   };
 }

@@ -7,7 +7,11 @@
  */
 
 import { useEffect } from "react";
-import { getChatProxyOrigin } from "./chatProxyUrl";
+import {
+  TARGET_MACHINE_STORAGE_KEY,
+  getChatProxyDefaultOrigin,
+  normalizeServerOrigin,
+} from "./chatProxyUrl";
 import { getElectronApi, isDetachedRenderer, isElectron } from "./electronApi";
 import type {
   FleetCommand,
@@ -33,7 +37,7 @@ async function postFleetHeartbeat(payload: {
   status?: FleetHeartbeatStatus;
   result?: FleetCommandResult;
 }): Promise<{ commands?: FleetCommand[] }> {
-  const res = await fetch(`${getChatProxyOrigin()}/api/fleet/heartbeat`, {
+  const res = await fetch(`${getChatProxyDefaultOrigin()}/api/fleet/heartbeat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -107,9 +111,10 @@ export function useFleetHeartbeat(): void {
   }, []);
 }
 
-/** 拉取全部已登记电脑（含离线；online 由 lastSeen 推算） */
+/** 拉取全部已登记电脑（含离线；online 由 lastSeen 推算）。
+ *  始终走默认源码机：机群注册表只在那台机器上，不受「接口电脑」切换影响。 */
 export async function fetchFleetMachines(): Promise<FleetMachineRow[]> {
-  const res = await fetch(`${getChatProxyOrigin()}/api/fleet/machines`);
+  const res = await fetch(`${getChatProxyDefaultOrigin()}/api/fleet/machines`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { machines?: FleetMachineRow[] };
   return Array.isArray(data.machines) ? data.machines : [];
@@ -119,7 +124,7 @@ export async function fetchFleetMachines(): Promise<FleetMachineRow[]> {
 export async function sendFleetGitPull(
   id: string,
 ): Promise<{ queued: boolean; message: string }> {
-  const res = await fetch(`${getChatProxyOrigin()}/api/fleet/command`, {
+  const res = await fetch(`${getChatProxyDefaultOrigin()}/api/fleet/command`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, cmd: "git-pull" }),
@@ -144,4 +149,46 @@ export function formatFleetRelativeTime(ms: number | null | undefined): string {
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
   return `${Math.floor(diff / 86_400_000)} 天前`;
+}
+
+// ---------------- 「接口电脑」切换：把数据接口接到机群里另一台电脑 ----------------
+
+/** 主界面选中的数据接口目标电脑（null = 本机/自动跟随默认发现逻辑） */
+export type TargetMachineSelection = { id: string; name: string; origin: string };
+
+export function getSelectedTargetMachine(): TargetMachineSelection | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(TARGET_MACHINE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<TargetMachineSelection> | null;
+    const origin = normalizeServerOrigin(typeof parsed?.origin === "string" ? parsed.origin : "");
+    if (!parsed || typeof parsed.id !== "string" || !origin) return null;
+    return {
+      id: parsed.id,
+      name: typeof parsed.name === "string" && parsed.name ? parsed.name : parsed.id,
+      origin,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function setSelectedTargetMachine(selection: TargetMachineSelection | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (selection) {
+      window.localStorage.setItem(TARGET_MACHINE_STORAGE_KEY, JSON.stringify(selection));
+    } else {
+      window.localStorage.removeItem(TARGET_MACHINE_STORAGE_KEY);
+    }
+  } catch {
+    // 隐私模式等存储不可用：忽略，切换只对当前页面生效
+  }
+}
+
+/** 该电脑可作为数据接口目标的源（取心跳上报的本机 chat-proxy 局域网地址；空 = 不可切） */
+export function getFleetMachineOrigin(row: FleetMachineRow): string {
+  const first = row.status?.lanUrls?.find((u) => typeof u === "string" && u.trim());
+  return normalizeServerOrigin(first ?? "");
 }

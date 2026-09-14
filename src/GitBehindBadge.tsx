@@ -5,10 +5,22 @@ import type { GitBehindStatus } from "./electronApiTypes";
 // 定时复检：应用长时间开着时也能发现远程新提交；失败（离线等）静默保留上次结果
 const REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 
+/** 状态变化时广播（HeaderMoreMenu 收听：面板收起时在「更多」按钮上亮橙点） */
+export const GIT_BEHIND_CHANGED_EVENT = "git-behind-badge:changed";
+
 /** 头部「代码落后远程」提示徽标：打开应用时检测，pull/push 完成后由主进程广播刷新，点击直接 git pull。 */
 export default function GitBehindBadge() {
   const [status, setStatus] = useState<GitBehindStatus | null>(null);
   const [pulling, setPulling] = useState(false);
+
+  // 每次状态落定都广播一次，供「更多」按钮橙点等外部指示使用
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent(GIT_BEHIND_CHANGED_EVENT, {
+        detail: { behind: status?.ok ? status.behind : 0 },
+      }),
+    );
+  }, [status]);
 
   useEffect(() => {
     if (!isElectron()) return;

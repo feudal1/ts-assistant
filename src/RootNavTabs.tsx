@@ -2,11 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { isElectron } from "./electronApi";
 import { useKiraProjectPath } from "./kiraSettings";
+import { useChili3dProjectPath } from "./chili3dSettings";
 import RootTabLabel from "./RootTabLabel";
 import {
+  DEFAULT_ROOT_TAB,
   ROOT_NAV_ITEMS,
   ROOT_TAB_LABELS,
   findRootNavGroup,
+  groupAllTabs,
   type RootNavGroup,
   type RootTab,
 } from "./rootTabs";
@@ -23,6 +26,9 @@ type DragPopout = ReturnType<typeof useRootTabDragPopout>;
 type RootNavTabsProps = {
   tab: RootTab;
   selectTab: (id: RootTab) => void;
+  /** 已打开页面的页签（类浏览器），打开后保留直到用户关闭 */
+  openTabs: readonly RootTab[];
+  onCloseTab: (id: RootTab) => void;
   drag: DragPopout;
 };
 
@@ -50,11 +56,12 @@ function rememberGroupTab(groupId: string, tab: RootTab) {
 }
 
 function resolveGroupTarget(group: RootNavGroup): RootTab {
+  const all = groupAllTabs(group);
   const last = readGroupLastMap()[group.id];
-  if (last && group.tabs.includes(last as RootTab)) {
+  if (last && all.includes(last as RootTab)) {
     return last as RootTab;
   }
-  return group.tabs[0];
+  return all[0];
 }
 
 function tabButtonClass(active: boolean, canDragPopout: boolean): string {
@@ -106,6 +113,17 @@ function placeFixedMenu(trigger: HTMLElement, menu: HTMLElement, alignEnd: boole
   menu.style.left = `${Math.round(left)}px`;
 }
 
+/** 页签行横向滚动的两端渐隐状态 */
+type TabsFadeState = { left: boolean; right: boolean };
+
+function readTabsFade(el: HTMLElement): TabsFadeState {
+  const max = el.scrollWidth - el.clientWidth;
+  return {
+    left: el.scrollLeft > 4 && max > 4,
+    right: el.scrollLeft < max - 4 && max > 4,
+  };
+}
+
 function GroupChevron() {
   return (
     <svg viewBox="0 0 10 6" aria-hidden="true">
@@ -121,7 +139,23 @@ function GroupChevron() {
   );
 }
 
-export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) {
+/** 主页（待做任务）按钮的房屋符号；主页不进页签栏，页签全关空时停在这里 */
+function HomeIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M2.6 8 8 3.3 13.4 8M4.2 7v6.2h7.6V7"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export default function RootNavTabs({ tab, selectTab, openTabs, onCloseTab, drag }: RootNavTabsProps) {
   const {
     canDragPopout,
     detachReady,
@@ -133,11 +167,62 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
   } = drag;
   const compact = useCompactNav();
   const kiraProjectPath = useKiraProjectPath();
+  const chili3dProjectPath = useChili3dProjectPath();
   const [openGroupId, setOpenGroupId] = useState<string | null>(null);
   const [closeArmed, setCloseArmed] = useState(false);
+  const [fades, setFades] = useState<TabsFadeState>({ left: false, right: false });
   const navRef = useRef<HTMLDivElement | null>(null);
+  const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const groupEls = useRef<Record<string, HTMLDivElement | null>>({});
+
+  // 页签行单行横向滚动：激活页签变化时滚入视野
+  useEffect(() => {
+    const container = tabsScrollRef.current;
+    if (!container) return;
+    const active = container.querySelector(".root-tab--active") as HTMLElement | null;
+    if (!active) return;
+    const cRect = container.getBoundingClientRect();
+    const aRect = active.getBoundingClientRect();
+    if (aRect.left < cRect.left) {
+      container.scrollLeft += aRect.left - cRect.left - 8;
+    } else if (aRect.right > cRect.right) {
+      container.scrollLeft += aRect.right - cRect.right + 8;
+    }
+  }, [tab, kiraProjectPath, chili3dProjectPath]);
+
+  // 端点渐隐 + 滚轮纵滚转横滚 + 滚动时收起打开的分组菜单
+  useEffect(() => {
+    const container = tabsScrollRef.current;
+    if (!container) return;
+    const updateFades = () => {
+      const next = readTabsFade(container);
+      setFades((cur) =>
+        cur.left === next.left && cur.right === next.right ? cur : next,
+      );
+    };
+    const onScroll = () => {
+      setOpenGroupId(null);
+      updateFades();
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (container.scrollWidth <= container.clientWidth) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      const before = container.scrollLeft;
+      container.scrollLeft = before + event.deltaY;
+      if (container.scrollLeft !== before) event.preventDefault();
+    };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    container.addEventListener("wheel", onWheel, { passive: false });
+    const observer = new ResizeObserver(updateFades);
+    observer.observe(container);
+    updateFades();
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      container.removeEventListener("wheel", onWheel);
+      observer.disconnect();
+    };
+  }, []);
 
   const goToTab = useCallback(
     (id: RootTab) => {
@@ -172,7 +257,7 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
     const trigger = groupEls.current[openGroupId];
     const menu = menuRef.current;
     if (!trigger || !menu) return;
-    const alignEnd = openGroupId === "commands" || openGroupId === "settings";
+    const alignEnd = openGroupId === "all";
     placeFixedMenu(trigger, menu, alignEnd);
   }, [openGroupId, tab, compact]);
 
@@ -187,7 +272,7 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
       const trigger = groupEls.current[openGroupId];
       const menu = menuRef.current;
       if (!trigger || !menu) return;
-      const alignEnd = openGroupId === "commands" || openGroupId === "settings";
+      const alignEnd = openGroupId === "all";
       placeFixedMenu(trigger, menu, alignEnd);
     };
     const isOutside = (target: EventTarget | null) => {
@@ -219,13 +304,57 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
       ) ?? null
     : null;
 
-  // 未配置 KiraAI 本地项目地址时不显示 KiraAI 页（配置入口在通用设置）
+  // 未配置 KiraAI / Chili3D 本地项目地址时不显示对应页（配置入口在通用设置）
   const kiraVisible = kiraProjectPath !== "";
-  const navItems = kiraVisible
-    ? ROOT_NAV_ITEMS
-    : ROOT_NAV_ITEMS.filter(
-        (item) => !(item.kind === "tab" && item.id === "kiraConsole"),
-      );
+  const chili3dVisible = chili3dProjectPath !== "";
+  const isTabVisible = (id: RootTab) =>
+    (kiraVisible || id !== "kiraConsole") && (chili3dVisible || id !== "chili3d");
+  const visibleSectionTabs = (tabs: readonly RootTab[]): readonly RootTab[] =>
+    tabs.filter(isTabVisible);
+  const visibleOpenTabs = openTabs.filter(isTabVisible);
+  const navItems = ROOT_NAV_ITEMS;
+
+  const renderOpenTab = (id: RootTab) => {
+    const active = tab === id;
+    return (
+      <div
+        key={id}
+        className={active ? "root-tab-group root-tab-group--active" : "root-tab-group"}
+      >
+        <button
+          type="button"
+          className={`${tabButtonClass(active, canDragPopout)} root-tab--open`}
+          title={tabTitle(id, canDragPopout)}
+          onPointerDown={onTabPointerDown(id)}
+          onPointerMove={onTabPointerMove}
+          onClick={() => {
+            if (!isElectron()) goToTab(id);
+          }}
+          onPointerUp={(event) => {
+            onTabPointerUp(event, () => goToTab(id));
+            event.currentTarget.blur();
+          }}
+          onPointerCancel={onTabPointerCancel}
+          onAuxClick={onTabAuxClick(id)}
+        >
+          <RootTabLabel tab={id} />
+        </button>
+        <button
+          type="button"
+          className="root-tab-close"
+          title={`关闭「${ROOT_TAB_LABELS[id]}」`}
+          aria-label={`关闭「${ROOT_TAB_LABELS[id]}」`}
+          onClick={(event) => {
+            event.stopPropagation();
+            event.currentTarget.blur();
+            onCloseTab(id);
+          }}
+        >
+          ✕
+        </button>
+      </div>
+    );
+  };
 
   const renderTabButton = (id: RootTab) => (
     <button
@@ -268,18 +397,13 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
                 }}
               />
             ) : null}
-            <div
-              ref={menuRef}
-              className={
-                compact
-                  ? "root-tab-group-menu root-tab-group-menu--sheet"
-                  : "root-tab-group-menu root-tab-group-menu--fixed"
-              }
-              role="menu"
-              aria-label={openGroup.label}
-            >
-              <div className="root-tab-group-menu-head">{openGroup.label}</div>
-              {openGroup.tabs.map((id) => (
+            {(() => {
+              const sections = openGroup.sections?.length
+                ? openGroup.sections
+                    .map((sec) => ({ label: sec.label, tabs: visibleSectionTabs(sec.tabs) }))
+                    .filter((sec) => sec.tabs.length > 0)
+                : null;
+              const renderMenuItem = (id: RootTab) => (
                 <button
                   key={id}
                   type="button"
@@ -306,25 +430,65 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
                 >
                   <RootTabLabel tab={id} />
                 </button>
-              ))}
-            </div>
+              );
+              const sectionsClass = sections ? " root-tab-group-menu--sections" : "";
+              return (
+                <div
+                  ref={menuRef}
+                  className={
+                    compact
+                      ? "root-tab-group-menu root-tab-group-menu--sheet" + sectionsClass
+                      : "root-tab-group-menu root-tab-group-menu--fixed" + sectionsClass
+                  }
+                  role="menu"
+                  aria-label={openGroup.label}
+                >
+                  {sections ? (
+                    sections.map((sec) => (
+                      <div className="root-tab-group-section" key={sec.label}>
+                        <div className="root-tab-group-menu-head">{sec.label}</div>
+                        {sec.tabs.map(renderMenuItem)}
+                      </div>
+                    ))
+                  ) : (
+                    <>
+                      <div className="root-tab-group-menu-head">{openGroup.label}</div>
+                      {openGroup.tabs.map(renderMenuItem)}
+                    </>
+                  )}
+                </div>
+              );
+            })()}
           </>,
           document.body,
         )
       : null;
 
   return (
-    <div
-      ref={navRef}
-      className={detachReady ? "root-tabs root-tabs--detach-ready" : "root-tabs"}
-    >
+    <div className="root-tabs-wrap">
+      <span
+        className={"root-tabs-fade root-tabs-fade--left" + (fades.left ? " root-tabs-fade--on" : "")}
+        aria-hidden
+      />
+      <span
+        className={"root-tabs-fade root-tabs-fade--right" + (fades.right ? " root-tabs-fade--on" : "")}
+        aria-hidden
+      />
+      <div
+        ref={(el) => {
+          tabsScrollRef.current = el;
+          navRef.current = el;
+        }}
+        className={detachReady ? "root-tabs root-tabs--detach-ready" : "root-tabs"}
+      >
       {navItems.map((item) => {
         if (item.kind === "tab") {
           return renderTabButton(item.id);
         }
 
-        const activeTab = item.tabs.includes(tab) ? tab : null;
+        const activeTab = groupAllTabs(item).includes(tab) ? tab : null;
         const open = openGroupId === item.id;
+        const pageCount = groupAllTabs(item).length;
 
         return (
           <div
@@ -346,7 +510,7 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
                     ? "root-tab root-tab-group-toggle root-tab--active"
                     : "root-tab root-tab-group-toggle"
                 }
-                title={`${item.label}（${item.tabs.length} 页）`}
+                title={`${item.label}（${pageCount} 页）`}
                 aria-haspopup="menu"
                 aria-expanded={open}
                 onClick={() => toggleGroup(item.id)}
@@ -389,7 +553,7 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
                       ? "root-tab-group-arrow root-tab-group-arrow--active"
                       : "root-tab-group-arrow"
                   }
-                  title={`${item.label}（${item.tabs.length} 页）`}
+                  title={`${item.label}（${pageCount} 页）`}
                   aria-label={`展开${item.label}`}
                   aria-haspopup="menu"
                   aria-expanded={open}
@@ -402,7 +566,23 @@ export default function RootNavTabs({ tab, selectTab, drag }: RootNavTabsProps) 
           </div>
         );
       })}
+      <button
+        key="root-home"
+        type="button"
+        className={
+          tab === DEFAULT_ROOT_TAB
+            ? "root-tab root-tab-home root-tab--active"
+            : "root-tab root-tab-home"
+        }
+        title="主页（待做任务）"
+        aria-label="主页（待做任务）"
+        onClick={() => goToTab(DEFAULT_ROOT_TAB)}
+      >
+        <HomeIcon />
+      </button>
+      {visibleOpenTabs.map(renderOpenTab)}
       {menuPortal}
+      </div>
     </div>
   );
 }

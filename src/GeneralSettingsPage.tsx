@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import type { OpenAtLoginSettings } from "./electronApiTypes";
 import { readKiraProjectPath, writeKiraProjectPath } from "./kiraSettings";
+import { readChili3dProjectPath, writeChili3dProjectPath } from "./chili3dSettings";
 
 export default function GeneralSettingsPage() {
   const [openAtLogin, setOpenAtLogin] = useState<OpenAtLoginSettings | null>(null);
@@ -14,9 +15,14 @@ export default function GeneralSettingsPage() {
   const [kiraBusy, setKiraBusy] = useState(false);
   const [kiraMessage, setKiraMessage] = useState("");
 
+  const [chili3dInput, setChili3dInput] = useState("");
+  const [chili3dBusy, setChili3dBusy] = useState(false);
+  const [chili3dMessage, setChili3dMessage] = useState("");
+
   // 输入框只在挂载时用已保存值初始化一次，之后不覆盖用户正在编辑的内容
   useEffect(() => {
     void readKiraProjectPath().then((value) => setKiraInput(value));
+    void readChili3dProjectPath().then((value) => setChili3dInput(value));
   }, []);
 
   const loadOpenAtLogin = useCallback(async () => {
@@ -94,6 +100,51 @@ export default function GeneralSettingsPage() {
     }
   }, [electronApi, kiraBusy, kiraInput]);
 
+  const browseChili3dFolder = useCallback(async () => {
+    if (!electronApi?.openDirectory) return;
+    try {
+      const picked = await electronApi.openDirectory({
+        title: "选择 Chili3D 本地项目文件夹",
+        defaultPath: chili3dInput || undefined,
+      });
+      if (picked) setChili3dInput(picked);
+    } catch {
+      /* 用户取消或失败时保留原输入 */
+    }
+  }, [electronApi, chili3dInput]);
+
+  const saveChili3dProjectPath = useCallback(async () => {
+    if (chili3dBusy) return;
+    setChili3dBusy(true);
+    setChili3dMessage("");
+    const trimmed = chili3dInput.trim();
+    try {
+      // 保存前校验目录里确有 Chili3D 产物（项目根含 dist\index.html，或直接选 dist 目录）；
+      // 浏览器预览跳过校验
+      if (trimmed && electronApi?.pathJoin && electronApi?.pathExists) {
+        const distIndex = await electronApi.pathJoin(trimmed, "dist", "index.html");
+        const rootIndex = await electronApi.pathJoin(trimmed, "index.html");
+        if (!(await electronApi.pathExists(distIndex)) && !(await electronApi.pathExists(rootIndex))) {
+          setChili3dMessage(
+            `该目录下没有 dist\\index.html，请确认是 Chili3D 项目根目录或 dist 目录：${trimmed}`,
+          );
+          setChili3dBusy(false);
+          return;
+        }
+      }
+      await writeChili3dProjectPath(trimmed);
+      setChili3dMessage(
+        trimmed
+          ? "已保存，主导航「菜单 → 工作流」显示「Chili3D」页；进入页面时会自动启动本地服务。"
+          : "已清除，主导航不再显示「Chili3D」页。",
+      );
+    } catch (err) {
+      setChili3dMessage(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setChili3dBusy(false);
+    }
+  }, [chili3dBusy, chili3dInput, electronApi]);
+
   return (
     <div className="workflow-shell workflow-shell--page-scroll about-page">
       <h2>通用设置</h2>
@@ -128,6 +179,38 @@ export default function GeneralSettingsPage() {
         {kiraMessage ? (
           <div className="about-muted" style={{ marginTop: 6 }}>
             {kiraMessage}
+          </div>
+        ) : null}
+      </section>
+
+      <section className="about-card">
+        <h3>Chili3D</h3>
+        <div className="about-form-row">
+          <label htmlFor="chili3d-project-path">本地项目地址</label>
+          <input
+            id="chili3d-project-path"
+            type="text"
+            value={chili3dInput}
+            onChange={(event) => setChili3dInput(event.target.value)}
+            placeholder="例如 C:\othercode\chili3d-0.7.0"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button type="button" className="btn" disabled={!electronApi?.openDirectory} onClick={() => void browseChili3dFolder()}>
+            浏览…
+          </button>
+          <button type="button" className="btn" disabled={chili3dBusy} onClick={() => void saveChili3dProjectPath()}>
+            {chili3dBusy ? "保存中…" : "保存"}
+          </button>
+        </div>
+        <div className="about-muted" style={{ marginTop: 8 }}>
+          配置 Chili3D 项目根目录（需含 dist\index.html，也可直接选 dist 目录）后，
+          主导航「菜单 → 工作流」才会显示「Chili3D」页。不修改 Chili3D 源代码：
+          进入页面时由应用内置静态服务托管其 dist 产物并在iframe 中打开。留空保存则隐藏该页面。
+        </div>
+        {chili3dMessage ? (
+          <div className="about-muted" style={{ marginTop: 6 }}>
+            {chili3dMessage}
           </div>
         ) : null}
       </section>

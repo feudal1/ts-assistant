@@ -290,7 +290,9 @@ body {
 .git-push-header-popover {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
+  /* git push 常驻顶栏右缘，弹层向左展开避免窄窗口溢出被裁 */
+  left: auto;
+  right: 0;
   z-index: 100;
   width: 320px;
   max-width: calc(100vw - 24px);
@@ -854,26 +856,44 @@ body {
 .root-nav {
   background: #fff;
   border-radius: 8px;
-  padding: 10px 14px;
+  padding: 8px 12px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
 }
 
-.root-brand-row {
+/* 顶栏第一行：标题 + 接口切换 + 常驻工具按钮；单行不换行，窄窗口靠「更多」收纳 */
+.root-nav-top {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.root-nav-spring {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 顶栏内的「菜单」按钮区：窄窗口时优先收缩（内部横向滚动），保证整行按钮不被挤出 */
+.root-nav-top .root-tabs-wrap {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.root-nav-top .root-tabs {
+  padding-bottom: 0;
 }
 
 .root-brand {
   font-weight: 700;
-  font-size: 15px;
+  font-size: 14px;
   color: #1d2129;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .detached-window-toggle {
@@ -919,11 +939,258 @@ body {
   color: #1664ff;
 }
 
+/* 顶栏「更多」面板：低频工具按钮（插件日志 / git pull / 代码下载 / 更新网页 / 打包分发 / 浮游球） */
+.nav-more {
+  position: relative;
+  flex: 0 0 auto;
+}
+.nav-more-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.nav-more-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: #86909c;
+}
+.nav-more-chevron svg {
+  width: 9px;
+  height: 6px;
+  transition: transform 0.16s ease;
+}
+.nav-more-trigger[aria-expanded="true"] .nav-more-chevron svg {
+  transform: rotate(180deg);
+}
+/* 代码落后远程时在「更多」按钮上亮橙点提醒（徽标详情在面板里） */
+.nav-more-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff7d00;
+  border: 1.5px solid #fff;
+}
+.nav-more-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 1300;
+  width: 300px;
+  padding: 8px;
+  border: 1px solid #e5e6eb;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+}
+.nav-more-panel--hidden {
+  display: none;
+}
+.nav-more-section {
+  margin: 10px 4px 4px;
+  color: #86909c;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.nav-more-section:first-child {
+  margin-top: 2px;
+}
+.nav-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #1d2129;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.nav-more-item:hover {
+  background: #f2f3f5;
+}
+.nav-more-check {
+  visibility: hidden;
+  width: 12px;
+  flex: 0 0 auto;
+  color: #1664ff;
+  font-weight: 700;
+}
+.nav-more-check--on {
+  visibility: visible;
+}
+.nav-more-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  min-height: 28px;
+}
+/* 面板贴着窗口右缘：内部弹层 / toast 一律向左展开，避免溢出窗口被裁掉 */
+.nav-more-row .code-sync-header-popover,
+.nav-more-row .git-pull-header-toast,
+.nav-more-row .git-push-header-toast {
+  left: auto;
+  right: 0;
+}
+
+/* 「接口电脑」切换器：主界面头部把数据接口切到机群另一台电脑 */
+.target-machine {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.target-machine-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tm-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c9cdd4;
+  flex: 0 0 auto;
+}
+.tm-dot--online {
+  background: #00b42a;
+}
+.tm-dot--remote {
+  background: #ff7d00;
+}
+.target-machine-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 2600;
+  min-width: 340px;
+  max-width: 420px;
+  padding: 8px;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(29, 33, 41, 0.12);
+}
+.tm-menu-title {
+  font-size: 12px;
+  color: #86909c;
+  padding: 2px 8px 6px;
+}
+.tm-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-size: 12px;
+  color: #1d2129;
+}
+.tm-item:hover:not(:disabled) {
+  background: #f2f3f5;
+}
+.tm-item:disabled {
+  cursor: not-allowed;
+  color: #86909c;
+}
+.tm-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tm-item-name {
+  font-weight: 600;
+  color: #1d2129;
+}
+.tm-item-sub {
+  color: #86909c;
+  font-size: 11px;
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tm-item-badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #1664ff;
+}
+.tm-menu-notice {
+  padding: 6px 8px 2px;
+  color: #f53f3f;
+  font-size: 11px;
+}
+.tm-menu-notice--muted {
+  color: #86909c;
+}
+
+/* 页签行：单行横向滚动，任何窗口宽度都保持一行整齐；两端渐隐提示还有页签 */
+.root-tabs-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.root-tabs-fade {
+  position: absolute;
+  top: 0;
+  bottom: 2px;
+  width: 36px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.root-tabs-fade--left {
+  left: 0;
+  background: linear-gradient(to right, #fff 45%, rgba(255, 255, 255, 0));
+}
+.root-tabs-fade--right {
+  right: 0;
+  background: linear-gradient(to left, #fff 45%, rgba(255, 255, 255, 0));
+}
+.root-tabs-fade--on {
+  opacity: 1;
+}
+
 .root-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #d3d8e2 transparent;
+}
+.root-tabs::-webkit-scrollbar {
+  height: 6px;
+}
+.root-tabs::-webkit-scrollbar-thumb {
+  background: #d3d8e2;
+  border-radius: 3px;
+}
+.root-tabs::-webkit-scrollbar-thumb:hover {
+  background: #c0c6d1;
+}
+.root-tabs::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .root-tab-group {
@@ -985,6 +1252,70 @@ body {
 
 .root-tab-group-arrow[aria-expanded="true"] svg {
   transform: rotate(180deg);
+}
+
+/* 已打开页签（类浏览器）：打开的页面以「标签 + ✕」留在菜单栏，点 ✕ 才移除 */
+.root-tab-group .root-tab--open {
+  border-radius: 7px 0 0 7px;
+  padding-right: 4px;
+}
+
+.root-tab-group--active .root-tab--open.root-tab--active {
+  border-color: transparent;
+  background: transparent;
+}
+
+.root-tab-group--active .root-tab--open.root-tab--active:hover {
+  background: #d6e4ff;
+}
+
+.root-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 5px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.45;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.root-tab-close:hover {
+  background: rgba(0, 0, 0, 0.08);
+  opacity: 1;
+}
+
+.root-tab-group--active .root-tab-close {
+  opacity: 0.65;
+}
+
+.root-tab-group--active .root-tab-close:hover {
+  background: rgba(22, 100, 255, 0.16);
+  opacity: 1;
+}
+
+/* 主页按钮（待做任务）：常驻符号，不是可关闭页签 */
+.root-tab.root-tab-home {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  padding: 8px 0;
+}
+
+.root-tab-home svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
 }
 
 .root-tab-group-menu {
@@ -1087,6 +1418,24 @@ body {
   letter-spacing: 0.04em;
 }
 
+/* 「菜单」大分组：分节 + 双栏展示，避免长列表一直滚 */
+.root-tab-group-menu--sections {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(4, auto);
+  gap: 0 12px;
+  align-items: start;
+}
+.root-tab-group-section {
+  min-width: 0;
+  padding-bottom: 6px;
+}
+/* 底部抽屉（触摸/窄屏）在宽窗口下同样双栏 */
+.root-tab-group-menu--sheet.root-tab-group-menu--sections {
+  max-height: min(72dvh, 560px);
+}
+
 .root-tab-group-item {
   display: flex;
   width: 100%;
@@ -1158,6 +1507,8 @@ body {
   cursor: pointer;
   font: inherit;
   color: #4e5969;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .root-tab:hover {
@@ -1355,6 +1706,13 @@ html.detached-window-orb #root {
 
 /* 设计笔记图谱：锁定画布高度，仅左侧素材列表内部滚动 */
 .root-main--graph-tab {
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Feudal3D 三维建模：画布铺满，禁止整页滚动（触摸拖动要留给视图/草图操作） */
+.root-main--feudal3d-tab {
   overflow: hidden;
   flex: 1;
   min-height: 0;
@@ -6620,17 +6978,18 @@ html {
     gap: 8px;
   }
 
-  /* 日志面板：手机上从右侧栏改为底部横条，不再挤占主区宽度 */
-  .app-shell--with-log {
+  /* 日志面板：手机网页端从右侧栏改为底部横条，不再挤占主区宽度；
+     Electron 桌面端（body.electron）始终右侧栏，避免窗口非最大化时被误判成手机布局 */
+  body:not(.electron) .app-shell--with-log {
     flex-direction: column;
   }
-  .app-log-panel {
+  body:not(.electron) .app-log-panel {
     min-width: 0;
     width: 100%;
     height: 38dvh;
     flex: 0 0 auto;
   }
-  .app-log-resize-handle {
+  body:not(.electron) .app-log-resize-handle {
     display: none;
   }
 
@@ -6639,15 +6998,10 @@ html {
     padding: 8px 10px;
     gap: 8px;
   }
-  .root-brand-row {
+  .root-nav-top {
     gap: 6px;
   }
-  .root-brand {
-    font-size: 14px;
-  }
   .root-tabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
     max-width: 100%;
     padding-bottom: 4px;
     scrollbar-width: none;
@@ -6665,6 +7019,11 @@ html {
     flex: 0 0 auto;
     padding: 7px 12px;
     white-space: nowrap;
+  }
+  .root-tab-close {
+    width: 24px;
+    height: 24px;
+    font-size: 12px;
   }
   .root-tab-group-toggle {
     min-height: 40px;

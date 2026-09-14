@@ -29,6 +29,8 @@ code-sync-server.json
 code-sync-relay.json
 tunnel-machine.enabled
 dev-stdout.log
+launch-t.vbs
+t-startup.log
 dev-stderr.log
 tunnel-serve.log
 restart-t.log

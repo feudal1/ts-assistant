@@ -5,14 +5,29 @@
  * 不受此分支影响，仍会落到下面 fromEnv / 127.0.0.1 兜底。
  */
 const SERVER_URL_STORAGE_KEY = "work-project-server-url";
+/** 「接口电脑」切换器写入的选中目标：{ id, name, origin }；有值时所有数据接口走该电脑 */
+export const TARGET_MACHINE_STORAGE_KEY = "work-project-target-machine";
 
-function normalizeServerOrigin(raw: string): string {
+export function normalizeServerOrigin(raw: string): string {
   const value = raw.trim().replace(/\/$/, "");
   if (!value) return "";
   try {
     const url = new URL(value);
     if (url.protocol !== "http:" && url.protocol !== "https:") return "";
     return url.origin;
+  } catch {
+    return "";
+  }
+}
+
+/** 当前手动选中的目标电脑接口源（未选择/已清除时返回空串，走默认发现逻辑） */
+export function getChatProxyTargetOrigin(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const raw = window.localStorage.getItem(TARGET_MACHINE_STORAGE_KEY);
+    if (!raw) return "";
+    const parsed = JSON.parse(raw) as { origin?: unknown };
+    return normalizeServerOrigin(typeof parsed.origin === "string" ? parsed.origin : "");
   } catch {
     return "";
   }
@@ -41,7 +56,15 @@ export async function hydrateChatProxyOriginFromGist(): Promise<string> {
   }
 }
 
+/** 数据接口源：主界面手动选中的目标电脑优先，其余场景走默认发现逻辑 */
 export function getChatProxyOrigin(): string {
+  const target = getChatProxyTargetOrigin();
+  if (target) return target;
+  return getChatProxyDefaultOrigin();
+}
+
+/** 默认接口源（源码机）：机群清单等注册表类接口始终走这里，不受切换影响 */
+export function getChatProxyDefaultOrigin(): string {
   const fromEnv = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
   if (typeof window !== "undefined") {
     const { protocol } = window.location;

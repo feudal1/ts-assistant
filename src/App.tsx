@@ -37,15 +37,20 @@ import DimensionChangePage from "./DimensionChangePage";
 import WorkflowHallPage from "./WorkflowHallPage";
 import ModelingWorkflowPage from "./ModelingWorkflowPage";
 import InsertMachinePage from "./InsertMachinePage";
+import Chili3dPage from "./Chili3dPage";
+import Feudal3dPage from "./Feudal3dPage";
 import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
 import DeepSeekSettingsPage from "./DeepSeekSettingsPage";
 import GeneralSettingsPage from "./GeneralSettingsPage";
 import {
+  DEFAULT_ROOT_TAB,
   isRootTab,
   parseRootTabFromUrl,
+  readOpenTabsStorage,
   ROOT_TAB_LABELS,
   ROOT_TAB_SELECT_EVENT,
+  writeOpenTabsStorage,
   type RootTab,
 } from "./rootTabs";
 import {
@@ -57,17 +62,13 @@ import {
 } from "./aboutAccessInfo";
 import RootTabLabel from "./RootTabLabel";
 import RootNavTabs from "./RootNavTabs";
+import TargetMachineSwitcher from "./TargetMachineSwitcher";
 import { useRootTabDragPopout } from "./useRootTabDragPopout";
 import SwBridgeToast from "./SwBridgeToast";
 import { ensureSwCommandAiBatchSchedulerStarted } from "./swCommandAiBatch";
 import DetachedFloatingShell from "./DetachedFloatingShell";
-import DetachedWindowToggle from "./DetachedWindowToggle";
 import GitPushHeaderButton from "./GitPushHeaderButton";
-import GitPullHeaderButton from "./GitPullHeaderButton";
-import GitBehindBadge from "./GitBehindBadge";
-import DistributionBuildButton from "./DistributionBuildButton";
-import CodeSyncHeaderButton from "./CodeSyncHeaderButton";
-import BuildWebHeaderButton from "./BuildWebHeaderButton";
+import HeaderMoreMenu from "./HeaderMoreMenu";
 
 function readDetachedWindowFlag(): boolean {
   try {
@@ -87,19 +88,38 @@ function readAutoReviewFlag(): boolean {
 
 export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
-  const [tab, setTab] = useState<RootTab>(() => parseRootTabFromUrl() ?? "todoTask");
+  const initialTab = parseRootTabFromUrl() ?? DEFAULT_ROOT_TAB;
+  // 类浏览器的已打开页签：打开过的页面保留在菜单栏，直到用户手动关闭；
+  // 「待做任务」是主页（不进页签栏），页签可以全部关空停在主页。
+  // 桌面独立小窗（detached）只显示单页，不参与页签栏与持久化。
+  const [tab, setTab] = useState<RootTab>(() => {
+    if (detachedLayout) return initialTab;
+    const stored = readOpenTabsStorage();
+    return stored.active ?? initialTab;
+  });
+  const [openTabs, setOpenTabs] = useState<RootTab[]>(() => {
+    if (detachedLayout) return initialTab === DEFAULT_ROOT_TAB ? [] : [initialTab];
+    const stored = readOpenTabsStorage();
+    const list = stored.tabs.filter((id) => id !== DEFAULT_ROOT_TAB);
+    return initialTab === DEFAULT_ROOT_TAB || list.includes(initialTab)
+      ? list
+      : [...list, initialTab];
+  });
   const [yesterdayAutoReview] = useState(() => readAutoReviewFlag());
   // 网页端默认收起右侧插件日志面板，避免打开工作项目助手时占用主工作区；
-  // Electron 桌面版保留原来的桌面默认展开行为，仍可通过顶部按钮手动切换。
+  // Electron 桌面版在足够宽的窗口默认展开（主窗口默认 580px 宽，窄窗口展开会把主区挤没），
+  // 仍可通过「更多 → 插件日志面板」手动切换。
   const [showLogPanel, setShowLogPanel] = useState(() => {
     try {
-      return isElectron() && !window.matchMedia("(max-width: 767px)").matches;
+      return (
+        isElectron() &&
+        window.innerWidth >= 1100 &&
+        !window.matchMedia("(max-width: 767px)").matches
+      );
     } catch {
       return isElectron();
     }
   });
-  /** 顶部导航「工作项目助手」行收起状态：收起后只留标题与页签，git push / 更新网页等按钮隐藏 */
-  const [navCollapsed, setNavCollapsed] = useState(false);
   /** 窗口置顶状态（仅 Electron；启动时读一次主进程真实状态） */
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
   useEffect(() => {
@@ -144,16 +164,41 @@ export default function App() {
     );
   }, [detachedLayout, codeVersionShort, tab]);
 
-  const selectTab = useCallback((next: RootTab) => setTab(next), []);
+  /** 打开/切换页面：首次打开的页面进入菜单栏页签，已打开的只激活；主页不进页签栏 */
+  const selectTab = useCallback((next: RootTab) => {
+    setTab(next);
+    if (next === DEFAULT_ROOT_TAB) return;
+    setOpenTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
+  }, []);
+
+  /** 关闭页签（类浏览器）：关掉当前页时激活右侧邻居，没有则左侧，全关空后停在主页 */
+  const closeTab = useCallback(
+    (id: RootTab) => {
+      const idx = openTabs.indexOf(id);
+      if (idx < 0) return;
+      const rest = openTabs.filter((t) => t !== id);
+      setOpenTabs(rest);
+      if (tab === id) {
+        setTab(rest[idx] ?? rest[rest.length - 1] ?? DEFAULT_ROOT_TAB);
+      }
+    },
+    [openTabs, tab],
+  );
+
+  // 页签列表 + 当前页落盘：重启后恢复上次的页签栏（直到用户逐个关掉）
+  useEffect(() => {
+    if (detachedLayout) return;
+    writeOpenTabsStorage({ tabs: openTabs, active: tab });
+  }, [detachedLayout, openTabs, tab]);
 
   useEffect(() => {
     const onSelect = (event: Event) => {
       const id = (event as CustomEvent).detail;
-      if (typeof id === "string" && isRootTab(id)) setTab(id);
+      if (typeof id === "string" && isRootTab(id)) selectTab(id);
     };
     window.addEventListener(ROOT_TAB_SELECT_EVENT, onSelect);
     return () => window.removeEventListener(ROOT_TAB_SELECT_EVENT, onSelect);
-  }, []);
+  }, [selectTab]);
 
   const blurFocusedRootTab = useCallback(() => {
     const active = document.activeElement;
@@ -191,6 +236,7 @@ export default function App() {
   );
 
   const isGraphTab = tab === "knowledgeGraph";
+  const isFeudal3dTab = tab === "feudal3d";
 
   useEffect(() => {
     ensureSwCommandAiBatchSchedulerStarted();
@@ -198,6 +244,17 @@ export default function App() {
 
   // 「电脑状态」：本机每小时向源码机登记心跳，并取回远程下发的命令（git pull）
   useFleetHeartbeat();
+
+  // 标记 Electron 桌面端：CSS 里手机窄屏布局（如日志面板底部横条）只对网页端生效，
+  // 桌面端窗口非最大化时（系统缩放导致 CSS 宽度小于 767px）仍保持日志面板右侧栏
+  useEffect(() => {
+    if (isElectron()) {
+      document.body.classList.add("electron");
+    }
+    return () => {
+      document.body.classList.remove("electron");
+    };
+  }, []);
 
   useEffect(() => {
     const className = "graph-image-modal-open";
@@ -265,7 +322,9 @@ export default function App() {
       ? "root-main root-main--chat-tab"
       : isGraphTab
         ? "root-main root-main--graph-tab"
-        : "root-main";
+        : isFeudal3dTab
+          ? "root-main root-main--feudal3d-tab"
+          : "root-main";
 
   const tabContent =
     tab === "workflowHall" ? (
@@ -274,6 +333,10 @@ export default function App() {
       <AiWorkflowPage />
     ) : tab === "modelingWorkflow" ? (
       <ModelingWorkflowPage />
+    ) : tab === "chili3d" ? (
+      <Chili3dPage />
+    ) : tab === "feudal3d" ? (
+      <Feudal3dPage />
     ) : tab === "assemblyBom" ? (
       <AssemblyBomPage />
     ) : tab === "partDrawing" ? (
@@ -368,59 +431,41 @@ export default function App() {
     >
       <div className="app-main-col">
       <nav className="root-nav" aria-label="主导航">
-        <div className="root-brand-row">
+        <div className="root-nav-top">
           <div className="root-brand">工作项目助手</div>
-          {!navCollapsed ? (
-            <>
-              <button
-                type="button"
-                className="app-log-header-toggle"
-                title={showLogPanel ? "收起插件日志面板" : "显示插件日志面板"}
-                aria-pressed={showLogPanel}
-                onClick={() => setShowLogPanel((v) => !v)}
-              >
-                {showLogPanel ? "收起日志" : "插件日志"}
-              </button>
-              <GitBehindBadge />
-              <GitPushHeaderButton />
-              <GitPullHeaderButton />
-              <CodeSyncHeaderButton />
-              <BuildWebHeaderButton />
-              <DistributionBuildButton />
-              <DetachedWindowToggle tab={tab} />
-              {isElectron() ? (
-                <button
-                  type="button"
-                  className="app-log-header-toggle"
-                  title={
-                    alwaysOnTop
-                      ? "取消置顶：恢复窗口常规层级"
-                      : "窗口置顶：工作项目助手始终显示在其他窗口之上"
+          <TargetMachineSwitcher />
+          <RootNavTabs
+            tab={tab}
+            selectTab={selectTab}
+            openTabs={openTabs}
+            onCloseTab={closeTab}
+            drag={drag}
+          />
+          <div className="root-nav-spring" aria-hidden />
+          <GitPushHeaderButton />
+          <HeaderMoreMenu
+            tab={tab}
+            showLogPanel={showLogPanel}
+            onToggleLogPanel={() =>
+              setShowLogPanel((v) => {
+                if (!v) {
+                  // 窄窗口打开面板时自动收窄，给主区留出可用宽度
+                  try {
+                    if (window.innerWidth < 900) {
+                      const clamped = Math.max(240, Math.min(logPanelWidth, window.innerWidth - 320));
+                      if (clamped !== logPanelWidth) setLogPanelWidth(clamped);
+                    }
+                  } catch {
+                    /* ignore */
                   }
-                  aria-pressed={alwaysOnTop}
-                  onClick={toggleAlwaysOnTop}
-                >
-                  {alwaysOnTop ? "已置顶" : "窗口置顶"}
-                </button>
-              ) : null}
-            </>
-          ) : null}
-          <button
-            type="button"
-            className="app-log-header-toggle"
-            title={
-              navCollapsed
-                ? "展开顶部工具栏（插件日志 / git push / 更新网页 等）"
-                : "收起顶部工具栏（插件日志 / git push / 更新网页 等），只留标题与页签"
+                }
+                return !v;
+              })
             }
-            aria-pressed={navCollapsed}
-            onClick={() => setNavCollapsed((v) => !v)}
-            style={{ marginLeft: "auto" }}
-          >
-            {navCollapsed ? "展开顶栏 ▼" : "收起顶栏 ▲"}
-          </button>
+            alwaysOnTop={alwaysOnTop}
+            onToggleAlwaysOnTop={toggleAlwaysOnTop}
+          />
         </div>
-        {!navCollapsed ? <RootNavTabs tab={tab} selectTab={selectTab} drag={drag} /> : null}
       </nav>
 
       {ghost ? (
