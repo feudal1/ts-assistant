@@ -177,6 +177,11 @@ export type Feudal3dFeatureInfo = {
   extrude?: { depth: number; direction: "向外" | "向内"; dirVec: number[] };
 };
 
+/** loadFeatures 的输入特征（JSON 可序列化；由装配页零件反向建模产生） */
+export type Feudal3dLoadSpec =
+  | { type: "box"; name: string; min: number[]; max: number[] }
+  | { type: "extrudeCircle"; name: string; o: number[]; n: number[]; dia: number; depth: number };
+
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const vec3Arr = (v: THREE.Vector3) => [r1(v.x), r1(v.y), r1(v.z)];
 const bboxInfo = (b: { min: THREE.Vector3; max: THREE.Vector3 }): Feudal3dBBox => ({
@@ -1172,6 +1177,123 @@ export class Feudal3dEngine {
     this.msg("模型已重置为基座");
     appendFeudal3dLog("info", "重置模型", "已清除全部实体与特征，重建初始基座");
     this.emit();
+  }
+
+  /** 清空模型并按特征数据重建（装配页「零件反向建模」入口），box=轴对齐盒、extrudeCircle=沿轴线圆棒 */
+  loadFeatures(specs: Feudal3dLoadSpec[]) {
+    if (specs.length === 0) return;
+    this.backToSelectHard();
+    while (this.solids.length > 0) {
+      const last = this.solids.pop()!;
+      this.disposeSolid(last);
+      this.scene.remove(last.mesh);
+    }
+    this.features = [];
+    this.extrudeCount = 0;
+    this.filletCount = 0;
+    this.selectedFeatureId = null;
+    for (const spec of specs) {
+      if (spec.type === "box") this.loadBox(spec);
+      else this.loadExtrudeCircle(spec);
+    }
+    this.refreshFeatureHighlight();
+    this.featureVersion++;
+    this.updateDims();
+    this.updateSketchObjects();
+    this.fitView();
+    this.msg(`已载入 ${specs.length} 个反向建模特征`);
+    appendFeudal3dLog("info", "载入反向建模零件", `${specs.length} 个特征（盒/圆柱），可在特征树直接改尺寸后生成到 SolidWorks`);
+    this.emit();
+  }
+
+  /** 轴对齐盒 → box 特征（等价于沿 +Y 的矩形拉伸棱柱，与基座同构） */
+  private loadBox(spec: Extract<Feudal3dLoadSpec, { type: "box" }>) {
+    const x0 = Math.min(spec.min[0], spec.max[0]), x1 = Math.max(spec.min[0], spec.max[0]);
+    const y0 = Math.min(spec.min[1], spec.max[1]), y1 = Math.max(spec.min[1], spec.max[1]);
+    const z0 = Math.min(spec.min[2], spec.max[2]), z1 = Math.max(spec.min[2], spec.max[2]);
+    const w = x1 - x0, hh = y1 - y0, dd = z1 - z0;
+    if (w < 0.05 || hh < 0.05 || dd < 0.05) return;
+    const prism: Prism = {
+      origin: new THREE.Vector3(x0, y0, z1),
+      xAxis: new THREE.Vector3(1, 0, 0),
+      yAxis: new THREE.Vector3(0, 0, -1),
+      zAxis: new THREE.Vector3(0, 1, 0),
+      depth: hh,
+    };
+    const contour = [
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(w, 0),
+      new THREE.Vector2(w, dd),
+      new THREE.Vector2(0, dd),
+    ];
+    const solid = this.addSolid(extrudePrismGeometry(contour, prism));
+    this.features.push({
+      id: this.nextFeatureId++,
+      name: spec.name,
+      type: "box",
+      solid,
+      bbox: this.solidBBox(solid),
+      size: new THREE.Vector3(w, hh, dd),
+      prism,
+      contourBase: contour,
+      fillets: [],
+    });
+  }
+
+  /** 沿 ±X/±Y/±Z 的圆棒 → extrude 特征（圆草图），与「生成到 SolidWorks」的映射一致 */
+  private loadExtrudeCircle(spec: Extract<Feudal3dLoadSpec, { type: "extrudeCircle" }>) {
+    if (spec.dia < 0.1 || spec.depth < 0.05) return;
+    const rawN = new THREE.Vector3(spec.n[0], spec.n[1], spec.n[2]);
+    // 吸附到主导轴（feudal3d_build_model 只支持标准基准面法线）
+    const a =
+      Math.abs(rawN.x) >= Math.abs(rawN.y) && Math.abs(rawN.x) >= Math.abs(rawN.z) ? 0 :
+      Math.abs(rawN.y) >= Math.abs(rawN.z) ? 1 : 2;
+    const normal = new THREE.Vector3();
+    if (a === 0) normal.x = Math.sign(rawN.x) || 1;
+    else if (a === 1) normal.y = Math.sign(rawN.y) || 1;
+    else normal.z = Math.sign(rawN.z) || 1;
+    // xDir 取与法线不平行的标准轴（正常线→X，否则→Y），yDir = normal × xDir 保证右手系
+    const xAxis = a === 2 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+    const yAxis = new THREE.Vector3().crossVectors(normal, xAxis);
+    const origin = new THREE.Vector3(spec.o[0], spec.o[1], spec.o[2]);
+    const prim: SketchPrim = { kind: "circle", cx: 0, cy: 0, r: spec.dia / 2 };
+    const contour = primPoints(prim);
+    const zAxis = normal.clone();
+    const prism: Prism = {
+      origin: origin.clone().addScaledVector(zAxis, -PRISM_EMBED),
+      xAxis,
+      yAxis,
+      zAxis,
+      depth: spec.depth + PRISM_EMBED,
+    };
+    const solid = this.addSolid(extrudePrismGeometry(contour, prism));
+    this.extrudeCount++;
+    this.features.push({
+      id: this.nextFeatureId++,
+      name: spec.name,
+      type: "extrude",
+      solid,
+      bbox: this.solidBBox(solid),
+      prism,
+      contourBase: contour,
+      contourInner: null,
+      fillets: [],
+      sketchOn: {
+        hostName: "反向建模",
+        plane: {
+          origin,
+          xAxis,
+          yAxis,
+          normal,
+          plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin),
+        },
+        faceBBox: this.solidBBox(solid),
+      },
+      sketchPrim: prim,
+      sketchPolygon: null,
+      depth: spec.depth,
+      dir: 1,
+    });
   }
 
   // ===== 倒圆角（选中面 → 点选边线 → 设半径） =====

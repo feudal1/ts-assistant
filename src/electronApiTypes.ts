@@ -123,6 +123,16 @@ export type ShellRunResult = {
   detached?: boolean;
 };
 
+/** KiraAI 镜像下载进度（kira:download-progress 推送） */
+export type KiraDownloadProgress = {
+  phase: "clone" | "done";
+  /** 当前尝试的下载地址（镜像或直连） */
+  url: string;
+  /** 克隆进度百分比（0-100，未知时省略） */
+  percent?: number;
+  message: string;
+};
+
 export type DistributionBuildResult = {
   success: boolean;
   message: string;
@@ -704,6 +714,14 @@ export interface ElectronApi {
   kiraStart: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
   /** 重启 KiraAI：结束监听 WebUI 端口的进程树，等端口释放后按 kiraStart 同样方式重新拉起 */
   kiraRestart: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
+  /** 镜像下载 KiraAI：git clone 官方仓库到指定文件夹下的 KiraAI 子目录，依次尝试加速镜像 */
+  kiraDownload: (
+    payload?: { parentDir?: string },
+  ) => Promise<ShellRunResult & { projectPath?: string }>;
+  /** 镜像下载进度推送（kiraDownload 进行期间），返回退订函数 */
+  onKiraDownloadProgress: (
+    listener: (progress: KiraDownloadProgress) => void,
+  ) => () => void;
   /** Chili3D 本地静态服务：托管 chili3d 的 dist 产物（不改其源码），供内嵌页面从固定端口加载；同目录幂等，异目录重启 */
   chili3dServe: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
   /** 是否已配置开机自启（Windows 开发态为 Startup 快捷方式 → boot-start.ps1） */

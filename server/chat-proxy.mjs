@@ -4951,6 +4951,7 @@ async function completeChatPlain(initialMessages) {
 }
 
 const server = createServer(async (req, res) => {
+  if (await handleFeudalExact(req, res)) return;
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": ALLOW_ORIGIN,
@@ -7472,3 +7473,4 @@ server.listen(PORT, HOST, () => {
     `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector${lanHint}`,
   );
 });
+import { handleFeudalExact } from "./feudal-exact-proxy.mjs";

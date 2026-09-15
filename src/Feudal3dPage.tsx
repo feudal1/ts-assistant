@@ -9,6 +9,8 @@ import {
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
+import Feudal3dExactWorkspace from "./Feudal3dExactWorkspace";
+import Feudal3dAssembly, { type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { getFeudal3dLog, subscribeFeudal3dLog } from "./feudal3dLog";
 
 /**
@@ -548,6 +550,9 @@ function modeHint(st: Feudal3dState): string {
 }
 
 export default function Feudal3dPage() {
+  const [exactOpen, setExactOpen] = useState(false);
+  const [assemblyOpen, setAssemblyOpen] = useState(false);
+  const [pendingPart, setPendingPart] = useState<Feudal3dPartHandoff | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Feudal3dEngine | null>(null);
   const [st, setSt] = useState<Feudal3dState>(initialState);
@@ -574,6 +579,18 @@ export default function Feudal3dPage() {
   }, []);
 
   const eng = () => engineRef.current;
+
+  // 装配页反向建模的零件 → 载入特征树，保存路径预填为零件名
+  useEffect(() => {
+    if (!pendingPart) return;
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.loadFeatures(pendingPart.features);
+    const stamp = defaultSwDocumentPath().match(/F3D-(\d+-\d+)/)?.[1] ?? "";
+    const safeName = pendingPart.name.replace(/[\\/:*?"<>|\s]+/g, "-").slice(0, 40) || "零件";
+    setSwPath(`C:\\my_data\\feudal3d_models\\F3D-${safeName}-${stamp}.sldprt`);
+    setPendingPart(null);
+  }, [pendingPart]);
 
   // 当前选中待编辑的特征（随特征树快照刷新，删除后自动消失）
   const selFeat =
@@ -634,6 +651,16 @@ export default function Feudal3dPage() {
 
   return (
     <div style={pageStyle}>
+      {exactOpen && <Feudal3dExactWorkspace onClose={() => setExactOpen(false)} />}
+      {assemblyOpen && (
+        <Feudal3dAssembly
+          onClose={() => setAssemblyOpen(false)}
+          onOpenPart={(part) => {
+            setAssemblyOpen(false);
+            setPendingPart(part);
+          }}
+        />
+      )}
       <div ref={hostRef} style={hostStyle} />
 
       {/* 左上：状态提示 + 特征树 */}
@@ -641,6 +668,8 @@ export default function Feudal3dPage() {
         <div style={cardStyle}>
           <div style={titleStyle}>
             Feudal3D
+            <button type="button" style={miniBtnStyle} onClick={() => setExactOpen(true)}>精确实体编辑</button>
+            <button type="button" style={miniBtnStyle} onClick={() => setAssemblyOpen(true)}>装配</button>
             <span style={modeBadgeStyle(st.mode)}>
               {st.mode === "select"
                 ? "选择面"

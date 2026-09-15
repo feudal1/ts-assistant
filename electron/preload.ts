@@ -44,6 +44,16 @@ const api: ElectronApi = {
   kiraAutoLogin: () => ipcRenderer.invoke("kira:auto-login"),
   kiraStart: (payload) => ipcRenderer.invoke("kira:start", payload ?? {}),
   kiraRestart: (payload) => ipcRenderer.invoke("kira:restart", payload ?? {}),
+  kiraDownload: (payload) => ipcRenderer.invoke("kira:download", payload ?? {}),
+  onKiraDownloadProgress: (listener) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      listener(payload as import("../src/electronApiTypes").KiraDownloadProgress);
+    };
+    ipcRenderer.on("kira:download-progress", handler);
+    return () => {
+      ipcRenderer.removeListener("kira:download-progress", handler);
+    };
+  },
   chili3dServe: (payload) => ipcRenderer.invoke("chili3d:serve", payload ?? {}),
   buildDistributionAndCopy: () =>
     ipcRenderer.invoke("distribution:build-and-copy"),

@@ -23,7 +23,7 @@ function urlPathToFileSystemPath(u: URL): string {
 let dracoLoaderPromise: Promise<DRACOLoader> | null = null;
 
 /** SolidWorks 2025 XR 导出默认带 Draco；解码器随应用打包，不能依赖外网。 */
-function getDracoLoader(): Promise<DRACOLoader> {
+export function getDracoLoader(): Promise<DRACOLoader> {
   dracoLoaderPromise ??= (async () => {
     const base = new URL("draco/", window.location.href).href;
     if (window.location.protocol !== "file:") {

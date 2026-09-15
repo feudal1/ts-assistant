@@ -1791,6 +1791,119 @@ ipcMain.handle(
   },
 );
 
+// KiraAI 镜像下载：git clone 官方仓库到用户选定文件夹下的 KiraAI 子目录。
+// 直连 GitHub 不稳定，按顺序尝试加速镜像（前缀代理式），全部失败再直连兜底；
+// 下载地址与百分比进度通过 kira:download-progress 推给渲染进程实时显示。
+const KIRA_REPO_URL = "https://github.com/xxynet/KiraAI.git";
+const KIRA_MIRROR_PREFIXES = [
+  "https://gh-proxy.com/",
+  "https://ghfast.top/",
+  "https://github.moeyy.xyz/",
+];
+
+type KiraDownloadProgress = {
+  phase: "clone" | "done";
+  /** 当前尝试的下载地址（镜像或直连） */
+  url: string;
+  /** 克隆进度百分比（0-100，来自 git --progress 输出，未知时省略） */
+  percent?: number;
+  message: string;
+};
+
+ipcMain.handle(
+  "kira:download",
+  async (
+    _e,
+    payload?: { parentDir?: string },
+  ): Promise<ShellRunResult & { projectPath?: string }> => {
+    const parentDir =
+      typeof payload?.parentDir === "string" ? payload.parentDir.trim() : "";
+    if (!parentDir) return { success: false, message: "未指定下载文件夹。" };
+    if (!existsSync(parentDir)) {
+      return { success: false, message: `文件夹不存在：${parentDir}` };
+    }
+    const projectPath = path.join(parentDir, "KiraAI");
+    if (existsSync(path.join(projectPath, "main.py"))) {
+      return {
+        success: false,
+        message: `该文件夹下已有 KiraAI（存在 main.py）：${projectPath}`,
+      };
+    }
+    if (existsSync(projectPath) && (await fs.readdir(projectPath)).length > 0) {
+      return {
+        success: false,
+        message: `该文件夹下已有同名 KiraAI 目录且非空，请换一个文件夹或手动清空后重试：${projectPath}`,
+      };
+    }
+    const send = (progress: KiraDownloadProgress): void => {
+      if (!_e.sender.isDestroyed()) _e.sender.send("kira:download-progress", progress);
+    };
+    const urls = [
+      ...KIRA_MIRROR_PREFIXES.map((prefix) => `${prefix}${KIRA_REPO_URL}`),
+      KIRA_REPO_URL,
+    ];
+    for (const url of urls) {
+      send({ phase: "clone", url, message: `正在下载：${url}` });
+      // 上一轮镜像失败可能留下残缺目录；进入循环前已确保目录为空或不存在，可直接清掉再试
+      await fs.rm(projectPath, { recursive: true, force: true });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          // GIT_TERMINAL_PROMPT=0：仓库需要凭据时立即失败换下一个源，而不是挂起等输入
+          const child = spawn(
+            "git",
+            ["clone", "--progress", url, projectPath],
+            { windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+          );
+          let lastPercent = -1;
+          let errTail = "";
+          child.stderr?.on("data", (chunk: Buffer) => {
+            const text = chunk.toString();
+            const matches = [...text.matchAll(/(\d{1,3})%/g)];
+            if (matches.length > 0) {
+              const percent = Number(matches[matches.length - 1][1]);
+              if (percent !== lastPercent) {
+                lastPercent = percent;
+                send({ phase: "clone", url, percent, message: "正在下载…" });
+              }
+            }
+            errTail = (errTail + text).slice(-2000);
+          });
+          child.on("error", (err) => {
+            if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+              reject(new Error("未找到 git，请先安装 Git（https://git-scm.com）并加入 PATH。"));
+            } else {
+              reject(err);
+            }
+          });
+          child.on("close", (code) => {
+            if (code === 0) {
+              resolve();
+              return;
+            }
+            const lastLine = errTail.trim().split("\n").filter(Boolean).pop();
+            reject(new Error(lastLine || `git clone 退出码 ${code}`));
+          });
+        });
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        if (reason.startsWith("未找到 git")) {
+          await fs.rm(projectPath, { recursive: true, force: true });
+          return { success: false, message: reason };
+        }
+        continue; // 该镜像不可用，试下一个
+      }
+      send({ phase: "done", url, message: `下载完成：${projectPath}` });
+      return {
+        success: true,
+        message: `已下载到 ${projectPath}，已填入「本地项目地址」，点「保存」即可启用 KiraAI 页（首次运行前需在项目里自建 venv 并安装依赖）。`,
+        projectPath,
+      };
+    }
+    await fs.rm(projectPath, { recursive: true, force: true });
+    return { success: false, message: "所有镜像与直连均下载失败，请检查网络后重试。" };
+  },
+);
+
 // Chili3D 内嵌：主进程内置静态服务器直接托管 chili3d 的 dist 产物（OpenCascade WASM，
 // index.html 全部相对路径引用），不改 Chili3D 任何源代码。iframe 从固定端口加载。
 const CHILI3D_PORT = 5273;
