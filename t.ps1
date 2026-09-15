@@ -317,13 +317,24 @@ if (-not (Test-CaxaBridgePort)) {
 }
 
 # ----------------------------------------------------------------------------
+# 解析 npm.cmd：PATH 里找不到时回退常见安装位置（新装 Node 后旧终端 PATH 未刷新仍可用）
+# ----------------------------------------------------------------------------
+$npmCmd = Get-Command npm.cmd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+if (-not $npmCmd) {
+    foreach ($cand in @("$env:ProgramFiles\nodejs\npm.cmd", "${env:ProgramFiles(x86)}\nodejs\npm.cmd", "$env:LOCALAPPDATA\Programs\nodejs\npm.cmd")) {
+        if (Test-Path -LiteralPath $cand) { $npmCmd = $cand; break }
+    }
+}
+if (-not $npmCmd) { throw "未找到 npm.cmd，请先安装 Node.js 或将其加入 PATH" }
+
+# ----------------------------------------------------------------------------
 # dev:all 在后台跑(实时日志写到 dev-stdout.log),这样 bom-tunnel.ps1 可以在
 # dev 起来后立刻接上 localhost.run 隧道,并把最新 URL 同步到 Gist
 # ----------------------------------------------------------------------------
 $devStdout = Join-Path -Path $script:Root -ChildPath "dev-stdout.log"
 $devStderr = Join-Path -Path $script:Root -ChildPath "dev-stderr.log"
 Write-Host "启动 dev:all（后台，实时日志: $devStdout）..." -ForegroundColor Cyan
-$devProc = Start-Process -FilePath "npm.cmd" `
+$devProc = Start-Process -FilePath $npmCmd `
     -ArgumentList "run","dev:all" `
     -WorkingDirectory $script:Root `
     -RedirectStandardOutput $devStdout `
@@ -336,7 +347,7 @@ Write-Host "dev:all 已启动 PID=$($devProc.Id)。" -ForegroundColor DarkGray
 $bomPublishStdout = Join-Path -Path $script:Root -ChildPath "bom-publish-stdout.log"
 $bomPublishStderr = Join-Path -Path $script:Root -ChildPath "bom-publish-stderr.log"
 Write-Host "后台 npm run build:web（公网隧道用打包产物，实时日志: $bomPublishStdout）..." -ForegroundColor Cyan
-$bomPublishProc = Start-Process -FilePath "npm.cmd" `
+$bomPublishProc = Start-Process -FilePath $npmCmd `
     -ArgumentList "run","build:web" `
     -WorkingDirectory $script:Root `
     -RedirectStandardOutput $bomPublishStdout `
@@ -361,7 +372,7 @@ if ($bomTargetPort -ne "5173") {
     $previewStdout = Join-Path -Path $script:Root -ChildPath "bom-preview-stdout.log"
     $previewStderr = Join-Path -Path $script:Root -ChildPath "bom-preview-stderr.log"
     Write-Host "bomTargetPort=$bomTargetPort，启动 npm run preview:web（API 已由 dev:all 提供）..." -ForegroundColor Cyan
-    $null = Start-Process -FilePath "npm.cmd" `
+    $null = Start-Process -FilePath $npmCmd `
         -ArgumentList "run","preview:web" `
         -WorkingDirectory $script:Root `
         -RedirectStandardOutput $previewStdout `
