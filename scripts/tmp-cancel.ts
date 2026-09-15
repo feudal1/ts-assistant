@@ -1,7 +1,13 @@
 import { pipeRequest } from "./sw-ai/pipeBridge.js";
-const r: any = await pipeRequest({ action: "cancel_current_command" }, { timeoutMs: 20000 });
-console.log("cancel:", r.success, r.message);
-await new Promise(s => setTimeout(s, 3000));
-const t = Date.now();
-const d: any = await pipeRequest({ action: "get_active_document_path" }, { timeoutMs: 20000 });
-console.log("get_active_document_path:", ((Date.now() - t) / 1000).toFixed(1) + "s", d.success, d.activeDocumentFileName ?? d.message);
+
+console.log("=== ping ===");
+const r0 = await pipeRequest({ action: "ping" });
+console.log(JSON.stringify(r0));
+
+console.log("\n=== cancel_current_command ===");
+const r1 = await pipeRequest({ action: "cancel_current_command" });
+console.log(JSON.stringify(r1));
+
+console.log("\n=== get_active_document_path ===");
+const r2 = await pipeRequest({ action: "get_active_document_path", _clientTimeoutMs: 30_000 });
+console.log(JSON.stringify(r2));

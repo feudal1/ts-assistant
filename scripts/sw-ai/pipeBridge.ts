@@ -12,7 +12,7 @@ function bridgeUrl(): string {
 export async function pipeRequest(
   body: Record<string, unknown>,
 ): Promise<BridgeResponse> {
-  const { _wf, ...bridgeBody } = body ?? {};
+  const { _wf, _clientTimeoutMs, ...bridgeBody } = body ?? {};
   const ann = (_wf ?? {}) as WfAnnotation;
   const startedAt = Date.now();
   const fail = (message: string): BridgeResponse => {
@@ -23,7 +23,8 @@ export async function pipeRequest(
     return fail("SolidWorks 命令桥接仅在 Windows 上可用。");
   }
   const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 120_000);
+  const timeoutMs = typeof _clientTimeoutMs === "number" ? _clientTimeoutMs : 120_000;
+  const t = setTimeout(() => ac.abort(), timeoutMs);
   try {
     const res = await fetch(bridgeUrl(), {
       method: "POST",

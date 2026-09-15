@@ -1,0 +1,63 @@
+{
+  "C:\\工作\\流水线全部打包\\流水线全部打包\\平链5X5X25.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-平链5X5X25.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-平链5X5X25.step",
+    "bodies": 4,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 13,
+    "minSize": 1
+  },
+  "C:\\工作\\流水线全部打包\\流水线全部打包\\内六角平端紧定螺钉 GBT77 M5X5.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-内六角平端紧定螺钉-GBT77-M5X5.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-内六角平端紧定螺钉-GBT77-M5X5.step",
+    "bodies": 1,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 1,
+    "minSize": 1.5
+  },
+  "C:\\工作\\流水线全部打包\\流水线全部打包\\斜滚筒08B-2-单头双塔滚面615头长64.5总长688.5.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-斜滚筒08B-2-单头双塔滚面615头长64.5总长688.5.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-斜滚筒08B-2-单头双塔滚面615头长64.5总长688.5.step",
+    "bodies": 1,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 26,
+    "minSize": 1
+  },
+  "C:\\工作\\流水线全部打包\\流水线全部打包\\传动链条.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-传动链条.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-传动链条.step",
+    "bodies": 3,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 6,
+    "minSize": 1.5
+  },
+  "C:\\工作\\流水线全部打包\\流水线全部打包\\传动链条-120间距2.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 145
+  },
+  "C:\\工作\\流水线全部打包\\流水线全部打包\\右滚筒支撑架1050.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 179
+  },
+  "C:\\工作\\流水线全部打包\\流水线全部打包\\左滚筒支撑架1050.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 201
+  },
+  "C:\\工作\\流水线全部打包\\流水线全部打包\\减速电机.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 219
+  },
+  "C:\\工作\\流水线全部打包\\流水线全部打包\\驱动链轮08BZ11.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 278
+  }
+}
