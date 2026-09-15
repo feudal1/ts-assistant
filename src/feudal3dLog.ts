@@ -1,0 +1,94 @@
+/**
+ * Feudal3D 日志：建模操作与「生成到 SolidWorks」结果的历史记录。
+ * 内存 + localStorage 持久化（上限 300 条，最新在前），日志页通过订阅刷新。
+ */
+
+export type Feudal3dLogKind = "ok" | "error" | "info";
+
+export type Feudal3dLogRecord = {
+  id: number;
+  /** 本地时间戳 ms */
+  time: number;
+  kind: Feudal3dLogKind;
+  /** 一行标题（列表展示） */
+  title: string;
+  /** 完整内容（详情弹窗展示，可多行） */
+  content: string;
+};
+
+const STORE_KEY = "feudal3d_log_v1";
+const MAX_RECORDS = 300;
+
+function load(): Feudal3dLogRecord[] {
+  try {
+    const raw = window.localStorage.getItem(STORE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (r): r is Feudal3dLogRecord =>
+        !!r &&
+        typeof r === "object" &&
+        typeof (r as Feudal3dLogRecord).id === "number" &&
+        typeof (r as Feudal3dLogRecord).time === "number" &&
+        typeof (r as Feudal3dLogRecord).title === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+let records: Feudal3dLogRecord[] = load();
+let nextId = records.reduce((m, r) => Math.max(m, r.id), 0);
+const listeners = new Set<() => void>();
+
+function persist() {
+  try {
+    window.localStorage.setItem(STORE_KEY, JSON.stringify(records));
+  } catch {
+    /* 存储满/不可用时只保留内存日志 */
+  }
+}
+
+function notify() {
+  for (const cb of listeners) cb();
+}
+
+export function getFeudal3dLog(): Feudal3dLogRecord[] {
+  return records;
+}
+
+export function subscribeFeudal3dLog(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
+/** 追加一条日志（最新在前） */
+export function appendFeudal3dLog(kind: Feudal3dLogKind, title: string, content = "") {
+  records = [{ id: ++nextId, time: Date.now(), kind, title, content }, ...records].slice(
+    0,
+    MAX_RECORDS,
+  );
+  persist();
+  notify();
+}
+
+export function clearFeudal3dLog() {
+  records = [];
+  persist();
+  notify();
+}
+
+/** 日志时间显示：今天只显示时分秒，跨天带日期 */
+export function feLogTimeText(time: number): string {
+  const d = new Date(time);
+  const hm = d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  const today = new Date();
+  const sameDay =
+    d.getFullYear() === today.getFullYear() &&
+    d.getMonth() === today.getMonth() &&
+    d.getDate() === today.getDate();
+  if (sameDay) return hm;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`;
+}

@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from "react";
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
+import Feudal3dLogView from "./Feudal3dLogView";
+import { getFeudal3dLog, subscribeFeudal3dLog } from "./feudal3dLog";
 
 /**
  * Feudal3D：自研三维建模页（面向平板触摸操作）。
@@ -8,9 +17,10 @@ import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
  * 矩形/圆形自动生成尺寸标注与放置位置标注（距面左下角），点击标注可直接改数值/位置。
  * 选中侧面可进入倒圆角：点选平行于拉伸方向的边线，设半径生成圆角（可撤销）。
  * 特征编辑：点特征树条目（或选中面后点「编辑特征」）选中特征，3D 模型上直接显示该特征的
- * 尺寸标注，点击标注改数值；删除在选中面的底栏里（圆角在树面板删）。
- * 左侧特征树：树形视图 + AI 可读的代码视图（每个特征带 3D 包围盒坐标）。
- * 右侧竖排视图按钮：平移 / 旋转（按住后拖动即可上下左右移动视图）、缩放、复位。
+ * 尺寸标注，点击标注改数值；名称在编辑面板里改；删除在选中面的底栏里（圆角在树面板删）。
+ * 左侧特征树：树形视图（一行一个特征，悬停看详情）+ AI 可读的代码视图。
+ * 日志：建模操作与「生成到 SolidWorks」结果单独一页，左上「日志」按钮打开。
+ * 右侧竖排视图按钮：适应窗口（保持视角，把模型整体适配到视口）。
  */
 
 const initialState: Feudal3dState = {
@@ -21,8 +31,9 @@ const initialState: Feudal3dState = {
   primKind: "none",
   depth: 20,
   dir: 1,
-  solidCount: 1,
-  filletRadius: 5,
+  tubeWall: 4,
+  solidCount: 0,
+  filletRadius: 1,
   edgeFilletPicked: false,
   features: [],
   featureVersion: 0,
@@ -156,39 +167,39 @@ const treeListStyle: CSSProperties = {
 };
 
 const treeItemStyle: CSSProperties = {
-  display: "block",
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
   textAlign: "left",
-  padding: "5px 8px",
+  padding: "4px 8px",
   borderRadius: 6,
   border: "1px solid #e5eaf1",
   background: "#fff",
   color: "#303133",
   font: "inherit",
   cursor: "pointer",
+  width: "100%",
+};
+
+const treeItemSelectedStyle: CSSProperties = {
+  ...treeItemStyle,
+  borderColor: "#2563eb",
+  background: "#e8f0fe",
 };
 
 const treeItemNameStyle: CSSProperties = {
   fontWeight: 600,
   fontSize: 12.5,
-  display: "flex",
-  justifyContent: "space-between",
-  gap: 8,
-};
-
-const treeItemDescStyle: CSSProperties = {
-  fontSize: 11,
-  color: "#6b7280",
-  marginTop: 1,
-};
-
-const treeItemBBoxStyle: CSSProperties = {
-  fontSize: 10.5,
-  color: "#92400e",
-  fontFamily: "Consolas, Menlo, monospace",
-  marginTop: 1,
-  whiteSpace: "nowrap",
   overflow: "hidden",
   textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+
+const treeItemTypeStyle: CSSProperties = {
+  marginLeft: "auto",
+  flexShrink: 0,
+  fontSize: 10.5,
+  color: "#909399",
 };
 
 const codePreStyle: CSSProperties = {
@@ -233,18 +244,39 @@ const editHintStyle: CSSProperties = {
   color: "#909399",
 };
 
-/** 选中特征的操作面板：数值直接标在 3D 模型上（点橙色标注改值）；删除在选中面的底栏里 */
+const panelTitleStyle: CSSProperties = {
+  fontWeight: 700,
+  fontSize: 13,
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+};
+
+const renameInputStyle: CSSProperties = {
+  flex: 1,
+  minWidth: 100,
+  padding: "4px 8px",
+  borderRadius: 7,
+  border: "1px solid #c9d2de",
+  font: "inherit",
+  fontSize: 12,
+  color: "#303133",
+};
+
+/** 选中特征的操作面板：重命名 + 数值直接标在 3D 模型上（点橙色标注改值）；删除在选中面的底栏里 */
 function FeatureEditPanel(props: {
   feat: Feudal3dFeatureInfo;
+  onRename: (name: string) => void;
   onDir: (dir: 1 | -1) => void;
   onDelete: () => void;
   onClose: () => void;
 }) {
   const f = props.feat;
   const isBox = f.type === "box";
+  const [nameDraft, setNameDraft] = useState(f.name);
   return (
     <div style={editPanelStyle}>
-      <div style={treeItemNameStyle}>
+      <div style={panelTitleStyle}>
         编辑 {f.name}
         <span style={{ fontWeight: 400, color: "#909399" }}>
           {isBox ? "基体" : f.type === "fillet" ? "圆角" : "拉伸"}
@@ -256,6 +288,28 @@ function FeatureEditPanel(props: {
           onClick={props.onClose}
         >
           关闭
+        </button>
+      </div>
+
+      <div style={editRowStyle}>
+        <span style={editLabelStyle}>名称</span>
+        <input
+          type="text"
+          style={renameInputStyle}
+          value={nameDraft}
+          title="修改特征名（同步更新特征树 / 代码视图 / 导出 SolidWorks）"
+          onChange={(e) => setNameDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") props.onRename(nameDraft);
+          }}
+        />
+        <button
+          type="button"
+          style={{ ...treeTabBtnStyle(false), fontSize: 11 }}
+          title="应用新名称"
+          onClick={() => props.onRename(nameDraft)}
+        >
+          改名
         </button>
       </div>
 
@@ -314,6 +368,7 @@ function featureSummary(f: Feudal3dFeatureInfo): string {  if (f.type === "fille
   const parts: string[] = [];
   const s = f.sketch;
   if (s?.kind === "rect") parts.push(`矩形草图 ${s.width} × ${s.height}`);
+  else if (s?.kind === "tube") parts.push(`方管草图 ${s.width} × ${s.height} · 壁厚 ${s.wall}`);
   else if (s?.kind === "circle") parts.push(`圆形草图 ⌀${s.diameter}`);
   else if (s?.kind === "polygon") parts.push(`多边形草图 ${s.points.length} 点`);
   if (s && f.sketchOn) parts.push(`画于 ${f.sketchOn.host}`);
@@ -353,22 +408,9 @@ const toolBtnBase: CSSProperties = {
   WebkitUserSelect: "none",
 };
 
-const toolBtnActive: CSSProperties = {
-  ...toolBtnBase,
-  background: "#2563eb",
-  borderColor: "#2563eb",
-  color: "#fff",
-};
-
 const toolBtnLabelStyle: CSSProperties = {
   fontSize: 10,
   lineHeight: 1.1,
-};
-
-const toolDividerStyle: CSSProperties = {
-  height: 1,
-  background: "rgba(148,163,184,0.6)",
-  margin: "2px 4px",
 };
 
 const bottomBarStyle: CSSProperties = {
@@ -424,6 +466,27 @@ const disabledBtnStyle: CSSProperties = {
   cursor: "not-allowed",
 };
 
+/** 顶部卡片的精简小按钮：路径行 / 日志入口 */
+const miniBtnStyle: CSSProperties = {
+  padding: "5px 10px",
+  borderRadius: 7,
+  border: "1px solid #c9d2de",
+  background: "#fff",
+  color: "#303133",
+  font: "inherit",
+  fontSize: 12,
+  cursor: "pointer",
+  whiteSpace: "nowrap",
+};
+
+const miniPrimaryBtnStyle: CSSProperties = {
+  ...miniBtnStyle,
+  background: "#2563eb",
+  borderColor: "#2563eb",
+  color: "#fff",
+  fontWeight: 600,
+};
+
 const depthInputStyle: CSSProperties = {
   width: 72,
   padding: "7px 8px",
@@ -440,80 +503,12 @@ const segBtnStyle = (active: boolean): CSSProperties => ({
   ...(active ? { background: "#2563eb", borderColor: "#2563eb", color: "#fff", fontWeight: 600 } : null),
 });
 
-function IconPan() {
+function IconFit() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M12 1.8 15 5.6h-2.1v4.3h4.3V7.8L21 10.8l-3.8 3v-2.1h-4.3v4.3H15l-3 3.8-3-3.8h2.1v-4.3H6.8v2.1L3 10.8l3.8-3v2.1h4.3V5.6H9l3-3.8z" />
+      <path d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm16 0v6h-6v-2h4v-4h2z" />
+      <rect x="10.2" y="10.2" width="3.6" height="3.6" />
     </svg>
-  );
-}
-
-function IconRotate() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M12 5V1.8L7.6 6 12 10.2V7a5.3 5.3 0 1 1-5.3 5.3H4.4A7.6 7.6 0 1 0 12 5z" />
-    </svg>
-  );
-}
-
-function IconHome() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="m12 3 9.2 8.2h-2.7V21h-4.9v-5.8H10.4V21H5.5v-9.8H2.8L12 3z" />
-    </svg>
-  );
-}
-
-/** 按住并拖动的视图按钮：pointerdown 捕获指针，拖动增量喂给引擎 */
-function HoldViewButton(props: {
-  label: string;
-  title: string;
-  icon: ReactNode;
-  onBegin: () => void;
-  onMove: (dx: number, dy: number) => void;
-  onEnd: () => void;
-}) {
-  const [active, setActive] = useState(false);
-  const lastRef = useRef<{ x: number; y: number } | null>(null);
-  return (
-    <button
-      type="button"
-      title={props.title}
-      style={active ? toolBtnActive : toolBtnBase}
-      onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          /* ignore */
-        }
-        lastRef.current = { x: e.clientX, y: e.clientY };
-        setActive(true);
-        props.onBegin();
-      }}
-      onPointerMove={(e) => {
-        const last = lastRef.current;
-        if (!last) return;
-        const dx = e.clientX - last.x;
-        const dy = e.clientY - last.y;
-        lastRef.current = { x: e.clientX, y: e.clientY };
-        if (dx !== 0 || dy !== 0) props.onMove(dx, dy);
-      }}
-      onPointerUp={() => {
-        lastRef.current = null;
-        setActive(false);
-        props.onEnd();
-      }}
-      onPointerCancel={() => {
-        lastRef.current = null;
-        setActive(false);
-        props.onEnd();
-      }}
-    >
-      {props.icon}
-      <span style={toolBtnLabelStyle}>{props.label}</span>
-    </button>
   );
 }
 
@@ -539,6 +534,9 @@ function modeHint(st: Feudal3dState): string {
     if (st.tool === "circle") {
       return "圆形：按住从圆心拖出半径，松开自动生成直径与圆心距面左下角位置标注（点击标注可改数值/位置）";
     }
+    if (st.tool === "tube") {
+      return "方管：按住拖出外框截面，底栏设壁厚，拉伸即成空心管；生成即带内外圆角（内角默认 R1，外角 = R内 + 壁厚），可在倒圆角面板修改";
+    }
     return "草图模式：在所选面上拖动一笔画出轮廓，或点按逐个添加角点（点在起点附近自动闭合）";
   }
   if (st.mode === "extrude") {
@@ -557,8 +555,12 @@ export default function Feudal3dPage() {
   const [treeTab, setTreeTab] = useState<"tree" | "code">("tree");
   const [copied, setCopied] = useState(false);
   const [swBusy, setSwBusy] = useState(false);
-  const [swResult, setSwResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [swResult, setSwResult] = useState<{ ok: boolean; text: string; detail?: string } | null>(
+    null,
+  );
   const [swPath, setSwPath] = useState(() => defaultSwDocumentPath());
+  const [showLog, setShowLog] = useState(false);
+  const logRecords = useSyncExternalStore(subscribeFeudal3dLog, getFeudal3dLog);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -610,7 +612,7 @@ export default function Feudal3dPage() {
     setSwResult({ ok: true, text: "正在生成…" });
     try {
       const msg = await buildInSolidWorks(st.features, swPath.trim());
-      setSwResult({ ok: true, text: `✓ ${msg}` });
+      setSwResult({ ok: true, text: `✓ ${msg.text}`, detail: msg.detail });
     } catch (err) {
       setSwResult({ ok: false, text: `✕ ${err instanceof Error ? err.message : String(err)}` });
     } finally {
@@ -649,15 +651,24 @@ export default function Feudal3dPage() {
                     : "倒圆角"}
             </span>
             <span style={{ fontWeight: 400, color: "#6b7280" }}>实体 ×{st.solidCount}</span>
+            <span style={{ flex: 1 }} />
+            <button
+              type="button"
+              style={miniBtnStyle}
+              title="建模操作与生成到 SolidWorks 的结果日志"
+              onClick={() => setShowLog(true)}
+            >
+              日志{logRecords.length > 0 ? ` ${logRecords.length}` : ""}
+            </button>
           </div>
           <div style={{ marginTop: 4, color: "#4b5563" }}>{modeHint(st)}</div>
           {st.message ? <div style={msgStyle}>{st.message}</div> : null}
           {st.mode === "select" ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
                 <input
                   type="text"
-                  style={swPathInputStyle}
+                  style={{ ...swPathInputStyle, minWidth: 140, fontSize: 11 }}
                   title="新零件保存路径（.sldprt，已存在会被拒绝以防覆盖）"
                   value={swPath}
                   onChange={(e) => setSwPath(e.target.value)}
@@ -665,19 +676,16 @@ export default function Feudal3dPage() {
                 />
                 <button
                   type="button"
-                  style={{ ...primaryBtnStyle, ...(swBusy ? disabledBtnStyle : null) }}
+                  style={miniPrimaryBtnStyle}
                   disabled={swBusy}
-                  title="在 SolidWorks 里新建零件，按特征树生成相同模型并保存"
+                  title="在 SolidWorks 里新建零件，按特征树生成相同模型并保存；结果记入日志"
                   onClick={() => void generateInSolidWorks()}
                 >
-                  {swBusy ? "生成中…" : "生成到 SolidWorks"}
+                  {swBusy ? "生成中…" : "生成SW"}
                 </button>
-              </div>
-              {swResult ? <div style={swResultStyle(swResult.ok)}>{swResult.text}</div> : null}
-              <div style={{ display: "flex", gap: 8 }}>
                 <button
                   type="button"
-                  style={btnStyle}
+                  style={miniBtnStyle}
                   title="撤销最近一次拉伸"
                   onClick={() => eng()?.undo()}
                 >
@@ -685,14 +693,25 @@ export default function Feudal3dPage() {
                 </button>
                 <button
                   type="button"
-                  style={btnStyle}
+                  style={miniBtnStyle}
                   title="删除全部实体，只留基座"
                   onClick={() => eng()?.resetAll()}
                 >
-                  重置模型
+                  重置
                 </button>
               </div>
-            </div>
+              {swResult ? (
+                <div
+                  style={{ ...swResultStyle(swResult.ok), marginTop: 6, cursor: "pointer", fontWeight: 500 }}
+                  title={`${swResult.detail ?? swResult.text}\n点击打开日志看详情`}
+                  onClick={() => setShowLog(true)}
+                >
+                  {swResult.ok ? "✓ " : "✕ "}
+                  {swResult.text}
+                  <span style={{ color: "#909399", fontWeight: 400 }}> · 详情</span>
+                </div>
+              ) : null}
+            </>
           ) : null}
         </div>
 
@@ -742,26 +761,23 @@ export default function Feudal3dPage() {
                     暂无特征（拉伸后会出现在这里）
                   </div>
                 ) : null}
-                {st.features.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    style={treeItemStyle}
-                    title="点击选中特征：3D 模型上标出尺寸，点标注可直接改值"
-                    onClick={() => eng()?.selectFeature(f.id)}
-                  >
-                    <span style={treeItemNameStyle}>
-                      {f.name}
-                      <span style={{ fontWeight: 400, color: "#909399" }}>
+                {st.features.map((f) => {
+                  const selected = st.selectedFeatureId === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      style={selected ? treeItemSelectedStyle : treeItemStyle}
+                      title={`${featureSummary(f)}\nbbox [${f.bbox.min.join(", ")}] → [${f.bbox.max.join(", ")}]\n点击选中特征：3D 模型上标出尺寸，点标注可直接改值`}
+                      onClick={() => eng()?.selectFeature(f.id)}
+                    >
+                      <span style={treeItemNameStyle}>{f.name}</span>
+                      <span style={treeItemTypeStyle}>
                         {f.type === "box" ? "基体" : f.type === "fillet" ? "圆角" : "拉伸"}
                       </span>
-                    </span>
-                    <span style={treeItemDescStyle}>{featureSummary(f)}</span>
-                    <span style={treeItemBBoxStyle}>
-                      bbox [{f.bbox.min.join(", ")}] → [{f.bbox.max.join(", ")}]
-                    </span>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             ) : (
               <pre style={codePreStyle}>{featureCode || "// 暂无特征"}</pre>
@@ -769,7 +785,9 @@ export default function Feudal3dPage() {
 
             {selFeat && treeTab === "tree" ? (
               <FeatureEditPanel
+                key={selFeat.id}
                 feat={selFeat}
+                onRename={(name) => eng()?.renameFeature(selFeat.id, name)}
                 onDir={(dir) => eng()?.setExtrudeDir(selFeat.id, dir)}
                 onDelete={() => eng()?.deleteFeature(selFeat.id)}
                 onClose={() => eng()?.clearFeatureSelection()}
@@ -790,44 +808,11 @@ export default function Feudal3dPage() {
         )}
       </div>
 
-      {/* 右侧：按住拖动的视图控制按钮 */}
+      {/* 右侧：适应窗口 */}
       <div style={toolbarStyle}>
-        <HoldViewButton
-          label="平移"
-          title="按住后拖动：上下左右平移视图"
-          icon={<IconPan />}
-          onBegin={() => eng()?.beginViewDrag("pan")}
-          onMove={(dx, dy) => eng()?.moveViewDrag(dx, dy)}
-          onEnd={() => eng()?.endViewDrag()}
-        />
-        <HoldViewButton
-          label="旋转"
-          title="按住后拖动：上下左右旋转视图"
-          icon={<IconRotate />}
-          onBegin={() => eng()?.beginViewDrag("rotate")}
-          onMove={(dx, dy) => eng()?.moveViewDrag(dx, dy)}
-          onEnd={() => eng()?.endViewDrag()}
-        />
-        <div style={toolDividerStyle} />
-        <button
-          type="button"
-          style={toolBtnBase}
-          title="放大"
-          onClick={() => eng()?.zoomBy(1 / 1.25)}
-        >
-          <span style={{ fontSize: 20, lineHeight: 1 }}>＋</span>
-        </button>
-        <button
-          type="button"
-          style={toolBtnBase}
-          title="缩小"
-          onClick={() => eng()?.zoomBy(1.25)}
-        >
-          <span style={{ fontSize: 20, lineHeight: 1 }}>－</span>
-        </button>
-        <button type="button" style={toolBtnBase} title="复位视图" onClick={() => eng()?.resetView()}>
-          <IconHome />
-          <span style={toolBtnLabelStyle}>复位</span>
+        <button type="button" style={toolBtnBase} title="适应窗口" onClick={() => eng()?.fitView()}>
+          <IconFit />
+          <span style={toolBtnLabelStyle}>适应窗口</span>
         </button>
       </div>
 
@@ -896,6 +881,7 @@ export default function Feudal3dPage() {
                 ["free", "自由绘制"],
                 ["rect", "矩形"],
                 ["circle", "圆形"],
+                ["tube", "方管"],
               ] as [Feudal3dTool, string][]
             ).map(([tool, label]) => (
               <button
@@ -908,6 +894,35 @@ export default function Feudal3dPage() {
               </button>
             ))}
           </div>
+          {st.tool === "tube" ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={editLabelStyle}>壁厚</span>
+              <button
+                type="button"
+                style={{ ...btnStyle, padding: "5px 10px" }}
+                title="壁厚 -1"
+                onClick={() => eng()?.setTubeWall(st.tubeWall - 1)}
+              >
+                −
+              </button>
+              <input
+                type="number"
+                style={{ ...depthInputStyle, width: 60 }}
+                value={Math.round(st.tubeWall * 10) / 10}
+                min={0.5}
+                step={1}
+                onChange={(e) => eng()?.setTubeWall(Number(e.target.value))}
+              />
+              <button
+                type="button"
+                style={{ ...btnStyle, padding: "5px 10px" }}
+                title="壁厚 +1"
+                onClick={() => eng()?.setTubeWall(st.tubeWall + 1)}
+              >
+                ＋
+              </button>
+            </div>
+          ) : null}
           {st.tool === "free" ? (
             <span>
               轮廓顶点：{st.sketchPoints}
@@ -987,6 +1002,19 @@ export default function Feudal3dPage() {
           >
             向内
           </button>
+          {st.primKind === "tube" ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={editLabelStyle}>壁厚</span>
+              <input
+                type="number"
+                style={{ ...depthInputStyle, width: 60 }}
+                value={Math.round(st.tubeWall * 10) / 10}
+                min={0.5}
+                step={1}
+                onChange={(e) => eng()?.setTubeWall(Number(e.target.value))}
+              />
+            </div>
+          ) : null}
           <button type="button" style={btnStyle} onClick={() => eng()?.backToSketch()}>
             返回草图
           </button>
@@ -1037,6 +1065,9 @@ export default function Feudal3dPage() {
           </button>
         </div>
       ) : null}
+
+      {/* 日志页：按钮打开，全页覆盖建模视图 */}
+      {showLog ? <Feudal3dLogView onClose={() => setShowLog(false)} /> : null}
     </div>
   );
 }

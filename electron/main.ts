@@ -1440,7 +1440,7 @@ app.whenReady().then(async () => {
     }
   }
   startPartDrawingStatusFileWatcher();
-  startTStartupLogWatcher();
+  void purgeTStartupRowsFromPluginLogDb();
   await initGitPushSchedule();
   await loadCodeSyncConfig();
   startCodeSyncWatcher();
@@ -1549,173 +1549,74 @@ ipcMain.handle("plugin-logs:clear", async () => {
 });
 
 // t.ps1 隐藏启动：桌面快捷方式经 launch-t.vbs 无窗口运行 t.ps1，全部输出重定向到
-// t-startup.log；这里 tail 该文件并把新增行写进 plugin_logs.db，与 SW 插件日志在
-// 「插件日志」面板同一列表展示（运行时不弹终端，日志照常可见）。
+// t-startup.log（每次启动整文件覆盖）；「启动日志」页经 IPC 直接读该文件展示，
+// 不写入 SW 插件日志库（插件日志只留 SolidWorks/CAXA/CAD 插件记录）。
 const T_STARTUP_LOG_FILE = "t-startup.log";
-const T_STARTUP_IMPORT_MAX_LINES = 200;
-let tStartupConsumedLines = 0;
-let tStartupFileHash = "";
-let tStartupWatchDebounce: ReturnType<typeof setTimeout> | null = null;
-let tStartupImportChain: Promise<void> = Promise.resolve();
-let tStartupWatcherStarted = false;
 
 function resolveTStartupLogPath(): string {
   const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
   return path.join(root, T_STARTUP_LOG_FILE);
 }
 
-function resolveTStartupLogStatePath(): string {
-  return path.join(app.getPath("userData"), "t-startup-log.state.json");
+/** 解码 t-startup.log（PS 5.1 的 *> 重定向默认写 UTF-16LE，按 BOM 自适应） */
+function decodeTStartupLog(raw: Buffer): string {
+  return raw[0] === 0xff && raw[1] === 0xfe
+    ? raw.toString("utf16le").slice(1)
+    : raw.toString("utf8");
 }
 
-async function appendPluginLogRows(
-  entries: { plugin: string; title: string; content: string }[],
-): Promise<void> {
-  if (!entries.length) return;
-  const dbPath = path.join(app.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
-  const SQL = await loadSqlJs();
-  let db;
-  if (existsSync(dbPath)) {
-    db = new SQL.Database(await fs.readFile(dbPath));
-  } else {
-    // 插件日志库由 SolidWorks 插件写入；不存在时按最新读取路径的 schema 建库，
-    // 保证本机的 t.ps1 日志也能在「插件日志」面板展示
-    await fs.mkdir(path.dirname(dbPath), { recursive: true });
-    db = new SQL.Database();
-    db.run(
-      "CREATE TABLE IF NOT EXISTS plugin_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp_ms INTEGER NOT NULL, plugin TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, year INTEGER, month INTEGER, day INTEGER, local_date TEXT, caller_folder TEXT)",
-    );
-  }
-  try {
-    const now = Date.now();
-    const date = new Date(now);
-    const year = date.getFullYear();
-    const month = date.getMonth() + 1;
-    const day = date.getDate();
-    const localDate = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    let fullColumns: boolean | null = null;
-    for (const entry of entries) {
-      if (fullColumns !== false) {
-        try {
-          db.run(
-            "INSERT INTO plugin_logs (timestamp_ms, plugin, title, content, year, month, day, local_date) VALUES (?,?,?,?,?,?,?,?)",
-            [now, entry.plugin, entry.title, entry.content, year, month, day, localDate],
-          );
-          fullColumns = true;
-          continue;
-        } catch {
-          fullColumns = false;
-        }
-      }
-      db.run("INSERT INTO plugin_logs (timestamp_ms, plugin, title, content) VALUES (?,?,?,?)", [
-        now,
-        entry.plugin,
-        entry.title,
-        entry.content,
-      ]);
-    }
-    const exported = (db as unknown as { export: () => Uint8Array }).export();
-    await fs.writeFile(dbPath, Buffer.from(exported));
-  } finally {
-    db.close();
-  }
-}
-
-/** 解码 t-startup.log（PS 5.1 的 *> 重定向默认写 UTF-16LE，按 BOM 自适应），返回非空行 */
-function decodeTStartupLog(raw: Buffer): string[] {
-  const text =
-    raw[0] === 0xff && raw[1] === 0xfe ? raw.toString("utf16le").slice(1) : raw.toString("utf8");
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.replace(/\s+$/, ""))
-    .filter(Boolean);
-}
-
-async function importTStartupLog(): Promise<void> {
+ipcMain.handle("t-startup-log:read", async () => {
   const file = resolveTStartupLogPath();
-  if (!existsSync(file)) return;
-  const raw = await fs.readFile(file);
-  const allLines = decodeTStartupLog(raw);
-  // 行数游标：重跑覆盖（行数变少）时从头导入；正常增量只取新行
-  if (allLines.length < tStartupConsumedLines) {
-    tStartupConsumedLines = 0;
-  }
-  const newLines = allLines.slice(tStartupConsumedLines);
-  if (newLines.length) {
-    tStartupConsumedLines = allLines.length;
-    const entries = newLines.slice(-T_STARTUP_IMPORT_MAX_LINES).map((line) => ({
-      plugin: "启动脚本",
-      title: "t.ps1",
-      content: line,
-    }));
-    try {
-      await appendPluginLogRows(entries);
-    } catch (err) {
-      console.warn("[electron] t.ps1 日志写入插件日志失败（忽略）", err);
-    }
-  }
-  // 记录整文件 SHA1 指纹：重启后指纹一致（同一份日志）就不再导入
   try {
-    tStartupFileHash = createHash("sha1").update(raw).digest("hex");
-    await fs.writeFile(
-      resolveTStartupLogStatePath(),
-      JSON.stringify({ hash: tStartupFileHash }),
-      "utf8",
-    );
+    const [raw, stat] = await Promise.all([fs.readFile(file), fs.stat(file)]);
+    return {
+      exists: true,
+      content: decodeTStartupLog(raw),
+      mtimeMs: stat.mtimeMs,
+      size: raw.length,
+    };
   } catch {
-    /* 指纹记录失败只影响一次防重，忽略 */
+    return { exists: false, content: "", mtimeMs: 0, size: 0 };
+  }
+});
+
+ipcMain.handle("t-startup-log:clear", async () => {
+  const file = resolveTStartupLogPath();
+  try {
+    // 隐藏运行的 t.ps1 可能仍握着句柄；截断失败时把错误带回给页面提示
+    await fs.writeFile(file, "", "utf8");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+// 一次性清理：旧版曾把 t.ps1 日志行（plugin='启动脚本'）导入插件日志库，与 SW/CAXA/CAD
+// 插件日志混在一起；t.ps1 日志改由「启动日志」页单独展示后，把库里的历史混入行删掉。
+// 无混入行时不改库文件；库不存在或正被占用时忽略（下次启动再试）。
+async function purgeTStartupRowsFromPluginLogDb(): Promise<void> {
+  const dbPath = path.join(app.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
+  if (!existsSync(dbPath)) return;
+  try {
+    const SQL = await loadSqlJs();
+    const db = new SQL.Database(await fs.readFile(dbPath));
+    try {
+      const before = db.exec("SELECT COUNT(*) FROM plugin_logs WHERE plugin = '启动脚本'");
+      const count = Number(before[0]?.values?.[0]?.[0] ?? 0);
+      if (count > 0) {
+        db.run("DELETE FROM plugin_logs WHERE plugin = '启动脚本'");
+        const exported = (db as unknown as { export: () => Uint8Array }).export();
+        await fs.writeFile(dbPath, Buffer.from(exported));
+        console.warn(`[electron] 已从插件日志库清理 ${count} 条历史 t.ps1 日志行`);
+      }
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    console.warn("[electron] 清理插件日志库中的 t.ps1 历史行失败（忽略）", err);
   }
 }
 
-/** 串行化导入：boot 补导入与 watcher 导入共用一条 Promise 链，避免并发重复入库 */
-function scheduleTStartupImport(): void {
-  if (tStartupWatchDebounce) clearTimeout(tStartupWatchDebounce);
-  tStartupWatchDebounce = setTimeout(() => {
-    tStartupImportChain = tStartupImportChain
-      .then(() => importTStartupLog())
-      .catch((err) => console.warn("[electron] 导入 t.ps1 日志失败（忽略）", err));
-  }, 300);
-}
-
-function startTStartupLogWatcher(): void {
-  if (tStartupWatcherStarted) return;
-  tStartupWatcherStarted = true;
-  const root = process.env.APP_ROOT ?? path.join(__dirname, "..");
-  const file = resolveTStartupLogPath();
-  const boot = async () => {
-    try {
-      // 启动补导入上次运行的日志；整文件指纹一致则只同步偏移，避免重复入库
-      const statePath = resolveTStartupLogStatePath();
-      const state = existsSync(statePath)
-        ? (JSON.parse(await fs.readFile(statePath, "utf8")) as { hash?: string })
-        : null;
-      if (existsSync(file)) {
-        const raw = await fs.readFile(file);
-        const fileHash = createHash("sha1").update(raw).digest("hex");
-        if (state?.hash === fileHash) {
-          // 同一份日志已入库，只对齐行游标
-          tStartupConsumedLines = decodeTStartupLog(raw).length;
-        } else {
-          await importTStartupLog();
-        }
-      }
-    } catch (err) {
-      console.warn("[electron] 导入 t.ps1 启动日志失败（忽略）", err);
-    }
-    try {
-      // 监听目录而非文件：t-startup.log 可能还没创建（首次隐藏运行时才落盘）
-      watch(root, { persistent: false }, (_event, filename) => {
-        if (filename && String(filename) !== T_STARTUP_LOG_FILE) return;
-        scheduleTStartupImport();
-      });
-    } catch (err) {
-      console.warn("[electron] 监听 t.ps1 日志失败（忽略）", err);
-    }
-  };
-  tStartupImportChain = tStartupImportChain.then(boot).catch((err) =>
-    console.warn("[electron] 启动导入 t.ps1 日志失败（忽略）", err),
-  );
-}
 
 // KiraAI 自动登录：读本机访问令牌换 WebUI JWT，给嵌入页面注入 localStorage 用。
 // 不改 KiraAI 代码，走它自带的 /api/auth/login 接口。
@@ -2507,7 +2408,7 @@ function resolveLauncherScriptPath(): string {
   return path.join(root, "t.ps1");
 }
 
-/** 在桌面生成「工作项目助手」快捷方式：wscript 隐藏运行 t.ps1（不弹终端，输出落盘 t-startup.log 供插件日志面板展示），返回 .lnk 路径 */
+/** 在桌面生成「工作项目助手」快捷方式：wscript 隐藏运行 t.ps1（不弹终端，输出落盘 t-startup.log 供「启动日志」页展示），返回 .lnk 路径 */
 async function createDesktopShortcut(): Promise<string> {
   if (process.platform !== "win32") {
     throw new Error("仅支持 Windows。");
@@ -2522,7 +2423,7 @@ async function createDesktopShortcut(): Promise<string> {
   const electronExe = path.join(workDir, "node_modules", "electron", "dist", "electron.exe");
   const icon = existsSync(electronExe) ? `${electronExe},0` : "";
   // 生成无窗口启动器：wscript（GUI 子系统，不创建控制台）拉起隐藏的 PowerShell，
-  // 把 t.ps1 全部输出（含 Write-Host）重定向到 t-startup.log，主进程会导入插件日志面板。
+  // 把 t.ps1 全部输出（含 Write-Host）重定向到 t-startup.log，「启动日志」页直接读该文件。
   const vbsPath = path.join(workDir, "launch-t.vbs");
   const logPath = path.join(workDir, T_STARTUP_LOG_FILE);
   const vbsContent = [

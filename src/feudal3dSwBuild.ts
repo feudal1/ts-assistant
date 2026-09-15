@@ -1,4 +1,5 @@
 import { swBridgeRequest } from "./swMcpClient";
+import { appendFeudal3dLog } from "./feudal3dLog";
 import type { Feudal3dFeatureInfo } from "./feudal3dEngine";
 
 /**
@@ -7,7 +8,7 @@ import type { Feudal3dFeatureInfo } from "./feudal3dEngine";
  */
 
 export type Feudal3dSwFeature = {
-  type: "box" | "extrudeRect" | "extrudeCircle" | "extrudePolygon";
+  type: "box" | "extrudeRect" | "extrudeCircle" | "extrudePolygon" | "extrudeRectTube";
   name: string;
   /** box：最小角 */
   pos?: number[];
@@ -16,11 +17,13 @@ export type Feudal3dSwFeature = {
   o?: number[];
   n?: number[];
   ax?: number[];
-  /** extrudeRect */
+  /** extrudeRect / extrudeRectTube */
   cx?: number;
   cy?: number;
   w?: number;
   h?: number;
+  /** extrudeRectTube：壁厚；内角圆角 = 外角 radius − wall 自动派生 */
+  wall?: number;
   /** extrudeCircle */
   dia?: number;
   /** extrudePolygon */
@@ -86,6 +89,19 @@ export function toSwBuildPayload(features: Feudal3dFeatureInfo[]): {
           ...(f.fillets && f.fillets.length > 0 ? { fillets: toFilletArgs(f.fillets) } : null),
         };
       }
+      if (sk && sk.kind === "tube") {
+        // 空心方管：fillets 为外角圆角，插件侧内角自动按 radius − wall 派生
+        return {
+          ...base,
+          type: "extrudeRectTube" as const,
+          cx: sk.center[0],
+          cy: sk.center[1],
+          w: sk.width,
+          h: sk.height,
+          wall: sk.wall,
+          ...(f.fillets && f.fillets.length > 0 ? { fillets: toFilletArgs(f.fillets) } : null),
+        };
+      }
       if (sk && sk.kind === "circle") {
         return { ...base, type: "extrudeCircle" as const, cx: sk.center[0], cy: sk.center[1], dia: sk.diameter };
       }
@@ -119,11 +135,17 @@ export function defaultSwDocumentPath(): string {
   return `C:\\my_data\\feudal3d_models\\F3D-${stamp}.sldprt`;
 }
 
-/** 下发到 SolidWorks：新建零件、逐特征建模、保存并核对包围盒 */
+/** 生成结果：text 是面板上显示的一行精简结果，detail 是悬停提示里的完整信息 */
+export interface SwBuildResult {
+  text: string;
+  detail: string;
+}
+
+/** 下发到 SolidWorks：新建零件、逐特征建模、保存并核对包围盒（结果写入 Feudal3D 日志） */
 export async function buildInSolidWorks(
   features: Feudal3dFeatureInfo[],
   documentPath: string,
-): Promise<string> {
+): Promise<SwBuildResult> {
   if (features.length === 0) throw new Error("还没有任何特征，先画一个草图拉伸吧");
   const { features: swFeatures, expectedBBoxMm } = toSwBuildPayload(features);
   let res;
@@ -138,14 +160,20 @@ export async function buildInSolidWorks(
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/json|fetch|network|ECONNREFUSED|proxy/i.test(msg)) {
-      throw new Error(
-        "无法连接 SolidWorks 桥：请确认 SolidWorks 已打开且插件已加载（本机 8789 或 chat-proxy 8787）",
-      );
-    }
-    throw err;
+    const friendly = /json|fetch|network|ECONNREFUSED|proxy/i.test(msg)
+      ? "无法连接 SolidWorks 桥：请确认 SolidWorks 已打开且插件已加载（本机 8789 或 chat-proxy 8787）"
+      : msg;
+    appendFeudal3dLog("error", "生成到 SolidWorks 失败", `${friendly}\n目标文件：${documentPath}`);
+    throw new Error(friendly);
   }
-  if (!res.success) throw new Error(res.message || "SolidWorks 建模失败");
+  if (!res.success) {
+    appendFeudal3dLog(
+      "error",
+      "生成到 SolidWorks 失败",
+      `${res.message || "SolidWorks 建模失败"}\n目标文件：${documentPath}`,
+    );
+    throw new Error(res.message || "SolidWorks 建模失败");
+  }
   // BridgeResponse.Data（camelCase 序列化后为 data）：保存路径 / 实体数 / 包围盒核对结果
   const data = (res as unknown as {
     data?: {
@@ -156,12 +184,27 @@ export async function buildInSolidWorks(
       fillets?: string[];
     };
   }).data;
-  const parts = [
+  const detail = [
     res.message,
     data?.documentPath ? `文件：${data.documentPath}` : "",
     data?.stepPath ? `STEP：${data.stepPath}` : "",
     data?.solidBodies != null ? `实体 ${data.solidBodies} 个` : "",
     data?.fillets?.length ? `圆角 ${data.fillets.length} 处` : "",
-  ].filter(Boolean);
-  return parts.join("；");
+  ]
+    .filter(Boolean)
+    .join("；");
+  const dev = data?.check?.match(/最大偏差 ([\d.]+) mm/)?.[1];
+  const text = [
+    data?.documentPath ? `已生成 ${data.documentPath.split(/[\\/]/).pop()}` : "已生成",
+    dev ? `偏差 ${dev} mm` : "",
+    data?.fillets?.length ? `圆角 ${data.fillets.length} 处` : "",
+  ]
+    .filter(Boolean)
+    .join("，");
+  appendFeudal3dLog(
+    "ok",
+    `生成到 SolidWorks 成功 · ${data?.documentPath?.split(/[\\/]/).pop() ?? documentPath.split(/[\\/]/).pop()}`,
+    [detail, data?.check ? `包围盒核对：${data.check}` : ""].filter(Boolean).join("\n"),
+  );
+  return { text, detail };
 }

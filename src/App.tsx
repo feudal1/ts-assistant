@@ -8,6 +8,7 @@ import TodoTaskPage from "./TodoTaskPage";
 import ExtraPartListPage from "./ExtraPartListPage";
 import PcMonitorPage from "./PcMonitorPage";
 import FleetMachinesPage from "./FleetMachinesPage";
+import TStartupLogPage from "./TStartupLogPage";
 import { useFleetHeartbeat } from "./fleetMachinesApi";
 import PartDrawingStatusPage from "./PartDrawingStatusPage";
 import CustomBlankingBomPage from "./CustomBlankingBomPage";
@@ -373,6 +374,8 @@ export default function App() {
       <PcMonitorPage />
     ) : tab === "fleetMachines" ? (
       <FleetMachinesPage />
+    ) : tab === "tStartupLog" ? (
+      <TStartupLogPage />
     ) : tab === "diary" ? (
       <DiaryPage />
     ) : tab === "yesterdayReview" ? (

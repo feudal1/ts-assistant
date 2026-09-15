@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { appendFeudal3dLog } from "./feudal3dLog";
 
 /**
  * Feudal3D 三维建模引擎（纯 three.js，自绘视图控制，为平板触摸优化）。
@@ -8,7 +9,7 @@ import * as THREE from "three";
  * - 草图：拖动一笔自由绘制 / 点按逐个添加角点，自动闭合成多边形
  * - 拉伸：实时预览深度与方向，确认后生成新实体（可撤销）
  * - 倒圆角：选中侧面 → 点选平行于拉伸方向的边线 → 设半径生成圆角（可撤销）
- * - 视图：画布拖动旋转、滚轮/双指缩放、双指平移；右侧按钮按住拖动平移/旋转
+ * - 视图：画布拖动旋转、滚轮/双指缩放、双指平移；右侧按钮：适应窗口
  *
  * 实体都是「轮廓沿法向挤出」的棱柱，没有做布尔并（面与面交界处保留接缝线），
  * 几何烘焙到世界坐标（mesh 无变换），三角形按「法线+平面距离」聚类成可拾取的面。
@@ -27,11 +28,13 @@ export type Feudal3dState = {
   /** 当前草图工具 */
   tool: Feudal3dTool;
   /** 当前草图图元类型（none = 自由轮廓，无自动标注） */
-  primKind: "none" | "rect" | "circle";
+  primKind: "none" | "rect" | "circle" | "tube";
   /** 拉伸深度 */
   depth: number;
   /** 拉伸方向：1 = 沿面法向向外，-1 = 向内 */
   dir: 1 | -1;
+  /** 方管工具：壁厚（mm） */
+  tubeWall: number;
   /** 场景实体数（含基座） */
   solidCount: number;
   /** 倒圆角半径（edgeFillet 模式） */
@@ -86,7 +89,11 @@ type FeatureRecord = {
   prism?: Prism;
   /** box/extrude：未倒圆角的原始轮廓（棱柱重建用） */
   contourBase?: THREE.Vector2[];
-  /** box/extrude：已应用的圆角 */
+  /** extrude（方管）：内腔原始轮廓（与 contourBase 同一草图成孔），无内腔为 null */
+  contourInner?: THREE.Vector2[] | null;
+  /** extrude（方管）：壁厚 mm */
+  wall?: number;
+  /** box/extrude：已应用的圆角（cornerIndex 为外轮廓角点序号；圆角半径恒存外角值） */
   fillets?: FilletSpec[];
   /** extrude：草图面信息 */
   sketchOn?: {
@@ -122,13 +129,14 @@ type SketchPlane = {
 
 type CamState = { tx: number; ty: number; tz: number; yaw: number; pitch: number; dist: number };
 
-/** 草图图元：矩形 / 圆形（自由绘制时为 null，轮廓直接存 polygon） */
+/** 草图图元：矩形 / 圆形 / 空心方管（自由绘制时为 null，轮廓直接存 polygon） */
 type SketchPrim =
   | { kind: "rect"; cx: number; cy: number; w: number; h: number }
-  | { kind: "circle"; cx: number; cy: number; r: number };
+  | { kind: "circle"; cx: number; cy: number; r: number }
+  | { kind: "tube"; cx: number; cy: number; w: number; h: number; wall: number };
 
-/** 草图工具：自由绘制 / 矩形 / 圆形 */
-export type Feudal3dTool = "free" | "rect" | "circle";
+/** 草图工具：自由绘制 / 矩形 / 圆形 / 空心方管 */
+export type Feudal3dTool = "free" | "rect" | "circle" | "tube";
 
 /** 包围盒快照（世界坐标，圆整到 0.1） */
 export type Feudal3dBBox = { min: number[]; max: number[]; center: number[] };
@@ -163,6 +171,7 @@ export type Feudal3dFeatureInfo = {
   sketch?:
     | { kind: "rect"; center: number[]; width: number; height: number }
     | { kind: "circle"; center: number[]; diameter: number }
+    | { kind: "tube"; center: number[]; width: number; height: number; wall: number }
     | { kind: "polygon"; points: number[][] };
   /** extrude：拉伸参数 */
   extrude?: { depth: number; direction: "向外" | "向内"; dirVec: number[] };
@@ -194,26 +203,44 @@ const clampSize = (v: number) =>
 /** 坐标类输入（草图中心）钳制，允许负值 */
 const clampCoord = (v: number) => THREE.MathUtils.clamp(Number.isFinite(v) ? v : 0, -DIM_MAX, DIM_MAX);
 
-/** 图元 → 闭合轮廓点（草图平面坐标） */
+/** 矩形四角（草图平面坐标）：左下 → 右下 → 右上 → 左上 */
+function rectContour(cx: number, cy: number, w: number, h: number): THREE.Vector2[] {
+  const x0 = cx - w / 2;
+  const x1 = cx + w / 2;
+  const y0 = cy - h / 2;
+  const y1 = cy + h / 2;
+  return [
+    new THREE.Vector2(x0, y0),
+    new THREE.Vector2(x1, y0),
+    new THREE.Vector2(x1, y1),
+    new THREE.Vector2(x0, y1),
+  ];
+}
+
+/** 图元 → 外轮廓点（草图平面坐标；方管返回外框） */
 function primPoints(p: SketchPrim): THREE.Vector2[] {
-  if (p.kind === "rect") {
-    const x0 = p.cx - p.w / 2;
-    const x1 = p.cx + p.w / 2;
-    const y0 = p.cy - p.h / 2;
-    const y1 = p.cy + p.h / 2;
-    return [
-      new THREE.Vector2(x0, y0),
-      new THREE.Vector2(x1, y0),
-      new THREE.Vector2(x1, y1),
-      new THREE.Vector2(x0, y1),
-    ];
-  }
+  if (p.kind === "rect") return rectContour(p.cx, p.cy, p.w, p.h);
+  if (p.kind === "tube") return rectContour(p.cx, p.cy, p.w, p.h);
   const pts: THREE.Vector2[] = [];
   for (let i = 0; i < CIRCLE_SEGMENTS; i++) {
     const a = (i / CIRCLE_SEGMENTS) * Math.PI * 2;
     pts.push(new THREE.Vector2(p.cx + p.r * Math.cos(a), p.cy + p.r * Math.sin(a)));
   }
   return pts;
+}
+
+/** 图元 → 内腔轮廓点（方管：向内缩壁厚的矩形）；非方管返回 null */
+function primInnerPoints(p: SketchPrim): THREE.Vector2[] | null {
+  if (p.kind !== "tube") return null;
+  return rectContour(p.cx, p.cy, p.w - 2 * p.wall, p.h - 2 * p.wall);
+}
+
+/** 外角圆角列表 → 内角圆角列表：半径 = 外角 − 壁厚（放不下则该内角保持直角） */
+function innerFilletsOf(fillets: FilletSpec[], wall: number, cornerCount: number): FilletSpec[] {
+  return fillets
+    .filter((f) => f.cornerIndex >= 0 && f.cornerIndex < cornerCount)
+    .map((f) => ({ cornerIndex: f.cornerIndex, radius: f.radius - wall }))
+    .filter((f) => f.radius > 0.05);
 }
 
 /**
@@ -293,9 +320,17 @@ export function roundedContour(
   return { pts };
 }
 
-/** 轮廓按棱柱参数挤出成世界坐标几何 */
-function extrudePrismGeometry(contour: THREE.Vector2[], prism: Prism): THREE.BufferGeometry {
+/** 轮廓按棱柱参数挤出成世界坐标几何（innerContour 非空时同一草图嵌套成孔，用于方管） */
+function extrudePrismGeometry(
+  contour: THREE.Vector2[],
+  prism: Prism,
+  innerContour?: THREE.Vector2[] | null,
+): THREE.BufferGeometry {
   const shape = new THREE.Shape(contour.map((v) => v.clone()));
+  if (innerContour && innerContour.length >= 3) {
+    // three.js ExtrudeGeometry 会自动整环处理孔洞绕向
+    shape.holes.push(new THREE.Path(innerContour.map((v) => v.clone())));
+  }
   const geo = new THREE.ExtrudeGeometry(shape, { depth: prism.depth, bevelEnabled: false });
   geo.applyMatrix4(
     new THREE.Matrix4().makeBasis(prism.xAxis, prism.yAxis, prism.zAxis).setPosition(prism.origin),
@@ -349,6 +384,7 @@ const DEPTH_MIN = 0.5;
 const DEPTH_MAX = 2000;
 const DIST_MIN = 30;
 const DIST_MAX = 4000;
+const PINCH_ZOOM_GAIN = 1.8; // 双指缩放灵敏度：按指距比的该次幂放大（1 为严格 1:1，手感偏弱）
 
 /** 三角形按「法线 + 平面偏距」聚类成可拾取的平面片 */
 function groupPlanarFaces(geo: THREE.BufferGeometry): {
@@ -511,12 +547,15 @@ export class Feudal3dEngine {
     edges: { a: THREE.Vector3; b: THREE.Vector3; cornerIndex: number }[];
     picked: number | null;
   } | null = null;
-  private filletRadius = 5;
+  private filletRadius = 1;
   private filletCount = 0;
+  /** 方管工具：壁厚（mm），画新方管与拖拽预览共用 */
+  private tubeWall = 4;
   /** 倒圆角模式的边线高亮 */
   private edgeHiGroup = new THREE.Group();
 
   private sketchLine: THREE.Line;
+  private sketchInnerLine: THREE.Line;
   private sketchVertexPts: THREE.Points;
 
   // 相机（绕 target 的球坐标）+ 过渡动画
@@ -528,9 +567,7 @@ export class Feudal3dEngine {
   private dragInfo: { startX: number; startY: number; x: number; y: number; moved: boolean } | null =
     null;
   private pendingTap: { x: number; y: number } | null = null;
-  private pinch: { fingerDist: number; midX: number; midY: number; camDist: number } | null = null;
-  // 右侧按钮按住拖动（平移/旋转）
-  private viewDrag: "pan" | "rotate" | null = null;
+  private pinch: { fingerDist: number; midX: number; midY: number } | null = null;
 
   private message = "";
   private messageSeq = 0;
@@ -587,6 +624,15 @@ export class Feudal3dEngine {
     this.sketchVertexPts.renderOrder = 21;
     this.sketchVertexPts.visible = false;
     this.scene.add(this.sketchVertexPts);
+
+    // 方管内腔轮廓线（与外轮廓同一草图，拉伸成孔）
+    this.sketchInnerLine = new THREE.Line(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: COLOR_SKETCH, depthTest: false, transparent: true }),
+    );
+    this.sketchInnerLine.renderOrder = 20;
+    this.sketchInnerLine.visible = false;
+    this.scene.add(this.sketchInnerLine);
 
     // 尺寸标注（线/箭头在 3D 场景，文字用 HTML 覆盖层）
     this.dimGroup.visible = false;
@@ -657,8 +703,7 @@ export class Feudal3dEngine {
     this.edgeHiGroup.visible = false;
     this.scene.add(this.edgeHiGroup);
 
-    // 基座（与拉伸特征同为棱柱表达，支持边线倒圆角重建）
-    this.createBaseSolid();
+    // 新建时模型为空（不留默认基体）；需要基座用「重置模型」→ createBaseSolid()
 
     this.applyCam();
 
@@ -685,30 +730,40 @@ export class Feudal3dEngine {
     this.loop();
   }
 
-  // ===== 视图控制（右侧按钮按住拖动） =====
+  // ===== 视图控制（右侧按钮） =====
 
-  beginViewDrag(kind: "pan" | "rotate") {
-    this.viewDrag = kind;
-    this.camAnim = null;
-  }
-
-  moveViewDrag(dx: number, dy: number) {
-    if (!this.viewDrag) return;
-    if (this.viewDrag === "pan") this.panBy(dx, dy);
-    else this.rotateBy(dx, dy);
-  }
-
-  endViewDrag() {
-    this.viewDrag = null;
+  /** 缩放下限：保持在模型包围球外。相机进到实体内部会因背面剔除什么都看不见 */
+  private minDist(): number {
+    const box = new THREE.Box3();
+    for (const s of this.solids) box.expandByObject(s.mesh);
+    if (box.isEmpty()) return DIST_MIN;
+    const radius = box.getSize(new THREE.Vector3()).length() / 2;
+    return Math.max(DIST_MIN, radius * 1.15);
   }
 
   zoomBy(factor: number) {
     this.camAnim = null;
-    this.cam.dist = THREE.MathUtils.clamp(this.cam.dist * factor, DIST_MIN, DIST_MAX);
+    this.cam.dist = THREE.MathUtils.clamp(this.cam.dist * factor, this.minDist(), DIST_MAX);
   }
 
-  resetView() {
-    this.animateCamTo({ ...DEFAULT_CAM }, 350);
+  /** 适应窗口：保持当前视角，把模型整体适配到视口；模型为空时回到默认视角 */
+  fitView() {
+    const box = new THREE.Box3();
+    for (const s of this.solids) box.expandByObject(s.mesh);
+    if (box.isEmpty()) {
+      this.animateCamTo({ ...DEFAULT_CAM }, 350);
+      return;
+    }
+    const center = box.getCenter(new THREE.Vector3());
+    const radius = box.getSize(new THREE.Vector3()).length() / 2;
+    // 距离取垂直/水平视野中较紧的那个，留 10% 边距
+    const vHalf = (this.camera.fov * Math.PI) / 360;
+    const hHalf = Math.atan(Math.tan(vHalf) * this.camera.aspect);
+    const dist = THREE.MathUtils.clamp(radius / Math.sin(Math.min(vHalf, hHalf)) * 1.1, this.minDist(), DIST_MAX);
+    this.animateCamTo(
+      { tx: center.x, ty: center.y, tz: center.z, yaw: this.cam.yaw, pitch: this.cam.pitch, dist },
+      350,
+    );
   }
 
   // ===== 建模操作（React UI 调用） =====
@@ -901,11 +956,31 @@ export class Feudal3dEngine {
     this.emit();
   }
 
-  /** 确认拉伸：把当前轮廓沿方向挤出成新实体 */
+  /** 方管工具壁厚（拖新管/改当前草图共用）；当前图元是方管时实时生效 */
+  setTubeWall(v: number) {
+    const wall = clampSize(Number.isFinite(v) ? v : this.tubeWall);
+    if (wall === this.tubeWall && this.prim?.kind !== "tube") return;
+    this.tubeWall = wall;
+    if (this.prim?.kind === "tube") {
+      this.prim = { ...this.prim, wall };
+      this.updateDims();
+      this.updateSketchObjects();
+      if (this.mode === "extrude") this.rebuildPreview();
+    }
+    this.emit();
+  }
+
+  /** 确认拉伸：把当前轮廓沿方向挤出成新实体（方管图元生成带内腔的空心体） */
   confirmExtrude() {
     if (this.mode !== "extrude" || !this.sketch) return;
     const c = this.contour;
     if (c.length < 3) return;
+    const prim = this.prim;
+    if (prim && prim.kind === "tube" && (prim.w - 2 * prim.wall < 1 || prim.h - 2 * prim.wall < 1)) {
+      this.msg("壁厚太大：内腔两边至少留 1mm，改小壁厚或画大外框");
+      return;
+    }
+    const inner = prim ? primInnerPoints(prim) : null;
     const zAxis = this.sketch.normal.clone().multiplyScalar(this.dir);
     const origin = this.sketch.origin.clone().addScaledVector(zAxis, -PRISM_EMBED);
     const prism: Prism = {
@@ -915,20 +990,48 @@ export class Feudal3dEngine {
       zAxis,
       depth: this.depth + PRISM_EMBED,
     };
-    const geo = extrudePrismGeometry(c, prism);
+    // 方管默认带内外圆角：内角 R1（可在倒圆角面板改），外角 = R内 + 壁厚，转角壁厚均匀；
+    // 截面放不下时（边长/内腔过小）不带圆角
+    let defaultFillets: FilletSpec[] = [];
+    let outerPts = c;
+    let innerPts = inner;
+    if (prim && prim.kind === "tube") {
+      const innerR = 1;
+      const outerR = innerR + prim.wall;
+      if (
+        Math.min(prim.w, prim.h) / 2 > outerR &&
+        Math.min(prim.w, prim.h) - 2 * prim.wall > 2 * innerR + 0.05
+      ) {
+        defaultFillets = [0, 1, 2, 3].map((cornerIndex) => ({ cornerIndex, radius: outerR }));
+        const ro = roundedContour(c, defaultFillets);
+        if ("error" in ro) {
+          defaultFillets = [];
+        } else {
+          outerPts = ro.pts;
+          if (inner) {
+            const ri = roundedContour(inner, innerFilletsOf(defaultFillets, prim.wall, c.length));
+            if (!("error" in ri)) innerPts = ri.pts;
+          }
+        }
+      }
+    }
+    const geo = extrudePrismGeometry(outerPts, prism, innerPts);
     const newSolid = this.addSolid(geo);
     // 登记拉伸特征（参数 + 包围盒），供特征树 / AI 代码视图 / 倒圆角重建
     this.extrudeCount++;
     const faceBBox = this.sketchFaceBBox ?? this.solidBBox(newSolid);
+    const featName = `拉伸${this.extrudeCount}`;
     this.features.push({
       id: this.nextFeatureId++,
-      name: `拉伸${this.extrudeCount}`,
+      name: featName,
       type: "extrude",
       solid: newSolid,
       bbox: this.solidBBox(newSolid),
       prism,
       contourBase: c.map((v) => v.clone()),
-      fillets: [],
+      contourInner: inner ? inner.map((v) => v.clone()) : null,
+      wall: prim && prim.kind === "tube" ? prim.wall : undefined,
+      fillets: defaultFillets,
       sketchOn: {
         hostName: this.sketchHostName,
         plane: {
@@ -964,6 +1067,11 @@ export class Feudal3dEngine {
     this.updateDims();
     this.updateSketchObjects();
     this.msg("已生成实体，可继续选面或撤销");
+    appendFeudal3dLog(
+      "ok",
+      `${featName} 已生成`,
+      `画于 ${this.sketchHostName || "草图面"} · 深度 ${r1(this.depth)} mm · ${this.dir === 1 ? "向外" : "向内"}`,
+    );
     this.emit();
   }
 
@@ -1006,7 +1114,7 @@ export class Feudal3dEngine {
       if (host && host.prism && host.contourBase) {
         if (this.hover?.solid === host.solid) this.hover = null;
         host.fillets = last.prevFillets ?? [];
-        this.rebuildPrismSolid(host.solid, host.prism, host.contourBase, host.fillets);
+        this.rebuildPrismSolid(host);
         for (const f of this.features) if (f.solid === host.solid) f.bbox = this.solidBBox(host.solid);
       }
       this.features.pop();
@@ -1015,6 +1123,11 @@ export class Feudal3dEngine {
       this.updateDims();
       this.featureVersion++;
       this.msg("已撤销圆角");
+      appendFeudal3dLog(
+        "info",
+        `撤销 ${last.name}`,
+        `宿主 ${this.features.find((f) => f.id === last.hostId)?.name ?? ""} 的圆角已恢复`,
+      );
       this.emit();
       return;
     }
@@ -1024,6 +1137,7 @@ export class Feudal3dEngine {
     }
     const lastSolid = this.solids.pop()!;
     const fi = this.features.findIndex((f) => f.solid === lastSolid);
+    const undoneName = fi >= 0 ? this.features[fi].name : "实体";
     if (fi >= 0) {
       if (this.selectedFeatureId === this.features[fi].id) this.selectedFeatureId = null;
       this.features.splice(fi, 1);
@@ -1036,6 +1150,7 @@ export class Feudal3dEngine {
     this.disposeSolid(lastSolid);
     this.scene.remove(lastSolid.mesh);
     this.msg("已撤销上一个实体");
+    appendFeudal3dLog("info", `撤销 ${undoneName}`, "实体已从模型移除");
     this.emit();
   }
 
@@ -1055,6 +1170,7 @@ export class Feudal3dEngine {
     this.refreshFeatureHighlight();
     this.featureVersion++;
     this.msg("模型已重置为基座");
+    appendFeudal3dLog("info", "重置模型", "已清除全部实体与特征，重建初始基座");
     this.emit();
   }
 
@@ -1115,24 +1231,28 @@ export class Feudal3dEngine {
       return;
     }
     const { host, solid } = ctx;
-    const prism = host.prism!;
-    const contourBase = host.contourBase!;
     const edge = ctx.edges[ctx.picked];
+    const spec = this.filletSpecForPick(host, edge.cornerIndex, this.filletRadius);
+    if ("error" in spec) {
+      this.msg(spec.error);
+      return;
+    }
     const prevFillets = (host.fillets ?? []).map((f) => ({ ...f }));
-    const fillets = nextFilletsOf(host, edge.cornerIndex, this.filletRadius);
-    const rounded = roundedContour(contourBase, fillets);
-    if ("error" in rounded) {
-      this.msg(rounded.error);
+    const fillets = nextFilletsOf(host, spec.cornerIndex, spec.radius);
+    const built = this.hostPrismGeometry(host, fillets);
+    if ("error" in built) {
+      this.msg(built.error);
       return;
     }
     if (this.hover?.solid === solid) this.hover = null;
-    this.applySolidGeometry(solid, extrudePrismGeometry(rounded.pts, prism));
+    this.applySolidGeometry(solid, built.geo);
     host.fillets = fillets;
     for (const f of this.features) if (f.solid === solid) f.bbox = this.solidBBox(solid);
     this.filletCount++;
+    const filletName = `圆角${this.filletCount}`;
     this.features.push({
       id: this.nextFeatureId++,
-      name: `圆角${this.filletCount}`,
+      name: filletName,
       type: "fillet",
       solid,
       bbox: this.solidBBox(solid),
@@ -1147,35 +1267,86 @@ export class Feudal3dEngine {
     this.selected = null;
     if (sel) this.repaint(sel.solid);
     this.msg("已倒圆角，可继续选面或撤销");
+    appendFeudal3dLog("ok", `${filletName} 已生成`, `宿主 ${host.name} · 半径 r=${r1(this.filletRadius)} mm`);
     this.emit();
   }
 
-  /** 按棱柱参数 + 圆角列表重建实体几何（撤销圆角时用） */
-  private rebuildPrismSolid(
-    solid: Solid,
-    prism: Prism,
-    contourBase: THREE.Vector2[],
-    fillets: FilletSpec[],
-  ) {
-    const rounded = roundedContour(contourBase, fillets);
-    const pts = "error" in rounded ? contourBase : rounded.pts;
-    this.applySolidGeometry(solid, extrudePrismGeometry(pts, prism));
+  /**
+   * 点选边线 → 宿主圆角列表用的规格。方管统一以「内角半径」为参数（默认 1）：
+   * 内角边 = 该值；外角边 = 该值 + 壁厚（转角壁厚均匀）。
+   */
+  private filletSpecForPick(
+    host: FeatureRecord,
+    cornerIndex: number,
+    radius: number,
+  ): { cornerIndex: number; radius: number } | { error: string } {
+    const innerBase = host.contourInner;
+    const outerCount = host.contourBase?.length ?? 0;
+    if (!(radius > 0)) return { error: "圆角半径不合法" };
+    if (innerBase && cornerIndex >= outerCount) {
+      return { cornerIndex: cornerIndex - outerCount, radius };
+    }
+    if (innerBase) {
+      return { cornerIndex, radius: radius + (host.wall ?? 0) };
+    }
+    return { cornerIndex, radius };
   }
 
-  /** 倒圆角预览：绿色半透明显示加圆角后的棱柱 */
+  /** 圆角记录的 cornerIndex → 宿主圆角列表里的外角序号（方管内腔边减去外角数偏移） */
+  private outerCornerIndexOf(host: FeatureRecord, cornerIndex: number | undefined): number {
+    if (cornerIndex === undefined) return -1;
+    const outerCount = host.contourBase?.length ?? 0;
+    return host.contourInner && cornerIndex >= outerCount ? cornerIndex - outerCount : cornerIndex;
+  }
+
+  /**
+   * 宿主特征按「棱柱参数 + 圆角列表」构建几何。
+   * 方管（contourInner 非空）：内角圆角自动 = 外角半径 − 壁厚，放不下则该内角保持直角。
+   */
+  private hostPrismGeometry(
+    host: FeatureRecord,
+    filletsOverride?: FilletSpec[],
+  ): { geo: THREE.BufferGeometry } | { error: string } {
+    const fillets = filletsOverride ?? host.fillets ?? [];
+    const rounded = roundedContour(host.contourBase!, fillets);
+    if ("error" in rounded) return { error: rounded.error };
+    let inner: THREE.Vector2[] | null = null;
+    if (host.contourInner && host.contourInner.length >= 3) {
+      const innerRounded = roundedContour(
+        host.contourInner,
+        innerFilletsOf(fillets, host.wall ?? 0, host.contourBase!.length),
+      );
+      if ("error" in innerRounded) return { error: innerRounded.error };
+      inner = innerRounded.pts;
+    }
+    return { geo: extrudePrismGeometry(rounded.pts, host.prism!, inner) };
+  }
+
+  /** 按宿主当前的棱柱参数 + 圆角列表重建实体几何（撤销/删除圆角时用） */
+  private rebuildPrismSolid(host: FeatureRecord) {
+    const built = this.hostPrismGeometry(host);
+    this.applySolidGeometry(host.solid, "geo" in built ? built.geo : extrudePrismGeometry(host.contourBase!, host.prism!));
+  }
+
+  /** 倒圆角预览：绿色半透明显示加圆角后的宿主几何 */
   private rebuildFilletPreview() {
     this.removePreview();
     const ctx = this.edgeCtx;
     if (!ctx || ctx.picked == null || !ctx.host.prism || !ctx.host.contourBase) return;
     const edge = ctx.edges[ctx.picked];
-    const fillets = nextFilletsOf(ctx.host, edge.cornerIndex, this.filletRadius);
-    const rounded = roundedContour(ctx.host.contourBase, fillets);
-    if ("error" in rounded) {
-      this.msg(rounded.error);
+    const spec = this.filletSpecForPick(ctx.host, edge.cornerIndex, this.filletRadius);
+    if ("error" in spec) {
+      this.msg(spec.error);
+      return;
+    }
+    const fillets = nextFilletsOf(ctx.host, spec.cornerIndex, spec.radius);
+    const built = this.hostPrismGeometry(ctx.host, fillets);
+    if ("error" in built) {
+      this.msg(built.error);
       return;
     }
     const mesh = new THREE.Mesh(
-      extrudePrismGeometry(rounded.pts, ctx.host.prism),
+      built.geo,
       new THREE.MeshStandardMaterial({
         color: COLOR_PREVIEW,
         transparent: true,
@@ -1189,7 +1360,7 @@ export class Feudal3dEngine {
     this.scene.add(mesh);
   }
 
-  /** 选中面的边界边中、平行于拉伸方向的侧边（映射到轮廓角点序号） */
+  /** 选中面的边界边中、平行于拉伸方向的侧边（映射到轮廓角点序号；内腔边 = 外角数 + 内角序号） */
   private verticalEdgesOfFace(
     solid: Solid,
     faceId: number,
@@ -1197,6 +1368,7 @@ export class Feudal3dEngine {
   ): { a: THREE.Vector3; b: THREE.Vector3; cornerIndex: number }[] {
     const prism = host.prism;
     const base = host.contourBase;
+    const inner = host.contourInner;
     if (!prism || !base) return [];
     const out: { a: THREE.Vector3; b: THREE.Vector3; cornerIndex: number }[] = [];
     for (const [a, b] of this.faceBoundaryEdges(solid, faceId)) {
@@ -1213,6 +1385,14 @@ export class Feudal3dEngine {
         if (Math.hypot(base[k].x - u, base[k].y - v) < 1.0) {
           ci = k;
           break;
+        }
+      }
+      if (ci < 0 && inner) {
+        for (let k = 0; k < inner.length; k++) {
+          if (Math.hypot(inner[k].x - u, inner[k].y - v) < 1.0) {
+            ci = base.length + k;
+            break;
+          }
         }
       }
       if (ci >= 0) out.push({ a: a.clone(), b: b.clone(), cornerIndex: ci });
@@ -1496,6 +1676,14 @@ export class Feudal3dEngine {
         const p = f.sketchPrim;
         if (p && p.kind === "rect") {
           info.sketch = { kind: "rect", center: [r1(p.cx), r1(p.cy)], width: r1(p.w), height: r1(p.h) };
+        } else if (p && p.kind === "tube") {
+          info.sketch = {
+            kind: "tube",
+            center: [r1(p.cx), r1(p.cy)],
+            width: r1(p.w),
+            height: r1(p.h),
+            wall: r1(p.wall),
+          };
         } else if (p && p.kind === "circle") {
           info.sketch = { kind: "circle", center: [r1(p.cx), r1(p.cy)], diameter: r1(p.r * 2) };
         } else if (f.sketchPolygon) {
@@ -1534,7 +1722,7 @@ export class Feudal3dEngine {
       "// 换算: 平面内(u,v) → 世界 = o + u*ax + v*(n×ax)；outward=true 沿 n 拉伸，false 沿 -n",
     );
     lines.push(
-      "// 语法: f<N> = box(size,pos) | extrudeRect(host,o,n,ax,cx,cy,w,h,depth,outward) | extrudeCircle(...,dia,...) | extrudePolygon(...,pts,...) | fillet(host,corner,r)（导出 SolidWorks 时按角点坐标生成圆角特征）",
+      "// 语法: f<N> = box(size,pos) | extrudeRect(host,o,n,ax,cx,cy,w,h,depth,outward) | extrudeTube(...,w,h,wall,...) | extrudeCircle(...,dia,...) | extrudePolygon(...,pts,...) | fillet(host,corner,r)（导出 SolidWorks 时按角点坐标生成圆角特征；方管圆角以 R内 为参数默认 R1，外角 = R内 + 壁厚）",
     );
     lines.push(
       features.length > 0
@@ -1569,6 +1757,8 @@ export class Feudal3dEngine {
       let call: string;
       if (sk && sk.kind === "rect") {
         call = `extrudeRect(${planeArgs}, cx=${sk.center[0]}, cy=${sk.center[1]}, w=${sk.width}, h=${sk.height}, ${depthArg})`;
+      } else if (sk && sk.kind === "tube") {
+        call = `extrudeTube(${planeArgs}, cx=${sk.center[0]}, cy=${sk.center[1]}, w=${sk.width}, h=${sk.height}, wall=${sk.wall}, ${depthArg})`;
       } else if (sk && sk.kind === "circle") {
         call = `extrudeCircle(${planeArgs}, cx=${sk.center[0]}, cy=${sk.center[1]}, dia=${sk.diameter}, ${depthArg})`;
       } else if (sk && sk.kind === "polygon") {
@@ -1651,12 +1841,12 @@ export class Feudal3dEngine {
     return host?.id ?? null;
   }
 
-  /** 按特征的棱柱参数 + 圆角列表重建几何，并刷新共享该实体的所有特征包围盒；失败返回错误信息 */
+  /** 重建宿主实体几何（改特征参数/圆角后用），失败返回错误信息 */
   private rebuildHostWithFillets(f: FeatureRecord): string | null {
     if (!f.prism || !f.contourBase) return "该特征缺少构建参数";
-    const rounded = roundedContour(f.contourBase, f.fillets ?? []);
-    if ("error" in rounded) return rounded.error;
-    this.applySolidGeometry(f.solid, extrudePrismGeometry(rounded.pts, f.prism));
+    const built = this.hostPrismGeometry(f);
+    if ("error" in built) return built.error;
+    this.applySolidGeometry(f.solid, built.geo);
     for (const g of this.features) if (g.solid === f.solid) g.bbox = this.solidBBox(f.solid);
     return null;
   }
@@ -1740,6 +1930,20 @@ export class Feudal3dEngine {
     });
   }
 
+  /** 修改方管草图拉伸（中心 + 宽高 + 壁厚），圆角按角点序号保留 */
+  setExtrudeTubeSketch(id: number, cx: number, cy: number, w: number, h: number, wall: number) {
+    const p = this.findFeature(id)?.sketchPrim;
+    const cur = p && p.kind === "tube" ? p : null;
+    this.setExtrudeSketchPrim(id, {
+      kind: "tube",
+      cx: clampCoord(numOr(cx, cur?.cx)),
+      cy: clampCoord(numOr(cy, cur?.cy)),
+      w: clampSize(numOr(w, cur?.w)),
+      h: clampSize(numOr(h, cur?.h)),
+      wall: clampSize(numOr(wall, cur?.wall)),
+    });
+  }
+
   /** 修改圆形草图拉伸的轮廓（中心 + 直径） */
   setExtrudeCircleSketch(id: number, cx: number, cy: number, dia: number) {
     const p = this.findFeature(id)?.sketchPrim;
@@ -1752,6 +1956,15 @@ export class Feudal3dEngine {
     });
   }
 
+  /** 按字段名修改矩形/方管草图拉伸的单个尺寸（特征标注编辑路由用） */
+  private setExtrudeSketchValue(id: number, value: number, field: "cx" | "cy" | "w" | "h" | "wall") {
+    const f = this.findFeature(id);
+    const p = f?.sketchPrim;
+    if (!f || !p || (p.kind !== "rect" && p.kind !== "tube")) return;
+    const v = field === "cx" || field === "cy" ? clampCoord(value) : clampSize(value);
+    this.setExtrudeSketchPrim(id, { ...p, [field]: v });
+  }
+
   private setExtrudeSketchPrim(id: number, prim: SketchPrim) {
     if (!this.canEditFeature()) return;
     const f = this.findFeature(id);
@@ -1761,21 +1974,39 @@ export class Feudal3dEngine {
       return;
     }
     if (prim.kind !== f.sketchPrim.kind) return;
-    const rounded = roundedContour(primPoints(prim), f.fillets ?? []);
+    if (prim.kind === "tube" && (prim.w - 2 * prim.wall < 1 || prim.h - 2 * prim.wall < 1)) {
+      this.msg("壁厚太大：内腔两边至少留 1mm");
+      return;
+    }
+    const fillets = f.fillets ?? [];
+    const rounded = roundedContour(primPoints(prim), fillets);
     if ("error" in rounded) {
       this.msg(rounded.error);
       return;
     }
+    const innerBase = primInnerPoints(prim);
+    if (innerBase) {
+      const innerRounded = roundedContour(
+        innerBase,
+        innerFilletsOf(fillets, prim.kind === "tube" ? prim.wall : 0, primPoints(prim).length),
+      );
+      if ("error" in innerRounded) {
+        this.msg(innerRounded.error);
+        return;
+      }
+    }
     if (this.hover?.solid === f.solid) this.hover = null;
     f.sketchPrim = prim;
     f.contourBase = primPoints(prim);
+    f.contourInner = innerBase;
+    if (prim.kind === "tube") f.wall = prim.wall;
     this.rebuildHostWithFillets(f);
     this.featureVersion++;
     this.updateDims();
     this.emit();
   }
 
-  /** 修改圆角特征半径：更新宿主圆角列表并重建宿主几何 */
+  /** 修改圆角特征半径：更新宿主圆角列表并重建宿主几何（内腔边半径按 外角 = R + 壁厚 换算） */
   setFilletFeatureRadius(id: number, radius: number) {
     if (!this.canEditFeature()) return;
     const f = this.findFeature(id);
@@ -1784,10 +2015,16 @@ export class Feudal3dEngine {
     if (!host || !host.prism || !host.contourBase) return;
     const r = THREE.MathUtils.clamp(numOr(radius, f.radius), 0.2, 1000);
     if ((f.radius ?? -1) === r) return;
+    const spec = this.filletSpecForPick(host, f.cornerIndex, r);
+    if ("error" in spec) {
+      this.msg(spec.error);
+      return;
+    }
+    const outerCi = this.outerCornerIndexOf(host, f.cornerIndex);
     const fillets = (host.fillets ?? []).map((x) =>
-      x.cornerIndex === f.cornerIndex ? { cornerIndex: x.cornerIndex, radius: r } : x,
+      x.cornerIndex === outerCi ? { cornerIndex: outerCi, radius: spec.radius } : x,
     );
-    const rounded = roundedContour(host.contourBase, fillets);
+    const rounded = this.hostPrismGeometry(host, fillets);
     if ("error" in rounded) {
       this.msg(rounded.error);
       return;
@@ -1795,11 +2032,34 @@ export class Feudal3dEngine {
     if (this.hover?.solid === host.solid) this.hover = null;
     host.fillets = fillets;
     f.radius = r;
-    this.applySolidGeometry(host.solid, extrudePrismGeometry(rounded.pts, host.prism));
+    this.applySolidGeometry(host.solid, rounded.geo);
     for (const g of this.features) if (g.solid === host.solid) g.bbox = this.solidBBox(host.solid);
     this.featureVersion++;
     this.updateDims();
     this.emit();
+  }
+
+  /** 重命名特征：同步更新引用旧名字的草图宿主名（fillet 按 hostId 引用，无需处理） */
+  renameFeature(id: number, name: string) {
+    if (!this.canEditFeature()) return false;
+    const f = this.findFeature(id);
+    if (!f) return false;
+    const next = name.trim();
+    if (!next) {
+      this.msg("特征名不能为空");
+      return false;
+    }
+    if (next === f.name) return true;
+    const old = f.name;
+    f.name = next;
+    for (const g of this.features) {
+      if (g.sketchOn?.hostName === old) g.sketchOn.hostName = next;
+    }
+    this.featureVersion++;
+    this.msg(`已重命名：${old} → ${next}`);
+    appendFeudal3dLog("info", `重命名 ${old} → ${next}`, "特征树、代码视图与导出 SolidWorks 已同步使用新名称");
+    this.emit();
+    return true;
   }
 
   /**
@@ -1816,12 +2076,14 @@ export class Feudal3dEngine {
       const host = this.features.find((h) => h.id === f.hostId);
       if (host && host.prism && host.contourBase) {
         if (this.hover?.solid === host.solid) this.hover = null;
-        host.fillets = (host.fillets ?? []).filter((x) => x.cornerIndex !== f.cornerIndex);
-        this.rebuildPrismSolid(host.solid, host.prism, host.contourBase, host.fillets);
+        const outerCi = this.outerCornerIndexOf(host, f.cornerIndex);
+        host.fillets = (host.fillets ?? []).filter((x) => x.cornerIndex !== outerCi);
+        this.rebuildPrismSolid(host);
         for (const g of this.features) if (g.solid === host.solid) g.bbox = this.solidBBox(host.solid);
       }
       this.features.splice(this.features.indexOf(f), 1);
       this.msg(`已删除 ${f.name}`);
+      appendFeudal3dLog("info", `删除 ${f.name}`, `宿主 ${host?.name ?? ""} 按剩余圆角重建`);
     } else {
       const solid = f.solid;
       this.features = this.features.filter(
@@ -1834,6 +2096,7 @@ export class Feudal3dEngine {
       this.scene.remove(solid.mesh);
       this.disposeSolid(solid);
       this.msg(`已删除 ${f.name}（画在它上面的特征保留）`);
+      appendFeudal3dLog("info", `删除 ${f.name}`, "其上的圆角一并删除，画在它上面的特征保留");
     }
     this.refreshFeatureHighlight();
     this.updateDims();
@@ -1957,7 +2220,9 @@ export class Feudal3dEngine {
         ? "矩形：在面上按住拖动画出矩形，松开生成宽/高与距面左下角位置标注（点击可改）"
         : tool === "circle"
           ? "圆形：按住从圆心拖出半径，松开生成直径与圆心距面左下角位置标注（点击可改）"
-          : "自由绘制：拖动一笔画出轮廓，或点按逐个添加角点",
+          : tool === "tube"
+            ? "方管：按住拖出外框，壁厚在底栏设置；生成即带内外圆角（内角默认 R1，外角自动 R内+壁厚），可在倒圆角面板修改"
+            : "自由绘制：拖动一笔画出轮廓，或点按逐个添加角点",
     );
     this.emit();
   }
@@ -1975,9 +2240,10 @@ export class Feudal3dEngine {
     const fr = this.sketchFaceRect;
     let value: number;
     let isPosDim = false;
-    if (prim.kind === "rect") {
+    if (prim.kind === "rect" || prim.kind === "tube") {
       if (id === "rect-w") value = prim.w;
       else if (id === "rect-h") value = prim.h;
+      else if (id === "tube-wall" && prim.kind === "tube") value = prim.wall;
       else if (id === "rect-px" && fr) {
         isPosDim = true;
         value = prim.cx - prim.w / 2 - fr.minU;
@@ -2014,9 +2280,10 @@ export class Feudal3dEngine {
       const p = f.sketchPrim;
       if (id === "feat-ex-depth") {
         value = f.depth ?? DIM_MIN;
-      } else if (p && p.kind === "rect") {
+      } else if (p && (p.kind === "rect" || p.kind === "tube")) {
         if (id === "feat-ex-w") value = p.w;
         else if (id === "feat-ex-h") value = p.h;
+        else if (id === "feat-ex-wall" && p.kind === "tube") value = p.wall;
         else if (id === "feat-ex-cx") {
           isPosDim = true;
           value = p.cx;
@@ -2095,9 +2362,11 @@ export class Feudal3dEngine {
     const prim = this.prim;
     const fr = this.sketchFaceRect;
     if (!prim) return;
-    if (prim.kind === "rect") {
+    if (prim.kind === "rect" || prim.kind === "tube") {
       if (id === "rect-w") prim.w = THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX);
       else if (id === "rect-h") prim.h = THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX);
+      else if (id === "tube-wall" && prim.kind === "tube")
+        prim.wall = clampSize(value);
       else if (id === "rect-px" && fr)
         prim.cx = fr.minU + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX) + prim.w / 2;
       else if (id === "rect-py" && fr)
@@ -2129,11 +2398,12 @@ export class Feudal3dEngine {
       const p = f.sketchPrim;
       if (id === "feat-ex-depth") {
         this.setExtrudeDepth(f.id, value);
-      } else if (p && p.kind === "rect") {
-        if (id === "feat-ex-w") this.setExtrudeRectSketch(f.id, p.cx, p.cy, value, p.h);
-        else if (id === "feat-ex-h") this.setExtrudeRectSketch(f.id, p.cx, p.cy, p.w, value);
-        else if (id === "feat-ex-cx") this.setExtrudeRectSketch(f.id, value, p.cy, p.w, p.h);
-        else if (id === "feat-ex-cy") this.setExtrudeRectSketch(f.id, p.cx, value, p.w, p.h);
+      } else if (p && (p.kind === "rect" || p.kind === "tube")) {
+        if (id === "feat-ex-w") this.setExtrudeSketchValue(f.id, value, "w");
+        else if (id === "feat-ex-h") this.setExtrudeSketchValue(f.id, value, "h");
+        else if (id === "feat-ex-cx") this.setExtrudeSketchValue(f.id, value, "cx");
+        else if (id === "feat-ex-cy") this.setExtrudeSketchValue(f.id, value, "cy");
+        else if (id === "feat-ex-wall") this.setExtrudeSketchValue(f.id, value, "wall");
       } else if (p && p.kind === "circle") {
         if (id === "feat-ex-dia") this.setExtrudeCircleSketch(f.id, p.cx, p.cy, value);
         else if (id === "feat-ex-cx") this.setExtrudeCircleSketch(f.id, value, p.cy, p.r * 2);
@@ -2185,7 +2455,7 @@ export class Feudal3dEngine {
     this.dimGroup.visible = show;
     this.dimsActive = show;
     if (!show || !this.prim) return;
-    if (this.prim.kind === "rect") {
+    if (this.prim.kind === "rect" || this.prim.kind === "tube") {
       const { cx, cy, w, h } = this.prim;
       const x0 = cx - w / 2;
       const x1 = cx + w / 2;
@@ -2231,6 +2501,14 @@ export class Feudal3dEngine {
           new THREE.Vector2(x1 + 2 * DIM_OFFSET, (fr.minV + y0) / 2),
           `距下 ${fmtDim(y0 - fr.minV)}`,
           "rect-py",
+        );
+      }
+      if (this.prim.kind === "tube") {
+        // 壁厚标注：落在底边壁厚带中点，点击可改
+        this.addDimLabel(
+          this.dimWorld(new THREE.Vector2(cx, y0 + this.prim.wall / 2)),
+          `壁 ${fmtDim(this.prim.wall)}`,
+          "tube-wall",
         );
       }
     } else {
@@ -2415,7 +2693,7 @@ export class Feudal3dEngine {
         this.addWorldLinearDim(top, bottom, outOffset(corner, c), `深 ${fmtDim(depth)}`, "feat-ex-depth");
       };
       const p = f.sketchPrim;
-      if (p && p.kind === "rect") {
+      if (p && (p.kind === "rect" || p.kind === "tube")) {
         const { x0, y0, x1, y1, cx, cy } = this.contourBounds(cb);
         const c = { cx, cy };
         this.addLinearDim(
@@ -2454,6 +2732,13 @@ export class Feudal3dEngine {
           `中心V ${fmtDim(cy)}`,
           "feat-ex-cy",
         );
+        if (p.kind === "tube") {
+          this.addDimLabel(
+            this.dimWorld(new THREE.Vector2(cx, y0 + p.wall / 2)),
+            `壁 ${fmtDim(p.wall)}`,
+            "feat-ex-wall",
+          );
+        }
         depthDim(new THREE.Vector2(x1, y1), c);
         return;
       }
@@ -2501,7 +2786,12 @@ export class Feudal3dEngine {
     if (f.type === "fillet" && f.cornerIndex !== undefined) {
       const host = this.features.find((h) => h.id === f.hostId);
       if (!host || !host.contourBase || !host.prism) return;
-      const uv = host.contourBase[f.cornerIndex];
+      // 内腔边圆角（cornerIndex ≥ 外角数）锚到内轮廓角点
+      const outerCount = host.contourBase.length;
+      const uv =
+        host.contourInner && f.cornerIndex >= outerCount
+          ? host.contourInner[f.cornerIndex - outerCount]
+          : host.contourBase[f.cornerIndex];
       if (!uv) return;
       const pos = this.dimWorld(uv).add(outOffset(uv, this.contourBounds(host.contourBase)).multiplyScalar(1.4));
       this.addDimLabel(pos, `R ${fmtDim(f.radius ?? 0)}`, "feat-fl-r");
@@ -2608,6 +2898,8 @@ export class Feudal3dEngine {
     this.removePreview();
     if (!this.sketch || this.contour.length < 3) return;
     const shape = new THREE.Shape(this.contour.map((v) => v.clone()));
+    const inner = this.prim ? primInnerPoints(this.prim) : null;
+    if (inner && inner.length >= 3) shape.holes.push(new THREE.Path(inner.map((v) => v.clone())));
     const geo = new THREE.ExtrudeGeometry(shape, { depth: this.depth, bevelEnabled: false });
     const zAxis = this.sketch.normal.clone().multiplyScalar(this.dir);
     geo.applyMatrix4(
@@ -2641,6 +2933,7 @@ export class Feudal3dEngine {
   private updateSketchObjects() {
     const show = (this.mode === "sketch" || this.mode === "extrude") && this.sketch !== null;
     this.sketchLine.visible = show;
+    this.sketchInnerLine.visible = false;
     this.sketchVertexPts.visible = show && this.prim === null;
     if (!show || !this.sketch) return;
     const linePts = this.contour.map((v) => this.planeToWorld(v));
@@ -2651,6 +2944,15 @@ export class Feudal3dEngine {
     if (closed && linePts.length >= 3) linePts.push(linePts[0].clone());
     this.sketchLine.geometry.dispose();
     this.sketchLine.geometry = new THREE.BufferGeometry().setFromPoints(linePts);
+    // 方管：内腔轮廓一并显示（拉伸成孔）
+    const inner = this.prim ? primInnerPoints(this.prim) : null;
+    if (inner && inner.length >= 3) {
+      const innerPts = inner.map((v) => this.planeToWorld(v));
+      innerPts.push(innerPts[0].clone());
+      this.sketchInnerLine.geometry.dispose();
+      this.sketchInnerLine.geometry = new THREE.BufferGeometry().setFromPoints(innerPts);
+      this.sketchInnerLine.visible = true;
+    }
     // 顶点圆点只给自由绘制用（矩形/圆形有尺寸标注，不需要顶点）
     const vtx = this.prim ? [] : this.polygon.map((v) => this.planeToWorld(v));
     this.sketchVertexPts.geometry.dispose();
@@ -2760,14 +3062,13 @@ export class Feudal3dEngine {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.camAnim = null;
 
-    if (this.pointers.size === 2 && this.mode !== "sketch") {
-      // 进入双指手势（缩放 + 平移）
-      const [p1, p2] = [...this.pointers.values()];
+    if (this.pointers.size >= 2 && this.mode !== "sketch") {
+      // 进入双指手势（缩放 + 平移）；取最近两个指针，残留的幽灵指针不影响
+      const [p1, p2] = [...this.pointers.values()].slice(-2);
       this.pinch = {
         fingerDist: Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1,
         midX: (p1.x + p2.x) / 2,
         midY: (p1.y + p2.y) / 2,
-        camDist: this.cam.dist,
       };
       this.dragInfo = null;
       this.pendingTap = null;
@@ -2802,14 +3103,24 @@ export class Feudal3dEngine {
     }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    if (this.pinch && this.pointers.size >= 2) {
-      const [p1, p2] = [...this.pointers.values()];
+    if (this.pointers.size >= 2 && this.mode !== "sketch") {
+      const [p1, p2] = [...this.pointers.values()].slice(-2);
       const fingerDist = Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1;
       const midX = (p1.x + p2.x) / 2;
       const midY = (p1.y + p2.y) / 2;
+      if (!this.pinch) {
+        // 自愈：手势中途 pinch 丢失（如漏掉 pointerup 的残留指针干扰）时重建基准
+        this.pinch = { fingerDist, midX, midY };
+        this.dragInfo = null;
+        this.pendingTap = null;
+        this.camAnim = null;
+        return;
+      }
+      // 缩放按每步指距比累积（基准是当前 dist，不能用手势开始时的 dist，
+      // 否则每个 move 事件只反映本步的微小比值、互相覆盖，缩放几乎不动）
       this.cam.dist = THREE.MathUtils.clamp(
-        (this.pinch.camDist * this.pinch.fingerDist) / fingerDist,
-        DIST_MIN,
+        this.cam.dist * Math.pow(this.pinch.fingerDist / fingerDist, PINCH_ZOOM_GAIN),
+        this.minDist(),
         DIST_MAX,
       );
       this.panBy(midX - this.pinch.midX, midY - this.pinch.midY);
@@ -2821,17 +3132,18 @@ export class Feudal3dEngine {
 
     if (this.mode === "sketch") {
       if (this.primDrag) {
-        // 矩形/圆形拖拽预览：实时更新图元与尺寸标注
+        // 矩形/方管/圆形拖拽预览：实时更新图元与尺寸标注
         const p = this.sketchPointAt(e);
         if (p) {
-          if (this.tool === "rect") {
-            this.prim = {
-              kind: "rect",
+          if (this.tool === "rect" || this.tool === "tube") {
+            const base = {
               cx: (this.primDrag.ax + p.x) / 2,
               cy: (this.primDrag.ay + p.y) / 2,
               w: Math.abs(p.x - this.primDrag.ax),
               h: Math.abs(p.y - this.primDrag.ay),
             };
+            this.prim =
+              this.tool === "rect" ? { kind: "rect", ...base } : { kind: "tube", ...base, wall: this.tubeWall };
           } else {
             this.prim = {
               kind: "circle",
@@ -3048,13 +3360,13 @@ export class Feudal3dEngine {
     this.emit();
   }
 
-  /** 矩形/圆形拖拽收笔：太小的丢弃，合法的保留图元并自动进入拉伸预览 */
+  /** 矩形/方管/圆形拖拽收笔：太小的丢弃，合法的保留图元并自动进入拉伸预览 */
   private commitPrimDrag() {
     this.primDrag = null;
     const prim = this.prim;
     if (!prim) return;
     const valid =
-      prim.kind === "rect" ? prim.w >= 2 && prim.h >= 2 : prim.r >= 1;
+      prim.kind === "circle" ? prim.r >= 1 : prim.w >= 2 && prim.h >= 2;
     if (!valid) {
       this.prim = null;
       this.updateDims();
@@ -3165,6 +3477,7 @@ export class Feudal3dEngine {
       primKind: this.prim ? this.prim.kind : "none",
       depth: this.depth,
       dir: this.dir,
+      tubeWall: this.tubeWall,
       solidCount: this.solids.length,
       filletRadius: this.filletRadius,
       edgeFilletPicked: this.edgeCtx?.picked != null,

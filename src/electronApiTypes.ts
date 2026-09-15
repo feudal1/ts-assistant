@@ -632,6 +632,18 @@ export type YesterdayReviewCollectResult = {
   }>;
 };
 
+/** t-startup.log（t.ps1 一体化启动脚本输出）的读取结果 */
+export type TStartupLogReadResult = {
+  /** 文件不存在时为 false（从未隐藏启动过 t.ps1） */
+  exists: boolean;
+  /** 按 BOM 自适应解码后的全文（UTF-16LE / UTF-8） */
+  content: string;
+  /** 最后写入时间（ms）；不存在时为 0 */
+  mtimeMs: number;
+  /** 文件字节数；不存在时为 0 */
+  size: number;
+};
+
 /** 预加载脚本通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronApi {
   readTextFile: (filePath: string) => Promise<string>;
@@ -640,6 +652,10 @@ export interface ElectronApi {
   writeTextFile: (filePath: string, content: string) => Promise<void>;
   readPluginLogs: () => Promise<unknown[]>;
   clearPluginLogs: () => Promise<void>;
+  /** 读取 t.ps1 启动日志 t-startup.log（独立于 SW 插件日志） */
+  readTStartupLog: () => Promise<TStartupLogReadResult>;
+  /** 清空 t-startup.log；t.ps1 仍在运行握着句柄时可能失败 */
+  clearTStartupLog: () => Promise<{ ok: boolean; error?: string }>;
   /** Base64 编码的文件内容（不含 data: 前缀） */
   writeBinaryFile: (filePath: string, base64Content: string) => Promise<void>;
   pathExists: (filePath: string) => Promise<boolean>;
