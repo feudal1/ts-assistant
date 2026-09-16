@@ -1,3 +1,6 @@
+import {groupCadFaces,type CadSurface} from "./feudal3dFaces";
+import {bodyGeometry, type NativeBody,type NativeOperation} from "./feudal3dNative";
+import type {Feudal3dBodyPick} from "./Feudal3dBodyEditor";
 import * as THREE from "three";
 import { appendFeudal3dLog } from "./feudal3dLog";
 
@@ -23,6 +26,7 @@ export type Feudal3dState = {
   mode: Feudal3dMode;
   /** 是否选中了一个面 */
   hasSelection: boolean;
+  selectedSurface?:CadSurface["kind"];
   /** 草图多边形顶点数 */
   sketchPoints: number;
   /** 当前草图工具 */
@@ -58,6 +62,7 @@ type Solid = {
   mesh: THREE.Mesh;
   /** 三角形索引 → 面 id（同一平面上的三角形归为一个“面”） */
   triFace: Int32Array;
+  surfaces?:Map<number,CadSurface>;
   /** 面 id → 三角形索引列表 */
   faceTris: Map<number, number[]>;
   /** 包围盒中心（世界坐标），用于判断面法线是否朝外 */
@@ -392,44 +397,6 @@ const DIST_MAX = 4000;
 const PINCH_ZOOM_GAIN = 1.8; // 双指缩放灵敏度：按指距比的该次幂放大（1 为严格 1:1，手感偏弱）
 
 /** 三角形按「法线 + 平面偏距」聚类成可拾取的平面片 */
-function groupPlanarFaces(geo: THREE.BufferGeometry): {
-  triFace: Int32Array;
-  faceTris: Map<number, number[]>;
-} {
-  const pos = geo.getAttribute("position");
-  const triCount = Math.floor(pos.count / 3);
-  const triFace = new Int32Array(triCount);
-  const faceTris = new Map<number, number[]>();
-  const keyToFace = new Map<string, number>();
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
-  const ab = new THREE.Vector3();
-  const ac = new THREE.Vector3();
-  const n = new THREE.Vector3();
-  let nextFace = 0;
-  for (let t = 0; t < triCount; t++) {
-    a.fromBufferAttribute(pos, t * 3);
-    b.fromBufferAttribute(pos, t * 3 + 1);
-    c.fromBufferAttribute(pos, t * 3 + 2);
-    ab.subVectors(b, a);
-    ac.subVectors(c, a);
-    n.crossVectors(ab, ac).normalize();
-    if (!Number.isFinite(n.x) || n.lengthSq() < 0.5) n.set(0, 1, 0);
-    const d = n.dot(a);
-    const key = `${n.x.toFixed(3)},${n.y.toFixed(3)},${n.z.toFixed(3)}|${d.toFixed(1)}`;
-    let f = keyToFace.get(key);
-    if (f === undefined) {
-      f = nextFace++;
-      keyToFace.set(key, f);
-      faceTris.set(f, []);
-    }
-    triFace[t] = f;
-    faceTris.get(f)!.push(t);
-  }
-  return { triFace, faceTris };
-}
-
 /** Ramer–Douglas–Peucker 折线简化（首尾点保留） */
 function simplifyPolyline(pts: THREE.Vector2[], eps: number): THREE.Vector2[] {
   if (pts.length <= 2) return pts.slice();
@@ -485,6 +452,50 @@ function wrapPi(angle: number): number {
 }
 
 export class Feudal3dEngine {
+  private nativeGroup: THREE.Group | null = null;
+  private nativeSolids:Solid[]=[];
+  private nativeBodies:NativeBody[]=[];
+  private nativeTarget:number|null=null;
+  private nativeEditing:string|null=null;
+  private nativeInnerLoops:number[][][]=[];
+  editNativeSelectedFeature(){
+    const selected=this.selected,i=selected?.solid.mesh.userData.bodyIndex;if(!selected||typeof i!=="number")return;
+    const b=this.nativeBodies[i],tri=selected.solid.faceTris.get(selected.faceId)?.[0];
+    if(tri===undefined)return;const p=selected.solid.mesh.geometry.getAttribute("position"),point=new THREE.Vector3();for(let k=0;k<3;k++)point.add(new THREE.Vector3().fromBufferAttribute(p,tri*3+k));point.multiplyScalar(1/3);
+    for(const op of [...(b.operations??[])].reverse()){
+      if(!op.profile)continue;const g=bodyGeometry({type:"extrusion",name:op.name,origin:op.origin,axis:op.axis,x:op.profile.x,y:op.profile.y,loops:op.profile.loops,depth:op.depth}),v=g.getAttribute("position"),idx=g.index;let matches=false;const t=new THREE.Triangle(),closest=new THREE.Vector3();
+      for(let j=0;j<(idx?.count??v.count);j+=3){t.a.fromBufferAttribute(v,idx?idx.getX(j):j);t.b.fromBufferAttribute(v,idx?idx.getX(j+1):j+1);t.c.fromBufferAttribute(v,idx?idx.getX(j+2):j+2);t.closestPointToPoint(point,closest);if(closest.distanceTo(point)<.02){matches=true;break;}}g.dispose();if(matches){this.editNativeFeature(i,op.id);return;}
+    }
+    this.editNativeFeature(i);
+  }
+
+  editNativeFeature(index:number,id?:string){
+    const b=this.nativeBodies[index],op=b?.operations?.find(o=>o.id===id);
+    if(!b||(!op?.profile&&b.type!=="extrusion")){this.msg("此导入体没有基础草图，请选面新建特征");return;}
+    this.backToSelectHard();this.nativeTarget=index;this.nativeEditing=op?.id??`base:${index}`;
+    const data=op?.profile?{origin:op.origin,x:op.profile.x,y:op.profile.y,axis:op.axis,loops:op.profile.loops,depth:op.depth}:b.type==="extrusion"?b:null;if(!data)return;
+    const origin=new THREE.Vector3().fromArray(data.origin),normal=new THREE.Vector3().fromArray(data.axis);this.sketch={origin,normal,xAxis:new THREE.Vector3().fromArray(data.x),yAxis:new THREE.Vector3().fromArray(data.y),plane:new THREE.Plane().setFromNormalAndCoplanarPoint(normal,origin)};
+    this.polygon=data.loops[0].map(p=>new THREE.Vector2(p[0],p[1]));this.nativeInnerLoops=op?.sketchPrim?[]:data.loops.slice(1).map(l=>l.map(p=>[...p]));this.prim=op?.sketchPrim?{...op.sketchPrim}:null;this.depth=data.depth;this.dir=1;this.mode="extrude";this.rebuildPreview();this.updateDims();this.updateSketchObjects();this.emit();
+  }
+
+  private nativePick: ((pick:Feudal3dBodyPick)=>void) | null = null;
+  private nativeCommit:((index:number,operation:NativeOperation)=>void)|null=null;
+  highlightNativeBody(index:number){this.clearSelection();const solid=this.nativeSolids[index];if(!solid)return;const faceId=solid.faceTris.keys().next().value;if(faceId!==undefined){this.selected={solid,faceId};this.repaint(solid);this.emit();}}
+  setNativeCommit(callback:((index:number,operation:NativeOperation)=>void)|null){this.nativeCommit=callback;}
+  showNativeBodies(bodies:NativeBody[],onPick:(pick:Feudal3dBodyPick)=>void,fit=false){
+    const geometries=bodies.map(b=>bodyGeometry(b));
+    this.backToSelectHard();this.hideNativeBodies();const group=new THREE.Group();this.nativeGroup=group;this.nativePick=onPick;this.nativeBodies=bodies;
+    geometries.forEach((g,i)=>{const solid=this.addSolid(g);this.solids.pop();solid.mesh.userData.bodyIndex=i;group.add(solid.mesh);this.nativeSolids.push(solid);});
+    for(const solid of this.solids)solid.mesh.visible=false;
+    this.scene.add(group);if(fit)this.fitView();this.emit();
+  }
+  hideNativeBodies(){
+    this.backToSelectHard();
+    if(this.nativeGroup){this.scene.remove(this.nativeGroup);for(const solid of this.nativeSolids)this.disposeSolid(solid);}
+    this.nativeGroup=null;this.nativePick=null;this.nativeSolids=[];for(const solid of this.solids)solid.mesh.visible=true;
+  }
+
+
   private host: HTMLElement;
   private onState: (s: Feudal3dState) => void;
   private renderer: THREE.WebGLRenderer;
@@ -740,7 +751,7 @@ export class Feudal3dEngine {
   /** 缩放下限：保持在模型包围球外。相机进到实体内部会因背面剔除什么都看不见 */
   private minDist(): number {
     const box = new THREE.Box3();
-    for (const s of this.solids) box.expandByObject(s.mesh);
+    if(this.nativeGroup)box.expandByObject(this.nativeGroup);else for (const s of this.solids) box.expandByObject(s.mesh);
     if (box.isEmpty()) return DIST_MIN;
     const radius = box.getSize(new THREE.Vector3()).length() / 2;
     return Math.max(DIST_MIN, radius * 1.15);
@@ -754,7 +765,7 @@ export class Feudal3dEngine {
   /** 适应窗口：保持当前视角，把模型整体适配到视口；模型为空时回到默认视角 */
   fitView() {
     const box = new THREE.Box3();
-    for (const s of this.solids) box.expandByObject(s.mesh);
+    if(this.nativeGroup)box.expandByObject(this.nativeGroup);else for (const s of this.solids) box.expandByObject(s.mesh);
     if (box.isEmpty()) {
       this.animateCamTo({ ...DEFAULT_CAM }, 350);
       return;
@@ -777,11 +788,12 @@ export class Feudal3dEngine {
   enterSketch() {
     if (this.mode !== "select") return;
     this.clearFeatureSelection();
+    this.nativeTarget=this.nativeGroup?this.selected?.solid.mesh.userData.bodyIndex??null:null;this.nativeEditing=null;this.nativeInnerLoops=[];
     let plane: SketchPlane | null = null;
     if (this.selected) {
       plane = this.sketchPlaneOf(this.selected.solid, this.selected.faceId);
       if (!plane) {
-        this.msg("该面无法作为草图面");
+        this.msg("这是完整曲面，请选择端部平面绘制草图");
         return;
       }
       // 记录宿主特征与所在面包围盒（供特征树“画在哪个特征的哪个面上”）
@@ -1019,6 +1031,12 @@ export class Feudal3dEngine {
           }
         }
       }
+    }
+    if(this.nativeGroup&&this.nativeCommit){
+      if(this.nativeTarget===null){this.msg("请在目标实体的面上绘制草图");return;}
+      const operation:NativeOperation={id:this.nativeEditing??crypto.randomUUID(),name:this.dir===1?"草图凸台":"草图切除",type:this.dir===1?"addSketch":"cutSketch",origin:this.sketch.origin.clone().addScaledVector(zAxis,-.01).toArray(),axis:zAxis.toArray(),depth:this.depth+.01,diameter:0,width:0,height:0,sketchPrim:this.prim?{...this.prim,cy:this.prim.cy*this.dir}:undefined,profile:{x:this.sketch.xAxis.toArray(),y:this.sketch.yAxis.clone().multiplyScalar(this.dir).toArray(),loops:[outerPts,...(innerPts?[innerPts]:[])].map(l=>l.map(p=>[p.x,p.y*this.dir]))}};
+      if(this.nativeEditing){operation.origin=this.sketch.origin.toArray();operation.depth=this.depth;operation.profile!.loops.push(...this.nativeInnerLoops);const prior=this.nativeBodies[this.nativeTarget].operations?.find(o=>o.id===this.nativeEditing);if(prior){operation.type=prior.type;operation.name=prior.name;}}
+      this.nativeCommit(this.nativeTarget,operation);this.backToSelectHard();this.emit();return;
     }
     const geo = extrudePrismGeometry(outerPts, prism, innerPts);
     const newSolid = this.addSolid(geo);
@@ -1666,7 +1684,8 @@ export class Feudal3dEngine {
   private applySolidGeometry(solid: Solid, geoInput: THREE.BufferGeometry) {
     // 统一转非索引：面聚类、顶点色、面拾取都按“每 3 个顶点一个三角形”处理
     const geo = geoInput.index ? geoInput.toNonIndexed() : geoInput;
-    const { triFace, faceTris } = groupPlanarFaces(geo);
+    const { triFace, faceTris,surfaces } = groupCadFaces(geo);
+    solid.surfaces=surfaces;
     const count = geo.getAttribute("position").count;
     const colors = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -2269,6 +2288,7 @@ export class Feudal3dEngine {
 
   /** 由选中面推出草图平面（面重心为原点、朝外法线、正交切向轴） */
   private sketchPlaneOf(solid: Solid, faceId: number): SketchPlane | null {
+    if(solid.surfaces?.get(faceId)?.kind!=="plane")return null;
     const tris = solid.faceTris.get(faceId);
     if (!tris || tris.length === 0) return null;
     const pos = solid.mesh.geometry.getAttribute("position");
@@ -3001,7 +3021,7 @@ export class Feudal3dEngine {
   private updateLabelsScreen() {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
-    const showPlanes = this.mode === "select";
+    const showPlanes = this.mode === "select" && !this.nativeGroup;
     for (const l of this.planeLabels) {
       l.el.style.display = showPlanes ? "block" : "none";
       if (!showPlanes) continue;
@@ -3022,6 +3042,7 @@ export class Feudal3dEngine {
     const shape = new THREE.Shape(this.contour.map((v) => v.clone()));
     const inner = this.prim ? primInnerPoints(this.prim) : null;
     if (inner && inner.length >= 3) shape.holes.push(new THREE.Path(inner.map((v) => v.clone())));
+    if(this.nativeGroup&&this.nativeEditing)for(const loop of this.nativeInnerLoops)shape.holes.push(new THREE.Path(loop.map(p=>new THREE.Vector2(p[0],p[1]))));
     const geo = new THREE.ExtrudeGeometry(shape, { depth: this.depth, bevelEnabled: false });
     const zAxis = this.sketch.normal.clone().multiplyScalar(this.dir);
     geo.applyMatrix4(
@@ -3133,7 +3154,7 @@ export class Feudal3dEngine {
   }
 
   private loop = () => {
-    const planesVisible = this.mode === "select";
+    const planesVisible = this.mode === "select" && !this.nativeGroup;
     for (const m of this.planeMeshes) {
       if (m.visible !== planesVisible) m.visible = planesVisible;
     }
@@ -3357,6 +3378,7 @@ export class Feudal3dEngine {
   };
 
   private updateHover(e: PointerEvent) {
+
     if (this.mode !== "select") {
       this.onPointerLeave();
       return;
@@ -3393,13 +3415,14 @@ export class Feudal3dEngine {
       | { d: number; kind: "face"; solid: Solid; faceId: number }
       | { d: number; kind: "plane"; idx: number }
       | null = null;
-    const solidHits = this.raycaster.intersectObjects(this.solids.map((s) => s.mesh), false);
+    const solidHits = this.raycaster.intersectObjects((this.nativeGroup?this.nativeSolids:this.solids).map((s) => s.mesh), false);
     const sHit = solidHits[0];
     if (sHit && sHit.faceIndex !== undefined && sHit.faceIndex !== null) {
-      const solid = this.solids.find((s) => s.mesh === sHit.object);
+      const solid = (this.nativeGroup?this.nativeSolids:this.solids).find((s) => s.mesh === sHit.object);
       const faceId = solid ? solid.triFace[sHit.faceIndex] : undefined;
       if (solid && faceId !== undefined) best = { d: sHit.distance, kind: "face", solid, faceId };
     }
+    if(this.nativeGroup)return best;
     const planeHits = this.raycaster.intersectObjects(this.planeMeshes, false);
     const pHit = planeHits[0];
     if (pHit) {
@@ -3445,6 +3468,8 @@ export class Feudal3dEngine {
   }
 
   private pickAt(e: { clientX: number; clientY: number }) {
+
+
     const target = this.pickNearest(e);
     const prev = this.selected;
     if (target?.kind === "plane") {
@@ -3475,6 +3500,8 @@ export class Feudal3dEngine {
       return;
     }
     this.selected = hit;
+    const surface=hit.solid.surfaces?.get(hit.faceId);if(surface?.kind==="cylinder")this.msg(`已选择完整圆柱面，直径 ${(surface.radius*2).toFixed(3)} mm`);else if(surface?.kind==="curved")this.msg("已选择完整曲面");
+    if(this.nativeGroup){const plane=this.sketchPlaneOf(hit.solid,hit.faceId);if(plane)this.nativePick?.({bodyIndex:hit.solid.mesh.userData.bodyIndex,point:plane.origin.toArray(),normal:plane.normal.toArray()});}
     if (prev) this.repaint(prev.solid);
     this.repaint(hit.solid);
     // 面选择与特征编辑互斥：选面时退出特征编辑
@@ -3594,13 +3621,14 @@ export class Feudal3dEngine {
     this.onState({
       mode: this.mode,
       hasSelection: this.selected !== null,
+      selectedSurface:this.selected?.solid.surfaces?.get(this.selected.faceId)?.kind,
       sketchPoints: this.contour.length,
       tool: this.tool,
       primKind: this.prim ? this.prim.kind : "none",
       depth: this.depth,
       dir: this.dir,
       tubeWall: this.tubeWall,
-      solidCount: this.solids.length,
+      solidCount: this.nativeGroup?this.nativeSolids.length:this.solids.length,
       filletRadius: this.filletRadius,
       edgeFilletPicked: this.edgeCtx?.picked != null,
       features: this.snapshotFeatures(),

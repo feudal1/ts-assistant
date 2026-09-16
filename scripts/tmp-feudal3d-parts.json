@@ -1,5 +1,41 @@
 {
-  "C:\\工作\\流水线全部打包\\流水线全部打包\\平链5X5X25.SLDPRT|默认": {
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\零件5.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-零件5.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-零件5.step",
+    "bodies": 1,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 3,
+    "minSize": 1
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\支撑杆1.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-支撑杆1.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-支撑杆1.step",
+    "bodies": 1,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 4,
+    "minSize": 1
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\挡边带-1.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-挡边带-1.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-挡边带-1.step",
+    "bodies": 1,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 6,
+    "minSize": 1
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\挡边带-2.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-挡边带-2.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-挡边带-2.step",
+    "bodies": 1,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 6,
+    "minSize": 1
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\平链5X5X25.SLDPRT|默认": {
     "path": "C:\\my_data\\feudal3d_models\\F3D-平链5X5X25.sldprt",
     "stepPath": "C:\\my_data\\feudal3d_models\\F3D-平链5X5X25.step",
     "bodies": 4,
@@ -8,7 +44,7 @@
     "features": 13,
     "minSize": 1
   },
-  "C:\\工作\\流水线全部打包\\流水线全部打包\\内六角平端紧定螺钉 GBT77 M5X5.SLDPRT|默认": {
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\内六角平端紧定螺钉 GBT77 M5X5.SLDPRT|默认": {
     "path": "C:\\my_data\\feudal3d_models\\F3D-内六角平端紧定螺钉-GBT77-M5X5.sldprt",
     "stepPath": "C:\\my_data\\feudal3d_models\\F3D-内六角平端紧定螺钉-GBT77-M5X5.step",
     "bodies": 1,
@@ -17,47 +53,121 @@
     "features": 1,
     "minSize": 1.5
   },
-  "C:\\工作\\流水线全部打包\\流水线全部打包\\斜滚筒08B-2-单头双塔滚面615头长64.5总长688.5.SLDPRT|默认": {
-    "path": "C:\\my_data\\feudal3d_models\\F3D-斜滚筒08B-2-单头双塔滚面615头长64.5总长688.5.sldprt",
-    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-斜滚筒08B-2-单头双塔滚面615头长64.5总长688.5.step",
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\无动力滚筒410总长428.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-无动力滚筒410总长428.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-无动力滚筒410总长428.step",
+    "bodies": 1,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 15,
+    "minSize": 1
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\斜滚筒-954连接梁.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-斜滚筒-954连接梁.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-斜滚筒-954连接梁.step",
+    "bodies": 9,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 16,
+    "minSize": 1
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\挡料滚轮支撑板.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-挡料滚轮支撑板.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-挡料滚轮支撑板.step",
+    "bodies": 1,
+    "check": "未提供期望包围盒，跳过核对",
+    "status": "ok",
+    "features": 21,
+    "minSize": 1
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\斜滚筒08B-2-单头双塔820总长893.5.SLDPRT|默认": {
+    "path": "C:\\my_data\\feudal3d_models\\F3D-斜滚筒08B-2-单头双塔820总长893.5.sldprt",
+    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-斜滚筒08B-2-单头双塔820总长893.5.step",
     "bodies": 1,
     "check": "未提供期望包围盒，跳过核对",
     "status": "ok",
     "features": 26,
     "minSize": 1
   },
-  "C:\\工作\\流水线全部打包\\流水线全部打包\\传动链条.SLDPRT|默认": {
-    "path": "C:\\my_data\\feudal3d_models\\F3D-传动链条.sldprt",
-    "stepPath": "C:\\my_data\\feudal3d_models\\F3D-传动链条.step",
-    "bodies": 3,
-    "check": "未提供期望包围盒，跳过核对",
-    "status": "ok",
-    "features": 6,
-    "minSize": 1.5
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\拉杆支架板.SLDPRT|默认": {
+    "path": "C:/my_data/feudal3d_models/F3D-拉杆支架板.sldprt",
+    "status": "skip_no_features"
   },
-  "C:\\工作\\流水线全部打包\\流水线全部打包\\传动链条-120间距2.SLDPRT|默认": {
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\连接支架板.SLDPRT|默认": {
+    "path": "C:/my_data/feudal3d_models/F3D-连接支架板.sldprt",
+    "status": "skip_no_features"
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\六角螺母M10.SLDPRT|默认": {
+    "path": "C:/my_data/feudal3d_models/F3D-六角螺母M10.sldprt",
+    "status": "skip_no_features"
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\脚杯座.SLDPRT|默认": {
+    "path": "C:/my_data/feudal3d_models/F3D-脚杯座.sldprt",
+    "status": "skip_no_features"
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\11齿26节.SLDPRT|默认": {
     "path": "",
     "status": "skip_too_many",
-    "features": 145
+    "features": 106
   },
-  "C:\\工作\\流水线全部打包\\流水线全部打包\\右滚筒支撑架1050.SLDPRT|默认": {
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\斜滚筒链条护板1540-改直.SLDPRT|默认": {
     "path": "",
     "status": "skip_too_many",
-    "features": 179
+    "features": 152
   },
-  "C:\\工作\\流水线全部打包\\流水线全部打包\\左滚筒支撑架1050.SLDPRT|默认": {
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\零件4.SLDPRT|默认": {
     "path": "",
     "status": "skip_too_many",
-    "features": 201
+    "features": 158
   },
-  "C:\\工作\\流水线全部打包\\流水线全部打包\\减速电机.SLDPRT|默认": {
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\传动链条c95-37节.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 158
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\M8拉铆螺母.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 159
+  },
+  "d:\\swdata\\browser\\gb\\nuts\\hexagon nuts\\hexagon nuts grade c gb.sldprt|GB_FASTENER_NUT_SNC1 M16-N": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 193
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\减速电机.SLDPRT|默认": {
     "path": "",
     "status": "skip_too_many",
     "features": 219
   },
-  "C:\\工作\\流水线全部打包\\流水线全部打包\\驱动链轮08BZ11.SLDPRT|默认": {
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\挡料轮支撑板底座.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 226
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\斜滚筒-右滚筒支撑架1540.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 274
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\驱动链轮08BZ11.SLDPRT|默认": {
     "path": "",
     "status": "skip_too_many",
     "features": 278
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\斜滚筒-左滚筒支撑架1540.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 279
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\压带滚轮小.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 409
+  },
+  "E:\\工作\\流水线全部打包\\流水线全部打包\\轴承6201Z.SLDPRT|默认": {
+    "path": "",
+    "status": "skip_too_many",
+    "features": 413
   }
 }

@@ -1,0 +1,41 @@
+import {hintChipStyle,cardStyle,titleStyle,modeBadgeStyle,msgStyle,treePanelStyle,treeTabRowStyle,treeTabBtnStyle,treeListStyle,treeItemStyle,treeItemSelectedStyle,treeItemNameStyle,treeItemTypeStyle,codePreStyle,miniBtnStyle,miniPrimaryBtnStyle} from "./feudal3dPanelStyles";
+import {useEffect,useRef,useState} from "react";
+import type {Feudal3dEngine,Feudal3dMode} from "./feudal3dEngine";
+import {restore,save,type Feudal3dPartHandoff} from "./Feudal3dAssembly";
+import {bodyGeometry,copyNativeBody,type NativeBody} from "./feudal3dNative";
+
+import {type Feudal3dBodyPick} from "./Feudal3dBodyEditor";
+import {Feudal3dSolidClient} from "./feudal3dSolidClient";
+
+export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engineMessage}:{engineMessage:string;mode:Feudal3dMode;part:Feudal3dPartHandoff;engine:Feudal3dEngine;onClose:()=>void}){
+  const [bodies,setBodies]=useState(part.nativeBodies!),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState("编辑后点击保存回装配；同配置实例会同步更新。"),[treeOpen,setTreeOpen]=useState(true),[treeTab,setTreeTab]=useState<"tree"|"code">("tree"),[selected,setSelected]=useState("");
+  const history=useRef<{undo:NativeBody[][];redo:NativeBody[][]}>({undo:[],redo:[]}),client=useRef(new Feudal3dSolidClient()),lock=useRef(false),alive=useRef(true),first=useRef(true);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;client.current.dispose();engine.setNativeCommit(null);engine.hideNativeBodies();};},[engine]);
+  useEffect(()=>{engine.showNativeBodies(bodies,setPick,first.current);first.current=false;},[bodies,engine]);
+  async function change(index:number,mutate:(b:NativeBody)=>void){
+    if(lock.current)return;lock.current=true;setBusy(true);
+    try{const next=bodies.map(copyNativeBody);mutate(next[index]);delete next[index].evaluated;if(next[index].operations?.length)next[index].evaluated=await client.current.evaluate(next[index]);const g=bodyGeometry(next[index]);g.dispose();if(!alive.current)return;history.current.undo.push(bodies);if(history.current.undo.length>10)history.current.undo.shift();history.current.redo=[];setBodies(next);setPick(null);setMessage("修改尚未保存回装配");}
+    catch(e){if(alive.current)setMessage(`修改失败：${String(e)}`);}finally{lock.current=false;if(alive.current)setBusy(false);}
+  }
+  useEffect(()=>{engine.setNativeCommit((index,op)=>{void change(index,b=>{if(op.id===`base:${index}`&&b.type==="extrusion"&&op.profile){b.origin=op.origin;b.axis=op.axis;b.x=op.profile.x;b.y=op.profile.y;b.depth=op.depth;b.loops=op.profile.loops;}else{const existing=b.operations?.some(o=>o.id===op.id);b.operations=existing?b.operations!.map(o=>o.id===op.id?op:o):[...(b.operations??[]),op];}});});return()=>engine.setNativeCommit(null);},[bodies,engine]);
+  function travel(mode:"undo"|"redo"){const next=history.current[mode].pop();if(!next)return;history.current[mode==="undo"?"redo":"undo"].push(bodies);setBodies(next);setPick(null);setMessage("修改尚未保存回装配");}
+  async function persist(close=false){if(lock.current)return;lock.current=true;setBusy(true);try{const s=await restore();if(!s||s.sourcePath!==part.sourcePath||s.capturedAt!==part.capturedAt||!part.partKey||!s.parts[part.partKey])throw new Error("源装配已更换，请重新打开零件");await save({...s,parts:{...s.parts,[part.partKey]:{...s.parts[part.partKey],nativeBodies:bodies}}});if(alive.current){setMessage("已保存回装配，同配置实例将使用此零件。");if(close)onClose();}}catch(e){if(alive.current)setMessage(`保存失败：${String(e)}`);}finally{lock.current=false;if(alive.current)setBusy(false);}}
+  const nodes=bodies.flatMap((b,i)=>[{id:`base:${i}`,body:i,name:b.type==="extrusion"?`拉伸 ${i+1}`:`导入实体 ${i+1}`,type:b.type==="extrusion"?"拉伸":"基体",op:undefined as string|undefined},...(b.operations??[]).map(op=>({id:op.id,body:i,name:op.name,type:op.type.startsWith("cut")?"切除":"凸台",op:op.id}))]);
+  const node=nodes.find(n=>n.id===selected);
+  const blocked=busy||mode!=="select";
+  return <div style={hintChipStyle}>
+    <div style={cardStyle}>
+      <div style={titleStyle}>Feudal3D <button style={miniPrimaryBtnStyle} disabled={blocked} onClick={()=>void persist()}>保存</button><button style={miniBtnStyle} disabled={blocked} onClick={()=>void persist(true)}>装配</button><span style={modeBadgeStyle(mode)}>{mode==="select"?"选择面":mode==="sketch"?"草图":mode==="extrude"?"拉伸":"倒圆角"}</span><span style={{fontWeight:400,color:"#6b7280"}}>实体 ×{bodies.length}</span></div>
+      <div title={part.name} style={{marginTop:4,maxWidth:430,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{part.name}</div>
+      {engineMessage&&<div style={msgStyle}>{engineMessage}</div>}
+      <div role="status" style={{fontSize:12,color:"#6b7280",marginTop:4}}>{message}</div>
+      <div style={{display:"flex",gap:6,marginTop:8}}><button style={miniBtnStyle} disabled={blocked||!history.current.undo.length} onClick={()=>travel("undo")}>撤销</button><button style={miniBtnStyle} disabled={blocked||!history.current.redo.length} onClick={()=>travel("redo")}>重做</button><button style={miniBtnStyle} onClick={()=>engine.fitView()}>适应窗口</button></div>
+      {busy&&<button style={miniBtnStyle} onClick={()=>client.current.dispose()}>取消计算</button>}
+    </div>
+    {treeOpen?<div style={treePanelStyle}>
+      <div style={treeTabRowStyle}><span style={{fontWeight:700,fontSize:13}}>特征树</span><button style={treeTabBtnStyle(treeTab==="tree")} onClick={()=>setTreeTab("tree")}>树形</button><button style={treeTabBtnStyle(treeTab==="code")} onClick={()=>setTreeTab("code")}>代码</button><span style={{flex:1}}/><button style={treeTabBtnStyle(false)} onClick={()=>setTreeOpen(false)}>收起</button></div>
+      {treeTab==="tree"?<div style={treeListStyle}>{nodes.map(n=><button key={n.id} disabled={busy} style={n.id===selected?treeItemSelectedStyle:treeItemStyle} onClick={()=>{setSelected(n.id);engine.highlightNativeBody(n.body);}}><span style={treeItemNameStyle}>{n.name}</span><span style={treeItemTypeStyle}>{n.type}</span></button>)}</div>:<pre style={codePreStyle}>{JSON.stringify(bodies.map(b=>b.type==="extrusion"?b:{type:b.type,name:b.name,scale:b.scale,operations:b.operations}),null,2)}</pre>}
+      {node&&treeTab==="tree"&&<div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button style={miniPrimaryBtnStyle} disabled={blocked||(!node.op&&bodies[node.body].type!=="extrusion")} onClick={()=>engine.editNativeFeature(node.body,node.op)}>编辑特征</button>{node.op&&<button style={miniBtnStyle} disabled={blocked} onClick={()=>void change(node.body,b=>{b.operations=b.operations?.filter(o=>o.id!==node.op);setSelected("");})}>删除特征</button>}<button style={miniBtnStyle} onClick={()=>{setSelected("");engine.clearSelection();}}>关闭</button></div>}
+    </div>:<button style={{...miniBtnStyle,pointerEvents:"auto",alignSelf:"start"}} onClick={()=>setTreeOpen(true)}>特征树（{nodes.length}）</button>}
+  </div>;
+}

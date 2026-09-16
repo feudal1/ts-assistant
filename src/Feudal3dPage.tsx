@@ -1,3 +1,5 @@
+import {hintChipStyle,cardStyle,titleStyle,modeBadgeStyle,msgStyle,treePanelStyle,treeTabRowStyle,treeTabBtnStyle,treeListStyle,treeItemStyle,treeItemSelectedStyle,treeItemNameStyle,treeItemTypeStyle,codePreStyle,miniBtnStyle,miniPrimaryBtnStyle} from "./feudal3dPanelStyles";
+import Feudal3dNativePartEditor from "./Feudal3dNativePartEditor";
 import {
   useEffect,
   useMemo,
@@ -9,7 +11,6 @@ import {
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
-import Feudal3dExactWorkspace from "./Feudal3dExactWorkspace";
 import Feudal3dAssembly, { type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { getFeudal3dLog, subscribeFeudal3dLog } from "./feudal3dLog";
 
@@ -59,56 +60,15 @@ const hostStyle: CSSProperties = {
   inset: 0,
 };
 
-const hintChipStyle: CSSProperties = {
-  position: "absolute",
-  left: 12,
-  top: 12,
-  maxWidth: "min(560px, calc(100% - 90px))",
-  display: "flex",
-  flexDirection: "column",
-  gap: 6,
-  pointerEvents: "none",
-};
 
-const cardStyle: CSSProperties = {
-  pointerEvents: "auto",
-  background: "rgba(255,255,255,0.92)",
-  border: "1px solid #d9dfe8",
-  borderRadius: 10,
-  padding: "8px 12px",
-  boxShadow: "0 2px 10px rgba(31,41,55,0.08)",
-  fontSize: 13,
-  color: "#303133",
-};
 
-const titleStyle: CSSProperties = {
-  fontWeight: 700,
-  fontSize: 14,
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-};
 
-const modeBadgeStyle = (mode: Feudal3dState["mode"]): CSSProperties => ({
-  fontSize: 12,
-  fontWeight: 600,
-  padding: "1px 8px",
-  borderRadius: 999,
-  color: "#fff",
-  background:
-    mode === "sketch"
-      ? "#1d4ed8"
-      : mode === "extrude"
-        ? "#059669"
-        : mode === "edgeFillet"
-          ? "#7c3aed"
-          : "#64748b",
-});
 
-const msgStyle: CSSProperties = {
-  color: "#b45309",
-  fontWeight: 600,
-};
+
+
+
+
+
 
 const swResultStyle = (ok: boolean): CSSProperties => ({
   color: ok ? "#15803d" : "#b91c1c",
@@ -126,98 +86,23 @@ const swPathInputStyle: CSSProperties = {
   color: "#303133",
 };
 
-const treePanelStyle: CSSProperties = {
-  pointerEvents: "auto",
-  background: "rgba(255,255,255,0.94)",
-  border: "1px solid #d9dfe8",
-  borderRadius: 10,
-  padding: "8px 10px",
-  boxShadow: "0 2px 10px rgba(31,41,55,0.08)",
-  fontSize: 13,
-  color: "#303133",
-  width: 320,
-  maxWidth: "100%",
-  display: "flex",
-  flexDirection: "column",
-  gap: 6,
-  maxHeight: "min(46vh, 420px)",
-};
 
-const treeTabRowStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 6,
-};
 
-const treeTabBtnStyle = (active: boolean): CSSProperties => ({
-  padding: "3px 10px",
-  borderRadius: 6,
-  border: "1px solid " + (active ? "#2563eb" : "#c9d2de"),
-  background: active ? "#2563eb" : "#fff",
-  color: active ? "#fff" : "#303133",
-  font: "inherit",
-  fontSize: 12,
-  cursor: "pointer",
-});
 
-const treeListStyle: CSSProperties = {
-  overflowY: "auto",
-  minHeight: 0,
-  display: "flex",
-  flexDirection: "column",
-  gap: 4,
-};
 
-const treeItemStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 6,
-  textAlign: "left",
-  padding: "4px 8px",
-  borderRadius: 6,
-  border: "1px solid #e5eaf1",
-  background: "#fff",
-  color: "#303133",
-  font: "inherit",
-  cursor: "pointer",
-  width: "100%",
-};
 
-const treeItemSelectedStyle: CSSProperties = {
-  ...treeItemStyle,
-  borderColor: "#2563eb",
-  background: "#e8f0fe",
-};
 
-const treeItemNameStyle: CSSProperties = {
-  fontWeight: 600,
-  fontSize: 12.5,
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
-};
 
-const treeItemTypeStyle: CSSProperties = {
-  marginLeft: "auto",
-  flexShrink: 0,
-  fontSize: 10.5,
-  color: "#909399",
-};
 
-const codePreStyle: CSSProperties = {
-  margin: 0,
-  padding: "6px 8px",
-  background: "#0f172a",
-  color: "#e2e8f0",
-  borderRadius: 8,
-  fontSize: 11,
-  lineHeight: 1.5,
-  fontFamily: "Consolas, Menlo, monospace",
-  overflow: "auto",
-  minHeight: 0,
-  flex: 1,
-  whiteSpace: "pre",
-};
+
+
+
+
+
+
+
+
+
 
 // —— 特征参数编辑面板 ——
 
@@ -469,25 +354,9 @@ const disabledBtnStyle: CSSProperties = {
 };
 
 /** 顶部卡片的精简小按钮：路径行 / 日志入口 */
-const miniBtnStyle: CSSProperties = {
-  padding: "5px 10px",
-  borderRadius: 7,
-  border: "1px solid #c9d2de",
-  background: "#fff",
-  color: "#303133",
-  font: "inherit",
-  fontSize: 12,
-  cursor: "pointer",
-  whiteSpace: "nowrap",
-};
 
-const miniPrimaryBtnStyle: CSSProperties = {
-  ...miniBtnStyle,
-  background: "#2563eb",
-  borderColor: "#2563eb",
-  color: "#fff",
-  fontWeight: 600,
-};
+
+
 
 const depthInputStyle: CSSProperties = {
   width: 72,
@@ -550,8 +419,9 @@ function modeHint(st: Feudal3dState): string {
 }
 
 export default function Feudal3dPage() {
-  const [exactOpen, setExactOpen] = useState(false);
+  const [captureAssembly, setCaptureAssembly] = useState(false);
   const [assemblyOpen, setAssemblyOpen] = useState(false);
+  const [nativePart,setNativePart]=useState<Feudal3dPartHandoff|null>(null);
   const [pendingPart, setPendingPart] = useState<Feudal3dPartHandoff | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Feudal3dEngine | null>(null);
@@ -651,25 +521,27 @@ export default function Feudal3dPage() {
 
   return (
     <div style={pageStyle}>
-      {exactOpen && <Feudal3dExactWorkspace onClose={() => setExactOpen(false)} />}
       {assemblyOpen && (
         <Feudal3dAssembly
+          captureOnOpen={captureAssembly}
           onClose={() => setAssemblyOpen(false)}
           onOpenPart={(part) => {
             setAssemblyOpen(false);
-            setPendingPart(part);
+            if(part.nativeBodies)setNativePart(part);else setPendingPart(part);
           }}
         />
       )}
       <div ref={hostRef} style={hostStyle} />
 
+      {nativePart&&engineRef.current&&<Feudal3dNativePartEditor engineMessage={st.message} mode={st.mode} part={nativePart} engine={engineRef.current} onClose={()=>{setNativePart(null);setCaptureAssembly(false);setAssemblyOpen(true);}}/>}
+      {!nativePart&&<>
       {/* 左上：状态提示 + 特征树 */}
       <div style={hintChipStyle}>
         <div style={cardStyle}>
           <div style={titleStyle}>
             Feudal3D
-            <button type="button" style={miniBtnStyle} onClick={() => setExactOpen(true)}>精确实体编辑</button>
-            <button type="button" style={miniBtnStyle} onClick={() => setAssemblyOpen(true)}>装配</button>
+            <button type="button" style={miniPrimaryBtnStyle} onClick={() => { setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SolidWorks 模型</button>
+            <button type="button" style={miniBtnStyle} onClick={() => { setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
             <span style={modeBadgeStyle(st.mode)}>
               {st.mode === "select"
                 ? "选择面"
@@ -845,6 +717,7 @@ export default function Feudal3dPage() {
         </button>
       </div>
 
+      </>}
       {/* 底部：随模式变化的操作面板 */}
       {st.mode === "select" && (st.hasSelection || st.selectedPlaneName) ? (
         <div style={bottomBarStyle}>
@@ -853,7 +726,7 @@ export default function Feudal3dPage() {
               <span>
                 已选中 <b>{st.selectedPlaneName}</b>
               </span>
-              <button type="button" style={primaryBtnStyle} onClick={() => eng()?.enterSketch()}>
+              <button type="button" style={primaryBtnStyle} disabled={st.selectedSurface==="cylinder"||st.selectedSurface==="curved"} onClick={() => eng()?.enterSketch()}>
                 进入草图
               </button>
               <button type="button" style={btnStyle} onClick={() => eng()?.clearSelection()}>
@@ -862,15 +735,16 @@ export default function Feudal3dPage() {
             </>
           ) : (
             <>
-              <span>已选中一个面</span>
-              <button type="button" style={primaryBtnStyle} onClick={() => eng()?.enterSketch()}>
+              <span>{st.selectedSurface==="cylinder"?"已选中圆柱面":st.selectedSurface==="curved"?"已选中曲面":"已选中一个面"}</span>
+              {nativePart&&<button type="button" style={btnStyle} onClick={()=>eng()?.editNativeSelectedFeature()}>编辑特征</button>}
+              <button type="button" style={primaryBtnStyle} disabled={st.selectedSurface==="cylinder"||st.selectedSurface==="curved"} onClick={() => eng()?.enterSketch()}>
                 进入草图
               </button>
               <button
                 type="button"
                 style={btnStyle}
                 title="点选这个面上一条平行于拉伸方向的边线，设半径倒圆角"
-                onClick={() => eng()?.enterEdgeFillet()}
+                disabled={!!nativePart} onClick={() => eng()?.enterEdgeFillet()}
               >
                 倒圆角
               </button>
