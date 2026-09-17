@@ -31,6 +31,7 @@ import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import MateFaceVisualPage from "./MateFaceVisualPage";
 import AiWorkflowPage from "./AiWorkflowPage";
+import TtsAudioPage from "./TtsAudioPage";
 import TopologyRegistryPage from "./TopologyRegistryPage";
 import PartFaceAnnotationPage from "./PartFaceAnnotationPage";
 import VectorLabelsPage from "./VectorLabelsPage";
@@ -44,6 +45,8 @@ import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
 import DeepSeekSettingsPage from "./DeepSeekSettingsPage";
 import GeneralSettingsPage from "./GeneralSettingsPage";
+import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
+import { startFeudal3dViewSync } from "./feudal3dViewSync";
 import {
   DEFAULT_ROOT_TAB,
   isRootTab,
@@ -201,6 +204,16 @@ export default function App() {
     return () => window.removeEventListener(ROOT_TAB_SELECT_EVENT, onSelect);
   }, [selectTab]);
 
+  useEffect(() => {
+    installAgentPageApi();
+  }, []);
+
+  useEffect(() => {
+    setAgentPageState(tab, window.__pageState?.view ?? "");
+  }, [tab]);
+
+  useEffect(() => startFeudal3dViewSync(), []);
+
   const blurFocusedRootTab = useCallback(() => {
     const active = document.activeElement;
     if (active instanceof HTMLButtonElement && active.classList.contains("root-tab")) {
@@ -332,6 +345,8 @@ export default function App() {
       <WorkflowHallPage />
     ) : tab === "aiWorkflow" ? (
       <AiWorkflowPage />
+    ) : tab === "ttsAudio" ? (
+      <TtsAudioPage />
     ) : tab === "modelingWorkflow" ? (
       <ModelingWorkflowPage />
     ) : tab === "chili3d" ? (
