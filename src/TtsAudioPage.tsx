@@ -7,7 +7,7 @@ import { getElectronApi } from "./electronApi";
  * 音频目录在仓库外（E:\my_data），天然不进 git。
  */
 
-const AUDIO_DIR = "C:/my_data/tts_audio";
+const AUDIO_DIR = "C:/code/my_data/tts_audio";
 
 type TtsAudioApi = {
   readdir: (
@@ -68,7 +68,18 @@ export default function TtsAudioPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.readdir(AUDIO_DIR, { extension: ".wav" });
+      let res: Awaited<ReturnType<typeof api.readdir>>;
+      try {
+        res = await api.readdir(AUDIO_DIR, { extension: ".wav" });
+      } catch (e) {
+        // 目录还没建（尚未有过合成）时按空列表处理
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/ENOENT/i.test(msg)) {
+          setItems([]);
+          return;
+        }
+        throw e;
+      }
       if (!res.success) {
         setError(res.message || "读取音频目录失败");
         setItems([]);
