@@ -70,7 +70,7 @@ export default function TtsAudioPage() {
     try {
       let res: Awaited<ReturnType<typeof api.readdir>>;
       try {
-        res = await api.readdir(AUDIO_DIR, { extension: ".wav" });
+        res = await api.readdir(AUDIO_DIR);
       } catch (e) {
         // 目录还没建（尚未有过合成）时按空列表处理
         const msg = e instanceof Error ? e.message : String(e);
@@ -85,12 +85,15 @@ export default function TtsAudioPage() {
         setItems([]);
         return;
       }
-      const names = [...(res.names ?? [])].sort().reverse();
+      const names = (res.names ?? [])
+        .filter((n) => /\.(wav|mp3)$/i.test(n))
+        .sort()
+        .reverse();
       const list: Item[] = await Promise.all(
         names.map(async (name) => {
           let meta: TtsMeta | null = null;
           try {
-            const raw = await api.readTextFile(`${AUDIO_DIR}/${name.replace(/\.wav$/i, ".json")}`);
+            const raw = await api.readTextFile(`${AUDIO_DIR}/${name.replace(/\.(wav|mp3)$/i, ".json")}`);
             meta = JSON.parse(raw) as TtsMeta;
           } catch {
             /* 没有 sidecar 也能播放 */
@@ -118,7 +121,8 @@ export default function TtsAudioPage() {
       setError(null);
       try {
         const b64 = await api.readBinaryFile(`${AUDIO_DIR}/${name}`);
-        setSrc(`data:audio/wav;base64,${b64}`);
+        const mime = /\.mp3$/i.test(name) ? "audio/mpeg" : "audio/wav";
+        setSrc(`data:${mime};base64,${b64}`);
         setCurrent(name);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -134,7 +138,7 @@ export default function TtsAudioPage() {
       const api = getTtsApi();
       if (!api?.deleteFiles) return;
       if (!window.confirm(`删除 ${name} 及其元数据？`)) return;
-      const json = `${AUDIO_DIR}/${name.replace(/\.wav$/i, ".json")}`;
+      const json = `${AUDIO_DIR}/${name.replace(/\.(wav|mp3)$/i, ".json")}`;
       try {
         await api.deleteFiles([`${AUDIO_DIR}/${name}`, json]);
       } catch {
