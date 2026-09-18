@@ -3,6 +3,14 @@ import {bodyGeometry, type NativeBody,type NativeOperation} from "./feudal3dNati
 import type {Feudal3dBodyPick} from "./Feudal3dBodyEditor";
 import * as THREE from "three";
 import { appendFeudal3dLog } from "./feudal3dLog";
+import {
+  buildSheetFlatGeometry,
+  buildSheetGeometry,
+  type SheetFlangeSpec,
+  type SheetPart,
+  type SheetPickEdge,
+} from "./feudal3dSheet";
+import { FEUDAL3D_DEMO_DOCUMENT, type Feudal3dDocument } from "./feudal3dDocument";
 
 /**
  * Feudal3D 三维建模引擎（纯 three.js，自绘视图控制，为平板触摸优化）。
@@ -18,12 +26,22 @@ import { appendFeudal3dLog } from "./feudal3dLog";
  * 几何烘焙到世界坐标（mesh 无变换），三角形按「法线+平面距离」聚类成可拾取的面。
  */
 
-/** 工作模式：select=选择面；sketch=面上画草图；extrude=拉伸预览；edgeFillet=选边倒圆角 */
-export type Feudal3dMode = "select" | "sketch" | "extrude" | "edgeFillet";
+/** 工作模式：select=选择面；sketch=面上画草图；extrude=拉伸预览；edgeFillet=选边倒圆角；baseFlange/edgeFlange=钣金 */
+export type Feudal3dMode = "select" | "sketch" | "extrude" | "edgeFillet" | "baseFlange" | "edgeFlange";
+export type Feudal3dWorkspace = "solid" | "sheet";
 
 /** 引擎回推给 React UI 的状态 */
 export type Feudal3dState = {
   mode: Feudal3dMode;
+  workspace: Feudal3dWorkspace;
+  /** 钣金：板厚 / K 因子 / 折弯角 / 法兰长度 / 内半径 / 展开预览 */
+  thickness: number;
+  kFactor: number;
+  bendAngle: number;
+  flangeLength: number;
+  innerRadius: number;
+  sheetFlat: boolean;
+  hasSheetBase: boolean;
   /** 是否选中了一个面 */
   hasSelection: boolean;
   selectedSurface?:CadSurface["kind"];
@@ -32,7 +50,7 @@ export type Feudal3dState = {
   /** 当前草图工具 */
   tool: Feudal3dTool;
   /** 当前草图图元类型（none = 自由轮廓，无自动标注） */
-  primKind: "none" | "rect" | "circle" | "tube";
+  primKind: "none" | "rect" | "circle" | "tube" | "hex";
   /** 拉伸深度 */
   depth: number;
   /** 拉伸方向：1 = 沿面法向向外，-1 = 向内 */
@@ -56,7 +74,15 @@ export type Feudal3dState = {
   /** 瞬时提示消息 */
   message: string;
   messageSeq: number;
+  /** 草图意图：新建轮廓 / 修改已有草图 */
+  sketchIntent: "create" | "edit" | "";
+  /** 修改草图时已选中的顶点数 */
+  sketchSelCount: number;
+  /** 草图内已选中的线条数（含整图选中） */
+  sketchLineSelCount: number;
 };
+
+type SketchSegRef = { chain: number; edge: number };
 
 type Solid = {
   mesh: THREE.Mesh;
@@ -85,7 +111,7 @@ type FilletSpec = { cornerIndex: number; radius: number };
 type FeatureRecord = {
   id: number;
   name: string;
-  type: "box" | "extrude" | "fillet";
+  type: "box" | "extrude" | "fillet" | "baseFlange" | "edgeFlange";
   solid: Solid;
   bbox: { min: THREE.Vector3; max: THREE.Vector3 };
   /** box：三向尺寸 */
@@ -121,6 +147,8 @@ type FeatureRecord = {
   radius?: number;
   /** 操作前宿主的圆角列表（撤销时恢复） */
   prevFillets?: FilletSpec[];
+  /** 钣金边线法兰参数 */
+  sheetFlange?: SheetFlangeSpec;
 };
 
 /** 面上的草图坐标系：原点 + 两个切向轴 + 外法线 */
@@ -134,14 +162,15 @@ type SketchPlane = {
 
 type CamState = { tx: number; ty: number; tz: number; yaw: number; pitch: number; dist: number };
 
-/** 草图图元：矩形 / 圆形 / 空心方管（自由绘制时为 null，轮廓直接存 polygon） */
+/** 草图图元：矩形 / 圆形 / 空心方管 / 正六角形（自由绘制时为 null，轮廓直接存 polygon） */
 type SketchPrim =
   | { kind: "rect"; cx: number; cy: number; w: number; h: number }
   | { kind: "circle"; cx: number; cy: number; r: number }
-  | { kind: "tube"; cx: number; cy: number; w: number; h: number; wall: number };
+  | { kind: "tube"; cx: number; cy: number; w: number; h: number; wall: number }
+  | { kind: "hex"; cx: number; cy: number; r: number };
 
-/** 草图工具：自由绘制 / 矩形 / 圆形 / 空心方管 */
-export type Feudal3dTool = "free" | "rect" | "circle" | "tube";
+/** 草图工具：自由绘制 / 矩形 / 圆形 / 空心方管 / 六角形 / 修改草图平移 */
+export type Feudal3dTool = "free" | "rect" | "circle" | "tube" | "hex" | "move";
 
 /** 包围盒快照（世界坐标，圆整到 0.1） */
 export type Feudal3dBBox = { min: number[]; max: number[]; center: number[] };
@@ -150,7 +179,7 @@ export type Feudal3dBBox = { min: number[]; max: number[]; center: number[] };
 export type Feudal3dFeatureInfo = {
   id: number;
   name: string;
-  type: "box" | "extrude" | "fillet";
+  type: "box" | "extrude" | "fillet" | "baseFlange" | "edgeFlange";
   /** 特征整体包围盒（世界坐标） */
   bbox: Feudal3dBBox;
   /** box 特征：三向尺寸 */
@@ -177,9 +206,13 @@ export type Feudal3dFeatureInfo = {
     | { kind: "rect"; center: number[]; width: number; height: number }
     | { kind: "circle"; center: number[]; diameter: number }
     | { kind: "tube"; center: number[]; width: number; height: number; wall: number }
+    | { kind: "hex"; center: number[]; acrossFlats: number }
     | { kind: "polygon"; points: number[][] };
   /** extrude：拉伸参数 */
   extrude?: { depth: number; direction: "向外" | "向内"; dirVec: number[] };
+  /** 钣金边线法兰 */
+  sheetFlange?: { parentName: string; edgeIndex: number; length: number; angleDeg: number; radius: number };
+  thickness?: number;
 };
 
 /** loadFeatures 的输入特征（JSON 可序列化；由装配页零件反向建模产生） */
@@ -227,10 +260,23 @@ function rectContour(cx: number, cy: number, w: number, h: number): THREE.Vector
   ];
 }
 
+/** 正六角形（尖顶朝上：顶点在 30°+k·60°；左右为对边）：r 为外接圆半径；对边距离 = r·√3 */
+function hexContour(cx: number, cy: number, r: number): THREE.Vector2[] {
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI / 6 + (i * Math.PI) / 3;
+    pts.push(new THREE.Vector2(cx + r * Math.cos(a), cy + r * Math.sin(a)));
+  }
+  return pts;
+}
+const hexAf = (r: number) => r * Math.sqrt(3);
+const hexRFromAf = (af: number) => af / Math.sqrt(3);
+
 /** 图元 → 外轮廓点（草图平面坐标；方管返回外框） */
 function primPoints(p: SketchPrim): THREE.Vector2[] {
   if (p.kind === "rect") return rectContour(p.cx, p.cy, p.w, p.h);
   if (p.kind === "tube") return rectContour(p.cx, p.cy, p.w, p.h);
+  if (p.kind === "hex") return hexContour(p.cx, p.cy, p.r);
   const pts: THREE.Vector2[] = [];
   for (let i = 0; i < CIRCLE_SEGMENTS; i++) {
     const a = (i / CIRCLE_SEGMENTS) * Math.PI * 2;
@@ -369,6 +415,58 @@ function distPtToSeg(px: number, py: number, ax: number, ay: number, bx: number,
   return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
 }
 
+function polyEdgeList(pts: THREE.Vector2[], wrap: boolean): [number, number][] {
+  const edges: [number, number][] = [];
+  for (let i = 1; i < pts.length; i++) edges.push([i - 1, i]);
+  if (wrap && pts.length >= 3) edges.push([pts.length - 1, 0]);
+  return edges;
+}
+
+function rebuildChainsAfterDelete(
+  pts: THREE.Vector2[],
+  drop: Set<number>,
+  wrap: boolean,
+): THREE.Vector2[][] {
+  const edges = polyEdgeList(pts, wrap).filter((_, i) => !drop.has(i));
+  if (!edges.length) return [];
+  const adj = new Map<number, number[]>();
+  for (const [a, b] of edges) {
+    adj.set(a, [...(adj.get(a) ?? []), b]);
+    adj.set(b, [...(adj.get(b) ?? []), a]);
+  }
+  const used = new Set<string>();
+  const key = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
+  const walk = (start: number, next: number): number[] => {
+    const chain = [start, next];
+    used.add(key(start, next));
+    let prev = start;
+    let cur = next;
+    while (true) {
+      const nb = (adj.get(cur) ?? []).filter((x) => x !== prev && !used.has(key(cur, x)));
+      if (nb.length !== 1) break;
+      used.add(key(cur, nb[0]));
+      chain.push(nb[0]);
+      prev = cur;
+      cur = nb[0];
+      if (cur === chain[0]) break;
+    }
+    return chain;
+  };
+  const chains: THREE.Vector2[][] = [];
+  for (const [v, ns] of adj) {
+    if (ns.length !== 1) continue;
+    if (used.has(key(v, ns[0]))) continue;
+    chains.push(walk(v, ns[0]).map((i) => pts[i].clone()));
+  }
+  for (const [a, b] of edges) {
+    if (used.has(key(a, b))) continue;
+    const idx = walk(a, b);
+    if (idx.length >= 2 && idx[0] === idx[idx.length - 1]) idx.pop();
+    if (idx.length >= 2) chains.push(idx.map((i) => pts[i].clone()));
+  }
+  return chains.filter((c) => c.length >= 2);
+}
+
 const COLOR_BODY = "#98a2ae";
 const COLOR_SELECTED = "#f59e0b";
 const COLOR_HOVER = "#fcd34d";
@@ -385,6 +483,7 @@ const ORIGIN_PLANES = [
 ];
 const DEFAULT_CAM: CamState = { tx: 0, ty: 12, tz: 0, yaw: -0.62, pitch: 0.5, dist: 320 };
 const TAP_MOVE_PX = 6; // 点按与拖动的位移阈值（像素）
+const DBLCLICK_MS = 280; // 单击编辑 / 双击草图 的间隔
 const STROKE_SPACING = 1.6; // 手绘采样最小间距（世界单位）
 const RDP_EPSILON = 0.9; // 折线简化容差（世界单位）
 const STROKE_JOIN_DIST = 14; // 一笔起点接近多边形末点时视为续画
@@ -475,7 +574,8 @@ export class Feudal3dEngine {
     this.backToSelectHard();this.nativeTarget=index;this.nativeEditing=op?.id??`base:${index}`;
     const data=op?.profile?{origin:op.origin,x:op.profile.x,y:op.profile.y,axis:op.axis,loops:op.profile.loops,depth:op.depth}:b.type==="extrusion"?b:null;if(!data)return;
     const origin=new THREE.Vector3().fromArray(data.origin),normal=new THREE.Vector3().fromArray(data.axis);this.sketch={origin,normal,xAxis:new THREE.Vector3().fromArray(data.x),yAxis:new THREE.Vector3().fromArray(data.y),plane:new THREE.Plane().setFromNormalAndCoplanarPoint(normal,origin)};
-    this.polygon=data.loops[0].map(p=>new THREE.Vector2(p[0],p[1]));this.nativeInnerLoops=op?.sketchPrim?[]:data.loops.slice(1).map(l=>l.map(p=>[...p]));this.prim=op?.sketchPrim?{...op.sketchPrim}:null;this.depth=data.depth;this.dir=1;this.mode="extrude";this.rebuildPreview();this.updateDims();this.updateSketchObjects();this.emit();
+    this.polygon=data.loops[0].map(p=>new THREE.Vector2(p[0],p[1]));this.nativeInnerLoops=op?.sketchPrim?[]:data.loops.slice(1).map(l=>l.map(p=>[...p]));this.prim=op?.sketchPrim?{...op.sketchPrim}:null;this.depth=data.depth;this.dir=1;
+    this.beginSketchEdit(true);
   }
 
   private nativePick: ((pick:Feudal3dBodyPick)=>void) | null = null;
@@ -514,10 +614,20 @@ export class Feudal3dEngine {
   private mode: Feudal3dMode = "select";
   private sketch: SketchPlane | null = null;
   private polygon: THREE.Vector2[] = [];
+  /** 删除线条后拆出的其余折线（与 polygon 一起显示） */
+  private extraPolys: THREE.Vector2[][] = [];
   private tool: Feudal3dTool = "free";
   private prim: SketchPrim | null = null;
   /** 矩形/圆形拖拽中：记录起点（草图平面坐标） */
   private primDrag: { ax: number; ay: number } | null = null;
+  private sketchIntent: "create" | "edit" | "" = "";
+  private sketchOnOrigin = false;
+  private editingFeatureId: number | null = null;
+  private selectedSketchPts: number[] = [];
+  private selectedSketchSegs: SketchSegRef[] = [];
+  private moveDrag: { last: THREE.Vector2 } | null = null;
+  private boxDrag: { ax: number; ay: number; bx: number; by: number } | null = null;
+  private boxOverlay: HTMLDivElement | null = null;
   private dimEditing = false;
   private strokePts: THREE.Vector2[] = [];
   private stroking = false;
@@ -569,9 +679,23 @@ export class Feudal3dEngine {
   private tubeWall = 4;
   /** 倒圆角模式的边线高亮 */
   private edgeHiGroup = new THREE.Group();
+  private workspace: Feudal3dWorkspace = "solid";
+  private sheetThickness = 2;
+  private sheetKFactor = 0.5;
+  private sheetBendAngle = 90;
+  private sheetFlangeLength = 40;
+  private sheetInnerRadius = 2;
+  private sheetFlat = false;
+  private sheetPart: SheetPart | null = null;
+  private sheetSolid: Solid | null = null;
+  private sheetEdges: SheetPickEdge[] = [];
+  private sheetEdgePicked: number | null = null;
+  private sheetFlangeCount = 0;
+  private savedSolidDepth = 20;
 
-  private sketchLine: THREE.Line;
+  private sketchLine: THREE.LineSegments;
   private sketchInnerLine: THREE.Line;
+  private sketchSelLine: THREE.LineSegments;
   private sketchVertexPts: THREE.Points;
 
   // 相机（绕 target 的球坐标）+ 过渡动画
@@ -584,6 +708,10 @@ export class Feudal3dEngine {
     null;
   private pendingTap: { x: number; y: number } | null = null;
   private pinch: { fingerDist: number; midX: number; midY: number } | null = null;
+  private pickClick: { x: number; y: number; timer: number } | null = null;
+  /** 草图里是否选中了圆/矩形等图元；未选中时点空白退出草图 */
+  private sketchEntitySel = false;
+  private sketchTap: { x: number; y: number; outside: boolean; onEntity: boolean } | null = null;
 
   private message = "";
   private messageSeq = 0;
@@ -592,7 +720,7 @@ export class Feudal3dEngine {
     this.host = host;
     this.onState = onState;
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.canvas = this.renderer.domElement;
     this.canvas.style.width = "100%";
@@ -621,13 +749,20 @@ export class Feudal3dEngine {
     this.scene.add(grid);
 
     // 草图显示对象（画在面上方一点，关闭深度测试保证可见）
-    this.sketchLine = new THREE.Line(
+    this.sketchLine = new THREE.LineSegments(
       new THREE.BufferGeometry(),
       new THREE.LineBasicMaterial({ color: COLOR_SKETCH, depthTest: false, transparent: true }),
     );
     this.sketchLine.renderOrder = 20;
     this.sketchLine.visible = false;
     this.scene.add(this.sketchLine);
+    this.sketchSelLine = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: COLOR_SELECTED, depthTest: false, transparent: true }),
+    );
+    this.sketchSelLine.renderOrder = 22;
+    this.sketchSelLine.visible = false;
+    this.scene.add(this.sketchSelLine);
     this.sketchVertexPts = new THREE.Points(
       new THREE.BufferGeometry(),
       new THREE.PointsMaterial({
@@ -658,6 +793,14 @@ export class Feudal3dEngine {
     this.labelLayer.style.inset = "0";
     this.labelLayer.style.pointerEvents = "none";
     host.appendChild(this.labelLayer);
+    this.boxOverlay = document.createElement("div");
+    const bs = this.boxOverlay.style;
+    bs.position = "absolute";
+    bs.display = "none";
+    bs.border = "1px dashed #2563eb";
+    bs.background = "rgba(37,99,235,0.12)";
+    bs.pointerEvents = "none";
+    this.labelLayer.appendChild(this.boxOverlay);
 
     // 上视基准面：半透明方块 + 边框 + 角标文字，点选后可直接作为草图面
     ORIGIN_PLANES.forEach((def, idx) => {
@@ -688,7 +831,7 @@ export class Feudal3dEngine {
       this.planeBorders.push(border);
       const el = document.createElement("div");
       el.textContent = def.name.replace("基准面", "");
-      el.title = "点击选中上视基准面，可直接在上面画草图";
+      el.title = "单击选中上视基准面，双击进入草图";
       const s = el.style;
       s.position = "absolute";
       s.left = "0px";
@@ -707,7 +850,12 @@ export class Feudal3dEngine {
       s.userSelect = "none";
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        this.toggleOriginPlane(idx);
+        this.selectOriginPlane(idx);
+      });
+      el.addEventListener("dblclick", (ev) => {
+        ev.stopPropagation();
+        this.selectOriginPlane(idx);
+        this.enterSketch();
       });
       el.addEventListener("pointerdown", (ev) => ev.stopPropagation());
       this.labelLayer.appendChild(el);
@@ -730,6 +878,7 @@ export class Feudal3dEngine {
     this.canvas.addEventListener("pointercancel", this.onPointerUp);
     this.canvas.addEventListener("pointerleave", this.onPointerLeave);
     this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
+    window.addEventListener("keydown", this.onSketchKeyDown);
 
     this.resizeOb = new ResizeObserver(() => this.resize());
     this.resizeOb.observe(host);
@@ -858,10 +1007,16 @@ export class Feudal3dEngine {
       this.sketchFaceBBox = { min, max };
     }
     this.polygon = [];
+    this.extraPolys = [];
     this.prim = null;
     this.primDrag = null;
     this.strokePts = [];
     this.stroking = false;
+    this.sketchIntent = "create";
+    this.sketchOnOrigin = this.selectedPlaneIdx !== null;
+    this.editingFeatureId = null;
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
     this.mode = "sketch";
     this.preSketchCam = { ...this.cam };
     // 相机转到正对该面
@@ -878,8 +1033,107 @@ export class Feudal3dEngine {
       380,
     );
     this.canvas.style.cursor = "crosshair";
+    this.sketchEntitySel = false;
     this.updateDims();
     this.updateSketchObjects();
+    this.emit();
+  }
+
+  /** 进入修改草图：平移顶点，位置标注随动 */
+  private beginSketchEdit(onOrigin: boolean) {
+    if (!this.sketch) return;
+    this.sketchIntent = "edit";
+    this.sketchOnOrigin = onOrigin;
+    this.tool = "move";
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.extraPolys = [];
+    this.mode = "sketch";
+    this.canvas.style.cursor = "default";
+    this.preSketchCam = { ...this.cam };
+    const n = this.sketch.normal;
+    this.animateCamTo(
+      {
+        tx: this.sketch.origin.x,
+        ty: this.sketch.origin.y,
+        tz: this.sketch.origin.z,
+        yaw: Math.atan2(n.x, n.z),
+        pitch: THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(n.y, -1, 1)), -1.5, 1.5),
+        dist: THREE.MathUtils.clamp(this.cam.dist, 80, 420),
+      },
+      320,
+    );
+    this.updateDims();
+    this.updateSketchObjects();
+    this.msg("修改草图：框选顶点后拖动平移，或在底栏按 X/Y 平移；点空白退出");
+    this.emit();
+  }
+
+  private enterSketchEditFromFeature(f: FeatureRecord) {
+    if (f.type === "fillet") {
+      this.selectFeature(f.id);
+      return;
+    }
+    const plane = f.sketchOn?.plane ?? (f.prism
+      ? {
+          origin: f.prism.origin.clone(),
+          xAxis: f.prism.xAxis.clone(),
+          yAxis: f.prism.yAxis.clone(),
+          normal: f.prism.zAxis.clone(),
+          plane: new THREE.Plane().setFromNormalAndCoplanarPoint(f.prism.zAxis, f.prism.origin),
+        }
+      : null);
+    if (!plane) {
+      this.msg("该特征没有可编辑草图");
+      return;
+    }
+    this.editingFeatureId = f.id;
+    this.nativeEditing = null;
+    this.sketch = {
+      origin: plane.origin.clone(),
+      xAxis: plane.xAxis.clone(),
+      yAxis: plane.yAxis.clone(),
+      normal: plane.normal.clone(),
+      plane: new THREE.Plane().setFromNormalAndCoplanarPoint(plane.normal, plane.origin),
+    };
+    this.sketchHostName = f.sketchOn?.hostName ?? "";
+    this.prim = f.sketchPrim ? { ...f.sketchPrim } : null;
+    this.polygon = (f.sketchPolygon ?? f.contourBase ?? []).map((p) => p.clone());
+    this.depth = f.depth ?? this.depth;
+    this.dir = f.dir ?? 1;
+    this.beginSketchEdit(this.sketchHostName.includes("上视") || !f.sketchOn);
+  }
+
+  /** 按草图 XY 平移选中点（无选中则平移整张草图） */
+  nudgeSketch(dx: number, dy: number) {
+    if (this.mode !== "sketch" || this.sketchIntent !== "edit") return;
+    this.translateSketch(dx, dy);
+  }
+
+  /** 确认修改草图并写回特征 */
+  confirmSketchEdit() {
+    if (this.mode !== "sketch" || this.sketchIntent !== "edit") return;
+    if (this.nativeGroup && this.nativeCommit) {
+      this.mode = "extrude";
+      this.confirmExtrude();
+      return;
+    }
+    const id = this.editingFeatureId;
+    const f = id !== null ? this.findFeature(id) : null;
+    if (f && f.type === "extrude" && this.prim) {
+      this.mode = "select";
+      this.setExtrudeSketchPrim(f.id, { ...this.prim });
+      this.backToSelectHard();
+      this.emit();
+      return;
+    }
+    if (f && f.contourBase && this.polygon.length >= 3) {
+      f.contourBase = this.polygon.map((p) => p.clone());
+      f.sketchPolygon = this.polygon.map((p) => p.clone());
+      this.rebuildHostWithFillets(f);
+      this.featureVersion++;
+    }
+    this.backToSelectHard();
     this.emit();
   }
 
@@ -896,7 +1150,15 @@ export class Feudal3dEngine {
       this.msg("轮廓太小，请重新绘制");
       return;
     }
-    this.mode = "extrude";
+    if (this.workspace === "sheet") {
+      if (this.sheetPart) {
+        this.msg("基体法兰已存在：退出草图，选中面后点「边线法兰」");
+        return;
+      }
+      this.mode = "baseFlange";
+    } else {
+      this.mode = "extrude";
+    }
     this.canvas.style.cursor = "default";
     this.rebuildPreview();
     this.updateSketchObjects();
@@ -907,14 +1169,21 @@ export class Feudal3dEngine {
   cancelSketch() {
     if (this.mode !== "sketch") return;
     this.polygon = [];
+    this.extraPolys = [];
     this.prim = null;
     this.primDrag = null;
     this.strokePts = [];
     this.stroking = false;
     this.sketch = null;
     this.sketchFaceRect = null;
+    this.sketchIntent = "";
+    this.editingFeatureId = null;
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.hideBoxOverlay();
     this.mode = "select";
     this.canvas.style.cursor = "default";
+    this.sketchEntitySel = false;
     if (this.preSketchCam) this.animateCamTo(this.preSketchCam, 320);
     this.updateDims();
     this.updateSketchObjects();
@@ -923,7 +1192,7 @@ export class Feudal3dEngine {
 
   /** 从拉伸预览返回草图，继续编辑轮廓 */
   backToSketch() {
-    if (this.mode !== "extrude") return;
+    if (this.mode !== "extrude" && this.mode !== "baseFlange") return;
     this.removePreview();
     this.mode = "sketch";
     this.updateSketchObjects();
@@ -949,12 +1218,82 @@ export class Feudal3dEngine {
   clearSketch() {
     if (this.mode !== "sketch") return;
     this.polygon = [];
+    this.extraPolys = [];
     this.prim = null;
     this.primDrag = null;
     this.strokePts = [];
     this.stroking = false;
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.sketchEntitySel = false;
     this.updateDims();
     this.updateSketchObjects();
+    this.emit();
+  }
+
+  /** 删除草图内当前选中的线条（矩形/圆/方管整图删除；自由折线按段删除） */
+  deleteSelectedSketchLines() {
+    if (this.mode !== "sketch") return;
+    const segs = this.selectedSketchSegs.length ? this.selectedSketchSegs : this.inferredSegsFromPts();
+    if (this.prim) {
+      if (!this.sketchEntitySel && !segs.length) {
+        this.msg("请先点选要删除的线条");
+        return;
+      }
+      this.prim = null;
+      this.primDrag = null;
+      this.selectedSketchPts = [];
+      this.selectedSketchSegs = [];
+      this.sketchEntitySel = false;
+      this.updateDims();
+      this.updateSketchObjects();
+      this.msg("已删除所选线条");
+      this.emit();
+      return;
+    }
+    const chains = this.sketchPolys();
+    if (!segs.length) {
+      if (this.selectedSketchPts.length) {
+        this.msg("请点选线条后再删除（框选一条线的两端也可）");
+        return;
+      }
+      if (this.sketchEntitySel && chains.some((c) => c.length >= 2)) {
+        this.polygon = [];
+        this.extraPolys = [];
+        this.selectedSketchPts = [];
+        this.selectedSketchSegs = [];
+        this.sketchEntitySel = false;
+        this.updateDims();
+        this.updateSketchObjects();
+        this.msg("已删除所选线条");
+        this.emit();
+        return;
+      }
+      this.msg("请先点选要删除的线条");
+      return;
+    }
+    const drop = new Map<number, Set<number>>();
+    for (const s of segs) {
+      if (!drop.has(s.chain)) drop.set(s.chain, new Set());
+      drop.get(s.chain)!.add(s.edge);
+    }
+    const next: THREE.Vector2[][] = [];
+    for (let i = 0; i < chains.length; i++) {
+      const removed = drop.get(i);
+      if (!removed || !removed.size) {
+        if (chains[i].length >= 2) next.push(chains[i].map((p) => p.clone()));
+        continue;
+      }
+      next.push(...rebuildChainsAfterDelete(chains[i], removed, this.polyHasWrapEdge(chains[i])));
+    }
+    this.polygon = next[0] ?? [];
+    this.extraPolys = next.slice(1);
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.sketchEntitySel = false;
+    this.updateDims();
+    this.updateSketchObjects();
+    this.msg(this.polygon.length || this.extraPolys.length ? "已删除所选线条" : "已删除所选线条，草图为空");
     this.emit();
   }
 
@@ -962,14 +1301,490 @@ export class Feudal3dEngine {
     const d = THREE.MathUtils.clamp(Number.isFinite(v) ? v : this.depth, DEPTH_MIN, DEPTH_MAX);
     if (d === this.depth) return;
     this.depth = d;
-    if (this.mode === "extrude") this.rebuildPreview();
+    if (this.mode === "extrude" || this.mode === "baseFlange") this.rebuildPreview();
+    if (this.mode === "baseFlange") this.sheetThickness = d;
     this.emit();
+  }
+
+  workspaceOf(): Feudal3dWorkspace {
+    return this.workspace;
+  }
+
+  setWorkspace(ws: Feudal3dWorkspace) {
+    if (ws === this.workspace) return;
+    this.backToSelectHard();
+    if (ws === "sheet") {
+      this.savedSolidDepth = this.depth;
+      this.workspace = "sheet";
+      this.clearModelBodies();
+      this.sheetPart = null;
+      this.sheetSolid = null;
+      this.sheetEdges = [];
+      this.sheetEdgePicked = null;
+      this.sheetFlangeCount = 0;
+      this.sheetFlat = false;
+      this.depth = this.sheetThickness;
+      this.msg("钣金：选上视基准面画轮廓，完成后面板厚生成基体法兰");
+      appendFeudal3dLog("info", "进入钣金模块", "基体法兰 → 点选边线做法兰");
+    } else {
+      this.workspace = "solid";
+      this.clearModelBodies();
+      this.sheetPart = null;
+      this.sheetSolid = null;
+      this.sheetEdges = [];
+      this.depth = this.savedSolidDepth;
+      this.msg("已返回实体建模");
+    }
+    this.emit();
+  }
+
+  setSheetThickness(v: number) {
+    const t = clampSize(Number.isFinite(v) ? v : this.sheetThickness);
+    if (t === this.sheetThickness) return;
+    this.sheetThickness = t;
+    if (this.workspace === "sheet") this.depth = t;
+    if (this.mode === "baseFlange") this.rebuildPreview();
+    if (this.sheetPart) {
+      this.sheetPart.thickness = t;
+      this.rebuildSheetSolid();
+    }
+    this.emit();
+  }
+
+  setSheetKFactor(v: number) {
+    const k = THREE.MathUtils.clamp(Number.isFinite(v) ? v : this.sheetKFactor, 0.1, 1);
+    if (k === this.sheetKFactor) return;
+    this.sheetKFactor = k;
+    if (this.sheetPart) {
+      this.sheetPart.kFactor = k;
+      if (this.sheetFlat) this.rebuildSheetSolid();
+    }
+    this.emit();
+  }
+
+  setBendAngle(v: number) {
+    const a = THREE.MathUtils.clamp(Number.isFinite(v) ? v : this.sheetBendAngle, 1, 179);
+    if (a === this.sheetBendAngle) return;
+    this.sheetBendAngle = a;
+    if (this.mode === "edgeFlange") this.rebuildSheetFlangePreview();
+    this.emit();
+  }
+
+  setFlangeLength(v: number) {
+    const L = clampSize(Number.isFinite(v) ? v : this.sheetFlangeLength);
+    if (L === this.sheetFlangeLength) return;
+    this.sheetFlangeLength = L;
+    if (this.mode === "edgeFlange") this.rebuildSheetFlangePreview();
+    this.emit();
+  }
+
+  setInnerRadius(v: number) {
+    const r = THREE.MathUtils.clamp(Number.isFinite(v) ? v : this.sheetInnerRadius, 0.2, 200);
+    if (r === this.sheetInnerRadius) return;
+    this.sheetInnerRadius = r;
+    if (this.mode === "edgeFlange") this.rebuildSheetFlangePreview();
+    this.emit();
+  }
+
+  setSheetFlat(on: boolean) {
+    if (on === this.sheetFlat) return;
+    this.sheetFlat = on;
+    if (this.sheetPart) this.rebuildSheetSolid();
+    this.emit();
+  }
+
+  confirmBaseFlange() {
+    if (this.mode !== "baseFlange" || !this.sketch) return;
+    const c = this.contour;
+    if (c.length < 3) return;
+    const T = this.sheetThickness;
+    this.sheetPart = {
+      thickness: T,
+      kFactor: this.sheetKFactor,
+      contour: c.map((p) => p.clone()),
+      plane: {
+        origin: this.sketch.origin.clone(),
+        x: this.sketch.xAxis.clone(),
+        y: this.sketch.yAxis.clone(),
+        n: this.sketch.normal.clone(),
+      },
+      dir: this.dir,
+      flanges: [],
+    };
+    const built = this.sheetMeshOf(this.sheetPart);
+    const solid = this.addSolid(built.geometry);
+    this.sheetSolid = solid;
+    this.sheetEdges = built.edges;
+    this.features.push({
+      id: this.nextFeatureId++,
+      name: "基体法兰1",
+      type: "baseFlange",
+      solid,
+      bbox: this.solidBBox(solid),
+      contourBase: c.map((p) => p.clone()),
+      sketchOn: {
+        hostName: this.sketchHostName || "基准面",
+        plane: this.sketch,
+        faceBBox: this.solidBBox(solid),
+      },
+      sketchPrim: this.prim ? { ...this.prim } : null,
+      sketchPolygon: this.prim ? null : c.map((p) => p.clone()),
+      depth: T,
+      dir: this.dir,
+    });
+    this.featureVersion++;
+    this.removePreview();
+    this.polygon = [];
+    this.extraPolys = [];
+    this.selectedSketchSegs = [];
+    this.prim = null;
+    this.sketch = null;
+    this.sketchFaceRect = null;
+    this.mode = "select";
+    this.preSketchCam = null;
+    const sel = this.selected;
+    this.selected = null;
+    if (sel) this.repaint(sel.solid);
+    if (this.selectedPlaneIdx !== null) {
+      const pi = this.selectedPlaneIdx;
+      this.selectedPlaneIdx = null;
+      this.repaintPlane(pi);
+    }
+    this.updateDims();
+    this.updateSketchObjects();
+    this.msg("已生成基体法兰，选中面后可点「边线法兰」");
+    appendFeudal3dLog("ok", "基体法兰1 已生成", `板厚 ${r1(T)} mm`);
+    this.emit();
+  }
+
+  enterEdgeFlange() {
+    if (this.mode !== "select" || this.workspace !== "sheet") return;
+    if (!this.sheetPart || !this.sheetSolid) {
+      this.msg("请先画轮廓生成基体法兰");
+      return;
+    }
+    if (this.sheetFlat) {
+      this.msg("先关闭展开预览再添加法兰");
+      return;
+    }
+    this.clearFeatureSelection();
+    this.sheetEdges = this.sheetMeshOf(this.sheetPart).edges;
+    if (this.sheetEdges.length === 0) {
+      this.msg("没有可做法兰的边（每条边只能有一个法兰）");
+      return;
+    }
+    this.sheetEdgePicked = null;
+    this.mode = "edgeFlange";
+    this.canvas.style.cursor = "crosshair";
+    this.refreshSheetEdgeHighlight();
+    this.emit();
+  }
+
+  exitEdgeFlange() {
+    if (this.mode !== "edgeFlange") return;
+    this.sheetEdgePicked = null;
+    this.clearEdgeHighlight();
+    this.removePreview();
+    this.mode = "select";
+    this.canvas.style.cursor = "default";
+    this.emit();
+  }
+
+  confirmEdgeFlange() {
+    if (this.mode !== "edgeFlange" || !this.sheetPart || this.sheetEdgePicked == null) {
+      this.msg("先点选一条高亮边线");
+      return;
+    }
+    const edge = this.sheetEdges[this.sheetEdgePicked];
+    if (!edge) return;
+    this.sheetFlangeCount++;
+    const spec: SheetFlangeSpec = {
+      id: this.nextFeatureId,
+      name: `边线法兰${this.sheetFlangeCount}`,
+      parentId: edge.regionId,
+      edgeIndex: edge.edgeIndex,
+      length: this.sheetFlangeLength,
+      angleDeg: this.sheetBendAngle,
+      radius: this.sheetInnerRadius,
+    };
+    this.sheetPart.flanges.push(spec);
+    const solid = this.sheetSolid!;
+    this.rebuildSheetSolid();
+    this.features.push({
+      id: spec.id,
+      name: spec.name,
+      type: "edgeFlange",
+      solid,
+      bbox: this.solidBBox(solid),
+      hostId: this.features.find((f) => f.type === "baseFlange")?.id,
+      sheetFlange: spec,
+    });
+    this.nextFeatureId++;
+    this.featureVersion++;
+    this.exitEdgeFlange();
+    this.msg(`${spec.name} 已生成`);
+    appendFeudal3dLog(
+      "ok",
+      `${spec.name} 已生成`,
+      `长度 ${r1(spec.length)} · 折弯 ${r1(spec.angleDeg)}° · 内半径 ${r1(spec.radius)}`,
+    );
+    this.emit();
+  }
+
+  exportDocument(): Feudal3dDocument {
+    const part = this.sheetPart;
+    return {
+      v: 1,
+      savedAt: Date.now(),
+      workspace: this.workspace,
+      thickness: this.sheetThickness,
+      kFactor: this.sheetKFactor,
+      bendAngle: this.sheetBendAngle,
+      flangeLength: this.sheetFlangeLength,
+      innerRadius: this.sheetInnerRadius,
+      sheetFlat: this.sheetFlat,
+      dir: this.dir,
+      sheet: part
+        ? {
+            contour: part.contour.map((p) => [p.x, p.y]),
+            plane: {
+              origin: [part.plane.origin.x, part.plane.origin.y, part.plane.origin.z],
+              x: [part.plane.x.x, part.plane.x.y, part.plane.x.z],
+              y: [part.plane.y.x, part.plane.y.y, part.plane.y.z],
+              n: [part.plane.n.x, part.plane.n.y, part.plane.n.z],
+            },
+            dir: part.dir,
+            thickness: part.thickness,
+            kFactor: part.kFactor,
+            flanges: part.flanges.map((f) => ({ ...f })),
+          }
+        : null,
+    };
+  }
+
+  applyDocument(doc: Feudal3dDocument, note = "已载入上次模型") {
+    if (doc.workspace === "sheet") {
+      if (this.workspace !== "sheet") this.setWorkspace("sheet");
+      else this.resetAll();
+    } else if (this.workspace !== "solid") {
+      this.setWorkspace("solid");
+    }
+    this.sheetThickness = clampSize(doc.thickness);
+    this.sheetKFactor = THREE.MathUtils.clamp(doc.kFactor, 0.1, 1);
+    this.sheetBendAngle = THREE.MathUtils.clamp(doc.bendAngle, 1, 179);
+    this.sheetFlangeLength = clampSize(doc.flangeLength);
+    this.sheetInnerRadius = THREE.MathUtils.clamp(doc.innerRadius, 0.2, 200);
+    this.sheetFlat = Boolean(doc.sheetFlat);
+    this.dir = doc.dir === -1 ? -1 : 1;
+    if (this.workspace === "sheet") this.depth = this.sheetThickness;
+    const src = doc.sheet;
+    if (this.workspace === "sheet" && src && src.contour.length >= 3) {
+      this.installSheetPart(src);
+      this.fitView();
+      this.msg(note);
+      appendFeudal3dLog("ok", note, `法兰 ${src.flanges.length} 条 · 板厚 ${r1(src.thickness)} mm`);
+    }
+    this.emit();
+  }
+
+  /** Agent/演示：矩形基体法兰 + 一条 90° 边线法兰 */
+  loadSheetDemo() {
+    this.applyDocument(FEUDAL3D_DEMO_DOCUMENT, "演示：80×50 基体法兰 + 边线法兰 30mm / 90° / R2");
+  }
+
+  private installSheetPart(src: NonNullable<Feudal3dDocument["sheet"]>) {
+    const contour = src.contour.map((p) => new THREE.Vector2(Number(p[0]) || 0, Number(p[1]) || 0));
+    const v3 = (a: number[]) =>
+      new THREE.Vector3(Number(a[0]) || 0, Number(a[1]) || 0, Number(a[2]) || 0);
+    const flanges: SheetFlangeSpec[] = src.flanges.map((f, i) => ({
+      id: Number.isFinite(f.id) ? f.id : i + 2,
+      name: f.name || `边线法兰${i + 1}`,
+      parentId: Number.isFinite(f.parentId) ? f.parentId : 0,
+      edgeIndex: Number.isFinite(f.edgeIndex) ? f.edgeIndex : 0,
+      length: clampSize(f.length),
+      angleDeg: THREE.MathUtils.clamp(f.angleDeg, 1, 179),
+      radius: THREE.MathUtils.clamp(f.radius, 0.2, 200),
+    }));
+    this.sheetPart = {
+      thickness: clampSize(src.thickness),
+      kFactor: THREE.MathUtils.clamp(src.kFactor, 0.1, 1),
+      contour,
+      plane: {
+        origin: v3(src.plane.origin),
+        x: v3(src.plane.x).normalize(),
+        y: v3(src.plane.y).normalize(),
+        n: v3(src.plane.n).normalize(),
+      },
+      dir: src.dir === -1 ? -1 : 1,
+      flanges,
+    };
+    const built = this.sheetMeshOf(this.sheetPart);
+    const solid = this.addSolid(built.geometry);
+    this.sheetSolid = solid;
+    this.sheetEdges = built.edges;
+    this.sheetFlangeCount = flanges.length;
+    const ids = [1, ...flanges.map((f) => f.id)];
+    this.nextFeatureId = Math.max(0, ...ids) + 1;
+    const origin = this.sheetPart.plane.origin.clone();
+    const xAxis = this.sheetPart.plane.x.clone();
+    const yAxis = this.sheetPart.plane.y.clone();
+    const normal = this.sheetPart.plane.n.clone();
+    const plane: SketchPlane = {
+      origin,
+      xAxis,
+      yAxis,
+      normal,
+      plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin),
+    };
+    const xs = contour.map((p) => p.x);
+    const ys = contour.map((p) => p.y);
+    const w = Math.max(...xs) - Math.min(...xs);
+    const h = Math.max(...ys) - Math.min(...ys);
+    const cx = (Math.max(...xs) + Math.min(...xs)) / 2;
+    const cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+    this.features.push({
+      id: 1,
+      name: "基体法兰1",
+      type: "baseFlange",
+      solid,
+      bbox: this.solidBBox(solid),
+      contourBase: contour.map((p) => p.clone()),
+      sketchOn: { hostName: "上视基准面", plane, faceBBox: this.solidBBox(solid) },
+      sketchPrim: { kind: "rect", cx, cy, w, h },
+      sketchPolygon: null,
+      depth: this.sheetPart.thickness,
+      dir: this.sheetPart.dir,
+    });
+    for (const flange of flanges) {
+      this.features.push({
+        id: flange.id,
+        name: flange.name,
+        type: "edgeFlange",
+        solid,
+        bbox: this.solidBBox(solid),
+        hostId: 1,
+        sheetFlange: flange,
+      });
+    }
+    this.featureVersion++;
+    this.mode = "select";
+  }
+
+  private sheetMeshOf(part: SheetPart) {
+    return this.sheetFlat ? { geometry: buildSheetFlatGeometry(part), edges: [] as SheetPickEdge[] } : buildSheetGeometry(part);
+  }
+
+  private rebuildSheetSolid() {
+    if (!this.sheetPart || !this.sheetSolid) return;
+    const built = this.sheetMeshOf(this.sheetPart);
+    if (this.hover?.solid === this.sheetSolid) this.hover = null;
+    if (this.selected?.solid === this.sheetSolid) this.selected = null;
+    this.applySolidGeometry(this.sheetSolid, built.geometry);
+    this.sheetEdges = built.edges;
+    for (const f of this.features) if (f.solid === this.sheetSolid) f.bbox = this.solidBBox(this.sheetSolid);
+    this.featureVersion++;
+  }
+
+  private rebuildSheetFlangePreview() {
+    this.removePreview();
+    if (!this.sheetPart || this.sheetEdgePicked == null) return;
+    const edge = this.sheetEdges[this.sheetEdgePicked];
+    if (!edge) return;
+    const preview: SheetPart = {
+      ...this.sheetPart,
+      flanges: [
+        ...this.sheetPart.flanges,
+        {
+          id: -1,
+          name: "预览",
+          parentId: edge.regionId,
+          edgeIndex: edge.edgeIndex,
+          length: this.sheetFlangeLength,
+          angleDeg: this.sheetBendAngle,
+          radius: this.sheetInnerRadius,
+        },
+      ],
+    };
+    const mesh = new THREE.Mesh(
+      buildSheetGeometry(preview).geometry,
+      new THREE.MeshStandardMaterial({
+        color: COLOR_PREVIEW,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    mesh.renderOrder = 5;
+    this.previewMesh = mesh;
+    this.scene.add(mesh);
+  }
+
+  private refreshSheetEdgeHighlight() {
+    this.clearEdgeHighlight();
+    const picked = this.sheetEdgePicked;
+    const build = (idxs: number[], color: string) => {
+      if (idxs.length === 0) return;
+      const pts: THREE.Vector3[] = [];
+      for (const i of idxs) {
+        const e = this.sheetEdges[i];
+        if (!e) continue;
+        pts.push(e.a.clone(), e.b.clone());
+      }
+      const line = new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),
+      );
+      line.renderOrder = 18;
+      this.edgeHiGroup.add(line);
+    };
+    build(this.sheetEdges.map((_, i) => i).filter((i) => i !== picked), "#0ea5e9");
+    if (picked != null) build([picked], "#f59e0b");
+    this.edgeHiGroup.visible = true;
+  }
+
+  private pickSheetEdgeAt(e: { clientX: number; clientY: number }) {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    let best = -1;
+    let bestD = 24;
+    this.sheetEdges.forEach((edge, i) => {
+      const sa = this.screenPosOf(edge.a);
+      const sb = this.screenPosOf(edge.b);
+      if (!sa || !sb) return;
+      const d = distPtToSeg(px, py, sa.x, sa.y, sb.x, sb.y);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    if (best < 0) return;
+    this.sheetEdgePicked = best;
+    this.refreshSheetEdgeHighlight();
+    this.rebuildSheetFlangePreview();
+    this.emit();
+  }
+
+  private clearModelBodies() {
+    while (this.solids.length > 0) {
+      const last = this.solids.pop()!;
+      this.disposeSolid(last);
+      this.scene.remove(last.mesh);
+    }
+    this.features = [];
+    this.extrudeCount = 0;
+    this.filletCount = 0;
+    this.selectedFeatureId = null;
+    this.selected = null;
+    this.hover = null;
+    this.featureVersion++;
   }
 
   setDir(dir: 1 | -1) {
     if (dir === this.dir) return;
     this.dir = dir;
-    if (this.mode === "extrude") this.rebuildPreview();
+    if (this.mode === "extrude" || this.mode === "baseFlange") this.rebuildPreview();
     this.emit();
   }
 
@@ -982,7 +1797,7 @@ export class Feudal3dEngine {
       this.prim = { ...this.prim, wall };
       this.updateDims();
       this.updateSketchObjects();
-      if (this.mode === "extrude") this.rebuildPreview();
+      if (this.mode === "extrude" || this.mode === "baseFlange") this.rebuildPreview();
     }
     this.emit();
   }
@@ -1033,10 +1848,10 @@ export class Feudal3dEngine {
       }
     }
     if(this.nativeGroup&&this.nativeCommit){
-      if(this.nativeTarget===null){this.msg("请在目标实体的面上绘制草图");return;}
+      if(this.nativeTarget===null&&this.dir!==1){this.msg("空零件或基准面草图请先向外拉伸生成基体");return;}
       const operation:NativeOperation={id:this.nativeEditing??crypto.randomUUID(),name:this.dir===1?"草图凸台":"草图切除",type:this.dir===1?"addSketch":"cutSketch",origin:this.sketch.origin.clone().addScaledVector(zAxis,-.01).toArray(),axis:zAxis.toArray(),depth:this.depth+.01,diameter:0,width:0,height:0,sketchPrim:this.prim?{...this.prim,cy:this.prim.cy*this.dir}:undefined,profile:{x:this.sketch.xAxis.toArray(),y:this.sketch.yAxis.clone().multiplyScalar(this.dir).toArray(),loops:[outerPts,...(innerPts?[innerPts]:[])].map(l=>l.map(p=>[p.x,p.y*this.dir]))}};
-      if(this.nativeEditing){operation.origin=this.sketch.origin.toArray();operation.depth=this.depth;operation.profile!.loops.push(...this.nativeInnerLoops);const prior=this.nativeBodies[this.nativeTarget].operations?.find(o=>o.id===this.nativeEditing);if(prior){operation.type=prior.type;operation.name=prior.name;}}
-      this.nativeCommit(this.nativeTarget,operation);this.backToSelectHard();this.emit();return;
+      if(this.nativeTarget!==null&&this.nativeEditing){operation.origin=this.sketch.origin.toArray();operation.depth=this.depth;operation.profile!.loops.push(...this.nativeInnerLoops);const prior=this.nativeBodies[this.nativeTarget].operations?.find(o=>o.id===this.nativeEditing);if(prior){operation.type=prior.type;operation.name=prior.name;}}
+      this.nativeCommit(this.nativeTarget??-1,operation);this.backToSelectHard();this.emit();return;
     }
     const geo = extrudePrismGeometry(outerPts, prism, innerPts);
     const newSolid = this.addSolid(geo);
@@ -1074,6 +1889,8 @@ export class Feudal3dEngine {
     this.featureVersion++;
     this.removePreview();
     this.polygon = [];
+    this.extraPolys = [];
+    this.selectedSketchSegs = [];
     this.prim = null;
     this.sketch = null;
     this.sketchFaceRect = null;
@@ -1132,6 +1949,21 @@ export class Feudal3dEngine {
   undo() {
     if (this.mode !== "select") return;
     const last = this.features[this.features.length - 1];
+    if (last && last.type === "edgeFlange" && this.sheetPart) {
+      this.sheetPart.flanges = this.sheetPart.flanges.filter((x) => x.id !== last.id);
+      this.features.pop();
+      if (this.selectedFeatureId === last.id) this.selectedFeatureId = null;
+      this.rebuildSheetSolid();
+      this.refreshFeatureHighlight();
+      this.msg("已撤销边线法兰");
+      appendFeudal3dLog("info", `撤销 ${last.name}`, "钣金按剩余法兰重建");
+      this.emit();
+      return;
+    }
+    if (last && last.type === "baseFlange") {
+      this.deleteFeature(last.id);
+      return;
+    }
     if (last && last.type === "fillet") {
       const host = this.features.find((f) => f.id === last.hostId);
       if (host && host.prism && host.contourBase) {
@@ -1188,12 +2020,16 @@ export class Feudal3dEngine {
     this.features = [];
     this.extrudeCount = 0;
     this.filletCount = 0;
-    this.createBaseSolid();
+    this.sheetPart = null;
+    this.sheetSolid = null;
+    this.sheetEdges = [];
+    this.sheetFlangeCount = 0;
+    if (this.workspace !== "sheet") this.createBaseSolid();
     this.selectedFeatureId = null;
     this.refreshFeatureHighlight();
     this.featureVersion++;
-    this.msg("模型已重置为基座");
-    appendFeudal3dLog("info", "重置模型", "已清除全部实体与特征，重建初始基座");
+    this.msg(this.workspace === "sheet" ? "钣金已清空，可重新画基体法兰" : "模型已重置为基座");
+    appendFeudal3dLog("info", "重置模型", this.workspace === "sheet" ? "已清除钣金特征" : "已清除全部实体与特征，重建初始基座");
     this.emit();
   }
 
@@ -1318,6 +2154,10 @@ export class Feudal3dEngine {
 
   /** 进入倒圆角模式：高亮所选面上平行于拉伸方向的边线 */
   enterEdgeFillet() {
+    if (this.workspace === "sheet") {
+      this.msg("钣金模式请用边线法兰");
+      return;
+    }
     if (this.mode !== "select") return;
     if (!this.selected) {
       this.msg("请先点按选择一个面");
@@ -1641,12 +2481,14 @@ export class Feudal3dEngine {
   dispose() {
     this.renderer.setAnimationLoop(null);
     if (this.msgTimer !== null) window.clearTimeout(this.msgTimer);
+    if (this.pickClick) window.clearTimeout(this.pickClick.timer);
     this.canvas.removeEventListener("pointerdown", this.onPointerDown);
     this.canvas.removeEventListener("pointermove", this.onPointerMove);
     this.canvas.removeEventListener("pointerup", this.onPointerUp);
     this.canvas.removeEventListener("pointercancel", this.onPointerUp);
     this.canvas.removeEventListener("pointerleave", this.onPointerLeave);
     this.canvas.removeEventListener("wheel", this.onWheel);
+    window.removeEventListener("keydown", this.onSketchKeyDown);
     this.resizeOb.disconnect();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
@@ -1800,6 +2642,48 @@ export class Feudal3dEngine {
         info.cornerIndex = f.cornerIndex;
         info.radius = r1(f.radius ?? 0);
       }
+      if (f.type === "baseFlange") {
+        info.thickness = r1(this.sheetThickness);
+        if (f.sketchOn) {
+          info.sketchOn = {
+            host: f.sketchOn.hostName,
+            planeOrigin: vec3Arr(f.sketchOn.plane.origin),
+            normal: vec3Arr(f.sketchOn.plane.normal),
+            xDir: vec3Arr(f.sketchOn.plane.xAxis),
+            yDir: vec3Arr(f.sketchOn.plane.yAxis),
+            faceBBox: {
+              min: vec3Arr(f.sketchOn.faceBBox.min),
+              max: vec3Arr(f.sketchOn.faceBBox.max),
+            },
+          };
+        }
+        const p = f.sketchPrim;
+        if (p && p.kind === "rect") {
+          info.sketch = { kind: "rect", center: [r1(p.cx), r1(p.cy)], width: r1(p.w), height: r1(p.h) };
+        } else if (p && p.kind === "circle") {
+          info.sketch = { kind: "circle", center: [r1(p.cx), r1(p.cy)], diameter: r1(p.r * 2) };
+        } else if (p && p.kind === "hex") {
+          info.sketch = { kind: "hex", center: [r1(p.cx), r1(p.cy)], acrossFlats: r1(hexAf(p.r)) };
+        } else if (f.sketchPolygon) {
+          info.sketch = { kind: "polygon", points: f.sketchPolygon.map((v) => [r1(v.x), r1(v.y)]) };
+        }
+        info.extrude = {
+          depth: r1(f.depth ?? this.sheetThickness),
+          direction: f.dir === -1 ? "向内" : "向外",
+          dirVec: f.sketchOn ? vec3Arr(f.sketchOn.plane.normal.clone().multiplyScalar(f.dir ?? 1)) : [0, 0, 0],
+        };
+      }
+      if (f.type === "edgeFlange" && f.sheetFlange) {
+        const host = this.features.find((h) => h.id === f.hostId);
+        info.hostName = host?.name ?? "";
+        info.sheetFlange = {
+          parentName: host?.name ?? "",
+          edgeIndex: f.sheetFlange.edgeIndex,
+          length: r1(f.sheetFlange.length),
+          angleDeg: r1(f.sheetFlange.angleDeg),
+          radius: r1(f.sheetFlange.radius),
+        };
+      }
       if (f.type === "extrude") {
         if (f.sketchOn) {
           info.sketchOn = {
@@ -1827,6 +2711,8 @@ export class Feudal3dEngine {
           };
         } else if (p && p.kind === "circle") {
           info.sketch = { kind: "circle", center: [r1(p.cx), r1(p.cy)], diameter: r1(p.r * 2) };
+        } else if (p && p.kind === "hex") {
+          info.sketch = { kind: "hex", center: [r1(p.cx), r1(p.cy)], acrossFlats: r1(hexAf(p.r)) };
         } else if (f.sketchPolygon) {
           info.sketch = { kind: "polygon", points: f.sketchPolygon.map((v) => [r1(v.x), r1(v.y)]) };
         }
@@ -1863,7 +2749,7 @@ export class Feudal3dEngine {
       "// 换算: 平面内(u,v) → 世界 = o + u*ax + v*(n×ax)；outward=true 沿 n 拉伸，false 沿 -n",
     );
     lines.push(
-      "// 语法: f<N> = box(size,pos) | extrudeRect(host,o,n,ax,cx,cy,w,h,depth,outward) | extrudeTube(...,w,h,wall,...) | extrudeCircle(...,dia,...) | extrudePolygon(...,pts,...) | fillet(host,corner,r)（导出 SolidWorks 时按角点坐标生成圆角特征；方管圆角以 R内 为参数默认 R1，外角 = R内 + 壁厚）",
+      "// 语法: f<N> = box(size,pos) | extrudeRect(host,o,n,ax,cx,cy,w,h,depth,outward) | extrudeTube(...,w,h,wall,...) | extrudeCircle(...,dia,...) | extrudeHex(...,af,...) | extrudePolygon(...,pts,...) | fillet(host,corner,r)（导出 SolidWorks 时按角点坐标生成圆角特征；方管圆角以 R内 为参数默认 R1，外角 = R内 + 壁厚）",
     );
     lines.push(
       features.length > 0
@@ -1878,6 +2764,33 @@ export class Feudal3dEngine {
         const hostRef = nameToId.get(f.hostName ?? "") ?? "0";
         lines.push(
           `${tag} = fillet(host=${hostRef}, corner=${f.cornerIndex}, r=${r1(f.radius ?? 0)})   // ${f.name} | ${bboxCmt}`,
+        );
+        continue;
+      }
+      if (f.type === "baseFlange") {
+        const s = f.sketchOn;
+        const planeArgs = s
+          ? `o=${arr(s.planeOrigin)}, n=${arr(s.normal)}, ax=${arr(s.xDir)}`
+          : "";
+        const sk = f.sketch;
+        const body =
+          sk && sk.kind === "rect"
+            ? `w=${sk.width}, h=${sk.height}, cx=${sk.center[0]}, cy=${sk.center[1]}`
+            : sk && sk.kind === "polygon"
+              ? `pts=${arr(sk.points.map((p) => `[${p[0]},${p[1]}]`))}`
+              : sk && sk.kind === "circle"
+                ? `dia=${sk.diameter}`
+                : "contour";
+        lines.push(
+          `${tag} = baseFlange(${planeArgs}, ${body}, t=${r1(f.thickness ?? 0)})   // ${f.name} | ${bboxCmt}`,
+        );
+        continue;
+      }
+      if (f.type === "edgeFlange" && f.sheetFlange) {
+        const hostRef = nameToId.get(f.sheetFlange.parentName) ?? nameToId.get(f.hostName ?? "") ?? "0";
+        const sf = f.sheetFlange;
+        lines.push(
+          `${tag} = edgeFlange(parent=${hostRef}, edge=${sf.edgeIndex}, L=${sf.length}, angle=${sf.angleDeg}, R=${sf.radius})   // ${f.name} | ${bboxCmt}`,
         );
         continue;
       }
@@ -1902,6 +2815,8 @@ export class Feudal3dEngine {
         call = `extrudeTube(${planeArgs}, cx=${sk.center[0]}, cy=${sk.center[1]}, w=${sk.width}, h=${sk.height}, wall=${sk.wall}, ${depthArg})`;
       } else if (sk && sk.kind === "circle") {
         call = `extrudeCircle(${planeArgs}, cx=${sk.center[0]}, cy=${sk.center[1]}, dia=${sk.diameter}, ${depthArg})`;
+      } else if (sk && sk.kind === "hex") {
+        call = `extrudeHex(${planeArgs}, cx=${sk.center[0]}, cy=${sk.center[1]}, af=${sk.acrossFlats}, ${depthArg})`;
       } else if (sk && sk.kind === "polygon") {
         call = `extrudePolygon(${planeArgs}, pts=${arr(sk.points.map((p) => `[${p[0]},${p[1]}]`))}, ${depthArg})`;
       } else {
@@ -1913,6 +2828,32 @@ export class Feudal3dEngine {
       lines.push(`${tag} = ${call}   // ${f.name} | ${faceCmt} | ${bboxCmt}`);
     }
     return lines.join("\n");
+  }
+
+  /** 钣金调试快照：控制台 window.__feudal3d.getSheetDebug() */
+  getSheetDebug(): Record<string, unknown> {
+    const part = this.sheetPart;
+    return {
+      workspace: this.workspace,
+      thickness: this.sheetThickness,
+      kFactor: this.sheetKFactor,
+      bendAngle: this.sheetBendAngle,
+      flangeLength: this.sheetFlangeLength,
+      innerRadius: this.sheetInnerRadius,
+      sheetFlat: this.sheetFlat,
+      contour: part?.contour.map((p) => [r1(p.x), r1(p.y)]),
+      plane: part
+        ? {
+            origin: vec3Arr(part.plane.origin),
+            x: vec3Arr(part.plane.x),
+            y: vec3Arr(part.plane.y),
+            n: vec3Arr(part.plane.n),
+            dir: part.dir,
+          }
+        : null,
+      flanges: part?.flanges.map((f) => ({ ...f })),
+      code: this.getFeatureTreeCode(),
+    };
   }
 
   // ===== 特征编辑（特征树点选 → 改参数 / 删除） =====
@@ -1928,18 +2869,22 @@ export class Feudal3dEngine {
     return false;
   }
 
-  /** 特征树点选：再点一次取消。选中后持续高亮并在面板里可改参数/删除 */
+  /** 特征树点选：拉伸/基体进入修改草图；圆角仍只高亮改半径 */
   selectFeature(id: number) {
     if (this.mode !== "select") {
       this.msg("先退出当前模式再编辑特征");
+      return;
+    }
+    const f = this.findFeature(id);
+    if (!f) return;
+    if ((f.type === "extrude" || f.type === "box") && (f.sketchOn || f.prism)) {
+      this.enterSketchEditFromFeature(f);
       return;
     }
     if (this.selectedFeatureId === id) {
       this.clearFeatureSelection();
       return;
     }
-    const f = this.findFeature(id);
-    if (!f) return;
     this.selectedFeatureId = id;
     // 面选择与特征编辑互斥：进入特征编辑时取消面选择
     if (this.selected) {
@@ -1973,7 +2918,7 @@ export class Feudal3dEngine {
     }
   }
 
-  /** 当前所选面所属的可编辑宿主特征 id（box/extrude），供「编辑特征」按钮用 */
+  /** 当前所选面所属的可编辑宿主特征 id（box/extrude） */
   featureIdOfSelectedFace(): number | null {
     if (!this.selected) return null;
     const host = this.features.find(
@@ -2097,6 +3042,18 @@ export class Feudal3dEngine {
     });
   }
 
+  /** 修改六角形草图拉伸（中心 + 对边距离） */
+  setExtrudeHexSketch(id: number, cx: number, cy: number, acrossFlats: number) {
+    const p = this.findFeature(id)?.sketchPrim;
+    const cur = p && p.kind === "hex" ? p : null;
+    this.setExtrudeSketchPrim(id, {
+      kind: "hex",
+      cx: clampCoord(numOr(cx, cur?.cx)),
+      cy: clampCoord(numOr(cy, cur?.cy)),
+      r: hexRFromAf(clampSize(numOr(acrossFlats, cur ? hexAf(cur.r) : DIM_MIN))),
+    });
+  }
+
   /** 按字段名修改矩形/方管草图拉伸的单个尺寸（特征标注编辑路由用） */
   private setExtrudeSketchValue(id: number, value: number, field: "cx" | "cy" | "w" | "h" | "wall") {
     const f = this.findFeature(id);
@@ -2203,6 +3160,23 @@ export class Feudal3dEngine {
     return true;
   }
 
+  updateEdgeFlange(
+    id: number,
+    patch: { length?: number; angleDeg?: number; radius?: number },
+  ) {
+    if (!this.canEditFeature() || !this.sheetPart) return;
+    const f = this.findFeature(id);
+    if (!f || f.type !== "edgeFlange" || !f.sheetFlange) return;
+    const spec = this.sheetPart.flanges.find((x) => x.id === id);
+    if (!spec) return;
+    if (patch.length != null) spec.length = clampSize(patch.length);
+    if (patch.angleDeg != null) spec.angleDeg = THREE.MathUtils.clamp(patch.angleDeg, 1, 179);
+    if (patch.radius != null) spec.radius = THREE.MathUtils.clamp(patch.radius, 0.2, 200);
+    f.sheetFlange = { ...spec };
+    this.rebuildSheetSolid();
+    this.emit();
+  }
+
   /**
    * 删除特征：
    * 圆角 → 从宿主圆角列表移除并重建宿主；
@@ -2213,7 +3187,39 @@ export class Feudal3dEngine {
     const f = this.findFeature(id);
     if (!f) return;
     if (this.selectedFeatureId === id) this.selectedFeatureId = null;
-    if (f.type === "fillet") {
+    if (f.type === "edgeFlange" && this.sheetPart) {
+      const drop = new Set<number>([f.id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const fl of this.sheetPart.flanges) {
+          if (!drop.has(fl.id) && drop.has(fl.parentId)) {
+            drop.add(fl.id);
+            grew = true;
+          }
+        }
+      }
+      this.sheetPart.flanges = this.sheetPart.flanges.filter((x) => !drop.has(x.id));
+      this.features = this.features.filter((g) => g.type !== "edgeFlange" || !drop.has(g.id));
+      this.rebuildSheetSolid();
+      this.msg(`已删除 ${f.name}`);
+      appendFeudal3dLog("info", `删除 ${f.name}`, "钣金按剩余法兰重建");
+    } else if (f.type === "baseFlange") {
+      this.sheetPart = null;
+      this.sheetSolid = null;
+      this.sheetEdges = [];
+      this.features = [];
+      if (f.solid) {
+        const si = this.solids.indexOf(f.solid);
+        if (si >= 0) this.solids.splice(si, 1);
+        if (this.selected?.solid === f.solid) this.selected = null;
+        if (this.hover?.solid === f.solid) this.hover = null;
+        this.scene.remove(f.solid.mesh);
+        this.disposeSolid(f.solid);
+      }
+      this.msg(`已删除 ${f.name}，钣金件已清空`);
+      appendFeudal3dLog("info", `删除 ${f.name}`, "边线法兰一并删除");
+    } else if (f.type === "fillet") {
       const host = this.features.find((h) => h.id === f.hostId);
       if (host && host.prism && host.contourBase) {
         if (this.hover?.solid === host.solid) this.hover = null;
@@ -2353,8 +3359,12 @@ export class Feudal3dEngine {
     this.prim = null;
     this.primDrag = null;
     this.polygon = [];
+    this.extraPolys = [];
     this.strokePts = [];
     this.stroking = false;
+    this.sketchEntitySel = false;
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
     this.updateDims();
     this.updateSketchObjects();
     this.msg(
@@ -2364,7 +3374,9 @@ export class Feudal3dEngine {
           ? "圆形：按住从圆心拖出半径，松开生成直径与圆心距面左下角位置标注（点击可改）"
           : tool === "tube"
             ? "方管：按住拖出外框，壁厚在底栏设置；生成即带内外圆角（内角默认 R1，外角自动 R内+壁厚），可在倒圆角面板修改"
-            : "自由绘制：拖动一笔画出轮廓，或点按逐个添加角点",
+            : tool === "hex"
+              ? "六角形：按住从中心拖出外接半径，松开生成对边距离与中心位置标注（点击可改）"
+              : "自由绘制：拖动一笔画出轮廓，或点按逐个添加角点",
     );
     this.emit();
   }
@@ -2377,30 +3389,43 @@ export class Feudal3dEngine {
       return;
     }
     const prim = this.prim;
+    const ref = this.placementRef();
+    if (!prim && (id === "poly-px" || id === "poly-py") && this.polygon.length) {
+      const b = this.contourBounds(this.polygon);
+      this.mountDimInput(el, id === "poly-px" ? b.x0 - ref.u : b.y0 - ref.v, true, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
+      return;
+    }
     if (!prim) return;
-    // 尺寸标注与放置位置标注（距面左下角）都可点击改数值
-    const fr = this.sketchFaceRect;
     let value: number;
     let isPosDim = false;
     if (prim.kind === "rect" || prim.kind === "tube") {
       if (id === "rect-w") value = prim.w;
       else if (id === "rect-h") value = prim.h;
       else if (id === "tube-wall" && prim.kind === "tube") value = prim.wall;
-      else if (id === "rect-px" && fr) {
+      else if (id === "rect-px") {
         isPosDim = true;
-        value = prim.cx - prim.w / 2 - fr.minU;
-      } else if (id === "rect-py" && fr) {
+        value = prim.cx - prim.w / 2 - ref.u;
+      } else if (id === "rect-py") {
         isPosDim = true;
-        value = prim.cy - prim.h / 2 - fr.minV;
+        value = prim.cy - prim.h / 2 - ref.v;
+      } else return;
+    } else if (prim.kind === "hex") {
+      if (id === "hex-af") value = hexAf(prim.r);
+      else if (id === "hex-px") {
+        isPosDim = true;
+        value = prim.cx - ref.u;
+      } else if (id === "hex-py") {
+        isPosDim = true;
+        value = prim.cy - ref.v;
       } else return;
     } else {
       if (id === "circle-d") value = prim.r * 2;
-      else if (id === "circle-px" && fr) {
+      else if (id === "circle-px") {
         isPosDim = true;
-        value = prim.cx - fr.minU;
-      } else if (id === "circle-py" && fr) {
+        value = prim.cx - ref.u;
+      } else if (id === "circle-py") {
         isPosDim = true;
-        value = prim.cy - fr.minV;
+        value = prim.cy - ref.v;
       } else return;
     }
     this.mountDimInput(el, value, isPosDim, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
@@ -2435,6 +3460,15 @@ export class Feudal3dEngine {
         } else return;
       } else if (p && p.kind === "circle") {
         if (id === "feat-ex-dia") value = p.r * 2;
+        else if (id === "feat-ex-cx") {
+          isPosDim = true;
+          value = p.cx;
+        } else if (id === "feat-ex-cy") {
+          isPosDim = true;
+          value = p.cy;
+        } else return;
+      } else if (p && p.kind === "hex") {
+        if (id === "feat-ex-af") value = hexAf(p.r);
         else if (id === "feat-ex-cx") {
           isPosDim = true;
           value = p.cx;
@@ -2502,27 +3536,41 @@ export class Feudal3dEngine {
       return;
     }
     const prim = this.prim;
-    const fr = this.sketchFaceRect;
-    if (!prim) return;
+    const ref = this.placementRef();
+    if (!prim) {
+      if ((id === "poly-px" || id === "poly-py") && this.polygon.length) {
+        const b = this.contourBounds(this.polygon);
+        const dx = id === "poly-px" ? value - (b.x0 - ref.u) : 0;
+        const dy = id === "poly-py" ? value - (b.y0 - ref.v) : 0;
+        this.translateSketch(dx, dy);
+      }
+      return;
+    }
     if (prim.kind === "rect" || prim.kind === "tube") {
       if (id === "rect-w") prim.w = THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX);
       else if (id === "rect-h") prim.h = THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX);
       else if (id === "tube-wall" && prim.kind === "tube")
         prim.wall = clampSize(value);
-      else if (id === "rect-px" && fr)
-        prim.cx = fr.minU + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX) + prim.w / 2;
-      else if (id === "rect-py" && fr)
-        prim.cy = fr.minV + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX) + prim.h / 2;
+      else if (id === "rect-px")
+        prim.cx = ref.u + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX) + prim.w / 2;
+      else if (id === "rect-py")
+        prim.cy = ref.v + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX) + prim.h / 2;
+    } else if (prim.kind === "hex") {
+      if (id === "hex-af") prim.r = hexRFromAf(THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX));
+      else if (id === "hex-px")
+        prim.cx = ref.u + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX);
+      else if (id === "hex-py")
+        prim.cy = ref.v + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX);
     } else {
       if (id === "circle-d") prim.r = THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX) / 2;
-      else if (id === "circle-px" && fr)
-        prim.cx = fr.minU + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX);
-      else if (id === "circle-py" && fr)
-        prim.cy = fr.minV + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX);
+      else if (id === "circle-px")
+        prim.cx = ref.u + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX);
+      else if (id === "circle-py")
+        prim.cy = ref.v + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX);
     }
     this.updateDims();
     this.updateSketchObjects();
-    if (this.mode === "extrude") this.rebuildPreview();
+    if (this.mode === "extrude" || this.mode === "baseFlange") this.rebuildPreview();
     this.emit();
   }
 
@@ -2550,6 +3598,10 @@ export class Feudal3dEngine {
         if (id === "feat-ex-dia") this.setExtrudeCircleSketch(f.id, p.cx, p.cy, value);
         else if (id === "feat-ex-cx") this.setExtrudeCircleSketch(f.id, value, p.cy, p.r * 2);
         else if (id === "feat-ex-cy") this.setExtrudeCircleSketch(f.id, p.cx, value, p.r * 2);
+      } else if (p && p.kind === "hex") {
+        if (id === "feat-ex-af") this.setExtrudeHexSketch(f.id, p.cx, p.cy, value);
+        else if (id === "feat-ex-cx") this.setExtrudeHexSketch(f.id, value, p.cy, hexAf(p.r));
+        else if (id === "feat-ex-cy") this.setExtrudeHexSketch(f.id, p.cx, value, hexAf(p.r));
       }
       return;
     }
@@ -2591,14 +3643,15 @@ export class Feudal3dEngine {
       return;
     }
     const show =
-      this.prim !== null &&
       this.sketch !== null &&
-      (this.mode === "sketch" || this.mode === "extrude");
+      (this.mode === "sketch" || this.mode === "extrude" || this.mode === "baseFlange") &&
+      (this.prim !== null || this.polygon.length >= 1);
     this.dimGroup.visible = show;
     this.dimsActive = show;
-    if (!show || !this.prim) return;
-    if (this.prim.kind === "rect" || this.prim.kind === "tube") {
-      const { cx, cy, w, h } = this.prim;
+    if (!show) return;
+    const prim = this.prim;
+    if (prim && (prim.kind === "rect" || prim.kind === "tube")) {
+      const { cx, cy, w, h } = prim;
       const x0 = cx - w / 2;
       const x1 = cx + w / 2;
       const y0 = cy - h / 2;
@@ -2623,38 +3676,68 @@ export class Feudal3dEngine {
         `高 ${fmtDim(h)}`,
         "rect-h",
       );
-      // 放置位置：矩形左下角距面左下角的横向/纵向距离（点击可改位置）
-      const fr = this.sketchFaceRect;
-      if (fr) {
-        this.addLinearDim(
-          new THREE.Vector2(fr.minU, y0),
-          new THREE.Vector2(x0, y0),
-          new THREE.Vector2(fr.minU, y0 - 2 * DIM_OFFSET),
-          new THREE.Vector2(x0, y0 - 2 * DIM_OFFSET),
-          new THREE.Vector2((fr.minU + x0) / 2, y0 - 2 * DIM_OFFSET),
-          `距左 ${fmtDim(x0 - fr.minU)}`,
-          "rect-px",
-        );
-        this.addLinearDim(
-          new THREE.Vector2(x1, fr.minV),
-          new THREE.Vector2(x1, y0),
-          new THREE.Vector2(x1 + 2 * DIM_OFFSET, fr.minV),
-          new THREE.Vector2(x1 + 2 * DIM_OFFSET, y0),
-          new THREE.Vector2(x1 + 2 * DIM_OFFSET, (fr.minV + y0) / 2),
-          `距下 ${fmtDim(y0 - fr.minV)}`,
-          "rect-py",
-        );
-      }
-      if (this.prim.kind === "tube") {
+      // 放置位置：相对原点或已有面左下角
+      const ref = this.placementRef();
+      this.addLinearDim(
+        new THREE.Vector2(ref.u, y0),
+        new THREE.Vector2(x0, y0),
+        new THREE.Vector2(ref.u, y0 - 2 * DIM_OFFSET),
+        new THREE.Vector2(x0, y0 - 2 * DIM_OFFSET),
+        new THREE.Vector2((ref.u + x0) / 2, y0 - 2 * DIM_OFFSET),
+        `${ref.xName} ${fmtDim(x0 - ref.u)}`,
+        "rect-px",
+      );
+      this.addLinearDim(
+        new THREE.Vector2(x1, ref.v),
+        new THREE.Vector2(x1, y0),
+        new THREE.Vector2(x1 + 2 * DIM_OFFSET, ref.v),
+        new THREE.Vector2(x1 + 2 * DIM_OFFSET, y0),
+        new THREE.Vector2(x1 + 2 * DIM_OFFSET, (ref.v + y0) / 2),
+        `${ref.yName} ${fmtDim(y0 - ref.v)}`,
+        "rect-py",
+      );
+      if (prim.kind === "tube") {
         // 壁厚标注：落在底边壁厚带中点，点击可改
         this.addDimLabel(
-          this.dimWorld(new THREE.Vector2(cx, y0 + this.prim.wall / 2)),
-          `壁 ${fmtDim(this.prim.wall)}`,
+          this.dimWorld(new THREE.Vector2(cx, y0 + prim.wall / 2)),
+          `壁 ${fmtDim(prim.wall)}`,
           "tube-wall",
         );
       }
-    } else {
-      const { cx, cy, r } = this.prim;
+    } else if (prim && prim.kind === "hex") {
+      const { cx, cy, r } = prim;
+      const af = hexAf(r);
+      const half = af / 2;
+      this.addLinearDim(
+        new THREE.Vector2(cx - half, cy),
+        new THREE.Vector2(cx + half, cy),
+        new THREE.Vector2(cx - half, cy + DIM_OFFSET),
+        new THREE.Vector2(cx + half, cy + DIM_OFFSET),
+        new THREE.Vector2(cx, cy + DIM_OFFSET),
+        `对边 ${fmtDim(af)}`,
+        "hex-af",
+      );
+      const ref = this.placementRef();
+      this.addLinearDim(
+        new THREE.Vector2(ref.u, cy),
+        new THREE.Vector2(cx, cy),
+        new THREE.Vector2(ref.u, cy),
+        new THREE.Vector2(cx, cy),
+        new THREE.Vector2((ref.u + cx) / 2, cy),
+        `${ref.xName} ${fmtDim(cx - ref.u)}`,
+        "hex-px",
+      );
+      this.addLinearDim(
+        new THREE.Vector2(cx, ref.v),
+        new THREE.Vector2(cx, cy),
+        new THREE.Vector2(cx, ref.v),
+        new THREE.Vector2(cx, cy),
+        new THREE.Vector2(cx, (ref.v + cy) / 2),
+        `${ref.yName} ${fmtDim(cy - ref.v)}`,
+        "hex-py",
+      );
+    } else if (prim && prim.kind === "circle") {
+      const { cx, cy, r } = prim;
       const a = this.dimWorld(new THREE.Vector2(cx - r, cy));
       const b = this.dimWorld(new THREE.Vector2(cx + r, cy));
       this.dimGroup.add(
@@ -2667,28 +3750,46 @@ export class Feudal3dEngine {
         `⌀ ${fmtDim(r * 2)}`,
         "circle-d",
       );
-      // 放置位置：圆心距面左下角的横向/纵向距离（点击可改位置）
-      const fr = this.sketchFaceRect;
-      if (fr) {
-        this.addLinearDim(
-          new THREE.Vector2(fr.minU, cy),
-          new THREE.Vector2(cx, cy),
-          new THREE.Vector2(fr.minU, cy),
-          new THREE.Vector2(cx, cy),
-          new THREE.Vector2((fr.minU + cx) / 2, cy),
-          `距左 ${fmtDim(cx - fr.minU)}`,
-          "circle-px",
-        );
-        this.addLinearDim(
-          new THREE.Vector2(cx, fr.minV),
-          new THREE.Vector2(cx, cy),
-          new THREE.Vector2(cx, fr.minV),
-          new THREE.Vector2(cx, cy),
-          new THREE.Vector2(cx, (fr.minV + cy) / 2),
-          `距下 ${fmtDim(cy - fr.minV)}`,
-          "circle-py",
-        );
-      }
+      const ref = this.placementRef();
+      this.addLinearDim(
+        new THREE.Vector2(ref.u, cy),
+        new THREE.Vector2(cx, cy),
+        new THREE.Vector2(ref.u, cy),
+        new THREE.Vector2(cx, cy),
+        new THREE.Vector2((ref.u + cx) / 2, cy),
+        `${ref.xName} ${fmtDim(cx - ref.u)}`,
+        "circle-px",
+      );
+      this.addLinearDim(
+        new THREE.Vector2(cx, ref.v),
+        new THREE.Vector2(cx, cy),
+        new THREE.Vector2(cx, ref.v),
+        new THREE.Vector2(cx, cy),
+        new THREE.Vector2(cx, (ref.v + cy) / 2),
+        `${ref.yName} ${fmtDim(cy - ref.v)}`,
+        "circle-py",
+      );
+    } else if (this.polygon.length) {
+      const { x0, y0, x1 } = this.contourBounds(this.polygon);
+      const ref = this.placementRef();
+      this.addLinearDim(
+        new THREE.Vector2(ref.u, y0),
+        new THREE.Vector2(x0, y0),
+        new THREE.Vector2(ref.u, y0 - 2 * DIM_OFFSET),
+        new THREE.Vector2(x0, y0 - 2 * DIM_OFFSET),
+        new THREE.Vector2((ref.u + x0) / 2, y0 - 2 * DIM_OFFSET),
+        `${ref.xName} ${fmtDim(x0 - ref.u)}`,
+        "poly-px",
+      );
+      this.addLinearDim(
+        new THREE.Vector2(x1, ref.v),
+        new THREE.Vector2(x1, y0),
+        new THREE.Vector2(x1 + 2 * DIM_OFFSET, ref.v),
+        new THREE.Vector2(x1 + 2 * DIM_OFFSET, y0),
+        new THREE.Vector2(x1 + 2 * DIM_OFFSET, (ref.v + y0) / 2),
+        `${ref.yName} ${fmtDim(y0 - ref.v)}`,
+        "poly-py",
+      );
     }
   }
 
@@ -2921,6 +4022,41 @@ export class Feudal3dEngine {
         depthDim(new THREE.Vector2(cx + r, cy), c);
         return;
       }
+      if (p && p.kind === "hex") {
+        const { cx, cy } = this.contourBounds(cb);
+        const c = { cx, cy };
+        const af = hexAf(p.r);
+        const half = af / 2;
+        this.addLinearDim(
+          new THREE.Vector2(cx - half, cy),
+          new THREE.Vector2(cx + half, cy),
+          new THREE.Vector2(cx - half, cy + DIM_OFFSET),
+          new THREE.Vector2(cx + half, cy + DIM_OFFSET),
+          new THREE.Vector2(cx, cy + DIM_OFFSET),
+          `对边 ${fmtDim(af)}`,
+          "feat-ex-af",
+        );
+        this.addLinearDim(
+          new THREE.Vector2(0, cy),
+          new THREE.Vector2(cx, cy),
+          new THREE.Vector2(0, cy),
+          new THREE.Vector2(cx, cy),
+          new THREE.Vector2(cx / 2, cy),
+          `中心U ${fmtDim(cx)}`,
+          "feat-ex-cx",
+        );
+        this.addLinearDim(
+          new THREE.Vector2(cx, 0),
+          new THREE.Vector2(cx, cy),
+          new THREE.Vector2(cx, 0),
+          new THREE.Vector2(cx, cy),
+          new THREE.Vector2(cx, cy / 2),
+          `中心V ${fmtDim(cy)}`,
+          "feat-ex-cy",
+        );
+        depthDim(new THREE.Vector2(cx + half, cy), c);
+        return;
+      }
       // 自由轮廓：只有深度可标
       depthDim(cb[0].clone(), this.contourBounds(cb));
       return;
@@ -3021,7 +4157,7 @@ export class Feudal3dEngine {
   private updateLabelsScreen() {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
-    const showPlanes = this.mode === "select" && !this.nativeGroup;
+    const showPlanes = this.mode === "select" && !(this.nativeGroup && this.nativeSolids.length);
     for (const l of this.planeLabels) {
       l.el.style.display = showPlanes ? "block" : "none";
       if (!showPlanes) continue;
@@ -3043,7 +4179,10 @@ export class Feudal3dEngine {
     const inner = this.prim ? primInnerPoints(this.prim) : null;
     if (inner && inner.length >= 3) shape.holes.push(new THREE.Path(inner.map((v) => v.clone())));
     if(this.nativeGroup&&this.nativeEditing)for(const loop of this.nativeInnerLoops)shape.holes.push(new THREE.Path(loop.map(p=>new THREE.Vector2(p[0],p[1]))));
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: this.depth, bevelEnabled: false });
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: this.mode === "baseFlange" ? this.sheetThickness : this.depth,
+      bevelEnabled: false,
+    });
     const zAxis = this.sketch.normal.clone().multiplyScalar(this.dir);
     geo.applyMatrix4(
       new THREE.Matrix4()
@@ -3074,20 +4213,38 @@ export class Feudal3dEngine {
   }
 
   private updateSketchObjects() {
-    const show = (this.mode === "sketch" || this.mode === "extrude") && this.sketch !== null;
+    const show = (this.mode === "sketch" || this.mode === "extrude" || this.mode === "baseFlange") && this.sketch !== null;
     this.sketchLine.visible = show;
     this.sketchInnerLine.visible = false;
-    this.sketchVertexPts.visible = show && this.prim === null;
-    if (!show || !this.sketch) return;
-    const linePts = this.contour.map((v) => this.planeToWorld(v));
-    if (this.mode === "sketch" && !this.prim && this.stroking) {
-      for (const v of this.strokePts) linePts.push(this.planeToWorld(v));
+    if (!show || !this.sketch) {
+      this.sketchSelLine.visible = false;
+      this.sketchVertexPts.visible = false;
+      return;
     }
-    const closed = this.mode === "extrude" || this.prim !== null;
-    if (closed && linePts.length >= 3) linePts.push(linePts[0].clone());
+    const pairs: THREE.Vector3[] = [];
+    const pushChain = (pts: THREE.Vector2[], wrap: boolean) => {
+      for (let i = 1; i < pts.length; i++) pairs.push(this.planeToWorld(pts[i - 1]), this.planeToWorld(pts[i]));
+      if (wrap && pts.length >= 3) pairs.push(this.planeToWorld(pts[pts.length - 1]), this.planeToWorld(pts[0]));
+    };
+    if (this.prim) {
+      pushChain(this.contour, true);
+    } else {
+      for (const poly of this.sketchPolys()) pushChain(poly, this.polyHasWrapEdge(poly));
+      if (this.mode === "sketch" && this.stroking && this.strokePts.length) {
+        const prev = this.polygon.length ? this.polygon[this.polygon.length - 1] : null;
+        if (prev) pairs.push(this.planeToWorld(prev), this.planeToWorld(this.strokePts[0]));
+        for (let i = 1; i < this.strokePts.length; i++) {
+          pairs.push(this.planeToWorld(this.strokePts[i - 1]), this.planeToWorld(this.strokePts[i]));
+        }
+        if (!prev && this.strokePts.length === 1) {
+          const p = this.planeToWorld(this.strokePts[0]);
+          pairs.push(p, p.clone());
+        }
+      }
+    }
     this.sketchLine.geometry.dispose();
-    this.sketchLine.geometry = new THREE.BufferGeometry().setFromPoints(linePts);
-    // 方管：内腔轮廓一并显示（拉伸成孔）
+    this.sketchLine.geometry = new THREE.BufferGeometry().setFromPoints(pairs);
+    this.refreshSketchHighlight();
     const inner = this.prim ? primInnerPoints(this.prim) : null;
     if (inner && inner.length >= 3) {
       const innerPts = inner.map((v) => this.planeToWorld(v));
@@ -3096,10 +4253,10 @@ export class Feudal3dEngine {
       this.sketchInnerLine.geometry = new THREE.BufferGeometry().setFromPoints(innerPts);
       this.sketchInnerLine.visible = true;
     }
-    // 顶点圆点只给自由绘制用（矩形/圆形有尺寸标注，不需要顶点）
-    const vtx = this.prim ? [] : this.polygon.map((v) => this.planeToWorld(v));
+    const vtxSrc = this.sketchIntent === "edit" || !this.prim ? this.sketchVertices() : this.polygon;
+    this.sketchVertexPts.visible = show && vtxSrc.length > 0;
     this.sketchVertexPts.geometry.dispose();
-    this.sketchVertexPts.geometry = new THREE.BufferGeometry().setFromPoints(vtx);
+    this.sketchVertexPts.geometry = new THREE.BufferGeometry().setFromPoints(vtxSrc.map((v) => this.planeToWorld(v)));
   }
 
   // —— 相机 ——
@@ -3220,10 +4377,39 @@ export class Feudal3dEngine {
     if (this.pointers.size !== 1) return;
 
     if (this.mode === "sketch") {
+      if (this.sketchIntent === "edit") {
+        const vtx = this.hitSketchVertex(e);
+        if (vtx >= 0) {
+          if (!this.selectedSketchPts.includes(vtx)) this.selectedSketchPts = [vtx];
+          this.selectedSketchSegs = [];
+          this.sketchEntitySel = false;
+          const p = this.sketchPointAt(e);
+          if (p) this.moveDrag = { last: p.clone() };
+          this.sketchTap = { x: e.clientX, y: e.clientY, outside: false, onEntity: true };
+          this.refreshSketchHighlight();
+          this.emit();
+          return;
+        }
+        const seg = this.hitSketchSegment(e);
+        if (seg) {
+          this.selectSketchSegment(seg);
+          const p = this.sketchPointAt(e);
+          if (p) this.moveDrag = { last: p.clone() };
+          this.sketchTap = { x: e.clientX, y: e.clientY, outside: false, onEntity: true };
+          return;
+        }
+        const outside = this.isBackgroundClick(e);
+        this.sketchTap = { x: e.clientX, y: e.clientY, outside, onEntity: false };
+        if (!outside) this.boxDrag = { ax: e.clientX, ay: e.clientY, bx: e.clientX, by: e.clientY };
+        return;
+      }
+      const outside = this.isBackgroundClick(e);
+      const onEntity = this.hitSketchEntity(e);
+      this.sketchTap = { x: e.clientX, y: e.clientY, outside, onEntity };
+      if (outside || onEntity) return;
       if (this.tool === "free") {
         this.pendingTap = { x: e.clientX, y: e.clientY };
       } else {
-        // 矩形/圆形：记录拖拽起点（面上点）
         const p = this.sketchPointAt(e);
         if (p) this.primDrag = { ax: p.x, ay: p.y };
       }
@@ -3274,6 +4460,20 @@ export class Feudal3dEngine {
     }
 
     if (this.mode === "sketch") {
+      if (this.moveDrag) {
+        const p = this.sketchPointAt(e);
+        if (p) {
+          this.translateSketch(p.x - this.moveDrag.last.x, p.y - this.moveDrag.last.y);
+          this.moveDrag.last.copy(p);
+        }
+        return;
+      }
+      if (this.boxDrag) {
+        this.boxDrag.bx = e.clientX;
+        this.boxDrag.by = e.clientY;
+        this.syncBoxOverlay();
+        return;
+      }
       if (this.primDrag) {
         // 矩形/方管/圆形拖拽预览：实时更新图元与尺寸标注
         const p = this.sketchPointAt(e);
@@ -3287,6 +4487,13 @@ export class Feudal3dEngine {
             };
             this.prim =
               this.tool === "rect" ? { kind: "rect", ...base } : { kind: "tube", ...base, wall: this.tubeWall };
+          } else if (this.tool === "hex") {
+            this.prim = {
+              kind: "hex",
+              cx: this.primDrag.ax,
+              cy: this.primDrag.ay,
+              r: Math.hypot(p.x - this.primDrag.ax, p.y - this.primDrag.ay),
+            };
           } else {
             this.prim = {
               kind: "circle",
@@ -3338,6 +4545,60 @@ export class Feudal3dEngine {
     if (this.pinch && this.pointers.size < 2) this.pinch = null;
 
     if (this.mode === "sketch") {
+      if (this.sketchIntent === "edit") {
+        if (this.moveDrag) {
+          this.moveDrag = null;
+          this.sketchTap = null;
+          return;
+        }
+        if (this.boxDrag) {
+          const small = Math.hypot(this.boxDrag.bx - this.boxDrag.ax, this.boxDrag.by - this.boxDrag.ay) < 8;
+          if (small) {
+            if (this.sketchTap?.outside) this.clickOutsideSketch();
+            else {
+              this.selectedSketchPts = [];
+              this.selectedSketchSegs = [];
+              this.sketchEntitySel = false;
+              this.refreshSketchHighlight();
+              this.emit();
+            }
+          } else this.selectSketchInBox();
+          this.hideBoxOverlay();
+          this.sketchTap = null;
+          return;
+        }
+        if (this.sketchTap?.outside) this.clickOutsideSketch();
+        this.sketchTap = null;
+        this.pendingTap = null;
+        return;
+      }
+      const tap = this.sketchTap;
+      this.sketchTap = null;
+      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= TAP_MOVE_PX) {
+        if (tap.onEntity) {
+          if (this.prim) {
+            this.sketchEntitySel = true;
+            this.selectedSketchSegs = [];
+            this.refreshSketchHighlight();
+            this.emit();
+          } else {
+            const seg = this.hitSketchSegment(e);
+            if (seg) this.selectSketchSegment(seg);
+            else {
+              this.sketchEntitySel = true;
+              this.refreshSketchHighlight();
+              this.emit();
+            }
+          }
+          this.pendingTap = null;
+          return;
+        }
+        if (tap.outside) {
+          this.clickOutsideSketch();
+          this.pendingTap = null;
+          return;
+        }
+      }
       if (this.primDrag) {
         this.commitPrimDrag();
       } else if (this.stroking) {
@@ -3352,8 +4613,10 @@ export class Feudal3dEngine {
 
     if (this.dragInfo) {
       if (!this.dragInfo.moved && e.button === 0) {
-        if (this.mode === "select") this.pickAt(e);
+        if (this.mode === "select") this.noteSelectClick(e);
+        else if (this.mode === "extrude" && this.isBackgroundClick(e)) this.exitCurrentEdit();
         else if (this.mode === "edgeFillet") this.pickEdgeAt(e);
+        else if (this.mode === "edgeFlange") this.pickSheetEdgeAt(e);
       }
       this.dragInfo = null;
     }
@@ -3375,6 +4638,16 @@ export class Feudal3dEngine {
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
     this.zoomBy(e.deltaY > 0 ? 1.12 : 1 / 1.12);
+  };
+
+  private onSketchKeyDown = (e: KeyboardEvent) => {
+    if (this.mode !== "sketch") return;
+    if (e.key !== "Delete" && e.key !== "Backspace") return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (this.dimEditing) return;
+    e.preventDefault();
+    this.deleteSelectedSketchLines();
   };
 
   private updateHover(e: PointerEvent) {
@@ -3407,6 +4680,195 @@ export class Feudal3dEngine {
   }
 
   /** 射线拾取最近的命中：优先实体面，其次上视基准面（按距离取近者） */
+  private refreshSketchHighlight() {
+    const whole = this.sketchEntitySel && this.selectedSketchSegs.length === 0;
+    const color = whole ? COLOR_SELECTED : COLOR_SKETCH;
+    (this.sketchLine.material as THREE.LineBasicMaterial).color.set(color);
+    (this.sketchInnerLine.material as THREE.LineBasicMaterial).color.set(color);
+    (this.sketchVertexPts.material as THREE.PointsMaterial).color.set(
+      this.selectedSketchPts.length || whole ? COLOR_SELECTED : COLOR_SKETCH,
+    );
+    const selPairs: THREE.Vector3[] = [];
+    if (this.mode === "sketch" && this.sketch && !this.prim) {
+      const segs = this.selectedSketchSegs.length ? this.selectedSketchSegs : this.inferredSegsFromPts();
+      const chains = this.sketchPolys();
+      for (const s of segs) {
+        const pts = chains[s.chain];
+        if (!pts) continue;
+        const edges = polyEdgeList(pts, this.polyHasWrapEdge(pts));
+        const e = edges[s.edge];
+        if (!e) continue;
+        selPairs.push(this.planeToWorld(pts[e[0]]), this.planeToWorld(pts[e[1]]));
+      }
+    }
+    this.sketchSelLine.geometry.dispose();
+    this.sketchSelLine.geometry = new THREE.BufferGeometry().setFromPoints(selPairs);
+    this.sketchSelLine.visible = selPairs.length > 0;
+  }
+
+  private distToSeg(p: THREE.Vector2, a: THREE.Vector2, b: THREE.Vector2): number {
+    const ab = b.clone().sub(a);
+    const t = ab.lengthSq() < 1e-8 ? 0 : THREE.MathUtils.clamp(p.clone().sub(a).dot(ab) / ab.lengthSq(), 0, 1);
+    return a.clone().addScaledVector(ab, t).distanceTo(p);
+  }
+
+  private placementRef(): { u: number; v: number; xName: string; yName: string } {
+    if (this.sketchOnOrigin || !this.sketchFaceRect) {
+      return { u: 0, v: 0, xName: "距原点X", yName: "距原点Y" };
+    }
+    return { u: this.sketchFaceRect.minU, v: this.sketchFaceRect.minV, xName: "距左", yName: "距下" };
+  }
+
+  private sketchVertices(): THREE.Vector2[] {
+    if (this.prim) {
+      if (this.prim.kind === "circle") return [new THREE.Vector2(this.prim.cx, this.prim.cy)];
+      if (this.prim.kind === "hex") return hexContour(this.prim.cx, this.prim.cy, this.prim.r);
+      return primPoints(this.prim);
+    }
+    return this.sketchPolys().flat();
+  }
+
+  private translateSketch(dx: number, dy: number) {
+    if (!dx && !dy) return;
+    if (this.prim) {
+      const moveAll = this.selectedSketchPts.length === 0 || this.prim.kind === "circle" || this.prim.kind === "hex";
+      if (moveAll) {
+        this.prim.cx += dx;
+        this.prim.cy += dy;
+      } else if (this.prim.kind === "rect" || this.prim.kind === "tube") {
+        this.prim.cx += dx;
+        this.prim.cy += dy;
+      }
+    } else {
+      const verts = this.sketchVertices();
+      const idx = this.selectedSketchPts.length ? this.selectedSketchPts : verts.map((_, i) => i);
+      const seen = new Set<THREE.Vector2>();
+      for (const i of idx) {
+        const p = verts[i];
+        if (!p || seen.has(p)) continue;
+        seen.add(p);
+        p.add(new THREE.Vector2(dx, dy));
+      }
+    }
+    for (const loop of this.nativeInnerLoops) for (const p of loop) { p[0] += dx; p[1] += dy; }
+    this.updateDims();
+    this.updateSketchObjects();
+    this.emit();
+  }
+
+  private hideBoxOverlay() {
+    if (this.boxOverlay) this.boxOverlay.style.display = "none";
+    this.boxDrag = null;
+  }
+
+  private syncBoxOverlay() {
+    const el = this.boxOverlay;
+    const b = this.boxDrag;
+    if (!el || !b) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const x0 = Math.min(b.ax, b.bx) - rect.left;
+    const y0 = Math.min(b.ay, b.by) - rect.top;
+    el.style.display = "block";
+    el.style.left = `${x0}px`;
+    el.style.top = `${y0}px`;
+    el.style.width = `${Math.abs(b.bx - b.ax)}px`;
+    el.style.height = `${Math.abs(b.by - b.ay)}px`;
+  }
+
+  private worldToClient(w: THREE.Vector3): { x: number; y: number } {
+    const v = w.clone().project(this.camera);
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: rect.left + (v.x * 0.5 + 0.5) * rect.width, y: rect.top + (-v.y * 0.5 + 0.5) * rect.height };
+  }
+
+  private hitSketchVertex(e: { clientX: number; clientY: number }): number {
+    const pts = this.sketchVertices();
+    let best = -1;
+    let bestD = 14;
+    for (let i = 0; i < pts.length; i++) {
+      const c = this.worldToClient(this.planeToWorld(pts[i]));
+      const d = Math.hypot(e.clientX - c.x, e.clientY - c.y);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+
+  private selectSketchInBox() {
+    const b = this.boxDrag;
+    if (!b) return;
+    const x0 = Math.min(b.ax, b.bx), x1 = Math.max(b.ax, b.bx);
+    const y0 = Math.min(b.ay, b.by), y1 = Math.max(b.ay, b.by);
+    const pts = this.sketchVertices();
+    const hit: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const c = this.worldToClient(this.planeToWorld(pts[i]));
+      if (c.x >= x0 && c.x <= x1 && c.y >= y0 && c.y <= y1) hit.push(i);
+    }
+    this.selectedSketchPts = hit;
+    this.selectedSketchSegs = this.inferredSegsFromPts();
+    this.sketchEntitySel = hit.length > 0 || this.selectedSketchSegs.length > 0;
+    this.refreshSketchHighlight();
+    this.emit();
+  }
+
+  /** 点是否落在当前草图图元（圆/矩形/折线）上 */
+  private hitSketchEntity(e: { clientX: number; clientY: number }): boolean {
+    if (this.mode !== "sketch" && this.mode !== "extrude") return false;
+    const p = this.sketchPointAt(e);
+    if (!p) return false;
+    const pad = 4;
+    if (this.prim) {
+      if (this.prim.kind === "circle" || this.prim.kind === "hex") {
+        return Math.hypot(p.x - this.prim.cx, p.y - this.prim.cy) <= this.prim.r + pad;
+      }
+      return Math.abs(p.x - this.prim.cx) <= this.prim.w / 2 + pad && Math.abs(p.y - this.prim.cy) <= this.prim.h / 2 + pad;
+    }
+    if (this.polygon.length === 0 && this.extraPolys.length === 0) return false;
+    for (const poly of this.sketchPolys()) {
+      for (const v of poly) if (v.distanceTo(p) < pad) return true;
+      const edges = polyEdgeList(poly, this.polyHasWrapEdge(poly));
+      for (const [a, b] of edges) {
+        if (this.distToSeg(p, poly[a], poly[b]) < pad) return true;
+      }
+    }
+    return false;
+  }
+
+  private isBackgroundClick(e: { clientX: number; clientY: number }): boolean {
+    if (this.pickNearest(e)) return false;
+    if (this.hitSketchEntity(e)) return false;
+    if (this.previewMesh) {
+      this.raycaster.setFromCamera(this.ndc(e), this.camera);
+      if (this.raycaster.intersectObject(this.previewMesh, false).length > 0) return false;
+    }
+    return true;
+  }
+
+  /** 未选中草图图元时点空白退出；已选中则先取消选中 */
+  private clickOutsideSketch() {
+    if (this.sketchEntitySel || this.selectedSketchPts.length || this.selectedSketchSegs.length) {
+      this.sketchEntitySel = false;
+      this.selectedSketchPts = [];
+      this.selectedSketchSegs = [];
+      this.refreshSketchHighlight();
+      this.emit();
+      return;
+    }
+    this.cancelSketch();
+  }
+
+  /** 特征编辑 / 拉伸预览：点空白退出 */
+  private exitCurrentEdit() {
+    if (this.mode === "extrude") {
+      this.backToSelectHard();
+      this.clearFeatureSelection();
+      this.emit();
+      return;
+    }
+    if (this.selectedFeatureId !== null) this.clearFeatureSelection();
+    this.clearSelection();
+  }
+
   private pickNearest(
     e: { clientX: number; clientY: number },
   ): { kind: "face"; solid: Solid; faceId: number } | { kind: "plane"; idx: number } | null {
@@ -3447,43 +4909,90 @@ export class Feudal3dEngine {
     bm.opacity = selected ? 0.9 : hovered ? 0.7 : 0.4;
   }
 
-  /** 点选/再点取消上视基准面（与面选择互斥） */
-  private toggleOriginPlane(i: number) {
+  /** 始终选中上视基准面（不切换取消） */
+  private selectOriginPlane(i: number) {
     if (this.mode !== "select") return;
     if (this.selected) {
       const sel = this.selected;
       this.selected = null;
       this.repaint(sel.solid);
     }
-    if (this.selectedPlaneIdx === i) {
-      this.selectedPlaneIdx = null;
-      this.repaintPlane(i);
-    } else {
-      if (this.selectedPlaneIdx !== null) this.repaintPlane(this.selectedPlaneIdx);
-      this.selectedPlaneIdx = i;
-      this.repaintPlane(i);
-    }
+    if (this.selectedPlaneIdx !== null && this.selectedPlaneIdx !== i) this.repaintPlane(this.selectedPlaneIdx);
+    this.selectedPlaneIdx = i;
+    this.repaintPlane(i);
     this.clearFeatureSelection();
     this.emit();
   }
 
-  private pickAt(e: { clientX: number; clientY: number }) {
+  private clearPickClickTimer() {
+    if (!this.pickClick) return;
+    window.clearTimeout(this.pickClick.timer);
+    this.pickClick = null;
+  }
 
+  /** 单击编辑特征，双击进草图 */
+  private noteSelectClick(e: { clientX: number; clientY: number }) {
+    if (this.isBackgroundClick(e)) {
+      this.clearPickClickTimer();
+      this.exitCurrentEdit();
+      return;
+    }
+    const x = e.clientX;
+    const y = e.clientY;
+    if (this.pickClick) {
+      const near = Math.hypot(x - this.pickClick.x, y - this.pickClick.y) < 14;
+      const prev = this.pickClick;
+      this.clearPickClickTimer();
+      if (near) {
+        this.pickAt({ clientX: x, clientY: y }, "sketch");
+        return;
+      }
+      this.pickAt({ clientX: prev.x, clientY: prev.y }, "edit");
+    }
+    this.pickClick = {
+      x,
+      y,
+      timer: window.setTimeout(() => {
+        const pos = this.pickClick;
+        this.pickClick = null;
+        if (pos) this.pickAt({ clientX: pos.x, clientY: pos.y }, "edit");
+      }, DBLCLICK_MS),
+    };
+  }
 
-    const target = this.pickNearest(e);
+  private applyFaceSelection(hit: { solid: Solid; faceId: number }) {
     const prev = this.selected;
+    this.selected = hit;
+    const surface = hit.solid.surfaces?.get(hit.faceId);
+    if (surface?.kind === "cylinder") this.msg(`已选择完整圆柱面，直径 ${(surface.radius * 2).toFixed(3)} mm`);
+    else if (surface?.kind === "curved") this.msg("已选择完整曲面");
+    if (this.nativeGroup) {
+      const plane = this.sketchPlaneOf(hit.solid, hit.faceId);
+      if (plane) this.nativePick?.({ bodyIndex: hit.solid.mesh.userData.bodyIndex, point: plane.origin.toArray(), normal: plane.normal.toArray() });
+    }
+    if (prev && prev.solid !== hit.solid) this.repaint(prev.solid);
+    this.repaint(hit.solid);
+  }
+
+  private pickAt(e: { clientX: number; clientY: number }, intent: "sketch" | "edit") {
+    const target = this.pickNearest(e);
     if (target?.kind === "plane") {
-      this.toggleOriginPlane(target.idx);
+      if (intent === "sketch") {
+        this.selectOriginPlane(target.idx);
+        this.enterSketch();
+      } else {
+        this.selectOriginPlane(target.idx);
+      }
       return;
     }
     if (!target) {
-      // 点空白：清掉全部选择
       const prevPlane = this.selectedPlaneIdx;
       if (prevPlane !== null) {
         this.selectedPlaneIdx = null;
         this.repaintPlane(prevPlane);
       }
-      if (prev) {
+      if (this.selected) {
+        const prev = this.selected;
         this.selected = null;
         this.repaint(prev.solid);
         this.emit();
@@ -3492,21 +5001,23 @@ export class Feudal3dEngine {
       return;
     }
     const hit = { solid: target.solid, faceId: target.faceId };
-    if (prev && prev.solid === hit.solid && prev.faceId === hit.faceId) {
-      // 再点同一个面 = 取消选择
-      this.selected = null;
-      this.repaint(prev.solid);
-      this.emit();
-      return;
+    this.applyFaceSelection(hit);
+    const surface = hit.solid.surfaces?.get(hit.faceId);
+    const canSketch = surface?.kind !== "cylinder" && surface?.kind !== "curved";
+    if (intent === "edit") {
+      if (this.nativeGroup) {
+        this.editNativeSelectedFeature();
+        return;
+      }
+    const host = this.features.find(
+      (f) => f.solid === hit.solid && (f.type === "box" || f.type === "extrude"),
+    );
+    if (host) this.enterSketchEditFromFeature(host);
+    else this.emit();
+    return;
     }
-    this.selected = hit;
-    const surface=hit.solid.surfaces?.get(hit.faceId);if(surface?.kind==="cylinder")this.msg(`已选择完整圆柱面，直径 ${(surface.radius*2).toFixed(3)} mm`);else if(surface?.kind==="curved")this.msg("已选择完整曲面");
-    if(this.nativeGroup){const plane=this.sketchPlaneOf(hit.solid,hit.faceId);if(plane)this.nativePick?.({bodyIndex:hit.solid.mesh.userData.bodyIndex,point:plane.origin.toArray(),normal:plane.normal.toArray()});}
-    if (prev) this.repaint(prev.solid);
-    this.repaint(hit.solid);
-    // 面选择与特征编辑互斥：选面时退出特征编辑
-    this.clearFeatureSelection();
-    this.emit();
+    if (canSketch) this.enterSketch();
+    else this.emit();
   }
 
   /** 矩形/方管/圆形拖拽收笔：太小的丢弃，合法的保留图元并自动进入拉伸预览 */
@@ -3515,7 +5026,7 @@ export class Feudal3dEngine {
     const prim = this.prim;
     if (!prim) return;
     const valid =
-      prim.kind === "circle" ? prim.r >= 1 : prim.w >= 2 && prim.h >= 2;
+      prim.kind === "circle" || prim.kind === "hex" ? prim.r >= 1 : prim.w >= 2 && prim.h >= 2;
     if (!valid) {
       this.prim = null;
       this.updateDims();
@@ -3595,14 +5106,24 @@ export class Feudal3dEngine {
   private backToSelectHard() {
     this.removePreview();
     this.polygon = [];
+    this.extraPolys = [];
     this.prim = null;
     this.primDrag = null;
     this.strokePts = [];
     this.stroking = false;
     this.sketch = null;
     this.sketchFaceRect = null;
+    this.sketchIntent = "";
+    this.editingFeatureId = null;
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.hideBoxOverlay();
     this.edgeCtx = null;
     this.clearEdgeHighlight();
+    this.nativeEditing = null;
+    this.nativeTarget = null;
+    this.sketchEntitySel = false;
+    this.sheetEdgePicked = null;
     this.mode = "select";
     this.canvas.style.cursor = "default";
     const sel = this.selected;
@@ -3620,6 +5141,14 @@ export class Feudal3dEngine {
   private emit() {
     this.onState({
       mode: this.mode,
+      workspace: this.workspace,
+      thickness: this.sheetThickness,
+      kFactor: this.sheetKFactor,
+      bendAngle: this.sheetBendAngle,
+      flangeLength: this.sheetFlangeLength,
+      innerRadius: this.sheetInnerRadius,
+      sheetFlat: this.sheetFlat,
+      hasSheetBase: this.sheetPart != null,
       hasSelection: this.selected !== null,
       selectedSurface:this.selected?.solid.surfaces?.get(this.selected.faceId)?.kind,
       sketchPoints: this.contour.length,
@@ -3630,13 +5159,90 @@ export class Feudal3dEngine {
       tubeWall: this.tubeWall,
       solidCount: this.nativeGroup?this.nativeSolids.length:this.solids.length,
       filletRadius: this.filletRadius,
-      edgeFilletPicked: this.edgeCtx?.picked != null,
+      edgeFilletPicked: this.edgeCtx?.picked != null || this.sheetEdgePicked != null,
       features: this.snapshotFeatures(),
       featureVersion: this.featureVersion,
       selectedFeatureId: this.selectedFeatureId,
       selectedPlaneName: this.selectedPlaneIdx !== null ? ORIGIN_PLANES[this.selectedPlaneIdx].name : null,
       message: this.message,
       messageSeq: this.messageSeq,
+      sketchIntent: this.mode === "sketch" ? this.sketchIntent : "",
+      sketchSelCount: this.selectedSketchPts.length,
+      sketchLineSelCount: this.sketchLineSelCount(),
     });
+  }
+
+  private sketchPolys(): THREE.Vector2[][] {
+    return [this.polygon, ...this.extraPolys].filter((p) => p.length > 0);
+  }
+
+  private polyHasWrapEdge(pts: THREE.Vector2[]): boolean {
+    if (pts.length < 3) return false;
+    if (pts[0].distanceTo(pts[pts.length - 1]) < SNAP_CLOSE_DIST) return false;
+    return this.sketchIntent === "edit" || this.mode === "extrude";
+  }
+
+  private inferredSegsFromPts(): SketchSegRef[] {
+    const set = new Set(this.selectedSketchPts);
+    if (set.size < 2) return [];
+    const refs: SketchSegRef[] = [];
+    let base = 0;
+    const chains = this.sketchPolys();
+    for (let c = 0; c < chains.length; c++) {
+      const pts = chains[c];
+      const edges = polyEdgeList(pts, this.polyHasWrapEdge(pts));
+      for (let e = 0; e < edges.length; e++) {
+        const [a, b] = edges[e];
+        if (set.has(base + a) && set.has(base + b)) refs.push({ chain: c, edge: e });
+      }
+      base += pts.length;
+    }
+    return refs;
+  }
+
+  private sketchLineSelCount(): number {
+    if (this.mode !== "sketch") return 0;
+    if (this.prim && this.sketchEntitySel) return 1;
+    const n = this.selectedSketchSegs.length || this.inferredSegsFromPts().length;
+    if (n) return n;
+    if (this.sketchEntitySel && this.sketchPolys().some((c) => c.length >= 2)) return 1;
+    return 0;
+  }
+
+  private selectSketchSegment(seg: SketchSegRef) {
+    this.selectedSketchSegs = [seg];
+    this.sketchEntitySel = false;
+    const chains = this.sketchPolys();
+    const pts = chains[seg.chain];
+    const edges = pts ? polyEdgeList(pts, this.polyHasWrapEdge(pts)) : [];
+    const e = edges[seg.edge];
+    if (pts && e) {
+      let base = 0;
+      for (let i = 0; i < seg.chain; i++) base += chains[i].length;
+      this.selectedSketchPts = [base + e[0], base + e[1]];
+    }
+    this.refreshSketchHighlight();
+    this.emit();
+  }
+
+  private hitSketchSegment(e: { clientX: number; clientY: number }): SketchSegRef | null {
+    if (!this.sketch || this.prim) return null;
+    let best: SketchSegRef | null = null;
+    let bestD = 14;
+    const chains = this.sketchPolys();
+    for (let c = 0; c < chains.length; c++) {
+      const pts = chains[c];
+      const edges = polyEdgeList(pts, this.polyHasWrapEdge(pts));
+      for (let i = 0; i < edges.length; i++) {
+        const a = this.worldToClient(this.planeToWorld(pts[edges[i][0]]));
+        const b = this.worldToClient(this.planeToWorld(pts[edges[i][1]]));
+        const d = distPtToSeg(e.clientX, e.clientY, a.x, a.y, b.x, b.y);
+        if (d < bestD) {
+          bestD = d;
+          best = { chain: c, edge: i };
+        }
+      }
+    }
+    return best;
   }
 }

@@ -44,3 +44,8 @@ frpc.toml
 frpc.ini
 frpc.exe
 相关文档/cad相关论文/
+
+# 本地密钥配置（DeepSeek / SenseNova 等 API key），勿提交
+.env
+# ECDICT 离线词典数据（大文件，勿提交）
+server/data/

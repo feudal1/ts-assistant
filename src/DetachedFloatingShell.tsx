@@ -85,7 +85,12 @@ export default function DetachedFloatingShell({ tab, codeVersion, children }: Pr
   }, [isFloat]);
 
   const openPopup = useCallback(() => {
-    void getElectronApi()?.openDetachedPopup?.(tab);
+    // Kira 对话：球点击弹「只带输入框」的迷你浮窗（回复走语音+桌面字幕）；
+    // 其他页照常弹完整窗口
+    void getElectronApi()?.openDetachedPopup?.(
+      tab,
+      tab === "kiraChat" ? { mini: true } : undefined,
+    );
   }, [tab]);
 
   const onDragPointerDown = useCallback((event: React.PointerEvent<HTMLElement>) => {

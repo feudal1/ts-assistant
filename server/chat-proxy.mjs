@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import dotenv from "dotenv";
+import { XMLParser } from "fast-xml-parser";
 import { buildHttpUrls, listLanIpv4Addresses } from "./lanAddresses.mjs";
 import {
   buildReActSystemBlock,
@@ -114,6 +115,86 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 8787);
 /** 监听地址；0.0.0.0 表示局域网可访问 chat-proxy */
 const HOST = (process.env.HOST || "0.0.0.0").trim() || "0.0.0.0";
+
+/** Agent 拉当前窗口模型图：前端 Feudal3D 页 POST 截图，GET 等待后回 PNG/JPEG */
+const FEUDAL3D_VIEW_DIR = "C:\\my_data";
+const FEUDAL3D_VIEW_IMAGE = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_view.png");
+const FEUDAL3D_LAST_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_last.json");
+const feudal3dViewWaiters = [];
+const feudal3dCaptureWaiters = [];
+const feudal3dCmdQueue = [];
+let feudal3dViewLast = { at: 0, imagePath: "", mime: "image/png", debug: null, buf: null };
+
+function flushFeudal3dCaptureWaiters() {
+  const pending = feudal3dCaptureWaiters.splice(0);
+  for (const w of pending) {
+    try {
+      clearTimeout(w.timer);
+      w.resolve(true);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function flushFeudal3dViewWaiters(payload) {
+  const pending = feudal3dViewWaiters.splice(0);
+  for (const w of pending) {
+    try {
+      clearTimeout(w.timer);
+      w.resolve(payload);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function parseDataUrlImage(dataUrl) {
+  const raw = String(dataUrl || "");
+  const m = raw.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!m) return null;
+  const mime = m[1].toLowerCase() === "image/jpg" ? "image/jpeg" : m[1].toLowerCase();
+  const buf = Buffer.from(m[2].replace(/\s+/g, ""), "base64");
+  if (!buf.length) return null;
+  return { mime, buf };
+}
+
+async function saveFeudal3dViewCapture(dataUrl, debug) {
+  const parsed = parseDataUrlImage(dataUrl);
+  if (!parsed) throw new Error("缺少有效的 data URL 截图");
+  await fs.mkdir(FEUDAL3D_VIEW_DIR, { recursive: true });
+  await fs.writeFile(FEUDAL3D_VIEW_IMAGE, parsed.buf);
+  const snapshot = {
+    at: Date.now(),
+    imagePath: FEUDAL3D_VIEW_IMAGE,
+    mime: parsed.mime,
+    bytes: parsed.buf.length,
+    debug: debug && typeof debug === "object" ? debug : null,
+  };
+  await fs.writeFile(FEUDAL3D_VIEW_JSON, JSON.stringify(snapshot, null, 2), "utf8");
+  feudal3dViewLast = {
+    at: snapshot.at,
+    imagePath: snapshot.imagePath,
+    mime: snapshot.mime,
+    debug: snapshot.debug,
+    buf: parsed.buf,
+  };
+  flushFeudal3dViewWaiters({ ok: true, fresh: true, ...feudal3dViewLast });
+  return snapshot;
+}
+
+function sendFeudal3dViewImage(res, buf, mime, extraHeaders = {}) {
+  res.writeHead(200, {
+    "Content-Type": mime || "image/png",
+    "Content-Length": buf.length,
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+    ...extraHeaders,
+  });
+  res.end(buf);
+}
 
 const codeSyncSubscribers = new Set();
 let codeSyncWatcher = null;
@@ -1019,6 +1100,127 @@ async function swMarkPaintedPartToolExec(parsed) {
     paintedPartRows: bridgeRes?.paintedPartRows ?? bridgeRes?.PaintedPartRows,
     bridge: bridgeRes,
   });
+}
+
+/** 从裸 id、abs/pdf/html 链接或带版本号的字符串中提取 arXiv 论文 id（新版 YYMM.NNNNN 或旧版 archive/NNNNNNN） */
+function normalizeArxivPaperId(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  const linked = value.match(/arxiv\.org\/(?:abs|pdf|html)\/([^\s?#]+)/i);
+  const candidate = (linked ? linked[1] : value).replace(/\.pdf$/i, "").replace(/\/+$/, "");
+  const idOnly = candidate.match(/([A-Za-z-]+\/\d{7}|\d{4}\.\d{4,5})(v\d+)?$/i);
+  return idOnly ? idOnly[0] : "";
+}
+
+/**
+ * ECDICT 离线英汉词典（server/data/stardict.db，来自 skywind3000/ECDICT 的 ecdict-sqlite 发布包）。
+ * 选词翻译优先查这里：零 AI、毫秒级、免 key；查不到的词和整句才走模型链路。
+ * node:sqlite 按需动态加载，库里缺文件或 Node 版本不支持时返回 null，功能优雅降级。
+ */
+let arxivDictDbPromise = null;
+async function getArxivDictDb() {
+  if (arxivDictDbPromise === null) {
+    arxivDictDbPromise = (async () => {
+      const dbPath = path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "data",
+        "stardict.db",
+      );
+      if (!existsSync(dbPath)) return null;
+      const { DatabaseSync } = await import("node:sqlite");
+      try {
+        return new DatabaseSync(dbPath, { readOnly: true });
+      } catch {
+        return new DatabaseSync(dbPath);
+      }
+    })().catch(() => null);
+  }
+  return arxivDictDbPromise;
+}
+
+/** 英文曲折形式还原：sustained→sustain, stopped→stop, studies→study … */
+function naiveEnglishStems(word) {
+  const stems = [word];
+  const push = (w) => {
+    if (w.length > 2 && !stems.includes(w)) stems.push(w);
+  };
+  if (word.endsWith("'s")) push(word.slice(0, -2));
+  if (word.endsWith("ies") && word.length > 4) push(word.slice(0, -3) + "y");
+  if (word.endsWith("es")) push(word.slice(0, -2));
+  if (word.endsWith("s") && !word.endsWith("ss")) push(word.slice(0, -1));
+  if (word.endsWith("ing")) {
+    push(word.slice(0, -3));
+    push(word.slice(0, -3) + "e");
+    const stem = word.slice(0, -3);
+    if (stem.length > 2 && stem[stem.length - 1] === stem[stem.length - 2]) push(stem.slice(0, -1));
+  }
+  if (word.endsWith("ed")) {
+    push(word.slice(0, -2));
+    push(word.slice(0, -1));
+    const stem = word.slice(0, -2);
+    if (stem.length > 2 && stem[stem.length - 1] === stem[stem.length - 2]) push(stem.slice(0, -1));
+  }
+  if (word.endsWith("ly")) push(word.slice(0, -2));
+  return stems;
+}
+
+/**
+ * 调用 SenseNova（OpenAI 兼容）聊天补全；网络抖动重试一次；失败抛错（带 statusCode 供 json() 使用）
+ */
+async function callSenseNovaChat(messages, { maxTokens = 1000, temperature = 0.2, timeoutMs = 20_000 } = {}) {
+  const apiKey = (process.env.SENSENOVA_API_KEY || "").trim();
+  if (!apiKey) {
+    throw Object.assign(new Error("未配置 SENSENOVA_API_KEY"), { statusCode: 400 });
+  }
+  const baseUrl = (process.env.SENSENOVA_BASE_URL || "https://token.sensenova.cn/v1").replace(/\/$/, "");
+  const model = (process.env.SENSENOVA_MODEL || "sensenova-6.8-flash-lite").trim();
+  const call = () =>
+    fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, temperature, max_tokens: maxTokens, messages }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  let upstream;
+  try {
+    upstream = await call();
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    upstream = await call();
+  }
+  const data = await upstream.json().catch(() => null);
+  const content = data?.choices?.[0]?.message?.content;
+  if (!upstream.ok || typeof content !== "string" || !content.trim()) {
+    const detail = data?.error?.message || data?.message || `HTTP ${upstream.status}`;
+    throw Object.assign(new Error(`SenseNova 请求失败：${detail}`), { statusCode: 502 });
+  }
+  return content.trim();
+}
+
+/** 查 ECDICT：命中返回 { word, phonetic, translation }，未命中/词库不可用返回 null */
+async function lookupEcdictEntry(rawWord) {
+  const db = await getArxivDictDb();
+  if (!db) return null;
+  const word = rawWord.trim().toLowerCase();
+  if (!word) return null;
+  const select = db.prepare(
+    "SELECT word, phonetic, translation FROM stardict WHERE word = ? LIMIT 1",
+  );
+  for (const candidate of naiveEnglishStems(word)) {
+    try {
+      const row = select.get(candidate);
+      if (row && row.translation && String(row.translation).trim()) {
+        return {
+          word: String(row.word),
+          phonetic: String(row.phonetic || "").trim(),
+          translation: String(row.translation).trim(),
+        };
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 function json(res, statusCode, body) {
@@ -4998,6 +5200,218 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && String(req.url || "").split(/[?#]/)[0] === "/api/arxiv-dict") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      const word = (requestUrl.searchParams.get("word") || "").trim();
+      if (!word || word.length > 60 || !/^[A-Za-z][A-Za-z' -]*$/.test(word)) {
+        json(res, 400, { success: false, message: "word 参数必须是英文单词或短语" });
+        return;
+      }
+      const entry = await lookupEcdictEntry(word);
+      if (!entry) {
+        json(res, 200, { success: true, found: false });
+        return;
+      }
+      json(res, 200, { success: true, found: true, ...entry });
+    } catch (error) {
+      json(res, 502, { success: false, message: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && String(req.url || "").split(/[?#]/)[0] === "/api/arxiv-translate") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      const text = (requestUrl.searchParams.get("text") || "").trim();
+      if (!text || text.length > 4000) {
+        json(res, 400, { success: false, message: "text 参数必填且不超过 4000 字符" });
+        return;
+      }
+      try {
+        const translation = await callSenseNovaChat([
+          {
+            role: "system",
+            content:
+              "你是一本严谨的英汉学术词典，服务于 arXiv 论文阅读。对英文单词或短语：第一行给音标（没把握就省略），随后按词性列出 2-4 个常用中文释义，最后一行以「语境义：」开头给出结合学术论文语境的解释。对完整句子或段落：直接给出通顺、符合学术语感的中文翻译。只输出结果本身，不要重复原文，不要任何客套或说明。",
+          },
+          { role: "user", content: text },
+        ]);
+        json(res, 200, { success: true, translation });
+      } catch (error) {
+        json(res, error?.statusCode ?? 502, {
+          success: false,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    } catch (error) {
+      json(res, 502, { success: false, message: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && String(req.url || "").split(/[?#]/)[0] === "/api/arxiv-ask") {
+    try {
+      const body = JSON.parse(((await readRawBody(req))?.toString("utf8") || "{}"));
+      const question = typeof body.question === "string" ? body.question.trim() : "";
+      const context = typeof body.context === "string" ? body.context.trim() : "";
+      const history = Array.isArray(body.history)
+        ? body.history
+            .filter(
+              (item) =>
+                item &&
+                typeof item === "object" &&
+                typeof item.content === "string" &&
+                (item.role === "user" || item.role === "assistant"),
+            )
+            .slice(-8)
+            .map((item) => ({ role: item.role, content: item.content.slice(0, 4000) }))
+        : [];
+      if (!question) {
+        json(res, 400, { success: false, message: "question 必填" });
+        return;
+      }
+      const maxContext = 120_000;
+      const trimmedContext = context.length > maxContext ? `${context.slice(0, maxContext)}\n（……全文过长已截断）` : context;
+      const messages = [
+        {
+          role: "system",
+          content:
+            "你是 arXiv 论文阅读助手。只依据用户提供的论文内容回答问题和做总结；论文内容里没有的信息要直说「论文中未提及」，不要编造。用简体中文回答，回答尽量简洁、要点化。公式和数学符号一律用纯文本写（如 dk = 64、d_model = 512），不要使用 LaTeX 语法、$ 符号或 \\ 命令。",
+        },
+        {
+          role: "user",
+          content: `【论文全文内容】\n${trimmedContext}`,
+        },
+        { role: "assistant", content: "好的，我会只依据这篇论文的内容来回答你的问题。" },
+        ...history,
+        { role: "user", content: question },
+      ];
+      try {
+        const reply = await callSenseNovaChat(messages, { maxTokens: 3000, temperature: 0.3, timeoutMs: 60_000 });
+        json(res, 200, { success: true, reply });
+      } catch (error) {
+        json(res, error?.statusCode ?? 502, {
+          success: false,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    } catch (error) {
+      json(res, 502, { success: false, message: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && String(req.url || "").split(/[?#]/)[0] === "/api/arxiv-image") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      let target;
+      try {
+        target = new URL(requestUrl.searchParams.get("url") || "");
+      } catch {
+        target = null;
+      }
+      const hostOk =
+        target &&
+        target.protocol === "https:" &&
+        ["arxiv.org", "www.arxiv.org", "export.arxiv.org"].includes(target.hostname);
+      if (!hostOk) {
+        json(res, 400, { success: false, message: "仅支持 arxiv.org 的图片地址" });
+        return;
+      }
+      const upstream = await fetch(target, {
+        headers: { "User-Agent": "work-project-assistant/1.0 (arxiv reader)" },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!upstream.ok) {
+        json(res, upstream.status === 404 ? 404 : 502, {
+          success: false,
+          message: `arXiv 图片请求失败（HTTP ${upstream.status}）`,
+        });
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.writeHead(200, {
+        "Content-Type": upstream.headers.get("content-type") || "application/octet-stream",
+        // arXiv 插图地址按论文版本固定，可让浏览器长期缓存
+        "Cache-Control": "public, max-age=604800, immutable",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+      });
+      res.end(buf);
+    } catch (error) {
+      json(res, 502, { success: false, message: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && String(req.url || "").split(/[?#]/)[0] === "/api/arxiv-content") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      const paperId = normalizeArxivPaperId(requestUrl.searchParams.get("id") || "");
+      if (!paperId) {
+        json(res, 400, { success: false, message: "缺少有效的 arXiv id（如 2401.12345 或完整 abs 链接）" });
+        return;
+      }
+      const metaParser = new XMLParser({
+        ignoreAttributes: false,
+        attributeNamePrefix: "@_",
+        trimValues: true,
+        parseTagValue: false,
+      });
+      const metaUrl = new URL("https://export.arxiv.org/api/query");
+      metaUrl.searchParams.set("id_list", paperId);
+      metaUrl.searchParams.set("max_results", "1");
+      const metaRes = await fetch(metaUrl, {
+        headers: { Accept: "application/atom+xml" },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const metaFeed = metaParser.parse(await metaRes.text())?.feed ?? {};
+      const metaEntry = Array.isArray(metaFeed.entry) ? metaFeed.entry[0] : metaFeed.entry;
+      const asTrimText = (value) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
+      const asTrimList = (value) =>
+        (Array.isArray(value) ? value : value == null ? [] : [value])
+          .map((item) => asTrimText(item && typeof item === "object" ? item.name : item))
+          .filter(Boolean);
+      const meta = {
+        title: asTrimText(metaEntry?.title),
+        summary: asTrimText(metaEntry?.summary),
+        authors: asTrimList(metaEntry?.author),
+        categories: (Array.isArray(metaEntry?.category) ? metaEntry.category : metaEntry?.category ? [metaEntry.category] : [])
+          .map((item) => asTrimText(item && typeof item === "object" ? item["@_term"] : item))
+          .filter(Boolean),
+        published: asTrimText(metaEntry?.published),
+      };
+      const pageFetchInit = {
+        headers: { "User-Agent": "work-project-assistant/1.0 (arxiv reader)" },
+        signal: AbortSignal.timeout(20_000),
+        redirect: "follow",
+      };
+      let kind = "fulltext";
+      let pageRes = await fetch(`https://arxiv.org/html/${paperId}`, pageFetchInit);
+      if (!pageRes.ok) {
+        kind = "abs";
+        pageRes = await fetch(`https://arxiv.org/abs/${paperId}`, pageFetchInit);
+      }
+      if (!pageRes.ok) {
+        json(res, 502, { success: false, message: `arXiv 页面请求失败（HTTP ${pageRes.status}）` });
+        return;
+      }
+      json(res, 200, {
+        success: true,
+        id: paperId,
+        kind,
+        html: await pageRes.text(),
+        finalUrl: pageRes.url || `https://arxiv.org/abs/${paperId}`,
+        absUrl: `https://arxiv.org/abs/${paperId}`,
+        pdfUrl: `https://arxiv.org/pdf/${paperId}`,
+        ...meta,
+      });
+    } catch (error) {
+      json(res, 502, { success: false, message: error instanceof Error ? error.message : String(error) });
+    }
+    return;
+  }
+
   const codeSyncPath = String(req.url || "").split(/[?#]/)[0];
   if (codeSyncPath === "/api/code-sync/events" || codeSyncPath === "/api/code-sync/manifest" || codeSyncPath === "/api/code-sync/file" || codeSyncPath === "/api/code-sync/agent/file") {
     const requestUrl = new URL(req.url || "", "http://127.0.0.1");
@@ -5133,6 +5547,141 @@ const server = createServer(async (req, res) => {
       json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
     }
     return;
+  }
+
+  {
+    const feudal3dUrl = new URL(req.url || "", "http://127.0.0.1");
+    const feudal3dPath = feudal3dUrl.pathname.replace(/\/+$/, "") || "/";
+    if (feudal3dPath === "/api/feudal3d-document" && req.method === "GET") {
+      try {
+        const raw = await fs.readFile(FEUDAL3D_LAST_JSON, "utf8");
+        const document = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
+        json(res, 200, { success: true, document });
+      } catch {
+        json(res, 200, { success: false, document: null });
+      }
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-document" && req.method === "PUT") {
+      try {
+        const body = await readJsonBody(req);
+        const document = body?.document ?? body;
+        if (!document || typeof document !== "object") {
+          json(res, 400, { success: false, message: "缺少 document" });
+          return;
+        }
+        await fs.mkdir(FEUDAL3D_VIEW_DIR, { recursive: true });
+        await fs.writeFile(FEUDAL3D_LAST_JSON, JSON.stringify(document, null, 2), "utf8");
+        json(res, 200, { success: true, path: FEUDAL3D_LAST_JSON });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-view/wait-capture" && req.method === "GET") {
+      const takeCmd = () => (feudal3dCmdQueue.length ? feudal3dCmdQueue.shift() : null);
+      if (feudal3dViewWaiters.length > 0 || feudal3dCmdQueue.length > 0) {
+        json(res, 200, {
+          success: true,
+          needCapture: feudal3dViewWaiters.length > 0,
+          command: takeCmd(),
+        });
+        return;
+      }
+      const need = await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          const idx = feudal3dCaptureWaiters.indexOf(entry);
+          if (idx >= 0) feudal3dCaptureWaiters.splice(idx, 1);
+          resolve(false);
+        }, 25_000);
+        const entry = { resolve, timer };
+        feudal3dCaptureWaiters.push(entry);
+      });
+      json(res, 200, {
+        success: true,
+        needCapture: Boolean(need) || feudal3dViewWaiters.length > 0,
+        command: takeCmd(),
+      });
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-view" && req.method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        if (body?.command) {
+          feudal3dCmdQueue.push(String(body.command));
+          flushFeudal3dCaptureWaiters();
+        }
+        if (body?.dataUrl) {
+          const snapshot = await saveFeudal3dViewCapture(body.dataUrl, body.debug);
+          json(res, 200, { success: true, queued: Boolean(body?.command), ...snapshot });
+          return;
+        }
+        if (body?.command) {
+          json(res, 200, { success: true, queued: true, command: String(body.command) });
+          return;
+        }
+        json(res, 400, { success: false, message: "需要 dataUrl 或 command" });
+      } catch (err) {
+        json(res, 400, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (
+      (feudal3dPath === "/api/feudal3d-view" || feudal3dPath === "/api/feudal3d-view.png") &&
+      req.method === "GET"
+    ) {
+      const wantJson = feudal3dUrl.searchParams.get("format") === "json";
+      const capture = await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          const idx = feudal3dViewWaiters.indexOf(entry);
+          if (idx >= 0) feudal3dViewWaiters.splice(idx, 1);
+          resolve(null);
+        }, 22_000);
+        const entry = { resolve, timer };
+        feudal3dViewWaiters.push(entry);
+        flushFeudal3dCaptureWaiters();
+      });
+      let result = capture;
+      if (!result && existsSync(FEUDAL3D_VIEW_IMAGE)) {
+        try {
+          const buf = await fs.readFile(FEUDAL3D_VIEW_IMAGE);
+          result = {
+            ok: true,
+            fresh: false,
+            at: feudal3dViewLast.at,
+            imagePath: FEUDAL3D_VIEW_IMAGE,
+            mime: feudal3dViewLast.mime || "image/png",
+            debug: feudal3dViewLast.debug,
+            buf,
+          };
+        } catch {
+          result = null;
+        }
+      }
+      if (!result) {
+        json(res, 504, {
+          success: false,
+          message: "当前没有 Feudal3D 窗口截图。请在本机打开应用并切到 Feudal3D 页后再试 GET /api/feudal3d-view。",
+        });
+        return;
+      }
+      if (wantJson) {
+        json(res, 200, {
+          success: true,
+          fresh: Boolean(result.fresh),
+          capturedAt: result.at,
+          imagePath: result.imagePath,
+          mime: result.mime,
+          debug: result.debug,
+        });
+        return;
+      }
+      sendFeudal3dViewImage(res, result.buf, result.mime, {
+        "X-Feudal3d-Fresh": result.fresh ? "1" : "0",
+        "X-Feudal3d-Captured-At": String(result.at || 0),
+      });
+      return;
+    }
   }
 
   if (req.method === "GET" && req.url === "/api/agent-tools") {

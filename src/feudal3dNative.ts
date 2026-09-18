@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 export type SourceMesh = { qMm:number; minMm:number[]; pos:number[]; idx:number[] };
-export type NativeSketchPrim = {kind:"rect";cx:number;cy:number;w:number;h:number}|{kind:"circle";cx:number;cy:number;r:number}|{kind:"tube";cx:number;cy:number;w:number;h:number;wall:number};
+export type NativeSketchPrim = {kind:"rect";cx:number;cy:number;w:number;h:number}|{kind:"circle";cx:number;cy:number;r:number}|{kind:"tube";cx:number;cy:number;w:number;h:number;wall:number}|{kind:"hex";cx:number;cy:number;r:number};
 export type NativeOperation = {
   id:string; name:string; type:"cutCylinder"|"addCylinder"|"cutBox"|"addBox"|"cutSketch"|"addSketch";
   sketchPrim?:NativeSketchPrim;

@@ -27,6 +27,7 @@ export type RootTab =
   | "diary"
   | "ttsAudio"
   | "yesterdayReview"
+  | "arxivReader"
   | "orders"
   | "partInventory"
   | "manualMaterialPrep"
@@ -42,6 +43,7 @@ export type RootTab =
   | "deepseekSettings"
   | "generalSettings"
   | "kiraConsole"
+  | "kiraChat"
   | "about";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
@@ -73,6 +75,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "diary",
   "ttsAudio",
   "yesterdayReview",
+  "arxivReader",
   "imageVector",
   "orders",
   "partInventory",
@@ -86,6 +89,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "cadAnnotation",
   "calculationCommands",
   "kiraConsole",
+  "kiraChat",
   "about",
   "deepseekSettings",
   "generalSettings",
@@ -120,6 +124,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   diary: "日记",
   ttsAudio: "语音试听",
   yesterdayReview: "昨日复盘",
+  arxivReader: "arXiv 阅读",
   imageVector: "图片向量库",
   orders: "订单管理",
   partInventory: "零件库存",
@@ -135,6 +140,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   deepseekSettings: "DeepSeek 设置",
   generalSettings: "通用设置",
   kiraConsole: "KiraAI",
+  kiraChat: "Kira 对话",
   about: "关于",
 };
 
@@ -194,7 +200,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       },
       {
         label: "工作流",
-        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "kiraConsole", "chili3d", "feudal3d"],
+        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "kiraConsole", "kiraChat", "chili3d", "feudal3d"],
       },
       {
         label: "零件",
@@ -218,6 +224,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         tabs: [
           "diary",
           "yesterdayReview",
+          "arxivReader",
           "topologyRegistry",
           "partFaceAnnotation",
           "vectorLabels",

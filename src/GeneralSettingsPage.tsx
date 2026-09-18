@@ -211,7 +211,7 @@ export default function GeneralSettingsPage() {
         </div>
         <div className="about-muted" style={{ marginTop: 8 }}>
           配置 KiraAI 项目根目录（含 main.py）后，主导航才会显示「KiraAI」页；
-          「启动 KiraAI」按钮也会使用该目录下的 venv。留空保存则隐藏该页面。
+          「启动 KiraAI」按钮也会使用该目录下的 venv，后台无窗口运行，日志在 KiraAI 页显示。留空保存则隐藏该页面。
         </div>
         <div className="about-form-row" style={{ marginTop: 8 }}>
           <button

@@ -44,6 +44,8 @@ const api: ElectronApi = {
   kiraAutoLogin: () => ipcRenderer.invoke("kira:auto-login"),
   kiraStart: (payload) => ipcRenderer.invoke("kira:start", payload ?? {}),
   kiraRestart: (payload) => ipcRenderer.invoke("kira:restart", payload ?? {}),
+  kiraReadLog: (payload) => ipcRenderer.invoke("kira:read-log", payload ?? {}),
+  kiraClearLog: (payload) => ipcRenderer.invoke("kira:clear-log", payload ?? {}),
   kiraDownload: (payload) => ipcRenderer.invoke("kira:download", payload ?? {}),
   onKiraDownloadProgress: (listener) => {
     const handler = (_event: unknown, payload: unknown) => {
@@ -135,11 +137,13 @@ const api: ElectronApi = {
       prepMachineName?: string;
       prepOrderFolderName?: string;
       targetUnits?: string;
+      mini?: boolean;
     },
   ) =>
     ipcRenderer.invoke("window:openDetachedPopup", {
       tab: initialTab,
       ...(options?.autoReview ? { autoReview: true } : {}),
+      ...(options?.mini ? { mini: true } : {}),
       ...(options?.hallTab ? { hallTab: options.hallTab } : {}),
       ...(options?.excelPath ? { excelPath: options.excelPath } : {}),
       ...(options?.assemblyPath ? { assemblyPath: options.assemblyPath } : {}),

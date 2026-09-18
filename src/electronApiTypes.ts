@@ -710,10 +710,14 @@ export interface ElectronApi {
   relaunchApp: () => Promise<void>;
   /** KiraAI 自动登录：读本机访问令牌换 WebUI JWT */
   kiraAutoLogin: () => Promise<{ jwt?: string; error?: string }>;
-  /** 在新终端窗口启动 KiraAI（venv python main.py --disable-webui-auth）；不传 projectPath 时用默认位置 */
+  /** 后台无窗口启动 KiraAI（venv python main.py --disable-webui-auth）；日志写入项目 data/kira_assistant.log */
   kiraStart: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
   /** 重启 KiraAI：结束监听 WebUI 端口的进程树，等端口释放后按 kiraStart 同样方式重新拉起 */
   kiraRestart: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
+  /** 读取工作助手后台启动的 KiraAI 进程日志 */
+  kiraReadLog: (payload?: { projectPath?: string }) => Promise<TStartupLogReadResult & { path?: string }>;
+  /** 清空 kira_assistant.log（进程仍在写时可能失败） */
+  kiraClearLog: (payload?: { projectPath?: string }) => Promise<{ ok: boolean; error?: string }>;
   /** 镜像下载 KiraAI：git clone 官方仓库到指定文件夹下的 KiraAI 子目录，依次尝试加速镜像 */
   kiraDownload: (
     payload?: { parentDir?: string },
@@ -797,6 +801,8 @@ export interface ElectronApi {
       prepMachineName?: string;
       prepOrderFolderName?: string;
       targetUnits?: string;
+      /** Kira 对话专用：只带输入框的迷你浮窗 */
+      mini?: boolean;
     },
   ) => Promise<void>;
   /** 附属窗口：展开面板 ↔ 桌面圆球浮窗（可选传入收起前的 bounds） */

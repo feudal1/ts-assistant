@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import YesterdayReviewPage from "./YesterdayReviewPage";
+import ArxivReaderPage from "./ArxivReaderPage";
 import DiaryPage from "./DiaryPage";
 import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
@@ -27,6 +28,7 @@ import CadCommandsPage from "./CadCommandsPage";
 import CadAnnotationPage from "./CadAnnotationPage";
 import CalculationCommandsPage from "./CalculationCommandsPage";
 import KiraConsolePage from "./KiraConsolePage";
+import KiraChatPage from "./KiraChatPage";
 import SwPluginLogPage from "./SwPluginLogPage";
 import MateAnnotationPage from "./MateAnnotationPage";
 import MateFaceVisualPage from "./MateFaceVisualPage";
@@ -395,6 +397,8 @@ export default function App() {
       <DiaryPage />
     ) : tab === "yesterdayReview" ? (
       <YesterdayReviewPage autoSummarize={yesterdayAutoReview} />
+    ) : tab === "arxivReader" ? (
+      <ArxivReaderPage />
     ) : tab === "imageVector" ? (
       <ImageVectorPage />
     ) : tab === "orders" ? (
@@ -421,6 +425,8 @@ export default function App() {
       <CalculationCommandsPage />
     ) : tab === "kiraConsole" ? (
       <KiraConsolePage />
+    ) : tab === "kiraChat" ? (
+      <KiraChatPage />
     ) : tab === "about" ? (
       <AboutPage />
     ) : tab === "deepseekSettings" ? (

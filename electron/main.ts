@@ -10,7 +10,18 @@ import {
   screen,
   session,
 } from "electron";
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, watch } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -646,6 +657,8 @@ function createWindow(): BrowserWindow {
 }
 
 const DETACHED_WINDOW_DEFAULT = { width: 640, height: 820 };
+/** Kira 对话的迷你输入浮窗（extraQuery.mini=1）：整窗只有一个输入框 */
+const KIRA_MINI_INPUT_SIZE = { width: 480, height: 132 };
 const DETACHED_WINDOW_SIZE: Partial<Record<RootTab, { width: number; height: number }>> = {
   todoTask: { width: 960, height: 820 },
   extraPartList: { width: 960, height: 820 },
@@ -901,6 +914,10 @@ function rememberDetachedPopupBoundsFromWindow(win: BrowserWindow): void {
   if (!meta || meta.mode !== "popup") {
     return;
   }
+  // 迷你输入浮窗不记忆 bounds：别把完整对话页记住的窗口尺寸顶掉
+  if (meta.extraQuery?.mini === "1") {
+    return;
+  }
   const bounds = win.getBounds();
   if (bounds.width <= DETACHED_ORB_SIZE || bounds.height <= DETACHED_ORB_SIZE) {
     return;
@@ -1044,6 +1061,9 @@ function detachedWindowTitle(
   initialTab: RootTab,
   extraQuery: Record<string, string>,
 ): string {
+  if (extraQuery.mini === "1") {
+    return "Kira 输入";
+  }
   if (extraQuery.hallTab === "material") {
     return "备料汇总";
   }
@@ -1356,16 +1376,23 @@ function openDetachedPopup(
     focusDetachedWindow(existing);
     return;
   }
+  const isMiniInput = extraQuery.mini === "1";
   const iconPath = resolveWindowIconPath();
-  const size = DETACHED_WINDOW_SIZE[initialTab] ?? DETACHED_WINDOW_DEFAULT;
+  const size = isMiniInput
+    ? KIRA_MINI_INPUT_SIZE
+    : (DETACHED_WINDOW_SIZE[initialTab] ?? DETACHED_WINDOW_DEFAULT);
   const tabLabel = detachedWindowTitle(initialTab, extraQuery);
-  const bounds = resolveDetachedPopupBounds(initialTab);
+  const bounds = isMiniInput
+    ? { width: size.width, height: size.height }
+    : resolveDetachedPopupBounds(initialTab);
   const win = new BrowserWindow({
     ...(iconPath ? { icon: iconPath } : {}),
     ...bounds,
-    minWidth: 320,
-    minHeight: 240,
-    frame: true,
+    minWidth: isMiniInput ? 260 : 320,
+    minHeight: isMiniInput ? 90 : 240,
+    // 迷你输入浮窗：无边框（无标题栏/菜单栏），拖动与关闭由渲染层承接
+    frame: !isMiniInput,
+    ...(isMiniInput ? { autoHideMenuBar: true } : {}),
     alwaysOnTop: true,
     skipTaskbar: true,
     title: tabLabel,
@@ -1653,62 +1680,40 @@ ipcMain.handle("kira:auto-login", async (): Promise<{ jwt?: string; error?: stri
   }
 });
 
-// KiraAI 一键启动：等价 bin\kira.bat —— 在新终端窗口里用项目自带 venv 跑
-// main.py --disable-webui-auth（嵌入页静默登录依赖该参数）。窗口保留可看日志。
-ipcMain.handle(
-  "kira:start",
-  async (_e, payload?: { projectPath?: string }): Promise<ShellRunResult> => {
-    if (process.platform !== "win32") {
-      return { success: false, message: "KiraAI 启动当前仅在 Windows 上可用。" };
-    }
-    const candidates = [
-      typeof payload?.projectPath === "string" ? payload.projectPath.trim() : "",
-      path.join(app.getAppPath(), "..", "..", "KiraAI"),
-      "E:\\code\\KiraAI",
-    ].filter((candidate) => candidate.length > 0);
-    for (const projectDir of candidates) {
-      const python = path.join(projectDir, "venv", "Scripts", "python.exe");
-      const mainPy = path.join(projectDir, "main.py");
-      if (!existsSync(python) || !existsSync(mainPy)) continue;
-      try {
-        // start 的第一个带引号参数才是窗口标题；"KiraAI" 无空格不会被自动加引号，
-        // 会被 start 误当作程序名（Windows 找不到文件 'KiraAI'）。
-        // 因此用 verbatim 单参数原样传整条命令行，标题与 python 路径都显式加引号。
-        const child = spawn(
-          "cmd.exe",
-          [`/c start "KiraAI" cmd /k "${python}" main.py --disable-webui-auth`],
-          {
-            cwd: projectDir,
-            detached: true,
-            stdio: "ignore",
-            windowsHide: false,
-            windowsVerbatimArguments: true,
-          },
-        );
-        child.unref();
-        return {
-          success: true,
-          message: "已在新终端窗口启动 KiraAI，服务就绪后本页面会自动加载。",
-          detached: true,
-        };
-      } catch (err) {
-        return {
-          success: false,
-          message: `KiraAI 启动失败：${err instanceof Error ? err.message : String(err)}`,
-        };
-      }
-    }
-    return {
-      success: false,
-      message:
-        "未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。",
-    };
-  },
-);
-
-// KiraAI 重启：监听 WebUI 端口的进程即本机 KiraAI，结束其进程树、等端口释放，
-// 再按 kira:start 相同方式重新拉起。不依赖 KiraAI 侧任何插件或代码改动。
+// KiraAI 一键启动：无终端窗口，stdout/stderr 写入项目 data/kira_assistant.log，页面轮询显示。
 const KIRA_WEBUI_PORT = 5267;
+const KIRA_ASSISTANT_LOG_REL = path.join("data", "kira_assistant.log");
+const KIRA_LOG_MAX_CHARS = 400_000;
+
+function kiraProjectCandidates(payload?: { projectPath?: string }): string[] {
+  return [
+    typeof payload?.projectPath === "string" ? payload.projectPath.trim() : "",
+    path.join(app.getAppPath(), "..", "..", "KiraAI"),
+    "E:\\code\\KiraAI",
+  ].filter((candidate) => candidate.length > 0);
+}
+
+function kiraAssistantLogPath(projectDir: string): string {
+  return path.join(projectDir, KIRA_ASSISTANT_LOG_REL);
+}
+
+function findKiraProjectDir(payload?: { projectPath?: string }): string | null {
+  for (const projectDir of kiraProjectCandidates(payload)) {
+    const python = path.join(projectDir, "venv", "Scripts", "python.exe");
+    const mainPy = path.join(projectDir, "main.py");
+    if (existsSync(python) && existsSync(mainPy)) return projectDir;
+  }
+  return null;
+}
+
+function resolveKiraAssistantLogPath(payload?: { projectPath?: string }): string | null {
+  for (const projectDir of kiraProjectCandidates(payload)) {
+    const logPath = kiraAssistantLogPath(projectDir);
+    if (existsSync(logPath)) return logPath;
+  }
+  const projectDir = findKiraProjectDir(payload);
+  return projectDir ? kiraAssistantLogPath(projectDir) : null;
+}
 
 async function findKiraPidByPort(): Promise<number | null> {
   try {
@@ -1723,6 +1728,112 @@ async function findKiraPidByPort(): Promise<number | null> {
   return null;
 }
 
+function spawnKiraHidden(projectDir: string): ShellRunResult {
+  const python = path.join(projectDir, "venv", "Scripts", "python.exe");
+  const dataDir = path.join(projectDir, "data");
+  mkdirSync(dataDir, { recursive: true });
+  const logPath = kiraAssistantLogPath(projectDir);
+  const stamp = new Date().toLocaleString("zh-CN", { hour12: false });
+  appendFileSync(logPath, `\n===== ${stamp} 启动 KiraAI（后台无窗口） =====\n`, "utf8");
+  const outFd = openSync(logPath, "a");
+  try {
+    const child = spawn(python, ["-u", "main.py", "--disable-webui-auth"], {
+      cwd: projectDir,
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", outFd, outFd],
+      env: {
+        ...process.env,
+        PYTHONUNBUFFERED: "1",
+        PYTHONIOENCODING: "utf-8",
+      },
+    });
+    child.on("error", (err) => {
+      try {
+        appendFileSync(
+          logPath,
+          `[工作助手] 进程错误：${err instanceof Error ? err.message : String(err)}\n`,
+          "utf8",
+        );
+      } catch {}
+    });
+    child.unref();
+    if (!child.pid) {
+      return { success: false, message: "未能创建 KiraAI 进程（无 PID）。" };
+    }
+    return {
+      success: true,
+      message: "已在后台启动 KiraAI（不弹出终端），日志在本页下方，服务就绪后会自动加载。",
+      detached: true,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: `KiraAI 启动失败：${err instanceof Error ? err.message : String(err)}`,
+    };
+  } finally {
+    try {
+      closeSync(outFd);
+    } catch {}
+  }
+}
+
+ipcMain.handle(
+  "kira:start",
+  async (_e, payload?: { projectPath?: string }): Promise<ShellRunResult> => {
+    if (process.platform !== "win32") {
+      return { success: false, message: "KiraAI 启动当前仅在 Windows 上可用。" };
+    }
+    if ((await findKiraPidByPort()) !== null) {
+      return { success: true, message: "KiraAI 已在运行（端口已监听），无需再次启动。" };
+    }
+    const projectDir = findKiraProjectDir(payload);
+    if (!projectDir) {
+      return {
+        success: false,
+        message:
+          "未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。",
+      };
+    }
+    return spawnKiraHidden(projectDir);
+  },
+);
+
+ipcMain.handle("kira:read-log", async (_e, payload?: { projectPath?: string }) => {
+  const logPath = resolveKiraAssistantLogPath(payload);
+  if (!logPath || !existsSync(logPath)) {
+    return { exists: false, content: "", mtimeMs: 0, size: 0, path: logPath ?? "" };
+  }
+  try {
+    const st = statSync(logPath);
+    let content = readFileSync(logPath, "utf8");
+    if (content.length > KIRA_LOG_MAX_CHARS) content = content.slice(-KIRA_LOG_MAX_CHARS);
+    return { exists: true, content, mtimeMs: st.mtimeMs, size: st.size, path: logPath };
+  } catch (err) {
+    return {
+      exists: false,
+      content: "",
+      mtimeMs: 0,
+      size: 0,
+      path: logPath,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+});
+
+ipcMain.handle("kira:clear-log", async (_e, payload?: { projectPath?: string }) => {
+  const logPath = resolveKiraAssistantLogPath(payload);
+  if (!logPath) return { ok: false, error: "未找到 KiraAI 日志文件" };
+  try {
+    writeFileSync(logPath, "", "utf8");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+// KiraAI 重启：监听 WebUI 端口的进程即本机 KiraAI，结束其进程树、等端口释放，
+// 再按 kira:start 相同方式重新拉起。不依赖 KiraAI 侧任何插件或代码改动。
 ipcMain.handle(
   "kira:restart",
   async (_e, payload?: { projectPath?: string }): Promise<ShellRunResult> => {
@@ -1749,45 +1860,19 @@ ipcMain.handle(
       if ((await findKiraPidByPort()) === null) break;
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
-    const candidates = [
-      typeof payload?.projectPath === "string" ? payload.projectPath.trim() : "",
-      path.join(app.getAppPath(), "..", "..", "KiraAI"),
-      "E:\\code\\KiraAI",
-    ].filter((candidate) => candidate.length > 0);
-    for (const projectDir of candidates) {
-      const python = path.join(projectDir, "venv", "Scripts", "python.exe");
-      const mainPy = path.join(projectDir, "main.py");
-      if (!existsSync(python) || !existsSync(mainPy)) continue;
-      try {
-        const child = spawn(
-          "cmd.exe",
-          [`/c start "KiraAI" cmd /k "${python}" main.py --disable-webui-auth`],
-          {
-            cwd: projectDir,
-            detached: true,
-            stdio: "ignore",
-            windowsHide: false,
-            windowsVerbatimArguments: true,
-          },
-        );
-        child.unref();
-        return {
-          success: true,
-          message: "已重启 KiraAI，服务就绪后本页面会自动恢复。",
-          detached: true,
-        };
-      } catch (err) {
-        return {
-          success: false,
-          message: `KiraAI 重新启动失败：${err instanceof Error ? err.message : String(err)}`,
-        };
-      }
+    const projectDir = findKiraProjectDir(payload);
+    if (!projectDir) {
+      return {
+        success: false,
+        message:
+          "重启时未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。",
+      };
     }
-    return {
-      success: false,
-      message:
-        "重启时未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。",
-    };
+    const result = spawnKiraHidden(projectDir);
+    if (result.success) {
+      return { ...result, message: "已后台重启 KiraAI，日志在本页下方，服务就绪后会自动恢复。" };
+    }
+    return result;
   },
 );
 
@@ -9149,6 +9234,9 @@ ipcMain.handle("window:openDetachedPopup", (_e, _payload: unknown) => {
   const extraQuery: Record<string, string> = {};
   if (o.autoReview === true || o.autoReview === "1") {
     extraQuery.autoReview = "1";
+  }
+  if (o.mini === true || o.mini === "1") {
+    extraQuery.mini = "1";
   }
   fillDetachedHallExtraQuery(o, extraQuery);
   openDetachedPopup(tab, extraQuery);

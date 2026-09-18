@@ -36,9 +36,9 @@ export const modeBadgeStyle = (mode: Feudal3dState["mode"]): CSSProperties => ({
   background:
     mode === "sketch"
       ? "#1d4ed8"
-      : mode === "extrude"
+      : mode === "extrude" || mode === "baseFlange"
         ? "#059669"
-        : mode === "edgeFillet"
+        : mode === "edgeFillet" || mode === "edgeFlange"
           ? "#7c3aed"
           : "#64748b",
 });

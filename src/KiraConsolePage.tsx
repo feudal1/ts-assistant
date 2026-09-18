@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { getElectronApi, openUrlInDefaultBrowser } from "./electronApi";
 import { useKiraProjectPath } from "./kiraSettings";
 import { requestRootTab } from "./rootTabs";
+import KiraProcessLog from "./KiraProcessLog";
 
 const KIRA_BASE = "http://127.0.0.1:5267";
 
@@ -212,7 +213,7 @@ export default function KiraConsolePage() {
           <div style={{ fontSize: 18, fontWeight: 600, color: "#303133" }}>
             KiraAI 未启动
           </div>
-          <div>启动后本页面会自动加载（每 8 秒自动探测）。</div>
+          <div>启动后本页面会自动加载（每 8 秒自动探测）。进程在后台跑，日志见下方。</div>
           <div style={buttonRowStyle}>
             {getElectronApi()?.kiraStart ? (
               <button type="button" style={primaryButtonStyle} onClick={() => void startKira()}>
@@ -231,20 +232,28 @@ export default function KiraConsolePage() {
             <div style={{ fontSize: 13 }}>{startMessage}</div>
           ) : null}
           <div style={{ fontSize: 12 }}>项目地址：{projectPath}</div>
+          <div style={{ width: "100%", maxWidth: 960, marginTop: 12, height: 260 }}>
+            <KiraProcessLog projectPath={projectPath} height={260} />
+          </div>
         </div>
       ) : (
-        <div style={iframeWrapperStyle}>
-          <iframe key={iframeEpoch} src={KIRA_BASE} title="KiraAI" style={fillElementStyle} />
-          <button
-            type="button"
-            style={restartButtonStyle}
-            disabled={restarting}
-            title="结束 KiraAI 进程并重新拉起"
-            onClick={() => void restartKira()}
-          >
-            {restarting ? "重启中…" : "重启"}
-          </button>
-          {restartMessage ? <div style={restartBarStyle}>{restartMessage}</div> : null}
+        <div style={fillWrapperStyle}>
+          <div style={iframeWrapperStyle}>
+            <iframe key={iframeEpoch} src={KIRA_BASE} title="KiraAI" style={fillElementStyle} />
+            <button
+              type="button"
+              style={restartButtonStyle}
+              disabled={restarting}
+              title="结束 KiraAI 进程并重新拉起"
+              onClick={() => void restartKira()}
+            >
+              {restarting ? "重启中…" : "重启"}
+            </button>
+            {restartMessage ? <div style={restartBarStyle}>{restartMessage}</div> : null}
+          </div>
+          <div style={{ flexShrink: 0, padding: "8px 12px 12px" }}>
+            <KiraProcessLog projectPath={projectPath} height={160} />
+          </div>
         </div>
       )}
     </div>

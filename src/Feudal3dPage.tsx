@@ -13,14 +13,18 @@ import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dAssembly, { type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { getFeudal3dLog, subscribeFeudal3dLog } from "./feudal3dLog";
+import { FEUDAL3D_VIEW_EVENT, capturePageScreenshot, setAgentPageState, type Feudal3dView } from "./agentPageApi";
+import { appendFeudal3dLog } from "./feudal3dLog";
+import { startFeudal3dViewSync } from "./feudal3dViewSync";
+import { loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
 
 /**
  * Feudal3D：自研三维建模页（面向平板触摸操作）。
- * 建模流程：点选面（或「上视」原点基准面）→ 面上画草图（自由绘制 / 矩形 / 圆形）→ 拉伸成体。
+ * 建模流程：点选面（或「上视」原点基准面）→ 面上画草图（自由绘制 / 矩形 / 圆形 / 六角形）→ 拉伸成体。
  * 矩形/圆形自动生成尺寸标注与放置位置标注（距面左下角），点击标注可直接改数值/位置。
  * 选中侧面可进入倒圆角：点选平行于拉伸方向的边线，设半径生成圆角（可撤销）。
- * 特征编辑：点特征树条目（或选中面后点「编辑特征」）选中特征，3D 模型上直接显示该特征的
- * 尺寸标注，点击标注改数值；名称在编辑面板里改；删除在选中面的底栏里（圆角在树面板删）。
+ * 特征编辑：单击实体面编辑该特征（3D 上显示尺寸，点标注改数值）；双击实体面进入草图。
+ * 名称在编辑面板里改；删除在选中面的底栏里（圆角在树面板删）。
  * 左侧特征树：树形视图（一行一个特征，悬停看详情）+ AI 可读的代码视图。
  * 日志：建模操作与「生成到 SolidWorks」结果单独一页，左上「日志」按钮打开。
  * 右侧竖排视图按钮：适应窗口（保持视角，把模型整体适配到视口）。
@@ -28,6 +32,14 @@ import { getFeudal3dLog, subscribeFeudal3dLog } from "./feudal3dLog";
 
 const initialState: Feudal3dState = {
   mode: "select",
+  workspace: "solid",
+  thickness: 2,
+  kFactor: 0.5,
+  bendAngle: 90,
+  flangeLength: 40,
+  innerRadius: 2,
+  sheetFlat: false,
+  hasSheetBase: false,
   hasSelection: false,
   sketchPoints: 0,
   tool: "free",
@@ -44,6 +56,9 @@ const initialState: Feudal3dState = {
   selectedPlaneName: null,
   message: "",
   messageSeq: 0,
+  sketchIntent: "",
+  sketchSelCount: 0,
+  sketchLineSelCount: 0,
 };
 
 const pageStyle: CSSProperties = {
@@ -155,6 +170,7 @@ function FeatureEditPanel(props: {
   feat: Feudal3dFeatureInfo;
   onRename: (name: string) => void;
   onDir: (dir: 1 | -1) => void;
+  onFlange?: (patch: { length?: number; angleDeg?: number; radius?: number }) => void;
   onDelete: () => void;
   onClose: () => void;
 }) {
@@ -166,7 +182,7 @@ function FeatureEditPanel(props: {
       <div style={panelTitleStyle}>
         编辑 {f.name}
         <span style={{ fontWeight: 400, color: "#909399" }}>
-          {isBox ? "基体" : f.type === "fillet" ? "圆角" : "拉伸"}
+          {isBox ? "基体" : f.type === "fillet" ? "圆角" : f.type === "baseFlange" ? "基体法兰" : f.type === "edgeFlange" ? "边线法兰" : "拉伸"}
         </span>
         <button
           type="button"
@@ -224,6 +240,42 @@ function FeatureEditPanel(props: {
         </div>
       ) : null}
 
+      {f.type === "edgeFlange" && f.sheetFlange ? (
+        <>
+          <div style={editHintStyle}>宿主：{f.sheetFlange.parentName}</div>
+          <div style={editRowStyle}>
+            <span style={editLabelStyle}>长度</span>
+            <input
+              type="number"
+              style={{ ...depthInputStyle, width: 64 }}
+              value={f.sheetFlange.length}
+              min={1}
+              step={1}
+              onChange={(e) => props.onFlange?.({ length: Number(e.target.value) })}
+            />
+            <span style={editLabelStyle}>折弯°</span>
+            <input
+              type="number"
+              style={{ ...depthInputStyle, width: 64 }}
+              value={f.sheetFlange.angleDeg}
+              min={1}
+              max={179}
+              step={1}
+              onChange={(e) => props.onFlange?.({ angleDeg: Number(e.target.value) })}
+            />
+            <span style={editLabelStyle}>内半径</span>
+            <input
+              type="number"
+              style={{ ...depthInputStyle, width: 64 }}
+              value={f.sheetFlange.radius}
+              min={0.2}
+              step={0.5}
+              onChange={(e) => props.onFlange?.({ radius: Number(e.target.value) })}
+            />
+          </div>
+        </>
+      ) : null}
+
       {f.type === "fillet" ? (
         <>
           <div style={editHintStyle}>宿主：{f.hostName}</div>
@@ -248,7 +300,17 @@ function FeatureEditPanel(props: {
 }
 
 /** 特征树条目的摘要文字 */
-function featureSummary(f: Feudal3dFeatureInfo): string {  if (f.type === "fillet") return `倒圆角 r=${f.radius} · 宿主 ${f.hostName}`;
+function featureSummary(f: Feudal3dFeatureInfo): string {
+  if (f.type === "fillet") return `倒圆角 r=${f.radius} · 宿主 ${f.hostName}`;
+  if (f.type === "baseFlange") {
+    const s = f.sketch;
+    const t = f.thickness ?? f.extrude?.depth;
+    if (s?.kind === "rect") return `基体法兰 ${s.width} × ${s.height} · t=${t}`;
+    return `基体法兰 板厚 ${t ?? ""}`;
+  }
+  if (f.type === "edgeFlange" && f.sheetFlange) {
+    return `边线法兰 L=${f.sheetFlange.length} · ${f.sheetFlange.angleDeg}° · R=${f.sheetFlange.radius}`;
+  }
   if (f.type === "box") {
     return f.size ? `基体长方体 ${f.size.join(" × ")}` : "基体";
   }
@@ -257,6 +319,7 @@ function featureSummary(f: Feudal3dFeatureInfo): string {  if (f.type === "fille
   if (s?.kind === "rect") parts.push(`矩形草图 ${s.width} × ${s.height}`);
   else if (s?.kind === "tube") parts.push(`方管草图 ${s.width} × ${s.height} · 壁厚 ${s.wall}`);
   else if (s?.kind === "circle") parts.push(`圆形草图 ⌀${s.diameter}`);
+  else if (s?.kind === "hex") parts.push(`六角形草图 对边 ${s.acrossFlats}`);
   else if (s?.kind === "polygon") parts.push(`多边形草图 ${s.points.length} 点`);
   if (s && f.sketchOn) parts.push(`画于 ${f.sketchOn.host}`);
   if (f.extrude) parts.push(`拉伸 ${f.extrude.depth} ${f.extrude.direction}`);
@@ -384,6 +447,23 @@ function IconFit() {
 }
 
 function modeHint(st: Feudal3dState): string {
+  if (st.mode === "baseFlange") return "基体法兰：板厚即钣金厚度，确认后生成薄板";
+  if (st.mode === "edgeFlange") {
+    return st.edgeFilletPicked
+      ? "已选边：设法兰长度、折弯角、内半径后确认"
+      : "点选亮蓝色外轮廓边线添加边线法兰";
+  }
+  if (st.workspace === "sheet" && st.mode === "select" && st.selectedPlaneName) {
+    return `已选中 ${st.selectedPlaneName}：进入草图画封闭轮廓，再按板厚生成基体法兰`;
+  }
+  if (st.workspace === "sheet" && st.mode === "select" && !st.hasSheetBase) {
+    return "钣金：点「上视」画封闭轮廓，完成轮廓后按板厚生成基体法兰";
+  }
+  if (st.workspace === "sheet" && st.mode === "select") {
+    return st.hasSelection
+      ? "已选中面：可添加边线法兰，或进入草图（基体法兰已存在时不能再拉伸）"
+      : "已有基体法兰：选中面后点「边线法兰」，或在特征树改尺寸";
+  }
   if (st.mode === "select" && st.selectedPlaneName) {
     return `已选中 ${st.selectedPlaneName}：直接进入草图拉伸，模型为空也能开始建模`;
   }
@@ -399,6 +479,9 @@ function modeHint(st: Feudal3dState): string {
       : "倒圆角：点选一条亮蓝色边线（只支持平行于拉伸方向的侧边）";
   }
   if (st.mode === "sketch") {
+    if (st.sketchIntent === "edit") {
+      return "修改草图：点选线条后可删除；拖框选顶点平移。距原点/面左下角的标注会跟着变。点空白退出。";
+    }
     if (st.tool === "rect") {
       return "矩形：在面上按住拖动画出矩形，松开自动生成宽/高与距面左下角位置标注（点击标注可改数值/位置）";
     }
@@ -408,14 +491,17 @@ function modeHint(st: Feudal3dState): string {
     if (st.tool === "tube") {
       return "方管：按住拖出外框截面，底栏设壁厚，拉伸即成空心管；生成即带内外圆角（内角默认 R1，外角 = R内 + 壁厚），可在倒圆角面板修改";
     }
-    return "草图模式：在所选面上拖动一笔画出轮廓，或点按逐个添加角点（点在起点附近自动闭合）";
+    if (st.tool === "hex") {
+      return "六角形：按住从中心拖出外接半径，松开自动生成对边距离与中心位置标注（点击标注可改数值/位置）";
+    }
+    return "草图模式：在所选面上拖动一笔画出轮廓，或点按逐个添加角点（点在起点附近自动闭合）。点选已画线条后可删除。";
   }
   if (st.mode === "extrude") {
     return "拉伸预览：调整深度与方向，确认后生成实体；点击尺寸标注可直接修改数值";
   }
   return st.hasSelection
-    ? "已选中面（橙色高亮）：可进入草图、倒圆角、编辑特征，或直接删除该特征"
-    : "点按选择一个面 → 画草图 → 拉伸；「上视」为草图基准面，点特征树条目可选中特征改尺寸";
+    ? "已选中面（橙色高亮）：可进入草图、倒圆角，或直接删除该特征；尺寸标注可点改"
+    : "单击实体编辑特征，双击平面进草图；编辑或草图中点空白处退出";
 }
 
 export default function Feudal3dPage() {
@@ -426,6 +512,8 @@ export default function Feudal3dPage() {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Feudal3dEngine | null>(null);
   const [st, setSt] = useState<Feudal3dState>(initialState);
+  const [nudgeX, setNudgeX] = useState(0);
+  const [nudgeY, setNudgeY] = useState(0);
   const [treeOpen, setTreeOpen] = useState(true);
   const [treeTab, setTreeTab] = useState<"tree" | "code">("tree");
   const [copied, setCopied] = useState(false);
@@ -435,20 +523,109 @@ export default function Feudal3dPage() {
   );
   const [swPath, setSwPath] = useState(() => defaultSwDocumentPath());
   const [showLog, setShowLog] = useState(false);
+  const sheetMode = st.workspace === "sheet";
   const logRecords = useSyncExternalStore(subscribeFeudal3dLog, getFeudal3dLog);
+
+  const hydratedRef = useRef(false);
+
+  useEffect(() => startFeudal3dViewSync(), []);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     const engine = new Feudal3dEngine(host, setSt);
     engineRef.current = engine;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const wantDemo = new URLSearchParams(window.location.search).get("demoSheet") === "1";
+        if (wantDemo) {
+          engine.loadSheetDemo();
+        } else {
+          const last = await loadLastFeudal3dDocument();
+          if (cancelled) return;
+          if (last) engine.applyDocument(last);
+        }
+        const snap = engine.exportDocument();
+        if (snap.sheet) void saveLastFeudal3dDocument(snap);
+      } catch {
+        /* ignore */
+      } finally {
+        if (!cancelled) hydratedRef.current = true;
+      }
+    })();
     return () => {
+      cancelled = true;
+      hydratedRef.current = false;
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
 
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const engine = engineRef.current;
+    if (!engine) return;
+    const timer = window.setTimeout(() => {
+      const doc = engine.exportDocument();
+      if (doc.sheet) void saveLastFeudal3dDocument(doc);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [st.featureVersion, st.workspace, st.thickness, st.kFactor, st.bendAngle, st.flangeLength, st.innerRadius, st.sheetFlat]);
+
+  useEffect(() => {
+    const view: Feudal3dView = assemblyOpen
+      ? captureAssembly
+        ? "capture"
+        : "assembly"
+      : sheetMode
+        ? "sheet"
+        : "model";
+    setAgentPageState(window.__pageState?.tab ?? "feudal3d", nativePart ? "part" : view);
+    const onView = (event: Event) => {
+      const next = (event as CustomEvent).detail as Feudal3dView;
+      if (next === "model") {
+        setAssemblyOpen(false);
+        setNativePart(null);
+        setCaptureAssembly(false);
+        engineRef.current?.setWorkspace("solid");
+      } else if (next === "sheet") {
+        setAssemblyOpen(false);
+        setNativePart(null);
+        setCaptureAssembly(false);
+        engineRef.current?.setWorkspace("sheet");
+      } else if (next === "assembly") {
+        setCaptureAssembly(false);
+        setNativePart(null);
+        setAssemblyOpen(true);
+      } else if (next === "capture") {
+        setNativePart(null);
+        setCaptureAssembly(true);
+        setAssemblyOpen(true);
+      }
+    };
+    window.addEventListener(FEUDAL3D_VIEW_EVENT, onView);
+    return () => window.removeEventListener(FEUDAL3D_VIEW_EVENT, onView);
+  }, [assemblyOpen, captureAssembly, nativePart, sheetMode]);
+
   const eng = () => engineRef.current;
+
+  const copyViewToClipboard = async () => {
+    try {
+      const dataUrl = await capturePageScreenshot();
+      const res = await fetch(dataUrl);
+      const blob = await res.blob();
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+      const dump = engineRef.current?.getSheetDebug();
+      appendFeudal3dLog(
+        "ok",
+        "已复制画面截图，可粘贴到对话",
+        dump ? `${String(dump.code ?? "")}\n\n${JSON.stringify({ ...dump, code: undefined }, null, 2)}` : "",
+      );
+    } catch (e) {
+      appendFeudal3dLog("error", "截图失败", e instanceof Error ? e.message : String(e));
+    }
+  };
 
   // 装配页反向建模的零件 → 载入特征树，保存路径预填为零件名
   useEffect(() => {
@@ -467,7 +644,7 @@ export default function Feudal3dPage() {
     st.selectedFeatureId != null
       ? (st.features.find((f) => f.id === st.selectedFeatureId) ?? null)
       : null;
-  // 选中面所属的可编辑宿主特征（box/extrude），供底部「编辑特征」按钮
+  // 选中面所属的可编辑宿主特征（box/extrude），供底部删除特征
   const faceFeatureId = st.hasSelection ? (eng()?.featureIdOfSelectedFace() ?? null) : null;
 
   // 代码视图：特征树变化或切到代码页时重新生成
@@ -540,19 +717,41 @@ export default function Feudal3dPage() {
         <div style={cardStyle}>
           <div style={titleStyle}>
             Feudal3D
+            <button type="button" style={sheetMode ? miniPrimaryBtnStyle : miniBtnStyle} title="钣金：基体法兰 + 边线折弯" onClick={() => {
+              if (sheetMode) return;
+              if (st.solidCount > 0 && !window.confirm("进入钣金会清空当前实体模型，继续？")) return;
+              eng()?.setWorkspace("sheet");
+            }}>钣金</button>
+            <button type="button" style={!sheetMode ? miniPrimaryBtnStyle : miniBtnStyle} title="实体拉伸建模" onClick={() => {
+              if (!sheetMode) return;
+              if (st.hasSheetBase && !window.confirm("返回实体会清空当前钣金件，继续？")) return;
+              eng()?.setWorkspace("solid");
+            }}>实体</button>
             <button type="button" style={miniPrimaryBtnStyle} onClick={() => { setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SolidWorks 模型</button>
             <button type="button" style={miniBtnStyle} onClick={() => { setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
             <span style={modeBadgeStyle(st.mode)}>
               {st.mode === "select"
-                ? "选择面"
+                ? (sheetMode ? "钣金" : "选择面")
                 : st.mode === "sketch"
-                  ? "草图"
+                  ? (st.sketchIntent === "edit" ? "修改草图" : "新建草图")
                   : st.mode === "extrude"
                     ? "拉伸"
-                    : "倒圆角"}
+                    : st.mode === "baseFlange"
+                      ? "基体法兰"
+                      : st.mode === "edgeFlange"
+                        ? "边线法兰"
+                        : "倒圆角"}
             </span>
             <span style={{ fontWeight: 400, color: "#6b7280" }}>实体 ×{st.solidCount}</span>
             <span style={{ flex: 1 }} />
+            <button
+              type="button"
+              style={miniBtnStyle}
+              title="把当前 3D 画面复制成图片（可直接粘贴到对话里给我看）"
+              onClick={() => void copyViewToClipboard()}
+            >
+              截图
+            </button>
             <button
               type="button"
               style={miniBtnStyle}
@@ -567,6 +766,16 @@ export default function Feudal3dPage() {
           {st.mode === "select" ? (
             <>
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
+                {sheetMode ? (
+                  <>
+                    <span style={editLabelStyle}>板厚</span>
+                    <input type="number" style={{ ...depthInputStyle, width: 56 }} value={st.thickness} min={0.5} step={0.5} onChange={(e) => eng()?.setSheetThickness(Number(e.target.value))} />
+                    <span style={editLabelStyle}>K</span>
+                    <input type="number" style={{ ...depthInputStyle, width: 48 }} value={st.kFactor} min={0.1} max={1} step={0.05} onChange={(e) => eng()?.setSheetKFactor(Number(e.target.value))} />
+                    <button type="button" style={segBtnStyle(st.sheetFlat)} title="按 K 因子把折弯展开到草图面" onClick={() => eng()?.setSheetFlat(!st.sheetFlat)}>展开</button>
+                  </>
+                ) : (
+                  <>
                 <input
                   type="text"
                   style={{ ...swPathInputStyle, minWidth: 140, fontSize: 11 }}
@@ -584,10 +793,12 @@ export default function Feudal3dPage() {
                 >
                   {swBusy ? "生成中…" : "生成SW"}
                 </button>
+                  </>
+                )}
                 <button
                   type="button"
                   style={miniBtnStyle}
-                  title="撤销最近一次拉伸"
+                  title="撤销最近一次操作"
                   onClick={() => eng()?.undo()}
                 >
                   撤销
@@ -595,7 +806,7 @@ export default function Feudal3dPage() {
                 <button
                   type="button"
                   style={miniBtnStyle}
-                  title="删除全部实体，只留基座"
+                  title={sheetMode ? "清空钣金" : "删除全部实体，只留基座"}
                   onClick={() => eng()?.resetAll()}
                 >
                   重置
@@ -669,12 +880,12 @@ export default function Feudal3dPage() {
                       key={f.id}
                       type="button"
                       style={selected ? treeItemSelectedStyle : treeItemStyle}
-                      title={`${featureSummary(f)}\nbbox [${f.bbox.min.join(", ")}] → [${f.bbox.max.join(", ")}]\n点击选中特征：3D 模型上标出尺寸，点标注可直接改值`}
+                      title={`${featureSummary(f)}\nbbox [${f.bbox.min.join(", ")}] → [${f.bbox.max.join(", ")}]\n视图里单击编辑、双击进草图；此处点选特征可改尺寸`}
                       onClick={() => eng()?.selectFeature(f.id)}
                     >
                       <span style={treeItemNameStyle}>{f.name}</span>
                       <span style={treeItemTypeStyle}>
-                        {f.type === "box" ? "基体" : f.type === "fillet" ? "圆角" : "拉伸"}
+                        {f.type === "box" ? "基体" : f.type === "fillet" ? "圆角" : f.type === "baseFlange" ? "基体法兰" : f.type === "edgeFlange" ? "边线法兰" : "拉伸"}
                       </span>
                     </button>
                   );
@@ -690,6 +901,7 @@ export default function Feudal3dPage() {
                 feat={selFeat}
                 onRename={(name) => eng()?.renameFeature(selFeat.id, name)}
                 onDir={(dir) => eng()?.setExtrudeDir(selFeat.id, dir)}
+                onFlange={(patch) => eng()?.updateEdgeFlange(selFeat.id, patch)}
                 onDelete={() => eng()?.deleteFeature(selFeat.id)}
                 onClose={() => eng()?.clearFeatureSelection()}
               />
@@ -736,7 +948,6 @@ export default function Feudal3dPage() {
           ) : (
             <>
               <span>{st.selectedSurface==="cylinder"?"已选中圆柱面":st.selectedSurface==="curved"?"已选中曲面":"已选中一个面"}</span>
-              {nativePart&&<button type="button" style={btnStyle} onClick={()=>eng()?.editNativeSelectedFeature()}>编辑特征</button>}
               <button type="button" style={primaryBtnStyle} disabled={st.selectedSurface==="cylinder"||st.selectedSurface==="curved"} onClick={() => eng()?.enterSketch()}>
                 进入草图
               </button>
@@ -744,18 +955,13 @@ export default function Feudal3dPage() {
                 type="button"
                 style={btnStyle}
                 title="点选这个面上一条平行于拉伸方向的边线，设半径倒圆角"
-                disabled={!!nativePart} onClick={() => eng()?.enterEdgeFillet()}
+                disabled={!!nativePart || sheetMode} onClick={() => eng()?.enterEdgeFillet()}
               >
                 倒圆角
               </button>
-              {faceFeatureId != null ? (
-                <button
-                  type="button"
-                  style={btnStyle}
-                  title="选中该面所属特征：3D 模型上标出尺寸，点标注改值"
-                  onClick={() => eng()?.selectFeature(faceFeatureId)}
-                >
-                  编辑特征
+              {sheetMode ? (
+                <button type="button" style={primaryBtnStyle} disabled={!st.hasSheetBase || st.sheetFlat} onClick={() => eng()?.enterEdgeFlange()}>
+                  边线法兰
                 </button>
               ) : null}
               {faceFeatureId != null ? (
@@ -776,16 +982,49 @@ export default function Feudal3dPage() {
         </div>
       ) : null}
 
-      {st.mode === "sketch" ? (
+      {st.mode === "sketch" && st.sketchIntent === "edit" ? (
         <div style={bottomBarStyle}>
+          <span style={{ fontWeight: 700 }}>修改草图</span>
+          <span>已选 {st.sketchSelCount} 点{st.sketchLineSelCount ? ` · ${st.sketchLineSelCount} 条线` : ""} · 点选线条可删，拖框多选，拖顶点平移</span>
+          <span style={editLabelStyle}>X</span>
+          <input type="number" style={{ ...depthInputStyle, width: 64 }} value={nudgeX} step={1} onChange={(e) => setNudgeX(Number(e.target.value))} aria-label="平移 X" />
+          <span style={editLabelStyle}>Y</span>
+          <input type="number" style={{ ...depthInputStyle, width: 64 }} value={nudgeY} step={1} onChange={(e) => setNudgeY(Number(e.target.value))} aria-label="平移 Y" />
+          <button type="button" style={miniPrimaryBtnStyle} onClick={() => { eng()?.nudgeSketch(nudgeX, nudgeY); }}>平移</button>
+          <button
+            type="button"
+            style={st.sketchLineSelCount ? primaryBtnStyle : { ...btnStyle, ...disabledBtnStyle }}
+            disabled={!st.sketchLineSelCount}
+            onClick={() => eng()?.deleteSelectedSketchLines()}
+          >
+            删除所选线条
+          </button>
+          <button type="button" style={primaryBtnStyle} onClick={() => eng()?.confirmSketchEdit()}>确认修改</button>
+          <button type="button" style={btnStyle} onClick={() => eng()?.cancelSketch()}>退出</button>
+        </div>
+      ) : null}
+
+      {st.mode === "sketch" && st.sketchIntent !== "edit" ? (
+        <div style={bottomBarStyle}>
+          <span style={{ fontWeight: 700 }}>新建草图</span>
           <div style={{ display: "flex", gap: 6 }}>
             {(
-              [
-                ["free", "自由绘制"],
-                ["rect", "矩形"],
-                ["circle", "圆形"],
-                ["tube", "方管"],
-              ] as [Feudal3dTool, string][]
+              (
+                sheetMode
+                  ? [
+                      ["free", "自由绘制"],
+                      ["rect", "矩形"],
+                      ["circle", "圆形"],
+                      ["hex", "六角形"],
+                    ]
+                  : [
+                      ["free", "自由绘制"],
+                      ["rect", "矩形"],
+                      ["circle", "圆形"],
+                      ["hex", "六角形"],
+                      ["tube", "方管"],
+                    ]
+              ) as [Feudal3dTool, string][]
             ).map(([tool, label]) => (
               <button
                 key={tool}
@@ -847,15 +1086,23 @@ export default function Feudal3dPage() {
           <button type="button" style={btnStyle} onClick={() => eng()?.clearSketch()}>
             清空重画
           </button>
+          <button
+            type="button"
+            style={st.sketchLineSelCount ? primaryBtnStyle : { ...btnStyle, ...disabledBtnStyle }}
+            disabled={!st.sketchLineSelCount}
+            onClick={() => eng()?.deleteSelectedSketchLines()}
+          >
+            删除所选线条
+          </button>
           <button type="button" style={btnStyle} onClick={() => eng()?.cancelSketch()}>
             退出草图
           </button>
         </div>
       ) : null}
 
-      {st.mode === "extrude" ? (
+      {st.mode === "extrude" || st.mode === "baseFlange" ? (
         <div style={bottomBarStyle}>
-          <span>拉伸深度</span>
+          <span>{st.mode === "baseFlange" ? "板厚" : "拉伸深度"}</span>
           <button
             type="button"
             style={{ ...btnStyle, padding: "7px 12px" }}
@@ -905,7 +1152,7 @@ export default function Feudal3dPage() {
           >
             向内
           </button>
-          {st.primKind === "tube" ? (
+          {st.primKind === "tube" && st.mode === "extrude" ? (
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <span style={editLabelStyle}>壁厚</span>
               <input
@@ -921,8 +1168,33 @@ export default function Feudal3dPage() {
           <button type="button" style={btnStyle} onClick={() => eng()?.backToSketch()}>
             返回草图
           </button>
-          <button type="button" style={primaryBtnStyle} onClick={() => eng()?.confirmExtrude()}>
-            生成实体
+          <button
+            type="button"
+            style={primaryBtnStyle}
+            onClick={() => (st.mode === "baseFlange" ? eng()?.confirmBaseFlange() : eng()?.confirmExtrude())}
+          >
+            {st.mode === "baseFlange" ? "生成基体法兰" : "生成实体"}
+          </button>
+        </div>
+      ) : null}
+
+      {st.mode === "edgeFlange" ? (
+        <div style={bottomBarStyle}>
+          <span>{st.edgeFilletPicked ? "已选边线" : "点选一条亮蓝色边线"}</span>
+          <span style={editLabelStyle}>长度</span>
+          <input type="number" style={{ ...depthInputStyle, width: 64 }} value={st.flangeLength} min={1} step={1} onChange={(e) => eng()?.setFlangeLength(Number(e.target.value))} />
+          <span style={editLabelStyle}>折弯°</span>
+          <input type="number" style={{ ...depthInputStyle, width: 56 }} value={st.bendAngle} min={1} max={179} step={5} onChange={(e) => eng()?.setBendAngle(Number(e.target.value))} />
+          <span style={editLabelStyle}>内半径</span>
+          <input type="number" style={{ ...depthInputStyle, width: 56 }} value={st.innerRadius} min={0.2} step={0.5} onChange={(e) => eng()?.setInnerRadius(Number(e.target.value))} />
+          <button type="button" style={btnStyle} onClick={() => eng()?.exitEdgeFlange()}>取消</button>
+          <button
+            type="button"
+            style={st.edgeFilletPicked ? primaryBtnStyle : { ...primaryBtnStyle, ...disabledBtnStyle }}
+            disabled={!st.edgeFilletPicked}
+            onClick={() => eng()?.confirmEdgeFlange()}
+          >
+            确认法兰
           </button>
         </div>
       ) : null}

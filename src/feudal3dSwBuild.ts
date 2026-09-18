@@ -105,6 +105,21 @@ export function toSwBuildPayload(features: Feudal3dFeatureInfo[]): {
       if (sk && sk.kind === "circle") {
         return { ...base, type: "extrudeCircle" as const, cx: sk.center[0], cy: sk.center[1], dia: sk.diameter };
       }
+      if (sk && sk.kind === "hex") {
+        const cx = sk.center[0];
+        const cy = sk.center[1];
+        const r = sk.acrossFlats / Math.sqrt(3);
+        const pts = Array.from({ length: 6 }, (_, i) => {
+          const a = Math.PI / 6 + (i * Math.PI) / 3;
+          return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+        });
+        return {
+          ...base,
+          type: "extrudePolygon" as const,
+          pts,
+          ...(f.fillets && f.fillets.length > 0 ? { fillets: toFilletArgs(f.fillets) } : null),
+        };
+      }
       if (sk && sk.kind === "polygon") {
         return {
           ...base,
@@ -147,6 +162,9 @@ export async function buildInSolidWorks(
   documentPath: string,
 ): Promise<SwBuildResult> {
   if (features.length === 0) throw new Error("还没有任何特征，先画一个草图拉伸吧");
+  if (features.some((f) => f.type === "baseFlange" || f.type === "edgeFlange")) {
+    throw new Error("钣金特征暂不支持生成到 SolidWorks，请在 Feudal3D 里继续编辑");
+  }
   const { features: swFeatures, expectedBBoxMm } = toSwBuildPayload(features);
   let res;
   try {

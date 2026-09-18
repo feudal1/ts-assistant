@@ -8,6 +8,8 @@ import { groupRowsByOrderFolder } from "./orderFolderUtils";
 import MarkdownContent from "./MarkdownContent";
 import { fetchTodayArxivCadPapers } from "./arxivCadApi";
 import type { ArxivCadResult } from "./arxivCadApi";
+import { ARXIV_READER_PAPER_HANDOFF_KEY } from "./ArxivReaderPage";
+import { requestRootTab } from "./rootTabs";
 import { parseChatMessagesFromCache, type ChatMessage } from "./aiChatShared";
 import { YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY } from "./yesterdayReviewDailyPopup";
 import { openUrlInDefaultBrowser } from "./electronApi";
@@ -160,6 +162,16 @@ export default function YesterdayReviewPage({
     } finally {
       setArxivLoading(false);
     }
+  }, []);
+
+  /** 把论文递给 arXiv 阅读页并切换过去（sessionStorage 单程交接，读完即删） */
+  const openPaperInReader = useCallback((paper: ArxivCadResult["papers"][number]) => {
+    try {
+      sessionStorage.setItem(ARXIV_READER_PAPER_HANDOFF_KEY, JSON.stringify(paper));
+    } catch {
+      /* 写不进就只切页 */
+    }
+    requestRootTab("arxivReader");
   }, []);
 
   const runAiSummary = useCallback(async () => {
@@ -363,17 +375,27 @@ export default function YesterdayReviewPage({
           <ul className="yesterday-review-list yesterday-review-arxiv-list">
             {arxivResult.papers.map((paper) => (
               <li key={paper.id}>
-                <a
-                  href={paper.absUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    openUrlInDefaultBrowser(paper.absUrl);
-                  }}
-                >
-                  <strong>{paper.title}</strong>
-                </a>
+                <div className="yesterday-review-arxiv-title-row">
+                  <a
+                    href={paper.absUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      openUrlInDefaultBrowser(paper.absUrl);
+                    }}
+                  >
+                    <strong>{paper.title}</strong>
+                  </a>
+                  <button
+                    type="button"
+                    className="yesterday-review-arxiv-read"
+                    title="在 arXiv 阅读页打开（支持选词翻译）"
+                    onClick={() => openPaperInReader(paper)}
+                  >
+                    阅读
+                  </button>
+                </div>
                 <span>{paper.authors.slice(0, 5).join("、") || "作者信息未提供"}</span>
                 <span className="toolbar-muted">
                   {paper.categories.join(", ")} · {paper.publishedAt || paper.updatedAt}

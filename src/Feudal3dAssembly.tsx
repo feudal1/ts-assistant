@@ -1,14 +1,12 @@
-import Feudal3dFeatureTree from "./Feudal3dFeatureTree";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { swBridgeRequest } from "./swMcpClient";
-import { reverseFitPart2, type ReverseCut, type ReverseFeature, type ReverseReport } from "./feudal3dReverse";
+import type { ReverseCut, ReverseFeature, ReverseReport } from "./feudal3dReverse";
 import type { Feudal3dLoadSpec } from "./feudal3dEngine";
 import { bodyGeometry, copyNativeBody, reconstructBody, worldMatrix, type NativeBody, type SourceMesh } from "./feudal3dNative";
-import { Feudal3dSolidClient } from "./feudal3dSolidClient";
-import Feudal3dBodyEditor, { type Feudal3dBodyPick } from "./Feudal3dBodyEditor";
+import {cardStyle,hintChipStyle,miniBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
 type Mate = { id: string; scope: string; name: string; type: string; alignment: string; suppressed: boolean; dimensionSI?: number; entities: { componentId: string; type: string; parametersSI?: number[]; persistentReference?: string }[] };
@@ -23,7 +21,7 @@ export type Feudal3dPartHandoff = { name: string; features: Feudal3dLoadSpec[]; 
 
 function validate(value: unknown): AssemblySnapshot {
   const s = value as AssemblySnapshot;
-  if (s?.format !== "feudal3d-assembly-2" || typeof s.parts !== "object" || !Array.isArray(s.components) || !Array.isArray(s.mates)) throw new Error("不是 Feudal3D 装配文件（v2，请重新从 SolidWorks 读取）");
+  if (s?.format !== "feudal3d-assembly-2" || typeof s.parts !== "object" || !Array.isArray(s.components) || !Array.isArray(s.mates)) throw new Error("不是 Feudal3D 项目文件（v2）");
   const ids = new Set(s.components.map(c => c.id));
   if (ids.size !== s.components.length || s.components.some(c => c.parentId && !ids.has(c.parentId))) throw new Error("装配层级不完整或组件编号重复");
   for (const c of s.components) {
@@ -31,6 +29,49 @@ function validate(value: unknown): AssemblySnapshot {
     while (next) { if (seen.has(next.id)) throw new Error("装配层级存在循环"); seen.add(next.id); next = s.components.find(x => x.id === next!.parentId); }
   }
   return s;
+}
+
+const IDENTITY_SI = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+function emptySnapshot(): AssemblySnapshot {
+  return { format: "feudal3d-assembly-2", name: "未命名项目", sourcePath: "feudal3d://local", configuration: "默认", capturedAt: new Date().toISOString(), components: [], mates: [], warnings: [], parts: {} };
+}
+
+function downloadJson(filename: string, data: unknown) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  const a = document.createElement("a"); a.href = url; a.download = filename; a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function uniqueComponentId(name: string, components: Component[]): string {
+  const stem = name.replace(/-\d+$/, "") || "零件";
+  let n = 1; const ids = new Set(components.map(c => c.id));
+  while (ids.has(`${stem}-${n}`)) n++;
+  return `${stem}-${n}`;
+}
+
+function uniqueOrdinaryPath(name: string, parts: Record<string, PartRow>, configuration = "默认"): string {
+  const stem = name.replace(/[\\/:*?"<>|]+/g, "-").trim() || "零件";
+  let path = `feudal3d:${stem}`, n = 2;
+  while (parts[`${path}|${configuration}`]) path = `feudal3d:${stem}-${n++}`;
+  return path;
+}
+
+function addOrdinaryComponent(s: AssemblySnapshot, name: string, nativeBodies: NativeBody[]): { snapshot: AssemblySnapshot; component: Component } {
+  const configuration = "默认";
+  const path = uniqueOrdinaryPath(name, s.parts, configuration);
+  const id = uniqueComponentId(name, s.components);
+  const component: Component = { id, parentId: "", name: id, path, configuration, assembly: false, suppressed: false, hidden: false, fixed: s.components.length === 0, transformSI: IDENTITY_SI.slice() };
+  return { snapshot: { ...s, name: s.name || "未命名项目", parts: { ...s.parts, [`${path}|${configuration}`]: { nativeBodies: nativeBodies.map(copyNativeBody) } }, components: [...s.components, component] }, component };
+}
+
+function addOrdinaryInstance(s: AssemblySnapshot, source: Component): { snapshot: AssemblySnapshot; component: Component } {
+  const stem = source.name.replace(/-\d+$/, "") || source.name;
+  const id = uniqueComponentId(stem, s.components);
+  const transformSI = (source.transformSI ?? IDENTITY_SI).slice();
+  transformSI[9] = (Number(transformSI[9]) || 0) + 0.05;
+  const component: Component = { ...source, id, name: id, parentId: "", fixed: false, suppressed: false, hidden: false, transformSI };
+  return { snapshot: { ...s, components: [...s.components, component] }, component };
 }
 
 function database(): Promise<IDBDatabase> { return new Promise((resolve, reject) => { const r = indexedDB.open("feudal3d-assembly", 1); r.onupgradeneeded = () => r.result.createObjectStore("models"); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); }); }
@@ -87,9 +128,13 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
   return g;
 }
 
-function View({ root, fit, selected, hidden, isolated, version, onSelect }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; version:number; onSelect: (id: string,pick?:Feudal3dBodyPick) => void }) {
-  const { camera, size } = useThree();
+function View({ root, fit, selected, hidden, isolated, onSelect }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; onSelect: (id: string) => void }) {
+  const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
+  useEffect(() => {
+    window.__feudal3dR3f = { renderOnce: () => gl.render(scene, camera) };
+    return () => { if (window.__feudal3dR3f) delete window.__feudal3dR3f; };
+  }, [gl, scene, camera]);
   useEffect(() => {
     if (!root) return;
     root.updateMatrixWorld(true);
@@ -119,9 +164,9 @@ function View({ root, fit, selected, hidden, isolated, version, onSelect }: { ro
         }
       }
     });
-  }, [root, selected, hidden,isolated,version]);
+  }, [root, selected, hidden,isolated]);
   if (!root) return null;
-  return <><primitive object={root} onClick={(e: any) => { if (e.delta > 5) return; e.stopPropagation(); const p=e.object.worldToLocal(e.point.clone());onSelect(e.object.userData.componentId || "",typeof e.object.userData.bodyIndex==="number"&&e.face?{bodyIndex:e.object.userData.bodyIndex,point:p.toArray(),normal:e.face.normal.toArray()}:undefined); }} /><OrbitControls ref={orbit} makeDefault /></>;
+  return <><primitive object={root} onClick={(e: any) => { if (e.delta > 5) return; e.stopPropagation(); onSelect(e.object.userData.componentId || ""); }} /><OrbitControls ref={orbit} makeDefault /></>;
 }
 
 const docKeyOf = (c: Component) => `${c.path}|${c.configuration}`;
@@ -132,11 +177,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
   const [selected, setSelected] = useState(""); const [mateId, setMateId] = useState(""); const [hidden, setHidden] = useState(new Set<string>());
   const [fit, setFit] = useState(0); const [tab, setTab] = useState<"tree" | "mates">("tree"); const [query, setQuery] = useState("");
-  const [editVer, setEditVer] = useState(0);
-  const [nativeBusy,setNativeBusy]=useState(false),[pickedBody,setPickedBody]=useState<Feudal3dBodyPick|null>(null),[isolated,setIsolated]=useState<string|null>(null);
-  const solidClient=useRef(new Feudal3dSolidClient());const changing=useRef(false);const alive=useRef(true);
-  const histories=useRef(new Map<string,{undo:NativeBody[][];redo:NativeBody[][]}>());
-  useEffect(()=>{alive.current=true;return()=>{alive.current=false;solidClient.current.dispose();};},[]);
+  const [isolated,setIsolated]=useState<string|null>(null);
+  const [treeOpen,setTreeOpen]=useState(true);
   const fittedCache = useRef(new Map<string, FittedPart>());
   const poseOrig = useRef(new Map<string, { node: THREE.Object3D; pos: THREE.Vector3 }[]>());
   const [pose, setPose] = useState({ x: 0, y: 0, z: 0 });
@@ -147,7 +189,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   useEffect(() => {
     let alive=true;
     if(captureOnOpen){setBusy(true);setMessage("正在读取当前 SolidWorks 模型的真实边界、装配层级和配合…");initialCapture.current??=readCurrent();}
-    (captureOnOpen?initialCapture.current!:restore()).then(async s=>{if(!alive)return;if(s){await save(s);if(!alive)return;setSnapshot(s);setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id)));}setMessage(s?"已读取模型":"点击「读取当前 SolidWorks 装配」开始");}).catch(e=>{if(alive)setMessage(String(e));}).finally(()=>{if(alive)setBusy(false);});
+    (captureOnOpen?initialCapture.current!:restore()).then(async s=>{if(!alive)return;if(s){await save(s);if(!alive)return;setSnapshot(s);setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id)));}setMessage(s?"已打开项目":"可新建普通模型，或打开 / 保存整个项目");}).catch(e=>{if(alive)setMessage(String(e));}).finally(()=>{if(alive)setBusy(false);});
     return()=>{alive=false;};
   },[captureOnOpen]);
 
@@ -161,10 +203,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       try {
         fittedCache.current.clear();
         for (const [key, row] of Object.entries(snapshot.parts)) {
-          if (!row.mesh) { fittedCache.current.set(key, { features: [], cuts: [], report: null, error: "无网格素材" }); continue; }
           try {
-            const nativeBodies=row.nativeBodies??(row.bodyMeshes?.length?row.bodyMeshes:[row.mesh]).map((m,i)=>reconstructBody(m,`实体 ${i+1}`));
-            fittedCache.current.set(key, { nativeBodies, features: [], cuts: [], report: null });
+            if (row.nativeBodies) fittedCache.current.set(key, { nativeBodies: row.nativeBodies, features: [], cuts: [], report: null });
+            else if (row.mesh) fittedCache.current.set(key, { nativeBodies: (row.bodyMeshes?.length ? row.bodyMeshes : [row.mesh]).map((m, i) => reconstructBody(m, `实体 ${i + 1}`)), features: [], cuts: [], report: null });
+            else fittedCache.current.set(key, { features: [], cuts: [], report: null, error: "无网格素材" });
           } catch (e) {
             fittedCache.current.set(key, { features: [], cuts: [], report: null, error: String(e) });
           }
@@ -209,13 +251,39 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [snapshot]);
 
-  async function accept(s: AssemblySnapshot) { validate(s); await save(s); setSnapshot(s); setSelected("");setPickedBody(null);setIsolated(null);histories.current.clear(); setMateId(""); setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id))); poseOrig.current.clear(); }
+  async function accept(s: AssemblySnapshot) { validate(s); await save(s); setSnapshot(s); setSelected(""); setIsolated(null); setMateId(""); setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id))); poseOrig.current.clear(); }
   async function readCurrent(){const r=await swBridgeRequest({action:"capture_feudal3d_assembly"},{userInitiated:true}) as unknown as {success:boolean;message:string;data:unknown};if(!r.success)throw new Error(r.message);return validate(r.data);}
   async function capture() {
     if (busy) return; setBusy(true); setMessage("正在从 SolidWorks 读取层级、配合和零件特征素材，请稍候…");
     try { const r = await swBridgeRequest({ action: "capture_feudal3d_assembly" }, { userInitiated: true }) as unknown as { success: boolean; message: string; data: unknown }; if (!r.success) throw new Error(r.message); await accept(validate(r.data)); } catch (e) { setMessage(String(e)); } finally { setBusy(false); }
   }
-  /** 组件平移（mm，世界方向）：换算到节点父空间后叠加；原始位置供复位 */
+  function defaultOrdinaryName(s: AssemblySnapshot | null) {
+    const n = 1 + (s?.components.filter(c => c.path.startsWith("feudal3d:")).length ?? 0);
+    return `零件${n}`;
+  }
+  async function createOrdinary() {
+    if (busy) return;
+    const name = window.prompt("新普通模型名称", defaultOrdinaryName(snapshot))?.trim();
+    if (!name) return;
+    try {
+      const { snapshot: next, component } = addOrdinaryComponent(snapshot ?? emptySnapshot(), name, []);
+      await accept(next);
+      setMessage(`已在项目中新建「${component.name}」，正在打开编辑…`);
+      onOpenPart?.({ name: component.name, features: [], nativeBodies: [], partKey: docKeyOf(component), sourcePath: next.sourcePath, capturedAt: next.capturedAt });
+    } catch (e) { setMessage(String(e)); }
+  }
+  async function insertOrdinary() {
+    if (busy) return;
+    if (!snapshot?.components.length) { setMessage("项目里还没有普通模型，请先新建"); return; }
+    const source = snapshot.components.find(c => c.id === selected && !c.assembly) ?? snapshot.components.find(c => !c.assembly);
+    if (!source) { setMessage("请先选中一个普通模型再插入实例"); return; }
+    try {
+      const { snapshot: next, component } = addOrdinaryInstance(snapshot, source);
+      await accept(next);
+      setSelected(component.id);
+      setMessage(`已在项目中插入「${component.name}」（与「${source.name}」共用同一零件）`);
+    } catch (e) { setMessage(String(e)); }
+  }
   function applyPose(id: string, deltaMM: { x: number; y: number; z: number }) {
     if (!root) return;
     const delta = new THREE.Vector3(deltaMM.x, deltaMM.y, deltaMM.z);
@@ -233,93 +301,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     for (const { node, pos } of rec) { node.position.copy(pos); node.updateMatrix(); }
     poseOrig.current.delete(id); setPose({ x: 0, y: 0, z: 0 });
   }
-  const component = snapshot?.components.find(c => c.id === selected);
-  const chosenMate = snapshot?.mates.find(m => m.id === mateId);
-  const highlights = chosenMate ? chosenMate.entities.map(e => e.componentId).filter(Boolean) : selected ? [selected] : [];
-  const mates = snapshot?.mates.filter(m => (!selected || m.scope === selected || m.entities.some(e => e.componentId === selected || e.componentId.startsWith(selected + "/"))) && (!query || JSON.stringify(m).includes(query))) || [];
-  const children = useMemo(() => { const map = new Map<string, Component[]>(); for (const c of snapshot?.components || []) map.set(c.parentId, [...(map.get(c.parentId) || []), c]); return map; }, [snapshot]);
-  function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || []).map(c => <div key={c.id}>
-    <div style={{ display: "flex", gap: 5, padding: "5px 3px", paddingLeft: depth * 12 + 3, background: selected === c.id ? "#dbeafe" : undefined }}>
-      <input type="checkbox" aria-label={`显示 ${c.name}`} disabled={c.suppressed} checked={!hidden.has(c.id)&&!c.suppressed} onChange={() => setHidden(old => { const n = new Set(old); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
-      <button style={{ border: 0, background: "none", textAlign: "left", cursor: "pointer", overflowWrap: "anywhere" }} onClick={() => { setSelected(c.id);setPickedBody(null);if(isolated)setIsolated(c.id); setMateId(""); setPose({ x: 0, y: 0, z: 0 }); }}>{c.assembly ? "▣" : "◇"} {c.name}{c.fixed ? " [固定]" : ""}{c.suppressed ? " [压缩]" : ""}{c.hidden ? " [源隐藏]" : ""}</button>
-    </div>{tree(c.id, depth + 1)}</div>); }
-
-  const fitted: FittedPart | null = component && !component.assembly ? fittedCache.current.get(docKeyOf(component)) ?? null : null;
-  async function editNative(index:number,change:(body:NativeBody)=>void){
-    if(!fitted?.nativeBodies||!component||!snapshot||changing.current)return;
-    const next=fitted.nativeBodies.map(copyNativeBody);
-    try{
-      changing.current=true;setNativeBusy(true);
-      change(next[index]);
-      delete next[index].evaluated;
-      if(next[index].operations?.length)next[index].evaluated=await solidClient.current.evaluate(next[index]);
-      if(!alive.current)return;
-      const check=bodyGeometry(next[index]);check.dispose();
-      await commitNative(next,"edit");
-    }catch(e){if(alive.current)setMessage(`修改未保存：${String(e)}`);}
-    finally{changing.current=false;if(alive.current)setNativeBusy(false);}
-  }
-  async function commitNative(next:NativeBody[],mode:"edit"|"undo"|"redo"){
-    if(!fitted?.nativeBodies||!component||!snapshot)return;
-    const key=docKeyOf(component),previous=fitted.nativeBodies;
-    // Construct and persist before touching the visible model or undo history.
-    const template=buildPartGroup({...fitted,nativeBodies:next});
-    try{await save({...snapshot,parts:{...snapshot.parts,[key]:{...snapshot.parts[key],nativeBodies:next}}});}
-    catch(e){template.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose();});throw e;}
-    if(!alive.current){template.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose();});return;}
-    const history=histories.current.get(key)??{undo:[],redo:[]};
-    if(mode==="edit"){history.undo.push(previous);history.redo=[];}else if(mode==="undo"){history.undo.pop();history.redo.push(previous);}else{history.redo.pop();history.undo.push(previous);}
-    if(history.undo.length>10)history.undo.shift();histories.current.set(key,history);
-    fitted.nativeBodies=next;snapshot.parts[key].nativeBodies=next;
-    rebuildInstances(key,template);setEditVer(v=>v+1);setPickedBody(null);
-    setMessage(`已保存 ${component.name} 的 Feudal3D 特征；同配置实例已同步。配合记录保留，修改后需重新核查。`);
-  }
-  async function historyNative(mode:"undo"|"redo"){
-    if(!component||changing.current)return;const next=histories.current.get(docKeyOf(component))?.[mode].at(-1);if(!next)return;
-    changing.current=true;setNativeBusy(true);try{await commitNative(next,mode);}catch(e){setMessage(String(e));}finally{changing.current=false;if(alive.current)setNativeBusy(false);}
-  }
-  async function resetNative(){
-    if(!component||!snapshot||!fitted||changing.current)return;
-    const row=snapshot.parts[docKeyOf(component)];if(!row.mesh)return;
-    changing.current=true;setNativeBusy(true);
-    try{await commitNative((row.bodyMeshes?.length?row.bodyMeshes:[row.mesh]).map((m,i)=>reconstructBody(m,`实体 ${i+1}`)),"edit");}
-    catch(e){if(alive.current)setMessage(`重置未保存：${String(e)}`);}
-    finally{changing.current=false;if(alive.current)setNativeBusy(false);}
-  }
-
-  /** 特征尺寸编辑：改 min/max 或 dia/depth 后重建该零件的全部实例 */
-  function editFeature(featIdx: number, patch: (f: ReverseFeature) => void) {
-    if (!fitted || !component) return;
-    const f = fitted.features[featIdx];
-    if (!f) return;
-    patch(f);
-    setEditVer(v => v + 1);
-    rebuildInstances(docKeyOf(component));
-  }
-  function editCut(cutIdx: number, dia: number) {
-    if (!fitted) return;
-    const cut = fitted.cuts[cutIdx];
-    if (!cut) return;
-    cut.dia = dia;
-    setEditVer(v => v + 1);
-    rebuildInstances(docKeyOf(component!));
-  }
-  function rebuildInstances(key: string, prepared?:THREE.Group) {
-    if (!root || !snapshot) return;
-    const fitted = fittedCache.current.get(key);
-    if (!fitted) return;
-    const template=prepared??buildPartGroup(fitted);
-    for (const comp of snapshot.components) {
-      if (comp.assembly || comp.suppressed || docKeyOf(comp) !== key) continue;
-      const node = nodeOfIn(root, comp.id);
-      if (!node) continue;
-      const old = node.children.find(c => c.userData.isPartInstance);
-      if (old) {node.remove(old);old.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose();}});}
-      const inst = template.clone(true);
-      inst.traverse(o => { o.userData.componentId = comp.id; if ((o as THREE.Mesh).isMesh) { const m = o as THREE.Mesh; m.material = Array.isArray(m.material) ? m.material.map(x => x.clone()) : m.material.clone(); } });
-      node.add(inst);
-    }
-  }
   function nodeOfIn(parent: THREE.Object3D, id: string): THREE.Object3D | null {
     for (const c of parent.children) {
       if (c.name === id) return c;
@@ -328,94 +309,96 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     }
     return null;
   }
-  function refitSelected() {
-    if (!fitted || !component || !snapshot) return;
-    const row = snapshot.parts[docKeyOf(component)];
-    if (!row?.mesh) return;
-    try {
-      const r = reverseFitPart2({
-        qMm: row.mesh.qMm, minMm: row.mesh.minMm, pos: row.mesh.pos, idx: row.mesh.idx,
-        cylinders: (row.cylinders ?? []).map(c => ({ axis: c.axisM.map(v => v * 1000), center: c.centerM.map(v => v * 1000), rMm: c.rMm, lenMm: c.lenMm })),
-      });
-      fitted.features = r.features; fitted.cuts = r.cuts; fitted.report = r.report; fitted.error = undefined;
-      rebuildInstances(docKeyOf(component));
-      setEditVer(v => v + 1);
-      setMessage(`「${component.name}」已重新拟合：${r.features.length} 个特征、${r.cuts.length} 个孔位`);
-    } catch (e) { setMessage(`重新拟合失败：${String(e)}`); }
-  }
+  const component = snapshot?.components.find(c => c.id === selected);
+  const chosenMate = snapshot?.mates.find(m => m.id === mateId);
+  const highlights = chosenMate ? chosenMate.entities.map(e => e.componentId).filter(Boolean) : selected ? [selected] : [];
+  const mates = snapshot?.mates.filter(m => (!selected || m.scope === selected || m.entities.some(e => e.componentId === selected || e.componentId.startsWith(selected + "/"))) && (!query || JSON.stringify(m).includes(query))) || [];
+  const children = useMemo(() => { const map = new Map<string, Component[]>(); for (const c of snapshot?.components || []) map.set(c.parentId, [...(map.get(c.parentId) || []), c]); return map; }, [snapshot]);
+  function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || []).map(c => <div key={c.id}>
+    <button type="button" style={{ ...(selected === c.id ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 8 }} onClick={() => { setSelected(c.id); if (isolated) setIsolated(c.id); setMateId(""); setPose({ x: 0, y: 0, z: 0 }); }}>
+      <input type="checkbox" aria-label={`显示 ${c.name}`} disabled={c.suppressed} checked={!hidden.has(c.id)&&!c.suppressed} onClick={e => e.stopPropagation()} onChange={() => setHidden(old => { const n = new Set(old); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
+      <span style={treeItemNameStyle}>{c.assembly ? "▣" : "◇"} {c.name}</span>
+      <span style={treeItemTypeStyle}>{c.fixed ? "固定" : c.suppressed ? "压缩" : ""}</span>
+    </button>
+    {tree(c.id, depth + 1)}
+  </div>); }
+  const fitted: FittedPart | null = component && !component.assembly ? fittedCache.current.get(docKeyOf(component)) ?? null : null;
+  const hasParts = !!snapshot?.components.some(c => !c.assembly);
 
-  return <div style={{ position: "absolute", inset: 0, zIndex: 30, background: "#eef2f7", display: "flex", flexDirection: "column" }}>
-    <header style={{ display: "flex", gap: 8, padding: 10, flexWrap: "wrap", background: "white", alignItems: "center" }}>
-      <strong>Feudal3D · 装配</strong><button disabled={busy||nativeBusy} onClick={capture}>{busy ? "读取中…" : "读取当前 SolidWorks 装配"}</button>
-      <button disabled={busy||nativeBusy} onClick={() => upload.current?.click()}>打开装配文件</button><input hidden ref={upload} type="file" accept=".json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) await accept(validate(JSON.parse(await f.text()))); } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
-      <button disabled={!snapshot || nativeBusy} onClick={() => { if (!snapshot) return; const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = snapshot.name.replace(/\.[^.]+$/, "") + ".f3d.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>保存装配文件</button>
-      <button onClick={() => setFit(f => f + 1)}>适应窗口</button><button onClick={() => { setSelected(""); setPickedBody(null); setIsolated(null); setMateId(""); setHidden(new Set()); poseOrig.current.forEach((_, id) => resetPose(id)); }}>显示全部</button><button onClick={onClose}>返回零件建模</button>
-    </header>
-    <div style={{ padding: "6px 12px", background: "#e1eaf5" }}>{message}</div>
-    <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-      <aside style={{ width: "clamp(190px, 28vw, 320px)", overflow: "auto", background: "white", padding: 10, flexShrink: 0 }}>
-        <strong>{snapshot?.name || "尚未导入装配"}</strong><div style={{ fontSize: 12, color: "#64748b", margin: "8px 0" }}>配置：{snapshot?.configuration || "—"} · Feudal3D 原生拉伸 / 保形导入体</div>
-        <div style={{ display: "flex", gap: 6 }}><button onClick={() => setTab("tree")}>装配层级 {snapshot?.components.length || 0}</button><button onClick={() => setTab("mates")}>装配关系 {snapshot?.mates.length || 0}</button></div>
-        {tab === "tree" ? tree("") : <><input placeholder="搜索配合" value={query} onChange={e => setQuery(e.target.value)} />{selected && <button onClick={() => setSelected("")}>取消组件筛选</button>}{mates.map(m => <button key={m.id} style={{ display: "block", width: "100%", textAlign: "left", marginTop: 5, background: mateId === m.id ? "#dbeafe" : "white" }} onClick={() => setMateId(m.id)}>{m.name} · {m.type.replace("swMate", "")}<small style={{ display: "block" }}>{m.scope || "顶层"}{m.suppressed ? " · 压缩" : ""}</small></button>)}</>}
-      </aside>
-      <main style={{ flex: 1, position: "relative", minWidth: 0 }}>
-        <Canvas camera={{ position: [2, 2, 2], fov: 42 }}><color attach="background" args={["#edf1f7"]} /><hemisphereLight args={["#ffffff", "#667788", 2]} /><directionalLight position={[5, 8, 5]} intensity={2} />{root && <View root={root} fit={fit} version={editVer} selected={highlights} hidden={hidden} isolated={isolated} onSelect={(id,pick) => { setSelected(id);setPickedBody(pick??null);setMateId(""); setPose({ x: 0, y: 0, z: 0 }); }} />}</Canvas>
-        <div style={{ position: "absolute", bottom: 12, left: 12, right: 12, background: "#fffffff0", padding: 10, borderRadius: 8, maxHeight: "45%", overflow: "auto" }}>
-          {component && <div><b>{component.name}</b> · {component.fixed ? "固定" : "浮动"} · {component.configuration}<div style={{ fontSize: 12 }}>{component.path}</div><button onClick={() => setTab("mates")}>查看此组件配合</button><button onClick={()=>{setIsolated(isolated?null:component.id);setFit(v=>v+1);}}>{isolated?"返回整机":"单独查看 / 编辑"}</button><button onClick={()=>{setSelected("");setPickedBody(null);setIsolated(null);}}>取消选择</button></div>}
-          {component && !component.assembly && fitted && <div style={{ marginTop: 6 }}>
-            {fitted.error ? <div style={{ color: "#b91c1c" }}>重建失败：{fitted.error}</div> : fitted.nativeBodies ? <>
-              <button disabled={nativeBusy} onClick={()=>{resetNative().catch(e=>setMessage(String(e)));}}>恢复此零件的源构造</button>
-              <button disabled={nativeBusy||!histories.current.get(docKeyOf(component))?.undo.length} onClick={()=>{void historyNative("undo");}}>撤销零件修改</button>
-              <button disabled={nativeBusy||!histories.current.get(docKeyOf(component))?.redo.length} onClick={()=>{void historyNative("redo");}}>重做零件修改</button>
-              <button disabled={nativeBusy} onClick={()=>onOpenPart?.({name:component.name,features:[],nativeBodies:fitted.nativeBodies!.map(copyNativeBody),partKey:docKeyOf(component),sourcePath:snapshot!.sourcePath,capturedAt:snapshot!.capturedAt})}>在普通零件建模页面编辑</button>
-              <Feudal3dFeatureTree bodies={fitted.nativeBodies} busy={nativeBusy} version={editVer} onChange={editNative}/>
-              <Feudal3dBodyEditor key={component.id} bodies={fitted.nativeBodies} pick={pickedBody} busy={nativeBusy} onChange={editNative} onCancel={()=>solidClient.current.dispose()}/>
-              {fitted.nativeBodies.map((body,i)=>body.type==="importedBody"?<details key={`${selected}-${i}`}><summary>实体 {i+1} · 导入体尺寸</summary><NumRow key={`${selected}-${i}-scale-${editVer}`} label="局部尺寸比例" fields={[["X",body.scale[0]],["Y",body.scale[1]],["Z",body.scale[2]]]} onEdit={(ax,v)=>{void editNative(i,b=>{if(b.type==="importedBody")b.scale["XYZ".indexOf(ax)]=v;});}}/></details>:null)}
-            </> : <>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <span style={{ fontSize: 12 }}>
-                  盒 {fitted.features.filter(f => f.type === "box").length} · 圆柱 {fitted.features.filter(f => f.type === "extrudeCircle").length}
-                  {fitted.report ? ` · 孔位 ${fitted.report.cuts} · 体积比 ${fitted.report.volumeRatio.toFixed(2)}` : ""}
-                </span>
-                <button onClick={refitSelected}>重新拟合</button>
-                <button onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>在 Feudal3D 零件建模中编辑 →</button>
-              </div>
-              <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 3 }}>
-                {fitted.features.map((f, i) => f.type === "box" ? <NumRow key={i} label={f.name}
-                  fields={[["X", f.max[0] - f.min[0]], ["Y", f.max[1] - f.min[1]], ["Z", f.max[2] - f.min[2]]]}
-                  onEdit={(ax, v) => editFeature(i, f2 => { if (f2.type !== "box") return; const k = ax === "X" ? 0 : ax === "Y" ? 1 : 2; f2.max[k] = f2.min[k] + v; })} />
-                  : <NumRow key={i} label={f.name}
-                    fields={[["Ø", f.dia], ["长", f.depth]]}
-                    onEdit={(ax, v) => editFeature(i, f2 => { if (f2.type !== "extrudeCircle") return; if (ax === "Ø") f2.dia = v; else f2.depth = v; })} />)}
-                {fitted.cuts.map((cut, i) => <NumRow key={`c${i}`} label={`${cut.name}（孔）`} color="#c2410c"
-                  fields={[["Ø", cut.dia]]}
-                  onEdit={(_ax, v) => editCut(i, v)} />)}
-              </div>
-              {fitted.report?.notes.length ? <small style={{ color: "#765313" }}>{fitted.report.notes.join("；")}</small> : null}
-            </>}
-          </div>}
-          {component && <div style={{ marginTop: 6, display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ fontSize: 12 }}>位姿平移 mm：</span>
-            {(["x", "y", "z"] as const).map(ax => <input key={ax} type="number" step="1" value={pose[ax]} onChange={e => setPose(p => ({ ...p, [ax]: Number(e.target.value) || 0 }))} style={{ width: 64 }} aria-label={`平移 ${ax.toUpperCase()}`} />)}
-            <button onClick={() => applyPose(component.id, pose)}>应用平移</button>
-            <button onClick={() => resetPose(component.id)}>复位位姿</button>
-          </div>}
-          {chosenMate && <div><b>{chosenMate.name}</b> · {chosenMate.type} · {chosenMate.alignment}<div>{chosenMate.entities.map(e => `${e.componentId || "装配原点"} (${e.type})`).join(" ↔ ")}</div>{chosenMate.dimensionSI !== undefined && <div>配合值：{chosenMate.dimensionSI}（SI）</div>}<details><summary>配合引用与参数</summary><pre style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(chosenMate, null, 2)}</pre></details></div>}
-          <div style={{ color: "#765313", fontSize: 12, marginTop: 6 }}>Feudal3D 自行生成等截面拉伸（含孔轮廓），复杂构造保留源网格边界。新读取弦高目标 0.02 mm、坐标量化 0.001 mm；不是原始曲面的数学精确副本。装配层级、位姿、配合参数保留，尚未实现独立配合求解。</div>
-          {!!snapshot?.warnings.length && <details><summary>读取提示 {snapshot.warnings.length}</summary>{snapshot.warnings.map((w, i) => <div key={i}>{w}</div>)}</details>}
+  return <div style={{ position: "absolute", inset: 0, zIndex: 30, background: "#e8edf4" }}>
+    <Canvas gl={{ antialias: true, preserveDrawingBuffer: true }} camera={{ position: [2, 2, 2], fov: 42 }} style={{ position: "absolute", inset: 0 }}>
+      <color attach="background" args={["#edf1f7"]} />
+      <hemisphereLight args={["#ffffff", "#667788", 2]} />
+      <directionalLight position={[5, 8, 5]} intensity={2} />
+      {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} onSelect={(id) => { setSelected(id); setMateId(""); setPose({ x: 0, y: 0, z: 0 }); }} />}
+    </Canvas>
+    <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) await accept(validate(JSON.parse(await f.text()))); } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
+    <div style={hintChipStyle}>
+      <div style={cardStyle}>
+        <div style={titleStyle}>
+          Feudal3D · 项目
+          <span style={{ fontWeight: 400, color: "#6b7280" }}>{snapshot?.name || "未打开"}</span>
+          <span style={{ flex: 1 }} />
+          <button type="button" style={miniBtnStyle} onClick={onClose}>返回建模</button>
         </div>
-      </main>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
+          <button type="button" style={miniPrimaryBtnStyle} disabled={busy} onClick={capture}>{busy ? "读取中…" : "读取 SW 装配"}</button>
+          <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => upload.current?.click()}>打开项目</button>
+          <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} onClick={() => { if (!snapshot) return; downloadJson((snapshot.name || "未命名项目").replace(/\.[^.]+$/, "") + ".f3d.json", snapshot); setMessage("已保存整个项目（含全部普通模型）"); }}>保存项目</button>
+          <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => { void createOrdinary(); }}>新建普通模型</button>
+          <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} onClick={() => { void insertOrdinary(); }}>插入普通模型</button>
+          <button type="button" style={miniBtnStyle} onClick={() => setFit(f => f + 1)}>适应窗口</button>
+        </div>
+        {message ? <div style={{ ...msgStyle, marginTop: 6 }}>{message}</div> : null}
+      </div>
+      {treeOpen ? (
+        <div style={treePanelStyle}>
+          <div style={treeTabRowStyle}>
+            <button type="button" style={treeTabBtnStyle(tab === "tree")} onClick={() => setTab("tree")}>层级 {snapshot?.components.length || 0}</button>
+            <button type="button" style={treeTabBtnStyle(tab === "mates")} onClick={() => setTab("mates")}>配合 {snapshot?.mates.length || 0}</button>
+            <span style={{ flex: 1 }} />
+            <button type="button" style={{ ...treeTabBtnStyle(false), fontSize: 11 }} onClick={() => setTreeOpen(false)}>收起</button>
+          </div>
+          {tab === "tree" ? (
+            <div style={treeListStyle}>{snapshot?.components.length ? tree("") : <div style={{ fontSize: 12, color: "#909399" }}>空项目，可新建普通模型</div>}</div>
+          ) : (
+            <div style={treeListStyle}>
+              <input placeholder="搜索配合" value={query} onChange={e => setQuery(e.target.value)} style={{ font: "inherit", fontSize: 12, padding: "4px 8px", borderRadius: 6, border: "1px solid #c9d2de" }} />
+              {mates.map(m => (
+                <button key={m.id} type="button" style={mateId === m.id ? treeItemSelectedStyle : treeItemStyle} onClick={() => setMateId(m.id)}>
+                  <span style={treeItemNameStyle}>{m.name}</span>
+                  <span style={treeItemTypeStyle}>{m.type.replace("swMate", "")}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={{ pointerEvents: "auto" }}>
+          <button type="button" style={miniBtnStyle} onClick={() => setTreeOpen(true)}>展开树</button>
+        </div>
+      )}
     </div>
-  </div>;
-}
-
-function NumRow({ label, fields, onEdit, color }: { label: string; fields: [string, number][]; onEdit: (field: string, value: number) => void; color?: string }) {
-  return <div style={{ display: "flex", gap: 5, alignItems: "center", fontSize: 12 }}>
-    <span style={{ width: 118, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color }}>{label}</span>
-    {fields.map(([ax, v]) => <label key={ax} style={{ display: "flex", gap: 2, alignItems: "center" }}>
-      {ax}<input type="number" step="0.1" defaultValue={Number(v.toFixed(3))}
-        onBlur={e => { const n = Number(e.target.value); if (Number.isFinite(n) && n > 0.05 && n!==Number(v.toFixed(3))) onEdit(ax, n); }}
-        style={{ width: 62 }} />
-    </label>)}
+    {component ? (
+      <div style={{ ...cardStyle, position: "absolute", left: 12, right: 12, bottom: 12, maxWidth: 560, pointerEvents: "auto" }}>
+        <div style={{ fontWeight: 700 }}>{component.name} · {component.fixed ? "固定" : "浮动"}</div>
+        <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>{component.path}</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+          <button type="button" style={miniBtnStyle} onClick={() => { setTab("mates"); setTreeOpen(true); }}>查看配合</button>
+          <button type="button" style={miniBtnStyle} onClick={() => { setIsolated(isolated ? null : component.id); setFit(v => v + 1); }}>{isolated ? "返回整机" : "单独查看"}</button>
+          {fitted?.nativeBodies ? <button type="button" style={miniPrimaryBtnStyle} onClick={() => onOpenPart?.({ name: component.name, features: [], nativeBodies: fitted.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>去建模编辑</button> : null}
+          {fitted && !fitted.nativeBodies ? <button type="button" style={miniBtnStyle} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}
+          <button type="button" style={miniBtnStyle} onClick={() => { setSelected(""); setIsolated(null); }}>取消选择</button>
+        </div>
+        <div style={{ marginTop: 8, display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12 }}>平移 mm</span>
+          {(["x", "y", "z"] as const).map(ax => <input key={ax} type="number" step="1" value={pose[ax]} onChange={e => setPose(p => ({ ...p, [ax]: Number(e.target.value) || 0 }))} style={{ width: 56, font: "inherit", fontSize: 12 }} aria-label={`平移 ${ax.toUpperCase()}`} />)}
+          <button type="button" style={miniBtnStyle} onClick={() => applyPose(component.id, pose)}>应用</button>
+          <button type="button" style={miniBtnStyle} onClick={() => resetPose(component.id)}>复位</button>
+        </div>
+        {fitted?.error ? <div style={{ ...msgStyle, marginTop: 6 }}>{fitted.error}</div> : null}
+        {chosenMate ? <div style={{ marginTop: 8, fontSize: 12 }}>{chosenMate.name} · {chosenMate.entities.map(e => `${e.componentId || "原点"}`).join(" ↔ ")}</div> : null}
+      </div>
+    ) : null}
   </div>;
 }
