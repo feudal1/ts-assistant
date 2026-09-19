@@ -25,6 +25,7 @@ export type Feudal3dDocument = {
       edgeIndex: number;
       length: number;
       angleDeg: number;
+      reverse?: boolean;
       radius: number;
     }[];
   };
@@ -68,6 +69,11 @@ export function isFeudal3dDocument(raw: unknown): raw is Feudal3dDocument {
 
 function documentApiUrl(): string {
   return `${getChatProxyDefaultOrigin()}/api/feudal3d-document`;
+}
+
+/** ZCode 等外部工具「打开装配项目」接口：POST 快照进来，GET 由 Feudal3D 页轮询弹出 */
+export function feudal3dAssemblyOpenApiUrl(): string {
+  return `${getChatProxyDefaultOrigin()}/api/feudal3d-assembly-open`;
 }
 
 export async function loadLastFeudal3dDocument(): Promise<Feudal3dDocument | null> {

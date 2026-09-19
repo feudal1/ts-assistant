@@ -25,6 +25,7 @@
 
 - **管道**：`\\.\pipe\my_c_sw_command_bridge_v1`，单行 UTF-8 JSON 请求，单行 JSON 响应（与 `pipeBridge.ts` 一致）。
 - **Electron / HTTP**：见 `my_typescript/src/swMcpClient.ts`、`server/sw-bridge-proxy.mjs`；纯 CLI 直接用命名管道即可。
+- **my_data 数据根（每台电脑自设，不进 git）**：C# 插件 `DataPaths`、`server/*.mjs`、`scripts/sw-ai/runLog.ts getMyDataRoot()` 统一读用户级环境变量 `SW_DATA_DIR`（旧名 `MY_DATA_DIR` 兼容；都没有时默认 `E:\my_data`）。新电脑 setup：`setx SW_DATA_DIR <本机数据目录>` 后重启 SolidWorks / chat-proxy 生效。BOM/尺寸等 SQLite 库、调用日志、feudal3d 项目文件都在这个根下。
 
 ### 常用 action（插件 `CommandBridgeServer`）
 

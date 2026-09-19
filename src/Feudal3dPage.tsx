@@ -11,12 +11,12 @@ import {
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
+import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
 import Feudal3dAssembly, { type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { getFeudal3dLog, subscribeFeudal3dLog } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, capturePageScreenshot, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { appendFeudal3dLog } from "./feudal3dLog";
-import { startFeudal3dViewSync } from "./feudal3dViewSync";
-import { loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
+import { feudal3dAssemblyOpenApiUrl, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
 
 /**
  * Feudal3D：自研三维建模页（面向平板触摸操作）。
@@ -33,6 +33,7 @@ import { loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDo
 const initialState: Feudal3dState = {
   mode: "select",
   workspace: "solid",
+  ortho: true,
   thickness: 2,
   kFactor: 0.5,
   bendAngle: 90,
@@ -170,7 +171,7 @@ function FeatureEditPanel(props: {
   feat: Feudal3dFeatureInfo;
   onRename: (name: string) => void;
   onDir: (dir: 1 | -1) => void;
-  onFlange?: (patch: { length?: number; angleDeg?: number; radius?: number }) => void;
+  onFlange?: (patch: { length?: number; angleDeg?: number; radius?: number; reverse?: boolean }) => void;
   onDelete: () => void;
   onClose: () => void;
 }) {
@@ -243,6 +244,7 @@ function FeatureEditPanel(props: {
       {f.type === "edgeFlange" && f.sheetFlange ? (
         <>
           <div style={editHintStyle}>宿主：{f.sheetFlange.parentName}</div>
+          <label><input type="checkbox" checked={!!f.sheetFlange.reverse} onChange={(e) => props.onFlange?.({ reverse: e.target.checked })} />反向</label>
           <div style={editRowStyle}>
             <span style={editLabelStyle}>长度</span>
             <input
@@ -446,12 +448,20 @@ function IconFit() {
   );
 }
 
+function IconOrtho() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M12 2.8l8.2 4.6v9.2L12 21.2l-8.2-4.6V7.4L12 2.8zm0 2.3L6.4 8.2l5.6 3.1 5.6-3.1L12 5.1zM5.8 10v5.9l5.2 2.9v-5.9L5.8 10zm12.4 0l-5.2 2.9v5.9l5.2-2.9V10z" />
+    </svg>
+  );
+}
+
 function modeHint(st: Feudal3dState): string {
   if (st.mode === "baseFlange") return "基体法兰：板厚即钣金厚度，确认后生成薄板";
   if (st.mode === "edgeFlange") {
     return st.edgeFilletPicked
       ? "已选边：设法兰长度、折弯角、内半径后确认"
-      : "点选亮蓝色外轮廓边线添加边线法兰";
+      : "点钣金面上靠近目标边线的位置即可（自动吸附最近边线）";
   }
   if (st.workspace === "sheet" && st.mode === "select" && st.selectedPlaneName) {
     return `已选中 ${st.selectedPlaneName}：进入草图画封闭轮廓，再按板厚生成基体法兰`;
@@ -507,6 +517,7 @@ function modeHint(st: Feudal3dState): string {
 export default function Feudal3dPage() {
   const [captureAssembly, setCaptureAssembly] = useState(false);
   const [assemblyOpen, setAssemblyOpen] = useState(false);
+  const [assemblyIncoming, setAssemblyIncoming] = useState<unknown>(null);
   const [nativePart,setNativePart]=useState<Feudal3dPartHandoff|null>(null);
   const [pendingPart, setPendingPart] = useState<Feudal3dPartHandoff | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -523,12 +534,12 @@ export default function Feudal3dPage() {
   );
   const [swPath, setSwPath] = useState(() => defaultSwDocumentPath());
   const [showLog, setShowLog] = useState(false);
+  const [showDrawing, setShowDrawing] = useState(false);
   const sheetMode = st.workspace === "sheet";
   const logRecords = useSyncExternalStore(subscribeFeudal3dLog, getFeudal3dLog);
 
   const hydratedRef = useRef(false);
 
-  useEffect(() => startFeudal3dViewSync(), []);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -609,6 +620,24 @@ export default function Feudal3dPage() {
   }, [assemblyOpen, captureAssembly, nativePart, sheetMode]);
 
   const eng = () => engineRef.current;
+
+  // ZCode 等外部工具「打开装配项目」：server 收 POST 快照，这里轮询弹出并切到装配页打开
+  useEffect(() => {
+    let alive = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch(feudal3dAssemblyOpenApiUrl());
+        const data = (await res.json()) as { command?: string; snapshot?: unknown };
+        if (!alive || data?.command !== "openAssemblyProject" || !data.snapshot) return;
+        setCaptureAssembly(false);
+        setAssemblyOpen(true);
+        setAssemblyIncoming(data.snapshot);
+      } catch {
+        /* server 未启动时静默 */
+      }
+    }, 2000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
 
   const copyViewToClipboard = async () => {
     try {
@@ -701,6 +730,8 @@ export default function Feudal3dPage() {
       {assemblyOpen && (
         <Feudal3dAssembly
           captureOnOpen={captureAssembly}
+          incomingSnapshot={assemblyIncoming}
+          onIncomingConsumed={() => setAssemblyIncoming(null)}
           onClose={() => setAssemblyOpen(false)}
           onOpenPart={(part) => {
             setAssemblyOpen(false);
@@ -744,6 +775,14 @@ export default function Feudal3dPage() {
             </span>
             <span style={{ fontWeight: 400, color: "#6b7280" }}>实体 ×{st.solidCount}</span>
             <span style={{ flex: 1 }} />
+            <button
+              type="button"
+              style={miniBtnStyle}
+              title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG"
+              onClick={() => setShowDrawing(true)}
+            >
+              工程图
+            </button>
             <button
               type="button"
               style={miniBtnStyle}
@@ -921,11 +960,20 @@ export default function Feudal3dPage() {
         )}
       </div>
 
-      {/* 右侧：适应窗口 */}
+      {/* 右侧：适应窗口 / 正交-透视 */}
       <div style={toolbarStyle}>
         <button type="button" style={toolBtnBase} title="适应窗口" onClick={() => eng()?.fitView()}>
           <IconFit />
           <span style={toolBtnLabelStyle}>适应窗口</span>
+        </button>
+        <button
+          type="button"
+          style={{ ...toolBtnBase, ...(st.ortho ? { borderColor: "#2563eb", background: "#eaf1fe", color: "#1d4ed8" } : {}) }}
+          title={st.ortho ? "当前正交投影，点击切换透视" : "当前透视投影，点击切换正交（实体建模会自动切回正交）"}
+          onClick={() => eng()?.setOrtho(!st.ortho)}
+        >
+          <IconOrtho />
+          <span style={toolBtnLabelStyle}>{st.ortho ? "正交" : "透视"}</span>
         </button>
       </div>
 
@@ -960,7 +1008,7 @@ export default function Feudal3dPage() {
                 倒圆角
               </button>
               {sheetMode ? (
-                <button type="button" style={primaryBtnStyle} disabled={!st.hasSheetBase || st.sheetFlat} onClick={() => eng()?.enterEdgeFlange()}>
+                <button type="button" style={primaryBtnStyle} title="点钣金面上靠近目标边的位置即可选边（自动吸附最近边线）" disabled={!st.hasSheetBase || st.sheetFlat} onClick={() => eng()?.enterEdgeFlange()}>
                   边线法兰
                 </button>
               ) : null}
@@ -1180,11 +1228,12 @@ export default function Feudal3dPage() {
 
       {st.mode === "edgeFlange" ? (
         <div style={bottomBarStyle}>
-          <span>{st.edgeFilletPicked ? "已选边线" : "点选一条亮蓝色边线"}</span>
+          <span>{st.edgeFilletPicked ? "已选边线" : "点击面上靠近目标边的位置（自动吸附）"}</span>
           <span style={editLabelStyle}>长度</span>
           <input type="number" style={{ ...depthInputStyle, width: 64 }} value={st.flangeLength} min={1} step={1} onChange={(e) => eng()?.setFlangeLength(Number(e.target.value))} />
           <span style={editLabelStyle}>折弯°</span>
           <input type="number" style={{ ...depthInputStyle, width: 56 }} value={st.bendAngle} min={1} max={179} step={5} onChange={(e) => eng()?.setBendAngle(Number(e.target.value))} />
+          <label><input type="checkbox" checked={!!st.flangeReverse} onChange={(e) => eng()?.setFlangeReverse(e.target.checked)} />反向</label>
           <span style={editLabelStyle}>内半径</span>
           <input type="number" style={{ ...depthInputStyle, width: 56 }} value={st.innerRadius} min={0.2} step={0.5} onChange={(e) => eng()?.setInnerRadius(Number(e.target.value))} />
           <button type="button" style={btnStyle} onClick={() => eng()?.exitEdgeFlange()}>取消</button>
@@ -1242,6 +1291,9 @@ export default function Feudal3dPage() {
       ) : null}
 
       {/* 日志页：按钮打开，全页覆盖建模视图 */}
+      {showDrawing && engineRef.current ? (
+        <Feudal3dDrawingPanel engine={engineRef.current} onClose={() => setShowDrawing(false)} />
+      ) : null}
       {showLog ? <Feudal3dLogView onClose={() => setShowLog(false)} /> : null}
     </div>
   );

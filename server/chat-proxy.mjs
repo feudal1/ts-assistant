@@ -117,9 +117,12 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = (process.env.HOST || "0.0.0.0").trim() || "0.0.0.0";
 
 /** Agent 拉当前窗口模型图：前端 Feudal3D 页 POST 截图，GET 等待后回 PNG/JPEG */
-const FEUDAL3D_VIEW_DIR = "C:\\my_data";
+const FEUDAL3D_VIEW_DIR = (process.env.SW_DATA_DIR ?? "E:\\my_data").trim() || "E:\\my_data"; // my_data 根每台电脑用 SW_DATA_DIR 自设，不进 git（与 C# 插件、server/*.mjs 同一变量）
 const FEUDAL3D_VIEW_IMAGE = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_view.png");
+const FEUDAL3D_VIEW_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_view.json");
 const FEUDAL3D_LAST_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_last.json");
+/** feudal3d 装配项目「打开」待办：外部工具（ZCode 等）POST 快照进来，前端 Feudal3D 页轮询弹出并打开 */
+let feudal3dOpenRequest = null;
 const feudal3dViewWaiters = [];
 const feudal3dCaptureWaiters = [];
 const feudal3dCmdQueue = [];
@@ -5578,6 +5581,29 @@ const server = createServer(async (req, res) => {
       }
       return;
     }
+    if (feudal3dPath === "/api/feudal3d-assembly-open" && (req.method === "POST" || req.method === "PUT")) {
+      try {
+        const body = await readJsonBody(req);
+        const snapshot = body?.snapshot ?? body;
+        if (!snapshot || typeof snapshot !== "object" || snapshot.format !== "feudal3d-assembly-2") {
+          json(res, 400, { success: false, message: "缺少 format=feudal3d-assembly-2 的项目快照" });
+          return;
+        }
+        feudal3dOpenRequest = { snapshot, requestedAt: Date.now() };
+        json(res, 200, { success: true });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-assembly-open" && req.method === "GET") {
+      const request = feudal3dOpenRequest;
+      feudal3dOpenRequest = null;
+      json(res, 200, request
+        ? { success: true, command: "openAssemblyProject", snapshot: request.snapshot, requestedAt: request.requestedAt }
+        : { success: true, empty: true });
+      return;
+    }
     if (feudal3dPath === "/api/feudal3d-view/wait-capture" && req.method === "GET") {
       const takeCmd = () => (feudal3dCmdQueue.length ? feudal3dCmdQueue.shift() : null);
       if (feudal3dViewWaiters.length > 0 || feudal3dCmdQueue.length > 0) {
@@ -5642,7 +5668,7 @@ const server = createServer(async (req, res) => {
         flushFeudal3dCaptureWaiters();
       });
       let result = capture;
-      if (!result && existsSync(FEUDAL3D_VIEW_IMAGE)) {
+      if (!result && feudal3dUrl.searchParams.get("allowCached") === "1" && existsSync(FEUDAL3D_VIEW_IMAGE)) {
         try {
           const buf = await fs.readFile(FEUDAL3D_VIEW_IMAGE);
           result = {
@@ -5661,7 +5687,7 @@ const server = createServer(async (req, res) => {
       if (!result) {
         json(res, 504, {
           success: false,
-          message: "当前没有 Feudal3D 窗口截图。请在本机打开应用并切到 Feudal3D 页后再试 GET /api/feudal3d-view。",
+          message: "截图接口已连接，但 22 秒内未收到窗口截图回传。请检查前端截图及 POST 回传错误；如需旧图，可显式使用 allowCached=1。",
         });
         return;
       }

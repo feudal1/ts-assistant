@@ -2,6 +2,7 @@ import * as THREE from "three";
 
 /** 钣金零件：基体法兰轮廓 + 树上的边线法兰 */
 export type SheetFlangeSpec = {
+  reverse?: boolean;
   id: number;
   name: string;
   parentId: number;
@@ -44,6 +45,8 @@ type Region = {
   contour: THREE.Vector2[];
   attachedEdge: number;
 };
+
+type EdgeSpan = { start: number; end: number; width: number };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -93,31 +96,41 @@ function planarPrism(region: Region, thickness: number): THREE.BufferGeometry {
   geo.applyMatrix4(
     new THREE.Matrix4().makeBasis(region.x, region.y, region.n).setPosition(region.origin),
   );
+  if (region.x.clone().cross(region.y).dot(region.n) < 0) reverseWinding(geo);
   return geo;
 }
 
-/** 内轮廓走圆弧；板厚沿 n→Out 插值，保证 θ=0 贴基体端面、θ=α 贴法兰端面（避免同心外弧从板内侧穿出）。 */
+/** 左手局部坐标变换会反转三角形朝向，必须同时修正顶点绕序。 */
+function reverseWinding(geo: THREE.BufferGeometry) {
+  const p = geo.getAttribute("position");
+  for (let i = 0; i < p.count; i += 3) {
+    const x = p.getX(i + 1), y = p.getY(i + 1), z = p.getZ(i + 1);
+    p.setXYZ(i + 1, p.getX(i + 2), p.getY(i + 2), p.getZ(i + 2));
+    p.setXYZ(i + 2, x, y, z);
+  }
+  geo.computeVertexNormals();
+}
+
+/** 切线与指向圆心的板厚方向作同一刚体旋转，始终互相垂直。 */
 function bendFrame(n: THREE.Vector3, Out: THREE.Vector3, th: number) {
   const c = Math.cos(th);
   const s = Math.sin(th);
   const yDir = n.clone().multiplyScalar(s).addScaledVector(Out, c).normalize();
-  const nDir = n.clone().multiplyScalar(c).addScaledVector(Out, s).normalize();
+  const nDir = n.clone().multiplyScalar(c).addScaledVector(Out, -s).normalize();
   return { yDir, nDir };
 }
 
-function innerOnBend(E: THREE.Vector3, n: THREE.Vector3, Out: THREE.Vector3, R: number, th: number) {
+// E 位于基板零偏移表面（外弧起点），圆心 E + (R+T)n。
+function outerOnBend(E: THREE.Vector3, n: THREE.Vector3, Out: THREE.Vector3, outerRadius: number, th: number) {
   return E.clone()
-    .addScaledVector(n, R * (1 - Math.cos(th)))
-    .addScaledVector(Out, R * Math.sin(th));
+    .addScaledVector(n, outerRadius * (1 - Math.cos(th)))
+    .addScaledVector(Out, outerRadius * Math.sin(th));
 }
 
 function flangeAxes(edge: THREE.Vector3, n: THREE.Vector3, Out: THREE.Vector3, alpha: number) {
   const intended = bendFrame(n, Out, alpha);
   const xDir = edge.clone().normalize();
-  let nDir = new THREE.Vector3().crossVectors(xDir, intended.yDir).normalize();
-  if (nDir.lengthSq() < 1e-8) nDir = intended.nDir.clone();
-  if (nDir.dot(intended.nDir) < 0) nDir.negate();
-  const yDir = new THREE.Vector3().crossVectors(nDir, xDir).normalize();
+  const { yDir, nDir } = intended;
   return { xDir, yDir, nDir };
 }
 
@@ -132,11 +145,11 @@ function bendSector(args: {
   alpha: number;
 }): THREE.BufferGeometry {
   const { E, edge, n, Out, width, R, T, alpha } = args;
-  const segs = Math.max(8, Math.ceil((alpha * 180) / Math.PI / 6));
+  const segs = Math.max(8, Math.ceil((alpha * 180) / Math.PI / 3));
   const pos: number[] = [];
   const push = (p: THREE.Vector3) => pos.push(p.x, p.y, p.z);
   const pt = (th: number, outer: boolean, s: number) => {
-    const inner = innerOnBend(E, n, Out, R, th);
+    const inner = outerOnBend(E, n, Out, R + T, th);
     const { nDir } = bendFrame(n, Out, th);
     const p = outer ? inner.addScaledVector(nDir, T) : inner;
     return p.addScaledVector(edge, s);
@@ -166,11 +179,27 @@ function bendSector(args: {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   geo.computeVertexNormals();
+  if (edge.clone().cross(Out).dot(n) < 0) reverseWinding(geo);
   return geo;
 }
 
 function worldInner(region: Region, uv: THREE.Vector2): THREE.Vector3 {
   return region.origin.clone().addScaledVector(region.x, uv.x).addScaledVector(region.y, uv.y);
+}
+
+/**
+ * 相邻边同时做法兰时，给角部留出最小释放量，避免两块完整宽度的法兰和折弯面互相穿透。
+ * start/end 沿当前边 a→b；只裁真正相邻且已占用的边，单条法兰仍保持整条边宽。
+ */
+function flangeEdgeSpan(part: SheetPart, parent: Region, edgeIndex: number, width: number): EdgeSpan {
+  const count = parent.contour.length;
+  const occupied = new Set(
+    part.flanges.filter((f) => f.parentId === parent.id).map((f) => ((f.edgeIndex % count) + count) % count),
+  );
+  const relief = Math.min(width * 0.25, Math.max(part.thickness, 0.2));
+  const start = occupied.has((edgeIndex - 1 + count) % count) ? relief : 0;
+  const end = occupied.has((edgeIndex + 1) % count) ? relief : 0;
+  return start + end < width - 1e-4 ? { start, end, width: width - start - end } : { start: 0, end: 0, width };
 }
 
 function buildRegions(part: SheetPart): Region[] {
@@ -200,13 +229,17 @@ function buildRegions(part: SheetPart): Region[] {
     const A = worldInner(parent, a);
     const B = worldInner(parent, b);
     const edge = B.clone().sub(A);
-    const width = edge.length();
-    if (width < 1e-4) continue;
-    edge.divideScalar(width);
+    const rawWidth = edge.length();
+    if (rawWidth < 1e-4) continue;
+    edge.divideScalar(rawWidth);
+    const span = flangeEdgeSpan(part, parent, i, rawWidth);
     const out2 = outward2(pts, i);
     const Out = parent.x.clone().multiplyScalar(out2.x).addScaledVector(parent.y, out2.y).normalize();
-    const origin = innerOnBend(A, parent.n, Out, R, alpha);
-    const { xDir, yDir, nDir } = flangeAxes(edge, parent.n, Out, alpha);
+    const T = Math.max(0.2, part.thickness);
+    const bendNormal = parent.n.clone().multiplyScalar(fl.reverse ? -1 : 1);
+    const bendStart = A.clone().addScaledVector(edge, span.start).addScaledVector(parent.n, fl.reverse ? T : 0);
+    const origin = outerOnBend(bendStart, bendNormal, Out, R + T, alpha);
+    const { xDir, yDir, nDir } = flangeAxes(edge, bendNormal, Out, alpha);
     const length = Math.max(1, fl.length);
     const child: Region = {
       id: fl.id,
@@ -217,8 +250,8 @@ function buildRegions(part: SheetPart): Region[] {
       n: nDir,
       contour: [
         new THREE.Vector2(0, 0),
-        new THREE.Vector2(width, 0),
-        new THREE.Vector2(width, length),
+        new THREE.Vector2(span.width, 0),
+        new THREE.Vector2(span.width, length),
         new THREE.Vector2(0, length),
       ],
       attachedEdge: 0,
@@ -249,16 +282,19 @@ export function buildSheetGeometry(part: SheetPart): { geometry: THREE.BufferGeo
     const i = ((fl.edgeIndex % pts.length) + pts.length) % pts.length;
     const a = pts[i];
     const b = pts[(i + 1) % pts.length];
-    const width = a.distanceTo(b);
-    const A = worldInner(parent, a);
+    const rawWidth = a.distanceTo(b);
+    const A0 = worldInner(parent, a);
     const B = worldInner(parent, b);
-    const edge = B.clone().sub(A).normalize();
+    const edge = B.clone().sub(A0).normalize();
+    const span = flangeEdgeSpan(part, parent, i, rawWidth);
+    const A = A0.clone().addScaledVector(edge, span.start).addScaledVector(parent.n, fl.reverse ? T : 0);
+    const bendNormal = parent.n.clone().multiplyScalar(fl.reverse ? -1 : 1);
     const out2 = outward2(pts, i);
     const Out = parent.x.clone().multiplyScalar(out2.x).addScaledVector(parent.y, out2.y).normalize();
     const R = Math.max(0.2, fl.radius);
     const alpha = clamp(fl.angleDeg, 0.5, 179.5) * (Math.PI / 180);
     geos.push(
-      bendSector({ E: A, edge, n: parent.n, Out, width, R, T, alpha }),
+      bendSector({ E: A, edge, n: bendNormal, Out, width: span.width, R, T, alpha }),
     );
   }
   const taken = occupiedEdges(part);
@@ -279,10 +315,18 @@ export function buildSheetGeometry(part: SheetPart): { geometry: THREE.BufferGeo
   return { geometry: concatGeos(geos), edges };
 }
 
-export function buildSheetFlatGeometry(part: SheetPart): THREE.BufferGeometry {
+/** 展开图 2D 数据：各区域轮廓（基体草图坐标）+ 每条折弯的中线（Bend allowance 正中，用于出图折弯线标注） */
+export type SheetFlatLayout = {
+  pieces: THREE.Vector2[][];
+  bends: { a: THREE.Vector2; b: THREE.Vector2; spec: SheetFlangeSpec }[];
+};
+
+/** 展开布局与 buildSheetFlatGeometry 同一坐标系：基体 = 原始草图轮廓，法兰沿边法向外推 BA 后接矩形。 */
+export function sheetFlatLayout(part: SheetPart): SheetFlatLayout {
   const T = Math.max(0.2, part.thickness);
   const k = part.kFactor;
-  const pieces: { contour: THREE.Vector2[] }[] = [{ contour: part.contour.map((p) => p.clone()) }];
+  const pieces: THREE.Vector2[][] = [part.contour.map((p) => p.clone())];
+  const bends: SheetFlatLayout["bends"] = [];
   const regionUV = new Map<number, { origin: THREE.Vector2; x: THREE.Vector2; y: THREE.Vector2; contour: THREE.Vector2[] }>();
   regionUV.set(0, {
     origin: new THREE.Vector2(0, 0),
@@ -322,7 +366,12 @@ export function buildSheetFlatGeometry(part: SheetPart): THREE.BufferGeometry {
         origin.clone().addScaledVector(x, width).addScaledVector(y, length),
         origin.clone().addScaledVector(y, length),
       ];
-      pieces.push({ contour });
+      pieces.push(contour);
+      bends.push({
+        a: a.clone().addScaledVector(out, ba / 2),
+        b: b.clone().addScaledVector(out, ba / 2),
+        spec: fl,
+      });
       regionUV.set(fl.id, { origin, x, y, contour });
       if (!seen.has(fl.id)) {
         seen.add(fl.id);
@@ -330,8 +379,14 @@ export function buildSheetFlatGeometry(part: SheetPart): THREE.BufferGeometry {
       }
     }
   }
+  return { pieces, bends };
+}
+
+export function buildSheetFlatGeometry(part: SheetPart): THREE.BufferGeometry {
+  const T = Math.max(0.2, part.thickness);
+  const pieces = sheetFlatLayout(part).pieces;
   const geos = pieces.map((p) => {
-    const shape = new THREE.Shape(p.contour);
+    const shape = new THREE.Shape(p);
     const geo = new THREE.ExtrudeGeometry(shape, { depth: T, bevelEnabled: false, steps: 1 });
     geo.applyMatrix4(
       new THREE.Matrix4()

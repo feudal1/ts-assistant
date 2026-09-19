@@ -20,7 +20,8 @@ import { FEUDAL3D_DEMO_DOCUMENT, type Feudal3dDocument } from "./feudal3dDocumen
  * - 草图：拖动一笔自由绘制 / 点按逐个添加角点，自动闭合成多边形
  * - 拉伸：实时预览深度与方向，确认后生成新实体（可撤销）
  * - 倒圆角：选中侧面 → 点选平行于拉伸方向的边线 → 设半径生成圆角（可撤销）
- * - 视图：画布拖动旋转、滚轮/双指缩放、双指平移；右侧按钮：适应窗口
+ * - 视图：画布拖动旋转、滚轮/双指缩放、双指平移；右侧按钮：适应窗口、正交/透视。
+ *   实体建模（「实体」工作区 / 特征建模编辑）自动用正交投影（视锥随视距派生，切换取景不变）
  *
  * 实体都是「轮廓沿法向挤出」的棱柱，没有做布尔并（面与面交界处保留接缝线），
  * 几何烘焙到世界坐标（mesh 无变换），三角形按「法线+平面距离」聚类成可拾取的面。
@@ -34,11 +35,14 @@ export type Feudal3dWorkspace = "solid" | "sheet";
 export type Feudal3dState = {
   mode: Feudal3dMode;
   workspace: Feudal3dWorkspace;
+  /** 视图投影：true = 正交（实体建模默认），false = 透视 */
+  ortho: boolean;
   /** 钣金：板厚 / K 因子 / 折弯角 / 法兰长度 / 内半径 / 展开预览 */
   thickness: number;
   kFactor: number;
   bendAngle: number;
   flangeLength: number;
+  flangeReverse?: boolean;
   innerRadius: number;
   sheetFlat: boolean;
   hasSheetBase: boolean;
@@ -211,7 +215,7 @@ export type Feudal3dFeatureInfo = {
   /** extrude：拉伸参数 */
   extrude?: { depth: number; direction: "向外" | "向内"; dirVec: number[] };
   /** 钣金边线法兰 */
-  sheetFlange?: { parentName: string; edgeIndex: number; length: number; angleDeg: number; radius: number };
+  sheetFlange?: { parentName: string; edgeIndex: number; length: number; angleDeg: number; radius: number; reverse?: boolean };
   thickness?: number;
 };
 
@@ -587,7 +591,7 @@ export class Feudal3dEngine {
     this.backToSelectHard();this.hideNativeBodies();const group=new THREE.Group();this.nativeGroup=group;this.nativePick=onPick;this.nativeBodies=bodies;
     geometries.forEach((g,i)=>{const solid=this.addSolid(g);this.solids.pop();solid.mesh.userData.bodyIndex=i;group.add(solid.mesh);this.nativeSolids.push(solid);});
     for(const solid of this.solids)solid.mesh.visible=false;
-    this.scene.add(group);if(fit)this.fitView();this.emit();
+    this.scene.add(group);if(fit){this.setOrtho(true);this.fitView();}this.emit();
   }
   hideNativeBodies(){
     this.backToSelectHard();
@@ -601,6 +605,10 @@ export class Feudal3dEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  /** 正交渲染相机：视锥每帧由视距派生（见 renderCam），切换投影瞬间取景不变 */
+  private orthoCam: THREE.OrthographicCamera;
+  /** 正交投影；实体建模（「实体」工作区 / 特征建模编辑）始终自动开启 */
+  private ortho = true;
   private raycaster = new THREE.Raycaster();
   private canvas: HTMLCanvasElement;
   private resizeOb: ResizeObserver;
@@ -684,6 +692,7 @@ export class Feudal3dEngine {
   private sheetKFactor = 0.5;
   private sheetBendAngle = 90;
   private sheetFlangeLength = 40;
+  private sheetFlangeReverse = false;
   private sheetInnerRadius = 2;
   private sheetFlat = false;
   private sheetPart: SheetPart | null = null;
@@ -734,6 +743,7 @@ export class Feudal3dEngine {
     this.scene.background = new THREE.Color("#f2f4f8");
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 8000);
+    this.orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 8000);
     this.applyCam();
 
     // 灯光与地面网格
@@ -1333,6 +1343,7 @@ export class Feudal3dEngine {
       this.sheetSolid = null;
       this.sheetEdges = [];
       this.depth = this.savedSolidDepth;
+      this.setOrtho(true);
       this.msg("已返回实体建模");
     }
     this.emit();
@@ -1366,6 +1377,12 @@ export class Feudal3dEngine {
     const a = THREE.MathUtils.clamp(Number.isFinite(v) ? v : this.sheetBendAngle, 1, 179);
     if (a === this.sheetBendAngle) return;
     this.sheetBendAngle = a;
+    if (this.mode === "edgeFlange") this.rebuildSheetFlangePreview();
+    this.emit();
+  }
+
+  setFlangeReverse(reverse: boolean) {
+    this.sheetFlangeReverse = reverse;
     if (this.mode === "edgeFlange") this.rebuildSheetFlangePreview();
     this.emit();
   }
@@ -1504,6 +1521,7 @@ export class Feudal3dEngine {
       parentId: edge.regionId,
       edgeIndex: edge.edgeIndex,
       length: this.sheetFlangeLength,
+      reverse: this.sheetFlangeReverse,
       angleDeg: this.sheetBendAngle,
       radius: this.sheetInnerRadius,
     };
@@ -1603,6 +1621,7 @@ export class Feudal3dEngine {
       edgeIndex: Number.isFinite(f.edgeIndex) ? f.edgeIndex : 0,
       length: clampSize(f.length),
       angleDeg: THREE.MathUtils.clamp(f.angleDeg, 1, 179),
+      reverse: f.reverse === true,
       radius: THREE.MathUtils.clamp(f.radius, 0.2, 200),
     }));
     this.sheetPart = {
@@ -1700,6 +1719,7 @@ export class Feudal3dEngine {
           parentId: edge.regionId,
           edgeIndex: edge.edgeIndex,
           length: this.sheetFlangeLength,
+          reverse: this.sheetFlangeReverse,
           angleDeg: this.sheetBendAngle,
           radius: this.sheetInnerRadius,
         },
@@ -1759,6 +1779,25 @@ export class Feudal3dEngine {
         best = i;
       }
     });
+    if (best < 0) {
+      // 边线太细难点：点在钣金面上时，吸附到离命中点最近的一条边线
+      this.raycaster.setFromCamera(this.ndc(e), this.viewCam);
+      const hit = this.raycaster.intersectObjects(this.solids.map((s) => s.mesh), false)[0];
+      if (hit) {
+        const p = hit.point;
+        let bestD3 = Math.max(this.sheetThickness * 4, 8);
+        this.sheetEdges.forEach((edge, i) => {
+          const ab = edge.b.clone().sub(edge.a);
+          const t = THREE.MathUtils.clamp(p.clone().sub(edge.a).dot(ab) / Math.max(ab.lengthSq(), 1e-9), 0, 1);
+          const d = p.distanceTo(edge.a.clone().addScaledVector(ab, t));
+          // 不允许从面中央跨很远吸到背面/相邻法兰边；超过局部吸附范围就保持未选中。
+          if (d < bestD3) {
+            bestD3 = d;
+            best = i;
+          }
+        });
+      }
+    }
     if (best < 0) return;
     this.sheetEdgePicked = best;
     this.refreshSheetEdgeHighlight();
@@ -2444,7 +2483,7 @@ export class Feudal3dEngine {
 
   /** 世界坐标 → 画布像素坐标（在相机后方时返回 null） */
   private screenPosOf(p: THREE.Vector3): { x: number; y: number } | null {
-    const v = p.clone().project(this.camera);
+    const v = p.clone().project(this.viewCam);
     if (v.z < -1 || v.z > 1) return null;
     return {
       x: (v.x * 0.5 + 0.5) * this.canvas.clientWidth,
@@ -2681,6 +2720,7 @@ export class Feudal3dEngine {
           edgeIndex: f.sheetFlange.edgeIndex,
           length: r1(f.sheetFlange.length),
           angleDeg: r1(f.sheetFlange.angleDeg),
+          reverse: f.sheetFlange.reverse === true,
           radius: r1(f.sheetFlange.radius),
         };
       }
@@ -2854,6 +2894,35 @@ export class Feudal3dEngine {
       flanges: part?.flanges.map((f) => ({ ...f })),
       code: this.getFeatureTreeCode(),
     };
+  }
+
+  /** 工程图数据源：native 编辑优先项目实体；钣金给 sheetPart（出平板型式）；实体给全部特征实体网格 */
+  getDrawingSource(): {
+    name: string;
+    sheetPart: SheetPart | null;
+    meshes: { positions: ArrayLike<number>; indices?: ArrayLike<number> }[];
+  } | null {
+    const meshOf = (g: THREE.BufferGeometry) => {
+      const p = g.getAttribute("position");
+      return { positions: p.array as ArrayLike<number>, indices: g.index ? (g.index.array as ArrayLike<number>) : undefined };
+    };
+    if (this.nativeBodies.length) {
+      return { name: "项目零件", sheetPart: null, meshes: this.nativeBodies.map((b) => meshOf(bodyGeometry(b))) };
+    }
+    if (this.workspace === "sheet") {
+      if (!this.sheetPart || !this.sheetSolid) return null;
+      return { name: "钣金件", sheetPart: this.sheetPart, meshes: [meshOf(this.sheetSolid.mesh.geometry)] };
+    }
+    const seen = new Set<THREE.Mesh>();
+    const meshes: { positions: ArrayLike<number>; indices?: ArrayLike<number> }[] = [];
+    for (const f of this.features) {
+      if (f.type === "fillet") continue;
+      if (seen.has(f.solid.mesh)) continue;
+      seen.add(f.solid.mesh);
+      meshes.push(meshOf(f.solid.mesh.geometry));
+    }
+    if (!meshes.length) return null;
+    return { name: "Feudal3D 零件", sheetPart: null, meshes };
   }
 
   // ===== 特征编辑（特征树点选 → 改参数 / 删除） =====
@@ -3162,13 +3231,14 @@ export class Feudal3dEngine {
 
   updateEdgeFlange(
     id: number,
-    patch: { length?: number; angleDeg?: number; radius?: number },
+    patch: { length?: number; angleDeg?: number; radius?: number; reverse?: boolean },
   ) {
     if (!this.canEditFeature() || !this.sheetPart) return;
     const f = this.findFeature(id);
     if (!f || f.type !== "edgeFlange" || !f.sheetFlange) return;
     const spec = this.sheetPart.flanges.find((x) => x.id === id);
     if (!spec) return;
+    if (patch.reverse != null) spec.reverse = patch.reverse;
     if (patch.length != null) spec.length = clampSize(patch.length);
     if (patch.angleDeg != null) spec.angleDeg = THREE.MathUtils.clamp(patch.angleDeg, 1, 179);
     if (patch.radius != null) spec.radius = THREE.MathUtils.clamp(patch.radius, 0.2, 200);
@@ -4161,12 +4231,12 @@ export class Feudal3dEngine {
     for (const l of this.planeLabels) {
       l.el.style.display = showPlanes ? "block" : "none";
       if (!showPlanes) continue;
-      const p = l.anchor.clone().project(this.camera);
+      const p = l.anchor.clone().project(this.viewCam);
       l.el.style.left = `${((p.x * 0.5 + 0.5) * w).toFixed(1)}px`;
       l.el.style.top = `${((-p.y * 0.5 + 0.5) * h).toFixed(1)}px`;
     }
     for (const l of this.dimLabels) {
-      const p = l.anchor.clone().project(this.camera);
+      const p = l.anchor.clone().project(this.viewCam);
       l.el.style.left = `${((p.x * 0.5 + 0.5) * w).toFixed(1)}px`;
       l.el.style.top = `${((-p.y * 0.5 + 0.5) * h).toFixed(1)}px`;
     }
@@ -4279,6 +4349,38 @@ export class Feudal3dEngine {
     this.camera.lookAt(this.cam.tx, this.cam.ty, this.cam.tz);
   }
 
+  /** 正交视锥由当前视距派生：高 = 2·dist·tan(fov/2)，与透视在目标处取景一致，切换瞬间画面大小不变 */
+  private renderCam(): THREE.Camera {
+    if (!this.ortho) return this.camera;
+    const oc = this.orthoCam;
+    oc.position.copy(this.camera.position);
+    oc.quaternion.copy(this.camera.quaternion);
+    const h = 2 * this.cam.dist * Math.tan((this.camera.fov * Math.PI) / 360);
+    const w = h * (this.camera.aspect || 1);
+    oc.left = -w / 2;
+    oc.right = w / 2;
+    oc.top = h / 2;
+    oc.bottom = -h / 2;
+    oc.near = 0.1;
+    oc.far = 8000 + this.cam.dist;
+    oc.updateProjectionMatrix();
+    oc.updateMatrixWorld();
+    oc.matrixWorldInverse.copy(oc.matrixWorld).invert();
+    return oc;
+  }
+
+  /** 拾取 / 标注投影必须用实际渲染的相机，正交时透视投影算屏幕坐标会偏 */
+  private get viewCam(): THREE.Camera {
+    return this.ortho ? this.orthoCam : this.camera;
+  }
+
+  /** 正交 / 透视切换（实体建模入口自动切正交，右侧视图栏可手动切换） */
+  setOrtho(on: boolean) {
+    if (this.ortho === on) return;
+    this.ortho = on;
+    this.emit();
+  }
+
   private animateCamTo(to: CamState, dur: number) {
     const from = { ...this.cam };
     // yaw 走最短弧
@@ -4329,7 +4431,7 @@ export class Feudal3dEngine {
       if (k >= 1) this.camAnim = null;
     }
     this.applyCam();
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.renderCam());
     this.updateLabelsScreen();
   };
 
@@ -4346,7 +4448,7 @@ export class Feudal3dEngine {
   /** 事件坐标 → 草图平面上的点（不在草图模式返回 null） */
   private sketchPointAt(e: { clientX: number; clientY: number }): THREE.Vector2 | null {
     if (!this.sketch) return null;
-    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    this.raycaster.setFromCamera(this.ndc(e), this.viewCam);
     const hit = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(this.sketch.plane, hit)) return null;
     return this.planeToLocal(hit);
@@ -4776,7 +4878,7 @@ export class Feudal3dEngine {
   }
 
   private worldToClient(w: THREE.Vector3): { x: number; y: number } {
-    const v = w.clone().project(this.camera);
+    const v = w.clone().project(this.viewCam);
     const rect = this.canvas.getBoundingClientRect();
     return { x: rect.left + (v.x * 0.5 + 0.5) * rect.width, y: rect.top + (-v.y * 0.5 + 0.5) * rect.height };
   }
@@ -4838,7 +4940,7 @@ export class Feudal3dEngine {
     if (this.pickNearest(e)) return false;
     if (this.hitSketchEntity(e)) return false;
     if (this.previewMesh) {
-      this.raycaster.setFromCamera(this.ndc(e), this.camera);
+      this.raycaster.setFromCamera(this.ndc(e), this.viewCam);
       if (this.raycaster.intersectObject(this.previewMesh, false).length > 0) return false;
     }
     return true;
@@ -4872,7 +4974,7 @@ export class Feudal3dEngine {
   private pickNearest(
     e: { clientX: number; clientY: number },
   ): { kind: "face"; solid: Solid; faceId: number } | { kind: "plane"; idx: number } | null {
-    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    this.raycaster.setFromCamera(this.ndc(e), this.viewCam);
     let best:
       | { d: number; kind: "face"; solid: Solid; faceId: number }
       | { d: number; kind: "plane"; idx: number }
@@ -5140,8 +5242,10 @@ export class Feudal3dEngine {
 
   private emit() {
     this.onState({
+      flangeReverse: this.sheetFlangeReverse,
       mode: this.mode,
       workspace: this.workspace,
+      ortho: this.ortho,
       thickness: this.sheetThickness,
       kFactor: this.sheetKFactor,
       bendAngle: this.sheetBendAngle,

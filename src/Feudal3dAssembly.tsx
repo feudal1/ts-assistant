@@ -171,7 +171,7 @@ function View({ root, fit, selected, hidden, isolated, onSelect }: { root: THREE
 
 const docKeyOf = (c: Component) => `${c.path}|${c.configuration}`;
 
-export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean }) {
+export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
@@ -252,6 +252,24 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }, [snapshot]);
 
   async function accept(s: AssemblySnapshot) { validate(s); await save(s); setSnapshot(s); setSelected(""); setIsolated(null); setMateId(""); setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id))); poseOrig.current.clear(); }
+
+  // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
+  useEffect(() => {
+    if (incomingSnapshot === null || incomingSnapshot === undefined) return;
+    let alive = true;
+    void (async () => {
+      try {
+        await accept(validate(incomingSnapshot));
+        if (alive) setMessage("已通过接口打开项目");
+      } catch (e) {
+        if (alive) setMessage(`接口打开项目失败：${String(e)}`);
+      } finally {
+        onIncomingConsumed?.();
+      }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomingSnapshot]);
   async function readCurrent(){const r=await swBridgeRequest({action:"capture_feudal3d_assembly"},{userInitiated:true}) as unknown as {success:boolean;message:string;data:unknown};if(!r.success)throw new Error(r.message);return validate(r.data);}
   async function capture() {
     if (busy) return; setBusy(true); setMessage("正在从 SolidWorks 读取层级、配合和零件特征素材，请稍候…");

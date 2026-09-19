@@ -8,10 +8,19 @@ import path from "node:path";
  * 另有 logWorkflowEvent 供流程开始/AI 核对/结束等非 tool 事件打点。
  */
 
-/** 数据根目录（与配合面视觉历史 E:\my_data\mate_face_visuals 同层） */
+/**
+ * my_data 数据根目录：每台电脑自设，不进 git。
+ * 优先 SW_DATA_DIR（与 C# 插件 DataPaths、server/*.mjs 同一变量），回退旧名 MY_DATA_DIR，
+ * 都没有时用仓库默认 E:/my_data。设值用用户级环境变量（setx SW_DATA_DIR C:\my_data）。
+ */
+export function getMyDataRoot(): string {
+  const fromEnv = (process.env.SW_DATA_DIR ?? "").trim() || (process.env.MY_DATA_DIR ?? "").trim();
+  return fromEnv || "E:/my_data";
+}
+
+/** 调用日志目录（与配合面视觉历史 <my_data>/mate_face_visuals 同层） */
 export function getRunLogDirectory(): string {
-  const base = process.env.MY_DATA_DIR || "E:/my_data";
-  return path.join(base, "ai_workflow_runs");
+  return path.join(getMyDataRoot(), "ai_workflow_runs");
 }
 
 const MAX_LOG_BYTES = 8 * 1024 * 1024;

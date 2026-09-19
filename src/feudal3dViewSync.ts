@@ -10,7 +10,8 @@ export function startFeudal3dViewSync(): () => void {
     while (!cancelled) {
       try {
         const origin = getChatProxyDefaultOrigin();
-        const wait = await fetch(`${origin}/api/feudal3d-view/wait-capture`);
+        const wait = await fetch(`${origin}/api/feudal3d-view/wait-capture`, { signal: AbortSignal.timeout(35000) });
+        if (!wait.ok) throw new Error(`截图请求失败 HTTP ${wait.status}`);
         const waitJson = (await wait.json()) as { needCapture?: boolean; command?: string | null };
         if (cancelled) return;
         const command = typeof waitJson.command === "string" ? waitJson.command : "";
@@ -25,12 +26,16 @@ export function startFeudal3dViewSync(): () => void {
         const dataUrl = await capturePageScreenshot({ type: "image/jpeg", quality: 0.82, maxWidth: 1400 });
         if (!dataUrl || cancelled) continue;
         const debug = window.__feudal3d?.getSheetDebug?.() ?? null;
-        await fetch(`${origin}/api/feudal3d-view`, {
+        const response = await fetch(`${origin}/api/feudal3d-view`, {
           method: "POST",
           headers: { "Content-Type": "application/json; charset=utf-8" },
           body: JSON.stringify({ dataUrl, debug }),
+          signal: AbortSignal.timeout(10000),
         });
-      } catch {
+        if (!response.ok) throw new Error(`截图回传失败 HTTP ${response.status}: ${await response.text()}`);
+      } catch (error) {
+        if (cancelled) return;
+        console.warn("[Feudal3D 截图]", error);
         await sleep(800);
       }
     }
