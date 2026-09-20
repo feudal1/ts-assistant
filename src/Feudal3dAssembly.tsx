@@ -6,18 +6,23 @@ import { swBridgeRequest } from "./swMcpClient";
 import type { ReverseCut, ReverseFeature, ReverseReport } from "./feudal3dReverse";
 import type { Feudal3dLoadSpec } from "./feudal3dEngine";
 import { bodyGeometry, copyNativeBody, reconstructBody, worldMatrix, type NativeBody, type SourceMesh } from "./feudal3dNative";
+import { prepareCadDisplay } from "./feudal3dFaces";
+import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "./feudal3dSheet";
+import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
+import { getElectronApi } from "./electronApi";
+import { getFeudal3dProjectFilePath, rememberFeudal3dProjectFileFromInput, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
 type Mate = { id: string; scope: string; name: string; type: string; alignment: string; suppressed: boolean; dimensionSI?: number; entities: { componentId: string; type: string; parametersSI?: number[]; persistentReference?: string }[] };
-type PartRow = { bodies?: number; mesh?: SourceMesh; bodyMeshes?:SourceMesh[]; nativeBodies?:NativeBody[]; cylinders?: { axisM: number[]; centerM: number[]; rMm: number; lenMm: number }[] };
+type PartRow = { bodies?: number; mesh?: SourceMesh; bodyMeshes?:SourceMesh[]; nativeBodies?:NativeBody[]; sheet?: Feudal3dSheetSpec; cylinders?: { axisM: number[]; centerM: number[]; rMm: number; lenMm: number }[] };
 export type AssemblySnapshot = {
   format: "feudal3d-assembly-2";
   name: string; sourcePath: string; configuration: string; capturedAt: string;
   components: Component[]; mates: Mate[]; warnings: string[];
   parts: Record<string, PartRow>;
 };
-export type Feudal3dPartHandoff = { name: string; features: Feudal3dLoadSpec[]; nativeBodies?:NativeBody[]; partKey?:string; sourcePath?:string; capturedAt?:string };
+export type Feudal3dPartHandoff = { name: string; features: Feudal3dLoadSpec[]; nativeBodies?:NativeBody[]; sheet?:Feudal3dSheetSpec; partKey?:string; sourcePath?:string; capturedAt?:string };
 
 function validate(value: unknown): AssemblySnapshot {
   const s = value as AssemblySnapshot;
@@ -85,6 +90,7 @@ function siToMatrix(transformSI: number[] | undefined): THREE.Matrix4 {
 
 type FittedPart = {
   nativeBodies?:NativeBody[];
+  sheet?:Feudal3dSheetSpec;
   features: ReverseFeature[];
   cuts: ReverseCut[];
   report: ReverseReport | null;
@@ -92,23 +98,31 @@ type FittedPart = {
 };
 
 const bodyMat = new THREE.MeshStandardMaterial({ color: "#b9c6d4", roughness: 0.55, metalness: 0.15, side:THREE.DoubleSide });
+const edgeMat = new THREE.LineBasicMaterial({ color: "#39404a" });
 const cutMat = new THREE.MeshStandardMaterial({ color: "#e25822", transparent: true, opacity: 0.5, roughness: 0.4 });
+
+function cadMesh(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(prepareCadDisplay(geometry), material);
+  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 24), edgeMat));
+  return mesh;
+}
 
 /** feudal3d 特征 → 三维实体（盒 = BoxGeometry，圆柱 = CylinderGeometry；孔 = 半透明红标记） */
 function buildPartGroup(fitted: FittedPart): THREE.Group {
   const g = new THREE.Group();
   g.userData.isPartInstance = true;
-  if(fitted.nativeBodies){fitted.nativeBodies.forEach((body,bodyIndex)=>{const mesh=new THREE.Mesh(bodyGeometry(body),bodyMat);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);});return g;}
+  if(fitted.sheet){g.add(cadMesh(buildSheetGeometry(sheetSpecToSheetPart(fitted.sheet)).geometry, bodyMat));return g;}
+  if(fitted.nativeBodies){fitted.nativeBodies.forEach((body,bodyIndex)=>{const mesh=cadMesh(bodyGeometry(body),bodyMat);mesh.userData.bodyIndex=bodyIndex;g.add(mesh);});return g;}
   for (const f of fitted.features) {
     let mesh: THREE.Mesh;
     if (f.type === "box") {
       const size = new THREE.Vector3(f.max[0] - f.min[0], f.max[1] - f.min[1], f.max[2] - f.min[2]);
       if (size.x < 0.05 || size.y < 0.05 || size.z < 0.05) continue;
-      mesh = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), bodyMat);
+      mesh = cadMesh(new THREE.BoxGeometry(size.x, size.y, size.z), bodyMat);
       mesh.position.set((f.max[0] + f.min[0]) / 2, (f.max[1] + f.min[1]) / 2, (f.max[2] + f.min[2]) / 2);
     } else {
       if (f.depth < 0.05 || f.dia < 0.1) continue;
-      mesh = new THREE.Mesh(new THREE.CylinderGeometry(f.dia / 2, f.dia / 2, f.depth, 24), bodyMat);
+      mesh = cadMesh(new THREE.CylinderGeometry(f.dia / 2, f.dia / 2, f.depth, 24), bodyMat);
       const n = new THREE.Vector3(f.n[0], f.n[1], f.n[2]).normalize();
       mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
       mesh.position.set(f.o[0] + n.x * f.depth / 2, f.o[1] + n.y * f.depth / 2, f.o[2] + n.z * f.depth / 2);
@@ -128,6 +142,20 @@ function buildPartGroup(fitted: FittedPart): THREE.Group {
   return g;
 }
 
+/** 装配视图默认正交投影（与建模页一致）；active 变 false 时还原 R3F 默认透视相机 */
+function OrthoCamera({ active }: { active: boolean }) {
+  const set = useThree(s => s.set);
+  const fallback = useRef<THREE.PerspectiveCamera>(useThree(s => s.camera as THREE.PerspectiveCamera));
+  const ortho = useRef<THREE.OrthographicCamera>();
+  if (!ortho.current) ortho.current = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e5, 1e5);
+  useEffect(() => {
+    if (!active) return;
+    set({ camera: ortho.current! });
+    return () => { set({ camera: fallback.current }); };
+  }, [active, set]);
+  return null;
+}
+
 function View({ root, fit, selected, hidden, isolated, onSelect }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; onSelect: (id: string) => void }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
@@ -142,10 +170,22 @@ function View({ root, fit, selected, hidden, isolated, onSelect }: { root: THREE
     root.traverse(o=>{if(o instanceof THREE.Mesh&&(!isolated||o.userData.componentId===isolated||o.userData.componentId?.startsWith(isolated+"/")))box.expandByObject(o);});
     if(box.isEmpty())return;
     const center = box.getCenter(new THREE.Vector3()); const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 0.01);
+    const oc = camera as THREE.OrthographicCamera;
     const cam = camera as THREE.PerspectiveCamera;
+    const dir = new THREE.Vector3(1, -1, .7).normalize();
     cam.up.set(0, 0, 1);
-    const half = Math.min(cam.fov * Math.PI / 360, Math.atan(Math.tan(cam.fov * Math.PI / 360) * size.width / size.height));
-    cam.position.copy(center).add(new THREE.Vector3(1, -1, .7).normalize().multiplyScalar(radius / Math.sin(half) * 1.12));
+    if (oc.isOrthographicCamera) {
+      oc.left = -size.width / 2; oc.right = size.width / 2; oc.top = size.height / 2; oc.bottom = -size.height / 2;
+      oc.zoom = Math.min(size.width, size.height) / (radius * 2 * 1.12);
+      const dist = radius * 4;
+      oc.near = -dist * 2; oc.far = dist * 2;
+      oc.position.copy(center).add(dir.clone().multiplyScalar(dist));
+      oc.lookAt(center); oc.updateProjectionMatrix(); orbit.current?.target.copy(center); orbit.current?.update();
+      return;
+    }
+    cam.aspect = size.width / size.height;
+    const half = Math.min(cam.fov * Math.PI / 360, Math.atan(Math.tan(cam.fov * Math.PI / 360) * cam.aspect));
+    cam.position.copy(center).add(dir.multiplyScalar(radius / Math.sin(half) * 1.12));
     cam.near = radius / 10000; cam.far = radius * 1000; cam.updateProjectionMatrix(); cam.lookAt(center); orbit.current?.target.copy(center); orbit.current?.update();
   }, [root, camera, size.width, size.height, fit,isolated]);
   useEffect(() => {
@@ -177,12 +217,22 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
   const [selected, setSelected] = useState(""); const [mateId, setMateId] = useState(""); const [hidden, setHidden] = useState(new Set<string>());
   const [fit, setFit] = useState(0); const [tab, setTab] = useState<"tree" | "mates">("tree"); const [query, setQuery] = useState("");
+  const [persp, setPersp] = useState(false);
   const [isolated,setIsolated]=useState<string|null>(null);
   const [treeOpen,setTreeOpen]=useState(true);
   const fittedCache = useRef(new Map<string, FittedPart>());
   const poseOrig = useRef(new Map<string, { node: THREE.Object3D; pos: THREE.Vector3 }[]>());
   const [pose, setPose] = useState({ x: 0, y: 0, z: 0 });
+  const [nameCopied, setNameCopied] = useState(false);
+  const [projectFilePath, setProjectFilePath] = useState(() => getFeudal3dProjectFilePath());
   const upload = useRef<HTMLInputElement>(null);
+
+  function rememberProjectPath(p: string) {
+    const t = p.trim();
+    if (!t) return;
+    setFeudal3dProjectFilePath(t);
+    setProjectFilePath(t);
+  }
   useEffect(()=>()=>{root?.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose();}});},[root]);
 
   const initialCapture=useRef<Promise<AssemblySnapshot>|null>(null);
@@ -204,7 +254,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         fittedCache.current.clear();
         for (const [key, row] of Object.entries(snapshot.parts)) {
           try {
-            if (row.nativeBodies) fittedCache.current.set(key, { nativeBodies: row.nativeBodies, features: [], cuts: [], report: null });
+            if (row.sheet) fittedCache.current.set(key, { sheet: row.sheet, features: [], cuts: [], report: null });
+            else if (row.nativeBodies) fittedCache.current.set(key, { nativeBodies: row.nativeBodies, features: [], cuts: [], report: null });
             else if (row.mesh) fittedCache.current.set(key, { nativeBodies: (row.bodyMeshes?.length ? row.bodyMeshes : [row.mesh]).map((m, i) => reconstructBody(m, `实体 ${i + 1}`)), features: [], cuts: [], report: null });
             else fittedCache.current.set(key, { features: [], cuts: [], report: null, error: "无网格素材" });
           } catch (e) {
@@ -242,9 +293,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           setRoot(sceneRoot);
           const parts = Object.keys(snapshot.parts).length;
           const failed = [...fittedCache.current.values()].filter(f => f.error).length;
+          const sheets = [...fittedCache.current.values()].filter(f => f.sheet).length;
           const bodies=[...fittedCache.current.values()].flatMap(p=>p.nativeBodies??[]);
-          const native=bodies.filter(b=>b.type==="extrusion").length;
-          setMessage(`Feudal3D 已绘制 ${snapshot.components.length} 个组件、${parts} 个零件：${native} 个等截面拉伸、${bodies.length-native} 个保形导入体；保留 ${snapshot.mates.length} 条配合记录${failed?`；${failed} 个零件失败`:""}${Object.values(snapshot.parts).some(p=>(p.mesh?.qMm??0)>.001)?"；旧文件精度不足，请重新读取":""}`);
+          const native=bodies.filter(b=>b.type==="extrusion"||b.type==="revolve").length;
+          setMessage(`Feudal3D 已绘制 ${snapshot.components.length} 个组件、${parts} 个零件：${sheets} 个钣金件、${native} 个参数化实体、${bodies.length-native} 个保形导入体；保留 ${snapshot.mates.length} 条配合记录${failed?`；${failed} 个零件失败`:""}${Object.values(snapshot.parts).some(p=>(p.mesh?.qMm??0)>.001)?"；旧文件精度不足，请重新读取":""}`);
         }
       } catch (e) { if (!cancelled) setMessage(`装配绘制失败：${String(e)}`); }
     }, 30);
@@ -290,6 +342,57 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       onOpenPart?.({ name: component.name, features: [], nativeBodies: [], partKey: docKeyOf(component), sourcePath: next.sourcePath, capturedAt: next.capturedAt });
     } catch (e) { setMessage(String(e)); }
   }
+  async function openProjectFromDisk() {
+    if (busy) return;
+    const api = getElectronApi();
+    if (api?.openFile && api.readTextFile) {
+      try {
+        const p = await api.openFile({
+          title: "打开 Feudal3D 项目",
+          defaultPath: getFeudal3dProjectFilePath() || undefined,
+          filters: [{ name: "Feudal3D 项目", extensions: ["json"] }],
+        });
+        if (!p) return;
+        const text = await api.readTextFile(p);
+        await accept(validate(JSON.parse(text)));
+        rememberProjectPath(p);
+        setMessage(`已打开 ${p}`);
+      } catch (e) {
+        setMessage(String(e));
+      }
+      return;
+    }
+    upload.current?.click();
+  }
+
+  async function saveProjectToDisk() {
+    if (!snapshot || busy) return;
+    const api = getElectronApi();
+    const suggested = `${(snapshot.name || "未命名项目").replace(/\.[^.]+$/, "")}.f3d.json`;
+    try {
+      if (api?.writeTextFile) {
+        let p = getFeudal3dProjectFilePath();
+        if (!p && api.saveFile) {
+          p = (await api.saveFile({
+            title: "保存 Feudal3D 项目",
+            defaultPath: suggested,
+            filters: [{ name: "Feudal3D 项目", extensions: ["json"] }],
+          })) ?? "";
+        }
+        if (p) {
+          await api.writeTextFile(p, JSON.stringify(snapshot));
+          rememberProjectPath(p);
+          setMessage(`已保存 ${p}`);
+          return;
+        }
+      }
+      downloadJson(suggested, snapshot);
+      setMessage("已下载项目文件；请用「打开项目」选磁盘上的 .f3d.json，工程图 DXF 才会写到同一文件夹");
+    } catch (e) {
+      setMessage(String(e));
+    }
+  }
+
   async function insertOrdinary() {
     if (busy) return;
     if (!snapshot?.components.length) { setMessage("项目里还没有普通模型，请先新建"); return; }
@@ -344,28 +447,31 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const hasParts = !!snapshot?.components.some(c => !c.assembly);
 
   return <div style={{ position: "absolute", inset: 0, zIndex: 30, background: "#e8edf4" }}>
-    <Canvas gl={{ antialias: true, preserveDrawingBuffer: true }} camera={{ position: [2, 2, 2], fov: 42 }} style={{ position: "absolute", inset: 0 }}>
+    <Canvas gl={{ antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true }} camera={{ position: [2, 2, 2], fov: 42 }} style={{ position: "absolute", inset: 0 }}>
       <color attach="background" args={["#edf1f7"]} />
+      <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
       {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} onSelect={(id) => { setSelected(id); setMateId(""); setPose({ x: 0, y: 0, z: 0 }); }} />}
     </Canvas>
-    <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) await accept(validate(JSON.parse(await f.text()))); } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
+    <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); await accept(validate(JSON.parse(await f.text()))); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
     <div style={hintChipStyle}>
       <div style={cardStyle}>
         <div style={titleStyle}>
           Feudal3D · 项目
           <span style={{ fontWeight: 400, color: "#6b7280" }}>{snapshot?.name || "未打开"}</span>
+          {projectFilePath ? <span style={{ fontWeight: 400, color: "#6b7280", maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={projectFilePath}>{projectFilePath}</span> : null}
           <span style={{ flex: 1 }} />
           <button type="button" style={miniBtnStyle} onClick={onClose}>返回建模</button>
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
           <button type="button" style={miniPrimaryBtnStyle} disabled={busy} onClick={capture}>{busy ? "读取中…" : "读取 SW 装配"}</button>
-          <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => upload.current?.click()}>打开项目</button>
-          <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} onClick={() => { if (!snapshot) return; downloadJson((snapshot.name || "未命名项目").replace(/\.[^.]+$/, "") + ".f3d.json", snapshot); setMessage("已保存整个项目（含全部普通模型）"); }}>保存项目</button>
+          <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => void openProjectFromDisk()}>打开项目</button>
+          <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} onClick={() => void saveProjectToDisk()}>保存项目</button>
           <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => { void createOrdinary(); }}>新建普通模型</button>
           <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} onClick={() => { void insertOrdinary(); }}>插入普通模型</button>
           <button type="button" style={miniBtnStyle} onClick={() => setFit(f => f + 1)}>适应窗口</button>
+          <button type="button" style={miniBtnStyle} title={persp ? "当前透视投影，点击切换正交" : "当前正交投影，点击切换透视"} onClick={() => setPersp(p => !p)}>{persp ? "透视" : "正交"}</button>
         </div>
         {message ? <div style={{ ...msgStyle, marginTop: 6 }}>{message}</div> : null}
       </div>
@@ -402,10 +508,12 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         <div style={{ fontWeight: 700 }}>{component.name} · {component.fixed ? "固定" : "浮动"}</div>
         <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>{component.path}</div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+          <button type="button" style={miniBtnStyle} title={`复制零件名：${feudal3dPartNameOf(component.name, component.path)}`} onClick={() => { void (async () => { const ok = await copyFeudal3dText(feudal3dPartNameOf(component.name, component.path)); setNameCopied(ok); if (ok) window.setTimeout(() => setNameCopied(false), 1500); })(); }}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>
           <button type="button" style={miniBtnStyle} onClick={() => { setTab("mates"); setTreeOpen(true); }}>查看配合</button>
           <button type="button" style={miniBtnStyle} onClick={() => { setIsolated(isolated ? null : component.id); setFit(v => v + 1); }}>{isolated ? "返回整机" : "单独查看"}</button>
-          {fitted?.nativeBodies ? <button type="button" style={miniPrimaryBtnStyle} onClick={() => onOpenPart?.({ name: component.name, features: [], nativeBodies: fitted.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>去建模编辑</button> : null}
-          {fitted && !fitted.nativeBodies ? <button type="button" style={miniBtnStyle} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}
+          {fitted?.sheet ? <button type="button" style={miniPrimaryBtnStyle} onClick={() => onOpenPart?.({ name: component.name, features: [], sheet: fitted.sheet, partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>钣金编辑</button> : null}
+          {fitted?.nativeBodies ? <button type="button" style={fitted?.sheet ? miniBtnStyle : miniPrimaryBtnStyle} onClick={() => onOpenPart?.({ name: component.name, features: [], nativeBodies: fitted.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>去建模编辑</button> : null}
+          {fitted && !fitted.nativeBodies && !fitted.sheet ? <button type="button" style={miniBtnStyle} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}
           <button type="button" style={miniBtnStyle} onClick={() => { setSelected(""); setIsolated(null); }}>取消选择</button>
         </div>
         <div style={{ marginTop: 8, display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>

@@ -20,6 +20,33 @@ export function startFeudal3dViewSync(): () => void {
           await sleep(80);
           window.__feudal3d?.loadSheetDemo?.();
           await sleep(480);
+        } else if (command === "reloadPage") {
+          window.location.reload();
+          await sleep(1500);
+        } else if (command === "reloadLast") {
+          // ZCode 等外部工具改完 feudal3d_last.json 后推送重载（PUT /api/feudal3d-document → POST command）
+          requestFeudal3dView("sheet");
+          await sleep(80);
+          try {
+            const res = await fetch(`${origin}/api/feudal3d-document`);
+            const data = (await res.json()) as { document?: unknown };
+            if (data.document && (data.document as { workspace?: string }).workspace === "sheet") {
+              window.__feudal3d?.applyDocument?.(data.document as never, "已载入外部修正的钣金模型");
+              await sleep(480);
+            }
+          } catch {
+            /* 文档拉取失败时仅截图 */
+          }
+        } else if (/^selectFeature:\d+$/.test(command)) {
+          window.__feudal3d?.selectFeature?.(Number(command.split(':')[1]));
+          await sleep(100);
+        } else if (/^fitFeature:\d+$/.test(command)) {
+          const id = Number(command.split(':')[1]);
+          window.__feudal3d?.selectFeature?.(id);
+          window.__feudal3d?.fitFeature?.(id);
+          await sleep(400);
+        } else if (command === 'clearFeatureSelection') {
+          window.__feudal3d?.clearFeatureSelection?.();
         } else if (!waitJson.needCapture) {
           continue;
         }

@@ -4,7 +4,7 @@ import { inside } from "./feudal3dNative";
 export default function Feudal3dFeatureTree({bodies,busy,version,onChange}:{bodies:NativeBody[];busy:boolean;version:number;onChange:(index:number,change:(body:NativeBody)=>void)=>Promise<void>}){
   function number(label:string,value:number,update:(v:number)=>void,positive=false){return <label style={{display:"inline-flex",gap:4,margin:4}}>{label}<input aria-label={label} key={`${label}-${version}`} type="number" step="0.1" defaultValue={Number(value.toFixed(3))} style={{width:76}} onBlur={e=>{const v=Number(e.target.value);if(e.target.value!==""&&Number.isFinite(v)&&(!positive||v>0)&&v!==Number(value.toFixed(3)))update(v);else e.target.value=String(Number(value.toFixed(3)));}}/></label>;}
   return <fieldset disabled={busy} style={{border:"1px solid #cad5e2",marginTop:8}}><legend>零件特征树</legend><div style={{fontSize:12}}>按最终形状重建建模步骤；展开草图可修改尺寸和位置，取消孔的勾选可填回该孔。</div>
-    {bodies.map((body,i)=><details key={i} open><summary>实体 {i+1} · {body.type==="extrusion"?"参数化重建":"保形导入"}</summary>
+    {bodies.map((body,i)=><details key={i} open><summary>实体 {i+1} · {body.type==="extrusion"?"参数化重建":body.type==="revolve"?"旋转重建":"保形导入"}</summary>
       {body.type==="extrusion"?<div style={{marginLeft:16}}>
         <details open><summary>拉伸 {i+1}</summary>{number(`拉伸 ${i+1} 深度 mm`,body.depth,v=>{void onChange(i,b=>{if(b.type==="extrusion")b.depth=v;});},true)}
           {body.loops.map((loop,j)=>{
@@ -21,7 +21,7 @@ export default function Feudal3dFeatureTree({bodies,busy,version,onChange}:{bodi
             </details>;
           })}
         </details>
-      </div>:<div style={{marginLeft:16}}>导入基础实体（追加切除和凸台在下方编辑）</div>}
+      </div>:body.type==="revolve"?<div style={{marginLeft:16}}>旋转 {i+1} · {body.profile.length} 点轮廓 · {body.segments??96} 段</div>:<div style={{marginLeft:16}}>导入基础实体（追加切除和凸台在下方编辑）</div>}
       {(body.operations??[]).map((op,j)=><div key={op.id} style={{marginLeft:16}}>└ {j+1}. {op.name} · 深 {op.depth} mm</div>)}
     </details>)}
   </fieldset>;

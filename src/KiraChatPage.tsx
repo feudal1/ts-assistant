@@ -1,14 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { getElectronApi, openUrlInDefaultBrowser } from "./electronApi";
+import { kiraControlAvailable, kiraStart, kiraWebUiBase } from "./kiraApi";
 import { useKiraProjectPath } from "./kiraSettings";
 import KiraProcessLog from "./KiraProcessLog";
 
-/** 本机 KiraAI 的 webchat 插件 API（部署见仓库 webchat plugin/README.md） */
-const KIRA_BASE = "http://127.0.0.1:5267";
-const KIRA_WEBCHAT_API = `${KIRA_BASE}/api/plugin/webchat_plugin`;
-const KIRA_BROWSER_URL = `${KIRA_BASE}/`;
+/** 本机 KiraAI 的 webchat 插件 API（部署见仓库 webchat plugin/README.md）。
+ * 浏览器经 Vite 访问时 KiraAI 与 Vite 同机，基地址用当前主机名（kiraApi）。 */
+function kiraWebchatApi(): string {
+  return `${kiraWebUiBase()}/api/plugin/webchat_plugin`;
+}
+
 /** feudal_kira 插件：最近一次发给 LLM 的完整请求内容（llm_request 钩子落盘） */
-const KIRA_REQUEST_DUMP_API = `${KIRA_BASE}/api/plugin/feudal_kira/request-dump`;
+function kiraRequestDumpApi(): string {
+  return `${kiraWebUiBase()}/api/plugin/feudal_kira/request-dump`;
+}
+
+/** feudal_kira 插件：功能开关（GET 列表 / POST {key, enabled} 切换）。
+ * 语音 = 「说话完插入语音播放」（speak_after_reply），改的是 KiraAI 侧真开关，各端共用。 */
+function kiraFeaturesApi(): string {
+  return `${kiraWebUiBase()}/api/plugin/feudal_kira/features`;
+}
+
+const VOICE_FEATURE_KEY = "speak_after_reply";
 
 /** 服务端 reply_timeout 默认 120 秒，提示文案按此写 */
 const DRAIN_INTERVAL_MS = 10_000;
@@ -132,7 +145,7 @@ function KiraMiniInput() {
     setSending(true);
     setNote("Kira 正在思考…");
     try {
-      const res = await fetch(`${KIRA_WEBCHAT_API}/send`, {
+      const res = await fetch(`${kiraWebchatApi()}/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
@@ -250,7 +263,7 @@ function KiraMiniInput() {
 }
 
 async function fetchHistory(limit: number): Promise<KiraHistoryMessage[]> {
-  const res = await fetch(`${KIRA_WEBCHAT_API}/history?limit=${limit}`);
+  const res = await fetch(`${kiraWebchatApi()}/history?limit=${limit}`);
   if (!res.ok) throw new Error(`history ${res.status}`);
   const data = (await res.json()) as { messages?: unknown };
   if (!Array.isArray(data.messages)) return [];
@@ -288,6 +301,10 @@ export default function KiraChatPage() {
   const [dumpLoading, setDumpLoading] = useState(false);
   const [dumpText, setDumpText] = useState("");
   const [dumpNote, setDumpNote] = useState("");
+  /** 语音开关（feudal_kira speak_after_reply）：null=还没读到/插件不可用 */
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceNote, setVoiceNote] = useState("");
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   /** 探测 KiraAI 是否在线（history 是免鉴权 GET，能通即在线且 webchat 插件可用） */
@@ -295,7 +312,7 @@ export default function KiraChatPage() {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 2500);
-      const res = await fetch(`${KIRA_WEBCHAT_API}/history?limit=1`, {
+      const res = await fetch(`${kiraWebchatApi()}/history?limit=1`, {
         signal: controller.signal,
       });
       clearTimeout(timer);
@@ -321,11 +338,10 @@ export default function KiraChatPage() {
   }, [kiraRunning, refreshOnline]);
 
   const startKira = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.kiraStart || !projectPath) return;
+    if (!kiraControlAvailable() || !projectPath) return;
     setStartMessage("正在启动 KiraAI…");
     try {
-      const result = await api.kiraStart({ projectPath });
+      const result = await kiraStart({ projectPath });
       setStartMessage(result.message);
     } catch (err) {
       setStartMessage(`启动失败：${err instanceof Error ? err.message : String(err)}`);
@@ -350,12 +366,61 @@ export default function KiraChatPage() {
     if (kiraRunning) void loadHistory();
   }, [kiraRunning, loadHistory]);
 
+  /** KiraAI 在线时读一次语音开关当前值（插件没装/没加载时置 null 并提示） */
+  useEffect(() => {
+    if (!kiraRunning) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(kiraFeaturesApi(), { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as {
+          features?: Array<{ key?: unknown; enabled?: unknown }>;
+        };
+        const speak = data.features?.find((f) => f && f.key === VOICE_FEATURE_KEY);
+        if (!cancelled) {
+          setVoiceEnabled(typeof speak?.enabled === "boolean" ? speak.enabled : null);
+          setVoiceNote(typeof speak?.enabled === "boolean" ? "" : "语音开关不可用（feudal_kira 插件未就绪）");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setVoiceEnabled(null);
+          setVoiceNote(`语音开关不可用：${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [kiraRunning]);
+
+  /** 切换语音开关：直接改 KiraAI 侧 feudal_kira 的 speak_after_reply，所有聊天端生效 */
+  const toggleVoice = useCallback(async () => {
+    if (voiceBusy || voiceEnabled === null) return;
+    setVoiceBusy(true);
+    const next = !voiceEnabled;
+    try {
+      const res = await fetch(kiraFeaturesApi(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: VOICE_FEATURE_KEY, enabled: next }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setVoiceEnabled(next);
+      setVoiceNote("");
+    } catch (err) {
+      setVoiceNote(`切换失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setVoiceBusy(false);
+    }
+  }, [voiceEnabled, voiceBusy]);
+
   // 定时取走 AI 主动发来的未读消息（无请求等待期间的回复会进 drain 队列）
   useEffect(() => {
     if (!kiraRunning) return;
     const timer = setInterval(async () => {
       try {
-        const res = await fetch(`${KIRA_WEBCHAT_API}/drain`);
+        const res = await fetch(`${kiraWebchatApi()}/drain`);
         if (!res.ok) return;
         const data = (await res.json()) as { messages?: unknown };
         if (!Array.isArray(data.messages) || data.messages.length === 0) return;
@@ -396,7 +461,7 @@ export default function KiraChatPage() {
     }
     setDumpLoading(true);
     try {
-      const res = await fetch(KIRA_REQUEST_DUMP_API, { cache: "no-store" });
+      const res = await fetch(kiraRequestDumpApi(), { cache: "no-store" });
       const data = (await res.json()) as { ok?: boolean; message?: string; text?: string; mtime?: number };
       if (!res.ok || !data.ok) {
         setDumpText("");
@@ -425,7 +490,7 @@ export default function KiraChatPage() {
     const now = Math.floor(Date.now() / 1000);
     setMessages((prev) => [...prev, { ts: now, role: "user", text, pending: true }]);
     try {
-      const res = await fetch(`${KIRA_WEBCHAT_API}/send`, {
+      const res = await fetch(`${kiraWebchatApi()}/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
@@ -470,7 +535,7 @@ export default function KiraChatPage() {
         </div>
         <div>启动并加载 webchat 插件后，本页面会自动进入对话（每 8 秒自动探测）。</div>
         <div style={offlineButtonRowStyle}>
-          {getElectronApi()?.kiraStart ? (
+          {kiraControlAvailable() ? (
             <button
               type="button"
               style={offlinePrimaryButtonStyle}
@@ -482,7 +547,7 @@ export default function KiraChatPage() {
           <button
             type="button"
             style={offlineButtonStyle}
-            onClick={() => openUrlInDefaultBrowser(KIRA_BROWSER_URL)}
+            onClick={() => openUrlInDefaultBrowser(kiraWebUiBase())}
           >
             在浏览器打开
           </button>
@@ -515,7 +580,25 @@ export default function KiraChatPage() {
         <p className="chat-intro">
           和 KiraAI 的同一个大脑聊天（共享人设与记忆；它回复后还会按 feudal_kira
           插件的配置自动发声/上字幕）。连发多条会收齐再显示；它主动搭话会在 10 秒内出现。
+          {voiceNote ? (
+            <span style={{ color: "#d48806" }}>　{voiceNote}</span>
+          ) : null}
         </p>
+        <button
+          type="button"
+          className={`chat-clear chat-voice-toggle${voiceEnabled ? " is-on" : ""}`}
+          title={
+            voiceEnabled === null
+              ? "读不到语音开关（feudal_kira 插件未就绪）"
+              : voiceEnabled
+                ? "回复后自动发声中，点击关闭（feudal_kira「说话完插入语音播放」，各聊天端共用）"
+                : "回复后已静音，点击开启自动发声（feudal_kira「说话完插入语音播放」，各聊天端共用）"
+          }
+          onClick={() => void toggleVoice()}
+          disabled={voiceBusy || voiceEnabled === null}
+        >
+          {voiceEnabled === null ? "语音：—" : voiceEnabled ? "🔊 语音：开" : "🔇 语音：关"}
+        </button>
         <button
           type="button"
           className="chat-clear"

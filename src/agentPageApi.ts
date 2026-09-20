@@ -19,6 +19,9 @@ declare global {
       renderOnce?: () => void;
       getSheetDebug?: () => Record<string, unknown>;
       loadSheetDemo?: () => void;
+      selectFeature?: (id: number) => void;
+      clearFeatureSelection?: () => void;
+      applyDocument?: (doc: import("./feudal3dDocument").Feudal3dDocument, note?: string) => void;
     };
     __feudal3dR3f?: { renderOnce: () => void };
   }

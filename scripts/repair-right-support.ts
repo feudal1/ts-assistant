@@ -1,0 +1,11 @@
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { pipeRequest } from './sw-ai/pipeBridge.js';
+const name = '右滚筒支撑架1050';
+const path = `C:/工作/流水线全部打包/流水线全部打包/${name}.SLDPRT`;
+console.log({path, exists: existsSync(path)});
+const r = await pipeRequest({action:'capture_feudal3d_sheet_part', documentPath:path});
+writeFileSync(`../_tmp_sw_test/sheet-probe/right-support-raw.json`, JSON.stringify(r,null,2));
+console.log(JSON.stringify(r).slice(0,1400));
+const d = await pipeRequest({action:'export_feudal3d_exact_part',documentPath:path,destinationPath:'C:/code/code/_tmp_sw_test/sheet-probe/right-support-reference.step'});
+writeFileSync('../_tmp_sw_test/sheet-probe/right-support-exact.json',JSON.stringify(d,null,2));
+console.log(JSON.stringify(d).slice(0,1400));

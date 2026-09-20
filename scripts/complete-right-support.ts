@@ -1,0 +1,51 @@
+import {readFileSync, writeFileSync, copyFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {buildSheetGeometry, buildSheetFlatGeometry, sheetSpecToSheetPart, sheetFlatLayout} from '../src/feudal3dSheet.ts';
+const api='http://127.0.0.1:8787';
+const name='右滚筒支撑架1050';
+const details=JSON.parse(readFileSync('../_tmp_sw_test/sheet-probe/right-tabs.json','utf8'));
+const {document: original}=await (await fetch(api+'/api/feudal3d-document')).json();
+assert.equal(original.partName,name);
+const doc=structuredClone(original);
+const spec=doc.sheet;
+spec.holes=details.holes;
+spec.flanges=spec.flanges.filter((f:any)=>f.id<6);
+assert.equal(spec.flanges.length,4);
+for(const f of spec.flanges) if(details.sideHoles[f.id]) f.holes=details.sideHoles[f.id];
+spec.flanges.push(...details.tabs);
+const part=sheetSpecToSheetPart(spec);
+const {geometry}=buildSheetGeometry(part);
+geometry.computeBoundingBox();
+const b=geometry.boundingBox!;
+const bounds=[...b.min.toArray(),...b.max.toArray()];
+bounds.forEach((v,i)=>assert.ok(Math.abs(v-details.sourceBounds[i])<0.002,`bounds ${i}: ${v}`));
+const p=geometry.getAttribute('position');
+let volume=0;
+for(let i=0;i<p.count;i+=3){
+ const a=[p.getX(i),p.getY(i),p.getZ(i)],b=[p.getX(i+1),p.getY(i+1),p.getZ(i+1)],c=[p.getX(i+2),p.getY(i+2),p.getZ(i+2)];
+ volume+=(a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;
+}
+const relativeError=Math.abs(volume-details.sourceVolume)/details.sourceVolume;
+console.log({bounds,volume,sourceVolume:details.sourceVolume,relativeError});
+assert.ok(relativeError<0.0005,'Volume must agree with original within 0.05%');
+assert.equal(part.flanges.filter(f=>f.attachment).length,10);
+assert.equal(sheetFlatLayout(part).holes.flat().length,32);
+const flat=buildSheetFlatGeometry(part); assert.ok(flat.getAttribute('position').count>0); flat.dispose();
+writeFileSync('../_tmp_sw_test/sheet-probe/right-support-completed-mesh.json',JSON.stringify({pos:Array.from(p.array),idx:Array.from({length:p.count},(_,i)=>i)}));
+writeFileSync('../_tmp_sw_test/sheet-probe/right-support-completed-document.json',JSON.stringify(doc,null,2));
+if(!process.argv.includes('--apply'))process.exit(0);
+const projectPath='C:/my_data/feudal3d_projects/斜动力滚筒600x1000x750.f3d.json';
+const project=JSON.parse(readFileSync(projectPath,'utf8'));
+const keys=Object.keys(project.parts).filter(k=>k.split('|')[0].replaceAll('\\','/').split('/').at(-1)===name+'.SLDPRT');
+assert.equal(keys.length,1);
+const stamp=Date.now();
+copyFileSync(projectPath,projectPath+'.bak-side-tabs-'+stamp);
+writeFileSync(`C:/my_data/feudal3d_projects/${name}.before-side-tabs-${stamp}.json`,JSON.stringify(original,null,2));
+project.parts[keys[0]].sheet=spec;
+writeFileSync(projectPath,JSON.stringify(project));
+doc.savedAt=Date.now();
+writeFileSync(`C:/my_data/feudal3d_projects/${name}.f3d.json`,JSON.stringify(doc,null,2));
+for(const [route,body,method] of [['/api/feudal3d-document',{document:doc},'PUT'],['/api/feudal3d-view',{command:'reloadLast'},'POST']] as const){
+ const r=await fetch(api+route,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.ok(r.ok);console.log(await r.text());
+}

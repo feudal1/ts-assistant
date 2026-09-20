@@ -22,7 +22,7 @@ export type Feudal3dDrawingInput = {
   meshes: Feudal3dDrawingMesh[];
 };
 
-export type Feudal3dDrawingSheet = { name: string; svg: string };
+export type Feudal3dDrawingSheet = { name: string; svg: string; dxf?: string };
 export type Feudal3dDrawingDoc = { scaleText: string; sheets: Feudal3dDrawingSheet[] };
 
 const PAPER_W = 297;
@@ -38,9 +38,18 @@ const LABEL_H = 6;
 
 type LineClass = "o" | "t" | "h" | "c";
 
+/** 通用绘图输出接口：SVG 和 DXF 共用同一套布局逻辑 */
+type OutDriver = {
+  line(x1: number, y1: number, x2: number, y2: number, cls: LineClass): void;
+  polyline(pts: number[][], cls: LineClass, close?: boolean): void;
+  rect(x: number, y: number, w: number, h: number, cls: LineClass): void;
+  arrow(tip: number[], angleDeg: number): void;
+  text(x: number, y: number, str: string, opts?: { size?: number; anchor?: "start" | "middle" | "end"; rotateDeg?: number; bold?: boolean; dim?: boolean }): void;
+};
+
 // ===== SVG 输出（paper 坐标 y 向上，写出时统一翻转到 SVG 的 y 向下） =====
 
-class SvgOut {
+class SvgOut implements OutDriver {
   private body: string[] = [];
 
   private py(y: number): number {
@@ -71,16 +80,17 @@ class SvgOut {
     const nx = -Math.sin(a) * wide * 0.5;
     const ny = Math.cos(a) * wide * 0.5;
     const p = (x: number, y: number) => `${r2(x)} ${r2(this.py(y))}`;
-    this.body.push(`<path d="M${p(tip[0], tip[1])}L${p(bx + nx, by + ny)}L${p(bx - nx, by - ny)}Z" fill="#111"/>`);
+    this.body.push(`<path d="M${p(tip[0], tip[1])}L${p(bx + nx, by + ny)}L${p(bx - nx, by - ny)}Z" class="t"/>`);
   }
 
-  text(x: number, y: number, str: string, opts: { size?: number; anchor?: "start" | "middle" | "end"; rotateDeg?: number; bold?: boolean } = {}) {
+  text(x: number, y: number, str: string, opts: { size?: number; anchor?: "start" | "middle" | "end"; rotateDeg?: number; bold?: boolean; dim?: boolean } = {}) {
     const size = opts.size ?? 3.2;
     const esc = str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const rotate = opts.rotateDeg ? ` transform="rotate(${r2(-opts.rotateDeg)} ${r2(x)} ${r2(this.py(y))})"` : "";
     const weight = opts.bold ? ' font-weight="700"' : "";
+    const cls = opts.dim ? ' class="dim"' : "";
     this.body.push(
-      `<text x="${r2(x)}" y="${r2(this.py(y))}" font-size="${size}" text-anchor="${opts.anchor ?? "middle"}"${weight}${rotate}>${esc}</text>`,
+      `<text x="${r2(x)}" y="${r2(this.py(y))}" font-size="${size}" text-anchor="${opts.anchor ?? "middle"}"${weight}${cls}${rotate}>${esc}</text>`,
     );
   }
 
@@ -88,12 +98,232 @@ class SvgOut {
     return [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${PAPER_W}mm" height="${PAPER_H}mm" viewBox="0 0 ${PAPER_W} ${PAPER_H}">`,
       `<style>.o{stroke:#111;stroke-width:.5;fill:none;stroke-linecap:round;stroke-linejoin:round}`,
-      `.t{stroke:#111;stroke-width:.22;fill:none}.h{stroke:#111;stroke-width:.3;fill:none;stroke-dasharray:2.4 1.2}`,
+      `.t{stroke:#00a000;stroke-width:.22;fill:none}.h{stroke:#111;stroke-width:.3;fill:none;stroke-dasharray:2.4 1.2}`,
       `.c{stroke:#111;stroke-width:.22;fill:none;stroke-dasharray:7 1.8 1.8 1.8}`,
-      `text{fill:#111;font-family:Arial,'Microsoft YaHei',sans-serif;paint-order:stroke;stroke:#fff;stroke-width:.9;stroke-linejoin:round}</style>`,
+      `path.t{fill:#00a000}`,
+      `text{fill:#111;font-family:Arial,'Microsoft YaHei',sans-serif;paint-order:stroke;stroke:#fff;stroke-width:.9;stroke-linejoin:round}`,
+      `text.dim{fill:#00a000}</style>`,
       ...this.body,
       "</svg>",
     ].join("");
+  }
+}
+
+// ===== DXF 输出（R12 / AC1009，paper 坐标 Y 向上） =====
+// 只用 LINE + TEXT 的 R12。不要 TTF、不要 VPORT。
+// 中文：txt + 大字体 gbcbig.shx，落盘 GBK（中文 AutoCAD 读双字节，不用 \\U+ 转义）。
+
+const CLS_LAYER: Record<LineClass, string> = {
+  o: "OUTLINE",
+  t: "DIMENSION",
+  h: "HIDDEN",
+  c: "CENTER",
+};
+
+function dxfPair(code: number, value: string | number): string {
+  return `${String(code).padStart(3, " ")}\r\n${value}`;
+}
+
+function dxfTextValue(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    if (c < 32) continue;
+    out += ch === "\\" ? "\\\\" : ch;
+  }
+  return out || " ";
+}
+
+class DxfOut implements OutDriver {
+  private entities: string[] = [];
+
+  private layer(cls: LineClass): string {
+    return CLS_LAYER[cls];
+  }
+
+  line(x1: number, y1: number, x2: number, y2: number, cls: LineClass) {
+    this.entities.push(
+      [
+        dxfPair(0, "LINE"),
+        dxfPair(8, this.layer(cls)),
+        ...(cls === "t" ? [dxfPair(62, 3)] : []),
+        dxfPair(10, r2(x1)),
+        dxfPair(20, r2(y1)),
+        dxfPair(30, "0.0"),
+        dxfPair(11, r2(x2)),
+        dxfPair(21, r2(y2)),
+        dxfPair(31, "0.0"),
+      ].join("\r\n"),
+    );
+  }
+
+  polyline(pts: number[][], cls: LineClass, close = false) {
+    if (pts.length < 2) return;
+    const n = pts.length;
+    const last = close ? n : n - 1;
+    for (let i = 0; i < last; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      this.line(a[0], a[1], b[0], b[1], cls);
+    }
+  }
+
+  rect(x: number, y: number, w: number, h: number, cls: LineClass) {
+    this.polyline(
+      [
+        [x, y],
+        [x + w, y],
+        [x + w, y + h],
+        [x, y + h],
+      ],
+      cls,
+      true,
+    );
+  }
+
+  arrow(tip: number[], angleDeg: number) {
+    const a = (angleDeg * Math.PI) / 180;
+    const len = 3;
+    const wide = 1;
+    const bx = tip[0] - len * Math.cos(a);
+    const by = tip[1] - len * Math.sin(a);
+    const nx = -Math.sin(a) * wide * 0.5;
+    const ny = Math.cos(a) * wide * 0.5;
+    this.polyline(
+      [
+        [tip[0], tip[1]],
+        [bx + nx, by + ny],
+        [bx - nx, by - ny],
+      ],
+      "t",
+      true,
+    );
+  }
+
+  text(x: number, y: number, str: string, opts: { size?: number; anchor?: "start" | "middle" | "end"; rotateDeg?: number; bold?: boolean; dim?: boolean } = {}) {
+    const h = opts.size ?? 3.2;
+    const angle = opts.rotateDeg ?? 0;
+    const anchor = opts.anchor ?? "middle";
+    const halign = anchor === "start" ? 0 : anchor === "end" ? 2 : 1;
+    const rows = [
+      dxfPair(0, "TEXT"),
+      dxfPair(8, opts.dim ? "DIMENSION" : "TEXT"),
+      ...(opts.dim ? [dxfPair(62, 3)] : []),
+      dxfPair(10, r2(x)),
+      dxfPair(20, r2(y)),
+      dxfPair(30, "0.0"),
+      dxfPair(40, r2(h)),
+      dxfPair(1, dxfTextValue(str)),
+      dxfPair(50, r2(angle)),
+      dxfPair(7, "STANDARD"),
+    ];
+    if (halign !== 0) {
+      rows.push(dxfPair(72, halign), dxfPair(11, r2(x)), dxfPair(21, r2(y)), dxfPair(31, "0.0"));
+    }
+    this.entities.push(rows.join("\r\n"));
+  }
+
+  out(): string {
+    const header = [
+      dxfPair(0, "SECTION"),
+      dxfPair(2, "HEADER"),
+      dxfPair(9, "$ACADVER"),
+      dxfPair(1, "AC1009"),
+      dxfPair(9, "$INSBASE"),
+      dxfPair(10, "0.0"),
+      dxfPair(20, "0.0"),
+      dxfPair(30, "0.0"),
+      dxfPair(9, "$EXTMIN"),
+      dxfPair(10, "0.0"),
+      dxfPair(20, "0.0"),
+      dxfPair(30, "0.0"),
+      dxfPair(9, "$EXTMAX"),
+      dxfPair(10, String(PAPER_W)),
+      dxfPair(20, String(PAPER_H)),
+      dxfPair(30, "0.0"),
+      dxfPair(9, "$LIMMIN"),
+      dxfPair(10, "0.0"),
+      dxfPair(20, "0.0"),
+      dxfPair(9, "$LIMMAX"),
+      dxfPair(10, String(PAPER_W)),
+      dxfPair(20, String(PAPER_H)),
+      dxfPair(9, "$LUNITS"),
+      dxfPair(70, 2),
+      dxfPair(9, "$LUPREC"),
+      dxfPair(70, 4),
+      dxfPair(9, "$LTSCALE"),
+      dxfPair(40, "1.0"),
+      dxfPair(0, "ENDSEC"),
+    ];
+    const ltypes = [
+      dxfPair(0, "TABLE"),
+      dxfPair(2, "LTYPE"),
+      dxfPair(70, 3),
+      dxfPair(0, "LTYPE"),
+      dxfPair(2, "CONTINUOUS"),
+      dxfPair(70, 0),
+      dxfPair(3, "Solid line"),
+      dxfPair(72, 65),
+      dxfPair(73, 0),
+      dxfPair(40, "0.0"),
+      dxfPair(0, "LTYPE"),
+      dxfPair(2, "DASHED"),
+      dxfPair(70, 0),
+      dxfPair(3, "Dashed"),
+      dxfPair(72, 65),
+      dxfPair(73, 2),
+      dxfPair(40, "3.6"),
+      dxfPair(49, "2.4"),
+      dxfPair(49, "-1.2"),
+      dxfPair(0, "LTYPE"),
+      dxfPair(2, "CENTER"),
+      dxfPair(70, 0),
+      dxfPair(3, "Center"),
+      dxfPair(72, 65),
+      dxfPair(73, 4),
+      dxfPair(40, "12.4"),
+      dxfPair(49, "7.0"),
+      dxfPair(49, "-1.8"),
+      dxfPair(49, "1.8"),
+      dxfPair(49, "-1.8"),
+      dxfPair(0, "ENDTAB"),
+    ];
+    const layers = [
+      dxfPair(0, "TABLE"),
+      dxfPair(2, "LAYER"),
+      dxfPair(70, 6),
+      ...this.layerDef("0", "CONTINUOUS", 7),
+      ...this.layerDef("OUTLINE", "CONTINUOUS", 7),
+      ...this.layerDef("DIMENSION", "CONTINUOUS", 3),
+      ...this.layerDef("HIDDEN", "DASHED", 8),
+      ...this.layerDef("CENTER", "CENTER", 8),
+      ...this.layerDef("TEXT", "CONTINUOUS", 7),
+      dxfPair(0, "ENDTAB"),
+    ];
+    const styles = [
+      dxfPair(0, "TABLE"),
+      dxfPair(2, "STYLE"),
+      dxfPair(70, 1),
+      dxfPair(0, "STYLE"),
+      dxfPair(2, "STANDARD"),
+      dxfPair(70, 0),
+      dxfPair(40, "0.0"),
+      dxfPair(41, "1.0"),
+      dxfPair(50, "0.0"),
+      dxfPair(71, 0),
+      dxfPair(42, "2.5"),
+      dxfPair(3, "txt"),
+      dxfPair(4, "gbcbig.shx"),
+      dxfPair(0, "ENDTAB"),
+    ];
+    const tables = [dxfPair(0, "SECTION"), dxfPair(2, "TABLES"), ...ltypes, ...layers, ...styles, dxfPair(0, "ENDSEC")];
+    const blocks = [dxfPair(0, "SECTION"), dxfPair(2, "BLOCKS"), dxfPair(0, "ENDSEC")];
+    const ents = [dxfPair(0, "SECTION"), dxfPair(2, "ENTITIES"), ...this.entities, dxfPair(0, "ENDSEC")];
+    return [...header, ...tables, ...blocks, ...ents, dxfPair(0, "EOF")].join("\r\n") + "\r\n";
+  }
+
+  private layerDef(name: string, ltype: string, color: number): string[] {
+    return [dxfPair(0, "LAYER"), dxfPair(2, name), dxfPair(70, 0), dxfPair(62, color), dxfPair(6, ltype)];
   }
 }
 
@@ -396,7 +626,7 @@ function viewLabel(d: THREE.Vector3, first: boolean): string {
 
 
 /** 线性尺寸（paper 坐标）：offsetDir = 尺寸线相对视图的外偏方向 */
-function drawLinearDim(svg: SvgOut, p1: number[], p2: number[], offsetDir: number[], offset: number, valueText: string) {
+function drawLinearDim(out: OutDriver, p1: number[], p2: number[], offsetDir: number[], offset: number, valueText: string) {
   const n = new THREE.Vector2(offsetDir[0], offsetDir[1]).normalize();
   const g = 1.2;
   const a1 = [p1[0] + n.x * g, p1[1] + n.y * g];
@@ -405,39 +635,39 @@ function drawLinearDim(svg: SvgOut, p1: number[], p2: number[], offsetDir: numbe
   const d2 = [p2[0] + n.x * offset, p2[1] + n.y * offset];
   const e1 = [p1[0] + n.x * (offset + 2), p1[1] + n.y * (offset + 2)];
   const e2 = [p2[0] + n.x * (offset + 2), p2[1] + n.y * (offset + 2)];
-  svg.line(a1[0], a1[1], e1[0], e1[1], "t");
-  svg.line(a2[0], a2[1], e2[0], e2[1], "t");
-  svg.line(d1[0], d1[1], d2[0], d2[1], "t");
+  out.line(a1[0], a1[1], e1[0], e1[1], "t");
+  out.line(a2[0], a2[1], e2[0], e2[1], "t");
+  out.line(d1[0], d1[1], d2[0], d2[1], "t");
   const angle = (Math.atan2(d2[1] - d1[1], d2[0] - d1[0]) * 180) / Math.PI;
-  svg.arrow(d1, angle + 180);
-  svg.arrow(d2, angle);
+  out.arrow(d1, angle + 180);
+  out.arrow(d2, angle);
   const mid = [(d1[0] + d2[0]) / 2, (d1[1] + d2[1]) / 2];
   const vertical = Math.abs(n.x) > 0.5;
   if (vertical) {
-    svg.text(mid[0] + n.x * 1.4, mid[1], valueText, { size: 3.2, rotateDeg: 90 });
+    out.text(mid[0] + n.x * 1.4, mid[1], valueText, { size: 3.2, rotateDeg: 90, dim: true });
   } else {
-    svg.text(mid[0], mid[1] + 1.4, valueText, { size: 3.2 });
+    out.text(mid[0], mid[1] + 1.4, valueText, { size: 3.2, dim: true });
   }
 }
 
 // ===== 图框与信息表 =====
 
-function drawFrame(svg: SvgOut) {
-  svg.rect(FRAME, FRAME, PAPER_W - 2 * FRAME, PAPER_H - 2 * FRAME, "o");
+function drawFrame(out: OutDriver) {
+  out.rect(FRAME, FRAME, PAPER_W - 2 * FRAME, PAPER_H - 2 * FRAME, "o");
 }
 
-function drawTitleBlock(svg: SvgOut, rows: [string, string][]) {
+function drawTitleBlock(out: OutDriver, rows: [string, string][]) {
   const x0 = PAPER_W - FRAME - TITLE_W;
   const y0 = FRAME;
   const labelW = 18;
   const rowH = TITLE_H / rows.length;
-  svg.rect(x0, y0, TITLE_W, TITLE_H, "o");
-  for (let i = 1; i < rows.length; i++) svg.line(x0, y0 + i * rowH, x0 + TITLE_W, y0 + i * rowH, "t");
+  out.rect(x0, y0, TITLE_W, TITLE_H, "o");
+  for (let i = 1; i < rows.length; i++) out.line(x0, y0 + i * rowH, x0 + TITLE_W, y0 + i * rowH, "o");
   for (const [i, row] of rows.entries()) {
     const cy = y0 + TITLE_H - (i + 0.5) * rowH;
-    if (i > 0) svg.line(x0 + labelW, y0 + i * rowH, x0 + labelW, y0 + TITLE_H, "t");
-    svg.text(x0 + labelW / 2, cy - 1.1, row[0], { size: 3 });
-    svg.text(x0 + labelW + 2, cy - 1.1, row[1], { size: 3.4, anchor: "start", bold: i === 0 });
+    if (i > 0) out.line(x0 + labelW, y0 + i * rowH, x0 + labelW, y0 + TITLE_H, "o");
+    out.text(x0 + labelW / 2, cy - 1.1, row[0], { size: 3 });
+    out.text(x0 + labelW + 2, cy - 1.1, row[1], { size: 3.4, anchor: "start", bold: i === 0 });
   }
 }
 
@@ -477,7 +707,7 @@ function bboxOfPieces(pieces: THREE.Vector2[][]): BBox2 {
 }
 
 /** 在视图局部坐标系画出内容并把视图放进 slot：local→paper = center + s*(p - viewCenter) */
-function placeView(svg: SvgOut, view: RenderedView, slot: Slot, s: number) {
+function placeView(out: OutDriver, view: RenderedView, slot: Slot, s: number) {
   const w = view.bbox.maxU - view.bbox.minU;
   const h = view.bbox.maxV - view.bbox.minV;
   const cx = (slot.x0 + slot.x1) / 2;
@@ -485,15 +715,15 @@ function placeView(svg: SvgOut, view: RenderedView, slot: Slot, s: number) {
   const vcU = (view.bbox.minU + view.bbox.maxU) / 2;
   const vcV = (view.bbox.minV + view.bbox.maxV) / 2;
   const T = (u: number, v: number): number[] => [cx + s * (u - vcU), cy + s * (v - vcV)];
-  for (const run of view.solid) svg.polyline(run.map((p) => T(p[0], p[1])), "o");
-  for (const run of view.hidden) svg.polyline(run.map((p) => T(p[0], p[1])), "h");
+  for (const run of view.solid) out.polyline(run.map((p) => T(p[0], p[1])), "o");
+  for (const run of view.hidden) out.polyline(run.map((p) => T(p[0], p[1])), "h");
   // 折弯内容（平板型式）：piece 轮廓 + 折弯中线 + 折弯标注
   if (view.flat) {
-    for (const piece of view.flat.pieces) svg.polyline(piece.map((p) => T(p.x, p.y)), "o", true);
+    for (const piece of view.flat.pieces) out.polyline(piece.map((p) => T(p.x, p.y)), "o", true);
     for (const bend of view.flat.bends) {
       const A = T(bend.a.x, bend.a.y);
       const B = T(bend.b.x, bend.b.y);
-      svg.line(A[0], A[1], B[0], B[1], "c");
+      out.line(A[0], A[1], B[0], B[1], "c");
       if (view.label === "平板型式") {
         const spec = bend.spec;
         const mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
@@ -504,7 +734,7 @@ function placeView(svg: SvgOut, view: RenderedView, slot: Slot, s: number) {
         const ny = dx / len;
         let angle = (Math.atan2(dy, dx) * 180) / Math.PI;
         if (angle > 90 || angle < -90) angle += 180;
-        svg.text(mid[0] + nx * 2.4, mid[1] + ny * 2.4, `折弯${spec.reverse ? "下" : "上"} R${fmtR(spec.radius)}·${Math.round(spec.angleDeg)}°`, { size: 2.8, rotateDeg: angle });
+        out.text(mid[0] + nx * 2.4, mid[1] + ny * 2.4, `折弯${spec.reverse ? "下" : "上"} R${fmtR(spec.radius)}·${Math.round(spec.angleDeg)}°`, { size: 2.8, rotateDeg: angle });
       }
     }
   }
@@ -514,14 +744,14 @@ function placeView(svg: SvgOut, view: RenderedView, slot: Slot, s: number) {
     const vLen = h;
     if (uLen > 0.5 && vLen > 0) {
       const yBottom = cy + s * (view.bbox.minV - vcV);
-      drawLinearDim(svg, [cx - (s * w) / 2, yBottom], [cx + (s * w) / 2, yBottom], [0, -1], 8, fmtDim(uLen));
+      drawLinearDim(out, [cx - (s * w) / 2, yBottom], [cx + (s * w) / 2, yBottom], [0, -1], 8, fmtDim(uLen));
     }
     if (vLen > 0.5) {
       const xRight = cx + (s * w) / 2;
-      drawLinearDim(svg, [xRight, cy - (s * h) / 2], [xRight, cy + (s * h) / 2], [1, 0], 8, fmtDim(vLen));
+      drawLinearDim(out, [xRight, cy - (s * h) / 2], [xRight, cy + (s * h) / 2], [1, 0], 8, fmtDim(vLen));
     }
   }
-  svg.text(cx, slot.y0 + 2.2, view.label, { size: 3.8, bold: true });
+  out.text(cx, slot.y0 + 2.2, view.label, { size: 3.8, bold: true });
 }
 
 export function buildFeudal3dDrawing(input: Feudal3dDrawingInput): Feudal3dDrawingDoc {
@@ -580,39 +810,44 @@ export function buildFeudal3dDrawing(input: Feudal3dDrawingInput): Feudal3dDrawi
 
   // ===== 第 1 张：A4 四视图 + 信息表 =====
   const svg = new SvgOut();
-  drawFrame(svg);
-  drawTitleBlock(svg, [
+  const dxf = new DxfOut();
+  const titleRows1: [string, string][] = [
     ["名称", input.name || "Feudal3D 零件"],
     ["材质", input.material || "—"],
     ["板厚", input.sheetPart ? `${fmtR(input.sheetPart.thickness)} mm` : "—"],
     ["数量", String(Math.max(1, Math.round(input.quantity || 1)))],
     ["比例", sText],
     ["日期", new Date().toISOString().slice(0, 10)],
-  ]);
-  views.forEach((v, i) => placeView(svg, v, slots[i], scale));
-  if (flatView) placeView(svg, flatView, slots[3], scale);
-  if (isoView) placeView(svg, isoView, slots[3], scale);
+  ];
+  drawFrame(svg); drawFrame(dxf);
+  drawTitleBlock(svg, titleRows1); drawTitleBlock(dxf, titleRows1);
+  views.forEach((v, i) => { placeView(svg, v, slots[i], scale); placeView(dxf, v, slots[i], scale); });
+  if (flatView) { placeView(svg, flatView, slots[3], scale); placeView(dxf, flatView, slots[3], scale); }
+  if (isoView) { placeView(svg, isoView, slots[3], scale); placeView(dxf, isoView, slots[3], scale); }
 
-  const sheets: Feudal3dDrawingSheet[] = [{ name: "四视图", svg: svg.out() }];
+  const sheets: Feudal3dDrawingSheet[] = [{ name: "四视图", svg: svg.out(), dxf: dxf.out() }];
 
   // ===== 第 2 张：下料展开（newdrw 图纸外「下料展开」视图的等价物） =====
   if (flatView) {
     const svg2 = new SvgOut();
-    drawFrame(svg2);
+    const dxf2 = new DxfOut();
+    drawFrame(svg2); drawFrame(dxf2);
     const w = flatView.bbox.maxU - flatView.bbox.minU;
     const h = flatView.bbox.maxV - flatView.bbox.minV;
     const s2 = snapScale(Math.min((288 - 9 - DIM_MARGIN) / Math.max(w, 1e-6), (196 - 39 - DIM_MARGIN - LABEL_H) / Math.max(h, 1e-6)));
-    drawTitleBlock(svg2, [
+    const titleRows2: [string, string][] = [
       ["名称", `${input.name || "Feudal3D 零件"} 下料展开`],
       ["材质", input.material || "—"],
       ["板厚", input.sheetPart ? `${fmtR(input.sheetPart.thickness)} mm` : "—"],
       ["数量", String(Math.max(1, Math.round(input.quantity || 1)))],
       ["比例", scaleTextOf(s2)],
       ["日期", new Date().toISOString().slice(0, 10)],
-    ]);
+    ];
+    drawTitleBlock(svg2, titleRows2); drawTitleBlock(dxf2, titleRows2);
     const blank: RenderedView = { ...flatView, label: "下料展开", iso: false };
     placeView(svg2, blank, { x0: 9, x1: 288, y0: 39, y1: 196 }, s2);
-    sheets.push({ name: "下料展开", svg: svg2.out() });
+    placeView(dxf2, blank, { x0: 9, x1: 288, y0: 39, y1: 196 }, s2);
+    sheets.push({ name: "下料展开", svg: svg2.out(), dxf: dxf2.out() });
   }
 
   return { scaleText: sText, sheets };

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import type { OpenAtLoginSettings } from "./electronApiTypes";
+import { kiraDownload, onKiraDownloadProgress } from "./kiraApi";
 import { readKiraProjectPath, writeKiraProjectPath } from "./kiraSettings";
 import { readChili3dProjectPath, writeChili3dProjectPath } from "./chili3dSettings";
 
@@ -16,6 +17,8 @@ export default function GeneralSettingsPage() {
   const [kiraMessage, setKiraMessage] = useState("");
   const [kiraDownloading, setKiraDownloading] = useState(false);
   const [kiraDownloadMessage, setKiraDownloadMessage] = useState("");
+  /** 浏览器端没有文件夹选择对话框：手填服务器上的下载目标文件夹 */
+  const [kiraDownloadDir, setKiraDownloadDir] = useState("");
 
   const [chili3dInput, setChili3dInput] = useState("");
   const [chili3dBusy, setChili3dBusy] = useState(false);
@@ -74,23 +77,29 @@ export default function GeneralSettingsPage() {
     }
   }, [electronApi, kiraInput]);
 
-  // 镜像下载 KiraAI：选目标文件夹 → 主进程 git clone（依次尝试加速镜像），完成后自动填入地址
+  // 镜像下载 KiraAI：桌面版选文件夹 → 主进程 git clone；浏览器端手填服务器上的
+  // 目标文件夹 → chat-proxy 执行同样的镜像克隆。完成后自动填入地址
   const downloadKiraFromMirror = useCallback(async () => {
-    if (!electronApi?.kiraDownload || kiraDownloading) return;
+    if (kiraDownloading) return;
     let parentDir = "";
-    try {
-      const picked = await electronApi.openDirectory?.({
-        title: "选择下载 KiraAI 的目标文件夹",
-        defaultPath: kiraInput || undefined,
-      });
-      if (!picked) return; // 用户取消
-      parentDir = picked;
-    } catch {
-      return;
+    if (electronApi?.kiraDownload) {
+      try {
+        const picked = await electronApi.openDirectory?.({
+          title: "选择下载 KiraAI 的目标文件夹",
+          defaultPath: kiraInput || undefined,
+        });
+        if (!picked) return; // 用户取消
+        parentDir = picked;
+      } catch {
+        return;
+      }
+    } else {
+      parentDir = kiraDownloadDir.trim();
+      if (!parentDir) return;
     }
     setKiraDownloading(true);
     setKiraDownloadMessage("正在准备下载…");
-    const offProgress = electronApi.onKiraDownloadProgress?.((progress) => {
+    const offProgress = onKiraDownloadProgress((progress) => {
       setKiraDownloadMessage(
         progress.percent != null
           ? `${progress.message} ${progress.percent}%`
@@ -98,16 +107,16 @@ export default function GeneralSettingsPage() {
       );
     });
     try {
-      const result = await electronApi.kiraDownload({ parentDir });
+      const result = await kiraDownload({ parentDir });
       setKiraDownloadMessage(result.message);
       if (result.success && result.projectPath) setKiraInput(result.projectPath);
     } catch (err) {
       setKiraDownloadMessage(`下载失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      offProgress?.();
+      offProgress();
       setKiraDownloading(false);
     }
-  }, [electronApi, kiraDownloading, kiraInput]);
+  }, [electronApi, kiraDownloading, kiraInput, kiraDownloadDir]);
 
   const saveKiraProjectPath = useCallback(async () => {
     if (kiraBusy) return;
@@ -214,17 +223,41 @@ export default function GeneralSettingsPage() {
           「启动 KiraAI」按钮也会使用该目录下的 venv，后台无窗口运行，日志在 KiraAI 页显示。留空保存则隐藏该页面。
         </div>
         <div className="about-form-row" style={{ marginTop: 8 }}>
-          <button
-            type="button"
-            className="btn"
-            disabled={kiraDownloading || !electronApi?.kiraDownload}
-            title="选一个文件夹，从 GitHub 加速镜像克隆官方仓库（xxynet/KiraAI）"
-            onClick={() => void downloadKiraFromMirror()}
-          >
-            {kiraDownloading ? "下载中…" : "镜像下载 KiraAI…"}
-          </button>
+          {electronApi ? (
+            <button
+              type="button"
+              className="btn"
+              disabled={kiraDownloading || !electronApi.kiraDownload}
+              title="选一个文件夹，从 GitHub 加速镜像克隆官方仓库（xxynet/KiraAI）"
+              onClick={() => void downloadKiraFromMirror()}
+            >
+              {kiraDownloading ? "下载中…" : "镜像下载 KiraAI…"}
+            </button>
+          ) : (
+            <>
+              <input
+                type="text"
+                value={kiraDownloadDir}
+                onChange={(event) => setKiraDownloadDir(event.target.value)}
+                placeholder="下载目标文件夹（服务器上的路径，如 C:\code）"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className="btn"
+                disabled={kiraDownloading || !kiraDownloadDir.trim()}
+                title="克隆官方仓库到上述文件夹下的 KiraAI 子目录（在服务器上执行）"
+                onClick={() => void downloadKiraFromMirror()}
+              >
+                {kiraDownloading ? "下载中…" : "镜像下载 KiraAI…"}
+              </button>
+            </>
+          )}
           <span className="about-muted">
-            没有本地 KiraAI？选个文件夹，自动从加速镜像下载官方仓库到其下的 KiraAI 子目录。
+            {electronApi
+              ? "没有本地 KiraAI？选个文件夹，自动从加速镜像下载官方仓库到其下的 KiraAI 子目录。"
+              : "没有本地 KiraAI？填服务器上的目标文件夹，自动从加速镜像下载官方仓库到其下的 KiraAI 子目录。"}
           </span>
         </div>
         {kiraDownloadMessage ? (

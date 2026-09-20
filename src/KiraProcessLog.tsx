@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { getElectronApi } from "./electronApi";
+import { kiraClearLog, kiraControlAvailable, kiraReadLog } from "./kiraApi";
 
 const POLL_MS = 1200;
 
@@ -54,13 +54,12 @@ export default function KiraProcessLog({ projectPath, height = 220 }: Props) {
   const prevLenRef = useRef(0);
 
   const refresh = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.kiraReadLog) {
-      setHint("需要桌面版才能读取 KiraAI 日志");
+    if (!kiraControlAvailable()) {
+      setHint("当前环境无法读取 KiraAI 日志");
       return;
     }
     try {
-      const result = await api.kiraReadLog({ projectPath });
+      const result = await kiraReadLog({ projectPath });
       setExists(result.exists);
       setContent(result.content);
     } catch (err) {
@@ -103,11 +102,10 @@ export default function KiraProcessLog({ projectPath, height = 220 }: Props) {
   }, [content]);
 
   const clearLog = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.kiraClearLog) return;
+    if (!kiraControlAvailable()) return;
     setClearing(true);
     try {
-      const res = await api.kiraClearLog({ projectPath });
+      const res = await kiraClearLog({ projectPath });
       setHint(res.ok ? "已清空日志" : `清空失败：${res.error ?? "未知错误"}`);
       void refresh();
     } finally {

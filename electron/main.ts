@@ -524,6 +524,49 @@ async function ensureParentDir(filePath: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
 }
 
+/** Windows 代码页写文本（936=GBK）。DXF 中文须 GBK，UTF-8 会被 AutoCAD 读成乱码或崩。 */
+async function writeWin32CodepageFile(filePath: string, content: string, codepage: number): Promise<void> {
+  if (process.platform !== "win32") {
+    await fs.writeFile(filePath, content, "utf8");
+    return;
+  }
+  const tmp = `${filePath}.${process.pid}.utf8tmp`;
+  await fs.writeFile(tmp, content, "utf8");
+  const ps = [
+    "$utf8 = New-Object System.Text.UTF8Encoding $false",
+    `$enc = [Text.Encoding]::GetEncoding(${codepage})`,
+    `$t = [IO.File]::ReadAllText(${JSON.stringify(tmp)}, $utf8)`,
+    `[IO.File]::WriteAllText(${JSON.stringify(filePath)}, $t, $enc)`,
+  ].join("; ");
+  try {
+    await execFileAsync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], {
+      timeout: 120000,
+      windowsHide: true,
+    });
+  } finally {
+    await fs.unlink(tmp).catch(() => undefined);
+  }
+}
+
+/** 用 acad.exe / COM 打开 DXF 一次（不用 ShellExecute，避免冷启动 DDE+命令行各开一份）。 */
+async function openCadDxfOnce(filePath: string): Promise<string | null> {
+  if (process.platform !== "win32") {
+    const err = await shell.openPath(filePath);
+    return err || null;
+  }
+  const scriptPath = path.join(resolveRepoRoot(), ".vscode", "scripts", "open-cad-dxf.ps1");
+  try {
+    await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-FilePath", filePath],
+      { timeout: 90000, windowsHide: true },
+    );
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 const APP_CACHE_SUBDIR = "app-cache";
 const YESTERDAY_REVIEW_DAILY_POPUP_KEY = "yesterday_review_daily_popup_last_date_v2";
 const YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY = "yesterday_review_daily_popup_enabled_v1";
@@ -1521,9 +1564,14 @@ ipcMain.handle("app:relaunch", () => {
   }, 120);
 });
 
-ipcMain.handle("fs:writeText", async (_e, filePath: string, content: string) => {
+ipcMain.handle("fs:writeText", async (_e, filePath: string, content: string, encoding?: string) => {
   const p = resolveSafePath(String(filePath));
   await ensureParentDir(p);
+  const enc = String(encoding || "utf8").toLowerCase();
+  if (enc === "gbk" || enc === "gb2312" || enc === "cp936") {
+    await writeWin32CodepageFile(p, String(content), 936);
+    return;
+  }
   await fs.writeFile(p, String(content), "utf8");
 });
 
@@ -2667,6 +2715,11 @@ ipcMain.handle("app:createDesktopShortcut", () => createDesktopShortcut());
 ipcMain.handle("shell:openPath", async (_e, targetPath: string) => {
   const err = await shell.openPath(resolveSafePath(String(targetPath)));
   return err || null;
+});
+
+ipcMain.handle("shell:openCadDxf", async (_e, targetPath: string) => {
+  const p = resolveSafePath(String(targetPath));
+  return openCadDxfOnce(p);
 });
 
 ipcMain.handle("shell:openExternal", async (_e, rawUrl: unknown) => {

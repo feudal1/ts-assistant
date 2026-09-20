@@ -4,8 +4,8 @@ import type { ElectronApi } from "../src/electronApiTypes";
 const api: ElectronApi = {
   readTextFile: (filePath) => ipcRenderer.invoke("fs:readText", filePath),
   readBinaryFile: (filePath) => ipcRenderer.invoke("fs:readBinary", filePath),
-  writeTextFile: (filePath, content) =>
-    ipcRenderer.invoke("fs:writeText", filePath, content),
+  writeTextFile: (filePath, content, encoding) =>
+    ipcRenderer.invoke("fs:writeText", filePath, content, encoding),
   readPluginLogs: () => ipcRenderer.invoke("plugin-logs:read"),
   clearPluginLogs: () => ipcRenderer.invoke("plugin-logs:clear"),
   readTStartupLog: () => ipcRenderer.invoke("t-startup-log:read"),
@@ -36,6 +36,7 @@ const api: ElectronApi = {
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("app:setOpenAtLogin", enabled),
   createDesktopShortcut: () => ipcRenderer.invoke("app:createDesktopShortcut"),
   openPath: (filePath) => ipcRenderer.invoke("shell:openPath", filePath),
+  openCadDxfCentered: (filePath) => ipcRenderer.invoke("shell:openCadDxf", filePath),
   openExternalUrl: (url) => ipcRenderer.invoke("shell:openExternal", url),
   showItemInFolder: (fullPath) =>
     ipcRenderer.invoke("shell:showItemInFolder", fullPath),

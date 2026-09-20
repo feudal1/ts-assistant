@@ -92,3 +92,35 @@ export function feLogTimeText(time: number): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`;
 }
+
+/** 复制文本到剪贴板（clipboard API 失败时退回隐藏 textarea），Feudal3D 各页共用 */
+export async function copyFeudal3dText(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/** 装配树组件显示名（零件名-N 实例号）→ 零件名；有零件文件路径时优先取文件名 */
+export function feudal3dPartNameOf(name: string, path?: string): string {
+  if (path) {
+    const noExt = (path.split(/[\\/]/).pop() ?? "").replace(/\.(sldprt|sldasm|step|stp)$/i, "");
+    if (noExt) return noExt;
+  }
+  return name.replace(/-\d+$/, "").trim();
+}

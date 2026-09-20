@@ -18,6 +18,17 @@ function assertSvg(name: string, svg: string, mustContain: string[]) {
   for (const s of mustContain) if (!svg.includes(s)) throw new Error(`${name}: 缺少「${s}」`);
 }
 
+function assertDxf(name: string, dxf: string | undefined) {
+  if (!dxf) throw new Error(`${name}: 缺少 DXF`);
+  if (!dxf.includes("AC1009")) throw new Error(`${name}: 不是 DXF R12`);
+  if (!dxf.includes("\r\n")) throw new Error(`${name}: 不是 CRLF`);
+  if (!dxf.includes("LINE") || !dxf.includes("EOF")) throw new Error(`${name}: 缺少 LINE/EOF`);
+  if (dxf.includes("LWPOLYLINE") || dxf.includes("AcDb") || dxf.includes("${ENTITIES}")) {
+    throw new Error(`${name}: 含 R2000/模板残留，AutoCAD 会崩`);
+  }
+  if (dxf.includes("NaN") || dxf.includes("Infinity")) throw new Error(`${name}: 含 NaN/Infinity`);
+}
+
 // ===== 钣金件：80×50 基体法兰 + 相邻两条 90° 边线法兰 =====
 const sheetPart = {
   thickness: 2,
@@ -54,6 +65,8 @@ const elapsed = Date.now() - t0;
 if (doc.sheets.length !== 2) throw new Error(`钣金应出 2 张（四视图+下料展开），实际 ${doc.sheets.length}`);
 assertSvg("钣金·四视图", doc.sheets[0].svg, ["主视图", "平板型式", "折弯上 R2·90°", "名称", "材质", "测试支架", "不锈钢"]);
 assertSvg("钣金·下料展开", doc.sheets[1].svg, ["下料展开", "名称"]);
+assertDxf("钣金·四视图", doc.sheets[0].dxf);
+assertDxf("钣金·下料展开", doc.sheets[1].dxf);
 if (!/^(\d+(\.\d+)?:1|1:\d+(\.\d+)?)$/.test(doc.scaleText)) throw new Error(`比例文本异常: ${doc.scaleText}`);
 writeFileSync(`${outDir}/sheet-views.svg`, doc.sheets[0].svg);
 writeFileSync(`${outDir}/sheet-blank.svg`, doc.sheets[1].svg);
@@ -73,6 +86,7 @@ const solidInput: Feudal3dDrawingInput = {
 const doc2 = buildFeudal3dDrawing(solidInput);
 if (doc2.sheets.length !== 1) throw new Error(`实体应出 1 张（等轴测在第四格），实际 ${doc2.sheets.length}`);
 assertSvg("实体·四视图", doc2.sheets[0].svg, ["主视图", "等轴测", "名称", "120.0"]);
+assertDxf("实体·四视图", doc2.sheets[0].dxf);
 writeFileSync(`${outDir}/solid-views.svg`, doc2.sheets[0].svg);
 console.log(`ok solid drawing: sheets=${doc2.sheets.length} scale=${doc2.scaleText}`);
 

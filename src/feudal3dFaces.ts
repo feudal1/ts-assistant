@@ -35,3 +35,11 @@ export function groupCadFaces(geo:THREE.BufferGeometry){
   geo.setAttribute("normal",new THREE.BufferAttribute(smooth,3));
   return {triFace,faceTris,surfaces};
 }
+
+/** Indexed meshes share vertices across 90° edges; computeVertexNormals then bows every planar face. */
+export function prepareCadDisplay(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const out = geo.index ? geo.toNonIndexed() : geo;
+  if (out !== geo) geo.dispose();
+  groupCadFaces(out);
+  return out;
+}

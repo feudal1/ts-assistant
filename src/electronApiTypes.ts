@@ -659,7 +659,7 @@ export interface ElectronApi {
   readTextFile: (filePath: string) => Promise<string>;
   /** Base64 编码的二进制文件内容（不含 data: 前缀）。 */
   readBinaryFile: (filePath: string) => Promise<string>;
-  writeTextFile: (filePath: string, content: string) => Promise<void>;
+  writeTextFile: (filePath: string, content: string, encoding?: "utf8" | "gbk") => Promise<void>;
   readPluginLogs: () => Promise<unknown[]>;
   clearPluginLogs: () => Promise<void>;
   /** 读取 t.ps1 启动日志 t-startup.log（独立于 SW 插件日志） */
@@ -734,6 +734,8 @@ export interface ElectronApi {
   /** Windows：在桌面生成「工作项目助手」快捷方式（powershell -File t.ps1 一体化启动），返回 .lnk 路径 */
   createDesktopShortcut: () => Promise<string>;
   openPath: (filePath: string) => Promise<string | null>;
+  /** 用 acad.exe/COM 打开 DXF 一次并 ZoomExtents（冷启动不走 ShellExecute） */
+  openCadDxfCentered: (filePath: string) => Promise<string | null>;
   /** 用系统默认浏览器打开 http(s) 外链（不走 Electron 内置窗口） */
   openExternalUrl: (
     url: string,

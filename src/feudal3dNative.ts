@@ -11,13 +11,16 @@ export type NativeOperation = {
 export type EvaluatedBody = {positions:number[];indices:number[];volumeMm3:number};
 export type NativeBody = (
   | { type:"extrusion"; name:string; origin:number[]; x:number[]; y:number[]; axis:number[]; depth:number; loops:number[][][]; suppressedLoops?:number[] }
+  | { type:"revolve"; name:string; origin:number[]; x:number[]; axis:number[]; profile:number[][]; segments?:number }
   | { type:"importedBody"; name:string; positions:number[]; indices:number[]; scale:number[] }
 ) & { operations?:NativeOperation[]; evaluated?:EvaluatedBody };
 
 /** Source boundary and evaluated arrays are immutable; copying history must not duplicate them. */
 export function copyNativeBody(body:NativeBody):NativeBody{
   const operations=body.operations?.map(o=>({...o,origin:[...o.origin],axis:[...o.axis],sketchPrim:o.sketchPrim?{...o.sketchPrim}:undefined,profile:o.profile?{x:[...o.profile.x],y:[...o.profile.y],loops:o.profile.loops.map(l=>l.map(p=>[...p]))}:undefined}));
-  return body.type==="extrusion"?{...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],y:[...body.y],suppressedLoops:body.suppressedLoops?.slice(),loops:body.loops.map(l=>l.map(p=>[...p]))}:{...body,operations,scale:[...body.scale]};
+  if(body.type==="extrusion")return {...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],y:[...body.y],suppressedLoops:body.suppressedLoops?.slice(),loops:body.loops.map(l=>l.map(p=>[...p]))};
+  if(body.type==="revolve")return {...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],profile:body.profile.map(p=>[...p])};
+  return {...body,operations,scale:[...body.scale]};
 }
 
 export function decodeMesh(mesh:SourceMesh) {
@@ -94,19 +97,109 @@ export function reconstructBody(mesh:SourceMesh,name:string):NativeBody {
 function surfaceArea(g:THREE.BufferGeometry){const p=g.getAttribute("position"),idx=g.index;let area=0;const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();for(let i=0;i<(idx?.count??p.count);i+=3){a.fromBufferAttribute(p,idx?idx.getX(i):i);b.fromBufferAttribute(p,idx?idx.getX(i+1):i+1);c.fromBufferAttribute(p,idx?idx.getX(i+2):i+2);area+=b.sub(a).cross(c.sub(a)).length()/2;}return area;}
 export function inside(p:number[],loop:number[][]){let yes=false;for(let i=0,j=loop.length-1;i<loop.length;j=i++){const a=loop[i],b=loop[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])yes=!yes;}return yes;}
 
+function latheGeometry(profile:number[][],segments:number){
+  if(profile.length<3)throw new Error("旋转轮廓至少 3 个点");
+  if(!Number.isInteger(segments)||segments<12||segments>512)throw new Error("旋转分段须在 12～512");
+  const pts=profile.map(p=>{
+    if(p.length<2||!Number.isFinite(p[0])||!Number.isFinite(p[1])||p[0]<-1e-9)throw new Error("旋转轮廓须为非负半径与有效轴向坐标");
+    return [Math.max(0,p[0]),p[1]];
+  });
+  const a=pts[0],b=pts[pts.length-1];
+  if(Math.hypot(a[0]-b[0],a[1]-b[1])<1e-8)pts.pop();
+  const n=pts.length;
+  if(n<3)throw new Error("旋转轮廓闭合后点数不足");
+  const positions=new Float32Array(segments*n*3);
+  for(let i=0;i<segments;i++){
+    const phi=(i/segments)*Math.PI*2,c=Math.cos(phi),s=Math.sin(phi);
+    for(let j=0;j<n;j++){const o=(i*n+j)*3;positions[o]=pts[j][0]*c;positions[o+1]=pts[j][1];positions[o+2]=pts[j][0]*s;}
+  }
+  const indices:number[]=[];
+  for(let i=0;i<segments;i++){
+    const i0=i*n,i1=((i+1)%segments)*n;
+    for(let j=0;j<n;j++){
+      const j1=(j+1)%n;if(Math.hypot(pts[j][0]-pts[j1][0],pts[j][1]-pts[j1][1])<1e-10)continue;
+      const p=i0+j,q=i1+j,r=i1+j1,s=i0+j1;
+      indices.push(p,s,q,q,s,r);
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.BufferAttribute(positions,3));
+  g.setIndex(indices);
+  return g;
+}
+
+function signedVolume(g:THREE.BufferGeometry){
+  const p=g.getAttribute("position"),idx=g.index;
+  let v=0;const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+  const n=idx?idx.count:p.count;
+  for(let i=0;i<n;i+=3){
+    const i0=idx?idx.getX(i):i,i1=idx?idx.getX(i+1):i+1,i2=idx?idx.getX(i+2):i+2;
+    a.fromBufferAttribute(p,i0);b.fromBufferAttribute(p,i1);c.fromBufferAttribute(p,i2);
+    v+=a.dot(b.clone().cross(c))/6;
+  }
+  return v;
+}
+
 export function bodyGeometry(body:NativeBody,baseOnly=false):THREE.BufferGeometry{
   if(!baseOnly&&body.evaluated&&body.operations?.length){const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(body.evaluated.positions,3));g.setIndex(body.evaluated.indices);g.computeVertexNormals();return g;}
   if(body.type==="importedBody"){
     if(body.scale.length!==3||body.scale.some(v=>!Number.isFinite(v)||v<=0))throw new Error("实体比例必须是三个正数");
     const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(body.positions,3));g.setIndex(body.indices);g.scale(body.scale[0],body.scale[1],body.scale[2]);g.computeVertexNormals();return g;
   }
+  if(body.type==="revolve"){
+    const x=new THREE.Vector3().fromArray(body.x),axis=new THREE.Vector3().fromArray(body.axis);
+    if(x.lengthSq()<1e-12||axis.lengthSq()<1e-12)throw new Error("旋转轴与径向不能为零");
+    x.normalize();axis.normalize();
+    const z=new THREE.Vector3().crossVectors(x,axis);
+    if(z.lengthSq()<1e-12)throw new Error("旋转径向须垂直于旋转轴");
+    z.normalize();
+    const g=latheGeometry(body.profile,body.segments??96);
+    if(signedVolume(g)<0)reverseIndexWinding(g);
+    const basis=new THREE.Matrix4().makeBasis(x,axis,z);basis.setPosition(new THREE.Vector3().fromArray(body.origin));
+    g.applyMatrix4(basis);g.computeVertexNormals();return g;
+  }
   if(!(body.depth>0)||!Number.isFinite(body.depth))throw new Error("拉伸深度必须大于零");
   const loops=body.loops.filter((_,i)=>!body.suppressedLoops?.includes(i));
   const depths=loops.map((loop,i)=>loops.filter((other,j)=>j!==i&&inside(loop[0],other)).length);
   const shapes:THREE.Shape[]=[];
-  loops.forEach((loop,i)=>{if(depths[i]%2)return;const shape=new THREE.Shape(loop.map(p=>new THREE.Vector2(...p as [number,number])));loops.forEach((hole,j)=>{if(depths[j]===depths[i]+1&&inside(hole[0],loop))shape.holes.push(new THREE.Path(hole.map(p=>new THREE.Vector2(...p as [number,number]))));});shapes.push(shape);});
+  loops.forEach((loop,i)=>{
+    if(depths[i]%2)return;
+    const holes=loops.filter((hole,j)=>depths[j]===depths[i]+1&&inside(hole[0],loop));
+    shapes.push(shapeFromLoops(loop,holes));
+  });
   const g=new THREE.ExtrudeGeometry(shapes,{depth:body.depth,bevelEnabled:false,steps:1});
-  const basis=new THREE.Matrix4().makeBasis(new THREE.Vector3().fromArray(body.x),new THREE.Vector3().fromArray(body.y),new THREE.Vector3().fromArray(body.axis));basis.setPosition(new THREE.Vector3().fromArray(body.origin));g.applyMatrix4(basis);g.computeVertexNormals();return g;
+  const basis=new THREE.Matrix4().makeBasis(new THREE.Vector3().fromArray(body.x),new THREE.Vector3().fromArray(body.y),new THREE.Vector3().fromArray(body.axis));basis.setPosition(new THREE.Vector3().fromArray(body.origin));g.applyMatrix4(basis);
+  if(signedVolume(g)<0)reverseIndexWinding(g);
+  g.computeVertexNormals();return g;
+}
+
+/** Earcut fills same-winding holes into a star; outer must be CCW and holes CW. */
+function shapeFromLoops(outer:number[][],holes:number[][][]):THREE.Shape{
+  const oriented=(loop:number[][],clockwise:boolean)=>{
+    const pts=loop.map(p=>new THREE.Vector2(p[0],p[1]));
+    if(THREE.ShapeUtils.isClockWise(pts)!==clockwise)pts.reverse();
+    return pts;
+  };
+  const shape=new THREE.Shape(oriented(outer,false));
+  for(const hole of holes)shape.holes.push(new THREE.Path(oriented(hole,true)));
+  return shape;
+}
+
+function reverseIndexWinding(g:THREE.BufferGeometry){
+  const idx=g.getIndex();
+  if(idx){
+    const arr=idx.array as {length:number;[n:number]:number};
+    for(let i=0;i<arr.length;i+=3){const t=arr[i];arr[i]=arr[i+1];arr[i+1]=t;}
+    idx.needsUpdate=true;
+    return;
+  }
+  const p=g.getAttribute("position");
+  for(let i=0;i<p.count;i+=3){
+    const x=p.getX(i+1),y=p.getY(i+1),z=p.getZ(i+1);
+    p.setXYZ(i+1,p.getX(i+2),p.getY(i+2),p.getZ(i+2));
+    p.setXYZ(i+2,x,y,z);
+  }
+  p.needsUpdate=true;
 }
 
 /** SW reports world transforms, even for nested children. */

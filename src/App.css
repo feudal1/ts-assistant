@@ -2308,6 +2308,12 @@ html.detached-window-orb #root {
   flex-shrink: 0;
 }
 
+/* Kira 对话页语音开关：开着时描主题色，和旁边普通按钮一眼区分 */
+.chat-voice-toggle.is-on {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+
 .chat-thread {
   flex: 1;
   min-height: 0;

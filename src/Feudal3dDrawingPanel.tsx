@@ -2,11 +2,12 @@ import { useEffect, useState, type CSSProperties } from "react";
 import type { Feudal3dEngine } from "./feudal3dEngine";
 import { buildFeudal3dDrawing, type Feudal3dDrawingDoc } from "./feudal3dDrawing";
 import { appendFeudal3dLog } from "./feudal3dLog";
+import { getFeudal3dProjectFilePath, writeAndOpenFeudal3dDxfs } from "./feudal3dProjectFile";
 import { miniBtnStyle, miniPrimaryBtnStyle } from "./feudal3dPanelStyles";
 
 /**
  * 工程图面板：把当前钣金件/实体按 newdrw 口径出 A4 工程图（四视图 + 下料展开），
- * 浏览器里直接预览 SVG，可下载 SVG/PNG。信息表字段（名称/材质/数量）在此填写。
+ * 浏览器里直接预览 SVG，可下载 SVG/PNG；DXF 写到当前 .f3d.json 同目录并用系统程序打开。
  */
 
 const overlayStyle: CSSProperties = {
@@ -97,6 +98,23 @@ export default function Feudal3dDrawingPanel({ engine, onClose }: { engine: Feud
   const [quantity, setQuantity] = useState(1);
   const [doc, setDoc] = useState<Feudal3dDrawingDoc | null>(null);
   const [error, setError] = useState("");
+  const [dxfDir, setDxfDir] = useState(() => {
+    const p = getFeudal3dProjectFilePath();
+    return p ? p.replace(/[/\\][^/\\]+$/, "") : "";
+  });
+
+  const baseName = (name || "feudal3d").replace(/[\\/:*?"<>|]/g, "_");
+
+  async function exportOpen(result: Feudal3dDrawingDoc, openSheetName?: string) {
+    const files = result.sheets
+      .filter((s) => s.dxf)
+      .map((s) => ({ fileName: `${baseName}-${s.name}.dxf`, content: s.dxf! }));
+    if (!files.length) return;
+    const openName = openSheetName ? `${baseName}-${openSheetName}.dxf` : files[0].fileName;
+    const { dir, paths } = await writeAndOpenFeudal3dDxfs(files, openName, name);
+    setDxfDir(dir);
+    appendFeudal3dLog("ok", "已写出并打开 DXF", `${paths.join("\n")}\n目录 ${dir}`);
+  }
 
   function build() {
     if (!source || !source.meshes.length) {
@@ -125,14 +143,19 @@ export default function Feudal3dDrawingPanel({ engine, onClose }: { engine: Feud
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const baseName = (name || "feudal3d").replace(/[\\/:*?"<>|]/g, "_");
-
   return (
     <div style={overlayStyle} onClick={onClose}>
       <style>{`.f3d-drawing-sheet svg{width:100%;height:auto;display:block;background:#fff;box-shadow:0 2px 10px rgba(15,23,42,.12);border-radius:4px}`}</style>
       <div style={panelStyle} onClick={(e) => e.stopPropagation()}>
         <div style={headerStyle}>
           <span style={{ fontWeight: 700, fontSize: 14 }}>工程图（A4）</span>
+          {dxfDir ? (
+            <span style={{ ...labelStyle, maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={dxfDir}>
+              DXF → {dxfDir}
+            </span>
+          ) : (
+            <span style={labelStyle}>点「打开」才写出 DXF 并启动 AutoCAD</span>
+          )}
           <span style={labelStyle}>名称</span>
           <input style={{ ...inputStyle, width: 150 }} value={name} onChange={(e) => setName(e.target.value)} />
           <span style={labelStyle}>材质</span>
@@ -170,6 +193,28 @@ export default function Feudal3dDrawingPanel({ engine, onClose }: { engine: Feud
               >
                 PNG
               </button>
+              {sheet.dxf && (
+                <>
+                  <button
+                    type="button"
+                    style={miniPrimaryBtnStyle}
+                    title="写到当前 f3d 同一文件夹并用 AutoCAD 打开"
+                    onClick={() => {
+                      if (!doc) return;
+                      void exportOpen(doc, sheet.name).catch((e) => setError(String(e)));
+                    }}
+                  >
+                    打开
+                  </button>
+                  <button
+                    type="button"
+                    style={miniBtnStyle}
+                    onClick={() => download(`${baseName}-${sheet.name}.dxf`, new Blob([sheet.dxf!], { type: "application/dxf" }))}
+                  >
+                    DXF
+                  </button>
+                </>
+              )}
             </span>
           ))}
           <span style={{ flex: 1 }} />

@@ -112,6 +112,29 @@ dotenv.config({ path: path.join(PROJECT_ROOT, ".env") });
 
 const execFileAsync = promisify(execFile);
 
+async function writeGbkFile(filePath, content) {
+  if (process.platform !== "win32") {
+    await fs.writeFile(filePath, content, "utf8");
+    return;
+  }
+  const tmp = `${filePath}.${process.pid}.utf8tmp`;
+  await fs.writeFile(tmp, content, "utf8");
+  const ps = [
+    "$utf8 = New-Object System.Text.UTF8Encoding $false",
+    "$enc = [Text.Encoding]::GetEncoding(936)",
+    `$t = [IO.File]::ReadAllText(${JSON.stringify(tmp)}, $utf8)`,
+    `[IO.File]::WriteAllText(${JSON.stringify(filePath)}, $t, $enc)`,
+  ].join("; ");
+  try {
+    await execFileAsync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], {
+      timeout: 120000,
+      windowsHide: true,
+    });
+  } finally {
+    await fs.unlink(tmp).catch(() => undefined);
+  }
+}
+
 const PORT = Number(process.env.PORT || 8787);
 /** 监听地址；0.0.0.0 表示局域网可访问 chat-proxy */
 const HOST = (process.env.HOST || "0.0.0.0").trim() || "0.0.0.0";
@@ -5157,6 +5180,7 @@ async function completeChatPlain(initialMessages) {
 
 const server = createServer(async (req, res) => {
   if (await handleFeudalExact(req, res)) return;
+  if (await handleKiraAssistant(req, res)) return;
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": ALLOW_ORIGIN,
@@ -5559,9 +5583,9 @@ const server = createServer(async (req, res) => {
       try {
         const raw = await fs.readFile(FEUDAL3D_LAST_JSON, "utf8");
         const document = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
-        json(res, 200, { success: true, document });
+        json(res, 200, { success: true, document, path: FEUDAL3D_LAST_JSON });
       } catch {
-        json(res, 200, { success: false, document: null });
+        json(res, 200, { success: false, document: null, path: FEUDAL3D_LAST_JSON });
       }
       return;
     }
@@ -5576,6 +5600,75 @@ const server = createServer(async (req, res) => {
         await fs.mkdir(FEUDAL3D_VIEW_DIR, { recursive: true });
         await fs.writeFile(FEUDAL3D_LAST_JSON, JSON.stringify(document, null, 2), "utf8");
         json(res, 200, { success: true, path: FEUDAL3D_LAST_JSON });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-export-dxf" && req.method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const projectPath = String(body?.projectPath ?? "").trim() || FEUDAL3D_LAST_JSON;
+        if (!path.isAbsolute(projectPath)) {
+          json(res, 400, { success: false, message: "projectPath 须为绝对路径" });
+          return;
+        }
+        let dir = projectPath;
+        try {
+          const st = await fs.stat(projectPath);
+          dir = st.isDirectory() ? projectPath : path.dirname(projectPath);
+        } catch {
+          dir = /\.(json|dxf)$/i.test(projectPath) ? path.dirname(projectPath) : projectPath;
+        }
+        await fs.mkdir(dir, { recursive: true });
+        const rawFiles = Array.isArray(body?.files) ? body.files : [];
+        const files = [];
+        for (const item of rawFiles) {
+          const fileName = String(item?.fileName ?? item?.name ?? "").trim();
+          const content = String(item?.content ?? "");
+          if (!fileName || /[\\/]/.test(fileName) || !/\.dxf$/i.test(fileName) || fileName.includes("..")) {
+            json(res, 400, { success: false, message: `非法 DXF 文件名：${fileName}` });
+            return;
+          }
+          if (!content) {
+            json(res, 400, { success: false, message: `${fileName} 内容为空` });
+            return;
+          }
+          if (Buffer.byteLength(content, "utf8") > 20 * 1024 * 1024) {
+            json(res, 413, { success: false, message: `${fileName} 过大` });
+            return;
+          }
+          files.push({ fileName, content });
+        }
+        if (!files.length) {
+          json(res, 400, { success: false, message: "缺少 files" });
+          return;
+        }
+        const paths = [];
+        for (const f of files) {
+          const dest = path.join(dir, f.fileName);
+          if (path.resolve(path.dirname(dest)) !== path.resolve(dir)) {
+            json(res, 400, { success: false, message: "写出路径越界" });
+            return;
+          }
+          await writeGbkFile(dest, f.content);
+          paths.push(path.resolve(dest));
+        }
+        const openName = String(body?.open ?? "").trim();
+        const toOpen = path.resolve(openName ? path.join(dir, path.basename(openName)) : paths[0]);
+        if (paths.includes(toOpen)) {
+          if (process.platform === "win32") {
+            const openScript = path.join(REPO_ROOT, ".vscode", "scripts", "open-cad-dxf.ps1");
+            await execFileAsync(
+              "powershell.exe",
+              ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", openScript, "-FilePath", toOpen],
+              { timeout: 90000, windowsHide: true },
+            );
+          } else {
+            await execFileAsync("xdg-open", [toOpen]);
+          }
+        }
+        json(res, 200, { success: true, dir, paths, opened: toOpen });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
       }
@@ -8049,3 +8142,4 @@ server.listen(PORT, HOST, () => {
   );
 });
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
+import { handleKiraAssistant } from "./kiraAssistantControl.mjs";

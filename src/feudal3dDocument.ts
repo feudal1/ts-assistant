@@ -1,10 +1,14 @@
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import type { SheetFlangeSpec } from "./feudal3dSheet";
+import type { SheetHistoryFeature } from './feudal3dSheetFeatures';
 
 /** 上次打开的 Feudal3D 模型（钣金轮廓 + 法兰树），落盘 C:\my_data\feudal3d_last.json */
 export type Feudal3dDocument = {
   v: 1;
   savedAt: number;
   workspace: "solid" | "sheet";
+  /** 当前零件名（装配页反向建模带过来，供「复制零件名」用，可缺省） */
+  partName?: string;
   thickness: number;
   kFactor: number;
   bendAngle: number;
@@ -13,21 +17,14 @@ export type Feudal3dDocument = {
   sheetFlat: boolean;
   dir: 1 | -1;
   sheet: null | {
+    history?: SheetHistoryFeature[];
+    holes?: number[][][];
     contour: number[][];
     plane: { origin: number[]; x: number[]; y: number[]; n: number[] };
     dir: 1 | -1;
     thickness: number;
     kFactor: number;
-    flanges: {
-      id: number;
-      name: string;
-      parentId: number;
-      edgeIndex: number;
-      length: number;
-      angleDeg: number;
-      reverse?: boolean;
-      radius: number;
-    }[];
+    flanges: SheetFlangeSpec[];
   };
 };
 
@@ -76,11 +73,11 @@ export function feudal3dAssemblyOpenApiUrl(): string {
   return `${getChatProxyDefaultOrigin()}/api/feudal3d-assembly-open`;
 }
 
-export async function loadLastFeudal3dDocument(): Promise<Feudal3dDocument | null> {
+export async function loadLastFeudal3dDocument(): Promise<{ doc: Feudal3dDocument; fromServer: boolean } | null> {
   try {
     const res = await fetch(documentApiUrl());
     const data = (await res.json()) as { document?: unknown };
-    if (isFeudal3dDocument(data.document)) return data.document;
+    if (isFeudal3dDocument(data.document)) return { doc: data.document, fromServer: true };
   } catch {
     /* 离线时退回 localStorage */
   }
@@ -88,7 +85,8 @@ export async function loadLastFeudal3dDocument(): Promise<Feudal3dDocument | nul
     const raw = window.localStorage.getItem(FEUDAL3D_LAST_LS_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
-    return isFeudal3dDocument(parsed) ? parsed : null;
+    // localStorage 可能是旧快照：只用于显示，调用方不得回存服务器（否则会覆盖服务端新文档）
+    return isFeudal3dDocument(parsed) ? { doc: parsed, fromServer: false } : null;
   } catch {
     return null;
   }

@@ -27,4 +27,18 @@ const child=worldMatrix([0,1,0,-1,0,0,0,0,1,.5,.3,0,1]);
 const local=parent.clone().invert().multiply(child);
 assert.ok(parent.clone().multiply(local).elements.every((v,i)=>Math.abs(v-child.elements[i])<1e-9));
 assert.throws(()=>reconstructBody({qMm:.001,minMm:[0,0,0],pos:[0,0,0],idx:[0,1,2]},"损坏网格"));
-console.log("PASS: hollow extrusion, depth edit, arbitrary axis, complex boundary preservation, nested transform, corrupt mesh rejection");
+const revolve=bodyGeometry({type:"revolve",name:"管",origin:[0,0,0],x:[1,0,0],axis:[0,1,0],segments:96,profile:[[10,-5],[10,5],[6,5],[6,-5]]});
+let revVol=0;const rp=revolve.getAttribute("position"),ri=revolve.getIndex()!,ra=new THREE.Vector3(),rb=new THREE.Vector3(),rc=new THREE.Vector3();
+for(let i=0;i<ri.count;i+=3){ra.fromBufferAttribute(rp,ri.getX(i));rb.fromBufferAttribute(rp,ri.getX(i+1));rc.fromBufferAttribute(rp,ri.getX(i+2));revVol+=ra.dot(rb.clone().cross(rc))/6;}
+assert.ok(Math.abs(revVol-Math.PI*(100-36)*10)<8,"revolve tube volume");
+revolve.dispose();
+const sameWind=bodyGeometry({type:"extrusion",name:"同向孔",origin:[0,0,0],x:[1,0,0],y:[0,1,0],axis:[0,0,1],depth:10,loops:[[[0,0],[40,0],[40,20],[0,20]],[[10,5],[20,5],[20,15],[10,15]]]});
+let holeVol=0;const hp=sameWind.getAttribute("position"),hi=sameWind.getIndex(),ha=new THREE.Vector3(),hb=new THREE.Vector3(),hc=new THREE.Vector3();
+const hn=hi?hi.count:hp.count;
+for(let i=0;i<hn;i+=3){
+  const i0=hi?hi.getX(i):i,i1=hi?hi.getX(i+1):i+1,i2=hi?hi.getX(i+2):i+2;
+  ha.fromBufferAttribute(hp,i0);hb.fromBufferAttribute(hp,i1);hc.fromBufferAttribute(hp,i2);holeVol+=ha.dot(hb.clone().cross(hc))/6;
+}
+assert.ok(Math.abs(Math.abs(holeVol)-(800-100)*10)<8,"same-winding hole must stay a through-cut");
+sameWind.dispose();
+console.log("PASS: hollow extrusion, depth edit, arbitrary axis, complex boundary preservation, nested transform, corrupt mesh rejection, revolve tube, hole winding");

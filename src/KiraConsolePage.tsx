@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
-import { getElectronApi, openUrlInDefaultBrowser } from "./electronApi";
+import { openUrlInDefaultBrowser } from "./electronApi";
+import { kiraControlAvailable, kiraRestart, kiraStart, kiraWebUiBase } from "./kiraApi";
 import { useKiraProjectPath } from "./kiraSettings";
 import { requestRootTab } from "./rootTabs";
 import KiraProcessLog from "./KiraProcessLog";
-
-const KIRA_BASE = "http://127.0.0.1:5267";
 
 /** 填满 .root-main（flex 列布局）的剩余空间，跟随窗口伸缩 */
 const fillWrapperStyle: CSSProperties = {
@@ -94,12 +93,13 @@ const restartBarStyle: CSSProperties = {
   textAlign: "center",
 };
 
-/** 探测本机 KiraAI 是否在运行（no-cors 请求：连得上就算在线，不关心响应内容） */
+/** 探测 KiraAI 是否在运行（no-cors 请求：连得上就算在线，不关心响应内容）。
+ * 浏览器经 Vite 访问时 KiraAI 与 Vite 同机，基地址用当前主机名。 */
 async function probeKira(): Promise<boolean> {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
-    await fetch(`${KIRA_BASE}/`, { mode: "no-cors", signal: controller.signal });
+    await fetch(`${kiraWebUiBase()}/`, { mode: "no-cors", signal: controller.signal });
     clearTimeout(timer);
     return true;
   } catch {
@@ -141,11 +141,10 @@ export default function KiraConsolePage() {
   }, [kiraRunning, start]);
 
   const startKira = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.kiraStart || !projectPath) return;
+    if (!kiraControlAvailable() || !projectPath) return;
     setStartMessage("正在启动 KiraAI…");
     try {
-      const result = await api.kiraStart({ projectPath });
+      const result = await kiraStart({ projectPath });
       setStartMessage(result.message);
     } catch (err) {
       setStartMessage(`启动失败：${err instanceof Error ? err.message : String(err)}`);
@@ -154,12 +153,11 @@ export default function KiraConsolePage() {
   }, [projectPath, start]);
 
   const restartKira = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.kiraRestart || restarting) return;
+    if (!kiraControlAvailable() || restarting) return;
     setRestarting(true);
     setRestartMessage("正在结束 KiraAI 进程…");
     try {
-      const result = await api.kiraRestart({ projectPath });
+      const result = await kiraRestart({ projectPath });
       if (!result.success) {
         setRestartMessage(result.message);
         setRestarting(false);
@@ -215,7 +213,7 @@ export default function KiraConsolePage() {
           </div>
           <div>启动后本页面会自动加载（每 8 秒自动探测）。进程在后台跑，日志见下方。</div>
           <div style={buttonRowStyle}>
-            {getElectronApi()?.kiraStart ? (
+            {kiraControlAvailable() ? (
               <button type="button" style={primaryButtonStyle} onClick={() => void startKira()}>
                 启动 KiraAI
               </button>
@@ -223,7 +221,7 @@ export default function KiraConsolePage() {
             <button
               type="button"
               style={buttonStyle}
-              onClick={() => openUrlInDefaultBrowser(KIRA_BASE)}
+              onClick={() => openUrlInDefaultBrowser(kiraWebUiBase())}
             >
               在浏览器打开
             </button>
@@ -239,7 +237,7 @@ export default function KiraConsolePage() {
       ) : (
         <div style={fillWrapperStyle}>
           <div style={iframeWrapperStyle}>
-            <iframe key={iframeEpoch} src={KIRA_BASE} title="KiraAI" style={fillElementStyle} />
+            <iframe key={iframeEpoch} src={kiraWebUiBase()} title="KiraAI" style={fillElementStyle} />
             <button
               type="button"
               style={restartButtonStyle}

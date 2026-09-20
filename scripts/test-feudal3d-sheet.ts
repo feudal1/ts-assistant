@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { buildSheetFlatGeometry, buildSheetGeometry, sheetBendAllowance } from "../src/feudal3dSheet.ts";
+import assert from "node:assert/strict";
+import { buildSheetFlatGeometry, buildSheetGeometry, sheetBendAllowance, sheetBendDeduction, sheetFlatLayout, sheetKFactor, sheetOutsideSetback, sheetType4Deduction, sheetUnfoldDeduction } from "../src/feudal3dSheet.ts";
 
 const part = {
   thickness: 2,
@@ -22,6 +23,52 @@ const part = {
   ],
 };
 
+// Hole walls must face into the void for either contour winding and either material direction.
+function signedVolume(g: THREE.BufferGeometry): number {
+  const p = g.getAttribute('position'); let sum = 0;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let i = 0; i < p.count; i += 3) sum += a.fromBufferAttribute(p, i).dot(b.fromBufferAttribute(p, i + 1).cross(c.fromBufferAttribute(p, i + 2))) / 6;
+  return sum;
+}
+for (const clockwise of [false, true]) for (const dir of [1, -1] as const) {
+  const hole = [[-5,-5],[-5,5],[5,5],[5,-5]];
+  const sample = {...part, dir, contour: clockwise ? [...part.contour].reverse() : part.contour, holes: [hole], flanges: []};
+  assert.ok(Math.abs(signedVolume(buildSheetGeometry(sample).geometry) - (80*50-100)*2) < 0.001);
+  assert.ok(Math.abs(signedVolume(buildSheetFlatGeometry(sample)) - (80*50-100)*2) < 0.001);
+}
+
+function capTrianglesInsideCircle(g: THREE.BufferGeometry, r: number) {
+  const p = g.getAttribute("position");
+  let n = 0;
+  for (let i = 0; i < p.count; i += 3) {
+    const z = (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3;
+    if (z > 0.2 && z < 1.8) continue;
+    const x = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3;
+    const y = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3;
+    if (x * x + y * y < r * r) n++;
+  }
+  return n;
+}
+{
+  const circle = Array.from({ length: 96 }, (_, i) => [8 * Math.cos(i * Math.PI / 48), 8 * Math.sin(i * Math.PI / 48)]);
+  const xy = { origin: new THREE.Vector3(), x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), n: new THREE.Vector3(0, 0, 1) };
+  for (const clockwise of [false, true]) {
+    const sample = { ...part, plane: xy, contour: clockwise ? [...part.contour].reverse() : part.contour, holes: [circle], flanges: [] };
+    assert.equal(capTrianglesInsideCircle(buildSheetGeometry(sample).geometry, 5), 0, "circular hole must stay empty");
+  }
+}
+
+// A 13.04-degree lanced tab attaches inside the plate, rather than to its outer edge.
+const tabAngle = 13.04 * Math.PI / 180;
+const tab = {...part.flanges[0], angleDeg: 13.04, parentId: 0, length: 12,
+  attachment: {a:[10,5], b:[10,-5], out:[-1,0]}, contour: [[0,0],[10,0],[10,12],[0,12]]};
+const tabPart = {...part, plane:{origin:new THREE.Vector3(),x:new THREE.Vector3(1,0,0),y:new THREE.Vector3(0,1,0),n:new THREE.Vector3(0,0,1)},dir:-1 as const,flanges:[tab]};
+const tabEdge=buildSheetGeometry(tabPart).edges.find(e=>e.regionId===tab.id && e.edgeIndex===2)!;
+assert.ok(Math.abs(tabEdge.a.x - (10-4*Math.sin(tabAngle)-12*Math.cos(tabAngle)))<1e-8);
+assert.ok(Math.abs(tabEdge.a.z - (-4*(1-Math.cos(tabAngle))-12*Math.sin(tabAngle)))<1e-8);
+assert.ok(buildSheetGeometry(tabPart).edges.some(e=>e.regionId===0 && e.edgeIndex===tab.edgeIndex),'An internal tab must not occupy the outer perimeter');
+console.log('PASS hole winding, internal 13.04-degree attachment and tab tangent coordinates');
+
 const folded = buildSheetGeometry(part);
 const pos = folded.geometry.getAttribute("position");
 if (!pos || pos.count < 24) throw new Error(`折弯网格顶点过少: ${pos?.count}`);
@@ -29,8 +76,27 @@ if (folded.edges.length < 6) throw new Error(`可做法兰边过少: ${folded.ed
 const flat = buildSheetFlatGeometry(part);
 const fp = flat.getAttribute("position");
 if (!fp || fp.count < 24) throw new Error(`展开网格顶点过少: ${fp?.count}`);
-const ba = sheetBendAllowance(90, 2, 2, 0.5);
-if (!(ba > 4 && ba < 5)) throw new Error(`90° R2 t2 K0.5 扣除应约 4.71，实际 ${ba}`);
+assert.equal(sheetKFactor(2), 0.35);
+assert.equal(sheetKFactor(5), 0.35);
+assert.equal(sheetKFactor(5.01), 0.5);
+const baMid = sheetBendAllowance(90, 2, 2, 0.5);
+if (Math.abs(baMid - Math.PI * 1.5) > 1e-9) throw new Error(`显式 K0.5 应为 π/2·(R+T/2)，实际 ${baMid}`);
+assert.equal(sheetType4Deduction(2.75), 4.6);
+assert.equal(sheetType4Deduction(1.4), 2.5);
+const ba = sheetBendAllowance(90, 2, 2);
+const bd = sheetUnfoldDeduction(90, 2, 2);
+assert.equal(bd, 3.4);
+const ossb = sheetOutsideSetback(90, 2, 2);
+assert.ok(Math.abs(ossb - 4) < 1e-9);
+const developed = 30 + ossb - bd;
+assert.ok(Math.abs(signedVolume(flat) - (84 * 50 + 50 * developed) * 2) < 0.05, `Type4 展开体积，实际 ${signedVolume(flat)}`);
+{
+  const { pieces, bends } = sheetFlatLayout(part);
+  const xs = pieces.flat().map(p => p.x);
+  assert.ok(Math.abs(Math.min(...pieces[0].map(p => p.x)) + 40) < 1e-6, "基体应外推 R+T");
+  assert.ok(Math.abs(Math.max(...xs) - (40 + ossb + developed)) < 1e-6);
+  assert.ok(Math.abs(bends[0].a.x - (40 + ossb + bd / 2)) < 1e-6);
+}
 
 // 相邻两边法兰必须在共同角点留出板厚级释放量，不能仍以完整边宽互相穿透。
 const adjacent = buildSheetGeometry({
@@ -48,7 +114,28 @@ for (let i = 0; i < ap.count; i++) {
   if (new THREE.Vector3(ap.getX(i), ap.getY(i), ap.getZ(i)).distanceTo(corner) < 1e-4) cornerHits++;
 }
 if (cornerHits > 12) throw new Error(`相邻法兰角部仍有过多重合顶点: ${cornerHits}`);
-console.log(`ok vertices=${pos.count} edges=${folded.edges.length} ba=${ba.toFixed(3)}`);
+console.log(`ok vertices=${pos.count} edges=${folded.edges.length} type4Developed=${developed.toFixed(3)}`);
+
+{
+  const support = {
+    ...part,
+    thickness: 2.75,
+    contour: [
+      new THREE.Vector2(-525, 40.25), new THREE.Vector2(525, 40.25),
+      new THREE.Vector2(525, -40.25), new THREE.Vector2(-525, -40.25),
+    ],
+    flanges: [
+      { id: 2, name: "f1", parentId: 0, edgeIndex: 0, length: 30.5, angleDeg: 90, radius: 2, reverse: true, outerLength: 40 },
+      { id: 3, name: "f2", parentId: 0, edgeIndex: 2, length: 30.5, angleDeg: 90, radius: 2, reverse: true, outerLength: 40 },
+      { id: 4, name: "f3", parentId: 2, edgeIndex: 2, length: 2, angleDeg: 180, radius: 2, outerLength: 15 },
+      { id: 5, name: "f4", parentId: 3, edgeIndex: 2, length: 2, angleDeg: 180, radius: 2, outerLength: 15 },
+    ],
+  };
+  const ys = sheetFlatLayout(support).pieces.flat().map(p => p.y);
+  const h = Math.max(...ys) - Math.min(...ys);
+  assert.ok(Math.abs(h - 181.6) < 0.05, `支撑架 Type4 展开宽应 181.6，实际 ${h}`);
+  console.log(`PASS 支撑架 Type4 展开宽 ${h.toFixed(2)}`);
+}
 
 // 验证实际输出网格：所有折弯点必须落在同心 R / R+t 圆柱上。
 for (const dir of [1, -1] as const) {
