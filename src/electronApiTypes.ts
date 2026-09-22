@@ -669,6 +669,8 @@ export interface ElectronApi {
   /** Base64 编码的文件内容（不含 data: 前缀） */
   writeBinaryFile: (filePath: string, base64Content: string) => Promise<void>;
   pathExists: (filePath: string) => Promise<boolean>;
+  /** 文件 mtime/size 快照（.f3d.json 保存前 CAS）；不存在时 exists=false */
+  statFile: (filePath: string) => Promise<{ exists: boolean; mtimeMs: number; size: number }>;
   readdir: (
     dirPath: string,
     options?: { extension?: string; withFileTypes?: boolean },
@@ -708,6 +710,8 @@ export interface ElectronApi {
   getComputerName: () => Promise<string>;
   /** 重新启动 Electron，加载新的主进程、预加载脚本和前端资源。 */
   relaunchApp: () => Promise<void>;
+  /** 查询 GLM / Cursor / GPT 套餐、日、周余量（本机登录态，不回传密钥） */
+  queryPlanQuotas: () => Promise<import("./planQuotaTypes").PlanQuotaResponse>;
   /** KiraAI 自动登录：读本机访问令牌换 WebUI JWT */
   kiraAutoLogin: () => Promise<{ jwt?: string; error?: string }>;
   /** 后台无窗口启动 KiraAI（venv python main.py --disable-webui-auth）；日志写入项目 data/kira_assistant.log */

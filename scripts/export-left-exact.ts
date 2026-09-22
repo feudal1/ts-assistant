@@ -1,0 +1,15 @@
+import { writeFileSync, existsSync, unlinkSync } from 'node:fs';
+import { pipeRequest } from './sw-ai/pipeBridge.js';
+const name = '左滚筒支撑架1050';
+const bs = String.fromCharCode(92);
+const partPath = ['C:', '工作', '流水线全部打包', '流水线全部打包', `${name}.SLDPRT`].join('/').split('/').join(bs);
+const stepPath = ['C:', 'code', 'code', '_tmp_sw_test', 'sheet-probe', 'left-support-exact.step'].join('/');
+console.log({ partPath, exists: existsSync(partPath.replaceAll(bs, '/')) });
+const open = await pipeRequest({ action: 'open_document', documentPath: partPath });
+console.log('open:', JSON.stringify(open).slice(0, 300));
+if (existsSync(stepPath)) unlinkSync(stepPath);
+const r = await pipeRequest({ action: 'export_feudal3d_exact_part', documentPath: partPath, destinationPath: stepPath });
+writeFileSync('../_tmp_sw_test/sheet-probe/left-support-exact.json', JSON.stringify(r, null, 2));
+console.log('success:', r.success, 'msg:', String(r.message).slice(0, 200));
+const d: any = r.data || {};
+console.log('volume:', d.volumeMm3 ?? d.bodyVolumes ?? d.volume, 'features:', (d.features || d.featureTree || []).length, 'step:', d.stepPath ?? d.destinationPath);

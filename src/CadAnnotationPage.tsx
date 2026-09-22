@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readAppCache, writeAppCache, removeAppCache } from "./appLocalCache";
+import { onDocChanged } from "./docBus";
+import { mergeWriteIdList, setListBaseline } from "./sharedListWrite";
 import {
   describeCadBridgeTarget,
   isCadBridgeAvailable,
@@ -1324,6 +1326,7 @@ export default function CadAnnotationPage() {
   const [lastResult, setLastResult] = useState<CadCommandBridgeResult | null>(null);
 
   const patternsRef = useRef<StoredPattern[]>([]);
+  const skipCadWrite = useRef(false);
   useEffect(() => {
     patternsRef.current = patterns;
   }, [patterns]);
@@ -1424,7 +1427,54 @@ export default function CadAnnotationPage() {
   }, []);
 
   useEffect(() => {
-    void writeAppCache(CACHE_KEY, JSON.stringify({ patterns, legacy }));
+    return onDocChanged((id) => {
+      if (id !== CACHE_KEY) return;
+      void readAppCache(CACHE_KEY).then((raw) => {
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw) as { patterns?: unknown };
+          const next = normalizeStoredPatterns(parsed.patterns);
+          setListBaseline(CACHE_KEY, next.map((p) => ({ ...p, id: p.signature })));
+          skipCadWrite.current = true;
+          setPatterns(next);
+        } catch {
+          /* 忽略 */
+        }
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    if (skipCadWrite.current) {
+      skipCadWrite.current = false;
+      return;
+    }
+    void mergeWriteIdList({
+      docId: CACHE_KEY,
+      local: patterns.map((p) => ({ ...p, id: p.signature })),
+      read: async () => {
+        const raw = await readAppCache(CACHE_KEY);
+        if (!raw) return [];
+        try {
+          const parsed = JSON.parse(raw) as { patterns?: { signature?: string }[] };
+          return (parsed.patterns ?? [])
+            .filter((p) => typeof p.signature === "string" && p.signature)
+            .map((p) => ({ ...p, id: p.signature as string }));
+        } catch {
+          return [];
+        }
+      },
+      write: async (merged) => {
+        const cleaned = merged.map(({ id: _id, ...rest }) => rest);
+        await writeAppCache(CACHE_KEY, JSON.stringify({ patterns: cleaned, legacy }));
+      },
+    }).then((merged) => {
+      const cleaned = merged.map(({ id: _id, ...rest }) => rest);
+      if (JSON.stringify(cleaned) !== JSON.stringify(patterns)) {
+        skipCadWrite.current = true;
+        setPatterns(cleaned as StoredPattern[]);
+      }
+    });
   }, [patterns, legacy]);
 
   const matchTolerance = useMemo(() => Math.max(0, Number(tolerance) || 0.2), [tolerance]);

@@ -1,4 +1,7 @@
 import { readAppCache, writeAppCache } from "./appLocalCache";
+import { mergeChatMessageLists } from "./docMerge";
+import { notifyDocChanged } from "./docBus";
+import { withWebLock } from "./webLock";
 import { getChatArtifactDownloadUrl, getChatProxyOrigin } from "./chatProxyUrl";
 import { getElectronApi } from "./electronApi";
 
@@ -283,7 +286,12 @@ export async function loadChatMessagesFromCache(): Promise<ChatMessage[]> {
 }
 
 export async function saveChatMessagesToCache(messages: ChatMessage[]): Promise<void> {
-  await writeAppCache(AI_CHAT_STORAGE_KEY, JSON.stringify(messages));
+  await withWebLock(`doc:${AI_CHAT_STORAGE_KEY}`, async () => {
+    const remote = await loadChatMessagesFromCache();
+    const merged = mergeChatMessageLists(remote, messages);
+    await writeAppCache(AI_CHAT_STORAGE_KEY, JSON.stringify(merged));
+    notifyDocChanged(AI_CHAT_STORAGE_KEY);
+  });
 }
 
 export type SwChatLinePrefix = "[SolidWorks 插件]";

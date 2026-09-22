@@ -98,7 +98,7 @@ assert.ok(Math.abs(signedVolume(flat) - (84 * 50 + 50 * developed) * 2) < 0.05, 
   assert.ok(Math.abs(bends[0].a.x - (40 + ossb + bd / 2)) < 1e-6);
 }
 
-// 相邻两边法兰必须在共同角点留出板厚级释放量，不能仍以完整边宽互相穿透。
+// 相邻两边法兰：长边贴到角点，短边退让板厚（长边包短边）。
 const adjacent = buildSheetGeometry({
   ...part,
   flanges: [
@@ -107,14 +107,18 @@ const adjacent = buildSheetGeometry({
   ],
 });
 const ap = adjacent.geometry.getAttribute("position");
+const rid = adjacent.geometry.getAttribute("sheetRegion");
 if (!ap || ap.count <= pos.count) throw new Error("相邻法兰几何未生成");
-const corner = new THREE.Vector3(40, 0, -25);
-let cornerHits = 0;
+let longAtCorner = 0;
+let shortPastRelief = 0;
 for (let i = 0; i < ap.count; i++) {
-  if (new THREE.Vector3(ap.getX(i), ap.getY(i), ap.getZ(i)).distanceTo(corner) < 1e-4) cornerHits++;
+  const x = ap.getX(i), y = ap.getY(i), z = ap.getZ(i), id = rid.getX(i);
+  if (id === 3 && y > 8 && x > 39.5 && z < -24.9) longAtCorner++;
+  if (id === 2 && y > 8 && x > 39.5 && z < -23.05) shortPastRelief++;
 }
-if (cornerHits > 12) throw new Error(`相邻法兰角部仍有过多重合顶点: ${cornerHits}`);
-console.log(`ok vertices=${pos.count} edges=${folded.edges.length} type4Developed=${developed.toFixed(3)}`);
+if (longAtCorner < 1) throw new Error("长边法兰未贴到角点");
+if (shortPastRelief > 0) throw new Error(`短边法兰未按板厚退让: hits=${shortPastRelief}`);
+console.log(`ok vertices=${pos.count} edges=${folded.edges.length} type4Developed=${developed.toFixed(3)} wrap long=${longAtCorner}`);
 
 {
   const support = {

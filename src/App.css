@@ -4110,6 +4110,256 @@ body.graph-image-modal-open .root-main {
   flex-direction: column;
 }
 
+/* —— 主页顶部：周几 + 订阅套餐卡片 —— */
+.plan-weekday-card {
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  padding: 12px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.plan-weekday-clock {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 96px;
+  padding-right: 16px;
+  border-right: 1px solid #e5e6eb;
+}
+
+.plan-weekday-week {
+  font-size: 26px;
+  font-weight: 700;
+  color: #165dff;
+  line-height: 1.1;
+}
+
+.plan-weekday-date {
+  font-size: 13px;
+  color: #4e5969;
+}
+
+.plan-weekday-time {
+  font-size: 12px;
+  color: #86909c;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-weekday-subs {
+  display: flex;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.plan-weekday-sub {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.plan-weekday-sub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.plan-weekday-sub-name {
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.plan-weekday-sub-status {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.plan-weekday-sub-status--muted { color: #86909c; }
+.plan-weekday-sub-status--ok { color: #00b42a; }
+.plan-weekday-sub-status--warn { color: #ff7d00; }
+.plan-weekday-sub-status--bad { color: #f53f3f; }
+
+.plan-weekday-plan-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.plan-weekday-plan-input:focus {
+  outline: none;
+  border-color: #165dff;
+}
+
+.plan-weekday-sub-date-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plan-weekday-sub-date-row input[type="date"] {
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 12px;
+  color: #4e5969;
+  min-width: 0;
+}
+.plan-weekday-sub-date-row input[type="date"]:focus {
+  outline: none;
+  border-color: #165dff;
+}
+
+.plan-weekday-renew-label {
+  font-size: 12px;
+  color: #4e5969;
+  white-space: nowrap;
+}
+
+/* —— 日余量 / 周余量 —— */
+.plan-weekday-quota-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plan-weekday-quota {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plan-weekday-quota > span {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  color: #4e5969;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.15;
+}
+
+.plan-weekday-quota > span em {
+  font-style: normal;
+  font-size: 10px;
+  color: #86909c;
+}
+
+.plan-quota-page {
+  padding: 16px;
+  overflow: auto;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.plan-quota-page-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.plan-quota-page-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.plan-quota-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.plan-weekday-query {
+  margin-top: 0;
+  border: none;
+  border-radius: 6px;
+  background: #165dff;
+  color: #fff;
+  font-size: 12px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.plan-weekday-query:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.plan-weekday-query-error {
+  font-size: 12px;
+  color: #f53f3f;
+}
+
+@media (max-width: 767px) {
+  .plan-quota-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.plan-weekday-quota-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.plan-weekday-quota-input:focus {
+  outline: none;
+  border-color: #165dff;
+}
+.plan-weekday-quota-input--zero {
+  color: #f53f3f;
+  border-color: #f53f3f;
+}
+
+.plan-weekday-quota-updated {
+  font-size: 11px;
+  color: #86909c;
+}
+
+@media (max-width: 767px) {
+  .plan-weekday-card {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .plan-weekday-clock {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 10px;
+    padding-right: 0;
+    padding-bottom: 8px;
+    border-right: none;
+    border-bottom: 1px solid #e5e6eb;
+  }
+  .plan-weekday-week {
+    font-size: 20px;
+  }
+  .plan-weekday-subs {
+    flex-direction: column;
+  }
+}
+
 .todo-list-panel {
   background: #fff;
   border-radius: 8px;

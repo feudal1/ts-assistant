@@ -5,7 +5,8 @@ import { createReadStream, existsSync, promises as fs, readFileSync, statSync, w
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { casWrite } from "./revStore.mjs";
 import dotenv from "dotenv";
 import { XMLParser } from "fast-xml-parser";
 import { buildHttpUrls, listLanIpv4Addresses } from "./lanAddresses.mjs";
@@ -1247,6 +1248,63 @@ async function lookupEcdictEntry(rawWord) {
     }
   }
   return null;
+}
+
+function stripBom(raw) {
+  return raw && raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+}
+
+async function readJsonFileOrNull(filePath) {
+  try {
+    const raw = await fs.readFile(filePath, "utf8");
+    const text = stripBom(raw);
+    if (!text.trim()) return null;
+    return JSON.parse(text);
+  } catch (err) {
+    if (err && typeof err === "object" && err.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+/** 同目录临时文件 + rename，避免读到半截 JSON */
+async function writeJsonAtomic(filePath, value) {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  await fs.rename(tmp, filePath);
+}
+
+function attachRev(parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return parsed;
+  const n = Number(parsed.rev);
+  parsed.rev = Number.isFinite(n) ? n : 0;
+  return parsed;
+}
+
+/**
+ * 项目文件 PUT。body.baseRev 不匹配 → 409 {reason:"stale", current}；
+ * 未带 baseRev 时放行（旧客户端 / 外部脚本）。写入的 rev = 当前 + 1。
+ */
+async function casPutJson(filePath, body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { status: 400, payload: { ok: false, reason: "invalid" } };
+  }
+  const baseRev = body.baseRev;
+  const stored = { ...body };
+  delete stored.baseRev;
+  const result = await casWrite(filePath, baseRev, async (currentRev) => {
+    const rev = currentRev + 1;
+    await writeJsonAtomic(filePath, { ...stored, rev });
+    return { rev };
+  });
+  if (!result.ok) {
+    const current = await readJsonFileOrNull(filePath);
+    return {
+      status: 409,
+      payload: { ok: false, reason: "stale", rev: result.currentRev, current },
+    };
+  }
+  return { status: 200, payload: { ok: true, rev: result.rev, path: filePath } };
 }
 
 function json(res, statusCode, body) {
@@ -3936,11 +3994,13 @@ async function readChatHistoryPayloadFromDisk() {
 
 async function writeChatHistoryPayloadToDisk(payload) {
   await ensureChatHistoryDir();
-  await fs.writeFile(
-    CHAT_HISTORY_FILE_PATH,
-    `${JSON.stringify(payload, null, 2)}\n`,
-    "utf8",
-  );
+  const result = await casWrite(CHAT_HISTORY_FILE_PATH, undefined, async (currentRev) => {
+    const rev = currentRev + 1;
+    await writeJsonAtomic(CHAT_HISTORY_FILE_PATH, { ...payload, rev });
+    return { rev };
+  });
+  if (!result.ok) throw new Error("chat history cas failed");
+  return result.rev;
 }
 
 function summarizeChatMessageForTool(m) {
@@ -3991,26 +4051,33 @@ async function chatHistoryDeleteToolExec(argsRaw) {
       removedIds: [],
     };
   }
-  const payload = await readChatHistoryPayloadFromDisk();
-  const existingIds = new Set(
-    payload.messages
-      .map((m) => (typeof m.id === "string" ? m.id : ""))
-      .filter(Boolean),
-  );
-  const idSet = new Set(messageIds);
   const removedIds = [];
   const kept = [];
-  for (const m of payload.messages) {
-    const mid = typeof m.id === "string" ? m.id : "";
-    if (mid && idSet.has(mid)) {
-      removedIds.push(mid);
-    } else {
-      kept.push(m);
+  let existingIds = new Set();
+  await casWrite(CHAT_HISTORY_FILE_PATH, undefined, async (currentRev) => {
+    const payload = await readChatHistoryPayloadFromDisk();
+    existingIds = new Set(
+      payload.messages
+        .map((m) => (typeof m.id === "string" ? m.id : ""))
+        .filter(Boolean),
+    );
+    const idSet = new Set(messageIds);
+    removedIds.length = 0;
+    kept.length = 0;
+    for (const m of payload.messages) {
+      const mid = typeof m.id === "string" ? m.id : "";
+      if (mid && idSet.has(mid)) removedIds.push(mid);
+      else kept.push(m);
     }
-  }
-  payload.messages = kept;
-  payload.updatedAt = Date.now();
-  await writeChatHistoryPayloadToDisk(payload);
+    const rev = currentRev + 1;
+    await writeJsonAtomic(CHAT_HISTORY_FILE_PATH, {
+      ...payload,
+      messages: kept,
+      updatedAt: Date.now(),
+      rev,
+    });
+    return { rev };
+  });
   const notFoundIds = messageIds.filter((id) => !existingIds.has(id));
   return {
     toolContent: JSON.stringify({
@@ -5581,25 +5648,47 @@ const server = createServer(async (req, res) => {
     const feudal3dPath = feudal3dUrl.pathname.replace(/\/+$/, "") || "/";
     if (feudal3dPath === "/api/feudal3d-document" && req.method === "GET") {
       try {
-        const raw = await fs.readFile(FEUDAL3D_LAST_JSON, "utf8");
-        const document = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
-        json(res, 200, { success: true, document, path: FEUDAL3D_LAST_JSON });
+        const document = attachRev(await readJsonFileOrNull(FEUDAL3D_LAST_JSON));
+        const rev = document && Number.isFinite(document.rev) ? document.rev : 0;
+        json(res, 200, {
+          success: Boolean(document),
+          document,
+          rev,
+          path: FEUDAL3D_LAST_JSON,
+        });
       } catch {
-        json(res, 200, { success: false, document: null, path: FEUDAL3D_LAST_JSON });
+        json(res, 200, { success: false, document: null, rev: 0, path: FEUDAL3D_LAST_JSON });
       }
       return;
     }
     if (feudal3dPath === "/api/feudal3d-document" && req.method === "PUT") {
       try {
         const body = await readJsonBody(req);
+        const baseRev = body?.baseRev;
         const document = body?.document ?? body;
-        if (!document || typeof document !== "object") {
+        if (!document || typeof document !== "object" || Array.isArray(document)) {
           json(res, 400, { success: false, message: "缺少 document" });
           return;
         }
-        await fs.mkdir(FEUDAL3D_VIEW_DIR, { recursive: true });
-        await fs.writeFile(FEUDAL3D_LAST_JSON, JSON.stringify(document, null, 2), "utf8");
-        json(res, 200, { success: true, path: FEUDAL3D_LAST_JSON });
+        const stored = { ...document };
+        delete stored.baseRev;
+        const result = await casWrite(FEUDAL3D_LAST_JSON, baseRev, async (currentRev) => {
+          const rev = currentRev + 1;
+          await writeJsonAtomic(FEUDAL3D_LAST_JSON, { ...stored, rev });
+          return { rev };
+        });
+        if (!result.ok) {
+          const current = await readJsonFileOrNull(FEUDAL3D_LAST_JSON);
+          json(res, 409, {
+            success: false,
+            reason: "stale",
+            rev: result.currentRev,
+            current,
+            document: current,
+          });
+          return;
+        }
+        json(res, 200, { success: true, rev: result.rev, path: FEUDAL3D_LAST_JSON });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
       }
@@ -5682,18 +5771,38 @@ const server = createServer(async (req, res) => {
           json(res, 400, { success: false, message: "缺少 format=feudal3d-assembly-2 的项目快照" });
           return;
         }
-        feudal3dOpenRequest = { snapshot, requestedAt: Date.now() };
-        json(res, 200, { success: true });
+        const requestId =
+          typeof body.requestId === "string" && body.requestId.trim()
+            ? body.requestId.trim()
+            : randomUUID();
+        feudal3dOpenRequest = { snapshot, requestedAt: Date.now(), requestId };
+        json(res, 200, { success: true, requestId });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
       }
       return;
     }
+    if (feudal3dPath === "/api/feudal3d-assembly-open" && req.method === "DELETE") {
+      const requestId = feudal3dUrl.searchParams.get("requestId");
+      if (feudal3dOpenRequest && (!requestId || feudal3dOpenRequest.requestId === requestId)) {
+        feudal3dOpenRequest = null;
+      }
+      json(res, 200, { success: true });
+      return;
+    }
     if (feudal3dPath === "/api/feudal3d-assembly-open" && req.method === "GET") {
-      const request = feudal3dOpenRequest;
-      feudal3dOpenRequest = null;
-      json(res, 200, request
-        ? { success: true, command: "openAssemblyProject", snapshot: request.snapshot, requestedAt: request.requestedAt }
+      if (feudal3dOpenRequest && Date.now() - feudal3dOpenRequest.requestedAt > 60_000) {
+        feudal3dOpenRequest = null;
+      }
+      const live = feudal3dOpenRequest;
+      json(res, 200, live
+        ? {
+            success: true,
+            command: "openAssemblyProject",
+            snapshot: live.snapshot,
+            requestedAt: live.requestedAt,
+            requestId: live.requestId,
+          }
         : { success: true, empty: true });
       return;
     }
@@ -6019,20 +6128,16 @@ const server = createServer(async (req, res) => {
 
   if (req.method === "GET" && req.url === "/api/graph") {
     try {
-      const content = await fs.readFile(GRAPH_FILE_PATH, "utf8");
-      const parsed = content ? JSON.parse(content) : {};
+      const parsed = attachRev((await readJsonFileOrNull(GRAPH_FILE_PATH)) ?? {
+        version: 1,
+        updatedAt: Date.now(),
+        activeCanvasId: "",
+        selectedId: null,
+        canvases: [],
+        rev: 0,
+      });
       json(res, 200, parsed);
     } catch (err) {
-      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
-        json(res, 200, {
-          version: 1,
-          updatedAt: Date.now(),
-          activeCanvasId: "",
-          selectedId: null,
-          canvases: [],
-        });
-        return;
-      }
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
     return;
@@ -6042,12 +6147,8 @@ const server = createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       await ensureGraphDir();
-      await fs.writeFile(
-        GRAPH_FILE_PATH,
-        `${JSON.stringify(body, null, 2)}\n`,
-        "utf8",
-      );
-      json(res, 200, { ok: true, path: GRAPH_FILE_PATH });
+      const result = await casPutJson(GRAPH_FILE_PATH, body);
+      json(res, result.status, result.payload);
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
@@ -6056,18 +6157,14 @@ const server = createServer(async (req, res) => {
 
   if (req.method === "GET" && req.url === "/api/todo") {
     try {
-      const content = await fs.readFile(TODO_FILE_PATH, "utf8");
-      const parsed = content ? JSON.parse(content) : {};
+      const parsed = attachRev((await readJsonFileOrNull(TODO_FILE_PATH)) ?? {
+        version: 1,
+        updatedAt: Date.now(),
+        tasks: [],
+        rev: 0,
+      });
       json(res, 200, parsed);
     } catch (err) {
-      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
-        json(res, 200, {
-          version: 1,
-          updatedAt: Date.now(),
-          tasks: [],
-        });
-        return;
-      }
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
     return;
@@ -6077,12 +6174,8 @@ const server = createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       await ensureTodoDir();
-      await fs.writeFile(
-        TODO_FILE_PATH,
-        `${JSON.stringify(body, null, 2)}\n`,
-        "utf8",
-      );
-      json(res, 200, { ok: true, path: TODO_FILE_PATH });
+      const result = await casPutJson(TODO_FILE_PATH, body);
+      json(res, result.status, result.payload);
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
@@ -6091,18 +6184,14 @@ const server = createServer(async (req, res) => {
 
   if (req.method === "GET" && req.url === "/api/extra-part-list") {
     try {
-      const content = await fs.readFile(EXTRA_PART_LIST_FILE_PATH, "utf8");
-      const parsed = content ? JSON.parse(content) : {};
+      const parsed = attachRev((await readJsonFileOrNull(EXTRA_PART_LIST_FILE_PATH)) ?? {
+        version: 1,
+        updatedAt: Date.now(),
+        items: [],
+        rev: 0,
+      });
       json(res, 200, parsed);
     } catch (err) {
-      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
-        json(res, 200, {
-          version: 1,
-          updatedAt: Date.now(),
-          items: [],
-        });
-        return;
-      }
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
     return;
@@ -6112,12 +6201,8 @@ const server = createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       await ensureExtraPartListDir();
-      await fs.writeFile(
-        EXTRA_PART_LIST_FILE_PATH,
-        `${JSON.stringify(body, null, 2)}\n`,
-        "utf8",
-      );
-      json(res, 200, { ok: true, path: EXTRA_PART_LIST_FILE_PATH });
+      const result = await casPutJson(EXTRA_PART_LIST_FILE_PATH, body);
+      json(res, result.status, result.payload);
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
@@ -6126,18 +6211,14 @@ const server = createServer(async (req, res) => {
 
   if (req.method === "GET" && req.url === "/api/chat-history") {
     try {
-      const content = await fs.readFile(CHAT_HISTORY_FILE_PATH, "utf8");
-      const parsed = content ? JSON.parse(content) : {};
+      const parsed = attachRev((await readJsonFileOrNull(CHAT_HISTORY_FILE_PATH)) ?? {
+        version: 1,
+        updatedAt: Date.now(),
+        messages: [],
+        rev: 0,
+      });
       json(res, 200, parsed);
     } catch (err) {
-      if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
-        json(res, 200, {
-          version: 1,
-          updatedAt: Date.now(),
-          messages: [],
-        });
-        return;
-      }
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
     return;
@@ -6147,12 +6228,8 @@ const server = createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       await ensureChatHistoryDir();
-      await fs.writeFile(
-        CHAT_HISTORY_FILE_PATH,
-        `${JSON.stringify(body, null, 2)}\n`,
-        "utf8",
-      );
-      json(res, 200, { ok: true, path: CHAT_HISTORY_FILE_PATH });
+      const result = await casPutJson(CHAT_HISTORY_FILE_PATH, body);
+      json(res, result.status, result.payload);
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
@@ -6378,6 +6455,19 @@ const server = createServer(async (req, res) => {
   }
 
   const pathname = String(req.url || "").split(/[?#]/)[0];
+
+  if (req.method === "GET" && pathname === "/api/plan-quota") {
+    try {
+      const { queryPlanQuotas } = await import("./planQuota.mjs");
+      json(res, 200, await queryPlanQuotas());
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
 
   // ----------------------- 「电脑状态」fleet -------------------------------
   // 心跳：客户端登记本机状态并顺路取走远程命令；回报结果可捎在同一路径。
@@ -7779,12 +7869,19 @@ const server = createServer(async (req, res) => {
       }
       await fs.rename(oldAbs, newAbs);
       try {
-        const raw = await fs.readFile(GRAPH_FILE_PATH, "utf8");
-        const payload = raw ? JSON.parse(raw) : {};
-        remapAssetIdInGraphPayload(payload, id, newId);
-        payload.updatedAt = Date.now();
-        await ensureGraphDir();
-        await fs.writeFile(GRAPH_FILE_PATH, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+        await casWrite(GRAPH_FILE_PATH, undefined, async (currentRev) => {
+          const payload = await readJsonFileOrNull(GRAPH_FILE_PATH);
+          if (!payload) {
+            const missing = new Error("ENOENT");
+            missing.code = "ENOENT";
+            throw missing;
+          }
+          remapAssetIdInGraphPayload(payload, id, newId);
+          payload.updatedAt = Date.now();
+          payload.rev = currentRev + 1;
+          await writeJsonAtomic(GRAPH_FILE_PATH, payload);
+          return { rev: payload.rev };
+        });
       } catch (graphErr) {
         if (graphErr && typeof graphErr === "object" && "code" in graphErr && graphErr.code === "ENOENT") {
           // 尚无 graph-cache.json，忽略
@@ -7824,14 +7921,15 @@ const server = createServer(async (req, res) => {
         throw unlinkErr;
       }
       try {
-        const raw = await fs.readFile(GRAPH_FILE_PATH, "utf8");
-        if (raw) {
-          const payload = JSON.parse(raw);
+        await casWrite(GRAPH_FILE_PATH, undefined, async (currentRev) => {
+          const payload = await readJsonFileOrNull(GRAPH_FILE_PATH);
+          if (!payload) return { rev: currentRev };
           stripAssetFromGraphPayload(payload, id);
           payload.updatedAt = Date.now();
-          await ensureGraphDir();
-          await fs.writeFile(GRAPH_FILE_PATH, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-        }
+          payload.rev = currentRev + 1;
+          await writeJsonAtomic(GRAPH_FILE_PATH, payload);
+          return { rev: payload.rev };
+        });
       } catch (graphErr) {
         if (
           !(graphErr && typeof graphErr === "object" && "code" in graphErr && graphErr.code === "ENOENT")

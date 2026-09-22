@@ -524,6 +524,81 @@ async function ensureParentDir(filePath: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
 }
 
+/** 跨进程文件锁：wx 创建锁文件，5s 陈锁接管；同进程内另用队列串行 */
+const fileLockQueues = new Map<string, Promise<unknown>>();
+const FILE_LOCK_STALE_MS = 5000;
+const FILE_LOCK_RETRY_MS = 25;
+const FILE_LOCK_TIMEOUT_MS = 5000;
+
+async function acquireLockFile(lockPath: string): Promise<void> {
+  const deadline = Date.now() + FILE_LOCK_TIMEOUT_MS;
+  await ensureParentDir(lockPath);
+  for (;;) {
+    try {
+      const handle = await fs.open(lockPath, "wx");
+      await handle.writeFile(String(process.pid), "utf8");
+      await handle.close();
+      return;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      try {
+        const st = await fs.stat(lockPath);
+        if (Date.now() - st.mtimeMs > FILE_LOCK_STALE_MS) {
+          await fs.unlink(lockPath).catch(() => undefined);
+          continue;
+        }
+      } catch {
+        continue; // 锁刚好被释放
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`获取文件锁超时：${lockPath}`);
+      }
+      await new Promise((r) => setTimeout(r, FILE_LOCK_RETRY_MS));
+    }
+  }
+}
+
+/** 临界区：同路径跨进程串行（同进程内也经同一队列） */
+async function withFileLock<T>(targetPath: string, fn: () => Promise<T>): Promise<T> {
+  const key = path.resolve(targetPath);
+  const lockPath = `${key}.lock`;
+  const prev = fileLockQueues.get(key) ?? Promise.resolve();
+  const run = prev.then(
+    async () => {
+      await acquireLockFile(lockPath);
+      try {
+        return await fn();
+      } finally {
+        await fs.unlink(lockPath).catch(() => undefined);
+      }
+    },
+    async () => {
+      await acquireLockFile(lockPath);
+      try {
+        return await fn();
+      } finally {
+        await fs.unlink(lockPath).catch(() => undefined);
+      }
+    },
+  );
+  fileLockQueues.set(
+    key,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return run;
+}
+
+/** 原子写：同目录 tmp + rename，避免多进程读到半截文件 */
+async function writeFileAtomic(filePath: string, content: string | Buffer): Promise<void> {
+  await ensureParentDir(filePath);
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmp, content);
+  await fs.rename(tmp, filePath);
+}
+
 /** Windows 代码页写文本（936=GBK）。DXF 中文须 GBK，UTF-8 会被 AutoCAD 读成乱码或崩。 */
 async function writeWin32CodepageFile(filePath: string, content: string, codepage: number): Promise<void> {
   if (process.platform !== "win32") {
@@ -882,11 +957,8 @@ function persistDetachedWindowsSession(): void {
   void (async () => {
     try {
       const filePath = appCacheFilePath(DETACHED_WINDOWS_SESSION_KEY);
-      await ensureParentDir(filePath);
-      await fs.writeFile(
-        filePath,
-        JSON.stringify({ version: 1, windows: collectDetachedWindowsForSession() }),
-        "utf8",
+      await withFileLock(filePath, () =>
+        writeFileAtomic(filePath, JSON.stringify({ version: 1, windows: collectDetachedWindowsForSession() })),
       );
     } catch {
       /* ignore */
@@ -1548,6 +1620,17 @@ app.on("will-quit", () => {
 ipcMain.handle("fs:readText", async (_e, filePath: string) => {
   const p = resolveSafePath(String(filePath));
   return await fs.readFile(p, "utf8");
+});
+
+/** .f3d.json 等磁盘文件的 mtime/size 快照：保存前 CAS 用（不存在返回 0） */
+ipcMain.handle("fs:stat", async (_e, filePath: string) => {
+  const p = resolveSafePath(String(filePath));
+  try {
+    const st = await fs.stat(p);
+    return { exists: true, mtimeMs: st.mtimeMs, size: st.size };
+  } catch {
+    return { exists: false, mtimeMs: 0, size: 0 };
+  }
 });
 
 ipcMain.handle("fs:readBinary", async (_e, filePath: string) => {
@@ -2739,6 +2822,14 @@ ipcMain.handle("shell:openExternal", async (_e, rawUrl: unknown) => {
 
 ipcMain.handle("shell:showItemInFolder", (_e, fullPath: string) => {
   shell.showItemInFolder(resolveSafePath(String(fullPath)));
+});
+
+ipcMain.handle("plan-quota:query", async () => {
+  const modUrl = pathToFileURL(
+    path.join(resolveRepoRoot(), "my_typescript", "server", "planQuota.mjs"),
+  ).href;
+  const { queryPlanQuotas } = await import(modUrl);
+  return queryPlanQuotas();
 });
 
 function resolveRepoRoot(): string {
@@ -5597,8 +5688,7 @@ ipcMain.handle("app-cache:read", async (_e, key: string) => {
 
 ipcMain.handle("app-cache:write", async (_e, key: string, content: string) => {
   const filePath = appCacheFilePath(String(key));
-  await ensureParentDir(filePath);
-  await fs.writeFile(filePath, String(content), "utf8");
+  await withFileLock(filePath, () => writeFileAtomic(filePath, String(content)));
 });
 
 ipcMain.handle("app-cache:remove", async (_e, key: string) => {
@@ -6684,7 +6774,8 @@ type PartDrawingDimensionUpdateIsCutPayload = {
 
 async function persistSqliteDatabase(db: SqlJsDatabase, dbPath: string) {
   const data = (db as unknown as { export: () => Uint8Array }).export();
-  await fs.writeFile(dbPath, Buffer.from(data));
+  // 锁 + 原子写：多开（多渲染实例/多应用实例）并发落盘不互踩、不读到半截库
+  await withFileLock(dbPath, () => writeFileAtomic(dbPath, Buffer.from(data)));
 }
 
 ipcMain.handle(

@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { persistMediumShortLabel, readAppCache, writeAppCache } from "./appLocalCache";
+import { onDocChanged } from "./docBus";
+import { mergeWriteIdList, setListBaseline } from "./sharedListWrite";
 
 type Order = {
   id: string;
@@ -66,6 +68,7 @@ export default function OrderPage() {
       }
       setOrders(list);
       setCacheHydrated(true);
+      setListBaseline(ORDERS_STORAGE_KEY, list);
       if (list.length > 0) {
         setActiveId((prev) => (prev && list.some((o) => o.id === prev) ? prev : list[0].id));
       }
@@ -75,11 +78,41 @@ export default function OrderPage() {
     };
   }, []);
 
+  const skipOrderSave = useRef(false);
+
+  useEffect(() => {
+    return onDocChanged((id) => {
+      if (id !== ORDERS_STORAGE_KEY) return;
+      void readAppCache(ORDERS_STORAGE_KEY).then((raw) => {
+        const list = parseOrdersRaw(raw);
+        setListBaseline(ORDERS_STORAGE_KEY, list);
+        skipOrderSave.current = true;
+        setOrders(list);
+      });
+    });
+  }, []);
+
   useEffect(() => {
     if (!cacheHydrated) {
       return;
     }
-    void writeAppCache(ORDERS_STORAGE_KEY, JSON.stringify(orders));
+    if (skipOrderSave.current) {
+      skipOrderSave.current = false;
+      return;
+    }
+    void mergeWriteIdList({
+      docId: ORDERS_STORAGE_KEY,
+      local: orders,
+      read: async () => parseOrdersRaw(await readAppCache(ORDERS_STORAGE_KEY)),
+      write: async (merged) => {
+        await writeAppCache(ORDERS_STORAGE_KEY, JSON.stringify(merged));
+      },
+    }).then((merged) => {
+      if (JSON.stringify(merged) !== JSON.stringify(orders)) {
+        skipOrderSave.current = true;
+        setOrders(merged);
+      }
+    });
   }, [orders, cacheHydrated]);
 
   useEffect(() => {

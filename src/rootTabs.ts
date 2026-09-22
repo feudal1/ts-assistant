@@ -1,3 +1,5 @@
+import { readScopedLocal, writeScopedLocal } from "./instanceScope";
+
 export type RootTab =
   | "chat"
   | "workflowHall"
@@ -20,6 +22,7 @@ export type RootTab =
   | "partVersionTree"
   | "knowledgeGraph"
   | "todoTask"
+  | "planQuota"
   | "extraPartList"
   | "pcMonitor"
   | "fleetMachines"
@@ -44,7 +47,8 @@ export type RootTab =
   | "generalSettings"
   | "kiraConsole"
   | "kiraChat"
-  | "about";
+  | "about"
+  | "stock";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
@@ -68,6 +72,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "partVersionTree",
   "knowledgeGraph",
   "todoTask",
+  "planQuota",
   "extraPartList",
   "pcMonitor",
   "fleetMachines",
@@ -93,6 +98,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "about",
   "deepseekSettings",
   "generalSettings",
+  "stock",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
@@ -117,6 +123,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记图谱",
   todoTask: "待做任务",
+  planQuota: "用量查询",
   extraPartList: "多做零件清单",
   pcMonitor: "电脑监控",
   fleetMachines: "电脑状态",
@@ -142,6 +149,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   kiraConsole: "KiraAI",
   kiraChat: "Kira 对话",
   about: "关于",
+  stock: "股票行情",
 };
 
 /** 主导航常用页：标签旁显示彩色 * */
@@ -191,6 +199,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         label: "常用",
         tabs: [
           "todoTask",
+          "planQuota",
           "partDrawing",
           "customBlankingBom",
           "partDrawingDimensions",
@@ -294,7 +303,7 @@ export type OpenTabsStorage = { tabs: RootTab[]; active: RootTab | null };
 
 export function readOpenTabsStorage(): OpenTabsStorage {
   try {
-    const raw = localStorage.getItem(OPEN_TABS_STORAGE_KEY);
+    const raw = readScopedLocal(OPEN_TABS_STORAGE_KEY);
     if (!raw) return { tabs: [], active: null };
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return { tabs: [], active: null };
@@ -318,7 +327,7 @@ export function readOpenTabsStorage(): OpenTabsStorage {
 
 export function writeOpenTabsStorage(storage: OpenTabsStorage): void {
   try {
-    localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(storage));
+    writeScopedLocal(OPEN_TABS_STORAGE_KEY, JSON.stringify(storage));
   } catch {
     /* 隐私模式等写失败时忽略 */
   }

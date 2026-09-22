@@ -14,6 +14,7 @@ import {
   type RootTab,
 } from "./rootTabs";
 import type { useRootTabDragPopout } from "./useRootTabDragPopout";
+import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 
 const GROUP_LAST_STORAGE_KEY = "root-nav-group-last";
 /** 真机触摸：窄屏，或无 hover 的触摸设备（含横屏手机，宽度可能 >767）。 */
@@ -34,7 +35,7 @@ type RootNavTabsProps = {
 
 function readGroupLastMap(): Record<string, string> {
   try {
-    const raw = localStorage.getItem(GROUP_LAST_STORAGE_KEY);
+    const raw = readScopedLocal(GROUP_LAST_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
@@ -49,7 +50,7 @@ function rememberGroupTab(groupId: string, tab: RootTab) {
     const map = readGroupLastMap();
     if (map[groupId] === tab) return;
     map[groupId] = tab;
-    localStorage.setItem(GROUP_LAST_STORAGE_KEY, JSON.stringify(map));
+    writeScopedLocal(GROUP_LAST_STORAGE_KEY, JSON.stringify(map));
   } catch {
     /* 隐私模式等写失败时忽略 */
   }

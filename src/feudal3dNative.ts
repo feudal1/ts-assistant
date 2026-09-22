@@ -1,9 +1,10 @@
 import * as THREE from "three";
+import { sprocketGeometry } from "./feudal3dSprocket";
 
 export type SourceMesh = { qMm:number; minMm:number[]; pos:number[]; idx:number[] };
-export type NativeSketchPrim = {kind:"rect";cx:number;cy:number;w:number;h:number}|{kind:"circle";cx:number;cy:number;r:number}|{kind:"tube";cx:number;cy:number;w:number;h:number;wall:number}|{kind:"hex";cx:number;cy:number;r:number};
+export type NativeSketchPrim = {kind:"rect";cx:number;cy:number;w:number;h:number}|{kind:"circle";cx:number;cy:number;r:number}|{kind:"tube";cx:number;cy:number;w:number;h:number;wall:number}|{kind:"hex";cx:number;cy:number;r:number}|{kind:"sprocket";cx:number;cy:number;r:number;teeth:number;chamfer:number};
 export type NativeOperation = {
-  id:string; name:string; type:"cutCylinder"|"addCylinder"|"cutBox"|"addBox"|"cutSketch"|"addSketch";
+  id:string; name:string; type:"cutCylinder"|"addCylinder"|"cutBox"|"addBox"|"cutSketch"|"addSketch"|"cutRevolve"|"addRevolve";
   sketchPrim?:NativeSketchPrim;
   profile?:{x:number[];y:number[];loops:number[][][]};
   origin:number[]; axis:number[]; depth:number; diameter:number; width:number; height:number;
@@ -12,14 +13,27 @@ export type EvaluatedBody = {positions:number[];indices:number[];volumeMm3:numbe
 export type NativeBody = (
   | { type:"extrusion"; name:string; origin:number[]; x:number[]; y:number[]; axis:number[]; depth:number; loops:number[][][]; suppressedLoops?:number[] }
   | { type:"revolve"; name:string; origin:number[]; x:number[]; axis:number[]; profile:number[][]; segments?:number }
+  | { type:"sprocket"; name:string; origin:number[]; x:number[]; y:number[]; axis:number[]; depth:number; teeth:number; chamfer?:number; tipR?:number; cx?:number; cy?:number; pitch?:number }
   | { type:"importedBody"; name:string; positions:number[]; indices:number[]; scale:number[] }
 ) & { operations?:NativeOperation[]; evaluated?:EvaluatedBody };
 
 /** Source boundary and evaluated arrays are immutable; copying history must not duplicate them. */
+/** 刚体平移（mm，世界坐标）。导入体顶点要按比例反算，求值网格按世界坐标平移。 */
+export function translateNativeBody(body:NativeBody, delta:readonly number[]):NativeBody{
+  if(delta.length<3||delta.slice(0,3).some(v=>!Number.isFinite(v)))throw new Error("平移量无效");
+  const shift=(o:number[])=>[o[0]+delta[0],o[1]+delta[1],o[2]+delta[2]];
+  const shiftFlat=(arr:number[],scale?:number[])=>{const out=arr.slice();for(let i=0;i<out.length;i++)out[i]+=delta[i%3]/(scale?.[i%3]||1);return out;};
+  const operations=body.operations?.map(o=>({...o,origin:shift(o.origin)}));
+  const evaluated=body.evaluated?{...body.evaluated,positions:shiftFlat(body.evaluated.positions)}:undefined;
+  if(body.type==="importedBody")return {...body,operations,evaluated,positions:shiftFlat(body.positions,body.scale)};
+  return {...body,operations,evaluated,origin:shift(body.origin)};
+}
+
 export function copyNativeBody(body:NativeBody):NativeBody{
   const operations=body.operations?.map(o=>({...o,origin:[...o.origin],axis:[...o.axis],sketchPrim:o.sketchPrim?{...o.sketchPrim}:undefined,profile:o.profile?{x:[...o.profile.x],y:[...o.profile.y],loops:o.profile.loops.map(l=>l.map(p=>[...p]))}:undefined}));
   if(body.type==="extrusion")return {...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],y:[...body.y],suppressedLoops:body.suppressedLoops?.slice(),loops:body.loops.map(l=>l.map(p=>[...p]))};
   if(body.type==="revolve")return {...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],profile:body.profile.map(p=>[...p])};
+  if(body.type==="sprocket")return {...body,operations,origin:[...body.origin],axis:[...body.axis],x:[...body.x],y:[...body.y]};
   return {...body,operations,scale:[...body.scale]};
 }
 
@@ -141,10 +155,16 @@ function signedVolume(g:THREE.BufferGeometry){
 }
 
 export function bodyGeometry(body:NativeBody,baseOnly=false):THREE.BufferGeometry{
-  if(!baseOnly&&body.evaluated&&body.operations?.length){const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(body.evaluated.positions,3));g.setIndex(body.evaluated.indices);g.computeVertexNormals();return g;}
+  if(!baseOnly&&body.evaluated){const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(body.evaluated.positions,3));g.setIndex(body.evaluated.indices);g.computeVertexNormals();return g;}
+  if(!baseOnly&&(body.operations?.length??0)>0)throw new Error(`${body.name||"实体"}有追加特征但缺少求值网格，不能只画基体`);
   if(body.type==="importedBody"){
     if(body.scale.length!==3||body.scale.some(v=>!Number.isFinite(v)||v<=0))throw new Error("实体比例必须是三个正数");
     const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(body.positions,3));g.setIndex(body.indices);g.scale(body.scale[0],body.scale[1],body.scale[2]);g.computeVertexNormals();return g;
+  }
+  if(body.type==="sprocket"){
+    const g=sprocketGeometry(body);
+    if(signedVolume(g)<0)reverseIndexWinding(g);
+    g.computeVertexNormals();return g;
   }
   if(body.type==="revolve"){
     const x=new THREE.Vector3().fromArray(body.x),axis=new THREE.Vector3().fromArray(body.axis);
@@ -204,3 +224,7 @@ function reverseIndexWinding(g:THREE.BufferGeometry){
 
 /** SW reports world transforms, even for nested children. */
 export function worldMatrix(a?:number[]){if(!a)return new THREE.Matrix4();const s=a[12]??1;return new THREE.Matrix4().set(a[0]*s,a[3]*s,a[6]*s,a[9]*1000,a[1]*s,a[4]*s,a[7]*s,a[10]*1000,a[2]*s,a[5]*s,a[8]*s,a[11]*1000,0,0,0,1);}
+export function matrixToTransformSI(m:THREE.Matrix4):number[]{
+  const e=m.elements;
+  return [e[0],e[1],e[2],e[4],e[5],e[6],e[8],e[9],e[10],e[12]/1000,e[13]/1000,e[14]/1000,1];
+}

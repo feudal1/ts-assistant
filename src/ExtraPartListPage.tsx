@@ -1,4 +1,4 @@
-import { ClipboardEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { ClipboardEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { fileToDataUrl } from "./clipboardImage";
 import { persistMediumShortLabel } from "./appLocalCache";
 import {
@@ -11,6 +11,10 @@ import {
   sortExtraPartItems,
   extraPartItemsDbAvailable,
 } from "./extraPartListApi";
+import { onDocChanged } from "./docBus";
+import { putDocCas, rememberDocRev } from "./docCasClient";
+import { mergeExtraPayloads } from "./docMerge";
+import { dirtyAndDeleted, setListBaseline } from "./sharedListWrite";
 
 const EXTRA_PART_API_URL = import.meta.env.VITE_EXTRA_PART_API_URL?.trim() ?? "";
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
@@ -38,10 +42,11 @@ async function loadRemoteExtraPartItems(apiUrl: string): Promise<ExtraPartItem[]
   if (!res.ok) {
     throw new Error(text || `HTTP ${res.status}`);
   }
-  const payload = JSON.parse(text) as ExtraPartCachePayload;
+  const payload = JSON.parse(text) as ExtraPartCachePayload & { rev?: number };
   if (!Array.isArray(payload.items)) {
     throw new Error("返回数据格式无效");
   }
+  rememberDocRev("extra-part", payload.rev);
   return payload.items.filter(isValidExtraPartItem);
 }
 
@@ -60,6 +65,8 @@ export default function ExtraPartListPage() {
   );
   const extraPartApiUrl = getExtraPartApiUrl();
   const useDb = extraPartItemsDbAvailable();
+  const skipRemoteSave = useRef(false);
+  const baselined = useRef(false);
 
   const completedCount = useMemo(
     () => items.filter((item) => item.completed).length,
@@ -123,7 +130,36 @@ export default function ExtraPartListPage() {
   }, [extraPartApiUrl, useDb]);
 
   useEffect(() => {
+    if (!hydrated || baselined.current) return;
+    baselined.current = true;
+    setListBaseline("extra-part", items);
+  }, [hydrated, items]);
+
+  useEffect(() => {
+    if (!extraPartApiUrl) return;
+    return onDocChanged((id) => {
+      if (id !== "extra-part") return;
+      void (async () => {
+        try {
+          const remote = await loadRemoteExtraPartItems(extraPartApiUrl);
+          setListBaseline("extra-part", remote);
+          skipRemoteSave.current = true;
+          setItems(remote);
+          if (useDb) await saveAllExtraPartItemsToDb(remote);
+          else await saveExtraPartItemsToAppCache(remote);
+        } catch {
+          /* 其它窗口通知时拉失败则保持当前 */
+        }
+      })();
+    });
+  }, [extraPartApiUrl, useDb]);
+
+  useEffect(() => {
     if (!hydrated) return;
+    if (skipRemoteSave.current) {
+      skipRemoteSave.current = false;
+      return;
+    }
 
     const timer = window.setTimeout(async () => {
       try {
@@ -139,19 +175,27 @@ export default function ExtraPartListPage() {
         }
 
         if (extraPartApiUrl) {
-          const payload: ExtraPartCachePayload = {
-            version: 1,
-            updatedAt: Date.now(),
-            items,
-          };
-          const res = await fetch(extraPartApiUrl, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          const text = await res.text();
-          if (!res.ok) {
-            throw new Error(text || `HTTP ${res.status}`);
+          const result = await putDocCas(
+            "extra-part",
+            extraPartApiUrl,
+            { version: 1, updatedAt: Date.now(), items } as ExtraPartCachePayload & Record<string, unknown>,
+            (local, remote) => {
+              const localItems = (local.items as ExtraPartItem[] | undefined) ?? [];
+              const { dirty, deleted } = dirtyAndDeleted("extra-part", localItems);
+              const merged = mergeExtraPayloads(local, remote, dirty);
+              const itemsMerged = ((merged.items as ExtraPartItem[] | undefined) ?? []).filter(
+                (item) => !deleted.has(item.id),
+              );
+              return { ...merged, items: itemsMerged } as ExtraPartCachePayload & Record<string, unknown>;
+            },
+          );
+          const applied = (result.applied.items as ExtraPartItem[] | undefined) ?? items;
+          setListBaseline("extra-part", applied);
+          if (JSON.stringify(applied) !== JSON.stringify(items)) {
+            skipRemoteSave.current = true;
+            setItems(applied);
+            if (useDb) await saveAllExtraPartItemsToDb(applied);
+            else await saveExtraPartItemsToAppCache(applied);
           }
           setStorageStatus((prev) => `${prev}；已同步项目文件`);
         }

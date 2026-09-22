@@ -2,6 +2,8 @@
  * Feudal3D 日志：建模操作与「生成到 SolidWorks」结果的历史记录。
  * 内存 + localStorage 持久化（上限 300 条，最新在前），日志页通过订阅刷新。
  */
+import { notifyDocChanged, onDocChanged } from "./docBus";
+import { withWebLock } from "./webLock";
 
 export type Feudal3dLogKind = "ok" | "error" | "info";
 
@@ -18,6 +20,10 @@ export type Feudal3dLogRecord = {
 
 const STORE_KEY = "feudal3d_log_v1";
 const MAX_RECORDS = 300;
+
+function allocLogId(): number {
+  return Date.now() * 1000 + Math.floor(Math.random() * 1000);
+}
 
 function load(): Feudal3dLogRecord[] {
   try {
@@ -39,15 +45,22 @@ function load(): Feudal3dLogRecord[] {
 }
 
 let records: Feudal3dLogRecord[] = load();
-let nextId = records.reduce((m, r) => Math.max(m, r.id), 0);
 const listeners = new Set<() => void>();
 
-function persist() {
-  try {
-    window.localStorage.setItem(STORE_KEY, JSON.stringify(records));
-  } catch {
-    /* 存储满/不可用时只保留内存日志 */
-  }
+async function persist() {
+  await withWebLock(STORE_KEY, async () => {
+    const disk = load();
+    const byId = new Map<number, Feudal3dLogRecord>();
+    for (const row of disk) byId.set(row.id, row);
+    for (const row of records) byId.set(row.id, row);
+    records = [...byId.values()].sort((a, b) => b.time - a.time).slice(0, MAX_RECORDS);
+    try {
+      window.localStorage.setItem(STORE_KEY, JSON.stringify(records));
+      notifyDocChanged(STORE_KEY);
+    } catch {
+      /* 存储满/不可用时只保留内存日志 */
+    }
+  });
 }
 
 function notify() {
@@ -65,18 +78,32 @@ export function subscribeFeudal3dLog(cb: () => void): () => void {
 
 /** 追加一条日志（最新在前） */
 export function appendFeudal3dLog(kind: Feudal3dLogKind, title: string, content = "") {
-  records = [{ id: ++nextId, time: Date.now(), kind, title, content }, ...records].slice(
+  records = [{ id: allocLogId(), time: Date.now(), kind, title, content }, ...records].slice(
     0,
     MAX_RECORDS,
   );
-  persist();
-  notify();
+  void persist().then(() => notify());
 }
 
 export function clearFeudal3dLog() {
   records = [];
-  persist();
-  notify();
+  void withWebLock(STORE_KEY, async () => {
+    records = [];
+    try {
+      window.localStorage.setItem(STORE_KEY, "[]");
+      notifyDocChanged(STORE_KEY);
+    } catch {
+      /* ignore */
+    }
+  }).then(() => notify());
+}
+
+if (typeof window !== "undefined") {
+  onDocChanged((id) => {
+    if (id !== STORE_KEY) return;
+    records = load();
+    notify();
+  });
 }
 
 /** 日志时间显示：今天只显示时分秒，跨天带日期 */

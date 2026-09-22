@@ -16,6 +16,7 @@ import Feudal3dAssembly, { type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, capturePageScreenshot, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, feudal3dAssemblyOpenApiUrl, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
+import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
 
 /**
@@ -23,6 +24,7 @@ import { sheetKFactor } from "./feudal3dSheet";
  * 建模流程：点选面（或「上视」原点基准面）→ 面上画草图（自由绘制 / 矩形 / 圆形 / 六角形）→ 拉伸成体。
  * 矩形/圆形自动生成尺寸标注与放置位置标注（距面左下角），点击标注可直接改数值/位置。
  * 选中侧面可进入倒圆角：点选平行于拉伸方向的边线，设半径生成圆角（可撤销）。
+ * 测量：点选两个平面，显示沿法向的垂直距离（须平行）。
  * 特征编辑：单击实体面编辑该特征（3D 上显示尺寸，点标注改数值）；双击实体面进入草图。
  * 名称在编辑面板里改；删除在选中面的底栏里（圆角在树面板删）。
  * 左侧特征树：树形视图（一行一个特征，悬停看详情）+ AI 可读的代码视图。
@@ -49,6 +51,7 @@ const initialState: Feudal3dState = {
   depth: 20,
   dir: 1,
   tubeWall: 4,
+  sprocketTeeth: 11,
   solidCount: 0,
   filletRadius: 1,
   edgeFilletPicked: false,
@@ -62,6 +65,9 @@ const initialState: Feudal3dState = {
   sketchIntent: "",
   sketchSelCount: 0,
   sketchLineSelCount: 0,
+  measureCount: 0,
+  measureDistance: null,
+  moveMode: false,
 };
 
 const pageStyle: CSSProperties = {
@@ -373,6 +379,7 @@ function featureSummary(f: Feudal3dFeatureInfo): string {
   else if (s?.kind === "tube") parts.push(`方管草图 ${s.width} × ${s.height} · 壁厚 ${s.wall}`);
   else if (s?.kind === "circle") parts.push(`圆形草图 ⌀${s.diameter}`);
   else if (s?.kind === "hex") parts.push(`六角形草图 对边 ${s.acrossFlats}`);
+  else if (s?.kind === "sprocket") parts.push(`链轮草图 ${s.teeth}齿 ⌀${s.tipDia}`);
   else if (s?.kind === "polygon") parts.push(`多边形草图 ${s.points.length} 点`);
   if (s && f.sketchOn) parts.push(`画于 ${f.sketchOn.host}`);
   if (f.extrude) parts.push(`拉伸 ${f.extrude.depth} ${f.extrude.direction}`);
@@ -504,6 +511,14 @@ function IconFit() {
   );
 }
 
+function IconMove() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M11 3h2v4.2l1.8-1.8 1.4 1.4L12 11 7.8 6.8l1.4-1.4L11 7.2V3zm0 18v-4.2l-1.8 1.8-1.4-1.4L12 13l4.2 4.2-1.4 1.4L13 16.8V21h-2zM3 11h4.2L5.4 9.2l1.4-1.4L11 12l-4.2 4.2-1.4-1.4L7.2 13H3v-2zm18 0v2h-4.2l1.8 1.8-1.4 1.4L13 12l4.2-4.2 1.4 1.4L16.8 11H21z" />
+    </svg>
+  );
+}
+
 function IconOrtho() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -513,6 +528,7 @@ function IconOrtho() {
 }
 
 function modeHint(st: Feudal3dState): string {
+  if (st.moveMode) return "移动模式：按住零件拖动平移，视角保持不变；空白处拖动平移视图，滚轮缩放；Esc 退出";
   if (st.mode === "baseFlange") return "基体法兰：板厚即钣金厚度，确认后生成薄板";
   if (st.mode === "edgeFlange") {
     return st.edgeFilletPicked
@@ -540,6 +556,12 @@ function modeHint(st: Feudal3dState): string {
   if (st.mode === "select" && st.selectedFeatureId != null) {
     return "已选中特征（橙色高亮）：点击 3D 模型上的橙色尺寸标注直接修改数值；拉伸方向在左侧面板";
   }
+  if (st.mode === "measure") {
+    if (st.measureCount < 2) return "测量：点选两个平面，显示沿法向的垂直距离；点空白退出";
+    return st.measureDistance == null
+      ? "两个面不平行，无法测垂直距离；再点一个面重新开始，或点空白退出"
+      : `垂直距离 ${st.measureDistance.toFixed(1)} mm；再点一个面重新开始，或点空白退出`;
+  }
   if (st.mode === "edgeFillet") {
     return st.edgeFilletPicked
       ? "已选边线（橙色）：调整圆角半径看绿色预览，点「确认倒圆角」生效"
@@ -560,6 +582,9 @@ function modeHint(st: Feudal3dState): string {
     }
     if (st.tool === "hex") {
       return "六角形：按住从中心拖出外接半径，松开自动生成对边距离与中心位置标注（点击标注可改数值/位置）";
+    }
+    if (st.tool === "sprocket") {
+      return "链轮：按住从中心拖出齿顶圆半径；底栏改齿数。拉伸后齿顶两侧倒角，不是方棱柱";
     }
     return "草图模式：在所选面上拖动一笔画出轮廓，或点按逐个添加角点（点在起点附近自动闭合）。点选已画线条后可删除。";
   }
@@ -649,7 +674,14 @@ export default function Feudal3dPage() {
         return;
       }
       const doc = engine.exportDocument();
-      if (doc.sheet) void saveLastFeudal3dDocument(doc);
+      if (doc.sheet) {
+        void saveLastFeudal3dDocument(doc).then((result) => {
+          if (result.stale && result.doc) {
+            suppressNextAutosaveRef.current = true;
+            engineRef.current?.applyDocument(result.doc);
+          }
+        });
+      }
     }, 400);
     return () => window.clearTimeout(timer);
   }, [st.featureVersion, st.workspace, st.thickness, st.kFactor, st.bendAngle, st.flangeLength, st.innerRadius, st.sheetFlat]);
@@ -693,12 +725,32 @@ export default function Feudal3dPage() {
 
   // ZCode 等外部工具「打开装配项目」：server 收 POST 快照，这里轮询弹出并切到装配页打开
   useEffect(() => {
+    return onDocChanged((id) => {
+      if (id !== "feudal3d_last") return;
+      void loadLastFeudal3dDocument().then((last) => {
+        if (!last?.fromServer) return;
+        suppressNextAutosaveRef.current = true;
+        engineRef.current?.applyDocument(last.doc);
+      });
+    });
+  }, []);
+
+  useEffect(() => {
     let alive = true;
     const timer = window.setInterval(async () => {
       try {
         const res = await fetch(feudal3dAssemblyOpenApiUrl());
-        const data = (await res.json()) as { command?: string; snapshot?: unknown };
+        const data = (await res.json()) as { command?: string; snapshot?: unknown; requestId?: string };
         if (!alive || data?.command !== "openAssemblyProject" || !data.snapshot) return;
+        const seenKey = "feudal3d-open-request-seen";
+        if (data.requestId) {
+          if (sessionStorage.getItem(seenKey) === data.requestId) return;
+          sessionStorage.setItem(seenKey, data.requestId);
+        }
+        // A pushed project replaces the part editor's in-memory snapshot too.
+        // Otherwise returning from assembly can redisplay/save the old mesh.
+        setNativePart(null);
+        setPendingPart(null);
         setCaptureAssembly(false);
         setAssemblyOpen(true);
         setAssemblyIncoming(data.snapshot);
@@ -830,6 +882,7 @@ export default function Feudal3dPage() {
               }, `已载入钣金零件：${part.name}`);
               return;
             }
+            engineRef.current?.setWorkspace("solid");
             engineRef.current?.setPartName(handoffName);
             if(part.nativeBodies)setNativePart(part);else setPendingPart(part);
           }}
@@ -837,7 +890,7 @@ export default function Feudal3dPage() {
       )}
       <div ref={hostRef} style={hostStyle} />
 
-      {nativePart&&engineRef.current&&<Feudal3dNativePartEditor engineMessage={st.message} mode={st.mode} part={nativePart} engine={engineRef.current} onClose={()=>{setNativePart(null);setCaptureAssembly(false);setAssemblyOpen(true);}}/>}
+      {nativePart&&engineRef.current&&<Feudal3dNativePartEditor engineMessage={st.message} mode={st.mode} tool={st.tool} sprocketTeeth={st.sprocketTeeth} moveMode={st.moveMode} part={nativePart} engine={engineRef.current} onClose={()=>{setNativePart(null);setCaptureAssembly(false);setAssemblyOpen(true);}}/>}
       {!nativePart&&<>
       {/* 左上：状态提示 + 特征树 */}
       <div style={hintChipStyle}>
@@ -867,7 +920,9 @@ export default function Feudal3dPage() {
                       ? "基体法兰"
                       : st.mode === "edgeFlange"
                         ? "边线法兰"
-                        : "倒圆角"}
+                        : st.mode === "measure"
+                          ? "测量"
+                          : "倒圆角"}
             </span>
             <span style={{ fontWeight: 400, color: "#6b7280" }}>实体 ×{st.solidCount}</span>
             {st.partName ? (
@@ -994,6 +1049,7 @@ export default function Feudal3dPage() {
               ) : (
                 <button type="button" style={miniBtnStyle} title="点选侧边倒圆角" disabled={!st.hasSelection} onClick={() => eng()?.enterEdgeFillet()}>倒圆角</button>
               )}
+              <button type="button" style={miniBtnStyle} title="点选两个平面，测量垂直距离" disabled={st.mode !== "select"} onClick={() => eng()?.enterMeasure()}>测量</button>
             </div>
           </div>
         ) : null}
@@ -1111,6 +1167,15 @@ export default function Feudal3dPage() {
           <IconOrtho />
           <span style={toolBtnLabelStyle}>{st.ortho ? "正交" : "透视"}</span>
         </button>
+        <button
+          type="button"
+          style={{ ...toolBtnBase, ...(st.moveMode ? { borderColor: "#2563eb", background: "#eaf1fe", color: "#1d4ed8" } : {}) }}
+          title={st.moveMode ? "移动模式：拖动零件，视角不变。再点或按 Esc 退出" : "移动模式：按住零件拖动即可移动，不旋转、不切到正对视角"}
+          onClick={() => eng()?.setMoveMode(!st.moveMode)}
+        >
+          <IconMove />
+          <span style={toolBtnLabelStyle}>{st.moveMode ? "退出" : "移动"}</span>
+        </button>
       </div>
 
       </>}
@@ -1175,21 +1240,15 @@ export default function Feudal3dPage() {
           <div style={{ display: "flex", gap: 6 }}>
             {(
               (
-                sheetMode
-                  ? [
-                      ["free", "自由绘制"],
-                      ["rect", "矩形"],
-                      ["circle", "圆形"],
-                      ["hex", "六角形"],
-                    ]
-                  : [
-                      ["free", "自由绘制"],
-                      ["rect", "矩形"],
-                      ["circle", "圆形"],
-                      ["hex", "六角形"],
-                      ["tube", "方管"],
-                    ]
-              ) as [Feudal3dTool, string][]
+                [
+                  ["free", "自由绘制"],
+                  ["rect", "矩形"],
+                  ["circle", "圆形"],
+                  ["sprocket", "链轮"],
+                  ["hex", "六角形"],
+                  ...(sheetMode ? [] : [["tube", "方管"]]),
+                ] as [Feudal3dTool, string][]
+              )
             ).map(([tool, label]) => (
               <button
                 key={tool}
@@ -1228,6 +1287,15 @@ export default function Feudal3dPage() {
               >
                 ＋
               </button>
+            </div>
+          ) : null}
+          {st.tool === "sprocket" ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={editLabelStyle}>齿数</span>
+              <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="齿数 -1" onClick={() => eng()?.setSprocketTeeth(st.sprocketTeeth - 1)}>−</button>
+              <input type="number" style={{ ...depthInputStyle, width: 60 }} value={st.sprocketTeeth} min={6} max={120} step={1} onChange={(e) => eng()?.setSprocketTeeth(Number(e.target.value))} />
+              <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="齿数 +1" onClick={() => eng()?.setSprocketTeeth(st.sprocketTeeth + 1)}>＋</button>
+              <span style={{ fontSize: 12, color: "#6b7280" }}>08B · 齿顶倒角</span>
             </div>
           ) : null}
           {st.tool === "free" ? (
@@ -1361,6 +1429,23 @@ export default function Feudal3dPage() {
             onClick={() => eng()?.confirmEdgeFlange()}
           >
             确认法兰
+          </button>
+        </div>
+      ) : null}
+
+      {st.mode === "measure" ? (
+        <div style={bottomBarStyle}>
+          <span>
+            {st.measureCount === 0
+              ? "点选第一个平面"
+              : st.measureCount === 1
+                ? "已选 1 个面，再点选第二个平面"
+                : st.measureDistance == null
+                  ? "两个面不平行"
+                  : `垂直距离 ${st.measureDistance.toFixed(1)} mm`}
+          </span>
+          <button type="button" style={btnStyle} onClick={() => eng()?.exitMeasure()}>
+            完成
           </button>
         </div>
       ) : null}

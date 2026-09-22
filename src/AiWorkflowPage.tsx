@@ -3,6 +3,10 @@ import type { SwMcpToolInfo } from "./electronApiTypes";
 import { getElectronApi } from "./electronApi";
 import { isSwBridgeAvailable, swListTools } from "./swMcpClient";
 import { getChatApiUrl } from "./chatProxyUrl";
+import { notifyDocChanged, onDocChanged } from "./docBus";
+import { mergeById } from "./docMerge";
+import { dirtyAndDeleted, setListBaseline } from "./sharedListWrite";
+import { withWebLock } from "./webLock";
 
 /**
  * AI 工作流程 = harness 的 skill 列表。
@@ -155,7 +159,8 @@ function loadSkills(): Skill[] {
             ? parsed.skills
             : [...parsed.skills, ...missing.map((s) => ({ ...s, createdAt: Date.now(), updatedAt: Date.now() }))];
         const result = withNums(merged);
-        persistSkills(result);
+        setListBaseline(STORAGE_KEY, result);
+        void persistSkills(result);
         return result;
       }
     }
@@ -164,15 +169,33 @@ function loadSkills(): Skill[] {
   }
   const now = Date.now();
   const seeded = SEED_SKILLS.map((s) => ({ ...s, createdAt: now, updatedAt: now }));
-  persistSkills(seeded);
+  setListBaseline(STORAGE_KEY, seeded);
+  void persistSkills(seeded);
   return seeded;
 }
 
-function persistSkills(skills: Skill[]): void {
+async function persistSkills(skills: Skill[]): Promise<Skill[]> {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ skills }));
+    return await withWebLock(STORAGE_KEY, async () => {
+      let remote: Skill[] = [];
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { skills?: Skill[] };
+          if (Array.isArray(parsed.skills)) remote = parsed.skills;
+        }
+      } catch {
+        remote = [];
+      }
+      const { dirty, deleted } = dirtyAndDeleted(STORAGE_KEY, skills);
+      const merged = mergeById(skills, remote, dirty).filter((skill) => !deleted.has(skill.id));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ skills: merged }));
+      setListBaseline(STORAGE_KEY, merged);
+      notifyDocChanged(STORAGE_KEY);
+      return merged;
+    });
   } catch {
-    // 忽略
+    return skills;
   }
 }
 
@@ -323,6 +346,7 @@ type CatalogEntry = { name: string; description: string; source: "agent" | "brid
 
 export default function AiWorkflowPage() {
   const [skills, setSkills] = useState<Skill[]>(() => loadSkills());
+  const skipSkillsWrite = useRef(false);
   const [selectedId, setSelectedId] = useState<string>(() => loadSkills()[0]?.id ?? "");
   const [syncState, setSyncState] = useState<{ ok: boolean; text: string } | null>(null);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
@@ -433,7 +457,38 @@ export default function AiWorkflowPage() {
   );
 
   useEffect(() => {
-    persistSkills(skills);
+    return onDocChanged((id) => {
+      if (id !== STORAGE_KEY) return;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as { skills?: Skill[] };
+        if (!Array.isArray(parsed.skills)) return;
+        setListBaseline(STORAGE_KEY, parsed.skills);
+        skipSkillsWrite.current = true;
+        setSkills(parsed.skills);
+      } catch {
+        /* 忽略损坏缓存 */
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (skipSkillsWrite.current) {
+      skipSkillsWrite.current = false;
+      return;
+    }
+    let cancelled = false;
+    void persistSkills(skills).then((merged) => {
+      if (cancelled) return;
+      if (JSON.stringify(merged) !== JSON.stringify(skills)) {
+        skipSkillsWrite.current = true;
+        setSkills(merged);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [skills]);
 
   // 工具目录：原 AI 窗口 ReAct 工具 + SolidWorks 桥工具

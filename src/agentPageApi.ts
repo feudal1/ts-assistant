@@ -21,6 +21,7 @@ declare global {
       loadSheetDemo?: () => void;
       selectFeature?: (id: number) => void;
       clearFeatureSelection?: () => void;
+      fitFeature?: (id?: number) => void;
       applyDocument?: (doc: import("./feudal3dDocument").Feudal3dDocument, note?: string) => void;
     };
     __feudal3dR3f?: { renderOnce: () => void };

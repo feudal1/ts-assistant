@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import MarkdownContent from "./MarkdownContent";
 import {
   createEmptyDiary,
@@ -8,7 +8,9 @@ import {
   saveDiaryState,
   sortDiaryEntries,
   type DiaryEntry,
+  DIARY_STORAGE_KEY,
 } from "./diaryStorage";
+import { onDocChanged } from "./docBus";
 
 type DiaryViewMode = "preview" | "source" | "split";
 
@@ -28,6 +30,7 @@ export default function DiaryPage() {
   const [viewMode, setViewMode] = useState<DiaryViewMode>("preview");
   const [query, setQuery] = useState("");
   const [storageStatus, setStorageStatus] = useState(() => `加载中…（${persistDiaryLabel()}）`);
+  const skipDiarySave = useRef(false);
 
   const selected = useMemo(
     () => entries.find((entry) => entry.id === selectedId) ?? null,
@@ -77,12 +80,33 @@ export default function DiaryPage() {
   }, []);
 
   useEffect(() => {
+    return onDocChanged((id) => {
+      if (id !== DIARY_STORAGE_KEY) return;
+      void loadDiaryState().then((state) => {
+        skipDiarySave.current = true;
+        setEntries(state.entries);
+        setSelectedId(state.selectedId);
+      });
+    });
+  }, []);
+
+  useEffect(() => {
     if (!hydrated) {
+      return;
+    }
+    if (skipDiarySave.current) {
+      skipDiarySave.current = false;
       return;
     }
     const timer = window.setTimeout(() => {
       void saveDiaryState(entries, selectedId)
-        .then(() => setStorageStatus(`已保存到${persistDiaryLabel()}`))
+        .then((merged) => {
+          if (JSON.stringify(merged) !== JSON.stringify(entries)) {
+            skipDiarySave.current = true;
+            setEntries(merged);
+          }
+          setStorageStatus(`已保存到${persistDiaryLabel()}`);
+        })
         .catch((err) =>
           setStorageStatus(err instanceof Error ? err.message : String(err)),
         );

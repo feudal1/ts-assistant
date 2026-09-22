@@ -325,16 +325,22 @@ function worldInner(region: Region, uv: THREE.Vector2): THREE.Vector3 {
 }
 
 /**
- * 相邻边同时做法兰时，给角部留出最小释放量，避免两块完整宽度的法兰和折弯面互相穿透。
- * start/end 沿当前边 a→b；只裁真正相邻且已占用的边，单条法兰仍保持整条边宽。
+ * 相邻边同时做法兰时按「长边包短边」裁切：长边贴到角点，短边（及等长边）退让板厚，
+ * 避免两块完整宽度的法兰在转角穿透。start/end 沿当前边 a→b；单条法兰仍保持整条边宽。
  */
-function flangeEdgeSpan(part: SheetPart, parentId: number, count: number, edgeIndex: number, width: number): EdgeSpan {
+function flangeEdgeSpan(part: SheetPart, parentId: number, pts: THREE.Vector2[], edgeIndex: number, width: number): EdgeSpan {
+  const count = pts.length;
   const occupied = new Set(
     part.flanges.filter((f) => f.parentId === parentId && !f.attachment).map((f) => ((f.edgeIndex % count) + count) % count),
   );
+  const edgeLen = (i: number) => pts[i].distanceTo(pts[(i + 1) % count]);
   const relief = Math.min(width * 0.25, Math.max(part.thickness, 0.2));
-  const start = occupied.has((edgeIndex - 1 + count) % count) ? relief : 0;
-  const end = occupied.has((edgeIndex + 1) % count) ? relief : 0;
+  const trimAt = (neighbor: number) => {
+    if (!occupied.has(neighbor)) return 0;
+    return width > edgeLen(neighbor) + 1e-6 ? 0 : relief;
+  };
+  const start = trimAt((edgeIndex - 1 + count) % count);
+  const end = trimAt((edgeIndex + 1) % count);
   return start + end < width - 1e-4 ? { start, end, width: width - start - end } : { start: 0, end: 0, width };
 }
 
@@ -369,7 +375,7 @@ function buildRegions(part: SheetPart): Region[] {
     const rawWidth = edge.length();
     if (rawWidth < 1e-4) continue;
     edge.divideScalar(rawWidth);
-    const span = fl.attachment ? { start: 0, end: 0, width: rawWidth } : flangeEdgeSpan(part, parent.id, pts.length, i, rawWidth);
+    const span = fl.attachment ? { start: 0, end: 0, width: rawWidth } : flangeEdgeSpan(part, parent.id, pts, i, rawWidth);
     const out2 = fl.attachment ? new THREE.Vector2(...fl.attachment.out as [number, number]).normalize() : outward2(pts, i);
     const Out = parent.x.clone().multiplyScalar(out2.x).addScaledVector(parent.y, out2.y).normalize();
     const T = Math.max(0.2, part.thickness);
@@ -425,7 +431,7 @@ export function buildSheetGeometry(part: SheetPart): { geometry: THREE.BufferGeo
     const A0 = worldInner(parent, a);
     const B = worldInner(parent, b);
     const edge = B.clone().sub(A0).normalize();
-    const span = fl.attachment ? { start: 0, end: 0, width: rawWidth } : flangeEdgeSpan(part, parent.id, pts.length, i, rawWidth);
+    const span = fl.attachment ? { start: 0, end: 0, width: rawWidth } : flangeEdgeSpan(part, parent.id, pts, i, rawWidth);
     const A = A0.clone().addScaledVector(edge, span.start).addScaledVector(parent.n, fl.reverse ? T : 0);
     const bendNormal = parent.n.clone().multiplyScalar(fl.reverse ? -1 : 1);
     const out2 = fl.attachment ? new THREE.Vector2(...fl.attachment.out as [number, number]).normalize() : outward2(pts, i);
@@ -500,7 +506,7 @@ export function sheetFlatLayout(part: SheetPart): SheetFlatLayout {
       const edge = b.clone().sub(a);
       if (edge.lengthSq() < 1e-8) continue;
       const x = edge.clone().normalize();
-      const span = fl.attachment ? { start: 0, end: 0, width: rawWidth } : flangeEdgeSpan(part, pid, pts.length, i, rawWidth);
+      const span = fl.attachment ? { start: 0, end: 0, width: rawWidth } : flangeEdgeSpan(part, pid, pts, i, rawWidth);
       const a0 = a.clone().addScaledVector(x, span.start);
       const out = fl.attachment ? parent.x.clone().multiplyScalar(fl.attachment.out[0]).addScaledVector(parent.y, fl.attachment.out[1]).normalize() : outward2(pts, i);
       const bd = sheetUnfoldDeduction(fl.angleDeg, fl.radius, T);

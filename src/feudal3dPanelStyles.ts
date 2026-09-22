@@ -40,7 +40,9 @@ export const modeBadgeStyle = (mode: Feudal3dState["mode"]): CSSProperties => ({
         ? "#059669"
         : mode === "edgeFillet" || mode === "edgeFlange"
           ? "#7c3aed"
-          : "#64748b",
+          : mode === "measure"
+            ? "#0d9488"
+            : "#64748b",
 });
 export const msgStyle: CSSProperties = {
   color: "#b45309",
@@ -147,4 +149,9 @@ export const miniPrimaryBtnStyle: CSSProperties = {
   borderColor: "#2563eb",
   color: "#fff",
   fontWeight: 600,
+};
+export const miniDangerBtnStyle: CSSProperties = {
+  ...miniBtnStyle,
+  borderColor: "#dc2626",
+  color: "#dc2626",
 };

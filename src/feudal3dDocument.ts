@@ -1,4 +1,6 @@
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { knownDocRev, rememberDocRev } from "./docCasClient";
+import { notifyDocChanged } from "./docBus";
 import type { SheetFlangeSpec } from "./feudal3dSheet";
 import type { SheetHistoryFeature } from './feudal3dSheetFeatures';
 
@@ -76,8 +78,11 @@ export function feudal3dAssemblyOpenApiUrl(): string {
 export async function loadLastFeudal3dDocument(): Promise<{ doc: Feudal3dDocument; fromServer: boolean } | null> {
   try {
     const res = await fetch(documentApiUrl());
-    const data = (await res.json()) as { document?: unknown };
-    if (isFeudal3dDocument(data.document)) return { doc: data.document, fromServer: true };
+    const data = (await res.json()) as { document?: unknown; rev?: number };
+    if (isFeudal3dDocument(data.document)) {
+      rememberDocRev("feudal3d_last", data.rev ?? (data.document as { rev?: number }).rev);
+      return { doc: data.document, fromServer: true };
+    }
   } catch {
     /* 离线时退回 localStorage */
   }
@@ -92,7 +97,9 @@ export async function loadLastFeudal3dDocument(): Promise<{ doc: Feudal3dDocumen
   }
 }
 
-export async function saveLastFeudal3dDocument(doc: Feudal3dDocument): Promise<void> {
+export async function saveLastFeudal3dDocument(
+  doc: Feudal3dDocument,
+): Promise<{ stale: boolean; doc?: Feudal3dDocument }> {
   const payload: Feudal3dDocument = { ...doc, v: 1, savedAt: Date.now() };
   try {
     window.localStorage.setItem(FEUDAL3D_LAST_LS_KEY, JSON.stringify(payload));
@@ -100,12 +107,40 @@ export async function saveLastFeudal3dDocument(doc: Feudal3dDocument): Promise<v
     /* quota */
   }
   try {
-    await fetch(documentApiUrl(), {
+    const baseRev = knownDocRev("feudal3d_last");
+    const res = await fetch(documentApiUrl(), {
       method: "PUT",
       headers: { "Content-Type": "application/json; charset=utf-8" },
-      body: JSON.stringify({ document: payload }),
+      body: JSON.stringify(baseRev === undefined ? { document: payload } : { document: payload, baseRev }),
     });
+    const data = (await res.json().catch(() => ({}))) as {
+      rev?: number;
+      reason?: string;
+      document?: unknown;
+      current?: unknown;
+    };
+    if (res.status === 409 && data.reason === "stale") {
+      rememberDocRev("feudal3d_last", data.rev);
+      const server = isFeudal3dDocument(data.document)
+        ? data.document
+        : isFeudal3dDocument(data.current)
+          ? data.current
+          : undefined;
+      if (server) {
+        try {
+          window.localStorage.setItem(FEUDAL3D_LAST_LS_KEY, JSON.stringify(server));
+        } catch {
+          /* quota */
+        }
+      }
+      return { stale: true, doc: server };
+    }
+    if (res.ok) {
+      rememberDocRev("feudal3d_last", data.rev);
+      notifyDocChanged("feudal3d_last");
+    }
   } catch {
     /* 本机文件写失败时仍有 localStorage */
   }
+  return { stale: false };
 }

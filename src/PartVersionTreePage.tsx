@@ -5,9 +5,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { persistMediumShortLabel, readAppCache, writeAppCache } from "./appLocalCache";
+import { onDocChanged } from "./docBus";
+import { mergeWriteIdList, setListBaseline } from "./sharedListWrite";
 import { getElectronApi } from "./electronApi";
 import { isSwBridgeAvailable, swBridgeRequest } from "./swMcpClient";
 
@@ -165,6 +168,7 @@ export default function PartVersionTreePage() {
       const list = await loadParts();
       if (cancelled) return;
       setParts(list);
+      setListBaseline(PART_VERSION_STORAGE_KEY, list);
       setCacheHydrated(true);
       if (list.length > 0) {
         setActivePartId((prev) =>
@@ -177,9 +181,38 @@ export default function PartVersionTreePage() {
     };
   }, []);
 
+  const skipPartSave = useRef(false);
+
+  useEffect(() => {
+    return onDocChanged((id) => {
+      if (id !== PART_VERSION_STORAGE_KEY) return;
+      void loadParts().then((list) => {
+        setListBaseline(PART_VERSION_STORAGE_KEY, list);
+        skipPartSave.current = true;
+        setParts(list);
+      });
+    });
+  }, []);
+
   useEffect(() => {
     if (!cacheHydrated) return;
-    void writeAppCache(PART_VERSION_STORAGE_KEY, JSON.stringify(parts));
+    if (skipPartSave.current) {
+      skipPartSave.current = false;
+      return;
+    }
+    void mergeWriteIdList({
+      docId: PART_VERSION_STORAGE_KEY,
+      local: parts,
+      read: () => loadParts(),
+      write: async (merged) => {
+        await writeAppCache(PART_VERSION_STORAGE_KEY, JSON.stringify(merged));
+      },
+    }).then((merged) => {
+      if (JSON.stringify(merged) !== JSON.stringify(parts)) {
+        skipPartSave.current = true;
+        setParts(merged);
+      }
+    });
   }, [parts, cacheHydrated]);
 
   useEffect(() => {

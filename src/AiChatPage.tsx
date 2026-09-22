@@ -15,6 +15,9 @@ import {
   SW_CHAT_USAGE_UPDATED,
 } from "./aiChatShared";
 import { persistMediumShortLabel, removeAppCache } from "./appLocalCache";
+import { onDocChanged } from "./docBus";
+import { putDocCas, rememberDocRev } from "./docCasClient";
+import { mergeChatMessageLists } from "./docMerge";
 import {
   requestAssistantReply,
   getChatApiUrl,
@@ -60,19 +63,6 @@ type ChatHistoryPayload = {
   updatedAt: number;
   messages: ChatMessage[];
 };
-
-/** 合并远端/缓存与当前界面：保留本地尚未出现在 incoming 里的消息（含刚发送的用户句与助手回复）。 */
-function mergeChatMessageLists(
-  incoming: ChatMessage[],
-  local: ChatMessage[],
-): ChatMessage[] {
-  if (incoming.length === 0 && local.length > 0) {
-    return local;
-  }
-  const incomingIds = new Set(incoming.map((m) => m.id));
-  const localOnly = local.filter((m) => !incomingIds.has(m.id));
-  return [...incoming, ...localOnly].sort((a, b) => a.createdAt - b.createdAt);
-}
 
 function placeholderReply(): string {
   return CHAT_API_URL
@@ -328,6 +318,7 @@ export default function AiChatPage() {
     chatSessionKeyRef.current = createChatSessionKey();
   }, []);
   const sendingRef = useRef(false);
+  const skipChatSave = useRef(false);
   const pendingCacheReloadRef = useRef(false);
   const chatHistoryApiUrl = getChatHistoryApiUrl();
 
@@ -407,7 +398,8 @@ export default function AiChatPage() {
         if (!res.ok) {
           throw new Error(text || `HTTP ${res.status}`);
         }
-        const payload = JSON.parse(text) as ChatHistoryPayload;
+        const payload = JSON.parse(text) as ChatHistoryPayload & { rev?: number };
+        rememberDocRev("chat-history", payload.rev);
         if (!Array.isArray(payload.messages)) {
           throw new Error("返回数据格式无效");
         }
@@ -441,24 +433,57 @@ export default function AiChatPage() {
   }, [chatHistoryApiUrl, cacheHydrated]);
 
   useEffect(() => {
+    if (!chatHistoryApiUrl) return;
+    return onDocChanged((id) => {
+      if (id !== "chat-history") return;
+      void (async () => {
+        try {
+          const res = await fetch(chatHistoryApiUrl);
+          const payload = (await res.json()) as ChatHistoryPayload & { rev?: number };
+          if (!Array.isArray(payload.messages)) return;
+          rememberDocRev("chat-history", payload.rev);
+          setMessages((prev) => {
+            const next = mergeChatMessageLists(payload.messages, prev);
+            if (JSON.stringify(next) === JSON.stringify(prev)) return prev;
+            skipChatSave.current = true;
+            return next;
+          });
+        } catch {
+          /* 其它窗口通知时拉失败则保持当前 */
+        }
+      })();
+    });
+  }, [chatHistoryApiUrl]);
+
+  useEffect(() => {
     if (!cacheHydrated || !chatHistoryApiUrl) {
+      return;
+    }
+    if (skipChatSave.current) {
+      skipChatSave.current = false;
       return;
     }
     const timer = window.setTimeout(async () => {
       try {
-        const payload: ChatHistoryPayload = {
-          version: 1,
-          updatedAt: Date.now(),
-          messages,
-        };
-        const res = await fetch(chatHistoryApiUrl, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const text = await res.text();
-        if (!res.ok) {
-          throw new Error(text || `PUT ${res.status}`);
+        const result = await putDocCas(
+          "chat-history",
+          chatHistoryApiUrl,
+          { version: 1, updatedAt: Date.now(), messages } as ChatHistoryPayload & Record<string, unknown>,
+          (local, remote) => {
+            const remoteMessages = (remote.messages as ChatMessage[] | undefined) ?? [];
+            const localMessages = (local.messages as ChatMessage[] | undefined) ?? [];
+            return {
+              ...remote,
+              ...local,
+              messages: mergeChatMessageLists(remoteMessages, localMessages),
+              updatedAt: Date.now(),
+            };
+          },
+        );
+        const applied = (result.applied.messages as ChatMessage[] | undefined) ?? messages;
+        if (JSON.stringify(applied) !== JSON.stringify(messages)) {
+          skipChatSave.current = true;
+          setMessages(applied);
         }
         setRemoteStatus(`已同步到项目文件（${new Date().toLocaleTimeString()}）`);
       } catch (error) {

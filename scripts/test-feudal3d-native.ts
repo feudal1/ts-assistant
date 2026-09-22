@@ -41,4 +41,27 @@ for(let i=0;i<hn;i+=3){
 }
 assert.ok(Math.abs(Math.abs(holeVol)-(800-100)*10)<8,"same-winding hole must stay a through-cut");
 sameWind.dispose();
-console.log("PASS: hollow extrusion, depth edit, arbitrary axis, complex boundary preservation, nested transform, corrupt mesh rejection, revolve tube, hole winding");
+assert.throws(
+  () => bodyGeometry({
+    type: "revolve",
+    name: "防尘盖",
+    origin: [0, 0, 0],
+    x: [1, 0, 0],
+    axis: [0, 1, 0],
+    profile: [[7.55, -5], [13.65, -5], [13.65, -4.95], [7.55, -4.95]],
+    operations: [{
+      id: "rim",
+      name: "卡槽",
+      type: "addRevolve",
+      origin: [0, 0, 0],
+      axis: [0, 1, 0],
+      depth: 1,
+      diameter: 0,
+      width: 0,
+      height: 0,
+      profile: { x: [1, 0, 0], y: [0, 0, 1], loops: [[[13.7, -5], [14.8, -5], [14.8, -4.5], [13.7, -4.5]]] },
+    }],
+  }),
+  /缺少求值网格/,
+);
+console.log("PASS: hollow extrusion, depth edit, arbitrary axis, complex boundary preservation, nested transform, corrupt mesh rejection, revolve tube, hole winding, unevaluated extras rejected");

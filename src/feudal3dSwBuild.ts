@@ -1,6 +1,7 @@
 import { swBridgeRequest } from "./swMcpClient";
 import { appendFeudal3dLog } from "./feudal3dLog";
 import type { Feudal3dFeatureInfo } from "./feudal3dEngine";
+import { sprocketLoop } from "./feudal3dSprocket";
 
 /**
  * Feudal3D 模型 → SolidWorks：把特征树快照映射成 `feudal3d_build_model` 桥接动作
@@ -119,6 +120,10 @@ export function toSwBuildPayload(features: Feudal3dFeatureInfo[]): {
           pts,
           ...(f.fillets && f.fillets.length > 0 ? { fillets: toFilletArgs(f.fillets) } : null),
         };
+      }
+      if (sk && sk.kind === "sprocket") {
+        const pts = sprocketLoop(sk.teeth, sk.tipDia / 2).map(([u, v]) => [sk.center[0] + u, sk.center[1] + v]);
+        return { ...base, type: "extrudePolygon" as const, pts };
       }
       if (sk && sk.kind === "polygon") {
         return {

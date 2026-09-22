@@ -7,6 +7,10 @@ import {
   writeAppCache,
 } from "./appLocalCache";
 import { getElectronApi, isElectron } from "./electronApi";
+import { onDocChanged } from "./docBus";
+import { putDocCas, rememberDocRev } from "./docCasClient";
+import { mergeCanvasPayloads } from "./docMerge";
+import { dirtyAndDeleted, setListBaseline } from "./sharedListWrite";
 
 type AssetNode = {
   id: string;
@@ -788,6 +792,7 @@ export default function DesignKnowledgeGraphPage() {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const noteItemRefs = useRef<Record<string, HTMLLIElement | null>>({});
   const remoteInitDoneRef = useRef(false);
+  const skipRemoteSaveRef = useRef(false);
   const staticNodes = useMemo(() => buildStaticAssetNodesFromGlob(), []);
   const designNotesFsApiUrl = useMemo(() => getDesignNotesFsApiUrl(), []);
   const [remoteAssetNodes, setRemoteAssetNodes] = useState<AssetNode[] | null | undefined>(
@@ -1833,14 +1838,20 @@ export default function DesignKnowledgeGraphPage() {
     }
     try {
       const payload = buildCachePayload();
-      const res = await fetch(graphApiUrl, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      const result = await putDocCas("graph", graphApiUrl, payload, (local, remote) => {
+        const localCanvases = (local.canvases as CanvasData[] | undefined) ?? [];
+        const { dirty, deleted } = dirtyAndDeleted("graph", localCanvases);
+        const merged = mergeCanvasPayloads(local, remote, dirty);
+        const canvasesMerged = ((merged.canvases as CanvasData[] | undefined) ?? []).filter(
+          (canvas) => !deleted.has(canvas.id),
+        );
+        return { ...merged, canvases: canvasesMerged } as GraphCachePayload;
       });
-      const text = await res.text();
-      if (!res.ok) {
-        throw new Error(text || `HTTP ${res.status}`);
+      const applied = (result.applied.canvases as CanvasData[] | undefined) ?? canvases;
+      setListBaseline("graph", applied);
+      if (JSON.stringify(applied) !== JSON.stringify(canvases)) {
+        skipRemoteSaveRef.current = true;
+        setCanvases(applied);
       }
       setRemoteSyncStatus(
         silent
@@ -1868,7 +1879,8 @@ export default function DesignKnowledgeGraphPage() {
       if (!res.ok) {
         throw new Error(text || `HTTP ${res.status}`);
       }
-      const payload = JSON.parse(text) as GraphCachePayload;
+      const payload = JSON.parse(text) as GraphCachePayload & { rev?: number };
+      rememberDocRev("graph", payload.rev);
       const nodeIdSet = new Set(nodes.map((item) => item.id));
       setAssetUseLimits(sanitizeAssetUseLimits(payload.assetUseLimits, nodeIdSet));
       const safeCanvases = normalizeLoadedCanvases(payload.canvases ?? [], nodeIdSet);
@@ -1878,6 +1890,7 @@ export default function DesignKnowledgeGraphPage() {
         }
         return;
       }
+      skipRemoteSaveRef.current = true;
       setCanvases(safeCanvases);
       setActiveCanvasId(
         safeCanvases.some((item) => item.id === payload.activeCanvasId)
@@ -1885,6 +1898,7 @@ export default function DesignKnowledgeGraphPage() {
           : safeCanvases[0].id,
       );
       setSelectedId(payload.selectedId ?? null);
+      setListBaseline("graph", safeCanvases);
       setLastSyncedAt(payload.updatedAt ?? Date.now());
       setRemoteSyncStatus(
         silent
@@ -1917,7 +1931,19 @@ export default function DesignKnowledgeGraphPage() {
   }, [graphApiUrl]);
 
   useEffect(() => {
+    if (!graphApiUrl) return;
+    return onDocChanged((id) => {
+      if (id !== "graph") return;
+      void loadFromProjectFile({ silent: true });
+    });
+  }, [graphApiUrl]);
+
+  useEffect(() => {
     if (!graphApiUrl || !canvases.length || !remoteInitDoneRef.current) {
+      return;
+    }
+    if (skipRemoteSaveRef.current) {
+      skipRemoteSaveRef.current = false;
       return;
     }
     const timer = window.setTimeout(() => {

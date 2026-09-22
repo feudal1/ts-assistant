@@ -1,6 +1,8 @@
 // 手工特征覆盖：自动重建失败的零件，按实测面数据写 NativeBody（特征式）
 // 由 tmp-recon-parts.ts 调用：OVERRIDES[零件名](helpers) → NativeBody[]
 import type { NativeBody, NativeOperation } from "../src/feudal3dNative.js";
+import { SPROCKET_08B, sprocketLoop } from "../src/feudal3dSprocket.js";
+export { sprocketLoop };
 
 export type OverrideCtx = { R2: (v: number) => number; evaluate: (body: NativeBody, meshVol: number) => number };
 type Loop = number[][];
@@ -36,22 +38,6 @@ export function hexLoop(acrossFlats: number, cx = 0, cy = 0, flatUp = true): Loo
   }
   return pts;
 }
-/** 11 齿链轮星形（08B 近似）：齿顶 rOut、齿根 rIn */
-export function sprocketLoop(teeth: number, rOut: number, rIn: number): Loop {
-  const pts: Loop = [];
-  const step = (Math.PI * 2) / teeth;
-  const tipHalf = step * 0.16, rootHalf = step * 0.24;
-  for (let i = 0; i < teeth; i++) {
-    const a = i * step;
-    pts.push([+(rOut * Math.cos(a - tipHalf)).toFixed(3), +(rOut * Math.sin(a - tipHalf)).toFixed(3)]);
-    pts.push([+(rOut * Math.cos(a + tipHalf)).toFixed(3), +(rOut * Math.sin(a + tipHalf)).toFixed(3)]);
-    pts.push([+(rIn * Math.cos(a + tipHalf + (step / 2 - tipHalf - rootHalf) * 0.5)).toFixed(3), +(rIn * Math.sin(a + tipHalf + (step / 2 - tipHalf - rootHalf) * 0.5)).toFixed(3)]);
-    pts.push([+(rIn * Math.cos(a + step / 2 - rootHalf)).toFixed(3), +(rIn * Math.sin(a + step / 2 - rootHalf)).toFixed(3)]);
-    pts.push([+(rIn * Math.cos(a + step / 2 + rootHalf)).toFixed(3), +(rIn * Math.sin(a + step / 2 + rootHalf)).toFixed(3)]);
-    pts.push([+(rIn * Math.cos(a + step - tipHalf - (step / 2 - tipHalf - rootHalf) * 0.5)).toFixed(3), +(rIn * Math.sin(a + step - tipHalf - (step / 2 - tipHalf - rootHalf) * 0.5)).toFixed(3)]);
-  }
-  return pts;
-}
 export function rectLoop(x0: number, y0: number, x1: number, y1: number): Loop {
   return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 }
@@ -76,8 +62,9 @@ export const OVERRIDES: Record<string, (meshVol: number, ctx: OverrideCtx) => Na
   "40x60x288方管4": () => [fangGuan4(false, false)],
   "镜向40x60x288方管4": () => [fangGuan4(true, false)],
   "镜向40x60x288方管4-洞": () => [fangGuan4(true, true)],
-  "斜滚筒08B-2-单头双塔滚面615头长64.5总长688.5": () => [roller(688.5, 613)],
-  "斜滚筒08B-2-单头双塔滚面254.5头长64.5总长328": () => [roller(328, 252.5)],
+  "斜滚筒08B-2-单头双塔滚面615头长64.5总长688.5": () => roller(688.5, 615),
+  "斜滚筒08B-2-单头双塔滚面254.5头长64.5总长328": () => roller(328, 254.5),
+  "无动力滚筒310总长328": () => [idleRoller(328, 310)],
   "六角螺母M10": () => [nut("六角螺母M10", 16, 8, 4.19, "Y")],
   "hexagon nuts grade c gb": () => [nut("螺母M16", 24, 15.9, 6.92, "Z")],
   "内六角圆柱头轴肩头螺钉GBT5281 12XM10X50": () => [shoulderScrew()],
@@ -122,28 +109,121 @@ function fangGuan4(mirrorZ: boolean, extraHole: boolean): NativeBody {
   return body;
 }
 
-// —— 斜滚筒（单头双塔 11 齿链轮头 + 滚面 + 两端轴头 + M6 中心孔）——
-function roller(total: number, tubeLen: number): NativeBody {
-  const headLen = 20.5, towerT = 7;
-  const hub1End = 27.5, hub2Start = 42.5, hubEnd = 64.5, tubeStart = 65.5;
-  const stubLen = total - tubeStart - tubeLen;
-  const star = sprocketLoop(11, 25, 19);
-  const ops: Op[] = [
-    OP({ id: "tower1", name: "凸台-链轮塔1", type: "addSketch", profile: { x: [0, 1, 0], y: [0, 0, 1], loops: [star] }, origin: [headLen, 0, 0], axis: [1, 0, 0], depth: towerT }),
-    OP({ id: "hub", name: "凸台-轮毂", type: "addCylinder", origin: [hub1End, 0, 0], axis: [1, 0, 0], depth: hubEnd - hub1End, diameter: 32 }),
-    OP({ id: "tower2", name: "凸台-链轮塔2", type: "addSketch", profile: { x: [0, 1, 0], y: [0, 0, 1], loops: [star] }, origin: [hub2Start, 0, 0], axis: [1, 0, 0], depth: towerT }),
-    OP({ id: "tube", name: "凸台-滚面", type: "addCylinder", origin: [tubeStart, 0, 0], axis: [1, 0, 0], depth: tubeLen, diameter: 50 }),
-    OP({ id: "stub", name: "凸台-轴头", type: "addCylinder", origin: [tubeStart + tubeLen, 0, 0], axis: [1, 0, 0], depth: stubLen, diameter: 12 }),
-    OP({ id: "m6-left", name: "切除-M6中心孔左", type: "cutCylinder", origin: [-1, 0, 0], axis: [1, 0, 0], depth: headLen + 1, diameter: 5 }),
-    OP({ id: "m6-right", name: "切除-M6中心孔右", type: "cutCylinder", origin: [total - 25.5, 0, 0], axis: [1, 0, 0], depth: 26.5, diameter: 5 }),
-    ...Array.from({ length: 11 }, (_, i) => {
-      const a = (i / 11) * Math.PI * 2;
-      return OP({ id: `bolt-${i}`, name: `切除-螺栓孔${i + 1}`, type: "cutCylinder", origin: [headLen - 1, 22.6 * Math.cos(a), 22.6 * Math.sin(a)], axis: [1, 0, 0], depth: towerT + 2, diameter: 8 });
-    }),
+// —— 斜滚筒单头双塔：对齐 SW 615（旋转1 子午面 + 切除齿槽×11 + 圆角 R1 + M6 孔向导）——
+// 草图1：G1=G2=倒角 1.651，D2=D4=塔厚 7，D6=D14=R25，D8=轮毂 R16，D9=D10=轴 R6，D3=台肩 R24，D11=滚面，D7=轴头 9
+function roller(total: number, faceLen: number): NativeBody[] {
+  const cskTooth = 1.651, towerT = 7, hubR = 16, tubeR = 25, shaftR = 6, shoulderR = 24, filletR = 1, stubLen = 9, shaftLen = 20.5, hubBetween = 15;
+  const t1 = shaftLen, t1e = t1 + towerT, t2 = t1e + hubBetween, t2e = t2 + towerT, hubEnd = t2e + hubBetween;
+  const tube0 = hubEnd + filletR, tube1 = tube0 + (faceLen - 2 * filletR), stub0 = tube1 + filletR;
+  if (Math.abs(hubEnd - 64.5) > 1e-6 || Math.abs(stub0 + stubLen - total) > 1e-6) throw new Error("滚筒长度分解与 头长64.5/轴头9 不一致");
+  const drillR = 2.5, cskR = 6.05 / 2, drill = 27, tipH = drillR / Math.tan((118 / 2) * Math.PI / 180);
+  const cskDepth = (cskR - drillR) / Math.tan(Math.PI / 4);
+  const ARC = 16;
+  const arcPts = (cx: number, cy: number, r: number, a0: number, a1: number) => {
+    const pts: Loop = [];
+    for (let i = 0; i <= ARC; i++) {
+      const a = a0 + (a1 - a0) * (i / ARC);
+      pts.push([+(cx + r * Math.cos(a)).toFixed(6), +(cy + r * Math.sin(a)).toFixed(6)]);
+    }
+    return pts;
+  };
+  const chamferedTower = (x0: number, x1: number): Loop => [
+    [tubeR - cskTooth, x0],
+    [tubeR, x0 + cskTooth],
+    [tubeR, x1 - cskTooth],
+    [tubeR - cskTooth, x1],
+    [hubR, x1],
+  ];
+  const profile: Loop = [
+    [shaftR, 0],
+    [shaftR, t1],
+    ...chamferedTower(t1, t1e),
+    [hubR, t2],
+    ...chamferedTower(t2, t2e),
+    [hubR, hubEnd],
+    [shoulderR, hubEnd],
+    ...arcPts(shoulderR, tube0, filletR, -Math.PI / 2, 0).slice(1),
+    [tubeR, tube1],
+    ...arcPts(shoulderR, tube1, filletR, 0, Math.PI / 2).slice(1),
+    [shaftR, stub0],
+    [shaftR, total],
+    [cskR, total],
+    [drillR, total - cskDepth],
+    [drillR, total - drill],
+    [0, total - drill - tipH],
+    [0, drill + tipH],
+    [drillR, drill],
+    [drillR, cskDepth],
+    [cskR, 0],
+  ];
+  const teeth = sprocketLoop(11, tubeR);
+  return [{
+    type: "revolve",
+    name: "旋转1",
+    origin: [0, 0, 0],
+    x: [0, 1, 0],
+    axis: [1, 0, 0],
+    segments: 96,
+    profile,
+    operations: [
+      OP({
+        id: "teeth",
+        name: "切除-拉伸1(链轮齿槽×11)",
+        type: "cutSketch",
+        origin: [t1, 0, 0],
+        axis: [1, 0, 0],
+        depth: 30,
+        profile: { x: [0, 1, 0], y: [0, 0, 1], loops: [circleLoop(40, 0, 0, 64), teeth] },
+      }),
+    ],
+  }];
+}
+
+// —— 无动力滚筒：SW 旋转1 + 圆角1 R1 + 两端 M6 孔向导（钻头Ø5，左深26 / 右深27，118°钻尖，90°近端沉头 Ø6.05）——
+// 权威：草图 D6=R25 D9=D10=R6 D11=310 D2=D7=9；圆角 D1=1；孔向导钻头/深度/沉头/导头角。子午面绕 +X。
+export function idleRoller(totalLen: number, faceLen: number): NativeBody {
+  const shaftR = 6, tubeR = 25, filletR = 1, shaftLen = (totalLen - faceLen) / 2;
+  const drillR = 2.5, cskR = 6.05 / 2, cskDepth = (cskR - drillR) / Math.tan(Math.PI / 4);
+  const tipH = drillR / Math.tan((118 / 2) * Math.PI / 180);
+  const leftDrill = 26, rightDrill = 27;
+  const xL = shaftLen, xR = shaftLen + faceLen;
+  const leftCylEnd = leftDrill, leftApex = leftDrill + tipH;
+  const rightCylEnd = totalLen - rightDrill, rightApex = rightCylEnd - tipH;
+  const ARC = 24;
+  const arcPts = (cx: number, cy: number, r: number, a0: number, a1: number) => {
+    const pts: Loop = [];
+    for (let i = 0; i <= ARC; i++) {
+      const a = a0 + (a1 - a0) * (i / ARC);
+      pts.push([+(cx + r * Math.cos(a)).toFixed(6), +(cy + r * Math.sin(a)).toFixed(6)]);
+    }
+    return pts;
+  };
+  const profile: Loop = [
+    [shaftR, 0],
+    [shaftR, xL],
+    [tubeR - filletR, xL],
+    ...arcPts(tubeR - filletR, xL + filletR, filletR, -Math.PI / 2, 0).slice(1),
+    [tubeR, xR - filletR],
+    ...arcPts(tubeR - filletR, xR - filletR, filletR, 0, Math.PI / 2).slice(1),
+    [shaftR, xR],
+    [shaftR, totalLen],
+    [cskR, totalLen],
+    [drillR, totalLen - cskDepth],
+    [drillR, rightCylEnd],
+    [0, rightApex],
+    [0, leftApex],
+    [drillR, leftCylEnd],
+    [drillR, cskDepth],
+    [cskR, 0],
   ];
   return {
-    type: "extrusion", name: "斜滚筒", origin: [0, 0, 0], x: [0, 1, 0], y: [0, 0, 1], axis: [1, 0, 0], depth: headLen,
-    loops: [circleLoop(6)], operations: ops,
+    type: "revolve",
+    name: "旋转1",
+    origin: [0, 0, 0],
+    x: [0, 1, 0],
+    axis: [1, 0, 0],
+    segments: 128,
+    profile,
   };
 }
 
@@ -378,19 +458,20 @@ OVERRIDES["轴承6201Z"] = () => ({
   ],
 });
 
-// 驱动链轮08BZ11：11 齿星形盘(7.2 厚) + Ø30 轮毂 + Ø14 键槽孔 + 2×Ø4.2 顶丝孔
+// 驱动链轮08BZ11：SW 凸台-拉伸1(7.2) 08B×11 + 轮毂 Ø30×10 + Ø14 轴孔/键槽 + 2×Ø4.2 顶丝
 OVERRIDES["驱动链轮08BZ11"] = () => {
-  const part = "驱动链轮08BZ11";
-  const plate = flipProfile(faceLoops(part, 7)); // z=0 底面（星形+孔），朝 +Z 拉伸
+  const keyAng = (150 * Math.PI) / 180, ck = Math.cos(keyAng), sk = Math.sin(keyAng);
+  const keyLoop: Loop = ([[5.5, -2.5], [9.3, -2.5], [9.3, 2.5], [5.5, 2.5]] as const).map(([u, v]) => [+(u * ck - v * sk).toFixed(4), +(u * sk + v * ck).toFixed(4)]);
+  const screw30: [number, number] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
   return [{
-    type: "extrusion", name: "驱动链轮", origin: plate.origin, x: plate.x, y: plate.y, axis: plate.axis, depth: 7.2,
-    loops: plate.loops,
+    type: "sprocket", name: "驱动链轮", origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], axis: [0, 0, 1], depth: 7.2,
+    teeth: 11, chamfer: SPROCKET_08B.chamfer, tipR: SPROCKET_08B.tipR11,
     operations: [
-      OP({ id: "hub", name: "凸台-轮毂", type: "addCylinder", origin: [0, 0, 7.2], axis: [0, 0, 1], depth: 9.5, diameter: 30 }),
+      OP({ id: "hub", name: "凸台-轮毂", type: "addCylinder", origin: [0, 0, 7.2], axis: [0, 0, 1], depth: 10, diameter: 30 }),
       OP({ id: "bore", name: "切除-轴孔", type: "cutCylinder", origin: [0, 0, -1], axis: [0, 0, 1], depth: 19, diameter: 14 }),
-      OP({ id: "keyway", name: "切除-键槽", type: "cutSketch", profile: { x: [1, 0, 0], y: [0, 1, 0], loops: [rectLoop(-9.6, 1.6, -5.5, 4.8)] }, origin: [0, 0, -1], axis: [0, 0, 1], depth: 19 }),
-      OP({ id: "setscrew-y", name: "切除-顶丝孔1", type: "cutCylinder", origin: [-16, -10.8, 12.2], axis: [1, 0, 0], depth: 32, diameter: 4.2 }),
-      OP({ id: "setscrew-x", name: "切除-顶丝孔2", type: "cutCylinder", origin: [9.4, -16, 12.2], axis: [0, 1, 0], depth: 32, diameter: 4.2 }),
+      OP({ id: "keyway", name: "切除-键槽", type: "cutSketch", profile: { x: [1, 0, 0], y: [0, 1, 0], loops: [keyLoop] }, origin: [0, 0, -1], axis: [0, 0, 1], depth: 19 }),
+      OP({ id: "setscrew-y", name: "切除-顶丝孔1", type: "cutCylinder", origin: [0, -16, 12.2], axis: [0, 1, 0], depth: 32, diameter: 4.2 }),
+      OP({ id: "setscrew-30", name: "切除-顶丝孔2", type: "cutCylinder", origin: [-16 * screw30[0], -16 * screw30[1], 12.2], axis: [screw30[0], screw30[1], 0], depth: 32, diameter: 4.2 }),
     ],
   }];
 };

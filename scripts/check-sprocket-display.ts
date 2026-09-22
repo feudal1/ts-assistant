@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+import {bodyGeometry} from '../src/feudal3dNative.ts';
+import {groupCadFaces} from '../src/feudal3dFaces.ts';
+const doc=JSON.parse(fs.readFileSync('C:/my_data/feudal3d_projects/斜动力滚筒600x1000x750.f3d.json','utf8'));
+const key=Object.keys(doc.parts).find(k=>k.includes('驱动链轮08BZ11'))!;
+const body=doc.parts[key].nativeBodies[0];
+console.log(JSON.stringify({...body,evaluated:undefined,loops:undefined}));
+const g=bodyGeometry(body).toNonIndexed(); const groups=groupCadFaces(g);
+console.log('groups',groups.faceTris.size);
+fs.writeFileSync('../_tmp_sw_test/sprocket-current-display.json',JSON.stringify({pos:Array.from(g.attributes.position.array),normals:Array.from(g.attributes.normal.array)}));

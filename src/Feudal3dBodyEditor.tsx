@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { NativeBody, NativeOperation } from "./feudal3dNative";
 
 export type Feudal3dBodyPick={bodyIndex:number;point:number[];normal:number[]};
-const names={cutCylinder:"圆孔切除",cutBox:"矩形切槽",addCylinder:"圆柱凸台",addBox:"矩形凸台",cutSketch:"草图切除",addSketch:"草图凸台"};
+const names={cutCylinder:"圆孔切除",cutBox:"矩形切槽",addCylinder:"圆柱凸台",addBox:"矩形凸台",cutSketch:"草图切除",addSketch:"草图凸台",cutRevolve:"旋转切除",addRevolve:"旋转凸台"};
 export default function Feudal3dBodyEditor({bodies,pick,busy,onChange,onCancel}:{bodies:NativeBody[];pick:Feudal3dBodyPick|null;busy:boolean;onChange:(index:number,change:(body:NativeBody)=>void)=>Promise<void>;onCancel:()=>void}){
   const [index,setIndex]=useState(0),[editing,setEditing]=useState<string|null>(null);
   const [kind,setKind]=useState<NativeOperation["type"]>("cutCylinder");

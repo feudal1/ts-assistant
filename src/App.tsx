@@ -6,6 +6,7 @@ import DiaryPage from "./DiaryPage";
 import ImageVectorPage from "./ImageVectorPage";
 import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
 import TodoTaskPage from "./TodoTaskPage";
+import PlanQuotaPage from "./PlanQuotaPage";
 import ExtraPartListPage from "./ExtraPartListPage";
 import PcMonitorPage from "./PcMonitorPage";
 import FleetMachinesPage from "./FleetMachinesPage";
@@ -47,6 +48,7 @@ import AssemblyBomPage from "./AssemblyBomPage";
 import AboutPage from "./AboutPage";
 import DeepSeekSettingsPage from "./DeepSeekSettingsPage";
 import GeneralSettingsPage from "./GeneralSettingsPage";
+import StockPage from "./stock/StockPage";
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
 import {
@@ -385,6 +387,8 @@ export default function App() {
       <DesignKnowledgeGraphPage />
     ) : tab === "todoTask" ? (
       <TodoTaskPage />
+    ) : tab === "planQuota" ? (
+      <PlanQuotaPage />
     ) : tab === "extraPartList" ? (
       <ExtraPartListPage />
     ) : tab === "pcMonitor" ? (
@@ -427,6 +431,8 @@ export default function App() {
       <KiraConsolePage />
     ) : tab === "kiraChat" ? (
       <KiraChatPage />
+    ) : tab === "stock" ? (
+      <StockPage />
     ) : tab === "about" ? (
       <AboutPage />
     ) : tab === "deepseekSettings" ? (

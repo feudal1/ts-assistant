@@ -1,4 +1,5 @@
 import { persistMediumShortLabel, readAppCache, writeAppCache } from "./appLocalCache";
+import { mergeWriteIdList, setListBaseline } from "./sharedListWrite";
 import firstDiaryMarkdown from "./diaryFirst.md?raw";
 
 export const DIARY_STORAGE_KEY = "diary-entries.v1";
@@ -125,6 +126,7 @@ export async function loadDiaryState(): Promise<{
       typeof payload.selectedId === "string" && entries.some((e) => e.id === payload.selectedId)
         ? payload.selectedId
         : entries[0]?.id ?? null;
+    setListBaseline(DIARY_STORAGE_KEY, entries);
     return { entries, selectedId };
   } catch {
     const first = createFirstDiary();
@@ -135,12 +137,19 @@ export async function loadDiaryState(): Promise<{
 export async function saveDiaryState(
   entries: DiaryEntry[],
   selectedId: string | null,
-): Promise<void> {
-  const payload: DiaryCachePayload = {
-    version: 1,
-    updatedAt: Date.now(),
-    selectedId,
-    entries,
-  };
-  await writeAppCache(DIARY_STORAGE_KEY, JSON.stringify(payload));
+): Promise<DiaryEntry[]> {
+  return mergeWriteIdList({
+    docId: DIARY_STORAGE_KEY,
+    local: entries,
+    read: async () => (await loadDiaryState()).entries,
+    write: async (merged) => {
+      const payload: DiaryCachePayload = {
+        version: 1,
+        updatedAt: Date.now(),
+        selectedId,
+        entries: merged,
+      };
+      await writeAppCache(DIARY_STORAGE_KEY, JSON.stringify(payload));
+    },
+  });
 }

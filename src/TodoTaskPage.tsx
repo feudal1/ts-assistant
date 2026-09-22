@@ -1,5 +1,6 @@
-import { ClipboardEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { ClipboardEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { fileToDataUrl } from "./clipboardImage";
+import PlanWeekdayCard from "./PlanWeekdayCard";
 import { persistMediumShortLabel, writeAppCache } from "./appLocalCache";
 import {
   TODO_TASKS_STORAGE_KEY,
@@ -12,6 +13,10 @@ import {
   saveAllTodoTasksToDb,
   todoTasksDbAvailable,
 } from "./todoTaskApi";
+import { onDocChanged } from "./docBus";
+import { putDocCas, rememberDocRev } from "./docCasClient";
+import { mergeTodoPayloads } from "./docMerge";
+import { dirtyAndDeleted, setListBaseline } from "./sharedListWrite";
 
 const TODO_API_URL = import.meta.env.VITE_TODO_API_URL?.trim() ?? "";
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
@@ -55,10 +60,11 @@ async function loadRemoteTodoTasks(todoApiUrl: string): Promise<TodoTask[]> {
   if (!res.ok) {
     throw new Error(text || `HTTP ${res.status}`);
   }
-  const payload = JSON.parse(text) as TodoCachePayload;
+  const payload = JSON.parse(text) as TodoCachePayload & { rev?: number };
   if (!Array.isArray(payload.tasks)) {
     throw new Error("返回数据格式无效");
   }
+  rememberDocRev("todo", payload.rev);
   return payload.tasks.filter(isValidTodoTask);
 }
 
@@ -76,6 +82,8 @@ export default function TodoTaskPage() {
   );
   const todoApiUrl = getTodoApiUrl();
   const useDb = todoTasksDbAvailable();
+  const skipRemoteSave = useRef(false);
+  const baselined = useRef(false);
 
   const completedCount = useMemo(
     () => tasks.filter((task) => task.completed).length,
@@ -139,7 +147,36 @@ export default function TodoTaskPage() {
   }, [todoApiUrl, useDb]);
 
   useEffect(() => {
+    if (!hydrated || baselined.current) return;
+    baselined.current = true;
+    setListBaseline("todo", tasks);
+  }, [hydrated, tasks]);
+
+  useEffect(() => {
+    if (!todoApiUrl) return;
+    return onDocChanged((id) => {
+      if (id !== "todo") return;
+      void (async () => {
+        try {
+          const remote = await loadRemoteTodoTasks(todoApiUrl);
+          setListBaseline("todo", remote);
+          skipRemoteSave.current = true;
+          setTasks(remote);
+          if (useDb) await saveAllTodoTasksToDb(remote);
+          else await writeAppCache(TODO_TASKS_STORAGE_KEY, JSON.stringify(remote));
+        } catch {
+          /* 其它窗口通知时拉失败则保持当前 */
+        }
+      })();
+    });
+  }, [todoApiUrl, useDb]);
+
+  useEffect(() => {
     if (!hydrated) return;
+    if (skipRemoteSave.current) {
+      skipRemoteSave.current = false;
+      return;
+    }
 
     const timer = window.setTimeout(async () => {
       try {
@@ -155,19 +192,27 @@ export default function TodoTaskPage() {
         }
 
         if (todoApiUrl) {
-          const payload: TodoCachePayload = {
-            version: 1,
-            updatedAt: Date.now(),
-            tasks,
-          };
-          const res = await fetch(todoApiUrl, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          const text = await res.text();
-          if (!res.ok) {
-            throw new Error(text || `HTTP ${res.status}`);
+          const result = await putDocCas(
+            "todo",
+            todoApiUrl,
+            { version: 1, updatedAt: Date.now(), tasks } as TodoCachePayload & Record<string, unknown>,
+            (local, remote) => {
+              const localTasks = (local.tasks as TodoTask[] | undefined) ?? [];
+              const { dirty, deleted } = dirtyAndDeleted("todo", localTasks);
+              const merged = mergeTodoPayloads(local, remote, dirty);
+              const tasksMerged = ((merged.tasks as TodoTask[] | undefined) ?? []).filter(
+                (task) => !deleted.has(task.id),
+              );
+              return { ...merged, tasks: tasksMerged } as TodoCachePayload & Record<string, unknown>;
+            },
+          );
+          const applied = (result.applied.tasks as TodoTask[] | undefined) ?? tasks;
+          setListBaseline("todo", applied);
+          if (JSON.stringify(applied) !== JSON.stringify(tasks)) {
+            skipRemoteSave.current = true;
+            setTasks(applied);
+            if (useDb) await saveAllTodoTasksToDb(applied);
+            else await writeAppCache(TODO_TASKS_STORAGE_KEY, JSON.stringify(applied));
           }
           setStorageStatus((prev) => `${prev}；已同步项目文件`);
         }
@@ -258,6 +303,7 @@ export default function TodoTaskPage() {
 
   return (
     <div className="todo-shell">
+      <PlanWeekdayCard />
       <section className="todo-list-panel">
         <div className="todo-list-head">
           <div className="todo-list-head-info">

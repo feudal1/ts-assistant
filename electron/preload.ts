@@ -13,6 +13,7 @@ const api: ElectronApi = {
   writeBinaryFile: (filePath, base64Content) =>
     ipcRenderer.invoke("fs:writeBinary", filePath, base64Content),
   pathExists: (filePath) => ipcRenderer.invoke("fs:pathExists", filePath),
+  statFile: (filePath) => ipcRenderer.invoke("fs:stat", filePath),
   readdir: (dirPath, options) =>
     ipcRenderer.invoke("fs:readdir", dirPath, options),
   deleteFiles: (filePaths) => ipcRenderer.invoke("fs:deleteFiles", filePaths),
@@ -42,6 +43,7 @@ const api: ElectronApi = {
     ipcRenderer.invoke("shell:showItemInFolder", fullPath),
   copyFilesToClipboard: (filePaths) =>
     ipcRenderer.invoke("shell:copyFilesToClipboard", filePaths),
+  queryPlanQuotas: () => ipcRenderer.invoke("plan-quota:query"),
   kiraAutoLogin: () => ipcRenderer.invoke("kira:auto-login"),
   kiraStart: (payload) => ipcRenderer.invoke("kira:start", payload ?? {}),
   kiraRestart: (payload) => ipcRenderer.invoke("kira:restart", payload ?? {}),
