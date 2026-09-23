@@ -145,6 +145,120 @@ const FEUDAL3D_VIEW_DIR = (process.env.SW_DATA_DIR ?? "E:\\my_data").trim() || "
 const FEUDAL3D_VIEW_IMAGE = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_view.png");
 const FEUDAL3D_VIEW_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_view.json");
 const FEUDAL3D_LAST_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_last.json");
+/** 浏览器没有本机读盘能力时，经 chat-proxy 列出这两处的 .f3d.json */
+const FEUDAL3D_PROJECT_DIRS = ["C:\\my_data\\feudal3d_projects", "E:\\my_data\\feudal3d_projects"];
+/** 最近打开的项目路径。跟 feudal3d_last.json 一样落在 my_data，不进 git，所以别的保存位置也能记下来 */
+const FEUDAL3D_RECENT_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_recent.json");
+const FEUDAL3D_RECENT_MAX = 40;
+
+async function readFeudal3dRecentDoc() {
+  const data = await readJsonFileOrNull(FEUDAL3D_RECENT_JSON);
+  const rows = Array.isArray(data?.projects) ? data.projects : [];
+  const out = [];
+  for (const row of rows) {
+    const filePath = path.resolve(String(row?.path ?? "").trim());
+    const openedAt = Number(row?.openedAt);
+    if (!path.isAbsolute(filePath) || !/\.f3d\.json$/i.test(filePath)) continue;
+    out.push({ path: filePath, openedAt: Number.isFinite(openedAt) ? openedAt : 0 });
+  }
+  return out;
+}
+
+async function writeFeudal3dRecentDoc(projects) {
+  await writeJsonAtomic(FEUDAL3D_RECENT_JSON, { projects: projects.slice(0, FEUDAL3D_RECENT_MAX) });
+}
+
+async function rememberFeudal3dRecentPaths(rawPaths, openedAt = Date.now()) {
+  const stamp = Number.isFinite(Number(openedAt)) ? Number(openedAt) : Date.now();
+  let projects = await readFeudal3dRecentDoc();
+  for (const raw of rawPaths) {
+    const filePath = path.resolve(String(raw ?? "").trim());
+    if (!path.isAbsolute(filePath) || !/\.f3d\.json$/i.test(filePath)) continue;
+    const key = filePath.toLowerCase();
+    projects = [{ path: filePath, openedAt: stamp }, ...projects.filter((row) => row.path.toLowerCase() !== key)];
+  }
+  projects = projects.slice(0, FEUDAL3D_RECENT_MAX);
+  await writeFeudal3dRecentDoc(projects);
+  return projects;
+}
+
+async function ensureFeudal3dRecentDoc() {
+  try {
+    await fs.access(FEUDAL3D_RECENT_JSON);
+    return;
+  } catch {
+    /* 还没有记录文件时，用现有项目目录做第一份，之后任意保存位置靠打开/保存追加 */
+  }
+  const seeded = [];
+  for (const dir of FEUDAL3D_PROJECT_DIRS) {
+    let names;
+    try {
+      names = await fs.readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!/\.f3d\.json$/i.test(name)) continue;
+      const filePath = path.join(dir, name);
+      try {
+        const st = await fs.stat(filePath);
+        if (st.isFile()) seeded.push({ path: filePath, openedAt: 0 });
+      } catch {
+        /* 跳过 */
+      }
+    }
+  }
+  await writeFeudal3dRecentDoc(seeded);
+}
+
+async function listFeudal3dProjects() {
+  await ensureFeudal3dRecentDoc();
+  const byKey = new Map();
+  const put = (filePath, patch) => {
+    const resolved = path.resolve(String(filePath ?? "").trim());
+    if (!/\.f3d\.json$/i.test(resolved)) return;
+    const key = resolved.toLowerCase();
+    const prev = byKey.get(key);
+    byKey.set(key, {
+      path: prev?.path || resolved,
+      name: path.basename(resolved).replace(/\.f3d\.json$/i, ""),
+      openedAt: Math.max(prev?.openedAt ?? 0, patch.openedAt ?? 0),
+      mtimeMs: Math.max(prev?.mtimeMs ?? 0, patch.mtimeMs ?? 0),
+      size: patch.size ?? prev?.size ?? 0,
+      exists: patch.exists ?? prev?.exists ?? true,
+    });
+  };
+  for (const row of await readFeudal3dRecentDoc()) put(row.path, { openedAt: row.openedAt });
+  for (const dir of FEUDAL3D_PROJECT_DIRS) {
+    let names;
+    try {
+      names = await fs.readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!/\.f3d\.json$/i.test(name)) continue;
+      const filePath = path.join(dir, name);
+      try {
+        const st = await fs.stat(filePath);
+        if (!st.isFile()) continue;
+        put(filePath, { mtimeMs: st.mtimeMs, size: st.size, exists: true });
+      } catch {
+        /* 跳过读不到的文件 */
+      }
+    }
+  }
+  for (const row of [...byKey.values()]) {
+    if (row.mtimeMs) continue;
+    try {
+      const st = await fs.stat(row.path);
+      put(row.path, { mtimeMs: st.isFile() ? st.mtimeMs : 0, size: st.size, exists: st.isFile() });
+    } catch {
+      put(row.path, { exists: false });
+    }
+  }
+  return [...byKey.values()].sort((a, b) => (b.openedAt || b.mtimeMs) - (a.openedAt || a.mtimeMs));
+}
 /** feudal3d 装配项目「打开」待办：外部工具（ZCode 等）POST 快照进来，前端 Feudal3D 页轮询弹出并打开 */
 let feudal3dOpenRequest = null;
 const feudal3dViewWaiters = [];
@@ -5646,6 +5760,33 @@ const server = createServer(async (req, res) => {
   {
     const feudal3dUrl = new URL(req.url || "", "http://127.0.0.1");
     const feudal3dPath = feudal3dUrl.pathname.replace(/\/+$/, "") || "/";
+    if (feudal3dPath === "/api/feudal3d-projects" && req.method === "GET") {
+      try {
+        const projects = await listFeudal3dProjects();
+        json(res, 200, { success: true, recordPath: FEUDAL3D_RECENT_JSON, projects });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err), recordPath: FEUDAL3D_RECENT_JSON, projects: [] });
+      }
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-projects" && req.method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const rawPaths = [];
+        if (typeof body?.path === "string") rawPaths.push(body.path);
+        if (Array.isArray(body?.paths)) rawPaths.push(...body.paths.filter((item) => typeof item === "string"));
+        if (!rawPaths.length) {
+          json(res, 400, { success: false, message: "缺少 path" });
+          return;
+        }
+        await rememberFeudal3dRecentPaths(rawPaths, body?.openedAt);
+        const projects = await listFeudal3dProjects();
+        json(res, 200, { success: true, recordPath: FEUDAL3D_RECENT_JSON, projects });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
     if (feudal3dPath === "/api/feudal3d-document" && req.method === "GET") {
       try {
         const document = attachRev(await readJsonFileOrNull(FEUDAL3D_LAST_JSON));

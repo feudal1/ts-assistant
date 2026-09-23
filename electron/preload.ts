@@ -297,6 +297,35 @@ const api: ElectronApi = {
     ipcRenderer.on("code-sync:changed", handler);
     return () => ipcRenderer.removeListener("code-sync:changed", handler);
   },
+  getDesktopShellState: () => ipcRenderer.invoke("desktop-shell:get-state"),
+  setNativeTaskbarHidden: (hidden) =>
+    ipcRenderer.invoke("desktop-shell:set-native-taskbar", hidden),
+  toggleMainWindow: () => ipcRenderer.invoke("desktop-shell:toggle-main"),
+  togglePageMenu: () => ipcRenderer.invoke("desktop-shell:toggle-menu"),
+  openAppPage: (tab) => ipcRenderer.invoke("desktop-shell:open-page", tab),
+  listTaskbarShortcuts: () => ipcRenderer.invoke("desktop-shell:list-shortcuts"),
+  launchTaskbarShortcut: (lnkPath) =>
+    ipcRenderer.invoke("desktop-shell:launch-shortcut", lnkPath),
+  listOpenWindows: () => ipcRenderer.invoke("desktop-shell:list-windows"),
+  listTrayIcons: () => ipcRenderer.invoke("desktop-shell:list-tray-icons"),
+  clickTrayIcon: (id) => ipcRenderer.invoke("desktop-shell:click-tray-icon", id),
+  getTaskbarBattery: () => ipcRenderer.invoke("desktop-shell:battery"),
+  getTaskbarVolume: () => ipcRenderer.invoke("desktop-shell:volume"),
+  setTaskbarVolume: (percent) => ipcRenderer.invoke("desktop-shell:volume-set", percent),
+  toggleTaskbarMute: () => ipcRenderer.invoke("desktop-shell:volume-mute"),
+  toggleOpenWindow: (hwnd) => ipcRenderer.invoke("desktop-shell:toggle-window", hwnd),
+  toggleTouchKeyboard: () => ipcRenderer.invoke("desktop-shell:toggle-keyboard"),
+  openWindowsSearch: () => ipcRenderer.invoke("desktop-shell:open-search"),
+  quitDesktopApp: () => ipcRenderer.invoke("desktop-shell:quit"),
+  confirmPushThenShutdown: () =>
+    ipcRenderer.invoke("desktop-shell:confirm-push-shutdown"),
+  onDesktopShellChanged: (listener) => {
+    const handler = (_event: unknown, payload: unknown) => {
+      listener(payload as import("../src/electronApiTypes").DesktopShellState);
+    };
+    ipcRenderer.on("desktop-shell:changed", handler);
+    return () => ipcRenderer.removeListener("desktop-shell:changed", handler);
+  },
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);

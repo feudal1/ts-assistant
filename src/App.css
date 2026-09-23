@@ -878,6 +878,65 @@ body {
   min-width: 0;
 }
 
+/* 页面只留左上角「菜单」按钮，不再占一整行顶栏 */
+.root-nav--float {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 80;
+  width: auto;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  pointer-events: none;
+}
+
+.root-nav--float .root-tabs-wrap,
+.root-nav--float .root-tabs,
+.root-nav--float .root-tab-group,
+.root-nav--float .root-tab {
+  pointer-events: auto;
+}
+
+.root-nav--float .root-tabs {
+  padding: 0;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+}
+
+.root-tab-menu-tools {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 4px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid #e5e6eb;
+}
+
+/* 「菜单」大分组：分节 + 双栏展示，避免长列表一直滚 */
+.root-tab-group-menu--sections {
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  max-height: none;
+  min-width: min(420px, calc(100vw - 24px));
+}
+.root-tab-group-sections {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(4, auto);
+  gap: 0 12px;
+  align-items: start;
+  max-height: min(60vh, 380px);
+  overflow-y: auto;
+}
+
 /* 顶栏内的「菜单」按钮区：窄窗口时优先收缩（内部横向滚动），保证整行按钮不被挤出 */
 .root-nav-top .root-tabs-wrap {
   flex: 0 1 auto;
@@ -1418,22 +1477,14 @@ body {
   letter-spacing: 0.04em;
 }
 
-/* 「菜单」大分组：分节 + 双栏展示，避免长列表一直滚 */
-.root-tab-group-menu--sections {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(4, auto);
-  gap: 0 12px;
-  align-items: start;
-}
+/* 分节列表本身在 .root-tab-group-sections 里排成双栏 */
 .root-tab-group-section {
   min-width: 0;
   padding-bottom: 6px;
 }
 /* 底部抽屉（触摸/窄屏）在宽窗口下同样双栏 */
-.root-tab-group-menu--sheet.root-tab-group-menu--sections {
-  max-height: min(72dvh, 560px);
+.root-tab-group-menu--sheet .root-tab-group-sections {
+  max-height: min(60dvh, 480px);
 }
 
 .root-tab-group-item {

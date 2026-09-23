@@ -24,6 +24,202 @@ export function setFeudal3dProjectFilePath(filePath: string): void {
   } catch {
     /* quota */
   }
+  if (p) rememberFeudal3dRecentProject(p);
+}
+
+const RECENT_KEY = "feudal3d-recent-projects";
+const RECENT_MAX = 40;
+/** 项目文件常驻目录；窗口里和「最近打开」合并，按修改时间补上没记进列表的文件 */
+const PROJECT_DIRS = ["C:\\my_data\\feudal3d_projects", "E:\\my_data\\feudal3d_projects"];
+
+export type Feudal3dRecentEntry = { path: string; openedAt: number };
+
+export type Feudal3dProjectPick = {
+  path: string;
+  name: string;
+  openedAt: number;
+  mtimeMs: number;
+  exists: boolean;
+};
+
+function normalizeProjectPath(filePath: string): string {
+  return filePath.replace(/\//g, "\\").replace(/\\+/g, "\\").trim();
+}
+
+function isF3dProjectPath(filePath: string): boolean {
+  return /\.f3d\.json$/i.test(filePath);
+}
+
+export function projectDisplayName(filePath: string): string {
+  const base = filePath.split(/[\\/]/).pop() || filePath;
+  return base.replace(/\.f3d\.json$/i, "");
+}
+
+export function readFeudal3dRecentProjects(): Feudal3dRecentEntry[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: Feudal3dRecentEntry[] = [];
+    for (const row of parsed) {
+      if (!row || typeof row !== "object") continue;
+      const path = normalizeProjectPath(String((row as { path?: unknown }).path ?? ""));
+      const openedAt = Number((row as { openedAt?: unknown }).openedAt);
+      if (!isF3dProjectPath(path) || !Number.isFinite(openedAt)) continue;
+      out.push({ path, openedAt });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** 打开或保存 .f3d.json 时记入最近项目（全局，多窗口共用） */
+export function rememberFeudal3dRecentProject(filePath: string, openedAt = Date.now()): void {
+  const path = normalizeProjectPath(filePath);
+  if (!isF3dProjectPath(path)) return;
+  const key = path.toLowerCase();
+  const next = [
+    { path, openedAt },
+    ...readFeudal3dRecentProjects().filter((row) => row.path.toLowerCase() !== key),
+  ].slice(0, RECENT_MAX);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    /* quota */
+  }
+  void fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-projects`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, openedAt }),
+  }).catch(() => {
+    /* chat-proxy 未启动时仍保留本机记录 */
+  });
+}
+
+/** 最近打开记录 + 项目目录里的 .f3d.json，按打开时间（没有则用修改时间）新的在前 */
+export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]> {
+  const byKey = new Map<string, Feudal3dProjectPick>();
+  const put = (path: string, patch: Partial<Feudal3dProjectPick>) => {
+    const norm = normalizeProjectPath(path);
+    if (!isF3dProjectPath(norm)) return;
+    const key = norm.toLowerCase();
+    const prev = byKey.get(key);
+    byKey.set(key, {
+      path: prev?.path || norm,
+      name: projectDisplayName(norm),
+      openedAt: Math.max(prev?.openedAt ?? 0, patch.openedAt ?? 0),
+      mtimeMs: Math.max(prev?.mtimeMs ?? 0, patch.mtimeMs ?? 0),
+      exists: patch.exists ?? prev?.exists ?? true,
+    });
+  };
+
+  for (const row of readFeudal3dRecentProjects()) put(row.path, { openedAt: row.openedAt });
+
+  const api = getElectronApi();
+  let listedFromRecord = false;
+  try {
+    const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-projects`);
+    const data = (await res.json()) as {
+      success?: boolean;
+      projects?: Array<{ path?: string; openedAt?: number; mtimeMs?: number; exists?: boolean }>;
+    };
+    if (res.ok && data.success && Array.isArray(data.projects)) {
+      listedFromRecord = true;
+      for (const row of data.projects) {
+        const p = String(row.path ?? "");
+        const mtimeMs = Number(row.mtimeMs);
+        const openedAt = Number(row.openedAt);
+        if (!p) continue;
+        put(p, {
+          openedAt: Number.isFinite(openedAt) ? openedAt : 0,
+          mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0,
+          exists: row.exists !== false,
+        });
+      }
+    }
+  } catch {
+    /* chat-proxy 未启动时退回直接扫项目目录 */
+  }
+
+  if (!listedFromRecord && api?.readdir) {
+    const found: string[] = [];
+    for (const dir of PROJECT_DIRS) {
+      try {
+        const listed = await api.readdir(dir, { extension: ".f3d.json" });
+        if (!listed.success) continue;
+        for (const name of listed.names) {
+          if (!isF3dProjectPath(name)) continue;
+          found.push(joinDir(dir, name));
+        }
+      } catch {
+        /* 目录不存在 */
+      }
+    }
+    const capped = found.slice(0, 300);
+    if (api.statFile) {
+      const chunk = 24;
+      for (let i = 0; i < capped.length; i += chunk) {
+        const slice = capped.slice(i, i + chunk);
+        await Promise.all(slice.map(async (p) => {
+          try {
+            const st = await api.statFile(p);
+            put(p, { mtimeMs: st.exists ? st.mtimeMs : 0, exists: st.exists });
+          } catch {
+            put(p, { exists: false });
+          }
+        }));
+      }
+    } else {
+      for (const p of capped) put(p, { exists: true });
+    }
+  }
+
+  if (api?.statFile) {
+    const missing = [...byKey.values()].filter((row) => row.mtimeMs === 0);
+    await Promise.all(missing.map(async (row) => {
+      try {
+        const st = await api.statFile(row.path);
+        put(row.path, { mtimeMs: st.exists ? st.mtimeMs : 0, exists: st.exists });
+      } catch {
+        put(row.path, { exists: false });
+      }
+    }));
+  } else {
+    const missing = [...byKey.values()].filter((row) => row.mtimeMs === 0);
+    await Promise.all(missing.map(async (row) => {
+      const st = await probeFeudal3dFileViaProxy(row.path);
+      put(row.path, { mtimeMs: st?.mtimeMs ?? 0, exists: Boolean(st) });
+    }));
+  }
+
+  return [...byKey.values()].sort((a, b) => {
+    const ta = a.openedAt || a.mtimeMs;
+    const tb = b.openedAt || b.mtimeMs;
+    return tb - ta;
+  });
+}
+
+async function probeFeudal3dFileViaProxy(filePath: string): Promise<{ mtimeMs: number; size: number } | null> {
+  try {
+    const res = await fetch(`${getChatProxyDefaultOrigin()}/api/chat-artifact?probe=1&path=${encodeURIComponent(filePath)}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; mtimeMs?: number; size?: number };
+    if (!data.ok) return null;
+    return { mtimeMs: Number(data.mtimeMs) || 0, size: Number(data.size) || 0 };
+  } catch {
+    return null;
+  }
+}
+
+/** Electron 直接读；浏览器经 chat-proxy 的文件接口读同一份 .f3d.json */
+export async function readFeudal3dProjectText(filePath: string): Promise<string> {
+  const api = getElectronApi();
+  if (api?.readTextFile) return api.readTextFile(filePath);
+  const res = await fetch(`${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(filePath)}`);
+  if (!res.ok) throw new Error(`读取项目失败 HTTP ${res.status}`);
+  return res.text();
 }
 
 /** 打开或成功写入后记下 mtime/size，供下次保存做磁盘 CAS */

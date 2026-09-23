@@ -654,6 +654,47 @@ export type TStartupLogReadResult = {
   size: number;
 };
 
+/** 自绘底栏与 Windows 任务栏显隐 */
+export type DesktopShellState = {
+  nativeTaskbarHidden: boolean;
+  platformSupported: boolean;
+};
+
+/** Windows 任务栏「固定到任务栏」里的快捷方式 */
+export type TaskbarPinnedShortcut = {
+  name: string;
+  lnkPath: string;
+  iconDataUrl: string;
+};
+
+/** 当前打开的顶层窗口，显示在自绘任务栏上 */
+export type TaskbarOpenWindow = {
+  hwnd: string;
+  title: string;
+  minimized: boolean;
+  active: boolean;
+  iconDataUrl: string;
+};
+
+/** 自绘托盘里正在运行、并固定到通知区的图标 */
+export type TaskbarTrayIcon = {
+  id: string;
+  name: string;
+  iconDataUrl: string;
+};
+
+export type TaskbarBattery = {
+  percent: number;
+  charging: boolean;
+  ac: boolean;
+};
+
+/** 系统主音量。percent 为 0–100 */
+export type TaskbarVolume = {
+  percent: number;
+  muted: boolean;
+};
+
 /** 预加载脚本通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronApi {
   readTextFile: (filePath: string) => Promise<string>;
@@ -1026,4 +1067,45 @@ export interface ElectronApi {
   }) => Promise<ShellRunResult>;
   refreshCodeSyncPending: () => Promise<number | null>;
   onCodeSyncChanged: (listener: (status: CodeSyncStatus) => void) => () => void;
+  /** 自绘底栏状态：原生任务栏是否已被本应用隐藏 */
+  getDesktopShellState: () => Promise<DesktopShellState>;
+  /** 隐藏或恢复 Windows 原生任务栏。退出应用时会恢复，不改这里记下的偏好以外的系统设置。 */
+  setNativeTaskbarHidden: (hidden: boolean) => Promise<ShellRunResult>;
+  /** 在系统浏览器中打开助手首页 */
+  toggleMainWindow: () => Promise<boolean>;
+  /** 弹出页面菜单（菜单本身是一条底栏上的浮层，不是 Electron 内容窗） */
+  togglePageMenu: () => Promise<void>;
+  /** 用系统浏览器打开某个页面 */
+  openAppPage: (tab: string) => Promise<ShellRunResult>;
+  /** 读取 Windows 任务栏已固定的快捷方式 */
+  listTaskbarShortcuts: () => Promise<TaskbarPinnedShortcut[]>;
+  /** 打开一条任务栏快捷方式 */
+  launchTaskbarShortcut: (lnkPath: string) => Promise<ShellRunResult>;
+  /** 当前打开的窗口 */
+  listOpenWindows: () => Promise<TaskbarOpenWindow[]>;
+  /** 自绘托盘图标 */
+  listTrayIcons: () => Promise<TaskbarTrayIcon[]>;
+  /** 点托盘图标：打开对应程序的窗口 */
+  clickTrayIcon: (id: string) => Promise<ShellRunResult>;
+  /** 本机电量。没有电池时为 null */
+  getTaskbarBattery: () => Promise<TaskbarBattery | null>;
+  /** 系统主音量。读不到设备时为 null */
+  getTaskbarVolume: () => Promise<TaskbarVolume | null>;
+  /** 设置系统主音量（0–100）。大于 0 时会取消静音 */
+  setTaskbarVolume: (percent: number) => Promise<TaskbarVolume | null>;
+  /** 切换系统静音 */
+  toggleTaskbarMute: () => Promise<TaskbarVolume | null>;
+  /** 切换到该窗口；若它已在前台则最小化 */
+  toggleOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
+  /** 唤起或收起 Windows 触摸键盘 */
+  toggleTouchKeyboard: () => Promise<ShellRunResult>;
+  /** 打开 Windows 搜索（与任务栏搜索按钮相同） */
+  openWindowsSearch: () => Promise<ShellRunResult>;
+  /** 退出应用；退出前恢复 Windows 任务栏 */
+  quitDesktopApp: () => Promise<void>;
+  /** 弹出确认框后执行 git push，成功则 60 秒后关机 */
+  confirmPushThenShutdown: () => Promise<ShellRunResult>;
+  onDesktopShellChanged: (
+    listener: (state: DesktopShellState) => void,
+  ) => () => void;
 }

@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isElectron } from "./electronApi";
 import { useKiraProjectPath } from "./kiraSettings";
 import { useChili3dProjectPath } from "./chili3dSettings";
 import RootTabLabel from "./RootTabLabel";
 import {
-  DEFAULT_ROOT_TAB,
   ROOT_NAV_ITEMS,
   ROOT_TAB_LABELS,
   findRootNavGroup,
@@ -27,10 +26,9 @@ type DragPopout = ReturnType<typeof useRootTabDragPopout>;
 type RootNavTabsProps = {
   tab: RootTab;
   selectTab: (id: RootTab) => void;
-  /** 已打开页面的页签（类浏览器），打开后保留直到用户关闭 */
-  openTabs: readonly RootTab[];
-  onCloseTab: (id: RootTab) => void;
   drag: DragPopout;
+  /** 菜单顶部的工具（接口 / git push / 更多），不占页面顶栏 */
+  menuTools?: ReactNode;
 };
 
 function readGroupLastMap(): Record<string, string> {
@@ -56,15 +54,6 @@ function rememberGroupTab(groupId: string, tab: RootTab) {
   }
 }
 
-function resolveGroupTarget(group: RootNavGroup): RootTab {
-  const all = groupAllTabs(group);
-  const last = readGroupLastMap()[group.id];
-  if (last && all.includes(last as RootTab)) {
-    return last as RootTab;
-  }
-  return all[0];
-}
-
 function tabButtonClass(active: boolean, canDragPopout: boolean): string {
   const parts = ["root-tab"];
   if (active) parts.push("root-tab--active");
@@ -73,9 +62,8 @@ function tabButtonClass(active: boolean, canDragPopout: boolean): string {
 }
 
 function tabTitle(id: RootTab, canDragPopout: boolean): string {
-  return canDragPopout
-    ? `${ROOT_TAB_LABELS[id]}（按住并拖出标签栏可放置桌面浮游球，中键亦可）`
-    : ROOT_TAB_LABELS[id];
+  const label = ROOT_TAB_LABELS[id];
+  return canDragPopout ? `${label}（按住拖出可放桌面浮游球）` : label;
 }
 
 function useCompactNav() {
@@ -140,23 +128,7 @@ function GroupChevron() {
   );
 }
 
-/** 主页（待做任务）按钮的房屋符号；主页不进页签栏，页签全关空时停在这里 */
-function HomeIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M2.6 8 8 3.3 13.4 8M4.2 7v6.2h7.6V7"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-export default function RootNavTabs({ tab, selectTab, openTabs, onCloseTab, drag }: RootNavTabsProps) {
+export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNavTabsProps) {
   const {
     canDragPopout,
     detachReady,
@@ -258,8 +230,7 @@ export default function RootNavTabs({ tab, selectTab, openTabs, onCloseTab, drag
     const trigger = groupEls.current[openGroupId];
     const menu = menuRef.current;
     if (!trigger || !menu) return;
-    const alignEnd = openGroupId === "all";
-    placeFixedMenu(trigger, menu, alignEnd);
+    placeFixedMenu(trigger, menu, false);
   }, [openGroupId, tab, compact]);
 
   useEffect(() => {
@@ -273,8 +244,7 @@ export default function RootNavTabs({ tab, selectTab, openTabs, onCloseTab, drag
       const trigger = groupEls.current[openGroupId];
       const menu = menuRef.current;
       if (!trigger || !menu) return;
-      const alignEnd = openGroupId === "all";
-      placeFixedMenu(trigger, menu, alignEnd);
+      placeFixedMenu(trigger, menu, false);
     };
     const isOutside = (target: EventTarget | null) => {
       if (!(target instanceof Node)) return true;
@@ -312,50 +282,7 @@ export default function RootNavTabs({ tab, selectTab, openTabs, onCloseTab, drag
     (kiraVisible || id !== "kiraConsole") && (chili3dVisible || id !== "chili3d");
   const visibleSectionTabs = (tabs: readonly RootTab[]): readonly RootTab[] =>
     tabs.filter(isTabVisible);
-  const visibleOpenTabs = openTabs.filter(isTabVisible);
   const navItems = ROOT_NAV_ITEMS;
-
-  const renderOpenTab = (id: RootTab) => {
-    const active = tab === id;
-    return (
-      <div
-        key={id}
-        className={active ? "root-tab-group root-tab-group--active" : "root-tab-group"}
-      >
-        <button
-          type="button"
-          className={`${tabButtonClass(active, canDragPopout)} root-tab--open`}
-          title={tabTitle(id, canDragPopout)}
-          onPointerDown={onTabPointerDown(id)}
-          onPointerMove={onTabPointerMove}
-          onClick={() => {
-            if (!isElectron()) goToTab(id);
-          }}
-          onPointerUp={(event) => {
-            onTabPointerUp(event, () => goToTab(id));
-            event.currentTarget.blur();
-          }}
-          onPointerCancel={onTabPointerCancel}
-          onAuxClick={onTabAuxClick(id)}
-        >
-          <RootTabLabel tab={id} />
-        </button>
-        <button
-          type="button"
-          className="root-tab-close"
-          title={`关闭「${ROOT_TAB_LABELS[id]}」`}
-          aria-label={`关闭「${ROOT_TAB_LABELS[id]}」`}
-          onClick={(event) => {
-            event.stopPropagation();
-            event.currentTarget.blur();
-            onCloseTab(id);
-          }}
-        >
-          ✕
-        </button>
-      </div>
-    );
-  };
 
   const renderTabButton = (id: RootTab) => (
     <button
@@ -444,13 +371,16 @@ export default function RootNavTabs({ tab, selectTab, openTabs, onCloseTab, drag
                   role="menu"
                   aria-label={openGroup.label}
                 >
+                  {menuTools ? <div className="root-tab-menu-tools">{menuTools}</div> : null}
                   {sections ? (
-                    sections.map((sec) => (
-                      <div className="root-tab-group-section" key={sec.label}>
-                        <div className="root-tab-group-menu-head">{sec.label}</div>
-                        {sec.tabs.map(renderMenuItem)}
-                      </div>
-                    ))
+                    <div className="root-tab-group-sections">
+                      {sections.map((sec) => (
+                        <div className="root-tab-group-section" key={sec.label}>
+                          <div className="root-tab-group-menu-head">{sec.label}</div>
+                          {sec.tabs.map(renderMenuItem)}
+                        </div>
+                      ))}
+                    </div>
                   ) : (
                     <>
                       <div className="root-tab-group-menu-head">{openGroup.label}</div>
@@ -487,7 +417,6 @@ export default function RootNavTabs({ tab, selectTab, openTabs, onCloseTab, drag
           return renderTabButton(item.id);
         }
 
-        const activeTab = groupAllTabs(item).includes(tab) ? tab : null;
         const open = openGroupId === item.id;
         const pageCount = groupAllTabs(item).length;
 
@@ -497,91 +426,24 @@ export default function RootNavTabs({ tab, selectTab, openTabs, onCloseTab, drag
             ref={(el) => {
               groupEls.current[item.id] = el;
             }}
-            className={
-              activeTab
-                ? "root-tab-group root-tab-group--active"
-                : "root-tab-group"
-            }
+            className="root-tab-group"
           >
-            {compact ? (
-              <button
-                type="button"
-                className={
-                  activeTab
-                    ? "root-tab root-tab-group-toggle root-tab--active"
-                    : "root-tab root-tab-group-toggle"
-                }
-                title={`${item.label}（${pageCount} 页）`}
-                aria-haspopup="menu"
-                aria-expanded={open}
-                onClick={() => toggleGroup(item.id)}
-              >
-                <span>{item.label}</span>
-                <span className="root-tab-group-toggle-chevron" aria-hidden="true">
-                  <GroupChevron />
-                </span>
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className={
-                    activeTab
-                      ? "root-tab root-tab-group-main root-tab--active"
-                      : "root-tab root-tab-group-main"
-                  }
-                  title={
-                    activeTab
-                      ? `${item.label} · ${ROOT_TAB_LABELS[activeTab]}`
-                      : `打开最近使用的「${item.label}」页面`
-                  }
-                  aria-haspopup="menu"
-                  aria-expanded={open}
-                  onClick={() => {
-                    if (activeTab) {
-                      toggleGroup(item.id);
-                      return;
-                    }
-                    goToTab(resolveGroupTarget(item));
-                  }}
-                >
-                  {activeTab ? <RootTabLabel tab={activeTab} /> : item.label}
-                </button>
-                <button
-                  type="button"
-                  className={
-                    activeTab
-                      ? "root-tab-group-arrow root-tab-group-arrow--active"
-                      : "root-tab-group-arrow"
-                  }
-                  title={`${item.label}（${pageCount} 页）`}
-                  aria-label={`展开${item.label}`}
-                  aria-haspopup="menu"
-                  aria-expanded={open}
-                  onClick={() => toggleGroup(item.id)}
-                >
-                  <GroupChevron />
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              className="root-tab root-tab-group-toggle"
+              title={`${item.label}（${pageCount} 页）`}
+              aria-haspopup="menu"
+              aria-expanded={open}
+              onClick={() => toggleGroup(item.id)}
+            >
+              <span>{item.label}</span>
+              <span className="root-tab-group-toggle-chevron" aria-hidden="true">
+                <GroupChevron />
+              </span>
+            </button>
           </div>
         );
       })}
-      <button
-        key="root-home"
-        type="button"
-        className={
-          tab === DEFAULT_ROOT_TAB
-            ? "root-tab root-tab-home root-tab--active"
-            : "root-tab root-tab-home"
-        }
-        title="主页（待做任务）"
-        aria-label="主页（待做任务）"
-        onClick={() => goToTab(DEFAULT_ROOT_TAB)}
-      >
-        <HomeIcon />
-      </button>
-      {visibleOpenTabs.map(renderOpenTab)}
       {menuPortal}
       </div>
     </div>

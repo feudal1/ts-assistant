@@ -10,12 +10,13 @@ import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } f
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "./feudal3dSheet";
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
-import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, rememberFeudal3dProjectFileFromInput, setFeudal3dProjectFilePath, writeFeudal3dProjectJson } from "./feudal3dProjectFile";
+import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, readFeudal3dProjectText, rememberFeudal3dProjectFileFromInput, setFeudal3dProjectFilePath, writeFeudal3dProjectJson } from "./feudal3dProjectFile";
+import Feudal3dRecentProjectsDialog from "./Feudal3dRecentProjectsDialog";
 import { getInstanceId } from "./instanceScope";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
-type MateEntity = { componentId: string; type: string; parametersSI?: number[]; persistentReference?: string; reportedType?: number; surfaceType?: number };
+type MateEntity = { componentId: string; type: string; parametersSI?: number[]; surfaceParametersSI?: number[]; parametersFrame?: "world"; persistentReference?: string; reportedType?: number; surfaceType?: number; bodyIndex?: number; faceId?: number };
 type Mate = { id: string; scope: string; name: string; type: string; alignment: string; suppressed: boolean; dimensionSI?: number; entities: MateEntity[] };
 type MateFacePick = { componentId: string; bodyIndex: number; faceId: number; kind: CadSurface["kind"]; parametersSI: number[] };
 type PartRow = { bodies?: number; mesh?: SourceMesh; bodyMeshes?:SourceMesh[]; nativeBodies?:NativeBody[]; sheet?: Feudal3dSheetSpec; cylinders?: { axisM: number[]; centerM: number[]; rMm: number; lenMm: number }[] };
@@ -36,7 +37,7 @@ function validate(value: unknown): AssemblySnapshot {
     const seen = new Set<string>(); let next: Component | undefined = c;
     while (next) { if (seen.has(next.id)) throw new Error("装配层级存在循环"); seen.add(next.id); next = s.components.find(x => x.id === next!.parentId); }
   }
-  return s;
+  return normalizeCoincidentPlaneFrames(s);
 }
 
 const IDENTITY_SI = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -105,6 +106,9 @@ function mateEntityFromFace(pick: MateFacePick): MateEntity {
     reportedType: 2,
     surfaceType: pick.kind === "plane" ? 4001 : pick.kind === "cylinder" ? 4002 : undefined,
     parametersSI: pick.parametersSI,
+    parametersFrame: "world",
+    bodyIndex: pick.bodyIndex,
+    faceId: pick.faceId,
   };
 }
 
@@ -114,6 +118,92 @@ function planeFromParams(p: number[]): { origin: THREE.Vector3; normal: THREE.Ve
   const normal = new THREE.Vector3(p[3], p[4], p[5]);
   if (normal.lengthSq() < 1e-12) throw new Error("平面法向无效");
   return { origin, normal: normal.normalize() };
+}
+
+function isStoredPlane(e: MateEntity): boolean {
+  const p = e.parametersSI;
+  if (!p || p.length < 6) return false;
+  if (e.surfaceType != null && e.surfaceType !== 4001) return false;
+  // 从 SW 读入的重合配合里，直线/点的 EntityParams 也是 8 个数。ReferenceType 3 才是平面；
+  // 把直线方向当成法向后，移动和新建配合都会报「方向无法同时满足」。
+  if (e.surfaceType !== 4001 && e.reportedType != null && e.reportedType !== 3) return false;
+  return p[3] * p[3] + p[4] * p[4] + p[5] * p[5] > 1e-12;
+}
+
+/** 平面参数是世界坐标（米）。零件刚体移动后，面上的点与法向一起变。 */
+function transformPlaneParams(p: number[], delta: THREE.Matrix4): number[] {
+  const origin = new THREE.Vector3(p[0] * 1000, p[1] * 1000, p[2] * 1000).applyMatrix4(delta);
+  const normal = new THREE.Vector3(p[3], p[4], p[5]).transformDirection(delta);
+  if (normal.lengthSq() < 1e-16) return p.slice();
+  normal.normalize();
+  const next = p.slice();
+  next[0] = origin.x / 1000;
+  next[1] = origin.y / 1000;
+  next[2] = origin.z / 1000;
+  next[3] = normal.x;
+  next[4] = normal.y;
+  next[5] = normal.z;
+  return next;
+}
+
+function planeParamsDiffer(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return true;
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 1e-12) return true;
+  return false;
+}
+
+const PLANE_FRAME_TOL_MM = 5;
+
+function componentWorldMatrix(s: AssemblySnapshot, id: string): THREE.Matrix4 | null {
+  const c = s.components.find(x => x.id === id);
+  return c?.transformSI ? worldMatrix(c.transformSI) : null;
+}
+
+/**
+ * 子装配里的配合平面写在该装配坐标系，点选面是世界坐标。
+ * 先把还在子装配系里的平面换成世界系，再和点选面一起求解。
+ */
+export function normalizeCoincidentPlaneFrames(s: AssemblySnapshot): AssemblySnapshot {
+  let changed = false;
+  const mates = s.mates.map(m => {
+    let entitiesChanged = false;
+    const entities = m.entities.map(e => {
+      const next = liftMatePlaneEntity(s, m, e);
+      if (next !== e) entitiesChanged = true;
+      return next;
+    });
+    if (!entitiesChanged) return m;
+    changed = true;
+    return { ...m, entities };
+  });
+  return changed ? { ...s, mates } : s;
+}
+
+function liftMatePlaneEntity(s: AssemblySnapshot, mate: Mate, e: MateEntity): MateEntity {
+  const p = e.parametersSI;
+  if (!p || e.parametersFrame === "world" || !isStoredPlane(e)) return e;
+  const scopeM = mate.scope ? componentWorldMatrix(s, mate.scope) : null;
+  const surf = e.surfaceParametersSI;
+  const compM = e.componentId ? componentWorldMatrix(s, e.componentId) : null;
+  if (surf && surf.length >= 6 && compM) {
+    const worldP = new THREE.Vector3(surf[3] * 1000, surf[4] * 1000, surf[5] * 1000).applyMatrix4(compM);
+    const worldN = new THREE.Vector3(surf[0], surf[1], surf[2]).transformDirection(compM);
+    const matches = (params: number[]) => {
+      const origin = new THREE.Vector3(params[0] * 1000, params[1] * 1000, params[2] * 1000);
+      const normal = new THREE.Vector3(params[3], params[4], params[5]);
+      return origin.distanceTo(worldP) <= PLANE_FRAME_TOL_MM && Math.abs(normal.normalize().dot(worldN)) > 0.99;
+    };
+    if (matches(p)) return { ...e, parametersFrame: "world" };
+    if (scopeM) {
+      const lifted = transformPlaneParams(p, scopeM);
+      if (matches(lifted)) return { ...e, parametersSI: lifted, parametersFrame: "world" };
+    }
+    return e;
+  }
+  if (!e.faceId && e.reportedType === 3 && scopeM && mate.scope) {
+    return { ...e, parametersSI: transformPlaneParams(p, scopeM), parametersFrame: "world" };
+  }
+  return { ...e, parametersFrame: "world" };
 }
 
 function ancestorsOf(s: AssemblySnapshot, id: string): Component[] {
@@ -130,6 +220,13 @@ function ancestorsOf(s: AssemblySnapshot, id: string): Component[] {
   return chain;
 }
 
+/** 移动刚体：选中件在子装配内时，移动项目根下的那级子装配；本身已是顶层则移动自身 */
+export function assemblyMoveTarget(s: AssemblySnapshot, id: string): string {
+  const chain = ancestorsOf(s, id);
+  if (!chain.length) throw new Error("组件不存在");
+  return chain[chain.length - 1].id;
+}
+
 /** 相对另一侧，应作为刚体移动的节点：两边公共祖先之下、靠近根的那一支（子装配则整组移动） */
 export function rigidMoveRoot(s: AssemblySnapshot, id: string, otherId: string): string {
   const chain = ancestorsOf(s, id);
@@ -141,19 +238,34 @@ export function rigidMoveRoot(s: AssemblySnapshot, id: string, otherId: string):
 }
 
 export function applyWorldDelta(s: AssemblySnapshot, id: string, delta: THREE.Matrix4): AssemblySnapshot {
+  s = normalizeCoincidentPlaneFrames(s);
   const descendants = new Set<string>([id]);
   for (let grew = true; grew;) {
     grew = false;
     for (const c of s.components) if (c.parentId && descendants.has(c.parentId) && !descendants.has(c.id)) { descendants.add(c.id); grew = true; }
   }
-  return {
-    ...s,
-    components: s.components.map(c => {
-      if (!descendants.has(c.id)) return c;
-      // transformSI 一律存世界位姿（与 SW 读取一致）；显示时再对父件求局部矩阵
-      return { ...c, transformSI: matrixToTransformSI(delta.clone().multiply(worldMatrix(c.transformSI))) };
-    }),
-  };
+  const components = s.components.map(c => {
+    if (!descendants.has(c.id)) return c;
+    // transformSI 一律存世界位姿（与 SW 读取一致）；显示时再对父件求局部矩阵
+    return { ...c, transformSI: matrixToTransformSI(delta.clone().multiply(worldMatrix(c.transformSI))) };
+  });
+  let mates = s.mates;
+  let matesChanged = false;
+  const nextMates = s.mates.map(m => {
+    let changed = false;
+    const entities = m.entities.map(e => {
+      if (!e.componentId || !descendants.has(e.componentId) || !isStoredPlane(e)) return e;
+      const parametersSI = transformPlaneParams(e.parametersSI!, delta);
+      if (!planeParamsDiffer(parametersSI, e.parametersSI!)) return e;
+      changed = true;
+      return { ...e, parametersSI };
+    });
+    if (!changed) return m;
+    matesChanged = true;
+    return { ...m, entities };
+  });
+  if (matesChanged) mates = nextMates;
+  return { ...s, components, mates };
 }
 
 function coincidentDelta(from: { origin: THREE.Vector3; normal: THREE.Vector3 }, to: { origin: THREE.Vector3; normal: THREE.Vector3 }): THREE.Matrix4 {
@@ -170,27 +282,53 @@ function coincidentDelta(from: { origin: THREE.Vector3; normal: THREE.Vector3 },
   return new THREE.Matrix4().makeTranslation(-n.x * dist, -n.y * dist, -n.z * dist).multiply(rot);
 }
 
-function movableOf(s: AssemblySnapshot, aId: string, bId: string): string {
-  const aRoot = s.components.find(c => c.id === rigidMoveRoot(s, aId, bId));
-  const bRoot = s.components.find(c => c.id === rigidMoveRoot(s, bId, aId));
-  if (!aRoot || !bRoot) throw new Error("配合零件不存在");
-  if (aRoot.fixed && bRoot.fixed) throw new Error("两个装配体都已固定，无法移动");
-  if (aRoot.fixed) return bRoot.id;
-  if (bRoot.fixed) return aRoot.id;
-  return bRoot.id;
+/** 固定只钉在所属装配里。要移动的那一级（子装配则整组）及其上级已固定，这一侧才不能动；子件被固定不把上级子装配钉死。 */
+function rigidRootGrounded(s: AssemblySnapshot, partId: string, otherId: string): boolean {
+  return ancestorsOf(s, rigidMoveRoot(s, partId, otherId)).some(c => c.fixed);
 }
 
-function applyCoincidentFaces(s: AssemblySnapshot, faces: [MateFacePick, MateFacePick]): AssemblySnapshot {
-  const moveId = movableOf(s, faces[0].componentId, faces[1].componentId);
+function movableOf(s: AssemblySnapshot, aId: string, bId: string): string {
+  const aRoot = rigidMoveRoot(s, aId, bId);
+  const bRoot = rigidMoveRoot(s, bId, aId);
+  if (!s.components.some(c => c.id === aRoot) || !s.components.some(c => c.id === bRoot)) throw new Error("配合零件不存在");
+  const aFixed = rigidRootGrounded(s, aId, bId);
+  const bFixed = rigidRootGrounded(s, bId, aId);
+  if (aFixed && bFixed) throw new Error("两个装配体都已固定，无法移动");
+  if (aFixed) return bRoot;
+  if (bFixed) return aRoot;
+  return bRoot;
+}
+
+/** 本应移动的那一级装配已固定时，只移动没固定的另一侧。子装配内部的固定不算。两边都浮动时，先动默认侧，转不动再换另一侧。 */
+function candidateMoveRoots(s: AssemblySnapshot, aId: string, bId: string): string[] {
+  const preferred = movableOf(s, aId, bId);
+  const sides = [
+    { id: rigidMoveRoot(s, aId, bId), fixed: rigidRootGrounded(s, aId, bId) },
+    { id: rigidMoveRoot(s, bId, aId), fixed: rigidRootGrounded(s, bId, aId) },
+  ];
+  const out: string[] = [];
+  const add = (id: string, fixed: boolean) => {
+    if (fixed || out.includes(id)) return;
+    out.push(id);
+  };
+  add(preferred, false);
+  for (const side of sides) add(side.id, side.fixed);
+  if (!out.length) throw new Error("两个装配体都已固定，无法移动");
+  return out;
+}
+
+function solveCoincidentFaces(s: AssemblySnapshot, faces: [MateFacePick, MateFacePick], moveId: string): AssemblySnapshot {
   const movingIsFirst = ancestorsOf(s, faces[0].componentId).some(c => c.id === moveId);
   const moving = movingIsFirst ? faces[0] : faces[1];
   const stationary = moving === faces[0] ? faces[1] : faces[0];
   if (moving.kind !== "plane" || stationary.kind !== "plane") throw new Error("重合配合需要两个平面");
-  return applyWorldDelta(s, moveId, coincidentDelta(planeFromParams(moving.parametersSI), planeFromParams(stationary.parametersSI)));
+  const requested = coincidentDelta(planeFromParams(moving.parametersSI), planeFromParams(stationary.parametersSI));
+  return applyWorldDelta(s, moveId, lockCoincidentDelta(s, moveId, requested));
 }
 
 /** 新建配合；重合且带两个平面时，把未固定装配体作为整体贴到固定面（对齐法向并沿法向贴合） */
 export function addMateBetween(s: AssemblySnapshot, aId: string, bId: string, type: string, dimensionSI?: number, faces?: [MateFacePick, MateFacePick]): { snapshot: AssemblySnapshot; mate: Mate; movedId?: string } {
+  s = normalizeCoincidentPlaneFrames(s);
   const a = s.components.find(c => c.id === aId);
   const b = s.components.find(c => c.id === bId);
   if (!a || !b) throw new Error("配合零件不存在");
@@ -204,7 +342,7 @@ export function addMateBetween(s: AssemblySnapshot, aId: string, bId: string, ty
     scope,
     name,
     type: opt.type,
-    alignment: "swMateAlignALIGNED",
+    alignment: opt.type === "swMateCOINCIDENT" && faces ? "swMateAlignANTI_ALIGNED" : "swMateAlignALIGNED",
     suppressed: false,
     ...(dimensionSI != null && Number.isFinite(dimensionSI) ? { dimensionSI } : {}),
     entities: faces
@@ -217,10 +355,396 @@ export function addMateBetween(s: AssemblySnapshot, aId: string, bId: string, ty
   let snapshot: AssemblySnapshot = { ...s, mates: [...s.mates, mate] };
   let movedId: string | undefined;
   if (opt.type === "swMateCOINCIDENT" && faces) {
-    movedId = movableOf(snapshot, faces[0].componentId, faces[1].componentId);
-    snapshot = applyCoincidentFaces(snapshot, faces);
+    const roots = candidateMoveRoots(snapshot, faces[0].componentId, faces[1].componentId);
+    movedId = roots[0];
+    // 默认反向（面对面）。要动的一侧已固定就改动另一侧；两边都浮动时，这一侧转不平再换另一侧。
+    const alignments = ["swMateAlignANTI_ALIGNED", "swMateAlignALIGNED"] as const;
+    let solved: AssemblySnapshot | undefined;
+    let directionError: unknown;
+    let otherError: unknown;
+    const closer = (prev: unknown, next: unknown) => {
+      const miss = (e: unknown) => {
+        const text = String(e);
+        const m = text.match(/偏 ([0-9.]+)°/);
+        if (!m) return 180;
+        const shown = Number(m[1]);
+        return text.includes("翻到反面") ? 180 - shown : shown;
+      };
+      return prev == null || miss(next) < miss(prev) ? next : prev;
+    };
+    for (const alignment of alignments) {
+      const attempt = { ...s, mates: [...s.mates, { ...mate, alignment }] };
+      for (const root of roots) {
+        try {
+          solved = solveCoincidentFaces(attempt, faces, root);
+          movedId = root;
+          mate.alignment = alignment;
+          break;
+        } catch (e) {
+          if (String(e).includes("方向")) directionError = closer(directionError, e);
+          else otherError = e;
+        }
+      }
+      if (solved) break;
+    }
+    if (!solved) throw otherError ?? directionError;
+    snapshot = solved;
   }
-  return { snapshot, mate, movedId };
+  const stored = snapshot.mates.find(m => m.id === mate.id) ?? mate;
+  return { snapshot, mate: stored, movedId };
+}
+
+function alignmentIsAnti(alignment: string) {
+  return alignment.includes("ANTI");
+}
+
+function planeMateEntities(mate: Mate): [MateEntity, MateEntity] | null {
+  const planes = mate.entities.filter(e => !!e.componentId && isStoredPlane(e));
+  return planes.length >= 2 ? [planes[0], planes[1]] : null;
+}
+
+function componentMovedBy(s: AssemblySnapshot, moveId: string, componentId: string): boolean {
+  if (!componentId) return false;
+  return ancestorsOf(s, componentId).some(c => c.id === moveId);
+}
+
+type PlaneLock = {
+  normal: THREE.Vector3; origin: THREE.Vector3; movingOrigin: THREE.Vector3;
+  movingNormal: THREE.Vector3; targetNormal: THREE.Vector3;
+  movingComponentId: string; stayComponentId: string;
+  movingFaceId?: number; stayFaceId?: number;
+  movingBodyIndex?: number; stayBodyIndex?: number;
+  mateName?: string;
+};
+
+function coincidentPlaneLocks(s: AssemblySnapshot, moveId: string): PlaneLock[] {
+  const locks: PlaneLock[] = [];
+  for (const mate of s.mates) {
+    if (mate.suppressed || mate.type !== "swMateCOINCIDENT") continue;
+    const faces = planeMateEntities(mate);
+    if (!faces) continue;
+    const aMoves = componentMovedBy(s, moveId, faces[0].componentId);
+    const bMoves = componentMovedBy(s, moveId, faces[1].componentId);
+    if (aMoves === bMoves) continue;
+    const moving = aMoves ? faces[0] : faces[1];
+    const stationary = aMoves ? faces[1] : faces[0];
+    try {
+      const stay = planeFromParams(stationary.parametersSI!);
+      const mov = planeFromParams(moving.parametersSI!);
+      const targetNormal = stay.normal.clone();
+      // 未指定朝向的导入配合保持当前的同向/反向关系。
+      const anti = alignmentIsAnti(mate.alignment) ||
+        (!mate.alignment.includes("ALIGNED") && mov.normal.dot(stay.normal) < 0);
+      if (anti) targetNormal.negate();
+      locks.push({
+        normal: stay.normal, origin: stay.origin, movingOrigin: mov.origin, movingNormal: mov.normal, targetNormal,
+        movingComponentId: moving.componentId, stayComponentId: stationary.componentId,
+        movingFaceId: moving.faceId, stayFaceId: stationary.faceId,
+        movingBodyIndex: moving.bodyIndex, stayBodyIndex: stationary.bodyIndex,
+        mateName: mate.name,
+      });
+    } catch { /* 坏掉的平面参数不参与约束 */ }
+  }
+  return locks;
+}
+
+export function coincidentPlaneLockCount(s: AssemblySnapshot, moveId: string): number {
+  return coincidentPlaneLocks(s, moveId).length;
+}
+
+/** 网格平面法向有零点几度的偏差；超过这个弦长就视为方向真的冲突。 */
+const COINCIDENT_DIRECTION_TOL = 0.02;
+/** 自建配合的面来自网格，圆角三角可能被并进平面，夹角会差几度。这个范围内仍贴合。 */
+const COINCIDENT_FIT_TOL = 0.15;
+
+/** 与参考法向的夹角足够小：绕法向转一圈，偏差摆动仍不超过方向公差。 */
+function sameCoincidentDirection(a: THREE.Vector3, b: THREE.Vector3): boolean {
+  const perp = Math.sqrt(Math.max(0, 1 - THREE.MathUtils.clamp(a.dot(b), -1, 1) ** 2));
+  return perp <= COINCIDENT_DIRECTION_TOL / 2;
+}
+
+function sharedNormal(normals: THREE.Vector3[]): THREE.Vector3 | null {
+  if (!normals.length) return null;
+  const ref = normals[0];
+  const acc = new THREE.Vector3();
+  for (const n of normals) {
+    if (!sameCoincidentDirection(ref, n)) return null;
+    acc.addScaledVector(n, n.dot(ref) >= 0 ? 1 : -1);
+  }
+  if (acc.lengthSq() < 1e-16) return null;
+  return acc.normalize();
+}
+
+/** 把 fromA→toA，并绕 toA 把 fromB 的垂直分量转到 toB。两边几乎平行时返回 null。 */
+function rotationAligning(fromA: THREE.Vector3, fromB: THREE.Vector3, toA: THREE.Vector3, toB: THREE.Vector3): THREE.Quaternion | null {
+  const align = new THREE.Quaternion().setFromUnitVectors(fromA, toA);
+  const strip = (v: THREE.Vector3, axis: THREE.Vector3) => v.clone().addScaledVector(axis, -axis.dot(v));
+  const pb = strip(fromB.clone().applyQuaternion(align), toA);
+  const pt = strip(toB, toA);
+  if (pb.lengthSq() < 1e-16 || pt.lengthSq() < 1e-16) return null;
+  pb.normalize();
+  pt.normalize();
+  const angle = Math.atan2(pb.clone().cross(pt).dot(toA), THREE.MathUtils.clamp(pb.dot(pt), -1, 1));
+  return new THREE.Quaternion().setFromAxisAngle(toA, angle).multiply(align);
+}
+
+/** 绕 axis 的扭转分量（swing-twist）。无法向分量时为单位四元数。 */
+function twistAbout(q: THREE.Quaternion, axis: THREE.Vector3): THREE.Quaternion {
+  const n = axis.clone().normalize();
+  const dot = q.x * n.x + q.y * n.y + q.z * n.z;
+  const twist = new THREE.Quaternion(n.x * dot, n.y * dot, n.z * dot, q.w);
+  if (twist.lengthSq() < 1e-12) return new THREE.Quaternion();
+  return twist.normalize();
+}
+
+/** 先把 moving→target，再只保留绕贴合面法向的扭转。 */
+function alignedTwist(delta: THREE.Matrix4, from: THREE.Vector3, to: THREE.Vector3, axis: THREE.Vector3): THREE.Quaternion {
+  const align = new THREE.Quaternion().setFromUnitVectors(from, to);
+  const q = new THREE.Quaternion();
+  delta.decompose(new THREE.Vector3(), q, new THREE.Vector3());
+  return twistAbout(q.multiply(align.clone().invert()), axis).multiply(align);
+}
+
+/** 绕同一法向的转动是允许的，只比较相对该轴的倾角。 */
+function lockDirectionFits(l: PlaneLock, q: THREE.Quaternion, axis: THREE.Vector3 | null): boolean {
+  const actual = l.movingNormal.clone().applyQuaternion(q);
+  if (!axis) return actual.distanceTo(l.targetNormal) <= COINCIDENT_FIT_TOL;
+  if (axis.dot(actual) * axis.dot(l.targetNormal) <= 0) return false;
+  const perp = (v: THREE.Vector3) => Math.sqrt(Math.max(0, 1 - THREE.MathUtils.clamp(axis.dot(v), -1, 1) ** 2));
+  return Math.abs(perp(actual) - perp(l.targetNormal)) <= COINCIDENT_FIT_TOL;
+}
+
+function coincidentDirectionsFit(locks: PlaneLock[], q: THREE.Quaternion, axis: THREE.Vector3 | null): boolean {
+  return locks.every(l => lockDirectionFits(l, q, axis));
+}
+
+function componentLabel(s: AssemblySnapshot, id: string): string {
+  return s.components.find(c => c.id === id)?.name || id;
+}
+
+function vecText(v: THREE.Vector3): string {
+  const n = (x: number) => String(Math.round(x * 10) / 10);
+  return `${n(v.x)},${n(v.y)},${n(v.z)}`;
+}
+
+function faceMark(faceId: number | undefined, bodyIndex: number | undefined): string {
+  return faceId == null ? "" : `${bodyIndex != null && bodyIndex !== 0 ? `体${bodyIndex}` : ""}面#${faceId} `;
+}
+
+function facePlaneText(name: string, faceId: number | undefined, bodyIndex: number | undefined, origin: THREE.Vector3, normal: THREE.Vector3): string {
+  return `${name} ${faceMark(faceId, bodyIndex)}@(${vecText(origin)})mm 法向(${vecText(normal)})`;
+}
+
+function angleDeg(a: THREE.Vector3, b: THREE.Vector3): number {
+  const d = THREE.MathUtils.clamp(a.dot(b) / Math.max(1e-12, a.length() * b.length()), -1, 1);
+  return Math.acos(d) * 180 / Math.PI;
+}
+
+function degText(d: number): string {
+  return `${Math.round(d * 10) / 10}°`;
+}
+
+function lockKey(l: PlaneLock): string {
+  return [l.movingComponentId, l.stayComponentId, l.movingFaceId ?? "", l.stayFaceId ?? "", l.mateName ?? ""].join("\0");
+}
+
+/** 冲突提示写明面号、坐标、当前夹角、求解后还偏多少，以及已经把姿态定住的其它配合。 */
+function coincidentConflictError(
+  s: AssemblySnapshot,
+  locks: PlaneLock[],
+  kind: "方向" | "间距",
+  detail?: { q?: THREE.Quaternion | null; rest?: PlaneLock[]; gapsMm?: number[] },
+): Error {
+  const seen = new Set<string>();
+  const pairs: string[] = [];
+  locks.forEach((l, index) => {
+    const key = lockKey(l);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const moving = facePlaneText(componentLabel(s, l.movingComponentId), l.movingFaceId, l.movingBodyIndex, l.movingOrigin, l.movingNormal);
+    const stay = facePlaneText(componentLabel(s, l.stayComponentId), l.stayFaceId, l.stayBodyIndex, l.origin, l.normal);
+    const mate = l.mateName ? `配合「${l.mateName}」` : "";
+    let why = "";
+    if (kind === "方向") {
+      const now = angleDeg(l.movingNormal, l.normal);
+      const anti = l.targetNormal.dot(l.normal) < 0;
+      why = `，当前夹角 ${degText(now)}，要求${anti ? "反向约 180°" : "同向约 0°"}`;
+      if (detail?.q) {
+        const actual = l.movingNormal.clone().applyQuaternion(detail.q);
+        const off = angleDeg(actual, l.targetNormal);
+        why += off > 90 ? `，求解后法向翻到反面（偏 ${degText(Math.min(off, 180 - off))}）` : `，求解后仍偏 ${degText(off)}`;
+      }
+    } else if (detail?.gapsMm && index < detail.gapsMm.length) {
+      const gap = detail.gapsMm[index];
+      why = `，沿法向还差 ${Math.round(Math.abs(gap) * 100) / 100} mm`;
+    }
+    pairs.push(`${mate}${moving} 与 ${stay}${why}`);
+  });
+  const who = pairs.length ? `（${pairs.join("；")}）` : "";
+  const restSeen = new Set<string>();
+  const held: string[] = [];
+  for (const l of detail?.rest ?? []) {
+    const key = lockKey(l);
+    if (seen.has(key) || restSeen.has(key)) continue;
+    restSeen.add(key);
+    const mate = l.mateName ? `「${l.mateName}」` : "";
+    const moving = `${componentLabel(s, l.movingComponentId)} ${faceMark(l.movingFaceId, l.movingBodyIndex)}法向(${vecText(l.movingNormal)})`;
+    const stay = `${componentLabel(s, l.stayComponentId)} ${faceMark(l.stayFaceId, l.stayBodyIndex)}法向(${vecText(l.normal)})`;
+    held.push(`${mate}${moving} 与 ${stay}`);
+  }
+  const heldText = held.length
+    ? `。已贴合、把姿态定住的配合：${held.slice(0, 3).join("；")}${held.length > 3 ? ` 等 ${held.length} 条` : ""}`
+    : kind === "方向" && !detail?.q ? "。这些面互相不平行，找不到一个旋转能同时贴上" : "";
+  return new Error(`重合配合冲突：所选平面${kind}无法同时满足${who}${heldText}`);
+}
+
+/** T 最接近 tUser，且 T·n_i = rhs_i。平行法向会丢掉多余行。 */
+function closestTranslation(tUser: THREE.Vector3, rows: { n: THREE.Vector3; rhs: number }[]): THREE.Vector3 {
+  const k = rows.length;
+  if (!k) return tUser.clone();
+  const M = rows.map(row => {
+    const line = rows.map(other => row.n.dot(other.n));
+    line.push(row.rhs - row.n.dot(tUser));
+    return line;
+  });
+  const where = new Array<number>(k).fill(-1);
+  let row = 0;
+  for (let col = 0; col < k && row < k; col++) {
+    let piv = row;
+    for (let i = row + 1; i < k; i++) if (Math.abs(M[i][col]) > Math.abs(M[piv][col])) piv = i;
+    if (Math.abs(M[piv][col]) < 1e-10) continue;
+    const tmp = M[row]; M[row] = M[piv]; M[piv] = tmp;
+    where[col] = row;
+    const div = M[row][col];
+    for (let j = col; j <= k; j++) M[row][j] /= div;
+    for (let i = 0; i < k; i++) if (i !== row) {
+      const f = M[i][col];
+      for (let j = col; j <= k; j++) M[i][j] -= f * M[row][j];
+    }
+    row++;
+  }
+  const T = tUser.clone();
+  for (let col = 0; col < k; col++) if (where[col] !== -1) T.addScaledVector(rows[col].n, M[where[col]][k]);
+  return T;
+}
+
+/**
+ * 把刚体增量投到重合配合允许的运动上：贴合面不能沿法向分开，也不能翻倾斜；
+ * 可以在面上滑动，法向互相平行时还可以绕法向转动。已分开的面会在这次移动里贴回去。
+ */
+export function lockCoincidentDelta(s: AssemblySnapshot, moveId: string, delta: THREE.Matrix4): THREE.Matrix4 {
+  s = normalizeCoincidentPlaneFrames(s);
+  const locks = coincidentPlaneLocks(s, moveId);
+  if (!locks.length) return delta;
+  const axis = sharedNormal(locks.map(l => l.normal));
+  const p0 = locks[0].movingOrigin.clone();
+  const q = new THREE.Quaternion();
+  if (axis) {
+    // 先修正现有法向，再保留用户绕贴合面法向的旋转。零点几度的网格偏差仍算同一条法向。
+    q.copy(alignedTwist(delta, locks[0].movingNormal, locks[0].targetNormal, axis));
+  } else {
+    // 用夹角最大的一对定旋转，避免先拿两条几乎平行的面把姿态算飞。
+    let bestQ: THREE.Quaternion | null = null;
+    let bestScore = 0;
+    for (let i = 0; i < locks.length; i++) {
+      for (let j = i + 1; j < locks.length; j++) {
+        const opening = (a: THREE.Vector3, b: THREE.Vector3) => Math.sqrt(Math.max(0, 1 - a.dot(b) ** 2));
+        const score = Math.min(
+          opening(locks[i].movingNormal, locks[j].movingNormal),
+          opening(locks[i].targetNormal, locks[j].targetNormal),
+        );
+        if (score <= bestScore) continue;
+        const qij = rotationAligning(locks[i].movingNormal, locks[j].movingNormal, locks[i].targetNormal, locks[j].targetNormal);
+        if (!qij) continue;
+        bestScore = score;
+        bestQ = qij;
+      }
+    }
+    if (!bestQ || !coincidentDirectionsFit(locks, bestQ, null)) {
+      const bad = bestQ ? locks.filter(l => !lockDirectionFits(l, bestQ, null)) : locks;
+      const rest = bestQ ? locks.filter(l => lockDirectionFits(l, bestQ, null)) : [];
+      throw coincidentConflictError(s, bad.length ? bad : locks, "方向", { q: bestQ, rest });
+    }
+    q.copy(bestQ);
+  }
+  if (!coincidentDirectionsFit(locks, q, axis)) {
+    const bad = locks.filter(l => !lockDirectionFits(l, q, axis));
+    const rest = locks.filter(l => lockDirectionFits(l, q, axis));
+    throw coincidentConflictError(s, bad.length ? bad : locks, "方向", { q, rest });
+  }
+  const rotation = new THREE.Matrix4().makeRotationFromQuaternion(q);
+  const tUser = p0.clone().applyMatrix4(delta).sub(p0.clone().applyMatrix4(rotation));
+  const rows = locks.map(l => ({ n: l.normal, rhs: l.normal.dot(l.origin.clone().sub(l.movingOrigin.clone().applyMatrix4(rotation))) }));
+  const translation = closestTranslation(tUser, rows);
+  const gapsMm = rows.map(row => row.n.dot(translation) - row.rhs);
+  const badGap = locks.filter((_, i) => Math.abs(gapsMm[i]) > 1e-4);
+  if (badGap.length) {
+    throw coincidentConflictError(s, badGap, "间距", { gapsMm: gapsMm.filter(g => Math.abs(g) > 1e-4) });
+  }
+  return rotation.setPosition(translation);
+}
+
+/** 绕贴合面内一根轴转 180°。枢轴必须在接触点上，不能用固定面原点，否则零件会沿面被甩到对面。 */
+function flipOntoOtherSide(pivot: THREE.Vector3, normal: THREE.Vector3): THREE.Matrix4 {
+  const n = normal.clone().normalize();
+  const axis = new THREE.Vector3(1, 0, 0).cross(n);
+  if (axis.lengthSq() < 1e-10) axis.set(0, 1, 0).cross(n);
+  axis.normalize();
+  const q = new THREE.Quaternion().setFromAxisAngle(axis, Math.PI);
+  return new THREE.Matrix4()
+    .makeTranslation(pivot.x, pivot.y, pivot.z)
+    .multiply(new THREE.Matrix4().makeRotationFromQuaternion(q))
+    .multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z));
+}
+
+export function mateCanReverse(mate: Mate) {
+  return planeMateEntities(mate) != null;
+}
+
+function matePlaneNormalDot(s: AssemblySnapshot, mateId: string): number | null {
+  const mate = s.mates.find(m => m.id === mateId);
+  const faces = mate ? planeMateEntities(mate) : null;
+  if (!faces) return null;
+  try {
+    return planeFromParams(faces[0].parametersSI!).normal.dot(planeFromParams(faces[1].parametersSI!).normal);
+  } catch { return null; }
+}
+
+/** 翻转之后法向关系必须和同向 / 反向标记一致，不能被其它配合的修正翻回去。 */
+function alignmentMatchesPlanes(s: AssemblySnapshot, mateId: string): boolean {
+  const mate = s.mates.find(m => m.id === mateId);
+  const dot = mate ? matePlaneNormalDot(s, mateId) : null;
+  if (!mate || dot == null) return false;
+  return alignmentIsAnti(mate.alignment) ? dot < -0.5 : dot > 0.5;
+}
+
+/** 平面配合反向：未固定的一侧绕接触点翻到贴合面另一侧，对齐在同向 / 反向之间切换 */
+export function reverseMate(s: AssemblySnapshot, mateId: string): { snapshot: AssemblySnapshot; mate: Mate; movedId: string } {
+  s = normalizeCoincidentPlaneFrames(s);
+  const mate = s.mates.find(m => m.id === mateId);
+  if (!mate) throw new Error("配合不存在");
+  const faces = planeMateEntities(mate);
+  if (!faces) throw new Error("这条配合没有两个平面，不能反向");
+  const moveId = movableOf(s, faces[0].componentId, faces[1].componentId);
+  const movingIsFirst = ancestorsOf(s, faces[0].componentId).some(c => c.id === moveId);
+  const stationary = movingIsFirst ? faces[1] : faces[0];
+  const moving = movingIsFirst ? faces[0] : faces[1];
+  const stayPlane = planeFromParams(stationary.parametersSI!);
+  const movingPlane = planeFromParams(moving.parametersSI!);
+  const pivot = movingPlane.origin.clone().addScaledVector(stayPlane.normal, stayPlane.normal.dot(stayPlane.origin.clone().sub(movingPlane.origin)));
+  const next: Mate = { ...mate, alignment: alignmentIsAnti(mate.alignment) ? "swMateAlignALIGNED" : "swMateAlignANTI_ALIGNED" };
+  const updated = { ...s, mates: s.mates.map(m => m.id === mate.id ? next : m) };
+  // 先直接翻到另一侧。若把翻转交给重合锁，锁会把它当成「禁止的倾斜」丢掉，零件就不动。
+  const flipped = applyWorldDelta(updated, moveId, flipOntoOtherSide(pivot, stayPlane.normal));
+  let snapshot = flipped;
+  try {
+    const repair = lockCoincidentDelta(flipped, moveId, new THREE.Matrix4());
+    const repaired = applyWorldDelta(flipped, moveId, repair);
+    if (alignmentMatchesPlanes(repaired, mate.id)) snapshot = repaired;
+  } catch { /* 其它配合修不回去时，仍保留这一侧的翻转 */ }
+  if (!alignmentMatchesPlanes(snapshot, mate.id)) throw new Error("反向后两个平面的法向没有翻到另一侧");
+  const stored = snapshot.mates.find(m => m.id === next.id) ?? next;
+  return { snapshot, mate: stored, movedId: moveId };
 }
 
 /** 删除一条配合记录；零件当前位置保持不变（可用还原上一步撤消） */
@@ -415,6 +939,39 @@ function paintMeshFaces(mesh: THREE.Mesh, faces: number[], css: string) {
   attr.needsUpdate = true;
 }
 
+function clearMateFaceOutlines(mesh: THREE.Mesh) {
+  for (const child of [...mesh.children]) {
+    if (!child.userData.isMateFaceOutline) continue;
+    mesh.remove(child);
+    const line = child as THREE.LineSegments;
+    line.geometry.dispose();
+    (line.material as THREE.Material).dispose();
+  }
+}
+
+/** 面轮廓不参与深度测试，两个贴在一起的配合面都能看见。 */
+function mateFaceOutline(mesh: THREE.Mesh, faceId: number, css: string): THREE.LineSegments | null {
+  const grouped = mateFacesOf(mesh.geometry) ?? groupCoplanarFaces(mesh.geometry);
+  const tris = grouped.faceTris.get(faceId);
+  const pos = mesh.geometry.getAttribute("position");
+  if (!tris?.length || !pos) return null;
+  const positions = new Float32Array(tris.length * 9);
+  const v = new THREE.Vector3();
+  let n = 0;
+  for (const t of tris) for (let k = 0; k < 3; k++) {
+    v.fromBufferAttribute(pos, t * 3 + k);
+    positions[n++] = v.x; positions[n++] = v.y; positions[n++] = v.z;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 1), new THREE.LineBasicMaterial({ color: css, depthTest: false, transparent: true }));
+  geo.dispose();
+  lines.userData.isMateFaceOutline = true;
+  lines.raycast = () => {};
+  lines.renderOrder = 5;
+  return lines;
+}
+
 function resetMeshColors(mesh: THREE.Mesh) {
   const attr = mesh.geometry.getAttribute("color") as THREE.BufferAttribute | undefined;
   if (!attr) return;
@@ -467,6 +1024,73 @@ function facePickFromHit(e: { object: THREE.Object3D; faceIndex?: number }): Mat
   const surface = grouped.surfaces.get(faceId);
   const kind = surface?.kind ?? "curved";
   return { componentId, bodyIndex: Number(mesh.userData.bodyIndex ?? 0), faceId, kind, parametersSI: worldFaceParams(mesh, faceId, kind) };
+}
+
+const MATE_FACE_COLORS = ["#f59e0b", "#0284c7"];
+
+function meshesOfComponent(root: THREE.Object3D, componentId: string): THREE.Mesh[] {
+  const meshes: THREE.Mesh[] = [];
+  root.traverse(n => {
+    const mesh = n as THREE.Mesh;
+    if (!mesh.isMesh || mesh.userData.isCut) return;
+    if (mesh.userData.componentId !== componentId) return;
+    meshes.push(mesh);
+  });
+  return meshes;
+}
+
+function faceStillOnMesh(mesh: THREE.Mesh, faceId: number): boolean {
+  const grouped = mateFacesOf(mesh.geometry) ?? groupCoplanarFaces(mesh.geometry);
+  return grouped.faceTris.has(faceId);
+}
+
+/** 把配合记录上的平面对到当前网格的面。优先用点选时记下的 faceId，否则按世界平面重合匹配。 */
+function highlightFacesForMate(root: THREE.Object3D, mate: Mate): MateFacePick[] {
+  const picks: MateFacePick[] = [];
+  for (const e of mate.entities) {
+    if (!e.componentId) continue;
+    const meshes = meshesOfComponent(root, e.componentId);
+    const byId = e.faceId != null
+      ? meshes.find(m => Number(m.userData.bodyIndex ?? 0) === (e.bodyIndex ?? 0) && faceStillOnMesh(m, e.faceId!))
+        ?? meshes.find(m => faceStillOnMesh(m, e.faceId!))
+      : undefined;
+    if (byId && e.faceId != null) {
+      const grouped = mateFacesOf(byId.geometry) ?? groupCoplanarFaces(byId.geometry);
+      const kind = grouped.surfaces.get(e.faceId)?.kind ?? "plane";
+      picks.push({ componentId: e.componentId, bodyIndex: Number(byId.userData.bodyIndex ?? 0), faceId: e.faceId, kind, parametersSI: e.parametersSI ?? [] });
+      continue;
+    }
+    if (!isStoredPlane(e)) continue;
+    let plane: { origin: THREE.Vector3; normal: THREE.Vector3 };
+    try { plane = planeFromParams(e.parametersSI!); } catch { continue; }
+    let best: { mesh: THREE.Mesh; faceId: number; score: number } | null = null;
+    for (const mesh of meshes) {
+      const grouped = mateFacesOf(mesh.geometry) ?? groupCoplanarFaces(mesh.geometry);
+      mesh.updateWorldMatrix(true, false);
+      for (const [faceId, surface] of grouped.surfaces) {
+        if (surface.kind !== "plane") continue;
+        const params = worldFaceParams(mesh, faceId, "plane");
+        if (params.length < 6) continue;
+        let face: { origin: THREE.Vector3; normal: THREE.Vector3 };
+        try { face = planeFromParams(params); } catch { continue; }
+        if (Math.abs(face.normal.dot(plane.normal)) < 0.98) continue;
+        const dist = Math.abs(face.normal.dot(face.origin.clone().sub(plane.origin)));
+        if (dist > 1.5) continue;
+        const score = dist + face.origin.distanceTo(plane.origin) * 0.01;
+        if (!best || score < best.score) best = { mesh, faceId, score };
+      }
+    }
+    if (best) picks.push({ componentId: e.componentId, bodyIndex: Number(best.mesh.userData.bodyIndex ?? 0), faceId: best.faceId, kind: "plane", parametersSI: e.parametersSI! });
+  }
+  return picks;
+}
+
+/** 同一零件的多个实例共用几何；上色前拆出自己的颜色缓冲，避免高亮串到别的实例。 */
+function ensureMeshColorOwner(mesh: THREE.Mesh) {
+  if (mesh.geometry.userData.colorOwner === mesh.uuid) return;
+  const cloned = mesh.geometry.clone();
+  cloned.userData = { ...mesh.geometry.userData, colorOwner: mesh.uuid };
+  mesh.geometry = cloned;
 }
 
 /** feudal3d 特征 → 三维实体（盒 = BoxGeometry，圆柱 = CylinderGeometry；孔 = 半透明红标记） */
@@ -525,108 +1149,290 @@ function OrthoCamera({ active }: { active: boolean }) {
   return null;
 }
 
-type MoveDragState = {
+type MoveGesture = {
   id: string;
   root: THREE.Group;
   node: THREE.Object3D;
+  parentWorld: THREE.Matrix4;
+  startWorld: THREE.Matrix4;
+  startPos: THREE.Vector3;
+  startQuat: THREE.Quaternion;
+  startScale: THREE.Vector3;
+  /** 相对手势开始时世界位姿的刚体增量：currentWorld = delta * startWorld */
+  delta: THREE.Matrix4;
+  pivot0: THREE.Vector3;
+  pointers: Map<number, { x: number; y: number }>;
+  mode: "pending" | "rotate" | "translate";
+  downX: number;
+  downY: number;
+  lastX: number;
+  lastY: number;
+  translateBase: THREE.Matrix4;
+  panStart: THREE.Vector3 | null;
   plane: THREE.Plane;
-  start: THREE.Vector3;
-  startLocal: THREE.Vector3;
-  rotInv: THREE.Matrix4;
-  delta: THREE.Vector3;
-  onMove: (ev: PointerEvent) => void;
-  onUp: () => void;
-  onOtherDown: () => void;
+  /** 这次拖动里已经提示过「法向被重合挡住」 */
+  blockedNotified: boolean;
+  /** 上一帧仍满足重合的增量；方向冲突时退回这里，避免零件穿出贴合面 */
+  accepted: THREE.Matrix4;
 };
 
-function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, moveMode, canMove, onMoveCommit, onSelect, onPickFace }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; facePicks?: MateFacePick[]; pickFaces?: boolean; moveMode?: boolean; canMove?: (id: string) => boolean; onMoveCommit?: (id: string, delta: THREE.Vector3) => Promise<boolean> | boolean | void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string) => void }) {
+function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; facePicks?: MateFacePick[]; pickFaces?: boolean; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string) => void }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
-  const moveDrag = useRef<MoveDragState | null>(null);
+  const gestureRef = useRef<MoveGesture | null>(null);
+  const endGestureRef = useRef<(abandon?: boolean) => void>(() => {});
   const moveModeRef = useRef(!!moveMode);
   moveModeRef.current = !!moveMode;
+  const moveTargetRef = useRef(moveTargetId ?? "");
+  moveTargetRef.current = moveTargetId ?? "";
+  const canMoveRef = useRef(canMove);
+  canMoveRef.current = canMove;
+  const onMoveCommitRef = useRef(onMoveCommit);
+  onMoveCommitRef.current = onMoveCommit;
+  const constrainRef = useRef(constrainDelta);
+  constrainRef.current = constrainDelta;
+  const onMoveBlockedRef = useRef(onMoveBlocked);
+  onMoveBlockedRef.current = onMoveBlocked;
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
   const rootRef = useRef(root);
   rootRef.current = root;
-  function endMoveDrag() {
-    const d = moveDrag.current;
-    if (!d) return;
-    moveDrag.current = null;
-    window.removeEventListener("pointermove", d.onMove);
-    window.removeEventListener("pointerup", d.onUp);
-    window.removeEventListener("pointercancel", d.onUp);
-    window.removeEventListener("pointerdown", d.onOtherDown);
-    gl.domElement.style.cursor = moveModeRef.current ? "move" : "";
-    // 拖拽期间场景已重建（节点作废、视觉位移已丢弃）：放弃提交，避免数据与画面脱节
-    if (rootRef.current !== d.root) return;
-    if (d.delta.lengthSq() <= 1e-6) {
-      d.node.position.copy(d.startLocal);
-      d.node.updateMatrix();
+  // 单指旋转、双指平移已选刚体；未选中时不拖动。右键平移与滚轮缩放仍交给 OrbitControls
+  useEffect(() => {
+    const el = gl.domElement;
+    if (!moveMode) {
+      el.style.cursor = "";
       return;
     }
-    // 提交失败（存不进快照）且节点仍停在本次拖拽终点时，撤回起点，保持画面与快照一致
-    const done = onMoveCommit ? onMoveCommit(d.id, d.delta.clone()) : true;
-    const expected = d.startLocal.clone().add(d.delta.clone().applyMatrix4(d.rotInv));
-    void Promise.resolve(done).then(ok => {
-      if (ok === false && d.node.position.distanceTo(expected) < 1e-6) { d.node.position.copy(d.startLocal); d.node.updateMatrix(); }
-    });
-  }
-  /** 移动模式按下零件：沿正对相机的平面拖动 = 世界平移；相机完全不动（旋转已禁用） */
-  function startMoveDrag(e: any) {
-    if (!moveModeRef.current || e.button !== 0 || moveDrag.current) return;
-    const componentId = String(e.object?.userData?.componentId || "");
-    if (!componentId || !canMove?.(componentId)) return;
-    const node = root?.getObjectByName(componentId);
-    if (!node?.parent) return;
-    e.stopPropagation();
-    node.parent.updateWorldMatrix(true, false);
-    const start = (e.point as THREE.Vector3).clone();
-    const viewDir = camera.getWorldDirection(new THREE.Vector3());
-    const st: MoveDragState = {
-      id: componentId,
-      root: root!,
-      node,
-      plane: new THREE.Plane().setFromNormalAndCoplanarPoint(viewDir, start),
-      start,
-      startLocal: node.position.clone(),
-      rotInv: new THREE.Matrix4().extractRotation(node.parent.matrixWorld).invert(),
-      delta: new THREE.Vector3(),
-      onMove: () => {},
-      onUp: () => {},
-      onOtherDown: () => {},
+    el.style.cursor = moveTargetRef.current ? "grab" : "default";
+    const controls = orbit.current;
+    const prevTouches = controls ? { one: controls.touches.ONE, two: controls.touches.TWO } : null;
+    if (controls) {
+      controls.enableRotate = false;
+      controls.touches.TWO = controls.touches.ONE;
+    }
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const hit = new THREE.Vector3();
+    function clientNdc(x: number, y: number) {
+      const rect = el.getBoundingClientRect();
+      ndc.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
+    }
+    function rayPoint(x: number, y: number, plane: THREE.Plane): THREE.Vector3 | null {
+      clientNdc(x, y);
+      raycaster.setFromCamera(ndc, cameraRef.current);
+      return raycaster.ray.intersectPlane(plane, hit) ? hit.clone() : null;
+    }
+    function centroid(g: MoveGesture): { x: number; y: number } | null {
+      if (!g.pointers.size) return null;
+      let x = 0, y = 0;
+      for (const p of g.pointers.values()) { x += p.x; y += p.y; }
+      return { x: x / g.pointers.size, y: y / g.pointers.size };
+    }
+    function applyPose(g: MoveGesture) {
+      const constrain = constrainRef.current;
+      if (constrain) {
+        const requested = g.delta.clone();
+        const locked = constrain(g.id, g.delta);
+        if (!locked) {
+          g.delta.copy(g.accepted);
+        } else {
+          if (locked !== g.delta) g.delta.copy(locked);
+          g.accepted.copy(g.delta);
+          if (!g.blockedNotified && requested.elements.some((v, i) => Math.abs(v - g.delta.elements[i]) > 1e-6)) {
+            g.blockedNotified = true;
+            onMoveBlockedRef.current?.();
+          }
+        }
+      }
+      const local = g.parentWorld.clone().invert().multiply(g.delta.clone().multiply(g.startWorld));
+      local.decompose(g.node.position, g.node.quaternion, g.node.scale);
+      g.node.updateMatrix();
+    }
+    function pivotNow(g: MoveGesture) {
+      return g.pivot0.clone().applyMatrix4(g.delta);
+    }
+    function screenBasis() {
+      const cam = cameraRef.current;
+      const view = cam.getWorldDirection(new THREE.Vector3());
+      const right = new THREE.Vector3().crossVectors(view, cam.up);
+      if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
+      right.normalize();
+      const up = new THREE.Vector3().crossVectors(right, view).normalize();
+      return { right, up };
+    }
+    function rotateBy(g: MoveGesture, dx: number, dy: number) {
+      if (!dx && !dy) return;
+      const pivot = pivotNow(g);
+      const { right, up } = screenBasis();
+      const span = Math.max(1, Math.min(el.clientWidth, el.clientHeight));
+      const q = new THREE.Quaternion().setFromAxisAngle(up, -dx / span * Math.PI).multiply(new THREE.Quaternion().setFromAxisAngle(right, -dy / span * Math.PI));
+      const R = new THREE.Matrix4().makeTranslation(pivot.x, pivot.y, pivot.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z));
+      g.delta.premultiply(R);
+      applyPose(g);
+    }
+    function beginTranslate(g: MoveGesture) {
+      g.mode = "translate";
+      g.translateBase.copy(g.delta);
+      const pivot = pivotNow(g);
+      g.plane.setFromNormalAndCoplanarPoint(cameraRef.current.getWorldDirection(new THREE.Vector3()), pivot);
+      const c = centroid(g);
+      g.panStart = (c && rayPoint(c.x, c.y, g.plane)) || pivot.clone();
+    }
+    function updateTranslate(g: MoveGesture) {
+      const c = centroid(g);
+      if (!c || !g.panStart) return;
+      const p = rayPoint(c.x, c.y, g.plane);
+      if (!p) return;
+      const d = p.sub(g.panStart);
+      g.delta.copy(new THREE.Matrix4().makeTranslation(d.x, d.y, d.z).multiply(g.translateBase));
+      applyPose(g);
+    }
+    function wantTranslate(g: MoveGesture) {
+      return g.pointers.size >= 2;
+    }
+    function restore(g: MoveGesture) {
+      g.node.position.copy(g.startPos);
+      g.node.quaternion.copy(g.startQuat);
+      g.node.scale.copy(g.startScale);
+      g.node.updateMatrix();
+    }
+    function end(abandon = false) {
+      const g = gestureRef.current;
+      if (!g) return;
+      gestureRef.current = null;
+      el.style.cursor = moveModeRef.current ? (moveTargetRef.current ? "grab" : "default") : "";
+      if (abandon || rootRef.current !== g.root) return;
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      g.delta.decompose(pos, quat, new THREE.Vector3());
+      const angle = 2 * Math.acos(Math.min(1, Math.abs(quat.w)));
+      if (pos.lengthSq() <= 1e-8 && angle < 1e-5) { restore(g); return; }
+      const done = onMoveCommitRef.current ? onMoveCommitRef.current(g.id, g.delta.clone()) : true;
+      const expected = new THREE.Vector3();
+      const expectedQ = new THREE.Quaternion();
+      g.parentWorld.clone().invert().multiply(g.delta.clone().multiply(g.startWorld)).decompose(expected, expectedQ, new THREE.Vector3());
+      void Promise.resolve(done).then(ok => {
+        if (ok === false && g.node.position.distanceTo(expected) < 1e-4 && Math.abs(g.node.quaternion.dot(expectedQ)) > 1 - 1e-5) restore(g);
+      });
+    }
+    endGestureRef.current = end;
+    function armRotate(g: MoveGesture) {
+      g.mode = "rotate";
+      g.lastX = g.downX;
+      g.lastY = g.downY;
+    }
+    function onDown(e: PointerEvent) {
+      if (e.button !== 0) return;
+      const existing = gestureRef.current;
+      if (existing) {
+        existing.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (existing.pointers.size >= 2) beginTranslate(existing);
+        return;
+      }
+      const targetId = moveTargetRef.current;
+      if (!targetId || !canMoveRef.current?.(targetId)) return;
+      const sceneRoot = rootRef.current;
+      const node = sceneRoot?.getObjectByName(targetId);
+      if (!sceneRoot || !node?.parent) return;
+      node.parent.updateWorldMatrix(true, false);
+      node.updateWorldMatrix(true, false);
+      const box = new THREE.Box3().setFromObject(node);
+      const pivot = box.isEmpty() ? node.getWorldPosition(new THREE.Vector3()) : box.getCenter(new THREE.Vector3());
+      const g: MoveGesture = {
+        id: targetId,
+        root: sceneRoot,
+        node,
+        parentWorld: node.parent.matrixWorld.clone(),
+        startWorld: node.matrixWorld.clone(),
+        startPos: node.position.clone(),
+        startQuat: node.quaternion.clone(),
+        startScale: node.scale.clone(),
+        delta: new THREE.Matrix4(),
+        pivot0: pivot,
+        pointers: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]),
+        mode: "pending",
+        downX: e.clientX,
+        downY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        translateBase: new THREE.Matrix4(),
+        panStart: null,
+        plane: new THREE.Plane(),
+        blockedNotified: false,
+        accepted: new THREE.Matrix4(),
+      };
+      gestureRef.current = g;
+      el.style.cursor = "grabbing";
+    }
+    function onMove(e: PointerEvent) {
+      const g = gestureRef.current;
+      if (!g?.pointers.has(e.pointerId)) return;
+      g.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (g.mode === "pending") {
+        const p = centroid(g);
+        if (!p) return;
+        if (wantTranslate(g)) { beginTranslate(g); updateTranslate(g); return; }
+        if ((p.x - g.downX) ** 2 + (p.y - g.downY) ** 2 < 36) return;
+        armRotate(g);
+      }
+      if (wantTranslate(g)) {
+        if (g.mode !== "translate") beginTranslate(g);
+        updateTranslate(g);
+        return;
+      }
+      if (g.mode === "translate") {
+        g.mode = "rotate";
+        const p = centroid(g);
+        if (p) { g.lastX = p.x; g.lastY = p.y; }
+        return;
+      }
+      if (g.mode !== "rotate") return;
+      const p = centroid(g);
+      if (!p) return;
+      rotateBy(g, p.x - g.lastX, p.y - g.lastY);
+      g.lastX = p.x;
+      g.lastY = p.y;
+    }
+    function onUp(e: PointerEvent) {
+      const g = gestureRef.current;
+      if (!g?.pointers.has(e.pointerId)) return;
+      g.pointers.delete(e.pointerId);
+      if (!g.pointers.size) { end(); return; }
+      if (g.pointers.size >= 2) beginTranslate(g);
+      else if (g.mode === "translate") {
+        g.mode = "rotate";
+        const p = centroid(g);
+        if (p) { g.lastX = p.x; g.lastY = p.y; }
+      }
+    }
+    el.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      end();
+      endGestureRef.current = () => {};
+      el.style.cursor = "";
+      el.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (controls && prevTouches) {
+        controls.enableRotate = true;
+        controls.touches.ONE = prevTouches.one;
+        controls.touches.TWO = prevTouches.two;
+      }
     };
-    st.onMove = (ev: PointerEvent) => {
-      if (moveDrag.current !== st) return;
-      const rect = gl.domElement.getBoundingClientRect();
-      const ndc = new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
-      const raycaster = new THREE.Raycaster();
-      raycaster.setFromCamera(ndc, camera);
-      const hit = new THREE.Vector3();
-      if (!raycaster.ray.intersectPlane(st.plane, hit)) return;
-      st.delta.copy(hit).sub(st.start);
-      st.node.position.copy(st.startLocal).add(st.delta.clone().applyMatrix4(st.rotInv));
-      st.node.updateMatrix();
-    };
-    st.onUp = () => { if (moveDrag.current === st) endMoveDrag(); };
-    st.onOtherDown = () => { if (moveDrag.current === st) endMoveDrag(); }; // 第二根手指落下：先结束当前拖拽
-    moveDrag.current = st;
-    gl.domElement.style.cursor = "grabbing";
-    window.addEventListener("pointermove", st.onMove);
-    window.addEventListener("pointerup", st.onUp);
-    window.addEventListener("pointercancel", st.onUp);
-    window.addEventListener("pointerdown", st.onOtherDown);
-  }
-  // 退出移动模式（Esc / 按钮）或卸载时收尾；移动模式中残留的拖拽会随收尾一并提交
+  }, [moveMode, gl]);
   useEffect(() => {
-    endMoveDrag();
-    gl.domElement.style.cursor = moveMode ? "move" : "";
-    return () => { endMoveDrag(); gl.domElement.style.cursor = ""; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moveMode]);
-  // 场景重建换了根节点：进行中的拖拽节点已作废，立即结束（收尾里会放弃提交）
+    if (!moveMode) return;
+    if (!gestureRef.current) gl.domElement.style.cursor = moveTargetId ? "grab" : "default";
+  }, [moveMode, moveTargetId, gl]);
+  // 换了移动目标或场景重建：收尾。重建后节点已作废，放弃提交
   useEffect(() => {
-    endMoveDrag();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root]);
+    endGestureRef.current(rootRef.current !== (gestureRef.current?.root ?? rootRef.current));
+  }, [moveTargetId, root]);
   useEffect(() => {
     window.__feudal3dR3f = { renderOnce: () => gl.render(scene, camera) };
     return () => { if (window.__feudal3dR3f) delete window.__feudal3dR3f; };
@@ -683,16 +1489,34 @@ function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, mov
       const id = n.userData.componentId as string;
       let visible = !isolated||id===isolated||id.startsWith(isolated+"/");
       for (const h of hidden) if (id === h || id.startsWith(h + "/")) { visible = false; break; }
-      const active = selected.some(s => id === s || id.startsWith(s + "/"));
+      const hitSel = (cid: string) => selected.some(s => cid === s || cid.startsWith(s + "/"));
+      let active = hitSel(id);
+      if (!active) {
+        let p: THREE.Object3D | null = n.parent;
+        while (p) {
+          const pid = p.userData.componentId as string | undefined;
+          if (pid && hitSel(pid)) { active = true; break; }
+          p = p.parent;
+        }
+      }
       const mesh = n as THREE.Mesh;
       if ((mesh as any).isMesh) {
         mesh.visible = visible;
-        resetMeshColors(mesh);
-        const faces = (facePicks ?? []).filter(p => p.componentId === id && p.bodyIndex === Number(mesh.userData.bodyIndex ?? 0)).map(p => p.faceId);
-        if (faces.length) paintMeshFaces(mesh, faces, "#f59e0b");
+        clearMateFaceOutlines(mesh);
+        const mine = (facePicks ?? []).filter(p => p.componentId === id && p.bodyIndex === Number(mesh.userData.bodyIndex ?? 0));
+        if (mine.length) {
+          ensureMeshColorOwner(mesh);
+          resetMeshColors(mesh);
+          for (const p of mine) {
+            const color = MATE_FACE_COLORS[(facePicks ?? []).indexOf(p)] ?? MATE_FACE_COLORS[0];
+            paintMeshFaces(mesh, [p.faceId], color);
+            const outline = mateFaceOutline(mesh, p.faceId, color);
+            if (outline) mesh.add(outline);
+          }
+        } else if (mesh.geometry.userData.colorOwner === mesh.uuid) resetMeshColors(mesh);
         for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
           if ("emissive" in material) {
-            const glow = active && !faces.length && !pickFaces;
+            const glow = active && !mine.length && !pickFaces;
             (material as THREE.MeshStandardMaterial).emissive.set(glow ? "#bd6400" : "#000000");
             (material as THREE.MeshStandardMaterial).emissiveIntensity = glow ? .5 : 0;
           }
@@ -701,12 +1525,12 @@ function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, mov
     });
   }, [root, selected, hidden,isolated, facePicks, pickFaces]);
   if (!root) return null;
-  return <><primitive object={root} onPointerDown={startMoveDrag} onClick={(e: any) => {
+  return <><primitive object={root} onClick={(e: any) => {
     if (e.delta > 5) return;
     e.stopPropagation();
     const componentId = e.object.userData.componentId || "";
     if (pickFaces) onPickFace?.(facePickFromHit(e), componentId);
-    else onSelect(componentId);
+    else if (!moveMode || componentId) onSelect(componentId);
   }} /><OrbitControls ref={orbit} makeDefault enableRotate={!moveMode} /></>;
 }
 
@@ -716,7 +1540,7 @@ const compactDangerBtn = { ...miniDangerBtnStyle, padding: "2px 7px", fontSize: 
 
 const docKeyOf = (c: Component) => `${c.path}|${c.configuration}`;
 
-export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void }) {
+export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
@@ -726,6 +1550,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [persp, setPersp] = useState(false);
   const [isolated,setIsolated]=useState<string|null>(null);
   const [treeOpen,setTreeOpen]=useState(true);
+  /** 已收起的装配体 id；子级不渲染，顶层收起后整棵树只剩该装配体一行 */
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const fittedCache = useRef(new Map<string, FittedPart>());
   const poseOrig = useRef(new Map<string, { node: THREE.Object3D; pos: THREE.Vector3 }[]>());
   const [pose, setPose] = useState({ x: 0, y: 0, z: 0 });
@@ -738,6 +1564,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   /** 移动模式刚写进快照的那份数据：场景节点已手动就位，snapshot 恰好是它时跳过重建（重建会把相机重置回默认视角） */
   const skipRebuildFor = useRef<AssemblySnapshot | null>(null);
   const [moveMode, setMoveMode] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(initialRecentOpen);
 
   function rememberProjectPath(p: string) {
     const t = p.trim();
@@ -818,8 +1645,19 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [snapshot]);
 
-  async function applySnapshot(s: AssemblySnapshot) { validate(s); await save(s); skipRebuildFor.current = null; setSnapshot(s); setSelected(""); setIsolated(null); setMateId(""); setMateDraft(null); setHidden(new Set(s.components.filter(c=>c.hidden).map(c=>c.id))); poseOrig.current.clear(); }
-  async function accept(s: AssemblySnapshot) { const cur = snapshotRef.current; if (cur) setHistory(h => (h[h.length - 1] === cur ? h : [...h.slice(-29), cur])); await applySnapshot(s); }
+  async function applySnapshot(s: AssemblySnapshot, keep?: { mateId?: string; selectedId?: string }) {
+    validate(s);
+    await save(s);
+    skipRebuildFor.current = null;
+    setSnapshot(s);
+    if (keep?.selectedId) setSelected(keep.selectedId);
+    else { setSelected(""); setIsolated(null); }
+    setMateId(keep?.mateId ?? "");
+    setMateDraft(null);
+    setHidden(new Set(s.components.filter(c => c.hidden).map(c => c.id)));
+    poseOrig.current.clear();
+  }
+  async function accept(s: AssemblySnapshot, keep?: { mateId?: string; selectedId?: string }) { const cur = snapshotRef.current; if (cur) setHistory(h => (h[h.length - 1] === cur ? h : [...h.slice(-29), cur])); await applySnapshot(s, keep); }
   async function undoStep() {
     if (busy) return;
     const prev = history[history.length - 1];
@@ -865,10 +1703,27 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       onOpenPart?.({ name: component.name, features: [], nativeBodies: [], partKey: docKeyOf(component), sourcePath: next.sourcePath, capturedAt: next.capturedAt });
     } catch (e) { setMessage(String(e)); }
   }
+  async function openProjectAt(p: string) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const text = await readFeudal3dProjectText(p);
+      await noteFeudal3dFileStat(p);
+      await accept(validate(JSON.parse(text)));
+      rememberProjectPath(p);
+      setRecentOpen(false);
+      setMessage(`已打开 ${p}`);
+    } catch (e) {
+      setMessage(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openProjectFromDisk() {
     if (busy) return;
     const api = getElectronApi();
-    if (api?.openFile && api.readTextFile) {
+    if (api?.openFile) {
       try {
         const p = await api.openFile({
           title: "打开 Feudal3D 项目",
@@ -876,11 +1731,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           filters: [{ name: "Feudal3D 项目", extensions: ["json"] }],
         });
         if (!p) return;
-        const text = await api.readTextFile(p);
-        await noteFeudal3dFileStat(p);
-        await accept(validate(JSON.parse(text)));
-        rememberProjectPath(p);
-        setMessage(`已打开 ${p}`);
+        await openProjectAt(p);
       } catch (e) {
         setMessage(String(e));
       }
@@ -928,9 +1779,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setMoveMode(false); // 配合选面/选件与移动拖拽冲突，先退出移动模式
     setMateDraft({ type: "", label: "", picks: [], faces: [] });
     setMateId("");
-    setTab("mates");
-    setTreeOpen(true);
-    setMessage("请选择配合类型：重合、同心、相切、平行、垂直、距离");
+    setSelected("");
+    setIsolated(null);
+    setMessage("请在右上角选择配合类型：重合、同心、相切、平行、垂直、距离");
   }
   function chooseMateType(opt: { label: string; type: string }) {
     setMateDraft({
@@ -940,10 +1791,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       faces: [],
       ...(opt.type === "swMateDISTANCE" ? { dimensionMm: 0 } : {}),
     });
-    setTab("mates");
-    setTreeOpen(true);
     setMessage(opt.type === "swMateCOINCIDENT"
-      ? `已选类型「${opt.label}」，请点选第一个平面（所属装配体将作为整体贴合）`
+      ? `已选类型「${opt.label}」。在右上角查看两个面，请点选第一个平面`
       : `已选类型「${opt.label}」，请点选第一个零件`);
   }
   function faceSlotText(face: MateFacePick | undefined) {
@@ -988,6 +1837,20 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }
   function pickComponent(id: string) {
     setPose({ x: 0, y: 0, z: 0 });
+    if (moveMode) {
+      if (!id || !snapshot) return;
+      let target = id;
+      try { target = assemblyMoveTarget(snapshot, id); } catch { setMessage("请先选中一个零件"); return; }
+      if (!canMoveComponent(target)) return;
+      setSelected(target);
+      setMateId("");
+      if (isolated && target) setIsolated(target);
+      const picked = snapshot.components.find(c => c.id === id);
+      const comp = snapshot.components.find(c => c.id === target);
+      if (comp && picked && target !== id) setMessage(`「${picked.name}」在子装配「${comp.name}」内，单指旋转、双指平移该子装配`);
+      else if (target !== selected) setMessage(`已选中「${comp?.name ?? target}」。单指旋转，双指平移`);
+      return;
+    }
     if (!mateDraft?.type || mateDraft.type === "swMateCOINCIDENT") {
       setSelected(id);
       if (isolated && id) setIsolated(id);
@@ -1024,7 +1887,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (face.kind !== "plane") { setMessage("重合配合请点平面（折弯面不可用）"); return; }
     const sameAs = (other?: MateFacePick) => !!other && other.componentId === face.componentId && other.bodyIndex === face.bodyIndex && other.faceId === face.faceId;
     setSelected(face.componentId);
-    if (isolated) setIsolated(face.componentId);
     if (!mateDraft.faces[0] || sameAs(mateDraft.faces[0])) {
       setMateDraft({ ...mateDraft, picks: [face.componentId, mateDraft.faces[1]?.componentId].filter(Boolean) as string[], faces: mateDraft.faces[1] ? [face, mateDraft.faces[1]] : [face] });
       setMessage(`第一面：${c.name} · 平面。请点选第二个平面`);
@@ -1061,6 +1923,16 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMessage(`已删除配合「${r.mate.name}」`);
     } catch (e) { setMessage(String(e)); }
   }
+  async function reverseSelectedMate() {
+    if (busy || !snapshot || !mateId) return;
+    try {
+      const r = reverseMate(snapshot, mateId);
+      await accept(r.snapshot, { mateId: r.mate.id });
+      const moved = r.snapshot.components.find(c => c.id === r.movedId);
+      const label = r.mate.alignment.includes("ANTI") ? "反向" : "同向";
+      setMessage(`已将配合「${r.mate.name}」改为${label}${moved ? `，并翻转「${moved.name}」` : ""}`);
+    } catch (e) { setMessage(String(e)); }
+  }
   async function deleteSelected() {
     if (busy || !snapshot) return;
     const comp = snapshot.components.find(c => c.id === selected);
@@ -1077,6 +1949,18 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMessage(`已删除「${comp.name}」${r.removedIds.length > 1 ? `及其 ${r.removedIds.length - 1} 个子组件` : ""}${r.orphanPartKeys.length ? `，${r.orphanPartKeys.length} 个无实例引用的零件数据已清除` : ""}`);
     } catch (e) { setMessage(String(e)); }
   }
+  /** 选中组件改固定或浮动。固定只钉在所属装配内；上级子装配仍可整组被配合或拖动带走。 */
+  async function setComponentFixed(id: string, fixed: boolean) {
+    if (busy) return;
+    const cur = snapshotRef.current;
+    const comp = cur?.components.find(c => c.id === id);
+    if (!cur || !comp || comp.fixed === fixed) return;
+    const next: AssemblySnapshot = { ...cur, components: cur.components.map(c => c.id === id ? { ...c, fixed } : c) };
+    try {
+      await accept(next, { selectedId: id });
+      setMessage(`已将「${comp.name}」设为${fixed ? "固定" : "浮动"}`);
+    } catch (e) { setMessage(String(e)); }
+  }
   /** 选中当前组件的父级子装配；已是最顶层则回到整个项目（取消选择、退出隔离） */
   function selectParent() {
     const parent = snapshot && component?.parentId ? snapshot.components.find(c => c.id === component.parentId) : undefined;
@@ -1084,18 +1968,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setSelected(parent?.id ?? "");
     if (isolated) setIsolated(parent ? parent.id : null);
   }
-  // 选中配合优先删除配合；否则删除选中组件（输入框内除外）
+  // Delete 只删选中组件。配合记录已在项目里，不随 Delete 键清除（输入框内除外）
   useEffect(() => {
     if (!snapshot || busy) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Delete" || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (mateId) {
-        e.preventDefault();
-        void deleteSelectedMate();
-        return;
-      }
       if (!selected) return;
       e.preventDefault();
       void deleteSelected();
@@ -1126,36 +2005,91 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [moveMode]);
-  // 选中组件（如 3D 里点零件）时：特征树面板自动展开、切到层级页签，并滚动到对应节点
+  // 选中组件（如 3D 里点零件）时：特征树面板自动展开、切到层级页签，沿父级展开到该节点并滚动
+  const revealedFor = useRef("");
   useEffect(() => {
     if (!selected || mateDraft) return;
     if (!treeOpen) setTreeOpen(true);
     if (tab !== "tree") setTab("tree");
   }, [selected, mateDraft]);
   useEffect(() => {
+    if (!selected || !snapshot || mateDraft) return;
+    if (revealedFor.current === selected) return;
+    revealedFor.current = selected;
+    setCollapsed(old => {
+      const n = new Set(old);
+      let cur = snapshot.components.find(c => c.id === selected);
+      let changed = false;
+      const guard = new Set<string>();
+      while (cur?.parentId && !guard.has(cur.id)) {
+        guard.add(cur.id);
+        if (n.delete(cur.parentId)) changed = true;
+        cur = snapshot.components.find(c => c.id === cur!.parentId);
+      }
+      return changed ? n : old;
+    });
+  }, [selected, snapshot, mateDraft]);
+  useEffect(() => {
     if (!selected || !treeOpen || tab !== "tree") return;
     const el = treeListRef.current?.querySelector(`[data-tree-id="${CSS.escape(selected)}"]`);
     el?.scrollIntoView({ block: "nearest" });
-  }, [selected, treeOpen, tab, snapshot]);
-  /** 把一段世界平移（mm）写回快照并保存；场景节点已手动就位，用 skipRebuildFor 跳过重建以保持当前视角 */
-  async function commitMoveDelta(id: string, worldDelta: THREE.Vector3, verb = "已移动"): Promise<boolean> {
+  }, [selected, treeOpen, tab, snapshot, collapsed]);
+  /** 把一段世界刚体增量（mm 矩阵，可含旋转）写回快照并保存；场景节点已手动就位，用 skipRebuildFor 跳过重建以保持当前视角 */
+  function constrainMoveDelta(id: string, delta: THREE.Matrix4): THREE.Matrix4 | null {
     const cur = snapshotRef.current;
-    if (!cur || worldDelta.lengthSq() < 1e-9) return false;
+    if (!cur) return delta;
+    try { return lockCoincidentDelta(cur, id, delta); }
+    catch (e) { setMessage(String(e)); return null; }
+  }
+  async function commitMoveMatrix(id: string, delta: THREE.Matrix4, verb?: string): Promise<boolean> {
+    const cur = snapshotRef.current;
+    if (!cur) return false;
+    let locked: THREE.Matrix4;
+    try { locked = lockCoincidentDelta(cur, id, delta); }
+    catch (e) { setMessage(String(e)); return false; }
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    locked.decompose(pos, quat, new THREE.Vector3());
+    const angle = 2 * Math.acos(Math.min(1, Math.abs(quat.w)));
+    const node = root ? nodeOfIn(root, id) : null;
+    const syncPose = (s: AssemblySnapshot) => {
+      const comp = s.components.find(c => c.id === id);
+      if (!node?.parent || !comp) return;
+      node.parent.updateWorldMatrix(true, false);
+      const local = node.parent.matrixWorld.clone().invert().multiply(worldMatrix(comp.transformSI));
+      local.decompose(node.position, node.quaternion, node.scale);
+      node.updateMatrix();
+    };
+    if (pos.lengthSq() < 1e-9 && angle < 1e-6) {
+      syncPose(cur);
+      setMessage("重合配合已锁住该方向，不能沿法向把贴合面分开");
+      return false;
+    }
+    delta = locked;
     if (!cur.components.some(c => c.id === id)) return false;
-    const next = applyWorldDelta(cur, id, new THREE.Matrix4().makeTranslation(worldDelta.x, worldDelta.y, worldDelta.z));
-    try { validate(next); } catch (e) { setMessage(String(e)); return false; }
-    // 先占位 snapshotRef，避免连续提交时后一次基于旧快照计算而丢位移
+    const next = applyWorldDelta(cur, id, delta);
+    try { validate(next); } catch (e) { syncPose(cur); setMessage(String(e)); return false; }
+    // 画面与保存使用同一份约束后的世界位姿，不能保留调用方的自由移动预览。
+    syncPose(next);
     snapshotRef.current = next;
-    try { await save(next); } catch (e) { snapshotRef.current = cur; setMessage(`移动保存失败：${String(e)}`); return false; }
+    try { await save(next); } catch (e) { snapshotRef.current = cur; syncPose(cur); setMessage(`移动保存失败：${String(e)}`); return false; }
     setHistory(h => (h[h.length - 1] === cur ? h : [...h.slice(-29), cur]));
     skipRebuildFor.current = next;
     setSnapshot(next);
     const name = next.components.find(c => c.id === id)?.name ?? id;
     const f = (v: number) => String(Math.round(v * 10) / 10);
-    setMessage(`${verb}「${name}」Δ ${f(worldDelta.x)}, ${f(worldDelta.y)}, ${f(worldDelta.z)} mm，已写入项目（Ctrl+Z 可还原）`);
+    const bits: string[] = [];
+    if (pos.lengthSq() >= 1e-6) bits.push(`平移 ${f(pos.x)}, ${f(pos.y)}, ${f(pos.z)} mm`);
+    if (angle >= 1e-4) bits.push(`旋转 ${(angle * 180 / Math.PI).toFixed(1)}°`);
+    const action = verb ?? (angle >= 1e-4 && pos.lengthSq() < 1e-6 ? "已旋转" : "已平移");
+    setMessage(`${action}「${name}」${bits.join("，")}，已写入项目（Ctrl+Z 可还原）`);
     return true;
   }
-  /** 移动模式下能否拖动该组件：自身或祖先被固定/压缩则禁止 */
+  async function commitMoveDelta(id: string, worldDelta: THREE.Vector3, verb = "已移动"): Promise<boolean> {
+    if (worldDelta.lengthSq() < 1e-9) return false;
+    return commitMoveMatrix(id, new THREE.Matrix4().makeTranslation(worldDelta.x, worldDelta.y, worldDelta.z), verb);
+  }
+  /** 移动模式下能否拖动该组件：要拖的这一级或其上级已固定则禁止。子装配内部的固定不挡住整组。 */
   function canMoveComponent(id: string): boolean {
     if (busy) { setMessage("正在处理，请稍候"); return false; }
     const cur = snapshotRef.current;
@@ -1170,21 +2104,26 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }
   function applyPose(id: string, deltaMM: { x: number; y: number; z: number }) {
     if (!root) return;
-    const worldDelta = new THREE.Vector3(deltaMM.x, deltaMM.y, deltaMM.z);
-    if (worldDelta.lengthSq() === 0) return;
+    const asked = new THREE.Vector3(deltaMM.x, deltaMM.y, deltaMM.z);
+    if (asked.lengthSq() === 0) return;
+    const cur = snapshotRef.current;
+    let locked = new THREE.Matrix4().makeTranslation(asked.x, asked.y, asked.z);
+    try { if (cur) locked = lockCoincidentDelta(cur, id, locked); }
+    catch (e) { setMessage(String(e)); return; }
+    const worldDelta = new THREE.Vector3();
+    const lockedQuat = new THREE.Quaternion();
+    locked.decompose(worldDelta, lockedQuat, new THREE.Vector3());
+    const lockedAngle = 2 * Math.acos(Math.min(1, Math.abs(lockedQuat.w)));
+    if (worldDelta.lengthSq() < 1e-8 && lockedAngle < 1e-5) {
+      setMessage("重合配合已锁住该方向，不能沿法向把贴合面分开");
+      return;
+    }
+    const clipped = asked.distanceTo(worldDelta) > 0.05;
     const node = nodeOfIn(root,id);
     if (!node) return;
     const rec = poseOrig.current.get(id) ?? [{ node, pos: node.position.clone() }];
     poseOrig.current.set(id, rec);
-    node.parent!.updateWorldMatrix(true, false);
-    const rot = new THREE.Matrix4().extractRotation(node.parent!.matrixWorld).invert();
-    const localDelta = worldDelta.clone().applyMatrix4(rot);
-    node.position.add(localDelta);
-    node.updateMatrix();
-    // 与拖拽共用同一条提交路径：写进快照并保存（跳过重建，视角不变）
-    void commitMoveDelta(id, worldDelta, "已平移").then(ok => {
-      if (!ok) { node.position.sub(localDelta); node.updateMatrix(); }
-    });
+    void commitMoveDelta(id, asked, clipped ? "已平移（重合面已挡住法向）" : "已平移");
   }
   function resetPose(id: string) {
     const rec = poseOrig.current.get(id); if (!rec) return;
@@ -1193,10 +2132,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       node.parent!.updateWorldMatrix(true, false);
       // 视觉复位差量（局部）换算成世界系，一并写回快照
       worldDelta = pos.clone().sub(node.position).applyMatrix4(new THREE.Matrix4().extractRotation(node.parent!.matrixWorld));
-      node.position.copy(pos); node.updateMatrix();
     }
-    poseOrig.current.delete(id); setPose({ x: 0, y: 0, z: 0 });
-    void commitMoveDelta(id, worldDelta, "已复位");
+    void commitMoveDelta(id, worldDelta, "已复位").then(ok => {
+      if (ok) { poseOrig.current.delete(id); setPose({ x: 0, y: 0, z: 0 }); }
+    });
   }
   function nodeOfIn(parent: THREE.Object3D, id: string): THREE.Object3D | null {
     for (const c of parent.children) {
@@ -1209,33 +2148,66 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const component = snapshot?.components.find(c => c.id === selected);
   const parentComp = component?.parentId ? snapshot?.components.find(c => c.id === component.parentId) : undefined;
   const chosenMate = snapshot?.mates.find(m => m.id === mateId);
+  let moveTargetId = "";
+  if (moveMode && selected && snapshot) {
+    try { moveTargetId = assemblyMoveTarget(snapshot, selected); } catch { moveTargetId = ""; }
+  }
+  const shownMateFaces = useMemo(() => (root && chosenMate && !mateDraft ? highlightFacesForMate(root, chosenMate) : []), [root, chosenMate, mateDraft]);
   const highlights = chosenMate
-    ? chosenMate.entities.map(e => e.componentId).filter(Boolean)
+    ? []
     : mateDraft
       ? [...mateDraft.picks, selected].filter(Boolean)
-      : selected ? [selected] : [];
+      : moveTargetId ? [moveTargetId] : selected ? [selected] : [];
   const mates = snapshot?.mates.filter(m => (!selected || m.scope === selected || m.entities.some(e => e.componentId === selected || e.componentId.startsWith(selected + "/"))) && (!query || JSON.stringify(m).includes(query))) || [];
   const children = useMemo(() => { const map = new Map<string, Component[]>(); for (const c of snapshot?.components || []) map.set(c.parentId, [...(map.get(c.parentId) || []), c]); return map; }, [snapshot]);
-  function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || []).map(c => <div key={c.id}>
-    <button type="button" data-tree-id={c.id} style={{ ...(selected === c.id ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 8 }} onClick={() => pickComponent(c.id)}>
+  const foldableIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const c of snapshot?.components || []) {
+      if (c.assembly && (children.get(c.id)?.length ?? 0) > 0) ids.push(c.id);
+    }
+    return ids;
+  }, [snapshot, children]);
+  const foldedToTop = foldableIds.length > 0 && foldableIds.every(id => collapsed.has(id));
+  function toggleFold(id: string) {
+    setCollapsed(old => {
+      const n = new Set(old);
+      if (n.has(id)) n.delete(id); else n.add(id);
+      return n;
+    });
+  }
+  function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || []).map(c => {
+    const canFold = c.assembly && (children.get(c.id)?.length ?? 0) > 0;
+    const folded = canFold && collapsed.has(c.id);
+    return <div key={c.id}>
+    <div data-tree-id={c.id} style={{ ...(selected === c.id ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} onClick={() => pickComponent(c.id)}>
+      {canFold ? (
+        <button
+          type="button"
+          aria-label={folded ? `展开 ${c.name}` : `收起 ${c.name}`}
+          title={folded ? "展开" : "收起"}
+          style={{ width: 16, flexShrink: 0, padding: 0, border: "none", background: "transparent", color: "#64748b", fontSize: 11, lineHeight: 1, cursor: "pointer" }}
+          onClick={e => { e.stopPropagation(); toggleFold(c.id); }}
+        >{folded ? "▸" : "▾"}</button>
+      ) : <span style={{ width: 16, flexShrink: 0 }} />}
       <input type="checkbox" aria-label={`显示 ${c.name}`} disabled={c.suppressed} checked={!hidden.has(c.id)&&!c.suppressed} onClick={e => e.stopPropagation()} onChange={() => setHidden(old => { const n = new Set(old); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
       <span style={treeItemNameStyle}>{c.assembly ? "▣" : "◇"} {c.name}</span>
       <span style={treeItemTypeStyle}>{c.fixed ? "固定" : c.suppressed ? "压缩" : ""}</span>
-    </button>
-    {tree(c.id, depth + 1)}
-  </div>); }
+    </div>
+    {folded ? null : tree(c.id, depth + 1)}
+  </div>; }); }
   const fitted: FittedPart | null = component && !component.assembly ? fittedCache.current.get(docKeyOf(component)) ?? null : null;
   const hasParts = !!snapshot?.components.some(c => !c.assembly);
 
   return <div style={{ position: "absolute", inset: 0, zIndex: 30, background: "#e8edf4" }}>
-    <Canvas gl={{ antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true }} camera={{ position: [2, 2, 2], fov: 42 }} style={{ position: "absolute", inset: 0 }}>
+    <Canvas gl={{ antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true }} camera={{ position: [2, 2, 2], fov: 42 }} style={{ position: "absolute", inset: 0, touchAction: "none" }}>
       <color attach="background" args={["#edf1f7"]} />
       <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
-      {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} facePicks={mateDraft?.faces} pickFaces={mateDraft?.type === "swMateCOINCIDENT"} moveMode={moveMode && !mateDraft && !busy} canMove={canMoveComponent} onMoveCommit={commitMoveDelta} onSelect={pickComponent} onPickFace={pickMateFace} />}
+      {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} facePicks={mateDraft?.type === "swMateCOINCIDENT" ? mateDraft.faces : shownMateFaces} pickFaces={mateDraft?.type === "swMateCOINCIDENT"} moveMode={moveMode && !mateDraft && !busy} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={pickMateFace} />}
     </Canvas>
     <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); await accept(validate(JSON.parse(await f.text()))); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
+    {recentOpen ? <Feudal3dRecentProjectsDialog busy={busy} onClose={() => setRecentOpen(false)} onOpen={(p) => { void openProjectAt(p); }} /> : null}
     <div style={hintChipStyle}>
       <div style={cardStyle}>
         <div style={titleStyle}>
@@ -1248,6 +2220,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
           <button type="button" style={miniPrimaryBtnStyle} disabled={busy} onClick={capture}>{busy ? "读取中…" : "读取 SW 装配"}</button>
           <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => void openProjectFromDisk()}>打开项目</button>
+          <button type="button" style={miniBtnStyle} disabled={busy} title="打开最近打开过的 .f3d.json，以及项目目录里的文件" onClick={() => setRecentOpen(true)}>最近项目</button>
           <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} onClick={() => void saveProjectToDisk()}>保存项目</button>
           <button type="button" style={miniBtnStyle} disabled={busy || !history.length} title="撤销最近一次项目更改（读取 SW / 打开 / 新建 / 插入 / 删除），可连续还原，Ctrl+Z" onClick={() => { void undoStep(); }}>还原上一步</button>
           <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => { void createOrdinary(); }}>新建普通模型</button>
@@ -1255,7 +2228,26 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <button type="button" style={mateDraft ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !hasParts} title={mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合"} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消新建配合" : "新建配合"}</button>
           <button type="button" style={miniBtnStyle} onClick={() => setFit(f => f + 1)}>适应窗口</button>
           <button type="button" style={miniBtnStyle} title={persp ? "当前透视投影，点击切换正交" : "当前正交投影，点击切换透视"} onClick={() => setPersp(p => !p)}>{persp ? "透视" : "正交"}</button>
-          <button type="button" style={moveMode ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !snapshot} title={moveMode ? "移动模式进行中：按住零件拖动平移，视角保持不变；右键平移、滚轮缩放仍可用；Esc 或再点一次退出" : "进入移动模式：按住零件拖动即可移动位置，画布拖动不再旋转视角；右键平移、滚轮缩放仍可用"} onClick={() => { const on = !moveMode; setMoveMode(on); setMessage(on ? "移动模式：按住零件拖动即可移动，视角保持不变（右键平移、滚轮缩放仍可用）；按 Esc 或再点按钮退出" : "已退出移动模式"); }}>{moveMode ? "退出移动" : "移动零件"}</button>
+          <button type="button" style={moveMode ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !snapshot} title={moveMode ? "移动模式：单指旋转已选零件，双指平移；零件在子装配内则移动该子装配。右键平移视角，滚轮缩放；Esc 退出" : "先选中零件再进入。单指旋转，双指平移；在子装配内的零件会移动整个子装配"} onClick={() => {
+            if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); return; }
+            if (!selected || !snapshot) { setMessage("请先选中一个零件，再进入移动"); return; }
+            let target = selected;
+            try { target = assemblyMoveTarget(snapshot, selected); } catch { setMessage("请先选中一个零件"); return; }
+            if (!canMoveComponent(target)) return;
+            const picked = snapshot.components.find(c => c.id === selected);
+            const comp = snapshot.components.find(c => c.id === target);
+            if (target !== selected) setSelected(target);
+            setMoveMode(true);
+            const locks = coincidentPlaneLocks(snapshot, target);
+            const lockHint = locks.length
+              ? sharedNormal(locks.map(l => l.normal))
+                ? "重合面已锁住法向，只能贴着面滑动、绕法向转动。"
+                : "多条重合配合已锁住旋转和受限方向，仅允许同时保持所有面贴合的滑动。"
+              : "";
+            setMessage(comp && picked && target !== selected
+              ? `移动模式：「${picked.name}」在子装配「${comp.name}」内，将移动该子装配。单指旋转，双指平移；Esc 退出。${lockHint}`
+              : `移动模式：单指旋转「${comp?.name ?? target}」，双指平移；右键平移视角，滚轮缩放；Esc 退出。${lockHint}`);
+          }}>{moveMode ? "退出移动" : "移动零件"}</button>
         </div>
         {message ? <div style={{ ...msgStyle, marginTop: 6 }}>{message}</div> : null}
       </div>
@@ -1265,6 +2257,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             <button type="button" style={treeTabBtnStyle(tab === "tree")} onClick={() => setTab("tree")}>层级 {snapshot?.components.length || 0}</button>
             <button type="button" style={treeTabBtnStyle(tab === "mates")} onClick={() => setTab("mates")}>配合 {snapshot?.mates.length || 0}</button>
             <span style={{ flex: 1 }} />
+            {tab === "tree" && foldableIds.length ? (
+              <button
+                type="button"
+                style={{ ...treeTabBtnStyle(false), fontSize: 11 }}
+                title={foldedToTop ? "展开全部装配体" : "把每个装配体收成一行，树只剩顶层装配体"}
+                onClick={() => setCollapsed(foldedToTop ? new Set() : new Set(foldableIds))}
+              >{foldedToTop ? "全部展开" : "收到顶层"}</button>
+            ) : null}
             <button type="button" style={{ ...treeTabBtnStyle(false), fontSize: 11 }} onClick={() => setTreeOpen(false)}>收起</button>
           </div>
           {tab === "tree" ? (
@@ -1275,42 +2275,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 <input placeholder="搜索配合" value={query} onChange={e => setQuery(e.target.value)} style={{ flex: 1, font: "inherit", fontSize: 12, padding: "4px 8px", borderRadius: 6, border: "1px solid #c9d2de" }} />
                 <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消" : "新建配合"}</button>
               </div>
-              {mateDraft ? (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
-                  {MATE_TYPE_OPTIONS.map(opt => (
-                    <button key={opt.type} type="button" style={treeTabBtnStyle(mateDraft.type === opt.type)} onClick={() => chooseMateType(opt)}>{opt.label}</button>
-                  ))}
-                  {mateDraft.type === "swMateDISTANCE" ? (
-                    <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 4 }}>
-                      距离 mm
-                      <input type="number" step="0.1" value={mateDraft.dimensionMm ?? 0} onChange={e => setMateDraft(d => d ? { ...d, dimensionMm: Number(e.target.value) || 0 } : d)} style={{ width: 64, font: "inherit", fontSize: 12, padding: "2px 6px" }} />
-                    </label>
-                  ) : null}
-                </div>
-              ) : null}
-              {mateDraft?.type === "swMateCOINCIDENT" ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", border: "1px solid #d9dfe8", borderRadius: 8, background: "#f8fafc" }}>
-                  {([0, 1] as const).map(i => (
-                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
-                      <span style={{ width: 48, color: "#64748b", flexShrink: 0 }}>{i === 0 ? "第一面" : "第二面"}</span>
-                      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: mateDraft.faces[i] ? 600 : 400, color: mateDraft.faces[i] ? "#303133" : "#94a3b8" }}>{faceSlotText(mateDraft.faces[i])}</span>
-                      <button type="button" style={miniBtnStyle} disabled={!mateDraft.faces[i]} onClick={() => clearMateFace(i)}>清空</button>
-                    </div>
-                  ))}
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <button type="button" style={miniBtnStyle} disabled={!mateDraft.faces.length} onClick={() => clearMateFace("all")}>全部清空</button>
-                    <button type="button" style={miniPrimaryBtnStyle} disabled={mateDraft.faces.length < 2} onClick={() => { void finishCreateMate(mateDraft.faces[0].componentId, mateDraft.faces[1].componentId, mateDraft); }}>确定配合</button>
-                  </div>
-                </div>
-              ) : null}
               {mates.map(m => (
-                <div key={m.id} style={{ display: "flex", gap: 4, alignItems: "center" }}>
-                  <button type="button" style={{ ...(mateId === m.id ? treeItemSelectedStyle : treeItemStyle), flex: 1 }} onClick={() => setMateId(m.id === mateId ? "" : m.id)}>
-                    <span style={treeItemNameStyle}>{m.name}</span>
-                    <span style={treeItemTypeStyle}>{m.type.replace("swMate", "")}</span>
-                  </button>
-                  <button type="button" style={miniDangerBtnStyle} title={`删除配合「${m.name}」`} disabled={busy} onClick={() => { void deleteSelectedMate(m.id); }}>删除</button>
-                </div>
+                <button key={m.id} type="button" style={mateId === m.id ? treeItemSelectedStyle : treeItemStyle} onClick={() => { const on = m.id !== mateId; setMateId(on ? m.id : ""); if (on) setIsolated(null); }}>
+                  <span style={treeItemNameStyle}>{m.name}</span>
+                  <span style={treeItemTypeStyle}>{m.type.replace("swMate", "")}</span>
+                </button>
               ))}
             </div>
           )}
@@ -1321,9 +2290,73 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         </div>
       )}
     </div>
-    {component ? (
-      <div style={{ ...cardStyle, position: "absolute", right: 12, top: 12, left: "auto", bottom: "auto", width: 268, maxWidth: "min(268px, calc(100% - 24px))", padding: "6px 8px", fontSize: 12, zIndex: 40, pointerEvents: "auto" }}>
-        <div style={{ fontWeight: 700, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${component.name} · ${component.fixed ? "固定" : "浮动"}`}>{component.name} · {component.fixed ? "固定" : "浮动"}</div>
+    {mateDraft || chosenMate || component ? (
+      <div style={{ position: "absolute", right: 12, top: 12, width: 268, maxWidth: "min(268px, calc(100% - 24px))", zIndex: 40, display: "flex", flexDirection: "column", gap: 8, pointerEvents: "none" }}>
+        {mateDraft ? (
+          <div style={{ ...cardStyle, padding: "8px 10px", fontSize: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ fontWeight: 700, fontSize: 12.5 }}>新建配合</div>
+              <span style={{ flex: 1 }} />
+              <button type="button" style={compactBtn} onClick={cancelCreateMate}>关闭</button>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
+              {MATE_TYPE_OPTIONS.map(opt => (
+                <button key={opt.type} type="button" style={treeTabBtnStyle(mateDraft.type === opt.type)} onClick={() => chooseMateType(opt)}>{opt.label}</button>
+              ))}
+            </div>
+            {mateDraft.type === "swMateDISTANCE" ? (
+              <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 4, marginTop: 6 }}>
+                距离 mm
+                <input type="number" step="0.1" value={mateDraft.dimensionMm ?? 0} onChange={e => setMateDraft(d => d ? { ...d, dimensionMm: Number(e.target.value) || 0 } : d)} style={{ width: 64, font: "inherit", fontSize: 12, padding: "2px 6px" }} />
+              </label>
+            ) : null}
+            {mateDraft.type === "swMateCOINCIDENT" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
+                {([0, 1] as const).map(i => (
+                  <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+                    <span style={{ width: 10, height: 10, borderRadius: 2, flexShrink: 0, background: MATE_FACE_COLORS[i] }} />
+                    <span style={{ width: 42, color: "#64748b", flexShrink: 0 }}>{i === 0 ? "第一面" : "第二面"}</span>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: mateDraft.faces[i] ? 600 : 400, color: mateDraft.faces[i] ? "#303133" : "#94a3b8" }} title={faceSlotText(mateDraft.faces[i])}>{faceSlotText(mateDraft.faces[i])}</span>
+                    <button type="button" style={compactBtn} disabled={!mateDraft.faces[i]} onClick={() => clearMateFace(i)}>清空</button>
+                  </div>
+                ))}
+                <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
+                  <button type="button" style={compactBtn} disabled={!mateDraft.faces.length} onClick={() => clearMateFace("all")}>全部清空</button>
+                  <button type="button" style={compactPrimaryBtn} disabled={mateDraft.faces.length < 2} onClick={() => { void finishCreateMate(mateDraft.faces[0].componentId, mateDraft.faces[1].componentId, mateDraft); }}>确定配合</button>
+                </div>
+              </div>
+            ) : mateDraft.type ? <div style={{ marginTop: 6, color: "#64748b" }}>在模型上依次点两个零件</div> : <div style={{ marginTop: 6, color: "#64748b" }}>先选择配合类型</div>}
+          </div>
+        ) : null}
+        {chosenMate && !mateDraft ? (
+          <div style={{ ...cardStyle, padding: "6px 8px", fontSize: 12 }}>
+            <div style={{ fontWeight: 700, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={chosenMate.name}>{chosenMate.name}</div>
+            <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {MATE_TYPE_OPTIONS.find(o => o.type === chosenMate.type)?.label ?? chosenMate.type.replace(/^swMate/, "")}
+              {chosenMate.suppressed ? " · 压缩" : ""}
+              {chosenMate.dimensionSI != null ? ` · ${Math.round(chosenMate.dimensionSI * 10000) / 10} mm` : ""}
+            </div>
+            <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 2 }}>
+              {chosenMate.entities.map((e, i) => {
+                const name = e.componentId ? (snapshot?.components.find(c => c.id === e.componentId)?.name ?? e.componentId) : "原点";
+                const kind = e.surfaceType === 4001 || (e.type === "face" && e.surfaceType == null) ? "面" : e.type === "edge" ? "边" : e.type === "vertex" ? "点" : e.type === "face" ? "面" : "参考";
+                return <div key={`${e.componentId}-${i}`} style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 6 }} title={name}><span style={{ width: 10, height: 10, borderRadius: 2, flexShrink: 0, background: MATE_FACE_COLORS[i] ?? "#94a3b8" }} />{i === 0 ? "第一面" : i === 1 ? "第二面" : `第${i + 1}`} · {name} · {kind}</div>;
+              })}
+            </div>
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 6 }}>
+              <button type="button" style={chosenMate.alignment.includes("ANTI") ? compactBtn : compactPrimaryBtn} title={mateCanReverse(chosenMate) ? "未固定的一侧翻回法向同向" : "需要两个平面才能反向"} disabled={busy || !mateCanReverse(chosenMate)} onClick={() => { if (chosenMate.alignment.includes("ANTI")) void reverseSelectedMate(); }}>同向</button>
+              <button type="button" style={chosenMate.alignment.includes("ANTI") ? compactPrimaryBtn : compactBtn} title={mateCanReverse(chosenMate) ? "未固定的一侧绕接触点翻到贴合面另一侧" : "需要两个平面才能反向"} disabled={busy || !mateCanReverse(chosenMate)} onClick={() => { void reverseSelectedMate(); }}>反向</button>
+              <button type="button" style={compactDangerBtn} title={`删除配合「${chosenMate.name}」`} disabled={busy} onClick={() => { void deleteSelectedMate(chosenMate.id); }}>删除配合</button>
+              <button type="button" style={compactBtn} onClick={() => setMateId("")}>关闭</button>
+            </div>
+          </div>
+        ) : null}
+        {component && !mateDraft ? (
+      <div style={{ ...cardStyle, padding: "6px 8px", fontSize: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <div style={{ fontWeight: 700, fontSize: 12.5, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${component.name} · ${component.fixed ? "固定" : "浮动"}`}>{component.name} · {component.fixed ? "固定" : "浮动"}</div>
+          <button type="button" style={component.fixed ? compactPrimaryBtn : compactBtn} title={component.fixed ? "改回浮动后，在所属装配里可以被配合带动" : "只在所属装配内钉住。上级子装配仍可整组被配合或拖动带走；它自己不会相对上级单独挪动"} disabled={busy} onClick={() => { void setComponentFixed(component.id, !component.fixed); }}>{component.fixed ? "设为浮动" : "设为固定"}</button>
+        </div>
         <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={component.path}>{component.path}</div>
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 6 }}>
           <button type="button" style={compactBtn} title={parentComp ? `选中其父级子装配「${parentComp.name}」` : "已是最顶层，回到整个项目视图"} onClick={selectParent}>{parentComp ? "选上一级" : "回顶层"}</button>
@@ -1344,11 +2377,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <button type="button" style={compactBtn} onClick={() => resetPose(component.id)}>复位</button>
         </div>
         {fitted?.error ? <div style={{ ...msgStyle, marginTop: 4, fontSize: 11 }}>{fitted.error}</div> : null}
-        {chosenMate ? (
-          <div style={{ marginTop: 6, display: "flex", gap: 4, alignItems: "flex-start" }}>
-            <div style={{ flex: 1, minWidth: 0, fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" as const }} title={`${chosenMate.name} · ${chosenMate.entities.map(e => `${e.componentId || "原点"}`).join(" ↔ ")}`}>{chosenMate.name} · {chosenMate.entities.map(e => `${e.componentId || "原点"}`).join(" ↔ ")}</div>
-            <button type="button" style={compactDangerBtn} title={`删除配合「${chosenMate.name}」`} disabled={busy} onClick={() => { void deleteSelectedMate(chosenMate.id); }}>删除配合</button>
-          </div>
+      </div>
         ) : null}
       </div>
     ) : null}

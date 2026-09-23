@@ -1,30 +1,59 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App";
-import AssemblyBomStandaloneApp from "./AssemblyBomStandaloneApp";
-import PartDrawingDimensionsStandaloneApp from "./PartDrawingDimensionsStandaloneApp";
 import { isAssemblyBomStandaloneRoute } from "./assemblyBomRoute";
 import { isPartDrawingDimensionsStandaloneRoute } from "./partDrawingDimensionsRoute";
-import { hydrateChatProxyOriginFromGist } from "./chatProxyUrl";
-import "./App.css";
 
 const root = document.getElementById("root")!;
 
-function resolveStandaloneApp() {
-  if (isAssemblyBomStandaloneRoute()) {
-    return <AssemblyBomStandaloneApp />;
+function isDesktopTaskbarShell(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("shell") === "taskbar";
+  } catch {
+    return false;
   }
-  if (isPartDrawingDimensionsStandaloneRoute()) {
-    return <PartDrawingDimensionsStandaloneApp />;
-  }
-  return <App />;
 }
 
 async function bootstrap() {
+  if (isDesktopTaskbarShell()) {
+    document.documentElement.classList.add("desktop-taskbar-root");
+    const { default: DesktopTaskbar } = await import("./DesktopTaskbar");
+    createRoot(root).render(
+      <StrictMode>
+        <DesktopTaskbar />
+      </StrictMode>,
+    );
+    return;
+  }
+
+  await import("./App.css");
+  const { hydrateChatProxyOriginFromGist } = await import("./chatProxyUrl");
   await hydrateChatProxyOriginFromGist();
+
+  if (isAssemblyBomStandaloneRoute()) {
+    const { default: AssemblyBomStandaloneApp } = await import("./AssemblyBomStandaloneApp");
+    createRoot(root).render(
+      <StrictMode>
+        <AssemblyBomStandaloneApp />
+      </StrictMode>,
+    );
+    return;
+  }
+  if (isPartDrawingDimensionsStandaloneRoute()) {
+    const { default: PartDrawingDimensionsStandaloneApp } = await import(
+      "./PartDrawingDimensionsStandaloneApp"
+    );
+    createRoot(root).render(
+      <StrictMode>
+        <PartDrawingDimensionsStandaloneApp />
+      </StrictMode>,
+    );
+    return;
+  }
+
+  const { default: App } = await import("./App");
   createRoot(root).render(
     <StrictMode>
-      {resolveStandaloneApp()}
+      <App />
     </StrictMode>,
   );
 }

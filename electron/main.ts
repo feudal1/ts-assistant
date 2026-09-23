@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -466,7 +466,7 @@ function showMainWindow(): void {
     return;
   }
   win.show();
-  win.setSkipTaskbar(false);
+  win.setSkipTaskbar(true);
   if (win.isMinimized()) {
     win.restore();
   }
@@ -493,9 +493,162 @@ function setupTray(): void {
   tray.on("click", () => {
     showMainWindow();
   });
+  rebuildTrayMenu();
+}
+
+function destroyTray(): void {
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+}
+
+const DESKTOP_BAR_HEIGHT = 40;
+const DESKTOP_SHELL_PREF = "desktop-shell.json";
+
+/** 与持久化 PowerShell 助手、退出时同步恢复共用的 Win32 声明 */
+const WIN_TASKBAR_CSHARP = `
+using System;
+using System.Runtime.InteropServices;
+public static class WinTaskbarCtrl {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string className, string windowName);
+  [DllImport("user32.dll")]
+  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")]
+  public static extern bool GetClientRect(IntPtr hWnd, out RECT rc);
+  [DllImport("user32.dll")]
+  public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
+  [DllImport("gdi32.dll")]
+  public static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+  [DllImport("user32.dll")]
+  public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll", SetLastError = true)]
+  public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref RECT pvParam, uint fWinIni);
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int left, top, right, bottom; }
+  public static string ShowTrayStrip(int trayPx) {
+    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+    IntPtr h = FindWindow("Shell_TrayWnd", null);
+    if (h == IntPtr.Zero) return "none";
+    ShowWindow(h, 5);
+    RECT rc;
+    if (!GetClientRect(h, out rc)) return "none";
+    int w = rc.right - rc.left;
+    int ht = rc.bottom - rc.top;
+    if (w < 80 || ht < 8) return "none";
+    if (trayPx < 160) trayPx = 160;
+    if (trayPx > w - 120) trayPx = w / 3;
+    IntPtr rgn = CreateRectRgn(w - trayPx, 0, w, ht);
+    if (SetWindowRgn(h, rgn, true) == 0) return "none";
+    return trayPx.ToString();
+  }
+  public static void ClearRgn() {
+    IntPtr h = FindWindow("Shell_TrayWnd", null);
+    if (h == IntPtr.Zero) return;
+    SetWindowRgn(h, IntPtr.Zero, true);
+  }
+  public static int Apply(int cmd) {
+    int n = 0;
+    IntPtr h = FindWindow("Shell_TrayWnd", null);
+    if (h != IntPtr.Zero && ShowWindow(h, cmd)) n++;
+    IntPtr after = IntPtr.Zero;
+    for (int i = 0; i < 8; i++) {
+      IntPtr s = FindWindowEx(IntPtr.Zero, after, "Shell_SecondaryTrayWnd", null);
+      if (s == IntPtr.Zero) break;
+      if (ShowWindow(s, cmd)) n++;
+      after = s;
+    }
+    return n;
+  }
+  public static string GetWorkArea() {
+    RECT rc = new RECT();
+    if (!SystemParametersInfo(0x0030, 0, ref rc, 0)) return "err get";
+    return rc.left + " " + rc.top + " " + rc.right + " " + rc.bottom;
+  }
+  public static bool SetWorkArea(int l, int t, int r, int b) {
+    RECT rc = new RECT { left = l, top = t, right = r, bottom = b };
+    return SystemParametersInfo(0x002F, 0, ref rc, 0x02);
+  }
+}
+`;
+
+type WorkAreaRect = { l: number; t: number; r: number; b: number };
+type TaskbarSlot = {
+  done: boolean;
+  resolve: (line: string) => void;
+  reject: (err: Error) => void;
+};
+
+let desktopBar: BrowserWindow | null = null;
+let pageMenu: BrowserWindow | null = null;
+let nativeTaskbarHidden = false;
+let savedWorkArea: WorkAreaRect | null = null;
+let lastAppliedWorkAreaKey = "";
+let taskbarHelper: ChildProcessWithoutNullStreams | null = null;
+let taskbarHelperBuf = "";
+const taskbarQueue: TaskbarSlot[] = [];
+let taskbarRehideTimer: ReturnType<typeof setInterval> | null = null;
+let desktopBarTopTimer: ReturnType<typeof setInterval> | null = null;
+let desktopShellMetricsHooked = false;
+
+function desktopShellPrefPath(): string {
+  return path.join(app.getPath("userData"), DESKTOP_SHELL_PREF);
+}
+
+function readHideNativeTaskbarPref(): boolean {
+  try {
+    const parsed = JSON.parse(readFileSync(desktopShellPrefPath(), "utf8")) as {
+      hideNativeTaskbar?: unknown;
+    };
+    if (typeof parsed.hideNativeTaskbar === "boolean") return parsed.hideNativeTaskbar;
+  } catch {
+    // 默认隐藏原生任务栏
+  }
+  return true;
+}
+
+function writeHideNativeTaskbarPref(hidden: boolean): void {
+  try {
+    writeFileSync(
+      desktopShellPrefPath(),
+      JSON.stringify({ hideNativeTaskbar: hidden }),
+      "utf8",
+    );
+  } catch (err) {
+    console.warn("[desktop-shell] 写入偏好失败", err);
+  }
+}
+
+function buildDesktopShellState(): { nativeTaskbarHidden: boolean; platformSupported: boolean } {
+  return {
+    nativeTaskbarHidden,
+    platformSupported: process.platform === "win32",
+  };
+}
+
+function broadcastDesktopShellChanged(): void {
+  const state = buildDesktopShellState();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue;
+    win.webContents.send("desktop-shell:changed", state);
+  }
+  rebuildTrayMenu();
+}
+
+function rebuildTrayMenu(): void {
+  if (!tray) return;
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "显示主窗口", click: () => showMainWindow() },
+      { label: "在浏览器中打开", click: () => void openAppInBrowser({}) },
+      {
+        label: nativeTaskbarHidden ? "恢复 Windows 任务栏" : "隐藏 Windows 任务栏",
+        click: () => {
+          void setNativeTaskbarHidden(!nativeTaskbarHidden);
+        },
+      },
       { type: "separator" },
       {
         label: "退出",
@@ -508,10 +661,1722 @@ function setupTray(): void {
   );
 }
 
-function destroyTray(): void {
-  if (tray) {
-    tray.destroy();
-    tray = null;
+function taskbarHelperScriptPath(): string {
+  return path.join(app.getPath("userData"), "win-taskbar-helper.ps1");
+}
+
+function ensureTaskbarHelperScript(): string {
+  const filePath = taskbarHelperScriptPath();
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false",
+    "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false",
+    "$taskbarSource = @'",
+    WIN_TASKBAR_CSHARP.trim(),
+    "'@",
+    "Add-Type -TypeDefinition $taskbarSource -Language CSharp",
+    "while ($true) {",
+    "  $line = [Console]::In.ReadLine()",
+    "  if ($null -eq $line) { break }",
+    "  $line = $line.Trim()",
+    "  if ($line -eq '') { continue }",
+    "  try {",
+    "    if ($line -eq 'hide') { [WinTaskbarCtrl]::ClearRgn(); [void][WinTaskbarCtrl]::Apply(0); [Console]::Out.WriteLine('ok') }",
+    "    elseif ($line.StartsWith('traystrip ')) { [Console]::Out.WriteLine([WinTaskbarCtrl]::ShowTrayStrip([int]$line.Substring(10))) }",
+    "    elseif ($line -eq 'show') { [WinTaskbarCtrl]::ClearRgn(); [void][WinTaskbarCtrl]::Apply(5); [Console]::Out.WriteLine('ok') }",
+    "    elseif ($line -eq 'getworkarea') { [Console]::Out.WriteLine([WinTaskbarCtrl]::GetWorkArea()) }",
+    "    elseif ($line.StartsWith('setworkarea ')) {",
+    "      $p = $line.Substring(12).Split(' ')",
+    "      if (-not [WinTaskbarCtrl]::SetWorkArea([int]$p[0],[int]$p[1],[int]$p[2],[int]$p[3])) { throw 'setworkarea failed' }",
+    "      [Console]::Out.WriteLine('ok')",
+    "    } else { [Console]::Out.WriteLine('err unknown') }",
+    "  } catch {",
+    "    [Console]::Out.WriteLine('err ' + $_.Exception.Message)",
+    "  }",
+    "  [Console]::Out.Flush()",
+    "}",
+    "",
+  ].join("\r\n");
+  writeFileSync(filePath, script, "utf8");
+  return filePath;
+}
+
+function noteHelperPipeError(
+  proc: ChildProcessWithoutNullStreams,
+  err: unknown,
+  clear: () => void,
+  rejectQueued: (error: Error) => void,
+): void {
+  const error = err instanceof Error ? err : new Error(String(err));
+  console.warn("[desktop-shell] 助手管道断开", error.message);
+  clear();
+  rejectQueued(error);
+  if (proc.exitCode === null && !proc.killed) {
+    try {
+      proc.kill();
+    } catch {
+      // 进程已经没了
+    }
+  }
+}
+
+function writeHelperLine(
+  proc: ChildProcessWithoutNullStreams,
+  line: string,
+  onError: (err: Error) => void,
+): void {
+  try {
+    if (!proc.stdin.writable || proc.stdin.destroyed) {
+      onError(new Error("助手管道已关闭"));
+      return;
+    }
+    proc.stdin.write(`${line}\n`, (err) => {
+      if (err) onError(err);
+    });
+  } catch (err) {
+    onError(err instanceof Error ? err : new Error(String(err)));
+  }
+}
+
+function rejectTaskbarQueue(err: Error): void {
+  while (taskbarQueue.length > 0) {
+    const slot = taskbarQueue.shift();
+    if (!slot || slot.done) continue;
+    slot.done = true;
+    slot.reject(err);
+  }
+}
+
+function ensureTaskbarHelper(): ChildProcessWithoutNullStreams {
+  if (taskbarHelper && taskbarHelper.exitCode === null && !taskbarHelper.killed) {
+    return taskbarHelper;
+  }
+  const scriptPath = ensureTaskbarHelperScript();
+  const proc = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
+    { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  taskbarHelper = proc;
+  taskbarHelperBuf = "";
+  const dropTaskbar = (err: unknown) => {
+    noteHelperPipeError(
+      proc,
+      err,
+      () => {
+        if (taskbarHelper === proc) taskbarHelper = null;
+      },
+      rejectTaskbarQueue,
+    );
+  };
+  proc.stdin.on("error", dropTaskbar);
+  proc.stdout.on("error", dropTaskbar);
+  proc.stderr.on("error", dropTaskbar);
+  proc.stdout.setEncoding("utf8");
+  proc.stdout.on("data", (chunk: string) => {
+    taskbarHelperBuf += chunk;
+    let idx = taskbarHelperBuf.indexOf("\n");
+    while (idx >= 0) {
+      const line = taskbarHelperBuf.slice(0, idx).replace(/\r$/, "").trim();
+      taskbarHelperBuf = taskbarHelperBuf.slice(idx + 1);
+      idx = taskbarHelperBuf.indexOf("\n");
+      if (!line) continue;
+      const slot = taskbarQueue.shift();
+      if (!slot || slot.done) continue;
+      slot.done = true;
+      slot.resolve(line);
+    }
+  });
+  proc.on("exit", () => {
+    if (taskbarHelper === proc) taskbarHelper = null;
+    rejectTaskbarQueue(new Error("任务栏助手进程已退出"));
+  });
+  proc.stderr.setEncoding("utf8");
+  proc.stderr.on("data", (chunk: string) => {
+    const text = chunk.trim();
+    if (text) console.warn("[desktop-shell]", text);
+  });
+  return proc;
+}
+
+function sendTaskbarCommand(cmd: string): Promise<string> {
+  const proc = ensureTaskbarHelper();
+  return new Promise((resolve, reject) => {
+    const slot: TaskbarSlot = {
+      done: false,
+      resolve: (line) => resolve(line),
+      reject,
+    };
+    const timer = setTimeout(() => {
+      if (slot.done) return;
+      slot.done = true;
+      reject(new Error(`任务栏命令超时: ${cmd}`));
+    }, 8000);
+    const finish = slot.resolve;
+    slot.resolve = (line) => {
+      clearTimeout(timer);
+      finish(line);
+    };
+    taskbarQueue.push(slot);
+    writeHelperLine(proc, cmd, (err) => {
+      if (slot.done) return;
+      slot.done = true;
+      clearTimeout(timer);
+      const index = taskbarQueue.indexOf(slot);
+      if (index >= 0) taskbarQueue.splice(index, 1);
+      if (taskbarHelper === proc) taskbarHelper = null;
+      reject(err);
+    });
+  });
+}
+
+function parseWorkArea(line: string): WorkAreaRect | null {
+  const parts = line.trim().split(/\s+/).map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
+  return { l: parts[0], t: parts[1], r: parts[2], b: parts[3] };
+}
+
+function primaryCustomWorkArea(): WorkAreaRect | null {
+  const display = screen.getPrimaryDisplay();
+  const scale = display.scaleFactor || 1;
+  const bounds = display.bounds;
+  const barPx = Math.max(1, Math.round(DESKTOP_BAR_HEIGHT * scale));
+  const rect = {
+    l: Math.round(bounds.x * scale),
+    t: Math.round(bounds.y * scale),
+    r: Math.round((bounds.x + bounds.width) * scale),
+    b: Math.round((bounds.y + bounds.height) * scale) - barPx,
+  };
+  if (rect.r <= rect.l || rect.b <= rect.t) return null;
+  return rect;
+}
+
+async function captureWorkAreaIfNeeded(): Promise<void> {
+  if (savedWorkArea) return;
+  const line = await sendTaskbarCommand("getworkarea");
+  const rect = parseWorkArea(line);
+  if (rect) savedWorkArea = rect;
+}
+
+async function applyCustomWorkArea(): Promise<void> {
+  const rect = primaryCustomWorkArea();
+  if (!rect) return;
+  const key = `${rect.l} ${rect.t} ${rect.r} ${rect.b}`;
+  if (key === lastAppliedWorkAreaKey) return;
+  const line = await sendTaskbarCommand(`setworkarea ${key}`);
+  if (line !== "ok") throw new Error(line || "设置工作区失败");
+  lastAppliedWorkAreaKey = key;
+}
+
+function layoutDesktopBar(): void {
+  const win = desktopBar;
+  if (!win || win.isDestroyed()) return;
+  const bounds = screen.getPrimaryDisplay().bounds;
+  win.setBounds({
+    x: bounds.x,
+    y: bounds.y + bounds.height - DESKTOP_BAR_HEIGHT,
+    width: bounds.width,
+    height: DESKTOP_BAR_HEIGHT,
+  });
+}
+
+function keepDesktopBarOnTop(): void {
+  const win = desktopBar;
+  if (!win || win.isDestroyed()) return;
+  if (!win.isVisible()) win.showInactive();
+  win.setAlwaysOnTop(true, "pop-up-menu");
+}
+
+function stopDesktopBarKeepOnTop(): void {
+  if (!desktopBarTopTimer) return;
+  clearInterval(desktopBarTopTimer);
+  desktopBarTopTimer = null;
+}
+
+function startDesktopBarKeepOnTop(): void {
+  keepDesktopBarOnTop();
+  if (desktopBarTopTimer) return;
+  desktopBarTopTimer = setInterval(keepDesktopBarOnTop, 5000);
+}
+
+function startTaskbarRehide(): void {
+  if (taskbarRehideTimer) return;
+  taskbarRehideTimer = setInterval(() => {
+    if (!nativeTaskbarHidden || taskbarQueue.length > 0) return;
+    void sendTaskbarCommand("hide").catch(() => undefined);
+  }, 5000);
+}
+
+function stopTaskbarRehide(): void {
+  if (!taskbarRehideTimer) return;
+  clearInterval(taskbarRehideTimer);
+  taskbarRehideTimer = null;
+}
+
+function restoreNativeTaskbarSync(): void {
+  if (process.platform !== "win32") return;
+  const restore = savedWorkArea
+    ? `[void][WinTaskbarCtrl]::SetWorkArea(${savedWorkArea.l},${savedWorkArea.t},${savedWorkArea.r},${savedWorkArea.b})`
+    : "";
+  const script = [
+    "$taskbarSource = @'",
+    WIN_TASKBAR_CSHARP.trim(),
+    "'@",
+    "Add-Type -TypeDefinition $taskbarSource -Language CSharp",
+    "[WinTaskbarCtrl]::ClearRgn()",
+    "[void][WinTaskbarCtrl]::Apply(5)",
+    restore,
+  ].join("\r\n");
+  execFileSync(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+    { windowsHide: true, timeout: 20000 },
+  );
+  nativeTaskbarHidden = false;
+  lastAppliedWorkAreaKey = "";
+}
+
+function stopDesktopShell(): void {
+  stopTaskbarRehide();
+  stopDesktopBarKeepOnTop();
+  stopForegroundWatch();
+  if (pageMenu && !pageMenu.isDestroyed()) pageMenu.destroy();
+  pageMenu = null;
+  const proc = taskbarHelper;
+  taskbarHelper = null;
+  if (proc && !proc.killed) proc.kill();
+  const winProc = windowHelper;
+  windowHelper = null;
+  if (winProc && !winProc.killed) winProc.kill();
+}
+
+function createDesktopBar(): void {
+  if (desktopBar && !desktopBar.isDestroyed()) {
+    layoutDesktopBar();
+    return;
+  }
+  const iconPath = resolveWindowIconPath();
+  const win = new BrowserWindow({
+    ...(iconPath ? { icon: iconPath } : {}),
+    frame: false,
+    thickFrame: false,
+    roundedCorners: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: true,
+    hasShadow: false,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: "#1b1b1b",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      backgroundThrottling: false,
+    },
+  });
+  desktopBar = win;
+  layoutDesktopBar();
+  win.setAlwaysOnTop(true, "pop-up-menu");
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.on("close", (event) => {
+    if (!isQuitting) event.preventDefault();
+  });
+  win.once("ready-to-show", () => {
+    if (win.isDestroyed()) return;
+    layoutDesktopBar();
+    win.show();
+  });
+  loadRendererInto(win, { shell: "taskbar" });
+}
+
+function hidePageMenu(): void {
+  if (pageMenu && !pageMenu.isDestroyed()) pageMenu.hide();
+}
+
+function showPageMenu(): void {
+  const bounds = screen.getPrimaryDisplay().bounds;
+  const barHeight = desktopBar && !desktopBar.isDestroyed()
+    ? desktopBar.getBounds().height
+    : DESKTOP_BAR_HEIGHT;
+  const height = Math.min(560, Math.max(240, bounds.height - barHeight - 16));
+  const width = 280;
+  const x = bounds.x + 8;
+  const y = bounds.y + bounds.height - barHeight - height;
+  if (!pageMenu || pageMenu.isDestroyed()) {
+    const iconPath = resolveWindowIconPath();
+    const win = new BrowserWindow({
+      ...(iconPath ? { icon: iconPath } : {}),
+      frame: false,
+      thickFrame: false,
+      roundedCorners: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      autoHideMenuBar: true,
+      backgroundColor: "#1b1b1b",
+      webPreferences: {
+        preload: path.join(__dirname, "preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    });
+    pageMenu = win;
+    win.setAlwaysOnTop(true, "pop-up-menu");
+    win.on("blur", () => {
+      setTimeout(() => {
+        if (win.isDestroyed() || !win.isVisible() || win.isFocused()) return;
+        win.hide();
+      }, 160);
+    });
+    win.on("close", (event) => {
+      if (!isQuitting) {
+        event.preventDefault();
+        win.hide();
+      }
+    });
+    loadRendererInto(win, { shell: "taskbar", menu: "1" });
+  }
+  pageMenu.setBounds({ x, y, width, height });
+  pageMenu.show();
+  pageMenu.focus();
+}
+
+function togglePageMenu(): void {
+  if (pageMenu && !pageMenu.isDestroyed() && pageMenu.isVisible()) {
+    pageMenu.hide();
+    return;
+  }
+  showPageMenu();
+}
+
+function hookDesktopShellMetrics(): void {
+  if (desktopShellMetricsHooked) return;
+  desktopShellMetricsHooked = true;
+  screen.on("display-metrics-changed", () => {
+    layoutDesktopBar();
+    if (!nativeTaskbarHidden) return;
+    void applyCustomWorkArea().catch((err) => {
+      console.warn("[desktop-shell] 更新工作区失败", err);
+    });
+  });
+}
+
+async function setNativeTaskbarHidden(
+  hidden: boolean,
+  opts?: { persist?: boolean },
+): Promise<{ success: boolean; message: string }> {
+  if (process.platform !== "win32") {
+    return { success: false, message: "只有 Windows 能隐藏任务栏" };
+  }
+  try {
+    if (hidden) {
+      await captureWorkAreaIfNeeded();
+      const hideLine = await sendTaskbarCommand("hide");
+      if (hideLine !== "ok") throw new Error(hideLine || "隐藏任务栏失败");
+      layoutDesktopBar();
+      await applyCustomWorkArea();
+      nativeTaskbarHidden = true;
+      startTaskbarRehide();
+    } else {
+      stopTaskbarRehide();
+      nativeTaskbarHidden = false;
+      const showLine = await sendTaskbarCommand("show");
+      if (showLine !== "ok") {
+        nativeTaskbarHidden = true;
+        startTaskbarRehide();
+        throw new Error(showLine || "恢复任务栏失败");
+      }
+      layoutDesktopBar();
+      if (savedWorkArea) {
+        const key = `${savedWorkArea.l} ${savedWorkArea.t} ${savedWorkArea.r} ${savedWorkArea.b}`;
+        const line = await sendTaskbarCommand(`setworkarea ${key}`);
+        if (line !== "ok") throw new Error(line || "恢复工作区失败");
+      }
+      lastAppliedWorkAreaKey = "";
+    }
+    if (opts?.persist !== false) writeHideNativeTaskbarPref(hidden);
+    broadcastDesktopShellChanged();
+    return {
+      success: true,
+      message: hidden ? "已隐藏 Windows 任务栏" : "已恢复 Windows 任务栏",
+    };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    return { success: false, message };
+  }
+}
+
+function appPageUrl(query: Record<string, string>): string | null {
+  if (!VITE_DEV_SERVER_URL) return null;
+  const url = new URL(VITE_DEV_SERVER_URL);
+  for (const [key, value] of Object.entries(query)) {
+    if (value) url.searchParams.set(key, value);
+  }
+  return url.toString();
+}
+
+async function openAppInBrowser(
+  query: Record<string, string> = {},
+): Promise<{ success: boolean; message: string }> {
+  const url = appPageUrl(query);
+  if (!url) {
+    return {
+      success: false,
+      message: "没有页面地址。请用开发服务启动后再从菜单打开。",
+    };
+  }
+  await shell.openExternal(url);
+  hidePageMenu();
+  return { success: true, message: "已在浏览器打开" };
+}
+
+function toggleMainWindow(): boolean {
+  if (process.env.FEUDAL_ELECTRON_WINDOWS === "1") {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isVisible()) {
+        mainWindow.hide();
+      } else {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+      return true;
+    }
+    createWindow();
+    void restoreDetachedWindowsOnStartup();
+    void openDailyYesterdayReviewIfNeeded();
+    return true;
+  }
+  void openAppInBrowser({});
+  return true;
+}
+
+function pinnedTaskbarDir(): string {
+  return path.join(
+    app.getPath("appData"),
+    "Microsoft",
+    "Internet Explorer",
+    "Quick Launch",
+    "User Pinned",
+    "TaskBar",
+  );
+}
+
+function expandWindowsEnv(input: string): string {
+  return input.replace(/%([^%]+)%/g, (_, name: string) => {
+    return process.env[name] ?? process.env[name.toUpperCase()] ?? `%${name}%`;
+  });
+}
+
+/** 快捷方式指定的图标。getFileIcon(lnk) 只给「快捷方式」这种文件类型图标，不是目标程序图标。 */
+function shortcutIconCandidates(lnkPath: string): string[] {
+  const found: string[] = [];
+  try {
+    const link = shell.readShortcutLink(lnkPath);
+    const rawIcon = expandWindowsEnv((link.icon || "").split(",")[0]?.trim() ?? "");
+    const target = expandWindowsEnv((link.target || "").trim());
+    if (rawIcon) found.push(rawIcon);
+    if (target) found.push(target);
+  } catch {
+    // 读不到快捷方式时退回 lnk 本身
+  }
+  found.push(lnkPath);
+  return found;
+}
+
+async function shortcutIconDataUrl(lnkPath: string): Promise<string> {
+  for (const candidate of shortcutIconCandidates(lnkPath)) {
+    if (!candidate || !existsSync(candidate)) continue;
+    const ext = path.extname(candidate).toLowerCase();
+    if (ext === ".ico" || ext === ".png" || ext === ".bmp") {
+      const image = nativeImage.createFromPath(candidate);
+      if (!image.isEmpty()) {
+        return image.resize({ width: 32, height: 32 }).toDataURL();
+      }
+      continue;
+    }
+    try {
+      const image = await app.getFileIcon(candidate, { size: "large" });
+      if (!image.isEmpty()) return image.toDataURL();
+    } catch {
+      // 换下一个候选
+    }
+  }
+  return "";
+}
+
+async function listTaskbarShortcuts(): Promise<
+  { name: string; lnkPath: string; iconDataUrl: string }[]
+> {
+  if (process.platform !== "win32") return [];
+  const dir = pinnedTaskbarDir();
+  let names: string[] = [];
+  try {
+    names = (await fs.readdir(dir)).filter((name) => name.toLowerCase().endsWith(".lnk"));
+  } catch {
+    return [];
+  }
+  names.sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const shortcuts: { name: string; lnkPath: string; iconDataUrl: string }[] = [];
+  for (const name of names) {
+    const lnkPath = path.join(dir, name);
+    shortcuts.push({
+      name: name.replace(/\.lnk$/i, ""),
+      lnkPath,
+      iconDataUrl: await shortcutIconDataUrl(lnkPath),
+    });
+  }
+  return shortcuts;
+}
+
+function shortcutExeName(lnkPath: string): string {
+  try {
+    const link = shell.readShortcutLink(lnkPath);
+    const target = expandWindowsEnv((link.target || "").trim());
+    const icon = expandWindowsEnv((link.icon || "").split(",")[0]?.trim() ?? "");
+    const file = target || icon;
+    return file ? path.basename(file) : "";
+  } catch {
+    return "";
+  }
+}
+
+function isExeFileName(name: string): boolean {
+  return /^[A-Za-z0-9._-]+\.exe$/i.test(name);
+}
+
+let windowHelper: ChildProcessWithoutNullStreams | null = null;
+let windowHelperBuf = "";
+const windowQueue: TaskbarSlot[] = [];
+let foregroundWatch: ReturnType<typeof setInterval> | null = null;
+/** 底栏抢焦点之前，用户正在用的窗口。用来区分「最小化」和「切回已有窗口」。 */
+let lastExternalForeground: { pid: number; hwnd: string; exe: string } | null = null;
+
+function windowHelperScript(): string {
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false",
+    "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false",
+    "$src = @'",
+    "using System;",
+    "using System.Collections.Generic;",
+    "using System.Diagnostics;",
+    "using System.Runtime.InteropServices;",
+    "using System.Text;",
+    "using System.Threading;",
+    "using Microsoft.Win32;",
+    "[ComImport, Guid(\"A95664D2-9614-4F35-A746-DE8DB63617E6\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+    "public interface IVolDeviceEnumerator {",
+    "  void EnumAudioEndpoints(int dataFlow, uint dwStateMask, out IntPtr ppDevices);",
+    "  void GetDefaultAudioEndpoint(int dataFlow, int role, out IVolDevice ppEndpoint);",
+    "}",
+    "[ComImport, Guid(\"D666063F-1587-4E43-81F1-B948E807363F\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+    "public interface IVolDevice {",
+    "  void Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);",
+    "}",
+    "[ComImport, Guid(\"5CDF2C82-841E-4546-9722-0CF74078229A\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+    "public interface IVolEndpoint {",
+    "  void RegisterControlChangeNotify(IntPtr pNotify);",
+    "  void UnregisterControlChangeNotify(IntPtr pNotify);",
+    "  void GetChannelCount(out uint pnChannelCount);",
+    "  void SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);",
+    "  void SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);",
+    "  void GetMasterVolumeLevel(out float pfLevelDB);",
+    "  void GetMasterVolumeLevelScalar(out float pfLevel);",
+    "  void SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);",
+    "  void SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);",
+    "  void GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);",
+    "  void GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);",
+    "  void SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);",
+    "  void GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);",
+    "}",
+    "[ComImport, Guid(\"BCDE0395-E52F-467C-8E3D-C4579291692E\")]",
+    "public class VolDeviceEnumerator { }",
+    "public static class WinAct {",
+    "  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);",
+    "  static EnumProc keep;",
+    "  [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);",
+    "  [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr hWnd);",
+    "  [DllImport(\"user32.dll\")] public static extern bool IsWindow(IntPtr hWnd);",
+    "  [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr hWnd);",
+    "  [DllImport(\"user32.dll\")] public static extern int GetWindowTextLength(IntPtr hWnd);",
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int nMax);",
+    "  [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);",
+    "  [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();",
+    "  [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);",
+    "  [DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);",
+    "  [DllImport(\"user32.dll\")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);",
+    "  [DllImport(\"user32.dll\")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);",
+    "  [DllImport(\"user32.dll\")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);",
+    "  [DllImport(\"user32.dll\")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);",
+    "  public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);",
+    "  [DllImport(\"user32.dll\", SetLastError=true)] public static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);",
+    "  [DllImport(\"user32.dll\")] public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);",
+    "  [DllImport(\"user32.dll\")] public static extern int GetMessage(out MSG msg, IntPtr hWnd, uint min, uint max);",
+    "  [DllImport(\"user32.dll\")] public static extern bool TranslateMessage(ref MSG msg);",
+    "  [DllImport(\"user32.dll\")] public static extern IntPtr DispatchMessage(ref MSG msg);",
+    "  [DllImport(\"user32.dll\")] public static extern short GetAsyncKeyState(int vKey);",
+    "  [DllImport(\"user32.dll\")] public static extern IntPtr WindowFromPoint(POINT pt);",
+    "  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x, y; }",
+    "  [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public POINT pt; }",
+    "  [StructLayout(LayoutKind.Sequential)] public struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData, flags, time; public IntPtr extra; }",
+    "  [StructLayout(LayoutKind.Sequential)] public struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public IntPtr extra; }",
+    "  static HookProc mouseProc;",
+    "  static HookProc keyProc;",
+    "  static IntPtr mouseHook;",
+    "  static IntPtr keyHook;",
+    "  static RECT[] qqCloseRects = new RECT[0];",
+    "  static EnumProc qqKeep;",
+    "  static int qqGuardStarted;",
+    "  static Dictionary<long, WINDOWPLACEMENT> qqPark = new Dictionary<long, WINDOWPLACEMENT>();",
+    "  static object qqParkGate = new object();",
+    "  static int qqParkStarted;",
+    "  [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd);",
+    "  [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);",
+    "  [DllImport(\"user32.dll\")] public static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT place);",
+    "  [DllImport(\"user32.dll\")] public static extern bool SetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT place);",
+    "  [DllImport(\"user32.dll\")] public static extern int GetDpiForWindow(IntPtr hWnd);",
+    "  [DllImport(\"user32.dll\")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);",
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);",
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern bool SetProp(IntPtr hWnd, string name, IntPtr data);",
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hWnd, string name);",
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern IntPtr RemoveProp(IntPtr hWnd, string name);",
+    "  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public int dwFlags; }",
+    "  [StructLayout(LayoutKind.Sequential)] public struct WINDOWPLACEMENT { public int length, flags, showCmd; public POINT ptMinPosition, ptMaxPosition; public RECT rcNormalPosition; }",
+    "  [DllImport(\"user32.dll\")] public static extern bool BringWindowToTop(IntPtr hWnd);",
+    "  [DllImport(\"user32.dll\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);",
+    "  [DllImport(\"kernel32.dll\")] public static extern uint GetCurrentThreadId();",
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder cls, int nMax);",
+    "  [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rc);",
+    "  [DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);",
+    "  [DllImport(\"dwmapi.dll\")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);",
+    "  [DllImport(\"kernel32.dll\")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);",
+    "  [DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder exe, ref int size);",
+    "  [DllImport(\"kernel32.dll\")] public static extern bool CloseHandle(IntPtr h);",
+    "  [StructLayout(LayoutKind.Sequential)] public struct POWERSTATUS { public byte ACLineStatus; public byte BatteryFlag; public byte BatteryLifePercent; public byte SystemStatusFlag; public int BatteryLifeTime; public int BatteryFullLifeTime; }",
+    "  [DllImport(\"kernel32.dll\")] public static extern bool GetSystemPowerStatus(out POWERSTATUS status);",
+    "  [DllImport(\"user32.dll\")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);",
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);",
+    "  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);",
+    "  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left, top, right, bottom; }",
+    "  public static string ExePath(IntPtr hWnd, out uint pid) {",
+    "    pid = 0; GetWindowThreadProcessId(hWnd, out pid); if (pid == 0) return \"\";",
+    "    IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return \"\";",
+    "    try { var sb = new StringBuilder(1024); int n = sb.Capacity;",
+    "      if (!QueryFullProcessImageName(h, 0, sb, ref n)) return \"\";",
+    "      return sb.ToString();",
+    "    } finally { CloseHandle(h); }",
+    "  }",
+    "  public static string ExeOf(IntPtr hWnd, out uint pid) {",
+    "    string path = ExePath(hWnd, out pid);",
+    "    return path.Length == 0 ? \"\" : System.IO.Path.GetFileName(path);",
+    "  }",
+    "  public static bool IsTaskButton(IntPtr hWnd, uint selfPid) {",
+    "    if (!IsWindowVisible(hWnd) && !IsIconic(hWnd)) return false;",
+    "    if ((GetWindowLong(hWnd, -20) & 0x80) != 0) return false;",
+    "    int cloaked; DwmGetWindowAttribute(hWnd, 14, out cloaked, 4); if (cloaked != 0 && !IsIconic(hWnd)) return false;",
+    "    RECT rc; if (!GetWindowRect(hWnd, out rc)) return false;",
+    "    if (!IsIconic(hWnd) && (rc.right - rc.left < 80 || rc.bottom - rc.top < 80)) return false;",
+    "    if (GetWindowTextLength(hWnd) <= 0) return false;",
+    "    uint pid; string path = ExePath(hWnd, out pid);",
+    "    if (pid == 0 || pid == selfPid) return false;",
+    "    string exe = System.IO.Path.GetFileName(path);",
+    "    var cls = new StringBuilder(256); GetClassName(hWnd, cls, cls.Capacity);",
+    "    string c = cls.ToString();",
+    "    if (c == \"Progman\" || c == \"WorkerW\" || c == \"Shell_TrayWnd\" || c == \"Shell_SecondaryTrayWnd\") return false;",
+    "    if (exe.Equals(\"explorer.exe\", StringComparison.OrdinalIgnoreCase) && c != \"CabinetWClass\") return false;",
+    "    if (exe.Equals(\"SearchHost.exe\", StringComparison.OrdinalIgnoreCase)) return false;",
+    "    if (exe.Equals(\"StartMenuExperienceHost.exe\", StringComparison.OrdinalIgnoreCase)) return false;",
+    "    if (exe.Equals(\"ShellExperienceHost.exe\", StringComparison.OrdinalIgnoreCase)) return false;",
+    "    if (exe.Equals(\"TextInputHost.exe\", StringComparison.OrdinalIgnoreCase)) return false;",
+    "    return true;",
+    "  }",
+    "  public static string Apps(uint selfPid) {",
+    "    var list = new List<string>();",
+    "    keep = (h, l) => {",
+    "      if (!IsTaskButton(h, selfPid)) return true;",
+    "      uint pid; string path = ExePath(h, out pid);",
+    "      var title = new StringBuilder(512); GetWindowText(h, title, title.Capacity);",
+    "      string text = title.ToString().Replace(\"\\t\", \" \").Replace(\"\\r\", \" \").Replace(\"\\n\", \" \").Replace(\"\\u001e\", \" \");",
+    "      list.Add(h.ToInt64() + \"\\t\" + (IsParked(h) || IsIconic(h) ? \"m\" : \"v\") + \"\\t\" + path + \"\\t\" + text);",
+    "      return true;",
+    "    };",
+    "    EnumWindows(keep, IntPtr.Zero);",
+    "    return list.Count == 0 ? \"none\" : string.Join(\"\\u001e\", list.ToArray());",
+    "  }",
+    "  public static bool IsUsable(IntPtr hWnd, string exe) {",
+    "    if (!IsWindowVisible(hWnd) && !IsIconic(hWnd)) return false;",
+    "    if ((GetWindowLong(hWnd, -20) & 0x80) != 0) return false;",
+    "    int cloaked; DwmGetWindowAttribute(hWnd, 14, out cloaked, 4); if (cloaked != 0 && !IsIconic(hWnd)) return false;",
+    "    RECT rc; if (!GetWindowRect(hWnd, out rc)) return false;",
+    "    if (!IsIconic(hWnd) && (rc.right - rc.left < 80 || rc.bottom - rc.top < 80)) return false;",
+    "    uint pid; string name = ExeOf(hWnd, out pid);",
+    "    if (!name.Equals(exe, StringComparison.OrdinalIgnoreCase)) return false;",
+    "    var cls = new StringBuilder(256); GetClassName(hWnd, cls, cls.Capacity);",
+    "    if (exe.Equals(\"explorer.exe\", StringComparison.OrdinalIgnoreCase)) return cls.ToString() == \"CabinetWClass\";",
+    "    return GetWindowTextLength(hWnd) > 0;",
+    "  }",
+    "  public static string Foreground() {",
+    "    IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return \"none\";",
+    "    IntPtr root = GetAncestor(h, 2); if (root != IntPtr.Zero) h = root;",
+    "    uint pid; string exe = ExeOf(h, out pid); if (exe.Length == 0) return \"none\";",
+    "    return pid + \" \" + h.ToInt64() + \" \" + exe;",
+    "  }",
+    "  public static string List(string exe) {",
+    "    var list = new List<string>();",
+    "    keep = (h, l) => { if (IsUsable(h, exe)) list.Add(h.ToInt64() + (IsParked(h) || IsIconic(h) ? \" m\" : \" v\")); return true; };",
+    "    EnumWindows(keep, IntPtr.Zero);",
+    "    return list.Count == 0 ? \"none\" : string.Join(\"|\", list.ToArray());",
+    "  }",
+    "  public static string Alive(long hwnd) {",
+    "    IntPtr h = new IntPtr(hwnd);",
+    "    if (!IsWindow(h)) return \"no\";",
+    "    if (IsParked(h)) return \"min\";",
+    "    if (!IsWindowVisible(h) && !IsIconic(h)) return \"no\";",
+    "    if (!IsIconic(h)) { int cloaked; DwmGetWindowAttribute(h, 14, out cloaked, 4); if (cloaked != 0) return \"no\"; }",
+    "    return IsIconic(h) ? \"min\" : \"yes\";",
+    "  }",
+    "  static bool IsQqExe(IntPtr h) {",
+    "    uint pid; string exe = ExeOf(h, out pid);",
+    "    return exe.Equals(\"QQ.exe\", StringComparison.OrdinalIgnoreCase);",
+    "  }",
+    "  static bool IsParked(IntPtr h) {",
+    "    lock (qqParkGate) { return qqPark.ContainsKey(h.ToInt64()); }",
+    "  }",
+    "  static string ParkPath() {",
+    "    string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), \"work-project-flow\");",
+    "    try { System.IO.Directory.CreateDirectory(dir); } catch { }",
+    "    return System.IO.Path.Combine(dir, \"qq-park.txt\");",
+    "  }",
+    "  static void SaveParkLocked() {",
+    "    var lines = new List<string>();",
+    "    foreach (var kv in qqPark) {",
+    "      WINDOWPLACEMENT wp = kv.Value;",
+    "      lines.Add(kv.Key + \"|\" + wp.flags + \"|\" + wp.showCmd + \"|\" + wp.ptMinPosition.x + \"|\" + wp.ptMinPosition.y + \"|\" + wp.ptMaxPosition.x + \"|\" + wp.ptMaxPosition.y + \"|\" + wp.rcNormalPosition.left + \"|\" + wp.rcNormalPosition.top + \"|\" + wp.rcNormalPosition.right + \"|\" + wp.rcNormalPosition.bottom);",
+    "    }",
+    "    try { System.IO.File.WriteAllLines(ParkPath(), lines.ToArray()); } catch { }",
+    "  }",
+    "  static void LoadPark() {",
+    "    string path = ParkPath();",
+    "    if (!System.IO.File.Exists(path)) return;",
+    "    string[] lines; try { lines = System.IO.File.ReadAllLines(path); } catch { return; }",
+    "    lock (qqParkGate) {",
+    "      foreach (string line in lines) {",
+    "        string[] p = line.Split('|');",
+    "        if (p.Length != 11) continue;",
+    "        try {",
+    "          long hwnd = long.Parse(p[0]);",
+    "          IntPtr win = new IntPtr(hwnd);",
+    "          if (!IsWindow(win) || GetProp(win, \"MyQqPark\") == IntPtr.Zero) continue;",
+    "          WINDOWPLACEMENT wp = new WINDOWPLACEMENT();",
+    "          wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));",
+    "          wp.flags = int.Parse(p[1]); wp.showCmd = int.Parse(p[2]);",
+    "          wp.ptMinPosition.x = int.Parse(p[3]); wp.ptMinPosition.y = int.Parse(p[4]);",
+    "          wp.ptMaxPosition.x = int.Parse(p[5]); wp.ptMaxPosition.y = int.Parse(p[6]);",
+    "          wp.rcNormalPosition.left = int.Parse(p[7]); wp.rcNormalPosition.top = int.Parse(p[8]);",
+    "          wp.rcNormalPosition.right = int.Parse(p[9]); wp.rcNormalPosition.bottom = int.Parse(p[10]);",
+    "          qqPark[hwnd] = wp;",
+    "        } catch { }",
+    "      }",
+    "      SaveParkLocked();",
+    "    }",
+    "  }",
+    "  static void MoveToCorner(IntPtr h) {",
+    "    int dpi = GetDpiForWindow(h); if (dpi < 96) dpi = 96;",
+    "    int w = dpi * 168 / 96; int ht = dpi * 96 / 96; int margin = dpi * 8 / 96;",
+    "    int x = margin; int y = margin;",
+    "    MONITORINFO mi = new MONITORINFO();",
+    "    mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));",
+    "    IntPtr mon = MonitorFromWindow(h, 2);",
+    "    if (mon != IntPtr.Zero && GetMonitorInfo(mon, ref mi)) {",
+    "      x = mi.rcWork.right - w - margin;",
+    "      y = mi.rcWork.bottom - ht - margin;",
+    "      if (x < mi.rcWork.left) x = mi.rcWork.left;",
+    "      if (y < mi.rcWork.top) y = mi.rcWork.top;",
+    "    }",
+    "    SetWindowPos(h, IntPtr.Zero, x, y, w, ht, 20);",
+    "  }",
+    "  static void Park(IntPtr h) {",
+    "    if (!IsWindow(h) || IsIconic(h) || !IsQqExe(h)) return;",
+    "    WINDOWPLACEMENT wp = new WINDOWPLACEMENT();",
+    "    wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));",
+    "    if (!GetWindowPlacement(h, ref wp)) return;",
+    "    lock (qqParkGate) {",
+    "      long key = h.ToInt64();",
+    "      if (qqPark.ContainsKey(key)) return;",
+    "      qqPark[key] = wp;",
+    "      SaveParkLocked();",
+    "    }",
+    "    SetProp(h, \"MyQqPark\", (IntPtr)1);",
+    "    if (wp.showCmd == 3) ShowWindow(h, 1);",
+    "    MoveToCorner(h);",
+    "  }",
+    "  static void Unpark(IntPtr h) {",
+    "    WINDOWPLACEMENT wp = new WINDOWPLACEMENT();",
+    "    lock (qqParkGate) {",
+    "      long key = h.ToInt64();",
+    "      if (!qqPark.ContainsKey(key)) return;",
+    "      wp = qqPark[key];",
+    "      qqPark.Remove(key);",
+    "      SaveParkLocked();",
+    "    }",
+    "    RemoveProp(h, \"MyQqPark\");",
+    "    wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));",
+    "    SetWindowPlacement(h, ref wp);",
+    "  }",
+    "  public static void Minimize(long hwnd) {",
+    "    IntPtr h = new IntPtr(hwnd);",
+    "    if (!IsWindow(h) || IsIconic(h)) return;",
+    "    if (IsQqExe(h)) { Park(h); return; }",
+    "    ShowWindow(h, 6);",
+    "  }",
+    "  public static void Activate(long hwnd) {",
+    "    IntPtr h = new IntPtr(hwnd);",
+    "    if (!IsWindow(h)) return;",
+    "    Unpark(h);",
+    "    IntPtr fg = GetForegroundWindow();",
+    "    uint fgPid;",
+    "    uint fgThread = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, out fgPid);",
+    "    uint pid;",
+    "    uint targetThread = GetWindowThreadProcessId(h, out pid);",
+    "    uint currentThread = GetCurrentThreadId();",
+    "    bool fgAttached = fgThread != 0 && fgThread != currentThread && AttachThreadInput(currentThread, fgThread, true);",
+    "    bool targetAttached = targetThread != 0 && targetThread != currentThread && targetThread != fgThread && AttachThreadInput(currentThread, targetThread, true);",
+    "    try {",
+    "      if (IsIconic(h)) ShowWindow(h, 9); else ShowWindow(h, 5);",
+    "      BringWindowToTop(h);",
+    "      SetForegroundWindow(h);",
+    "    } finally {",
+    "      if (targetAttached) AttachThreadInput(currentThread, targetThread, false);",
+    "      if (fgAttached) AttachThreadInput(currentThread, fgThread, false);",
+    "    }",
+    "  }",
+    "  static bool IsQqMain(IntPtr h) {",
+    "    if (!IsWindowVisible(h) || IsIconic(h)) return false;",
+    "    uint pid; string exe = ExeOf(h, out pid);",
+    "    if (!exe.Equals(\"QQ.exe\", StringComparison.OrdinalIgnoreCase)) return false;",
+    "    var cls = new StringBuilder(256); GetClassName(h, cls, cls.Capacity);",
+    "    if (cls.ToString() != \"Chrome_WidgetWin_1\") return false;",
+    "    var title = new StringBuilder(64); GetWindowText(h, title, title.Capacity);",
+    "    return title.ToString() == \"QQ\";",
+    "  }",
+    "  static void RefreshQqCloseRects() {",
+    "    var list = new List<RECT>();",
+    "    qqKeep = (h, l) => {",
+    "      if (!IsQqMain(h)) return true;",
+    "      RECT rc; if (!GetWindowRect(h, out rc)) return true;",
+    "      int w = rc.right - rc.left; int ht = rc.bottom - rc.top;",
+    "      if (w < 200 || ht < 120) return true;",
+    "      list.Add(new RECT { left = rc.right - 80, top = rc.top, right = rc.right - 8, bottom = rc.top + 64 });",
+    "      return true;",
+    "    };",
+    "    EnumWindows(qqKeep, IntPtr.Zero);",
+    "    qqCloseRects = list.ToArray();",
+    "  }",
+    "  static bool ForegroundIsQq() {",
+    "    IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return false;",
+    "    IntPtr root = GetAncestor(h, 2); if (root != IntPtr.Zero) h = root;",
+    "    return IsQqMain(h);",
+    "  }",
+    "  static IntPtr OnQqMouse(int nCode, IntPtr wParam, IntPtr lParam) {",
+    "    if (nCode >= 0) {",
+    "      long msg = wParam.ToInt64();",
+    "      if (msg == 0x201 || msg == 0x202 || msg == 0x204) {",
+    "        MSLLHOOKSTRUCT hs = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));",
+    "        RECT[] rects = qqCloseRects;",
+    "        for (int i = 0; i < rects.Length; i++) {",
+    "          RECT r = rects[i];",
+    "          if (hs.pt.x >= r.left && hs.pt.x < r.right && hs.pt.y >= r.top && hs.pt.y < r.bottom) return (IntPtr)1;",
+    "        }",
+    "      }",
+    "    }",
+    "    return CallNextHookEx(mouseHook, nCode, wParam, lParam);",
+    "  }",
+    "  static IntPtr OnQqKey(int nCode, IntPtr wParam, IntPtr lParam) {",
+    "    if (nCode >= 0) {",
+    "      long msg = wParam.ToInt64();",
+    "      if (msg == 0x100 || msg == 0x104) {",
+    "        KBDLLHOOKSTRUCT kb = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));",
+    "        bool alt = (kb.flags & 0x20) != 0 || (GetAsyncKeyState(0x12) & 0x8000) != 0;",
+    "        if (kb.vkCode == 0x73 && alt && ForegroundIsQq()) return (IntPtr)1;",
+    "      }",
+    "    }",
+    "    return CallNextHookEx(keyHook, nCode, wParam, lParam);",
+    "  }",
+    "  public static void EnsureQqGuard() {",
+    "    if (System.Threading.Interlocked.Exchange(ref qqGuardStarted, 1) != 0) return;",
+    "    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }",
+    "    var thread = new Thread(() => {",
+    "      mouseProc = OnQqMouse;",
+    "      keyProc = OnQqKey;",
+    "      mouseHook = SetWindowsHookEx(14, mouseProc, IntPtr.Zero, 0);",
+    "      keyHook = SetWindowsHookEx(13, keyProc, IntPtr.Zero, 0);",
+    "      var timer = new System.Threading.Timer(_ => { try { RefreshQqCloseRects(); } catch { } }, null, 0, 400);",
+    "      MSG msg;",
+    "      while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {",
+    "        TranslateMessage(ref msg);",
+    "        DispatchMessage(ref msg);",
+    "      }",
+    "      timer.Dispose();",
+    "    });",
+    "    thread.IsBackground = true;",
+    "    thread.Start();",
+    "  }",
+    "  public static string TrayRect() {",
+    "    IntPtr taskbar = FindWindow(\"Shell_TrayWnd\", null);",
+    "    if (taskbar == IntPtr.Zero) return \"none\";",
+    "    ShowWindow(taskbar, 5);",
+    "    IntPtr tray = FindWindowEx(taskbar, IntPtr.Zero, \"TrayNotifyWnd\", null);",
+    "    if (tray == IntPtr.Zero) return \"none\";",
+    "    RECT rc; if (!GetWindowRect(tray, out rc)) return \"none\";",
+    "    int w = rc.right - rc.left; int h = rc.bottom - rc.top;",
+    "    if (w < 40 || h < 20) return \"none\";",
+    "    return rc.left + \" \" + rc.top + \" \" + w + \" \" + h;",
+    "  }",
+    "  public static string Battery() {",
+    "    POWERSTATUS s;",
+    "    if (!GetSystemPowerStatus(out s)) return \"none\";",
+    "    if (s.BatteryFlag == 128 || s.BatteryLifePercent > 100) return \"none\";",
+    "    int charging = (s.BatteryFlag & 8) != 0 ? 1 : 0;",
+    "    int ac = s.ACLineStatus == 1 ? 1 : 0;",
+    "    return s.BatteryLifePercent + \" \" + ac + \" \" + charging;",
+    "  }",
+    "  static IVolEndpoint MasterVolume() {",
+    "    var en = (IVolDeviceEnumerator)new VolDeviceEnumerator();",
+    "    IVolDevice dev;",
+    "    en.GetDefaultAudioEndpoint(0, 0, out dev);",
+    "    Guid iid = typeof(IVolEndpoint).GUID;",
+    "    object obj;",
+    "    dev.Activate(ref iid, 23, IntPtr.Zero, out obj);",
+    "    return (IVolEndpoint)obj;",
+    "  }",
+    "  static string FormatVolume(IVolEndpoint vol) {",
+    "    float level; bool mute; Guid ctx = Guid.Empty;",
+    "    vol.GetMasterVolumeLevelScalar(out level);",
+    "    vol.GetMute(out mute);",
+    "    int pct = (int)Math.Round(level * 100f);",
+    "    if (pct < 0) pct = 0; if (pct > 100) pct = 100;",
+    "    return pct + \" \" + (mute ? \"1\" : \"0\");",
+    "  }",
+    "  public static string Volume() {",
+    "    try { return FormatVolume(MasterVolume()); } catch { return \"none\"; }",
+    "  }",
+    "  public static string VolumeSet(int pct) {",
+    "    if (pct < 0) pct = 0; if (pct > 100) pct = 100;",
+    "    var vol = MasterVolume();",
+    "    Guid ctx = Guid.Empty;",
+    "    vol.SetMasterVolumeLevelScalar(pct / 100f, ref ctx);",
+    "    bool mute; vol.GetMute(out mute);",
+    "    if (mute && pct > 0) vol.SetMute(false, ref ctx);",
+    "    return FormatVolume(vol);",
+    "  }",
+    "  public static string VolumeMute() {",
+    "    var vol = MasterVolume();",
+    "    Guid ctx = Guid.Empty;",
+    "    bool mute; vol.GetMute(out mute);",
+    "    vol.SetMute(!mute, ref ctx);",
+    "    return FormatVolume(vol);",
+    "  }",
+    "  static IntPtr OnQqParkMouse(int nCode, IntPtr wParam, IntPtr lParam) {",
+    "    if (nCode >= 0 && wParam.ToInt64() == 0x201) {",
+    "      MSLLHOOKSTRUCT hs = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));",
+    "      IntPtr hit = WindowFromPoint(hs.pt);",
+    "      if (hit != IntPtr.Zero) {",
+    "        IntPtr root = GetAncestor(hit, 2); if (root != IntPtr.Zero) hit = root;",
+    "        if (IsQqMain(hit)) {",
+    "          RECT rc;",
+    "          if (GetWindowRect(hit, out rc)) {",
+    "            int dpi = GetDpiForWindow(hit); if (dpi < 96) dpi = 96;",
+    "            int btn = dpi * 46 / 96; int cap = dpi * 36 / 96;",
+    "            int minL = rc.right - btn * 3; int minR = rc.right - btn * 2;",
+    "            if (hs.pt.x >= minL && hs.pt.x < minR && hs.pt.y >= rc.top && hs.pt.y < rc.top + cap) {",
+    "              IntPtr target = hit;",
+    "              System.Threading.ThreadPool.QueueUserWorkItem(delegate(object state) {",
+    "                try { Park((IntPtr)state); } catch { }",
+    "              }, target);",
+    "              return (IntPtr)1;",
+    "            }",
+    "          }",
+    "        }",
+    "      }",
+    "    }",
+    "    return CallNextHookEx(mouseHook, nCode, wParam, lParam);",
+    "  }",
+    "  public static void EnsureQqPark() {",
+    "    if (System.Threading.Interlocked.Exchange(ref qqParkStarted, 1) != 0) return;",
+    "    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }",
+    "    LoadPark();",
+    "    var thread = new Thread(() => {",
+    "      mouseProc = OnQqParkMouse;",
+    "      mouseHook = SetWindowsHookEx(14, mouseProc, IntPtr.Zero, 0);",
+    "      MSG msg;",
+    "      while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {",
+    "        TranslateMessage(ref msg);",
+    "        DispatchMessage(ref msg);",
+    "      }",
+    "    });",
+    "    thread.IsBackground = true;",
+    "    thread.Start();",
+    "  }",
+    "  [DllImport(\"shell32.dll\", CharSet=CharSet.Unicode)] public static extern int SHGetKnownFolderPath(ref Guid id, int flags, IntPtr token, out IntPtr path);",
+    "  static string ResolveExe(string raw) {",
+    "    if (string.IsNullOrEmpty(raw)) return \"\";",
+    "    if (!raw.StartsWith(\"{\")) return raw;",
+    "    int end = raw.IndexOf('}');",
+    "    Guid id;",
+    "    if (end < 2 || !Guid.TryParse(raw.Substring(1, end - 1), out id)) return raw;",
+    "    IntPtr ptr;",
+    "    if (SHGetKnownFolderPath(ref id, 0, IntPtr.Zero, out ptr) != 0 || ptr == IntPtr.Zero) return \"\";",
+    "    string root = Marshal.PtrToStringUni(ptr);",
+    "    Marshal.FreeCoTaskMem(ptr);",
+    "    string rest = raw.Substring(end + 1).TrimStart('\\\\');",
+    "    return string.IsNullOrEmpty(rest) ? root : System.IO.Path.Combine(root, rest);",
+    "  }",
+    "  static IntPtr FindExeWindow(string exeName) {",
+    "    IntPtr hidden = IntPtr.Zero;",
+    "    IntPtr visible = IntPtr.Zero;",
+    "    int bestVis = -1;",
+    "    int bestHid = -1;",
+    "    keep = (h, l) => {",
+    "      uint pid; string exe = ExeOf(h, out pid);",
+    "      if (!exe.Equals(exeName, StringComparison.OrdinalIgnoreCase)) return true;",
+    "      if (GetWindowTextLength(h) <= 0) return true;",
+    "      RECT rc; if (!GetWindowRect(h, out rc)) return true;",
+    "      int area = Math.Abs((rc.right - rc.left) * (rc.bottom - rc.top));",
+    "      if (IsWindowVisible(h)) { if (area >= bestVis) { visible = h; bestVis = area; } }",
+    "      else if (area >= bestHid) { hidden = h; bestHid = area; }",
+    "      return true;",
+    "    };",
+    "    EnumWindows(keep, IntPtr.Zero);",
+    "    return visible != IntPtr.Zero ? visible : hidden;",
+    "  }",
+    "  static IntPtr FindNotifyHost(string exeName) {",
+    "    IntPtr found = IntPtr.Zero;",
+    "    keep = (h, l) => {",
+    "      var cls = new StringBuilder(180); GetClassName(h, cls, cls.Capacity);",
+    "      string c = cls.ToString();",
+    "      if (c != \"Electron_NotifyIconHostWindow\" && c.IndexOf(\"TrayIcon\") < 0) return true;",
+    "      uint pid; string exe = ExeOf(h, out pid);",
+    "      if (!exe.Equals(exeName, StringComparison.OrdinalIgnoreCase)) return true;",
+    "      found = h;",
+    "      return false;",
+    "    };",
+    "    EnumWindows(keep, IntPtr.Zero);",
+    "    return found;",
+    "  }",
+    "  static bool ClickNotifyHost(string exeName, int uid) {",
+    "    IntPtr host = FindNotifyHost(exeName);",
+    "    if (host == IntPtr.Zero) return false;",
+    "    PostMessage(host, 0x8001, (IntPtr)uid, (IntPtr)0x201);",
+    "    return true;",
+    "  }",
+    "  public static string NotifyIcons() {",
+    "    var list = new List<string>();",
+    "    RegistryKey root = Registry.CurrentUser.OpenSubKey(@\"Control Panel\\NotifyIconSettings\");",
+    "    if (root == null) return \"none\";",
+    "    foreach (string name in root.GetSubKeyNames()) {",
+    "      if (list.Count >= 16) break;",
+    "      RegistryKey sub = root.OpenSubKey(name);",
+    "      if (sub == null) continue;",
+    "      try {",
+    "        object promoted = sub.GetValue(\"IsPromoted\");",
+    "        if (!(promoted is int) || (int)promoted != 1) continue;",
+    "        string exe = ResolveExe(Convert.ToString(sub.GetValue(\"ExecutablePath\")));",
+    "        if (exe.Length == 0 || !System.IO.File.Exists(exe)) continue;",
+    "        string baseName = System.IO.Path.GetFileNameWithoutExtension(exe);",
+    "        if (baseName.Equals(\"OneDrive\", StringComparison.OrdinalIgnoreCase)) continue;",
+    "        if (Process.GetProcessesByName(baseName).Length == 0) continue;",
+    "        byte[] png = sub.GetValue(\"IconSnapshot\") as byte[];",
+    "        string b64 = png == null || png.Length == 0 ? \"\" : Convert.ToBase64String(png);",
+    "        string label = baseName.Replace(\"\\t\", \" \").Replace(\"\\u001e\", \" \");",
+    "        list.Add(name + \"\\t\" + label + \"\\t\" + b64);",
+    "      } catch { }",
+    "      finally { sub.Close(); }",
+    "    }",
+    "    root.Close();",
+    "    return list.Count == 0 ? \"none\" : string.Join(\"\\u001e\", list.ToArray());",
+    "  }",
+    "  public static string NotifyClick(string id) {",
+    "    if (id.Length == 0) return \"err id\";",
+    "    for (int i = 0; i < id.Length; i++) { if (id[i] < '0' || id[i] > '9') return \"err id\"; }",
+    "    RegistryKey sub = Registry.CurrentUser.OpenSubKey(@\"Control Panel\\NotifyIconSettings\\\" + id);",
+    "    if (sub == null) return \"err missing\";",
+    "    string exe; int uid = 0;",
+    "    try {",
+    "      exe = ResolveExe(Convert.ToString(sub.GetValue(\"ExecutablePath\")));",
+    "      object uidObj = sub.GetValue(\"UID\");",
+    "      if (uidObj is int) uid = (int)uidObj;",
+    "    } finally { sub.Close(); }",
+    "    if (exe.Length == 0) return \"err path\";",
+    "    string baseName = System.IO.Path.GetFileName(exe);",
+    "    if (ClickNotifyHost(baseName, uid)) return \"ok\";",
+    "    if (baseName.Equals(\"QQ.exe\", StringComparison.OrdinalIgnoreCase)) return \"err no-tray-host\";",
+    "    IntPtr h = FindExeWindow(baseName);",
+    "    if (h == IntPtr.Zero) {",
+    "      try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true }); return \"ok\"; }",
+    "      catch (Exception ex) { return \"err \" + ex.Message.Replace(\"\\r\", \" \").Replace(\"\\n\", \" \"); }",
+    "    }",
+    "    Unpark(h);",
+    "    Activate(h.ToInt64());",
+    "    return \"ok\";",
+    "  }",
+    "  public static void Search() {",
+    "    keybd_event(0x5B, 0, 0, UIntPtr.Zero);",
+    "    keybd_event(0x53, 0, 0, UIntPtr.Zero);",
+    "    keybd_event(0x53, 0, 2, UIntPtr.Zero);",
+    "    keybd_event(0x5B, 0, 2, UIntPtr.Zero);",
+    "  }",
+    "}",
+    "'@",
+    "Add-Type -TypeDefinition $src -Language CSharp",
+    "[WinAct]::EnsureQqPark()",
+    "while ($true) {",
+    "  $line = [Console]::In.ReadLine()",
+    "  if ($null -eq $line) { break }",
+    "  $line = $line.Trim()",
+    "  if ($line -eq '') { continue }",
+    "  try {",
+    "    if ($line -eq 'search') { [WinAct]::Search(); [Console]::Out.WriteLine('ok') }",
+    "    elseif ($line -eq 'tray') { [Console]::Out.WriteLine([WinAct]::TrayRect()) }",
+    "    elseif ($line -eq 'fg') { [Console]::Out.WriteLine([WinAct]::Foreground()) }",
+    "    elseif ($line -eq 'battery') { [Console]::Out.WriteLine([WinAct]::Battery()) }",
+    "    elseif ($line -eq 'vol') { [Console]::Out.WriteLine([WinAct]::Volume()) }",
+    "    elseif ($line -eq 'volmute') { [Console]::Out.WriteLine([WinAct]::VolumeMute()) }",
+    "    elseif ($line.StartsWith('volset ')) { [Console]::Out.WriteLine([WinAct]::VolumeSet([int]$line.Substring(7))) }",
+    "    elseif ($line.StartsWith('apps ')) { [Console]::Out.WriteLine([WinAct]::Apps([uint32]$line.Substring(5))) }",
+    "    elseif ($line -eq 'nicons') { [Console]::Out.WriteLine([WinAct]::NotifyIcons()) }",
+    "    elseif ($line.StartsWith('nclick ')) { [Console]::Out.WriteLine([WinAct]::NotifyClick($line.Substring(7).Trim())) }",
+    "    elseif ($line.StartsWith('alive ')) { [Console]::Out.WriteLine([WinAct]::Alive([int64]$line.Substring(6))) }",
+    "    elseif ($line.StartsWith('list ')) { [Console]::Out.WriteLine([WinAct]::List($line.Substring(5))) }",
+    "    elseif ($line.StartsWith('min ')) { [WinAct]::Minimize([int64]$line.Substring(4)); [Console]::Out.WriteLine('ok') }",
+    "    elseif ($line.StartsWith('act ')) { [WinAct]::Activate([int64]$line.Substring(4)); [Console]::Out.WriteLine('ok') }",
+    "    else { [Console]::Out.WriteLine('err unknown') }",
+    "  } catch { [Console]::Out.WriteLine('err ' + $_.Exception.Message) }",
+    "  [Console]::Out.Flush()",
+    "}",
+    "",
+  ].join("\r\n");
+}
+
+function rejectWindowQueue(err: Error): void {
+  while (windowQueue.length > 0) {
+    const slot = windowQueue.shift();
+    if (!slot || slot.done) continue;
+    slot.done = true;
+    slot.reject(err);
+  }
+}
+
+function ensureWindowHelper(): ChildProcessWithoutNullStreams {
+  if (windowHelper && windowHelper.exitCode === null && !windowHelper.killed) return windowHelper;
+  const scriptPath = path.join(app.getPath("userData"), "win-window-helper.ps1");
+  writeFileSync(scriptPath, windowHelperScript(), "utf8");
+  const proc = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
+    { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  windowHelper = proc;
+  windowHelperBuf = "";
+  const dropWindow = (err: unknown) => {
+    noteHelperPipeError(
+      proc,
+      err,
+      () => {
+        if (windowHelper === proc) windowHelper = null;
+      },
+      rejectWindowQueue,
+    );
+  };
+  proc.stdin.on("error", dropWindow);
+  proc.stdout.on("error", dropWindow);
+  proc.stderr.on("error", dropWindow);
+  proc.stdout.setEncoding("utf8");
+  proc.stdout.on("data", (chunk: string) => {
+    windowHelperBuf += chunk;
+    let idx = windowHelperBuf.indexOf("\n");
+    while (idx >= 0) {
+      const line = windowHelperBuf.slice(0, idx).replace(/\r$/, "").trim();
+      windowHelperBuf = windowHelperBuf.slice(idx + 1);
+      idx = windowHelperBuf.indexOf("\n");
+      if (!line) continue;
+      const slot = windowQueue.shift();
+      if (!slot || slot.done) continue;
+      slot.done = true;
+      slot.resolve(line);
+    }
+  });
+  proc.on("exit", () => {
+    if (windowHelper === proc) windowHelper = null;
+    rejectWindowQueue(new Error("窗口助手进程已退出"));
+  });
+  proc.stderr.setEncoding("utf8");
+  proc.stderr.on("data", (chunk: string) => {
+    const text = chunk.trim();
+    if (text) console.warn("[desktop-shell] window", text);
+  });
+  return proc;
+}
+
+function sendWindowCommand(cmd: string): Promise<string> {
+  const proc = ensureWindowHelper();
+  return new Promise((resolve, reject) => {
+    const slot: TaskbarSlot = { done: false, resolve, reject };
+    const timer = setTimeout(() => {
+      if (slot.done) return;
+      slot.done = true;
+      reject(new Error(`窗口命令超时: ${cmd}`));
+    }, 8000);
+    const finish = slot.resolve;
+    slot.resolve = (line) => {
+      clearTimeout(timer);
+      finish(line);
+    };
+    windowQueue.push(slot);
+    writeHelperLine(proc, cmd, (err) => {
+      if (slot.done) return;
+      slot.done = true;
+      clearTimeout(timer);
+      const index = windowQueue.indexOf(slot);
+      if (index >= 0) windowQueue.splice(index, 1);
+      if (windowHelper === proc) windowHelper = null;
+      reject(err);
+    });
+  });
+}
+
+async function rememberExternalForeground(): Promise<void> {
+  try {
+    const line = await sendWindowCommand("fg");
+    const matched = /^(\d+) (\d+) (\S+)$/.exec(line);
+    if (!matched) return;
+    const pid = Number(matched[1]);
+    if (pid === process.pid) return;
+    lastExternalForeground = { pid, hwnd: matched[2], exe: matched[3] };
+  } catch {
+    // 下一次轮询再记
+  }
+}
+
+function startForegroundWatch(): void {
+  if (foregroundWatch || process.platform !== "win32") return;
+  void rememberExternalForeground();
+  foregroundWatch = setInterval(() => {
+    void rememberExternalForeground();
+  }, 400);
+}
+
+function stopForegroundWatch(): void {
+  if (!foregroundWatch) return;
+  clearInterval(foregroundWatch);
+  foregroundWatch = null;
+}
+
+async function openWindowsSearch(): Promise<ShellRunResult> {
+  if (process.platform !== "win32") {
+    return { success: false, message: "只有 Windows 能打开搜索" };
+  }
+  try {
+    if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
+    const line = await sendWindowCommand("search");
+    if (line !== "ok") return { success: false, message: line || "打不开搜索" };
+    return { success: true, message: "已打开搜索" };
+  } catch (e) {
+    return { success: false, message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+function noteBroughtToFront(hwnd: string, exe: string): void {
+  lastExternalForeground = { pid: lastExternalForeground?.pid ?? 0, hwnd, exe };
+}
+
+function noteMinimizedFromBar(hwnd: string): void {
+  if (lastExternalForeground?.hwnd === hwnd) lastExternalForeground = null;
+}
+
+async function toggleOrLaunchShortcut(exeName: string): Promise<boolean> {
+  if (!isExeFileName(exeName)) return false;
+  const line = await sendWindowCommand(`list ${exeName}`);
+  if (!line || line === "none" || line.startsWith("err")) return false;
+  const windows = line.split("|").map((item) => {
+    const [hwnd, flag] = item.trim().split(" ");
+    return { hwnd, minimized: flag === "m" };
+  }).filter((item) => /^\d+$/.test(item.hwnd));
+  if (windows.length === 0) return false;
+  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
+  const front = windows.find((item) => !item.minimized && item.hwnd === lastExternalForeground?.hwnd);
+  if (front) {
+    const minimized = await sendWindowCommand(`min ${front.hwnd}`);
+    if (minimized === "ok") noteMinimizedFromBar(front.hwnd);
+    return minimized === "ok";
+  }
+  const target = windows.find((item) => !item.minimized) ?? windows[0];
+  const activated = await sendWindowCommand(`act ${target.hwnd}`);
+  if (activated === "ok") noteBroughtToFront(target.hwnd, exeName);
+  return activated === "ok";
+}
+
+async function focusLaunchedShortcut(exeName: string): Promise<void> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    try {
+      const line = await sendWindowCommand(`list ${exeName}`);
+      if (!line || line === "none" || line.startsWith("err")) continue;
+      const windows = line.split("|").map((item) => {
+        const [hwnd, flag] = item.trim().split(" ");
+        return { hwnd, minimized: flag === "m" };
+      }).filter((item) => /^\d+$/.test(item.hwnd));
+      const target = windows.find((item) => !item.minimized) ?? windows[0];
+      if (!target) continue;
+      if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
+      const activated = await sendWindowCommand(`act ${target.hwnd}`);
+      if (activated === "ok") {
+        noteBroughtToFront(target.hwnd, exeName);
+        return;
+      }
+    } catch {
+      // 窗口还没出来，继续等
+    }
+  }
+}
+
+const taskbarWindowIconCache = new Map<string, string>();
+const taskbarWindowOrder: string[] = [];
+const taskbarWindowSnapshot = new Map<
+  string,
+  { title: string; iconDataUrl: string; exePath: string }
+>();
+
+type ListedTaskbarWindow = {
+  hwnd: string;
+  title: string;
+  minimized: boolean;
+  active: boolean;
+  iconDataUrl: string;
+  exePath: string;
+};
+
+async function windowAliveState(hwnd: string): Promise<"no" | "min" | "yes"> {
+  if (!/^\d+$/.test(hwnd)) return "no";
+  try {
+    const line = await sendWindowCommand(`alive ${hwnd}`);
+    if (line === "min" || line === "yes") return line;
+  } catch {
+    return "yes";
+  }
+  return "no";
+}
+
+async function freezeTaskbarWindowOrder(current: ListedTaskbarWindow[]): Promise<ListedTaskbarWindow[]> {
+  const byHwnd = new Map(current.map((item) => [item.hwnd, item]));
+  for (const item of current) {
+    const prev = taskbarWindowSnapshot.get(item.hwnd);
+    const title = item.minimized && prev?.title ? prev.title : item.title || prev?.title || item.title;
+    taskbarWindowSnapshot.set(item.hwnd, {
+      title,
+      iconDataUrl: item.iconDataUrl || prev?.iconDataUrl || "",
+      exePath: item.exePath || prev?.exePath || "",
+    });
+    item.title = title;
+    item.iconDataUrl = item.iconDataUrl || prev?.iconDataUrl || "";
+  }
+  const missing = [...taskbarWindowSnapshot.keys()].filter((hwnd) => !byHwnd.has(hwnd));
+  await Promise.all(
+    missing.map(async (hwnd) => {
+      const snap = taskbarWindowSnapshot.get(hwnd);
+      if (!snap) return;
+      const state = await windowAliveState(hwnd);
+      if (state === "no") {
+        taskbarWindowSnapshot.delete(hwnd);
+        return;
+      }
+      byHwnd.set(hwnd, {
+        hwnd,
+        title: snap.title,
+        minimized: state === "min",
+        active: false,
+        iconDataUrl: snap.iconDataUrl,
+        exePath: snap.exePath,
+      });
+    }),
+  );
+  const live = new Set(byHwnd.keys());
+  const ordered: ListedTaskbarWindow[] = [];
+  for (const hwnd of taskbarWindowOrder) {
+    const item = byHwnd.get(hwnd);
+    if (!item) continue;
+    ordered.push(item);
+    byHwnd.delete(hwnd);
+  }
+  for (const item of byHwnd.values()) ordered.push(item);
+  taskbarWindowOrder.splice(
+    0,
+    taskbarWindowOrder.length,
+    ...ordered.map((item) => item.hwnd).filter((hwnd) => live.has(hwnd)),
+  );
+  return ordered;
+}
+
+async function taskbarWindowIcon(exePath: string): Promise<string> {
+  const cached = taskbarWindowIconCache.get(exePath);
+  if (cached !== undefined) return cached;
+  let iconDataUrl = "";
+  try {
+    if (exePath && existsSync(exePath)) {
+      const image = await app.getFileIcon(exePath, { size: "small" });
+      if (!image.isEmpty()) iconDataUrl = image.toDataURL();
+    }
+  } catch {
+    iconDataUrl = "";
+  }
+  taskbarWindowIconCache.set(exePath, iconDataUrl);
+  return iconDataUrl;
+}
+
+async function listOpenTaskbarWindows(): Promise<
+  { hwnd: string; title: string; minimized: boolean; active: boolean; iconDataUrl: string }[]
+> {
+  if (process.platform !== "win32") return [];
+  const line = await sendWindowCommand(`apps ${process.pid}`);
+  if (!line || line === "none" || line.startsWith("err")) return [];
+  const rows = line.split("\u001e");
+  const windows: { hwnd: string; title: string; minimized: boolean; active: boolean; iconDataUrl: string; exePath: string }[] = [];
+  for (const row of rows) {
+    const [hwnd, flag, exePath, ...titleParts] = row.split("\t");
+    if (!hwnd || !/^\d+$/.test(hwnd)) continue;
+    const title = titleParts.join("\t").trim();
+    if (!title) continue;
+    windows.push({
+      hwnd,
+      title,
+      minimized: flag === "m",
+      active: lastExternalForeground?.hwnd === hwnd,
+      iconDataUrl: "",
+      exePath: exePath ?? "",
+    });
+  }
+  for (const item of windows) {
+    item.iconDataUrl = await taskbarWindowIcon(item.exePath);
+  }
+  return (await freezeTaskbarWindowOrder(windows)).map((item) => ({
+    hwnd: item.hwnd,
+    title: item.title,
+    minimized: item.minimized,
+    active: item.active,
+    iconDataUrl: item.iconDataUrl,
+  }));
+}
+
+type TaskbarTrayIconRow = { id: string; name: string; iconDataUrl: string };
+
+async function listTrayIcons(): Promise<TaskbarTrayIconRow[]> {
+  if (process.platform !== "win32") return [];
+  const line = await sendWindowCommand("nicons");
+  if (!line || line === "none" || line.startsWith("err")) return [];
+  const rows: TaskbarTrayIconRow[] = [];
+  for (const row of line.split("\u001e")) {
+    const [id, name, b64] = row.split("\t");
+    if (!id || !/^\d+$/.test(id)) continue;
+    if (/onedrive/i.test(name || "")) continue;
+    rows.push({
+      id,
+      name: name || "托盘",
+      iconDataUrl: b64 ? `data:image/png;base64,${b64}` : "",
+    });
+  }
+  return rows;
+}
+
+async function clickTrayIcon(id: string): Promise<ShellRunResult> {
+  if (!/^\d+$/.test(id)) return { success: false, message: "托盘图标无效" };
+  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
+  const line = await sendWindowCommand(`nclick ${id}`);
+  if (line !== "ok") return { success: false, message: line || "打不开托盘图标" };
+  return { success: true, message: "" };
+}
+
+async function toggleTaskbarWindow(hwnd: string): Promise<ShellRunResult> {
+  if (!/^\d+$/.test(hwnd)) return { success: false, message: "窗口无效" };
+  const windows = await listOpenTaskbarWindows();
+  const target = windows.find((item) => item.hwnd === hwnd);
+  if (!target) return { success: false, message: "窗口已关闭" };
+  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
+  const front = !target.minimized && lastExternalForeground?.hwnd === hwnd;
+  const line = await sendWindowCommand(front ? `min ${hwnd}` : `act ${hwnd}`);
+  if (line !== "ok") return { success: false, message: line || "切换窗口失败" };
+  if (front) noteMinimizedFromBar(hwnd);
+  else noteBroughtToFront(hwnd, lastExternalForeground?.exe ?? "");
+  return { success: true, message: "" };
+}
+
+async function launchTaskbarShortcut(lnkPath: string): Promise<ShellRunResult> {
+  const dir = path.resolve(pinnedTaskbarDir());
+  const resolved = path.resolve(String(lnkPath));
+  const prefix = dir.endsWith(path.sep) ? dir : dir + path.sep;
+  if (!resolved.toLowerCase().startsWith(prefix.toLowerCase()) || !resolved.toLowerCase().endsWith(".lnk")) {
+    return { success: false, message: "快捷方式路径无效" };
+  }
+  const exeName = shortcutExeName(resolved);
+  try {
+    if (await toggleOrLaunchShortcut(exeName)) {
+      return { success: true, message: "" };
+    }
+  } catch (e) {
+    console.warn("[desktop-shell] 切换已有窗口失败，改为打开快捷方式", e);
+  }
+  const error = await shell.openPath(resolved);
+  if (error) return { success: false, message: error };
+  if (isExeFileName(exeName)) void focusLaunchedShortcut(exeName);
+  return { success: true, message: "已打开" };
+}
+
+async function toggleTouchKeyboard(): Promise<ShellRunResult> {
+  if (process.platform !== "win32") {
+    return { success: false, message: "只有 Windows 能唤起虚拟键盘" };
+  }
+  const scriptPath = path.join(app.getPath("userData"), "touch-keyboard.ps1");
+  const ps = [
+    "$src = @'",
+    "using System;",
+    "using System.Runtime.InteropServices;",
+    "[ComImport, Guid(\"4ce576fa-83dc-4F88-951c-9d0782b4e376\")]",
+    "public class UIHostNoLaunch {}",
+    "[ComImport, Guid(\"37c994e7-432b-4834-a2f7-dce1f13b834b\")]",
+    "[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+    "public interface ITipInvocation { void Toggle(IntPtr hwnd); }",
+    "public static class TouchKeyboardToggle {",
+    "  [DllImport(\"user32.dll\")]",
+    "  public static extern IntPtr GetDesktopWindow();",
+    "  public static void Toggle() {",
+    "    UIHostNoLaunch host = new UIHostNoLaunch();",
+    "    ITipInvocation tip = (ITipInvocation)host;",
+    "    tip.Toggle(GetDesktopWindow());",
+    "    Marshal.ReleaseComObject(host);",
+    "  }",
+    "}",
+    "'@",
+    "Add-Type -TypeDefinition $src -Language CSharp",
+    "[TouchKeyboardToggle]::Toggle()",
+    "",
+  ].join("\r\n");
+  writeFileSync(scriptPath, ps, "utf8");
+  try {
+    await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
+      { windowsHide: true, timeout: 15000 },
+    );
+    return { success: true, message: "已切换虚拟键盘" };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    console.warn("[desktop-shell] 触摸键盘切换失败，改开屏幕键盘", message);
+    try {
+      const child = spawn("osk.exe", [], { detached: true, stdio: "ignore", windowsHide: false });
+      child.unref();
+      return { success: true, message: "已打开屏幕键盘" };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : message,
+      };
+    }
+  }
+}
+
+async function confirmPushThenShutdownFromBar(): Promise<ShellRunResult> {
+  const parent =
+    desktopBar && !desktopBar.isDestroyed()
+      ? desktopBar
+      : mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow
+        : undefined;
+  const options: Electron.MessageBoxOptions = {
+    type: "warning",
+    buttons: ["取消", "push 并关机"],
+    defaultId: 0,
+    cancelId: 0,
+    title: "push 后关机",
+    message: "git push 成功后 60 秒关机",
+    detail: "将执行 git add、commit、push。push 失败则不关机，关机前可在底栏取消。",
+    noLink: true,
+  };
+  const { response } = parent
+    ? await dialog.showMessageBox(parent, options)
+    : await dialog.showMessageBox(options);
+  if (response !== 1) return { success: false, message: "已取消" };
+  return triggerGitPushNowFromUi(undefined, { shutdownAfter: true });
+}
+
+const QQ_OCCLUSION_FLAG = "--disable-features=CalculateNativeWinOcclusion";
+
+async function patchQqShortcuts(): Promise<void> {
+  if (process.platform !== "win32") return;
+  const roots = [
+    path.join(process.env.ProgramData || "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"),
+    path.join(process.env.APPDATA || "", "Microsoft", "Windows", "Start Menu"),
+    path.join(process.env.APPDATA || "", "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar"),
+  ];
+  const visit = async (dir: string): Promise<void> => {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await visit(full);
+        continue;
+      }
+      if (!entry.name.toLowerCase().endsWith(".lnk")) continue;
+      try {
+        const link = shell.readShortcutLink(full);
+        if (path.basename(link.target || "").toLowerCase() !== "qq.exe") continue;
+        const args = link.args || "";
+        if (args.includes("CalculateNativeWinOcclusion")) continue;
+        shell.writeShortcutLink(full, "update", {
+          args: `${args} ${QQ_OCCLUSION_FLAG}`.trim(),
+        });
+      } catch (err) {
+        console.warn("[desktop-shell] 写入 QQ 启动参数失败", full, err);
+      }
+    }
+  };
+  for (const root of roots) await visit(root);
+}
+
+async function startDesktopShell(): Promise<void> {
+  void patchQqShortcuts();
+  hookDesktopShellMetrics();
+  createDesktopBar();
+  startDesktopBarKeepOnTop();
+  if (process.platform !== "win32") return;
+  process.once("exit", () => {
+    if (!nativeTaskbarHidden) return;
+    try {
+      restoreNativeTaskbarSync();
+    } catch (err) {
+      console.warn("[desktop-shell] 退出时恢复任务栏失败", err);
+    }
+  });
+  startForegroundWatch();
+  if (!readHideNativeTaskbarPref()) return;
+  const result = await setNativeTaskbarHidden(true, { persist: false });
+  if (!result.success) {
+    console.warn("[desktop-shell] 启动时隐藏任务栏失败", result.message);
   }
 }
 
@@ -756,6 +2621,7 @@ function createWindow(): BrowserWindow {
     ...(iconPath ? { icon: iconPath } : {}),
     width: 580,
     height: 800,
+    skipTaskbar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -1006,6 +2872,7 @@ async function loadDetachedWindowsSession(): Promise<DetachedWindowSessionEntry[
 }
 
 async function restoreDetachedWindowsOnStartup(): Promise<void> {
+  if (process.env.FEUDAL_ELECTRON_WINDOWS !== "1") return;
   persistDetachedSessionEnabled = false;
   try {
     const entries = await loadDetachedWindowsSession();
@@ -1388,6 +3255,10 @@ function openDetachedOrb(
   extraQuery: Record<string, string> = {},
   restore?: { orbBounds?: { x: number; y: number }; expandedBounds?: { x: number; y: number; width: number; height: number } },
 ): void {
+  if (process.env.FEUDAL_ELECTRON_WINDOWS !== "1") {
+    void openAppInBrowser({ initialTab, ...extraQuery });
+    return;
+  }
   const existing = findDetachedWindowByTab(initialTab, "float", extraQuery);
   if (existing) {
     focusDetachedWindow(existing);
@@ -1486,6 +3357,10 @@ function openDetachedPopup(
   initialTab: RootTab,
   extraQuery: Record<string, string> = {},
 ): void {
+  if (process.env.FEUDAL_ELECTRON_WINDOWS !== "1") {
+    void openAppInBrowser({ initialTab, ...extraQuery });
+    return;
+  }
   const existing = findDetachedWindowByTab(initialTab, "popup", extraQuery);
   if (existing) {
     focusDetachedWindow(existing);
@@ -1573,7 +3448,7 @@ app.on("web-contents-created", (_event, contents) => {
 app.whenReady().then(async () => {
   // 开发模式下启动时清空 HTTP 缓存：dev 响应本应 no-cache，但 dev 栈被
   // 杀/重启的窗口期可能缓存进坏响应（曾导致主窗口整页显示原始 HTTP 报文
-  // 乱码，普通重启仍复用坏缓存），启动时清掉杜绝复发。
+  // 乱码，普通重启仍复用坏缓存），出窗口前清掉。
   if (VITE_DEV_SERVER_URL) {
     try {
       await session.defaultSession.clearCache();
@@ -1581,37 +3456,69 @@ app.whenReady().then(async () => {
       console.warn("[electron] 清空 HTTP 缓存失败（忽略）", err);
     }
   }
-  startPartDrawingStatusFileWatcher();
-  void purgeTStartupRowsFromPluginLogDb();
-  await initGitPushSchedule();
-  await loadCodeSyncConfig();
-  startCodeSyncWatcher();
-  startCodeSyncLocalTriggerServer();
-  createWindow();
-  await restoreDetachedWindowsOnStartup();
-  await openDailyYesterdayReviewIfNeeded();
+  // 底栏先出来。定时 push、代码同步不挡窗口。
+  void startDesktopShell();
+  void bootDeferredServices();
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    } else {
-      showMainWindow();
+    const bar = desktopBar;
+    if (bar && !bar.isDestroyed()) {
+      bar.show();
+      return;
     }
+    createDesktopBar();
   });
 }).catch((err) => {
   console.error("[electron] app.whenReady 失败", err);
 });
 
+async function bootDeferredServices(): Promise<void> {
+  startPartDrawingStatusFileWatcher();
+  void purgeTStartupRowsFromPluginLogDb();
+  try {
+    await initGitPushSchedule();
+    await loadCodeSyncConfig();
+    startCodeSyncWatcher();
+    startCodeSyncLocalTriggerServer();
+  } catch (err) {
+    console.error("[electron] 后台服务启动失败", err);
+  }
+}
+
 app.on("window-all-closed", () => {
+  if (desktopBar && !desktopBar.isDestroyed()) return;
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", () => {
+let desktopShellQuitRestoreStarted = false;
+
+app.on("before-quit", (event) => {
   isQuitting = true;
   persistDetachedWindowsSession();
+  if (
+    process.platform === "win32" &&
+    nativeTaskbarHidden &&
+    !desktopShellQuitRestoreStarted
+  ) {
+    event.preventDefault();
+    desktopShellQuitRestoreStarted = true;
+    void setNativeTaskbarHidden(false, { persist: false })
+      .catch(() => undefined)
+      .finally(() => {
+        if (nativeTaskbarHidden) {
+          try {
+            restoreNativeTaskbarSync();
+          } catch {
+            // 同步恢复失败时，进程退出钩子会再试一次
+          }
+        }
+        app.quit();
+      });
+  }
 });
 
 app.on("will-quit", () => {
   destroyTray();
+  stopDesktopShell();
   clearGitPushScheduleTimer();
   stopCodeSyncWatcher();
   stopCodeSyncLocalTriggerServer();
@@ -9678,6 +11585,115 @@ ipcMain.handle(
 );
 
 ipcMain.handle("system:shutdown-cancel", async () => cancelWindowsShutdown());
+
+ipcMain.handle("desktop-shell:get-state", () => buildDesktopShellState());
+
+ipcMain.handle("desktop-shell:set-native-taskbar", async (_e, hidden: unknown) =>
+  setNativeTaskbarHidden(hidden === true),
+);
+
+ipcMain.handle("desktop-shell:toggle-main", () => toggleMainWindow());
+
+ipcMain.handle("desktop-shell:toggle-menu", () => {
+  togglePageMenu();
+});
+
+ipcMain.handle("desktop-shell:open-page", async (_e, tab: unknown) => {
+  const initialTab = typeof tab === "string" ? tab : "";
+  if (!initialTab) return openAppInBrowser({});
+  return openAppInBrowser({ initialTab });
+});
+
+ipcMain.handle("desktop-shell:list-shortcuts", () => listTaskbarShortcuts());
+
+ipcMain.handle("desktop-shell:launch-shortcut", (_e, lnkPath: unknown) =>
+  launchTaskbarShortcut(typeof lnkPath === "string" ? lnkPath : ""),
+);
+
+ipcMain.handle("desktop-shell:list-windows", () => listOpenTaskbarWindows());
+
+ipcMain.handle("desktop-shell:list-tray-icons", () => listTrayIcons());
+
+ipcMain.handle("desktop-shell:click-tray-icon", (_e, id: unknown) =>
+  clickTrayIcon(typeof id === "string" ? id : ""),
+);
+
+async function readTaskbarBattery(): Promise<{ percent: number; charging: boolean; ac: boolean } | null> {
+  if (process.platform !== "win32") return null;
+  try {
+    const line = (await sendWindowCommand("battery")).trim();
+    const parts = line.split(/\s+/);
+    if (parts.length < 3) return null;
+    const percent = Number(parts[0]);
+    if (!Number.isInteger(percent) || percent < 0 || percent > 100) return null;
+    return { percent, ac: parts[1] === "1", charging: parts[2] === "1" };
+  } catch {
+    return null;
+  }
+}
+
+ipcMain.handle("desktop-shell:battery", () => readTaskbarBattery());
+
+function parseTaskbarVolume(line: string): { percent: number; muted: boolean } | null {
+  const parts = line.trim().split(/\s+/);
+  if (parts.length < 2 || parts[0] === "none" || parts[0] === "err") return null;
+  const percent = Number(parts[0]);
+  if (!Number.isInteger(percent) || percent < 0 || percent > 100) return null;
+  return { percent, muted: parts[1] === "1" };
+}
+
+async function readTaskbarVolume(): Promise<{ percent: number; muted: boolean } | null> {
+  if (process.platform !== "win32") return null;
+  try {
+    return parseTaskbarVolume(await sendWindowCommand("vol"));
+  } catch {
+    return null;
+  }
+}
+
+async function writeTaskbarVolume(percent: number): Promise<{ percent: number; muted: boolean } | null> {
+  if (process.platform !== "win32") return null;
+  const next = Math.max(0, Math.min(100, Math.round(percent)));
+  try {
+    return parseTaskbarVolume(await sendWindowCommand(`volset ${next}`));
+  } catch {
+    return null;
+  }
+}
+
+async function toggleTaskbarMute(): Promise<{ percent: number; muted: boolean } | null> {
+  if (process.platform !== "win32") return null;
+  try {
+    return parseTaskbarVolume(await sendWindowCommand("volmute"));
+  } catch {
+    return null;
+  }
+}
+
+ipcMain.handle("desktop-shell:volume", () => readTaskbarVolume());
+
+ipcMain.handle("desktop-shell:volume-set", (_e, percent: unknown) =>
+  writeTaskbarVolume(typeof percent === "number" ? percent : Number(percent)),
+);
+
+ipcMain.handle("desktop-shell:volume-mute", () => toggleTaskbarMute());
+
+ipcMain.handle("desktop-shell:toggle-window", (_e, hwnd: unknown) =>
+  toggleTaskbarWindow(typeof hwnd === "string" ? hwnd : ""),
+);
+
+ipcMain.handle("desktop-shell:toggle-keyboard", () => toggleTouchKeyboard());
+
+ipcMain.handle("desktop-shell:open-search", () => openWindowsSearch());
+
+ipcMain.handle("desktop-shell:quit", () => {
+  isQuitting = true;
+  app.quit();
+});
+
+ipcMain.handle("desktop-shell:confirm-push-shutdown", () =>
+  confirmPushThenShutdownFromBar(),
+);
 
 ipcMain.handle("git-pull:trigger-now", async () => triggerGitPullNowFromUi());
 

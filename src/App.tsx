@@ -1,54 +1,55 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
-import YesterdayReviewPage from "./YesterdayReviewPage";
-import ArxivReaderPage from "./ArxivReaderPage";
-import DiaryPage from "./DiaryPage";
-import ImageVectorPage from "./ImageVectorPage";
-import DesignKnowledgeGraphPage from "./DesignKnowledgeGraphPage";
-import TodoTaskPage from "./TodoTaskPage";
-import PlanQuotaPage from "./PlanQuotaPage";
-import ExtraPartListPage from "./ExtraPartListPage";
-import PcMonitorPage from "./PcMonitorPage";
-import FleetMachinesPage from "./FleetMachinesPage";
-import TStartupLogPage from "./TStartupLogPage";
 import { useFleetHeartbeat } from "./fleetMachinesApi";
-import PartDrawingStatusPage from "./PartDrawingStatusPage";
-import CustomBlankingBomPage from "./CustomBlankingBomPage";
-import PartDrawingDimensionPage from "./PartDrawingDimensionPage";
-import DrawingTolerancePage from "./DrawingTolerancePage";
-import BenddimVisualsPage from "./BenddimVisualsPage";
-import OrderPage from "./OrderPage";
-import PartInventoryPage from "./PartInventoryPage";
-import ManualMaterialPrepPage from "./ManualMaterialPrepPage";
-import MaterialPrepCalcPage from "./MaterialPrepCalcPage";
-import PartVersionTreePage from "./PartVersionTreePage";
-import SolidWorksCommandsPage from "./SolidWorksCommandsPage";
-import PythonCommandsPage from "./PythonCommandsPage";
-import ShellCommandsPage from "./ShellCommandsPage";
-import CadCommandsPage from "./CadCommandsPage";
-import CadAnnotationPage from "./CadAnnotationPage";
-import CalculationCommandsPage from "./CalculationCommandsPage";
-import KiraConsolePage from "./KiraConsolePage";
-import KiraChatPage from "./KiraChatPage";
-import SwPluginLogPage from "./SwPluginLogPage";
-import MateAnnotationPage from "./MateAnnotationPage";
-import MateFaceVisualPage from "./MateFaceVisualPage";
-import AiWorkflowPage from "./AiWorkflowPage";
-import TtsAudioPage from "./TtsAudioPage";
-import TopologyRegistryPage from "./TopologyRegistryPage";
-import PartFaceAnnotationPage from "./PartFaceAnnotationPage";
-import VectorLabelsPage from "./VectorLabelsPage";
-import DimensionChangePage from "./DimensionChangePage";
-import WorkflowHallPage from "./WorkflowHallPage";
-import ModelingWorkflowPage from "./ModelingWorkflowPage";
-import InsertMachinePage from "./InsertMachinePage";
-import Chili3dPage from "./Chili3dPage";
-import Feudal3dPage from "./Feudal3dPage";
-import AssemblyBomPage from "./AssemblyBomPage";
-import AboutPage from "./AboutPage";
-import DeepSeekSettingsPage from "./DeepSeekSettingsPage";
-import GeneralSettingsPage from "./GeneralSettingsPage";
-import StockPage from "./stock/StockPage";
+
+const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
+const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
+const DiaryPage = lazy(() => import("./DiaryPage"));
+const ImageVectorPage = lazy(() => import("./ImageVectorPage"));
+const DesignKnowledgeGraphPage = lazy(() => import("./DesignKnowledgeGraphPage"));
+const TodoTaskPage = lazy(() => import("./TodoTaskPage"));
+const PlanQuotaPage = lazy(() => import("./PlanQuotaPage"));
+const ExtraPartListPage = lazy(() => import("./ExtraPartListPage"));
+const PcMonitorPage = lazy(() => import("./PcMonitorPage"));
+const FleetMachinesPage = lazy(() => import("./FleetMachinesPage"));
+const TStartupLogPage = lazy(() => import("./TStartupLogPage"));
+const PartDrawingStatusPage = lazy(() => import("./PartDrawingStatusPage"));
+const CustomBlankingBomPage = lazy(() => import("./CustomBlankingBomPage"));
+const PartDrawingDimensionPage = lazy(() => import("./PartDrawingDimensionPage"));
+const DrawingTolerancePage = lazy(() => import("./DrawingTolerancePage"));
+const BenddimVisualsPage = lazy(() => import("./BenddimVisualsPage"));
+const OrderPage = lazy(() => import("./OrderPage"));
+const PartInventoryPage = lazy(() => import("./PartInventoryPage"));
+const ManualMaterialPrepPage = lazy(() => import("./ManualMaterialPrepPage"));
+const MaterialPrepCalcPage = lazy(() => import("./MaterialPrepCalcPage"));
+const PartVersionTreePage = lazy(() => import("./PartVersionTreePage"));
+const SolidWorksCommandsPage = lazy(() => import("./SolidWorksCommandsPage"));
+const PythonCommandsPage = lazy(() => import("./PythonCommandsPage"));
+const ShellCommandsPage = lazy(() => import("./ShellCommandsPage"));
+const CadCommandsPage = lazy(() => import("./CadCommandsPage"));
+const CadAnnotationPage = lazy(() => import("./CadAnnotationPage"));
+const CalculationCommandsPage = lazy(() => import("./CalculationCommandsPage"));
+const KiraConsolePage = lazy(() => import("./KiraConsolePage"));
+const KiraChatPage = lazy(() => import("./KiraChatPage"));
+const SwPluginLogPage = lazy(() => import("./SwPluginLogPage"));
+const MateAnnotationPage = lazy(() => import("./MateAnnotationPage"));
+const MateFaceVisualPage = lazy(() => import("./MateFaceVisualPage"));
+const AiWorkflowPage = lazy(() => import("./AiWorkflowPage"));
+const TtsAudioPage = lazy(() => import("./TtsAudioPage"));
+const TopologyRegistryPage = lazy(() => import("./TopologyRegistryPage"));
+const PartFaceAnnotationPage = lazy(() => import("./PartFaceAnnotationPage"));
+const VectorLabelsPage = lazy(() => import("./VectorLabelsPage"));
+const DimensionChangePage = lazy(() => import("./DimensionChangePage"));
+const WorkflowHallPage = lazy(() => import("./WorkflowHallPage"));
+const ModelingWorkflowPage = lazy(() => import("./ModelingWorkflowPage"));
+const InsertMachinePage = lazy(() => import("./InsertMachinePage"));
+const Chili3dPage = lazy(() => import("./Chili3dPage"));
+const Feudal3dPage = lazy(() => import("./Feudal3dPage"));
+const AssemblyBomPage = lazy(() => import("./AssemblyBomPage"));
+const AboutPage = lazy(() => import("./AboutPage"));
+const DeepSeekSettingsPage = lazy(() => import("./DeepSeekSettingsPage"));
+const GeneralSettingsPage = lazy(() => import("./GeneralSettingsPage"));
+const StockPage = lazy(() => import("./stock/StockPage"));
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
 import {
@@ -101,7 +102,7 @@ export default function App() {
   // 「待做任务」是主页（不进页签栏），页签可以全部关空停在主页。
   // 桌面独立小窗（detached）只显示单页，不参与页签栏与持久化。
   const [tab, setTab] = useState<RootTab>(() => {
-    if (detachedLayout) return initialTab;
+    if (detachedLayout || parseRootTabFromUrl()) return initialTab;
     const stored = readOpenTabsStorage();
     return stored.active ?? initialTab;
   });
@@ -172,28 +173,14 @@ export default function App() {
     );
   }, [detachedLayout, codeVersionShort, tab]);
 
-  /** 打开/切换页面：首次打开的页面进入菜单栏页签，已打开的只激活；主页不进页签栏 */
+  /** 打开/切换页面：在当前窗口内切换 */
   const selectTab = useCallback((next: RootTab) => {
     setTab(next);
     if (next === DEFAULT_ROOT_TAB) return;
     setOpenTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
   }, []);
 
-  /** 关闭页签（类浏览器）：关掉当前页时激活右侧邻居，没有则左侧，全关空后停在主页 */
-  const closeTab = useCallback(
-    (id: RootTab) => {
-      const idx = openTabs.indexOf(id);
-      if (idx < 0) return;
-      const rest = openTabs.filter((t) => t !== id);
-      setOpenTabs(rest);
-      if (tab === id) {
-        setTab(rest[idx] ?? rest[rest.length - 1] ?? DEFAULT_ROOT_TAB);
-      }
-    },
-    [openTabs, tab],
-  );
-
-  // 页签列表 + 当前页落盘：重启后恢复上次的页签栏（直到用户逐个关掉）
+  // 当前页落盘：刷新后回到上次页面（带 initialTab 的标签以地址为准）
   useEffect(() => {
     if (detachedLayout) return;
     writeOpenTabsStorage({ tabs: openTabs, active: tab });
@@ -216,7 +203,10 @@ export default function App() {
     setAgentPageState(tab, window.__pageState?.view ?? "");
   }, [tab]);
 
-  useEffect(() => startFeudal3dViewSync(), []);
+  useEffect(() => {
+    if (tab !== "feudal3d") return;
+    return startFeudal3dViewSync();
+  }, [tab]);
 
   const blurFocusedRootTab = useCallback(() => {
     const active = document.activeElement;
@@ -444,7 +434,9 @@ export default function App() {
   if (detachedLayout) {
     return (
       <DetachedFloatingShell tab={tab} codeVersion={codeVersion}>
-        <main className={tabMainClass}>{tabContent}</main>
+        <main className={tabMainClass}>
+        <Suspense fallback={null}>{tabContent}</Suspense>
+      </main>
       </DetachedFloatingShell>
     );
   }
@@ -460,42 +452,39 @@ export default function App() {
       }
     >
       <div className="app-main-col">
-      <nav className="root-nav" aria-label="主导航">
-        <div className="root-nav-top">
-          <div className="root-brand">工作项目助手</div>
-          <TargetMachineSwitcher />
-          <RootNavTabs
-            tab={tab}
-            selectTab={selectTab}
-            openTabs={openTabs}
-            onCloseTab={closeTab}
-            drag={drag}
-          />
-          <div className="root-nav-spring" aria-hidden />
-          <GitPushHeaderButton />
-          <HeaderMoreMenu
-            tab={tab}
-            showLogPanel={showLogPanel}
-            onToggleLogPanel={() =>
-              setShowLogPanel((v) => {
-                if (!v) {
-                  // 窄窗口打开面板时自动收窄，给主区留出可用宽度
-                  try {
-                    if (window.innerWidth < 900) {
-                      const clamped = Math.max(240, Math.min(logPanelWidth, window.innerWidth - 320));
-                      if (clamped !== logPanelWidth) setLogPanelWidth(clamped);
+      <nav className="root-nav root-nav--float" aria-label="主导航">
+        <RootNavTabs
+          tab={tab}
+          selectTab={selectTab}
+          drag={drag}
+          menuTools={
+            <>
+              <TargetMachineSwitcher />
+              <GitPushHeaderButton />
+              <HeaderMoreMenu
+                tab={tab}
+                showLogPanel={showLogPanel}
+                onToggleLogPanel={() =>
+                  setShowLogPanel((v) => {
+                    if (!v) {
+                      try {
+                        if (window.innerWidth < 900) {
+                          const clamped = Math.max(240, Math.min(logPanelWidth, window.innerWidth - 320));
+                          if (clamped !== logPanelWidth) setLogPanelWidth(clamped);
+                        }
+                      } catch {
+                        /* ignore */
+                      }
                     }
-                  } catch {
-                    /* ignore */
-                  }
+                    return !v;
+                  })
                 }
-                return !v;
-              })
-            }
-            alwaysOnTop={alwaysOnTop}
-            onToggleAlwaysOnTop={toggleAlwaysOnTop}
-          />
-        </div>
+                alwaysOnTop={alwaysOnTop}
+                onToggleAlwaysOnTop={toggleAlwaysOnTop}
+              />
+            </>
+          }
+        />
       </nav>
 
       {ghost ? (
@@ -512,7 +501,7 @@ export default function App() {
       ) : null}
 
       <main className={tabMainClass} onPointerDown={onMainPointerDown}>
-        {tabContent}
+        <Suspense fallback={null}>{tabContent}</Suspense>
       </main>
       </div>
       {showLogPanel ? (
@@ -528,7 +517,9 @@ export default function App() {
             <button type="button" className="app-log-panel-toggle" title="收起" onClick={() => setShowLogPanel(false)}>✕</button>
           </div>
           <div className="app-log-panel-body">
-            <SwPluginLogPage />
+            <Suspense fallback={null}>
+              <SwPluginLogPage />
+            </Suspense>
           </div>
         </aside>
       ) : null}

@@ -1,0 +1,299 @@
+html.desktop-taskbar-root,
+html.desktop-taskbar-root body,
+html.desktop-taskbar-root #root {
+  height: 100%;
+  max-height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #1b1b1b;
+}
+
+.desktop-taskbar {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 6px;
+  background: #1b1b1b;
+  color: #f3f3f3;
+  user-select: none;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 12px;
+}
+
+.desktop-taskbar-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  background: #33363a;
+  color: inherit;
+  height: 28px;
+  padding: 0 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.desktop-taskbar-btn:hover:not(:disabled) {
+  background: #45494e;
+}
+
+.desktop-taskbar-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.desktop-taskbar-btn--accent {
+  background: #1a56c4;
+}
+
+.desktop-taskbar-btn--accent:hover:not(:disabled) {
+  background: #2064d6;
+}
+
+.desktop-taskbar-btn--danger {
+  background: #8d2f2f;
+}
+
+.desktop-taskbar-btn--danger:hover:not(:disabled) {
+  background: #a33838;
+}
+
+.desktop-taskbar-windows {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.desktop-taskbar-windows::-webkit-scrollbar {
+  height: 0;
+}
+
+.desktop-taskbar-window {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 180px;
+  max-width: 180px;
+  min-width: 72px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: #2a2d31;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.desktop-taskbar-window img {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.desktop-taskbar-window span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-taskbar-window--active {
+  background: #3d4f6a;
+}
+
+.desktop-taskbar-window--min {
+  opacity: 0.55;
+}
+
+.desktop-taskbar-window:hover {
+  background: #3a3e44;
+}
+
+.desktop-taskbar-notice {
+  flex: 0 1 160px;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #c8c8c8;
+}
+
+.desktop-taskbar-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 46%;
+  overflow-x: auto;
+}
+
+.desktop-taskbar-shortcuts::-webkit-scrollbar {
+  height: 0;
+}
+
+.desktop-taskbar-shortcut {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.desktop-taskbar-shortcut img {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+.desktop-taskbar-shortcut:hover {
+  background: #33363a;
+}
+
+.desktop-taskbar-key {
+  width: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.desktop-taskbar-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.desktop-taskbar-volume input[type="range"] {
+  width: 76px;
+  height: 16px;
+  margin: 0;
+  accent-color: #8eb6ff;
+  cursor: pointer;
+}
+
+.desktop-taskbar-battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.desktop-taskbar-battery-low {
+  color: #ffb4a8;
+}
+
+.desktop-taskbar-battery-charge {
+  font-size: 11px;
+  color: #9ddeaf;
+}
+
+.desktop-taskbar-tray {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid #3a3e44;
+}
+
+.desktop-taskbar-tray-btn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.desktop-taskbar-tray-btn img {
+  width: 16px;
+  height: 16px;
+}
+
+.desktop-taskbar-tray-btn:hover {
+  background: #3a3e44;
+}
+
+.desktop-taskbar-clock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  margin-left: 8px;
+  min-width: 92px;
+  line-height: 1.15;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-taskbar-clock-time {
+  font-size: 13px;
+}
+
+.desktop-taskbar-clock-date {
+  font-size: 11px;
+  color: #d0d0d0;
+}
+
+.desktop-menu {
+  height: 100%;
+  overflow: auto;
+  padding: 8px;
+  background: #1b1b1b;
+  color: #f3f3f3;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.desktop-menu-section {
+  margin-bottom: 10px;
+}
+
+.desktop-menu-section h2 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #9aa0a6;
+}
+
+.desktop-menu-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.desktop-menu-items button {
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  height: 28px;
+  padding: 0 8px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.desktop-menu-items button:hover {
+  background: #33363a;
+}

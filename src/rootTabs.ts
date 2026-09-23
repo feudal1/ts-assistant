@@ -184,8 +184,8 @@ export function groupAllTabs(group: RootNavGroup): readonly RootTab[] {
 }
 
 /**
- * 顶部导航整行只放 1 个按钮：「菜单」大分组（带分节），按钮上显示当前页名。
- * 常用高频页放「常用」节最前，点分组主按钮打开组内最近使用的页。
+ * 页面入口只有一个「菜单」按钮。点某一页在当前窗口切换，不新开标签。
+ * 常用高频页放「常用」节最前。
  * 增删页面时同步改这里；ROOT_TAB_IDS 仍是全部页的权威列表。
  */
 export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [

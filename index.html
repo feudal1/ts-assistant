@@ -6,6 +6,19 @@
     <link rel="icon" href="./favicon.ico" sizes="32x32" type="image/x-icon" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <title>工作项目助手</title>
+    <style>
+      html.desktop-taskbar-root,
+      html.desktop-taskbar-root body {
+        background: #1b1b1b;
+        margin: 0;
+        overflow: hidden;
+      }
+    </style>
+    <script>
+      if (location.search.indexOf("shell=taskbar") >= 0) {
+        document.documentElement.classList.add("desktop-taskbar-root");
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

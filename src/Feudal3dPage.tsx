@@ -599,6 +599,7 @@ function modeHint(st: Feudal3dState): string {
 export default function Feudal3dPage() {
   const [captureAssembly, setCaptureAssembly] = useState(false);
   const [assemblyOpen, setAssemblyOpen] = useState(false);
+  const [recentOnAssembly, setRecentOnAssembly] = useState(false);
   const [assemblyIncoming, setAssemblyIncoming] = useState<unknown>(null);
   const [nativePart,setNativePart]=useState<Feudal3dPartHandoff|null>(null);
   const [pendingPart, setPendingPart] = useState<Feudal3dPartHandoff | null>(null);
@@ -864,7 +865,8 @@ export default function Feudal3dPage() {
           captureOnOpen={captureAssembly}
           incomingSnapshot={assemblyIncoming}
           onIncomingConsumed={() => setAssemblyIncoming(null)}
-          onClose={() => setAssemblyOpen(false)}
+          initialRecentOpen={recentOnAssembly}
+          onClose={() => { setRecentOnAssembly(false); setAssemblyOpen(false); }}
           onOpenPart={(part) => {
             setAssemblyOpen(false);
             const handoffName = feudal3dPartNameOf(part.name);
@@ -909,6 +911,7 @@ export default function Feudal3dPage() {
             }}>实体</button>
             <button type="button" style={miniPrimaryBtnStyle} onClick={() => { setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SolidWorks 模型</button>
             <button type="button" style={miniBtnStyle} onClick={() => { setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
+            <button type="button" style={miniBtnStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
             <span style={modeBadgeStyle(st.mode)}>
               {st.mode === "select"
                 ? (sheetMode ? "钣金" : "选择面")
