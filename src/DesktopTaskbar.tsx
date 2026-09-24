@@ -277,9 +277,9 @@ function TaskbarChrome() {
     setNotice("正在 git push…");
     try {
       const result = await api.triggerGitPushNow();
-      setNotice(result.message || (result.success ? "git push 完成" : "git push 失败"));
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+      setNotice(result.success ? "gitpush成功" : "gitpush失败");
+    } catch {
+      setNotice("gitpush失败");
     } finally {
       setBusy(false);
     }
@@ -295,10 +295,10 @@ function TaskbarChrome() {
         setNotice("");
         return;
       }
-      setNotice(result.message);
+      setNotice(result.success ? "gitpush成功" : "gitpush失败");
       if (result.success) setShutdownArmed(true);
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
+    } catch {
+      setNotice("gitpush失败");
     } finally {
       setBusy(false);
     }
