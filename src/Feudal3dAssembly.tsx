@@ -237,12 +237,42 @@ export function rigidMoveRoot(s: AssemblySnapshot, id: string, otherId: string):
   return unique[unique.length - 1].id;
 }
 
-export function applyWorldDelta(s: AssemblySnapshot, id: string, delta: THREE.Matrix4): AssemblySnapshot {
-  s = normalizeCoincidentPlaneFrames(s);
-  const descendants = new Set<string>([id]);
+/** 这次配合之前就贴在浮动侧上的浮动刚体一起带走。固定的、以及这次要贴上去的那一侧，留下。 */
+function carriedWith(s: AssemblySnapshot, id: string, exceptMateId?: string, stayRoot?: string): Set<string> {
+  const group = new Set<string>([id]);
   for (let grew = true; grew;) {
     grew = false;
-    for (const c of s.components) if (c.parentId && descendants.has(c.parentId) && !descendants.has(c.id)) { descendants.add(c.id); grew = true; }
+    for (const mate of s.mates) {
+      if (exceptMateId && mate.id === exceptMateId) continue;
+      if (mate.suppressed || mate.type !== "swMateCOINCIDENT") continue;
+      const faces = planeMateEntities(mate);
+      if (!faces) continue;
+      let rootA: string;
+      let rootB: string;
+      try {
+        rootA = rigidMoveRoot(s, faces[0].componentId, faces[1].componentId);
+        rootB = rigidMoveRoot(s, faces[1].componentId, faces[0].componentId);
+      } catch { continue; }
+      if (rootA === rootB) continue;
+      const pull = group.has(rootA) ? rootB : group.has(rootB) ? rootA : "";
+      if (!pull || group.has(pull) || pull === stayRoot) continue;
+      if (ancestorsOf(s, pull).some(c => c.fixed)) continue;
+      group.add(pull);
+      grew = true;
+    }
+  }
+  return group;
+}
+
+export function applyWorldDelta(s: AssemblySnapshot, id: string, delta: THREE.Matrix4, alsoIds?: readonly string[]): AssemblySnapshot {
+  s = normalizeCoincidentPlaneFrames(s);
+  const descendants = new Set<string>();
+  for (const rootId of [id, ...(alsoIds ?? [])]) {
+    descendants.add(rootId);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const c of s.components) if (c.parentId && descendants.has(c.parentId) && !descendants.has(c.id)) { descendants.add(c.id); grew = true; }
+    }
   }
   const components = s.components.map(c => {
     if (!descendants.has(c.id)) return c;
@@ -282,9 +312,15 @@ function coincidentDelta(from: { origin: THREE.Vector3; normal: THREE.Vector3 },
   return new THREE.Matrix4().makeTranslation(-n.x * dist, -n.y * dist, -n.z * dist).multiply(rot);
 }
 
-/** 固定只钉在所属装配里。要移动的那一级（子装配则整组）及其上级已固定，这一侧才不能动；子件被固定不把上级子装配钉死。 */
+/**
+ * 固定只钉在所属装配里。要移动的那一级自己标成固定，这一侧才不能动；
+ * 它的上级也已固定时，整组同样不能相对更上一级挪动。
+ * 子件被固定不把上级子装配钉死：祖先链上更深处的 fixed 不参与这次判定。
+ * 上一级本身固定时，子零件全部跟着标成固定是对的，求解看的是要移动的那一级，不会把子件的固定再当成另一条钉。
+ */
 function rigidRootGrounded(s: AssemblySnapshot, partId: string, otherId: string): boolean {
-  return ancestorsOf(s, rigidMoveRoot(s, partId, otherId)).some(c => c.fixed);
+  const rootId = rigidMoveRoot(s, partId, otherId);
+  return ancestorsOf(s, rootId).some(c => c.fixed);
 }
 
 function movableOf(s: AssemblySnapshot, aId: string, bId: string): string {
@@ -323,7 +359,10 @@ function solveCoincidentFaces(s: AssemblySnapshot, faces: [MateFacePick, MateFac
   const stationary = moving === faces[0] ? faces[1] : faces[0];
   if (moving.kind !== "plane" || stationary.kind !== "plane") throw new Error("重合配合需要两个平面");
   const requested = coincidentDelta(planeFromParams(moving.parametersSI), planeFromParams(stationary.parametersSI));
-  return applyWorldDelta(s, moveId, lockCoincidentDelta(s, moveId, requested));
+  // 已经贴在浮动侧上的浮动件跟着走。这次要贴上去的那一侧、以及固定件，留下。
+  const stayRoot = rigidMoveRoot(s, stationary.componentId, moving.componentId);
+  const carried = [...carriedWith(s, moveId, s.mates.at(-1)?.id, stayRoot)].filter(rootId => rootId !== moveId);
+  return applyWorldDelta(s, moveId, lockCoincidentDelta(s, moveId, requested, carried), carried);
 }
 
 /** 新建配合；重合且带两个平面时，把未固定装配体作为整体贴到固定面（对齐法向并沿法向贴合） */
@@ -399,13 +438,14 @@ function alignmentIsAnti(alignment: string) {
 }
 
 function planeMateEntities(mate: Mate): [MateEntity, MateEntity] | null {
-  const planes = mate.entities.filter(e => !!e.componentId && isStoredPlane(e));
+  const planes = mate.entities.filter(isStoredPlane);
   return planes.length >= 2 ? [planes[0], planes[1]] : null;
 }
 
-function componentMovedBy(s: AssemblySnapshot, moveId: string, componentId: string): boolean {
+function componentMovedBy(s: AssemblySnapshot, moveId: string, componentId: string, alsoIds?: readonly string[]): boolean {
   if (!componentId) return false;
-  return ancestorsOf(s, componentId).some(c => c.id === moveId);
+  const chain = ancestorsOf(s, componentId);
+  return chain.some(c => c.id === moveId || (alsoIds?.includes(c.id) ?? false));
 }
 
 type PlaneLock = {
@@ -417,14 +457,14 @@ type PlaneLock = {
   mateName?: string;
 };
 
-function coincidentPlaneLocks(s: AssemblySnapshot, moveId: string): PlaneLock[] {
+function coincidentPlaneLocks(s: AssemblySnapshot, moveId: string, alsoIds?: readonly string[]): PlaneLock[] {
   const locks: PlaneLock[] = [];
   for (const mate of s.mates) {
     if (mate.suppressed || mate.type !== "swMateCOINCIDENT") continue;
     const faces = planeMateEntities(mate);
     if (!faces) continue;
-    const aMoves = componentMovedBy(s, moveId, faces[0].componentId);
-    const bMoves = componentMovedBy(s, moveId, faces[1].componentId);
+    const aMoves = componentMovedBy(s, moveId, faces[0].componentId, alsoIds);
+    const bMoves = componentMovedBy(s, moveId, faces[1].componentId, alsoIds);
     if (aMoves === bMoves) continue;
     const moving = aMoves ? faces[0] : faces[1];
     const stationary = aMoves ? faces[1] : faces[0];
@@ -632,9 +672,9 @@ function closestTranslation(tUser: THREE.Vector3, rows: { n: THREE.Vector3; rhs:
  * 把刚体增量投到重合配合允许的运动上：贴合面不能沿法向分开，也不能翻倾斜；
  * 可以在面上滑动，法向互相平行时还可以绕法向转动。已分开的面会在这次移动里贴回去。
  */
-export function lockCoincidentDelta(s: AssemblySnapshot, moveId: string, delta: THREE.Matrix4): THREE.Matrix4 {
+export function lockCoincidentDelta(s: AssemblySnapshot, moveId: string, delta: THREE.Matrix4, alsoIds?: readonly string[]): THREE.Matrix4 {
   s = normalizeCoincidentPlaneFrames(s);
-  const locks = coincidentPlaneLocks(s, moveId);
+  const locks = coincidentPlaneLocks(s, moveId, alsoIds);
   if (!locks.length) return delta;
   const axis = sharedNormal(locks.map(l => l.normal));
   const p0 = locks[0].movingOrigin.clone();
@@ -2089,7 +2129,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (worldDelta.lengthSq() < 1e-9) return false;
     return commitMoveMatrix(id, new THREE.Matrix4().makeTranslation(worldDelta.x, worldDelta.y, worldDelta.z), verb);
   }
-  /** 移动模式下能否拖动该组件：要拖的这一级或其上级已固定则禁止。子装配内部的固定不挡住整组。 */
+  /** 移动模式下能否拖动该组件：这一级自己或其上级已固定则禁止。子件的固定不挡住上级整组。 */
   function canMoveComponent(id: string): boolean {
     if (busy) { setMessage("正在处理，请稍候"); return false; }
     const cur = snapshotRef.current;
@@ -2097,9 +2137,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     let chain: Component[];
     try { chain = ancestorsOf(cur, id); } catch { return false; }
     if (!chain.length) return false;
-    const grounded = chain.find(c => c.fixed);
+    const at = chain.findIndex(c => c.id === id);
+    const grounded = chain.slice(Math.max(0, at)).find(c => c.fixed);
     if (grounded) { setMessage(`「${grounded.name}」已固定，无法移动`); return false; }
-    if (chain[0].suppressed || chain[0].hidden) { setMessage(`「${chain[0].name}」已压缩或隐藏，无法移动`); return false; }
+    const node = at >= 0 ? chain[at] : chain[0];
+    if (node.suppressed || node.hidden) { setMessage(`「${node.name}」已压缩或隐藏，无法移动`); return false; }
     return true;
   }
   function applyPose(id: string, deltaMM: { x: number; y: number; z: number }) {

@@ -1,4 +1,4 @@
-import type { KLine, MacdData, KdjData } from "./types";
+import type { ChartPeriod, KLine, MacdData, KdjData } from "./types";
 
 function ema(values: number[], period: number): number[] {
   const result: number[] = [];
@@ -121,4 +121,51 @@ export function generateKLines(code: string, count = 250): KLine[] {
     price = close;
   }
   return lines;
+}
+
+function formatDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** 周线按周一归桶，月线按年月归桶 */
+function periodKey(date: string, period: Exclude<ChartPeriod, "day">): string {
+  if (period === "month") return date.slice(0, 7);
+  const d = new Date(`${date}T00:00:00`);
+  const weekday = d.getDay();
+  const back = weekday === 0 ? 6 : weekday - 1;
+  d.setDate(d.getDate() - back);
+  return formatDate(d);
+}
+
+/**
+ * 把日线合成周线或月线。
+ * 开盘取周期第一根，收盘取最后一根，高低取极值，成交量相加。
+ */
+export function aggregateKLines(klines: KLine[], period: ChartPeriod): KLine[] {
+  if (period === "day") return klines;
+  const groups = new Map<string, KLine>();
+  for (const k of klines) {
+    const key = periodKey(k.date, period);
+    const prev = groups.get(key);
+    if (!prev) {
+      groups.set(key, { ...k });
+      continue;
+    }
+    prev.high = Math.max(prev.high, k.high);
+    prev.low = Math.min(prev.low, k.low);
+    prev.close = k.close;
+    prev.volume += k.volume;
+    prev.date = k.date;
+  }
+  return [...groups.values()];
+}
+
+/** 日图约一年，周图约六年，月图约十六年，保证长周期也有足够 K 线 */
+export function dailyCountFor(period: ChartPeriod): number {
+  if (period === "week") return 260 * 6;
+  if (period === "month") return 260 * 16;
+  return 260;
 }

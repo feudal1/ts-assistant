@@ -227,6 +227,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         ],
       },
       { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog"] },
+      { label: "行情", tabs: ["stock"] },
       { label: "语音", tabs: ["ttsAudio"] },
       {
         label: "知识库",

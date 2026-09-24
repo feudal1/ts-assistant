@@ -1108,4 +1108,6 @@ export interface ElectronApi {
   onDesktopShellChanged: (
     listener: (state: DesktopShellState) => void,
   ) => () => void;
+  /** 按股票代码拉日线（前复权）。名称可空，空则用行情里的名称。 */
+  fetchStockDaily: (code: string, name?: string) => Promise<import("./stock/types").StockDailyResult>;
 }

@@ -187,6 +187,12 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
 function buildApiProxy() {
   return {
     /** 插件日志直连 8789；须写在通配 /api 之前 */
+    /** 行情日线。腾讯不给浏览器跨域，开发态经 Vite 转发。 */
+    "/api/stock-kline": {
+      target: "https://web.ifzq.gtimg.cn",
+      changeOrigin: true,
+      rewrite: (path: string) => path.replace(/^\/api\/stock-kline/, "/appstock/app/fqkline/get"),
+    },
     "/api/sw-plugin-log": {
       target: "http://127.0.0.1:8789",
       changeOrigin: true,

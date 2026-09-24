@@ -5,13 +5,15 @@ interface Props {
   klines: KLine[];
   macd: MacdData[];
   kdj: KdjData[];
+  /** 从最近一根往回数，画面上放多少根。不传则按宽度塞满。 */
+  visibleCount?: number;
   width?: number;
   height?: number;
 }
 
 const MA_PERIODS = [5, 10, 20];
 
-export default function KLineChart({ klines, macd, kdj, width = 960, height = 640 }: Props) {
+export default function KLineChart({ klines, macd, kdj, visibleCount, width = 960, height = 640 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -25,8 +27,8 @@ export default function KLineChart({ klines, macd, kdj, width = 960, height = 64
     if (!ctx) return;
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
-    drawChart(ctx, klines, macd, kdj, width, height);
-  }, [klines, macd, kdj, width, height]);
+    drawChart(ctx, klines, macd, kdj, width, height, visibleCount);
+  }, [klines, macd, kdj, width, height, visibleCount]);
   return (
     <canvas
       ref={canvasRef}
@@ -42,15 +44,20 @@ function drawChart(
   kdj: KdjData[],
   W: number,
   H: number,
+  requestedCount?: number,
 ) {
   const padLeft = 56;
   const padRight = 12;
   const padTop = 32;
   const chartW = W - padLeft - padRight;
   const n = klines.length;
-  const visibleCount = Math.min(n, Math.floor(chartW / 6));
+  const visibleCount = Math.min(n, Math.max(1, requestedCount ?? Math.floor(chartW / 6)));
   const startIdx = n - visibleCount;
   const visibleKlines = klines.slice(startIdx);
+  const count = visibleKlines.length;
+  const slot = chartW / Math.max(count, 1);
+  const xAt = (i: number) => padLeft + slot * (i + 0.5);
+  const dateIndex = new Map(visibleKlines.map((k, i) => [k.date, i]));
   const mainH = H * 0.5;
   const macdH = H * 0.2;
   const kdjH = H * 0.2;
@@ -60,14 +67,14 @@ function drawChart(
   const minP = Math.min(...prices) * 0.99;
   const priceRange = maxP - minP || 1;
   const yMain = (p: number) => padTop + mainH - ((p - minP) / priceRange) * mainH;
-  const visibleMacd = macd.slice(startIdx);
+  const visibleMacd = macd.filter((m) => dateIndex.has(m.date));
   const macdVals = visibleMacd.flatMap((m) => [m.dif, m.dea, m.macd]);
   const macdMax = Math.max(...macdVals, 0.0001) * 1.1;
   const macdMin = Math.min(...macdVals, 0.0001) * 1.1;
   const macdRange = macdMax - macdMin || 1;
   const yMacd = (v: number) => padTop + mainH + gap + macdH - ((v - macdMin) / macdRange) * macdH;
   const macdCenter = padTop + mainH + gap + macdH / 2;
-  const visibleKdj = kdj.slice(startIdx);
+  const visibleKdj = kdj.filter((k) => dateIndex.has(k.date));
   const kdjVals = visibleKdj.flatMap((k) => [k.k, k.d, k.j]);
   const kdjMax = Math.max(...kdjVals, 100) * 1.05;
   const kdjMin = Math.min(...kdjVals, 0) * 0.95;
@@ -115,18 +122,23 @@ function drawChart(
   const dateStep = Math.max(1, Math.floor(visibleKlines.length / 6));
   visibleKlines.forEach((k, i) => {
     if (i % dateStep === 0) {
-      const x = padLeft + (i / (visibleKlines.length - 1)) * chartW;
-      ctx.fillText(k.date.slice(5), x, H - 4);
+      ctx.fillText(k.date.slice(5), xAt(i), H - 4);
     }
   });
-  const maCloses = MA_PERIODS.map((p) => sma(visibleKlines.map((k) => k.close), p));
+  const closes = klines.map((k) => k.close);
   const maColors = ["#ffeb3b", "#4fc3f7", "#ff8a65"];
-  MA_PERIODS.forEach((_, idx) => {
-    drawLine(ctx, maCloses[idx], (v: number) => yMain(v), maColors[idx], "#000", 1);
+  MA_PERIODS.forEach((period, idx) => {
+    const series = sma(closes, period);
+    const points: LinePoint[] = [];
+    for (let i = 0; i < count; i++) {
+      const v = series[startIdx + i];
+      if (!Number.isNaN(v)) points.push({ i, v });
+    }
+    drawLine(ctx, points, xAt, (v) => yMain(v), maColors[idx], 1);
   });
-  const candleW = Math.max(2, (chartW / visibleKlines.length) * 0.7);
+  const candleW = Math.max(1, Math.min(slot * 0.7, 14));
   visibleKlines.forEach((k, i) => {
-    const x = padLeft + (i / (visibleKlines.length - 1)) * chartW;
+    const x = xAt(i);
     const isUp = k.close >= k.open;
     const color = isUp ? "#ef5350" : "#26c6da";
     ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1;
@@ -136,8 +148,10 @@ function drawChart(
     const h = Math.max(1, Math.abs(yClose - yOpen));
     ctx.fillRect(x - candleW / 2, top, candleW, h);
   });
-  visibleMacd.forEach((m, i) => {
-    const x = padLeft + (i / (visibleKlines.length - 1)) * chartW;
+  visibleMacd.forEach((m) => {
+    const i = dateIndex.get(m.date);
+    if (i === undefined) return;
+    const x = xAt(i);
     const isPos = m.macd >= 0;
     ctx.fillStyle = isPos ? "#ef5350" : "#26c6da";
     const top = yMacd(0);
@@ -145,11 +159,11 @@ function drawChart(
     const h = Math.abs(top - y);
     ctx.fillRect(x - candleW / 2, Math.min(top, y), candleW, Math.max(1, h));
   });
-  drawLine(ctx, visibleMacd.map((m) => m.dif), (v: number) => yMacd(v), "#ffeb3b", "#000", 1.2);
-  drawLine(ctx, visibleMacd.map((m) => m.dea), (v: number) => yMacd(v), "#4fc3f7", "#000", 1.2);
-  drawLine(ctx, visibleKdj.map((k) => k.k), (v: number) => yKdj(v), "#ffeb3b", "#000", 1.2);
-  drawLine(ctx, visibleKdj.map((k) => k.d), (v: number) => yKdj(v), "#4fc3f7", "#000", 1.2);
-  drawLine(ctx, visibleKdj.map((k) => k.j), (v: number) => yKdj(v), "#ff8a65", "#000", 1.2);
+  drawLine(ctx, seriesPoints(visibleMacd, dateIndex, (m) => m.dif), xAt, (v) => yMacd(v), "#ffeb3b", 1.2);
+  drawLine(ctx, seriesPoints(visibleMacd, dateIndex, (m) => m.dea), xAt, (v) => yMacd(v), "#4fc3f7", 1.2);
+  drawLine(ctx, seriesPoints(visibleKdj, dateIndex, (k) => k.k), xAt, (v) => yKdj(v), "#ffeb3b", 1.2);
+  drawLine(ctx, seriesPoints(visibleKdj, dateIndex, (k) => k.d), xAt, (v) => yKdj(v), "#4fc3f7", 1.2);
+  drawLine(ctx, seriesPoints(visibleKdj, dateIndex, (k) => k.j), xAt, (v) => yKdj(v), "#ff8a65", 1.2);
   ctx.textAlign = "left";
   ctx.font = "bold 11px sans-serif";
   let lx = padLeft + 4;
@@ -166,23 +180,42 @@ function drawChart(
   });
 }
 
+interface LinePoint {
+  i: number;
+  v: number;
+}
+
+function seriesPoints<T extends { date: string }>(
+  series: T[],
+  dateIndex: Map<string, number>,
+  valueOf: (item: T) => number,
+): LinePoint[] {
+  const points: LinePoint[] = [];
+  for (const item of series) {
+    const i = dateIndex.get(item.date);
+    if (i === undefined || Number.isNaN(valueOf(item))) continue;
+    points.push({ i, v: valueOf(item) });
+  }
+  return points;
+}
+
 function drawLine(
   ctx: CanvasRenderingContext2D,
-  values: number[],
+  points: LinePoint[],
+  xFn: (i: number) => number,
   yFn: (v: number) => number,
   color: string,
-  _bg: string,
   lineWidth: number,
 ) {
+  if (points.length === 0) return;
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
   ctx.beginPath();
-  let started = false;
-  values.forEach((v, i) => {
-    if (isNaN(v)) return;
-    const y = yFn(v);
-    if (!started) { ctx.moveTo(i, y); started = true; }
-    else { ctx.lineTo(i, y); }
+  points.forEach((p, n) => {
+    const x = xFn(p.i);
+    const y = yFn(p.v);
+    if (n === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
   });
   ctx.stroke();
 }

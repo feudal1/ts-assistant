@@ -42,3 +42,21 @@ export interface StockInfo {
   code: string;
   name: string;
 }
+
+/** 主进程拉到的日线。失败时带 error，K 线为空。 */
+export interface StockDailyResult {
+  code: string;
+  name: string;
+  klines: KLine[];
+  error?: string;
+}
+
+/** K 线周期：日 / 周 / 月 */
+export type ChartPeriod = "day" | "week" | "month";
+
+/** 持仓：成本价（元）和股数。 */
+export interface StockHolding {
+  code: string;
+  cost: number;
+  shares: number;
+}

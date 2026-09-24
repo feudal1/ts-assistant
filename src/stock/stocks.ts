@@ -1,21 +1,64 @@
-import type { StockInfo } from "./types";
+import type { StockHolding, StockInfo } from "./types";
 
-/** 预设股票列表（A股示例） */
-export const STOCKS: readonly StockInfo[] = [
-  { code: "600519", name: "贵州茅台" },
-  { code: "000001", name: "平安银行" },
-  { code: "000651", name: "格力电器" },
-  { code: "600036", name: "招商银行" },
-  { code: "002594", name: "比亚迪" },
-  { code: "300750", name: "宁德时代" },
-  { code: "601318", name: "中国平安" },
-  { code: "000858", name: "五粮液" },
-  { code: "600276", name: "恒瑞医药" },
-  { code: "002475", name: "立讯精密" },
-  { code: "600030", name: "中信证券" },
-  { code: "601888", name: "中国中车" },
-] as const;
+const CUSTOM_STOCKS_KEY = "stock-custom-list-v1";
 
-export function findStock(code: string): StockInfo | undefined {
-  return STOCKS.find((s) => s.code === code);
+/** 用户自己加进股票栏的股票。 */
+export function loadCustomStocks(): StockInfo[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_STOCKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: StockInfo[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const code = String((item as StockInfo).code ?? "").trim();
+      const name = String((item as StockInfo).name ?? "").trim();
+      if (!code) continue;
+      if (out.some((s) => s.code === code)) continue;
+      out.push({ code, name: name || code });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomStocks(stocks: readonly StockInfo[]): void {
+  localStorage.setItem(
+    CUSTOM_STOCKS_KEY,
+    JSON.stringify(stocks.map((s) => ({ code: s.code, name: s.name }))),
+  );
+}
+
+const HOLDINGS_KEY = "stock-holdings-v1";
+
+/** 每只股票的成本价和股数。没填的不在里面。 */
+export function loadHoldings(): StockHolding[] {
+  try {
+    const raw = localStorage.getItem(HOLDINGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: StockHolding[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const code = String((item as StockHolding).code ?? "").trim();
+      const cost = Number((item as StockHolding).cost);
+      const shares = Number((item as StockHolding).shares);
+      if (!/^\d{6}$/.test(code) || !Number.isFinite(cost) || cost <= 0) continue;
+      if (!Number.isInteger(shares) || shares <= 0 || out.some((h) => h.code === code)) continue;
+      out.push({ code, cost, shares });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function saveHoldings(holdings: readonly StockHolding[]): void {
+  localStorage.setItem(
+    HOLDINGS_KEY,
+    JSON.stringify(holdings.map((h) => ({ code: h.code, cost: h.cost, shares: h.shares }))),
+  );
 }

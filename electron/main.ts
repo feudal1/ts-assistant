@@ -49,6 +49,7 @@ type ExcelReadWorkbook = {
   xlsx: { readFile: (filePath: string) => Promise<void> };
   worksheets: ExcelReadWorksheet[];
 };
+import { parseTencentDaily, tencentDailyUrl, tencentSymbol } from "../src/stock/quote";
 import { ROOT_TAB_LABELS, isRootTab, type RootTab } from "../src/rootTabs";
 import { SHELL_COMMAND_ROWS } from "../src/shellCommandRegistry";
 import type { ShellRunResult } from "../src/electronApiTypes";
@@ -518,6 +519,8 @@ public static class WinTaskbarCtrl {
   [DllImport("user32.dll")]
   public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")]
+  public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")]
   public static extern bool GetClientRect(IntPtr hWnd, out RECT rc);
   [DllImport("user32.dll")]
   public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
@@ -571,6 +574,13 @@ public static class WinTaskbarCtrl {
   public static bool SetWorkArea(int l, int t, int r, int b) {
     RECT rc = new RECT { left = l, top = t, right = r, bottom = b };
     return SystemParametersInfo(0x002F, 0, ref rc, 0x02);
+  }
+  public static string HideDwmNotify() {
+    IntPtr h = FindWindow("Dwm", "DWM Notification Window");
+    if (h == IntPtr.Zero) return "none";
+    if (!IsWindowVisible(h)) return "hidden";
+    ShowWindow(h, 0);
+    return "ok";
   }
 }
 `;
@@ -685,6 +695,7 @@ function ensureTaskbarHelperScript(): string {
     "    if ($line -eq 'hide') { [WinTaskbarCtrl]::ClearRgn(); [void][WinTaskbarCtrl]::Apply(0); [Console]::Out.WriteLine('ok') }",
     "    elseif ($line.StartsWith('traystrip ')) { [Console]::Out.WriteLine([WinTaskbarCtrl]::ShowTrayStrip([int]$line.Substring(10))) }",
     "    elseif ($line -eq 'show') { [WinTaskbarCtrl]::ClearRgn(); [void][WinTaskbarCtrl]::Apply(5); [Console]::Out.WriteLine('ok') }",
+    "    elseif ($line -eq 'hidedwm') { [Console]::Out.WriteLine([WinTaskbarCtrl]::HideDwmNotify()) }",
     "    elseif ($line -eq 'getworkarea') { [Console]::Out.WriteLine([WinTaskbarCtrl]::GetWorkArea()) }",
     "    elseif ($line.StartsWith('setworkarea ')) {",
     "      $p = $line.Substring(12).Split(' ')",
@@ -869,6 +880,12 @@ async function applyCustomWorkArea(): Promise<void> {
   lastAppliedWorkAreaKey = key;
 }
 
+/** Win11 在无边框窗口上关圆角时，会把 dwm 的内部窗口露到任务栏上。只隐藏，不销毁。 */
+function suppressDwmNotificationWindow(): void {
+  if (process.platform !== "win32") return;
+  void sendTaskbarCommand("hidedwm").catch(() => undefined);
+}
+
 function layoutDesktopBar(): void {
   const win = desktopBar;
   if (!win || win.isDestroyed()) return;
@@ -985,6 +1002,7 @@ function createDesktopBar(): void {
   layoutDesktopBar();
   win.setAlwaysOnTop(true, "pop-up-menu");
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  suppressDwmNotificationWindow();
   win.on("close", (event) => {
     if (!isQuitting) event.preventDefault();
   });
@@ -992,6 +1010,7 @@ function createDesktopBar(): void {
     if (win.isDestroyed()) return;
     layoutDesktopBar();
     win.show();
+    suppressDwmNotificationWindow();
   });
   loadRendererInto(win, { shell: "taskbar" });
 }
@@ -1395,7 +1414,8 @@ function windowHelperScript(): string {
     "    string exe = System.IO.Path.GetFileName(path);",
     "    var cls = new StringBuilder(256); GetClassName(hWnd, cls, cls.Capacity);",
     "    string c = cls.ToString();",
-    "    if (c == \"Progman\" || c == \"WorkerW\" || c == \"Shell_TrayWnd\" || c == \"Shell_SecondaryTrayWnd\") return false;",
+    "    if (c == \"Progman\" || c == \"WorkerW\" || c == \"Shell_TrayWnd\" || c == \"Shell_SecondaryTrayWnd\" || c == \"Dwm\") return false;",
+    "    if (exe.Equals(\"dwm.exe\", StringComparison.OrdinalIgnoreCase)) return false;",
     "    if (exe.Equals(\"explorer.exe\", StringComparison.OrdinalIgnoreCase) && c != \"CabinetWClass\") return false;",
     "    if (exe.Equals(\"SearchHost.exe\", StringComparison.OrdinalIgnoreCase)) return false;",
     "    if (exe.Equals(\"StartMenuExperienceHost.exe\", StringComparison.OrdinalIgnoreCase)) return false;",
@@ -2363,6 +2383,8 @@ async function startDesktopShell(): Promise<void> {
   hookDesktopShellMetrics();
   createDesktopBar();
   startDesktopBarKeepOnTop();
+  setTimeout(suppressDwmNotificationWindow, 600);
+  setTimeout(suppressDwmNotificationWindow, 1600);
   if (process.platform !== "win32") return;
   process.once("exit", () => {
     if (!nativeTaskbarHidden) return;
@@ -3341,6 +3363,7 @@ function openDetachedOrb(
       })();
     setupDetachedOrbWindow(win, pos);
     win.show();
+    suppressDwmNotificationWindow();
     persistDetachedWindowsSession();
     broadcastDetachedWindowStatus(initialTab);
   });
@@ -4710,6 +4733,32 @@ ipcMain.handle("shell:openPath", async (_e, targetPath: string) => {
 ipcMain.handle("shell:openCadDxf", async (_e, targetPath: string) => {
   const p = resolveSafePath(String(targetPath));
   return openCadDxfOnce(p);
+});
+
+async function fetchTencentDaily(code: string, name: string): Promise<import("../src/stock/types").StockDailyResult> {
+  const resp = await fetch(tencentDailyUrl(tencentSymbol(code)), {
+    headers: { "User-Agent": "Mozilla/5.0" },
+  });
+  if (!resp.ok) throw new Error(`行情接口返回 ${resp.status}`);
+  return parseTencentDaily(await resp.json(), code, name);
+}
+
+ipcMain.handle("stock:fetch-daily", async (_e, rawCode: unknown, rawName: unknown) => {
+  const code = String(rawCode ?? "").trim();
+  const name = String(rawName ?? "").trim() || code;
+  if (!/^\d{6}$/.test(code)) {
+    return { code, name, klines: [], error: "请填写 6 位股票代码" };
+  }
+  try {
+    return await fetchTencentDaily(code, name);
+  } catch (err) {
+    return {
+      code,
+      name,
+      klines: [],
+      error: err instanceof Error ? err.message : "行情加载失败",
+    };
+  }
 });
 
 ipcMain.handle("shell:openExternal", async (_e, rawUrl: unknown) => {
