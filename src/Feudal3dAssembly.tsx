@@ -16,7 +16,7 @@ import { getInstanceId } from "./instanceScope";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
-type MateEntity = { componentId: string; type: string; parametersSI?: number[]; surfaceParametersSI?: number[]; parametersFrame?: "world"; persistentReference?: string; reportedType?: number; surfaceType?: number; bodyIndex?: number; faceId?: number };
+type MateEntity = { componentId: string; type: string; parametersSI?: number[]; surfaceParametersSI?: number[]; parametersFrame?: "world"; persistentReference?: string; reportedType?: number; referenceUnavailable?: boolean; surfaceType?: number; bodyIndex?: number; faceId?: number };
 type Mate = { id: string; scope: string; name: string; type: string; alignment: string; suppressed: boolean; dimensionSI?: number; entities: MateEntity[] };
 type MateFacePick = { componentId: string; bodyIndex: number; faceId: number; kind: CadSurface["kind"]; parametersSI: number[] };
 type PartRow = { bodies?: number; mesh?: SourceMesh; bodyMeshes?:SourceMesh[]; nativeBodies?:NativeBody[]; sheet?: Feudal3dSheetSpec; cylinders?: { axisM: number[]; centerM: number[]; rMm: number; lenMm: number }[] };
@@ -92,6 +92,20 @@ const MATE_TYPE_OPTIONS: { label: string; type: string; aliases: string[] }[] = 
   { label: "距离", type: "swMateDISTANCE", aliases: ["dist", "distance"] },
 ];
 
+/** 零件归到父装配；装配体就是自己。空编号是项目根。 */
+function owningAssemblyId(s: AssemblySnapshot, componentId: string): string {
+  if (!componentId) return "";
+  const c = s.components.find(x => x.id === componentId);
+  if (!c || !c.assembly) return c?.parentId || "";
+  return c.id;
+}
+
+/** 只取这一层装配自己的配合。子装配内部的配合 scope 是更深处的装配 id，不算进来。 */
+export function matesOfAssembly(s: AssemblySnapshot, componentId = ""): Mate[] {
+  const assemblyId = owningAssemblyId(s, componentId);
+  return s.mates.filter(m => (m.scope || "") === assemblyId);
+}
+
 function uniqueMateName(label: string, mates: Mate[]): string {
   const names = new Set(mates.map(m => m.name));
   let n = 1;
@@ -157,6 +171,42 @@ const PLANE_FRAME_TOL_MM = 5;
 function componentWorldMatrix(s: AssemblySnapshot, id: string): THREE.Matrix4 | null {
   const c = s.components.find(x => x.id === id);
   return c?.transformSI ? worldMatrix(c.transformSI) : null;
+}
+
+export type MateFocusPoint = { componentId: string; position: [number, number, number] };
+
+/**
+ * 配合在模型里的位置（毫米，装配世界坐标）。
+ * 平面、轴线、相切都取参数里的那个点；还在子装配坐标系里的点先变到世界。没有参数时落到零件原点。
+ */
+export function mateFocusPoints(s: AssemblySnapshot, mate: Mate): MateFocusPoint[] {
+  const out: MateFocusPoint[] = [];
+  for (const e of mate.entities) {
+    const p = mateEntityPointMm(s, mate, e);
+    if (!p) continue;
+    out.push({ componentId: e.componentId, position: [p.x, p.y, p.z] });
+  }
+  return out;
+}
+
+function mateEntityPointMm(s: AssemblySnapshot, mate: Mate, e: MateEntity): THREE.Vector3 | null {
+  const params = e.parametersSI;
+  // A missing, component-less type-0 reference can retain a zero-valued parameter point.
+  // Without a resolved object, do not treat that unknown point as the assembly origin.
+  if (e.referenceUnavailable && !e.componentId && e.reportedType === 0 && params && params.length >= 3 &&
+      Math.hypot(params[0], params[1], params[2]) < 1e-9) return null;
+  if (params && params.length >= 3 && params.slice(0, 3).every(n => Number.isFinite(n))) {
+    const point = new THREE.Vector3(params[0] * 1000, params[1] * 1000, params[2] * 1000);
+    if (e.parametersFrame !== "world" && mate.scope) {
+      const scopeM = componentWorldMatrix(s, mate.scope);
+      if (scopeM) point.applyMatrix4(scopeM);
+    }
+    return point;
+  }
+  if (!e.componentId) return null;
+  const comp = s.components.find(c => c.id === e.componentId);
+  if (!comp?.transformSI) return null;
+  return new THREE.Vector3().setFromMatrixPosition(worldMatrix(comp.transformSI));
 }
 
 /**
@@ -1221,7 +1271,7 @@ type MoveGesture = {
   accepted: THREE.Matrix4;
 };
 
-function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; facePicks?: MateFacePick[]; pickFaces?: boolean; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string) => void }) {
+function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; facePicks?: MateFacePick[]; pickFaces?: boolean; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string) => void; focusKey?: string; focusPoints?: MateFocusPoint[] }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
   const gestureRef = useRef<MoveGesture | null>(null);
@@ -1527,6 +1577,20 @@ function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, mov
     lookKept.current.copy(cam.getWorldDirection(new THREE.Vector3()));
     placed.current = true;
   }, [root, camera, size.width, size.height, fit,isolated]);
+  const focusSeen = useRef("");
+  useEffect(() => {
+    // 只把注视点平移到配合上，缩放和远近裁剪保持整机那一套，避免稍远的零件被切掉。
+    if (!focusKey) { focusSeen.current = ""; return; }
+    if (focusSeen.current === focusKey || !focusPoints?.length || !orbit.current) return;
+    focusSeen.current = focusKey;
+    const center = new THREE.Vector3();
+    for (const p of focusPoints) center.add(new THREE.Vector3(p.position[0], p.position[1], p.position[2]));
+    center.multiplyScalar(1 / focusPoints.length);
+    const delta = center.sub(orbit.current.target);
+    camera.position.add(delta);
+    orbit.current.target.add(delta);
+    orbit.current.update();
+  }, [focusKey, focusPoints, camera]);
   useEffect(() => {
     if (!root) return;
     root.traverse(n => {
@@ -1569,8 +1633,33 @@ function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, mov
       }
     });
   }, [root, selected, hidden,isolated, facePicks, pickFaces]);
+  const markers = useMemo(() => {
+    if (!focusPoints?.length) return null;
+    const group = new THREE.Group();
+    group.name = "mate-focus";
+    focusPoints.forEach((p, i) => {
+      const color = MATE_FACE_COLORS[i] ?? "#94a3b8";
+      const marker = new THREE.Mesh(
+        new THREE.SphereGeometry(8, 16, 12),
+        new THREE.MeshBasicMaterial({ color, depthTest: true, transparent: true, opacity: 0.95 }),
+      );
+      marker.position.set(p.position[0], p.position[1], p.position[2]);
+      marker.renderOrder = 2;
+      marker.raycast = () => {};
+      group.add(marker);
+    });
+    return group;
+  }, [focusPoints]);
+  useEffect(() => () => {
+    markers?.traverse(n => {
+      const mesh = n as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    });
+  }, [markers]);
   if (!root) return null;
-  return <><primitive object={root} onClick={(e: any) => {
+  return <>{markers ? <primitive object={markers} /> : null}<primitive object={root} onClick={(e: any) => {
     if (e.delta > 5) return;
     e.stopPropagation();
     const componentId = e.object.userData.componentId || "";
@@ -2200,12 +2289,17 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     try { moveTargetId = assemblyMoveTarget(snapshot, selected); } catch { moveTargetId = ""; }
   }
   const shownMateFaces = useMemo(() => (root && chosenMate && !mateDraft ? highlightFacesForMate(root, chosenMate) : []), [root, chosenMate, mateDraft]);
+  const shownMateFocus = useMemo(() => (snapshot && chosenMate && !mateDraft ? mateFocusPoints(snapshot, chosenMate) : []), [snapshot, chosenMate, mateDraft]);
   const highlights = chosenMate
-    ? []
+    ? [...new Set(shownMateFocus.map(p => p.componentId).filter(Boolean))]
     : mateDraft
       ? [...mateDraft.picks, selected].filter(Boolean)
       : moveTargetId ? [moveTargetId] : selected ? [selected] : [];
-  const mates = snapshot?.mates.filter(m => (!selected || m.scope === selected || m.entities.some(e => e.componentId === selected || e.componentId.startsWith(selected + "/"))) && (!query || JSON.stringify(m).includes(query))) || [];
+  const mateContextId = isolated || selected || "";
+  const assemblyMates = snapshot ? matesOfAssembly(snapshot, mateContextId) : [];
+  const mateAssemblyId = snapshot ? owningAssemblyId(snapshot, mateContextId) : "";
+  const mateAssemblyName = mateAssemblyId ? (snapshot?.components.find(c => c.id === mateAssemblyId)?.name ?? mateAssemblyId) : (snapshot?.name || "顶层");
+  const mates = query ? assemblyMates.filter(m => JSON.stringify(m).includes(query)) : assemblyMates;
   const children = useMemo(() => { const map = new Map<string, Component[]>(); for (const c of snapshot?.components || []) map.set(c.parentId, [...(map.get(c.parentId) || []), c]); return map; }, [snapshot]);
   const foldableIds = useMemo(() => {
     const ids: string[] = [];
@@ -2251,7 +2345,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
-      {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} facePicks={mateDraft?.type === "swMateCOINCIDENT" ? mateDraft.faces : shownMateFaces} pickFaces={mateDraft?.type === "swMateCOINCIDENT"} moveMode={moveMode && !mateDraft && !busy} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={pickMateFace} />}
+      {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} facePicks={mateDraft?.type === "swMateCOINCIDENT" ? mateDraft.faces : shownMateFaces} pickFaces={mateDraft?.type === "swMateCOINCIDENT"} moveMode={moveMode && !mateDraft && !busy} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} />}
     </Canvas>
     <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); await accept(validate(JSON.parse(await f.text()))); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
     {recentOpen ? <Feudal3dRecentProjectsDialog busy={busy} onClose={() => setRecentOpen(false)} onOpen={(p) => { void openProjectAt(p); }} /> : null}
@@ -2302,7 +2396,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         <div style={treePanelStyle}>
           <div style={treeTabRowStyle}>
             <button type="button" style={treeTabBtnStyle(tab === "tree")} onClick={() => setTab("tree")}>层级 {snapshot?.components.length || 0}</button>
-            <button type="button" style={treeTabBtnStyle(tab === "mates")} onClick={() => setTab("mates")}>配合 {snapshot?.mates.length || 0}</button>
+            <button type="button" style={treeTabBtnStyle(tab === "mates")} title={`只显示「${mateAssemblyName}」自己的配合，不含子装配`} onClick={() => setTab("mates")}>配合 {assemblyMates.length}</button>
             <span style={{ flex: 1 }} />
             {tab === "tree" && foldableIds.length ? (
               <button
@@ -2322,8 +2416,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 <input placeholder="搜索配合" value={query} onChange={e => setQuery(e.target.value)} style={{ flex: 1, font: "inherit", fontSize: 12, padding: "4px 8px", borderRadius: 6, border: "1px solid #c9d2de" }} />
                 <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消" : "新建配合"}</button>
               </div>
+              <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }} title="子装配内部的配合不在这一层显示">仅「{mateAssemblyName}」的配合，不含子装配</div>
               {mates.map(m => (
-                <button key={m.id} type="button" style={mateId === m.id ? treeItemSelectedStyle : treeItemStyle} onClick={() => { const on = m.id !== mateId; setMateId(on ? m.id : ""); if (on) setIsolated(null); }}>
+                <button key={m.id} type="button" style={mateId === m.id ? treeItemSelectedStyle : treeItemStyle} title="在模型里标出这条配合的位置" onClick={() => { const on = m.id !== mateId; setMateId(on ? m.id : ""); if (on) setIsolated(null); }}>
                   <span style={treeItemNameStyle}>{m.name}</span>
                   <span style={treeItemTypeStyle}>{m.type.replace("swMate", "")}</span>
                 </button>

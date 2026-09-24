@@ -1,4 +1,4 @@
-import { addMateBetween, removeMate, reverseMate, rigidMoveRoot, assemblyMoveTarget, applyWorldDelta, lockCoincidentDelta, coincidentPlaneLockCount, normalizeCoincidentPlaneFrames, type AssemblySnapshot } from "../src/Feudal3dAssembly";
+import { addMateBetween, removeMate, reverseMate, rigidMoveRoot, assemblyMoveTarget, applyWorldDelta, lockCoincidentDelta, coincidentPlaneLockCount, normalizeCoincidentPlaneFrames, matesOfAssembly, mateFocusPoints, type AssemblySnapshot } from "../src/Feudal3dAssembly";
 import { matrixToTransformSI, worldMatrix } from "../src/feudal3dNative";
 import * as THREE from "three";
 
@@ -427,3 +427,38 @@ const again = normalizeCoincidentPlaneFrames(scopedSecond.snapshot);
 if (again.mates[0].entities[0].parametersSI!.some((v, i) => Math.abs(v - scopedSecond.snapshot.mates[0].entities[0].parametersSI![i]) > 1e-9)) {
   throw new Error("lifting scope planes twice moved them");
 }
+
+// 配合列表只显示当前这一层装配自己的配合，子装配内部的配合不跟上来。
+const layered: AssemblySnapshot = {
+  ...snapshot,
+  components: [
+    part("top-a"),
+    { ...part("sub"), assembly: true },
+    part("sub-a", "sub"),
+    part("sub-b", "sub"),
+    { ...part("deep"), parentId: "sub", assembly: true },
+    part("deep-a", "deep"),
+    part("deep-b", "deep"),
+  ],
+  mates: [
+    { id: "/@mate/顶层重合", scope: "", name: "顶层重合", type: "swMateCOINCIDENT", alignment: "swMateAlignALIGNED", suppressed: false, entities: [{ componentId: "top-a", type: "reference", parametersSI: [0, 0, 0, 0, 0, 1] }, { componentId: "sub", type: "reference", parametersSI: [0.01, 0, 0, 0, 0, 1] }] },
+    { id: "sub/@mate/子装配同心", scope: "sub", name: "子装配同心", type: "swMateCONCENTRIC", alignment: "swMateAlignALIGNED", suppressed: false, entities: [{ componentId: "sub-a", type: "reference" }, { componentId: "sub-b", type: "reference" }] },
+    { id: "deep/@mate/深层距离", scope: "deep", name: "深层距离", type: "swMateDISTANCE", alignment: "swMateAlignALIGNED", suppressed: false, entities: [{ componentId: "deep-a", type: "reference" }, { componentId: "deep-b", type: "reference" }] },
+  ],
+};
+const namesOf = (id: string) => matesOfAssembly(layered, id).map(m => m.name).join(",");
+if (namesOf("") !== "顶层重合") throw new Error(`root should list only its own mate, got ${namesOf("")}`);
+if (namesOf("sub") !== "子装配同心") throw new Error(`sub-assembly should not include nested mates, got ${namesOf("sub")}`);
+if (namesOf("deep") !== "深层距离") throw new Error(`deep assembly mate missing, got ${namesOf("deep")}`);
+if (namesOf("sub-a") !== "子装配同心") throw new Error(`part should show its owning assembly mates, got ${namesOf("sub-a")}`);
+if (namesOf("deep-a") !== "深层距离") throw new Error(`nested part should not bubble to parent mates, got ${namesOf("deep-a")}`);
+console.log("PASS mate list stays inside the current assembly");
+
+const focus = mateFocusPoints(layered, layered.mates[0]);
+if (focus.length !== 2 || focus[0].position.some(v => Math.abs(v) > 1e-6) || Math.abs(focus[1].position[0] - 10) > 1e-6) throw new Error(`mate focus should land on the stored point, got ${JSON.stringify(focus)}`);
+const scopedFocus = mateFocusPoints(scoped, scoped.mates[0]);
+const expected = new THREE.Vector3(0, 0, 0).applyMatrix4(worldMatrix(scopeSI));
+if (scopedFocus[0].position.some((v, i) => Math.abs(v - expected.toArray()[i]) > 1e-4)) {
+  throw new Error(`scoped mate point must be lifted to world, got ${scopedFocus[0].position} expected ${expected.toArray()}`);
+}
+console.log("PASS mate click focuses the stored location");
