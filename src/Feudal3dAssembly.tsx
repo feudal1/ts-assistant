@@ -285,6 +285,8 @@ export function applyWorldDelta(s: AssemblySnapshot, id: string, delta: THREE.Ma
     let changed = false;
     const entities = m.entities.map(e => {
       if (!e.componentId || !descendants.has(e.componentId) || !isStoredPlane(e)) return e;
+      // 子装配内部的平面还在该装配的局部坐标里。整组刚体移动不改变这个局部关系，不能再乘一次世界变换。
+      if (m.scope && e.parametersFrame !== "world" && (e.componentId === m.scope || e.componentId.startsWith(m.scope + "/"))) return e;
       const parametersSI = transformPlaneParams(e.parametersSI!, delta);
       if (!planeParamsDiffer(parametersSI, e.parametersSI!)) return e;
       changed = true;
@@ -439,7 +441,10 @@ function alignmentIsAnti(alignment: string) {
 
 function planeMateEntities(mate: Mate): [MateEntity, MateEntity] | null {
   const planes = mate.entities.filter(isStoredPlane);
-  return planes.length >= 2 ? [planes[0], planes[1]] : null;
+  if (planes.length < 2) return null;
+  // 导入时丢了零件的那一侧没有组件，只剩一个悬空参考。它钉不住刚体，不能拦后续配合。
+  if (!planes[0].componentId || !planes[1].componentId) return null;
+  return [planes[0], planes[1]];
 }
 
 function componentMovedBy(s: AssemblySnapshot, moveId: string, componentId: string, alsoIds?: readonly string[]): boolean {
