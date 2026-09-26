@@ -1,3 +1,4 @@
+import { EXECUTORS, executorDefaults, executorOf, mergeSeedSkills, skillToMarkdown, type Executor, type AiTarget, type Skill, type SkillStep } from "./aiWorkflowModel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SwMcpToolInfo } from "./electronApiTypes";
 import { getElectronApi } from "./electronApi";
@@ -12,7 +13,7 @@ import { withWebLock } from "./webLock";
  * AI 工作流程 = harness 的 skill 列表。
  * 一条「流程（skill）」= 什么情况下使用（触发场景）+ 一串可解耦的节点（tool / AI）。
  * 页面只负责定义与展示（气泡图标注输入与输出流向）；执行在 ZCode 会话里触发——
- * 说「执行 AI 工作流程 N」，ZCode 按 scripts/sw-ai/ 下的编号手册执行 tool（SolidWorks 命令桥）并自行完成 AI 核对。
+ * 说「执行 AI 工作流程 N」，ZCode 按 scripts/sw-ai/ 下的编号手册执行 tool（按节点选择 SolidWorks / Blender / Python / UE 等执行方式）并自行完成 AI 核对。
  * 「同步流程到 ZCode」把当前流程定义导出为编号手册 NN-*.md（带 hand-maintained 标记的人工文件跳过）。
  */
 
@@ -46,104 +47,8 @@ type RunLogEntry = {
   note?: string;
 };
 
-type AiTarget = "harness" | "chat-proxy";
-
-type SkillStep =
-  | {
-      kind: "tool";
-      id: string;
-      tool: string;
-      label: string;
-      argsJson: string;
-      /** 该 tool 会输出的关键字段（逗号分隔），用于箭头标注与 {{字段}} 提示 */
-      outputs: string;
-    }
-  | {
-      kind: "ai";
-      id: string;
-      label: string;
-      prompt: string;
-      aiTarget: AiTarget;
-      usesScreenshot: boolean;
-    };
-
-type Skill = {
-  /** 流程编号（展示/引用用，创建后不变；删除后号不回收） */
-  num: number;
-  id: string;
-  name: string;
-  trigger: string;
-  steps: SkillStep[];
-  createdAt: number;
-  updatedAt: number;
-};
-
 function newId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/** 种子流程：只保留 6 号「滚筒-链条配合复制」（编号固定 6，对应人工手册 06-mate-clone.md，同步时跳过）。原 1-5 号已删，号不回收，新建流程从 7 往后排 */
-const SEED_SKILLS: Skill[] = [
-  {
-    num: 6,
-    id: "skill-mate-clone",
-    name: "滚筒-链条配合复制（拟用面→AI 核对→补配合）",
-    trigger:
-      "新插入一条同型号链条（如 11齿26节-22）只配了同心+相切，要把源链条的同款配合补上（源件如 11齿26节-21 已有 同心+相切+重合）。撤销已加的配合用 delete_mate 传新配合名（如 重合161）",
-    steps: [
-      {
-        kind: "tool",
-        id: "st-probe",
-        tool: "list_assembly_mates",
-        label: "摸底：源配合长什么样、目标件已有哪几条（缺哪条补哪条）",
-        argsJson: '{\n  "latestInserted": true\n}',
-        outputs: "message",
-      },
-      {
-        kind: "tool",
-        id: "st-visualize",
-        tool: "visualize_planned_mate_faces",
-        label: "解析拟用面（拓扑映射 + 双塔同向端面），采样 GLB/点并存历史，不改配合",
-        argsJson:
-          '{\n  "mateNames": ["重合158"],\n  "replacements": {\n    "11齿26节-21": "11齿26节-22",\n    "滚筒08A-1-双塔-17": "滚筒08A-1-双塔-16@同向"\n  },\n  "keyword": "11齿26节-22"\n}',
-        outputs: "mateFaceVisualHistoryId, message, screenshotDataUrl",
-      },
-      {
-        kind: "ai",
-        id: "st-judge",
-        label: "AI 核对拟用面（层位/贴合面）",
-        prompt:
-          "用户指令：{{instruction}}\n\n拟补配合解析：{{message}}\n\n配合面采样历史：{{mateFaceVisualHistoryId}}（灰=零件外形，彩色=拟配合面）。请核对：1) 滚筒侧端面必须换到第二层链轮（与源链条不同层，解析行应含「双塔同向…端面」且轴向距离明显非 0）；2) 链板侧为链板上的贴合平面（拓扑同面即可）；3) 目标件最终应为 同心+相切+重合 三条。\n不通过时的建议：滚筒层位不对 → 滚筒侧旗标改 @同向近（第二层朝向第一塔的面）或 @就近（贴链板的就近平行面）。\n只输出 JSON：{\"pass\": true|false, \"reason\": \"理由\"}",
-        aiTarget: "harness",
-        usesScreenshot: true,
-      },
-      {
-        kind: "tool",
-        id: "st-add",
-        tool: "add_planned_mate",
-        label: "AI 核对通过后，按同一映射真正补配合（AddMate5，自动重建保存）",
-        argsJson:
-          '{\n  "mateNames": ["重合158"],\n  "replacements": {\n    "11齿26节-21": "11齿26节-22",\n    "滚筒08A-1-双塔-17": "滚筒08A-1-双塔-16@同向"\n  },\n  "keyword": "11齿26节-22"\n}',
-        outputs: "message",
-      },
-      {
-        kind: "tool",
-        id: "st-verify",
-        tool: "list_assembly_mates",
-        label: "验收：目标件应有三条配合；err=51 是过定义/冗余标记，能解算且位置正确即可接受",
-        argsJson: "{}",
-        outputs: "message",
-      },
-    ],
-    createdAt: 0,
-    updatedAt: 0,
-  },
-];
-
-/** 给缺编号的流程补号（老缓存迁移/新合并种子），从现有最大号往后排，不与已有号冲突 */
-function withNums(skills: Skill[]): Skill[] {
-  let next = Math.max(0, ...skills.map((s) => (typeof s.num === "number" ? s.num : 0))) + 1;
-  return skills.map((s) => (typeof s.num === "number" ? s : { ...s, num: next++ }));
 }
 
 function loadSkills(): Skill[] {
@@ -152,13 +57,7 @@ function loadSkills(): Skill[] {
     if (raw) {
       const parsed = JSON.parse(raw) as { skills?: Skill[] };
       if (Array.isArray(parsed.skills) && parsed.skills.length > 0) {
-        // 种子里新增的流程合并进本地缓存（按 id 补缺），用户自建/修改过的保留不动
-        const missing = SEED_SKILLS.filter((seed) => !parsed.skills!.some((s) => s.id === seed.id));
-        const merged =
-          missing.length === 0
-            ? parsed.skills
-            : [...parsed.skills, ...missing.map((s) => ({ ...s, createdAt: Date.now(), updatedAt: Date.now() }))];
-        const result = withNums(merged);
+        const result = mergeSeedSkills(parsed.skills);
         setListBaseline(STORAGE_KEY, result);
         void persistSkills(result);
         return result;
@@ -168,7 +67,7 @@ function loadSkills(): Skill[] {
     // 重置
   }
   const now = Date.now();
-  const seeded = SEED_SKILLS.map((s) => ({ ...s, createdAt: now, updatedAt: now }));
+  const seeded = mergeSeedSkills([], now);
   setListBaseline(STORAGE_KEY, seeded);
   void persistSkills(seeded);
   return seeded;
@@ -218,42 +117,6 @@ function fieldsFlowingToLater(steps: SkillStep[], index: number): string[] {
 function oneLine(json: string, max = 110): string {
   const flat = json.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
-}
-
-/** 当前流程渲染成 Markdown（复制 / 同步到 scripts/sw-ai/ 用） */
-function skillToMarkdown(skill: Skill): string {
-  const lines: string[] = [];
-  lines.push(`# AI 工作流程 ${skill.num} · ${skill.name}`);
-  lines.push("");
-  lines.push(`> 触发场景：${skill.trigger || "（未填写）"}`);
-  lines.push(
-    "> 执行：tool 步骤通过 SolidWorks 命令桥 action 执行（见 swBridgeSkill.md / AGENTS.md）；AI 节点由 Agent 看图自行裁决。",
-  );
-  lines.push("");
-  skill.steps.forEach((step, i) => {
-    if (step.kind === "tool") {
-      lines.push(`## ${i + 1}. [TOOL] ${step.label}`);
-      lines.push("");
-      lines.push(`- action: \`${step.tool}\``);
-      lines.push("- 输入:");
-      lines.push("  ```json");
-      for (const line of step.argsJson.split("\n")) lines.push(`  ${line}`);
-      lines.push("  ```");
-      if (step.outputs.trim()) lines.push(`- 输出字段: ${step.outputs}`);
-    } else {
-      lines.push(`## ${i + 1}. [AI] ${step.label}`);
-      lines.push("");
-      lines.push(
-        `- 裁决方: ${step.aiTarget === "harness" ? "harness ZCode" : "chat-proxy"}${step.usesScreenshot ? "（附截图）" : ""}`,
-      );
-      lines.push("- 提示词:");
-      lines.push("  ```");
-      for (const line of step.prompt.split("\n")) lines.push(`  ${line}`);
-      lines.push("  ```");
-    }
-    lines.push("");
-  });
-  return lines.join("\n");
 }
 
 /** Electron 的 file:// 下 navigator.clipboard 可能不可用，回退 execCommand */
@@ -586,9 +449,10 @@ export default function AiWorkflowPage() {
           ? {
               kind: "tool",
               id: newId(),
-              tool: "visualize_mate_faces",
+              executor: "python",
+              tool: "python",
               label: "这一步做什么",
-              argsJson: '{\n  "keyword": "11齿26节-22"\n}',
+              argsJson: '{\n  "cwd": "E:/code/code",\n  "argv": []\n}',
               outputs: "",
             }
           : {
@@ -613,6 +477,7 @@ export default function AiWorkflowPage() {
           {
             kind: "tool",
             id: newId(),
+            executor: entry.source === "bridge" ? "solidworks" : "agent",
             tool: entry.name,
             label: entry.description.slice(0, 40) || entry.name,
             argsJson: "{}",
@@ -712,7 +577,7 @@ export default function AiWorkflowPage() {
         <div>
           <h1 className="part-drawing-title">AI 工作流程</h1>
           <p className="part-drawing-subtitle">
-            harness 的流程（skill）列表：每条流程展示什么情况下使用、由哪些可解耦节点组成，气泡图标注输入与输出流向。
+            支持 SolidWorks、Blender、Python、Unreal Engine、系统命令和 Agent 工具；每个节点可独立选择执行方式。
             执行在 ZCode 会话里触发——说「执行 AI 工作流程 N」按 scripts/sw-ai/ 编号手册执行。
           </p>
         </div>
@@ -811,7 +676,7 @@ export default function AiWorkflowPage() {
                       {step.kind === "tool" ? (
                         <>
                           <div style={{ fontFamily: "monospace", fontSize: 12, color: "#1e40af", marginBottom: 4 }}>
-                            {step.tool}
+                            {EXECUTORS[executorOf(step)].label} · {step.tool}
                           </div>
                           <div style={{ fontSize: 12, color: "#475569" }}>
                             <b>输入：</b>
@@ -978,12 +843,27 @@ export default function AiWorkflowPage() {
                   </div>
                   {step.kind === "tool" ? (
                     <>
+                      <label style={{ display: "block", marginBottom: 6 }}>
+                        执行方式{" "}
+                        <select className="part-drawing-search" value={executorOf(step)}
+                          onChange={(e) => {
+                            const executor = e.target.value as Executor;
+                            patchStep(step.id, { executor, ...executorDefaults(executor) });
+                          }}>
+                          {Object.entries(EXECUTORS).map(([value, config]) => (
+                            <option key={value} value={value}>{config.label}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <div style={{ fontSize: 12, color: "#64748b", marginBottom: 6 }}>
+                        {EXECUTORS[executorOf(step)].hint}
+                      </div>
                       <input
                         className="part-drawing-search"
                         style={{ width: "100%", marginBottom: 6, fontFamily: "monospace" }}
                         value={step.tool}
                         onChange={(e) => patchStep(step.id, { tool: e.target.value })}
-                        placeholder="桥接 action"
+                        placeholder={EXECUTORS[executorOf(step)].entryLabel}
                       />
                       <textarea
                         className="part-drawing-search"
@@ -1041,7 +921,7 @@ export default function AiWorkflowPage() {
                 <span className="mate-annotation-preview-meta">{runLog.length} 条</span>
               </summary>
               <div style={{ fontSize: 11, color: "#94a3b8", margin: "4px 0 8px" }}>
-                ZCode 经 pipeBridge 调 SolidWorks 桥的每次 tool 步骤自动落盘 {RUN_LOG_FILE}；执行时带 _wf 标注可归属到具体流程步骤。
+                SolidWorks 桥和 Sifu Python 流程共用 {RUN_LOG_FILE}；其他执行器也可按相同格式记录。流程编号和步骤标识用于关联节点。
               </div>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
                 <button type="button" className="part-drawing-btn" onClick={() => void loadRunLog()}>
@@ -1158,7 +1038,7 @@ export default function AiWorkflowPage() {
                       <span style={{ fontFamily: "monospace", fontWeight: 700 }}>{entry.name}</span>
                       <span style={{ color: "#64748b" }}> — {entry.description.slice(0, 160)}</span>
                     </span>
-                    {entry.source === "bridge" ? (
+                    {(
                       <button
                         type="button"
                         className="part-drawing-btn"
@@ -1167,7 +1047,7 @@ export default function AiWorkflowPage() {
                       >
                         加为步骤
                       </button>
-                    ) : null}
+                    )}
                   </li>
                 ))}
               </ul>
