@@ -9,6 +9,7 @@ import {
   nativeImage,
   screen,
   session,
+  powerMonitor,
 } from "electron";
 import {
   appendFileSync,
@@ -3543,6 +3544,7 @@ app.on("will-quit", () => {
   destroyTray();
   stopDesktopShell();
   clearGitPushScheduleTimer();
+  clearSourceMachineAutoPushListeners();
   stopCodeSyncWatcher();
   stopCodeSyncLocalTriggerServer();
 });
@@ -5090,11 +5092,17 @@ const gitPushScheduleState: {
   history: GitPushScheduleRunLog[];
   running: boolean;
   timer: ReturnType<typeof setTimeout> | null;
+  /** 是否已注册源代码机锁屏/休眠自动 push 监听（幂等） */
+  sourceAutoPushListening: boolean;
+  /** 本轮锁屏/休眠已触发过 push，unlock/resume 前不再重复 */
+  pushingOnLock: boolean;
 } = {
   config: { ...GIT_PUSH_SCHEDULE_DEFAULT_CONFIG },
   history: [],
   running: false,
   timer: null,
+  sourceAutoPushListening: false,
+  pushingOnLock: false,
 };
 
 /** git pull 进行中标记:与 push 共用工作区 git,互斥防并发。 */
@@ -5241,13 +5249,14 @@ function appendGitPushHistory(
   return gitPushScheduleState.history;
 }
 
-async function runScheduledGitPush(): Promise<void> {
-  if (gitPushScheduleState.running) return;
-  // pull 进行中时跳过本次定时,并重新排下一次
-  if (gitPullRunning) {
-    armGitPushScheduleTimer();
-    return;
-  }
+/**
+ * 执行一次定时 git push（共用互斥 / history / persist / broadcast）。
+ * @param options.skipCleanNoopHistory 锁屏/休眠自动 push：工作区干净时不写 history，避免刷屏
+ */
+async function executeScheduledGitPushOnce(options?: {
+  skipCleanNoopHistory?: boolean;
+}): Promise<void> {
+  if (gitPushScheduleState.running || gitPullRunning) return;
   gitPushScheduleState.running = true;
   broadcastGitPushScheduleChanged();
   const repoRoot = resolveRepoRoot();
@@ -5259,23 +5268,60 @@ async function runScheduledGitPush(): Promise<void> {
     const message = e instanceof Error ? e.message : String(e);
     result = { success: false, message };
   }
-  appendGitPushHistory({
-    timestamp: startedAt,
-    success: result.success,
-    message: result.message,
-    operation: "push",
-    scheduled: true,
-    output: result.output,
-  });
-  try {
-    await persistGitPushScheduleState();
-  } catch {
-    // 持久化失败不影响下一次调度
+  const isCleanNoop =
+    result.success &&
+    (result.output === "NO_CHANGES_TO_PUSH" ||
+      result.message.includes("工作区干净"));
+  if (!(options?.skipCleanNoopHistory && isCleanNoop)) {
+    appendGitPushHistory({
+      timestamp: startedAt,
+      success: result.success,
+      message: result.message,
+      operation: "push",
+      scheduled: true,
+      output: result.output,
+    });
+    try {
+      await persistGitPushScheduleState();
+    } catch {
+      // 持久化失败不影响下一次调度
+    }
   }
   gitPushScheduleState.running = false;
   broadcastGitPushScheduleChanged();
   broadcastGitBehindChanged();
+}
+
+async function runScheduledGitPush(): Promise<void> {
+  if (gitPushScheduleState.running) return;
+  // pull 进行中时跳过本次定时,并重新排下一次
+  if (gitPullRunning) {
+    armGitPushScheduleTimer();
+    return;
+  }
+  await executeScheduledGitPushOnce();
   armGitPushScheduleTimer();
+}
+
+function onSourceMachineLockOrSuspend(): void {
+  if (gitPushScheduleState.pushingOnLock) return;
+  gitPushScheduleState.pushingOnLock = true;
+  // 忙则跳过本轮，不排队；下次锁屏/休眠再试
+  void executeScheduledGitPushOnce({ skipCleanNoopHistory: true });
+}
+
+function onSourceMachineUnlockOrResume(): void {
+  gitPushScheduleState.pushingOnLock = false;
+}
+
+function clearSourceMachineAutoPushListeners(): void {
+  if (!gitPushScheduleState.sourceAutoPushListening) return;
+  powerMonitor.removeListener("lock-screen", onSourceMachineLockOrSuspend);
+  powerMonitor.removeListener("suspend", onSourceMachineLockOrSuspend);
+  powerMonitor.removeListener("unlock-screen", onSourceMachineUnlockOrResume);
+  powerMonitor.removeListener("resume", onSourceMachineUnlockOrResume);
+  gitPushScheduleState.sourceAutoPushListening = false;
+  gitPushScheduleState.pushingOnLock = false;
 }
 
 /** Windows 计划关机：shutdown /s /t <seconds>；期间可用 shutdown /a 取消。 */
@@ -5955,6 +6001,20 @@ const codeSyncState: {
   reconnectTimer: null,
 };
 
+/** 按 CodeSync 角色启停源代码机锁屏/休眠自动 git push（与每日定时并存）。 */
+function syncSourceMachineAutoPushListeners(): void {
+  if (codeSyncState.config.role !== "source") {
+    clearSourceMachineAutoPushListeners();
+    return;
+  }
+  if (gitPushScheduleState.sourceAutoPushListening) return;
+  powerMonitor.on("lock-screen", onSourceMachineLockOrSuspend);
+  powerMonitor.on("suspend", onSourceMachineLockOrSuspend);
+  powerMonitor.on("unlock-screen", onSourceMachineUnlockOrResume);
+  powerMonitor.on("resume", onSourceMachineUnlockOrResume);
+  gitPushScheduleState.sourceAutoPushListening = true;
+}
+
 let codeSyncLocalTriggerServer: Server | null = null;
 const CODE_SYNC_LOCAL_TRIGGER_PORT = Number(process.env.CODE_SYNC_LOCAL_TRIGGER_PORT || 8793);
 
@@ -6010,6 +6070,7 @@ async function loadCodeSyncConfig(): Promise<void> {
     // 首次运行或配置损坏时使用默认值。
   }
   await loadCodeSyncHistory();
+  syncSourceMachineAutoPushListeners();
 }
 
 type CodeSyncHistoryFile = { path: string; action: CodeSyncHistoryFileAction };
@@ -7060,6 +7121,7 @@ async function setCodeSyncConfig(patch: unknown): Promise<CodeSyncStatus> {
   await persistCodeSyncConfig();
   await persistCodeSyncServerConfig();
   startCodeSyncWatcher();
+  syncSourceMachineAutoPushListeners();
   broadcastCodeSyncChanged();
   return buildCodeSyncStatus();
 }

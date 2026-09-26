@@ -121,6 +121,11 @@ export default function CodeSyncHeaderButton() {
         <div className="code-sync-header-popover" role="dialog" aria-label="代码同步设置">
           <strong>代码自动同步</strong>
           <div className="code-sync-header-role">当前角色：{cfg.role === "source" ? "源代码机（上传）" : "拷贝机（下载）"}</div>
+          {cfg.role === "source" ? (
+            <div className="code-sync-header-status">
+              源代码机：关屏幕/锁屏时自动 git push（工作区有改动时才会提交推送）
+            </div>
+          ) : null}
           <label>本机目录<input value={cfg.localPath} placeholder="例如 E:\\code\\code" onChange={(e) => void update({ localPath: e.target.value })} /></label>
           <label>同步 API 地址<input value={cfg.peerUrl} placeholder="留空自动获取；或填 https://域名" onChange={(e) => void update({ peerUrl: e.target.value })} /></label>
           <div className="code-sync-header-actions">
