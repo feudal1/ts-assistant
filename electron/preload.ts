@@ -315,6 +315,7 @@ const api: ElectronApi = {
   toggleTaskbarMute: () => ipcRenderer.invoke("desktop-shell:volume-mute"),
   toggleOpenWindow: (hwnd) => ipcRenderer.invoke("desktop-shell:toggle-window", hwnd),
   toggleTouchKeyboard: () => ipcRenderer.invoke("desktop-shell:toggle-keyboard"),
+  openTaskManager: () => ipcRenderer.invoke("desktop-shell:open-task-manager"),
   openWindowsSearch: () => ipcRenderer.invoke("desktop-shell:open-search"),
   quitDesktopApp: () => ipcRenderer.invoke("desktop-shell:quit"),
   confirmPushThenShutdown: () =>

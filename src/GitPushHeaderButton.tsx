@@ -104,15 +104,12 @@ export default function GitPushHeaderButton() {
   const [now, setNow] = useState<number>(Date.now());
   const [toast, setToast] = useState<ToastDetail | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
-  const [shutdownArmed, setShutdownArmed] = useState(false);
   const [copiedHistoryKey, setCopiedHistoryKey] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const mainBtnRef = useRef<HTMLButtonElement | null>(null);
   const arrowBtnRef = useRef<HTMLButtonElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const runningWatchRef = useRef<boolean>(false);
-  // push 后关机：完成 toast 由点击回调直接负责，状态事件在时间窗内不再重复弹
-  const pendingPushToastUntilRef = useRef<number>(0);
 
   // 拉取状态 + 订阅变化
   useEffect(() => {
@@ -157,7 +154,6 @@ export default function GitPushHeaderButton() {
     if (wasRunning && !nowRunning) {
       const last = status.history[0];
       if (!last || last.scheduled || last.operation === "pull") return;
-      if (Date.now() < pendingPushToastUntilRef.current) return;
       if (last.success) {
         emitToast("success", `git push 已完成 · ${last.message}`);
       } else {
@@ -207,57 +203,6 @@ export default function GitPushHeaderButton() {
       setBusy(false);
     }
   }, [status.running, busy, commitMessage]);
-
-  // push 后关机：确认 → push，成功后主进程计划 60 秒关机；期间可取消
-  const triggerPushThenShutdown = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.triggerGitPushNow) return;
-    if (status.running || busy) return;
-    const msg = commitMessage.trim() || "a";
-    const confirmed = window.confirm(
-      `执行 git add / commit -m "${msg}" / push，成功后 60 秒关闭电脑（push 失败则不关机）。\n确认继续？`,
-    );
-    if (!confirmed) return;
-    setBusy(true);
-    emitToast("success", `正在执行 git push（commit: ${msg}），成功后将关机…`);
-    try {
-      const result = await api.triggerGitPushNow(msg, { shutdownAfter: true });
-      pendingPushToastUntilRef.current = Date.now() + 3000;
-      if (result.success) {
-        setShutdownArmed(true);
-        emitToast("success", `git push 已完成 · ${result.message}`);
-      } else {
-        emitToast("error", `git push 失败，未关机：${result.message || "未知错误"}`);
-      }
-    } catch (e) {
-      pendingPushToastUntilRef.current = Date.now() + 3000;
-      emitToast("error", e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [status.running, busy, commitMessage]);
-
-  const cancelShutdown = useCallback(async () => {
-    const api = getElectronApi();
-    setShutdownArmed(false);
-    try {
-      const result = await api?.cancelSystemShutdown?.();
-      emitToast(
-        result?.success ? "success" : "error",
-        result?.success ? "已取消关机" : `取消关机失败：${result?.message || "未知错误"}`,
-      );
-    } catch (e) {
-      emitToast("error", e instanceof Error ? e.message : String(e));
-    }
-  }, []);
-
-  // 计划关机 60 秒：超时（机器未关成 / 已手动 shutdown /a）后自动收起提示条
-  useEffect(() => {
-    if (!shutdownArmed) return;
-    const t = setTimeout(() => setShutdownArmed(false), 75_000);
-    return () => clearTimeout(t);
-  }, [shutdownArmed]);
-
 
   const setConfig = useCallback(
     async (patch: Partial<GitPushScheduleConfig>) => {
@@ -319,40 +264,6 @@ export default function GitPushHeaderButton() {
         >
           <span className="git-push-header-dot" aria-hidden />
           <span>{mainButtonLabel(status)}</span>
-        </button>
-        <button
-          type="button"
-          className="git-push-header-shutdown"
-          disabled={disabled}
-          title="push 后关机：git add / commit / push，成功后 60 秒关闭电脑（push 失败则不关机，关机前可取消）"
-          onClick={(e) => {
-            e.stopPropagation();
-            void triggerPushThenShutdown();
-          }}
-        >
-          <svg
-            viewBox="0 0 12 12"
-            width="9"
-            height="9"
-            aria-hidden
-            focusable="false"
-          >
-            <path
-              d="M6 1.1 V4.6"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-            <path
-              d="M3.6 3.1 A3.9 3.9 0 1 0 8.4 3.1"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
-          <span>push关机</span>
         </button>
         <button
           ref={arrowBtnRef}
@@ -565,21 +476,7 @@ export default function GitPushHeaderButton() {
         </div>
       ) : null}
 
-      {shutdownArmed ? (
-        <div
-          className="git-push-header-toast git-push-header-toast--warn"
-          role="alert"
-        >
-          <span>git push 已完成，电脑将在 1 分钟内关机</span>
-          <button
-            type="button"
-            className="git-push-header-toast-action"
-            onClick={() => void cancelShutdown()}
-          >
-            取消关机
-          </button>
-        </div>
-      ) : toast ? (
+      {toast ? (
         <div
           className={
             "git-push-header-toast " +

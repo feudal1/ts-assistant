@@ -50,14 +50,6 @@ html.desktop-taskbar-root #root {
   background: #2064d6;
 }
 
-.desktop-taskbar-btn--danger {
-  background: #8d2f2f;
-}
-
-.desktop-taskbar-btn--danger:hover:not(:disabled) {
-  background: #a33838;
-}
-
 .desktop-taskbar-windows {
   display: flex;
   align-items: center;

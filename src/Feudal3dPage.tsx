@@ -12,6 +12,7 @@ import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feud
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
+import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import Feudal3dAssembly, { type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, capturePageScreenshot, setAgentPageState, type Feudal3dView } from "./agentPageApi";
@@ -859,7 +860,7 @@ export default function Feudal3dPage() {
   };
 
   return (
-    <div style={pageStyle}>
+    <div className="feudal3d-page" style={pageStyle}>
       {assemblyOpen && (
         <Feudal3dAssembly
           captureOnOpen={captureAssembly}
@@ -963,6 +964,7 @@ export default function Feudal3dPage() {
             >
               截图
             </button>
+            <Feudal3dRegionScreenshot />
             <button
               type="button"
               style={miniBtnStyle}

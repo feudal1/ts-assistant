@@ -1099,6 +1099,8 @@ export interface ElectronApi {
   toggleOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
   /** 唤起或收起 Windows 触摸键盘 */
   toggleTouchKeyboard: () => Promise<ShellRunResult>;
+  /** 打开 Windows 任务管理器 */
+  openTaskManager: () => Promise<ShellRunResult>;
   /** 打开 Windows 搜索（与任务栏搜索按钮相同） */
   openWindowsSearch: () => Promise<ShellRunResult>;
   /** 退出应用；退出前恢复 Windows 任务栏 */

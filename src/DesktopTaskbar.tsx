@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi } from "./electronApi";
 import type {
-  DesktopShellState,
-  GitPushScheduleStatus,
   TaskbarBattery,
   TaskbarOpenWindow,
   TaskbarPinnedShortcut,
@@ -78,14 +76,7 @@ function formatClock(now: number): { time: string; date: string } {
 
 function TaskbarChrome() {
   const [now, setNow] = useState(() => Date.now());
-  const [shell, setShell] = useState<DesktopShellState>({
-    nativeTaskbarHidden: true,
-    platformSupported: true,
-  });
-  const [running, setRunning] = useState(false);
-  const [shutdownArmed, setShutdownArmed] = useState(false);
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
   const [shortcuts, setShortcuts] = useState<TaskbarPinnedShortcut[]>([]);
   const [openWindows, setOpenWindows] = useState<TaskbarOpenWindow[]>([]);
   const [trayIcons, setTrayIcons] = useState<TaskbarTrayIcon[]>([]);
@@ -227,92 +218,8 @@ function TaskbarChrome() {
       .catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    const api = getElectronApi();
-    if (!api) return;
-    void api.getDesktopShellState?.().then((state) => {
-      if (state) setShell(state);
-    });
-    const offShell = api.onDesktopShellChanged?.((state) => setShell(state));
-    const offGit = api.onGitPushScheduleChanged?.((status: GitPushScheduleStatus) => {
-      setRunning(status.running);
-    });
-    void api.getGitPushScheduleStatus?.().then((status) => {
-      if (status) setRunning(status.running);
-    });
-    return () => {
-      offShell?.();
-      offGit?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!shutdownArmed) return;
-    const timer = window.setTimeout(() => setShutdownArmed(false), 75_000);
-    return () => window.clearTimeout(timer);
-  }, [shutdownArmed]);
-
   const toggleMenu = useCallback(() => {
     void getElectronApi()?.togglePageMenu?.();
-  }, []);
-
-  const toggleTaskbar = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.setNativeTaskbarHidden) return;
-    setBusy(true);
-    try {
-      const result = await api.setNativeTaskbarHidden(!shell.nativeTaskbarHidden);
-      setNotice(result.message);
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [shell.nativeTaskbarHidden]);
-
-  const pushNow = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.triggerGitPushNow || running || busy) return;
-    setBusy(true);
-    setNotice("正在 git push…");
-    try {
-      const result = await api.triggerGitPushNow();
-      setNotice(result.success ? "gitpush成功" : "gitpush失败");
-    } catch {
-      setNotice("gitpush失败");
-    } finally {
-      setBusy(false);
-    }
-  }, [running, busy]);
-
-  const pushShutdown = useCallback(async () => {
-    const api = getElectronApi();
-    if (!api?.confirmPushThenShutdown || running || busy) return;
-    setBusy(true);
-    try {
-      const result = await api.confirmPushThenShutdown();
-      if (result.message === "已取消") {
-        setNotice("");
-        return;
-      }
-      setNotice(result.success ? "gitpush成功" : "gitpush失败");
-      if (result.success) setShutdownArmed(true);
-    } catch {
-      setNotice("gitpush失败");
-    } finally {
-      setBusy(false);
-    }
-  }, [running, busy]);
-
-  const cancelShutdown = useCallback(async () => {
-    const api = getElectronApi();
-    setShutdownArmed(false);
-    try {
-      const result = await api?.cancelSystemShutdown?.();
-      setNotice(result?.success ? "已取消关机" : result?.message || "取消关机失败");
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : String(e));
-    }
   }, []);
 
   const quit = useCallback(() => {
@@ -352,6 +259,17 @@ function TaskbarChrome() {
       });
   }, []);
 
+  const openTaskManager = useCallback(() => {
+    void getElectronApi()
+      ?.openTaskManager?.()
+      .then((result) => {
+        if (result && !result.success) setNotice(result.message || "打不开任务管理器");
+      })
+      .catch((e: unknown) => {
+        setNotice(e instanceof Error ? e.message : String(e));
+      });
+  }, []);
+
   const toggleKeyboard = useCallback(() => {
     void getElectronApi()
       ?.toggleTouchKeyboard?.()
@@ -363,7 +281,6 @@ function TaskbarChrome() {
       });
   }, []);
 
-  const disabled = busy || running;
   const clock = formatClock(now);
 
   return (
@@ -409,41 +326,8 @@ function TaskbarChrome() {
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}
       </p>
-      <button
-        type="button"
-        className="desktop-taskbar-btn"
-        disabled={disabled}
-        title="立刻 git add / commit / push"
-        onClick={() => void pushNow()}
-      >
-        {running ? "push 中…" : "git push"}
-      </button>
-      <button
-        type="button"
-        className="desktop-taskbar-btn desktop-taskbar-btn--danger"
-        disabled={disabled}
-        title="git push 成功后 60 秒关机；失败不关机"
-        onClick={() => void pushShutdown()}
-      >
-        push关机
-      </button>
-      {shutdownArmed ? (
-        <button type="button" className="desktop-taskbar-btn" onClick={() => void cancelShutdown()}>
-          取消关机
-        </button>
-      ) : null}
-      <button
-        type="button"
-        className="desktop-taskbar-btn"
-        disabled={busy || !shell.platformSupported}
-        title={
-          shell.nativeTaskbarHidden
-            ? "恢复 Windows 任务栏。退出本应用时也会自动恢复"
-            : "隐藏 Windows 任务栏，只留这条底栏"
-        }
-        onClick={() => void toggleTaskbar()}
-      >
-        {shell.nativeTaskbarHidden ? "恢复任务栏" : "隐藏任务栏"}
+      <button type="button" className="desktop-taskbar-btn" title="打开任务管理器" onClick={openTaskManager}>
+        任务管理器
       </button>
       <button type="button" className="desktop-taskbar-btn" title="退出助手并恢复 Windows 任务栏" onClick={quit}>
         退出

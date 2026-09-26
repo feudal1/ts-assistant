@@ -242,33 +242,6 @@ body {
   display: inline-block;
 }
 
-/* push 后关机：拆分按钮中间段（⏻ push关机），悬停红色警示 */
-.git-push-header-shutdown {
-  background: transparent;
-  border: 0;
-  border-left: 1px solid #e5e6eb;
-  padding: 2px 7px;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  color: #4e5969;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-.git-push-header-split:not(.git-push-header-split--disabled) .git-push-header-shutdown:hover {
-  background: #ffece8;
-  color: #f53f3f;
-}
-.git-push-header-shutdown:disabled {
-  cursor: progress;
-  color: #c9cdd4;
-}
-.git-push-header-shutdown svg {
-  width: 9px;
-  height: 9px;
-}
 .git-push-header-split--active .git-push-header-dot {
   background: #1664ff;
   box-shadow: 0 0 0 2px rgba(22, 100, 255, 0.22);
@@ -8919,5 +8892,17 @@ html {
   .arxiv-reader-article {
     flex: none;
     overflow: visible;
+  }
+}
+
+/* Feudal3D：粗指针设备使用适合手指的控件命中高度。 */
+@media (pointer: coarse) {
+  .feudal3d-page button {
+    min-height: 40px;
+  }
+
+  .feudal3d-page input:not([type="range"]),
+  .feudal3d-page select {
+    min-height: 40px;
   }
 }

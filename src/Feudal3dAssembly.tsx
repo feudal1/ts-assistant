@@ -13,6 +13,8 @@ import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { getElectronApi } from "./electronApi";
 import { getFeudal3dProjectFilePath, noteFeudal3dFileStat, readFeudal3dProjectText, rememberFeudal3dProjectFileFromInput, setFeudal3dProjectFilePath, writeFeudal3dProjectJson } from "./feudal3dProjectFile";
 import Feudal3dRecentProjectsDialog from "./Feudal3dRecentProjectsDialog";
+import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
+import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { getInstanceId } from "./instanceScope";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 
@@ -69,6 +71,107 @@ function uniqueOrdinaryPath(name: string, parts: Record<string, PartRow>, config
   return path;
 }
 
+type DistanceMesh = { vertices: number[][]; triangles: [number, number, number][]; edges: [number, number][]; triangleBounds: [number, number, number, number, number, number][]; edgeBounds: [number, number, number, number, number, number][] };
+
+function distanceMeshOf(meshes: THREE.Mesh[]): DistanceMesh {
+  const vertices: number[][] = [], triangles: [number, number, number][] = [], edges: [number, number][] = [];
+  const vertexIds = new Map<string, number>(), edgeIds = new Set<string>(), point = new THREE.Vector3();
+  const getVertex = (mesh: THREE.Mesh, index: number) => {
+    point.fromBufferAttribute(mesh.geometry.getAttribute("position"), index).applyMatrix4(mesh.matrixWorld);
+    const x = point.x, y = point.y, z = point.z, key = `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`;
+    let id = vertexIds.get(key);
+    if (id == null) { id = vertices.length; vertexIds.set(key, id); vertices.push([x, y, z]); }
+    return id;
+  };
+  for (const mesh of meshes) {
+    const position = mesh.geometry.getAttribute("position"), index = mesh.geometry.index;
+    const count = index ? index.count : position.count;
+    for (let i = 0; i + 2 < count; i += 3) {
+      const a = getVertex(mesh, index ? index.getX(i) : i), b = getVertex(mesh, index ? index.getX(i + 1) : i + 1), c = getVertex(mesh, index ? index.getX(i + 2) : i + 2);
+      triangles.push([a, b, c]);
+      for (const [u, v] of [[a, b], [b, c], [c, a]] as [number, number][]) {
+        const lo = Math.min(u, v), hi = Math.max(u, v), key = `${lo}:${hi}`;
+        if (!edgeIds.has(key)) { edgeIds.add(key); edges.push([lo, hi]); }
+      }
+    }
+  }
+  const bounds = (ids: number[]) => {
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const id of ids) { const v = vertices[id]; minX = Math.min(minX, v[0]); minY = Math.min(minY, v[1]); minZ = Math.min(minZ, v[2]); maxX = Math.max(maxX, v[0]); maxY = Math.max(maxY, v[1]); maxZ = Math.max(maxZ, v[2]); }
+    return [minX, minY, minZ, maxX, maxY, maxZ] as [number, number, number, number, number, number];
+  };
+  return { vertices, triangles, edges, triangleBounds: triangles.map(t => bounds(t)), edgeBounds: edges.map(e => bounds(e)) };
+}
+
+function nearestMeshDistanceMm(a: DistanceMesh, b: DistanceMesh): number {
+  let best = Infinity;
+  const pointBoxDistanceSq = (p: number[], box: number[]) => {
+    const dx = Math.max(box[0] - p[0], 0, p[0] - box[3]), dy = Math.max(box[1] - p[1], 0, p[1] - box[4]), dz = Math.max(box[2] - p[2], 0, p[2] - box[5]);
+    return dx * dx + dy * dy + dz * dz;
+  };
+  const boxDistanceSq = (a: number[], b: number[]) => {
+    const dx = Math.max(a[0] - b[3], b[0] - a[3], 0), dy = Math.max(a[1] - b[4], b[1] - a[4], 0), dz = Math.max(a[2] - b[5], b[2] - a[5], 0);
+    return dx * dx + dy * dy + dz * dz;
+  };
+  const pointTriangle = (p: number[], a: number[], b: number[], c: number[]) => {
+    const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2], acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
+    const apx = p[0] - a[0], apy = p[1] - a[1], apz = p[2] - a[2];
+    const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+    let qx: number, qy: number, qz: number;
+    if (d1 <= 0 && d2 <= 0) { qx = a[0]; qy = a[1]; qz = a[2]; }
+    else {
+      const bpx = p[0] - b[0], bpy = p[1] - b[1], bpz = p[2] - b[2], d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+      if (d3 >= 0 && d4 <= d3) { qx = b[0]; qy = b[1]; qz = b[2]; }
+      else {
+        const vc = d1 * d4 - d3 * d2;
+        if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); qx = a[0] + v * abx; qy = a[1] + v * aby; qz = a[2] + v * abz; }
+        else {
+          const cpx = p[0] - c[0], cpy = p[1] - c[1], cpz = p[2] - c[2], d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+          if (d6 >= 0 && d5 <= d6) { qx = c[0]; qy = c[1]; qz = c[2]; }
+          else {
+            const vb = d5 * d2 - d1 * d6;
+            if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); qx = a[0] + w * acx; qy = a[1] + w * acy; qz = a[2] + w * acz; }
+            else {
+              const va = d3 * d6 - d5 * d4;
+              if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / (d4 - d3 + d5 - d6); qx = b[0] + w * (c[0] - b[0]); qy = b[1] + w * (c[1] - b[1]); qz = b[2] + w * (c[2] - b[2]); }
+              else { const denom = 1 / (va + vb + vc), v = vb * denom, w = vc * denom; qx = a[0] + abx * v + acx * w; qy = a[1] + aby * v + acy * w; qz = a[2] + abz * v + acz * w; }
+            }
+          }
+        }
+      }
+    }
+    const dx = p[0] - qx, dy = p[1] - qy, dz = p[2] - qz;
+    return { d2: dx * dx + dy * dy + dz * dz, x: qx, y: qy, z: qz };
+  };
+  for (const [points, tris, boxes, reverse] of [[a.vertices, b.triangles, b.triangleBounds, false], [b.vertices, a.triangles, a.triangleBounds, true]] as const) {
+    for (const p of points) for (let i = 0; i < tris.length; i++) {
+      if (pointBoxDistanceSq(p, boxes[i]) >= best) continue;
+      const t = tris[i], q = pointTriangle(p, reverse ? a.vertices[t[0]] : b.vertices[t[0]], reverse ? a.vertices[t[1]] : b.vertices[t[1]], reverse ? a.vertices[t[2]] : b.vertices[t[2]]);
+      if (q.d2 < best) best = q.d2;
+    }
+  }
+  const segmentDistanceSq = (p1: number[], q1: number[], p2: number[], q2: number[]) => {
+    const d1 = [q1[0] - p1[0], q1[1] - p1[1], q1[2] - p1[2]], d2 = [q2[0] - p2[0], q2[1] - p2[1], q2[2] - p2[2]], r = [p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]];
+    const a1 = d1[0] ** 2 + d1[1] ** 2 + d1[2] ** 2, e = d2[0] ** 2 + d2[1] ** 2 + d2[2] ** 2, f = d2[0] * r[0] + d2[1] * r[1] + d2[2] * r[2];
+    let s = 0, t = 0;
+    if (a1 <= 1e-12 && e <= 1e-12) return r[0] ** 2 + r[1] ** 2 + r[2] ** 2;
+    if (a1 <= 1e-12) t = Math.max(0, Math.min(1, f / e));
+    else {
+      const c = d1[0] * r[0] + d1[1] * r[1] + d1[2] * r[2];
+      if (e <= 1e-12) s = Math.max(0, Math.min(1, -c / a1));
+      else { const b1 = d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2], denom = a1 * e - b1 * b1; s = denom ? Math.max(0, Math.min(1, (b1 * f - c * e) / denom)) : 0; t = (b1 * s + f) / e; if (t < 0) { t = 0; s = Math.max(0, Math.min(1, -c / a1)); } else if (t > 1) { t = 1; s = Math.max(0, Math.min(1, (b1 - c) / a1)); } }
+    }
+    const dx = r[0] + d1[0] * s - d2[0] * t, dy = r[1] + d1[1] * s - d2[1] * t, dz = r[2] + d1[2] * s - d2[2] * t;
+    return dx * dx + dy * dy + dz * dz;
+  };
+  for (let i = 0; i < a.edges.length; i++) for (let j = 0; j < b.edges.length; j++) {
+    if (boxDistanceSq(a.edgeBounds[i], b.edgeBounds[j]) >= best) continue;
+    const e1 = a.edges[i], e2 = b.edges[j], d2 = segmentDistanceSq(a.vertices[e1[0]], a.vertices[e1[1]], b.vertices[e2[0]], b.vertices[e2[1]]);
+    if (d2 < best) best = d2;
+  }
+  return Math.sqrt(best);
+}
+
 function addOrdinaryComponent(s: AssemblySnapshot, name: string, nativeBodies: NativeBody[]): { snapshot: AssemblySnapshot; component: Component } {
   const configuration = "默认";
   const path = uniqueOrdinaryPath(name, s.parts, configuration);
@@ -84,6 +187,38 @@ function addOrdinaryInstance(s: AssemblySnapshot, source: Component): { snapshot
   transformSI[9] = (Number(transformSI[9]) || 0) + 0.05;
   const component: Component = { ...source, id, name: id, parentId: "", fixed: false, suppressed: false, hidden: false, transformSI };
   return { snapshot: { ...s, components: [...s.components, component] }, component };
+}
+
+function buildPartArray(s: AssemblySnapshot, componentIds: string[], axis: "x" | "y" | "z", spacingMm: number, count: number, name: string): { snapshot: AssemblySnapshot; assembly: Component } {
+  const selected = s.components.filter(c => componentIds.includes(c.id) && !c.assembly);
+  if (!selected.length) throw new Error("请至少选择一个零件");
+  const components = s.components.slice();
+  const assemblyId = uniqueComponentId(name, components);
+  const assembly: Component = { id: assemblyId, parentId: "", name: assemblyId, path: `feudal3d:assembly:${assemblyId}`, configuration: "默认", assembly: true, suppressed: false, hidden: false, fixed: true, transformSI: IDENTITY_SI.slice() };
+  components.push(assembly);
+  const byId = new Map(s.components.map(c => [c.id, c]));
+  const worldOf = (c: Component, seen = new Set<string>()): THREE.Matrix4 => {
+    if (seen.has(c.id)) throw new Error("装配层级存在循环");
+    const nextSeen = new Set(seen); nextSeen.add(c.id);
+    const local = worldMatrix(c.transformSI);
+    const parent = c.parentId ? byId.get(c.parentId) : undefined;
+    return parent ? worldOf(parent, nextSeen).multiply(local) : local;
+  };
+  const offsets = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[axis];
+  const movedIds = new Set(selected.map(c => c.id));
+  const nextComponents = components.map(c => movedIds.has(c.id) ? { ...c, parentId: assemblyId, fixed: false, transformSI: matrixToTransformSI(worldOf(c)) } : c);
+  for (let instance = 1; instance < count; instance++) {
+    for (const source of selected) {
+      const world = worldOf(source);
+      world.elements[12] += offsets[0] * spacingMm * instance;
+      world.elements[13] += offsets[1] * spacingMm * instance;
+      world.elements[14] += offsets[2] * spacingMm * instance;
+      const id = uniqueComponentId(source.name.replace(/-\d+$/, "") || source.name, nextComponents);
+      nextComponents.push({ ...source, id, name: id, parentId: assemblyId, fixed: false, transformSI: matrixToTransformSI(world) });
+    }
+  }
+  const mates = s.mates.map(m => m.entities.length > 0 && m.entities.every(e => movedIds.has(e.componentId)) ? { ...m, scope: assemblyId } : m);
+  return { snapshot: { ...s, components: nextComponents, mates }, assembly };
 }
 
 const MATE_TYPE_OPTIONS: { label: string; type: string; aliases: string[] }[] = [
@@ -1372,7 +1507,7 @@ type MoveGesture = {
   accepted: THREE.Matrix4;
 };
 
-function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints, onCameraOrientation }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; facePicks?: MateFacePick[]; pickFaces?: boolean; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void }) {
+function View({ root, fit, selected, hidden, isolated, componentNames, facePicks, pickFaces, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints, onCameraOrientation }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: MateFacePick[]; pickFaces?: boolean; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
   const gestureRef = useRef<MoveGesture | null>(null);
@@ -1391,6 +1526,32 @@ function View({ root, fit, selected, hidden, isolated, facePicks, pickFaces, mov
   onMoveBlockedRef.current = onMoveBlocked;
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
+  const componentNamesRef = useRef(componentNames);
+  componentNamesRef.current = componentNames;
+  useEffect(() => registerScreenshotRegionPicker(gl.domElement, rect => {
+    const bounds = gl.domElement.getBoundingClientRect();
+    const left = Math.max(rect.x, bounds.left), top = Math.max(rect.y, bounds.top);
+    const right = Math.min(rect.x + rect.width, bounds.right), bottom = Math.min(rect.y + rect.height, bounds.bottom);
+    if (right <= left || bottom <= top) return [];
+    scene.updateMatrixWorld(true);
+    camera.updateMatrixWorld(true);
+    const raycaster = new THREE.Raycaster();
+    const nameById = new Map(componentNamesRef.current.map(c => [c.id, c.name]));
+    const found = new Set<string>();
+    const columns = Math.min(7, Math.max(1, Math.ceil((right - left) / 20)));
+    const rows = Math.min(5, Math.max(1, Math.ceil((bottom - top) / 20)));
+    for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++) {
+      const x = left + (col + 0.5) * (right - left) / columns;
+      const y = top + (row + 0.5) * (bottom - top) / rows;
+      raycaster.setFromCamera(new THREE.Vector2(((x - bounds.left) / bounds.width) * 2 - 1, -(((y - bounds.top) / bounds.height) * 2 - 1)), camera);
+      const hit = raycaster.intersectObjects(scene.children, true).find(item => {
+        const mesh = item.object as THREE.Mesh;
+        return mesh.isMesh && !mesh.userData.isCut && nameById.has(String(mesh.userData.componentId ?? ""));
+      });
+      if (hit) found.add(nameById.get(String(hit.object.userData.componentId))!);
+    }
+    return [...found];
+  }), [camera, gl, scene]);
   const onCameraOrientationRef = useRef(onCameraOrientation);
   onCameraOrientationRef.current = onCameraOrientation;
   useEffect(() => { onCameraOrientationRef.current?.(camera.quaternion.clone()); }, [camera]);
@@ -1886,6 +2047,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
   const [rebuildVersion, setRebuildVersion] = useState(0);
   const [selected, setSelected] = useState(""); const [mateId, setMateId] = useState(""); const [hidden, setHidden] = useState(new Set<string>());
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [multiSelectedIds, setMultiSelectedIds] = useState<Set<string>>(() => new Set());
+  const [measuringDistance, setMeasuringDistance] = useState(false);
   const [fit, setFit] = useState(0);
   const [mateListComponentId, setMateListComponentId] = useState(""); const [componentMateQuery, setComponentMateQuery] = useState("");
   const [selectedMateIds, setSelectedMateIds] = useState<Set<string>>(() => new Set());
@@ -1920,6 +2084,12 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const skipRebuildFor = useRef<AssemblySnapshot | null>(null);
   const [moveMode, setMoveMode] = useState(false);
   const [recentOpen, setRecentOpen] = useState(initialRecentOpen);
+  const [arrayOpen, setArrayOpen] = useState(false);
+  const [arrayPartIds, setArrayPartIds] = useState<Set<string>>(() => new Set());
+  const [arrayAxis, setArrayAxis] = useState<"x" | "y" | "z">("x");
+  const [arraySpacing, setArraySpacing] = useState("100");
+  const [arrayCount, setArrayCount] = useState("2");
+  const [arrayName, setArrayName] = useState("零件阵列");
 
   function rememberProjectPath(p: string) {
     const t = p.trim();
@@ -2175,6 +2345,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const parts = snapshot.components.filter(c => !c.assembly);
     if (parts.length < 2) { setMessage("至少需要两个零件才能新建配合"); return; }
     setMoveMode(false); // 配合选面/选件与移动拖拽冲突，先退出移动模式
+    setMultiSelectMode(false);
+    setMultiSelectedIds(new Set());
     setMateDraft({ type: "", label: "", picks: [], faces: [] });
     setMateId("");
     setSelected("");
@@ -2247,6 +2419,18 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       else if (target !== selected) setMessage(`已选中「${comp?.name ?? target}」，可使用右上角 XYZ 按钮精确平移或旋转`);
       return;
     }
+    if (multiSelectMode && !mateDraft) {
+      if (!id) return;
+      const next = new Set(multiSelectedIds);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      setMultiSelectedIds(next);
+      setSelected(next.has(id) ? id : [...next].at(-1) ?? "");
+      setMateId("");
+      setIsolated(null);
+      setMessage(next.size === 2 ? "已选中 2 个模型，可测量它们之间的最近间距" : `已选中 ${next.size} 个模型；选择两件后可测量间距`);
+      return;
+    }
+    setMultiSelectedIds(new Set());
     if (!mateDraft?.type || mateDraft.type === "swMateCOINCIDENT") {
       setSelected(id);
       if (isolated && id) setIsolated(id);
@@ -2270,6 +2454,45 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       return;
     }
     void finishCreateMate(mateDraft.picks[0], id, mateDraft);
+  }
+  async function measureSelectedDistance() {
+    if (!root || !snapshot || multiSelectedIds.size !== 2 || measuringDistance) return;
+    setMeasuringDistance(true);
+    setMessage("正在计算两个模型表面的最近间距…");
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    try {
+      root.updateWorldMatrix(true, true);
+      const ids = [...multiSelectedIds];
+      const selectedComponents = ids.map(id => snapshot.components.find(c => c.id === id)).filter((c): c is Component => !!c);
+      if (selectedComponents.length !== 2) throw new Error("所选模型已不存在，请重新选择");
+      const isAncestorOf = (ancestorId: string, component: Component) => {
+        let current: Component | undefined = component;
+        while (current) {
+          if (current.id === ancestorId) return true;
+          current = current.parentId ? snapshot.components.find(c => c.id === current!.parentId) : undefined;
+        }
+        return false;
+      };
+      if (isAncestorOf(selectedComponents[0].id, selectedComponents[1]) || isAncestorOf(selectedComponents[1].id, selectedComponents[0])) {
+        throw new Error("所选模型存在装配包含关系，请改选两个互不包含的模型");
+      }
+      const meshesFor = (component: Component) => {
+        const descendants = new Set(snapshot.components.filter(candidate => isAncestorOf(component.id, candidate)).map(c => c.id));
+        return [...descendants].flatMap(componentId => meshesOfComponent(root, componentId)).filter(mesh => {
+          const position = mesh.geometry.getAttribute("position");
+          return !!position && position.count >= 3;
+        });
+      };
+      const meshesA = meshesFor(selectedComponents[0]), meshesB = meshesFor(selectedComponents[1]);
+      if (!meshesA.length || !meshesB.length) throw new Error("所选模型没有可测量的三角网格");
+      const distanceMm = nearestMeshDistanceMm(distanceMeshOf(meshesA), distanceMeshOf(meshesB));
+      if (!Number.isFinite(distanceMm)) throw new Error("无法从当前模型网格算出间距");
+      setMessage(`「${selectedComponents[0].name}」↔「${selectedComponents[1].name}」最近间距：${distanceMm.toFixed(2)} mm`);
+    } catch (error) {
+      setMessage(`测量失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setMeasuringDistance(false);
+    }
   }
   function pickMateFace(face: MateFacePick | null, componentId: string) {
     if (!mateDraft || (mateDraft.type !== "swMateCOINCIDENT" && mateDraft.type !== "feudal3dCENTER")) {
@@ -2327,6 +2550,23 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMessage(`已在项目中插入「${component.name}」（与「${source.name}」共用同一零件）`);
     } catch (e) { setMessage(String(e)); }
   }
+  async function createArray() {
+    if (busy || !snapshot) return;
+    const spacing = Number(arraySpacing), count = Math.floor(Number(arrayCount));
+    if (!Number.isFinite(spacing) || spacing <= 0) { setMessage("阵列间距必须大于 0 mm"); return; }
+    if (!Number.isFinite(count) || count < 2 || count > 200) { setMessage("阵列数量请设为 2 到 200"); return; }
+    const name = arrayName.trim() || "零件阵列";
+    try {
+      const { snapshot: next, assembly } = buildPartArray(snapshot, [...arrayPartIds], arrayAxis, spacing, count, name);
+      await accept(next, { selectedId: assembly.id });
+      // Creating children changes the scene hierarchy and adds instances, so rebuild it now.
+      skipRebuildFor.current = null;
+      setRebuildVersion(v => v + 1);
+      setCollapsed(old => { const n = new Set(old); n.delete(assembly.id); return n; });
+      setArrayOpen(false);
+      setMessage(`已创建「${assembly.name}」，包含 ${arrayPartIds.size} 个零件 × ${count} 个阵列位置`);
+    } catch (e) { setMessage(String(e)); }
+  }
   async function deleteSelectedMate(id = mateId) {
     if (busy || !snapshot || !id) return;
     const mate = snapshot.mates.find(m => m.id === id);
@@ -2367,18 +2607,40 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }
   async function deleteSelected() {
     if (busy || !snapshot) return;
-    const comp = snapshot.components.find(c => c.id === selected);
-    if (!comp) return;
-    const r = removeComponentTree(snapshot, comp.id);
-    const shared = snapshot.components.filter(c => !r.removedIds.includes(c.id) && !c.assembly && docKeyOf(c) === docKeyOf(comp)).length;
-    const lines = [`删除「${comp.name}」？`];
-    if (r.removedIds.length > 1) lines.push(`其下 ${r.removedIds.length - 1} 个子组件将一并删除。`);
-    if (!comp.assembly) lines.push(shared > 0 ? `还有 ${shared} 个实例共用该零件，零件数据保留。` : "这是该零件的唯一实例，零件数据将一并删除。");
-    if (r.removedMates) lines.push(`相关配合 ${r.removedMates} 条将一并移除。`);
+    const requestedIds = multiSelectedIds.size > 1 ? [...multiSelectedIds] : selected ? [selected] : [];
+    const targets = requestedIds.map(id => snapshot.components.find(c => c.id === id)).filter((c): c is Component => !!c);
+    if (!targets.length) return;
+    const targetIds = new Set(targets.map(c => c.id));
+    const isNestedUnderAnotherTarget = (component: Component) => {
+      let parentId = component.parentId;
+      while (parentId) {
+        if (targetIds.has(parentId)) return true;
+        parentId = snapshot.components.find(c => c.id === parentId)?.parentId ?? "";
+      }
+      return false;
+    };
+    const roots = targets.filter(c => !isNestedUnderAnotherTarget(c));
+    let next = snapshot;
+    const removedIds = new Set<string>(), orphanPartKeys = new Set<string>();
+    let removedMates = 0;
+    for (const target of roots) {
+      const result = removeComponentTree(next, target.id);
+      next = result.snapshot;
+      result.removedIds.forEach(id => removedIds.add(id));
+      result.orphanPartKeys.forEach(key => orphanPartKeys.add(key));
+      removedMates += result.removedMates;
+    }
+    const names = roots.slice(0, 4).map(c => `「${c.name}」`).join("、");
+    const more = roots.length > 4 ? ` 等 ${roots.length} 个模型` : "";
+    const lines = [roots.length > 1 ? `删除选中的 ${roots.length} 个模型：${names}${more}？` : `删除「${roots[0].name}」？`];
+    if (removedIds.size > roots.length) lines.push(`其中 ${removedIds.size - roots.length} 个子组件将一并删除。`);
+    if (orphanPartKeys.size) lines.push(`${orphanPartKeys.size} 个已无实例引用的零件数据将一并删除。`);
+    if (removedMates) lines.push(`相关配合 ${removedMates} 条将一并移除。`);
     if (!window.confirm(lines.join("\n"))) return;
     try {
-      await accept(r.snapshot);
-      setMessage(`已删除「${comp.name}」${r.removedIds.length > 1 ? `及其 ${r.removedIds.length - 1} 个子组件` : ""}${r.orphanPartKeys.length ? `，${r.orphanPartKeys.length} 个无实例引用的零件数据已清除` : ""}`);
+      await accept(next);
+      setMultiSelectedIds(new Set());
+      setMessage(roots.length > 1 ? `已删除 ${roots.length} 个所选模型及其子组件，清除 ${orphanPartKeys.size} 个无引用零件数据和 ${removedMates} 条相关配合` : `已删除「${roots[0].name}」${removedIds.size > 1 ? `及其 ${removedIds.size - 1} 个子组件` : ""}${orphanPartKeys.size ? `，${orphanPartKeys.size} 个无实例引用的零件数据已清除` : ""}`);
     } catch (e) { setMessage(String(e)); }
   }
   /** 选中组件改固定或浮动。固定只钉在所属装配内；上级子装配仍可整组被配合或拖动带走。 */
@@ -2399,14 +2661,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setSelected(parent?.id ?? "");
     if (isolated) setIsolated(parent ? parent.id : null);
   }
-  // Delete 只删选中组件。配合记录已在项目里，不随 Delete 键清除（输入框内除外）
+  // Delete 删除单选或多选的组件。配合记录按组件引用清除（输入框内除外）
   useEffect(() => {
     if (!snapshot || busy) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Delete" || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (!selected) return;
+      if (!selected && !multiSelectedIds.size) return;
       e.preventDefault();
       void deleteSelected();
     };
@@ -2684,7 +2946,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     ? [...new Set(shownMateFocus.map(p => p.componentId).filter(Boolean))]
     : mateDraft
       ? [...mateDraft.picks, selected].filter(Boolean)
-      : moveTargetId ? [moveTargetId] : selected ? [selected] : [];
+      : moveTargetId ? [moveTargetId] : multiSelectedIds.size ? [...multiSelectedIds] : selected ? [selected] : [];
   // The selected component's own subassembly scope contains its internal mates.
   // Show only mates in its parent scope, so a selected subassembly lists its
   // external connections while hiding mates between its child components.
@@ -2729,7 +2991,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const canFold = c.assembly && (children.get(c.id)?.length ?? 0) > 0;
     const folded = canFold && collapsed.has(c.id);
     return <div key={c.id}>
-    <div data-tree-id={c.id} style={{ ...(selected === c.id ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} onClick={() => pickComponent(c.id)}>
+    <div data-tree-id={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} onClick={() => pickComponent(c.id)}>
       {canFold ? (
         <button
           type="button"
@@ -2754,10 +3016,40 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
-      {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} facePicks={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} moveMode={moveMode && !mateDraft && !busy} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} />}
+      {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} moveMode={moveMode && !mateDraft && !busy} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} />}
     </Canvas>
     <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); await accept(validate(JSON.parse(await f.text()))); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
     {recentOpen ? <Feudal3dRecentProjectsDialog busy={busy} onClose={() => setRecentOpen(false)} onOpen={(p) => { void openProjectAt(p); }} /> : null}
+    {arrayOpen ? <div style={{ position: "absolute", inset: 0, zIndex: 100, background: "#0f172a66", display: "grid", placeItems: "center", padding: 16 }}>
+      <div style={{ ...cardStyle, width: 390, maxWidth: "100%", maxHeight: "90%", overflow: "auto", padding: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 15 }}>
+          零件阵列 <span style={{ flex: 1 }} /><button type="button" style={compactBtn} onClick={() => setArrayOpen(false)}>关闭</button>
+        </div>
+        <div style={{ color: "#64748b", fontSize: 12, margin: "6px 0" }}>多选零件后生成阵列，原件和副本会归入同一个子装配体。</div>
+        <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+          <button type="button" style={compactBtn} onClick={() => setArrayPartIds(new Set(snapshot?.components.filter(c => !c.assembly).map(c => c.id) ?? []))}>全选零件</button>
+          <button type="button" style={compactBtn} onClick={() => setArrayPartIds(new Set())}>清空</button>
+          <span style={{ alignSelf: "center", color: "#64748b", fontSize: 11 }}>已选 {arrayPartIds.size}</span>
+        </div>
+        <div style={{ border: "1px solid #d6dde7", borderRadius: 7, maxHeight: 220, overflow: "auto", padding: "3px 6px" }}>
+          {(snapshot?.components.filter(c => !c.assembly) ?? []).map(c => <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 7, padding: "4px 2px", fontSize: 12, cursor: "pointer" }}>
+            <input type="checkbox" checked={arrayPartIds.has(c.id)} onChange={e => setArrayPartIds(old => { const next = new Set(old); e.target.checked ? next.add(c.id) : next.delete(c.id); return next; })} />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+            <span style={{ marginLeft: "auto", color: "#94a3b8", fontSize: 10 }}>{c.parentId ? "子装配内" : "顶层"}</span>
+          </label>)}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10, fontSize: 12 }}>
+          <label>阵列方向<select value={arrayAxis} onChange={e => setArrayAxis(e.target.value as "x" | "y" | "z")} style={{ display: "block", width: "100%", marginTop: 3, padding: 5 }}><option value="x">X 方向</option><option value="y">Y 方向</option><option value="z">Z 方向</option></select></label>
+          <label>间距 mm<input type="number" min="0.001" step="1" value={arraySpacing} onChange={e => setArraySpacing(e.target.value)} style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 3, padding: 5 }} /></label>
+          <label>阵列数量（含原件）<input type="number" min="2" max="200" step="1" value={arrayCount} onChange={e => setArrayCount(e.target.value)} style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 3, padding: 5 }} /></label>
+          <label>装配体名称<input value={arrayName} onChange={e => setArrayName(e.target.value)} style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 3, padding: 5 }} /></label>
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 12 }}>
+          <button type="button" style={compactBtn} onClick={() => setArrayOpen(false)}>取消</button>
+          <button type="button" style={compactPrimaryBtn} disabled={busy || !arrayPartIds.size} onClick={() => { void createArray(); }}>创建阵列装配体</button>
+        </div>
+      </div>
+    </div> : null}
     <div style={hintChipStyle}>
       <div style={cardStyle}>
         <div style={titleStyle}>
@@ -2776,8 +3068,16 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <button type="button" style={miniBtnStyle} disabled={busy || !history.length} title="撤销最近一次项目更改（读取 SW / 打开 / 新建 / 插入 / 删除），可连续还原，Ctrl+Z" onClick={() => { void undoStep(); }}>还原上一步</button>
           <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => { void createOrdinary(); }}>新建普通模型</button>
           <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} onClick={() => { void insertOrdinary(); }}>插入普通模型</button>
+          <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} title="多选零件并按方向、间距和数量创建阵列子装配体" onClick={() => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(true); }}>零件阵列</button>
+          <button type="button" style={multiSelectMode ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !hasParts || !!mateDraft || moveMode} title={multiSelectMode ? "结束多选；当前选择保留用于测量" : "开启后可在模型或装配树中逐个选择模型，再点一次取消选择"} onClick={() => { if (multiSelectMode) setMultiSelectMode(false); else { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMultiSelectMode(true); setMessage("多选模式已开启，请在模型或装配树中选择两件模型"); } }}>{multiSelectMode ? "完成多选" : "多选模型"}</button>
+          <button type="button" style={miniBtnStyle} disabled={busy || measuringDistance || multiSelectedIds.size !== 2 || !root} title="测量所选两件模型三角网格表面之间的最近距离" onClick={() => { void measureSelectedDistance(); }}>{measuringDistance ? "测量中…" : "测量间距"}</button>
+          {multiSelectedIds.size > 0 ? <>
+            <span style={{ fontSize: 11, color: "#475569" }}>已选 {multiSelectedIds.size} 件</span>
+            <button type="button" style={compactBtn} disabled={busy} onClick={() => { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMessage("已清空多选"); }}>清空多选</button>
+          </> : null}
           <button type="button" style={mateDraft ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !hasParts} title={mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合"} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消新建配合" : "新建配合"}</button>
           <button type="button" style={miniBtnStyle} onClick={() => setFit(f => f + 1)}>适应窗口</button>
+          <Feudal3dRegionScreenshot />
           <button type="button" style={miniBtnStyle} title={persp ? "当前透视投影，点击切换正交" : "当前正交投影，点击切换透视"} onClick={() => setPersp(p => !p)}>{persp ? "透视" : "正交"}</button>
         </div>
         {message ? <div style={{ ...msgStyle, marginTop: 6 }}>{message}</div> : null}
@@ -2909,8 +3209,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           {fitted?.sheet ? <button type="button" style={compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], sheet: fitted.sheet, partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>钣金编辑</button> : null}
           {fitted?.nativeBodies ? <button type="button" style={fitted?.sheet ? compactBtn : compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], nativeBodies: fitted.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>去建模编辑</button> : null}
           {fitted && !fitted.nativeBodies && !fitted.sheet ? <button type="button" style={compactBtn} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}
-          <button type="button" style={compactDangerBtn} title="从项目中删除该组件；子装配连子件、相关配合一并移除（也可按 Delete 键）" onClick={() => { void deleteSelected(); }}>{component.assembly ? "删除子装配" : "删除零件"}</button>
-          <button type="button" style={compactBtn} onClick={() => { setSelected(""); setIsolated(null); }}>取消选择</button>
+          <button type="button" style={compactDangerBtn} disabled={busy} title={multiSelectedIds.size > 1 ? `从项目中批量删除已选的 ${multiSelectedIds.size} 个模型；子装配的子件和相关配合也会一并移除（也可按 Delete 键）` : "从项目中删除该组件；子装配连子件、相关配合一并移除（也可按 Delete 键）"} onClick={() => { void deleteSelected(); }}>{multiSelectedIds.size > 1 ? `删除所选模型（${multiSelectedIds.size}）` : component.assembly ? "删除子装配" : "删除零件"}</button>
+          <button type="button" style={compactBtn} onClick={() => { setSelected(""); setMultiSelectedIds(new Set()); setIsolated(null); }}>取消选择</button>
         </div>
         <div style={{ marginTop: 6, padding: "4px 5px", borderRadius: 5, background: "#f1f5f9", fontSize: 10.5 }}>
           <div style={{ marginBottom: 3 }}>绝对位置 mm</div>

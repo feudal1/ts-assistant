@@ -2263,10 +2263,26 @@ async function launchTaskbarShortcut(lnkPath: string): Promise<ShellRunResult> {
   return { success: true, message: "已打开" };
 }
 
+/** 触摸键盘只把按键发给当前焦点窗口；栏按钮点击后焦点在栏上，弹出键盘后要把焦点还给原来的前台窗口。 */
+async function restoreForegroundForKeyboard(
+  target: { pid: number; hwnd: string; exe: string } | null,
+): Promise<void> {
+  if (!target || !/^\d+$/.test(target.hwnd)) return;
+  try {
+    const alive = await windowAliveState(target.hwnd);
+    if (alive !== "yes") return;
+    await sendWindowCommand(`act ${target.hwnd}`);
+  } catch {
+    // 还不回焦点就算了，键盘本身照常可用
+  }
+}
+
 async function toggleTouchKeyboard(): Promise<ShellRunResult> {
   if (process.platform !== "win32") {
     return { success: false, message: "只有 Windows 能唤起虚拟键盘" };
   }
+  const restoreTo = lastExternalForeground;
+  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
   const scriptPath = path.join(app.getPath("userData"), "touch-keyboard.ps1");
   const ps = [
     "$src = @'",
@@ -2299,6 +2315,7 @@ async function toggleTouchKeyboard(): Promise<ShellRunResult> {
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
       { windowsHide: true, timeout: 15000 },
     );
+    await restoreForegroundForKeyboard(restoreTo);
     return { success: true, message: "已切换虚拟键盘" };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -2306,6 +2323,7 @@ async function toggleTouchKeyboard(): Promise<ShellRunResult> {
     try {
       const child = spawn("osk.exe", [], { detached: true, stdio: "ignore", windowsHide: false });
       child.unref();
+      await restoreForegroundForKeyboard(restoreTo);
       return { success: true, message: "已打开屏幕键盘" };
     } catch (err) {
       return {
@@ -2313,6 +2331,21 @@ async function toggleTouchKeyboard(): Promise<ShellRunResult> {
         message: err instanceof Error ? err.message : message,
       };
     }
+  }
+}
+
+function openTaskManager(): ShellRunResult {
+  if (process.platform !== "win32") {
+    return { success: false, message: "只有 Windows 能打开任务管理器" };
+  }
+  const exe = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskmgr.exe");
+  if (!existsSync(exe)) return { success: false, message: "找不到任务管理器" };
+  try {
+    const child = spawn(exe, [], { detached: true, stdio: "ignore", windowsHide: false });
+    child.unref();
+    return { success: true, message: "已打开任务管理器" };
+  } catch (err) {
+    return { success: false, message: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -11794,6 +11827,8 @@ ipcMain.handle("desktop-shell:toggle-window", (_e, hwnd: unknown) =>
 );
 
 ipcMain.handle("desktop-shell:toggle-keyboard", () => toggleTouchKeyboard());
+
+ipcMain.handle("desktop-shell:open-task-manager", () => openTaskManager());
 
 ipcMain.handle("desktop-shell:open-search", () => openWindowsSearch());
 

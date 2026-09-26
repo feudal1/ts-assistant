@@ -5586,7 +5586,7 @@ export class Feudal3dEngine {
   private hitSketchVertex(e: { clientX: number; clientY: number }): number {
     const pts = this.sketchVertices();
     let best = -1;
-    let bestD = 14;
+    let bestD = window.matchMedia("(pointer: coarse)").matches ? 24 : 14;
     for (let i = 0; i < pts.length; i++) {
       const c = this.worldToClient(this.planeToWorld(pts[i]));
       const d = Math.hypot(e.clientX - c.x, e.clientY - c.y);
@@ -6093,7 +6093,7 @@ export class Feudal3dEngine {
   private hitSketchSegment(e: { clientX: number; clientY: number }): SketchSegRef | null {
     if (!this.sketch || this.prim) return null;
     let best: SketchSegRef | null = null;
-    let bestD = 14;
+    let bestD = window.matchMedia("(pointer: coarse)").matches ? 24 : 14;
     const chains = this.sketchPolys();
     for (let c = 0; c < chains.length; c++) {
       const pts = chains[c];

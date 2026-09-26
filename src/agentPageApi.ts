@@ -50,6 +50,8 @@ export async function capturePageScreenshot(options?: {
   type?: "image/png" | "image/jpeg";
   quality?: number;
   maxWidth?: number;
+  /** Only capture this canvas when a page contains multiple overlaid 3D views. */
+  canvas?: HTMLCanvasElement;
 }): Promise<string> {
   // 隐藏窗口可能暂停动画帧；等待有上限，随后立即渲染并拷贝 WebGL canvas。
   await new Promise<void>((resolve) => {
@@ -72,7 +74,8 @@ export async function capturePageScreenshot(options?: {
   ctx.fillStyle = getComputedStyle(document.body).backgroundColor || "#f2f4f8";
   ctx.fillRect(0, 0, out.width, out.height);
   let drawn = 0;
-  for (const canvas of document.querySelectorAll("canvas")) {
+  const canvases = options?.canvas ? [options.canvas] : document.querySelectorAll("canvas");
+  for (const canvas of canvases) {
     const box = canvas.getBoundingClientRect();
     if (box.width < 2 || box.height < 2 || box.bottom < 0 || box.right < 0 || box.top > height || box.left > width) continue;
     try {
