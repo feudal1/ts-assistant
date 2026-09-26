@@ -2402,7 +2402,7 @@ async function patchQqShortcuts(): Promise<void> {
         const args = link.args || "";
         if (args.includes("CalculateNativeWinOcclusion")) continue;
         shell.writeShortcutLink(full, "update", {
-          ...link,
+          target: link.target,
           args: `${args} ${QQ_OCCLUSION_FLAG}`.trim(),
         });
       } catch (err) {
