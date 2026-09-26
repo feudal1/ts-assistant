@@ -9,22 +9,35 @@ import {getFeudal3dProjectFilePath,writeFeudal3dProjectJson} from "./feudal3dPro
 
 import {type Feudal3dBodyPick} from "./Feudal3dBodyEditor";
 import {Feudal3dSolidClient} from "./feudal3dSolidClient";
+import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 
 export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engineMessage,tool,sprocketTeeth,moveMode}:{engineMessage:string;mode:Feudal3dMode;part:Feudal3dPartHandoff;engine:Feudal3dEngine;onClose:()=>void;tool:Feudal3dTool;sprocketTeeth:number;moveMode:boolean}){
-  const [bodies,setBodies]=useState(part.nativeBodies!),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState("在基准面或已有实体上画草图并拉伸。保存会写入当前项目，不必单独导出零件。"),[treeOpen,setTreeOpen]=useState(true),[treeTab,setTreeTab]=useState<"tree"|"code">("tree"),[selected,setSelected]=useState(""),[nameCopied,setNameCopied]=useState(false);
+  const [bodies,setBodies]=useState(part.nativeBodies!),[bodiesReady,setBodiesReady]=useState(false),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(true),[message,setMessage]=useState("正在准备零件模型…"),[treeOpen,setTreeOpen]=useState(true),[treeTab,setTreeTab]=useState<"tree"|"code">("tree"),[selected,setSelected]=useState(""),[nameCopied,setNameCopied]=useState(false);
   const history=useRef<{undo:NativeBody[][];redo:NativeBody[][]}>({undo:[],redo:[]}),client=useRef(new Feudal3dSolidClient()),lock=useRef(false),alive=useRef(true),prevCount=useRef(-1);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;client.current.dispose();engine.setNativeCommit(null);engine.hideNativeBodies();};},[engine]);
   useEffect(()=>{
     let go=true;
-    void loadCurrentProject().then((s)=>{
-      if(!go||!alive.current||!part.partKey)return;
-      const loaded=s?.parts[part.partKey]?.nativeBodies;
-      if(!loaded?.length)return;
-      setBodies(loaded.map(copyNativeBody));
+    setBodiesReady(false);setBusy(true);setMessage("正在计算零件特征并准备模型…");
+    void (async()=>{
+      let sourceBodies=part.nativeBodies??[];
+      try{
+        const s=await loadCurrentProject();
+        const loaded=part.partKey?s?.parts[part.partKey]?.nativeBodies:undefined;
+        if(loaded?.length)sourceBodies=loaded;
+      }catch{}
+      const prepared=await Promise.all(sourceBodies.map(async source=>{
+        const body=copyNativeBody(source);
+        if((body.operations?.length??0)>0&&!body.evaluated)body.evaluated=await client.current.evaluate(body);
+        return body;
+      }));
+      if(!go||!alive.current)return;
+      setBodies(prepared);setBodiesReady(true);setBusy(false);setMessage("零件模型已载入");
+    })().catch(error=>{
+      if(go&&alive.current){setBusy(false);setMessage(`零件模型计算失败：${String(error)}`);}
     });
     return()=>{go=false;};
   },[part.partKey]);
-  useEffect(()=>{engine.showNativeBodies(bodies,setPick,prevCount.current<=0);prevCount.current=bodies.length;},[bodies,engine]);
+  useEffect(()=>{if(!bodiesReady)return;engine.showNativeBodies(bodies,setPick,prevCount.current<=0);prevCount.current=bodies.length;},[bodies,bodiesReady,engine]);
   async function change(index:number,mutate:(b:NativeBody)=>void){
     if(lock.current)return;lock.current=true;setBusy(true);
     try{const next=bodies.map(copyNativeBody);mutate(next[index]);delete next[index].evaluated;if(next[index].operations?.length)next[index].evaluated=await client.current.evaluate(next[index]);const g=bodyGeometry(next[index]);g.dispose();if(!alive.current)return;history.current.undo.push(bodies);if(history.current.undo.length>10)history.current.undo.shift();history.current.redo=[];setBodies(next);setPick(null);setMessage("修改尚未保存到项目");}
@@ -77,7 +90,7 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
   const blocked=busy||mode!=="select";
   return <div style={hintChipStyle}>
     <div style={cardStyle}>
-      <div style={titleStyle}>Feudal3D <button style={miniPrimaryBtnStyle} disabled={blocked} onClick={()=>void persist()}>保存到项目</button><button style={miniBtnStyle} disabled={blocked} onClick={()=>void persist(true)}>装配</button><span style={modeBadgeStyle(mode)}>{mode==="select"?"选择面":mode==="sketch"?"草图":mode==="extrude"?"拉伸":mode==="measure"?"测量":"倒圆角"}</span><span style={{fontWeight:400,color:"#6b7280"}}>实体 ×{bodies.length}</span></div>
+      <div style={titleStyle}>Feudal3D <button style={miniPrimaryBtnStyle} disabled={blocked} onClick={()=>void persist()}>保存到项目</button><button style={miniBtnStyle} disabled={blocked} onClick={()=>void persist(true)}>装配</button><Feudal3dRegionScreenshot partName={part.name} /><span style={modeBadgeStyle(mode)}>{mode==="select"?"选择面":mode==="sketch"?"草图":mode==="extrude"?"拉伸":mode==="measure"?"测量":"倒圆角"}</span><span style={{fontWeight:400,color:"#6b7280"}}>实体 ×{bodies.length}</span></div>
       <div title={part.name} style={{marginTop:4,maxWidth:430,display:"flex",alignItems:"center",gap:6}}>
         <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{part.name}</span>
         <button style={{...miniBtnStyle,padding:"1px 8px",fontSize:11,flexShrink:0}} title={`复制零件名：${feudal3dPartNameOf(part.name)}`} onClick={()=>{void (async()=>{const ok=await copyFeudal3dText(feudal3dPartNameOf(part.name));setNameCopied(ok);if(ok)window.setTimeout(()=>setNameCopied(false),1500);})();}}>{nameCopied?"已复制 ✓":"复制零件名"}</button>

@@ -7,6 +7,7 @@ import { swBridgeRequest } from "./swMcpClient";
 import type { ReverseCut, ReverseFeature, ReverseReport } from "./feudal3dReverse";
 import type { Feudal3dLoadSpec } from "./feudal3dEngine";
 import { bodyGeometry, copyNativeBody, matrixToTransformSI, reconstructBody, worldMatrix, type NativeBody, type SourceMesh } from "./feudal3dNative";
+import { Feudal3dSolidClient } from "./feudal3dSolidClient";
 import { groupCoplanarFaces, mateFacesOf, prepareCadDisplay, type CadSurface } from "./feudal3dFaces";
 import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "./feudal3dSheet";
 import { copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
@@ -1882,8 +1883,13 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
     root.traverse(n => {
       if (n.userData.componentId === undefined) return;
       const id = n.userData.componentId as string;
-      let visible = !isolated||id===isolated||id.startsWith(isolated+"/");
-      for (const h of hidden) if (id === h || id.startsWith(h + "/")) { visible = false; break; }
+      const inIsolatedBranch = !!isolated && (id === isolated || id.startsWith(isolated + "/"));
+      let visible = !isolated || inIsolatedBranch;
+      // Isolating a component should reveal it even if it or one of its ancestors
+      // was hidden in the full assembly view.
+      if (!inIsolatedBranch) {
+        for (const h of hidden) if (id === h || id.startsWith(h + "/")) { visible = false; break; }
+      }
       const hitSel = (cid: string) => selected.some(s => cid === s || cid.startsWith(s + "/"));
       let active = hitSel(id);
       if (!active) {
@@ -2059,8 +2065,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [treeOpen,setTreeOpen]=useState(true);
   /** 已收起的装配体 id；子级不渲染，顶层收起后整棵树只剩该装配体一行 */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [componentQuery, setComponentQuery] = useState("");
   const fittedCache = useRef(new Map<string, FittedPart>());
   const fittedSourceCache = useRef(new Map<string, unknown>());
+  const solidClient = useRef(new Feudal3dSolidClient());
   const scenePartTemplates = useRef(new Map<string, { source: unknown; group: THREE.Group }>());
   const retiredSceneTemplates = useRef<THREE.Group[]>([]);
   const [ignoreMateConstraints, setIgnoreMateConstraints] = useState(true);
@@ -2099,6 +2107,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   }
   useEffect(()=>()=>{root?.traverse(o=>{if(o instanceof THREE.Mesh){for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose();}});},[root]);
   useEffect(() => () => {
+    solidClient.current.dispose("装配视图已关闭");
     for (const group of [...scenePartTemplates.current.values()].map(x => x.group).concat(retiredSceneTemplates.current)) group.traverse(o => {
       if (o instanceof THREE.Mesh) { o.geometry.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose(); }
     });
@@ -2122,12 +2131,23 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setMessage(`正在用 Feudal3D 重建 ${Object.keys(snapshot.parts).length} 个零件…`);
     const timer = window.setTimeout(() => {
       if (cancelled) return;
-      try {
+      void (async () => { try {
         for (const [key, row] of Object.entries(snapshot.parts)) {
-          if (fittedSourceCache.current.get(key) === row && fittedCache.current.has(key)) continue;
+          const existingFit = fittedCache.current.get(key);
+          const needsNativeEvaluation = row.nativeBodies?.some(body => (body.operations?.length ?? 0) > 0 && !body.evaluated) ?? false;
+          const evaluatedNativeBodiesReady = !needsNativeEvaluation || !!existingFit?.nativeBodies?.every(body => !(body.operations?.length) || !!body.evaluated);
+          if (fittedSourceCache.current.get(key) === row && existingFit && evaluatedNativeBodiesReady) continue;
           try {
             if (row.sheet) fittedCache.current.set(key, { sheet: row.sheet, features: [], cuts: [], report: null });
-            else if (row.nativeBodies) fittedCache.current.set(key, { nativeBodies: row.nativeBodies, features: [], cuts: [], report: null });
+            else if (row.nativeBodies) {
+              const nativeBodies = await Promise.all(row.nativeBodies.map(async body => {
+                if ((body.operations?.length ?? 0) > 0 && !body.evaluated) {
+                  return { ...body, evaluated: await solidClient.current.evaluate(body) } as NativeBody;
+                }
+                return body;
+              }));
+              fittedCache.current.set(key, { nativeBodies, features: [], cuts: [], report: null });
+            }
             else if (row.mesh) fittedCache.current.set(key, { nativeBodies: (row.bodyMeshes?.length ? row.bodyMeshes : [row.mesh]).map((m, i) => reconstructBody(m, `实体 ${i + 1}`)), features: [], cuts: [], report: null });
             else fittedCache.current.set(key, { features: [], cuts: [], report: null, error: "无网格素材" });
           } catch (e) {
@@ -2135,6 +2155,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           }
           fittedSourceCache.current.set(key, row);
         }
+        if (cancelled) return;
         const activePartKeys = new Set(Object.keys(snapshot.parts));
         for (const key of fittedSourceCache.current.keys()) if (!activePartKeys.has(key)) {
           fittedSourceCache.current.delete(key);
@@ -2159,12 +2180,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             if (fitted) {
               const key=docKeyOf(comp);
               if(!templates.has(key)) {
-                const row = snapshot.parts[key];
                 const cached = scenePartTemplates.current.get(key);
-                const template = cached?.source === row ? cached.group : buildPartGroup(fitted);
-                if (cached?.source !== row) {
+                // Key the scene template to the fitted result, not the source row.
+                // Native bodies can gain an evaluated mesh after async feature
+                // evaluation while the persisted source row stays the same.
+                const template = cached?.source === fitted ? cached.group : buildPartGroup(fitted);
+                if (cached?.source !== fitted) {
                   if (cached) retiredSceneTemplates.current.push(cached.group);
-                  scenePartTemplates.current.set(key, { source: row, group: template });
+                  scenePartTemplates.current.set(key, { source: fitted, group: template });
                 }
                 templates.set(key, template);
               }
@@ -2187,7 +2210,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           const native=bodies.filter(b=>b.type==="extrusion"||b.type==="revolve"||b.type==="sprocket").length;
           setMessage(`Feudal3D 已绘制 ${snapshot.components.length} 个组件、${parts} 个零件：${sheets} 个钣金件、${native} 个参数化实体、${bodies.length-native} 个保形导入体；保留 ${snapshot.mates.length} 条配合记录${failed?`；${failed} 个零件失败`:""}${Object.values(snapshot.parts).some(p=>(p.mesh?.qMm??0)>.001)?"；旧文件精度不足，请重新读取":""}`);
         }
-      } catch (e) { if (!cancelled) setMessage(`装配绘制失败：${String(e)}`); }
+      } catch (e) { if (!cancelled) setMessage(`装配绘制失败：${String(e)}`); } })();
     }, 30);
     return () => { cancelled = true; window.clearTimeout(timer); };
   // Existing projects are drawn on open; subsequent edits are synced in place or
@@ -2921,6 +2944,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   controlledNode?.updateWorldMatrix(true, false);
   const absoluteMatrix = controlledNode?.matrixWorld ?? (controlledComponent ? worldMatrix(controlledComponent.transformSI) : new THREE.Matrix4());
   const absolutePosition = new THREE.Vector3().setFromMatrixPosition(absoluteMatrix);
+  const selectedPosition = component
+    ? new THREE.Vector3().setFromMatrixPosition(worldMatrix(component.transformSI))
+    : null;
   const absoluteQuaternion = new THREE.Quaternion().setFromRotationMatrix(absoluteMatrix);
   const absoluteEuler = new THREE.Euler().setFromQuaternion(absoluteQuaternion, "XYZ");
   const controlledBase = controlledComponent
@@ -2972,6 +2998,29 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     : componentMates;
   const mateListComponent = snapshot?.components.find(c => c.id === mateListComponentId);
   const children = useMemo(() => { const map = new Map<string, Component[]>(); for (const c of snapshot?.components || []) map.set(c.parentId, [...(map.get(c.parentId) || []), c]); return map; }, [snapshot]);
+  const componentSearch = componentQuery.trim().toLocaleLowerCase();
+  const componentSearchIds = useMemo(() => {
+    if (!componentSearch || !snapshot) return null;
+    const matched = new Set<string>();
+    const byId = new Map(snapshot.components.map(c => [c.id, c]));
+    for (const component of snapshot.components) {
+      if (!component.name.toLocaleLowerCase().includes(componentSearch)) continue;
+      let current: Component | undefined = component;
+      const visited = new Set<string>();
+      while (current && !visited.has(current.id)) {
+        visited.add(current.id);
+        matched.add(current.id);
+        current = current.parentId ? byId.get(current.parentId) : undefined;
+      }
+    }
+    return matched;
+  }, [componentSearch, snapshot]);
+  const componentSearchCount = componentSearch && snapshot
+    ? snapshot.components.filter(c => c.name.toLocaleLowerCase().includes(componentSearch)).length
+    : 0;
+  useEffect(() => {
+    if (componentQuery) treeListRef.current?.scrollTo({ top: 0 });
+  }, [componentQuery]);
   const foldableIds = useMemo(() => {
     const ids: string[] = [];
     for (const c of snapshot?.components || []) {
@@ -2987,9 +3036,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       return n;
     });
   }
-  function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || []).map(c => {
+  function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || [])
+    .filter(c => !componentSearchIds || componentSearchIds.has(c.id))
+    .map(c => {
     const canFold = c.assembly && (children.get(c.id)?.length ?? 0) > 0;
-    const folded = canFold && collapsed.has(c.id);
+    const folded = canFold && collapsed.has(c.id) && !componentSearchIds;
     return <div key={c.id}>
     <div data-tree-id={c.id} style={{ ...(selected === c.id || multiSelectedIds.has(c.id) ? treeItemSelectedStyle : treeItemStyle), paddingLeft: depth * 12 + 4 }} onClick={() => pickComponent(c.id)}>
       {canFold ? (
@@ -3097,7 +3148,27 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             ) : null}
             <button type="button" style={{ ...treeTabBtnStyle(false), fontSize: 11 }} onClick={() => setTreeOpen(false)}>收起</button>
           </div>
-          <div ref={treeListRef} style={treeListStyle}>{snapshot?.components.length ? tree("") : <div style={{ fontSize: 12, color: "#909399" }}>空项目，可新建普通模型</div>}</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <input
+              type="search"
+              aria-label="按零件名称搜索"
+              placeholder="按零件名称搜索"
+              value={componentQuery}
+              onChange={e => setComponentQuery(e.target.value)}
+              style={{ flex: 1, minWidth: 0, boxSizing: "border-box", padding: "6px 8px", border: "1px solid #cbd5e1", borderRadius: 6, fontSize: 12, outlineColor: "#2563eb" }}
+            />
+            {componentQuery ? <>
+              <span style={{ color: "#64748b", fontSize: 11, whiteSpace: "nowrap" }}>匹配 {componentSearchCount}</span>
+              <button type="button" aria-label="清除零件名称搜索" title="清除搜索" style={{ ...treeTabBtnStyle(false), padding: "3px 7px" }} onClick={() => setComponentQuery("")}>清除</button>
+            </> : null}
+          </div>
+          <div ref={treeListRef} style={treeListStyle}>
+            {snapshot?.components.length
+              ? componentSearch && componentSearchCount === 0
+                ? <div style={{ fontSize: 12, color: "#909399", padding: 6 }}>没有匹配的零件</div>
+                : tree("")
+              : <div style={{ fontSize: 12, color: "#909399" }}>空项目，可新建普通模型</div>}
+          </div>
         </div>
       ) : (
         <div style={{ pointerEvents: "auto" }}>
@@ -3200,6 +3271,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <button type="button" style={component.fixed ? compactPrimaryBtn : compactBtn} title={component.fixed ? "改回浮动后，在所属装配里可以被配合带动" : "只在所属装配内钉住。上级子装配仍可整组被配合或拖动带走；它自己不会相对上级单独挪动"} disabled={busy} onClick={() => { void setComponentFixed(component.id, !component.fixed); }}>{component.fixed ? "设为浮动" : "设为固定"}</button>
         </div>
         <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={component.path}>{component.path}</div>
+        {selectedPosition ? <div style={{ fontSize: 10.5, color: "#475569", marginTop: 3 }} title="该组件在装配坐标系中的当前位置">
+          当前坐标 mm：X {coordinate(selectedPosition.x)} · Y {coordinate(selectedPosition.y)} · Z {coordinate(selectedPosition.z)}
+        </div> : null}
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 6 }}>
           <button type="button" style={compactBtn} title={parentComp ? `选中其父级子装配「${parentComp.name}」` : "已是最顶层，回到整个项目视图"} onClick={selectParent}>{parentComp ? "选上一级" : "回顶层"}</button>
           <button type="button" style={compactBtn} title={`复制零件名：${feudal3dPartNameOf(component.name, component.path)}`} onClick={() => { void (async () => { const ok = await copyFeudal3dText(feudal3dPartNameOf(component.name, component.path)); setNameCopied(ok); if (ok) window.setTimeout(() => setNameCopied(false), 1500); })(); }}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>

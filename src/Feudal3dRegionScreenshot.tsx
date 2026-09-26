@@ -31,7 +31,7 @@ function drawFeudal3dWatermark(ctx: CanvasRenderingContext2D, width: number, hei
   ctx.restore();
 }
 
-export default function Feudal3dRegionScreenshot() {
+export default function Feudal3dRegionScreenshot({ partName }: { partName?: string } = {}) {
   const [phase, setPhase] = useState<"idle" | "select" | "edit">("idle");
   const [start, setStart] = useState<Point | null>(null);
   const [end, setEnd] = useState<Point | null>(null);
@@ -82,7 +82,7 @@ export default function Feudal3dRegionScreenshot() {
       x: mapping.rect.x + point.x / mapping.width * mapping.rect.width,
       y: mapping.rect.y + (point.y - mapping.headerHeight) / mapping.height * mapping.rect.height,
     };
-    const hits = pickScreenshotRegionNames(canvas, { ...pagePoint, width: 1, height: 1 });
+    const hits = partName ? [partName] : pickScreenshotRegionNames(canvas, { ...pagePoint, width: 1, height: 1 });
     if (!hits.length) return;
     let changed = false;
     for (const name of hits) if (!markedNamesRef.current.includes(name)) {
@@ -259,7 +259,7 @@ export default function Feudal3dRegionScreenshot() {
     try {
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("PNG 编码失败")), "image/png"));
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-      setMessage("已复制截图，可直接粘贴");
+      closeEditor();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "复制失败，请检查剪贴板权限");
     } finally {
@@ -278,14 +278,14 @@ export default function Feudal3dRegionScreenshot() {
   }
 
   return <>
-    <button type="button" style={miniBtnStyle} onClick={() => { setMessage(""); setPhase("select"); }}>框选截图</button>
+    <button type="button" style={miniBtnStyle} onClick={() => { setMessage(""); setPhase("select"); }}>{partName ? "截图+标记" : "框选截图"}</button>
     {phase === "select" ? <div
       role="presentation"
       onPointerDown={onSelectDown}
       onPointerMove={onSelectMove}
       onPointerUp={onSelectUp}
       onPointerCancel={onSelectCancel}
-      style={{ position: "absolute", inset: 0, zIndex: 200, cursor: "crosshair", touchAction: "none", background: "#0f172a0a" }}
+      style={{ position: "fixed", inset: 0, zIndex: 200, cursor: "crosshair", touchAction: "none", background: "#0f172a0a" }}
     >
       <div style={{ position: "absolute", left: 14, top: 14, padding: "9px 12px", borderRadius: 9, background: "#0f172ae8", color: "white", fontSize: 13, boxShadow: "0 2px 10px #0003", pointerEvents: "none" }}>
         {message || "拖动框选模型区域 · 截图会自动标出区域内可见的零件名称"}
@@ -296,7 +296,7 @@ export default function Feudal3dRegionScreenshot() {
         return <div style={{ position: "absolute", left: rect.x, top: rect.y, width: rect.width, height: rect.height, border: "2px solid #2563eb", background: "#60a5fa22", boxSizing: "border-box", pointerEvents: "none" }} />;
       })() : null}
     </div> : null}
-    {phase === "edit" ? <div style={{ position: "absolute", inset: 0, zIndex: 210, display: "flex", flexDirection: "column", background: "#f1f5f9" }}>
+    {phase === "edit" ? <div style={{ position: "fixed", inset: 0, zIndex: 210, display: "flex", flexDirection: "column", background: "#f1f5f9" }}>
       <div style={{ width: "100%", height: "100%", minHeight: 0, boxSizing: "border-box", display: "flex", flexDirection: "column", background: "white", padding: "max(8px, env(safe-area-inset-top)) 10px max(8px, env(safe-area-inset-bottom))" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, paddingBottom: 8 }}>
           <b style={{ fontSize: 14 }}>框选截图 · 标记识别零件</b>
@@ -313,6 +313,6 @@ export default function Feudal3dRegionScreenshot() {
         </div>
       </div>
     </div> : null}
-    {busy && phase === "select" ? <div style={{ position: "absolute", left: "50%", top: "50%", zIndex: 220, transform: "translate(-50%, -50%)", padding: "8px 12px", borderRadius: 8, color: "white", background: "#0f172aeb" }}>{message}</div> : null}
+    {busy && phase === "select" ? <div style={{ position: "fixed", left: "50%", top: "50%", zIndex: 220, transform: "translate(-50%, -50%)", padding: "8px 12px", borderRadius: 8, color: "white", background: "#0f172aeb" }}>{message}</div> : null}
   </>;
 }

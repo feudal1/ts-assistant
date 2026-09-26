@@ -964,7 +964,7 @@ export default function Feudal3dPage() {
             >
               截图
             </button>
-            <Feudal3dRegionScreenshot />
+            <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} />
             <button
               type="button"
               style={miniBtnStyle}
