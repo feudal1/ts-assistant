@@ -196,6 +196,9 @@ $lastCpolarSync = [DateTime]::MinValue
 $lastSyncedPublicUrl = ""
 $gistPatchBackoffUntil = [DateTime]::MinValue
 $tunnelDisabledLogged = $false
+# 任务栏「退出」会把 electron 连带 vite 一起停掉。这个文件在则视为用户要退出，不要再拉起 vite。
+$desktopQuitFlag = Join-Path $env:TEMP "work-project-flow-desktop-quit"
+$desktopQuitLogged = $false
 
 while ($true) {
     Start-Sleep -Seconds $checkSec
@@ -259,7 +262,17 @@ while ($true) {
 
         # 目标端口掉了就要拉起来：5173 是 vite（dev:all 里 electron 插件 IPC 崩了会把 vite 一起带走），
         # 非 5173 才是 npm run publish:bom 的 vite preview。
-        if (-not (Test-TcpPortListening -Port ([int]$bomTargetPort))) {
+        # 任务栏点退出会留下 desktop quit 标记：这时 vite 被连带关掉是故意的，不要重启。
+        $portUp = Test-TcpPortListening -Port ([int]$bomTargetPort)
+        if ($portUp) { $desktopQuitLogged = $false }
+        if (-not $portUp) {
+            if ($bomTargetPort -eq "5173" -and (Test-Path -LiteralPath $desktopQuitFlag)) {
+                if (-not $desktopQuitLogged) {
+                    Write-WatcherLog "port 5173 down after taskbar quit, not restarting vite"
+                    $desktopQuitLogged = $true
+                }
+                continue
+            }
             if ($bomTargetPort -eq "5173") {
                 Write-WatcherLog "port 5173 not listening, restarting vite --host"
                 try {

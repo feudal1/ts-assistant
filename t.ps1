@@ -17,6 +17,12 @@ if (-not $script:Root) {
 
 Set-Location -LiteralPath $script:Root
 
+# 上次从任务栏退出会留下标记，让隧道守护不要自动拉起 vite。再次启动时清掉。
+$desktopQuitFlag = Join-Path $env:TEMP "work-project-flow-desktop-quit"
+if (Test-Path -LiteralPath $desktopQuitFlag) {
+    Remove-Item -LiteralPath $desktopQuitFlag -Force -ErrorAction SilentlyContinue
+}
+
 # ----------------------------------------------------------------------------
 # 自动更新：启动前 git fetch + rebase --autostash origin/<branch>。
 # 未提交修改自动 stash 并恢复；本地已有提交会被变基到远端之上，不丢。

@@ -20,6 +20,7 @@ import {
   openSync,
   readFileSync,
   statSync,
+  unlinkSync,
   watch,
   writeFileSync,
 } from "node:fs";
@@ -636,6 +637,25 @@ let desktopShellMetricsHooked = false;
 
 function desktopShellPrefPath(): string {
   return path.join(app.getPath("userData"), DESKTOP_SHELL_PREF);
+}
+
+/** 任务栏点退出后，bom-tunnel-watcher 看到此文件就不要把 vite 再拉起来。 */
+const DESKTOP_SHELL_USER_QUIT_FLAG = path.join(os.tmpdir(), "work-project-flow-desktop-quit");
+
+function markDesktopShellUserQuit(): void {
+  try {
+    writeFileSync(DESKTOP_SHELL_USER_QUIT_FLAG, String(Date.now()), "utf8");
+  } catch (err) {
+    console.warn("[desktop-shell] 写入退出标记失败", err);
+  }
+}
+
+function clearDesktopShellUserQuit(): void {
+  try {
+    if (existsSync(DESKTOP_SHELL_USER_QUIT_FLAG)) unlinkSync(DESKTOP_SHELL_USER_QUIT_FLAG);
+  } catch (err) {
+    console.warn("[desktop-shell] 清除退出标记失败", err);
+  }
 }
 
 function readHideNativeTaskbarPref(): boolean {
@@ -2830,6 +2850,7 @@ async function patchQqShortcuts(): Promise<void> {
 }
 
 async function startDesktopShell(): Promise<void> {
+  clearDesktopShellUserQuit();
   void patchQqShortcuts();
   hookDesktopShellMetrics();
   createDesktopBar();
@@ -3969,6 +3990,7 @@ app.on("before-quit", (event) => {
   isQuitting = true;
   persistDetachedWindowsSession();
   stopTaskbarRehide();
+  if (!appRelaunchingForRestart) markDesktopShellUserQuit();
   const taskbarPending =
     process.platform === "win32" &&
     !taskbarQuitRestoreDone &&
