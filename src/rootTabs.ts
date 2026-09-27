@@ -2,6 +2,7 @@ import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 
 export type RootTab =
   | "chat"
+  | "chatLite"
   | "workflowHall"
   | "aiWorkflow"
   | "modelingWorkflow"
@@ -48,10 +49,12 @@ export type RootTab =
   | "kiraConsole"
   | "kiraChat"
   | "about"
-  | "stock";
+  | "stock"
+  | "paAgent";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
+  "chatLite",
   "workflowHall",
   "aiWorkflow",
   "modelingWorkflow",
@@ -99,10 +102,12 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "deepseekSettings",
   "generalSettings",
   "stock",
+  "paAgent",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   chat: "AI 对话",
+  chatLite: "AI 聊天",
   workflowHall: "流程大厅",
   aiWorkflow: "AI 工作流程",
   modelingWorkflow: "建模工作流",
@@ -150,6 +155,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   kiraChat: "Kira 对话",
   about: "关于",
   stock: "股票行情",
+  paAgent: "PA Agent",
 };
 
 /** 主导航常用页：标签旁显示彩色 * */
@@ -198,6 +204,8 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       {
         label: "常用",
         tabs: [
+          "chat",
+          "chatLite",
           "todoTask",
           "planQuota",
           "partDrawing",
@@ -227,7 +235,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         ],
       },
       { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog"] },
-      { label: "行情", tabs: ["stock"] },
+      { label: "行情", tabs: ["stock", "paAgent"] },
       { label: "语音", tabs: ["ttsAudio"] },
       {
         label: "知识库",

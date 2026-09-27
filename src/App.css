@@ -8906,3 +8906,52 @@ html {
     min-height: 40px;
   }
 }
+
+/* 「AI 聊天」页：截图缩略图、后端选择与放大查看 */
+.chat-lite-shot-thumb {
+  display: block;
+  margin-top: 6px;
+  max-width: 280px;
+  max-height: 160px;
+  border-radius: 8px;
+  border: 1px solid rgba(127, 127, 127, 0.45);
+  cursor: zoom-in;
+}
+
+.chat-lite-shot-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.78);
+  cursor: zoom-out;
+}
+
+.chat-lite-shot-modal img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 10px;
+}
+
+.chat-lite-backend {
+  align-self: stretch;
+}
+
+.chat-lite-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-lite-meta {
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+

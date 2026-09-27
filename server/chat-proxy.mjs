@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { casWrite } from "./revStore.mjs";
+import { handleChatLite, handleChatLiteCapture } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
 import { XMLParser } from "fast-xml-parser";
 import { buildHttpUrls, listLanIpv4Addresses } from "./lanAddresses.mjs";
@@ -5362,6 +5363,7 @@ async function completeChatPlain(initialMessages) {
 const server = createServer(async (req, res) => {
   if (await handleFeudalExact(req, res)) return;
   if (await handleKiraAssistant(req, res)) return;
+  if (await handlePaAgent(req, res)) return;
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": ALLOW_ORIGIN,
@@ -8245,6 +8247,17 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // 「AI 聊天」：截图 + 无头 CLI（GLM/Cursor），见 chatLiteHarness.mjs
+  if (req.method === "POST" && pathname === "/api/chat-lite/capture") {
+    await handleChatLiteCapture(req, res);
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/chat-lite") {
+    await handleChatLite(req, res);
+    return;
+  }
+
   if (req.method !== "POST" || req.url !== "/api/chat") {
     json(res, 404, { error: "Not Found" });
     return;
@@ -8382,3 +8395,4 @@ server.listen(PORT, HOST, () => {
 });
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleKiraAssistant } from "./kiraAssistantControl.mjs";
+import { handlePaAgent } from "./paAgentControl.mjs";

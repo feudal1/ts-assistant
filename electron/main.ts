@@ -53,7 +53,7 @@ type ExcelReadWorkbook = {
 import { parseTencentDaily, tencentDailyUrl, tencentSymbol } from "../src/stock/quote";
 import { ROOT_TAB_LABELS, isRootTab, type RootTab } from "../src/rootTabs";
 import { SHELL_COMMAND_ROWS } from "../src/shellCommandRegistry";
-import type { ShellRunResult } from "../src/electronApiTypes";
+import type { PaAgentStatus, ShellRunResult } from "../src/electronApiTypes";
 import { parseBomExcelMatrix, parsedRowsToWorkflowItems } from "../src/bomExcelImport";
 import {
   BOM_WORKFLOW_DEFAULT_DB,
@@ -3572,6 +3572,23 @@ app.on("before-quit", (event) => {
         app.quit();
       });
   }
+  // 关机/退出自动 push（见 startShutdownGitPush 注释）：首次拦截退出等 push
+  // 落库（或超预算）再真正 quit；settled 后放行，不会反复 preventDefault 空转。
+  if (!appRelaunchingForRestart && !shutdownGitPushState.settled) {
+    event.preventDefault();
+    void startShutdownGitPush().finally(() => {
+      app.quit();
+    });
+  }
+});
+
+// Windows 关机/重启/注销：每个窗口会先收到 query-session-end，抢在宽限窗口里
+// 发起自动 push（不 preventDefault，不拖住系统关机；详见 startShutdownGitPush 注释）。
+app.on("browser-window-created", (_event, win) => {
+  if (process.platform !== "win32") return;
+  win.on("query-session-end", () => {
+    void startShutdownGitPush();
+  });
 });
 
 app.on("will-quit", () => {
@@ -3608,6 +3625,7 @@ ipcMain.handle("app:relaunch", () => {
   // 延迟到 IPC 响应已写回后再退出，避免 renderer 一直等待而没有重启。
   setTimeout(() => {
     isQuitting = true;
+    appRelaunchingForRestart = true;
     app.relaunch();
     app.quit();
   }, 120);
@@ -3972,6 +3990,194 @@ ipcMain.handle(
     return result;
   },
 );
+
+// PA_Agent 管理：价格行为 AI K线分析（PyQt6 桌面程序，部署在 E:\别人的code\PA_Agent）。
+// 启动 = 后台无窗口拉起 .venv python run.py（GUI 窗口照常弹出，stdout/stderr 追加写
+// data/pa_agent_launcher.log 供页面轮询显示）；venv 的 python.exe 只是引导器，真正运行
+// 的是它派生的基础解释器子进程，所以停止必须按进程树 taskkill /T。
+// 运行状态用 PowerShell 按命令行/可执行路径匹配（含用户在项目目录手动 venv 启动的实例），
+// 不依赖 pid 文件；py 启动器（py -3.x run.py）拉起的实例两条路径都不含 PA_Agent，检测不到。
+const PA_AGENT_PROJECT_DIR = "E:\\别人的code\\PA_Agent";
+const PA_AGENT_LOG_REL = path.join("data", "pa_agent_launcher.log");
+const PA_AGENT_LOG_MAX_CHARS = 400_000;
+
+function paAgentProjectDir(): string {
+  return PA_AGENT_PROJECT_DIR;
+}
+
+function paAgentPythonPath(projectDir: string): string {
+  return path.join(projectDir, ".venv", "Scripts", "python.exe");
+}
+
+function paAgentLauncherLogPath(projectDir: string): string {
+  return path.join(projectDir, PA_AGENT_LOG_REL);
+}
+
+function paAgentInstalled(projectDir: string): boolean {
+  return (
+    existsSync(paAgentPythonPath(projectDir)) &&
+    existsSync(path.join(projectDir, "run.py"))
+  );
+}
+
+/** 找出命令行含 run.py 且命令行/可执行路径指向 PA_Agent 目录的 python 引导进程 */
+async function findPaAgentPids(): Promise<number[]> {
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" | Where-Object { ($_.CommandLine -match 'run\\.py') -and (($_.CommandLine -match 'PA_Agent') -or ($_.ExecutablePath -match 'PA_Agent')) } | ForEach-Object { $_.ProcessId }",
+      ],
+      { timeout: 10_000, windowsHide: true },
+    );
+    return stdout
+      .split(/\r?\n/)
+      .map((line) => Number(line.trim()))
+      .filter((pid) => Number.isInteger(pid) && pid > 0);
+  } catch {}
+  return [];
+}
+
+function spawnPaAgentHidden(projectDir: string): ShellRunResult {
+  const python = paAgentPythonPath(projectDir);
+  mkdirSync(path.join(projectDir, "data"), { recursive: true });
+  const logPath = paAgentLauncherLogPath(projectDir);
+  const stamp = new Date().toLocaleString("zh-CN", { hour12: false });
+  appendFileSync(logPath, `\n===== ${stamp} 启动 PA_Agent（后台无窗口） =====\n`, "utf8");
+  const outFd = openSync(logPath, "a");
+  try {
+    const child = spawn(python, ["-u", "run.py"], {
+      cwd: projectDir,
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", outFd, outFd],
+      env: {
+        ...process.env,
+        PYTHONUNBUFFERED: "1",
+        PYTHONIOENCODING: "utf-8",
+      },
+    });
+    child.on("error", (err) => {
+      try {
+        appendFileSync(
+          logPath,
+          `[PA_Agent] 进程错误：${err instanceof Error ? err.message : String(err)}\n`,
+          "utf8",
+        );
+      } catch {}
+    });
+    child.unref();
+    if (!child.pid) {
+      return { success: false, message: "未能创建 PA_Agent 进程（无 PID）。" };
+    }
+    return {
+      success: true,
+      message: "已在后台启动 PA_Agent（不弹出终端），程序窗口出现后即可使用，日志在本页下方。",
+      detached: true,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: `PA_Agent 启动失败：${err instanceof Error ? err.message : String(err)}`,
+    };
+  } finally {
+    try {
+      closeSync(outFd);
+    } catch {}
+  }
+}
+
+ipcMain.handle("pa-agent:start", async (): Promise<ShellRunResult> => {
+  if (process.platform !== "win32") {
+    return { success: false, message: "PA_Agent 管理当前仅在 Windows 上可用。" };
+  }
+  const projectDir = paAgentProjectDir();
+  if (!paAgentInstalled(projectDir)) {
+    return {
+      success: false,
+      message: `未找到 PA_Agent 部署（需同时存在 run.py 与 .venv\\Scripts\\python.exe）：${projectDir}`,
+    };
+  }
+  const existing = await findPaAgentPids();
+  if (existing.length > 0) {
+    return {
+      success: true,
+      message: `PA_Agent 已在运行（PID ${existing.join("、")}），无需再次启动。`,
+    };
+  }
+  return spawnPaAgentHidden(projectDir);
+});
+
+ipcMain.handle("pa-agent:stop", async (): Promise<ShellRunResult> => {
+  if (process.platform !== "win32") {
+    return { success: false, message: "PA_Agent 管理当前仅在 Windows 上可用。" };
+  }
+  const pids = await findPaAgentPids();
+  if (pids.length === 0) {
+    return { success: true, message: "PA_Agent 未在运行。" };
+  }
+  const errors: string[] = [];
+  for (const pid of pids) {
+    try {
+      await execFileAsync("taskkill", ["/F", "/T", "/PID", String(pid)]);
+    } catch (err) {
+      errors.push(`PID ${pid}：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (errors.length > 0) {
+    return { success: false, message: `结束 PA_Agent 进程失败：${errors.join("；")}` };
+  }
+  return { success: true, message: `已结束 PA_Agent 进程树（${pids.length} 个进程）。` };
+});
+
+ipcMain.handle("pa-agent:status", async (): Promise<PaAgentStatus> => {
+  const projectDir = paAgentProjectDir();
+  const pids = process.platform === "win32" ? await findPaAgentPids() : [];
+  return {
+    running: pids.length > 0,
+    pids,
+    installed: paAgentInstalled(projectDir),
+    projectDir,
+    pythonPath: paAgentPythonPath(projectDir),
+    logPath: paAgentLauncherLogPath(projectDir),
+  };
+});
+
+ipcMain.handle("pa-agent:read-log", async () => {
+  const logPath = paAgentLauncherLogPath(paAgentProjectDir());
+  if (!existsSync(logPath)) {
+    return { exists: false, content: "", mtimeMs: 0, size: 0, path: logPath };
+  }
+  try {
+    const st = statSync(logPath);
+    let content = readFileSync(logPath, "utf8");
+    if (content.length > PA_AGENT_LOG_MAX_CHARS) content = content.slice(-PA_AGENT_LOG_MAX_CHARS);
+    return { exists: true, content, mtimeMs: st.mtimeMs, size: st.size, path: logPath };
+  } catch (err) {
+    return {
+      exists: false,
+      content: "",
+      mtimeMs: 0,
+      size: 0,
+      path: logPath,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+});
+
+ipcMain.handle("pa-agent:clear-log", async () => {
+  const logPath = paAgentLauncherLogPath(paAgentProjectDir());
+  if (!existsSync(logPath)) return { ok: false, error: "还没有 PA_Agent 启动日志文件" };
+  try {
+    writeFileSync(logPath, "", "utf8");
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
 
 // KiraAI 镜像下载：git clone 官方仓库到用户选定文件夹下的 KiraAI 子目录。
 // 直连 GitHub 不稳定，按顺序尝试加速镜像（前缀代理式），全部失败再直连兜底；
@@ -4938,6 +5144,7 @@ function normalizeGitCommitMessage(raw: unknown): string {
 async function runGitCommitAndPush(
   repoRoot: string,
   commitMessage?: string | null,
+  opts?: { fast?: boolean },
 ): Promise<ShellRunResult> {
   // "工作区干净"其实有两层含义,必须同时为空才跳过 push:
   //   a) 没有 staged 改动  -> 用 `git diff --cached --quiet` 探测(退出码 0 = 无)
@@ -4962,6 +5169,10 @@ async function runGitCommitAndPush(
   // exitCode -1 无输出告终（连带被杀/初始化失败），且失败时 git 的报错全部丢失。
   // 改为与 runGitPull 同款的直接逐步调用，每步带超时，stderr 全程可捕获。
   const message = normalizeGitCommitMessage(commitMessage);
+  // fast = 关机/退出自动 push:每步收紧超时,别让单步把关机宽限窗口耗光
+  const fast = opts?.fast === true;
+  const stepTimeoutMs = (normalMs: number, fastMs: number) =>
+    fast ? fastMs : normalMs;
   const outputParts: string[] = [];
   const runGit = async (
     args: string[],
@@ -5022,8 +5233,21 @@ async function runGitCommitAndPush(
     };
   };
 
+  // 0) 残留 index.lock 自愈:进程在 git add 中途被杀(关机/结束进程)会留下锁,
+  //    不清掉的话之后所有 push 都一直失败。只删"60 秒没动静"的旧锁,避免误伤
+  //    IDE 正在进行的 git 操作。
+  const indexPath = path.join(repoRoot, ".git", "index.lock");
+  try {
+    const lockStat = await fs.stat(indexPath);
+    if (Date.now() - lockStat.mtimeMs > 60_000) {
+      await fs.rm(indexPath, { force: true });
+    }
+  } catch {
+    // 没有锁或 stat 失败:照常往下走
+  }
+
   // 1) 当前分支
-  const branchResult = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], 15_000);
+  const branchResult = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], stepTimeoutMs(15_000, 5_000));
   const branch = branchResult.stdout.trim();
   if (!branchResult.ok || !branch) {
     return {
@@ -5031,27 +5255,41 @@ async function runGitCommitAndPush(
       message: "git push 失败：当前不在任何 git 分支上（可能处于分离 HEAD 状态）",
     };
   }
+  // fast(关机)模式:先用一次 status 快速判断,工作区干净且无未推 commit 就直接返回,
+  // 让"没改动的关机"只花一次 git status 的开销,也把可能被打断的窗口压到最小。
+  if (fast) {
+    const pre = await runGit(["status", "--porcelain", "--branch"], stepTimeoutMs(60_000, 5_000));
+    if (pre.ok && !/\[ahead \d+\]/.test(pre.stdout)) {
+      const dirty = pre.stdout
+        .split(/\r?\n/)
+        .some((line) => line.length > 0 && !line.startsWith("##"));
+      if (!dirty) {
+        return { success: true, message: "工作区干净,无需 push", output: "NO_CHANGES_TO_PUSH" };
+      }
+    }
+    // 探测失败或判定有改动:继续走完整 fast 流程
+  }
   // 2) add -A .（带点：先按 .gitignore 排除再扫描，避免扫到被排除目录时报错）
-  const addResult = await runGit(["add", "-A", "."]);
+  const addResult = await runGit(["add", "-A", "."], stepTimeoutMs(300_000, 10_000));
   if (!addResult.ok) return fail("git add", addResult);
   outputParts.push(
     ...[addResult.stdout, addResult.stderr].map((s) => s.trim()).filter(Boolean),
   );
   // 3) 既要判断 staged 改动，也要判断未推送的本地 commit，任一存在才继续
   //    （diff --cached --quiet 退出码 1 = 有暂存，属预期分支）
-  const diffCached = await runGit(["diff", "--cached", "--quiet"], 60_000);
+  const diffCached = await runGit(["diff", "--cached", "--quiet"], stepTimeoutMs(60_000, 5_000));
   const hasStaged = !diffCached.ok && diffCached.code === 1;
   if (!diffCached.ok && diffCached.code !== 1) {
     return fail("git diff --cached", diffCached);
   }
-  const statusResult = await runGit(["status", "--porcelain", "--branch"], 60_000);
+  const statusResult = await runGit(["status", "--porcelain", "--branch"], stepTimeoutMs(60_000, 5_000));
   const hasUnpushed = /\[ahead \d+\]/.test(statusResult.stdout);
   if (!hasStaged && !hasUnpushed) {
     return { success: true, message: "工作区干净,无需 push", output: "NO_CHANGES_TO_PUSH" };
   }
   // 4) commit
   if (hasStaged) {
-    const commitResult = await runGit(["commit", "-m", message]);
+    const commitResult = await runGit(["commit", "-m", message], stepTimeoutMs(300_000, 10_000));
     if (!commitResult.ok) return fail("git commit", commitResult);
     outputParts.push(
       ...[commitResult.stdout, commitResult.stderr]
@@ -5063,38 +5301,43 @@ async function runGitCommitAndPush(
   //    不用 git pull --rebase：FETCH_HEAD 会被 IDE 后台 fetch 并发写入，偶发
   //    "Cannot rebase onto multiple branches"；origin/$branch 不受影响。
   //    已是最新时跳过 rebase（autostash rebase 在大仓库 + 杀软扫描下可能卡顿）。
-  const lsRemote = await runGit(
-    ["ls-remote", "--exit-code", "origin", `refs/heads/${branch}`],
-    60_000,
-  );
-  if (lsRemote.ok) {
-    const fetchResult = await runGit(["fetch", "origin", branch]);
-    if (!fetchResult.ok) return fail("git fetch", fetchResult);
-    outputParts.push(
-      ...[fetchResult.stdout, fetchResult.stderr]
-        .map((s) => s.trim())
-        .filter(Boolean),
-    );
-    const behindResult = await runGit(
-      ["rev-list", "--count", `HEAD..origin/${branch}`],
+  //    fast(关机)模式跳过 ls-remote/fetch/rebase：网络往返在关机宽限窗口里太贵;
+  //    若远端已领先,push 会被拒(非快进),但本地 commit 已落库,下次手动/定时
+  //    push 会走完整流程 rebase 后再推,不丢码。
+  if (!fast) {
+    const lsRemote = await runGit(
+      ["ls-remote", "--exit-code", "origin", `refs/heads/${branch}`],
       60_000,
     );
-    const behind = Number.parseInt(behindResult.stdout.trim(), 10);
-    if (behindResult.ok && Number.isFinite(behind) && behind > 0) {
-      const rebaseResult = await runGit(["rebase", "--autostash", `origin/${branch}`]);
-      if (!rebaseResult.ok) {
-        await runGit(["rebase", "--abort"], 30_000);
-        return fail(`git rebase（落后 ${behind} 个提交）`, rebaseResult);
-      }
+    if (lsRemote.ok) {
+      const fetchResult = await runGit(["fetch", "origin", branch]);
+      if (!fetchResult.ok) return fail("git fetch", fetchResult);
       outputParts.push(
-        ...[rebaseResult.stdout, rebaseResult.stderr]
+        ...[fetchResult.stdout, fetchResult.stderr]
           .map((s) => s.trim())
           .filter(Boolean),
       );
+      const behindResult = await runGit(
+        ["rev-list", "--count", `HEAD..origin/${branch}`],
+        60_000,
+      );
+      const behind = Number.parseInt(behindResult.stdout.trim(), 10);
+      if (behindResult.ok && Number.isFinite(behind) && behind > 0) {
+        const rebaseResult = await runGit(["rebase", "--autostash", `origin/${branch}`]);
+        if (!rebaseResult.ok) {
+          await runGit(["rebase", "--abort"], 30_000);
+          return fail(`git rebase（落后 ${behind} 个提交）`, rebaseResult);
+        }
+        outputParts.push(
+          ...[rebaseResult.stdout, rebaseResult.stderr]
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
+      }
     }
   }
   // 6) push
-  const pushResult = await runGit(["push", "-u", "origin", branch]);
+  const pushResult = await runGit(["push", "-u", "origin", branch], stepTimeoutMs(300_000, 15_000));
   if (!pushResult.ok) return fail("git push", pushResult);
   outputParts.push(
     ...[pushResult.stdout, pushResult.stderr].map((s) => s.trim()).filter(Boolean),
@@ -5285,10 +5528,14 @@ function appendGitPushHistory(
 
 /**
  * 执行一次定时 git push（共用互斥 / history / persist / broadcast）。
- * @param options.skipCleanNoopHistory 锁屏/休眠自动 push：工作区干净时不写 history，避免刷屏
+ * @param options.skipCleanNoopHistory 锁屏/休眠/关机自动 push：工作区干净时不写 history，避免刷屏
+ * @param options.fast 关机模式：跳过 fetch/rebase、收紧每步超时（见 runGitCommitAndPush）
+ * @param options.label 写入 history 的前缀，如 "关机自动 push"
  */
 async function executeScheduledGitPushOnce(options?: {
   skipCleanNoopHistory?: boolean;
+  fast?: boolean;
+  label?: string;
 }): Promise<void> {
   if (gitPushScheduleState.running || gitPullRunning) return;
   gitPushScheduleState.running = true;
@@ -5297,7 +5544,7 @@ async function executeScheduledGitPushOnce(options?: {
   const startedAt = Date.now();
   let result: ShellRunResult;
   try {
-    result = await runGitCommitAndPush(repoRoot);
+    result = await runGitCommitAndPush(repoRoot, undefined, { fast: options?.fast === true });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     result = { success: false, message };
@@ -5307,10 +5554,13 @@ async function executeScheduledGitPushOnce(options?: {
     (result.output === "NO_CHANGES_TO_PUSH" ||
       result.message.includes("工作区干净"));
   if (!(options?.skipCleanNoopHistory && isCleanNoop)) {
+    const message = options?.label
+      ? `${options.label}：${result.message}`
+      : result.message;
     appendGitPushHistory({
       timestamp: startedAt,
       success: result.success,
-      message: result.message,
+      message,
       operation: "push",
       scheduled: true,
       output: result.output,
@@ -5356,6 +5606,67 @@ function clearSourceMachineAutoPushListeners(): void {
   powerMonitor.removeListener("resume", onSourceMachineUnlockOrResume);
   gitPushScheduleState.sourceAutoPushListening = false;
   gitPushScheduleState.pushingOnLock = false;
+}
+
+// ---------------------------------------------------------------------------
+// 关机/退出自动 git push（所有运行本项目的机器都生效，不限源代码机；
+// 与上面的锁屏/休眠自动 push 互补）。触发点：
+//   a) win32 每个窗口的 query-session-end：系统关机/重启/注销。不 preventDefault
+//      （阻塞会卡住系统关机，还可能弹"某应用阻止关机"），只抢在系统杀进程前的
+//      宽限时间内尽快 add/commit/push。
+//   b) app before-quit：关掉应用（关机前先关应用时这是唯一机会）。preventDefault
+//      等 push 落库（带总预算）再真正退出，避免退出把 git 子进程杀在 add/commit 中途。
+// 用 fast 模式：跳过 fetch/rebase、收紧每步超时；push 被拒（远端领先）也不丢码，
+// 本地 commit 留着，下次手动/定时 push 会 rebase 后再推。
+// ---------------------------------------------------------------------------
+
+/** 关机自动 push 的总预算：超了就放行退出，别拖住关机（没推完的下次开机会再补）。 */
+const SHUTDOWN_PUSH_BUDGET_MS = 20_000;
+
+const shutdownGitPushState: {
+  /** push 已收尾（成功/失败/超预算），before-quit 见到它就不再拦截退出 */
+  settled: boolean;
+  promise: Promise<void> | null;
+} = { settled: false, promise: null };
+
+/** app:relaunch 热重启不算关机，不做自动 push，避免每次重启都自动 commit。 */
+let appRelaunchingForRestart = false;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 发起（或复用）本次退出前的自动 push；重复调用返回同一个 promise。 */
+function startShutdownGitPush(): Promise<void> {
+  if (shutdownGitPushState.promise) return shutdownGitPushState.promise;
+  shutdownGitPushState.promise = (async () => {
+    try {
+      await Promise.race([
+        (async () => {
+          // 已有 push/pull 在跑就先等它结束（它本来就是我们要的 push），
+          // 等不到预算耗尽就算了，由 executeScheduledGitPushOnce 内部互斥兜底。
+          const deadline = Date.now() + SHUTDOWN_PUSH_BUDGET_MS;
+          while (
+            (gitPushScheduleState.running || gitPullRunning) &&
+            Date.now() < deadline
+          ) {
+            await sleepMs(200);
+          }
+          await executeScheduledGitPushOnce({
+            skipCleanNoopHistory: true,
+            fast: true,
+            label: "关机自动 push",
+          });
+        })(),
+        sleepMs(SHUTDOWN_PUSH_BUDGET_MS),
+      ]);
+    } catch {
+      // 兜底 push 失败不拦关机；commit 已尽力落库，没推上去的下次开机再推
+    } finally {
+      shutdownGitPushState.settled = true;
+    }
+  })();
+  return shutdownGitPushState.promise;
 }
 
 /** Windows 计划关机：shutdown /s /t <seconds>；期间可用 shutdown /a 取消。 */

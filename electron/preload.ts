@@ -50,6 +50,11 @@ const api: ElectronApi = {
   kiraReadLog: (payload) => ipcRenderer.invoke("kira:read-log", payload ?? {}),
   kiraClearLog: (payload) => ipcRenderer.invoke("kira:clear-log", payload ?? {}),
   kiraDownload: (payload) => ipcRenderer.invoke("kira:download", payload ?? {}),
+  paAgentStart: () => ipcRenderer.invoke("pa-agent:start"),
+  paAgentStop: () => ipcRenderer.invoke("pa-agent:stop"),
+  paAgentStatus: () => ipcRenderer.invoke("pa-agent:status"),
+  paAgentReadLog: () => ipcRenderer.invoke("pa-agent:read-log"),
+  paAgentClearLog: () => ipcRenderer.invoke("pa-agent:clear-log"),
   onKiraDownloadProgress: (listener) => {
     const handler = (_event: unknown, payload: unknown) => {
       listener(payload as import("../src/electronApiTypes").KiraDownloadProgress);

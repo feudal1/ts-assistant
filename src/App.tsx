@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerE
 import { getElectronApi, isElectron } from "./electronApi";
 import { useFleetHeartbeat } from "./fleetMachinesApi";
 
+const AiChatPage = lazy(() => import("./AiChatPage"));
+const AiChatLitePage = lazy(() => import("./AiChatLitePage"));
 const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
 const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
 const DiaryPage = lazy(() => import("./DiaryPage"));
@@ -50,6 +52,7 @@ const AboutPage = lazy(() => import("./AboutPage"));
 const DeepSeekSettingsPage = lazy(() => import("./DeepSeekSettingsPage"));
 const GeneralSettingsPage = lazy(() => import("./GeneralSettingsPage"));
 const StockPage = lazy(() => import("./stock/StockPage"));
+const PaAgentPage = lazy(() => import("./PaAgentPage"));
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
 import {
@@ -335,7 +338,11 @@ export default function App() {
           : "root-main";
 
   const tabContent =
-    tab === "workflowHall" ? (
+    tab === "chat" ? (
+      <AiChatPage />
+    ) : tab === "chatLite" ? (
+      <AiChatLitePage />
+    ) : tab === "workflowHall" ? (
       <WorkflowHallPage />
     ) : tab === "aiWorkflow" ? (
       <AiWorkflowPage />
@@ -423,6 +430,8 @@ export default function App() {
       <KiraChatPage />
     ) : tab === "stock" ? (
       <StockPage />
+    ) : tab === "paAgent" ? (
+      <PaAgentPage />
     ) : tab === "about" ? (
       <AboutPage />
     ) : tab === "deepseekSettings" ? (

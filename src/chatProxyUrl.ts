@@ -91,6 +91,16 @@ export function getChatApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat`;
 }
 
+/** 「AI 聊天」页：截图 + 无头 CLI（GLM/Cursor），经 chat-proxy 转发 */
+export function getChatLiteApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/chat-lite`;
+}
+
+/** 「AI 聊天」页：只截屏不对话（服务端抓主屏幕） */
+export function getChatLiteCaptureApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/chat-lite/capture`;
+}
+
 export function getChatConfigApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat-config`;
 }

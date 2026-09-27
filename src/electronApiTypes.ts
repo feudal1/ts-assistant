@@ -133,6 +133,18 @@ export type KiraDownloadProgress = {
   message: string;
 };
 
+/** PA_Agent 运行状态（PowerShell 按进程命令行/可执行路径匹配 PA_Agent 的 python 引导进程） */
+export type PaAgentStatus = {
+  running: boolean;
+  /** 匹配到的 python 引导进程 PID（真正的 GUI 是它派生的子进程，不在列表里） */
+  pids: number[];
+  /** 项目目录已部署（同时存在 run.py 与 .venv\Scripts\python.exe） */
+  installed: boolean;
+  projectDir: string;
+  pythonPath: string;
+  logPath: string;
+};
+
 export type DistributionBuildResult = {
   success: boolean;
   message: string;
@@ -695,6 +707,7 @@ export type TaskbarVolume = {
   muted: boolean;
 };
 
+
 /** 预加载脚本通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronApi {
   readTextFile: (filePath: string) => Promise<string>;
@@ -771,6 +784,16 @@ export interface ElectronApi {
   onKiraDownloadProgress: (
     listener: (progress: KiraDownloadProgress) => void,
   ) => () => void;
+  /** 后台无窗口启动 PA_Agent（.venv python run.py）；日志写入项目 data/pa_agent_launcher.log */
+  paAgentStart: () => Promise<ShellRunResult>;
+  /** 停止 PA_Agent：结束所有匹配 PA_Agent 的 python 引导进程及其子进程树 */
+  paAgentStop: () => Promise<ShellRunResult>;
+  /** 查询 PA_Agent 运行状态（进程 PID、部署情况、日志路径） */
+  paAgentStatus: () => Promise<PaAgentStatus>;
+  /** 读取 PA_Agent 启动日志（data/pa_agent_launcher.log） */
+  paAgentReadLog: () => Promise<TStartupLogReadResult & { path?: string }>;
+  /** 清空 pa_agent_launcher.log（进程仍在写时可能失败） */
+  paAgentClearLog: () => Promise<{ ok: boolean; error?: string }>;
   /** Chili3D 本地静态服务：托管 chili3d 的 dist 产物（不改其源码），供内嵌页面从固定端口加载；同目录幂等，异目录重启 */
   chili3dServe: (payload?: { projectPath?: string }) => Promise<ShellRunResult>;
   /** 是否已配置开机自启（Windows 开发态为 Startup 快捷方式 → boot-start.ps1） */
