@@ -568,6 +568,25 @@ public static class WinTaskbarCtrl {
     }
     return n;
   }
+  [DllImport("user32.dll", SetLastError = true)]
+  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  static void Reveal(IntPtr h) {
+    if (h == IntPtr.Zero) return;
+    ShowWindow(h, 5);
+    ShowWindow(h, 9);
+    SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0040 | 0x0001 | 0x0002 | 0x0020);
+  }
+  public static void ShowAll() {
+    ClearRgn();
+    Reveal(FindWindow("Shell_TrayWnd", null));
+    IntPtr after = IntPtr.Zero;
+    for (int i = 0; i < 8; i++) {
+      IntPtr s = FindWindowEx(IntPtr.Zero, after, "Shell_SecondaryTrayWnd", null);
+      if (s == IntPtr.Zero) break;
+      Reveal(s);
+      after = s;
+    }
+  }
   public static string GetWorkArea() {
     RECT rc = new RECT();
     if (!SystemParametersInfo(0x0030, 0, ref rc, 0)) return "err get";
@@ -604,6 +623,8 @@ let touchpadHelper: ChildProcessWithoutNullStreams | null = null;
 let touchpadHelperReady = false;
 const touchpadHelperQueue: string[] = [];
 let nativeTaskbarHidden = false;
+let taskbarQuitRestoreInFlight = false;
+let taskbarQuitRestoreDone = false;
 let savedWorkArea: WorkAreaRect | null = null;
 let lastAppliedWorkAreaKey = "";
 let taskbarHelper: ChildProcessWithoutNullStreams | null = null;
@@ -703,7 +724,7 @@ function ensureTaskbarHelperScript(): string {
     "  try {",
     "    if ($line -eq 'hide') { [WinTaskbarCtrl]::ClearRgn(); [void][WinTaskbarCtrl]::Apply(0); [Console]::Out.WriteLine('ok') }",
     "    elseif ($line.StartsWith('traystrip ')) { [Console]::Out.WriteLine([WinTaskbarCtrl]::ShowTrayStrip([int]$line.Substring(10))) }",
-    "    elseif ($line -eq 'show') { [WinTaskbarCtrl]::ClearRgn(); [void][WinTaskbarCtrl]::Apply(5); [Console]::Out.WriteLine('ok') }",
+    "    elseif ($line -eq 'show') { [WinTaskbarCtrl]::ShowAll(); [Console]::Out.WriteLine('ok') }",
     "    elseif ($line -eq 'hidedwm') { [Console]::Out.WriteLine([WinTaskbarCtrl]::HideDwmNotify()) }",
     "    elseif ($line -eq 'getworkarea') { [Console]::Out.WriteLine([WinTaskbarCtrl]::GetWorkArea()) }",
     "    elseif ($line.StartsWith('setworkarea ')) {",
@@ -946,21 +967,32 @@ function restoreNativeTaskbarSync(): void {
     ? `[void][WinTaskbarCtrl]::SetWorkArea(${savedWorkArea.l},${savedWorkArea.t},${savedWorkArea.r},${savedWorkArea.b})`
     : "";
   const script = [
+    "$ErrorActionPreference = 'Stop'",
     "$taskbarSource = @'",
     WIN_TASKBAR_CSHARP.trim(),
     "'@",
     "Add-Type -TypeDefinition $taskbarSource -Language CSharp",
-    "[WinTaskbarCtrl]::ClearRgn()",
-    "[void][WinTaskbarCtrl]::Apply(5)",
+    "[WinTaskbarCtrl]::ShowAll()",
     restore,
   ].join("\r\n");
+  const filePath = path.join(app.getPath("userData"), "win-taskbar-restore-once.ps1");
+  writeFileSync(filePath, script, "utf8");
   execFileSync(
     "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filePath],
     { windowsHide: true, timeout: 20000 },
   );
   nativeTaskbarHidden = false;
   lastAppliedWorkAreaKey = "";
+}
+
+/** 退出前把 Windows 任务栏和工作区交回去。失败时走同步脚本，不依赖常驻助手。 */
+async function restoreNativeTaskbarForQuit(): Promise<void> {
+  stopTaskbarRehide();
+  if (process.platform !== "win32" || !nativeTaskbarHidden) return;
+  const result = await setNativeTaskbarHidden(false, { persist: false });
+  if (result.success && !nativeTaskbarHidden) return;
+  restoreNativeTaskbarSync();
 }
 
 function stopDesktopShell(): void {
@@ -1494,20 +1526,21 @@ async function setNativeTaskbarHidden(
       startTaskbarRehide();
     } else {
       stopTaskbarRehide();
-      nativeTaskbarHidden = false;
-      const showLine = await sendTaskbarCommand("show");
-      if (showLine !== "ok") {
-        nativeTaskbarHidden = true;
-        startTaskbarRehide();
-        throw new Error(showLine || "恢复任务栏失败");
+      try {
+        const showLine = await sendTaskbarCommand("show");
+        if (showLine !== "ok") throw new Error(showLine || "恢复任务栏失败");
+        layoutDesktopBar();
+        if (savedWorkArea) {
+          const key = `${savedWorkArea.l} ${savedWorkArea.t} ${savedWorkArea.r} ${savedWorkArea.b}`;
+          const line = await sendTaskbarCommand(`setworkarea ${key}`);
+          if (line !== "ok") throw new Error(line || "恢复工作区失败");
+        }
+        lastAppliedWorkAreaKey = "";
+        nativeTaskbarHidden = false;
+      } catch (err) {
+        if (!isQuitting) startTaskbarRehide();
+        throw err;
       }
-      layoutDesktopBar();
-      if (savedWorkArea) {
-        const key = `${savedWorkArea.l} ${savedWorkArea.t} ${savedWorkArea.r} ${savedWorkArea.b}`;
-        const line = await sendTaskbarCommand(`setworkarea ${key}`);
-        if (line !== "ok") throw new Error(line || "恢复工作区失败");
-      }
-      lastAppliedWorkAreaKey = "";
     }
     if (opts?.persist !== false) writeHideNativeTaskbarPref(hidden);
     broadcastDesktopShellChanged();
@@ -3932,30 +3965,27 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-let desktopShellQuitRestoreStarted = false;
-
 app.on("before-quit", (event) => {
   isQuitting = true;
   persistDetachedWindowsSession();
-  if (
+  stopTaskbarRehide();
+  const taskbarPending =
     process.platform === "win32" &&
-    nativeTaskbarHidden &&
-    !desktopShellQuitRestoreStarted
-  ) {
+    !taskbarQuitRestoreDone &&
+    (nativeTaskbarHidden || taskbarQuitRestoreInFlight);
+  if (taskbarPending) {
     event.preventDefault();
-    desktopShellQuitRestoreStarted = true;
-    void setNativeTaskbarHidden(false, { persist: false })
-      .catch(() => undefined)
-      .finally(() => {
-        if (nativeTaskbarHidden) {
-          try {
-            restoreNativeTaskbarSync();
-          } catch {
-            // 同步恢复失败时，进程退出钩子会再试一次
-          }
-        }
-        app.quit();
-      });
+    if (!taskbarQuitRestoreInFlight) {
+      taskbarQuitRestoreInFlight = true;
+      void restoreNativeTaskbarForQuit()
+        .catch((err) => {
+          console.warn("[desktop-shell] 退出时恢复任务栏失败", err);
+        })
+        .finally(() => {
+          taskbarQuitRestoreDone = true;
+          app.quit();
+        });
+    }
   }
   // 关机/退出自动 push（见 startShutdownGitPush 注释）：首次拦截退出等 push
   // 落库（或超预算）再真正 quit；settled 后放行，不会反复 preventDefault 空转。
@@ -4019,6 +4049,13 @@ app.on("browser-window-created", (_event, win) => {
 });
 
 app.on("will-quit", () => {
+  if (process.platform === "win32" && nativeTaskbarHidden) {
+    try {
+      restoreNativeTaskbarSync();
+    } catch (err) {
+      console.warn("[desktop-shell] 退出时恢复任务栏失败", err);
+    }
+  }
   destroyTray();
   stopDesktopShell();
   clearGitPushScheduleTimer();
