@@ -333,7 +333,7 @@ const api: ElectronApi = {
     };
   },
   openTaskManager: () => ipcRenderer.invoke("desktop-shell:open-task-manager"),
-  openSoundSettings: () => ipcRenderer.invoke("desktop-shell:open-sound-settings"),
+  toggleVolumePopup: () => ipcRenderer.invoke("desktop-shell:toggle-volume-popup"),
   openWindowsSearch: () => ipcRenderer.invoke("desktop-shell:open-search"),
   quitDesktopApp: () => ipcRenderer.invoke("desktop-shell:quit"),
   confirmPushThenShutdown: () =>

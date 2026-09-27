@@ -6,7 +6,12 @@
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["scripts/sw-ai/**/*.ts"]
+  "include": [
+    "scripts/sw-ai/**/*.ts",
+    "scripts/ai-memory.ts"
+  ]
 }

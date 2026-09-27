@@ -22,6 +22,7 @@ export type RootTab =
   | "dimensionChange"
   | "partVersionTree"
   | "knowledgeGraph"
+  | "aiMemory"
   | "todoTask"
   | "planQuota"
   | "extraPartList"
@@ -75,6 +76,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "dimensionChange",
   "partVersionTree",
   "knowledgeGraph",
+  "aiMemory",
   "todoTask",
   "planQuota",
   "extraPartList",
@@ -129,6 +131,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   dimensionChange: "尺寸变更规则",
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记图谱",
+  aiMemory: "AI 记忆库",
   todoTask: "待做任务",
   planQuota: "用量查询",
   extraPartList: "多做零件清单",
@@ -252,6 +255,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "vectorLabels",
           "dimensionChange",
           "knowledgeGraph",
+          "aiMemory",
           "imageVector",
         ],
       },

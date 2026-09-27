@@ -620,6 +620,7 @@ type TaskbarSlot = {
 
 let desktopBar: BrowserWindow | null = null;
 let pageMenu: BrowserWindow | null = null;
+let volumeWin: BrowserWindow | null = null;
 let touchpadWin: BrowserWindow | null = null;
 let touchpadCursorWin: BrowserWindow | null = null;
 let touchpadCursorTimer: ReturnType<typeof setInterval> | null = null;
@@ -636,7 +637,7 @@ let taskbarHelper: ChildProcessWithoutNullStreams | null = null;
 let taskbarHelperBuf = "";
 const taskbarQueue: TaskbarSlot[] = [];
 let taskbarRehideTimer: ReturnType<typeof setInterval> | null = null;
-let desktopBarTopTimer: ReturnType<typeof setInterval> | null = null;
+let desktopBarKeepVisibleTimer: ReturnType<typeof setInterval> | null = null;
 let desktopShellMetricsHooked = false;
 
 function desktopShellPrefPath(): string {
@@ -981,23 +982,26 @@ function layoutDesktopBar(): void {
   });
 }
 
-function keepDesktopBarOnTop(): void {
+/**
+ * 周期确保任务栏还在（Win+D 等会把它藏掉）。只补可见，不置顶：
+ * 任务栏一旦置顶就会浮在全屏游戏上面。
+ */
+function keepDesktopBarVisible(): void {
   const win = desktopBar;
   if (!win || win.isDestroyed()) return;
   if (!win.isVisible()) win.showInactive();
-  win.setAlwaysOnTop(true, "pop-up-menu");
 }
 
-function stopDesktopBarKeepOnTop(): void {
-  if (!desktopBarTopTimer) return;
-  clearInterval(desktopBarTopTimer);
-  desktopBarTopTimer = null;
+function stopDesktopBarKeepVisible(): void {
+  if (!desktopBarKeepVisibleTimer) return;
+  clearInterval(desktopBarKeepVisibleTimer);
+  desktopBarKeepVisibleTimer = null;
 }
 
-function startDesktopBarKeepOnTop(): void {
-  keepDesktopBarOnTop();
-  if (desktopBarTopTimer) return;
-  desktopBarTopTimer = setInterval(keepDesktopBarOnTop, 5000);
+function startDesktopBarKeepVisible(): void {
+  keepDesktopBarVisible();
+  if (desktopBarKeepVisibleTimer) return;
+  desktopBarKeepVisibleTimer = setInterval(keepDesktopBarVisible, 5000);
 }
 
 function startTaskbarRehide(): void {
@@ -1053,10 +1057,12 @@ async function restoreNativeTaskbarForQuit(): Promise<void> {
 
 function stopDesktopShell(): void {
   stopTaskbarRehide();
-  stopDesktopBarKeepOnTop();
+  stopDesktopBarKeepVisible();
   stopForegroundWatch();
   if (pageMenu && !pageMenu.isDestroyed()) pageMenu.destroy();
   pageMenu = null;
+  if (volumeWin && !volumeWin.isDestroyed()) volumeWin.destroy();
+  volumeWin = null;
   stopTouchpadCursor();
   if (touchpadWin && !touchpadWin.isDestroyed()) touchpadWin.destroy();
   touchpadWin = null;
@@ -1091,7 +1097,6 @@ function createDesktopBar(): void {
     minimizable: false,
     maximizable: false,
     skipTaskbar: true,
-    alwaysOnTop: true,
     focusable: true,
     hasShadow: false,
     show: false,
@@ -1107,8 +1112,9 @@ function createDesktopBar(): void {
   });
   desktopBar = win;
   layoutDesktopBar();
-  win.setAlwaysOnTop(true, "pop-up-menu");
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  // 不置顶：置顶窗会浮在全屏游戏上面；底部条由自定义工作区让出，最大化窗口盖不到。
+  // visibleOnFullScreen 仅 macOS 生效，Windows 上无意义，不再带。
+  win.setVisibleOnAllWorkspaces(true);
   suppressDwmNotificationWindow();
   win.on("close", (event) => {
     if (!isQuitting) event.preventDefault();
@@ -2800,16 +2806,78 @@ function openTaskManager(): ShellRunResult {
   }
 }
 
-async function openSoundSettings(): Promise<ShellRunResult> {
-  if (process.platform !== "win32") {
-    return { success: false, message: "只有 Windows 能打开声音设置" };
+/** 任务栏声音图标弹出的音量调节面板（独立小窗，任务栏本窗太窄放不下）。 */
+const VOLUME_POPUP_WIDTH = 320;
+const VOLUME_POPUP_HEIGHT = 480;
+
+function hideVolumePopup(): void {
+  if (volumeWin && !volumeWin.isDestroyed()) volumeWin.hide();
+}
+
+function showVolumePopup(): void {
+  const bounds = screen.getPrimaryDisplay().bounds;
+  const barHeight = desktopBar && !desktopBar.isDestroyed()
+    ? desktopBar.getBounds().height
+    : DESKTOP_BAR_HEIGHT;
+  const x = bounds.x + bounds.width - VOLUME_POPUP_WIDTH - 8;
+  const y = bounds.y + bounds.height - barHeight - VOLUME_POPUP_HEIGHT - 8;
+  if (!volumeWin || volumeWin.isDestroyed()) {
+    const iconPath = resolveWindowIconPath();
+    const win = new BrowserWindow({
+      ...(iconPath ? { icon: iconPath } : {}),
+      x,
+      y,
+      width: VOLUME_POPUP_WIDTH,
+      height: VOLUME_POPUP_HEIGHT,
+      frame: false,
+      thickFrame: false,
+      roundedCorners: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      // 主动唤出的弹窗保持置顶（任务栏本体已不置顶，不受全屏游戏诉求影响）
+      alwaysOnTop: true,
+      focusable: true,
+      show: false,
+      autoHideMenuBar: true,
+      backgroundColor: "#1b1b1b",
+      webPreferences: {
+        preload: path.join(__dirname, "preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    });
+    volumeWin = win;
+    win.setAlwaysOnTop(true, "pop-up-menu");
+    win.on("blur", () => {
+      setTimeout(() => {
+        if (win.isDestroyed() || !win.isVisible() || win.isFocused()) return;
+        win.hide();
+      }, 160);
+    });
+    win.on("close", (event) => {
+      if (!isQuitting) {
+        event.preventDefault();
+        win.hide();
+      }
+    });
+    loadRendererInto(win, { shell: "taskbar", volume: "1" });
   }
-  try {
-    await shell.openExternal("ms-settings:sound");
-    return { success: true, message: "已打开声音设置" };
-  } catch (err) {
-    return { success: false, message: err instanceof Error ? err.message : String(err) };
+  volumeWin.setBounds({ x, y, width: VOLUME_POPUP_WIDTH, height: VOLUME_POPUP_HEIGHT });
+  volumeWin.show();
+  volumeWin.focus();
+}
+
+function toggleVolumePopup(): boolean {
+  if (volumeWin && !volumeWin.isDestroyed() && volumeWin.isVisible()) {
+    hideVolumePopup();
+    return false;
   }
+  showVolumePopup();
+  return true;
 }
 
 async function confirmPushThenShutdownFromBar(): Promise<ShellRunResult> {
@@ -2882,7 +2950,7 @@ async function startDesktopShell(): Promise<void> {
   void patchQqShortcuts();
   hookDesktopShellMetrics();
   createDesktopBar();
-  startDesktopBarKeepOnTop();
+  startDesktopBarKeepVisible();
   setTimeout(suppressDwmNotificationWindow, 600);
   setTimeout(suppressDwmNotificationWindow, 1600);
   if (process.platform !== "win32") return;
@@ -12836,7 +12904,7 @@ ipcMain.on("desktop-shell:touchpad-input", (event, payload: unknown) => {
 
 ipcMain.handle("desktop-shell:open-task-manager", () => openTaskManager());
 
-ipcMain.handle("desktop-shell:open-sound-settings", () => openSoundSettings());
+ipcMain.handle("desktop-shell:toggle-volume-popup", () => toggleVolumePopup());
 
 ipcMain.handle("desktop-shell:open-search", () => openWindowsSearch());
 

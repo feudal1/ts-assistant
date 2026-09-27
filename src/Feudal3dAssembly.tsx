@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { swBridgeRequest } from "./swMcpClient";
@@ -18,6 +18,7 @@ import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { getInstanceId } from "./instanceScope";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
+import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
 type MoveChannel = "tx" | "ty" | "tz" | "rx" | "ry" | "rz";
@@ -1972,6 +1973,80 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
   }} /><OrbitControls ref={orbit} makeDefault enableRotate={!moveMode} onChange={() => onCameraOrientationRef.current?.(camera.quaternion.clone())} /></>;
 }
 
+type OrbitPad = {
+  rotateLeft?: (angle: number) => void;
+  rotateUp?: (angle: number) => void;
+  pan?: (deltaX: number, deltaY: number) => void;
+  dollyIn?: (dollyScale: number) => void;
+  dollyOut?: (dollyScale: number) => void;
+};
+
+/** 装配视图的手柄：左摇杆绕目标旋转，右摇杆平移，扳机缩放。 */
+function AssemblyGamepad({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace }: {
+  moveMode: boolean;
+  pickFaces: boolean;
+  onFit: () => void;
+  onTogglePersp: () => void;
+  onCancel: () => void;
+  onHint: (text: string) => void;
+  onSelect: (id: string) => void;
+  onPickFace?: (face: MateFacePick | null, componentId: string) => void;
+}) {
+  const { camera, gl, scene, controls, size } = useThree();
+  const propsRef = useRef({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace });
+  propsRef.current = { moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace };
+  const raycaster = useRef(new THREE.Raycaster());
+  const seen = useRef(false);
+  useEffect(() => claimFeudal3dGamepad("assembly"), []);
+  useFrame((_, rawDt) => {
+    const dt = Math.min(0.05, rawDt);
+    if (feudal3dGamepadTyping()) return;
+    const pad = readFeudal3dGamepad();
+    if (!pad.connected) {
+      seen.current = false;
+      return;
+    }
+    const props = propsRef.current;
+    if (!seen.current) {
+      seen.current = true;
+      props.onHint(FEUDAL3D_GAMEPAD_HINT);
+    }
+    if (handleFeudal3dGamepadMenu(pad)) return;
+    const orbit = controls as OrbitPad | null;
+    if (orbit && dt) {
+      const panX = pad.panX || (props.moveMode ? pad.lookX : 0);
+      const panY = pad.panY || (props.moveMode ? pad.lookY : 0);
+      if (!props.moveMode && (pad.lookX || pad.lookY)) {
+        orbit.rotateLeft?.(pad.lookX * dt * 1.55);
+        orbit.rotateUp?.(-pad.lookY * dt * 1.55);
+      }
+      if (panX || panY) {
+        const span = Math.max(120, size.height) * 0.62 * dt;
+        orbit.pan?.(panX * span, -panY * span);
+      }
+      if (pad.zoom) {
+        const scale = Math.exp(-Math.abs(pad.zoom) * dt * 1.35);
+        if (pad.zoom > 0) orbit.dollyIn?.(scale);
+        else orbit.dollyOut?.(scale);
+      }
+    }
+    if (pad.fit) props.onFit();
+    if (pad.toggleProjection) props.onTogglePersp();
+    if (pad.cancel) props.onCancel();
+    if (!pad.confirm) return;
+    raycaster.current.setFromCamera(new THREE.Vector2(0, 0), camera);
+    const hit = raycaster.current.intersectObjects(scene.children, true).find((item) => {
+      const mesh = item.object as THREE.Mesh;
+      return mesh.isMesh && !mesh.userData.isCut && !!mesh.userData.componentId;
+    });
+    if (!hit) return;
+    const componentId = String(hit.object.userData.componentId || "");
+    if (props.pickFaces) props.onPickFace?.(facePickFromHit({ object: hit.object, faceIndex: hit.faceIndex }), componentId);
+    else if (componentId) props.onSelect(componentId);
+  });
+  return null;
+}
+
 function DirectionSphere({ orientation, selected, onSelect }: { orientation: THREE.Quaternion; selected: Direction; onSelect: (direction: Direction) => void }) {
   const size = 124, center = size / 2, radius = 43, button = 32;
   const inverse = orientation.clone().invert();
@@ -2272,6 +2347,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setHistory(h => h.slice(0, -1));
     try { await applySnapshot(prev); setMessage("已还原上一步"); } catch (e) { setMessage(String(e)); }
   }
+  useEffect(() => registerFeudal3dGamepadMenu("assembly", [
+    { id: "fit", label: "适应窗口", run: () => setFit(f => f + 1) },
+    { id: "proj", label: persp ? "切换到正交" : "切换到透视", run: () => setPersp(p => !p) },
+    { id: "move", label: moveMode ? "退出移动" : "移动模式", run: () => setMoveMode(on => !on) },
+    { id: "tree", label: treeOpen ? "收起装配树" : "展开装配树", run: () => setTreeOpen(on => !on) },
+    { id: "undo", label: "还原上一步", disabled: busy || history.length === 0, run: () => { void undoStep(); } },
+    { id: "back", label: "返回建模", run: () => onClose() },
+  ]), [persp, moveMode, treeOpen, busy, history.length, onClose]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -3081,7 +3164,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
       {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} moveMode={moveMode && !mateDraft && !busy} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} />}
+      <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy} pickFaces={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={pickMateFace} />
     </Canvas>
+    <Feudal3dGamepadCrosshair />
+    <Feudal3dGamepadMenuOverlay />
     <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); await accept(validate(JSON.parse(await f.text()))); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
     {recentOpen ? <Feudal3dRecentProjectsDialog busy={busy} onClose={() => setRecentOpen(false)} onOpen={(p) => { void openProjectAt(p); }} /> : null}
     {arrayOpen ? <div style={{ position: "absolute", inset: 0, zIndex: 100, background: "#0f172a66", display: "grid", placeItems: "center", padding: 16 }}>

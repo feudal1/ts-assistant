@@ -13,6 +13,13 @@ import {
   type SheetPickEdge,
 } from "./feudal3dSheet";
 import { FEUDAL3D_DEMO_DOCUMENT, type Feudal3dDocument } from "./feudal3dDocument";
+import {
+  FEUDAL3D_GAMEPAD_HINT,
+  feudal3dGamepadAllows,
+  feudal3dGamepadTyping,
+  handleFeudal3dGamepadMenu,
+  readFeudal3dGamepad,
+} from "./feudal3dGamepad";
 
 /**
  * Feudal3D 三维建模引擎（纯 three.js，自绘视图控制，为平板触摸优化）。
@@ -25,6 +32,7 @@ import { FEUDAL3D_DEMO_DOCUMENT, type Feudal3dDocument } from "./feudal3dDocumen
  * - 倒圆角：选中侧面 → 点选平行于拉伸方向的边线 → 设半径生成圆角（可撤销）
  * - 测量：点选两个平面，显示沿法向的垂直距离（须平行）
  * - 视图：画布拖动旋转、滚轮/双指缩放、双指平移；右侧按钮：适应窗口、正交/透视。
+ *   标准手柄：左摇杆旋转、右摇杆平移、扳机缩放，A 选画面中心。
  *   实体建模（「实体」工作区 / 特征建模编辑）自动用正交投影（视锥随视距派生，切换取景不变）
  *
  * 实体都是「轮廓沿法向挤出」的棱柱，没有做布尔并（面与面交界处保留接缝线），
@@ -822,6 +830,9 @@ export class Feudal3dEngine {
   // 相机（绕 target 的球坐标）+ 过渡动画
   private cam: CamState = { ...DEFAULT_CAM };
   private camAnim: { from: CamState; to: CamState; start: number; dur: number } | null = null;
+  private gamepadClock = 0;
+  private gamepadSeen = false;
+  private gamepadMark: HTMLDivElement | null = null;
 
   // 指针状态
   private pointers = new Map<number, { x: number; y: number }>();
@@ -2879,6 +2890,8 @@ export class Feudal3dEngine {
       }
     });
     this.renderer.dispose();
+    this.gamepadMark?.remove();
+    this.gamepadMark = null;
     if (this.canvas.parentElement === this.host) this.host.removeChild(this.canvas);
     this.labelLayer.remove();
   }
@@ -5252,6 +5265,7 @@ export class Feudal3dEngine {
   }
 
   private loop = () => {
+    this.applyGamepad();
     const planesVisible = this.mode === "select" && !this.nativeGroup;
     for (const m of this.planeMeshes) {
       if (m.visible !== planesVisible) m.visible = planesVisible;
@@ -5273,6 +5287,69 @@ export class Feudal3dEngine {
     this.renderer.render(this.scene, this.renderCam());
     this.updateLabelsScreen();
   };
+
+  /** 标准手柄驱动当前零件视图。装配页独占时这里让出。 */
+  private applyGamepad() {
+    if (!feudal3dGamepadAllows("part")) {
+      this.gamepadSeen = false;
+      this.gamepadClock = 0;
+      this.setGamepadCrosshair(false);
+      return;
+    }
+    const now = performance.now();
+    const dt = this.gamepadClock ? Math.min(0.05, (now - this.gamepadClock) / 1000) : 0;
+    this.gamepadClock = now;
+    if (feudal3dGamepadTyping()) return;
+    const pad = readFeudal3dGamepad();
+    this.setGamepadCrosshair(pad.connected);
+    if (!pad.connected) {
+      this.gamepadSeen = false;
+      return;
+    }
+    if (!this.gamepadSeen) {
+      this.gamepadSeen = true;
+      this.msg(FEUDAL3D_GAMEPAD_HINT);
+    }
+    if (handleFeudal3dGamepadMenu(pad)) return;
+    if (this.pointers.size || this.dragInfo || this.pinch || this.partDrag || !dt) return;
+    if (!this.moveMode && (pad.lookX || pad.lookY)) {
+      this.camAnim = null;
+      const px = (1.55 * dt) / 0.0075;
+      this.rotateBy(pad.lookX * px, -pad.lookY * px);
+    }
+    const panX = pad.panX || (this.moveMode ? pad.lookX : 0);
+    const panY = pad.panY || (this.moveMode ? pad.lookY : 0);
+    if (panX || panY) {
+      this.camAnim = null;
+      this.panBy(panX * 480 * dt, -panY * 480 * dt);
+    }
+    if (pad.zoom) this.zoomBy(Math.exp(-pad.zoom * dt * 1.2));
+    if (pad.fit) this.fitView();
+    if (pad.toggleProjection) this.setOrtho(!this.ortho);
+    if (pad.cancel && this.moveMode) this.setMoveMode(false);
+    if (pad.confirm && this.mode === "select") {
+      const rect = this.canvas.getBoundingClientRect();
+      this.noteSelectClick({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 });
+    }
+  }
+
+  private setGamepadCrosshair(show: boolean) {
+    if (!show) {
+      this.gamepadMark?.remove();
+      this.gamepadMark = null;
+      return;
+    }
+    if (this.gamepadMark) return;
+    const el = document.createElement("div");
+    el.setAttribute("aria-hidden", "true");
+    el.style.cssText =
+      "position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;pointer-events:none;z-index:4;";
+    el.innerHTML =
+      '<div style="position:absolute;left:8px;top:0;width:2px;height:18px;background:#2563eb;opacity:.85"></div>' +
+      '<div style="position:absolute;left:0;top:8px;width:18px;height:2px;background:#2563eb;opacity:.85"></div>';
+    this.host.appendChild(el);
+    this.gamepadMark = el;
+  }
 
   // —— 指针交互 ——
 

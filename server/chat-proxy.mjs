@@ -39,6 +39,12 @@ import {
   executeWasherOuterDiameterTool,
 } from "./washerOuterDiaCalc.mjs";
 import {
+  appendAiMemory,
+  buildAiMemoryBlockForLlm,
+  findAiMemories,
+  formatAiMemoriesText,
+} from "./aiMemoryStore.mjs";
+import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
   readPartDrawingDimensionFilePath,
   readPartDrawingDimensionThumbnailPng,
@@ -2443,6 +2449,8 @@ const AGENT_TOOLS_SYSTEM_BLOCK = [
   "- plugin_logs_get：查询统一插件日志数据库（SolidWorks/CAXA/CAD），按关键词、插件名和数量筛选；需要排查插件执行结果或历史日志时直接调用，不依赖 AI 对话中的插件提示行。",
   '- session_workflow_append：向该 Markdown 追加一节时间线。参数 markdown（必填，建议含列表：用户意图 / 插件命令如 [SolidWorks 插件] xxx / 助手结论）；可选 heading（短标题，缺省则仅用服务端时间戳）。当用户或上下文涉及 SolidWorks 操作顺序、出图猜流程、定时 SW 上下文摘要时，可在合适轮次追加。',
   "- todo_tasks_get：读取应用「待做任务」页同步到项目的清单（来源 todo-cache.json，不含图片像素）；需要提及待办时必须先调用，勿假定清单已在对话正文里。",
+  "- memory_add：把值得跨会话长期记住的事实写入「AI 记忆库」（用户偏好、环境约定、踩坑结论、项目决定）。用户说「记住…」「以后都…」时必须调用；写入内容在应用「AI 记忆库」页可见。",
+  "- memory_find：按关键词检索「AI 记忆库」的长期记忆（query 省略=最近记忆）。涉及用户偏好、历史决定、踩坑结论而对话正文没有时先调用，勿凭空假设；system 里的[用户长期记忆]块只是节选。",
   "- open_local_folder：在用户电脑上打开本地文件夹，或在资源管理器中选中某个文件/文件夹。参数 folderPath（目录绝对路径）与 selectItemPath（文件或目录绝对路径，会打开父目录并选中该项）二选一；仅在本应用以 Electron 客户端连接时由前端执行。",
   "- sw_open_document：打开 SolidWorks 文档（.sldprt/.sldasm/.slddrw）。参数 documentPath（绝对路径）。需 SW 插件桥 8789 可用。",
   "- sw_execute_command：执行 SW 插件命令（commandName 如 newdrw、exportdwg、drw2dwg）。零件命令需已打开对应文档；可先 sw_open_document。常用：1004 newdrw 新建工程图，1002 exportdwg 导出展开。",
@@ -2501,6 +2509,41 @@ const AGENT_TOOLS = [
       description:
         "读取「待做任务」列表（与本应用「待做任务」页、项目 todo-cache.json 同步）；不含图片内容，仅标题、备注节选与完成状态。谈及待办前先调用。",
       parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_add",
+      description:
+        "把值得跨会话长期记住的事实写入「AI 记忆库」（用户偏好、环境约定、踩坑结论、项目决定等）。用户说「记住…」「以后都…」「下次注意…」时使用；与「AI 记忆库」页共用一份记忆。",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "一句话标题（可省略）" },
+          content: { type: "string", description: "要记住的具体内容" },
+          tags: {
+            type: "array",
+            items: { type: "string" },
+            description: "关键词标签（如 偏好、feudal3d），便于日后检索",
+          },
+        },
+        required: ["content"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_find",
+      description:
+        "在「AI 记忆库」长期记忆中按关键词检索（标题/内容/标签）；query 省略时返回最近记忆。回答涉及用户偏好、历史决定而上下文不足时先调用。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "关键词（可含空格分词）；留空返回最近记忆" },
+        },
+      },
     },
   },
   {
@@ -4028,6 +4071,64 @@ function injectAgentToolsSystem(messages, designNotesPrefix = "") {
   return [{ role: "system", content: suffix }, ...messages];
 }
 
+/** AI 记忆库写入：用户要 AI 记住长期事实时调用，与「AI 记忆库」页/CLI 共用一份 JSONL */
+async function aiMemoryAddToolExec(argsRaw) {
+  const parsed = parseToolArgsJson(argsRaw);
+  if (!parsed) {
+    return JSON.stringify({ ok: false, error: "arguments 不是合法 JSON" });
+  }
+  const content = typeof parsed.content === "string" ? parsed.content.trim() : "";
+  if (!content) {
+    return JSON.stringify({ ok: false, error: "content 不能为空" });
+  }
+  try {
+    const entry = await appendAiMemory({
+      title: typeof parsed.title === "string" ? parsed.title : "",
+      content,
+      tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+      source: "ai",
+    });
+    return JSON.stringify({
+      ok: true,
+      id: entry.id,
+      note: "已写入 AI 记忆库，应用「AI 记忆库」页可见。请向用户简短确认记住了什么。",
+    });
+  } catch (err) {
+    return JSON.stringify({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/** AI 记忆库检索：query 空格分词 AND 匹配；空 query 返回最近记忆 */
+async function aiMemoryFindToolExec(argsRaw) {
+  const parsed = parseToolArgsJson(argsRaw) ?? {};
+  const query = typeof parsed.query === "string" ? parsed.query.trim() : "";
+  try {
+    const hits = await findAiMemories(query, 30);
+    if (!hits.length) {
+      return JSON.stringify({
+        ok: true,
+        query,
+        count: 0,
+        note: query ? "没有匹配的长期记忆。" : "记忆库还是空的。",
+      });
+    }
+    return JSON.stringify({
+      ok: true,
+      query,
+      count: hits.length,
+      text: formatAiMemoriesText(hits),
+    });
+  } catch (err) {
+    return JSON.stringify({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 async function readTodoTasksSnapshotForTool() {
   try {
     const raw = await fs.readFile(TODO_FILE_PATH, "utf8");
@@ -4444,6 +4545,20 @@ async function executeReActTool(name, argsRaw, toolProgress) {
   if (name === "todo_tasks_get") {
     return {
       toolContent: await readTodoTasksSnapshotForTool(),
+      sideEffects,
+    };
+  }
+
+  if (name === "memory_add") {
+    return {
+      toolContent: await aiMemoryAddToolExec(argsRaw),
+      sideEffects,
+    };
+  }
+
+  if (name === "memory_find") {
+    return {
+      toolContent: await aiMemoryFindToolExec(argsRaw),
       sideEffects,
     };
   }
@@ -8310,9 +8425,24 @@ const server = createServer(async (req, res) => {
       body?.noMemoryInject === true;
     /** 流程命名等多模态请求：不注入 Agent 工具 system，减轻 token */
     const noMemoryInject = body?.noMemoryInject === true;
+    /** 长期记忆注入：与最后一条用户消息相关的记忆 + 最近记忆（无相关命中时），与工具目录一起进 system */
+    let aiMemoryPrefix = "";
+    if (!noMemoryInject) {
+      try {
+        const lastUser = [...normalized].reverse().find((m) => m?.role === "user");
+        aiMemoryPrefix = await buildAiMemoryBlockForLlm(
+          stripChatMessageIdPrefix(typeof lastUser?.content === "string" ? lastUser.content : ""),
+        );
+      } catch (e) {
+        console.error("ai-memory inject:", e);
+      }
+    }
     let messages = noMemoryInject
       ? normalized
-      : injectAgentToolsSystem(normalized, designNotesPrefix);
+      : injectAgentToolsSystem(
+          normalized,
+          [aiMemoryPrefix, designNotesPrefix].filter(Boolean).join("\n\n---\n\n"),
+        );
     if (!noMemoryInject && !plainCompletion) {
       messages = injectSwPluginIntentHint(messages);
     }
