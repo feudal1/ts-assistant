@@ -3537,6 +3537,8 @@ async function bootDeferredServices(): Promise<void> {
     await loadCodeSyncConfig();
     startCodeSyncWatcher();
     startCodeSyncLocalTriggerServer();
+    void refreshGitNeedsPushCache();
+    startGitNeedsPushCacheTimer();
   } catch (err) {
     console.error("[electron] 后台服务启动失败", err);
   }
@@ -3574,6 +3576,7 @@ app.on("before-quit", (event) => {
   }
   // 关机/退出自动 push（见 startShutdownGitPush 注释）：首次拦截退出等 push
   // 落库（或超预算）再真正 quit；settled 后放行，不会反复 preventDefault 空转。
+  resetShutdownPushStateIfStale();
   if (!appRelaunchingForRestart && !shutdownGitPushState.settled) {
     event.preventDefault();
     void startShutdownGitPush().finally(() => {
@@ -3582,12 +3585,53 @@ app.on("before-quit", (event) => {
   }
 });
 
-// Windows 关机/重启/注销：每个窗口会先收到 query-session-end，抢在宽限窗口里
-// 发起自动 push（不 preventDefault，不拖住系统关机；详见 startShutdownGitPush 注释）。
+// Windows 关机/重启/注销：工作区有东西要推（缓存判断）才拦下这一轮，
+// push 完成后自己补发 shutdown 继续关机（详见上方注释块）。
 app.on("browser-window-created", (_event, win) => {
   if (process.platform !== "win32") return;
-  win.on("query-session-end", () => {
-    void startShutdownGitPush();
+  win.on("query-session-end", (event) => {
+    resetShutdownPushStateIfStale();
+    // 上一轮 push 已收尾（含我们自己补发的关机触发的这一轮）：放行，零耽搁
+    if (shutdownGitPushState.settled) return;
+    // 缓存说干净：没东西可推，不拦。缓存没建好（null）：不拦，退化为尽力 push
+    if (gitNeedsPushCache.cached !== true) {
+      void startShutdownGitPush();
+      return;
+    }
+    // 只是应用被请求关闭（不是关机/注销/重启）：不拦，交给 before-quit
+    if (
+      Array.isArray(event.reasons) &&
+      event.reasons.length > 0 &&
+      event.reasons.every((reason) => reason === "close-app")
+    ) {
+      return;
+    }
+    const wantsLogoff =
+      Array.isArray(event.reasons) && event.reasons.includes("logoff");
+    event.preventDefault(); // 拦下本轮，给 push 争取时间
+    void (async () => {
+      try {
+        await startShutdownGitPush();
+        // 关键：这轮被拦后系统不会自己继续，必须自己补发，
+        // 否则人走开后机器停在"阻止关机"界面亮一晚上。
+        // 多个窗口各有一份本回调，rearmDone 保证 shutdown 只补发一次。
+        if (!shutdownGitPushState.rearmDone) {
+          shutdownGitPushState.rearmDone = true;
+          await armWindowsShutdown(
+            3,
+            wantsLogoff
+              ? "关机自动 push 已完成，注销"
+              : "关机自动 push 已完成，3 秒后继续关机",
+            wantsLogoff ? "/l" : "/s",
+          );
+        }
+      } catch {
+        // push 或补发失败：settled 置位后下一轮放行，机器仍能关掉
+      } finally {
+        shutdownGitPushState.settled = true;
+        shutdownGitPushState.settledAt = Date.now();
+      }
+    })();
   });
 });
 
@@ -3596,6 +3640,7 @@ app.on("will-quit", () => {
   stopDesktopShell();
   clearGitPushScheduleTimer();
   clearSourceMachineAutoPushListeners();
+  stopGitNeedsPushCacheTimer();
   stopCodeSyncWatcher();
   stopCodeSyncLocalTriggerServer();
 });
@@ -5574,6 +5619,8 @@ async function executeScheduledGitPushOnce(options?: {
   gitPushScheduleState.running = false;
   broadcastGitPushScheduleChanged();
   broadcastGitBehindChanged();
+  // 关机拦截决策依赖这个缓存,push 完立即刷新
+  void refreshGitNeedsPushCache();
 }
 
 async function runScheduledGitPush(): Promise<void> {
@@ -5611,23 +5658,98 @@ function clearSourceMachineAutoPushListeners(): void {
 // ---------------------------------------------------------------------------
 // 关机/退出自动 git push（所有运行本项目的机器都生效，不限源代码机；
 // 与上面的锁屏/休眠自动 push 互补）。触发点：
-//   a) win32 每个窗口的 query-session-end：系统关机/重启/注销。不 preventDefault
-//      （阻塞会卡住系统关机，还可能弹"某应用阻止关机"），只抢在系统杀进程前的
-//      宽限时间内尽快 add/commit/push。
+//   a) win32 每个窗口的 query-session-end：系统关机/重启/注销。与 X 按钮拦截
+//      （attachWindowToTray 的 preventDefault）同套路：工作区有东西要推（缓存判断）
+//      才拦下这一轮关机，push 完成后自己补发 shutdown /s /t 3 让机器继续关——
+//      系统这轮被拦后不会自己继续，不补发的话机器会停在"阻止关机"界面。
+//      干净/已推完则不拦，关机零耽搁。
 //   b) app before-quit：关掉应用（关机前先关应用时这是唯一机会）。preventDefault
 //      等 push 落库（带总预算）再真正退出，避免退出把 git 子进程杀在 add/commit 中途。
 // 用 fast 模式：跳过 fetch/rebase、收紧每步超时；push 被拒（远端领先）也不丢码，
 // 本地 commit 留着，下次手动/定时 push 会 rebase 后再推。
+// 已知代价：Windows 不告诉应用"关机还是重启"，拦截后续发一律按关机处理——
+// 工作区脏时点"重启"会变成关机（推完后再点一次重启即正常，那时工作区已干净）。
 // ---------------------------------------------------------------------------
 
 /** 关机自动 push 的总预算：超了就放行退出，别拖住关机（没推完的下次开机会再补）。 */
 const SHUTDOWN_PUSH_BUDGET_MS = 20_000;
 
 const shutdownGitPushState: {
-  /** push 已收尾（成功/失败/超预算），before-quit 见到它就不再拦截退出 */
+  /** push 已收尾（成功/失败/超预算），before-quit 与 query-session-end 见到它就放行 */
   settled: boolean;
+  /** settled 置位的时间，用于识别"被取消的关机"（见 resetShutdownPushStateIfStale） */
+  settledAt: number;
   promise: Promise<void> | null;
-} = { settled: false, promise: null };
+  /** 被拦的关机轮次是否已补发过 shutdown（多窗口只补发一次） */
+  rearmDone: boolean;
+} = { settled: false, settledAt: 0, promise: null, rearmDone: false };
+
+/**
+ * 一次关机尝试收尾后，若 30 秒内没有新一轮 session-end（即用户在"阻止关机"界面
+ * 点了取消，或别的应用也拦了导致这轮流产），说明那次关机没成——重置状态，
+ * 下次关机/退出重新走完整拦截流程，否则标记残留会导致之后再也不拦。
+ */
+function resetShutdownPushStateIfStale(): void {
+  if (!shutdownGitPushState.settled) return;
+  if (Date.now() - shutdownGitPushState.settledAt < 30_000) return;
+  shutdownGitPushState.settled = false;
+  shutdownGitPushState.rearmDone = false;
+  shutdownGitPushState.promise = null;
+}
+
+/**
+ * "工作区有东西要推"的缓存（脏 或 有未推 commit），给 query-session-end 做
+ * 同步拦截决策用——preventDefault 必须在事件回调里同步调用，等不了异步 git。
+ * null = 还没探测过（此时不拦，退化为不阻塞的尽力 push）。
+ */
+const gitNeedsPushCache: {
+  cached: boolean | null;
+  checking: boolean;
+  timer: ReturnType<typeof setInterval> | null;
+} = { cached: null, checking: false, timer: null };
+
+/** 单次 git status 刷新缓存；失败保持原值（宁可多拦一次也不误放）。 */
+async function refreshGitNeedsPushCache(): Promise<void> {
+  if (gitNeedsPushCache.checking) return;
+  gitNeedsPushCache.checking = true;
+  try {
+    const result = await execFileAsync(
+      "git",
+      ["status", "--porcelain", "--branch"],
+      {
+        cwd: resolveRepoRoot(),
+        timeout: 10_000,
+        windowsHide: true,
+        maxBuffer: 10 * 1024 * 1024,
+        encoding: "utf8",
+      },
+    );
+    const out = String(result.stdout ?? "");
+    const dirty = out
+      .split(/\r?\n/)
+      .some((line) => line.length > 0 && !line.startsWith("##"));
+    gitNeedsPushCache.cached = dirty || /\[ahead \d+\]/.test(out);
+  } catch {
+    // 探测失败保持原值
+  } finally {
+    gitNeedsPushCache.checking = false;
+  }
+}
+
+function startGitNeedsPushCacheTimer(): void {
+  if (gitNeedsPushCache.timer) return;
+  gitNeedsPushCache.timer = setInterval(() => {
+    void refreshGitNeedsPushCache();
+  }, 60_000);
+  gitNeedsPushCache.timer.unref?.();
+}
+
+function stopGitNeedsPushCacheTimer(): void {
+  if (gitNeedsPushCache.timer) {
+    clearInterval(gitNeedsPushCache.timer);
+    gitNeedsPushCache.timer = null;
+  }
+}
 
 /** app:relaunch 热重启不算关机，不做自动 push，避免每次重启都自动 commit。 */
 let appRelaunchingForRestart = false;
@@ -5664,26 +5786,37 @@ function startShutdownGitPush(): Promise<void> {
       // 兜底 push 失败不拦关机；commit 已尽力落库，没推上去的下次开机再推
     } finally {
       shutdownGitPushState.settled = true;
+      shutdownGitPushState.settledAt = Date.now();
     }
   })();
   return shutdownGitPushState.promise;
 }
 
-/** Windows 计划关机：shutdown /s /t <seconds>；期间可用 shutdown /a 取消。 */
+/** Windows 计划关机/注销：shutdown /s|/l [/t <seconds>]；期间可用 shutdown /a 取消。
+ *  /l（注销）按微软文档立即执行、不带超时，所以只有 /s 才带 /t。 */
 async function armWindowsShutdown(
   seconds: number,
   comment: string,
+  switchFlag: "/s" | "/l" = "/s",
 ): Promise<ShellRunResult> {
   if (process.platform !== "win32") {
     return { success: false, message: "当前系统不支持 shutdown 命令" };
   }
+  const args =
+    switchFlag === "/l"
+      ? ["/l"]
+      : [switchFlag, "/t", String(seconds), "/c", comment.slice(0, 200)];
   try {
-    const { stdout } = await execFileAsync(
-      "shutdown",
-      ["/s", "/t", String(seconds), "/c", comment.slice(0, 200)],
-      { windowsHide: true, encoding: "utf8" },
-    );
-    return { success: true, message: stdout.trim() || `${seconds} 秒后关机` };
+    const { stdout } = await execFileAsync("shutdown", args, {
+      windowsHide: true,
+      encoding: "utf8",
+    });
+    return {
+      success: true,
+      message:
+        stdout.trim() ||
+        (switchFlag === "/l" ? "立即注销" : `${seconds} 秒后关机`),
+    };
   } catch (e) {
     const err = e as NodeJS.ErrnoException & { stderr?: string | Buffer };
     return {
@@ -5779,6 +5912,7 @@ async function triggerGitPushNowFromUi(
   gitPushScheduleState.running = false;
   broadcastGitPushScheduleChanged();
   broadcastGitBehindChanged();
+  void refreshGitNeedsPushCache();
   return result;
 }
 
@@ -6025,6 +6159,7 @@ async function triggerGitPullNowFromUi(): Promise<ShellRunResult> {
   }
   broadcastGitPushScheduleChanged();
   broadcastGitBehindChanged();
+  void refreshGitNeedsPushCache();
   return result;
 }
 
