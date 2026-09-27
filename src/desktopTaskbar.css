@@ -268,6 +268,69 @@ html.desktop-taskbar-root #root {
   margin-left: 4px;
 }
 
+/* 任务栏声音图标弹出的大音量面板（独立小窗 ?volume=1，320x480） */
+.volume-popup {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 22px 20px 30px;
+  box-sizing: border-box;
+  color: #f3f3f3;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  user-select: none;
+  outline: none;
+}
+
+.volume-popup-title {
+  align-self: flex-start;
+  font-size: 14px;
+  color: #9aa3ad;
+}
+
+.volume-popup-value {
+  font-size: 76px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.volume-popup-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 44px;
+  height: 250px;
+  margin: 0;
+  accent-color: #8eb6ff;
+  cursor: pointer;
+}
+
+.volume-popup-slider:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.volume-popup-mute {
+  appearance: none;
+  padding: 10px 48px;
+  font-size: 15px;
+  color: #dfe5ec;
+  background: #2a2f36;
+  border: 1px solid #3a414b;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.volume-popup-mute:hover:not(:disabled) {
+  background: #343b45;
+}
+
+.volume-popup-mute:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .desktop-taskbar-battery {
   display: inline-flex;
   align-items: center;

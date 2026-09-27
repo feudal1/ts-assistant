@@ -297,6 +297,7 @@ export default function AiMemoryPage() {
           <div style={{ fontSize: 12, color: "#475569" }}>
             检索：<code>npx tsx scripts/ai-memory.ts find 关键词</code>（list 全量 / delete &lt;id&gt; 删除）；
             也可以直接读写 <code>memories.jsonl</code>，保持一行一条 JSON 即可。AI 写入后本页会自动刷出来。
+            应用内「AI 对话」也已接入本库：聊天时自动参考相关记忆，直接在聊天里说「记住…」也能记。
           </div>
         </details>
 

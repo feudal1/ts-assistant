@@ -21,6 +21,14 @@ function isPageMenuWindow(): boolean {
   }
 }
 
+function isVolumeWindow(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("volume") === "1";
+  } catch {
+    return false;
+  }
+}
+
 function PageMenu() {
   const group = ROOT_NAV_ITEMS.find((item) => item.kind === "group");
   const sections = group && group.kind === "group" ? group.sections ?? [] : [];
@@ -43,6 +51,94 @@ function PageMenu() {
           </div>
         </section>
       ))}
+    </div>
+  );
+}
+
+/** 任务栏与音量弹窗共用：轮询系统音量，拖动中暂停轮询，防抖下发设置。 */
+function useTaskbarVolume() {
+  const [volume, setVolume] = useState<TaskbarVolume | null>(null);
+  const volumeDrag = useRef(false);
+  const volumeTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      if (volumeDrag.current) return;
+      void getElectronApi()
+        ?.getTaskbarVolume?.()
+        .then((row) => {
+          if (!cancelled && !volumeDrag.current) setVolume(row ?? null);
+        })
+        .catch(() => {
+          if (!cancelled && !volumeDrag.current) setVolume(null);
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const changeVolume = useCallback((percent: number) => {
+    const next = Math.max(0, Math.min(100, Math.round(percent)));
+    volumeDrag.current = true;
+    setVolume((prev) => ({ percent: next, muted: next > 0 ? false : (prev?.muted ?? false) }));
+    if (volumeTimer.current !== null) window.clearTimeout(volumeTimer.current);
+    volumeTimer.current = window.setTimeout(() => {
+      volumeTimer.current = null;
+      void getElectronApi()
+        ?.setTaskbarVolume?.(next)
+        .then((row) => {
+          if (row) setVolume(row);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          volumeDrag.current = false;
+        });
+    }, 60);
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    void getElectronApi()
+      ?.toggleTaskbarMute?.()
+      .then((row) => {
+        if (row) setVolume(row);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  return { volume, changeVolume, toggleMute };
+}
+
+function VolumePopup() {
+  const { volume, changeVolume, toggleMute } = useTaskbarVolume();
+  const shownPercent = volume ? (volume.muted ? 0 : volume.percent) : 0;
+  return (
+    <div
+      className="volume-popup"
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") window.close();
+      }}
+    >
+      <div className="volume-popup-title">音量</div>
+      <div className="volume-popup-value">{volume ? `${shownPercent}%` : "--"}</div>
+      <input
+        className="volume-popup-slider"
+        type="range"
+        min={0}
+        max={100}
+        value={shownPercent}
+        disabled={!volume}
+        aria-label="系统音量"
+        onChange={(event) => changeVolume(Number(event.target.value))}
+      />
+      <button type="button" className="volume-popup-mute" onClick={toggleMute} disabled={!volume}>
+        {volume?.muted ? "取消静音" : "静音"}
+      </button>
     </div>
   );
 }
@@ -253,13 +349,11 @@ function TaskbarChrome() {
   const [openWindows, setOpenWindows] = useState<TaskbarOpenWindow[]>([]);
   const [trayIcons, setTrayIcons] = useState<TaskbarTrayIcon[]>([]);
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
-  const [volume, setVolume] = useState<TaskbarVolume | null>(null);
+  const { volume, changeVolume, toggleMute } = useTaskbarVolume();
   const [touchpadOpen, setTouchpadOpen] = useState(false);
   const [chatDraft, setChatDraft] = useState("");
   const [chatSending, setChatSending] = useState(false);
   const chatRecent = useRef<TaskbarChatTurn[]>(loadTaskbarChatRecent());
-  const volumeDrag = useRef(false);
-  const volumeTimer = useRef<number | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -333,64 +427,12 @@ function TaskbarChrome() {
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      if (volumeDrag.current) return;
-      void getElectronApi()
-        ?.getTaskbarVolume?.()
-        .then((row) => {
-          if (!cancelled && !volumeDrag.current) setVolume(row ?? null);
-        })
-        .catch(() => {
-          if (!cancelled && !volumeDrag.current) setVolume(null);
-        });
-    };
-    load();
-    const timer = window.setInterval(load, 2000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, []);
-
-  const changeVolume = useCallback((percent: number) => {
-    const next = Math.max(0, Math.min(100, Math.round(percent)));
-    volumeDrag.current = true;
-    setVolume((prev) => ({ percent: next, muted: next > 0 ? false : (prev?.muted ?? false) }));
-    if (volumeTimer.current !== null) window.clearTimeout(volumeTimer.current);
-    volumeTimer.current = window.setTimeout(() => {
-      volumeTimer.current = null;
-      void getElectronApi()
-        ?.setTaskbarVolume?.(next)
-        .then((row) => {
-          if (row) setVolume(row);
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          volumeDrag.current = false;
-        });
-    }, 60);
-  }, []);
-
-  const openSoundSettings = useCallback(() => {
+  const toggleVolumePanel = useCallback(() => {
     void getElectronApi()
-      ?.openSoundSettings?.()
-      .then((result) => {
-        if (result && !result.success) setNotice(result.message || "打不开声音设置");
-      })
+      ?.toggleVolumePopup?.()
       .catch((e: unknown) => {
         setNotice(e instanceof Error ? e.message : String(e));
       });
-  }, []);
-
-  const toggleMute = useCallback(() => {
-    void getElectronApi()
-      ?.toggleTaskbarMute?.()
-      .then((row) => {
-        if (row) setVolume(row);
-      })
-      .catch(() => undefined);
   }, []);
 
   const toggleMenu = useCallback(() => {
@@ -641,8 +683,8 @@ function TaskbarChrome() {
           <button
             type="button"
             className="desktop-taskbar-btn desktop-taskbar-key"
-            title="打开声音设置（滚轮调音量，右键静音）"
-            onClick={openSoundSettings}
+            title="音量面板（滚轮调音量，右键静音）"
+            onClick={toggleVolumePanel}
             onContextMenu={(event) => {
               event.preventDefault();
               toggleMute();
@@ -706,6 +748,7 @@ function isTouchpadWindow(): boolean {
 
 export default function DesktopTaskbar() {
   if (isPageMenuWindow()) return <PageMenu />;
+  if (isVolumeWindow()) return <VolumePopup />;
   if (isTouchpadWindow()) return <VirtualTouchpad />;
   return <TaskbarChrome />;
 }
