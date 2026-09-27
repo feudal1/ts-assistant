@@ -1101,6 +1101,18 @@ export function removeComponentTree(s: AssemblySnapshot, id: string): { snapshot
   return { snapshot: { ...s, components, mates, parts }, removedIds: [...doomed], orphanPartKeys: [...orphanPartKeys], removedMates: s.mates.length - mates.length };
 }
 
+/** 组件或零件数据是否发生了增删改（位姿、配合、固定等不算）——这类变化必须整体重建场景才能反映出来 */
+export function sceneStructureChanged(prev: AssemblySnapshot | null, next: AssemblySnapshot): boolean {
+  if (!prev) return true;
+  if (prev.components.length !== next.components.length) return true;
+  const prevIds = new Set(prev.components.map(c => c.id));
+  for (const c of next.components) if (!prevIds.has(c.id)) return true;
+  const nextKeys = Object.keys(next.parts);
+  if (Object.keys(prev.parts).length !== nextKeys.length) return true;
+  for (const k of nextKeys) if (prev.parts[k] !== next.parts[k]) return true;
+  return false;
+}
+
 function database(): Promise<IDBDatabase> { return new Promise((resolve, reject) => { const r = indexedDB.open("feudal3d-assembly", 1); r.onupgradeneeded = () => r.result.createObjectStore("models"); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); }); }
 
 function isAssemblySnapshot(v: unknown): v is AssemblySnapshot {
@@ -2124,7 +2136,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
 
   /** 反向拟合全部零件 → feudal3d 特征实体组装装配树（画出来，不依赖任何 SW 导出网格显示） */
   useEffect(() => {
-    // 不在跳过时清标记：StrictMode 会把 effect 跑两遍，清掉后第二遍会重建并把相机拉回默认斜视
+    // 不在跳过时清标记：StrictMode 会把 effect 跑两遍，清掉后第二遍会多跑一次全量重建
     if (snapshot && skipRebuildFor.current === snapshot) return;
     if (!snapshot) { setRoot(null); return; }
     let cancelled = false;
@@ -2213,8 +2225,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       } catch (e) { if (!cancelled) setMessage(`装配绘制失败：${String(e)}`); } })();
     }, 30);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  // Existing projects are drawn on open; subsequent edits are synced in place or
-  // wait for the explicit rebuild button instead of regenerating every part.
+  // Existing projects are drawn on open; pose edits are synced in place, and structural
+  // edits re-enter here because applySnapshot clears skipRebuildFor when they change
+  // components or part rows. The manual 重建模型 button stays as an escape hatch.
   }, [snapshot?.components, snapshot?.parts, rebuildVersion]);
 
   function syncExistingSceneTransforms(s: AssemblySnapshot) {
@@ -2237,10 +2250,13 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   async function applySnapshot(s: AssemblySnapshot, keep?: { mateId?: string; selectedId?: string }) {
     validate(s);
     await save(s);
-    // Apply pose changes to existing nodes in place. Geometry or hierarchy changes
-    // wait for the explicit rebuild button instead of regenerating every part.
+    // Apply pose changes to existing nodes in place. Structural edits (components or
+    // part rows changed) drop skipRebuildFor so the scene effect regenerates the tree;
+    // rebuilds keep the camera (View only re-places it on first draw / fit / isolate).
     syncExistingSceneTransforms(s);
-    skipRebuildFor.current = s;
+    const structural = sceneStructureChanged(snapshotRef.current, s);
+    skipRebuildFor.current = structural ? null : s;
+    if (structural) setRebuildVersion(v => v + 1);
     setSnapshot(s);
     if (keep?.selectedId) setSelected(keep.selectedId);
     else { setSelected(""); setIsolated(null); }
@@ -2582,9 +2598,6 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     try {
       const { snapshot: next, assembly } = buildPartArray(snapshot, [...arrayPartIds], arrayAxis, spacing, count, name);
       await accept(next, { selectedId: assembly.id });
-      // Creating children changes the scene hierarchy and adds instances, so rebuild it now.
-      skipRebuildFor.current = null;
-      setRebuildVersion(v => v + 1);
       setCollapsed(old => { const n = new Set(old); n.delete(assembly.id); return n; });
       setArrayOpen(false);
       setMessage(`已创建「${assembly.name}」，包含 ${arrayPartIds.size} 个零件 × ${count} 个阵列位置`);
@@ -3115,7 +3128,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => void openProjectFromDisk()}>打开项目</button>
           <button type="button" style={miniBtnStyle} disabled={busy} title="打开最近打开过的 .f3d.json，以及项目目录里的文件" onClick={() => setRecentOpen(true)}>最近项目</button>
           <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} onClick={() => void saveProjectToDisk()}>保存项目</button>
-          <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} title="重新生成所有零件的三维显示；删除或修改配合不需要重建" onClick={() => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); }}>重建模型</button>
+          <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} title="重新生成所有零件的三维显示；增删零件或修改零件数据后会自动重建，删除或修改配合不需要重建" onClick={() => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); }}>重建模型</button>
           <button type="button" style={miniBtnStyle} disabled={busy || !history.length} title="撤销最近一次项目更改（读取 SW / 打开 / 新建 / 插入 / 删除），可连续还原，Ctrl+Z" onClick={() => { void undoStep(); }}>还原上一步</button>
           <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => { void createOrdinary(); }}>新建普通模型</button>
           <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} onClick={() => { void insertOrdinary(); }}>插入普通模型</button>
