@@ -156,6 +156,8 @@ type FeatureRecord = {
   sketchPrim?: SketchPrim | null;
   /** extrude：自由绘制轮廓 */
   sketchPolygon?: THREE.Vector2[] | null;
+  /** extrude：镜像/阵列后的全部封闭环（含种子；多于 1 环时优先于 sketchPrim） */
+  sketchLoops?: THREE.Vector2[][] | null;
   depth?: number;
   dir?: 1 | -1;
   // —— type = "fillet" 的记录字段 ——
@@ -271,6 +273,69 @@ const clampSize = (v: number) =>
   THREE.MathUtils.clamp(Number.isFinite(v) ? v : DIM_MIN, DIM_MIN, DIM_MAX);
 /** 坐标类输入（草图中心）钳制，允许负值 */
 const clampCoord = (v: number) => THREE.MathUtils.clamp(Number.isFinite(v) ? v : 0, -DIM_MAX, DIM_MAX);
+
+type Pt2 = { x: number; y: number };
+
+/** 关于过 (ox,oy) 的水平轴（x）或竖直轴（y）镜像 */
+export function mirrorPointList(pts: Pt2[], axis: "x" | "y", ox: number, oy: number): Pt2[] {
+  return pts.map((p) =>
+    axis === "x" ? { x: p.x, y: oy * 2 - p.y } : { x: ox * 2 - p.x, y: p.y },
+  );
+}
+
+export function translatePointList(pts: Pt2[], dx: number, dy: number): Pt2[] {
+  return pts.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+}
+
+/** 绕 (cx,cy) 逆时针旋转 */
+export function rotatePointList(pts: Pt2[], cx: number, cy: number, angle: number): Pt2[] {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return pts.map((p) => {
+    const x = p.x - cx;
+    const y = p.y - cy;
+    return { x: cx + x * c - y * s, y: cy + x * s + y * c };
+  });
+}
+
+export function pointListBounds(loops: Pt2[][]): { cx: number; cy: number } {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const loop of loops) {
+    for (const p of loop) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+  }
+  if (!Number.isFinite(minX)) return { cx: 0, cy: 0 };
+  return { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+}
+
+/** 两环是否为同一几何（允许起点轮换与反向） */
+export function samePointLoop(a: Pt2[], b: Pt2[], tol = 0.2): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  const n = a.length;
+  const match = (rev: boolean) => {
+    for (let shift = 0; shift < n; shift++) {
+      let ok = true;
+      for (let i = 0; i < n; i++) {
+        const p = a[i];
+        const j = rev ? (shift - i + n * 2) % n : (i + shift) % n;
+        if (Math.hypot(p.x - b[j].x, p.y - b[j].y) > tol) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return true;
+    }
+    return false;
+  };
+  return match(false) || match(true);
+}
 
 /** 矩形四角（草图平面坐标）：左下 → 右下 → 右上 → 左上 */
 function rectContour(cx: number, cy: number, w: number, h: number): THREE.Vector2[] {
@@ -661,6 +726,9 @@ export class Feudal3dEngine {
   private polygon: THREE.Vector2[] = [];
   /** 删除线条后拆出的其余折线（与 polygon 一起显示） */
   private extraPolys: THREE.Vector2[][] = [];
+  /** 镜像/阵列写入的封闭标记（创建草图时也画出闭合边） */
+  private polygonClosed = false;
+  private extraClosed: boolean[] = [];
   private tool: Feudal3dTool = "free";
   private prim: SketchPrim | null = null;
   /** 矩形/圆形拖拽中：记录起点（草图平面坐标） */
@@ -1157,12 +1225,78 @@ export class Feudal3dEngine {
     this.depth = f.depth ?? this.depth;
     this.dir = f.dir ?? 1;
     this.beginSketchEdit(this.sketchHostName.includes("上视") || !f.sketchOn);
+    if (f.sketchLoops && f.sketchLoops.length > 1) {
+      this.prim = null;
+      this.polygon = f.sketchLoops[0].map((p) => p.clone());
+      this.extraPolys = f.sketchLoops.slice(1).map((l) => l.map((p) => p.clone()));
+      this.polygonClosed = true;
+      this.extraClosed = this.extraPolys.map(() => true);
+      this.updateSketchObjects();
+      this.emit();
+    }
   }
 
   /** 按草图 XY 平移选中点（无选中则平移整张草图） */
   nudgeSketch(dx: number, dy: number) {
     if (this.mode !== "sketch" || this.sketchIntent !== "edit") return;
     this.translateSketch(dx, dy);
+  }
+
+  /** 镜像当前草图（无选中则整图）。左右=关于 X=0 的竖直线，上下=关于 Y=0 的水平线；与原轮廓重合时改为贴着外边界镜像。 */
+  mirrorSketch(line: "horizontal" | "vertical") {
+    this.withSketchCopies("镜像", (seeds) => {
+      const axis = line === "horizontal" ? "x" : "y";
+      const aboutOrigin = seeds.map((e) => ({ pts: mirrorPointList(e.pts, axis, 0, 0), closed: e.closed }));
+      const overlapped = aboutOrigin.every((c) => seeds.some((s) => samePointLoop(s.pts, c.pts)));
+      if (!overlapped) return aboutOrigin;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const e of seeds) {
+        for (const p of e.pts) {
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+      }
+      const ox = line === "vertical" ? maxX : 0;
+      const oy = line === "horizontal" ? maxY : 0;
+      return seeds.map((e) => ({ pts: mirrorPointList(e.pts, axis, ox, oy), closed: e.closed }));
+    });
+  }
+
+  /** 线性阵列。count 含原轮廓；spacing 为相邻间距（mm），可为负。 */
+  patternSketchLinear(axis: "x" | "y", count: number, spacing: number) {
+    const n = Math.round(THREE.MathUtils.clamp(Number.isFinite(count) ? count : 2, 2, 40));
+    const sp = THREE.MathUtils.clamp(Number.isFinite(spacing) ? spacing : 40, -2000, 2000);
+    if (Math.abs(sp) < 0.05) {
+      this.msg("阵列间距不能为 0");
+      this.emit();
+      return;
+    }
+    this.withSketchCopies("线性阵列", (seeds) => {
+      const copies: { pts: Pt2[]; closed: boolean }[] = [];
+      for (const e of seeds) {
+        for (let i = 1; i < n; i++) {
+          copies.push({ pts: translatePointList(e.pts, axis === "x" ? sp * i : 0, axis === "y" ? sp * i : 0), closed: e.closed });
+        }
+      }
+      return copies;
+    });
+  }
+
+  /** 环形阵列。count 含原轮廓；around=origin 绕草图原点，center 绕所选轮廓中心。 */
+  patternSketchCircular(count: number, around: "origin" | "center") {
+    const n = Math.round(THREE.MathUtils.clamp(Number.isFinite(count) ? count : 4, 2, 36));
+    this.withSketchCopies("环形阵列", (seeds) => {
+      const b = pointListBounds(seeds.map((e) => e.pts));
+      const cx = around === "origin" ? 0 : b.cx;
+      const cy = around === "origin" ? 0 : b.cy;
+      const step = (Math.PI * 2) / n;
+      const copies: { pts: Pt2[]; closed: boolean }[] = [];
+      for (const e of seeds) {
+        for (let i = 1; i < n; i++) copies.push({ pts: rotatePointList(e.pts, cx, cy, step * i), closed: e.closed });
+      }
+      return copies;
+    }, around === "origin" ? "轮廓在草图原点上会重合，可改用「绕中心」" : undefined);
   }
 
   /** 确认修改草图并写回特征 */
@@ -1182,9 +1316,19 @@ export class Feudal3dEngine {
       this.emit();
       return;
     }
-    if (f && f.contourBase && this.polygon.length >= 3) {
+    const editedLoops = this.sketchExtrudeLoops();
+    if (f && editedLoops.length > 1) {
+      f.contourBase = editedLoops[0].map((p) => p.clone());
+      f.sketchPolygon = editedLoops[0].map((p) => p.clone());
+      f.sketchLoops = editedLoops.map((l) => l.map((p) => p.clone()));
+      f.sketchPrim = null;
+      f.contourInner = null;
+      this.rebuildHostWithFillets(f);
+      this.featureVersion++;
+    } else if (f && f.contourBase && this.polygon.length >= 3) {
       f.contourBase = this.polygon.map((p) => p.clone());
       f.sketchPolygon = this.polygon.map((p) => p.clone());
+      f.sketchLoops = null;
       this.rebuildHostWithFillets(f);
       this.featureVersion++;
     }
@@ -1196,7 +1340,8 @@ export class Feudal3dEngine {
   finishSketch() {
     if (this.mode !== "sketch") return;
     if (this.stroking) this.endStroke(true);
-    const c = this.contour;
+    const loops = this.sketchExtrudeLoops();
+    const c = loops[0] ?? this.contour;
     if (c.length < 3) {
       this.msg("轮廓至少需要 3 个点");
       return;
@@ -1339,10 +1484,12 @@ export class Feudal3dEngine {
         if (chains[i].length >= 2) next.push(chains[i].map((p) => p.clone()));
         continue;
       }
-      next.push(...rebuildChainsAfterDelete(chains[i], removed, this.polyHasWrapEdge(chains[i])));
+      next.push(...rebuildChainsAfterDelete(chains[i], removed, this.chainShowsWrap(i, chains[i])));
     }
     this.polygon = next[0] ?? [];
     this.extraPolys = next.slice(1);
+    this.polygonClosed = false;
+    this.extraClosed = [];
     this.selectedSketchPts = [];
     this.selectedSketchSegs = [];
     this.sketchEntitySel = false;
@@ -1467,6 +1614,7 @@ export class Feudal3dEngine {
     if (this.mode !== "baseFlange" || !this.sketch) return;
     const c = this.contour;
     if (c.length < 3) return;
+    const extraFlangeLoops = this.sketchExtrudeLoops().length > 1 && this.prim?.kind !== "tube";
     const T = this.sheetThickness;
     this.partName = "";
     this.sheetPart = {
@@ -1523,7 +1671,7 @@ export class Feudal3dEngine {
     }
     this.updateDims();
     this.updateSketchObjects();
-    this.msg("已生成基体法兰，选中面后可点「边线法兰」");
+    this.msg(extraFlangeLoops ? "已生成基体法兰（只用第一个封闭轮廓）。镜像和阵列的其余轮廓请用实体拉伸" : "已生成基体法兰，选中面后可点「边线法兰」");
     appendFeudal3dLog("ok", "基体法兰1 已生成", `板厚 ${r1(T)} mm`);
     this.emit();
   }
@@ -1990,15 +2138,20 @@ export class Feudal3dEngine {
         }
       }
     }
+    const loops = this.sketchExtrudeLoops();
+    const multi = loops.length > 1 && !(prim && !this.sketchHasExtraChains());
     if(this.nativeGroup&&this.nativeCommit){
       if(this.nativeTarget===null&&this.dir!==1){this.msg("空零件或基准面草图请先向外拉伸生成基体");return;}
-      const operation:NativeOperation={id:this.nativeEditing??crypto.randomUUID(),name:this.dir===1?"草图凸台":"草图切除",type:this.dir===1?"addSketch":"cutSketch",origin:this.sketch.origin.clone().addScaledVector(zAxis,-.01).toArray(),axis:zAxis.toArray(),depth:this.depth+.01,diameter:0,width:0,height:0,sketchPrim:this.prim?{...this.prim,cy:this.prim.cy*this.dir}:undefined,profile:{x:this.sketch.xAxis.toArray(),y:this.sketch.yAxis.clone().multiplyScalar(this.dir).toArray(),loops:[outerPts,...(innerPts?[innerPts]:[])].map(l=>l.map(p=>[p.x,p.y*this.dir]))}};
-      if(this.nativeTarget!==null&&this.nativeEditing){operation.origin=this.sketch.origin.toArray();operation.depth=this.depth;operation.profile!.loops.push(...this.nativeInnerLoops);const prior=this.nativeBodies[this.nativeTarget].operations?.find(o=>o.id===this.nativeEditing);if(prior){operation.type=prior.type;operation.name=prior.name;}}
+      const profileLoops = (multi ? loops : [outerPts, ...(innerPts ? [innerPts] : [])]).map((l) => l.map((p) => [p.x, p.y * this.dir]));
+      const operation:NativeOperation={id:this.nativeEditing??crypto.randomUUID(),name:this.dir===1?"草图凸台":"草图切除",type:this.dir===1?"addSketch":"cutSketch",origin:this.sketch.origin.clone().addScaledVector(zAxis,-.01).toArray(),axis:zAxis.toArray(),depth:this.depth+.01,diameter:0,width:0,height:0,sketchPrim:!multi&&this.prim?{...this.prim,cy:this.prim.cy*this.dir}:undefined,profile:{x:this.sketch.xAxis.toArray(),y:this.sketch.yAxis.clone().multiplyScalar(this.dir).toArray(),loops:profileLoops}};
+      if(this.nativeTarget!==null&&this.nativeEditing){operation.origin=this.sketch.origin.toArray();operation.depth=this.depth;if(!multi)operation.profile!.loops.push(...this.nativeInnerLoops);const prior=this.nativeBodies[this.nativeTarget].operations?.find(o=>o.id===this.nativeEditing);if(prior){operation.type=prior.type;operation.name=prior.name;}}
       this.nativeCommit(this.nativeTarget??-1,operation);this.backToSelectHard();this.emit();return;
     }
-    const geo = prim?.kind === "sprocket"
+    const geo = !multi && prim?.kind === "sprocket"
       ? sprocketGeometry({ origin: prism.origin.toArray(), x: prism.xAxis.toArray(), y: prism.yAxis.toArray(), axis: prism.zAxis.toArray(), depth: prism.depth, teeth: prim.teeth, chamfer: prim.chamfer, tipR: prim.r, cx: prim.cx, cy: prim.cy })
-      : extrudePrismGeometry(outerPts, prism, innerPts);
+      : multi
+        ? bodyGeometry({ type: "extrusion", name: "拉伸", origin: prism.origin.toArray(), x: prism.xAxis.toArray(), y: prism.yAxis.toArray(), axis: prism.zAxis.toArray(), depth: prism.depth, loops: loops.map((l) => l.map((p) => [p.x, p.y])) })
+        : extrudePrismGeometry(outerPts, prism, innerPts);
     const newSolid = this.addSolid(geo);
     // 登记拉伸特征（参数 + 包围盒），供特征树 / AI 代码视图 / 倒圆角重建
     this.extrudeCount++;
@@ -2011,9 +2164,10 @@ export class Feudal3dEngine {
       solid: newSolid,
       bbox: this.solidBBox(newSolid),
       prism,
-      contourBase: c.map((v) => v.clone()),
-      contourInner: inner ? inner.map((v) => v.clone()) : null,
-      wall: prim && prim.kind === "tube" ? prim.wall : undefined,
+      contourBase: (multi ? loops[0] : c).map((v) => v.clone()),
+      contourInner: !multi && inner ? inner.map((v) => v.clone()) : null,
+      sketchLoops: multi ? loops.map((l) => l.map((v) => v.clone())) : null,
+      wall: !multi && prim && prim.kind === "tube" ? prim.wall : undefined,
       fillets: defaultFillets,
       sketchOn: {
         hostName: this.sketchHostName,
@@ -2026,8 +2180,8 @@ export class Feudal3dEngine {
         },
         faceBBox,
       },
-      sketchPrim: this.prim ? { ...this.prim } : null,
-      sketchPolygon: this.prim ? null : this.contour.map((v) => v.clone()),
+      sketchPrim: !multi && this.prim ? { ...this.prim } : null,
+      sketchPolygon: !multi && this.prim ? null : (multi ? loops[0] : this.contour).map((v) => v.clone()),
       depth: this.depth,
       dir: this.dir,
     });
@@ -2035,6 +2189,8 @@ export class Feudal3dEngine {
     this.removePreview();
     this.polygon = [];
     this.extraPolys = [];
+    this.polygonClosed = false;
+    this.extraClosed = [];
     this.selectedSketchSegs = [];
     this.prim = null;
     this.sketch = null;
@@ -2484,6 +2640,33 @@ export class Feudal3dEngine {
     if (host.sketchPrim?.kind === "sprocket" && host.prism) {
       const p = host.sketchPrim;
       return { geo: sprocketGeometry({ origin: host.prism.origin.toArray(), x: host.prism.xAxis.toArray(), y: host.prism.yAxis.toArray(), axis: host.prism.zAxis.toArray(), depth: host.prism.depth, teeth: p.teeth, chamfer: p.chamfer, tipR: p.r, cx: p.cx, cy: p.cy }) };
+    }
+    if (host.sketchLoops && host.sketchLoops.length > 1 && host.prism) {
+      const loops = host.sketchLoops.map((l) => l.map((p) => p.clone()));
+      if (fillets.length && loops[0].length >= 3) {
+        const rounded = roundedContour(
+          loops[0],
+          fillets.filter((f) => f.cornerIndex >= 0 && f.cornerIndex < loops[0].length),
+        );
+        if ("error" in rounded) return { error: rounded.error };
+        loops[0] = rounded.pts;
+      }
+      try {
+        return {
+          geo: bodyGeometry({
+            type: "extrusion",
+            name: host.name,
+            origin: host.prism.origin.toArray(),
+            x: host.prism.xAxis.toArray(),
+            y: host.prism.yAxis.toArray(),
+            axis: host.prism.zAxis.toArray(),
+            depth: host.prism.depth,
+            loops: loops.map((l) => l.map((p) => [p.x, p.y])),
+          }),
+        };
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) };
+      }
     }
     const rounded = roundedContour(host.contourBase!, fillets);
     if ("error" in rounded) return { error: rounded.error };
@@ -4752,22 +4935,40 @@ export class Feudal3dEngine {
   private rebuildPreview() {
     this.removePreview();
     if (!this.sketch || this.contour.length < 3) return;
-    const shape = new THREE.Shape(this.contour.map((v) => v.clone()));
-    const inner = this.prim ? primInnerPoints(this.prim) : null;
-    if (inner && inner.length >= 3) shape.holes.push(new THREE.Path(inner.map((v) => v.clone())));
-    if(this.nativeGroup&&this.nativeEditing)for(const loop of this.nativeInnerLoops)shape.holes.push(new THREE.Path(loop.map(p=>new THREE.Vector2(p[0],p[1]))));
+    const loops = this.sketchExtrudeLoops();
     const zAxis = this.sketch.normal.clone().multiplyScalar(this.dir);
     const origin = this.sketch.origin.clone();
-    const geo = this.prim?.kind === "sprocket"
-      ? sprocketGeometry({ origin: origin.toArray(), x: this.sketch.xAxis.toArray(), y: this.sketch.yAxis.toArray(), axis: zAxis.toArray(), depth: this.mode === "baseFlange" ? this.sheetThickness : this.depth, teeth: this.prim.teeth, chamfer: this.prim.chamfer, tipR: this.prim.r, cx: this.prim.cx, cy: this.prim.cy })
-      : (() => {
-          const g = new THREE.ExtrudeGeometry(shape, {
-            depth: this.mode === "baseFlange" ? this.sheetThickness : this.depth,
-            bevelEnabled: false,
-          });
-          g.applyMatrix4(new THREE.Matrix4().makeBasis(this.sketch.xAxis, this.sketch.yAxis, zAxis).setPosition(origin));
-          return g;
-        })();
+    const depth = this.mode === "baseFlange" ? this.sheetThickness : this.depth;
+    const singlePrim = !!this.prim && !this.sketchHasExtraChains();
+    const geo = singlePrim && this.prim?.kind === "sprocket"
+      ? sprocketGeometry({ origin: origin.toArray(), x: this.sketch.xAxis.toArray(), y: this.sketch.yAxis.toArray(), axis: zAxis.toArray(), depth, teeth: this.prim.teeth, chamfer: this.prim.chamfer, tipR: this.prim.r, cx: this.prim.cx, cy: this.prim.cy })
+      : singlePrim
+        ? (() => {
+            const shape = new THREE.Shape(this.contour.map((v) => v.clone()));
+            const inner = primInnerPoints(this.prim!);
+            if (inner && inner.length >= 3) shape.holes.push(new THREE.Path(inner.map((v) => v.clone())));
+            if (this.nativeGroup && this.nativeEditing) for (const loop of this.nativeInnerLoops) shape.holes.push(new THREE.Path(loop.map((p) => new THREE.Vector2(p[0], p[1]))));
+            const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+            g.applyMatrix4(new THREE.Matrix4().makeBasis(this.sketch.xAxis, this.sketch.yAxis, zAxis).setPosition(origin));
+            return g;
+          })()
+        : loops.length <= 1
+          ? (() => {
+              const shape = new THREE.Shape((loops[0] ?? this.contour).map((v) => v.clone()));
+              const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+              g.applyMatrix4(new THREE.Matrix4().makeBasis(this.sketch.xAxis, this.sketch.yAxis, zAxis).setPosition(origin));
+              return g;
+            })()
+          : bodyGeometry({
+              type: "extrusion",
+              name: "预览",
+              origin: origin.toArray(),
+              x: this.sketch.xAxis.toArray(),
+              y: this.sketch.yAxis.toArray(),
+              axis: zAxis.toArray(),
+              depth,
+              loops: loops.map((l) => l.map((p) => [p.x, p.y])),
+            });
     const mesh = new THREE.Mesh(
       geo,
       new THREE.MeshStandardMaterial({
@@ -4808,7 +5009,8 @@ export class Feudal3dEngine {
     if (this.prim) {
       pushChain(this.contour, true);
     } else {
-      for (const poly of this.sketchPolys()) pushChain(poly, this.polyHasWrapEdge(poly));
+      const chains = this.sketchPolys();
+      for (let i = 0; i < chains.length; i++) pushChain(chains[i], this.chainShowsWrap(i, chains[i]));
       if (this.mode === "sketch" && this.stroking && this.strokePts.length) {
         const prev = this.polygon.length ? this.polygon[this.polygon.length - 1] : null;
         if (prev) pairs.push(this.planeToWorld(prev), this.planeToWorld(this.strokePts[0]));
@@ -5497,7 +5699,7 @@ export class Feudal3dEngine {
       for (const s of segs) {
         const pts = chains[s.chain];
         if (!pts) continue;
-        const edges = polyEdgeList(pts, this.polyHasWrapEdge(pts));
+        const edges = polyEdgeList(pts, this.chainShowsWrap(s.chain, pts));
         const e = edges[s.edge];
         if (!e) continue;
         selPairs.push(this.planeToWorld(pts[e[0]]), this.planeToWorld(pts[e[1]]));
@@ -5626,9 +5828,11 @@ export class Feudal3dEngine {
       return Math.abs(p.x - this.prim.cx) <= this.prim.w / 2 + pad && Math.abs(p.y - this.prim.cy) <= this.prim.h / 2 + pad;
     }
     if (this.polygon.length === 0 && this.extraPolys.length === 0) return false;
-    for (const poly of this.sketchPolys()) {
+    const hitChains = this.sketchPolys();
+    for (let i = 0; i < hitChains.length; i++) {
+      const poly = hitChains[i];
       for (const v of poly) if (v.distanceTo(p) < pad) return true;
-      const edges = polyEdgeList(poly, this.polyHasWrapEdge(poly));
+      const edges = polyEdgeList(poly, this.chainShowsWrap(i, poly));
       for (const [a, b] of edges) {
         if (this.distToSeg(p, poly[a], poly[b]) < pad) return true;
       }
@@ -6041,6 +6245,137 @@ export class Feudal3dEngine {
     return [this.polygon, ...this.extraPolys].filter((p) => p.length > 0);
   }
 
+  /** 过滤空链后的下标 → 镜像/阵列写入的封闭标记 */
+  private forcedClosedAt(filteredIndex: number): boolean {
+    let n = 0;
+    if (this.polygon.length) {
+      if (n === filteredIndex) return this.polygonClosed;
+      n++;
+    }
+    for (let i = 0; i < this.extraPolys.length; i++) {
+      if (!this.extraPolys[i].length) continue;
+      if (n === filteredIndex) return !!this.extraClosed[i];
+      n++;
+    }
+    return false;
+  }
+
+  /** 是否画出闭合边：阵列副本强制闭合，其余沿用草图原规则 */
+  private chainShowsWrap(index: number, pts: THREE.Vector2[]): boolean {
+    if (this.forcedClosedAt(index)) {
+      if (pts.length < 3) return false;
+      if (pts[0].distanceTo(pts[pts.length - 1]) < 1e-3) return false;
+      return true;
+    }
+    return this.polyHasWrapEdge(pts);
+  }
+
+  private collectSketchEntities(): { pts: Pt2[]; closed: boolean; selected: boolean }[] {
+    const toPt = (p: THREE.Vector2): Pt2 => ({ x: p.x, y: p.y });
+    if (this.prim) {
+      const list = [{ pts: primPoints(this.prim).map(toPt), closed: true, selected: true }];
+      const inner = primInnerPoints(this.prim);
+      if (inner) list.push({ pts: inner.map(toPt), closed: true, selected: true });
+      return list;
+    }
+    const chains = this.sketchPolys();
+    const sel = new Set(this.selectedSketchSegs.map((s) => s.chain));
+    const list = chains
+      .map((pts, i) => ({
+        pts: pts.map(toPt),
+        closed:
+          this.chainShowsWrap(i, pts) ||
+          (pts.length >= 3 && pts[0].distanceTo(pts[pts.length - 1]) < SNAP_CLOSE_DIST),
+        selected: sel.size > 0 ? sel.has(i) : true,
+      }))
+      .filter((e) => e.pts.length >= 2);
+    if (sel.size === 0) for (const e of list) e.selected = true;
+    if (!sel.size) {
+      for (const loop of this.nativeInnerLoops) {
+        if (loop.length >= 3) list.push({ pts: loop.map((p) => ({ x: p[0], y: p[1] })), closed: true, selected: true });
+      }
+    }
+    return list;
+  }
+
+  private writeSketchEntities(entities: { pts: Pt2[]; closed: boolean }[]) {
+    const usable = entities.filter((e) => e.pts.length >= 2);
+    const asVec = (pts: Pt2[]) => pts.map((p) => new THREE.Vector2(p.x, p.y));
+    this.prim = null;
+    this.primDrag = null;
+    this.nativeInnerLoops = [];
+    this.polygon = usable[0] ? asVec(usable[0].pts) : [];
+    this.polygonClosed = !!usable[0]?.closed;
+    this.extraPolys = usable.slice(1).map((e) => asVec(e.pts));
+    this.extraClosed = usable.slice(1).map((e) => e.closed);
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.sketchEntitySel = false;
+  }
+
+  /** 当前可拉伸的封闭环（图元、闭合折线、孔） */
+  private sketchExtrudeLoops(): THREE.Vector2[][] {
+    const loops: THREE.Vector2[][] = [];
+    const push = (pts: THREE.Vector2[]) => {
+      const c = pts.map((p) => p.clone());
+      if (c.length >= 2 && c[0].distanceTo(c[c.length - 1]) < 1e-3) c.pop();
+      if (c.length >= 3) loops.push(c);
+    };
+    if (this.prim) {
+      push(primPoints(this.prim));
+      const inner = primInnerPoints(this.prim);
+      if (inner) push(inner);
+    } else {
+      const chains = this.sketchPolys();
+      for (let i = 0; i < chains.length; i++) {
+        const pts = chains[i];
+        const closed =
+          this.chainShowsWrap(i, pts) ||
+          (pts.length >= 3 && pts[0].distanceTo(pts[pts.length - 1]) < SNAP_CLOSE_DIST);
+        if (closed) push(pts);
+      }
+    }
+    for (const loop of this.nativeInnerLoops) push(loop.map((p) => new THREE.Vector2(p[0], p[1])));
+    return loops;
+  }
+
+  private sketchHasExtraChains(): boolean {
+    return this.extraPolys.some((p) => p.length >= 2);
+  }
+
+  private withSketchCopies(
+    label: string,
+    make: (seeds: { pts: Pt2[]; closed: boolean }[]) => { pts: Pt2[]; closed: boolean }[],
+    overlapHint?: string,
+  ) {
+    if (this.mode !== "sketch" && this.mode !== "extrude" && this.mode !== "baseFlange") return;
+    const entities = this.collectSketchEntities();
+    const seeds = entities.filter((e) => e.selected);
+    if (!seeds.length) {
+      this.msg(`没有可${label}的草图轮廓`);
+      this.emit();
+      return;
+    }
+    const existing = entities.map((e) => e.pts);
+    const copies: { pts: Pt2[]; closed: boolean }[] = [];
+    for (const copy of make(seeds)) {
+      if (existing.some((e) => samePointLoop(e, copy.pts)) || copies.some((c) => samePointLoop(c.pts, copy.pts))) continue;
+      copies.push(copy);
+      if (entities.length + copies.length > 80) break;
+    }
+    if (!copies.length) {
+      this.msg(overlapHint ?? `${label}结果与原草图重合，未添加副本`);
+      this.emit();
+      return;
+    }
+    this.writeSketchEntities([...entities.map((e) => ({ pts: e.pts, closed: e.closed })), ...copies]);
+    this.updateDims();
+    this.updateSketchObjects();
+    if (this.mode === "extrude" || this.mode === "baseFlange") this.rebuildPreview();
+    this.msg(`已${label}，新增 ${copies.length} 段轮廓`);
+    this.emit();
+  }
+
   private polyHasWrapEdge(pts: THREE.Vector2[]): boolean {
     if (pts.length < 3) return false;
     if (pts[0].distanceTo(pts[pts.length - 1]) < SNAP_CLOSE_DIST) return false;
@@ -6055,7 +6390,7 @@ export class Feudal3dEngine {
     const chains = this.sketchPolys();
     for (let c = 0; c < chains.length; c++) {
       const pts = chains[c];
-      const edges = polyEdgeList(pts, this.polyHasWrapEdge(pts));
+      const edges = polyEdgeList(pts, this.chainShowsWrap(c, pts));
       for (let e = 0; e < edges.length; e++) {
         const [a, b] = edges[e];
         if (set.has(base + a) && set.has(base + b)) refs.push({ chain: c, edge: e });
@@ -6079,7 +6414,7 @@ export class Feudal3dEngine {
     this.sketchEntitySel = false;
     const chains = this.sketchPolys();
     const pts = chains[seg.chain];
-    const edges = pts ? polyEdgeList(pts, this.polyHasWrapEdge(pts)) : [];
+    const edges = pts ? polyEdgeList(pts, this.chainShowsWrap(seg.chain, pts)) : [];
     const e = edges[seg.edge];
     if (pts && e) {
       let base = 0;
@@ -6097,7 +6432,7 @@ export class Feudal3dEngine {
     const chains = this.sketchPolys();
     for (let c = 0; c < chains.length; c++) {
       const pts = chains[c];
-      const edges = polyEdgeList(pts, this.polyHasWrapEdge(pts));
+      const edges = polyEdgeList(pts, this.chainShowsWrap(c, pts));
       for (let i = 0; i < edges.length; i++) {
         const a = this.worldToClient(this.planeToWorld(pts[edges[i][0]]));
         const b = this.worldToClient(this.planeToWorld(pts[edges[i][1]]));

@@ -487,6 +487,34 @@ const disabledBtnStyle: CSSProperties = {
 
 
 
+function SketchArrayBar({ eng }: { eng: { mirrorSketch: (line: "horizontal" | "vertical") => void; patternSketchLinear: (axis: "x" | "y", count: number, spacing: number) => void; patternSketchCircular: (count: number, around: "origin" | "center") => void } | null }) {
+  const [line, setLine] = useState<"horizontal" | "vertical">("vertical");
+  const [axis, setAxis] = useState<"x" | "y">("x");
+  const [count, setCount] = useState(3);
+  const [spacing, setSpacing] = useState(40);
+  const [ring, setRing] = useState(4);
+  const [around, setAround] = useState<"origin" | "center">("origin");
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+      <span style={{ fontWeight: 700 }}>镜像</span>
+      <button type="button" style={segBtnStyle(line === "vertical")} onClick={() => setLine("vertical")}>左右</button>
+      <button type="button" style={segBtnStyle(line === "horizontal")} onClick={() => setLine("horizontal")}>上下</button>
+      <button type="button" style={miniPrimaryBtnStyle} title="左右关于草图 X=0，上下关于 Y=0。轮廓压在轴上时改为贴着外边界镜像" onClick={() => eng?.mirrorSketch(line)}>镜像</button>
+      <span style={{ fontWeight: 700 }}>线性阵列</span>
+      <button type="button" style={segBtnStyle(axis === "x")} onClick={() => setAxis("x")}>X</button>
+      <button type="button" style={segBtnStyle(axis === "y")} onClick={() => setAxis("y")}>Y</button>
+      <input type="number" style={{ ...depthInputStyle, width: 52 }} min={2} max={40} step={1} value={count} aria-label="线性阵列数量" onChange={(e) => setCount(Number(e.target.value))} />
+      <input type="number" style={{ ...depthInputStyle, width: 64 }} step={1} value={spacing} aria-label="线性阵列间距" onChange={(e) => setSpacing(Number(e.target.value))} />
+      <button type="button" style={miniPrimaryBtnStyle} title="数量含原轮廓，间距为相邻间距（mm）" onClick={() => eng?.patternSketchLinear(axis, count, spacing)}>阵列</button>
+      <span style={{ fontWeight: 700 }}>环形</span>
+      <input type="number" style={{ ...depthInputStyle, width: 52 }} min={2} max={36} step={1} value={ring} aria-label="环形阵列数量" onChange={(e) => setRing(Number(e.target.value))} />
+      <button type="button" style={segBtnStyle(around === "origin")} onClick={() => setAround("origin")}>绕原点</button>
+      <button type="button" style={segBtnStyle(around === "center")} onClick={() => setAround("center")}>绕中心</button>
+      <button type="button" style={miniPrimaryBtnStyle} title="数量含原轮廓，绕草图原点或轮廓中心均布" onClick={() => eng?.patternSketchCircular(ring, around)}>环形阵列</button>
+    </div>
+  );
+}
+
 const depthInputStyle: CSSProperties = {
   width: 72,
   padding: "7px 8px",
@@ -570,7 +598,7 @@ function modeHint(st: Feudal3dState): string {
   }
   if (st.mode === "sketch") {
     if (st.sketchIntent === "edit") {
-      return "修改草图：点选线条后可删除；拖框选顶点平移。距原点/面左下角的标注会跟着变。点空白退出。";
+      return "修改草图：点选线条后可删除或镜像/阵列；拖框选顶点平移。点空白退出。";
     }
     if (st.tool === "rect") {
       return "矩形：在面上按住拖动画出矩形，松开自动生成宽/高与距面左下角位置标注（点击标注可改数值/位置）";
@@ -587,7 +615,7 @@ function modeHint(st: Feudal3dState): string {
     if (st.tool === "sprocket") {
       return "链轮：按住从中心拖出齿顶圆半径；底栏改齿数。拉伸后齿顶两侧倒角，不是方棱柱";
     }
-    return "草图模式：在所选面上拖动一笔画出轮廓，或点按逐个添加角点（点在起点附近自动闭合）。点选已画线条后可删除。";
+    return "草图模式：拖动绘制，或用矩形/圆等工具。点选线条后可删除、镜像或阵列；未选中时镜像和阵列作用于整张草图。";
   }
   if (st.mode === "extrude") {
     return "拉伸预览：调整深度与方向，确认后生成实体；点击尺寸标注可直接修改数值";
@@ -1226,6 +1254,7 @@ export default function Feudal3dPage() {
           <span style={editLabelStyle}>Y</span>
           <input type="number" style={{ ...depthInputStyle, width: 64 }} value={nudgeY} step={1} onChange={(e) => setNudgeY(Number(e.target.value))} aria-label="平移 Y" />
           <button type="button" style={miniPrimaryBtnStyle} onClick={() => { eng()?.nudgeSketch(nudgeX, nudgeY); }}>平移</button>
+          <SketchArrayBar eng={eng() ?? null} />
           <button
             type="button"
             style={st.sketchLineSelCount ? primaryBtnStyle : { ...btnStyle, ...disabledBtnStyle }}
@@ -1335,6 +1364,7 @@ export default function Feudal3dPage() {
           <button type="button" style={btnStyle} onClick={() => eng()?.cancelSketch()}>
             退出草图
           </button>
+          <SketchArrayBar eng={eng() ?? null} />
         </div>
       ) : null}
 
@@ -1406,6 +1436,7 @@ export default function Feudal3dPage() {
           <button type="button" style={btnStyle} onClick={() => eng()?.backToSketch()}>
             返回草图
           </button>
+          <SketchArrayBar eng={eng() ?? null} />
           <button
             type="button"
             style={primaryBtnStyle}

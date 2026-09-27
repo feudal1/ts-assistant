@@ -107,6 +107,10 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
           <span>{sprocketTeeth}</span>
           <button type="button" style={miniBtnStyle} onClick={()=>engine.setSprocketTeeth(sprocketTeeth+1)}>＋</button>
         </span>:null}
+        <button type="button" style={miniBtnStyle} title="以轮廓中心的竖直线左右镜像" onClick={()=>engine.mirrorSketch("vertical")}>左右镜像</button>
+        <button type="button" style={miniBtnStyle} title="以轮廓中心的水平线上下镜像" onClick={()=>engine.mirrorSketch("horizontal")}>上下镜像</button>
+        <button type="button" style={miniBtnStyle} title="沿草图 X 方向阵列 3 个，间距 40 mm" onClick={()=>engine.patternSketchLinear("x",3,40)}>X 阵列×3</button>
+        <button type="button" style={miniBtnStyle} title="绕草图原点环形阵列 4 个" onClick={()=>engine.patternSketchCircular(4,"origin")}>环形×4</button>
       </div>}
       {busy&&<button style={miniBtnStyle} onClick={()=>client.current.dispose()}>取消计算</button>}
     </div>
