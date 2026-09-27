@@ -254,14 +254,12 @@ function TaskbarChrome() {
   const [trayIcons, setTrayIcons] = useState<TaskbarTrayIcon[]>([]);
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
   const [volume, setVolume] = useState<TaskbarVolume | null>(null);
-  const [volumeOpen, setVolumeOpen] = useState(false);
   const [touchpadOpen, setTouchpadOpen] = useState(false);
   const [chatDraft, setChatDraft] = useState("");
   const [chatSending, setChatSending] = useState(false);
   const chatRecent = useRef<TaskbarChatTurn[]>(loadTaskbarChatRecent());
   const volumeDrag = useRef(false);
   const volumeTimer = useRef<number | null>(null);
-  const volumeBox = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -375,15 +373,16 @@ function TaskbarChrome() {
     }, 60);
   }, []);
 
-  useEffect(() => {
-    if (!volumeOpen) return;
-    const onDown = (event: PointerEvent) => {
-      if (volumeBox.current?.contains(event.target as Node)) return;
-      setVolumeOpen(false);
-    };
-    window.addEventListener("pointerdown", onDown);
-    return () => window.removeEventListener("pointerdown", onDown);
-  }, [volumeOpen]);
+  const openSoundSettings = useCallback(() => {
+    void getElectronApi()
+      ?.openSoundSettings?.()
+      .then((result) => {
+        if (result && !result.success) setNotice(result.message || "打不开声音设置");
+      })
+      .catch((e: unknown) => {
+        setNotice(e instanceof Error ? e.message : String(e));
+      });
+  }, []);
 
   const toggleMute = useCallback(() => {
     void getElectronApi()
@@ -631,7 +630,6 @@ function TaskbarChrome() {
       </button>
       {volume ? (
         <div
-          ref={volumeBox}
           className="desktop-taskbar-volume"
           title={volume.muted ? `已静音（音量 ${volume.percent}%）` : `音量 ${volume.percent}%`}
           onWheel={(event) => {
@@ -643,8 +641,8 @@ function TaskbarChrome() {
           <button
             type="button"
             className="desktop-taskbar-btn desktop-taskbar-key"
-            title={volumeOpen ? "收起音量" : "调节音量"}
-            onClick={() => setVolumeOpen((open) => !open)}
+            title="打开声音设置（滚轮调音量，右键静音）"
+            onClick={openSoundSettings}
             onContextMenu={(event) => {
               event.preventDefault();
               toggleMute();
@@ -652,25 +650,6 @@ function TaskbarChrome() {
           >
             <VolumeIcon muted={volume.muted} percent={volume.percent} />
           </button>
-          {volumeOpen ? (
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={volume.muted ? 0 : volume.percent}
-              aria-label="系统音量"
-              onPointerDown={() => {
-                volumeDrag.current = true;
-              }}
-              onPointerUp={() => {
-                if (volumeTimer.current === null) volumeDrag.current = false;
-              }}
-              onPointerCancel={() => {
-                if (volumeTimer.current === null) volumeDrag.current = false;
-              }}
-              onChange={(event) => changeVolume(Number(event.target.value))}
-            />
-          ) : null}
         </div>
       ) : null}
       {battery ? (

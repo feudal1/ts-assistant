@@ -577,9 +577,10 @@ public static class WinTaskbarCtrl {
     ShowWindow(h, 9);
     SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0040 | 0x0001 | 0x0002 | 0x0020);
   }
-  public static void ShowAll() {
+  public static string ShowAll() {
     ClearRgn();
-    Reveal(FindWindow("Shell_TrayWnd", null));
+    IntPtr h = FindWindow("Shell_TrayWnd", null);
+    Reveal(h);
     IntPtr after = IntPtr.Zero;
     for (int i = 0; i < 8; i++) {
       IntPtr s = FindWindowEx(IntPtr.Zero, after, "Shell_SecondaryTrayWnd", null);
@@ -587,6 +588,9 @@ public static class WinTaskbarCtrl {
       Reveal(s);
       after = s;
     }
+    if (h == IntPtr.Zero) return "none";
+    if (!IsWindowVisible(h)) Reveal(h);
+    return IsWindowVisible(h) ? "ok" : "hidden";
   }
   public static string GetWorkArea() {
     RECT rc = new RECT();
@@ -655,6 +659,35 @@ function clearDesktopShellUserQuit(): void {
     if (existsSync(DESKTOP_SHELL_USER_QUIT_FLAG)) unlinkSync(DESKTOP_SHELL_USER_QUIT_FLAG);
   } catch (err) {
     console.warn("[desktop-shell] 清除退出标记失败", err);
+  }
+}
+
+function nativeTaskbarHiddenMarkPath(): string {
+  return path.join(app.getPath("userData"), "native-taskbar-hidden.txt");
+}
+
+function markNativeTaskbarHiddenOnDisk(): void {
+  try {
+    writeFileSync(nativeTaskbarHiddenMarkPath(), "1", "utf8");
+  } catch (err) {
+    console.warn("[desktop-shell] 记下任务栏已隐藏失败", err);
+  }
+}
+
+function clearNativeTaskbarHiddenOnDisk(): void {
+  try {
+    const filePath = nativeTaskbarHiddenMarkPath();
+    if (existsSync(filePath)) unlinkSync(filePath);
+  } catch (err) {
+    console.warn("[desktop-shell] 清除任务栏隐藏标记失败", err);
+  }
+}
+
+function diskSaysNativeTaskbarHidden(): boolean {
+  try {
+    return existsSync(nativeTaskbarHiddenMarkPath());
+  } catch {
+    return false;
   }
 }
 
@@ -744,7 +777,7 @@ function ensureTaskbarHelperScript(): string {
     "  try {",
     "    if ($line -eq 'hide') { [WinTaskbarCtrl]::ClearRgn(); [void][WinTaskbarCtrl]::Apply(0); [Console]::Out.WriteLine('ok') }",
     "    elseif ($line.StartsWith('traystrip ')) { [Console]::Out.WriteLine([WinTaskbarCtrl]::ShowTrayStrip([int]$line.Substring(10))) }",
-    "    elseif ($line -eq 'show') { [WinTaskbarCtrl]::ShowAll(); [Console]::Out.WriteLine('ok') }",
+    "    elseif ($line -eq 'show') { [Console]::Out.WriteLine([WinTaskbarCtrl]::ShowAll()) }",
     "    elseif ($line -eq 'hidedwm') { [Console]::Out.WriteLine([WinTaskbarCtrl]::HideDwmNotify()) }",
     "    elseif ($line -eq 'getworkarea') { [Console]::Out.WriteLine([WinTaskbarCtrl]::GetWorkArea()) }",
     "    elseif ($line.StartsWith('setworkarea ')) {",
@@ -992,7 +1025,8 @@ function restoreNativeTaskbarSync(): void {
     WIN_TASKBAR_CSHARP.trim(),
     "'@",
     "Add-Type -TypeDefinition $taskbarSource -Language CSharp",
-    "[WinTaskbarCtrl]::ShowAll()",
+    "$shown = [WinTaskbarCtrl]::ShowAll()",
+    "if ($shown -ne 'ok') { throw \"show $shown\" }",
     restore,
   ].join("\r\n");
   const filePath = path.join(app.getPath("userData"), "win-taskbar-restore-once.ps1");
@@ -1004,14 +1038,16 @@ function restoreNativeTaskbarSync(): void {
   );
   nativeTaskbarHidden = false;
   lastAppliedWorkAreaKey = "";
+  clearNativeTaskbarHiddenOnDisk();
 }
 
 /** 退出前把 Windows 任务栏和工作区交回去。失败时走同步脚本，不依赖常驻助手。 */
 async function restoreNativeTaskbarForQuit(): Promise<void> {
   stopTaskbarRehide();
-  if (process.platform !== "win32" || !nativeTaskbarHidden) return;
+  if (process.platform !== "win32") return;
+  nativeTaskbarHidden = true;
   const result = await setNativeTaskbarHidden(false, { persist: false });
-  if (result.success && !nativeTaskbarHidden) return;
+  if (result.success && !nativeTaskbarHidden && !diskSaysNativeTaskbarHidden()) return;
   restoreNativeTaskbarSync();
 }
 
@@ -1540,9 +1576,10 @@ async function setNativeTaskbarHidden(
       await captureWorkAreaIfNeeded();
       const hideLine = await sendTaskbarCommand("hide");
       if (hideLine !== "ok") throw new Error(hideLine || "隐藏任务栏失败");
+      nativeTaskbarHidden = true;
+      markNativeTaskbarHiddenOnDisk();
       layoutDesktopBar();
       await applyCustomWorkArea();
-      nativeTaskbarHidden = true;
       startTaskbarRehide();
     } else {
       stopTaskbarRehide();
@@ -1557,6 +1594,7 @@ async function setNativeTaskbarHidden(
         }
         lastAppliedWorkAreaKey = "";
         nativeTaskbarHidden = false;
+        clearNativeTaskbarHiddenOnDisk();
       } catch (err) {
         if (!isQuitting) startTaskbarRehide();
         throw err;
@@ -1905,10 +1943,6 @@ function windowHelperScript(): string {
     "    if (!IsIconic(h)) { int cloaked; DwmGetWindowAttribute(h, 14, out cloaked, 4); if (cloaked != 0) return \"no\"; }",
     "    return IsIconic(h) ? \"min\" : \"yes\";",
     "  }",
-    "  static bool IsQqExe(IntPtr h) {",
-    "    uint pid; string exe = ExeOf(h, out pid);",
-    "    return exe.Equals(\"QQ.exe\", StringComparison.OrdinalIgnoreCase);",
-    "  }",
     "  static bool IsParked(IntPtr h) {",
     "    lock (qqParkGate) { return qqPark.ContainsKey(h.ToInt64()); }",
     "  }",
@@ -1950,36 +1984,6 @@ function windowHelperScript(): string {
     "      SaveParkLocked();",
     "    }",
     "  }",
-    "  static void MoveToCorner(IntPtr h) {",
-    "    int dpi = GetDpiForWindow(h); if (dpi < 96) dpi = 96;",
-    "    int w = dpi * 168 / 96; int ht = dpi * 96 / 96; int margin = dpi * 8 / 96;",
-    "    int x = margin; int y = margin;",
-    "    MONITORINFO mi = new MONITORINFO();",
-    "    mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));",
-    "    IntPtr mon = MonitorFromWindow(h, 2);",
-    "    if (mon != IntPtr.Zero && GetMonitorInfo(mon, ref mi)) {",
-    "      x = mi.rcWork.right - w - margin;",
-    "      y = mi.rcWork.bottom - ht - margin;",
-    "      if (x < mi.rcWork.left) x = mi.rcWork.left;",
-    "      if (y < mi.rcWork.top) y = mi.rcWork.top;",
-    "    }",
-    "    SetWindowPos(h, IntPtr.Zero, x, y, w, ht, 20);",
-    "  }",
-    "  static void Park(IntPtr h) {",
-    "    if (!IsWindow(h) || IsIconic(h) || !IsQqExe(h)) return;",
-    "    WINDOWPLACEMENT wp = new WINDOWPLACEMENT();",
-    "    wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));",
-    "    if (!GetWindowPlacement(h, ref wp)) return;",
-    "    lock (qqParkGate) {",
-    "      long key = h.ToInt64();",
-    "      if (qqPark.ContainsKey(key)) return;",
-    "      qqPark[key] = wp;",
-    "      SaveParkLocked();",
-    "    }",
-    "    SetProp(h, \"MyQqPark\", (IntPtr)1);",
-    "    if (wp.showCmd == 3) ShowWindow(h, 1);",
-    "    MoveToCorner(h);",
-    "  }",
     "  static void Unpark(IntPtr h) {",
     "    WINDOWPLACEMENT wp = new WINDOWPLACEMENT();",
     "    lock (qqParkGate) {",
@@ -1993,11 +1997,14 @@ function windowHelperScript(): string {
     "    wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));",
     "    SetWindowPlacement(h, ref wp);",
     "  }",
-    "  public static void Minimize(long hwnd) {",
-    "    IntPtr h = new IntPtr(hwnd);",
-    "    if (!IsWindow(h) || IsIconic(h)) return;",
-    "    if (IsQqExe(h)) { Park(h); return; }",
+    "  static void MinimizeHwnd(IntPtr h) {",
+    "    if (!IsWindow(h)) return;",
+    "    if (IsParked(h)) Unpark(h);",
+    "    if (IsIconic(h)) return;",
     "    ShowWindow(h, 6);",
+    "  }",
+    "  public static void Minimize(long hwnd) {",
+    "    MinimizeHwnd(new IntPtr(hwnd));",
     "  }",
     "  public static void Activate(long hwnd) {",
     "    IntPtr h = new IntPtr(hwnd);",
@@ -2161,7 +2168,7 @@ function windowHelperScript(): string {
     "            if (hs.pt.x >= minL && hs.pt.x < minR && hs.pt.y >= rc.top && hs.pt.y < rc.top + cap) {",
     "              IntPtr target = hit;",
     "              System.Threading.ThreadPool.QueueUserWorkItem(delegate(object state) {",
-    "                try { Park((IntPtr)state); } catch { }",
+    "                try { MinimizeHwnd((IntPtr)state); } catch { }",
     "              }, target);",
     "              return (IntPtr)1;",
     "            }",
@@ -2175,6 +2182,14 @@ function windowHelperScript(): string {
     "    if (System.Threading.Interlocked.Exchange(ref qqParkStarted, 1) != 0) return;",
     "    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }",
     "    LoadPark();",
+    "    long[] parked;",
+    "    lock (qqParkGate) {",
+    "      parked = new long[qqPark.Count];",
+    "      qqPark.Keys.CopyTo(parked, 0);",
+    "    }",
+    "    for (int i = 0; i < parked.Length; i++) {",
+    "      try { MinimizeHwnd(new IntPtr(parked[i])); } catch { }",
+    "    }",
     "    var thread = new Thread(() => {",
     "      mouseProc = OnQqParkMouse;",
     "      mouseHook = SetWindowsHookEx(14, mouseProc, IntPtr.Zero, 0);",
@@ -2785,6 +2800,18 @@ function openTaskManager(): ShellRunResult {
   }
 }
 
+async function openSoundSettings(): Promise<ShellRunResult> {
+  if (process.platform !== "win32") {
+    return { success: false, message: "只有 Windows 能打开声音设置" };
+  }
+  try {
+    await shell.openExternal("ms-settings:sound");
+    return { success: true, message: "已打开声音设置" };
+  } catch (err) {
+    return { success: false, message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 async function confirmPushThenShutdownFromBar(): Promise<ShellRunResult> {
   const parent =
     desktopBar && !desktopBar.isDestroyed()
@@ -2851,6 +2878,7 @@ async function patchQqShortcuts(): Promise<void> {
 
 async function startDesktopShell(): Promise<void> {
   clearDesktopShellUserQuit();
+  if (diskSaysNativeTaskbarHidden()) nativeTaskbarHidden = true;
   void patchQqShortcuts();
   hookDesktopShellMetrics();
   createDesktopBar();
@@ -3993,8 +4021,8 @@ app.on("before-quit", (event) => {
   if (!appRelaunchingForRestart) markDesktopShellUserQuit();
   const taskbarPending =
     process.platform === "win32" &&
-    !taskbarQuitRestoreDone &&
-    (nativeTaskbarHidden || taskbarQuitRestoreInFlight);
+    !appRelaunchingForRestart &&
+    !taskbarQuitRestoreDone;
   if (taskbarPending) {
     event.preventDefault();
     if (!taskbarQuitRestoreInFlight) {
@@ -4071,7 +4099,10 @@ app.on("browser-window-created", (_event, win) => {
 });
 
 app.on("will-quit", () => {
-  if (process.platform === "win32" && nativeTaskbarHidden) {
+  if (
+    process.platform === "win32" &&
+    (nativeTaskbarHidden || diskSaysNativeTaskbarHidden())
+  ) {
     try {
       restoreNativeTaskbarSync();
     } catch (err) {
@@ -12804,6 +12835,8 @@ ipcMain.on("desktop-shell:touchpad-input", (event, payload: unknown) => {
 });
 
 ipcMain.handle("desktop-shell:open-task-manager", () => openTaskManager());
+
+ipcMain.handle("desktop-shell:open-sound-settings", () => openSoundSettings());
 
 ipcMain.handle("desktop-shell:open-search", () => openWindowsSearch());
 

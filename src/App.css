@@ -1735,6 +1735,12 @@ html.detached-window-orb #root {
   min-height: 0;
 }
 
+.root-main--sketch-tab {
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+}
+
 /* Feudal3D 三维建模：画布铺满，禁止整页滚动（触摸拖动要留给视图/草图操作） */
 .root-main--feudal3d-tab {
   overflow: hidden;
@@ -8953,5 +8959,152 @@ html {
   margin-top: 4px;
   font-size: 11px;
   opacity: 0.7;
+}
+
+.sketch-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+}
+
+.sketch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px 10px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.sketch-tools {
+  display: flex;
+  gap: 4px;
+}
+
+.sketch-tool {
+  min-width: 52px;
+}
+
+.sketch-tool--active {
+  background: #1664ff;
+  color: #fff;
+  border-color: #1664ff;
+}
+
+.sketch-colors {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.sketch-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #c5c9d1;
+}
+
+.sketch-swatch--active {
+  box-shadow: 0 0 0 2px #1664ff;
+}
+
+.sketch-width {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #5c6370;
+  font-size: 12px;
+}
+
+.sketch-width input[type="range"] {
+  width: 88px;
+}
+
+.sketch-hint {
+  margin-left: auto;
+  color: #5c6370;
+  font-size: 12px;
+}
+
+.sketch-board {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sketch-side-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  align-self: center;
+  max-height: 100%;
+}
+
+.sketch-side-tool {
+  flex: 0 0 auto;
+  width: 88px;
+  height: 168px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 8px;
+  border-radius: 18px;
+  font-size: 18px;
+  font-weight: 600;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.sketch-side-tool svg {
+  width: 40px;
+  height: 40px;
+}
+
+.sketch-side-tool--active {
+  background: #1664ff;
+  color: #fff;
+  border-color: #1664ff;
+}
+
+.sketch-stage {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.sketch-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.sketch-canvas--erase {
+  cursor: none;
+}
+
+.sketch-canvas--copy {
+  cursor: copy;
 }
 

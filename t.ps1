@@ -17,11 +17,8 @@ if (-not $script:Root) {
 
 Set-Location -LiteralPath $script:Root
 
-# 上次从任务栏退出会留下标记，让隧道守护不要自动拉起 vite。再次启动时清掉。
-$desktopQuitFlag = Join-Path $env:TEMP "work-project-flow-desktop-quit"
-if (Test-Path -LiteralPath $desktopQuitFlag) {
-    Remove-Item -LiteralPath $desktopQuitFlag -Force -ErrorAction SilentlyContinue
-}
+# 退出标记要等任务栏程序真正起来再清（electron startDesktopShell）。
+# 在这里提前删的话，vite 还没监听 5173，守护会误判成崩溃又拉起一份。
 
 # ----------------------------------------------------------------------------
 # 自动更新：启动前 git fetch + rebase --autostash origin/<branch>。

@@ -1138,6 +1138,8 @@ export interface ElectronApi {
   onVirtualTouchpad: (listener: (open: boolean) => void) => () => void;
   /** 打开 Windows 任务管理器 */
   openTaskManager: () => Promise<ShellRunResult>;
+  /** 打开 Windows 设置的声音页（ms-settings:sound） */
+  openSoundSettings: () => Promise<ShellRunResult>;
   /** 打开 Windows 搜索（与任务栏搜索按钮相同） */
   openWindowsSearch: () => Promise<ShellRunResult>;
   /** 退出应用；退出前恢复 Windows 任务栏 */

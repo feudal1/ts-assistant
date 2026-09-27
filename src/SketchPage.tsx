@@ -1,0 +1,694 @@
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+
+type Point = { x: number; y: number };
+
+type Stroke = {
+  id: number;
+  points: Point[];
+  color: string;
+  width: number;
+};
+
+type Tool = "draw" | "erase" | "copy";
+
+const STORAGE_KEY = "sketch-page-strokes-v1";
+const COLORS = ["#1a1a1a", "#e53935", "#1664ff", "#2e7d32", "#f9a825", "#8e24aa"];
+const MIN_POINT_DIST = 1.2;
+
+let strokeSeq = 1;
+
+function nextStrokeId(): number {
+  strokeSeq += 1;
+  return strokeSeq;
+}
+
+function cloneStrokes(strokes: Stroke[]): Stroke[] {
+  return strokes.map((stroke) => ({
+    ...stroke,
+    points: stroke.points.map((point) => ({ ...point })),
+  }));
+}
+
+function loadStrokes(): Stroke[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const strokes: Stroke[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Partial<Stroke>;
+      if (!Array.isArray(row.points) || row.points.length < 2) continue;
+      const points = row.points.filter(
+        (point): point is Point =>
+          !!point &&
+          typeof point === "object" &&
+          typeof point.x === "number" &&
+          typeof point.y === "number",
+      );
+      if (points.length < 2) continue;
+      const id = typeof row.id === "number" ? row.id : nextStrokeId();
+      strokeSeq = Math.max(strokeSeq, id);
+      strokes.push({
+        id,
+        points,
+        color: typeof row.color === "string" ? row.color : "#1a1a1a",
+        width: typeof row.width === "number" && row.width > 0 ? row.width : 3,
+      });
+    }
+    return strokes;
+  } catch {
+    return [];
+  }
+}
+
+function pointInRect(point: Point, rect: { x: number; y: number; w: number; h: number }): boolean {
+  const x0 = Math.min(rect.x, rect.x + rect.w);
+  const x1 = Math.max(rect.x, rect.x + rect.w);
+  const y0 = Math.min(rect.y, rect.y + rect.h);
+  const y1 = Math.max(rect.y, rect.y + rect.h);
+  return point.x >= x0 && point.x <= x1 && point.y >= y0 && point.y <= y1;
+}
+
+function distToSegment(px: number, py: number, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(px - a.x, py - a.y);
+  let t = ((px - a.x) * dx + (py - a.y) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+}
+
+function strokeHitsPoint(stroke: Stroke, x: number, y: number, pad: number): boolean {
+  const points = stroke.points;
+  for (let i = 1; i < points.length; i += 1) {
+    if (distToSegment(x, y, points[i - 1], points[i]) <= stroke.width / 2 + pad) return true;
+  }
+  return false;
+}
+
+function strokeHitsRect(stroke: Stroke, rect: { x: number; y: number; w: number; h: number }): boolean {
+  return stroke.points.some((point) => pointInRect(point, rect));
+}
+
+function circleCrossings(a: Point, b: Point, center: Point, radius: number): number[] {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const fx = a.x - center.x;
+  const fy = a.y - center.y;
+  const aa = dx * dx + dy * dy;
+  const bb = 2 * (fx * dx + fy * dy);
+  const cc = fx * fx + fy * fy - radius * radius;
+  const disc = bb * bb - 4 * aa * cc;
+  if (aa === 0 || disc < 0) return [];
+  const root = Math.sqrt(disc);
+  return [(-bb - root) / (2 * aa), (-bb + root) / (2 * aa)]
+    .filter((t) => t >= 0 && t <= 1)
+    .sort((p, q) => p - q);
+}
+
+function lerpPoint(a: Point, b: Point, t: number): Point {
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+}
+
+function pointOutside(point: Point, center: Point, radius: number): boolean {
+  const dx = point.x - center.x;
+  const dy = point.y - center.y;
+  return dx * dx + dy * dy > radius * radius;
+}
+
+/** 用橡皮圆切开笔画，圆外的线段保留。 */
+function eraseStroke(stroke: Stroke, center: Point, radius: number): Stroke[] {
+  const points = stroke.points;
+  let touched = points.some((point) => !pointOutside(point, center, radius));
+  const runs: Point[][] = [];
+  let run: Point[] = [];
+  const flush = () => {
+    if (run.length >= 2) runs.push(run);
+    run = [];
+  };
+  const push = (point: Point) => {
+    const last = run[run.length - 1];
+    if (!last || last.x !== point.x || last.y !== point.y) run.push(point);
+  };
+
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    const aOut = pointOutside(a, center, radius);
+    const bOut = pointOutside(b, center, radius);
+    const ts = circleCrossings(a, b, center, radius);
+    if (!aOut || !bOut || ts.length >= 2) touched = true;
+    if (aOut && bOut && ts.length < 2) {
+      push(a);
+      push(b);
+    } else if (aOut && bOut) {
+      push(a);
+      push(lerpPoint(a, b, ts[0]));
+      flush();
+      push(lerpPoint(a, b, ts[1]));
+      push(b);
+    } else if (aOut) {
+      push(a);
+      push(lerpPoint(a, b, ts[0] ?? 1));
+      flush();
+    } else if (bOut) {
+      push(lerpPoint(a, b, ts[ts.length - 1] ?? 0));
+      push(b);
+    } else {
+      flush();
+    }
+  }
+  flush();
+  if (!touched) return [stroke];
+  return runs.map((runPoints) => ({ ...stroke, id: nextStrokeId(), points: runPoints }));
+}
+
+function eraseAt(strokes: Stroke[], x: number, y: number, radius: number): Stroke[] {
+  const center = { x, y };
+  return strokes.flatMap((stroke) => eraseStroke(stroke, center, radius));
+}
+
+function translateStroke(stroke: Stroke, dx: number, dy: number): Stroke {
+  return {
+    ...stroke,
+    id: nextStrokeId(),
+    points: stroke.points.map((point) => ({ x: point.x + dx, y: point.y + dy })),
+  };
+}
+
+function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke) {
+  const [first, ...rest] = stroke.points;
+  if (!first) return;
+  ctx.beginPath();
+  ctx.strokeStyle = stroke.color;
+  ctx.lineWidth = stroke.width;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.moveTo(first.x, first.y);
+  for (const point of rest) ctx.lineTo(point.x, point.y);
+  ctx.stroke();
+}
+
+export default function SketchPage() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const strokesRef = useRef<Stroke[]>(loadStrokes());
+  const undoRef = useRef<Stroke[][]>([]);
+  const toolRef = useRef<Tool>("draw");
+  const colorRef = useRef(COLORS[0]);
+  const widthRef = useRef(3);
+  const draftRef = useRef<Stroke | null>(null);
+  const eraserRef = useRef<Point | null>(null);
+  const marqueeRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const copyDragRef = useRef<{
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+    ids: number[];
+  } | null>(null);
+  const clipboardRef = useRef<Stroke[]>([]);
+  const pasteNudgeRef = useRef(0);
+  const drawingRef = useRef(false);
+
+  const [strokes, setStrokes] = useState<Stroke[]>(() => strokesRef.current);
+  const [tool, setTool] = useState<Tool>("draw");
+  const [color, setColor] = useState(COLORS[0]);
+  const [lineWidth, setLineWidth] = useState(3);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [status, setStatus] = useState("");
+  const [canUndo, setCanUndo] = useState(false);
+  const [, setTick] = useState(0);
+
+  const selectedRef = useRef<number[]>([]);
+
+  const commitStrokes = useCallback((next: Stroke[], rememberUndo: boolean) => {
+    if (rememberUndo) {
+      undoRef.current.push(cloneStrokes(strokesRef.current));
+      if (undoRef.current.length > 40) undoRef.current.shift();
+      setCanUndo(true);
+    }
+    strokesRef.current = next;
+    setStrokes(next);
+  }, []);
+
+  const redraw = useCallback(() => {
+    const canvas = canvasRef.current;
+    const stage = stageRef.current;
+    if (!canvas || !stage) return;
+    const rect = stage.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.floor(rect.width));
+    const h = Math.max(1, Math.floor(rect.height));
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    for (const stroke of strokesRef.current) drawStroke(ctx, stroke);
+    const draft = draftRef.current;
+    if (draft) drawStroke(ctx, draft);
+    const drag = copyDragRef.current;
+    if (drag && (drag.dx !== 0 || drag.dy !== 0)) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      for (const stroke of strokesRef.current) {
+        if (!drag.ids.includes(stroke.id)) continue;
+        drawStroke(ctx, {
+          ...stroke,
+          points: stroke.points.map((point) => ({ x: point.x + drag.dx, y: point.y + drag.dy })),
+        });
+      }
+      ctx.restore();
+    }
+    const selected = new Set(selectedRef.current);
+    if (selected.size > 0) {
+      ctx.save();
+      ctx.strokeStyle = "#1664ff";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      for (const stroke of strokesRef.current) {
+        if (!selected.has(stroke.id)) continue;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const point of stroke.points) {
+          minX = Math.min(minX, point.x);
+          minY = Math.min(minY, point.y);
+          maxX = Math.max(maxX, point.x);
+          maxY = Math.max(maxY, point.y);
+        }
+        const pad = stroke.width / 2 + 4;
+        ctx.strokeRect(minX - pad, minY - pad, maxX - minX + pad * 2, maxY - minY + pad * 2);
+      }
+      ctx.restore();
+    }
+    const marquee = marqueeRef.current;
+    if (marquee) {
+      ctx.save();
+      ctx.strokeStyle = "#1664ff";
+      ctx.fillStyle = "rgba(22, 100, 255, 0.08)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.fillRect(marquee.x, marquee.y, marquee.w, marquee.h);
+      ctx.strokeRect(marquee.x, marquee.y, marquee.w, marquee.h);
+      ctx.restore();
+    }
+    const eraser = eraserRef.current;
+    if (toolRef.current === "erase" && eraser) {
+      ctx.beginPath();
+      ctx.arc(eraser.x, eraser.y, Math.max(8, widthRef.current * 2), 0, Math.PI * 2);
+      ctx.strokeStyle = "#9aa0a6";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }, []);
+
+  useEffect(() => {
+    redraw();
+  }, [strokes, selectedIds, redraw]);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const observer = new ResizeObserver(() => redraw());
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [redraw]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(strokes));
+    } catch {
+      /* 配额不足时忽略 */
+    }
+  }, [strokes]);
+
+  const localPoint = (event: ReactPointerEvent<HTMLCanvasElement>): Point => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+
+  const selectIds = (ids: number[]) => {
+    selectedRef.current = ids;
+    setSelectedIds(ids);
+  };
+
+  const undo = useCallback(() => {
+    const prev = undoRef.current.pop();
+    if (!prev) {
+      setStatus("没有可撤销的操作");
+      return;
+    }
+    strokesRef.current = prev;
+    setStrokes(prev);
+    selectIds([]);
+    setCanUndo(undoRef.current.length > 0);
+    setStatus("已撤销");
+  }, []);
+
+  const copyImage = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) {
+      setStatus("导出图片失败");
+      return;
+    }
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      setStatus("已复制图片到剪贴板");
+    } catch {
+      setStatus("当前环境不能写入剪贴板图片");
+    }
+  }, []);
+
+  const copySelection = useCallback(() => {
+    const ids = new Set(selectedRef.current);
+    const picked = strokesRef.current.filter((stroke) => ids.has(stroke.id));
+    if (picked.length === 0) {
+      setStatus("先用复制工具框选笔画");
+      return;
+    }
+    clipboardRef.current = cloneStrokes(picked);
+    pasteNudgeRef.current = 0;
+    setStatus(`已复制 ${picked.length} 笔，可再粘贴`);
+  }, []);
+
+  const pasteClipboard = useCallback(() => {
+    const source = clipboardRef.current;
+    if (source.length === 0) {
+      setStatus("剪贴板里没有笔画");
+      return;
+    }
+    pasteNudgeRef.current += 1;
+    const nudge = 16 * pasteNudgeRef.current;
+    const copies = source.map((stroke) => translateStroke(stroke, nudge, nudge));
+    commitStrokes([...strokesRef.current, ...copies], true);
+    selectIds(copies.map((stroke) => stroke.id));
+    setStatus(`已粘贴 ${copies.length} 笔`);
+  }, [commitStrokes]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      const meta = event.ctrlKey || event.metaKey;
+      if (meta && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        undo();
+      } else if (meta && event.key.toLowerCase() === "c") {
+        event.preventDefault();
+        copySelection();
+      } else if (meta && event.key.toLowerCase() === "v") {
+        event.preventDefault();
+        pasteClipboard();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [copySelection, pasteClipboard, undo]);
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.button !== 0) return;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      /* 指针已结束时忽略 */
+    }
+    const point = localPoint(event);
+    drawingRef.current = true;
+    if (toolRef.current === "draw") {
+      draftRef.current = {
+        id: nextStrokeId(),
+        points: [point],
+        color: colorRef.current,
+        width: widthRef.current,
+      };
+      selectIds([]);
+    } else if (toolRef.current === "erase") {
+      undoRef.current.push(cloneStrokes(strokesRef.current));
+      if (undoRef.current.length > 40) undoRef.current.shift();
+      setCanUndo(true);
+      eraserRef.current = point;
+      const radius = Math.max(8, widthRef.current * 2);
+      const next = eraseAt(strokesRef.current, point.x, point.y, radius);
+      strokesRef.current = next;
+      setStrokes(next);
+    } else {
+      const hit =
+        [...strokesRef.current]
+          .reverse()
+          .find((stroke) => strokeHitsPoint(stroke, point.x, point.y, 6)) ?? null;
+      if (hit) {
+        const ids = selectedRef.current.includes(hit.id) ? selectedRef.current : [hit.id];
+        selectIds(ids);
+        copyDragRef.current = { x: point.x, y: point.y, dx: 0, dy: 0, ids: [...ids] };
+        marqueeRef.current = null;
+      } else {
+        selectIds([]);
+        copyDragRef.current = null;
+        marqueeRef.current = { x: point.x, y: point.y, w: 0, h: 0 };
+      }
+    }
+    setTick((n) => n + 1);
+    redraw();
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const point = localPoint(event);
+    if (toolRef.current === "erase") {
+      eraserRef.current = point;
+      if (drawingRef.current) {
+        const radius = Math.max(8, widthRef.current * 2);
+        const next = eraseAt(strokesRef.current, point.x, point.y, radius);
+        strokesRef.current = next;
+        setStrokes(next);
+      } else {
+        redraw();
+      }
+      return;
+    }
+    if (!drawingRef.current) return;
+    if (toolRef.current === "draw" && draftRef.current) {
+      const last = draftRef.current.points[draftRef.current.points.length - 1];
+      if (!last || Math.hypot(point.x - last.x, point.y - last.y) >= MIN_POINT_DIST) {
+        draftRef.current.points.push(point);
+      }
+    } else if (copyDragRef.current) {
+      copyDragRef.current.dx = point.x - copyDragRef.current.x;
+      copyDragRef.current.dy = point.y - copyDragRef.current.y;
+    } else if (marqueeRef.current) {
+      marqueeRef.current.w = point.x - marqueeRef.current.x;
+      marqueeRef.current.h = point.y - marqueeRef.current.y;
+    }
+    redraw();
+  };
+
+  const onPointerUp = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (toolRef.current === "draw" && draftRef.current) {
+      const draft = draftRef.current;
+      draftRef.current = null;
+      if (draft.points.length === 1) {
+        const only = draft.points[0];
+        draft.points.push({ x: only.x + 0.5, y: only.y + 0.5 });
+      }
+      if (draft.points.length >= 2) commitStrokes([...strokesRef.current, draft], true);
+    } else if (toolRef.current === "erase") {
+      const before = undoRef.current[undoRef.current.length - 1];
+      if (before && JSON.stringify(before) === JSON.stringify(strokesRef.current)) {
+        undoRef.current.pop();
+        setCanUndo(undoRef.current.length > 0);
+      }
+    } else if (copyDragRef.current) {
+      const drag = copyDragRef.current;
+      copyDragRef.current = null;
+      if (Math.hypot(drag.dx, drag.dy) >= 4) {
+        const idSet = new Set(drag.ids);
+        const copies = strokesRef.current
+          .filter((stroke) => idSet.has(stroke.id))
+          .map((stroke) => translateStroke(stroke, drag.dx, drag.dy));
+        const originals = strokesRef.current.filter((stroke) => idSet.has(stroke.id));
+        clipboardRef.current = cloneStrokes(originals);
+        pasteNudgeRef.current = 0;
+        commitStrokes([...strokesRef.current, ...copies], true);
+        selectIds(copies.map((stroke) => stroke.id));
+        setStatus(`已复制 ${copies.length} 笔`);
+      }
+    } else if (marqueeRef.current) {
+      const rect = marqueeRef.current;
+      marqueeRef.current = null;
+      if (Math.abs(rect.w) > 4 || Math.abs(rect.h) > 4) {
+        const ids = strokesRef.current.filter((stroke) => strokeHitsRect(stroke, rect)).map((stroke) => stroke.id);
+        selectIds(ids);
+        setStatus(ids.length > 0 ? `已选 ${ids.length} 笔，拖动即可复制` : "框内没有笔画");
+      }
+    }
+    redraw();
+  };
+
+  const clearAll = () => {
+    if (strokesRef.current.length === 0) return;
+    commitStrokes([], true);
+    selectIds([]);
+    setStatus("已清空");
+  };
+
+  const hint =
+    tool === "draw"
+      ? "按住拖动画线"
+      : tool === "erase"
+        ? "按住擦除经过的笔画"
+        : "拖动画布上的线即可复制；空白处拖出框可选多笔";
+
+  const selectTool = (id: Tool) => {
+    toolRef.current = id;
+    setTool(id);
+    if (id !== "copy") selectIds([]);
+    eraserRef.current = null;
+    redraw();
+  };
+
+  return (
+    <div className="sketch-page">
+      <div className="sketch-toolbar">
+        <button
+          type="button"
+          className={tool === "copy" ? "sketch-tool sketch-tool--active" : "sketch-tool"}
+          onClick={() => selectTool("copy")}
+        >
+          复制
+        </button>
+        <div className="sketch-colors">
+          {COLORS.map((swatch) => (
+            <button
+              key={swatch}
+              type="button"
+              className={color === swatch ? "sketch-swatch sketch-swatch--active" : "sketch-swatch"}
+              style={{ background: swatch }}
+              aria-label={swatch}
+              onClick={() => {
+                colorRef.current = swatch;
+                setColor(swatch);
+              }}
+            />
+          ))}
+        </div>
+        <label className="sketch-width">
+          {tool === "erase" ? "橡皮" : "线宽"}
+          <input
+            type="range"
+            min={1}
+            max={24}
+            value={lineWidth}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              widthRef.current = value;
+              setLineWidth(value);
+            }}
+          />
+          <span>{lineWidth}</span>
+        </label>
+        <button type="button" onClick={clearAll} disabled={strokes.length === 0}>
+          清空
+        </button>
+        <button type="button" onClick={() => void copyImage()}>
+          复制图片
+        </button>
+        <span className="sketch-hint">{status || hint}</span>
+      </div>
+      <div className="sketch-board">
+        <div className="sketch-stage" ref={stageRef}>
+        <canvas
+          ref={canvasRef}
+          className={
+            tool === "erase" ? "sketch-canvas sketch-canvas--erase" : tool === "copy" ? "sketch-canvas sketch-canvas--copy" : "sketch-canvas"
+          }
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onPointerLeave={() => {
+            if (toolRef.current === "erase") {
+              eraserRef.current = null;
+              redraw();
+            }
+          }}
+        />
+        </div>
+        <div className="sketch-side-group">
+        <button
+          type="button"
+          className={tool === "draw" ? "sketch-side-tool sketch-side-tool--active" : "sketch-side-tool"}
+          onClick={() => selectTool("draw")}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M4 20.2 5.2 16 16.6 4.6a2 2 0 0 1 2.8 0l.2.2a2 2 0 0 1 0 2.8L8.2 19Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+            <path d="M14.2 7 17.2 10" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          </svg>
+          笔
+        </button>
+        <button
+          type="button"
+          className={tool === "erase" ? "sketch-side-tool sketch-side-tool--active" : "sketch-side-tool"}
+          onClick={() => selectTool("erase")}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M14.2 4.4 19.6 9.8a1.6 1.6 0 0 1 0 2.3L12.2 19.5H6.4L3.6 16.7a1.6 1.6 0 0 1 0-2.3L12 6.1a1.6 1.6 0 0 1 2.2-.2Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+            <path d="M6.4 19.5h12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+          橡皮
+        </button>
+        <button type="button" className="sketch-side-tool" onClick={undo} disabled={!canUndo}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M9 7H4.5v4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M5.2 10.2A7 7 0 1 1 6.5 17"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+          </svg>
+          撤销
+        </button>
+        </div>
+      </div>
+    </div>
+  );
+}

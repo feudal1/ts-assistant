@@ -53,6 +53,7 @@ const DeepSeekSettingsPage = lazy(() => import("./DeepSeekSettingsPage"));
 const GeneralSettingsPage = lazy(() => import("./GeneralSettingsPage"));
 const StockPage = lazy(() => import("./stock/StockPage"));
 const PaAgentPage = lazy(() => import("./PaAgentPage"));
+const SketchPage = lazy(() => import("./SketchPage"));
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
 import {
@@ -248,6 +249,7 @@ export default function App() {
 
   const isGraphTab = tab === "knowledgeGraph";
   const isFeudal3dTab = tab === "feudal3d";
+  const isSketchTab = tab === "sketch";
 
   useEffect(() => {
     ensureSwCommandAiBatchSchedulerStarted();
@@ -335,7 +337,9 @@ export default function App() {
         ? "root-main root-main--graph-tab"
         : isFeudal3dTab
           ? "root-main root-main--feudal3d-tab"
-          : "root-main";
+          : isSketchTab
+            ? "root-main root-main--sketch-tab"
+            : "root-main";
 
   const tabContent =
     tab === "chat" ? (
@@ -438,6 +442,8 @@ export default function App() {
       <DeepSeekSettingsPage />
     ) : tab === "generalSettings" ? (
       <GeneralSettingsPage />
+    ) : tab === "sketch" ? (
+      <SketchPage />
     ) : null;
 
   if (detachedLayout) {

@@ -265,16 +265,7 @@ html.desktop-taskbar-root #root {
 .desktop-taskbar-volume {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
   margin-left: 4px;
-}
-
-.desktop-taskbar-volume input[type="range"] {
-  width: 76px;
-  height: 16px;
-  margin: 0;
-  accent-color: #8eb6ff;
-  cursor: pointer;
 }
 
 .desktop-taskbar-battery {

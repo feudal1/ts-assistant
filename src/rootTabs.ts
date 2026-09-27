@@ -50,7 +50,8 @@ export type RootTab =
   | "kiraChat"
   | "about"
   | "stock"
-  | "paAgent";
+  | "paAgent"
+  | "sketch";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
@@ -103,6 +104,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "generalSettings",
   "stock",
   "paAgent",
+  "sketch",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
@@ -156,6 +158,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   about: "关于",
   stock: "股票行情",
   paAgent: "PA Agent",
+  sketch: "手绘",
 };
 
 /** 主导航常用页：标签旁显示彩色 * */
@@ -206,6 +209,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         tabs: [
           "chat",
           "chatLite",
+          "sketch",
           "todoTask",
           "planQuota",
           "partDrawing",
