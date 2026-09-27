@@ -50,6 +50,35 @@ html.desktop-taskbar-root #root {
   background: #2064d6;
 }
 
+.desktop-taskbar-chat {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 280px;
+  min-width: 140px;
+}
+
+.desktop-taskbar-chat input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: #2a2d31;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+.desktop-taskbar-chat input:focus {
+  background: #33383e;
+}
+
+.desktop-taskbar-chat input:disabled {
+  opacity: 0.7;
+}
+
 .desktop-taskbar-windows {
   display: flex;
   align-items: center;
@@ -157,6 +186,80 @@ html.desktop-taskbar-root #root {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.desktop-taskbar-key--on {
+  background: #1a56c4;
+}
+
+.desktop-touchpad {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #1b1b1b;
+  color: #f3f3f3;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 12px;
+  user-select: none;
+  touch-action: none;
+}
+
+.desktop-touchpad-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 8px 0 10px;
+}
+
+.desktop-touchpad-bar button,
+.desktop-touchpad-actions button {
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  background: #33363a;
+  color: inherit;
+  height: 24px;
+  padding: 0 8px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.desktop-touchpad-bar button:hover,
+.desktop-touchpad-actions button:hover {
+  background: #45494e;
+}
+
+.desktop-touchpad-pad {
+  flex: 1;
+  margin: 0 8px;
+  border-radius: 8px;
+  background: #2a2d31;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: #b7b7b7;
+  touch-action: none;
+  cursor: none;
+}
+
+.desktop-touchpad-actions {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+}
+
+.desktop-touchpad-actions button {
+  flex: 1;
+  height: 28px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.desktop-touchpad-drag--on {
+  background: #1a56c4;
 }
 
 .desktop-taskbar-volume {

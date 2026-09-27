@@ -31,6 +31,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
+import net from "node:net";
 import { createDecipheriv, createHash } from "node:crypto";
 type ExcelReadCell = { value: unknown };
 type ExcelReadRow = {
@@ -595,6 +596,13 @@ type TaskbarSlot = {
 
 let desktopBar: BrowserWindow | null = null;
 let pageMenu: BrowserWindow | null = null;
+let touchpadWin: BrowserWindow | null = null;
+let touchpadCursorWin: BrowserWindow | null = null;
+let touchpadCursorTimer: ReturnType<typeof setInterval> | null = null;
+let touchpadRevealTimer: ReturnType<typeof setInterval> | null = null;
+let touchpadHelper: ChildProcessWithoutNullStreams | null = null;
+let touchpadHelperReady = false;
+const touchpadHelperQueue: string[] = [];
 let nativeTaskbarHidden = false;
 let savedWorkArea: WorkAreaRect | null = null;
 let lastAppliedWorkAreaKey = "";
@@ -961,6 +969,16 @@ function stopDesktopShell(): void {
   stopForegroundWatch();
   if (pageMenu && !pageMenu.isDestroyed()) pageMenu.destroy();
   pageMenu = null;
+  stopTouchpadCursor();
+  if (touchpadWin && !touchpadWin.isDestroyed()) touchpadWin.destroy();
+  touchpadWin = null;
+  if (touchpadCursorWin && !touchpadCursorWin.isDestroyed()) touchpadCursorWin.destroy();
+  touchpadCursorWin = null;
+  const padProc = touchpadHelper;
+  touchpadHelper = null;
+  touchpadHelperReady = false;
+  touchpadHelperQueue.length = 0;
+  if (padProc && !padProc.killed) padProc.kill();
   const proc = taskbarHelper;
   taskbarHelper = null;
   if (proc && !proc.killed) proc.kill();
@@ -1081,11 +1099,376 @@ function togglePageMenu(): void {
   showPageMenu();
 }
 
+const TOUCHPAD_WIDTH = 340;
+const TOUCHPAD_HEIGHT = 248;
+
+function touchpadIsOpen(): boolean {
+  return Boolean(touchpadWin && !touchpadWin.isDestroyed() && touchpadWin.isVisible());
+}
+
+function broadcastTouchpad(open: boolean): void {
+  for (const win of [desktopBar, touchpadWin]) {
+    if (win && !win.isDestroyed()) win.webContents.send("desktop-shell:touchpad", open);
+  }
+}
+
+function layoutVirtualTouchpad(): void {
+  if (!touchpadWin || touchpadWin.isDestroyed()) return;
+  const bounds = screen.getPrimaryDisplay().bounds;
+  const barHeight =
+    desktopBar && !desktopBar.isDestroyed() ? desktopBar.getBounds().height : DESKTOP_BAR_HEIGHT;
+  touchpadWin.setBounds({
+    x: bounds.x + bounds.width - TOUCHPAD_WIDTH - 8,
+    y: bounds.y + bounds.height - barHeight - TOUCHPAD_HEIGHT - 6,
+    width: TOUCHPAD_WIDTH,
+    height: TOUCHPAD_HEIGHT,
+  });
+}
+
+function touchpadHelperScript(): string {
+  return [
+    "$src = @'",
+    "using System;",
+    "using System.Runtime.InteropServices;",
+    "public static class PadMouse {",
+    "  [DllImport(\"user32.dll\")]",
+    "  static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);",
+    "  [DllImport(\"user32.dll\")]",
+    "  static extern int ShowCursor(bool show);",
+    "  public static void Reveal() {",
+    "    int guard = 0;",
+    "    int shown = ShowCursor(true);",
+    "    while (shown < 0 && guard++ < 24) shown = ShowCursor(true);",
+    "    if (shown > 0) ShowCursor(false);",
+    "  }",
+    "  public static void Move(int dx, int dy) { mouse_event(0x0001, dx, dy, 0, UIntPtr.Zero); Reveal(); }",
+    "  static uint DownFlag(string side) {",
+    "    if (side == \"r\") return 0x0008;",
+    "    if (side == \"m\") return 0x0020;",
+    "    return 0x0002;",
+    "  }",
+    "  static uint UpFlag(string side) {",
+    "    if (side == \"r\") return 0x0010;",
+    "    if (side == \"m\") return 0x0040;",
+    "    return 0x0004;",
+    "  }",
+    "  public static void Click(string side) { mouse_event(DownFlag(side), 0, 0, 0, UIntPtr.Zero); mouse_event(UpFlag(side), 0, 0, 0, UIntPtr.Zero); }",
+    "  public static void Down(string side) { mouse_event(DownFlag(side), 0, 0, 0, UIntPtr.Zero); }",
+    "  public static void Up(string side) { mouse_event(UpFlag(side), 0, 0, 0, UIntPtr.Zero); }",
+    "  public static void Wheel(int delta) { mouse_event(0x0800, 0, 0, unchecked((uint)delta), UIntPtr.Zero); }",
+    "}",
+    "'@",
+    "Add-Type -TypeDefinition $src -Language CSharp",
+    "[Console]::Out.WriteLine('ready')",
+    "[Console]::Out.Flush()",
+    "while ($true) {",
+    "  $line = [Console]::In.ReadLine()",
+    "  if ($null -eq $line) { break }",
+    "  $line = $line.Trim()",
+    "  if ($line -eq '') { continue }",
+    "  try {",
+    "    if ($line.StartsWith('m ')) {",
+    "      $p = $line.Substring(2).Split(' ')",
+    "      [PadMouse]::Move([int]$p[0], [int]$p[1])",
+    "    } elseif ($line.StartsWith('c ')) {",
+    "      [PadMouse]::Click($line.Substring(2).Trim())",
+    "      [Console]::Out.WriteLine('ok')",
+    "      [Console]::Out.Flush()",
+    "    } elseif ($line.StartsWith('d ')) {",
+    "      [PadMouse]::Down($line.Substring(2).Trim())",
+    "    } elseif ($line.StartsWith('u ')) {",
+    "      [PadMouse]::Up($line.Substring(2).Trim())",
+    "    } elseif ($line.StartsWith('w ')) {",
+    "      [PadMouse]::Wheel([int]$line.Substring(2))",
+    "    } elseif ($line -eq 's') {",
+    "      [PadMouse]::Reveal()",
+    "    }",
+    "  } catch { }",
+    "}",
+    "",
+  ].join("\r\n");
+}
+
+function writeTouchpadLine(proc: ChildProcessWithoutNullStreams, line: string): void {
+  if (line.startsWith("c ")) beginTouchpadClickThrough();
+  proc.stdin.write(`${line}\n`);
+}
+
+let touchpadClickThroughTimer: ReturnType<typeof setTimeout> | null = null;
+
+function beginTouchpadClickThrough(): void {
+  const win = touchpadWin;
+  if (!win || win.isDestroyed()) return;
+  win.setIgnoreMouseEvents(true);
+  if (touchpadClickThroughTimer) clearTimeout(touchpadClickThroughTimer);
+  touchpadClickThroughTimer = setTimeout(() => endTouchpadClickThrough(), 400);
+}
+
+function endTouchpadClickThrough(): void {
+  if (touchpadClickThroughTimer) {
+    clearTimeout(touchpadClickThroughTimer);
+    touchpadClickThroughTimer = null;
+  }
+  const win = touchpadWin;
+  if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(false);
+}
+
+function ensureTouchpadHelper(): ChildProcessWithoutNullStreams {
+  if (touchpadHelper && touchpadHelper.exitCode === null && !touchpadHelper.killed) return touchpadHelper;
+  const scriptPath = path.join(app.getPath("userData"), "win-touchpad-helper.ps1");
+  writeFileSync(scriptPath, touchpadHelperScript(), "utf8");
+  const proc = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
+    { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  touchpadHelper = proc;
+  touchpadHelperReady = false;
+  const drop = () => {
+    if (touchpadHelper === proc) {
+      touchpadHelper = null;
+      touchpadHelperReady = false;
+    }
+  };
+  proc.stdin.on("error", drop);
+  proc.on("exit", drop);
+  proc.stderr.setEncoding("utf8");
+  proc.stderr.on("data", (chunk: string) => {
+    const text = chunk.trim();
+    if (text) console.warn("[desktop-shell] 触摸板", text);
+  });
+  proc.stdout.setEncoding("utf8");
+  let buf = "";
+  proc.stdout.on("data", (chunk: string) => {
+    buf += chunk;
+    let idx = buf.indexOf("\n");
+    while (idx >= 0) {
+      const line = buf.slice(0, idx).replace(/\r$/, "").trim();
+      buf = buf.slice(idx + 1);
+      idx = buf.indexOf("\n");
+      if (line === "ready") {
+        touchpadHelperReady = true;
+        const queued = touchpadHelperQueue.splice(0);
+        for (const item of queued) writeTouchpadLine(proc, item);
+      } else if (line === "ok") {
+        endTouchpadClickThrough();
+      }
+    }
+  });
+  return proc;
+}
+
+function sendTouchpadCommand(line: string): void {
+  try {
+    const proc = ensureTouchpadHelper();
+    if (!touchpadHelperReady) {
+      const last = touchpadHelperQueue[touchpadHelperQueue.length - 1];
+      if (line.startsWith("m ") && last?.startsWith("m ")) {
+        const a = last.slice(2).split(" ");
+        const b = line.slice(2).split(" ");
+        const dx = Number(a[0]) + Number(b[0]);
+        const dy = Number(a[1]) + Number(b[1]);
+        touchpadHelperQueue[touchpadHelperQueue.length - 1] = `m ${dx} ${dy}`;
+      } else if (touchpadHelperQueue.length < 80) {
+        touchpadHelperQueue.push(line);
+      }
+      return;
+    }
+    writeTouchpadLine(proc, line);
+  } catch (err) {
+    console.warn("[desktop-shell] 触摸板输入失败", err);
+  }
+}
+
+function clampTouchpadInt(value: unknown, limit: number): number | null {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(-limit, Math.min(limit, Math.round(n)));
+}
+
+function applyTouchpadInput(payload: unknown): void {
+  if (!payload || typeof payload !== "object") return;
+  const row = payload as { kind?: unknown; dx?: unknown; dy?: unknown; button?: unknown; delta?: unknown };
+  const side = row.button === "right" ? "r" : row.button === "middle" ? "m" : row.button === "left" ? "l" : "";
+  if (row.kind === "move") {
+    const dx = clampTouchpadInt(row.dx, 600);
+    const dy = clampTouchpadInt(row.dy, 600);
+    if (dx === null || dy === null || (dx === 0 && dy === 0)) return;
+    sendTouchpadCommand(`m ${dx} ${dy}`);
+    return;
+  }
+  if (side === "") {
+    if (row.kind === "wheel") {
+      const delta = clampTouchpadInt(row.delta, 2400);
+      if (delta === null || delta === 0) return;
+      sendTouchpadCommand(`w ${delta}`);
+    }
+    return;
+  }
+  if (row.kind === "click") sendTouchpadCommand(`c ${side}`);
+  else if (row.kind === "down") sendTouchpadCommand(`d ${side}`);
+  else if (row.kind === "up") sendTouchpadCommand(`u ${side}`);
+}
+
+const TOUCHPAD_CURSOR_SIZE = 128;
+const TOUCHPAD_CURSOR_HOT_X = 8;
+const TOUCHPAD_CURSOR_HOT_Y = 4;
+
+function touchpadCursorHtml(): string {
+  return [
+    "<!DOCTYPE html>",
+    "<html><head><meta charset=\"utf-8\"><style>",
+    "html,body{margin:0;background:transparent;overflow:hidden;}",
+    "svg{display:block;}",
+    "</style></head><body>",
+    "<svg width=\"128\" height=\"128\" viewBox=\"0 0 32 32\">",
+    "<path d=\"M2 1 L2 24 L8.2 17.6 L14.2 28 L18.4 26 L12.2 15.4 L22 15.4 Z\" fill=\"#ffffff\" stroke=\"#111111\" stroke-width=\"1.7\" stroke-linejoin=\"round\"/>",
+    "</svg></body></html>",
+  ].join("");
+}
+
+function placeTouchpadCursor(): void {
+  const win = touchpadCursorWin;
+  if (!win || win.isDestroyed()) return;
+  const point = screen.getCursorScreenPoint();
+  const x = Math.round(point.x - TOUCHPAD_CURSOR_HOT_X);
+  const y = Math.round(point.y - TOUCHPAD_CURSOR_HOT_Y);
+  const bounds = win.getBounds();
+  if (bounds.x === x && bounds.y === y) return;
+  win.setBounds({ x, y, width: TOUCHPAD_CURSOR_SIZE, height: TOUCHPAD_CURSOR_SIZE });
+}
+
+function showTouchpadCursor(): void {
+  if (!touchpadCursorWin || touchpadCursorWin.isDestroyed()) {
+    const htmlPath = path.join(app.getPath("userData"), "touchpad-cursor.html");
+    writeFileSync(htmlPath, touchpadCursorHtml(), "utf8");
+    const win = new BrowserWindow({
+      frame: false,
+      thickFrame: false,
+      roundedCorners: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      focusable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      hasShadow: false,
+      show: false,
+      backgroundColor: "#00000000",
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    touchpadCursorWin = win;
+    win.setAlwaysOnTop(true, "screen-saver");
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setIgnoreMouseEvents(true);
+    win.once("ready-to-show", () => {
+      if (win.isDestroyed() || !touchpadIsOpen()) return;
+      placeTouchpadCursor();
+      win.showInactive();
+    });
+    void win.loadFile(htmlPath);
+  }
+  const cursor = touchpadCursorWin;
+  if (!cursor || cursor.isDestroyed()) return;
+  placeTouchpadCursor();
+  if (!cursor.webContents.isLoading()) cursor.showInactive();
+  if (!touchpadCursorTimer) touchpadCursorTimer = setInterval(placeTouchpadCursor, 16);
+  if (!touchpadRevealTimer) {
+    touchpadRevealTimer = setInterval(() => {
+      if (touchpadIsOpen()) sendTouchpadCommand("s");
+    }, 200);
+  }
+  sendTouchpadCommand("s");
+}
+
+function stopTouchpadCursor(): void {
+  if (touchpadCursorTimer) {
+    clearInterval(touchpadCursorTimer);
+    touchpadCursorTimer = null;
+  }
+  if (touchpadRevealTimer) {
+    clearInterval(touchpadRevealTimer);
+    touchpadRevealTimer = null;
+  }
+  if (touchpadCursorWin && !touchpadCursorWin.isDestroyed()) touchpadCursorWin.hide();
+}
+
+function showVirtualTouchpad(): void {
+  if (!touchpadWin || touchpadWin.isDestroyed()) {
+    const iconPath = resolveWindowIconPath();
+    const win = new BrowserWindow({
+      ...(iconPath ? { icon: iconPath } : {}),
+      frame: false,
+      thickFrame: false,
+      roundedCorners: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      focusable: false,
+      show: false,
+      autoHideMenuBar: true,
+      backgroundColor: "#1b1b1b",
+      webPreferences: {
+        preload: path.join(__dirname, "preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    });
+    touchpadWin = win;
+    win.setAlwaysOnTop(true, "pop-up-menu");
+    win.on("close", (event) => {
+      if (!isQuitting) {
+        event.preventDefault();
+        hideVirtualTouchpad();
+      }
+    });
+    loadRendererInto(win, { shell: "taskbar", pad: "1" });
+  }
+  layoutVirtualTouchpad();
+  ensureTouchpadHelper();
+  touchpadWin.showInactive();
+  showTouchpadCursor();
+  broadcastTouchpad(true);
+}
+
+function hideVirtualTouchpad(): void {
+  endTouchpadClickThrough();
+  stopTouchpadCursor();
+  if (touchpadWin && !touchpadWin.isDestroyed()) touchpadWin.hide();
+  broadcastTouchpad(false);
+}
+
+async function toggleVirtualTouchpad(): Promise<{ success: boolean; message: string; open: boolean }> {
+  if (process.platform !== "win32") {
+    return { success: false, message: "只有 Windows 能使用虚拟触摸板", open: false };
+  }
+  if (touchpadIsOpen()) {
+    hideVirtualTouchpad();
+    return { success: true, message: "", open: false };
+  }
+  const restoreTo = lastExternalForeground;
+  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
+  showVirtualTouchpad();
+  await restoreForegroundForKeyboard(restoreTo);
+  return { success: true, message: "", open: true };
+}
+
 function hookDesktopShellMetrics(): void {
   if (desktopShellMetricsHooked) return;
   desktopShellMetricsHooked = true;
   screen.on("display-metrics-changed", () => {
     layoutDesktopBar();
+    layoutVirtualTouchpad();
     if (!nativeTaskbarHidden) return;
     void applyCustomWorkArea().catch((err) => {
       console.warn("[desktop-shell] 更新工作区失败", err);
@@ -12189,6 +12572,85 @@ ipcMain.handle("desktop-shell:toggle-menu", () => {
   togglePageMenu();
 });
 
+const DESKTOP_SUBTITLE_PORT = 8795;
+
+function desktopSubtitleScriptPath(): string {
+  const candidates = [
+    path.resolve(__dirname, "../../desktop_subtitle.py"),
+    path.resolve(__dirname, "../../../desktop_subtitle.py"),
+    "C:\\code\\code\\desktop_subtitle.py",
+  ];
+  return candidates.find((item) => existsSync(item)) ?? candidates[0];
+}
+
+function pushDesktopSubtitle(text: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: "127.0.0.1", port: DESKTOP_SUBTITLE_PORT });
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      sock.removeAllListeners();
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.setTimeout(1000);
+    sock.once("connect", () => {
+      sock.end(Buffer.from(text, "utf8"), () => done(true));
+    });
+    sock.once("timeout", () => done(false));
+    sock.once("error", () => done(false));
+  });
+}
+
+function launchDesktopSubtitle(preview: string): Promise<string | null> {
+  const script = desktopSubtitleScriptPath();
+  if (!existsSync(script)) return Promise.resolve(`找不到字幕脚本：${script}`);
+  const exes = process.platform === "win32" ? ["pythonw", "pyw", "python"] : ["python3", "python"];
+  const tryOne = (exe: string): Promise<string | null> =>
+    new Promise((resolve) => {
+      const child = spawn(exe, [script, preview], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+        env: { ...process.env, KIRA_SUBTITLE_PORT: String(DESKTOP_SUBTITLE_PORT) },
+      });
+      child.once("error", () => resolve("next"));
+      child.once("spawn", () => {
+        child.unref();
+        resolve(null);
+      });
+    });
+  return (async () => {
+    for (const exe of exes) {
+      const err = await tryOne(exe);
+      if (err === null) return null;
+    }
+    return "拉不起桌面字幕：本机没有 pythonw / pyw / python";
+  })();
+}
+
+/** 回复上屏：已有字幕进程就推文本；没有就拉起 desktop_subtitle.py。 */
+async function showDesktopSubtitle(text: string): Promise<{ success: boolean; message: string }> {
+  const body = text.replace(/\s+/g, " ").trim();
+  if (!body) return { success: false, message: "字幕内容为空" };
+  if (await pushDesktopSubtitle(body)) return { success: true, message: "" };
+  const preview = body.length > 1500 ? `${body.slice(0, 1500)}…` : body;
+  const launchError = await launchDesktopSubtitle(preview);
+  if (launchError) return { success: false, message: launchError };
+  if (body.length > 1500) {
+    for (let i = 0; i < 25; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      if (await pushDesktopSubtitle(body)) break;
+    }
+  }
+  return { success: true, message: "" };
+}
+
+ipcMain.handle("desktop-shell:show-subtitle", (_e, text: unknown) =>
+  showDesktopSubtitle(typeof text === "string" ? text : ""),
+);
+
 ipcMain.handle("desktop-shell:open-page", async (_e, tab: unknown) => {
   const initialTab = typeof tab === "string" ? tab : "";
   if (!initialTab) return openAppInBrowser({});
@@ -12274,6 +12736,13 @@ ipcMain.handle("desktop-shell:toggle-window", (_e, hwnd: unknown) =>
 );
 
 ipcMain.handle("desktop-shell:toggle-keyboard", () => toggleTouchKeyboard());
+
+ipcMain.handle("desktop-shell:toggle-touchpad", () => toggleVirtualTouchpad());
+
+ipcMain.on("desktop-shell:touchpad-input", (event, payload: unknown) => {
+  if (!touchpadWin || touchpadWin.isDestroyed() || event.sender !== touchpadWin.webContents) return;
+  applyTouchpadInput(payload);
+});
 
 ipcMain.handle("desktop-shell:open-task-manager", () => openTaskManager());
 

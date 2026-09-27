@@ -279,6 +279,21 @@ export async function handleChatLite(req, res) {
   const backend = body?.backend === "cursor" ? "cursor" : "glm";
   const text = typeof body?.text === "string" ? body.text.trim() : "";
   const recent = sanitizeRecent(body?.recent);
+  const createdAt = typeof body?.createdAt === "number" && Number.isFinite(body.createdAt) ? body.createdAt : Date.now();
+  const userMessageId =
+    typeof body?.userMessageId === "string" && body.userMessageId.trim()
+      ? body.userMessageId.trim().slice(0, 80)
+      : `${createdAt}-u`;
+  const assistantMessageId =
+    typeof body?.assistantMessageId === "string" && body.assistantMessageId.trim()
+      ? body.assistantMessageId.trim().slice(0, 80)
+      : `${createdAt}-a`;
+
+  if (text) {
+    await appendChatLiteHistoryMessages([
+      { id: userMessageId, role: "user", text, createdAt },
+    ]);
+  }
 
   let screenshotPath = typeof body?.screenshotPath === "string" ? body.screenshotPath.trim() : "";
   if (screenshotPath && !existsSync(screenshotPath)) {
@@ -303,10 +318,37 @@ export async function handleChatLite(req, res) {
     return;
   }
 
+  await appendChatLiteHistoryMessages([
+    {
+      id: userMessageId,
+      role: "user",
+      text,
+      createdAt,
+      ...(screenshotPath ? { shotPath: screenshotPath } : {}),
+    },
+  ]);
+
   const prompt = buildPrompt(text, recent, screenshotPath);
   const startedAt = Date.now();
-  const result = backend === "cursor" ? await runCursor({ prompt, screenshotPath }) : await runGlm({ prompt, screenshotPath });
+  let result;
+  try {
+    result = backend === "cursor" ? await runCursor({ prompt, screenshotPath }) : await runGlm({ prompt, screenshotPath });
+  } catch (err) {
+    result = { ok: false, text: err instanceof Error ? err.message : String(err) };
+  }
   const durationMs = Date.now() - startedAt;
+  const replyText = (result.ok ? result.text : result.text || "").trim() || (result.ok ? "（空回复）" : "请求失败");
+  await appendChatLiteHistoryMessages([
+    {
+      id: assistantMessageId,
+      role: "assistant",
+      text: replyText,
+      backend,
+      durationMs,
+      failed: !result.ok,
+      createdAt: createdAt + 1,
+    },
+  ]);
 
   sendJson(res, 200, {
     ok: result.ok,
@@ -317,4 +359,103 @@ export async function handleChatLite(req, res) {
     shotError,
     durationMs,
   });
+}
+
+/** 任务栏与「AI 聊天」页共用的历史。两边不共用 localStorage，所以落在本机文件。 */
+const CHAT_LITE_HISTORY_PATH = path.join("E:\\my_data", "chat_lite_history.json");
+const CHAT_LITE_HISTORY_LIMIT = 200;
+
+function sanitizeHistoryMessage(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const role = raw.role === "assistant" ? "assistant" : raw.role === "user" ? "user" : "";
+  if (!role) return null;
+  const id = typeof raw.id === "string" ? raw.id.trim().slice(0, 80) : "";
+  if (!id) return null;
+  const text = typeof raw.text === "string" ? raw.text.slice(0, 20000) : "";
+  const createdAt = typeof raw.createdAt === "number" && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now();
+  const msg = { id, role, text, createdAt };
+  if (typeof raw.shotPath === "string" && raw.shotPath.trim()) msg.shotPath = raw.shotPath.trim().slice(0, 500);
+  if (typeof raw.backend === "string" && raw.backend.trim()) msg.backend = raw.backend.trim().slice(0, 40);
+  if (typeof raw.durationMs === "number" && Number.isFinite(raw.durationMs)) msg.durationMs = raw.durationMs;
+  if (raw.failed === true) msg.failed = true;
+  return msg;
+}
+
+async function readChatLiteHistory() {
+  try {
+    const raw = await fs.readFile(CHAT_LITE_HISTORY_PATH, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.messages)) return [];
+    return parsed.messages.map(sanitizeHistoryMessage).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function writeChatLiteHistory(messages) {
+  await fs.mkdir(path.dirname(CHAT_LITE_HISTORY_PATH), { recursive: true });
+  await fs.writeFile(
+    CHAT_LITE_HISTORY_PATH,
+    JSON.stringify({ version: 1, updatedAt: Date.now(), messages: messages.slice(-CHAT_LITE_HISTORY_LIMIT) }),
+    "utf8",
+  );
+}
+
+async function appendChatLiteHistoryMessages(incoming) {
+  const clean = incoming.map(sanitizeHistoryMessage).filter(Boolean);
+  if (!clean.length) return;
+  await enqueueChatLiteHistory(async () => {
+    const byId = new Map((await readChatLiteHistory()).map((item) => [item.id, item]));
+    for (const item of clean) {
+      const prev = byId.get(item.id);
+      byId.set(item.id, prev ? { ...prev, ...item } : item);
+    }
+    const merged = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt).slice(-CHAT_LITE_HISTORY_LIMIT);
+    await writeChatLiteHistory(merged);
+  });
+}
+
+let chatLiteHistoryQueue = Promise.resolve();
+
+function enqueueChatLiteHistory(task) {
+  const run = chatLiteHistoryQueue.then(task, task);
+  chatLiteHistoryQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/** GET 读取；POST { messages } 按 id 合并追加；DELETE 清空。 */
+export async function handleChatLiteHistory(req, res) {
+  if (req.method === "GET") {
+    const messages = await enqueueChatLiteHistory(() => readChatLiteHistory());
+    sendJson(res, 200, { ok: true, messages });
+    return;
+  }
+  if (req.method === "DELETE") {
+    await enqueueChatLiteHistory(() => writeChatLiteHistory([]));
+    sendJson(res, 200, { ok: true, messages: [] });
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, 405, { ok: false, error: "只支持 GET / POST / DELETE" });
+    return;
+  }
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch {
+    sendJson(res, 400, { ok: false, error: "请求体不是合法 JSON" });
+    return;
+  }
+  const incoming = Array.isArray(body?.messages) ? body.messages.map(sanitizeHistoryMessage).filter(Boolean) : [];
+  const messages = await enqueueChatLiteHistory(async () => {
+    const byId = new Map((await readChatLiteHistory()).map((item) => [item.id, item]));
+    for (const item of incoming) byId.set(item.id, item);
+    const merged = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt).slice(-CHAT_LITE_HISTORY_LIMIT);
+    await writeChatLiteHistory(merged);
+    return merged;
+  });
+  sendJson(res, 200, { ok: true, messages });
 }

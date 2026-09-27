@@ -101,6 +101,11 @@ export function getChatLiteCaptureApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat-lite/capture`;
 }
 
+/** 「AI 聊天」与任务栏共用的历史（chat-proxy 落盘，两边不共用 localStorage） */
+export function getChatLiteHistoryApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/chat-lite/history`;
+}
+
 export function getChatConfigApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat-config`;
 }

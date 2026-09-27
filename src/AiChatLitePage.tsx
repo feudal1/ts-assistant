@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getChatArtifactDownloadUrl, getChatLiteApiUrl, getChatLiteCaptureApiUrl } from "./chatProxyUrl";
+import { appendChatLiteHistory, clearChatLiteHistory, fetchChatLiteHistory, mergeChatLiteHistory } from "./chatLiteHistory";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import MarkdownContent from "./MarkdownContent";
 
@@ -103,6 +104,27 @@ export default function AiChatLitePage() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sendingRef = useRef(false);
+  const clearingHistory = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const pull = async () => {
+      if (clearingHistory.current) return;
+      try {
+        const remote = await fetchChatLiteHistory();
+        if (cancelled || clearingHistory.current) return;
+        setMessages((prev) => mergeChatLiteHistory(prev, remote));
+      } catch {
+        /* chat-proxy 没开时仍用本页已有记录 */
+      }
+    };
+    void pull();
+    const timer = window.setInterval(() => void pull(), 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     persistMessages(messages);
@@ -213,6 +235,9 @@ export default function AiChatLitePage() {
           text,
           backend,
           screenshotPath: shotPath,
+          userMessageId: userMsgId,
+          assistantMessageId: `${tsBase}-a`,
+          createdAt: tsBase,
           recent: historyBefore.slice(-8).map((m) => ({ role: m.role, text: m.text })),
         }),
         signal: controller.signal,
@@ -228,17 +253,19 @@ export default function AiChatLitePage() {
       if (!res.ok && !data.error) {
         throw new Error(`HTTP ${res.status}`);
       }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `${tsBase}-a`,
-          role: "assistant",
-          text: (data.reply || "").trim() || data.error || "（空回复）",
-          backend: data.backend,
-          durationMs: data.durationMs,
-          failed: !data.ok,
-          createdAt: tsBase + 1,
-        },
+      const assistantMsg: LiteMessage = {
+        id: `${tsBase}-a`,
+        role: "assistant",
+        text: (data.reply || "").trim() || data.error || "（空回复）",
+        backend: data.backend,
+        durationMs: data.durationMs,
+        failed: !data.ok,
+        createdAt: tsBase + 1,
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+      void appendChatLiteHistory([
+        { id: userMsgId, role: "user", text, ...(shotPath ? { shotPath } : {}), createdAt: tsBase },
+        assistantMsg,
       ]);
     } catch (e) {
       const detail =
@@ -247,15 +274,17 @@ export default function AiChatLitePage() {
           : e instanceof Error
             ? e.message
             : String(e);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `${tsBase}-a`,
-          role: "assistant",
-          text: `请求失败：${detail}`,
-          failed: true,
-          createdAt: tsBase + 1,
-        },
+      const assistantMsg: LiteMessage = {
+        id: `${tsBase}-a`,
+        role: "assistant",
+        text: `请求失败：${detail}`,
+        failed: true,
+        createdAt: tsBase + 1,
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+      void appendChatLiteHistory([
+        { id: userMsgId, role: "user", text, ...(shotPath ? { shotPath } : {}), createdAt: tsBase },
+        assistantMsg,
       ]);
     } finally {
       sendingRef.current = false;
@@ -270,7 +299,13 @@ export default function AiChatLitePage() {
       requestAnimationFrame(() => focusTextarea());
       return;
     }
+    clearingHistory.current = true;
     setMessages([]);
+    void clearChatLiteHistory()
+      .catch(() => undefined)
+      .finally(() => {
+        clearingHistory.current = false;
+      });
     requestAnimationFrame(() => focusTextarea());
   }, [messages.length, focusTextarea]);
 
@@ -318,6 +353,9 @@ export default function AiChatLitePage() {
               );
             })
           )}
+          {messages.length > 0 && messages[messages.length - 1]?.role === "user" ? (
+            <p className="chat-sending-hint">正在回复…</p>
+          ) : null}
           <div ref={bottomRef} />
         </div>
       </div>

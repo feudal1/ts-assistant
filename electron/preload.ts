@@ -308,6 +308,7 @@ const api: ElectronApi = {
   toggleMainWindow: () => ipcRenderer.invoke("desktop-shell:toggle-main"),
   togglePageMenu: () => ipcRenderer.invoke("desktop-shell:toggle-menu"),
   openAppPage: (tab) => ipcRenderer.invoke("desktop-shell:open-page", tab),
+  showDesktopSubtitle: (text) => ipcRenderer.invoke("desktop-shell:show-subtitle", text),
   listTaskbarShortcuts: () => ipcRenderer.invoke("desktop-shell:list-shortcuts"),
   launchTaskbarShortcut: (lnkPath) =>
     ipcRenderer.invoke("desktop-shell:launch-shortcut", lnkPath),
@@ -320,6 +321,17 @@ const api: ElectronApi = {
   toggleTaskbarMute: () => ipcRenderer.invoke("desktop-shell:volume-mute"),
   toggleOpenWindow: (hwnd) => ipcRenderer.invoke("desktop-shell:toggle-window", hwnd),
   toggleTouchKeyboard: () => ipcRenderer.invoke("desktop-shell:toggle-keyboard"),
+  toggleVirtualTouchpad: () => ipcRenderer.invoke("desktop-shell:toggle-touchpad"),
+  sendVirtualTouchpad: (input) => ipcRenderer.send("desktop-shell:touchpad-input", input),
+  onVirtualTouchpad: (listener) => {
+    const handler = (_event: unknown, open: unknown) => {
+      listener(open === true);
+    };
+    ipcRenderer.on("desktop-shell:touchpad", handler);
+    return () => {
+      ipcRenderer.removeListener("desktop-shell:touchpad", handler);
+    };
+  },
   openTaskManager: () => ipcRenderer.invoke("desktop-shell:open-task-manager"),
   openWindowsSearch: () => ipcRenderer.invoke("desktop-shell:open-search"),
   quitDesktopApp: () => ipcRenderer.invoke("desktop-shell:quit"),

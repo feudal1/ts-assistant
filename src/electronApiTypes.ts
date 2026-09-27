@@ -114,6 +114,13 @@ export type ShellRunRequest = {
   commandId: string;
 };
 
+export type VirtualTouchpadInput =
+  | { kind: "move"; dx: number; dy: number }
+  | { kind: "click"; button: "left" | "middle" | "right" }
+  | { kind: "down"; button: "left" | "middle" | "right" }
+  | { kind: "up"; button: "left" | "middle" | "right" }
+  | { kind: "wheel"; delta: number };
+
 export type ShellRunResult = {
   success: boolean;
   message: string;
@@ -1100,6 +1107,8 @@ export interface ElectronApi {
   togglePageMenu: () => Promise<void>;
   /** 用系统浏览器打开某个页面 */
   openAppPage: (tab: string) => Promise<ShellRunResult>;
+  /** 把文本推到桌面字幕（desktop_subtitle.py，端口 8795；没在跑就拉起） */
+  showDesktopSubtitle: (text: string) => Promise<ShellRunResult>;
   /** 读取 Windows 任务栏已固定的快捷方式 */
   listTaskbarShortcuts: () => Promise<TaskbarPinnedShortcut[]>;
   /** 打开一条任务栏快捷方式 */
@@ -1122,6 +1131,11 @@ export interface ElectronApi {
   toggleOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
   /** 唤起或收起 Windows 触摸键盘 */
   toggleTouchKeyboard: () => Promise<ShellRunResult>;
+  /** 唤起或收起任务栏上方的虚拟触摸板 */
+  toggleVirtualTouchpad: () => Promise<ShellRunResult & { open: boolean }>;
+  /** 虚拟触摸板手势：相对移动、点击、滚轮 */
+  sendVirtualTouchpad: (input: VirtualTouchpadInput) => void;
+  onVirtualTouchpad: (listener: (open: boolean) => void) => () => void;
   /** 打开 Windows 任务管理器 */
   openTaskManager: () => Promise<ShellRunResult>;
   /** 打开 Windows 搜索（与任务栏搜索按钮相同） */

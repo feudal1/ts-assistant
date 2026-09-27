@@ -15,7 +15,7 @@ import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import Feudal3dAssembly, { type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
-import { FEUDAL3D_VIEW_EVENT, capturePageScreenshot, setAgentPageState, type Feudal3dView } from "./agentPageApi";
+import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, feudal3dAssemblyOpenApiUrl, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
 import { onDocChanged } from "./docBus";
 import { sheetKFactor } from "./feudal3dSheet";
@@ -791,23 +791,6 @@ export default function Feudal3dPage() {
     return () => { alive = false; window.clearInterval(timer); };
   }, []);
 
-  const copyViewToClipboard = async () => {
-    try {
-      const dataUrl = await capturePageScreenshot();
-      const res = await fetch(dataUrl);
-      const blob = await res.blob();
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
-      const dump = engineRef.current?.getSheetDebug();
-      appendFeudal3dLog(
-        "ok",
-        "已复制画面截图，可粘贴到对话",
-        dump ? `${String(dump.code ?? "")}\n\n${JSON.stringify({ ...dump, code: undefined }, null, 2)}` : "",
-      );
-    } catch (e) {
-      appendFeudal3dLog("error", "截图失败", e instanceof Error ? e.message : String(e));
-    }
-  };
-
   // 装配页反向建模的零件 → 载入特征树，保存路径预填为零件名
   useEffect(() => {
     if (!pendingPart) return;
@@ -983,14 +966,6 @@ export default function Feudal3dPage() {
               onClick={() => setShowDrawing(true)}
             >
               工程图
-            </button>
-            <button
-              type="button"
-              style={miniBtnStyle}
-              title="把当前 3D 画面复制成图片（可直接粘贴到对话里给我看）"
-              onClick={() => void copyViewToClipboard()}
-            >
-              截图
             </button>
             <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} />
             <button

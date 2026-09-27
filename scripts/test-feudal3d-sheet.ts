@@ -98,7 +98,7 @@ assert.ok(Math.abs(signedVolume(flat) - (84 * 50 + 50 * developed) * 2) < 0.05, 
   assert.ok(Math.abs(bends[0].a.x - (40 + ossb + bd / 2)) < 1e-6);
 }
 
-// 相邻两边法兰：长边贴到角点，短边退让板厚（长边包短边）。
+// 外角相邻法兰：长边伸出 R+板厚 包住短边，短边贴到角点，中间不留缝。
 const adjacent = buildSheetGeometry({
   ...part,
   flanges: [
@@ -109,16 +109,53 @@ const adjacent = buildSheetGeometry({
 const ap = adjacent.geometry.getAttribute("position");
 const rid = adjacent.geometry.getAttribute("sheetRegion");
 if (!ap || ap.count <= pos.count) throw new Error("相邻法兰几何未生成");
-let longAtCorner = 0;
-let shortPastRelief = 0;
+let longWrap = 0;
+let shortAtCorner = 0;
+let shortThroughLong = 0;
+let shortBendAtCorner = 0;
 for (let i = 0; i < ap.count; i++) {
   const x = ap.getX(i), y = ap.getY(i), z = ap.getZ(i), id = rid.getX(i);
-  if (id === 3 && y > 8 && x > 39.5 && z < -24.9) longAtCorner++;
-  if (id === 2 && y > 8 && x > 39.5 && z < -23.05) shortPastRelief++;
+  if (id === 3 && y > 8 && x > 43.5 && z < -24.5) longWrap++;
+  if (id === 2 && y > 8 && x > 39.5 && z < -24.5) shortAtCorner++;
+  if (id === 2 && y > 8 && x > 44.2) shortThroughLong++;
+  if (id === 2 && y < 6 && z < -22) shortBendAtCorner++;
 }
-if (longAtCorner < 1) throw new Error("长边法兰未贴到角点");
-if (shortPastRelief > 0) throw new Error(`短边法兰未按板厚退让: hits=${shortPastRelief}`);
-console.log(`ok vertices=${pos.count} edges=${folded.edges.length} type4Developed=${developed.toFixed(3)} wrap long=${longAtCorner}`);
+if (longWrap < 1) throw new Error("长边法兰未伸出包住短边");
+if (shortAtCorner < 1) throw new Error("短边法兰未贴到角点");
+if (shortThroughLong > 0) throw new Error(`短边法兰穿出长边外侧: hits=${shortThroughLong}`);
+if (shortBendAtCorner > 0) throw new Error(`侧边折弯未从角上裁掉: hits=${shortBendAtCorner}`);
+console.log(`ok vertices=${pos.count} edges=${folded.edges.length} type4Developed=${developed.toFixed(3)} wrap long=${longWrap}`);
+
+// 内角：长边停在角点，短边退让板厚，避免穿透。
+{
+  const notch = {
+    ...part,
+    contour: [
+      new THREE.Vector2(0, 0), new THREE.Vector2(80, 0), new THREE.Vector2(80, 50),
+      new THREE.Vector2(50, 50), new THREE.Vector2(50, 20), new THREE.Vector2(10, 20),
+      new THREE.Vector2(10, 50), new THREE.Vector2(0, 50),
+    ],
+    flanges: [
+      { id: 2, name: "short", parentId: 0, edgeIndex: 3, length: 20, angleDeg: 90, radius: 2 },
+      { id: 3, name: "long", parentId: 0, edgeIndex: 4, length: 20, angleDeg: 90, radius: 2 },
+    ],
+  };
+  const g = buildSheetGeometry(notch);
+  const p = g.geometry.getAttribute("position");
+  const r = g.geometry.getAttribute("sheetRegion");
+  let shortIntoNotch = 0;
+  let longPastCorner = 0;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), id = r.getX(i);
+    // 凹角在世界 (50, *, -20)。短边应停在约 z=-22（退让板厚），长边停在角点。
+    if (id === 2 && y > 8 && z > -21.5) shortIntoNotch++;
+    if (id === 3 && y > 8 && (x > 50.5 || z > -19.5)) longPastCorner++;
+  }
+  if (shortIntoNotch > 0) throw new Error(`内角短边未退让: hits=${shortIntoNotch}`);
+  if (longPastCorner > 0) throw new Error("内角长边不应再向外伸出");
+  g.geometry.dispose();
+  console.log("PASS 内角长边停角点、短边退让板厚");
+}
 
 {
   const support = {

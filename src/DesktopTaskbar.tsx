@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { getElectronApi } from "./electronApi";
+import { getChatLiteApiUrl } from "./chatProxyUrl";
+import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import type {
   TaskbarBattery,
   TaskbarOpenWindow,
   TaskbarPinnedShortcut,
   TaskbarTrayIcon,
   TaskbarVolume,
+  VirtualTouchpadInput,
 } from "./electronApiTypes";
 import { ROOT_NAV_ITEMS, ROOT_TAB_LABELS, type RootTab } from "./rootTabs";
 import "./desktopTaskbar.css";
@@ -60,6 +63,29 @@ function VolumeIcon({ muted, percent }: { muted: boolean; percent: number }) {
   );
 }
 
+const TASKBAR_CHAT_RECENT_KEY = "chat-lite-taskbar-recent";
+const TASKBAR_CHAT_TIMEOUT_MS = 290_000;
+
+type TaskbarChatTurn = { role: "user" | "assistant"; text: string };
+
+function loadTaskbarChatRecent(): TaskbarChatTurn[] {
+  try {
+    const raw = readScopedLocal(TASKBAR_CHAT_RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is TaskbarChatTurn =>
+        !!item &&
+        typeof item === "object" &&
+        ((item as TaskbarChatTurn).role === "user" || (item as TaskbarChatTurn).role === "assistant") &&
+        typeof (item as TaskbarChatTurn).text === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
 function pad2(n: number): string {
   return n.toString().padStart(2, "0");
 }
@@ -74,6 +100,152 @@ function formatClock(now: number): { time: string; date: string } {
   };
 }
 
+function sendTouchpad(input: VirtualTouchpadInput): void {
+  getElectronApi()?.sendVirtualTouchpad?.(input);
+}
+
+function VirtualTouchpad() {
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef({ moved: false, x: 0, y: 0, t: 0, dragging: false });
+  const moveFrac = useRef({ x: 0, y: 0 });
+  const swallowUntil = useRef(0);
+  const [dragMode, setDragMode] = useState(false);
+
+  useEffect(() => {
+    const swallow = (event: Event) => {
+      if (Date.now() >= swallowUntil.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    window.addEventListener("pointerdown", swallow, true);
+    window.addEventListener("click", swallow, true);
+    return () => {
+      window.removeEventListener("pointerdown", swallow, true);
+      window.removeEventListener("click", swallow, true);
+      if (gesture.current.dragging) sendTouchpad({ kind: "up", button: "left" });
+    };
+  }, []);
+
+  const close = () => {
+    void getElectronApi()?.toggleVirtualTouchpad?.();
+  };
+
+  const armSwallow = () => {
+    swallowUntil.current = Date.now() + 160;
+  };
+
+  const onPadDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (Date.now() < swallowUntil.current) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.current.size !== 1) return;
+    gesture.current = { moved: false, x: event.clientX, y: event.clientY, t: Date.now(), dragging: false };
+    if (!dragMode) return;
+    gesture.current.dragging = true;
+    armSwallow();
+    sendTouchpad({ kind: "down", button: "left" });
+  };
+
+  const onPadMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const prev = pointers.current.get(event.pointerId);
+    if (!prev) return;
+    const dx = event.clientX - prev.x;
+    const dy = event.clientY - prev.y;
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
+    gesture.current.moved = true;
+    if (pointers.current.size >= 2) {
+      const delta = Math.round(-dy * 8);
+      if (delta !== 0) sendTouchpad({ kind: "wheel", delta });
+      return;
+    }
+    const gain = Math.max(1, window.devicePixelRatio) * 1.6;
+    moveFrac.current.x += dx * gain;
+    moveFrac.current.y += dy * gain;
+    const mx = Math.trunc(moveFrac.current.x);
+    const my = Math.trunc(moveFrac.current.y);
+    moveFrac.current.x -= mx;
+    moveFrac.current.y -= my;
+    if (mx !== 0 || my !== 0) sendTouchpad({ kind: "move", dx: mx, dy: my });
+  };
+
+  const onPadUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(event.pointerId)) return;
+    pointers.current.delete(event.pointerId);
+    if (pointers.current.size > 0) return;
+    const g = gesture.current;
+    if (g.dragging) {
+      g.dragging = false;
+      armSwallow();
+      sendTouchpad({ kind: "up", button: "left" });
+      return;
+    }
+    const dist = Math.hypot(event.clientX - g.x, event.clientY - g.y);
+    if (!g.moved && dist < 10 && Date.now() - g.t < 450) {
+      armSwallow();
+      sendTouchpad({ kind: "click", button: "left" });
+    }
+  };
+
+  const clickButton = (button: "left" | "middle" | "right") => {
+    armSwallow();
+    sendTouchpad({ kind: "click", button });
+  };
+
+  const toggleDrag = () => {
+    setDragMode((on) => {
+      if (on && gesture.current.dragging) {
+        gesture.current.dragging = false;
+        sendTouchpad({ kind: "up", button: "left" });
+      }
+      return !on;
+    });
+  };
+
+  return (
+    <div className="desktop-touchpad">
+      <div className="desktop-touchpad-bar">
+        <span>虚拟触摸板</span>
+        <button type="button" title="收起" onClick={close}>
+          收起
+        </button>
+      </div>
+      <div
+        className="desktop-touchpad-pad"
+        onPointerDown={onPadDown}
+        onPointerMove={onPadMove}
+        onPointerUp={onPadUp}
+        onPointerCancel={onPadUp}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        <span>单指滑动移动光标，轻点单击</span>
+        <span>双指上下滚动</span>
+      </div>
+      <div className="desktop-touchpad-actions">
+        <button type="button" onClick={() => clickButton("left")}>
+          左键
+        </button>
+        <button type="button" onClick={() => clickButton("middle")}>
+          中键
+        </button>
+        <button type="button" onClick={() => clickButton("right")}>
+          右键
+        </button>
+        <button
+          type="button"
+          className={dragMode ? "desktop-touchpad-drag--on" : ""}
+          aria-pressed={dragMode}
+          title="按住后，在触摸板上滑动会拖选"
+          onClick={toggleDrag}
+        >
+          拖选
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function TaskbarChrome() {
   const [now, setNow] = useState(() => Date.now());
   const [notice, setNotice] = useState("");
@@ -83,6 +255,10 @@ function TaskbarChrome() {
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
   const [volume, setVolume] = useState<TaskbarVolume | null>(null);
   const [volumeOpen, setVolumeOpen] = useState(false);
+  const [touchpadOpen, setTouchpadOpen] = useState(false);
+  const [chatDraft, setChatDraft] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+  const chatRecent = useRef<TaskbarChatTurn[]>(loadTaskbarChatRecent());
   const volumeDrag = useRef(false);
   const volumeTimer = useRef<number | null>(null);
   const volumeBox = useRef<HTMLDivElement | null>(null);
@@ -222,6 +398,65 @@ function TaskbarChrome() {
     void getElectronApi()?.togglePageMenu?.();
   }, []);
 
+  const sendChat = useCallback(async () => {
+    const text = chatDraft.trim();
+    if (chatSending) return;
+    setChatSending(true);
+    setChatDraft("");
+    setNotice(text ? "正在回复…" : "正在截屏并回复…");
+    try {
+      const backend = readScopedLocal("chat-lite-backend") === "cursor" ? "cursor" : "glm";
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), TASKBAR_CHAT_TIMEOUT_MS);
+      const res = await fetch(getChatLiteApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text,
+          backend,
+          shot: true,
+          recent: chatRecent.current.slice(-8),
+        }),
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      const data = (await res.json()) as {
+        ok?: boolean;
+        reply?: string;
+        error?: string;
+        backend?: string;
+        durationMs?: number;
+        screenshotPath?: string;
+      };
+      const reply = (data.reply || data.error || "").trim() || (res.ok ? "（空回复）" : `HTTP ${res.status}`);
+      const next = [
+        ...chatRecent.current,
+        { role: "user" as const, text: text || "（只发截图）" },
+        { role: "assistant" as const, text: reply },
+      ].slice(-8);
+      chatRecent.current = next;
+      try {
+        writeScopedLocal(TASKBAR_CHAT_RECENT_KEY, JSON.stringify(next));
+      } catch {
+        /* 任务栏记不住上下文时，这一轮字幕仍然显示 */
+      }
+      const shown = await getElectronApi()?.showDesktopSubtitle?.(reply);
+      if (shown && !shown.success) setNotice(shown.message || "字幕没显示出来");
+      else setNotice("");
+    } catch (e) {
+      const detail =
+        e instanceof DOMException && e.name === "AbortError"
+          ? "回复超时"
+          : e instanceof Error
+            ? e.message
+            : String(e);
+      setChatDraft(text);
+      setNotice(detail);
+    } finally {
+      setChatSending(false);
+    }
+  }, [chatDraft, chatSending]);
+
   const quit = useCallback(() => {
     void getElectronApi()?.quitDesktopApp?.();
   }, []);
@@ -270,6 +505,23 @@ function TaskbarChrome() {
       });
   }, []);
 
+  useEffect(() => {
+    return getElectronApi()?.onVirtualTouchpad?.((open) => setTouchpadOpen(open));
+  }, []);
+
+  const toggleTouchpad = useCallback(() => {
+    void getElectronApi()
+      ?.toggleVirtualTouchpad?.()
+      .then((result) => {
+        if (!result) return;
+        setTouchpadOpen(result.open);
+        if (result.message) setNotice(result.message);
+      })
+      .catch((e: unknown) => {
+        setNotice(e instanceof Error ? e.message : String(e));
+      });
+  }, []);
+
   const toggleKeyboard = useCallback(() => {
     void getElectronApi()
       ?.toggleTouchKeyboard?.()
@@ -288,6 +540,26 @@ function TaskbarChrome() {
       <button type="button" className="desktop-taskbar-btn desktop-taskbar-btn--accent" onClick={toggleMenu}>
         菜单
       </button>
+      <form
+        className="desktop-taskbar-chat"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void sendChat();
+        }}
+      >
+        <input
+          type="text"
+          value={chatDraft}
+          placeholder={chatSending ? "正在回复…" : "对 AI 说，留空只发截图"}
+          disabled={chatSending}
+          title="留空发送：只附主屏幕截图"
+          aria-label="AI 聊天"
+          onChange={(event) => setChatDraft(event.target.value)}
+        />
+        <button type="submit" className="desktop-taskbar-btn" disabled={chatSending} title="留空发送：只附主屏幕截图">
+          {chatSending ? "…" : "发送"}
+        </button>
+      </form>
       <div className="desktop-taskbar-shortcuts">
         {shortcuts.map((item) => (
           <button
@@ -331,6 +603,20 @@ function TaskbarChrome() {
       </button>
       <button type="button" className="desktop-taskbar-btn" title="退出助手并恢复 Windows 任务栏" onClick={quit}>
         退出
+      </button>
+      <button
+        type="button"
+        className={
+          "desktop-taskbar-btn desktop-taskbar-key" + (touchpadOpen ? " desktop-taskbar-key--on" : "")
+        }
+        title="唤起或收起虚拟触摸板"
+        aria-pressed={touchpadOpen}
+        onClick={toggleTouchpad}
+      >
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden focusable="false">
+          <rect x="1.2" y="3" width="13.6" height="10" rx="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <circle cx="8" cy="8" r="1.45" fill="currentColor" />
+        </svg>
       </button>
       <button
         type="button"
@@ -431,7 +717,16 @@ function TaskbarChrome() {
   );
 }
 
+function isTouchpadWindow(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("pad") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export default function DesktopTaskbar() {
   if (isPageMenuWindow()) return <PageMenu />;
+  if (isTouchpadWindow()) return <VirtualTouchpad />;
   return <TaskbarChrome />;
 }

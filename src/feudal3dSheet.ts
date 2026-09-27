@@ -56,7 +56,7 @@ type Region = {
   attachedEdge: number;
 };
 
-type EdgeSpan = { start: number; end: number; width: number };
+type EdgeSpan = { start: number; end: number; width: number; bendInsetStart: number; bendInsetEnd: number };
 
 function flangeProfileScale(fl: SheetFlangeSpec): number {
   return fl.contour?.length ? Math.max(1, fl.length) / Math.max(1e-6, ...fl.contour.map(p => p[1])) : 1;
@@ -324,24 +324,96 @@ function worldInner(region: Region, uv: THREE.Vector2): THREE.Vector3 {
   return region.origin.clone().addScaledVector(region.x, uv.x).addScaledVector(region.y, uv.y);
 }
 
+function unit2(v: THREE.Vector2): THREE.Vector2 | null {
+  return v.lengthSq() < 1e-16 ? null : v.normalize();
+}
+
+/** 轮廓横坐标对齐到裁切/外伸后的边：两端端点跟到新端头，中间点保持原位置。 */
+function mapSpanX(x: number, rawWidth: number, span: EdgeSpan): number {
+  const tol = Math.min(0.05, rawWidth * 0.02);
+  if (x <= tol) return 0;
+  if (x >= rawWidth - tol) return span.width;
+  return x - span.start;
+}
+
+const fullSpan = (width: number): EdgeSpan => ({ start: 0, end: 0, width, bendInsetStart: 0, bendInsetEnd: 0 });
+
+/** 折弯比直壁再短一截：侧边折弯从角上裁掉，直壁仍贴到长边内侧。 */
+function bendOnlySpan(span: EdgeSpan): EdgeSpan {
+  const start = span.start + span.bendInsetStart;
+  const end = span.end + span.bendInsetEnd;
+  const width = span.width - span.bendInsetStart - span.bendInsetEnd;
+  return width > 1e-4 ? { start, end, width, bendInsetStart: 0, bendInsetEnd: 0 } : { ...span, bendInsetStart: 0, bendInsetEnd: 0 };
+}
+
+/** 直壁轮廓。侧边折弯和直壁外沿的同一角都裁掉，中段仍贴到长边内侧。 */
+function flangeWallContour(span: EdgeSpan, length: number): THREE.Vector2[] {
+  const w = span.width;
+  const cap = Math.min(w * 0.45, Math.max(length * 0.45, 0));
+  const a = Math.min(Math.max(span.bendInsetStart, 0), cap);
+  const b = Math.min(Math.max(span.bendInsetEnd, 0), cap);
+  const pts: THREE.Vector2[] = [new THREE.Vector2(a, 0), new THREE.Vector2(Math.max(a, w - b), 0)];
+  if (b > 0.05) pts.push(new THREE.Vector2(w - b, b), new THREE.Vector2(w, b));
+  pts.push(new THREE.Vector2(w, Math.max(b, length - b)));
+  if (b > 0.05) pts.push(new THREE.Vector2(w - b, length - b), new THREE.Vector2(w - b, length));
+  pts.push(new THREE.Vector2(a, length));
+  if (a > 0.05) pts.push(new THREE.Vector2(a, length - a), new THREE.Vector2(0, length - a), new THREE.Vector2(0, a), new THREE.Vector2(a, a));
+  return pts;
+}
+
 /**
- * 相邻边同时做法兰时按「长边包短边」裁切：长边贴到角点，短边（及等长边）退让板厚，
- * 避免两块完整宽度的法兰在转角穿透。start/end 沿当前边 a→b；单条法兰仍保持整条边宽。
+ * 相邻（或间隔很近）的边同时做法兰时按「长边包短边」处理。
+ * 外角：长边沿短边外侧伸出，盖住短边；短边直壁贴到角点，侧边折弯裁掉 R+板厚。
+ * 内角：长边停在角点，短边（及等长边）退让板厚，避免两块法兰在转角穿透。
+ * start/end 沿当前边 a→b，负值表示向外伸出。单条法兰仍保持整条边宽。
  */
 function flangeEdgeSpan(part: SheetPart, parentId: number, pts: THREE.Vector2[], edgeIndex: number, width: number): EdgeSpan {
   const count = pts.length;
-  const occupied = new Set(
-    part.flanges.filter((f) => f.parentId === parentId && !f.attachment).map((f) => ((f.edgeIndex % count) + count) % count),
-  );
+  const byEdge = new Map<number, SheetFlangeSpec>();
+  for (const f of part.flanges) {
+    if (f.parentId !== parentId || f.attachment) continue;
+    byEdge.set(((f.edgeIndex % count) + count) % count, f);
+  }
   const edgeLen = (i: number) => pts[i].distanceTo(pts[(i + 1) % count]);
-  const relief = Math.min(width * 0.25, Math.max(part.thickness, 0.2));
-  const trimAt = (neighbor: number) => {
-    if (!occupied.has(neighbor)) return 0;
-    return width > edgeLen(neighbor) + 1e-6 ? 0 : relief;
+  const T = Math.max(part.thickness, 0.2);
+  const close = Math.max(T * 2, 4);
+  const adjust = (dir: 1 | -1) => {
+    let gap = 0;
+    let i = edgeIndex;
+    let spec: SheetFlangeSpec | undefined;
+    for (let s = 0; s < count - 1; s++) {
+      i = (i + dir + count) % count;
+      spec = byEdge.get(i);
+      if (spec) break;
+      gap += edgeLen(i);
+      spec = undefined;
+      if (gap > close) return { plate: 0, bend: 0 };
+    }
+    if (!spec) return { plate: 0, bend: 0 };
+    const na = pts[i];
+    const nb = pts[(i + 1) % count];
+    const away = unit2(dir > 0 ? nb.clone().sub(na) : na.clone().sub(nb));
+    const mineA = pts[edgeIndex];
+    const mineB = pts[(edgeIndex + 1) % count];
+    const ext = unit2(dir > 0 ? mineB.clone().sub(mineA) : mineA.clone().sub(mineB));
+    if (!away || !ext) return { plate: 0, bend: 0 };
+    const outside = outward2(pts, edgeIndex).dot(away) < -1e-3;
+    const longer = width > edgeLen(i) + 1e-6;
+    const cover = Math.max(0.2, spec.radius) + T + gap;
+    const denom = ext.dot(outward2(pts, i));
+    const reach = denom > 0.35 ? Math.min(cover / denom, cover * 3) : 0;
+    if (longer && outside) return { plate: -reach, bend: 0 };
+    if (!longer && outside) return { plate: 0, bend: reach };
+    if (!longer && !outside) return { plate: Math.min(width * 0.25, T), bend: 0 };
+    return { plate: 0, bend: 0 };
   };
-  const start = trimAt((edgeIndex - 1 + count) % count);
-  const end = trimAt((edgeIndex + 1) % count);
-  return start + end < width - 1e-4 ? { start, end, width: width - start - end } : { start: 0, end: 0, width };
+  const prev = adjust(-1);
+  const next = adjust(1);
+  const start = prev.plate;
+  const end = next.plate;
+  const span = width - start - end;
+  if (span <= 1e-4) return fullSpan(width);
+  return { start, end, width: span, bendInsetStart: prev.bend, bendInsetEnd: next.bend };
 }
 
 function buildRegions(part: SheetPart): Region[] {
@@ -375,7 +447,7 @@ function buildRegions(part: SheetPart): Region[] {
     const rawWidth = edge.length();
     if (rawWidth < 1e-4) continue;
     edge.divideScalar(rawWidth);
-    const span = fl.attachment ? { start: 0, end: 0, width: rawWidth } : flangeEdgeSpan(part, parent.id, pts, i, rawWidth);
+    const span = fl.attachment ? fullSpan(rawWidth) : flangeEdgeSpan(part, parent.id, pts, i, rawWidth);
     const out2 = fl.attachment ? new THREE.Vector2(...fl.attachment.out as [number, number]).normalize() : outward2(pts, i);
     const Out = parent.x.clone().multiplyScalar(out2.x).addScaledVector(parent.y, out2.y).normalize();
     const T = Math.max(0.2, part.thickness);
@@ -391,13 +463,8 @@ function buildRegions(part: SheetPart): Region[] {
       x: xDir,
       y: yDir,
       n: nDir,
-      holes: fl.holes?.map(loop => loop.map(p => [p[0], p[1] * flangeProfileScale(fl)])),
-      contour: fl.contour ? fl.contour.map(p => new THREE.Vector2(p[0], p[1] * flangeProfileScale(fl))) : [
-        new THREE.Vector2(0, 0),
-        new THREE.Vector2(span.width, 0),
-        new THREE.Vector2(span.width, length),
-        new THREE.Vector2(0, length),
-      ],
+      holes: fl.holes?.map(loop => loop.map(p => [mapSpanX(p[0], rawWidth, span), p[1] * flangeProfileScale(fl)])),
+      contour: fl.contour ? fl.contour.map(p => new THREE.Vector2(mapSpanX(p[0], rawWidth, span), p[1] * flangeProfileScale(fl))) : flangeWallContour(span, length),
       attachedEdge: 0,
     };
     regions.push(child);
@@ -431,14 +498,15 @@ export function buildSheetGeometry(part: SheetPart): { geometry: THREE.BufferGeo
     const A0 = worldInner(parent, a);
     const B = worldInner(parent, b);
     const edge = B.clone().sub(A0).normalize();
-    const span = fl.attachment ? { start: 0, end: 0, width: rawWidth } : flangeEdgeSpan(part, parent.id, pts, i, rawWidth);
-    const A = A0.clone().addScaledVector(edge, span.start).addScaledVector(parent.n, fl.reverse ? T : 0);
+    const span = fl.attachment ? fullSpan(rawWidth) : flangeEdgeSpan(part, parent.id, pts, i, rawWidth);
+    const bent = bendOnlySpan(span);
+    const A = A0.clone().addScaledVector(edge, bent.start).addScaledVector(parent.n, fl.reverse ? T : 0);
     const bendNormal = parent.n.clone().multiplyScalar(fl.reverse ? -1 : 1);
     const out2 = fl.attachment ? new THREE.Vector2(...fl.attachment.out as [number, number]).normalize() : outward2(pts, i);
     const Out = parent.x.clone().multiplyScalar(out2.x).addScaledVector(parent.y, out2.y).normalize();
     const R = Math.max(0.2, fl.radius);
     const alpha = clamp(fl.angleDeg, 0.5, 179.5) * (Math.PI / 180);
-    const bend=bendSector({ E: A, edge, n: bendNormal, Out, width: span.width, R, T, alpha });
+    const bend=bendSector({ E: A, edge, n: bendNormal, Out, width: bent.width, R, T, alpha });
     bend.setAttribute('sheetRegion',new THREE.BufferAttribute(new Float32Array(bend.getAttribute('position').count).fill(fl.id),1));
     geos.push(bend);
   }
@@ -506,7 +574,8 @@ export function sheetFlatLayout(part: SheetPart): SheetFlatLayout {
       const edge = b.clone().sub(a);
       if (edge.lengthSq() < 1e-8) continue;
       const x = edge.clone().normalize();
-      const span = fl.attachment ? { start: 0, end: 0, width: rawWidth } : flangeEdgeSpan(part, pid, pts, i, rawWidth);
+      const span = fl.attachment ? fullSpan(rawWidth) : flangeEdgeSpan(part, pid, pts, i, rawWidth);
+      const bent = bendOnlySpan(span);
       const a0 = a.clone().addScaledVector(x, span.start);
       const out = fl.attachment ? parent.x.clone().multiplyScalar(fl.attachment.out[0]).addScaledVector(parent.y, fl.attachment.out[1]).normalize() : outward2(pts, i);
       const bd = sheetUnfoldDeduction(fl.angleDeg, fl.radius, T);
@@ -520,13 +589,8 @@ export function sheetFlatLayout(part: SheetPart): SheetFlatLayout {
       const scale = flangeProfileScale(fl);
       const yScale = developed / Math.max(length, 1e-6);
       const baOff = type4 ? 0 : kBa;
-      const transform = (p: number[]) => origin.clone().addScaledVector(x, p[0]).addScaledVector(y, p[1] * scale * (type4 ? yScale : 1));
-      const contour = fl.contour ? fl.contour.map(p => a0.clone().addScaledVector(x, p[0]).addScaledVector(y, p[1] * scale * (type4 ? yScale : 1) + baOff)) : [
-        a0.clone(),
-        a0.clone().addScaledVector(x, span.width),
-        a0.clone().addScaledVector(x, span.width).addScaledVector(y, developed),
-        a0.clone().addScaledVector(y, developed),
-      ];
+      const transform = (p: number[]) => origin.clone().addScaledVector(x, mapSpanX(p[0], rawWidth, span)).addScaledVector(y, p[1] * scale * (type4 ? yScale : 1));
+      const contour = fl.contour ? fl.contour.map(p => a0.clone().addScaledVector(x, mapSpanX(p[0], rawWidth, span)).addScaledVector(y, p[1] * scale * (type4 ? yScale : 1) + baOff)) : flangeWallContour(span, developed).map(p => a0.clone().addScaledVector(x, p.x).addScaledVector(y, p.y));
       if (fl.contour && baOff > 1e-9) {
         pieces.push([
           a0.clone(),
@@ -541,9 +605,10 @@ export function sheetFlatLayout(part: SheetPart): SheetFlatLayout {
       regionIds.push(fl.id);
       holes.push((fl.holes ?? []).map(loop => loop.map(transform)));
       const bendAt = type4 ? bd / 2 : kBa / 2;
+      const bendOrigin = a.clone().addScaledVector(x, bent.start);
       bends.push({
-        a: a0.clone().addScaledVector(out, bendAt),
-        b: a0.clone().addScaledVector(x, span.width).addScaledVector(out, bendAt),
+        a: bendOrigin.clone().addScaledVector(out, bendAt),
+        b: bendOrigin.clone().addScaledVector(x, bent.width).addScaledVector(out, bendAt),
         spec: fl,
       });
       regionUV.set(fl.id, { origin: a0.clone(), x, y, contour: [

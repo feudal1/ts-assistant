@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { casWrite } from "./revStore.mjs";
-import { handleChatLite, handleChatLiteCapture } from "./chatLiteHarness.mjs";
+import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
 import { XMLParser } from "fast-xml-parser";
 import { buildHttpUrls, listLanIpv4Addresses } from "./lanAddresses.mjs";
@@ -8255,6 +8255,11 @@ const server = createServer(async (req, res) => {
 
   if (req.method === "POST" && pathname === "/api/chat-lite") {
     await handleChatLite(req, res);
+    return;
+  }
+
+  if (pathname === "/api/chat-lite/history" && (req.method === "GET" || req.method === "POST" || req.method === "DELETE")) {
+    await handleChatLiteHistory(req, res);
     return;
   }
 
