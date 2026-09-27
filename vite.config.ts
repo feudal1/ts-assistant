@@ -233,15 +233,71 @@ function buildApiProxy() {
   };
 }
 
+/** 启动计时基准：vite.config.ts 被加载（= vite 进程里配置生效）的时刻。 */
+const VITE_CONFIG_T0 = Date.now();
+
+function viteStartupTimingLog(step: string): void {
+  console.log(`[startup-timing] vite:${step} +${((Date.now() - VITE_CONFIG_T0) / 1000).toFixed(2)}s`);
+}
+
+/** dev server 监听 / electron 主进程 bundle 完成的打点，输出与 main.ts 的 [startup-timing] 同流。 */
+function viteStartupTimingPlugin(): Plugin {
+  return {
+    name: "startup-timing",
+    configureServer(server) {
+      if (server.httpServer) {
+        server.httpServer.once("listening", () => viteStartupTimingLog("listening"));
+      } else {
+        viteStartupTimingLog("listening(middleware)");
+      }
+    },
+  };
+}
+
+/** electron 主进程子构建（vite-plugin-electron 的 inline config）里的打点插件。 */
+function electronMainBuildTimingPlugin(): Plugin {
+  return {
+    name: "startup-timing-electron-main",
+    closeBundle() {
+      viteStartupTimingLog("electron-main-built");
+    },
+  };
+}
+
+/** 任务栏窗口冷启动要拉的第一批模块，server 起来就后台预转换，首请求直接命中缓存。 */
+const TASKBAR_WARMUP_FILES = [
+  "./src/main.tsx",
+  "./src/DesktopTaskbar.tsx",
+  "./src/desktopTaskbar.css",
+  "./src/electronApi.ts",
+  "./src/chatProxyUrl.ts",
+  "./src/instanceScope.ts",
+  "./src/rootTabs.ts",
+];
+
 export default defineConfig(({ mode }) => ({
   /** Electron file:// 要相对路径；浏览器 / 公网隧道用绝对路径，避免 /assembly-bom 下资源 404 */
   base: mode === "web" ? "/" : "./",
+  /**
+   * react / react-dom 首启动就进预打包清单，避免渲染端按需发现新依赖后
+   * 「重新优化 → 整页 reload」把任务栏首屏拖成两次加载。
+   */
+  optimizeDeps: {
+    include: ["react", "react-dom", "react-dom/client"],
+  },
   /** 开发态：SW API 经 chat-proxy(8787)；插件日志直连插件 HTTP(8789)，仅 npm run dev 时也可看日志 */
   server: {
     host: true,
     /** 局域网用计算机名（如 pc-20251107puiw）访问时，Vite 5.4+ 会校验 Host 头 */
     allowedHosts: true,
     proxy: buildApiProxy(),
+    warmup: {
+      clientFiles: TASKBAR_WARMUP_FILES,
+    },
+    watch: {
+      // build:web / electron 主进程产物只是构建输出，变化不该触发 dev 页面整页 reload
+      ignored: ["**/dist-web/**", "**/dist-electron/**"],
+    },
   },
   /**
    * 生产预览（npm run preview:web，供 BOM 公网隧道使用，比 dev 未打包模块走隧道快很多）
@@ -253,6 +309,7 @@ export default defineConfig(({ mode }) => ({
     proxy: buildApiProxy(),
   },
   plugins: [
+    viteStartupTimingPlugin(),
     servePackedBuildOnTunnelPlugin(),
     swPluginLogProxyStatePlugin(),
     react(),
@@ -263,6 +320,7 @@ export default defineConfig(({ mode }) => ({
             main: {
               entry: "electron/main.ts",
               vite: {
+                plugins: [electronMainBuildTimingPlugin()],
                 build: {
                   rollupOptions: {
                     /** CJS 库（sql.js / exceljs）打进 ESM main 会在运行时 module.exports 报错 */

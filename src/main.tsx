@@ -15,13 +15,20 @@ function isDesktopTaskbarShell(): boolean {
 
 async function bootstrap() {
   if (isDesktopTaskbarShell()) {
+    const t0 = performance.now();
+    const logTiming = (step: string) =>
+      console.log(`[render-timing] renderer:${step} +${((performance.now() - t0) / 1000).toFixed(2)}s`);
+    logTiming("bootstrap-start");
     document.documentElement.classList.add("desktop-taskbar-root");
     const { default: DesktopTaskbar } = await import("./DesktopTaskbar");
+    logTiming("desktop-taskbar-imported");
     createRoot(root).render(
       <StrictMode>
         <DesktopTaskbar />
       </StrictMode>,
     );
+    logTiming("react-rendered");
+    requestAnimationFrame(() => logTiming("first-frame"));
     return;
   }
 

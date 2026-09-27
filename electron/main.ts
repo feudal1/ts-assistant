@@ -104,6 +104,7 @@ import {
   buildPartDrawingStatusLatestJsonFullPath,
   PART_DRAWING_STATUS_LATEST_FILENAME,
 } from "../src/partDrawingStatusPaths";
+import { appendRendererTiming, markStartup } from "./startupTiming";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -1081,7 +1082,7 @@ function stopDesktopShell(): void {
   if (winProc && !winProc.killed) winProc.kill();
 }
 
-function createDesktopBar(): void {
+function createDesktopBar(cacheCleared?: Promise<void>): void {
   if (desktopBar && !desktopBar.isDestroyed()) {
     layoutDesktopBar();
     return;
@@ -1110,8 +1111,17 @@ function createDesktopBar(): void {
       backgroundThrottling: false,
     },
   });
+  markStartup("bar-window-created");
   desktopBar = win;
   layoutDesktopBar();
+  // 启动打点：渲染端 [render-timing] console 行落留档文件。
+  win.webContents.on("console-message", (_event, _level, message) => {
+    const text = typeof message === "string" ? message : String(message ?? "");
+    if (text.includes("[render-timing]")) appendRendererTiming(text);
+  });
+  win.webContents.on("did-finish-load", () => {
+    if (win === desktopBar) markStartup("bar-did-finish-load");
+  });
   // 不置顶：置顶窗会浮在全屏游戏上面；底部条由自定义工作区让出，最大化窗口盖不到。
   // visibleOnFullScreen 仅 macOS 生效，Windows 上无意义，不再带。
   win.setVisibleOnAllWorkspaces(true);
@@ -1124,8 +1134,13 @@ function createDesktopBar(): void {
     layoutDesktopBar();
     win.show();
     suppressDwmNotificationWindow();
+    markStartup("bar-visible", "任务栏已可见");
   });
-  loadRendererInto(win, { shell: "taskbar" });
+  // dev 下等 clearCache 完成再 loadURL（窗口创建已与其并行）；生产无此步直接加载。
+  void (cacheCleared ?? Promise.resolve()).then(() => {
+    if (win.isDestroyed()) return;
+    loadRendererInto(win, { shell: "taskbar" });
+  });
 }
 
 function hidePageMenu(): void {
@@ -2944,12 +2959,12 @@ async function patchQqShortcuts(): Promise<void> {
   for (const root of roots) await visit(root);
 }
 
-async function startDesktopShell(): Promise<void> {
+async function startDesktopShell(cacheCleared?: Promise<void>): Promise<void> {
   clearDesktopShellUserQuit();
   if (diskSaysNativeTaskbarHidden()) nativeTaskbarHidden = true;
   void patchQqShortcuts();
   hookDesktopShellMetrics();
-  createDesktopBar();
+  createDesktopBar(cacheCleared);
   startDesktopBarKeepVisible();
   setTimeout(suppressDwmNotificationWindow, 600);
   setTimeout(suppressDwmNotificationWindow, 1600);
@@ -2965,6 +2980,7 @@ async function startDesktopShell(): Promise<void> {
   startForegroundWatch();
   if (!readHideNativeTaskbarPref()) return;
   const result = await setNativeTaskbarHidden(true, { persist: false });
+  markStartup("native-taskbar-hidden", result.success ? "ok" : `失败：${result.message}`);
   if (!result.success) {
     console.warn("[desktop-shell] 启动时隐藏任务栏失败", result.message);
   }
@@ -4037,18 +4053,21 @@ app.on("web-contents-created", (_event, contents) => {
 });
 
 app.whenReady().then(async () => {
+  markStartup("whenReady");
   // 开发模式下启动时清空 HTTP 缓存：dev 响应本应 no-cache，但 dev 栈被
   // 杀/重启的窗口期可能缓存进坏响应（曾导致主窗口整页显示原始 HTTP 报文
   // 乱码，普通重启仍复用坏缓存），出窗口前清掉。
-  if (VITE_DEV_SERVER_URL) {
-    try {
-      await session.defaultSession.clearCache();
-    } catch (err) {
-      console.warn("[electron] 清空 HTTP 缓存失败（忽略）", err);
-    }
-  }
+  // 只 await 到 loadURL 之前：窗口创建（原生资源分配）与清缓存并行。
+  const cacheCleared: Promise<void> = VITE_DEV_SERVER_URL
+    ? session.defaultSession
+        .clearCache()
+        .then(() => markStartup("clearCache-done"))
+        .catch((err) => {
+          console.warn("[electron] 清空 HTTP 缓存失败（忽略）", err);
+        })
+    : Promise.resolve();
   // 底栏先出来。定时 push、代码同步不挡窗口。
-  void startDesktopShell();
+  void startDesktopShell(cacheCleared);
   void bootDeferredServices();
   app.on("activate", () => {
     const bar = desktopBar;
