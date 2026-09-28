@@ -1115,6 +1115,10 @@ export interface ElectronApi {
   launchTaskbarShortcut: (lnkPath: string) => Promise<ShellRunResult>;
   /** 删除一条任务栏固定快捷方式（仅 C# 宿主实现；限 Quick Launch\User Pinned\TaskBar 内的 .lnk） */
   removeTaskbarShortcut?: (lnkPath: string) => Promise<ShellRunResult>;
+  /** 任务栏原生小弹窗：单按钮提示（仅 C# 宿主实现；替代 window.confirm——会被全屏窗口挡住） */
+  taskbarAlert?: (message: string) => Promise<ShellRunResult>;
+  /** 任务栏原生小弹窗：取消/确定确认框，ok=是否点了确定（仅 C# 宿主实现） */
+  taskbarConfirm?: (message: string) => Promise<ShellRunResult & { ok?: boolean }>;
   /** 当前打开的窗口 */
   listOpenWindows: () => Promise<TaskbarOpenWindow[]>;
   /** 自绘托盘图标 */
