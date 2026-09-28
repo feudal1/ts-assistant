@@ -1113,6 +1113,8 @@ export interface ElectronApi {
   listTaskbarShortcuts: () => Promise<TaskbarPinnedShortcut[]>;
   /** 打开一条任务栏快捷方式 */
   launchTaskbarShortcut: (lnkPath: string) => Promise<ShellRunResult>;
+  /** 删除一条任务栏固定快捷方式（仅 C# 宿主实现；限 Quick Launch\User Pinned\TaskBar 内的 .lnk） */
+  removeTaskbarShortcut?: (lnkPath: string) => Promise<ShellRunResult>;
   /** 当前打开的窗口 */
   listOpenWindows: () => Promise<TaskbarOpenWindow[]>;
   /** 自绘托盘图标 */

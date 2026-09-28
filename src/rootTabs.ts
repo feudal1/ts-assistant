@@ -24,6 +24,7 @@ export type RootTab =
   | "knowledgeGraph"
   | "aiMemory"
   | "todoTask"
+  | "dailySchedule"
   | "planQuota"
   | "extraPartList"
   | "pcMonitor"
@@ -78,6 +79,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "knowledgeGraph",
   "aiMemory",
   "todoTask",
+  "dailySchedule",
   "planQuota",
   "extraPartList",
   "pcMonitor",
@@ -133,6 +135,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   knowledgeGraph: "设计笔记图谱",
   aiMemory: "AI 记忆库",
   todoTask: "待做任务",
+  dailySchedule: "日程表",
   planQuota: "用量查询",
   extraPartList: "多做零件清单",
   pcMonitor: "电脑监控",
@@ -214,6 +217,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "chatLite",
           "sketch",
           "todoTask",
+          "dailySchedule",
           "planQuota",
           "partDrawing",
           "customBlankingBom",

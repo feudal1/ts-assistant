@@ -10,6 +10,7 @@ const DiaryPage = lazy(() => import("./DiaryPage"));
 const ImageVectorPage = lazy(() => import("./ImageVectorPage"));
 const DesignKnowledgeGraphPage = lazy(() => import("./DesignKnowledgeGraphPage"));
 const TodoTaskPage = lazy(() => import("./TodoTaskPage"));
+const DailySchedulePage = lazy(() => import("./DailySchedulePage"));
 const PlanQuotaPage = lazy(() => import("./PlanQuotaPage"));
 const ExtraPartListPage = lazy(() => import("./ExtraPartListPage"));
 const PcMonitorPage = lazy(() => import("./PcMonitorPage"));
@@ -391,6 +392,8 @@ export default function App() {
       <DesignKnowledgeGraphPage />
     ) : tab === "todoTask" ? (
       <TodoTaskPage />
+    ) : tab === "dailySchedule" ? (
+      <DailySchedulePage />
     ) : tab === "planQuota" ? (
       <PlanQuotaPage />
     ) : tab === "extraPartList" ? (

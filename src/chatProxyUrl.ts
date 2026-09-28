@@ -110,6 +110,11 @@ export function getChatConfigApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat-config`;
 }
 
+/** 任务栏「推送」按钮：git add/commit/push 当前仓库（chat-proxy 里执行） */
+export function getGitPushApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/git-push`;
+}
+
 export function getChatHistoryApiUrl(): string {
   const explicit = import.meta.env.VITE_CHAT_HISTORY_API_URL?.trim() ?? "";
   if (explicit) return explicit;

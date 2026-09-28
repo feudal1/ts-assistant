@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { getElectronApi } from "./electronApi";
-import { getChatLiteApiUrl } from "./chatProxyUrl";
+import { getChatLiteApiUrl, getGitPushApiUrl } from "./chatProxyUrl";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import type {
   TaskbarBattery,
@@ -351,6 +351,7 @@ function TaskbarChrome() {
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
   const { volume, changeVolume, toggleMute } = useTaskbarVolume();
   const [touchpadOpen, setTouchpadOpen] = useState(false);
+  const [pushing, setPushing] = useState(false);
   const [chatDraft, setChatDraft] = useState("");
   const [chatSending, setChatSending] = useState(false);
   const chatRecent = useRef<TaskbarChatTurn[]>(loadTaskbarChatRecent());
@@ -502,6 +503,43 @@ function TaskbarChrome() {
     void getElectronApi()?.quitDesktopApp?.();
   }, []);
 
+  /** 右键移除固定快捷方式：删 Quick Launch\User Pinned\TaskBar 下的 .lnk（仅 C# 宿主实现） */
+  const removeShortcut = useCallback((item: TaskbarPinnedShortcut) => {
+    if (!window.confirm(`从任务栏移除「${item.name}」？\n（只删这条固定快捷方式，不影响程序本身）`)) return;
+    void getElectronApi()
+      ?.removeTaskbarShortcut?.(item.lnkPath)
+      .then((result) => {
+        if (result && !result.success) {
+          setNotice(result.message || `删不掉 ${item.name}`);
+          return;
+        }
+        setShortcuts((prev) => prev.filter((row) => row.lnkPath !== item.lnkPath));
+      })
+      .catch((e: unknown) => {
+        setNotice(e instanceof Error ? e.message : String(e));
+      });
+  }, []);
+
+  /** 推送按钮：chat-proxy 在仓库根执行 git add/commit/push（关机不再自动 push，只手动推） */
+  const sendPush = useCallback(async () => {
+    if (pushing) return;
+    setPushing(true);
+    setNotice("正在推送…");
+    try {
+      const res = await fetch(getGitPushApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = (await res.json()) as { success?: boolean; message?: string };
+      setNotice(data.message || (res.ok ? "推送完成" : `HTTP ${res.status}`));
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPushing(false);
+    }
+  }, [pushing]);
+
   const launchShortcut = useCallback((item: TaskbarPinnedShortcut) => {
     void getElectronApi()
       ?.launchTaskbarShortcut?.(item.lnkPath)
@@ -607,8 +645,12 @@ function TaskbarChrome() {
             key={item.lnkPath}
             type="button"
             className="desktop-taskbar-shortcut"
-            title={item.name}
+            title={`${item.name}（左键打开，右键移除）`}
             onClick={() => launchShortcut(item)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              removeShortcut(item);
+            }}
           >
             {item.iconDataUrl ? (
               <img src={item.iconDataUrl} alt="" />
@@ -639,6 +681,15 @@ function TaskbarChrome() {
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}
       </p>
+      <button
+        type="button"
+        className="desktop-taskbar-btn"
+        title="git add / commit / push 到 origin（手动推送）"
+        disabled={pushing}
+        onClick={() => void sendPush()}
+      >
+        {pushing ? "推送中" : "推送"}
+      </button>
       <button type="button" className="desktop-taskbar-btn" title="打开任务管理器" onClick={openTaskManager}>
         任务管理器
       </button>

@@ -44,6 +44,7 @@ import {
   findAiMemories,
   formatAiMemoriesText,
 } from "./aiMemoryStore.mjs";
+import { readDailySchedule, writeDailySchedule } from "./dailyScheduleStore.mjs";
 import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
   readPartDrawingDimensionFilePath,
@@ -513,8 +514,7 @@ async function readGitCodeVersion() {
   }
 }
 
-const GIT_PULL_OPTS = { windowsHide: true, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 };
-const BUILD_WEB_OPTS = { windowsHide: true, timeout: 180_000, maxBuffer: 20 * 1024 * 1024 };
+const GIT_PULL_OPTS = { windowsHide: true, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 };const BUILD_WEB_OPTS = { windowsHide: true, timeout: 180_000, maxBuffer: 20 * 1024 * 1024 };
 
 /** 进行中的 `npm run build:web`，避免连点重复打包。 */
 let buildWebInFlight = null;
@@ -739,6 +739,101 @@ async function runGitPullNow() {
       : "未知错误";
     throw new Error(`git pull 失败：${short}`);
   }
+}
+
+/** 手动 git push（任务栏「推送」按钮 /api/git-push）：
+ * add -A . → commit(默认 "a") → fetch + rebase --autostash → push -u origin <branch>。
+ * 移植自 electron/main.ts runGitCommitAndPush（完整流程，非 fast）。
+ * 关机自动 push 与每日定时 push 已随 Electron 下线：现在只有用户点按钮才会 push，
+ * 关机/退出不触发任何 git 操作。 */
+async function runGitCommitAndPushNow(rawMessage) {
+  const normalized =
+    typeof rawMessage === "string" ? rawMessage.trim().replace(/\r?\n/g, " ").trim() : "";
+  const message = normalized || "a";
+  const gitRoot = await gitStdout(["rev-parse", "--show-toplevel"], PROJECT_ROOT);
+  if (!gitRoot) throw new Error("找不到 Git 仓库");
+  const outputParts = [];
+  const runGit = async (args, timeoutMs = 300_000) => {
+    try {
+      const { stdout, stderr } = await execFileAsync("git", args, {
+        windowsHide: true,
+        timeout: timeoutMs,
+        maxBuffer: 10 * 1024 * 1024,
+        cwd: gitRoot,
+      });
+      return { ok: true, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") };
+    } catch (err) {
+      return {
+        ok: false,
+        stdout: err.stdout == null ? "" : String(err.stdout),
+        stderr: err.stderr == null ? "" : String(err.stderr),
+        code: err.code,
+      };
+    }
+  };
+  const fail = (step, r) => {
+    const detail = [r.stderr, r.stdout].map((x) => String(x).trim()).filter(Boolean).join("\n");
+    const head = detail
+      ? detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")
+      : `${step} 失败`;
+    return { success: false, message: `git push 失败：${head}`, output: detail || undefined };
+  };
+  // 残留 index.lock 自愈：只删「60 秒没动静」的旧锁，避免误伤 IDE 正在进行的 git 操作
+  const indexPath = path.join(gitRoot, ".git", "index.lock");
+  try {
+    const st = statSync(indexPath);
+    if (Date.now() - st.mtimeMs > 60_000) await fs.rm(indexPath, { force: true });
+  } catch { }
+  const branch = await gitStdout(["symbolic-ref", "--quiet", "--short", "HEAD"], gitRoot);
+  if (!branch) {
+    return { success: false, message: "git push 失败：当前不在任何 git 分支上（可能处于分离 HEAD 状态）" };
+  }
+  // add -A .（带点：先按 .gitignore 排除再扫描，避免扫到被排除目录时报错）
+  const addResult = await runGit(["add", "-A", "."]);
+  if (!addResult.ok) return fail("git add", addResult);
+  outputParts.push(...[addResult.stdout, addResult.stderr].map((s) => s.trim()).filter(Boolean));
+  // staged 改动与未推送 commit 任一存在才继续（diff --cached --quiet 退出码 1 = 有暂存）
+  const diffCached = await runGit(["diff", "--cached", "--quiet"], 60_000);
+  const hasStaged = !diffCached.ok && diffCached.code === 1;
+  if (!diffCached.ok && diffCached.code !== 1) return fail("git diff --cached", diffCached);
+  const statusResult = await runGit(["status", "--porcelain", "--branch"], 60_000);
+  const hasUnpushed = /\[ahead \d+\]/.test(statusResult.stdout || "");
+  if (!hasStaged && !hasUnpushed) {
+    gitCodeVersionCache = { at: 0, value: null };
+    return { success: true, message: "工作区干净，无需 push", output: "NO_CHANGES_TO_PUSH" };
+  }
+  if (hasStaged) {
+    const commitResult = await runGit(["commit", "-m", message]);
+    if (!commitResult.ok) return fail("git commit", commitResult);
+    outputParts.push(...[commitResult.stdout, commitResult.stderr].map((s) => s.trim()).filter(Boolean));
+  }
+  // 远端已有该分支时先 fetch，落后才 rebase --autostash（不用 git pull --rebase，
+  // FETCH_HEAD 会被 IDE 后台 fetch 并发写入，偶发 Cannot rebase onto multiple branches）
+  const lsRemote = await runGit(["ls-remote", "--exit-code", "origin", `refs/heads/${branch}`], 60_000);
+  if (lsRemote.ok) {
+    const fetchResult = await runGit(["fetch", "origin", branch]);
+    if (!fetchResult.ok) return fail("git fetch", fetchResult);
+    outputParts.push(...[fetchResult.stdout, fetchResult.stderr].map((s) => s.trim()).filter(Boolean));
+    const behindResult = await runGit(["rev-list", "--count", `HEAD..origin/${branch}`], 60_000);
+    const behind = Number.parseInt(behindResult.stdout.trim(), 10);
+    if (behindResult.ok && Number.isFinite(behind) && behind > 0) {
+      const rebaseResult = await runGit(["rebase", "--autostash", `origin/${branch}`]);
+      if (!rebaseResult.ok) {
+        await runGit(["rebase", "--abort"], 30_000);
+        return fail(`git rebase（落后 ${behind} 个提交）`, rebaseResult);
+      }
+      outputParts.push(...[rebaseResult.stdout, rebaseResult.stderr].map((s) => s.trim()).filter(Boolean));
+    }
+  }
+  const pushResult = await runGit(["push", "-u", "origin", branch]);
+  if (!pushResult.ok) return fail("git push", pushResult);
+  outputParts.push(...[pushResult.stdout, pushResult.stderr].map((s) => s.trim()).filter(Boolean));
+  gitCodeVersionCache = { at: 0, value: null };
+  return {
+    success: true,
+    message: "git add / commit / pull --rebase / push 已完成",
+    output: outputParts.join("\n") || undefined,
+  };
 }
 
 /** 与 SwToolbarEnqueueClient 同机：SolidWorks 插件内 HTTP 命令桥（默认 8789） */
@@ -6183,6 +6278,39 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // 日程表：Electron「日程表」页 web 版读写 <my_data>/daily_schedule/YYYY-MM-DD.json
+  //（Electron 端不走这里，直读文件；ZCode 会话按 AGENTS.md 约定写同一目录）
+  if ((req.method === "GET" || req.method === "PUT") && String(req.url || "").split(/[?#]/)[0] === "/api/daily-schedule") {
+    if (req.method === "GET") {
+      const date = new URL(req.url, "http://localhost").searchParams.get("date") ?? "";
+      const result = await readDailySchedule(date);
+      if (!result.ok) {
+        json(res, 400, { success: false, message: result.reason });
+        return;
+      }
+      json(res, 200, {
+        success: true,
+        exists: result.exists,
+        dir: result.dir,
+        path: result.path,
+        schedule: result.schedule ?? null,
+      });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const result = await writeDailySchedule(body?.schedule);
+      if (!result.ok) {
+        json(res, 400, { success: false, message: result.reason });
+        return;
+      }
+      json(res, 200, { success: true, dir: result.dir, path: result.path });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if ((req.method === "GET" || req.method === "PUT") && req.url === "/api/chat-config") {
     if (req.method === "GET") {
       json(res, 200, {
@@ -6232,7 +6360,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/whole-machine-registry", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull", "/api/build-web", "/api/fleet/heartbeat", "/api/fleet/machines", "/api/fleet/command"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/whole-machine-registry", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull", "/api/git-push", "/api/build-web", "/api/daily-schedule", "/api/fleet/heartbeat", "/api/fleet/machines", "/api/fleet/command"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -6332,6 +6460,35 @@ const server = createServer(async (req, res) => {
       });
     }
     return;
+  }
+
+  // 手动 git push（任务栏「推送」按钮）：add -A . → commit → fetch + rebase --autostash → push -u origin。
+  // 移植自 electron/main.ts runGitCommitAndPush（完整流程）。关机自动 push 已随 Electron 下线：
+  // 现在只有用户点按钮才会 push，关机不再触发任何 git 操作。
+  const gitPushPath = String(req.url || "").split(/[?#]/)[0];
+  if (gitPushPath === "/api/git-push") {
+    if (req.method === "GET") {
+      json(res, 200, {
+        ok: true,
+        method: "POST",
+        hint: "POST {message?} 在仓库根执行 git add -A . / commit / fetch + rebase --autostash / push -u origin <branch>。",
+      });
+      return;
+    }
+    if (req.method === "POST") {
+      try {
+        let body = {};
+        try { body = await readJsonBody(req); } catch { }
+        const result = await runGitCommitAndPushNow(body?.message);
+        json(res, 200, result);
+      } catch (err) {
+        json(res, 500, {
+          success: false,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return;
+    }
   }
 
   const gitPullPath = String(req.url || "").split(/[?#]/)[0];
