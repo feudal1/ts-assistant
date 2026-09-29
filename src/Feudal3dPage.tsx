@@ -13,6 +13,7 @@ import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeuda
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
+import Feudal3dStepPreview from "./Feudal3dStepPreview";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import Feudal3dAssembly, { type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
@@ -563,6 +564,42 @@ const segBtnStyle = (active: boolean): CSSProperties => ({
   ...(active ? { background: "#2563eb", borderColor: "#2563eb", color: "#fff", fontWeight: 600 } : null),
 });
 
+/** 顶栏二级菜单：低频入口收进「更多」，点按钮外部任意处关闭 */
+function TopMoreMenu({ items }: { items: { label: string; title?: string; onClick: () => void }[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span style={{ position: "relative", display: "inline-flex" }}>
+      <button type="button" style={open ? miniPrimaryBtnStyle : miniBtnStyle} onClick={() => setOpen((v) => !v)}>
+        更多 {open ? "▲" : "▼"}
+      </button>
+      {open ? (
+        <>
+          <div style={{ position: "fixed", inset: 0, zIndex: 60 }} onPointerDown={() => setOpen(false)} />
+          <div
+            style={{
+              position: "absolute", top: "calc(100% + 4px)", right: 0, zIndex: 61,
+              background: "#fff", border: "1px solid #d9dfe8", borderRadius: 10,
+              boxShadow: "0 4px 16px rgba(31,41,55,0.16)", padding: 6,
+              display: "flex", flexDirection: "column", gap: 4, minWidth: 170,
+            }}
+          >
+            {items.map((it) => (
+              <button
+                key={it.label}
+                type="button"
+                style={{ ...miniBtnStyle, textAlign: "left" }}
+                title={it.title}
+                onClick={() => { setOpen(false); it.onClick(); }}
+              >
+                {it.label}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
+    </span>
+  );
+}
 function IconFit() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -681,6 +718,8 @@ export default function Feudal3dPage() {
   const [swPath, setSwPath] = useState(() => defaultSwDocumentPath());
   const [showLog, setShowLog] = useState(false);
   const [showDrawing, setShowDrawing] = useState(false);
+  const [showStep, setShowStep] = useState(false);
+  const [shotActive, setShotActive] = useState(false);
   const sheetMode = st.workspace === "sheet";
   const ltMenu = useFeudal3dGamepadRadial();
   useEffect(() => {
@@ -1066,9 +1105,27 @@ export default function Feudal3dPage() {
               if (st.hasSheetBase && !window.confirm("返回实体会清空当前钣金件，继续？")) return;
               eng()?.setWorkspace("solid");
             }}>实体</button>
-            <button type="button" style={miniPrimaryBtnStyle} onClick={() => { setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SolidWorks 模型</button>
+            <button type="button" style={miniPrimaryBtnStyle} title="采集当前 SolidWorks 装配，反向生成 Feudal3D 工程" onClick={() => { setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻SW模型</button>
             <button type="button" style={miniBtnStyle} onClick={() => { setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
             <button type="button" style={miniBtnStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
+            <span style={{ flex: 1 }} />
+            <TopMoreMenu
+              items={[
+                { label: "STEP 预览", title: "打开 STEP/STP 文件预览（本地 OpenCascade 解析，首次使用才加载内核）", onClick: () => setShowStep(true) },
+                { label: "工程图", title: "按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG", onClick: () => setShowDrawing(true) },
+                { label: "框选截图 / 标记", title: "框选模型区域截图并标记识别零件名", onClick: () => setShotActive(true) },
+                { label: `日志${logRecords.length > 0 ? ` ${logRecords.length}` : ""}`, title: "建模操作与生成到 SolidWorks 的结果日志", onClick: () => setShowLog(true) },
+                ...(st.partName
+                  ? [{
+                      label: nameCopied ? "已复制 ✓" : "复制零件名",
+                      title: `复制当前零件名：${st.partName}`,
+                      onClick: () => void copyPartName(),
+                    }]
+                  : []),
+              ]}
+            />
+          </div>
+          <div style={{ marginTop: 4, color: "#4b5563", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <span style={modeBadgeStyle(st.mode)}>
               {st.mode === "select"
                 ? (sheetMode ? "钣金" : "选择面")
@@ -1093,36 +1150,8 @@ export default function Feudal3dPage() {
                 📄 {st.partName}
               </span>
             ) : null}
-            <span style={{ flex: 1 }} />
-            {st.partName ? (
-              <button
-                type="button"
-                style={miniBtnStyle}
-                title={`复制当前零件名：${st.partName}`}
-                onClick={() => void copyPartName()}
-              >
-                {nameCopied ? "已复制 ✓" : "复制零件名"}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              style={miniBtnStyle}
-              title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG"
-              onClick={() => setShowDrawing(true)}
-            >
-              工程图
-            </button>
-            <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} />
-            <button
-              type="button"
-              style={miniBtnStyle}
-              title="建模操作与生成到 SolidWorks 的结果日志"
-              onClick={() => setShowLog(true)}
-            >
-              日志{logRecords.length > 0 ? ` ${logRecords.length}` : ""}
-            </button>
+            <span>{modeHint(st)}</span>
           </div>
-          <div style={{ marginTop: 4, color: "#4b5563" }}>{modeHint(st)}</div>
           {st.message ? <div style={msgStyle}>{st.message}</div> : null}
           {st.mode === "select" ? (
             <>
@@ -1738,6 +1767,14 @@ export default function Feudal3dPage() {
         <Feudal3dDrawingPanel engine={engineRef.current} onClose={() => setShowDrawing(false)} />
       ) : null}
       {showLog ? <Feudal3dLogView onClose={() => setShowLog(false)} /> : null}
+      {showStep ? <Feudal3dStepPreview onClose={() => setShowStep(false)} /> : null}
+      {!nativePart && shotActive ? (
+        <Feudal3dRegionScreenshot
+          partName={st.partName || undefined}
+          autoStart
+          onClosed={() => setShotActive(false)}
+        />
+      ) : null}
     </div>
   );
 }
