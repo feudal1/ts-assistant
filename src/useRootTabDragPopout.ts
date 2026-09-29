@@ -5,6 +5,8 @@ import type { RootTab } from "./rootTabs";
 const DRAG_START_PX = 6;
 /** 拖出标签栏一定距离后松手即打开独立窗口（类似浏览器标签） */
 const DETACH_RELEASE_PX = 28;
+/** 拖动结束后抑制浏览器补发 click 的时长 */
+const SUPPRESS_CLICK_MS = 500;
 
 type DragSession = {
   tab: RootTab;
@@ -24,6 +26,7 @@ export type RootTabDragGhost = {
 
 export function useRootTabDragPopout() {
   const sessionRef = useRef<DragSession | null>(null);
+  const suppressClickUntilRef = useRef(0);
   const [ghost, setGhost] = useState<RootTabDragGhost | null>(null);
   const [detachReady, setDetachReady] = useState(false);
 
@@ -31,6 +34,14 @@ export function useRootTabDragPopout() {
     sessionRef.current = null;
     setGhost(null);
     setDetachReady(false);
+  }, []);
+
+  const markSuppressClick = useCallback(() => {
+    suppressClickUntilRef.current = Date.now() + SUPPRESS_CLICK_MS;
+  }, []);
+
+  const shouldSuppressClick = useCallback(() => {
+    return Date.now() < suppressClickUntilRef.current;
   }, []);
 
   const releaseTabPointerCapture = useCallback(
@@ -51,7 +62,8 @@ export function useRootTabDragPopout() {
 
   const onTabPointerDown = useCallback(
     (tab: RootTab) => (event: React.PointerEvent<HTMLButtonElement>) => {
-      if (!isElectron() || event.button !== 0) {
+      // 非 Electron 也建 session，用于位移抑制「拖着滑却当点击」；仅 Electron 才 detach
+      if (event.button !== 0) {
         return;
       }
       sessionRef.current = {
@@ -75,10 +87,13 @@ export function useRootTabDragPopout() {
     const dx = event.clientX - session.startX;
     const dy = event.clientY - session.startY;
     const distance = Math.hypot(dx, dy);
+    const electron = isElectron();
 
     if (!session.dragging && distance >= DRAG_START_PX) {
       session.dragging = true;
+      // 仅 Electron 需要捕获指针做拖出；web 只跟踪位移
       if (
+        electron &&
         session.captureTarget &&
         !session.captureTarget.hasPointerCapture(event.pointerId)
       ) {
@@ -86,6 +101,11 @@ export function useRootTabDragPopout() {
       }
     }
     if (!session.dragging) {
+      return;
+    }
+
+    // 非 Electron：已标记 dragging，不再做 detach UI
+    if (!electron) {
       return;
     }
 
@@ -109,13 +129,16 @@ export function useRootTabDragPopout() {
       const session = sessionRef.current;
       if (!session) {
         selectTab();
+        markSuppressClick();
         return;
       }
 
+      // 拖动中绝不选页（无论是否达到 detach 阈值）
       if (session.dragging) {
         event.preventDefault();
         event.stopPropagation();
-        if (session.detachReady) {
+        markSuppressClick();
+        if (session.detachReady && isElectron()) {
           openDetached(session.tab);
         }
         clearSession();
@@ -123,17 +146,19 @@ export function useRootTabDragPopout() {
       }
 
       clearSession();
+      markSuppressClick();
       selectTab();
     },
-    [clearSession, openDetached, releaseTabPointerCapture],
+    [clearSession, markSuppressClick, openDetached, releaseTabPointerCapture],
   );
 
   const onTabPointerCancel = useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
       releaseTabPointerCapture(event);
+      markSuppressClick();
       clearSession();
     },
-    [clearSession, releaseTabPointerCapture],
+    [clearSession, markSuppressClick, releaseTabPointerCapture],
   );
 
   const onTabAuxClick = useCallback(
@@ -151,6 +176,7 @@ export function useRootTabDragPopout() {
     canDragPopout: isElectron(),
     detachReady,
     ghost,
+    shouldSuppressClick,
     onTabAuxClick,
     onTabPointerCancel,
     onTabPointerDown,

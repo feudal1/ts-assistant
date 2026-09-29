@@ -18,7 +18,9 @@
     "preview": "vite preview",
     "preview:web": "vite preview --mode web --outDir dist-web --port 4173 --strictPort --host",
     "publish:bom": "npm run build:web && concurrently -n api,web -c yellow,cyan \"node server/chat-proxy.mjs\" \"vite preview --mode web --outDir dist-web --port 4173 --strictPort --host\"",
-    "electron:start": "electron ."
+    "electron:start": "electron .",
+    "tunnel": "node scripts/dev-tunnel.mjs",
+    "dev:tunnel": "node scripts/check-deps.mjs && concurrently -n api,vite,tunnel -c yellow,cyan,magenta \"node --watch server/chat-proxy.mjs\" \"vite --mode web\" \"node scripts/dev-tunnel.mjs\""
   },
   "dependencies": {
     "@react-three/drei": "^9.122.0",

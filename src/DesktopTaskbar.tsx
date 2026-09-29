@@ -10,6 +10,7 @@ import type {
   TaskbarVolume,
 } from "./electronApiTypes";
 import { ROOT_NAV_ITEMS, ROOT_TAB_LABELS, type RootTab } from "./rootTabs";
+import { useClickVsDrag } from "./useClickVsDrag";
 import "./desktopTaskbar.css";
 
 function isPageMenuWindow(): boolean {
@@ -31,6 +32,7 @@ function isVolumeWindow(): boolean {
 function PageMenu() {
   const group = ROOT_NAV_ITEMS.find((item) => item.kind === "group");
   const sections = group && group.kind === "group" ? group.sections ?? [] : [];
+  const { bind: bindClickVsDrag } = useClickVsDrag();
 
   const open = (tab: RootTab) => {
     void getElectronApi()?.openAppPage?.(tab);
@@ -42,11 +44,22 @@ function PageMenu() {
         <section key={section.label} className="desktop-menu-section">
           <h2>{section.label}</h2>
           <div className="desktop-menu-items">
-            {section.tabs.map((tab) => (
-              <button key={tab} type="button" onClick={() => open(tab)}>
-                {ROOT_TAB_LABELS[tab]}
-              </button>
-            ))}
+            {section.tabs.map((tab) => {
+              const clickVsDrag = bindClickVsDrag(() => open(tab));
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onPointerDown={clickVsDrag.onPointerDown}
+                  onPointerMove={clickVsDrag.onPointerMove}
+                  onPointerUp={clickVsDrag.onPointerUp}
+                  onPointerCancel={clickVsDrag.onPointerCancel}
+                  onClick={clickVsDrag.onClick}
+                >
+                  {ROOT_TAB_LABELS[tab]}
+                </button>
+              );
+            })}
           </div>
         </section>
       ))}

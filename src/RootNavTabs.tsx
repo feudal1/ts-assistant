@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { isElectron } from "./electronApi";
 import { useKiraProjectPath } from "./kiraSettings";
 import { useChili3dProjectPath } from "./chili3dSettings";
 import RootTabLabel from "./RootTabLabel";
@@ -13,6 +12,7 @@ import {
   type RootTab,
 } from "./rootTabs";
 import type { useRootTabDragPopout } from "./useRootTabDragPopout";
+import { useClickVsDrag } from "./useClickVsDrag";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 
 const GROUP_LAST_STORAGE_KEY = "root-nav-group-last";
@@ -132,12 +132,14 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
   const {
     canDragPopout,
     detachReady,
+    shouldSuppressClick,
     onTabAuxClick,
     onTabPointerCancel,
     onTabPointerDown,
     onTabPointerMove,
     onTabPointerUp,
   } = drag;
+  const { bind: bindClickVsDrag } = useClickVsDrag();
   const compact = useCompactNav();
   const kiraProjectPath = useKiraProjectPath();
   const chili3dProjectPath = useChili3dProjectPath();
@@ -292,8 +294,14 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
       title={tabTitle(id, canDragPopout)}
       onPointerDown={onTabPointerDown(id)}
       onPointerMove={onTabPointerMove}
-      onClick={() => {
-        if (!isElectron()) goToTab(id);
+      onClick={(event) => {
+        // pointer 路径已在 Up 里处理；拖动后补发的 click 必须吞掉
+        if (shouldSuppressClick()) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        goToTab(id);
       }}
       onPointerUp={(event) => {
         onTabPointerUp(event, () => goToTab(id));
@@ -331,34 +339,32 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
                     .map((sec) => ({ label: sec.label, tabs: visibleSectionTabs(sec.tabs) }))
                     .filter((sec) => sec.tabs.length > 0)
                 : null;
-              const renderMenuItem = (id: RootTab) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="menuitem"
-                  className={
-                    tab === id
-                      ? "root-tab-group-item root-tab-group-item--active"
-                      : canDragPopout
-                        ? "root-tab-group-item root-tab-group-item--draggable"
+              const renderMenuItem = (id: RootTab) => {
+                const clickVsDrag = bindClickVsDrag(() => goToTab(id));
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="menuitem"
+                    className={
+                      tab === id
+                        ? "root-tab-group-item root-tab-group-item--active"
                         : "root-tab-group-item"
-                  }
-                  title={tabTitle(id, canDragPopout)}
-                  onPointerDown={onTabPointerDown(id)}
-                  onPointerMove={onTabPointerMove}
-                  onClick={() => {
-                    if (!isElectron()) goToTab(id);
-                  }}
-                  onPointerUp={(event) => {
-                    onTabPointerUp(event, () => goToTab(id));
-                    event.currentTarget.blur();
-                  }}
-                  onPointerCancel={onTabPointerCancel}
-                  onAuxClick={onTabAuxClick(id)}
-                >
-                  <RootTabLabel tab={id} />
-                </button>
-              );
+                    }
+                    title={ROOT_TAB_LABELS[id]}
+                    onPointerDown={clickVsDrag.onPointerDown}
+                    onPointerMove={clickVsDrag.onPointerMove}
+                    onPointerUp={(event) => {
+                      clickVsDrag.onPointerUp();
+                      event.currentTarget.blur();
+                    }}
+                    onPointerCancel={clickVsDrag.onPointerCancel}
+                    onClick={clickVsDrag.onClick}
+                  >
+                    <RootTabLabel tab={id} />
+                  </button>
+                );
+              };
               const sectionsClass = sections ? " root-tab-group-menu--sections" : "";
               return (
                 <div

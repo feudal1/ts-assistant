@@ -49,3 +49,6 @@ frpc.exe
 .env
 # ECDICT 离线词典数据（大文件，勿提交）
 server/data/
+
+# Cloudflare quick tunnel runtime URL (dev-tunnel.mjs)
+.tunnel-url
