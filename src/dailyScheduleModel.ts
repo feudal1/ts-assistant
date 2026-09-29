@@ -141,6 +141,50 @@ export function sortScheduleItems(items: ScheduleItem[]): ScheduleItem[] {
     .map(({ it }) => it);
 }
 
+/** 日程表「可选项目」：备选事项模板（非默认模板强制项），可一键加入当天时间轴 */
+export type OptionalScheduleItem = {
+  title: string;
+  /** 建议时长（小时） */
+  durationHours: number;
+  category: ScheduleCategory;
+  note?: string;
+};
+
+export const OPTIONAL_SCHEDULE_ITEMS: OptionalScheduleItem[] = [
+  {
+    title: "测试 feudal3",
+    durationHours: 1,
+    category: "other",
+    note: "自测 Feudal3D 相关功能",
+  },
+];
+
+/** 「HH:MM」加上小数小时，返回「HH:MM」（跨日对 24 取模） */
+export function addHoursToHhMm(start: string, hours: number): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(start.trim());
+  if (!m) return start;
+  const total = parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + Math.round(hours * 60);
+  const norm = ((total % (24 * 60)) + 24 * 60) % (24 * 60);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(norm / 60))}:${pad(norm % 60)}`;
+}
+
+/** 把可选项目落到一条日程条目；未给开始时间则不限时，时长写进 note */
+export function optionalItemToScheduleItem(
+  opt: OptionalScheduleItem,
+  start = "",
+): ScheduleItem {
+  const durationNote = `时长 ${opt.durationHours} 小时`;
+  const noteParts = [opt.note?.trim(), start ? undefined : durationNote].filter(Boolean);
+  return {
+    start,
+    end: start ? addHoursToHhMm(start, opt.durationHours) : undefined,
+    title: opt.title,
+    category: opt.category,
+    note: noteParts.length ? noteParts.join(" · ") : undefined,
+  };
+}
+
 /** 本机用户默认作息模板：学习三科 + 下午散步一小时 + 晚上动漫/约战 galgame */
 export function defaultSchedule(date: string): DailySchedule {
   return {

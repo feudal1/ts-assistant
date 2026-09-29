@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DAILY_SCHEDULE_DIR_CANDIDATES,
+  OPTIONAL_SCHEDULE_ITEMS,
   SCHEDULE_CATEGORY_COLORS,
   SCHEDULE_CATEGORY_LABELS,
   dateWeekdayLabel,
   defaultSchedule,
   loadDailySchedule,
+  optionalItemToScheduleItem,
   saveDailySchedule,
   shiftDateStr,
   sortScheduleItems,
   todayDateStr,
   type DailySchedule,
+  type OptionalScheduleItem,
   type ScheduleCategory,
   type ScheduleItem,
   type ScheduleTransport,
@@ -177,6 +180,16 @@ export default function DailySchedulePage() {
     setFNote("");
     void mutate((fresh) => ({ ...fresh, items: sortScheduleItems([...fresh.items, item]) }));
   }, [fCat, fEnd, fNote, fStart, fTitle, flash, mutate]);
+
+  /** 从「可选项目」一键加入：若表单已填开始时间则按时长推结束时间，否则不限时并把时长写入备注 */
+  const addOptional = useCallback(
+    (opt: OptionalScheduleItem) => {
+      const item = optionalItemToScheduleItem(opt, fStart.trim());
+      void mutate((fresh) => ({ ...fresh, items: sortScheduleItems([...fresh.items, item]) }));
+      flash(true, `已加入可选项目：${opt.title}（${opt.durationHours} 小时）`);
+    },
+    [fStart, flash, mutate],
+  );
 
   const items = useMemo(() => (schedule ? sortScheduleItems(schedule.items) : []), [schedule]);
   const doneCount = items.filter((it) => it.done).length;
@@ -390,6 +403,50 @@ export default function DailySchedulePage() {
                 重新套默认模板
               </button>
             </div>
+          )}
+        </section>
+
+        <section className="mate-annotation-preview">
+          <h2 className="mate-annotation-preview-title">可选项目</h2>
+          <p style={{ fontSize: 12, color: "#475569", margin: "0 0 8px" }}>
+            备选事项，点「加入日程」写入当天时间轴。若上方表单已填开始时间，会按时长自动推结束时间；否则以不限时加入并把时长写进备注。
+          </p>
+          {OPTIONAL_SCHEDULE_ITEMS.length === 0 ? (
+            <p className="mate-annotation-preview-empty">暂无可选项目。</p>
+          ) : (
+            <ul className="mate-face-legend" style={{ flexDirection: "column", alignItems: "stretch" }}>
+              {OPTIONAL_SCHEDULE_ITEMS.map((opt) => (
+                <li key={opt.title} style={{ alignItems: "center" }}>
+                  <span
+                    style={{
+                      background: SCHEDULE_CATEGORY_COLORS[opt.category],
+                      color: "#fff",
+                      borderRadius: 6,
+                      padding: "1px 6px",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {SCHEDULE_CATEGORY_LABELS[opt.category]}
+                  </span>
+                  <span style={{ flex: 1, fontSize: 12 }}>
+                    <strong>{opt.title}</strong>
+                    <span style={{ marginLeft: 8, color: "#0f766e", fontWeight: 700 }}>{opt.durationHours} 小时</span>
+                    {opt.note ? <span style={{ marginLeft: 8, color: "#64748b" }}>{opt.note}</span> : null}
+                  </span>
+                  <button
+                    type="button"
+                    className="part-drawing-btn"
+                    style={{ fontSize: 12, flexShrink: 0 }}
+                    onClick={() => addOptional(opt)}
+                    title="加入当天时间轴"
+                  >
+                    加入日程
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
 
