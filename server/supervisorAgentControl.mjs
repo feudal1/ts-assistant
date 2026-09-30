@@ -3,9 +3,10 @@
 // 与 paAgentControl 同一套挂接方式：chat-proxy 最前面调用 handleSupervisorAgent，
 // 经 Vite 的 /api 代理暴露为 /api/supervisor/*。定时器挂在 chat-proxy 进程内，
 // chat-proxy 重启即回到「未启动」，符合默认不启动的约定。
-// 模型候选从 ZCode 的 ~/.zcode/v2/provider_config.json 运行时读取（Key 不进 git）：
-// grok-4.6 渠道优先（注意 rab 网关没有 grok-4.6 渠道，grok-4.6 在 freegrok/wawazz 等），
-// 末尾 rab 的 grok-4.7 兜底；env SUPERVISOR_BASE_URL/KEY/MODEL 可整体覆盖。
+// 模型候选从 ZCode 的 ~/.zcode/v2/provider_config.json 运行时读取（Key 不进 git）。
+// 2026-09-30 用户拍板：强制 grok-4.7（rab 网关）。之前试过 grok-4.6 优先的多候选链，
+// 但 rab 上没有 4.6 渠道、4.6 网关（freegrok/wawazz 等）时好时坏，不如固定 rab+4.7。
+// env SUPERVISOR_BASE_URL/KEY/MODEL 可整体覆盖。
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -19,7 +20,7 @@ const DATA_DIR = path.join(MY_DATA_ROOT, "supervisor_agent");
 const SHOT_DIR = path.join(DATA_DIR, "screenshots");
 const HISTORY_FILE = path.join(DATA_DIR, "history.jsonl");
 
-const DEFAULT_MODEL_LABEL = process.env.SUPERVISOR_MODEL?.trim() || "grok-4.6";
+const DEFAULT_MODEL_LABEL = process.env.SUPERVISOR_MODEL?.trim() || "grok-4.7";
 
 const INTERVAL_MS = 10 * 60 * 1000; // 每 10 分钟一轮
 const SHOT_MAX_WIDTH = 1600; // 截图缩放宽度，控制 base64 体积
@@ -70,63 +71,41 @@ function logEvent(level, msg) {
   console.log(`[supervisor] ${msg}`);
 }
 
-/** 模型候选：按用户要求优先 grok-4.6——但实测 rab 网关没有 grok-4.6 渠道（503
- * model_not_found），grok-4.6 挂在 ZCode 配置的其他网关（freegrok/wawazz 等）上，
- * 所以把 ZCode provider_config.json 里所有 grok-4.6 渠道按顺序列为候选，末尾追加
- * rab 的 grok-4.7 兜底（实测可用）。哪轮成功就固定用哪个（粘性置顶）。
- * Key 只从本机 ZCode 配置读，不进 git；env SUPERVISOR_BASE_URL/KEY/MODEL 可整体覆盖。 */
+/** 模型候选：强制 grok-4.7 @ rab（2026-09-30 用户拍板）。apiKey/baseUrl 运行时从
+ * ZCode provider_config.json 的 rab 条目读，Key 不进 git；env SUPERVISOR_BASE_URL/
+ * SUPERVISOR_API_KEY（可选 SUPERVISOR_MODEL）可整体覆盖。 */
 function loadModelCandidates() {
   if (process.env.SUPERVISOR_BASE_URL && process.env.SUPERVISOR_API_KEY) {
     return [
       {
         baseUrl: process.env.SUPERVISOR_BASE_URL.replace(/\/+$/, ""),
         apiKey: process.env.SUPERVISOR_API_KEY,
-        model: process.env.SUPERVISOR_MODEL?.trim() || "grok-4.6",
+        model: DEFAULT_MODEL_LABEL,
         source: "env",
       },
     ];
   }
-  let candidates = [];
   try {
     const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
     const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
     const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
-    const clean = (u) => String(u).replace(/\/+$/, "");
-    for (const rule of rules) {
-      const baseUrl = rule?.config?.api?.baseUrl;
-      const apiKey = rule?.config?.access?.apiKey;
-      if (!baseUrl || !apiKey) continue;
-      for (const m of rule?.config?.personalModelIds ?? []) {
-        if (/grok-4\.6/i.test(String(m))) {
-          candidates.push({
-            baseUrl: clean(baseUrl),
-            apiKey: String(apiKey),
-            model: String(m),
-            source: `zcode:${rule.providerName}`,
-          });
-        }
-      }
-    }
     const rab =
       rules.find((r) => r?.providerName === "rab") ??
       rules.find((r) => String(r?.config?.api?.baseUrl || "").includes("rabbitapi"));
     if (rab?.config?.api?.baseUrl && rab?.config?.access?.apiKey) {
-      candidates.push({
-        baseUrl: clean(rab.config.api.baseUrl),
-        apiKey: String(rab.config.access.apiKey),
-        model: "grok-4.7",
-        source: "zcode:rab（grok-4.7 兜底）",
-      });
+      return [
+        {
+          baseUrl: String(rab.config.api.baseUrl).replace(/\/+$/, ""),
+          apiKey: String(rab.config.access.apiKey),
+          model: DEFAULT_MODEL_LABEL,
+          source: "zcode:rab",
+        },
+      ];
     }
   } catch {
     // 配置读不到则候选为空，状态页会提示
   }
-  // 粘性：上次成功的候选排最前，避免每轮先撞一遍失败渠道
-  const sticky = state.activeKey;
-  candidates.sort((a, b) =>
-    `${a.baseUrl}|${a.model}` === sticky ? -1 : `${b.baseUrl}|${b.model}` === sticky ? 1 : 0,
-  );
-  return candidates;
+  return [];
 }
 
 /** ffmpeg gdigrab 全屏（整块虚拟屏，含多显示器）截图 → 缩放 → 存 JPEG；返回文件路径。

@@ -152,7 +152,7 @@ export default function SupervisorAgentPage() {
             {status
               ? `模型 ${status.activeModel || `${status.defaultModel}（待首轮自动选择）`}${
                   status.activeSource ? ` · ${status.activeSource}` : ""
-                } · 候选 ${status.candidates.length} 个（grok-4.6 优先，rab grok-4.7 兜底，成功者固定） · 每 ${fmtDuration(
+                } · 候选 ${status.candidates.length} 个（强制 grok-4.7 @ rab） · 每 ${fmtDuration(
                   status.intervalMs,
                 )} 一轮 · 已完成 ${status.captureCount} 轮`
               : "…"}
@@ -163,8 +163,7 @@ export default function SupervisorAgentPage() {
               点「启动监督」后，本机 chat-proxy 每 10 分钟把整块屏幕（含多显示器，ffmpeg gdigrab
               抓屏）截成一张缩放 JPEG，发给视觉模型分析「用户此刻在干什么」，结论与截图存到
               C:\my_data\supervisor_agent\（历史 JSONL + 最近约 12 小时的截图）。
-              模型按 ZCode 供应商配置自动选：grok-4.6 渠道优先（rab 网关没有 grok-4.6，实际走
-              freegrok/wawazz 等），都不可用则回退 rab 的 grok-4.7；哪轮成功就固定用哪个。
+              模型固定 grok-4.7 @ rab（rabbitapi.online），配置从 ZCode 供应商配置运行时读取。
               截图定时器挂在 chat-proxy 进程里：重启 chat-proxy / 关闭应用后自动回到「未启动」，
               不会自行恢复运行。「立即截一轮」不依赖监督开关，可随时手动测一张。
               grok 思考内容不流式，单轮分析花一两分钟属正常。
