@@ -55,6 +55,7 @@ const DeepSeekSettingsPage = lazy(() => import("./DeepSeekSettingsPage"));
 const GeneralSettingsPage = lazy(() => import("./GeneralSettingsPage"));
 const StockPage = lazy(() => import("./stock/StockPage"));
 const PaAgentPage = lazy(() => import("./PaAgentPage"));
+const SupervisorAgentPage = lazy(() => import("./SupervisorAgentPage"));
 const SketchPage = lazy(() => import("./SketchPage"));
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
@@ -442,6 +443,8 @@ export default function App() {
       <StockPage />
     ) : tab === "paAgent" ? (
       <PaAgentPage />
+    ) : tab === "supervisorAgent" ? (
+      <SupervisorAgentPage />
     ) : tab === "about" ? (
       <AboutPage />
     ) : tab === "deepseekSettings" ? (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi } from "./electronApi";
-import { getChatLiteApiUrl, getGitPushApiUrl } from "./chatProxyUrl";
+import { getChatLiteApiUrl } from "./chatProxyUrl";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import type {
   TaskbarBattery,
@@ -216,7 +216,6 @@ function TaskbarChrome() {
   const [trayIcons, setTrayIcons] = useState<TaskbarTrayIcon[]>([]);
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
   const { volume, changeVolume, toggleMute } = useTaskbarVolume();
-  const [pushing, setPushing] = useState(false);
   const [chatDraft, setChatDraft] = useState("");
   const [chatSending, setChatSending] = useState(false);
   const chatRecent = useRef<TaskbarChatTurn[]>(loadTaskbarChatRecent());
@@ -387,29 +386,6 @@ function TaskbarChrome() {
     })();
   }, []);
 
-  /** 推送按钮：chat-proxy 在仓库根执行 git add/commit/push，结果用原生弹窗展示 */
-  const sendPush = useCallback(async () => {
-    if (pushing) return;
-    setPushing(true);
-    try {
-      const res = await fetch(getGitPushApiUrl(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
-      const data = (await res.json()) as { success?: boolean; message?: string };
-      void getElectronApi()?.taskbarAlert?.(
-        `${data.success ? "推送成功" : "推送失败"}：${data.message || `HTTP ${res.status}`}`,
-      );
-    } catch (e) {
-      void getElectronApi()?.taskbarAlert?.(
-        `推送失败：${e instanceof Error ? e.message : String(e)}`,
-      );
-    } finally {
-      setPushing(false);
-    }
-  }, [pushing]);
-
   const launchShortcut = useCallback((item: TaskbarPinnedShortcut) => {
     void getElectronApi()
       ?.launchTaskbarShortcut?.(item.lnkPath)
@@ -534,15 +510,6 @@ function TaskbarChrome() {
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}
       </p>
-      <button
-        type="button"
-        className="desktop-taskbar-btn"
-        title="git add / commit / push 到 origin（手动推送）"
-        disabled={pushing}
-        onClick={() => void sendPush()}
-      >
-        {pushing ? "推送中" : "推送"}
-      </button>
       <button type="button" className="desktop-taskbar-btn" title="打开任务管理器" onClick={openTaskManager}>
         任务管理器
       </button>

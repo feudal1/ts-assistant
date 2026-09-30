@@ -53,6 +53,7 @@ export type RootTab =
   | "about"
   | "stock"
   | "paAgent"
+  | "supervisorAgent"
   | "sketch";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
@@ -108,6 +109,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "generalSettings",
   "stock",
   "paAgent",
+  "supervisorAgent",
   "sketch",
 ];
 
@@ -164,6 +166,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   about: "关于",
   stock: "股票行情",
   paAgent: "PA Agent",
+  supervisorAgent: "监督代理",
   sketch: "手绘",
 };
 
@@ -245,7 +248,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "orders",
         ],
       },
-      { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog"] },
+      { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "supervisorAgent"] },
       { label: "行情", tabs: ["stock", "paAgent"] },
       { label: "语音", tabs: ["ttsAudio"] },
       {
