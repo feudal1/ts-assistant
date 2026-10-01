@@ -18,7 +18,7 @@ import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { getInstanceId } from "./instanceScope";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
-import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
+import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
 type MoveChannel = "tx" | "ty" | "tz" | "rx" | "ry" | "rz";
@@ -3168,6 +3168,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     </Canvas>
     <Feudal3dGamepadCrosshair />
     <Feudal3dGamepadMenuOverlay />
+    <Feudal3dGamepadRadialOverlay />
     <input hidden ref={upload} type="file" accept=".json,.f3d.json" onChange={async e => { try { const f = e.target.files?.[0]; if (f) { rememberFeudal3dProjectFileFromInput(f); const disk = getFeudal3dProjectFilePath(); if (disk) setProjectFilePath(disk); await accept(validate(JSON.parse(await f.text()))); setMessage(disk ? `已打开 ${disk}` : "已打开项目（未拿到磁盘路径，DXF 无法写到 f3d 同目录）"); } } catch (err) { setMessage(String(err)); } e.target.value = ""; }} />
     {recentOpen ? <Feudal3dRecentProjectsDialog busy={busy} onClose={() => setRecentOpen(false)} onOpen={(p) => { void openProjectAt(p); }} /> : null}
     {arrayOpen ? <div style={{ position: "absolute", inset: 0, zIndex: 100, background: "#0f172a66", display: "grid", placeItems: "center", padding: 16 }}>

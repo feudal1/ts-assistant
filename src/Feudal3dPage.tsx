@@ -9,7 +9,7 @@ import {
   type CSSProperties,
 } from "react";
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
-import { Feudal3dGamepadMenuOverlay, registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
+import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
@@ -896,16 +896,70 @@ export default function Feudal3dPage() {
 
   useEffect(() => {
     if (assemblyOpen) return;
-    const actions = [
-      { id: "fit", label: "适应窗口", run: () => engineRef.current?.fitView() },
-      { id: "proj", label: st.ortho ? "切换到透视" : "切换到正交", run: () => engineRef.current?.setOrtho(!st.ortho) },
-      { id: "move", label: st.moveMode ? "退出移动" : "移动模式", run: () => engineRef.current?.setMoveMode(!st.moveMode) },
-    ];
-    if (!nativePart) {
-      actions.push({ id: "tree", label: treeOpen ? "收起特征树" : "展开特征树", run: () => setTreeOpen((open) => !open) });
+    const eng = () => engineRef.current;
+    const actions: Feudal3dGamepadMenuAction[] = [];
+    if (st.mode === "sketch") {
+      if (st.sketchIntent === "edit") {
+        actions.push(
+          {
+            id: "del-lines",
+            label: "删除所选线条",
+            disabled: !st.sketchLineSelCount,
+            run: () => eng()?.deleteSelectedSketchLines(),
+          },
+          { id: "confirm-edit", label: "确认修改", run: () => eng()?.confirmSketchEdit() },
+          { id: "exit-sketch", label: "退出草图", run: () => eng()?.cancelSketch() },
+        );
+      } else {
+        const tools: [Feudal3dTool, string][] = [
+          ["free", "自由绘制"],
+          ["rect", "矩形"],
+          ["circle", "圆形"],
+          ["hex", "六角形"],
+          ["sprocket", "链轮"],
+        ];
+        if (!sheetMode) tools.push(["tube", "方管"]);
+        for (const [tool, label] of tools) {
+          actions.push({
+            id: `tool-${tool}`,
+            label: st.tool === tool ? `· ${label}` : label,
+            run: () => eng()?.setTool(tool),
+          });
+        }
+        actions.push(
+          {
+            id: "extrude",
+            label: sheetMode ? "基体法兰" : "拉伸",
+            disabled: st.sketchPoints < 3,
+            run: () => eng()?.beginExtrudeFromSketch(),
+          },
+          { id: "exit-sketch", label: "退出草图", run: () => eng()?.cancelSketch() },
+        );
+      }
+    } else {
+      actions.push(
+        { id: "fit", label: "适应窗口", run: () => eng()?.fitView() },
+        { id: "proj", label: st.ortho ? "切换到透视" : "切换到正交", run: () => eng()?.setOrtho(!st.ortho) },
+        { id: "move", label: st.moveMode ? "退出移动" : "移动模式", run: () => eng()?.setMoveMode(!st.moveMode) },
+      );
+      if (!nativePart) {
+        actions.push({ id: "tree", label: treeOpen ? "收起特征树" : "展开特征树", run: () => setTreeOpen((open) => !open) });
+      }
     }
     return registerFeudal3dGamepadMenu("part", actions);
-  }, [assemblyOpen, nativePart, st.ortho, st.moveMode, treeOpen]);
+  }, [
+    assemblyOpen,
+    nativePart,
+    sheetMode,
+    st.mode,
+    st.sketchIntent,
+    st.tool,
+    st.ortho,
+    st.moveMode,
+    st.sketchPoints,
+    st.sketchLineSelCount,
+    treeOpen,
+  ]);
 
   /** 底栏删除：删除所选面归属的特征（box/extrude），带确认 */
   const deleteFaceFeature = (fid: number) => {
@@ -953,6 +1007,7 @@ export default function Feudal3dPage() {
       )}
       <div ref={hostRef} style={hostStyle} />
       {!assemblyOpen && <Feudal3dGamepadMenuOverlay />}
+      {!assemblyOpen && <Feudal3dGamepadRadialOverlay />}
 
       {nativePart&&engineRef.current&&<Feudal3dNativePartEditor engineMessage={st.message} mode={st.mode} tool={st.tool} sprocketTeeth={st.sprocketTeeth} moveMode={st.moveMode} part={nativePart} engine={engineRef.current} onClose={()=>{setNativePart(null);setCaptureAssembly(false);setAssemblyOpen(true);}}/>}
       {!nativePart&&<>
