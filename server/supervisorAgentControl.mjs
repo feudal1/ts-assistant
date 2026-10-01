@@ -211,9 +211,21 @@ function cleanTextForSpeech(text) {
     .trim();
 }
 
+/** CPU 推理慢，播报只念前两句（≤80 字），全文在字幕和页面历史里看 */
+function shortenForVoice(text, maxChars = 80) {
+  const sentences = text.split(/(?<=[。！？!?])/).filter((s) => s.trim());
+  let out = "";
+  for (const s of sentences) {
+    if (out && out.length + s.length > maxChars) break;
+    out += s;
+    if (out.length >= maxChars) break;
+  }
+  return (out || text.slice(0, maxChars)).trim();
+}
+
 /** 拉起 say 朗读；resolve(true)=进程自然退出（≈念完），false=没念（跳过/失败/卡住超时） */
 function announceVoice(text) {
-  const body = cleanTextForSpeech(text);
+  const body = shortenForVoice(cleanTextForSpeech(text));
   if (!body) return Promise.resolve(false);
   if (voiceProc && voiceProc.exitCode === null) {
     logEvent("info", "上一条语音还没念完，跳过本次朗读（字幕不受影响）");
