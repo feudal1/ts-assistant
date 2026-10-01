@@ -65,6 +65,7 @@ const initialState: Feudal3dState = {
   message: "",
   messageSeq: 0,
   sketchIntent: "",
+  sketchLocked: false,
   sketchSelCount: 0,
   sketchLineSelCount: 0,
   measureCount: 0,
@@ -1260,7 +1261,7 @@ export default function Feudal3dPage() {
 
       {st.mode === "sketch" && st.sketchIntent !== "edit" ? (
         <div style={bottomBarStyle}>
-          <span style={{ fontWeight: 700 }}>新建草图</span>
+          <span style={{ fontWeight: 700 }}>{st.sketchLocked ? "草图已固定（2D）" : "新建草图"}</span>
           <div style={{ display: "flex", gap: 6 }}>
             {(
               (
@@ -1331,14 +1332,26 @@ export default function Feudal3dPage() {
           <button
             type="button"
             style={
+              st.sketchLocked || st.sketchPoints < 3
+                ? { ...btnStyle, ...disabledBtnStyle }
+                : primaryBtnStyle
+            }
+            disabled={st.sketchLocked || st.sketchPoints < 3}
+            onClick={() => eng()?.finishSketch()}
+          >
+            {st.sketchLocked ? "已固定" : "完成轮廓"}
+          </button>
+          <button
+            type="button"
+            style={
               st.sketchPoints < 3
                 ? { ...primaryBtnStyle, ...disabledBtnStyle }
                 : primaryBtnStyle
             }
             disabled={st.sketchPoints < 3}
-            onClick={() => eng()?.finishSketch()}
+            onClick={() => eng()?.beginExtrudeFromSketch()}
           >
-            完成轮廓
+            {sheetMode ? "基体法兰" : "拉伸"}
           </button>
           <button type="button" style={btnStyle} onClick={() => eng()?.clearSketch()}>
             清空重画

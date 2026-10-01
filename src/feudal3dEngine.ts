@@ -97,6 +97,8 @@ export type Feudal3dState = {
   messageSeq: number;
   /** 草图意图：新建轮廓 / 修改已有草图 */
   sketchIntent: "create" | "edit" | "";
+  /** 完成轮廓后固定在 2D，尚未进入拉伸 */
+  sketchLocked: boolean;
   /** 修改草图时已选中的顶点数 */
   sketchSelCount: number;
   /** 草图内已选中的线条数（含整图选中） */
@@ -742,6 +744,7 @@ export class Feudal3dEngine {
   /** 矩形/圆形拖拽中：记录起点（草图平面坐标） */
   private primDrag: { ax: number; ay: number } | null = null;
   private sketchIntent: "create" | "edit" | "" = "";
+  private sketchLocked = false;
   private sketchOnOrigin = false;
   private editingFeatureId: number | null = null;
   private selectedSketchPts: number[] = [];
@@ -1146,6 +1149,7 @@ export class Feudal3dEngine {
     this.strokePts = [];
     this.stroking = false;
     this.sketchIntent = "create";
+    this.sketchLocked = false;
     this.sketchOnOrigin = this.selectedPlaneIdx !== null;
     this.editingFeatureId = null;
     this.selectedSketchPts = [];
@@ -1347,8 +1351,37 @@ export class Feudal3dEngine {
     this.emit();
   }
 
-  /** 结束草图，进入拉伸预览 */
+  /** 结束绘制：校验/闭合轮廓并固定在 2D 草图，不进入拉伸/法兰预览 */
   finishSketch() {
+    if (this.mode !== "sketch") return;
+    if (this.stroking) this.endStroke(true);
+    // 自由轮廓未闭合时，自动接到起点再固定
+    if (!this.prim && this.polygon.length >= 3) {
+      const first = this.polygon[0];
+      const last = this.polygon[this.polygon.length - 1];
+      if (first.distanceTo(last) >= SNAP_CLOSE_DIST) this.polygon.push(first.clone());
+    }
+    const loops = this.sketchExtrudeLoops();
+    const c = loops[0] ?? this.contour;
+    if (c.length < 3) {
+      this.msg("轮廓至少需要 3 个点");
+      return;
+    }
+    if (polyArea(c) < MIN_AREA) {
+      this.msg("轮廓太小，请重新绘制");
+      return;
+    }
+    this.sketchLocked = true;
+    this.polygonClosed = !this.prim;
+    this.canvas.style.cursor = "default";
+    this.updateDims();
+    this.updateSketchObjects();
+    this.msg(this.workspace === "sheet" ? "草图已固定在 2D，点「基体法兰」继续" : "草图已固定在 2D，点「拉伸」继续");
+    this.emit();
+  }
+
+  /** 从已固定的 2D 草图进入拉伸或基体法兰预览 */
+  beginExtrudeFromSketch() {
     if (this.mode !== "sketch") return;
     if (this.stroking) this.endStroke(true);
     const loops = this.sketchExtrudeLoops();
@@ -1370,6 +1403,7 @@ export class Feudal3dEngine {
     } else {
       this.mode = "extrude";
     }
+    this.sketchLocked = false;
     this.canvas.style.cursor = "default";
     this.rebuildPreview();
     this.updateSketchObjects();
@@ -1388,6 +1422,7 @@ export class Feudal3dEngine {
     this.sketch = null;
     this.sketchFaceRect = null;
     this.sketchIntent = "";
+    this.sketchLocked = false;
     this.editingFeatureId = null;
     this.selectedSketchPts = [];
     this.selectedSketchSegs = [];
@@ -1432,6 +1467,7 @@ export class Feudal3dEngine {
     this.extraPolys = [];
     this.prim = null;
     this.primDrag = null;
+    this.sketchLocked = false;
     this.strokePts = [];
     this.stroking = false;
     this.selectedSketchPts = [];
@@ -6153,7 +6189,7 @@ export class Feudal3dEngine {
     else this.emit();
   }
 
-  /** 矩形/方管/圆形拖拽收笔：太小的丢弃，合法的保留图元并自动进入拉伸预览 */
+  /** 矩形/方管/圆形拖拽收笔：太小的丢弃，合法的保留图元并固定在 2D 草图（不自动进拉伸） */
   private commitPrimDrag() {
     this.primDrag = null;
     const prim = this.prim;
@@ -6167,14 +6203,20 @@ export class Feudal3dEngine {
       this.msg("拖动范围太小，请重新画");
       return;
     }
-    this.msg("点击尺寸标注（橙色数字）可直接修改数值");
-    this.finishSketch();
+    this.updateDims();
+    this.updateSketchObjects();
+    this.sketchLocked = true;
+    this.msg("图案已固定在 2D；可改尺寸，再点「拉伸」");
+    this.emit();
   }
 
-  private addSketchVertex(p: THREE.Vector2) {    // 点在起点附近且已有足够点 → 自动闭合进入拉伸
+  private addSketchVertex(p: THREE.Vector2) {    // 点在起点附近且已有足够点 → 自动闭合，仍留在 2D 草图
     if (this.polygon.length >= 3 && p.distanceTo(this.polygon[0]) < SNAP_CLOSE_DIST) {
       this.polygon.push(this.polygon[0].clone());
-      this.finishSketch();
+      this.updateSketchObjects();
+      this.sketchLocked = true;
+      this.msg("轮廓已闭合固定在 2D；再点「拉伸」");
+      this.emit();
       return;
     }
     const last = this.polygon[this.polygon.length - 1];
@@ -6214,12 +6256,15 @@ export class Feudal3dEngine {
       // 另起轮廓（覆盖之前未完成的点）
       this.polygon = pts;
     }
-    // 闭合 → 直接进入拉伸
+    // 闭合 → 固定在 2D 草图，不自动进拉伸
     if (
       this.polygon.length >= 3 &&
       this.polygon[0].distanceTo(this.polygon[this.polygon.length - 1]) < SNAP_CLOSE_DIST
     ) {
-      this.finishSketch();
+      this.updateSketchObjects();
+      this.sketchLocked = true;
+      this.msg("轮廓已闭合固定在 2D；再点「拉伸」");
+      this.emit();
       return;
     }
     this.updateSketchObjects();
@@ -6310,6 +6355,7 @@ export class Feudal3dEngine {
       message: this.message,
       messageSeq: this.messageSeq,
       sketchIntent: this.mode === "sketch" ? this.sketchIntent : "",
+      sketchLocked: this.mode === "sketch" && this.sketchLocked,
       sketchSelCount: this.selectedSketchPts.length,
       sketchLineSelCount: this.sketchLineSelCount(),
       measureCount: this.mode === "measure" ? this.measureFaces.length : 0,
