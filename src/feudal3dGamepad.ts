@@ -85,13 +85,10 @@ export function sampleFeudal3dGamepad(
   for (const i of [2, 4, 5, 6, 7, 10, 11, 14, 15]) edge(i);
 
   const lt = Math.max(0, Math.min(1, pad.buttons[6]?.value ?? (pressed(6) ? 1 : 0)));
-  const rt = pad.buttons[7]?.value ?? (pressed(7) ? 1 : 0);
-  // LT 专用于选择圈；缩放过肩键 / RT（LB=拉远，RB/RT=拉近）
-  let zoom = shapeStick(rt, 0.08);
-  if (Math.abs(zoom) < 0.02) {
-    if (pressed(5)) zoom = 0.85;
-    else if (pressed(4)) zoom = -0.85;
-  }
+  // LT 只用于选择圈；RT 不用。缩放仅肩键：LB 拉远，RB 拉近。
+  let zoom = 0;
+  if (pressed(5)) zoom = 0.85;
+  else if (pressed(4)) zoom = -0.85;
   const lookX = shapeStick(pad.axes[0] ?? 0);
   const lookY = -shapeStick(pad.axes[1] ?? 0);
   const stickPanX = shapeStick(pad.axes[2] ?? 0);
@@ -153,7 +150,7 @@ export function feudal3dGamepadTyping(): boolean {
 }
 
 export const FEUDAL3D_GAMEPAD_HINT =
-  "手柄：左摇杆旋转，右摇杆平移，RT/肩键缩放，长按 LT 选择圈，A 选中心，B 退出移动，Y 投影，Start 适应窗口，菜单键打开工具栏";
+  "手柄：左摇杆旋转，右摇杆平移，LB/RB 缩放，长按 LT 选择圈，A 选中心，B 退出移动，Y 投影，Start 适应窗口，菜单键打开工具栏";
 
 export type Feudal3dGamepadMenuAction = {
   id: string;

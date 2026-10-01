@@ -5159,6 +5159,7 @@ export class Feudal3dEngine {
       this.cam.ty + d.y * place.dist,
       this.cam.tz + d.z * place.dist,
     );
+    this.camera.up.set(0, Math.cos(this.cam.pitch) >= 0 ? 1 : -1, 0);
     this.camera.lookAt(this.cam.tx, this.cam.ty, this.cam.tz);
     const half = (CAM_FOV_DEG * Math.PI) / 360;
     this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(half) * this.cam.dist / place.dist));
@@ -5306,7 +5307,17 @@ export class Feudal3dEngine {
 
   private rotateBy(dx: number, dy: number) {
     this.cam.yaw -= dx * 0.0075;
-    this.cam.pitch = THREE.MathUtils.clamp(this.cam.pitch + dy * 0.0075, -1.52, 1.52);
+    let pitch = this.cam.pitch + dy * 0.0075;
+    while (pitch > Math.PI) pitch -= Math.PI * 2;
+    while (pitch <= -Math.PI) pitch += Math.PI * 2;
+    this.cam.yaw = this.wrapCamAngle(this.cam.yaw);
+    this.cam.pitch = pitch;
+  }
+
+  private wrapCamAngle(a: number): number {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a <= -Math.PI) a += Math.PI * 2;
+    return a;
   }
 
   private resize() {

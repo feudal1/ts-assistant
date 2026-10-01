@@ -1970,7 +1970,7 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
     const componentId = e.object.userData.componentId || "";
     if (pickFaces) onPickFace?.(facePickFromHit(e), componentId);
     else if (!moveMode || componentId) onSelect(componentId);
-  }} /><OrbitControls ref={orbit} makeDefault enableRotate={!moveMode} onChange={() => onCameraOrientationRef.current?.(camera.quaternion.clone())} /></>;
+  }} /><OrbitControls ref={orbit} makeDefault enableRotate={!moveMode} minPolarAngle={0} maxPolarAngle={Math.PI} onChange={() => onCameraOrientationRef.current?.(camera.quaternion.clone())} /></>;
 }
 
 type OrbitPad = {
@@ -1981,7 +1981,7 @@ type OrbitPad = {
   dollyOut?: (dollyScale: number) => void;
 };
 
-/** 装配视图的手柄：左摇杆绕目标旋转，右摇杆平移，扳机缩放。 */
+/** 装配视图的手柄：左摇杆绕目标旋转，右摇杆平移，LB/RB 缩放。 */
 function AssemblyGamepad({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace }: {
   moveMode: boolean;
   pickFaces: boolean;

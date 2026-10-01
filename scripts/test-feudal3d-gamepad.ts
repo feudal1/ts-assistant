@@ -42,12 +42,15 @@ assert(!held.confirm, "A held is not a second click");
 const released = sampleFeudal3dGamepad([pad([0, 0, 0, 0])], prev);
 assert(!released.confirm, "A up");
 
-const zoom = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 7: true }))], prev);
-assert(zoom.zoom > 0.9, `RT should zoom in, got ${zoom.zoom}`);
+const rtNoZoom = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 7: true }))], prev);
+assert(rtNoZoom.zoom === 0, `RT must not zoom, got ${rtNoZoom.zoom}`);
 
 const ltZoom = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [], { 6: 1 })], prev);
 assert(ltZoom.lt === 1, "LT value exposed");
-assert(ltZoom.zoom === 0, "LT no longer zooms; use LB for zoom out");
+assert(ltZoom.zoom === 0, "LT is menu-only; must not zoom");
+
+const rbZoom = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 5: true }))], prev);
+assert(rbZoom.zoom > 0.8, `RB should zoom in, got ${rbZoom.zoom}`);
 
 const lbZoom = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 4: true }))], prev);
 assert(lbZoom.zoom < -0.8, `LB should zoom out, got ${lbZoom.zoom}`);
