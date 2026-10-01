@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { bodyGeometry } from "../src/feudal3dNative.ts";
-import { mirrorPointList, rotatePointList, samePointLoop, translatePointList } from "../src/feudal3dEngine.ts";
+import { appendSketchLoop, mirrorPointList, rotatePointList, samePointLoop, translatePointList } from "../src/feudal3dEngine.ts";
 
 const rect = [
   { x: 20, y: 5 },
@@ -55,3 +55,48 @@ g.dispose();
 single.dispose();
 
 console.log("feudal3d sketch mirror/pattern ok");
+
+
+/** 模拟：完成形状 A 后画形状 B，两环都应保留（对应 stash/extraPolys 累加） */
+const shapeA: { x: number; y: number }[] = [
+  { x: 0, y: 0 },
+  { x: 10, y: 0 },
+  { x: 10, y: 8 },
+  { x: 0, y: 8 },
+];
+const shapeB: { x: number; y: number }[] = [
+  { x: 20, y: 0 },
+  { x: 30, y: 0 },
+  { x: 30, y: 8 },
+  { x: 20, y: 8 },
+];
+let sketchLoops: { x: number; y: number }[][] = [];
+sketchLoops = appendSketchLoop(sketchLoops, shapeA);
+sketchLoops = appendSketchLoop(sketchLoops, shapeB);
+if (sketchLoops.length !== 2) throw new Error(`应保留两段轮廓，实际 ${sketchLoops.length}`);
+if (samePointLoop(sketchLoops[0], shapeA) === false) throw new Error("形状 A 丢失或被改写");
+if (samePointLoop(sketchLoops[1], shapeB) === false) throw new Error("形状 B 丢失或被改写");
+// 切换工具不应等价于清空：再追加第三段后仍有 A/B
+const shapeC = translatePointList(shapeA, 0, 20);
+sketchLoops = appendSketchLoop(sketchLoops, shapeC);
+if (sketchLoops.length !== 3) throw new Error("切换工具后继续画应累加，不应清空");
+if (!samePointLoop(sketchLoops[0], shapeA) || !samePointLoop(sketchLoops[1], shapeB)) {
+  throw new Error("累加第三段时不应破坏已有 A/B");
+}
+
+const multi = bodyGeometry({
+  type: "extrusion",
+  name: "连续两图",
+  origin: [0, 0, 0],
+  x: [1, 0, 0],
+  y: [0, 1, 0],
+  axis: [0, 0, 1],
+  depth: 4,
+  loops: sketchLoops.slice(0, 2).map((l) => l.map((p) => [p.x, p.y])),
+});
+multi.computeBoundingBox();
+const mw = multi.boundingBox!.max.x - multi.boundingBox!.min.x;
+if (mw < 29) throw new Error(`两段草图拉伸宽度应覆盖 0～30，实际 ${mw}`);
+multi.dispose();
+
+console.log("feudal3d sketch accumulate A+B ok");

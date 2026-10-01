@@ -347,6 +347,13 @@ export function samePointLoop(a: Pt2[], b: Pt2[], tol = 0.2): boolean {
   return match(false) || match(true);
 }
 
+/** 把新闭合轮廓追加到已有环列表（用于草图内连续画多个图形） */
+export function appendSketchLoop(loops: Pt2[][], next: Pt2[]): Pt2[][] {
+  if (next.length < 2) return loops.map((l) => l.map((p) => ({ x: p.x, y: p.y })));
+  return [...loops.map((l) => l.map((p) => ({ x: p.x, y: p.y }))), next.map((p) => ({ x: p.x, y: p.y }))];
+}
+
+
 /** 矩形四角（草图平面坐标）：左下 → 右下 → 右上 → 左上 */
 function rectContour(cx: number, cy: number, w: number, h: number): THREE.Vector2[] {
   const x0 = cx - w / 2;
@@ -1465,6 +1472,8 @@ export class Feudal3dEngine {
     if (this.mode !== "sketch") return;
     this.polygon = [];
     this.extraPolys = [];
+    this.extraClosed = [];
+    this.polygonClosed = false;
     this.prim = null;
     this.primDrag = null;
     this.sketchLocked = false;
@@ -4068,14 +4077,12 @@ export class Feudal3dEngine {
     return this.polygon;
   }
 
-  /** 切换草图工具（切换即清空当前草图，重新画） */
+  /** 切换草图工具：保留已完成图形，仅取消进行中的拖拽/笔画，继续往同一草图累加 */
   setTool(tool: Feudal3dTool) {
     if (tool === this.tool) return;
     this.tool = tool;
-    this.prim = null;
+    this.stashPrimIntoPolys();
     this.primDrag = null;
-    this.polygon = [];
-    this.extraPolys = [];
     this.strokePts = [];
     this.stroking = false;
     this.sketchEntitySel = false;
@@ -5057,11 +5064,22 @@ export class Feudal3dEngine {
     };
     if (this.prim) {
       pushChain(this.contour, true);
+      // 已 stash 的其它轮廓（与当前图元并存）
+      for (let i = 0; i < this.extraPolys.length; i++) {
+        const pts = this.extraPolys[i];
+        if (pts.length) pushChain(pts, !!this.extraClosed[i] || this.polyChainClosed(pts));
+      }
+      // 编辑态下 polygon 可能与 prim 重复；仅在明显不同时绘制
+      if (this.polygon.length >= 2 && !this.primMatchesPolygon()) {
+        pushChain(this.polygon, this.polygonClosed || this.polyChainClosed(this.polygon));
+      }
     } else {
       const chains = this.sketchPolys();
       for (let i = 0; i < chains.length; i++) pushChain(chains[i], this.chainShowsWrap(i, chains[i]));
       if (this.mode === "sketch" && this.stroking && this.strokePts.length) {
-        const prev = this.polygon.length ? this.polygon[this.polygon.length - 1] : null;
+        const prevClosed =
+          this.polygon.length >= 3 && (this.polygonClosed || this.polyChainClosed(this.polygon));
+        const prev = this.polygon.length && !prevClosed ? this.polygon[this.polygon.length - 1] : null;
         if (prev) pairs.push(this.planeToWorld(prev), this.planeToWorld(this.strokePts[0]));
         for (let i = 1; i < this.strokePts.length; i++) {
           pairs.push(this.planeToWorld(this.strokePts[i - 1]), this.planeToWorld(this.strokePts[i]));
@@ -5490,7 +5508,11 @@ export class Feudal3dEngine {
         this.pendingTap = { x: e.clientX, y: e.clientY };
       } else {
         const p = this.sketchPointAt(e);
-        if (p) this.primDrag = { ax: p.x, ay: p.y };
+        if (p) {
+          // 已有完成图元时先并入轮廓列表，再画下一个（避免覆盖）
+          this.stashPrimIntoPolys();
+          this.primDrag = { ax: p.x, ay: p.y };
+        }
       }
     } else {
       this.dragInfo = {
@@ -5936,16 +5958,21 @@ export class Feudal3dEngine {
     const pad = 4;
     if (this.prim) {
       if (this.prim.kind === "circle" || this.prim.kind === "hex" || this.prim.kind === "sprocket") {
-        return Math.hypot(p.x - this.prim.cx, p.y - this.prim.cy) <= this.prim.r + pad;
+        if (Math.hypot(p.x - this.prim.cx, p.y - this.prim.cy) <= this.prim.r + pad) return true;
+      } else if (
+        Math.abs(p.x - this.prim.cx) <= this.prim.w / 2 + pad &&
+        Math.abs(p.y - this.prim.cy) <= this.prim.h / 2 + pad
+      ) {
+        return true;
       }
-      return Math.abs(p.x - this.prim.cx) <= this.prim.w / 2 + pad && Math.abs(p.y - this.prim.cy) <= this.prim.h / 2 + pad;
     }
     if (this.polygon.length === 0 && this.extraPolys.length === 0) return false;
     const hitChains = this.sketchPolys();
     for (let i = 0; i < hitChains.length; i++) {
       const poly = hitChains[i];
       for (const v of poly) if (v.distanceTo(p) < pad) return true;
-      const edges = polyEdgeList(poly, this.chainShowsWrap(i, poly));
+      const wrap = this.prim ? this.polyChainClosed(poly) || this.forcedClosedAt(i) : this.chainShowsWrap(i, poly);
+      const edges = polyEdgeList(poly, wrap);
       for (const [a, b] of edges) {
         if (this.distToSeg(p, poly[a], poly[b]) < pad) return true;
       }
@@ -6211,10 +6238,25 @@ export class Feudal3dEngine {
   }
 
   private addSketchVertex(p: THREE.Vector2) {    // 点在起点附近且已有足够点 → 自动闭合，仍留在 2D 草图
+    // 上一轮廓已闭合：把点作为新轮廓的起点，旧轮廓保留在 extraPolys
+    if (this.polygon.length >= 3 && (this.polygonClosed || this.polyChainClosed(this.polygon))) {
+      if (p.distanceTo(this.polygon[0]) >= SNAP_CLOSE_DIST) {
+        this.extraPolys.push(this.polygon.map((q) => q.clone()));
+        this.extraClosed.push(true);
+        this.polygon = [p.clone()];
+        this.polygonClosed = false;
+        this.sketchLocked = false;
+        this.updateSketchObjects();
+        this.emit();
+        return;
+      }
+      return;
+    }
     if (this.polygon.length >= 3 && p.distanceTo(this.polygon[0]) < SNAP_CLOSE_DIST) {
       this.polygon.push(this.polygon[0].clone());
       this.updateSketchObjects();
       this.sketchLocked = true;
+      this.polygonClosed = true;
       this.msg("轮廓已闭合固定在 2D；再点「拉伸」");
       this.emit();
       return;
@@ -6249,9 +6291,27 @@ export class Feudal3dEngine {
       pts[pts.length - 1] = pts[0].clone();
     }
     const last = this.polygon[this.polygon.length - 1];
-    if (this.polygon.length > 0 && last && pts[0].distanceTo(last) < STROKE_JOIN_DIST) {
-      // 续画：接在已有轮廓后面
+    const prevClosed =
+      this.polygon.length >= 3 && (this.polygonClosed || this.polyChainClosed(this.polygon));
+    if (!prevClosed && this.polygon.length > 0 && last && pts[0].distanceTo(last) < STROKE_JOIN_DIST) {
+      // 续画：接在未闭合轮廓后面
       for (const p of pts.slice(1)) this.polygon.push(p);
+    } else if (prevClosed) {
+      // 上一轮廓已完成：新笔画追加为额外环，不覆盖
+      const closed =
+        pts.length >= 3 && pts[0].distanceTo(pts[pts.length - 1]) < SNAP_CLOSE_DIST;
+      this.extraPolys.push(pts);
+      this.extraClosed.push(closed);
+      if (closed) {
+        this.sketchLocked = true;
+        this.updateSketchObjects();
+        this.msg("轮廓已闭合固定在 2D；再点「拉伸」");
+        this.emit();
+        return;
+      }
+      this.updateSketchObjects();
+      this.emit();
+      return;
     } else {
       // 另起轮廓（覆盖之前未完成的点）
       this.polygon = pts;
@@ -6263,6 +6323,7 @@ export class Feudal3dEngine {
     ) {
       this.updateSketchObjects();
       this.sketchLocked = true;
+      this.polygonClosed = true;
       this.msg("轮廓已闭合固定在 2D；再点「拉伸」");
       this.emit();
       return;
@@ -6337,7 +6398,12 @@ export class Feudal3dEngine {
       hasSheetBase: this.sheetPart != null,
       hasSelection: this.selected !== null,
       selectedSurface:this.selected?.solid.surfaces?.get(this.selected.faceId)?.kind,
-      sketchPoints: this.contour.length,
+      sketchPoints: (() => {
+        const loops = this.sketchExtrudeLoops();
+        if (loops.length) return loops.reduce((n, l) => n + l.length, 0);
+        if (this.stroking) return this.strokePts.length;
+        return this.contour.length || this.sketchPolys().reduce((n, p) => n + p.length, 0);
+      })(),
       tool: this.tool,
       primKind: this.prim ? this.prim.kind : "none",
       depth: this.depth,
@@ -6362,6 +6428,38 @@ export class Feudal3dEngine {
       measureDistance: this.mode === "measure" ? this.measureDistanceOf() : null,
       moveMode: this.moveMode,
     });
+  }
+
+  /** 折线是否首尾闭合 */
+  private polyChainClosed(pts: THREE.Vector2[]): boolean {
+    return pts.length >= 3 && pts[0].distanceTo(pts[pts.length - 1]) < SNAP_CLOSE_DIST;
+  }
+
+  /** 编辑态下 polygon 常与 prim 同轮廓，避免重复计入 */
+  private primMatchesPolygon(): boolean {
+    if (!this.prim || this.polygon.length < 3) return false;
+    const a = primPoints(this.prim).map((p) => ({ x: p.x, y: p.y }));
+    const b = this.polygon.map((p) => ({ x: p.x, y: p.y }));
+    return samePointLoop(a, b);
+  }
+
+  /** 将当前完成的图元展开并入 polygon/extraPolys，便于继续画下一张 */
+  private stashPrimIntoPolys() {
+    if (!this.prim) return;
+    const outer = primPoints(this.prim).map((p) => p.clone());
+    const inner = primInnerPoints(this.prim)?.map((p) => p.clone()) ?? null;
+    this.prim = null;
+    if (!this.polygon.length) {
+      this.polygon = outer;
+      this.polygonClosed = true;
+    } else {
+      this.extraPolys.push(outer);
+      this.extraClosed.push(true);
+    }
+    if (inner && inner.length >= 3) {
+      this.extraPolys.push(inner);
+      this.extraClosed.push(true);
+    }
   }
 
   private sketchPolys(): THREE.Vector2[][] {
@@ -6399,6 +6497,22 @@ export class Feudal3dEngine {
       const list = [{ pts: primPoints(this.prim).map(toPt), closed: true, selected: true }];
       const inner = primInnerPoints(this.prim);
       if (inner) list.push({ pts: inner.map(toPt), closed: true, selected: true });
+      if (this.polygon.length >= 2 && !this.primMatchesPolygon()) {
+        list.push({
+          pts: this.polygon.map(toPt),
+          closed: this.polygonClosed || this.polyChainClosed(this.polygon),
+          selected: true,
+        });
+      }
+      for (let i = 0; i < this.extraPolys.length; i++) {
+        const pts = this.extraPolys[i];
+        if (pts.length < 2) continue;
+        list.push({
+          pts: pts.map(toPt),
+          closed: !!this.extraClosed[i] || this.polyChainClosed(pts),
+          selected: true,
+        });
+      }
       return list;
     }
     const chains = this.sketchPolys();
@@ -6448,6 +6562,14 @@ export class Feudal3dEngine {
       push(primPoints(this.prim));
       const inner = primInnerPoints(this.prim);
       if (inner) push(inner);
+      if (this.polygon.length >= 3 && !this.primMatchesPolygon()) {
+        if (this.polygonClosed || this.polyChainClosed(this.polygon)) push(this.polygon);
+      }
+      for (let i = 0; i < this.extraPolys.length; i++) {
+        const pts = this.extraPolys[i];
+        if (!pts.length) continue;
+        if (!!this.extraClosed[i] || this.polyChainClosed(pts)) push(pts);
+      }
     } else {
       const chains = this.sketchPolys();
       for (let i = 0; i < chains.length; i++) {
