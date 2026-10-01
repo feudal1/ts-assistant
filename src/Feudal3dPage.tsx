@@ -9,7 +9,7 @@ import {
   type CSSProperties,
 } from "react";
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
-import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
+import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, useFeudal3dGamepadRadial, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
@@ -682,6 +682,7 @@ export default function Feudal3dPage() {
   const [showLog, setShowLog] = useState(false);
   const [showDrawing, setShowDrawing] = useState(false);
   const sheetMode = st.workspace === "sheet";
+  const ltMenu = useFeudal3dGamepadRadial();
   useEffect(() => {
     setSketchXformOpen(false);
   }, [st.mode, st.sketchIntent]);
@@ -904,47 +905,84 @@ export default function Feudal3dPage() {
           {
             id: "del-lines",
             label: "删除所选线条",
+            group: "编辑",
             disabled: !st.sketchLineSelCount,
             run: () => eng()?.deleteSelectedSketchLines(),
           },
-          { id: "confirm-edit", label: "确认修改", run: () => eng()?.confirmSketchEdit() },
-          { id: "exit-sketch", label: "退出草图", run: () => eng()?.cancelSketch() },
+          { id: "mirror-lr", label: "镜像左右", group: "镜像", run: () => eng()?.mirrorSketch("vertical") },
+          { id: "mirror-ud", label: "镜像上下", group: "镜像", run: () => eng()?.mirrorSketch("horizontal") },
+          { id: "pattern-x", label: "阵列 X", group: "线性阵列", run: () => eng()?.patternSketchLinear("x", 3, 40) },
+          { id: "pattern-y", label: "阵列 Y", group: "线性阵列", run: () => eng()?.patternSketchLinear("y", 3, 40) },
+          { id: "ring-origin", label: "绕原点阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "origin") },
+          { id: "ring-center", label: "绕中心阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "center") },
+          { id: "confirm-edit", label: "确认修改", group: "完成", run: () => eng()?.confirmSketchEdit() },
+          { id: "exit-sketch", label: "退出草图", group: "编辑", run: () => eng()?.cancelSketch() },
         );
+        setFeudal3dGamepadMenuStatus(`已选 ${st.sketchSelCount} 点` + (st.sketchLineSelCount ? ` · ${st.sketchLineSelCount} 条线` : ""));
       } else {
         const tools: [Feudal3dTool, string][] = [
           ["free", "自由绘制"],
           ["rect", "矩形"],
           ["circle", "圆形"],
-          ["hex", "六角形"],
           ["sprocket", "链轮"],
+          ["hex", "六角形"],
         ];
         if (!sheetMode) tools.push(["tube", "方管"]);
         for (const [tool, label] of tools) {
           actions.push({
             id: `tool-${tool}`,
             label: st.tool === tool ? `· ${label}` : label,
+            group: "绘制",
             run: () => eng()?.setTool(tool),
           });
         }
         actions.push(
           {
+            id: "finish",
+            label: st.sketchLocked ? "已固定" : "完成轮廓",
+            group: "完成",
+            disabled: st.sketchLocked || st.sketchPoints < 3,
+            run: () => eng()?.finishSketch(),
+          },
+          {
             id: "extrude",
             label: sheetMode ? "基体法兰" : "拉伸",
+            group: "完成",
             disabled: st.sketchPoints < 3,
             run: () => eng()?.beginExtrudeFromSketch(),
           },
-          { id: "exit-sketch", label: "退出草图", run: () => eng()?.cancelSketch() },
+          { id: "clear", label: "清空重画", group: "编辑", run: () => eng()?.clearSketch() },
+          {
+            id: "del-lines",
+            label: "删除所选线条",
+            group: "编辑",
+            disabled: !st.sketchLineSelCount,
+            run: () => eng()?.deleteSelectedSketchLines(),
+          },
+          { id: "exit-sketch", label: "退出草图", group: "编辑", run: () => eng()?.cancelSketch() },
+          { id: "mirror-lr", label: "镜像左右", group: "镜像", run: () => eng()?.mirrorSketch("vertical") },
+          { id: "mirror-ud", label: "镜像上下", group: "镜像", run: () => eng()?.mirrorSketch("horizontal") },
+          { id: "pattern-x", label: "阵列 X", group: "线性阵列", run: () => eng()?.patternSketchLinear("x", 3, 40) },
+          { id: "pattern-y", label: "阵列 Y", group: "线性阵列", run: () => eng()?.patternSketchLinear("y", 3, 40) },
+          { id: "ring-origin", label: "绕原点阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "origin") },
+          { id: "ring-center", label: "绕中心阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "center") },
+        );
+        setFeudal3dGamepadMenuStatus(
+          st.tool === "free"
+            ? `轮廓顶点：${st.sketchPoints}${st.sketchPoints < 3 ? "（至少 3 个）" : ""}`
+            : "",
         );
       }
     } else {
       actions.push(
-        { id: "fit", label: "适应窗口", run: () => eng()?.fitView() },
-        { id: "proj", label: st.ortho ? "切换到透视" : "切换到正交", run: () => eng()?.setOrtho(!st.ortho) },
-        { id: "move", label: st.moveMode ? "退出移动" : "移动模式", run: () => eng()?.setMoveMode(!st.moveMode) },
+        { id: "fit", label: "适应窗口", group: "视图", run: () => eng()?.fitView() },
+        { id: "proj", label: st.ortho ? "切换到透视" : "切换到正交", group: "视图", run: () => eng()?.setOrtho(!st.ortho) },
+        { id: "move", label: st.moveMode ? "退出移动" : "移动模式", group: "视图", run: () => eng()?.setMoveMode(!st.moveMode) },
       );
       if (!nativePart) {
-        actions.push({ id: "tree", label: treeOpen ? "收起特征树" : "展开特征树", run: () => setTreeOpen((open) => !open) });
+        actions.push({ id: "tree", label: treeOpen ? "收起特征树" : "展开特征树", group: "视图", run: () => setTreeOpen((open) => !open) });
       }
+      setFeudal3dGamepadMenuStatus("");
     }
     return registerFeudal3dGamepadMenu("part", actions);
   }, [
@@ -957,7 +995,9 @@ export default function Feudal3dPage() {
     st.ortho,
     st.moveMode,
     st.sketchPoints,
+    st.sketchSelCount,
     st.sketchLineSelCount,
+    st.sketchLocked,
     treeOpen,
   ]);
 
@@ -1265,8 +1305,17 @@ export default function Feudal3dPage() {
         )}
       </div>
 
-      {/* 右侧：适应窗口 / 正交-透视 */}
+      {/* 右侧：菜单 / 适应窗口 / 正交-透视 */}
       <div style={toolbarStyle}>
+        <button
+          type="button"
+          style={toolBtnBase}
+          title="打开菜单栏（草图时为完整草图工具；手柄可用 LT）"
+          onClick={() => toggleFeudal3dGamepadLtMenu()}
+        >
+          <span style={{ fontSize: 16, fontWeight: 700, lineHeight: 1 }}>菜单</span>
+          <span style={toolBtnLabelStyle}>菜单</span>
+        </button>
         <button type="button" style={toolBtnBase} title="适应窗口" onClick={() => eng()?.fitView()}>
           <IconFit />
           <span style={toolBtnLabelStyle}>适应窗口</span>
@@ -1325,10 +1374,18 @@ export default function Feudal3dPage() {
         </div>
       ) : null}
 
-      {st.mode === "sketch" && st.sketchIntent === "edit" ? (
+      {st.mode === "sketch" && st.sketchIntent === "edit" && !ltMenu.open ? (
         <div style={sketchBarStackStyle}>
           <div style={sketchBarRowStyle}>
             <span style={{ fontWeight: 700 }}>修改草图</span>
+            <button
+              type="button"
+              style={miniPrimaryBtnStyle}
+              title="打开草图菜单栏（手柄可用 LT）"
+              onClick={() => toggleFeudal3dGamepadLtMenu()}
+            >
+              菜单
+            </button>
             <span style={{ fontSize: 12, color: "#6b7280" }}>已选 {st.sketchSelCount} 点{st.sketchLineSelCount ? ` · ${st.sketchLineSelCount} 条线` : ""} · 点选线条可删，拖框多选，拖顶点平移</span>
           </div>
           <div style={sketchBarRowStyle}>
@@ -1368,11 +1425,19 @@ export default function Feudal3dPage() {
         </div>
       ) : null}
 
-      {st.mode === "sketch" && st.sketchIntent !== "edit" ? (
+      {st.mode === "sketch" && st.sketchIntent !== "edit" && !ltMenu.open ? (
         <div style={sketchBarStackStyle}>
           {/* L1 绘制工具：始终可见 */}
           <div style={sketchBarRowStyle}>
             <span style={{ fontWeight: 700 }}>{st.sketchLocked ? "草图已固定（2D）" : "新建草图"}</span>
+            <button
+              type="button"
+              style={miniPrimaryBtnStyle}
+              title="打开草图菜单栏（手柄可用 LT）"
+              onClick={() => toggleFeudal3dGamepadLtMenu()}
+            >
+              菜单
+            </button>
             <span style={sketchBarSepStyle} />
             <div style={sketchBarGroupStyle} role="toolbar" aria-label="绘制工具">
               <span style={sketchBarGroupLabelStyle}>绘制</span>

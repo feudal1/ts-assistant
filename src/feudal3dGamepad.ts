@@ -1,5 +1,5 @@
 import { createElement, useEffect, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
 
 /** 标准手柄（Xbox / 多数蓝牙手柄）在一帧里的视角输入。摇杆已做死区，向上为正。 */
 export type Feudal3dGamepadSample = {
@@ -150,11 +150,13 @@ export function feudal3dGamepadTyping(): boolean {
 }
 
 export const FEUDAL3D_GAMEPAD_HINT =
-  "手柄：左摇杆旋转，右摇杆平移，LB/RB 缩放，长按 LT 选择圈，A 选中心，B 退出移动，Y 投影，Start 适应窗口，菜单键打开工具栏";
+  "手柄：左摇杆旋转，右摇杆平移，LB/RB 缩放，LT 打开草图菜单栏，A 选中心，B 关闭菜单/退出移动，Y 投影，Start 适应窗口，菜单键打开简表";
 
 export type Feudal3dGamepadMenuAction = {
   id: string;
   label: string;
+  /** 草图菜单栏分组，与底栏一致：绘制 / 完成 / 编辑 / 镜像 / 线性阵列 / 环形 */
+  group?: string;
   disabled?: boolean;
   run: () => void;
 };
@@ -162,17 +164,18 @@ export type Feudal3dGamepadMenuAction = {
 type MenuSnap = { open: boolean; index: number; actions: Feudal3dGamepadMenuAction[] };
 type RadialSnap = {
   open: boolean;
-  /** -1 = 摇杆居中，松开将取消 */
   index: number;
   angle: number;
   magnitude: number;
-  /** 长按进度 0–1（未打开时） */
   holdProgress: number;
   actions: Feudal3dGamepadMenuAction[];
+  /** 面板标题旁状态，如「轮廓顶点：3」 */
+  status: string;
 };
 
 let menuOwner: string | null = null;
 let menuActions: Feudal3dGamepadMenuAction[] = [];
+let menuStatus = "";
 let menuOpen = false;
 let menuIndex = 0;
 const menuListeners = new Set<() => void>();
@@ -183,10 +186,9 @@ let radialAngle = 0;
 let radialMagnitude = 0;
 let radialHoldProgress = 0;
 let ltDownAt: number | null = null;
-/** 本轮 LT 按住期间已用 B 取消，松开前不再确认 */
-let radialCancelled = false;
 /** A 确认或已处理后，松开 LT 前不再重新打开选择圈 */
 let radialIgnoreUntilLtUp = false;
+let stickNavWas = { up: false, down: false, left: false, right: false };
 const radialListeners = new Set<() => void>();
 
 function emitMenu() {
@@ -209,6 +211,7 @@ function radialSnap(): RadialSnap {
     magnitude: radialMagnitude,
     holdProgress: radialHoldProgress,
     actions: menuActions,
+    status: menuStatus,
   };
 }
 
@@ -219,16 +222,22 @@ function resetRadial(emit = true) {
   radialMagnitude = 0;
   radialHoldProgress = 0;
   ltDownAt = null;
-  radialCancelled = false;
+  stickNavWas = { up: false, down: false, left: false, right: false };
   if (emit) emitRadial();
 }
 
-/** 当前页面登记工具栏 / 选择圈操作。依赖变化时会重新登记，不会把已打开的菜单关掉。 */
+export function setFeudal3dGamepadMenuStatus(status: string) {
+  if (menuStatus === status) return;
+  menuStatus = status;
+  emitRadial();
+}
+
+/** 当前页面登记工具栏 / LT 草图菜单栏操作。依赖变化时会重新登记，不会把已打开的菜单关掉。 */
 export function registerFeudal3dGamepadMenu(owner: string, next: Feudal3dGamepadMenuAction[]): () => void {
   menuOwner = owner;
   menuActions = next;
   if (menuIndex >= menuActions.length) menuIndex = 0;
-  if (radialIndex >= menuActions.length) radialIndex = menuActions.length ? 0 : -1;
+  if (radialIndex >= menuActions.length) radialIndex = Math.max(0, menuActions.findIndex((a) => !a.disabled));
   emitMenu();
   emitRadial();
   let alive = true;
@@ -261,6 +270,35 @@ export function closeFeudal3dGamepadRadial() {
   resetRadial(true);
 }
 
+function openLtMenuPanel() {
+  radialOpen = true;
+  menuOpen = false;
+  radialHoldProgress = 1;
+  radialIndex = Math.max(0, menuActions.findIndex((a) => !a.disabled));
+  if (radialIndex >= menuActions.length) radialIndex = 0;
+  emitMenu();
+  emitRadial();
+}
+
+/** 触摸/鼠标：打开与 LT 相同的草图菜单栏（不依赖手柄）。 */
+export function openFeudal3dGamepadLtMenu() {
+  openLtMenuPanel();
+}
+
+/** 触摸/鼠标或 LT：切换草图菜单栏。 */
+export function toggleFeudal3dGamepadLtMenu() {
+  if (radialOpen) {
+    resetRadial(true);
+    return false;
+  }
+  openLtMenuPanel();
+  return true;
+}
+
+export function feudal3dGamepadLtMenuOpen(): boolean {
+  return radialOpen;
+}
+
 function stepMenu(dir: 1 | -1) {
   if (!menuActions.length) return;
   for (let n = 0; n < menuActions.length; n++) {
@@ -284,92 +322,91 @@ export function feudal3dRadialSectorFromStick(lookX: number, lookY: number, coun
   return { index, angle, magnitude };
 }
 
-function updateRadialFromStick(pad: Feudal3dGamepadSample) {
-  const { index, angle, magnitude } = feudal3dRadialSectorFromStick(pad.lookX, pad.lookY, menuActions.length);
-  radialAngle = angle;
-  radialMagnitude = magnitude;
-  radialIndex = index;
+
+
+function stepLtMenu(dir: 1 | -1) {
+  if (!menuActions.length) return;
+  for (let n = 0; n < menuActions.length; n++) {
+    radialIndex = (radialIndex + dir + menuActions.length) % menuActions.length;
+    if (!menuActions[radialIndex]?.disabled) return;
+  }
 }
 
-function confirmRadialSelection() {
+function runLtMenuSelection(closeAfter: boolean) {
   const action = radialIndex >= 0 ? menuActions[radialIndex] : null;
-  resetRadial(true);
   if (action && !action.disabled) action.run();
+  if (closeAfter) resetRadial(true);
+  else emitRadial();
 }
 
 /**
- * 菜单键列表 + 长按 LT 选择圈。
- * 打开任一 UI 时吃掉这一帧，避免摇杆和视角叠在一起。返回 true 表示调用方应跳过视角操作。
- * @param nowMs 可注入时间戳，便于测试长按阈值
+ * 菜单键简表 + LT 草图菜单栏。
+ * 打开任一 UI 时吃掉这一帧。返回 true 表示调用方应跳过视角操作。
+ * @param nowMs 可注入时间戳（兼容旧测试；LT 现为边沿切换，不再依赖长按）
  */
 export function handleFeudal3dGamepadMenu(pad: Feudal3dGamepadSample, nowMs = typeof performance !== "undefined" ? performance.now() : Date.now()): boolean {
+  void nowMs;
   if (!pad.connected) {
     closeFeudal3dGamepadMenu();
     closeFeudal3dGamepadRadial();
     radialIgnoreUntilLtUp = false;
+    ltDownAt = null;
     return false;
   }
 
   const ltHeld = pad.lt >= LT_PRESS;
+  const ltEdge = ltHeld && ltDownAt == null;
 
-  // —— LT 选择圈 ——
-  if (ltHeld) {
+  // —— LT：切换草图菜单栏（与屏幕「菜单」按钮同一面板）——
+  if (ltEdge) {
+    ltDownAt = nowMs;
     if (radialIgnoreUntilLtUp) {
-      return radialOpen || menuOpen;
-    }
-    if (ltDownAt == null) {
-      ltDownAt = nowMs;
-      radialCancelled = false;
-      radialHoldProgress = 0;
-      emitRadial();
-    }
-    const held = Math.max(0, nowMs - ltDownAt);
-    radialHoldProgress = Math.min(1, held / FEUDAL3D_LT_RADIAL_HOLD_MS);
-
-    if (!radialOpen && held >= FEUDAL3D_LT_RADIAL_HOLD_MS) {
-      radialOpen = true;
-      menuOpen = false;
-      emitMenu();
-      updateRadialFromStick(pad);
-      emitRadial();
-    }
-
-    if (radialOpen) {
-      if (!radialCancelled) updateRadialFromStick(pad);
-      if (pad.cancel) {
-        radialCancelled = true;
-        radialIndex = -1;
-      }
-      // A：与松开 LT 一样确认当前扇区
-      if (pad.confirm && !radialCancelled) {
-        confirmRadialSelection();
-        radialIgnoreUntilLtUp = true;
-        return true;
-      }
-      emitRadial();
       return true;
     }
-
-    // 蓄力阶段也吞掉本帧，避免 LT 半按住时视角跟着晃
-    emitRadial();
+    toggleFeudal3dGamepadLtMenu();
     return true;
-  } else if (ltDownAt != null || radialOpen || radialIgnoreUntilLtUp) {
-    // 松开 LT
-    if (radialOpen && !radialCancelled && !radialIgnoreUntilLtUp) {
-      confirmRadialSelection();
-    } else {
-      resetRadial(true);
-    }
+  }
+  if (!ltHeld) {
+    ltDownAt = null;
     radialIgnoreUntilLtUp = false;
+  } else if (radialIgnoreUntilLtUp) {
+    return radialOpen || menuOpen;
+  }
+
+  if (radialOpen) {
+    if (pad.up) stepLtMenu(-1);
+    if (pad.down) stepLtMenu(1);
+    const su = pad.lookY > 0.55;
+    const sd = pad.lookY < -0.55;
+    const sr = pad.lookX > 0.55;
+    const sl = pad.lookX < -0.55;
+    if (su && !stickNavWas.up) stepLtMenu(-1);
+    if (sd && !stickNavWas.down) stepLtMenu(1);
+    if (sr && !stickNavWas.right) stepLtMenu(1);
+    if (sl && !stickNavWas.left) stepLtMenu(-1);
+    stickNavWas = { up: su, down: sd, left: sl, right: sr };
+    if (pad.cancel) {
+      resetRadial(true);
+      radialIgnoreUntilLtUp = ltHeld;
+      return true;
+    }
+    if (pad.confirm) {
+      const action = menuActions[radialIndex];
+      const leaveOpen = !!(action && (action.group === "绘制" || action.id.startsWith("tool-")));
+      runLtMenuSelection(!leaveOpen);
+      if (!leaveOpen) radialIgnoreUntilLtUp = ltHeld;
+      return true;
+    }
+    if (pad.menu) {
+      resetRadial(true);
+      return true;
+    }
+    emitRadial();
     return true;
   }
 
-  // —— 菜单键列表 ——
+  // —— 菜单键简表 ——
   if (pad.menu) {
-    if (radialOpen) {
-      closeFeudal3dGamepadRadial();
-      return true;
-    }
     menuOpen = !menuOpen;
     if (menuOpen) {
       menuIndex = Math.max(0, menuActions.findIndex((action) => !action.disabled));
@@ -472,165 +509,134 @@ export function Feudal3dGamepadMenuOverlay() {
   );
 }
 
-const radialWrapStyle: CSSProperties = {
+const ltPanelStyle: CSSProperties = {
   position: "absolute",
   left: "50%",
-  top: "50%",
-  transform: "translate(-50%, -50%)",
-  zIndex: 41,
-  width: 280,
-  height: 280,
-  pointerEvents: "none",
+  bottom: 14,
+  transform: "translateX(-50%)",
+  zIndex: 42,
+  maxWidth: "min(96%, 920px)",
+  width: "max-content",
+  minWidth: 280,
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "stretch",
+  gap: 8,
+  background: "rgba(255,255,255,0.97)",
+  border: "1px solid #d9dfe8",
+  borderRadius: 12,
+  padding: "10px 14px",
+  boxShadow: "0 8px 28px rgba(31,41,55,0.18)",
+  color: "#303133",
+  pointerEvents: "auto",
 };
 
-function polar(cx: number, cy: number, r: number, angle: number) {
-  return { x: cx + Math.sin(angle) * r, y: cy - Math.cos(angle) * r };
-}
+const ltRowStyle: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: 8,
+  justifyContent: "center",
+};
 
-function sectorPath(cx: number, cy: number, r0: number, r1: number, a0: number, a1: number): string {
-  const p0 = polar(cx, cy, r1, a0);
-  const p1 = polar(cx, cy, r1, a1);
-  const p2 = polar(cx, cy, r0, a1);
-  const p3 = polar(cx, cy, r0, a0);
-  const large = a1 - a0 > Math.PI ? 1 : 0;
-  return [
-    `M ${p0.x} ${p0.y}`,
-    `A ${r1} ${r1} 0 ${large} 1 ${p1.x} ${p1.y}`,
-    `L ${p2.x} ${p2.y}`,
-    `A ${r0} ${r0} 0 ${large} 0 ${p3.x} ${p3.y}`,
-    "Z",
-  ].join(" ");
-}
+const ltGroupStyle: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: 6,
+};
 
-/** 长按 LT 后的游戏风选择圈：左摇杆选扇区，松开 LT（或 A）确认，B / 居中松开取消。 */
+const ltGroupLabelStyle: CSSProperties = {
+  fontSize: 11,
+  fontWeight: 700,
+  color: "#6b7280",
+  whiteSpace: "nowrap",
+};
+
+const ltChipStyle = (selected: boolean, disabled?: boolean): CSSProperties => ({
+  padding: "7px 12px",
+  borderRadius: 8,
+  border: selected ? "1px solid #2563eb" : "1px solid #c9d2de",
+  background: selected ? "#2563eb" : "#fff",
+  color: selected ? "#fff" : "#303133",
+  font: "inherit",
+  fontSize: 13,
+  fontWeight: selected ? 700 : 500,
+  cursor: disabled ? "default" : "pointer",
+  opacity: disabled ? 0.4 : 1,
+  boxShadow: selected ? "0 0 0 2px #93c5fd" : "none",
+});
+
+/** LT / 屏幕「菜单」按钮打开的草图菜单栏（布局对齐底栏：绘制·完成·编辑·镜像·阵列）。 */
 export function Feudal3dGamepadRadialOverlay() {
   const radial = useFeudal3dGamepadRadial();
-  if (!radial.open && radial.holdProgress < 0.15) return null;
+  if (!radial.open) return null;
 
-  const n = radial.actions.length;
-  const size = 280;
-  const cx = size / 2;
-  const cy = size / 2;
-  const rOuter = 118;
-  const rInner = 42;
-  const children: ReactNode[] = [];
-
-  if (!radial.open) {
-    // 长按蓄力环
-    const sweep = radial.holdProgress * Math.PI * 2;
-    const start = -Math.PI / 2;
-    const end = start + sweep;
-    const p0 = { x: cx + Math.cos(start) * 28, y: cy + Math.sin(start) * 28 };
-    const p1 = { x: cx + Math.cos(end) * 28, y: cy + Math.sin(end) * 28 };
-    const large = sweep > Math.PI ? 1 : 0;
-    children.push(
-      createElement(
-        "svg",
-        { key: "hold", width: size, height: size, viewBox: `0 0 ${size} ${size}`, "aria-hidden": true },
-        createElement("circle", { cx, cy, r: 28, fill: "none", stroke: "#0f172a88", strokeWidth: 6 }),
-        radial.holdProgress > 0.02
-          ? createElement("path", {
-              d: `M ${p0.x} ${p0.y} A 28 28 0 ${large} 1 ${p1.x} ${p1.y}`,
-              fill: "none",
-              stroke: "#60a5fa",
-              strokeWidth: 6,
-              strokeLinecap: "round",
-            })
-          : null,
-        createElement(
-          "text",
-          { x: cx, y: cy + 4, textAnchor: "middle", fill: "#e2e8f0", fontSize: 11, fontFamily: "sans-serif" },
-          "LT",
-        ),
-      ),
-    );
-    return createElement("div", { role: "status", style: radialWrapStyle }, ...children);
-  }
-
-  const tau = Math.PI * 2;
-  const sweep = n > 0 ? tau / n : tau;
-  for (let i = 0; i < n; i++) {
-    const action = radial.actions[i]!;
-    const a0 = i * sweep - sweep / 2;
-    const a1 = a0 + sweep;
-    const selected = i === radial.index;
-    children.push(
-      createElement("path", {
-        key: `seg-${action.id}`,
-        d: sectorPath(cx, cy, rInner, rOuter, a0, a1),
-        fill: selected ? (action.disabled ? "#334155cc" : "#2563ebcc") : "#0f172acc",
-        stroke: selected ? "#93c5fd" : "#1e293b",
-        strokeWidth: selected ? 2.5 : 1,
-        opacity: action.disabled ? 0.45 : 1,
-      }),
-    );
-    const mid = (a0 + a1) / 2;
-    const labelR = (rInner + rOuter) / 2;
-    const lp = polar(cx, cy, labelR, mid);
-    const label = action.label.length > 6 ? `${action.label.slice(0, 5)}…` : action.label;
-    children.push(
-      createElement(
-        "text",
-        {
-          key: `lab-${action.id}`,
-          x: lp.x,
-          y: lp.y + 4,
-          textAnchor: "middle",
-          fill: selected ? "#f8fafc" : "#cbd5e1",
-          fontSize: 12,
-          fontWeight: selected ? 700 : 500,
-          fontFamily: "sans-serif",
-        },
-        label,
-      ),
-    );
-  }
-
-  // 中心提示
-  children.push(createElement("circle", { key: "hub", cx, cy, r: rInner - 2, fill: "#020617ee", stroke: "#334155", strokeWidth: 1 }));
-  const hubLine =
-    radial.index < 0
-      ? "松开取消"
-      : radial.actions[radial.index]?.disabled
-        ? "不可用"
-        : "松开确认";
-  children.push(
-    createElement(
-      "text",
-      { key: "hub-t", x: cx, y: cy - 4, textAnchor: "middle", fill: "#93c5fd", fontSize: 11, fontFamily: "sans-serif" },
-      "选择圈",
-    ),
-  );
-  children.push(
-    createElement(
-      "text",
-      { key: "hub-s", x: cx, y: cy + 12, textAnchor: "middle", fill: "#e2e8f0", fontSize: 12, fontFamily: "sans-serif", fontWeight: 600 },
-      hubLine,
-    ),
-  );
-
-  // 瞄准指示
-  if (radial.magnitude >= RADIAL_STICK_DEAD) {
-    const tip = polar(cx, cy, rOuter - 8, radial.angle);
-    children.push(
-      createElement("line", {
-        key: "aim",
-        x1: cx,
-        y1: cy,
-        x2: tip.x,
-        y2: tip.y,
-        stroke: "#fbbf24",
-        strokeWidth: 2,
-        strokeLinecap: "round",
-        opacity: 0.85,
-      }),
-    );
-  }
+  const groups: { name: string; items: { action: Feudal3dGamepadMenuAction; index: number }[] }[] = [];
+  radial.actions.forEach((action, index) => {
+    const name = action.group || "菜单";
+    const last = groups[groups.length - 1];
+    if (!last || last.name !== name) groups.push({ name, items: [{ action, index }] });
+    else last.items.push({ action, index });
+  });
 
   return createElement(
     "div",
-    { role: "menu", "aria-label": "手柄选择圈", style: radialWrapStyle },
-    createElement("svg", { width: size, height: size, viewBox: `0 0 ${size} ${size}` }, ...children),
+    { role: "menu", "aria-label": "草图菜单栏", style: ltPanelStyle },
+    createElement(
+      "div",
+      { style: { ...ltRowStyle, justifyContent: "space-between" } },
+      createElement(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 14 } },
+        createElement("span", null, "草图菜单栏"),
+        radial.status
+          ? createElement("span", { style: { fontSize: 12, fontWeight: 500, color: "#6b7280" } }, radial.status)
+          : null,
+      ),
+      createElement(
+        "div",
+        { style: { fontSize: 11, color: "#6b7280" } },
+        "十字键/摇杆选择 · A 确认 · B/LT 关闭",
+      ),
+    ),
+    ...groups.map((group) =>
+      createElement(
+        "div",
+        { key: group.name, style: ltRowStyle },
+        createElement(
+          "div",
+          { style: ltGroupStyle, role: "group", "aria-label": group.name },
+          createElement("span", { style: ltGroupLabelStyle }, group.name),
+          ...group.items.map(({ action, index }) =>
+            createElement(
+              "button",
+              {
+                key: action.id,
+                type: "button",
+                role: "menuitem",
+                disabled: !!action.disabled,
+                style: ltChipStyle(index === radial.index, action.disabled),
+                onClick: () => {
+                  if (action.disabled) return;
+                  action.run();
+                  const leaveOpen = action.group === "绘制" || action.id.startsWith("tool-");
+                  if (!leaveOpen) closeFeudal3dGamepadRadial();
+                  else {
+                    radialIndex = index;
+                    emitRadial();
+                  }
+                },
+              },
+              action.label,
+            ),
+          ),
+        ),
+      ),
+    ),
+    radial.actions.length === 0
+      ? createElement("div", { style: { fontSize: 13, color: "#6b7280", textAlign: "center" } }, "当前没有可执行的菜单操作")
+      : null,
   );
 }
 

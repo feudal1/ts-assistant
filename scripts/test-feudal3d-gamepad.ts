@@ -1,11 +1,12 @@
 import {
-  FEUDAL3D_LT_RADIAL_HOLD_MS,
-  feudal3dRadialSectorFromStick,
+  feudal3dGamepadLtMenuOpen,
   handleFeudal3dGamepadMenu,
+  openFeudal3dGamepadLtMenu,
   registerFeudal3dGamepadMenu,
   resetFeudal3dGamepadUiForTests,
   sampleFeudal3dGamepad,
   shapeStick,
+  toggleFeudal3dGamepadLtMenu,
 } from "../src/feudal3dGamepad";
 
 function assert(cond: unknown, msg: string) {
@@ -69,8 +70,8 @@ assert(!menuRelease.menu, "menu key release");
 
 let ran = "";
 const release = registerFeudal3dGamepadMenu("test", [
-  { id: "fit", label: "适应窗口", run: () => { ran = "fit"; } },
-  { id: "move", label: "移动模式", run: () => { ran = "move"; } },
+  { id: "fit", label: "适应窗口", group: "视图", run: () => { ran = "fit"; } },
+  { id: "move", label: "移动模式", group: "视图", run: () => { ran = "move"; } },
 ]);
 assert(!handleFeudal3dGamepadMenu(menuRelease), "closed menu does not consume");
 assert(handleFeudal3dGamepadMenu(menuPress), "opening menu consumes the frame");
@@ -81,66 +82,66 @@ assert(handleFeudal3dGamepadMenu(confirm) && ran === "move", `A runs the highlig
 assert(!handleFeudal3dGamepadMenu(menuRelease), "menu closes after confirm");
 release();
 
-// —— LT 选择圈 ——
+// —— LT 草图菜单栏（边沿切换，非武器圈）——
 resetFeudal3dGamepadUiForTests();
 ran = "";
-const releaseRadial = registerFeudal3dGamepadMenu("radial", [
-  { id: "free", label: "自由绘制", run: () => { ran = "free"; } },
-  { id: "rect", label: "矩形", run: () => { ran = "rect"; } },
-  { id: "circle", label: "圆形", run: () => { ran = "circle"; } },
-  { id: "exit", label: "退出草图", run: () => { ran = "exit"; } },
+const releaseLt = registerFeudal3dGamepadMenu("lt", [
+  { id: "tool-free", label: "自由绘制", group: "绘制", run: () => { ran = "free"; } },
+  { id: "tool-rect", label: "矩形", group: "绘制", run: () => { ran = "rect"; } },
+  { id: "finish", label: "完成轮廓", group: "完成", run: () => { ran = "finish"; } },
+  { id: "extrude", label: "拉伸", group: "完成", run: () => { ran = "extrude"; } },
+  { id: "exit-sketch", label: "退出草图", group: "编辑", run: () => { ran = "exit"; } },
 ]);
 
-const upSector = feudal3dRadialSectorFromStick(0, 1, 4);
-assert(upSector.index === 0, `stick up picks sector 0, got ${upSector.index}`);
-const rightSector = feudal3dRadialSectorFromStick(1, 0, 4);
-assert(rightSector.index === 1, `stick right picks sector 1, got ${rightSector.index}`);
-const centerSector = feudal3dRadialSectorFromStick(0.1, 0.1, 4);
-assert(centerSector.index === -1, "stick in deadzone picks none");
+assert(!feudal3dGamepadLtMenuOpen(), "lt menu starts closed");
+assert(toggleFeudal3dGamepadLtMenu() === true, "touch/mouse toggle opens");
+assert(feudal3dGamepadLtMenuOpen(), "openFeudal3d via toggle");
+assert(toggleFeudal3dGamepadLtMenu() === false, "toggle closes");
+assert(!feudal3dGamepadLtMenuOpen(), "closed after toggle");
+
+openFeudal3dGamepadLtMenu();
+assert(feudal3dGamepadLtMenuOpen(), "openFeudal3dGamepadLtMenu");
 
 const ltPrev = new Array<boolean>(16).fill(false);
+resetFeudal3dGamepadUiForTests();
+registerFeudal3dGamepadMenu("lt2", [
+  { id: "tool-free", label: "自由绘制", group: "绘制", run: () => { ran = "free"; } },
+  { id: "tool-rect", label: "矩形", group: "绘制", run: () => { ran = "rect"; } },
+  { id: "extrude", label: "拉伸", group: "完成", run: () => { ran = "extrude"; } },
+]);
+ran = "";
 const ltDown = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [], { 6: 1 })], ltPrev);
-assert(ltDown.lt === 1, "LT down sample");
-assert(handleFeudal3dGamepadMenu(ltDown, 0), "LT press starts hold");
-assert(!handleFeudal3dGamepadMenu(ltDown, 100) || true, "still holding under threshold");
-// Under threshold release → cancel, no run
-const ltUpEarly = sampleFeudal3dGamepad([pad([0, 0, 0, 0])], ltPrev);
-assert(handleFeudal3dGamepadMenu(ltUpEarly, 150), "early LT release consumes");
-assert(ran === "", "short LT does not confirm an action");
+assert(handleFeudal3dGamepadMenu(ltDown, 0), "LT edge opens panel");
+assert(feudal3dGamepadLtMenuOpen(), "LT opens sketch menu panel");
+const ltHold = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [], { 6: 1 })], ltPrev);
+assert(handleFeudal3dGamepadMenu(ltHold, 100), "LT held keeps panel, consumes");
+assert(feudal3dGamepadLtMenuOpen(), "still open while LT held");
+const ltUp = sampleFeudal3dGamepad([pad([0, 0, 0, 0])], ltPrev);
+assert(handleFeudal3dGamepadMenu(ltUp, 200), "LT release while open still consumes");
+assert(feudal3dGamepadLtMenuOpen(), "release LT does not auto-close panel");
 
-// Hold past threshold with stick toward sector 1 (right)
-const ltPrev2 = new Array<boolean>(16).fill(false);
-const ltHold = sampleFeudal3dGamepad([pad([1, 0, 0, 0], [], { 6: 1 })], ltPrev2);
-assert(handleFeudal3dGamepadMenu(ltHold, 1000), "LT hold frame");
-assert(handleFeudal3dGamepadMenu(ltHold, 1000 + FEUDAL3D_LT_RADIAL_HOLD_MS + 20), "LT opens radial after hold");
-const ltConfirm = sampleFeudal3dGamepad([pad([1, 0, 0, 0])], ltPrev2);
-assert(handleFeudal3dGamepadMenu(ltConfirm, 1000 + FEUDAL3D_LT_RADIAL_HOLD_MS + 40), "LT release confirms");
-assert(ran === "rect", `release with stick right should run rect, got ${ran}`);
+const dpadDown = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 13: true }))], ltPrev);
+handleFeudal3dGamepadMenu(dpadDown, 300);
+const aConfirm = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [true])], ltPrev);
+handleFeudal3dGamepadMenu(aConfirm, 310);
+assert(ran === "rect", `dpad+A selects rect tool, got ${ran}`);
+assert(feudal3dGamepadLtMenuOpen(), "tool pick leaves panel open");
 
-// Cancel: open then release stick center
-ran = "";
-const ltPrev3 = new Array<boolean>(16).fill(false);
-const ltOpen = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [], { 6: 1 })], ltPrev3);
-handleFeudal3dGamepadMenu(ltOpen, 2000);
-handleFeudal3dGamepadMenu(ltOpen, 2000 + FEUDAL3D_LT_RADIAL_HOLD_MS + 10);
-const ltCancel = sampleFeudal3dGamepad([pad([0, 0, 0, 0])], ltPrev3);
-handleFeudal3dGamepadMenu(ltCancel, 2000 + FEUDAL3D_LT_RADIAL_HOLD_MS + 30);
-assert(ran === "", "release with stick center cancels");
+const dpadDown2 = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 13: true }))], ltPrev);
+handleFeudal3dGamepadMenu(dpadDown2, 320);
+const aExtrude = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [true])], ltPrev);
+handleFeudal3dGamepadMenu(aExtrude, 330);
+assert(ran === "extrude", `A on 拉伸 runs extrude, got ${ran}`);
+assert(!feudal3dGamepadLtMenuOpen(), "non-tool action closes panel");
 
-// B cancels while open
-ran = "";
-const ltPrev4 = new Array<boolean>(16).fill(false);
-const ltOpen2 = sampleFeudal3dGamepad([pad([0, -1, 0, 0], [], { 6: 1 })], ltPrev4);
-handleFeudal3dGamepadMenu(ltOpen2, 3000);
-handleFeudal3dGamepadMenu(ltOpen2, 3000 + FEUDAL3D_LT_RADIAL_HOLD_MS + 10);
-const bPrev = ltPrev4.slice();
-const ltB = sampleFeudal3dGamepad([pad([0, -1, 0, 0], Object.assign([], { 1: true }), { 6: 1 })], bPrev);
-assert(handleFeudal3dGamepadMenu(ltB, 3000 + FEUDAL3D_LT_RADIAL_HOLD_MS + 20), "B while radial open");
-const ltAfterB = sampleFeudal3dGamepad([pad([0, -1, 0, 0])], bPrev);
-handleFeudal3dGamepadMenu(ltAfterB, 3000 + FEUDAL3D_LT_RADIAL_HOLD_MS + 40);
-assert(ran === "", "B cancel then release does not run");
+// B closes
+openFeudal3dGamepadLtMenu();
+const bPrev = new Array<boolean>(16).fill(false);
+const bPress = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 1: true }))], bPrev);
+handleFeudal3dGamepadMenu(bPress, 400);
+assert(!feudal3dGamepadLtMenuOpen(), "B closes LT menu");
 
-releaseRadial();
+releaseLt();
 resetFeudal3dGamepadUiForTests();
 
 console.log("feudal3d gamepad ok");
