@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   supervisorCaptureNow,
+  supervisorSetAnnounce,
   supervisorSnapshotUrl,
   supervisorStart,
   supervisorStatus,
@@ -114,6 +115,20 @@ export default function SupervisorAgentPage() {
     }
   }, [refresh]);
 
+  // 播报开关：乐观更新 + 落到 chat-proxy（存 settings.json），失败时刷新回滚并提示
+  const setAnnounce = useCallback(
+    async (next: { subtitle?: boolean; voice?: boolean }) => {
+      setStatus((s) => (s ? { ...s, announce: { ...s.announce, ...next } } : s));
+      try {
+        await supervisorSetAnnounce(next);
+      } catch (e) {
+        setHint(`保存播报设置失败：${e instanceof Error ? e.message : String(e)}`);
+      }
+      await refresh();
+    },
+    [refresh],
+  );
+
   const running = status?.running ?? false;
   const busy = status?.busy ?? false;
   const nextAt = status?.nextCaptureAt ?? 0;
@@ -164,6 +179,9 @@ export default function SupervisorAgentPage() {
               抓屏）截成一张缩放 JPEG，发给视觉模型分析「用户此刻在干什么」，结论与截图存到
               C:\my_data\supervisor_agent\（历史 JSONL + 最近约 12 小时的截图）。
               模型固定 grok-4.7 @ rab（rabbitapi.online），配置从 ZCode 供应商配置运行时读取。
+              每轮结论默认推桌面字幕条（金黄歌词样式，可拖动，双击关闭）并用语音朗读（与
+              Kira 同款 say 链路）；字幕在语音念完（无语音则按字数估时）后自动隐藏，期间
+              Kira 若推了新字幕不会被误关。工具栏「字幕/语音」可单独关，设置重启保留。
               截图定时器挂在 chat-proxy 进程里：重启 chat-proxy / 关闭应用后自动回到「未启动」，
               不会自行恢复运行。「立即截一轮」不依赖监督开关，可随时手动测一张。
               grok 思考内容不流式，单轮分析花一两分钟属正常。
@@ -216,6 +234,32 @@ export default function SupervisorAgentPage() {
               onChange={(e) => setShowEvents(e.target.checked)}
             />
             事件日志
+          </label>
+          <label
+            className="toolbar-muted"
+            style={{ display: "flex", gap: 6, alignItems: "center" }}
+            title="每轮分析结论推送到桌面字幕条（与 Kira 回复共用同一条字幕）"
+          >
+            <input
+              type="checkbox"
+              disabled={!status}
+              checked={status?.announce?.subtitle ?? true}
+              onChange={(e) => void setAnnounce({ subtitle: e.target.checked })}
+            />
+            字幕
+          </label>
+          <label
+            className="toolbar-muted"
+            style={{ display: "flex", gap: 6, alignItems: "center" }}
+            title="每轮分析结论用语音朗读（game_buddy.say：gsv 优先、edge 兜底）"
+          >
+            <input
+              type="checkbox"
+              disabled={!status}
+              checked={status?.announce?.voice ?? true}
+              onChange={(e) => void setAnnounce({ voice: e.target.checked })}
+            />
+            语音
           </label>
         </div>
       </header>

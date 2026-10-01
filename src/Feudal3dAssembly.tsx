@@ -1992,7 +1992,7 @@ function AssemblyGamepad({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, 
   onSelect: (id: string) => void;
   onPickFace?: (face: MateFacePick | null, componentId: string) => void;
 }) {
-  const { camera, gl, scene, controls, size } = useThree();
+  const { camera, scene, controls, size } = useThree();
   const propsRef = useRef({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace });
   propsRef.current = { moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace };
   const raycaster = useRef(new THREE.Raycaster());
@@ -2041,7 +2041,7 @@ function AssemblyGamepad({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, 
     });
     if (!hit) return;
     const componentId = String(hit.object.userData.componentId || "");
-    if (props.pickFaces) props.onPickFace?.(facePickFromHit({ object: hit.object, faceIndex: hit.faceIndex }), componentId);
+    if (props.pickFaces) props.onPickFace?.(facePickFromHit({ object: hit.object, faceIndex: hit.faceIndex ?? undefined }), componentId);
     else if (componentId) props.onSelect(componentId);
   });
   return null;

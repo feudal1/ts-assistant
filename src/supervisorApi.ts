@@ -5,6 +5,9 @@
 
 export type SupervisorEvent = { ts: number; level: "info" | "error"; msg: string };
 
+/** 分析结论播报开关（桌面字幕 / 语音朗读） */
+export type SupervisorAnnounce = { subtitle: boolean; voice: boolean };
+
 export type SupervisorHistoryEntry = {
   ts: number;
   durationMs: number;
@@ -28,6 +31,7 @@ export type SupervisorStatus = {
   candidates: { model: string; source: string; baseUrl: string }[];
   lastError: string;
   lastEntry: SupervisorHistoryEntry | null;
+  announce: SupervisorAnnounce;
   events: SupervisorEvent[];
   history: SupervisorHistoryEntry[];
   dataDir: string;
@@ -71,4 +75,10 @@ export async function supervisorCaptureNow(): Promise<{
   entry?: SupervisorHistoryEntry;
 }> {
   return supervisorPost("capture-now");
+}
+
+export async function supervisorSetAnnounce(
+  next: Partial<SupervisorAnnounce>,
+): Promise<{ success: boolean; announce: SupervisorAnnounce }> {
+  return supervisorPost("announce", next);
 }
