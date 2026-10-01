@@ -155,3 +155,59 @@ export const miniDangerBtnStyle: CSSProperties = {
   borderColor: "#dc2626",
   color: "#dc2626",
 };
+
+/** 草图底栏：纵向分层（绘制 / 完成 / 次要操作） */
+export const sketchBarStackStyle: CSSProperties = {
+  position: "absolute",
+  left: "50%",
+  bottom: 14,
+  transform: "translateX(-50%)",
+  maxWidth: "min(96%, 920px)",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "stretch",
+  gap: 8,
+  background: "rgba(255,255,255,0.95)",
+  border: "1px solid #d9dfe8",
+  borderRadius: 12,
+  padding: "10px 14px",
+  boxShadow: "0 2px 12px rgba(31,41,55,0.12)",
+  fontSize: 13,
+  zIndex: 5,
+};
+export const sketchBarRowStyle: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: 8,
+  justifyContent: "center",
+};
+export const sketchBarGroupStyle: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: 6,
+};
+export const sketchBarGroupLabelStyle: CSSProperties = {
+  fontSize: 11,
+  fontWeight: 700,
+  color: "#6b7280",
+  whiteSpace: "nowrap",
+};
+export const sketchBarSepStyle: CSSProperties = {
+  width: 1,
+  alignSelf: "stretch",
+  minHeight: 22,
+  background: "#e5eaf1",
+  flexShrink: 0,
+};
+export const sketchBarPanelStyle: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: 6,
+  alignItems: "center",
+  padding: "8px 10px",
+  borderRadius: 8,
+  background: "#f8fafc",
+  border: "1px solid #e5eaf1",
+};

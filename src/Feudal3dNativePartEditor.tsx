@@ -98,20 +98,26 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
       {engineMessage&&<div style={msgStyle}>{engineMessage}</div>}
       <div role="status" style={{fontSize:12,color:"#6b7280",marginTop:4}}>{message}</div>
       <div style={{display:"flex",gap:6,marginTop:8}}><button style={miniBtnStyle} disabled={blocked||!history.current.undo.length} onClick={()=>travel("undo")}>撤销</button><button style={miniBtnStyle} disabled={blocked||!history.current.redo.length} onClick={()=>travel("redo")}>重做</button><button style={miniBtnStyle} disabled={busy||(mode!=="select"&&mode!=="measure")} onClick={()=>mode==="measure"?engine.exitMeasure():engine.enterMeasure()}>{mode==="measure"?"完成测量":"测量"}</button><button style={moveMode?miniPrimaryBtnStyle:miniBtnStyle} disabled={busy||mode!=="select"} title={moveMode?"按住零件拖动，视角不变；再点或 Esc 退出":"移动模式：按住零件拖动平移，不切换视角"} onClick={()=>engine.setMoveMode(!moveMode)}>{moveMode?"退出移动":"移动零件"}</button><button style={miniBtnStyle} onClick={()=>engine.fitView()}>适应窗口</button></div>
-      {(mode==="sketch"||mode==="extrude")&&<div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:8}}>
-        {([["free","自由"],["rect","矩形"],["circle","圆形"],["sprocket","链轮"],["hex","六角"],["tube","方管"]] as [Feudal3dTool,string][]).map(([id,label])=>(
-          <button key={id} type="button" style={tool===id?miniPrimaryBtnStyle:miniBtnStyle} onClick={()=>engine.setTool(id)}>{label}</button>
-        ))}
-        {tool==="sprocket"?<span style={{display:"flex",alignItems:"center",gap:4,fontSize:12}}>齿数
-          <button type="button" style={miniBtnStyle} onClick={()=>engine.setSprocketTeeth(sprocketTeeth-1)}>−</button>
-          <span>{sprocketTeeth}</span>
-          <button type="button" style={miniBtnStyle} onClick={()=>engine.setSprocketTeeth(sprocketTeeth+1)}>＋</button>
-        </span>:null}
-        <button type="button" style={miniBtnStyle} title="以轮廓中心的竖直线左右镜像" onClick={()=>engine.mirrorSketch("vertical")}>左右镜像</button>
-        <button type="button" style={miniBtnStyle} title="以轮廓中心的水平线上下镜像" onClick={()=>engine.mirrorSketch("horizontal")}>上下镜像</button>
-        <button type="button" style={miniBtnStyle} title="沿草图 X 方向阵列 3 个，间距 40 mm" onClick={()=>engine.patternSketchLinear("x",3,40)}>X 阵列×3</button>
-        <button type="button" style={miniBtnStyle} title="绕草图原点环形阵列 4 个" onClick={()=>engine.patternSketchCircular(4,"origin")}>环形×4</button>
-      </div>}
+      {(mode==="sketch"||mode==="extrude")&&<>
+        <div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:8,alignItems:"center"}} role="toolbar" aria-label="绘制工具">
+          <span style={{fontSize:11,fontWeight:700,color:"#6b7280"}}>绘制</span>
+          {([["free","自由"],["rect","矩形"],["circle","圆形"],["sprocket","链轮"],["hex","六角"],["tube","方管"]] as [Feudal3dTool,string][]).map(([id,label])=>(
+            <button key={id} type="button" style={tool===id?miniPrimaryBtnStyle:miniBtnStyle} onClick={()=>engine.setTool(id)}>{label}</button>
+          ))}
+          {tool==="sprocket"?<span style={{display:"flex",alignItems:"center",gap:4,fontSize:12}}>齿数
+            <button type="button" style={miniBtnStyle} onClick={()=>engine.setSprocketTeeth(sprocketTeeth-1)}>−</button>
+            <span>{sprocketTeeth}</span>
+            <button type="button" style={miniBtnStyle} onClick={()=>engine.setSprocketTeeth(sprocketTeeth+1)}>＋</button>
+          </span>:null}
+        </div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:6,alignItems:"center"}} role="group" aria-label="变换">
+          <span style={{fontSize:11,fontWeight:700,color:"#6b7280"}}>变换</span>
+          <button type="button" style={miniBtnStyle} title="以轮廓中心的竖直线左右镜像" onClick={()=>engine.mirrorSketch("vertical")}>左右镜像</button>
+          <button type="button" style={miniBtnStyle} title="以轮廓中心的水平线上下镜像" onClick={()=>engine.mirrorSketch("horizontal")}>上下镜像</button>
+          <button type="button" style={miniBtnStyle} title="沿草图 X 方向阵列 3 个，间距 40 mm" onClick={()=>engine.patternSketchLinear("x",3,40)}>X 阵列×3</button>
+          <button type="button" style={miniBtnStyle} title="绕草图原点环形阵列 4 个" onClick={()=>engine.patternSketchCircular(4,"origin")}>环形×4</button>
+        </div>
+      </>}
       {busy&&<button style={miniBtnStyle} onClick={()=>client.current.dispose()}>取消计算</button>}
     </div>
     {treeOpen?<div style={treePanelStyle}>
