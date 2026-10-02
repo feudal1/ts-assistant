@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { loadCustomStocks, loadHoldings, saveCustomStocks, saveHoldings } from "./stocks";
 import type { ChartPeriod, KLine, StockHolding, StockInfo } from "./types";
 import { aggregateKLines, calcMacd, calcKdj } from "./calc";
+import { analyzeAnalysis2, recentAnalysis2Signals } from "./analysis2";
 import { getElectronApi } from "../electronApi";
 import { fetchStockDailyInBrowser } from "./quote";
 import KLineChart from "./KLineChart";
@@ -107,6 +108,18 @@ export default function StockPage() {
     : "";
   const macd = useMemo(() => calcMacd(klines), [klines]);
   const kdj = useMemo(() => calcKdj(klines), [klines]);
+  // 信号一律用日线指标，与当前图周期无关
+  const dailyMacd = useMemo(() => calcMacd(daily), [daily]);
+  const dailyKdj = useMemo(() => calcKdj(daily), [daily]);
+  const analysis2Signals = useMemo(
+    () => analyzeAnalysis2(dailyMacd, dailyKdj),
+    [dailyMacd, dailyKdj],
+  );
+  const analysis2Recent = useMemo(
+    () => recentAnalysis2Signals(analysis2Signals, 12),
+    [analysis2Signals],
+  );
+  const analysis2Latest = analysis2Recent[0];
   const latest = klines[klines.length - 1];
   const prev = klines[klines.length - 2];
   const change = latest && prev ? latest.close - prev.close : 0;
@@ -456,6 +469,47 @@ export default function StockPage() {
           <KLineChart klines={klines} macd={macd} kdj={kdj} visibleCount={shown} />
         )}
       </section>
+      <section className="stock-analysis2" aria-label="股票分析2">
+        <div className="stock-analysis2-head">
+          <h3>股票分析2</h3>
+          <span className="stock-analysis2-note">基于日K（与上方日/周/月图周期无关）</span>
+        </div>
+        {!selectedCode ? (
+          <p className="stock-analysis2-empty">添加股票后显示买卖信号。</p>
+        ) : loading && daily.length === 0 ? (
+          <p className="stock-analysis2-empty">正在计算信号…</p>
+        ) : loadError && daily.length === 0 ? (
+          <p className="stock-analysis2-empty">行情不可用，无法分析。</p>
+        ) : analysis2Latest ? (
+          <>
+            <div className="stock-analysis2-latest">
+              <span className="label">最新结论</span>
+              <span className={`stock-analysis2-side ${analysis2Latest.side}`}>
+                {analysis2Latest.side === "buy" ? "买入" : "卖出"}
+              </span>
+              <span className="stock-analysis2-rule">{analysis2Latest.ruleLabel}</span>
+              <span className="stock-analysis2-date">{analysis2Latest.date}</span>
+              <span className="stock-analysis2-detail">{analysis2Latest.detail}</span>
+            </div>
+            <ul className="stock-analysis2-list">
+              {analysis2Recent.map((s) => (
+                <li key={`${s.date}-${s.rule}`} className="stock-analysis2-item">
+                  <span className={`stock-analysis2-side ${s.side}`}>
+                    {s.side === "buy" ? "买" : "卖"}
+                  </span>
+                  <span className="date">{s.date}</span>
+                  <span className="rule">{s.ruleLabel}</span>
+                  <span className="detail">{s.detail}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="stock-analysis2-empty">
+            日线已加载（{daily.length} 根），暂无符合规则的信号。
+          </p>
+        )}
+      </section>
       <footer className="stock-footer">
         <p>
           MACD：<strong>DIF</strong>（快线，EMA12-EMA26）·{" "}
@@ -465,6 +519,9 @@ export default function StockPage() {
         <p>
           KDJ：<strong>K</strong>（RSV的3日EMA）·{" "}
           <strong>D</strong>（K的3日EMA）· <strong>J</strong>（3K-2D）
+        </p>
+        <p>
+          分析2：KDJ金叉/死叉 · KDJ探底回升（K连跌后拐头且K或J&lt;20）· KDJ跌破75 · MACD DIF/柱上穿零轴
         </p>
       </footer>
     </div>

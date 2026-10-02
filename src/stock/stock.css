@@ -306,3 +306,108 @@
 .stock-footer p {
   margin: 2px 0;
 }
+
+/* 股票分析2 */
+.stock-analysis2 {
+  background: #252525;
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.stock-analysis2-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 14px;
+  margin-bottom: 8px;
+}
+.stock-analysis2-head h3 {
+  margin: 0;
+  font-size: 13px;
+  color: #fff;
+  font-weight: 600;
+}
+.stock-analysis2-note {
+  font-size: 11px;
+  color: #888;
+}
+.stock-analysis2-latest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  background: #1e1e1e;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.stock-analysis2-latest .label {
+  color: #999;
+  font-size: 11px;
+}
+.stock-analysis2-side {
+  font-weight: 700;
+  font-size: 13px;
+}
+.stock-analysis2-side.buy {
+  color: #ef5350;
+}
+.stock-analysis2-side.sell {
+  color: #26c6da;
+}
+.stock-analysis2-rule {
+  color: #ddd;
+}
+.stock-analysis2-date {
+  color: #9ecbff;
+  font-variant-numeric: tabular-nums;
+}
+.stock-analysis2-detail {
+  color: #aaa;
+  font-size: 11px;
+}
+.stock-analysis2-empty {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #888;
+}
+.stock-analysis2-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.stock-analysis2-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  font-size: 12px;
+  color: #ccc;
+}
+.stock-analysis2-item:hover {
+  background: #1e1e1e;
+}
+.stock-analysis2-item .date {
+  color: #9ecbff;
+  font-variant-numeric: tabular-nums;
+  min-width: 5.5em;
+}
+.stock-analysis2-item .rule {
+  color: #ddd;
+  min-width: 8em;
+}
+.stock-analysis2-item .detail {
+  color: #888;
+  font-size: 11px;
+  flex: 1;
+  min-width: 12em;
+}
