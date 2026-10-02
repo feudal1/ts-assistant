@@ -71,6 +71,9 @@ const initialState: Feudal3dState = {
   measureCount: 0,
   measureDistance: null,
   moveMode: false,
+  moveSnapHasBase: false,
+  moveSnapActive: false,
+  moveSnapLabel: "",
 };
 
 const pageStyle: CSSProperties = {
@@ -632,6 +635,11 @@ function IconOrtho() {
 
 function modeHint(st: Feudal3dState): string {
   if (st.moveMode) return "移动模式：按住零件拖动平移，视角保持不变；空白处拖动平移视图，滚轮缩放；Esc 退出";
+  if (st.mode === "sketch" && st.tool === "move") {
+    if (st.moveSnapActive) return `移动：吸附到${st.moveSnapLabel || "目标点"}（紫点=原点，粉点=参考点，绿点=当前吸附）`;
+    if (st.moveSnapHasBase) return "移动：拖参考点到目标；靠近原点或其它顶点会吸附；Esc 取消参考点；手柄准星+A 确认";
+    return "移动：先点参考顶点，再拖到目标；原点(0,0)始终可吸附；手柄准星+A 选点";
+  }
   if (st.mode === "baseFlange") return "基体法兰：板厚即钣金厚度，确认后生成薄板";
   if (st.mode === "edgeFlange") {
     return st.edgeFilletPicked
@@ -1039,10 +1047,15 @@ export default function Feudal3dPage() {
             `轮廓顶点：${st.sketchPoints}${st.sketchPoints < 3 ? "（至少 3 个）" : ""}`,
           );
         } else if (st.tool === "move") {
+          const snapBit = st.moveSnapActive
+            ? ` · 吸附${st.moveSnapLabel || "中"}`
+            : st.moveSnapHasBase
+              ? " · 拖到目标（原点可吸）"
+              : " · 先点参考点";
           setFeudal3dGamepadMenuStatus(
-            st.sketchLineSelCount || st.sketchSelCount
+            (st.sketchLineSelCount || st.sketchSelCount
               ? `移动 · 已选 ${st.sketchSelCount} 点` + (st.sketchLineSelCount ? ` · ${st.sketchLineSelCount} 条线` : "")
-              : "移动 · 点选或框选后拖动",
+              : "移动") + snapBit,
           );
         } else if (st.tool === "tube") {
           setFeudal3dGamepadMenuStatus(`${toolName} · 壁厚 ${Math.round(st.tubeWall * 10) / 10}`);
@@ -1076,6 +1089,9 @@ export default function Feudal3dPage() {
     st.sketchPoints,
     st.sketchSelCount,
     st.sketchLineSelCount,
+    st.moveSnapHasBase,
+    st.moveSnapActive,
+    st.moveSnapLabel,
     st.sketchLocked,
     st.tubeWall,
     st.sprocketTeeth,
