@@ -116,6 +116,39 @@ const swPathInputStyle: CSSProperties = {
   color: "#303133",
 };
 
+/** 「更多」下拉底样式；实际 top/left 用 fixed 避开页面 overflow:hidden 裁切 */
+const topMoreMenuStyle: CSSProperties = {
+  position: "fixed",
+  zIndex: 1200,
+  display: "flex",
+  flexDirection: "column",
+  gap: 4,
+  minWidth: 176,
+  width: "max-content",
+  maxWidth: "min(240px, calc(100vw - 24px))",
+  padding: 8,
+  background: "#fff",
+  border: "1px solid #d9dfe8",
+  borderRadius: 10,
+  boxShadow: "0 8px 24px rgba(31,41,55,0.14)",
+  boxSizing: "border-box",
+  overflow: "visible",
+};
+const topMoreItemStyle: CSSProperties = {
+  ...miniBtnStyle,
+  display: "block",
+  width: "100%",
+  boxSizing: "border-box",
+  textAlign: "left",
+};
+const topMoreItemPrimaryStyle: CSSProperties = {
+  ...miniPrimaryBtnStyle,
+  display: "block",
+  width: "100%",
+  boxSizing: "border-box",
+  textAlign: "left",
+};
+
 
 
 
@@ -727,6 +760,7 @@ export default function Feudal3dPage() {
   const [hintOpen, setHintOpen] = useState(false);
   /** 顶栏低频入口：复刻SW/装配/最近/工程图/截图/日志 */
   const [topMoreOpen, setTopMoreOpen] = useState(false);
+  const [topMorePos, setTopMorePos] = useState<{ top: number; left: number } | null>(null);
   const topMoreRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [nameCopied, setNameCopied] = useState(false);
@@ -746,7 +780,24 @@ export default function Feudal3dPage() {
     setHintOpen(false);
   }, [st.mode, st.sketchIntent, st.tool]);
   useEffect(() => {
-    if (!topMoreOpen) return;
+    if (!topMoreOpen) {
+      setTopMorePos(null);
+      return;
+    }
+    const place = () => {
+      const el = topMoreRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const menuWidth = 176;
+      const pad = 8;
+      let left = rect.left;
+      if (left + menuWidth > window.innerWidth - pad) {
+        left = Math.max(pad, rect.right - menuWidth);
+      }
+      if (left < pad) left = pad;
+      setTopMorePos({ top: rect.bottom + 4, left });
+    };
+    place();
     let armed = false;
     const arm = window.setTimeout(() => { armed = true; }, 120);
     const onDoc = (event: PointerEvent) => {
@@ -757,10 +808,14 @@ export default function Feudal3dPage() {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setTopMoreOpen(false);
     };
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
     document.addEventListener("pointerdown", onDoc);
     window.addEventListener("keydown", onKey);
     return () => {
       window.clearTimeout(arm);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
       document.removeEventListener("pointerdown", onDoc);
       window.removeEventListener("keydown", onKey);
     };
@@ -1182,8 +1237,8 @@ export default function Feudal3dPage() {
       {!nativePart&&<>
       {/* 左上：状态提示 + 特征树 */}
       <div style={hintChipStyle}>
-        <div style={{ ...cardStyle, maxWidth: "min(420px, calc(100vw - 24px))" }}>
-          <div style={{ ...titleStyle, flexWrap: "wrap" }}>
+        <div style={{ ...cardStyle, maxWidth: "min(420px, calc(100vw - 24px))", overflow: "visible" }}>
+          <div style={{ ...titleStyle, flexWrap: "wrap", overflow: "visible" }}>
             Feudal3D
             <button type="button" style={sheetMode ? miniPrimaryBtnStyle : miniBtnStyle} title="钣金：基体法兰 + 边线折弯" onClick={() => {
               if (sheetMode) return;
@@ -1220,58 +1275,42 @@ export default function Feudal3dPage() {
               </span>
             ) : null}
             <span style={{ flex: 1 }} />
-            <button
-              type="button"
-              style={hintOpen ? miniPrimaryBtnStyle : miniBtnStyle}
-              title={hintOpen ? "收起操作说明" : "展开操作说明"}
-              onClick={() => setHintOpen((v) => !v)}
-            >
-              {hintOpen ? "说明▴" : "说明"}
-            </button>
-            <div ref={topMoreRef} style={{ position: "relative", display: "inline-flex" }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexShrink: 0, marginLeft: "auto" }}>
               <button
                 type="button"
-                style={topMoreOpen ? miniPrimaryBtnStyle : miniBtnStyle}
-                title="更多：复刻SW / 装配 / 最近项目 / 工程图 / 框选截图 / 日志"
-                aria-haspopup="menu"
-                aria-expanded={topMoreOpen}
-                onClick={() => setTopMoreOpen((v) => !v)}
+                style={hintOpen ? miniPrimaryBtnStyle : miniBtnStyle}
+                title={hintOpen ? "收起操作说明" : "展开操作说明"}
+                onClick={() => setHintOpen((v) => !v)}
               >
-                更多{topMoreOpen ? "▴" : "▾"}
+                {hintOpen ? "说明▴" : "说明"}
               </button>
-              {topMoreOpen ? (
-                <div
-                  role="menu"
-                  style={{
-                    position: "absolute",
-                    top: "100%",
-                    right: 0,
-                    marginTop: 4,
-                    zIndex: 20,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                    minWidth: 168,
-                    padding: 8,
-                    background: "#fff",
-                    border: "1px solid #d9dfe8",
-                    borderRadius: 10,
-                    boxShadow: "0 8px 24px rgba(31,41,55,0.14)",
-                  }}
+              <div ref={topMoreRef} style={{ position: "relative", display: "inline-flex", flexShrink: 0, overflow: "visible" }}>
+                <button
+                  type="button"
+                  style={topMoreOpen ? miniPrimaryBtnStyle : miniBtnStyle}
+                  title="更多：复刻SW / 装配 / 最近项目 / 工程图 / 框选截图 / 日志"
+                  aria-haspopup="menu"
+                  aria-expanded={topMoreOpen}
+                  onClick={() => setTopMoreOpen((v) => !v)}
                 >
-                  <button type="button" style={{ ...miniPrimaryBtnStyle, width: "100%", textAlign: "left" }} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SW</button>
-                  <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
-                  <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
-                  <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG" onClick={() => { setTopMoreOpen(false); setShowDrawing(true); }}>工程图</button>
-                  <div style={{ display: "flex" }} onClick={() => setTopMoreOpen(false)}>
-                    <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} />
+                  更多{topMoreOpen ? "▴" : "▾"}
+                </button>
+                {topMoreOpen && topMorePos ? (
+                  <div role="menu" style={{ ...topMoreMenuStyle, top: topMorePos.top, left: topMorePos.left }}>
+                    <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SW</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG" onClick={() => { setTopMoreOpen(false); setShowDrawing(true); }}>工程图</button>
+                    <div style={{ display: "grid", width: "100%" }} onClick={() => setTopMoreOpen(false)}>
+                      <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} buttonStyle={topMoreItemStyle} />
+                    </div>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title="建模操作与生成到 SolidWorks 的结果日志" onClick={() => { setTopMoreOpen(false); setShowLog(true); }}>日志{logRecords.length > 0 ? ` ${logRecords.length}` : ""}</button>
+                    {st.partName ? (
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title={`复制当前零件名：${st.partName}`} onClick={() => void copyPartName()}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>
+                    ) : null}
                   </div>
-                  <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} title="建模操作与生成到 SolidWorks 的结果日志" onClick={() => { setTopMoreOpen(false); setShowLog(true); }}>日志{logRecords.length > 0 ? ` ${logRecords.length}` : ""}</button>
-                  {st.partName ? (
-                    <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} title={`复制当前零件名：${st.partName}`} onClick={() => void copyPartName()}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>
-                  ) : null}
-                </div>
-              ) : null}
+                ) : null}
+              </div>
             </div>
           </div>
           {hintOpen ? <div style={{ marginTop: 4, color: "#4b5563" }}>{modeHint(st)}</div> : null}

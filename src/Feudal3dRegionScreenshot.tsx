@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { capturePageScreenshot } from "./agentPageApi";
 import { pickScreenshotRegionNames } from "./feudal3dScreenshotPicker";
 import { miniBtnStyle, miniPrimaryBtnStyle } from "./feudal3dPanelStyles";
@@ -31,7 +31,7 @@ function drawFeudal3dWatermark(ctx: CanvasRenderingContext2D, width: number, hei
   ctx.restore();
 }
 
-export default function Feudal3dRegionScreenshot({ partName }: { partName?: string } = {}) {
+export default function Feudal3dRegionScreenshot({ partName, buttonStyle }: { partName?: string; buttonStyle?: CSSProperties } = {}) {
   const [phase, setPhase] = useState<"idle" | "select" | "edit">("idle");
   const [start, setStart] = useState<Point | null>(null);
   const [end, setEnd] = useState<Point | null>(null);
@@ -278,7 +278,7 @@ export default function Feudal3dRegionScreenshot({ partName }: { partName?: stri
   }
 
   return <>
-    <button type="button" style={miniBtnStyle} onClick={() => { setMessage(""); setPhase("select"); }}>{partName ? "截图+标记" : "框选截图"}</button>
+    <button type="button" style={{ ...miniBtnStyle, ...buttonStyle }} onClick={() => { setMessage(""); setPhase("select"); }}>{partName ? "截图+标记" : "框选截图"}</button>
     {phase === "select" ? <div
       role="presentation"
       onPointerDown={onSelectDown}
