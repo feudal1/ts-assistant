@@ -718,8 +718,16 @@ export default function Feudal3dPage() {
   const engineRef = useRef<Feudal3dEngine | null>(null);
   const [st, setSt] = useState<Feudal3dState>(initialState);
   const [sketchXform, setSketchXform] = useState<SketchXformKind | null>(null);
-  const [treeOpen, setTreeOpen] = useState(true);
+  /** 特征树默认收起，减少左侧常驻按钮 */
+  const [treeOpen, setTreeOpen] = useState(false);
   const [treeTab, setTreeTab] = useState<"tree" | "code">("tree");
+  /** 创建面板默认收起，点「创建」才展开草图/倒圆角/测量等 */
+  const [createOpen, setCreateOpen] = useState(false);
+  /** 长说明默认隐藏，只在点「说明」时展开 */
+  const [hintOpen, setHintOpen] = useState(false);
+  /** 顶栏低频入口：复刻SW/装配/最近/工程图/截图/日志 */
+  const [topMoreOpen, setTopMoreOpen] = useState(false);
+  const topMoreRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [nameCopied, setNameCopied] = useState(false);
   const [swBusy, setSwBusy] = useState(false);
@@ -733,6 +741,30 @@ export default function Feudal3dPage() {
   useEffect(() => {
     setSketchXform(null);
   }, [st.mode, st.sketchIntent]);
+  useEffect(() => {
+    // 进草图时收起长说明，避免挡画面；引擎短消息仍显示
+    setHintOpen(false);
+  }, [st.mode, st.sketchIntent, st.tool]);
+  useEffect(() => {
+    if (!topMoreOpen) return;
+    let armed = false;
+    const arm = window.setTimeout(() => { armed = true; }, 120);
+    const onDoc = (event: PointerEvent) => {
+      if (!armed) return;
+      if (topMoreRef.current && event.target instanceof Node && topMoreRef.current.contains(event.target)) return;
+      setTopMoreOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTopMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(arm);
+      document.removeEventListener("pointerdown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [topMoreOpen]);
   const logRecords = useSyncExternalStore(subscribeFeudal3dLog, getFeudal3dLog);
 
   const hydratedRef = useRef(false);
@@ -1150,8 +1182,8 @@ export default function Feudal3dPage() {
       {!nativePart&&<>
       {/* 左上：状态提示 + 特征树 */}
       <div style={hintChipStyle}>
-        <div style={cardStyle}>
-          <div style={titleStyle}>
+        <div style={{ ...cardStyle, maxWidth: "min(420px, calc(100vw - 24px))" }}>
+          <div style={{ ...titleStyle, flexWrap: "wrap" }}>
             Feudal3D
             <button type="button" style={sheetMode ? miniPrimaryBtnStyle : miniBtnStyle} title="钣金：基体法兰 + 边线折弯" onClick={() => {
               if (sheetMode) return;
@@ -1163,9 +1195,6 @@ export default function Feudal3dPage() {
               if (st.hasSheetBase && !window.confirm("返回实体会清空当前钣金件，继续？")) return;
               eng()?.setWorkspace("solid");
             }}>实体</button>
-            <button type="button" style={miniPrimaryBtnStyle} onClick={() => { setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SolidWorks 模型</button>
-            <button type="button" style={miniBtnStyle} onClick={() => { setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
-            <button type="button" style={miniBtnStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
             <span style={modeBadgeStyle(st.mode)}>
               {st.mode === "select"
                 ? (sheetMode ? "钣金" : "选择面")
@@ -1185,41 +1214,67 @@ export default function Feudal3dPage() {
             {st.partName ? (
               <span
                 title={`当前零件：${st.partName}`}
-                style={{ fontWeight: 400, color: "#6b7280", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                style={{ fontWeight: 400, color: "#6b7280", maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
               >
                 📄 {st.partName}
               </span>
             ) : null}
             <span style={{ flex: 1 }} />
-            {st.partName ? (
+            <button
+              type="button"
+              style={hintOpen ? miniPrimaryBtnStyle : miniBtnStyle}
+              title={hintOpen ? "收起操作说明" : "展开操作说明"}
+              onClick={() => setHintOpen((v) => !v)}
+            >
+              {hintOpen ? "说明▴" : "说明"}
+            </button>
+            <div ref={topMoreRef} style={{ position: "relative", display: "inline-flex" }}>
               <button
                 type="button"
-                style={miniBtnStyle}
-                title={`复制当前零件名：${st.partName}`}
-                onClick={() => void copyPartName()}
+                style={topMoreOpen ? miniPrimaryBtnStyle : miniBtnStyle}
+                title="更多：复刻SW / 装配 / 最近项目 / 工程图 / 框选截图 / 日志"
+                aria-haspopup="menu"
+                aria-expanded={topMoreOpen}
+                onClick={() => setTopMoreOpen((v) => !v)}
               >
-                {nameCopied ? "已复制 ✓" : "复制零件名"}
+                更多{topMoreOpen ? "▴" : "▾"}
               </button>
-            ) : null}
-            <button
-              type="button"
-              style={miniBtnStyle}
-              title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG"
-              onClick={() => setShowDrawing(true)}
-            >
-              工程图
-            </button>
-            <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} />
-            <button
-              type="button"
-              style={miniBtnStyle}
-              title="建模操作与生成到 SolidWorks 的结果日志"
-              onClick={() => setShowLog(true)}
-            >
-              日志{logRecords.length > 0 ? ` ${logRecords.length}` : ""}
-            </button>
+              {topMoreOpen ? (
+                <div
+                  role="menu"
+                  style={{
+                    position: "absolute",
+                    top: "100%",
+                    right: 0,
+                    marginTop: 4,
+                    zIndex: 20,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                    minWidth: 168,
+                    padding: 8,
+                    background: "#fff",
+                    border: "1px solid #d9dfe8",
+                    borderRadius: 10,
+                    boxShadow: "0 8px 24px rgba(31,41,55,0.14)",
+                  }}
+                >
+                  <button type="button" style={{ ...miniPrimaryBtnStyle, width: "100%", textAlign: "left" }} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SW</button>
+                  <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
+                  <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
+                  <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG" onClick={() => { setTopMoreOpen(false); setShowDrawing(true); }}>工程图</button>
+                  <div style={{ display: "flex" }} onClick={() => setTopMoreOpen(false)}>
+                    <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} />
+                  </div>
+                  <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} title="建模操作与生成到 SolidWorks 的结果日志" onClick={() => { setTopMoreOpen(false); setShowLog(true); }}>日志{logRecords.length > 0 ? ` ${logRecords.length}` : ""}</button>
+                  {st.partName ? (
+                    <button type="button" style={{ ...miniBtnStyle, width: "100%", textAlign: "left" }} title={`复制当前零件名：${st.partName}`} onClick={() => void copyPartName()}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
-          <div style={{ marginTop: 4, color: "#4b5563" }}>{modeHint(st)}</div>
+          {hintOpen ? <div style={{ marginTop: 4, color: "#4b5563" }}>{modeHint(st)}</div> : null}
           {st.message ? <div style={msgStyle}>{st.message}</div> : null}
           {st.mode === "select" ? (
             <>
@@ -1285,23 +1340,32 @@ export default function Feudal3dPage() {
         </div>
 
         {st.mode === "select" || st.mode === "sketch" ? (
-          <div style={treePanelStyle}>
-            <div style={treeTabRowStyle}>
-              <span style={{ fontWeight: 700, fontSize: 13 }}>创建</span>
+          createOpen ? (
+            <div style={{ ...treePanelStyle, width: "auto", minWidth: 200, maxHeight: "none" }}>
+              <div style={treeTabRowStyle}>
+                <span style={{ fontWeight: 700, fontSize: 13 }}>创建</span>
+                <span style={{ flex: 1 }} />
+                <button type="button" style={{ ...treeTabBtnStyle(false), fontSize: 11 }} title="收起创建" onClick={() => setCreateOpen(false)}>收起</button>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                <button type="button" style={miniPrimaryBtnStyle} title="在所选面或上视基准面上新建草图" onClick={() => eng()?.beginCreateSketch()}>草图</button>
+                {sheetMode ? (
+                  <>
+                    <button type="button" style={st.hasSheetBase ? miniPrimaryBtnStyle : miniBtnStyle} title="在钣金边上创建边线法兰" disabled={!st.hasSheetBase || st.sheetFlat} onClick={() => eng()?.enterEdgeFlange()}>钣金法兰</button>
+                    <button type="button" style={st.hasSheetBase ? miniPrimaryBtnStyle : miniBtnStyle} title="先选法兰或切除，或点此后再点选对象" disabled={!st.hasSheetBase} onClick={() => eng()?.beginCreatePattern()}>线性阵列</button>
+                  </>
+                ) : (
+                  <button type="button" style={miniBtnStyle} title="点选侧边倒圆角" disabled={!st.hasSelection} onClick={() => eng()?.enterEdgeFillet()}>倒圆角</button>
+                )}
+                <button type="button" style={miniBtnStyle} title="点选两个平面，测量垂直距离" disabled={st.mode !== "select"} onClick={() => eng()?.enterMeasure()}>测量</button>
+              </div>
             </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          ) : (
+            <div style={{ pointerEvents: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
               <button type="button" style={miniPrimaryBtnStyle} title="在所选面或上视基准面上新建草图" onClick={() => eng()?.beginCreateSketch()}>草图</button>
-              {sheetMode ? (
-                <>
-                  <button type="button" style={st.hasSheetBase ? miniPrimaryBtnStyle : miniBtnStyle} title="在钣金边上创建边线法兰" disabled={!st.hasSheetBase || st.sheetFlat} onClick={() => eng()?.enterEdgeFlange()}>钣金法兰</button>
-                  <button type="button" style={st.hasSheetBase ? miniPrimaryBtnStyle : miniBtnStyle} title="先选法兰或切除，或点此后再点选对象" disabled={!st.hasSheetBase} onClick={() => eng()?.beginCreatePattern()}>线性阵列</button>
-                </>
-              ) : (
-                <button type="button" style={miniBtnStyle} title="点选侧边倒圆角" disabled={!st.hasSelection} onClick={() => eng()?.enterEdgeFillet()}>倒圆角</button>
-              )}
-              <button type="button" style={miniBtnStyle} title="点选两个平面，测量垂直距离" disabled={st.mode !== "select"} onClick={() => eng()?.enterMeasure()}>测量</button>
+              <button type="button" style={miniBtnStyle} title="展开创建（倒圆角/测量/钣金法兰等）" onClick={() => setCreateOpen(true)}>创建▾</button>
             </div>
-          </div>
+          )
         ) : null}
 
         {treeOpen ? (

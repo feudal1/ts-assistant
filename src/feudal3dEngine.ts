@@ -5866,11 +5866,16 @@ export class Feudal3dEngine {
         if (this.moveDrag) {
           const drag = this.moveDrag;
           const moved = Math.hypot(drag.applied.x, drag.applied.y) > 1e-6;
+          const snapped = drag.snapped;
           const label = drag.snapLabel;
           this.moveDrag = null;
           this.sketchTap = null;
-          if (moved && label) this.msg(`移动：已吸附到${label}`);
-          else if (moved) this.msg("移动：已平移；可再拖或重选参考点");
+          if (snapped) {
+            // 吸附成功：结束本次移动（清参考点；移动工具则退出，下次需重新点「移动」）
+            this.completeMoveAfterSnap(label || "目标点");
+            return;
+          }
+          if (moved) this.msg("移动：已平移；可再拖或重选参考点");
           else if (this.moveBaseIdx != null) this.msg("移动：已选参考点，拖到目标（可吸附原点）");
           this.refreshMoveSnapVisuals();
           this.emit();
@@ -6087,6 +6092,21 @@ export class Feudal3dEngine {
     if (emit) this.emit();
   }
 
+  /** 吸附成功后结束移动：清参考点；若当前是「移动」工具则退回自由绘制 */
+  private completeMoveAfterSnap(label: string) {
+    const leaveMoveTool = this.tool === "move";
+    this.clearMoveSnap(false);
+    if (leaveMoveTool) {
+      this.tool = "free";
+      this.canvas.style.cursor = "crosshair";
+    }
+    this.msg(`移动：已吸附到${label}，移动结束`);
+    this.refreshMoveSnapVisuals();
+    this.updateDims();
+    this.updateSketchObjects();
+    this.emit();
+  }
+
   private hideMoveSnapVisuals() {
     this.sketchSnapCandPts.visible = false;
     this.sketchSnapOriginPts.visible = false;
@@ -6280,10 +6300,8 @@ export class Feudal3dEngine {
     const dx = hit.x - base.x;
     const dy = hit.y - base.y;
     this.translateSketch(dx, dy);
-    this.moveSnapHover = hit;
-    this.refreshMoveSnapVisuals();
-    this.msg(`移动：已吸附到${hit.label}`);
-    this.emit();
+    // 手柄确认吸附后同样结束移动会话
+    this.completeMoveAfterSnap(hit.label);
   }
 
   private translateSketch(dx: number, dy: number) {
