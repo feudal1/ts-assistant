@@ -620,7 +620,7 @@ export function Feudal3dGamepadRadialOverlay() {
                 onClick: () => {
                   if (action.disabled) return;
                   action.run();
-                  const leaveOpen = action.group === "绘制" || action.id.startsWith("tool-");
+                  const leaveOpen = action.group === "绘制" || action.group === "参数" || action.id.startsWith("tool-");
                   if (!leaveOpen) closeFeudal3dGamepadRadial();
                   else {
                     radialIndex = index;

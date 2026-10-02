@@ -1,4 +1,4 @@
-import {hintChipStyle,cardStyle,titleStyle,modeBadgeStyle,msgStyle,treePanelStyle,treeTabRowStyle,treeTabBtnStyle,treeListStyle,treeItemStyle,treeItemSelectedStyle,treeItemNameStyle,treeItemTypeStyle,codePreStyle,miniBtnStyle,miniPrimaryBtnStyle,sketchBarStackStyle,sketchBarRowStyle,sketchBarGroupStyle,sketchBarGroupLabelStyle,sketchBarSepStyle,sketchBarPanelStyle} from "./feudal3dPanelStyles";
+import {hintChipStyle,cardStyle,titleStyle,modeBadgeStyle,msgStyle,treePanelStyle,treeTabRowStyle,treeTabBtnStyle,treeListStyle,treeItemStyle,treeItemSelectedStyle,treeItemNameStyle,treeItemTypeStyle,codePreStyle,miniBtnStyle,miniPrimaryBtnStyle,sketchBarGroupStyle,sketchBarGroupLabelStyle,sketchBarPanelStyle} from "./feudal3dPanelStyles";
 import Feudal3dNativePartEditor from "./Feudal3dNativePartEditor";
 import {
   useEffect,
@@ -9,7 +9,7 @@ import {
   type CSSProperties,
 } from "react";
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
-import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, useFeudal3dGamepadRadial, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
+import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
@@ -660,13 +660,13 @@ function modeHint(st: Feudal3dState): string {
       return "圆形：按住从圆心拖出半径，松开自动生成直径与圆心距面左下角位置标注（点击标注可改数值/位置）";
     }
     if (st.tool === "tube") {
-      return "方管：按住拖出外框截面，底栏设壁厚，拉伸即成空心管；生成即带内外圆角（内角默认 R1，外角 = R内 + 壁厚），可在倒圆角面板修改";
+      return "方管：按住拖出外框截面，菜单里调壁厚，拉伸即成空心管；生成即带内外圆角（内角默认 R1，外角 = R内 + 壁厚），可在倒圆角面板修改";
     }
     if (st.tool === "hex") {
       return "六角形：按住从中心拖出外接半径，松开自动生成对边距离与中心位置标注（点击标注可改数值/位置）";
     }
     if (st.tool === "sprocket") {
-      return "链轮：按住从中心拖出齿顶圆半径；底栏改齿数。拉伸后齿顶两侧倒角，不是方棱柱";
+      return "链轮：按住从中心拖出齿顶圆半径；菜单里改齿数。拉伸后齿顶两侧倒角，不是方棱柱";
     }
     return "草图模式：拖动绘制，或用矩形/圆等工具。点选线条后可删除、镜像或阵列；未选中时镜像和阵列作用于整张草图。";
   }
@@ -701,7 +701,6 @@ export default function Feudal3dPage() {
   const [showLog, setShowLog] = useState(false);
   const [showDrawing, setShowDrawing] = useState(false);
   const sheetMode = st.workspace === "sheet";
-  const ltMenu = useFeudal3dGamepadRadial();
   useEffect(() => {
     setSketchXform(null);
   }, [st.mode, st.sketchIntent]);
@@ -939,6 +938,15 @@ export default function Feudal3dPage() {
         );
         setFeudal3dGamepadMenuStatus(`已选 ${st.sketchSelCount} 点` + (st.sketchLineSelCount ? ` · ${st.sketchLineSelCount} 条线` : ""));
       } else {
+        const toolLabels: Record<string, string> = {
+          free: "自由绘制",
+          rect: "矩形",
+          circle: "圆形",
+          sprocket: "链轮",
+          hex: "六角形",
+          tube: "方管",
+          move: "平移",
+        };
         const tools: [Feudal3dTool, string][] = [
           ["free", "自由绘制"],
           ["rect", "矩形"],
@@ -954,6 +962,18 @@ export default function Feudal3dPage() {
             group: "绘制",
             run: () => eng()?.setTool(tool),
           });
+        }
+        if (st.tool === "tube") {
+          actions.push(
+            { id: "tube-wall-dec", label: `壁厚 −（${Math.round(st.tubeWall * 10) / 10}）`, group: "参数", run: () => eng()?.setTubeWall(st.tubeWall - 1) },
+            { id: "tube-wall-inc", label: "壁厚 ＋", group: "参数", run: () => eng()?.setTubeWall(st.tubeWall + 1) },
+          );
+        }
+        if (st.tool === "sprocket") {
+          actions.push(
+            { id: "sprocket-dec", label: `齿数 −（${st.sprocketTeeth}）`, group: "参数", run: () => eng()?.setSprocketTeeth(st.sprocketTeeth - 1) },
+            { id: "sprocket-inc", label: "齿数 ＋", group: "参数", run: () => eng()?.setSprocketTeeth(st.sprocketTeeth + 1) },
+          );
         }
         actions.push(
           {
@@ -979,18 +999,30 @@ export default function Feudal3dPage() {
             disabled: !st.sketchLineSelCount,
             run: () => eng()?.deleteSelectedSketchLines(),
           },
-          { id: "mirror-lr", label: "镜像左右", group: "镜像", run: () => eng()?.mirrorSketch("vertical") },
-          { id: "mirror-ud", label: "镜像上下", group: "镜像", run: () => eng()?.mirrorSketch("horizontal") },
-          { id: "pattern-x", label: "阵列 X", group: "线性阵列", run: () => eng()?.patternSketchLinear("x", 3, 40) },
-          { id: "pattern-y", label: "阵列 Y", group: "线性阵列", run: () => eng()?.patternSketchLinear("y", 3, 40) },
-          { id: "ring-origin", label: "绕原点阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "origin") },
-          { id: "ring-center", label: "绕中心阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "center") },
         );
-        setFeudal3dGamepadMenuStatus(
-          st.tool === "free"
-            ? `轮廓顶点：${st.sketchPoints}${st.sketchPoints < 3 ? "（至少 3 个）" : ""}`
-            : "",
-        );
+        // 空草图时不铺满变换行，减轻菜单
+        if (st.sketchPoints >= 3) {
+          actions.push(
+            { id: "mirror-lr", label: "镜像左右", group: "镜像", run: () => eng()?.mirrorSketch("vertical") },
+            { id: "mirror-ud", label: "镜像上下", group: "镜像", run: () => eng()?.mirrorSketch("horizontal") },
+            { id: "pattern-x", label: "阵列 X", group: "线性阵列", run: () => eng()?.patternSketchLinear("x", 3, 40) },
+            { id: "pattern-y", label: "阵列 Y", group: "线性阵列", run: () => eng()?.patternSketchLinear("y", 3, 40) },
+            { id: "ring-origin", label: "绕原点阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "origin") },
+            { id: "ring-center", label: "绕中心阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "center") },
+          );
+        }
+        const toolName = toolLabels[st.tool] ?? st.tool;
+        if (st.tool === "free") {
+          setFeudal3dGamepadMenuStatus(
+            `轮廓顶点：${st.sketchPoints}${st.sketchPoints < 3 ? "（至少 3 个）" : ""}`,
+          );
+        } else if (st.tool === "tube") {
+          setFeudal3dGamepadMenuStatus(`${toolName} · 壁厚 ${Math.round(st.tubeWall * 10) / 10}`);
+        } else if (st.tool === "sprocket") {
+          setFeudal3dGamepadMenuStatus(`${toolName} · 齿数 ${st.sprocketTeeth}`);
+        } else {
+          setFeudal3dGamepadMenuStatus(toolName);
+        }
       }
     } else {
       actions.push(
@@ -1017,6 +1049,8 @@ export default function Feudal3dPage() {
     st.sketchSelCount,
     st.sketchLineSelCount,
     st.sketchLocked,
+    st.tubeWall,
+    st.sprocketTeeth,
     treeOpen,
   ]);
 
@@ -1393,72 +1427,7 @@ export default function Feudal3dPage() {
         </div>
       ) : null}
 
-      {st.mode === "sketch" && st.sketchIntent === "edit" && !ltMenu.open ? (
-        <div style={sketchBarStackStyle}>
-          {/* 完整编辑/变换操作在「菜单」浮层（与手柄 LT 相同）；底栏只留入口 */}
-          <div style={sketchBarRowStyle}>
-            <span style={{ fontWeight: 700 }}>修改草图</span>
-            <button
-              type="button"
-              style={miniPrimaryBtnStyle}
-              title="打开草图菜单栏（手柄可用 LT）"
-              onClick={() => toggleFeudal3dGamepadLtMenu()}
-            >
-              菜单
-            </button>
-            <span style={{ fontSize: 12, color: "#6b7280" }}>
-              已选 {st.sketchSelCount} 点{st.sketchLineSelCount ? ` · ${st.sketchLineSelCount} 条线` : ""}
-            </span>
-          </div>
-        </div>
-      ) : null}
-
-      {st.mode === "sketch" && st.sketchIntent !== "edit" && !ltMenu.open ? (
-        <div style={sketchBarStackStyle}>
-          {/* 绘制/完成/编辑/变换都在「菜单」浮层；底栏只留标题 + 入口 + 当前工具提示 */}
-          <div style={sketchBarRowStyle}>
-            <span style={{ fontWeight: 700 }}>{st.sketchLocked ? "草图已固定（2D）" : "新建草图"}</span>
-            <button
-              type="button"
-              style={miniPrimaryBtnStyle}
-              title="打开草图菜单栏（手柄可用 LT）"
-              onClick={() => toggleFeudal3dGamepadLtMenu()}
-            >
-              菜单
-            </button>
-            <span style={{ fontSize: 12, color: "#6b7280" }}>
-              {({
-                free: "自由绘制",
-                rect: "矩形",
-                circle: "圆形",
-                sprocket: "链轮",
-                hex: "六角形",
-                tube: "方管",
-                move: "平移",
-              } as Record<string, string>)[st.tool] ?? st.tool}
-              {st.tool === "free"
-                ? ` · 轮廓顶点 ${st.sketchPoints}${st.sketchPoints < 3 ? "（至少 3 个）" : ""}`
-                : ""}
-            </span>
-            {st.tool === "tube" ? (
-              <div style={sketchBarGroupStyle}>
-                <span style={editLabelStyle}>壁厚</span>
-                <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="壁厚 -1" onClick={() => eng()?.setTubeWall(st.tubeWall - 1)}>−</button>
-                <input type="number" style={{ ...depthInputStyle, width: 60 }} value={Math.round(st.tubeWall * 10) / 10} min={0.5} step={1} onChange={(e) => eng()?.setTubeWall(Number(e.target.value))} />
-                <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="壁厚 +1" onClick={() => eng()?.setTubeWall(st.tubeWall + 1)}>＋</button>
-              </div>
-            ) : null}
-            {st.tool === "sprocket" ? (
-              <div style={sketchBarGroupStyle}>
-                <span style={editLabelStyle}>齿数</span>
-                <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="齿数 -1" onClick={() => eng()?.setSprocketTeeth(st.sprocketTeeth - 1)}>−</button>
-                <input type="number" style={{ ...depthInputStyle, width: 60 }} value={st.sprocketTeeth} min={6} max={120} step={1} onChange={(e) => eng()?.setSprocketTeeth(Number(e.target.value))} />
-                <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="齿数 +1" onClick={() => eng()?.setSprocketTeeth(st.sprocketTeeth + 1)}>＋</button>
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      {/* 草图模式不显示底栏：工具/状态在右侧「菜单」或 LT 打开的草图菜单栏里 */}
 
       {st.mode === "extrude" || st.mode === "baseFlange" ? (
         <div style={bottomBarStyle}>
