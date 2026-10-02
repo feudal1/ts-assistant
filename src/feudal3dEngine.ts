@@ -204,7 +204,7 @@ type SketchPrim =
   | { kind: "hex"; cx: number; cy: number; r: number }
   | { kind: "sprocket"; cx: number; cy: number; r: number; teeth: number; chamfer: number };
 
-/** 草图工具：自由绘制 / 矩形 / 圆形 / 空心方管 / 六角形 / 链轮 / 修改草图平移 */
+/** 草图工具：自由绘制 / 矩形 / 圆形 / 空心方管 / 六角形 / 链轮 / 移动（选中几何平移） */
 export type Feudal3dTool = "free" | "rect" | "circle" | "tube" | "hex" | "sprocket" | "move";
 
 /** 包围盒快照（世界坐标，圆整到 0.1） */
@@ -1161,6 +1161,7 @@ export class Feudal3dEngine {
     this.editingFeatureId = null;
     this.selectedSketchPts = [];
     this.selectedSketchSegs = [];
+    this.tool = "free";
     this.mode = "sketch";
     this.preSketchCam = { ...this.cam };
     // 相机转到正对该面
@@ -1258,9 +1259,10 @@ export class Feudal3dEngine {
     }
   }
 
-  /** 按草图 XY 平移选中点（无选中则平移整张草图） */
+  /** 按草图 XY 平移选中点（无选中则平移整张草图）；修改草图或「移动」工具下可用 */
   nudgeSketch(dx: number, dy: number) {
-    if (this.mode !== "sketch" || this.sketchIntent !== "edit") return;
+    if (this.mode !== "sketch") return;
+    if (this.sketchIntent !== "edit" && this.tool !== "move") return;
     this.translateSketch(dx, dy);
   }
 
@@ -4077,17 +4079,25 @@ export class Feudal3dEngine {
     return this.polygon;
   }
 
-  /** 切换草图工具：保留已完成图形，仅取消进行中的拖拽/笔画，继续往同一草图累加 */
+  /** 切换草图工具：保留已完成图形，仅取消进行中的拖拽/笔画；进「移动」时保留图元以便改尺寸/拖动 */
   setTool(tool: Feudal3dTool) {
     if (tool === this.tool) return;
     this.tool = tool;
-    this.stashPrimIntoPolys();
     this.primDrag = null;
     this.strokePts = [];
     this.stroking = false;
-    this.sketchEntitySel = false;
-    this.selectedSketchPts = [];
-    this.selectedSketchSegs = [];
+    this.pendingTap = null;
+    if (tool === "move") {
+      // 丢弃未完成的过小预览，已完成图元留着供移动与标注
+      if (this.prim && !this.primIsValid(this.prim)) this.prim = null;
+      this.canvas.style.cursor = "default";
+    } else {
+      this.stashPrimIntoPolys();
+      this.sketchEntitySel = false;
+      this.selectedSketchPts = [];
+      this.selectedSketchSegs = [];
+      this.canvas.style.cursor = "crosshair";
+    }
     this.updateDims();
     this.updateSketchObjects();
     this.msg(
@@ -4101,8 +4111,31 @@ export class Feudal3dEngine {
               ? "六角形：按住从中心拖出外接半径，松开生成对边距离与中心位置标注（点击可改）"
               : tool === "sprocket"
                 ? "链轮：按住从中心拖出齿顶圆半径，齿数在底栏设置；拉伸后齿顶自带两侧倒角，不再是方棱柱"
-              : "自由绘制：拖动一笔画出轮廓，或点按逐个添加角点",
+                : tool === "move"
+                  ? "移动：点选或框选线条后拖动平移；无选中则拖动整体。再选绘制工具可继续画"
+                  : "自由绘制：拖动一笔画出轮廓，或点按逐个添加角点",
     );
+    this.emit();
+  }
+
+  /** 图元尺寸是否达到可固定的下限 */
+  private primIsValid(prim: SketchPrim): boolean {
+    return prim.kind === "circle" || prim.kind === "hex" || prim.kind === "sprocket"
+      ? prim.r >= 1
+      : prim.w >= 2 && prim.h >= 2;
+  }
+
+  /** 画完一个形状后退出该绘制工具，进入移动（需再点绘制工具才会继续放同形） */
+  private exitShapeDrawTool() {
+    if (this.tool !== "move") {
+      this.tool = "move";
+      this.primDrag = null;
+      this.strokePts = [];
+      this.stroking = false;
+      this.pendingTap = null;
+      this.canvas.style.cursor = "default";
+    }
+    this.sketchEntitySel = !!(this.prim || this.polygon.length || this.extraPolys.some((p) => p.length > 0));
     this.emit();
   }
 
@@ -5485,7 +5518,8 @@ export class Feudal3dEngine {
     }
 
     if (this.mode === "sketch") {
-      if (this.sketchIntent === "edit") {
+      // 修改草图，或新建草图下的「移动」：点选/框选后拖动平移
+      if (this.sketchIntent === "edit" || this.tool === "move") {
         const vtx = this.hitSketchVertex(e);
         if (vtx >= 0) {
           if (!this.selectedSketchPts.includes(vtx)) this.selectedSketchPts = [vtx];
@@ -5504,6 +5538,17 @@ export class Feudal3dEngine {
           const p = this.sketchPointAt(e);
           if (p) this.moveDrag = { last: p.clone() };
           this.sketchTap = { x: e.clientX, y: e.clientY, outside: false, onEntity: true };
+          return;
+        }
+        if (this.hitSketchEntity(e)) {
+          this.sketchEntitySel = true;
+          this.selectedSketchPts = [];
+          this.selectedSketchSegs = [];
+          const p = this.sketchPointAt(e);
+          if (p) this.moveDrag = { last: p.clone() };
+          this.sketchTap = { x: e.clientX, y: e.clientY, outside: false, onEntity: true };
+          this.refreshSketchHighlight();
+          this.emit();
           return;
         }
         const outside = this.isBackgroundClick(e);
@@ -5687,7 +5732,7 @@ export class Feudal3dEngine {
     }
 
     if (this.mode === "sketch") {
-      if (this.sketchIntent === "edit") {
+      if (this.sketchIntent === "edit" || this.tool === "move") {
         if (this.moveDrag) {
           this.moveDrag = null;
           this.sketchTap = null;
@@ -6227,25 +6272,24 @@ export class Feudal3dEngine {
     else this.emit();
   }
 
-  /** 矩形/方管/圆形拖拽收笔：太小的丢弃，合法的保留图元并固定在 2D 草图（不自动进拉伸） */
+  /** 矩形/方管/圆形拖拽收笔：太小的丢弃，合法的保留图元并固定在 2D 草图（不自动进拉伸）；画完退出绘制工具 */
   private commitPrimDrag() {
     this.primDrag = null;
     const prim = this.prim;
     if (!prim) return;
-    const valid =
-      prim.kind === "circle" || prim.kind === "hex" || prim.kind === "sprocket" ? prim.r >= 1 : prim.w >= 2 && prim.h >= 2;
-    if (!valid) {
+    if (!this.primIsValid(prim)) {
       this.prim = null;
       this.updateDims();
       this.updateSketchObjects();
       this.msg("拖动范围太小，请重新画");
+      this.emit();
       return;
     }
     this.updateDims();
     this.updateSketchObjects();
     this.sketchLocked = true;
-    this.msg("图案已固定在 2D；可改尺寸，再点「拉伸」");
-    this.emit();
+    this.msg("图案已固定在 2D；已退出绘制，可移动或改尺寸，再点「拉伸」");
+    this.exitShapeDrawTool();
   }
 
   private addSketchVertex(p: THREE.Vector2) {    // 点在起点附近且已有足够点 → 自动闭合，仍留在 2D 草图
@@ -6268,8 +6312,8 @@ export class Feudal3dEngine {
       this.updateSketchObjects();
       this.sketchLocked = true;
       this.polygonClosed = true;
-      this.msg("轮廓已闭合固定在 2D；再点「拉伸」");
-      this.emit();
+      this.msg("轮廓已闭合固定在 2D；已退出绘制，可移动后点「拉伸」");
+      this.exitShapeDrawTool();
       return;
     }
     const last = this.polygon[this.polygon.length - 1];
@@ -6316,8 +6360,8 @@ export class Feudal3dEngine {
       if (closed) {
         this.sketchLocked = true;
         this.updateSketchObjects();
-        this.msg("轮廓已闭合固定在 2D；再点「拉伸」");
-        this.emit();
+        this.msg("轮廓已闭合固定在 2D；已退出绘制，可移动后点「拉伸」");
+        this.exitShapeDrawTool();
         return;
       }
       this.updateSketchObjects();
@@ -6335,8 +6379,8 @@ export class Feudal3dEngine {
       this.updateSketchObjects();
       this.sketchLocked = true;
       this.polygonClosed = true;
-      this.msg("轮廓已闭合固定在 2D；再点「拉伸」");
-      this.emit();
+      this.msg("轮廓已闭合固定在 2D；已退出绘制，可移动后点「拉伸」");
+      this.exitShapeDrawTool();
       return;
     }
     this.updateSketchObjects();

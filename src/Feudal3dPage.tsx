@@ -940,7 +940,15 @@ export default function Feudal3dPage() {
     const actions: Feudal3dGamepadMenuAction[] = [];
     if (st.mode === "sketch") {
       if (st.sketchIntent === "edit") {
+        const canMoveEdit = st.sketchPoints > 0 || st.sketchSelCount > 0 || st.sketchLineSelCount > 0;
         actions.push(
+          {
+            id: "sketch-move",
+            label: st.tool === "move" ? "· 移动" : "移动",
+            group: "编辑",
+            disabled: !canMoveEdit,
+            run: () => eng()?.setTool("move"),
+          },
           {
             id: "del-lines",
             label: "删除所选线条",
@@ -961,7 +969,7 @@ export default function Feudal3dPage() {
           sprocket: "链轮",
           hex: "六角形",
           tube: "方管",
-          move: "平移",
+          move: "移动",
         };
         const tools: [Feudal3dTool, string][] = [
           ["free", "自由绘制"],
@@ -1015,6 +1023,13 @@ export default function Feudal3dPage() {
             disabled: !st.sketchLineSelCount,
             run: () => eng()?.deleteSelectedSketchLines(),
           },
+          {
+            id: "sketch-move",
+            label: st.tool === "move" ? "· 移动" : "移动",
+            group: "编辑",
+            disabled: st.sketchPoints < 1,
+            run: () => eng()?.setTool("move"),
+          },
         );
         // 变换分类始终出现；轮廓不足 3 点时芯片禁用（不隐藏整组）
         actions.push(...sketchTransformMenuActions(eng, st.sketchPoints < 3));
@@ -1022,6 +1037,12 @@ export default function Feudal3dPage() {
         if (st.tool === "free") {
           setFeudal3dGamepadMenuStatus(
             `轮廓顶点：${st.sketchPoints}${st.sketchPoints < 3 ? "（至少 3 个）" : ""}`,
+          );
+        } else if (st.tool === "move") {
+          setFeudal3dGamepadMenuStatus(
+            st.sketchLineSelCount || st.sketchSelCount
+              ? `移动 · 已选 ${st.sketchSelCount} 点` + (st.sketchLineSelCount ? ` · ${st.sketchLineSelCount} 条线` : "")
+              : "移动 · 点选或框选后拖动",
           );
         } else if (st.tool === "tube") {
           setFeudal3dGamepadMenuStatus(`${toolName} · 壁厚 ${Math.round(st.tubeWall * 10) / 10}`);
