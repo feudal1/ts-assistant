@@ -688,8 +688,6 @@ export default function Feudal3dPage() {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Feudal3dEngine | null>(null);
   const [st, setSt] = useState<Feudal3dState>(initialState);
-  const [nudgeX, setNudgeX] = useState(0);
-  const [nudgeY, setNudgeY] = useState(0);
   const [sketchXform, setSketchXform] = useState<SketchXformKind | null>(null);
   const [treeOpen, setTreeOpen] = useState(true);
   const [treeTab, setTreeTab] = useState<"tree" | "code">("tree");
@@ -1397,6 +1395,7 @@ export default function Feudal3dPage() {
 
       {st.mode === "sketch" && st.sketchIntent === "edit" && !ltMenu.open ? (
         <div style={sketchBarStackStyle}>
+          {/* 完整编辑/变换操作在「菜单」浮层（与手柄 LT 相同）；底栏只留入口 */}
           <div style={sketchBarRowStyle}>
             <span style={{ fontWeight: 700 }}>修改草图</span>
             <button
@@ -1407,48 +1406,16 @@ export default function Feudal3dPage() {
             >
               菜单
             </button>
-            <span style={{ fontSize: 12, color: "#6b7280" }}>已选 {st.sketchSelCount} 点{st.sketchLineSelCount ? ` · ${st.sketchLineSelCount} 条线` : ""} · 点选线条可删，拖框多选，拖顶点平移</span>
+            <span style={{ fontSize: 12, color: "#6b7280" }}>
+              已选 {st.sketchSelCount} 点{st.sketchLineSelCount ? ` · ${st.sketchLineSelCount} 条线` : ""}
+            </span>
           </div>
-          <div style={sketchBarRowStyle}>
-            <div style={sketchBarGroupStyle} role="group" aria-label="平移">
-              <span style={sketchBarGroupLabelStyle}>平移</span>
-              <span style={editLabelStyle}>X</span>
-              <input type="number" style={{ ...depthInputStyle, width: 64 }} value={nudgeX} step={1} onChange={(e) => setNudgeX(Number(e.target.value))} aria-label="平移 X" />
-              <span style={editLabelStyle}>Y</span>
-              <input type="number" style={{ ...depthInputStyle, width: 64 }} value={nudgeY} step={1} onChange={(e) => setNudgeY(Number(e.target.value))} aria-label="平移 Y" />
-              <button type="button" style={miniPrimaryBtnStyle} onClick={() => { eng()?.nudgeSketch(nudgeX, nudgeY); }}>平移</button>
-            </div>
-            <span style={sketchBarSepStyle} />
-            <div style={sketchBarGroupStyle} role="group" aria-label="编辑">
-              <span style={sketchBarGroupLabelStyle}>编辑</span>
-              <button
-                type="button"
-                style={st.sketchLineSelCount ? primaryBtnStyle : { ...btnStyle, ...disabledBtnStyle }}
-                disabled={!st.sketchLineSelCount}
-                onClick={() => eng()?.deleteSelectedSketchLines()}
-              >
-                删除所选线条
-              </button>
-            </div>
-            <span style={sketchBarSepStyle} />
-            <SketchTransformEntries active={sketchXform} onSelect={setSketchXform} />
-            <span style={sketchBarSepStyle} />
-            <div style={sketchBarGroupStyle}>
-              <button type="button" style={primaryBtnStyle} onClick={() => eng()?.confirmSketchEdit()}>确认修改</button>
-              <button type="button" style={btnStyle} onClick={() => eng()?.cancelSketch()}>退出</button>
-            </div>
-          </div>
-          {sketchXform ? (
-            <div style={sketchBarPanelStyle}>
-              <SketchXformPanel eng={eng() ?? null} kind={sketchXform} />
-            </div>
-          ) : null}
         </div>
       ) : null}
 
       {st.mode === "sketch" && st.sketchIntent !== "edit" && !ltMenu.open ? (
         <div style={sketchBarStackStyle}>
-          {/* L1：绘制工具 + 完成轮廓 / 拉伸 / 退出 */}
+          {/* 绘制/完成/编辑/变换都在「菜单」浮层；底栏只留标题 + 入口 + 当前工具提示 */}
           <div style={sketchBarRowStyle}>
             <span style={{ fontWeight: 700 }}>{st.sketchLocked ? "草图已固定（2D）" : "新建草图"}</span>
             <button
@@ -1459,58 +1426,26 @@ export default function Feudal3dPage() {
             >
               菜单
             </button>
-            <span style={sketchBarSepStyle} />
-            <div style={sketchBarGroupStyle} role="toolbar" aria-label="绘制工具">
-              <span style={sketchBarGroupLabelStyle}>绘制</span>
-              {(
-                (
-                  [
-                    ["free", "自由绘制"],
-                    ["rect", "矩形"],
-                    ["circle", "圆形"],
-                    ["sprocket", "链轮"],
-                    ["hex", "六角形"],
-                    ...(sheetMode ? [] : [["tube", "方管"]]),
-                  ] as [Feudal3dTool, string][]
-                )
-              ).map(([tool, label]) => (
-                <button
-                  key={tool}
-                  type="button"
-                  style={segBtnStyle(st.tool === tool)}
-                  onClick={() => eng()?.setTool(tool)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <span style={{ fontSize: 12, color: "#6b7280" }}>
+              {({
+                free: "自由绘制",
+                rect: "矩形",
+                circle: "圆形",
+                sprocket: "链轮",
+                hex: "六角形",
+                tube: "方管",
+                move: "平移",
+              } as Record<string, string>)[st.tool] ?? st.tool}
+              {st.tool === "free"
+                ? ` · 轮廓顶点 ${st.sketchPoints}${st.sketchPoints < 3 ? "（至少 3 个）" : ""}`
+                : ""}
+            </span>
             {st.tool === "tube" ? (
               <div style={sketchBarGroupStyle}>
                 <span style={editLabelStyle}>壁厚</span>
-                <button
-                  type="button"
-                  style={{ ...btnStyle, padding: "5px 10px" }}
-                  title="壁厚 -1"
-                  onClick={() => eng()?.setTubeWall(st.tubeWall - 1)}
-                >
-                  −
-                </button>
-                <input
-                  type="number"
-                  style={{ ...depthInputStyle, width: 60 }}
-                  value={Math.round(st.tubeWall * 10) / 10}
-                  min={0.5}
-                  step={1}
-                  onChange={(e) => eng()?.setTubeWall(Number(e.target.value))}
-                />
-                <button
-                  type="button"
-                  style={{ ...btnStyle, padding: "5px 10px" }}
-                  title="壁厚 +1"
-                  onClick={() => eng()?.setTubeWall(st.tubeWall + 1)}
-                >
-                  ＋
-                </button>
+                <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="壁厚 -1" onClick={() => eng()?.setTubeWall(st.tubeWall - 1)}>−</button>
+                <input type="number" style={{ ...depthInputStyle, width: 60 }} value={Math.round(st.tubeWall * 10) / 10} min={0.5} step={1} onChange={(e) => eng()?.setTubeWall(Number(e.target.value))} />
+                <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="壁厚 +1" onClick={() => eng()?.setTubeWall(st.tubeWall + 1)}>＋</button>
               </div>
             ) : null}
             {st.tool === "sprocket" ? (
@@ -1519,72 +1454,9 @@ export default function Feudal3dPage() {
                 <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="齿数 -1" onClick={() => eng()?.setSprocketTeeth(st.sprocketTeeth - 1)}>−</button>
                 <input type="number" style={{ ...depthInputStyle, width: 60 }} value={st.sprocketTeeth} min={6} max={120} step={1} onChange={(e) => eng()?.setSprocketTeeth(Number(e.target.value))} />
                 <button type="button" style={{ ...btnStyle, padding: "5px 10px" }} title="齿数 +1" onClick={() => eng()?.setSprocketTeeth(st.sprocketTeeth + 1)}>＋</button>
-                <span style={{ fontSize: 12, color: "#6b7280" }}>08B · 齿顶倒角</span>
               </div>
             ) : null}
-            {st.tool === "free" ? (
-              <span style={{ fontSize: 12, color: "#6b7280" }}>
-                轮廓顶点：{st.sketchPoints}
-                {st.sketchPoints < 3 ? "（至少 3 个）" : ""}
-              </span>
-            ) : null}
-            <span style={sketchBarSepStyle} />
-            <div style={sketchBarGroupStyle} role="group" aria-label="完成">
-              <span style={sketchBarGroupLabelStyle}>完成</span>
-              <button
-                type="button"
-                style={
-                  st.sketchLocked || st.sketchPoints < 3
-                    ? { ...btnStyle, ...disabledBtnStyle }
-                    : primaryBtnStyle
-                }
-                disabled={st.sketchLocked || st.sketchPoints < 3}
-                onClick={() => eng()?.finishSketch()}
-              >
-                {st.sketchLocked ? "已固定" : "完成轮廓"}
-              </button>
-              <button
-                type="button"
-                style={
-                  st.sketchPoints < 3
-                    ? { ...primaryBtnStyle, ...disabledBtnStyle }
-                    : primaryBtnStyle
-                }
-                disabled={st.sketchPoints < 3}
-                onClick={() => eng()?.beginExtrudeFromSketch()}
-              >
-                {sheetMode ? "基体法兰" : "拉伸"}
-              </button>
-              <button type="button" style={btnStyle} onClick={() => eng()?.cancelSketch()}>
-                退出草图
-              </button>
-            </div>
           </div>
-          {/* L2 编辑 + L3 变换入口（默认折叠参数） */}
-          <div style={sketchBarRowStyle}>
-            <div style={sketchBarGroupStyle} role="group" aria-label="编辑">
-              <span style={sketchBarGroupLabelStyle}>编辑</span>
-              <button type="button" style={btnStyle} onClick={() => eng()?.clearSketch()}>
-                清空重画
-              </button>
-              <button
-                type="button"
-                style={st.sketchLineSelCount ? primaryBtnStyle : { ...btnStyle, ...disabledBtnStyle }}
-                disabled={!st.sketchLineSelCount}
-                onClick={() => eng()?.deleteSelectedSketchLines()}
-              >
-                删除所选线条
-              </button>
-            </div>
-            <span style={sketchBarSepStyle} />
-            <SketchTransformEntries active={sketchXform} onSelect={setSketchXform} />
-          </div>
-          {/* L3 面板：仅展开当前选中的一组 */}
-          {sketchXform ? (
-            <div style={sketchBarPanelStyle}>
-              <SketchXformPanel eng={eng() ?? null} kind={sketchXform} />
-            </div>
-          ) : null}
         </div>
       ) : null}
 
