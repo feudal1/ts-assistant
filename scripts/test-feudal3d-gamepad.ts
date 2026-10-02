@@ -120,17 +120,29 @@ const ltUp = sampleFeudal3dGamepad([pad([0, 0, 0, 0])], ltPrev);
 assert(handleFeudal3dGamepadMenu(ltUp, 200), "LT release while open still consumes");
 assert(feudal3dGamepadLtMenuOpen(), "release LT does not auto-close panel");
 
+// 默认焦点在顶层「绘制」：A 展开并落到第一项 free；再 dpad 到 rect；A 执行
+const aOpenDraw = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [true])], ltPrev);
+handleFeudal3dGamepadMenu(aOpenDraw, 300);
+assert(ran === "", "A on category expands without running action");
+assert(feudal3dGamepadLtMenuOpen(), "still open after expand");
 const dpadDown = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 13: true }))], ltPrev);
-handleFeudal3dGamepadMenu(dpadDown, 300);
+handleFeudal3dGamepadMenu(dpadDown, 310);
 const aConfirm = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [true])], ltPrev);
-handleFeudal3dGamepadMenu(aConfirm, 310);
-assert(ran === "rect", `dpad+A selects rect tool, got ${ran}`);
+handleFeudal3dGamepadMenu(aConfirm, 320);
+assert(ran === "rect", `expand+dpad+A selects rect tool, got ${ran}`);
 assert(feudal3dGamepadLtMenuOpen(), "tool pick leaves panel open");
 
-const dpadDown2 = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 13: true }))], ltPrev);
-handleFeudal3dGamepadMenu(dpadDown2, 320);
+// 焦点仍在 rect：再下到「完成」分类 → A 展开并落到拉伸 → 再 A 执行
+const dpadToFinishCat = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 13: true }))], ltPrev);
+handleFeudal3dGamepadMenu(dpadToFinishCat, 330);
+ran = "";
+const aOpenFinish = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [true])], ltPrev);
+handleFeudal3dGamepadMenu(aOpenFinish, 340);
+assert(ran === "", "A on 完成 expands without running");
+assert(feudal3dGamepadLtMenuOpen(), "still open after expanding 完成");
+sampleFeudal3dGamepad([pad([0, 0, 0, 0])], ltPrev); // release A for next edge
 const aExtrude = sampleFeudal3dGamepad([pad([0, 0, 0, 0], [true])], ltPrev);
-handleFeudal3dGamepadMenu(aExtrude, 330);
+handleFeudal3dGamepadMenu(aExtrude, 350);
 assert(ran === "extrude", `A on 拉伸 runs extrude, got ${ran}`);
 assert(!feudal3dGamepadLtMenuOpen(), "non-tool action closes panel");
 
