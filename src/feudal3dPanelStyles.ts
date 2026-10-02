@@ -156,13 +156,13 @@ export const miniDangerBtnStyle: CSSProperties = {
   color: "#dc2626",
 };
 
-/** 草图底栏：纵向分层（绘制 / 完成 / 次要操作） */
+/** 草图底栏：纵向分层（L1 绘制+完成 / L2 编辑 / L3 变换入口） */
 export const sketchBarStackStyle: CSSProperties = {
   position: "absolute",
   left: "50%",
   bottom: 14,
   transform: "translateX(-50%)",
-  maxWidth: "min(96%, 920px)",
+  maxWidth: "min(96%, 880px)",
   display: "flex",
   flexDirection: "column",
   alignItems: "stretch",

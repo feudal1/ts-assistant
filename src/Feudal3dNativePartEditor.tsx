@@ -12,7 +12,7 @@ import {Feudal3dSolidClient} from "./feudal3dSolidClient";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 
 export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engineMessage,tool,sprocketTeeth,moveMode}:{engineMessage:string;mode:Feudal3dMode;part:Feudal3dPartHandoff;engine:Feudal3dEngine;onClose:()=>void;tool:Feudal3dTool;sprocketTeeth:number;moveMode:boolean}){
-  const [bodies,setBodies]=useState(part.nativeBodies!),[bodiesReady,setBodiesReady]=useState(false),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(true),[message,setMessage]=useState("正在准备零件模型…"),[treeOpen,setTreeOpen]=useState(true),[treeTab,setTreeTab]=useState<"tree"|"code">("tree"),[selected,setSelected]=useState(""),[nameCopied,setNameCopied]=useState(false);
+  const [bodies,setBodies]=useState(part.nativeBodies!),[bodiesReady,setBodiesReady]=useState(false),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(true),[message,setMessage]=useState("正在准备零件模型…"),[treeOpen,setTreeOpen]=useState(true),[treeTab,setTreeTab]=useState<"tree"|"code">("tree"),[selected,setSelected]=useState(""),[nameCopied,setNameCopied]=useState(false),[xformOpen,setXformOpen]=useState(false);
   const history=useRef<{undo:NativeBody[][];redo:NativeBody[][]}>({undo:[],redo:[]}),client=useRef(new Feudal3dSolidClient()),lock=useRef(false),alive=useRef(true),prevCount=useRef(-1);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;client.current.dispose();engine.setNativeCommit(null);engine.hideNativeBodies();};},[engine]);
   useEffect(()=>{
@@ -112,10 +112,13 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
         </div>
         <div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:6,alignItems:"center"}} role="group" aria-label="变换">
           <span style={{fontSize:11,fontWeight:700,color:"#6b7280"}}>变换</span>
-          <button type="button" style={miniBtnStyle} title="以轮廓中心的竖直线左右镜像" onClick={()=>engine.mirrorSketch("vertical")}>左右镜像</button>
-          <button type="button" style={miniBtnStyle} title="以轮廓中心的水平线上下镜像" onClick={()=>engine.mirrorSketch("horizontal")}>上下镜像</button>
-          <button type="button" style={miniBtnStyle} title="沿草图 X 方向阵列 3 个，间距 40 mm" onClick={()=>engine.patternSketchLinear("x",3,40)}>X 阵列×3</button>
-          <button type="button" style={miniBtnStyle} title="绕草图原点环形阵列 4 个" onClick={()=>engine.patternSketchCircular(4,"origin")}>环形×4</button>
+          <button type="button" style={xformOpen?miniPrimaryBtnStyle:miniBtnStyle} aria-expanded={xformOpen} title="镜像与阵列（次要）" onClick={()=>setXformOpen(v=>!v)}>镜像/阵列 {xformOpen?"▴":"▾"}</button>
+          {xformOpen?<>
+            <button type="button" style={miniBtnStyle} title="以轮廓中心的竖直线左右镜像" onClick={()=>engine.mirrorSketch("vertical")}>左右镜像</button>
+            <button type="button" style={miniBtnStyle} title="以轮廓中心的水平线上下镜像" onClick={()=>engine.mirrorSketch("horizontal")}>上下镜像</button>
+            <button type="button" style={miniBtnStyle} title="沿草图 X 方向阵列 3 个，间距 40 mm" onClick={()=>engine.patternSketchLinear("x",3,40)}>X 阵列×3</button>
+            <button type="button" style={miniBtnStyle} title="绕草图原点环形阵列 4 个" onClick={()=>engine.patternSketchCircular(4,"origin")}>环形×4</button>
+          </>:null}
         </div>
       </>}
       {busy&&<button style={miniBtnStyle} onClick={()=>client.current.dispose()}>取消计算</button>}
