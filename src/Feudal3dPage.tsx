@@ -497,6 +497,27 @@ type SketchEngOps = {
 
 type SketchXformKind = "mirror" | "linear" | "circular";
 
+
+/** 草图 LT/菜单栏「变换」：镜像与阵列始终登记，几何不足时 disabled 而非整组隐藏 */
+function sketchTransformMenuActions(
+  eng: () => {
+    mirrorSketch: (line: "horizontal" | "vertical") => void;
+    patternSketchLinear: (axis: "x" | "y", count: number, spacing: number) => void;
+    patternSketchCircular: (count: number, around: "origin" | "center") => void;
+  } | null,
+  disabled = false,
+): Feudal3dGamepadMenuAction[] {
+  return [
+    { id: "mirror-lr", label: "镜像左右", group: "镜像", disabled, run: () => eng()?.mirrorSketch("vertical") },
+    { id: "mirror-ud", label: "镜像上下", group: "镜像", disabled, run: () => eng()?.mirrorSketch("horizontal") },
+    { id: "pattern-x", label: "阵列 X", group: "线性阵列", disabled, run: () => eng()?.patternSketchLinear("x", 3, 40) },
+    { id: "pattern-y", label: "阵列 Y", group: "线性阵列", disabled, run: () => eng()?.patternSketchLinear("y", 3, 40) },
+    { id: "ring-origin", label: "绕原点阵列", group: "环形阵列", disabled, run: () => eng()?.patternSketchCircular(4, "origin") },
+    { id: "ring-center", label: "绕中心阵列", group: "环形阵列", disabled, run: () => eng()?.patternSketchCircular(4, "center") },
+  ];
+}
+
+
 /** L3 入口：镜像 / 线性阵列 / 环形阵列各自折叠，一次只展开一组 */
 function SketchTransformEntries({
   active,
@@ -927,12 +948,7 @@ export default function Feudal3dPage() {
             disabled: !st.sketchLineSelCount,
             run: () => eng()?.deleteSelectedSketchLines(),
           },
-          { id: "mirror-lr", label: "镜像左右", group: "镜像", run: () => eng()?.mirrorSketch("vertical") },
-          { id: "mirror-ud", label: "镜像上下", group: "镜像", run: () => eng()?.mirrorSketch("horizontal") },
-          { id: "pattern-x", label: "阵列 X", group: "线性阵列", run: () => eng()?.patternSketchLinear("x", 3, 40) },
-          { id: "pattern-y", label: "阵列 Y", group: "线性阵列", run: () => eng()?.patternSketchLinear("y", 3, 40) },
-          { id: "ring-origin", label: "绕原点阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "origin") },
-          { id: "ring-center", label: "绕中心阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "center") },
+          ...sketchTransformMenuActions(eng),
           { id: "confirm-edit", label: "确认修改", group: "完成", run: () => eng()?.confirmSketchEdit() },
           { id: "exit-sketch", label: "退出草图", group: "编辑", run: () => eng()?.cancelSketch() },
         );
@@ -1000,17 +1016,8 @@ export default function Feudal3dPage() {
             run: () => eng()?.deleteSelectedSketchLines(),
           },
         );
-        // 空草图时不铺满变换行，减轻菜单
-        if (st.sketchPoints >= 3) {
-          actions.push(
-            { id: "mirror-lr", label: "镜像左右", group: "镜像", run: () => eng()?.mirrorSketch("vertical") },
-            { id: "mirror-ud", label: "镜像上下", group: "镜像", run: () => eng()?.mirrorSketch("horizontal") },
-            { id: "pattern-x", label: "阵列 X", group: "线性阵列", run: () => eng()?.patternSketchLinear("x", 3, 40) },
-            { id: "pattern-y", label: "阵列 Y", group: "线性阵列", run: () => eng()?.patternSketchLinear("y", 3, 40) },
-            { id: "ring-origin", label: "绕原点阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "origin") },
-            { id: "ring-center", label: "绕中心阵列", group: "环形", run: () => eng()?.patternSketchCircular(4, "center") },
-          );
-        }
+        // 变换分类始终出现；轮廓不足 3 点时芯片禁用（不隐藏整组）
+        actions.push(...sketchTransformMenuActions(eng, st.sketchPoints < 3));
         const toolName = toolLabels[st.tool] ?? st.tool;
         if (st.tool === "free") {
           setFeudal3dGamepadMenuStatus(

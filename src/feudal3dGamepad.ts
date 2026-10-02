@@ -196,6 +196,7 @@ function ltCategoryOf(group?: string): string {
     case "镜像":
     case "线性阵列":
     case "环形":
+    case "环形阵列":
       return "变换";
     case "视图":
       return "视图";
@@ -780,12 +781,9 @@ export function Feudal3dGamepadRadialOverlay() {
     expanded
       ? createElement(
           "div",
-          { key: `items-${expanded}`, style: ltRowStyle },
-          createElement(
-            "div",
-            { style: ltGroupStyle, role: "group", "aria-label": `${expanded}工具` },
-            createElement("span", { style: ltGroupLabelStyle }, expanded),
-            ...expandedItems.map(({ action, index }) => {
+          { key: `items-${expanded}`, style: { ...ltRowStyle, flexDirection: expanded === "变换" ? "column" : "row", alignItems: expanded === "变换" ? "stretch" : "center" } },
+          ...(() => {
+            const chip = (action: Feudal3dGamepadMenuAction, index: number) => {
               const selected = radial.focusKind === "action" && radial.index === index;
               return createElement(
                 "button",
@@ -807,8 +805,42 @@ export function Feudal3dGamepadRadialOverlay() {
                 },
                 action.label,
               );
-            }),
-          ),
+            };
+            // 「变换」按细分组展示：镜像 / 线性阵列 / 环形阵列
+            if (expanded === "变换") {
+              const order = ["镜像", "线性阵列", "环形阵列", "环形"];
+              const seen = new Set<string>();
+              const groups: { label: string; items: typeof expandedItems }[] = [];
+              for (const name of order) {
+                const items = expandedItems.filter((x) => (x.action.group || "") === name);
+                if (!items.length || seen.has(name)) continue;
+                seen.add(name);
+                groups.push({ label: name === "环形" ? "环形阵列" : name, items });
+              }
+              for (const item of expandedItems) {
+                const g = item.action.group || "变换";
+                if (seen.has(g) || (g === "环形" && seen.has("环形阵列"))) continue;
+                seen.add(g);
+                groups.push({ label: g, items: expandedItems.filter((x) => (x.action.group || "变换") === g) });
+              }
+              return groups.map((g) =>
+                createElement(
+                  "div",
+                  { key: g.label, style: ltGroupStyle, role: "group", "aria-label": g.label },
+                  createElement("span", { style: ltGroupLabelStyle }, `${g.label}`),
+                  ...g.items.map(({ action, index }) => chip(action, index)),
+                ),
+              );
+            }
+            return [
+              createElement(
+                "div",
+                { style: ltGroupStyle, role: "group", "aria-label": `${expanded}工具` },
+                createElement("span", { style: ltGroupLabelStyle }, expanded),
+                ...expandedItems.map(({ action, index }) => chip(action, index)),
+              ),
+            ];
+          })(),
         )
       : null,
     radial.actions.length === 0
