@@ -611,8 +611,9 @@ const menuPanelStyle: CSSProperties = {
   minWidth: 220,
   padding: "10px 12px",
   borderRadius: 10,
-  background: "#0f172ee6",
-  color: "#f8fafc",
+  background: "#ffffff",
+  color: "#1d2129",
+  border: "1px solid #e5e6eb",
   boxShadow: "0 10px 28px #0f172a55",
   pointerEvents: "none",
 };
@@ -624,7 +625,7 @@ export function Feudal3dGamepadMenuOverlay() {
   return createElement(
     "div",
     { role: "menu", style: menuPanelStyle },
-    createElement("div", { style: { fontSize: 12, color: "#93c5fd", marginBottom: 6 } }, "工具栏 · 十字键选择 · A 确认 · B 关闭"),
+    createElement("div", { style: { fontSize: 12, color: "#4e5969", marginBottom: 6 } }, "工具栏 · 十字键选择 · A 确认 · B 关闭"),
     menu.actions.length
       ? menu.actions.map((action, i) =>
           createElement(
@@ -637,6 +638,7 @@ export function Feudal3dGamepadMenuOverlay() {
                 borderRadius: 6,
                 fontSize: 14,
                 background: i === menu.index ? "#2563eb" : "transparent",
+                color: i === menu.index ? "#fff" : "#1d2129",
                 opacity: action.disabled ? 0.4 : 1,
               },
             },

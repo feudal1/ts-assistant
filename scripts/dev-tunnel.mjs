@@ -105,6 +105,22 @@ function announceUrl(url) {
   } catch (err) {
     console.error(`[dev-tunnel] 写入 .tunnel-url 失败: ${err?.message || err}`);
   }
+  // Best-effort: keep GitHub Gist latest.json in sync for feudal.ifree.page
+  try {
+    const sync = spawnSync(process.execPath, [join(root, "scripts", "sync-feudal-gist.mjs"), url], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env },
+      windowsHide: true,
+    });
+    if (sync.stdout) process.stdout.write(sync.stdout);
+    if (sync.stderr) process.stderr.write(sync.stderr);
+    if (sync.status !== 0) {
+      console.error("[dev-tunnel] Gist 同步失败（穿透仍可用）");
+    }
+  } catch (err) {
+    console.error(`[dev-tunnel] Gist 同步异常: ${err?.message || err}`);
+  }
 }
 
 const port = parsePort();

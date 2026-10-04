@@ -2,7 +2,7 @@
 /**
  * feudal.ifree.page -> 本机 Vite/Feudal3D 穿透地址
  *
- * 优先读同目录 latest.json 的 url，其次 GitHub Gist，最后 fallback。
+ * 优先 GitHub Gist latest.json，其次同目录 latest.json，最后本地缓存 / fallback。
  * 跳转到隧道根路径（不追加 /assembly-bom）。
  */
 declare(strict_types=1);
@@ -79,9 +79,9 @@ function showError(string $msg, int $code): void
 }
 
 $skipCache = isset($_GET['refresh']) && $_GET['refresh'] === '1';
-$baseUrl = readUrlFromFile($localLatest, 0);
+$baseUrl = fetchUrlFromGistRaw($gistUser, $gistId);
 if (!$baseUrl) {
-    $baseUrl = fetchUrlFromGistRaw($gistUser, $gistId);
+    $baseUrl = readUrlFromFile($localLatest, 0);
 }
 if ($baseUrl && isValidTunnelUrl($baseUrl)) {
     writeUrlToCache($cacheFile, $baseUrl);
@@ -93,7 +93,7 @@ if (!$baseUrl && $fallbackUrl && preg_match('#^https?://#', $fallbackUrl)) {
 }
 
 if (!$baseUrl || !isValidTunnelUrl($baseUrl)) {
-    showError('隧道地址尚未同步。请更新 htdocs/latest.json 的 url，或确认穿透已启动。', 503);
+    showError('隧道地址尚未同步。请确认 Gist/穿透已更新，或检查 htdocs/latest.json。', 503);
     exit;
 }
 

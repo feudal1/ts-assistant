@@ -5,7 +5,8 @@ html.desktop-taskbar-root #root {
   max-height: 100%;
   margin: 0;
   overflow: hidden;
-  background: #1b1b1b;
+  background: #f2f3f5;
+  color: #1d2129;
 }
 
 .desktop-taskbar {
@@ -14,8 +15,8 @@ html.desktop-taskbar-root #root {
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 6px;
-  background: #1b1b1b;
-  color: #f3f3f3;
+  background: #f7f8fa;
+  color: #1d2129;
   user-select: none;
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   font-size: 12px;
@@ -25,8 +26,9 @@ html.desktop-taskbar-root #root {
   appearance: none;
   border: 0;
   border-radius: 6px;
-  background: #33363a;
-  color: inherit;
+  background: #fff;
+  color: #1d2129;
+  border: 1px solid #e5e6eb;
   height: 28px;
   padding: 0 10px;
   cursor: pointer;
@@ -34,7 +36,7 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-btn:hover:not(:disabled) {
-  background: #45494e;
+  background: #f2f3f5;
 }
 
 .desktop-taskbar-btn:disabled {
@@ -44,10 +46,13 @@ html.desktop-taskbar-root #root {
 
 .desktop-taskbar-btn--accent {
   background: #1a56c4;
+  border-color: #1a56c4;
+  color: #fff;
 }
 
 .desktop-taskbar-btn--accent:hover:not(:disabled) {
   background: #2064d6;
+  color: #fff;
 }
 
 .desktop-taskbar-chat {
@@ -65,14 +70,20 @@ html.desktop-taskbar-root #root {
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
-  background: #2a2d31;
-  color: inherit;
+  background: #fff;
+  color: #1d2129;
+  border: 1px solid #e5e6eb;
   font: inherit;
   outline: none;
 }
 
+.desktop-taskbar-chat input::placeholder {
+  color: #86909c;
+}
+
 .desktop-taskbar-chat input:focus {
-  background: #33383e;
+  background: #fff;
+  border-color: #1664ff;
 }
 
 .desktop-taskbar-chat input:disabled {
@@ -104,8 +115,9 @@ html.desktop-taskbar-root #root {
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
-  background: #2a2d31;
-  color: inherit;
+  background: #fff;
+  color: #1d2129;
+  border: 1px solid #e5e6eb;
   cursor: pointer;
   font: inherit;
 }
@@ -123,7 +135,9 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-window--active {
-  background: #3d4f6a;
+  background: #e8f0ff;
+  border-color: #b4cdff;
+  color: #1664ff;
 }
 
 .desktop-taskbar-window--min {
@@ -131,7 +145,7 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-window:hover {
-  background: #3a3e44;
+  background: #f2f3f5;
 }
 
 .desktop-taskbar-notice {
@@ -141,7 +155,7 @@ html.desktop-taskbar-root #root {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #c8c8c8;
+  color: #4e5969;
 }
 
 .desktop-taskbar-shortcuts {
@@ -177,7 +191,7 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-shortcut:hover {
-  background: #33363a;
+  background: #e5e6eb;
 }
 
 .desktop-taskbar-key {
@@ -190,6 +204,8 @@ html.desktop-taskbar-root #root {
 
 .desktop-taskbar-key--on {
   background: #1a56c4;
+  border-color: #1a56c4;
+  color: #fff;
 }
 
 .desktop-touchpad {
@@ -277,7 +293,8 @@ html.desktop-taskbar-root #root {
   justify-content: space-between;
   padding: 22px 20px 30px;
   box-sizing: border-box;
-  color: #f3f3f3;
+  background: #fff;
+  color: #1d2129;
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   user-select: none;
   outline: none;
@@ -286,7 +303,7 @@ html.desktop-taskbar-root #root {
 .volume-popup-title {
   align-self: flex-start;
   font-size: 14px;
-  color: #9aa3ad;
+  color: #4e5969;
 }
 
 .volume-popup-value {
@@ -302,7 +319,7 @@ html.desktop-taskbar-root #root {
   width: 44px;
   height: 250px;
   margin: 0;
-  accent-color: #8eb6ff;
+  accent-color: #1a56c4;
   cursor: pointer;
 }
 
@@ -315,15 +332,15 @@ html.desktop-taskbar-root #root {
   appearance: none;
   padding: 10px 48px;
   font-size: 15px;
-  color: #dfe5ec;
-  background: #2a2f36;
-  border: 1px solid #3a414b;
+  color: #1d2129;
+  background: #f2f3f5;
+  border: 1px solid #e5e6eb;
   border-radius: 10px;
   cursor: pointer;
 }
 
 .volume-popup-mute:hover:not(:disabled) {
-  background: #343b45;
+  background: #e5e6eb;
 }
 
 .volume-popup-mute:disabled {
@@ -342,12 +359,12 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-battery-low {
-  color: #ffb4a8;
+  color: #c2410c;
 }
 
 .desktop-taskbar-battery-charge {
   font-size: 11px;
-  color: #9ddeaf;
+  color: #15803d;
 }
 
 .desktop-taskbar-tray {
@@ -356,7 +373,7 @@ html.desktop-taskbar-root #root {
   gap: 2px;
   margin-left: 4px;
   padding-left: 6px;
-  border-left: 1px solid #3a3e44;
+  border-left: 1px solid #e5e6eb;
 }
 
 .desktop-taskbar-tray-btn {
@@ -380,7 +397,7 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-tray-btn:hover {
-  background: #3a3e44;
+  background: #e5e6eb;
 }
 
 .desktop-taskbar-clock {
@@ -401,15 +418,15 @@ html.desktop-taskbar-root #root {
 
 .desktop-taskbar-clock-date {
   font-size: 11px;
-  color: #d0d0d0;
+  color: #4e5969;
 }
 
 .desktop-menu {
   height: 100%;
   overflow: auto;
   padding: 8px;
-  background: #1b1b1b;
-  color: #f3f3f3;
+  background: #fff;
+  color: #1d2129;
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
 }
 
@@ -421,7 +438,7 @@ html.desktop-taskbar-root #root {
   margin: 0 0 4px;
   font-size: 11px;
   font-weight: 600;
-  color: #9aa0a6;
+  color: #4e5969;
 }
 
 .desktop-menu-items {
@@ -435,7 +452,7 @@ html.desktop-taskbar-root #root {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: inherit;
+  color: #1d2129;
   text-align: left;
   height: 28px;
   padding: 0 8px;
@@ -444,5 +461,6 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-menu-items button:hover {
-  background: #33363a;
+  background: #f2f3f5;
+  color: #1d2129;
 }

@@ -875,6 +875,7 @@ body {
 .root-nav--float .root-tabs {
   padding: 0;
   background: #fff;
+  color: #1d2129;
   border-radius: 8px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
 }
@@ -1016,6 +1017,7 @@ body {
   border: 1px solid #e5e6eb;
   border-radius: 10px;
   background: #fff;
+  color: #1d2129;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
 }
 .nav-more-panel--hidden {
@@ -1362,6 +1364,7 @@ body {
   border: 1px solid #e5e6eb;
   border-radius: 10px;
   background: #fff;
+  color: #1d2129;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
 }
 
@@ -1746,6 +1749,17 @@ html.detached-window-orb #root {
   overflow: hidden;
   flex: 1;
   min-height: 0;
+}
+
+/* 终末地模型沙盒：全屏画布，禁止整页滚动。底色写在这一层，避免 WebGL 默认清屏黑透出来。 */
+.root-main--endfield-tab {
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  background: #ffffff;
+}
+.root-main--endfield-tab canvas {
+  background: #ffffff;
 }
 
 .graph-page-root {

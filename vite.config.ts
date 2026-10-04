@@ -123,14 +123,19 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
     configureServer(server) {
       const distDir = path.resolve(projectRoot, "dist-web");
       let logged = false;
+      // 公网 Host 仍须把 buildApiProxy() 的前缀交给 Vite proxy，勿被 dist-web SPA 吞掉
+      const proxySkipPrefixes = Object.keys(buildApiProxy());
       server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
         if (!isPublicTunnelHost(String(req.headers.host || ""))) {
           next();
           return;
         }
         const urlPath = decodeURIComponent((req.url || "/").split("?")[0] || "/");
+        const isProxied = proxySkipPrefixes.some(
+          (prefix) => urlPath === prefix || urlPath.startsWith(`${prefix}/`),
+        );
         if (
-          urlPath.startsWith("/api") ||
+          isProxied ||
           urlPath.startsWith("/@") ||
           urlPath.startsWith("/node_modules")
         ) {
@@ -188,6 +193,14 @@ function buildApiProxy() {
   return {
     /** 插件日志直连 8789；须写在通配 /api 之前 */
     /** 行情日线。腾讯不给浏览器跨域，开发态经 Vite 转发。 */
+    /** e-hentai 本机反向代理（eh-proxy :8801）；须写在通配 /api 之前 */
+    "/eh-proxy": {
+      target: "http://127.0.0.1:8801",
+      changeOrigin: true,
+      rewrite: (path: string) => path.replace(/^\/eh-proxy/, "") || "/",
+      timeout: 60_000,
+      proxyTimeout: 60_000,
+    },
     "/api/stock-kline": {
       target: "https://web.ifzq.gtimg.cn",
       changeOrigin: true,

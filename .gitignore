@@ -52,3 +52,6 @@ server/data/
 
 # Cloudflare quick tunnel runtime URL (dev-tunnel.mjs)
 .tunnel-url
+
+# Gist 同步记下的当前隧道地址（运行时状态）
+.tunnel-gist-synced
