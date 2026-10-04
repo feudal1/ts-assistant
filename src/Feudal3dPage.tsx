@@ -13,6 +13,7 @@ import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeuda
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
+import Feudal3dStepPreview from "./Feudal3dStepPreview";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import Feudal3dAssembly, { type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
@@ -771,6 +772,8 @@ export default function Feudal3dPage() {
   const [swPath, setSwPath] = useState(() => defaultSwDocumentPath());
   const [showLog, setShowLog] = useState(false);
   const [showDrawing, setShowDrawing] = useState(false);
+  const [showStep, setShowStep] = useState(false);
+  const [shotActive, setShotActive] = useState(false);
   const sheetMode = st.workspace === "sheet";
   useEffect(() => {
     setSketchXform(null);
@@ -1300,6 +1303,7 @@ export default function Feudal3dPage() {
                     <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SW</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title="打开 STEP/STP 文件预览（本地 OpenCascade 解析，首次使用才加载内核）" onClick={() => { setTopMoreOpen(false); setShowStep(true); }}>STEP 预览</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG" onClick={() => { setTopMoreOpen(false); setShowDrawing(true); }}>工程图</button>
                     <div style={{ display: "grid", width: "100%" }} onClick={() => setTopMoreOpen(false)}>
                       <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} buttonStyle={topMoreItemStyle} />
@@ -1746,6 +1750,14 @@ export default function Feudal3dPage() {
         <Feudal3dDrawingPanel engine={engineRef.current} onClose={() => setShowDrawing(false)} />
       ) : null}
       {showLog ? <Feudal3dLogView onClose={() => setShowLog(false)} /> : null}
+      {showStep ? <Feudal3dStepPreview onClose={() => setShowStep(false)} /> : null}
+      {!nativePart && shotActive ? (
+        <Feudal3dRegionScreenshot
+          partName={st.partName || undefined}
+          autoStart
+          onClosed={() => setShotActive(false)}
+        />
+      ) : null}
     </div>
   );
 }

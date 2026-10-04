@@ -31,7 +31,7 @@ function drawFeudal3dWatermark(ctx: CanvasRenderingContext2D, width: number, hei
   ctx.restore();
 }
 
-export default function Feudal3dRegionScreenshot({ partName, buttonStyle }: { partName?: string; buttonStyle?: CSSProperties } = {}) {
+export default function Feudal3dRegionScreenshot({ partName, buttonStyle, autoStart = false, onClosed }: { partName?: string; buttonStyle?: CSSProperties; autoStart?: boolean; onClosed?: () => void } = {}) {
   const [phase, setPhase] = useState<"idle" | "select" | "edit">("idle");
   const [start, setStart] = useState<Point | null>(null);
   const [end, setEnd] = useState<Point | null>(null);
@@ -46,6 +46,14 @@ export default function Feudal3dRegionScreenshot({ partName, buttonStyle }: { pa
   const mappingRef = useRef<{ rect: Rect; width: number; height: number; headerHeight: number } | null>(null);
   const lastMarkPointRef = useRef<Point | null>(null);
   const markedNamesRef = useRef<string[]>([]);
+
+  const autoStartRef = useRef(autoStart);
+  useEffect(() => {
+    if (!autoStartRef.current) return;
+    autoStartRef.current = false;
+    setMessage("");
+    setPhase("select");
+  }, []);
 
   function drawNameBanner(ctx: CanvasRenderingContext2D, width: number, headerHeight: number, names: string[]) {
     ctx.save();
@@ -275,10 +283,11 @@ export default function Feudal3dRegionScreenshot({ partName, buttonStyle }: { pa
     baseImageRef.current = null;
     mappingRef.current = null;
     markedNamesRef.current = [];
+    onClosed?.();
   }
 
   return <>
-    <button type="button" style={{ ...miniBtnStyle, ...buttonStyle }} onClick={() => { setMessage(""); setPhase("select"); }}>{partName ? "截图+标记" : "框选截图"}</button>
+    {!autoStart ? <button type="button" style={{ ...miniBtnStyle, ...buttonStyle }} onClick={() => { setMessage(""); setPhase("select"); }}>{partName ? "截图+标记" : "框选截图"}</button> : null}
     {phase === "select" ? <div
       role="presentation"
       onPointerDown={onSelectDown}
@@ -289,7 +298,7 @@ export default function Feudal3dRegionScreenshot({ partName, buttonStyle }: { pa
     >
       <div style={{ position: "absolute", left: 14, top: 14, padding: "9px 12px", borderRadius: 9, background: "#0f172ae8", color: "white", fontSize: 13, boxShadow: "0 2px 10px #0003", pointerEvents: "none" }}>
         {message || "拖动框选模型区域 · 截图会自动标出区域内可见的零件名称"}
-        <button type="button" style={{ ...miniBtnStyle, marginLeft: 10, minHeight: 32 }} onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); setPhase("idle"); setStart(null); setEnd(null); }}>取消</button>
+        <button type="button" style={{ ...miniBtnStyle, marginLeft: 10, minHeight: 32 }} onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); setPhase("idle"); setStart(null); setEnd(null); onClosed?.(); }}>取消</button>
       </div>
       {start && end ? (() => {
         const rect = sortedRect(start, end);
