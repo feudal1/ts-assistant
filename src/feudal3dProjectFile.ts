@@ -42,8 +42,11 @@ export type Feudal3dProjectPick = {
   exists: boolean;
 };
 
+/** Windows 路径统一成反斜杠；Linux/macOS 主机（如盒子上的 chat-proxy）的 /abs/path 保持正斜杠，否则服务端读不到 */
 function normalizeProjectPath(filePath: string): string {
-  return filePath.replace(/\//g, "\\").replace(/\\+/g, "\\").trim();
+  const t = filePath.trim();
+  if (t.startsWith("/") && !t.startsWith("//")) return t.replace(/\/+/g, "/");
+  return t.replace(/\//g, "\\").replace(/\\+/g, "\\");
 }
 
 function isF3dProjectPath(filePath: string): boolean {
@@ -257,7 +260,7 @@ export function rememberFeudal3dProjectFileFromInput(file: File): string {
 }
 
 export function feudal3dProjectDir(filePath: string): string {
-  const t = filePath.replace(/\//g, "\\").replace(/\\+$/, "");
+  const t = filePath.startsWith("/") && !filePath.startsWith("//") ? filePath.replace(/\/+$/, "") : filePath.replace(/\//g, "\\").replace(/\\+$/, "");
   const i = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
   return i >= 0 ? t.slice(0, i) : t;
 }
