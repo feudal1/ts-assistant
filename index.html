@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="./favicon.ico" sizes="32x32" type="image/x-icon" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <!-- PWA：手机 Edge/Chrome「添加到手机/安装应用」，启动直达 Feudal3D -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#2563eb" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Feudal3D" />
+    <link rel="apple-touch-icon" href="/pwa/apple-touch-icon.png" />
     <title>工作项目助手</title>
     <style>
       html.desktop-taskbar-root,
@@ -19,6 +26,20 @@
       if (location.search.indexOf("shell=taskbar") >= 0) {
         document.documentElement.classList.add("desktop-taskbar-root");
       }
+      // PWA service worker：只在公网 HTTPS 源（穿透域名）注册；本机 localhost/局域网开发、
+      // 任务栏宿主、被 iframe 嵌入（feudal.ifree.page/app/ 外壳）时跳过，避免干扰 Vite HMR。
+      (function () {
+        try {
+          var h = location.hostname;
+          var local =
+            h === "localhost" || h === "127.0.0.1" || h === "[::1]" || /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h);
+          if (!("serviceWorker" in navigator) || !window.isSecureContext || local) return;
+          if (location.search.indexOf("shell=taskbar") >= 0 || window.top !== window) return;
+          window.addEventListener("load", function () {
+            navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
+          });
+        } catch (e) {}
+      })();
     </script>
   </head>
   <body>
