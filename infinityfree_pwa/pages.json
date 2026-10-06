@@ -1,0 +1,23 @@
+{
+  "_comment": "feudal.ifree.page 上的可安装 PWA 外壳：一页一条。dir = 站点子目录（= manifest id/scope/start_url，互不重叠）；tabPath = 嵌入的穿透页路径。改完跑 node scripts/build-ifree-pwa.mjs 生成，再 node scripts/deploy-ifree-pwa.mjs 上传。图标放 <dir>/icon-*.png（可用 scripts/gen-pwa-icons.py 生成）。",
+  "pages": [
+    {
+      "dir": "app",
+      "name": "Feudal3D",
+      "shortName": "Feudal3D",
+      "description": "Feudal3D 装配建模（稳定入口 feudal.ifree.page，自动跟随当前穿透地址）",
+      "tabPath": "/?initialTab=feudal3d",
+      "themeColor": "#2563eb",
+      "backgroundColor": "#f2f4f8"
+    },
+    {
+      "dir": "eh",
+      "name": "E-Hentai",
+      "shortName": "E-Hentai",
+      "description": "E-Hentai 浏览页（稳定入口 feudal.ifree.page/eh/，自动跟随当前穿透地址）",
+      "tabPath": "/?initialTab=ehentai",
+      "themeColor": "#9d174d",
+      "backgroundColor": "#f2f3f5"
+    }
+  ]
+}

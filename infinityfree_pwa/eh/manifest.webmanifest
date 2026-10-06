@@ -1,0 +1,43 @@
+{
+  "id": "/eh/",
+  "name": "E-Hentai",
+  "short_name": "E-Hentai",
+  "description": "E-Hentai 浏览页（稳定入口 feudal.ifree.page/eh/，自动跟随当前穿透地址）",
+  "lang": "zh-CN",
+  "start_url": "/eh/",
+  "scope": "/eh/",
+  "display": "standalone",
+  "display_override": [
+    "fullscreen",
+    "standalone"
+  ],
+  "orientation": "any",
+  "background_color": "#f2f3f5",
+  "theme_color": "#9d174d",
+  "icons": [
+    {
+      "src": "/eh/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/eh/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/eh/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/eh/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

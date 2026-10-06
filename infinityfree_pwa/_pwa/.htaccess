@@ -1,0 +1,5 @@
+# 共享 PHP 片段只供 include，不对外访问
+Require all denied
+<IfModule !mod_authz_core.c>
+  Deny from all
+</IfModule>
