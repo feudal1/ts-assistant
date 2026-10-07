@@ -6872,6 +6872,22 @@ const server = createServer(async (req, res) => {
 
   const pathname = String(req.url || "").split(/[?#]/)[0];
 
+  if (req.method === "POST" && pathname === "/api/kaoyan/generate") {
+    try {
+      const body = await readJsonBody(req);
+      const subject = body?.subject === "english" ? "english" : "math";
+      const { generateKaoyanQuestion } = await import("./kaoyanQuiz.mjs");
+      const question = await generateKaoyanQuestion(subject);
+      json(res, 200, { ok: true, question });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
   if (req.method === "GET" && pathname === "/api/plan-quota") {
     try {
       const { queryPlanQuotas } = await import("./planQuota.mjs");

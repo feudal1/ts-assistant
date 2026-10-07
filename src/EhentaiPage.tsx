@@ -123,12 +123,6 @@ function catalogLastFrom(data: ListResponse): number | null {
   return null;
 }
 
-function starsLabel(rating: number): string {
-  if (!rating) return "—";
-  const full = Math.floor(rating);
-  const half = rating - full >= 0.5;
-  return `${"★".repeat(full)}${half ? "½" : ""} (${rating.toFixed(1)})`;
-}
 
 function thumbSrc(thumb: string): string {
   if (!thumb) return "";
@@ -211,7 +205,13 @@ export type EhSavedItem = {
   path: string;
   openedAt?: number;
   savedAt?: number;
+  /** artist:/group: tags only. undefined = not looked up yet (old favorites). */
+  tags?: string[];
 };
+
+function authorOnlyTags(tags: string[] | undefined): string[] {
+  return (tags || []).map((t) => String(t)).filter((t) => /^(artist|group)\s*:/i.test(t.trim()));
+}
 
 function loadJsonList<T>(key: string): T[] {
   try {
@@ -232,7 +232,9 @@ function saveJsonList<T>(key: string, items: T[]): void {
   }
 }
 
-function toSavedItem(g: Pick<EhGallery, "gid" | "token" | "title" | "thumb" | "rating" | "path">): EhSavedItem {
+type SavableGallery = Pick<EhGallery, "gid" | "token" | "title" | "thumb" | "rating" | "path"> & { tags?: string[] };
+
+function toSavedItem(g: SavableGallery): EhSavedItem {
   return {
     gid: g.gid,
     token: g.token,
@@ -253,7 +255,7 @@ function savedToGallery(item: EhSavedItem): EhGallery {
     pages: null,
     posted: "",
     uploader: "",
-    tags: [],
+    tags: item.tags || [],
     path: item.path || `/g/${item.gid}/${item.token}/`,
     url: "",
     thumb: item.thumb,
@@ -273,6 +275,7 @@ function pushHistory(g: EhGallery): EhSavedItem[] {
   const prev = readHistory().filter((x) => !(x.gid === next.gid && x.token === next.token));
   const list = [next, ...prev].slice(0, HISTORY_CAP);
   saveJsonList(HISTORY_KEY, list);
+  enqueueStoreOp({ kind: "history", item: next });
   return list;
 }
 
@@ -286,7 +289,7 @@ function isFavorite(list: EhSavedItem[], g: { gid: number; token: string }): boo
   return list.some((x) => x.gid === g.gid && x.token === g.token);
 }
 
-function toggleFavorite(g: Pick<EhGallery, "gid" | "token" | "title" | "thumb" | "rating" | "path">): EhSavedItem[] {
+function toggleFavorite(g: SavableGallery): EhSavedItem[] {
   const prev = readFavorites();
   const exists = prev.some((x) => x.gid === g.gid && x.token === g.token);
   let list: EhSavedItem[];
@@ -295,21 +298,425 @@ function toggleFavorite(g: Pick<EhGallery, "gid" | "token" | "title" | "thumb" |
   } else {
     const item = toSavedItem(g);
     item.savedAt = Date.now();
+    // Only trust tags from a real list/API item; empty means "unknown", so leave undefined for lazy fill.
+    const known = authorOnlyTags(g.tags);
+    if (g.tags && g.tags.length) item.tags = known;
     list = [item, ...prev];
   }
   saveJsonList(FAVORITES_KEY, list);
+  const changed = exists ? toSavedItem(g) : list[0];
+  enqueueStoreOp({ kind: "favorite", item: changed, on: !exists });
   return list;
 }
 
-function formatOpenedAt(ts?: number): string {
-  if (!ts) return "";
+/** Write looked-up artist/group tags back onto stored favorites without touching other fields. */
+function patchFavoriteTags(gid: number, token: string, tags: string[]): EhSavedItem[] {
+  const list = readFavorites().map((x) => (x.gid === gid && x.token === token ? { ...x, tags } : x));
+  saveJsonList(FAVORITES_KEY, list);
+  const item = list.find((x) => x.gid === gid && x.token === token);
+  if (item) enqueueStoreOp({ kind: "favorite", item, on: true });
+  return list;
+}
+
+/** Same as patchFavoriteTags for history entries (keeps openedAt, so order is unchanged). */
+function patchHistoryTags(gid: number, token: string, tags: string[]): EhSavedItem[] {
+  const list = readHistory().map((x) => (x.gid === gid && x.token === token ? { ...x, tags } : x));
+  saveJsonList(HISTORY_KEY, list);
+  const item = list.find((x) => x.gid === gid && x.token === token);
+  if (item) enqueueStoreOp({ kind: "history", item });
+  return list;
+}
+
+// ---------- server-side store sync (data/ehentai-store.json via eh-proxy) ----------
+// localStorage is only an offline cache; the server store is the source of truth.
+const STORE_QUEUE_KEY = "ehentai.storeQueue.v1";
+const STORE_MIGRATED_KEY = "ehentai.storeMigrated.v1";
+
+type StoreOp =
+  | { kind: "favorite"; item: EhSavedItem; on: boolean }
+  | { kind: "history"; item: EhSavedItem }
+  | { kind: "merge"; favorites: EhSavedItem[]; history: EhSavedItem[] };
+
+type StoreSnapshot = EhApiBase & { favorites?: EhSavedItem[]; history?: EhSavedItem[]; updatedAt?: number };
+
+let storeListener: ((s: { favorites: EhSavedItem[]; history: EhSavedItem[] }) => void) | null = null;
+let storeFlushing = false;
+
+function storeApiUrl(sub = ""): string {
+  return new URL(`${EH_PROXY_PREFIX}/api/store${sub}`, window.location.origin).toString();
+}
+
+function applyServerStore(snap: StoreSnapshot): void {
+  const fav = (snap.favorites || [])
+    .filter((x) => x && typeof x.gid === "number" && typeof x.token === "string")
+    .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  const hist = (snap.history || [])
+    .filter((x) => x && typeof x.gid === "number" && typeof x.token === "string")
+    .sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))
+    .slice(0, HISTORY_CAP);
+  saveJsonList(FAVORITES_KEY, fav);
+  saveJsonList(HISTORY_KEY, hist);
+  storeListener?.({ favorites: fav, history: hist });
+}
+
+function enqueueStoreOp(op: StoreOp): void {
+  const q = loadJsonList<StoreOp>(STORE_QUEUE_KEY);
+  q.push(op);
+  saveJsonList(STORE_QUEUE_KEY, q);
+  void flushStoreQueue();
+}
+
+/** Send queued ops in order; each one is removed only after the server accepted it. */
+async function flushStoreQueue(): Promise<void> {
+  if (storeFlushing) return;
+  storeFlushing = true;
   try {
-    return new Date(ts).toLocaleString("zh-CN", { hour12: false });
+    for (;;) {
+      const q = loadJsonList<StoreOp>(STORE_QUEUE_KEY);
+      const op = q[0];
+      if (!op) return;
+      const sub = op.kind === "merge" ? "/merge" : `/${op.kind}`;
+      const body =
+        op.kind === "merge"
+          ? { favorites: op.favorites, history: op.history }
+          : op.kind === "favorite"
+            ? { item: op.item, on: op.on }
+            : { item: op.item };
+      const { ok, data } = await fetchEhJson<StoreSnapshot>(storeApiUrl(sub), undefined, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!ok || !data.ok) {
+        // 4xx = malformed op; drop it so it can't block the queue forever.
+        if (!ok) {
+          const rest = loadJsonList<StoreOp>(STORE_QUEUE_KEY).slice(1);
+          saveJsonList(STORE_QUEUE_KEY, rest);
+          continue;
+        }
+        return;
+      }
+      const rest = loadJsonList<StoreOp>(STORE_QUEUE_KEY).slice(1);
+      saveJsonList(STORE_QUEUE_KEY, rest);
+      // Only adopt the server view once nothing local is still pending (avoids flicker).
+      if (!rest.length) applyServerStore(data);
+    }
   } catch {
-    return "";
+    /* offline / proxy down: ops stay queued for the next sync */
+  } finally {
+    storeFlushing = false;
   }
 }
 
+/** Mount-time sync: load server store, migrate this origin's localStorage once, flush queue. */
+async function initStoreSync(): Promise<void> {
+  if (!localStorage.getItem(STORE_MIGRATED_KEY)) {
+    const favorites = readFavorites();
+    const history = readHistory();
+    if (favorites.length || history.length) {
+      const q = loadJsonList<StoreOp>(STORE_QUEUE_KEY);
+      q.unshift({ kind: "merge", favorites, history });
+      saveJsonList(STORE_QUEUE_KEY, q);
+    }
+    try {
+      localStorage.setItem(STORE_MIGRATED_KEY, String(Date.now()));
+    } catch {
+      /* ignore */
+    }
+  }
+  if (loadJsonList<StoreOp>(STORE_QUEUE_KEY).length) {
+    await flushStoreQueue();
+    if (!loadJsonList<StoreOp>(STORE_QUEUE_KEY).length) return;
+    return; // still offline: keep showing the local cache
+  }
+  try {
+    const { ok, data } = await fetchEhJson<StoreSnapshot>(storeApiUrl());
+    if (ok && data.ok && !loadJsonList<StoreOp>(STORE_QUEUE_KEY).length) applyServerStore(data);
+  } catch {
+    /* offline: local cache stays */
+  }
+}
+
+
+
+const EH_RETRY_DELAYS_MS = [800, 1600, 3000, 3000, 3000, 3000];
+const IMG_RETRY_DELAYS_MS = [500, 1000, 2000, 3000, 4000];
+const LOAD_FAIL_TEXT = "加载失败，点此重试";
+
+type EhApiBase = { ok?: boolean; error?: string; blocked?: boolean };
+
+/** Thrown when /eh-proxy/api/* gave no usable JSON after all retries. */
+class EhApiError extends Error {}
+
+function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const t = window.setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        window.clearTimeout(t);
+        reject(new DOMException("Aborted", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+}
+
+/**
+ * Fetch /eh-proxy/api/* defensively: read text, JSON.parse in try/catch, and retry
+ * (0.8s / 1.6s / 3s) on network errors, 5xx/429, empty bodies, or bad JSON.
+ * A parsed 2xx/4xx JSON body is returned as-is so callers can show ok:false / blocked.
+ */
+async function fetchEhJson<T extends EhApiBase>(
+  url: string,
+  signal?: AbortSignal,
+  init?: RequestInit,
+): Promise<{ status: number; ok: boolean; data: T }> {
+  let lastErr = "";
+  for (let attempt = 0; attempt <= EH_RETRY_DELAYS_MS.length; attempt++) {
+    if (attempt > 0) await sleepMs(EH_RETRY_DELAYS_MS[attempt - 1], signal);
+    let status = 0;
+    try {
+      const res = await fetch(url, { ...(init || {}), credentials: "omit", signal });
+      status = res.status;
+      const text = await res.text();
+      let data: T | null = null;
+      if (text.trim()) {
+        try {
+          const parsed = JSON.parse(text) as unknown;
+          if (parsed && typeof parsed === "object") data = parsed as T;
+        } catch {
+          data = null;
+        }
+      }
+      // The public tunnel sometimes answers 400 with an empty body; treat that as transient too.
+      const transient = status >= 500 || status === 429 || (status === 400 && !text.trim());
+      if (data && !transient) return { status, ok: res.ok, data };
+      lastErr = data?.error || (text.trim() ? `HTTP ${status} 非 JSON 响应` : `HTTP ${status} 空响应`);
+    } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) throw err;
+      lastErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+  console.warn(`[eh] ${url} failed after retries: ${lastErr}`);
+  throw new EhApiError(lastErr || "加载失败");
+}
+
+function withRetryParam(src: string, n: number): string {
+  if (!n) return src;
+  return `${src}${src.includes("?") ? "&" : "?"}r=${n}`;
+}
+
+const IMG_FETCH_CONCURRENCY = 6;
+type ImgPool = { limit: number; active: number; waiters: { prio: number; wake: () => void }[] };
+/** Grid thumbnails share 6 slots; reader pages get 3 so the page in view arrives first. */
+const IMG_POOLS: Record<"grid" | "reader", ImgPool> = {
+  grid: { limit: IMG_FETCH_CONCURRENCY, active: 0, waiters: [] },
+  reader: { limit: READER_CONCURRENCY, active: 0, waiters: [] },
+};
+
+function wakeNext(pool: ImgPool): void {
+  if (!pool.waiters.length) return;
+  // Lowest priority number first (reader: page order), FIFO among equals.
+  let best = 0;
+  for (let i = 1; i < pool.waiters.length; i++) if (pool.waiters[i].prio < pool.waiters[best].prio) best = i;
+  pool.waiters.splice(best, 1)[0].wake();
+}
+
+/** Run fn holding a slot of the pool; aborted jobs give their turn to the next waiter. */
+async function withImgSlot<T>(
+  signal: AbortSignal,
+  fn: () => Promise<T>,
+  poolName: "grid" | "reader" = "grid",
+  prio = 0,
+): Promise<T> {
+  const pool = IMG_POOLS[poolName];
+  while (pool.active >= pool.limit) {
+    await new Promise<void>((resolve) => pool.waiters.push({ prio, wake: resolve }));
+    if (signal.aborted) {
+      wakeNext(pool);
+      throw new DOMException("Aborted", "AbortError");
+    }
+  }
+  if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+  pool.active += 1;
+  try {
+    return await fn();
+  } finally {
+    pool.active -= 1;
+    wakeNext(pool);
+  }
+}
+
+function isSameOriginUrl(src: string): boolean {
+  try {
+    return new URL(src, window.location.href).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Image that loads through fetch (so the global ngrok header is sent) → blob → object URL.
+ * Lazy (only when near the viewport), max 6 concurrent, 5 retries with ?r=N
+ * (0.5s…4s), text/html responses count as failures. After the last failure the
+ * blank area is tappable to retry; that tap never bubbles to a parent (the card
+ * button that opens the reader). onFinalError lets the reader refetch instead.
+ * Cross-origin srcs fall back to a plain <img>.
+ */
+function RetryImg({
+  src,
+  className,
+  alt = "",
+  lazy,
+  onFinalError,
+  pool = "grid",
+  priority = 0,
+}: {
+  src: string;
+  className?: string;
+  alt?: string;
+  lazy?: boolean;
+  onFinalError?: () => void;
+  pool?: "grid" | "reader";
+  priority?: number;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [objUrl, setObjUrl] = useState("");
+  const [visible, setVisible] = useState(false);
+  const holderRef = useRef<HTMLSpanElement | null>(null);
+  const objUrlRef = useRef("");
+  const timerRef = useRef<number | null>(null);
+  const onFinalRef = useRef(onFinalError);
+  onFinalRef.current = onFinalError;
+  const viaFetch = isSameOriginUrl(src);
+  void lazy; // every image is lazy now; prop kept for call sites
+
+  const setBlobUrl = (u: string) => {
+    if (objUrlRef.current) URL.revokeObjectURL(objUrlRef.current);
+    objUrlRef.current = u;
+    setObjUrl(u);
+  };
+
+  // Reset on src change; revoke on unmount.
+  useEffect(() => {
+    setAttempt(0);
+    setFailed(false);
+    setBlobUrl("");
+    return () => {
+      if (timerRef.current != null) window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+      if (objUrlRef.current) URL.revokeObjectURL(objUrlRef.current);
+      objUrlRef.current = "";
+    };
+  }, [src]);
+
+  // Only start fetching once the placeholder is near the viewport.
+  useEffect(() => {
+    if (visible) return;
+    const el = holderRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setVisible(true);
+      },
+      { rootMargin: "600px 0px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  });
+
+  const fail = useCallback(
+    (tries: number) => {
+      if (tries >= IMG_RETRY_DELAYS_MS.length) {
+        if (onFinalRef.current) onFinalRef.current();
+        else setFailed(true);
+        return;
+      }
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setAttempt((n) => n + 1);
+      }, IMG_RETRY_DELAYS_MS[tries]);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!viaFetch || !visible || failed || objUrlRef.current) return;
+    const ac = new AbortController();
+    const tries = attempt % (IMG_RETRY_DELAYS_MS.length + 1);
+    void withImgSlot(ac.signal, async () => {
+      const res = await fetch(withRetryParam(src, attempt), { credentials: "omit", signal: ac.signal });
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok || ct.includes("text/html")) throw new Error(`bad image ${res.status} ${ct}`);
+      const blob = await res.blob();
+      if (!blob.size) throw new Error("empty image");
+      return blob;
+    }, pool, priority)
+      .then((blob) => {
+        if (ac.signal.aborted) return;
+        setBlobUrl(URL.createObjectURL(blob));
+      })
+      .catch(() => {
+        if (ac.signal.aborted) return;
+        fail(tries);
+      });
+    return () => ac.abort();
+  }, [src, attempt, visible, failed, viaFetch, fail, pool, priority]);
+
+  if (failed) {
+    const retry = (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+      e.stopPropagation();
+      e.preventDefault();
+      setFailed(false);
+      setAttempt((n) => n + 1);
+    };
+    return (
+      <span
+        role="button"
+        tabIndex={0}
+        className={`${className || ""} eh-img-failed`}
+        title="图片加载失败，点此重试"
+        onClick={retry}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") retry(e);
+        }}
+      >
+        点此重试
+      </span>
+    );
+  }
+
+  if (!viaFetch) {
+    return (
+      <img
+        className={className}
+        src={withRetryParam(src, attempt)}
+        alt={alt}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => fail(attempt % (IMG_RETRY_DELAYS_MS.length + 1))}
+      />
+    );
+  }
+
+  if (!objUrl) {
+    return <span ref={holderRef} className={`${className || ""} eh-img-waiting`} aria-hidden="true" />;
+  }
+  return (
+    <img
+      className={className}
+      src={objUrl}
+      alt={alt}
+      onError={() => {
+        // Blob decoded badly (e.g. an HTML page slipped through): drop it and retry.
+        setBlobUrl("");
+        fail(attempt % (IMG_RETRY_DELAYS_MS.length + 1));
+      }}
+    />
+  );
+}
 
 function buildGalleryUrl(pageNum: number, minRating: number | null, search: string): URL {
   const url = new URL(`${EH_PROXY_PREFIX}/api/galleries`, window.location.origin);
@@ -383,11 +790,10 @@ function EhReader({
         setSlots(slotsRef.current);
         const url = new URL(`${EH_PROXY_PREFIX}/api/gallery-image`, window.location.origin);
         url.searchParams.set("view", viewPath);
-        void fetch(url.toString(), { credentials: "omit" })
-          .then(async (res) => {
-            const data = (await res.json()) as { ok?: boolean; src?: string; error?: string };
+        void fetchEhJson<{ ok?: boolean; src?: string; error?: string }>(url.toString())
+          .then(({ status, ok, data }) => {
             if (!aliveRef.current) return;
-            if (!res.ok || !data.ok || !data.src) throw new Error(data.error || `HTTP ${res.status}`);
+            if (!ok || !data.ok || !data.src) throw new Error(data.error || `HTTP ${status}`);
             slotsRef.current = slotsRef.current.map((s) =>
               s.index === index ? { ...s, src: data.src || "", phase: "done" } : s,
             );
@@ -428,16 +834,15 @@ function EhReader({
     url.searchParams.set("token", gallery.token);
     void (async () => {
       try {
-        const res = await fetch(url.toString(), { credentials: "omit", signal: ac.signal });
-        const data = (await res.json()) as {
+        const { status, ok, data } = await fetchEhJson<{
           ok?: boolean;
           error?: string;
           title?: string;
           fileCount?: number;
           tags?: string[];
           pages?: GalleryPageInfo[];
-        };
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        }>(url.toString(), ac.signal);
+        if (!ok || !data.ok) throw new Error(data.error || `HTTP ${status}`);
         if (data.title) setTitle(data.title);
         if (Array.isArray(data.tags) && data.tags.length) setTags(data.tags.map((t) => String(t)));
         if (typeof data.fileCount === "number") setFileCount(data.fileCount);
@@ -498,10 +903,12 @@ function EhReader({
         {slots.map((s) => (
           <figure key={s.index} className="eh-reader-page" data-index={s.index}>
             {s.src ? (
-              <img
+              <RetryImg
+                pool="reader"
+                priority={s.index}
                 src={thumbSrc(s.src)}
                 alt={`第 ${s.index} 页`}
-                onError={() => {
+                onFinalError={() => {
                   const n = triesRef.current.get(s.index) || 0;
                   if (n >= 2) {
                     setSlots((prev) => prev.map((x) => (x.index === s.index ? { ...x, phase: "error", src: "" } : x)));
@@ -514,7 +921,7 @@ function EhReader({
                 }}
               />
             ) : s.thumb && s.phase !== "error" ? (
-              <img className="is-thumb" src={thumbSrc(s.thumb)} alt="" />
+              <RetryImg className="is-thumb" src={thumbSrc(s.thumb)} />
             ) : (
               <button
                 type="button"
@@ -540,11 +947,123 @@ function EhReader({
   );
 }
 
+const FAVORITE_TAG_CONCURRENCY = 3;
+
+/**
+ * Dedicated favorites / history page: same card grid as the main list.
+ * favorites: newest saved first; history: most recently opened first.
+ */
+function EhFavoritesPage({
+  mode = "favorites",
+  items,
+  favorites,
+  onOpen,
+  onToggleFavorite,
+  onSearchAuthor,
+  onItemsChange,
+}: {
+  mode?: "favorites" | "history";
+  items: EhSavedItem[];
+  favorites: EhSavedItem[];
+  onOpen: (item: EhSavedItem) => void;
+  onToggleFavorite: (item: EhSavedItem) => void;
+  onSearchAuthor: (query: string) => void;
+  onItemsChange: (list: EhSavedItem[]) => void;
+}) {
+  const isHistory = mode === "history";
+  const attemptedRef = useRef<Set<string>>(new Set());
+  const inflightRef = useRef(0);
+  const aliveRef = useRef(true);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  // Lazily fill artist/group tags for old favorites that never stored them.
+  useEffect(() => {
+    const pending = items.filter((f) => f.tags === undefined && !attemptedRef.current.has(`${f.gid}-${f.token}`));
+    for (const item of pending) {
+      if (inflightRef.current >= FAVORITE_TAG_CONCURRENCY) break;
+      const key = `${item.gid}-${item.token}`;
+      attemptedRef.current.add(key);
+      inflightRef.current += 1;
+      const url = new URL(`${EH_PROXY_PREFIX}/api/gallery`, window.location.origin);
+      url.searchParams.set("gid", String(item.gid));
+      url.searchParams.set("token", item.token);
+      void fetchEhJson<{ ok?: boolean; tags?: string[] }>(url.toString())
+        .then(({ ok, data }) => {
+          if (!ok || !data.ok || !Array.isArray(data.tags)) return;
+          const tags = authorOnlyTags(data.tags);
+          const list = isHistory ? patchHistoryTags(item.gid, item.token, tags) : patchFavoriteTags(item.gid, item.token, tags);
+          if (aliveRef.current) onItemsChange(list);
+        })
+        .catch(() => {
+          /* leave undefined; retried next time the page opens */
+        })
+        .finally(() => {
+          inflightRef.current -= 1;
+          if (aliveRef.current) setTick((n) => n + 1);
+        });
+    }
+  }, [items, tick, onItemsChange, isHistory]);
+
+  return (
+    <section className="eh-favorites-page" aria-label={isHistory ? "历史" : "收藏"}>
+      <div className="eh-favorites-head">
+        <strong>{isHistory ? "历史" : "收藏"}</strong>
+        <span className="eh-muted">
+          {items.length} 条 · {isHistory ? "最近打开在前" : "最新收藏在前"}
+        </span>
+      </div>
+      {items.length === 0 ? (
+        <p className="eh-empty">{isHistory ? "暂无历史" : "暂无收藏"}</p>
+      ) : (
+        <div className="eh-grid">
+          {items.map((item) => {
+            const fav = isFavorite(favorites, item);
+            return (
+            <div key={`${mode}-${item.gid}-${item.token}`} className="eh-card-wrap">
+              <button type="button" className="eh-card" onClick={() => onOpen(item)} title={item.title}>
+                <div className="eh-thumb-wrap">
+                  {item.thumb ? (
+                    <RetryImg className="eh-thumb" src={thumbSrc(item.thumb)} lazy />
+                  ) : (
+                    <div className="eh-thumb eh-thumb--empty">无预览</div>
+                  )}
+                </div>
+              </button>
+              <div className="eh-card-actions">
+                <button
+                  type="button"
+                  className={`eh-fav-btn eh-fav-btn--card${fav ? " is-active" : ""}`}
+                  aria-pressed={fav}
+                  title={fav ? "取消收藏" : "加入收藏"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleFavorite(item);
+                  }}
+                >
+                  {fav ? "★" : "☆"}
+                </button>
+                <AuthorTagButtons tags={item.tags || []} onSearch={onSearchAuthor} />
+              </div>
+            </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function EhentaiPage() {
   const [minRating, setMinRating] = useState<number | null>(4);
   const [search, setSearch] = useState("");
   const [searchDraft, setSearchDraft] = useState("");
-  const [page, setPage] = useState(0);
   const [randomMode, setRandomMode] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -553,7 +1072,6 @@ export default function EhentaiPage() {
   const [upstream, setUpstream] = useState("");
   const [hasMore, setHasMore] = useState(true);
   const [randomSession, setRandomSession] = useState(0);
-  const pageRef = useRef(0);
   const [usedPageCount, setUsedPageCount] = useState(0);
   const [lastDrawnPage, setLastDrawnPage] = useState<number | null>(null);
   const [catalogLastPage, setCatalogLastPage] = useState<number | null>(null);
@@ -567,7 +1085,25 @@ export default function EhentaiPage() {
 
   const [history, setHistory] = useState<EhSavedItem[]>(() => readHistory());
   const [favorites, setFavorites] = useState<EhSavedItem[]>(() => readFavorites());
-  const [panel, setPanel] = useState<null | "history" | "favorites">(null);
+
+  // Server store is the source of truth; localStorage is just the offline cache.
+  useEffect(() => {
+    storeListener = ({ favorites: f, history: h }) => {
+      setFavorites(f);
+      setHistory(h);
+    };
+    void initStoreSync();
+    return () => {
+      storeListener = null;
+    };
+  }, []);
+  const [view, setView] = useState<"list" | "favorites" | "history">("list");
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const listScrollRef = useRef(0);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  /** Set when a popstate should land on the list instead of favorites (author search from reader). */
+  const leaveFavoritesOnPopRef = useRef(false);
 
   /** True while the current reader owns a history entry (Safari Back closes it). */
   const readerPushedRef = useRef(false);
@@ -577,7 +1113,6 @@ export default function EhentaiPage() {
   const openReader = useCallback((g: EhGallery) => {
     setHistory(pushHistory(g));
     setReader(g);
-    setPanel(null);
     try {
       const base = window.history.state;
       const prev = base && typeof base === "object" ? (base as Record<string, unknown>) : {};
@@ -598,10 +1133,69 @@ export default function EhentaiPage() {
     window.history.back();
   }, []);
 
+  /** Open the favorites or history page (pushes a history entry; Back returns to the previous list/page). */
+  const openSavedPage = useCallback((target: "favorites" | "history") => {
+    if (viewRef.current === target) return;
+    if (viewRef.current === "list") listScrollRef.current = shellRef.current?.scrollTop ?? 0;
+    if (target === "favorites") setFavorites(readFavorites());
+    else setHistory(readHistory());
+    setView(target);
+    try {
+      const base = window.history.state;
+      const prev = base && typeof base === "object" ? (base as Record<string, unknown>) : {};
+      window.history.pushState(
+        { ...prev, ehView: target },
+        "",
+        `${window.location.pathname}${window.location.search}#eh-${target}`,
+      );
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const openFavoritesPage = useCallback(() => openSavedPage("favorites"), [openSavedPage]);
+  const openHistoryPage = useCallback(() => openSavedPage("history"), [openSavedPage]);
+
+  /** Leave the favorites page without a history.back (首页 / author search). */
+  const leaveFavoritesPage = useCallback(() => {
+    if (viewRef.current === "list") return;
+    if (readerOpenRef.current && readerPushedRef.current) {
+      leaveFavoritesOnPopRef.current = true;
+      return;
+    }
+    try {
+      const base = window.history.state;
+      const st = base && typeof base === "object" ? { ...(base as Record<string, unknown>) } : {};
+      delete st.ehView;
+      window.history.replaceState(st, "", `${window.location.pathname}${window.location.search}`);
+    } catch {
+      /* ignore */
+    }
+    setView("list");
+  }, []);
+
+  // Restore the list scroll position when coming back from favorites.
   useEffect(() => {
-    const onPop = () => {
+    if (view !== "list") return;
+    const el = shellRef.current;
+    if (el) el.scrollTop = listScrollRef.current;
+  }, [view]);
+
+  useEffect(() => {
+    const onPop = (e: PopStateEvent) => {
       readerPushedRef.current = false;
       if (readerOpenRef.current) setReader(null);
+      const st = e.state && typeof e.state === "object" ? (e.state as Record<string, unknown>) : {};
+      if (leaveFavoritesOnPopRef.current) {
+        leaveFavoritesOnPopRef.current = false;
+        if (st.ehView === "favorites" || st.ehView === "history") {
+          const { ehView: _drop, ...rest } = st;
+          void _drop;
+          window.history.replaceState(rest, "", `${window.location.pathname}${window.location.search}`);
+        }
+        setView("list");
+        return;
+      }
+      setView(st.ehView === "favorites" || st.ehView === "history" ? st.ehView : "list");
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -614,17 +1208,18 @@ export default function EhentaiPage() {
     [openReader],
   );
 
-  const handleToggleFavorite = useCallback((g: Pick<EhGallery, "gid" | "token" | "title" | "thumb" | "rating" | "path">) => {
+  const handleToggleFavorite = useCallback((g: SavableGallery) => {
     setFavorites(toggleFavorite(g));
   }, []);
 
   /** Clear an author/keyword search and return to the default random list. */
   const clearSearchToRandom = useCallback(() => {
+    leaveFavoritesPage();
     const applied = filtersRef.current.search.trim();
     const wasRandom = randomModeRef.current;
     setSearch("");
     setSearchDraft("");
-    setPage(0);
+    sequentialPageRef.current = 0;
     setError("");
     setBlocked(false);
     lockRef.current = false;
@@ -633,7 +1228,7 @@ export default function EhentaiPage() {
     setGalleries([]);
     if (wasRandom) setRandomSession((n) => n + 1);
     else setRandomMode(true);
-  }, []);
+  }, [leaveFavoritesPage]);
 
   /** Close the reader (history.back if it owns an entry) and list this author/group tag. */
   const searchByAuthor = useCallback((query: string) => {
@@ -642,15 +1237,15 @@ export default function EhentaiPage() {
     setRandomMode(false);
     setSearchDraft(q);
     setSearch(q);
-    setPage(0);
+    sequentialPageRef.current = 0;
     lockRef.current = false;
     setHasMore(true);
     setError("");
     setBlocked(false);
     setGalleries([]);
-    setPanel(null);
+    leaveFavoritesPage();
     if (readerOpenRef.current) closeReader();
-  }, [closeReader]);
+  }, [closeReader, leaveFavoritesPage]);
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadingRef = useRef(false);
@@ -658,6 +1253,10 @@ export default function EhentaiPage() {
   const lockRef = useRef(false);
   const reqIdRef = useRef(0);
   const randomGenRef = useRef(0);
+  const sequentialPageRef = useRef(0);
+  /** In-flight guard: only one infinite-scroll append request at a time. */
+  const appendInflightRef = useRef(false);
+  const [appendFailed, setAppendFailed] = useState(false);
   const usedPagesRef = useRef<Set<number>>(new Set());
   const galleriesRef = useRef<EhGallery[]>([]);
   const filtersRef = useRef({ minRating, search });
@@ -669,48 +1268,95 @@ export default function EhentaiPage() {
   galleriesRef.current = galleries;
   filtersRef.current = { minRating, search };
   randomModeRef.current = randomMode;
-  pageRef.current = page;
 
   const resetPaging = useCallback(() => {
     lockRef.current = false;
+    reqIdRef.current += 1;
     setHasMore(true);
     setError("");
-    setPage(0);
+    setGalleries([]);
+    sequentialPageRef.current = 0;
     if (randomMode) setRandomSession((s) => s + 1);
   }, [randomMode]);
 
-  const loadSequential = useCallback(async () => {
+  const loadSequential = useCallback(async (append: boolean) => {
+    if (append && appendInflightRef.current) return;
+    if (append) appendInflightRef.current = true;
+    const pageNum = sequentialPageRef.current;
     const id = ++reqIdRef.current;
     setLoading(true);
-    setError("");
-    setBlocked(false);
+    setAppendFailed(false);
+    if (!append) {
+      setError("");
+      setBlocked(false);
+      setGalleries([]);
+      galleriesRef.current = [];
+    }
     const { minRating: mr, search: q } = filtersRef.current;
-    const url = buildGalleryUrl(page, mr, q);
+    const url = buildGalleryUrl(pageNum, mr, q);
     try {
-      const res = await fetch(url.toString(), { credentials: "omit" });
-      const data = (await res.json()) as ListResponse;
+      const { status, ok, data } = await fetchEhJson<ListResponse>(url.toString());
       if (id !== reqIdRef.current || randomModeRef.current) return;
-      if (!res.ok || !data.ok) {
-        setGalleries([]);
+      if (!ok || !data.ok) {
+        if (append && !data.blocked) {
+          setAppendFailed(true);
+          return;
+        }
+        if (!append) setGalleries([]);
         setBlocked(Boolean(data.blocked));
-        setError(data.error || `加载失败 HTTP ${res.status}`);
+        setError(data.error || `加载失败 HTTP ${status}`);
         setUpstream(data.upstream || "");
+        setHasMore(false);
         return;
       }
       const filtered = (data.galleries || []).filter(galleryPassesContentFilter);
+      const seen = new Set((append ? galleriesRef.current : []).map(galleryKey));
+      const fresh = filtered.filter((g) => !seen.has(galleryKey(g)));
+      const combined = append ? [...galleriesRef.current, ...fresh] : fresh;
+      galleriesRef.current = combined;
       setUpstream(data.upstream || "");
-      setGalleries(filtered);
-      if (!filtered.length) setError(EMPTY_HINT);
+      setGalleries(combined);
+      sequentialPageRef.current = pageNum + 1;
+      const lastPage = catalogLastFrom(data);
+      setHasMore(lastPage == null ? filtered.length > 0 : pageNum < lastPage);
+      if (!combined.length) setError(EMPTY_HINT);
+      else setError("");
     } catch (err) {
       if (id !== reqIdRef.current || randomModeRef.current) return;
+      if (append) {
+        // Keep loaded cards; show the small retry line instead of a raw error.
+        setAppendFailed(true);
+        return;
+      }
       setGalleries([]);
-      setError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof EhApiError ? "加载失败，请点刷新重试" : err instanceof Error ? err.message : String(err));
+      setHasMore(false);
     } finally {
-      if (id === reqIdRef.current && !randomModeRef.current) setLoading(false);
+      if (append) {
+        appendInflightRef.current = false;
+        lockRef.current = false;
+      }
+      if (id === reqIdRef.current && !randomModeRef.current) {
+        lockRef.current = false;
+        setLoading(false);
+      }
     }
-  }, [page]);
+  }, []);
 
-  /** Leave random and show the normal time-ordered pager (page 0, 1, 2…). */
+  const refreshSequential = useCallback(() => {
+    if (loadingRef.current) return;
+    reqIdRef.current += 1;
+    sequentialPageRef.current = 0;
+    galleriesRef.current = [];
+    lockRef.current = false;
+    setGalleries([]);
+    setHasMore(true);
+    setError("");
+    setBlocked(false);
+    void loadSequential(false);
+  }, [loadSequential]);
+
+  /** Leave random and show the time-ordered list (page 0, 1, 2… via infinite scroll). */
   const enterTimeOrder = useCallback(() => {
     setGalleries([]);
     setError("");
@@ -718,18 +1364,17 @@ export default function EhentaiPage() {
     lockRef.current = false;
     setHasMore(true);
     const wasRandom = randomModeRef.current;
-    const samePage = pageRef.current === 0;
-    setPage(0);
+    sequentialPageRef.current = 0;
     if (wasRandom) {
       setRandomMode(false);
       return;
     }
-    if (samePage) void loadSequential();
+    void loadSequential(false);
   }, [loadSequential]);
 
   useEffect(() => {
     if (randomMode) return;
-    void loadSequential();
+    void loadSequential(false);
   }, [loadSequential, randomMode, minRating, search]);
 
   const loadRandom = useCallback(async (append: boolean, gen: number) => {
@@ -737,7 +1382,10 @@ export default function EhentaiPage() {
       lockRef.current = false;
       return;
     }
+    if (append && appendInflightRef.current) return;
+    if (append) appendInflightRef.current = true;
     setLoading(true);
+    setAppendFailed(false);
     if (!append) {
       setError("");
       setBlocked(false);
@@ -762,8 +1410,16 @@ export default function EhentaiPage() {
         setUsedPageCount(usedPagesRef.current.size);
 
         const url = buildGalleryUrl(pageNum, mr, q);
-        const res = await fetch(url.toString(), { credentials: "omit" });
-        const data = (await res.json()) as ListResponse;
+        let resp: { status: number; ok: boolean; data: ListResponse };
+        try {
+          resp = await fetchEhJson<ListResponse>(url.toString());
+        } catch (err) {
+          // Transport failure: this page was never seen, allow it to be drawn again.
+          usedPagesRef.current.delete(pageNum);
+          setUsedPageCount(usedPagesRef.current.size);
+          throw err;
+        }
+        const { status, ok, data } = resp;
         if (gen !== randomGenRef.current) return;
 
         const learned = catalogLastFrom(data);
@@ -772,10 +1428,16 @@ export default function EhentaiPage() {
           setCatalogLastPage(learned);
         }
         upstreamUrl = data.upstream || upstreamUrl;
-        if (!res.ok || !data.ok) {
+        if (!ok || !data.ok) {
           setUpstream(upstreamUrl);
+          if (append && !data.blocked) {
+            usedPagesRef.current.delete(pageNum);
+            setUsedPageCount(usedPagesRef.current.size);
+            setAppendFailed(true);
+            return;
+          }
           setBlocked(Boolean(data.blocked));
-          setError(data.error || `加载失败 HTTP ${res.status}`);
+          setError(data.error || `加载失败 HTTP ${status}`);
           if (!append && !addedAny) setGalleries([]);
           setHasMore(false);
           return;
@@ -811,10 +1473,18 @@ export default function EhentaiPage() {
       }
     } catch (err) {
       if (gen !== randomGenRef.current) return;
-      if (!append) setGalleries([]);
-      setError(err instanceof Error ? err.message : String(err));
+      if (append) {
+        setAppendFailed(true);
+        return;
+      }
+      setGalleries([]);
+      setError(err instanceof EhApiError ? "加载失败，请点刷新重试" : err instanceof Error ? err.message : String(err));
       setHasMore(false);
     } finally {
+      if (append) {
+        appendInflightRef.current = false;
+        lockRef.current = false;
+      }
       if (gen === randomGenRef.current) {
         lockRef.current = false;
         setLoading(false);
@@ -842,22 +1512,86 @@ export default function EhentaiPage() {
   }, [randomMode, minRating, search, randomSession, loadRandom]);
 
   useEffect(() => {
-    if (!randomMode || !hasMore || galleries.length === 0 || reader) return;
+    if (!hasMore || galleries.length === 0 || reader || appendFailed) return;
     const node = sentinelRef.current;
     if (!node) return;
-    const root = node.closest(".eh-shell");
+    const shell = node.closest(".eh-shell");
+    // Use the shell only if it is the real scroller; otherwise (e.g. Safari page scroll) use the viewport.
+    const root = shell instanceof HTMLElement && shell.scrollHeight > shell.clientHeight + 1 ? shell : null;
+    const tryLoad = () => {
+      if (loadingRef.current || appendInflightRef.current || !hasMoreRef.current || lockRef.current) return;
+      lockRef.current = true;
+      if (randomModeRef.current) void loadRandom(true, randomGenRef.current);
+      else void loadSequential(true);
+    };
     const obs = new IntersectionObserver(
       (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return;
-        if (loadingRef.current || !hasMoreRef.current || lockRef.current) return;
-        lockRef.current = true;
-        void loadRandom(true, randomGenRef.current);
+        if (entries.some((e) => e.isIntersecting)) tryLoad();
       },
-      { root: root instanceof HTMLElement ? root : null, rootMargin: "480px 0px" },
+      { root, rootMargin: "480px 0px" },
     );
     obs.observe(node);
-    return () => obs.disconnect();
-  }, [randomMode, hasMore, galleries.length, loading, loadRandom, reader]);
+    // Explicit re-check after every load settles: if the sentinel is still near the
+    // visible area (short page, or user parked at the bottom), load again.
+    const recheck = window.setTimeout(() => {
+      const r = node.getBoundingClientRect();
+      const bottom = root ? root.getBoundingClientRect().bottom : window.innerHeight;
+      if (r.top <= bottom + 480) tryLoad();
+    }, 120);
+    return () => {
+      window.clearTimeout(recheck);
+      obs.disconnect();
+    };
+  }, [randomMode, hasMore, galleries.length, loading, loadRandom, loadSequential, reader, appendFailed]);
+
+  const retryAppend = useCallback(() => {
+    if (appendInflightRef.current || loadingRef.current) return;
+    setAppendFailed(false);
+    lockRef.current = true;
+    if (randomModeRef.current) void loadRandom(true, randomGenRef.current);
+    else void loadSequential(true);
+  }, [loadRandom, loadSequential]);
+
+  // After a failed append: auto re-arm a few times with backoff, and also on any
+  // scroll / wheel / touch gesture. wheel/touch matter because at the very bottom
+  // of the page further swipes produce no "scroll" event.
+  const appendFailStreakRef = useRef(0);
+  useEffect(() => {
+    if (!appendFailed) {
+      return;
+    }
+    appendFailStreakRef.current += 1;
+    const el = shellRef.current;
+    let armed = false;
+    const armT = window.setTimeout(() => {
+      armed = true;
+    }, 600);
+    const streak = appendFailStreakRef.current;
+    const autoT =
+      streak <= 3 ? window.setTimeout(() => setAppendFailed(false), Math.min(3000, 1000 * streak)) : null;
+    const onGesture = () => {
+      if (armed) setAppendFailed(false);
+    };
+    const targets: (HTMLElement | Window)[] = el ? [el, window] : [window];
+    for (const t of targets) {
+      t.addEventListener("scroll", onGesture, { passive: true });
+      t.addEventListener("wheel", onGesture, { passive: true });
+      t.addEventListener("touchmove", onGesture, { passive: true });
+    }
+    return () => {
+      window.clearTimeout(armT);
+      if (autoT != null) window.clearTimeout(autoT);
+      for (const t of targets) {
+        t.removeEventListener("scroll", onGesture);
+        t.removeEventListener("wheel", onGesture);
+        t.removeEventListener("touchmove", onGesture);
+      }
+    };
+  }, [appendFailed]);
+  // A successful append resets the auto-retry streak.
+  useEffect(() => {
+    appendFailStreakRef.current = 0;
+  }, [galleries.length]);
 
   const blockUi = loading && (!randomMode || galleries.length === 0);
   const poolLast = catalogLastPage ?? RANDOM_PAGE_FALLBACK_MAX;
@@ -866,7 +1600,7 @@ export default function EhentaiPage() {
   const catalogPagesLabel = catalogLastPage == null ? "页数读取中" : `全库 ${catalogLastPage + 1} 页`;
 
   return (
-    <div className="eh-shell">
+    <div className="eh-shell" ref={shellRef}>
       <header className="eh-toolbar">
         <div className="eh-toolbar-row">
           <h2 className="eh-title">E-Hentai · Doujinshi</h2>
@@ -912,7 +1646,6 @@ export default function EhentaiPage() {
                 setRandomSession((n) => n + 1);
                 return;
               }
-              setPage(0);
               setRandomMode(true);
             }}
           >
@@ -922,7 +1655,7 @@ export default function EhentaiPage() {
             type="button"
             className={!randomMode ? "is-active" : ""}
             aria-pressed={!randomMode}
-            title="退出随机，按时间顺序翻页"
+            title="退出随机，按时间顺序无限滚动"
             onClick={enterTimeOrder}
           >
             按时间
@@ -936,24 +1669,24 @@ export default function EhentaiPage() {
                 setRandomSession((s) => s + 1);
                 return;
               }
-              void loadSequential();
+              refreshSequential();
             }}
           >
             {loading ? "加载中…" : "刷新"}
           </button>
           <button
             type="button"
-            className={panel === "history" ? "is-active" : ""}
-            aria-pressed={panel === "history"}
-            onClick={() => setPanel((p) => (p === "history" ? null : "history"))}
+            className={view === "history" ? "is-active" : ""}
+            aria-pressed={view === "history"}
+            onClick={openHistoryPage}
           >
             历史{history.length ? ` (${history.length})` : ""}
           </button>
           <button
             type="button"
-            className={panel === "favorites" ? "is-active" : ""}
-            aria-pressed={panel === "favorites"}
-            onClick={() => setPanel((p) => (p === "favorites" ? null : "favorites"))}
+            className={view === "favorites" ? "is-active" : ""}
+            aria-pressed={view === "favorites"}
+            onClick={openFavoritesPage}
           >
             收藏{favorites.length ? ` (${favorites.length})` : ""}
           </button>
@@ -976,23 +1709,13 @@ export default function EhentaiPage() {
           ))}
         </div>
         <div className="eh-toolbar-row eh-pager">
-          {randomMode ? null : (
-            <button type="button" disabled={loading || page <= 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
-              上一页
-            </button>
-          )}
           <span className="eh-muted">
             {randomMode
               ? `随机显示 · ${catalogPagesLabel} · 最近第 ${lastDrawnPage == null ? "—" : lastDrawnPage + 1} 页 · 已抽 ${usedPageCount} 个不同页 · 已加载 ${galleries.length} 条${
                   hasMore ? "" : randomPoolDone ? " · 页已抽完" : " · 暂无更多，可刷新再抽"
                 }`
-              : `按时间 · 第 ${page + 1} 页 · ${galleries.length} 条${search.trim() ? ` · 搜索「${search.trim()}」` : ""}`}
+              : `按时间 · 已加载 ${galleries.length} 条${search.trim() ? ` · 搜索「${search.trim()}」` : ""}`}
           </span>
-          {randomMode ? null : (
-            <button type="button" disabled={loading || galleries.length === 0} onClick={() => setPage((p) => p + 1)}>
-              下一页
-            </button>
-          )}
           {upstream ? (
             <a className="eh-muted eh-upstream" href={galleryHref("/")} target="_blank" rel="noreferrer">
               打开代理站点
@@ -1007,70 +1730,31 @@ export default function EhentaiPage() {
         ) : null}
       </header>
 
-      {panel ? (
-        <section className="eh-panel" aria-label={panel === "history" ? "历史记录" : "收藏列表"}>
-          <div className="eh-panel-head">
-            <strong>{panel === "history" ? "历史记录" : "收藏"}</strong>
-            <span className="eh-muted">
-              {panel === "history"
-                ? `最近 ${history.length} 条（最多 ${HISTORY_CAP}）`
-                : `${favorites.length} 条`}
-            </span>
-            <button type="button" className="eh-panel-close" onClick={() => setPanel(null)}>
-              关闭
-            </button>
-          </div>
-          {(panel === "history" ? history : favorites).length === 0 ? (
-            <p className="eh-empty">{panel === "history" ? "暂无历史" : "暂无收藏"}</p>
-          ) : (
-            <div className="eh-panel-list">
-              {(panel === "history" ? history : favorites).map((item) => {
-                const fav = isFavorite(favorites, item);
-                return (
-                  <div key={`${panel}-${item.gid}-${item.token}`} className="eh-panel-row">
-                    <button
-                      type="button"
-                      className="eh-panel-item"
-                      onClick={() => openSaved(item)}
-                      title={item.title}
-                    >
-                      <div className="eh-panel-thumb">
-                        {item.thumb ? (
-                          <img src={thumbSrc(item.thumb)} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                        ) : (
-                          <span>无图</span>
-                        )}
-                      </div>
-                      <div className="eh-panel-body">
-                        <strong className="eh-panel-title">{item.title || `${item.gid}/${item.token}`}</strong>
-                        <div className="eh-panel-meta">
-                          <span className="eh-rating">{starsLabel(item.rating)}</span>
-                          {panel === "history" && item.openedAt ? (
-                            <span className="eh-muted">{formatOpenedAt(item.openedAt)}</span>
-                          ) : null}
-                          {panel === "favorites" && item.savedAt ? (
-                            <span className="eh-muted">{formatOpenedAt(item.savedAt)}</span>
-                          ) : null}
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className={`eh-fav-btn${fav ? " is-active" : ""}`}
-                      aria-pressed={fav}
-                      title={fav ? "取消收藏" : "加入收藏"}
-                      onClick={() => handleToggleFavorite(item)}
-                    >
-                      {fav ? "★" : "☆"}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+      {view === "favorites" ? (
+        <EhFavoritesPage
+          key="favorites"
+          mode="favorites"
+          items={favorites}
+          favorites={favorites}
+          onOpen={openSaved}
+          onToggleFavorite={handleToggleFavorite}
+          onSearchAuthor={searchByAuthor}
+          onItemsChange={setFavorites}
+        />
       ) : null}
-
+      {view === "history" ? (
+        <EhFavoritesPage
+          key="history"
+          mode="history"
+          items={history}
+          favorites={favorites}
+          onOpen={openSaved}
+          onToggleFavorite={handleToggleFavorite}
+          onSearchAuthor={searchByAuthor}
+          onItemsChange={setHistory}
+        />
+      ) : null}
+      <div className="eh-list-view" hidden={view !== "list"}>
       <div className="eh-grid" aria-busy={loading}>
         {galleries.map((g) => {
           const fav = isFavorite(favorites, g);
@@ -1083,7 +1767,7 @@ export default function EhentaiPage() {
               >
                 <div className="eh-thumb-wrap">
                   {g.thumb ? (
-                    <img className="eh-thumb" src={thumbSrc(g.thumb)} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                    <RetryImg className="eh-thumb" src={thumbSrc(g.thumb)} lazy />
                   ) : (
                     <div className="eh-thumb eh-thumb--empty">无预览</div>
                   )}
@@ -1108,15 +1792,22 @@ export default function EhentaiPage() {
           );
         })}
       </div>
-      {randomMode && galleries.length > 0 ? (
+      {galleries.length > 0 && hasMore ? (
         <div ref={sentinelRef} className="eh-sentinel" aria-hidden="true" />
       ) : null}
-      {randomMode && galleries.length > 0 ? (
-        <p className="eh-more">{loading ? "加载更多…" : hasMore ? "" : randomPoolDone ? "页已抽完" : "暂无更多"}</p>
+      {galleries.length > 0 ? (
+        appendFailed && !loading ? (
+          <button type="button" className="eh-more eh-more-retry" onClick={retryAppend}>
+            {LOAD_FAIL_TEXT}
+          </button>
+        ) : (
+          <p className="eh-more">{loading ? "加载更多…" : hasMore ? "" : randomMode && randomPoolDone ? "页已抽完" : "暂无更多"}</p>
+        )
       ) : null}
       {!loading && !galleries.length && !error ? (
         <p className="eh-empty">暂无画廊</p>
       ) : null}
+      </div>
       {reader ? (
         <EhReader
           key={galleryKey(reader)}

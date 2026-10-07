@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 import { defineConfig, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import electron from "vite-plugin-electron/simple";
@@ -67,6 +68,7 @@ function isPublicTunnelHost(hostHeader: string): boolean {
     host.endsWith(".cpolar.top") ||
     host.endsWith(".trycloudflare.com") ||
     host.endsWith(".ngrok-free.app") ||
+    host.endsWith(".ngrok-free.dev") ||
     host.endsWith(".ngrok.app") ||
     host.endsWith(".ngrok.io") ||
     host.endsWith(".lhr.life")
@@ -91,7 +93,40 @@ const TUNNEL_STATIC_MIME: Record<string, string> = {
   ".map": "application/json",
 };
 
-function sendTunnelIndexHtml(res: ServerResponse, filePath: string): void {
+/** In-memory cache of compressed dist-web files, keyed by path+mtime+encoding. */
+const tunnelCompressCache = new Map<string, Buffer>();
+const COMPRESSIBLE_EXT = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".map"]);
+
+function pickEncoding(req: IncomingMessage): "br" | "gzip" | null {
+  const ae = String(req.headers["accept-encoding"] || "");
+  if (/\bbr\b/.test(ae)) return "br";
+  if (/\bgzip\b/.test(ae)) return "gzip";
+  return null;
+}
+
+function compressFor(enc: "br" | "gzip", key: string, raw: Buffer): Buffer {
+  const k = `${key}|${enc}`;
+  const hit = tunnelCompressCache.get(k);
+  if (hit) return hit;
+  const out =
+    enc === "br"
+      ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } })
+      : zlib.gzipSync(raw, { level: 9 });
+  if (tunnelCompressCache.size > 400) tunnelCompressCache.clear();
+  tunnelCompressCache.set(k, out);
+  return out;
+}
+
+function endMaybeCompressed(req: IncomingMessage, res: ServerResponse, raw: Buffer, key: string, compressible: boolean): void {
+  res.setHeader("Vary", "Accept-Encoding");
+  const enc = compressible && raw.length > 1024 ? pickEncoding(req) : null;
+  const body = enc ? compressFor(enc, key, raw) : raw;
+  if (enc) res.setHeader("Content-Encoding", enc);
+  res.setHeader("Content-Length", String(body.length));
+  res.end(body);
+}
+
+function sendTunnelIndexHtml(req: IncomingMessage, res: ServerResponse, filePath: string): void {
   const html = fs.readFileSync(filePath, "utf8");
   const js = html.match(/assets\/index-[^"']+\.js/)?.[0] ?? "?";
   const marked = html.replace(
@@ -102,15 +137,22 @@ function sendTunnelIndexHtml(res: ServerResponse, filePath: string): void {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   res.setHeader("Pragma", "no-cache");
-  res.end(marked);
+  const st = fs.statSync(filePath);
+  endMaybeCompressed(req, res, Buffer.from(marked, "utf8"), `${filePath}|${st.mtimeMs}`, true);
 }
 
-function sendTunnelFile(res: ServerResponse, filePath: string): void {
+function sendTunnelFile(req: IncomingMessage, res: ServerResponse, filePath: string, urlPath: string): void {
   const ext = path.extname(filePath).toLowerCase();
   res.statusCode = 200;
   res.setHeader("Content-Type", TUNNEL_STATIC_MIME[ext] || "application/octet-stream");
-  res.setHeader("Cache-Control", ext === ".html" ? "no-store" : "public, max-age=120");
-  fs.createReadStream(filePath).pipe(res);
+  // Vite's hashed /assets/* never change content under the same name.
+  const hashed = urlPath.startsWith("/assets/") && /-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/.test(urlPath);
+  res.setHeader(
+    "Cache-Control",
+    ext === ".html" ? "no-store" : hashed ? "public, max-age=31536000, immutable" : "public, max-age=120",
+  );
+  const st = fs.statSync(filePath);
+  endMaybeCompressed(req, res, fs.readFileSync(filePath), `${filePath}|${st.mtimeMs}`, COMPRESSIBLE_EXT.has(ext));
 }
 
 /**
@@ -170,7 +212,7 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
           return;
         }
         if (relative && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-          sendTunnelFile(res, candidate);
+          sendTunnelFile(req, res, candidate, urlPath);
           return;
         }
         const ext = path.extname(urlPath);
@@ -179,7 +221,7 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
           res.end("Not found");
           return;
         }
-        sendTunnelIndexHtml(res, indexHtml);
+        sendTunnelIndexHtml(req, res, indexHtml);
       });
     },
   };

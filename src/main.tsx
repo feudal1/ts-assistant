@@ -1,3 +1,4 @@
+import "./ngrokFetchPatch";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { isAssemblyBomStandaloneRoute } from "./assemblyBomRoute";

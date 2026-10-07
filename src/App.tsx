@@ -60,6 +60,7 @@ const StockPage = lazy(() => import("./stock/StockPage"));
 const PaAgentPage = lazy(() => import("./PaAgentPage"));
 const SupervisorAgentPage = lazy(() => import("./SupervisorAgentPage"));
 const SketchPage = lazy(() => import("./SketchPage"));
+const KaoyanQuizPage = lazy(() => import("./KaoyanQuizPage"));
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
 import {
@@ -465,6 +466,10 @@ export default function App() {
       <GeneralSettingsPage />
     ) : tab === "sketch" ? (
       <SketchPage />
+    ) : tab === "kaoyanMath" ? (
+      <KaoyanQuizPage subject="math" />
+    ) : tab === "kaoyanEnglish" ? (
+      <KaoyanQuizPage subject="english" />
     ) : null;
 
   if (detachedLayout) {

@@ -55,3 +55,7 @@ server/data/
 
 # Gist 同步记下的当前隧道地址（运行时状态）
 .tunnel-gist-synced
+
+# E-Hentai 本地收藏数据与隧道地址备份（个人运行时数据）
+data/ehentai-store.json*
+.tunnel-url.bak*
