@@ -7,6 +7,7 @@ const AiChatLitePage = lazy(() => import("./AiChatLitePage"));
 const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
 const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
 const EhentaiPage = lazy(() => import("./EhentaiPage"));
+const HinaStoryPage = lazy(() => import("./HinaStoryPage"));
 const DiaryPage = lazy(() => import("./DiaryPage"));
 const ImageVectorPage = lazy(() => import("./ImageVectorPage"));
 const DesignKnowledgeGraphPage = lazy(() => import("./DesignKnowledgeGraphPage"));
@@ -420,6 +421,8 @@ export default function App() {
       <ArxivReaderPage />
     ) : tab === "ehentai" ? (
       <EhentaiPage />
+    ) : tab === "hinaStory" ? (
+      <HinaStoryPage />
     ) : tab === "imageVector" ? (
       <ImageVectorPage />
     ) : tab === "orders" ? (

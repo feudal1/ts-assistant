@@ -36,6 +36,7 @@ export type RootTab =
   | "yesterdayReview"
   | "arxivReader"
   | "ehentai"
+  | "hinaStory"
   | "orders"
   | "partInventory"
   | "manualMaterialPrep"
@@ -94,6 +95,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "yesterdayReview",
   "arxivReader",
   "ehentai",
+  "hinaStory",
   "imageVector",
   "orders",
   "partInventory",
@@ -153,6 +155,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   yesterdayReview: "昨日复盘",
   arxivReader: "arXiv 阅读",
   ehentai: "E-Hentai",
+  hinaStory: "日奈剧情演绎",
   imageVector: "图片向量库",
   orders: "订单管理",
   partInventory: "零件库存",
@@ -264,6 +267,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "yesterdayReview",
           "arxivReader",
           "ehentai",
+          "hinaStory",
           "topologyRegistry",
           "partFaceAnnotation",
           "vectorLabels",

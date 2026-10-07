@@ -201,6 +201,25 @@ function buildApiProxy() {
       timeout: 60_000,
       proxyTimeout: 60_000,
     },
+    /**
+     * 日奈剧情演绎（仓库 hina-story/，server.py :8765）：静态页 + /hina-story/api/chat 流式 AI 代理。
+     * 密钥只在 server.py 端读取 ~/.config/hina-story/ai.json；须写在通配 /api 之前。
+     */
+    "/hina-story": {
+      target: "http://127.0.0.1:8765",
+      changeOrigin: true,
+      rewrite: (path: string) => path.replace(/^\/hina-story/, "") || "/",
+      timeout: 180_000,
+      proxyTimeout: 180_000,
+      configure: (proxy: any) => {
+        proxy.on("error", (_err: Error, _req: any, res: any) => {
+          if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
+            res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("日奈剧情演绎服务未启动：cd hina-story && python3 server.py --port 8765");
+          }
+        });
+      },
+    },
     "/api/stock-kline": {
       target: "https://web.ifzq.gtimg.cn",
       changeOrigin: true,
