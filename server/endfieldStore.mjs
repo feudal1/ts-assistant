@@ -1,4 +1,6 @@
+import { spawn } from "node:child_process";
 import { createReadStream, promises as fs } from "node:fs";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 /**
@@ -177,6 +179,69 @@ function sendJson(res, statusCode, body) {
   res.end(JSON.stringify(body));
 }
 
+// ---- Feudal3D 物品栏：直接读工程 f3d.json（零件自带量化网格，无需转换） ----
+
+const FEUDAL3D_DIR_CANDIDATES = ["C:/my_data/feudal3d_models", "E:/my_data/feudal3d_models"];
+let f3dCache = null; // { file, mtimeMs, dir, proj }
+
+async function resolveFeudal3dDir() {
+  for (const dir of FEUDAL3D_DIR_CANDIDATES) {
+    if (await isDirectory(dir)) return dir;
+  }
+  return FEUDAL3D_DIR_CANDIDATES[0];
+}
+
+async function loadF3dProject() {
+  const dir = await resolveFeudal3dDir();
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  let newest = null;
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.toLowerCase().endsWith(".f3d.json")) continue;
+    const mtimeMs = (await fs.stat(path.join(dir, e.name))).mtimeMs;
+    if (!newest || mtimeMs > newest.mtimeMs) newest = { name: e.name, mtimeMs };
+  }
+  if (!newest) return null;
+  if (f3dCache && f3dCache.file === newest.name && f3dCache.mtimeMs === newest.mtimeMs) return f3dCache;
+  const proj = JSON.parse(await fs.readFile(path.join(dir, newest.name), "utf-8"));
+  f3dCache = { file: newest.name, mtimeMs: newest.mtimeMs, dir, proj };
+  return f3dCache;
+}
+
+function f3dPartName(key) {
+  const file = String(key || "").split("|")[0] || "";
+  const backslash = String.fromCharCode(92);
+  const stem = file.split(backslash).join("/").split("/").pop().replace(/\.[^.]+$/, "");
+  return stem || key;
+}
+
+/** 物品清单：工程 parts 去重列表（键=源文件|配置） */
+async function listFeudal3dItems() {
+  const loaded = await loadF3dProject();
+  if (!loaded) return { items: [], project: "" };
+  const items = Object.entries(loaded.proj.parts ?? {}).map(([key, value], i) => ({
+    id: String(i),
+    key,
+    name: f3dPartName(key) || `零件${i + 1}`,
+    hasMesh: Boolean(value?.mesh),
+  }));
+  items.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+  return { items, project: loaded.file };
+}
+
+/** 单个零件的量化网格（原样透传给前端解码） */
+async function feudal3dItemMesh(key) {
+  const loaded = await loadF3dProject();
+  if (!loaded) throw new Error("找不到 Feudal3D 工程（feudal3d_models 下没有 .f3d.json）");
+  const part = loaded.proj.parts?.[key];
+  if (!part?.mesh) throw new Error("该零件没有内嵌网格");
+  return { name: f3dPartName(key), mesh: part.mesh };
+}
+
 /**
  * /api/endfield/* 路由；未命中返回 false 交回主路由。
  * GET /api/endfield/models            → [{name, pmxFiles, fileCount}]
@@ -205,8 +270,26 @@ export async function handleEndfield(req, res) {
     sendJson(res, 200, { motions: await listMotions(root) });
     return true;
   }
+  if (pathname === "/api/endfield/feudal3d-items") {
+    try {
+      sendJson(res, 200, await listFeudal3dItems());
+    } catch (error) {
+      sendJson(res, 500, { message: error instanceof Error ? error.message : String(error) });
+    }
+    return true;
+  }
 
   const modelsPrefix = "/api/endfield/models/";
+  if (pathname === "/api/endfield/feudal3d-item-mesh") {
+    const part = (new URL(req.url, "http://localhost").searchParams.get("part") || "").trim();
+    try {
+      sendJson(res, 200, await feudal3dItemMesh(part));
+    } catch (error) {
+      sendJson(res, 500, { message: error instanceof Error ? error.message : String(error) });
+    }
+    return true;
+  }
+
   const motionsPrefix = "/api/endfield/motions/";
   if (pathname.startsWith(modelsPrefix)) {
     const target = safeResolve(path.join(root, "models"), pathname.slice(modelsPrefix.length));

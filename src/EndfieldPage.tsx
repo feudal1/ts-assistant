@@ -12,6 +12,7 @@ import {
 import { MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
+import { fetchFeudal3dItems, loadFeudal3dItemGeometry, type Feudal3dItem } from "./endfield/feudal3dItems";
 import { cameraPoseFor, computeBounds, type ModelBounds } from "./endfield/fitCamera";
 import {
   detectModelKind,
@@ -102,6 +103,77 @@ function WhiteBackdrop() {
   return <color attach="background" args={[CLEAR]} />;
 }
 
+type PlacedItem = {
+  id: string;
+  name: string;
+  geometry: THREE.BufferGeometry;
+  position: [number, number];
+  rotY: number;
+};
+
+function PlacedItemMesh({
+  item,
+  selected,
+  onDown,
+}: {
+  item: PlacedItem;
+  selected: boolean;
+  onDown: (id: string) => void;
+}) {
+  return (
+    <mesh
+      geometry={item.geometry}
+      position={[item.position[0], 0, item.position[1]]}
+      rotation-y={item.rotY}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        onDown(item.id);
+      }}
+    >
+      <meshStandardMaterial
+        color={selected ? "#ffcf7a" : "#b7c3cf"}
+        metalness={0.4}
+        roughness={0.5}
+        emissive={selected ? "#7a5a10" : "#000000"}
+      />
+    </mesh>
+  );
+}
+
+/** 拖拽基准面：按住物品移动时，用指针在地面上的落点更新物品位置 */
+function DragGround({
+  active,
+  onMove,
+  onUp,
+}: {
+  active: boolean;
+  onMove: (x: number, z: number) => void;
+  onUp: () => void;
+}) {
+  return (
+    <mesh
+      rotation-x={-Math.PI / 2}
+      position={[0, -0.02, 0]}
+      onPointerMove={(e) => {
+        if (active && e.buttons) onMove(e.point.x, e.point.z);
+      }}
+      onPointerUp={() => onUp()}
+    >
+      <planeGeometry args={[400, 400]} />
+      <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+    </mesh>
+  );
+}
+
+/** 拖物品时关掉轨道控制器，避免同时转相机 */
+function ControlsGate({ disabled }: { disabled: boolean }) {
+  const controls = useThree((s) => s.controls) as OrbitLike | null;
+  useEffect(() => {
+    if (controls) (controls as unknown as { enabled: boolean }).enabled = !disabled;
+  }, [controls, disabled]);
+  return null;
+}
+
 function EndfieldScene({
   model,
   bounds,
@@ -109,6 +181,12 @@ function EndfieldScene({
   helper,
   playing,
   onPadChange,
+  placedItems,
+  selectedItemId,
+  draggingId,
+  onItemDown,
+  onGroundMove,
+  onDragUp,
 }: {
   model: THREE.Object3D | null;
   bounds: ModelBounds | null;
@@ -116,6 +194,12 @@ function EndfieldScene({
   helper: MmdHelperLike | null;
   playing: boolean;
   onPadChange: (connected: boolean) => void;
+  placedItems: PlacedItem[];
+  selectedItemId: string | null;
+  draggingId: string | null;
+  onItemDown: (id: string) => void;
+  onGroundMove: (x: number, z: number) => void;
+  onDragUp: () => void;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
   useEffect(() => {
@@ -131,6 +215,17 @@ function EndfieldScene({
       <ambientLight intensity={0.55} color="#ffffff" />
 
       <gridHelper args={[120, 60, "#6b7785", "#c5ced8"]} />
+
+      {placedItems.map((item) => (
+        <PlacedItemMesh
+          key={item.id}
+          item={item}
+          selected={item.id === selectedItemId}
+          onDown={onItemDown}
+        />
+      ))}
+      <DragGround active={Boolean(draggingId)} onMove={onGroundMove} onUp={onDragUp} />
+      <ControlsGate disabled={Boolean(draggingId)} />
 
       {model ? <LoadedModel object={model} /> : null}
       {model ? (
@@ -164,6 +259,11 @@ export default function EndfieldPage() {
   const listSigRef = useRef("");
   const loadedMotionRef = useRef("");
   const loadedMotionMtimeRef = useRef(0);
+  const draggingIdRef = useRef<string | null>(null);
+  const setItemDragging = useCallback((id: string | null) => {
+    draggingIdRef.current = id;
+    setDraggingId(id);
+  }, []);
 
   const [model, setModel] = useState<THREE.Object3D | null>(null);
   const [bounds, setBounds] = useState<ModelBounds | null>(null);
@@ -177,6 +277,12 @@ export default function EndfieldPage() {
   const [loadedMotion, setLoadedMotion] = useState("");
   const [playing, setPlaying] = useState(false);
   const [padConnected, setPadConnected] = useState(false);
+  const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
+  const [f3dProject, setF3dProject] = useState("");
+  const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [loadingItemId, setLoadingItemId] = useState<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -435,6 +541,85 @@ export default function EndfieldPage() {
     setDragging(false);
   };
 
+  // ---- Feudal3D 物品栏 ----
+  const refreshF3dItems = useCallback(async () => {
+    try {
+      const data = await fetchFeudal3dItems();
+      setF3dItems(data.items);
+      setF3dProject(data.project);
+    } catch {
+      // 物品清单接口失败不阻塞页面
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshF3dItems();
+  }, [refreshF3dItems]);
+
+  useEffect(() => {
+    const up = () => setDraggingId(null);
+    window.addEventListener("pointerup", up);
+    return () => window.removeEventListener("pointerup", up);
+  }, []);
+
+  const placeItem = useCallback(
+    async (item: Feudal3dItem) => {
+      if (loadingItemId) return;
+      setLoadingItemId(item.id);
+      setStatus({ kind: "loading", message: `正在加载 ${item.name} 网格…` });
+      try {
+        const geometry = await loadFeudal3dItemGeometry(item.key);
+        setPlacedItems((list) => {
+          const a = list.length * 2.399963; // 黄金角散开放置
+          const r = 10;
+          return [
+            ...list,
+            {
+              id: `placed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: item.name,
+              geometry,
+              position: [Math.round(Math.cos(a) * r), Math.round(Math.sin(a) * r)] as [number, number],
+              rotY: 0,
+            },
+          ];
+        });
+        setSelectedItemId(null);
+        setStatus({ kind: "ready", fileName: item.name, message: `已放置：${item.name}（拖动可挪位置）` });
+      } catch (err) {
+        setStatus({
+          kind: "error",
+          message: err instanceof Error ? err.message : "物品放置失败",
+        });
+      } finally {
+        setLoadingItemId(null);
+      }
+    },
+    [loadingItemId],
+  );
+
+  const onGroundMove = useCallback((x: number, z: number) => {
+    setPlacedItems((list) =>
+      list.map((item) =>
+        item.id === draggingIdRef.current
+          ? { ...item, position: [x, z] as [number, number] }
+          : item,
+      ),
+    );
+  }, []);
+
+  const rotateSelected = useCallback(() => {
+    setPlacedItems((list) =>
+      list.map((item) => (item.id === selectedItemId ? { ...item, rotY: item.rotY + Math.PI / 4 } : item)),
+    );
+  }, [selectedItemId]);
+
+  const removeSelected = useCallback(() => {
+    setPlacedItems((list) => list.filter((item) => item.id !== selectedItemId));
+    setSelectedItemId(null);
+  }, [selectedItemId]);
+
+  const selectedPlaced = placedItems.find((item) => item.id === selectedItemId) ?? null;
+
   const statusClass =
     status.kind === "error"
       ? "endfield-status endfield-status--error"
@@ -490,9 +675,11 @@ export default function EndfieldPage() {
           <button
             type="button"
             className="endfield-btn"
-            onClick={() => void fetchLists().then((lists) => {
-              if (lists) setStatus({ kind: "idle", message: "模型/动作清单已刷新" });
-            })}
+            onClick={() =>
+              void Promise.all([fetchLists(), refreshF3dItems()]).then(([lists]) => {
+                if (lists) setStatus({ kind: "idle", message: "模型/动作/物品清单已刷新" });
+              })
+            }
           >
             刷新列表
           </button>
@@ -584,8 +771,49 @@ export default function EndfieldPage() {
             helper={sharedHelper as MmdHelperLike | null}
             playing={playing}
             onPadChange={setPadConnected}
+            placedItems={placedItems}
+            selectedItemId={selectedItemId}
+            draggingId={draggingId}
+            onItemDown={(id) => {
+              setSelectedItemId(id);
+              setItemDragging(id);
+            }}
+            onGroundMove={onGroundMove}
+            onDragUp={() => setItemDragging(null)}
           />
         </Canvas>
+        <div className="endfield-itembar">
+          <div className="endfield-itembar-head">
+            <strong>Feudal3D 物品栏</strong>
+            <span title={f3dProject}>{f3dItems.length} 件</span>
+          </div>
+          <div className="endfield-itembar-list">
+            {f3dItems.length === 0 ? <p className="endfield-itembar-empty">feudal3d_models 下没有 .f3d.json 工程</p> : null}
+            {f3dItems.map((item) => (
+              <div key={item.id} className="endfield-itembar-row">
+                <span title={item.name}>{item.name}</span>
+                <button
+                  type="button"
+                  disabled={!item.hasMesh || loadingItemId !== null}
+                  onClick={() => void placeItem(item)}
+                >
+                  {loadingItemId === item.id ? "加载中" : "放置"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+        {selectedPlaced ? (
+          <div className="endfield-itemchip">
+            <span title={selectedPlaced.name}>选中：{selectedPlaced.name}</span>
+            <button type="button" onClick={rotateSelected}>
+              旋转45°
+            </button>
+            <button type="button" onClick={removeSelected}>
+              删除
+            </button>
+          </div>
+        ) : null}
         {dragging ? <div className="endfield-drop-overlay">松开以导入模型</div> : null}
         {!model && status.kind !== "loading" ? (
           <div className="endfield-empty">
