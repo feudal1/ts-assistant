@@ -11,7 +11,7 @@ import { resetToBindPose } from "./modelLoader";
 
 const DEADZONE = 0.18;
 /** MMD 模型身高约 20 units，跑速取真人慢跑的观感值 */
-const BASE_SPEED = 14;
+const BASE_SPEED = 9;
 const TURN_SMOOTH = 10;
 const FOLLOW_SMOOTH = 8;
 const MAX_RADIUS = 120;
@@ -191,7 +191,7 @@ export function CharacterController({
       if (mixer) {
         if (moving) {
           if (action && !action.isRunning()) action.reset().fadeIn(0.08).play();
-          mixer.timeScale = 0.75 + 0.75 * magnitude;
+          mixer.timeScale = 0.6 + 0.5 * magnitude;
         } else if (playing) {
           if (action && !action.isRunning()) action.reset().fadeIn(0.15).play();
           mixer.timeScale = 0.25;
