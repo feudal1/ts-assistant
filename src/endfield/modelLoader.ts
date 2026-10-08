@@ -123,14 +123,20 @@ function normalizeBoneKey(name: string): string {
   return `${base}${side}`;
 }
 
-/** 把 clip 的骨轨道重命名成骨架里实际存在的骨名 */
+/** 把 clip 的骨轨道重命名成骨架里实际存在的骨名。
+ *  另外把腿骨轨道复制一份到同名 D 骨（左足D 等）：游戏改造模型的可见腿蒙皮常在
+ *  D 物理链上，而 D 链父级不是主腿骨，不复制的话腿不会弯。 */
 function remapClipBoneNames(clip: THREE.AnimationClip, mesh: THREE.SkinnedMesh): void {
   const keyToActual = new Map<string, string>();
+  const boneNames = new Set<string>();
   for (const bone of mesh.skeleton.bones) {
     if (!bone.name) continue;
+    boneNames.add(bone.name);
     const key = normalizeBoneKey(bone.name);
     if (!keyToActual.has(key)) keyToActual.set(key, bone.name);
   }
+  const seen = new Set<string>();
+  const extra: THREE.KeyframeTrack[] = [];
   for (const track of clip.tracks) {
     const m = track.name.match(/^\.bones\[(.+)\]\.(position|quaternion|scale)$/);
     if (!m) continue;
@@ -138,5 +144,16 @@ function remapClipBoneNames(clip: THREE.AnimationClip, mesh: THREE.SkinnedMesh):
     if (actual && actual !== m[1]) {
       track.name = `.bones[${actual}].${m[2]}`;
     }
+    const key = track.name;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const cm = track.name.match(/^\.bones\[(.+)\]\.(position|quaternion|scale)$/);
+    if (cm && boneNames.has(cm[1] + "D") && !seen.has(`.bones[${cm[1]}D].${cm[2]}`)) {
+      const copy = track.clone();
+      copy.name = `.bones[${cm[1]}D].${cm[2]}`;
+      seen.add(copy.name);
+      extra.push(copy);
+    }
   }
+  clip.tracks.push(...extra);
 }
