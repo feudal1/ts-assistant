@@ -68,7 +68,7 @@ async function mimeFor(filePath) {
   return "application/octet-stream";
 }
 
-async function serveFile(res, filePath) {
+async function serveFile(req, res, filePath) {
   let stat;
   try {
     stat = await fs.stat(filePath);
@@ -83,10 +83,20 @@ async function serveFile(res, filePath) {
     return;
   }
   const mime = await mimeFor(filePath);
+  // ETag 协商缓存：浏览器刷新时 304，不再重下 38MB 贴图
+  const etag = `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}"`;
+  const ifNoneMatch = req.headers["if-none-match"];
+  if (ifNoneMatch && ifNoneMatch === etag) {
+    res.writeHead(304, { ETag: etag });
+    res.end();
+    return;
+  }
   res.writeHead(200, {
     "Content-Type": mime,
     "Content-Length": stat.size,
     "Cache-Control": "no-cache",
+    ETag: etag,
+    "Last-Modified": stat.mtime.toUTCString(),
   });
   const stream = createReadStream(filePath);
   stream.on("error", () => res.destroy());
@@ -196,7 +206,7 @@ export async function handleEndfield(req, res) {
       sendJson(res, 400, { message: "非法路径" });
       return true;
     }
-    await serveFile(res, target);
+    await serveFile(req, res, target);
     return true;
   }
   if (pathname.startsWith(motionsPrefix)) {
@@ -205,7 +215,7 @@ export async function handleEndfield(req, res) {
       sendJson(res, 400, { message: "非法路径" });
       return true;
     }
-    await serveFile(res, target);
+    await serveFile(req, res, target);
     return true;
   }
 

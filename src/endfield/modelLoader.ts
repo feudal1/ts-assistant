@@ -64,14 +64,18 @@ export async function loadModelFromFile(file: File): Promise<THREE.Group> {
   }
 }
 
+/** 解析结果进模块级缓存：页面热更新/重挂载直接复用，不重新下载解析（多人/多开共享同一份导入进度） */
+const pmxCache = new Map<string, THREE.SkinnedMesh>();
+
 /**
  * 从 URL 加载 PMX（MMD 模型）成 SkinnedMesh。相对贴图路径按 PMX 所在目录解析，
  * 所以 pmx 必须用「目录型 URL」提供（/api/endfield/models/<mod>/<file>.pmx）。
- * Caller owns disposal.
  */
 export async function loadPmxFromUrl(url: string): Promise<THREE.SkinnedMesh> {
+  const cached = pmxCache.get(url);
+  if (cached) return cached;
   const loader = new MMDLoader();
-  return await new Promise<THREE.SkinnedMesh>((resolve, reject) => {
+  const mesh = await new Promise<THREE.SkinnedMesh>((resolve, reject) => {
     loader.load(
       url,
       (mesh) => resolve(mesh),
@@ -81,12 +85,25 @@ export async function loadPmxFromUrl(url: string): Promise<THREE.SkinnedMesh> {
       },
     );
   });
+  pmxCache.set(url, mesh);
+  return mesh;
 }
+
+/** 清除 PMX 缓存；不传 url 清全部（配合显式「清除」按钮释放显存） */
+export function evictPmxCache(url?: string): void {
+  if (url) pmxCache.delete(url);
+  else pmxCache.clear();
+}
+
+/** VMD 解析结果缓存（键=动作 URL；轨道已按当前骨架重命名） */
+const clipCache = new Map<string, THREE.AnimationClip>();
 
 /** 从 URL 加载 VMD（MMD 动作）并绑定到指定 SkinnedMesh，得到 AnimationClip。
  *  骨名自动重映射：配布动作多用「足L」后缀命名，而模型可能是「左足」前缀（或反过来），
  *  MMDLoader 按骨名精确匹配，不重映射的话动作会整条失效。 */
 export async function loadVmdClipFromUrl(url: string, mesh: THREE.SkinnedMesh): Promise<THREE.AnimationClip> {
+  const cached = clipCache.get(url);
+  if (cached) return cached;
   const loader = new MMDLoader();
   const clip = await new Promise<THREE.AnimationClip>((resolve, reject) => {
     loader.loadAnimation(
@@ -100,7 +117,12 @@ export async function loadVmdClipFromUrl(url: string, mesh: THREE.SkinnedMesh): 
     );
   });
   remapClipBoneNames(clip, mesh);
+  clipCache.set(url, clip);
   return clip;
+}
+
+export function evictClipCache(): void {
+  clipCache.clear();
 }
 
 /** 骨名归一化键：去掉 左/右 前缀或 L/R 后缀，统一 ひじ→肘、ＩＫ→IK，再加边。 */

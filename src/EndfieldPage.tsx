@@ -12,10 +12,11 @@ import {
 import { MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
-import { disposeObject3D } from "./endfield/disposeObject";
 import { cameraPoseFor, computeBounds, type ModelBounds } from "./endfield/fitCamera";
 import {
   detectModelKind,
+  evictClipCache,
+  evictPmxCache,
   isSupportedModelFile,
   loadModelFromFile,
   loadPmxFromUrl,
@@ -69,10 +70,23 @@ function CameraRig({
 }
 
 function LoadedModel({ object }: { object: THREE.Object3D }) {
-  return <primitive object={object} />;
+  // dispose={null}：对象由模块缓存持有，热更新/重挂载不得销毁
+  return <primitive object={object} dispose={null} />;
 }
 
 const CLEAR = "#ffffff";
+
+/** 模块级动画 helper 与已加载状态：跨热更新/重挂载存活，导入一次处处复用 */
+let sharedHelper: MMDAnimationHelper | null = null;
+
+function getSharedHelper(): MMDAnimationHelper {
+  if (!sharedHelper) sharedHelper = new MMDAnimationHelper();
+  // 游戏改造模型的付与/IK 表不可靠（静止时 grant solver 也会把姿势打乱），默认全关，
+  // 动作加载时按 VMD 是否带 足IK 再开 IK
+  (sharedHelper as unknown as { enable(key: string, enabled: boolean): void }).enable("grant", false);
+  (sharedHelper as unknown as { enable(key: string, enabled: boolean): void }).enable("ik", false);
+  return sharedHelper;
+}
 
 /** WebGL's default clear is black. Set both the renderer clear and scene.background. */
 function WhiteBackdrop() {
@@ -143,18 +157,11 @@ function EndfieldScene({
 export default function EndfieldPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modelRef = useRef<THREE.Object3D | null>(null);
-  const helperRef = useRef<MMDAnimationHelper | null>(null);
-  const getHelper = useCallback(() => {
-    if (!helperRef.current) helperRef.current = new MMDAnimationHelper();
-    // 游戏改造模型的付与/IK 表不可靠（静止时 grant solver 也会把姿势打乱），默认全关，
-    // 动作加载时按 VMD 是否带 足IK 再开 IK
-    const helper = helperRef.current as unknown as { enable(key: string, enabled: boolean): void };
-    helper.enable("grant", false);
-    helper.enable("ik", false);
-    return helperRef.current;
-  }, []);
+  const getHelper = useCallback(() => getSharedHelper(), []);
   const mountedRef = useRef(true);
   const bootedRef = useRef(false);
+  const listSigRef = useRef("");
+  const loadedMotionRef = useRef("");
 
   const [model, setModel] = useState<THREE.Object3D | null>(null);
   const [bounds, setBounds] = useState<ModelBounds | null>(null);
@@ -184,22 +191,26 @@ export default function EndfieldPage() {
     setResetKey((k) => k + 1);
   }, []);
 
-  const clearModel = useCallback(() => {
-    const helper = helperRef.current as MmdHelperLike | null;
-    if (modelRef.current && helper?.objects.has(modelRef.current)) {
+  /** 从画布摘下模型（不销毁：缓存里的对象热更新/重开页面后还能秒恢复） */
+  const detachModel = useCallback(() => {
+    const helper = getSharedHelper() as unknown as MmdHelperLike;
+    if (modelRef.current && helper.objects.has(modelRef.current)) {
       helper.remove(modelRef.current);
     }
-    if (modelRef.current) {
-      disposeObject3D(modelRef.current);
-      modelRef.current = null;
-    }
+    modelRef.current = null;
     setModel(null);
     setBounds(null);
     setLoadedMotion("");
+    loadedMotionRef.current = "";
     setPlaying(false);
   }, []);
 
-  useEffect(() => () => clearModel(), [clearModel]);
+  /** 「清除」按钮：真正释放显存并清缓存 */
+  const disposeModel = useCallback(() => {
+    detachModel();
+    evictPmxCache();
+    evictClipCache();
+  }, [detachModel]);
 
   /** 给当前模型加载 VMD 动作 */
   const loadMotion = useCallback(
@@ -224,6 +235,7 @@ export default function EndfieldPage() {
         >[1];
         helper.add(mesh, addParams);
         setLoadedMotion(file);
+        loadedMotionRef.current = file;
         setSelectedMotion(file);
         setPlaying(true);
         setStatus({ kind: "ready", fileName: file, message: `动作已就绪：${file}` });
@@ -245,7 +257,7 @@ export default function EndfieldPage() {
       try {
         const mesh = await loadPmxFromUrl(apiUrl(["models", ...pmxPath.split("/")]));
         if (!mountedRef.current) return;
-        clearModel();
+        detachModel();
         applyObject(mesh);
         setStatus({
           kind: "ready",
@@ -263,39 +275,72 @@ export default function EndfieldPage() {
         });
       }
     },
-    [applyObject, clearModel, loadMotion],
+    [applyObject, detachModel, loadMotion],
   );
 
-  /** 启动：拉模型库与动作清单，自动加载第一个模型 + 第一个动作 */
+  /** 拉模型库与动作清单；清单有变化才更新下拉（页面保持打开，不重导模型） */
+  const fetchLists = useCallback(async () => {
+    try {
+      const [modelsRes, motionsRes] = await Promise.all([
+        fetch("/api/endfield/models"),
+        fetch("/api/endfield/motions"),
+      ]);
+      const modelsData = (await modelsRes.json()) as { models?: ModelEntry[] };
+      const motionsData = (await motionsRes.json()) as { motions?: MotionEntry[] };
+      if (!mountedRef.current) return null;
+      const models = modelsData.models ?? [];
+      const motions = motionsData.motions ?? [];
+      const sig = JSON.stringify([models, motions]);
+      if (listSigRef.current === sig) return null;
+      listSigRef.current = sig;
+      setModels(models);
+      setMotions(motions);
+      return { models, motions };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  /** 启动：拉一次清单，自动加载第一个模型 + 第一个动作 */
   useEffect(() => {
     if (bootedRef.current) return;
     bootedRef.current = true;
     (async () => {
-      let firstMotion = "";
-      let firstPmx = "";
-      try {
-        const [modelsRes, motionsRes] = await Promise.all([
-          fetch("/api/endfield/models"),
-          fetch("/api/endfield/motions"),
-        ]);
-        const modelsData = (await modelsRes.json()) as { models?: ModelEntry[] };
-        const motionsData = (await motionsRes.json()) as { motions?: MotionEntry[] };
-        if (!mountedRef.current) return;
-        setModels(modelsData.models ?? []);
-        setMotions(motionsData.motions ?? []);
-        firstMotion = motionsData.motions?.[0]?.file ?? "";
-        firstPmx = modelsData.models?.[0]?.pmxFiles[0] ?? "";
-      } catch {
-        if (!mountedRef.current) return;
+      const lists = await fetchLists();
+      if (!mountedRef.current) return;
+      if (!lists) {
         setStatus({ kind: "error", message: "模型库接口不可用（chat-proxy 8787）" });
         return;
       }
+      const firstPmx = lists.models[0]?.pmxFiles[0] ?? "";
+      const firstMotion = lists.motions[0]?.file ?? "";
       if (firstPmx) {
         setSelectedPmx(firstPmx);
         await loadLibraryPmx(firstPmx, firstMotion);
       }
     })();
-  }, [loadLibraryPmx]);
+  }, [fetchLists, loadLibraryPmx]);
+
+  // 轮询清单：往 motions/models 里新丢文件，几秒内出现在下拉里，页面不用刷新重导
+  useEffect(() => {
+    const timer = setInterval(
+      async () => {
+        const lists = await fetchLists();
+        if (!lists || !mountedRef.current) return;
+        if (!modelRef.current && lists.models[0]?.pmxFiles[0]) {
+          // 打开页面时目录还是空的，后来才有模型：补一次自动加载
+          const pmx = lists.models[0].pmxFiles[0];
+          setSelectedPmx(pmx);
+          await loadLibraryPmx(pmx, lists.motions[0]?.file ?? "");
+        } else if (modelRef.current && !loadedMotionRef.current && lists.motions[0]?.file) {
+          // 已有模型但还没有动作（比如动作是后来丢进去的）：自动挂上
+          await loadMotion(lists.motions[0].file);
+        }
+      },
+      4000,
+    );
+    return () => clearInterval(timer);
+  }, [fetchLists, loadLibraryPmx, loadMotion]);
 
   const onPickLibraryModel = (event: ChangeEvent<HTMLSelectElement>) => {
     const pmxPath = event.target.value;
@@ -330,7 +375,7 @@ export default function EndfieldPage() {
       try {
         const loaded = await loadModelFromFile(file);
         if (!mountedRef.current) return;
-        clearModel();
+        detachModel();
         applyObject(loaded);
         setStatus({
           kind: "ready",
@@ -344,7 +389,7 @@ export default function EndfieldPage() {
         });
       }
     },
-    [applyObject, clearModel],
+    [applyObject, detachModel],
   );
 
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -428,6 +473,15 @@ export default function EndfieldPage() {
           <button
             type="button"
             className="endfield-btn"
+            onClick={() => void fetchLists().then((lists) => {
+              if (lists) setStatus({ kind: "idle", message: "模型/动作清单已刷新" });
+            })}
+          >
+            刷新列表
+          </button>
+          <button
+            type="button"
+            className="endfield-btn"
             disabled={!selectedMotion || (!model && !loadedMotion)}
             onClick={() => void loadMotion(selectedMotion)}
           >
@@ -459,7 +513,7 @@ export default function EndfieldPage() {
             className="endfield-btn"
             disabled={!model}
             onClick={() => {
-              clearModel();
+              disposeModel();
               setStatus(IDLE_STATUS);
             }}
           >
@@ -508,7 +562,7 @@ export default function EndfieldPage() {
             model={model}
             bounds={bounds}
             resetKey={resetKey}
-            helper={helperRef.current as MmdHelperLike | null}
+            helper={sharedHelper as MmdHelperLike | null}
             playing={playing}
             onPadChange={setPadConnected}
           />
