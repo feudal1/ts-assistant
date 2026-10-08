@@ -342,3 +342,55 @@
 .endfield-itemchip button:hover {
   background: #4b5563;
 }
+
+/* 手柄 LT 物品轮盘 */
+.endfield-wheel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: rgba(20, 26, 34, 0.45);
+  z-index: 4;
+}
+
+.endfield-wheel-ring {
+  position: relative;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  border: 2px dashed rgba(255, 255, 255, 0.55);
+}
+
+.endfield-wheel-item {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 130px;
+  margin: -14px 0 0 -65px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: rgba(26, 31, 38, 0.85);
+  color: #ffffff;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.endfield-wheel-item--active {
+  background: #2563eb;
+  border-color: #93b4f5;
+  font-weight: 650;
+}
+
+.endfield-wheel-hint {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(26, 31, 38, 0.8);
+  color: #ffffff;
+  font-size: 12px;
+}

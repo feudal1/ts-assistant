@@ -38,6 +38,8 @@ export function CharacterController({
   resetKey,
   focusY,
   onPadChange,
+  movementEnabled = true,
+  restPose,
 }: {
   object: THREE.Object3D;
   helper: MmdHelperLike | null;
@@ -45,12 +47,17 @@ export function CharacterController({
   resetKey: number;
   focusY: number;
   onPadChange?: (connected: boolean) => void;
+  /** false=手柄正忙（轮盘/摆放物品），摇杆不再驱动角色 */
+  movementEnabled?: boolean;
+  /** 静立姿势（骨名→四元数）：停步复位后在绑定位姿上叠加，让手臂放下贴胸 */
+  restPose?: Record<string, [number, number, number, number]> | null;
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
   const keysRef = useRef<Set<string>>(new Set());
   const yawRef = useRef(0);
   const wasMovingRef = useRef(false);
+  const standAppliedKeyRef = useRef("");
   const spawnRef = useRef(new THREE.Vector3());
   const padSeenRef = useRef(false);
   const scratch = useRef({
@@ -144,8 +151,8 @@ export function CharacterController({
 
     const magnitude = Math.min(1, Math.hypot(ax, ay));
 
-    // ---- 移动：相对相机方向 ----
-    if (magnitude > 0.01) {
+    // ---- 移动：相对相机方向（手柄忙于轮盘/摆放时不驱动角色） ----
+    if (movementEnabled && magnitude > 0.01) {
       camera.getWorldDirection(s.forward);
       s.forward.y = 0;
       if (s.forward.lengthSq() < 1e-6) s.forward.set(0, 0, -1);
@@ -198,22 +205,31 @@ export function CharacterController({
         }
       }
       helper.update(dt);
-      // 关闭自动播放且已停稳：停掉 Action、复位静立，并同步 helper 的骨骼备份
-      // （helper._animateMesh 每帧 _restoreBones 会用上一帧备份覆盖外部改动，必须一起刷）
-      if (!moving && !playing) {
+      // 停步且自动播放关闭：停 Action、复位「绑定位姿+贴胸站姿」并同步 helper 骨骼备份
+      // （helper._animateMesh 每帧 _restoreBones 用上一帧备份覆盖外部改动，必须一起刷；
+      //   standApplied 标记保证只在需要时做一次，跑动/自动播放恢复时清除）
+      const standKey = `${playing}-${moving}`;
+      if (standKey !== standAppliedKeyRef.current && !moving && !playing) {
         if (action && action.isRunning()) action.stop();
         mixer && (mixer.timeScale = 0);
         const entryAny = helper.objects.get(object) as { backupBones?: Float32Array } | undefined;
-        if (wasMovingRef.current || entryAny?.backupBones === undefined) {
-          resetToBindPose(object);
-          if (entryAny?.backupBones) {
-            const bones = (object as THREE.SkinnedMesh).skeleton.bones;
-            bones.forEach((b, i) => {
-              b.position.toArray(entryAny.backupBones!, i * 7);
-              b.quaternion.toArray(entryAny.backupBones!, i * 7 + 3);
-            });
+        resetToBindPose(object);
+        const skeleton = (object as THREE.SkinnedMesh).skeleton;
+        if (restPose && skeleton) {
+          for (const [name, quat] of Object.entries(restPose)) {
+            skeleton.getBoneByName(name)?.quaternion.set(quat[0], quat[1], quat[2], quat[3]);
           }
         }
+        if (entryAny?.backupBones) {
+          const bones = skeleton.bones;
+          bones.forEach((b, i) => {
+            b.position.toArray(entryAny.backupBones!, i * 7);
+            b.quaternion.toArray(entryAny.backupBones!, i * 7 + 3);
+          });
+        }
+        standAppliedKeyRef.current = standKey;
+      } else if (standKey !== standAppliedKeyRef.current) {
+        standAppliedKeyRef.current = standKey;
       }
     }
     wasMovingRef.current = moving;

@@ -13,6 +13,7 @@ import { MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
 import { fetchFeudal3dItems, loadFeudal3dItemGeometry, type Feudal3dItem } from "./endfield/feudal3dItems";
+import { sampleEndfieldPad, stickSector } from "./endfield/endfieldGamepad";
 import { cameraPoseFor, computeBounds, type ModelBounds } from "./endfield/fitCamera";
 import {
   detectModelKind,
@@ -103,6 +104,13 @@ function WhiteBackdrop() {
   return <color attach="background" args={[CLEAR]} />;
 }
 
+declare global {
+  interface Window {
+    __endfieldMesh?: THREE.Object3D;
+    __endfieldHelper?: unknown;
+  }
+}
+
 type PlacedItem = {
   id: string;
   name: string;
@@ -187,6 +195,9 @@ function EndfieldScene({
   onItemDown,
   onGroundMove,
   onDragUp,
+  pendingPlacement,
+  itemMode,
+  restPose,
 }: {
   model: THREE.Object3D | null;
   bounds: ModelBounds | null;
@@ -200,6 +211,9 @@ function EndfieldScene({
   onItemDown: (id: string) => void;
   onGroundMove: (x: number, z: number) => void;
   onDragUp: () => void;
+  pendingPlacement: { name: string; geometry: THREE.BufferGeometry; position: [number, number]; rotY: number } | null;
+  itemMode: "normal" | "wheel" | "placing";
+  restPose: Record<string, [number, number, number, number]> | null;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
   useEffect(() => {
@@ -224,6 +238,15 @@ function EndfieldScene({
           onDown={onItemDown}
         />
       ))}
+      {pendingPlacement ? (
+        <mesh
+          geometry={pendingPlacement.geometry}
+          position={[pendingPlacement.position[0], 0, pendingPlacement.position[1]]}
+          rotation-y={pendingPlacement.rotY}
+        >
+          <meshStandardMaterial color="#7fd18a" metalness={0.3} roughness={0.5} transparent opacity={0.85} />
+        </mesh>
+      ) : null}
       <DragGround active={Boolean(draggingId)} onMove={onGroundMove} onUp={onDragUp} />
       <ControlsGate disabled={Boolean(draggingId)} />
 
@@ -236,6 +259,8 @@ function EndfieldScene({
           resetKey={resetKey}
           focusY={bounds ? bounds.cy * 0.9 : 1}
           onPadChange={onPadChange}
+          movementEnabled={itemMode === "normal"}
+          restPose={restPose}
         />
       ) : null}
       {bounds ? <CameraRig bounds={bounds} resetKey={resetKey} /> : null}
@@ -277,12 +302,23 @@ export default function EndfieldPage() {
   const [loadedMotion, setLoadedMotion] = useState("");
   const [playing, setPlaying] = useState(false);
   const [padConnected, setPadConnected] = useState(false);
+  const [itemMode, setItemMode] = useState<"normal" | "wheel" | "placing">("normal");
+  const [wheelPage, setWheelPage] = useState(0);
+  const [wheelIndex, setWheelIndex] = useState(0);
+  const [pendingPlacement, setPendingPlacement] = useState<{
+    name: string;
+    geometry: THREE.BufferGeometry;
+    position: [number, number];
+    rotY: number;
+  } | null>(null);
+  const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
   const [f3dProject, setF3dProject] = useState("");
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [loadingItemId, setLoadingItemId] = useState<string | null>(null);
+
 
   useEffect(() => {
     mountedRef.current = true;
@@ -348,8 +384,8 @@ export default function EndfieldPage() {
         loadedMotionRef.current = file;
         loadedMotionMtimeRef.current = mtimeMs ?? 0;
         setSelectedMotion(file);
-        setPlaying(true);
-        setStatus({ kind: "ready", fileName: file, message: `动作已就绪：${file}` });
+        setPlaying(false); // 默认不自动播放：静止=贴胸站姿，跑动自动播跑步动作
+        setStatus({ kind: "ready", fileName: file, message: `动作已就绪：${file}（跑动时自动播放）` });
       } catch (err) {
         if (!mountedRef.current) return;
         setStatus({
@@ -541,6 +577,141 @@ export default function EndfieldPage() {
     setDragging(false);
   };
 
+  // ---- 手柄：LT 轮盘选物 → 摇杆移物 → A 放置；Y 近距拾取 ----
+  const wheelStateRef = useRef({ mode: "normal" as "normal" | "wheel" | "placing", page: 0, index: 0, pending: null as null | { name: string }, placed: [] as PlacedItem[] });
+  wheelStateRef.current = {
+    mode: itemMode,
+    page: wheelPage,
+    index: wheelIndex,
+    pending: pendingPlacement ? { name: pendingPlacement.name } : null,
+    placed: placedItems,
+  };
+  const wheelPages = Math.max(1, Math.ceil(f3dItems.length / 8));
+  const f3dItemsRef = useRef<Feudal3dItem[]>([]);
+  f3dItemsRef.current = f3dItems;
+  const wheelPagesRef = useRef(1);
+  wheelPagesRef.current = wheelPages;
+  const pendingRef = useRef<typeof pendingPlacement>(null);
+  pendingRef.current = pendingPlacement;
+
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    const prev = { lt: false, a: false, b: false, y: false, lb: false, rb: false };
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      const pad = sampleEndfieldPad();
+      const edge = (key: "lt" | "a" | "b" | "y" | "lb" | "rb") => {
+        const v = pad[key];
+        const e = v && !prev[key];
+        prev[key] = v;
+        return e;
+      };
+      const st = wheelStateRef.current;
+      const mesh = window.__endfieldMesh as THREE.Object3D | undefined;
+      (window as unknown as Record<string, unknown>).__endfieldMode = st.mode;
+      (window as unknown as Record<string, unknown>).__endfieldPad = { ...pad, placed: st.placed.length };
+
+      if (st.mode === "normal") {
+        if (edge("lt") && f3dItemsRef.current.length > 0) {
+          setItemMode("wheel");
+          setWheelPage(0);
+          setWheelIndex(0);
+        }
+        if (edge("y") && mesh && st.placed.length > 0) {
+          // 靠近的物品按 Y 拿起重移
+          const cp = mesh.position;
+          let best: PlacedItem | null = null;
+          let bestD = 6;
+          for (const item of st.placed) {
+            const d = Math.hypot(item.position[0] - cp.x, item.position[1] - cp.z);
+            if (d < bestD) {
+              bestD = d;
+              best = item;
+            }
+          }
+          if (best) {
+            setPlacedItems((list) => list.filter((item) => item.id !== best!.id));
+            setPendingPlacement({ name: best.name, geometry: best.geometry, position: best.position, rotY: best.rotY });
+            setItemMode("placing");
+            setStatus({ kind: "ready", fileName: best.name, message: `重新摆放：${best.name}（摇杆移动 · A 放下 · B 取消）` });
+          }
+        }
+        return;
+      }
+
+      if (st.mode === "wheel") {
+        const pageItems = f3dItemsRef.current.slice(st.page * 8, st.page * 8 + 8);
+        const sec = stickSector(pad.ax, pad.ay, Math.max(1, pageItems.length));
+        if (sec >= 0 && sec !== st.index) setWheelIndex(sec);
+        if (edge("rb")) setWheelPage((p) => (p + 1) % wheelPagesRef.current);
+        if (edge("lb")) setWheelPage((p) => (p - 1 + wheelPagesRef.current) % wheelPagesRef.current);
+        if (edge("a")) {
+          const item = pageItems[st.index];
+          if (item) {
+            setItemMode("placing");
+            void loadFeudal3dItemGeometry(item.key).then((geometry) => {
+              const cp = window.__endfieldMesh?.position;
+              setPendingPlacement({
+                name: item.name,
+                geometry,
+                position: [Math.round((cp?.x ?? 0) + 6), Math.round((cp?.z ?? 0) + 6)] as [number, number],
+                rotY: 0,
+              });
+              setStatus({ kind: "ready", fileName: item.name, message: `摆放：${item.name}（摇杆移动 · A 放下 · B 取消）` });
+            }).catch((err) => {
+              setItemMode("normal");
+              setStatus({ kind: "error", message: err instanceof Error ? err.message : "物品加载失败" });
+            });
+          }
+        }
+        if (edge("b")) setItemMode("normal");
+        return;
+      }
+
+      if (st.mode === "placing" && pendingRef.current) {
+        // 摇杆相对角色朝向移动待放置物品
+        if (pad.ax || pad.ay) {
+          const yaw = (window.__endfieldMesh as THREE.Object3D | undefined)?.rotation.y ?? 0;
+          const fx = Math.sin(yaw);
+          const fz = Math.cos(yaw);
+          setPendingPlacement((p) =>
+            p
+              ? {
+                  ...p,
+                  position: [
+                    p.position[0] + (fx * -pad.ay + -fz * pad.ax) * 9 * dt,
+                    p.position[1] + (fz * -pad.ay + fx * pad.ax) * 9 * dt,
+                  ] as [number, number],
+                }
+              : p,
+          );
+        }
+        if (edge("a")) {
+          const p = pendingRef.current;
+          if (p) {
+            setPlacedItems((list) => [
+              ...list,
+              { id: `placed-${Date.now()}`, name: p.name, geometry: p.geometry, position: p.position, rotY: p.rotY },
+            ]);
+            setPendingPlacement(null);
+            setItemMode("normal");
+            setStatus({ kind: "ready", fileName: p.name, message: `已放置：${p.name}` });
+          }
+        }
+        if (edge("b")) {
+          setPendingPlacement(null);
+          setItemMode("normal");
+          setStatus({ kind: "idle", message: "已取消摆放" });
+        }
+      }
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
   // ---- Feudal3D 物品栏 ----
   const refreshF3dItems = useCallback(async () => {
     try {
@@ -554,6 +725,10 @@ export default function EndfieldPage() {
 
   useEffect(() => {
     void refreshF3dItems();
+    void fetch("/api/endfield/rest-pose")
+      .then((r) => r.json())
+      .then((d) => setRestPose(d))
+      .catch(() => {});
   }, [refreshF3dItems]);
 
   useEffect(() => {
@@ -740,7 +915,7 @@ export default function EndfieldPage() {
           {status.message}
         </p>
         <p className="endfield-hint">
-          手柄左摇杆移动（角色面朝移动方向，移动时自动播跑步动作，静止停帧）· 右摇杆转视角 · WASD/方向键兜底。
+          手柄：左摇杆移动（自动播跑步动作，停步回站立）· 右摇杆转视角 · LT 开物品轮盘 · 摆放时摇杆移物、A 放下、Y 靠近拾取 · WASD 兜底。
           新 PMX 整包放进 {MODELS_DIR_HINT}\&lt;名字&gt;\ 即出现在模型库。左键旋转 · 中/右键平移 · 滚轮缩放。
         </p>
       </div>
@@ -780,6 +955,9 @@ export default function EndfieldPage() {
             }}
             onGroundMove={onGroundMove}
             onDragUp={() => setItemDragging(null)}
+            pendingPlacement={pendingPlacement}
+            itemMode={itemMode}
+            restPose={restPose}
           />
         </Canvas>
         <div className="endfield-itembar">
@@ -803,6 +981,28 @@ export default function EndfieldPage() {
             ))}
           </div>
         </div>
+        {itemMode === "wheel" ? (
+          <div className="endfield-wheel">
+            <div className="endfield-wheel-ring">
+              {f3dItems.slice(wheelPage * 8, wheelPage * 8 + 8).map((item, i) => {
+                const ang = (i / Math.max(1, Math.min(8, f3dItems.length - wheelPage * 8))) * 360;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={i === wheelIndex ? "endfield-wheel-item endfield-wheel-item--active" : "endfield-wheel-item"}
+                    style={{ transform: `rotate(${ang}deg) translate(110px) rotate(${-ang}deg)` }}
+                  >
+                    {item.name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="endfield-wheel-hint">
+              摇杆选 · A 拿起摆放 · B 关闭 · LB/RB 翻页 {wheelPage + 1}/{wheelPages}
+            </div>
+          </div>
+        ) : null}
         {selectedPlaced ? (
           <div className="endfield-itemchip">
             <span title={selectedPlaced.name}>选中：{selectedPlaced.name}</span>

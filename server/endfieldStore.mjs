@@ -270,6 +270,15 @@ export async function handleEndfield(req, res) {
     sendJson(res, 200, { motions: await listMotions(root) });
     return true;
   }
+  if (pathname === "/api/endfield/rest-pose") {
+    const rpDir = await resolveEndfieldRoot();
+    try {
+      sendJson(res, 200, JSON.parse(await fs.readFile(path.join(rpDir, "motions", "rest_pose.json"), "utf-8")));
+    } catch {
+      sendJson(res, 200, {});
+    }
+    return true;
+  }
   if (pathname === "/api/endfield/feudal3d-items") {
     try {
       sendJson(res, 200, await listFeudal3dItems());
