@@ -180,11 +180,11 @@ export function CharacterController({
       controls.update();
     }
 
-    // ---- 动作速度联动：静止=停帧，移动=按幅度播放 ----
+    // ---- 动作速度联动：跑动时必播（不受暂停影响），静止时按播放/暂停决定慢速或停帧 ----
     if (helper && helper.objects.has(object)) {
       const entry = helper.objects.get(object);
       if (entry?.mixer) {
-        entry.mixer.timeScale = playing ? 0.25 + 0.95 * magnitude : 0;
+        entry.mixer.timeScale = magnitude > 0.01 ? 0.75 + 0.75 * magnitude : playing ? 0.25 : 0;
       }
       helper.update(dt);
     }

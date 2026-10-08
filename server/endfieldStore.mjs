@@ -144,7 +144,7 @@ async function listModels(root) {
   return models;
 }
 
-/** motions/ 下的 .vmd 清单 */
+/** motions/ 下的 .vmd 清单（带 mtimeMs 供前端做缓存版本号） */
 async function listMotions(root) {
   const motionsDir = path.join(root, "motions");
   if (!(await isDirectory(motionsDir))) return [];
@@ -154,9 +154,17 @@ async function listMotions(root) {
   } catch {
     return [];
   }
-  const motions = entries
-    .filter((e) => e.isFile() && e.name.toLowerCase().endsWith(".vmd"))
-    .map((e) => ({ name: e.name.replace(/\.vmd$/i, ""), file: e.name }));
+  const motions = [];
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.toLowerCase().endsWith(".vmd")) continue;
+    let mtimeMs = 0;
+    try {
+      mtimeMs = (await fs.stat(path.join(motionsDir, e.name))).mtimeMs;
+    } catch {
+      // 读不到 mtime 就当 0
+    }
+    motions.push({ name: e.name.replace(/\.vmd$/i, ""), file: e.name, mtimeMs });
+  }
   motions.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
   return motions;
 }

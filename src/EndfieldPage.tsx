@@ -33,7 +33,7 @@ type LoadStatus =
   | { kind: "error"; message: string };
 
 type ModelEntry = { name: string; pmxFiles: string[]; fileCount: number };
-type MotionEntry = { name: string; file: string };
+type MotionEntry = { name: string; file: string; mtimeMs?: number };
 
 const IDLE_STATUS: LoadStatus = {
   kind: "idle",
@@ -162,6 +162,7 @@ export default function EndfieldPage() {
   const bootedRef = useRef(false);
   const listSigRef = useRef("");
   const loadedMotionRef = useRef("");
+  const loadedMotionMtimeRef = useRef(0);
 
   const [model, setModel] = useState<THREE.Object3D | null>(null);
   const [bounds, setBounds] = useState<ModelBounds | null>(null);
@@ -202,6 +203,7 @@ export default function EndfieldPage() {
     setBounds(null);
     setLoadedMotion("");
     loadedMotionRef.current = "";
+    loadedMotionMtimeRef.current = 0;
     setPlaying(false);
   }, []);
 
@@ -214,7 +216,7 @@ export default function EndfieldPage() {
 
   /** 给当前模型加载 VMD 动作 */
   const loadMotion = useCallback(
-    async (file: string, target?: THREE.Object3D) => {
+    async (file: string, target?: THREE.Object3D, mtimeMs?: number) => {
       const mesh = (target ?? modelRef.current) as THREE.SkinnedMesh | null;
       if (!mesh) {
         setStatus({ kind: "error", message: "请先加载模型，再加载动作" });
@@ -222,7 +224,8 @@ export default function EndfieldPage() {
       }
       setStatus({ kind: "loading", message: `正在加载动作 ${file}…` });
       try {
-        const clip = await loadVmdClipFromUrl(apiUrl(["motions", file]), mesh);
+        const url = apiUrl(["motions", file]) + (mtimeMs ? `?v=${mtimeMs}` : "");
+        const clip = await loadVmdClipFromUrl(url, mesh);
         if (!mountedRef.current) return;
         const helper = getHelper();
         if (helper.objects.has(mesh)) helper.remove(mesh);
@@ -236,6 +239,7 @@ export default function EndfieldPage() {
         helper.add(mesh, addParams);
         setLoadedMotion(file);
         loadedMotionRef.current = file;
+        loadedMotionMtimeRef.current = mtimeMs ?? 0;
         setSelectedMotion(file);
         setPlaying(true);
         setStatus({ kind: "ready", fileName: file, message: `动作已就绪：${file}` });
@@ -250,9 +254,25 @@ export default function EndfieldPage() {
     [getHelper],
   );
 
+  /** 「关闭动作」：卸载当前动作，模型回到静立姿势（动作仍在缓存里，下拉重选即可恢复） */
+  const closeMotion = useCallback(() => {
+    const helper = getSharedHelper() as unknown as MmdHelperLike;
+    const mesh = modelRef.current;
+    if (mesh && helper.objects.has(mesh)) {
+      const entry = helper.objects.get(mesh) as { mixer?: THREE.AnimationMixer } | undefined;
+      entry?.mixer?.stopAllAction();
+      (mesh as THREE.SkinnedMesh).skeleton?.pose?.();
+    }
+    setLoadedMotion("");
+    loadedMotionRef.current = "";
+    loadedMotionMtimeRef.current = 0;
+    setPlaying(false);
+    setStatus({ kind: "idle", message: "动作已关闭，模型回到静立姿势" });
+  }, [getHelper]);
+
   /** 从模型库加载 PMX（整包文件走 /api/endfield/models/…） */
   const loadLibraryPmx = useCallback(
-    async (pmxPath: string, wantMotionFile: string) => {
+    async (pmxPath: string, wantMotionFile: string, wantMotionMtime?: number) => {
       setStatus({ kind: "loading", message: `正在加载模型 ${pmxPath}…` });
       try {
         const mesh = await loadPmxFromUrl(apiUrl(["models", ...pmxPath.split("/")]));
@@ -265,7 +285,7 @@ export default function EndfieldPage() {
           message: `已加载：${pmxPath}`,
         });
         if (wantMotionFile) {
-          await loadMotion(wantMotionFile, mesh);
+          await loadMotion(wantMotionFile, mesh, wantMotionMtime);
         }
       } catch (err) {
         if (!mountedRef.current) return;
@@ -314,9 +334,10 @@ export default function EndfieldPage() {
       }
       const firstPmx = lists.models[0]?.pmxFiles[0] ?? "";
       const firstMotion = lists.motions[0]?.file ?? "";
+      const firstMotionMtime = lists.motions[0]?.mtimeMs;
       if (firstPmx) {
         setSelectedPmx(firstPmx);
-        await loadLibraryPmx(firstPmx, firstMotion);
+        await loadLibraryPmx(firstPmx, firstMotion, firstMotionMtime);
       }
     })();
   }, [fetchLists, loadLibraryPmx]);
@@ -331,10 +352,16 @@ export default function EndfieldPage() {
           // 打开页面时目录还是空的，后来才有模型：补一次自动加载
           const pmx = lists.models[0].pmxFiles[0];
           setSelectedPmx(pmx);
-          await loadLibraryPmx(pmx, lists.motions[0]?.file ?? "");
+          await loadLibraryPmx(pmx, lists.motions[0]?.file ?? "", lists.motions[0]?.mtimeMs);
         } else if (modelRef.current && !loadedMotionRef.current && lists.motions[0]?.file) {
           // 已有模型但还没有动作（比如动作是后来丢进去的）：自动挂上
-          await loadMotion(lists.motions[0].file);
+          await loadMotion(lists.motions[0].file, undefined, lists.motions[0].mtimeMs);
+        } else if (modelRef.current && loadedMotionRef.current) {
+          // 已加载的动作文件被重新生成：按 mtime 热替换
+          const cur = lists.motions.find((m) => m.file === loadedMotionRef.current);
+          if (cur && (cur.mtimeMs ?? 0) !== loadedMotionMtimeRef.current) {
+            await loadMotion(cur.file, undefined, cur.mtimeMs);
+          }
         }
       },
       4000,
@@ -345,7 +372,12 @@ export default function EndfieldPage() {
   const onPickLibraryModel = (event: ChangeEvent<HTMLSelectElement>) => {
     const pmxPath = event.target.value;
     setSelectedPmx(pmxPath);
-    if (pmxPath) void loadLibraryPmx(pmxPath, loadedMotion || selectedMotion);
+    if (pmxPath)
+      void loadLibraryPmx(
+        pmxPath,
+        loadedMotion || selectedMotion,
+        motions.find((m) => m.file === (loadedMotion || selectedMotion))?.mtimeMs,
+      );
   };
 
   const onPickMotion = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -483,7 +515,9 @@ export default function EndfieldPage() {
             type="button"
             className="endfield-btn"
             disabled={!selectedMotion || (!model && !loadedMotion)}
-            onClick={() => void loadMotion(selectedMotion)}
+            onClick={() =>
+              void loadMotion(selectedMotion, undefined, motions.find((m) => m.file === selectedMotion)?.mtimeMs)
+            }
           >
             加载动作
           </button>
@@ -494,6 +528,9 @@ export default function EndfieldPage() {
             onClick={() => setPlaying((p) => !p)}
           >
             {playing ? "暂停动作" : "播放动作"}
+          </button>
+          <button type="button" className="endfield-btn" disabled={!loadedMotion} onClick={closeMotion}>
+            关闭动作
           </button>
         </div>
         <div className="endfield-actions">
