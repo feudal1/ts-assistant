@@ -86,7 +86,19 @@ export async function loadPmxFromUrl(url: string): Promise<THREE.SkinnedMesh> {
     );
   });
   pmxCache.set(url, mesh);
+  mesh.userData.bindPose = mesh.skeleton.bones.map((b) => b.position.clone());
   return mesh;
+}
+
+/** 把 MMD 模型骨骼复位到静立（绑定位姿：四元数恒等 + 原始位置） */
+export function resetToBindPose(mesh: THREE.Object3D): void {
+  const skinned = mesh as THREE.SkinnedMesh;
+  const bind = skinned.userData?.bindPose as THREE.Vector3[] | undefined;
+  if (!skinned.skeleton || !bind) return;
+  skinned.skeleton.bones.forEach((bone, i) => {
+    bone.quaternion.set(0, 0, 0, 1);
+    if (bind[i]) bone.position.copy(bind[i]);
+  });
 }
 
 /** 清除 PMX 缓存；不传 url 清全部（配合显式「清除」按钮释放显存） */

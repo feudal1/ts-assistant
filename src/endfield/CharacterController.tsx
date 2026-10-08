@@ -1,6 +1,7 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
+import { resetToBindPose } from "./modelLoader";
 
 /**
  * 角色操控：手柄左摇杆/WASD 在地面移动模型（面朝移动方向），
@@ -49,6 +50,7 @@ export function CharacterController({
   const controls = useThree((s) => s.controls) as OrbitLike | null;
   const keysRef = useRef<Set<string>>(new Set());
   const yawRef = useRef(0);
+  const wasMovingRef = useRef(false);
   const spawnRef = useRef(new THREE.Vector3());
   const padSeenRef = useRef(false);
   const scratch = useRef({
@@ -180,14 +182,41 @@ export function CharacterController({
       controls.update();
     }
 
-    // ---- 动作速度联动：跑动时必播（不受暂停影响），静止时按播放/暂停决定慢速或停帧 ----
+    // ---- 动作速度联动：跑动必播；「自动播放」只管原地慢速播；停下且自动播放关闭时复位站立 ----
+    const moving = magnitude > 0.01;
     if (helper && helper.objects.has(object)) {
       const entry = helper.objects.get(object);
-      if (entry?.mixer) {
-        entry.mixer.timeScale = magnitude > 0.01 ? 0.75 + 0.75 * magnitude : playing ? 0.25 : 0;
+      const mixer = entry?.mixer;
+      const action = mixer ? (mixer as unknown as { _actions?: THREE.AnimationAction[] })._actions?.[0] : undefined;
+      if (mixer) {
+        if (moving) {
+          if (action && !action.isRunning()) action.reset().fadeIn(0.08).play();
+          mixer.timeScale = 0.75 + 0.75 * magnitude;
+        } else if (playing) {
+          if (action && !action.isRunning()) action.reset().fadeIn(0.15).play();
+          mixer.timeScale = 0.25;
+        }
       }
       helper.update(dt);
+      // 关闭自动播放且已停稳：停掉 Action、复位静立，并同步 helper 的骨骼备份
+      // （helper._animateMesh 每帧 _restoreBones 会用上一帧备份覆盖外部改动，必须一起刷）
+      if (!moving && !playing) {
+        if (action && action.isRunning()) action.stop();
+        mixer && (mixer.timeScale = 0);
+        const entryAny = helper.objects.get(object) as { backupBones?: Float32Array } | undefined;
+        if (wasMovingRef.current || entryAny?.backupBones === undefined) {
+          resetToBindPose(object);
+          if (entryAny?.backupBones) {
+            const bones = (object as THREE.SkinnedMesh).skeleton.bones;
+            bones.forEach((b, i) => {
+              b.position.toArray(entryAny.backupBones!, i * 7);
+              b.quaternion.toArray(entryAny.backupBones!, i * 7 + 3);
+            });
+          }
+        }
+      }
     }
+    wasMovingRef.current = moving;
   });
 
   return null;

@@ -120,7 +120,8 @@ function EndfieldScene({
   // 调试口：控制台/自动化可读取场景与骨骼状态
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__endfieldMesh = model;
-  }, [model]);
+    (window as unknown as Record<string, unknown>).__endfieldHelper = helper;
+  }, [model, helper]);
   return (
     <>
       <WhiteBackdrop />
@@ -253,22 +254,6 @@ export default function EndfieldPage() {
     },
     [getHelper],
   );
-
-  /** 「关闭动作」：卸载当前动作，模型回到静立姿势（动作仍在缓存里，下拉重选即可恢复） */
-  const closeMotion = useCallback(() => {
-    const helper = getSharedHelper() as unknown as MmdHelperLike;
-    const mesh = modelRef.current;
-    if (mesh && helper.objects.has(mesh)) {
-      const entry = helper.objects.get(mesh) as { mixer?: THREE.AnimationMixer } | undefined;
-      entry?.mixer?.stopAllAction();
-      (mesh as THREE.SkinnedMesh).skeleton?.pose?.();
-    }
-    setLoadedMotion("");
-    loadedMotionRef.current = "";
-    loadedMotionMtimeRef.current = 0;
-    setPlaying(false);
-    setStatus({ kind: "idle", message: "动作已关闭，模型回到静立姿势" });
-  }, [getHelper]);
 
   /** 从模型库加载 PMX（整包文件走 /api/endfield/models/…） */
   const loadLibraryPmx = useCallback(
@@ -527,10 +512,7 @@ export default function EndfieldPage() {
             disabled={!loadedMotion}
             onClick={() => setPlaying((p) => !p)}
           >
-            {playing ? "暂停动作" : "播放动作"}
-          </button>
-          <button type="button" className="endfield-btn" disabled={!loadedMotion} onClick={closeMotion}>
-            关闭动作
+            {playing ? "关闭自动播放" : "自动播放"}
           </button>
         </div>
         <div className="endfield-actions">
