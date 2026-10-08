@@ -60,6 +60,45 @@
   gap: 8px;
 }
 
+.endfield-lib {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #4b5563;
+}
+
+.endfield-select {
+  max-width: 220px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid #d5dee8;
+  background: #ffffff;
+  color: #1a1f26;
+  font: inherit;
+  font-size: 13px;
+}
+
+.endfield-select:disabled {
+  opacity: 0.5;
+}
+
+.endfield-pad {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: #7a8694;
+  background: #f2f4f7;
+  border: 1px solid #e0e6ed;
+}
+
+.endfield-pad--on {
+  color: #15803d;
+  background: #edfaf1;
+  border-color: #bfe8cd;
+}
+
 .endfield-btn {
   padding: 6px 12px;
   border-radius: 6px;

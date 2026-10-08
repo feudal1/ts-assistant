@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { MMDLoader } from "three-stdlib";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
@@ -60,5 +61,82 @@ export async function loadModelFromFile(file: File): Promise<THREE.Group> {
     });
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * 从 URL 加载 PMX（MMD 模型）成 SkinnedMesh。相对贴图路径按 PMX 所在目录解析，
+ * 所以 pmx 必须用「目录型 URL」提供（/api/endfield/models/<mod>/<file>.pmx）。
+ * Caller owns disposal.
+ */
+export async function loadPmxFromUrl(url: string): Promise<THREE.SkinnedMesh> {
+  const loader = new MMDLoader();
+  return await new Promise<THREE.SkinnedMesh>((resolve, reject) => {
+    loader.load(
+      url,
+      (mesh) => resolve(mesh),
+      undefined,
+      (err: unknown) => {
+        reject(err instanceof Error ? err : new Error(typeof err === "string" ? err : "PMX 解析失败"));
+      },
+    );
+  });
+}
+
+/** 从 URL 加载 VMD（MMD 动作）并绑定到指定 SkinnedMesh，得到 AnimationClip。
+ *  骨名自动重映射：配布动作多用「足L」后缀命名，而模型可能是「左足」前缀（或反过来），
+ *  MMDLoader 按骨名精确匹配，不重映射的话动作会整条失效。 */
+export async function loadVmdClipFromUrl(url: string, mesh: THREE.SkinnedMesh): Promise<THREE.AnimationClip> {
+  const loader = new MMDLoader();
+  const clip = await new Promise<THREE.AnimationClip>((resolve, reject) => {
+    loader.loadAnimation(
+      url,
+      mesh,
+      (result) => resolve(result as THREE.AnimationClip),
+      undefined,
+      (err: unknown) => {
+        reject(err instanceof Error ? err : new Error(typeof err === "string" ? err : "VMD 解析失败"));
+      },
+    );
+  });
+  remapClipBoneNames(clip, mesh);
+  return clip;
+}
+
+/** 骨名归一化键：去掉 左/右 前缀或 L/R 后缀，统一 ひじ→肘、ＩＫ→IK，再加边。 */
+function normalizeBoneKey(name: string): string {
+  let side = "";
+  let base = name;
+  if (base.startsWith("左")) {
+    side = "L";
+    base = base.slice(1);
+  } else if (base.startsWith("右")) {
+    side = "R";
+    base = base.slice(1);
+  } else if (/[LRＬＲ]$/.test(base)) {
+    side = base.slice(-1).toUpperCase().replace("Ｌ", "L").replace("Ｒ", "R");
+    base = base.slice(0, -1);
+  } else {
+    return name; // 无左右之分（センター/首/頭/足IK…）原样作为键
+  }
+  base = base.replaceAll("ＩＫ", "IK").replaceAll("ひじ", "肘").replaceAll("ヒジ", "肘");
+  return `${base}${side}`;
+}
+
+/** 把 clip 的骨轨道重命名成骨架里实际存在的骨名 */
+function remapClipBoneNames(clip: THREE.AnimationClip, mesh: THREE.SkinnedMesh): void {
+  const keyToActual = new Map<string, string>();
+  for (const bone of mesh.skeleton.bones) {
+    if (!bone.name) continue;
+    const key = normalizeBoneKey(bone.name);
+    if (!keyToActual.has(key)) keyToActual.set(key, bone.name);
+  }
+  for (const track of clip.tracks) {
+    const m = track.name.match(/^\.bones\[(.+)\]\.(position|quaternion|scale)$/);
+    if (!m) continue;
+    const actual = keyToActual.get(normalizeBoneKey(m[1]));
+    if (actual && actual !== m[1]) {
+      track.name = `.bones[${actual}].${m[2]}`;
+    }
   }
 }

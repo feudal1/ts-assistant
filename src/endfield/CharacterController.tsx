@@ -1,0 +1,194 @@
+import { useFrame, useThree } from "@react-three/fiber";
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+
+/**
+ * 角色操控：手柄左摇杆/WASD 在地面移动模型（面朝移动方向），
+ * 右摇杆环绕相机，移动量驱动 MMD 动作播放速度（静止即暂停在当前帧）。
+ * 必须放在 <Canvas> 内使用。
+ */
+
+const DEADZONE = 0.18;
+/** MMD 模型身高约 20 units，跑速取真人慢跑的观感值 */
+const BASE_SPEED = 14;
+const TURN_SMOOTH = 10;
+const FOLLOW_SMOOTH = 8;
+const MAX_RADIUS = 120;
+
+type OrbitLike = { target: THREE.Vector3; update: () => void };
+
+/** three-stdlib 的 MMDAnimationHelper.objects 键类型偏窄（不含普通 Object3D），收窄成我们用到的小接口 */
+export type MmdHelperLike = {
+  objects: Map<THREE.Object3D, { mixer?: THREE.AnimationMixer }>;
+  remove(object: THREE.Object3D): void;
+  update(delta?: number): void;
+};
+
+function applyDeadzone(value: number): number {
+  const abs = Math.abs(value);
+  if (abs <= DEADZONE) return 0;
+  return Math.sign(value) * ((abs - DEADZONE) / (1 - DEADZONE));
+}
+
+export function CharacterController({
+  object,
+  helper,
+  playing,
+  resetKey,
+  focusY,
+  onPadChange,
+}: {
+  object: THREE.Object3D;
+  helper: MmdHelperLike | null;
+  playing: boolean;
+  resetKey: number;
+  focusY: number;
+  onPadChange?: (connected: boolean) => void;
+}) {
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const controls = useThree((s) => s.controls) as OrbitLike | null;
+  const keysRef = useRef<Set<string>>(new Set());
+  const yawRef = useRef(0);
+  const spawnRef = useRef(new THREE.Vector3());
+  const padSeenRef = useRef(false);
+  const scratch = useRef({
+    move: new THREE.Vector3(),
+    forward: new THREE.Vector3(),
+    right: new THREE.Vector3(),
+    offset: new THREE.Vector3(),
+    spherical: new THREE.Spherical(),
+    followTarget: new THREE.Vector3(),
+  });
+
+  // 键盘兜底（没插手柄也能走）
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => keysRef.current.add(e.code);
+    const up = (e: KeyboardEvent) => keysRef.current.delete(e.code);
+    const blur = () => keysRef.current.clear();
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", blur);
+    };
+  }, []);
+
+  // 手柄插拔提示
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("getGamepads" in navigator)) return;
+    const check = () => {
+      const pads = Array.from(navigator.getGamepads?.() ?? []).filter(Boolean);
+      const connected = pads.length > 0;
+      if (connected !== padSeenRef.current) {
+        padSeenRef.current = connected;
+        onPadChange?.(connected);
+      }
+    };
+    check();
+    window.addEventListener("gamepadconnected", check);
+    window.addEventListener("gamepaddisconnected", check);
+    return () => {
+      window.removeEventListener("gamepadconnected", check);
+      window.removeEventListener("gamepaddisconnected", check);
+    };
+  }, [onPadChange]);
+
+  // 换模型时记新出生点；重置视角（resetKey 变化）时回出生点
+  const lastObjectRef = useRef<THREE.Object3D | null>(null);
+  useEffect(() => {
+    const isNewObject = lastObjectRef.current !== object;
+    lastObjectRef.current = object;
+    if (isNewObject) {
+      spawnRef.current.copy(object.position);
+    } else {
+      object.position.copy(spawnRef.current);
+    }
+    yawRef.current = 0;
+    object.rotation.y = 0;
+  }, [resetKey, object]);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const s = scratch.current;
+
+    // ---- 输入采集：手柄优先，键盘叠加 ----
+    let ax = 0;
+    let ay = 0;
+    let camX = 0;
+    let camY = 0;
+    const pads = navigator.getGamepads?.() ?? [];
+    let pad: Gamepad | null = null;
+    for (const item of pads) {
+      if (item && item.connected) {
+        pad = item;
+        break;
+      }
+    }
+    if (pad) {
+      ax = applyDeadzone(pad.axes[0] ?? 0);
+      ay = applyDeadzone(pad.axes[1] ?? 0);
+      camX = applyDeadzone(pad.axes[2] ?? 0);
+      camY = applyDeadzone(pad.axes[3] ?? 0);
+    }
+    const keys = keysRef.current;
+    const kLeft = keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0;
+    const kRight = keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0;
+    const kUp = keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0;
+    const kDown = keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0;
+    ax = THREE.MathUtils.clamp(ax + kRight - kLeft, -1, 1);
+    ay = THREE.MathUtils.clamp(ay + kDown - kUp, -1, 1);
+
+    const magnitude = Math.min(1, Math.hypot(ax, ay));
+
+    // ---- 移动：相对相机方向 ----
+    if (magnitude > 0.01) {
+      camera.getWorldDirection(s.forward);
+      s.forward.y = 0;
+      if (s.forward.lengthSq() < 1e-6) s.forward.set(0, 0, -1);
+      s.forward.normalize();
+      s.right.crossVectors(s.forward, THREE.Object3D.DEFAULT_UP).normalize();
+      s.move
+        .set(0, 0, 0)
+        .addScaledVector(s.forward, -ay)
+        .addScaledVector(s.right, ax);
+      if (s.move.lengthSq() > 1e-6) {
+        s.move.normalize();
+        object.position.addScaledVector(s.move, BASE_SPEED * magnitude * dt);
+        if (object.position.length() > MAX_RADIUS) object.position.setLength(MAX_RADIUS);
+
+        const targetYaw = Math.atan2(s.move.x, s.move.z);
+        let delta = targetYaw - yawRef.current;
+        delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+        yawRef.current += delta * (1 - Math.exp(-dt * TURN_SMOOTH));
+        object.rotation.y = yawRef.current;
+      }
+    }
+
+    // ---- 相机：右摇杆环绕 + 跟随角色 ----
+    if (controls) {
+      if (Math.abs(camX) > 0.001 || Math.abs(camY) > 0.001) {
+        s.offset.copy(camera.position).sub(controls.target);
+        s.spherical.setFromVector3(s.offset);
+        s.spherical.theta -= camX * dt * 2.2;
+        s.spherical.phi = THREE.MathUtils.clamp(s.spherical.phi - camY * dt * 1.6, 0.08, Math.PI * 0.495);
+        camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
+      }
+      s.followTarget.set(object.position.x, object.position.y + focusY, object.position.z);
+      controls.target.lerp(s.followTarget, 1 - Math.exp(-dt * FOLLOW_SMOOTH));
+      controls.update();
+    }
+
+    // ---- 动作速度联动：静止=停帧，移动=按幅度播放 ----
+    if (helper && helper.objects.has(object)) {
+      const entry = helper.objects.get(object);
+      if (entry?.mixer) {
+        entry.mixer.timeScale = playing ? 0.25 + 0.95 * magnitude : 0;
+      }
+      helper.update(dt);
+    }
+  });
+
+  return null;
+}

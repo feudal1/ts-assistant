@@ -5575,6 +5575,7 @@ const server = createServer(async (req, res) => {
   if (await handleKiraAssistant(req, res)) return;
   if (await handlePaAgent(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
+  if (await handleEndfield(req, res)) return;
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": ALLOW_ORIGIN,
@@ -8702,6 +8703,7 @@ server.listen(PORT, HOST, () => {
     `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector${lanHint}`,
   );
 });
+import { handleEndfield } from "./endfieldStore.mjs";
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleKiraAssistant } from "./kiraAssistantControl.mjs";
 import { handlePaAgent } from "./paAgentControl.mjs";
