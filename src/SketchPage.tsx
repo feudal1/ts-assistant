@@ -1,4 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import SketchReferencePanel, { REF_PANEL_MIN_WIDTH, type SketchRef } from "./SketchReferencePanel";
+import {
+  clearSketchRefs,
+  deleteSketchRef,
+  loadSketchRefs,
+  saveSketchRef,
+  type StoredSketchRef,
+} from "./sketchReferenceStore";
 
 type Point = { x: number; y: number };
 
@@ -14,6 +29,11 @@ type Tool = "draw" | "erase" | "copy";
 const STORAGE_KEY = "sketch-page-strokes-v1";
 const COLORS = ["#1a1a1a", "#e53935", "#1664ff", "#2e7d32", "#f9a825", "#8e24aa"];
 const MIN_POINT_DIST = 1.2;
+const REF_WIDTH_KEY = "sketch-page-ref-width-v1";
+const REF_OPEN_KEY = "sketch-page-ref-open-v1";
+const MAX_REFS = 20;
+/** 按下 Ctrl+V 后等浏览器的 paste 事件；等不到（如 Safari 焦点不在可编辑区）就改用 Clipboard API 兜底。 */
+const PASTE_FALLBACK_MS = 160;
 
 let strokeSeq = 1;
 
@@ -179,6 +199,64 @@ function translateStroke(stroke: Stroke, dx: number, dy: number): Stroke {
   };
 }
 
+/** 焦点在文字输入框里时，快捷键和粘贴都交还给输入框。滑块、按钮之类不算。 */
+function isTextEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  if (target instanceof HTMLInputElement) {
+    return !["range", "checkbox", "radio", "button", "submit", "reset", "color", "file", "image"].includes(target.type);
+  }
+  return false;
+}
+
+function makeRefId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function toSketchRef(row: StoredSketchRef): SketchRef {
+  return { id: row.id, name: row.name, src: row.blob ? URL.createObjectURL(row.blob) : row.url ?? "" };
+}
+
+function revokeRef(ref: SketchRef) {
+  if (ref.src.startsWith("blob:")) URL.revokeObjectURL(ref.src);
+}
+
+function imageFilesFrom(dt: DataTransfer | null): File[] {
+  if (!dt) return [];
+  const files: File[] = [];
+  for (const item of Array.from(dt.items ?? [])) {
+    if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  if (files.length === 0) {
+    for (const file of Array.from(dt.files ?? [])) if (file.type.startsWith("image/")) files.push(file);
+  }
+  return files;
+}
+
+/** 没有图片文件时（如从网页拖图、部分应用复制的 HTML），尝试取图片地址。 */
+function imageUrlFrom(dt: DataTransfer | null): string | null {
+  if (!dt) return null;
+  const html = dt.getData("text/html");
+  if (html) {
+    try {
+      const src = new DOMParser().parseFromString(html, "text/html").querySelector("img")?.getAttribute("src")?.trim();
+      if (src && /^(https?:|data:image\/)/i.test(src)) return src;
+    } catch {
+      /* 忽略 */
+    }
+  }
+  const uri = dt
+    .getData("text/uri-list")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line && !line.startsWith("#"));
+  if (uri && /^https?:\/\/\S+\.(png|jpe?g|gif|webp|bmp|svg|avif)(\?\S*)?$/i.test(uri)) return uri;
+  return null;
+}
+
 function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke) {
   const [first, ...rest] = stroke.points;
   if (!first) return;
@@ -224,6 +302,32 @@ export default function SketchPage() {
   const [, setTick] = useState(0);
 
   const selectedRef = useRef<number[]>([]);
+
+  // ---- 右侧参考图（只显示，不画进画布） ----
+  const [refs, setRefs] = useState<SketchRef[]>([]);
+  const refsRef = useRef<SketchRef[]>([]);
+  const [activeRefId, setActiveRefId] = useState<string | null>(null);
+  const [refOpen, setRefOpen] = useState(() => {
+    try {
+      return localStorage.getItem(REF_OPEN_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const [refWidth, setRefWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(REF_WIDTH_KEY));
+      return Number.isFinite(saved) && saved >= REF_PANEL_MIN_WIDTH ? saved : 360;
+    } catch {
+      return 360;
+    }
+  });
+  const [dragOver, setDragOver] = useState(false);
+  /** 最近一次在本页 Ctrl+C 复制笔画的时间 */
+  const strokeCopyAtRef = useRef(0);
+  /** 系统剪贴板可能被换掉的最近时间（离开窗口 / 切走标签页 / 复制图片按钮 / 原生复制） */
+  const systemClipAtRef = useRef(0);
+  const pasteTimerRef = useRef<number | null>(null);
 
   const commitStrokes = useCallback((next: Stroke[], rememberUndo: boolean) => {
     if (rememberUndo) {
@@ -368,6 +472,7 @@ export default function SketchPage() {
     }
     try {
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      systemClipAtRef.current = Date.now();
       setStatus("已复制图片到剪贴板");
     } catch {
       setStatus("当前环境不能写入剪贴板图片");
@@ -383,6 +488,7 @@ export default function SketchPage() {
     }
     clipboardRef.current = cloneStrokes(picked);
     pasteNudgeRef.current = 0;
+    strokeCopyAtRef.current = Date.now();
     setStatus(`已复制 ${picked.length} 笔，可再粘贴`);
   }, []);
 
@@ -400,10 +506,144 @@ export default function SketchPage() {
     setStatus(`已粘贴 ${copies.length} 笔`);
   }, [commitStrokes]);
 
+  const updateRefs = useCallback((next: SketchRef[]) => {
+    refsRef.current = next;
+    setRefs(next);
+  }, []);
+
+  const addRefs = useCallback(
+    (items: Array<{ name: string; blob?: Blob; url?: string }>) => {
+      if (items.length === 0) return;
+      const now = Date.now();
+      const rows: StoredSketchRef[] = items.map((item, index) => ({
+        id: makeRefId(),
+        name: item.name || "参考图",
+        createdAt: now + index,
+        blob: item.blob,
+        url: item.url,
+      }));
+      const added = rows.map(toSketchRef);
+      const all = [...refsRef.current, ...added];
+      const dropped = all.length > MAX_REFS ? all.slice(0, all.length - MAX_REFS) : [];
+      for (const ref of dropped) {
+        revokeRef(ref);
+        void deleteSketchRef(ref.id);
+      }
+      updateRefs(all.slice(-MAX_REFS));
+      setActiveRefId(added[added.length - 1].id);
+      setRefOpen(true);
+      for (const row of rows) void saveSketchRef(row);
+      setStatus(added.length > 1 ? `已添加 ${added.length} 张参考图（在右侧，不会画进画布）` : "已添加参考图（在右侧，不会画进画布）");
+    },
+    [updateRefs],
+  );
+
+  const removeRef = useCallback(
+    (id: string) => {
+      const target = refsRef.current.find((ref) => ref.id === id);
+      if (!target) return;
+      const index = refsRef.current.indexOf(target);
+      const next = refsRef.current.filter((ref) => ref.id !== id);
+      revokeRef(target);
+      void deleteSketchRef(id);
+      updateRefs(next);
+      setActiveRefId(next[Math.min(index, next.length - 1)]?.id ?? null);
+      setStatus(next.length > 0 ? "已删除这张参考图" : "参考图已全部删除");
+    },
+    [updateRefs],
+  );
+
+  const clearRefs = useCallback(() => {
+    for (const ref of refsRef.current) revokeRef(ref);
+    void clearSketchRefs();
+    updateRefs([]);
+    setActiveRefId(null);
+    setStatus("参考图已全部删除");
+  }, [updateRefs]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadSketchRefs().then((rows) => {
+      if (cancelled || rows.length === 0) return;
+      const loaded = rows.map(toSketchRef);
+      const known = new Set(refsRef.current.map((ref) => ref.id));
+      updateRefs([...loaded.filter((ref) => !known.has(ref.id)), ...refsRef.current]);
+      setActiveRefId((current) => current ?? loaded[loaded.length - 1].id);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [updateRefs]);
+
+  useEffect(
+    () => () => {
+      for (const ref of refsRef.current) revokeRef(ref);
+      if (pasteTimerRef.current !== null) window.clearTimeout(pasteTimerRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(REF_OPEN_KEY, refOpen ? "1" : "0");
+      localStorage.setItem(REF_WIDTH_KEY, String(refWidth));
+    } catch {
+      /* 忽略 */
+    }
+  }, [refOpen, refWidth]);
+
+  /** 用 Clipboard API 读图（「粘贴参考图」按钮、以及 Ctrl+V 收不到 paste 事件时的兜底）。 */
+  const readClipboardImages = useCallback(async (): Promise<Blob[] | null> => {
+    const clip = navigator.clipboard;
+    if (!clip || typeof clip.read !== "function") return null;
+    try {
+      const items = await clip.read();
+      const blobs: Blob[] = [];
+      for (const item of items) {
+        const type = item.types.find((t) => t.startsWith("image/"));
+        if (type) blobs.push(await item.getType(type));
+      }
+      return blobs;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const pasteRefFromButton = useCallback(async () => {
+    const blobs = await readClipboardImages();
+    if (blobs === null) {
+      setStatus("浏览器不允许按钮读取剪贴板，请直接按 Ctrl+V，或把图片拖进来");
+    } else if (blobs.length === 0) {
+      setStatus("剪贴板里没有图片，先复制一张图片");
+    } else {
+      addRefs(blobs.map((blob) => ({ name: "粘贴的图片", blob })));
+    }
+  }, [addRefs, readClipboardImages]);
+
+  /** 刚在本页 Ctrl+C 复制了笔画、之后没离开过页面 → Ctrl+V 粘贴笔画；否则优先把剪贴板图片当参考图。 */
+  const strokesPreferred = useCallback(
+    () => clipboardRef.current.length > 0 && strokeCopyAtRef.current > systemClipAtRef.current,
+    [],
+  );
+
+  const fallbackPaste = useCallback(async () => {
+    if (strokesPreferred()) {
+      pasteClipboard();
+      return;
+    }
+    const blobs = await readClipboardImages();
+    if (blobs && blobs.length > 0) {
+      addRefs(blobs.map((blob) => ({ name: "粘贴的图片", blob })));
+    } else if (clipboardRef.current.length > 0) {
+      pasteClipboard();
+    } else {
+      setStatus(blobs === null ? "读取剪贴板失败，可以把图片拖进来" : "剪贴板里没有图片或笔画");
+    }
+  }, [addRefs, pasteClipboard, readClipboardImages, strokesPreferred]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      if (isTextEditable(event.target)) return;
       const meta = event.ctrlKey || event.metaKey;
       if (meta && event.key.toLowerCase() === "z") {
         event.preventDefault();
@@ -412,13 +652,94 @@ export default function SketchPage() {
         event.preventDefault();
         copySelection();
       } else if (meta && event.key.toLowerCase() === "v") {
-        event.preventDefault();
-        pasteClipboard();
+        // 这里不能 preventDefault，否则浏览器不触发 paste 事件，拿不到系统剪贴板里的图片
+        if (pasteTimerRef.current !== null) window.clearTimeout(pasteTimerRef.current);
+        pasteTimerRef.current = window.setTimeout(() => {
+          pasteTimerRef.current = null;
+          void fallbackPaste();
+        }, PASTE_FALLBACK_MS);
       }
     };
+    const onPaste = (event: ClipboardEvent) => {
+      if (isTextEditable(event.target)) return;
+      if (pasteTimerRef.current !== null) {
+        window.clearTimeout(pasteTimerRef.current);
+        pasteTimerRef.current = null;
+      }
+      event.preventDefault();
+      if (strokesPreferred()) {
+        pasteClipboard();
+        return;
+      }
+      const files = imageFilesFrom(event.clipboardData);
+      if (files.length > 0) {
+        addRefs(files.map((file) => ({ name: file.name || "粘贴的图片", blob: file })));
+        return;
+      }
+      const url = imageUrlFrom(event.clipboardData);
+      if (url) {
+        addRefs([{ name: "粘贴的图片", url }]);
+      } else if (clipboardRef.current.length > 0) {
+        pasteClipboard();
+      } else {
+        setStatus("剪贴板里没有图片，先复制一张图片再按 Ctrl+V");
+      }
+    };
+    const markSystemClip = () => {
+      systemClipAtRef.current = Date.now();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") markSystemClip();
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [copySelection, pasteClipboard, undo]);
+    window.addEventListener("paste", onPaste);
+    window.addEventListener("blur", markSystemClip);
+    document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("copy", markSystemClip);
+    document.addEventListener("cut", markSystemClip);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("paste", onPaste);
+      window.removeEventListener("blur", markSystemClip);
+      document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("copy", markSystemClip);
+      document.removeEventListener("cut", markSystemClip);
+    };
+  }, [addRefs, copySelection, fallbackPaste, pasteClipboard, strokesPreferred, undo]);
+
+  const isDroppable = (event: ReactDragEvent<HTMLDivElement>) => {
+    const types = Array.from(event.dataTransfer.types ?? []);
+    return types.includes("Files") || types.includes("text/uri-list");
+  };
+
+  const onDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!isDroppable(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    if (!dragOver) setDragOver(true);
+  };
+
+  const onDragLeave = (event: ReactDragEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    setDragOver(false);
+  };
+
+  const onDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    setDragOver(false);
+    const files = imageFilesFrom(event.dataTransfer);
+    const url = files.length === 0 ? imageUrlFrom(event.dataTransfer) : null;
+    if (files.length === 0 && !url) {
+      if (isDroppable(event)) {
+        event.preventDefault();
+        setStatus("只能拖入图片");
+      }
+      return;
+    }
+    event.preventDefault();
+    if (files.length > 0) addRefs(files.map((file) => ({ name: file.name || "拖入的图片", blob: file })));
+    else if (url) addRefs([{ name: "拖入的图片", url }]);
+  };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0) return;
@@ -552,7 +873,7 @@ export default function SketchPage() {
 
   const hint =
     tool === "draw"
-      ? "按住拖动画线"
+      ? "按住拖动画线；Ctrl+V 可粘贴参考图到右侧"
       : tool === "erase"
         ? "按住擦除经过的笔画"
         : "拖动画布上的线即可复制；空白处拖出框可选多笔";
@@ -566,7 +887,7 @@ export default function SketchPage() {
   };
 
   return (
-    <div className="sketch-page">
+    <div className="sketch-page" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       <div className="sketch-toolbar">
         <button
           type="button"
@@ -611,6 +932,19 @@ export default function SketchPage() {
         <button type="button" onClick={() => void copyImage()}>
           复制图片
         </button>
+        <button type="button" onClick={() => void pasteRefFromButton()} title="把剪贴板里的图片放到右侧当参考（Ctrl+V 也可以）">
+          粘贴参考图
+        </button>
+        {refs.length > 0 ? (
+          <button
+            type="button"
+            className={refOpen ? "sketch-tool sketch-tool--active" : "sketch-tool"}
+            onClick={() => setRefOpen((open) => !open)}
+            title={refOpen ? "收起参考图" : "展开参考图"}
+          >
+            参考图 {refs.length}
+          </button>
+        ) : null}
         <span className="sketch-hint">{status || hint}</span>
       </div>
       <div className="sketch-board">
@@ -632,6 +966,20 @@ export default function SketchPage() {
           }}
         />
         </div>
+        {refs.length > 0 && refOpen ? (
+          <SketchReferencePanel
+            refs={refs}
+            activeId={activeRefId}
+            width={refWidth}
+            onWidthChange={setRefWidth}
+            onSelect={setActiveRefId}
+            onRemove={removeRef}
+            onClear={clearRefs}
+            onPaste={() => void pasteRefFromButton()}
+            onOpenFiles={(files) => addRefs(files.map((file) => ({ name: file.name || "参考图", blob: file })))}
+            onCollapse={() => setRefOpen(false)}
+          />
+        ) : null}
         <div className="sketch-side-group">
         <button
           type="button"
@@ -689,6 +1037,7 @@ export default function SketchPage() {
         </button>
         </div>
       </div>
+      {dragOver ? <div className="sketch-drop-overlay">松开即可添加参考图（显示在右侧）</div> : null}
     </div>
   );
 }
