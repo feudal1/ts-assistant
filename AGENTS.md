@@ -1,0 +1,62 @@
+# AGENTS.md（ts-assistant 工作助手）
+
+本仓库 = 原 `E:\code\code` 单体仓库中的 TS 工作助手（原 `my_typescript`），已拆分独立。
+桌面任务栏宿主（csharp_taskbar / TaskbarHost.exe）已移除，应用以浏览器 web 版为主。
+
+## 应用启动
+
+- 桌面「工作项目助手」快捷方式 = 本仓库 `start-dev.bat`：启动 API(8787) + Vite(5173)，等 Vite 就绪后自动打开默认浏览器 `http://localhost:5173`。
+- **外网访问 / 内网穿透**：`npm run dev:tunnel`（API + Vite + Cloudflare quick tunnel 三合一）或 `start-dev.bat tunnel`。穿透对准 Vite **5173**（Vite 已把 `/api` 代理到 8787）。公网 URL 出现在终端醒目一行，并写入 `.tunnel-url`（已 gitignore）。需要本机已装 `cloudflared`（`cloudflared.exe` 在仓库根）。
+- **手机安装页面为独立 App（PWA）**：每个页面一个稳定入口：Feudal3D = `https://feudal.ifree.page/app/`，E-Hentai = `https://feudal.ifree.page/eh/`（Edge「添加到手机」/ Chrome「安装应用」）。外壳全屏 iframe 嵌当前穿透的 `/?initialTab=<tab>`。加新页面：在 `infinityfree_pwa/pages.json` 加一条 → `python3 scripts/gen-pwa-icons.py infinityfree_pwa/<dir> <文字> "#色" cube|book` → `node scripts/build-ifree-pwa.mjs` → `node scripts/deploy-ifree-pwa.mjs <dir>`（需 `IFREE_FTP_USER/PASS`）。已发布的 dir 不要改名（= manifest id）。共享外壳在 `infinityfree_pwa/_pwa/shell.inc.php`。
+- `run-electron.bat` 打包版已弃用，不要运行（Electron 主进程代码仅作遗留保留）；改渲染端代码也不必 `build:web`。
+- 已下线模块：SW 命令页面（swCommands）、PA Agent 页面（工具本体在 `E:\别人的code\PA_Agent`，部署笔记见原仓库 `PA_AGENT_DEPLOY.md`）、KiraAI / Kira 对话页面与后端控制。
+
+## Feudal3D F3D 工程（会话识别）
+
+- 用户说的 **F3D** 通常指 Feudal3D 装配工程，磁盘格式是 `C:\my_data\feudal3d_projects\*.f3d.json`，不是 SolidWorks 原生 `.f3d` 文件。
+- 当前最近打开的总装工程从 `C:\my_data\feudal3d_recent.json` 确认；`feudal3d_last.json` 只记录最后编辑的工作区/零件状态。
+- 装配、组件与配合数据在 `.f3d.json` 的 `components`、`parts`、`mates` 中；处理配合时先确认当前/最近工程、目标组件实例与接触面，再保存到原工程。
+
+## 「AI 工作流程」编号手册
+
+- 「AI 工作流程」列表 = 本仓库 `scripts/sw-ai/` 下以编号命名的手册（`NN-*.md`，如 `06-mate-clone.md` = 滚筒-链条配合复制）。Electron「AI 工作流程」页的「同步流程到 ZCode」按钮把页面流程定义导出为这里的 `NN-*.md`；带 `<!-- hand-maintained` 标记的是人工维护手册，导出时跳过。
+- 用户说「**执行 AI 工作流程 N**」→ 读取对应编号文件，按手册逐步执行。每个 tool 节点按「执行方式」分发：SolidWorks 用命令桥 action；Blender 用节点指定的 HTTP 服务（mod 制作相关已拆到 `mod-making` 仓库）；Python / UE / 系统命令按指定工作目录和参数执行；Agent 节点用当前会话对应工具。「AI 核对」节点由 AI 看图裁决。
+- **SolidWorks tool 步骤执行入口**（前提：Windows，SolidWorks 已打开且 `cad-sw-plugin` 仓库的 sw_plugin 已加载，命名管道 `my_c_sw_command_bridge_v1` 可用）：
+
+  ```bash
+  npx tsx --input-type=module -e "import {pipeRequest} from 'E:/code/ts-assistant/scripts/sw-ai/pipeBridge.js'; console.log(JSON.stringify(await pipeRequest({action:'list_assembly_mates', latestInserted:true}), null, 2))"
+  ```
+
+  桥接协议、全部 action 与参数见 `scripts/sw-ai/swBridgeSkill.md`。
+- **执行必须打调用日志**：`pipeRequest` 每次调用自动落盘 `E:\my_data\ai_workflow_runs\calls.jsonl`（`scripts/sw-ai/runLog.ts`）。执行编号流程时参数里带 `_wf: {num:N, step:"...", note:"..."}`；流程开始 / AI 核对结论 / 结束摘要用 `logWorkflowEvent`（`scripts/sw-ai/runLog.js`）打点。
+- 配合面/拟用面预览历史存在 `E:\my_data\mate_face_visuals\`，GLB 可 `npx electron scripts/render-mate-face-visual.mjs` 离屏渲染成 PNG 对照图。
+
+## AI 记忆库
+
+- AI 记忆库 = `C:\my_data\ai_memory\memories.jsonl`，一行一条 JSON：`{"id","ts","source","ai"|"user","title","content","tags":[]}`。「AI 记忆库」页负责查看、搜索、增删改。
+- 用户说「记住…」或出现值得跨会话长期记住的事实时，主动加一条：
+
+  ```bash
+  npx tsx scripts/ai-memory.ts add "一句话标题" "详细内容" --tags 关键词1,关键词2
+  ```
+
+- 回忆/检索：`npx tsx scripts/ai-memory.ts find 关键词`（`list` 全量，`delete <id>` 删除）。
+- 应用内「AI 对话」已接入：聊天 system 自动带相关记忆节选，助手有 `memory_add` / `memory_find` 工具，与上面同一份文件。
+
+## 日程表
+
+- 「日程表」页读 `C:\my_data\daily_schedule\` 下 `YYYY-MM-DD.json`，页面 15 秒自动重读。用户说「**生成今天日程表**」→ 按当天日期整体写入该 JSON，`generatedBy` 写 `"zcode"`。
+- 格式：`{"date","summary","generatedBy","generatedAt","items":[{"start":"HH:MM","end":"HH:MM","title","category":"study|exercise|life|fun|other","note","done":false}]}`。不要动 `done`（用户勾选状态）。
+- 页面双通道：Electron 端直读磁盘；**浏览器 web 版走 chat-proxy(8787) 的 `/api/daily-schedule`**（GET `?date=` / PUT）。应用以 web 版为主。
+- 默认作息模板：上午线性代数 + 概率论、下午机器学习 + 散步一小时、晚上看动漫 + 约会大作战 galgame。用户日常偏好：喜欢日漫（尤其后宫/恋爱喜剧/galgame 改编）和约会大作战 galgame，推荐动漫时按这个口味来。
+
+## 监督代理
+
+- 「监督代理」页（菜单 → 监控）：按钮启动、**默认不启动**，启动后每 10 分钟全屏截图交给 AI 分析「用户在干嘛」；重启 chat-proxy 后自动回到未启动。实现看 `server/supervisorAgentControl.mjs`。
+- 模型**强制 grok-4.7 @ rab**（2026-09-30 用户拍板，不要换）。
+
+## 改完验收 → 自动 git push
+
+- AI 可以自行验收（读 diff、跑能跑的检查）。功能做完且自验通过，或用户说 OK / 可用 / 验收通过 → **立刻主动 git push**，不要攒着。
+- 推送：`git add` 相关改动（不带 `__pycache__`、日志、密钥）→ `git commit` → 远端超前先 `git pull --rebase --autostash` → `git push`。**不要 force-push**。
+- 也可 POST `http://127.0.0.1:8787/api/git-push`（与页面推送按钮同一实现）；chat-proxy 未起则用本地 git。
