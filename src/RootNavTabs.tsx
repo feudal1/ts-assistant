@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useKiraProjectPath } from "./kiraSettings";
 import { useChili3dProjectPath } from "./chili3dSettings";
 import RootTabLabel from "./RootTabLabel";
 import {
@@ -141,7 +140,6 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
   } = drag;
   const { bind: bindClickVsDrag } = useClickVsDrag();
   const compact = useCompactNav();
-  const kiraProjectPath = useKiraProjectPath();
   const chili3dProjectPath = useChili3dProjectPath();
   const [openGroupId, setOpenGroupId] = useState<string | null>(null);
   const [closeArmed, setCloseArmed] = useState(false);
@@ -164,7 +162,7 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
     } else if (aRect.right > cRect.right) {
       container.scrollLeft += aRect.right - cRect.right + 8;
     }
-  }, [tab, kiraProjectPath, chili3dProjectPath]);
+  }, [tab, chili3dProjectPath]);
 
   // 端点渐隐 + 滚轮纵滚转横滚 + 滚动时收起打开的分组菜单
   useEffect(() => {
@@ -277,11 +275,9 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
       ) ?? null
     : null;
 
-  // 未配置 KiraAI / Chili3D 本地项目地址时不显示对应页（配置入口在通用设置）
-  const kiraVisible = kiraProjectPath !== "";
+  // 未配置 Chili3D 本地项目地址时不显示对应页（配置入口在通用设置）
   const chili3dVisible = chili3dProjectPath !== "";
-  const isTabVisible = (id: RootTab) =>
-    (kiraVisible || id !== "kiraConsole") && (chili3dVisible || id !== "chili3d");
+  const isTabVisible = (id: RootTab) => chili3dVisible || id !== "chili3d";
   const visibleSectionTabs = (tabs: readonly RootTab[]): readonly RootTab[] =>
     tabs.filter(isTabVisible);
   const navItems = ROOT_NAV_ITEMS;

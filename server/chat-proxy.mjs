@@ -5572,8 +5572,6 @@ async function completeChatPlain(initialMessages) {
 
 const server = createServer(async (req, res) => {
   if (await handleFeudalExact(req, res)) return;
-  if (await handleKiraAssistant(req, res)) return;
-  if (await handlePaAgent(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
   if (await handleEndfield(req, res)) return;
   if (req.method === "OPTIONS") {
@@ -8705,6 +8703,4 @@ server.listen(PORT, HOST, () => {
 });
 import { handleEndfield } from "./endfieldStore.mjs";
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
-import { handleKiraAssistant } from "./kiraAssistantControl.mjs";
-import { handlePaAgent } from "./paAgentControl.mjs";
 import { handleSupervisorAgent } from "./supervisorAgentControl.mjs";

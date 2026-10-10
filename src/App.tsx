@@ -28,14 +28,11 @@ const PartInventoryPage = lazy(() => import("./PartInventoryPage"));
 const ManualMaterialPrepPage = lazy(() => import("./ManualMaterialPrepPage"));
 const MaterialPrepCalcPage = lazy(() => import("./MaterialPrepCalcPage"));
 const PartVersionTreePage = lazy(() => import("./PartVersionTreePage"));
-const SolidWorksCommandsPage = lazy(() => import("./SolidWorksCommandsPage"));
 const PythonCommandsPage = lazy(() => import("./PythonCommandsPage"));
 const ShellCommandsPage = lazy(() => import("./ShellCommandsPage"));
 const CadCommandsPage = lazy(() => import("./CadCommandsPage"));
 const CadAnnotationPage = lazy(() => import("./CadAnnotationPage"));
 const CalculationCommandsPage = lazy(() => import("./CalculationCommandsPage"));
-const KiraConsolePage = lazy(() => import("./KiraConsolePage"));
-const KiraChatPage = lazy(() => import("./KiraChatPage"));
 const SwPluginLogPage = lazy(() => import("./SwPluginLogPage"));
 const MateAnnotationPage = lazy(() => import("./MateAnnotationPage"));
 const MateFaceVisualPage = lazy(() => import("./MateFaceVisualPage"));
@@ -57,7 +54,6 @@ const AboutPage = lazy(() => import("./AboutPage"));
 const DeepSeekSettingsPage = lazy(() => import("./DeepSeekSettingsPage"));
 const GeneralSettingsPage = lazy(() => import("./GeneralSettingsPage"));
 const StockPage = lazy(() => import("./stock/StockPage"));
-const PaAgentPage = lazy(() => import("./PaAgentPage"));
 const SupervisorAgentPage = lazy(() => import("./SupervisorAgentPage"));
 const SketchPage = lazy(() => import("./SketchPage"));
 const KaoyanQuizPage = lazy(() => import("./KaoyanQuizPage"));
@@ -436,8 +432,6 @@ export default function App() {
       <MaterialPrepCalcPage />
     ) : tab === "insertMachine" ? (
       <InsertMachinePage />
-    ) : tab === "swCommands" ? (
-      <SolidWorksCommandsPage />
     ) : tab === "pythonCommands" ? (
       <PythonCommandsPage />
     ) : tab === "shellCommands" ? (
@@ -448,14 +442,8 @@ export default function App() {
       <CadAnnotationPage />
     ) : tab === "calculationCommands" ? (
       <CalculationCommandsPage />
-    ) : tab === "kiraConsole" ? (
-      <KiraConsolePage />
-    ) : tab === "kiraChat" ? (
-      <KiraChatPage />
     ) : tab === "stock" ? (
       <StockPage />
-    ) : tab === "paAgent" ? (
-      <PaAgentPage />
     ) : tab === "supervisorAgent" ? (
       <SupervisorAgentPage />
     ) : tab === "about" ? (

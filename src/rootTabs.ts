@@ -42,7 +42,6 @@ export type RootTab =
   | "manualMaterialPrep"
   | "materialPrepCalc"
   | "insertMachine"
-  | "swCommands"
   | "pythonCommands"
   | "shellCommands"
   | "cadCommands"
@@ -51,11 +50,8 @@ export type RootTab =
   | "imageVector"
   | "deepseekSettings"
   | "generalSettings"
-  | "kiraConsole"
-  | "kiraChat"
   | "about"
   | "stock"
-  | "paAgent"
   | "supervisorAgent"
   | "sketch"
   | "kaoyanMath"
@@ -104,19 +100,15 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "manualMaterialPrep",
   "materialPrepCalc",
   "insertMachine",
-  "swCommands",
   "pythonCommands",
   "shellCommands",
   "cadCommands",
   "cadAnnotation",
   "calculationCommands",
-  "kiraConsole",
-  "kiraChat",
   "about",
   "deepseekSettings",
   "generalSettings",
   "stock",
-  "paAgent",
   "supervisorAgent",
   "sketch",
   "kaoyanMath",
@@ -166,7 +158,6 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   manualMaterialPrep: "手动备料",
   materialPrepCalc: "备料计算",
   insertMachine: "插入整机",
-  swCommands: "SW 命令",
   pythonCommands: "Python 命令",
   shellCommands: "Shell 命令",
   cadCommands: "CAD 命令",
@@ -174,11 +165,8 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   calculationCommands: "计算命令",
   deepseekSettings: "DeepSeek 设置",
   generalSettings: "通用设置",
-  kiraConsole: "KiraAI",
-  kiraChat: "Kira 对话",
   about: "关于",
   stock: "股票行情",
-  paAgent: "PA Agent",
   supervisorAgent: "监督代理",
   sketch: "手绘",
   kaoyanMath: "考研数学一",
@@ -191,7 +179,6 @@ export const ROOT_TAB_PINNED: readonly RootTab[] = [
   "customBlankingBom",
   "partDrawingDimensions",
   "drawingTolerance",
-  "swCommands",
 ];
 
 export type RootNavSection = {
@@ -246,7 +233,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       },
       {
         label: "工作流",
-        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "kiraConsole", "kiraChat", "chili3d", "feudal3d", "endfield"],
+        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "endfield"],
       },
       {
         label: "零件",
@@ -264,7 +251,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         ],
       },
       { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "supervisorAgent"] },
-      { label: "行情", tabs: ["stock", "paAgent"] },
+      { label: "行情", tabs: ["stock"] },
       { label: "语音", tabs: ["ttsAudio"] },
       {
         label: "知识库",
@@ -288,7 +275,6 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       {
         label: "命令",
         tabs: [
-          "swCommands",
           "pythonCommands",
           "shellCommands",
           "cadCommands",
