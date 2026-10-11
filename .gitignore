@@ -59,3 +59,6 @@ server/data/
 # E-Hentai 本地收藏数据与隧道地址备份（个人运行时数据）
 data/ehentai-store.json*
 .tunnel-url.bak*
+
+# 本地资料（设计笔记/论文等），不入库
+相关文档/
