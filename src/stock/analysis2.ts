@@ -11,6 +11,9 @@ export type SignalSide = "buy" | "sell";
  * - kdj_break_75: K 下行并跌破 75 → 卖
  * - macd_dif_zero_up: DIF 由负转正（上穿零轴）→ 买
  * - macd_hist_zero_up: MACD 柱由负转正 → 买
+ *
+ * 金叉/死叉一律看 KDJ 的 K 与 D，不用均线（含 MA24/24 周期线）金叉。
+ * 图表上的 MA5/10/20 仅作显示，不参与买卖信号。
  */
 export type Analysis2RuleId =
   | "kdj_golden_cross"

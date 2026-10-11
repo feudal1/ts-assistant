@@ -159,6 +159,19 @@ const FEUDAL3D_PROJECT_DIRS = ["C:\\my_data\\feudal3d_projects", "E:\\my_data\\f
 const FEUDAL3D_RECENT_JSON = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_recent.json");
 const FEUDAL3D_RECENT_MAX = 40;
 
+function feudal3dProjectDirs() {
+  const local = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects");
+  const dirs = [...FEUDAL3D_PROJECT_DIRS];
+  if (!dirs.some((dir) => path.resolve(dir).toLowerCase() === path.resolve(local).toLowerCase())) dirs.push(local);
+  return dirs;
+}
+
+function feudal3dSafeStem(name) {
+  const stem = String(name || "未命名零件").replace(/[\\/:*?"<>|]/g, "_").replace(/\.f3d\.json$/i, "").trim().slice(0, 80);
+  return stem || "未命名零件";
+}
+
+
 async function readFeudal3dRecentDoc() {
   const data = await readJsonFileOrNull(FEUDAL3D_RECENT_JSON);
   const rows = Array.isArray(data?.projects) ? data.projects : [];
@@ -198,7 +211,7 @@ async function ensureFeudal3dRecentDoc() {
     /* 还没有记录文件时，用现有项目目录做第一份，之后任意保存位置靠打开/保存追加 */
   }
   const seeded = [];
-  for (const dir of FEUDAL3D_PROJECT_DIRS) {
+  for (const dir of feudal3dProjectDirs()) {
     let names;
     try {
       names = await fs.readdir(dir);
@@ -237,7 +250,7 @@ async function listFeudal3dProjects() {
     });
   };
   for (const row of await readFeudal3dRecentDoc()) put(row.path, { openedAt: row.openedAt });
-  for (const dir of FEUDAL3D_PROJECT_DIRS) {
+  for (const dir of feudal3dProjectDirs()) {
     let names;
     try {
       names = await fs.readdir(dir);
@@ -5573,7 +5586,6 @@ async function completeChatPlain(initialMessages) {
 const server = createServer(async (req, res) => {
   if (await handleFeudalExact(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
-  if (await handleEndfield(req, res)) return;
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": ALLOW_ORIGIN,
@@ -5994,6 +6006,43 @@ const server = createServer(async (req, res) => {
         await rememberFeudal3dRecentPaths(rawPaths, body?.openedAt);
         const projects = await listFeudal3dProjects();
         json(res, 200, { success: true, recordPath: FEUDAL3D_RECENT_JSON, projects });
+      } catch (err) {
+        json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-project-save" && req.method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const document = body?.document;
+        if (!document || typeof document !== "object" || Array.isArray(document) || document.format !== "feudal3d-assembly-2") {
+          json(res, 400, { success: false, message: "不是 Feudal3D 项目" });
+          return;
+        }
+        const stem = feudal3dSafeStem(body?.name || document.name);
+        const dir = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_projects");
+        await fs.mkdir(dir, { recursive: true });
+        let filePath = path.join(dir, `${stem}.f3d.json`);
+        for (let n = 2; n < 50; n++) {
+          try {
+            await fs.access(filePath);
+            filePath = path.join(dir, `${stem}-${n}.f3d.json`);
+          } catch {
+            break;
+          }
+        }
+        const stored = { ...document };
+        delete stored.thumbnail;
+        delete stored.thumbnailFile;
+        await fs.writeFile(filePath, JSON.stringify(stored), "utf8");
+        const thumb = typeof body?.thumbnailDataUrl === "string" ? body.thumbnailDataUrl : "";
+        const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(thumb);
+        if (m) {
+          const thumbPath = filePath.replace(/\.f3d\.json$/i, ".thumb.png");
+          await fs.writeFile(thumbPath, Buffer.from(m[1], "base64"));
+        }
+        await rememberFeudal3dRecentPaths([filePath]);
+        json(res, 200, { success: true, path: filePath });
       } catch (err) {
         json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
       }
@@ -8701,6 +8750,5 @@ server.listen(PORT, HOST, () => {
     `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector${lanHint}`,
   );
 });
-import { handleEndfield } from "./endfieldStore.mjs";
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleSupervisorAgent } from "./supervisorAgentControl.mjs";

@@ -6,6 +6,8 @@ import zlib from "node:zlib";
 import { defineConfig, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import electron from "vite-plugin-electron/simple";
+import { lazystonesProxyPlugin } from "./vite-lazystones-proxy";
+import { feudal3dPracticePlugin } from "./vite-feudal3d-practice";
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
@@ -67,11 +69,20 @@ function isPublicTunnelHost(hostHeader: string): boolean {
     host.endsWith(".cpolar.cn") ||
     host.endsWith(".cpolar.top") ||
     host.endsWith(".trycloudflare.com") ||
+    host.endsWith(".tunnelmole.net") ||
+    host.endsWith(".tunnelmole.com") ||
+    host.endsWith(".free.pinggy.net") ||
+    host.endsWith(".run.pinggy-free.link") ||
+    host.endsWith(".a.free.pinggy.link") ||
+    host.endsWith(".a.pinggy.link") ||
+    host.endsWith(".pinggy.io") ||
     host.endsWith(".ngrok-free.app") ||
     host.endsWith(".ngrok-free.dev") ||
     host.endsWith(".ngrok.app") ||
     host.endsWith(".ngrok.io") ||
-    host.endsWith(".lhr.life")
+    host.endsWith(".lhr.life") ||
+    host.endsWith(".localhost.run") ||
+    host.endsWith(".serveo.net")
   );
 }
 
@@ -267,6 +278,27 @@ function buildApiProxy() {
       changeOrigin: true,
       rewrite: (path: string) => path.replace(/^\/api\/stock-kline/, "/appstock/app/fqkline/get"),
     },
+    /** 东方财富主要指标（年报/季报盈利） */
+    "/api/stock-zyzb": {
+      target: "https://emweb.securities.eastmoney.com",
+      changeOrigin: true,
+      rewrite: (path: string) =>
+        path.replace(/^\/api\/stock-zyzb/, "/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew"),
+    },
+    /** 东方财富十大流通股东（按报告期） */
+    "/api/stock-sdltgd": {
+      target: "https://emweb.securities.eastmoney.com",
+      changeOrigin: true,
+      rewrite: (path: string) =>
+        path.replace(/^\/api\/stock-sdltgd/, "/PC_HSF10/ShareholderResearch/PageSDLTGD"),
+    },
+    /** 东方财富股东研究汇总（报告期列表） */
+    "/api/stock-holders": {
+      target: "https://emweb.securities.eastmoney.com",
+      changeOrigin: true,
+      rewrite: (path: string) =>
+        path.replace(/^\/api\/stock-holders/, "/PC_HSF10/ShareholderResearch/PageAjax"),
+    },
     "/api/sw-plugin-log": {
       target: "http://127.0.0.1:8789",
       changeOrigin: true,
@@ -384,6 +416,9 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     viteStartupTimingPlugin(),
+    /** 懒石网参考面板同源代理；须在 servePackedBuildOnTunnelPlugin 之前 */
+    lazystonesProxyPlugin(),
+    feudal3dPracticePlugin(),
     servePackedBuildOnTunnelPlugin(),
     swPluginLogProxyStatePlugin(),
     react(),

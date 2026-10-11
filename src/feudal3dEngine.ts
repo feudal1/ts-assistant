@@ -1,5 +1,5 @@
 import {groupCadFaces,type CadSurface} from "./feudal3dFaces";
-import {bodyGeometry, type NativeBody,type NativeOperation} from "./feudal3dNative";
+import {bodyGeometry, copyNativeBody, type NativeBody,type NativeOperation} from "./feudal3dNative";
 import { sprocketGeometry, sprocketLoop, sprocketTipRadius, SPROCKET_08B } from "./feudal3dSprocket";
 import type {Feudal3dBodyPick} from "./Feudal3dBodyEditor";
 import * as THREE from "three";
@@ -731,6 +731,62 @@ export class Feudal3dEngine {
     this.nativeGroup=null;this.nativePick=null;this.nativeSolids=[];for(const solid of this.solids)solid.mesh.visible=true;
   }
 
+  /** 复制到剪贴板：优先参数化实体，否则用当前网格，钣金同时带可编辑定义 */
+  clipboardModel(): { name: string; nativeBodies: NativeBody[]; sheet: import("./feudal3dSheet").Feudal3dSheetSpec | null; features: Feudal3dFeatureInfo[] } {
+    const name = this.partName.trim() || "未命名零件";
+    const features = this.snapshotFeatures();
+    if (this.nativeBodies.length) {
+      return { name, nativeBodies: this.nativeBodies.map((b) => copyNativeBody(b)), sheet: null, features };
+    }
+    const doc = this.exportDocument();
+    const sheet = this.workspace === "sheet" && doc.sheet ? doc.sheet : null;
+    const meshes: THREE.Mesh[] = [];
+    if (sheet && this.sheetSolid) meshes.push(this.sheetSolid.mesh);
+    else for (const solid of this.solids) if (solid.mesh.visible) meshes.push(solid.mesh);
+    const nativeBodies = meshes.map((mesh, i) => this.meshAsImportedBody(mesh, meshes.length === 1 ? name : `${name}-${i + 1}`));
+    return { name, nativeBodies, sheet, features };
+  }
+
+  /** 当前视图缩成小图，随剪贴板带走，粘贴端写成缩略图 */
+  clipboardThumbnail(): string {
+    try {
+      const src = this.renderer.domElement;
+      if (!src.width || !src.height) return "";
+      const maxW = 160;
+      const maxH = 120;
+      const scale = Math.min(maxW / src.width, maxH / src.height, 1);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(src.width * scale));
+      canvas.height = Math.max(1, Math.round(src.height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return "";
+      ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/png");
+    } catch {
+      return "";
+    }
+  }
+
+  private meshAsImportedBody(mesh: THREE.Mesh, name: string): NativeBody {
+    mesh.updateWorldMatrix(true, false);
+    const attr = mesh.geometry.getAttribute("position");
+    const positions: number[] = [];
+    const point = new THREE.Vector3();
+    for (let i = 0; i < attr.count; i++) {
+      point.fromBufferAttribute(attr, i).applyMatrix4(mesh.matrixWorld);
+      positions.push(point.x, point.y, point.z);
+    }
+    const src = mesh.geometry.index;
+    const indices: number[] = [];
+    if (src) {
+      for (let i = 0; i < src.count; i++) indices.push(src.getX(i));
+    } else {
+      for (let i = 0; i < attr.count; i++) indices.push(i);
+    }
+    return { type: "importedBody", name, positions, indices, scale: [1, 1, 1], evaluated: { positions, indices, volumeMm3: 0 } };
+  }
+
+
 
   private host: HTMLElement;
   private onState: (s: Feudal3dState) => void;
@@ -868,6 +924,8 @@ export class Feudal3dEngine {
 
   // 相机（绕 target 的球坐标）+ 过渡动画
   private cam: CamState = { ...DEFAULT_CAM };
+  /** 轨迹球轨道的相机 up；越过极点也不用 yaw/pitch 夹死 */
+  private camUp = new THREE.Vector3(0, 1, 0);
   private camAnim: { from: CamState; to: CamState; start: number; dur: number } | null = null;
   private gamepadClock = 0;
   private gamepadSeen = false;
@@ -5285,6 +5343,11 @@ export class Feudal3dEngine {
     };
   }
 
+  /** 程序化视角（适应窗口/正对草图面）时，把 up 收回世界 Y，避免轨迹球滚转残留 */
+  private resetCamUpForEuler() {
+    this.camUp.set(0, Math.cos(this.cam.pitch) >= 0 ? 1 : -1, 0);
+  }
+
   private applyCam() {
     const d = this.camDir(this.cam.yaw, this.cam.pitch);
     const place = this.cameraPlacement(d);
@@ -5293,7 +5356,16 @@ export class Feudal3dEngine {
       this.cam.ty + d.y * place.dist,
       this.cam.tz + d.z * place.dist,
     );
-    this.camera.up.set(0, Math.cos(this.cam.pitch) >= 0 ? 1 : -1, 0);
+    // up 与视线正交；退化时回退世界 Y / X
+    const up = this.camUp.clone().sub(d.clone().multiplyScalar(this.camUp.dot(d)));
+    if (up.lengthSq() < 1e-10) {
+      up.set(0, Math.cos(this.cam.pitch) >= 0 ? 1 : -1, 0);
+      up.sub(d.clone().multiplyScalar(up.dot(d)));
+      if (up.lengthSq() < 1e-10) up.set(1, 0, 0);
+    }
+    up.normalize();
+    this.camUp.copy(up);
+    this.camera.up.copy(up);
     this.camera.lookAt(this.cam.tx, this.cam.ty, this.cam.tz);
     const half = (CAM_FOV_DEG * Math.PI) / 360;
     this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(half) * this.cam.dist / place.dist));
@@ -5427,6 +5499,8 @@ export class Feudal3dEngine {
     // yaw 走最短弧
     to = { ...to, yaw: from.yaw + wrapPi(to.yaw - from.yaw) };
     this.camAnim = { from, to, start: performance.now(), dur };
+    // 动画用欧拉插值，结束后 up 按世界 Y 对齐
+    this.resetCamUpForEuler();
   }
 
   private panBy(dx: number, dy: number) {
@@ -5440,18 +5514,39 @@ export class Feudal3dEngine {
   }
 
   private rotateBy(dx: number, dy: number) {
-    this.cam.yaw -= dx * 0.0075;
-    let pitch = this.cam.pitch + dy * 0.0075;
-    while (pitch > Math.PI) pitch -= Math.PI * 2;
-    while (pitch <= -Math.PI) pitch += Math.PI * 2;
-    this.cam.yaw = this.wrapCamAngle(this.cam.yaw);
-    this.cam.pitch = pitch;
-  }
+    // 轨迹球：绕当前屏幕 up / right 转，越过极点不夹死；水平拖在任何俯仰角都有响应
+    if (!dx && !dy) return;
+    const sens = 0.0075;
+    const eye = this.camDir(this.cam.yaw, this.cam.pitch);
+    let up = this.camUp.clone().sub(eye.clone().multiplyScalar(this.camUp.dot(eye)));
+    if (up.lengthSq() < 1e-10) {
+      up = Math.abs(eye.y) < 0.99 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      up.sub(eye.clone().multiplyScalar(up.dot(eye)));
+    }
+    up.normalize();
+    const right = new THREE.Vector3().crossVectors(up, eye);
+    if (right.lengthSq() < 1e-10) return;
+    right.normalize();
 
-  private wrapCamAngle(a: number): number {
-    while (a > Math.PI) a -= Math.PI * 2;
-    while (a <= -Math.PI) a += Math.PI * 2;
-    return a;
+    const qYaw = new THREE.Quaternion().setFromAxisAngle(up, -dx * sens);
+    eye.applyQuaternion(qYaw).normalize();
+    up.applyQuaternion(qYaw);
+    up.sub(eye.clone().multiplyScalar(up.dot(eye)));
+    if (up.lengthSq() < 1e-10) up.set(0, 1, 0);
+    else up.normalize();
+    right.crossVectors(up, eye);
+    if (right.lengthSq() > 1e-10 && dy) {
+      right.normalize();
+      const qPitch = new THREE.Quaternion().setFromAxisAngle(right, -dy * sens);
+      eye.applyQuaternion(qPitch).normalize();
+      up.applyQuaternion(qPitch);
+      up.sub(eye.clone().multiplyScalar(up.dot(eye)));
+      if (up.lengthSq() < 1e-10) up.set(0, 1, 0);
+      else up.normalize();
+    }
+    this.camUp.copy(up);
+    this.cam.pitch = Math.asin(THREE.MathUtils.clamp(eye.y, -1, 1));
+    this.cam.yaw = Math.atan2(eye.x, eye.z);
   }
 
   private resize() {
@@ -5480,6 +5575,7 @@ export class Feudal3dEngine {
       this.cam.yaw = f.yaw + (t.yaw - f.yaw) * e;
       this.cam.pitch = f.pitch + (t.pitch - f.pitch) * e;
       this.cam.dist = f.dist + (t.dist - f.dist) * e;
+      this.resetCamUpForEuler();
       if (k >= 1) this.camAnim = null;
     }
     this.applyCam();

@@ -1,5 +1,8 @@
 /**
- * 股票分析2 信号助手冒烟：合成 K 线 + 手工序列，断言金叉/死叉/探底/跌破75/MACD零轴。
+ * 股票分析2 + 挑股筛选冒烟：
+ * - 金叉/死叉必须是 KDJ（断言无均线/MA24 规则）
+ * - 探底/跌破75/MACD零轴
+ * - 挑股筛选解析（年报/季报盈利、大银行增持）
  * 运行：cd my_typescript && npx tsx scripts/smoke-stock-analysis2.mts
  */
 import { generateKLines, calcMacd, calcKdj } from "../src/stock/calc.ts";
@@ -9,7 +12,18 @@ import {
   signalsKdjBottomTurn,
   signalsKdjBreak75,
   signalsMacdZeroUp,
+  ANALYSIS2_RULE_LABELS,
 } from "../src/stock/analysis2.ts";
+import {
+  evaluatePickable,
+  matchBigBank,
+  parseHoldNumChange,
+  parseProfitFromZyzb,
+  parseBankHoldingFromReports,
+  selectRecentHolderDates,
+  clearPickFilterCache,
+} from "../src/stock/pickFilters.ts";
+import { decidePaperBar, initialPaperLedger } from "../src/stock/paper.ts";
 import type { KdjData, MacdData } from "../src/stock/types.ts";
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -34,6 +48,9 @@ const handKdj: KdjData[] = [
 const crosses = signalsKdjCross(handKdj);
 assert(crosses.some((s) => s.date === "2024-01-02" && s.side === "buy" && s.rule === "kdj_golden_cross"), "expect golden cross");
 assert(crosses.some((s) => s.date === "2024-01-04" && s.side === "sell" && s.rule === "kdj_death_cross"), "expect death cross");
+assert(crosses.every((s) => s.rule === "kdj_golden_cross" || s.rule === "kdj_death_cross"), "cross rules must be KDJ-only");
+assert(!Object.keys(ANALYSIS2_RULE_LABELS).some((id) => /ma24|ma_|均线/i.test(id)), "no MA24 rule id");
+assert(!Object.values(ANALYSIS2_RULE_LABELS).some((label) => /24周期|均线金叉/.test(label)), "no MA24 labels");
 
 const bottoms = signalsKdjBottomTurn(handKdj);
 assert(bottoms.some((s) => s.date === "2024-01-07" && s.side === "buy"), "expect bottom turn buy");
@@ -58,10 +75,97 @@ const all = analyzeAnalysis2(macd, kdj);
 assert(klines.length > 100, "enough klines");
 assert(macd.length > 0 && kdj.length > 0, "indicators computed");
 assert(Array.isArray(all), "signals array");
-// 确定性数据应至少产出若干交叉类信号
 assert(all.length >= 1, `expected some signals on synthetic series, got ${all.length}`);
+assert(all.every((s) => !/ma24|均线/i.test(s.rule) && !/24周期|均线金叉/.test(s.ruleLabel)), "signals must not be MA golden cross");
+
+// --- 挑股筛选解析 ---
+clearPickFilterCache();
+assert(matchBigBank("中国工商银行股份有限公司-某某基金") === "工商银行", "match ICBC");
+assert(matchBigBank("招商银行股份有限公司") === "招商银行", "match CMB");
+assert(matchBigBank("湖南兴湘投资控股集团有限公司") === null, "non-bank");
+
+assert(parseHoldNumChange("7578000").increased === true, "positive change = increase");
+assert(parseHoldNumChange("-100").increased === false, "negative not increase");
+assert(parseHoldNumChange("新进").increased === true, "新进 = increase");
+assert(parseHoldNumChange("不变").changeNum === 0, "不变 = 0");
+
+const profitOk = parseProfitFromZyzb({
+  data: [
+    {
+      REPORT_DATE: "2025-12-31 00:00:00",
+      REPORT_TYPE: "年报",
+      PARENTNETPROFIT: 100,
+      EPSJB: 0.5,
+    },
+    {
+      REPORT_DATE: "2026-03-31 00:00:00",
+      REPORT_TYPE: "一季报",
+      PARENTNETPROFIT: 20,
+      EPSJB: 0.1,
+    },
+  ],
+});
+assert(profitOk.annualProfit === true && profitOk.quarterlyProfit === true, "profit both true");
+
+const profitLoss = parseProfitFromZyzb({
+  data: [
+    { REPORT_DATE: "2025-12-31", REPORT_TYPE: "年报", PARENTNETPROFIT: -1, EPSJB: -0.1 },
+    { REPORT_DATE: "2026-03-31", REPORT_TYPE: "一季报", PARENTNETPROFIT: 5, EPSJB: 0.1 },
+  ],
+});
+assert(profitLoss.annualProfit === false && profitLoss.quarterlyProfit === true, "annual loss");
+
+assert(selectRecentHolderDates(["2026-06-30", "2026-03-31", "2025-12-31"]).join(",") === "2026-06-30,2026-03-31", "select two recent");
+
+const banks = parseBankHoldingFromReports(
+  ["2026-06-30"],
+  {
+    "2026-06-30": [
+      {
+        END_DATE: "2026-06-30",
+        HOLDER_NAME: "招商银行股份有限公司",
+        HOLD_NUM: 1000,
+        HOLD_NUM_CHANGE: "500",
+      },
+      {
+        END_DATE: "2026-06-30",
+        HOLDER_NAME: "其它机构",
+        HOLD_NUM: 1,
+        HOLD_NUM_CHANGE: "1",
+      },
+    ],
+  },
+);
+assert(banks.bankAddedCount === 1 && banks.banksAdded.includes("招商银行"), "bank added");
+
+const gatePass = evaluatePickable(profitOk, banks);
+assert(gatePass.pickable === true, "pickable when all ok");
+const gateFail = evaluatePickable(profitLoss, banks);
+assert(gateFail.pickable === false, "fail-closed when annual loss");
+const gateNoBank = evaluatePickable(profitOk, { ...banks, banksAdded: [], bankAddedCount: 0 });
+assert(gateNoBank.pickable === false, "fail-closed without bank");
+
+// --- 模拟盘：挑股未通过时不买 ---
+const ledger = initialPaperLedger();
+const buySig = crosses.filter((s) => s.side === "buy");
+const blocked = decidePaperBar(
+  ledger,
+  { date: "2024-01-02", close: 6 },
+  buySig,
+  { pickable: false, pickDetail: "挑股筛选未通过" },
+);
+assert(blocked.action.kind === "skip", "block buy when not pickable");
+assert(blocked.next.shares === 0, "no shares bought");
+const allowed = decidePaperBar(
+  ledger,
+  { date: "2024-01-02", close: 6 },
+  buySig,
+  { pickable: true },
+);
+assert(allowed.action.kind === "buy" && allowed.action.shares >= 100, "buy when pickable");
 
 const rules = new Set(all.map((s) => s.rule));
 console.log("smoke-stock-analysis2 OK");
 console.log(`  synthetic bars=${klines.length} signals=${all.length} rules=[${[...rules].join(", ")}]`);
 console.log(`  hand: cross=${crosses.length} bottom=${bottoms.length} break75=${breaks.length} macd=${macdSigs.length}`);
+console.log(`  pick: annual/quarterly/bank gate + paper buy block asserted`);

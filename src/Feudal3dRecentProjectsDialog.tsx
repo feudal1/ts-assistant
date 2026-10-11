@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { miniBtnStyle } from "./feudal3dPanelStyles";
+import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks, type Feudal3dProjectPick } from "./feudal3dProjectFile";
 
 function formatWhen(ms: number): string {
@@ -62,6 +63,8 @@ export default function Feudal3dRecentProjectsDialog({
           {rows && !shown.length ? <div style={{ padding: 12, fontSize: 13, color: "#64748b" }}>{query ? "没有匹配的项目" : "还没有记录。打开或保存一次项目后，不论文件在哪个文件夹，都会出现在这里。"}</div> : null}
           {shown.map((row) => {
             const when = row.openedAt ? `打开于 ${formatWhen(row.openedAt)}` : row.mtimeMs ? `修改于 ${formatWhen(row.mtimeMs)}` : "";
+            const side = row.path.replace(/\.f3d\.json$/i, ".thumb.png");
+            const thumb = row.thumbDataUrl || `${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(side)}`;
             return (
               <button
                 key={row.path}
@@ -69,11 +72,14 @@ export default function Feudal3dRecentProjectsDialog({
                 disabled={busy || !row.exists}
                 title={row.exists ? row.path : `${row.path}（文件已不在磁盘上）`}
                 onClick={() => onOpen(row.path)}
-                style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, width: "100%", textAlign: "left", padding: "8px 10px", marginBottom: 4, borderRadius: 8, border: "1px solid #e5e7eb", background: row.exists ? "#fff" : "#f8fafc", cursor: row.exists && !busy ? "pointer" : "default", font: "inherit" }}
+                style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, width: "100%", textAlign: "left", padding: "8px 10px", marginBottom: 4, borderRadius: 8, border: "1px solid #e5e7eb", background: row.exists ? "#fff" : "#f8fafc", cursor: row.exists && !busy ? "pointer" : "default", font: "inherit" }}
               >
-                <span style={{ fontSize: 13, fontWeight: 600, color: row.exists ? "#111827" : "#94a3b8" }}>{row.name}</span>
-                <span style={{ fontSize: 11, color: "#64748b", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.path}</span>
-                <span style={{ fontSize: 11, color: "#94a3b8" }}>{row.exists ? when : "文件不存在"}</span>
+                <img src={thumb} alt="" width={48} height={36} style={{ width: 48, height: 36, objectFit: "contain", flexShrink: 0, borderRadius: 4, background: "#f1f5f9" }} onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} />
+                <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, minWidth: 0, flex: 1 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: row.exists ? "#111827" : "#94a3b8" }}>{row.name}</span>
+                  <span style={{ fontSize: 11, color: "#64748b", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.path}</span>
+                  <span style={{ fontSize: 11, color: "#94a3b8" }}>{row.exists ? when : "文件不存在"}</span>
+                </span>
               </button>
             );
           })}

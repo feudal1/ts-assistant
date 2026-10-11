@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { TrackballControls } from "@react-three/drei";
 import * as THREE from "three";
 import { swBridgeRequest } from "./swMcpClient";
 import type { ReverseCut, ReverseFeature, ReverseReport } from "./feudal3dReverse";
@@ -19,11 +19,12 @@ import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { getInstanceId } from "./instanceScope";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
+import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
 type MoveChannel = "tx" | "ty" | "tz" | "rx" | "ry" | "rz";
 type Direction = MoveChannel;
-type MateEntity = { componentId: string; type: string; parametersSI?: number[]; surfaceParametersSI?: number[]; parametersFrame?: "world"; persistentReference?: string; reportedType?: number; referenceUnavailable?: boolean; surfaceType?: number; bodyIndex?: number; faceId?: number };
+type MateEntity = { componentId: string; type: string; parametersSI?: number[]; surfaceParametersSI?: number[]; parametersFrame?: "world" | "local"; persistentReference?: string; reportedType?: number; referenceUnavailable?: boolean; surfaceType?: number; bodyIndex?: number; faceId?: number };
 type Mate = { id: string; scope: string; name: string; type: string; alignment: string; suppressed: boolean; dimensionSI?: number; entities: MateEntity[] };
 type MateFacePick = { componentId: string; bodyIndex: number; faceId: number; kind: CadSurface["kind"]; parametersSI: number[] };
 type PartRow = { bodies?: number; mesh?: SourceMesh; bodyMeshes?:SourceMesh[]; nativeBodies?:NativeBody[]; sheet?: Feudal3dSheetSpec; cylinders?: { axisM: number[]; centerM: number[]; rMm: number; lenMm: number }[] };
@@ -223,6 +224,10 @@ function buildPartArray(s: AssemblySnapshot, componentIds: string[], axis: "x" |
   return { snapshot: { ...s, components: nextComponents, mates }, assembly };
 }
 
+function mateTypeLabel(type: string): string {
+  return MATE_TYPE_OPTIONS.find(o => o.type === type)?.label ?? (type === "feudal3dHINGE" ? "铰链" : type.replace(/^swMate/, ""));
+}
+
 const MATE_TYPE_OPTIONS: { label: string; type: string; aliases: string[] }[] = [
   { label: "重合", type: "swMateCOINCIDENT", aliases: ["coinc", "coincident"] },
   { label: "居中", type: "feudal3dCENTER", aliases: ["center", "centering"] },
@@ -338,6 +343,11 @@ function mateEntityPointMm(s: AssemblySnapshot, mate: Mate, e: MateEntity): THRE
       Math.hypot(params[0], params[1], params[2]) < 1e-9) return null;
   if (params && params.length >= 3 && params.slice(0, 3).every(n => Number.isFinite(n))) {
     const point = new THREE.Vector3(params[0] * 1000, params[1] * 1000, params[2] * 1000);
+    if (e.parametersFrame === "local" && e.componentId) {
+      const compM = componentWorldMatrix(s, e.componentId);
+      if (compM) point.applyMatrix4(compM);
+      return point;
+    }
     if (e.parametersFrame !== "world" && mate.scope) {
       const scopeM = componentWorldMatrix(s, mate.scope);
       if (scopeM) point.applyMatrix4(scopeM);
@@ -1580,11 +1590,8 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
     }
     el.style.cursor = moveTargetRef.current ? "grab" : "default";
     const controls = orbit.current;
-    const prevTouches = controls ? { one: controls.touches.ONE, two: controls.touches.TWO } : null;
-    if (controls) {
-      controls.enableRotate = false;
-      controls.touches.TWO = controls.touches.ONE;
-    }
+    const prevNoRotate = controls ? !!controls.noRotate : false;
+    if (controls) controls.noRotate = true;
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
     const hit = new THREE.Vector3();
@@ -1813,11 +1820,7 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
-      if (controls && prevTouches) {
-        controls.enableRotate = true;
-        controls.touches.ONE = prevTouches.one;
-        controls.touches.TWO = prevTouches.two;
-      }
+      if (controls) controls.noRotate = prevNoRotate;
     };
   }, [moveMode, gl]);
   useEffect(() => {
@@ -1855,7 +1858,6 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
     // 只有第一次、点「适应窗口」、隔离或切换投影才重摆相机；零件移动导致的场景重建不改视角
     const place = !placed.current || userFit || isoChanged || camSwapped;
     const look = (placed.current ? lookKept.current : new THREE.Vector3(-1, 1, -0.7)).clone().normalize();
-    cam.up.set(0, 0, 1);
     if (oc.isOrthographicCamera) {
       oc.left = -size.width / 2; oc.right = size.width / 2; oc.top = size.height / 2; oc.bottom = -size.height / 2;
       if (!place) { oc.updateProjectionMatrix(); return; }
@@ -1863,6 +1865,7 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
       const dist = radius * 4;
       oc.near = -dist * 2; oc.far = dist * 2;
       oc.position.copy(center).addScaledVector(look, -dist);
+      // 只在真正摆相机时收回 Z-up，避免拖视角时被场景重建拧回去卡住
       oc.up.set(0, 0, 1);
       oc.lookAt(center); oc.updateProjectionMatrix(); orbit.current?.target.copy(center); orbit.current?.update();
       lookKept.current.copy(oc.getWorldDirection(new THREE.Vector3()));
@@ -1970,16 +1973,45 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
     const componentId = e.object.userData.componentId || "";
     if (pickFaces) onPickFace?.(facePickFromHit(e), componentId);
     else if (!moveMode || componentId) onSelect(componentId);
-  }} /><OrbitControls ref={orbit} makeDefault enableRotate={!moveMode} minPolarAngle={0} maxPolarAngle={Math.PI} onChange={() => onCameraOrientationRef.current?.(camera.quaternion.clone())} /></>;
+  }} /><TrackballControls ref={orbit} makeDefault rotateSpeed={1.35} staticMoving noRotate={!!moveMode} onChange={() => onCameraOrientationRef.current?.(camera.quaternion.clone())} /></>;
 }
 
 type OrbitPad = {
-  rotateLeft?: (angle: number) => void;
-  rotateUp?: (angle: number) => void;
-  pan?: (deltaX: number, deltaY: number) => void;
-  dollyIn?: (dollyScale: number) => void;
-  dollyOut?: (dollyScale: number) => void;
+  target: THREE.Vector3;
+  update?: () => void;
+  noRotate?: boolean;
 };
+
+/** 装配手柄：绕目标做轨迹球旋转（无极角卡死） */
+function trackballLook(camera: THREE.Camera, target: THREE.Vector3, dx: number, dy: number) {
+  if (!dx && !dy) return;
+  const eye = new THREE.Vector3().subVectors(camera.position, target);
+  let up = camera.up.clone().normalize();
+  up.sub(eye.clone().multiplyScalar(up.dot(eye)));
+  if (up.lengthSq() < 1e-10) {
+    up = Math.abs(eye.z) < 0.99 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+    up.sub(eye.clone().multiplyScalar(up.dot(eye)));
+  }
+  up.normalize();
+  const right = new THREE.Vector3().crossVectors(up, eye);
+  if (right.lengthSq() < 1e-10) return;
+  right.normalize();
+  const qYaw = new THREE.Quaternion().setFromAxisAngle(up, -dx);
+  eye.applyQuaternion(qYaw);
+  camera.up.applyQuaternion(qYaw);
+  right.crossVectors(camera.up, eye);
+  if (right.lengthSq() < 1e-10) {
+    camera.position.copy(target).add(eye);
+    camera.lookAt(target);
+    return;
+  }
+  right.normalize();
+  const qPitch = new THREE.Quaternion().setFromAxisAngle(right, -dy);
+  eye.applyQuaternion(qPitch);
+  camera.up.applyQuaternion(qPitch);
+  camera.position.copy(target).add(eye);
+  camera.lookAt(target);
+}
 
 /** 装配视图的手柄：左摇杆绕目标旋转，右摇杆平移，LB/RB 缩放。 */
 function AssemblyGamepad({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace }: {
@@ -2017,17 +2049,28 @@ function AssemblyGamepad({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, 
       const panX = pad.panX || (props.moveMode ? pad.lookX : 0);
       const panY = pad.panY || (props.moveMode ? pad.lookY : 0);
       if (!props.moveMode && (pad.lookX || pad.lookY)) {
-        orbit.rotateLeft?.(pad.lookX * dt * 1.55);
-        orbit.rotateUp?.(-pad.lookY * dt * 1.55);
+        trackballLook(camera, orbit.target, pad.lookX * dt * 1.55, -pad.lookY * dt * 1.55);
+        orbit.update?.();
       }
       if (panX || panY) {
         const span = Math.max(120, size.height) * 0.62 * dt;
-        orbit.pan?.(panX * span, -panY * span);
+        const view = camera.getWorldDirection(new THREE.Vector3());
+        const right = new THREE.Vector3().crossVectors(view, camera.up);
+        if (right.lengthSq() > 1e-10) right.normalize();
+        else right.set(1, 0, 0);
+        const up = new THREE.Vector3().crossVectors(right, view).normalize();
+        // TrackballControls.pan 用屏幕像素量级；这里沿用原 span
+        const offset = right.multiplyScalar(-panX * span * 0.02).add(up.multiplyScalar(panY * span * 0.02));
+        camera.position.add(offset);
+        orbit.target.add(offset);
+        orbit.update?.();
       }
       if (pad.zoom) {
-        const scale = Math.exp(-Math.abs(pad.zoom) * dt * 1.35);
-        if (pad.zoom > 0) orbit.dollyIn?.(scale);
-        else orbit.dollyOut?.(scale);
+        const eye = new THREE.Vector3().subVectors(camera.position, orbit.target);
+        const scale = Math.exp(-pad.zoom * dt * 1.35);
+        eye.multiplyScalar(scale);
+        camera.position.copy(orbit.target).add(eye);
+        orbit.update?.();
       }
     }
     if (pad.fit) props.onFit();
@@ -2047,7 +2090,7 @@ function AssemblyGamepad({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, 
   return null;
 }
 
-function DirectionSphere({ orientation, selected, onSelect }: { orientation: THREE.Quaternion; selected: Direction; onSelect: (direction: Direction) => void }) {
+function DirectionSphere({ orientation, selected, locked, onSelect }: { orientation: THREE.Quaternion; selected: Direction; locked?: ReadonlySet<Direction>; onSelect: (direction: Direction) => void }) {
   const size = 124, center = size / 2, radius = 43, button = 32;
   const inverse = orientation.clone().invert();
   const directions: { id: Direction; vector: THREE.Vector3; label: string }[] = [
@@ -2076,7 +2119,9 @@ function DirectionSphere({ orientation, selected, onSelect }: { orientation: THR
       const separate = headOn ? (front ? -button * 0.35 : button * 0.35) : 0;
       const left = center + view.x * radius + separate - button / 2;
       const top = center - view.y * radius + separate - button / 2;
-      return <button key={id} type="button" aria-label={`${label} 方向`} title={`${label} 方向`} onClick={() => onSelect(id)} style={{ position: "absolute", left, top, zIndex: front ? 3 : 1, width: button, height: button, borderRadius: "50%", padding: 0, fontSize: 10, fontWeight: 700, color: selected === id ? "white" : front ? "#1e293b" : "#475569", border: selected === id ? "2px solid #1d4ed8" : "1px solid #94a3b8", background: selected === id ? "#2563eb" : front ? "#ffffffee" : "#dbe3edbb", opacity: front ? 1 : 0.72, boxShadow: front ? "0 2px 5px #33415544" : "none", transform: "translateZ(0)" }}>{label}</button>;
+      const disabled = !!locked?.has(id);
+      const active = selected === id && !disabled;
+      return <button key={id} type="button" aria-label={disabled ? `${label} 方向已锁住` : `${label} 方向`} title={disabled ? `${label} 已被约束锁住` : `${label} 方向`} disabled={disabled} onClick={() => onSelect(id)} style={{ position: "absolute", left, top, zIndex: front ? 3 : 1, width: button, height: button, borderRadius: "50%", padding: 0, fontSize: 10, fontWeight: 700, color: disabled ? "#94a3b8" : active ? "white" : front ? "#1e293b" : "#475569", border: disabled ? "1px solid #cbd5e1" : active ? "2px solid #1d4ed8" : "1px solid #94a3b8", background: disabled ? "#e2e8f0" : active ? "#2563eb" : front ? "#ffffffee" : "#dbe3edbb", opacity: disabled ? 0.55 : front ? 1 : 0.72, boxShadow: disabled ? "none" : front ? "0 2px 5px #33415544" : "none", cursor: disabled ? "not-allowed" : "pointer", transform: "translateZ(0)" }}>{label}</button>;
     })}
   </div>;
 }
@@ -2101,6 +2146,7 @@ function ContinuousAxisSlider({ axis, unit, maxRate, disabled, onStep, onCommit 
   }
   function start(e: ReactPointerEvent<HTMLDivElement>) {
     e.stopPropagation();
+    if (disabled) return;
     if (!gesture.current) {
       gesture.current = { value, lastAt: performance.now(), delta: new THREE.Matrix4() };
       frame.current = requestAnimationFrame(animate);
@@ -2134,7 +2180,56 @@ const compactDangerBtn = { ...miniDangerBtnStyle, padding: "2px 7px", fontSize: 
 
 const docKeyOf = (c: Component) => `${c.path}|${c.configuration}`;
 
-export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean }) {
+
+type AsmFoldId = string;
+function AsmFoldBar<T extends AsmFoldId>({ open, onToggle, groups }: {
+  open: T | null;
+  onToggle: (id: T) => void;
+  groups: { id: T; label: string; active?: boolean; body: React.ReactNode }[];
+}) {
+  const current = groups.find(g => g.id === open) ?? null;
+  return <div>
+    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+      {groups.map(g => {
+        const isOpen = open === g.id;
+        return <button key={g.id} type="button" aria-expanded={isOpen} style={isOpen || g.active ? miniPrimaryBtnStyle : miniBtnStyle} onClick={() => onToggle(g.id)}>{g.label} {isOpen ? "▴" : "▾"}</button>;
+      })}
+    </div>
+    {current ? <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>{current.body}</div> : null}
+  </div>;
+}
+
+const MOVE_CHANNELS: MoveChannel[] = ["tx", "ty", "tz", "rx", "ry", "rz"];
+
+/** 固定件六个轴都锁住。四杆只放开与销轴重合的那个转动，平移即使能被投影成转角也灰掉。按配合限制时，重合锁死的轴同样灰掉。 */
+function lockedMoveChannels(s: AssemblySnapshot, selectedId: string, respectMates: boolean): Set<MoveChannel> {
+  const all = new Set<MoveChannel>(MOVE_CHANNELS);
+  let targetId: string;
+  try { targetId = assemblyMoveTarget(s, selectedId); }
+  catch { return all; }
+  let chain: Component[];
+  try { chain = ancestorsOf(s, targetId); }
+  catch { return all; }
+  const at = chain.findIndex(c => c.id === targetId);
+  if (chain.slice(Math.max(0, at)).some(c => c.fixed)) return all;
+  const hinge = hingeAxisMoves(s, targetId);
+  if (hinge) {
+    const locked = new Set<MoveChannel>();
+    for (const channel of MOVE_CHANNELS) if (!hinge[channel as AssemblyAxisChannel]) locked.add(channel);
+    return locked;
+  }
+  if (!respectMates) return new Set();
+  const origin = new THREE.Vector3().setFromMatrixPosition(worldMatrix(s.components.find(c => c.id === targetId)?.transformSI));
+  const locked = new Set<MoveChannel>();
+  for (const channel of MOVE_CHANNELS) {
+    try {
+      if (!rigidDeltaMoves(lockCoincidentDelta(s, targetId, assemblyAxisProbe(origin, channel)))) locked.add(channel);
+    } catch { locked.add(channel); }
+  }
+  return locked;
+}
+
+export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=false, incomingSnapshot, onIncomingConsumed, initialRecentOpen=false, onLiveSnapshot, onCopyModel, onPasteModel }: { onClose: () => void; onOpenPart?: (part: Feudal3dPartHandoff) => void; captureOnOpen?:boolean; incomingSnapshot?: unknown; onIncomingConsumed?: () => void; initialRecentOpen?: boolean; onLiveSnapshot?: (snapshot: AssemblySnapshot | null) => void; onCopyModel?: () => void; onPasteModel?: () => void }) {
   const [snapshot, setSnapshot] = useState<AssemblySnapshot | null>(null);
   const [root, setRoot] = useState<THREE.Group | null>(null);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
@@ -2150,6 +2245,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [persp, setPersp] = useState(false);
   const [isolated,setIsolated]=useState<string|null>(null);
   const [treeOpen,setTreeOpen]=useState(true);
+  const [toolGroup, setToolGroup] = useState<"project" | "model" | "view" | "mate" | null>(null);
+  const [partFold, setPartFold] = useState<"part" | "coord" | null>(null);
   /** 已收起的装配体 id；子级不渲染，顶层收起后整棵树只剩该装配体一行 */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [componentQuery, setComponentQuery] = useState("");
@@ -2199,7 +2296,10 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       if (o instanceof THREE.Mesh) { o.geometry.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose(); }
     });
   }, []);
-  useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
+  const onLiveSnapshotRef = useRef(onLiveSnapshot);
+  onLiveSnapshotRef.current = onLiveSnapshot;
+  useEffect(() => { snapshotRef.current = snapshot; onLiveSnapshotRef.current?.(snapshot); }, [snapshot]);
+  useEffect(() => () => { onLiveSnapshotRef.current?.(null); }, []);
 
   const initialCapture=useRef<Promise<AssemblySnapshot>|null>(null);
   useEffect(() => {
@@ -2305,10 +2405,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   // components or part rows. The manual 重建模型 button stays as an escape hatch.
   }, [snapshot?.components, snapshot?.parts, rebuildVersion]);
 
-  function syncExistingSceneTransforms(s: AssemblySnapshot) {
+  function syncExistingSceneTransforms(s: AssemblySnapshot, exceptId = "") {
     if (!root) return;
     const byId = new Map(s.components.map(c => [c.id, c]));
     for (const comp of s.components) {
+      if (comp.id === exceptId) continue;
       const node = nodeOfIn(root, comp.id);
       if (!node) continue;
       const parent = comp.parentId ? byId.get(comp.parentId) : undefined;
@@ -2849,12 +2950,46 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   function constrainMoveDelta(id: string, delta: THREE.Matrix4): THREE.Matrix4 | null {
     const cur = snapshotRef.current;
     if (!cur) return delta;
+    const hinge = solvePlanarHinges(cur, id, delta);
+    if (hinge) {
+      // 拖动中只改其余杆件；正在拖的那根由手势按返回的增量摆放。
+      syncExistingSceneTransforms(hinge.snapshot, id);
+      return hinge.drivenDelta;
+    }
     try { return lockCoincidentDelta(cur, id, delta); }
     catch (e) { setMessage(String(e)); return null; }
   }
   async function commitMoveMatrix(id: string, delta: THREE.Matrix4, verb?: string, rebuildAfter = false, respectMates = !ignoreMateConstraints): Promise<boolean> {
     const cur = snapshotRef.current;
     if (!cur) return false;
+    const hinge = solvePlanarHinges(cur, id, delta);
+    if (hinge) {
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      hinge.drivenDelta.decompose(pos, quat, new THREE.Vector3());
+      const angle = 2 * Math.acos(Math.min(1, Math.abs(quat.w)));
+      if (pos.lengthSq() < 1e-9 && angle < 1e-6) {
+        syncExistingSceneTransforms(cur);
+        setMessage("铰链已到极限，或这个方向转不动；销钉仍留在孔里");
+        return false;
+      }
+      const next = hinge.snapshot;
+      try { validate(next); } catch (e) { syncExistingSceneTransforms(cur); setMessage(String(e)); return false; }
+      syncExistingSceneTransforms(next);
+      snapshotRef.current = next;
+      try { await save(next); } catch (e) { snapshotRef.current = cur; syncExistingSceneTransforms(cur); setMessage(`移动保存失败：${String(e)}`); return false; }
+      setHistory(h => (h[h.length - 1] === cur ? h : [...h.slice(-29), cur]));
+      skipRebuildFor.current = next;
+      setSnapshot(next);
+      const name = next.components.find(c => c.id === id)?.name ?? id;
+      const f = (v: number) => String(Math.round(v * 10) / 10);
+      const bits: string[] = [];
+      if (pos.lengthSq() >= 1e-6) bits.push(`平移 ${f(pos.x)}, ${f(pos.y)}, ${f(pos.z)} mm`);
+      if (angle >= 1e-4) bits.push(`旋转 ${(angle * 180 / Math.PI).toFixed(1)}°`);
+      const action = verb ?? (angle >= 1e-4 && pos.lengthSq() < 1e-6 ? "已旋转" : "已平移");
+      setMessage(`${action}「${name}」${bits.join("，")}，铰链带动其余杆件，销钉留在孔里（Ctrl+Z 可还原）`);
+      return true;
+    }
     let locked: THREE.Matrix4;
     try { locked = respectMates ? lockCoincidentDelta(cur, id, delta) : delta; }
     catch (e) { setMessage(String(e)); return false; }
@@ -3094,6 +3229,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     : componentMates;
   const mateListComponent = snapshot?.components.find(c => c.id === mateListComponentId);
   const children = useMemo(() => { const map = new Map<string, Component[]>(); for (const c of snapshot?.components || []) map.set(c.parentId, [...(map.get(c.parentId) || []), c]); return map; }, [snapshot]);
+  const lockedAxes = useMemo(() => snapshot && selected ? lockedMoveChannels(snapshot, selected, !ignoreMateConstraints) : new Set<MoveChannel>(), [snapshot, selected, ignoreMateConstraints]);
+  const axisLocked = lockedAxes.has(moveChannel);
   const componentSearch = componentQuery.trim().toLocaleLowerCase();
   const componentSearchIds = useMemo(() => {
     if (!componentSearch || !snapshot) return null;
@@ -3210,26 +3347,40 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <span style={{ flex: 1 }} />
           <button type="button" style={miniBtnStyle} onClick={onClose}>返回建模</button>
         </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
-          <button type="button" style={miniPrimaryBtnStyle} disabled={busy} onClick={capture}>{busy ? "读取中…" : "读取 SW 装配"}</button>
-          <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => void openProjectFromDisk()}>打开项目</button>
-          <button type="button" style={miniBtnStyle} disabled={busy} title="打开最近打开过的 .f3d.json，以及项目目录里的文件" onClick={() => setRecentOpen(true)}>最近项目</button>
-          <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} onClick={() => void saveProjectToDisk()}>保存项目</button>
-          <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} title="重新生成所有零件的三维显示；增删零件或修改零件数据后会自动重建，删除或修改配合不需要重建" onClick={() => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); }}>重建模型</button>
-          <button type="button" style={miniBtnStyle} disabled={busy || !history.length} title="撤销最近一次项目更改（读取 SW / 打开 / 新建 / 插入 / 删除），可连续还原，Ctrl+Z" onClick={() => { void undoStep(); }}>还原上一步</button>
-          <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => { void createOrdinary(); }}>新建普通模型</button>
-          <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} onClick={() => { void insertOrdinary(); }}>插入普通模型</button>
-          <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} title="多选零件并按方向、间距和数量创建阵列子装配体" onClick={() => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(true); }}>零件阵列</button>
-          <button type="button" style={multiSelectMode ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !hasParts || !!mateDraft || moveMode} title={multiSelectMode ? "结束多选；当前选择保留用于测量" : "开启后可在模型或装配树中逐个选择模型，再点一次取消选择"} onClick={() => { if (multiSelectMode) setMultiSelectMode(false); else { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMultiSelectMode(true); setMessage("多选模式已开启，请在模型或装配树中选择两件模型"); } }}>{multiSelectMode ? "完成多选" : "多选模型"}</button>
-          <button type="button" style={miniBtnStyle} disabled={busy || measuringDistance || multiSelectedIds.size !== 2 || !root} title="测量所选两件模型三角网格表面之间的最近距离" onClick={() => { void measureSelectedDistance(); }}>{measuringDistance ? "测量中…" : "测量间距"}</button>
-          {multiSelectedIds.size > 0 ? <>
-            <span style={{ fontSize: 11, color: "#475569" }}>已选 {multiSelectedIds.size} 件</span>
-            <button type="button" style={compactBtn} disabled={busy} onClick={() => { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMessage("已清空多选"); }}>清空多选</button>
-          </> : null}
-          <button type="button" style={mateDraft ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !hasParts} title={mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合"} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消新建配合" : "新建配合"}</button>
-          <button type="button" style={miniBtnStyle} onClick={() => setFit(f => f + 1)}>适应窗口</button>
-          <Feudal3dRegionScreenshot />
-          <button type="button" style={miniBtnStyle} title={persp ? "当前透视投影，点击切换正交" : "当前正交投影，点击切换透视"} onClick={() => setPersp(p => !p)}>{persp ? "透视" : "正交"}</button>
+        <div style={{ marginTop: 8 }}>
+          <AsmFoldBar
+            open={toolGroup}
+            onToggle={id => setToolGroup(g => g === id ? null : id)}
+            groups={[
+              { id: "project" as const, label: "项目", body: <>
+                <button type="button" style={miniPrimaryBtnStyle} disabled={busy} onClick={capture}>{busy ? "读取中…" : "读取 SW 装配"}</button>
+                <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => void openProjectFromDisk()}>打开项目</button>
+                <button type="button" style={miniBtnStyle} disabled={busy} title="打开最近打开过的 .f3d.json，以及项目目录里的文件" onClick={() => setRecentOpen(true)}>最近项目</button>
+                <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} onClick={() => void saveProjectToDisk()}>保存项目</button>
+                <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} title="复制当前项目到剪贴板，另一台 Feudal3D 可粘贴" onClick={() => onCopyModel?.()}>复制模型</button>
+                <button type="button" style={miniBtnStyle} disabled={busy} title="从剪贴板粘贴另一台复制的 Feudal3D 模型" onClick={() => onPasteModel?.()}>粘贴模型</button>
+              </> },
+              { id: "model" as const, label: multiSelectedIds.size ? `模型 · ${multiSelectedIds.size}` : "模型", active: multiSelectMode, body: <>
+                <button type="button" style={miniBtnStyle} disabled={busy} onClick={() => { void createOrdinary(); }}>新建普通模型</button>
+                <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} onClick={() => { void insertOrdinary(); }}>插入普通模型</button>
+                <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} title="多选零件并按方向、间距和数量创建阵列子装配体" onClick={() => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(true); }}>零件阵列</button>
+                <button type="button" style={multiSelectMode ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !hasParts || !!mateDraft || moveMode} title={multiSelectMode ? "结束多选；当前选择保留用于测量" : "开启后可在模型或装配树中逐个选择模型，再点一次取消选择"} onClick={() => { if (multiSelectMode) setMultiSelectMode(false); else { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMultiSelectMode(true); setMessage("多选模式已开启，请在模型或装配树中选择两件模型"); } }}>{multiSelectMode ? "完成多选" : "多选模型"}</button>
+                <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} title="重新生成所有零件的三维显示；增删零件或修改零件数据后会自动重建，删除或修改配合不需要重建" onClick={() => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); }}>重建模型</button>
+                <button type="button" style={miniBtnStyle} disabled={busy || !history.length} title="撤销最近一次项目更改（读取 SW / 打开 / 新建 / 插入 / 删除），可连续还原，Ctrl+Z" onClick={() => { void undoStep(); }}>还原上一步</button>
+                {multiSelectedIds.size > 0 ? <button type="button" style={compactBtn} disabled={busy} onClick={() => { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMessage("已清空多选"); }}>清空多选</button> : null}
+              </> },
+              { id: "view" as const, label: persp ? "视图 · 透视" : "视图", body: <>
+                <button type="button" style={miniBtnStyle} onClick={() => setFit(f => f + 1)}>适应窗口</button>
+                <button type="button" style={miniBtnStyle} title={persp ? "当前透视投影，点击切换正交" : "当前正交投影，点击切换透视"} onClick={() => setPersp(p => !p)}>{persp ? "透视" : "正交"}</button>
+                <Feudal3dRegionScreenshot />
+              </> },
+              { id: "mate" as const, label: "配合", active: !!mateDraft, body: <>
+                <button type="button" style={mateDraft ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !hasParts} title={mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合"} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消新建配合" : "新建配合"}</button>
+                <button type="button" style={miniBtnStyle} disabled={busy || measuringDistance || multiSelectedIds.size !== 2 || !root} title="测量所选两件模型三角网格表面之间的最近距离" onClick={() => { void measureSelectedDistance(); }}>{measuringDistance ? "测量中…" : "测量间距"}</button>
+                {multiSelectedIds.size > 0 ? <span style={{ fontSize: 11, color: "#475569" }}>已选 {multiSelectedIds.size} 件</span> : null}
+              </> },
+            ]}
+          />
         </div>
         {message ? <div style={{ ...msgStyle, marginTop: 6 }}>{message}</div> : null}
       </div>
@@ -3318,7 +3469,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <div style={{ ...cardStyle, padding: "6px 8px", fontSize: 12 }}>
             <div style={{ fontWeight: 700, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={chosenMate.name}>{chosenMate.name}</div>
             <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {MATE_TYPE_OPTIONS.find(o => o.type === chosenMate.type)?.label ?? chosenMate.type.replace(/^swMate/, "")}
+              {mateTypeLabel(chosenMate.type)}
               {chosenMate.suppressed ? " · 压缩" : ""}
               {chosenMate.dimensionSI != null ? ` · ${Math.round(chosenMate.dimensionSI * 10000) / 10} mm` : ""}
             </div>
@@ -3356,7 +3507,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 return <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
                   <input type="checkbox" aria-label={`选择配合 ${m.name}`} checked={selectedMateIds.has(m.id)} onChange={e => setSelectedMateIds(old => { const next = new Set(old); if (e.target.checked) next.add(m.id); else next.delete(m.id); return next; })} style={{ width: 20, height: 20, flexShrink: 0, accentColor: "#2563eb" }} />
                   <button type="button" style={{ ...(mateId === m.id ? treeItemSelectedStyle : treeItemStyle), flex: 1, minWidth: 0, flexDirection: "column", alignItems: "stretch" }} title={`${m.name} · ${scopeName} · ${relatedNames}`} onClick={() => { setMateId(m.id); setIsolated(null); }}>
-                    <span style={{ display: "flex", justifyContent: "space-between", gap: 6, minWidth: 0 }}><span style={treeItemNameStyle}>{m.name}</span><span style={treeItemTypeStyle}>{MATE_TYPE_OPTIONS.find(o => o.type === m.type)?.label ?? m.type.replace("swMate", "")}{m.suppressed ? " · 压缩" : ""}</span></span>
+                    <span style={{ display: "flex", justifyContent: "space-between", gap: 6, minWidth: 0 }}><span style={treeItemNameStyle}>{m.name}</span><span style={treeItemTypeStyle}>{mateTypeLabel(m.type)}{m.suppressed ? " · 压缩" : ""}</span></span>
                     <span style={{ fontSize: 10, color: "#64748b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{scopeName} · {relatedNames}</span>
                   </button>
                 </div>;
@@ -3374,45 +3525,54 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         {selectedPosition ? <div style={{ fontSize: 10.5, color: "#475569", marginTop: 3 }} title="该组件在装配坐标系中的当前位置">
           当前坐标 mm：X {coordinate(selectedPosition.x)} · Y {coordinate(selectedPosition.y)} · Z {coordinate(selectedPosition.z)}
         </div> : null}
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 6 }}>
-          <button type="button" style={compactBtn} title={parentComp ? `选中其父级子装配「${parentComp.name}」` : "已是最顶层，回到整个项目视图"} onClick={selectParent}>{parentComp ? "选上一级" : "回顶层"}</button>
-          <button type="button" style={compactBtn} title={`复制零件名：${feudal3dPartNameOf(component.name, component.path)}`} onClick={() => { void (async () => { const ok = await copyFeudal3dText(feudal3dPartNameOf(component.name, component.path)); setNameCopied(ok); if (ok) window.setTimeout(() => setNameCopied(false), 1500); })(); }}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>
-          <button type="button" style={compactBtn} onClick={() => { setMateListComponentId(component.id); setComponentMateQuery(""); setSelectedMateIds(new Set()); }}>查看配合</button>
-          <button type="button" style={compactBtn} disabled={busy || !hasParts} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消新建配合" : "新建配合"}</button>
-          <button type="button" style={compactBtn} onClick={() => { setIsolated(isolated ? null : component.id); setFit(v => v + 1); }}>{isolated ? "返回整机" : "单独查看"}</button>
-          {fitted?.sheet ? <button type="button" style={compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], sheet: fitted.sheet, partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>钣金编辑</button> : null}
-          {fitted?.nativeBodies ? <button type="button" style={fitted?.sheet ? compactBtn : compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], nativeBodies: fitted.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>去建模编辑</button> : null}
-          {fitted && !fitted.nativeBodies && !fitted.sheet ? <button type="button" style={compactBtn} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}
-          <button type="button" style={compactDangerBtn} disabled={busy} title={multiSelectedIds.size > 1 ? `从项目中批量删除已选的 ${multiSelectedIds.size} 个模型；子装配的子件和相关配合也会一并移除（也可按 Delete 键）` : "从项目中删除该组件；子装配连子件、相关配合一并移除（也可按 Delete 键）"} onClick={() => { void deleteSelected(); }}>{multiSelectedIds.size > 1 ? `删除所选模型（${multiSelectedIds.size}）` : component.assembly ? "删除子装配" : "删除零件"}</button>
-          <button type="button" style={compactBtn} onClick={() => { setSelected(""); setMultiSelectedIds(new Set()); setIsolated(null); }}>取消选择</button>
-        </div>
-        <div style={{ marginTop: 6, padding: "4px 5px", borderRadius: 5, background: "#f1f5f9", fontSize: 10.5 }}>
-          <div style={{ marginBottom: 3 }}>绝对位置 mm</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
-            {(["x", "y", "z"] as const).map(axis => <label key={axis} style={{ display: "flex", alignItems: "center", gap: 2, flex: 1 }}>{axis.toUpperCase()}<input type="number" step="0.1" value={absoluteInputs[axis]} onChange={e => setAbsoluteInputs(v => ({ ...v, [axis]: e.target.value }))} style={{ minWidth: 0, width: "100%", height: 28, boxSizing: "border-box", font: "inherit", fontSize: 11, padding: "2px 3px" }} /></label>)}
-          </div>
-          <div style={{ margin: "4px 0 3px" }}>绝对姿态 °</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
-            {(["rx", "ry", "rz"] as const).map(axis => <label key={axis} style={{ display: "flex", alignItems: "center", gap: 2, flex: 1 }}>{axis.slice(1).toUpperCase()}<input type="number" step="0.1" value={absoluteInputs[axis]} onChange={e => setAbsoluteInputs(v => ({ ...v, [axis]: e.target.value }))} style={{ minWidth: 0, width: "100%", height: 28, boxSizing: "border-box", font: "inherit", fontSize: 11, padding: "2px 3px" }} /></label>)}
-          </div>
-          <button type="button" style={{ ...compactBtn, marginTop: 4, width: "100%" }} disabled={busy || !root} onClick={() => { void applyAbsoluteCoordinates(component.id); }}>应用绝对坐标</button>
+        <div style={{ marginTop: 6 }}>
+          <AsmFoldBar
+            open={partFold}
+            onToggle={id => setPartFold(g => g === id ? null : id)}
+            groups={[
+              { id: "part" as const, label: "零件", active: !!isolated, body: <>
+                <button type="button" style={compactBtn} title={parentComp ? `选中其父级子装配「${parentComp.name}」` : "已是最顶层，回到整个项目视图"} onClick={selectParent}>{parentComp ? "选上一级" : "回顶层"}</button>
+                <button type="button" style={compactBtn} title={`复制零件名：${feudal3dPartNameOf(component.name, component.path)}`} onClick={() => { void (async () => { const ok = await copyFeudal3dText(feudal3dPartNameOf(component.name, component.path)); setNameCopied(ok); if (ok) window.setTimeout(() => setNameCopied(false), 1500); })(); }}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>
+                <button type="button" style={compactBtn} onClick={() => { setMateListComponentId(component.id); setComponentMateQuery(""); setSelectedMateIds(new Set()); }}>查看配合</button>
+                <button type="button" style={compactBtn} disabled={busy || !hasParts} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消新建配合" : "新建配合"}</button>
+                <button type="button" style={compactBtn} onClick={() => { setIsolated(isolated ? null : component.id); setFit(v => v + 1); }}>{isolated ? "返回整机" : "单独查看"}</button>
+                {fitted?.sheet ? <button type="button" style={compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], sheet: fitted.sheet, partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>钣金编辑</button> : null}
+                {fitted?.nativeBodies ? <button type="button" style={fitted?.sheet ? compactBtn : compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], nativeBodies: fitted.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>去建模编辑</button> : null}
+                {fitted && !fitted.nativeBodies && !fitted.sheet ? <button type="button" style={compactBtn} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}
+                <button type="button" style={compactDangerBtn} disabled={busy} title={multiSelectedIds.size > 1 ? `从项目中批量删除已选的 ${multiSelectedIds.size} 个模型；子装配的子件和相关配合也会一并移除（也可按 Delete 键）` : "从项目中删除该组件；子装配连子件、相关配合一并移除（也可按 Delete 键）"} onClick={() => { void deleteSelected(); }}>{multiSelectedIds.size > 1 ? `删除所选模型（${multiSelectedIds.size}）` : component.assembly ? "删除子装配" : "删除零件"}</button>
+                <button type="button" style={compactBtn} onClick={() => { setSelected(""); setMultiSelectedIds(new Set()); setIsolated(null); }}>取消选择</button>
+              </> },
+              { id: "coord" as const, label: "坐标", body: <div style={{ width: "100%", padding: "4px 5px", borderRadius: 5, background: "#f1f5f9", fontSize: 10.5, boxSizing: "border-box" }}>
+                <div style={{ marginBottom: 3 }}>绝对位置 mm</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                  {(["x", "y", "z"] as const).map(axis => <label key={axis} style={{ display: "flex", alignItems: "center", gap: 2, flex: 1 }}>{axis.toUpperCase()}<input type="number" step="0.1" value={absoluteInputs[axis]} onChange={e => setAbsoluteInputs(v => ({ ...v, [axis]: e.target.value }))} style={{ minWidth: 0, width: "100%", height: 28, boxSizing: "border-box", font: "inherit", fontSize: 11, padding: "2px 3px" }} /></label>)}
+                </div>
+                <div style={{ margin: "4px 0 3px" }}>绝对姿态 °</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                  {(["rx", "ry", "rz"] as const).map(axis => <label key={axis} style={{ display: "flex", alignItems: "center", gap: 2, flex: 1 }}>{axis.slice(1).toUpperCase()}<input type="number" step="0.1" value={absoluteInputs[axis]} onChange={e => setAbsoluteInputs(v => ({ ...v, [axis]: e.target.value }))} style={{ minWidth: 0, width: "100%", height: 28, boxSizing: "border-box", font: "inherit", fontSize: 11, padding: "2px 3px" }} /></label>)}
+                </div>
+                <button type="button" style={{ ...compactBtn, marginTop: 4, width: "100%" }} disabled={busy || !root} onClick={() => { void applyAbsoluteCoordinates(component.id); }}>应用绝对坐标</button>
+              </div> },
+            ]}
+          />
         </div>
         <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid #e5eaf1" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 4 }}>
             <span style={{ fontSize: 11, fontWeight: 700, flex: 1 }}>选择控制轴</span>
             <button type="button" style={{ ...(ignoreMateConstraints ? compactPrimaryBtn : compactBtn), minHeight: 34 }} title="自由移动可越过配合限制，但配合两侧可能暂时分开" onClick={() => setIgnoreMateConstraints(v => !v)}>{ignoreMateConstraints ? "自由移动 ✓" : "按配合限制"}</button>
           </div>
-          <DirectionSphere orientation={cameraOrientation} selected={moveChannel} onSelect={channel => {
+          <DirectionSphere orientation={cameraOrientation} selected={moveChannel} locked={lockedAxes} onSelect={channel => {
+            if (lockedAxes.has(channel)) return;
             setMoveChannel(channel);
             setManualOffset(String(Math.round(currentOffsets[channel] * 100) / 100));
           }} />
-          <div style={{ fontSize: 10.5, color: "#64748b", marginBottom: 2 }}>按住滑块连续调整，越靠两端越快，回中停止；松手保存并重建。</div>
+          <div style={{ fontSize: 10.5, color: "#64748b", marginBottom: 2 }}>{axisLocked ? "这个方向已被约束锁住。" : "按住滑块连续调整，越靠两端越快，回中停止；松手保存并重建。"}</div>
           <ContinuousAxisSlider
             key={moveChannel}
             axis={`${moveChannel.startsWith("r") ? "绕全局" : "沿全局"} ${moveChannel.slice(1).toUpperCase()} 轴`}
             unit={moveChannel.startsWith("r") ? "°" : "mm"}
-            maxRate={moveChannel.startsWith("r") ? 12 : 300}
-            disabled={busy || !root}
+            maxRate={moveChannel.startsWith("r") ? 60 : 300}
+            disabled={busy || !root || axisLocked}
             onStep={amount => moveChannel.startsWith("r")
               ? rotationStep(component.id, moveChannel.slice(1) as "x" | "y" | "z", amount)
               : translationStep(component.id, moveChannel.slice(1) as "x" | "y" | "z", amount)}
@@ -3421,7 +3581,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           <div style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 4 }}>
             <span style={{ fontSize: 10.5, flex: 1 }}>相对原位姿 {moveChannel.slice(1).toUpperCase()}：{coordinate(currentOffsets[moveChannel])}{moveChannel.startsWith("r") ? "°" : " mm"}</span>
             <input type="number" step="0.1" value={manualOffset} onChange={e => setManualOffset(e.target.value)} aria-label="相对原位姿偏移量" style={{ width: 74, minHeight: 30, font: "inherit", fontSize: 12, padding: "2px 5px" }} />
-            <button type="button" style={compactPrimaryBtn} disabled={busy || !root} onClick={() => { void applyManualOffset(component.id); }}>应用</button>
+            <button type="button" style={compactPrimaryBtn} disabled={busy || !root || axisLocked} onClick={() => { void applyManualOffset(component.id); }}>应用</button>
           </div>
         </div>
         {fitted?.error ? <div style={{ ...msgStyle, marginTop: 4, fontSize: 11 }}>{fitted.error}</div> : null}

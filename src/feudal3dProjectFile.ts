@@ -40,6 +40,8 @@ export type Feudal3dProjectPick = {
   openedAt: number;
   mtimeMs: number;
   exists: boolean;
+  /** 本机记下的缩略图 data URL；没有时界面再去找同名 .thumb.png */
+  thumbDataUrl?: string;
 };
 
 /** Windows 路径统一成反斜杠；Linux/macOS 主机（如盒子上的 chat-proxy）的 /abs/path 保持正斜杠，否则服务端读不到 */
@@ -115,6 +117,7 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
       openedAt: Math.max(prev?.openedAt ?? 0, patch.openedAt ?? 0),
       mtimeMs: Math.max(prev?.mtimeMs ?? 0, patch.mtimeMs ?? 0),
       exists: patch.exists ?? prev?.exists ?? true,
+      thumbDataUrl: patch.thumbDataUrl || prev?.thumbDataUrl || readFeudal3dProjectThumb(norm),
     });
   };
 
@@ -197,6 +200,10 @@ export async function loadFeudal3dProjectPicks(): Promise<Feudal3dProjectPick[]>
     }));
   }
 
+  for (const row of readBrowserProjectRows()) {
+    put(row.path, { openedAt: row.openedAt, mtimeMs: row.openedAt, exists: true });
+  }
+
   return [...byKey.values()].sort((a, b) => {
     const ta = a.openedAt || a.mtimeMs;
     const tb = b.openedAt || b.mtimeMs;
@@ -217,7 +224,168 @@ async function probeFeudal3dFileViaProxy(filePath: string): Promise<{ mtimeMs: n
 }
 
 /** Electron 直接读；浏览器经 chat-proxy 的文件接口读同一份 .f3d.json */
+const BROWSER_PROJECTS_KEY = "feudal3d-browser-projects";
+const THUMB_KEY = "feudal3d-project-thumbs";
+const BROWSER_PROJECT_MAX = 12;
+const THUMB_MAX = 24;
+
+type BrowserProjectRow = { path: string; text: string; openedAt: number };
+
+function readBrowserProjectRows(): BrowserProjectRow[] {
+  try {
+    const raw = localStorage.getItem(BROWSER_PROJECTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: BrowserProjectRow[] = [];
+    for (const row of parsed) {
+      if (!row || typeof row !== "object") continue;
+      const path = normalizeProjectPath(String((row as { path?: unknown }).path ?? ""));
+      const text = String((row as { text?: unknown }).text ?? "");
+      const openedAt = Number((row as { openedAt?: unknown }).openedAt);
+      if (!isF3dProjectPath(path) || !text) continue;
+      out.push({ path, text, openedAt: Number.isFinite(openedAt) ? openedAt : 0 });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function writeBrowserProjectRows(rows: BrowserProjectRow[]): void {
+  localStorage.setItem(BROWSER_PROJECTS_KEY, JSON.stringify(rows.slice(0, BROWSER_PROJECT_MAX)));
+}
+
+/** 剪贴板粘贴时磁盘写不了，就把项目文本留在本机，最近项目和打开仍走同一条路径 */
+export function rememberBrowserFeudal3dProject(filePath: string, text: string, openedAt = Date.now()): void {
+  const path = normalizeProjectPath(filePath);
+  if (!isF3dProjectPath(path) || !text) return;
+  const key = path.toLowerCase();
+  const next = [{ path, text, openedAt }, ...readBrowserProjectRows().filter((row) => row.path.toLowerCase() !== key)];
+  try {
+    writeBrowserProjectRows(next);
+  } catch {
+    /* 太大时丢掉最旧的再试一次 */
+    try {
+      writeBrowserProjectRows(next.slice(0, 3));
+    } catch {
+      /* quota */
+    }
+  }
+}
+
+export function readBrowserFeudal3dProjectText(filePath: string): string | null {
+  const key = normalizeProjectPath(filePath).toLowerCase();
+  return readBrowserProjectRows().find((row) => row.path.toLowerCase() === key)?.text ?? null;
+}
+
+export function rememberFeudal3dProjectThumb(filePath: string, dataUrl: string): void {
+  const path = normalizeProjectPath(filePath);
+  if (!isF3dProjectPath(path) || !dataUrl.startsWith("data:image/")) return;
+  try {
+    const raw = localStorage.getItem(THUMB_KEY);
+    const prev = raw ? JSON.parse(raw) as Record<string, string> : {};
+    const next: Record<string, string> = { [path]: dataUrl };
+    for (const [k, v] of Object.entries(prev)) {
+      if (k.toLowerCase() === path.toLowerCase()) continue;
+      if (Object.keys(next).length >= THUMB_MAX) break;
+      if (typeof v === "string" && v.startsWith("data:image/")) next[k] = v;
+    }
+    localStorage.setItem(THUMB_KEY, JSON.stringify(next));
+  } catch {
+    /* quota */
+  }
+}
+
+export function readFeudal3dProjectThumb(filePath: string): string {
+  const path = normalizeProjectPath(filePath);
+  try {
+    const raw = localStorage.getItem(THUMB_KEY);
+    if (!raw) return "";
+    const map = JSON.parse(raw) as Record<string, string>;
+    if (typeof map[path] === "string") return map[path];
+    const key = path.toLowerCase();
+    for (const [k, v] of Object.entries(map)) {
+      if (k.toLowerCase() === key && typeof v === "string") return v;
+    }
+  } catch {
+    /* ignore */
+  }
+  return "";
+}
+
+export type Feudal3dPastedSave = { path: string; via: "disk" | "browser" | "download"; message: string };
+
+function downloadProjectJson(filename: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 粘贴进来的项目写到本机项目目录（Electron 或本机 chat-proxy），并记入最近项目。 */
+export async function savePastedFeudal3dProject(project: unknown, name: string, thumbDataUrl = ""): Promise<Feudal3dPastedSave> {
+  const stem = name.replace(/[\/:*?"<>|]/g, "_").replace(/\.f3d\.json$/i, "").trim().slice(0, 80) || "未命名零件";
+  const text = JSON.stringify(project);
+  const api = getElectronApi();
+  if (api?.writeTextFile) {
+    let dir = "";
+    for (const candidate of PROJECT_DIRS) {
+      try {
+        if (api.pathExists && await api.pathExists(candidate)) { dir = candidate; break; }
+      } catch { /* 试下一个 */ }
+    }
+    if (!dir) dir = PROJECT_DIRS[0];
+    let filePath = joinDir(dir, `${stem}.f3d.json`);
+    for (let n = 2; n < 50; n++) {
+      try {
+        if (api.pathExists && await api.pathExists(filePath)) {
+          filePath = joinDir(dir, `${stem}-${n}.f3d.json`);
+          continue;
+        }
+      } catch { /* 当作不存在 */ }
+      break;
+    }
+    await api.writeTextFile(filePath, text);
+    await noteFeudal3dFileStat(filePath);
+    setFeudal3dProjectFilePath(filePath);
+    if (thumbDataUrl) rememberFeudal3dProjectThumb(filePath, thumbDataUrl);
+    return { path: filePath, via: "disk", message: `已粘贴并保存 ${filePath}` };
+  }
+  try {
+    const res = await fetch(`${getChatProxyDefaultOrigin()}/api/feudal3d-project-save`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ name: stem, document: project, thumbnailDataUrl: thumbDataUrl }),
+    });
+    const data = (await res.json()) as { success?: boolean; path?: string; message?: string };
+    if (res.ok && data.success && data.path) {
+      const filePath = data.path;
+      setFeudal3dProjectFilePath(filePath);
+      if (thumbDataUrl) rememberFeudal3dProjectThumb(filePath, thumbDataUrl);
+      return { path: filePath, via: "disk", message: `已粘贴并保存 ${filePath}` };
+    }
+  } catch {
+    /* 没有本机代理时退回浏览器存储 */
+  }
+  const filePath = normalizeProjectPath(`browser-feudal3d/${stem}-${Date.now()}.f3d.json`);
+  rememberBrowserFeudal3dProject(filePath, text);
+  setFeudal3dProjectFilePath(filePath);
+  if (thumbDataUrl) rememberFeudal3dProjectThumb(filePath, thumbDataUrl);
+  if (text.length > 1_500_000) {
+    downloadProjectJson(`${stem}.f3d.json`, text);
+    return { path: filePath, via: "download", message: `项目较大，已下载 ${stem}.f3d.json，并在本机打开` };
+  }
+  return { path: filePath, via: "browser", message: `已粘贴到本机（未连上项目目录），已打开 ${stem}` };
+}
+
 export async function readFeudal3dProjectText(filePath: string): Promise<string> {
+  const browser = readBrowserFeudal3dProjectText(filePath);
+  if (browser) return browser;
   const api = getElectronApi();
   if (api?.readTextFile) return api.readTextFile(filePath);
   const res = await fetch(`${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(filePath)}`);

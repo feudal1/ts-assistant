@@ -3,6 +3,12 @@ import { loadCustomStocks, loadHoldings, saveCustomStocks, saveHoldings } from "
 import type { ChartPeriod, KLine, StockHolding, StockInfo } from "./types";
 import { aggregateKLines, calcMacd, calcKdj } from "./calc";
 import { analyzeAnalysis2, recentAnalysis2Signals } from "./analysis2";
+import { markToMarket, type PaperLedger } from "./paper";
+import paperLedgerJson from "./paper-000157.json";
+import {
+  fetchPickFiltersInBrowser,
+  type PickFilterResult,
+} from "./pickFilters";
 import { getElectronApi } from "../electronApi";
 import { fetchStockDailyInBrowser } from "./quote";
 import KLineChart from "./KLineChart";
@@ -28,6 +34,39 @@ export default function StockPage() {
   const [holdingError, setHoldingError] = useState("");
   const [holdingOpen, setHoldingOpen] = useState(false);
   const [holdingPanel, setHoldingPanel] = useState<"write" | "list">("list");
+  const paperLedger = paperLedgerJson as PaperLedger;
+  const [paperClose, setPaperClose] = useState<number | null>(null);
+  const [paperCloseDate, setPaperCloseDate] = useState("");
+  const [pickFilter, setPickFilter] = useState<PickFilterResult | null>(null);
+  const [pickLoading, setPickLoading] = useState(false);
+  const [pickError, setPickError] = useState("");
+  useEffect(() => {
+    if (selectedCode === paperLedger.code && daily.length > 0) {
+      const last = daily[daily.length - 1];
+      setPaperClose(last.close);
+      setPaperCloseDate(last.date);
+    }
+  }, [selectedCode, daily, paperLedger.code]);
+  useEffect(() => {
+    if (selectedCode === paperLedger.code) return;
+    const load = getElectronApi()?.fetchStockDaily ?? fetchStockDailyInBrowser;
+    let cancelled = false;
+    load(paperLedger.code, paperLedger.name).then((result) => {
+      if (cancelled) return;
+      const last = result.klines.at(-1);
+      if (!last) return;
+      setPaperClose(last.close);
+      setPaperCloseDate(last.date);
+    }).catch(() => {
+      if (!cancelled) {
+        setPaperClose(null);
+        setPaperCloseDate("");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCode, paperLedger.code, paperLedger.name]);
   useEffect(() => {
     const code = selectedCode;
     if (!code) {
@@ -61,6 +100,33 @@ export default function StockPage() {
       setLoadError(err instanceof Error ? err.message : "行情加载失败");
     }).finally(() => {
       if (!cancelled) setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCode]);
+  useEffect(() => {
+    const code = selectedCode;
+    if (!code) {
+      setPickFilter(null);
+      setPickError("");
+      setPickLoading(false);
+      return;
+    }
+    const load = getElectronApi()?.fetchStockPickFilters ?? fetchPickFiltersInBrowser;
+    let cancelled = false;
+    setPickLoading(true);
+    setPickError("");
+    load(code).then((result) => {
+      if (cancelled) return;
+      setPickFilter(result);
+      setPickError(result.error ?? "");
+    }).catch((err: unknown) => {
+      if (cancelled) return;
+      setPickFilter(null);
+      setPickError(err instanceof Error ? err.message : "挑股筛选加载失败");
+    }).finally(() => {
+      if (!cancelled) setPickLoading(false);
     });
     return () => {
       cancelled = true;
@@ -120,6 +186,8 @@ export default function StockPage() {
     [analysis2Signals],
   );
   const analysis2Latest = analysis2Recent[0];
+  const paperMtm = paperClose !== null ? markToMarket(paperLedger, paperClose) : null;
+  const paperTrades = paperLedger.trades.slice(-8).reverse();
   const latest = klines[klines.length - 1];
   const prev = klines[klines.length - 2];
   const change = latest && prev ? latest.close - prev.close : 0;
@@ -510,6 +578,100 @@ export default function StockPage() {
           </p>
         )}
       </section>
+      <section className="stock-pick" aria-label="挑股筛选">
+        <div className="stock-pick-head">
+          <h3>挑股筛选</h3>
+          <span className="stock-pick-note">年报/季报盈利 + 大银行近期增持（东方财富）；金叉看 KDJ，不用均线</span>
+        </div>
+        {!selectedCode ? (
+          <p className="stock-pick-empty">添加股票后显示筛选结果。</p>
+        ) : pickLoading && !pickFilter ? (
+          <p className="stock-pick-empty">正在加载财务与股东数据…</p>
+        ) : pickError && !pickFilter ? (
+          <p className="stock-pick-empty stock-status-error">{pickError}</p>
+        ) : pickFilter ? (
+          <>
+            <div className="stock-pick-stats">
+              <div className="summary-item">
+                <span className="label">年报盈利</span>
+                <span className={`value ${pickFilter.annualProfit === true ? "up" : pickFilter.annualProfit === false ? "down" : ""}`}>
+                  {pickFilter.annualProfit === true ? "是" : pickFilter.annualProfit === false ? "否" : "未知"}
+                  {pickFilter.profit.annual ? `（${pickFilter.profit.annual.reportDate}）` : ""}
+                </span>
+              </div>
+              <div className="summary-item">
+                <span className="label">季报盈利</span>
+                <span className={`value ${pickFilter.quarterlyProfit === true ? "up" : pickFilter.quarterlyProfit === false ? "down" : ""}`}>
+                  {pickFilter.quarterlyProfit === true ? "是" : pickFilter.quarterlyProfit === false ? "否" : "未知"}
+                  {pickFilter.profit.quarterly ? `（${pickFilter.profit.quarterly.reportDate} ${pickFilter.profit.quarterly.reportType}）` : ""}
+                </span>
+              </div>
+              <div className="summary-item">
+                <span className="label">大银行近期增持</span>
+                <span className={`value ${pickFilter.bankAddedCount > 0 ? "up" : ""}`}>
+                  {pickFilter.bankAddedCount > 0 ? pickFilter.banksAdded.join("、") : "无"}
+                </span>
+              </div>
+              <div className="summary-item">
+                <span className="label">是否通过</span>
+                <span className={`value ${pickFilter.pickable ? "up" : "down"}`}>
+                  {pickFilter.pickable ? "通过" : "未通过"}
+                </span>
+              </div>
+            </div>
+            {pickError ? <p className="stock-pick-warn">{pickError}</p> : null}
+            <p className="stock-pick-detail">{pickFilter.detail}</p>
+          </>
+        ) : (
+          <p className="stock-pick-empty">暂无筛选数据。</p>
+        )}
+      </section>
+      <section className="stock-paper" aria-label="AI模拟盘 000157">
+        <div className="stock-paper-head">
+          <h3>AI模拟盘 · {paperLedger.code}</h3>
+          <span className="stock-paper-note">{paperLedger.name} · 收盘后按分析2模拟买卖，不真实下单</span>
+        </div>
+        <div className="stock-paper-stats">
+          <div className="summary-item">
+            <span className="label">总盈亏</span>
+            <span className={`value ${paperMtm ? (paperMtm.pnl > 0 ? "up" : paperMtm.pnl < 0 ? "down" : "") : ""}`}>
+              {paperMtm
+                ? `${paperMtm.pnl > 0 ? "+" : ""}${paperMtm.pnl.toFixed(2)}（${paperMtm.pnlPercent > 0 ? "+" : ""}${paperMtm.pnlPercent.toFixed(2)}%）`
+                : "等待行情"}
+            </span>
+          </div>
+          <div className="summary-item">
+            <span className="label">现金</span>
+            <span className="value">{paperLedger.cash.toFixed(2)}</span>
+          </div>
+          <div className="summary-item">
+            <span className="label">持股</span>
+            <span className="value">{paperLedger.shares}</span>
+          </div>
+          <div className="summary-item">
+            <span className="label">成本</span>
+            <span className="value">{paperLedger.shares > 0 ? paperLedger.avgCost.toFixed(3) : "—"}</span>
+          </div>
+          <div className="summary-item">
+            <span className="label">最近收盘</span>
+            <span className="value">{paperClose !== null ? `${paperClose.toFixed(2)}${paperCloseDate ? ` ${paperCloseDate}` : ""}` : "—"}</span>
+          </div>
+        </div>
+        {paperTrades.length === 0 ? (
+          <p className="stock-paper-empty">还没有模拟成交。</p>
+        ) : (
+          <ul className="stock-paper-list">
+            {paperTrades.map((t, i) => (
+              <li key={`${t.date}-${t.side}-${i}`} className="stock-paper-item">
+                <span className={`stock-analysis2-side ${t.side}`}>{t.side === "buy" ? "买" : "卖"}</span>
+                <span className="date">{t.date}</span>
+                <span className="qty">{t.shares}股 @ {t.price.toFixed(2)}</span>
+                <span className="detail">{t.reason}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <footer className="stock-footer">
         <p>
           MACD：<strong>DIF</strong>（快线，EMA12-EMA26）·{" "}
@@ -521,7 +683,10 @@ export default function StockPage() {
           <strong>D</strong>（K的3日EMA）· <strong>J</strong>（3K-2D）
         </p>
         <p>
-          分析2：KDJ金叉/死叉 · KDJ探底回升（K连跌后拐头且K或J&lt;20）· KDJ跌破75 · MACD DIF/柱上穿零轴
+          分析2：KDJ金叉/死叉（不用均线/24周期线）· KDJ探底回升（K连跌后拐头且K或J&lt;20）· KDJ跌破75 · MACD DIF/柱上穿零轴
+        </p>
+        <p>
+          挑股：最新年报与最新季报净利润&gt;0（或 EPS&gt;0）且至少一家大银行在近期流通股东披露中增持；缺数据则不通过
         </p>
       </footer>
     </div>

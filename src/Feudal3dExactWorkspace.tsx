@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { TrackballControls } from "@react-three/drei";
 import * as THREE from "three";
 
 type Component = { id:string; parentId:string; name:string; path:string; configuration:string; assembly:boolean; suppressed:boolean; hidden:boolean; fixed:boolean; transformSI?:number[] };
@@ -15,7 +15,7 @@ function swMatrix(a?:number[]){if(!a)return new THREE.Matrix4();const k=a[12]||1
 function Scene({model,fit,onPick}:{model:THREE.Group;fit:number;onPick:(id:string,face:number,point:number[])=>void}){
   const {camera,size}=useThree();const orbit=useRef<any>(null);
   useEffect(()=>{const b=new THREE.Box3().setFromObject(model);if(b.isEmpty())return;const c=b.getCenter(new THREE.Vector3()),r=Math.max(b.getSize(new THREE.Vector3()).length()/2,.1);const cam=camera as THREE.PerspectiveCamera;cam.up.set(0,0,1);const half=Math.min(cam.fov*Math.PI/360,Math.atan(Math.tan(cam.fov*Math.PI/360)*size.width/size.height));cam.position.copy(c).add(new THREE.Vector3(1,-1,.8).normalize().multiplyScalar(r/Math.sin(half)*1.08));cam.near=r/10000;cam.far=r*1000;cam.updateProjectionMatrix();cam.lookAt(c);orbit.current?.target.copy(c);orbit.current?.update();},[model,camera,size.width,size.height,fit]);
-  return <><primitive object={model} onClick={(e:any)=>{if(e.delta>5)return;e.stopPropagation();const p=e.object.worldToLocal(e.point.clone());onPick(e.object.userData.componentId,e.faceIndex,[p.x,p.y,p.z]);}}/><OrbitControls ref={orbit} makeDefault/></>;
+  return <><primitive object={model} onClick={(e:any)=>{if(e.delta>5)return;e.stopPropagation();const p=e.object.worldToLocal(e.point.clone());onPick(e.object.userData.componentId,e.faceIndex,[p.x,p.y,p.z]);}}/><TrackballControls ref={orbit} makeDefault rotateSpeed={1.35} staticMoving/></>;
 }
 
 export default function Feudal3dExactWorkspace({onClose}:{onClose:()=>void}){

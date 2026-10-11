@@ -53,6 +53,7 @@ type ExcelReadWorkbook = {
   worksheets: ExcelReadWorksheet[];
 };
 import { parseTencentDaily, tencentDailyUrl, tencentSymbol } from "../src/stock/quote";
+import { fetchPickFiltersDirect } from "../src/stock/pickFilters";
 import { ROOT_TAB_LABELS, isRootTab, type RootTab } from "../src/rootTabs";
 import { SHELL_COMMAND_ROWS } from "../src/shellCommandRegistry";
 import type { PaAgentStatus, ShellRunResult } from "../src/electronApiTypes";
@@ -5604,6 +5605,40 @@ ipcMain.handle("stock:fetch-daily", async (_e, rawCode: unknown, rawName: unknow
       name,
       klines: [],
       error: err instanceof Error ? err.message : "行情加载失败",
+    };
+  }
+});
+
+ipcMain.handle("stock:fetch-pick-filters", async (_e, rawCode: unknown) => {
+  const code = String(rawCode ?? "").trim();
+  try {
+    return await fetchPickFiltersDirect(code);
+  } catch (err) {
+    return {
+      code,
+      annualProfit: null,
+      quarterlyProfit: null,
+      banksAdded: [],
+      bankAddedCount: 0,
+      pickable: false,
+      profit: {
+        annualProfit: null,
+        quarterlyProfit: null,
+        annual: null,
+        quarterly: null,
+        detail: err instanceof Error ? err.message : "挑股筛选失败",
+        error: err instanceof Error ? err.message : "挑股筛选失败",
+      },
+      banks: {
+        banksAdded: [],
+        bankAddedCount: 0,
+        changes: [],
+        reportDatesChecked: [],
+        detail: err instanceof Error ? err.message : "挑股筛选失败",
+        error: err instanceof Error ? err.message : "挑股筛选失败",
+      },
+      detail: err instanceof Error ? err.message : "挑股筛选失败",
+      error: err instanceof Error ? err.message : "挑股筛选失败",
     };
   }
 });
