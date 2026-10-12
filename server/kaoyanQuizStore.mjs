@@ -1,0 +1,98 @@
+import fs from "node:fs";
+import path from "node:path";
+
+/**
+ * 考研习题缓存：出题接口每生成一题落盘留档。
+ * 一天一个 JSON：<my_data>/kaoyan_quiz/YYYY-MM-DD.json，
+ * my_data 根与 daily_schedule、feudal3d_practice 同一套候选约定。
+ */
+
+const STORE_DIR_CANDIDATES = ["C:\\my_data\\kaoyan_quiz", "E:\\my_data\\kaoyan_quiz"];
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isValidQuizDate(date) {
+  return typeof date === "string" && DATE_RE.test(date);
+}
+
+export function todayKey(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** 缓存目录：取第一个已存在的候选目录；都不存在时返回第一个（写入时补建） */
+async function resolveStoreDir() {
+  for (const dir of STORE_DIR_CANDIDATES) {
+    try {
+      if ((await fs.promises.stat(dir)).isDirectory()) return dir;
+    } catch {
+      // 不存在，试下一个
+    }
+  }
+  return STORE_DIR_CANDIDATES[0];
+}
+
+function storeFilePath(dir, date) {
+  return path.join(dir, `${date}.json`);
+}
+
+async function readDayQuestions(dir, date) {
+  try {
+    const text = await fs.promises.readFile(storeFilePath(dir, date), "utf8");
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed?.questions) ? parsed.questions : [];
+  } catch (err) {
+    if (err && err.code === "ENOENT") return [];
+    throw err;
+  }
+}
+
+/** 生成后调用：追加到当天文件，返回落盘信息 */
+export async function appendKaoyanQuestion(question) {
+  const date = todayKey();
+  const dir = await resolveStoreDir();
+  const questions = await readDayQuestions(dir, date);
+  const record = {
+    id: `kq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    date,
+    generatedAt: new Date().toISOString(),
+    ...question,
+  };
+  questions.push(record);
+  const filePath = storeFilePath(dir, date);
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(
+    filePath,
+    `${JSON.stringify({ date, questions }, null, 2)}\n`,
+    "utf8",
+  );
+  return { dir, path: filePath, id: record.id };
+}
+
+/**
+ * 读最近 days 天（含今天）的缓存题，可选按科目过滤，新题在前。
+ */
+export async function readKaoyanHistory({ subject, days = 7, limit = 100 } = {}) {
+  const dir = await resolveStoreDir();
+  const dates = [];
+  for (let i = 0; i < days; i++) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    dates.push(todayKey(d));
+  }
+  const perDay = await Promise.all(
+    dates.map(async (date) => {
+      try {
+        return await readDayQuestions(dir, date);
+      } catch {
+        return [];
+      }
+    }),
+  );
+  let all = perDay.flat();
+  if (subject) all = all.filter((q) => q.subject === subject);
+  all.sort((a, b) => String(b.generatedAt || "").localeCompare(String(a.generatedAt || "")));
+  return { dir, questions: all.slice(0, limit) };
+}

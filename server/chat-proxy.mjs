@@ -6927,7 +6927,38 @@ const server = createServer(async (req, res) => {
         body?.subject === "english" || body?.subject === "mechanical" ? body.subject : "math";
       const { generateKaoyanQuestion } = await import("./kaoyanQuiz.mjs");
       const question = await generateKaoyanQuestion(subject);
-      json(res, 200, { ok: true, question });
+      // 落盘缓存是尽力而为：失败不影响出题，但把错误带回给前端提示
+      let cacheInfo = null;
+      try {
+        const { appendKaoyanQuestion } = await import("./kaoyanQuizStore.mjs");
+        cacheInfo = await appendKaoyanQuestion(question);
+      } catch (cacheErr) {
+        cacheInfo = { error: cacheErr instanceof Error ? cacheErr.message : String(cacheErr) };
+      }
+      json(res, 200, { ok: true, question, cache: cacheInfo });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/kaoyan/history") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      const params = requestUrl.searchParams;
+      const subjectParam = params.get("subject") || "";
+      const subject =
+        subjectParam === "english" || subjectParam === "mechanical" || subjectParam === "math"
+          ? subjectParam
+          : undefined;
+      const days = Math.min(90, Math.max(1, Number(params.get("days")) || 7));
+      const limit = Math.min(500, Math.max(1, Number(params.get("limit")) || 100));
+      const { readKaoyanHistory } = await import("./kaoyanQuizStore.mjs");
+      const history = await readKaoyanHistory({ subject, days, limit });
+      json(res, 200, { ok: true, count: history.questions.length, questions: history.questions });
     } catch (err) {
       json(res, 500, {
         ok: false,
