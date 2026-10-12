@@ -5,12 +5,15 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { toPng, getFontEmbedCSS } from "html-to-image";
 import MathText from "./MathText";
-import KaoyanInkCanvas, { type InkStroke } from "./KaoyanInkCanvas";
+import KaoyanInkCanvas, { type InkDoc, type InkImage, type InkStroke } from "./KaoyanInkCanvas";
 
 export type DraftBlock = { id: string; text: string };
 
 const SAVE_DEBOUNCE_MS = 800;
+/** 题目图片渲染字体的内嵌 CSS 只算一次（KaTeX 字体抓取较慢） */
+let cachedFontCss: string | null = null;
 
 function localKey(id: string): string {
   return `kaoyan-draft-${id}`;
@@ -20,10 +23,32 @@ function newBlockId(): string {
   return `b_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 }
 
+function sanitizeImages(raw: unknown): InkImage[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return list
+    .filter(
+      (img): img is { src: string; x: number; y: number; w: number; h: number } =>
+        Boolean(img) &&
+        typeof img === "object" &&
+        typeof (img as { src?: unknown }).src === "string" &&
+        /^data:image\//.test((img as { src: string }).src),
+    )
+    .map((o) => ({
+      id: `qimg_${Math.random().toString(36).slice(2, 8)}`,
+      src: o.src,
+      x: Number(o.x) || 0,
+      y: Number(o.y) || 0,
+      w: Number(o.w) || 0,
+      h: Number(o.h) || 0,
+    }))
+    .filter((o) => o.w >= 10 && o.h >= 10)
+    .slice(0, 10);
+}
+
 /**
  * 考研习题的草稿纸：每道题一张（按题目 id 存服务器 my_data/kaoyan_quiz/drafts/，
- * localStorage 同步留底）。手写模式为压感笔迹画布（框选/移动/复制/橡皮/撤销），
- * 文本模式为可无限往下续的文本块（支持 LaTeX 预览），两种内容都随草稿保存。
+ * localStorage 同步留底）。题目渲染成图片直接贴在纸上，与手写笔迹一起支持
+ * 框选/移动/复制；另有文本块模式（LaTeX 预览、AI 批改）。
  */
 export default function KaoyanScratchPaper({
   questionId,
@@ -33,44 +58,89 @@ export default function KaoyanScratchPaper({
 }: {
   questionId: string;
   subject: string;
-  question: { stem: string; answer: string; analysis: string };
+  question: {
+    stem: string;
+    choices?: { key: string; text: string }[] | null;
+    answer: string;
+    analysis: string;
+  };
   onClose: () => void;
 }) {
   const [blocks, setBlocks] = useState<DraftBlock[]>([]);
-  const [strokes, setStrokes] = useState<InkStroke[]>([]);
+  const [inkDoc, setInkDoc] = useState<InkDoc>({ strokes: [], images: [] });
   const [mode, setMode] = useState<"ink" | "text">("ink");
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
   const [previewOn, setPreviewOn] = useState(true);
-  const [showStem, setShowStem] = useState(true);
   const [checking, setChecking] = useState(false);
   const [review, setReview] = useState<string | null>(null);
   const [reviewModel, setReviewModel] = useState("");
   const [reviewError, setReviewError] = useState("");
   const saveTimer = useRef<number | null>(null);
   const lastSaved = useRef<string>("");
+  const renderRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
-  // 初次加载：服务器优先，localStorage 兜底
+  // 题目截图：把题干+选项（含 KaTeX 公式）渲染成 PNG 贴进草稿纸
+  const buildQuestionImage = useCallback(async (): Promise<InkImage | null> => {
+    const node = renderRef.current;
+    if (!node) return null;
+    try {
+      if (cachedFontCss == null) {
+        try {
+          cachedFontCss = await getFontEmbedCSS(node);
+        } catch {
+          cachedFontCss = "";
+        }
+      }
+      const rect = node.getBoundingClientRect();
+      const dataUrl = await toPng(node, {
+        pixelRatio: 2,
+        backgroundColor: "#fffdf6",
+        fontEmbedCSS: cachedFontCss || undefined,
+      });
+      const paperW = contentRef.current?.clientWidth ?? 760;
+      const w = Math.min(rect.width, Math.max(320, paperW - 48));
+      const h = Math.round((rect.height / rect.width) * w);
+      return { id: `qimg_${Date.now().toString(36)}`, src: dataUrl, x: 24, y: 16, w, h };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // 初次加载：服务器优先，localStorage 兜底；没有题目图就现场截一张
   useEffect(() => {
     let alive = true;
     void (async () => {
-      let loaded: { blocks?: DraftBlock[]; strokes?: InkStroke[] } | null = null;
+      let loaded: {
+        blocks?: DraftBlock[];
+        strokes?: InkStroke[];
+        images?: unknown[];
+        qImage?: unknown;
+      } | null = null;
       try {
         const res = await fetch(`/api/kaoyan/draft?id=${encodeURIComponent(questionId)}`);
         const data = (await res.json()) as {
           ok?: boolean;
-          draft?: { blocks?: DraftBlock[]; strokes?: InkStroke[] } | null;
+          draft?: {
+            blocks?: DraftBlock[];
+            strokes?: InkStroke[];
+            images?: unknown[];
+            qImage?: unknown;
+          } | null;
         };
         if (res.ok && data.ok && data.draft) loaded = data.draft;
       } catch {
         // 服务器不可达时走本地兜底
       }
       if (!alive) return;
-      if (!loaded || (!loaded.blocks?.length && !loaded.strokes?.length)) {
+      if (!loaded || (!loaded.blocks?.length && !loaded.strokes?.length && !loaded.images?.length && !loaded.qImage)) {
         try {
           const raw = window.localStorage.getItem(localKey(questionId));
-          const parsed = raw ? (JSON.parse(raw) as { blocks?: DraftBlock[]; strokes?: InkStroke[] }) : null;
-          if (parsed && (parsed.blocks?.length || parsed.strokes?.length)) {
-            loaded = { blocks: parsed.blocks, strokes: parsed.strokes };
+          const parsed = raw
+            ? (JSON.parse(raw) as { blocks?: DraftBlock[]; strokes?: InkStroke[]; images?: unknown[]; qImage?: unknown })
+            : null;
+          if (parsed && (parsed.blocks?.length || parsed.strokes?.length || parsed.images?.length || parsed.qImage)) {
+            loaded = parsed;
           }
         } catch {
           // 本地也没有就开新纸
@@ -94,15 +164,30 @@ export default function KaoyanScratchPaper({
             .map((p) => [Math.round(Number(p[0])), Math.round(Number(p[1]))]),
         }))
         .filter((s) => s.pts.length > 1);
+      // 新字段 images 优先，旧字段 qImage 兼容
+      let initImages = sanitizeImages(loaded?.images);
+      if (!initImages.length && loaded?.qImage) {
+        initImages = sanitizeImages([loaded.qImage]);
+      }
       setBlocks(initBlocks);
-      setStrokes(initStrokes);
-      lastSaved.current = JSON.stringify({ blocks: initBlocks, strokes: initStrokes });
+      setInkDoc({ strokes: initStrokes, images: initImages });
+      if (!initImages.length) {
+        const first = await buildQuestionImage();
+        if (!alive) return;
+        if (first) initImages = [first];
+        setInkDoc({ strokes: initStrokes, images: initImages });
+      }
+      lastSaved.current = JSON.stringify({
+        blocks: initBlocks,
+        strokes: initStrokes,
+        images: initImages,
+      });
       setSaveState("saved");
     })();
     return () => {
       alive = false;
     };
-  }, [questionId]);
+  }, [questionId, buildQuestionImage]);
 
   // Esc 关草稿纸
   useEffect(() => {
@@ -114,12 +199,16 @@ export default function KaoyanScratchPaper({
   }, [onClose]);
 
   const scheduleSave = useCallback(
-    (nextBlocks: DraftBlock[], nextStrokes: InkStroke[]) => {
+    (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
       if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
       setSaveState("saving");
       saveTimer.current = window.setTimeout(() => {
         void (async () => {
-          const payload = JSON.stringify({ blocks: nextBlocks, strokes: nextStrokes });
+          const payload = JSON.stringify({
+            blocks: nextBlocks,
+            strokes: nextDoc.strokes,
+            images: nextDoc.images,
+          });
           if (payload === lastSaved.current) {
             setSaveState("saved");
             return;
@@ -129,7 +218,13 @@ export default function KaoyanScratchPaper({
             const res = await fetch("/api/kaoyan/draft", {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ id: questionId, subject, blocks: nextBlocks, strokes: nextStrokes }),
+              body: JSON.stringify({
+                id: questionId,
+                subject,
+                blocks: nextBlocks,
+                strokes: nextDoc.strokes,
+                images: nextDoc.images,
+              }),
             });
             const data = (await res.json()) as { ok?: boolean; message?: string };
             if (!res.ok || !data.ok) throw new Error(data.message || "保存失败");
@@ -160,24 +255,24 @@ export default function KaoyanScratchPaper({
       next = [...next, { id: newBlockId(), text: "" }];
     }
     setBlocks(next);
-    scheduleSave(next, strokes);
+    scheduleSave(next, inkDoc);
   }
 
   function deleteBlock(id: string) {
     let next = blocks.filter((b) => b.id !== id);
     if (!next.length) next = [{ id: newBlockId(), text: "" }];
     setBlocks(next);
-    scheduleSave(next, strokes);
+    scheduleSave(next, inkDoc);
   }
 
   function appendBlock() {
     const next = [...blocks, { id: newBlockId(), text: "" }];
     setBlocks(next);
-    scheduleSave(next, strokes);
+    scheduleSave(next, inkDoc);
   }
 
-  function handleInkChange(next: InkStroke[]) {
-    setStrokes(next);
+  function handleInkChange(next: InkDoc) {
+    setInkDoc(next);
     scheduleSave(blocks, next);
   }
 
@@ -192,7 +287,7 @@ export default function KaoyanScratchPaper({
     if (!draft) {
       setReview(null);
       setReviewError(
-        strokes.length
+        inkDoc.strokes.length
           ? "手写草稿暂不能发给 AI 批改（只认文本块内容）。请在「文本」模式下打字，或把手写内容整理成文本块。"
           : "草稿是空的，写一点再让 AI 检查吧。",
       );
@@ -247,12 +342,9 @@ export default function KaoyanScratchPaper({
           type="button"
           onClick={() => setMode((m) => (m === "ink" ? "text" : "ink"))}
           style={toolBtn}
-          title="手写（笔迹画布）与文本（可打字块）切换，两种内容都保留"
+          title="手写（笔迹画布，题目贴在纸上）与文本（可打字块）切换，两种内容都保留"
         >
           {mode === "ink" ? "切到文本" : "切到手写"}
-        </button>
-        <button type="button" onClick={() => setShowStem((v) => !v)} style={toolBtn}>
-          {showStem ? "收起题目" : "看题目"}
         </button>
         {mode === "text" ? (
           <button type="button" onClick={() => setPreviewOn((v) => !v)} style={toolBtn}>
@@ -273,13 +365,8 @@ export default function KaoyanScratchPaper({
           关闭（Esc）
         </button>
       </div>
-      {showStem ? (
-        <div style={stemBoxStyle}>
-          <MathText text={question.stem} />
-        </div>
-      ) : null}
       <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px 48px" }}>
-        <div style={{ maxWidth: 760, margin: "0 auto" }}>
+        <div ref={contentRef} style={{ maxWidth: 760, margin: "0 auto" }}>
           {review || reviewError ? (
             <div style={reviewCardStyle}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
@@ -309,7 +396,7 @@ export default function KaoyanScratchPaper({
             </div>
           ) : null}
           {mode === "ink" ? (
-            <KaoyanInkCanvas strokes={strokes} onChange={handleInkChange} />
+            <KaoyanInkCanvas doc={inkDoc} onChange={handleInkChange} />
           ) : (
             <>
               {blocks.map((b, i) => (
@@ -339,6 +426,19 @@ export default function KaoyanScratchPaper({
             </>
           )}
         </div>
+      </div>
+      {/* 题目截图用的离屏渲染节点（题干+选项，KaTeX 已排版） */}
+      <div ref={renderRef} style={renderBoxStyle}>
+        <MathText text={question.stem} />
+        {question.choices?.length ? (
+          <ol style={{ listStyle: "none", padding: 0, margin: "12px 0 0" }}>
+            {question.choices.map((c) => (
+              <li key={c.key} style={{ margin: "6px 0" }}>
+                {c.key}. <MathText text={c.text} />
+              </li>
+            ))}
+          </ol>
+        ) : null}
       </div>
     </div>
   );
@@ -419,18 +519,15 @@ const checkBtn: CSSProperties = {
   fontWeight: 600,
 };
 
-const stemBoxStyle: CSSProperties = {
-  maxWidth: 792,
-  margin: "10px auto 0",
-  padding: "12px 16px",
-  background: "#fffdf4",
-  border: "1px solid #e2ddcc",
-  borderRadius: 12,
-  font: "0.9rem/1.7 system-ui,sans-serif",
-  color: "#4a4636",
-  maxHeight: 220,
-  overflowY: "auto",
-  flexShrink: 0,
+const renderBoxStyle: CSSProperties = {
+  position: "fixed",
+  left: -10000,
+  top: 0,
+  width: 700,
+  background: "#fffdf6",
+  padding: "18px 22px",
+  font: "1rem/1.8 system-ui,sans-serif",
+  color: "#26315e",
 };
 
 const reviewCardStyle: CSSProperties = {

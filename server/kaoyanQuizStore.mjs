@@ -145,6 +145,28 @@ export async function writeKaoyanDraft(draft) {
           .filter((s) => s.pts.length > 1)
           .slice(0, 2000)
       : [],
+    images: Array.isArray(draft.images)
+      ? draft.images
+          .filter(
+            (im) =>
+              im &&
+              typeof im === "object" &&
+              typeof im.src === "string" &&
+              /^data:image\//.test(im.src) &&
+              im.src.length < 4_000_000 &&
+              Number(im.w) > 10 &&
+              Number(im.h) > 10,
+          )
+          .slice(0, 10)
+          .map((im, i) => ({
+            id: String(im.id || `img${i}`),
+            src: im.src,
+            x: Number.isFinite(Number(im.x)) ? Number(im.x) : 0,
+            y: Number.isFinite(Number(im.y)) ? Number(im.y) : 0,
+            w: Number(im.w),
+            h: Number(im.h),
+          }))
+      : [],
     updatedAt: new Date().toISOString(),
   };
   const filePath = await draftPath(id);

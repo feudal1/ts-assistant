@@ -8,6 +8,9 @@ import {
 } from "react";
 
 export type InkStroke = { id: string; w: number; pts: number[][] };
+/** 贴在纸上的图片对象（题目截图等），与笔迹一样可框选/移动/复制 */
+export type InkImage = { id: string; src: string; x: number; y: number; w: number; h: number };
+export type InkDoc = { strokes: InkStroke[]; images: InkImage[] };
 
 const INK_COLOR = "#26315e";
 const MIN_HEIGHT = 900;
@@ -21,7 +24,13 @@ function pathD(pts: number[][]): string {
   return pts.map((p, i) => `${i ? "L" : "M"}${p[0]} ${p[1]}`).join(" ");
 }
 
-function strokeBBox(strokes: InkStroke[]): { x: number; y: number; w: number; h: number } | null {
+type Box = { x: number; y: number; w: number; h: number };
+
+function imageBox(im: InkImage): Box {
+  return { x: im.x, y: im.y, w: im.w, h: im.h };
+}
+
+function strokesBBox(strokes: InkStroke[]): Box | null {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -38,7 +47,19 @@ function strokeBBox(strokes: InkStroke[]): { x: number; y: number; w: number; h:
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
-function ptsInRect(pts: number[][], r: { x: number; y: number; w: number; h: number }): boolean {
+function unionBox(a: Box | null, b: Box | null): Box | null {
+  if (!a) return b;
+  if (!b) return a;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+}
+
+function rectIntersectsBox(r: Box, b: Box): boolean {
+  return r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y;
+}
+
+function ptsInRect(pts: number[][], r: Box): boolean {
   const x1 = Math.min(r.x, r.x + r.w);
   const x2 = Math.max(r.x, r.x + r.w);
   const y1 = Math.min(r.y, r.y + r.h);
@@ -46,48 +67,62 @@ function ptsInRect(pts: number[][], r: { x: number; y: number; w: number; h: num
   return pts.some(([x, y]) => x >= x1 && x <= x2 && y >= y1 && y <= y2);
 }
 
+function inBox(px: number, py: number, b: Box, pad = 8): boolean {
+  return px >= b.x - pad && px <= b.x + b.w + pad && py >= b.y - pad && py <= b.y + b.h + pad;
+}
+
 /**
  * 草稿纸手写层：笔（压感变粗细）/ 框选（选中后可拖动移动、复制、删除）/ 橡皮 / Ctrl+Z 撤销。
+ * 题目等图片对象贴在纸面上，与笔迹一起参与框选、移动、复制（橡皮只擦笔迹）。
  * 画布高度随内容自动往下长。手指触摸不落笔（防手掌误触），笔和鼠标可写。
  */
 export default function KaoyanInkCanvas({
-  strokes,
+  doc,
   onChange,
 }: {
-  strokes: InkStroke[];
-  onChange: (next: InkStroke[]) => void;
+  doc: InkDoc;
+  onChange: (next: InkDoc) => void;
 }) {
+  const { strokes, images } = doc;
   const [tool, setTool] = useState<"pen" | "select" | "eraser">("pen");
   const svgRef = useRef<SVGSVGElement>(null);
-  const undoStack = useRef<InkStroke[][]>([]);
+  const undoStack = useRef<InkDoc[]>([]);
   const [live, setLive] = useState<InkStroke | null>(null);
   const [band, setBand] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [selIds, setSelIds] = useState<string[]>([]);
+  const [selImageIds, setSelImageIds] = useState<string[]>([]);
   const dragRef = useRef<{ startX: number; startY: number; dx: number; dy: number; moved: boolean } | null>(null);
   const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number } | null>(null);
   const [height, setHeight] = useState(MIN_HEIGHT);
 
-  const selected = strokes.filter((s) => selIds.includes(s.id));
-  const selBox = strokeBBox(selected);
+  const selBox = unionBox(
+    strokesBBox(strokes.filter((s) => selIds.includes(s.id))),
+    images
+      .filter((im) => selImageIds.includes(im.id))
+      .map(imageBox)
+      .reduce<Box | null>((acc, b) => unionBox(acc, b), null),
+  );
 
   useEffect(() => {
-    const box = strokeBBox(strokes);
+    let box = strokesBBox(strokes);
+    for (const im of images) box = unionBox(box, imageBox(im));
     if (box) setHeight((h) => Math.max(h, box.y + box.h + 400));
-  }, [strokes]);
+  }, [strokes, images]);
 
   const commit = useCallback(
-    (next: InkStroke[]) => {
-      undoStack.current.push(strokes);
+    (next: InkDoc) => {
+      undoStack.current.push(doc);
       if (undoStack.current.length > 60) undoStack.current.shift();
       onChange(next);
     },
-    [strokes, onChange],
+    [doc, onChange],
   );
 
   const undo = useCallback(() => {
     const prev = undoStack.current.pop();
     if (!prev) return;
     setSelIds([]);
+    setSelImageIds([]);
     onChange(prev);
   }, [onChange]);
 
@@ -123,17 +158,12 @@ export default function KaoyanInkCanvas({
       eraseAt(x, y);
       return;
     }
-    if (
-      selBox &&
-      x >= selBox.x - 8 &&
-      x <= selBox.x + selBox.w + 8 &&
-      y >= selBox.y - 8 &&
-      y <= selBox.y + selBox.h + 8
-    ) {
+    if (selBox && inBox(x, y, selBox)) {
       dragRef.current = { startX: x, startY: y, dx: 0, dy: 0, moved: false };
       setDragOffset({ dx: 0, dy: 0 });
     } else {
       setSelIds([]);
+      setSelImageIds([]);
       setBand({ x1: x, y1: y, x2: x, y2: y });
     }
   }
@@ -166,12 +196,12 @@ export default function KaoyanInkCanvas({
 
   function onPointerUp() {
     if (live) {
-      if (live.pts.length > 1) commit([...strokes, live]);
+      if (live.pts.length > 1) commit({ ...doc, strokes: [...strokes, live] });
       setLive(null);
       return;
     }
     if (band) {
-      const r = {
+      const r: Box = {
         x: Math.min(band.x1, band.x2),
         y: Math.min(band.y1, band.y2),
         w: Math.abs(band.x2 - band.x1),
@@ -180,6 +210,9 @@ export default function KaoyanInkCanvas({
       setBand(null);
       if (r.w > 4 || r.h > 4) {
         setSelIds(strokes.filter((s) => ptsInRect(s.pts, r)).map((s) => s.id));
+        setSelImageIds(
+          images.filter((im) => rectIntersectsBox(r, imageBox(im))).map((im) => im.id),
+        );
       }
       return;
     }
@@ -188,50 +221,63 @@ export default function KaoyanInkCanvas({
       dragRef.current = null;
       setDragOffset(null);
       if (moved && (dx !== 0 || dy !== 0)) {
-        commit(
-          strokes.map((s) =>
+        commit({
+          strokes: strokes.map((s) =>
             selIds.includes(s.id)
               ? { ...s, pts: s.pts.map(([px, py]) => [px + dx, py + dy]) }
               : s,
           ),
-        );
+          images: images.map((im) =>
+            selImageIds.includes(im.id) ? { ...im, x: im.x + dx, y: im.y + dy } : im,
+          ),
+        });
       }
     }
   }
 
   function eraseAt(x: number, y: number) {
     const rest = strokes.filter((s) => !s.pts.some(([px, py]) => Math.hypot(px - x, py - y) < 12));
-    if (rest.length !== strokes.length) commit(rest);
+    if (rest.length !== strokes.length) commit({ ...doc, strokes: rest });
   }
 
   function copySelection() {
-    if (!selIds.length) return;
-    const copies = strokes
+    if (!selIds.length && !selImageIds.length) return;
+    const strokeCopies = strokes
       .filter((s) => selIds.includes(s.id))
       .map((s) => ({
         ...s,
         id: newStrokeId(),
         pts: s.pts.map(([px, py]) => [px + 24, py + 24]),
       }));
-    commit([...strokes, ...copies]);
-    setSelIds(copies.map((c) => c.id));
+    const imageCopies = images
+      .filter((im) => selImageIds.includes(im.id))
+      .map((im) => ({ ...im, id: newStrokeId(), x: im.x + 24, y: im.y + 24 }));
+    commit({ strokes: [...strokes, ...strokeCopies], images: [...images, ...imageCopies] });
+    setSelIds(strokeCopies.map((c) => c.id));
+    setSelImageIds(imageCopies.map((c) => c.id));
   }
 
   function deleteSelection() {
-    if (!selIds.length) return;
-    commit(strokes.filter((s) => !selIds.includes(s.id)));
+    if (!selIds.length && !selImageIds.length) return;
+    commit({
+      strokes: strokes.filter((s) => !selIds.includes(s.id)),
+      images: images.filter((im) => !selImageIds.includes(im.id)),
+    });
     setSelIds([]);
+    setSelImageIds([]);
   }
 
-  function clearAll() {
+  function clearInk() {
     if (!strokes.length) return;
-    if (window.confirm("清空整张手写草稿？")) {
-      commit([]);
+    if (window.confirm("清空手写笔迹？（贴图会保留）")) {
+      commit({ ...doc, strokes: [] });
       setSelIds([]);
+      setSelImageIds([]);
     }
   }
 
-  const selCount = selIds.length;
+  const selCount = selIds.length + selImageIds.length;
+  const t = dragOffset ? `translate(${dragOffset.dx},${dragOffset.dy})` : undefined;
 
   return (
     <div>
@@ -247,7 +293,7 @@ export default function KaoyanInkCanvas({
         </button>
         <span style={{ flex: 1 }} />
         <span style={{ font: "0.75rem system-ui,sans-serif", color: "#8a94a4" }}>
-          {tool === "select" && selCount ? `已选 ${selCount} 笔` : ""}
+          {tool === "select" && selCount ? `已选 ${selCount} 项` : ""}
         </span>
         <button type="button" onClick={copySelection} disabled={!selCount} style={toolBtn}>
           复制选中
@@ -258,8 +304,8 @@ export default function KaoyanInkCanvas({
         <button type="button" onClick={undo} style={toolBtn}>
           撤销
         </button>
-        <button type="button" onClick={clearAll} disabled={!strokes.length} style={toolBtn}>
-          清空
+        <button type="button" onClick={clearInk} disabled={!strokes.length} style={toolBtn}>
+          清空笔迹
         </button>
       </div>
       <div style={paperStyle}>
@@ -277,10 +323,23 @@ export default function KaoyanInkCanvas({
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         >
+          {images.map((im) => {
+            const sel = selImageIds.includes(im.id);
+            return (
+              <image
+                key={im.id}
+                href={im.src}
+                x={im.x}
+                y={im.y}
+                width={im.w}
+                height={im.h}
+                opacity={sel ? 0.85 : 1}
+                transform={sel ? t : undefined}
+              />
+            );
+          })}
           {strokes.map((s) => {
             const sel = selIds.includes(s.id);
-            const t =
-              sel && dragOffset ? `translate(${dragOffset.dx},${dragOffset.dy})` : undefined;
             return (
               <path
                 key={s.id}
@@ -290,7 +349,7 @@ export default function KaoyanInkCanvas({
                 fill="none"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                transform={t}
+                transform={sel ? t : undefined}
                 opacity={sel ? 0.9 : 1}
               />
             );
@@ -332,7 +391,7 @@ export default function KaoyanInkCanvas({
         </svg>
       </div>
       <p style={{ margin: "8px 2px 0", font: "0.75rem system-ui,sans-serif", color: "#8a94a4" }}>
-        用笔或鼠标书写；「框选」拖出虚线框选中后，可拖动移动、复制、删除；Ctrl+Z 撤销；纸会随内容自动加长。
+        用笔或鼠标书写；「框选」可框住笔迹或题目贴图，拖动移动、复制、删除；Ctrl+Z 撤销；纸会随内容自动加长。
       </p>
     </div>
   );
