@@ -1,0 +1,343 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import MathText from "./MathText";
+
+export type DraftBlock = { id: string; text: string };
+
+const SAVE_DEBOUNCE_MS = 800;
+
+function localKey(id: string): string {
+  return `kaoyan-draft-${id}`;
+}
+
+function newBlockId(): string {
+  return `b_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+}
+
+/**
+ * 考研习题的草稿纸：每道题一张（按题目 id 存服务器 my_data/kaoyan_quiz/drafts/，
+ * localStorage 同步留底），内容是一列可无限往下续的文本块，支持 LaTeX 预览。
+ */
+export default function KaoyanScratchPaper({
+  questionId,
+  subject,
+  stem,
+  onClose,
+}: {
+  questionId: string;
+  subject: string;
+  stem: string;
+  onClose: () => void;
+}) {
+  const [blocks, setBlocks] = useState<DraftBlock[]>([]);
+  const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
+  const [previewOn, setPreviewOn] = useState(true);
+  const [showStem, setShowStem] = useState(true);
+  const saveTimer = useRef<number | null>(null);
+  const lastSaved = useRef<string>("");
+
+  // 初次加载：服务器优先，localStorage 兜底
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      let loaded: DraftBlock[] | null = null;
+      try {
+        const res = await fetch(`/api/kaoyan/draft?id=${encodeURIComponent(questionId)}`);
+        const data = (await res.json()) as { ok?: boolean; draft?: { blocks?: DraftBlock[] } | null };
+        if (res.ok && data.ok && data.draft?.blocks?.length) loaded = data.draft.blocks;
+      } catch {
+        // 服务器不可达时走本地兜底
+      }
+      if (!alive) return;
+      if (!loaded) {
+        try {
+          const raw = window.localStorage.getItem(localKey(questionId));
+          const parsed = raw ? (JSON.parse(raw) as DraftBlock[]) : null;
+          if (parsed?.length) loaded = parsed;
+        } catch {
+          // 本地也没有就开新纸
+        }
+      }
+      const initial = loaded?.length
+        ? loaded
+            .filter((b) => b && typeof b.text === "string")
+            .map((b, i) => ({ id: String(b.id || `b${i}`), text: String(b.text ?? "") }))
+        : [{ id: newBlockId(), text: "" }];
+      if (initial[initial.length - 1].text.trim() !== "") {
+        initial.push({ id: newBlockId(), text: "" });
+      }
+      setBlocks(initial);
+      lastSaved.current = JSON.stringify(initial);
+      setSaveState("saved");
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [questionId]);
+
+  // Esc 关草稿纸
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const scheduleSave = useCallback(
+    (next: DraftBlock[]) => {
+      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+      setSaveState("saving");
+      saveTimer.current = window.setTimeout(() => {
+        void (async () => {
+          const payload = JSON.stringify(next);
+          if (payload === lastSaved.current) {
+            setSaveState("saved");
+            return;
+          }
+          try {
+            window.localStorage.setItem(localKey(questionId), payload);
+            const res = await fetch("/api/kaoyan/draft", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: questionId, subject, blocks: next }),
+            });
+            const data = (await res.json()) as { ok?: boolean; message?: string };
+            if (!res.ok || !data.ok) throw new Error(data.message || "保存失败");
+            lastSaved.current = payload;
+            setSaveState("saved");
+          } catch {
+            setSaveState("error");
+          }
+        })();
+      }, SAVE_DEBOUNCE_MS);
+    },
+    [questionId, subject],
+  );
+
+  useEffect(
+    () => () => {
+      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+    },
+    [],
+  );
+
+  function updateBlock(id: string, text: string) {
+    const idx = blocks.findIndex((b) => b.id === id);
+    if (idx < 0) return;
+    let next = blocks.map((b) => (b.id === id ? { ...b, text } : b));
+    // 最后一块写了字就自动在下面补一块空块：草稿纸无限往下续
+    if (next[next.length - 1].text.trim() !== "") {
+      next = [...next, { id: newBlockId(), text: "" }];
+    }
+    setBlocks(next);
+    scheduleSave(next);
+  }
+
+  function deleteBlock(id: string) {
+    let next = blocks.filter((b) => b.id !== id);
+    if (!next.length) next = [{ id: newBlockId(), text: "" }];
+    setBlocks(next);
+    scheduleSave(next);
+  }
+
+  function appendBlock() {
+    const next = [...blocks, { id: newBlockId(), text: "" }];
+    setBlocks(next);
+    scheduleSave(next);
+  }
+
+  const saveLabel =
+    saveState === "loading"
+      ? "读取中…"
+      : saveState === "saving"
+        ? "保存中…"
+        : saveState === "error"
+          ? "保存失败（本地已留底）"
+          : "已自动保存";
+
+  return (
+    <div style={overlayStyle}>
+      <div style={headerStyle}>
+        <span style={{ fontWeight: 650, fontSize: "0.95rem", color: "#3c4658" }}>草稿纸</span>
+        <span style={{ color: "#8a94a4", fontSize: "0.75rem", flexShrink: 0 }}>
+          {saveState === "error" ? "⚠ " : ""}
+          {saveLabel}
+        </span>
+        <button type="button" onClick={() => setShowStem((v) => !v)} style={toolBtn}>
+          {showStem ? "收起题目" : "看题目"}
+        </button>
+        <button type="button" onClick={() => setPreviewOn((v) => !v)} style={toolBtn}>
+          {previewOn ? "关闭公式预览" : "开启公式预览"}
+        </button>
+        <span style={{ flex: 1 }} />
+        <button type="button" onClick={onClose} style={toolBtn}>
+          关闭（Esc）
+        </button>
+      </div>
+      {showStem ? (
+        <div style={stemBoxStyle}>
+          <MathText text={stem} />
+        </div>
+      ) : null}
+      <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px 48px" }}>
+        <div style={{ maxWidth: 760, margin: "0 auto" }}>
+          {blocks.map((b, i) => (
+            <div key={b.id} style={blockCardStyle}>
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                <span style={blockIndexStyle}>{i + 1}</span>
+                <AutoTextarea value={b.text} onChange={(t) => updateBlock(b.id, t)} />
+                <button
+                  type="button"
+                  onClick={() => deleteBlock(b.id)}
+                  title="删除这一块"
+                  style={delBtnStyle}
+                >
+                  ×
+                </button>
+              </div>
+              {previewOn && b.text.trim() ? (
+                <div style={previewStyle}>
+                  <MathText text={b.text} />
+                </div>
+              ) : null}
+            </div>
+          ))}
+          <button type="button" onClick={appendBlock} style={addBtnStyle}>
+            ＋ 往下加一块
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 高度随内容自动长高的输入框 */
+function AutoTextarea({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (text: string) => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      value={value}
+      rows={2}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder="写草稿…（支持 \\(...\\) LaTeX，停止输入后自动保存）"
+      style={{
+        flex: 1,
+        minWidth: 0,
+        resize: "none",
+        border: "none",
+        outline: "none",
+        background: "transparent",
+        font: "1rem/1.7 inherit",
+        color: "#2f3a4a",
+        padding: 0,
+      }}
+    />
+  );
+}
+
+const overlayStyle: CSSProperties = {
+  position: "fixed",
+  inset: 0,
+  zIndex: 100,
+  background: "#f5f3ea",
+  display: "flex",
+  flexDirection: "column",
+};
+
+const headerStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 10,
+  padding: "10px 16px",
+  background: "#fff",
+  borderBottom: "1px solid #e2ddcc",
+  flexShrink: 0,
+};
+
+const toolBtn: CSSProperties = {
+  font: "0.8rem system-ui,sans-serif",
+  border: "1px solid #c9c4ae",
+  background: "#fff",
+  borderRadius: 8,
+  padding: "5px 10px",
+  cursor: "pointer",
+  color: "#4a4636",
+};
+
+const stemBoxStyle: CSSProperties = {
+  maxWidth: 792,
+  margin: "10px auto 0",
+  padding: "12px 16px",
+  background: "#fffdf4",
+  border: "1px solid #e2ddcc",
+  borderRadius: 12,
+  font: "0.9rem/1.7 system-ui,sans-serif",
+  color: "#4a4636",
+  maxHeight: 220,
+  overflowY: "auto",
+  flexShrink: 0,
+};
+
+const blockCardStyle: CSSProperties = {
+  background: "#fff",
+  border: "1px solid #e2ddcc",
+  borderRadius: 12,
+  padding: "12px 14px",
+  marginBottom: 10,
+  boxShadow: "0 1px 3px rgba(74,70,54,0.05)",
+};
+
+const blockIndexStyle: CSSProperties = {
+  font: "600 0.75rem system-ui,sans-serif",
+  color: "#a39d85",
+  paddingTop: 5,
+  minWidth: 20,
+};
+
+const delBtnStyle: CSSProperties = {
+  border: "none",
+  background: "transparent",
+  color: "#c0ba9e",
+  fontSize: "1rem",
+  cursor: "pointer",
+  padding: "2px 4px",
+  lineHeight: 1,
+};
+
+const previewStyle: CSSProperties = {
+  marginTop: 8,
+  paddingTop: 8,
+  borderTop: "1px dashed #e2ddcc",
+  font: "0.95rem/1.7 system-ui,sans-serif",
+  color: "#5a5644",
+};
+
+const addBtnStyle: CSSProperties = {
+  font: "0.9rem system-ui,sans-serif",
+  border: "1px dashed #b8b298",
+  background: "transparent",
+  borderRadius: 12,
+  padding: "10px 16px",
+  cursor: "pointer",
+  color: "#7a755f",
+  width: "100%",
+};

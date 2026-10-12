@@ -96,3 +96,45 @@ export async function readKaoyanHistory({ subject, days = 7, limit = 100 } = {})
   all.sort((a, b) => String(b.generatedAt || "").localeCompare(String(a.generatedAt || "")));
   return { dir, questions: all.slice(0, limit) };
 }
+
+/* ---------- 草稿纸：每道题一张，<my_data>/kaoyan_quiz/drafts/<题目id>.json ---------- */
+
+const DRAFT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const VALID_SUBJECTS = new Set(["math", "english", "mechanical"]);
+
+async function draftPath(id) {
+  return path.join(await resolveStoreDir(), "drafts", `${id}.json`);
+}
+
+export async function readKaoyanDraft(id) {
+  if (!DRAFT_ID_RE.test(String(id || ""))) {
+    return { ok: false, reason: "草稿 id 不合法" };
+  }
+  try {
+    const text = await fs.promises.readFile(await draftPath(id), "utf8");
+    return { ok: true, draft: JSON.parse(text) };
+  } catch (err) {
+    if (err && err.code === "ENOENT") return { ok: true, draft: null };
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function writeKaoyanDraft(draft) {
+  const id = String(draft?.id || "");
+  if (!DRAFT_ID_RE.test(id)) return { ok: false, reason: "草稿 id 不合法" };
+  if (!Array.isArray(draft?.blocks)) return { ok: false, reason: "draft.blocks 必须是数组" };
+  const clean = {
+    id,
+    subject: VALID_SUBJECTS.has(draft.subject) ? draft.subject : null,
+    blocks: draft.blocks
+      .filter((b) => b && typeof b === "object")
+      .map((b, i) => ({ id: String(b.id ?? `b${i}`), text: String(b.text ?? "") }))
+      .filter((b) => DRAFT_ID_RE.test(b.id))
+      .slice(0, 500),
+    updatedAt: new Date().toISOString(),
+  };
+  const filePath = await draftPath(id);
+  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.promises.writeFile(filePath, `${JSON.stringify(clean, null, 2)}\n`, "utf8");
+  return { ok: true, updatedAt: clean.updatedAt };
+}

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import MathText from "./MathText";
+import KaoyanScratchPaper from "./KaoyanScratchPaper";
 
 type Choice = { key: string; text: string };
 type Question = {
+  /** 服务器缓存题 id（历史项自带；新生成的题取自 cache 响应） */
+  id?: string;
   stem: string;
   choices: Choice[] | null;
   answer: string;
@@ -29,6 +32,7 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [history, setHistory] = useState<HistoryItem[] | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(false);
   const SUBJECT_META: Record<KaoyanSubject, { accent: string; title: string }> = {
     math: { accent: "#2a7a5c", title: "考研数学一" },
     english: { accent: "#3a5a9a", title: "考研英语一" },
@@ -51,12 +55,13 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
         ok?: boolean;
         message?: string;
         question?: Question;
-        cache?: { error?: string };
+        cache?: { error?: string; id?: string };
       };
       if (!res.ok || !data.ok || !data.question) {
         throw new Error(data.message || "出题失败");
       }
-      setQuestion(data.question);
+      const qid = data.cache?.id || `local_${Date.now().toString(36)}`;
+      setQuestion({ ...data.question, id: qid });
       if (data.cache?.error) setError(`题目已生成，但缓存落盘失败：${data.cache.error}`);
       if (history != null) void loadHistory();
     } catch (e) {
@@ -140,6 +145,15 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
           style={btn(accent, false)}
         >
           {showAnalysis ? "收起解析" : "查看解析"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setDraftOpen(true)}
+          disabled={!question}
+          style={btn(accent, false)}
+          title="每道题一张草稿纸，内容自动保存到服务器"
+        >
+          草稿纸
         </button>
         <button
           type="button"
@@ -241,6 +255,15 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
             ))
           )}
         </div>
+      ) : null}
+      {draftOpen && question?.id ? (
+        <KaoyanScratchPaper
+          key={question.id}
+          questionId={question.id}
+          subject={subject}
+          stem={question.stem}
+          onClose={() => setDraftOpen(false)}
+        />
       ) : null}
     </div>
   );

@@ -6945,6 +6945,44 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && pathname === "/api/kaoyan/draft") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      const { readKaoyanDraft } = await import("./kaoyanQuizStore.mjs");
+      const result = await readKaoyanDraft(requestUrl.searchParams.get("id") || "");
+      if (!result.ok) {
+        json(res, 400, { ok: false, message: result.reason });
+        return;
+      }
+      json(res, 200, { ok: true, draft: result.draft ?? null });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "PUT" && pathname === "/api/kaoyan/draft") {
+    try {
+      const body = await readJsonBody(req);
+      const { writeKaoyanDraft } = await import("./kaoyanQuizStore.mjs");
+      const result = await writeKaoyanDraft(body);
+      if (!result.ok) {
+        json(res, 400, { ok: false, message: result.reason });
+        return;
+      }
+      json(res, 200, { ok: true, updatedAt: result.updatedAt });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
   if (req.method === "GET" && pathname === "/api/kaoyan/history") {
     try {
       const requestUrl = new URL(req.url || "", "http://127.0.0.1");
