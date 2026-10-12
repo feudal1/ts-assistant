@@ -55,7 +55,8 @@ export type RootTab =
   | "supervisorAgent"
   | "sketch"
   | "kaoyanMath"
-  | "kaoyanEnglish";
+  | "kaoyanEnglish"
+  | "kaoyanMechanical";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "chat",
@@ -113,6 +114,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "sketch",
   "kaoyanMath",
   "kaoyanEnglish",
+  "kaoyanMechanical",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
@@ -171,6 +173,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   sketch: "手绘",
   kaoyanMath: "考研数学一",
   kaoyanEnglish: "考研英语一",
+  kaoyanMechanical: "考研机械设计基础",
 };
 
 /** 主导航常用页：标签旁显示彩色 * */
@@ -270,6 +273,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "imageVector",
           "kaoyanMath",
           "kaoyanEnglish",
+          "kaoyanMechanical",
         ],
       },
       {

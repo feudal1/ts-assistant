@@ -9,14 +9,20 @@ type Question = {
   copyText: string;
 };
 
-export default function KaoyanQuizPage({ subject }: { subject: "math" | "english" }) {
+export type KaoyanSubject = "math" | "english" | "mechanical";
+
+export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) {
   const [question, setQuestion] = useState<Question | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
-  const accent = subject === "math" ? "#2a7a5c" : "#3a5a9a";
-  const title = subject === "math" ? "考研数学一" : "考研英语一";
+  const SUBJECT_META: Record<KaoyanSubject, { accent: string; title: string }> = {
+    math: { accent: "#2a7a5c", title: "考研数学一" },
+    english: { accent: "#3a5a9a", title: "考研英语一" },
+    mechanical: { accent: "#a05a2c", title: "考研机械设计基础" },
+  };
+  const { accent, title } = SUBJECT_META[subject];
 
   async function generate() {
     setBusy(true);

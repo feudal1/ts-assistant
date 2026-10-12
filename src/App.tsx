@@ -458,6 +458,8 @@ export default function App() {
       <KaoyanQuizPage subject="math" />
     ) : tab === "kaoyanEnglish" ? (
       <KaoyanQuizPage subject="english" />
+    ) : tab === "kaoyanMechanical" ? (
+      <KaoyanQuizPage subject="mechanical" />
     ) : null;
 
   if (detachedLayout) {
