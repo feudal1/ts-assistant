@@ -1,4 +1,4 @@
-import { useCallback, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import MathText from "./MathText";
 
 type Choice = { key: string; text: string };
@@ -83,6 +83,25 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
       setHistoryBusy(false);
     }
   }, [subject]);
+
+  // 进页面自动加载历史列表，不用手动点开
+  useEffect(() => {
+    setHistory([]);
+    void loadHistory();
+  }, [loadHistory]);
+
+  const historyGroups = useMemo(() => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const groups: { label: string; items: HistoryItem[] }[] = [];
+    for (const h of history ?? []) {
+      const label = h.date === today ? "今天" : h.date.slice(5).replace("-", "/");
+      const last = groups[groups.length - 1];
+      if (last && last.label === label) last.items.push(h);
+      else groups.push({ label, items: [h] });
+    }
+    return groups;
+  }, [history]);
 
   async function copyQuestion() {
     if (!question) return;
@@ -170,42 +189,56 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
       {history != null ? (
         <div style={{ marginTop: 20 }}>
           <div style={{ fontWeight: 650, marginBottom: 8, color: "#3c4658" }}>
-            最近缓存 {history.length} 题（点题名回看）
+            历史记录 · 近 30 天 {history.length} 题{historyBusy ? "（加载中…）" : "（点题回看）"}
           </div>
-          {history.length === 0 ? (
+          {history.length === 0 && !historyBusy ? (
             <p style={{ color: "#5c6b7a", fontSize: "0.85rem" }}>最近 30 天没有缓存题。</p>
           ) : (
-            <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>
-              {history.map((h) => (
-                <li key={h.id} style={{ marginBottom: 6 }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuestion(h);
-                      setShowAnalysis(false);
-                      setCopied(false);
-                    }}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      font: "0.85rem/1.5 system-ui,sans-serif",
-                      color: "#2f3a4a",
-                      background: "#fff",
-                      border: "1px solid #d5ddd8",
-                      borderRadius: 8,
-                      padding: "8px 10px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <span style={{ color: "#8a94a4", flexShrink: 0, marginRight: 8 }}>
-                      {historyTime(h.generatedAt)}
-                    </span>
-                    {h.stem.replace(/\\[()\[\]]|\$+/g, " ").replace(/\s+/g, " ").slice(0, 60)}
-                    {h.stem.length > 60 ? "…" : ""}
-                  </button>
-                </li>
-              ))}
-            </ol>
+            historyGroups.map((g) => (
+              <div key={g.label} style={{ marginBottom: 10 }}>
+                <div
+                  style={{
+                    font: "600 0.75rem/1 system-ui,sans-serif",
+                    color: "#8a94a4",
+                    margin: "8px 0 6px",
+                    letterSpacing: "0.04em",
+                  }}
+                >
+                  {g.label}
+                </div>
+                <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>
+                  {g.items.map((h) => (
+                    <li key={h.id} style={{ marginBottom: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuestion(h);
+                          setShowAnalysis(false);
+                          setCopied(false);
+                        }}
+                        style={{
+                          width: "100%",
+                          textAlign: "left",
+                          font: "0.85rem/1.5 system-ui,sans-serif",
+                          color: "#2f3a4a",
+                          background: "#fff",
+                          border: "1px solid #d5ddd8",
+                          borderRadius: 8,
+                          padding: "8px 10px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <span style={{ color: "#8a94a4", marginRight: 8 }}>
+                          {historyTime(h.generatedAt)}
+                        </span>
+                        {cleanSnippet(h.stem).slice(0, 60)}
+                        {cleanSnippet(h.stem).length > 60 ? "…" : ""}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ))
           )}
         </div>
       ) : null}
@@ -213,14 +246,25 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
   );
 }
 
+/** 列表摘要用：剥掉 LaTeX 定界符、环境名和命令，留纯文本 */
+function cleanSnippet(s: string): string {
+  return String(s ?? "")
+    .replace(/\\begin\{[^}]*\}|\\end\{[^}]*\}/g, " ")
+    .replace(/\\\\/g, " ")
+    .replace(/\\\[|\\\]|\$\$?/g, " ")
+    .replace(/\\[a-zA-Z]+\*?/g, " ")
+    .replace(/\\[(),]/g, " ")
+    .replace(/[{}&^_]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function historyTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${m}-${day} ${hh}:${mm}`;
+  return `${hh}:${mm}`;
 }
 
 function btn(accent: string, primary: boolean): CSSProperties {
