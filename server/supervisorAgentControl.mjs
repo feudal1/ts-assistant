@@ -429,34 +429,78 @@ async function scheduleContext(date) {
   }
 }
 
-/** 调 OpenAI chat/completions 兼容接口让视觉模型看图分析（单个候选渠道） */
+/** 调 OpenAI chat/completions 兼容接口让视觉模型看图分析（单个候选渠道）；
+ * baseUrl 含 /api/anthropic（GLM Coding Plan 套餐端点）时走 Anthropic messages 协议。 */
 async function analyzeWithOneCandidate(cand, imagePath, ctx) {
   const b64 = readFileSync(imagePath).toString("base64");
+  const systemText =
+    "你是用户电脑上的桌面监督代理。用户会定时发来自己电脑的全屏截图，" +
+    "你要客观说明用户此刻在干什么。只描述与判断有关的信息，不要泄露截图里的敏感内容原文（如密码、聊天隐私）。";
+  const userText =
+    `${ctx.timeLine}。\n` +
+    (ctx.scheduleText ? `用户今天的日程安排：\n${ctx.scheduleText}\n\n` : "") +
+    "这是用户电脑当前的全屏截图。请用中文 2~4 句分析：1) 正在用什么应用/网页/文档，大致在做什么事；" +
+    "2) 这属于 工作/学习、创作、娱乐摸鱼还是离开状态；3) 一句话建议（有日程就对照：此刻日程上有正事却在娱乐摸鱼，" +
+    "就点名该做的那项提醒回去；没有日程或已过点就给正常建议）。" +
+    "如果截图全黑或锁屏，直接说明「屏幕未解锁/无内容」。";
+
+  if (/\/api\/anthropic/.test(cand.baseUrl)) {
+    const url = cand.baseUrl.replace(/\/+$/, "") + "/v1/messages";
+    const doFetch = (withNoThinking) =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": cand.apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model: cand.model,
+          max_tokens: 800,
+          system: systemText,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: userText },
+                { type: "image", source: { type: "base64", media_type: "image/jpeg", data: b64 } },
+              ],
+            },
+          ],
+          ...(withNoThinking ? { thinking: { type: "disabled" } } : {}),
+        }),
+        signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
+      });
+    let res = await doFetch(true);
+    if (!res.ok && res.status === 400) {
+      const retry = await doFetch(false);
+      if (retry.ok) res = retry;
+    }
+    const raw = await res.text();
+    if (!res.ok) throw new Error(`API ${res.status}：${raw.slice(0, 300)}`);
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new Error(`API 返回非 JSON：${raw.slice(0, 300)}`);
+    }
+    const text = (data?.content ?? [])
+      .map((b) => (b?.type === "text" || typeof b?.text === "string" ? b?.text ?? "" : ""))
+      .join("")
+      .trim();
+    if (!text) throw new Error(`API 未返回分析内容：${raw.slice(0, 300)}`);
+    return text;
+  }
+
   const body = {
     model: cand.model,
     max_tokens: 800,
     messages: [
-      {
-        role: "system",
-        content:
-          "你是用户电脑上的桌面监督代理。用户会定时发来自己电脑的全屏截图，" +
-          "你要客观说明用户此刻在干什么。只描述与判断有关的信息，不要泄露截图里的敏感内容原文（如密码、聊天隐私）。",
-      },
+      { role: "system", content: systemText },
       {
         role: "user",
         content: [
-          {
-            type: "text",
-            text:
-              `${ctx.timeLine}。\n` +
-              (ctx.scheduleText
-                ? `用户今天的日程安排：\n${ctx.scheduleText}\n\n`
-                : "") +
-              "这是用户电脑当前的全屏截图。请用中文 2~4 句分析：1) 正在用什么应用/网页/文档，大致在做什么事；" +
-              "2) 这属于 工作/学习、创作、娱乐摸鱼还是离开状态；3) 一句话建议（有日程就对照：此刻日程上有正事却在娱乐摸鱼，" +
-              "就点名该做的那项提醒回去；没有日程或已过点就给正常建议）。" +
-              "如果截图全黑或锁屏，直接说明「屏幕未解锁/无内容」。",
-          },
+          { type: "text", text: userText },
           { type: "image_url", image_url: { url: `data:image/jpeg;base64,${b64}` } },
         ],
       },

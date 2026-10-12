@@ -29,14 +29,24 @@ function normalizeBaseUrl(raw) {
 }
 
 function loadRabbit() {
-  if (process.env.KAOYAN_BASE_URL && process.env.KAOYAN_API_KEY) {
+  // KAOYAN_CHAT_URL 直接给完整端点（GLM 套餐官方路径 /api/paas/v4/chat/completions
+  // 不带 /v1，与默认拼法 ${baseUrl}/v1/chat/completions 不同，无法用 BASE_URL 表达）
+  if ((process.env.KAOYAN_CHAT_URL || process.env.KAOYAN_BASE_URL) && process.env.KAOYAN_API_KEY) {
     return {
-      baseUrl: normalizeBaseUrl(process.env.KAOYAN_BASE_URL),
+      baseUrl: process.env.KAOYAN_BASE_URL ? normalizeBaseUrl(process.env.KAOYAN_BASE_URL) : "",
+      chatUrl: process.env.KAOYAN_CHAT_URL || "",
       apiKey: process.env.KAOYAN_API_KEY,
     };
   }
   const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
-  const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+  let cfg;
+  try {
+    cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+  } catch {
+    throw new Error(
+      "读不到出题模型配置：~/.zcode/v2/provider_config.json 不存在。请在 ts-assistant/.env.local 配 KAOYAN_CHAT_URL + KAOYAN_API_KEY（如 GLM 套餐直连）",
+    );
+  }
   const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
   const rab =
     rules.find((r) => r?.providerName === "rab") ??
@@ -46,13 +56,81 @@ function loadRabbit() {
   }
   return {
     baseUrl: normalizeBaseUrl(rab.config.api.baseUrl),
+    chatUrl: "",
     apiKey: String(rab.config.access.apiKey),
   };
 }
 
+/** GLM Coding Plan 套餐额度挂在 Anthropic 协议端点（/api/anthropic），
+ * OpenAI 端点 /api/paas/v4 走按量余额（报 1113）。按 URL 自动选协议。 */
+function isAnthropicEndpoint(url) {
+  return /\/api\/anthropic/.test(url) || /\/v1\/messages\/?$/.test(url);
+}
+
+/** Anthropic messages 协议调用：system 提独立字段，回复在 content[] 的 text 块；
+ * thinking:{type:'disabled'} 关闭思考省 token，网关不认时去掉重试一次。 */
+async function chatOnceAnthropic({ url, apiKey, model, system, user }) {
+  const doFetch = (withNoThinking) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 4000,
+        system,
+        messages: [{ role: "user", content: user }],
+        ...(withNoThinking ? { thinking: { type: "disabled" } } : {}),
+      }),
+    });
+  let res = await doFetch(true);
+  if (!res.ok && res.status === 400) {
+    const retry = await doFetch(false);
+    if (retry.ok) res = retry;
+  }
+  if (!res.ok) throw new Error(`出题接口 ${model} ${res.status}：${(await res.text()).slice(0, 200)}`);
+  const ct = res.headers.get("content-type") || "";
+  let content = "";
+  if (ct.includes("event-stream")) {
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        const p = line.trim();
+        if (!p.startsWith("data:")) continue;
+        try {
+          const ev = JSON.parse(p.slice(5).trim());
+          if (ev?.type === "content_block_delta" && ev?.delta?.text) content += ev.delta.text;
+        } catch {}
+      }
+    }
+  } else {
+    const data = JSON.parse(await res.text());
+    content = (data?.content ?? [])
+      .filter((b) => b?.type === "text" || typeof b?.text === "string")
+      .map((b) => b?.text ?? "")
+      .join("");
+  }
+  if (!String(content).trim()) throw new Error(`${model} 返回为空`);
+  return content;
+}
+
 /** 部分模型（如 gpt-5.6-luna）网关强制 SSE 流式返回，这里统一收口成完整文本 */
-async function chatOnce({ baseUrl, apiKey, model, system, user }) {
-  const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user }) {
+  const url = chatUrl || `${baseUrl}/v1/chat/completions`;
+  if (isAnthropicEndpoint(url)) {
+    return chatOnceAnthropic({ url, apiKey, model, system, user });
+  }
+  const res = await fetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -101,12 +179,12 @@ async function chatOnce({ baseUrl, apiKey, model, system, user }) {
 
 /** 按可用性逐个模型降级调用，返回 { content, model } */
 async function chatWithFallback({ system, user }) {
-  const { baseUrl, apiKey } = loadRabbit();
+  const { baseUrl, chatUrl, apiKey } = loadRabbit();
   const models = process.env.KAOYAN_MODEL ? [process.env.KAOYAN_MODEL] : MODELS;
   let lastErr = null;
   for (const model of models) {
     try {
-      return { content: await chatOnce({ baseUrl, apiKey, model, system, user }), model };
+      return { content: await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user }), model };
     } catch (e) {
       lastErr = e;
     }
