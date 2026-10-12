@@ -6,6 +6,7 @@ import {
   type CSSProperties,
 } from "react";
 import MathText from "./MathText";
+import KaoyanInkCanvas, { type InkStroke } from "./KaoyanInkCanvas";
 
 export type DraftBlock = { id: string; text: string };
 
@@ -21,7 +22,8 @@ function newBlockId(): string {
 
 /**
  * 考研习题的草稿纸：每道题一张（按题目 id 存服务器 my_data/kaoyan_quiz/drafts/，
- * localStorage 同步留底），内容是一列可无限往下续的文本块，支持 LaTeX 预览。
+ * localStorage 同步留底）。手写模式为压感笔迹画布（框选/移动/复制/橡皮/撤销），
+ * 文本模式为可无限往下续的文本块（支持 LaTeX 预览），两种内容都随草稿保存。
  */
 export default function KaoyanScratchPaper({
   questionId,
@@ -35,6 +37,8 @@ export default function KaoyanScratchPaper({
   onClose: () => void;
 }) {
   const [blocks, setBlocks] = useState<DraftBlock[]>([]);
+  const [strokes, setStrokes] = useState<InkStroke[]>([]);
+  const [mode, setMode] = useState<"ink" | "text">("ink");
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
   const [previewOn, setPreviewOn] = useState(true);
   const [showStem, setShowStem] = useState(true);
@@ -49,34 +53,50 @@ export default function KaoyanScratchPaper({
   useEffect(() => {
     let alive = true;
     void (async () => {
-      let loaded: DraftBlock[] | null = null;
+      let loaded: { blocks?: DraftBlock[]; strokes?: InkStroke[] } | null = null;
       try {
         const res = await fetch(`/api/kaoyan/draft?id=${encodeURIComponent(questionId)}`);
-        const data = (await res.json()) as { ok?: boolean; draft?: { blocks?: DraftBlock[] } | null };
-        if (res.ok && data.ok && data.draft?.blocks?.length) loaded = data.draft.blocks;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          draft?: { blocks?: DraftBlock[]; strokes?: InkStroke[] } | null;
+        };
+        if (res.ok && data.ok && data.draft) loaded = data.draft;
       } catch {
         // 服务器不可达时走本地兜底
       }
       if (!alive) return;
-      if (!loaded) {
+      if (!loaded || (!loaded.blocks?.length && !loaded.strokes?.length)) {
         try {
           const raw = window.localStorage.getItem(localKey(questionId));
-          const parsed = raw ? (JSON.parse(raw) as DraftBlock[]) : null;
-          if (parsed?.length) loaded = parsed;
+          const parsed = raw ? (JSON.parse(raw) as { blocks?: DraftBlock[]; strokes?: InkStroke[] }) : null;
+          if (parsed && (parsed.blocks?.length || parsed.strokes?.length)) {
+            loaded = { blocks: parsed.blocks, strokes: parsed.strokes };
+          }
         } catch {
           // 本地也没有就开新纸
         }
       }
-      const initial = loaded?.length
-        ? loaded
+      const initBlocks = loaded?.blocks?.length
+        ? loaded.blocks
             .filter((b) => b && typeof b.text === "string")
             .map((b, i) => ({ id: String(b.id || `b${i}`), text: String(b.text ?? "") }))
         : [{ id: newBlockId(), text: "" }];
-      if (initial[initial.length - 1].text.trim() !== "") {
-        initial.push({ id: newBlockId(), text: "" });
+      if (initBlocks[initBlocks.length - 1].text.trim() !== "") {
+        initBlocks.push({ id: newBlockId(), text: "" });
       }
-      setBlocks(initial);
-      lastSaved.current = JSON.stringify(initial);
+      const initStrokes = (loaded?.strokes ?? [])
+        .filter((s) => s && Array.isArray(s.pts))
+        .map((s, i) => ({
+          id: String(s.id || `s${i}`),
+          w: Number(s.w) > 0 ? Number(s.w) : 2.5,
+          pts: s.pts
+            .filter((p) => Array.isArray(p) && Number.isFinite(Number(p?.[0])) && Number.isFinite(Number(p?.[1])))
+            .map((p) => [Math.round(Number(p[0])), Math.round(Number(p[1]))]),
+        }))
+        .filter((s) => s.pts.length > 1);
+      setBlocks(initBlocks);
+      setStrokes(initStrokes);
+      lastSaved.current = JSON.stringify({ blocks: initBlocks, strokes: initStrokes });
       setSaveState("saved");
     })();
     return () => {
@@ -94,12 +114,12 @@ export default function KaoyanScratchPaper({
   }, [onClose]);
 
   const scheduleSave = useCallback(
-    (next: DraftBlock[]) => {
+    (nextBlocks: DraftBlock[], nextStrokes: InkStroke[]) => {
       if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
       setSaveState("saving");
       saveTimer.current = window.setTimeout(() => {
         void (async () => {
-          const payload = JSON.stringify(next);
+          const payload = JSON.stringify({ blocks: nextBlocks, strokes: nextStrokes });
           if (payload === lastSaved.current) {
             setSaveState("saved");
             return;
@@ -109,7 +129,7 @@ export default function KaoyanScratchPaper({
             const res = await fetch("/api/kaoyan/draft", {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ id: questionId, subject, blocks: next }),
+              body: JSON.stringify({ id: questionId, subject, blocks: nextBlocks, strokes: nextStrokes }),
             });
             const data = (await res.json()) as { ok?: boolean; message?: string };
             if (!res.ok || !data.ok) throw new Error(data.message || "保存失败");
@@ -140,30 +160,44 @@ export default function KaoyanScratchPaper({
       next = [...next, { id: newBlockId(), text: "" }];
     }
     setBlocks(next);
-    scheduleSave(next);
+    scheduleSave(next, strokes);
   }
 
   function deleteBlock(id: string) {
     let next = blocks.filter((b) => b.id !== id);
     if (!next.length) next = [{ id: newBlockId(), text: "" }];
     setBlocks(next);
-    scheduleSave(next);
+    scheduleSave(next, strokes);
   }
 
   function appendBlock() {
     const next = [...blocks, { id: newBlockId(), text: "" }];
     setBlocks(next);
-    scheduleSave(next);
+    scheduleSave(next, strokes);
   }
 
-  const hasDraft = blocks.some((b) => b.text.trim());
+  function handleInkChange(next: InkStroke[]) {
+    setStrokes(next);
+    scheduleSave(blocks, next);
+  }
+
+  const hasTextDraft = blocks.some((b) => b.text.trim());
 
   async function checkWork() {
     const draft = blocks
       .filter((b) => b.text.trim())
       .map((b) => b.text.trim())
       .join("\n\n");
-    if (!draft || checking) return;
+    if (checking) return;
+    if (!draft) {
+      setReview(null);
+      setReviewError(
+        strokes.length
+          ? "手写草稿暂不能发给 AI 批改（只认文本块内容）。请在「文本」模式下打字，或把手写内容整理成文本块。"
+          : "草稿是空的，写一点再让 AI 检查吧。",
+      );
+      return;
+    }
     setChecking(true);
     setReview(null);
     setReviewError("");
@@ -209,18 +243,28 @@ export default function KaoyanScratchPaper({
           {saveState === "error" ? "⚠ " : ""}
           {saveLabel}
         </span>
+        <button
+          type="button"
+          onClick={() => setMode((m) => (m === "ink" ? "text" : "ink"))}
+          style={toolBtn}
+          title="手写（笔迹画布）与文本（可打字块）切换，两种内容都保留"
+        >
+          {mode === "ink" ? "切到文本" : "切到手写"}
+        </button>
         <button type="button" onClick={() => setShowStem((v) => !v)} style={toolBtn}>
           {showStem ? "收起题目" : "看题目"}
         </button>
-        <button type="button" onClick={() => setPreviewOn((v) => !v)} style={toolBtn}>
-          {previewOn ? "关闭公式预览" : "开启公式预览"}
-        </button>
+        {mode === "text" ? (
+          <button type="button" onClick={() => setPreviewOn((v) => !v)} style={toolBtn}>
+            {previewOn ? "关闭公式预览" : "开启公式预览"}
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => void checkWork()}
-          disabled={checking || !hasDraft}
+          disabled={checking || !hasTextDraft}
           style={checkBtn}
-          title="把题目、参考答案和草稿发给 AI 批改"
+          title="把题目、参考答案和文本草稿发给 AI 批改"
         >
           {checking ? "AI 批改中…" : "AI 检查作业"}
         </button>
@@ -264,30 +308,36 @@ export default function KaoyanScratchPaper({
               )}
             </div>
           ) : null}
-          {blocks.map((b, i) => (
-            <div key={b.id} style={blockCardStyle}>
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-                <span style={blockIndexStyle}>{i + 1}</span>
-                <AutoTextarea value={b.text} onChange={(t) => updateBlock(b.id, t)} />
-                <button
-                  type="button"
-                  onClick={() => deleteBlock(b.id)}
-                  title="删除这一块"
-                  style={delBtnStyle}
-                >
-                  ×
-                </button>
-              </div>
-              {previewOn && b.text.trim() ? (
-                <div style={previewStyle}>
-                  <MathText text={b.text} />
+          {mode === "ink" ? (
+            <KaoyanInkCanvas strokes={strokes} onChange={handleInkChange} />
+          ) : (
+            <>
+              {blocks.map((b, i) => (
+                <div key={b.id} style={blockCardStyle}>
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                    <span style={blockIndexStyle}>{i + 1}</span>
+                    <AutoTextarea value={b.text} onChange={(t) => updateBlock(b.id, t)} />
+                    <button
+                      type="button"
+                      onClick={() => deleteBlock(b.id)}
+                      title="删除这一块"
+                      style={delBtnStyle}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  {previewOn && b.text.trim() ? (
+                    <div style={previewStyle}>
+                      <MathText text={b.text} />
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-            </div>
-          ))}
-          <button type="button" onClick={appendBlock} style={addBtnStyle}>
-            ＋ 往下加一块
-          </button>
+              ))}
+              <button type="button" onClick={appendBlock} style={addBtnStyle}>
+                ＋ 往下加一块
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -348,6 +398,7 @@ const headerStyle: CSSProperties = {
   background: "#fff",
   borderBottom: "1px solid #e2ddcc",
   flexShrink: 0,
+  flexWrap: "wrap",
 };
 
 const toolBtn: CSSProperties = {
@@ -368,15 +419,6 @@ const checkBtn: CSSProperties = {
   fontWeight: 600,
 };
 
-const reviewCardStyle: CSSProperties = {
-  background: "#f2f8f4",
-  border: "1px solid #cfe4d6",
-  borderRadius: 12,
-  padding: "14px 16px",
-  marginBottom: 12,
-  boxShadow: "0 1px 3px rgba(31,92,58,0.08)",
-};
-
 const stemBoxStyle: CSSProperties = {
   maxWidth: 792,
   margin: "10px auto 0",
@@ -389,6 +431,15 @@ const stemBoxStyle: CSSProperties = {
   maxHeight: 220,
   overflowY: "auto",
   flexShrink: 0,
+};
+
+const reviewCardStyle: CSSProperties = {
+  background: "#f2f8f4",
+  border: "1px solid #cfe4d6",
+  borderRadius: 12,
+  padding: "14px 16px",
+  marginBottom: 12,
+  boxShadow: "0 1px 3px rgba(31,92,58,0.08)",
 };
 
 const blockCardStyle: CSSProperties = {

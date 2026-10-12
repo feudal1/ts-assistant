@@ -131,6 +131,20 @@ export async function writeKaoyanDraft(draft) {
       .map((b, i) => ({ id: String(b.id ?? `b${i}`), text: String(b.text ?? "") }))
       .filter((b) => DRAFT_ID_RE.test(b.id))
       .slice(0, 500),
+    strokes: Array.isArray(draft.strokes)
+      ? draft.strokes
+          .filter((s) => s && Array.isArray(s.pts))
+          .map((s, i) => ({
+            id: String(s.id ?? `s${i}`),
+            w: Number(s.w) > 0 ? Math.min(12, Number(s.w)) : 2.5,
+            pts: s.pts
+              .filter((p) => Array.isArray(p) && Number.isFinite(Number(p?.[0])) && Number.isFinite(Number(p?.[1])))
+              .slice(0, 4000)
+              .map((p) => [Math.round(Number(p[0])), Math.round(Number(p[1]))]),
+          }))
+          .filter((s) => s.pts.length > 1)
+          .slice(0, 2000)
+      : [],
     updatedAt: new Date().toISOString(),
   };
   const filePath = await draftPath(id);
