@@ -6945,6 +6945,27 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && pathname === "/api/kaoyan/check") {
+    try {
+      const body = await readJsonBody(req);
+      const { checkKaoyanWork } = await import("./kaoyanQuiz.mjs");
+      const result = await checkKaoyanWork({
+        subject: body?.subject,
+        stem: body?.stem,
+        answer: body?.answer,
+        analysis: body?.analysis,
+        draft: body?.draft,
+      });
+      json(res, 200, { ok: true, model: result.model, review: result.review });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
   if (req.method === "GET" && pathname === "/api/kaoyan/draft") {
     try {
       const requestUrl = new URL(req.url || "", "http://127.0.0.1");

@@ -261,7 +261,7 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
           key={question.id}
           questionId={question.id}
           subject={subject}
-          stem={question.stem}
+          question={question}
           onClose={() => setDraftOpen(false)}
         />
       ) : null}

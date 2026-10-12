@@ -51,7 +51,7 @@ function loadRabbit() {
 }
 
 /** 部分模型（如 gpt-5.6-luna）网关强制 SSE 流式返回，这里统一收口成完整文本 */
-async function chatOnce({ baseUrl, apiKey, model, kind }) {
+async function chatOnce({ baseUrl, apiKey, model, system, user }) {
   const res = await fetch(`${baseUrl}/v1/chat/completions`, {
     method: "POST",
     headers: {
@@ -61,8 +61,8 @@ async function chatOnce({ baseUrl, apiKey, model, kind }) {
     body: JSON.stringify({
       model,
       messages: [
-        { role: "system", content: PROMPTS[kind] },
-        { role: "user", content: "请出一道新题。只返回 JSON。" },
+        { role: "system", content: system },
+        { role: "user", content: user },
       ],
       temperature: 0.8,
       max_tokens: 4000,
@@ -99,6 +99,21 @@ async function chatOnce({ baseUrl, apiKey, model, kind }) {
   return content;
 }
 
+/** 按可用性逐个模型降级调用，返回 { content, model } */
+async function chatWithFallback({ system, user }) {
+  const { baseUrl, apiKey } = loadRabbit();
+  const models = process.env.KAOYAN_MODEL ? [process.env.KAOYAN_MODEL] : MODELS;
+  let lastErr = null;
+  for (const model of models) {
+    try {
+      return { content: await chatOnce({ baseUrl, apiKey, model, system, user }), model };
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("没有可用出题模型");
+}
+
 function parseLoose(s) {
   try {
     return JSON.parse(s);
@@ -121,23 +136,10 @@ function extractJson(text) {
 
 export async function generateKaoyanQuestion(subject) {
   const kind = subject === "english" || subject === "mechanical" ? subject : "math";
-  const { baseUrl, apiKey } = loadRabbit();
-  const models = process.env.KAOYAN_MODEL ? [process.env.KAOYAN_MODEL] : MODELS;
-  let content = null;
-  let usedModel = null;
-  let lastErr = null;
-  for (const model of models) {
-    try {
-      content = await chatOnce({ baseUrl, apiKey, model, kind });
-      usedModel = model;
-      break;
-    } catch (e) {
-      lastErr = e;
-    }
-  }
-  if (content == null) {
-    throw lastErr instanceof Error ? lastErr : new Error("没有可用出题模型");
-  }
+  const { content, model: usedModel } = await chatWithFallback({
+    system: PROMPTS[kind],
+    user: "请出一道新题。只返回 JSON。",
+  });
   const q = extractJson(content);
   const stem = String(q.stem || "").trim();
   if (!stem) throw new Error("缺少题干");
@@ -160,4 +162,27 @@ export async function generateKaoyanQuestion(subject) {
     if (choices) copyText += "\n" + choices.map((c) => `${c.key}. ${c.text}`).join("\n");
   }
   return { subject: kind, model: usedModel, stem, choices, answer, analysis, copyText };
+}
+
+/* ---------- AI 检查作业：批改学生草稿 ---------- */
+
+const CHECK_SUBJECT = { math: "考研数学一", english: "考研英语一", mechanical: "考研机械设计基础" };
+
+export async function checkKaoyanWork({ subject, stem, answer, analysis, draft }) {
+  const kind = subject === "english" || subject === "mechanical" ? subject : "math";
+  const stemText = String(stem || "").trim();
+  if (!stemText) throw new Error("缺少题干");
+  const draftText = String(draft || "").trim();
+  if (!draftText) throw new Error("草稿是空的");
+  const system =
+    `你是${CHECK_SUBJECT[kind]}辅导老师，负责批改学生的解题草稿。学生草稿可能不完整、分块记录，公式可能用 LaTeX 记。批改要求：` +
+    "1) 逐步核对草稿里的每一步：对的简要确认，错的指出具体错在哪一步、为什么错；" +
+    "2) 草稿没写完或思路断了的部分，补出正确解法要点；" +
+    "3) 最后给总分（满分 10 分）和一句话总结。" +
+    "输出简体中文，数学公式一律用 \\(...\\) 定界，条理用短段落和编号，不要客套。";
+  const user =
+    `【题目】\n${stemText}\n\n【参考答案】\n${String(answer || "").trim() || "（无）"}\n` +
+    `${String(analysis || "").trim()}\n\n【学生草稿】\n${draftText}\n\n请批改。`;
+  const { content, model } = await chatWithFallback({ system, user });
+  return { subject: kind, model, review: String(content).trim() };
 }

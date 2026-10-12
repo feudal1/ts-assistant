@@ -26,18 +26,22 @@ function newBlockId(): string {
 export default function KaoyanScratchPaper({
   questionId,
   subject,
-  stem,
+  question,
   onClose,
 }: {
   questionId: string;
   subject: string;
-  stem: string;
+  question: { stem: string; answer: string; analysis: string };
   onClose: () => void;
 }) {
   const [blocks, setBlocks] = useState<DraftBlock[]>([]);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
   const [previewOn, setPreviewOn] = useState(true);
   const [showStem, setShowStem] = useState(true);
+  const [checking, setChecking] = useState(false);
+  const [review, setReview] = useState<string | null>(null);
+  const [reviewModel, setReviewModel] = useState("");
+  const [reviewError, setReviewError] = useState("");
   const saveTimer = useRef<number | null>(null);
   const lastSaved = useRef<string>("");
 
@@ -152,6 +156,42 @@ export default function KaoyanScratchPaper({
     scheduleSave(next);
   }
 
+  const hasDraft = blocks.some((b) => b.text.trim());
+
+  async function checkWork() {
+    const draft = blocks
+      .filter((b) => b.text.trim())
+      .map((b) => b.text.trim())
+      .join("\n\n");
+    if (!draft || checking) return;
+    setChecking(true);
+    setReview(null);
+    setReviewError("");
+    try {
+      const res = await fetch("/api/kaoyan/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject,
+          stem: question.stem,
+          answer: question.answer,
+          analysis: question.analysis,
+          draft,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string; review?: string; model?: string };
+      if (!res.ok || !data.ok || !data.review) {
+        throw new Error(data.message || "批改失败");
+      }
+      setReview(data.review);
+      setReviewModel(data.model || "");
+    } catch (e) {
+      setReviewError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setChecking(false);
+    }
+  }
+
   const saveLabel =
     saveState === "loading"
       ? "读取中…"
@@ -175,6 +215,15 @@ export default function KaoyanScratchPaper({
         <button type="button" onClick={() => setPreviewOn((v) => !v)} style={toolBtn}>
           {previewOn ? "关闭公式预览" : "开启公式预览"}
         </button>
+        <button
+          type="button"
+          onClick={() => void checkWork()}
+          disabled={checking || !hasDraft}
+          style={checkBtn}
+          title="把题目、参考答案和草稿发给 AI 批改"
+        >
+          {checking ? "AI 批改中…" : "AI 检查作业"}
+        </button>
         <span style={{ flex: 1 }} />
         <button type="button" onClick={onClose} style={toolBtn}>
           关闭（Esc）
@@ -182,11 +231,39 @@ export default function KaoyanScratchPaper({
       </div>
       {showStem ? (
         <div style={stemBoxStyle}>
-          <MathText text={stem} />
+          <MathText text={question.stem} />
         </div>
       ) : null}
       <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px 48px" }}>
         <div style={{ maxWidth: 760, margin: "0 auto" }}>
+          {review || reviewError ? (
+            <div style={reviewCardStyle}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                <span style={{ fontWeight: 650, fontSize: "0.9rem", color: "#1f5c3a" }}>
+                  AI 批改{reviewModel ? `（${reviewModel}）` : ""}
+                </span>
+                <span style={{ flex: 1 }} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReview(null);
+                    setReviewError("");
+                  }}
+                  style={delBtnStyle}
+                  title="关掉批改结果"
+                >
+                  ×
+                </button>
+              </div>
+              {reviewError ? (
+                <div style={{ color: "#9b2c2c" }}>{reviewError}</div>
+              ) : (
+                <div style={{ whiteSpace: "pre-wrap", font: "0.92rem/1.75 system-ui,sans-serif", color: "#33413a" }}>
+                  <MathText text={review || ""} />
+                </div>
+              )}
+            </div>
+          ) : null}
           {blocks.map((b, i) => (
             <div key={b.id} style={blockCardStyle}>
               <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
@@ -281,6 +358,23 @@ const toolBtn: CSSProperties = {
   padding: "5px 10px",
   cursor: "pointer",
   color: "#4a4636",
+};
+
+const checkBtn: CSSProperties = {
+  ...toolBtn,
+  background: "#1f5c3a",
+  borderColor: "#1f5c3a",
+  color: "#fff",
+  fontWeight: 600,
+};
+
+const reviewCardStyle: CSSProperties = {
+  background: "#f2f8f4",
+  border: "1px solid #cfe4d6",
+  borderRadius: 12,
+  padding: "14px 16px",
+  marginBottom: 12,
+  boxShadow: "0 1px 3px rgba(31,92,58,0.08)",
 };
 
 const stemBoxStyle: CSSProperties = {
