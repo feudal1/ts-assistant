@@ -6923,7 +6923,8 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST" && pathname === "/api/kaoyan/generate") {
     try {
       const body = await readJsonBody(req);
-      const subject = body?.subject === "english" ? "english" : "math";
+      const subject =
+        body?.subject === "english" || body?.subject === "mechanical" ? body.subject : "math";
       const { generateKaoyanQuestion } = await import("./kaoyanQuiz.mjs");
       const question = await generateKaoyanQuestion(subject);
       json(res, 200, { ok: true, question });
