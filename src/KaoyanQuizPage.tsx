@@ -1,4 +1,5 @@
 import { useCallback, useState, type CSSProperties } from "react";
+import MathText from "./MathText";
 
 type Choice = { key: string; text: string };
 type Question = {
@@ -142,20 +143,26 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
         <p style={{ color: "#5c6b7a", textAlign: "center", padding: "36px 0" }}>点击「生成一题」开始。</p>
       ) : (
         <div style={{ background: "#fff", border: "1px solid #d5ddd8", borderRadius: 14, padding: "20px 18px" }}>
-          <div style={{ whiteSpace: "pre-wrap" }}>{question.stem}</div>
+          <div style={{ whiteSpace: "pre-wrap" }}>
+            <MathText text={question.stem} />
+          </div>
           {question.choices ? (
             <ol style={{ listStyle: "none", padding: 0, margin: "14px 0 0" }}>
               {question.choices.map((c) => (
                 <li key={c.key} style={{ marginBottom: 8 }}>
-                  {c.key}. {c.text}
+                  {c.key}. <MathText text={c.text} />
                 </li>
               ))}
             </ol>
           ) : null}
           {showAnalysis ? (
             <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid #e4ebe6" }}>
-              <div style={{ fontWeight: 650, marginBottom: 6 }}>答案 {question.answer}</div>
-              <div style={{ whiteSpace: "pre-wrap" }}>{question.analysis}</div>
+              <div style={{ fontWeight: 650, marginBottom: 6 }}>
+                答案 <MathText text={question.answer} />
+              </div>
+              <div style={{ whiteSpace: "pre-wrap" }}>
+                <MathText text={question.analysis} />
+              </div>
             </div>
           ) : null}
         </div>
@@ -193,7 +200,7 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
                     <span style={{ color: "#8a94a4", flexShrink: 0, marginRight: 8 }}>
                       {historyTime(h.generatedAt)}
                     </span>
-                    {h.stem.replace(/\s+/g, " ").slice(0, 60)}
+                    {h.stem.replace(/\\[()\[\]]|\$+/g, " ").replace(/\s+/g, " ").slice(0, 60)}
                     {h.stem.length > 60 ? "…" : ""}
                   </button>
                 </li>
