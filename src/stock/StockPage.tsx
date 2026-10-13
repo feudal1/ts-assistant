@@ -625,7 +625,7 @@ export default function StockPage() {
       <section className="stock-pick" aria-label="挑股筛选">
         <div className="stock-pick-head">
           <h3>挑股筛选</h3>
-          <span className="stock-pick-note">年报/季报盈利 + 大银行近期增持（东方财富）；金叉看 KDJ，不用均线</span>
+          <span className="stock-pick-note">年报/季报盈利 + 大银行（内地+香港）近期增持（东方财富）；金叉看 KDJ，不用均线</span>
         </div>
         {!selectedCode ? (
           <p className="stock-pick-empty">添加股票后显示筛选结果。</p>
@@ -836,7 +836,7 @@ export default function StockPage() {
           分析2：KDJ金叉/死叉（不用均线/24周期线）· KDJ探底回升（K连跌后拐头且K或J&lt;20）· KDJ跌破75 · MACD DIF/柱上穿零轴
         </p>
         <p>
-          挑股：最新年报与最新季报净利润&gt;0（或 EPS&gt;0）且至少一家大银行在近期流通股东披露中增持；缺数据则不通过
+          挑股：最新年报与最新季报净利润&gt;0（或 EPS&gt;0）且至少一家大银行（内地工农中建交邮储招行，或汇丰/渣打/恒生/民生/中银香港等港股银行）在近期流通股东披露中增持；缺数据则不通过
         </p>
         <p>
           大资金：近60天龙虎榜净买&gt;0、大宗平价/溢价成交、近20日主力净流入&gt;0（新浪口径），任一命中即「有大手笔买入迹象」

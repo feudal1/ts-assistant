@@ -82,6 +82,14 @@ assert(all.every((s) => !/ma24|均线/i.test(s.rule) && !/24周期|均线金叉/
 clearPickFilterCache();
 assert(matchBigBank("中国工商银行股份有限公司-某某基金") === "工商银行", "match ICBC");
 assert(matchBigBank("招商银行股份有限公司") === "招商银行", "match CMB");
+assert(matchBigBank("汇丰银行股份有限公司") === "汇丰控股", "match HSBC holder");
+assert(matchBigBank("香港上海汇丰银行有限公司") === "汇丰控股", "match HSBC HK name");
+assert(matchBigBank("渣打银行（中国）有限公司") === "渣打控股", "match StanChart");
+assert(matchBigBank("恒生银行有限公司") === "恒生控股", "match Hang Seng");
+assert(matchBigBank("中银香港（控股）有限公司") === "中银香港", "match BOCHK");
+assert(matchBigBank("中国银行（香港）有限公司") === "中银香港", "match BOCHK CN");
+assert(matchBigBank("中国民生银行股份有限公司") === "民生银行", "match Minsheng");
+assert(matchBigBank("深圳发展银行股份有限公司") === "深圳发展银行", "match SDB");
 assert(matchBigBank("湖南兴湘投资控股集团有限公司") === null, "non-bank");
 
 assert(parseHoldNumChange("7578000").increased === true, "positive change = increase");
