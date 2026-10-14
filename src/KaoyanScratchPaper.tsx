@@ -657,6 +657,17 @@ export default function KaoyanScratchPaper({
           >
             {npPaused ? "▶" : "⏸"}
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent("music-room:stop"));
+              setNpSong(null);
+            }}
+            style={{ ...chipBtnStyle, color: "#8a94a4" }}
+            title="停止播放"
+          >
+            ⏹
+          </button>
         </div>
       ) : null}
       <div style={headerStyle}>

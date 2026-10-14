@@ -152,6 +152,16 @@ export default function AiMonitorRoomPage() {
                   }}
                 />
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent("music-room:stop"));
+                  void fetch("/api/music-room/stop", { method: "POST" }).catch(() => {});
+                }}
+                style={{ ...btn(ACCENT, false), marginTop: 8, fontSize: "0.78rem", padding: "4px 12px" }}
+              >
+                ⏹ 停止播放
+              </button>
             </>
           ) : (
             <div style={{ color: "#8a94a4" }}>没在听歌</div>

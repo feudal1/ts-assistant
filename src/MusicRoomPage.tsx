@@ -41,7 +41,12 @@ export default function MusicRoomPage() {
   const [manualBusy, setManualBusy] = useState(false);
   const [manualResults, setManualResults] = useState<MusicRoomSong[] | null>(null);
   const [messageText, setMessageText] = useState("");
-  const [, setTick] = useState(0); // 每秒刷新进度条
+  const [, setTick] = useState(0); // 每秒刷新进度
+  const [resumeOffer, setResumeOffer] = useState<{
+    song: MusicRoomSong;
+    startedAtMs: number;
+    chosenBy: "ai" | "user" | "manual";
+  } | null>(null);
 
   const endTimerRef = useRef<number | null>(null);
   const playingRef = useRef<MusicRoomSong | null>(null);
@@ -266,7 +271,23 @@ export default function MusicRoomPage() {
     return () => window.removeEventListener("music-room:toggle-pause", onToggle);
   }, [setPaused]);
 
-  // 首次加载：读服务器状态，歌没播完就接上（按剩余时长继续计时）
+  // 任何页面发来的「停止」：停播放 + 作废进行中的自动选歌 + 清服务器状态
+  useEffect(() => {
+    const onStop = () => {
+      pickSessionRef.current += 1;
+      clearEndTimer();
+      playingRef.current = null;
+      setPlaying(null);
+      setResumeOffer(null);
+      updatePopup(null);
+      void musicRoomStop();
+    };
+    window.addEventListener("music-room:stop", onStop);
+    return () => window.removeEventListener("music-room:stop", onStop);
+  }, [clearEndTimer]);
+
+  // 首次加载：歌在服务器还在播时**不自动出声**（重开页面自己响很烦），
+  // 只弹一条「接着播」；点了才续，点「算了」就停掉服务器状态
   useEffect(() => {
     if (resumedRef.current) return;
     resumedRef.current = true;
@@ -280,8 +301,8 @@ export default function MusicRoomPage() {
       const startedAtMs = Date.parse(np.startedAt);
       const elapsedSec = (Date.now() - startedAtMs) / 1000;
       if (elapsedSec < np.durationSec + 90) {
-        startPlay(
-          {
+        setResumeOffer({
+          song: {
             bvid: np.bvid,
             title: np.title,
             songName: np.songName,
@@ -291,12 +312,12 @@ export default function MusicRoomPage() {
             query: np.query,
             reason: np.reason,
           },
-          (np.chosenBy as "ai" | "user" | "manual") || "manual",
-          Number.isFinite(startedAtMs) ? startedAtMs : Date.now(),
-        );
+          startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : Date.now(),
+          chosenBy: (np.chosenBy as "ai" | "user" | "manual") || "manual",
+        });
       }
     })();
-  }, [startPlay]);
+  }, []);
 
   // 状态轮询 + 播放进度秒级刷新
   useEffect(() => {
@@ -343,6 +364,7 @@ export default function MusicRoomPage() {
     clearEndTimer();
     playingRef.current = null;
     setPlaying(null);
+    setResumeOffer(null);
     void musicRoomStop();
     updatePopup(null);
   }
@@ -450,6 +472,43 @@ export default function MusicRoomPage() {
             title={playing.title}
           />
         </div>
+      ) : resumeOffer ? (
+        <div
+          style={{
+            padding: "26px 16px",
+            textAlign: "center",
+            background: "#fff",
+            border: "1px solid #e8d3dd",
+            borderRadius: 14,
+          }}
+        >
+          <div style={{ marginBottom: 10, color: "#3c4658" }}>
+            上次在听《{resumeOffer.song.songName || resumeOffer.song.title}》，要接着播吗？
+          </div>
+          <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+            <button
+              type="button"
+              style={btn(ACCENT, true)}
+              onClick={() => {
+                const offer = resumeOffer;
+                setResumeOffer(null);
+                startPlay(offer.song, offer.chosenBy, offer.startedAtMs);
+              }}
+            >
+              ▶ 接着播
+            </button>
+            <button
+              type="button"
+              style={btn(ACCENT, false)}
+              onClick={() => {
+                setResumeOffer(null);
+                void musicRoomStop();
+              }}
+            >
+              算了
+            </button>
+          </div>
+        </div>
       ) : (
         <div
           style={{
@@ -545,14 +604,10 @@ export default function MusicRoomPage() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              clearEndTimer();
-              playingRef.current = null;
-              setPlaying(null);
-              void musicRoomStop();
-            }}
+            onClick={stopFromPopup}
             disabled={!playing}
             style={btn(ACCENT, false)}
+            title="停止播放，并作废进行中的自动选歌"
           >
             停止
           </button>
