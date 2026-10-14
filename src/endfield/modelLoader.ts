@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { MMDLoader } from "three-stdlib";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { geometryFromObj } from "./objMesh";
 
 const FBX_EXT = /\.fbx$/i;
 const GLTF_EXT = /\.(glb|gltf)$/i;
@@ -62,6 +63,20 @@ export async function loadModelFromFile(file: File): Promise<THREE.Group> {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/** 游戏里解出的 obj（无骨骼）按米换算后放进场景，当静态角色看 */
+export async function loadObjFromUrl(url: string): Promise<THREE.Group> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("模型下载失败");
+  const geometry = geometryFromObj(await r.text());
+  const mesh = new THREE.Mesh(
+    geometry,
+    new THREE.MeshStandardMaterial({ color: "#d5dbe3", metalness: 0.12, roughness: 0.72 }),
+  );
+  const group = new THREE.Group();
+  group.add(mesh);
+  return group;
 }
 
 /** 解析结果进模块级缓存：页面热更新/重挂载直接复用，不重新下载解析（多人/多开共享同一份导入进度） */

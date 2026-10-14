@@ -25,30 +25,96 @@ function newBlockId(): string {
 
 function sanitizeImages(raw: unknown): InkImage[] {
   const list = Array.isArray(raw) ? raw : [];
-  return list
-    .filter(
-      (img): img is { src: string; x: number; y: number; w: number; h: number } =>
-        Boolean(img) &&
-        typeof img === "object" &&
-        typeof (img as { src?: unknown }).src === "string" &&
-        /^data:image\//.test((img as { src: string }).src),
-    )
-    .map((o) => ({
-      id: `qimg_${Math.random().toString(36).slice(2, 8)}`,
+  const out: InkImage[] = [];
+  for (const img of list) {
+    if (!img || typeof img !== "object") continue;
+    const o = img as Record<string, unknown>;
+    if (typeof o.src !== "string" || !/^data:image\//.test(o.src)) continue;
+    const w = Number(o.w);
+    const h = Number(o.h);
+    if (!(w >= 10) || !(h >= 10)) continue;
+    const id =
+      typeof o.id === "string" && o.id
+        ? o.id
+        : `qimg_${Math.random().toString(36).slice(2, 8)}`;
+    const item: InkImage = {
+      id,
       src: o.src,
       x: Number(o.x) || 0,
       y: Number(o.y) || 0,
-      w: Number(o.w) || 0,
-      h: Number(o.h) || 0,
-    }))
-    .filter((o) => o.w >= 10 && o.h >= 10)
-    .slice(0, 10);
+      w,
+      h,
+    };
+    // qst_ 前缀写在 id 里，旧服务不认 kind 字段时重新打开也不会再贴一张
+    if (o.kind === "question" || id.startsWith("qst_")) item.kind = "question";
+    out.push(item);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+function strokeTop(stroke: InkStroke): number {
+  let min = Infinity;
+  for (const p of stroke.pts) if (p[1] < min) min = p[1];
+  return min;
+}
+
+/** 纸上还没有「当前题目」图时贴一张。旧版自动贴在 (24,16) 的图就地换成新截图。 */
+function withQuestionImage(doc: InkDoc, shot: InkImage): InkDoc {
+  if (doc.images.some((im) => im.kind === "question")) return doc;
+  const marked: InkImage = { ...shot, kind: "question" };
+  const autoIdx = doc.images.findIndex((im) => Math.abs(im.x - 24) < 4 && Math.abs(im.y - 16) < 4);
+  if (autoIdx >= 0) {
+    const prev = doc.images[autoIdx];
+    const images = doc.images.slice();
+    const placed: InkImage = { ...marked, x: prev.x, y: prev.y };
+    images[autoIdx] = placed;
+    const grow = placed.h - prev.h;
+    if (grow <= 8) return { strokes: doc.strokes, images };
+    const limit = prev.y + prev.h;
+    return {
+      strokes: doc.strokes.map((s) =>
+        strokeTop(s) >= limit - 1 ? { ...s, pts: s.pts.map(([x, y]) => [x, y + grow]) } : s,
+      ),
+      images: images.map((im, i) => (i !== autoIdx && im.y >= limit - 1 ? { ...im, y: im.y + grow } : im)),
+    };
+  }
+  const top = marked.y + marked.h + 16;
+  let minY = Infinity;
+  for (const s of doc.strokes) {
+    const t = strokeTop(s);
+    if (t < minY) minY = t;
+  }
+  for (const im of doc.images) if (im.y < minY) minY = im.y;
+  const dy = Number.isFinite(minY) && minY < top ? top - minY : 0;
+  return {
+    strokes: dy
+      ? doc.strokes.map((s) => ({ ...s, pts: s.pts.map(([x, y]) => [x, y + dy]) }))
+      : doc.strokes,
+    images: [marked, ...(dy ? doc.images.map((im) => ({ ...im, y: im.y + dy })) : doc.images)],
+  };
+}
+
+/** 再贴一次：已有题目图就换掉画面，位置不动，方便重新复制。 */
+function repasteQuestionImage(doc: InkDoc, shot: InkImage): InkDoc {
+  const idx = doc.images.findIndex((im) => im.kind === "question");
+  if (idx < 0) return withQuestionImage(doc, { ...shot, kind: "question" });
+  const prev = doc.images[idx];
+  const images = doc.images.slice();
+  images[idx] = {
+    ...shot,
+    kind: "question",
+    id: prev.id.startsWith("qst_") ? prev.id : shot.id,
+    x: prev.x,
+    y: prev.y,
+  };
+  return { strokes: doc.strokes, images };
 }
 
 /**
  * 考研习题的草稿纸：每道题一张（按题目 id 存服务器 my_data/kaoyan_quiz/drafts/，
  * localStorage 同步留底）。题目渲染成图片直接贴在纸上，与手写笔迹一起支持
- * 框选/移动/复制；另有文本块模式（LaTeX 预览、AI 批改）。
+ * 框选/移动/复制/放大缩小；另有文本块模式（LaTeX 预览、AI 批改）。
  */
 export default function KaoyanScratchPaper({
   questionId,
@@ -75,16 +141,26 @@ export default function KaoyanScratchPaper({
   const [review, setReview] = useState<string | null>(null);
   const [reviewModel, setReviewModel] = useState("");
   const [reviewError, setReviewError] = useState("");
+  const [imageWarn, setImageWarn] = useState("");
   const saveTimer = useRef<number | null>(null);
   const lastSaved = useRef<string>("");
   const renderRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  /** 题目图贴上后要落盘；在 setState 更新函数里置位，效果里真正保存 */
+  const pendingPersist = useRef(false);
+  const pastedOnce = useRef(false);
+  const inkDocRef = useRef(inkDoc);
+  inkDocRef.current = inkDoc;
 
   // 题目截图：把题干+选项（含 KaTeX 公式）渲染成 PNG 贴进草稿纸
   const buildQuestionImage = useCallback(async (): Promise<InkImage | null> => {
     const node = renderRef.current;
     if (!node) return null;
     try {
+      if (document.fonts?.ready) await document.fonts.ready;
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
       if (cachedFontCss == null) {
         try {
           cachedFontCss = await getFontEmbedCSS(node);
@@ -93,21 +169,32 @@ export default function KaoyanScratchPaper({
         }
       }
       const rect = node.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) return null;
+      // 节点本身是透明的，截图时改回可见，避免贴出一张空白图
       const dataUrl = await toPng(node, {
         pixelRatio: 2,
         backgroundColor: "#fffdf6",
         fontEmbedCSS: cachedFontCss || undefined,
+        style: {
+          position: "static",
+          left: "0",
+          top: "0",
+          opacity: "1",
+          transform: "none",
+        },
       });
       const paperW = contentRef.current?.clientWidth ?? 760;
       const w = Math.min(rect.width, Math.max(320, paperW - 48));
-      const h = Math.round((rect.height / rect.width) * w);
-      return { id: `qimg_${Date.now().toString(36)}`, src: dataUrl, x: 24, y: 16, w, h };
-    } catch {
+      const h = Math.round((rect.height / Math.max(rect.width, 1)) * w);
+      if (w < 10 || h < 10) return null;
+      return { id: `qst_${Date.now().toString(36)}`, src: dataUrl, x: 24, y: 16, w, h, kind: "question" };
+    } catch (err) {
+      console.warn("题目截图失败", err);
       return null;
     }
   }, []);
 
-  // 初次加载：服务器优先，localStorage 兜底；没有题目图就现场截一张
+  // 初次加载：服务器优先，localStorage 兜底。题目图在读完草稿后另贴。
   useEffect(() => {
     let alive = true;
     void (async () => {
@@ -171,12 +258,6 @@ export default function KaoyanScratchPaper({
       }
       setBlocks(initBlocks);
       setInkDoc({ strokes: initStrokes, images: initImages });
-      if (!initImages.length) {
-        const first = await buildQuestionImage();
-        if (!alive) return;
-        if (first) initImages = [first];
-        setInkDoc({ strokes: initStrokes, images: initImages });
-      }
       lastSaved.current = JSON.stringify({
         blocks: initBlocks,
         strokes: initStrokes,
@@ -187,7 +268,7 @@ export default function KaoyanScratchPaper({
     return () => {
       alive = false;
     };
-  }, [questionId, buildQuestionImage]);
+  }, [questionId]);
 
   // Esc 关草稿纸
   useEffect(() => {
@@ -245,6 +326,59 @@ export default function KaoyanScratchPaper({
     },
     [],
   );
+
+  // 打开草稿纸就带上当前题目的图，方便框选后复制、放大。删掉后本次不再自动贴回。
+  useEffect(() => {
+    if (saveState !== "saved" || pastedOnce.current) return;
+    if (inkDocRef.current.images.some((im) => im.kind === "question")) {
+      pastedOnce.current = true;
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const shot = await buildQuestionImage();
+      if (cancelled) return;
+      if (!shot) {
+        setImageWarn("题目图片没能贴上，点「重新贴入题目」再试一次");
+        return;
+      }
+      setImageWarn("");
+      setInkDoc((prev) => {
+        const next = withQuestionImage(prev, shot);
+        if (next === prev) {
+          if (next.images.some((im) => im.kind === "question")) pastedOnce.current = true;
+          return prev;
+        }
+        pastedOnce.current = true;
+        pendingPersist.current = true;
+        return next;
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [saveState, buildQuestionImage]);
+
+  useEffect(() => {
+    if (!pendingPersist.current) return;
+    pendingPersist.current = false;
+    scheduleSave(blocks, inkDoc);
+  }, [inkDoc, blocks, scheduleSave]);
+
+  async function repasteQuestion() {
+    setImageWarn("");
+    const shot = await buildQuestionImage();
+    if (!shot) {
+      setImageWarn("题目图片没能贴上，稍后再试");
+      return;
+    }
+    setInkDoc((prev) => {
+      const next = repasteQuestionImage(prev, shot);
+      if (next === prev) return prev;
+      pendingPersist.current = true;
+      return next;
+    });
+  }
 
   function updateBlock(id: string, text: string) {
     const idx = blocks.findIndex((b) => b.id === id);
@@ -357,6 +491,14 @@ export default function KaoyanScratchPaper({
         >
           {mode === "ink" ? "切到文本" : "切到手写"}
         </button>
+        {imageWarn ? (
+          <>
+            <span style={{ color: "#9b2c2c", fontSize: "0.75rem" }}>{imageWarn}</span>
+            <button type="button" onClick={() => void repasteQuestion()} style={toolBtn}>
+              重新贴入题目
+            </button>
+          </>
+        ) : null}
         {mode === "text" ? (
           <button type="button" onClick={() => setPreviewOn((v) => !v)} style={toolBtn}>
             {previewOn ? "关闭公式预览" : "开启公式预览"}
@@ -532,13 +674,16 @@ const checkBtn: CSSProperties = {
 
 const renderBoxStyle: CSSProperties = {
   position: "fixed",
-  left: -10000,
+  left: 0,
   top: 0,
   width: 700,
   background: "#fffdf6",
   padding: "18px 22px",
   font: "1rem/1.8 system-ui,sans-serif",
   color: "#26315e",
+  opacity: 0,
+  pointerEvents: "none",
+  zIndex: -1,
 };
 
 const reviewCardStyle: CSSProperties = {

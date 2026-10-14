@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { casWrite } from "./revStore.mjs";
+import { handleEndfield } from "./endfieldStore.mjs";
 import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
 import { XMLParser } from "fast-xml-parser";
@@ -5585,6 +5586,7 @@ async function completeChatPlain(initialMessages) {
 
 const server = createServer(async (req, res) => {
   if (await handleFeudalExact(req, res)) return;
+  if (await handleEndfield(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
   if (await handleMusicRoom(req, res)) return;
   if (req.method === "OPTIONS") {

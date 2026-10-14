@@ -1,6 +1,7 @@
 import {hintChipStyle,cardStyle,titleStyle,modeBadgeStyle,msgStyle,treePanelStyle,treeTabRowStyle,treeTabBtnStyle,treeListStyle,treeItemStyle,treeItemSelectedStyle,treeItemNameStyle,treeItemTypeStyle,codePreStyle,miniBtnStyle,miniPrimaryBtnStyle} from "./feudal3dPanelStyles";
 import {useEffect,useRef,useState} from "react";
-import type {Feudal3dEngine,Feudal3dMode,Feudal3dTool} from "./feudal3dEngine";
+import type {Feudal3dEngine,Feudal3dMode,Feudal3dSolidSize,Feudal3dTool} from "./feudal3dEngine";
+import {formatAabbMm} from "./feudal3d3mf";
 import {loadCurrentProject,save,type Feudal3dPartHandoff} from "./Feudal3dAssembly";
 import {bodyGeometry,copyNativeBody,translateNativeBody,type NativeBody,type NativeOperation} from "./feudal3dNative";
 import {copyFeudal3dText,feudal3dPartNameOf} from "./feudal3dLog";
@@ -11,12 +12,13 @@ import {type Feudal3dBodyPick} from "./Feudal3dBodyEditor";
 import {Feudal3dSolidClient} from "./feudal3dSolidClient";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 
-export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engineMessage,tool,sprocketTeeth,moveMode}:{engineMessage:string;mode:Feudal3dMode;part:Feudal3dPartHandoff;engine:Feudal3dEngine;onClose:()=>void;tool:Feudal3dTool;sprocketTeeth:number;moveMode:boolean}){
+export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engineMessage,tool,sprocketTeeth,moveMode,hasSelection,selectedGhost,ghostCount,solidSizes}:{engineMessage:string;mode:Feudal3dMode;part:Feudal3dPartHandoff;engine:Feudal3dEngine;onClose:()=>void;tool:Feudal3dTool;sprocketTeeth:number;moveMode:boolean;hasSelection:boolean;selectedGhost:boolean;ghostCount:number;solidSizes:Feudal3dSolidSize[]}){
   const [bodies,setBodies]=useState(part.nativeBodies!),[bodiesReady,setBodiesReady]=useState(false),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(true),[message,setMessage]=useState("正在准备零件模型…"),[treeOpen,setTreeOpen]=useState(true),[treeTab,setTreeTab]=useState<"tree"|"code">("tree"),[selected,setSelected]=useState(""),[nameCopied,setNameCopied]=useState(false),[xformOpen,setXformOpen]=useState(false);
   const history=useRef<{undo:NativeBody[][];redo:NativeBody[][]}>({undo:[],redo:[]}),client=useRef(new Feudal3dSolidClient()),lock=useRef(false),alive=useRef(true),prevCount=useRef(-1);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;client.current.dispose();engine.setNativeCommit(null);engine.hideNativeBodies();};},[engine]);
   useEffect(()=>{
     let go=true;
+    engine.clearGhost(true);
     setBodiesReady(false);setBusy(true);setMessage("正在计算零件特征并准备模型…");
     void (async()=>{
       let sourceBodies=part.nativeBodies??[];
@@ -90,14 +92,15 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
   const blocked=busy||mode!=="select";
   return <div style={hintChipStyle}>
     <div style={cardStyle}>
-      <div style={titleStyle}>Feudal3D <button style={miniPrimaryBtnStyle} disabled={blocked} onClick={()=>void persist()}>保存到项目</button><button style={miniBtnStyle} disabled={blocked} onClick={()=>void persist(true)}>装配</button><Feudal3dRegionScreenshot partName={part.name} /><span style={modeBadgeStyle(mode)}>{mode==="select"?"选择面":mode==="sketch"?"草图":mode==="extrude"?"拉伸":mode==="measure"?"测量":"倒圆角"}</span><span style={{fontWeight:400,color:"#6b7280"}}>实体 ×{bodies.length}</span></div>
+      <div style={titleStyle}>Feudal3D <button style={miniPrimaryBtnStyle} disabled={blocked} onClick={()=>void persist()}>保存到项目</button><button style={miniBtnStyle} disabled={!bodies.length} title="把当前零件导出为 .3mf（毫米，Z 朝上）" onClick={()=>engine.download3mf()}>导出3MF</button><button style={miniBtnStyle} disabled={!bodies.length} title="导出 STL（毫米，Z 朝上）。多个实体打成一个 zip，每个实体一个 .stl" onClick={()=>engine.downloadStl()}>导出STL</button><button style={miniBtnStyle} disabled={blocked} onClick={()=>void persist(true)}>装配</button><Feudal3dRegionScreenshot partName={part.name} /><span style={modeBadgeStyle(mode)}>{mode==="select"?"选择面":mode==="sketch"?"草图":mode==="extrude"?"拉伸":mode==="measure"?"测量":"倒圆角"}</span><span style={{fontWeight:400,color:"#6b7280"}}>实体 ×{bodies.length}</span></div>
       <div title={part.name} style={{marginTop:4,maxWidth:430,display:"flex",alignItems:"center",gap:6}}>
         <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{part.name}</span>
         <button style={{...miniBtnStyle,padding:"1px 8px",fontSize:11,flexShrink:0}} title={`复制零件名：${feudal3dPartNameOf(part.name)}`} onClick={()=>{void (async()=>{const ok=await copyFeudal3dText(feudal3dPartNameOf(part.name));setNameCopied(ok);if(ok)window.setTimeout(()=>setNameCopied(false),1500);})();}}>{nameCopied?"已复制 ✓":"复制零件名"}</button>
       </div>
       {engineMessage&&<div style={msgStyle}>{engineMessage}</div>}
+      {solidSizes.length>0?<div style={{marginTop:6,display:"grid",gap:2,maxHeight:140,overflow:"auto"}} title="每个实体自身的包围框，毫米，X × Y × Z">{solidSizes.map((item,index)=><div key={`${item.name}-${index}`} style={{display:"flex",gap:8,alignItems:"baseline",fontSize:12}}><span style={{fontWeight:600,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item.name}</span><span style={{marginLeft:"auto",flexShrink:0,color:"#475569",fontVariantNumeric:"tabular-nums"}}>{formatAabbMm(item.size)}</span></div>)}</div>:null}
       <div role="status" style={{fontSize:12,color:"#6b7280",marginTop:4}}>{message}</div>
-      <div style={{display:"flex",gap:6,marginTop:8}}><button style={miniBtnStyle} disabled={blocked||!history.current.undo.length} onClick={()=>travel("undo")}>撤销</button><button style={miniBtnStyle} disabled={blocked||!history.current.redo.length} onClick={()=>travel("redo")}>重做</button><button style={miniBtnStyle} disabled={busy||(mode!=="select"&&mode!=="measure")} onClick={()=>mode==="measure"?engine.exitMeasure():engine.enterMeasure()}>{mode==="measure"?"完成测量":"测量"}</button><button style={moveMode?miniPrimaryBtnStyle:miniBtnStyle} disabled={busy||mode!=="select"} title={moveMode?"按住零件拖动，视角不变；再点或 Esc 退出":"移动模式：按住零件拖动平移，不切换视角"} onClick={()=>engine.setMoveMode(!moveMode)}>{moveMode?"退出移动":"移动零件"}</button><button style={miniBtnStyle} onClick={()=>engine.fitView()}>适应窗口</button></div>
+      <div style={{display:"flex",gap:6,marginTop:8,flexWrap:"wrap"}}><button style={miniBtnStyle} disabled={blocked||!history.current.undo.length} onClick={()=>travel("undo")}>撤销</button><button style={miniBtnStyle} disabled={blocked||!history.current.redo.length} onClick={()=>travel("redo")}>重做</button><button style={miniBtnStyle} title="点选两个平面，测量垂直距离" onClick={()=>mode==="measure"?engine.exitMeasure():engine.enterMeasure()}>{mode==="measure"?"完成测量":"测量"}</button><button style={moveMode?miniPrimaryBtnStyle:miniBtnStyle} disabled={busy||mode!=="select"} title={moveMode?"按住零件拖动，视角不变；再点或 Esc 退出":"移动模式：按住零件拖动平移，不切换视角"} onClick={()=>engine.setMoveMode(!moveMode)}>{moveMode?"退出移动":"移动零件"}</button><button style={selectedGhost?miniPrimaryBtnStyle:miniBtnStyle} disabled={busy||mode!=="select"||!hasSelection} title={selectedGhost?"恢复当前选中的实体":"把选中的实体画成半透明，方便看内部结构；再点一次恢复"} onClick={()=>engine.toggleSelectedGhost()}>{selectedGhost?"取消透明":"透明所选"}</button>{ghostCount>0?<button style={miniBtnStyle} disabled={busy} title="恢复这个零件里所有已透明的实体" onClick={()=>engine.clearGhost()}>恢复全部</button>:null}<button style={miniBtnStyle} onClick={()=>engine.fitView()}>适应窗口</button></div>
       {(mode==="sketch"||mode==="extrude")&&<>
         <div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:8,alignItems:"center"}} role="toolbar" aria-label="绘制工具">
           <span style={{fontSize:11,fontWeight:700,color:"#6b7280"}}>绘制</span>
@@ -125,7 +128,7 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
     </div>
     {treeOpen?<div style={treePanelStyle}>
       <div style={treeTabRowStyle}><span style={{fontWeight:700,fontSize:13}}>特征树</span><button style={treeTabBtnStyle(treeTab==="tree")} onClick={()=>setTreeTab("tree")}>树形</button><button style={treeTabBtnStyle(treeTab==="code")} onClick={()=>setTreeTab("code")}>代码</button><span style={{flex:1}}/><button style={treeTabBtnStyle(false)} onClick={()=>setTreeOpen(false)}>收起</button></div>
-      {treeTab==="tree"?<div style={treeListStyle}>{nodes.map(n=><button key={n.id} disabled={busy} style={n.id===selected?treeItemSelectedStyle:treeItemStyle} onClick={()=>{setSelected(n.id);engine.editNativeFeature(n.body,n.op);}}><span style={treeItemNameStyle}>{n.name}</span><span style={treeItemTypeStyle}>{n.type}</span></button>)}</div>:<pre style={codePreStyle}>{JSON.stringify(bodies.map(b=>b.type==="importedBody"?{type:b.type,name:b.name,scale:b.scale,operations:b.operations}:b),null,2)}</pre>}
+      {treeTab==="tree"?<div style={treeListStyle}>{nodes.map(n=>{const size=n.id.startsWith("base:")?solidSizes.find(item=>item.index===n.body):undefined;return <button key={n.id} disabled={busy} style={n.id===selected?treeItemSelectedStyle:treeItemStyle} onClick={()=>{setSelected(n.id);engine.editNativeFeature(n.body,n.op);}}><span style={treeItemNameStyle}>{n.name}</span>{size?<span style={{...treeItemTypeStyle,marginLeft:0}} title="包围框 X × Y × Z">{formatAabbMm(size.size)}</span>:null}<span style={treeItemTypeStyle}>{n.type}</span></button>;})}</div>:<pre style={codePreStyle}>{JSON.stringify(bodies.map(b=>b.type==="importedBody"?{type:b.type,name:b.name,scale:b.scale,operations:b.operations}:b),null,2)}</pre>}
       {node&&treeTab==="tree"&&<div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{node.op&&<button style={miniBtnStyle} disabled={blocked} onClick={()=>void change(node.body,b=>{b.operations=b.operations?.filter(o=>o.id!==node.op);setSelected("");})}>删除特征</button>}<button style={miniBtnStyle} onClick={()=>{setSelected("");engine.clearSelection();}}>关闭</button></div>}
     </div>:<button style={{...miniBtnStyle,pointerEvents:"auto",alignSelf:"start"}} onClick={()=>setTreeOpen(true)}>特征树（{nodes.length}）</button>}
   </div>;

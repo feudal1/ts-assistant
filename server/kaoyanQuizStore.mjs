@@ -136,7 +136,7 @@ export async function writeKaoyanDraft(draft) {
           .filter((s) => s && Array.isArray(s.pts))
           .map((s, i) => ({
             id: String(s.id ?? `s${i}`),
-            w: Number(s.w) > 0 ? Math.min(12, Number(s.w)) : 2.5,
+            w: Number(s.w) > 0 ? Math.min(64, Number(s.w)) : 2.5,
             pts: s.pts
               .filter((p) => Array.isArray(p) && Number.isFinite(Number(p?.[0])) && Number.isFinite(Number(p?.[1])))
               .slice(0, 4000)
@@ -158,14 +158,19 @@ export async function writeKaoyanDraft(draft) {
               Number(im.h) > 10,
           )
           .slice(0, 10)
-          .map((im, i) => ({
-            id: String(im.id || `img${i}`),
-            src: im.src,
-            x: Number.isFinite(Number(im.x)) ? Number(im.x) : 0,
-            y: Number.isFinite(Number(im.y)) ? Number(im.y) : 0,
-            w: Number(im.w),
-            h: Number(im.h),
-          }))
+          .map((im, i) => {
+            const row = {
+              id: String(im.id || `img${i}`).slice(0, 80),
+              src: im.src,
+              x: Number.isFinite(Number(im.x)) ? Number(im.x) : 0,
+              y: Number.isFinite(Number(im.y)) ? Number(im.y) : 0,
+              w: Number(im.w),
+              h: Number(im.h),
+            };
+            // kind=question 标记「当前题目」那张图，重新打开时不再重复贴
+            if (im.kind === "question") row.kind = "question";
+            return row;
+          })
       : [],
     updatedAt: new Date().toISOString(),
   };

@@ -1,7 +1,14 @@
 import * as THREE from "three";
+import { geometryFromObj } from "./objMesh";
 
-/** Feudal3D 物品（工程 parts 去重清单，网格内嵌在 f3d.json 里，直接读无需转换） */
-export type Feudal3dItem = { id: string; key: string; name: string; hasMesh: boolean };
+/** 物品栏一条。source 为 weapon 时 key 是 weapons 目录里的 obj 文件名。 */
+export type Feudal3dItem = {
+  id: string;
+  key: string;
+  name: string;
+  hasMesh: boolean;
+  source?: "weapon";
+};
 
 type SourceMesh = { qMm: number; minMm: number[]; pos: number[]; idx: number[] };
 
@@ -9,6 +16,56 @@ type SourceMesh = { qMm: number; minMm: number[]; pos: number[]; idx: number[] }
 const MM_TO_UNIT = 1 / 8;
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();
+const weaponMapCache = new Map<string, THREE.Texture | null>();
+
+export async function fetchEndfieldWeapons(): Promise<Feudal3dItem[]> {
+  const r = await fetch("/api/endfield/weapons");
+  if (!r.ok) return [];
+  const data = (await r.json()) as { weapons?: { name: string; file: string }[] };
+  return (data.weapons ?? []).map((weapon) => ({
+    id: `wpn-${weapon.file}`,
+    key: weapon.file,
+    name: weapon.name,
+    hasMesh: true,
+    source: "weapon" as const,
+  }));
+}
+
+export async function loadWeaponGeometry(file: string): Promise<THREE.BufferGeometry> {
+  const cached = geometryCache.get(`wpn:${file}`);
+  if (cached) return cached;
+  const r = await fetch(`/api/endfield/weapons/${encodeURIComponent(file)}`);
+  if (!r.ok) throw new Error("武器网格加载失败");
+  const geometry = geometryFromObj(await r.text());
+  geometryCache.set(`wpn:${file}`, geometry);
+  return geometry;
+}
+
+/** 和 obj 同名的 png 是游戏里的颜色贴图。没有就保持灰模。 */
+export function loadWeaponMap(file: string): Promise<THREE.Texture | null> {
+  if (weaponMapCache.has(file)) return Promise.resolve(weaponMapCache.get(file) ?? null);
+  const png = file.replace(/\.obj$/i, ".png");
+  const url = `/api/endfield/weapons/${encodeURIComponent(png)}`;
+  return new Promise((resolve) => {
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      url,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.needsUpdate = true;
+        weaponMapCache.set(file, tex);
+        resolve(tex);
+      },
+      undefined,
+      () => {
+        weaponMapCache.set(file, null);
+        resolve(null);
+      },
+    );
+  });
+}
 
 export async function fetchFeudal3dItems(): Promise<{ items: Feudal3dItem[]; project: string }> {
   const r = await fetch("/api/endfield/feudal3d-items");

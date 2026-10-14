@@ -20,6 +20,7 @@ import { getInstanceId } from "./instanceScope";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
 import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
+import { aabbSizeMm, download3mf, downloadStl, fileStem3mf, formatAabbMm, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
 type MoveChannel = "tx" | "ty" | "tz" | "rx" | "ry" | "rz";
@@ -1366,6 +1367,164 @@ function hitMeshOf(obj: THREE.Object3D | undefined): THREE.Mesh | null {
   return o && (o as THREE.Mesh).isMesh ? o as THREE.Mesh : null;
 }
 
+function planeGapMm(a: MateFacePick, b: MateFacePick): number | null {
+  if (a.parametersSI.length < 6 || b.parametersSI.length < 6) return null;
+  const n1 = new THREE.Vector3(a.parametersSI[3], a.parametersSI[4], a.parametersSI[5]);
+  const n2 = new THREE.Vector3(b.parametersSI[3], b.parametersSI[4], b.parametersSI[5]);
+  if (n1.lengthSq() < 1e-8 || n2.lengthSq() < 1e-8) return null;
+  n1.normalize();
+  n2.normalize();
+  if (Math.abs(Math.abs(n1.dot(n2)) - 1) > 0.02) return null;
+  const p1 = new THREE.Vector3(a.parametersSI[0], a.parametersSI[1], a.parametersSI[2]);
+  const p2 = new THREE.Vector3(b.parametersSI[0], b.parametersSI[1], b.parametersSI[2]);
+  return Math.abs(p2.clone().sub(p1).dot(n1)) * 1000;
+}
+
+type MeasureLine = { componentId: string; bodyIndex: number; key: string; a: [number, number, number]; b: [number, number, number]; slot?: number };
+type MeasureItem = { kind: "face"; face: MateFacePick } | { kind: "line"; line: MeasureLine };
+
+function lineKeyOf(a: number[], b: number[]) {
+  const p = (v: number[]) => `${Math.round(v[0] * 10)},${Math.round(v[1] * 10)},${Math.round(v[2] * 10)}`;
+  const ka = p(a), kb = p(b);
+  return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+}
+
+function featureLinesOf(mesh: THREE.Mesh) {
+  const child = mesh.children.find(c => (c as THREE.LineSegments).isLineSegments && !c.userData.isMateFaceOutline) as THREE.LineSegments | undefined;
+  if (!child) return [] as { a: THREE.Vector3; b: THREE.Vector3 }[];
+  const pos = child.geometry.getAttribute("position");
+  if (!pos) return [];
+  child.updateWorldMatrix(true, false);
+  const raw: { a: THREE.Vector3; b: THREE.Vector3 }[] = [];
+  const pa = new THREE.Vector3(), pb = new THREE.Vector3();
+  for (let i = 0; i + 1 < pos.count; i += 2) {
+    pa.fromBufferAttribute(pos, i).applyMatrix4(child.matrixWorld);
+    pb.fromBufferAttribute(pos, i + 1).applyMatrix4(child.matrixWorld);
+    if (pa.distanceToSquared(pb) < 1e-6) continue;
+    raw.push({ a: pa.clone(), b: pb.clone() });
+  }
+  const used = new Array(raw.length).fill(false);
+  const out: { a: THREE.Vector3; b: THREE.Vector3 }[] = [];
+  const close = (p: THREE.Vector3, q: THREE.Vector3) => p.distanceToSquared(q) < 0.04;
+  for (let i = 0; i < raw.length; i++) {
+    if (used[i]) continue;
+    used[i] = true;
+    let a = raw[i].a.clone(), b = raw[i].b.clone();
+    let grew = true;
+    while (grew) {
+      grew = false;
+      const dir = b.clone().sub(a);
+      if (dir.lengthSq() < 1e-8) break;
+      dir.normalize();
+      for (let j = 0; j < raw.length; j++) {
+        if (used[j]) continue;
+        const sd = raw[j].b.clone().sub(raw[j].a);
+        if (sd.lengthSq() < 1e-8) { used[j] = true; continue; }
+        sd.normalize();
+        if (Math.abs(dir.dot(sd)) < 0.999) continue;
+        if (!close(raw[j].a, a) && !close(raw[j].b, a) && !close(raw[j].a, b) && !close(raw[j].b, b)) continue;
+        const pts = [a, b, raw[j].a, raw[j].b];
+        let min = pts[0], max = pts[0], best = -1;
+        for (const p of pts) for (const q of pts) {
+          const d = p.distanceToSquared(q);
+          if (d > best) { best = d; min = p; max = q; }
+        }
+        a = min.clone();
+        b = max.clone();
+        used[j] = true;
+        grew = true;
+      }
+    }
+    out.push({ a, b });
+  }
+  return out;
+}
+
+function screenPoint(camera: THREE.Camera, rect: DOMRect, p: THREE.Vector3) {
+  const v = p.clone().project(camera);
+  if (v.z < -1 || v.z > 1) return null;
+  return { x: (v.x * 0.5 + 0.5) * rect.width + rect.left, y: (-v.y * 0.5 + 0.5) * rect.height + rect.top };
+}
+
+function screenSegDist(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
+  const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+  const t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+}
+
+function nearestFeatureLine(mesh: THREE.Mesh, camera: THREE.Camera, rect: DOMRect, x: number, y: number, slop: number): MeasureLine | null {
+  let best: { a: THREE.Vector3; b: THREE.Vector3 } | null = null;
+  let bestD = slop;
+  for (const seg of featureLinesOf(mesh)) {
+    const sa = screenPoint(camera, rect, seg.a), sb = screenPoint(camera, rect, seg.b);
+    if (!sa || !sb) continue;
+    const d = screenSegDist(x, y, sa.x, sa.y, sb.x, sb.y);
+    if (d < bestD) { bestD = d; best = seg; }
+  }
+  if (!best) return null;
+  const a: [number, number, number] = [best.a.x, best.a.y, best.a.z];
+  const b: [number, number, number] = [best.b.x, best.b.y, best.b.z];
+  return { componentId: String(mesh.userData.componentId || ""), bodyIndex: Number(mesh.userData.bodyIndex ?? 0), key: lineKeyOf(a, b), a, b };
+}
+
+function segmentGapMm(a0: number[], a1: number[], b0: number[], b1: number[]) {
+  const d1 = [a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]], d2 = [b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]], r = [a0[0] - b0[0], a0[1] - b0[1], a0[2] - b0[2]];
+  const aa = d1[0] ** 2 + d1[1] ** 2 + d1[2] ** 2, ee = d2[0] ** 2 + d2[1] ** 2 + d2[2] ** 2, f = d2[0] * r[0] + d2[1] * r[1] + d2[2] * r[2];
+  let s = 0, t = 0;
+  if (aa <= 1e-12 && ee <= 1e-12) return Math.hypot(r[0], r[1], r[2]);
+  if (aa <= 1e-12) t = Math.max(0, Math.min(1, f / ee));
+  else {
+    const c = d1[0] * r[0] + d1[1] * r[1] + d1[2] * r[2];
+    if (ee <= 1e-12) s = Math.max(0, Math.min(1, -c / aa));
+    else {
+      const bb = d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2], denom = aa * ee - bb * bb;
+      s = denom ? Math.max(0, Math.min(1, (bb * f - c * ee) / denom)) : 0;
+      t = (bb * s + f) / ee;
+      if (t < 0) { t = 0; s = Math.max(0, Math.min(1, -c / aa)); }
+      else if (t > 1) { t = 1; s = Math.max(0, Math.min(1, (bb - c) / aa)); }
+    }
+  }
+  return Math.hypot(r[0] + d1[0] * s - d2[0] * t, r[1] + d1[1] * s - d2[1] * t, r[2] + d1[2] * s - d2[2] * t);
+}
+
+function planeLineMm(face: MateFacePick, line: MeasureLine): { mm: number; crossed: boolean } | null {
+  if (face.kind !== "plane" || face.parametersSI.length < 6) return null;
+  const n = new THREE.Vector3(face.parametersSI[3], face.parametersSI[4], face.parametersSI[5]);
+  if (n.lengthSq() < 1e-8) return null;
+  n.normalize();
+  const o = new THREE.Vector3(face.parametersSI[0] * 1000, face.parametersSI[1] * 1000, face.parametersSI[2] * 1000);
+  const a = new THREE.Vector3(...line.a), b = new THREE.Vector3(...line.b);
+  const da = a.clone().sub(o).dot(n), db = b.clone().sub(o).dot(n);
+  const parallel = Math.abs(b.clone().sub(a).normalize().dot(n)) < 0.02;
+  if (parallel) return { mm: Math.abs(da), crossed: false };
+  if (da * db <= 0) return { mm: 0, crossed: true };
+  return { mm: Math.min(Math.abs(da), Math.abs(db)), crossed: false };
+}
+
+function measurePairText(first: MeasureItem, second: MeasureItem) {
+  if (first.kind === "face" && second.kind === "face") {
+    if (first.face.kind !== "plane" || second.face.kind !== "plane") return "曲面不能量垂直距离，请改点平面或边线";
+    const gap = planeGapMm(first.face, second.face);
+    return gap == null ? "两个面不平行，量不了垂直距离" : `面距 ${gap.toFixed(2)} mm`;
+  }
+  if (first.kind === "line" && second.kind === "line") return `线距 ${segmentGapMm(first.line.a, first.line.b, second.line.a, second.line.b).toFixed(2)} mm`;
+  const face = first.kind === "face" ? first.face : second.kind === "face" ? second.face : null;
+  const line = first.kind === "line" ? first.line : second.kind === "line" ? second.line : null;
+  if (!face || !line) return "请点一个平面和一条边线";
+  const gap = planeLineMm(face, line);
+  if (!gap) return "这个面不是平面，请改点平面或边线";
+  return gap.crossed ? "边线穿过平面，距离 0 mm" : `面线距 ${gap.mm.toFixed(2)} mm`;
+}
+
+function pickableMesh(obj: THREE.Object3D): obj is THREE.Mesh {
+  const mesh = obj as THREE.Mesh;
+  if (!mesh.isMesh || mesh.userData.isCut || !mesh.userData.componentId) return false;
+  for (let node: THREE.Object3D | null = mesh; node; node = node.parent) {
+    if (!node.visible) return false;
+  }
+  return true;
+}
+
 function facePickFromHit(e: { object: THREE.Object3D; faceIndex?: number }): MateFacePick | null {
   const mesh = hitMeshOf(e.object);
   if (!mesh || e.faceIndex == null) return null;
@@ -1531,7 +1690,107 @@ type MoveGesture = {
   accepted: THREE.Matrix4;
 };
 
-function View({ root, fit, selected, hidden, isolated, componentNames, facePicks, pickFaces, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints, onCameraOrientation }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: MateFacePick[]; pickFaces?: boolean; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void }) {
+const GHOST_OPACITY = 0.28;
+
+function assemblySolidSizes(root: THREE.Object3D): Map<string, { label: string; size: [number, number, number] }[]> {
+  const map = new Map<string, { label: string; size: [number, number, number] }[]>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || mesh.userData.isCut) return;
+    let node: THREE.Object3D | null = mesh.parent;
+    while (node) {
+      if (!node.visible) return;
+      node = node.parent;
+    }
+    const id = String(mesh.userData.componentId || "");
+    if (!id) return;
+    const size = aabbSizeMm(mesh.geometry);
+    if (!size) return;
+    const list = map.get(id) ?? [];
+    const body = Number(mesh.userData.bodyIndex ?? list.length);
+    list.push({ label: `实体${body + 1}`, size });
+    map.set(id, list);
+  });
+  for (const list of map.values()) list.sort((a, b) => Number(a.label.replace(/\D/g, "")) - Number(b.label.replace(/\D/g, "")));
+  return map;
+}
+
+function assembly3mfMeshes(root: THREE.Object3D, names: Map<string, string>): Mesh3mf[] {
+  root.updateWorldMatrix(true, true);
+  const out: Mesh3mf[] = [];
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || mesh.userData.isCut) return;
+    let node: THREE.Object3D | null = mesh;
+    while (node) {
+      if (!node.visible) return;
+      node = node.parent;
+    }
+    const id = String(mesh.userData.componentId || "");
+    const base = names.get(id) || id || "零件";
+    const body = mesh.userData.bodyIndex;
+    const name = typeof body === "number" ? `${base} ${Number(body) + 1}` : base;
+    const item = meshFromGeometry(name, mesh.geometry, mesh.matrixWorld, false);
+    if (item) out.push(item);
+  });
+  return out;
+}
+
+function componentGhosted(obj: THREE.Object3D, ghost: Set<string>): boolean {
+  let current: THREE.Object3D | null = obj;
+  while (current) {
+    const id = current.userData.componentId as string | undefined;
+    if (id && ghost.has(id)) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+/** 实例材质是克隆的，可以单独改透明度；共用的边线材质只在第一次透明时拆出自己的副本。 */
+function applyComponentGhost(mesh: THREE.Mesh, on: boolean) {
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  for (const material of materials) {
+    if (!("opacity" in material)) continue;
+    const data = material.userData;
+    if (data.ghostBaseOpacity === undefined) {
+      data.ghostBaseOpacity = material.opacity;
+      data.ghostBaseTransparent = material.transparent;
+      data.ghostBaseDepthWrite = material.depthWrite;
+    }
+    const opacity = on ? Math.min(GHOST_OPACITY, Number(data.ghostBaseOpacity)) : Number(data.ghostBaseOpacity);
+    const transparent = on ? true : Boolean(data.ghostBaseTransparent);
+    const depthWrite = on ? false : Boolean(data.ghostBaseDepthWrite);
+    if (material.opacity !== opacity || material.transparent !== transparent || material.depthWrite !== depthWrite) {
+      material.opacity = opacity;
+      material.transparent = transparent;
+      material.depthWrite = depthWrite;
+      material.needsUpdate = true;
+    }
+  }
+  mesh.renderOrder = on ? 2 : 0;
+  for (const child of mesh.children) {
+    if (!(child instanceof THREE.LineSegments) || child.userData.isMateFaceOutline) continue;
+    let line = child.material as THREE.LineBasicMaterial;
+    if (!on && !line.userData.ghostOwned) continue;
+    if (!line.userData.ghostOwned) {
+      line = line.clone();
+      line.userData.ghostOwned = true;
+      line.userData.ghostBaseOpacity = line.opacity;
+      line.userData.ghostBaseTransparent = line.transparent;
+      child.material = line;
+    }
+    const opacity = on ? 0.55 : Number(line.userData.ghostBaseOpacity ?? 1);
+    const transparent = on ? true : Boolean(line.userData.ghostBaseTransparent);
+    if (line.opacity !== opacity || line.transparent !== transparent) {
+      line.opacity = opacity;
+      line.transparent = transparent;
+      line.depthWrite = !on;
+      line.needsUpdate = true;
+    }
+  }
+}
+
+function View({ root, fit, selected, hidden, ghost, isolated, componentNames, facePicks, pickFaces, pickLines, lineMarks, moveMode, moveTargetId, canMove, constrainDelta, onMoveCommit, onMoveBlocked, onSelect, onPickFace, focusKey, focusPoints, onCameraOrientation }: { root: THREE.Group | null; fit: number; selected: string[]; hidden: Set<string>; ghost: Set<string>; isolated:string|null; componentNames: { id: string; name: string }[]; facePicks?: (MateFacePick & { slot?: number })[]; pickFaces?: boolean; pickLines?: boolean; lineMarks?: MeasureLine[]; moveMode?: boolean; moveTargetId?: string; canMove?: (id: string) => boolean; constrainDelta?: (id: string, delta: THREE.Matrix4) => THREE.Matrix4 | null; onMoveCommit?: (id: string, delta: THREE.Matrix4) => Promise<boolean> | boolean | void; onMoveBlocked?: () => void; onSelect: (id: string) => void; onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void; focusKey?: string; focusPoints?: MateFocusPoint[]; onCameraOrientation?: (q: THREE.Quaternion) => void }) {
   const { camera, size, gl, scene } = useThree();
   const orbit = useRef<any>(null);
   const gestureRef = useRef<MoveGesture | null>(null);
@@ -1919,13 +2178,14 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
       const mesh = n as THREE.Mesh;
       if ((mesh as any).isMesh) {
         mesh.visible = visible;
+        applyComponentGhost(mesh, componentGhosted(n, ghost));
         clearMateFaceOutlines(mesh);
         const mine = (facePicks ?? []).filter(p => p.componentId === id && p.bodyIndex === Number(mesh.userData.bodyIndex ?? 0));
         if (mine.length) {
           ensureMeshColorOwner(mesh);
           resetMeshColors(mesh);
           for (const p of mine) {
-            const color = MATE_FACE_COLORS[(facePicks ?? []).indexOf(p)] ?? MATE_FACE_COLORS[0];
+            const color = MATE_FACE_COLORS[p.slot ?? (facePicks ?? []).indexOf(p)] ?? MATE_FACE_COLORS[0];
             paintMeshFaces(mesh, [p.faceId], color);
             const outline = mateFaceOutline(mesh, p.faceId, color);
             if (outline) mesh.add(outline);
@@ -1940,7 +2200,7 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
         }
       }
     });
-  }, [root, selected, hidden,isolated, facePicks, pickFaces]);
+  }, [root, selected, hidden, ghost, isolated, facePicks, pickFaces]);
   const markers = useMemo(() => {
     if (!focusPoints?.length) return null;
     const group = new THREE.Group();
@@ -1966,14 +2226,108 @@ function View({ root, fit, selected, hidden, isolated, componentNames, facePicks
       (mesh.material as THREE.Material).dispose();
     });
   }, [markers]);
+  const [suppressRotate, setSuppressRotate] = useState(false);
+  const pickLinesRef = useRef(!!pickLines);
+  pickLinesRef.current = !!pickLines;
+  const pickFacesRef = useRef(!!pickFaces);
+  pickFacesRef.current = !!pickFaces;
+  const onPickFaceRef = useRef(onPickFace);
+  onPickFaceRef.current = onPickFace;
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  useEffect(() => {
+    const el = gl.domElement;
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    let press: { id: number; x: number; y: number; coarse: boolean; dragged: boolean; hit: { object: THREE.Object3D; faceIndex?: number; line: MeasureLine | null } | null } | null = null;
+    function pick(x: number, y: number, coarse: boolean) {
+      const rect = el.getBoundingClientRect();
+      const target = rootRef.current ?? scene;
+      const offsets = coarse ? [[0, 0], [14, 0], [-14, 0], [0, 14], [0, -14]] : [[0, 0]];
+      let fallback: { object: THREE.Object3D; faceIndex?: number; line: MeasureLine | null } | null = null;
+      for (const [ox, oy] of offsets) {
+        const sx = x + ox, sy = y + oy;
+        ndc.set(((sx - rect.left) / rect.width) * 2 - 1, -((sy - rect.top) / rect.height) * 2 + 1);
+        raycaster.setFromCamera(ndc, camera);
+        const hit = raycaster.intersectObject(target, true).find(item => pickableMesh(item.object));
+        if (!hit) continue;
+        const mesh = hit.object as THREE.Mesh;
+        const line = pickLinesRef.current ? nearestFeatureLine(mesh, camera, rect, sx, sy, coarse ? 22 : 12) : null;
+        const found = { object: hit.object, faceIndex: hit.faceIndex ?? undefined, line };
+        if (ox === 0 && oy === 0) return found;
+        fallback ??= found;
+      }
+      return fallback;
+    }
+    function releaseRotate() {
+      const controls = orbit.current;
+      if (controls?._movePrev && controls?._moveCurr) controls._movePrev.copy(controls._moveCurr);
+      if (controls) controls.noRotate = !!moveModeRef.current;
+      setSuppressRotate(false);
+    }
+    function onDown(e: PointerEvent) {
+      if (e.pointerType !== "touch" && e.pointerType !== "pen" && e.button !== 0) return;
+      const coarse = e.pointerType === "touch" || e.pointerType === "pen";
+      if (coarse && orbit.current && !moveModeRef.current) {
+        orbit.current.noRotate = true;
+        setSuppressRotate(true);
+      }
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY, coarse, dragged: false, hit: pick(e.clientX, e.clientY, coarse) };
+    }
+    function onMove(e: PointerEvent) {
+      if (!press || press.id !== e.pointerId || !press.coarse || press.dragged) return;
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 18) return;
+      press.dragged = true;
+      press.hit = null;
+      releaseRotate();
+    }
+    function onUp(e: PointerEvent) {
+      const start = press;
+      if (!start || start.id !== e.pointerId) return;
+      press = null;
+      if (start.coarse) releaseRotate();
+      if (e.type === "pointercancel") return;
+      const slop = start.coarse ? 18 : 6;
+      if (!start.hit || Math.hypot(e.clientX - start.x, e.clientY - start.y) > slop) return;
+      const componentId = String(start.hit.object.userData.componentId || "");
+      if (pickFacesRef.current) onPickFaceRef.current?.(facePickFromHit(start.hit), componentId, start.hit.line);
+      else if (!moveModeRef.current || componentId) onSelectRef.current(componentId);
+    }
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [gl, camera, scene]);
+  const lineKey = (lineMarks ?? []).map(line => `${line.key}:${line.a.join()}:${line.b.join()}`).join(";");
+  const lineGroup = useMemo(() => {
+    const group = new THREE.Group();
+    group.name = "measure-lines";
+    (lineMarks ?? []).forEach((line, i) => {
+      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...line.a), new THREE.Vector3(...line.b)]);
+      const mat = new THREE.LineBasicMaterial({ color: MATE_FACE_COLORS[line.slot ?? i] ?? "#f59e0b", depthTest: false });
+      const obj = new THREE.Line(geo, mat);
+      obj.renderOrder = 8;
+      obj.raycast = () => {};
+      group.add(obj);
+    });
+    return group;
+  }, [lineKey]);
+  useEffect(() => () => {
+    lineGroup.traverse(n => {
+      const line = n as THREE.Line;
+      if (!line.isLine) return;
+      line.geometry.dispose();
+      (line.material as THREE.Material).dispose();
+    });
+  }, [lineGroup]);
   if (!root) return null;
-  return <>{markers ? <primitive object={markers} /> : null}<primitive object={root} onClick={(e: any) => {
-    if (e.delta > 5) return;
-    e.stopPropagation();
-    const componentId = e.object.userData.componentId || "";
-    if (pickFaces) onPickFace?.(facePickFromHit(e), componentId);
-    else if (!moveMode || componentId) onSelect(componentId);
-  }} /><TrackballControls ref={orbit} makeDefault rotateSpeed={1.35} staticMoving noRotate={!!moveMode} onChange={() => onCameraOrientationRef.current?.(camera.quaternion.clone())} /></>;
+  return <>{markers ? <primitive object={markers} /> : null}<primitive object={lineGroup} /><primitive object={root} /><TrackballControls ref={orbit} makeDefault rotateSpeed={1.35} staticMoving noRotate={!!moveMode || suppressRotate} onChange={() => onCameraOrientationRef.current?.(camera.quaternion.clone())} /></>;
 }
 
 type OrbitPad = {
@@ -2014,19 +2368,20 @@ function trackballLook(camera: THREE.Camera, target: THREE.Vector3, dx: number, 
 }
 
 /** 装配视图的手柄：左摇杆绕目标旋转，右摇杆平移，LB/RB 缩放。 */
-function AssemblyGamepad({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace }: {
+function AssemblyGamepad({ moveMode, pickFaces, pickLines, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace }: {
   moveMode: boolean;
   pickFaces: boolean;
+  pickLines?: boolean;
   onFit: () => void;
   onTogglePersp: () => void;
   onCancel: () => void;
   onHint: (text: string) => void;
   onSelect: (id: string) => void;
-  onPickFace?: (face: MateFacePick | null, componentId: string) => void;
+  onPickFace?: (face: MateFacePick | null, componentId: string, line?: MeasureLine | null) => void;
 }) {
-  const { camera, scene, controls, size } = useThree();
-  const propsRef = useRef({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace });
-  propsRef.current = { moveMode, pickFaces, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace };
+  const { camera, scene, gl, controls, size } = useThree();
+  const propsRef = useRef({ moveMode, pickFaces, pickLines, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace });
+  propsRef.current = { moveMode, pickFaces, pickLines, onFit, onTogglePersp, onCancel, onHint, onSelect, onPickFace };
   const raycaster = useRef(new THREE.Raycaster());
   const seen = useRef(false);
   useEffect(() => claimFeudal3dGamepad("assembly"), []);
@@ -2078,13 +2433,13 @@ function AssemblyGamepad({ moveMode, pickFaces, onFit, onTogglePersp, onCancel, 
     if (pad.cancel) props.onCancel();
     if (!pad.confirm) return;
     raycaster.current.setFromCamera(new THREE.Vector2(0, 0), camera);
-    const hit = raycaster.current.intersectObjects(scene.children, true).find((item) => {
-      const mesh = item.object as THREE.Mesh;
-      return mesh.isMesh && !mesh.userData.isCut && !!mesh.userData.componentId;
-    });
+    const hit = raycaster.current.intersectObjects(scene.children, true).find(item => pickableMesh(item.object));
     if (!hit) return;
-    const componentId = String(hit.object.userData.componentId || "");
-    if (props.pickFaces) props.onPickFace?.(facePickFromHit({ object: hit.object, faceIndex: hit.faceIndex ?? undefined }), componentId);
+    const mesh = hit.object as THREE.Mesh;
+    const componentId = String(mesh.userData.componentId || "");
+    const rect = gl.domElement.getBoundingClientRect();
+    const line = props.pickLines ? nearestFeatureLine(mesh, camera, rect, rect.left + rect.width / 2, rect.top + rect.height / 2, 18) : null;
+    if (props.pickFaces) props.onPickFace?.(facePickFromHit({ object: hit.object, faceIndex: hit.faceIndex ?? undefined }), componentId, line);
     else if (componentId) props.onSelect(componentId);
   });
   return null;
@@ -2234,10 +2589,12 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const [root, setRoot] = useState<THREE.Group | null>(null);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("正在读取已保存的装配…");
   const [rebuildVersion, setRebuildVersion] = useState(0);
-  const [selected, setSelected] = useState(""); const [mateId, setMateId] = useState(""); const [hidden, setHidden] = useState(new Set<string>());
+  const [selected, setSelected] = useState(""); const [mateId, setMateId] = useState(""); const [hidden, setHidden] = useState(new Set<string>()); const [ghost, setGhost] = useState<Set<string>>(() => new Set());
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [multiSelectedIds, setMultiSelectedIds] = useState<Set<string>>(() => new Set());
   const [measuringDistance, setMeasuringDistance] = useState(false);
+  const [measurePlanes, setMeasurePlanes] = useState(false);
+  const [measureItems, setMeasureItems] = useState<MeasureItem[]>([]);
   const [fit, setFit] = useState(0);
   const [mateListComponentId, setMateListComponentId] = useState(""); const [componentMateQuery, setComponentMateQuery] = useState("");
   const [selectedMateIds, setSelectedMateIds] = useState<Set<string>>(() => new Set());
@@ -2299,6 +2656,22 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
   const onLiveSnapshotRef = useRef(onLiveSnapshot);
   onLiveSnapshotRef.current = onLiveSnapshot;
   useEffect(() => { snapshotRef.current = snapshot; onLiveSnapshotRef.current?.(snapshot); }, [snapshot]);
+  useEffect(() => {
+    const covered = (id: string) => {
+      for (const h of hidden) if (id === h || id.startsWith(h + "/")) return true;
+      return false;
+    };
+    setMeasureItems(items => {
+      const next = items.filter(item => !covered(item.kind === "face" ? item.face.componentId : item.line.componentId));
+      return next.length === items.length ? items : next;
+    });
+    setMateDraft(draft => {
+      if (!draft?.faces.length) return draft;
+      const faces = draft.faces.filter(face => !covered(face.componentId));
+      if (faces.length === draft.faces.length) return draft;
+      return { ...draft, faces, picks: [...new Set(faces.map(face => face.componentId))] };
+    });
+  }, [hidden]);
   useEffect(() => () => { onLiveSnapshotRef.current?.(null); }, []);
 
   const initialCapture=useRef<Promise<AssemblySnapshot>|null>(null);
@@ -2448,14 +2821,64 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setHistory(h => h.slice(0, -1));
     try { await applySnapshot(prev); setMessage("已还原上一步"); } catch (e) { setMessage(String(e)); }
   }
+  function ghostIds(): string[] {
+    return multiSelectedIds.size ? [...multiSelectedIds] : selected ? [selected] : [];
+  }
+  function componentIsGhost(id: string): boolean {
+    if (!snapshot) return ghost.has(id);
+    const byId = new Map(snapshot.components.map(c => [c.id, c]));
+    let current = byId.get(id);
+    const seen = new Set<string>();
+    while (current && !seen.has(current.id)) {
+      if (ghost.has(current.id)) return true;
+      seen.add(current.id);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+    return false;
+  }
+  function toggleGhostIds(ids: string[]) {
+    if (!ids.length) { setMessage("先在模型或装配树里选中零件，再透明化"); return; }
+    const allOn = ids.every(id => ghost.has(id));
+    setGhost(old => {
+      const next = new Set(old);
+      for (const id of ids) allOn ? next.delete(id) : next.add(id);
+      return next;
+    });
+    const names = ids.map(id => snapshot?.components.find(c => c.id === id)?.name ?? id);
+    const shown = names.slice(0, 3).join("、");
+    const extra = names.length > 3 ? ` 等 ${names.length} 件` : "";
+    setMessage(allOn ? `已取消透明：${shown}${extra}` : `已透明化：${shown}${extra}`);
+  }
+  function exportAssembly3mf() {
+    if (!root || !snapshot) { setMessage("没有可导出的模型"); return; }
+    const names = new Map(snapshot.components.map(c => [c.id, c.name]));
+    const objects = assembly3mfMeshes(root, names);
+    if (!objects.length) { setMessage("没有可导出的实体"); return; }
+    const stem = fileStem3mf(snapshot.name || "装配");
+    download3mf(`${stem}.3mf`, objects);
+    setMessage(`已导出 ${stem}.3mf，共 ${objects.length} 个网格`);
+  }
+  function exportAssemblyStl() {
+    if (!root || !snapshot) { setMessage("没有可导出的模型"); return; }
+    const names = new Map(snapshot.components.map(c => [c.id, c.name]));
+    const objects = assembly3mfMeshes(root, names);
+    if (!objects.length) { setMessage("没有可导出的实体"); return; }
+    const saved = downloadStl(fileStem3mf(snapshot.name || "装配"), objects);
+    setMessage(objects.length === 1 ? `已导出 ${saved}` : `已导出 ${saved}，里面 ${objects.length} 个 STL，每个实体一个文件`);
+  }
+  function toggleGhostSelected() { toggleGhostIds(ghostIds()); }
   useEffect(() => registerFeudal3dGamepadMenu("assembly", [
     { id: "fit", label: "适应窗口", run: () => setFit(f => f + 1) },
     { id: "proj", label: persp ? "切换到正交" : "切换到透视", run: () => setPersp(p => !p) },
     { id: "move", label: moveMode ? "退出移动" : "移动模式", run: () => setMoveMode(on => !on) },
+    { id: "ghost", label: ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选", disabled: ghostIds().length === 0, run: () => toggleGhostSelected() },
+    { id: "ghost-clear", label: "恢复全部实体", disabled: ghost.size === 0, run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } },
+    { id: "export-3mf", label: "导出 3MF", disabled: !root, run: () => exportAssembly3mf() },
+    { id: "export-stl", label: "导出 STL", disabled: !root, run: () => exportAssemblyStl() },
     { id: "tree", label: treeOpen ? "收起装配树" : "展开装配树", run: () => setTreeOpen(on => !on) },
     { id: "undo", label: "还原上一步", disabled: busy || history.length === 0, run: () => { void undoStep(); } },
     { id: "back", label: "返回建模", run: () => onClose() },
-  ]), [persp, moveMode, treeOpen, busy, history.length, onClose]);
+  ]), [persp, moveMode, treeOpen, busy, history.length, onClose, selected, multiSelectedIds, ghost, snapshot, root]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -2717,6 +3140,30 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMeasuringDistance(false);
     }
   }
+  function describeMeasure(items: MeasureItem[]) {
+    const nameOf = (id: string) => snapshot?.components.find(c => c.id === id)?.name ?? "零件";
+    const label = (item: MeasureItem) => item.kind === "line" ? `「${nameOf(item.line.componentId)}」的边线` : `「${nameOf(item.face.componentId)}」的${item.face.kind === "plane" ? "平面" : "面"}`;
+    if (!items.length) return "已取消，请点平面或边线";
+    if (items.length < 2) return `已选${label(items[0])}。再点一个平面或边线；再点已选项可取消`;
+    return `${label(items[0])} ↔ ${label(items[1])}：${measurePairText(items[0], items[1])}。再点已选项可取消`;
+  }
+  function pickMeasurePlane(face: MateFacePick | null, _componentId?: string, line?: MeasureLine | null) {
+    const item: MeasureItem | null = line ? { kind: "line", line } : face ? { kind: "face", face } : null;
+    if (!item) { setMessage("请点到零件的面或边线上"); return; }
+    if (item.kind === "face" && item.face.kind !== "plane") { setMessage("曲面不能量垂直距离，请点平面，或贴近边线来量线距"); return; }
+    const same = (existing: MeasureItem) => item.kind === "line"
+      ? existing.kind === "line" && existing.line.key === item.line.key && existing.line.componentId === item.line.componentId
+      : existing.kind === "face" && existing.face.componentId === item.face.componentId && existing.face.bodyIndex === item.face.bodyIndex && existing.face.faceId === item.face.faceId;
+    if (measureItems.some(same)) {
+      const next = measureItems.filter(existing => !same(existing));
+      setMeasureItems(next);
+      setMessage(describeMeasure(next));
+      return;
+    }
+    const next = measureItems.length >= 2 ? [item] : [...measureItems, item];
+    setMeasureItems(next);
+    setMessage(describeMeasure(next));
+  }
   function pickMateFace(face: MateFacePick | null, componentId: string) {
     if (!mateDraft || (mateDraft.type !== "swMateCOINCIDENT" && mateDraft.type !== "feudal3dCENTER")) {
       pickComponent(componentId);
@@ -2727,9 +3174,16 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     if (!c || c.assembly) { setMessage("请选择零件上的面"); return; }
     if (face.kind !== "plane") { setMessage(`${mateDraft.label}配合请点平面（折弯面不可用）`); return; }
     const sameAs = (other?: MateFacePick) => !!other && other.componentId === face.componentId && other.bodyIndex === face.bodyIndex && other.faceId === face.faceId;
+    const picked = mateDraft.faces.find(existing => sameAs(existing));
+    if (picked) {
+      const faces = mateDraft.faces.filter(existing => !sameAs(existing));
+      setMateDraft({ ...mateDraft, picks: [...new Set(faces.map(f => f.componentId))], faces });
+      setSelected(face.componentId);
+      setMessage(faces.length ? "已取消该面，可重新点选" : "已取消所选面，请重新点选平面");
+      return;
+    }
     setSelected(face.componentId);
     if (mateDraft.type === "feudal3dCENTER") {
-      if (mateDraft.faces.some(existing => sameAs(existing))) { setMessage("这个面已经选过，请选择另一个平面"); return; }
       const count = mateDraft.faces.length;
       const overlaps = (groupRoot: string, componentId: string) => ancestorsOf(snapshot!, componentId).some(x => x.id === groupRoot) || ancestorsOf(snapshot!, groupRoot).some(x => x.id === componentId);
       if (count === 1 && !centerMateGroupRoot(snapshot!, [mateDraft.faces[0], face])) { setMessage("居中配合：一组的两个面必须来自同一个零件，或同一个子装配体"); return; }
@@ -2749,7 +3203,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       setMessage(`已选「${c.name}」的第 ${count + 1} 个面。${prompts[count]}`);
       return;
     }
-    if (!mateDraft.faces[0] || sameAs(mateDraft.faces[0])) {
+    if (!mateDraft.faces[0]) {
       setMateDraft({ ...mateDraft, picks: [face.componentId, mateDraft.faces[1]?.componentId].filter(Boolean) as string[], faces: mateDraft.faces[1] ? [face, mateDraft.faces[1]] : [face] });
       setMessage(`第一面：${c.name} · 平面。请点选第二个平面`);
       return;
@@ -3269,6 +3723,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       return n;
     });
   }
+  const solidSizes = useMemo(() => (root ? assemblySolidSizes(root) : new Map<string, { label: string; size: [number, number, number] }[]>()), [root, rebuildVersion]);
   function tree(parent: string, depth = 0): React.ReactNode { return (children.get(parent) || [])
     .filter(c => !componentSearchIds || componentSearchIds.has(c.id))
     .map(c => {
@@ -3286,8 +3741,11 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         >{folded ? "▸" : "▾"}</button>
       ) : <span style={{ width: 16, flexShrink: 0 }} />}
       <input type="checkbox" aria-label={`显示 ${c.name}`} disabled={c.suppressed} checked={!hidden.has(c.id)&&!c.suppressed} onClick={e => e.stopPropagation()} onChange={() => setHidden(old => { const n = new Set(old); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
-      <span style={treeItemNameStyle}>{c.assembly ? "▣" : "◇"} {c.name}</span>
-      <span style={treeItemTypeStyle}>{c.fixed ? "固定" : c.suppressed ? "压缩" : ""}</span>
+      <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column" }}>
+        <span style={treeItemNameStyle}>{c.assembly ? "▣" : "◇"} {c.name}</span>
+        {!c.assembly && solidSizes.get(c.id)?.length ? <span style={{ fontSize: 10.5, color: "#475569", whiteSpace: "normal", lineHeight: 1.35 }} title="各实体自身的包围框，毫米，X × Y × Z">{(solidSizes.get(c.id) ?? []).map(item => `${(solidSizes.get(c.id)?.length ?? 0) > 1 ? `${item.label} ` : ""}${formatAabbMm(item.size)}`).join(" · ")}</span> : null}
+      </span>
+      <span style={treeItemTypeStyle}>{[c.fixed ? "固定" : c.suppressed ? "压缩" : "", componentIsGhost(c.id) ? "透明" : ""].filter(Boolean).join(" ")}</span>
     </div>
     {folded ? null : tree(c.id, depth + 1)}
   </div>; }); }
@@ -3300,8 +3758,8 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
       <OrthoCamera active={!persp} />
       <hemisphereLight args={["#ffffff", "#667788", 2]} />
       <directionalLight position={[5, 8, 5]} intensity={2} />
-      {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} moveMode={moveMode && !mateDraft && !busy} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} />}
-      <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy} pickFaces={mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={pickMateFace} />
+      {root && <View root={root} fit={fit} selected={highlights} hidden={hidden} ghost={ghost} isolated={isolated} componentNames={snapshot?.components.map(c => ({ id: c.id, name: c.name })) ?? []} facePicks={measurePlanes ? measureItems.flatMap((item, slot) => item.kind === "face" ? [{ ...item.face, slot }] : []) : mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER" ? mateDraft.faces : shownMateFaces} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} lineMarks={measureItems.flatMap((item, slot) => item.kind === "line" ? [{ ...item.line, slot }] : [])} moveMode={moveMode && !mateDraft && !busy && !measurePlanes} moveTargetId={moveTargetId} canMove={canMoveComponent} constrainDelta={constrainMoveDelta} onMoveCommit={commitMoveMatrix} onMoveBlocked={() => setMessage("重合配合已锁住贴合方向，不能沿法向把面分开；可以在面上滑动，或绕法向转动")} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} focusKey={chosenMate && !mateDraft ? chosenMate.id : ""} focusPoints={shownMateFocus} onCameraOrientation={onCameraOrientation} />}
+      <AssemblyGamepad moveMode={moveMode && !mateDraft && !busy && !measurePlanes} pickFaces={measurePlanes || mateDraft?.type === "swMateCOINCIDENT" || mateDraft?.type === "feudal3dCENTER"} pickLines={measurePlanes} onFit={() => setFit(f => f + 1)} onTogglePersp={() => setPersp(p => !p)} onCancel={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else if (moveMode) { setMoveMode(false); setMessage("已退出移动模式"); } }} onHint={setMessage} onSelect={pickComponent} onPickFace={measurePlanes ? pickMeasurePlane : pickMateFace} />
     </Canvas>
     <Feudal3dGamepadCrosshair />
     <Feudal3dGamepadMenuOverlay />
@@ -3366,16 +3824,21 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 <button type="button" style={miniBtnStyle} disabled={busy || !hasParts} title="多选零件并按方向、间距和数量创建阵列子装配体" onClick={() => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(true); }}>零件阵列</button>
                 <button type="button" style={multiSelectMode ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !hasParts || !!mateDraft || moveMode} title={multiSelectMode ? "结束多选；当前选择保留用于测量" : "开启后可在模型或装配树中逐个选择模型，再点一次取消选择"} onClick={() => { if (multiSelectMode) setMultiSelectMode(false); else { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMultiSelectMode(true); setMessage("多选模式已开启，请在模型或装配树中选择两件模型"); } }}>{multiSelectMode ? "完成多选" : "多选模型"}</button>
                 <button type="button" style={miniBtnStyle} disabled={!snapshot || busy} title="重新生成所有零件的三维显示；增删零件或修改零件数据后会自动重建，删除或修改配合不需要重建" onClick={() => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); }}>重建模型</button>
+                <button type="button" style={miniBtnStyle} disabled={!root || busy} title="把当前装配导出为 .3mf（毫米，Z 朝上），隐藏的零件不导出" onClick={exportAssembly3mf}>导出3MF</button>
+                <button type="button" style={miniBtnStyle} disabled={!root || busy} title="导出 STL（毫米，Z 朝上）。多个实体打成一个 zip，每个实体一个 .stl，切片软件里能分开看到" onClick={exportAssemblyStl}>导出STL</button>
                 <button type="button" style={miniBtnStyle} disabled={busy || !history.length} title="撤销最近一次项目更改（读取 SW / 打开 / 新建 / 插入 / 删除），可连续还原，Ctrl+Z" onClick={() => { void undoStep(); }}>还原上一步</button>
                 {multiSelectedIds.size > 0 ? <button type="button" style={compactBtn} disabled={busy} onClick={() => { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMessage("已清空多选"); }}>清空多选</button> : null}
               </> },
               { id: "view" as const, label: persp ? "视图 · 透视" : "视图", body: <>
                 <button type="button" style={miniBtnStyle} onClick={() => setFit(f => f + 1)}>适应窗口</button>
                 <button type="button" style={miniBtnStyle} title={persp ? "当前透视投影，点击切换正交" : "当前正交投影，点击切换透视"} onClick={() => setPersp(p => !p)}>{persp ? "透视" : "正交"}</button>
+                <button type="button" style={ghostIds().length && ghostIds().every(id => ghost.has(id)) ? miniPrimaryBtnStyle : miniBtnStyle} disabled={!ghostIds().length} title="把选中的零件或子装配画成半透明，方便看内部；选中子装配会连同下级一起透明，再点一次恢复" onClick={toggleGhostSelected}>{ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选"}</button>
+                {ghost.size ? <button type="button" style={miniBtnStyle} title="取消所有零件的透明" onClick={() => { setGhost(new Set()); setMessage("已恢复全部实体"); }}>恢复全部</button> : null}
                 <Feudal3dRegionScreenshot />
               </> },
               { id: "mate" as const, label: "配合", active: !!mateDraft, body: <>
                 <button type="button" style={mateDraft ? miniPrimaryBtnStyle : miniBtnStyle} disabled={busy || !hasParts} title={mateDraft ? "正在新建配合，再点可取消" : "先选择配合类型；重合配合点两个平面，所属装配体整组贴合"} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消新建配合" : "新建配合"}</button>
+                <button type="button" style={measurePlanes ? miniPrimaryBtnStyle : miniBtnStyle} disabled={!root || busy} title="点两个平面或两条边线，也可一面一线。贴着边点会选线，点在面中间会选面" onClick={() => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else { setMeasurePlanes(true); setMeasureItems([]); setMateId(""); setMessage("测量：点平面或边线。贴着边点选线，再点已选项可取消"); } }}>{measurePlanes ? "完成测量" : "测量"}</button>
                 <button type="button" style={miniBtnStyle} disabled={busy || measuringDistance || multiSelectedIds.size !== 2 || !root} title="测量所选两件模型三角网格表面之间的最近距离" onClick={() => { void measureSelectedDistance(); }}>{measuringDistance ? "测量中…" : "测量间距"}</button>
                 {multiSelectedIds.size > 0 ? <span style={{ fontSize: 11, color: "#475569" }}>已选 {multiSelectedIds.size} 件</span> : null}
               </> },
@@ -3427,8 +3890,27 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         </div>
       )}
     </div>
-    {mateDraft || chosenMate || component || mateListComponent ? (
+    {mateDraft || chosenMate || component || mateListComponent || measurePlanes ? (
       <div style={{ position: "absolute", right: 12, top: 12, width: 268, maxWidth: "min(268px, calc(100% - 24px))", maxHeight: "calc(100% - 24px)", overflowY: "auto", zIndex: 40, display: "flex", flexDirection: "column", gap: 8, pointerEvents: "none" }}>
+        {measurePlanes ? (
+          <div style={{ ...cardStyle, padding: "8px 10px", fontSize: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ fontWeight: 700, fontSize: 12.5 }}>测量</div>
+              <span style={{ flex: 1 }} />
+              <button type="button" style={compactBtn} onClick={() => { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); }}>完成</button>
+            </div>
+            <div style={{ color: "#64748b", marginTop: 4 }}>点平面或边线。贴着边点会选线，点在面中间会选面。再点一次可取消。</div>
+            {measureItems.map((item, i) => (
+              <div key={item.kind === "line" ? `line-${item.line.componentId}-${item.line.key}` : `face-${item.face.componentId}-${item.face.bodyIndex}-${item.face.faceId}`} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
+                <span style={{ width: 10, height: 10, borderRadius: 2, flexShrink: 0, background: MATE_FACE_COLORS[i] ?? "#94a3b8" }} />
+                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i === 0 ? "第一项" : "第二项"} · {item.kind === "line" ? "边线" : "平面"} · {snapshot?.components.find(c => c.id === (item.kind === "line" ? item.line.componentId : item.face.componentId))?.name ?? ""}</span>
+                <button type="button" style={compactBtn} onClick={() => { const next = measureItems.filter((_, index) => index !== i); setMeasureItems(next); setMessage(describeMeasure(next)); }}>清空</button>
+              </div>
+            ))}
+            <div style={{ marginTop: 6, fontWeight: 600 }}>{measureItems.length < 2 ? "还没选满两项" : measurePairText(measureItems[0], measureItems[1])}</div>
+            <button type="button" style={{ ...compactBtn, marginTop: 6 }} disabled={!measureItems.length} onClick={() => { setMeasureItems([]); setMessage("已清空，请点平面或边线"); }}>全部清空</button>
+          </div>
+        ) : null}
         {mateDraft ? (
           <div style={{ ...cardStyle, padding: "8px 10px", fontSize: 12 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -3525,6 +4007,9 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
         {selectedPosition ? <div style={{ fontSize: 10.5, color: "#475569", marginTop: 3 }} title="该组件在装配坐标系中的当前位置">
           当前坐标 mm：X {coordinate(selectedPosition.x)} · Y {coordinate(selectedPosition.y)} · Z {coordinate(selectedPosition.z)}
         </div> : null}
+        {!component.assembly && solidSizes.get(component.id)?.length ? <div style={{ fontSize: 11, color: "#334155", marginTop: 3 }} title="各实体自身的包围框，毫米，X × Y × Z">
+          {(solidSizes.get(component.id) ?? []).map(item => <div key={item.label}>{(solidSizes.get(component.id)?.length ?? 0) > 1 ? `${item.label} ` : "包围框 "}{formatAabbMm(item.size)}</div>)}
+        </div> : null}
         <div style={{ marginTop: 6 }}>
           <AsmFoldBar
             open={partFold}
@@ -3536,6 +4021,7 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
                 <button type="button" style={compactBtn} onClick={() => { setMateListComponentId(component.id); setComponentMateQuery(""); setSelectedMateIds(new Set()); }}>查看配合</button>
                 <button type="button" style={compactBtn} disabled={busy || !hasParts} onClick={() => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); }}>{mateDraft ? "取消新建配合" : "新建配合"}</button>
                 <button type="button" style={compactBtn} onClick={() => { setIsolated(isolated ? null : component.id); setFit(v => v + 1); }}>{isolated ? "返回整机" : "单独查看"}</button>
+                <button type="button" style={ghost.has(component.id) ? compactPrimaryBtn : compactBtn} title="把这个零件画成半透明，方便看内部；子装配会连同下级一起透明，再点一次恢复" onClick={() => toggleGhostIds([component.id])}>{ghost.has(component.id) ? "取消透明" : "透明"}</button>
                 {fitted?.sheet ? <button type="button" style={compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], sheet: fitted.sheet, partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>钣金编辑</button> : null}
                 {fitted?.nativeBodies ? <button type="button" style={fitted?.sheet ? compactBtn : compactPrimaryBtn} onClick={() => onOpenPart?.({ name: component.name, features: [], nativeBodies: fitted.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(component), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt })}>去建模编辑</button> : null}
                 {fitted && !fitted.nativeBodies && !fitted.sheet ? <button type="button" style={compactBtn} onClick={() => onOpenPart?.({ name: component.name, features: fitted.features })}>去建模编辑</button> : null}

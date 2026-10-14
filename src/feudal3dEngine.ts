@@ -5,6 +5,7 @@ import type {Feudal3dBodyPick} from "./Feudal3dBodyEditor";
 import * as THREE from "three";
 import { matchesSheetFeature, resolveSheetHistory, sheetPatternInstances, type SheetHistoryFeature } from './feudal3dSheetFeatures';
 import { appendFeudal3dLog } from "./feudal3dLog";
+import { aabbSizeMm, download3mf, downloadStl as saveStlFile, fileStem3mf, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
 import {
   buildSheetFlatGeometry,
   buildSheetGeometry,
@@ -78,6 +79,8 @@ export type Feudal3dState = {
   tubeWall: number;
   /** 场景实体数（含基座） */
   solidCount: number;
+  /** 每个可见实体自身的包围框尺寸（毫米，X × Y × Z） */
+  solidSizes: Feudal3dSolidSize[];
   /** 倒圆角半径（edgeFillet 模式） */
   filletRadius: number;
   /** 倒圆角模式是否已点选边线 */
@@ -115,6 +118,10 @@ export type Feudal3dState = {
   moveSnapActive: boolean;
   /** 草图移动：吸附目标标签（原点 / 顶点），无吸附为空 */
   moveSnapLabel: string;
+  /** 当前选中的实体是否已透明 */
+  selectedGhost: boolean;
+  /** 当前处于透明状态的实体数 */
+  ghostCount: number;
 };
 
 type SketchSegRef = { chain: number; edge: number };
@@ -212,6 +219,9 @@ type SketchPrim =
 
 /** 草图工具：自由绘制 / 矩形 / 圆形 / 空心方管 / 六角形 / 链轮 / 移动（选中几何平移） */
 export type Feudal3dTool = "free" | "rect" | "circle" | "tube" | "hex" | "sprocket" | "move";
+
+/** 一个实体的包围框尺寸（毫米，X × Y × Z，圆整到 0.1） */
+export type Feudal3dSolidSize = { name: string; size: [number, number, number]; index: number };
 
 /** 包围盒快照（世界坐标，圆整到 0.1） */
 export type Feudal3dBBox = { min: number[]; max: number[]; center: number[] };
@@ -605,6 +615,7 @@ const ORIGIN_PLANES = [
 ];
 const DEFAULT_CAM: CamState = { tx: 0, ty: 12, tz: 0, yaw: -0.62, pitch: 0.5, dist: 320 };
 const TAP_MOVE_PX = 6; // 点按与拖动的位移阈值（像素）
+const TAP_MOVE_PX_COARSE = 18; // 手指点按的抖动更大，超过这个才当拖动视角
 const DBLCLICK_MS = 280; // 单击编辑 / 双击草图 的间隔
 const STROKE_SPACING = 1.6; // 手绘采样最小间距（世界单位）
 const RDP_EPSILON = 0.9; // 折线简化容差（世界单位）
@@ -718,17 +729,18 @@ export class Feudal3dEngine {
   setNativeMove(callback:((index:number,delta:number[])=>boolean)|null){this.nativeMove=callback;}
   showNativeBodies(bodies:NativeBody[],onPick:(pick:Feudal3dBodyPick)=>void,fit=false){
     const geometries=bodies.map(b=>bodyGeometry(b));
-    this.backToSelectHard();this.hideNativeBodies();const group=new THREE.Group();this.nativeGroup=group;this.nativePick=onPick;this.nativeBodies=bodies;
-    geometries.forEach((g,i)=>{const solid=this.addSolid(g);this.solids.pop();solid.mesh.userData.bodyIndex=i;group.add(solid.mesh);this.nativeSolids.push(solid);});
+    this.backToSelectHard();this.hideNativeBodies(true);const group=new THREE.Group();this.nativeGroup=group;this.nativePick=onPick;this.nativeBodies=bodies;
+    geometries.forEach((g,i)=>{const solid=this.addSolid(g);this.solids.pop();solid.mesh.userData.bodyIndex=i;group.add(solid.mesh);this.nativeSolids.push(solid);if(this.nativeGhost.has(i))this.ghostSolids.add(solid);this.syncSolidGhost(solid);});
     for(const solid of this.solids)solid.mesh.visible=false;
     this.scene.add(group);if(fit){this.setOrtho(true);this.fitView();}
     if(this.moveMode)this.canvas.style.cursor="move";
     this.emit();
   }
-  hideNativeBodies(){
+  hideNativeBodies(keepIndexes=false){
     this.backToSelectHard();
     if(this.nativeGroup){this.scene.remove(this.nativeGroup);for(const solid of this.nativeSolids)this.disposeSolid(solid);}
     this.nativeGroup=null;this.nativePick=null;this.nativeSolids=[];for(const solid of this.solids)solid.mesh.visible=true;
+    if(!keepIndexes)this.nativeGhost.clear();
   }
 
   /** 复制到剪贴板：优先参数化实体，否则用当前网格，钣金同时带可编辑定义 */
@@ -745,6 +757,60 @@ export class Feudal3dEngine {
     else for (const solid of this.solids) if (solid.mesh.visible) meshes.push(solid.mesh);
     const nativeBodies = meshes.map((mesh, i) => this.meshAsImportedBody(mesh, meshes.length === 1 ? name : `${name}-${i + 1}`));
     return { name, nativeBodies, sheet, features };
+  }
+
+  /** 当前可见实体，网格已经乘上世界矩阵。建模坐标 Y 朝上，导出前转成 3MF 的 Z 朝上；从装配打开的参数化零件本身就是 Z 朝上。 */
+  meshesFor3mf(): Mesh3mf[] {
+    const solids = this.nativeGroup ? this.nativeSolids : this.solids.filter((solid) => solid.mesh.visible);
+    const convertYUp = !this.nativeGroup;
+    const out: Mesh3mf[] = [];
+    solids.forEach((solid, index) => {
+      solid.mesh.updateWorldMatrix(true, false);
+      const mesh = meshFromGeometry(this.meshExportName(solid, index), solid.mesh.geometry, solid.mesh.matrixWorld, convertYUp);
+      if (mesh) out.push(mesh);
+    });
+    return out;
+  }
+
+  download3mf() {
+    const objects = this.meshesFor3mf();
+    if (!objects.length) {
+      this.msg("当前没有可导出的实体");
+      return;
+    }
+    const stem = fileStem3mf(this.partName || "feudal3d");
+    download3mf(`${stem}.3mf`, objects);
+    this.msg(`已导出 ${stem}.3mf，共 ${objects.length} 个网格`);
+    appendFeudal3dLog("info", `导出 ${stem}.3mf`, `${objects.length} 个网格，单位毫米`);
+  }
+
+  downloadStl() {
+    const objects = this.meshesFor3mf();
+    if (!objects.length) {
+      this.msg("当前没有可导出的实体");
+      return;
+    }
+    const stem = fileStem3mf(this.partName || "feudal3d");
+    const saved = saveStlFile(stem, objects);
+    const detail = objects.length === 1 ? "1 个实体" : `${objects.length} 个 STL，每个实体一个文件`;
+    this.msg(`已导出 ${saved}，${detail}`);
+    appendFeudal3dLog("info", `导出 ${saved}`, `${detail}，单位毫米`);
+  }
+
+  private snapshotSolidSizes(): Feudal3dSolidSize[] {
+    const solids = this.nativeGroup ? this.nativeSolids : this.solids.filter((solid) => solid.mesh.visible);
+    const out: Feudal3dSolidSize[] = [];
+    solids.forEach((solid, index) => {
+      const size = aabbSizeMm(solid.mesh.geometry);
+      if (size) out.push({ name: this.meshExportName(solid, index), size, index });
+    });
+    return out;
+  }
+
+  private meshExportName(solid: Solid, index: number): string {
+    const bodyIndex = solid.mesh.userData.bodyIndex;
+    if (typeof bodyIndex === "number" && this.nativeBodies[bodyIndex]?.name) return this.nativeBodies[bodyIndex].name;
+    return this.features.find((feature) => feature.solid === solid && feature.type !== "fillet")?.name ?? `实体 ${index + 1}`;
   }
 
   /** 当前视图缩成小图，随剪贴板带走，粘贴端写成缩略图 */
@@ -803,6 +869,9 @@ export class Feudal3dEngine {
   private msgTimer: number | null = null;
 
   private solids: Solid[] = [];
+  /** 半透明显示的实体（零件里按网格对象记，参数化零件另按序号记住，重建后还能套回去） */
+  private ghostSolids = new Set<Solid>();
+  private nativeGhost = new Set<number>();
   private baseColor = new THREE.Color(COLOR_BODY);
   private selected: { solid: Solid; faceId: number } | null = null;
   private hover: { solid: Solid; faceId: number } | null = null;
@@ -933,7 +1002,7 @@ export class Feudal3dEngine {
 
   // 指针状态
   private pointers = new Map<number, { x: number; y: number }>();
-  private dragInfo: { startX: number; startY: number; x: number; y: number; moved: boolean; pan?: boolean } | null =
+  private dragInfo: { startX: number; startY: number; x: number; y: number; moved: boolean; pan?: boolean; coarse?: boolean } | null =
     null;
   /** 移动模式：沿视线平面拖零件，提交前只改 mesh.position，相机不动 */
   private moveMode = false;
@@ -1222,6 +1291,72 @@ export class Feudal3dEngine {
       { tx: center.x, ty: center.y, tz: center.z, yaw: this.cam.yaw, pitch: this.cam.pitch, dist },
       350,
     );
+  }
+
+  /** 当前可以透明化的实体：优先面上的选择，否则用特征树选中的特征所属实体 */
+  private ghostTarget(): Solid | null {
+    if (this.selected) return this.selected.solid;
+    if (this.selectedFeatureId != null) return this.findFeature(this.selectedFeatureId)?.solid ?? null;
+    return null;
+  }
+
+  /** 把选中实体改成半透明，再点一次恢复。参数化零件按实体序号记住，网格重建后仍生效。 */
+  toggleSelectedGhost() {
+    const solid = this.ghostTarget();
+    if (!solid) {
+      this.msg("先选中要透明的实体");
+      return;
+    }
+    const on = this.ghostSolids.has(solid);
+    if (on) this.ghostSolids.delete(solid);
+    else this.ghostSolids.add(solid);
+    const index = solid.mesh.userData.bodyIndex;
+    if (typeof index === "number") {
+      if (on) this.nativeGhost.delete(index);
+      else this.nativeGhost.add(index);
+    }
+    this.syncSolidGhost(solid);
+    const name = this.ghostName(solid);
+    this.msg(on ? `已取消透明：${name}` : `已透明化：${name}`);
+    this.emit();
+  }
+
+  /** 恢复全部透明实体。silent 用于切换零件时清掉上一件的记录，不弹提示。 */
+  clearGhost(silent = false) {
+    const solids = [...this.ghostSolids];
+    this.ghostSolids.clear();
+    this.nativeGhost.clear();
+    for (const solid of solids) this.syncSolidGhost(solid);
+    if (!silent && solids.length) this.msg("已恢复全部实体");
+    if (solids.length || !silent) this.emit();
+  }
+
+  private ghostName(solid: Solid): string {
+    const index = solid.mesh.userData.bodyIndex;
+    if (typeof index === "number" && this.nativeBodies[index]?.name) return this.nativeBodies[index].name;
+    return this.features.find((f) => f.solid === solid)?.name ?? "实体";
+  }
+
+  private syncSolidGhost(solid: Solid) {
+    const on = this.ghostSolids.has(solid);
+    const mats = Array.isArray(solid.mesh.material) ? solid.mesh.material : [solid.mesh.material];
+    for (const material of mats) {
+      if (!(material instanceof THREE.MeshStandardMaterial)) continue;
+      material.transparent = on;
+      material.opacity = on ? 0.28 : 1;
+      material.depthWrite = !on;
+      material.side = on ? THREE.DoubleSide : THREE.FrontSide;
+      material.needsUpdate = true;
+    }
+    solid.mesh.renderOrder = on ? 2 : 0;
+    for (const child of solid.mesh.children) {
+      if (!(child instanceof THREE.LineSegments)) continue;
+      const line = child.material as THREE.LineBasicMaterial;
+      line.transparent = on;
+      line.opacity = on ? 0.72 : 1;
+      line.depthWrite = !on;
+      line.needsUpdate = true;
+    }
   }
 
   // ===== 建模操作（React UI 调用） =====
@@ -2665,10 +2800,11 @@ export class Feudal3dEngine {
 
   /** 进入测量：点选两个平面，显示沿法向的垂直距离 */
   enterMeasure() {
-    if (this.mode !== "select") {
-      this.msg("先退出当前模式再测量");
+    if (this.mode === "measure") {
+      this.exitMeasure();
       return;
     }
+    if (this.mode !== "select") this.backToSelectHard();
     this.clearFeatureSelection();
     this.patternSeedPick = null;
     this.measureFaces = [];
@@ -3148,6 +3284,7 @@ export class Feudal3dEngine {
     solid.triFace = triFace;
     solid.faceTris = faceTris;
     solid.center = center;
+    this.syncSolidGhost(solid);
   }
 
   // ===== 特征树 =====
@@ -4112,7 +4249,9 @@ export class Feudal3dEngine {
     this.emit();
   }
 
-  private disposeSolid(solid: Solid) {    solid.mesh.geometry.dispose();
+  private disposeSolid(solid: Solid) {
+    this.ghostSolids.delete(solid);
+    solid.mesh.geometry.dispose();
     (solid.mesh.material as THREE.Material).dispose();
     solid.mesh.children.forEach((child) => {
       if (child instanceof THREE.LineSegments) {
@@ -5466,6 +5605,7 @@ export class Feudal3dEngine {
       }
     }
     solid.mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(solid.mesh.geometry, 24), new THREE.LineBasicMaterial({ color: COLOR_EDGE })));
+    this.syncSolidGhost(solid);
     solid.center.add(delta);
     for (const f of this.features) {
       if (f.solid !== solid) continue;
@@ -5674,6 +5814,19 @@ export class Feudal3dEngine {
     return this.planeToLocal(hit);
   }
 
+  /** iPad Safari 触摸的 pointerup 上 button 是 -1，仍应算一次点选或测量 */
+  private isPrimaryPointer(e: PointerEvent) {
+    return e.pointerType === "touch" || e.pointerType === "pen" || e.button === 0;
+  }
+
+  private coarsePointer(e: PointerEvent) {
+    return e.pointerType === "touch" || e.pointerType === "pen";
+  }
+
+  private tapSlop(coarse: boolean) {
+    return coarse ? TAP_MOVE_PX_COARSE : TAP_MOVE_PX;
+  }
+
   private onPointerDown = (e: PointerEvent) => {
     e.preventDefault();
     try {
@@ -5700,7 +5853,7 @@ export class Feudal3dEngine {
     if (this.pointers.size !== 1) return;
 
     if (this.moveMode && this.mode === "select") {
-      if (e.button === 0) {
+      if (this.isPrimaryPointer(e)) {
         const target = this.pickNearest(e);
         if (target?.kind === "face") {
           const mesh = target.solid.mesh;
@@ -5719,7 +5872,7 @@ export class Feudal3dEngine {
           return;
         }
       }
-      this.dragInfo = { startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, moved: false, pan: true };
+      this.dragInfo = { startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, moved: false, pan: true, coarse: this.coarsePointer(e) };
       return;
     }
 
@@ -5798,6 +5951,7 @@ export class Feudal3dEngine {
         x: e.clientX,
         y: e.clientY,
         moved: false,
+        coarse: this.coarsePointer(e),
       };
     }
   };
@@ -5913,7 +6067,7 @@ export class Feudal3dEngine {
       } else if (this.pendingTap) {
         const dx = e.clientX - this.pendingTap.x;
         const dy = e.clientY - this.pendingTap.y;
-        if (Math.hypot(dx, dy) > TAP_MOVE_PX) {
+        if (Math.hypot(dx, dy) > this.tapSlop(this.coarsePointer(e))) {
           // 点按变成了拖动：开始一笔自由绘制
           const p = this.sketchPointAt(e);
           if (p) {
@@ -5934,7 +6088,7 @@ export class Feudal3dEngine {
       if (!this.dragInfo.moved) {
         // 相对按下起点的累计位移超过阈值才算拖动，避免点选时视角抖动
         const total = Math.hypot(e.clientX - this.dragInfo.startX, e.clientY - this.dragInfo.startY);
-        if (total > TAP_MOVE_PX) this.dragInfo.moved = true;
+        if (total > this.tapSlop(!!this.dragInfo.coarse)) this.dragInfo.moved = true;
       }
       if (this.dragInfo.moved) {
         if (this.dragInfo.pan) this.panBy(dx, dy);
@@ -6000,7 +6154,7 @@ export class Feudal3dEngine {
       }
       const tap = this.sketchTap;
       this.sketchTap = null;
-      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= TAP_MOVE_PX) {
+      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= this.tapSlop(this.coarsePointer(e))) {
         if (tap.onEntity) {
           if (this.prim) {
             this.sketchEntitySel = true;
@@ -6038,7 +6192,7 @@ export class Feudal3dEngine {
     }
 
     if (this.dragInfo) {
-      if (!this.dragInfo.moved && e.button === 0) {
+      if (!this.dragInfo.moved && this.isPrimaryPointer(e)) {
         if (this.mode === "select") this.noteSelectClick(e);
         else if (this.mode === "extrude" && this.isBackgroundClick(e)) this.exitCurrentEdit();
         else if (this.mode === "edgeFillet") this.pickEdgeAt(e);
@@ -6943,6 +7097,7 @@ export class Feudal3dEngine {
       tubeWall: this.tubeWall,
       sprocketTeeth: this.sprocketTeeth,
       solidCount: this.nativeGroup?this.nativeSolids.length:this.solids.length,
+      solidSizes: this.snapshotSolidSizes(),
       filletRadius: this.filletRadius,
       edgeFilletPicked: this.edgeCtx?.picked != null || this.sheetEdgePicked != null,
       features: this.snapshotFeatures(),
@@ -6964,6 +7119,11 @@ export class Feudal3dEngine {
       moveSnapLabel: this.isSketchMoveMode()
         ? (this.moveDrag?.snapLabel || this.moveSnapHover?.label || "")
         : "",
+      selectedGhost: (() => {
+        const solid = this.ghostTarget();
+        return solid != null && this.ghostSolids.has(solid);
+      })(),
+      ghostCount: this.ghostSolids.size,
     });
   }
 

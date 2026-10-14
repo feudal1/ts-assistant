@@ -9,6 +9,7 @@ import {
   type CSSProperties,
 } from "react";
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
+import { formatAabbMm } from "./feudal3d3mf";
 import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
@@ -76,6 +77,7 @@ const initialState: Feudal3dState = {
   tubeWall: 4,
   sprocketTeeth: 11,
   solidCount: 0,
+  solidSizes: [],
   filletRadius: 1,
   edgeFilletPicked: false,
   features: [],
@@ -95,6 +97,8 @@ const initialState: Feudal3dState = {
   moveSnapHasBase: false,
   moveSnapActive: false,
   moveSnapLabel: "",
+  selectedGhost: false,
+  ghostCount: 0,
 };
 
 /** 外层横排：左建模区 + 右侧参考面板（懒石网），面板关闭时与原来单栏一致 */
@@ -688,6 +692,15 @@ function IconMove() {
   );
 }
 
+function IconGhost() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6L12 3.2zm0 2.2L6.2 8.4 12 11.6l5.8-3.2L12 5.4z" opacity="0.45" />
+      <path d="M5.2 10.2v5.6l5.6 3.1v-5.6l-5.6-3.1zm13.6 0-5.6 3.1v5.6l5.6-3.1v-5.6z" />
+    </svg>
+  );
+}
+
 function IconOrtho() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -766,7 +779,7 @@ function modeHint(st: Feudal3dState): string {
     return "拉伸预览：调整深度与方向，确认后生成实体；点击尺寸标注可直接修改数值";
   }
   return st.hasSelection
-    ? "已选中面（橙色高亮）：可进入草图、倒圆角，或直接删除该特征；尺寸标注可点改"
+    ? "已选中面（橙色高亮）：可进入草图、倒圆角、透明化，或直接删除该特征；尺寸标注可点改"
     : "单击实体编辑特征，双击平面进草图；编辑或草图中点空白处退出";
 }
 
@@ -1200,6 +1213,16 @@ export default function Feudal3dPage() {
         { id: "fit", label: "适应窗口", group: "视图", run: () => eng()?.fitView() },
         { id: "proj", label: st.ortho ? "切换到透视" : "切换到正交", group: "视图", run: () => eng()?.setOrtho(!st.ortho) },
         { id: "move", label: st.moveMode ? "退出移动" : "移动模式", group: "视图", run: () => eng()?.setMoveMode(!st.moveMode) },
+        {
+          id: "ghost",
+          label: st.selectedGhost ? "取消透明" : "透明所选",
+          group: "视图",
+          disabled: !st.hasSelection && st.selectedFeatureId == null,
+          run: () => eng()?.toggleSelectedGhost(),
+        },
+        { id: "ghost-clear", label: "恢复全部实体", group: "视图", disabled: st.ghostCount === 0, run: () => eng()?.clearGhost() },
+        { id: "export-3mf", label: "导出 3MF", group: "模型", disabled: st.solidCount === 0, run: () => eng()?.download3mf() },
+        { id: "export-stl", label: "导出 STL", group: "模型", disabled: st.solidCount === 0, run: () => eng()?.downloadStl() },
       );
       if (!nativePart) {
         actions.push({ id: "tree", label: treeOpen ? "收起特征树" : "展开特征树", group: "视图", run: () => setTreeOpen((open) => !open) });
@@ -1216,6 +1239,11 @@ export default function Feudal3dPage() {
     st.tool,
     st.ortho,
     st.moveMode,
+    st.hasSelection,
+    st.selectedFeatureId,
+    st.selectedGhost,
+    st.ghostCount,
+    st.solidCount,
     st.sketchPoints,
     st.sketchSelCount,
     st.sketchLineSelCount,
@@ -1342,7 +1370,7 @@ export default function Feudal3dPage() {
       {!assemblyOpen && <Feudal3dGamepadMenuOverlay />}
       {!assemblyOpen && <Feudal3dGamepadRadialOverlay />}
 
-      {nativePart&&engineRef.current&&<Feudal3dNativePartEditor engineMessage={st.message} mode={st.mode} tool={st.tool} sprocketTeeth={st.sprocketTeeth} moveMode={st.moveMode} part={nativePart} engine={engineRef.current} onClose={()=>{setNativePart(null);setCaptureAssembly(false);setAssemblyOpen(true);}}/>}
+      {nativePart&&engineRef.current&&<Feudal3dNativePartEditor engineMessage={st.message} mode={st.mode} tool={st.tool} sprocketTeeth={st.sprocketTeeth} moveMode={st.moveMode} hasSelection={st.hasSelection||st.selectedFeatureId!=null} selectedGhost={st.selectedGhost} ghostCount={st.ghostCount} solidSizes={st.solidSizes} part={nativePart} engine={engineRef.current} onClose={()=>{setNativePart(null);setCaptureAssembly(false);setAssemblyOpen(true);}}/>}
       {!nativePart&&<>
       {/* 左上：状态提示 + 特征树 */}
       <div style={hintChipStyle}>
@@ -1397,7 +1425,7 @@ export default function Feudal3dPage() {
                 <button
                   type="button"
                   style={topMoreOpen ? miniPrimaryBtnStyle : miniBtnStyle}
-                  title="更多：复刻SW / 装配 / 最近项目 / 复制模型 / 粘贴模型 / 工程图 / 框选截图 / 模型参考站点 / 每日练习 / 日志"
+                  title="更多：复刻SW / 装配 / 最近项目 / 复制模型 / 导出 3MF / 导出 STL / 粘贴模型 / 工程图 / 框选截图 / 模型参考站点 / 每日练习 / 日志"
                   aria-haspopup="menu"
                   aria-expanded={topMoreOpen}
                   onClick={() => setTopMoreOpen((v) => !v)}
@@ -1410,6 +1438,8 @@ export default function Feudal3dPage() {
                     <button type="button" role="menuitem" style={topMoreItemStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="把当前零件或已打开的项目复制到剪贴板，公网和本地可以互相粘贴" onClick={() => { void copyModel(); }}>复制模型</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title="导出当前模型为 .3mf（毫米，Z 朝上）" disabled={st.solidCount === 0} onClick={() => { setTopMoreOpen(false); eng()?.download3mf(); }}>导出 3MF</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title="导出 STL（毫米，Z 朝上）。多个实体打成一个 zip，每个实体一个 .stl" disabled={st.solidCount === 0} onClick={() => { setTopMoreOpen(false); eng()?.downloadStl(); }}>导出 STL</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="从剪贴板读入另一台 Feudal3D 复制的模型，保存进最近项目并打开" onClick={() => { void pasteModel(); }}>粘贴模型</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="打开 STEP/STP 文件预览（本地 OpenCascade 解析，首次使用才加载内核）" onClick={() => { setTopMoreOpen(false); setShowStep(true); }}>STEP 预览</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG" onClick={() => { setTopMoreOpen(false); setShowDrawing(true); }}>工程图</button>
@@ -1493,6 +1523,16 @@ export default function Feudal3dPage() {
           {hintOpen ? <div style={{ marginTop: 4, color: "#4b5563" }}>{modeHint(st)}</div> : null}
           {st.message ? <div style={msgStyle}>{st.message}</div> : null}
           {clipNote ? <div style={msgStyle}>{clipNote}</div> : null}
+          {st.solidSizes.length > 0 ? (
+            <div style={{ marginTop: 6, display: "grid", gap: 2, maxHeight: 140, overflow: "auto" }} title="每个实体自身的包围框，毫米，X × Y × Z">
+              {st.solidSizes.map((item, index) => (
+                <div key={`${item.name}-${index}`} style={{ display: "flex", gap: 8, alignItems: "baseline", fontSize: 12 }}>
+                  <span style={{ fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.name}</span>
+                  <span style={{ marginLeft: "auto", flexShrink: 0, color: "#475569", fontVariantNumeric: "tabular-nums" }}>{formatAabbMm(item.size)}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
           {st.mode === "select" ? (
             <>
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
@@ -1540,6 +1580,24 @@ export default function Feudal3dPage() {
                 >
                   重置
                 </button>
+                <button
+                  type="button"
+                  style={miniBtnStyle}
+                  title="把当前模型导出为 .3mf（毫米，Z 朝上），可直接用切片软件打开"
+                  disabled={st.solidCount === 0}
+                  onClick={() => eng()?.download3mf()}
+                >
+                  导出3MF
+                </button>
+                <button
+                  type="button"
+                  style={miniBtnStyle}
+                  title="导出 STL（毫米，Z 朝上）。一个实体直接下 .stl；多个实体打成 zip，每个实体一个文件，打开就能分开看"
+                  disabled={st.solidCount === 0}
+                  onClick={() => eng()?.downloadStl()}
+                >
+                  导出STL
+                </button>
               </div>
               {swResult ? (
                 <div
@@ -1574,13 +1632,14 @@ export default function Feudal3dPage() {
                 ) : (
                   <button type="button" style={miniBtnStyle} title="点选侧边倒圆角" disabled={!st.hasSelection} onClick={() => eng()?.enterEdgeFillet()}>倒圆角</button>
                 )}
-                <button type="button" style={miniBtnStyle} title="点选两个平面，测量垂直距离" disabled={st.mode !== "select"} onClick={() => eng()?.enterMeasure()}>测量</button>
+                <button type="button" style={miniBtnStyle} title="点选两个平面，测量垂直距离" onClick={() => eng()?.enterMeasure()}>测量</button>
               </div>
             </div>
           ) : (
             <div style={{ pointerEvents: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
               <button type="button" style={miniPrimaryBtnStyle} title="在所选面或上视基准面上新建草图" onClick={() => eng()?.beginCreateSketch()}>草图</button>
-              <button type="button" style={miniBtnStyle} title="展开创建（倒圆角/测量/钣金法兰等）" onClick={() => setCreateOpen(true)}>创建▾</button>
+              <button type="button" style={miniBtnStyle} title="点选两个平面，测量垂直距离" onClick={() => eng()?.enterMeasure()}>测量</button>
+              <button type="button" style={miniBtnStyle} title="展开创建（倒圆角/钣金法兰等）" onClick={() => setCreateOpen(true)}>创建▾</button>
             </div>
           )
         ) : null}
@@ -1716,6 +1775,16 @@ export default function Feudal3dPage() {
           <IconMove />
           <span style={toolBtnLabelStyle}>{st.moveMode ? "退出" : "移动"}</span>
         </button>
+        <button
+          type="button"
+          style={{ ...toolBtnBase, ...(st.selectedGhost ? { borderColor: "#2563eb", background: "#eaf1fe", color: "#1d4ed8" } : {}) }}
+          title={st.selectedGhost ? "恢复当前选中的实体" : "把选中的实体画成半透明，方便看内部；再点一次恢复"}
+          disabled={!st.hasSelection && st.selectedFeatureId == null}
+          onClick={() => eng()?.toggleSelectedGhost()}
+        >
+          <IconGhost />
+          <span style={toolBtnLabelStyle}>{st.selectedGhost ? "取消透明" : "透明"}</span>
+        </button>
       </div>
 
       </>}
@@ -1744,6 +1813,14 @@ export default function Feudal3dPage() {
                   删除特征
                 </button>
               ) : null}
+              <button
+                type="button"
+                style={st.selectedGhost ? primaryBtnStyle : btnStyle}
+                title={st.selectedGhost ? "恢复这个实体" : "把这个实体画成半透明，方便看被挡住的结构"}
+                onClick={() => eng()?.toggleSelectedGhost()}
+              >
+                {st.selectedGhost ? "取消透明" : "透明"}
+              </button>
               <button type="button" style={btnStyle} onClick={() => eng()?.clearSelection()}>
                 取消选择
               </button>

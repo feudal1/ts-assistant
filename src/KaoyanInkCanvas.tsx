@@ -8,8 +8,17 @@ import {
 } from "react";
 
 export type InkStroke = { id: string; w: number; pts: number[][] };
-/** 贴在纸上的图片对象（题目截图等），与笔迹一样可框选/移动/复制 */
-export type InkImage = { id: string; src: string; x: number; y: number; w: number; h: number };
+/** 贴在纸上的图片对象（题目截图等），与笔迹一样可框选/移动/复制/缩放 */
+export type InkImage = {
+  id: string;
+  src: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** question：打开草稿纸时自动贴上的当前题目，复制出来的副本不带这个标记 */
+  kind?: "question";
+};
 export type InkDoc = { strokes: InkStroke[]; images: InkImage[] };
 
 const INK_COLOR = "#26315e";
@@ -71,9 +80,94 @@ function inBox(px: number, py: number, b: Box, pad = 8): boolean {
   return px >= b.x - pad && px <= b.x + b.w + pad && py >= b.y - pad && py <= b.y + b.h + pad;
 }
 
+/** 选框右下角的缩放手柄 */
+function handleCenter(b: Box): [number, number] {
+  return [b.x + b.w + 8, b.y + b.h + 8];
+}
+
+function nearHandle(px: number, py: number, b: Box): boolean {
+  const [hx, hy] = handleCenter(b);
+  return Math.hypot(px - hx, py - hy) <= 18;
+}
+
+function clampScale(factor: number, box: Box): number {
+  let f = factor;
+  if (!Number.isFinite(f) || f <= 0) return 1;
+  if (box.w > 0 && box.w * f < 12) f = 12 / box.w;
+  if (box.h > 0 && box.h * f < 12) f = 12 / box.h;
+  if (box.w > 0 && box.w * f > 3600) f = 3600 / box.w;
+  if (box.h > 0 && box.h * f > 3600) f = 3600 / box.h;
+  return Math.max(0.15, Math.min(8, f));
+}
+
+/** 绕选区中心缩放；放大后如果顶出纸面，再挪回纸内 */
+function applyScale(
+  doc: InkDoc,
+  strokeIds: string[],
+  imageIds: string[],
+  cx: number,
+  cy: number,
+  factor: number,
+): InkDoc {
+  const scaled: InkDoc = {
+    strokes: doc.strokes.map((s) => {
+      if (!strokeIds.includes(s.id)) return s;
+      return {
+        ...s,
+        w: Math.max(0.8, Math.min(64, Math.round(s.w * factor * 10) / 10)),
+        pts: s.pts.map(([px, py]) => [
+          Math.round(cx + (px - cx) * factor),
+          Math.round(cy + (py - cy) * factor),
+        ]),
+      };
+    }),
+    images: doc.images.map((im) => {
+      if (!imageIds.includes(im.id)) return im;
+      return {
+        ...im,
+        x: cx + (im.x - cx) * factor,
+        y: cy + (im.y - cy) * factor,
+        w: Math.max(12, im.w * factor),
+        h: Math.max(12, im.h * factor),
+      };
+    }),
+  };
+  const box = unionBox(
+    strokesBBox(scaled.strokes.filter((s) => strokeIds.includes(s.id))),
+    scaled.images
+      .filter((im) => imageIds.includes(im.id))
+      .map(imageBox)
+      .reduce<Box | null>((acc, b) => unionBox(acc, b), null),
+  );
+  if (!box) return scaled;
+  const dx = box.x < 8 ? 8 - box.x : 0;
+  const dy = box.y < 8 ? 8 - box.y : 0;
+  if (!dx && !dy) return scaled;
+  return {
+    strokes: scaled.strokes.map((s) =>
+      strokeIds.includes(s.id) ? { ...s, pts: s.pts.map(([px, py]) => [px + dx, py + dy]) } : s,
+    ),
+    images: scaled.images.map((im) =>
+      imageIds.includes(im.id) ? { ...im, x: im.x + dx, y: im.y + dy } : im,
+    ),
+  };
+}
+
+/** SVG transform 从右往左作用：先绕中心缩放，再平移 */
+function selectionTransform(box: Box, drag: { dx: number; dy: number } | null, scale: number | null): string | undefined {
+  const parts: string[] = [];
+  if (drag && (drag.dx || drag.dy)) parts.push(`translate(${drag.dx} ${drag.dy})`);
+  if (scale != null && scale !== 1) {
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    parts.push(`translate(${cx} ${cy}) scale(${scale}) translate(${-cx} ${-cy})`);
+  }
+  return parts.length ? parts.join(" ") : undefined;
+}
+
 /**
- * 草稿纸手写层：笔（压感变粗细）/ 框选（选中后可拖动移动、复制、删除）/ 橡皮 / Ctrl+Z 撤销。
- * 题目等图片对象贴在纸面上，与笔迹一起参与框选、移动、复制（橡皮只擦笔迹）。
+ * 草稿纸手写层：笔（压感变粗细）/ 框选（选中后可拖动、复制、删除、放大缩小）/ 橡皮 / Ctrl+Z 撤销。
+ * 题目等图片对象贴在纸面上，与笔迹一起参与框选、移动、复制、缩放（橡皮只擦笔迹）。
  * 画布高度随内容自动往下长。手指触摸不落笔（防手掌误触），笔和鼠标可写。
  */
 export default function KaoyanInkCanvas({
@@ -92,8 +186,13 @@ export default function KaoyanInkCanvas({
   const [selIds, setSelIds] = useState<string[]>([]);
   const [selImageIds, setSelImageIds] = useState<string[]>([]);
   const dragRef = useRef<{ startX: number; startY: number; dx: number; dy: number; moved: boolean } | null>(null);
+  const scaleRef = useRef<{ cx: number; cy: number; startDist: number; factor: number } | null>(null);
   const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number } | null>(null);
+  const [scaleLive, setScaleLive] = useState<number | null>(null);
   const [height, setHeight] = useState(MIN_HEIGHT);
+  const autoSelected = useRef(false);
+  const selRef = useRef({ strokes: selIds, images: selImageIds });
+  selRef.current = { strokes: selIds, images: selImageIds };
 
   const selBox = unionBox(
     strokesBBox(strokes.filter((s) => selIds.includes(s.id))),
@@ -108,6 +207,16 @@ export default function KaoyanInkCanvas({
     for (const im of images) box = unionBox(box, imageBox(im));
     if (box) setHeight((h) => Math.max(h, box.y + box.h + 400));
   }, [strokes, images]);
+
+  // 题目图一出现就选中，打开草稿纸就能直接复制
+  useEffect(() => {
+    if (autoSelected.current) return;
+    const q = images.find((im) => im.kind === "question");
+    if (!q) return;
+    autoSelected.current = true;
+    if (selRef.current.strokes.length || selRef.current.images.length) return;
+    setSelImageIds([q.id]);
+  }, [images]);
 
   const commit = useCallback(
     (next: InkDoc) => {
@@ -126,16 +235,38 @@ export default function KaoyanInkCanvas({
     onChange(prev);
   }, [onChange]);
 
+  const scaleSelection = useCallback(
+    (factor: number) => {
+      if (!selBox || (!selIds.length && !selImageIds.length)) return false;
+      const f = clampScale(factor, selBox);
+      if (Math.abs(f - 1) < 0.01) return false;
+      const cx = selBox.x + selBox.w / 2;
+      const cy = selBox.y + selBox.h / 2;
+      commit(applyScale(doc, selIds, selImageIds, cx, cy, f));
+      return true;
+    },
+    [selBox, selIds, selImageIds, doc, commit],
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement | null)?.isContentEditable) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         undo();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "+" || e.key === "=") {
+        if (scaleSelection(1.25)) e.preventDefault();
+      } else if (e.key === "-" || e.key === "_") {
+        if (scaleSelection(0.8)) e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo]);
+  }, [undo, scaleSelection]);
 
   function pos(e: ReactPointerEvent<SVGSVGElement>): [number, number] {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -149,6 +280,10 @@ export default function KaoyanInkCanvas({
     svgRef.current?.setPointerCapture(e.pointerId);
     if (tool === "pen") {
       if (e.pointerType === "touch") return;
+      if (selIds.length || selImageIds.length) {
+        setSelIds([]);
+        setSelImageIds([]);
+      }
       const w = Math.max(1.6, Math.min(4.5, 1.6 + (e.pressure || 0.4) * 3));
       setLive({ id: newStrokeId(), w, pts: [[x, y]] });
       setHeight((h) => Math.max(h, y + 400));
@@ -156,6 +291,13 @@ export default function KaoyanInkCanvas({
     }
     if (tool === "eraser") {
       eraseAt(x, y);
+      return;
+    }
+    if (selBox && nearHandle(x, y, selBox)) {
+      const cx = selBox.x + selBox.w / 2;
+      const cy = selBox.y + selBox.h / 2;
+      scaleRef.current = { cx, cy, startDist: Math.max(12, Math.hypot(x - cx, y - cy)), factor: 1 };
+      setScaleLive(1);
       return;
     }
     if (selBox && inBox(x, y, selBox)) {
@@ -178,6 +320,16 @@ export default function KaoyanInkCanvas({
       setHeight((h) => Math.max(h, y + 300));
       return;
     }
+    if (scaleRef.current && selBox) {
+      const dist = Math.hypot(x - scaleRef.current.cx, y - scaleRef.current.cy);
+      const factor = clampScale(dist / scaleRef.current.startDist, selBox);
+      scaleRef.current.factor = factor;
+      setScaleLive(factor);
+      const cy = selBox.y + selBox.h / 2;
+      const bottom = cy + (selBox.y + selBox.h - cy) * factor;
+      setHeight((h) => Math.max(h, bottom + 400));
+      return;
+    }
     if (tool === "eraser" && e.buttons === 1) {
       eraseAt(x, y);
       return;
@@ -195,6 +347,15 @@ export default function KaoyanInkCanvas({
   }
 
   function onPointerUp() {
+    if (scaleRef.current) {
+      const { cx, cy, factor } = scaleRef.current;
+      scaleRef.current = null;
+      setScaleLive(null);
+      if (Math.abs(factor - 1) >= 0.02) {
+        commit(applyScale(doc, selIds, selImageIds, cx, cy, factor));
+      }
+      return;
+    }
     if (live) {
       if (live.pts.length > 1) commit({ ...doc, strokes: [...strokes, live] });
       setLive(null);
@@ -251,7 +412,14 @@ export default function KaoyanInkCanvas({
       }));
     const imageCopies = images
       .filter((im) => selImageIds.includes(im.id))
-      .map((im) => ({ ...im, id: newStrokeId(), x: im.x + 24, y: im.y + 24 }));
+      .map((im) => ({
+        id: newStrokeId(),
+        src: im.src,
+        x: im.x + 24,
+        y: im.y + 24,
+        w: im.w,
+        h: im.h,
+      }));
     commit({ strokes: [...strokes, ...strokeCopies], images: [...images, ...imageCopies] });
     setSelIds(strokeCopies.map((c) => c.id));
     setSelImageIds(imageCopies.map((c) => c.id));
@@ -277,7 +445,7 @@ export default function KaoyanInkCanvas({
   }
 
   const selCount = selIds.length + selImageIds.length;
-  const t = dragOffset ? `translate(${dragOffset.dx},${dragOffset.dy})` : undefined;
+  const xform = selBox ? selectionTransform(selBox, dragOffset, scaleLive) : undefined;
 
   return (
     <div>
@@ -293,9 +461,31 @@ export default function KaoyanInkCanvas({
         </button>
         <span style={{ flex: 1 }} />
         <span style={{ font: "0.75rem system-ui,sans-serif", color: "#8a94a4" }}>
-          {tool === "select" && selCount ? `已选 ${selCount} 项` : ""}
+          {scaleLive != null && scaleLive !== 1
+            ? `缩放 ${Math.round(scaleLive * 100)}%`
+            : selCount
+              ? `已选 ${selCount} 项`
+              : ""}
         </span>
-        <button type="button" onClick={copySelection} disabled={!selCount} style={toolBtn}>
+        <button
+          type="button"
+          onClick={() => scaleSelection(1.25)}
+          disabled={!selCount}
+          style={toolBtn}
+          title="把选中的笔迹和图片放大（也可按 +）"
+        >
+          放大
+        </button>
+        <button
+          type="button"
+          onClick={() => scaleSelection(0.8)}
+          disabled={!selCount}
+          style={toolBtn}
+          title="把选中的笔迹和图片缩小（也可按 -）"
+        >
+          缩小
+        </button>
+        <button type="button" onClick={copySelection} disabled={!selCount} style={toolBtn} title="复制选中的笔迹和图片，题目图可以复制一份再改">
           复制选中
         </button>
         <button type="button" onClick={deleteSelection} disabled={!selCount} style={toolBtn}>
@@ -334,7 +524,7 @@ export default function KaoyanInkCanvas({
                 width={im.w}
                 height={im.h}
                 opacity={sel ? 0.85 : 1}
-                transform={sel ? t : undefined}
+                transform={sel ? xform : undefined}
               />
             );
           })}
@@ -349,7 +539,7 @@ export default function KaoyanInkCanvas({
                 fill="none"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                transform={sel ? t : undefined}
+                transform={sel ? xform : undefined}
                 opacity={sel ? 0.9 : 1}
               />
             );
@@ -376,22 +566,37 @@ export default function KaoyanInkCanvas({
             />
           ) : null}
           {selBox ? (
-            <rect
-              x={selBox.x - 8 + (dragOffset?.dx || 0)}
-              y={selBox.y - 8 + (dragOffset?.dy || 0)}
-              width={selBox.w + 16}
-              height={selBox.h + 16}
-              fill="none"
-              stroke="#c27620"
-              strokeDasharray="8 5"
-              rx={8}
-              pointerEvents="none"
-            />
+            <g transform={xform}>
+              <rect
+                x={selBox.x - 8}
+                y={selBox.y - 8}
+                width={selBox.w + 16}
+                height={selBox.h + 16}
+                fill="none"
+                stroke="#c27620"
+                strokeDasharray="8 5"
+                rx={8}
+                pointerEvents="none"
+              />
+              {tool === "select" ? (
+                <circle
+                  cx={handleCenter(selBox)[0]}
+                  cy={handleCenter(selBox)[1]}
+                  r={7}
+                  fill="#c27620"
+                  stroke="#fff"
+                  strokeWidth={2}
+                  style={{ cursor: "nwse-resize" }}
+                >
+                  <title>拖动放大或缩小选中内容</title>
+                </circle>
+              ) : null}
+            </g>
           ) : null}
         </svg>
       </div>
       <p style={{ margin: "8px 2px 0", font: "0.75rem system-ui,sans-serif", color: "#8a94a4" }}>
-        用笔或鼠标书写；「框选」可框住笔迹或题目贴图，拖动移动、复制、删除；Ctrl+Z 撤销；纸会随内容自动加长。
+        打开时当前题目会变成图片贴在纸上，已选中时可直接「复制选中」。框选后可拖动，或点「放大」「缩小」、拖右下角圆点缩放。Ctrl+Z 撤销。纸会随内容自动加长。
       </p>
     </div>
   );

@@ -42,6 +42,7 @@ const EXT_MIME = new Map([
   [".jpg", "image/jpeg"],
   [".jpeg", "image/jpeg"],
   [".txt", "text/plain; charset=utf-8"],
+  [".obj", "text/plain; charset=utf-8"],
 ]);
 
 /** spa/sph/spa 贴图多为改了扩展名的 png/bmp/tga，按魔数嗅探真实类型（浏览器按内容解码，给准 MIME 更稳） */
@@ -138,7 +139,10 @@ async function listModels(root) {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const files = await walkFiles(modelsDir, path.join(modelsDir, entry.name));
-    const pmxFiles = files.filter((f) => f.toLowerCase().endsWith(".pmx"));
+    const pmxFiles = files.filter((f) => {
+      const low = f.toLowerCase();
+      return low.endsWith(".pmx") || low.endsWith(".obj");
+    });
     if (pmxFiles.length === 0) continue;
     models.push({ name: entry.name, pmxFiles, fileCount: files.length });
   }
@@ -233,6 +237,25 @@ async function listFeudal3dItems() {
   return { items, project: loaded.file };
 }
 
+/** 终末地武器：weapons/*.obj（游戏里解出来的网格） */
+async function listWeapons(root) {
+  const dir = path.join(root, "weapons");
+  if (!(await isDirectory(dir))) return [];
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const weapons = [];
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.toLowerCase().endsWith(".obj")) continue;
+    weapons.push({ name: e.name.replace(/\.obj$/i, ""), file: e.name });
+  }
+  weapons.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+  return weapons;
+}
+
 /** 单个零件的量化网格（原样透传给前端解码） */
 async function feudal3dItemMesh(key) {
   const loaded = await loadF3dProject();
@@ -279,6 +302,10 @@ export async function handleEndfield(req, res) {
     }
     return true;
   }
+  if (pathname === "/api/endfield/weapons") {
+    sendJson(res, 200, { weapons: await listWeapons(root) });
+    return true;
+  }
   if (pathname === "/api/endfield/feudal3d-items") {
     try {
       sendJson(res, 200, await listFeudal3dItems());
@@ -300,6 +327,16 @@ export async function handleEndfield(req, res) {
   }
 
   const motionsPrefix = "/api/endfield/motions/";
+  const weaponsPrefix = "/api/endfield/weapons/";
+  if (pathname.startsWith(weaponsPrefix)) {
+    const target = safeResolve(path.join(root, "weapons"), pathname.slice(weaponsPrefix.length));
+    if (!target) {
+      sendJson(res, 400, { message: "非法路径" });
+      return true;
+    }
+    await serveFile(req, res, target);
+    return true;
+  }
   if (pathname.startsWith(modelsPrefix)) {
     const target = safeResolve(path.join(root, "models"), pathname.slice(modelsPrefix.length));
     if (!target) {

@@ -12,7 +12,7 @@ import {
 import { MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
-import { fetchFeudal3dItems, loadFeudal3dItemGeometry, type Feudal3dItem } from "./endfield/feudal3dItems";
+import { fetchEndfieldWeapons, fetchFeudal3dItems, loadFeudal3dItemGeometry, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
 import { sampleEndfieldPad, stickSector } from "./endfield/endfieldGamepad";
 import { cameraPoseFor, computeBounds, type ModelBounds } from "./endfield/fitCamera";
 import {
@@ -21,6 +21,7 @@ import {
   evictPmxCache,
   isSupportedModelFile,
   loadModelFromFile,
+  loadObjFromUrl,
   loadPmxFromUrl,
   loadVmdClipFromUrl,
 } from "./endfield/modelLoader";
@@ -115,6 +116,7 @@ type PlacedItem = {
   id: string;
   name: string;
   geometry: THREE.BufferGeometry;
+  map?: THREE.Texture | null;
   position: [number, number];
   rotY: number;
 };
@@ -139,10 +141,11 @@ function PlacedItemMesh({
       }}
     >
       <meshStandardMaterial
-        color={selected ? "#ffcf7a" : "#b7c3cf"}
-        metalness={0.4}
-        roughness={0.5}
-        emissive={selected ? "#7a5a10" : "#000000"}
+        map={item.map ?? null}
+        color={item.map ? "#ffffff" : selected ? "#ffcf7a" : "#b7c3cf"}
+        metalness={item.map ? 0.05 : 0.4}
+        roughness={item.map ? 0.62 : 0.5}
+        emissive={selected ? "#5a4010" : "#000000"}
       />
     </mesh>
   );
@@ -211,7 +214,7 @@ function EndfieldScene({
   onItemDown: (id: string) => void;
   onGroundMove: (x: number, z: number) => void;
   onDragUp: () => void;
-  pendingPlacement: { name: string; geometry: THREE.BufferGeometry; position: [number, number]; rotY: number } | null;
+  pendingPlacement: { name: string; geometry: THREE.BufferGeometry; map?: THREE.Texture | null; position: [number, number]; rotY: number } | null;
   itemMode: "normal" | "wheel" | "placing";
   restPose: Record<string, [number, number, number, number]> | null;
 }) {
@@ -244,7 +247,14 @@ function EndfieldScene({
           position={[pendingPlacement.position[0], 0, pendingPlacement.position[1]]}
           rotation-y={pendingPlacement.rotY}
         >
-          <meshStandardMaterial color="#7fd18a" metalness={0.3} roughness={0.5} transparent opacity={0.85} />
+          <meshStandardMaterial
+            map={pendingPlacement.map ?? null}
+            color={pendingPlacement.map ? "#ffffff" : "#7fd18a"}
+            metalness={0.05}
+            roughness={0.55}
+            transparent
+            opacity={0.85}
+          />
         </mesh>
       ) : null}
       <DragGround active={Boolean(draggingId)} onMove={onGroundMove} onUp={onDragUp} />
@@ -402,6 +412,14 @@ export default function EndfieldPage() {
     async (pmxPath: string, wantMotionFile: string, wantMotionMtime?: number) => {
       setStatus({ kind: "loading", message: `正在加载模型 ${pmxPath}…` });
       try {
+        if (pmxPath.toLowerCase().endsWith(".obj")) {
+          const group = await loadObjFromUrl(apiUrl(["models", ...pmxPath.split("/")]));
+          if (!mountedRef.current) return;
+          detachModel();
+          applyObject(group);
+          setStatus({ kind: "ready", fileName: pmxPath, message: `已加载：${pmxPath}` });
+          return;
+        }
         const mesh = await loadPmxFromUrl(apiUrl(["models", ...pmxPath.split("/")]));
         if (!mountedRef.current) return;
         detachModel();
@@ -634,7 +652,7 @@ export default function EndfieldPage() {
           }
           if (best) {
             setPlacedItems((list) => list.filter((item) => item.id !== best!.id));
-            setPendingPlacement({ name: best.name, geometry: best.geometry, position: best.position, rotY: best.rotY });
+            setPendingPlacement({ name: best.name, geometry: best.geometry, map: best.map, position: best.position, rotY: best.rotY });
             setItemMode("placing");
             setStatus({ kind: "ready", fileName: best.name, message: `重新摆放：${best.name}（摇杆移动 · A 放下 · B 取消）` });
           }
@@ -652,16 +670,20 @@ export default function EndfieldPage() {
           const item = pageItems[st.index];
           if (item) {
             setItemMode("placing");
-            void loadFeudal3dItemGeometry(item.key).then((geometry) => {
+            void (async () => {
+              const geometry =
+                item.source === "weapon" ? await loadWeaponGeometry(item.key) : await loadFeudal3dItemGeometry(item.key);
+              const map = item.source === "weapon" ? await loadWeaponMap(item.key) : null;
               const cp = window.__endfieldMesh?.position;
               setPendingPlacement({
                 name: item.name,
                 geometry,
+                map,
                 position: [Math.round((cp?.x ?? 0) + 6), Math.round((cp?.z ?? 0) + 6)] as [number, number],
                 rotY: 0,
               });
               setStatus({ kind: "ready", fileName: item.name, message: `摆放：${item.name}（摇杆移动 · A 放下 · B 取消）` });
-            }).catch((err) => {
+            })().catch((err) => {
               setItemMode("normal");
               setStatus({ kind: "error", message: err instanceof Error ? err.message : "物品加载失败" });
             });
@@ -694,7 +716,7 @@ export default function EndfieldPage() {
           if (p) {
             setPlacedItems((list) => [
               ...list,
-              { id: `placed-${Date.now()}`, name: p.name, geometry: p.geometry, position: p.position, rotY: p.rotY },
+              { id: `placed-${Date.now()}`, name: p.name, geometry: p.geometry, map: p.map, position: p.position, rotY: p.rotY },
             ]);
             setPendingPlacement(null);
             setItemMode("normal");
@@ -716,7 +738,8 @@ export default function EndfieldPage() {
   const refreshF3dItems = useCallback(async () => {
     try {
       const data = await fetchFeudal3dItems();
-      setF3dItems(data.items);
+      const weapons = await fetchEndfieldWeapons();
+      setF3dItems([...weapons, ...data.items]);
       setF3dProject(data.project);
     } catch {
       // 物品清单接口失败不阻塞页面
@@ -743,7 +766,9 @@ export default function EndfieldPage() {
       setLoadingItemId(item.id);
       setStatus({ kind: "loading", message: `正在加载 ${item.name} 网格…` });
       try {
-        const geometry = await loadFeudal3dItemGeometry(item.key);
+        const geometry =
+          item.source === "weapon" ? await loadWeaponGeometry(item.key) : await loadFeudal3dItemGeometry(item.key);
+        const map = item.source === "weapon" ? await loadWeaponMap(item.key) : null;
         setPlacedItems((list) => {
           const a = list.length * 2.399963; // 黄金角散开放置
           const r = 10;
@@ -753,6 +778,7 @@ export default function EndfieldPage() {
               id: `placed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               name: item.name,
               geometry,
+              map,
               position: [Math.round(Math.cos(a) * r), Math.round(Math.sin(a) * r)] as [number, number],
               rotY: 0,
             },
@@ -962,11 +988,11 @@ export default function EndfieldPage() {
         </Canvas>
         <div className="endfield-itembar">
           <div className="endfield-itembar-head">
-            <strong>Feudal3D 物品栏</strong>
+            <strong>武器栏</strong>
             <span title={f3dProject}>{f3dItems.length} 件</span>
           </div>
           <div className="endfield-itembar-list">
-            {f3dItems.length === 0 ? <p className="endfield-itembar-empty">feudal3d_models 下没有 .f3d.json 工程</p> : null}
+            {f3dItems.length === 0 ? <p className="endfield-itembar-empty">还没有可放置的武器或物品</p> : null}
             {f3dItems.map((item) => (
               <div key={item.id} className="endfield-itembar-row">
                 <span title={item.name}>{item.name}</span>
