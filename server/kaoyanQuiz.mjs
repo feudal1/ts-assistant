@@ -202,42 +202,56 @@ async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, im
   return content;
 }
 
-/** 带图调用的视觉通道。rab 网关 2026-10 实测没有可用视觉渠道（grok-4.x 405、
- * glm/gpt-oss 收图后回「抱歉看不到图」），改走 provider 配置里的 op（OpenRouter）
- * 免费视觉模型链；env KAOYAN_VISION_CHAT_URL/KEY/MODEL 可整体覆盖。 */
-function loadVisionProvider() {
+/** 带图调用的视觉通道候选，按顺序降级：
+ * 1) env（KAOYAN_VISION_CHAT_URL/KEY/MODEL，当前配 GLM Coding Plan 套餐 Anthropic
+ *    端点 + glm-5.3-flash，2026-10 实测能看图；同端点 glm-4.6v/4.5v 收不到图会幻觉，
+ *    OpenAI 端点 /api/paas/v4 套餐不含额度报 1113，套餐有 5 小时限额 1308）；
+ * 2) provider 配置里的 op（OpenRouter）免费视觉模型链兜底。rab 网关无视觉渠道
+ *    （grok-4.x 405、glm/gpt-oss 收图后回「抱歉看不到图」），不进这条链。 */
+function loadVisionCandidates() {
+  const cands = [];
   if (process.env.KAOYAN_VISION_CHAT_URL && process.env.KAOYAN_VISION_API_KEY) {
-    return {
-      baseUrl: "",
+    cands.push({
       chatUrl: process.env.KAOYAN_VISION_CHAT_URL,
       apiKey: process.env.KAOYAN_VISION_API_KEY,
       models: process.env.KAOYAN_VISION_MODEL ? [process.env.KAOYAN_VISION_MODEL] : VISION_MODELS,
-    };
+    });
   }
-  const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
-  const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
-  const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
-  const op = rules.find((r) => String(r?.config?.api?.baseUrl || "").includes("openrouter"));
-  if (!op?.config?.api?.baseUrl || !op?.config?.access?.apiKey) {
-    throw new Error("读不到 OpenRouter 配置（手写批改需要视觉模型）");
+  try {
+    const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
+    const op = rules.find((r) => String(r?.config?.api?.baseUrl || "").includes("openrouter"));
+    if (op?.config?.api?.baseUrl && op?.config?.access?.apiKey) {
+      const base = String(op.config.api.baseUrl).replace(/\/+$/, "");
+      cands.push({
+        chatUrl: `${base}/chat/completions`,
+        apiKey: String(op.config.access.apiKey),
+        models: VISION_MODELS,
+      });
+    }
+  } catch {
+    // op 配置读不到就只剩 env 候选
   }
-  const base = String(op.config.api.baseUrl).replace(/\/+$/, "");
-  return {
-    baseUrl: "",
-    chatUrl: `${base}/chat/completions`,
-    apiKey: String(op.config.access.apiKey),
-    models: VISION_MODELS,
-  };
+  return cands;
 }
 
 async function visionWithFallback({ system, user, images }) {
-  const { baseUrl, chatUrl, apiKey, models } = loadVisionProvider();
+  const cands = loadVisionCandidates();
+  if (!cands.length) {
+    throw new Error("没有可用的视觉模型配置（KAOYAN_VISION_* env 与 OpenRouter 均缺失）");
+  }
   let lastErr = null;
-  for (const model of models) {
-    try {
-      return { content: await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user, images }), model };
-    } catch (e) {
-      lastErr = e;
+  for (const cand of cands) {
+    for (const model of cand.models) {
+      try {
+        return {
+          content: await chatOnce({ baseUrl: "", chatUrl: cand.chatUrl, apiKey: cand.apiKey, model, system, user, images }),
+          model,
+        };
+      } catch (e) {
+        lastErr = e;
+      }
     }
   }
   throw new Error(`视觉模型都不可用（手写批改暂时用不了）：${lastErr?.message ?? lastErr}`);
