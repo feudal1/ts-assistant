@@ -234,7 +234,8 @@ function chooseMusicVideo(list) {
 /* ---------- GLM：DJ 选歌 / 监督官 / 留言回复 ---------- */
 
 const DJ_TASTE =
-  "用户喜欢：日漫歌曲（OP/ED/角色歌/翻唱）、galgame 与约会大作战相关音乐、J-POP、轻音乐纯音乐、好听的网络翻唱；学习做题时也听歌。";
+  "用户喜欢：日漫歌曲（OP/ED/角色歌/翻唱）、galgame 与约会大作战相关音乐、J-POP、轻音乐纯音乐、好听的网络翻唱；学习做题时也听歌。" +
+  "上下文里【用户评价】是重要参考：点过赞的多来同类，点过踩的避开同风格同曲。";;
 
 const DJ_SINGLE_SYSTEM =
   `你是 B 站听歌房的 DJ，给一位正在备考考研的用户挑歌。${DJ_TASTE}` +
@@ -306,6 +307,23 @@ async function buildLlmContext(extraQuiz = null) {
     lines.push(
       `【最近留言】${msgs
         .map((e) => `${e.type === "message-user" ? "用户" : "AI"}：${stripSnippet(e.text, 60)}`)
+        .join("；")}`,
+    );
+  }
+  // 用户对歌的评价（同曲多次评以最新为准）：选歌口味参考
+  const ratedSeen = new Set();
+  const ratings = [];
+  for (const e of events.filter((x) => x.type === "rating").slice(-15).reverse()) {
+    const key = e.bvid || e.title;
+    if (ratedSeen.has(key)) continue;
+    ratedSeen.add(key);
+    ratings.push(e);
+    if (ratings.length >= 8) break;
+  }
+  if (ratings.length) {
+    lines.push(
+      `【用户评价（赞=多来这类，踩=避开这类）】${ratings
+        .map((r) => `${r.rating === "up" ? "👍" : "👎"}《${stripSnippet(r.songName || r.title, 30)}》`)
         .join("；")}`,
     );
   }
@@ -589,6 +607,25 @@ export async function handleMusicRoom(req, res) {
       const st = await readState();
       await writeState({ ...st, autoNext: Boolean(body?.enabled) });
       sendJson(res, 200, { ok: true, autoNext: Boolean(body?.enabled) });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/rate") {
+      const body = await readBodyJson(req);
+      const rating = body?.rating === "up" || body?.rating === "down" ? body.rating : null;
+      const bvid = String(body?.bvid || "").trim();
+      if (!rating || !/^BV[0-9A-Za-z]{8,12}$/.test(bvid)) {
+        sendJson(res, 400, { ok: false, message: "评分参数不合法（bvid + rating=up|down）" });
+        return true;
+      }
+      const row = await appendEvent({
+        type: "rating",
+        bvid,
+        title: stripSnippet(body?.title, 120) || bvid,
+        songName: stripSnippet(body?.songName, 80) || undefined,
+        rating,
+      });
+      sendJson(res, 200, { ok: true, rating: row.rating });
       return true;
     }
 

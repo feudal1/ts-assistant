@@ -118,6 +118,22 @@ export async function musicRoomSendMessage(text: string): Promise<{ ok?: boolean
   return (await res.json()) as { ok?: boolean; message?: string; reply?: string; model?: string };
 }
 
+export async function musicRoomRate(
+  bvid: string,
+  title: string,
+  rating: "up" | "down",
+): Promise<{ ok?: boolean; message?: string }> {
+  const res = await fetch("/api/music-room/rate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ bvid, title, songName: title, rating }),
+  });
+  return (await res.json().catch(() => ({ ok: false, message: "评分没送达" }))) as {
+    ok?: boolean;
+    message?: string;
+  };
+}
+
 export async function musicRoomSupervisorSay(): Promise<{ ok?: boolean; message?: string; comment?: string; model?: string }> {
   const res = await fetch("/api/music-room/supervisor-say", { method: "POST" });
   return (await res.json()) as { ok?: boolean; message?: string; comment?: string; model?: string };
