@@ -314,6 +314,17 @@ export default function KaoyanScratchPaper({
       }
       setReview(data.review);
       setReviewModel(data.model || "");
+      // 批改结果同步给听歌房，触发 AI 监督官点评（失败静默，不影响批改）
+      void fetch("/api/music-room/quiz-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject,
+          stem: question.stem,
+          review: data.review,
+          model: data.model || "",
+        }),
+      }).catch(() => {});
     } catch (e) {
       setReviewError(e instanceof Error ? e.message : String(e));
     } finally {

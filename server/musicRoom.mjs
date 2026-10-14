@@ -1,0 +1,657 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { chatWithFallback, extractJson } from "./kaoyanQuiz.mjs";
+
+/**
+ * B 站听歌房 + AI 监控室（/api/music-room/*）：
+ * - GLM 选歌：单曲直选或多首候选给用户挑，B 站外链播放器播放，听完自动接下一首
+ * - 留言板：用户给 AI 留言，AI 结合在听歌曲 / 做题情况回复
+ * - 考研批改完成（kaoyan/check 之后前端上报）触发「AI 监督官」点评
+ * - 全量事件落 <my_data>/music_room/history.jsonl（留 600 条），当前播放态在 state.json
+ * GLM 调用复用 kaoyanQuiz 的降级链（KAOYAN_* 环境变量 / ~/.zcode rab 配置，模型 glm 优先）。
+ */
+
+const DIR_CANDIDATES = ["C:\\my_data\\music_room", "E:\\my_data\\music_room"];
+const HISTORY_KEEP = 600;
+const SUBJECT_LABEL = { math: "考研数学一", english: "考研英语一", mechanical: "考研机械设计基础" };
+
+/* ---------- 存储 ---------- */
+
+async function resolveDir() {
+  for (const dir of DIR_CANDIDATES) {
+    try {
+      if ((await fs.promises.stat(dir)).isDirectory()) return dir;
+    } catch {
+      // 试下一个候选
+    }
+  }
+  return DIR_CANDIDATES[0];
+}
+
+function eventId() {
+  return `mr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+async function appendEvent(event) {
+  const dir = await resolveDir();
+  const file = path.join(dir, "history.jsonl");
+  const row = { id: eventId(), ts: new Date().toISOString(), ...event };
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.appendFile(file, `${JSON.stringify(row)}\n`, "utf8");
+  try {
+    const text = await fs.promises.readFile(file, "utf8");
+    const lines = text.split("\n").filter(Boolean);
+    if (lines.length > HISTORY_KEEP) {
+      await fs.promises.writeFile(file, `${lines.slice(-HISTORY_KEEP).join("\n")}\n`, "utf8");
+    }
+  } catch {
+    // 裁剪失败不影响主流程
+  }
+  return row;
+}
+
+async function readRecentEvents(limit = 80) {
+  const dir = await resolveDir();
+  try {
+    const text = await fs.promises.readFile(path.join(dir, "history.jsonl"), "utf8");
+    const rows = [];
+    for (const line of text.split("\n").filter(Boolean).slice(-limit)) {
+      try {
+        rows.push(JSON.parse(line));
+      } catch {
+        // 跳过坏行
+      }
+    }
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+async function readState() {
+  const dir = await resolveDir();
+  try {
+    return JSON.parse(await fs.promises.readFile(path.join(dir, "state.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+async function writeState(state) {
+  const dir = await resolveDir();
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(
+    path.join(dir, "state.json"),
+    `${JSON.stringify({ ...state, updatedAt: new Date().toISOString() }, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+/* ---------- B 站搜索（服务端 wbi 签名 + buvid，防风控） ---------- */
+
+const BILI_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+const WBI_MIX_TAB = [
+  46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29,
+  28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25,
+  54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+];
+
+let buvidCache = null;
+let wbiCache = null;
+
+async function getBuvidCookie() {
+  if (buvidCache && Date.now() - buvidCache.ts < 3600_000) return buvidCache.cookie;
+  const res = await fetch("https://api.bilibili.com/x/frontend/finger/spi", {
+    headers: { "User-Agent": BILI_UA, Referer: "https://www.bilibili.com/" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  const data = await res.json();
+  const b3 = data?.data?.b_3;
+  const b4 = data?.data?.b_4;
+  if (!b3) throw new Error("拿不到 bilibili buvid（finger/spi 无 b_3）");
+  buvidCache = { ts: Date.now(), cookie: `buvid3=${b3}; buvid4=${b4 || ""}` };
+  return buvidCache.cookie;
+}
+
+async function getWbiKey(cookie) {
+  if (wbiCache && Date.now() - wbiCache.ts < 24 * 3600_000) return wbiCache.key;
+  const res = await fetch("https://api.bilibili.com/x/web-interface/nav", {
+    headers: { "User-Agent": BILI_UA, Referer: "https://www.bilibili.com/", Cookie: cookie },
+    signal: AbortSignal.timeout(12_000),
+  });
+  const data = await res.json();
+  const img = String(data?.data?.wbi_img?.img_url || "");
+  const sub = String(data?.data?.wbi_img?.sub_url || "");
+  const imgKey = img.slice(img.lastIndexOf("/") + 1).split(".")[0];
+  const subKey = sub.slice(sub.lastIndexOf("/") + 1).split(".")[0];
+  const raw = imgKey + subKey;
+  const key = WBI_MIX_TAB.map((i) => raw[i]).join("").slice(0, 32);
+  if (key.length < 32) throw new Error("拿不到 bilibili wbi key");
+  wbiCache = { ts: Date.now(), key };
+  return key;
+}
+
+function wbiSign(params, key) {
+  const entries = Object.entries({ ...params, wts: Math.floor(Date.now() / 1000) })
+    .map(([k, v]) => [k, String(v).replace(/[!'()*]/g, "")])
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const query = entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+  const wRid = crypto.createHash("md5").update(query + key).digest("hex");
+  return `${query}&w_rid=${wRid}`;
+}
+
+function parseBiliDuration(s) {
+  const parts = String(s || "").split(":").map((n) => Number(n) || 0);
+  if (!parts.length) return 0;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+function cleanBiliTitle(s) {
+  return String(s || "")
+    .replace(/<em[^>]*>|<\/em>/g, "")
+    .trim();
+}
+
+/** 关键词搜 B 站视频，返回洗净后的列表 */
+async function searchOnce(keyword) {
+  const kw = String(keyword || "").trim();
+  if (!kw) throw new Error("搜索词是空的");
+  const cookie = await getBuvidCookie();
+  const key = await getWbiKey(cookie);
+  const query = wbiSign({ search_type: "video", keyword: kw, page: 1 }, key);
+  const res = await fetch(`https://api.bilibili.com/x/web-interface/wbi/search/type?${query}`, {
+    headers: { "User-Agent": BILI_UA, Referer: "https://www.bilibili.com/", Cookie: cookie },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data = await res.json();
+  if (data?.code !== 0) throw new Error(`bilibili 搜索失败 ${data?.code}：${data?.message || ""}`);
+  return (data?.data?.result || [])
+    .map((v) => ({
+      bvid: v.bvid,
+      title: cleanBiliTitle(v.title),
+      author: String(v.author || ""),
+      durationSec: parseBiliDuration(v.duration),
+      cover: String(v.pic || "").startsWith("//") ? `https:${v.pic}` : String(v.pic || ""),
+    }))
+    .filter((v) => v.bvid && v.title);
+}
+
+/* B 站搜索软风控：同一 buvid 连续快搜会返回空列表（几秒~几十秒自愈）。
+ * 对策：全局串行 + 最小间隔 5s；空结果等 2.5s 重试一次；再不行降级用短搜索词。 */
+const BILI_MIN_INTERVAL_MS = 5000;
+let biliQueueTail = Promise.resolve();
+let lastBiliCallAt = 0;
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function biliThrottle(task) {
+  const run = async () => {
+    const wait = lastBiliCallAt + BILI_MIN_INTERVAL_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastBiliCallAt = Date.now();
+    return task();
+  };
+  const next = biliQueueTail.then(run, run);
+  biliQueueTail = next.catch(() => {});
+  return next;
+}
+
+function shortenQuery(q) {
+  const words = String(q).trim().split(/\s+/);
+  if (words.length > 2) return words.slice(0, 2).join(" ");
+  if (q.length > 8) return q.slice(0, 8);
+  return "";
+}
+
+export async function biliSearchVideo(keyword) {
+  const kw = String(keyword || "").trim();
+  if (!kw) throw new Error("搜索词是空的");
+  const plans = [kw];
+  const short = shortenQuery(kw);
+  if (short && short !== kw) plans.push(short);
+  for (const plan of plans) {
+    for (let round = 0; round < 2; round++) {
+      const list = await biliThrottle(() => searchOnce(plan));
+      if (list.length) return list;
+      if (round === 0) await sleep(2500);
+    }
+  }
+  throw new Error(`B 站搜不到「${kw}」（可能被限流，稍等一会儿再试）`);
+}
+
+/** 从搜索结果里挑适合「听」的一条：时长 45s~25min，避开直播录播，取第一个合格的 */
+function chooseMusicVideo(list) {
+  if (!list?.length) return null;
+  const okLen = list.filter((v) => v.durationSec >= 45 && v.durationSec <= 1500);
+  const nice = okLen.filter((v) => !/直播|录播|回放/.test(v.title));
+  return nice[0] || okLen[0] || list[0];
+}
+
+/* ---------- GLM：DJ 选歌 / 监督官 / 留言回复 ---------- */
+
+const DJ_TASTE =
+  "用户喜欢：日漫歌曲（OP/ED/角色歌/翻唱）、galgame 与约会大作战相关音乐、J-POP、轻音乐纯音乐、好听的网络翻唱；学习做题时也听歌。";
+
+const DJ_SINGLE_SYSTEM =
+  `你是 B 站听歌房的 DJ，给一位正在备考考研的用户挑歌。${DJ_TASTE}` +
+  "根据上下文选歌：别重复最近听过的；用户留言里点了歌或提了心情要顺着来；刚做错题可以来点安抚或提神的。" +
+  "搜索词要能在 B 站搜到（歌名+歌手，翻唱可加「翻唱」）。" +
+  '只返回一个 JSON 对象，格式：{"query":"B站搜索词","title":"歌名（显示用）","reason":"一句话为什么选这首，口语化像 DJ 说话"}';
+
+const DJ_CANDIDATES_SYSTEM =
+  `你是 B 站听歌房的 DJ，给一位正在备考考研的用户准备候选歌单。${DJ_TASTE}` +
+  "一次挑 3~4 首风格有区分度的歌（比如动画歌、纯音乐、燃曲各一），别重复最近听过的，用户留言里点了口味要照顾。" +
+  '只返回一个 JSON 对象，格式：{"candidates":[{"query":"B站搜索词","title":"歌名","reason":"一句话推荐语"}, …]}';
+
+const SUPERVISOR_SYSTEM =
+  "你是用户的 AI 监督官，盯着这位考研用户的学习状态。你会收到：做题批改结果、当前在听的歌、最近留言与历史动态。" +
+  "说一段监督点评：2~4 句，直接、具体、可以调侃；错题多或状态差要提醒，做得好要肯定；可以顺势点评正在听的歌合不合适。" +
+  '只返回一个 JSON 对象，格式：{"text":"点评内容"}';
+
+const MESSAGE_SYSTEM =
+  "你是 B 站听歌房留言板的 AI，用户给你留言。像朋友 + 监督官的混合体简短回复（1~3 句），" +
+  "可以结合上下文（正在听的歌、最近做题情况、历史动态）。" +
+  '只返回一个 JSON 对象，格式：{"text":"回复内容"}';
+
+function stripSnippet(s, n) {
+  return String(s ?? "")
+    .replace(/\\begin\{[^}]*\}|\\end\{[^}]*\}/g, " ")
+    .replace(/\\[a-zA-Z]+\*?/g, " ")
+    .replace(/[{}\\$^_]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, n);
+}
+
+function shortTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** 给 GLM 的上下文：在听什么、最近听歌、最近做题、最近留言 */
+async function buildLlmContext(extraQuiz = null) {
+  const [events, st] = await Promise.all([readRecentEvents(120), readState()]);
+  const lines = [];
+  const np = st?.nowPlaying;
+  lines.push(
+    np
+      ? `【当前在听】${np.songName || np.title}（开始于 ${shortTime(np.startedAt)}）`
+      : "【当前在听】没在听歌",
+  );
+  const songs = events.filter((e) => e.type === "song-start").slice(-10).reverse();
+  if (songs.length) {
+    lines.push(`【最近听过（选歌别重复）】${songs.map((e) => stripSnippet(e.title, 40)).join("；")}`);
+  }
+  const quizzes = events.filter((e) => e.type === "quiz-check").slice(-5).reverse();
+  if (extraQuiz) quizzes.unshift(extraQuiz);
+  if (quizzes.length) {
+    lines.push(
+      `【最近做题】${quizzes
+        .map(
+          (e) =>
+            `${SUBJECT_LABEL[e.subject] || e.subject}（${shortTime(e.ts)}${
+              e.score != null ? ` 得分 ${e.score}/10` : ""
+            }）`,
+        )
+        .join("；")}`,
+    );
+  }
+  const msgs = events.filter((e) => e.type === "message-user" || e.type === "message-ai").slice(-8);
+  if (msgs.length) {
+    lines.push(
+      `【最近留言】${msgs
+        .map((e) => `${e.type === "message-user" ? "用户" : "AI"}：${stripSnippet(e.text, 60)}`)
+        .join("；")}`,
+    );
+  }
+  const now = new Date();
+  lines.push(`【现在时间】${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`);
+  return lines.join("\n");
+}
+
+/** GLM 选一首：返回 { song, reason, model }；song 内含 query/reason 供前端回传 /play */
+async function pickSingleSong(occasion) {
+  const context = await buildLlmContext();
+  const hint =
+    occasion === "song-end"
+      ? "用户刚听完一首歌，请接着选下一首。"
+      : occasion === "quiz-bad"
+        ? "用户刚做错题，选一首能安抚或重新点燃斗志的。"
+        : occasion === "quiz-good"
+          ? "用户刚做对题，选一首庆祝感的。"
+          : "用户来点歌了。";
+  const { content, model } = await chatWithFallback({
+    system: DJ_SINGLE_SYSTEM,
+    user: `${context}\n\n${hint}\n只返回 JSON。`,
+  });
+  const j = extractJson(content);
+  const query = String(j.query || j.title || "").trim();
+  if (!query) throw new Error("GLM 没给搜索词");
+  const hit = chooseMusicVideo(await biliSearchVideo(query));
+  if (!hit) throw new Error(`B 站搜不到「${query}」`);
+  const song = {
+    ...hit,
+    songName: String(j.title || query).trim(),
+    query,
+    reason: String(j.reason || "").trim(),
+  };
+  return { song, model };
+}
+
+/** GLM 挑多首候选：逐个搜索，返回候选数组 */
+async function pickCandidateSongs() {
+  const context = await buildLlmContext();
+  const { content, model } = await chatWithFallback({
+    system: DJ_CANDIDATES_SYSTEM,
+    user: `${context}\n\n请准备候选歌单。只返回 JSON。`,
+  });
+  const j = extractJson(content);
+  const items = (Array.isArray(j.candidates) ? j.candidates : [])
+    .slice(0, 4)
+    .map((c) => ({
+      query: String(c?.query || c?.title || "").trim(),
+      title: String(c?.title || "").trim(),
+      reason: String(c?.reason || "").trim(),
+    }))
+    .filter((c) => c.query);
+  if (!items.length) throw new Error("GLM 没给候选歌");
+  const settled = await Promise.allSettled(
+    items.map(async (c) => {
+      const hit = chooseMusicVideo(await biliSearchVideo(c.query));
+      if (!hit) throw new Error(`搜不到 ${c.query}`);
+      return { ...c, song: { ...hit, songName: c.title || c.query, query: c.query, reason: c.reason } };
+    }),
+  );
+  const candidates = settled.filter((s) => s.status === "fulfilled").map((s) => s.value);
+  if (!candidates.length) {
+    throw new Error(`候选歌都在 B 站搜不到：${settled.map((s) => s.reason?.message).join("；")}`);
+  }
+  return { candidates, model };
+}
+
+async function supervisorComment(occasion, quizInfo = null) {
+  const context = await buildLlmContext(quizInfo);
+  const lead =
+    occasion === "quiz-check" && quizInfo
+      ? `用户刚做完一道${SUBJECT_LABEL[quizInfo.subject] || "题"}并让 AI 批改了，批改结果：\n${quizInfo.reviewSnippet}\n`
+      : "";
+  const { content, model } = await chatWithFallback({
+    system: SUPERVISOR_SYSTEM,
+    user: `${lead}${context}\n\n请点评。只返回 JSON。`,
+  });
+  const j = extractJson(content);
+  const text = String(j.text || "").trim();
+  if (!text) throw new Error("监督官没说话");
+  return { text, model };
+}
+
+async function replyMessage(userText) {
+  const context = await buildLlmContext();
+  const { content, model } = await chatWithFallback({
+    system: MESSAGE_SYSTEM,
+    user: `【用户留言】${userText}\n\n${context}\n\n请回复。只返回 JSON。`,
+  });
+  const j = extractJson(content);
+  const text = String(j.text || "").trim();
+  if (!text) throw new Error("AI 没回留言");
+  return { text, model };
+}
+
+/** 从批改文本里抠分数（满分 10），抠不到返回 null */
+function extractScore(review) {
+  const m = String(review || "").match(/(?:总分|得分|评分)\s*[:：]?\s*([0-9]{1,2}(?:\.[0-9])?)\s*分?/);
+  if (m) {
+    const n = Number(m[1]);
+    if (n >= 0 && n <= 10) return n;
+  }
+  const m2 = String(review || "").match(/([0-9](?:\.[0-9])?)\s*\/\s*10/);
+  if (m2) return Number(m2[1]);
+  return null;
+}
+
+/* ---------- HTTP ---------- */
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*",
+  });
+  res.end(body);
+}
+
+function readBodyJson(req, limit = 2_000_000) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error("请求体太大"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {});
+      } catch {
+        reject(new Error("请求体不是合法 JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function normalizeIncomingSong(raw) {
+  const bvid = String(raw?.bvid || "").trim();
+  if (!/^BV[0-9A-Za-z]{8,12}$/.test(bvid)) throw new Error("歌的 bvid 不合法");
+  return {
+    bvid,
+    title: stripSnippet(raw?.title, 120) || bvid,
+    songName: stripSnippet(raw?.songName, 80) || undefined,
+    author: stripSnippet(raw?.author, 60) || undefined,
+    durationSec: Math.min(7200, Math.max(30, Math.round(Number(raw?.durationSec) || 300))),
+    cover: /^https?:\/\//.test(String(raw?.cover || "")) ? String(raw.cover) : undefined,
+    query: stripSnippet(raw?.query, 80) || undefined,
+    reason: stripSnippet(raw?.reason, 200) || undefined,
+  };
+}
+
+export async function handleMusicRoom(req, res) {
+  const url = new URL(req.url || "", "http://127.0.0.1");
+  const pathname = url.pathname;
+  if (!pathname.startsWith("/api/music-room/")) return false;
+
+  try {
+    if (req.method === "GET" && pathname === "/api/music-room/state") {
+      const [state, events] = await Promise.all([readState(), readRecentEvents(120)]);
+      const recentSongs = events
+        .filter((e) => e.type === "song-start")
+        .slice(-15)
+        .reverse();
+      sendJson(res, 200, { ok: true, state, events: events.slice(-80).reverse(), recentSongs });
+      return true;
+    }
+
+    if (req.method === "GET" && pathname === "/api/music-room/bili-search") {
+      const q = String(url.searchParams.get("q") || "").trim().slice(0, 80);
+      if (!q) {
+        sendJson(res, 400, { ok: false, message: "缺少 q 参数" });
+        return true;
+      }
+      const list = (await biliSearchVideo(q)).slice(0, 10);
+      sendJson(res, 200, { ok: true, list });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/pick") {
+      const body = await readBodyJson(req);
+      const mode = body?.mode === "candidates" ? "candidates" : "single";
+      if (mode === "single") {
+        const occasion = ["song-end", "quiz-bad", "quiz-good"].includes(body?.occasion)
+          ? body.occasion
+          : "manual";
+        const { song, model } = await pickSingleSong(occasion);
+        await appendEvent({
+          type: "pick",
+          mode: "single",
+          occasion,
+          query: song.query,
+          title: song.songName || song.title,
+          reason: song.reason,
+          model,
+        });
+        sendJson(res, 200, { ok: true, mode, song, model });
+      } else {
+        const { candidates, model } = await pickCandidateSongs();
+        const st = await readState();
+        await writeState({ ...st, candidates });
+        await appendEvent({
+          type: "pick",
+          mode: "candidates",
+          candidates: candidates.map((c) => ({ title: c.title, query: c.query })),
+          model,
+        });
+        sendJson(res, 200, { ok: true, mode, candidates, model });
+      }
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/play") {
+      const body = await readBodyJson(req);
+      const song = normalizeIncomingSong(body?.song);
+      const chosenBy = ["ai", "user", "manual"].includes(body?.chosenBy) ? body.chosenBy : "manual";
+      const st = await readState();
+      await writeState({ ...st, nowPlaying: { ...song, chosenBy, startedAt: new Date().toISOString() } });
+      await appendEvent({ type: "song-start", chosenBy, ...song });
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/ended") {
+      const body = await readBodyJson(req);
+      const st = await readState();
+      const np = st?.nowPlaying;
+      const title = np?.title || "";
+      const bvid = np?.bvid || String(body?.bvid || "");
+      const playedSec = Math.max(0, Math.round(Number(body?.playedSec) || 0));
+      await appendEvent({ type: "song-end", bvid, title, playedSec });
+      let next = null;
+      if (body?.autoNext) {
+        try {
+          const picked = await pickSingleSong("song-end");
+          next = picked.song;
+          await appendEvent({
+            type: "pick",
+            mode: "single",
+            occasion: "song-end",
+            query: next.query,
+            title: next.songName || next.title,
+            reason: next.reason,
+            auto: true,
+          });
+        } catch (pickErr) {
+          // 自动接歌失败：歌已记完，错误带回前端提示
+          await writeState({ ...st, nowPlaying: null });
+          sendJson(res, 200, {
+            ok: false,
+            message: `自动接歌失败：${pickErr instanceof Error ? pickErr.message : String(pickErr)}`,
+            next: null,
+          });
+          return true;
+        }
+      }
+      await writeState({ ...(await readState()), nowPlaying: null });
+      sendJson(res, 200, { ok: true, next });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/stop") {
+      const st = await readState();
+      if (st?.nowPlaying) {
+        await appendEvent({ type: "song-end", bvid: st.nowPlaying.bvid, title: st.nowPlaying.title, playedSec: null });
+      }
+      await writeState({ ...st, nowPlaying: null });
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/auto-next") {
+      const body = await readBodyJson(req);
+      const st = await readState();
+      await writeState({ ...st, autoNext: Boolean(body?.enabled) });
+      sendJson(res, 200, { ok: true, autoNext: Boolean(body?.enabled) });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/message") {
+      const body = await readBodyJson(req);
+      const text = String(body?.text || "").trim().slice(0, 500);
+      if (!text) {
+        sendJson(res, 400, { ok: false, message: "留言是空的" });
+        return true;
+      }
+      await appendEvent({ type: "message-user", text });
+      const { text: reply, model } = await replyMessage(text);
+      await appendEvent({ type: "message-ai", text: reply, model });
+      sendJson(res, 200, { ok: true, reply, model });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/quiz-event") {
+      const body = await readBodyJson(req);
+      const subject = SUBJECT_LABEL[body?.subject] ? body.subject : "math";
+      const review = String(body?.review || "").trim();
+      if (!review) {
+        sendJson(res, 400, { ok: false, message: "缺少批改结果" });
+        return true;
+      }
+      const score = extractScore(review);
+      const quizInfo = {
+        subject,
+        stemSnippet: stripSnippet(body?.stem, 80),
+        reviewSnippet: review.slice(0, 600),
+        score,
+      };
+      await appendEvent({ type: "quiz-check", ...quizInfo });
+      let comment = null;
+      let model = "";
+      try {
+        const out = await supervisorComment("quiz-check", quizInfo);
+        comment = out.text;
+        model = out.model;
+        await appendEvent({ type: "supervisor", text: comment, occasion: "quiz-check", model });
+      } catch (supErr) {
+        // 监督官哑火也要把做题事件记下来
+        sendJson(res, 200, {
+          ok: false,
+          message: `监督官点评失败：${supErr instanceof Error ? supErr.message : String(supErr)}`,
+        });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, comment, model });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/supervisor-say") {
+      const { text, model } = await supervisorComment("manual");
+      await appendEvent({ type: "supervisor", text, occasion: "manual", model });
+      sendJson(res, 200, { ok: true, comment: text, model });
+      return true;
+    }
+
+    sendJson(res, 404, { ok: false, message: `music-room 没有这个接口：${req.method} ${pathname}` });
+    return true;
+  } catch (err) {
+    sendJson(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    return true;
+  }
+}

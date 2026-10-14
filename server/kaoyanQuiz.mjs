@@ -177,8 +177,8 @@ async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user }) 
   return content;
 }
 
-/** 按可用性逐个模型降级调用，返回 { content, model } */
-async function chatWithFallback({ system, user }) {
+/** 按可用性逐个模型降级调用，返回 { content, model }（musicRoom 等模块复用） */
+export async function chatWithFallback({ system, user }) {
   const { baseUrl, chatUrl, apiKey } = loadRabbit();
   const models = process.env.KAOYAN_MODEL ? [process.env.KAOYAN_MODEL] : MODELS;
   let lastErr = null;
@@ -202,7 +202,7 @@ function parseLoose(s) {
   }
 }
 
-function extractJson(text) {
+export function extractJson(text) {
   let s = String(text || "").trim();
   const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fence) s = fence[1].trim();
