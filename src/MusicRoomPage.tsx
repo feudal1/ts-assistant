@@ -47,6 +47,12 @@ export default function MusicRoomPage() {
   const autoNextRef = useRef(false);
   const resumedRef = useRef(false);
 
+  // 暂停：postMessage 控制 B 站外链播放器（听歌页/草稿纸都能触发）
+  const playerFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const pausedRef = useRef(false);
+  const pausedAtRef = useRef(0);
+  const [paused, setPausedUi] = useState(false);
+
   // 歌放完的右下角弹窗（portal 到 body：听歌页隐藏时也能弹）
   const [popup, setPopup] = useState<NextPopup | null>(null);
   const popupRef = useRef<NextPopup | null>(null);
@@ -111,6 +117,8 @@ export default function MusicRoomPage() {
       clearEndTimer();
       playingRef.current = null;
       setPlaying(null);
+      pausedRef.current = false;
+      setPausedUi(false);
       if (!song) return;
       const playedSec = manual
         ? Math.round((Date.now() - playStartedAtRef.current) / 1000)
@@ -162,6 +170,9 @@ export default function MusicRoomPage() {
       setPlaying(song);
       setPlayStartedAt(startedAtMs);
       setCandidates(null);
+      pausedRef.current = false;
+      pausedAtRef.current = 0;
+      setPausedUi(false);
       // 新歌开播，作废进行中的挑歌会话并收起弹窗（autoNext 流程会在 startPlay 之后重新弹通知）
       pickSessionRef.current += 1;
       updatePopup(null);
@@ -170,6 +181,43 @@ export default function MusicRoomPage() {
     },
     [clearEndTimer, scheduleEnd],
   );
+
+  /** 暂停/继续：postMessage 通知 B 站播放器，暂停期间冻结「听完」计时和进度 */
+  const setPaused = useCallback(
+    (next: boolean) => {
+      const song = playingRef.current;
+      if (!song || next === pausedRef.current) return;
+      pausedRef.current = next;
+      setPausedUi(next);
+      window.dispatchEvent(new CustomEvent("music-room:pause-state", { detail: next }));
+      try {
+        playerFrameRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ command: next ? "pause" : "play" }),
+          "*",
+        );
+      } catch {
+        /* 个别播放器不认 postMessage 也不影响计时暂停 */
+      }
+      if (next) {
+        pausedAtRef.current = Date.now();
+        clearEndTimer();
+      } else {
+        playStartedAtRef.current += Date.now() - pausedAtRef.current;
+        setPlayStartedAt(playStartedAtRef.current);
+        scheduleEnd(song.durationSec, playStartedAtRef.current, () =>
+          void handleSongEndedRef.current(false),
+        );
+      }
+    },
+    [clearEndTimer, scheduleEnd],
+  );
+
+  // 草稿纸等页面发来的暂停/继续
+  useEffect(() => {
+    const onToggle = () => setPaused(!pausedRef.current);
+    window.addEventListener("music-room:toggle-pause", onToggle);
+    return () => window.removeEventListener("music-room:toggle-pause", onToggle);
+  }, [setPaused]);
 
   // 首次加载：读服务器状态，歌没播完就接上（按剩余时长继续计时）
   useEffect(() => {
@@ -318,7 +366,12 @@ export default function MusicRoomPage() {
     (e) => e.type === "message-user" || e.type === "message-ai",
   ) as (MusicRoomEvent & { text: string })[];
   const recentSongs = snapshot?.recentSongs ?? [];
-  const elapsedSec = playing ? Math.min((Date.now() - playStartedAt) / 1000, playing.durationSec) : 0;
+  const elapsedSec = playing
+    ? Math.min(
+        ((pausedRef.current ? pausedAtRef.current : Date.now()) - playStartedAt) / 1000,
+        playing.durationSec,
+      )
+    : 0;
 
   return (
     <div style={{ maxWidth: 860, margin: "0 auto", padding: "20px 16px 48px" }}>
@@ -341,6 +394,7 @@ export default function MusicRoomPage() {
         >
           <iframe
             key={playing.bvid}
+            ref={playerFrameRef}
             src={`https://player.bilibili.com/player.html?bvid=${playing.bvid}&autoplay=1&high_quality=1&danmaku=0`}
             style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
             allow="autoplay; fullscreen"
@@ -432,6 +486,14 @@ export default function MusicRoomPage() {
             title="当作听完，直接进下一首"
           >
             切歌
+          </button>
+          <button
+            type="button"
+            onClick={() => setPaused(!pausedRef.current)}
+            disabled={!playing}
+            style={btn(ACCENT, false)}
+          >
+            {paused ? "继续" : "暂停"}
           </button>
           <button
             type="button"
