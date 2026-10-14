@@ -11,7 +11,8 @@ import KaoyanInkCanvas, { type InkDoc, type InkImage, type InkStroke } from "./K
 
 export type DraftBlock = { id: string; text: string };
 
-const SAVE_DEBOUNCE_MS = 800;
+/** 停笔/停输多久后才落盘；关闭草稿纸或离开页面前会把等待中的内容立即补存 */
+const SAVE_DEBOUNCE_MS = 3000;
 /** 题目图片渲染字体的内嵌 CSS 只算一次（KaTeX 字体抓取较慢） */
 let cachedFontCss: string | null = null;
 
@@ -144,6 +145,8 @@ export default function KaoyanScratchPaper({
   const [imageWarn, setImageWarn] = useState("");
   const saveTimer = useRef<number | null>(null);
   const lastSaved = useRef<string>("");
+  /** 防抖等待中的最新内容；已存过的补存是 no-op，所以不用清掉 */
+  const pendingSave = useRef<{ blocks: DraftBlock[]; doc: InkDoc } | null>(null);
   const renderRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   /** 题目图贴上后要落盘；在 setState 更新函数里置位，效果里真正保存 */
@@ -279,53 +282,80 @@ export default function KaoyanScratchPaper({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const scheduleSave = useCallback(
-    (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
-      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
-      setSaveState("saving");
-      saveTimer.current = window.setTimeout(() => {
-        void (async () => {
-          const payload = JSON.stringify({
+  const persistNow = useCallback(
+    async (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
+      const payload = JSON.stringify({
+        blocks: nextBlocks,
+        strokes: nextDoc.strokes,
+        images: nextDoc.images,
+      });
+      if (payload === lastSaved.current) {
+        setSaveState("saved");
+        return;
+      }
+      try {
+        window.localStorage.setItem(localKey(questionId), payload);
+        const res = await fetch("/api/kaoyan/draft", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: questionId,
+            subject,
             blocks: nextBlocks,
             strokes: nextDoc.strokes,
             images: nextDoc.images,
-          });
-          if (payload === lastSaved.current) {
-            setSaveState("saved");
-            return;
-          }
-          try {
-            window.localStorage.setItem(localKey(questionId), payload);
-            const res = await fetch("/api/kaoyan/draft", {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                id: questionId,
-                subject,
-                blocks: nextBlocks,
-                strokes: nextDoc.strokes,
-                images: nextDoc.images,
-              }),
-            });
-            const data = (await res.json()) as { ok?: boolean; message?: string };
-            if (!res.ok || !data.ok) throw new Error(data.message || "保存失败");
-            lastSaved.current = payload;
-            setSaveState("saved");
-          } catch {
-            setSaveState("error");
-          }
-        })();
-      }, SAVE_DEBOUNCE_MS);
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; message?: string };
+        if (!res.ok || !data.ok) throw new Error(data.message || "保存失败");
+        lastSaved.current = payload;
+        setSaveState("saved");
+      } catch {
+        setSaveState("error");
+      }
     },
     [questionId, subject],
   );
 
+  const scheduleSave = useCallback(
+    (nextBlocks: DraftBlock[], nextDoc: InkDoc) => {
+      pendingSave.current = { blocks: nextBlocks, doc: nextDoc };
+      if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+      setSaveState("saving");
+      saveTimer.current = window.setTimeout(() => {
+        void persistNow(nextBlocks, nextDoc);
+      }, SAVE_DEBOUNCE_MS);
+    },
+    [persistNow],
+  );
+
+  // 防抖拉长了，关草稿纸前把等待中的内容立即存掉，别丢最后一笔
   useEffect(
     () => () => {
       if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+      const p = pendingSave.current;
+      if (p) void persistNow(p.blocks, p.doc);
     },
-    [],
+    [persistNow],
   );
+
+  // 直接关标签页/刷新时至少把 localStorage 底稿同步写上
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      const p = pendingSave.current;
+      if (!p) return;
+      try {
+        window.localStorage.setItem(
+          localKey(questionId),
+          JSON.stringify({ blocks: p.blocks, strokes: p.doc.strokes, images: p.doc.images }),
+        );
+      } catch {
+        // 写不进去就算了
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [questionId]);
 
   // 打开草稿纸就带上当前题目的图，方便框选后复制、放大。删掉后本次不再自动贴回。
   useEffect(() => {
@@ -519,7 +549,7 @@ export default function KaoyanScratchPaper({
         </button>
       </div>
       <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px 48px" }}>
-        <div ref={contentRef} style={{ maxWidth: 760, margin: "0 auto" }}>
+        <div ref={contentRef} style={{ width: "100%" }}>
           {review || reviewError ? (
             <div style={reviewCardStyle}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
