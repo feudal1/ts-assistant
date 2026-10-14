@@ -21,7 +21,7 @@ export type InkImage = {
 };
 export type InkDoc = { strokes: InkStroke[]; images: InkImage[] };
 
-const INK_COLOR = "#26315e";
+export const INK_COLOR = "#26315e";
 const MIN_HEIGHT = 900;
 
 function newStrokeId(): string {

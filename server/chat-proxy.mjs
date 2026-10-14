@@ -6958,6 +6958,7 @@ const server = createServer(async (req, res) => {
         answer: body?.answer,
         analysis: body?.analysis,
         draft: body?.draft,
+        draftImage: body?.draftImage,
       });
       json(res, 200, { ok: true, model: result.model, review: result.review });
     } catch (err) {

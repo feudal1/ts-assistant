@@ -7,7 +7,7 @@ import {
 } from "react";
 import { toPng, getFontEmbedCSS } from "html-to-image";
 import MathText from "./MathText";
-import KaoyanInkCanvas, { type InkDoc, type InkImage, type InkStroke } from "./KaoyanInkCanvas";
+import KaoyanInkCanvas, { INK_COLOR, type InkDoc, type InkImage, type InkStroke } from "./KaoyanInkCanvas";
 
 export type DraftBlock = { id: string; text: string };
 
@@ -18,6 +18,70 @@ let cachedFontCss: string | null = null;
 
 function localKey(id: string): string {
   return `kaoyan-draft-${id}`;
+}
+
+function loadImageEl(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("贴图加载失败"));
+    img.src = src;
+  });
+}
+
+/** 手写笔迹 + 纸上贴图按内容裁剪渲染成一张 JPEG（发给 AI 批改用）；空白返回 null */
+async function inkDocToJpeg(doc: InkDoc): Promise<string | null> {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of doc.strokes) {
+    for (const [x, y] of s.pts) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  for (const im of doc.images) {
+    minX = Math.min(minX, im.x);
+    minY = Math.min(minY, im.y);
+    maxX = Math.max(maxX, im.x + im.w);
+    maxY = Math.max(maxY, im.y + im.h);
+  }
+  if (!Number.isFinite(minX)) return null;
+  const pad = 24;
+  const w = maxX - minX + pad * 2;
+  const h = maxY - minY + pad * 2;
+  const scale = Math.min(1, 1800 / Math.max(w, h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.scale(scale, scale);
+  ctx.translate(pad - minX, pad - minY);
+  ctx.fillStyle = "#fffdf6";
+  ctx.fillRect(minX - pad, minY - pad, w, h);
+  for (const im of doc.images) {
+    try {
+      ctx.drawImage(await loadImageEl(im.src), im.x, im.y, im.w, im.h);
+    } catch {
+      // 单张贴图画不出来就跳过，不影响笔迹
+    }
+  }
+  ctx.strokeStyle = INK_COLOR;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const s of doc.strokes) {
+    if (s.pts.length < 2) continue;
+    ctx.lineWidth = s.w;
+    ctx.beginPath();
+    ctx.moveTo(s.pts[0][0], s.pts[0][1]);
+    for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0], s.pts[i][1]);
+    ctx.stroke();
+  }
+  return canvas.toDataURL("image/jpeg", 0.88);
 }
 
 function newBlockId(): string {
@@ -440,27 +504,24 @@ export default function KaoyanScratchPaper({
     scheduleSave(blocks, next);
   }
 
-  const hasTextDraft = blocks.some((b) => b.text.trim());
-
   async function checkWork() {
+    if (checking) return;
     const draft = blocks
       .filter((b) => b.text.trim())
       .map((b) => b.text.trim())
       .join("\n\n");
-    if (checking) return;
-    if (!draft) {
+    if (!draft && !inkDoc.strokes.length) {
       setReview(null);
-      setReviewError(
-        inkDoc.strokes.length
-          ? "手写草稿暂不能发给 AI 批改（只认文本块内容）。请在「文本」模式下打字，或把手写内容整理成文本块。"
-          : "草稿是空的，写一点再让 AI 检查吧。",
-      );
+      setReviewError("草稿是空的，打几个字或手写一点再让 AI 检查吧。");
       return;
     }
     setChecking(true);
     setReview(null);
     setReviewError("");
     try {
+      // 手写笔迹截图成一张图发给视觉模型；同时有文本块就两者都发
+      const draftImage = inkDoc.strokes.length ? await inkDocToJpeg(inkDoc) : null;
+      if (!draft && !draftImage) throw new Error("手写截图生成失败，稍后再试");
       const res = await fetch("/api/kaoyan/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -470,6 +531,7 @@ export default function KaoyanScratchPaper({
           answer: question.answer,
           analysis: question.analysis,
           draft,
+          ...(draftImage ? { draftImage } : {}),
         }),
       });
       const data = (await res.json()) as { ok?: boolean; message?: string; review?: string; model?: string };
@@ -537,9 +599,9 @@ export default function KaoyanScratchPaper({
         <button
           type="button"
           onClick={() => void checkWork()}
-          disabled={checking || !hasTextDraft}
+          disabled={checking}
           style={checkBtn}
-          title="把题目、参考答案和文本草稿发给 AI 批改"
+          title="把题目、参考答案和草稿（文本 + 手写截图）发给 AI 批改"
         >
           {checking ? "AI 批改中…" : "AI 检查作业"}
         </button>

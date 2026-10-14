@@ -6,6 +6,13 @@ import path from "node:path";
 // 按可用性排序逐个降级尝试，可用 KAOYAN_MODEL 环境变量强制指定。
 const MODELS = ["glm-5.2", "gpt-oss-120b", "gpt-5.6-luna", "deepseek-v4-flash"];
 
+// 手写批改用的 OpenRouter 免费视觉模型链（免费档常限流，逐个降级）
+const VISION_MODELS = [
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "dots-studio/dots-3-note-preview:free",
+  "google/gemma-4-31b-it:free",
+];
+
 const PROMPTS = {
   math:
     "你是考研数学一出题专家。请出一道原创的考研数学一难度练习题（高等数学、线性代数、概率论与数理统计三选一），难度接近正式考试，不要出过于简单的初级极限题。不要声称是历年真题。" +
@@ -67,9 +74,23 @@ function isAnthropicEndpoint(url) {
   return /\/api\/anthropic/.test(url) || /\/v1\/messages\/?$/.test(url);
 }
 
+/** data:image/xxx;base64,... 转 Anthropic 协议的 image 块 */
+function anthropicImageBlock(dataUrl) {
+  const m = /^data:(image\/(?:png|jpe?g|gif|webp));base64,(.+)$/.exec(String(dataUrl));
+  if (!m) return null;
+  return {
+    type: "image",
+    source: { type: "base64", media_type: m[1] === "image/jpg" ? "image/jpeg" : m[1], data: m[2] },
+  };
+}
+
 /** Anthropic messages 协议调用：system 提独立字段，回复在 content[] 的 text 块；
  * thinking:{type:'disabled'} 关闭思考省 token，网关不认时去掉重试一次。 */
-async function chatOnceAnthropic({ url, apiKey, model, system, user }) {
+async function chatOnceAnthropic({ url, apiKey, model, system, user, images = [] }) {
+  const userContent =
+    images.length > 0
+      ? [{ type: "text", text: user }, ...images.map(anthropicImageBlock).filter(Boolean)]
+      : user;
   const doFetch = (withNoThinking) =>
     fetch(url, {
       method: "POST",
@@ -82,7 +103,7 @@ async function chatOnceAnthropic({ url, apiKey, model, system, user }) {
         model,
         max_tokens: 4000,
         system,
-        messages: [{ role: "user", content: user }],
+        messages: [{ role: "user", content: userContent }],
         ...(withNoThinking ? { thinking: { type: "disabled" } } : {}),
       }),
     });
@@ -125,11 +146,15 @@ async function chatOnceAnthropic({ url, apiKey, model, system, user }) {
 }
 
 /** 部分模型（如 gpt-5.6-luna）网关强制 SSE 流式返回，这里统一收口成完整文本 */
-async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user }) {
+async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [] }) {
   const url = chatUrl || `${baseUrl}/v1/chat/completions`;
   if (isAnthropicEndpoint(url)) {
-    return chatOnceAnthropic({ url, apiKey, model, system, user });
+    return chatOnceAnthropic({ url, apiKey, model, system, user, images });
   }
+  const userContent =
+    images.length > 0
+      ? [{ type: "text", text: user }, ...images.map((u) => ({ type: "image_url", image_url: { url: u } }))]
+      : user;
   const res = await fetch(url, {
     method: "POST",
     headers: {
@@ -140,7 +165,7 @@ async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user }) 
       model,
       messages: [
         { role: "system", content: system },
-        { role: "user", content: user },
+        { role: "user", content: userContent },
       ],
       temperature: 0.8,
       max_tokens: 4000,
@@ -177,8 +202,50 @@ async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user }) 
   return content;
 }
 
+/** 带图调用的视觉通道。rab 网关 2026-10 实测没有可用视觉渠道（grok-4.x 405、
+ * glm/gpt-oss 收图后回「抱歉看不到图」），改走 provider 配置里的 op（OpenRouter）
+ * 免费视觉模型链；env KAOYAN_VISION_CHAT_URL/KEY/MODEL 可整体覆盖。 */
+function loadVisionProvider() {
+  if (process.env.KAOYAN_VISION_CHAT_URL && process.env.KAOYAN_VISION_API_KEY) {
+    return {
+      baseUrl: "",
+      chatUrl: process.env.KAOYAN_VISION_CHAT_URL,
+      apiKey: process.env.KAOYAN_VISION_API_KEY,
+      models: process.env.KAOYAN_VISION_MODEL ? [process.env.KAOYAN_VISION_MODEL] : VISION_MODELS,
+    };
+  }
+  const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
+  const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+  const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
+  const op = rules.find((r) => String(r?.config?.api?.baseUrl || "").includes("openrouter"));
+  if (!op?.config?.api?.baseUrl || !op?.config?.access?.apiKey) {
+    throw new Error("读不到 OpenRouter 配置（手写批改需要视觉模型）");
+  }
+  const base = String(op.config.api.baseUrl).replace(/\/+$/, "");
+  return {
+    baseUrl: "",
+    chatUrl: `${base}/chat/completions`,
+    apiKey: String(op.config.access.apiKey),
+    models: VISION_MODELS,
+  };
+}
+
+async function visionWithFallback({ system, user, images }) {
+  const { baseUrl, chatUrl, apiKey, models } = loadVisionProvider();
+  let lastErr = null;
+  for (const model of models) {
+    try {
+      return { content: await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user, images }), model };
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw new Error(`视觉模型都不可用（手写批改暂时用不了）：${lastErr?.message ?? lastErr}`);
+}
+
 /** 按可用性逐个模型降级调用，返回 { content, model }（musicRoom 等模块复用） */
-export async function chatWithFallback({ system, user }) {
+export async function chatWithFallback({ system, user, images = [] }) {
+  if (images.length > 0) return visionWithFallback({ system, user, images });
   const { baseUrl, chatUrl, apiKey } = loadRabbit();
   const models = process.env.KAOYAN_MODEL ? [process.env.KAOYAN_MODEL] : MODELS;
   let lastErr = null;
@@ -246,21 +313,31 @@ export async function generateKaoyanQuestion(subject) {
 
 const CHECK_SUBJECT = { math: "考研数学一", english: "考研英语一", mechanical: "考研机械设计基础" };
 
-export async function checkKaoyanWork({ subject, stem, answer, analysis, draft }) {
+export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, draftImage }) {
   const kind = subject === "english" || subject === "mechanical" ? subject : "math";
   const stemText = String(stem || "").trim();
   if (!stemText) throw new Error("缺少题干");
   const draftText = String(draft || "").trim();
-  if (!draftText) throw new Error("草稿是空的");
+  const images = [];
+  const di = String(draftImage || "");
+  if (di) {
+    if (!/^data:image\/(png|jpe?g);base64,/.test(di)) throw new Error("手写截图格式不对");
+    if (di.length > 8000000) throw new Error("手写截图太大");
+    images.push(di);
+  }
+  if (!draftText && !images.length) throw new Error("草稿是空的");
   const system =
-    `你是${CHECK_SUBJECT[kind]}辅导老师，负责批改学生的解题草稿。学生草稿可能不完整、分块记录，公式可能用 LaTeX 记。批改要求：` +
+    `你是${CHECK_SUBJECT[kind]}辅导老师，负责批改学生的解题草稿。学生草稿可能不完整、分块记录，公式可能用 LaTeX 记，` +
+    "也可能是一张手写笔迹的截图（题目本身可能也贴在纸上，只需当上下文，不用批改题目本身）。批改要求：" +
     "1) 逐步核对草稿里的每一步：对的简要确认，错的指出具体错在哪一步、为什么错；" +
     "2) 草稿没写完或思路断了的部分，补出正确解法要点；" +
     "3) 最后给总分（满分 10 分）和一句话总结。" +
     "输出简体中文，数学公式一律用 \\(...\\) 定界，条理用短段落和编号，不要客套。";
   const user =
     `【题目】\n${stemText}\n\n【参考答案】\n${String(answer || "").trim() || "（无）"}\n` +
-    `${String(analysis || "").trim()}\n\n【学生草稿】\n${draftText}\n\n请批改。`;
-  const { content, model } = await chatWithFallback({ system, user });
+    `${String(analysis || "").trim()}\n\n【学生草稿】\n${
+      draftText || "（手写草稿，见附图）"
+    }\n\n请批改。`;
+  const { content, model } = await chatWithFallback({ system, user, images });
   return { subject: kind, model, review: String(content).trim() };
 }
