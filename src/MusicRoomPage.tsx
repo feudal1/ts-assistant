@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import {
   eventTime,
   fetchMusicRoomState,
@@ -19,6 +20,14 @@ import {
 const ACCENT = "#fb7299"; // B 站粉
 const END_MARGIN_MS = 2500; // 提前判定「听完」，避免 iframe 播完还挂着
 
+/** 歌放完后的右下角弹窗状态机 */
+type NextPopup =
+  | { phase: "pick-single" }
+  | { phase: "pick-candidates" }
+  | { phase: "single"; song: MusicRoomSong }
+  | { phase: "candidates"; candidates: MusicRoomCandidate[] }
+  | { phase: "error"; message: string };
+
 /** B 站听歌房：GLM 选歌、外链播放器播放、听完自动接下一首，附留言板 */
 export default function MusicRoomPage() {
   const [snapshot, setSnapshot] = useState<MusicRoomSnapshot | null>(null);
@@ -37,6 +46,29 @@ export default function MusicRoomPage() {
   const playingRef = useRef<MusicRoomSong | null>(null);
   const autoNextRef = useRef(false);
   const resumedRef = useRef(false);
+
+  // 歌放完的右下角弹窗（portal 到 body：听歌页隐藏时也能弹）
+  const [popup, setPopup] = useState<NextPopup | null>(null);
+  const popupRef = useRef<NextPopup | null>(null);
+  const pickSessionRef = useRef(0);
+  const popupDismissTimerRef = useRef<number | null>(null);
+
+  function updatePopup(next: NextPopup | null) {
+    popupRef.current = next;
+    setPopup(next);
+    if (popupDismissTimerRef.current != null) {
+      window.clearTimeout(popupDismissTimerRef.current);
+      popupDismissTimerRef.current = null;
+    }
+  }
+
+  /** 「已接歌」通知弹窗 10 秒后自动收起（歌继续播） */
+  function schedulePopupDismiss() {
+    if (popupDismissTimerRef.current != null) window.clearTimeout(popupDismissTimerRef.current);
+    popupDismissTimerRef.current = window.setTimeout(() => {
+      if (popupRef.current?.phase === "single") updatePopup(null);
+    }, 10_000);
+  }
 
   const clearEndTimer = useCallback(() => {
     if (endTimerRef.current != null) {
@@ -70,7 +102,9 @@ export default function MusicRoomPage() {
     [clearEndTimer],
   );
 
-  /** 听完一首（或手动切歌）：上报结束；开了自动接播就让 GLM 选下一首 */
+  /** 听完一首（或手动切歌）：
+   *  - 开了自动连播：AI 直接接下一首（右下角弹通知，可换一首/停止）
+   *  - 没开：右下角弹窗让 AI 挑几首候选，点一首再播 */
   const handleSongEnded = useCallback(
     async (manual = false) => {
       const song = playingRef.current;
@@ -81,16 +115,32 @@ export default function MusicRoomPage() {
       const playedSec = manual
         ? Math.round((Date.now() - playStartedAtRef.current) / 1000)
         : song.durationSec;
+      const session = ++pickSessionRef.current;
+      updatePopup({ phase: autoNextRef.current ? "pick-single" : "pick-candidates" });
       try {
-        const res = await musicRoomEnded(song.bvid, playedSec, autoNextRef.current);
-        if (res.next && autoNextRef.current) {
-          startPlay(res.next, "ai");
-          void refresh();
-          return;
+        if (autoNextRef.current) {
+          const res = await musicRoomEnded(song.bvid, playedSec, true);
+          if (session !== pickSessionRef.current) return;
+          if (res.next) {
+            startPlay(res.next, "ai");
+            updatePopup({ phase: "single", song: res.next });
+            schedulePopupDismiss();
+          } else {
+            updatePopup({ phase: "error", message: res.message || "自动接歌失败" });
+          }
+        } else {
+          void musicRoomEnded(song.bvid, playedSec, false);
+          const res = await musicRoomPick("candidates");
+          if (session !== pickSessionRef.current) return;
+          if (res.ok && res.candidates?.length) {
+            updatePopup({ phase: "candidates", candidates: res.candidates });
+          } else {
+            updatePopup({ phase: "error", message: res.message || "AI 挑歌失败" });
+          }
         }
-        if (!res.ok && res.message) setError(res.message);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (session !== pickSessionRef.current) return;
+        updatePopup({ phase: "error", message: e instanceof Error ? e.message : String(e) });
       }
       void refresh();
     },
@@ -112,6 +162,9 @@ export default function MusicRoomPage() {
       setPlaying(song);
       setPlayStartedAt(startedAtMs);
       setCandidates(null);
+      // 新歌开播，作废进行中的挑歌会话并收起弹窗（autoNext 流程会在 startPlay 之后重新弹通知）
+      pickSessionRef.current += 1;
+      updatePopup(null);
       scheduleEnd(song.durationSec, startedAtMs, () => void handleSongEndedRef.current(false));
       void musicRoomPlay(song, chosenBy);
     },
@@ -158,8 +211,46 @@ export default function MusicRoomPage() {
       window.clearInterval(poll);
       window.clearInterval(tickTimer);
       clearEndTimer();
+      if (popupDismissTimerRef.current != null) window.clearTimeout(popupDismissTimerRef.current);
     };
   }, [refresh, clearEndTimer]);
+
+  /** 「让 AI 直接选」/「换一首」/「重试」：GLM 选一首直接播 */
+  async function directPickAndPlay() {
+    const session = ++pickSessionRef.current;
+    updatePopup({ phase: "pick-single" });
+    try {
+      const res = await musicRoomPick("single");
+      if (session !== pickSessionRef.current) return;
+      if (res.ok && res.song) {
+        startPlay(res.song, "ai");
+        updatePopup(null);
+      } else {
+        updatePopup({ phase: "error", message: res.message || "选歌失败" });
+      }
+    } catch (e) {
+      if (session === pickSessionRef.current) {
+        updatePopup({ phase: "error", message: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    void refresh();
+  }
+
+  /** 收起弹窗：同时作废进行中的挑歌会话（不想让 AI 接歌了） */
+  function closePopup() {
+    pickSessionRef.current += 1;
+    updatePopup(null);
+  }
+
+  /** 停止播放并收起弹窗 */
+  function stopFromPopup() {
+    pickSessionRef.current += 1;
+    clearEndTimer();
+    playingRef.current = null;
+    setPlaying(null);
+    void musicRoomStop();
+    updatePopup(null);
+  }
 
   async function aiPick(mode: "single" | "candidates") {
     setBusy(mode === "single" ? "pick" : "candidates");
@@ -578,9 +669,139 @@ export default function MusicRoomPage() {
           </ol>
         </div>
       ) : null}
+
+      {/* 歌放完的右下角弹窗：portal 到 body，听歌页被切走（隐藏）时照样弹 */}
+      {popup
+        ? createPortal(
+            <div style={popupBoxStyle}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                <span style={{ fontWeight: 650, color: ACCENT, flex: 1 }}>
+                  {popup.phase === "single" ? "♪ AI 已接下一首" : "♪ 这首放完啦"}
+                </span>
+                <button
+                  type="button"
+                  onClick={closePopup}
+                  title="收起弹窗（进行中的挑歌作废）"
+                  style={{
+                    border: "none",
+                    background: "none",
+                    cursor: "pointer",
+                    color: "#a08a94",
+                    font: "inherit",
+                    padding: "2px 6px",
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+              {popup.phase === "pick-single" ? (
+                <p style={popupMuted}>AI 正在选下一首…（几十秒）</p>
+              ) : null}
+              {popup.phase === "pick-candidates" ? (
+                <p style={popupMuted}>AI 正在挑几首候选（B 站搜索限速，约一分钟）…</p>
+              ) : null}
+              {popup.phase === "single" ? (
+                <>
+                  <div style={{ fontWeight: 650, color: "#2f3a4a" }}>
+                    《{popup.song.songName || popup.song.title}》
+                  </div>
+                  {popup.song.reason ? (
+                    <div style={{ color: "#7a5a68", fontSize: "0.82rem", margin: "4px 0 10px" }}>
+                      GLM：{popup.song.reason}
+                    </div>
+                  ) : null}
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button type="button" onClick={() => void directPickAndPlay()} style={btn(ACCENT, false)}>
+                      换一首
+                    </button>
+                    <button type="button" onClick={stopFromPopup} style={btn(ACCENT, false)}>
+                      停止
+                    </button>
+                  </div>
+                  <div style={{ color: "#a8a0a6", fontSize: "0.72rem", marginTop: 6 }}>
+                    歌已在播 · 弹窗 10 秒后自动收起
+                  </div>
+                </>
+              ) : null}
+              {popup.phase === "candidates" ? (
+                <>
+                  <p style={{ ...popupMuted, marginBottom: 6 }}>AI 挑了几首，点一首开始：</p>
+                  {popup.candidates.map((c) => (
+                    <button
+                      key={c.song.bvid}
+                      type="button"
+                      onClick={() => startPlay(c.song, "user")}
+                      style={popupSongBtn}
+                      title={c.reason}
+                    >
+                      <span style={{ color: "#8a94a4", marginRight: 6 }}>{fmtDuration(c.song.durationSec)}</span>
+                      {c.title || c.song.songName}
+                      {c.reason ? (
+                        <span style={{ color: "#a08a94", fontSize: "0.75rem" }}> · {c.reason.slice(0, 22)}</span>
+                      ) : null}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => void directPickAndPlay()}
+                    style={{ ...btn(ACCENT, true), marginTop: 6, fontSize: "0.85rem", padding: "7px 14px" }}
+                  >
+                    让 AI 直接选一首
+                  </button>
+                </>
+              ) : null}
+              {popup.phase === "error" ? (
+                <>
+                  <p style={{ color: "#9b2c2c", fontSize: "0.85rem", margin: "0 0 8px" }}>{popup.message}</p>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button type="button" onClick={() => void directPickAndPlay()} style={btn(ACCENT, false)}>
+                      重试
+                    </button>
+                    <button type="button" onClick={closePopup} style={btn(ACCENT, false)}>
+                      关闭
+                    </button>
+                  </div>
+                </>
+              ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
+
+const popupBoxStyle: CSSProperties = {
+  position: "fixed",
+  right: 16,
+  bottom: 16,
+  zIndex: 9999,
+  width: 330,
+  maxWidth: "calc(100vw - 32px)",
+  background: "#fff",
+  border: "1px solid #e8d3dd",
+  borderRadius: 14,
+  padding: "14px 16px",
+  boxShadow: "0 10px 32px rgba(51,20,35,0.22)",
+  font: "0.9rem/1.5 system-ui,sans-serif",
+  color: "#3c4658",
+};
+
+const popupMuted: CSSProperties = { color: "#8a94a4", fontSize: "0.85rem", margin: 0 };
+
+const popupSongBtn: CSSProperties = {
+  display: "block",
+  width: "100%",
+  textAlign: "left",
+  cursor: "pointer",
+  background: "#fdf7f9",
+  border: "1px solid #eed9e2",
+  borderRadius: 8,
+  padding: "7px 10px",
+  marginBottom: 6,
+  font: "0.85rem/1.4 system-ui,sans-serif",
+  color: "#2f3a4a",
+};
 
 function btn(accent: string, primary: boolean): CSSProperties {
   return {

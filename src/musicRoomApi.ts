@@ -45,6 +45,22 @@ export async function fetchMusicRoomState(): Promise<MusicRoomSnapshot> {
   return (await res.json()) as MusicRoomSnapshot;
 }
 
+/** POST + 解析 JSON；代理/网络抖动返回空响应时给个能看懂的报错 */
+async function postAndParse(url: string, body?: unknown): Promise<Record<string, unknown>> {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    if (!text.trim()) return { ok: false, message: "服务没回内容（可能刚重启或网络抖了），稍等重试" };
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch (e) {
+    return { ok: false, message: `请求没走完：${e instanceof Error ? e.message.slice(0, 80) : String(e)}` };
+  }
+}
+
 export async function musicRoomPick(mode: "single" | "candidates"): Promise<{
   ok?: boolean;
   message?: string;
@@ -52,12 +68,13 @@ export async function musicRoomPick(mode: "single" | "candidates"): Promise<{
   song?: MusicRoomSong;
   candidates?: MusicRoomCandidate[];
 }> {
-  const res = await fetch("/api/music-room/pick", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode }),
-  });
-  return (await res.json()) as { ok?: boolean; message?: string; mode?: string; song?: MusicRoomSong; candidates?: MusicRoomCandidate[] };
+  return (await postAndParse("/api/music-room/pick", { mode })) as {
+    ok?: boolean;
+    message?: string;
+    mode?: string;
+    song?: MusicRoomSong;
+    candidates?: MusicRoomCandidate[];
+  };
 }
 
 export async function musicRoomPlay(song: MusicRoomSong, chosenBy: "ai" | "user" | "manual"): Promise<void> {
@@ -73,12 +90,11 @@ export async function musicRoomEnded(
   playedSec: number,
   autoNext: boolean,
 ): Promise<{ ok?: boolean; message?: string; next?: MusicRoomSong | null }> {
-  const res = await fetch("/api/music-room/ended", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ bvid, playedSec, autoNext }),
-  });
-  return (await res.json()) as { ok?: boolean; message?: string; next?: MusicRoomSong | null };
+  return (await postAndParse("/api/music-room/ended", { bvid, playedSec, autoNext })) as {
+    ok?: boolean;
+    message?: string;
+    next?: MusicRoomSong | null;
+  };
 }
 
 export async function musicRoomStop(): Promise<void> {
