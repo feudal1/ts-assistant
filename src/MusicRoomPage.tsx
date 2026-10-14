@@ -19,6 +19,7 @@ import {
 
 const ACCENT = "#fb7299"; // B 站粉
 const END_MARGIN_MS = 2500; // 提前判定「听完」，避免 iframe 播完还挂着
+const VOLUME_STORAGE_KEY = "musicRoomVolume";
 
 /** 歌放完后的右下角弹窗状态机 */
 type NextPopup =
@@ -52,6 +53,52 @@ export default function MusicRoomPage() {
   const pausedRef = useRef(false);
   const pausedAtRef = useRef(0);
   const [paused, setPausedUi] = useState(false);
+
+  // 音量：postMessage 控制 B 站外链播放器（0~1），默认 40%，localStorage 记忆
+  const [volume, setVolumeState] = useState(() => {
+    try {
+      const n = Number(window.localStorage.getItem(VOLUME_STORAGE_KEY));
+      if (Number.isFinite(n) && n >= 0 && n <= 1) return n;
+    } catch {
+      /* 隐私模式读不到就用默认 */
+    }
+    return 0.4;
+  });
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+
+  function postVolume(v: number) {
+    const win = playerFrameRef.current?.contentWindow;
+    if (!win) return;
+    // B 站未公开音量命令名，两种流传格式都发一遍（不认会被忽略，无副作用）
+    for (const command of ["setVideoVolume", "setVolume"]) {
+      try {
+        win.postMessage(JSON.stringify({ command, progress: v }), "*");
+      } catch {
+        /* 播放器不认就算了 */
+      }
+    }
+  }
+
+  /** 播放器加载完应用音量；初始化慢，1.5s/4s 后各补发一次防早发被丢 */
+  function applyVolume() {
+    const v = volumeRef.current;
+    postVolume(v);
+    window.setTimeout(() => postVolume(v), 1500);
+    window.setTimeout(() => postVolume(v), 4000);
+  }
+
+  function changeVolume(v: number) {
+    const clamped = Math.min(1, Math.max(0, v));
+    volumeRef.current = clamped;
+    setVolumeState(clamped);
+    try {
+      window.localStorage.setItem(VOLUME_STORAGE_KEY, String(clamped));
+    } catch {
+      /* 写不进就算了 */
+    }
+    postVolume(clamped);
+  }
 
   // 歌放完的右下角弹窗（portal 到 body：听歌页隐藏时也能弹）
   const [popup, setPopup] = useState<NextPopup | null>(null);
@@ -395,6 +442,7 @@ export default function MusicRoomPage() {
           <iframe
             key={playing.bvid}
             ref={playerFrameRef}
+            onLoad={applyVolume}
             src={`https://player.bilibili.com/player.html?bvid=${playing.bvid}&autoplay=1&high_quality=1&danmaku=0`}
             style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
             allow="autoplay; fullscreen"
@@ -508,6 +556,20 @@ export default function MusicRoomPage() {
           >
             停止
           </button>
+          <label style={{ fontSize: "0.85rem", color: "#3c4658", display: "flex", alignItems: "center", gap: 6 }}>
+            🔈
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={Math.round(volume * 100)}
+              onChange={(e) => changeVolume(Number(e.target.value) / 100)}
+              style={{ width: 90 }}
+              title="B 站播放器音量（换歌自动重设）"
+            />
+            {Math.round(volume * 100)}%
+          </label>
           <label style={{ fontSize: "0.85rem", color: "#3c4658", display: "flex", alignItems: "center", gap: 6 }}>
             <input
               type="checkbox"
