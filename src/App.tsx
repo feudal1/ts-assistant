@@ -124,6 +124,11 @@ export default function App() {
       : [...list, initialTab];
   });
   const [yesterdayAutoReview] = useState(() => readAutoReviewFlag());
+  // 听歌页一旦打开就常驻（隐藏不卸载）：切到别的页面音乐照常播、听完自动连播不断
+  const [musicRoomEverOpened, setMusicRoomEverOpened] = useState(false);
+  useEffect(() => {
+    if (tab === "musicRoom") setMusicRoomEverOpened(true);
+  }, [tab]);
   // 网页端默认收起右侧插件日志面板，避免打开工作项目助手时占用主工作区；
   // Electron 桌面版在足够宽的窗口默认展开（主窗口默认 580px 宽，窄窗口展开会把主区挤没），
   // 仍可通过「更多 → 插件日志面板」手动切换。
@@ -349,7 +354,7 @@ export default function App() {
               ? "root-main root-main--sketch-tab"
               : "root-main";
 
-  const tabContent =
+  const tabBody =
     tab === "chat" ? (
       <AiChatPage />
     ) : tab === "chatLite" ? (
@@ -462,11 +467,25 @@ export default function App() {
       <KaoyanQuizPage subject="english" />
     ) : tab === "kaoyanMechanical" ? (
       <KaoyanQuizPage subject="mechanical" />
-    ) : tab === "musicRoom" ? (
-      <MusicRoomPage />
     ) : tab === "aiMonitor" ? (
       <AiMonitorRoomPage />
     ) : null;
+
+  // musicRoom 不进上面的三元：常驻实例切页签不卸载（B站 iframe 重载会从头播）
+  const musicRoomPane = musicRoomEverOpened ? (
+    <div style={{ display: tab === "musicRoom" ? "block" : "none" }}>
+      <MusicRoomPage />
+    </div>
+  ) : tab === "musicRoom" ? (
+    <MusicRoomPage />
+  ) : null;
+
+  const tabContent = (
+    <>
+      {musicRoomPane}
+      {tabBody}
+    </>
+  );
 
   if (detachedLayout) {
     return (

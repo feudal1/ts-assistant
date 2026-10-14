@@ -233,10 +233,7 @@ export default function MusicRoomPage() {
     <div style={{ maxWidth: 860, margin: "0 auto", padding: "20px 16px 48px" }}>
       <h1 style={{ margin: "0 0 6px", fontSize: "1.35rem", color: ACCENT }}>B 站听歌房</h1>
       <p style={{ margin: "0 0 16px", color: "#5c6b7a", fontSize: "0.85rem" }}>
-        GLM 当 DJ 帮你选歌，B 站外链播放器播放；听完自动接下一首。做题时想边写边听，把这个页面开在独立窗口：
-        <a href="/?initialTab=musicRoom" target="_blank" rel="noreferrer" style={{ color: ACCENT }}>
-          新窗口打开听歌房
-        </a>
+        GLM 当 DJ 帮你选歌，B 站外链播放器播放；听完自动接下一首。切到别的页面（比如去做题）音乐照常播、自动连播不断，做完回来歌还在。
       </p>
 
       {/* 播放器 */}
