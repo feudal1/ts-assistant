@@ -235,7 +235,7 @@ function chooseMusicVideo(list) {
 
 const DJ_TASTE =
   "用户喜欢：日漫歌曲（OP/ED/角色歌/翻唱）、galgame 与约会大作战相关音乐、J-POP、轻音乐纯音乐、好听的网络翻唱；学习做题时也听歌。" +
-  "上下文里【用户评价】是重要参考：点过赞的多来同类，点过踩的避开同风格同曲。";;
+  "上下文里【用户评价】是重要参考：4~5 星的多来同类，1~2 星的避开。";;
 
 const DJ_SINGLE_SYSTEM =
   `你是 B 站听歌房的 DJ，给一位正在备考考研的用户挑歌。${DJ_TASTE}` +
@@ -321,9 +321,11 @@ async function buildLlmContext(extraQuiz = null) {
     if (ratings.length >= 8) break;
   }
   if (ratings.length) {
+    const fmtRating = (r) =>
+      Number.isInteger(r.rating) ? `${r.rating}星` : r.rating === "up" ? "赞" : "踩";
     lines.push(
-      `【用户评价（赞=多来这类，踩=避开这类）】${ratings
-        .map((r) => `${r.rating === "up" ? "👍" : "👎"}《${stripSnippet(r.songName || r.title, 30)}》`)
+      `【用户评价（5星=大爱多来同类，1星=不喜欢避开）】${ratings
+        .map((r) => `《${stripSnippet(r.songName || r.title, 30)}》${fmtRating(r)}`)
         .join("；")}`,
     );
   }
@@ -612,10 +614,10 @@ export async function handleMusicRoom(req, res) {
 
     if (req.method === "POST" && pathname === "/api/music-room/rate") {
       const body = await readBodyJson(req);
-      const rating = body?.rating === "up" || body?.rating === "down" ? body.rating : null;
+      const rating = Number(body?.rating);
       const bvid = String(body?.bvid || "").trim();
-      if (!rating || !/^BV[0-9A-Za-z]{8,12}$/.test(bvid)) {
-        sendJson(res, 400, { ok: false, message: "评分参数不合法（bvid + rating=up|down）" });
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5 || !/^BV[0-9A-Za-z]{8,12}$/.test(bvid)) {
+        sendJson(res, 400, { ok: false, message: "评分参数不合法（bvid + rating=1~5 星）" });
         return true;
       }
       const row = await appendEvent({

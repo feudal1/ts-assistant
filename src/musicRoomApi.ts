@@ -121,7 +121,7 @@ export async function musicRoomSendMessage(text: string): Promise<{ ok?: boolean
 export async function musicRoomRate(
   bvid: string,
   title: string,
-  rating: "up" | "down",
+  rating: number,
 ): Promise<{ ok?: boolean; message?: string }> {
   const res = await fetch("/api/music-room/rate", {
     method: "POST",

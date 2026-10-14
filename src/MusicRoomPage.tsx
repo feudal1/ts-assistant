@@ -48,14 +48,14 @@ export default function MusicRoomPage() {
     startedAtMs: number;
     chosenBy: "ai" | "user" | "manual";
   } | null>(null);
-  // 当前歌的用户评分（👍/👎，进 GLM 选歌上下文），换歌重置
-  const [rated, setRated] = useState<"up" | "down" | null>(null);
+  // 当前歌的用户星级（1~5，进 GLM 选歌上下文），换歌重置
+  const [rated, setRated] = useState<number | null>(null);
 
-  async function rate(rating: "up" | "down") {
+  async function rate(stars: number) {
     const song = playingRef.current;
     if (!song) return;
-    setRated(rating);
-    const res = await musicRoomRate(song.bvid, song.songName || song.title, rating).catch(() => null);
+    setRated(stars);
+    const res = await musicRoomRate(song.bvid, song.songName || song.title, stars).catch(() => null);
     if (res && !res.ok) setError(res.message || "评分没存上");
   }
 
@@ -560,23 +560,18 @@ export default function MusicRoomPage() {
           ) : null}
           <span style={{ flex: 1 }} />
           {playing ? (
-            <span style={{ display: "flex", gap: 4, alignItems: "center" }}>
-              <button
-                type="button"
-                onClick={() => void rate("up")}
-                style={rateBtn(rated === "up")}
-                title="这首不错，AI 以后多来这类"
-              >
-                👍
-              </button>
-              <button
-                type="button"
-                onClick={() => void rate("down")}
-                style={rateBtn(rated === "down")}
-                title="不来这种，AI 以后避开"
-              >
-                👎
-              </button>
+            <span style={{ display: "flex", gap: 1, alignItems: "center" }} title="给这首歌打星，AI 选歌参考：4~5星多来同类，1~2星避开">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => void rate(n)}
+                  style={starBtn((rated ?? 0) >= n)}
+                  title={`${n} 星`}
+                >
+                  {(rated ?? 0) >= n ? "★" : "☆"}
+                </button>
+              ))}
             </span>
           ) : null}
           {playing ? (
@@ -1027,15 +1022,15 @@ function btn(accent: string, primary: boolean): CSSProperties {
   };
 }
 
-/** 👍/👎 评分小按钮：评过的高亮 */
-function rateBtn(active: boolean): CSSProperties {
+/** 星级评分小按钮：亮星金色 */
+function starBtn(active: boolean): CSSProperties {
   return {
-    border: `1px solid ${active ? "#fb7299" : "#e0ccd4"}`,
-    background: active ? "#fdeef3" : "#fff",
-    borderRadius: 8,
-    padding: "3px 8px",
+    border: "none",
+    background: "none",
     cursor: "pointer",
-    fontSize: "0.9rem",
+    padding: "2px 2px",
+    fontSize: "1.15rem",
     lineHeight: 1.2,
+    color: active ? "#f5a623" : "#d8cdd4",
   };
 }
