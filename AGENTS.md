@@ -6,6 +6,7 @@
 ## 应用启动
 
 - 桌面「工作项目助手」快捷方式 = 本仓库 `start-dev.bat`：启动 API(8787) + Vite(5173)，等 Vite 就绪后自动打开默认浏览器 `http://localhost:5173`。
+- **开机自启动**：用户启动文件夹（`shell:startup`）里的「工作项目助手-开机启动」快捷方式指向本仓库 `start-on-boot.bat`——已在跑（5173 有监听）就直接退出，否则起 API+Vite、5173 就绪后自动开浏览器。旧的 `boot-start.ps1 → t.ps1`（任务栏/Electron 链路）已废弃，不要再挂回启动项。
 - **外网访问 / 内网穿透**：`npm run dev:tunnel`（API + Vite + Cloudflare quick tunnel 三合一）或 `start-dev.bat tunnel`。穿透对准 Vite **5173**（Vite 已把 `/api` 代理到 8787）。公网 URL 出现在终端醒目一行，并写入 `.tunnel-url`（已 gitignore）。需要本机已装 `cloudflared`（`cloudflared.exe` 在仓库根）。
 - **手机安装页面为独立 App（PWA）**：每个页面一个稳定入口：Feudal3D = `https://feudal.ifree.page/app/`，E-Hentai = `https://feudal.ifree.page/eh/`（Edge「添加到手机」/ Chrome「安装应用」）。外壳全屏 iframe 嵌当前穿透的 `/?initialTab=<tab>`。加新页面：在 `infinityfree_pwa/pages.json` 加一条 → `python3 scripts/gen-pwa-icons.py infinityfree_pwa/<dir> <文字> "#色" cube|book` → `node scripts/build-ifree-pwa.mjs` → `node scripts/deploy-ifree-pwa.mjs <dir>`（需 `IFREE_FTP_USER/PASS`）。已发布的 dir 不要改名（= manifest id）。共享外壳在 `infinityfree_pwa/_pwa/shell.inc.php`。
 - `run-electron.bat` 打包版已弃用，不要运行（Electron 主进程代码仅作遗留保留）；改渲染端代码也不必 `build:web`。
