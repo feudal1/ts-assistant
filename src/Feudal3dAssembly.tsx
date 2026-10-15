@@ -3740,6 +3740,14 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
           onClick={e => { e.stopPropagation(); toggleFold(c.id); }}
         >{folded ? "▸" : "▾"}</button>
       ) : <span style={{ width: 16, flexShrink: 0 }} />}
+      <button
+        type="button"
+        aria-label={`透明 ${c.name}`}
+        title={componentIsGhost(c.id) ? "取消透明" : "透明化该零件，方便看内部；再点一次恢复"}
+        disabled={c.suppressed}
+        style={{ width: 16, flexShrink: 0, padding: 0, border: "none", background: "transparent", color: componentIsGhost(c.id) ? "#2563eb" : c.suppressed ? "#cbd5e1" : "#94a3b8", fontSize: 11, lineHeight: 1, cursor: c.suppressed ? "default" : "pointer" }}
+        onClick={e => { e.stopPropagation(); toggleGhostIds([c.id]); }}
+      >透</button>
       <input type="checkbox" aria-label={`显示 ${c.name}`} disabled={c.suppressed} checked={!hidden.has(c.id)&&!c.suppressed} onClick={e => e.stopPropagation()} onChange={() => setHidden(old => { const n = new Set(old); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })} />
       <span style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column" }}>
         <span style={treeItemNameStyle}>{c.assembly ? "▣" : "◇"} {c.name}</span>
