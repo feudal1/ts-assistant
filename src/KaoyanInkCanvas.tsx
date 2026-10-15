@@ -165,6 +165,66 @@ function selectionTransform(box: Box, drag: { dx: number; dy: number } | null, s
   return parts.length ? parts.join(" ") : undefined;
 }
 
+function loadImageEl(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("贴图加载失败"));
+    img.src = src;
+  });
+}
+
+/** 把选中的笔迹和贴图画成一张 PNG，方便粘贴到草稿纸外面 */
+async function selectionToPngBlob(strokes: InkStroke[], images: InkImage[]): Promise<Blob> {
+  const box = unionBox(
+    strokesBBox(strokes),
+    images.map(imageBox).reduce<Box | null>((acc, b) => unionBox(acc, b), null),
+  );
+  if (!box) throw new Error("没有可复制的内容");
+  const inkPad = strokes.reduce((max, s) => Math.max(max, s.w), 0) / 2;
+  const pad = 16 + inkPad;
+  const w = Math.max(1, box.w + pad * 2);
+  const h = Math.max(1, box.h + pad * 2);
+  let scale = 2;
+  if (w * scale > 4096) scale = 4096 / w;
+  if (h * scale > 4096) scale = Math.min(scale, 4096 / h);
+  scale = Math.max(1, scale);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("无法创建画布");
+  ctx.scale(scale, scale);
+  ctx.translate(pad - box.x, pad - box.y);
+  ctx.fillStyle = "#fffdf6";
+  ctx.fillRect(box.x - pad, box.y - pad, w, h);
+  let drawn = false;
+  for (const im of images) {
+    try {
+      ctx.drawImage(await loadImageEl(im.src), im.x, im.y, im.w, im.h);
+      drawn = true;
+    } catch {
+      // 单张贴图画不出来就跳过
+    }
+  }
+  ctx.strokeStyle = INK_COLOR;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const s of strokes) {
+    if (s.pts.length < 2) continue;
+    ctx.lineWidth = s.w;
+    ctx.beginPath();
+    ctx.moveTo(s.pts[0][0], s.pts[0][1]);
+    for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0], s.pts[i][1]);
+    ctx.stroke();
+    drawn = true;
+  }
+  if (!drawn) throw new Error("选中内容画不出来");
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("图片编码失败");
+  return blob;
+}
+
 /**
  * 草稿纸手写层：笔（压感变粗细）/ 框选（选中后可拖动、复制、删除、放大缩小）/ 橡皮 / Ctrl+Z 撤销。
  * 题目等图片对象贴在纸面上，与笔迹一起参与框选、移动、复制、缩放（橡皮只擦笔迹）。
@@ -190,6 +250,8 @@ export default function KaoyanInkCanvas({
   const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number } | null>(null);
   const [scaleLive, setScaleLive] = useState<number | null>(null);
   const [height, setHeight] = useState(MIN_HEIGHT);
+  const [copyHint, setCopyHint] = useState("");
+  const copyTimer = useRef<number | null>(null);
   const autoSelected = useRef(false);
   const selRef = useRef({ strokes: selIds, images: selImageIds });
   selRef.current = { strokes: selIds, images: selImageIds };
@@ -248,6 +310,53 @@ export default function KaoyanInkCanvas({
     [selBox, selIds, selImageIds, doc, commit],
   );
 
+  const flash = useCallback((text: string) => {
+    setCopyHint(text);
+    if (copyTimer.current != null) window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopyHint(""), 2800);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (copyTimer.current != null) window.clearTimeout(copyTimer.current);
+    },
+    [],
+  );
+
+  const copyAsImage = useCallback(() => {
+    const pickedStrokes = strokes.filter((s) => selIds.includes(s.id));
+    const pickedImages = images.filter((im) => selImageIds.includes(im.id));
+    if (!pickedStrokes.length && !pickedImages.length) return;
+    const clip = navigator.clipboard;
+    if (!clip?.write || typeof ClipboardItem === "undefined") {
+      flash("当前环境不能把图片写入剪贴板");
+      return;
+    }
+    flash("正在复制…");
+    const blobPromise = selectionToPngBlob(pickedStrokes, pickedImages);
+    const done = () => flash("已复制为图片，可以粘贴出去");
+    const failed = () => flash("复制图片失败，浏览器没有允许写入剪贴板");
+    const fallback = async () => {
+      try {
+        const blob = await blobPromise;
+        await clip.write([new ClipboardItem({ "image/png": blob })]);
+        done();
+      } catch {
+        failed();
+      }
+    };
+    try {
+      void clip
+        .write([new ClipboardItem({ "image/png": blobPromise })])
+        .then(done)
+        .catch(() => {
+          void fallback();
+        });
+    } catch {
+      void fallback();
+    }
+  }, [strokes, images, selIds, selImageIds, flash]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -255,6 +364,12 @@ export default function KaoyanInkCanvas({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        if (!selRef.current.strokes.length && !selRef.current.images.length) return;
+        e.preventDefault();
+        copyAsImage();
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -266,7 +381,7 @@ export default function KaoyanInkCanvas({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, scaleSelection]);
+  }, [undo, scaleSelection, copyAsImage]);
 
   function pos(e: ReactPointerEvent<SVGSVGElement>): [number, number] {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -461,11 +576,13 @@ export default function KaoyanInkCanvas({
         </button>
         <span style={{ flex: 1 }} />
         <span style={{ font: "0.75rem system-ui,sans-serif", color: "#8a94a4" }}>
-          {scaleLive != null && scaleLive !== 1
-            ? `缩放 ${Math.round(scaleLive * 100)}%`
-            : selCount
-              ? `已选 ${selCount} 项`
-              : ""}
+          {copyHint
+            ? copyHint
+            : scaleLive != null && scaleLive !== 1
+              ? `缩放 ${Math.round(scaleLive * 100)}%`
+              : selCount
+                ? `已选 ${selCount} 项`
+                : ""}
         </span>
         <button
           type="button"
@@ -485,8 +602,17 @@ export default function KaoyanInkCanvas({
         >
           缩小
         </button>
-        <button type="button" onClick={copySelection} disabled={!selCount} style={toolBtn} title="复制选中的笔迹和图片，题目图可以复制一份再改">
-          复制选中
+        <button
+          type="button"
+          onClick={copyAsImage}
+          disabled={!selCount}
+          style={toolBtn}
+          title="把选中的笔迹和图片复制成一张图，可以粘贴到微信、文档等地方（Ctrl+C）"
+        >
+          复制为图片
+        </button>
+        <button type="button" onClick={copySelection} disabled={!selCount} style={toolBtn} title="在纸上再贴一份，方便接着改">
+          再贴一份
         </button>
         <button type="button" onClick={deleteSelection} disabled={!selCount} style={toolBtn}>
           删除选中
@@ -596,7 +722,7 @@ export default function KaoyanInkCanvas({
         </svg>
       </div>
       <p style={{ margin: "8px 2px 0", font: "0.75rem system-ui,sans-serif", color: "#8a94a4" }}>
-        打开时当前题目会变成图片贴在纸上，已选中时可直接「复制选中」。框选后可拖动，或点「放大」「缩小」、拖右下角圆点缩放。Ctrl+Z 撤销。纸会随内容自动加长。
+        打开时当前题目会变成图片贴在纸上，已选中时可点「复制为图片」或按 Ctrl+C，粘贴到别处。「再贴一份」会在纸上留一份副本。框选后可拖动，或点「放大」「缩小」、拖右下角圆点缩放。Ctrl+Z 撤销。纸会随内容自动加长。
       </p>
     </div>
   );
