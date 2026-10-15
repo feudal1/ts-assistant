@@ -20,6 +20,20 @@ function localKey(id: string): string {
   return `kaoyan-draft-${id}`;
 }
 
+/** AI 批改结果的 localStorage 留底键（服务器 reviews/ 目录的兜底） */
+function reviewLocalKey(id: string): string {
+  return `kaoyan-review-${id}`;
+}
+
+/** 批改时间显示成「M-DD HH:mm」；解析失败返回空串 */
+function formatReviewTime(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const d = new Date(t);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}-${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function loadImageEl(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -180,6 +194,8 @@ function repasteQuestionImage(doc: InkDoc, shot: InkImage): InkDoc {
  * 考研习题的草稿纸：每道题一张（按题目 id 存服务器 my_data/kaoyan_quiz/drafts/，
  * localStorage 同步留底）。题目渲染成图片直接贴在纸上，与手写笔迹一起支持
  * 框选/移动/复制/放大缩小；另有文本块模式（LaTeX 预览、AI 批改）。
+ * AI 批改结果也留底（服务器 my_data/kaoyan_quiz/reviews/ + localStorage），
+ * 重开草稿纸自动找回上一次批改。
  */
 export default function KaoyanScratchPaper({
   questionId,
@@ -205,6 +221,7 @@ export default function KaoyanScratchPaper({
   const [checking, setChecking] = useState(false);
   const [review, setReview] = useState<string | null>(null);
   const [reviewModel, setReviewModel] = useState("");
+  const [reviewAt, setReviewAt] = useState("");
   const [reviewError, setReviewError] = useState("");
   const [imageWarn, setImageWarn] = useState("");
   const saveTimer = useRef<number | null>(null);
@@ -403,6 +420,47 @@ export default function KaoyanScratchPaper({
     };
   }, [questionId]);
 
+  // 重开草稿纸时找回上次的 AI 批改结果：服务器优先，localStorage 兜底
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      let cached: { review?: string; model?: string; checkedAt?: string } | null = null;
+      try {
+        const res = await fetch(`/api/kaoyan/review?id=${encodeURIComponent(questionId)}`);
+        const data = (await res.json()) as {
+          ok?: boolean;
+          review?: string | null;
+          model?: string;
+          checkedAt?: string;
+        };
+        if (res.ok && data.ok && data.review) {
+          cached = { review: data.review, model: data.model, checkedAt: data.checkedAt };
+        }
+      } catch {
+        // 服务器不可达时走本地兜底
+      }
+      if (!alive) return;
+      if (!cached?.review) {
+        try {
+          const raw = window.localStorage.getItem(reviewLocalKey(questionId));
+          const parsed = raw
+            ? (JSON.parse(raw) as { review?: string; model?: string; checkedAt?: string })
+            : null;
+          if (parsed?.review) cached = parsed;
+        } catch {
+          // 本地也没有就算了
+        }
+      }
+      if (!alive || !cached?.review) return;
+      setReview(cached.review);
+      setReviewModel(String(cached.model || ""));
+      setReviewAt(String(cached.checkedAt || ""));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [questionId]);
+
   // Esc 关草稿纸
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -583,15 +641,18 @@ export default function KaoyanScratchPaper({
     }
     setChecking(true);
     setReview(null);
+    setReviewAt("");
     setReviewError("");
     try {
       // 手写笔迹截图成一张图发给视觉模型；同时有文本块就两者都发
       const draftImage = inkDoc.strokes.length ? await inkDocToJpeg(inkDoc) : null;
       if (!draft && !draftImage) throw new Error("手写截图生成失败，稍后再试");
+      const checkedAt = new Date().toISOString();
       const res = await fetch("/api/kaoyan/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          id: questionId,
           subject,
           stem: question.stem,
           answer: question.answer,
@@ -606,6 +667,16 @@ export default function KaoyanScratchPaper({
       }
       setReview(data.review);
       setReviewModel(data.model || "");
+      setReviewAt(checkedAt);
+      // 批改结果本地留底（服务器 reviews/ 目录之外的 localStorage 兜底），重开草稿纸还能看到
+      try {
+        window.localStorage.setItem(
+          reviewLocalKey(questionId),
+          JSON.stringify({ review: data.review, model: data.model || "", checkedAt }),
+        );
+      } catch {
+        // 存不进去就算了
+      }
       // 批改结果同步给听歌房，触发 AI 监督官点评（失败静默，不影响批改）
       void fetch("/api/music-room/quiz-event", {
         method: "POST",
@@ -719,11 +790,17 @@ export default function KaoyanScratchPaper({
                 <span style={{ fontWeight: 650, fontSize: "0.9rem", color: "#1f5c3a" }}>
                   AI 批改{reviewModel ? `（${reviewModel}）` : ""}
                 </span>
+                {reviewAt ? (
+                  <span style={{ color: "#8a94a4", fontSize: "0.75rem" }}>
+                    {formatReviewTime(reviewAt)}
+                  </span>
+                ) : null}
                 <span style={{ flex: 1 }} />
                 <button
                   type="button"
                   onClick={() => {
                     setReview(null);
+                    setReviewAt("");
                     setReviewError("");
                   }}
                   style={delBtnStyle}

@@ -98,6 +98,7 @@ export async function readKaoyanHistory({ subject, days = 7, limit = 100 } = {})
 }
 
 /* ---------- 草稿纸：每道题一张，<my_data>/kaoyan_quiz/drafts/<题目id>.json ---------- */
+/* ---------- AI 检查作业缓存：每题留最后一次批改，<my_data>/kaoyan_quiz/reviews/<题目id>.json ---------- */
 
 const DRAFT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const VALID_SUBJECTS = new Set(["math", "english", "mechanical"]);
@@ -178,4 +179,40 @@ export async function writeKaoyanDraft(draft) {
   await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
   await fs.promises.writeFile(filePath, `${JSON.stringify(clean, null, 2)}\n`, "utf8");
   return { ok: true, updatedAt: clean.updatedAt };
+}
+
+async function reviewPath(id) {
+  return path.join(await resolveStoreDir(), "reviews", `${id}.json`);
+}
+
+export async function readKaoyanReview(id) {
+  if (!DRAFT_ID_RE.test(String(id || ""))) {
+    return { ok: false, reason: "批改缓存 id 不合法" };
+  }
+  try {
+    const text = await fs.promises.readFile(await reviewPath(id), "utf8");
+    return { ok: true, record: JSON.parse(text) };
+  } catch (err) {
+    if (err && err.code === "ENOENT") return { ok: true, record: null };
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** 批改完成后调用：同一题只留最新一次（与草稿纸「重开找回上次批改」的用法对应） */
+export async function writeKaoyanReview({ id, subject, model, review }) {
+  const cleanId = String(id || "");
+  if (!DRAFT_ID_RE.test(cleanId)) return { ok: false, reason: "批改缓存 id 不合法" };
+  const reviewText = String(review || "").slice(0, 200_000);
+  if (!reviewText.trim()) return { ok: false, reason: "批改内容为空" };
+  const clean = {
+    id: cleanId,
+    subject: VALID_SUBJECTS.has(subject) ? subject : null,
+    model: String(model || "").slice(0, 120),
+    review: reviewText,
+    checkedAt: new Date().toISOString(),
+  };
+  const filePath = await reviewPath(cleanId);
+  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.promises.writeFile(filePath, `${JSON.stringify(clean, null, 2)}\n`, "utf8");
+  return { ok: true, checkedAt: clean.checkedAt };
 }

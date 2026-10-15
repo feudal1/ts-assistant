@@ -6960,7 +6960,47 @@ const server = createServer(async (req, res) => {
         draft: body?.draft,
         draftImage: body?.draftImage,
       });
-      json(res, 200, { ok: true, model: result.model, review: result.review });
+      // 批改结果落盘留档（带题目 id 才存）：失败不影响批改返回，只带回提示
+      let cacheInfo = null;
+      if (body?.id) {
+        try {
+          const { writeKaoyanReview } = await import("./kaoyanQuizStore.mjs");
+          const saved = await writeKaoyanReview({
+            id: body.id,
+            subject: result.subject,
+            model: result.model,
+            review: result.review,
+          });
+          cacheInfo = saved.ok ? { savedAt: saved.checkedAt } : { error: saved.reason };
+        } catch (cacheErr) {
+          cacheInfo = { error: cacheErr instanceof Error ? cacheErr.message : String(cacheErr) };
+        }
+      }
+      json(res, 200, { ok: true, model: result.model, review: result.review, cache: cacheInfo });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/kaoyan/review") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      const { readKaoyanReview } = await import("./kaoyanQuizStore.mjs");
+      const result = await readKaoyanReview(requestUrl.searchParams.get("id") || "");
+      if (!result.ok) {
+        json(res, 400, { ok: false, message: result.reason });
+        return;
+      }
+      json(res, 200, {
+        ok: true,
+        review: result.record?.review ?? null,
+        model: result.record?.model || "",
+        checkedAt: result.record?.checkedAt || "",
+      });
     } catch (err) {
       json(res, 500, {
         ok: false,
