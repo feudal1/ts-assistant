@@ -17,6 +17,7 @@
 - 用户说的 **F3D** 通常指 Feudal3D 装配工程，磁盘格式是 `C:\my_data\feudal3d_projects\*.f3d.json`，不是 SolidWorks 原生 `.f3d` 文件。
 - 当前最近打开的总装工程从 `C:\my_data\feudal3d_recent.json` 确认；`feudal3d_last.json` 只记录最后编辑的工作区/零件状态。
 - 装配、组件与配合数据在 `.f3d.json` 的 `components`、`parts`、`mates` 中；处理配合时先确认当前/最近工程、目标组件实例与接触面，再保存到原工程。
+- **用脚本生成/改造 F3D 工程前先读** `feudal3d-assembly-build-notes.md`（装配出图 SOP、transformSI 坐标约定、manifold 轮廓踩坑、行星轮系相位速算、报错速查）；钣金向改造读 `feudal3d-extrude-to-sheet-notes.md`。生成脚本范例：`scripts/build-planetary-gearbox.mts`（行星齿轮减速器）、`build-fourbar.mts`（四杆）、`build-bench-vise.mts`（台虎钳）。
 
 ## 「AI 工作流程」编号手册
 
