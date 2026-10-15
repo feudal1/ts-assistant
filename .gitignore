@@ -30,6 +30,8 @@ code-sync-relay.json
 tunnel-machine.enabled
 dev-stdout.log
 launch-t.vbs
+boot-log.txt
+boot-status.log
 t-startup.log
 dev-stderr.log
 tunnel-serve.log
