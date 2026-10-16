@@ -191,9 +191,19 @@ function PlacedItemMesh({
   );
 }
 
-/** 手持物品渲染：悬浮在角色身前，跟随移动与转身（模型身高约 20，胸口高度 ~9.5）。
- * 长条物品（剑/方管等）把长轴对准前进方向平举，并按长度把悬浮点前移，避免穿模。 */
-function HeldItemMesh({ item, character }: { item: HeldItem; character: THREE.Object3D }) {
+/** 手持物品渲染：第三人称悬浮在角色身前，跟随移动与转身（模型身高约 20，胸口高度 ~9.5）。
+ * 长条物品（剑/方管等）把长轴对准前进方向平举，并按长度把悬浮点前移，避免穿模。
+ * 第一人称时改为挂在相机右下前方（持械视角，稍缩小），能直接看到手上的东西。 */
+function HeldItemMesh({
+  item,
+  character,
+  firstPerson,
+}: {
+  item: HeldItem;
+  character: THREE.Object3D;
+  firstPerson: boolean;
+}) {
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const ref = useRef<THREE.Mesh>(null);
   const hold = useMemo(() => {
     const g = item.geometry;
@@ -208,9 +218,22 @@ function HeldItemMesh({ item, character }: { item: HeldItem; character: THREE.Ob
       forward: Math.max(4.2, long / 2 + 1.2),
     };
   }, [item.geometry]);
+  const fpScratch = useRef({
+    offset: new THREE.Vector3(2.6, -6.5, 10),
+    q: new THREE.Quaternion(),
+    up: new THREE.Vector3(0, 1, 0),
+  });
   useFrame(() => {
     const m = ref.current;
     if (!m) return;
+    if (firstPerson) {
+      const s = fpScratch.current;
+      m.position.copy(camera.position).add(s.offset.clone().applyQuaternion(camera.quaternion));
+      m.quaternion.copy(camera.quaternion).multiply(s.q.setFromAxisAngle(s.up, hold.yawOffset));
+      m.scale.setScalar(0.7);
+      return;
+    }
+    m.scale.setScalar(1);
     const yaw = character.rotation.y;
     m.position.set(
       character.position.x + Math.sin(yaw) * hold.forward,
@@ -355,6 +378,9 @@ function EndfieldScene({
   itemMode,
   firstPerson,
   headY,
+  tpDist,
+  tpHeight,
+  fpFov,
   restPose,
 }: {
   model: THREE.Object3D | null;
@@ -378,6 +404,9 @@ function EndfieldScene({
   itemMode: "normal" | "menu";
   firstPerson: boolean;
   headY: number;
+  tpDist: number;
+  tpHeight: number;
+  fpFov: number;
   restPose: Record<string, [number, number, number, number]> | null;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
@@ -404,7 +433,7 @@ function EndfieldScene({
           onDown={onItemDown}
         />
       ))}
-      {model && heldItem ? <HeldItemMesh item={heldItem} character={model} /> : null}
+      {model && heldItem ? <HeldItemMesh item={heldItem} character={model} firstPerson={firstPerson} /> : null}
       <DragGround active={Boolean(draggingId)} onMove={onGroundMove} onUp={onDragUp} />
       <ControlsGate disabled={Boolean(draggingId)} />
 
@@ -421,6 +450,9 @@ function EndfieldScene({
           movementEnabled={itemMode === "normal"}
           restPose={restPose}
           firstPerson={firstPerson}
+          tpDist={tpDist}
+          tpHeight={tpHeight}
+          fpFov={fpFov}
         />
       ) : null}
       <PickupPromptWatcher
@@ -475,6 +507,8 @@ export default function EndfieldPage() {
   const [menuIndex, setMenuIndex] = useState(0);
   const [heldItem, setHeldItem] = useState<HeldItem | null>(null);
   const [firstPerson, setFirstPerson] = useState(false);
+  const [viewPanel, setViewPanel] = useState(false);
+  const [viewSettings, setViewSettings] = useState({ tpDist: 34, tpHeight: 16, fpFov: 75 });
   const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
@@ -754,15 +788,15 @@ export default function EndfieldPage() {
     setDragging(false);
   };
 
-  // ---- 手柄：RT 开物品栏 → A 拿在手上；RT+RS 切第一人称；Y/F 近距拾取；手持时 A/F 放在面前（键盘 I/V/F/Enter/Esc 兜底） ----
-  const invStateRef = useRef({ mode: "normal" as "normal" | "menu", page: 0, index: 0, held: null as HeldItem | null, placed: [] as PlacedItem[], fp: false });
+  // ---- 手柄：RT 开物品栏 → A 拿在手上；RT+RS 开视角调节；Y/F 近距拾取；手持时 A/F 放在面前（键盘 I/V/F/Enter/Esc 兜底） ----
+  const invStateRef = useRef({ mode: "normal" as "normal" | "menu", page: 0, index: 0, held: null as HeldItem | null, placed: [] as PlacedItem[], view: false });
   invStateRef.current = {
     mode: itemMode,
     page: menuPage,
     index: menuIndex,
     held: heldItem,
     placed: placedItems,
-    fp: firstPerson,
+    view: viewPanel,
   };
   const menuPages = Math.max(1, Math.ceil(f3dItems.length / INV_PER_PAGE));
   const f3dItemsRef = useRef<Feudal3dItem[]>([]);
@@ -834,22 +868,24 @@ export default function EndfieldPage() {
       const mesh = window.__endfieldMesh as THREE.Object3D | undefined;
       (window as unknown as Record<string, unknown>).__endfieldMode = st.mode;
       (window as unknown as Record<string, unknown>).__endfieldPad = { ...pad, placed: st.placed.length };
-      (window as unknown as Record<string, unknown>).__endfieldFP = st.fp;
+      (window as unknown as Record<string, unknown>).__endfieldViewPanel = st.view;
 
-      // RT+RS（同按）或键盘 V：切换第一/第三人称（菜单开着顺带关闭）
+      // RT+RS（同按）或键盘 V：开关视角调节面板
       if ((edge("rs") && pad.rt) || vNow) {
-        const next = !st.fp;
-        setFirstPerson(next);
-        if (st.mode !== "normal") setItemMode("normal");
-        setStatus({ kind: "idle", message: next ? "第一人称（RT+RS / V 切回）" : "已切回第三人称" });
+        const next = !st.view;
+        setViewPanel(next);
+        if (next && st.mode !== "normal") setItemMode("normal");
+      } else if (st.view && escNow) {
+        setViewPanel(false);
       } else if (edge("rt") || iNow) {
-        // RT（或键盘 I）：开关物品栏
+        // RT（或键盘 I）：开关物品栏（顺带关视角面板）
         if (st.mode === "menu") {
           setItemMode("normal");
         } else if (f3dItemsRef.current.length > 0) {
           setItemMode("menu");
           setMenuPage(0);
           setMenuIndex(0);
+          setViewPanel(false);
         }
       }
 
@@ -1087,7 +1123,7 @@ export default function EndfieldPage() {
           {status.message}
         </p>
         <p className="endfield-hint">
-          手柄：左摇杆移动（自动播跑步动作，停步回站立）· 右摇杆转视角 · RT 开物品栏（键盘 I）· RT+RS 或 V 切第一人称 ·
+          手柄：左摇杆移动（自动播跑步动作，停步回站立）· 右摇杆转视角 · RT 开物品栏（键盘 I）· RT+RS 或 V 开视角调节（第一人称/远近/视野）·
           靠近物品按 Y 拿在手上（键盘 F）· 手持时按 A/F 放在面前。新 PMX 整包放进 {MODELS_DIR_HINT}\&lt;名字&gt;\ 即出现在模型库。左键旋转 · 中/右键平移 · 滚轮缩放。
         </p>
       </div>
@@ -1136,6 +1172,9 @@ export default function EndfieldPage() {
             itemMode={itemMode}
             firstPerson={firstPerson}
             headY={bounds ? bounds.cy + bounds.radius * 0.8 : 18.6}
+            tpDist={viewSettings.tpDist}
+            tpHeight={viewSettings.tpHeight}
+            fpFov={viewSettings.fpFov}
             restPose={restPose}
           />
         </Canvas>
@@ -1182,6 +1221,72 @@ export default function EndfieldPage() {
               </div>
               <div className="endfield-inventory-hint">摇杆选 · A/回车 拿在手上 · LB/RB 翻页 · B/Esc 关闭</div>
             </div>
+          </div>
+        ) : null}
+        {viewPanel ? (
+          <div className="endfield-viewpanel">
+            <div className="endfield-viewpanel-head">
+              <strong>视角调节</strong>
+              <button type="button" onClick={() => setViewPanel(false)} aria-label="关闭">
+                ×
+              </button>
+            </div>
+            <div className="endfield-viewpanel-modes">
+              <button
+                type="button"
+                className={firstPerson ? "" : "endfield-viewmode--on"}
+                onClick={() => setFirstPerson(false)}
+              >
+                第三人称
+              </button>
+              <button
+                type="button"
+                className={firstPerson ? "endfield-viewmode--on" : ""}
+                onClick={() => setFirstPerson(true)}
+              >
+                第一人称
+              </button>
+            </div>
+            <label className="endfield-view-row">
+              <span>镜头距离</span>
+              <input
+                type="range"
+                min={12}
+                max={80}
+                step={1}
+                value={viewSettings.tpDist}
+                onChange={(e) => setViewSettings((s) => ({ ...s, tpDist: Number(e.target.value) }))}
+                disabled={firstPerson}
+              />
+              <em>{viewSettings.tpDist}</em>
+            </label>
+            <label className="endfield-view-row">
+              <span>镜头高度</span>
+              <input
+                type="range"
+                min={2}
+                max={40}
+                step={1}
+                value={viewSettings.tpHeight}
+                onChange={(e) => setViewSettings((s) => ({ ...s, tpHeight: Number(e.target.value) }))}
+                disabled={firstPerson}
+              />
+              <em>{viewSettings.tpHeight}</em>
+            </label>
+            <label className="endfield-view-row">
+              <span>第一人称视野</span>
+              <input
+                type="range"
+                min={50}
+                max={100}
+                step={1}
+                value={viewSettings.fpFov}
+                onChange={(e) => setViewSettings((s) => ({ ...s, fpFov: Number(e.target.value) }))}
+                disabled={!firstPerson}
+              />
+              <em>{viewSettings.fpFov}</em>
+            </label>
+            <p className="endfield-viewpanel-hint">RT+RS / V / Esc 关闭</p>
           </div>
         ) : null}
         {selectedPlaced ? (

@@ -371,6 +371,112 @@
   text-align: center;
 }
 
+/* RT+RS 视角调节面板 */
+.endfield-viewpanel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 250px;
+  border-radius: 10px;
+  border: 1px solid #d5dee8;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 6px 20px rgba(26, 31, 38, 0.16);
+  z-index: 5;
+  overflow: hidden;
+}
+
+.endfield-viewpanel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #f4f7fa;
+  border-bottom: 1px solid #e6ebf1;
+}
+
+.endfield-viewpanel-head strong {
+  font-size: 13px;
+  color: #1a1f26;
+}
+
+.endfield-viewpanel-head button {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid #d5dee8;
+  background: #ffffff;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  color: #1a1f26;
+  padding: 0;
+}
+
+.endfield-viewpanel-head button:hover {
+  background: #f4f7fa;
+}
+
+.endfield-viewpanel-modes {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px 4px;
+}
+
+.endfield-viewpanel-modes button {
+  flex: 1;
+  padding: 5px 0;
+  border-radius: 6px;
+  border: 1px solid #d5dee8;
+  background: #ffffff;
+  color: #4b5563;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.endfield-viewmode--on {
+  border-color: #2563eb !important;
+  background: #eaf1fe !important;
+  color: #1d4ed8 !important;
+  font-weight: 650;
+}
+
+.endfield-view-row {
+  display: grid;
+  grid-template-columns: 62px 1fr 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: #4b5563;
+}
+
+.endfield-view-row input[type="range"] {
+  width: 100%;
+  accent-color: #2563eb;
+}
+
+.endfield-view-row input[type="range"]:disabled {
+  opacity: 0.35;
+}
+
+.endfield-view-row em {
+  font-style: normal;
+  font-size: 11px;
+  color: #1a1f26;
+  text-align: right;
+}
+
+.endfield-viewpanel-hint {
+  margin: 6px 0 0;
+  padding: 7px 12px;
+  border-top: 1px solid #e6ebf1;
+  background: #f4f7fa;
+  font-size: 11px;
+  color: #5c6770;
+  text-align: center;
+}
+
 /* 靠近物品的「Y/F 拿起」浮标（位置由 useFrame 逐帧写入 transform） */
 .endfield-pickup-prompt {
   position: absolute;

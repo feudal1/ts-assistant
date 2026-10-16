@@ -1,5 +1,5 @@
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { resetToBindPose } from "./modelLoader";
 
@@ -19,6 +19,8 @@ const MAX_RADIUS = 120;
 /** 第一人称转头灵敏度（rad/s） */
 const FP_YAW_SPEED = 2.6;
 const FP_PITCH_SPEED = 1.8;
+/** 第三人称（Canvas 初始）fov，退出第一人称时恢复 */
+const TP_FOV = 42;
 
 type OrbitLike = { target: THREE.Vector3; enabled: boolean; update: () => void };
 
@@ -46,6 +48,9 @@ export function CharacterController({
   movementEnabled = true,
   restPose,
   firstPerson = false,
+  tpDist = 34,
+  tpHeight = 16,
+  fpFov = 75,
 }: {
   object: THREE.Object3D;
   helper: MmdHelperLike | null;
@@ -61,6 +66,12 @@ export function CharacterController({
   restPose?: Record<string, [number, number, number, number]> | null;
   /** true=第一人称：模型隐藏，相机钉头部，右摇杆转头（走路仍可用） */
   firstPerson?: boolean;
+  /** 第三人称机位：角色身后的水平距离 */
+  tpDist?: number;
+  /** 第三人称机位：相机离地高度 */
+  tpHeight?: number;
+  /** 第一人称视野（FOV，度） */
+  fpFov?: number;
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
@@ -128,6 +139,27 @@ export function CharacterController({
     yawRef.current = 0;
     object.rotation.y = 0;
   }, [resetKey, object]);
+
+  /** 把相机放到第三人称机位（角色身后 tpDist、离地 tpHeight） */
+  const applyTpPose = useCallback(() => {
+    controls?.target.set(object.position.x, object.position.y + focusY, object.position.z);
+    camera.position.set(
+      object.position.x - Math.sin(yawRef.current) * tpDist,
+      object.position.y + tpHeight,
+      object.position.z - Math.cos(yawRef.current) * tpDist,
+    );
+    controls?.update();
+  }, [camera, controls, focusY, object, tpDist, tpHeight]);
+
+  // 视角调节滑杆拖动即时生效（第一人称调 FOV；第三人称重放机位）
+  useEffect(() => {
+    if (firstPerson) {
+      camera.fov = fpFov;
+      camera.updateProjectionMatrix();
+    } else {
+      applyTpPose();
+    }
+  }, [firstPerson, fpFov, tpDist, tpHeight, camera, applyTpPose]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -211,17 +243,10 @@ export function CharacterController({
       if (fp.on) {
         fp.on = false;
         object.visible = true;
-        if (controls) {
-          // 切回第三人称：相机放回角色身后，轨道控制器重新接管
-          controls.enabled = true;
-          controls.target.set(object.position.x, object.position.y + focusY, object.position.z);
-          camera.position.set(
-            object.position.x - Math.sin(yawRef.current) * 26,
-            object.position.y + focusY + 5,
-            object.position.z - Math.cos(yawRef.current) * 26,
-          );
-          controls.update();
-        }
+        camera.fov = TP_FOV;
+        camera.updateProjectionMatrix();
+        if (controls) controls.enabled = true;
+        applyTpPose();
       }
       if (controls) {
         if (Math.abs(camX) > 0.001 || Math.abs(camY) > 0.001) {
