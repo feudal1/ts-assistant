@@ -1077,7 +1077,7 @@ export default function EndfieldPage() {
         <div className="endfield-toolbar-title">
           <span className="endfield-badge">EF</span>
           <div>
-            <strong>终末地 · 角色沙盒</strong>
+            <strong>我的办公空间</strong>
             <p className="endfield-sub">PMX 模型 + VMD 动作 + 手柄操控</p>
           </div>
         </div>

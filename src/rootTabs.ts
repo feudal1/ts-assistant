@@ -129,7 +129,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   modelingWorkflow: "建模工作流",
   chili3d: "Chili3D",
   feudal3d: "Feudal3D",
-  endfield: "终末地",
+  endfield: "我的办公空间",
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
   customBlankingBom: "自选下料（导出BOM）",
