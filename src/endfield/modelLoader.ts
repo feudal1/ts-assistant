@@ -65,17 +65,94 @@ export async function loadModelFromFile(file: File): Promise<THREE.Group> {
   }
 }
 
-/** 游戏里解出的 obj（无骨骼）按米换算后放进场景，当静态角色看 */
+async function loadOptionalTexture(url: string, colorSpace: THREE.ColorSpace): Promise<THREE.Texture | null> {
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const blobUrl = URL.createObjectURL(await res.blob());
+  try {
+    const texture = await new Promise<THREE.Texture>((resolve, reject) => {
+      new THREE.TextureLoader().load(
+        blobUrl,
+        resolve,
+        undefined,
+        () => reject(new Error("贴图解析失败")),
+      );
+    });
+    texture.colorSpace = colorSpace;
+    texture.flipY = true;
+    return texture;
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
+/** 游戏里解出的 obj。同目录若有 `<名>_D.png` / `<名>_N.png` 就套上固有色和法线。 */
 export async function loadObjFromUrl(url: string): Promise<THREE.Group> {
   const r = await fetch(url);
   if (!r.ok) throw new Error("模型下载失败");
   const geometry = geometryFromObj(await r.text());
+  const [map, normalMap] = await Promise.all([
+    loadOptionalTexture(url.replace(/\.obj(?=$|\?)/i, "_D.png"), THREE.SRGBColorSpace),
+    loadOptionalTexture(url.replace(/\.obj(?=$|\?)/i, "_N.png"), THREE.NoColorSpace),
+  ]);
+  if (normalMap) {
+    try {
+      geometry.computeTangents();
+    } catch {
+      // 切线算不出来时仍显示固有色
+    }
+  }
   const mesh = new THREE.Mesh(
     geometry,
-    new THREE.MeshStandardMaterial({ color: "#d5dbe3", metalness: 0.12, roughness: 0.72 }),
+    new THREE.MeshStandardMaterial({
+      color: map ? "#ffffff" : "#d5dbe3",
+      map: map ?? undefined,
+      normalMap: normalMap ?? undefined,
+      normalScale: new THREE.Vector2(1, -1),
+      metalness: 0.02,
+      roughness: 0.55,
+    }),
   );
   const group = new THREE.Group();
   group.add(mesh);
+  return group;
+}
+
+const SCENE_COLORS = ["#d5dde6", "#8ea0b0", "#c2b39a"];
+
+/** 多份 obj 组成一个场景：各自不居中，合在一起再落地、水平居中。网格不参与点选。 */
+export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
+  const group = new THREE.Group();
+  group.name = "scene";
+  for (let i = 0; i < urls.length; i++) {
+    const r = await fetch(urls[i]);
+    if (!r.ok) throw new Error("场景下载失败");
+    const geometry = geometryFromObj(await r.text(), { recenter: false });
+    const map = await loadOptionalTexture(
+      urls[i].replace(/\.obj(?=$|\?)/i, "_D.png"),
+      THREE.SRGBColorSpace,
+    );
+    const mesh = new THREE.Mesh(
+      geometry,
+      new THREE.MeshStandardMaterial({
+        color: map ? "#ffffff" : urls[i].includes("terrain") ? "#7f8f72" : SCENE_COLORS[Math.min(i, SCENE_COLORS.length - 1)],
+        map: map ?? undefined,
+        metalness: 0.05,
+        roughness: map ? 0.92 : 0.84,
+        side: THREE.DoubleSide,
+      }),
+    );
+    mesh.raycast = () => {};
+    group.add(mesh);
+  }
+  group.updateWorldMatrix(true, true);
+  const box = new THREE.Box3().setFromObject(group);
+  const cx = (box.min.x + box.max.x) / 2;
+  const cz = (box.min.z + box.max.z) / 2;
+  // 高度保持文件里的值，这样地形中心可以落在脚底，不必被压到最低点
+  group.position.set(-cx, 0, -cz);
   return group;
 }
 

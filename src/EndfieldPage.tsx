@@ -14,8 +14,9 @@ import {
 import { MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
-import { fetchEndfieldWeapons, fetchFeudal3dItems, loadFeudal3dItemGeometry, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
-import { sampleEndfieldPad } from "./endfield/endfieldGamepad";
+import { fetchEndfieldWeapons, fetchFeudal3dItems, itemThumbnailUrl, loadFeudal3dItemGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
+import { ensureItemThumbnails, renderAndStoreItemThumbnail } from "./endfield/itemThumbnail";
+import { sampleEndfieldPad, stickSector } from "./endfield/endfieldGamepad";
 import { cameraPoseFor, computeBounds, type ModelBounds } from "./endfield/fitCamera";
 import {
   detectModelKind,
@@ -25,8 +26,10 @@ import {
   loadModelFromFile,
   loadObjFromUrl,
   loadPmxFromUrl,
+  loadSceneFromFiles,
   loadVmdClipFromUrl,
 } from "./endfield/modelLoader";
+import { openFeudal3dWithMesh } from "./endfield/showInFeudal3d";
 import "./endfield.css";
 
 type OrbitLike = { target: THREE.Vector3; update: () => void };
@@ -75,6 +78,17 @@ function CameraRig({
 }
 
 function LoadedModel({ object }: { object: THREE.Object3D }) {
+  // 人物不可点选：射线穿透，点在人身上等于点到后面的物品或空白
+  useLayoutEffect(() => {
+    const previous: { obj: THREE.Object3D; raycast: THREE.Object3D["raycast"] }[] = [];
+    object.traverse((child) => {
+      previous.push({ obj: child, raycast: child.raycast });
+      child.raycast = () => {};
+    });
+    return () => {
+      for (const row of previous) row.obj.raycast = row.raycast;
+    };
+  }, [object]);
   // dispose={null}：对象由模块缓存持有，热更新/重挂载不得销毁
   return <primitive object={object} dispose={null} />;
 }
@@ -135,6 +149,14 @@ const PICKUP_RADIUS = 7;
 
 /** 物品栏菜单每页格子数（4 列 × 3 行网格） */
 const INV_PER_PAGE = 12;
+
+/** RT 圆形菜单：先选入口，再进入物品栏或人物。 */
+type SpaceMode = "normal" | "wheel" | "inventory" | "character";
+
+const WHEEL_CHOICES = [
+  { label: "物品栏", hint: "拿出零件和武器" },
+  { label: "人物", hint: "换模型、选动作" },
+] as const;
 
 /** 距角色最近、可拾取的物品（都超出半径返回 null） */
 function nearestPickupItem(items: PlacedItem[], pos: THREE.Vector3): PlacedItem | null {
@@ -255,7 +277,7 @@ function HeldItemMesh({
   );
 }
 
-/** 拖拽基准面：按住物品移动时，用指针在地面上的落点更新物品位置 */
+/** 已选中的物品被按住时，用指针射线打到地面来更新位置（不依赖射线先命中地面） */
 function DragGround({
   active,
   onMove,
@@ -265,19 +287,35 @@ function DragGround({
   onMove: (x: number, z: number) => void;
   onUp: () => void;
 }) {
-  return (
-    <mesh
-      rotation-x={-Math.PI / 2}
-      position={[0, -0.02, 0]}
-      onPointerMove={(e) => {
-        if (active && e.buttons) onMove(e.point.x, e.point.z);
-      }}
-      onPointerUp={() => onUp()}
-    >
-      <planeGeometry args={[400, 400]} />
-      <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-    </mesh>
-  );
+  const camera = useThree((s) => s.camera);
+  const gl = useThree((s) => s.gl);
+  const onMoveRef = useRef(onMove);
+  const onUpRef = useRef(onUp);
+  onMoveRef.current = onMove;
+  onUpRef.current = onUp;
+  useEffect(() => {
+    if (!active) return;
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const raycaster = new THREE.Raycaster();
+    const hit = new THREE.Vector3();
+    const ndc = new THREE.Vector2();
+    const move = (ev: PointerEvent) => {
+      if (!ev.buttons) return;
+      const rect = gl.domElement.getBoundingClientRect();
+      ndc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+      if (raycaster.ray.intersectPlane(plane, hit)) onMoveRef.current(hit.x, hit.z);
+    };
+    const up = () => onUpRef.current();
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, [active, camera, gl]);
+  return null;
 }
 
 /** 拖物品时关掉轨道控制器，避免同时转相机 */
@@ -383,6 +421,8 @@ function EndfieldScene({
   fpFov,
   viewPanelOpen,
   restPose,
+  stage,
+  onNudgeItem,
 }: {
   model: THREE.Object3D | null;
   bounds: ModelBounds | null;
@@ -402,7 +442,7 @@ function EndfieldScene({
   onGroundMove: (x: number, z: number) => void;
   onDragUp: () => void;
   heldItem: HeldItem | null;
-  itemMode: "normal" | "menu";
+  itemMode: SpaceMode;
   firstPerson: boolean;
   headY: number;
   tpDist: number;
@@ -410,6 +450,8 @@ function EndfieldScene({
   fpFov: number;
   viewPanelOpen: boolean;
   restPose: Record<string, [number, number, number, number]> | null;
+  stage: THREE.Object3D | null;
+  onNudgeItem?: (dx: number, dz: number) => void;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
   useEffect(() => {
@@ -424,7 +466,8 @@ function EndfieldScene({
       <directionalLight position={[-7, 5, -6]} intensity={0.45} color="#ffffff" />
       <ambientLight intensity={0.55} color="#ffffff" />
 
-      <gridHelper args={[120, 60, "#6b7785", "#c5ced8"]} />
+      <gridHelper args={[120, 60, "#6b7785", "#c5ced8"]} position={[0, -0.04, 0]} />
+      {stage ? <primitive object={stage} dispose={null} /> : null}
 
       {placedItems.map((item) => (
         <PlacedItemMesh
@@ -449,7 +492,8 @@ function EndfieldScene({
           focusY={bounds ? bounds.cy * 0.9 : 1}
           headY={headY}
           onPadChange={onPadChange}
-          movementEnabled={itemMode === "normal" && !viewPanelOpen}
+          movementEnabled={itemMode === "normal" && !viewPanelOpen && !selectedItemId}
+          onNudge={itemMode === "normal" && !viewPanelOpen && selectedItemId ? onNudgeItem : undefined}
           restPose={restPose}
           firstPerson={firstPerson}
           tpDist={tpDist}
@@ -477,6 +521,23 @@ function EndfieldScene({
   );
 }
 
+/** 物品栏格子图。图还没生成时留空块，rev 变化后重拉。 */
+function InventoryThumb({ item, rev }: { item: Feudal3dItem; rev: number }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [item.key, item.source, rev]);
+  if (failed) return <span className="endfield-inv-thumb endfield-inv-thumb--empty" />;
+  return (
+    <img
+      className="endfield-inv-thumb"
+      src={itemThumbnailUrl(item, rev)}
+      alt=""
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 export default function EndfieldPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modelRef = useRef<THREE.Object3D | null>(null);
@@ -485,6 +546,7 @@ export default function EndfieldPage() {
   const bootedRef = useRef(false);
   const listSigRef = useRef("");
   const loadedMotionRef = useRef("");
+  const loadedModelPathRef = useRef("");
   const loadedMotionMtimeRef = useRef(0);
   const draggingIdRef = useRef<string | null>(null);
   const setItemDragging = useCallback((id: string | null) => {
@@ -504,7 +566,10 @@ export default function EndfieldPage() {
   const [loadedMotion, setLoadedMotion] = useState("");
   const [playing, setPlaying] = useState(false);
   const [padConnected, setPadConnected] = useState(false);
-  const [itemMode, setItemMode] = useState<"normal" | "menu">("normal");
+  const [itemMode, setItemMode] = useState<SpaceMode>("normal");
+  const [wheelIndex, setWheelIndex] = useState(0);
+  const [charCol, setCharCol] = useState(0);
+  const [charIndex, setCharIndex] = useState(0);
   const [menuPage, setMenuPage] = useState(0);
   const [menuIndex, setMenuIndex] = useState(0);
   const [heldItem, setHeldItem] = useState<HeldItem | null>(null);
@@ -514,7 +579,10 @@ export default function EndfieldPage() {
   const [viewSettings, setViewSettings] = useState({ tpDist: 34, tpHeight: 16, fpFov: 75 });
   const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
+  const [thumbRev, setThumbRev] = useState(0);
+  const [thumbHint, setThumbHint] = useState("");
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
+  const [stage, setStage] = useState<THREE.Object3D | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [nearItemId, setNearItemId] = useState<string | null>(null);
@@ -613,6 +681,7 @@ export default function EndfieldPage() {
           if (!mountedRef.current) return;
           detachModel();
           applyObject(group);
+          loadedModelPathRef.current = pmxPath;
           setStatus({ kind: "ready", fileName: pmxPath, message: `已加载：${pmxPath}` });
           return;
         }
@@ -620,6 +689,7 @@ export default function EndfieldPage() {
         if (!mountedRef.current) return;
         detachModel();
         applyObject(mesh);
+        loadedModelPathRef.current = pmxPath;
         setStatus({
           kind: "ready",
           fileName: pmxPath,
@@ -638,6 +708,26 @@ export default function EndfieldPage() {
     },
     [applyObject, detachModel, loadMotion],
   );
+
+  /** 各浏览器共用的当前模型。接口写在正在跑的 8787 上，打开的都是同一份空间。 */
+  const fetchViewModel = useCallback(async () => {
+    try {
+      const res = await fetch("/api/endfield/view");
+      if (!res.ok) return "";
+      const data = (await res.json()) as { model?: string };
+      return data.model ?? "";
+    } catch {
+      return "";
+    }
+  }, []);
+
+  const publishView = useCallback((modelPath: string) => {
+    void fetch("/api/endfield/view", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: modelPath }),
+    });
+  }, []);
 
   /** 拉模型库与动作清单；清单有变化才更新下拉（页面保持打开，不重导模型） */
   const fetchLists = useCallback(async () => {
@@ -673,7 +763,8 @@ export default function EndfieldPage() {
         setStatus({ kind: "error", message: "模型库接口不可用（chat-proxy 8787）" });
         return;
       }
-      const firstPmx = lists.models[0]?.pmxFiles[0] ?? "";
+      const shared = await fetchViewModel();
+      const firstPmx = shared || (lists.models[0]?.pmxFiles[0] ?? "");
       const firstMotion = lists.motions[0]?.file ?? "";
       const firstMotionMtime = lists.motions[0]?.mtimeMs;
       if (firstPmx) {
@@ -681,14 +772,51 @@ export default function EndfieldPage() {
         await loadLibraryPmx(firstPmx, firstMotion, firstMotionMtime);
       }
     })();
-  }, [fetchLists, loadLibraryPmx]);
+  }, [fetchLists, fetchViewModel, loadLibraryPmx]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/endfield/scenes");
+        if (!res.ok) return;
+        const data = (await res.json()) as { scenes?: { name: string; files: string[] }[] };
+        const first = data.scenes?.[0];
+        if (!first?.files?.length) return;
+        const urls = first.files.map(
+          (file) => `/api/endfield/scenes/${file.split("/").map((part) => encodeURIComponent(part)).join("/")}`,
+        );
+        const group = await loadSceneFromFiles(urls);
+        if (!cancelled) {
+          setStage(group);
+          setStatus({ kind: "ready", fileName: first.name, message: `场景已铺上：${first.name}` });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setStatus({
+            kind: "error",
+            message: err instanceof Error ? err.message : "场景加载失败",
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 轮询清单：往 motions/models 里新丢文件，几秒内出现在下拉里，页面不用刷新重导
   useEffect(() => {
     const timer = setInterval(
       async () => {
-        const lists = await fetchLists();
-        if (!lists || !mountedRef.current) return;
+        const [lists, shared] = await Promise.all([fetchLists(), fetchViewModel()]);
+        if (!mountedRef.current) return;
+        if (shared && shared !== loadedModelPathRef.current) {
+          setSelectedPmx(shared);
+          await loadLibraryPmx(shared, loadedMotionRef.current, loadedMotionMtimeRef.current);
+          return;
+        }
+        if (!lists) return;
         if (!modelRef.current && lists.models[0]?.pmxFiles[0]) {
           // 打开页面时目录还是空的，后来才有模型：补一次自动加载
           const pmx = lists.models[0].pmxFiles[0];
@@ -708,22 +836,40 @@ export default function EndfieldPage() {
       4000,
     );
     return () => clearInterval(timer);
-  }, [fetchLists, loadLibraryPmx, loadMotion]);
+  }, [fetchLists, fetchViewModel, loadLibraryPmx, loadMotion]);
 
-  const onPickLibraryModel = (event: ChangeEvent<HTMLSelectElement>) => {
-    const pmxPath = event.target.value;
-    setSelectedPmx(pmxPath);
-    if (pmxPath)
+  const modelChoices = useMemo(
+    () =>
+      models.flatMap((entry) =>
+        entry.pmxFiles.map((pmx) => ({
+          path: pmx,
+          label: entry.name === pmx ? entry.name : `${entry.name} · ${pmx.split("/").pop() ?? pmx}`,
+        })),
+      ),
+    [models],
+  );
+
+  const pickModel = useCallback(
+    (pmxPath: string) => {
+      setSelectedPmx(pmxPath);
+      publishView(pmxPath);
+      if (!pmxPath) return;
       void loadLibraryPmx(
         pmxPath,
         loadedMotion || selectedMotion,
         motions.find((m) => m.file === (loadedMotion || selectedMotion))?.mtimeMs,
       );
-  };
+    },
+    [loadLibraryPmx, loadedMotion, motions, publishView, selectedMotion],
+  );
 
-  const onPickMotion = (event: ChangeEvent<HTMLSelectElement>) => {
-    setSelectedMotion(event.target.value);
-  };
+  const pickMotion = useCallback(
+    (file: string) => {
+      setSelectedMotion(file);
+      void loadMotion(file, undefined, motions.find((m) => m.file === file)?.mtimeMs);
+    },
+    [loadMotion, motions],
+  );
 
   const importFile = useCallback(
     async (file: File | undefined | null) => {
@@ -732,7 +878,7 @@ export default function EndfieldPage() {
       if (kind === "pmx") {
         setStatus({
           kind: "error",
-          message: `本地 PMX 请先放入 ${MODELS_DIR_HINT} 目录，再用「模型库」下拉加载`,
+          message: `本地 PMX 请先放入 ${MODELS_DIR_HINT} 目录，再从菜单「人物」里加载`,
         });
         return;
       }
@@ -791,18 +937,41 @@ export default function EndfieldPage() {
     setDragging(false);
   };
 
-  // ---- 手柄：RT 开物品栏 → A 拿在手上；RT+RS 开视角调节；Y/F 近距拾取；手持时 A/F 放在面前；B=返回（键盘 I/V/F/Enter/Esc 兜底） ----
-  const invStateRef = useRef({ mode: "normal" as "normal" | "menu", page: 0, index: 0, held: null as HeldItem | null, placed: [] as PlacedItem[], view: false, viewIndex: 0, fp: false });
+  // ---- 手柄：RT 开圆形菜单（物品栏 / 人物）；RT+RS 开视角调节；Y/F 近距拾取；手持时 A/F 放在面前；B=返回（键盘 I/V/F/Enter/Esc 兜底） ----
+  const invStateRef = useRef({
+    mode: "normal" as SpaceMode,
+    page: 0,
+    index: 0,
+    wheel: 0,
+    charCol: 0,
+    charIndex: 0,
+    held: null as HeldItem | null,
+    placed: [] as PlacedItem[],
+    view: false,
+    viewIndex: 0,
+    fp: false,
+  });
   invStateRef.current = {
     mode: itemMode,
     page: menuPage,
     index: menuIndex,
+    wheel: wheelIndex,
+    charCol,
+    charIndex,
     held: heldItem,
     placed: placedItems,
     view: viewPanel,
     viewIndex,
     fp: firstPerson,
   };
+  const modelChoicesRef = useRef(modelChoices);
+  modelChoicesRef.current = modelChoices;
+  const motionsRef = useRef(motions);
+  motionsRef.current = motions;
+  const pickModelRef = useRef(pickModel);
+  pickModelRef.current = pickModel;
+  const pickMotionRef = useRef(pickMotion);
+  pickMotionRef.current = pickMotion;
   const menuPages = Math.max(1, Math.ceil(f3dItems.length / INV_PER_PAGE));
   const f3dItemsRef = useRef<Feudal3dItem[]>([]);
   f3dItemsRef.current = f3dItems;
@@ -814,8 +983,13 @@ export default function EndfieldPage() {
     setStatus({ kind: "loading", message: `正在取出 ${item.name}…` });
     try {
       const geometry =
-        item.source === "weapon" ? await loadWeaponGeometry(item.key) : await loadFeudal3dItemGeometry(item.key);
-      const map = item.source === "weapon" ? await loadWeaponMap(item.key) : null;
+        item.source === "weapon"
+          ? await loadWeaponGeometry(item.key)
+          : item.source === "prop"
+            ? await loadPropGeometry(item.key)
+            : await loadFeudal3dItemGeometry(item.key);
+      const map =
+        item.source === "weapon" ? await loadWeaponMap(item.key) : item.source === "prop" ? await loadPropMap(item.key) : null;
       if (!mountedRef.current) return;
       const old = invStateRef.current.held;
       const mesh = modelRef.current;
@@ -895,14 +1069,13 @@ export default function EndfieldPage() {
       } else if (st.view && escNow) {
         setViewPanel(false);
       } else if (edge("rt") || iNow) {
-        // RT（或键盘 I）：开关物品栏（顺带关视角面板）
-        if (st.mode === "menu") {
-          setItemMode("normal");
-        } else if (f3dItemsRef.current.length > 0) {
-          setItemMode("menu");
-          setMenuPage(0);
-          setMenuIndex(0);
+        // RT（或键盘 I）：开关圆形菜单。已在子页里再按一次直接关掉。
+        if (st.mode === "normal") {
+          setWheelIndex(0);
+          setItemMode("wheel");
           setViewPanel(false);
+        } else {
+          setItemMode("normal");
         }
       }
 
@@ -974,7 +1147,58 @@ export default function EndfieldPage() {
         return;
       }
 
-      if (st.mode === "menu") {
+      if (st.mode === "wheel") {
+        const sector = stickSector(pad.ax, pad.ay, WHEEL_CHOICES.length);
+        if (sector >= 0 && sector !== st.wheel) setWheelIndex(sector);
+        if (edge("a") || enterNow) {
+          if (st.wheel === 0) {
+            setMenuPage(0);
+            setMenuIndex(0);
+            setItemMode("inventory");
+          } else {
+            const modelsNow = modelChoicesRef.current;
+            const motionsNow = motionsRef.current;
+            const modelAt = modelsNow.findIndex((row) => row.path === loadedModelPathRef.current);
+            const motionAt = motionsNow.findIndex((row) => row.file === loadedMotionRef.current);
+            setCharCol(0);
+            setCharIndex(modelAt >= 0 ? modelAt : 0);
+            if (motionAt >= 0) setSelectedMotion(motionsNow[motionAt].file);
+            setItemMode("character");
+          }
+        }
+        if (edge("b") || escNow) setItemMode("normal");
+        return;
+      }
+
+      if (st.mode === "character") {
+        const list = st.charCol === 0 ? modelChoicesRef.current : motionsRef.current;
+        const dir = stickDir();
+        if (dir && dir !== lastDir) {
+          if (dir === "L" || dir === "R") {
+            const nextCol = dir === "L" ? 0 : 1;
+            setCharCol(nextCol);
+            const modelsNow = modelChoicesRef.current;
+            const motionsNow = motionsRef.current;
+            const at =
+              nextCol === 0
+                ? modelsNow.findIndex((row) => row.path === loadedModelPathRef.current)
+                : motionsNow.findIndex((row) => row.file === loadedMotionRef.current);
+            setCharIndex(at >= 0 ? at : 0);
+          } else if (list.length > 0) {
+            setCharIndex((i) => Math.min(list.length - 1, Math.max(0, i + (dir === "D" ? 1 : -1))));
+          }
+        }
+        lastDir = dir;
+        if ((edge("a") || enterNow) && list.length > 0) {
+          const row = list[Math.min(st.charIndex, list.length - 1)];
+          if (row && st.charCol === 0 && "path" in row) pickModelRef.current(row.path);
+          if (row && st.charCol === 1 && "file" in row) pickMotionRef.current(row.file);
+        }
+        if (edge("b") || escNow) setItemMode("wheel");
+        return;
+      }
+
+      if (st.mode === "inventory") {
         const pageItems = f3dItemsRef.current.slice(st.page * INV_PER_PAGE, st.page * INV_PER_PAGE + INV_PER_PAGE);
         // 摇杆四向导航（方向变化才移动一次）
         const dir = stickDir();
@@ -1003,7 +1227,7 @@ export default function EndfieldPage() {
             void takeRef.current(item);
           }
         }
-        if (edge("b") || escNow) setItemMode("normal");
+        if (edge("b") || escNow) setItemMode("wheel");
         return;
       }
     };
@@ -1033,11 +1257,79 @@ export default function EndfieldPage() {
       .catch(() => {});
   }, [refreshF3dItems]);
 
+  // 开物品栏时补齐缩略图：有缓存的直接显示，没有的先让服务端生成，再没有就按网格渲一张
+  useEffect(() => {
+    if (itemMode !== "inventory" || f3dItems.length === 0) return;
+    let cancelled = false;
+    const slowTimer = window.setTimeout(() => {
+      if (!cancelled) setThumbHint("正在补齐缺少的缩略图，物品栏仍可使用。");
+    }, 600);
+    void (async () => {
+      try {
+        const data = await ensureItemThumbnails(
+          f3dItems.map((item) => ({ key: item.key, name: item.name, source: item.source })),
+        );
+        if (cancelled) return;
+        if ((data.tried ?? 0) > 0) setThumbRev((v) => v + 1);
+        const pending = data.needRender ?? [];
+        for (let i = 0; i < pending.length; i++) {
+          if (cancelled) return;
+          const spec = pending[i];
+          const item = f3dItems.find(
+            (row) => row.key === spec.key && (row.source ?? "part") === (spec.source ?? "part"),
+          );
+          if (!item) continue;
+          setThumbHint(`正在生成缩略图 ${i + 1}/${pending.length}：${item.name}`);
+          try {
+            await renderAndStoreItemThumbnail(item);
+            if (!cancelled) setThumbRev((v) => v + 1);
+          } catch {
+            // 单张失败不影响其余物品
+          }
+        }
+      } catch {
+        // 生成接口失败时物品栏仍可按名字使用
+      } finally {
+        window.clearTimeout(slowTimer);
+        if (!cancelled) setThumbHint("");
+      }
+    })();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(slowTimer);
+      setThumbHint("");
+    };
+  }, [itemMode, f3dItems]);
+
+  useEffect(() => {
+    if (itemMode !== "character") return;
+    document.querySelector(".endfield-char-row--active")?.scrollIntoView({ block: "nearest" });
+  }, [itemMode, charCol, charIndex]);
+
   useEffect(() => {
     const up = () => setDraggingId(null);
     window.addEventListener("pointerup", up);
     return () => window.removeEventListener("pointerup", up);
   }, []);
+
+  const nudgeSelectedItem = useCallback((dx: number, dz: number) => {
+    const id = selectedItemId;
+    if (!id) return;
+    setPlacedItems((list) =>
+      list.map((item) => {
+        if (item.id !== id) return item;
+        let x = item.position[0] + dx;
+        let z = item.position[1] + dz;
+        const len = Math.hypot(x, z);
+        if (len > 120) {
+          const scale = 120 / len;
+          x *= scale;
+          z *= scale;
+        }
+        return { ...item, position: [x, z] as [number, number] };
+      }),
+    );
+  }, [selectedItemId]);
 
   const onGroundMove = useCallback((x: number, z: number) => {
     setPlacedItems((list) =>
@@ -1062,6 +1354,19 @@ export default function EndfieldPage() {
 
   const selectedPlaced = placedItems.find((item) => item.id === selectedItemId) ?? null;
 
+  const showSelectionInFeudal3d = useCallback(() => {
+    try {
+      if (!selectedPlaced) return;
+      const holder = new THREE.Mesh(selectedPlaced.geometry);
+      holder.position.set(selectedPlaced.position[0], 0, selectedPlaced.position[1]);
+      holder.rotation.y = selectedPlaced.rotY;
+      holder.updateMatrixWorld(true);
+      openFeudal3dWithMesh(selectedPlaced.name, holder, 8);
+    } catch (e) {
+      setStatus({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  }, [selectedPlaced]);
+
   const statusClass =
     status.kind === "error"
       ? "endfield-status endfield-status--error"
@@ -1077,103 +1382,9 @@ export default function EndfieldPage() {
         <div className="endfield-toolbar-title">
           <span className="endfield-badge">EF</span>
           <div>
-            <strong>我的办公空间</strong>
+            <strong>我的空间</strong>
             <p className="endfield-sub">PMX 模型 + VMD 动作 + 手柄操控</p>
           </div>
-        </div>
-        <div className="endfield-lib">
-          <span>模型库</span>
-          <select
-            className="endfield-select"
-            value={selectedPmx}
-            onChange={onPickLibraryModel}
-            disabled={models.length === 0}
-          >
-            {models.length === 0 ? <option value="">（空：{MODELS_DIR_HINT}）</option> : null}
-            {models.map((m) =>
-              m.pmxFiles.map((pmx) => (
-                <option key={pmx} value={pmx}>
-                  {m.name === pmx ? m.name : `${m.name} · ${pmx}`}
-                </option>
-              )),
-            )}
-          </select>
-        </div>
-        <div className="endfield-lib">
-          <span>动作</span>
-          <select
-            className="endfield-select"
-            value={selectedMotion}
-            onChange={onPickMotion}
-            disabled={motions.length === 0}
-          >
-            {motions.length === 0 ? <option value="">（无 VMD）</option> : null}
-            {motions.map((m) => (
-              <option key={m.file} value={m.file}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="endfield-btn"
-            onClick={() =>
-              void Promise.all([fetchLists(), refreshF3dItems()]).then(([lists]) => {
-                if (lists) setStatus({ kind: "idle", message: "模型/动作/物品清单已刷新" });
-              })
-            }
-          >
-            刷新列表
-          </button>
-          <button
-            type="button"
-            className="endfield-btn"
-            disabled={!selectedMotion || (!model && !loadedMotion)}
-            onClick={() =>
-              void loadMotion(selectedMotion, undefined, motions.find((m) => m.file === selectedMotion)?.mtimeMs)
-            }
-          >
-            加载动作
-          </button>
-          <button
-            type="button"
-            className="endfield-btn"
-            disabled={!loadedMotion}
-            onClick={() => setPlaying((p) => !p)}
-          >
-            {playing ? "关闭自动播放" : "自动播放"}
-          </button>
-        </div>
-        <div className="endfield-actions">
-          <button type="button" className="endfield-btn endfield-btn--primary" onClick={() => fileInputRef.current?.click()}>
-            导入 FBX/GLB
-          </button>
-          <button
-            type="button"
-            className="endfield-btn"
-            disabled={!model}
-            onClick={() => setResetKey((k) => k + 1)}
-          >
-            重置视角
-          </button>
-          <button
-            type="button"
-            className="endfield-btn"
-            disabled={!model}
-            onClick={() => {
-              disposeModel();
-              setStatus(IDLE_STATUS);
-            }}
-          >
-            清除
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".fbx,.glb,.gltf,model/gltf-binary,model/gltf+json"
-            hidden
-            onChange={onFileChange}
-          />
         </div>
         <span className={padConnected ? "endfield-pad endfield-pad--on" : "endfield-pad"}>
           {padConnected ? "🎮 手柄已连接" : "🎮 未连接手柄（WASD 可用）"}
@@ -1182,9 +1393,10 @@ export default function EndfieldPage() {
           {status.message}
         </p>
         <p className="endfield-hint">
-          手柄：左摇杆移动（自动播跑步动作，停步回站立）· 右摇杆转视角 · RT 开物品栏（键盘 I）· RT+RS 或 V 开视角调节（第一人称/远近/视野）·
-          B 返回：关面板、退第一人称（键盘 Esc）· 靠近物品按 Y 拿在手上（键盘 F）· 手持时按 A/F 放在面前。
-          新 PMX 整包放进 {MODELS_DIR_HINT}\&lt;名字&gt;\ 即出现在模型库。左键旋转 · 中/右键平移 · 滚轮缩放。
+          手柄：左摇杆移动 · 右摇杆转视角 · RT 开圆形菜单（键盘 I）：物品栏 / 人物 · RT+RS 或 V 开视角调节 ·
+          B 返回（键盘 Esc）· 靠近物品按 Y 拿起（键盘 F）· 手持时按 A/F 放下。
+          人物不能点选，摇杆/WASD 直接走动；物品点一下选中后才能拖动。场景会自动铺到脚下。模型和动作在「人物」里换。
+          新模型放进 {MODELS_DIR_HINT}\&lt;名字&gt;\。左键旋转 · 中/右键平移 · 滚轮缩放。
         </p>
       </div>
 
@@ -1200,6 +1412,10 @@ export default function EndfieldPage() {
           dpr={[1, 2]}
           gl={{ antialias: true, alpha: false }}
           style={{ width: "100%", height: "100%", background: CLEAR }}
+          onPointerMissed={() => {
+            if (draggingId) return;
+            setSelectedItemId(null);
+          }}
           onCreated={({ gl, scene }) => {
             const color = new THREE.Color(CLEAR);
             scene.background = color;
@@ -1223,8 +1439,11 @@ export default function EndfieldPage() {
             onNearItem={setNearItemId}
             draggingId={draggingId}
             onItemDown={(id) => {
-              setSelectedItemId(id);
-              setItemDragging(id);
+              if (selectedItemId === id) setItemDragging(id);
+              else {
+                setSelectedItemId(id);
+                setItemDragging(null);
+              }
             }}
             onGroundMove={onGroundMove}
             onDragUp={() => setItemDragging(null)}
@@ -1237,6 +1456,8 @@ export default function EndfieldPage() {
             fpFov={viewSettings.fpFov}
             viewPanelOpen={viewPanel}
             restPose={restPose}
+            stage={stage}
+            onNudgeItem={nudgeSelectedItem}
           />
         </Canvas>
         <div className="endfield-pickup-prompt" ref={promptElRef}>
@@ -1245,12 +1466,168 @@ export default function EndfieldPage() {
             拿起 <span className="endfield-pickup-name"></span>
           </span>
         </div>
-        {itemMode === "menu" ? (
+        {itemMode === "wheel" ? (
+          <div className="endfield-wheel">
+            <div className="endfield-wheel-ring" role="menu" aria-label="圆形菜单">
+              <span className="endfield-wheel-core">菜单</span>
+              {WHEEL_CHOICES.map((choice, i) => {
+                const angle = (i / WHEEL_CHOICES.length) * Math.PI * 2 - Math.PI / 2;
+                return (
+                  <button
+                    key={choice.label}
+                    type="button"
+                    role="menuitem"
+                    className={i === wheelIndex ? "endfield-wheel-btn endfield-wheel-btn--active" : "endfield-wheel-btn"}
+                    style={{
+                      left: `${50 + Math.cos(angle) * 38}%`,
+                      top: `${50 + Math.sin(angle) * 38}%`,
+                    }}
+                    onMouseEnter={() => setWheelIndex(i)}
+                    onClick={() => {
+                      if (i === 0) {
+                        setMenuPage(0);
+                        setMenuIndex(0);
+                        setItemMode("inventory");
+                        return;
+                      }
+                      const modelAt = modelChoices.findIndex((row) => row.path === selectedPmx);
+                      setCharCol(0);
+                      setCharIndex(modelAt >= 0 ? modelAt : 0);
+                      setItemMode("character");
+                    }}
+                  >
+                    <strong>{choice.label}</strong>
+                    <span>{choice.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="endfield-wheel-hint">摇杆选择 · A/回车进入 · B/Esc 关闭</p>
+          </div>
+        ) : null}
+        {itemMode === "character" ? (
+          <div className="endfield-inventory">
+            <div className="endfield-inventory-panel endfield-char-panel">
+              <div className="endfield-inventory-head">
+                <strong>人物</strong>
+                <div className="endfield-inv-nav">
+                  <button type="button" onClick={() => setItemMode("wheel")}>
+                    返回
+                  </button>
+                </div>
+              </div>
+              <div className="endfield-char-cols">
+                <section className={charCol === 0 ? "endfield-char-col endfield-char-col--active" : "endfield-char-col"}>
+                  <h3>模型库</h3>
+                  <div className="endfield-char-list">
+                    {modelChoices.length === 0 ? <p className="endfield-char-empty">模型库是空的：{MODELS_DIR_HINT}</p> : null}
+                    {modelChoices.map((row, i) => (
+                      <button
+                        key={row.path}
+                        type="button"
+                        className={
+                          charCol === 0 && i === charIndex
+                            ? "endfield-char-row endfield-char-row--active"
+                            : row.path === selectedPmx
+                              ? "endfield-char-row endfield-char-row--current"
+                              : "endfield-char-row"
+                        }
+                        onMouseEnter={() => {
+                          setCharCol(0);
+                          setCharIndex(i);
+                        }}
+                        onClick={() => pickModel(row.path)}
+                      >
+                        {row.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+                <section className={charCol === 1 ? "endfield-char-col endfield-char-col--active" : "endfield-char-col"}>
+                  <h3>动作</h3>
+                  <div className="endfield-char-list">
+                    {motions.length === 0 ? <p className="endfield-char-empty">还没有 VMD 动作</p> : null}
+                    {motions.map((row, i) => (
+                      <button
+                        key={row.file}
+                        type="button"
+                        className={
+                          charCol === 1 && i === charIndex
+                            ? "endfield-char-row endfield-char-row--active"
+                            : row.file === loadedMotion
+                              ? "endfield-char-row endfield-char-row--current"
+                              : "endfield-char-row"
+                        }
+                        onMouseEnter={() => {
+                          setCharCol(1);
+                          setCharIndex(i);
+                        }}
+                        onClick={() => pickMotion(row.file)}
+                      >
+                        {row.name}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </div>
+              <div className="endfield-char-actions">
+                <button
+                  type="button"
+                  className="endfield-btn"
+                  onClick={() =>
+                    void Promise.all([fetchLists(), refreshF3dItems()]).then(([lists]) => {
+                      if (lists) setStatus({ kind: "idle", message: "模型/动作/物品清单已刷新" });
+                    })
+                  }
+                >
+                  刷新列表
+                </button>
+                <button type="button" className="endfield-btn" onClick={() => fileInputRef.current?.click()}>
+                  导入 FBX/GLB
+                </button>
+                <button
+                  type="button"
+                  className="endfield-btn"
+                  disabled={!loadedMotion}
+                  onClick={() => setPlaying((p) => !p)}
+                >
+                  {playing ? "关闭自动播放" : "自动播放"}
+                </button>
+                <button type="button" className="endfield-btn" disabled={!model} onClick={() => setResetKey((k) => k + 1)}>
+                  重置视角
+                </button>
+                <button
+                  type="button"
+                  className="endfield-btn"
+                  disabled={!model}
+                  onClick={() => {
+                    disposeModel();
+                    setStatus(IDLE_STATUS);
+                  }}
+                >
+                  清除
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".fbx,.glb,.gltf,model/gltf-binary,model/gltf+json"
+                  hidden
+                  onChange={onFileChange}
+                />
+              </div>
+              <div className="endfield-inventory-hint">左右选模型或动作 · 上下移动 · A/点击换上 · B 返回菜单</div>
+            </div>
+          </div>
+        ) : null}
+        {itemMode === "inventory" ? (
           <div className="endfield-inventory">
             <div className="endfield-inventory-panel">
               <div className="endfield-inventory-head">
                 <strong>物品栏</strong>
                 <div className="endfield-inv-nav">
+                  <button type="button" onClick={() => setItemMode("wheel")}>
+                    返回
+                  </button>
                   <button type="button" onClick={() => { setMenuPage((p) => (p - 1 + menuPages) % menuPages); setMenuIndex(0); }}>
                     ‹
                   </button>
@@ -1273,14 +1650,18 @@ export default function EndfieldPage() {
                       void takeItemInHand(item);
                     }}
                   >
-                    <span>{item.name}</span>
+                    <InventoryThumb item={item} rev={thumbRev} />
+                    <span className="endfield-inv-name">{item.name}</span>
                   </button>
                 ))}
                 {Array.from({ length: Math.max(0, INV_PER_PAGE - f3dItems.slice(menuPage * INV_PER_PAGE, (menuPage + 1) * INV_PER_PAGE).length) }).map((_, i) => (
                   <span key={`empty-${i}`} className="endfield-inv-cell endfield-inv-cell--empty" />
                 ))}
               </div>
-              <div className="endfield-inventory-hint">摇杆选 · A/回车 拿在手上 · LB/RB 翻页 · B/Esc 关闭</div>
+              <div className="endfield-inventory-hint">
+                {thumbHint ? <div>{thumbHint}</div> : null}
+                摇杆选 · A/回车 拿在手上 · LB/RB 翻页 · B/Esc 返回菜单
+              </div>
             </div>
           </div>
         ) : null}
@@ -1359,12 +1740,15 @@ export default function EndfieldPage() {
             <button type="button" onClick={removeSelected}>
               删除
             </button>
+            <button type="button" className="endfield-itemchip-go" onClick={showSelectionInFeudal3d}>
+              在 Feudal3D 中显示
+            </button>
           </div>
         ) : null}
         {dragging ? <div className="endfield-drop-overlay">松开以导入模型</div> : null}
         {!model && status.kind !== "loading" ? (
           <div className="endfield-empty">
-            <p>从上方「模型库」选择角色，或将 .fbx / .glb / .gltf 拖到此处</p>
+            <p>按 RT（键盘 I）打开菜单，在「人物」里选择角色，或将 .fbx / .glb / .gltf 拖到此处</p>
             <p className="endfield-empty-sub">模型库目录：{MODELS_DIR_HINT}</p>
           </div>
         ) : null}

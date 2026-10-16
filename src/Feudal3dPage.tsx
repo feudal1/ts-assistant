@@ -17,6 +17,8 @@ import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
 import Feudal3dStepPreview from "./Feudal3dStepPreview";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import Feudal3dAssembly, { type AssemblySnapshot, type Feudal3dPartHandoff } from "./Feudal3dAssembly";
+import { Feudal3dStandaloneView } from "./endfield/Feudal3dStandaloneView";
+import { clearFeudal3dMeshHandoff, peekFeudal3dMesh } from "./endfield/showInFeudal3d";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, feudal3dAssemblyOpenApiUrl, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
@@ -786,6 +788,7 @@ function modeHint(st: Feudal3dState): string {
 export default function Feudal3dPage() {
   const [captureAssembly, setCaptureAssembly] = useState(false);
   const [assemblyOpen, setAssemblyOpen] = useState(false);
+  const [standaloneMesh, setStandaloneMesh] = useState(() => peekFeudal3dMesh());
   const [recentOnAssembly, setRecentOnAssembly] = useState(false);
   const [clipNote, setClipNote] = useState("");
   const liveProjectRef = useRef<AssemblySnapshot | null>(null);
@@ -1333,6 +1336,15 @@ export default function Feudal3dPage() {
   return (
     <div style={pageRowStyle}>
     <div className="feudal3d-page" style={pageStyle}>
+      {standaloneMesh ? (
+        <Feudal3dStandaloneView
+          handoff={standaloneMesh}
+          onClose={() => {
+            clearFeudal3dMeshHandoff();
+            setStandaloneMesh(null);
+          }}
+        />
+      ) : null}
       {assemblyOpen && (
         <Feudal3dAssembly
           captureOnOpen={captureAssembly}

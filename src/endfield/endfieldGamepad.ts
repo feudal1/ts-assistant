@@ -1,4 +1,4 @@
-/** 终末地手柄采样：RT 物品栏 / RT+RS 第一人称 / A 放下 / B 取消 / Y 拾取，左摇杆移动（标准映射） */
+/** 终末地手柄采样：RT 圆形菜单 / RT+RS 视角 / A 确认 / B 返回 / Y 拾取，左摇杆移动（标准映射） */
 
 export type EndfieldPadSample = {
   ax: number;

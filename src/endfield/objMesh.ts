@@ -3,8 +3,8 @@ import * as THREE from "three";
 /** 游戏网格是米，场景里 MMD 角色约 20 单位 ≈ 1.6 米 */
 const METER_TO_UNIT = 12.5;
 
-/** 终末地解出来的 obj（三角面，顶点已是 Y 朝上）→ 落地、水平居中的场景几何 */
-export function geometryFromObj(text: string): THREE.BufferGeometry {
+/** 终末地解出来的 obj（三角面，顶点已是 Y 朝上）→ 场景几何。默认落地并水平居中。 */
+export function geometryFromObj(text: string, options?: { recenter?: boolean }): THREE.BufferGeometry {
   const verts: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -40,10 +40,13 @@ export function geometryFromObj(text: string): THREE.BufferGeometry {
   }
   geometry.setIndex(indices);
   geometry.computeBoundingBox();
-  const box = geometry.boundingBox ?? new THREE.Box3();
-  const cx = (box.min.x + box.max.x) / 2;
-  const cz = (box.min.z + box.max.z) / 2;
-  geometry.translate(-cx, -box.min.y, -cz);
+  if (options?.recenter !== false) {
+    const box = geometry.boundingBox ?? new THREE.Box3();
+    const cx = (box.min.x + box.max.x) / 2;
+    const cz = (box.min.z + box.max.z) / 2;
+    geometry.translate(-cx, -box.min.y, -cz);
+  }
   geometry.computeVertexNormals();
+  geometry.userData.mmPerUnit = 1000 / METER_TO_UNIT;
   return geometry;
 }

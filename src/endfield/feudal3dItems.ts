@@ -1,13 +1,13 @@
 import * as THREE from "three";
 import { geometryFromObj } from "./objMesh";
 
-/** 物品栏一条。source 为 weapon 时 key 是 weapons 目录里的 obj 文件名。 */
+/** 物品栏一条。weapon=武器 obj；prop=models 里的物品网格（如龙泡泡）。 */
 export type Feudal3dItem = {
   id: string;
   key: string;
   name: string;
   hasMesh: boolean;
-  source?: "weapon";
+  source?: "weapon" | "prop";
 };
 
 type SourceMesh = { qMm: number; minMm: number[]; pos: number[]; idx: number[] };
@@ -21,14 +21,25 @@ const weaponMapCache = new Map<string, THREE.Texture | null>();
 export async function fetchEndfieldWeapons(): Promise<Feudal3dItem[]> {
   const r = await fetch("/api/endfield/weapons");
   if (!r.ok) return [];
-  const data = (await r.json()) as { weapons?: { name: string; file: string }[] };
-  return (data.weapons ?? []).map((weapon) => ({
+  const data = (await r.json()) as {
+    weapons?: { name: string; file: string }[];
+    props?: { name: string; file: string }[];
+  };
+  const weapons = (data.weapons ?? []).map((weapon) => ({
     id: `wpn-${weapon.file}`,
     key: weapon.file,
     name: weapon.name,
     hasMesh: true,
     source: "weapon" as const,
   }));
+  const props = (data.props ?? []).map((prop) => ({
+    id: `prop-${prop.file}`,
+    key: prop.file,
+    name: prop.name,
+    hasMesh: true,
+    source: "prop" as const,
+  }));
+  return [...props, ...weapons];
 }
 
 export async function loadWeaponGeometry(file: string): Promise<THREE.BufferGeometry> {
@@ -41,7 +52,43 @@ export async function loadWeaponGeometry(file: string): Promise<THREE.BufferGeom
   return geometry;
 }
 
-/** 和 obj 同名的 png 是游戏里的颜色贴图。没有就保持灰模。 */
+function modelFileUrl(file: string): string {
+  return `/api/endfield/models/${file.split("/").map((part) => encodeURIComponent(part)).join("/")}`;
+}
+
+/** 人物目录之外的物品 obj（固有色是旁边的 `_D.png`）。 */
+export async function loadPropGeometry(file: string): Promise<THREE.BufferGeometry> {
+  const cached = geometryCache.get(`prop:${file}`);
+  if (cached) return cached;
+  const r = await fetch(modelFileUrl(file));
+  if (!r.ok) throw new Error("物品网格加载失败");
+  const geometry = geometryFromObj(await r.text());
+  geometryCache.set(`prop:${file}`, geometry);
+  return geometry;
+}
+
+export function loadPropMap(file: string): Promise<THREE.Texture | null> {
+  const cacheKey = `prop-map:${file}`;
+  if (weaponMapCache.has(cacheKey)) return Promise.resolve(weaponMapCache.get(cacheKey) ?? null);
+  const url = modelFileUrl(file.replace(/\.obj$/i, "_D.png"));
+  return new Promise((resolve) => {
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      url,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        weaponMapCache.set(cacheKey, tex);
+        resolve(tex);
+      },
+      undefined,
+      () => {
+        weaponMapCache.set(cacheKey, null);
+        resolve(null);
+      },
+    );
+  });
+}
 export function loadWeaponMap(file: string): Promise<THREE.Texture | null> {
   if (weaponMapCache.has(file)) return Promise.resolve(weaponMapCache.get(file) ?? null);
   const png = file.replace(/\.obj$/i, ".png");
@@ -71,6 +118,17 @@ export async function fetchFeudal3dItems(): Promise<{ items: Feudal3dItem[]; pro
   const r = await fetch("/api/endfield/feudal3d-items");
   if (!r.ok) throw new Error("物品清单接口失败");
   return (await r.json()) as { items: Feudal3dItem[]; project: string };
+}
+
+/** 物品栏缩略图。rev 用来在生成完成后强制重拉。 */
+export function itemThumbnailUrl(item: Feudal3dItem, rev = 0): string {
+  const query =
+    item.source === "weapon"
+      ? `weapon=${encodeURIComponent(item.key)}`
+      : item.source === "prop"
+        ? `prop=${encodeURIComponent(item.key)}`
+        : `part=${encodeURIComponent(item.key)}`;
+  return `/api/endfield/item-thumbnail?${query}&v=${rev}`;
 }
 
 /** 拉取并解码零件内嵌网格为 BufferGeometry（模块级缓存，同一零件只解析一次） */
@@ -105,5 +163,6 @@ function decodeSourceMesh(mesh: SourceMesh): THREE.BufferGeometry {
   const cz = (box.min.z + box.max.z) / 2;
   geometry.translate(-cx, -box.min.y, -cz);
   geometry.computeVertexNormals();
+  geometry.userData.mmPerUnit = 1 / MM_TO_UNIT;
   return geometry;
 }

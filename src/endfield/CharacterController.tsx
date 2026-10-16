@@ -15,7 +15,8 @@ const DEADZONE = 0.18;
 const BASE_SPEED = 9;
 const TURN_SMOOTH = 10;
 const FOLLOW_SMOOTH = 8;
-const MAX_RADIUS = 120;
+/** 约 128m 地形块的半边（场景单位：1.6m 角色 ≈ 20） */
+const MAX_RADIUS = 820;
 /** 第一人称转头灵敏度（rad/s） */
 const FP_YAW_SPEED = 2.6;
 const FP_PITCH_SPEED = 1.8;
@@ -46,6 +47,7 @@ export function CharacterController({
   headY = 18.6,
   onPadChange,
   movementEnabled = true,
+  onNudge,
   restPose,
   firstPerson = false,
   tpDist = 34,
@@ -60,8 +62,10 @@ export function CharacterController({
   /** 第一人称的眼睛高度（世界单位，随模型尺寸传入） */
   headY?: number;
   onPadChange?: (connected: boolean) => void;
-  /** false=手柄正忙（轮盘/摆放物品），摇杆不再驱动角色 */
+  /** false=手柄正忙，或当前选中的是别的物体：摇杆不驱动角色 */
   movementEnabled?: boolean;
+  /** 角色未获控制时，把同样的地面位移交给选中的物体（dx/dz，世界单位） */
+  onNudge?: (dx: number, dz: number) => void;
   /** 静立姿势（骨名→四元数）：停步复位后在绑定位姿上叠加，让手臂放下贴胸 */
   restPose?: Record<string, [number, number, number, number]> | null;
   /** true=第一人称：模型隐藏，相机钉头部，右摇杆转头（走路仍可用） */
@@ -76,6 +80,8 @@ export function CharacterController({
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
   const keysRef = useRef<Set<string>>(new Set());
+  const onNudgeRef = useRef(onNudge);
+  onNudgeRef.current = onNudge;
   const yawRef = useRef(0);
   const wasMovingRef = useRef(false);
   const standAppliedKeyRef = useRef("");
@@ -194,8 +200,9 @@ export function CharacterController({
 
     const magnitude = Math.min(1, Math.hypot(ax, ay));
 
-    // ---- 移动：相对相机方向（手柄忙于轮盘/摆放时不驱动角色） ----
-    if (movementEnabled && magnitude > 0.01) {
+    // ---- 移动：相对相机方向。角色被选中才走；否则把同一段位移交给选中的物体 ----
+    let characterMoving = false;
+    if (magnitude > 0.01 && (movementEnabled || onNudgeRef.current)) {
       camera.getWorldDirection(s.forward);
       s.forward.y = 0;
       if (s.forward.lengthSq() < 1e-6) s.forward.set(0, 0, -1);
@@ -207,14 +214,20 @@ export function CharacterController({
         .addScaledVector(s.right, ax);
       if (s.move.lengthSq() > 1e-6) {
         s.move.normalize();
-        object.position.addScaledVector(s.move, BASE_SPEED * magnitude * dt);
-        if (object.position.length() > MAX_RADIUS) object.position.setLength(MAX_RADIUS);
+        const step = BASE_SPEED * magnitude * dt;
+        if (movementEnabled) {
+          characterMoving = true;
+          object.position.addScaledVector(s.move, step);
+          if (object.position.length() > MAX_RADIUS) object.position.setLength(MAX_RADIUS);
 
-        const targetYaw = Math.atan2(s.move.x, s.move.z);
-        let delta = targetYaw - yawRef.current;
-        delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-        yawRef.current += delta * (1 - Math.exp(-dt * TURN_SMOOTH));
-        object.rotation.y = yawRef.current;
+          const targetYaw = Math.atan2(s.move.x, s.move.z);
+          let delta = targetYaw - yawRef.current;
+          delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+          yawRef.current += delta * (1 - Math.exp(-dt * TURN_SMOOTH));
+          object.rotation.y = yawRef.current;
+        } else {
+          onNudgeRef.current?.(s.move.x * step, s.move.z * step);
+        }
       }
     }
 
@@ -263,7 +276,7 @@ export function CharacterController({
     }
 
     // ---- 动作速度联动：跑动必播；「自动播放」只管原地慢速播；停下且自动播放关闭时复位站立 ----
-    const moving = magnitude > 0.01;
+    const moving = characterMoving;
     if (helper && helper.objects.has(object)) {
       const entry = helper.objects.get(object);
       const mixer = entry?.mixer;

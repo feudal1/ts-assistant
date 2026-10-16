@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { readAssemblyBomItemThumbnailPng } from "./assemblyBomDb.mjs";
 
 /**
  * 终末地页（EndfieldPage）模型/动作的存储与静态服务。
@@ -76,12 +79,12 @@ async function serveFile(req, res, filePath) {
   try {
     stat = await fs.stat(filePath);
   } catch {
-    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8", ...CORS });
     res.end(JSON.stringify({ message: "文件不存在" }));
     return;
   }
   if (!stat.isFile()) {
-    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8", ...CORS });
     res.end(JSON.stringify({ message: "不是文件" }));
     return;
   }
@@ -90,7 +93,7 @@ async function serveFile(req, res, filePath) {
   const etag = `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}"`;
   const ifNoneMatch = req.headers["if-none-match"];
   if (ifNoneMatch && ifNoneMatch === etag) {
-    res.writeHead(304, { ETag: etag });
+    res.writeHead(304, { ETag: etag, ...CORS });
     res.end();
     return;
   }
@@ -100,6 +103,7 @@ async function serveFile(req, res, filePath) {
     "Cache-Control": "no-cache",
     ETag: etag,
     "Last-Modified": stat.mtime.toUTCString(),
+    ...CORS,
   });
   const stream = createReadStream(filePath);
   stream.on("error", () => res.destroy());
@@ -125,8 +129,12 @@ async function walkFiles(dir, current = dir, out = []) {
   return out;
 }
 
-/** models/ 下的 mod 清单：一个子目录一个 mod，列出其中的 .pmx */
-async function listModels(root) {
+/**
+ * models/ 下每个子目录一份。
+ * 人物：目录里有 .pmx，或目录名带「游戏模型」（角色的游戏网格）。
+ * 其余只有 .obj 的目录是物品（如息壤龙泡泡），不进人物列表。
+ */
+async function readModelDirs(root) {
   const modelsDir = path.join(root, "models");
   if (!(await isDirectory(modelsDir))) return [];
   let entries;
@@ -135,19 +143,72 @@ async function listModels(root) {
   } catch {
     return [];
   }
-  const models = [];
+  const rows = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const files = await walkFiles(modelsDir, path.join(modelsDir, entry.name));
-    const pmxFiles = files.filter((f) => {
+    const meshFiles = files.filter((f) => {
       const low = f.toLowerCase();
       return low.endsWith(".pmx") || low.endsWith(".obj");
     });
-    if (pmxFiles.length === 0) continue;
-    models.push({ name: entry.name, pmxFiles, fileCount: files.length });
+    if (meshFiles.length === 0) continue;
+    const character =
+      entry.name.includes("游戏模型") || meshFiles.some((f) => f.toLowerCase().endsWith(".pmx"));
+    rows.push({ name: entry.name, meshFiles, fileCount: files.length, character });
   }
-  models.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
-  return models;
+  rows.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+  return rows;
+}
+
+async function listModels(root) {
+  return (await readModelDirs(root))
+    .filter((row) => row.character)
+    .map((row) => ({ name: row.name, pmxFiles: row.meshFiles, fileCount: row.fileCount }));
+}
+
+/** 物品网格：models/ 里不是人物的 .obj。同一目录有多档时只留 lod0。 */
+async function listProps(root) {
+  const props = [];
+  for (const row of await readModelDirs(root)) {
+    if (row.character) continue;
+    const objs = row.meshFiles.filter((f) => f.toLowerCase().endsWith(".obj"));
+    const lod0 = objs.filter((f) => /lod0/i.test(f));
+    for (const file of lod0.length ? lod0 : objs) {
+      props.push({ name: row.name, file });
+    }
+  }
+  return props;
+}
+
+/** scenes/ 下每个子目录一份场景，列出其中的 .obj（按文件名排序，先地面后摆件）。 */
+async function listScenes(root) {
+  const dir = path.join(root, "scenes");
+  if (!(await isDirectory(dir))) return [];
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const scenes = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const files = await walkFiles(dir, path.join(dir, entry.name));
+    const objs = files.filter((f) => f.toLowerCase().endsWith(".obj")).sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+    if (objs.length === 0) continue;
+    scenes.push({ name: entry.name, files: objs });
+  }
+  scenes.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+  return scenes;
+}
+
+function firstCharacterFile(rows) {
+  for (const row of rows) {
+    if (!row.character) continue;
+    const pmx = row.meshFiles.find((f) => f.toLowerCase().endsWith(".pmx"));
+    if (pmx) return pmx;
+  }
+  return rows.find((row) => row.character)?.meshFiles[0] ?? "";
 }
 
 /** motions/ 下的 .vmd 清单（带 mtimeMs 供前端做缓存版本号） */
@@ -175,10 +236,16 @@ async function listMotions(root) {
   return motions;
 }
 
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+
 function sendJson(res, statusCode, body) {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": "*",
+    ...CORS,
   });
   res.end(JSON.stringify(body));
 }
@@ -256,6 +323,222 @@ async function listWeapons(root) {
   return weapons;
 }
 
+const SW_BRIDGE_URL = (process.env.SW_PLUGIN_BRIDGE_URL || "http://127.0.0.1:8789").replace(/\/$/, "");
+/** 本进程内已经让 SolidWorks 打开过的零件，避免每次开物品栏都再开一遍。 */
+const swThumbAttempted = new Set();
+
+function thumbCacheKey(kind, id) {
+  return `${kind}:${id}`;
+}
+
+function thumbCacheFile(root, cacheKey) {
+  const hash = crypto.createHash("sha1").update(cacheKey).digest("hex");
+  return path.join(root, "thumbs", `${hash}.png`);
+}
+
+async function readCachedThumb(root, cacheKey) {
+  try {
+    const buf = await fs.readFile(thumbCacheFile(root, cacheKey));
+    return buf.length > 0 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+function partPathOfKey(key) {
+  return String(key || "").split("|")[0].trim();
+}
+
+function isCadPath(filePath) {
+  return /\.(sldprt|sldasm)$/i.test(filePath);
+}
+
+async function officialThumb(name, partPath) {
+  try {
+    const png = await readAssemblyBomItemThumbnailPng({ partName: name, partPath });
+    return png && png.length ? png : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveItemPng(root, { weapon, part, prop }) {
+  if (prop) return readCachedThumb(root, thumbCacheKey("prop", prop));
+  if (weapon) return readCachedThumb(root, thumbCacheKey("weapon", weapon));
+  if (!part) return null;
+  const official = await officialThumb(f3dPartName(part), partPathOfKey(part));
+  if (official) return official;
+  return readCachedThumb(root, thumbCacheKey("part", part));
+}
+
+function postSwBridge(body, timeoutMs) {
+  const raw = Buffer.from(JSON.stringify(body));
+  return new Promise((resolve, reject) => {
+    const target = new URL(`${SW_BRIDGE_URL}/`);
+    const req = httpRequest(
+      {
+        hostname: target.hostname,
+        port: target.port || 80,
+        path: "/",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": raw.length,
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          try {
+            resolve(text ? JSON.parse(text) : {});
+          } catch {
+            reject(new Error(text.slice(0, 180) || "SolidWorks 桥返回非 JSON"));
+          }
+        });
+      },
+    );
+    req.on("error", reject);
+    req.on("timeout", () => req.destroy(new Error("SolidWorks 生成缩略图超时")));
+    req.write(raw);
+    req.end();
+  });
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const text = Buffer.concat(chunks).toString("utf8").trim();
+  if (!text) return {};
+  return JSON.parse(text);
+}
+
+const VIEW_FILE = "view.json";
+
+async function readView(root) {
+  let model = "";
+  let updatedAt = "";
+  try {
+    const parsed = JSON.parse(await fs.readFile(path.join(root, VIEW_FILE), "utf8"));
+    model = typeof parsed.model === "string" ? parsed.model : "";
+    updatedAt = parsed.updatedAt || "";
+  } catch {
+    return { model: "", updatedAt: "" };
+  }
+  if (model && (await isPropModelPath(root, model))) {
+    const fallback = firstCharacterFile(await readModelDirs(root));
+    if (fallback && fallback !== model) return writeView(root, fallback);
+    return { model: "", updatedAt };
+  }
+  return { model, updatedAt };
+}
+
+async function isPropModelPath(root, rel) {
+  const folder = String(rel || "").replace(/\\/g, "/").split("/")[0];
+  if (!folder) return false;
+  const row = (await readModelDirs(root)).find((item) => item.name === folder);
+  return Boolean(row && !row.character);
+}
+
+async function writeView(root, model) {
+  const rel = String(model || "").replace(/\\/g, "/");
+  if (rel) {
+    if (await isPropModelPath(root, rel)) throw new Error("这是物品，不能当作人物");
+    const target = safeResolve(path.join(root, "models"), rel);
+    if (!target) throw new Error("非法路径");
+    const stat = await fs.stat(target).catch(() => null);
+    if (!stat?.isFile()) throw new Error("模型不存在");
+  }
+  const body = { model: rel, updatedAt: new Date().toISOString() };
+  await fs.writeFile(path.join(root, VIEW_FILE), JSON.stringify(body));
+  return body;
+}
+
+function sendPng(res, buf) {
+  res.writeHead(200, {
+    "Content-Type": "image/png",
+    "Content-Length": buf.length,
+    "Cache-Control": "no-cache",
+    "Access-Control-Allow-Origin": "*",
+  });
+  res.end(buf);
+}
+
+/**
+ * 缺缩略图的零件交给 SolidWorks 打开并生成；武器和仍没有图的零件交给前端渲染。
+ */
+async function ensureItemThumbnails(root, items) {
+  const list = Array.isArray(items) ? items : [];
+  const needRender = [];
+  const cadPaths = [];
+  const cadItems = [];
+
+  for (const raw of list) {
+    const key = String(raw?.key ?? "").trim();
+    if (!key) continue;
+    const source = raw?.source === "weapon" ? "weapon" : raw?.source === "prop" ? "prop" : "part";
+    const name = String(raw?.name ?? "").trim() || f3dPartName(key);
+    if (source === "weapon" || source === "prop") {
+      const cached = await readCachedThumb(root, thumbCacheKey("weapon", key));
+      if (!cached) needRender.push({ key, name, source });
+      continue;
+    }
+    const partPath = partPathOfKey(key);
+    if (await officialThumb(name, partPath)) continue;
+    if (await readCachedThumb(root, thumbCacheKey("part", key))) continue;
+    if (isCadPath(partPath) && !swThumbAttempted.has(partPath.toLowerCase())) {
+      swThumbAttempted.add(partPath.toLowerCase());
+      cadPaths.push(partPath);
+      cadItems.push({ key, name, source, partPath });
+      continue;
+    }
+    needRender.push({ key, name, source });
+  }
+
+  let message = "";
+  if (cadPaths.length) {
+    try {
+      const bridge = await postSwBridge(
+        {
+          action: "ensure_document_thumbnails",
+          documentPaths: cadPaths,
+          suppressUserDialogs: true,
+        },
+        600_000,
+      );
+      message = String(bridge?.message || bridge?.Message || "");
+      const ok = bridge?.success !== false && bridge?.Success !== false;
+      if (!ok && !message) message = "SolidWorks 未生成缩略图";
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    for (const item of cadItems) {
+      if (await officialThumb(item.name, item.partPath)) continue;
+      if (await readCachedThumb(root, thumbCacheKey("part", item.key))) continue;
+      needRender.push({ key: item.key, name: item.name, source: item.source });
+    }
+  }
+
+  return { ok: true, message, tried: cadPaths.length, needRender };
+}
+
+async function saveItemThumbnail(root, body) {
+  const key = String(body?.key ?? "").trim();
+  const source = body?.source === "weapon" ? "weapon" : body?.source === "prop" ? "prop" : "part";
+  const b64 = String(body?.pngBase64 ?? "").replace(/^data:image\/png;base64,/, "").trim();
+  if (!key || !b64) throw new Error("缺少 key 或 pngBase64");
+  const buf = Buffer.from(b64, "base64");
+  if (buf.length < 32 || buf.length > 2_000_000 || buf[0] !== 0x89 || buf[1] !== 0x50) {
+    throw new Error("缩略图不是有效 PNG");
+  }
+  const file = thumbCacheFile(root, thumbCacheKey(source, key));
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, buf);
+  return { ok: true };
+}
+
 /** 单个零件的量化网格（原样透传给前端解码） */
 async function feudal3dItemMesh(key) {
   const loaded = await loadF3dProject();
@@ -273,7 +556,8 @@ async function feudal3dItemMesh(key) {
  * GET /api/endfield/motions/<file>    → vmd
  */
 export async function handleEndfield(req, res) {
-  if (req.method !== "GET") return false;
+  const method = String(req.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "POST" && method !== "PUT" && method !== "OPTIONS") return false;
   const rawPath = String(req.url || "").split(/[?#]/)[0];
   let pathname;
   try {
@@ -283,7 +567,73 @@ export async function handleEndfield(req, res) {
   }
   if (!pathname.startsWith("/api/endfield/")) return false;
 
+  if (method === "OPTIONS") {
+    res.writeHead(204, CORS);
+    res.end();
+    return true;
+  }
+
   const root = await resolveEndfieldRoot();
+
+  if (pathname === "/api/endfield/view" && method === "GET") {
+    sendJson(res, 200, await readView(root));
+    return true;
+  }
+  if (pathname === "/api/endfield/view" && method === "PUT") {
+    try {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await writeView(root, body?.model));
+    } catch (error) {
+      sendJson(res, 400, { message: error instanceof Error ? error.message : String(error) });
+    }
+    return true;
+  }
+
+  if (pathname === "/api/endfield/item-thumbnail" && method === "GET") {
+    const params = new URL(req.url, "http://localhost").searchParams;
+    const weapon = (params.get("weapon") || "").trim();
+    const part = (params.get("part") || "").trim();
+    const prop = (params.get("prop") || "").trim();
+    if (!weapon && !part && !prop) {
+      sendJson(res, 400, { message: "缺少 part、weapon 或 prop" });
+      return true;
+    }
+    try {
+      const png = await resolveItemPng(root, { weapon, part, prop });
+      if (!png) {
+        sendJson(res, 404, { message: "无缩略图" });
+        return true;
+      }
+      sendPng(res, png);
+    } catch (error) {
+      sendJson(res, 500, { message: error instanceof Error ? error.message : String(error) });
+    }
+    return true;
+  }
+
+  if (pathname === "/api/endfield/item-thumbnail" && method === "POST") {
+    try {
+      sendJson(res, 200, await saveItemThumbnail(root, await readJsonBody(req)));
+    } catch (error) {
+      sendJson(res, 400, { message: error instanceof Error ? error.message : String(error) });
+    }
+    return true;
+  }
+
+  if (pathname === "/api/endfield/ensure-thumbnails" && method === "POST") {
+    try {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await ensureItemThumbnails(root, body?.items));
+    } catch (error) {
+      sendJson(res, 500, { message: error instanceof Error ? error.message : String(error) });
+    }
+    return true;
+  }
+
+  if (method !== "GET") {
+    sendJson(res, 404, { message: "未知 endfield 接口" });
+    return true;
+  }
 
   if (pathname === "/api/endfield/models") {
     sendJson(res, 200, { models: await listModels(root) });
@@ -303,7 +653,11 @@ export async function handleEndfield(req, res) {
     return true;
   }
   if (pathname === "/api/endfield/weapons") {
-    sendJson(res, 200, { weapons: await listWeapons(root) });
+    sendJson(res, 200, { weapons: await listWeapons(root), props: await listProps(root) });
+    return true;
+  }
+  if (pathname === "/api/endfield/scenes") {
+    sendJson(res, 200, { scenes: await listScenes(root) });
     return true;
   }
   if (pathname === "/api/endfield/feudal3d-items") {
@@ -328,6 +682,16 @@ export async function handleEndfield(req, res) {
 
   const motionsPrefix = "/api/endfield/motions/";
   const weaponsPrefix = "/api/endfield/weapons/";
+  const scenesPrefix = "/api/endfield/scenes/";
+  if (pathname.startsWith(scenesPrefix)) {
+    const target = safeResolve(path.join(root, "scenes"), pathname.slice(scenesPrefix.length));
+    if (!target) {
+      sendJson(res, 400, { message: "非法路径" });
+      return true;
+    }
+    await serveFile(req, res, target);
+    return true;
+  }
   if (pathname.startsWith(weaponsPrefix)) {
     const target = safeResolve(path.join(root, "weapons"), pathname.slice(weaponsPrefix.length));
     if (!target) {

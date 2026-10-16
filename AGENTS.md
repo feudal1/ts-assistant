@@ -57,6 +57,10 @@
 - 「监督代理」页（菜单 → 监控）：按钮启动、**默认不启动**，启动后每 10 分钟全屏截图交给 AI 分析「用户在干嘛」；重启 chat-proxy 后自动回到未启动。实现看 `server/supervisorAgentControl.mjs`。
 - 模型**强制 grok-4.7 @ rab**（2026-09-30 用户拍板，不要换）。
 
+## 终末地模型进办公空间
+
+- 从客户端抽出网格再放进「我的办公空间」前先读 `endfield-unpack-notes.md`。原始 `.ab` 交给 AnimeStudio CLI（`--game ArknightsEndfield`，导出 JSON），不要用 UnityPy 重写 CAB 头。模型库目录是 `C:\my_data\endfield_mods\models\<名字>\*.obj`。
+
 ## 改完验收 → 自动 git push
 
 - AI 可以自行验收（读 diff、跑能跑的检查）。功能做完且自验通过，或用户说 OK / 可用 / 验收通过 → **立刻主动 git push**，不要攒着。
