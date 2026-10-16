@@ -422,6 +422,12 @@
   padding: 10px 12px 4px;
 }
 
+.endfield-viewpanel-modes--active {
+  outline: 2px solid rgba(37, 99, 235, 0.45);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
 .endfield-viewpanel-modes button {
   flex: 1;
   padding: 5px 0;
@@ -449,6 +455,11 @@
   padding: 5px 12px;
   font-size: 12px;
   color: #4b5563;
+}
+
+.endfield-view-row--active {
+  background: #eaf1fe;
+  box-shadow: inset 3px 0 0 #2563eb;
 }
 
 .endfield-view-row input[type="range"] {

@@ -381,6 +381,7 @@ function EndfieldScene({
   tpDist,
   tpHeight,
   fpFov,
+  viewPanelOpen,
   restPose,
 }: {
   model: THREE.Object3D | null;
@@ -407,6 +408,7 @@ function EndfieldScene({
   tpDist: number;
   tpHeight: number;
   fpFov: number;
+  viewPanelOpen: boolean;
   restPose: Record<string, [number, number, number, number]> | null;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
@@ -447,7 +449,7 @@ function EndfieldScene({
           focusY={bounds ? bounds.cy * 0.9 : 1}
           headY={headY}
           onPadChange={onPadChange}
-          movementEnabled={itemMode === "normal"}
+          movementEnabled={itemMode === "normal" && !viewPanelOpen}
           restPose={restPose}
           firstPerson={firstPerson}
           tpDist={tpDist}
@@ -508,6 +510,7 @@ export default function EndfieldPage() {
   const [heldItem, setHeldItem] = useState<HeldItem | null>(null);
   const [firstPerson, setFirstPerson] = useState(false);
   const [viewPanel, setViewPanel] = useState(false);
+  const [viewIndex, setViewIndex] = useState(0);
   const [viewSettings, setViewSettings] = useState({ tpDist: 34, tpHeight: 16, fpFov: 75 });
   const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
@@ -788,8 +791,8 @@ export default function EndfieldPage() {
     setDragging(false);
   };
 
-  // ---- 手柄：RT 开物品栏 → A 拿在手上；RT+RS 开视角调节；Y/F 近距拾取；手持时 A/F 放在面前（键盘 I/V/F/Enter/Esc 兜底） ----
-  const invStateRef = useRef({ mode: "normal" as "normal" | "menu", page: 0, index: 0, held: null as HeldItem | null, placed: [] as PlacedItem[], view: false });
+  // ---- 手柄：RT 开物品栏 → A 拿在手上；RT+RS 开视角调节；Y/F 近距拾取；手持时 A/F 放在面前；B=返回（键盘 I/V/F/Enter/Esc 兜底） ----
+  const invStateRef = useRef({ mode: "normal" as "normal" | "menu", page: 0, index: 0, held: null as HeldItem | null, placed: [] as PlacedItem[], view: false, viewIndex: 0, fp: false });
   invStateRef.current = {
     mode: itemMode,
     page: menuPage,
@@ -797,6 +800,8 @@ export default function EndfieldPage() {
     held: heldItem,
     placed: placedItems,
     view: viewPanel,
+    viewIndex,
+    fp: firstPerson,
   };
   const menuPages = Math.max(1, Math.ceil(f3dItems.length / INV_PER_PAGE));
   const f3dItemsRef = useRef<Feudal3dItem[]>([]);
@@ -843,10 +848,15 @@ export default function EndfieldPage() {
     window.addEventListener("keydown", onKeyDown);
 
     let raf = 0;
+    let last = performance.now();
     let lastDir = ""; // 菜单摇杆导航的上一次方向（边沿触发）
+    let lastViewDir = ""; // 视角面板摇杆导航的上一次方向
+    let viewRepeat = 0; // 视角面板滑杆按住连调的计时
     const prev = { rt: false, rs: false, a: false, b: false, y: false, lb: false, rb: false };
     const loop = () => {
       raf = requestAnimationFrame(loop);
+      const dt = Math.min((performance.now() - last) / 1000, 0.05);
+      last = performance.now();
       const pad = sampleEndfieldPad();
       const edge = (key: "rt" | "rs" | "a" | "b" | "y" | "lb" | "rb") => {
         const v = pad[key];
@@ -870,10 +880,17 @@ export default function EndfieldPage() {
       (window as unknown as Record<string, unknown>).__endfieldPad = { ...pad, placed: st.placed.length };
       (window as unknown as Record<string, unknown>).__endfieldViewPanel = st.view;
 
+      // 摇杆四向判方向（幅度阈值后取主轴），菜单/视角面板共用
+      const stickDir = () => {
+        if (Math.hypot(pad.ax, pad.ay) <= 0.55) return "";
+        return Math.abs(pad.ax) > Math.abs(pad.ay) ? (pad.ax > 0 ? "R" : "L") : pad.ay > 0 ? "D" : "U";
+      };
+
       // RT+RS（同按）或键盘 V：开关视角调节面板
       if ((edge("rs") && pad.rt) || vNow) {
         const next = !st.view;
         setViewPanel(next);
+        setViewIndex(0);
         if (next && st.mode !== "normal") setItemMode("normal");
       } else if (st.view && escNow) {
         setViewPanel(false);
@@ -887,6 +904,46 @@ export default function EndfieldPage() {
           setMenuIndex(0);
           setViewPanel(false);
         }
+      }
+
+      // 视角面板：上下选行，左右调数值（按住连调），A 切人称，B/Esc 关闭
+      if (st.view) {
+        // 行序：0 人称模式 / 1 距离 / 2 高度 / 3 视野；min/max 与 JSX 滑杆一致
+        const adjust = (index: number, delta: number) => {
+          if (index === 0) {
+            setFirstPerson((v) => !v);
+            return;
+          }
+          const range: Array<{ key: "tpDist" | "tpHeight" | "fpFov"; min: number; max: number }> = [
+            { key: "tpDist", min: 12, max: 80 },
+            { key: "tpHeight", min: 2, max: 40 },
+            { key: "fpFov", min: 50, max: 100 },
+          ];
+          const r = range[index - 1];
+          if (!r) return;
+          setViewSettings((s) => ({ ...s, [r.key]: Math.min(r.max, Math.max(r.min, s[r.key] + delta)) }));
+        };
+        const dir = stickDir();
+        if (dir && dir !== lastViewDir) {
+          if (dir === "U" || dir === "D") {
+            setViewIndex((i) => Math.min(3, Math.max(0, i + (dir === "D" ? 1 : -1))));
+          } else {
+            adjust(st.viewIndex, dir === "R" ? 1 : -1);
+          }
+          viewRepeat = 0;
+        } else if (dir && (dir === "L" || dir === "R")) {
+          viewRepeat += dt;
+          if (viewRepeat > 0.15) {
+            viewRepeat = 0;
+            adjust(st.viewIndex, dir === "R" ? 1 : -1);
+          }
+        } else {
+          viewRepeat = 0;
+        }
+        lastViewDir = dir;
+        if (edge("a")) adjust(0, 1);
+        if (edge("b")) setViewPanel(false);
+        return;
       }
 
       if (st.mode === "normal") {
@@ -909,16 +966,18 @@ export default function EndfieldPage() {
             setStatus({ kind: "ready", fileName: best.name, message: `手持：${best.name}（A/F 放下）` });
           }
         }
+        // B=返回（键盘 Esc）：第一人称退回第三人称
+        if ((edge("b") || escNow) && st.fp) {
+          setFirstPerson(false);
+          setStatus({ kind: "idle", message: "已切回第三人称" });
+        }
         return;
       }
 
       if (st.mode === "menu") {
         const pageItems = f3dItemsRef.current.slice(st.page * INV_PER_PAGE, st.page * INV_PER_PAGE + INV_PER_PAGE);
         // 摇杆四向导航（方向变化才移动一次）
-        let dir = "";
-        if (Math.hypot(pad.ax, pad.ay) > 0.55) {
-          dir = Math.abs(pad.ax) > Math.abs(pad.ay) ? (pad.ax > 0 ? "R" : "L") : pad.ay > 0 ? "D" : "U";
-        }
+        const dir = stickDir();
         if (dir && dir !== lastDir) {
           setMenuIndex((i) => {
             const col = i % 4;
@@ -1124,7 +1183,8 @@ export default function EndfieldPage() {
         </p>
         <p className="endfield-hint">
           手柄：左摇杆移动（自动播跑步动作，停步回站立）· 右摇杆转视角 · RT 开物品栏（键盘 I）· RT+RS 或 V 开视角调节（第一人称/远近/视野）·
-          靠近物品按 Y 拿在手上（键盘 F）· 手持时按 A/F 放在面前。新 PMX 整包放进 {MODELS_DIR_HINT}\&lt;名字&gt;\ 即出现在模型库。左键旋转 · 中/右键平移 · 滚轮缩放。
+          B 返回：关面板、退第一人称（键盘 Esc）· 靠近物品按 Y 拿在手上（键盘 F）· 手持时按 A/F 放在面前。
+          新 PMX 整包放进 {MODELS_DIR_HINT}\&lt;名字&gt;\ 即出现在模型库。左键旋转 · 中/右键平移 · 滚轮缩放。
         </p>
       </div>
 
@@ -1175,6 +1235,7 @@ export default function EndfieldPage() {
             tpDist={viewSettings.tpDist}
             tpHeight={viewSettings.tpHeight}
             fpFov={viewSettings.fpFov}
+            viewPanelOpen={viewPanel}
             restPose={restPose}
           />
         </Canvas>
@@ -1231,7 +1292,7 @@ export default function EndfieldPage() {
                 ×
               </button>
             </div>
-            <div className="endfield-viewpanel-modes">
+            <div className={viewIndex === 0 ? "endfield-viewpanel-modes endfield-viewpanel-modes--active" : "endfield-viewpanel-modes"}>
               <button
                 type="button"
                 className={firstPerson ? "" : "endfield-viewmode--on"}
@@ -1247,7 +1308,7 @@ export default function EndfieldPage() {
                 第一人称
               </button>
             </div>
-            <label className="endfield-view-row">
+            <label className={viewIndex === 1 ? "endfield-view-row endfield-view-row--active" : "endfield-view-row"}>
               <span>镜头距离</span>
               <input
                 type="range"
@@ -1260,7 +1321,7 @@ export default function EndfieldPage() {
               />
               <em>{viewSettings.tpDist}</em>
             </label>
-            <label className="endfield-view-row">
+            <label className={viewIndex === 2 ? "endfield-view-row endfield-view-row--active" : "endfield-view-row"}>
               <span>镜头高度</span>
               <input
                 type="range"
@@ -1273,7 +1334,7 @@ export default function EndfieldPage() {
               />
               <em>{viewSettings.tpHeight}</em>
             </label>
-            <label className="endfield-view-row">
+            <label className={viewIndex === 3 ? "endfield-view-row endfield-view-row--active" : "endfield-view-row"}>
               <span>第一人称视野</span>
               <input
                 type="range"
@@ -1286,7 +1347,7 @@ export default function EndfieldPage() {
               />
               <em>{viewSettings.fpFov}</em>
             </label>
-            <p className="endfield-viewpanel-hint">RT+RS / V / Esc 关闭</p>
+            <p className="endfield-viewpanel-hint">摇杆上下选行 · 左右调值（按住连调）· A 切人称 · B 返回</p>
           </div>
         ) : null}
         {selectedPlaced ? (
