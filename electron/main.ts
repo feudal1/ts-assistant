@@ -54,6 +54,7 @@ type ExcelReadWorkbook = {
 };
 import { parseTencentDaily, tencentDailyUrl, tencentSymbol } from "../src/stock/quote";
 import { fetchPickFiltersDirect } from "../src/stock/pickFilters";
+import { fetchBigMoneyDirect } from "../src/stock/bigMoney";
 import { ROOT_TAB_LABELS, isRootTab, type RootTab } from "../src/rootTabs";
 import { SHELL_COMMAND_ROWS } from "../src/shellCommandRegistry";
 import type { PaAgentStatus, ShellRunResult } from "../src/electronApiTypes";
@@ -5605,6 +5606,28 @@ ipcMain.handle("stock:fetch-daily", async (_e, rawCode: unknown, rawName: unknow
       name,
       klines: [],
       error: err instanceof Error ? err.message : "行情加载失败",
+    };
+  }
+});
+
+ipcMain.handle("stock:fetch-big-money", async (_e, rawCode: unknown) => {
+  const code = String(rawCode ?? "").trim();
+  try {
+    return await fetchBigMoneyDirect(code);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "大资金动向加载失败";
+    return {
+      code,
+      lhb: [],
+      blockTrades: [],
+      flows: [],
+      lhbNet60d: 0,
+      blockAmt60d: 0,
+      blockPremiumAmt60d: 0,
+      mainToday: null,
+      bigBuySignal: false,
+      summary: msg,
+      error: msg,
     };
   }
 });

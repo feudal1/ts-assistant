@@ -9,6 +9,12 @@ import {
   fetchPickFiltersInBrowser,
   type PickFilterResult,
 } from "./pickFilters";
+import {
+  daysAgo as bigMoneyDaysAgo,
+  fetchBigMoneyInBrowser,
+  fmtAmt,
+  type BigMoneyResult,
+} from "./bigMoney";
 import { getElectronApi } from "../electronApi";
 import { fetchStockDailyInBrowser } from "./quote";
 import KLineChart from "./KLineChart";
@@ -40,6 +46,9 @@ export default function StockPage() {
   const [pickFilter, setPickFilter] = useState<PickFilterResult | null>(null);
   const [pickLoading, setPickLoading] = useState(false);
   const [pickError, setPickError] = useState("");
+  const [bigMoney, setBigMoney] = useState<BigMoneyResult | null>(null);
+  const [bigMoneyLoading, setBigMoneyLoading] = useState(false);
+  const [bigMoneyError, setBigMoneyError] = useState("");
   useEffect(() => {
     if (selectedCode === paperLedger.code && daily.length > 0) {
       const last = daily[daily.length - 1];
@@ -133,6 +142,33 @@ export default function StockPage() {
     };
   }, [selectedCode]);
   useEffect(() => {
+    const code = selectedCode;
+    if (!code) {
+      setBigMoney(null);
+      setBigMoneyError("");
+      setBigMoneyLoading(false);
+      return;
+    }
+    const load = getElectronApi()?.fetchStockBigMoney ?? fetchBigMoneyInBrowser;
+    let cancelled = false;
+    setBigMoneyLoading(true);
+    setBigMoneyError("");
+    load(code).then((result) => {
+      if (cancelled) return;
+      setBigMoney(result);
+      setBigMoneyError(result.error ?? "");
+    }).catch((err: unknown) => {
+      if (cancelled) return;
+      setBigMoney(null);
+      setBigMoneyError(err instanceof Error ? err.message : "大资金动向加载失败");
+    }).finally(() => {
+      if (!cancelled) setBigMoneyLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCode]);
+  useEffect(() => {
     if (!holdingOpen) return;
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") setHoldingOpen(false);
@@ -202,6 +238,14 @@ export default function StockPage() {
     return [{ ...h, name: stock.name, price, profit, percent: (price - h.cost) / h.cost * 100 }];
   });
   const totalProfit = holdingRows.reduce((sum, row) => sum + row.profit, 0);
+
+  function daysAgoLabel(date: string): string {
+    const d = bigMoneyDaysAgo(date);
+    if (!Number.isFinite(d) || d < 0) return "";
+    if (d === 0) return "（今天）";
+    if (d === 1) return "（昨天）";
+    return `（${d}天前）`;
+  }
 
   function cancelAdd() {
     setAdding(false);
@@ -626,6 +670,106 @@ export default function StockPage() {
           <p className="stock-pick-empty">暂无筛选数据。</p>
         )}
       </section>
+      <section className="stock-bigmoney" aria-label="大资金动向">
+        <div className="stock-bigmoney-head">
+          <h3>大资金动向</h3>
+          <span className="stock-bigmoney-note">最近有没有大客户大手笔买入：龙虎榜 / 大宗交易 / 主力资金（东方财富）</span>
+        </div>
+        {!selectedCode ? (
+          <p className="stock-bigmoney-empty">添加股票后显示大资金动向。</p>
+        ) : bigMoneyLoading && !bigMoney ? (
+          <p className="stock-bigmoney-empty">正在加载龙虎榜、大宗交易与主力资金…</p>
+        ) : bigMoneyError && !bigMoney ? (
+          <p className="stock-bigmoney-empty stock-status-error">{bigMoneyError}</p>
+        ) : bigMoney ? (
+          <>
+            <div className="stock-bigmoney-stats">
+              <div className="summary-item">
+                <span className="label">大手笔买入</span>
+                <span className={`value ${bigMoney.bigBuySignal ? "up" : "down"}`}>
+                  {bigMoney.bigBuySignal ? "有迹象" : "未见到"}
+                </span>
+              </div>
+              <div className="summary-item">
+                <span className="label">当日主力净流入</span>
+                <span className={`value ${(bigMoney.mainToday ?? 0) >= 0 ? "up" : "down"}`}>
+                  {fmtAmt(bigMoney.mainToday)}
+                </span>
+              </div>
+              <div className="summary-item">
+                <span className="label">近60日龙虎榜净买</span>
+                <span className={`value ${bigMoney.lhbNet60d > 0 ? "up" : bigMoney.lhbNet60d < 0 ? "down" : ""}`}>
+                  {bigMoney.lhbNet60d === 0 ? "无上榜" : fmtAmt(bigMoney.lhbNet60d)}
+                </span>
+              </div>
+              <div className="summary-item">
+                <span className="label">近60日大宗交易</span>
+                <span className={`value ${bigMoney.blockPremiumAmt60d > 0 ? "up" : ""}`}>
+                  {bigMoney.blockAmt60d === 0
+                    ? "无成交"
+                    : `${fmtAmt(bigMoney.blockAmt60d)}${bigMoney.blockPremiumAmt60d > 0 ? `（溢价${fmtAmt(bigMoney.blockPremiumAmt60d)}）` : "（全折价）"}`}
+                </span>
+              </div>
+            </div>
+            {bigMoneyError ? <p className="stock-bigmoney-warn">{bigMoneyError}</p> : null}
+            <p className="stock-bigmoney-detail">{bigMoney.summary}</p>
+            {bigMoney.lhb.length > 0 || bigMoney.blockTrades.length > 0 || bigMoney.flows.length > 0 ? (
+              <ul className="stock-bigmoney-list">
+                {bigMoney.lhb.slice(0, 3).map((r) => (
+                  <li key={`lhb-${r.tradeDate}`} className="stock-bigmoney-item">
+                    <span className="stock-bigmoney-tag lhb">榜</span>
+                    <span className="date">{r.tradeDate}{daysAgoLabel(r.tradeDate)}</span>
+                    <span className={`amt ${(r.netAmt ?? 0) >= 0 ? "up" : "down"}`}>
+                      净买{fmtAmt(r.netAmt)}
+                    </span>
+                    <span className="sub">当日{(r.changeRate ?? 0) >= 0 ? "+" : ""}{r.changeRate?.toFixed(2) ?? "—"}%</span>
+                    {r.explain ? <span className="explain">{r.explain}</span> : null}
+                    {r.reason ? <span className="sub">{r.reason}</span> : null}
+                    {r.d5Chg !== null ? (
+                      <span className={`sub ${(r.d5Chg) >= 0 ? "up" : "down"}`}>
+                        后5日{(r.d5Chg) >= 0 ? "+" : ""}{r.d5Chg.toFixed(2)}%
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+                {bigMoney.blockTrades.slice(0, 3).map((r) => (
+                  <li key={`dzjy-${r.tradeDate}-${r.dealAmt ?? 0}`} className="stock-bigmoney-item">
+                    <span className="stock-bigmoney-tag dzjy">宗</span>
+                    <span className="date">{r.tradeDate}{daysAgoLabel(r.tradeDate)}</span>
+                    <span className="amt">{fmtAmt(r.dealAmt)}</span>
+                    {r.dealPrice !== null ? (
+                      <span className={`sub ${(r.premiumRatio ?? 0) >= 0 ? "up" : "down"}`}>
+                        @{r.dealPrice.toFixed(2)}（{(r.premiumRatio ?? 0) >= 0 ? "溢价" : "折价"}
+                        {Math.abs((r.premiumRatio ?? 0) * 100).toFixed(2)}%）
+                      </span>
+                    ) : null}
+                    <span className="party" title={`${r.buyerName} ← ${r.sellerName}`}>
+                      买：{r.buyerName || "—"}
+                    </span>
+                    <span className="party" title={r.sellerName}>卖：{r.sellerName || "—"}</span>
+                  </li>
+                ))}
+                {bigMoney.flows.slice(-5).reverse().map((f) => (
+                  <li key={`flow-${f.date}`} className="stock-bigmoney-item">
+                    <span className="stock-bigmoney-tag flow">资</span>
+                    <span className="date">{f.date}</span>
+                    <span className={`amt ${f.mainIn >= 0 ? "up" : "down"}`}>主力{fmtAmt(f.mainIn)}</span>
+                    <span className={`sub ${f.hugeIn >= 0 ? "up" : "down"}`}>超大单{fmtAmt(f.hugeIn)}</span>
+                    <span className={`sub ${f.bigIn >= 0 ? "up" : "down"}`}>大单{fmtAmt(f.bigIn)}</span>
+                    {f.changeRate !== null ? (
+                      <span className={`sub ${f.changeRate >= 0 ? "up" : "down"}`}>
+                        当日{f.changeRate >= 0 ? "+" : ""}{f.changeRate.toFixed(2)}%
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </>
+        ) : (
+          <p className="stock-bigmoney-empty">暂无大资金数据。</p>
+        )}
+      </section>
       <section className="stock-paper" aria-label="AI模拟盘 000157">
         <div className="stock-paper-head">
           <h3>AI模拟盘 · {paperLedger.code}</h3>
@@ -687,6 +831,9 @@ export default function StockPage() {
         </p>
         <p>
           挑股：最新年报与最新季报净利润&gt;0（或 EPS&gt;0）且至少一家大银行在近期流通股东披露中增持；缺数据则不通过
+        </p>
+        <p>
+          大资金：近60天龙虎榜净买&gt;0、大宗平价/溢价成交、当日主力净流入&gt;0，任一命中即「有大手笔买入迹象」
         </p>
       </footer>
     </div>

@@ -347,6 +347,7 @@ const api: ElectronApi = {
   },
   fetchStockDaily: (code, name) => ipcRenderer.invoke("stock:fetch-daily", code, name),
   fetchStockPickFilters: (code) => ipcRenderer.invoke("stock:fetch-pick-filters", code),
+  fetchStockBigMoney: (code) => ipcRenderer.invoke("stock:fetch-big-money", code),
 };
 
 contextBridge.exposeInMainWorld("electronAPI", api);

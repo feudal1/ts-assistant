@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import dns from "node:dns";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,10 @@ import react from "@vitejs/plugin-react";
 import electron from "vite-plugin-electron/simple";
 import { lazystonesProxyPlugin } from "./vite-lazystones-proxy";
 import { feudal3dPracticePlugin } from "./vite-feudal3d-practice";
+
+// 东方财富 push2his 等域名的 IPv6 端点会掐断 Node 出站连接（curl 正常），
+// 进程级 IPv4 优先，避免 dev 代理偶发 socket hang up。
+dns.setDefaultResultOrder("ipv4first");
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
@@ -298,6 +303,27 @@ function buildApiProxy() {
       changeOrigin: true,
       rewrite: (path: string) =>
         path.replace(/^\/api\/stock-holders/, "/PC_HSF10/ShareholderResearch/PageAjax"),
+    },
+    /** 东方财富数据中心·龙虎榜（大资金动向） */
+    "/api/stock-lhb": {
+      target: "https://datacenter-web.eastmoney.com",
+      changeOrigin: true,
+      headers: { Referer: "https://data.eastmoney.com/" },
+      rewrite: (path: string) => path.replace(/^\/api\/stock-lhb/, "/api/data/v1/get"),
+    },
+    /** 东方财富数据中心·大宗交易（大资金动向） */
+    "/api/stock-dzjy": {
+      target: "https://datacenter-web.eastmoney.com",
+      changeOrigin: true,
+      headers: { Referer: "https://data.eastmoney.com/" },
+      rewrite: (path: string) => path.replace(/^\/api\/stock-dzjy/, "/api/data/v1/get"),
+    },
+    /** 东方财富数据中心·当日资金流快照（大资金动向；push2his 历史接口掐 Node 连接，用快照表） */
+    "/api/stock-fflow": {
+      target: "https://datacenter-web.eastmoney.com",
+      changeOrigin: true,
+      headers: { Referer: "https://data.eastmoney.com/" },
+      rewrite: (path: string) => path.replace(/^\/api\/stock-fflow/, "/api/data/v1/get"),
     },
     "/api/sw-plugin-log": {
       target: "http://127.0.0.1:8789",

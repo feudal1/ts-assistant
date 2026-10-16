@@ -542,3 +542,122 @@
   flex: 1;
   min-width: 12em;
 }
+
+/* 大资金动向 */
+.stock-bigmoney {
+  background: #252525;
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.stock-bigmoney-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 14px;
+  margin-bottom: 8px;
+}
+.stock-bigmoney-head h3 {
+  margin: 0;
+  font-size: 13px;
+  color: #fff;
+  font-weight: 600;
+}
+.stock-bigmoney-note {
+  font-size: 11px;
+  color: #888;
+}
+.stock-bigmoney-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 8px 10px;
+  background: #1e1e1e;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  margin-bottom: 8px;
+}
+.stock-bigmoney-empty {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #888;
+}
+.stock-bigmoney-warn {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: #ef9a9a;
+}
+.stock-bigmoney-detail {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: #999;
+  line-height: 1.45;
+}
+.stock-bigmoney-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.stock-bigmoney-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  font-size: 12px;
+  color: #ccc;
+}
+.stock-bigmoney-item:hover {
+  background: #1e1e1e;
+}
+.stock-bigmoney-tag {
+  flex: none;
+  min-width: 1.6em;
+  text-align: center;
+  font-size: 11px;
+  border-radius: 3px;
+  padding: 1px 4px;
+  color: #252525;
+  font-weight: 600;
+}
+.stock-bigmoney-tag.lhb {
+  background: #f0b455;
+}
+.stock-bigmoney-tag.dzjy {
+  background: #9ecbff;
+}
+.stock-bigmoney-tag.flow {
+  background: #a5d6a7;
+}
+.stock-bigmoney-item .date {
+  color: #9ecbff;
+  font-variant-numeric: tabular-nums;
+  min-width: 9.5em;
+}
+.stock-bigmoney-item .amt {
+  color: #ddd;
+  font-variant-numeric: tabular-nums;
+  min-width: 7em;
+}
+.stock-bigmoney-item .sub {
+  color: #888;
+  font-size: 11px;
+}
+.stock-bigmoney-item .explain {
+  color: #f0b455;
+  font-size: 11px;
+}
+.stock-bigmoney-item .party {
+  color: #888;
+  font-size: 11px;
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
