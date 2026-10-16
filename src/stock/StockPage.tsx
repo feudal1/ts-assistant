@@ -691,9 +691,15 @@ export default function StockPage() {
                 </span>
               </div>
               <div className="summary-item">
-                <span className="label">当日主力净流入</span>
-                <span className={`value ${(bigMoney.mainToday ?? 0) >= 0 ? "up" : "down"}`}>
-                  {fmtAmt(bigMoney.mainToday)}
+                <span className="label">近5日主力净流入</span>
+                <span className={`value ${(bigMoney.mainIn5d ?? 0) >= 0 ? "up" : "down"}`}>
+                  {fmtAmt(bigMoney.mainIn5d)}
+                </span>
+              </div>
+              <div className="summary-item">
+                <span className="label">近20日主力净流入</span>
+                <span className={`value ${(bigMoney.mainIn20d ?? 0) >= 0 ? "up" : "down"}`}>
+                  {fmtAmt(bigMoney.mainIn20d)}
                 </span>
               </div>
               <div className="summary-item">
@@ -833,7 +839,7 @@ export default function StockPage() {
           挑股：最新年报与最新季报净利润&gt;0（或 EPS&gt;0）且至少一家大银行在近期流通股东披露中增持；缺数据则不通过
         </p>
         <p>
-          大资金：近60天龙虎榜净买&gt;0、大宗平价/溢价成交、当日主力净流入&gt;0，任一命中即「有大手笔买入迹象」
+          大资金：近60天龙虎榜净买&gt;0、大宗平价/溢价成交、近20日主力净流入&gt;0（新浪口径），任一命中即「有大手笔买入迹象」
         </p>
       </footer>
     </div>

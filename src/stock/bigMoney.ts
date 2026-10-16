@@ -1,16 +1,16 @@
 /**
  * 大资金动向：选股时查最近有没有「大客户大手笔买入」。
- * 数据来源：东方财富 datacenter（免费公开接口，无需 key）：
- *  - 龙虎榜 RPT_DAILYBILLBOARD_DETAILSNEW（机构/游资席位上榜，EXPLAIN 形如「1家机构买入，成功率52%」）
- *  - 大宗交易 RPT_DATA_BLOCKTRADE（买卖营业部、溢价率、成交额）
- *  - 当日资金流快照 RPT_DMSK_TS_STOCKNEW（主力净流入 = 大单 + 超大单；
- *    push2his 的历史日线接口只认真服务 IPv6 + 类 curl 客户端，掐断 Node 出站连接，故只用当日快照）
+ * 数据来源（免费公开接口，无需 key）：
+ *  - 东方财富 datacenter：龙虎榜 RPT_DAILYBILLBOARD_DETAILSNEW（机构/游资席位上榜，
+ *    EXPLAIN 形如「1家机构买入，成功率52%」）、大宗交易 RPT_DATA_BLOCKTRADE（买卖营业部、溢价率）
+ *  - 新浪财经：历史每日资金流 MoneyFlow.ssl_qsfx_lscjfb（r0 超大单 / r1 大单，主力净额 = r0_net + r1_net）。
+ *    东财 push2his 历史资金流只认真服务 IPv6 + 类 curl 客户端、掐断一切 Node 出站连接，故用新浪。
  *
  * 「有大手笔买入」判定（近 60 天窗口，任意一条即算）：
  *  1) 龙虎榜上榜且当日净买额 > 0；
  *  2) 大宗交易平价/溢价成交（折价接盘多为股东减持，不算看多信号）；
- *  3) 当日主力资金净流入 > 0。
- * 明细全部返回供 UI 展示，数字透明、结论只做提示。
+ *  3) 近 20 日主力资金净流入 > 0（窗口放宽到 4 周，捕捉「9/30 那种一周前的大流入」）。
+ * 明细全部返回供 UI 展示，数字透明、结论只做提示。注意主力分档口径新浪与东财不同，看方向即可。
  */
 
 export const BIG_MONEY_WINDOW_DAYS = 60;
@@ -44,7 +44,7 @@ export interface BlockTradeRow {
   sellerName: string;
 }
 
-/** 当日资金流快照（最多一条；主力净流入 = 大单 + 超大单） */
+/** 按日主力资金流（主力净额 = 超大单 + 大单，新浪口径） */
 export interface FundFlowDay {
   date: string;
   mainIn: number;
@@ -58,14 +58,15 @@ export interface BigMoneyResult {
   code: string;
   lhb: LhbRow[];
   blockTrades: BlockTradeRow[];
+  /** 最近 30 天按日资金流（升序） */
   flows: FundFlowDay[];
   /** 近 60 天龙虎榜净买额合计（元）；无上榜记录为 0 */
   lhbNet60d: number;
   /** 近 60 天大宗成交额合计；其中平价/溢价部分单独算 */
   blockAmt60d: number;
   blockPremiumAmt60d: number;
-  /** 当日主力净流入（元）；无快照为 null */
-  mainToday: number | null;
+  mainIn5d: number | null;
+  mainIn20d: number | null;
   bigBuySignal: boolean;
   summary: string;
   error?: string;
@@ -119,11 +120,18 @@ export function blockTradeUrl(code: string, viaProxy: boolean): string {
   return `https://datacenter-web.eastmoney.com/api/data/v1/get?${q}`;
 }
 
-/** 当日资金流快照（RPT_DMSK_TS_STOCKNEW 每股只保留最新一天） */
+/** 新浪股票代码带市场前缀：sz / sh / bj */
+export function sinaDaima(code: string): string {
+  if (code.startsWith("6") || code.startsWith("9")) return `sh${code}`;
+  if (code.startsWith("4") || code.startsWith("8")) return `bj${code}`;
+  return `sz${code}`;
+}
+
+/** 历史每日资金流（新浪，近 30 个交易日，降序返回） */
 export function fundFlowUrl(code: string, viaProxy: boolean): string {
-  const q = datacenterQuery("RPT_DMSK_TS_STOCKNEW", `(SECURITY_CODE="${code}")`, 1);
+  const q = `page=1&num=30&sort=opendate&asc=0&daima=${encodeURIComponent(sinaDaima(code))}`;
   if (viaProxy) return `/api/stock-fflow?${q}`;
-  return `https://datacenter-web.eastmoney.com/api/data/v1/get?${q}`;
+  return `https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb?${q}`;
 }
 
 function ymd(raw: unknown): string {
@@ -200,30 +208,35 @@ export function parseBlockTradeRows(body: unknown): BlockTradeRow[] {
 }
 
 /**
- * 解析当日资金流快照。字段：PRIME_INFLOW 主力净额、
- * SUPERDEAL_INFLOW/OUTFLOW 超大单、BIGDEAL_INFLOW/OUTFLOW 大单（净额 = 流入 - 流出）。
+ * 解析新浪历史资金流：r0_net 超大单净额、r1_net 大单净额（元），
+ * 主力净额 = r0_net + r1_net。接口按日期降序，这里翻成升序返回。
  */
-export function parseFundFlowSnapshot(body: unknown): FundFlowDay[] {
-  const payload = body as DatacenterPayload;
-  const rows = Array.isArray(payload?.result?.data) ? payload.result.data : [];
-  return rows
-    .map((r) => {
-      const superIn = num(r.SUPERDEAL_INFLOW);
-      const superOut = num(r.SUPERDEAL_OUTFLOW);
-      const bigIn = num(r.BIGDEAL_INFLOW);
-      const bigOut = num(r.BIGDEAL_OUTFLOW);
-      const huge = superIn !== null && superOut !== null ? superIn - superOut : null;
-      const big = bigIn !== null && bigOut !== null ? bigIn - bigOut : null;
-      return {
-        date: ymd(r.TRADE_DATE),
-        mainIn: num(r.PRIME_INFLOW) ?? (huge !== null && big !== null ? huge + big : null),
-        bigIn: big ?? 0,
-        hugeIn: huge ?? 0,
-        close: num(r.CLOSE_PRICE),
-        changeRate: num(r.CHANGE_RATE),
-      };
-    })
-    .filter((f): f is FundFlowDay => f.date !== "" && f.mainIn !== null);
+export function parseFundFlowHistory(body: unknown): FundFlowDay[] {
+  const rows = Array.isArray(body) ? (body as Array<Record<string, unknown>>) : [];
+  const out: FundFlowDay[] = [];
+  for (const r of rows) {
+    const date = String(r.opendate ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const huge = num(r.r0_net);
+    const big = num(r.r1_net);
+    if (huge === null || big === null) continue;
+    const ratio = num(r.changeratio);
+    out.push({
+      date,
+      mainIn: huge + big,
+      bigIn: big,
+      hugeIn: huge,
+      close: num(r.trade),
+      changeRate: ratio !== null ? ratio * 100 : null,
+    });
+  }
+  return out.reverse();
+}
+
+/** 取 flows（升序）末尾 N 天主力净流入合计；无数据为 null */
+export function sumMainIn(flows: FundFlowDay[], lastN: number): number | null {
+  if (flows.length === 0) return null;
+  return flows.slice(-lastN).reduce((sum, f) => sum + f.mainIn, 0);
 }
 
 /** 汇总判定：近 60 天有没有大客户大手笔买入 */
@@ -235,11 +248,12 @@ export function evaluateBigMoney(code: string, lhb: LhbRow[], trades: BlockTrade
   const blockPremiumAmt60d = tradesRecent
     .filter((r) => (r.premiumRatio ?? -1) >= 0)
     .reduce((sum, r) => sum + (r.dealAmt ?? 0), 0);
-  const mainToday = flows.length > 0 ? flows[flows.length - 1].mainIn : null;
+  const mainIn5d = sumMainIn(flows, 5);
+  const mainIn20d = sumMainIn(flows, 20);
 
   const lhbHit = lhbNet60d > 0;
   const blockHit = blockPremiumAmt60d > 0;
-  const flowHit = (mainToday ?? 0) > 0;
+  const flowHit = (mainIn20d ?? 0) > 0;
   const bigBuySignal = lhbHit || blockHit || flowHit;
 
   const bits: string[] = [];
@@ -255,9 +269,9 @@ export function evaluateBigMoney(code: string, lhb: LhbRow[], trades: BlockTrade
   } else {
     bits.push(`近${BIG_MONEY_WINDOW_DAYS}天无大宗交易${trades.length ? `（最近一次 ${trades[0].tradeDate}）` : ""}`);
   }
-  bits.push(mainToday !== null ? `当日主力净流入${fmtAmt(mainToday)}` : "当日资金流快照缺失");
+  bits.push(`近5日主力净流入${fmtAmt(mainIn5d)}、近20日${fmtAmt(mainIn20d)}（新浪口径）`);
 
-  const why = [lhbHit ? "龙虎榜净买" : "", blockHit ? "大宗溢价成交" : "", flowHit ? "当日主力净流入" : ""].filter(Boolean);
+  const why = [lhbHit ? "龙虎榜净买" : "", blockHit ? "大宗溢价成交" : "", flowHit ? "近20日主力净流入" : ""].filter(Boolean);
   return {
     code,
     lhb,
@@ -266,7 +280,8 @@ export function evaluateBigMoney(code: string, lhb: LhbRow[], trades: BlockTrade
     lhbNet60d,
     blockAmt60d,
     blockPremiumAmt60d,
-    mainToday,
+    mainIn5d,
+    mainIn20d,
     bigBuySignal,
     summary: bigBuySignal
       ? `有大客户大手笔买入迹象：${why.join("、")}`
@@ -279,8 +294,13 @@ const FETCH_HEADERS: Record<string, string> = {
   Referer: "https://data.eastmoney.com/",
 };
 
-async function fetchJson(url: string): Promise<unknown> {
-  const resp = await fetch(url, { headers: FETCH_HEADERS });
+const SINA_FETCH_HEADERS: Record<string, string> = {
+  "User-Agent": "Mozilla/5.0",
+  Referer: "https://finance.sina.com.cn/",
+};
+
+async function fetchJson(url: string, headers: Record<string, string> = FETCH_HEADERS): Promise<unknown> {
+  const resp = await fetch(url, { headers });
   if (!resp.ok) throw new Error(`接口返回 ${resp.status}`);
   return resp.json();
 }
@@ -301,11 +321,11 @@ async function fetchBigMoney(code: string, viaProxy: boolean): Promise<BigMoneyR
   const [lhbBody, tradeBody, flowBody] = await Promise.all([
     fetchJson(lhbUrl(trimmed, viaProxy)).catch(() => null),
     fetchJson(blockTradeUrl(trimmed, viaProxy)).catch(() => null),
-    fetchJson(fundFlowUrl(trimmed, viaProxy)).catch(() => null),
+    fetchJson(fundFlowUrl(trimmed, viaProxy), SINA_FETCH_HEADERS).catch(() => null),
   ]);
   const lhb = lhbBody ? parseLhbRows(lhbBody) : [];
   const trades = tradeBody ? parseBlockTradeRows(tradeBody) : [];
-  const flows = flowBody ? parseFundFlowSnapshot(flowBody) : [];
+  const flows = flowBody ? parseFundFlowHistory(flowBody) : [];
   const result = evaluateBigMoney(trimmed, lhb, trades, flows);
   if (!lhbBody || !tradeBody || !flowBody) {
     const failed: string[] = [];

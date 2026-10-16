@@ -318,12 +318,16 @@ function buildApiProxy() {
       headers: { Referer: "https://data.eastmoney.com/" },
       rewrite: (path: string) => path.replace(/^\/api\/stock-dzjy/, "/api/data/v1/get"),
     },
-    /** 东方财富数据中心·当日资金流快照（大资金动向；push2his 历史接口掐 Node 连接，用快照表） */
+    /** 新浪·个股历史每日资金流（大资金动向；东财 push2his 掐 Node 连接，新浪可用） */
     "/api/stock-fflow": {
-      target: "https://datacenter-web.eastmoney.com",
+      target: "https://vip.stock.finance.sina.com.cn",
       changeOrigin: true,
-      headers: { Referer: "https://data.eastmoney.com/" },
-      rewrite: (path: string) => path.replace(/^\/api\/stock-fflow/, "/api/data/v1/get"),
+      headers: { Referer: "https://finance.sina.com.cn/" },
+      rewrite: (path: string) =>
+        path.replace(
+          /^\/api\/stock-fflow/,
+          "/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb",
+        ),
     },
     "/api/sw-plugin-log": {
       target: "http://127.0.0.1:8789",
