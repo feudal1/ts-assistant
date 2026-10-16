@@ -470,11 +470,9 @@ export default function EndfieldPage() {
   const [heldItem, setHeldItem] = useState<HeldItem | null>(null);
   const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
-  const [f3dProject, setF3dProject] = useState("");
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [loadingItemId, setLoadingItemId] = useState<string | null>(null);
   const [nearItemId, setNearItemId] = useState<string | null>(null);
   const promptElRef = useRef<HTMLDivElement | null>(null);
   const fEdgeRef = useRef(false);
@@ -903,7 +901,6 @@ export default function EndfieldPage() {
       const data = await fetchFeudal3dItems();
       const weapons = await fetchEndfieldWeapons();
       setF3dItems([...weapons, ...data.items]);
-      setF3dProject(data.project);
     } catch {
       // 物品清单接口失败不阻塞页面
     }
@@ -922,44 +919,6 @@ export default function EndfieldPage() {
     window.addEventListener("pointerup", up);
     return () => window.removeEventListener("pointerup", up);
   }, []);
-
-  const placeItem = useCallback(
-    async (item: Feudal3dItem) => {
-      if (loadingItemId) return;
-      setLoadingItemId(item.id);
-      setStatus({ kind: "loading", message: `正在加载 ${item.name} 网格…` });
-      try {
-        const geometry =
-          item.source === "weapon" ? await loadWeaponGeometry(item.key) : await loadFeudal3dItemGeometry(item.key);
-        const map = item.source === "weapon" ? await loadWeaponMap(item.key) : null;
-        setPlacedItems((list) => {
-          const a = list.length * 2.399963; // 黄金角散开放置
-          const r = 10;
-          return [
-            ...list,
-            {
-              id: `placed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              name: item.name,
-              geometry,
-              map,
-              position: [Math.round(Math.cos(a) * r), Math.round(Math.sin(a) * r)] as [number, number],
-              rotY: 0,
-            },
-          ];
-        });
-        setSelectedItemId(null);
-        setStatus({ kind: "ready", fileName: item.name, message: `已放置：${item.name}（拖动可挪位置）` });
-      } catch (err) {
-        setStatus({
-          kind: "error",
-          message: err instanceof Error ? err.message : "物品放置失败",
-        });
-      } finally {
-        setLoadingItemId(null);
-      }
-    },
-    [loadingItemId],
-  );
 
   const onGroundMove = useCallback((x: number, z: number) => {
     setPlacedItems((list) =>
@@ -1159,27 +1118,6 @@ export default function EndfieldPage() {
           <span>
             拿起 <span className="endfield-pickup-name"></span>
           </span>
-        </div>
-        <div className="endfield-itembar">
-          <div className="endfield-itembar-head">
-            <strong>武器栏</strong>
-            <span title={f3dProject}>{f3dItems.length} 件</span>
-          </div>
-          <div className="endfield-itembar-list">
-            {f3dItems.length === 0 ? <p className="endfield-itembar-empty">还没有可放置的武器或物品</p> : null}
-            {f3dItems.map((item) => (
-              <div key={item.id} className="endfield-itembar-row">
-                <span title={item.name}>{item.name}</span>
-                <button
-                  type="button"
-                  disabled={!item.hasMesh || loadingItemId !== null}
-                  onClick={() => void placeItem(item)}
-                >
-                  {loadingItemId === item.id ? "加载中" : "放置"}
-                </button>
-              </div>
-            ))}
-          </div>
         </div>
         {itemMode === "menu" ? (
           <div className="endfield-inventory">
