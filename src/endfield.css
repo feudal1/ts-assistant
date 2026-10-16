@@ -394,3 +394,49 @@
   color: #ffffff;
   font-size: 12px;
 }
+
+/* 靠近物品的「Y/F 拿起」浮标（位置由 useFrame 逐帧写入 transform） */
+.endfield-pickup-prompt {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px 4px 5px;
+  border-radius: 999px;
+  background: rgba(26, 31, 38, 0.9);
+  color: #ffffff;
+  font-size: 12px;
+  white-space: nowrap;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  will-change: transform;
+}
+
+.endfield-pickup-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 21px;
+  height: 21px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: #f4c81f; /* Xbox Y 键黄 */
+  color: #1a1f26;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.endfield-pickup-key--kb {
+  background: #e7edf4;
+  border: 1px solid #b7c3d0;
+}
+
+.endfield-pickup-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

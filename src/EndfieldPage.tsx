@@ -1,5 +1,5 @@
 import { OrbitControls } from "@react-three/drei";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
   useCallback,
   useEffect,
@@ -8,6 +8,7 @@ import {
   useState,
   type ChangeEvent,
   type DragEvent,
+  type RefObject,
 } from "react";
 import { MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
@@ -121,13 +122,32 @@ type PlacedItem = {
   rotY: number;
 };
 
+/** Y/F 拾取判定半径（角色脚下平面距离，模型身高约 20 units） */
+const PICKUP_RADIUS = 7;
+
+/** 距角色最近、可拾取的物品（都超出半径返回 null） */
+function nearestPickupItem(items: PlacedItem[], pos: THREE.Vector3): PlacedItem | null {
+  let best: PlacedItem | null = null;
+  let bestD = PICKUP_RADIUS;
+  for (const item of items) {
+    const d = Math.hypot(item.position[0] - pos.x, item.position[1] - pos.z);
+    if (d < bestD) {
+      bestD = d;
+      best = item;
+    }
+  }
+  return best;
+}
+
 function PlacedItemMesh({
   item,
   selected,
+  near,
   onDown,
 }: {
   item: PlacedItem;
   selected: boolean;
+  near: boolean;
   onDown: (id: string) => void;
 }) {
   return (
@@ -142,10 +162,10 @@ function PlacedItemMesh({
     >
       <meshStandardMaterial
         map={item.map ?? null}
-        color={item.map ? "#ffffff" : selected ? "#ffcf7a" : "#b7c3cf"}
+        color={item.map ? "#ffffff" : selected ? "#ffcf7a" : near ? "#a7e6b6" : "#b7c3cf"}
         metalness={item.map ? 0.05 : 0.4}
         roughness={item.map ? 0.62 : 0.5}
-        emissive={selected ? "#5a4010" : "#000000"}
+        emissive={selected ? "#5a4010" : near ? "#1e6b45" : "#000000"}
       />
     </mesh>
   );
@@ -185,6 +205,73 @@ function ControlsGate({ disabled }: { disabled: boolean }) {
   return null;
 }
 
+/** 拾取提示投影：逐帧把「Y/F 拿起」浮标钉到最近物品头顶（直接改 DOM 样式，不走每帧 setState） */
+function PickupPromptWatcher({
+  object,
+  items,
+  enabled,
+  padConnected,
+  promptEl,
+  onNearItem,
+}: {
+  object: THREE.Object3D | null;
+  items: PlacedItem[];
+  enabled: boolean;
+  padConnected: boolean;
+  promptEl: RefObject<HTMLDivElement | null>;
+  onNearItem: (id: string | null) => void;
+}) {
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const state = useRef({
+    v: new THREE.Vector3(),
+    lastId: null as string | null,
+    root: null as HTMLDivElement | null,
+    keyEl: null as HTMLElement | null,
+    nameEl: null as HTMLElement | null,
+  });
+  useFrame(({ clock }) => {
+    const el = promptEl.current;
+    if (!el) return;
+    const s = state.current;
+    if (s.root !== el) {
+      s.root = el;
+      s.keyEl = el.querySelector<HTMLElement>(".endfield-pickup-key");
+      s.nameEl = el.querySelector<HTMLElement>(".endfield-pickup-name");
+    }
+    const near = enabled && object ? nearestPickupItem(items, object.position) : null;
+    const nearId = near?.id ?? null;
+    if (s.lastId !== nearId) {
+      s.lastId = nearId;
+      onNearItem(nearId);
+    }
+    if (!near) {
+      el.style.opacity = "0";
+      return;
+    }
+    if (!near.geometry.boundingBox) near.geometry.computeBoundingBox();
+    const anchorY = (near.geometry.boundingBox?.max.y ?? 2) + 1.2;
+    const v = s.v.set(near.position[0], anchorY, near.position[1]).project(camera);
+    if (v.z > 1) {
+      // 物品在相机背面：藏提示，别挂在屏幕边缘
+      el.style.opacity = "0";
+      return;
+    }
+    const x = THREE.MathUtils.clamp((v.x * 0.5 + 0.5) * size.width, 64, Math.max(64, size.width - 64));
+    const y = (-v.y * 0.5 + 0.5) * size.height - 8 + Math.sin(clock.elapsedTime * 3) * 3;
+    el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+    if (s.keyEl) {
+      const label = padConnected ? "Y" : "F";
+      if (s.keyEl.textContent !== label) s.keyEl.textContent = label;
+      const cls = padConnected ? "endfield-pickup-key" : "endfield-pickup-key endfield-pickup-key--kb";
+      if (s.keyEl.className !== cls) s.keyEl.className = cls;
+    }
+    if (s.nameEl && s.nameEl.textContent !== near.name) s.nameEl.textContent = near.name;
+    el.style.opacity = "1";
+  });
+  return null;
+}
+
 function EndfieldScene({
   model,
   bounds,
@@ -194,6 +281,11 @@ function EndfieldScene({
   onPadChange,
   placedItems,
   selectedItemId,
+  nearItemId,
+  pickupEnabled,
+  padConnected,
+  promptEl,
+  onNearItem,
   draggingId,
   onItemDown,
   onGroundMove,
@@ -210,6 +302,11 @@ function EndfieldScene({
   onPadChange: (connected: boolean) => void;
   placedItems: PlacedItem[];
   selectedItemId: string | null;
+  nearItemId: string | null;
+  pickupEnabled: boolean;
+  padConnected: boolean;
+  promptEl: RefObject<HTMLDivElement | null>;
+  onNearItem: (id: string | null) => void;
   draggingId: string | null;
   onItemDown: (id: string) => void;
   onGroundMove: (x: number, z: number) => void;
@@ -238,6 +335,7 @@ function EndfieldScene({
           key={item.id}
           item={item}
           selected={item.id === selectedItemId}
+          near={item.id === nearItemId}
           onDown={onItemDown}
         />
       ))}
@@ -273,6 +371,14 @@ function EndfieldScene({
           restPose={restPose}
         />
       ) : null}
+      <PickupPromptWatcher
+        object={model}
+        items={placedItems}
+        enabled={pickupEnabled}
+        padConnected={padConnected}
+        promptEl={promptEl}
+        onNearItem={onNearItem}
+      />
       {bounds ? <CameraRig bounds={bounds} resetKey={resetKey} /> : null}
       <OrbitControls
         makeDefault
@@ -318,6 +424,7 @@ export default function EndfieldPage() {
   const [pendingPlacement, setPendingPlacement] = useState<{
     name: string;
     geometry: THREE.BufferGeometry;
+    map?: THREE.Texture | null;
     position: [number, number];
     rotY: number;
   } | null>(null);
@@ -328,6 +435,11 @@ export default function EndfieldPage() {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [loadingItemId, setLoadingItemId] = useState<string | null>(null);
+  const [nearItemId, setNearItemId] = useState<string | null>(null);
+  const promptElRef = useRef<HTMLDivElement | null>(null);
+  const fEdgeRef = useRef(false);
+  const escEdgeRef = useRef(false);
+  const enterEdgeRef = useRef(false);
 
 
   useEffect(() => {
@@ -595,7 +707,7 @@ export default function EndfieldPage() {
     setDragging(false);
   };
 
-  // ---- 手柄：LT 轮盘选物 → 摇杆移物 → A 放置；Y 近距拾取 ----
+  // ---- 手柄：LT 轮盘选物 → 摇杆移物 → A 放置；Y 近距拾取（键盘 F/Enter/Esc/WASD 同步兜底） ----
   const wheelStateRef = useRef({ mode: "normal" as "normal" | "wheel" | "placing", page: 0, index: 0, pending: null as null | { name: string }, placed: [] as PlacedItem[] });
   wheelStateRef.current = {
     mode: itemMode,
@@ -613,6 +725,21 @@ export default function EndfieldPage() {
   pendingRef.current = pendingPlacement;
 
   useEffect(() => {
+    // 键盘兜底：F 拿起/放下、Enter 确认、Esc 取消；WASD 移动待放置物品
+    const keysDown = new Set<string>();
+    const onKeyDown = (e: KeyboardEvent) => {
+      keysDown.add(e.code);
+      if (e.repeat) return;
+      if (e.code === "KeyF") fEdgeRef.current = true;
+      if (e.code === "Escape") escEdgeRef.current = true;
+      if (e.code === "Enter") enterEdgeRef.current = true;
+    };
+    const onKeyUp = (e: KeyboardEvent) => keysDown.delete(e.code);
+    const onBlur = () => keysDown.clear();
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+
     let raf = 0;
     let last = performance.now();
     const prev = { lt: false, a: false, b: false, y: false, lb: false, rb: false };
@@ -627,6 +754,14 @@ export default function EndfieldPage() {
         prev[key] = v;
         return e;
       };
+      const consume = (ref: { current: boolean }) => {
+        const v = ref.current;
+        ref.current = false;
+        return v;
+      };
+      const fNow = consume(fEdgeRef);
+      const escNow = consume(escEdgeRef);
+      const enterNow = consume(enterEdgeRef);
       const st = wheelStateRef.current;
       const mesh = window.__endfieldMesh as THREE.Object3D | undefined;
       (window as unknown as Record<string, unknown>).__endfieldMode = st.mode;
@@ -638,23 +773,14 @@ export default function EndfieldPage() {
           setWheelPage(0);
           setWheelIndex(0);
         }
-        if (edge("y") && mesh && st.placed.length > 0) {
-          // 靠近的物品按 Y 拿起重移
-          const cp = mesh.position;
-          let best: PlacedItem | null = null;
-          let bestD = 6;
-          for (const item of st.placed) {
-            const d = Math.hypot(item.position[0] - cp.x, item.position[1] - cp.z);
-            if (d < bestD) {
-              bestD = d;
-              best = item;
-            }
-          }
+        if ((edge("y") || fNow) && mesh) {
+          // 靠近的物品按 Y（键盘 F）拿起重新摆放
+          const best = nearestPickupItem(st.placed, mesh.position);
           if (best) {
             setPlacedItems((list) => list.filter((item) => item.id !== best!.id));
             setPendingPlacement({ name: best.name, geometry: best.geometry, map: best.map, position: best.position, rotY: best.rotY });
             setItemMode("placing");
-            setStatus({ kind: "ready", fileName: best.name, message: `重新摆放：${best.name}（摇杆移动 · A 放下 · B 取消）` });
+            setStatus({ kind: "ready", fileName: best.name, message: `重新摆放：${best.name}（摇杆/WASD 移动 · A/F 放下 · B/Esc 取消）` });
           }
         }
         return;
@@ -666,7 +792,7 @@ export default function EndfieldPage() {
         if (sec >= 0 && sec !== st.index) setWheelIndex(sec);
         if (edge("rb")) setWheelPage((p) => (p + 1) % wheelPagesRef.current);
         if (edge("lb")) setWheelPage((p) => (p - 1 + wheelPagesRef.current) % wheelPagesRef.current);
-        if (edge("a")) {
+        if (edge("a") || enterNow) {
           const item = pageItems[st.index];
           if (item) {
             setItemMode("placing");
@@ -682,20 +808,28 @@ export default function EndfieldPage() {
                 position: [Math.round((cp?.x ?? 0) + 6), Math.round((cp?.z ?? 0) + 6)] as [number, number],
                 rotY: 0,
               });
-              setStatus({ kind: "ready", fileName: item.name, message: `摆放：${item.name}（摇杆移动 · A 放下 · B 取消）` });
+              setStatus({ kind: "ready", fileName: item.name, message: `摆放：${item.name}（摇杆/WASD 移动 · A/F 放下 · B/Esc 取消）` });
             })().catch((err) => {
               setItemMode("normal");
               setStatus({ kind: "error", message: err instanceof Error ? err.message : "物品加载失败" });
             });
           }
         }
-        if (edge("b")) setItemMode("normal");
+        if (edge("b") || escNow) setItemMode("normal");
         return;
       }
 
       if (st.mode === "placing" && pendingRef.current) {
-        // 摇杆相对角色朝向移动待放置物品
-        if (pad.ax || pad.ay) {
+        // 摇杆（或 WASD）相对角色朝向移动待放置物品
+        const kx =
+          (keysDown.has("KeyD") || keysDown.has("ArrowRight") ? 1 : 0) -
+          (keysDown.has("KeyA") || keysDown.has("ArrowLeft") ? 1 : 0);
+        const ky =
+          (keysDown.has("KeyS") || keysDown.has("ArrowDown") ? 1 : 0) -
+          (keysDown.has("KeyW") || keysDown.has("ArrowUp") ? 1 : 0);
+        const ax = pad.ax || kx;
+        const ay = pad.ay || ky;
+        if (ax || ay) {
           const yaw = (window.__endfieldMesh as THREE.Object3D | undefined)?.rotation.y ?? 0;
           const fx = Math.sin(yaw);
           const fz = Math.cos(yaw);
@@ -704,14 +838,14 @@ export default function EndfieldPage() {
               ? {
                   ...p,
                   position: [
-                    p.position[0] + (fx * -pad.ay + -fz * pad.ax) * 9 * dt,
-                    p.position[1] + (fz * -pad.ay + fx * pad.ax) * 9 * dt,
+                    p.position[0] + (fx * -ay + -fz * ax) * 9 * dt,
+                    p.position[1] + (fz * -ay + fx * ax) * 9 * dt,
                   ] as [number, number],
                 }
               : p,
           );
         }
-        if (edge("a")) {
+        if (edge("a") || fNow || enterNow) {
           const p = pendingRef.current;
           if (p) {
             setPlacedItems((list) => [
@@ -723,7 +857,7 @@ export default function EndfieldPage() {
             setStatus({ kind: "ready", fileName: p.name, message: `已放置：${p.name}` });
           }
         }
-        if (edge("b")) {
+        if (edge("b") || escNow) {
           setPendingPlacement(null);
           setItemMode("normal");
           setStatus({ kind: "idle", message: "已取消摆放" });
@@ -731,7 +865,12 @@ export default function EndfieldPage() {
       }
     };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
 
   // ---- Feudal3D 物品栏 ----
@@ -941,8 +1080,8 @@ export default function EndfieldPage() {
           {status.message}
         </p>
         <p className="endfield-hint">
-          手柄：左摇杆移动（自动播跑步动作，停步回站立）· 右摇杆转视角 · LT 开物品轮盘 · 摆放时摇杆移物、A 放下、Y 靠近拾取 · WASD 兜底。
-          新 PMX 整包放进 {MODELS_DIR_HINT}\&lt;名字&gt;\ 即出现在模型库。左键旋转 · 中/右键平移 · 滚轮缩放。
+          手柄：左摇杆移动（自动播跑步动作，停步回站立）· 右摇杆转视角 · LT 开物品轮盘 · 靠近物品浮现提示，按 Y 拿起（键盘 F）·
+          摆放时摇杆/WASD 移物、A/F/回车 放下、B/Esc 取消。新 PMX 整包放进 {MODELS_DIR_HINT}\&lt;名字&gt;\ 即出现在模型库。左键旋转 · 中/右键平移 · 滚轮缩放。
         </p>
       </div>
 
@@ -974,6 +1113,11 @@ export default function EndfieldPage() {
             onPadChange={setPadConnected}
             placedItems={placedItems}
             selectedItemId={selectedItemId}
+            nearItemId={nearItemId}
+            pickupEnabled={itemMode === "normal" && !draggingId}
+            padConnected={padConnected}
+            promptEl={promptElRef}
+            onNearItem={setNearItemId}
             draggingId={draggingId}
             onItemDown={(id) => {
               setSelectedItemId(id);
@@ -986,6 +1130,12 @@ export default function EndfieldPage() {
             restPose={restPose}
           />
         </Canvas>
+        <div className="endfield-pickup-prompt" ref={promptElRef}>
+          <span className="endfield-pickup-key">Y</span>
+          <span>
+            拿起 <span className="endfield-pickup-name"></span>
+          </span>
+        </div>
         <div className="endfield-itembar">
           <div className="endfield-itembar-head">
             <strong>武器栏</strong>
