@@ -6,6 +6,7 @@ import { resetToBindPose } from "./modelLoader";
 /**
  * 角色操控：手柄左摇杆/WASD 在地面移动模型（面朝移动方向），
  * 右摇杆环绕相机，移动量驱动 MMD 动作播放速度（静止即暂停在当前帧）。
+ * firstPerson 时模型隐藏、相机钉在头部、右摇杆直接转头。
  * 必须放在 <Canvas> 内使用。
  */
 
@@ -15,8 +16,11 @@ const BASE_SPEED = 9;
 const TURN_SMOOTH = 10;
 const FOLLOW_SMOOTH = 8;
 const MAX_RADIUS = 120;
+/** 第一人称转头灵敏度（rad/s） */
+const FP_YAW_SPEED = 2.6;
+const FP_PITCH_SPEED = 1.8;
 
-type OrbitLike = { target: THREE.Vector3; update: () => void };
+type OrbitLike = { target: THREE.Vector3; enabled: boolean; update: () => void };
 
 /** three-stdlib 的 MMDAnimationHelper.objects 键类型偏窄（不含普通 Object3D），收窄成我们用到的小接口 */
 export type MmdHelperLike = {
@@ -37,20 +41,26 @@ export function CharacterController({
   playing,
   resetKey,
   focusY,
+  headY = 18.6,
   onPadChange,
   movementEnabled = true,
   restPose,
+  firstPerson = false,
 }: {
   object: THREE.Object3D;
   helper: MmdHelperLike | null;
   playing: boolean;
   resetKey: number;
   focusY: number;
+  /** 第一人称的眼睛高度（世界单位，随模型尺寸传入） */
+  headY?: number;
   onPadChange?: (connected: boolean) => void;
   /** false=手柄正忙（轮盘/摆放物品），摇杆不再驱动角色 */
   movementEnabled?: boolean;
   /** 静立姿势（骨名→四元数）：停步复位后在绑定位姿上叠加，让手臂放下贴胸 */
   restPose?: Record<string, [number, number, number, number]> | null;
+  /** true=第一人称：模型隐藏，相机钉头部，右摇杆转头（走路仍可用） */
+  firstPerson?: boolean;
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
@@ -60,6 +70,7 @@ export function CharacterController({
   const standAppliedKeyRef = useRef("");
   const spawnRef = useRef(new THREE.Vector3());
   const padSeenRef = useRef(false);
+  const fpRef = useRef({ on: false, yaw: 0, pitch: -0.04 });
   const scratch = useRef({
     move: new THREE.Vector3(),
     forward: new THREE.Vector3(),
@@ -175,18 +186,55 @@ export function CharacterController({
       }
     }
 
-    // ---- 相机：右摇杆环绕 + 跟随角色 ----
-    if (controls) {
-      if (Math.abs(camX) > 0.001 || Math.abs(camY) > 0.001) {
-        s.offset.copy(camera.position).sub(controls.target);
-        s.spherical.setFromVector3(s.offset);
-        s.spherical.theta -= camX * dt * 2.2;
-        s.spherical.phi = THREE.MathUtils.clamp(s.spherical.phi - camY * dt * 1.6, 0.08, Math.PI * 0.495);
-        camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
+    // ---- 相机：第一人称钉头部自由转头；第三人称右摇杆环绕 + 跟随 ----
+    const fp = fpRef.current;
+    if (firstPerson) {
+      if (!fp.on) {
+        fp.on = true;
+        fp.yaw = yawRef.current;
+        fp.pitch = -0.04;
+        object.visible = false;
       }
-      s.followTarget.set(object.position.x, object.position.y + focusY, object.position.z);
-      controls.target.lerp(s.followTarget, 1 - Math.exp(-dt * FOLLOW_SMOOTH));
-      controls.update();
+      fp.yaw += camX * dt * FP_YAW_SPEED;
+      fp.pitch = THREE.MathUtils.clamp(fp.pitch - camY * dt * FP_PITCH_SPEED, -1.25, 1.05);
+      const hx = object.position.x + Math.sin(fp.yaw) * 1.4;
+      const hz = object.position.z + Math.cos(fp.yaw) * 1.4;
+      const hy = object.position.y + headY;
+      camera.position.set(hx, hy, hz);
+      camera.lookAt(
+        hx + Math.sin(fp.yaw) * Math.cos(fp.pitch),
+        hy + Math.sin(fp.pitch),
+        hz + Math.cos(fp.yaw) * Math.cos(fp.pitch),
+      );
+      if (controls) controls.enabled = false;
+    } else {
+      if (fp.on) {
+        fp.on = false;
+        object.visible = true;
+        if (controls) {
+          // 切回第三人称：相机放回角色身后，轨道控制器重新接管
+          controls.enabled = true;
+          controls.target.set(object.position.x, object.position.y + focusY, object.position.z);
+          camera.position.set(
+            object.position.x - Math.sin(yawRef.current) * 26,
+            object.position.y + focusY + 5,
+            object.position.z - Math.cos(yawRef.current) * 26,
+          );
+          controls.update();
+        }
+      }
+      if (controls) {
+        if (Math.abs(camX) > 0.001 || Math.abs(camY) > 0.001) {
+          s.offset.copy(camera.position).sub(controls.target);
+          s.spherical.setFromVector3(s.offset);
+          s.spherical.theta -= camX * dt * 2.2;
+          s.spherical.phi = THREE.MathUtils.clamp(s.spherical.phi - camY * dt * 1.6, 0.08, Math.PI * 0.495);
+          camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
+        }
+        s.followTarget.set(object.position.x, object.position.y + focusY, object.position.z);
+        controls.target.lerp(s.followTarget, 1 - Math.exp(-dt * FOLLOW_SMOOTH));
+        controls.update();
+      }
     }
 
     // ---- 动作速度联动：跑动必播；「自动播放」只管原地慢速播；停下且自动播放关闭时复位站立 ----

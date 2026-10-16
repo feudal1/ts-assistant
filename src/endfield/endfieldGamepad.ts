@@ -1,9 +1,10 @@
-/** 终末地手柄采样：LT 轮盘 / A 放置 / B 取消 / Y 拾取，左摇杆移动（标准映射） */
+/** 终末地手柄采样：RT 物品栏 / RT+RS 第一人称 / A 放下 / B 取消 / Y 拾取，左摇杆移动（标准映射） */
 
 export type EndfieldPadSample = {
   ax: number;
   ay: number;
-  lt: boolean;
+  rt: boolean;
+  rs: boolean;
   a: boolean;
   b: boolean;
   y: boolean;
@@ -31,13 +32,14 @@ export function sampleEndfieldPad(): EndfieldPadSample {
     }
   }
   if (!pad) {
-    return { ax: 0, ay: 0, lt: false, a: false, b: false, y: false, lb: false, rb: false, connected: false };
+    return { ax: 0, ay: 0, rt: false, rs: false, a: false, b: false, y: false, lb: false, rb: false, connected: false };
   }
   const pressed = (i: number) => (pad.buttons[i]?.pressed ?? false) || (pad.buttons[i]?.value ?? 0) > TRIGGER;
   return {
     ax: shape(pad.axes[0] ?? 0),
     ay: shape(pad.axes[1] ?? 0),
-    lt: pressed(6),
+    rt: pressed(7),
+    rs: pressed(11),
     a: pressed(0),
     b: pressed(1),
     y: pressed(3),

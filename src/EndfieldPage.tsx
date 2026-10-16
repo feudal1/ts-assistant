@@ -353,6 +353,8 @@ function EndfieldScene({
   onDragUp,
   heldItem,
   itemMode,
+  firstPerson,
+  headY,
   restPose,
 }: {
   model: THREE.Object3D | null;
@@ -374,6 +376,8 @@ function EndfieldScene({
   onDragUp: () => void;
   heldItem: HeldItem | null;
   itemMode: "normal" | "menu";
+  firstPerson: boolean;
+  headY: number;
   restPose: Record<string, [number, number, number, number]> | null;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
@@ -412,9 +416,11 @@ function EndfieldScene({
           playing={playing}
           resetKey={resetKey}
           focusY={bounds ? bounds.cy * 0.9 : 1}
+          headY={headY}
           onPadChange={onPadChange}
           movementEnabled={itemMode === "normal"}
           restPose={restPose}
+          firstPerson={firstPerson}
         />
       ) : null}
       <PickupPromptWatcher
@@ -468,6 +474,7 @@ export default function EndfieldPage() {
   const [menuPage, setMenuPage] = useState(0);
   const [menuIndex, setMenuIndex] = useState(0);
   const [heldItem, setHeldItem] = useState<HeldItem | null>(null);
+  const [firstPerson, setFirstPerson] = useState(false);
   const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
@@ -479,6 +486,7 @@ export default function EndfieldPage() {
   const escEdgeRef = useRef(false);
   const enterEdgeRef = useRef(false);
   const iEdgeRef = useRef(false);
+  const vEdgeRef = useRef(false);
 
 
   useEffect(() => {
@@ -746,14 +754,15 @@ export default function EndfieldPage() {
     setDragging(false);
   };
 
-  // ---- 手柄：LT 开物品栏 → A 拿在手上；Y/F 近距拾取；手持时 A/F 放在面前（键盘 F/Enter/Esc 兜底） ----
-  const invStateRef = useRef({ mode: "normal" as "normal" | "menu", page: 0, index: 0, held: null as HeldItem | null, placed: [] as PlacedItem[] });
+  // ---- 手柄：RT 开物品栏 → A 拿在手上；RT+RS 切第一人称；Y/F 近距拾取；手持时 A/F 放在面前（键盘 I/V/F/Enter/Esc 兜底） ----
+  const invStateRef = useRef({ mode: "normal" as "normal" | "menu", page: 0, index: 0, held: null as HeldItem | null, placed: [] as PlacedItem[], fp: false });
   invStateRef.current = {
     mode: itemMode,
     page: menuPage,
     index: menuIndex,
     held: heldItem,
     placed: placedItems,
+    fp: firstPerson,
   };
   const menuPages = Math.max(1, Math.ceil(f3dItems.length / INV_PER_PAGE));
   const f3dItemsRef = useRef<Feudal3dItem[]>([]);
@@ -788,23 +797,24 @@ export default function EndfieldPage() {
   takeRef.current = takeItemInHand;
 
   useEffect(() => {
-    // 键盘兜底：F 拿起/放下、Enter 确认、Esc 取消/关菜单、I 开物品栏
+    // 键盘兜底：F 拿起/放下、Enter 确认、Esc 取消/关菜单、I 开物品栏、V 切第一人称
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (e.code === "KeyF") fEdgeRef.current = true;
       if (e.code === "Escape") escEdgeRef.current = true;
       if (e.code === "Enter") enterEdgeRef.current = true;
       if (e.code === "KeyI") iEdgeRef.current = true;
+      if (e.code === "KeyV") vEdgeRef.current = true;
     };
     window.addEventListener("keydown", onKeyDown);
 
     let raf = 0;
     let lastDir = ""; // 菜单摇杆导航的上一次方向（边沿触发）
-    const prev = { lt: false, a: false, b: false, y: false, lb: false, rb: false };
+    const prev = { rt: false, rs: false, a: false, b: false, y: false, lb: false, rb: false };
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const pad = sampleEndfieldPad();
-      const edge = (key: "lt" | "a" | "b" | "y" | "lb" | "rb") => {
+      const edge = (key: "rt" | "rs" | "a" | "b" | "y" | "lb" | "rb") => {
         const v = pad[key];
         const e = v && !prev[key];
         prev[key] = v;
@@ -819,17 +829,31 @@ export default function EndfieldPage() {
       const escNow = consume(escEdgeRef);
       const enterNow = consume(enterEdgeRef);
       const iNow = consume(iEdgeRef);
+      const vNow = consume(vEdgeRef);
       const st = invStateRef.current;
       const mesh = window.__endfieldMesh as THREE.Object3D | undefined;
       (window as unknown as Record<string, unknown>).__endfieldMode = st.mode;
       (window as unknown as Record<string, unknown>).__endfieldPad = { ...pad, placed: st.placed.length };
+      (window as unknown as Record<string, unknown>).__endfieldFP = st.fp;
 
-      if (st.mode === "normal") {
-        if ((edge("lt") || iNow) && f3dItemsRef.current.length > 0) {
+      // RT+RS（同按）或键盘 V：切换第一/第三人称（菜单开着顺带关闭）
+      if ((edge("rs") && pad.rt) || vNow) {
+        const next = !st.fp;
+        setFirstPerson(next);
+        if (st.mode !== "normal") setItemMode("normal");
+        setStatus({ kind: "idle", message: next ? "第一人称（RT+RS / V 切回）" : "已切回第三人称" });
+      } else if (edge("rt") || iNow) {
+        // RT（或键盘 I）：开关物品栏
+        if (st.mode === "menu") {
+          setItemMode("normal");
+        } else if (f3dItemsRef.current.length > 0) {
           setItemMode("menu");
           setMenuPage(0);
           setMenuIndex(0);
         }
+      }
+
+      if (st.mode === "normal") {
         if (st.held) {
           // 手持：A/F/回车 放在角色面前
           if (edge("a") || fNow || enterNow) {
@@ -1063,8 +1087,8 @@ export default function EndfieldPage() {
           {status.message}
         </p>
         <p className="endfield-hint">
-          手柄：左摇杆移动（自动播跑步动作，停步回站立）· 右摇杆转视角 · LT 开物品栏（键盘 I）· 靠近物品按 Y 拿在手上（键盘 F）·
-          手持时按 A/F 放在面前。新 PMX 整包放进 {MODELS_DIR_HINT}\&lt;名字&gt;\ 即出现在模型库。左键旋转 · 中/右键平移 · 滚轮缩放。
+          手柄：左摇杆移动（自动播跑步动作，停步回站立）· 右摇杆转视角 · RT 开物品栏（键盘 I）· RT+RS 或 V 切第一人称 ·
+          靠近物品按 Y 拿在手上（键盘 F）· 手持时按 A/F 放在面前。新 PMX 整包放进 {MODELS_DIR_HINT}\&lt;名字&gt;\ 即出现在模型库。左键旋转 · 中/右键平移 · 滚轮缩放。
         </p>
       </div>
 
@@ -1110,6 +1134,8 @@ export default function EndfieldPage() {
             onDragUp={() => setItemDragging(null)}
             heldItem={heldItem}
             itemMode={itemMode}
+            firstPerson={firstPerson}
+            headY={bounds ? bounds.cy + bounds.radius * 0.8 : 18.6}
             restPose={restPose}
           />
         </Canvas>
