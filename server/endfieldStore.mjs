@@ -193,8 +193,17 @@ async function listScenes(root) {
   const scenes = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const files = await walkFiles(dir, path.join(dir, entry.name));
-    const objs = files.filter((f) => f.toLowerCase().endsWith(".obj")).sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+    // 只取场景根目录的 .obj（地形等）。vegetation/ 等子目录由单独接口加载，不并进整张场景。
+    const sceneDir = path.join(dir, entry.name);
+    let files = [];
+    try {
+      files = (await fs.readdir(sceneDir, { withFileTypes: true }))
+        .filter((item) => item.isFile() && item.name.toLowerCase().endsWith(".obj"))
+        .map((item) => `${entry.name}/${item.name}`);
+    } catch {
+      files = [];
+    }
+    const objs = files.sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
     if (objs.length === 0) continue;
     scenes.push({ name: entry.name, files: objs });
   }

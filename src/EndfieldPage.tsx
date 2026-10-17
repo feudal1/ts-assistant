@@ -14,6 +14,7 @@ import {
 import { MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
+import { GameTrees } from "./endfield/GameTrees";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, itemThumbnailUrl, loadFeudal3dItemGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
 import { ensureItemThumbnails, renderAndStoreItemThumbnail } from "./endfield/itemThumbnail";
 import { sampleEndfieldPad, stickSector } from "./endfield/endfieldGamepad";
@@ -49,6 +50,8 @@ const IDLE_STATUS: LoadStatus = {
 };
 
 const MODELS_DIR_HINT = "C:\\my_data\\endfield_mods\\models";
+/** 整张四号谷地约 2km，按场景单位留出山体和镜头拉远的余量 */
+const SCENE_FAR = 48000;
 
 /** 模型库/动作接口路径（数组段逐段编码，保留目录结构的斜杠） */
 function apiUrl(segments: string[]): string {
@@ -67,8 +70,8 @@ function CameraRig({
   useLayoutEffect(() => {
     if (!controls) return;
     const pose = cameraPoseFor(bounds);
-    camera.near = pose.near;
-    camera.far = pose.far;
+    camera.near = Math.max(pose.near, 0.5);
+    camera.far = SCENE_FAR;
     camera.updateProjectionMatrix();
     camera.position.set(...pose.position);
     controls.target.set(bounds.cx, bounds.cy, bounds.cz);
@@ -422,6 +425,7 @@ function EndfieldScene({
   viewPanelOpen,
   restPose,
   stage,
+  sceneName,
   onNudgeItem,
 }: {
   model: THREE.Object3D | null;
@@ -451,6 +455,7 @@ function EndfieldScene({
   viewPanelOpen: boolean;
   restPose: Record<string, [number, number, number, number]> | null;
   stage: THREE.Object3D | null;
+  sceneName: string | null;
   onNudgeItem?: (dx: number, dz: number) => void;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
@@ -461,13 +466,15 @@ function EndfieldScene({
   return (
     <>
       <WhiteBackdrop />
-      <hemisphereLight args={["#ffffff", "#f2f4f7", 0.9]} />
-      <directionalLight position={[8, 14, 6]} intensity={1.55} color="#ffffff" castShadow={false} />
-      <directionalLight position={[-7, 5, -6]} intensity={0.45} color="#ffffff" />
-      <ambientLight intensity={0.55} color="#ffffff" />
+      <hemisphereLight args={["#f7f8fb", "#6a7264", 0.55]} />
+      <directionalLight position={[18, 28, 10]} intensity={1.85} color="#fff4e4" castShadow={false} />
+      <directionalLight position={[-12, 8, -8]} intensity={0.45} color="#d5e0ee" />
+      <directionalLight position={[0, 6, 12]} intensity={0.35} color="#ffffff" />
+      <ambientLight intensity={0.32} color="#ffffff" />
 
-      <gridHelper args={[120, 60, "#6b7785", "#c5ced8"]} position={[0, -0.04, 0]} />
+      {stage ? null : <gridHelper args={[120, 60, "#6b7785", "#c5ced8"]} position={[0, -0.04, 0]} />}
       {stage ? <primitive object={stage} dispose={null} /> : null}
+      {stage && sceneName ? <GameTrees stage={stage} sceneName={sceneName} /> : null}
 
       {placedItems.map((item) => (
         <PlacedItemMesh
@@ -576,13 +583,14 @@ export default function EndfieldPage() {
   const [firstPerson, setFirstPerson] = useState(false);
   const [viewPanel, setViewPanel] = useState(false);
   const [viewIndex, setViewIndex] = useState(0);
-  const [viewSettings, setViewSettings] = useState({ tpDist: 34, tpHeight: 16, fpFov: 75 });
+  const [viewSettings, setViewSettings] = useState({ tpDist: 160, tpHeight: 72, fpFov: 75 });
   const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
   const [thumbRev, setThumbRev] = useState(0);
   const [thumbHint, setThumbHint] = useState("");
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
   const [stage, setStage] = useState<THREE.Object3D | null>(null);
+  const [sceneName, setSceneName] = useState<string | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [nearItemId, setNearItemId] = useState<string | null>(null);
@@ -789,6 +797,7 @@ export default function EndfieldPage() {
         const group = await loadSceneFromFiles(urls);
         if (!cancelled) {
           setStage(group);
+          setSceneName(first.name);
           setStatus({ kind: "ready", fileName: first.name, message: `场景已铺上：${first.name}` });
         }
       } catch (err) {
@@ -1088,8 +1097,8 @@ export default function EndfieldPage() {
             return;
           }
           const range: Array<{ key: "tpDist" | "tpHeight" | "fpFov"; min: number; max: number }> = [
-            { key: "tpDist", min: 12, max: 80 },
-            { key: "tpHeight", min: 2, max: 40 },
+            { key: "tpDist", min: 12, max: 800 },
+            { key: "tpHeight", min: 2, max: 400 },
             { key: "fpFov", min: 50, max: 100 },
           ];
           const r = range[index - 1];
@@ -1408,7 +1417,7 @@ export default function EndfieldPage() {
       >
         <Canvas
           flat
-          camera={{ position: [6, 5, 8], fov: 42, near: 0.05, far: 500 }}
+          camera={{ position: [6, 5, 8], fov: 55, near: 0.5, far: SCENE_FAR }}
           dpr={[1, 2]}
           gl={{ antialias: true, alpha: false }}
           style={{ width: "100%", height: "100%", background: CLEAR }}
@@ -1457,6 +1466,7 @@ export default function EndfieldPage() {
             viewPanelOpen={viewPanel}
             restPose={restPose}
             stage={stage}
+            sceneName={sceneName}
             onNudgeItem={nudgeSelectedItem}
           />
         </Canvas>
@@ -1694,7 +1704,7 @@ export default function EndfieldPage() {
               <input
                 type="range"
                 min={12}
-                max={80}
+                max={800}
                 step={1}
                 value={viewSettings.tpDist}
                 onChange={(e) => setViewSettings((s) => ({ ...s, tpDist: Number(e.target.value) }))}
@@ -1707,7 +1717,7 @@ export default function EndfieldPage() {
               <input
                 type="range"
                 min={2}
-                max={40}
+                max={400}
                 step={1}
                 value={viewSettings.tpHeight}
                 onChange={(e) => setViewSettings((s) => ({ ...s, tpHeight: Number(e.target.value) }))}

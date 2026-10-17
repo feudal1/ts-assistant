@@ -15,13 +15,13 @@ const DEADZONE = 0.18;
 const BASE_SPEED = 9;
 const TURN_SMOOTH = 10;
 const FOLLOW_SMOOTH = 8;
-/** 约 128m 地形块的半边（场景单位：1.6m 角色 ≈ 20） */
-const MAX_RADIUS = 820;
+/** 四号谷地整张约 2km，对角一半留一点余量（场景单位：1.6m 角色 ≈ 20） */
+const MAX_RADIUS = 18000;
 /** 第一人称转头灵敏度（rad/s） */
 const FP_YAW_SPEED = 2.6;
 const FP_PITCH_SPEED = 1.8;
 /** 第三人称（Canvas 初始）fov，退出第一人称时恢复 */
-const TP_FOV = 42;
+const TP_FOV = 55;
 
 type OrbitLike = { target: THREE.Vector3; enabled: boolean; update: () => void };
 

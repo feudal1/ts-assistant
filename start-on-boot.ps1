@@ -2,7 +2,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File start-on-boot.ps1
 # Twin of start-on-boot.bat (manual runs, shows progress). Starts
 # API(8787)+Vite(5173) in a hidden console, opens the browser once port 5173
-# answers. Exits immediately if already running. Web only, never TaskbarHost.
+# answers. If already running, still opens the browser. Web only, never TaskbarHost.
 # boot-status.log = boot/result lines; boot-log.txt = npm/server output.
 # (Two files: a cmd >> redirect holds its own write pointer, so appending
 # status into the same file gets clobbered by late npm output.)
@@ -16,7 +16,11 @@ function Test-Port([int]$Port) {
   try { $t.Connect('127.0.0.1', $Port); return $true } catch { return $false } finally { $t.Close() }
 }
 
-if (Test-Port 5173) { exit 0 }
+if (Test-Port 5173) {
+  "already running at " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ", browser opened" | Out-File -FilePath $status -Append -Encoding utf8
+  Start-Process 'http://localhost:5173'
+  exit 0
+}
 
 ("==== boot " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + " ====") | Out-File -FilePath $log -Encoding utf8
 ("==== boot " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + " ====") | Out-File -FilePath $status -Encoding utf8

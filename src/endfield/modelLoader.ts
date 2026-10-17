@@ -80,6 +80,7 @@ async function loadOptionalTexture(url: string, colorSpace: THREE.ColorSpace): P
     });
     texture.colorSpace = colorSpace;
     texture.flipY = true;
+    texture.anisotropy = 8;
     return texture;
   } catch {
     return null;
@@ -122,6 +123,63 @@ export async function loadObjFromUrl(url: string): Promise<THREE.Group> {
 
 const SCENE_COLORS = ["#d5dde6", "#8ea0b0", "#c2b39a"];
 
+/** 俯视地表色在陡坡上会拉成竖条。平地只加细颗粒，陡坡改用世界坐标石纹盖住拉丝。 */
+function terrainMaterial(map: THREE.Texture | null, fallback: string): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    color: map ? "#ffffff" : fallback,
+    map: map ?? undefined,
+    metalness: 0.04,
+    roughness: 0.94,
+    side: THREE.DoubleSide,
+  });
+  material.customProgramCacheKey = () => "endfield-terrain-slope";
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vTerrainWorld;\nvarying vec3 vTerrainNormal;")
+      .replace(
+        "#include <normal_vertex>",
+        "#include <normal_vertex>\nvTerrainNormal = normalize(mat3(modelMatrix) * objectNormal);",
+      )
+      .replace(
+        "#include <worldpos_vertex>",
+        "#include <worldpos_vertex>\nvTerrainWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+varying vec3 vTerrainWorld;
+varying vec3 vTerrainNormal;
+float terrainHash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float terrainNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(terrainHash(i), terrainHash(i + vec2(1.0, 0.0)), f.x), mix(terrainHash(i + vec2(0.0, 1.0)), terrainHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}`,
+      )
+      .replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+#ifdef USE_MAP
+  float slope = 1.0 - clamp(vTerrainNormal.y, 0.0, 1.0);
+  float grain = terrainNoise(vTerrainWorld.xz * 0.28);
+  grain = mix(grain, terrainNoise(vTerrainWorld.xz * 0.9), 0.4);
+  vec3 ground = diffuseColor.rgb * mix(0.82, 1.12, grain);
+  float rockN = terrainNoise(vTerrainWorld.xy * 0.62) * 0.65 + terrainNoise(vTerrainWorld.zy * 0.62) * 0.35;
+  rockN = mix(rockN, terrainNoise(vTerrainWorld.xy * 1.7), 0.35);
+  vec3 rock = mix(vec3(0.28, 0.27, 0.24), vec3(0.58, 0.54, 0.47), rockN);
+  float hue = clamp(dot(normalize(diffuseColor.rgb + vec3(0.05)), vec3(0.3, 0.5, 0.2)), 0.0, 1.0);
+  rock *= mix(0.85, 1.15, hue);
+  diffuseColor.rgb = mix(ground, rock, smoothstep(0.16, 0.48, slope));
+#endif`,
+      );
+  };
+  return material;
+}
+
 /** 多份 obj 组成一个场景：各自不居中，合在一起再落地、水平居中。网格不参与点选。 */
 export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
   const group = new THREE.Group();
@@ -134,17 +192,21 @@ export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
       urls[i].replace(/\.obj(?=$|\?)/i, "_D.png"),
       THREE.SRGBColorSpace,
     );
+    const fallback = urls[i].includes("terrain") ? "#7f8f72" : SCENE_COLORS[Math.min(i, SCENE_COLORS.length - 1)];
     const mesh = new THREE.Mesh(
       geometry,
-      new THREE.MeshStandardMaterial({
-        color: map ? "#ffffff" : urls[i].includes("terrain") ? "#7f8f72" : SCENE_COLORS[Math.min(i, SCENE_COLORS.length - 1)],
-        map: map ?? undefined,
-        metalness: 0.05,
-        roughness: map ? 0.92 : 0.84,
-        side: THREE.DoubleSide,
-      }),
+      urls[i].includes("terrain")
+        ? terrainMaterial(map, fallback)
+        : new THREE.MeshStandardMaterial({
+            color: map ? "#ffffff" : fallback,
+            map: map ?? undefined,
+            metalness: 0.05,
+            roughness: map ? 0.92 : 0.84,
+            side: THREE.DoubleSide,
+          }),
     );
     mesh.raycast = () => {};
+    if (urls[i].includes("terrain")) mesh.userData.kind = "terrain";
     group.add(mesh);
   }
   group.updateWorldMatrix(true, true);
@@ -160,12 +222,53 @@ export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
 const pmxCache = new Map<string, THREE.SkinnedMesh>();
 
 /**
+ * three-stdlib 的 MMDLoader 仍走 MeshToonMaterial，且把 PMX ambient 写成高 emissive。
+ * 户外谷地的强平行光一叠，整个人就洗成白模；贴图 colorSpace 也没设。
+ * 这里改成 Standard，贴图按 sRGB，发光清零，透明部分留 alphaTest。
+ */
+function preparePmxMaterials(mesh: THREE.SkinnedMesh): void {
+  if (mesh.userData.pmxMaterialsPrepared) return;
+  const list = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.Material[];
+  const next = list.map((mat) => {
+    const old = mat as THREE.MeshToonMaterial;
+    if (old.map) {
+      old.map.colorSpace = THREE.SRGBColorSpace;
+      old.map.flipY = false;
+      old.map.needsUpdate = true;
+    }
+    const transparent = !!old.transparent || (old.opacity ?? 1) < 0.999;
+    const std = new THREE.MeshStandardMaterial({
+      name: old.name,
+      color: old.color?.clone() ?? new THREE.Color(0xffffff),
+      map: old.map ?? null,
+      transparent,
+      opacity: old.opacity ?? 1,
+      side: old.side ?? THREE.FrontSide,
+      alphaTest: transparent ? Math.max(old.alphaTest ?? 0, 0.2) : (old.alphaTest ?? 0),
+      depthWrite: true,
+      roughness: 0.58,
+      metalness: 0.03,
+      emissive: new THREE.Color(0x000000),
+      emissiveIntensity: 0,
+      fog: true,
+    });
+    old.dispose();
+    return std;
+  });
+  mesh.material = next.length === 1 ? next[0]! : next;
+  mesh.userData.pmxMaterialsPrepared = true;
+}
+
+/**
  * 从 URL 加载 PMX（MMD 模型）成 SkinnedMesh。相对贴图路径按 PMX 所在目录解析，
  * 所以 pmx 必须用「目录型 URL」提供（/api/endfield/models/<mod>/<file>.pmx）。
  */
 export async function loadPmxFromUrl(url: string): Promise<THREE.SkinnedMesh> {
   const cached = pmxCache.get(url);
-  if (cached) return cached;
+  if (cached) {
+    preparePmxMaterials(cached);
+    return cached;
+  }
   const loader = new MMDLoader();
   const mesh = await new Promise<THREE.SkinnedMesh>((resolve, reject) => {
     loader.load(
@@ -177,6 +280,7 @@ export async function loadPmxFromUrl(url: string): Promise<THREE.SkinnedMesh> {
       },
     );
   });
+  preparePmxMaterials(mesh);
   pmxCache.set(url, mesh);
   mesh.userData.bindPose = mesh.skeleton.bones.map((b) => b.position.clone());
   return mesh;
