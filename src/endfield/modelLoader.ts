@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { MMDLoader } from "three-stdlib";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { ImageBitmapLoader } from "three";
 import { geometryFromObj } from "./objMesh";
 
 const FBX_EXT = /\.fbx$/i;
@@ -190,34 +191,6 @@ function centerSceneGroup(group: THREE.Group, sinkToGround: boolean): THREE.Grou
   return group;
 }
 
-/**
- * AABB 底常是悬崖尖，不是路面。取原点附近顶点高度的分位数当路面（避开树顶）。
- * 半径要够大：武陵小径中心 40 单位内可能没有顶点。
- */
-function snapWalkableToOrigin(group: THREE.Group): THREE.Group {
-  group.updateWorldMatrix(true, true);
-  const world = new THREE.Vector3();
-  const heights: number[] = [];
-  const radius = 160;
-  group.traverse((node) => {
-    const mesh = node as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.geometry?.getAttribute("position")) return;
-    const attr = mesh.geometry.getAttribute("position");
-    // 大网格抽样，避免扫几十万顶点拖慢加载
-    const step = Math.max(1, Math.floor(attr.count / 8000));
-    for (let i = 0; i < attr.count; i += step) {
-      world.fromBufferAttribute(attr, i).applyMatrix4(mesh.matrixWorld);
-      if (world.x * world.x + world.z * world.z > radius * radius) continue;
-      heights.push(world.y);
-    }
-  });
-  if (heights.length === 0) return group;
-  heights.sort((a, b) => a - b);
-  const groundY = heights[Math.floor(heights.length * 0.72)] ?? heights[heights.length - 1]!;
-  group.position.y -= groundY;
-  return group;
-}
-
 /** 多份 obj 组成一个场景：各自不居中，合在一起再落地、水平居中。网格不参与点选。 */
 export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
   const group = new THREE.Group();
@@ -251,13 +224,30 @@ export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
 }
 
 /**
- * 场景导出链路会弄坏不少贴图的 alpha：要么整张近乎全透明（RGB 还在），
- * 要么是拉丝噪声，把实体墙/岩/树干抠成条纹甚至整块消失。
- * 判定：贴图不透明像素 <1%（导出坏掉），或网格里有实面积大三角形（实体件，
- * 不是叶牌卡片簇）→ 都当无 alpha 用。真镂空叶牌（梨花/草丛）全是小卡片，保留镂空。
+ * three 的 ImageBitmapLoader 默认 premultiplyAlpha，alpha≈0 的像素 RGB 会被乘成黑。
+ * 武陵 GLB 里不少固有色的 alpha 是导出写坏的（RGB 还在），预乘之后强制不透明也只剩黑。
+ * 这次加载改成直通 alpha，读到的才是 PNG 里的颜色。
  */
-function mapAlphaEffectivelyEmpty(map: THREE.Texture): boolean {
-  const image = map.image as { width?: number; height?: number } | undefined;
+async function loadGlbStraightAlpha(url: string): Promise<Awaited<ReturnType<GLTFLoader["loadAsync"]>>> {
+  const orig = ImageBitmapLoader.prototype.load;
+  ImageBitmapLoader.prototype.load = function (this: InstanceType<typeof ImageBitmapLoader>, loadUrl, onLoad, onProgress, onError) {
+    this.setOptions({ ...this.options, premultiplyAlpha: "none" });
+    return orig.call(this, loadUrl, onLoad, onProgress, onError);
+  };
+  try {
+    return await new GLTFLoader().loadAsync(url);
+  } finally {
+    ImageBitmapLoader.prototype.load = orig;
+  }
+}
+
+/**
+ * 直通 alpha 下判断这张图该不该当镂空。
+ * 几乎没有不透明像素，或 alpha 大量落在半透明（噪声/拉丝，不是叶牌的二值遮罩）→ 当无 alpha，显示整张 RGB。
+ * 梨花枝这类真镂空是「大半全透明 + 一小块全不透明」，mid 很低，保留 alphaTest。
+ */
+function mapAlphaShouldIgnore(map: THREE.Texture): boolean {
+  const image = map.image as CanvasImageSource & { width?: number; height?: number } | undefined;
   if (!image?.width || !image.height) return false;
   const canvas = document.createElement("canvas");
   const N = 48;
@@ -266,50 +256,80 @@ function mapAlphaEffectivelyEmpty(map: THREE.Texture): boolean {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return false;
   try {
-    ctx.drawImage(image as CanvasImageSource, 0, 0, N, N);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(image, 0, 0, N, N);
     const data = ctx.getImageData(0, 0, N, N).data;
-    let opaque = 0;
-    for (let i = 3; i < data.length; i += 4) if (data[i] >= 200) opaque++;
-    return opaque / (N * N) < 0.01;
+    let low = 0;
+    let mid = 0;
+    let hi = 0;
+    const total = N * N;
+    for (let i = 3; i < data.length; i += 4) {
+      const a = data[i] ?? 0;
+      if (a < 32) low++;
+      else if (a >= 224) hi++;
+      else mid++;
+    }
+    if (hi / total < 0.03) return true;
+    if (mid / total >= 0.2) return true;
+    return false;
   } catch {
     return false;
   }
 }
 
-/** 抽样三角形最大面积（GLB 本地单位）：区分实体几何与叶牌卡片簇。 */
-function meshMaxTriangleArea(geometry: THREE.BufferGeometry): number {
-  const pos = geometry.getAttribute("position");
-  if (!pos || pos.itemSize < 3) return 0;
-  const index = geometry.getIndex();
-  const triTotal = Math.floor((index ? index.count : pos.count) / 3);
-  if (triTotal < 1) return 0;
-  const step = Math.max(1, Math.floor(triTotal / 20000));
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
-  const ab = new THREE.Vector3();
-  const ac = new THREE.Vector3();
-  const cr = new THREE.Vector3();
-  let max = 0;
-  for (let t = 0; t < triTotal; t += step) {
-    const i0 = index ? index.getX(t * 3) : t * 3;
-    const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
-    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
-    a.fromBufferAttribute(pos, i0);
-    b.fromBufferAttribute(pos, i1);
-    c.fromBufferAttribute(pos, i2);
-    ab.subVectors(b, a);
-    ac.subVectors(c, a);
-    cr.crossVectors(ab, ac);
-    const area = cr.length() / 2;
-    if (area > max) max = area;
+/**
+ * 全场景包围盒中心不是路。顶点最密的一块地面挪到原点，角色才站在园子里而不是空中。
+ */
+function placeDenseGroundAtOrigin(group: THREE.Group): void {
+  group.updateWorldMatrix(true, true);
+  const cell = 40;
+  const buckets = new Map<string, { n: number; y: number[] }>();
+  const world = new THREE.Vector3();
+  group.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry?.getAttribute("position")) return;
+    const attr = mesh.geometry.getAttribute("position");
+    const step = Math.max(1, Math.floor(attr.count / 4000));
+    for (let i = 0; i < attr.count; i += step) {
+      world.fromBufferAttribute(attr, i).applyMatrix4(mesh.matrixWorld);
+      const key = `${Math.floor(world.x / cell)},${Math.floor(world.z / cell)}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = { n: 0, y: [] };
+        buckets.set(key, bucket);
+      }
+      bucket.n++;
+      if (bucket.y.length < 48) bucket.y.push(world.y);
+    }
+  });
+  let bestKey = "";
+  let bestN = 0;
+  for (const [key, bucket] of buckets) {
+    if (bucket.n > bestN) {
+      bestN = bucket.n;
+      bestKey = key;
+    }
   }
-  return max;
+  if (!bestKey) return;
+  const [kx, kz] = bestKey.split(",").map((part) => Number(part));
+  const ys: number[] = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const bucket = buckets.get(`${(kx ?? 0) + dx},${(kz ?? 0) + dz}`);
+      if (bucket) ys.push(...bucket.y);
+    }
+  }
+  if (ys.length === 0) return;
+  ys.sort((a, b) => a - b);
+  const groundY = ys[Math.floor(ys.length * 0.35)] ?? 0;
+  group.position.x -= ((kx ?? 0) + 0.5) * cell;
+  group.position.z -= ((kz ?? 0) + 0.5) * cell;
+  group.position.y -= groundY;
 }
 
-/** Blender 导出的场景 GLB（米制）。缩放到 MMD 单位后落地居中，不可点选。 */
+/** Blender 导出的场景 GLB（米制）。缩放到 MMD 单位后落到人流最密的地面，不可点选。 */
 export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
-  const gltf = await new GLTFLoader().loadAsync(url);
+  const gltf = await loadGlbStraightAlpha(url);
   const root = gltf.scene;
   root.name = "scene";
   root.userData.kind = "glb-stage";
@@ -318,7 +338,6 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;
-    const solid = meshMaxTriangleArea(mesh.geometry) >= 2;
     const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
     for (const mat of mats) {
       const std = mat as THREE.MeshStandardMaterial;
@@ -326,7 +345,8 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
       if (std.map) {
         std.map.colorSpace = THREE.SRGBColorSpace;
         std.map.anisotropy = 8;
-        healed = solid || mapAlphaEffectivelyEmpty(std.map);
+        std.map.premultiplyAlpha = false;
+        healed = mapAlphaShouldIgnore(std.map);
         if (healed) {
           std.transparent = false;
           std.alphaTest = 0;
@@ -337,7 +357,7 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
       }
       if ("emissive" in std && std.emissive) std.emissive.set(0, 0, 0);
       if ("emissiveIntensity" in std) std.emissiveIntensity = 0;
-      // 叶牌/半透：GLB 常带 alpha，用 alphaTest 去掉黑底
+      // 叶牌：直通 alpha 上用 alphaTest 去掉黑底
       if (!healed && (std.transparent || (std.opacity ?? 1) < 0.999 || std.alphaMap)) {
         std.transparent = false;
         std.alphaTest = Math.max(std.alphaTest ?? 0, 0.35);
@@ -347,8 +367,7 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
       std.needsUpdate = true;
     }
   });
-  centerSceneGroup(root, true);
-  snapWalkableToOrigin(root);
+  placeDenseGroundAtOrigin(root);
   // 对齐完再禁点选，避免射线贴地时被关掉
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;
