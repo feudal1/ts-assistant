@@ -250,6 +250,63 @@ export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
   return centerSceneGroup(group, false);
 }
 
+/**
+ * 场景导出链路会弄坏不少贴图的 alpha：要么整张近乎全透明（RGB 还在），
+ * 要么是拉丝噪声，把实体墙/岩/树干抠成条纹甚至整块消失。
+ * 判定：贴图不透明像素 <1%（导出坏掉），或网格里有实面积大三角形（实体件，
+ * 不是叶牌卡片簇）→ 都当无 alpha 用。真镂空叶牌（梨花/草丛）全是小卡片，保留镂空。
+ */
+function mapAlphaEffectivelyEmpty(map: THREE.Texture): boolean {
+  const image = map.image as { width?: number; height?: number } | undefined;
+  if (!image?.width || !image.height) return false;
+  const canvas = document.createElement("canvas");
+  const N = 48;
+  canvas.width = N;
+  canvas.height = N;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return false;
+  try {
+    ctx.drawImage(image as CanvasImageSource, 0, 0, N, N);
+    const data = ctx.getImageData(0, 0, N, N).data;
+    let opaque = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] >= 200) opaque++;
+    return opaque / (N * N) < 0.01;
+  } catch {
+    return false;
+  }
+}
+
+/** 抽样三角形最大面积（GLB 本地单位）：区分实体几何与叶牌卡片簇。 */
+function meshMaxTriangleArea(geometry: THREE.BufferGeometry): number {
+  const pos = geometry.getAttribute("position");
+  if (!pos || pos.itemSize < 3) return 0;
+  const index = geometry.getIndex();
+  const triTotal = Math.floor((index ? index.count : pos.count) / 3);
+  if (triTotal < 1) return 0;
+  const step = Math.max(1, Math.floor(triTotal / 20000));
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  const cr = new THREE.Vector3();
+  let max = 0;
+  for (let t = 0; t < triTotal; t += step) {
+    const i0 = index ? index.getX(t * 3) : t * 3;
+    const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    a.fromBufferAttribute(pos, i0);
+    b.fromBufferAttribute(pos, i1);
+    c.fromBufferAttribute(pos, i2);
+    ab.subVectors(b, a);
+    ac.subVectors(c, a);
+    cr.crossVectors(ab, ac);
+    const area = cr.length() / 2;
+    if (area > max) max = area;
+  }
+  return max;
+}
+
 /** Blender 导出的场景 GLB（米制）。缩放到 MMD 单位后落地居中，不可点选。 */
 export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
   const gltf = await new GLTFLoader().loadAsync(url);
@@ -261,18 +318,27 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;
+    const solid = meshMaxTriangleArea(mesh.geometry) >= 2;
     const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
     for (const mat of mats) {
       const std = mat as THREE.MeshStandardMaterial;
+      let healed = false;
       if (std.map) {
         std.map.colorSpace = THREE.SRGBColorSpace;
         std.map.anisotropy = 8;
+        healed = solid || mapAlphaEffectivelyEmpty(std.map);
+        if (healed) {
+          std.transparent = false;
+          std.alphaTest = 0;
+          std.opacity = 1;
+          std.depthWrite = true;
+        }
         std.map.needsUpdate = true;
       }
       if ("emissive" in std && std.emissive) std.emissive.set(0, 0, 0);
       if ("emissiveIntensity" in std) std.emissiveIntensity = 0;
       // 叶牌/半透：GLB 常带 alpha，用 alphaTest 去掉黑底
-      if (std.transparent || (std.opacity ?? 1) < 0.999 || std.alphaMap) {
+      if (!healed && (std.transparent || (std.opacity ?? 1) < 0.999 || std.alphaMap)) {
         std.transparent = false;
         std.alphaTest = Math.max(std.alphaTest ?? 0, 0.35);
         std.depthWrite = true;
