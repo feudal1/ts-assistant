@@ -222,6 +222,33 @@ export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
   return centerSceneGroup(group, false);
 }
 
+/** Blender 导出的场景 GLB（米制）。缩放到 MMD 单位后落地居中，不可点选。 */
+export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
+  const gltf = await new GLTFLoader().loadAsync(url);
+  const root = gltf.scene;
+  root.name = "scene";
+  root.userData.kind = "glb-stage";
+  // Blender 米 → 场景单位（1.6m 角色 ≈ 20）
+  root.scale.setScalar(12.5);
+  root.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.raycast = () => {};
+    const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+    for (const mat of mats) {
+      const std = mat as THREE.MeshStandardMaterial;
+      if (std.map) {
+        std.map.colorSpace = THREE.SRGBColorSpace;
+        std.map.needsUpdate = true;
+      }
+      if ("emissive" in std && std.emissive) std.emissive.set(0, 0, 0);
+      if ("emissiveIntensity" in std) std.emissiveIntensity = 0;
+      std.needsUpdate = true;
+    }
+  });
+  return centerSceneGroup(root, true);
+}
+
 /** MMD 舞台 PMX：不进人物缓存，落地居中，不可点选。 */
 export async function loadSceneFromPmxUrl(url: string): Promise<THREE.Group> {
   const loader = new MMDLoader();

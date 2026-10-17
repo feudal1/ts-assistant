@@ -200,7 +200,7 @@ async function listScenes(root) {
         .filter((item) => {
           if (!item.isFile()) return false;
           const lower = item.name.toLowerCase();
-          return lower.endsWith(".obj") || lower.endsWith(".pmx");
+          return lower.endsWith(".obj") || lower.endsWith(".pmx") || lower.endsWith(".glb") || lower.endsWith(".gltf");
         })
         .map((item) => `${entry.name}/${item.name}`);
     } catch {
@@ -209,7 +209,11 @@ async function listScenes(root) {
     files.sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
     if (files.length === 0) continue;
     const hasVegetation = await isDirectory(path.join(sceneDir, "vegetation"));
-    const kind = files.some((f) => f.toLowerCase().endsWith(".pmx")) ? "pmx" : "obj";
+    const kind = files.some((f) => /\.glb$|\.gltf$/i.test(f))
+      ? "glb"
+      : files.some((f) => f.toLowerCase().endsWith(".pmx"))
+        ? "pmx"
+        : "obj";
     scenes.push({ name: entry.name, files, kind, hasVegetation });
   }
   scenes.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));

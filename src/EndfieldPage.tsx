@@ -28,6 +28,7 @@ import {
   loadObjFromUrl,
   loadPmxFromUrl,
   loadSceneFromFiles,
+  loadSceneFromGlbUrl,
   loadSceneFromPmxUrl,
   loadVmdClipFromUrl,
 } from "./endfield/modelLoader";
@@ -48,7 +49,7 @@ type MotionEntry = { name: string; file: string; mtimeMs?: number };
 type SceneEntry = {
   name: string;
   files: string[];
-  kind?: "obj" | "pmx";
+  kind?: "obj" | "pmx" | "glb";
   hasVegetation?: boolean;
 };
 
@@ -793,11 +794,14 @@ export default function EndfieldPage() {
       const urls = entry.files.map(
         (file) => `/api/endfield/scenes/${file.split("/").map((part) => encodeURIComponent(part)).join("/")}`,
       );
+      const glbUrl = urls.find((u) => /\.glb(?:$|\?)/i.test(u) || /\.gltf(?:$|\?)/i.test(u));
       const pmxUrl = urls.find((u) => /\.pmx(?:$|\?)/i.test(u));
       const objUrls = urls.filter((u) => /\.obj(?:$|\?)/i.test(u));
-      const group = pmxUrl
-        ? await loadSceneFromPmxUrl(pmxUrl)
-        : await loadSceneFromFiles(objUrls);
+      const group = glbUrl
+        ? await loadSceneFromGlbUrl(glbUrl)
+        : pmxUrl
+          ? await loadSceneFromPmxUrl(pmxUrl)
+          : await loadSceneFromFiles(objUrls);
       if (!mountedRef.current) {
         disposeObject3D(group);
         return;
@@ -808,8 +812,9 @@ export default function EndfieldPage() {
       });
       setSceneName(entry.name);
       setSceneHasVegetation(Boolean(entry.hasVegetation));
+      const large = Boolean(entry.hasVegetation || entry.kind === "obj" || entry.kind === "glb");
       setViewSettings((v) =>
-        entry.hasVegetation || entry.kind === "obj"
+        large
           ? { ...v, tpDist: Math.max(v.tpDist, 160), tpHeight: Math.max(v.tpHeight, 72) }
           : { ...v, tpDist: 34, tpHeight: 16 },
       );
@@ -844,6 +849,7 @@ export default function EndfieldPage() {
       }
       const preferred =
         sceneList.find((s) => s.name === shared.scene) ||
+        sceneList.find((s) => s.name === "武陵梨花小径") ||
         sceneList.find((s) => s.name === "武陵梨花小道") ||
         sceneList[0];
       if (preferred) {
@@ -1640,7 +1646,7 @@ export default function EndfieldPage() {
                       >
                         {row.name}
                         <span style={{ opacity: 0.55, marginLeft: 8 }}>
-                          {row.kind === "pmx" ? "PMX" : "地形"}
+                          {row.kind === "pmx" ? "PMX" : row.kind === "glb" ? "GLB" : "地形"}
                           {row.hasVegetation ? " · 植被" : ""}
                         </span>
                       </button>
