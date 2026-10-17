@@ -28,8 +28,10 @@ import {
   loadObjFromUrl,
   loadPmxFromUrl,
   loadSceneFromFiles,
+  loadSceneFromPmxUrl,
   loadVmdClipFromUrl,
 } from "./endfield/modelLoader";
+import { disposeObject3D } from "./endfield/disposeObject";
 import { openFeudal3dWithMesh } from "./endfield/showInFeudal3d";
 import "./endfield.css";
 
@@ -43,6 +45,12 @@ type LoadStatus =
 
 type ModelEntry = { name: string; pmxFiles: string[]; fileCount: number };
 type MotionEntry = { name: string; file: string; mtimeMs?: number };
+type SceneEntry = {
+  name: string;
+  files: string[];
+  kind?: "obj" | "pmx";
+  hasVegetation?: boolean;
+};
 
 const IDLE_STATUS: LoadStatus = {
   kind: "idle",
@@ -153,12 +161,13 @@ const PICKUP_RADIUS = 7;
 /** 物品栏菜单每页格子数（4 列 × 3 行网格） */
 const INV_PER_PAGE = 12;
 
-/** RT 圆形菜单：先选入口，再进入物品栏或人物。 */
-type SpaceMode = "normal" | "wheel" | "inventory" | "character";
+/** RT 圆形菜单：先选入口，再进入物品栏 / 人物 / 场景。 */
+type SpaceMode = "normal" | "wheel" | "inventory" | "character" | "scene";
 
 const WHEEL_CHOICES = [
   { label: "物品栏", hint: "拿出零件和武器" },
   { label: "人物", hint: "换模型、选动作" },
+  { label: "场景", hint: "换舞台地形" },
 ] as const;
 
 /** 距角色最近、可拾取的物品（都超出半径返回 null） */
@@ -426,6 +435,7 @@ function EndfieldScene({
   restPose,
   stage,
   sceneName,
+  sceneHasVegetation,
   onNudgeItem,
 }: {
   model: THREE.Object3D | null;
@@ -456,6 +466,7 @@ function EndfieldScene({
   restPose: Record<string, [number, number, number, number]> | null;
   stage: THREE.Object3D | null;
   sceneName: string | null;
+  sceneHasVegetation: boolean;
   onNudgeItem?: (dx: number, dz: number) => void;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
@@ -474,7 +485,7 @@ function EndfieldScene({
 
       {stage ? null : <gridHelper args={[120, 60, "#6b7785", "#c5ced8"]} position={[0, -0.04, 0]} />}
       {stage ? <primitive object={stage} dispose={null} /> : null}
-      {stage && sceneName ? <GameTrees stage={stage} sceneName={sceneName} /> : null}
+      {stage && sceneName && sceneHasVegetation ? <GameTrees stage={stage} sceneName={sceneName} /> : null}
 
       {placedItems.map((item) => (
         <PlacedItemMesh
@@ -583,7 +594,7 @@ export default function EndfieldPage() {
   const [firstPerson, setFirstPerson] = useState(false);
   const [viewPanel, setViewPanel] = useState(false);
   const [viewIndex, setViewIndex] = useState(0);
-  const [viewSettings, setViewSettings] = useState({ tpDist: 160, tpHeight: 72, fpFov: 75 });
+  const [viewSettings, setViewSettings] = useState({ tpDist: 34, tpHeight: 16, fpFov: 75 });
   const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
   const [thumbRev, setThumbRev] = useState(0);
@@ -591,6 +602,9 @@ export default function EndfieldPage() {
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
   const [stage, setStage] = useState<THREE.Object3D | null>(null);
   const [sceneName, setSceneName] = useState<string | null>(null);
+  const [sceneHasVegetation, setSceneHasVegetation] = useState(false);
+  const [scenes, setScenes] = useState<SceneEntry[]>([]);
+  const [sceneIndex, setSceneIndex] = useState(0);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [nearItemId, setNearItemId] = useState<string | null>(null);
@@ -717,23 +731,23 @@ export default function EndfieldPage() {
     [applyObject, detachModel, loadMotion],
   );
 
-  /** 各浏览器共用的当前模型。接口写在正在跑的 8787 上，打开的都是同一份空间。 */
-  const fetchViewModel = useCallback(async () => {
+  /** 各浏览器共用的当前模型/场景。接口写在正在跑的 8787 上，打开的都是同一份空间。 */
+  const fetchView = useCallback(async () => {
     try {
       const res = await fetch("/api/endfield/view");
-      if (!res.ok) return "";
-      const data = (await res.json()) as { model?: string };
-      return data.model ?? "";
+      if (!res.ok) return { model: "", scene: "" };
+      const data = (await res.json()) as { model?: string; scene?: string };
+      return { model: data.model ?? "", scene: data.scene ?? "" };
     } catch {
-      return "";
+      return { model: "", scene: "" };
     }
   }, []);
 
-  const publishView = useCallback((modelPath: string) => {
+  const publishView = useCallback((patch: { model?: string; scene?: string }) => {
     void fetch("/api/endfield/view", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: modelPath }),
+      body: JSON.stringify(patch),
     });
   }, []);
 
@@ -760,82 +774,114 @@ export default function EndfieldPage() {
     }
   }, []);
 
-  /** 启动：拉一次清单，自动加载第一个模型 + 第一个动作 */
+  const fetchSceneList = useCallback(async () => {
+    try {
+      const res = await fetch("/api/endfield/scenes");
+      if (!res.ok) return [] as SceneEntry[];
+      const data = (await res.json()) as { scenes?: SceneEntry[] };
+      const list = data.scenes ?? [];
+      setScenes(list);
+      return list;
+    } catch {
+      return [] as SceneEntry[];
+    }
+  }, []);
+
+  const applyScene = useCallback(async (entry: SceneEntry) => {
+    setStatus({ kind: "loading", message: `正在加载场景 ${entry.name}…` });
+    try {
+      const urls = entry.files.map(
+        (file) => `/api/endfield/scenes/${file.split("/").map((part) => encodeURIComponent(part)).join("/")}`,
+      );
+      const pmxUrl = urls.find((u) => /\.pmx(?:$|\?)/i.test(u));
+      const objUrls = urls.filter((u) => /\.obj(?:$|\?)/i.test(u));
+      const group = pmxUrl
+        ? await loadSceneFromPmxUrl(pmxUrl)
+        : await loadSceneFromFiles(objUrls);
+      if (!mountedRef.current) {
+        disposeObject3D(group);
+        return;
+      }
+      setStage((prev) => {
+        if (prev) disposeObject3D(prev);
+        return group;
+      });
+      setSceneName(entry.name);
+      setSceneHasVegetation(Boolean(entry.hasVegetation));
+      setViewSettings((v) =>
+        entry.hasVegetation || entry.kind === "obj"
+          ? { ...v, tpDist: Math.max(v.tpDist, 160), tpHeight: Math.max(v.tpHeight, 72) }
+          : { ...v, tpDist: 34, tpHeight: 16 },
+      );
+      setResetKey((k) => k + 1);
+      setStatus({ kind: "ready", fileName: entry.name, message: `场景已铺上：${entry.name}` });
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setStatus({
+        kind: "error",
+        message: err instanceof Error ? err.message : "场景加载失败",
+      });
+    }
+  }, []);
+
+  /** 启动：拉一次清单，自动加载共享的人物/场景（没有则取列表第一项） */
   useEffect(() => {
     if (bootedRef.current) return;
     bootedRef.current = true;
     (async () => {
-      const lists = await fetchLists();
+      const [lists, sceneList, shared] = await Promise.all([fetchLists(), fetchSceneList(), fetchView()]);
       if (!mountedRef.current) return;
       if (!lists) {
         setStatus({ kind: "error", message: "模型库接口不可用（chat-proxy 8787）" });
         return;
       }
-      const shared = await fetchViewModel();
-      const firstPmx = shared || (lists.models[0]?.pmxFiles[0] ?? "");
+      const firstPmx = shared.model || (lists.models[0]?.pmxFiles[0] ?? "");
       const firstMotion = lists.motions[0]?.file ?? "";
       const firstMotionMtime = lists.motions[0]?.mtimeMs;
       if (firstPmx) {
         setSelectedPmx(firstPmx);
         await loadLibraryPmx(firstPmx, firstMotion, firstMotionMtime);
       }
-    })();
-  }, [fetchLists, fetchViewModel, loadLibraryPmx]);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/endfield/scenes");
-        if (!res.ok) return;
-        const data = (await res.json()) as { scenes?: { name: string; files: string[] }[] };
-        const first = data.scenes?.[0];
-        if (!first?.files?.length) return;
-        const urls = first.files.map(
-          (file) => `/api/endfield/scenes/${file.split("/").map((part) => encodeURIComponent(part)).join("/")}`,
-        );
-        const group = await loadSceneFromFiles(urls);
-        if (!cancelled) {
-          setStage(group);
-          setSceneName(first.name);
-          setStatus({ kind: "ready", fileName: first.name, message: `场景已铺上：${first.name}` });
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setStatus({
-            kind: "error",
-            message: err instanceof Error ? err.message : "场景加载失败",
-          });
-        }
+      const preferred =
+        sceneList.find((s) => s.name === shared.scene) ||
+        sceneList.find((s) => s.name === "武陵梨花小道") ||
+        sceneList[0];
+      if (preferred) {
+        const at = sceneList.findIndex((s) => s.name === preferred.name);
+        setSceneIndex(at >= 0 ? at : 0);
+        await applyScene(preferred);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx]);
 
-  // 轮询清单：往 motions/models 里新丢文件，几秒内出现在下拉里，页面不用刷新重导
+  // 轮询清单：往 motions/models/scenes 里新丢文件，几秒内出现在下拉里，页面不用刷新重导
   useEffect(() => {
     const timer = setInterval(
       async () => {
-        const [lists, shared] = await Promise.all([fetchLists(), fetchViewModel()]);
+        const [lists, shared, sceneList] = await Promise.all([fetchLists(), fetchView(), fetchSceneList()]);
         if (!mountedRef.current) return;
-        if (shared && shared !== loadedModelPathRef.current) {
-          setSelectedPmx(shared);
-          await loadLibraryPmx(shared, loadedMotionRef.current, loadedMotionMtimeRef.current);
+        if (shared.model && shared.model !== loadedModelPathRef.current) {
+          setSelectedPmx(shared.model);
+          await loadLibraryPmx(shared.model, loadedMotionRef.current, loadedMotionMtimeRef.current);
           return;
+        }
+        if (shared.scene && shared.scene !== sceneName) {
+          const entry = sceneList.find((s) => s.name === shared.scene);
+          if (entry) {
+            const at = sceneList.findIndex((s) => s.name === entry.name);
+            setSceneIndex(at >= 0 ? at : 0);
+            await applyScene(entry);
+            return;
+          }
         }
         if (!lists) return;
         if (!modelRef.current && lists.models[0]?.pmxFiles[0]) {
-          // 打开页面时目录还是空的，后来才有模型：补一次自动加载
           const pmx = lists.models[0].pmxFiles[0];
           setSelectedPmx(pmx);
           await loadLibraryPmx(pmx, lists.motions[0]?.file ?? "", lists.motions[0]?.mtimeMs);
         } else if (modelRef.current && !loadedMotionRef.current && lists.motions[0]?.file) {
-          // 已有模型但还没有动作（比如动作是后来丢进去的）：自动挂上
           await loadMotion(lists.motions[0].file, undefined, lists.motions[0].mtimeMs);
         } else if (modelRef.current && loadedMotionRef.current) {
-          // 已加载的动作文件被重新生成：按 mtime 热替换
           const cur = lists.motions.find((m) => m.file === loadedMotionRef.current);
           if (cur && (cur.mtimeMs ?? 0) !== loadedMotionMtimeRef.current) {
             await loadMotion(cur.file, undefined, cur.mtimeMs);
@@ -845,7 +891,7 @@ export default function EndfieldPage() {
       4000,
     );
     return () => clearInterval(timer);
-  }, [fetchLists, fetchViewModel, loadLibraryPmx, loadMotion]);
+  }, [applyScene, fetchLists, fetchSceneList, fetchView, loadLibraryPmx, loadMotion, sceneName]);
 
   const modelChoices = useMemo(
     () =>
@@ -861,7 +907,7 @@ export default function EndfieldPage() {
   const pickModel = useCallback(
     (pmxPath: string) => {
       setSelectedPmx(pmxPath);
-      publishView(pmxPath);
+      publishView({ model: pmxPath });
       if (!pmxPath) return;
       void loadLibraryPmx(
         pmxPath,
@@ -870,6 +916,16 @@ export default function EndfieldPage() {
       );
     },
     [loadLibraryPmx, loadedMotion, motions, publishView, selectedMotion],
+  );
+
+  const pickScene = useCallback(
+    (name: string) => {
+      const entry = scenes.find((s) => s.name === name);
+      if (!entry) return;
+      publishView({ scene: name });
+      void applyScene(entry);
+    },
+    [applyScene, publishView, scenes],
   );
 
   const pickMotion = useCallback(
@@ -946,7 +1002,7 @@ export default function EndfieldPage() {
     setDragging(false);
   };
 
-  // ---- 手柄：RT 开圆形菜单（物品栏 / 人物）；RT+RS 开视角调节；Y/F 近距拾取；手持时 A/F 放在面前；B=返回（键盘 I/V/F/Enter/Esc 兜底） ----
+  // ---- 手柄：RT 开圆形菜单（物品栏 / 人物 / 场景）；RT+RS 开视角调节；Y/F 近距拾取；手持时 A/F 放在面前；B=返回（键盘 I/V/F/Enter/Esc 兜底） ----
   const invStateRef = useRef({
     mode: "normal" as SpaceMode,
     page: 0,
@@ -954,6 +1010,7 @@ export default function EndfieldPage() {
     wheel: 0,
     charCol: 0,
     charIndex: 0,
+    sceneIndex: 0,
     held: null as HeldItem | null,
     placed: [] as PlacedItem[],
     view: false,
@@ -967,6 +1024,7 @@ export default function EndfieldPage() {
     wheel: wheelIndex,
     charCol,
     charIndex,
+    sceneIndex,
     held: heldItem,
     placed: placedItems,
     view: viewPanel,
@@ -977,10 +1035,16 @@ export default function EndfieldPage() {
   modelChoicesRef.current = modelChoices;
   const motionsRef = useRef(motions);
   motionsRef.current = motions;
+  const scenesRef = useRef(scenes);
+  scenesRef.current = scenes;
+  const sceneNameRef = useRef(sceneName);
+  sceneNameRef.current = sceneName;
   const pickModelRef = useRef(pickModel);
   pickModelRef.current = pickModel;
   const pickMotionRef = useRef(pickMotion);
   pickMotionRef.current = pickMotion;
+  const pickSceneRef = useRef(pickScene);
+  pickSceneRef.current = pickScene;
   const menuPages = Math.max(1, Math.ceil(f3dItems.length / INV_PER_PAGE));
   const f3dItemsRef = useRef<Feudal3dItem[]>([]);
   f3dItemsRef.current = f3dItems;
@@ -1164,7 +1228,7 @@ export default function EndfieldPage() {
             setMenuPage(0);
             setMenuIndex(0);
             setItemMode("inventory");
-          } else {
+          } else if (st.wheel === 1) {
             const modelsNow = modelChoicesRef.current;
             const motionsNow = motionsRef.current;
             const modelAt = modelsNow.findIndex((row) => row.path === loadedModelPathRef.current);
@@ -1173,9 +1237,29 @@ export default function EndfieldPage() {
             setCharIndex(modelAt >= 0 ? modelAt : 0);
             if (motionAt >= 0) setSelectedMotion(motionsNow[motionAt].file);
             setItemMode("character");
+          } else {
+            const list = scenesRef.current;
+            const at = list.findIndex((row) => row.name === sceneNameRef.current);
+            setSceneIndex(at >= 0 ? at : 0);
+            setItemMode("scene");
           }
         }
         if (edge("b") || escNow) setItemMode("normal");
+        return;
+      }
+
+      if (st.mode === "scene") {
+        const list = scenesRef.current;
+        const dir = stickDir();
+        if (dir && dir !== lastDir && list.length > 0) {
+          setSceneIndex((i) => Math.min(list.length - 1, Math.max(0, i + (dir === "D" ? 1 : dir === "U" ? -1 : 0))));
+        }
+        lastDir = dir;
+        if ((edge("a") || enterNow) && list.length > 0) {
+          const row = list[Math.min(st.sceneIndex, list.length - 1)];
+          if (row) pickSceneRef.current(row.name);
+        }
+        if (edge("b") || escNow) setItemMode("wheel");
         return;
       }
 
@@ -1311,9 +1395,9 @@ export default function EndfieldPage() {
   }, [itemMode, f3dItems]);
 
   useEffect(() => {
-    if (itemMode !== "character") return;
+    if (itemMode !== "character" && itemMode !== "scene") return;
     document.querySelector(".endfield-char-row--active")?.scrollIntoView({ block: "nearest" });
-  }, [itemMode, charCol, charIndex]);
+  }, [itemMode, charCol, charIndex, sceneIndex]);
 
   useEffect(() => {
     const up = () => setDraggingId(null);
@@ -1402,7 +1486,7 @@ export default function EndfieldPage() {
           {status.message}
         </p>
         <p className="endfield-hint">
-          手柄：左摇杆移动 · 右摇杆转视角 · RT 开圆形菜单（键盘 I）：物品栏 / 人物 · RT+RS 或 V 开视角调节 ·
+          手柄：左摇杆移动 · 右摇杆转视角 · RT 开圆形菜单（键盘 I）：物品栏 / 人物 / 场景 · RT+RS 或 V 开视角调节 ·
           B 返回（键盘 Esc）· 靠近物品按 Y 拿起（键盘 F）· 手持时按 A/F 放下。
           人物不能点选，摇杆/WASD 直接走动；物品点一下选中后才能拖动。场景会自动铺到脚下。模型和动作在「人物」里换。
           新模型放进 {MODELS_DIR_HINT}\&lt;名字&gt;\。左键旋转 · 中/右键平移 · 滚轮缩放。
@@ -1467,6 +1551,7 @@ export default function EndfieldPage() {
             restPose={restPose}
             stage={stage}
             sceneName={sceneName}
+            sceneHasVegetation={sceneHasVegetation}
             onNudgeItem={nudgeSelectedItem}
           />
         </Canvas>
@@ -1500,6 +1585,12 @@ export default function EndfieldPage() {
                         setItemMode("inventory");
                         return;
                       }
+                      if (i === 2) {
+                        const at = scenes.findIndex((row) => row.name === sceneName);
+                        setSceneIndex(at >= 0 ? at : 0);
+                        setItemMode("scene");
+                        return;
+                      }
                       const modelAt = modelChoices.findIndex((row) => row.path === selectedPmx);
                       setCharCol(0);
                       setCharIndex(modelAt >= 0 ? modelAt : 0);
@@ -1513,6 +1604,52 @@ export default function EndfieldPage() {
               })}
             </div>
             <p className="endfield-wheel-hint">摇杆选择 · A/回车进入 · B/Esc 关闭</p>
+          </div>
+        ) : null}
+        {itemMode === "scene" ? (
+          <div className="endfield-inventory">
+            <div className="endfield-inventory-panel endfield-char-panel">
+              <div className="endfield-inventory-head">
+                <strong>场景</strong>
+                <div className="endfield-inv-nav">
+                  <button type="button" onClick={() => setItemMode("wheel")}>
+                    返回
+                  </button>
+                </div>
+              </div>
+              <div className="endfield-char-cols">
+                <section className="endfield-char-col endfield-char-col--active">
+                  <h3>场景库</h3>
+                  <div className="endfield-char-list">
+                    {scenes.length === 0 ? (
+                      <p className="endfield-char-empty">场景库是空的：C:\my_data\endfield_mods\scenes</p>
+                    ) : null}
+                    {scenes.map((row, i) => (
+                      <button
+                        key={row.name}
+                        type="button"
+                        className={
+                          i === sceneIndex
+                            ? "endfield-char-row endfield-char-row--active"
+                            : row.name === sceneName
+                              ? "endfield-char-row endfield-char-row--current"
+                              : "endfield-char-row"
+                        }
+                        onMouseEnter={() => setSceneIndex(i)}
+                        onClick={() => pickScene(row.name)}
+                      >
+                        {row.name}
+                        <span style={{ opacity: 0.55, marginLeft: 8 }}>
+                          {row.kind === "pmx" ? "PMX" : "地形"}
+                          {row.hasVegetation ? " · 植被" : ""}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </div>
+              <p className="endfield-inventory-hint">摇杆上下选择 · A/回车换场景 · B/Esc 返回</p>
+            </div>
           </div>
         ) : null}
         {itemMode === "character" ? (

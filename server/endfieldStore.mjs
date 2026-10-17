@@ -180,7 +180,7 @@ async function listProps(root) {
   return props;
 }
 
-/** scenes/ 下每个子目录一份场景，列出其中的 .obj（按文件名排序，先地面后摆件）。 */
+/** scenes/ 下每个子目录一份场景：根目录 .obj（地形）或 .pmx（MMD 舞台）；vegetation/ 另加载。 */
 async function listScenes(root) {
   const dir = path.join(root, "scenes");
   if (!(await isDirectory(dir))) return [];
@@ -193,19 +193,24 @@ async function listScenes(root) {
   const scenes = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    // 只取场景根目录的 .obj（地形等）。vegetation/ 等子目录由单独接口加载，不并进整张场景。
     const sceneDir = path.join(dir, entry.name);
     let files = [];
     try {
       files = (await fs.readdir(sceneDir, { withFileTypes: true }))
-        .filter((item) => item.isFile() && item.name.toLowerCase().endsWith(".obj"))
+        .filter((item) => {
+          if (!item.isFile()) return false;
+          const lower = item.name.toLowerCase();
+          return lower.endsWith(".obj") || lower.endsWith(".pmx");
+        })
         .map((item) => `${entry.name}/${item.name}`);
     } catch {
       files = [];
     }
-    const objs = files.sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
-    if (objs.length === 0) continue;
-    scenes.push({ name: entry.name, files: objs });
+    files.sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+    if (files.length === 0) continue;
+    const hasVegetation = await isDirectory(path.join(sceneDir, "vegetation"));
+    const kind = files.some((f) => f.toLowerCase().endsWith(".pmx")) ? "pmx" : "obj";
+    scenes.push({ name: entry.name, files, kind, hasVegetation });
   }
   scenes.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
   return scenes;
@@ -428,20 +433,25 @@ const VIEW_FILE = "view.json";
 
 async function readView(root) {
   let model = "";
+  let scene = "";
   let updatedAt = "";
   try {
     const parsed = JSON.parse(await fs.readFile(path.join(root, VIEW_FILE), "utf8"));
     model = typeof parsed.model === "string" ? parsed.model : "";
+    scene = typeof parsed.scene === "string" ? parsed.scene : "";
     updatedAt = parsed.updatedAt || "";
   } catch {
-    return { model: "", updatedAt: "" };
+    return { model: "", scene: "", updatedAt: "" };
   }
   if (model && (await isPropModelPath(root, model))) {
     const fallback = firstCharacterFile(await readModelDirs(root));
-    if (fallback && fallback !== model) return writeView(root, fallback);
-    return { model: "", updatedAt };
+    if (fallback && fallback !== model) return writeView(root, { model: fallback, scene });
+    return { model: "", scene, updatedAt };
   }
-  return { model, updatedAt };
+  if (scene && !(await isSceneName(root, scene))) {
+    scene = "";
+  }
+  return { model, scene, updatedAt };
 }
 
 async function isPropModelPath(root, rel) {
@@ -451,18 +461,34 @@ async function isPropModelPath(root, rel) {
   return Boolean(row && !row.character);
 }
 
-async function writeView(root, model) {
-  const rel = String(model || "").replace(/\\/g, "/");
-  if (rel) {
-    if (await isPropModelPath(root, rel)) throw new Error("这是物品，不能当作人物");
-    const target = safeResolve(path.join(root, "models"), rel);
+async function isSceneName(root, name) {
+  const clean = String(name || "").replace(/\\/g, "/").split("/").filter(Boolean)[0] || "";
+  if (!clean || clean.includes("..")) return false;
+  return isDirectory(path.join(root, "scenes", clean));
+}
+
+/** body 可只带 model 或 scene，未传的字段保留原值。 */
+async function writeView(root, body = {}) {
+  const current = await readView(root);
+  const nextModel =
+    body.model !== undefined ? String(body.model || "").replace(/\\/g, "/") : current.model;
+  const nextScene =
+    body.scene !== undefined ? String(body.scene || "").replace(/\\/g, "/") : current.scene;
+
+  if (nextModel) {
+    if (await isPropModelPath(root, nextModel)) throw new Error("这是物品，不能当作人物");
+    const target = safeResolve(path.join(root, "models"), nextModel);
     if (!target) throw new Error("非法路径");
     const stat = await fs.stat(target).catch(() => null);
     if (!stat?.isFile()) throw new Error("模型不存在");
   }
-  const body = { model: rel, updatedAt: new Date().toISOString() };
-  await fs.writeFile(path.join(root, VIEW_FILE), JSON.stringify(body));
-  return body;
+  if (nextScene && !(await isSceneName(root, nextScene))) {
+    throw new Error("场景不存在");
+  }
+
+  const out = { model: nextModel, scene: nextScene, updatedAt: new Date().toISOString() };
+  await fs.writeFile(path.join(root, VIEW_FILE), JSON.stringify(out));
+  return out;
 }
 
 function sendPng(res, buf) {
@@ -591,7 +617,7 @@ export async function handleEndfield(req, res) {
   if (pathname === "/api/endfield/view" && method === "PUT") {
     try {
       const body = await readJsonBody(req);
-      sendJson(res, 200, await writeView(root, body?.model));
+      sendJson(res, 200, await writeView(root, body ?? {}));
     } catch (error) {
       sendJson(res, 400, { message: error instanceof Error ? error.message : String(error) });
     }

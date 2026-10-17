@@ -465,8 +465,8 @@ export function GameTrees({ stage, sceneName }: { stage: THREE.Object3D; sceneNa
       cancelled = true;
       for (const item of disposed) {
         if ((item as THREE.Object3D).isObject3D) stage.remove(item as THREE.Object3D);
-        const anyItem = item as THREE.BufferGeometry & THREE.Material & THREE.Texture & { dispose?: () => void };
-        anyItem.dispose?.();
+        const disposable = item as { dispose?: () => void };
+        disposable.dispose?.();
       }
       started.current = false;
     };

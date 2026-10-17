@@ -180,6 +180,16 @@ float terrainNoise(vec2 p) {
   return material;
 }
 
+function centerSceneGroup(group: THREE.Group, sinkToGround: boolean): THREE.Group {
+  group.updateWorldMatrix(true, true);
+  const box = new THREE.Box3().setFromObject(group);
+  const cx = (box.min.x + box.max.x) / 2;
+  const cz = (box.min.z + box.max.z) / 2;
+  // obj 地形：高度保持文件值，中心落脚底；pmx 舞台：整台落到 y=0
+  group.position.set(-cx, sinkToGround ? -box.min.y : 0, -cz);
+  return group;
+}
+
 /** 多份 obj 组成一个场景：各自不居中，合在一起再落地、水平居中。网格不参与点选。 */
 export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
   const group = new THREE.Group();
@@ -209,13 +219,33 @@ export async function loadSceneFromFiles(urls: string[]): Promise<THREE.Group> {
     if (urls[i].includes("terrain")) mesh.userData.kind = "terrain";
     group.add(mesh);
   }
-  group.updateWorldMatrix(true, true);
-  const box = new THREE.Box3().setFromObject(group);
-  const cx = (box.min.x + box.max.x) / 2;
-  const cz = (box.min.z + box.max.z) / 2;
-  // 高度保持文件里的值，这样地形中心可以落在脚底，不必被压到最低点
-  group.position.set(-cx, 0, -cz);
-  return group;
+  return centerSceneGroup(group, false);
+}
+
+/** MMD 舞台 PMX：不进人物缓存，落地居中，不可点选。 */
+export async function loadSceneFromPmxUrl(url: string): Promise<THREE.Group> {
+  const loader = new MMDLoader();
+  const mesh = await new Promise<THREE.SkinnedMesh>((resolve, reject) => {
+    loader.load(
+      url,
+      (loaded) => resolve(loaded),
+      undefined,
+      (err: unknown) => {
+        reject(err instanceof Error ? err : new Error(typeof err === "string" ? err : "场景 PMX 解析失败"));
+      },
+    );
+  });
+  preparePmxMaterials(mesh);
+  mesh.raycast = () => {};
+  mesh.traverse((node) => {
+    const m = node as THREE.Mesh;
+    if (m.isMesh) m.raycast = () => {};
+  });
+  const group = new THREE.Group();
+  group.name = "scene";
+  group.userData.kind = "pmx-stage";
+  group.add(mesh);
+  return centerSceneGroup(group, true);
 }
 
 /** 解析结果进模块级缓存：页面热更新/重挂载直接复用，不重新下载解析（多人/多开共享同一份导入进度） */
