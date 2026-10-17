@@ -474,7 +474,8 @@ function EndfieldScene({
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__endfieldMesh = model;
     (window as unknown as Record<string, unknown>).__endfieldHelper = helper;
-  }, [model, helper]);
+    (window as unknown as Record<string, unknown>).__endfieldStage = stage;
+  }, [model, helper, stage]);
   return (
     <>
       <WhiteBackdrop />

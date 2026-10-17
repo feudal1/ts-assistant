@@ -185,8 +185,36 @@ function centerSceneGroup(group: THREE.Group, sinkToGround: boolean): THREE.Grou
   const box = new THREE.Box3().setFromObject(group);
   const cx = (box.min.x + box.max.x) / 2;
   const cz = (box.min.z + box.max.z) / 2;
-  // obj 地形：高度保持文件值，中心落脚底；pmx 舞台：整台落到 y=0
+  // obj 地形：高度保持文件值，中心落脚底；pmx/glb：整台落到 y=0
   group.position.set(-cx, sinkToGround ? -box.min.y : 0, -cz);
+  return group;
+}
+
+/**
+ * AABB 底常是悬崖尖，不是路面。取原点附近顶点高度的分位数当路面（避开树顶）。
+ * 半径要够大：武陵小径中心 40 单位内可能没有顶点。
+ */
+function snapWalkableToOrigin(group: THREE.Group): THREE.Group {
+  group.updateWorldMatrix(true, true);
+  const world = new THREE.Vector3();
+  const heights: number[] = [];
+  const radius = 160;
+  group.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry?.getAttribute("position")) return;
+    const attr = mesh.geometry.getAttribute("position");
+    // 大网格抽样，避免扫几十万顶点拖慢加载
+    const step = Math.max(1, Math.floor(attr.count / 8000));
+    for (let i = 0; i < attr.count; i += step) {
+      world.fromBufferAttribute(attr, i).applyMatrix4(mesh.matrixWorld);
+      if (world.x * world.x + world.z * world.z > radius * radius) continue;
+      heights.push(world.y);
+    }
+  });
+  if (heights.length === 0) return group;
+  heights.sort((a, b) => a - b);
+  const groundY = heights[Math.floor(heights.length * 0.72)] ?? heights[heights.length - 1]!;
+  group.position.y -= groundY;
   return group;
 }
 
@@ -233,7 +261,6 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;
-    mesh.raycast = () => {};
     const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
     for (const mat of mats) {
       const std = mat as THREE.MeshStandardMaterial;
@@ -246,7 +273,14 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
       std.needsUpdate = true;
     }
   });
-  return centerSceneGroup(root, true);
+  centerSceneGroup(root, true);
+  snapWalkableToOrigin(root);
+  // 对齐完再禁点选，避免射线贴地时被关掉
+  root.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (mesh.isMesh) mesh.raycast = () => {};
+  });
+  return root;
 }
 
 /** MMD 舞台 PMX：不进人物缓存，落地居中，不可点选。 */
