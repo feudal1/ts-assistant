@@ -1,6 +1,5 @@
 import { ClipboardEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { fileToDataUrl } from "./clipboardImage";
-import PlanWeekdayCard from "./PlanWeekdayCard";
 import { persistMediumShortLabel, writeAppCache } from "./appLocalCache";
 import {
   TODO_TASKS_STORAGE_KEY,
@@ -20,6 +19,64 @@ import { dirtyAndDeleted, setListBaseline } from "./sharedListWrite";
 
 const TODO_API_URL = import.meta.env.VITE_TODO_API_URL?.trim() ?? "";
 const AUTO_SYNC_DEBOUNCE_MS = 1000;
+const TODO_SEED_FLAG = "todo_task_seed_20261017_v1";
+
+const SEEDED_TODO_TASKS: Omit<TodoTask, "createdAt">[] = [
+  {
+    id: "seed-20261017-lift",
+    title: "Feudal3D：画一个可模拟的升降台",
+    note: "要有机械结构，并且能做运动模拟。",
+    completed: false,
+  },
+  {
+    id: "seed-20261017-motor",
+    title: "Feudal3D：给零件加电机",
+    note: "增加电机功能，可以把一个零件绑到固定的旋转变量上。",
+    completed: false,
+  },
+  {
+    id: "seed-20261017-drone-repo",
+    title: "寻找 GitHub 自动寻路无人机开源项目",
+    note: "在 GitHub 上找无人机开源项目，重点是能自动寻路的。",
+    completed: false,
+  },
+  {
+    id: "seed-20261017-drone-course",
+    title: "AI 讲寻路无人机设计课（20 节）",
+    note: "让 AI 讲寻路无人机设计课，共 20 节，每节 10 分钟。",
+    completed: false,
+  },
+  {
+    id: "seed-20261017-l4d2-cat",
+    title: "求生之路2：做猫猫 Mod",
+    note: "给求生之路 2 做猫猫 mod。",
+    completed: false,
+  },
+];
+
+/** 只并入一次。之后删掉的任务不会再被加回来。 */
+function mergeSeededTodoTasks(tasks: TodoTask[]): TodoTask[] {
+  try {
+    if (localStorage.getItem(TODO_SEED_FLAG) === "1") return tasks;
+  } catch {
+    return tasks;
+  }
+  const ids = new Set(tasks.map((task) => task.id));
+  const titles = new Set(tasks.map((task) => task.title.trim()));
+  const now = Date.now();
+  const extra = SEEDED_TODO_TASKS.filter(
+    (task) => !ids.has(task.id) && !titles.has(task.title.trim()),
+  ).map((task, index) => ({
+    ...task,
+    createdAt: now + (SEEDED_TODO_TASKS.length - index),
+  }));
+  try {
+    localStorage.setItem(TODO_SEED_FLAG, "1");
+  } catch {
+    return tasks;
+  }
+  return extra.length > 0 ? [...extra, ...tasks] : tasks;
+}
 
 type TodoCachePayload = {
   version: 1;
@@ -90,7 +147,14 @@ export default function TodoTaskPage() {
     [tasks],
   );
 
-  const sortedTasks = useMemo(() => sortTodoTasks(tasks), [tasks]);
+  const sortedTasks = useMemo(() => {
+    const sorted = sortTodoTasks(tasks);
+    let pendingSeq = 0;
+    return sorted.map((task) => ({
+      task,
+      pendingIndex: task.completed ? null : ++pendingSeq,
+    }));
+  }, [tasks]);
 
   useEffect(() => {
     let cancelled = false;
@@ -100,7 +164,7 @@ export default function TodoTaskPage() {
           const dbRes = await listTodoTasksFromDb();
           if (cancelled) return;
           if (dbRes.success && dbRes.tasks.length > 0) {
-            setTasks(dbRes.tasks);
+            setTasks(mergeSeededTodoTasks(dbRes.tasks));
             setStorageStatus(`已从数据库加载（${dbRes.tasks.length} 项）`);
             setHydrated(true);
             return;
@@ -131,7 +195,7 @@ export default function TodoTaskPage() {
 
         const local = await loadTodoTasksFromAppCache();
         if (cancelled) return;
-        setTasks(local);
+        setTasks(mergeSeededTodoTasks(local));
         setStorageStatus(`已从 ${persistMediumShortLabel()} 加载`);
         setHydrated(true);
       } catch (error) {
@@ -303,7 +367,6 @@ export default function TodoTaskPage() {
 
   return (
     <div className="todo-shell">
-      <PlanWeekdayCard />
       <section className="todo-list-panel">
         <div className="todo-list-head">
           <div className="todo-list-head-info">
@@ -327,7 +390,7 @@ export default function TodoTaskPage() {
           <p className="toolbar-muted">还没有任务，点击右上角「添加任务」新建。</p>
         ) : (
           <ul className="todo-list">
-            {sortedTasks.map((task) => (
+            {sortedTasks.map(({ task, pendingIndex }) => (
               <li
                 key={task.id}
                 className={task.completed ? "todo-item todo-item--completed" : "todo-item"}
@@ -338,6 +401,9 @@ export default function TodoTaskPage() {
                     checked={task.completed}
                     onChange={() => toggleCompleted(task.id)}
                   />
+                  {pendingIndex != null ? (
+                    <span className="todo-item-index">{pendingIndex}</span>
+                  ) : null}
                   <span>{task.title}</span>
                 </label>
 

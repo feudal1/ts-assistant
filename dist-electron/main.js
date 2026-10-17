@@ -59,19 +59,19 @@ const BIG_BANKS = [
   { shortName: "招商银行", code: "600036", aliases: ["招商银行"] }
 ];
 const RECENT_HOLDER_WINDOW_DAYS = 120;
-const cache = /* @__PURE__ */ new Map();
-const CACHE_TTL_MS = 10 * 60 * 1e3;
-function cacheGet(key) {
-  const hit = cache.get(key);
+const cache$1 = /* @__PURE__ */ new Map();
+const CACHE_TTL_MS$1 = 10 * 60 * 1e3;
+function cacheGet$1(key) {
+  const hit = cache$1.get(key);
   if (!hit) return void 0;
-  if (Date.now() - hit.at > CACHE_TTL_MS) {
-    cache.delete(key);
+  if (Date.now() - hit.at > CACHE_TTL_MS$1) {
+    cache$1.delete(key);
     return void 0;
   }
   return hit.value;
 }
-function cacheSet(key, value) {
-  cache.set(key, { at: Date.now(), value });
+function cacheSet$1(key, value) {
+  cache$1.set(key, { at: Date.now(), value });
   return value;
 }
 function eastmoneySecCode(code) {
@@ -92,7 +92,7 @@ function holdersAjaxUrl(code, viaProxy) {
   const sec = eastmoneySecCode(code);
   return `https://emweb.securities.eastmoney.com/PC_HSF10/ShareholderResearch/PageAjax?code=${encodeURIComponent(sec)}`;
 }
-function ymd(raw) {
+function ymd$1(raw) {
   if (!raw) return "";
   const m = String(raw).match(/(\d{4}-\d{2}-\d{2})/);
   return m ? m[1] : "";
@@ -146,7 +146,7 @@ function parseProfitFromZyzb(body) {
     };
   }
   const mapped = rows.map((r) => {
-    const reportDate = ymd(String(r.REPORT_DATE ?? ""));
+    const reportDate = ymd$1(String(r.REPORT_DATE ?? ""));
     const reportType = String(r.REPORT_TYPE ?? r.REPORT_DATE_NAME ?? "");
     const parentNetProfit = r.PARENTNETPROFIT === null || r.PARENTNETPROFIT === void 0 || r.PARENTNETPROFIT === "" ? null : Number(r.PARENTNETPROFIT);
     const eps = r.EPSJB === null || r.EPSJB === void 0 || r.EPSJB === "" ? null : Number(r.EPSJB);
@@ -200,7 +200,7 @@ function extractBankIncreases(rows, endDateFallback = "") {
     out.push({
       bank,
       holderName,
-      endDate: ymd(row.END_DATE) || endDateFallback,
+      endDate: ymd$1(row.END_DATE) || endDateFallback,
       holdNum: holdNum !== null && Number.isFinite(holdNum) ? holdNum : null,
       changeRaw: parsed.raw,
       changeNum: parsed.changeNum,
@@ -239,7 +239,7 @@ function parseBankHoldingFromReports(reportDates, rowsByDate) {
   };
 }
 function selectRecentHolderDates(dates) {
-  const uniq = [...new Set(dates.map(ymd).filter(Boolean))].sort((a, b) => a < b ? 1 : -1);
+  const uniq = [...new Set(dates.map(ymd$1).filter(Boolean))].sort((a, b) => a < b ? 1 : -1);
   if (uniq.length === 0) return [];
   const latest = uniq[0];
   const selected = [latest];
@@ -265,22 +265,22 @@ function evaluatePickable(profit, banks) {
     detail: pickable ? `通过：年报盈利、季报盈利、大银行增持（${banks.banksAdded.join("、")}）` : `未通过：${fail.join("；")}`
   };
 }
-const FETCH_HEADERS = {
+const FETCH_HEADERS$1 = {
   "User-Agent": "Mozilla/5.0",
   Referer: "https://emweb.securities.eastmoney.com/"
 };
-async function fetchJson(url) {
-  const resp = await fetch(url, { headers: FETCH_HEADERS });
+async function fetchJson$1(url) {
+  const resp = await fetch(url, { headers: FETCH_HEADERS$1 });
   if (!resp.ok) throw new Error(`接口返回 ${resp.status}`);
   return resp.json();
 }
 async function fetchProfitFilter(code, viaProxy) {
   const key = `profit:${"d"}:${code}`;
-  const cached = cacheGet(key);
+  const cached = cacheGet$1(key);
   if (cached) return cached;
   try {
-    const body = await fetchJson(zyzbUrl(code, viaProxy));
-    return cacheSet(key, parseProfitFromZyzb(body));
+    const body = await fetchJson$1(zyzbUrl(code, viaProxy));
+    return cacheSet$1(key, parseProfitFromZyzb(body));
   } catch (err) {
     return {
       annualProfit: null,
@@ -295,12 +295,12 @@ async function fetchProfitFilter(code, viaProxy) {
 async function fetchBankHoldingFilter(code, viaProxy) {
   var _a2, _b;
   const key = `banks:${"d"}:${code}`;
-  const cached = cacheGet(key);
+  const cached = cacheGet$1(key);
   if (cached) return cached;
   try {
-    const ajax = await fetchJson(holdersAjaxUrl(code, viaProxy));
-    const dateList = (ajax.sdltgd_date ?? []).map((d) => ymd(d.END_DATE)).filter(Boolean);
-    const fallbackLatest = ymd((_b = (_a2 = ajax.sdltgd) == null ? void 0 : _a2[0]) == null ? void 0 : _b.END_DATE);
+    const ajax = await fetchJson$1(holdersAjaxUrl(code, viaProxy));
+    const dateList = (ajax.sdltgd_date ?? []).map((d) => ymd$1(d.END_DATE)).filter(Boolean);
+    const fallbackLatest = ymd$1((_b = (_a2 = ajax.sdltgd) == null ? void 0 : _a2[0]) == null ? void 0 : _b.END_DATE);
     const candidates = dateList.length ? dateList : fallbackLatest ? [fallbackLatest] : [];
     const selected = selectRecentHolderDates(candidates);
     const rowsByDate = {};
@@ -309,10 +309,10 @@ async function fetchBankHoldingFilter(code, viaProxy) {
         rowsByDate[d] = ajax.sdltgd;
         continue;
       }
-      const page = await fetchJson(sdltgdUrl(code, d, viaProxy));
+      const page = await fetchJson$1(sdltgdUrl(code, d, viaProxy));
       rowsByDate[d] = page.sdltgd ?? [];
     }
-    return cacheSet(key, parseBankHoldingFromReports(selected, rowsByDate));
+    return cacheSet$1(key, parseBankHoldingFromReports(selected, rowsByDate));
   } catch (err) {
     return {
       banksAdded: [],
@@ -355,7 +355,7 @@ async function fetchPickFilters(code, viaProxy) {
     };
   }
   const key = `pick:${"d"}:${trimmed}`;
-  const cached = cacheGet(key);
+  const cached = cacheGet$1(key);
   if (cached) return cached;
   const [profit, banks] = await Promise.all([
     fetchProfitFilter(trimmed, viaProxy),
@@ -375,10 +375,223 @@ async function fetchPickFilters(code, viaProxy) {
     detail: `${gate.detail}｜${profit.detail}｜${banks.detail}`,
     error: errors.length ? errors.join("；") : void 0
   };
-  return cacheSet(key, result);
+  return cacheSet$1(key, result);
 }
 function fetchPickFiltersDirect(code) {
   return fetchPickFilters(code, false);
+}
+const BIG_MONEY_WINDOW_DAYS = 60;
+const cache = /* @__PURE__ */ new Map();
+const CACHE_TTL_MS = 10 * 60 * 1e3;
+function cacheGet(key) {
+  const hit = cache.get(key);
+  if (!hit) return void 0;
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    cache.delete(key);
+    return void 0;
+  }
+  return hit.value;
+}
+function cacheSet(key, value) {
+  cache.set(key, { at: Date.now(), value });
+  return value;
+}
+function datacenterQuery(reportName, filter, pageSize) {
+  return [
+    "sortColumns=TRADE_DATE",
+    "sortTypes=-1",
+    `pageSize=${pageSize}`,
+    "pageNumber=1",
+    `reportName=${reportName}`,
+    "columns=ALL",
+    `filter=${encodeURIComponent(filter)}`
+  ].join("&");
+}
+function lhbUrl(code, viaProxy) {
+  const q = datacenterQuery("RPT_DAILYBILLBOARD_DETAILSNEW", `(SECURITY_CODE="${code}")`, 8);
+  return `https://datacenter-web.eastmoney.com/api/data/v1/get?${q}`;
+}
+function blockTradeUrl(code, viaProxy) {
+  const q = datacenterQuery("RPT_DATA_BLOCKTRADE", `(SECURITY_CODE="${code}")`, 8);
+  return `https://datacenter-web.eastmoney.com/api/data/v1/get?${q}`;
+}
+function sinaDaima(code) {
+  if (code.startsWith("6") || code.startsWith("9")) return `sh${code}`;
+  if (code.startsWith("4") || code.startsWith("8")) return `bj${code}`;
+  return `sz${code}`;
+}
+function fundFlowUrl(code, viaProxy) {
+  const q = `page=1&num=30&sort=opendate&asc=0&daima=${encodeURIComponent(sinaDaima(code))}`;
+  return `https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb?${q}`;
+}
+function ymd(raw) {
+  if (raw === null || raw === void 0) return "";
+  const m = String(raw).match(/(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : "";
+}
+function num(raw) {
+  if (raw === null || raw === void 0 || raw === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+function daysAgo(date) {
+  const t = Date.parse(`${date}T00:00:00+08:00`);
+  if (!Number.isFinite(t)) return Number.POSITIVE_INFINITY;
+  const today = /* @__PURE__ */ new Date();
+  const t0 = Date.parse(
+    `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}T00:00:00+08:00`
+  );
+  return Math.round((t0 - t) / 864e5);
+}
+function fmtAmt(n) {
+  if (n === null || n === void 0 || !Number.isFinite(n)) return "—";
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(n);
+  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
+  if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(abs >= 1e7 ? 0 : 1)}万`;
+  return `${sign}${abs.toFixed(0)}`;
+}
+function parseLhbRows(body) {
+  var _a2;
+  const payload = body;
+  const rows = Array.isArray((_a2 = payload == null ? void 0 : payload.result) == null ? void 0 : _a2.data) ? payload.result.data : [];
+  return rows.map((r) => ({
+    tradeDate: ymd(r.TRADE_DATE),
+    changeRate: num(r.CHANGE_RATE),
+    netAmt: num(r.BILLBOARD_NET_AMT),
+    buyAmt: num(r.BILLBOARD_BUY_AMT),
+    sellAmt: num(r.BILLBOARD_SELL_AMT),
+    explain: String(r.EXPLAIN ?? "").trim(),
+    reason: String(r.EXPLANATION ?? "").trim(),
+    d1Chg: num(r.D1_CLOSE_ADJCHRATE),
+    d5Chg: num(r.D5_CLOSE_ADJCHRATE)
+  })).filter((r) => r.tradeDate);
+}
+function parseBlockTradeRows(body) {
+  var _a2;
+  const payload = body;
+  const rows = Array.isArray((_a2 = payload == null ? void 0 : payload.result) == null ? void 0 : _a2.data) ? payload.result.data : [];
+  return rows.map((r) => ({
+    tradeDate: ymd(r.TRADE_DATE),
+    dealPrice: num(r.DEAL_PRICE),
+    premiumRatio: num(r.PREMIUM_RATIO),
+    dealVolume: num(r.DEAL_VOLUME),
+    dealAmt: num(r.DEAL_AMT),
+    buyerName: String(r.BUYER_NAME ?? "").trim(),
+    sellerName: String(r.SELLER_NAME ?? "").trim()
+  })).filter((r) => r.tradeDate);
+}
+function parseFundFlowHistory(body) {
+  const rows = Array.isArray(body) ? body : [];
+  const out = [];
+  for (const r of rows) {
+    const date = String(r.opendate ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const huge = num(r.r0_net);
+    const big = num(r.r1_net);
+    if (huge === null || big === null) continue;
+    const ratio = num(r.changeratio);
+    out.push({
+      date,
+      mainIn: huge + big,
+      bigIn: big,
+      hugeIn: huge,
+      close: num(r.trade),
+      changeRate: ratio !== null ? ratio * 100 : null
+    });
+  }
+  return out.reverse();
+}
+function sumMainIn(flows, lastN) {
+  if (flows.length === 0) return null;
+  return flows.slice(-lastN).reduce((sum, f) => sum + f.mainIn, 0);
+}
+function evaluateBigMoney(code, lhb, trades, flows) {
+  const lhbRecent = lhb.filter((r) => daysAgo(r.tradeDate) <= BIG_MONEY_WINDOW_DAYS);
+  const lhbNet60d = lhbRecent.reduce((sum, r) => sum + (r.netAmt ?? 0), 0);
+  const tradesRecent = trades.filter((r) => daysAgo(r.tradeDate) <= BIG_MONEY_WINDOW_DAYS);
+  const blockAmt60d = tradesRecent.reduce((sum, r) => sum + (r.dealAmt ?? 0), 0);
+  const blockPremiumAmt60d = tradesRecent.filter((r) => (r.premiumRatio ?? -1) >= 0).reduce((sum, r) => sum + (r.dealAmt ?? 0), 0);
+  const mainIn5d = sumMainIn(flows, 5);
+  const mainIn20d = sumMainIn(flows, 20);
+  const lhbHit = lhbNet60d > 0;
+  const blockHit = blockPremiumAmt60d > 0;
+  const flowHit = (mainIn20d ?? 0) > 0;
+  const bigBuySignal = lhbHit || blockHit || flowHit;
+  const bits = [];
+  if (lhbRecent.length) {
+    bits.push(`近${BIG_MONEY_WINDOW_DAYS}天龙虎榜上榜${lhbRecent.length}次、净买${fmtAmt(lhbNet60d)}`);
+  } else {
+    bits.push(`近${BIG_MONEY_WINDOW_DAYS}天无龙虎榜记录${lhb.length ? `（最近一次 ${lhb[0].tradeDate}）` : ""}`);
+  }
+  if (tradesRecent.length) {
+    bits.push(
+      `大宗交易${tradesRecent.length}笔共${fmtAmt(blockAmt60d)}${blockPremiumAmt60d > 0 ? `（平价/溢价${fmtAmt(blockPremiumAmt60d)}）` : "（全部折价）"}`
+    );
+  } else {
+    bits.push(`近${BIG_MONEY_WINDOW_DAYS}天无大宗交易${trades.length ? `（最近一次 ${trades[0].tradeDate}）` : ""}`);
+  }
+  bits.push(`近5日主力净流入${fmtAmt(mainIn5d)}、近20日${fmtAmt(mainIn20d)}（新浪口径）`);
+  const why = [lhbHit ? "龙虎榜净买" : "", blockHit ? "大宗溢价成交" : "", flowHit ? "近20日主力净流入" : ""].filter(Boolean);
+  return {
+    code,
+    lhb,
+    blockTrades: trades,
+    flows,
+    lhbNet60d,
+    blockAmt60d,
+    blockPremiumAmt60d,
+    mainIn5d,
+    mainIn20d,
+    bigBuySignal,
+    summary: bigBuySignal ? `有大客户大手笔买入迹象：${why.join("、")}` : "近期未见大手笔买入信号（三大来源均无净买入）"
+  };
+}
+const FETCH_HEADERS = {
+  "User-Agent": "Mozilla/5.0",
+  Referer: "https://data.eastmoney.com/"
+};
+const SINA_FETCH_HEADERS = {
+  "User-Agent": "Mozilla/5.0",
+  Referer: "https://finance.sina.com.cn/"
+};
+async function fetchJson(url, headers = FETCH_HEADERS) {
+  const resp = await fetch(url, { headers });
+  if (!resp.ok) throw new Error(`接口返回 ${resp.status}`);
+  return resp.json();
+}
+async function fetchBigMoney(code, viaProxy) {
+  const trimmed = code.trim();
+  if (!/^\d{6}$/.test(trimmed)) {
+    return {
+      ...evaluateBigMoney(trimmed, [], [], []),
+      summary: "股票代码无效",
+      error: "股票代码无效"
+    };
+  }
+  const key = `bigmoney:${"d"}:${trimmed}`;
+  const cached = cacheGet(key);
+  if (cached) return cached;
+  const [lhbBody, tradeBody, flowBody] = await Promise.all([
+    fetchJson(lhbUrl(trimmed)).catch(() => null),
+    fetchJson(blockTradeUrl(trimmed)).catch(() => null),
+    fetchJson(fundFlowUrl(trimmed), SINA_FETCH_HEADERS).catch(() => null)
+  ]);
+  const lhb = lhbBody ? parseLhbRows(lhbBody) : [];
+  const trades = tradeBody ? parseBlockTradeRows(tradeBody) : [];
+  const flows = flowBody ? parseFundFlowHistory(flowBody) : [];
+  const result = evaluateBigMoney(trimmed, lhb, trades, flows);
+  if (!lhbBody || !tradeBody || !flowBody) {
+    const failed = [];
+    if (!lhbBody) failed.push("龙虎榜");
+    if (!tradeBody) failed.push("大宗交易");
+    if (!flowBody) failed.push("资金流");
+    result.error = `${failed.join("、")}数据加载失败`;
+  }
+  return cacheSet(key, result);
+}
+function fetchBigMoneyDirect(code) {
+  return fetchBigMoney(code);
 }
 const ROOT_TAB_IDS = [
   "chat",
@@ -406,6 +619,7 @@ const ROOT_TAB_IDS = [
   "aiMemory",
   "todoTask",
   "dailySchedule",
+  "planCards",
   "planQuota",
   "extraPartList",
   "pcMonitor",
@@ -448,7 +662,7 @@ const ROOT_TAB_LABELS = {
   modelingWorkflow: "建模工作流",
   chili3d: "Chili3D",
   feudal3d: "Feudal3D",
-  endfield: "终末地",
+  endfield: "我的空间",
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
   customBlankingBom: "自选下料（导出BOM）",
@@ -466,6 +680,7 @@ const ROOT_TAB_LABELS = {
   aiMemory: "AI 记忆库",
   todoTask: "待做任务",
   dailySchedule: "日程表",
+  planCards: "订阅套餐",
   planQuota: "用量查询",
   extraPartList: "多做零件清单",
   pcMonitor: "电脑监控",
@@ -520,6 +735,7 @@ const ROOT_NAV_ITEMS = [
           "sketch",
           "todoTask",
           "dailySchedule",
+          "planCards",
           "planQuota",
           "partDrawing",
           "customBlankingBom",
@@ -5909,6 +6125,28 @@ ipcMain.handle("stock:fetch-daily", async (_e, rawCode, rawName) => {
       name,
       klines: [],
       error: err instanceof Error ? err.message : "行情加载失败"
+    };
+  }
+});
+ipcMain.handle("stock:fetch-big-money", async (_e, rawCode) => {
+  const code = String(rawCode ?? "").trim();
+  try {
+    return await fetchBigMoneyDirect(code);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "大资金动向加载失败";
+    return {
+      code,
+      lhb: [],
+      blockTrades: [],
+      flows: [],
+      lhbNet60d: 0,
+      blockAmt60d: 0,
+      blockPremiumAmt60d: 0,
+      mainIn5d: null,
+      mainIn20d: null,
+      bigBuySignal: false,
+      summary: msg,
+      error: msg
     };
   }
 });

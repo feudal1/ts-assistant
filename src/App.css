@@ -4567,6 +4567,13 @@ body.graph-image-modal-open .root-main {
   font-weight: 600;
 }
 
+.todo-item-index {
+  flex: 0 0 auto;
+  min-width: 1.4em;
+  color: #165dff;
+  font-variant-numeric: tabular-nums;
+}
+
 .todo-item-note {
   margin: 0;
   color: #4e5969;

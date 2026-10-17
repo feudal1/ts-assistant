@@ -266,10 +266,18 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
       const std = mat as THREE.MeshStandardMaterial;
       if (std.map) {
         std.map.colorSpace = THREE.SRGBColorSpace;
+        std.map.anisotropy = 8;
         std.map.needsUpdate = true;
       }
       if ("emissive" in std && std.emissive) std.emissive.set(0, 0, 0);
       if ("emissiveIntensity" in std) std.emissiveIntensity = 0;
+      // 叶牌/半透：GLB 常带 alpha，用 alphaTest 去掉黑底
+      if (std.transparent || (std.opacity ?? 1) < 0.999 || std.alphaMap) {
+        std.transparent = false;
+        std.alphaTest = Math.max(std.alphaTest ?? 0, 0.35);
+        std.depthWrite = true;
+      }
+      std.side = THREE.DoubleSide;
       std.needsUpdate = true;
     }
   });

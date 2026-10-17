@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { readPlanCards, writePlanCards, type PlanCardFields, type PlanKey } from "./planQuotaStore";
 
-/** 主页顶部：当前周几 + 套餐名与续费日。用量查询在单独页面。 */
+/** 订阅套餐页：当前周几 + 套餐名与续费日。用量查询在单独页面。 */
 type PlanStore = Record<PlanKey, PlanCardFields>;
 
 const SUBS: readonly { key: PlanKey; name: string; planPlaceholder: string }[] = [

@@ -26,6 +26,7 @@ export type RootTab =
   | "aiMemory"
   | "todoTask"
   | "dailySchedule"
+  | "planCards"
   | "planQuota"
   | "extraPartList"
   | "pcMonitor"
@@ -86,6 +87,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "aiMemory",
   "todoTask",
   "dailySchedule",
+  "planCards",
   "planQuota",
   "extraPartList",
   "pcMonitor",
@@ -147,6 +149,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   aiMemory: "AI 记忆库",
   todoTask: "待做任务",
   dailySchedule: "日程表",
+  planCards: "订阅套餐",
   planQuota: "用量查询",
   extraPartList: "多做零件清单",
   pcMonitor: "电脑监控",
@@ -232,6 +235,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "sketch",
           "todoTask",
           "dailySchedule",
+          "planCards",
           "planQuota",
           "partDrawing",
           "customBlankingBom",

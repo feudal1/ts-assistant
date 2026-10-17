@@ -13,6 +13,7 @@ const ImageVectorPage = lazy(() => import("./ImageVectorPage"));
 const DesignKnowledgeGraphPage = lazy(() => import("./DesignKnowledgeGraphPage"));
 const TodoTaskPage = lazy(() => import("./TodoTaskPage"));
 const DailySchedulePage = lazy(() => import("./DailySchedulePage"));
+const PlanCardsPage = lazy(() => import("./PlanCardsPage"));
 const PlanQuotaPage = lazy(() => import("./PlanQuotaPage"));
 const ExtraPartListPage = lazy(() => import("./ExtraPartListPage"));
 const PcMonitorPage = lazy(() => import("./PcMonitorPage"));
@@ -407,6 +408,8 @@ export default function App() {
       <TodoTaskPage />
     ) : tab === "dailySchedule" ? (
       <DailySchedulePage />
+    ) : tab === "planCards" ? (
+      <PlanCardsPage />
     ) : tab === "planQuota" ? (
       <PlanQuotaPage />
     ) : tab === "extraPartList" ? (
@@ -508,6 +511,7 @@ export default function App() {
       }
     >
       <div className="app-main-col">
+      {isEndfieldTab ? null : (
       <nav className="root-nav root-nav--float" aria-label="主导航">
         <RootNavTabs
           tab={tab}
@@ -542,8 +546,9 @@ export default function App() {
           }
         />
       </nav>
+      )}
 
-      {ghost ? (
+      {ghost && !isEndfieldTab ? (
         <div
           className="root-tab-drag-ghost"
           style={{
