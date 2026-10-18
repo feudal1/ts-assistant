@@ -18,6 +18,8 @@ import {
   FEUDAL3D_GAMEPAD_HINT,
   feudal3dAimClient,
   feudal3dPointer,
+  lockFeudal3dPointer,
+  setFeudal3dPointer,
   stepFeudal3dPointer,
   feudal3dGamepadAllows,
   feudal3dGamepadTyping,
@@ -1001,6 +1003,7 @@ export class Feudal3dEngine {
   private camAnim: { from: CamState; to: CamState; start: number; dur: number } | null = null;
   private gamepadClock = 0;
   private gamepadSeen = false;
+  private gamepadPen = false;
   private gamepadMark: HTMLDivElement | null = null;
 
   // 指针状态
@@ -5750,11 +5753,36 @@ export class Feudal3dEngine {
       this.msg(FEUDAL3D_GAMEPAD_HINT);
     }
     if (handleFeudal3dGamepadMenu(pad)) return;
+    const pen = this.mode === "sketch" && this.tool !== "move" && this.sketchIntent !== "edit";
+    lockFeudal3dPointer(pen);
+    if (pen && !this.gamepadPen) {
+      this.gamepadPen = true;
+      this.msg(this.tool === "free"
+        ? "草图笔：右摇杆移动笔尖，A 落点。靠近起点再按 A 会闭合"
+        : "草图笔：右摇杆移动，A 定起点，再按 A 定大小，B 取消这一笔");
+    } else if (!pen && this.gamepadPen) {
+      this.gamepadPen = false;
+      setFeudal3dPointer(false);
+    }
     const pointer = stepFeudal3dPointer(pad, dt);
     this.placeGamepadCrosshair();
     if (pointer.toggled) this.msg(pointer.on ? "指针模式：右摇杆移动准星，A 选零件，B 或 X 退出" : "已退出指针模式");
+    if (pen && this.primDrag) this.previewPrimAtAim();
+    if (pen && pad.cancel && this.primDrag) {
+      this.primDrag = null;
+      this.prim = null;
+      this.updateDims();
+      this.updateSketchObjects();
+      this.msg("已取消这一笔");
+      this.emit();
+      return;
+    }
+    if (pen && pad.confirm) {
+      this.gamepadSketchConfirm();
+      return;
+    }
     if (this.pointers.size || this.dragInfo || this.pinch || this.partDrag || !dt) return;
-    if (!this.moveMode && (pad.lookX || pad.lookY)) {
+    if (!this.moveMode && !pen && (pad.lookX || pad.lookY)) {
       this.camAnim = null;
       const px = (1.55 * dt) / 0.0075;
       this.rotateBy(pad.lookX * px, -pad.lookY * px);
@@ -6041,45 +6069,8 @@ export class Feudal3dEngine {
         return;
       }
       if (this.primDrag) {
-        // 矩形/方管/圆形拖拽预览：实时更新图元与尺寸标注
         const p = this.sketchPointAt(e);
-        if (p) {
-          if (this.tool === "rect" || this.tool === "tube") {
-            const base = {
-              cx: (this.primDrag.ax + p.x) / 2,
-              cy: (this.primDrag.ay + p.y) / 2,
-              w: Math.abs(p.x - this.primDrag.ax),
-              h: Math.abs(p.y - this.primDrag.ay),
-            };
-            this.prim =
-              this.tool === "rect" ? { kind: "rect", ...base } : { kind: "tube", ...base, wall: this.tubeWall };
-          } else if (this.tool === "hex") {
-            this.prim = {
-              kind: "hex",
-              cx: this.primDrag.ax,
-              cy: this.primDrag.ay,
-              r: Math.hypot(p.x - this.primDrag.ax, p.y - this.primDrag.ay),
-            };
-          } else if (this.tool === "sprocket") {
-            this.prim = {
-              kind: "sprocket",
-              cx: this.primDrag.ax,
-              cy: this.primDrag.ay,
-              r: Math.hypot(p.x - this.primDrag.ax, p.y - this.primDrag.ay),
-              teeth: this.sprocketTeeth,
-              chamfer: SPROCKET_08B.chamfer,
-            };
-          } else {
-            this.prim = {
-              kind: "circle",
-              cx: this.primDrag.ax,
-              cy: this.primDrag.ay,
-              r: Math.hypot(p.x - this.primDrag.ax, p.y - this.primDrag.ay),
-            };
-          }
-          this.updateDims();
-          this.updateSketchObjects();
-        }
+        if (p) this.applyPrimDragPoint(p);
       } else if (this.stroking) {
         const p = this.sketchPointAt(e);
         if (p) this.appendStrokePoint(p);
@@ -6919,6 +6910,70 @@ export class Feudal3dEngine {
     }
     if (canSketch) this.enterSketch();
     else this.emit();
+  }
+
+  private previewPrimAtAim() {
+    const p = this.sketchPointAt(feudal3dAimClient(this.canvas.getBoundingClientRect()));
+    if (p) this.applyPrimDragPoint(p);
+  }
+
+  /** 手柄草图笔：自由绘制按 A 落点；矩形/圆/方管/六角/链轮第一次 A 定起点，第二次 A 定大小。 */
+  private gamepadSketchConfirm() {
+    const p = this.sketchPointAt(feudal3dAimClient(this.canvas.getBoundingClientRect()));
+    if (!p) {
+      this.msg("笔尖不在草图面上，先把右摇杆移到草图里");
+      return;
+    }
+    if (this.tool === "free") {
+      this.addSketchVertex(p);
+      return;
+    }
+    if (!this.primDrag) {
+      this.stashPrimIntoPolys();
+      this.primDrag = { ax: p.x, ay: p.y };
+      this.msg("右摇杆拉出大小，再按 A 确定，B 取消");
+      return;
+    }
+    this.applyPrimDragPoint(p);
+    this.commitPrimDrag();
+  }
+
+  private applyPrimDragPoint(p: THREE.Vector2) {
+    if (!this.primDrag) return;
+    if (this.tool === "rect" || this.tool === "tube") {
+      const base = {
+        cx: (this.primDrag.ax + p.x) / 2,
+        cy: (this.primDrag.ay + p.y) / 2,
+        w: Math.abs(p.x - this.primDrag.ax),
+        h: Math.abs(p.y - this.primDrag.ay),
+      };
+      this.prim = this.tool === "rect" ? { kind: "rect", ...base } : { kind: "tube", ...base, wall: this.tubeWall };
+    } else if (this.tool === "hex") {
+      this.prim = {
+        kind: "hex",
+        cx: this.primDrag.ax,
+        cy: this.primDrag.ay,
+        r: Math.hypot(p.x - this.primDrag.ax, p.y - this.primDrag.ay),
+      };
+    } else if (this.tool === "sprocket") {
+      this.prim = {
+        kind: "sprocket",
+        cx: this.primDrag.ax,
+        cy: this.primDrag.ay,
+        r: Math.hypot(p.x - this.primDrag.ax, p.y - this.primDrag.ay),
+        teeth: this.sprocketTeeth,
+        chamfer: SPROCKET_08B.chamfer,
+      };
+    } else {
+      this.prim = {
+        kind: "circle",
+        cx: this.primDrag.ax,
+        cy: this.primDrag.ay,
+        r: Math.hypot(p.x - this.primDrag.ax, p.y - this.primDrag.ay),
+      };
+    }
+    this.updateDims();
+    this.updateSketchObjects();
   }
 
   /** 矩形/方管/圆形拖拽收笔：太小的丢弃，合法的保留图元并固定在 2D 草图（不自动进拉伸）；画完退出绘制工具 */

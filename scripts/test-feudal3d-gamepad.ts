@@ -6,6 +6,7 @@ import {
   resetFeudal3dGamepadUiForTests,
   feudal3dAimNdc,
   resetFeudal3dPointerForTests,
+  lockFeudal3dPointer,
   sampleFeudal3dGamepad,
   shapeStick,
   stepFeudal3dPointer,
@@ -176,5 +177,10 @@ const bExit = stepFeudal3dPointer({ ...xHeld, pointer: false, cancel: true, panX
 assert(!bExit.on && bExit.cancelConsumed, "B leaves pointer mode and consumes cancel");
 assert(feudal3dAimNdc().x === 0 && feudal3dAimNdc().y === 0, "aim returns to center after exit");
 resetFeudal3dPointerForTests();
+lockFeudal3dPointer(true);
+const locked = stepFeudal3dPointer({ ...xHeld, pointer: true, cancel: true, panX: 1, panY: 0 }, 0.2);
+assert(locked.on && !locked.toggled && !locked.cancelConsumed, "sketch pen stays on when X/B are pressed");
+assert(feudal3dAimNdc().x > 0.2, "right stick still moves the pen");
+lockFeudal3dPointer(false);
 
 console.log("feudal3d gamepad ok");

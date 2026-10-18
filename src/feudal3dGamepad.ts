@@ -163,6 +163,8 @@ export type Feudal3dPointer = { on: boolean; x: number; y: number };
 let pointerOn = false;
 let pointerX = 0;
 let pointerY = 0;
+/** 草图绘制时锁住准星：右摇杆只移动笔尖，X/B 不退出指针。 */
+let pointerLocked = false;
 
 function clampPointer(v: number) {
   return Math.max(-0.94, Math.min(0.94, v));
@@ -198,7 +200,7 @@ export function stepFeudal3dPointer(pad: Feudal3dGamepadSample, dt: number): { o
   }
   let toggled = false;
   let cancelConsumed = false;
-  if (pad.pointer) {
+  if (pad.pointer && !pointerLocked) {
     pointerOn = !pointerOn;
     if (pointerOn) {
       pointerX = 0;
@@ -206,7 +208,7 @@ export function stepFeudal3dPointer(pad: Feudal3dGamepadSample, dt: number): { o
     }
     toggled = true;
   }
-  if (pointerOn && pad.cancel) {
+  if (pointerOn && pad.cancel && !pointerLocked) {
     pointerOn = false;
     cancelConsumed = true;
   }
@@ -222,6 +224,21 @@ export function resetFeudal3dPointerForTests() {
   pointerOn = false;
   pointerX = 0;
   pointerY = 0;
+  pointerLocked = false;
+}
+
+/** 草图笔：打开后右摇杆移动笔尖，直到解锁。 */
+export function lockFeudal3dPointer(locked: boolean) {
+  pointerLocked = locked;
+  if (locked) pointerOn = true;
+}
+
+export function setFeudal3dPointer(on: boolean) {
+  pointerOn = on;
+  if (!on) {
+    pointerX = 0;
+    pointerY = 0;
+  }
 }
 
 export type Feudal3dGamepadMenuAction = {
