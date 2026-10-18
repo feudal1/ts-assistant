@@ -601,6 +601,7 @@ export type TodoTasksDbTaskRow = {
   note: string;
   imageDataUrl?: string;
   completed: boolean;
+  awaitingConfirm: boolean;
   createdAt: number;
   completedAt?: number;
 };

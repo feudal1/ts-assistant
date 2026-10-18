@@ -124,3 +124,34 @@ export function openFeudal3dWithMesh(name: string, root: THREE.Object3D, fallbac
   stageFeudal3dMesh(meshHandoffFromObject(name, root, fallbackMmPerUnit));
   requestRootTab("feudal3d");
 }
+
+/** 从空间页跳进 Feudal3D 编辑：整份项目进装配，带零件定义时再打开零件编辑。 */
+export type Feudal3dEditRequest = {
+  path: string;
+  snapshot: unknown;
+  part?: {
+    name: string;
+    features: [];
+    nativeBodies?: unknown[];
+    sheet?: unknown;
+    partKey?: string;
+    sourcePath?: string;
+    capturedAt?: string;
+  };
+};
+
+let pendingEdit: Feudal3dEditRequest | null = null;
+
+export const FEUDAL3D_EDIT_EVENT = "feudal3d-edit-request";
+
+export function requestFeudal3dEdit(req: Feudal3dEditRequest) {
+  pendingEdit = req;
+  window.dispatchEvent(new Event(FEUDAL3D_EDIT_EVENT));
+  requestRootTab("feudal3d");
+}
+
+export function takeFeudal3dEdit(): Feudal3dEditRequest | null {
+  const req = pendingEdit;
+  pendingEdit = null;
+  return req;
+}

@@ -15,7 +15,9 @@ import { MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
 import { GameTrees } from "./endfield/GameTrees";
-import { fetchEndfieldWeapons, fetchFeudal3dItems, itemThumbnailUrl, loadFeudal3dItemGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
+import { fetchEndfieldWeapons, fetchFeudal3dItems, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
+import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
 import { ensureItemThumbnails, renderAndStoreItemThumbnail } from "./endfield/itemThumbnail";
 import { sampleEndfieldPad, stickSector } from "./endfield/endfieldGamepad";
 import { cameraPoseFor, computeBounds, type ModelBounds } from "./endfield/fitCamera";
@@ -33,7 +35,8 @@ import {
   loadVmdClipFromUrl,
 } from "./endfield/modelLoader";
 import { disposeObject3D } from "./endfield/disposeObject";
-import { openFeudal3dWithMesh } from "./endfield/showInFeudal3d";
+import { openFeudal3dWithMesh, requestFeudal3dEdit } from "./endfield/showInFeudal3d";
+import { readFeudal3dProjectText } from "./feudal3dProjectFile";
 import "./endfield.css";
 
 type OrbitLike = { target: THREE.Vector3; update: () => void };
@@ -140,7 +143,13 @@ declare global {
   }
 }
 
-type PlacedItem = {
+type ItemOrigin = {
+  source?: "weapon" | "prop" | "project" | "part";
+  key?: string;
+  projectPath?: string;
+};
+
+type PlacedItem = ItemOrigin & {
   id: string;
   name: string;
   geometry: THREE.BufferGeometry;
@@ -150,7 +159,7 @@ type PlacedItem = {
 };
 
 /** 拿在手上的物品（悬浮跟随角色，放下时落回地面） */
-type HeldItem = {
+type HeldItem = ItemOrigin & {
   name: string;
   geometry: THREE.BufferGeometry;
   map?: THREE.Texture | null;
@@ -162,8 +171,21 @@ const PICKUP_RADIUS = 7;
 /** 物品栏菜单每页格子数（4 列 × 3 行网格） */
 const INV_PER_PAGE = 12;
 
+const INV_CATEGORIES = [
+  { id: "parts", label: "零件和武器" },
+  { id: "recent", label: "feudal3d最近项目" },
+] as const;
+
+type InvCategory = (typeof INV_CATEGORIES)[number]["id"];
+
+function recentProjectThumb(path: string, thumbDataUrl?: string): string {
+  if (thumbDataUrl) return thumbDataUrl;
+  const side = path.replace(/\.f3d\.json$/i, ".thumb.png");
+  return `${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(side)}`;
+}
+
 /** RT 圆形菜单：先选入口，再进入物品栏 / 人物 / 场景。 */
-type SpaceMode = "normal" | "wheel" | "inventory" | "character" | "scene";
+type SpaceMode = "normal" | "wheel" | "inventory" | "character" | "scene" | "object";
 
 const WHEEL_CHOICES = [
   { label: "物品栏", hint: "拿出零件和武器" },
@@ -171,7 +193,11 @@ const WHEEL_CHOICES = [
   { label: "场景", hint: "换舞台地形" },
 ] as const;
 
-/** 距角色最近、可拾取的物品（都超出半径返回 null） */
+function canEditInFeudal3d(item: ItemOrigin): boolean {
+  if (item.source === "project") return Boolean(item.key);
+  if (item.source === "part") return Boolean(item.projectPath);
+  return false;
+}
 function nearestPickupItem(items: PlacedItem[], pos: THREE.Vector3): PlacedItem | null {
   let best: PlacedItem | null = null;
   let bestD = PICKUP_RADIUS;
@@ -340,7 +366,7 @@ function ControlsGate({ disabled }: { disabled: boolean }) {
   return null;
 }
 
-/** 拾取提示投影：逐帧把「Y/F 拿起」浮标钉到最近物品头顶（直接改 DOM 样式，不走每帧 setState） */
+/** 拾取提示投影：逐帧把「Y/F 查看」浮标钉到最近物品头顶（直接改 DOM 样式，不走每帧 setState） */
 function PickupPromptWatcher({
   object,
   items,
@@ -551,10 +577,63 @@ function InventoryThumb({ item, rev }: { item: Feudal3dItem; rev: number }) {
   return (
     <img
       className="endfield-inv-thumb"
-      src={itemThumbnailUrl(item, rev)}
+      src={item.thumb || itemThumbnailUrl(item, rev)}
       alt=""
       onError={() => setFailed(true)}
     />
+  );
+}
+
+function ObjectWindow({
+  item,
+  index,
+  onHover,
+  onPickup,
+  onEdit,
+  onClose,
+}: {
+  item: PlacedItem | null;
+  index: number;
+  onHover: (index: number) => void;
+  onPickup: (item: PlacedItem) => void;
+  onEdit: (item: PlacedItem) => void;
+  onClose: () => void;
+}) {
+  if (!item) return null;
+  const actions = [
+    { id: "pickup", label: "拿起", run: () => onPickup(item) },
+    ...(canEditInFeudal3d(item)
+      ? [{ id: "edit", label: "在 Feudal3D 中编辑", run: () => onEdit(item) }]
+      : []),
+  ];
+  return (
+    <div className="endfield-inventory">
+      <div className="endfield-inventory-panel endfield-object-panel">
+        <div className="endfield-inventory-head">
+          <strong>物体</strong>
+          <div className="endfield-inv-nav">
+            <button type="button" onClick={onClose}>
+              返回
+            </button>
+          </div>
+        </div>
+        <p className="endfield-object-name">{item.name}</p>
+        <div className="endfield-object-list">
+          {actions.map((action, i) => (
+            <button
+              key={action.id}
+              type="button"
+              className={i === index ? "endfield-char-row endfield-char-row--active" : "endfield-char-row"}
+              onMouseEnter={() => onHover(i)}
+              onClick={action.run}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+        <div className="endfield-inventory-hint">摇杆上下选择 · A/回车确认 · B/Esc 返回</div>
+      </div>
+    </div>
   );
 }
 
@@ -592,13 +671,19 @@ export default function EndfieldPage() {
   const [charIndex, setCharIndex] = useState(0);
   const [menuPage, setMenuPage] = useState(0);
   const [menuIndex, setMenuIndex] = useState(0);
+  /** 物品栏光标在格子上，或在顶上的类别条上 */
+  const [menuFocus, setMenuFocus] = useState<"grid" | "cats">("grid");
+  const [objectTargetId, setObjectTargetId] = useState<string | null>(null);
+  const [objectIndex, setObjectIndex] = useState(0);
   const [heldItem, setHeldItem] = useState<HeldItem | null>(null);
   const [firstPerson, setFirstPerson] = useState(false);
   const [viewPanel, setViewPanel] = useState(false);
   const [viewIndex, setViewIndex] = useState(0);
-  const [viewSettings, setViewSettings] = useState({ tpDist: 34, tpHeight: 16, fpFov: 75 });
+  const [viewSettings, setViewSettings] = useState({ tpDist: 50, tpHeight: 50, fpFov: 75 });
   const [restPose, setRestPose] = useState<Record<string, [number, number, number, number]> | null>(null);
   const [f3dItems, setF3dItems] = useState<Feudal3dItem[]>([]);
+  const [recentItems, setRecentItems] = useState<Feudal3dItem[]>([]);
+  const [invCategory, setInvCategory] = useState<InvCategory>("parts");
   const [thumbRev, setThumbRev] = useState(0);
   const [thumbHint, setThumbHint] = useState("");
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
@@ -813,12 +898,6 @@ export default function EndfieldPage() {
       });
       setSceneName(entry.name);
       setSceneHasVegetation(Boolean(entry.hasVegetation));
-      const large = Boolean(entry.hasVegetation || entry.kind === "obj" || entry.kind === "glb");
-      setViewSettings((v) =>
-        large
-          ? { ...v, tpDist: Math.max(v.tpDist, 160), tpHeight: Math.max(v.tpHeight, 72) }
-          : { ...v, tpDist: 34, tpHeight: 16 },
-      );
       setResetKey((k) => k + 1);
       setStatus({ kind: "ready", fileName: entry.name, message: `场景已铺上：${entry.name}` });
     } catch (err) {
@@ -1014,6 +1093,9 @@ export default function EndfieldPage() {
     mode: "normal" as SpaceMode,
     page: 0,
     index: 0,
+    focus: "grid" as "grid" | "cats",
+    objectId: null as string | null,
+    objectIndex: 0,
     wheel: 0,
     charCol: 0,
     charIndex: 0,
@@ -1028,6 +1110,9 @@ export default function EndfieldPage() {
     mode: itemMode,
     page: menuPage,
     index: menuIndex,
+    focus: menuFocus,
+    objectId: objectTargetId,
+    objectIndex,
     wheel: wheelIndex,
     charCol,
     charIndex,
@@ -1052,9 +1137,10 @@ export default function EndfieldPage() {
   pickMotionRef.current = pickMotion;
   const pickSceneRef = useRef(pickScene);
   pickSceneRef.current = pickScene;
-  const menuPages = Math.max(1, Math.ceil(f3dItems.length / INV_PER_PAGE));
+  const shownItems = invCategory === "recent" ? recentItems : f3dItems;
+  const menuPages = Math.max(1, Math.ceil(shownItems.length / INV_PER_PAGE));
   const f3dItemsRef = useRef<Feudal3dItem[]>([]);
-  f3dItemsRef.current = f3dItems;
+  f3dItemsRef.current = shownItems;
   const menuPagesRef = useRef(1);
   menuPagesRef.current = menuPages;
 
@@ -1067,7 +1153,9 @@ export default function EndfieldPage() {
           ? await loadWeaponGeometry(item.key)
           : item.source === "prop"
             ? await loadPropGeometry(item.key)
-            : await loadFeudal3dItemGeometry(item.key);
+            : item.source === "project"
+              ? await loadFeudal3dProjectGeometry(item.key)
+              : await loadFeudal3dItemGeometry(item.key);
       const map =
         item.source === "weapon" ? await loadWeaponMap(item.key) : item.source === "prop" ? await loadPropMap(item.key) : null;
       if (!mountedRef.current) return;
@@ -1076,7 +1164,14 @@ export default function EndfieldPage() {
       if (old && mesh) {
         setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...old, ...dropPose(mesh) }]);
       }
-      setHeldItem({ name: item.name, geometry, map });
+      setHeldItem({
+        name: item.name,
+        geometry,
+        map,
+        source: item.source ?? "part",
+        key: item.key,
+        projectPath: item.projectPath,
+      });
       setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（走到位置按 A/F 放下）` });
     } catch (err) {
       if (!mountedRef.current) return;
@@ -1088,6 +1183,60 @@ export default function EndfieldPage() {
   }, []);
   const takeRef = useRef(takeItemInHand);
   takeRef.current = takeItemInHand;
+
+  const pickupPlaced = useCallback((item: PlacedItem) => {
+    setPlacedItems((list) => list.filter((row) => row.id !== item.id));
+    setHeldItem({
+      name: item.name,
+      geometry: item.geometry,
+      map: item.map,
+      source: item.source,
+      key: item.key,
+      projectPath: item.projectPath,
+    });
+    setObjectTargetId(null);
+    setItemMode("normal");
+    setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（走到位置按 A/F 放下）` });
+  }, []);
+
+  const editPlaced = useCallback(async (item: PlacedItem) => {
+    const path = item.source === "project" ? item.key : item.projectPath;
+    if (!path) return;
+    setStatus({ kind: "loading", message: `正在打开 ${item.name}…` });
+    try {
+      const text = await readFeudal3dProjectText(path);
+      const snapshot = JSON.parse(text) as {
+        parts?: Record<string, { nativeBodies?: unknown[]; sheet?: unknown }>;
+        sourcePath?: string;
+        capturedAt?: string;
+      };
+      const row = item.source === "part" && item.key ? snapshot.parts?.[item.key] : undefined;
+      const part = row && (row.nativeBodies?.length || row.sheet)
+        ? {
+            name: item.name,
+            features: [] as [],
+            nativeBodies: row.nativeBodies,
+            sheet: row.sheet,
+            partKey: item.key,
+            sourcePath: snapshot.sourcePath,
+            capturedAt: snapshot.capturedAt,
+          }
+        : undefined;
+      requestFeudal3dEdit({ path, snapshot, part });
+      setObjectTargetId(null);
+      setItemMode("normal");
+      setStatus({ kind: "ready", fileName: item.name, message: `已打开 Feudal3D：${item.name}` });
+    } catch (err) {
+      setStatus({
+        kind: "error",
+        message: err instanceof Error ? err.message : "打开 Feudal3D 失败",
+      });
+    }
+  }, []);
+  const pickupPlacedRef = useRef(pickupPlaced);
+  pickupPlacedRef.current = pickupPlaced;
+  const editPlacedRef = useRef(editPlaced);
+  editPlacedRef.current = editPlaced;
 
   useEffect(() => {
     // 键盘兜底：F 拿起/放下、Enter 确认、Esc 取消/关菜单、I 开物品栏、V 切第一人称
@@ -1136,8 +1285,21 @@ export default function EndfieldPage() {
 
       // 摇杆四向判方向（幅度阈值后取主轴），菜单/视角面板共用
       const stickDir = () => {
+        if (pad.dl) return "L";
+        if (pad.dr) return "R";
+        if (pad.du) return "U";
+        if (pad.dd) return "D";
         if (Math.hypot(pad.ax, pad.ay) <= 0.55) return "";
         return Math.abs(pad.ax) > Math.abs(pad.ay) ? (pad.ax > 0 ? "R" : "L") : pad.ay > 0 ? "D" : "U";
+      };
+      const cycleInvCategory = (delta: number) => {
+        setInvCategory((current) => {
+          const at = INV_CATEGORIES.findIndex((cat) => cat.id === current);
+          const next = (at + delta + INV_CATEGORIES.length) % INV_CATEGORIES.length;
+          return INV_CATEGORIES[next].id;
+        });
+        setMenuPage(0);
+        setMenuIndex(0);
       };
 
       // RT+RS（同按）或键盘 V：开关视角调节面板
@@ -1211,18 +1373,40 @@ export default function EndfieldPage() {
             }
           }
         } else if ((edge("y") || fNow) && mesh) {
-          // 靠近的物品按 Y（键盘 F）拿起，直接悬浮手上
           const best = nearestPickupItem(st.placed, mesh.position);
           if (best) {
-            setPlacedItems((list) => list.filter((item) => item.id !== best!.id));
-            setHeldItem({ name: best.name, geometry: best.geometry, map: best.map });
-            setStatus({ kind: "ready", fileName: best.name, message: `手持：${best.name}（A/F 放下）` });
+            setObjectTargetId(best.id);
+            setObjectIndex(0);
+            setItemMode("object");
           }
         }
         // B=返回（键盘 Esc）：第一人称退回第三人称
         if ((edge("b") || escNow) && st.fp) {
           setFirstPerson(false);
           setStatus({ kind: "idle", message: "已切回第三人称" });
+        }
+        return;
+      }
+
+      if (st.mode === "object") {
+        const target = st.placed.find((item) => item.id === st.objectId);
+        if (!target) {
+          setItemMode("normal");
+          return;
+        }
+        const count = canEditInFeudal3d(target) ? 2 : 1;
+        const dir = stickDir();
+        if (dir && dir !== lastDir && (dir === "U" || dir === "D")) {
+          setObjectIndex((i) => Math.min(count - 1, Math.max(0, i + (dir === "D" ? 1 : -1))));
+        }
+        lastDir = dir;
+        if (edge("a") || enterNow || fNow) {
+          if (st.objectIndex === 0) pickupPlacedRef.current(target);
+          else editPlacedRef.current(target);
+        }
+        if (edge("b") || escNow) {
+          setObjectTargetId(null);
+          setItemMode("normal");
         }
         return;
       }
@@ -1234,6 +1418,7 @@ export default function EndfieldPage() {
           if (st.wheel === 0) {
             setMenuPage(0);
             setMenuIndex(0);
+            setMenuFocus("grid");
             setItemMode("inventory");
           } else if (st.wheel === 1) {
             const modelsNow = modelChoicesRef.current;
@@ -1300,26 +1485,44 @@ export default function EndfieldPage() {
 
       if (st.mode === "inventory") {
         const pageItems = f3dItemsRef.current.slice(st.page * INV_PER_PAGE, st.page * INV_PER_PAGE + INV_PER_PAGE);
-        // 摇杆四向导航（方向变化才移动一次）
         const dir = stickDir();
+        if (edge("lb")) cycleInvCategory(-1);
+        if (edge("rb") || edge("y")) cycleInvCategory(1);
+        if (st.focus === "cats") {
+          if (dir && dir !== lastDir) {
+            if (dir === "L") cycleInvCategory(-1);
+            else if (dir === "R") cycleInvCategory(1);
+            else if (dir === "D") setMenuFocus("grid");
+          }
+          lastDir = dir;
+          if (edge("b") || escNow) setItemMode("wheel");
+          return;
+        }
         if (dir && dir !== lastDir) {
-          setMenuIndex((i) => {
-            const col = i % 4;
-            const row = Math.floor(i / 4);
-            const nc = dir === "L" ? Math.max(0, col - 1) : dir === "R" ? Math.min(3, col + 1) : col;
-            const nr = dir === "U" ? Math.max(0, row - 1) : dir === "D" ? Math.min(2, row + 1) : row;
-            return Math.min(nr * 4 + nc, Math.max(0, pageItems.length - 1));
-          });
+          const col = st.index % 4;
+          const row = Math.floor(st.index / 4);
+          const lastRow = Math.max(0, Math.ceil(pageItems.length / 4) - 1);
+          if (dir === "U" && row === 0) {
+            if (st.page > 0) {
+              setMenuPage((p) => p - 1);
+              setMenuIndex(Math.min(8 + col, INV_PER_PAGE - 1));
+            } else {
+              setMenuFocus("cats");
+            }
+          } else if (dir === "D" && row >= lastRow && st.page < menuPagesRef.current - 1) {
+            setMenuPage((p) => p + 1);
+            setMenuIndex(col);
+          } else {
+            setMenuIndex((i) => {
+              const c = i % 4;
+              const r = Math.floor(i / 4);
+              const nc = dir === "L" ? Math.max(0, c - 1) : dir === "R" ? Math.min(3, c + 1) : c;
+              const nr = dir === "U" ? Math.max(0, r - 1) : dir === "D" ? Math.min(lastRow, r + 1) : r;
+              return Math.min(nr * 4 + nc, Math.max(0, pageItems.length - 1));
+            });
+          }
         }
         lastDir = dir;
-        if (edge("rb")) {
-          setMenuPage((p) => (p + 1) % menuPagesRef.current);
-          setMenuIndex(0);
-        }
-        if (edge("lb")) {
-          setMenuPage((p) => (p - 1 + menuPagesRef.current) % menuPagesRef.current);
-          setMenuIndex(0);
-        }
         if (edge("a") || enterNow) {
           const item = pageItems[st.index];
           if (item) {
@@ -1343,11 +1546,44 @@ export default function EndfieldPage() {
     try {
       const data = await fetchFeudal3dItems();
       const weapons = await fetchEndfieldWeapons();
-      setF3dItems([...weapons, ...data.items]);
+      const parts = data.items.map((item) => ({
+        ...item,
+        source: "part" as const,
+        projectPath: data.projectPath,
+      }));
+      setF3dItems([...weapons, ...parts]);
     } catch {
       // 物品清单接口失败不阻塞页面
     }
   }, []);
+
+  useEffect(() => {
+    if (itemMode !== "inventory") return;
+    let cancelled = false;
+    void loadFeudal3dProjectPicks()
+      .then((picks) => {
+        if (cancelled) return;
+        setRecentItems(
+          picks
+            .filter((row) => row.exists)
+            .slice(0, 48)
+            .map((row) => ({
+              id: `f3d-${row.path}`,
+              key: row.path,
+              name: row.name,
+              hasMesh: true,
+              source: "project" as const,
+              thumb: recentProjectThumb(row.path, row.thumbDataUrl),
+            })),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setRecentItems([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [itemMode]);
 
   useEffect(() => {
     void refreshF3dItems();
@@ -1367,7 +1603,13 @@ export default function EndfieldPage() {
     void (async () => {
       try {
         const data = await ensureItemThumbnails(
-          f3dItems.map((item) => ({ key: item.key, name: item.name, source: item.source })),
+          f3dItems
+            .filter((item) => item.source !== "project")
+            .map((item) => ({
+              key: item.key,
+              name: item.name,
+              source: item.source === "weapon" || item.source === "prop" ? item.source : undefined,
+            })),
         );
         if (cancelled) return;
         if ((data.tried ?? 0) > 0) setThumbRev((v) => v + 1);
@@ -1467,39 +1709,8 @@ export default function EndfieldPage() {
     }
   }, [selectedPlaced]);
 
-  const statusClass =
-    status.kind === "error"
-      ? "endfield-status endfield-status--error"
-      : status.kind === "loading"
-        ? "endfield-status endfield-status--loading"
-        : status.kind === "ready"
-          ? "endfield-status endfield-status--ready"
-          : "endfield-status";
-
   return (
     <div className="endfield-page">
-      <div className="endfield-toolbar">
-        <div className="endfield-toolbar-title">
-          <span className="endfield-badge">EF</span>
-          <div>
-            <strong>我的空间</strong>
-            <p className="endfield-sub">PMX 模型 + VMD 动作 + 手柄操控</p>
-          </div>
-        </div>
-        <span className={padConnected ? "endfield-pad endfield-pad--on" : "endfield-pad"}>
-          {padConnected ? "🎮 手柄已连接" : "🎮 未连接手柄（WASD 可用）"}
-        </span>
-        <p className={statusClass} role="status">
-          {status.message}
-        </p>
-        <p className="endfield-hint">
-          手柄：左摇杆移动 · 右摇杆转视角 · RT 开圆形菜单（键盘 I）：物品栏 / 人物 / 场景 · RT+RS 或 V 开视角调节 ·
-          B 返回（键盘 Esc）· 靠近物品按 Y 拿起（键盘 F）· 手持时按 A/F 放下。
-          人物不能点选，摇杆/WASD 直接走动；物品点一下选中后才能拖动。场景会自动铺到脚下。模型和动作在「人物」里换。
-          新模型放进 {MODELS_DIR_HINT}\&lt;名字&gt;\。左键旋转 · 中/右键平移 · 滚轮缩放。
-        </p>
-      </div>
-
       <div
         className={dragging ? "endfield-stage endfield-stage--drag" : "endfield-stage"}
         onDrop={onDrop}
@@ -1565,9 +1776,22 @@ export default function EndfieldPage() {
         <div className="endfield-pickup-prompt" ref={promptElRef}>
           <span className="endfield-pickup-key">Y</span>
           <span>
-            拿起 <span className="endfield-pickup-name"></span>
+            查看 <span className="endfield-pickup-name"></span>
           </span>
         </div>
+        {itemMode === "object" ? (
+          <ObjectWindow
+            item={placedItems.find((item) => item.id === objectTargetId) ?? null}
+            index={objectIndex}
+            onHover={setObjectIndex}
+            onPickup={(item) => pickupPlaced(item)}
+            onEdit={(item) => { void editPlaced(item); }}
+            onClose={() => {
+              setObjectTargetId(null);
+              setItemMode("normal");
+            }}
+          />
+        ) : null}
         {itemMode === "wheel" ? (
           <div className="endfield-wheel">
             <div className="endfield-wheel-ring" role="menu" aria-label="圆形菜单">
@@ -1786,19 +2010,48 @@ export default function EndfieldPage() {
                     ‹
                   </button>
                   <span>
-                    {f3dItems.length} 件 · {menuPage + 1}/{menuPages}
+                    {shownItems.length} 件 · {menuPage + 1}/{menuPages}
                   </span>
                   <button type="button" onClick={() => { setMenuPage((p) => (p + 1) % menuPages); setMenuIndex(0); }}>
                     ›
                   </button>
                 </div>
               </div>
+              <div
+                className={menuFocus === "cats" ? "endfield-inv-cats endfield-inv-cats--focus" : "endfield-inv-cats"}
+                role="tablist"
+                aria-label="物品类别"
+              >
+                {INV_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={invCategory === cat.id}
+                    className={
+                      invCategory === cat.id
+                        ? menuFocus === "cats"
+                          ? "endfield-inv-cat endfield-inv-cat--active endfield-inv-cat--focus"
+                          : "endfield-inv-cat endfield-inv-cat--active"
+                        : "endfield-inv-cat"
+                    }
+                    onClick={() => {
+                      setInvCategory(cat.id);
+                      setMenuPage(0);
+                      setMenuIndex(0);
+                    }}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
               <div className="endfield-inventory-grid">
-                {f3dItems.slice(menuPage * INV_PER_PAGE, menuPage * INV_PER_PAGE + INV_PER_PAGE).map((item, i) => (
+                {shownItems.slice(menuPage * INV_PER_PAGE, menuPage * INV_PER_PAGE + INV_PER_PAGE).map((item, i) => (
                   <button
                     key={item.id}
                     type="button"
-                    className={i === menuIndex ? "endfield-inv-cell endfield-inv-cell--active" : "endfield-inv-cell"}
+                    className={menuFocus === "grid" && i === menuIndex ? "endfield-inv-cell endfield-inv-cell--active" : "endfield-inv-cell"}
+                    title={item.source === "project" ? item.key : item.name}
                     onClick={() => {
                       setItemMode("normal");
                       void takeItemInHand(item);
@@ -1808,13 +2061,19 @@ export default function EndfieldPage() {
                     <span className="endfield-inv-name">{item.name}</span>
                   </button>
                 ))}
-                {Array.from({ length: Math.max(0, INV_PER_PAGE - f3dItems.slice(menuPage * INV_PER_PAGE, (menuPage + 1) * INV_PER_PAGE).length) }).map((_, i) => (
-                  <span key={`empty-${i}`} className="endfield-inv-cell endfield-inv-cell--empty" />
-                ))}
+                {shownItems.length === 0 ? (
+                  <p className="endfield-inv-empty">
+                    {invCategory === "recent" ? "还没有 Feudal3D 最近项目。打开或保存一次 .f3d.json 后会出现在这里。" : "这一类还没有物品。"}
+                  </p>
+                ) : (
+                  Array.from({ length: Math.max(0, INV_PER_PAGE - shownItems.slice(menuPage * INV_PER_PAGE, (menuPage + 1) * INV_PER_PAGE).length) }).map((_, i) => (
+                    <span key={`empty-${i}`} className="endfield-inv-cell endfield-inv-cell--empty" />
+                  ))
+                )}
               </div>
               <div className="endfield-inventory-hint">
-                {thumbHint ? <div>{thumbHint}</div> : null}
-                摇杆选 · A/回车 拿在手上 · LB/RB 翻页 · B/Esc 返回菜单
+                {thumbHint && invCategory === "parts" ? <div>{thumbHint}</div> : null}
+                LB/RB 切换类别 · 摇杆上移到类别后左右换 · 摇杆顶边翻页 · A/回车 拿在手上 · B/Esc 返回菜单
               </div>
             </div>
           </div>

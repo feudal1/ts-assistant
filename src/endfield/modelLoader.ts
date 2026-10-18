@@ -327,6 +327,30 @@ function placeDenseGroundAtOrigin(group: THREE.Group): void {
   group.position.y -= groundY;
 }
 
+/**
+ * 武陵材质的 UV 贴图节点用的不是活动层 noname（glTF TEXCOORD_0）。
+ * 62 个基色走 noname.1，墙/地 mat_110、mat_117、mat_133、mat_136 走 noname.2。
+ * 导出仍把基色 texCoord 写成 0，所以这里按材质名换层，和 Blender 视口一致。
+ */
+const WULING_BASE_UV: Record<string, 1 | 2> = {
+  mat_107: 1, mat_108: 1, mat_109: 1, mat_110: 2, mat_111: 1, mat_112: 1, mat_114: 1, mat_116: 1,
+  mat_117: 2, mat_118: 1, mat_120: 1, mat_121: 1, mat_122: 1, mat_123: 1, mat_125: 1, mat_128: 1,
+  mat_129: 1, mat_130: 1, mat_131: 1, mat_132: 1, mat_133: 2, mat_136: 2, mat_138: 1, mat_139: 1,
+  mat_140: 1, mat_141: 1, mat_142: 1, mat_143: 1, mat_144: 1, mat_147: 1, mat_148: 1, mat_149: 1,
+  mat_150: 1, mat_151: 1, mat_152: 1, mat_154: 1, mat_160: 1, mat_161: 1, mat_162: 1, mat_163: 1,
+  mat_165: 1, mat_167: 1, mat_168: 1, mat_170: 1, mat_171: 1, mat_173: 1, mat_174: 1, mat_175: 1,
+  mat_176: 1, mat_177: 1, mat_178: 1, mat_179: 1, mat_180: 1, mat_181: 1, mat_182: 1, mat_183: 1,
+  mat_185: 1, mat_186: 1, mat_187: 1, mat_188: 1, mat_189: 1, mat_190: 1, mat_192: 1, mat_53: 1,
+  mat_86: 1,
+};
+
+function applyWulingBaseUv(geometry: THREE.BufferGeometry, materialName: string): void {
+  const channel = WULING_BASE_UV[materialName];
+  if (!channel) return;
+  const attr = geometry.getAttribute(channel === 1 ? "uv1" : "uv2");
+  if (attr) geometry.setAttribute("uv", attr);
+}
+
 /** Blender 导出的场景 GLB（米制）。缩放到 MMD 单位后落到人流最密的地面，不可点选。 */
 export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
   const gltf = await loadGlbStraightAlpha(url);
@@ -339,8 +363,20 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh) return;
     const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+    const named = mats.find((mat) => mat?.name);
+    if (mesh.geometry && named?.name) applyWulingBaseUv(mesh.geometry, named.name);
     for (const mat of mats) {
       const std = mat as THREE.MeshStandardMaterial;
+      // mat_134 的图在工程里只接了法线，导出却当成固有色，画面上是一块霓虹。
+      // 着色组的基色是常数灰。
+      if (std.name === "mat_134") {
+        std.map = null;
+        std.color.setRGB(0.214, 0.214, 0.214);
+        std.transparent = false;
+        std.alphaTest = 0;
+        std.opacity = 1;
+        std.depthWrite = true;
+      }
       let healed = false;
       if (std.map) {
         std.map.colorSpace = THREE.SRGBColorSpace;

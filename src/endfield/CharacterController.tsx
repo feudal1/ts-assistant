@@ -50,8 +50,8 @@ export function CharacterController({
   onNudge,
   restPose,
   firstPerson = false,
-  tpDist = 34,
-  tpHeight = 16,
+  tpDist = 50,
+  tpHeight = 50,
   fpFov = 75,
 }: {
   object: THREE.Object3D;
@@ -270,7 +270,15 @@ export function CharacterController({
           camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
         }
         s.followTarget.set(object.position.x, object.position.y + focusY, object.position.z);
+        const prevX = controls.target.x;
+        const prevY = controls.target.y;
+        const prevZ = controls.target.z;
         controls.target.lerp(s.followTarget, 1 - Math.exp(-dt * FOLLOW_SMOOTH));
+        // OrbitControls 每帧用「相机 − 目标」重算偏移；只挪目标时相机会钉在原地。
+        // 把目标的位移加回相机，环绕距离和角度保持不变，镜头跟着角色走。
+        camera.position.x += controls.target.x - prevX;
+        camera.position.y += controls.target.y - prevY;
+        camera.position.z += controls.target.z - prevZ;
         controls.update();
       }
     }

@@ -7,53 +7,6 @@
   color: #1a1f26;
 }
 
-.endfield-toolbar {
-  flex-shrink: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 16px;
-  padding: 10px 14px;
-  border-bottom: 1px solid #e6ebf1;
-  background: #ffffff;
-}
-
-.endfield-toolbar-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 200px;
-}
-
-.endfield-toolbar-title strong {
-  display: block;
-  font-size: 14px;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-  color: #1a1f26;
-}
-
-.endfield-sub {
-  margin: 2px 0 0;
-  font-size: 11px;
-  color: #5c6770;
-}
-
-.endfield-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #1e3a5f;
-  background: #eef3f8;
-  border: 1px solid #d5dee8;
-}
-
 .endfield-actions {
   display: flex;
   flex-wrap: wrap;
@@ -81,22 +34,6 @@
 
 .endfield-select:disabled {
   opacity: 0.5;
-}
-
-.endfield-pad {
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  white-space: nowrap;
-  color: #7a8694;
-  background: #f2f4f7;
-  border: 1px solid #e0e6ed;
-}
-
-.endfield-pad--on {
-  color: #15803d;
-  background: #edfaf1;
-  border-color: #bfe8cd;
 }
 
 .endfield-btn {
@@ -129,33 +66,6 @@
 .endfield-btn--primary:hover:not(:disabled) {
   background: #1d4ed8;
   border-color: #1d4ed8;
-}
-
-.endfield-status {
-  margin: 0;
-  flex: 1 1 180px;
-  font-size: 12px;
-  color: #4b5563;
-}
-
-.endfield-status--loading {
-  color: #1d4ed8;
-}
-
-.endfield-status--ready {
-  color: #15803d;
-}
-
-.endfield-status--error {
-  color: #b91c1c;
-}
-
-.endfield-hint {
-  margin: 0;
-  flex: 1 1 100%;
-  font-size: 11px;
-  color: #5c6770;
-  line-height: 1.45;
 }
 
 .endfield-stage {
@@ -468,6 +378,47 @@
   border-color: #b7c3d0;
 }
 
+.endfield-inv-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 0;
+}
+
+.endfield-inv-cat {
+  border: 1px solid #d5dee8;
+  background: #ffffff;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: #1a1f26;
+  cursor: pointer;
+}
+
+.endfield-inv-cat--active {
+  border-color: #2563eb;
+  background: #eaf1fe;
+  font-weight: 650;
+}
+
+.endfield-inv-cats--focus {
+  background: #f4f7fa;
+}
+
+.endfield-inv-cat--focus {
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.35);
+}
+
+.endfield-inv-empty {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 8px 4px 0;
+  font-size: 12px;
+  color: #5c6770;
+  text-align: left;
+}
+
 .endfield-inventory-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -660,7 +611,24 @@
   text-align: center;
 }
 
-/* 靠近物品的「Y/F 拿起」浮标（位置由 useFrame 逐帧写入 transform） */
+.endfield-object-panel {
+  width: min(360px, calc(100% - 48px));
+}
+
+.endfield-object-name {
+  margin: 0;
+  padding: 12px 14px 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: #1a1f26;
+}
+
+.endfield-object-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 12px;
+}
 .endfield-pickup-prompt {
   position: absolute;
   left: 0;

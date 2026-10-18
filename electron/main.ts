@@ -11905,6 +11905,11 @@ async function openTodoTasksDb(dbPath: string): Promise<SqlJsDatabase> {
       completed_at_ms INTEGER,
       updated_at_ms INTEGER NOT NULL
     )`);
+  try {
+    db.run("ALTER TABLE todo_tasks ADD COLUMN awaiting_confirm INTEGER NOT NULL DEFAULT 0");
+  } catch {
+    /* 列已经有了 */
+  }
   db.run(
     "CREATE INDEX IF NOT EXISTS idx_todo_created_at_ms ON todo_tasks(created_at_ms)",
   );
@@ -11917,6 +11922,7 @@ type TodoTaskRowPayload = {
   note: string;
   imageDataUrl?: string;
   completed: boolean;
+  awaitingConfirm: boolean;
   createdAt: number;
   completedAt?: number;
 };
@@ -11929,6 +11935,7 @@ function mapTodoTaskDbRow(values: unknown[]): TodoTaskRowPayload {
     imageDataUrl:
       values[3] == null || values[3] === "" ? undefined : String(values[3]),
     completed: Number(values[4] ?? 0) !== 0,
+    awaitingConfirm: Number(values[7] ?? 0) !== 0,
     createdAt: Number(values[5] ?? 0),
     completedAt:
       values[6] == null || values[6] === "" ? undefined : Number(values[6]),
@@ -11937,7 +11944,7 @@ function mapTodoTaskDbRow(values: unknown[]): TodoTaskRowPayload {
 
 function listTodoTasksFromDb(db: SqlJsDatabase): TodoTaskRowPayload[] {
   const result = db.exec(`
-    SELECT id, title, note, image_data_url, completed, created_at_ms, completed_at_ms
+    SELECT id, title, note, image_data_url, completed, created_at_ms, completed_at_ms, awaiting_confirm
     FROM todo_tasks
     ORDER BY completed ASC, created_at_ms DESC`);
   if (!result.length || !result[0].values.length) {
@@ -11959,6 +11966,7 @@ function replaceTodoTasksInDb(db: SqlJsDatabase, tasks: TodoTaskRowPayload[]): v
         ? `'${String(task.imageDataUrl).replace(/'/g, "''")}'`
         : "NULL";
     const completed = task.completed ? 1 : 0;
+    const awaitingConfirm = task.awaitingConfirm ? 1 : 0;
     const createdAt = Math.floor(Number(task.createdAt) || now);
     const completedAt =
       task.completedAt != null && Number.isFinite(task.completedAt)
@@ -11967,9 +11975,9 @@ function replaceTodoTasksInDb(db: SqlJsDatabase, tasks: TodoTaskRowPayload[]): v
     const updatedAt = now;
     db.run(`
       INSERT INTO todo_tasks (
-        id, title, note, image_data_url, completed, created_at_ms, completed_at_ms, updated_at_ms
+        id, title, note, image_data_url, completed, created_at_ms, completed_at_ms, updated_at_ms, awaiting_confirm
       ) VALUES (
-        '${id}', '${title}', '${note}', ${image}, ${completed}, ${createdAt}, ${completedAt}, ${updatedAt}
+        '${id}', '${title}', '${note}', ${image}, ${completed}, ${createdAt}, ${completedAt}, ${updatedAt}, ${awaitingConfirm}
       )`);
   }
 }
@@ -12024,6 +12032,7 @@ ipcMain.handle(
               ? t.imageDataUrl
               : undefined,
           completed: Boolean(t.completed),
+          awaitingConfirm: Boolean(t.awaitingConfirm),
           createdAt:
             typeof t.createdAt === "number" && Number.isFinite(t.createdAt)
               ? t.createdAt

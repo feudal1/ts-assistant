@@ -11333,6 +11333,10 @@ async function openTodoTasksDb(dbPath) {
       completed_at_ms INTEGER,
       updated_at_ms INTEGER NOT NULL
     )`);
+  try {
+    db.run("ALTER TABLE todo_tasks ADD COLUMN awaiting_confirm INTEGER NOT NULL DEFAULT 0");
+  } catch {
+  }
   db.run(
     "CREATE INDEX IF NOT EXISTS idx_todo_created_at_ms ON todo_tasks(created_at_ms)"
   );
@@ -11345,13 +11349,14 @@ function mapTodoTaskDbRow(values) {
     note: String(values[2] ?? ""),
     imageDataUrl: values[3] == null || values[3] === "" ? void 0 : String(values[3]),
     completed: Number(values[4] ?? 0) !== 0,
+    awaitingConfirm: Number(values[7] ?? 0) !== 0,
     createdAt: Number(values[5] ?? 0),
     completedAt: values[6] == null || values[6] === "" ? void 0 : Number(values[6])
   };
 }
 function listTodoTasksFromDb(db) {
   const result = db.exec(`
-    SELECT id, title, note, image_data_url, completed, created_at_ms, completed_at_ms
+    SELECT id, title, note, image_data_url, completed, created_at_ms, completed_at_ms, awaiting_confirm
     FROM todo_tasks
     ORDER BY completed ASC, created_at_ms DESC`);
   if (!result.length || !result[0].values.length) {
@@ -11369,14 +11374,15 @@ function replaceTodoTasksInDb(db, tasks) {
     const note = String(task.note ?? "").replace(/'/g, "''");
     const image = task.imageDataUrl && task.imageDataUrl.length > 0 ? `'${String(task.imageDataUrl).replace(/'/g, "''")}'` : "NULL";
     const completed = task.completed ? 1 : 0;
+    const awaitingConfirm = task.awaitingConfirm ? 1 : 0;
     const createdAt = Math.floor(Number(task.createdAt) || now);
     const completedAt = task.completedAt != null && Number.isFinite(task.completedAt) ? String(Math.floor(Number(task.completedAt))) : "NULL";
     const updatedAt = now;
     db.run(`
       INSERT INTO todo_tasks (
-        id, title, note, image_data_url, completed, created_at_ms, completed_at_ms, updated_at_ms
+        id, title, note, image_data_url, completed, created_at_ms, completed_at_ms, updated_at_ms, awaiting_confirm
       ) VALUES (
-        '${id}', '${title}', '${note}', ${image}, ${completed}, ${createdAt}, ${completedAt}, ${updatedAt}
+        '${id}', '${title}', '${note}', ${image}, ${completed}, ${createdAt}, ${completedAt}, ${updatedAt}, ${awaitingConfirm}
       )`);
   }
 }
@@ -11424,6 +11430,7 @@ ipcMain.handle(
         note: typeof t.note === "string" ? t.note : "",
         imageDataUrl: typeof t.imageDataUrl === "string" && t.imageDataUrl.length > 0 ? t.imageDataUrl : void 0,
         completed: Boolean(t.completed),
+        awaitingConfirm: Boolean(t.awaitingConfirm),
         createdAt: typeof t.createdAt === "number" && Number.isFinite(t.createdAt) ? t.createdAt : Date.now(),
         completedAt: typeof t.completedAt === "number" && Number.isFinite(t.completedAt) ? t.completedAt : void 0
       };

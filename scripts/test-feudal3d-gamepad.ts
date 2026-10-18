@@ -4,8 +4,11 @@ import {
   openFeudal3dGamepadLtMenu,
   registerFeudal3dGamepadMenu,
   resetFeudal3dGamepadUiForTests,
+  feudal3dAimNdc,
+  resetFeudal3dPointerForTests,
   sampleFeudal3dGamepad,
   shapeStick,
+  stepFeudal3dPointer,
   toggleFeudal3dGamepadLtMenu,
 } from "../src/feudal3dGamepad";
 
@@ -155,5 +158,23 @@ assert(!feudal3dGamepadLtMenuOpen(), "B closes LT menu");
 
 releaseLt();
 resetFeudal3dGamepadUiForTests();
+
+resetFeudal3dPointerForTests();
+const pointerPrev = new Array<boolean>(16).fill(false);
+const xPress = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 2: true }))], pointerPrev);
+assert(xPress.pointer && !xPress.confirm, "X is the pointer toggle, not A");
+const opened = stepFeudal3dPointer(xPress, 0.016);
+assert(opened.on && opened.toggled, "X enters pointer mode");
+assert(feudal3dAimNdc().x === 0 && feudal3dAimNdc().y === 0, "pointer starts at center");
+const xHeld = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 2: true }))], pointerPrev);
+assert(!xHeld.pointer, "X held is not a second toggle");
+const moved = stepFeudal3dPointer({ ...xHeld, panX: 1, panY: 0 }, 0.5);
+assert(moved.on && feudal3dAimNdc().x > 0.7, `right stick moves the pointer, got ${feudal3dAimNdc().x}`);
+const panBlocked = { ...xHeld, panX: 1, panY: 0, pointer: false, cancel: false };
+assert(stepFeudal3dPointer(panBlocked, 0).on, "stick does not leave pointer mode");
+const bExit = stepFeudal3dPointer({ ...xHeld, pointer: false, cancel: true, panX: 0, panY: 0 }, 0.016);
+assert(!bExit.on && bExit.cancelConsumed, "B leaves pointer mode and consumes cancel");
+assert(feudal3dAimNdc().x === 0 && feudal3dAimNdc().y === 0, "aim returns to center after exit");
+resetFeudal3dPointerForTests();
 
 console.log("feudal3d gamepad ok");

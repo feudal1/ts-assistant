@@ -4567,6 +4567,31 @@ body.graph-image-modal-open .root-main {
   font-weight: 600;
 }
 
+.todo-item-head-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-item-confirm {
+  flex: 0 0 auto;
+  border: 1px solid #165dff;
+  background: #fff;
+  color: #165dff;
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.todo-item-confirm--on {
+  background: #165dff;
+  color: #fff;
+}
+
 .todo-item-index {
   flex: 0 0 auto;
   min-width: 1.4em;

@@ -1,16 +1,21 @@
 import * as THREE from "three";
+import { readFeudal3dProjectText } from "../feudal3dProjectFile";
+import { bodyGeometry, decodeMesh, worldMatrix, type NativeBody, type SourceMesh } from "../feudal3dNative";
+import { buildSheetGeometry, sheetSpecToSheetPart, type Feudal3dSheetSpec } from "../feudal3dSheet";
 import { geometryFromObj } from "./objMesh";
 
-/** 物品栏一条。weapon=武器 obj；prop=models 里的物品网格（如龙泡泡）。 */
+/** 物品栏一条。weapon=武器 obj；prop=models 里的物品网格；project=最近打开的 .f3d.json。 */
 export type Feudal3dItem = {
   id: string;
   key: string;
   name: string;
   hasMesh: boolean;
-  source?: "weapon" | "prop";
+  source?: "weapon" | "prop" | "project" | "part";
+  /** 零件所在的 .f3d.json，编辑时打开这份项目 */
+  projectPath?: string;
+  /** 最近项目自带缩略图，不走零件缩略图接口 */
+  thumb?: string;
 };
-
-type SourceMesh = { qMm: number; minMm: number[]; pos: number[]; idx: number[] };
 
 /** mm → 场景单位：MMD 角色身高约 20 units ≈ 1.6m，即 1 unit ≈ 8cm */
 const MM_TO_UNIT = 1 / 8;
@@ -114,10 +119,10 @@ export function loadWeaponMap(file: string): Promise<THREE.Texture | null> {
   });
 }
 
-export async function fetchFeudal3dItems(): Promise<{ items: Feudal3dItem[]; project: string }> {
+export async function fetchFeudal3dItems(): Promise<{ items: Feudal3dItem[]; project: string; projectPath: string }> {
   const r = await fetch("/api/endfield/feudal3d-items");
   if (!r.ok) throw new Error("物品清单接口失败");
-  return (await r.json()) as { items: Feudal3dItem[]; project: string };
+  return (await r.json()) as { items: Feudal3dItem[]; project: string; projectPath: string };
 }
 
 /** 物品栏缩略图。rev 用来在生成完成后强制重拉。 */
@@ -143,20 +148,14 @@ export async function loadFeudal3dItemGeometry(key: string): Promise<THREE.Buffe
   return geometry;
 }
 
-/** f3d 量化网格 → 场景几何：mm→units、Z 朝上转 Y 朝上、落地在 y=0、XZ 居中原点 */
-function decodeSourceMesh(mesh: SourceMesh): THREE.BufferGeometry {
-  if (!(mesh.qMm > 0) || mesh.minMm.length !== 3 || mesh.pos.length % 3 || mesh.idx.length % 3) {
-    throw new Error("零件网格格式无效");
+/** mm、Z 朝上的网格 → 场景几何：mm→units、转 Y 朝上、落地在 y=0、XZ 居中原点 */
+function sceneGeometryFromMmZUp(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const attr = geometry.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < attr.count; i++) {
+    attr.setXYZ(i, attr.getX(i) * MM_TO_UNIT, attr.getY(i) * MM_TO_UNIT, attr.getZ(i) * MM_TO_UNIT);
   }
-  const positions = new Float32Array(mesh.pos.length);
-  for (let i = 0; i < mesh.pos.length; i++) {
-    positions[i] = (mesh.pos[i] * mesh.qMm + mesh.minMm[i % 3]) * MM_TO_UNIT;
-  }
-  const indices = new Uint32Array(mesh.idx);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-  geometry.rotateX(-Math.PI / 2); // STEP/Z-up → three/Y-up
+  attr.needsUpdate = true;
+  geometry.rotateX(-Math.PI / 2);
   geometry.computeBoundingBox();
   const box = geometry.boundingBox ?? new THREE.Box3();
   const cx = (box.min.x + box.max.x) / 2;
@@ -164,5 +163,134 @@ function decodeSourceMesh(mesh: SourceMesh): THREE.BufferGeometry {
   geometry.translate(-cx, -box.min.y, -cz);
   geometry.computeVertexNormals();
   geometry.userData.mmPerUnit = 1 / MM_TO_UNIT;
+  return geometry;
+}
+
+/** f3d 量化网格 → 场景几何 */
+function decodeSourceMesh(mesh: SourceMesh): THREE.BufferGeometry {
+  const decoded = decodeMesh(mesh);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(decoded.positions, 3));
+  geometry.setIndex(decoded.indices);
+  return sceneGeometryFromMmZUp(geometry);
+}
+
+type ProjectComponent = {
+  path?: string;
+  configuration?: string;
+  assembly?: boolean;
+  suppressed?: boolean;
+  hidden?: boolean;
+  transformSI?: number[];
+};
+
+type ProjectPart = {
+  nativeBodies?: NativeBody[];
+  sheet?: Feudal3dSheetSpec | null;
+  mesh?: SourceMesh;
+  bodyMeshes?: SourceMesh[];
+};
+
+const projectGeometryCache = new Map<string, THREE.BufferGeometry>();
+
+function geometryFromDecoded(positions: number[], indices: number[]): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  return geometry;
+}
+
+function partLocalGeometries(row: ProjectPart): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = [];
+  if (row.sheet) {
+    try {
+      out.push(buildSheetGeometry(sheetSpecToSheetPart(row.sheet)).geometry);
+      return out;
+    } catch {
+      /* 钣金画不出来时改用实体或量化网格 */
+    }
+  }
+  for (const body of row.nativeBodies ?? []) {
+    try {
+      out.push(bodyGeometry(body));
+    } catch {
+      /* 单个实体失败不影响其余 */
+    }
+  }
+  if (out.length) return out;
+  const meshes = row.bodyMeshes?.length ? row.bodyMeshes : row.mesh ? [row.mesh] : [];
+  for (const mesh of meshes) {
+    try {
+      const decoded = decodeMesh(mesh);
+      out.push(geometryFromDecoded(decoded.positions, decoded.indices));
+    } catch {
+      /* 跳过坏网格 */
+    }
+  }
+  return out;
+}
+
+function appendTransformed(
+  positions: number[],
+  indices: number[],
+  geometry: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+) {
+  const pos = geometry.getAttribute("position");
+  const index = geometry.getIndex();
+  if (!pos) {
+    geometry.dispose();
+    return;
+  }
+  const point = new THREE.Vector3();
+  const base = positions.length / 3;
+  for (let i = 0; i < pos.count; i++) {
+    point.fromBufferAttribute(pos as THREE.BufferAttribute, i).applyMatrix4(matrix);
+    positions.push(point.x, point.y, point.z);
+  }
+  if (index) {
+    for (let i = 0; i < index.count; i++) indices.push(base + index.getX(i));
+  } else {
+    for (let i = 0; i < pos.count; i++) indices.push(base + i);
+  }
+  geometry.dispose();
+}
+
+/** 最近项目整装配烘成一件可拿在手上的网格（mm、按组件位姿拼好，再落到场景地面）。 */
+export async function loadFeudal3dProjectGeometry(filePath: string): Promise<THREE.BufferGeometry> {
+  const cached = projectGeometryCache.get(filePath);
+  if (cached) return cached;
+  const text = await readFeudal3dProjectText(filePath);
+  const proj = JSON.parse(text) as {
+    components?: ProjectComponent[];
+    parts?: Record<string, ProjectPart>;
+  };
+  const parts = proj.parts ?? {};
+  const components = Array.isArray(proj.components) ? proj.components : [];
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const bake = (includeHidden: boolean) => {
+    positions.length = 0;
+    indices.length = 0;
+    const usable = components.filter((comp) => !comp.assembly && !comp.suppressed && (includeHidden || !comp.hidden));
+    const rows = usable.length
+      ? usable.map((comp) => ({
+          row: parts[`${comp.path}|${comp.configuration || "默认"}`],
+          matrix: worldMatrix(comp.transformSI),
+        }))
+      : Object.values(parts).map((row) => ({ row, matrix: new THREE.Matrix4() }));
+    for (const { row, matrix } of rows) {
+      if (!row) continue;
+      for (const geometry of partLocalGeometries(row)) appendTransformed(positions, indices, geometry, matrix);
+    }
+  };
+  bake(false);
+  if (indices.length < 3) bake(true);
+  if (indices.length < 3) throw new Error("这个项目没有可放进空间的网格");
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  sceneGeometryFromMmZUp(geometry);
+  projectGeometryCache.set(filePath, geometry);
   return geometry;
 }

@@ -1,4 +1,5 @@
-import { useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 import {
   clearFeudal3dLog,
   feLogTimeText,
@@ -65,6 +66,30 @@ export default function Feudal3dLogView(props: { onClose: () => void }) {
   };
 
   const failCount = useMemo(() => records.filter((r) => r.kind === "error").length, [records]);
+
+  useEffect(() => {
+    const actions = [
+      { id: "copy", label: "复制日志", group: "面板", run: () => { void copyAll(); } },
+      { id: "clear", label: "清空日志", group: "面板", disabled: records.length === 0, run: removeClear },
+      { id: "close", label: "返回建模", group: "面板", run: props.onClose },
+    ];
+    if (detail) {
+      actions.push(
+        { id: "detail-copy", label: "复制这条", group: "面板", run: () => { void copyOne(detail); } },
+        { id: "detail-close", label: "关闭详情", group: "面板", run: () => setDetail(null) },
+      );
+    }
+    records.forEach((record, index) => {
+      actions.push({
+        id: `row-${record.id}`,
+        label: detail?.id === record.id ? `· ${record.title}` : record.title,
+        group: "面板",
+        run: () => setDetail(record),
+      });
+      void index;
+    });
+    return registerFeudal3dGamepadMenu("log", actions, { overlay: true });
+  }, [records, detail, props.onClose]);
 
   return (
     <div

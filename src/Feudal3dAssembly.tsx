@@ -18,8 +18,9 @@ import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import { registerScreenshotRegionPicker } from "./feudal3dScreenshotPicker";
 import { getInstanceId } from "./instanceScope";
 import {cardStyle,hintChipStyle,miniBtnStyle,miniDangerBtnStyle,miniPrimaryBtnStyle,msgStyle,titleStyle,treeItemNameStyle,treeItemSelectedStyle,treeItemStyle,treeItemTypeStyle,treeListStyle,treePanelStyle,treeTabBtnStyle,treeTabRowStyle} from "./feudal3dPanelStyles";
-import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
+import { claimFeudal3dGamepad, FEUDAL3D_GAMEPAD_HINT, Feudal3dGamepadCrosshair, Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, feudal3dAimClient, feudal3dAimNdc, feudal3dGamepadTyping, handleFeudal3dGamepadMenu, readFeudal3dGamepad, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, stepFeudal3dPointer, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { assemblyAxisProbe, hingeAxisMoves, rigidDeltaMoves, solvePlanarHinges, type AssemblyAxisChannel } from "./feudal3dHinge";
+import { applyMotorAngle, defaultMotorAxis, type AssemblyMotor, type MotorAxis } from "./feudal3dMotor";
 import { aabbSizeMm, download3mf, downloadStl, fileStem3mf, formatAabbMm, meshFromGeometry, type Mesh3mf } from "./feudal3d3mf";
 
 type Component = { id: string; parentId: string; name: string; path: string; configuration: string; assembly: boolean; suppressed: boolean; hidden: boolean; fixed: boolean; transformSI?: number[] };
@@ -33,6 +34,8 @@ export type AssemblySnapshot = {
   format: "feudal3d-assembly-2";
   name: string; sourcePath: string; configuration: string; capturedAt: string;
   components: Component[]; mates: Mate[]; warnings: string[];
+  /** 电机：零件绑在一个旋转变量（度）上 */
+  motors?: AssemblyMotor[];
   parts: Record<string, PartRow>;
 };
 export type Feudal3dPartHandoff = { name: string; features: Feudal3dLoadSpec[]; nativeBodies?:NativeBody[]; sheet?:Feudal3dSheetSpec; partKey?:string; sourcePath?:string; capturedAt?:string };
@@ -52,7 +55,7 @@ function validate(value: unknown): AssemblySnapshot {
 const IDENTITY_SI = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 function emptySnapshot(): AssemblySnapshot {
-  return { format: "feudal3d-assembly-2", name: "未命名项目", sourcePath: "feudal3d://local", configuration: "默认", capturedAt: new Date().toISOString(), components: [], mates: [], warnings: [], parts: {} };
+  return { format: "feudal3d-assembly-2", name: "未命名项目", sourcePath: "feudal3d://local", configuration: "默认", capturedAt: new Date().toISOString(), components: [], mates: [], warnings: [], motors: [], parts: {} };
 }
 
 function downloadJson(filename: string, data: unknown) {
@@ -2391,6 +2394,7 @@ function AssemblyGamepad({ moveMode, pickFaces, pickLines, onFit, onTogglePersp,
     const pad = readFeudal3dGamepad();
     if (!pad.connected) {
       seen.current = false;
+      stepFeudal3dPointer(pad, 0);
       return;
     }
     const props = propsRef.current;
@@ -2399,10 +2403,12 @@ function AssemblyGamepad({ moveMode, pickFaces, pickLines, onFit, onTogglePersp,
       props.onHint(FEUDAL3D_GAMEPAD_HINT);
     }
     if (handleFeudal3dGamepadMenu(pad)) return;
+    const pointer = stepFeudal3dPointer(pad, dt);
+    if (pointer.toggled) props.onHint(pointer.on ? "指针模式：右摇杆移动准星，A 选零件，B 或 X 退出" : "已退出指针模式");
     const orbit = controls as OrbitPad | null;
     if (orbit && dt) {
-      const panX = pad.panX || (props.moveMode ? pad.lookX : 0);
-      const panY = pad.panY || (props.moveMode ? pad.lookY : 0);
+      const panX = (pointer.on ? 0 : pad.panX) || (props.moveMode ? pad.lookX : 0);
+      const panY = (pointer.on ? 0 : pad.panY) || (props.moveMode ? pad.lookY : 0);
       if (!props.moveMode && (pad.lookX || pad.lookY)) {
         trackballLook(camera, orbit.target, pad.lookX * dt * 1.55, -pad.lookY * dt * 1.55);
         orbit.update?.();
@@ -2430,15 +2436,17 @@ function AssemblyGamepad({ moveMode, pickFaces, pickLines, onFit, onTogglePersp,
     }
     if (pad.fit) props.onFit();
     if (pad.toggleProjection) props.onTogglePersp();
-    if (pad.cancel) props.onCancel();
+    if (pad.cancel && !pointer.cancelConsumed) props.onCancel();
     if (!pad.confirm) return;
-    raycaster.current.setFromCamera(new THREE.Vector2(0, 0), camera);
+    const aim = feudal3dAimNdc();
+    raycaster.current.setFromCamera(new THREE.Vector2(aim.x, aim.y), camera);
     const hit = raycaster.current.intersectObjects(scene.children, true).find(item => pickableMesh(item.object));
     if (!hit) return;
     const mesh = hit.object as THREE.Mesh;
     const componentId = String(mesh.userData.componentId || "");
     const rect = gl.domElement.getBoundingClientRect();
-    const line = props.pickLines ? nearestFeatureLine(mesh, camera, rect, rect.left + rect.width / 2, rect.top + rect.height / 2, 18) : null;
+    const aimPx = feudal3dAimClient(rect);
+    const line = props.pickLines ? nearestFeatureLine(mesh, camera, rect, aimPx.clientX, aimPx.clientY, 18) : null;
     if (props.pickFaces) props.onPickFace?.(facePickFromHit({ object: hit.object, faceIndex: hit.faceIndex ?? undefined }), componentId, line);
     else if (componentId) props.onSelect(componentId);
   });
@@ -2867,18 +2875,172 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     setMessage(objects.length === 1 ? `已导出 ${saved}` : `已导出 ${saved}，里面 ${objects.length} 个 STL，每个实体一个文件`);
   }
   function toggleGhostSelected() { toggleGhostIds(ghostIds()); }
-  useEffect(() => registerFeudal3dGamepadMenu("assembly", [
-    { id: "fit", label: "适应窗口", run: () => setFit(f => f + 1) },
-    { id: "proj", label: persp ? "切换到正交" : "切换到透视", run: () => setPersp(p => !p) },
-    { id: "move", label: moveMode ? "退出移动" : "移动模式", run: () => setMoveMode(on => !on) },
-    { id: "ghost", label: ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选", disabled: ghostIds().length === 0, run: () => toggleGhostSelected() },
-    { id: "ghost-clear", label: "恢复全部实体", disabled: ghost.size === 0, run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } },
-    { id: "export-3mf", label: "导出 3MF", disabled: !root, run: () => exportAssembly3mf() },
-    { id: "export-stl", label: "导出 STL", disabled: !root, run: () => exportAssemblyStl() },
-    { id: "tree", label: treeOpen ? "收起装配树" : "展开装配树", run: () => setTreeOpen(on => !on) },
-    { id: "undo", label: "还原上一步", disabled: busy || history.length === 0, run: () => { void undoStep(); } },
-    { id: "back", label: "返回建模", run: () => onClose() },
-  ]), [persp, moveMode, treeOpen, busy, history.length, onClose, selected, multiSelectedIds, ghost, snapshot, root]);
+  useEffect(() => registerFeudal3dGamepadBack(() => {
+    if (recentOpen) { setRecentOpen(false); return true; }
+    if (arrayOpen) { setArrayOpen(false); return true; }
+    if (mateDraft) { cancelCreateMate(); return true; }
+    if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); return true; }
+    if (mateListComponentId) { setMateListComponentId(""); setComponentMateQuery(""); setSelectedMateIds(new Set()); return true; }
+    if (mateId) { setMateId(""); return true; }
+    if (multiSelectMode) { setMultiSelectMode(false); return true; }
+    return false;
+  }), [recentOpen, arrayOpen, mateDraft, measurePlanes, mateListComponentId, mateId, multiSelectMode]);
+  useEffect(() => {
+    const actions: Feudal3dGamepadMenuAction[] = [
+      { id: "fit", label: "适应窗口", group: "视图", run: () => setFit(f => f + 1) },
+      { id: "proj", label: persp ? "切换到正交" : "切换到透视", group: "视图", run: () => setPersp(p => !p) },
+      { id: "move", label: moveMode ? "退出移动" : "移动模式", group: "视图", run: () => setMoveMode(on => !on) },
+      { id: "ghost", label: ghostIds().length && ghostIds().every(id => ghost.has(id)) ? "取消透明" : "透明所选", group: "视图", disabled: ghostIds().length === 0, run: () => toggleGhostSelected() },
+      { id: "ghost-clear", label: "恢复全部实体", group: "视图", disabled: ghost.size === 0, run: () => { setGhost(new Set()); setMessage("已恢复全部实体"); } },
+      { id: "export-3mf", label: "导出 3MF", group: "文件", disabled: !root, run: () => exportAssembly3mf() },
+      { id: "export-stl", label: "导出 STL", group: "文件", disabled: !root, run: () => exportAssemblyStl() },
+      { id: "tree", label: treeOpen ? "收起装配树" : "展开装配树", group: "视图", run: () => setTreeOpen(on => !on) },
+      { id: "undo", label: "还原上一步", group: "项目", disabled: busy || history.length === 0, run: () => { void undoStep(); } },
+      { id: "back", label: "返回建模", group: "项目", run: () => onClose() },
+      { id: "capture", label: busy ? "读取中…" : "读取 SW 装配", group: "项目", disabled: busy, run: () => { void capture(); } },
+      { id: "open", label: "打开项目", group: "项目", disabled: busy, run: () => { void openProjectFromDisk(); } },
+      { id: "recent", label: recentOpen ? "关闭最近项目" : "最近项目", group: "项目", disabled: busy, run: () => setRecentOpen(open => !open) },
+      { id: "save", label: "保存项目", group: "项目", disabled: !snapshot || busy, run: () => { void saveProjectToDisk(); } },
+      { id: "copy", label: "复制模型", group: "项目", disabled: !snapshot || busy, run: () => onCopyModel?.() },
+      { id: "paste", label: "粘贴模型", group: "项目", disabled: busy, run: () => onPasteModel?.() },
+      { id: "new-part", label: "新建普通模型", group: "项目", disabled: busy, run: () => { void createOrdinary(); } },
+      { id: "insert", label: "插入普通模型", group: "项目", disabled: busy || !snapshot?.components.some(c => !c.assembly), run: () => { void insertOrdinary(); } },
+      { id: "array", label: arrayOpen ? "关闭零件阵列" : "零件阵列", group: "项目", disabled: busy || !snapshot?.components.some(c => !c.assembly), run: () => { setArrayPartIds(selected && snapshot?.components.some(c => c.id === selected && !c.assembly) ? new Set([selected]) : new Set()); setArrayOpen(open => !open); } },
+      { id: "multi", label: multiSelectMode ? "完成多选" : "多选模型", group: "项目", disabled: busy || !snapshot?.components.some(c => !c.assembly) || !!mateDraft || moveMode, run: () => { if (multiSelectMode) setMultiSelectMode(false); else { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMultiSelectMode(true); setMessage("多选模式已开启，请在模型或装配树中选择两件模型"); } } },
+      { id: "rebuild", label: "重建模型", group: "项目", disabled: !snapshot || busy, run: () => { skipRebuildFor.current = null; setRebuildVersion(v => v + 1); } },
+      { id: "clear-multi", label: "清空多选", group: "项目", disabled: multiSelectedIds.size === 0, run: () => { setMultiSelectedIds(new Set()); setSelected(""); setMateId(""); setMessage("已清空多选"); } },
+      { id: "mate", label: mateDraft ? "取消新建配合" : "新建配合", group: "配合", disabled: busy || !snapshot?.components.some(c => !c.assembly), run: () => { if (mateDraft) cancelCreateMate(); else beginCreateMate(); } },
+      { id: "measure", label: measurePlanes ? "完成测量" : "测量", group: "配合", disabled: !root || busy, run: () => { if (measurePlanes) { setMeasurePlanes(false); setMeasureItems([]); setMessage("已退出测量"); } else { setMeasurePlanes(true); setMeasureItems([]); setMateId(""); setMessage("测量：点平面或边线。贴着边点选线，再点已选项可取消"); } } },
+      { id: "gap", label: "测量间距", group: "配合", disabled: busy || multiSelectedIds.size !== 2 || !root, run: () => { void measureSelectedDistance(); } },
+    ];
+    if (measurePlanes) {
+      actions.push({ id: "measure-clear", label: "清空测量", group: "配合", disabled: measureItems.length === 0, run: () => { setMeasureItems([]); setMessage("已清空，请点平面或边线"); } });
+    }
+    if (mateDraft) {
+      for (const opt of MATE_TYPE_OPTIONS) {
+        actions.push({ id: `mate-type-${opt.type}`, label: mateDraft.type === opt.type ? `· ${opt.label}` : opt.label, group: "配合", run: () => chooseMateType(opt) });
+      }
+      if (mateDraft.type === "swMateDISTANCE") {
+        const dist = mateDraft.dimensionMm ?? 0;
+        actions.push(
+          { id: "dist-dec", label: `距离 −（${dist}）`, group: "配合", run: () => setMateDraft(d => d ? { ...d, dimensionMm: Math.max(0, (d.dimensionMm ?? 0) - 1) } : d) },
+          { id: "dist-inc", label: "距离 ＋", group: "配合", run: () => setMateDraft(d => d ? { ...d, dimensionMm: (d.dimensionMm ?? 0) + 1 } : d) },
+        );
+      }
+      if (mateDraft.type === "swMateCOINCIDENT" || mateDraft.type === "feudal3dCENTER") {
+        const slots = mateDraft.type === "feudal3dCENTER" ? 4 : 2;
+        for (let i = 0; i < slots; i++) actions.push({ id: `mate-clear-${i}`, label: `清空第${i + 1}面`, group: "配合", disabled: !mateDraft.faces[i], run: () => clearMateFace(i) });
+        actions.push(
+          { id: "mate-clear-all", label: "全部清空配合面", group: "配合", disabled: !mateDraft.faces.length, run: () => clearMateFace("all") },
+          { id: "mate-ok", label: mateDraft.type === "feudal3dCENTER" ? "确定居中" : "确定配合", group: "配合", disabled: mateDraft.faces.length < slots, run: () => { const center = mateDraft.type === "feudal3dCENTER"; void finishCreateMate(mateDraft.faces[0].componentId, mateDraft.faces[center ? 2 : 1].componentId, mateDraft); } },
+        );
+      }
+    }
+    const chosen = snapshot?.mates.find(m => m.id === mateId);
+    if (chosen && !mateDraft) {
+      actions.push(
+        { id: "mate-align", label: "配合同向", group: "配合", disabled: busy || !mateCanReverse(chosen) || !chosen.alignment.includes("ANTI"), run: () => { void reverseSelectedMate(); } },
+        { id: "mate-anti", label: "配合反向", group: "配合", disabled: busy || !mateCanReverse(chosen), run: () => { void reverseSelectedMate(); } },
+        { id: "mate-del", label: "删除配合", group: "配合", disabled: busy, run: () => { void deleteSelectedMate(chosen.id); } },
+        { id: "mate-close", label: "关闭配合", group: "配合", run: () => setMateId("") },
+      );
+    }
+    if (mateListComponentId && snapshot) {
+      const mates = snapshot.mates.filter(m => m.entities.some(e => e.componentId === mateListComponentId));
+      actions.push(
+        { id: "mates-close", label: "关闭配合列表", group: "配合", run: () => { setMateListComponentId(""); setComponentMateQuery(""); setSelectedMateIds(new Set()); } },
+        { id: "mates-all", label: "全选当前配合", group: "配合", disabled: mates.length === 0, run: () => setSelectedMateIds(new Set(mates.map(m => m.id))) },
+        { id: "mates-none", label: "清空配合选择", group: "配合", disabled: selectedMateIds.size === 0, run: () => setSelectedMateIds(new Set()) },
+        { id: "mates-del", label: `删除所选配合（${selectedMateIds.size}）`, group: "配合", disabled: busy || selectedMateIds.size === 0, run: () => { void deleteCheckedMates(); } },
+      );
+      for (const mate of mates) actions.push({ id: `mate-pick-${mate.id}`, label: mateId === mate.id ? `· ${mate.name}` : mate.name, group: "配合", run: () => { setMateId(mate.id); setIsolated(null); } });
+    }
+    const comp = snapshot?.components.find(c => c.id === selected);
+    if (comp && !mateDraft) {
+      const parent = comp.parentId ? snapshot?.components.find(c => c.id === comp.parentId) : undefined;
+      const locked = snapshot ? lockedMoveChannels(snapshot, comp.id, !ignoreMateConstraints) : new Set<MoveChannel>();
+      actions.push(
+        { id: "fix", label: comp.fixed ? "设为浮动" : "设为固定", group: "零件", disabled: busy, run: () => { void setComponentFixed(comp.id, !comp.fixed); } },
+        { id: "parent", label: parent ? "选上一级" : "回顶层", group: "零件", run: () => selectParent() },
+        { id: "copy-name", label: "复制零件名", group: "零件", run: () => { void copyFeudal3dText(feudal3dPartNameOf(comp.name, comp.path)); } },
+        { id: "view-mates", label: "查看配合", group: "零件", run: () => { setMateListComponentId(comp.id); setComponentMateQuery(""); setSelectedMateIds(new Set()); } },
+        { id: "isolate", label: isolated ? "返回整机" : "单独查看", group: "零件", run: () => { setIsolated(isolated ? null : comp.id); setFit(v => v + 1); } },
+        { id: "comp-ghost", label: ghost.has(comp.id) ? "取消透明" : "透明此零件", group: "零件", run: () => toggleGhostIds([comp.id]) },
+        { id: "comp-del", label: multiSelectedIds.size > 1 ? `删除所选模型（${multiSelectedIds.size}）` : comp.assembly ? "删除子装配" : "删除零件", group: "零件", disabled: busy, run: () => { void deleteSelected(); } },
+        { id: "comp-clear", label: "取消选择", group: "零件", run: () => { setSelected(""); setMultiSelectedIds(new Set()); setIsolated(null); } },
+        { id: "free-move", label: ignoreMateConstraints ? "· 自由移动" : "按配合限制", group: "姿态", run: () => setIgnoreMateConstraints(v => !v) },
+        { id: "apply-abs", label: "应用绝对坐标", group: "姿态", disabled: busy || !root, run: () => { void applyAbsoluteCoordinates(comp.id); } },
+      );
+      const part = !comp.assembly ? fittedCache.current.get(docKeyOf(comp)) : undefined;
+      if (part?.sheet) actions.push({ id: "edit-sheet", label: "钣金编辑", group: "零件", run: () => onOpenPart?.({ name: comp.name, features: [], sheet: part.sheet, partKey: docKeyOf(comp), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt }) });
+      if (part?.nativeBodies) actions.push({ id: "edit-native", label: "去建模编辑", group: "零件", run: () => onOpenPart?.({ name: comp.name, features: [], nativeBodies: part.nativeBodies!.map(copyNativeBody), partKey: docKeyOf(comp), sourcePath: snapshot!.sourcePath, capturedAt: snapshot!.capturedAt }) });
+      if (part && !part.nativeBodies && !part.sheet) actions.push({ id: "edit-feat", label: "去建模编辑", group: "零件", run: () => onOpenPart?.({ name: comp.name, features: part.features }) });
+      const channels: MoveChannel[] = ["tx", "ty", "tz", "rx", "ry", "rz"];
+      for (const channel of channels) {
+        const label = `${channel.startsWith("r") ? "转" : "移"}${channel.slice(1).toUpperCase()}`;
+        actions.push({ id: `axis-${channel}`, label: moveChannel === channel ? `· ${label}` : label, group: "姿态", disabled: locked.has(channel), run: () => setMoveChannel(channel) });
+      }
+      const step = moveChannel.startsWith("r") ? 5 : 1;
+      const big = moveChannel.startsWith("r") ? 15 : 10;
+      const nudge = (amount: number) => {
+        const axis = moveChannel.slice(1) as "x" | "y" | "z";
+        const delta = moveChannel.startsWith("r") ? rotationStep(comp.id, axis, amount) : translationStep(comp.id, axis, amount);
+        if (delta) finishContinuousMove(comp.id, delta, moveChannel.startsWith("r") ? "手柄旋转" : "手柄平移", moveChannel);
+      };
+      actions.push(
+        { id: "nudge-neg", label: moveChannel.startsWith("r") ? `转 −${step}°` : `移 −${step} mm`, group: "姿态", disabled: busy || !root, run: () => nudge(-step) },
+        { id: "nudge-pos", label: moveChannel.startsWith("r") ? `转 ＋${step}°` : `移 ＋${step} mm`, group: "姿态", disabled: busy || !root, run: () => nudge(step) },
+        { id: "nudge-neg-big", label: moveChannel.startsWith("r") ? `转 −${big}°` : `移 −${big} mm`, group: "姿态", disabled: busy || !root, run: () => nudge(-big) },
+        { id: "nudge-pos-big", label: moveChannel.startsWith("r") ? `转 ＋${big}°` : `移 ＋${big} mm`, group: "姿态", disabled: busy || !root, run: () => nudge(big) },
+      );
+      const motors = (snapshot?.motors ?? []).filter(m => m.componentId === comp.id);
+      if (!motors.length) actions.push({ id: "motor-bind", label: "绑定旋转变量", group: "电机", disabled: busy || comp.fixed, run: () => { void bindMotor(comp.id); } });
+      for (const motor of motors) {
+        const axes: MotorAxis[] = ["x", "y", "z"];
+        const nextAxis = axes[(axes.indexOf(motor.axis) + 1) % axes.length]!;
+        actions.push(
+          { id: `motor-axis-${motor.id}`, label: `电机轴 ${motor.axis.toUpperCase()}`, group: "电机", disabled: busy, run: () => { void retargetMotorAxis(motor, nextAxis); } },
+          { id: `motor-dec-${motor.id}`, label: `角度 −（${motor.angleDeg}°）`, group: "电机", disabled: busy, run: () => { void setMotorAngle(motor, motor.angleDeg - 5); } },
+          { id: `motor-inc-${motor.id}`, label: "角度 ＋", group: "电机", disabled: busy, run: () => { void setMotorAngle(motor, motor.angleDeg + 5); } },
+          { id: `motor-off-${motor.id}`, label: "解除电机", group: "电机", disabled: busy, run: () => { void unbindMotor(motor.id); } },
+        );
+      }
+    }
+    if (arrayOpen && snapshot) {
+      actions.push(
+        { id: "array-all", label: "阵列全选零件", group: "项目", run: () => setArrayPartIds(new Set(snapshot.components.filter(c => !c.assembly).map(c => c.id))) },
+        { id: "array-none", label: "阵列清空", group: "项目", run: () => setArrayPartIds(new Set()) },
+        { id: "array-x", label: arrayAxis === "x" ? "· 阵列 X" : "阵列 X", group: "项目", run: () => setArrayAxis("x") },
+        { id: "array-y", label: arrayAxis === "y" ? "· 阵列 Y" : "阵列 Y", group: "项目", run: () => setArrayAxis("y") },
+        { id: "array-z", label: arrayAxis === "z" ? "· 阵列 Z" : "阵列 Z", group: "项目", run: () => setArrayAxis("z") },
+        { id: "array-gap-dec", label: `间距 −（${arraySpacing}）`, group: "项目", run: () => setArraySpacing(String(Math.max(0.001, (Number(arraySpacing) || 0) - 1))) },
+        { id: "array-gap-inc", label: "间距 ＋", group: "项目", run: () => setArraySpacing(String((Number(arraySpacing) || 0) + 1)) },
+        { id: "array-n-dec", label: `数量 −（${arrayCount}）`, group: "项目", run: () => setArrayCount(String(Math.max(2, (Number(arrayCount) || 2) - 1))) },
+        { id: "array-n-inc", label: "数量 ＋", group: "项目", run: () => setArrayCount(String(Math.min(200, (Number(arrayCount) || 2) + 1))) },
+        { id: "array-cancel", label: "取消阵列", group: "项目", run: () => setArrayOpen(false) },
+        { id: "array-ok", label: "创建阵列装配体", group: "项目", disabled: busy || !arrayPartIds.size, run: () => { void createArray(); } },
+      );
+      for (const part of snapshot.components.filter(c => !c.assembly)) {
+        actions.push({
+          id: `array-part-${part.id}`,
+          label: arrayPartIds.has(part.id) ? `· ${part.name}` : part.name,
+          group: "项目",
+          run: () => setArrayPartIds(old => { const next = new Set(old); if (next.has(part.id)) next.delete(part.id); else next.add(part.id); return next; }),
+        });
+      }
+    }
+    for (const item of snapshot?.components ?? []) {
+      actions.push({ id: `pick-${item.id}`, label: selected === item.id ? `· ${item.name}` : item.name, group: "零件", run: () => pickComponent(item.id) });
+      actions.push({
+        id: `vis-${item.id}`,
+        label: hidden.has(item.id) ? `显示 ${item.name}` : `隐藏 ${item.name}`,
+        group: "零件",
+        disabled: item.suppressed,
+        run: () => setHidden(old => { const next = new Set(old); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; }),
+      });
+    }
+    return registerFeudal3dGamepadMenu("assembly", actions);
+  }, [persp, moveMode, treeOpen, busy, history.length, onClose, selected, multiSelectedIds, ghost, snapshot, root, recentOpen, arrayOpen, arrayPartIds, arrayAxis, arraySpacing, arrayCount, mateDraft, mateId, measurePlanes, measureItems.length, multiSelectMode, isolated, ignoreMateConstraints, moveChannel, mateListComponentId, selectedMateIds, hidden, onCopyModel, onPasteModel, onOpenPart]);
 
   // 接口弹入的项目快照（ZCode POST → server 待办 → Feudal3dPage 轮询 → 这里打开）
   useEffect(() => {
@@ -3535,6 +3697,71 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
     const delta = new THREE.Matrix4().makeTranslation(axis === "x" ? amount : 0, axis === "y" ? amount : 0, axis === "z" ? amount : 0);
     return applyLiveWorldDelta(targetId, delta) ? delta : null;
   }
+  async function commitAssembly(next: AssemblySnapshot, verb: string) {
+    const cur = snapshotRef.current;
+    if (!cur) return;
+    try { validate(next); } catch (e) { setMessage(String(e)); return; }
+    snapshotRef.current = next;
+    try { await save(next); }
+    catch (e) { snapshotRef.current = cur; setMessage(`保存失败：${String(e)}`); return; }
+    setHistory(h => (h[h.length - 1] === cur ? h : [...h.slice(-29), cur]));
+    skipRebuildFor.current = next;
+    setSnapshot(next);
+    syncExistingSceneTransforms(next);
+    setMessage(verb);
+  }
+  async function bindMotor(componentId: string) {
+    const cur = snapshotRef.current;
+    const comp = cur?.components.find(c => c.id === componentId);
+    if (!cur || !comp) return;
+    if (comp.fixed) { setMessage("固定件没有转动自由度，不能绑电机"); return; }
+    if ((cur.motors ?? []).some(m => m.componentId === componentId)) { setMessage("这个零件已经绑了电机"); return; }
+    const axis = defaultMotorAxis(cur, componentId);
+    const motor: AssemblyMotor = {
+      id: `motor-${Date.now()}`,
+      name: `${comp.name} 转角`,
+      componentId,
+      axis,
+      angleDeg: 0,
+      baseTransformSI: [...(comp.transformSI ?? IDENTITY_SI)],
+    };
+    await commitAssembly(
+      { ...cur, motors: [...(cur.motors ?? []), motor] },
+      `已把「${comp.name}」绑到旋转变量「${motor.name}」。0° 是现在的姿态，改角度就绕${axis.toUpperCase()}转。`,
+    );
+  }
+  async function unbindMotor(motorId: string) {
+    const cur = snapshotRef.current;
+    if (!cur) return;
+    const motor = (cur.motors ?? []).find(m => m.id === motorId);
+    if (!motor) return;
+    await commitAssembly(
+      { ...cur, motors: (cur.motors ?? []).filter(m => m.id !== motorId) },
+      `已解除「${motor.name}」，零件停在当前角度`,
+    );
+  }
+  async function retargetMotorAxis(motor: AssemblyMotor, axis: MotorAxis) {
+    const cur = snapshotRef.current;
+    const comp = cur?.components.find(c => c.id === motor.componentId);
+    if (!cur || !comp || axis === motor.axis) return;
+    const nextMotor: AssemblyMotor = { ...motor, axis, angleDeg: 0, baseTransformSI: [...(comp.transformSI ?? IDENTITY_SI)] };
+    await commitAssembly(
+      { ...cur, motors: (cur.motors ?? []).map(m => m.id === motor.id ? nextMotor : m) },
+      `旋转变量「${motor.name}」改绕${axis.toUpperCase()}，当前姿态记为 0°`,
+    );
+  }
+  async function setMotorAngle(motor: AssemblyMotor, angleDeg: number) {
+    const cur = snapshotRef.current;
+    if (!cur) return;
+    if (!Number.isFinite(angleDeg)) { setMessage("请输入有效的转角"); return; }
+    const applied = applyMotorAngle(cur, motor, angleDeg);
+    if (!applied) { setMessage("这个角度转不动，铰链已到极限，销钉仍留在孔里"); return; }
+    const motors = (cur.motors ?? []).map(m => m.id === motor.id ? applied.motor : m);
+    await commitAssembly(
+      { ...applied.snapshot, motors },
+      `电机「${motor.name}」= ${angleDeg.toFixed(1)}°`,
+    );
+  }
   function rotationStep(selectedId: string, axis: "x" | "y" | "z", speedDegPerSecond: number): THREE.Matrix4 | null {
     const targetId = moveTargetOf(selectedId);
     if (!targetId) return null;
@@ -4050,6 +4277,32 @@ export default function Feudal3dAssembly({ onClose, onOpenPart, captureOnOpen=fa
             ]}
           />
         </div>
+        {(() => {
+          const partMotors = (snapshot?.motors ?? []).filter(m => m.componentId === component.id);
+          return <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid #e5eaf1" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 4 }}>
+              <span style={{ fontSize: 11, fontWeight: 700, flex: 1 }}>电机</span>
+              {partMotors.length ? null : <button type="button" style={compactPrimaryBtn} disabled={busy || component.fixed} title="把这个零件绑到一个旋转变量上。0° 是当前姿态，之后改这个角度就会绕选定轴转；在铰链里会带动整套机构。" onClick={() => { void bindMotor(component.id); }}>绑定旋转变量</button>}
+            </div>
+            {component.fixed ? <div style={{ fontSize: 10.5, color: "#64748b" }}>固定件不能绑电机。</div> : null}
+            {partMotors.map(motor => <div key={motor.id} style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 4 }}>
+              <div style={{ fontSize: 10.5, color: "#334155" }}>旋转变量「{motor.name}」</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <span style={{ fontSize: 10.5 }}>轴</span>
+                <select aria-label="电机旋转轴" value={motor.axis} disabled={busy} onChange={e => { void retargetMotorAxis(motor, e.target.value as MotorAxis); }} style={{ height: 28, font: "inherit", fontSize: 11 }}>
+                  <option value="x">X</option>
+                  <option value="y">Y</option>
+                  <option value="z">Z</option>
+                </select>
+                <input type="number" step="1" aria-label="电机转角" defaultValue={motor.angleDeg} key={`${motor.id}:${motor.axis}:${motor.angleDeg}`} style={{ width: 72, height: 28, font: "inherit", fontSize: 11 }} onKeyDown={e => { if (e.key === "Enter") { void setMotorAngle(motor, Number((e.target as HTMLInputElement).value)); } }} />
+                <span style={{ fontSize: 10.5 }}>°</span>
+                <button type="button" style={compactPrimaryBtn} disabled={busy} onClick={e => { const input = (e.currentTarget.parentElement?.querySelector("input[type=number]") as HTMLInputElement | null); void setMotorAngle(motor, Number(input?.value)); }}>应用角度</button>
+                <button type="button" style={compactBtn} disabled={busy} onClick={() => { void unbindMotor(motor.id); }}>解除</button>
+              </div>
+              <input type="range" min={-90} max={90} step={1} aria-label="电机转角滑块" defaultValue={motor.angleDeg} key={`range:${motor.id}:${motor.angleDeg}`} onPointerUp={e => { void setMotorAngle(motor, Number((e.target as HTMLInputElement).value)); }} />
+            </div>)}
+          </div>;
+        })()}
         <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid #e5eaf1" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 4 }}>
             <span style={{ fontSize: 11, fontWeight: 700, flex: 1 }}>选择控制轴</span>

@@ -10,7 +10,7 @@ import {
 } from "react";
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
 import { formatAabbMm } from "./feudal3d3mf";
-import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
+import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
@@ -18,7 +18,7 @@ import Feudal3dStepPreview from "./Feudal3dStepPreview";
 import Feudal3dRegionScreenshot from "./Feudal3dRegionScreenshot";
 import Feudal3dAssembly, { type AssemblySnapshot, type Feudal3dPartHandoff } from "./Feudal3dAssembly";
 import { Feudal3dStandaloneView } from "./endfield/Feudal3dStandaloneView";
-import { clearFeudal3dMeshHandoff, peekFeudal3dMesh } from "./endfield/showInFeudal3d";
+import { clearFeudal3dMeshHandoff, FEUDAL3D_EDIT_EVENT, peekFeudal3dMesh, takeFeudal3dEdit, type Feudal3dEditRequest } from "./endfield/showInFeudal3d";
 import { getFeudal3dLog, subscribeFeudal3dLog, appendFeudal3dLog, copyFeudal3dText, feudal3dPartNameOf } from "./feudal3dLog";
 import { FEUDAL3D_VIEW_EVENT, setAgentPageState, type Feudal3dView } from "./agentPageApi";
 import { FEUDAL3D_DEMO_DOCUMENT, feudal3dAssemblyOpenApiUrl, loadLastFeudal3dDocument, saveLastFeudal3dDocument } from "./feudal3dDocument";
@@ -43,7 +43,7 @@ import {
   thumbnailFromProject,
   type Feudal3dClipboardProject,
 } from "./feudal3dClipboard";
-import { savePastedFeudal3dProject } from "./feudal3dProjectFile";
+import { savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3dProjectFile";
 
 /**
  * Feudal3D：自研三维建模页（面向平板触摸操作）。
@@ -983,6 +983,59 @@ export default function Feudal3dPage() {
 
   const eng = () => engineRef.current;
 
+  useEffect(() => {
+    const apply = (req: Feudal3dEditRequest) => {
+      clearFeudal3dMeshHandoff();
+      setStandaloneMesh(null);
+      setFeudal3dProjectFilePath(req.path);
+      setCaptureAssembly(false);
+      setRecentOnAssembly(false);
+      setAssemblyIncoming(req.snapshot);
+      const part = req.part as Feudal3dPartHandoff | undefined;
+      if (!part) {
+        setNativePart(null);
+        setPendingPart(null);
+        setAssemblyOpen(true);
+        return;
+      }
+      const handoffName = feudal3dPartNameOf(part.name);
+      if (part.sheet && engineRef.current) {
+        setNativePart(null);
+        setPendingPart(null);
+        setAssemblyOpen(false);
+        engineRef.current.applyDocument({
+          ...FEUDAL3D_DEMO_DOCUMENT,
+          savedAt: Date.now(),
+          workspace: "sheet",
+          partName: handoffName,
+          thickness: part.sheet.thickness,
+          kFactor: part.sheet.kFactor,
+          dir: part.sheet.dir,
+          sheet: part.sheet,
+        }, `已载入钣金零件：${part.name}`);
+        return;
+      }
+      if (part.nativeBodies?.length) {
+        engineRef.current?.setWorkspace("solid");
+        engineRef.current?.setPartName(handoffName);
+        setPendingPart(null);
+        setNativePart(part);
+        setAssemblyOpen(false);
+        return;
+      }
+      setNativePart(null);
+      setPendingPart(null);
+      setAssemblyOpen(true);
+    };
+    const consume = () => {
+      const req = takeFeudal3dEdit();
+      if (req) apply(req);
+    };
+    consume();
+    window.addEventListener(FEUDAL3D_EDIT_EVENT, consume);
+    return () => window.removeEventListener(FEUDAL3D_EDIT_EVENT, consume);
+  }, []);
+
   // ZCode 等外部工具「打开装配项目」：server 收 POST 快照，这里轮询弹出并切到装配页打开
   useEffect(() => {
     return onDocChanged((id) => {
@@ -1090,6 +1143,21 @@ export default function Feudal3dPage() {
 
   useEffect(() => {
     if (assemblyOpen) return;
+    return registerFeudal3dGamepadBack(() => {
+      if (showStep) { setShowStep(false); return true; }
+      if (showDrawing) { setShowDrawing(false); return true; }
+      if (showLog) { setShowLog(false); return true; }
+      if (shotActive) { setShotActive(false); return true; }
+      if (practiceOpen) { setPracticeOpen(false); return true; }
+      if (refPanelOpen) { setRefPanelOpen(false); return true; }
+      if (topMoreOpen) { setTopMoreOpen(false); return true; }
+      if (createOpen) { setCreateOpen(false); return true; }
+      return false;
+    });
+  }, [assemblyOpen, showStep, showDrawing, showLog, shotActive, practiceOpen, refPanelOpen, topMoreOpen, createOpen]);
+
+  useEffect(() => {
+    if (assemblyOpen || nativePart) return;
     const eng = () => engineRef.current;
     const actions: Feudal3dGamepadMenuAction[] = [];
     if (st.mode === "sketch") {
@@ -1211,26 +1279,226 @@ export default function Feudal3dPage() {
           setFeudal3dGamepadMenuStatus(toolName);
         }
       }
-    } else {
+    } else if (st.mode === "extrude" || st.mode === "baseFlange") {
       actions.push(
-        { id: "fit", label: "适应窗口", group: "视图", run: () => eng()?.fitView() },
-        { id: "proj", label: st.ortho ? "切换到透视" : "切换到正交", group: "视图", run: () => eng()?.setOrtho(!st.ortho) },
-        { id: "move", label: st.moveMode ? "退出移动" : "移动模式", group: "视图", run: () => eng()?.setMoveMode(!st.moveMode) },
+        { id: "depth-dec", label: `深度 −（${Math.round(st.depth * 10) / 10}）`, group: "完成", run: () => eng()?.setDepth(st.depth - 5) },
+        { id: "depth-inc", label: "深度 ＋", group: "完成", run: () => eng()?.setDepth(st.depth + 5) },
+        { id: "dir-out", label: st.dir === 1 ? "· 向外" : "向外", group: "完成", run: () => eng()?.setDir(1) },
+        { id: "dir-in", label: st.dir === -1 ? "· 向内" : "向内", group: "完成", run: () => eng()?.setDir(-1) },
+        { id: "back-sketch", label: "返回草图", group: "完成", run: () => eng()?.backToSketch() },
         {
-          id: "ghost",
-          label: st.selectedGhost ? "取消透明" : "透明所选",
-          group: "视图",
-          disabled: !st.hasSelection && st.selectedFeatureId == null,
-          run: () => eng()?.toggleSelectedGhost(),
+          id: "confirm-solid",
+          label: st.mode === "baseFlange" ? "生成基体法兰" : "生成实体",
+          group: "完成",
+          run: () => (st.mode === "baseFlange" ? eng()?.confirmBaseFlange() : eng()?.confirmExtrude()),
         },
-        { id: "ghost-clear", label: "恢复全部实体", group: "视图", disabled: st.ghostCount === 0, run: () => eng()?.clearGhost() },
-        { id: "export-3mf", label: "导出 3MF", group: "模型", disabled: st.solidCount === 0, run: () => eng()?.download3mf() },
-        { id: "export-stl", label: "导出 STL", group: "模型", disabled: st.solidCount === 0, run: () => eng()?.downloadStl() },
       );
-      if (!nativePart) {
-        actions.push({ id: "tree", label: treeOpen ? "收起特征树" : "展开特征树", group: "视图", run: () => setTreeOpen((open) => !open) });
+      if (st.primKind === "tube" && st.mode === "extrude") {
+        actions.push(
+          { id: "tube-wall-dec", label: `壁厚 −（${Math.round(st.tubeWall * 10) / 10}）`, group: "参数", run: () => eng()?.setTubeWall(st.tubeWall - 1) },
+          { id: "tube-wall-inc", label: "壁厚 ＋", group: "参数", run: () => eng()?.setTubeWall(st.tubeWall + 1) },
+        );
       }
+      actions.push(...sketchTransformMenuActions(eng));
+      setFeudal3dGamepadMenuStatus(st.mode === "baseFlange" ? "基体法兰" : "拉伸");
+    } else if (st.mode === "edgeFlange") {
+      actions.push(
+        { id: "flange-len-dec", label: `长度 −（${Math.round(st.flangeLength * 10) / 10}）`, group: "完成", run: () => eng()?.setFlangeLength(st.flangeLength - 1) },
+        { id: "flange-len-inc", label: "长度 ＋", group: "完成", run: () => eng()?.setFlangeLength(st.flangeLength + 1) },
+        { id: "flange-ang-dec", label: `折弯 −（${Math.round(st.bendAngle)}°）`, group: "完成", run: () => eng()?.setBendAngle(st.bendAngle - 5) },
+        { id: "flange-ang-inc", label: "折弯 ＋", group: "完成", run: () => eng()?.setBendAngle(st.bendAngle + 5) },
+        { id: "flange-r-dec", label: `内半径 −（${Math.round(st.innerRadius * 10) / 10}）`, group: "完成", run: () => eng()?.setInnerRadius(st.innerRadius - 0.5) },
+        { id: "flange-r-inc", label: "内半径 ＋", group: "完成", run: () => eng()?.setInnerRadius(st.innerRadius + 0.5) },
+        { id: "flange-rev", label: st.flangeReverse ? "· 反向" : "反向", group: "完成", run: () => eng()?.setFlangeReverse(!st.flangeReverse) },
+        { id: "flange-cancel", label: "取消法兰", group: "完成", run: () => eng()?.exitEdgeFlange() },
+        { id: "flange-ok", label: "确认法兰", group: "完成", disabled: !st.edgeFilletPicked, run: () => eng()?.confirmEdgeFlange() },
+      );
+      setFeudal3dGamepadMenuStatus(st.edgeFilletPicked ? "已选边线" : "边线法兰");
+    } else if (st.mode === "edgeFillet") {
+      actions.push(
+        { id: "fillet-dec", label: `半径 −（${Math.round(st.filletRadius * 10) / 10}）`, group: "完成", run: () => eng()?.setFilletRadius(st.filletRadius - 1) },
+        { id: "fillet-inc", label: "半径 ＋", group: "完成", run: () => eng()?.setFilletRadius(st.filletRadius + 1) },
+        { id: "fillet-cancel", label: "取消倒圆角", group: "完成", run: () => eng()?.exitEdgeFillet() },
+        { id: "fillet-ok", label: "确认倒圆角", group: "完成", disabled: !st.edgeFilletPicked, run: () => eng()?.confirmEdgeFillet() },
+      );
+      setFeudal3dGamepadMenuStatus(st.edgeFilletPicked ? "已选边线" : "倒圆角");
+    } else if (st.mode === "measure") {
+      actions.push({ id: "measure-done", label: "完成测量", group: "完成", run: () => eng()?.exitMeasure() });
+      setFeudal3dGamepadMenuStatus(st.measureCount === 0 ? "测量：点第一个面" : st.measureCount === 1 ? "测量：再点一个面" : "测量");
+    } else {
       setFeudal3dGamepadMenuStatus("");
+    }
+    actions.push(
+      { id: "ws-sheet", label: sheetMode ? "· 钣金" : "切换到钣金", group: "创建", run: () => {
+        if (sheetMode) return;
+        if (st.solidCount > 0 && !window.confirm("进入钣金会清空当前实体模型，继续？")) return;
+        eng()?.setWorkspace("sheet");
+      } },
+      { id: "ws-solid", label: sheetMode ? "切换到实体" : "· 实体", group: "创建", run: () => {
+        if (!sheetMode) return;
+        if (st.hasSheetBase && !window.confirm("返回实体会清空当前钣金件，继续？")) return;
+        eng()?.setWorkspace("solid");
+      } },
+      { id: "hint", label: hintOpen ? "收起说明" : "操作说明", group: "文件", run: () => setHintOpen((v) => !v) },
+    );
+    if (st.mode === "select" || st.mode === "sketch") {
+      actions.push(
+        { id: "begin-sketch", label: "新建草图", group: "创建", run: () => eng()?.beginCreateSketch() },
+        { id: "begin-measure", label: "测量", group: "创建", run: () => eng()?.enterMeasure() },
+      );
+      if (sheetMode) {
+        actions.push(
+          { id: "edge-flange", label: "钣金法兰", group: "创建", disabled: !st.hasSheetBase || st.sheetFlat, run: () => eng()?.enterEdgeFlange() },
+          { id: "sheet-pattern", label: "线性阵列", group: "创建", disabled: !st.hasSheetBase, run: () => eng()?.beginCreatePattern() },
+        );
+      } else {
+        actions.push({ id: "fillet", label: "倒圆角", group: "创建", disabled: !st.hasSelection, run: () => eng()?.enterEdgeFillet() });
+      }
+    }
+    if (st.mode === "select") {
+      if (sheetMode) {
+        actions.push(
+          { id: "thick-dec", label: `板厚 −（${st.thickness}）`, group: "创建", run: () => eng()?.setSheetThickness(st.thickness - 0.5) },
+          { id: "thick-inc", label: "板厚 ＋", group: "创建", run: () => eng()?.setSheetThickness(st.thickness + 0.5) },
+          { id: "sheet-flat", label: st.sheetFlat ? "取消展开" : "展开", group: "创建", run: () => eng()?.setSheetFlat(!st.sheetFlat) },
+        );
+      } else {
+        actions.push({ id: "gen-sw", label: swBusy ? "生成中…" : "生成 SW", group: "文件", disabled: swBusy, run: () => { void generateInSolidWorks(); } });
+      }
+      actions.push(
+        { id: "undo", label: "撤销", group: "编辑", run: () => eng()?.undo() },
+        { id: "reset", label: sheetMode ? "清空钣金" : "重置模型", group: "编辑", run: () => eng()?.resetAll() },
+      );
+      if (st.selectedPlaneName || st.hasSelection) {
+        actions.push({ id: "clear-sel", label: "取消选择", group: "编辑", run: () => eng()?.clearSelection() });
+      }
+      if (faceFeatureId != null) {
+        actions.push({ id: "del-face-feat", label: "删除特征", group: "特征", run: () => deleteFaceFeature(faceFeatureId) });
+      }
+      actions.push(
+        { id: "tree", label: treeOpen ? "收起特征树" : "展开特征树", group: "特征", run: () => setTreeOpen((open) => !open) },
+        { id: "tree-tab", label: treeTab === "code" ? "特征树·树形" : "特征树·代码", group: "特征", run: () => setTreeTab((tab) => (tab === "code" ? "tree" : "code")) },
+        { id: "tree-copy", label: "复制特征代码", group: "特征", disabled: treeTab !== "code", run: () => { void copyFeatureCode(); } },
+      );
+      for (const feature of st.features) {
+        actions.push({
+          id: `feat-${feature.id}`,
+          label: st.selectedFeatureId === feature.id ? `· ${feature.name}` : feature.name,
+          group: "特征",
+          run: () => eng()?.selectFeature(feature.id),
+        });
+      }
+      if (selFeat) {
+        actions.push(
+          { id: "feat-fit", label: "特征居中", group: "特征", run: () => eng()?.fitFeature(selFeat.id) },
+          { id: "feat-close", label: "关闭特征编辑", group: "特征", run: () => eng()?.clearFeatureSelection() },
+          { id: "feat-del", label: `删除 ${selFeat.name}`, group: "特征", run: () => eng()?.deleteFeature(selFeat.id) },
+        );
+        if (selFeat.type === "extrude") {
+          actions.push(
+            { id: "feat-out", label: "拉伸向外", group: "特征", run: () => eng()?.setExtrudeDir(selFeat.id, 1) },
+            { id: "feat-in", label: "拉伸向内", group: "特征", run: () => eng()?.setExtrudeDir(selFeat.id, -1) },
+          );
+        }
+        const pattern = selFeat.sheetFeature?.pattern;
+        if (selFeat.type === "linearPattern" && pattern) {
+          const dirs = [[[-1, 0], "X-"], [[1, 0], "X+"], [[0, -1], "Y-"], [[0, 1], "Y+"]] as const;
+          for (const [dir, label] of dirs) {
+            actions.push({
+              id: `pat-${label}`,
+              label: pattern.direction[0] === dir[0] && pattern.direction[1] === dir[1] ? `· 阵列${label}` : `阵列${label}`,
+              group: "特征",
+              run: () => eng()?.updateSheetFeature(selFeat.id, { direction: [...dir] }),
+            });
+          }
+          actions.push(
+            { id: "pat-count-dec", label: `阵列数量 −（${pattern.count}）`, group: "特征", run: () => eng()?.updateSheetFeature(selFeat.id, { count: pattern.count - 1 }) },
+            { id: "pat-count-inc", label: "阵列数量 ＋", group: "特征", run: () => eng()?.updateSheetFeature(selFeat.id, { count: pattern.count + 1 }) },
+            { id: "pat-gap-dec", label: `阵列间距 −（${pattern.spacing}）`, group: "特征", run: () => eng()?.updateSheetFeature(selFeat.id, { spacing: Math.max(0.1, pattern.spacing - 1) }) },
+            { id: "pat-gap-inc", label: "阵列间距 ＋", group: "特征", run: () => eng()?.updateSheetFeature(selFeat.id, { spacing: pattern.spacing + 1 }) },
+            { id: "pat-pick", label: "点选阵列对象", group: "特征", run: () => eng()?.beginPatternSeedPick(selFeat.id) },
+          );
+          for (const candidate of st.features) {
+            if ((candidate.type !== "edgeFlange" && candidate.type !== "cut") || candidate.sheetFeature?.suppressed) continue;
+            actions.push({
+              id: `pat-seed-${candidate.id}`,
+              label: `阵列对象 ${candidate.name}`,
+              group: "特征",
+              run: () => eng()?.updateSheetFeature(selFeat.id, { seedFeatureId: candidate.id }),
+            });
+          }
+        }
+        if (selFeat.type === "fillet" && selFeat.sheetFeature && !selFeat.sheetFeature.suppressed) {
+          const radius = selFeat.sheetFeature.radius ?? 1;
+          actions.push(
+            { id: "sheet-fillet-dec", label: `圆角 −（${radius}）`, group: "特征", run: () => eng()?.updateSheetFeature(selFeat.id, { radius: radius - 0.1 }) },
+            { id: "sheet-fillet-inc", label: "圆角 ＋", group: "特征", run: () => eng()?.updateSheetFeature(selFeat.id, { radius: radius + 0.1 }) },
+          );
+        }
+        if (selFeat.type === "cut" && selFeat.sheetFeature?.diameter != null) {
+          const diameter = selFeat.sheetFeature.diameter;
+          actions.push(
+            { id: "hole-dec", label: `孔径 −（${diameter}）`, group: "特征", run: () => eng()?.updateSheetFeature(selFeat.id, { diameter: diameter - 0.1 }) },
+            { id: "hole-inc", label: "孔径 ＋", group: "特征", run: () => eng()?.updateSheetFeature(selFeat.id, { diameter: diameter + 0.1 }) },
+          );
+        }
+        if (selFeat.type === "edgeFlange" && selFeat.sheetFlange) {
+          const flange = selFeat.sheetFlange;
+          actions.push(
+            { id: "edit-len-dec", label: `法兰长度 −（${flange.length}）`, group: "特征", run: () => eng()?.updateEdgeFlange(selFeat.id, { length: flange.length - 1 }) },
+            { id: "edit-len-inc", label: "法兰长度 ＋", group: "特征", run: () => eng()?.updateEdgeFlange(selFeat.id, { length: flange.length + 1 }) },
+            { id: "edit-ang-dec", label: `法兰折弯 −（${flange.angleDeg}°）`, group: "特征", run: () => eng()?.updateEdgeFlange(selFeat.id, { angleDeg: flange.angleDeg - 5 }) },
+            { id: "edit-ang-inc", label: "法兰折弯 ＋", group: "特征", run: () => eng()?.updateEdgeFlange(selFeat.id, { angleDeg: flange.angleDeg + 5 }) },
+            { id: "edit-r-dec", label: `法兰内半径 −（${flange.radius}）`, group: "特征", run: () => eng()?.updateEdgeFlange(selFeat.id, { radius: flange.radius - 0.5 }) },
+            { id: "edit-r-inc", label: "法兰内半径 ＋", group: "特征", run: () => eng()?.updateEdgeFlange(selFeat.id, { radius: flange.radius + 0.5 }) },
+            { id: "edit-rev", label: flange.reverse ? "· 法兰反向" : "法兰反向", group: "特征", run: () => eng()?.updateEdgeFlange(selFeat.id, { reverse: !flange.reverse }) },
+          );
+        }
+      }
+    }
+    actions.push(
+      { id: "fit", label: "适应窗口", group: "视图", run: () => eng()?.fitView() },
+      { id: "proj", label: st.ortho ? "切换到透视" : "切换到正交", group: "视图", run: () => eng()?.setOrtho(!st.ortho) },
+      { id: "move", label: st.moveMode ? "退出移动" : "移动模式", group: "视图", run: () => eng()?.setMoveMode(!st.moveMode) },
+      {
+        id: "ghost",
+        label: st.selectedGhost ? "取消透明" : "透明所选",
+        group: "视图",
+        disabled: !st.hasSelection && st.selectedFeatureId == null,
+        run: () => eng()?.toggleSelectedGhost(),
+      },
+      { id: "ghost-clear", label: "恢复全部实体", group: "视图", disabled: st.ghostCount === 0, run: () => eng()?.clearGhost() },
+      { id: "export-3mf", label: "导出 3MF", group: "文件", disabled: st.solidCount === 0, run: () => eng()?.download3mf() },
+      { id: "export-stl", label: "导出 STL", group: "文件", disabled: st.solidCount === 0, run: () => eng()?.downloadStl() },
+      { id: "more-sw", label: "复刻当前 SW", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); } },
+      { id: "more-asm", label: "装配", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); } },
+      { id: "more-recent", label: "最近项目", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); } },
+      { id: "more-copy", label: "复制模型", group: "文件", run: () => { void copyModel(); } },
+      { id: "more-paste", label: "粘贴模型", group: "文件", run: () => { void pasteModel(); } },
+      { id: "more-step", label: showStep ? "关闭 STEP 预览" : "STEP 预览", group: "文件", run: () => { setTopMoreOpen(false); setShowStep((open) => !open); } },
+      { id: "more-draw", label: showDrawing ? "关闭工程图" : "工程图", group: "文件", run: () => { setTopMoreOpen(false); setShowDrawing((open) => !open); } },
+      { id: "more-shot", label: "框选截图", group: "文件", run: () => { setTopMoreOpen(false); setShotActive(true); } },
+      { id: "more-practice", label: practiceOpen ? "关闭每日练习" : "每日练习", group: "文件", run: () => { setTopMoreOpen(false); setPracticeOpen((open) => { if (!open) setRefPanelOpen(false); return !open; }); } },
+      { id: "more-log", label: showLog ? "关闭日志" : "日志", group: "文件", run: () => { setTopMoreOpen(false); setShowLog((open) => !open); } },
+      { id: "more-ref-close", label: "关闭参考面板", group: "文件", disabled: !refPanelOpen, run: () => setRefPanelOpen(false) },
+    );
+    if (st.partName) {
+      actions.push({ id: "copy-name", label: nameCopied ? "已复制零件名" : "复制零件名", group: "文件", run: () => { void copyPartName(); } });
+    }
+    for (const site of MODEL_REF_SITES) {
+      actions.push({
+        id: `ref-${site.id}`,
+        label: refPanelOpen && refSiteId === site.id ? `· ${site.label}` : site.label,
+        group: "文件",
+        run: () => {
+          setRefSiteId(site.id);
+          try { window.localStorage.setItem("feudal3d.modelRef.siteId", site.id); } catch { /* ignore */ }
+          setPracticeOpen(false);
+          setRefPanelOpen(true);
+          setTopMoreOpen(false);
+          if (site.embed === "external") openRefSitePopup(site.url, `feudal3d-ref-${site.id}`);
+        },
+      });
     }
     return registerFeudal3dGamepadMenu("part", actions);
   }, [
@@ -1256,7 +1524,35 @@ export default function Feudal3dPage() {
     st.sketchLocked,
     st.tubeWall,
     st.sprocketTeeth,
+    st.depth,
+    st.dir,
+    st.primKind,
+    st.flangeLength,
+    st.bendAngle,
+    st.innerRadius,
+    st.flangeReverse,
+    st.edgeFilletPicked,
+    st.filletRadius,
+    st.measureCount,
+    st.thickness,
+    st.sheetFlat,
+    st.hasSheetBase,
+    st.selectedPlaneName,
+    st.features,
+    st.featureVersion,
     treeOpen,
+    treeTab,
+    hintOpen,
+    swBusy,
+    showStep,
+    showDrawing,
+    showLog,
+    practiceOpen,
+    refPanelOpen,
+    refSiteId,
+    nameCopied,
+    faceFeatureId,
+    selFeat,
   ]);
 
   const copyModel = async () => {

@@ -311,7 +311,7 @@ function f3dPartName(key) {
 /** 物品清单：工程 parts 去重列表（键=源文件|配置） */
 async function listFeudal3dItems() {
   const loaded = await loadF3dProject();
-  if (!loaded) return { items: [], project: "" };
+  if (!loaded) return { items: [], project: "", projectPath: "" };
   const items = Object.entries(loaded.proj.parts ?? {}).map(([key, value], i) => ({
     id: String(i),
     key,
@@ -319,7 +319,7 @@ async function listFeudal3dItems() {
     hasMesh: Boolean(value?.mesh),
   }));
   items.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
-  return { items, project: loaded.file };
+  return { items, project: loaded.file, projectPath: path.join(loaded.dir, loaded.file) };
 }
 
 /** 终末地武器：weapons/*.obj（游戏里解出来的网格） */

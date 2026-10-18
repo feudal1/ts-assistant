@@ -27,30 +27,35 @@ const SEEDED_TODO_TASKS: Omit<TodoTask, "createdAt">[] = [
     title: "Feudal3D：画一个可模拟的升降台",
     note: "要有机械结构，并且能做运动模拟。",
     completed: false,
+    awaitingConfirm: false,
   },
   {
     id: "seed-20261017-motor",
     title: "Feudal3D：给零件加电机",
     note: "增加电机功能，可以把一个零件绑到固定的旋转变量上。",
     completed: false,
+    awaitingConfirm: false,
   },
   {
     id: "seed-20261017-drone-repo",
     title: "寻找 GitHub 自动寻路无人机开源项目",
     note: "在 GitHub 上找无人机开源项目，重点是能自动寻路的。",
     completed: false,
+    awaitingConfirm: false,
   },
   {
     id: "seed-20261017-drone-course",
     title: "AI 讲寻路无人机设计课（20 节）",
     note: "让 AI 讲寻路无人机设计课，共 20 节，每节 10 分钟。",
     completed: false,
+    awaitingConfirm: false,
   },
   {
     id: "seed-20261017-l4d2-cat",
     title: "求生之路2：做猫猫 Mod",
     note: "给求生之路 2 做猫猫 mod。",
     completed: false,
+    awaitingConfirm: false,
   },
 ];
 
@@ -89,10 +94,13 @@ function getTodoApiUrl(): string {
     return TODO_API_URL;
   }
   const chatApiUrl = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
-  if (!chatApiUrl) {
-    return "";
+  if (chatApiUrl) {
+    return chatApiUrl.replace(/\/api\/chat$/i, "/api/todo");
   }
-  return chatApiUrl.replace(/\/api\/chat$/i, "/api/todo");
+  if (typeof window !== "undefined" && (window.location.protocol === "http:" || window.location.protocol === "https:")) {
+    return `${window.location.origin}/api/todo`;
+  }
+  return "";
 }
 
 function isValidTodoTask(item: unknown): item is TodoTask {
@@ -105,6 +113,7 @@ function isValidTodoTask(item: unknown): item is TodoTask {
     typeof task.title === "string" &&
     typeof task.note === "string" &&
     typeof task.completed === "boolean" &&
+    (typeof task.awaitingConfirm === "boolean" || typeof task.awaitingConfirm === "undefined") &&
     typeof task.createdAt === "number" &&
     (typeof task.completedAt === "number" || typeof task.completedAt === "undefined") &&
     (typeof task.imageDataUrl === "string" || typeof task.imageDataUrl === "undefined")
@@ -122,7 +131,10 @@ async function loadRemoteTodoTasks(todoApiUrl: string): Promise<TodoTask[]> {
     throw new Error("返回数据格式无效");
   }
   rememberDocRev("todo", payload.rev);
-  return payload.tasks.filter(isValidTodoTask);
+  return payload.tasks.filter(isValidTodoTask).map((task) => ({
+    ...task,
+    awaitingConfirm: task.awaitingConfirm === true,
+  }));
 }
 
 export default function TodoTaskPage() {
@@ -193,10 +205,22 @@ export default function TodoTaskPage() {
           return;
         }
 
-        const local = await loadTodoTasksFromAppCache();
+        let local = mergeSeededTodoTasks(await loadTodoTasksFromAppCache());
+        if (todoApiUrl) {
+          try {
+            const remote = await loadRemoteTodoTasks(todoApiUrl);
+            if (remote.length > local.length) local = remote;
+          } catch {
+            /* 远程没有时保持本地列表 */
+          }
+        }
         if (cancelled) return;
-        setTasks(mergeSeededTodoTasks(local));
-        setStorageStatus(`已从 ${persistMediumShortLabel()} 加载`);
+        setTasks(local);
+        setStorageStatus(
+          local.length > 0
+            ? `已加载 ${local.length} 项`
+            : `已从 ${persistMediumShortLabel()} 加载`,
+        );
         setHydrated(true);
       } catch (error) {
         if (!cancelled) {
@@ -338,6 +362,7 @@ export default function TodoTaskPage() {
       note: note.trim(),
       imageDataUrl,
       completed: false,
+      awaitingConfirm: false,
       createdAt: Date.now(),
     };
 
@@ -347,6 +372,17 @@ export default function TodoTaskPage() {
     setImageDataUrl(undefined);
     setImageName("");
     setShowCreateModal(false);
+  }
+
+  function toggleAwaitingConfirm(taskId: string) {
+    setTasks((prev) =>
+      prev.map((task) => {
+        if (task.id !== taskId || task.completed) {
+          return task;
+        }
+        return { ...task, awaitingConfirm: !task.awaitingConfirm };
+      }),
+    );
   }
 
   function toggleCompleted(taskId: string) {
@@ -359,6 +395,7 @@ export default function TodoTaskPage() {
         return {
           ...task,
           completed,
+          awaitingConfirm: completed ? false : task.awaitingConfirm,
           completedAt: completed ? Date.now() : undefined,
         };
       }),
@@ -395,17 +432,32 @@ export default function TodoTaskPage() {
                 key={task.id}
                 className={task.completed ? "todo-item todo-item--completed" : "todo-item"}
               >
-                <label className="todo-item-head">
-                  <input
-                    type="checkbox"
-                    checked={task.completed}
-                    onChange={() => toggleCompleted(task.id)}
-                  />
+                <div className="todo-item-head">
+                  <label className="todo-item-head-main">
+                    <input
+                      type="checkbox"
+                      checked={task.completed}
+                      onChange={() => toggleCompleted(task.id)}
+                    />
+                    {pendingIndex != null ? (
+                      <span className="todo-item-index">{pendingIndex}</span>
+                    ) : null}
+                    <span>{task.title}</span>
+                  </label>
                   {pendingIndex != null ? (
-                    <span className="todo-item-index">{pendingIndex}</span>
+                    <button
+                      type="button"
+                      className={
+                        task.awaitingConfirm
+                          ? "todo-item-confirm todo-item-confirm--on"
+                          : "todo-item-confirm"
+                      }
+                      onClick={() => toggleAwaitingConfirm(task.id)}
+                    >
+                      待确认
+                    </button>
                   ) : null}
-                  <span>{task.title}</span>
-                </label>
+                </div>
 
                 {task.note || task.imageDataUrl ? (
                   <div className="todo-item-detail-box">

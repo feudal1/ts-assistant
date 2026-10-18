@@ -1,6 +1,7 @@
 import { OrbitControls } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 import * as THREE from "three";
 import { disposeStepGroup, parseStepFile, stepResultToGroup } from "./stepLoader";
 import type { StepParseResult } from "./stepParseTypes";
@@ -128,6 +129,11 @@ export default function Feudal3dStepPreview(props: { onClose: () => void }) {
     () => (result ? result.meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0) : 0),
     [result],
   );
+
+  useEffect(() => registerFeudal3dGamepadMenu("step", [
+    { id: "pick", label: "选择 STEP 文件", group: "面板", run: () => fileInputRef.current?.click() },
+    { id: "close", label: "关闭", group: "面板", run: props.onClose },
+  ], { overlay: true }), [props.onClose]);
 
   return (
     <div

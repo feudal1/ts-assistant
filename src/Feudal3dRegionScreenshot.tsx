@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 import { capturePageScreenshot } from "./agentPageApi";
 import { pickScreenshotRegionNames } from "./feudal3dScreenshotPicker";
 import { miniBtnStyle, miniPrimaryBtnStyle } from "./feudal3dPanelStyles";
@@ -285,6 +286,22 @@ export default function Feudal3dRegionScreenshot({ partName, buttonStyle, autoSt
     markedNamesRef.current = [];
     onClosed?.();
   }
+
+  useEffect(() => {
+    const actions = phase === "edit"
+      ? [
+          { id: "clear", label: "清除标记", group: "面板", run: clearMarks },
+          { id: "copy", label: busy ? "处理中…" : "复制到剪贴板", group: "面板", disabled: busy, run: () => { void copyImage(); } },
+          { id: "close", label: "关闭", group: "面板", run: closeEditor },
+        ]
+      : phase === "select"
+        ? [{ id: "cancel", label: "取消截图", group: "面板", run: () => { setPhase("idle"); setStart(null); setEnd(null); onClosed?.(); } }]
+        : autoStart
+          ? []
+          : [{ id: "start", label: partName ? "截图+标记" : "框选截图", group: "面板", run: () => { setMessage(""); setPhase("select"); } }];
+    if (!actions.length) return;
+    return registerFeudal3dGamepadMenu(autoStart ? "shot-live" : "shot-entry", actions, { overlay: true });
+  }, [phase, busy, autoStart, partName, onClosed]);
 
   return <>
     {!autoStart ? <button type="button" style={{ ...miniBtnStyle, ...buttonStyle }} onClick={() => { setMessage(""); setPhase("select"); }}>{partName ? "截图+标记" : "框选截图"}</button> : null}

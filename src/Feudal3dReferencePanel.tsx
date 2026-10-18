@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 
 /**
  * Feudal3D 右侧参考面板：边看机械模型/图纸网站边建模。
@@ -372,6 +373,17 @@ export function Feudal3dReferencePanel({
     const url = activeSite.embed === "lazystones" ? currentRealUrl.current : activeSite.url;
     openRefSitePopup(url, activeSite.embed === "lazystones" ? "feudal3d-lazystones" : `feudal3d-ref-${activeSite.id}`);
   };
+
+  useEffect(() => registerFeudal3dGamepadMenu("ref", [
+    { id: "close", label: "关闭参考面板", group: "面板", run: onClose },
+    { id: "pop", label: "新窗口打开", group: "面板", run: openCurrent },
+    ...(activeSite.embed === "lazystones" && proxyOk ? [
+      { id: "www", label: host === "www" ? "· 电脑版" : "电脑版", group: "面板" as const, run: () => switchHost("www") },
+      { id: "m", label: host === "m" ? "· 手机版" : "手机版", group: "面板" as const, run: () => switchHost("m") },
+      { id: "back", label: "后退", group: "面板" as const, run: goBack },
+      { id: "home", label: "回到列表", group: "面板" as const, run: goHome },
+    ] : []),
+  ], { overlay: true }), [onClose, siteId, host, proxyOk, activeSite.embed, activeSite.id, activeSite.url]);
 
   return (
     <aside style={{ ...panelStyle, width }} aria-label="模型参考">

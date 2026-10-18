@@ -5,6 +5,7 @@ import {formatAabbMm} from "./feudal3d3mf";
 import {loadCurrentProject,save,type Feudal3dPartHandoff} from "./Feudal3dAssembly";
 import {bodyGeometry,copyNativeBody,translateNativeBody,type NativeBody,type NativeOperation} from "./feudal3dNative";
 import {copyFeudal3dText,feudal3dPartNameOf} from "./feudal3dLog";
+import {registerFeudal3dGamepadMenu,type Feudal3dGamepadMenuAction} from "./feudal3dGamepad";
 import {getElectronApi} from "./electronApi";
 import {getFeudal3dProjectFilePath,writeFeudal3dProjectJson} from "./feudal3dProjectFile";
 
@@ -90,6 +91,45 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
   const nodes=bodies.flatMap((b,i)=>[{id:`base:${i}`,body:i,name:b.type==="extrusion"?`拉伸 ${i+1}`:b.type==="revolve"?`旋转 ${i+1}`:b.type==="sprocket"?`链轮 ${i+1}`:`导入实体 ${i+1}`,type:b.type==="extrusion"?"拉伸":b.type==="revolve"?"旋转":b.type==="sprocket"?"链轮":"基体",op:undefined as string|undefined},...(b.operations??[]).map(op=>({id:op.id,body:i,name:op.name,type:op.type.startsWith("cut")?"切除":"凸台",op:op.id}))]);
   const node=nodes.find(n=>n.id===selected);
   const blocked=busy||mode!=="select";
+  useEffect(()=>{
+    const actions:Feudal3dGamepadMenuAction[]=[
+      {id:"save",label:"保存到项目",group:"文件",disabled:blocked,run:()=>{void persist();}},
+      {id:"3mf",label:"导出 3MF",group:"文件",disabled:!bodies.length,run:()=>engine.download3mf()},
+      {id:"stl",label:"导出 STL",group:"文件",disabled:!bodies.length,run:()=>engine.downloadStl()},
+      {id:"back",label:"返回装配",group:"文件",disabled:blocked,run:()=>{void persist(true);}},
+      {id:"name",label:nameCopied?"已复制零件名":"复制零件名",group:"文件",run:()=>{void copyFeudal3dText(feudal3dPartNameOf(part.name)).then(ok=>{setNameCopied(ok);if(ok)window.setTimeout(()=>setNameCopied(false),1500);});}},
+      {id:"undo",label:"撤销",group:"编辑",disabled:blocked||!history.current.undo.length,run:()=>travel("undo")},
+      {id:"redo",label:"重做",group:"编辑",disabled:blocked||!history.current.redo.length,run:()=>travel("redo")},
+      {id:"measure",label:mode==="measure"?"完成测量":"测量",group:"创建",run:()=>mode==="measure"?engine.exitMeasure():engine.enterMeasure()},
+      {id:"move",label:moveMode?"退出移动":"移动零件",group:"视图",disabled:busy||mode!=="select",run:()=>engine.setMoveMode(!moveMode)},
+      {id:"ghost",label:selectedGhost?"取消透明":"透明所选",group:"视图",disabled:busy||mode!=="select"||!hasSelection,run:()=>engine.toggleSelectedGhost()},
+      {id:"ghost-clear",label:"恢复全部",group:"视图",disabled:busy||ghostCount===0,run:()=>engine.clearGhost()},
+      {id:"fit",label:"适应窗口",group:"视图",run:()=>engine.fitView()},
+      {id:"tree",label:treeOpen?"收起特征树":"展开特征树",group:"特征",run:()=>setTreeOpen(v=>!v)},
+      {id:"tab",label:treeTab==="code"?"特征树·树形":"特征树·代码",group:"特征",run:()=>setTreeTab(t=>t==="code"?"tree":"code")},
+    ];
+    if(mode==="sketch"||mode==="extrude"){
+      const tools:[Feudal3dTool,string][]=[["free","自由"],["rect","矩形"],["circle","圆形"],["sprocket","链轮"],["hex","六角"],["tube","方管"]];
+      for(const [id,label] of tools) actions.push({id:`tool-${id}`,label:tool===id?`· ${label}`:label,group:"绘制",run:()=>engine.setTool(id)});
+      if(tool==="sprocket"){
+        actions.push({id:"teeth-dec",label:`齿数 −（${sprocketTeeth}）`,group:"参数",run:()=>engine.setSprocketTeeth(sprocketTeeth-1)});
+        actions.push({id:"teeth-inc",label:"齿数 ＋",group:"参数",run:()=>engine.setSprocketTeeth(sprocketTeeth+1)});
+      }
+      actions.push(
+        {id:"mirror-v",label:"左右镜像",group:"镜像",run:()=>engine.mirrorSketch("vertical")},
+        {id:"mirror-h",label:"上下镜像",group:"镜像",run:()=>engine.mirrorSketch("horizontal")},
+        {id:"pat-x",label:"X 阵列×3",group:"线性阵列",run:()=>engine.patternSketchLinear("x",3,40)},
+        {id:"ring",label:"环形×4",group:"环形阵列",run:()=>engine.patternSketchCircular(4,"origin")},
+      );
+    }
+    if(busy) actions.push({id:"cancel-calc",label:"取消计算",group:"编辑",run:()=>client.current.dispose()});
+    for(const n of nodes) actions.push({id:`node-${n.id}`,label:n.id===selected?`· ${n.name}`:n.name,group:"特征",disabled:busy,run:()=>{setSelected(n.id);engine.editNativeFeature(n.body,n.op);}});
+    if(node){
+      if(node.op) actions.push({id:"del-node",label:"删除特征",group:"特征",disabled:blocked,run:()=>{void change(node.body,b=>{b.operations=b.operations?.filter(o=>o.id!==node.op);});setSelected("");}});
+      actions.push({id:"close-node",label:"关闭特征",group:"特征",run:()=>{setSelected("");engine.clearSelection();}});
+    }
+    return registerFeudal3dGamepadMenu("native",actions);
+  },[blocked,bodies,nodes,node,mode,tool,sprocketTeeth,moveMode,hasSelection,selectedGhost,ghostCount,busy,treeOpen,treeTab,selected,nameCopied,part.name,engine]);
   return <div style={hintChipStyle}>
     <div style={cardStyle}>
       <div style={titleStyle}>Feudal3D <button style={miniPrimaryBtnStyle} disabled={blocked} onClick={()=>void persist()}>保存到项目</button><button style={miniBtnStyle} disabled={!bodies.length} title="把当前零件导出为 .3mf（毫米，Z 朝上）" onClick={()=>engine.download3mf()}>导出3MF</button><button style={miniBtnStyle} disabled={!bodies.length} title="导出 STL（毫米，Z 朝上）。多个实体打成一个 zip，每个实体一个 .stl" onClick={()=>engine.downloadStl()}>导出STL</button><button style={miniBtnStyle} disabled={blocked} onClick={()=>void persist(true)}>装配</button><Feudal3dRegionScreenshot partName={part.name} /><span style={modeBadgeStyle(mode)}>{mode==="select"?"选择面":mode==="sketch"?"草图":mode==="extrude"?"拉伸":mode==="measure"?"测量":"倒圆角"}</span><span style={{fontWeight:400,color:"#6b7280"}}>实体 ×{bodies.length}</span></div>

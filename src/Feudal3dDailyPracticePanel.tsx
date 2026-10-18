@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 import {
   activeSession,
   currentStepElapsedMs,
@@ -281,6 +282,20 @@ export function Feudal3dDailyPracticePanel({
       setBusy(false);
     }
   }, [running, busy, manualLabel]);
+
+  useEffect(() => registerFeudal3dGamepadMenu("practice", [
+    { id: "close", label: "关闭每日练习", group: "面板", run: onClose },
+    { id: running ? "stop" : "start", label: running ? "结束练习" : "开始练习", group: "面板", disabled: busy || (!running && !part), run: () => { void (running ? onStop() : onStart()); } },
+    { id: "preview", label: showPreview ? "尺寸图" : "预览图", group: "面板", disabled: !part?.preview, run: () => setShowPreview((v) => !v) },
+    { id: "step", label: "记录这一步", group: "面板", disabled: busy || !running, run: () => { void onRecordStep(); } },
+    ...parts.map((item) => ({
+      id: `part-${item.id}`,
+      label: item.id === part?.id ? `· ${item.title}` : item.title,
+      group: "面板" as const,
+      disabled: Boolean(running),
+      run: () => setPartId(item.id),
+    })),
+  ], { overlay: true }), [onClose, running, busy, part, showPreview, parts]);
 
   const imgSrc = showPreview && part?.preview ? part.preview : part?.image;
   const todayTotal = dayTotalMs(day, now);

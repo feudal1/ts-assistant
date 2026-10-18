@@ -1,7 +1,7 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";
-import { createReadStream, existsSync, promises as fs, readFileSync, statSync, watch as fsWatch } from "node:fs";
+import { createReadStream, existsSync, promises as fs, readFileSync, statSync, watch as fsWatch, watchFile, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -899,6 +899,78 @@ const DEEPSEEK_MODEL = (process.env.DEEPSEEK_MODEL || "deepseek-chat").trim();
 const ALLOW_ORIGIN = (process.env.ALLOW_ORIGIN || "*").trim();
 const GRAPH_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/graph-cache.json");
 const TODO_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/todo-cache.json");
+const OLED_PUSH_SCRIPT = "C:\\my_data\\esp32-oled\\push_tasks.py";
+const OLED_TODO_DB = "E:\\my_data\\todo_tasks.db";
+const OLED_TASK_SNAPSHOT = "C:\\my_data\\esp32-oled\\pending-tasks.json";
+let oledPushTimer = null;
+let oledPushBusy = false;
+let oledPushQueued = null;
+
+function scheduleOledPush(source) {
+  oledPushQueued = source;
+  if (oledPushTimer) clearTimeout(oledPushTimer);
+  oledPushTimer = setTimeout(runOledPush, 800);
+}
+
+function runOledPush() {
+  oledPushTimer = null;
+  if (oledPushBusy) return;
+  const source = oledPushQueued;
+  oledPushQueued = null;
+  if (!source || !existsSync(OLED_PUSH_SCRIPT)) return;
+  oledPushBusy = true;
+  const args = [OLED_PUSH_SCRIPT];
+  if (source !== "db") args.push("--tasks", source);
+  const child = spawn("python", args, { windowsHide: true });
+  let log = "";
+  child.stdout?.on("data", (chunk) => {
+    log += chunk.toString();
+  });
+  child.stderr?.on("data", (chunk) => {
+    log += chunk.toString();
+  });
+  child.on("exit", (code) => {
+    oledPushBusy = false;
+    const line = log.trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
+    const stamp = new Date().toISOString();
+    console.log(`[oled] push exit=${code ?? "null"} ${line}`);
+    void fs.appendFile(
+      "C:\\my_data\\esp32-oled\\push.log",
+      `${stamp} exit=${code ?? "null"} ${line}\n`,
+    );
+    if (oledPushQueued) runOledPush();
+  });
+}
+
+function scheduleOledPushFromTasks(tasks) {
+  if (!Array.isArray(tasks)) return;
+  const slim = tasks.map((task) => ({
+    completed: Boolean(task?.completed),
+    awaitingConfirm: task?.awaitingConfirm === true,
+    createdAt: Number(task?.createdAt) || 0,
+  }));
+  writeFileSync(OLED_TASK_SNAPSHOT, JSON.stringify(slim));
+  scheduleOledPush(OLED_TASK_SNAPSHOT);
+}
+
+let sqliteTodoMemo = { mtimeMs: -1, tasks: [] };
+
+async function readTodoTasksFromSqlite() {
+  if (!existsSync(OLED_TODO_DB)) return [];
+  const st = statSync(OLED_TODO_DB);
+  if (st.mtimeMs === sqliteTodoMemo.mtimeMs && sqliteTodoMemo.tasks.length > 0) {
+    return sqliteTodoMemo.tasks;
+  }
+  const script = path.join(PROJECT_ROOT, "scripts", "export-todo-tasks.py");
+  const { stdout } = await execFileAsync("python", [script], {
+    windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const tasks = JSON.parse(stdout);
+  const list = Array.isArray(tasks) ? tasks : [];
+  sqliteTodoMemo = { mtimeMs: st.mtimeMs, tasks: list };
+  return list;
+}
 const EXTRA_PART_LIST_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/extra-part-list-cache.json");
 const CHAT_HISTORY_FILE_PATH = path.resolve(process.cwd(), "相关文档/设计笔记/chat-history-cache.json");
 /** 电脑监控「操作记录」：经隧道后所有电脑（公网网页端 / 各台 Electron）共享读写 */
@@ -4248,6 +4320,7 @@ async function readTodoTasksSnapshotForTool() {
       title: typeof t.title === "string" ? t.title : "",
       note: typeof t.note === "string" ? t.note : "",
       completed: Boolean(t.completed),
+      awaitingConfirm: Boolean(t.awaitingConfirm),
       createdAt: typeof t.createdAt === "number" ? t.createdAt : 0,
       hasImage: Boolean(
         typeof t.imageDataUrl === "string" && t.imageDataUrl.length > 0,
@@ -4262,7 +4335,7 @@ async function readTodoTasksSnapshotForTool() {
     const done = slim.filter((x) => x.completed).length;
     const take = slim.slice(0, 80);
     const lines = take.map((t) => {
-      const flag = t.completed ? "已完成" : "未完成";
+      const flag = t.completed ? "已完成" : t.awaitingConfirm ? "待确认" : "未完成";
       const img = t.hasImage ? "（附图）" : "";
       const note = t.note.trim()
         ? ` | 备注:${String(t.note).trim().replace(/\s+/g, " ").slice(0, 160)}`
@@ -6630,6 +6703,10 @@ const server = createServer(async (req, res) => {
         tasks: [],
         rev: 0,
       });
+      if (!Array.isArray(parsed.tasks) || parsed.tasks.length === 0) {
+        const fromDb = await readTodoTasksFromSqlite();
+        if (fromDb.length > 0) parsed.tasks = fromDb;
+      }
       json(res, 200, parsed);
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
@@ -6640,8 +6717,16 @@ const server = createServer(async (req, res) => {
   if (req.method === "PUT" && req.url === "/api/todo") {
     try {
       const body = await readJsonBody(req);
+      if (Array.isArray(body?.tasks) && body.tasks.length === 0) {
+        const fromDb = await readTodoTasksFromSqlite();
+        if (fromDb.length > 0) {
+          json(res, 200, { ok: true, rev: body.baseRev ?? 0, tasks: fromDb, kept: "sqlite" });
+          return;
+        }
+      }
       await ensureTodoDir();
       const result = await casPutJson(TODO_FILE_PATH, body);
+      if (result.status === 200) scheduleOledPushFromTasks(body.tasks);
       json(res, result.status, result.payload);
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
@@ -8874,6 +8959,12 @@ const server = createServer(async (req, res) => {
 
 // 「电脑状态」注册表：先读盘再监听，重启后仍显示各电脑最后在线时间
 void loadFleetMachines();
+
+if (existsSync(OLED_TODO_DB)) {
+  watchFile(OLED_TODO_DB, { interval: 1000 }, (curr, prev) => {
+    if (curr.mtimeMs !== prev.mtimeMs) scheduleOledPush("db");
+  });
+}
 
 server.listen(PORT, HOST, () => {
   const lan = listLanIpv4Addresses();

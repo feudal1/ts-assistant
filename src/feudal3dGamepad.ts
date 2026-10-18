@@ -21,6 +21,8 @@ export type Feudal3dGamepadSample = {
   down: boolean;
   /** LT 扳机行程 0–1（长按打开选择圈） */
   lt: number;
+  /** X（button 2）按下沿：切换指针模式 */
+  pointer: boolean;
 };
 
 const EMPTY: Feudal3dGamepadSample = {
@@ -38,6 +40,7 @@ const EMPTY: Feudal3dGamepadSample = {
   up: false,
   down: false,
   lt: 0,
+  pointer: false,
 };
 
 const DEAD = 0.16;
@@ -77,12 +80,13 @@ export function sampleFeudal3dGamepad(
   };
   const confirm = edge(0);
   const cancel = edge(1);
+  const pointer = edge(2);
   const toggleProjection = edge(3);
   const menu = edge(8);
   const fit = edge(9);
   const up = edge(12);
   const down = edge(13);
-  for (const i of [2, 4, 5, 6, 7, 10, 11, 14, 15]) edge(i);
+  for (const i of [4, 5, 6, 7, 10, 11, 14, 15]) edge(i);
 
   const lt = Math.max(0, Math.min(1, pad.buttons[6]?.value ?? (pressed(6) ? 1 : 0)));
   // LT 只用于选择圈；RT 不用。缩放仅肩键：LB 拉远，RB 拉近。
@@ -110,6 +114,7 @@ export function sampleFeudal3dGamepad(
     up,
     down,
     lt,
+    pointer,
   };
 }
 
@@ -150,7 +155,74 @@ export function feudal3dGamepadTyping(): boolean {
 }
 
 export const FEUDAL3D_GAMEPAD_HINT =
-  "手柄：左摇杆旋转，右摇杆平移，LB/RB 缩放，LT 打开草图菜单栏，A 选中心，B 关闭菜单/退出移动，Y 投影，Start 适应窗口，菜单键打开简表";
+  "手柄：左摇杆旋转，右摇杆平移，X 指针模式（右摇杆移准星，A 选零件，再按 X 或 B 退出），LB/RB 缩放，LT 或屏幕「菜单」打开全部按钮，A 确认，B 关闭菜单/浮层/退出移动，Y 投影，Start 适应窗口，菜单键打开简表";
+
+/** 指针在画面上的位置。x/y 为 NDC：中心 0，右/上为正，范围约 ±1。未开指针模式时瞄准点仍是中心。 */
+export type Feudal3dPointer = { on: boolean; x: number; y: number };
+
+let pointerOn = false;
+let pointerX = 0;
+let pointerY = 0;
+
+function clampPointer(v: number) {
+  return Math.max(-0.94, Math.min(0.94, v));
+}
+
+export function feudal3dPointer(): Feudal3dPointer {
+  return { on: pointerOn, x: pointerX, y: pointerY };
+}
+
+/** 当前瞄准点。指针模式用准星，否则用画面中心。 */
+export function feudal3dAimNdc(): { x: number; y: number } {
+  return pointerOn ? { x: pointerX, y: pointerY } : { x: 0, y: 0 };
+}
+
+export function feudal3dAimClient(rect: { left: number; top: number; width: number; height: number }) {
+  const aim = feudal3dAimNdc();
+  return {
+    clientX: rect.left + (aim.x * 0.5 + 0.5) * rect.width,
+    clientY: rect.top + (-aim.y * 0.5 + 0.5) * rect.height,
+  };
+}
+
+/**
+ * 推进指针。X 切换；打开后右摇杆移动准星，不再平移视角。
+ * 返回 cancelConsumed=true 时，这一帧的 B 已用来退出指针，调用方不要再当取消。
+ */
+export function stepFeudal3dPointer(pad: Feudal3dGamepadSample, dt: number): { on: boolean; toggled: boolean; cancelConsumed: boolean } {
+  if (!pad.connected) {
+    pointerOn = false;
+    pointerX = 0;
+    pointerY = 0;
+    return { on: false, toggled: false, cancelConsumed: false };
+  }
+  let toggled = false;
+  let cancelConsumed = false;
+  if (pad.pointer) {
+    pointerOn = !pointerOn;
+    if (pointerOn) {
+      pointerX = 0;
+      pointerY = 0;
+    }
+    toggled = true;
+  }
+  if (pointerOn && pad.cancel) {
+    pointerOn = false;
+    cancelConsumed = true;
+  }
+  if (pointerOn && dt > 0 && (pad.panX || pad.panY)) {
+    const speed = 1.7;
+    pointerX = clampPointer(pointerX + pad.panX * speed * dt);
+    pointerY = clampPointer(pointerY + pad.panY * speed * dt);
+  }
+  return { on: pointerOn, toggled, cancelConsumed };
+}
+
+export function resetFeudal3dPointerForTests() {
+  pointerOn = false;
+  pointerX = 0;
+  pointerY = 0;
+}
 
 export type Feudal3dGamepadMenuAction = {
   id: string;
@@ -181,7 +253,7 @@ type RadialSnap = {
   status: string;
 };
 
-const LT_CATEGORY_ORDER = ["绘制", "完成", "编辑", "变换", "视图", "菜单"];
+const LT_CATEGORY_ORDER = ["面板", "创建", "绘制", "完成", "编辑", "变换", "视图", "特征", "文件", "项目", "零件", "配合", "姿态", "电机", "菜单"];
 
 /** 细分组 → 顶层手风琴分类（镜像/阵列收进「变换」，参数收进「绘制」） */
 function ltCategoryOf(group?: string): string {
@@ -268,7 +340,10 @@ function focusActionIndex(): number {
   return ltFocus?.kind === "action" ? ltFocus.index : -1;
 }
 
-let menuOwner: string | null = null;
+type MenuSlot = { owner: string; actions: Feudal3dGamepadMenuAction[] };
+
+let baseSlot: MenuSlot | null = null;
+let overlaySlots: MenuSlot[] = [];
 let menuActions: Feudal3dGamepadMenuAction[] = [];
 let menuStatus = "";
 let menuOpen = false;
@@ -334,31 +409,74 @@ export function setFeudal3dGamepadMenuStatus(status: string) {
   emitRadial();
 }
 
-/** 当前页面登记工具栏 / LT 草图菜单栏操作。依赖变化时会重新登记，不会把已打开的菜单关掉。 */
-export function registerFeudal3dGamepadMenu(owner: string, next: Feudal3dGamepadMenuAction[]): () => void {
-  menuOwner = owner;
-  menuActions = next;
+function publishMenuActions() {
+  const overlayActions = overlaySlots.flatMap((slot) =>
+    slot.actions.map((action) => ({ ...action, id: `${slot.owner}:${action.id}` })),
+  );
+  const baseActions = baseSlot
+    ? baseSlot.actions.map((action) => ({ ...action, id: `${baseSlot!.owner}:${action.id}` }))
+    : [];
+  menuActions = [...overlayActions, ...baseActions];
   if (menuIndex >= menuActions.length) menuIndex = 0;
   clampLtFocus();
   emitMenu();
   emitRadial();
+}
+
+/**
+ * 登记手柄菜单。默认登记会替换当前页面的底栏；
+ * `overlay: true` 的浮层按钮排在前面，不把底栏清掉。
+ * 依赖变化时重新登记，不会把已打开的菜单关掉。
+ */
+export function registerFeudal3dGamepadMenu(
+  owner: string,
+  next: Feudal3dGamepadMenuAction[],
+  options?: { overlay?: boolean },
+): () => void {
+  const slot: MenuSlot = { owner, actions: next };
+  if (options?.overlay) {
+    overlaySlots = [...overlaySlots.filter((item) => item.owner !== owner), slot];
+  } else {
+    baseSlot = slot;
+  }
+  publishMenuActions();
   let alive = true;
   return () => {
     alive = false;
-    const registered = next;
     queueMicrotask(() => {
       if (alive) return;
-      if (menuOwner === owner && menuActions === registered) {
-        menuOwner = null;
-        menuActions = [];
+      if (options?.overlay) {
+        if (!overlaySlots.includes(slot)) return;
+        overlaySlots = overlaySlots.filter((item) => item !== slot);
+      } else if (baseSlot === slot) {
+        baseSlot = null;
         menuOpen = false;
         menuIndex = 0;
         resetRadial(false);
-        emitMenu();
-        emitRadial();
+      } else {
+        return;
       }
+      publishMenuActions();
     });
   };
+}
+
+const gamepadBackStack: Array<() => boolean> = [];
+
+/** B 在菜单未打开时从后往前询问。返回 true 表示这一帧的取消已被浮层吃掉。 */
+export function registerFeudal3dGamepadBack(handler: () => boolean): () => void {
+  gamepadBackStack.push(handler);
+  return () => {
+    const index = gamepadBackStack.lastIndexOf(handler);
+    if (index >= 0) gamepadBackStack.splice(index, 1);
+  };
+}
+
+function dispatchFeudal3dGamepadBack(): boolean {
+  for (let i = gamepadBackStack.length - 1; i >= 0; i--) {
+    if (gamepadBackStack[i]!()) return true;
+  }
+  return false;
 }
 
 export function closeFeudal3dGamepadMenu() {
@@ -454,7 +572,7 @@ function stepLtMenu(dir: 1 | -1) {
 
 function actionLeavesLtOpen(action: Feudal3dGamepadMenuAction | null | undefined): boolean {
   if (!action) return false;
-  return action.group === "绘制" || action.group === "参数" || action.id.startsWith("tool-");
+  return action.group === "绘制" || action.group === "参数" || action.id.startsWith("tool-") || action.id.includes(":tool-");
 }
 
 function runLtMenuSelection(closeAfter: boolean) {
@@ -550,7 +668,10 @@ export function handleFeudal3dGamepadMenu(pad: Feudal3dGamepadSample, nowMs = ty
     emitMenu();
     return true;
   }
-  if (!menuOpen) return false;
+  if (!menuOpen) {
+    if (pad.cancel && dispatchFeudal3dGamepadBack()) return true;
+    return false;
+  }
   if (pad.up) stepMenu(-1);
   if (pad.down) stepMenu(1);
   if (pad.cancel) menuOpen = false;
@@ -591,8 +712,10 @@ export function useFeudal3dGamepadRadial(): RadialSnap {
 
 /** 测试用：清空菜单 / 选择圈模块状态 */
 export function resetFeudal3dGamepadUiForTests() {
-  menuOwner = null;
+  baseSlot = null;
+  overlaySlots = [];
   menuActions = [];
+  gamepadBackStack.length = 0;
   menuOpen = false;
   menuIndex = 0;
   radialIgnoreUntilLtUp = false;
@@ -600,6 +723,7 @@ export function resetFeudal3dGamepadUiForTests() {
   ltFocus = null;
   resetRadial(false);
   buttonWas.fill(false);
+  resetFeudal3dPointerForTests();
 }
 
 const menuPanelStyle: CSSProperties = {
@@ -865,23 +989,37 @@ const crosshairStyle: CSSProperties = {
   zIndex: 4,
 };
 
-/** 手柄连上后在画面中心画准星，A 键按这里拾取。 */
+function crosshairAt(pointer: Feudal3dPointer): CSSProperties {
+  const x = pointer.on ? pointer.x : 0;
+  const y = pointer.on ? pointer.y : 0;
+  return {
+    ...crosshairStyle,
+    left: `${50 + x * 50}%`,
+    top: `${50 - y * 50}%`,
+  };
+}
+
+/** 手柄连上后画准星，A 键按这里拾取。指针模式时准星随右摇杆移动。 */
 export function Feudal3dGamepadCrosshair() {
   const [on, setOn] = useState(false);
+  const [pointer, setPointer] = useState<Feudal3dPointer>({ on: false, x: 0, y: 0 });
   useEffect(() => {
     let raf = 0;
     const tick = () => {
       const connected = feudal3dGamepadConnected();
       setOn((prev) => (prev === connected ? prev : connected));
+      const next = feudal3dPointer();
+      setPointer((prev) => (prev.on === next.on && prev.x === next.x && prev.y === next.y ? prev : next));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, []);
   if (!on) return null;
+  const color = pointer.on ? "#d97706" : "#2563eb";
   return createElement(
     "div",
-    { "aria-hidden": true, style: crosshairStyle },
+    { "aria-hidden": true, style: crosshairAt(pointer) },
     createElement("div", {
       style: {
         position: "absolute",
@@ -889,7 +1027,7 @@ export function Feudal3dGamepadCrosshair() {
         top: 0,
         width: 2,
         height: 18,
-        background: "#2563eb",
+        background: color,
         opacity: 0.85,
       },
     }),
@@ -900,7 +1038,7 @@ export function Feudal3dGamepadCrosshair() {
         top: 8,
         width: 18,
         height: 2,
-        background: "#2563eb",
+        background: color,
         opacity: 0.85,
       },
     }),

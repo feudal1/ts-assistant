@@ -10,6 +10,11 @@ export type EndfieldPadSample = {
   y: boolean;
   lb: boolean;
   rb: boolean;
+  /** 十字键，标准映射 12–15 */
+  du: boolean;
+  dd: boolean;
+  dl: boolean;
+  dr: boolean;
   connected: boolean;
 };
 
@@ -32,7 +37,7 @@ export function sampleEndfieldPad(): EndfieldPadSample {
     }
   }
   if (!pad) {
-    return { ax: 0, ay: 0, rt: false, rs: false, a: false, b: false, y: false, lb: false, rb: false, connected: false };
+    return { ax: 0, ay: 0, rt: false, rs: false, a: false, b: false, y: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false, connected: false };
   }
   const pressed = (i: number) => (pad.buttons[i]?.pressed ?? false) || (pad.buttons[i]?.value ?? 0) > TRIGGER;
   return {
@@ -45,6 +50,10 @@ export function sampleEndfieldPad(): EndfieldPadSample {
     y: pressed(3),
     lb: pressed(4),
     rb: pressed(5),
+    du: pressed(12),
+    dd: pressed(13),
+    dl: pressed(14),
+    dr: pressed(15),
     connected: true,
   };
 }

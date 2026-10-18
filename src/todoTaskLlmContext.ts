@@ -8,6 +8,8 @@ export type TodoTask = {
   note: string;
   imageDataUrl?: string;
   completed: boolean;
+  /** 未完成，但等用户确认 */
+  awaitingConfirm: boolean;
   createdAt: number;
   completedAt?: number;
 };
@@ -21,20 +23,22 @@ export function parseTodoTasksRaw(raw: string | null): TodoTask[] {
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return parsed.filter((item): item is TodoTask => {
+    return parsed.flatMap((item): TodoTask[] => {
       if (!item || typeof item !== "object") {
-        return false;
+        return [];
       }
       const task = item as Partial<TodoTask>;
-      return (
+      const ok =
         typeof task.id === "string" &&
         typeof task.title === "string" &&
         typeof task.note === "string" &&
         typeof task.completed === "boolean" &&
+        (typeof task.awaitingConfirm === "boolean" || typeof task.awaitingConfirm === "undefined") &&
         typeof task.createdAt === "number" &&
         (typeof task.completedAt === "number" || typeof task.completedAt === "undefined") &&
-        (typeof task.imageDataUrl === "string" || typeof task.imageDataUrl === "undefined")
-      );
+        (typeof task.imageDataUrl === "string" || typeof task.imageDataUrl === "undefined");
+      if (!ok) return [];
+      return [{ ...(item as TodoTask), awaitingConfirm: task.awaitingConfirm === true }];
     });
   } catch {
     return [];
@@ -72,7 +76,7 @@ export function formatTodoTasksForLlmPrompt(
   const done = sorted.filter((t) => t.completed).length;
   const take = sorted.slice(0, 60);
   const lines = take.map((t) => {
-    const flag = t.completed ? "已完成" : "未完成";
+    const flag = t.completed ? "已完成" : t.awaitingConfirm ? "待确认" : "未完成";
     const note = t.note.trim()
       ? ` | 备注:${t.note.trim().replace(/\s+/g, " ").slice(0, 160)}`
       : "";

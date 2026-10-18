@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
 import { miniBtnStyle } from "./feudal3dPanelStyles";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks, type Feudal3dProjectPick } from "./feudal3dProjectFile";
@@ -37,6 +38,17 @@ export default function Feudal3dRecentProjectsDialog({
     if (!q) return list;
     return list.filter((row) => row.name.toLowerCase().includes(q) || row.path.toLowerCase().includes(q));
   }, [rows, query]);
+
+  useEffect(() => registerFeudal3dGamepadMenu("recent", [
+    { id: "close", label: "关闭最近项目", group: "面板", run: onClose },
+    ...shown.map((row) => ({
+      id: row.path,
+      label: row.name,
+      group: "面板" as const,
+      disabled: busy || !row.exists,
+      run: () => onOpen(row.path),
+    })),
+  ], { overlay: true }), [shown, busy, onClose, onOpen]);
 
   return (
     <div

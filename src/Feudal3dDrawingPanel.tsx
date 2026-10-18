@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import { registerFeudal3dGamepadMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import type { Feudal3dEngine } from "./feudal3dEngine";
 import { buildFeudal3dDrawing, type Feudal3dDrawingDoc } from "./feudal3dDrawing";
 import { appendFeudal3dLog } from "./feudal3dLog";
@@ -142,6 +143,28 @@ export default function Feudal3dDrawingPanel({ engine, onClose }: { engine: Feud
     // 只在打开时自动出一次；名称/材质改完点「重新出图」
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const actions: Feudal3dGamepadMenuAction[] = [
+      { id: "rebuild", label: "重新出图", group: "面板", run: () => build() },
+      { id: "qty-dec", label: `数量 −（${quantity}）`, group: "面板", run: () => setQuantity((n) => Math.max(1, n - 1)) },
+      { id: "qty-inc", label: "数量 ＋", group: "面板", run: () => setQuantity((n) => n + 1) },
+      { id: "close", label: "关闭工程图", group: "面板", run: onClose },
+    ];
+    for (const sheet of doc?.sheets ?? []) {
+      actions.push(
+        { id: `svg-${sheet.name}`, label: `${sheet.name} SVG`, group: "面板", run: () => download(`${baseName}-${sheet.name}.svg`, new Blob([sheet.svg], { type: "image/svg+xml" })) },
+        { id: `png-${sheet.name}`, label: `${sheet.name} PNG`, group: "面板", run: () => { void svgToPngBlob(sheet.svg).then((b) => download(`${baseName}-${sheet.name}.png`, b), (e) => setError(`PNG 导出失败：${String(e)}`)); } },
+      );
+      if (sheet.dxf) {
+        actions.push(
+          { id: `open-${sheet.name}`, label: `打开 ${sheet.name}`, group: "面板", disabled: !doc, run: () => { if (doc) void exportOpen(doc, sheet.name).catch((e) => setError(String(e))); } },
+          { id: `dxf-${sheet.name}`, label: `${sheet.name} DXF`, group: "面板", run: () => download(`${baseName}-${sheet.name}.dxf`, new Blob([sheet.dxf!], { type: "application/dxf" })) },
+        );
+      }
+    }
+    return registerFeudal3dGamepadMenu("drawing", actions, { overlay: true });
+  }, [doc, quantity, name, material, onClose]);
 
   return (
     <div style={overlayStyle} onClick={onClose}>

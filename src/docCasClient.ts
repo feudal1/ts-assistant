@@ -50,7 +50,9 @@ export async function putDocCas<T extends Record<string, unknown>>(
     if (!res.ok) throw new Error(text || `HTTP ${res.status}`);
     rememberDocRev(docId, parsed.rev);
     notifyDocChanged(docId);
-    return { rev: Number(parsed.rev), applied: current };
+    const applied =
+      parsed && Array.isArray(parsed.tasks) ? { ...current, tasks: parsed.tasks } : current;
+    return { rev: Number(parsed.rev), applied };
   }
   throw new Error("同步冲突，合并重试后仍未写入");
 }

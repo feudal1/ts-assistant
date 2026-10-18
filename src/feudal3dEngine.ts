@@ -16,6 +16,9 @@ import {
 import { FEUDAL3D_DEMO_DOCUMENT, type Feudal3dDocument } from "./feudal3dDocument";
 import {
   FEUDAL3D_GAMEPAD_HINT,
+  feudal3dAimClient,
+  feudal3dPointer,
+  stepFeudal3dPointer,
   feudal3dGamepadAllows,
   feudal3dGamepadTyping,
   handleFeudal3dGamepadMenu,
@@ -5739,6 +5742,7 @@ export class Feudal3dEngine {
     this.setGamepadCrosshair(pad.connected);
     if (!pad.connected) {
       this.gamepadSeen = false;
+      stepFeudal3dPointer(pad, 0);
       return;
     }
     if (!this.gamepadSeen) {
@@ -5746,14 +5750,17 @@ export class Feudal3dEngine {
       this.msg(FEUDAL3D_GAMEPAD_HINT);
     }
     if (handleFeudal3dGamepadMenu(pad)) return;
+    const pointer = stepFeudal3dPointer(pad, dt);
+    this.placeGamepadCrosshair();
+    if (pointer.toggled) this.msg(pointer.on ? "指针模式：右摇杆移动准星，A 选零件，B 或 X 退出" : "已退出指针模式");
     if (this.pointers.size || this.dragInfo || this.pinch || this.partDrag || !dt) return;
     if (!this.moveMode && (pad.lookX || pad.lookY)) {
       this.camAnim = null;
       const px = (1.55 * dt) / 0.0075;
       this.rotateBy(pad.lookX * px, -pad.lookY * px);
     }
-    const panX = pad.panX || (this.moveMode ? pad.lookX : 0);
-    const panY = pad.panY || (this.moveMode ? pad.lookY : 0);
+    const panX = (pointer.on ? 0 : pad.panX) || (this.moveMode ? pad.lookX : 0);
+    const panY = (pointer.on ? 0 : pad.panY) || (this.moveMode ? pad.lookY : 0);
     if (panX || panY) {
       this.camAnim = null;
       this.panBy(panX * 480 * dt, -panY * 480 * dt);
@@ -5761,8 +5768,8 @@ export class Feudal3dEngine {
     if (pad.zoom) this.zoomBy(Math.exp(-pad.zoom * dt * 1.2));
     if (pad.fit) this.fitView();
     if (pad.toggleProjection) this.setOrtho(!this.ortho);
-    if (pad.cancel && this.moveMode) this.setMoveMode(false);
-    if (pad.cancel && this.isSketchMoveMode() && (this.moveBaseIdx != null || this.moveDrag)) {
+    if (pad.cancel && !pointer.cancelConsumed && this.moveMode) this.setMoveMode(false);
+    if (pad.cancel && !pointer.cancelConsumed && this.isSketchMoveMode() && (this.moveBaseIdx != null || this.moveDrag)) {
       this.clearMoveSnap(true);
       this.msg("移动：已取消参考点");
       return;
@@ -5772,8 +5779,7 @@ export class Feudal3dEngine {
       return;
     }
     if (pad.confirm && this.mode === "select") {
-      const rect = this.canvas.getBoundingClientRect();
-      this.noteSelectClick({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 });
+      this.noteSelectClick(feudal3dAimClient(this.canvas.getBoundingClientRect()));
     }
   }
 
@@ -5789,10 +5795,23 @@ export class Feudal3dEngine {
     el.style.cssText =
       "position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;pointer-events:none;z-index:4;";
     el.innerHTML =
-      '<div style="position:absolute;left:8px;top:0;width:2px;height:18px;background:#2563eb;opacity:.85"></div>' +
-      '<div style="position:absolute;left:0;top:8px;width:18px;height:2px;background:#2563eb;opacity:.85"></div>';
+      '<div data-arm="v" style="position:absolute;left:8px;top:0;width:2px;height:18px;background:#2563eb;opacity:.85"></div>' +
+      '<div data-arm="h" style="position:absolute;left:0;top:8px;width:18px;height:2px;background:#2563eb;opacity:.85"></div>';
     this.host.appendChild(el);
     this.gamepadMark = el;
+    this.placeGamepadCrosshair();
+  }
+
+  private placeGamepadCrosshair() {
+    const el = this.gamepadMark;
+    if (!el) return;
+    const pointer = feudal3dPointer();
+    const x = pointer.on ? pointer.x : 0;
+    const y = pointer.on ? pointer.y : 0;
+    el.style.left = `${50 + x * 50}%`;
+    el.style.top = `${50 - y * 50}%`;
+    const color = pointer.on ? "#d97706" : "#2563eb";
+    for (const arm of el.querySelectorAll<HTMLElement>("[data-arm]")) arm.style.background = color;
   }
 
   // —— 指针交互 ——
@@ -6531,8 +6550,7 @@ export class Feudal3dEngine {
   /** 手柄准星：选参考点或确认吸附到准星下目标（优先原点） */
   private gamepadMoveSnapConfirm() {
     if (!this.isSketchMoveMode()) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const e = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+    const e = feudal3dAimClient(this.canvas.getBoundingClientRect());
     if (this.moveBaseIdx == null) {
       const vtx = this.hitSketchVertex(e);
       if (vtx >= 0) {
