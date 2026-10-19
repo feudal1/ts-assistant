@@ -155,7 +155,7 @@ export function feudal3dGamepadTyping(): boolean {
 }
 
 export const FEUDAL3D_GAMEPAD_HINT =
-  "手柄：左摇杆旋转，右摇杆平移，X 指针模式（右摇杆移准星，A 选零件，再按 X 或 B 退出），LB/RB 缩放，LT 或屏幕「菜单」打开全部按钮，A 确认，B 关闭菜单/浮层/退出移动，Y 投影，Start 适应窗口，菜单键打开简表";
+  "手柄：左摇杆旋转，右摇杆平移，X 指针模式（右摇杆移准星，A 选零件，再按 X 或 B 退出），LB/RB 缩放，LT 或屏幕「菜单」打开全部按钮，A 确认，B 关闭菜单/浮层/退出移动，Y 投影，三杠（Start）有参考时放大查看、否则适应窗口；参考模型打开后左摇杆转模型，菜单键打开简表";
 
 /** 指针在画面上的位置。x/y 为 NDC：中心 0，右/上为正，范围约 ±1。未开指针模式时瞄准点仍是中心。 */
 export type Feudal3dPointer = { on: boolean; x: number; y: number };
@@ -489,6 +489,25 @@ export function registerFeudal3dGamepadBack(handler: () => boolean): () => void 
   };
 }
 
+let referenceToggle: (() => boolean) | null = null;
+let referenceSession: ((pad: Feudal3dGamepadSample) => void) | null = null;
+
+/** 有参考图或参考模型时，三杠（Start）交给这里。返回 true 表示这一帧已用来开关大图。 */
+export function registerFeudal3dReferenceToggle(handler: () => boolean): () => void {
+  referenceToggle = handler;
+  return () => {
+    if (referenceToggle === handler) referenceToggle = null;
+  };
+}
+
+/** 参考查看打开时独占手柄：主模型不再跟着摇杆转。 */
+export function registerFeudal3dReferenceSession(onFrame: (pad: Feudal3dGamepadSample) => void): () => void {
+  referenceSession = onFrame;
+  return () => {
+    if (referenceSession === onFrame) referenceSession = null;
+  };
+}
+
 function dispatchFeudal3dGamepadBack(): boolean {
   for (let i = gamepadBackStack.length - 1; i >= 0; i--) {
     if (gamepadBackStack[i]!()) return true;
@@ -676,6 +695,17 @@ export function handleFeudal3dGamepadMenu(pad: Feudal3dGamepadSample, nowMs = ty
     return true;
   }
 
+  // 参考查看打开时吃掉整帧。三杠开关，B 关闭，摇杆只转参考模型。
+  if (!menuOpen && referenceSession) {
+    if (pad.fit && referenceToggle?.()) return true;
+    if (pad.cancel && dispatchFeudal3dGamepadBack()) return true;
+    referenceSession(pad);
+    return true;
+  }
+
+  // 三杠（Start）：有参考就放大/收起，没有则留给适应窗口。
+  if (!menuOpen && pad.fit && referenceToggle?.()) return true;
+
   // —— 菜单键简表 ——
   if (pad.menu) {
     menuOpen = !menuOpen;
@@ -733,6 +763,8 @@ export function resetFeudal3dGamepadUiForTests() {
   overlaySlots = [];
   menuActions = [];
   gamepadBackStack.length = 0;
+  referenceToggle = null;
+  referenceSession = null;
   menuOpen = false;
   menuIndex = 0;
   radialIgnoreUntilLtUp = false;

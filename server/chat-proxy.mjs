@@ -346,6 +346,182 @@ async function saveFeudal3dViewCapture(dataUrl, debug) {
   return snapshot;
 }
 
+/** Harness 推来的临摹参考图。只存一张，页面右上角显示；不在本仓库做选图。 */
+const FEUDAL3D_REF_DIR = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_reference");
+const FEUDAL3D_REF_META = path.join(FEUDAL3D_REF_DIR, "meta.json");
+const FEUDAL3D_REF_MAX = 8 * 1024 * 1024;
+let feudal3dReference = null;
+
+function sniffImageMime(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
+  if (buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  return null;
+}
+
+function referenceExt(mime) {
+  if (mime === "image/jpeg") return "jpg";
+  if (mime === "image/webp") return "webp";
+  if (mime === "image/gif") return "gif";
+  return "png";
+}
+
+function feudal3dReferencePublic(meta) {
+  if (!meta) return { success: true, empty: true };
+  return {
+    success: true,
+    empty: false,
+    id: meta.id,
+    title: meta.title || "",
+    note: meta.note || "",
+    sourceUrl: meta.sourceUrl || "",
+    mime: meta.mime,
+    updatedAt: meta.updatedAt,
+    imageUrl: `/api/feudal3d-reference/image?v=${encodeURIComponent(meta.id)}`,
+  };
+}
+
+function queueFeudal3dReferencePing() {
+  feudal3dCmdQueue.push("reference");
+  flushFeudal3dCaptureWaiters();
+}
+
+async function loadFeudal3dReference() {
+  if (feudal3dReference?.buf) return feudal3dReference;
+  try {
+    const meta = JSON.parse(await fs.readFile(FEUDAL3D_REF_META, "utf8"));
+    const file = path.basename(String(meta?.file || ""));
+    if (!meta?.id || !file) return null;
+    const buf = await fs.readFile(path.join(FEUDAL3D_REF_DIR, file));
+    const mime = sniffImageMime(buf);
+    if (!mime) return null;
+    feudal3dReference = {
+      id: String(meta.id),
+      title: String(meta.title || ""),
+      note: String(meta.note || ""),
+      sourceUrl: String(meta.sourceUrl || ""),
+      mime,
+      updatedAt: Number(meta.updatedAt) || 0,
+      file,
+      buf,
+    };
+    return feudal3dReference;
+  } catch {
+    return null;
+  }
+}
+
+async function bytesFromReferenceBody(body) {
+  const dataUrl = typeof body?.dataUrl === "string" ? body.dataUrl : "";
+  if (dataUrl) {
+    const m = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (!m) throw new Error("dataUrl 须为 png/jpeg/webp/gif 的 base64");
+    const buf = Buffer.from(m[2].replace(/\s+/g, ""), "base64");
+    if (!buf.length) throw new Error("参考图是空的");
+    if (buf.length > FEUDAL3D_REF_MAX) throw new Error("参考图超过 8MB");
+    const mime = sniffImageMime(buf);
+    if (!mime) throw new Error("图片数据无效");
+    return { mime, buf };
+  }
+  const imageUrl = typeof body?.imageUrl === "string" ? body.imageUrl.trim() : "";
+  if (!imageUrl) throw new Error("需要 imageUrl 或 dataUrl");
+  let url;
+  try {
+    url = new URL(imageUrl);
+  } catch {
+    throw new Error("imageUrl 不是合法地址");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("imageUrl 只接受 http(s)");
+  const upstream = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20000) });
+  if (!upstream.ok) throw new Error(`拉取参考图失败 HTTP ${upstream.status}`);
+  const buf = Buffer.from(await upstream.arrayBuffer());
+  if (!buf.length) throw new Error("参考图是空的");
+  if (buf.length > FEUDAL3D_REF_MAX) throw new Error("参考图超过 8MB");
+  const mime = sniffImageMime(buf);
+  if (!mime) throw new Error("链接内容不是 png/jpeg/webp/gif");
+  return { mime, buf };
+}
+
+async function saveFeudal3dReference(body) {
+  const image = await bytesFromReferenceBody(body);
+  const id = randomUUID();
+  const file = `image.${referenceExt(image.mime)}`;
+  const meta = {
+    id,
+    title: String(body?.title || "").slice(0, 120),
+    note: String(body?.note || "").slice(0, 500),
+    sourceUrl: String(body?.sourceUrl || "").slice(0, 2000),
+    mime: image.mime,
+    updatedAt: Date.now(),
+    file,
+  };
+  await fs.mkdir(FEUDAL3D_REF_DIR, { recursive: true });
+  const names = await fs.readdir(FEUDAL3D_REF_DIR).catch(() => []);
+  for (const name of names) {
+    if (name !== "meta.json") await fs.unlink(path.join(FEUDAL3D_REF_DIR, name)).catch(() => undefined);
+  }
+  await fs.writeFile(path.join(FEUDAL3D_REF_DIR, file), image.buf);
+  await fs.writeFile(FEUDAL3D_REF_META, JSON.stringify(meta, null, 2), "utf8");
+  feudal3dReference = { ...meta, buf: image.buf };
+  queueFeudal3dReferencePing();
+  return feudal3dReferencePublic(meta);
+}
+
+async function clearFeudal3dReference() {
+  feudal3dReference = null;
+  await fs.rm(FEUDAL3D_REF_DIR, { recursive: true, force: true }).catch(() => undefined);
+  queueFeudal3dReferencePing();
+}
+
+const FEUDAL3D_REF_MODEL_DIR = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_reference_model");
+const FEUDAL3D_REF_MODEL_FILE = path.join(FEUDAL3D_REF_MODEL_DIR, "model.bin");
+const FEUDAL3D_REF_MODEL_META = path.join(FEUDAL3D_REF_MODEL_DIR, "meta.json");
+const FEUDAL3D_REF_MODEL_MAX = 32 * 1024 * 1024;
+let feudal3dRefModel = null;
+
+function feudal3dReferenceModelPublic(meta) {
+  if (!meta) return { success: true, empty: true };
+  return {
+    success: true,
+    empty: false,
+    id: meta.id,
+    name: meta.name,
+    bytes: meta.bytes,
+    updatedAt: meta.updatedAt,
+    url: `/api/feudal3d-reference/model/file?v=${encodeURIComponent(meta.id)}`,
+  };
+}
+
+async function loadFeudal3dReferenceModel() {
+  if (feudal3dRefModel?.buf) return feudal3dRefModel;
+  try {
+    const meta = JSON.parse(await fs.readFile(FEUDAL3D_REF_MODEL_META, "utf8"));
+    const buf = await fs.readFile(FEUDAL3D_REF_MODEL_FILE);
+    if (!meta?.id || !buf.length) return null;
+    feudal3dRefModel = { ...meta, buf };
+    return feudal3dRefModel;
+  } catch {
+    return null;
+  }
+}
+
+async function saveFeudal3dReferenceModel(name, buf) {
+  const safe = String(name || "model.stl").replace(/[\\/:*?"<>|]/g, "_").slice(0, 120);
+  if (!/\.(step|stp|stl|glb|gltf)$/i.test(safe)) throw new Error("只接受 step、stp、stl、glb、gltf");
+  if (!buf?.length) throw new Error("模型是空的");
+  if (buf.length > FEUDAL3D_REF_MODEL_MAX) throw new Error("模型超过 32MB");
+  const meta = { id: randomUUID(), name: safe, bytes: buf.length, updatedAt: Date.now() };
+  await fs.mkdir(FEUDAL3D_REF_MODEL_DIR, { recursive: true });
+  await fs.writeFile(FEUDAL3D_REF_MODEL_FILE, buf);
+  await fs.writeFile(FEUDAL3D_REF_MODEL_META, JSON.stringify(meta), "utf8");
+  feudal3dRefModel = { ...meta, buf };
+  feudal3dCmdQueue.push("reference-model");
+  flushFeudal3dCaptureWaiters();
+  return feudal3dReferenceModelPublic(meta);
+}
+
 function sendFeudal3dViewImage(res, buf, mime, extraHeaders = {}) {
   res.writeHead(200, {
     "Content-Type": mime || "image/png",
@@ -6282,6 +6458,57 @@ const server = createServer(async (req, res) => {
             requestId: live.requestId,
           }
         : { success: true, empty: true });
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference" && (req.method === "PUT" || req.method === "POST")) {
+      try {
+        const body = await readJsonBody(req);
+        json(res, 200, await saveFeudal3dReference(body));
+      } catch (err) {
+        json(res, 400, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference" && req.method === "DELETE") {
+      await clearFeudal3dReference();
+      json(res, 200, { success: true, empty: true });
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference" && req.method === "GET") {
+      const live = await loadFeudal3dReference();
+      json(res, 200, feudal3dReferencePublic(live));
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference/model" && (req.method === "PUT" || req.method === "POST")) {
+      try {
+        const name = feudal3dUrl.searchParams.get("name") || "model.stl";
+        const buf = await readRawBody(req);
+        json(res, 200, await saveFeudal3dReferenceModel(name, buf));
+      } catch (err) {
+        json(res, 400, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference/model" && req.method === "GET") {
+      json(res, 200, feudal3dReferenceModelPublic(await loadFeudal3dReferenceModel()));
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference/model/file" && req.method === "GET") {
+      const live = await loadFeudal3dReferenceModel();
+      if (!live?.buf) {
+        json(res, 404, { success: false, message: "当前没有参考模型" });
+        return;
+      }
+      sendFeudal3dViewImage(res, live.buf, "application/octet-stream");
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference/image" && req.method === "GET") {
+      const live = await loadFeudal3dReference();
+      if (!live?.buf) {
+        json(res, 404, { success: false, message: "当前没有参考图" });
+        return;
+      }
+      sendFeudal3dViewImage(res, live.buf, live.mime);
       return;
     }
     if (feudal3dPath === "/api/feudal3d-view/wait-capture" && req.method === "GET") {

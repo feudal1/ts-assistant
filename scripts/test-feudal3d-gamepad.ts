@@ -1,9 +1,12 @@
+import { stepReferenceOrbit, type ReferenceOrbit } from "../src/feudal3dReferenceModel";
 import {
   feudal3dGamepadLtMenuOpen,
   handleFeudal3dGamepadMenu,
   openFeudal3dGamepadLtMenu,
   registerFeudal3dGamepadMenu,
   resetFeudal3dGamepadUiForTests,
+  registerFeudal3dReferenceToggle,
+  registerFeudal3dReferenceSession,
   feudal3dAimNdc,
   resetFeudal3dPointerForTests,
   lockFeudal3dPointer,
@@ -67,6 +70,34 @@ resetFeudal3dGamepadUiForTests();
 const menuPrev = new Array<boolean>(16).fill(false);
 const menuPress = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 8: true }))], menuPrev);
 assert(menuPress.menu && !menuPress.fit, "menu key is button 8, not Start");
+const startPrev = new Array<boolean>(16).fill(false);
+const startPress = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 9: true }))], startPrev);
+assert(startPress.fit && !startPress.menu, "三杠 / Start is button 9");
+let viewed = 0;
+const releaseRef = registerFeudal3dReferenceToggle(() => {
+  viewed += 1;
+  return true;
+});
+assert(handleFeudal3dGamepadMenu(startPress), "Start with a reference consumes the frame");
+assert(viewed === 1, "Start toggles the reference viewer");
+releaseRef();
+sampleFeudal3dGamepad([pad([0, 0, 0, 0])], startPrev);
+const startAgain = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 9: true }))], startPrev);
+assert(!handleFeudal3dGamepadMenu(startAgain), "Start without a reference still fits the view");
+resetFeudal3dGamepadUiForTests();
+const sessionPrev = new Array<boolean>(16).fill(false);
+let spun = 0;
+const releaseSession = registerFeudal3dReferenceSession((sample) => { spun += Math.abs(sample.lookX); });
+const lookFrame = sampleFeudal3dGamepad([pad([1, 0, 0, 0])], sessionPrev);
+assert(handleFeudal3dGamepadMenu(lookFrame) && spun > 0, "open reference model consumes the look stick");
+releaseSession();
+const lookAfter = sampleFeudal3dGamepad([pad([0, 0, 0, 0])], sessionPrev);
+assert(!handleFeudal3dGamepadMenu(lookAfter), "closing the reference model returns the stick to the main view");
+const orbit: ReferenceOrbit = { yaw: 0, pitch: 0, dist: 100, target: { x: 0, y: 0, z: 0 } as never, radius: 20 };
+stepReferenceOrbit(orbit, 1, 0, 0, 0.5);
+assert(orbit.yaw < 0, "left stick yaws the reference model");
+stepReferenceOrbit(orbit, 0, 0, 1, 0.5);
+assert(orbit.dist < 100, "RB zooms the reference model in");
 const menuHeld = sampleFeudal3dGamepad([pad([0, 0, 0, 0], Object.assign([], { 8: true }))], menuPrev);
 assert(!menuHeld.menu, "menu key held is not a second press");
 const menuRelease = sampleFeudal3dGamepad([pad([0, 0, 0, 0])], menuPrev);

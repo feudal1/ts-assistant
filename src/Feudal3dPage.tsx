@@ -12,6 +12,7 @@ import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feud
 import { formatAabbMm } from "./feudal3d3mf";
 import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
+import Feudal3dHarnessReference from "./Feudal3dHarnessReference";
 import Feudal3dLogView from "./Feudal3dLogView";
 import Feudal3dDrawingPanel from "./Feudal3dDrawingPanel";
 import Feudal3dStepPreview from "./Feudal3dStepPreview";
@@ -183,6 +184,19 @@ const topMoreItemPrimaryStyle: CSSProperties = {
   width: "100%",
   boxSizing: "border-box",
   textAlign: "left",
+};
+const menuSectionStyle: CSSProperties = {
+  fontSize: 11,
+  fontWeight: 600,
+  color: "#86909c",
+  padding: "6px 4px 0",
+};
+const filePopStyle: CSSProperties = {
+  ...topMoreMenuStyle,
+  position: "absolute",
+  top: "calc(100% + 4px)",
+  left: 0,
+  minWidth: 132,
 };
 
 
@@ -810,6 +824,9 @@ export default function Feudal3dPage() {
   const [topMoreOpen, setTopMoreOpen] = useState(false);
   const [topMorePos, setTopMorePos] = useState<{ top: number; left: number } | null>(null);
   const topMoreRef = useRef<HTMLDivElement | null>(null);
+  /** 选择模式下的二级菜单：编辑（撤销/重置）、导出（3MF/STL） */
+  const [fileMenu, setFileMenu] = useState<null | "edit" | "export">(null);
+  const fileMenuRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [nameCopied, setNameCopied] = useState(false);
   const [swBusy, setSwBusy] = useState(false);
@@ -879,6 +896,22 @@ export default function Feudal3dPage() {
       window.removeEventListener("keydown", onKey);
     };
   }, [topMoreOpen]);
+  useEffect(() => {
+    if (!fileMenu) return;
+    const onDoc = (event: PointerEvent) => {
+      if (fileMenuRef.current && event.target instanceof Node && fileMenuRef.current.contains(event.target)) return;
+      setFileMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFileMenu(null);
+    };
+    document.addEventListener("pointerdown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [fileMenu]);
   const logRecords = useSyncExternalStore(subscribeFeudal3dLog, getFeudal3dLog);
 
   const hydratedRef = useRef(false);
@@ -1742,18 +1775,21 @@ export default function Feudal3dPage() {
                 </button>
                 {topMoreOpen && topMorePos ? (
                   <div role="menu" style={{ ...topMoreMenuStyle, top: topMorePos.top, left: topMorePos.left, maxHeight: `calc(100dvh - ${topMorePos.top + 8}px)`, overflowY: "auto" }}>
+                    <div style={menuSectionStyle}>项目</div>
                     <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SW</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="把当前零件或已打开的项目复制到剪贴板，公网和本地可以互相粘贴" onClick={() => { void copyModel(); }}>复制模型</button>
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title="从剪贴板读入另一台 Feudal3D 复制的模型，保存进最近项目并打开" onClick={() => { void pasteModel(); }}>粘贴模型</button>
+                    <div style={menuSectionStyle}>出图</div>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="导出当前模型为 .3mf（毫米，Z 朝上）" disabled={st.solidCount === 0} onClick={() => { setTopMoreOpen(false); eng()?.download3mf(); }}>导出 3MF</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="导出 STL（毫米，Z 朝上）。多个实体打成一个 zip，每个实体一个 .stl" disabled={st.solidCount === 0} onClick={() => { setTopMoreOpen(false); eng()?.downloadStl(); }}>导出 STL</button>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} title="从剪贴板读入另一台 Feudal3D 复制的模型，保存进最近项目并打开" onClick={() => { void pasteModel(); }}>粘贴模型</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="打开 STEP/STP 文件预览（本地 OpenCascade 解析，首次使用才加载内核）" onClick={() => { setTopMoreOpen(false); setShowStep(true); }}>STEP 预览</button>
                     <button type="button" role="menuitem" style={topMoreItemStyle} title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG" onClick={() => { setTopMoreOpen(false); setShowDrawing(true); }}>工程图</button>
                     <div style={{ display: "grid", width: "100%" }} onClick={() => setTopMoreOpen(false)}>
                       <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} buttonStyle={topMoreItemStyle} />
                     </div>
+                    <div style={menuSectionStyle}>参考</div>
                     <button
                       type="button"
                       role="menuitem"
@@ -1872,40 +1908,38 @@ export default function Feudal3dPage() {
                 </button>
                   </>
                 )}
-                <button
-                  type="button"
-                  style={miniBtnStyle}
-                  title="撤销最近一次操作"
-                  onClick={() => eng()?.undo()}
-                >
-                  撤销
-                </button>
-                <button
-                  type="button"
-                  style={miniBtnStyle}
-                  title={sheetMode ? "清空钣金" : "删除全部实体，只留基座"}
-                  onClick={() => eng()?.resetAll()}
-                >
-                  重置
-                </button>
-                <button
-                  type="button"
-                  style={miniBtnStyle}
-                  title="把当前模型导出为 .3mf（毫米，Z 朝上），可直接用切片软件打开"
-                  disabled={st.solidCount === 0}
-                  onClick={() => eng()?.download3mf()}
-                >
-                  导出3MF
-                </button>
-                <button
-                  type="button"
-                  style={miniBtnStyle}
-                  title="导出 STL（毫米，Z 朝上）。一个实体直接下 .stl；多个实体打成 zip，每个实体一个文件，打开就能分开看"
-                  disabled={st.solidCount === 0}
-                  onClick={() => eng()?.downloadStl()}
-                >
-                  导出STL
-                </button>
+                <div ref={fileMenuRef} style={{ position: "relative", display: "inline-flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    style={fileMenu === "edit" ? miniPrimaryBtnStyle : miniBtnStyle}
+                    title="撤销、重置"
+                    aria-expanded={fileMenu === "edit"}
+                    onClick={() => setFileMenu((current) => current === "edit" ? null : "edit")}
+                  >
+                    编辑{fileMenu === "edit" ? "▴" : "▾"}
+                  </button>
+                  <button
+                    type="button"
+                    style={fileMenu === "export" ? miniPrimaryBtnStyle : miniBtnStyle}
+                    title="导出 3MF 或 STL"
+                    aria-expanded={fileMenu === "export"}
+                    onClick={() => setFileMenu((current) => current === "export" ? null : "export")}
+                  >
+                    导出{fileMenu === "export" ? "▴" : "▾"}
+                  </button>
+                  {fileMenu === "edit" ? (
+                    <div role="menu" style={filePopStyle}>
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title="撤销最近一次操作" onClick={() => { setFileMenu(null); eng()?.undo(); }}>撤销</button>
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title={sheetMode ? "清空钣金" : "删除全部实体，只留基座"} onClick={() => { setFileMenu(null); eng()?.resetAll(); }}>重置</button>
+                    </div>
+                  ) : null}
+                  {fileMenu === "export" ? (
+                    <div role="menu" style={filePopStyle}>
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title="导出 .3mf（毫米，Z 朝上）" disabled={st.solidCount === 0} onClick={() => { setFileMenu(null); eng()?.download3mf(); }}>3MF</button>
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title="导出 STL。多个实体打成 zip" disabled={st.solidCount === 0} onClick={() => { setFileMenu(null); eng()?.downloadStl(); }}>STL</button>
+                    </div>
+                  ) : null}
+                </div>
               </div>
               {swResult ? (
                 <div
@@ -1946,8 +1980,7 @@ export default function Feudal3dPage() {
           ) : (
             <div style={{ pointerEvents: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
               <button type="button" style={miniPrimaryBtnStyle} title="在所选面或上视基准面上新建草图" onClick={() => eng()?.beginCreateSketch()}>草图</button>
-              <button type="button" style={miniBtnStyle} title="点选两个平面，测量垂直距离" onClick={() => eng()?.enterMeasure()}>测量</button>
-              <button type="button" style={miniBtnStyle} title="展开创建（倒圆角/钣金法兰等）" onClick={() => setCreateOpen(true)}>创建▾</button>
+              <button type="button" style={miniBtnStyle} title="展开创建：测量、倒圆角、钣金法兰" onClick={() => setCreateOpen(true)}>创建▾</button>
             </div>
           )
         ) : null}
@@ -2317,6 +2350,7 @@ export default function Feudal3dPage() {
           onClosed={() => setShotActive(false)}
         />
       ) : null}
+      <Feudal3dHarnessReference />
     </div>
     {refPanelOpen ? <Feudal3dReferencePanel siteId={refSiteId} onSiteIdChange={setRefSiteId} onClose={() => setRefPanelOpen(false)} /> : null}
     {practiceOpen ? (

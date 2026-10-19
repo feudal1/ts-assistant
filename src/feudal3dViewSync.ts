@@ -1,5 +1,6 @@
 import { capturePageScreenshot, requestFeudal3dView } from "./agentPageApi";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
+import { pullFeudal3dReference, pullFeudal3dReferenceModel } from "./feudal3dReference";
 
 /** 仅在 Agent GET /api/feudal3d-view 或下发 command 时动作，不轮询实况 */
 export function startFeudal3dViewSync(): () => void {
@@ -7,6 +8,12 @@ export function startFeudal3dViewSync(): () => void {
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const loop = async () => {
+    try {
+      await pullFeudal3dReference();
+      await pullFeudal3dReferenceModel();
+    } catch (error) {
+      console.warn("[Feudal3D 参考图]", error);
+    }
     while (!cancelled) {
       try {
         const origin = getChatProxyDefaultOrigin();
@@ -45,8 +52,14 @@ export function startFeudal3dViewSync(): () => void {
           window.__feudal3d?.selectFeature?.(id);
           window.__feudal3d?.fitFeature?.(id);
           await sleep(400);
-        } else if (command === 'clearFeatureSelection') {
+        } else if (command === "clearFeatureSelection") {
           window.__feudal3d?.clearFeatureSelection?.();
+        } else if (command === "reference") {
+          await pullFeudal3dReference();
+          if (!waitJson.needCapture) continue;
+        } else if (command === "reference-model") {
+          await pullFeudal3dReferenceModel();
+          if (!waitJson.needCapture) continue;
         } else if (!waitJson.needCapture) {
           continue;
         }
