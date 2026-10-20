@@ -1079,7 +1079,7 @@ export class Feudal3dEngine {
   /** 选中实体中心的拖动手柄（草图局部坐标，updateDims 重建） */
   private centerHandles: { sel: "prim" | "poly" | number; x: number; y: number }[] = [];
   /** 拖动中心手柄平移实体时的拖拽态 */
-  private centerDrag: { sel: "prim" | "poly" | number; last: THREE.Vector2 } | null = null;
+  private centerDrag: { sel: "prim" | "poly" | number } | null = null;
   private pinch: { fingerDist: number; midX: number; midY: number } | null = null;
   private pickClick: { x: number; y: number; timer: number } | null = null;
   /** 草图里是否选中了圆/矩形等图元；未选中时点空白退出草图 */
@@ -4637,7 +4637,7 @@ export class Feudal3dEngine {
     } else {
       this.lastDrawTool = this.tool;
       this.setTool("move");
-      this.msg("选中模式：点线选图形（Ctrl 加选），拖中心手柄移动，框选/拖顶点细调；再按 S 回绘画");
+      this.msg("选中模式：点线选图形（Ctrl 加选），拖中心手柄移动（近原点吸附），框选/拖顶点细调；再按 S 回绘画");
     }
   }
 
@@ -6366,20 +6366,9 @@ export class Feudal3dEngine {
         this.sketchTap = null;
         return;
       }
-      // 拖动选中实体的中心手柄 = 平移该实体
+      // 拖动选中实体的中心手柄 = 平移该实体（靠近原点/其它顶点吸附）
       if (this.centerDrag) {
-        const cur = this.sketchPointAt(e);
-        if (cur) {
-          const dx = cur.x - this.centerDrag.last.x;
-          const dy = cur.y - this.centerDrag.last.y;
-          if (dx || dy) {
-            this.moveSketchEntityBy(this.centerDrag.sel, dx, dy);
-            this.centerDrag.last = cur;
-            this.updateDims();
-            this.updateSketchObjects();
-            this.emit();
-          }
-        }
+        this.applyCenterDragTo(e);
         return;
       }
       // 修改草图，或新建草图下的「移动」：先选参考点，再拖到吸附目标（原点始终可吸）
@@ -6416,7 +6405,7 @@ export class Feudal3dEngine {
           this.selectedSketchSegs = [];
           const base = this.moveBaseIdx;
           if (base != null) this.beginMoveDragFromBase(e, base);
-          else this.msg("移动：已选中图形，可拖中心手柄移动；或点一个参考顶点做精确平移（吸附原点）");
+          else this.msg("移动：已选中图形，可拖中心手柄移动（近原点吸附）；或点一个参考顶点做精确平移（吸附原点）");
           this.refreshSketchHighlight();
           this.emit();
           return;
@@ -6445,8 +6434,7 @@ export class Feudal3dEngine {
       if (this.sketchHasSelection()) {
         const hit = this.hitCenterHandle(e);
         if (hit !== null) {
-          const p = this.sketchPointAt(e);
-          if (p) this.centerDrag = { sel: hit, last: p };
+          this.centerDrag = { sel: hit };
           this.sketchTap = null;
           this.pendingTap = null;
           this.pendingPrimTap = null;
@@ -6557,18 +6545,7 @@ export class Feudal3dEngine {
 
     if (this.mode === "sketch") {
       if (this.centerDrag) {
-        const cur = this.sketchPointAt(e);
-        if (cur) {
-          const dx = cur.x - this.centerDrag.last.x;
-          const dy = cur.y - this.centerDrag.last.y;
-          if (dx || dy) {
-            this.moveSketchEntityBy(this.centerDrag.sel, dx, dy);
-            this.centerDrag.last = cur;
-            this.updateDims();
-            this.updateSketchObjects();
-            this.emit();
-          }
-        }
+        this.applyCenterDragTo(e);
         return;
       }
       if (this.moveDrag) {
@@ -6645,7 +6622,13 @@ export class Feudal3dEngine {
 
     if (this.mode === "sketch") {
       this.dragInfo = null;
-      this.centerDrag = null;
+      if (this.centerDrag) {
+        const snapped = this.moveSnapHover;
+        this.centerDrag = null;
+        this.moveSnapHover = null;
+        this.refreshMoveSnapVisuals();
+        if (snapped) this.msg(`移动：中心手柄已吸附到${snapped.label}`);
+      }
       if (this.sketchIntent === "edit" || this.tool === "move") {
         if (this.moveDrag) {
           const drag = this.moveDrag;
@@ -7112,8 +7095,30 @@ export class Feudal3dEngine {
     drag.last.copy(raw);
   }
 
+  /** 拖中心手柄平移实体：手柄跟随指针，靠近原点（或未在移动的顶点）时吸附过去 */
+  private applyCenterDragTo(e: { clientX: number; clientY: number }) {
+    const drag = this.centerDrag;
+    if (!drag) return;
+    const cur = this.sketchPointAt(e);
+    if (!cur) return;
+    const handle = this.centerHandles.find((h) => h.sel === drag.sel);
+    if (!handle) return;
+    const snap = this.findMoveSnapAt(e, cur);
+    this.moveSnapHover = snap;
+    const target = snap ? new THREE.Vector2(snap.x, snap.y) : cur;
+    const dx = target.x - handle.x;
+    const dy = target.y - handle.y;
+    if (dx || dy) {
+      this.moveSketchEntityBy(drag.sel, dx, dy);
+      this.updateDims();
+      this.updateSketchObjects();
+    }
+    this.refreshMoveSnapVisuals();
+    this.emit();
+  }
+
   private refreshMoveSnapVisuals() {
-    if (!this.isSketchMoveMode() || !this.sketch) {
+    if ((!this.isSketchMoveMode() && !this.centerDrag) || !this.sketch) {
       this.hideMoveSnapVisuals();
       return;
     }
