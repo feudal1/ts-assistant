@@ -4823,7 +4823,7 @@ export class Feudal3dEngine {
     this.mountDimInput(el, value, isPosDim, min, (v) => this.applyDimEdit(id, v));
   }
 
-  /** 在标注文字位置挂一个输入框，回车/失焦提交、Esc 取消 */
+  /** 在标注文字位置挂一个输入框，回车/失焦提交、Esc 取消；下方附带虚拟数字键盘（触屏不唤起系统软键盘） */
   private mountDimInput(
     el: HTMLDivElement,
     value: number,
@@ -4833,6 +4833,7 @@ export class Feudal3dEngine {
   ) {
     const input = document.createElement("input");
     input.type = "number";
+    input.inputMode = "none";
     input.value = fmtDim(value);
     input.min = isPosDim ? String(-DIM_MAX) : min;
     input.step = "1";
@@ -4847,13 +4848,17 @@ export class Feudal3dEngine {
     input.style.color = "#92400e";
     this.dimEditing = true;
     el.style.padding = "0";
+    const pad: HTMLDivElement[] = [];
     const done = (commit: boolean) => {
       if (!this.dimEditing) return;
       this.dimEditing = false;
+      pad.forEach((p) => p.remove());
       const v = parseFloat(input.value);
       if (commit && Number.isFinite(v)) onCommit(v);
       else this.updateDims();
     };
+    const keypad = this.buildDimKeypad(input, () => done(true), () => done(false));
+    pad.push(keypad);
     input.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
       if (ev.key === "Enter") done(true);
@@ -4862,9 +4867,109 @@ export class Feudal3dEngine {
     input.addEventListener("blur", () => done(true));
     input.addEventListener("click", (ev) => ev.stopPropagation());
     input.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-    el.replaceChildren(input);
+    el.replaceChildren(input, keypad);
+    this.clampDimKeypad(keypad);
     input.focus();
     input.select();
+  }
+
+  /** 尺寸输入框下方的虚拟数字键盘：触屏/鼠标都可直接点按输入 */
+  private buildDimKeypad(input: HTMLInputElement, commit: () => void, cancel: () => void): HTMLDivElement {
+    const el = document.createElement("div");
+    const s = el.style;
+    s.position = "absolute";
+    s.top = "calc(100% + 6px)";
+    s.left = "50%";
+    s.transform = "translateX(-50%)";
+    s.display = "grid";
+    s.gridTemplateColumns = "repeat(4, 42px)";
+    s.gap = "5px";
+    s.padding = "6px";
+    s.borderRadius = "10px";
+    s.border = "1px solid #d97706";
+    s.background = "rgba(255,251,235,0.97)";
+    s.boxShadow = "0 4px 14px rgba(0,0,0,0.18)";
+    s.zIndex = "30";
+    s.userSelect = "none";
+    s.setProperty("-webkit-touch-callout", "none");
+    const cur = () => input.value;
+    const set = (t: string) => {
+      input.value = t;
+    };
+    const digit = (d: string) => {
+      const v = cur();
+      set(v === "" || v === "0" ? d : v === "-0" ? "-" + d : v + d);
+    };
+    const key = (text: string, act: () => void, kind?: "ok" | "cancel") => {
+      const b = document.createElement("div");
+      b.textContent = text;
+      const bs = b.style;
+      bs.height = "34px";
+      bs.display = "flex";
+      bs.alignItems = "center";
+      bs.justifyContent = "center";
+      bs.borderRadius = "7px";
+      bs.fontSize = "14px";
+      bs.fontWeight = "600";
+      bs.cursor = "pointer";
+      bs.touchAction = "manipulation";
+      if (kind === "ok") {
+        bs.background = "#d97706";
+        bs.color = "#fff";
+      } else if (kind === "cancel") {
+        bs.background = "#e5e7eb";
+        bs.color = "#374151";
+      } else {
+        bs.background = "#fff";
+        bs.color = "#1f2937";
+        bs.border = "1px solid #e5e7eb";
+      }
+      b.addEventListener("pointerdown", (ev) => {
+        // preventDefault：别把焦点从输入框抢走（blur 会触发提前提交）
+        ev.preventDefault();
+        ev.stopPropagation();
+        act();
+      });
+      b.addEventListener("pointerup", (ev) => ev.stopPropagation());
+      b.addEventListener("contextmenu", (ev) => ev.preventDefault());
+      el.appendChild(b);
+    };
+    for (const d of ["7", "8", "9"]) key(d, () => digit(d));
+    key("⌫", () => set(cur().slice(0, -1)));
+    for (const d of ["4", "5", "6"]) key(d, () => digit(d));
+    key("C", () => set(""));
+    for (const d of ["1", "2", "3"]) key(d, () => digit(d));
+    key(".", () => {
+      const v = cur();
+      if (!v.includes(".")) set(v === "" ? "0." : v + ".");
+    });
+    key("±", () => {
+      const v = parseFloat(cur());
+      if (Number.isFinite(v) && v !== 0) set(String(-v));
+    });
+    key("0", () => digit("0"));
+    key("取消", cancel, "cancel");
+    key("确定", commit, "ok");
+    return el;
+  }
+
+  /** 键盘贴到视口边缘时翻转/平移，避免伸出画布外点不到 */
+  private clampDimKeypad(pad: HTMLDivElement) {
+    const area = this.labelLayer.getBoundingClientRect();
+    const r = pad.getBoundingClientRect();
+    const s = pad.style;
+    if (r.bottom > area.bottom - 6) {
+      s.top = "auto";
+      s.bottom = "calc(100% + 6px)";
+    }
+    if (r.right > area.right - 6) {
+      s.left = "auto";
+      s.transform = "none";
+      s.right = "0";
+    } else if (r.left < area.left + 6) {
+      s.left = "0";
+      s.transform = "none";
+    }
   }
 
   /** 修改尺寸/位置数值：几何即时重建 */
