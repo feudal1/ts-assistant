@@ -4848,10 +4848,14 @@ export class Feudal3dEngine {
     input.style.color = "#92400e";
     this.dimEditing = true;
     el.style.padding = "0";
+    // 标签的 transform 会创建层叠上下文，键盘的 z-index 出不去；
+    // 编辑期把整个标签抬到其余标注之上，键盘才不会被后创建的标签盖住
+    el.style.zIndex = "40";
     const pad: HTMLDivElement[] = [];
     const done = (commit: boolean) => {
       if (!this.dimEditing) return;
       this.dimEditing = false;
+      el.style.zIndex = "";
       pad.forEach((p) => p.remove());
       const v = parseFloat(input.value);
       if (commit && Number.isFinite(v)) onCommit(v);
