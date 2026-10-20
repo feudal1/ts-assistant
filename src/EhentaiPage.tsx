@@ -727,6 +727,304 @@ function buildGalleryUrl(pageNum: number, minRating: number | null, search: stri
 }
 
 
+
+// ---------- reader cache (in-memory LRU + sessionStorage for metadata) ----------
+const READER_CACHE_MAX_GALLERIES = 6;
+const READER_CACHE_MAX_BYTES = 200 * 1024 * 1024;
+const READER_META_SS_KEY = "ehentai.readerMeta.v1";
+const PRELOAD_CONCURRENCY = 4;
+
+type ReaderGalleryMeta = {
+  title: string;
+  tags: string[];
+  fileCount: number | null;
+  pages: GalleryPageInfo[];
+};
+
+type ReaderCacheEntry = {
+  key: string;
+  meta: ReaderGalleryMeta;
+  images: Map<number, Blob>;
+  bytes: number;
+  lastAccess: number;
+};
+
+const readerCache = new Map<string, ReaderCacheEntry>();
+let readerCacheBytes = 0;
+/** While preloading, never evict this gallery — large books must stay complete. */
+let readerCacheProtectedKey: string | null = null;
+
+function readerCacheKey(gid: number, token: string): string {
+  return `${gid}-${token}`;
+}
+
+function touchReaderCache(entry: ReaderCacheEntry): void {
+  entry.lastAccess = Date.now();
+  readerCache.delete(entry.key);
+  readerCache.set(entry.key, entry);
+}
+
+function evictReaderCache(): void {
+  while (readerCache.size > READER_CACHE_MAX_GALLERIES || readerCacheBytes > READER_CACHE_MAX_BYTES) {
+    let oldest: ReaderCacheEntry | null = null;
+    for (const e of readerCache.values()) {
+      if (e.key === readerCacheProtectedKey) continue;
+      if (!oldest || e.lastAccess < oldest.lastAccess) oldest = e;
+    }
+    if (!oldest) break;
+    readerCacheBytes -= oldest.bytes;
+    readerCache.delete(oldest.key);
+  }
+}
+
+function getReaderCache(gid: number, token: string): ReaderCacheEntry | null {
+  const e = readerCache.get(readerCacheKey(gid, token));
+  if (!e) return null;
+  touchReaderCache(e);
+  return e;
+}
+
+function isGalleryFullyCached(gid: number, token: string): boolean {
+  const e = getReaderCache(gid, token);
+  return Boolean(e && e.meta.pages.length > 0 && e.images.size >= e.meta.pages.length);
+}
+
+function putReaderMeta(gid: number, token: string, meta: ReaderGalleryMeta): ReaderCacheEntry {
+  const key = readerCacheKey(gid, token);
+  let e = readerCache.get(key);
+  if (!e) {
+    e = { key, meta, images: new Map(), bytes: 0, lastAccess: Date.now() };
+    readerCache.set(key, e);
+  } else {
+    e.meta = meta;
+    touchReaderCache(e);
+  }
+  try {
+    const raw = sessionStorage.getItem(READER_META_SS_KEY);
+    const all = raw ? (JSON.parse(raw) as Record<string, ReaderGalleryMeta>) : {};
+    all[key] = meta;
+    const keys = Object.keys(all);
+    if (keys.length > 40) {
+      for (const k of keys.slice(0, keys.length - 40)) delete all[k];
+    }
+    sessionStorage.setItem(READER_META_SS_KEY, JSON.stringify(all));
+  } catch {
+    /* quota */
+  }
+  evictReaderCache();
+  return e;
+}
+
+function getReaderMetaFromSession(gid: number, token: string): ReaderGalleryMeta | null {
+  try {
+    const raw = sessionStorage.getItem(READER_META_SS_KEY);
+    if (!raw) return null;
+    const all = JSON.parse(raw) as Record<string, ReaderGalleryMeta>;
+    return all[readerCacheKey(gid, token)] || null;
+  } catch {
+    return null;
+  }
+}
+
+function putReaderImage(gid: number, token: string, index: number, blob: Blob): void {
+  const key = readerCacheKey(gid, token);
+  let e = readerCache.get(key);
+  if (!e) {
+    e = {
+      key,
+      meta: { title: "", tags: [], fileCount: null, pages: [] },
+      images: new Map(),
+      bytes: 0,
+      lastAccess: Date.now(),
+    };
+    readerCache.set(key, e);
+  }
+  const prev = e.images.get(index);
+  if (prev) {
+    e.bytes -= prev.size;
+    readerCacheBytes -= prev.size;
+  }
+  e.images.set(index, blob);
+  e.bytes += blob.size;
+  readerCacheBytes += blob.size;
+  touchReaderCache(e);
+  evictReaderCache();
+}
+
+async function fetchReaderImageBlob(srcPath: string, signal?: AbortSignal): Promise<Blob> {
+  const url = srcPath.startsWith("http")
+    ? srcPath
+    : `${window.location.origin}${srcPath.startsWith("/") ? "" : "/"}${srcPath}`;
+  const res = await fetch(url, { credentials: "omit", signal });
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (!res.ok || ct.includes("text/html")) throw new Error(`bad image ${res.status}`);
+  const blob = await res.blob();
+  if (!blob.size) throw new Error("empty image");
+  return blob;
+}
+
+/** Download one page into the reader cache (gallery-image → image blob), with a few retries. */
+async function downloadPageToCache(
+  gid: number,
+  token: string,
+  page: GalleryPageInfo,
+  signal: AbortSignal,
+): Promise<void> {
+  const cached = getReaderCache(gid, token)?.images.get(page.index);
+  if (cached) return;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+    if (attempt > 0) await sleepMs(Math.min(3000, 500 * 2 ** (attempt - 1)), signal);
+    try {
+      const url = new URL(`${EH_PROXY_PREFIX}/api/gallery-image`, window.location.origin);
+      url.searchParams.set("view", page.viewPath);
+      const { status, ok, data } = await fetchEhJson<{ ok?: boolean; src?: string; error?: string }>(
+        url.toString(),
+        signal,
+      );
+      if (!ok || !data.ok || !data.src) throw new Error(data.error || `HTTP ${status}`);
+      const blob = await fetchReaderImageBlob(thumbSrc(data.src), signal);
+      putReaderImage(gid, token, page.index, blob);
+      return;
+    } catch (err) {
+      if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) throw err;
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+/**
+ * Fetch gallery metadata, then download every missing page into the LRU cache.
+ * Calls onProgress(done, total) after each page. Throws AbortError if cancelled.
+ */
+async function preloadGallery(
+  gallery: EhGallery,
+  signal: AbortSignal,
+  onProgress: (done: number, total: number) => void,
+): Promise<ReaderGalleryMeta> {
+  // Keep the modal at “正在读取页列表…” until /api/gallery returns (setState from openReader).
+  onProgress(0, 0);
+  const protectKey = readerCacheKey(gallery.gid, gallery.token);
+  readerCacheProtectedKey = protectKey;
+  try {
+  let meta: ReaderGalleryMeta | undefined;
+  const cachedMeta = getReaderCache(gallery.gid, gallery.token)?.meta;
+  const url = new URL(`${EH_PROXY_PREFIX}/api/gallery`, window.location.origin);
+  url.searchParams.set("gid", String(gallery.gid));
+  url.searchParams.set("token", gallery.token);
+  try {
+    const { status, ok, data } = await fetchEhJson<{
+      ok?: boolean;
+      error?: string;
+      title?: string;
+      fileCount?: number;
+      tags?: string[];
+      pages?: GalleryPageInfo[];
+    }>(url.toString(), signal);
+    if (!ok || !data.ok) throw new Error(data.error || `HTTP ${status}`);
+    meta = {
+      title: data.title || gallery.title || "",
+      tags: Array.isArray(data.tags) ? data.tags.map((t) => String(t)) : [],
+      fileCount: typeof data.fileCount === "number" ? data.fileCount : null,
+      pages: data.pages || [],
+    };
+  } catch (err) {
+    // Fall back to cached / session metadata if the network fails mid-list.
+    meta = cachedMeta?.pages.length
+      ? cachedMeta
+      : getReaderMetaFromSession(gallery.gid, gallery.token) || undefined;
+    if (!meta?.pages.length) throw err;
+  }
+  putReaderMeta(gallery.gid, gallery.token, meta);
+
+  const pages = meta.pages;
+  const total = pages.length || meta.fileCount || 0;
+  const entry = getReaderCache(gallery.gid, gallery.token);
+  let done = entry ? pages.filter((pg) => entry.images.has(pg.index)).length : 0;
+  onProgress(done, total || pages.length);
+  if (pages.length > 0 && done >= pages.length) return meta;
+  if (!pages.length) throw new Error("未获取到页面列表");
+
+  const pageTotal = pages.length;
+  const missing = pages.filter((pg) => !getReaderCache(gallery.gid, gallery.token)?.images.has(pg.index));
+  onProgress(done, pageTotal);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(PRELOAD_CONCURRENCY, Math.max(1, missing.length)) }, async () => {
+    while (cursor < missing.length) {
+      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+      const i = cursor++;
+      const page = missing[i];
+      await downloadPageToCache(gallery.gid, gallery.token, page, signal);
+      done += 1;
+      onProgress(done, pageTotal);
+    }
+  });
+  await Promise.all(workers);
+  const final = getReaderCache(gallery.gid, gallery.token);
+  const have = final ? pages.filter((pg) => final.images.has(pg.index)).length : 0;
+  if (have < pages.length) {
+    throw new Error(`缓存未完成（${have}/${pages.length}），请重试`);
+  }
+  onProgress(pages.length, pages.length);
+  return meta;
+  } finally {
+    if (readerCacheProtectedKey === protectKey) readerCacheProtectedKey = null;
+  }
+}
+
+function EhPreloadOverlay({
+  gallery,
+  done,
+  total,
+  error,
+  onCancel,
+  onRetry,
+}: {
+  gallery: EhGallery;
+  done: number;
+  total: number;
+  error: string;
+  onCancel: () => void;
+  onRetry: () => void;
+}) {
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const title = (gallery.title || "").trim() || `${gallery.gid}/${gallery.token}`;
+  return (
+    <div className="eh-preload" role="dialog" aria-modal="true" aria-label="下载进度">
+      <div className="eh-preload-card">
+        <p className="eh-preload-title" title={title}>
+          {title}
+        </p>
+        <p className="eh-preload-status">
+          {error
+            ? error
+            : total > 0
+              ? `已下载 ${done} / ${total}`
+              : "正在读取页列表…"}
+        </p>
+        <div className={`eh-preload-bar${total <= 0 && !error ? " is-indeterminate" : ""}`} aria-hidden="true">
+          <div className="eh-preload-bar-fill" style={{ width: total > 0 ? `${pct}%` : "30%" }} />
+        </div>
+        <p className="eh-muted eh-preload-pct">
+          {error ? "" : total > 0 ? `${pct}%` : "已下载 0 / ?"}
+        </p>
+        <div className="eh-preload-actions">
+          {error ? (
+            <button type="button" onClick={onRetry}>
+              重试
+            </button>
+          ) : null}
+          <button type="button" onClick={onCancel}>
+            取消
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function EhReader({
   gallery,
   onClose,
@@ -736,20 +1034,33 @@ function EhReader({
   onClose: () => void;
   onSearchAuthor: (query: string) => void;
 }) {
-  const [title, setTitle] = useState(gallery.title);
-  const [tags, setTags] = useState<string[]>(gallery.tags || []);
-  const [slots, setSlots] = useState<ReaderSlot[]>([]);
+  const cached = getReaderCache(gallery.gid, gallery.token);
+  const meta = cached?.meta;
+  const [title, setTitle] = useState(meta?.title || gallery.title);
+  const [tags, setTags] = useState<string[]>(meta?.tags?.length ? meta.tags : gallery.tags || []);
+  const [slots, setSlots] = useState<ReaderSlot[]>(() => {
+    const pages = meta?.pages || [];
+    return pages.map((pg) => {
+      const blob = cached?.images.get(pg.index);
+      return {
+        ...pg,
+        src: blob ? URL.createObjectURL(blob) : "",
+        phase: blob ? ("done" as const) : ("idle" as const),
+      };
+    });
+  });
   const [listError, setListError] = useState("");
-  const [listLoading, setListLoading] = useState(true);
-  const [fileCount, setFileCount] = useState<number | null>(gallery.pages);
+  const [listLoading, setListLoading] = useState(!(meta && meta.pages.length));
+  const [fileCount, setFileCount] = useState<number | null>(meta?.fileCount ?? gallery.pages);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const slotsRef = useRef<ReaderSlot[]>([]);
+  const slotsRef = useRef<ReaderSlot[]>(slots);
   const queueRef = useRef<number[]>([]);
   const queuedRef = useRef<Set<number>>(new Set());
   const inflightRef = useRef(0);
   const triesRef = useRef<Map<number, number>>(new Map());
   const aliveRef = useRef(true);
   const pumpRef = useRef<() => void>(() => {});
+  const blobUrlsRef = useRef<string[]>(slots.filter((x) => x.src.startsWith("blob:")).map((x) => x.src));
 
   slotsRef.current = slots;
 
@@ -762,8 +1073,19 @@ function EhReader({
     return () => {
       aliveRef.current = false;
       window.removeEventListener("keydown", onKey);
+      for (const u of blobUrlsRef.current) URL.revokeObjectURL(u);
+      blobUrlsRef.current = [];
     };
   }, [onClose]);
+
+  const applyBlobToSlot = useCallback((index: number, blob: Blob) => {
+    const obj = URL.createObjectURL(blob);
+    blobUrlsRef.current.push(obj);
+    slotsRef.current = slotsRef.current.map((s) =>
+      s.index === index ? { ...s, src: obj, phase: "done" } : s,
+    );
+    setSlots(slotsRef.current);
+  }, []);
 
   const enqueue = useCallback((index: number) => {
     if (queuedRef.current.has(index)) return;
@@ -784,20 +1106,21 @@ function EhReader({
           queuedRef.current.delete(index);
           continue;
         }
+        const hit = getReaderCache(gallery.gid, gallery.token)?.images.get(index);
+        if (hit) {
+          queuedRef.current.delete(index);
+          applyBlobToSlot(index, hit);
+          continue;
+        }
         inflightRef.current += 1;
-        const viewPath = slot.viewPath;
         slotsRef.current = slotsRef.current.map((s) => (s.index === index ? { ...s, phase: "loading" } : s));
         setSlots(slotsRef.current);
-        const url = new URL(`${EH_PROXY_PREFIX}/api/gallery-image`, window.location.origin);
-        url.searchParams.set("view", viewPath);
-        void fetchEhJson<{ ok?: boolean; src?: string; error?: string }>(url.toString())
-          .then(({ status, ok, data }) => {
+        void downloadPageToCache(gallery.gid, gallery.token, slot, new AbortController().signal)
+          .then(() => {
             if (!aliveRef.current) return;
-            if (!ok || !data.ok || !data.src) throw new Error(data.error || `HTTP ${status}`);
-            slotsRef.current = slotsRef.current.map((s) =>
-              s.index === index ? { ...s, src: data.src || "", phase: "done" } : s,
-            );
-            setSlots(slotsRef.current);
+            const blob = getReaderCache(gallery.gid, gallery.token)?.images.get(index);
+            if (!blob) throw new Error("cache miss after download");
+            applyBlobToSlot(index, blob);
           })
           .catch(() => {
             if (!aliveRef.current) return;
@@ -817,18 +1140,33 @@ function EhReader({
           });
       }
     };
-  }, []);
+  }, [gallery.gid, gallery.token, applyBlobToSlot]);
 
+  // Hydrate from cache on open; only fetch metadata if somehow missing.
   useEffect(() => {
     const ac = new AbortController();
+    const mem = getReaderCache(gallery.gid, gallery.token);
+    if (mem?.meta.pages.length) {
+      const pages: ReaderSlot[] = mem.meta.pages.map((pg) => {
+        const blob = mem.images.get(pg.index);
+        if (blob) {
+          const obj = URL.createObjectURL(blob);
+          blobUrlsRef.current.push(obj);
+          return { ...pg, src: obj, phase: "done" as const };
+        }
+        return { ...pg, src: "", phase: "idle" as const };
+      });
+      if (mem.meta.title) setTitle(mem.meta.title);
+      if (mem.meta.tags.length) setTags(mem.meta.tags);
+      if (mem.meta.fileCount != null) setFileCount(mem.meta.fileCount);
+      slotsRef.current = pages;
+      setSlots(pages);
+      setListLoading(false);
+      for (const pg of pages) if (!pg.src) enqueue(pg.index);
+      return () => ac.abort();
+    }
+
     setListLoading(true);
-    setListError("");
-    setTags(gallery.tags || []);
-    setSlots([]);
-    slotsRef.current = [];
-    queueRef.current = [];
-    queuedRef.current = new Set();
-    triesRef.current = new Map();
     const url = new URL(`${EH_PROXY_PREFIX}/api/gallery`, window.location.origin);
     url.searchParams.set("gid", String(gallery.gid));
     url.searchParams.set("token", gallery.token);
@@ -843,17 +1181,21 @@ function EhReader({
           pages?: GalleryPageInfo[];
         }>(url.toString(), ac.signal);
         if (!ok || !data.ok) throw new Error(data.error || `HTTP ${status}`);
-        if (data.title) setTitle(data.title);
-        if (Array.isArray(data.tags) && data.tags.length) setTags(data.tags.map((t) => String(t)));
-        if (typeof data.fileCount === "number") setFileCount(data.fileCount);
-        const pages: ReaderSlot[] = (data.pages || []).map((pg) => ({
-          ...pg,
-          src: "",
-          phase: "idle",
-        }));
+        const m: ReaderGalleryMeta = {
+          title: data.title || gallery.title || "",
+          tags: Array.isArray(data.tags) ? data.tags.map((t) => String(t)) : [],
+          fileCount: typeof data.fileCount === "number" ? data.fileCount : null,
+          pages: data.pages || [],
+        };
+        putReaderMeta(gallery.gid, gallery.token, m);
+        if (ac.signal.aborted) return;
+        if (m.title) setTitle(m.title);
+        if (m.tags.length) setTags(m.tags);
+        if (m.fileCount != null) setFileCount(m.fileCount);
+        const pages: ReaderSlot[] = m.pages.map((pg) => ({ ...pg, src: "", phase: "idle" as const }));
         slotsRef.current = pages;
         setSlots(pages);
-        for (const pg of pages.slice(0, 2)) enqueue(pg.index);
+        for (const pg of pages) enqueue(pg.index);
       } catch (err) {
         if (ac.signal.aborted) return;
         setListError(err instanceof Error ? err.message : String(err));
@@ -862,7 +1204,7 @@ function EhReader({
       }
     })();
     return () => ac.abort();
-  }, [gallery.gid, gallery.token, enqueue]);
+  }, [gallery.gid, gallery.token, gallery.title, enqueue]);
 
   useEffect(() => {
     const root = scrollerRef.current;
@@ -895,7 +1237,7 @@ function EhReader({
         </div>
         <span className="eh-muted">
           {shown ? `${slots.length || shown} 页` : ""}
-          {listLoading ? " · 读取全部页面…" : " · 向下滚动加载"}
+          {listLoading ? " · 读取全部页面…" : " · 向下滚动"}
         </span>
       </header>
       <div className="eh-reader-scroll" ref={scrollerRef}>
@@ -903,21 +1245,19 @@ function EhReader({
         {slots.map((s) => (
           <figure key={s.index} className="eh-reader-page" data-index={s.index}>
             {s.src ? (
-              <RetryImg
-                pool="reader"
-                priority={s.index}
-                src={thumbSrc(s.src)}
+              <img
+                src={s.src}
                 alt={`第 ${s.index} 页`}
-                onFinalError={() => {
+                onError={() => {
                   const n = triesRef.current.get(s.index) || 0;
-                  if (n >= 2) {
-                    setSlots((prev) => prev.map((x) => (x.index === s.index ? { ...x, phase: "error", src: "" } : x)));
-                    return;
-                  }
                   triesRef.current.set(s.index, n + 1);
-                  setSlots((prev) => prev.map((x) => (x.index === s.index ? { ...x, src: "", phase: "idle" } : x)));
+                  setSlots((prev) =>
+                    prev.map((x) =>
+                      x.index === s.index ? { ...x, src: "", phase: n + 1 >= 2 ? "error" : "idle" } : x,
+                    ),
+                  );
                   queuedRef.current.delete(s.index);
-                  enqueue(s.index);
+                  if (n + 1 < 2) enqueue(s.index);
                 }}
               />
             ) : s.thumb && s.phase !== "error" ? (
@@ -941,11 +1281,14 @@ function EhReader({
             </figcaption>
           </figure>
         ))}
-        {listLoading && slots.length === 0 ? <p className="eh-reader-wait">正在读取画廊全部页…</p> : null}
+        {listLoading && slots.length === 0 ? (
+          <p className="eh-reader-wait">正在读取页列表…</p>
+        ) : null}
       </div>
     </div>
   );
 }
+
 
 const FAVORITE_TAG_CONCURRENCY = 3;
 
@@ -1061,7 +1404,7 @@ function EhFavoritesPage({
 }
 
 export default function EhentaiPage() {
-  const [minRating, setMinRating] = useState<number | null>(4);
+  const [minRating, setMinRating] = useState<number | null>(5);
   const [search, setSearch] = useState("");
   const [searchDraft, setSearchDraft] = useState("");
   const [randomMode, setRandomMode] = useState(true);
@@ -1076,12 +1419,21 @@ export default function EhentaiPage() {
   const [lastDrawnPage, setLastDrawnPage] = useState<number | null>(null);
   const [catalogLastPage, setCatalogLastPage] = useState<number | null>(null);
   const [reader, setReader] = useState<EhGallery | null>(null);
+  const [preload, setPreload] = useState<null | {
+    gallery: EhGallery;
+    done: number;
+    total: number;
+    error: string;
+  }>(null);
+  const preloadAcRef = useRef<AbortController | null>(null);
+  const preloadPushedRef = useRef(false);
+
 
   // Let the reader cover the app shell chrome while it is open.
   useEffect(() => {
-    document.documentElement.classList.toggle("eh-reader-open", reader != null);
+    document.documentElement.classList.toggle("eh-reader-open", reader != null || preload != null);
     return () => document.documentElement.classList.remove("eh-reader-open");
-  }, [reader]);
+  }, [reader, preload]);
 
   const [history, setHistory] = useState<EhSavedItem[]>(() => readHistory());
   const [favorites, setFavorites] = useState<EhSavedItem[]>(() => readFavorites());
@@ -1110,21 +1462,117 @@ export default function EhentaiPage() {
   const readerOpenRef = useRef(false);
   readerOpenRef.current = reader != null;
 
-  const openReader = useCallback((g: EhGallery) => {
-    setHistory(pushHistory(g));
+  const showReader = useCallback((g: EhGallery) => {
+    // Hard gate: never mount the reader until every page Blob is in the LRU.
+    if (!isGalleryFullyCached(g.gid, g.token)) {
+      console.warn("[eh] showReader blocked: gallery not fully cached", galleryKey(g));
+      return;
+    }
     setReader(g);
     try {
       const base = window.history.state;
       const prev = base && typeof base === "object" ? (base as Record<string, unknown>) : {};
-      // Distinct URL so Safari's back button treats this as a real entry.
-      // List state stays in memory; popstate only closes the overlay.
       const nextUrl = `${window.location.pathname}${window.location.search}#eh-reader`;
-      window.history.pushState({ ...prev, ehReader: galleryKey(g) }, "", nextUrl);
-      readerPushedRef.current = true;
+      if (preloadPushedRef.current) {
+        // Reuse the preload history entry so one Back closes the reader.
+        window.history.replaceState({ ...prev, ehReader: galleryKey(g) }, "", nextUrl);
+        preloadPushedRef.current = false;
+        readerPushedRef.current = true;
+      } else {
+        window.history.pushState({ ...prev, ehReader: galleryKey(g) }, "", nextUrl);
+        readerPushedRef.current = true;
+      }
     } catch {
       readerPushedRef.current = false;
+      preloadPushedRef.current = false;
     }
   }, []);
+
+  const cancelPreload = useCallback(() => {
+    preloadAcRef.current?.abort();
+    preloadAcRef.current = null;
+    readerCacheProtectedKey = null;
+    setPreload(null);
+    if (!preloadPushedRef.current) return;
+    preloadPushedRef.current = false;
+    window.history.back();
+  }, []);
+
+  /** Download every page into the LRU cache, then open the reader. Cancel returns to the list. */
+  const openReader = useCallback((g: EhGallery) => {
+    setHistory(pushHistory(g));
+    // Show the progress modal on the same tap, before any await.
+    setPreload({ gallery: g, done: 0, total: 0, error: "" });
+    if (isGalleryFullyCached(g.gid, g.token)) {
+      const n = getReaderCache(g.gid, g.token)?.meta.pages.length || 1;
+      setPreload({ gallery: g, done: n, total: n, error: "" });
+      window.setTimeout(() => {
+        setPreload(null);
+        showReader(g);
+      }, 180);
+      return;
+    }
+    preloadAcRef.current?.abort();
+    const ac = new AbortController();
+    preloadAcRef.current = ac;
+    try {
+      const base = window.history.state;
+      const prev = base && typeof base === "object" ? (base as Record<string, unknown>) : {};
+      window.history.pushState(
+        { ...prev, ehDownloading: galleryKey(g) },
+        "",
+        `${window.location.pathname}${window.location.search}#eh-download`,
+      );
+      preloadPushedRef.current = true;
+    } catch {
+      preloadPushedRef.current = false;
+    }
+    // Defer the network work one frame so React can paint the modal first.
+    const start = () => {
+      void preloadGallery(g, ac.signal, (done, total) => {
+        setPreload((prev) =>
+          prev && prev.gallery.gid === g.gid ? { ...prev, done, total, error: "" } : prev,
+        );
+      })
+      .then((meta) => {
+        if (ac.signal.aborted) return;
+        if (!meta.pages.length) {
+          setPreload((prev) =>
+            prev && prev.gallery.gid === g.gid
+              ? { ...prev, done: 0, total: 0, error: "未获取到页面列表" }
+              : prev,
+          );
+          return;
+        }
+        if (!isGalleryFullyCached(g.gid, g.token)) {
+          const e = getReaderCache(g.gid, g.token);
+          const have = e?.images.size ?? 0;
+          const need = e?.meta.pages.length ?? meta.pages.length;
+          setPreload((prev) =>
+            prev && prev.gallery.gid === g.gid
+              ? { ...prev, done: have, total: need, error: `缓存未完成（${have}/${need}），请重试` }
+              : prev,
+          );
+          return;
+        }
+        setPreload(null);
+        showReader(g);
+      })
+      .catch((err) => {
+        if (ac.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+        setPreload((prev) =>
+          prev && prev.gallery.gid === g.gid
+            ? { ...prev, error: err instanceof Error ? err.message : "下载失败" }
+            : prev,
+        );
+      });
+    };
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => window.setTimeout(start, 0));
+    } else {
+      window.setTimeout(start, 0);
+    }
+  }, [showReader]);
 
   const closeReader = useCallback(() => {
     setReader(null);
@@ -1184,6 +1632,12 @@ export default function EhentaiPage() {
     const onPop = (e: PopStateEvent) => {
       readerPushedRef.current = false;
       if (readerOpenRef.current) setReader(null);
+      if (preloadPushedRef.current || preloadAcRef.current) {
+        preloadPushedRef.current = false;
+        preloadAcRef.current?.abort();
+        preloadAcRef.current = null;
+        setPreload(null);
+      }
       const st = e.state && typeof e.state === "object" ? (e.state as Record<string, unknown>) : {};
       if (leaveFavoritesOnPopRef.current) {
         leaveFavoritesOnPopRef.current = false;
@@ -1808,6 +2262,16 @@ export default function EhentaiPage() {
         <p className="eh-empty">暂无画廊</p>
       ) : null}
       </div>
+      {preload ? (
+        <EhPreloadOverlay
+          gallery={preload.gallery}
+          done={preload.done}
+          total={preload.total}
+          error={preload.error}
+          onCancel={cancelPreload}
+          onRetry={() => openReader(preload.gallery)}
+        />
+      ) : null}
       {reader ? (
         <EhReader
           key={galleryKey(reader)}

@@ -179,6 +179,87 @@ export default function App() {
     };
   }, []);
 
+  // 公网隧道宿主：健康探测连续失败时引导到 feudal.ifree.page 续连页（不碰 localhost）
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (isElectron()) return;
+    const host = window.location.hostname.toLowerCase();
+    const isLocal =
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host.endsWith(".local");
+    if (isLocal) return;
+    const isTunnel =
+      host.endsWith(".shares.zrok.io") ||
+      host.endsWith(".share.zrok.io") ||
+      host.endsWith(".zrok.io") ||
+      host.endsWith(".ngrok-free.dev") ||
+      host.endsWith(".ngrok-free.app") ||
+      host.endsWith(".ngrok.app") ||
+      host.endsWith(".ngrok.io") ||
+      host.endsWith(".trycloudflare.com") ||
+      host.endsWith(".loclx.io") ||
+      host.endsWith(".cpolar.cn") ||
+      host.endsWith(".cpolar.top") ||
+      host.endsWith(".lhr.life");
+    if (!isTunnel) return;
+
+    let fails = 0;
+    let stopped = false;
+    const RECONNECT = "https://feudal.ifree.page/?reconnect=1";
+
+    const tick = () => {
+      if (stopped) return;
+      const ctrl = new AbortController();
+      const t = window.setTimeout(() => ctrl.abort(), 5000);
+      fetch(`${window.location.origin}/?__feudal_health=${Date.now()}`, {
+        method: "GET",
+        cache: "no-store",
+        signal: ctrl.signal,
+        headers: { skip_zrok_interstitial: "true" },
+      })
+        .then((r) => {
+          if (r.ok) {
+            fails = 0;
+            return;
+          }
+          fails += 1;
+          if (fails >= 3) {
+            stopped = true;
+            if (window.confirm("公网隧道似乎已断开。是否跳转到续连页？")) {
+              window.location.href = RECONNECT;
+            } else {
+              fails = 0;
+              stopped = false;
+            }
+          }
+        })
+        .catch(() => {
+          fails += 1;
+          if (fails >= 3) {
+            stopped = true;
+            if (window.confirm("公网隧道似乎已断开。是否跳转到续连页？")) {
+              window.location.href = RECONNECT;
+            } else {
+              fails = 0;
+              stopped = false;
+            }
+          }
+        })
+        .finally(() => window.clearTimeout(t));
+    };
+
+    const id = window.setInterval(tick, 20000);
+    // first probe after a short delay so initial load is not counted as fail
+    const first = window.setTimeout(tick, 8000);
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+      window.clearTimeout(first);
+    };
+  }, []);
+
   useEffect(() => {
     if (detachedLayout) return;
     document.title = joinWindowTitle(

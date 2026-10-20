@@ -277,9 +277,40 @@ function parseLoose(s) {
   try {
     return JSON.parse(s);
   } catch {
-    // 模型常把 LaTeX（\int、\frac 等）直接塞进 JSON 字符串，属于非法转义；
-    // 把不属于合法 JSON 转义的反斜杠补成双反斜杠再试一次
-    return JSON.parse(s.replace(/\\(?!["\\\/bfnrtu])/g, "\\\\"));
+    // 模型常把 LaTeX（\int、\( ... \) 等）直接塞进 JSON 字符串，属于非法转义。
+    // 朴素全局 replace 会把已转义的 \\left 再砸一遍；只在字符串字面量里补非法反斜杠。
+    let out = "";
+    let inStr = false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (!inStr) {
+        out += c;
+        if (c === '"') inStr = true;
+        continue;
+      }
+      if (c === "\\") {
+        const nxt = s[i + 1] ?? "";
+        if ('"\\/bfnrt'.includes(nxt)) {
+          out += c + nxt;
+          i++;
+          continue;
+        }
+        if (
+          nxt === "u" &&
+          i + 5 < s.length &&
+          /^[0-9a-fA-F]{4}$/.test(s.slice(i + 2, i + 6))
+        ) {
+          out += s.slice(i, i + 6);
+          i += 5;
+          continue;
+        }
+        out += "\\\\";
+        continue;
+      }
+      if (c === '"') inStr = false;
+      out += c;
+    }
+    return JSON.parse(out);
   }
 }
 
