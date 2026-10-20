@@ -1,4 +1,4 @@
-import {hintChipStyle,cardStyle,titleStyle,modeBadgeStyle,msgStyle,treePanelStyle,treeTabRowStyle,treeTabBtnStyle,treeListStyle,treeItemStyle,treeItemSelectedStyle,treeItemNameStyle,treeItemTypeStyle,codePreStyle,miniBtnStyle,miniPrimaryBtnStyle,sketchBarGroupStyle,sketchBarGroupLabelStyle,sketchBarPanelStyle} from "./feudal3dPanelStyles";
+import {hintChipStyle,cardStyle,msgStyle,treePanelStyle,treeTabRowStyle,treeTabBtnStyle,treeListStyle,treeItemStyle,treeItemSelectedStyle,treeItemNameStyle,treeItemTypeStyle,codePreStyle,miniBtnStyle,miniPrimaryBtnStyle,sketchBarGroupStyle,sketchBarGroupLabelStyle,sketchBarPanelStyle} from "./feudal3dPanelStyles";
 import Feudal3dNativePartEditor from "./Feudal3dNativePartEditor";
 import {
   useEffect,
@@ -9,7 +9,7 @@ import {
   type CSSProperties,
 } from "react";
 import { Feudal3dEngine, type Feudal3dFeatureInfo, type Feudal3dState, type Feudal3dTool } from "./feudal3dEngine";
-import { formatAabbMm } from "./feudal3d3mf";
+
 import { Feudal3dGamepadMenuOverlay, Feudal3dGamepadRadialOverlay, registerFeudal3dGamepadBack, registerFeudal3dGamepadMenu, setFeudal3dGamepadMenuStatus, toggleFeudal3dGamepadLtMenu, type Feudal3dGamepadMenuAction } from "./feudal3dGamepad";
 import { buildInSolidWorks, defaultSwDocumentPath } from "./feudal3dSwBuild";
 import Feudal3dHarnessReference from "./Feudal3dHarnessReference";
@@ -191,12 +191,14 @@ const menuSectionStyle: CSSProperties = {
   color: "#86909c",
   padding: "6px 4px 0",
 };
-const filePopStyle: CSSProperties = {
-  ...topMoreMenuStyle,
-  position: "absolute",
-  top: "calc(100% + 4px)",
-  left: 0,
-  minWidth: 132,
+/** 「更多」菜单里的二级子菜单组（缩进 + 左竖线） */
+const moreSubGroupStyle: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 2,
+  padding: "2px 0 4px 8px",
+  borderLeft: "2px solid #e5e7eb",
+  margin: "0 0 2px 4px",
 };
 
 
@@ -480,43 +482,6 @@ function featureTypeLabel(f:Feudal3dFeatureInfo):string {
   return ({box:'基体',extrude:'拉伸',fillet:'圆角',baseFlange:'基体法兰',edgeFlange:'边线法兰',cut:'切除',linearPattern:'线性阵列'})[f.type];
 }
 
-const toolbarStyle: CSSProperties = {
-  position: "absolute",
-  right: 12,
-  top: "50%",
-  transform: "translateY(-50%)",
-  display: "flex",
-  flexDirection: "column",
-  gap: 8,
-  zIndex: 5,
-};
-
-const toolBtnBase: CSSProperties = {
-  width: 48,
-  height: 48,
-  borderRadius: 10,
-  border: "1px solid #c9d2de",
-  background: "rgba(255,255,255,0.95)",
-  color: "#303133",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 1,
-  padding: 0,
-  font: "inherit",
-  cursor: "pointer",
-  boxShadow: "0 1px 6px rgba(31,41,55,0.12)",
-  touchAction: "none",
-  userSelect: "none",
-  WebkitUserSelect: "none",
-};
-
-const toolBtnLabelStyle: CSSProperties = {
-  fontSize: 10,
-  lineHeight: 1.1,
-};
-
 const bottomBarStyle: CSSProperties = {
   position: "absolute",
   left: "50%",
@@ -691,40 +656,6 @@ const segBtnStyle = (active: boolean): CSSProperties => ({
   ...(active ? { background: "#2563eb", borderColor: "#2563eb", color: "#fff", fontWeight: 600 } : null),
 });
 
-function IconFit() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm16 0v6h-6v-2h4v-4h2z" />
-      <rect x="10.2" y="10.2" width="3.6" height="3.6" />
-    </svg>
-  );
-}
-
-function IconMove() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M11 3h2v4.2l1.8-1.8 1.4 1.4L12 11 7.8 6.8l1.4-1.4L11 7.2V3zm0 18v-4.2l-1.8 1.8-1.4-1.4L12 13l4.2 4.2-1.4 1.4L13 16.8V21h-2zM3 11h4.2L5.4 9.2l1.4-1.4L11 12l-4.2 4.2-1.4-1.4L7.2 13H3v-2zm18 0v2h-4.2l1.8 1.8-1.4 1.4L13 12l4.2-4.2 1.4 1.4L16.8 11H21z" />
-    </svg>
-  );
-}
-
-function IconGhost() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6L12 3.2zm0 2.2L6.2 8.4 12 11.6l5.8-3.2L12 5.4z" opacity="0.45" />
-      <path d="M5.2 10.2v5.6l5.6 3.1v-5.6l-5.6-3.1zm13.6 0-5.6 3.1v5.6l5.6-3.1v-5.6z" />
-    </svg>
-  );
-}
-
-function IconOrtho() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M12 2.8l8.2 4.6v9.2L12 21.2l-8.2-4.6V7.4L12 2.8zm0 2.3L6.4 8.2l5.6 3.1 5.6-3.1L12 5.1zM5.8 10v5.9l5.2 2.9v-5.9L5.8 10zm12.4 0l-5.2 2.9v5.9l5.2-2.9V10z" />
-    </svg>
-  );
-}
-
 function modeHint(st: Feudal3dState): string {
   if (st.moveMode) return "移动模式：按住零件拖动平移，视角保持不变；空白处拖动平移视图，滚轮缩放；Esc 退出";
   if (st.mode === "sketch" && st.tool === "move") {
@@ -813,20 +744,15 @@ export default function Feudal3dPage() {
   const engineRef = useRef<Feudal3dEngine | null>(null);
   const [st, setSt] = useState<Feudal3dState>(initialState);
   const [sketchXform, setSketchXform] = useState<SketchXformKind | null>(null);
-  /** 特征树默认收起，减少左侧常驻按钮 */
+  /** 特征树默认收起，入口在「更多」菜单 */
   const [treeOpen, setTreeOpen] = useState(false);
   const [treeTab, setTreeTab] = useState<"tree" | "code">("tree");
-  /** 创建面板默认收起，点「创建」才展开草图/倒圆角/测量等 */
-  const [createOpen, setCreateOpen] = useState(false);
-  /** 长说明默认隐藏，只在点「说明」时展开 */
+  /** 长说明默认隐藏，在「更多 → 操作说明」里展开 */
   const [hintOpen, setHintOpen] = useState(false);
   /** 顶栏低频入口：复刻SW/装配/最近/工程图/截图/日志 */
   const [topMoreOpen, setTopMoreOpen] = useState(false);
   const [topMorePos, setTopMorePos] = useState<{ top: number; left: number } | null>(null);
   const topMoreRef = useRef<HTMLDivElement | null>(null);
-  /** 选择模式下的二级菜单：编辑（撤销/重置）、导出（3MF/STL） */
-  const [fileMenu, setFileMenu] = useState<null | "edit" | "export">(null);
-  const fileMenuRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [nameCopied, setNameCopied] = useState(false);
   const [swBusy, setSwBusy] = useState(false);
@@ -841,11 +767,12 @@ export default function Feudal3dPage() {
   /** 右侧模型参考面板（懒石网可内嵌，其它站右半屏打开） */
   const [refPanelOpen, setRefPanelOpen] = useState(false);
   const [refSiteId, setRefSiteId] = useState(initialModelRefSiteId);
-  const [refSitesMenuOpen, setRefSitesMenuOpen] = useState(false);
+  /** 「更多」菜单里展开的二级子菜单（编辑/创建/导出/参考站点）；整个菜单收起时复位 */
+  const [moreSub, setMoreSub] = useState<null | "edit" | "create" | "export" | "sites">(null);
   /** 右侧每日练习面板（参考图 + 分步计时） */
   const [practiceOpen, setPracticeOpen] = useState(false);
   useEffect(() => {
-    if (!topMoreOpen) setRefSitesMenuOpen(false);
+    if (!topMoreOpen) setMoreSub(null);
   }, [topMoreOpen]);
   const sheetMode = st.workspace === "sheet";
   useEffect(() => {
@@ -896,22 +823,6 @@ export default function Feudal3dPage() {
       window.removeEventListener("keydown", onKey);
     };
   }, [topMoreOpen]);
-  useEffect(() => {
-    if (!fileMenu) return;
-    const onDoc = (event: PointerEvent) => {
-      if (fileMenuRef.current && event.target instanceof Node && fileMenuRef.current.contains(event.target)) return;
-      setFileMenu(null);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setFileMenu(null);
-    };
-    document.addEventListener("pointerdown", onDoc);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDoc);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [fileMenu]);
   const logRecords = useSyncExternalStore(subscribeFeudal3dLog, getFeudal3dLog);
 
   const hydratedRef = useRef(false);
@@ -1184,10 +1095,9 @@ export default function Feudal3dPage() {
       if (practiceOpen) { setPracticeOpen(false); return true; }
       if (refPanelOpen) { setRefPanelOpen(false); return true; }
       if (topMoreOpen) { setTopMoreOpen(false); return true; }
-      if (createOpen) { setCreateOpen(false); return true; }
       return false;
     });
-  }, [assemblyOpen, showStep, showDrawing, showLog, shotActive, practiceOpen, refPanelOpen, topMoreOpen, createOpen]);
+  }, [assemblyOpen, showStep, showDrawing, showLog, shotActive, practiceOpen, refPanelOpen, topMoreOpen]);
 
   useEffect(() => {
     if (assemblyOpen || nativePart) return;
@@ -1219,6 +1129,7 @@ export default function Feudal3dPage() {
       } else {
         const toolLabels: Record<string, string> = {
           free: "自由绘制",
+          polyline: "多段线",
           rect: "矩形",
           circle: "圆形",
           sprocket: "链轮",
@@ -1228,6 +1139,7 @@ export default function Feudal3dPage() {
         };
         const tools: [Feudal3dTool, string][] = [
           ["free", "自由绘制"],
+          ["polyline", "多段线"],
           ["rect", "矩形"],
           ["circle", "圆形"],
           ["sprocket", "链轮"],
@@ -1501,6 +1413,7 @@ export default function Feudal3dPage() {
         run: () => eng()?.toggleSelectedGhost(),
       },
       { id: "ghost-clear", label: "恢复全部实体", group: "视图", disabled: st.ghostCount === 0, run: () => eng()?.clearGhost() },
+      { id: "ref-import", label: "导入参考模型", group: "文件", run: () => window.dispatchEvent(new Event("feudal3d-reference-import")) },
       { id: "export-3mf", label: "导出 3MF", group: "文件", disabled: st.solidCount === 0, run: () => eng()?.download3mf() },
       { id: "export-stl", label: "导出 STL", group: "文件", disabled: st.solidCount === 0, run: () => eng()?.downloadStl() },
       { id: "more-sw", label: "复刻当前 SW", group: "文件", run: () => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); } },
@@ -1663,7 +1576,7 @@ export default function Feudal3dPage() {
   };
 
   return (
-    <div style={pageRowStyle}>
+    <div style={pageRowStyle} id="feudal3d-page-row">
     <div className="feudal3d-page" style={pageStyle}>
       {standaloneMesh ? (
         <Feudal3dStandaloneView
@@ -1716,274 +1629,200 @@ export default function Feudal3dPage() {
       {/* 左上：状态提示 + 特征树 */}
       <div style={hintChipStyle}>
         <div style={{ ...cardStyle, maxWidth: "min(420px, calc(100vw - 24px))", overflow: "visible" }}>
-          <div style={{ ...titleStyle, flexWrap: "wrap", overflow: "visible" }}>
-            Feudal3D
-            <button type="button" style={sheetMode ? miniPrimaryBtnStyle : miniBtnStyle} title="钣金：基体法兰 + 边线折弯" onClick={() => {
-              if (sheetMode) return;
-              if (st.solidCount > 0 && !window.confirm("进入钣金会清空当前实体模型，继续？")) return;
-              eng()?.setWorkspace("sheet");
-            }}>钣金</button>
-            <button type="button" style={!sheetMode ? miniPrimaryBtnStyle : miniBtnStyle} title="实体拉伸建模" onClick={() => {
-              if (!sheetMode) return;
-              if (st.hasSheetBase && !window.confirm("返回实体会清空当前钣金件，继续？")) return;
-              eng()?.setWorkspace("solid");
-            }}>实体</button>
-            <span style={modeBadgeStyle(st.mode)}>
-              {st.mode === "select"
-                ? (sheetMode ? "钣金" : "选择面")
-                : st.mode === "sketch"
-                  ? (st.sketchIntent === "edit" ? "修改草图" : "新建草图")
-                  : st.mode === "extrude"
-                    ? "拉伸"
-                    : st.mode === "baseFlange"
-                      ? "基体法兰"
-                      : st.mode === "edgeFlange"
-                        ? "边线法兰"
-                        : st.mode === "measure"
-                          ? "测量"
-                          : "倒圆角"}
-            </span>
-            <span style={{ fontWeight: 400, color: "#6b7280" }}>实体 ×{st.solidCount}</span>
-            {st.partName ? (
-              <span
-                title={`当前零件：${st.partName}`}
-                style={{ fontWeight: 400, color: "#6b7280", maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-              >
-                📄 {st.partName}
-              </span>
-            ) : null}
-            <span style={{ flex: 1 }} />
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexShrink: 0, marginLeft: "auto" }}>
-              <button
-                type="button"
-                style={hintOpen ? miniPrimaryBtnStyle : miniBtnStyle}
-                title={hintOpen ? "收起操作说明" : "展开操作说明"}
-                onClick={() => setHintOpen((v) => !v)}
-              >
-                {hintOpen ? "说明▴" : "说明"}
-              </button>
-              <div ref={topMoreRef} style={{ position: "relative", display: "inline-flex", flexShrink: 0, overflow: "visible" }}>
-                <button
-                  type="button"
-                  style={topMoreOpen ? miniPrimaryBtnStyle : miniBtnStyle}
-                  title="更多：复刻SW / 装配 / 最近项目 / 复制模型 / 导出 3MF / 导出 STL / 粘贴模型 / 工程图 / 框选截图 / 模型参考站点 / 每日练习 / 日志"
-                  aria-haspopup="menu"
-                  aria-expanded={topMoreOpen}
-                  onClick={() => setTopMoreOpen((v) => !v)}
-                >
-                  更多{topMoreOpen ? "▴" : "▾"}
-                </button>
-                {topMoreOpen && topMorePos ? (
-                  <div role="menu" style={{ ...topMoreMenuStyle, top: topMorePos.top, left: topMorePos.left, maxHeight: `calc(100dvh - ${topMorePos.top + 8}px)`, overflowY: "auto" }}>
-                    <div style={menuSectionStyle}>项目</div>
-                    <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SW</button>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} title="把当前零件或已打开的项目复制到剪贴板，公网和本地可以互相粘贴" onClick={() => { void copyModel(); }}>复制模型</button>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} title="从剪贴板读入另一台 Feudal3D 复制的模型，保存进最近项目并打开" onClick={() => { void pasteModel(); }}>粘贴模型</button>
-                    <div style={menuSectionStyle}>出图</div>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} title="导出当前模型为 .3mf（毫米，Z 朝上）" disabled={st.solidCount === 0} onClick={() => { setTopMoreOpen(false); eng()?.download3mf(); }}>导出 3MF</button>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} title="导出 STL（毫米，Z 朝上）。多个实体打成一个 zip，每个实体一个 .stl" disabled={st.solidCount === 0} onClick={() => { setTopMoreOpen(false); eng()?.downloadStl(); }}>导出 STL</button>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} title="打开 STEP/STP 文件预览（本地 OpenCascade 解析，首次使用才加载内核）" onClick={() => { setTopMoreOpen(false); setShowStep(true); }}>STEP 预览</button>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG" onClick={() => { setTopMoreOpen(false); setShowDrawing(true); }}>工程图</button>
-                    <div style={{ display: "grid", width: "100%" }} onClick={() => setTopMoreOpen(false)}>
-                      <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} buttonStyle={topMoreItemStyle} />
-                    </div>
-                    <div style={menuSectionStyle}>参考</div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      style={refPanelOpen || refSitesMenuOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
-                      title="机械模型/图纸参考站：懒石网可内嵌，其它站在右半屏打开"
-                      aria-expanded={refSitesMenuOpen}
-                      onClick={() => setRefSitesMenuOpen((v) => !v)}
-                    >
-                      模型参考站点{refSitesMenuOpen ? "▴" : "▾"}
-                    </button>
-                    {refSitesMenuOpen ? (
-                      <div role="group" aria-label="模型参考站点列表" style={{ display: "flex", flexDirection: "column", gap: 2, padding: "2px 0 4px 8px", borderLeft: "2px solid #e5e7eb", margin: "0 0 2px 4px" }}>
-                        {refPanelOpen ? (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            style={topMoreItemStyle}
-                            title="关闭右侧参考面板"
-                            onClick={() => { setTopMoreOpen(false); setRefPanelOpen(false); }}
-                          >
-                            关闭参考面板
-                          </button>
-                        ) : null}
-                        {MODEL_REF_SITES.map((site) => {
-                          const active = refPanelOpen && refSiteId === site.id;
-                          return (
-                            <button
-                              key={site.id}
-                              type="button"
-                              role="menuitem"
-                              style={active ? topMoreItemPrimaryStyle : topMoreItemStyle}
-                              title={site.tip || site.url}
-                              onClick={() => {
-                                setRefSiteId(site.id);
-                                try { window.localStorage.setItem("feudal3d.modelRef.siteId", site.id); } catch { /* ignore */ }
-                                setPracticeOpen(false);
-                                setRefPanelOpen(true);
-                                setTopMoreOpen(false);
-                                if (site.embed === "external") {
-                                  openRefSitePopup(site.url, `feudal3d-ref-${site.id}`);
-                                }
-                              }}
-                            >
-                              {site.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      style={practiceOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
-                      title="每日练习：右侧参考图 + 分步计时，对照图纸手动建模"
-                      onClick={() => {
-                        setTopMoreOpen(false);
-                        setPracticeOpen((v) => {
-                          const next = !v;
-                          if (next) setRefPanelOpen(false);
-                          return next;
-                        });
-                      }}
-                    >
-                      每日练习{practiceOpen ? " ✓" : ""}
-                    </button>
-                    <button type="button" role="menuitem" style={topMoreItemStyle} title="建模操作与生成到 SolidWorks 的结果日志" onClick={() => { setTopMoreOpen(false); setShowLog(true); }}>日志{logRecords.length > 0 ? ` ${logRecords.length}` : ""}</button>
-                    {st.partName ? (
-                      <button type="button" role="menuitem" style={topMoreItemStyle} title={`复制当前零件名：${st.partName}`} onClick={() => void copyPartName()}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          </div>
           {hintOpen ? <div style={{ marginTop: 4, color: "#4b5563" }}>{modeHint(st)}</div> : null}
           {st.message ? <div style={msgStyle}>{st.message}</div> : null}
           {clipNote ? <div style={msgStyle}>{clipNote}</div> : null}
-          {st.solidSizes.length > 0 ? (
-            <div style={{ marginTop: 6, display: "grid", gap: 2, maxHeight: 140, overflow: "auto" }} title="每个实体自身的包围框，毫米，X × Y × Z">
-              {st.solidSizes.map((item, index) => (
-                <div key={`${item.name}-${index}`} style={{ display: "flex", gap: 8, alignItems: "baseline", fontSize: 12 }}>
-                  <span style={{ fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.name}</span>
-                  <span style={{ marginLeft: "auto", flexShrink: 0, color: "#475569", fontVariantNumeric: "tabular-nums" }}>{formatAabbMm(item.size)}</span>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          {st.mode === "select" ? (
-            <>
-              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
-                {sheetMode ? (
-                  <>
-                    <span style={editLabelStyle}>板厚</span>
-                    <input type="number" style={{ ...depthInputStyle, width: 56 }} value={st.thickness} min={0.5} step={0.5} onChange={(e) => eng()?.setSheetThickness(Number(e.target.value))} />
-                    <span style={editLabelStyle} title="展开按 Type4 外尺寸减扣除；K 仅用于非 90°。内 R≤5 用 0.35，超过 5mm 用 0.5">K {sheetKFactor(st.innerRadius)}</span>
-                    <button type="button" style={segBtnStyle(st.sheetFlat)} title="按 K 因子把折弯展开到草图面" onClick={() => eng()?.setSheetFlat(!st.sheetFlat)}>展开</button>
-                  </>
-                ) : (
-                  <>
-                <input
-                  type="text"
-                  style={{ ...swPathInputStyle, minWidth: 140, fontSize: 11 }}
-                  title="新零件保存路径（.sldprt，已存在会被拒绝以防覆盖）"
-                  value={swPath}
-                  onChange={(e) => setSwPath(e.target.value)}
-                  placeholder="C:\my_data\feudal3d_models\F3D-xxxx.sldprt"
-                />
-                <button
-                  type="button"
-                  style={miniPrimaryBtnStyle}
-                  disabled={swBusy}
-                  title="在 SolidWorks 里新建零件，按特征树生成相同模型并保存；结果记入日志"
-                  onClick={() => void generateInSolidWorks()}
-                >
-                  {swBusy ? "生成中…" : "生成SW"}
-                </button>
-                  </>
-                )}
-                <div ref={fileMenuRef} style={{ position: "relative", display: "inline-flex", gap: 6 }}>
-                  <button
-                    type="button"
-                    style={fileMenu === "edit" ? miniPrimaryBtnStyle : miniBtnStyle}
-                    title="撤销、重置"
-                    aria-expanded={fileMenu === "edit"}
-                    onClick={() => setFileMenu((current) => current === "edit" ? null : "edit")}
-                  >
-                    编辑{fileMenu === "edit" ? "▴" : "▾"}
-                  </button>
-                  <button
-                    type="button"
-                    style={fileMenu === "export" ? miniPrimaryBtnStyle : miniBtnStyle}
-                    title="导出 3MF 或 STL"
-                    aria-expanded={fileMenu === "export"}
-                    onClick={() => setFileMenu((current) => current === "export" ? null : "export")}
-                  >
-                    导出{fileMenu === "export" ? "▴" : "▾"}
-                  </button>
-                  {fileMenu === "edit" ? (
-                    <div role="menu" style={filePopStyle}>
-                      <button type="button" role="menuitem" style={topMoreItemStyle} title="撤销最近一次操作" onClick={() => { setFileMenu(null); eng()?.undo(); }}>撤销</button>
-                      <button type="button" role="menuitem" style={topMoreItemStyle} title={sheetMode ? "清空钣金" : "删除全部实体，只留基座"} onClick={() => { setFileMenu(null); eng()?.resetAll(); }}>重置</button>
+          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+            <div ref={topMoreRef} style={{ position: "relative", display: "inline-flex", flexShrink: 0, overflow: "visible" }}>
+              <button
+                type="button"
+                style={topMoreOpen ? miniPrimaryBtnStyle : miniBtnStyle}
+                title="更多：说明 / 编辑 / 创建 / 导出 / 特征树 / 复刻SW / 装配 / 最近项目 / 工程图 / 日志"
+                aria-haspopup="menu"
+                aria-expanded={topMoreOpen}
+                onClick={() => setTopMoreOpen((v) => !v)}
+              >
+                更多{topMoreOpen ? "▴" : "▾"}
+              </button>
+              {topMoreOpen && topMorePos ? (
+                <div role="menu" style={{ ...topMoreMenuStyle, top: topMorePos.top, left: topMorePos.left, maxHeight: `calc(100dvh - ${topMorePos.top + 8}px)`, overflowY: "auto" }}>
+                  <div style={menuSectionStyle}>建模</div>
+                  {st.mode === "select" || st.mode === "sketch" ? (
+                    <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="在所选面或上视基准面上新建草图" onClick={() => { setTopMoreOpen(false); eng()?.beginCreateSketch(); }}>草图</button>
+                  ) : null}
+                  {st.mode === "select" && !sheetMode ? (
+                    <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} title="在 SolidWorks 里新建零件，按特征树生成相同模型并保存；结果记入日志" disabled={swBusy} onClick={() => { setTopMoreOpen(false); void generateInSolidWorks(); }}>{swBusy ? "生成中…" : "生成SW"}</button>
+                  ) : null}
+                  <div style={menuSectionStyle}>工作区</div>
+                  <div role="group" aria-label="工作区切换" style={{ display: "flex", gap: 4, padding: "0 0 2px" }}>
+                    <button type="button" role="menuitem" style={sheetMode ? topMoreItemPrimaryStyle : topMoreItemStyle} title="钣金：基体法兰 + 边线折弯" onClick={() => {
+                      if (sheetMode) return;
+                      if (st.solidCount > 0 && !window.confirm("进入钣金会清空当前实体模型，继续？")) return;
+                      setTopMoreOpen(false);
+                      eng()?.setWorkspace("sheet");
+                    }}>{sheetMode ? "钣金 ✓" : "钣金"}</button>
+                    <button type="button" role="menuitem" style={!sheetMode ? topMoreItemPrimaryStyle : topMoreItemStyle} title="实体拉伸建模" onClick={() => {
+                      if (!sheetMode) return;
+                      if (st.hasSheetBase && !window.confirm("返回实体会清空当前钣金件，继续？")) return;
+                      setTopMoreOpen(false);
+                      eng()?.setWorkspace("solid");
+                    }}>{!sheetMode ? "实体 ✓" : "实体"}</button>
+                  </div>
+                  {sheetMode ? (
+                    <div role="group" aria-label="钣金参数" style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "2px 0" }}>
+                      <span style={editLabelStyle}>板厚</span>
+                      <input type="number" style={{ ...depthInputStyle, width: 56 }} value={st.thickness} min={0.5} step={0.5} onChange={(e) => eng()?.setSheetThickness(Number(e.target.value))} />
+                      <span style={editLabelStyle} title="展开按 Type4 外尺寸减扣除；K 仅用于非 90°。内 R≤5 用 0.35，超过 5mm 用 0.5">K {sheetKFactor(st.innerRadius)}</span>
+                      <button type="button" style={segBtnStyle(st.sheetFlat)} title="按 K 因子把折弯展开到草图面" onClick={() => eng()?.setSheetFlat(!st.sheetFlat)}>展开</button>
                     </div>
                   ) : null}
-                  {fileMenu === "export" ? (
-                    <div role="menu" style={filePopStyle}>
-                      <button type="button" role="menuitem" style={topMoreItemStyle} title="导出 .3mf（毫米，Z 朝上）" disabled={st.solidCount === 0} onClick={() => { setFileMenu(null); eng()?.download3mf(); }}>3MF</button>
-                      <button type="button" role="menuitem" style={topMoreItemStyle} title="导出 STL。多个实体打成 zip" disabled={st.solidCount === 0} onClick={() => { setFileMenu(null); eng()?.downloadStl(); }}>STL</button>
+                  {st.mode === "select" && !sheetMode ? (
+                    <div role="group" aria-label="SolidWorks 保存路径" style={{ display: "flex", padding: "2px 0" }}>
+                      <input
+                        type="text"
+                        style={{ ...swPathInputStyle, minWidth: 140, fontSize: 11 }}
+                        title="新零件保存路径（.sldprt，已存在会被拒绝以防覆盖）"
+                        value={swPath}
+                        onChange={(e) => setSwPath(e.target.value)}
+                        placeholder="C:\my_data\feudal3d_models\F3D-xxxx.sldprt"
+                      />
                     </div>
                   ) : null}
-                </div>
-              </div>
-              {swResult ? (
-                <div
-                  style={{ ...swResultStyle(swResult.ok), marginTop: 6, cursor: "pointer", fontWeight: 500 }}
-                  title={`${swResult.detail ?? swResult.text}\n点击打开日志看详情`}
-                  onClick={() => setShowLog(true)}
-                >
-                  {swResult.ok ? "✓ " : "✕ "}
-                  {swResult.text}
-                  <span style={{ color: "#909399", fontWeight: 400 }}> · 详情</span>
+                  <div style={{ height: 1, background: "#e5eaf1", margin: "2px 0" }} />
+                  <button type="button" role="menuitem" style={hintOpen ? topMoreItemPrimaryStyle : topMoreItemStyle} title="展开/收起随模式变化的操作说明" onClick={() => { setTopMoreOpen(false); setHintOpen((v) => !v); }}>{hintOpen ? "说明 ✓" : "操作说明"}</button>
+                  <button type="button" role="menuitem" style={moreSub === "edit" ? topMoreItemPrimaryStyle : topMoreItemStyle} aria-expanded={moreSub === "edit"} onClick={() => setMoreSub(moreSub === "edit" ? null : "edit")}>编辑{moreSub === "edit" ? "▴" : "▸"}</button>
+                  {moreSub === "edit" ? (
+                    <div role="group" aria-label="编辑" style={moreSubGroupStyle}>
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title="撤销最近一次操作" onClick={() => { setTopMoreOpen(false); eng()?.undo(); }}>撤销</button>
+                      {st.mode === "sketch" ? (
+                        <button type="button" role="menuitem" style={topMoreItemStyle} title="删除草图里选中的线条（Delete；矩形/圆整图删除，自由折线按段删除）" disabled={!st.sketchLineSelCount} onClick={() => { setTopMoreOpen(false); eng()?.deleteSelectedSketchLines(); }}>删除所选线条</button>
+                      ) : null}
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title={sheetMode ? "清空钣金" : "删除全部实体，只留基座"} onClick={() => { setTopMoreOpen(false); eng()?.resetAll(); }}>重置</button>
+                    </div>
+                  ) : null}
+                  <button type="button" role="menuitem" style={moreSub === "create" ? topMoreItemPrimaryStyle : topMoreItemStyle} aria-expanded={moreSub === "create"} onClick={() => setMoreSub(moreSub === "create" ? null : "create")}>创建{moreSub === "create" ? "▴" : "▸"}</button>
+                  {moreSub === "create" ? (
+                    <div role="group" aria-label="创建" style={moreSubGroupStyle}>
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title="在所选面或上视基准面上新建草图" onClick={() => { setTopMoreOpen(false); eng()?.beginCreateSketch(); }}>草图</button>
+                      {sheetMode ? (
+                        <>
+                          <button type="button" role="menuitem" style={st.hasSheetBase ? topMoreItemPrimaryStyle : topMoreItemStyle} title="在钣金边上创建边线法兰" disabled={!st.hasSheetBase || st.sheetFlat} onClick={() => { setTopMoreOpen(false); eng()?.enterEdgeFlange(); }}>钣金法兰</button>
+                          <button type="button" role="menuitem" style={st.hasSheetBase ? topMoreItemPrimaryStyle : topMoreItemStyle} title="先选法兰或切除，或点此后再点选对象" disabled={!st.hasSheetBase} onClick={() => { setTopMoreOpen(false); eng()?.beginCreatePattern(); }}>线性阵列</button>
+                        </>
+                      ) : (
+                        <button type="button" role="menuitem" style={topMoreItemStyle} title="点选侧边倒圆角" disabled={!st.hasSelection} onClick={() => { setTopMoreOpen(false); eng()?.enterEdgeFillet(); }}>倒圆角</button>
+                      )}
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title="点选两个平面，测量垂直距离" onClick={() => { setTopMoreOpen(false); eng()?.enterMeasure(); }}>测量</button>
+                    </div>
+                  ) : null}
+                  <button type="button" role="menuitem" style={moreSub === "export" ? topMoreItemPrimaryStyle : topMoreItemStyle} aria-expanded={moreSub === "export"} onClick={() => setMoreSub(moreSub === "export" ? null : "export")}>导出{moreSub === "export" ? "▴" : "▸"}</button>
+                  {moreSub === "export" ? (
+                    <div role="group" aria-label="导出" style={moreSubGroupStyle}>
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title="把当前模型导出为 .3mf（毫米，Z 朝上），可直接用切片软件打开" disabled={st.solidCount === 0} onClick={() => { setTopMoreOpen(false); eng()?.download3mf(); }}>导出 3MF</button>
+                      <button type="button" role="menuitem" style={topMoreItemStyle} title="导出 STL（毫米，Z 朝上）。一个实体直接下 .stl；多个实体打成 zip，每个实体一个文件" disabled={st.solidCount === 0} onClick={() => { setTopMoreOpen(false); eng()?.downloadStl(); }}>导出 STL</button>
+                    </div>
+                  ) : null}
+                  <button type="button" role="menuitem" style={treeOpen ? topMoreItemPrimaryStyle : topMoreItemStyle} title="展开/收起特征树" onClick={() => { setTopMoreOpen(false); setTreeOpen((v) => !v); }}>特征树（{st.features.length}）</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="打开草图工具/视图菜单栏（适应窗口/正交/移动/透明/绘制工具/导入参考模型都在里面；手柄可用 LT）" onClick={() => { setTopMoreOpen(false); toggleFeudal3dGamepadLtMenu(); }}>草图菜单 / 工具</button>
+                  <div style={{ height: 1, background: "#e5eaf1", margin: "2px 0" }} />
+                  <div style={menuSectionStyle}>项目</div>
+                  <button type="button" role="menuitem" style={topMoreItemPrimaryStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(true); setAssemblyOpen(true); }}>复刻当前 SW</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setAssemblyOpen(true); }}>装配</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="打开最近打开过的 Feudal3D 项目" onClick={() => { setTopMoreOpen(false); setCaptureAssembly(false); setRecentOnAssembly(true); setAssemblyOpen(true); }}>最近项目</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="把当前零件或已打开的项目复制到剪贴板，公网和本地可以互相粘贴" onClick={() => { void copyModel(); }}>复制模型</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="从剪贴板读入另一台 Feudal3D 复制的模型，保存进最近项目并打开" onClick={() => { void pasteModel(); }}>粘贴模型</button>
+                  <div style={menuSectionStyle}>出图</div>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="打开 STEP/STP 文件预览（本地 OpenCascade 解析，首次使用才加载内核）" onClick={() => { setTopMoreOpen(false); setShowStep(true); }}>STEP 预览</button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="按当前模型出 A4 工程图（四视图 + 钣金下料展开），可下载 SVG/PNG" onClick={() => { setTopMoreOpen(false); setShowDrawing(true); }}>工程图</button>
+                  <div style={{ display: "grid", width: "100%" }} onClick={() => setTopMoreOpen(false)}>
+                    <Feudal3dRegionScreenshot partName={!assemblyOpen ? st.partName || undefined : undefined} buttonStyle={topMoreItemStyle} />
+                  </div>
+                  <div style={menuSectionStyle}>参考</div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    style={refPanelOpen || moreSub === "sites" ? topMoreItemPrimaryStyle : topMoreItemStyle}
+                    title="机械模型/图纸参考站：懒石网可内嵌，其它站在右半屏打开"
+                    aria-expanded={moreSub === "sites"}
+                    onClick={() => setMoreSub(moreSub === "sites" ? null : "sites")}
+                  >
+                    模型参考站点{moreSub === "sites" ? "▴" : "▾"}
+                  </button>
+                  {moreSub === "sites" ? (
+                    <div role="group" aria-label="模型参考站点列表" style={moreSubGroupStyle}>
+                      {refPanelOpen ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          style={topMoreItemStyle}
+                          title="关闭右侧参考面板"
+                          onClick={() => { setTopMoreOpen(false); setRefPanelOpen(false); }}
+                        >
+                          关闭参考面板
+                        </button>
+                      ) : null}
+                      {MODEL_REF_SITES.map((site) => {
+                        const active = refPanelOpen && refSiteId === site.id;
+                        return (
+                          <button
+                            key={site.id}
+                            type="button"
+                            role="menuitem"
+                            style={active ? topMoreItemPrimaryStyle : topMoreItemStyle}
+                            title={site.tip || site.url}
+                            onClick={() => {
+                              setRefSiteId(site.id);
+                              try { window.localStorage.setItem("feudal3d.modelRef.siteId", site.id); } catch { /* ignore */ }
+                              setPracticeOpen(false);
+                              setRefPanelOpen(true);
+                              setTopMoreOpen(false);
+                              if (site.embed === "external") {
+                                openRefSitePopup(site.url, `feudal3d-ref-${site.id}`);
+                              }
+                            }}
+                          >
+                            {site.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    style={practiceOpen ? topMoreItemPrimaryStyle : topMoreItemStyle}
+                    title="每日练习：右侧参考图 + 分步计时，对照图纸手动建模"
+                    onClick={() => {
+                      setTopMoreOpen(false);
+                      setPracticeOpen((v) => {
+                        const next = !v;
+                        if (next) setRefPanelOpen(false);
+                        return next;
+                      });
+                    }}
+                  >
+                    每日练习{practiceOpen ? " ✓" : ""}
+                  </button>
+                  <button type="button" role="menuitem" style={topMoreItemStyle} title="建模操作与生成到 SolidWorks 的结果日志" onClick={() => { setTopMoreOpen(false); setShowLog(true); }}>日志{logRecords.length > 0 ? ` ${logRecords.length}` : ""}</button>
+                  {st.partName ? (
+                    <button type="button" role="menuitem" style={topMoreItemStyle} title={`复制当前零件名：${st.partName}`} onClick={() => void copyPartName()}>{nameCopied ? "已复制 ✓" : "复制零件名"}</button>
+                  ) : null}
                 </div>
               ) : null}
-            </>
+            </div>
+          </div>
+          {swResult ? (
+            <div
+              style={{ ...swResultStyle(swResult.ok), marginTop: 6, cursor: "pointer", fontWeight: 500 }}
+              title={`${swResult.detail ?? swResult.text}\n点击打开日志看详情`}
+              onClick={() => setShowLog(true)}
+            >
+              {swResult.ok ? "✓ " : "✕ "}
+              {swResult.text}
+              <span style={{ color: "#909399", fontWeight: 400 }}> · 详情</span>
+            </div>
           ) : null}
         </div>
-
-        {st.mode === "select" || st.mode === "sketch" ? (
-          createOpen ? (
-            <div style={{ ...treePanelStyle, width: "auto", minWidth: 200, maxHeight: "none" }}>
-              <div style={treeTabRowStyle}>
-                <span style={{ fontWeight: 700, fontSize: 13 }}>创建</span>
-                <span style={{ flex: 1 }} />
-                <button type="button" style={{ ...treeTabBtnStyle(false), fontSize: 11 }} title="收起创建" onClick={() => setCreateOpen(false)}>收起</button>
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                <button type="button" style={miniPrimaryBtnStyle} title="在所选面或上视基准面上新建草图" onClick={() => eng()?.beginCreateSketch()}>草图</button>
-                {sheetMode ? (
-                  <>
-                    <button type="button" style={st.hasSheetBase ? miniPrimaryBtnStyle : miniBtnStyle} title="在钣金边上创建边线法兰" disabled={!st.hasSheetBase || st.sheetFlat} onClick={() => eng()?.enterEdgeFlange()}>钣金法兰</button>
-                    <button type="button" style={st.hasSheetBase ? miniPrimaryBtnStyle : miniBtnStyle} title="先选法兰或切除，或点此后再点选对象" disabled={!st.hasSheetBase} onClick={() => eng()?.beginCreatePattern()}>线性阵列</button>
-                  </>
-                ) : (
-                  <button type="button" style={miniBtnStyle} title="点选侧边倒圆角" disabled={!st.hasSelection} onClick={() => eng()?.enterEdgeFillet()}>倒圆角</button>
-                )}
-                <button type="button" style={miniBtnStyle} title="点选两个平面，测量垂直距离" onClick={() => eng()?.enterMeasure()}>测量</button>
-              </div>
-            </div>
-          ) : (
-            <div style={{ pointerEvents: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
-              <button type="button" style={miniPrimaryBtnStyle} title="在所选面或上视基准面上新建草图" onClick={() => eng()?.beginCreateSketch()}>草图</button>
-              <button type="button" style={miniBtnStyle} title="展开创建：测量、倒圆角、钣金法兰" onClick={() => setCreateOpen(true)}>创建▾</button>
-            </div>
-          )
-        ) : null}
 
         {treeOpen ? (
           <div style={treePanelStyle}>
@@ -2069,64 +1908,10 @@ export default function Feudal3dPage() {
               />
             ) : null}
           </div>
-        ) : (
-          <div style={{ pointerEvents: "auto" }}>
-            <button
-              type="button"
-              style={btnStyle}
-              title="展开特征树"
-              onClick={() => setTreeOpen(true)}
-            >
-              特征树（{st.features.length}）
-            </button>
-          </div>
-        )}
+        ) : null}
       </div>
 
-      {/* 右侧：菜单 / 适应窗口 / 正交-透视 */}
-      <div style={toolbarStyle}>
-        <button
-          type="button"
-          style={toolBtnBase}
-          title="打开菜单栏（草图时为完整草图工具；手柄可用 LT）"
-          onClick={() => toggleFeudal3dGamepadLtMenu()}
-        >
-          <span style={{ fontSize: 16, fontWeight: 700, lineHeight: 1 }}>菜单</span>
-          <span style={toolBtnLabelStyle}>菜单</span>
-        </button>
-        <button type="button" style={toolBtnBase} title="适应窗口" onClick={() => eng()?.fitView()}>
-          <IconFit />
-          <span style={toolBtnLabelStyle}>适应窗口</span>
-        </button>
-        <button
-          type="button"
-          style={{ ...toolBtnBase, ...(st.ortho ? { borderColor: "#2563eb", background: "#eaf1fe", color: "#1d4ed8" } : {}) }}
-          title={st.ortho ? "当前正交投影，点击切换透视" : "当前透视投影，点击切换正交（实体建模会自动切回正交）"}
-          onClick={() => eng()?.setOrtho(!st.ortho)}
-        >
-          <IconOrtho />
-          <span style={toolBtnLabelStyle}>{st.ortho ? "正交" : "透视"}</span>
-        </button>
-        <button
-          type="button"
-          style={{ ...toolBtnBase, ...(st.moveMode ? { borderColor: "#2563eb", background: "#eaf1fe", color: "#1d4ed8" } : {}) }}
-          title={st.moveMode ? "移动模式：拖动零件，视角不变。再点或按 Esc 退出" : "移动模式：按住零件拖动即可移动，不旋转、不切到正对视角"}
-          onClick={() => eng()?.setMoveMode(!st.moveMode)}
-        >
-          <IconMove />
-          <span style={toolBtnLabelStyle}>{st.moveMode ? "退出" : "移动"}</span>
-        </button>
-        <button
-          type="button"
-          style={{ ...toolBtnBase, ...(st.selectedGhost ? { borderColor: "#2563eb", background: "#eaf1fe", color: "#1d4ed8" } : {}) }}
-          title={st.selectedGhost ? "恢复当前选中的实体" : "把选中的实体画成半透明，方便看内部；再点一次恢复"}
-          disabled={!st.hasSelection && st.selectedFeatureId == null}
-          onClick={() => eng()?.toggleSelectedGhost()}
-        >
-          <IconGhost />
-          <span style={toolBtnLabelStyle}>{st.selectedGhost ? "取消透明" : "透明"}</span>
-        </button>
-      </div>
+      {/* 右侧悬浮工具条已并入左上角「更多 → 草图菜单 / 工具」 */}
 
       </>}
       {/* 底部：随模式变化的操作面板 */}

@@ -7,6 +7,7 @@ import { dirname } from "node:path";
 import Module from "manifold-3d";
 import type { NativeBody, NativeOperation } from "../src/feudal3dNative.ts";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
+import { writeBinarySTL } from "./feudal3d-stl.mts";
 
 const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
 const r6 = (v: number) => +v.toFixed(5);
@@ -278,4 +279,6 @@ for (const o of outs) {
 }
 const meshOut = process.env.F3D_MESH_OUT || outs[0].replace(/\.f3d\.json$/, ".mesh.json");
 writeFileSync(meshOut, JSON.stringify({ positions, indices }));
+// 参考模型（装配位姿合并网格），F3D_STL_OUT 可改输出路径
+writeBinarySTL(process.env.F3D_STL_OUT || meshOut.replace(/\.mesh\.json$/, ".stl"), positions, indices);
 console.log(`网格 ${meshOut}  顶点 ${positions.length / 3}  三角 ${indices.length / 3}`);

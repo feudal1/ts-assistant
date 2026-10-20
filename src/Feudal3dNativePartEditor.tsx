@@ -109,7 +109,7 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
       {id:"tab",label:treeTab==="code"?"特征树·树形":"特征树·代码",group:"特征",run:()=>setTreeTab(t=>t==="code"?"tree":"code")},
     ];
     if(mode==="sketch"||mode==="extrude"){
-      const tools:[Feudal3dTool,string][]=[["free","自由"],["rect","矩形"],["circle","圆形"],["sprocket","链轮"],["hex","六角"],["tube","方管"]];
+      const tools:[Feudal3dTool,string][]=[["free","自由"],["polyline","多段线"],["rect","矩形"],["circle","圆形"],["sprocket","链轮"],["hex","六角"],["tube","方管"]];
       for(const [id,label] of tools) actions.push({id:`tool-${id}`,label:tool===id?`· ${label}`:label,group:"绘制",run:()=>engine.setTool(id)});
       if(tool==="sprocket"){
         actions.push({id:"teeth-dec",label:`齿数 −（${sprocketTeeth}）`,group:"参数",run:()=>engine.setSprocketTeeth(sprocketTeeth-1)});
@@ -144,7 +144,7 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
       {(mode==="sketch"||mode==="extrude")&&<>
         <div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:8,alignItems:"center"}} role="toolbar" aria-label="绘制工具">
           <span style={{fontSize:11,fontWeight:700,color:"#6b7280"}}>绘制</span>
-          {([["free","自由"],["rect","矩形"],["circle","圆形"],["sprocket","链轮"],["hex","六角"],["tube","方管"]] as [Feudal3dTool,string][]).map(([id,label])=>(
+          {([["free","自由"],["polyline","多段线"],["rect","矩形"],["circle","圆形"],["sprocket","链轮"],["hex","六角"],["tube","方管"]] as [Feudal3dTool,string][]).map(([id,label])=>(
             <button key={id} type="button" style={tool===id?miniPrimaryBtnStyle:miniBtnStyle} onClick={()=>engine.setTool(id)}>{label}</button>
           ))}
           {tool==="sprocket"?<span style={{display:"flex",alignItems:"center",gap:4,fontSize:12}}>齿数

@@ -7,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { registerFeudal3dGamepadMenu } from "./feudal3dGamepad";
+import { FEUDAL3D_REFERENCE_MODEL_EVENT } from "./feudal3dReference";
 import {
   activeSession,
   currentStepElapsedMs,
@@ -156,6 +157,7 @@ export function Feudal3dDailyPracticePanel({
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [refImported, setRefImported] = useState(false);
   const [manualLabel, setManualLabel] = useState("");
   const knownFeatureIds = useRef<Set<number>>(new Set());
   const sessionActiveRef = useRef(false);
@@ -175,6 +177,11 @@ export function Feudal3dDailyPracticePanel({
       /* ignore */
     }
   }, [partId]);
+
+  // 换练习件后重置「已导入」标记
+  useEffect(() => {
+    setRefImported(false);
+  }, [part?.id]);
 
   useEffect(() => {
     let alive = true;
@@ -268,6 +275,15 @@ export function Feudal3dDailyPracticePanel({
     }
   }, [busy]);
 
+  // 把当前练习件的参考模型推进右上角参考窗口（复用 HarnessReference 的模型事件通道）
+  const importRefModel = useCallback(() => {
+    if (!part?.model) return;
+    window.dispatchEvent(new CustomEvent(FEUDAL3D_REFERENCE_MODEL_EVENT, {
+      detail: { name: `${part.title}.stl`, url: part.model },
+    }));
+    setRefImported(true);
+  }, [part]);
+
   const onRecordStep = useCallback(async () => {
     if (!running || busy) return;
     setBusy(true);
@@ -287,6 +303,7 @@ export function Feudal3dDailyPracticePanel({
     { id: "close", label: "关闭每日练习", group: "面板", run: onClose },
     { id: running ? "stop" : "start", label: running ? "结束练习" : "开始练习", group: "面板", disabled: busy || (!running && !part), run: () => { void (running ? onStop() : onStart()); } },
     { id: "preview", label: showPreview ? "尺寸图" : "预览图", group: "面板", disabled: !part?.preview, run: () => setShowPreview((v) => !v) },
+    { id: "refmodel", label: refImported ? "已导入参考模型" : "导入参考模型", group: "面板", disabled: !part?.model, run: importRefModel },
     { id: "step", label: "记录这一步", group: "面板", disabled: busy || !running, run: () => { void onRecordStep(); } },
     ...parts.map((item) => ({
       id: `part-${item.id}`,
@@ -295,7 +312,7 @@ export function Feudal3dDailyPracticePanel({
       disabled: Boolean(running),
       run: () => setPartId(item.id),
     })),
-  ], { overlay: true }), [onClose, running, busy, part, showPreview, parts]);
+  ], { overlay: true }), [onClose, running, busy, part, showPreview, parts, importRefModel, refImported]);
 
   const imgSrc = showPreview && part?.preview ? part.preview : part?.image;
   const todayTotal = dayTotalMs(day, now);
@@ -340,6 +357,15 @@ export function Feudal3dDailyPracticePanel({
             onClick={() => setShowPreview((v) => !v)}
           >
             {showPreview ? "尺寸图" : "预览图"}
+          </button>
+          <button
+            type="button"
+            style={refImported ? { ...iconBtnStyle, borderColor: "#2563eb", color: "#2563eb" } : iconBtnStyle}
+            disabled={!part?.model}
+            title={part?.model ? "把参考模型导入右上角参考窗口（可旋转、测量），再点一次可重新打开" : "该练习件没有参考模型"}
+            onClick={importRefModel}
+          >
+            {refImported ? "已导入 ✓" : "导入参考模型"}
           </button>
           <span style={{ font: "12px system-ui,sans-serif", color: "#334155" }}>
             今日累计 <strong>{formatDuration(todayTotal)}</strong>
