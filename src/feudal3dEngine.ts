@@ -4729,6 +4729,10 @@ export class Feudal3dEngine {
       this.beginFeatureDimEdit(id, live);
       return;
     }
+    if (id.startsWith("chain-")) {
+      this.beginChainDimEdit(id, live);
+      return;
+    }
     const prim = this.prim;
     const ref = this.placementRef();
     if (!prim && (id === "poly-px" || id === "poly-py") && this.polygon.length) {
@@ -5079,6 +5083,84 @@ export class Feudal3dEngine {
     if (f.type === "fillet" && id === "feat-fl-r") {
       this.setFilletFeatureRadius(f.id, value);
     }
+  }
+
+  /** 当前显示链尺寸的轮廓链（选中主轮廓 + 附加轮廓），与 updateDims 的 chainTargets 一致 */
+  private chainTargetsNow(): THREE.Vector2[][] {
+    const targets: THREE.Vector2[][] = [];
+    if (this.selPoly && this.polygon.length >= 3) targets.push(this.polygon);
+    for (const i of this.selExtras) {
+      const pts = this.extraPolys[i];
+      if (pts && pts.length >= 3) targets.push(pts);
+    }
+    return targets;
+  }
+
+  /** 链尺寸编辑（自由绘制的近似圆/多边形轮廓）：近似圆显示 ⌀/位置，其余显示宽高/位置 */
+  private beginChainDimEdit(id: string, el: HTMLDivElement) {
+    const key = id.slice("chain-".length);
+    const targets = this.chainTargetsNow();
+    if (!targets.length) return;
+    const pts = targets.flat();
+    const b = this.contourBounds(pts);
+    const circ = chainCircleFit(pts);
+    const ref = this.placementRef();
+    let value: number;
+    let isPosDim = false;
+    if (key === "d") {
+      if (!circ) return;
+      value = circ.r * 2;
+    } else if (key === "w") value = b.x1 - b.x0;
+    else if (key === "h") value = b.y1 - b.y0;
+    else if (key === "px") {
+      isPosDim = true;
+      value = (circ ? circ.cx : (b.x0 + b.x1) / 2) - ref.u;
+    } else if (key === "py") {
+      isPosDim = true;
+      value = (circ ? circ.cy : (b.y0 + b.y1) / 2) - ref.v;
+    } else return;
+    this.mountDimInput(el, value, isPosDim, String(DIM_MIN), (v) => this.applyChainDimEdit(key, v));
+  }
+
+  /** 链尺寸提交：⌀/宽/高按比例缩放选中链，位置尺寸整体平移 */
+  private applyChainDimEdit(key: string, value: number) {
+    const targets = this.chainTargetsNow();
+    if (!targets.length) return;
+    const all = targets.flat();
+    const b = this.contourBounds(all);
+    if (key === "px" || key === "py") {
+      const ref = this.placementRef();
+      const circ = chainCircleFit(all);
+      const cur = key === "px"
+        ? circ ? circ.cx : (b.x0 + b.x1) / 2
+        : circ ? circ.cy : (b.y0 + b.y1) / 2;
+      const want = (key === "px" ? ref.u : ref.v) + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX);
+      const d = want - cur;
+      for (const p of all) {
+        if (key === "px") p.x += d;
+        else p.y += d;
+      }
+    } else if (key === "d") {
+      const circ = chainCircleFit(all);
+      if (!circ) return;
+      const s = THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX) / 2 / circ.r;
+      for (const p of all) {
+        p.x = circ.cx + (p.x - circ.cx) * s;
+        p.y = circ.cy + (p.y - circ.cy) * s;
+      }
+    } else if (key === "w" || key === "h") {
+      const old = key === "w" ? b.x1 - b.x0 : b.y1 - b.y0;
+      if (old < 1e-6) return;
+      const s = THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX) / old;
+      const c = key === "w" ? (b.x0 + b.x1) / 2 : (b.y0 + b.y1) / 2;
+      for (const p of all) {
+        if (key === "w") p.x = c + (p.x - c) * s;
+        else p.y = c + (p.y - c) * s;
+      }
+    }
+    this.updateDims();
+    this.updateSketchObjects();
+    this.emit();
   }
 
   /** 标注平面坐标 → 世界坐标（沿法线抬高一点避免与面冲突）；特征编辑时用 dimFrame */
