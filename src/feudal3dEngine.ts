@@ -964,6 +964,8 @@ export class Feudal3dEngine {
   private boxDrag: { ax: number; ay: number; bx: number; by: number } | null = null;
   private boxOverlay: HTMLDivElement | null = null;
   private dimEditing = false;
+  /** 当前打开的尺寸编辑器的关闭函数（点下一个尺寸时先提交上一个） */
+  private dimEditDone: ((commit: boolean) => void) | null = null;
   private strokePts: THREE.Vector2[] = [];
   private stroking = false;
   private depth = 20;
@@ -974,7 +976,7 @@ export class Feudal3dEngine {
   private dimGroup = new THREE.Group();
   /** 尺寸标注文字的 HTML 覆盖层 */
   private labelLayer: HTMLDivElement;
-  private dimLabels: { el: HTMLDivElement; anchor: THREE.Vector3 }[] = [];
+  private dimLabels: { el: HTMLDivElement; anchor: THREE.Vector3; id: string }[] = [];
   /** 草图选中线条后的浮动「删除」按钮（跟随选中处，等价 Delete 键） */
   private sketchDeleteBtn: HTMLButtonElement;
   /** 删除按钮锚点：选中外接框（每帧投影取屏幕最上沿，避开圆心手柄与标注） */
@@ -4708,19 +4710,30 @@ export class Feudal3dEngine {
     this.emit();
   }
 
-  /** 点击尺寸标注进入编辑（label 内替换为输入框，回车/失焦提交） */
-  private beginDimEdit(id: string, el: HTMLDivElement) {
-    if (this.primDrag || this.dimEditing) return;
+  /** 点击尺寸标注进入编辑（label 内替换为输入框，回车/失焦提交）；已有编辑器先提交再开新的 */
+  private beginDimEdit(id: string, el?: HTMLDivElement) {
+    if (this.primDrag) return;
+    if (this.dimEditing) {
+      // 直接点下一个尺寸：按失焦提交关掉当前编辑器（会整体重建标签）
+      this.dimEditDone?.(true);
+      if (this.dimEditing) {
+        this.dimEditing = false;
+        this.updateDims();
+      }
+    }
     if (id === "measure-dist") return;
+    // 提交重建后传入的 el 可能已脱离 DOM，按 id 找回当前节点
+    const live = el && el.isConnected ? el : this.dimLabels.find((l) => l.id === id && l.el.isConnected)?.el;
+    if (!live) return;
     if (id.startsWith("feat-")) {
-      this.beginFeatureDimEdit(id, el);
+      this.beginFeatureDimEdit(id, live);
       return;
     }
     const prim = this.prim;
     const ref = this.placementRef();
     if (!prim && (id === "poly-px" || id === "poly-py") && this.polygon.length) {
       const b = this.contourBounds(this.polygon);
-      this.mountDimInput(el, id === "poly-px" ? b.x0 - ref.u : b.y0 - ref.v, true, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
+      this.mountDimInput(live, id === "poly-px" ? b.x0 - ref.u : b.y0 - ref.v, true, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
       return;
     }
     if (!prim) return;
@@ -4766,7 +4779,7 @@ export class Feudal3dEngine {
         value = prim.cy - ref.v;
       } else return;
     }
-    this.mountDimInput(el, value, isPosDim, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
+    this.mountDimInput(live, value, isPosDim, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
   }
 
   /** 特征标注编辑：从特征记录读当前值 */
@@ -4820,7 +4833,7 @@ export class Feudal3dEngine {
       value = f.radius ?? DIM_MIN;
       min = "0.2";
     } else return;
-    this.mountDimInput(el, value, isPosDim, min, (v) => this.applyDimEdit(id, v));
+    this.mountDimInput(el, value, isPosDim, min, (v) => this.applyFeatureDimEdit(id, v));
   }
 
   /** 在标注文字位置挂一个输入框，回车/失焦提交、Esc 取消；下方附带虚拟数字键盘（触屏不唤起系统软键盘） */
@@ -4855,12 +4868,14 @@ export class Feudal3dEngine {
     const done = (commit: boolean) => {
       if (!this.dimEditing) return;
       this.dimEditing = false;
+      this.dimEditDone = null;
       el.style.zIndex = "";
       pad.forEach((p) => p.remove());
       const v = parseFloat(input.value);
       if (commit && Number.isFinite(v)) onCommit(v);
       else this.updateDims();
     };
+    this.dimEditDone = done;
     const keypad = this.buildDimKeypad(input, () => done(true), () => done(false));
     pad.push(keypad);
     input.addEventListener("keydown", (ev) => {
@@ -5756,13 +5771,16 @@ export class Feudal3dEngine {
     s.pointerEvents = "auto";
     s.userSelect = "none";
     if (id !== "measure-dist") {
-      el.addEventListener("click", (ev) => {
+      el.addEventListener("pointerdown", (ev) => {
+        // preventDefault：别把焦点从打开的输入框抢走（失焦会提前提交）；
+        // 用 pointerdown 而非 click 触发：失焦提交会重建标签，click 中途节点被换会吞掉那次点击
+        ev.preventDefault();
         ev.stopPropagation();
         this.beginDimEdit(id, el);
       });
     }
     this.labelLayer.appendChild(el);
-    this.dimLabels.push({ el, anchor });
+    this.dimLabels.push({ el, anchor, id });
   }
 
   /** 每帧把标注/基准面文字投到屏幕位置 */
