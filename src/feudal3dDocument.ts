@@ -28,6 +28,79 @@ export type Feudal3dDocument = {
     kFactor: number;
     flanges: SheetFlangeSpec[];
   };
+  /** solid 工作区特征树（box/extrude/fillet 按序重放）；钣金工作区不带 */
+  solid?: Feudal3dSolidDoc | null;
+};
+
+// ===== solid 工作区序列化（自动缓存恢复用）：特征参数按序重放即可还原模型 =====
+
+export type Feudal3dSolidPrismDoc = {
+  origin: [number, number, number];
+  xAxis: [number, number, number];
+  yAxis: [number, number, number];
+  zAxis: [number, number, number];
+  depth: number;
+};
+
+export type Feudal3dSolidSketchPlaneDoc = {
+  origin: [number, number, number];
+  xAxis: [number, number, number];
+  yAxis: [number, number, number];
+  normal: [number, number, number];
+};
+
+export type Feudal3dSolidFilletDoc = { cornerIndex: number; radius: number };
+
+/** 与引擎 SketchPrim 同构的纯 JSON 图元 */
+export type Feudal3dSolidSketchPrimDoc =
+  | { kind: "rect"; cx: number; cy: number; w: number; h: number }
+  | { kind: "circle"; cx: number; cy: number; r: number }
+  | { kind: "tube"; cx: number; cy: number; w: number; h: number; wall: number }
+  | { kind: "hex"; cx: number; cy: number; r: number }
+  | { kind: "sprocket"; cx: number; cy: number; r: number; teeth: number; chamfer: number };
+
+export type Feudal3dSolidFeatureDoc =
+  | {
+      type: "box";
+      id: number;
+      name: string;
+      size: [number, number, number];
+      prism: Feudal3dSolidPrismDoc;
+      contourBase: [number, number][];
+      fillets: Feudal3dSolidFilletDoc[];
+    }
+  | {
+      type: "extrude";
+      id: number;
+      name: string;
+      depth: number;
+      dir: 1 | -1;
+      prism: Feudal3dSolidPrismDoc;
+      contourBase: [number, number][];
+      contourInner: [number, number][] | null;
+      sketchLoops: [number, number][][] | null;
+      wall?: number;
+      sketchOn: {
+        hostName: string;
+        plane: Feudal3dSolidSketchPlaneDoc;
+        faceBBox: { min: [number, number, number]; max: [number, number, number] };
+      } | null;
+      sketchPrim: Feudal3dSolidSketchPrimDoc | null;
+      sketchPolygon: [number, number][] | null;
+      fillets: Feudal3dSolidFilletDoc[];
+    }
+  | {
+      type: "fillet";
+      id: number;
+      name: string;
+      hostId: number;
+      cornerIndex: number;
+      radius: number;
+    };
+
+export type Feudal3dSolidDoc = {
+  extrudeCount: number;
+  features: Feudal3dSolidFeatureDoc[];
 };
 
 export const FEUDAL3D_LAST_LS_KEY = "feudal3d-last-document";

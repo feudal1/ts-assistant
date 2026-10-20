@@ -478,6 +478,7 @@ async function clearFeudal3dReference() {
 const FEUDAL3D_REF_MODEL_DIR = path.join(FEUDAL3D_VIEW_DIR, "feudal3d_reference_model");
 const FEUDAL3D_REF_MODEL_FILE = path.join(FEUDAL3D_REF_MODEL_DIR, "model.bin");
 const FEUDAL3D_REF_MODEL_META = path.join(FEUDAL3D_REF_MODEL_DIR, "meta.json");
+const FEUDAL3D_REF_MODEL_MEASURES = path.join(FEUDAL3D_REF_MODEL_DIR, "measures.json");
 const FEUDAL3D_REF_MODEL_MAX = 32 * 1024 * 1024;
 let feudal3dRefModel = null;
 
@@ -516,10 +517,34 @@ async function saveFeudal3dReferenceModel(name, buf) {
   await fs.mkdir(FEUDAL3D_REF_MODEL_DIR, { recursive: true });
   await fs.writeFile(FEUDAL3D_REF_MODEL_FILE, buf);
   await fs.writeFile(FEUDAL3D_REF_MODEL_META, JSON.stringify(meta), "utf8");
+  // 换了模型，旧模型上保存的测量随之作废
+  await fs.rm(FEUDAL3D_REF_MODEL_MEASURES, { force: true }).catch(() => undefined);
   feudal3dRefModel = { ...meta, buf };
   feudal3dCmdQueue.push("reference-model");
   flushFeudal3dCaptureWaiters();
   return feudal3dReferenceModelPublic(meta);
+}
+
+async function loadFeudal3dReferenceModelMeasures() {
+  try {
+    const data = JSON.parse(await fs.readFile(FEUDAL3D_REF_MODEL_MEASURES, "utf8"));
+    if (!Array.isArray(data?.measures)) return { success: true, empty: true };
+    return { success: true, measures: data.measures };
+  } catch {
+    return { success: true, empty: true };
+  }
+}
+
+async function saveFeudal3dReferenceModelMeasures(measures) {
+  if (!Array.isArray(measures)) throw new Error("measures 必须是数组");
+  if (measures.length > 500) throw new Error("测量条数太多");
+  await fs.mkdir(FEUDAL3D_REF_MODEL_DIR, { recursive: true });
+  await fs.writeFile(
+    FEUDAL3D_REF_MODEL_MEASURES,
+    JSON.stringify({ measures, updatedAt: Date.now() }),
+    "utf8",
+  );
+  return { success: true, count: measures.length };
 }
 
 function sendFeudal3dViewImage(res, buf, mime, extraHeaders = {}) {
@@ -6477,6 +6502,19 @@ const server = createServer(async (req, res) => {
     if (feudal3dPath === "/api/feudal3d-reference" && req.method === "GET") {
       const live = await loadFeudal3dReference();
       json(res, 200, feudal3dReferencePublic(live));
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference/model/measures" && (req.method === "PUT" || req.method === "POST")) {
+      try {
+        const body = JSON.parse((await readRawBody(req)).toString("utf8") || "{}");
+        json(res, 200, await saveFeudal3dReferenceModelMeasures(body.measures));
+      } catch (err) {
+        json(res, 400, { success: false, message: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (feudal3dPath === "/api/feudal3d-reference/model/measures" && req.method === "GET") {
+      json(res, 200, await loadFeudal3dReferenceModelMeasures());
       return;
     }
     if (feudal3dPath === "/api/feudal3d-reference/model" && (req.method === "PUT" || req.method === "POST")) {

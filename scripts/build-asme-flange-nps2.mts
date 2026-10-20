@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import Module from "manifold-3d";
 import type { NativeBody, NativeOperation } from "../src/feudal3dNative.ts";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
+import { writeBinarySTL } from "./feudal3d-stl.mts";
 
 const IN = 25.4;
 // Texas Flange / ASME B16.5 Class 150 NPS 2
@@ -143,4 +144,10 @@ for (const o of outs) {
 writeFileSync(
   process.env.F3D_MESH_OUT || outs[0].replace(/\.f3d\.json$/, ".mesh.json"),
   JSON.stringify({ positions: evaluated.positions, indices: evaluated.indices }),
+);
+// 参考模型（每日练习「导入参考模型」用），F3D_STL_OUT 可改输出路径
+writeBinarySTL(
+  process.env.F3D_STL_OUT || outs[0].replace(/\.f3d\.json$/, ".stl"),
+  evaluated.positions,
+  evaluated.indices,
 );

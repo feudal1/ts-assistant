@@ -13,7 +13,12 @@ import {
   type SheetPart,
   type SheetPickEdge,
 } from "./feudal3dSheet";
-import { FEUDAL3D_DEMO_DOCUMENT, type Feudal3dDocument } from "./feudal3dDocument";
+import {
+  FEUDAL3D_DEMO_DOCUMENT,
+  type Feudal3dDocument,
+  type Feudal3dSolidDoc,
+  type Feudal3dSolidFeatureDoc,
+} from "./feudal3dDocument";
 import {
   FEUDAL3D_GAMEPAD_HINT,
   feudal3dAimClient,
@@ -31,7 +36,7 @@ import {
  * Feudal3D 三维建模引擎（纯 three.js，自绘视图控制，为平板触摸优化）。
  *
  * 第一版能力：
- * - 点按选择实体平面 → 进入草图模式（相机自动正对所选面）
+ * - 双击实体平面 → 进入草图模式（相机自动正对所选面）；单击只选中面
  * - 移动模式：按住零件沿当前视线平移，相机不转动、不切到正对面
  * - 草图：拖动一笔自由绘制 / 点按逐个添加角点，自动闭合成多边形
  * - 拉伸：实时预览深度与方向，确认后生成新实体（可撤销）
@@ -212,6 +217,27 @@ type SketchPlane = {
   plane: THREE.Plane;
 };
 
+/**
+ * 草图会话的可序列化快照：草图自动存档/恢复只认这一份模型。
+ * 新增草图数据（新图元、约束、圆角列表等）时在这里补字段，sketchSessionNow/applySketchSession 会自动带上。
+ */
+type SketchSession = {
+  v: 1;
+  at: number;
+  plane: { origin: number[]; xAxis: number[]; yAxis: number[]; normal: number[] };
+  onOrigin: boolean;
+  hostName: string;
+  faceRect: { minU: number; minV: number; maxU: number; maxV: number } | null;
+  nativeTarget: number | null;
+  tool: Feudal3dTool;
+  sketchLocked: boolean;
+  prim: SketchPrim | null;
+  polygon: number[][];
+  polygonClosed: boolean;
+  extraPolys: number[][][];
+  extraClosed: boolean[];
+};
+
 type CamState = { tx: number; ty: number; tz: number; yaw: number; pitch: number; dist: number };
 
 /** 草图图元：矩形 / 圆形 / 空心方管 / 正六角形（自由绘制时为 null，轮廓直接存 polygon） */
@@ -222,8 +248,18 @@ type SketchPrim =
   | { kind: "hex"; cx: number; cy: number; r: number }
   | { kind: "sprocket"; cx: number; cy: number; r: number; teeth: number; chamfer: number };
 
+/** 草图撤销快照：一步改动（落笔/画图元/移动/删除/改尺寸）前的完整草图内容 */
+type SketchUndoSnap = {
+  prim: SketchPrim | null;
+  polygon: THREE.Vector2[];
+  polygonClosed: boolean;
+  extraPolys: THREE.Vector2[][];
+  extraClosed: boolean[];
+  sketchLocked: boolean;
+};
+
 /** 草图工具：自由绘制 / 矩形 / 圆形 / 空心方管 / 六角形 / 链轮 / 移动（选中几何平移） */
-export type Feudal3dTool = "free" | "rect" | "circle" | "tube" | "hex" | "sprocket" | "move";
+export type Feudal3dTool = "free" | "polyline" | "rect" | "circle" | "tube" | "hex" | "sprocket" | "move";
 
 /** 一个实体的包围框尺寸（毫米，X × Y × Z，圆整到 0.1） */
 export type Feudal3dSolidSize = { name: string; size: [number, number, number]; index: number };
@@ -402,6 +438,30 @@ const hexAf = (r: number) => r * Math.sqrt(3);
 const hexRFromAf = (af: number) => af / Math.sqrt(3);
 
 /** 图元 → 外轮廓点（草图平面坐标；方管返回外框） */
+/** 折线链是否近似圆（并入轮廓的圆）：是则返回拟合的圆心/半径，否则 null */
+function chainCircleFit(pts: THREE.Vector2[]): { cx: number; cy: number; r: number } | null {
+  if (pts.length < 8) return null;
+  let sx = 0;
+  let sy = 0;
+  for (const p of pts) {
+    sx += p.x;
+    sy += p.y;
+  }
+  const cx = sx / pts.length;
+  const cy = sy / pts.length;
+  let sum = 0;
+  const ds: number[] = [];
+  for (const p of pts) {
+    const d = Math.hypot(p.x - cx, p.y - cy);
+    ds.push(d);
+    sum += d;
+  }
+  const r = sum / pts.length;
+  if (r < 1e-6) return null;
+  for (const d of ds) if (Math.abs(d - r) / r > 0.02) return null;
+  return { cx, cy, r };
+}
+
 function primPoints(p: SketchPrim): THREE.Vector2[] {
   if (p.kind === "rect") return rectContour(p.cx, p.cy, p.w, p.h);
   if (p.kind === "tube") return rectContour(p.cx, p.cy, p.w, p.h);
@@ -626,6 +686,9 @@ const STROKE_SPACING = 1.6; // 手绘采样最小间距（世界单位）
 const RDP_EPSILON = 0.9; // 折线简化容差（世界单位）
 const STROKE_JOIN_DIST = 14; // 一笔起点接近多边形末点时视为续画
 const SNAP_CLOSE_DIST = 8; // 点/收笔接近轮廓起点时自动闭合
+const SKETCH_AUTOSAVE_KEY = "feudal3d.sketch.autosave.v1"; // 刷新页面后恢复未完成草图
+/** 手柄十字键 ←/→ 循环切换的绘制工具序列 */
+const DRAW_TOOLS: Feudal3dTool[] = ["free", "polyline", "rect", "circle", "tube", "hex", "sprocket"];
 const MIN_AREA = 2; // 最小轮廓面积（世界单位²）
 const DEPTH_MIN = 0.5;
 const DEPTH_MAX = 2000;
@@ -697,17 +760,6 @@ export class Feudal3dEngine {
   private nativeTarget:number|null=null;
   private nativeEditing:string|null=null;
   private nativeInnerLoops:number[][][]=[];
-  editNativeSelectedFeature(){
-    const selected=this.selected,i=selected?.solid.mesh.userData.bodyIndex;if(!selected||typeof i!=="number")return;
-    const b=this.nativeBodies[i],tri=selected.solid.faceTris.get(selected.faceId)?.[0];
-    if(tri===undefined)return;const p=selected.solid.mesh.geometry.getAttribute("position"),point=new THREE.Vector3();for(let k=0;k<3;k++)point.add(new THREE.Vector3().fromBufferAttribute(p,tri*3+k));point.multiplyScalar(1/3);
-    for(const op of [...(b.operations??[])].reverse()){
-      if(!op.profile)continue;const g=bodyGeometry({type:"extrusion",name:op.name,origin:op.origin,axis:op.axis,x:op.profile.x,y:op.profile.y,loops:op.profile.loops,depth:op.depth}),v=g.getAttribute("position"),idx=g.index;let matches=false;const t=new THREE.Triangle(),closest=new THREE.Vector3();
-      for(let j=0;j<(idx?.count??v.count);j+=3){t.a.fromBufferAttribute(v,idx?idx.getX(j):j);t.b.fromBufferAttribute(v,idx?idx.getX(j+1):j+1);t.c.fromBufferAttribute(v,idx?idx.getX(j+2):j+2);t.closestPointToPoint(point,closest);if(closest.distanceTo(point)<.02){matches=true;break;}}g.dispose();if(matches){this.editNativeFeature(i,op.id);return;}
-    }
-    this.editNativeFeature(i);
-  }
-
   editNativeFeature(index:number,id?:string){
     const b=this.nativeBodies[index],op=b?.operations?.find(o=>o.id===id);
     if(b?.type==="sprocket"&&!op){
@@ -883,12 +935,16 @@ export class Feudal3dEngine {
 
   private mode: Feudal3dMode = "select";
   private sketch: SketchPlane | null = null;
+  /** 草图自动保存防抖定时器（刷新页面后可恢复未画的草图） */
+  private sketchSaveTimer: number | null = null;
   private polygon: THREE.Vector2[] = [];
   /** 删除线条后拆出的其余折线（与 polygon 一起显示） */
   private extraPolys: THREE.Vector2[][] = [];
   /** 镜像/阵列写入的封闭标记（创建草图时也画出闭合边） */
   private polygonClosed = false;
   private extraClosed: boolean[] = [];
+  /** 草图撤销栈：每步改动前快照，Ctrl+Z 回退一步；离开草图/载入文档时清空 */
+  private sketchUndoStack: SketchUndoSnap[] = [];
   private tool: Feudal3dTool = "free";
   private prim: SketchPrim | null = null;
   /** 矩形/圆形拖拽中：记录起点（草图平面坐标） */
@@ -914,6 +970,8 @@ export class Feudal3dEngine {
   private boxDrag: { ax: number; ay: number; bx: number; by: number } | null = null;
   private boxOverlay: HTMLDivElement | null = null;
   private dimEditing = false;
+  /** 当前打开的尺寸编辑器的关闭函数（点下一个尺寸时先提交上一个） */
+  private dimEditDone: ((commit: boolean) => void) | null = null;
   private strokePts: THREE.Vector2[] = [];
   private stroking = false;
   private depth = 20;
@@ -924,7 +982,11 @@ export class Feudal3dEngine {
   private dimGroup = new THREE.Group();
   /** 尺寸标注文字的 HTML 覆盖层 */
   private labelLayer: HTMLDivElement;
-  private dimLabels: { el: HTMLDivElement; anchor: THREE.Vector3 }[] = [];
+  private dimLabels: { el: HTMLDivElement; anchor: THREE.Vector3; id: string }[] = [];
+  /** 草图选中线条后的浮动「删除」按钮（跟随选中处，等价 Delete 键） */
+  private sketchDeleteBtn: HTMLButtonElement;
+  /** 删除按钮锚点：选中外接框（每帧投影取屏幕最上沿，避开圆心手柄与标注） */
+  private sketchDeleteBox: THREE.Box3 | null = null;
   /** 标注所在平面框架：草图模式用当前草图面，特征编辑用特征顶面（dimWorld 优先取它） */
   private dimFrame: SketchPlane | null = null;
   /** 当前是否显示了尺寸标注（决定 HTML 覆盖层显隐） */
@@ -987,6 +1049,8 @@ export class Feudal3dEngine {
   private savedSolidDepth = 20;
 
   private sketchLine: THREE.LineSegments;
+  /** 选中实体的中心手柄渲染点 */
+  private centerHandlePts!: THREE.Points;
   private sketchInnerLine: THREE.Line;
   private sketchSelLine: THREE.LineSegments;
   private sketchVertexPts: THREE.Points;
@@ -1014,6 +1078,16 @@ export class Feudal3dEngine {
   private moveMode = false;
   private partDrag: { solid: Solid; plane: THREE.Plane; start: THREE.Vector3; origin: THREE.Vector3; delta: THREE.Vector3 } | null = null;
   private pendingTap: { x: number; y: number } | null = null;
+  /** 图形工具按下点落在已有线上时先记下起点，拖动超过阈值才开画（点按仍是选中） */
+  private pendingPrimTap: THREE.Vector2 | null = null;
+  /** 主轮廓被选中（Ctrl+点选加入多选） */
+  private selPoly = false;
+  /** 被选中的附加轮廓下标（Ctrl+点选加入多选） */
+  private selExtras: number[] = [];
+  /** 选中实体中心的拖动手柄（草图局部坐标，updateDims 重建） */
+  private centerHandles: { sel: "prim" | "poly" | number; x: number; y: number }[] = [];
+  /** 拖动中心手柄平移实体时的拖拽态 */
+  private centerDrag: { sel: "prim" | "poly" | number } | null = null;
   private pinch: { fingerDist: number; midX: number; midY: number } | null = null;
   private pickClick: { x: number; y: number; timer: number } | null = null;
   /** 草图里是否选中了圆/矩形等图元；未选中时点空白退出草图 */
@@ -1064,6 +1138,14 @@ export class Feudal3dEngine {
     this.sketchLine.renderOrder = 20;
     this.sketchLine.visible = false;
     this.scene.add(this.sketchLine);
+    // 选中实体的中心手柄（屏幕等大小圆点，可拖动平移实体）
+    this.centerHandlePts = new THREE.Points(
+      new THREE.BufferGeometry(),
+      new THREE.PointsMaterial({ color: "#f59e0b", size: 11, sizeAttenuation: false, depthTest: false }),
+    );
+    this.centerHandlePts.renderOrder = 21;
+    this.centerHandlePts.visible = false;
+    this.scene.add(this.centerHandlePts);
     this.sketchSelLine = new THREE.LineSegments(
       new THREE.BufferGeometry(),
       new THREE.LineBasicMaterial({ color: COLOR_SELECTED, depthTest: false, transparent: true }),
@@ -1074,7 +1156,8 @@ export class Feudal3dEngine {
     this.sketchVertexPts = new THREE.Points(
       new THREE.BufferGeometry(),
       new THREE.PointsMaterial({
-        color: COLOR_SKETCH,
+        color: "#ffffff",
+        vertexColors: true,
         size: 6,
         sizeAttenuation: false,
         depthTest: false,
@@ -1173,6 +1256,31 @@ export class Feudal3dEngine {
     bs.background = "rgba(37,99,235,0.12)";
     bs.pointerEvents = "none";
     this.labelLayer.appendChild(this.boxOverlay);
+    // 草图选中线条后浮动在选中处上方的「删除」按钮（点线即出现，等价 Delete 键）
+    this.sketchDeleteBtn = document.createElement("button");
+    this.sketchDeleteBtn.type = "button";
+    this.sketchDeleteBtn.textContent = "删除";
+    this.sketchDeleteBtn.title = "删除所选线条（Delete）";
+    const db = this.sketchDeleteBtn.style;
+    db.position = "absolute";
+    db.display = "none";
+    db.padding = "3px 12px";
+    db.fontSize = "12px";
+    db.lineHeight = "16px";
+    db.color = "#fff";
+    db.background = "#ef4444";
+    db.border = "1px solid #dc2626";
+    db.borderRadius = "999px";
+    db.cursor = "pointer";
+    db.boxShadow = "0 2px 6px rgba(0,0,0,0.25)";
+    db.transform = "translate(-50%, calc(-100% - 12px))";
+    db.pointerEvents = "auto";
+    db.touchAction = "none";
+    this.sketchDeleteBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.deleteSelectedSketchLines();
+    });
+    this.labelLayer.appendChild(this.sketchDeleteBtn);
 
     // 上视基准面：半透明方块 + 边框 + 角标文字，点选后可直接作为草图面
     ORIGIN_PLANES.forEach((def, idx) => {
@@ -1259,6 +1367,8 @@ export class Feudal3dEngine {
     this.renderer.setAnimationLoop(this.loop);
     // 调试句柄：控制台/测试里可 window.__feudal3d.renderOnce() 手动渲染一帧
     (window as unknown as Record<string, unknown>).__feudal3d = this;
+    // 刷新后恢复上次未完成的草图（等一拍让宿主先完成布局）
+    window.setTimeout(() => this.restoreSketchAutosave(), 0);
     this.emit();
   }
 
@@ -1372,6 +1482,7 @@ export class Feudal3dEngine {
     if (this.mode !== "select") return;
     if (this.moveMode) this.setMoveMode(false);
     this.clearFeatureSelection();
+    this.clearSketchUndo();
     this.nativeTarget=this.nativeGroup?this.selected?.solid.mesh.userData.bodyIndex??null:null;this.nativeEditing=null;this.nativeInnerLoops=[];
     let plane: SketchPlane | null = null;
     if (this.selected) {
@@ -1471,6 +1582,7 @@ export class Feudal3dEngine {
     );
     this.canvas.style.cursor = "crosshair";
     this.sketchEntitySel = false;
+    this.clearMultiSelection();
     this.updateDims();
     this.updateSketchObjects();
     this.emit();
@@ -1503,7 +1615,7 @@ export class Feudal3dEngine {
     );
     this.updateDims();
     this.updateSketchObjects();
-    this.msg("修改草图：框选顶点后拖动平移，或在底栏按 X/Y 平移；点空白退出");
+    this.msg("修改草图：框选顶点后拖动平移，或在底栏按 X/Y 平移；点左上角「退出草图」退出");
     this.emit();
   }
 
@@ -1677,7 +1789,7 @@ export class Feudal3dEngine {
     this.canvas.style.cursor = "default";
     this.updateDims();
     this.updateSketchObjects();
-    this.msg(this.workspace === "sheet" ? "草图已固定在 2D，点「基体法兰」继续" : "草图已固定在 2D，点「拉伸」继续");
+    this.msg(this.workspace === "sheet" ? "草图已固定在 2D，点「基体法兰」或按 E 继续" : "草图已固定在 2D，点「拉伸」或按 E 继续");
     this.emit();
   }
 
@@ -1711,9 +1823,139 @@ export class Feudal3dEngine {
     this.emit();
   }
 
+  /** 草图内容变化后防抖保存到 localStorage（刷新页面可恢复）；不在草图态或没内容时清掉存档 */
+  private scheduleSketchAutosave() {
+    if (this.sketchSaveTimer !== null) window.clearTimeout(this.sketchSaveTimer);
+    this.sketchSaveTimer = window.setTimeout(() => {
+      this.sketchSaveTimer = null;
+      this.sketchAutosaveNow();
+    }, 400);
+  }
+
+  /** 当前草图会话快照；不在草图态或没画任何东西时返回 null（调用方据此清存档） */
+  private sketchSessionNow(): SketchSession | null {
+    if (this.mode !== "sketch" || !this.sketch) return null;
+    if (!this.prim && !this.polygon.length && !this.extraPolys.some((p) => p.length > 0)) return null;
+    const r3 = (p: THREE.Vector2): number[] => [Math.round(p.x * 1000) / 1000, Math.round(p.y * 1000) / 1000];
+    return {
+      v: 1,
+      at: Date.now(),
+      plane: {
+        origin: this.sketch.origin.toArray(),
+        xAxis: this.sketch.xAxis.toArray(),
+        yAxis: this.sketch.yAxis.toArray(),
+        normal: this.sketch.normal.toArray(),
+      },
+      onOrigin: this.sketchOnOrigin,
+      hostName: this.sketchHostName,
+      faceRect: this.sketchFaceRect,
+      nativeTarget: this.nativeTarget,
+      tool: this.tool,
+      sketchLocked: this.sketchLocked,
+      prim: this.prim,
+      polygon: this.polygon.map(r3),
+      polygonClosed: this.polygonClosed,
+      extraPolys: this.extraPolys.map((poly) => poly.map(r3)),
+      extraClosed: [...this.extraClosed],
+    };
+  }
+
+  private sketchAutosaveNow() {
+    try {
+      const session = this.sketchSessionNow();
+      if (!session) {
+        window.localStorage.removeItem(SKETCH_AUTOSAVE_KEY);
+        return;
+      }
+      window.localStorage.setItem(SKETCH_AUTOSAVE_KEY, JSON.stringify(session));
+    } catch {
+      /* 存储不可用（隐私模式/超配额）就跳过 */
+    }
+  }
+
+  /** 把快照应用回引擎：重建草图平面、轮廓与图元，回到草图模式并对正草图面 */
+  private applySketchSession(d: SketchSession) {
+    const origin = new THREE.Vector3().fromArray(d.plane.origin);
+    const xAxis = new THREE.Vector3().fromArray(d.plane.xAxis);
+    const yAxis = new THREE.Vector3().fromArray(d.plane.yAxis);
+    const normal = new THREE.Vector3().fromArray(d.plane.normal);
+    this.sketch = {
+      origin,
+      xAxis,
+      yAxis,
+      normal,
+      plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin),
+    };
+    this.sketchOnOrigin = d.onOrigin;
+    this.sketchHostName = d.hostName || "上次草图";
+    if (d.faceRect) {
+      this.sketchFaceRect = d.faceRect;
+      const min = new THREE.Vector3(Infinity, Infinity, Infinity);
+      const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      for (const [u, v] of [
+        [d.faceRect.minU, d.faceRect.minV],
+        [d.faceRect.maxU, d.faceRect.minV],
+        [d.faceRect.maxU, d.faceRect.maxV],
+        [d.faceRect.minU, d.faceRect.maxV],
+      ] as [number, number][]) {
+        const w = origin.clone().addScaledVector(xAxis, u).addScaledVector(yAxis, v);
+        min.min(w);
+        max.max(w);
+      }
+      this.sketchFaceBBox = { min, max };
+    } else {
+      this.sketchFaceRect = null;
+      this.sketchFaceBBox = null;
+    }
+    this.nativeTarget = d.nativeTarget;
+    this.prim = d.prim;
+    this.polygon = (d.polygon ?? []).map((p) => new THREE.Vector2(p[0], p[1]));
+    this.polygonClosed = d.polygonClosed;
+    this.extraPolys = (d.extraPolys ?? []).map((poly) => poly.map((p) => new THREE.Vector2(p[0], p[1])));
+    this.extraClosed = [...(d.extraClosed ?? [])];
+    this.sketchIntent = "create";
+    this.editingFeatureId = null;
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.clearMultiSelection();
+    this.sketchLocked = d.sketchLocked;
+    this.tool = d.tool ?? "free";
+    this.mode = "sketch";
+    this.preSketchCam = { ...this.cam };
+    this.cam = {
+      tx: origin.x,
+      ty: origin.y,
+      tz: origin.z,
+      yaw: Math.atan2(normal.x, normal.z),
+      pitch: THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(normal.y, -1, 1)), -1.5, 1.5),
+      dist: THREE.MathUtils.clamp(this.cam.dist, 80, 420),
+    };
+    this.applyCam();
+    this.canvas.style.cursor = "crosshair";
+    this.updateDims();
+    this.updateSketchObjects();
+    this.msg("已恢复上次未完成的草图；可继续画或点「拉伸」，不要了就退出草图");
+    this.emit();
+  }
+
+  /** 页面加载时恢复上次未完成的草图：识别到存档就直接回到草图模式 */
+  private restoreSketchAutosave() {
+    try {
+      if (this.mode !== "select" || this.sketch || this.selected) return;
+      const raw = window.localStorage.getItem(SKETCH_AUTOSAVE_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw) as SketchSession;
+      if (d?.v !== 1 || !d.plane) return;
+      this.applySketchSession(d);
+    } catch {
+      /* 存档损坏就忽略 */
+    }
+  }
+
   /** 退出草图（保留面的选中状态） */
   cancelSketch() {
     if (this.mode !== "sketch") return;
+    this.clearSketchUndo();
     this.polygon = [];
     this.extraPolys = [];
     this.prim = null;
@@ -1723,6 +1965,7 @@ export class Feudal3dEngine {
     this.sketch = null;
     this.sketchFaceRect = null;
     this.sketchIntent = "";
+    window.localStorage.removeItem(SKETCH_AUTOSAVE_KEY);
     this.sketchLocked = false;
     this.editingFeatureId = null;
     this.selectedSketchPts = [];
@@ -1731,6 +1974,7 @@ export class Feudal3dEngine {
     this.mode = "select";
     this.canvas.style.cursor = "default";
     this.sketchEntitySel = false;
+    this.clearMultiSelection();
     if (this.preSketchCam) this.animateCamTo(this.preSketchCam, 320);
     this.updateDims();
     this.updateSketchObjects();
@@ -1764,6 +2008,7 @@ export class Feudal3dEngine {
   /** 清空草图重新画 */
   clearSketch() {
     if (this.mode !== "sketch") return;
+    this.clearSketchUndo();
     this.polygon = [];
     this.extraPolys = [];
     this.extraClosed = [];
@@ -1776,25 +2021,104 @@ export class Feudal3dEngine {
     this.selectedSketchPts = [];
     this.selectedSketchSegs = [];
     this.sketchEntitySel = false;
+    this.clearMultiSelection();
     this.updateDims();
     this.updateSketchObjects();
     this.emit();
   }
 
+  /** 捕获当前草图内容（撤销快照 / 等值比较用） */
+  private sketchUndoCapture(): SketchUndoSnap {
+    return {
+      prim: this.prim ? { ...this.prim } : null,
+      polygon: this.polygon.map((q) => q.clone()),
+      polygonClosed: this.polygonClosed,
+      extraPolys: this.extraPolys.map((poly) => poly.map((q) => q.clone())),
+      extraClosed: [...this.extraClosed],
+      sketchLocked: this.sketchLocked,
+    };
+  }
+
+  /** 把改动前的草图状态压入撤销栈（必须在改动发生前调用），栈深上限 80 */
+  private pushSketchUndo() {
+    if (this.mode !== "sketch") return;
+    this.sketchUndoStack.push(this.sketchUndoCapture());
+    if (this.sketchUndoStack.length > 80) this.sketchUndoStack.shift();
+  }
+
+  private sketchUndoEquals(a: SketchUndoSnap, b: SketchUndoSnap): boolean {
+    if (a.sketchLocked !== b.sketchLocked) return false;
+    if ((a.prim == null) !== (b.prim == null)) return false;
+    if (a.prim && b.prim && JSON.stringify(a.prim) !== JSON.stringify(b.prim)) return false;
+    if (!this.sketchPolyEquals(a.polygon, b.polygon)) return false;
+    if (a.extraPolys.length !== b.extraPolys.length || a.extraClosed.length !== b.extraClosed.length) return false;
+    for (let i = 0; i < a.extraPolys.length; i++) {
+      if (a.extraClosed[i] !== b.extraClosed[i]) return false;
+      if (!this.sketchPolyEquals(a.extraPolys[i], b.extraPolys[i])) return false;
+    }
+    return true;
+  }
+
+  private sketchPolyEquals(x: THREE.Vector2[], y: THREE.Vector2[]): boolean {
+    if (x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) {
+      if (Math.abs(x[i].x - y[i].x) > 1e-6 || Math.abs(x[i].y - y[i].y) > 1e-6) return false;
+    }
+    return true;
+  }
+
+  /** Ctrl+Z：回退一步草图操作（撤销栈里的无变化空快照自动跳过） */
+  undoSketchStep() {
+    if (this.mode !== "sketch") return;
+    let undone = false;
+    for (let i = 0; i < 12; i++) {
+      const snap = this.sketchUndoStack.pop();
+      if (!snap) break;
+      const before = this.sketchUndoCapture();
+      this.prim = snap.prim;
+      this.polygon = snap.polygon;
+      this.polygonClosed = snap.polygonClosed;
+      this.extraPolys = snap.extraPolys;
+      this.extraClosed = snap.extraClosed;
+      this.sketchLocked = snap.sketchLocked;
+      if (!this.sketchUndoEquals(before, snap)) {
+        undone = true;
+        break;
+      }
+    }
+    if (!undone) {
+      this.msg("草图没有可撤销的操作");
+      return;
+    }
+    this.primDrag = null;
+    this.moveDrag = null;
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.sketchEntitySel = false;
+    this.updateDims();
+    this.updateSketchObjects();
+    this.refreshSketchHighlight();
+    this.msg("已撤销一步草图");
+    this.emit();
+  }
+
+  private clearSketchUndo() {
+    this.sketchUndoStack = [];
+  }
+
   /** 删除草图内当前选中的线条（矩形/圆/方管整图删除；自由折线按段删除） */
   deleteSelectedSketchLines() {
     if (this.mode !== "sketch") return;
-    const segs = this.selectedSketchSegs.length ? this.selectedSketchSegs : this.inferredSegsFromPts();
-    if (this.prim) {
-      if (!this.sketchEntitySel && !segs.length) {
-        this.msg("请先点选要删除的线条");
-        return;
-      }
+    this.pushSketchUndo();
+    // 当前图元自身被选中：整图删除（含内孔）。
+    // 注意：图元存在但选中的是 stash 进轮廓的其它图形时，必须继续往下删那段轮廓（否则"画了第二个图形后删不掉第一个"）
+    if (this.prim && this.sketchEntitySel) {
       this.prim = null;
       this.primDrag = null;
       this.selectedSketchPts = [];
       this.selectedSketchSegs = [];
       this.sketchEntitySel = false;
+      this.clearMultiSelection();
       this.updateDims();
       this.updateSketchObjects();
       this.msg("已删除所选线条");
@@ -1802,21 +2126,26 @@ export class Feudal3dEngine {
       return;
     }
     const chains = this.sketchPolys();
+    // 选中整条轮廓（点选或 Ctrl 多选）：删除对应轮廓
+    if (this.selPoly || this.selExtras.length) {
+      if (this.selPoly) this.polygon = [];
+      for (const i of [...this.selExtras].sort((a, b) => b - a)) {
+        this.extraPolys.splice(i, 1);
+        this.extraClosed.splice(i, 1);
+      }
+      this.selPoly = false;
+      this.selExtras = [];
+      this.centerHandles = [];
+      this.updateDims();
+      this.updateSketchObjects();
+      this.msg("已删除所选图形");
+      this.emit();
+      return;
+    }
+    const segs = this.selectedSketchSegs.length ? this.selectedSketchSegs : this.inferredSegsFromPts();
     if (!segs.length) {
       if (this.selectedSketchPts.length) {
         this.msg("请点选线条后再删除（框选一条线的两端也可）");
-        return;
-      }
-      if (this.sketchEntitySel && chains.some((c) => c.length >= 2)) {
-        this.polygon = [];
-        this.extraPolys = [];
-        this.selectedSketchPts = [];
-        this.selectedSketchSegs = [];
-        this.sketchEntitySel = false;
-        this.updateDims();
-        this.updateSketchObjects();
-        this.msg("已删除所选线条");
-        this.emit();
         return;
       }
       this.msg("请先点选要删除的线条");
@@ -1843,6 +2172,7 @@ export class Feudal3dEngine {
     this.selectedSketchPts = [];
     this.selectedSketchSegs = [];
     this.sketchEntitySel = false;
+    this.clearMultiSelection();
     this.updateDims();
     this.updateSketchObjects();
     this.msg(this.polygon.length || this.extraPolys.length ? "已删除所选线条" : "已删除所选线条，草图为空");
@@ -1962,6 +2292,7 @@ export class Feudal3dEngine {
 
   confirmBaseFlange() {
     if (this.mode !== "baseFlange" || !this.sketch) return;
+    this.clearSketchUndo();
     const c = this.contour;
     if (c.length < 3) return;
     const extraFlangeLoops = this.sketchExtrudeLoops().length > 1 && this.prim?.kind !== "tube";
@@ -2009,6 +2340,7 @@ export class Feudal3dEngine {
     this.prim = null;
     this.sketch = null;
     this.sketchFaceRect = null;
+    window.localStorage.removeItem(SKETCH_AUTOSAVE_KEY);
     this.mode = "select";
     this.preSketchCam = null;
     const sel = this.selected;
@@ -2131,10 +2463,93 @@ export class Feudal3dEngine {
             flanges: part.flanges.map((f) => ({ ...f })),
           }
         : null,
+      solid: this.exportSolidDoc(),
     };
   }
 
+  /** solid 工作区特征树序列化；钣金态 / native 零件编辑态返回 null（各自另有存储） */
+  private exportSolidDoc(): Feudal3dSolidDoc | null {
+    if (this.workspace !== "solid" || this.nativeGroup) return null;
+    const filletList = (fs: FilletSpec[]): { cornerIndex: number; radius: number }[] =>
+      fs.map((f) => ({ cornerIndex: f.cornerIndex, radius: f.radius }));
+    const vec2List = (pts: THREE.Vector2[] | null | undefined): [number, number][] | null =>
+      pts && pts.length ? pts.map((p) => [p.x, p.y]) : null;
+    const prismDoc = (p: Prism | undefined) =>
+      p
+        ? {
+            origin: [p.origin.x, p.origin.y, p.origin.z] as [number, number, number],
+            xAxis: [p.xAxis.x, p.xAxis.y, p.xAxis.z] as [number, number, number],
+            yAxis: [p.yAxis.x, p.yAxis.y, p.yAxis.z] as [number, number, number],
+            zAxis: [p.zAxis.x, p.zAxis.y, p.zAxis.z] as [number, number, number],
+            depth: p.depth,
+          }
+        : null;
+    const features: Feudal3dSolidFeatureDoc[] = [];
+    for (const f of this.features) {
+      if (f.sheetFeature || f.sheetFlange) continue;
+      if (f.type === "fillet") {
+        if (f.hostId === undefined || f.cornerIndex === undefined) continue;
+        features.push({
+          type: "fillet",
+          id: f.id,
+          name: f.name,
+          hostId: f.hostId,
+          cornerIndex: f.cornerIndex,
+          radius: f.radius ?? 0,
+        });
+        continue;
+      }
+      const prism = prismDoc(f.prism);
+      if (!prism) continue;
+      const fillets = filletList(f.fillets ?? []);
+      if (f.type === "box") {
+        features.push({
+          type: "box",
+          id: f.id,
+          name: f.name,
+          size: f.size ? [f.size.x, f.size.y, f.size.z] : [0, 0, 0],
+          prism,
+          contourBase: vec2List(f.contourBase) ?? [],
+          fillets,
+        });
+      } else if (f.type === "extrude") {
+        features.push({
+          type: "extrude",
+          id: f.id,
+          name: f.name,
+          depth: f.depth ?? 0,
+          dir: f.dir ?? 1,
+          prism,
+          contourBase: vec2List(f.contourBase) ?? [],
+          contourInner: vec2List(f.contourInner),
+          sketchLoops: f.sketchLoops?.length ? f.sketchLoops.map((l) => vec2List(l) ?? []) : null,
+          ...(f.wall !== undefined ? { wall: f.wall } : {}),
+          sketchOn: f.sketchOn
+            ? {
+                hostName: f.sketchOn.hostName,
+                plane: {
+                  origin: [f.sketchOn.plane.origin.x, f.sketchOn.plane.origin.y, f.sketchOn.plane.origin.z] as [number, number, number],
+                  xAxis: [f.sketchOn.plane.xAxis.x, f.sketchOn.plane.xAxis.y, f.sketchOn.plane.xAxis.z] as [number, number, number],
+                  yAxis: [f.sketchOn.plane.yAxis.x, f.sketchOn.plane.yAxis.y, f.sketchOn.plane.yAxis.z] as [number, number, number],
+                  normal: [f.sketchOn.plane.normal.x, f.sketchOn.plane.normal.y, f.sketchOn.plane.normal.z] as [number, number, number],
+                },
+                faceBBox: {
+                  min: [f.sketchOn.faceBBox.min.x, f.sketchOn.faceBBox.min.y, f.sketchOn.faceBBox.min.z] as [number, number, number],
+                  max: [f.sketchOn.faceBBox.max.x, f.sketchOn.faceBBox.max.y, f.sketchOn.faceBBox.max.z] as [number, number, number],
+                },
+              }
+            : null,
+          sketchPrim: f.sketchPrim ? { ...f.sketchPrim } : null,
+          sketchPolygon: vec2List(f.sketchPolygon),
+          fillets,
+        });
+      }
+    }
+    return { extrudeCount: this.extrudeCount, features };
+  }
+
   applyDocument(doc: Feudal3dDocument, note = "已载入上次模型") {
+    this.clearSketchUndo();
     if (doc.workspace === "sheet") {
       if (this.workspace !== "sheet") this.setWorkspace("sheet");
       else this.resetAll();
@@ -2156,8 +2571,123 @@ export class Feudal3dEngine {
       this.fitView();
       this.msg(note);
       appendFeudal3dLog("ok", note, `法兰 ${src.flanges.length} 条 · 板厚 ${r1(src.thickness)} mm`);
+    } else if (this.workspace === "solid" && doc.solid?.features.length) {
+      this.installSolidDoc(doc.solid);
+      this.fitView();
+      this.msg(note);
+      appendFeudal3dLog("ok", note, `特征 ${doc.solid.features.length} 条`);
     }
     this.emit();
+  }
+
+  /** 按 solid 文档重建特征树（自动缓存恢复）：清空后按序重放几何与圆角 */
+  private installSolidDoc(doc: Feudal3dSolidDoc) {
+    if (this.nativeGroup) return;
+    this.backToSelectHard();
+    while (this.solids.length > 0) {
+      const last = this.solids.pop()!;
+      this.disposeSolid(last);
+      this.scene.remove(last.mesh);
+    }
+    this.features = [];
+    this.extrudeCount = 0;
+    this.filletCount = 0;
+    this.selected = null;
+    this.hover = null;
+    for (const fd of doc.features) {
+      if (fd.type === "fillet") {
+        const host = this.features.find((f) => f.id === fd.hostId);
+        if (!host || fd.cornerIndex < 0) continue;
+        const spec = this.filletSpecForPick(host, fd.cornerIndex, fd.radius);
+        if ("error" in spec) continue;
+        const prevFillets = (host.fillets ?? []).map((f) => ({ ...f }));
+        host.fillets = nextFilletsOf(host, spec.cornerIndex, spec.radius);
+        this.features.push({
+          id: fd.id,
+          name: fd.name,
+          type: "fillet",
+          solid: host.solid,
+          bbox: this.solidBBox(host.solid),
+          hostId: host.id,
+          cornerIndex: fd.cornerIndex,
+          radius: fd.radius,
+          prevFillets,
+        });
+        this.filletCount++;
+        continue;
+      }
+      const prism: Prism = {
+        origin: new THREE.Vector3(...fd.prism.origin),
+        xAxis: new THREE.Vector3(...fd.prism.xAxis),
+        yAxis: new THREE.Vector3(...fd.prism.yAxis),
+        zAxis: new THREE.Vector3(...fd.prism.zAxis),
+        depth: fd.prism.depth,
+      };
+      const contourBase = fd.contourBase.map(([x, y]) => new THREE.Vector2(x, y));
+      if (contourBase.length < 3) continue;
+      const rec: FeatureRecord =
+        fd.type === "box"
+          ? {
+              id: fd.id,
+              name: fd.name,
+              type: "box",
+              solid: null as unknown as Solid,
+              bbox: { min: new THREE.Vector3(), max: new THREE.Vector3() },
+              size: new THREE.Vector3(...fd.size),
+              prism,
+              contourBase,
+              fillets: fd.fillets.map((f) => ({ ...f })),
+            }
+          : {
+              id: fd.id,
+              name: fd.name,
+              type: "extrude",
+              solid: null as unknown as Solid,
+              bbox: { min: new THREE.Vector3(), max: new THREE.Vector3() },
+              prism,
+              contourBase,
+              contourInner: fd.contourInner?.length ? fd.contourInner.map(([x, y]) => new THREE.Vector2(x, y)) : null,
+              sketchLoops: fd.sketchLoops?.length ? fd.sketchLoops.map((l) => l.map(([x, y]) => new THREE.Vector2(x, y))) : null,
+              ...(fd.wall !== undefined ? { wall: fd.wall } : {}),
+              fillets: fd.fillets.map((f) => ({ ...f })),
+              sketchOn: fd.sketchOn
+                ? {
+                    hostName: fd.sketchOn.hostName,
+                    plane: {
+                      origin: new THREE.Vector3(...fd.sketchOn.plane.origin),
+                      xAxis: new THREE.Vector3(...fd.sketchOn.plane.xAxis),
+                      yAxis: new THREE.Vector3(...fd.sketchOn.plane.yAxis),
+                      normal: new THREE.Vector3(...fd.sketchOn.plane.normal),
+                      plane: new THREE.Plane().setFromNormalAndCoplanarPoint(
+                        new THREE.Vector3(...fd.sketchOn.plane.normal),
+                        new THREE.Vector3(...fd.sketchOn.plane.origin),
+                      ),
+                    },
+                    faceBBox: {
+                      min: new THREE.Vector3(...fd.sketchOn.faceBBox.min),
+                      max: new THREE.Vector3(...fd.sketchOn.faceBBox.max),
+                    },
+                  }
+                : undefined,
+              sketchPrim: fd.sketchPrim ? ({ ...fd.sketchPrim } as FeatureRecord["sketchPrim"]) : null,
+              sketchPolygon: fd.sketchPolygon?.length ? fd.sketchPolygon.map(([x, y]) => new THREE.Vector2(x, y)) : null,
+              depth: fd.depth,
+              dir: fd.dir,
+            };
+      const built = this.hostPrismGeometry(rec);
+      const geo = "geo" in built ? built.geo : extrudePrismGeometry(rec.contourBase!, rec.prism!);
+      const solid = this.addSolid(geo);
+      rec.solid = solid;
+      rec.bbox = this.solidBBox(solid);
+      this.features.push(rec);
+      if (fd.type === "extrude") this.extrudeCount++;
+    }
+    this.extrudeCount = Math.max(this.extrudeCount, doc.extrudeCount || 0);
+    this.nextFeatureId = Math.max(1, ...this.features.map((f) => f.id)) + 1;
+    this.selectedFeatureId = null;
+    this.refreshFeatureHighlight();
+    this.updateDims();
+    this.featureVersion++;
   }
 
   /** Agent/演示：矩形基体法兰 + 一条 90° 边线法兰 */
@@ -2424,6 +2954,7 @@ export class Feudal3dEngine {
     if (wall === this.tubeWall && this.prim?.kind !== "tube") return;
     this.tubeWall = wall;
     if (this.prim?.kind === "tube") {
+      this.pushSketchUndo();
       this.prim = { ...this.prim, wall };
       this.updateDims();
       this.updateSketchObjects();
@@ -2437,6 +2968,7 @@ export class Feudal3dEngine {
     if (teeth === this.sprocketTeeth && this.prim?.kind !== "sprocket") return;
     this.sprocketTeeth = teeth;
     if (this.prim?.kind === "sprocket") {
+      this.pushSketchUndo();
       this.prim = { ...this.prim, teeth };
       this.updateDims();
       this.updateSketchObjects();
@@ -2446,6 +2978,7 @@ export class Feudal3dEngine {
   }
   confirmExtrude() {
     if (this.mode !== "extrude" || !this.sketch) return;
+    this.clearSketchUndo();
     const c = this.contour;
     if (c.length < 3) return;
     const prim = this.prim;
@@ -2545,6 +3078,7 @@ export class Feudal3dEngine {
     this.prim = null;
     this.sketch = null;
     this.sketchFaceRect = null;
+    window.localStorage.removeItem(SKETCH_AUTOSAVE_KEY);
     this.mode = "select";
     this.preSketchCam = null;
     const sel = this.selected;
@@ -2599,6 +3133,7 @@ export class Feudal3dEngine {
   /** 撤销最近一次操作（圆角 → 恢复宿主几何；拉伸 → 删除实体） */
   undo() {
     if (this.mode !== "select") return;
+    this.clearSketchUndo();
     const last = this.features[this.features.length - 1];
     if (last && last.type === "edgeFlange" && this.sheetPart) {
       this.sheetPart.flanges = this.sheetPart.flanges.filter((x) => x.id !== last.id);
@@ -2663,6 +3198,7 @@ export class Feudal3dEngine {
   /** 重置模型：清掉全部实体与特征，重建初始基座 */
   resetAll() {
     this.backToSelectHard();
+    this.clearSketchUndo();
     while (this.solids.length > 0) {
       const last = this.solids.pop()!;
       this.disposeSolid(last);
@@ -4376,8 +4912,33 @@ export class Feudal3dEngine {
   }
 
   /** 切换草图工具：保留已完成图形，仅取消进行中的拖拽/笔画；进「移动」时保留图元以便改尺寸/拖动 */
+  /** 手柄十字键 ←/→：在绘制工具序列里循环切换（仅草图模式调用） */
+  private cycleDrawTool(dir: number) {
+    const list = DRAW_TOOLS;
+    const cur = list.indexOf(this.tool);
+    const next = list[(((cur < 0 ? 0 : cur) + dir) % list.length + list.length) % list.length];
+    this.setTool(next);
+  }
+
+  /** 上一次使用的绘制工具（选中模式切回绘画时恢复） */
+  private lastDrawTool: Feudal3dTool = "free";
+
+  /** 草图「绘画 / 选中」模式切换：选中模式即移动工具（点线选图形、拖手柄/顶点移动、框选） */
+  toggleSketchPick() {
+    if (this.mode !== "sketch" && this.sketchIntent !== "edit") return;
+    if (this.tool === "move") {
+      this.setTool(this.lastDrawTool ?? "free");
+      this.msg("绘画模式：拖动画图形，自动识别圆/矩形；点线选中改尺寸");
+    } else {
+      this.lastDrawTool = this.tool;
+      this.setTool("move");
+      this.msg("选中模式：点线选图形（Ctrl 加选），拖中心手柄移动（近原点吸附），框选/拖顶点细调；再按 S 回绘画");
+    }
+  }
+
   setTool(tool: Feudal3dTool) {
     if (tool === this.tool) return;
+    if (tool !== "move") this.lastDrawTool = tool;
     this.tool = tool;
     this.primDrag = null;
     this.strokePts = [];
@@ -4391,6 +4952,7 @@ export class Feudal3dEngine {
     } else {
       this.stashPrimIntoPolys();
       this.sketchEntitySel = false;
+      this.clearMultiSelection();
       this.selectedSketchPts = [];
       this.selectedSketchSegs = [];
       this.clearMoveSnap(false);
@@ -4411,7 +4973,9 @@ export class Feudal3dEngine {
                 ? "链轮：按住从中心拖出齿顶圆半径，齿数在底栏设置；拉伸后齿顶自带两侧倒角，不再是方棱柱"
                 : tool === "move"
                   ? "移动：先点参考点，再拖到目标；原点(0,0)始终可吸附，靠近其它顶点也会吸附。手柄：准星+A 选点/确认"
-                  : "自由绘制：拖动一笔画出轮廓，或点按逐个添加角点",
+                  : tool === "polyline"
+                    ? "多段线：拖动一笔画任意形状，或点按逐个加角点；不做圆/矩形识别"
+                    : "自由绘制：拖动一笔画出轮廓，自动识别圆/矩形；要画任意形状请选「多段线」",
     );
     this.emit();
   }
@@ -4423,34 +4987,50 @@ export class Feudal3dEngine {
       : prim.w >= 2 && prim.h >= 2;
   }
 
-  /** 画完一个形状后退出该绘制工具，进入移动（需再点绘制工具才会继续放同形） */
-  private exitShapeDrawTool() {
-    if (this.tool !== "move") {
-      this.tool = "move";
-      this.primDrag = null;
-      this.strokePts = [];
-      this.stroking = false;
-      this.pendingTap = null;
-      this.canvas.style.cursor = "default";
-      this.clearMoveSnap(false);
-    }
-    this.sketchEntitySel = !!(this.prim || this.polygon.length || this.extraPolys.some((p) => p.length > 0));
+  /** 形状/轮廓固定到 2D 后的收尾：留在当前绘制工具可连续画下一个；取消选中让尺寸收起 */
+  private settleDrawState() {
+    this.primDrag = null;
+    this.strokePts = [];
+    this.stroking = false;
+    this.pendingTap = null;
+    this.pendingPrimTap = null;
+    this.sketchEntitySel = false;
+    this.clearMultiSelection();
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.canvas.style.cursor = "crosshair";
+    this.updateDims();
     this.emit();
   }
 
-  /** 点击尺寸标注进入编辑（label 内替换为输入框，回车/失焦提交） */
-  private beginDimEdit(id: string, el: HTMLDivElement) {
-    if (this.primDrag || this.dimEditing) return;
+  /** 点击尺寸标注进入编辑（label 内替换为输入框，回车/失焦提交）；已有编辑器先提交再开新的 */
+  private beginDimEdit(id: string, el?: HTMLDivElement) {
+    if (this.primDrag) return;
+    if (this.dimEditing) {
+      // 直接点下一个尺寸：按失焦提交关掉当前编辑器（会整体重建标签）
+      this.dimEditDone?.(true);
+      if (this.dimEditing) {
+        this.dimEditing = false;
+        this.updateDims();
+      }
+    }
     if (id === "measure-dist") return;
+    // 提交重建后传入的 el 可能已脱离 DOM，按 id 找回当前节点
+    const live = el && el.isConnected ? el : this.dimLabels.find((l) => l.id === id && l.el.isConnected)?.el;
+    if (!live) return;
     if (id.startsWith("feat-")) {
-      this.beginFeatureDimEdit(id, el);
+      this.beginFeatureDimEdit(id, live);
+      return;
+    }
+    if (id.startsWith("chain-")) {
+      this.beginChainDimEdit(id, live);
       return;
     }
     const prim = this.prim;
     const ref = this.placementRef();
     if (!prim && (id === "poly-px" || id === "poly-py") && this.polygon.length) {
       const b = this.contourBounds(this.polygon);
-      this.mountDimInput(el, id === "poly-px" ? b.x0 - ref.u : b.y0 - ref.v, true, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
+      this.mountDimInput(live, id === "poly-px" ? b.x0 - ref.u : b.y0 - ref.v, true, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
       return;
     }
     if (!prim) return;
@@ -4496,7 +5076,7 @@ export class Feudal3dEngine {
         value = prim.cy - ref.v;
       } else return;
     }
-    this.mountDimInput(el, value, isPosDim, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
+    this.mountDimInput(live, value, isPosDim, String(DIM_MIN), (v) => this.applyDimEdit(id, v));
   }
 
   /** 特征标注编辑：从特征记录读当前值 */
@@ -4550,10 +5130,10 @@ export class Feudal3dEngine {
       value = f.radius ?? DIM_MIN;
       min = "0.2";
     } else return;
-    this.mountDimInput(el, value, isPosDim, min, (v) => this.applyDimEdit(id, v));
+    this.mountDimInput(el, value, isPosDim, min, (v) => this.applyFeatureDimEdit(id, v));
   }
 
-  /** 在标注文字位置挂一个输入框，回车/失焦提交、Esc 取消 */
+  /** 在标注文字位置挂一个输入框，回车/失焦提交、Esc 取消；下方附带虚拟数字键盘（触屏不唤起系统软键盘） */
   private mountDimInput(
     el: HTMLDivElement,
     value: number,
@@ -4562,7 +5142,9 @@ export class Feudal3dEngine {
     onCommit: (v: number) => void,
   ) {
     const input = document.createElement("input");
-    input.type = "number";
+    // 用 text：number 输入框会把 "45." 这类带尾点的中间态清成空串，虚拟键盘就输不了小数点
+    input.type = "text";
+    input.inputMode = "none";
     input.value = fmtDim(value);
     input.min = isPosDim ? String(-DIM_MAX) : min;
     input.step = "1";
@@ -4577,24 +5159,168 @@ export class Feudal3dEngine {
     input.style.color = "#92400e";
     this.dimEditing = true;
     el.style.padding = "0";
+    // 标签的 transform 会创建层叠上下文，键盘的 z-index 出不去；
+    // 编辑期把整个标签抬到其余标注之上，键盘才不会被后创建的标签盖住
+    el.style.zIndex = "40";
+    const pad: HTMLDivElement[] = [];
     const done = (commit: boolean) => {
       if (!this.dimEditing) return;
       this.dimEditing = false;
+      this.dimEditDone = null;
+      el.style.zIndex = "";
+      pad.forEach((p) => p.remove());
       const v = parseFloat(input.value);
       if (commit && Number.isFinite(v)) onCommit(v);
       else this.updateDims();
     };
+    this.dimEditDone = done;
+    // fresh：编辑器刚打开，键盘首键替换预填值；物理键盘一打字也退出 fresh
+    const padState = { fresh: true };
+    const keypad = this.buildDimKeypad(input, () => done(true), () => done(false), padState);
+    pad.push(keypad);
     input.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
       if (ev.key === "Enter") done(true);
       else if (ev.key === "Escape") done(false);
     });
+    // 物理键盘输入过滤：只留数字、一个小数点、开头一个负号
+    input.addEventListener("input", () => {
+      padState.fresh = false;
+      let v = input.value.replace(/[^\d.-]/g, "");
+      const dot = v.indexOf(".");
+      if (dot >= 0) v = v.slice(0, dot + 1) + v.slice(dot + 1).replace(/\./g, "");
+      const neg = v.startsWith("-");
+      v = (neg ? "-" : "") + v.slice(neg ? 1 : 0).replace(/-/g, "");
+      if (v !== input.value) input.value = v;
+    });
     input.addEventListener("blur", () => done(true));
     input.addEventListener("click", (ev) => ev.stopPropagation());
     input.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-    el.replaceChildren(input);
+    el.replaceChildren(input, keypad);
+    this.clampDimKeypad(keypad);
     input.focus();
     input.select();
+  }
+
+  /** 尺寸输入框下方的虚拟数字键盘：触屏/鼠标都可直接点按输入；fresh 期首键替换预填值 */
+  private buildDimKeypad(
+    input: HTMLInputElement,
+    commit: () => void,
+    cancel: () => void,
+    padState: { fresh: boolean },
+  ): HTMLDivElement {
+    const el = document.createElement("div");
+    const s = el.style;
+    s.position = "absolute";
+    s.top = "calc(100% + 6px)";
+    s.left = "50%";
+    s.transform = "translateX(-50%)";
+    s.display = "grid";
+    s.gridTemplateColumns = "repeat(4, 42px)";
+    s.gap = "5px";
+    s.padding = "6px";
+    s.borderRadius = "10px";
+    s.border = "1px solid #d97706";
+    s.background = "rgba(255,251,235,0.97)";
+    s.boxShadow = "0 4px 14px rgba(0,0,0,0.18)";
+    s.zIndex = "30";
+    s.userSelect = "none";
+    s.setProperty("-webkit-touch-callout", "none");
+    const cur = () => input.value;
+    const set = (t: string) => {
+      input.value = t;
+    };
+    const digit = (d: string) => {
+      // 编辑器刚打开：首键直接替换预填的当前值（计算器习惯，不用先按 C）
+      if (padState.fresh) {
+        set(d);
+        padState.fresh = false;
+        return;
+      }
+      const v = cur();
+      set(v === "" || v === "0" ? d : v === "-0" ? "-" + d : v + d);
+    };
+    const key = (text: string, act: () => void, kind?: "ok" | "cancel") => {
+      const b = document.createElement("div");
+      b.textContent = text;
+      const bs = b.style;
+      bs.height = "34px";
+      bs.display = "flex";
+      bs.alignItems = "center";
+      bs.justifyContent = "center";
+      bs.borderRadius = "7px";
+      bs.fontSize = "14px";
+      bs.fontWeight = "600";
+      bs.cursor = "pointer";
+      bs.touchAction = "manipulation";
+      if (kind === "ok") {
+        bs.background = "#d97706";
+        bs.color = "#fff";
+      } else if (kind === "cancel") {
+        bs.background = "#e5e7eb";
+        bs.color = "#374151";
+      } else {
+        bs.background = "#fff";
+        bs.color = "#1f2937";
+        bs.border = "1px solid #e5e7eb";
+      }
+      b.addEventListener("pointerdown", (ev) => {
+        // preventDefault：别把焦点从输入框抢走（blur 会触发提前提交）
+        ev.preventDefault();
+        ev.stopPropagation();
+        act();
+      });
+      b.addEventListener("pointerup", (ev) => ev.stopPropagation());
+      b.addEventListener("contextmenu", (ev) => ev.preventDefault());
+      el.appendChild(b);
+    };
+    for (const d of ["7", "8", "9"]) key(d, () => digit(d));
+    key("⌫", () => {
+      padState.fresh = false;
+      set(cur().slice(0, -1));
+    });
+    for (const d of ["4", "5", "6"]) key(d, () => digit(d));
+    key("C", () => {
+      padState.fresh = false;
+      set("");
+    });
+    for (const d of ["1", "2", "3"]) key(d, () => digit(d));
+    key(".", () => {
+      if (padState.fresh) {
+        set("0.");
+        padState.fresh = false;
+        return;
+      }
+      const v = cur();
+      if (!v.includes(".")) set(v === "" ? "0." : v === "-" ? "-0." : v + ".");
+    });
+    key("±", () => {
+      const v = cur();
+      if (v !== "" && v !== "0") set(v.startsWith("-") ? v.slice(1) : "-" + v);
+    });
+    key("0", () => digit("0"));
+    key("取消", cancel, "cancel");
+    key("确定", commit, "ok");
+    return el;
+  }
+
+  /** 键盘贴到视口边缘时翻转/平移，避免伸出画布外点不到 */
+  private clampDimKeypad(pad: HTMLDivElement) {
+    const area = this.labelLayer.getBoundingClientRect();
+    const r = pad.getBoundingClientRect();
+    const s = pad.style;
+    if (r.bottom > area.bottom - 6) {
+      s.top = "auto";
+      s.bottom = "calc(100% + 6px)";
+    }
+    if (r.right > area.right - 6) {
+      s.left = "auto";
+      s.transform = "none";
+      s.right = "0";
+    } else if (r.left < area.left + 6) {
+      s.left = "0";
+      s.transform = "none";
+    }
   }
 
   /** 修改尺寸/位置数值：几何即时重建 */
@@ -4603,6 +5329,7 @@ export class Feudal3dEngine {
       this.applyFeatureDimEdit(id, value);
       return;
     }
+    this.pushSketchUndo();
     const prim = this.prim;
     const ref = this.placementRef();
     if (!prim) {
@@ -4687,6 +5414,84 @@ export class Feudal3dEngine {
     }
   }
 
+  /** 当前显示链尺寸的轮廓链（选中主轮廓 + 附加轮廓），与 updateDims 的 chainTargets 一致 */
+  private chainTargetsNow(): THREE.Vector2[][] {
+    const targets: THREE.Vector2[][] = [];
+    if (this.selPoly && this.polygon.length >= 3) targets.push(this.polygon);
+    for (const i of this.selExtras) {
+      const pts = this.extraPolys[i];
+      if (pts && pts.length >= 3) targets.push(pts);
+    }
+    return targets;
+  }
+
+  /** 链尺寸编辑（自由绘制的近似圆/多边形轮廓）：近似圆显示 ⌀/位置，其余显示宽高/位置 */
+  private beginChainDimEdit(id: string, el: HTMLDivElement) {
+    const key = id.slice("chain-".length);
+    const targets = this.chainTargetsNow();
+    if (!targets.length) return;
+    const pts = targets.flat();
+    const b = this.contourBounds(pts);
+    const circ = chainCircleFit(pts);
+    const ref = this.placementRef();
+    let value: number;
+    let isPosDim = false;
+    if (key === "d") {
+      if (!circ) return;
+      value = circ.r * 2;
+    } else if (key === "w") value = b.x1 - b.x0;
+    else if (key === "h") value = b.y1 - b.y0;
+    else if (key === "px") {
+      isPosDim = true;
+      value = (circ ? circ.cx : (b.x0 + b.x1) / 2) - ref.u;
+    } else if (key === "py") {
+      isPosDim = true;
+      value = (circ ? circ.cy : (b.y0 + b.y1) / 2) - ref.v;
+    } else return;
+    this.mountDimInput(el, value, isPosDim, String(DIM_MIN), (v) => this.applyChainDimEdit(key, v));
+  }
+
+  /** 链尺寸提交：⌀/宽/高按比例缩放选中链，位置尺寸整体平移 */
+  private applyChainDimEdit(key: string, value: number) {
+    const targets = this.chainTargetsNow();
+    if (!targets.length) return;
+    const all = targets.flat();
+    const b = this.contourBounds(all);
+    if (key === "px" || key === "py") {
+      const ref = this.placementRef();
+      const circ = chainCircleFit(all);
+      const cur = key === "px"
+        ? circ ? circ.cx : (b.x0 + b.x1) / 2
+        : circ ? circ.cy : (b.y0 + b.y1) / 2;
+      const want = (key === "px" ? ref.u : ref.v) + THREE.MathUtils.clamp(value, -DIM_MAX, DIM_MAX);
+      const d = want - cur;
+      for (const p of all) {
+        if (key === "px") p.x += d;
+        else p.y += d;
+      }
+    } else if (key === "d") {
+      const circ = chainCircleFit(all);
+      if (!circ) return;
+      const s = THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX) / 2 / circ.r;
+      for (const p of all) {
+        p.x = circ.cx + (p.x - circ.cx) * s;
+        p.y = circ.cy + (p.y - circ.cy) * s;
+      }
+    } else if (key === "w" || key === "h") {
+      const old = key === "w" ? b.x1 - b.x0 : b.y1 - b.y0;
+      if (old < 1e-6) return;
+      const s = THREE.MathUtils.clamp(value, DIM_MIN, DIM_MAX) / old;
+      const c = key === "w" ? (b.x0 + b.x1) / 2 : (b.y0 + b.y1) / 2;
+      for (const p of all) {
+        if (key === "w") p.x = c + (p.x - c) * s;
+        else p.y = c + (p.y - c) * s;
+      }
+    }
+    this.updateDims();
+    this.updateSketchObjects();
+    this.emit();
+  }
+
   /** 标注平面坐标 → 世界坐标（沿法线抬高一点避免与面冲突）；特征编辑时用 dimFrame */
   private dimWorld(v: THREE.Vector2, lift = 0.3): THREE.Vector3 {
     const s = this.dimFrame ?? this.sketch;
@@ -4725,15 +5530,44 @@ export class Feudal3dEngine {
       this.dimGroup.visible = this.dimsActive;
       return;
     }
+    // 草图模式下：点到线/面选中后才显示尺寸（拉伸等编辑态保持常显）
+    const sketchSelected = this.sketchHasSelection();
     const show =
       this.sketch !== null &&
       (this.mode === "sketch" || this.mode === "extrude" || this.mode === "baseFlange") &&
+      (this.mode === "sketch" ? sketchSelected : true) &&
       (this.prim !== null || this.polygon.length >= 1);
     this.dimGroup.visible = show;
     this.dimsActive = show;
     if (!show) return;
+    // 选中实体的中心手柄（updateSketchObjects 里渲染成屏幕等大的圆点）
+    this.centerHandles = [];
+    if (this.sketchEntitySel && this.prim) {
+      this.centerHandles.push({ sel: "prim", x: this.prim.cx, y: this.prim.cy });
+    }
+    if (this.selPoly && this.polygon.length >= 3) {
+      const b = this.contourBounds(this.polygon);
+      this.centerHandles.push({ sel: "poly", x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 });
+    }
+    for (const i of this.selExtras) {
+      const pts = this.extraPolys[i];
+      if (!pts || pts.length < 3) continue;
+      const b = this.contourBounds(pts);
+      this.centerHandles.push({ sel: i, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 });
+    }
+    // 尺寸跟选中走：选中图元 → 图元尺寸；选中轮廓链（含并入的旧图形，如先画的圆）→ 该链自己的尺寸；
+    // 只选线段/顶点时不显示尺寸（否则点这个圆显示的是"另一个圆"的）
     const prim = this.prim;
-    if (prim && (prim.kind === "rect" || prim.kind === "tube")) {
+    const primDims = this.mode !== "sketch" || (this.sketchEntitySel && prim !== null);
+    const chainTargets: THREE.Vector2[][] = [];
+    if (this.mode === "sketch" && !primDims) {
+      if (this.selPoly && this.polygon.length >= 3) chainTargets.push(this.polygon);
+      for (const i of this.selExtras) {
+        const pts = this.extraPolys[i];
+        if (pts && pts.length >= 3) chainTargets.push(pts);
+      }
+    }
+    if (prim && primDims && (prim.kind === "rect" || prim.kind === "tube")) {
       const { cx, cy, w, h } = prim;
       const x0 = cx - w / 2;
       const x1 = cx + w / 2;
@@ -4787,7 +5621,7 @@ export class Feudal3dEngine {
           "tube-wall",
         );
       }
-    } else if (prim && prim.kind === "hex") {
+    } else if (prim && primDims && prim.kind === "hex") {
       const { cx, cy, r } = prim;
       const af = hexAf(r);
       const half = af / 2;
@@ -4819,7 +5653,7 @@ export class Feudal3dEngine {
         `${ref.yName} ${fmtDim(cy - ref.v)}`,
         "hex-py",
       );
-    } else if (prim && prim.kind === "sprocket") {
+    } else if (prim && primDims && prim.kind === "sprocket") {
       const { cx, cy, r, teeth } = prim;
       this.addLinearDim(
         new THREE.Vector2(cx - r, cy),
@@ -4850,7 +5684,7 @@ export class Feudal3dEngine {
         `${ref.yName} ${fmtDim(cy - ref.v)}`,
         "sprocket-py",
       );
-    } else if (prim && prim.kind === "circle") {
+    } else if (prim && primDims && prim.kind === "circle") {
       const { cx, cy, r } = prim;
       const a = this.dimWorld(new THREE.Vector2(cx - r, cy));
       const b = this.dimWorld(new THREE.Vector2(cx + r, cy));
@@ -4883,28 +5717,84 @@ export class Feudal3dEngine {
         `${ref.yName} ${fmtDim(cy - ref.v)}`,
         "circle-py",
       );
-    } else if (this.polygon.length) {
-      const { x0, y0, x1 } = this.contourBounds(this.polygon);
+    } else if (chainTargets.length) {
+      // 选中轮廓链：近似圆的链显示直径+位置（与图元圆一致），其余显示宽高+位置
+      const pts = chainTargets.flat();
       const ref = this.placementRef();
-      this.addLinearDim(
-        new THREE.Vector2(ref.u, y0),
-        new THREE.Vector2(x0, y0),
-        new THREE.Vector2(ref.u, y0 - 2 * DIM_OFFSET),
-        new THREE.Vector2(x0, y0 - 2 * DIM_OFFSET),
-        new THREE.Vector2((ref.u + x0) / 2, y0 - 2 * DIM_OFFSET),
-        `${ref.xName} ${fmtDim(x0 - ref.u)}`,
-        "poly-px",
-      );
-      this.addLinearDim(
-        new THREE.Vector2(x1, ref.v),
-        new THREE.Vector2(x1, y0),
-        new THREE.Vector2(x1 + 2 * DIM_OFFSET, ref.v),
-        new THREE.Vector2(x1 + 2 * DIM_OFFSET, y0),
-        new THREE.Vector2(x1 + 2 * DIM_OFFSET, (ref.v + y0) / 2),
-        `${ref.yName} ${fmtDim(y0 - ref.v)}`,
-        "poly-py",
-      );
+      const circ = chainCircleFit(pts);
+      if (circ) {
+        const a = this.dimWorld(new THREE.Vector2(circ.cx - circ.r, circ.cy));
+        const b = this.dimWorld(new THREE.Vector2(circ.cx + circ.r, circ.cy));
+        this.dimGroup.add(
+          this.dimLine(a, b, new THREE.LineBasicMaterial({ color: DIM_COLOR, depthTest: false })),
+        );
+        this.addArrow(a, a.clone().sub(b).normalize());
+        this.addArrow(b, b.clone().sub(a).normalize());
+        this.addDimLabel(
+          this.dimWorld(new THREE.Vector2(circ.cx, circ.cy + Math.min(8, circ.r * 0.35))),
+          `⌀ ${fmtDim(circ.r * 2)}`,
+          "chain-d",
+        );
+        this.addLinearDim(
+          new THREE.Vector2(ref.u, circ.cy),
+          new THREE.Vector2(circ.cx, circ.cy),
+          new THREE.Vector2(ref.u, circ.cy),
+          new THREE.Vector2(circ.cx, circ.cy),
+          new THREE.Vector2((ref.u + circ.cx) / 2, circ.cy),
+          `${ref.xName} ${fmtDim(circ.cx - ref.u)}`,
+          "chain-px",
+        );
+        this.addLinearDim(
+          new THREE.Vector2(circ.cx, ref.v),
+          new THREE.Vector2(circ.cx, circ.cy),
+          new THREE.Vector2(circ.cx, ref.v),
+          new THREE.Vector2(circ.cx, circ.cy),
+          new THREE.Vector2(circ.cx, (ref.v + circ.cy) / 2),
+          `${ref.yName} ${fmtDim(circ.cy - ref.v)}`,
+          "chain-py",
+        );
+      } else {
+        const { x0, y0, x1, y1 } = this.contourBounds(pts);
+        this.addLinearDim(
+          new THREE.Vector2(x0, y0),
+          new THREE.Vector2(x1, y0),
+          new THREE.Vector2(x0, y0 - DIM_OFFSET),
+          new THREE.Vector2(x1, y0 - DIM_OFFSET),
+          new THREE.Vector2((x0 + x1) / 2, y0 - DIM_OFFSET),
+          `宽 ${fmtDim(x1 - x0)}`,
+          "chain-w",
+        );
+        this.addLinearDim(
+          new THREE.Vector2(x1, y0),
+          new THREE.Vector2(x1, y1),
+          new THREE.Vector2(x1 + DIM_OFFSET, y0),
+          new THREE.Vector2(x1 + DIM_OFFSET, y1),
+          new THREE.Vector2(x1 + DIM_OFFSET, (y0 + y1) / 2),
+          `高 ${fmtDim(y1 - y0)}`,
+          "chain-h",
+        );
+        this.addLinearDim(
+          new THREE.Vector2(ref.u, y0),
+          new THREE.Vector2(x0, y0),
+          new THREE.Vector2(ref.u, y0 - 2 * DIM_OFFSET),
+          new THREE.Vector2(x0, y0 - 2 * DIM_OFFSET),
+          new THREE.Vector2((ref.u + x0) / 2, y0 - 2 * DIM_OFFSET),
+          `${ref.xName} ${fmtDim(x0 - ref.u)}`,
+          "chain-px",
+        );
+        this.addLinearDim(
+          new THREE.Vector2(x1, ref.v),
+          new THREE.Vector2(x1, y0),
+          new THREE.Vector2(x1 + 2 * DIM_OFFSET, ref.v),
+          new THREE.Vector2(x1 + 2 * DIM_OFFSET, y0),
+          new THREE.Vector2(x1 + 2 * DIM_OFFSET, (ref.v + y0) / 2),
+          `${ref.yName} ${fmtDim(y0 - ref.v)}`,
+          "chain-py",
+        );
+      }
     }
+    this.dimsActive = this.dimGroup.children.length > 0 || this.dimLabels.length > 0;
+    this.dimGroup.visible = this.dimsActive;
   }
 
   /** 选中特征的标注平面框架：box/拉伸取顶面，圆角取宿主棱柱半高 */
@@ -5292,19 +6182,49 @@ export class Feudal3dEngine {
     s.pointerEvents = "auto";
     s.userSelect = "none";
     if (id !== "measure-dist") {
-      el.addEventListener("click", (ev) => {
+      el.addEventListener("pointerdown", (ev) => {
+        // preventDefault：别把焦点从打开的输入框抢走（失焦会提前提交）；
+        // 用 pointerdown 而非 click 触发：失焦提交会重建标签，click 中途节点被换会吞掉那次点击
+        ev.preventDefault();
         ev.stopPropagation();
         this.beginDimEdit(id, el);
       });
     }
     this.labelLayer.appendChild(el);
-    this.dimLabels.push({ el, anchor });
+    this.dimLabels.push({ el, anchor, id });
   }
 
   /** 每帧把标注/基准面文字投到屏幕位置 */
   private updateLabelsScreen() {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
+    // 草图浮动删除按钮：有选中时显示在选中外接盒的屏幕最上沿（每帧跟随相机）
+    {
+      const btn = this.sketchDeleteBtn;
+      const show = this.mode === "sketch" && !!this.sketch && this.sketchHasSelection() && !!this.sketchDeleteBox;
+      if (show && this.sketchDeleteBox) {
+        const box = this.sketchDeleteBox;
+        const c = box.getCenter(new THREE.Vector3());
+        const cp = c.clone().project(this.viewCam);
+        const cx = (cp.x * 0.5 + 0.5) * w;
+        let top = Infinity;
+        for (const xi of [box.min.x, box.max.x]) {
+          for (const yi of [box.min.y, box.max.y]) {
+            for (const zi of [box.min.z, box.max.z]) {
+              const p = new THREE.Vector3(xi, yi, zi).project(this.viewCam);
+              top = Math.min(top, (-p.y * 0.5 + 0.5) * h);
+            }
+          }
+        }
+        const sx = Math.min(Math.max(cx, 44), Math.max(44, w - 44));
+        const sy = Math.min(Math.max(top - 10, 40), Math.max(40, h - 20));
+        btn.style.left = `${sx.toFixed(1)}px`;
+        btn.style.top = `${sy.toFixed(1)}px`;
+        btn.style.display = "block";
+      } else if (btn.style.display !== "none") {
+        btn.style.display = "none";
+      }
+    }
     const showPlanes = this.mode === "select" && !(this.nativeGroup && this.nativeSolids.length);
     for (const l of this.planeLabels) {
       l.el.style.display = showPlanes ? "block" : "none";
@@ -5313,10 +6233,46 @@ export class Feudal3dEngine {
       l.el.style.left = `${((p.x * 0.5 + 0.5) * w).toFixed(1)}px`;
       l.el.style.top = `${((-p.y * 0.5 + 0.5) * h).toFixed(1)}px`;
     }
+    // 尺寸标注避让：锚点相同的标签（圆心上的直径+位置尺寸）上下错开，不互相压盖
+    type PlacedDim = { x0: number; y0: number; x1: number; y1: number };
+    const placedDims: PlacedDim[] = [];
+    const DIM_GAP = 4;
+    const dimHits = (r: PlacedDim) =>
+      placedDims.some((p) => r.x0 < p.x1 + DIM_GAP && r.x1 > p.x0 - DIM_GAP && r.y0 < p.y1 + DIM_GAP && r.y1 > p.y0 - DIM_GAP);
+    // 中心手柄占位：标注（pointer-events:auto 会吃掉点击）必须错开圆心的拖动手柄，否则手柄点不到、拖不动
+    if (this.mode === "sketch" && this.centerHandles.length) {
+      for (const hd of this.centerHandles) {
+        const hp = this.planeToWorld(new THREE.Vector2(hd.x, hd.y)).project(this.viewCam);
+        const hx = (hp.x * 0.5 + 0.5) * w;
+        const hy = (-hp.y * 0.5 + 0.5) * h;
+        placedDims.push({ x0: hx - 16, y0: hy - 16, x1: hx + 16, y1: hy + 16 });
+      }
+    }
     for (const l of this.dimLabels) {
       const p = l.anchor.clone().project(this.viewCam);
-      l.el.style.left = `${((p.x * 0.5 + 0.5) * w).toFixed(1)}px`;
-      l.el.style.top = `${((-p.y * 0.5 + 0.5) * h).toFixed(1)}px`;
+      const sx = (p.x * 0.5 + 0.5) * w;
+      const sy = (-p.y * 0.5 + 0.5) * h;
+      const cw = l.el.offsetWidth;
+      const ch = l.el.offsetHeight;
+      const clampY = (y: number) => Math.min(Math.max(y, ch / 2), Math.max(ch / 2, h - ch / 2));
+      let y = clampY(sy);
+      if (dimHits({ x0: sx - cw / 2, y0: y - ch / 2, x1: sx + cw / 2, y1: y + ch / 2 })) {
+        const step = ch + 4;
+        let moved: number | null = null;
+        for (let i = 1; i <= 8 && moved === null; i++) {
+          for (const s of [i, -i]) {
+            const ty = clampY(sy - s * step);
+            if (!dimHits({ x0: sx - cw / 2, y0: ty - ch / 2, x1: sx + cw / 2, y1: ty + ch / 2 })) {
+              moved = ty;
+              break;
+            }
+          }
+        }
+        y = moved ?? y;
+      }
+      l.el.style.left = `${sx}px`;
+      l.el.style.top = `${y}px`;
+      placedDims.push({ x0: sx - cw / 2, y0: y - ch / 2, x1: sx + cw / 2, y1: y + ch / 2 });
     }
   }
 
@@ -5327,7 +6283,10 @@ export class Feudal3dEngine {
     const zAxis = this.sketch.normal.clone().multiplyScalar(this.dir);
     const origin = this.sketch.origin.clone();
     const depth = this.mode === "baseFlange" ? this.sheetThickness : this.depth;
-    const singlePrim = !!this.prim && !this.sketchHasExtraChains();
+    const singlePrim =
+      !!this.prim &&
+      !this.sketchHasExtraChains() &&
+      (this.polygon.length < 3 || this.primMatchesPolygon());
     const geo = singlePrim && this.prim?.kind === "sprocket"
       ? sprocketGeometry({ origin: origin.toArray(), x: this.sketch.xAxis.toArray(), y: this.sketch.yAxis.toArray(), axis: zAxis.toArray(), depth, teeth: this.prim.teeth, chamfer: this.prim.chamfer, tipR: this.prim.r, cx: this.prim.cx, cy: this.prim.cy })
       : singlePrim
@@ -5381,12 +6340,14 @@ export class Feudal3dEngine {
   }
 
   private updateSketchObjects() {
+    this.scheduleSketchAutosave();
     const show = (this.mode === "sketch" || this.mode === "extrude" || this.mode === "baseFlange") && this.sketch !== null;
     this.sketchLine.visible = show;
     this.sketchInnerLine.visible = false;
     if (!show || !this.sketch) {
       this.sketchSelLine.visible = false;
       this.sketchVertexPts.visible = false;
+      this.centerHandlePts.visible = false;
       this.hideMoveSnapVisuals();
       return;
     }
@@ -5425,6 +6386,12 @@ export class Feudal3dEngine {
     }
     this.sketchLine.geometry.dispose();
     this.sketchLine.geometry = new THREE.BufferGeometry().setFromPoints(pairs);
+    // 中心手柄位置刷新（跟随实体移动）
+    this.centerHandlePts.visible = this.centerHandles.length > 0;
+    this.centerHandlePts.geometry.dispose();
+    this.centerHandlePts.geometry = new THREE.BufferGeometry().setFromPoints(
+      this.centerHandles.map((h) => this.planeToWorld(new THREE.Vector2(h.x, h.y))),
+    );
     this.refreshSketchHighlight();
     const inner = this.prim ? primInnerPoints(this.prim) : null;
     if (inner && inner.length >= 3) {
@@ -5441,6 +6408,7 @@ export class Feudal3dEngine {
     this.sketchVertexPts.visible = show && vtxSrc.length > 0;
     this.sketchVertexPts.geometry.dispose();
     this.sketchVertexPts.geometry = new THREE.BufferGeometry().setFromPoints(vtxSrc.map((v) => this.planeToWorld(v)));
+    this.refreshSketchVertexColors();
     this.refreshMoveSnapVisuals();
   }
 
@@ -5757,7 +6725,7 @@ export class Feudal3dEngine {
     lockFeudal3dPointer(pen);
     if (pen && !this.gamepadPen) {
       this.gamepadPen = true;
-      this.msg(this.tool === "free"
+      this.msg(this.isFreeHandTool()
         ? "草图笔：右摇杆移动笔尖，A 落点。靠近起点再按 A 会闭合"
         : "草图笔：右摇杆移动，A 定起点，再按 A 定大小，B 取消这一笔");
     } else if (!pen && this.gamepadPen) {
@@ -5796,6 +6764,10 @@ export class Feudal3dEngine {
     if (pad.zoom) this.zoomBy(Math.exp(-pad.zoom * dt * 1.2));
     if (pad.fit) this.fitView();
     if (pad.toggleProjection) this.setOrtho(!this.ortho);
+    // 十字键 ←/→：草图里循环切换绘制工具（自由→多段线→矩形→圆→方管→六角→链轮）
+    if (pad.cycleTool && this.mode === "sketch" && this.sketchIntent !== "edit") this.cycleDrawTool(pad.cycleTool);
+    // 左摇杆按键（LSB）：绘画 / 选中模式切换
+    if (pad.pickToggle && this.mode === "sketch" && this.sketchIntent !== "edit") this.toggleSketchPick();
     if (pad.cancel && !pointer.cancelConsumed && this.moveMode) this.setMoveMode(false);
     if (pad.cancel && !pointer.cancelConsumed && this.isSketchMoveMode() && (this.moveBaseIdx != null || this.moveDrag)) {
       this.clearMoveSnap(true);
@@ -5924,12 +6896,26 @@ export class Feudal3dEngine {
     }
 
     if (this.mode === "sketch") {
+      // Ctrl / 中键拖动 = 平移画布（不触发绘制与选择）
+      if (e.ctrlKey || e.metaKey || e.button === 1) {
+        this.dragInfo = { startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, moved: false, pan: true, coarse: this.coarsePointer(e) };
+        this.pendingTap = null;
+        this.pendingPrimTap = null;
+        this.sketchTap = null;
+        return;
+      }
+      // 拖动选中实体的中心手柄 = 平移该实体（靠近原点/其它顶点吸附）
+      if (this.centerDrag) {
+        this.applyCenterDragTo(e);
+        return;
+      }
       // 修改草图，或新建草图下的「移动」：先选参考点，再拖到吸附目标（原点始终可吸）
       if (this.sketchIntent === "edit" || this.tool === "move") {
         const vtx = this.hitSketchVertex(e);
         if (vtx >= 0) {
           this.selectedSketchSegs = [];
           this.sketchEntitySel = false;
+          this.clearMultiSelection();
           if (this.selectedSketchPts.length && !this.selectedSketchPts.includes(vtx)) {
             this.selectedSketchPts = [vtx];
           }
@@ -5946,6 +6932,22 @@ export class Feudal3dEngine {
             return;
           }
         }
+        if (this.hitSketchEntity(e)) {
+          // 选中模式点线：按实体选（点圆选整圆），手柄/尺寸随选中出现
+          this.clearSketchSelection();
+          const target = this.sketchChainAt(e);
+          if (target === "prim") this.sketchEntitySel = true;
+          else if (target === "poly") this.selPoly = true;
+          else if (typeof target === "number") this.selExtras.push(target);
+          this.selectedSketchPts = [];
+          this.selectedSketchSegs = [];
+          const base = this.moveBaseIdx;
+          if (base != null) this.beginMoveDragFromBase(e, base);
+          else this.msg("移动：已选中图形，可拖中心手柄移动（近原点吸附）；或点一个参考顶点做精确平移（吸附原点）");
+          this.refreshSketchHighlight();
+          this.emit();
+          return;
+        }
         const seg = this.hitSketchSegment(e);
         if (seg) {
           this.selectSketchSegment(seg);
@@ -5953,18 +6955,6 @@ export class Feudal3dEngine {
           if (base != null) this.beginMoveDragFromBase(e, base);
           else this.msg("移动：请先点一个参考顶点，再拖到目标（原点可吸附）");
           this.sketchTap = { x: e.clientX, y: e.clientY, outside: false, onEntity: true };
-          return;
-        }
-        if (this.hitSketchEntity(e)) {
-          this.sketchEntitySel = true;
-          this.selectedSketchPts = [];
-          this.selectedSketchSegs = [];
-          const base = this.moveBaseIdx;
-          if (base != null) this.beginMoveDragFromBase(e, base);
-          else this.msg("移动：请先点一个参考顶点（将吸附到原点或其它点）");
-          this.sketchTap = { x: e.clientX, y: e.clientY, outside: false, onEntity: true };
-          this.refreshSketchHighlight();
-          this.emit();
           return;
         }
         const outside = this.isBackgroundClick(e);
@@ -5978,15 +6968,36 @@ export class Feudal3dEngine {
         return;
       }
       const outside = this.isBackgroundClick(e);
+      // 已有选中：禁止画新图形——只允许拖中心手柄、点线选图（Ctrl=加选）、点空白取消选中
+      if (this.sketchHasSelection()) {
+        const hit = this.hitCenterHandle(e);
+        if (hit !== null) {
+          this.centerDrag = { sel: hit };
+          this.sketchTap = null;
+          this.pendingTap = null;
+          this.pendingPrimTap = null;
+          return;
+        }
+        this.sketchTap = { x: e.clientX, y: e.clientY, outside, onEntity: !outside && this.hitSketchEntity(e) };
+        this.pendingTap = null;
+        this.pendingPrimTap = null;
+        return;
+      }
       const onEntity = this.hitSketchEntity(e);
       this.sketchTap = { x: e.clientX, y: e.clientY, outside, onEntity };
-      if (outside || onEntity) return;
-      if (this.tool === "free") {
+      if (outside) return;
+      // 画图优先：起点压在已有线上也允许起笔（拖动=画，点按=选中，见 up）
+      if (this.isFreeHandTool()) {
         this.pendingTap = { x: e.clientX, y: e.clientY };
       } else {
         const p = this.sketchPointAt(e);
-        if (p) {
+        if (!p) return;
+        if (onEntity) {
+          // 起点在已有线上：先记下，拖动超过阈值才真正开画（点按只选中，避免把图元误转成折线）
+          this.pendingPrimTap = p;
+        } else {
           // 已有完成图元时先并入轮廓列表，再画下一个（避免覆盖）
+          this.pushSketchUndo();
           this.stashPrimIntoPolys();
           this.primDrag = { ax: p.x, ay: p.y };
         }
@@ -6019,6 +7030,20 @@ export class Feudal3dEngine {
       return;
     }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // 草图模式：Ctrl/中键平移拖动（sketch 分支会提前 return，这里先处理平移）
+    if (this.dragInfo?.pan && this.mode === "sketch") {
+      const dx = e.clientX - this.dragInfo.x;
+      const dy = e.clientY - this.dragInfo.y;
+      this.dragInfo.x = e.clientX;
+      this.dragInfo.y = e.clientY;
+      if (!this.dragInfo.moved) {
+        const total = Math.hypot(e.clientX - this.dragInfo.startX, e.clientY - this.dragInfo.startY);
+        if (total > this.tapSlop(!!this.dragInfo.coarse)) this.dragInfo.moved = true;
+      }
+      if (this.dragInfo.moved) this.panBy(dx, dy);
+      return;
+    }
 
     if (this.pointers.size >= 2 && this.mode !== "sketch") {
       const [p1, p2] = [...this.pointers.values()].slice(-2);
@@ -6058,6 +7083,10 @@ export class Feudal3dEngine {
     }
 
     if (this.mode === "sketch") {
+      if (this.centerDrag) {
+        this.applyCenterDragTo(e);
+        return;
+      }
       if (this.moveDrag) {
         this.applyMoveDragTo(e);
         return;
@@ -6085,6 +7114,16 @@ export class Feudal3dEngine {
             this.strokePts = [p];
           }
           this.pendingTap = null;
+        }
+      } else if (this.pendingPrimTap) {
+        const dx = e.clientX - (this.sketchTap?.x ?? e.clientX);
+        const dy = e.clientY - (this.sketchTap?.y ?? e.clientY);
+        if (Math.hypot(dx, dy) > this.tapSlop(this.coarsePointer(e))) {
+          // 点按变成了拖动：从按下的点开始画新图元（此时才把旧图元并入轮廓）
+          this.pushSketchUndo();
+          this.stashPrimIntoPolys();
+          this.primDrag = { ax: this.pendingPrimTap.x, ay: this.pendingPrimTap.y };
+          this.pendingPrimTap = null;
         }
       }
       return;
@@ -6122,6 +7161,14 @@ export class Feudal3dEngine {
     }
 
     if (this.mode === "sketch") {
+      this.dragInfo = null;
+      if (this.centerDrag) {
+        const snapped = this.moveSnapHover;
+        this.centerDrag = null;
+        this.moveSnapHover = null;
+        this.refreshMoveSnapVisuals();
+        if (snapped) this.msg(`移动：中心手柄已吸附到${snapped.label}`);
+      }
       if (this.sketchIntent === "edit" || this.tool === "move") {
         if (this.moveDrag) {
           const drag = this.moveDrag;
@@ -6149,6 +7196,7 @@ export class Feudal3dEngine {
               this.selectedSketchPts = [];
               this.selectedSketchSegs = [];
               this.sketchEntitySel = false;
+              this.clearMultiSelection();
               this.refreshSketchHighlight();
               this.emit();
             }
@@ -6166,21 +7214,31 @@ export class Feudal3dEngine {
       this.sketchTap = null;
       if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= this.tapSlop(this.coarsePointer(e))) {
         if (tap.onEntity) {
-          if (this.prim) {
-            this.sketchEntitySel = true;
-            this.selectedSketchSegs = [];
-            this.refreshSketchHighlight();
-            this.emit();
-          } else {
-            const seg = this.hitSketchSegment(e);
-            if (seg) this.selectSketchSegment(seg);
-            else {
-              this.sketchEntitySel = true;
-              this.refreshSketchHighlight();
-              this.emit();
-            }
-          }
+          this.pendingPrimTap = null;
           this.pendingTap = null;
+          // 点中的是哪个草图实体："prim"=当前图元，"poly"=主轮廓，number=附加轮廓
+          const target = this.sketchChainAt(e);
+          if (target === null) return;
+          if (e.ctrlKey || e.metaKey) {
+            // Ctrl：加入/移出多选
+            if (target === "prim") this.sketchEntitySel = !this.sketchEntitySel;
+            else if (target === "poly") this.selPoly = !this.selPoly;
+            else {
+              const k = this.selExtras.indexOf(target);
+              if (k >= 0) this.selExtras.splice(k, 1);
+              else this.selExtras.push(target);
+            }
+          } else {
+            // 普通点击：换成只选这一个
+            this.clearSketchSelection();
+            if (target === "prim") this.sketchEntitySel = true;
+            else if (target === "poly") this.selPoly = true;
+            else this.selExtras.push(target);
+          }
+          this.refreshSketchHighlight();
+          this.updateDims();
+          this.updateSketchObjects();
+          this.emit();
           return;
         }
         if (tap.outside) {
@@ -6188,7 +7246,17 @@ export class Feudal3dEngine {
           this.pendingTap = null;
           return;
         }
+        // 面内空白：有选中就取消选中（没选中才落点加角点）
+        if (this.sketchHasSelection()) {
+          this.clearSketchSelection();
+          this.refreshSketchHighlight();
+          this.updateDims();
+          this.updateSketchObjects();
+          this.emit();
+          return;
+        }
       }
+      this.pendingPrimTap = null;
       if (this.primDrag) {
         this.commitPrimDrag();
       } else if (this.stroking) {
@@ -6248,6 +7316,49 @@ export class Feudal3dEngine {
       return;
     }
     if (this.mode !== "sketch") return;
+    // Ctrl+Z：撤销上一步草图操作（画图元/落笔/移动/删除/改尺寸）
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat && e.key.toLowerCase() === "z") {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      e.preventDefault();
+      this.undoSketchStep();
+      return;
+    }
+    // S：绘画 / 选中模式切换
+    if ((e.key === "s" || e.key === "S") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      e.preventDefault();
+      this.toggleSketchPick();
+      return;
+    }
+    // E：把当前草图拉伸成体（钣金即基体法兰），轮廓不足在 beginExtrudeFromSketch 里提示
+    if ((e.key === "e" || e.key === "E") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      e.preventDefault();
+      this.beginExtrudeFromSketch();
+      return;
+    }
+    if (e.key === "Escape" && this.sketchHasSelection()) {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      e.preventDefault();
+      this.clearSketchSelection();
+      this.refreshSketchHighlight();
+      this.updateDims();
+      this.updateSketchObjects();
+      this.emit();
+      return;
+    }
+    // 没有选中：Esc 退出草图（有选中时先取消选中）
+    if (e.key === "Escape") {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      e.preventDefault();
+      this.cancelSketch();
+      return;
+    }
     if (e.key !== "Delete" && e.key !== "Backspace") return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
@@ -6287,29 +7398,81 @@ export class Feudal3dEngine {
 
   /** 射线拾取最近的命中：优先实体面，其次上视基准面（按距离取近者） */
   private refreshSketchHighlight() {
-    const whole = this.sketchEntitySel && this.selectedSketchSegs.length === 0;
-    const color = whole ? COLOR_SELECTED : COLOR_SKETCH;
-    (this.sketchLine.material as THREE.LineBasicMaterial).color.set(color);
-    (this.sketchInnerLine.material as THREE.LineBasicMaterial).color.set(color);
-    (this.sketchVertexPts.material as THREE.PointsMaterial).color.set(
-      this.selectedSketchPts.length || whole ? COLOR_SELECTED : COLOR_SKETCH,
-    );
+    // 基线恒为草图蓝：选中高亮只由 sketchSelLine 描亮（整条 sketchLine 变色就是"点一根线全选"）
+    (this.sketchLine.material as THREE.LineBasicMaterial).color.set(COLOR_SKETCH);
+    (this.sketchInnerLine.material as THREE.LineBasicMaterial).color.set(COLOR_SKETCH);
+    this.refreshSketchVertexColors();
     const selPairs: THREE.Vector3[] = [];
-    if (this.mode === "sketch" && this.sketch && !this.prim) {
-      const segs = this.selectedSketchSegs.length ? this.selectedSketchSegs : this.inferredSegsFromPts();
-      const chains = this.sketchPolys();
-      for (const s of segs) {
-        const pts = chains[s.chain];
-        if (!pts) continue;
-        const edges = polyEdgeList(pts, this.chainShowsWrap(s.chain, pts));
-        const e = edges[s.edge];
-        if (!e) continue;
-        selPairs.push(this.planeToWorld(pts[e[0]]), this.planeToWorld(pts[e[1]]));
+    if (this.mode === "sketch" && this.sketch) {
+      const pushLoop = (pts: THREE.Vector2[], wrap: boolean) => {
+        for (let i = 1; i < pts.length; i++) selPairs.push(this.planeToWorld(pts[i - 1]), this.planeToWorld(pts[i]));
+        if (wrap && pts.length >= 3) selPairs.push(this.planeToWorld(pts[pts.length - 1]), this.planeToWorld(pts[0]));
+      };
+      // 选中的图元：外轮廓（含内孔）描亮——不再把整条 sketchLine 变色（那就是"点一根线全选"）
+      if (this.sketchEntitySel && this.prim) {
+        pushLoop(this.contour, true);
+        const inner = primInnerPoints(this.prim);
+        if (inner && inner.length >= 3) pushLoop(inner, true);
+      }
+      // Ctrl 多选的轮廓
+      if (this.selPoly && this.polygon.length >= 2) {
+        pushLoop(this.polygon, this.polygonClosed || this.polyChainClosed(this.polygon));
+      }
+      for (const i of this.selExtras) {
+        const pts = this.extraPolys[i];
+        if (pts && pts.length >= 2) pushLoop(pts, !!this.extraClosed[i] || this.polyChainClosed(pts));
+      }
+      // 选中的单段（自由折线按段）
+      if (!this.prim) {
+        const segs = this.selectedSketchSegs.length ? this.selectedSketchSegs : this.inferredSegsFromPts();
+        const chains = this.sketchPolys();
+        for (const s of segs) {
+          const pts = chains[s.chain];
+          if (!pts) continue;
+          const edges = polyEdgeList(pts, this.chainShowsWrap(s.chain, pts));
+          const e = edges[s.edge];
+          if (!e) continue;
+          selPairs.push(this.planeToWorld(pts[e[0]]), this.planeToWorld(pts[e[1]]));
+        }
       }
     }
     this.sketchSelLine.geometry.dispose();
     this.sketchSelLine.geometry = new THREE.BufferGeometry().setFromPoints(selPairs);
     this.sketchSelLine.visible = selPairs.length > 0;
+    // 浮动删除按钮锚框：选中外接盒（按钮每帧画在盒的屏幕最上沿，躲开圆心手柄与标注）
+    if (selPairs.length) {
+      const box = new THREE.Box3();
+      for (let i = 0; i < selPairs.length; i++) box.expandByPoint(selPairs[i]);
+      this.sketchDeleteBox = box;
+    } else if (this.sketchHasSelection() && this.selectedSketchPts.length) {
+      const box = new THREE.Box3();
+      for (const idx of this.selectedSketchPts) {
+        const v = this.sketchVertices()[idx];
+        if (v) box.expandByPoint(this.planeToWorld(v));
+      }
+      this.sketchDeleteBox = box.isEmpty() ? null : box;
+    } else {
+      this.sketchDeleteBox = null;
+    }
+  }
+
+  /** 顶点点逐点着色：选中的橙、其余蓝（整批变色会在选中一段时把所有点都点亮） */
+  private refreshSketchVertexColors() {
+    const geo = this.sketchVertexPts.geometry;
+    const pos = geo.getAttribute("position") as THREE.BufferAttribute | undefined;
+    if (!pos || pos.count === 0) return;
+    let colors = geo.getAttribute("color") as THREE.BufferAttribute | null;
+    if (!colors || colors.count !== pos.count) {
+      colors = new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3);
+      geo.setAttribute("color", colors);
+    }
+    const sel = new THREE.Color(COLOR_SELECTED);
+    const base = new THREE.Color(COLOR_SKETCH);
+    for (let i = 0; i < pos.count; i++) {
+      const c = this.selectedSketchPts.includes(i) ? sel : base;
+      colors.setXYZ(i, c.r, c.g, c.b);
+    }
+    colors.needsUpdate = true;
   }
 
   private distToSeg(p: THREE.Vector2, a: THREE.Vector2, b: THREE.Vector2): number {
@@ -6453,6 +7616,7 @@ export class Feudal3dEngine {
     const verts = this.sketchVertices();
     const base = verts[baseIdx];
     if (!base) return;
+    this.pushSketchUndo();
     const p = this.sketchPointAt(e) ?? base.clone();
     this.moveBaseIdx = baseIdx;
     this.moveDrag = {
@@ -6488,8 +7652,30 @@ export class Feudal3dEngine {
     drag.last.copy(raw);
   }
 
+  /** 拖中心手柄平移实体：手柄跟随指针，靠近原点（或未在移动的顶点）时吸附过去 */
+  private applyCenterDragTo(e: { clientX: number; clientY: number }) {
+    const drag = this.centerDrag;
+    if (!drag) return;
+    const cur = this.sketchPointAt(e);
+    if (!cur) return;
+    const handle = this.centerHandles.find((h) => h.sel === drag.sel);
+    if (!handle) return;
+    const snap = this.findMoveSnapAt(e, cur);
+    this.moveSnapHover = snap;
+    const target = snap ? new THREE.Vector2(snap.x, snap.y) : cur;
+    const dx = target.x - handle.x;
+    const dy = target.y - handle.y;
+    if (dx || dy) {
+      this.moveSketchEntityBy(drag.sel, dx, dy);
+      this.updateDims();
+      this.updateSketchObjects();
+    }
+    this.refreshMoveSnapVisuals();
+    this.emit();
+  }
+
   private refreshMoveSnapVisuals() {
-    if (!this.isSketchMoveMode() || !this.sketch) {
+    if ((!this.isSketchMoveMode() && !this.centerDrag) || !this.sketch) {
       this.hideMoveSnapVisuals();
       return;
     }
@@ -6651,15 +7837,29 @@ export class Feudal3dEngine {
     if (this.mode !== "sketch" && this.mode !== "extrude") return false;
     const p = this.sketchPointAt(e);
     if (!p) return false;
-    const pad = 4;
+    // 容差随缩放自适应：至少 4 个世界单位，或约 6 个屏幕像素
+    // （正交相机没有 fov，按透视公式会算出 NaN → pad=NaN → 什么都点不中；正交直接用视锥高度）
+    const rect = this.canvas.getBoundingClientRect();
+    const h = Math.max(1, rect.height);
+    const wpp = this.ortho
+      ? (this.orthoCam.top - this.orthoCam.bottom) / h
+      : (2 * this.viewCam.position.distanceTo(this.sketch ? this.sketch.origin : this.viewCam.position) *
+          Math.tan(((this.viewCam as THREE.PerspectiveCamera).fov * Math.PI) / 360)) /
+        h;
+    const pad = Math.max(4, wpp * 6);
     if (this.prim) {
+      // 图元只认轮廓线附近，圈内/框内不算（否则内圆永远点不中）
       if (this.prim.kind === "circle" || this.prim.kind === "hex" || this.prim.kind === "sprocket") {
-        if (Math.hypot(p.x - this.prim.cx, p.y - this.prim.cy) <= this.prim.r + pad) return true;
-      } else if (
-        Math.abs(p.x - this.prim.cx) <= this.prim.w / 2 + pad &&
-        Math.abs(p.y - this.prim.cy) <= this.prim.h / 2 + pad
-      ) {
-        return true;
+        if (Math.abs(Math.hypot(p.x - this.prim.cx, p.y - this.prim.cy) - this.prim.r) <= pad) return true;
+      } else {
+        const dx = Math.abs(p.x - this.prim.cx);
+        const dy = Math.abs(p.y - this.prim.cy);
+        if (
+          (Math.abs(dx - this.prim.w / 2) <= pad && dy <= this.prim.h / 2 + pad) ||
+          (Math.abs(dy - this.prim.h / 2) <= pad && dx <= this.prim.w / 2 + pad)
+        ) {
+          return true;
+        }
       }
     }
     if (this.polygon.length === 0 && this.extraPolys.length === 0) return false;
@@ -6687,16 +7887,101 @@ export class Feudal3dEngine {
   }
 
   /** 未选中草图图元时点空白退出；已选中则先取消选中 */
+  /** 草图里是否有任何选中（图元/主轮廓/附加轮廓/顶点/线段） */
+  private sketchHasSelection(): boolean {
+    return (
+      this.sketchEntitySel ||
+      this.selPoly ||
+      this.selExtras.length > 0 ||
+      this.selectedSketchPts.length > 0 ||
+      this.selectedSketchSegs.length > 0
+    );
+  }
+
+  /** 清掉全部草图选中（含 Ctrl 多选与手柄拖拽态） */
+  private clearSketchSelection() {
+    this.sketchEntitySel = false;
+    this.selPoly = false;
+    this.selExtras = [];
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.centerHandles = [];
+    this.centerDrag = null;
+  }
+
+  /** 只清 Ctrl 多选部分（保留图元/顶点/线段选中） */
+  private clearMultiSelection() {
+    this.selPoly = false;
+    this.selExtras = [];
+    this.centerHandles = [];
+    this.centerDrag = null;
+  }
+
+  /** 命中选中实体的中心手柄（屏幕 14px 内），返回其选择标识 */
+  private hitCenterHandle(e: { clientX: number; clientY: number }): "prim" | "poly" | number | null {
+    if (!this.centerHandles.length || !this.sketch) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    let best: { sel: "prim" | "poly" | number; d: number } | null = null;
+    for (const h of this.centerHandles) {
+      const v = this.planeToWorld(new THREE.Vector2(h.x, h.y)).project(this.viewCam);
+      const sx = (v.x * 0.5 + 0.5) * rect.width + rect.left;
+      const sy = (-v.y * 0.5 + 0.5) * rect.height + rect.top;
+      const d = Math.hypot(e.clientX - sx, e.clientY - sy);
+      if (d <= 14 && (!best || d < best.d)) best = { sel: h.sel, d };
+    }
+    return best ? best.sel : null;
+  }
+
+  /** 平移选中的草图实体：图元改中心，轮廓平移全部顶点 */
+  private moveSketchEntityBy(sel: "prim" | "poly" | number, dx: number, dy: number) {
+    if (sel === "prim") {
+      if (this.prim) {
+        this.prim.cx += dx;
+        this.prim.cy += dy;
+      }
+    } else if (sel === "poly") {
+      for (const p of this.polygon) {
+        p.x += dx;
+        p.y += dy;
+      }
+    } else {
+      const pts = this.extraPolys[sel as number];
+      if (pts) {
+        for (const p of pts) {
+          p.x += dx;
+          p.y += dy;
+        }
+      }
+    }
+  }
+
+  /** 点击位置命中的草图实体："prim"=当前图元，"poly"=主轮廓，number=附加轮廓下标，null=没点中 */
+  private sketchChainAt(e: { clientX: number; clientY: number }): "prim" | "poly" | number | null {
+    const seg = this.hitSketchSegment(e);
+    if (seg) {
+      if (seg.chain === 0) return "poly";
+      let seen = 0;
+      for (let i = 0; i < this.extraPolys.length; i++) {
+        if (!this.extraPolys[i].length) continue;
+        seen++;
+        if (seen === seg.chain) return i;
+      }
+      return null;
+    }
+    if (this.prim && this.hitSketchEntity(e)) return "prim";
+    return null;
+  }
+
   private clickOutsideSketch() {
-    if (this.sketchEntitySel || this.selectedSketchPts.length || this.selectedSketchSegs.length) {
-      this.sketchEntitySel = false;
-      this.selectedSketchPts = [];
-      this.selectedSketchSegs = [];
+    if (this.sketchHasSelection()) {
+      this.clearSketchSelection();
       this.refreshSketchHighlight();
+      this.updateDims();
+      this.updateSketchObjects();
       this.emit();
       return;
     }
-    this.cancelSketch();
+    // 点空白只取消选中，不再退出草图（原来连点两次空白会丢弃整张草图）；退出走「退出草图」按钮
   }
 
   /** 特征编辑 / 拉伸预览：点空白退出 */
@@ -6809,7 +8094,7 @@ export class Feudal3dEngine {
     this.pickClick = null;
   }
 
-  /** 单击编辑特征，双击进草图 */
+  /** 单击选中面，双击进草图 */
   private noteSelectClick(e: { clientX: number; clientY: number }) {
     if (this.isBackgroundClick(e)) {
       this.clearPickClickTimer();
@@ -6896,17 +8181,10 @@ export class Feudal3dEngine {
     this.applyFaceSelection(hit);
     const surface = hit.solid.surfaces?.get(hit.faceId);
     const canSketch = surface?.kind !== "cylinder" && surface?.kind !== "curved";
+    // 单击只选中面：进草图走双击（新建）、特征树点选（修改）或「草图」菜单
     if (intent === "edit") {
-      if (this.nativeGroup) {
-        this.editNativeSelectedFeature();
-        return;
-      }
-    const host = this.features.find(
-      (f) => f.solid === hit.solid && (f.type === "box" || f.type === "extrude"),
-    );
-    if (host) this.enterSketchEditFromFeature(host);
-    else this.emit();
-    return;
+      this.emit();
+      return;
     }
     if (canSketch) this.enterSketch();
     else this.emit();
@@ -6924,7 +8202,7 @@ export class Feudal3dEngine {
       this.msg("笔尖不在草图面上，先把右摇杆移到草图里");
       return;
     }
-    if (this.tool === "free") {
+    if (this.isFreeHandTool()) {
       this.addSketchVertex(p);
       return;
     }
@@ -6992,11 +8270,12 @@ export class Feudal3dEngine {
     this.updateDims();
     this.updateSketchObjects();
     this.sketchLocked = true;
-    this.msg("图案已固定在 2D；已退出绘制，可移动或改尺寸，再点「拉伸」");
-    this.exitShapeDrawTool();
+    this.msg("图案已固定在 2D；可继续画下一个、点线改尺寸，点「拉伸」生成");
+    this.settleDrawState();
   }
 
-  private addSketchVertex(p: THREE.Vector2) {    // 点在起点附近且已有足够点 → 自动闭合，仍留在 2D 草图
+  private addSketchVertex(p: THREE.Vector2) {
+    this.pushSketchUndo();    // 点在起点附近且已有足够点 → 自动闭合，仍留在 2D 草图
     // 上一轮廓已闭合：把点作为新轮廓的起点，旧轮廓保留在 extraPolys
     if (this.polygon.length >= 3 && (this.polygonClosed || this.polyChainClosed(this.polygon))) {
       if (p.distanceTo(this.polygon[0]) >= SNAP_CLOSE_DIST) {
@@ -7016,8 +8295,8 @@ export class Feudal3dEngine {
       this.updateSketchObjects();
       this.sketchLocked = true;
       this.polygonClosed = true;
-      this.msg("轮廓已闭合固定在 2D；已退出绘制，可移动后点「拉伸」");
-      this.exitShapeDrawTool();
+      this.msg("轮廓已闭合固定在 2D；可继续画下一个，点「拉伸」生成");
+      this.settleDrawState();
       return;
     }
     const last = this.polygon[this.polygon.length - 1];
@@ -7034,7 +8313,120 @@ export class Feudal3dEngine {
     this.updateSketchObjects();
   }
 
+  /** 自由手绘类工具（自由 = 自动识别圆/矩形；多段线 = 原样折线）共用的笔画入口 */
+  private isFreeHandTool(): boolean {
+    return this.tool === "free" || this.tool === "polyline";
+  }
+
+  /**
+   * 笔画形状识别（带过圈容忍：手绘圆/矩形收笔常越过起点，在笔画前 70% 里找离收笔最近的点，
+   * 从那里截断重叠段成环；最近回环距 ≥32 视为不闭合）：
+   * - 圆：≥5 个简化点，重心距离平均偏差 ≤17% 且最大 ≤40%；
+   * - 矩形：合并近共线角（内角 ≥ ~147° 视为共线）后恰 4 角，四边近似水平/竖直。
+   * 其余返回 null，「自由」工具下会丢弃该笔画并提示改用「多段线」。
+   */
+  private recognizeStrokePrim(pts: THREE.Vector2[]): Extract<SketchPrim, { kind: "rect" | "circle" }> | null {
+    if (pts.length < 4) return null;
+    const n = pts.length;
+    let closeIdx = 0;
+    let closeDist = Number.POSITIVE_INFINITY;
+    const searchEnd = Math.max(3, Math.floor(n * 0.7));
+    for (let i = 0; i < searchEnd; i++) {
+      const d = pts[n - 1].distanceTo(pts[i]);
+      if (d < closeDist) {
+        closeDist = d;
+        closeIdx = i;
+      }
+    }
+    if (closeDist >= 32) return null;
+    const loop = pts.slice(closeIdx);
+    loop[loop.length - 1] = loop[0].clone();
+    if (loop.length > 3 && loop[0].distanceTo(loop[loop.length - 1]) < 1e-6) loop.pop();
+    // 圆
+    if (loop.length >= 5) {
+      const c = new THREE.Vector2();
+      for (const p of loop) c.add(p);
+      c.divideScalar(loop.length);
+      const radii = loop.map((p) => p.distanceTo(c));
+      const r = radii.reduce((a, b) => a + b, 0) / radii.length;
+      const meanDev = radii.reduce((a, b) => a + Math.abs(b - r), 0) / radii.length;
+      const maxDev = Math.max(...radii.map((d) => Math.abs(d - r)));
+      if (r >= 1 && meanDev <= r * 0.17 && maxDev <= r * 0.4) {
+        return { kind: "circle", cx: c.x, cy: c.y, r };
+      }
+    }
+    // 矩形：去掉首尾重复、合并近共线角后恰好 4 角
+    let corners = loop.filter((p, i) => i === 0 || p.distanceTo(loop[i - 1]) > RDP_EPSILON);
+    if (corners.length > 2 && corners[0].distanceTo(corners[corners.length - 1]) <= RDP_EPSILON) corners.pop();
+    if (corners.length === 5) {
+      let flatIdx = -1;
+      let flatTurn = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < corners.length; i++) {
+        const a = corners[(i + corners.length - 1) % corners.length];
+        const b = corners[i];
+        const d = corners[(i + 1) % corners.length];
+        const v1 = b.clone().sub(a);
+        const v2 = d.clone().sub(b);
+        const cos = Math.abs(v1.dot(v2) / (v1.length() * v2.length() || 1));
+        const turn = 1 - cos; // 越小越接近共线
+        if (turn < flatTurn) {
+          flatTurn = turn;
+          flatIdx = i;
+        }
+      }
+      if (flatIdx >= 0 && flatTurn <= 0.16) corners.splice(flatIdx, 1);
+    }
+    if (corners.length !== 4) return null;
+    const edges = corners.map((p, i) => {
+      const q = corners[(i + 1) % corners.length];
+      const dx = q.x - p.x;
+      const dy = q.y - p.y;
+      return { dx, dy, len: Math.hypot(dx, dy) };
+    });
+    for (const e of edges) {
+      if (e.len < 2) return null;
+      // 边必须近似水平或竖直（斜四边形不按矩形识别）
+      if (Math.abs(e.dx) / e.len < 0.62 && Math.abs(e.dy) / e.len < 0.62) return null;
+    }
+    const xs = corners.map((p) => p.x);
+    const ys = corners.map((p) => p.y);
+    const w = Math.max(...xs) - Math.min(...xs);
+    const h = Math.max(...ys) - Math.min(...ys);
+    if (w < 2 || h < 2) return null;
+    return {
+      kind: "rect",
+      cx: (Math.max(...xs) + Math.min(...xs)) / 2,
+      cy: (Math.max(...ys) + Math.min(...ys)) / 2,
+      w,
+      h,
+    };
+  }
+
+  /** 把最近一笔（原始点 + 简化点 + 识别结果）追加到本地笔画日志（my_data/feudal3d_sketch_log），便于诊断识别效果；失败静默。 */
+  private logStroke(tool: string, raw: THREE.Vector2[], pts: THREE.Vector2[], result: string, shape: unknown) {
+    const round = (p: THREE.Vector2): number[] => [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10];
+    const sample = (list: THREE.Vector2[]): number[][] => {
+      const stride = Math.max(1, Math.ceil(list.length / 64));
+      const out: number[][] = [];
+      for (let i = 0; i < list.length; i += stride) out.push(round(list[i]));
+      return out;
+    };
+    void fetch("/api/feudal3d-sketch-log", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tool,
+        result,
+        raw: sample(raw),
+        pts: sample(pts),
+        ...(shape ? { shape } : {}),
+      }),
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => undefined);
+  }
+
   private endStroke(silent: boolean) {
+    this.pushSketchUndo();
     const raw = this.strokePts;
     this.stroking = false;
     this.strokePts = [];
@@ -7048,6 +8440,35 @@ export class Feudal3dEngine {
     // 收笔点接近起点 → 吸附闭合
     if (pts[0].distanceTo(pts[pts.length - 1]) < SNAP_CLOSE_DIST) {
       pts[pts.length - 1] = pts[0].clone();
+    }
+    if (this.tool === "polyline") this.logStroke(this.tool, raw, pts, "polyline", null);
+    // 「自由」工具先做形状识别（圆/矩形转图元）；只有「多段线」才原样入轮廓
+    if (this.tool !== "polyline") {
+      const rec = this.recognizeStrokePrim(pts);
+      if (rec && this.primIsValid(rec)) {
+        this.logStroke(this.tool, raw, pts, rec.kind, rec);
+        const hadPrim = !!this.prim;
+        if (hadPrim) this.stashPrimIntoPolys();
+        if (!hadPrim) {
+          // 之前没有图元：丢弃可能残留的未完成折线，放上新图元。
+          // 有图元时不能清 polygon——stash 刚把旧图元放进去了，清掉就是"画第二个圆第一个消失"
+          this.polygon = [];
+          this.polygonClosed = false;
+        }
+        this.prim = rec;
+        this.commitPrimDrag();
+        this.msg(
+          rec.kind === "circle"
+            ? `已识别为圆形 Ø${(rec.r * 2).toFixed(1)}；可移动或改直径，点「拉伸」生成`
+            : `已识别为矩形 ${rec.w.toFixed(0)}×${rec.h.toFixed(0)}；可移动或改尺寸，点「拉伸」生成`,
+        );
+        return;
+      }
+      this.logStroke(this.tool, raw, pts, "none", null);
+      this.updateSketchObjects();
+      this.msg("未识别出圆/矩形（形状不像或太小）；要画任意形状请选「多段线」工具");
+      this.emit();
+      return;
     }
     const last = this.polygon[this.polygon.length - 1];
     const prevClosed =
@@ -7064,8 +8485,8 @@ export class Feudal3dEngine {
       if (closed) {
         this.sketchLocked = true;
         this.updateSketchObjects();
-        this.msg("轮廓已闭合固定在 2D；已退出绘制，可移动后点「拉伸」");
-        this.exitShapeDrawTool();
+        this.msg("轮廓已闭合固定在 2D；可继续画下一个，点「拉伸」生成");
+        this.settleDrawState();
         return;
       }
       this.updateSketchObjects();
@@ -7083,8 +8504,8 @@ export class Feudal3dEngine {
       this.updateSketchObjects();
       this.sketchLocked = true;
       this.polygonClosed = true;
-      this.msg("轮廓已闭合固定在 2D；已退出绘制，可移动后点「拉伸」");
-      this.exitShapeDrawTool();
+      this.msg("轮廓已闭合固定在 2D；可继续画下一个，点「拉伸」生成");
+      this.settleDrawState();
       return;
     }
     this.updateSketchObjects();
@@ -7112,6 +8533,7 @@ export class Feudal3dEngine {
     this.sketch = null;
     this.sketchFaceRect = null;
     this.sketchIntent = "";
+    window.localStorage.removeItem(SKETCH_AUTOSAVE_KEY);
     this.editingFeatureId = null;
     this.selectedSketchPts = [];
     this.selectedSketchSegs = [];
@@ -7121,6 +8543,7 @@ export class Feudal3dEngine {
     this.nativeEditing = null;
     this.nativeTarget = null;
     this.sketchEntitySel = false;
+    this.clearMultiSelection();
     this.sheetEdgePicked = null;
     if (this.measureFaces.length) {
       const solids = this.measureFaces.map((f) => f.solid);
@@ -7318,6 +8741,7 @@ export class Feudal3dEngine {
     this.selectedSketchPts = [];
     this.selectedSketchSegs = [];
     this.sketchEntitySel = false;
+    this.clearMultiSelection();
   }
 
   /** 当前可拉伸的封闭环（图元、闭合折线、孔） */
@@ -7418,6 +8842,8 @@ export class Feudal3dEngine {
   private sketchLineSelCount(): number {
     if (this.mode !== "sketch") return 0;
     if (this.prim && this.sketchEntitySel) return 1;
+    if (this.selPoly) return 1;
+    if (this.selExtras.length) return this.selExtras.length;
     const n = this.selectedSketchSegs.length || this.inferredSegsFromPts().length;
     if (n) return n;
     if (this.sketchEntitySel && this.sketchPolys().some((c) => c.length >= 2)) return 1;
@@ -7427,6 +8853,7 @@ export class Feudal3dEngine {
   private selectSketchSegment(seg: SketchSegRef) {
     this.selectedSketchSegs = [seg];
     this.sketchEntitySel = false;
+    this.clearMultiSelection();
     const chains = this.sketchPolys();
     const pts = chains[seg.chain];
     const edges = pts ? polyEdgeList(pts, this.chainShowsWrap(seg.chain, pts)) : [];
@@ -7437,11 +8864,13 @@ export class Feudal3dEngine {
       this.selectedSketchPts = [base + e[0], base + e[1]];
     }
     this.refreshSketchHighlight();
+    this.updateDims();
     this.emit();
   }
 
   private hitSketchSegment(e: { clientX: number; clientY: number }): SketchSegRef | null {
-    if (!this.sketch || this.prim) return null;
+    // 图元轮廓不在 sketchPolys 里，二者不冲突；有图元时也要能点选 stash 进轮廓的旧图形
+    if (!this.sketch) return null;
     let best: SketchSegRef | null = null;
     let bestD = window.matchMedia("(pointer: coarse)").matches ? 24 : 14;
     const chains = this.sketchPolys();

@@ -43,6 +43,8 @@ export type PracticePart = {
   title: string;
   image: string;
   preview?: string;
+  /** 参考模型（STL 等浏览器可直接拉的文件），「导入参考模型」按钮用 */
+  model?: string;
   tip?: string;
 };
 
@@ -59,6 +61,7 @@ export const DEFAULT_PRACTICE_PARTS: PracticePart[] = [
     title: "ASME B16.5 Class150 NPS2 滑套法兰",
     image: "/feudal3d-practice/flange-dims.png",
     preview: "/feudal3d-practice/flange-preview.png",
+    model: "/feudal3d-practice/flange-nps2.stl",
     tip: "按尺寸图画法兰：外径、螺栓孔、内孔、轮毂",
   },
   {
@@ -66,6 +69,7 @@ export const DEFAULT_PRACTICE_PARTS: PracticePart[] = [
     title: "台虎钳（尺寸参考）",
     image: "/feudal3d-practice/vise-dims.png",
     preview: "/feudal3d-practice/vise-preview.png",
+    model: "/feudal3d-practice/bench-vise.stl",
     tip: "按尺寸参考画钳体或活动钳口",
   },
 ];

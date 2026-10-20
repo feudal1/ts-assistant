@@ -19,6 +19,10 @@ export type Feudal3dGamepadSample = {
   /** 十字键上/下按下沿，菜单打开时用来移动选项 */
   up: boolean;
   down: boolean;
+  /** 十字键 ←/→ 按下沿：草图里循环切换绘制工具（-1 上一个 / +1 下一个） */
+  cycleTool: number;
+  /** 左摇杆按键（button 10）按下沿：草图里切换 绘画/选中 模式 */
+  pickToggle: boolean;
   /** LT 扳机行程 0–1（长按打开选择圈） */
   lt: number;
   /** X（button 2）按下沿：切换指针模式 */
@@ -39,6 +43,8 @@ const EMPTY: Feudal3dGamepadSample = {
   menu: false,
   up: false,
   down: false,
+  cycleTool: 0,
+  pickToggle: false,
   lt: 0,
   pointer: false,
 };
@@ -86,7 +92,10 @@ export function sampleFeudal3dGamepad(
   const fit = edge(9);
   const up = edge(12);
   const down = edge(13);
-  for (const i of [4, 5, 6, 7, 10, 11, 14, 15]) edge(i);
+  const dpadLeft = edge(14);
+  const dpadRight = edge(15);
+  const pickToggle = edge(10);
+  for (const i of [4, 5, 6, 7, 11]) edge(i);
 
   const lt = Math.max(0, Math.min(1, pad.buttons[6]?.value ?? (pressed(6) ? 1 : 0)));
   // LT 只用于选择圈；RT 不用。缩放仅肩键：LB 拉远，RB 拉近。
@@ -97,13 +106,12 @@ export function sampleFeudal3dGamepad(
   const lookY = -shapeStick(pad.axes[1] ?? 0);
   const stickPanX = shapeStick(pad.axes[2] ?? 0);
   const stickPanY = -shapeStick(pad.axes[3] ?? 0);
-  const dpadX = (pressed(15) ? 1 : 0) - (pressed(14) ? 1 : 0);
   const dpadY = (pressed(12) ? 1 : 0) - (pressed(13) ? 1 : 0);
   return {
     connected: true,
     lookX,
     lookY,
-    panX: stickPanX !== 0 ? stickPanX : dpadX * 0.55,
+    panX: stickPanX,
     panY: stickPanY !== 0 ? stickPanY : dpadY * 0.55,
     zoom,
     confirm,
@@ -113,6 +121,8 @@ export function sampleFeudal3dGamepad(
     menu,
     up,
     down,
+    cycleTool: dpadRight ? 1 : dpadLeft ? -1 : 0,
+    pickToggle,
     lt,
     pointer,
   };

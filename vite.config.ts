@@ -9,6 +9,7 @@ import react from "@vitejs/plugin-react";
 import electron from "vite-plugin-electron/simple";
 import { lazystonesProxyPlugin } from "./vite-lazystones-proxy";
 import { feudal3dPracticePlugin } from "./vite-feudal3d-practice";
+import { feudal3dSketchLogPlugin } from "./vite-feudal3d-sketch-log";
 
 // 东方财富 push2his 等域名的 IPv6 端点会掐断 Node 出站连接（curl 正常），
 // 进程级 IPv4 优先，避免 dev 代理偶发 socket hang up。
@@ -449,6 +450,7 @@ export default defineConfig(({ mode }) => ({
     /** 懒石网参考面板同源代理；须在 servePackedBuildOnTunnelPlugin 之前 */
     lazystonesProxyPlugin(),
     feudal3dPracticePlugin(),
+    feudal3dSketchLogPlugin(),
     servePackedBuildOnTunnelPlugin(),
     swPluginLogProxyStatePlugin(),
     react(),

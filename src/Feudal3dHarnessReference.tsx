@@ -1,12 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ChangeEvent, DragEvent } from "react";
+import { createPortal } from "react-dom";
 import Feudal3dReferenceModelView from "./Feudal3dReferenceModelView";
 import { registerFeudal3dGamepadBack, registerFeudal3dReferenceSession, registerFeudal3dReferenceToggle } from "./feudal3dGamepad";
 import { disposeReferenceObject, objectFromModelFile, renderReferenceThumb } from "./feudal3dReferenceModel";
-import { FEUDAL3D_REFERENCE_EVENT, FEUDAL3D_REFERENCE_MODEL_EVENT, pullFeudal3dReference, pullFeudal3dReferenceModel, type Feudal3dReference } from "./feudal3dReference";
+import {
+  FEUDAL3D_REFERENCE_EVENT,
+  FEUDAL3D_REFERENCE_MODEL_EVENT,
+  pullFeudal3dReference,
+  pullFeudal3dReferenceModel,
+  saveReferenceModelCache,
+  type Feudal3dReference,
+  type Feudal3dReferenceModelDetail,
+} from "./feudal3dReference";
 import type * as THREE from "three";
 
 type LocalModel = { name: string; root: THREE.Object3D; thumbUrl: string };
+
+/** 查看窗显示方式：center = 居中大窗（带暗背景），right = 右侧 1/3 停靠（建模区自动让位） */
+type ViewMode = "center" | "right";
+const VIEW_MODE_KEY = "feudal3d.reference.viewMode";
+
+function initialViewMode(): ViewMode {
+  try {
+    return window.localStorage.getItem(VIEW_MODE_KEY) === "right" ? "right" : "center";
+  } catch {
+    return "center";
+  }
+}
 
 /**
  * 右上角参考。图由 harness 推送；模型由本地导入（STEP / STL / GLB）。
@@ -16,8 +37,13 @@ export default function Feudal3dHarnessReference() {
   const [ref, setRef] = useState<Feudal3dReference | null>(null);
   const [model, setModel] = useState<LocalModel | null>(null);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [viewMode, setViewMode] = useState<ViewMode>(initialViewMode);
+  // 右侧半屏（1/3）要挂到页面外层 flex 行里，建模区才会自动收缩重排
+  const [rowEl, setRowEl] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setRowEl(document.getElementById("feudal3d-page-row"));
+  }, []);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const modelRef = useRef<LocalModel | null>(null);
   modelRef.current = model;
@@ -63,9 +89,9 @@ export default function Feudal3dHarnessReference() {
     return registerFeudal3dReferenceSession(() => {});
   }, [open, model]);
 
-  const takeFile = async (file: File | undefined) => {
+  /** autoOpen=false：启动恢复缓存时只出缩略图不弹大窗；save=false：恢复的模型不再回写存档。 */
+  const takeFile = async (file: File | undefined, opts?: { autoOpen?: boolean; save?: boolean }) => {
     if (!file) return;
-    setBusy(true);
     setError("");
     try {
       const root = await objectFromModelFile(file);
@@ -75,11 +101,12 @@ export default function Feudal3dHarnessReference() {
         if (prev) disposeReferenceObject(prev.root);
         return next;
       });
-      setOpen(true);
+      if (opts?.autoOpen !== false) setOpen(true);
+      if (opts?.save !== false) {
+        void saveReferenceModelCache(file.name, await file.arrayBuffer()).catch(() => undefined);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -88,23 +115,33 @@ export default function Feudal3dHarnessReference() {
 
   useEffect(() => {
     const onModel = (event: Event) => {
-      const detail = ((event as CustomEvent).detail ?? null) as { name?: string; url?: string } | null;
-      const url = detail?.url;
+      const detail = ((event as CustomEvent).detail ?? null) as Feudal3dReferenceModelDetail | null;
       const name = detail?.name;
-      if (!url || !name) return;
+      if (!name) return;
       void (async () => {
-        const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
-        if (!res.ok) throw new Error(`模型下载失败 HTTP ${res.status}`);
-        const blob = await res.blob();
-        await takeFileRef.current(new File([blob], name));
+        let file: File | null = null;
+        if (detail.bytes) {
+          file = new File([detail.bytes], name);
+        } else if (detail.url) {
+          const res = await fetch(detail.url, { signal: AbortSignal.timeout(60000) });
+          if (!res.ok) throw new Error(`模型下载失败 HTTP ${res.status}`);
+          file = new File([await res.blob()], name);
+        }
+        if (!file) return;
+        await takeFileRef.current(file, { autoOpen: !detail.restore, save: !detail.restore });
       })().catch((err) => {
         setError(err instanceof Error ? err.message : String(err));
-        setBusy(false);
       });
     };
     window.addEventListener(FEUDAL3D_REFERENCE_MODEL_EVENT, onModel);
     void pullFeudal3dReferenceModel().catch((err) => console.warn("[Feudal3D 参考模型]", err));
     return () => window.removeEventListener(FEUDAL3D_REFERENCE_MODEL_EVENT, onModel);
+  }, []);
+
+  useEffect(() => {
+    const onImportRequest = () => fileRef.current?.click();
+    window.addEventListener("feudal3d-reference-import", onImportRequest);
+    return () => window.removeEventListener("feudal3d-reference-import", onImportRequest);
   }, []);
 
   const onFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -126,6 +163,18 @@ export default function Feudal3dHarnessReference() {
     if (!ref) setOpen(false);
   };
 
+  const switchViewMode = () => {
+    setViewMode((prev) => {
+      const next: ViewMode = prev === "center" ? "right" : "center";
+      try {
+        window.localStorage.setItem(VIEW_MODE_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
   const showingModel = open && model;
   const showingImage = open && !model && ref;
 
@@ -144,19 +193,49 @@ export default function Feudal3dHarnessReference() {
           </button>
         ) : null}
         <input ref={fileRef} type="file" accept=".step,.stp,.stl,.glb,.gltf" style={{ display: "none" }} onChange={onFile} />
-        <button type="button" style={importBtnStyle} disabled={busy} title="把 STEP / STL / GLB 放到右上角，打开后用手柄旋转" onClick={() => fileRef.current?.click()}>
-          {busy ? "正在读入…" : "导入模型"}
-        </button>
         {error ? <div style={errorStyle}>{error}</div> : null}
       </div>
-      {showingModel ? (
+      {showingModel && viewMode === "right" && rowEl
+        ? createPortal(
+            <div role="dialog" aria-label="参考模型" style={dockStyle}>
+              <div style={dockSheetStyle}>
+                <Feudal3dReferenceModelView key={model.name} object={model.root} modelName={model.name} />
+                <div style={captionStyle}>
+                  <strong>{model.name}</strong>
+                  <span style={{ color: "#86909c" }}>左摇杆旋转 · 右摇杆平移 · LB/RB 缩放</span>
+                  <span style={{ marginLeft: "auto", color: "#86909c" }}>三杠或 B 关闭</span>
+                  <button
+                    type="button"
+                    style={closeBtnStyle}
+                    title="切回顾问居中大窗"
+                    onClick={switchViewMode}
+                  >
+                    居中大窗
+                  </button>
+                  <button type="button" style={closeBtnStyle} onClick={clearModel}>清除</button>
+                  <button type="button" style={closeBtnStyle} onClick={() => setOpen(false)}>关闭</button>
+                </div>
+              </div>
+            </div>,
+            rowEl,
+          )
+        : null}
+      {showingModel && viewMode === "center" ? (
         <div role="dialog" aria-label="参考模型" style={backdropStyle}>
           <div style={sheetStyle}>
-            <Feudal3dReferenceModelView object={model.root} />
+            <Feudal3dReferenceModelView key={model.name} object={model.root} modelName={model.name} />
             <div style={captionStyle}>
               <strong>{model.name}</strong>
               <span style={{ color: "#86909c" }}>左摇杆旋转 · 右摇杆平移 · LB/RB 缩放</span>
               <span style={{ marginLeft: "auto", color: "#86909c" }}>三杠或 B 关闭</span>
+              <button
+                type="button"
+                style={closeBtnStyle}
+                title="切到右侧 1/3 停靠，建模区自动让位"
+                onClick={switchViewMode}
+              >
+                右侧停靠
+              </button>
               <button type="button" style={closeBtnStyle} onClick={clearModel}>清除</button>
               <button type="button" style={closeBtnStyle} onClick={() => setOpen(false)}>关闭</button>
             </div>
@@ -226,17 +305,6 @@ const thumbLabelStyle: CSSProperties = {
   textOverflow: "ellipsis",
 };
 
-const importBtnStyle: CSSProperties = {
-  border: "1px solid #d9dfe8",
-  background: "#fff",
-  borderRadius: 8,
-  padding: "4px 10px",
-  font: "12px system-ui,sans-serif",
-  color: "#1d2129",
-  cursor: "pointer",
-  boxShadow: "0 4px 14px #0f172a22",
-};
-
 const errorStyle: CSSProperties = {
   maxWidth: 168,
   padding: "4px 8px",
@@ -267,6 +335,29 @@ const sheetStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   boxShadow: "0 16px 48px #0f172a55",
+};
+
+/** 右侧 1/3 停靠：portal 到页面外层 flex 行（feudal3d-page-row），参与布局，建模区自动收缩重排 */
+const dockStyle: CSSProperties = {
+  flex: "0 0 33.333%",
+  minWidth: 280,
+  maxWidth: "100%",
+  alignSelf: "stretch",
+  position: "relative",
+  zIndex: 30,
+  background: "#fff",
+  borderLeft: "1px solid #d9dfe8",
+  boxShadow: "-12px 0 32px #0f172a2e",
+  display: "flex",
+};
+
+const dockSheetStyle: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  display: "flex",
+  flexDirection: "column",
+  overflow: "hidden",
+  background: "#fff",
 };
 
 const fullImageStyle: CSSProperties = {
