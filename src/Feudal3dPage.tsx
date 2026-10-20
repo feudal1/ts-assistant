@@ -656,6 +656,168 @@ const segBtnStyle = (active: boolean): CSSProperties => ({
   ...(active ? { background: "#2563eb", borderColor: "#2563eb", color: "#fff", fontWeight: 600 } : null),
 });
 
+const numPadStyle: CSSProperties = {
+  position: "absolute",
+  bottom: "calc(100% + 8px)",
+  right: 0,
+  display: "grid",
+  gridTemplateColumns: "repeat(4, 44px)",
+  gap: 5,
+  padding: 6,
+  borderRadius: 10,
+  border: "1px solid #d97706",
+  background: "rgba(255,251,235,0.97)",
+  boxShadow: "0 4px 14px rgba(0,0,0,0.18)",
+  zIndex: 60,
+  userSelect: "none",
+};
+
+const numPadKeyStyle = (kind?: "ok" | "cancel"): CSSProperties => ({
+  height: 36,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  borderRadius: 7,
+  fontSize: 14,
+  fontWeight: 600,
+  cursor: "pointer",
+  touchAction: "manipulation",
+  ...(kind === "ok"
+    ? { background: "#d97706", color: "#fff" }
+    : kind === "cancel"
+      ? { background: "#e5e7eb", color: "#374151" }
+      : { background: "#fff", color: "#1f2937", border: "1px solid #e5e7eb" }),
+});
+
+/** 底栏数字输入框 + 虚拟数字键盘：触屏不弹系统键盘，输入即触发 onInput（引擎实时重建预览） */
+function KeypadNumberInput(props: {
+  value: number;
+  onInput: (v: number) => void;
+  style?: CSSProperties;
+  ariaLabel?: string;
+  title?: string;
+}) {
+  const [txt, setTxt] = useState<string | null>(null);
+  const [padOpen, setPadOpen] = useState(false);
+  const freshRef = useRef(true);
+  const openValueRef = useRef(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const shown = txt ?? String(Math.round(props.value * 10) / 10);
+  const apply = (t: string) => {
+    setTxt(t);
+    const v = parseFloat(t);
+    if (Number.isFinite(v)) props.onInput(v);
+  };
+  const close = () => {
+    setPadOpen(false);
+    setTxt(null);
+    // 一并失焦：否则输入框仍持有焦点，再点它不触发 onFocus、键盘弹不出来
+    inputRef.current?.blur();
+  };
+  const press = (k: string) => {
+    const cur = txt ?? String(Math.round(props.value * 10) / 10);
+    if (freshRef.current && (/\d/.test(k) || k === ".")) {
+      freshRef.current = false;
+      apply(k === "." ? "0." : k);
+      return;
+    }
+    freshRef.current = false;
+    if (/\d/.test(k)) {
+      apply(cur === "" || cur === "0" ? k : cur === "-0" ? "-" + k : cur + k);
+    } else if (k === "⌫") {
+      apply(cur.slice(0, -1));
+    } else if (k === "C") {
+      apply("");
+    } else if (k === ".") {
+      if (!cur.includes(".")) apply(cur === "" ? "0." : cur === "-" ? "-0." : cur + ".");
+    } else if (k === "±") {
+      if (cur !== "" && cur !== "0") apply(cur.startsWith("-") ? cur.slice(1) : "-" + cur);
+    }
+  };
+  return (
+    <span style={{ position: "relative", display: "inline-flex" }}>
+      <input
+        ref={inputRef}
+        type="text"
+        inputMode="none"
+        style={props.style}
+        aria-label={props.ariaLabel}
+        title={props.title}
+        value={shown}
+        onFocus={() => {
+          freshRef.current = true;
+          openValueRef.current = props.value;
+          setPadOpen(true);
+        }}
+        onChange={(e) => {
+          // 物理键盘输入过滤：只留数字、一个小数点、开头一个负号
+          const raw = e.target.value;
+          let v = raw.replace(/[^\d.-]/g, "");
+          const dot = v.indexOf(".");
+          if (dot >= 0) v = v.slice(0, dot + 1) + v.slice(dot + 1).replace(/\./g, "");
+          const neg = v.startsWith("-");
+          v = (neg ? "-" : "") + v.slice(neg ? 1 : 0).replace(/-/g, "");
+          if (v !== raw) e.target.value = v;
+          apply(v);
+        }}
+        onBlur={close}
+      />
+      {padOpen ? (
+        <div style={numPadStyle} onPointerDown={(e) => e.preventDefault()}>
+          {["789⌫", "456C", "123.", "±0"].map((row, i) => (
+            <div key={i} style={{ display: "contents" }}>
+              {[...row].map((k) => (
+                <div
+                  key={k}
+                  style={numPadKeyStyle()}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    press(k);
+                  }}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onContextMenu={(e) => e.preventDefault()}
+                >
+                  {k}
+                </div>
+              ))}
+              {i === 3 ? (
+                <>
+                  <div
+                    style={numPadKeyStyle("cancel")}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      props.onInput(openValueRef.current);
+                      close();
+                    }}
+                    onPointerUp={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.preventDefault()}
+                  >
+                    取消
+                  </div>
+                  <div
+                    style={numPadKeyStyle("ok")}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      close();
+                    }}
+                    onPointerUp={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.preventDefault()}
+                  >
+                    确定
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </span>
+  );
+}
+
 function modeHint(st: Feudal3dState): string {
   if (st.moveMode) return "移动模式：按住零件拖动平移，视角保持不变；空白处拖动平移视图，滚轮缩放；Esc 退出";
   if (st.mode === "sketch" && st.tool === "move") {
@@ -1995,13 +2157,12 @@ export default function Feudal3dPage() {
           >
             −
           </button>
-          <input
-            type="number"
+          <KeypadNumberInput
             style={depthInputStyle}
+            ariaLabel="拉伸深度"
+            title="拉伸深度"
             value={Math.round(st.depth * 10) / 10}
-            min={0.5}
-            step={1}
-            onChange={(e) => eng()?.setDepth(Number(e.target.value))}
+            onInput={(v) => eng()?.setDepth(v)}
           />
           <button
             type="button"
@@ -2039,13 +2200,12 @@ export default function Feudal3dPage() {
           {st.primKind === "tube" && st.mode === "extrude" ? (
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <span style={editLabelStyle}>壁厚</span>
-              <input
-                type="number"
+              <KeypadNumberInput
                 style={{ ...depthInputStyle, width: 60 }}
+                ariaLabel="壁厚"
+                title="壁厚"
                 value={Math.round(st.tubeWall * 10) / 10}
-                min={0.5}
-                step={1}
-                onChange={(e) => eng()?.setTubeWall(Number(e.target.value))}
+                onInput={(v) => eng()?.setTubeWall(v)}
               />
             </div>
           ) : null}
