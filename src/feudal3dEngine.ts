@@ -4849,7 +4849,8 @@ export class Feudal3dEngine {
     onCommit: (v: number) => void,
   ) {
     const input = document.createElement("input");
-    input.type = "number";
+    // 用 text：number 输入框会把 "45." 这类带尾点的中间态清成空串，虚拟键盘就输不了小数点
+    input.type = "text";
     input.inputMode = "none";
     input.value = fmtDim(value);
     input.min = isPosDim ? String(-DIM_MAX) : min;
@@ -4880,12 +4881,24 @@ export class Feudal3dEngine {
       else this.updateDims();
     };
     this.dimEditDone = done;
-    const keypad = this.buildDimKeypad(input, () => done(true), () => done(false));
+    // fresh：编辑器刚打开，键盘首键替换预填值；物理键盘一打字也退出 fresh
+    const padState = { fresh: true };
+    const keypad = this.buildDimKeypad(input, () => done(true), () => done(false), padState);
     pad.push(keypad);
     input.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
       if (ev.key === "Enter") done(true);
       else if (ev.key === "Escape") done(false);
+    });
+    // 物理键盘输入过滤：只留数字、一个小数点、开头一个负号
+    input.addEventListener("input", () => {
+      padState.fresh = false;
+      let v = input.value.replace(/[^\d.-]/g, "");
+      const dot = v.indexOf(".");
+      if (dot >= 0) v = v.slice(0, dot + 1) + v.slice(dot + 1).replace(/\./g, "");
+      const neg = v.startsWith("-");
+      v = (neg ? "-" : "") + v.slice(neg ? 1 : 0).replace(/-/g, "");
+      if (v !== input.value) input.value = v;
     });
     input.addEventListener("blur", () => done(true));
     input.addEventListener("click", (ev) => ev.stopPropagation());
@@ -4896,8 +4909,13 @@ export class Feudal3dEngine {
     input.select();
   }
 
-  /** 尺寸输入框下方的虚拟数字键盘：触屏/鼠标都可直接点按输入 */
-  private buildDimKeypad(input: HTMLInputElement, commit: () => void, cancel: () => void): HTMLDivElement {
+  /** 尺寸输入框下方的虚拟数字键盘：触屏/鼠标都可直接点按输入；fresh 期首键替换预填值 */
+  private buildDimKeypad(
+    input: HTMLInputElement,
+    commit: () => void,
+    cancel: () => void,
+    padState: { fresh: boolean },
+  ): HTMLDivElement {
     const el = document.createElement("div");
     const s = el.style;
     s.position = "absolute";
@@ -4920,6 +4938,12 @@ export class Feudal3dEngine {
       input.value = t;
     };
     const digit = (d: string) => {
+      // 编辑器刚打开：首键直接替换预填的当前值（计算器习惯，不用先按 C）
+      if (padState.fresh) {
+        set(d);
+        padState.fresh = false;
+        return;
+      }
       const v = cur();
       set(v === "" || v === "0" ? d : v === "-0" ? "-" + d : v + d);
     };
@@ -4958,17 +4982,28 @@ export class Feudal3dEngine {
       el.appendChild(b);
     };
     for (const d of ["7", "8", "9"]) key(d, () => digit(d));
-    key("⌫", () => set(cur().slice(0, -1)));
+    key("⌫", () => {
+      padState.fresh = false;
+      set(cur().slice(0, -1));
+    });
     for (const d of ["4", "5", "6"]) key(d, () => digit(d));
-    key("C", () => set(""));
+    key("C", () => {
+      padState.fresh = false;
+      set("");
+    });
     for (const d of ["1", "2", "3"]) key(d, () => digit(d));
     key(".", () => {
+      if (padState.fresh) {
+        set("0.");
+        padState.fresh = false;
+        return;
+      }
       const v = cur();
-      if (!v.includes(".")) set(v === "" ? "0." : v + ".");
+      if (!v.includes(".")) set(v === "" ? "0." : v === "-" ? "-0." : v + ".");
     });
     key("±", () => {
-      const v = parseFloat(cur());
-      if (Number.isFinite(v) && v !== 0) set(String(-v));
+      const v = cur();
+      if (v !== "" && v !== "0") set(v.startsWith("-") ? v.slice(1) : "-" + v);
     });
     key("0", () => digit("0"));
     key("取消", cancel, "cancel");
