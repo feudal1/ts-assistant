@@ -36,7 +36,7 @@ import {
  * Feudal3D 三维建模引擎（纯 three.js，自绘视图控制，为平板触摸优化）。
  *
  * 第一版能力：
- * - 点按选择实体平面 → 进入草图模式（相机自动正对所选面）
+ * - 双击实体平面 → 进入草图模式（相机自动正对所选面）；单击只选中面
  * - 移动模式：按住零件沿当前视线平移，相机不转动、不切到正对面
  * - 草图：拖动一笔自由绘制 / 点按逐个添加角点，自动闭合成多边形
  * - 拉伸：实时预览深度与方向，确认后生成新实体（可撤销）
@@ -760,17 +760,6 @@ export class Feudal3dEngine {
   private nativeTarget:number|null=null;
   private nativeEditing:string|null=null;
   private nativeInnerLoops:number[][][]=[];
-  editNativeSelectedFeature(){
-    const selected=this.selected,i=selected?.solid.mesh.userData.bodyIndex;if(!selected||typeof i!=="number")return;
-    const b=this.nativeBodies[i],tri=selected.solid.faceTris.get(selected.faceId)?.[0];
-    if(tri===undefined)return;const p=selected.solid.mesh.geometry.getAttribute("position"),point=new THREE.Vector3();for(let k=0;k<3;k++)point.add(new THREE.Vector3().fromBufferAttribute(p,tri*3+k));point.multiplyScalar(1/3);
-    for(const op of [...(b.operations??[])].reverse()){
-      if(!op.profile)continue;const g=bodyGeometry({type:"extrusion",name:op.name,origin:op.origin,axis:op.axis,x:op.profile.x,y:op.profile.y,loops:op.profile.loops,depth:op.depth}),v=g.getAttribute("position"),idx=g.index;let matches=false;const t=new THREE.Triangle(),closest=new THREE.Vector3();
-      for(let j=0;j<(idx?.count??v.count);j+=3){t.a.fromBufferAttribute(v,idx?idx.getX(j):j);t.b.fromBufferAttribute(v,idx?idx.getX(j+1):j+1);t.c.fromBufferAttribute(v,idx?idx.getX(j+2):j+2);t.closestPointToPoint(point,closest);if(closest.distanceTo(point)<.02){matches=true;break;}}g.dispose();if(matches){this.editNativeFeature(i,op.id);return;}
-    }
-    this.editNativeFeature(i);
-  }
-
   editNativeFeature(index:number,id?:string){
     const b=this.nativeBodies[index],op=b?.operations?.find(o=>o.id===id);
     if(b?.type==="sprocket"&&!op){
@@ -1626,7 +1615,7 @@ export class Feudal3dEngine {
     );
     this.updateDims();
     this.updateSketchObjects();
-    this.msg("修改草图：框选顶点后拖动平移，或在底栏按 X/Y 平移；点空白退出");
+    this.msg("修改草图：框选顶点后拖动平移，或在底栏按 X/Y 平移；点左上角「退出草图」退出");
     this.emit();
   }
 
@@ -8105,7 +8094,7 @@ export class Feudal3dEngine {
     this.pickClick = null;
   }
 
-  /** 单击编辑特征，双击进草图 */
+  /** 单击选中面，双击进草图 */
   private noteSelectClick(e: { clientX: number; clientY: number }) {
     if (this.isBackgroundClick(e)) {
       this.clearPickClickTimer();
@@ -8192,17 +8181,10 @@ export class Feudal3dEngine {
     this.applyFaceSelection(hit);
     const surface = hit.solid.surfaces?.get(hit.faceId);
     const canSketch = surface?.kind !== "cylinder" && surface?.kind !== "curved";
+    // 单击只选中面：进草图走双击（新建）、特征树点选（修改）或「草图」菜单
     if (intent === "edit") {
-      if (this.nativeGroup) {
-        this.editNativeSelectedFeature();
-        return;
-      }
-    const host = this.features.find(
-      (f) => f.solid === hit.solid && (f.type === "box" || f.type === "extrude"),
-    );
-    if (host) this.enterSketchEditFromFeature(host);
-    else this.emit();
-    return;
+      this.emit();
+      return;
     }
     if (canSketch) this.enterSketch();
     else this.emit();

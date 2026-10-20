@@ -52,7 +52,8 @@ import { savePastedFeudal3dProject, setFeudal3dProjectFilePath } from "./feudal3
  * 矩形/圆形自动生成尺寸标注与放置位置标注（距面左下角），点击标注可直接改数值/位置。
  * 选中侧面可进入倒圆角：点选平行于拉伸方向的边线，设半径生成圆角（可撤销）。
  * 测量：点选两个平面，显示沿法向的垂直距离（须平行）。
- * 特征编辑：单击实体面编辑该特征（3D 上显示尺寸，点标注改数值）；双击实体面进入草图。
+ * 特征编辑：单击实体面只选中（底栏给删除/透明操作）；双击实体面进入草图；修改特征草图走特征树点选。
+ * 草图模式左上角「更多」旁有「退出草图」键（Esc 同效）。
  * 名称在编辑面板里改；删除在选中面的底栏里（圆角在树面板删）。
  * 左侧特征树：树形视图（一行一个特征，悬停看详情）+ AI 可读的代码视图。
  * 日志：建模操作与「生成到 SolidWorks」结果单独一页，左上「日志」按钮打开。
@@ -844,7 +845,7 @@ function modeHint(st: Feudal3dState): string {
       : "点面即可修改对应特征；用左侧「创建」添加草图、钣金法兰或线性阵列";
   }
   if (st.mode === "select" && st.selectedPlaneName) {
-    return `已选中 ${st.selectedPlaneName}：直接进入草图拉伸，模型为空也能开始建模`;
+    return `已选中 ${st.selectedPlaneName}：双击进入草图拉伸，模型为空也能开始建模`;
   }
   if (st.mode === "select" && st.solidCount === 0) {
     return "模型已空：点「上视」基准面画草图重新开始，或用「重置模型」恢复基座";
@@ -865,7 +866,7 @@ function modeHint(st: Feudal3dState): string {
   }
   if (st.mode === "sketch") {
     if (st.sketchIntent === "edit") {
-      return "修改草图：点选线条后可删除或镜像/阵列；拖框选顶点平移。点空白退出。";
+      return "修改草图：点选线条后可删除或镜像/阵列；拖框选顶点平移。点左上角「退出草图」退出。";
     }
     if (st.tool === "rect") {
       return "矩形：按住拖出矩形。手柄：右摇杆移动笔尖，A 定一角，再按 A 定对角，B 取消";
@@ -888,8 +889,8 @@ function modeHint(st: Feudal3dState): string {
     return "拉伸预览：调整深度与方向，确认后生成实体；点击尺寸标注可直接修改数值";
   }
   return st.hasSelection
-    ? "已选中面（橙色高亮）：可进入草图、倒圆角、透明化，或直接删除该特征；尺寸标注可点改"
-    : "单击实体编辑特征，双击平面进草图；编辑或草图中点空白处退出";
+    ? "已选中面（橙色高亮）：双击进草图，或倒圆角、透明化、删除该特征"
+    : "单击选中面/特征，双击平面进草图；草图中点左上角「退出草图」或按 Esc 退出";
 }
 
 export default function Feudal3dPage() {
@@ -1833,6 +1834,16 @@ export default function Feudal3dPage() {
               >
                 更多{topMoreOpen ? "▴" : "▾"}
               </button>
+              {st.mode === "sketch" ? (
+                <button
+                  type="button"
+                  style={miniBtnStyle}
+                  title="退出草图，回到选择模式（Esc 同效；未确认的绘制/修改不生效）"
+                  onClick={() => eng()?.cancelSketch()}
+                >
+                  退出草图
+                </button>
+              ) : null}
               {topMoreOpen && topMorePos ? (
                 <div role="menu" style={{ ...topMoreMenuStyle, top: topMorePos.top, left: topMorePos.left, maxHeight: `calc(100dvh - ${topMorePos.top + 8}px)`, overflowY: "auto" }}>
                   <div style={menuSectionStyle}>建模</div>
