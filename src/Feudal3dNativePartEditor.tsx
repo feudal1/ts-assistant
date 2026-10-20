@@ -17,6 +17,8 @@ export default function Feudal3dNativePartEditor({part,engine,onClose,mode,engin
   const [bodies,setBodies]=useState(part.nativeBodies!),[bodiesReady,setBodiesReady]=useState(false),[_pick,setPick]=useState<Feudal3dBodyPick|null>(null),[busy,setBusy]=useState(true),[message,setMessage]=useState("正在准备零件模型…"),[treeOpen,setTreeOpen]=useState(true),[treeTab,setTreeTab]=useState<"tree"|"code">("tree"),[selected,setSelected]=useState(""),[nameCopied,setNameCopied]=useState(false),[xformOpen,setXformOpen]=useState(false);
   const history=useRef<{undo:NativeBody[][];redo:NativeBody[][]}>({undo:[],redo:[]}),client=useRef(new Feudal3dSolidClient()),lock=useRef(false),alive=useRef(true),prevCount=useRef(-1);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;client.current.dispose();engine.setNativeCommit(null);engine.hideNativeBodies();};},[engine]);
+  // Ctrl+Z 撤销最近一次实体编辑（输入框内交给原生撤销）
+  useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if(!e.ctrlKey||e.metaKey||e.repeat||e.key.toLowerCase()!=="z")return;const t=e.target as HTMLElement|null;if(t&&(t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.isContentEditable))return;if(busy||lock.current||!history.current.undo.length)return;e.preventDefault();travel("undo");};window.addEventListener("keydown",onKey);return()=>window.removeEventListener("keydown",onKey);});
   useEffect(()=>{
     let go=true;
     engine.clearGhost(true);

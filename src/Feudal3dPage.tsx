@@ -836,6 +836,20 @@ export default function Feudal3dPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Ctrl+Z：撤销最近一次特征操作。装配弹窗有自己的 Ctrl+Z，native 零件编辑器用自身撤销历史，都不在这接管
+  useEffect(() => {
+    if (assemblyOpen || nativePart) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.metaKey || event.repeat || event.key.toLowerCase() !== "z") return;
+      const el = event.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      event.preventDefault();
+      eng()?.undo();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [assemblyOpen, nativePart]);
   const logRecords = useSyncExternalStore(subscribeFeudal3dLog, getFeudal3dLog);
 
   const hydratedRef = useRef(false);
