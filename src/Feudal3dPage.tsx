@@ -1040,7 +1040,7 @@ export default function Feudal3dPage() {
           // 挂载即回存仅限「刚从服务器读到」的文档；localStorage 旧快照不回存，避免覆盖服务端新版本
           if (last?.fromServer) {
             const snap = engine.exportDocument();
-            if (snap.sheet) void saveLastFeudal3dDocument(snap);
+            if (snap.sheet || snap.solid) void saveLastFeudal3dDocument(snap);
           }
         }
       } catch {
@@ -1067,7 +1067,7 @@ export default function Feudal3dPage() {
         return;
       }
       const doc = engine.exportDocument();
-      if (doc.sheet) {
+      if (doc.sheet || doc.solid) {
         void saveLastFeudal3dDocument(doc).then((result) => {
           if (result.stale && result.doc) {
             suppressNextAutosaveRef.current = true;

@@ -32,13 +32,14 @@ export function startFeudal3dViewSync(): () => void {
           await sleep(1500);
         } else if (command === "reloadLast") {
           // ZCode 等外部工具改完 feudal3d_last.json 后推送重载（PUT /api/feudal3d-document → POST command）
-          requestFeudal3dView("sheet");
-          await sleep(80);
           try {
             const res = await fetch(`${origin}/api/feudal3d-document`);
             const data = (await res.json()) as { document?: unknown };
-            if (data.document && (data.document as { workspace?: string }).workspace === "sheet") {
-              window.__feudal3d?.applyDocument?.(data.document as never, "已载入外部修正的钣金模型");
+            const ws = data.document ? (data.document as { workspace?: string }).workspace : undefined;
+            if (ws === "sheet" || ws === "solid") {
+              requestFeudal3dView(ws === "sheet" ? "sheet" : "model");
+              await sleep(80);
+              window.__feudal3d?.applyDocument?.(data.document as never, ws === "sheet" ? "已载入外部修正的钣金模型" : "已载入外部修正的实体模型");
               await sleep(480);
             }
           } catch {

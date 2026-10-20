@@ -13,7 +13,12 @@ import {
   type SheetPart,
   type SheetPickEdge,
 } from "./feudal3dSheet";
-import { FEUDAL3D_DEMO_DOCUMENT, type Feudal3dDocument } from "./feudal3dDocument";
+import {
+  FEUDAL3D_DEMO_DOCUMENT,
+  type Feudal3dDocument,
+  type Feudal3dSolidDoc,
+  type Feudal3dSolidFeatureDoc,
+} from "./feudal3dDocument";
 import {
   FEUDAL3D_GAMEPAD_HINT,
   feudal3dAimClient,
@@ -2469,7 +2474,89 @@ export class Feudal3dEngine {
             flanges: part.flanges.map((f) => ({ ...f })),
           }
         : null,
+      solid: this.exportSolidDoc(),
     };
+  }
+
+  /** solid 工作区特征树序列化；钣金态 / native 零件编辑态返回 null（各自另有存储） */
+  private exportSolidDoc(): Feudal3dSolidDoc | null {
+    if (this.workspace !== "solid" || this.nativeGroup) return null;
+    const filletList = (fs: FilletSpec[]): { cornerIndex: number; radius: number }[] =>
+      fs.map((f) => ({ cornerIndex: f.cornerIndex, radius: f.radius }));
+    const vec2List = (pts: THREE.Vector2[] | null | undefined): [number, number][] | null =>
+      pts && pts.length ? pts.map((p) => [p.x, p.y]) : null;
+    const prismDoc = (p: Prism | undefined) =>
+      p
+        ? {
+            origin: [p.origin.x, p.origin.y, p.origin.z] as [number, number, number],
+            xAxis: [p.xAxis.x, p.xAxis.y, p.xAxis.z] as [number, number, number],
+            yAxis: [p.yAxis.x, p.yAxis.y, p.yAxis.z] as [number, number, number],
+            zAxis: [p.zAxis.x, p.zAxis.y, p.zAxis.z] as [number, number, number],
+            depth: p.depth,
+          }
+        : null;
+    const features: Feudal3dSolidFeatureDoc[] = [];
+    for (const f of this.features) {
+      if (f.sheetFeature || f.sheetFlange) continue;
+      if (f.type === "fillet") {
+        if (f.hostId === undefined || f.cornerIndex === undefined) continue;
+        features.push({
+          type: "fillet",
+          id: f.id,
+          name: f.name,
+          hostId: f.hostId,
+          cornerIndex: f.cornerIndex,
+          radius: f.radius ?? 0,
+        });
+        continue;
+      }
+      const prism = prismDoc(f.prism);
+      if (!prism) continue;
+      const fillets = filletList(f.fillets ?? []);
+      if (f.type === "box") {
+        features.push({
+          type: "box",
+          id: f.id,
+          name: f.name,
+          size: f.size ? [f.size.x, f.size.y, f.size.z] : [0, 0, 0],
+          prism,
+          contourBase: vec2List(f.contourBase) ?? [],
+          fillets,
+        });
+      } else if (f.type === "extrude") {
+        features.push({
+          type: "extrude",
+          id: f.id,
+          name: f.name,
+          depth: f.depth ?? 0,
+          dir: f.dir ?? 1,
+          prism,
+          contourBase: vec2List(f.contourBase) ?? [],
+          contourInner: vec2List(f.contourInner),
+          sketchLoops: f.sketchLoops?.length ? f.sketchLoops.map((l) => vec2List(l) ?? []) : null,
+          ...(f.wall !== undefined ? { wall: f.wall } : {}),
+          sketchOn: f.sketchOn
+            ? {
+                hostName: f.sketchOn.hostName,
+                plane: {
+                  origin: [f.sketchOn.plane.origin.x, f.sketchOn.plane.origin.y, f.sketchOn.plane.origin.z] as [number, number, number],
+                  xAxis: [f.sketchOn.plane.xAxis.x, f.sketchOn.plane.xAxis.y, f.sketchOn.plane.xAxis.z] as [number, number, number],
+                  yAxis: [f.sketchOn.plane.yAxis.x, f.sketchOn.plane.yAxis.y, f.sketchOn.plane.yAxis.z] as [number, number, number],
+                  normal: [f.sketchOn.plane.normal.x, f.sketchOn.plane.normal.y, f.sketchOn.plane.normal.z] as [number, number, number],
+                },
+                faceBBox: {
+                  min: [f.sketchOn.faceBBox.min.x, f.sketchOn.faceBBox.min.y, f.sketchOn.faceBBox.min.z] as [number, number, number],
+                  max: [f.sketchOn.faceBBox.max.x, f.sketchOn.faceBBox.max.y, f.sketchOn.faceBBox.max.z] as [number, number, number],
+                },
+              }
+            : null,
+          sketchPrim: f.sketchPrim ? { ...f.sketchPrim } : null,
+          sketchPolygon: vec2List(f.sketchPolygon),
+          fillets,
+        });
+      }
+    }
+    return { extrudeCount: this.extrudeCount, features };
   }
 
   applyDocument(doc: Feudal3dDocument, note = "已载入上次模型") {
@@ -2495,8 +2582,123 @@ export class Feudal3dEngine {
       this.fitView();
       this.msg(note);
       appendFeudal3dLog("ok", note, `法兰 ${src.flanges.length} 条 · 板厚 ${r1(src.thickness)} mm`);
+    } else if (this.workspace === "solid" && doc.solid?.features.length) {
+      this.installSolidDoc(doc.solid);
+      this.fitView();
+      this.msg(note);
+      appendFeudal3dLog("ok", note, `特征 ${doc.solid.features.length} 条`);
     }
     this.emit();
+  }
+
+  /** 按 solid 文档重建特征树（自动缓存恢复）：清空后按序重放几何与圆角 */
+  private installSolidDoc(doc: Feudal3dSolidDoc) {
+    if (this.nativeGroup) return;
+    this.backToSelectHard();
+    while (this.solids.length > 0) {
+      const last = this.solids.pop()!;
+      this.disposeSolid(last);
+      this.scene.remove(last.mesh);
+    }
+    this.features = [];
+    this.extrudeCount = 0;
+    this.filletCount = 0;
+    this.selected = null;
+    this.hover = null;
+    for (const fd of doc.features) {
+      if (fd.type === "fillet") {
+        const host = this.features.find((f) => f.id === fd.hostId);
+        if (!host || fd.cornerIndex < 0) continue;
+        const spec = this.filletSpecForPick(host, fd.cornerIndex, fd.radius);
+        if ("error" in spec) continue;
+        const prevFillets = (host.fillets ?? []).map((f) => ({ ...f }));
+        host.fillets = nextFilletsOf(host, spec.cornerIndex, spec.radius);
+        this.features.push({
+          id: fd.id,
+          name: fd.name,
+          type: "fillet",
+          solid: host.solid,
+          bbox: this.solidBBox(host.solid),
+          hostId: host.id,
+          cornerIndex: fd.cornerIndex,
+          radius: fd.radius,
+          prevFillets,
+        });
+        this.filletCount++;
+        continue;
+      }
+      const prism: Prism = {
+        origin: new THREE.Vector3(...fd.prism.origin),
+        xAxis: new THREE.Vector3(...fd.prism.xAxis),
+        yAxis: new THREE.Vector3(...fd.prism.yAxis),
+        zAxis: new THREE.Vector3(...fd.prism.zAxis),
+        depth: fd.prism.depth,
+      };
+      const contourBase = fd.contourBase.map(([x, y]) => new THREE.Vector2(x, y));
+      if (contourBase.length < 3) continue;
+      const rec: FeatureRecord =
+        fd.type === "box"
+          ? {
+              id: fd.id,
+              name: fd.name,
+              type: "box",
+              solid: null as unknown as Solid,
+              bbox: { min: new THREE.Vector3(), max: new THREE.Vector3() },
+              size: new THREE.Vector3(...fd.size),
+              prism,
+              contourBase,
+              fillets: fd.fillets.map((f) => ({ ...f })),
+            }
+          : {
+              id: fd.id,
+              name: fd.name,
+              type: "extrude",
+              solid: null as unknown as Solid,
+              bbox: { min: new THREE.Vector3(), max: new THREE.Vector3() },
+              prism,
+              contourBase,
+              contourInner: fd.contourInner?.length ? fd.contourInner.map(([x, y]) => new THREE.Vector2(x, y)) : null,
+              sketchLoops: fd.sketchLoops?.length ? fd.sketchLoops.map((l) => l.map(([x, y]) => new THREE.Vector2(x, y))) : null,
+              ...(fd.wall !== undefined ? { wall: fd.wall } : {}),
+              fillets: fd.fillets.map((f) => ({ ...f })),
+              sketchOn: fd.sketchOn
+                ? {
+                    hostName: fd.sketchOn.hostName,
+                    plane: {
+                      origin: new THREE.Vector3(...fd.sketchOn.plane.origin),
+                      xAxis: new THREE.Vector3(...fd.sketchOn.plane.xAxis),
+                      yAxis: new THREE.Vector3(...fd.sketchOn.plane.yAxis),
+                      normal: new THREE.Vector3(...fd.sketchOn.plane.normal),
+                      plane: new THREE.Plane().setFromNormalAndCoplanarPoint(
+                        new THREE.Vector3(...fd.sketchOn.plane.normal),
+                        new THREE.Vector3(...fd.sketchOn.plane.origin),
+                      ),
+                    },
+                    faceBBox: {
+                      min: new THREE.Vector3(...fd.sketchOn.faceBBox.min),
+                      max: new THREE.Vector3(...fd.sketchOn.faceBBox.max),
+                    },
+                  }
+                : undefined,
+              sketchPrim: fd.sketchPrim ? ({ ...fd.sketchPrim } as FeatureRecord["sketchPrim"]) : null,
+              sketchPolygon: fd.sketchPolygon?.length ? fd.sketchPolygon.map(([x, y]) => new THREE.Vector2(x, y)) : null,
+              depth: fd.depth,
+              dir: fd.dir,
+            };
+      const built = this.hostPrismGeometry(rec);
+      const geo = "geo" in built ? built.geo : extrudePrismGeometry(rec.contourBase!, rec.prism!);
+      const solid = this.addSolid(geo);
+      rec.solid = solid;
+      rec.bbox = this.solidBBox(solid);
+      this.features.push(rec);
+      if (fd.type === "extrude") this.extrudeCount++;
+    }
+    this.extrudeCount = Math.max(this.extrudeCount, doc.extrudeCount || 0);
+    this.nextFeatureId = Math.max(1, ...this.features.map((f) => f.id)) + 1;
+    this.selectedFeatureId = null;
+    this.refreshFeatureHighlight();
+    this.updateDims();
+    this.featureVersion++;
   }
 
   /** Agent/演示：矩形基体法兰 + 一条 90° 边线法兰 */
