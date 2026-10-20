@@ -1782,7 +1782,7 @@ export class Feudal3dEngine {
     this.canvas.style.cursor = "default";
     this.updateDims();
     this.updateSketchObjects();
-    this.msg(this.workspace === "sheet" ? "草图已固定在 2D，点「基体法兰」继续" : "草图已固定在 2D，点「拉伸」继续");
+    this.msg(this.workspace === "sheet" ? "草图已固定在 2D，点「基体法兰」或按 E 继续" : "草图已固定在 2D，点「拉伸」或按 E 继续");
     this.emit();
   }
 
@@ -7026,6 +7026,14 @@ export class Feudal3dEngine {
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       e.preventDefault();
       this.toggleSketchPick();
+      return;
+    }
+    // E：把当前草图拉伸成体（钣金即基体法兰），轮廓不足在 beginExtrudeFromSketch 里提示
+    if ((e.key === "e" || e.key === "E") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      e.preventDefault();
+      this.beginExtrudeFromSketch();
       return;
     }
     if (e.key === "Escape" && this.sketchHasSelection()) {

@@ -823,6 +823,19 @@ export default function Feudal3dPage() {
       window.removeEventListener("keydown", onKey);
     };
   }, [topMoreOpen]);
+
+  // F9：展开/收起特征树（同 SolidWorks 设计树快捷键）
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "F9") return;
+      const el = event.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      event.preventDefault();
+      setTreeOpen((open) => !open);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const logRecords = useSyncExternalStore(subscribeFeudal3dLog, getFeudal3dLog);
 
   const hydratedRef = useRef(false);
@@ -1722,7 +1735,7 @@ export default function Feudal3dPage() {
                       <button type="button" role="menuitem" style={topMoreItemStyle} title="导出 STL（毫米，Z 朝上）。一个实体直接下 .stl；多个实体打成 zip，每个实体一个文件" disabled={st.solidCount === 0} onClick={() => { setTopMoreOpen(false); eng()?.downloadStl(); }}>导出 STL</button>
                     </div>
                   ) : null}
-                  <button type="button" role="menuitem" style={treeOpen ? topMoreItemPrimaryStyle : topMoreItemStyle} title="展开/收起特征树" onClick={() => { setTopMoreOpen(false); setTreeOpen((v) => !v); }}>特征树（{st.features.length}）</button>
+                  <button type="button" role="menuitem" style={treeOpen ? topMoreItemPrimaryStyle : topMoreItemStyle} title="展开/收起特征树（快捷键 F9）" onClick={() => { setTopMoreOpen(false); setTreeOpen((v) => !v); }}>特征树（{st.features.length}）</button>
                   <button type="button" role="menuitem" style={topMoreItemStyle} title="打开草图工具/视图菜单栏（适应窗口/正交/移动/透明/绘制工具/导入参考模型都在里面；手柄可用 LT）" onClick={() => { setTopMoreOpen(false); toggleFeudal3dGamepadLtMenu(); }}>草图菜单 / 工具</button>
                   <div style={{ height: 1, background: "#e5eaf1", margin: "2px 0" }} />
                   <div style={menuSectionStyle}>项目</div>
