@@ -243,6 +243,16 @@ type SketchPrim =
   | { kind: "hex"; cx: number; cy: number; r: number }
   | { kind: "sprocket"; cx: number; cy: number; r: number; teeth: number; chamfer: number };
 
+/** 草图撤销快照：一步改动（落笔/画图元/移动/删除/改尺寸）前的完整草图内容 */
+type SketchUndoSnap = {
+  prim: SketchPrim | null;
+  polygon: THREE.Vector2[];
+  polygonClosed: boolean;
+  extraPolys: THREE.Vector2[][];
+  extraClosed: boolean[];
+  sketchLocked: boolean;
+};
+
 /** 草图工具：自由绘制 / 矩形 / 圆形 / 空心方管 / 六角形 / 链轮 / 移动（选中几何平移） */
 export type Feudal3dTool = "free" | "polyline" | "rect" | "circle" | "tube" | "hex" | "sprocket" | "move";
 
@@ -939,6 +949,8 @@ export class Feudal3dEngine {
   /** 镜像/阵列写入的封闭标记（创建草图时也画出闭合边） */
   private polygonClosed = false;
   private extraClosed: boolean[] = [];
+  /** 草图撤销栈：每步改动前快照，Ctrl+Z 回退一步；离开草图/载入文档时清空 */
+  private sketchUndoStack: SketchUndoSnap[] = [];
   private tool: Feudal3dTool = "free";
   private prim: SketchPrim | null = null;
   /** 矩形/圆形拖拽中：记录起点（草图平面坐标） */
@@ -1476,6 +1488,7 @@ export class Feudal3dEngine {
     if (this.mode !== "select") return;
     if (this.moveMode) this.setMoveMode(false);
     this.clearFeatureSelection();
+    this.clearSketchUndo();
     this.nativeTarget=this.nativeGroup?this.selected?.solid.mesh.userData.bodyIndex??null:null;this.nativeEditing=null;this.nativeInnerLoops=[];
     let plane: SketchPlane | null = null;
     if (this.selected) {
@@ -1948,6 +1961,7 @@ export class Feudal3dEngine {
   /** 退出草图（保留面的选中状态） */
   cancelSketch() {
     if (this.mode !== "sketch") return;
+    this.clearSketchUndo();
     this.polygon = [];
     this.extraPolys = [];
     this.prim = null;
@@ -2000,6 +2014,7 @@ export class Feudal3dEngine {
   /** 清空草图重新画 */
   clearSketch() {
     if (this.mode !== "sketch") return;
+    this.clearSketchUndo();
     this.polygon = [];
     this.extraPolys = [];
     this.extraClosed = [];
@@ -2018,9 +2033,89 @@ export class Feudal3dEngine {
     this.emit();
   }
 
+  /** 捕获当前草图内容（撤销快照 / 等值比较用） */
+  private sketchUndoCapture(): SketchUndoSnap {
+    return {
+      prim: this.prim ? { ...this.prim } : null,
+      polygon: this.polygon.map((q) => q.clone()),
+      polygonClosed: this.polygonClosed,
+      extraPolys: this.extraPolys.map((poly) => poly.map((q) => q.clone())),
+      extraClosed: [...this.extraClosed],
+      sketchLocked: this.sketchLocked,
+    };
+  }
+
+  /** 把改动前的草图状态压入撤销栈（必须在改动发生前调用），栈深上限 80 */
+  private pushSketchUndo() {
+    if (this.mode !== "sketch") return;
+    this.sketchUndoStack.push(this.sketchUndoCapture());
+    if (this.sketchUndoStack.length > 80) this.sketchUndoStack.shift();
+  }
+
+  private sketchUndoEquals(a: SketchUndoSnap, b: SketchUndoSnap): boolean {
+    if (a.sketchLocked !== b.sketchLocked) return false;
+    if ((a.prim == null) !== (b.prim == null)) return false;
+    if (a.prim && b.prim && JSON.stringify(a.prim) !== JSON.stringify(b.prim)) return false;
+    if (!this.sketchPolyEquals(a.polygon, b.polygon)) return false;
+    if (a.extraPolys.length !== b.extraPolys.length || a.extraClosed.length !== b.extraClosed.length) return false;
+    for (let i = 0; i < a.extraPolys.length; i++) {
+      if (a.extraClosed[i] !== b.extraClosed[i]) return false;
+      if (!this.sketchPolyEquals(a.extraPolys[i], b.extraPolys[i])) return false;
+    }
+    return true;
+  }
+
+  private sketchPolyEquals(x: THREE.Vector2[], y: THREE.Vector2[]): boolean {
+    if (x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) {
+      if (Math.abs(x[i].x - y[i].x) > 1e-6 || Math.abs(x[i].y - y[i].y) > 1e-6) return false;
+    }
+    return true;
+  }
+
+  /** Ctrl+Z：回退一步草图操作（撤销栈里的无变化空快照自动跳过） */
+  undoSketchStep() {
+    if (this.mode !== "sketch") return;
+    let undone = false;
+    for (let i = 0; i < 12; i++) {
+      const snap = this.sketchUndoStack.pop();
+      if (!snap) break;
+      const before = this.sketchUndoCapture();
+      this.prim = snap.prim;
+      this.polygon = snap.polygon;
+      this.polygonClosed = snap.polygonClosed;
+      this.extraPolys = snap.extraPolys;
+      this.extraClosed = snap.extraClosed;
+      this.sketchLocked = snap.sketchLocked;
+      if (!this.sketchUndoEquals(before, snap)) {
+        undone = true;
+        break;
+      }
+    }
+    if (!undone) {
+      this.msg("草图没有可撤销的操作");
+      return;
+    }
+    this.primDrag = null;
+    this.moveDrag = null;
+    this.selectedSketchPts = [];
+    this.selectedSketchSegs = [];
+    this.sketchEntitySel = false;
+    this.updateDims();
+    this.updateSketchObjects();
+    this.refreshSketchHighlight();
+    this.msg("已撤销一步草图");
+    this.emit();
+  }
+
+  private clearSketchUndo() {
+    this.sketchUndoStack = [];
+  }
+
   /** 删除草图内当前选中的线条（矩形/圆/方管整图删除；自由折线按段删除） */
   deleteSelectedSketchLines() {
     if (this.mode !== "sketch") return;
+    this.pushSketchUndo();
     // 当前图元自身被选中：整图删除（含内孔）。
     // 注意：图元存在但选中的是 stash 进轮廓的其它图形时，必须继续往下删那段轮廓（否则"画了第二个图形后删不掉第一个"）
     if (this.prim && this.sketchEntitySel) {
@@ -2203,6 +2298,7 @@ export class Feudal3dEngine {
 
   confirmBaseFlange() {
     if (this.mode !== "baseFlange" || !this.sketch) return;
+    this.clearSketchUndo();
     const c = this.contour;
     if (c.length < 3) return;
     const extraFlangeLoops = this.sketchExtrudeLoops().length > 1 && this.prim?.kind !== "tube";
@@ -2377,6 +2473,7 @@ export class Feudal3dEngine {
   }
 
   applyDocument(doc: Feudal3dDocument, note = "已载入上次模型") {
+    this.clearSketchUndo();
     if (doc.workspace === "sheet") {
       if (this.workspace !== "sheet") this.setWorkspace("sheet");
       else this.resetAll();
@@ -2666,6 +2763,7 @@ export class Feudal3dEngine {
     if (wall === this.tubeWall && this.prim?.kind !== "tube") return;
     this.tubeWall = wall;
     if (this.prim?.kind === "tube") {
+      this.pushSketchUndo();
       this.prim = { ...this.prim, wall };
       this.updateDims();
       this.updateSketchObjects();
@@ -2679,6 +2777,7 @@ export class Feudal3dEngine {
     if (teeth === this.sprocketTeeth && this.prim?.kind !== "sprocket") return;
     this.sprocketTeeth = teeth;
     if (this.prim?.kind === "sprocket") {
+      this.pushSketchUndo();
       this.prim = { ...this.prim, teeth };
       this.updateDims();
       this.updateSketchObjects();
@@ -2688,6 +2787,7 @@ export class Feudal3dEngine {
   }
   confirmExtrude() {
     if (this.mode !== "extrude" || !this.sketch) return;
+    this.clearSketchUndo();
     const c = this.contour;
     if (c.length < 3) return;
     const prim = this.prim;
@@ -2842,6 +2942,7 @@ export class Feudal3dEngine {
   /** 撤销最近一次操作（圆角 → 恢复宿主几何；拉伸 → 删除实体） */
   undo() {
     if (this.mode !== "select") return;
+    this.clearSketchUndo();
     const last = this.features[this.features.length - 1];
     if (last && last.type === "edgeFlange" && this.sheetPart) {
       this.sheetPart.flanges = this.sheetPart.flanges.filter((x) => x.id !== last.id);
@@ -2906,6 +3007,7 @@ export class Feudal3dEngine {
   /** 重置模型：清掉全部实体与特征，重建初始基座 */
   resetAll() {
     this.backToSelectHard();
+    this.clearSketchUndo();
     while (this.solids.length > 0) {
       const last = this.solids.pop()!;
       this.disposeSolid(last);
@@ -5036,6 +5138,7 @@ export class Feudal3dEngine {
       this.applyFeatureDimEdit(id, value);
       return;
     }
+    this.pushSketchUndo();
     const prim = this.prim;
     const ref = this.placementRef();
     if (!prim) {
@@ -6703,6 +6806,7 @@ export class Feudal3dEngine {
           this.pendingPrimTap = p;
         } else {
           // 已有完成图元时先并入轮廓列表，再画下一个（避免覆盖）
+          this.pushSketchUndo();
           this.stashPrimIntoPolys();
           this.primDrag = { ax: p.x, ay: p.y };
         }
@@ -6825,6 +6929,7 @@ export class Feudal3dEngine {
         const dy = e.clientY - (this.sketchTap?.y ?? e.clientY);
         if (Math.hypot(dx, dy) > this.tapSlop(this.coarsePointer(e))) {
           // 点按变成了拖动：从按下的点开始画新图元（此时才把旧图元并入轮廓）
+          this.pushSketchUndo();
           this.stashPrimIntoPolys();
           this.primDrag = { ax: this.pendingPrimTap.x, ay: this.pendingPrimTap.y };
           this.pendingPrimTap = null;
@@ -7020,6 +7125,14 @@ export class Feudal3dEngine {
       return;
     }
     if (this.mode !== "sketch") return;
+    // Ctrl+Z：撤销上一步草图操作（画图元/落笔/移动/删除/改尺寸）
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat && e.key.toLowerCase() === "z") {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      e.preventDefault();
+      this.undoSketchStep();
+      return;
+    }
     // S：绘画 / 选中模式切换
     if ((e.key === "s" || e.key === "S") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const el = e.target as HTMLElement | null;
@@ -7312,6 +7425,7 @@ export class Feudal3dEngine {
     const verts = this.sketchVertices();
     const base = verts[baseIdx];
     if (!base) return;
+    this.pushSketchUndo();
     const p = this.sketchPointAt(e) ?? base.clone();
     this.moveBaseIdx = baseIdx;
     this.moveDrag = {
@@ -7976,7 +8090,8 @@ export class Feudal3dEngine {
     this.settleDrawState();
   }
 
-  private addSketchVertex(p: THREE.Vector2) {    // 点在起点附近且已有足够点 → 自动闭合，仍留在 2D 草图
+  private addSketchVertex(p: THREE.Vector2) {
+    this.pushSketchUndo();    // 点在起点附近且已有足够点 → 自动闭合，仍留在 2D 草图
     // 上一轮廓已闭合：把点作为新轮廓的起点，旧轮廓保留在 extraPolys
     if (this.polygon.length >= 3 && (this.polygonClosed || this.polyChainClosed(this.polygon))) {
       if (p.distanceTo(this.polygon[0]) >= SNAP_CLOSE_DIST) {
@@ -8127,6 +8242,7 @@ export class Feudal3dEngine {
   }
 
   private endStroke(silent: boolean) {
+    this.pushSketchUndo();
     const raw = this.strokePts;
     this.stroking = false;
     this.strokePts = [];
