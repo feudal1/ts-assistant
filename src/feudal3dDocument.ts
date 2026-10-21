@@ -51,6 +51,13 @@ export type Feudal3dSolidSketchPlaneDoc = {
 
 export type Feudal3dSolidFilletDoc = { cornerIndex: number; radius: number };
 
+/** 草图面（宿主名 + 平面基向量 + 所在面包围盒） */
+export type Feudal3dSolidSketchOnDoc = {
+  hostName: string;
+  plane: Feudal3dSolidSketchPlaneDoc;
+  faceBBox: { min: [number, number, number]; max: [number, number, number] };
+};
+
 /** 与引擎 SketchPrim 同构的纯 JSON 图元 */
 export type Feudal3dSolidSketchPrimDoc =
   | { kind: "rect"; cx: number; cy: number; w: number; h: number }
@@ -96,6 +103,17 @@ export type Feudal3dSolidFeatureDoc =
       hostId: number;
       cornerIndex: number;
       radius: number;
+    }
+  | {
+      /** 拖拽保留草图向下拉的布尔切除（宿主实体几何被差集替换，按序重放） */
+      type: "cutExtrude";
+      id: number;
+      name: string;
+      hostId: number;
+      depth: number;
+      prism: Feudal3dSolidPrismDoc;
+      sketchLoops: [number, number][][];
+      sketchOn: Feudal3dSolidSketchOnDoc | null;
     };
 
 export type Feudal3dSolidDoc = {

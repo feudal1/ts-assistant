@@ -1,5 +1,6 @@
 import {groupCadFaces,type CadSurface} from "./feudal3dFaces";
 import {bodyGeometry, copyNativeBody, type NativeBody,type NativeOperation} from "./feudal3dNative";
+import {subtractGeometry} from "./feudal3dCsg";
 import { sprocketGeometry, sprocketLoop, sprocketTipRadius, SPROCKET_08B } from "./feudal3dSprocket";
 import type {Feudal3dBodyPick} from "./Feudal3dBodyEditor";
 import * as THREE from "three";
@@ -110,6 +111,10 @@ export type Feudal3dState = {
   messageSeq: number;
   /** 草图意图：新建轮廓 / 修改已有草图 */
   sketchIntent: "create" | "edit" | "";
+  /** 选面模式下保留的未拉伸草图（退出草图不清空，可拖中心手柄拉伸/切除） */
+  pendingSketch: boolean;
+  /** 拖拽保留草图中心手柄时的实时深度（mm，正=拉伸负=切除；未拖拽为 null） */
+  pendingDepth: number | null;
   /** 完成轮廓后固定在 2D，尚未进入拉伸 */
   sketchLocked: boolean;
   /** 修改草图时已选中的顶点数 */
@@ -164,14 +169,14 @@ type FeatureRecord = {
   sheetFeature?: SheetHistoryFeature;
   id: number;
   name: string;
-  type: "box" | "extrude" | "fillet" | "baseFlange" | "edgeFlange" | "cut" | "linearPattern";
+  type: "box" | "extrude" | "fillet" | "baseFlange" | "edgeFlange" | "cut" | "linearPattern" | "cutExtrude";
   solid: Solid;
   bbox: { min: THREE.Vector3; max: THREE.Vector3 };
   /** box：三向尺寸 */
   size?: THREE.Vector3;
-  /** box/extrude：构建棱柱的精确参数（倒圆角重建用） */
+  /** box/extrude/cutExtrude：构建棱柱的精确参数（倒圆角重建用；cutExtrude 为切除工具棱柱） */
   prism?: Prism;
-  /** box/extrude：未倒圆角的原始轮廓（棱柱重建用） */
+  /** box/extrude：未倒圆角的原始轮廓（棱柱重建用）；cutExtrude 为外轮廓（切除工具重建用） */
   contourBase?: THREE.Vector2[];
   /** extrude（方管）：内腔原始轮廓（与 contourBase 同一草图成孔），无内腔为 null */
   contourInner?: THREE.Vector2[] | null;
@@ -179,7 +184,7 @@ type FeatureRecord = {
   wall?: number;
   /** box/extrude：已应用的圆角（cornerIndex 为外轮廓角点序号；圆角半径恒存外角值） */
   fillets?: FilletSpec[];
-  /** extrude：草图面信息 */
+  /** extrude/cutExtrude：草图面信息 */
   sketchOn?: {
     hostName: string;
     plane: SketchPlane;
@@ -189,7 +194,7 @@ type FeatureRecord = {
   sketchPrim?: SketchPrim | null;
   /** extrude：自由绘制轮廓 */
   sketchPolygon?: THREE.Vector2[] | null;
-  /** extrude：镜像/阵列后的全部封闭环（含种子；多于 1 环时优先于 sketchPrim） */
+  /** extrude：镜像/阵列后的全部封闭环（含种子；多于 1 环时优先于 sketchPrim）；cutExtrude：全部切除环 */
   sketchLoops?: THREE.Vector2[][] | null;
   depth?: number;
   dir?: 1 | -1;
@@ -215,6 +220,24 @@ type SketchPlane = {
   yAxis: THREE.Vector3;
   normal: THREE.Vector3;
   plane: THREE.Plane;
+};
+
+/** 退出草图后保留在选面模式里的未拉伸草图：闭环可拉伸/切除，全部线条继续显示 */
+type PendingSketch = {
+  plane: SketchPlane;
+  /** 可拉伸的封闭环（图元与闭合折线展开后的平面坐标） */
+  loops: THREE.Vector2[][];
+  /** 显示用全部线条（含未闭合折线） */
+  chains: { pts: THREE.Vector2[]; closed: boolean }[];
+  /** native 零件编辑态的宿主 body 下标（经典工作区为 null） */
+  nativeTarget: number | null;
+  /** 经典工作区宿主实体（切除用；基准面草图无宿主为 null） */
+  hostSolid: Solid | null;
+  /** 经典工作区宿主特征 id */
+  hostFeatureId: number | null;
+  hostName: string;
+  /** 画草图时所在面的包围盒（世界坐标，标注/记录用） */
+  faceBBox: { min: THREE.Vector3; max: THREE.Vector3 } | null;
 };
 
 /**
@@ -272,7 +295,7 @@ export type Feudal3dFeatureInfo = {
   sheetFeature?: SheetHistoryFeature;
   id: number;
   name: string;
-  type: "box" | "extrude" | "fillet" | "baseFlange" | "edgeFlange" | "cut" | "linearPattern";
+  type: "box" | "extrude" | "fillet" | "baseFlange" | "edgeFlange" | "cut" | "linearPattern" | "cutExtrude";
   /** 特征整体包围盒（世界坐标） */
   bbox: Feudal3dBBox;
   /** box 特征：三向尺寸 */
@@ -753,6 +776,32 @@ function wrapPi(angle: number): number {
   return a;
 }
 
+/** 保留草图环 → 拉伸/切除几何参数。sign>0 沿法线向外，sign<0 沿 −法线向内（y 翻转保持右手系）；lift 为沿法线抬升 */
+function pendingLoopsDoc(
+  ps: PendingSketch,
+  sign: 1 | -1,
+  lift: number,
+): { origin: number[]; x: number[]; y: number[]; axis: number[]; loops: number[][][] } {
+  const yAxis = sign > 0 ? ps.plane.yAxis : ps.plane.yAxis.clone().negate();
+  return {
+    origin: ps.plane.origin.clone().addScaledVector(ps.plane.normal, lift).toArray(),
+    x: ps.plane.xAxis.toArray(),
+    y: yAxis.toArray(),
+    axis: ps.plane.normal.clone().multiplyScalar(sign).toArray(),
+    loops: ps.loops.map((l) => l.map((p) => (sign > 0 ? [p.x, p.y] : [p.x, -p.y]))),
+  };
+}
+
+function cloneSketchPlane(p: SketchPlane): SketchPlane {
+  return {
+    origin: p.origin.clone(),
+    xAxis: p.xAxis.clone(),
+    yAxis: p.yAxis.clone(),
+    normal: p.normal.clone(),
+    plane: p.plane.clone(),
+  };
+}
+
 export class Feudal3dEngine {
   private nativeGroup: THREE.Group | null = null;
   private nativeSolids:Solid[]=[];
@@ -795,6 +844,7 @@ export class Feudal3dEngine {
   }
   hideNativeBodies(keepIndexes=false){
     this.backToSelectHard();
+    this.clearPendingSketch();
     if(this.nativeGroup){this.scene.remove(this.nativeGroup);for(const solid of this.nativeSolids)this.disposeSolid(solid);}
     this.nativeGroup=null;this.nativePick=null;this.nativeSolids=[];for(const solid of this.solids)solid.mesh.visible=true;
     if(!keepIndexes)this.nativeGhost.clear();
@@ -1059,6 +1109,11 @@ export class Feudal3dEngine {
   private sketchSnapBasePts: THREE.Points;
   private sketchSnapActivePts: THREE.Points;
   private sketchSnapGuide: THREE.LineSegments;
+  /** 保留草图（选面模式）的线条与中心手柄 */
+  private pendingLine: THREE.LineSegments;
+  private pendingHandlePts: THREE.Points;
+  /** 拖拽拉伸/切除时的深度浮标签 */
+  private pendingDepthLabel: HTMLDivElement;
 
   // 相机（绕 target 的球坐标）+ 过渡动画
   private cam: CamState = { ...DEFAULT_CAM };
@@ -1093,6 +1148,12 @@ export class Feudal3dEngine {
   /** 草图里是否选中了圆/矩形等图元；未选中时点空白退出草图 */
   private sketchEntitySel = false;
   private sketchTap: { x: number; y: number; outside: boolean; onEntity: boolean } | null = null;
+  /** 退出草图后保留的未拉伸草图（选面模式显示，可拖中心手柄拉伸/切除） */
+  private pendingSketch: PendingSketch | null = null;
+  /** 保留草图的拖拽拉伸/切除态（depth 实时更新，正=向外拉伸，负=向内切除） */
+  private pendingExtrudeDrag: { pointerId: number; startX: number; startY: number; moved: boolean; depth: number } | null = null;
+  private pendingPreview: THREE.Mesh | null = null;
+  private cutCount = 0;
 
   private message = "";
   private messageSeq = 0;
@@ -1166,6 +1227,22 @@ export class Feudal3dEngine {
     this.sketchVertexPts.renderOrder = 21;
     this.sketchVertexPts.visible = false;
     this.scene.add(this.sketchVertexPts);
+
+    // 保留草图（选面模式）：紫色线条 + 可拖拽拉伸/切除的中心手柄
+    this.pendingLine = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: "#7c3aed", depthTest: false, transparent: true, opacity: 0.9 }),
+    );
+    this.pendingLine.renderOrder = 20;
+    this.pendingLine.visible = false;
+    this.scene.add(this.pendingLine);
+    this.pendingHandlePts = new THREE.Points(
+      new THREE.BufferGeometry(),
+      new THREE.PointsMaterial({ color: "#7c3aed", size: 11, sizeAttenuation: false, depthTest: false }),
+    );
+    this.pendingHandlePts.renderOrder = 21;
+    this.pendingHandlePts.visible = false;
+    this.scene.add(this.pendingHandlePts);
 
     // 移动吸附：候选点 / 原点 / 参考点 / 当前吸附 / 参考→目标引导线
     this.sketchSnapCandPts = new THREE.Points(
@@ -1281,6 +1358,25 @@ export class Feudal3dEngine {
       this.deleteSelectedSketchLines();
     });
     this.labelLayer.appendChild(this.sketchDeleteBtn);
+
+    // 保留草图拖拽时的深度浮标签（跟随中心手柄上方）
+    this.pendingDepthLabel = document.createElement("div");
+    {
+      const s = this.pendingDepthLabel.style;
+      s.position = "absolute";
+      s.display = "none";
+      s.padding = "2px 8px";
+      s.borderRadius = "6px";
+      s.background = "rgba(124,58,237,0.92)";
+      s.color = "#fff";
+      s.fontSize = "12px";
+      s.fontWeight = "600";
+      s.whiteSpace = "nowrap";
+      s.pointerEvents = "none";
+      s.userSelect = "none";
+      s.transform = "translate(-50%, -100%)";
+      this.labelLayer.appendChild(this.pendingDepthLabel);
+    }
 
     // 上视基准面：半透明方块 + 边框 + 角标文字，点选后可直接作为草图面
     ORIGIN_PLANES.forEach((def, idx) => {
@@ -1552,9 +1648,31 @@ export class Feudal3dEngine {
       }
       this.sketchFaceBBox = { min, max };
     }
-    this.polygon = [];
-    this.extraPolys = [];
-    this.prim = null;
+    // 同一张面再进草图：把保留草图装回来继续画/改（不同面则另起）
+    const restore = this.pendingSketch;
+    let restored = false;
+    if (restore) {
+      const samePlane =
+        restore.plane.origin.distanceTo(plane.origin) < 1e-4 &&
+        restore.plane.normal.dot(plane.normal) > 0.99999;
+      if (samePlane) {
+        const [head, ...rest] = restore.chains;
+        this.polygon = head ? head.pts.map((p) => p.clone()) : [];
+        this.polygonClosed = this.polygon.length >= 3 && this.polyChainClosed(this.polygon);
+        this.extraPolys = rest.map((c) => c.pts.map((p) => p.clone()));
+        this.extraClosed = rest.map((c) => c.closed || (c.pts.length >= 3 && this.polyChainClosed(c.pts)));
+        this.prim = null;
+        this.pendingSketch = null;
+        restored = true;
+      }
+    }
+    if (!restored) {
+      this.polygon = [];
+      this.polygonClosed = false;
+      this.extraPolys = [];
+      this.extraClosed = [];
+      this.prim = null;
+    }
     this.primDrag = null;
     this.strokePts = [];
     this.stroking = false;
@@ -1567,6 +1685,7 @@ export class Feudal3dEngine {
     this.tool = "free";
     this.mode = "sketch";
     this.preSketchCam = { ...this.cam };
+    this.updatePendingSketchObjects();
     // 相机转到正对该面
     const n = plane.normal;
     this.animateCamTo(
@@ -1601,6 +1720,7 @@ export class Feudal3dEngine {
     this.mode = "sketch";
     this.canvas.style.cursor = "default";
     this.preSketchCam = { ...this.cam };
+    this.updatePendingSketchObjects();
     const n = this.sketch.normal;
     this.animateCamTo(
       {
@@ -1952,10 +2072,11 @@ export class Feudal3dEngine {
     }
   }
 
-  /** 退出草图（保留面的选中状态） */
+  /** 退出草图（保留面的选中状态）；画了闭合轮廓时转成保留草图，选面模式可继续拖拽拉伸/切除 */
   cancelSketch() {
     if (this.mode !== "sketch") return;
     this.clearSketchUndo();
+    if (this.sketchIntent !== "edit") this.stashPendingSketch();
     this.polygon = [];
     this.extraPolys = [];
     this.prim = null;
@@ -1978,6 +2099,416 @@ export class Feudal3dEngine {
     if (this.preSketchCam) this.animateCamTo(this.preSketchCam, 320);
     this.updateDims();
     this.updateSketchObjects();
+    this.updatePendingSketchObjects();
+    this.emit();
+  }
+
+  /** 把当前草图内容（封闭环 + 全部线条）存成保留草图；没有封闭环就不留 */
+  private stashPendingSketch() {
+    const src = this.sketch;
+    if (!src) return;
+    const loops = this.sketchExtrudeLoops();
+    if (!loops.length) return;
+    const chains: { pts: THREE.Vector2[]; closed: boolean }[] = [];
+    if (this.prim) {
+      chains.push({ pts: primPoints(this.prim), closed: true });
+      const inner = primInnerPoints(this.prim);
+      if (inner) chains.push({ pts: inner, closed: true });
+      if (this.polygon.length >= 2 && !this.primMatchesPolygon()) {
+        chains.push({ pts: this.polygon, closed: this.polygonClosed || this.polyChainClosed(this.polygon) });
+      }
+      for (let i = 0; i < this.extraPolys.length; i++) {
+        const pts = this.extraPolys[i];
+        if (pts.length) chains.push({ pts, closed: !!this.extraClosed[i] || this.polyChainClosed(pts) });
+      }
+    } else {
+      const polys = this.sketchPolys();
+      for (let i = 0; i < polys.length; i++) {
+        chains.push({ pts: polys[i], closed: this.chainShowsWrap(i, polys[i]) || this.polyChainClosed(polys[i]) });
+      }
+    }
+    const host = this.selected ? this.features.find((f) => f.solid === this.selected!.solid) : null;
+    this.pendingSketch = {
+      plane: {
+        origin: src.origin.clone(),
+        xAxis: src.xAxis.clone(),
+        yAxis: src.yAxis.clone(),
+        normal: src.normal.clone(),
+        plane: src.plane.clone(),
+      },
+      loops: loops.map((l) => l.map((p) => p.clone())),
+      chains: chains.map((c) => ({ pts: c.pts.map((p) => p.clone()), closed: c.closed })),
+      nativeTarget: this.nativeTarget,
+      hostSolid: this.selected?.solid ?? null,
+      hostFeatureId: host?.id ?? null,
+      hostName: this.sketchHostName,
+      faceBBox: this.sketchFaceBBox ? { min: this.sketchFaceBBox.min.clone(), max: this.sketchFaceBBox.max.clone() } : null,
+    };
+    this.updatePendingSketchObjects();
+    this.msg("草图已保留在模型上：拖它的中心手柄上下移动 = 拉伸（往下切）;再点该面进草图可继续改");
+  }
+
+  /** 清掉保留草图（底栏「清除草图」/提交消费/重置模型时） */
+  clearPendingSketch() {
+    if (!this.pendingSketch) return;
+    this.pendingSketch = null;
+    this.removePendingPreview();
+    this.updatePendingSketchObjects();
+    this.emit();
+  }
+
+  hasPendingSketch(): boolean {
+    return this.pendingSketch !== null;
+  }
+
+  /** 保留草图中心手柄的世界坐标（封闭环包围盒中心投影在草图面上） */
+  private pendingHandlePoint(): THREE.Vector3 | null {
+    const ps = this.pendingSketch;
+    if (!ps || !ps.loops.length) return null;
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (const l of ps.loops) {
+      for (const p of l) {
+        if (p.x < x0) x0 = p.x;
+        if (p.x > x1) x1 = p.x;
+        if (p.y < y0) y0 = p.y;
+        if (p.y > y1) y1 = p.y;
+      }
+    }
+    return this.planeToWorldOn(ps.plane, new THREE.Vector2((x0 + x1) / 2, (y0 + y1) / 2));
+  }
+
+  /** 选面模式下保留草图的显示刷新（进入草图/提交/清除后自动隐藏） */
+  private updatePendingSketchObjects() {
+    const ps = this.pendingSketch;
+    const show = this.mode === "select" && ps !== null;
+    this.pendingLine.visible = show;
+    this.pendingHandlePts.visible = show;
+    if (!show || !ps) {
+      if (!ps) this.removePendingPreview();
+      return;
+    }
+    const pairs: THREE.Vector3[] = [];
+    for (const c of ps.chains) {
+      for (let i = 1; i < c.pts.length; i++) {
+        pairs.push(this.planeToWorldOn(ps.plane, c.pts[i - 1]), this.planeToWorldOn(ps.plane, c.pts[i]));
+      }
+      if (c.closed && c.pts.length >= 3) {
+        pairs.push(this.planeToWorldOn(ps.plane, c.pts[c.pts.length - 1]), this.planeToWorldOn(ps.plane, c.pts[0]));
+      }
+    }
+    this.pendingLine.geometry.dispose();
+    this.pendingLine.geometry = new THREE.BufferGeometry().setFromPoints(pairs);
+    const handle = this.pendingHandlePoint();
+    this.pendingHandlePts.geometry.dispose();
+    this.pendingHandlePts.geometry = new THREE.BufferGeometry().setFromPoints(handle ? [handle] : []);
+    this.pendingHandlePts.visible = handle !== null;
+  }
+
+  /** 命中保留草图的中心手柄（屏幕 16px 内） */
+  private hitPendingHandle(e: { clientX: number; clientY: number }): boolean {
+    const handle = this.pendingHandlePoint();
+    if (!handle) return false;
+    const rect = this.canvas.getBoundingClientRect();
+    const v = handle.clone().project(this.viewCam);
+    const sx = (v.x * 0.5 + 0.5) * rect.width + rect.left;
+    const sy = (-v.y * 0.5 + 0.5) * rect.height + rect.top;
+    return Math.hypot(e.clientX - sx, e.clientY - sy) <= 16;
+  }
+
+  /** 拖拽点对应的拉伸深度（mm）：屏幕位移沿法线屏幕方向投影，正=沿法线向外，负=向内 */
+  private pendingExtrudeDepthAt(e: { clientX: number; clientY: number }): number {
+    const ps = this.pendingSketch;
+    const drag = this.pendingExtrudeDrag;
+    if (!ps || !drag) return 0;
+    const rect = this.canvas.getBoundingClientRect();
+    const toScreen = (w: THREE.Vector3) => {
+      const v = w.clone().project(this.viewCam);
+      return new THREE.Vector2((v.x * 0.5 + 0.5) * rect.width + rect.left, (-v.y * 0.5 + 0.5) * rect.height + rect.top);
+    };
+    const o = toScreen(ps.plane.origin);
+    const outV = toScreen(ps.plane.origin.clone().addScaledVector(ps.plane.normal, 10)).sub(o);
+    const sideV = toScreen(ps.plane.origin.clone().addScaledVector(ps.plane.xAxis, 10)).sub(o);
+    const pxPerMm = Math.max(outV.length(), sideV.length()) / 10;
+    if (pxPerMm < 1e-6) return 0;
+    // 法线几乎正对/背对相机时屏幕投影退化：按「屏幕上方 = 向外」处理（正对草图面正是拖拽的典型姿势）
+    const dir =
+      outV.length() >= sideV.length() * 0.35
+        ? outV.normalize()
+        : new THREE.Vector2(0, -1);
+    const delta = new THREE.Vector2(e.clientX - drag.startX, e.clientY - drag.startY);
+    return THREE.MathUtils.clamp(delta.dot(dir) / pxPerMm, -DEPTH_MAX, DEPTH_MAX);
+  }
+
+  /** 拖拽实时预览：向上紫色半透明凸台，向下红色半透明切除工具 */
+  private updatePendingPreview(depth: number) {
+    const ps = this.pendingSketch;
+    if (!ps || !ps.loops.length || Math.abs(depth) < 0.05) {
+      this.removePendingPreview();
+      return;
+    }
+    const sign = depth > 0 ? 1 : -1;
+    const doc = pendingLoopsDoc(ps, sign, 0);
+    let geo: THREE.BufferGeometry;
+    try {
+      geo = bodyGeometry({
+        type: "extrusion",
+        name: "预览",
+        origin: doc.origin,
+        x: doc.x,
+        y: doc.y,
+        axis: doc.axis,
+        depth: Math.abs(depth),
+        loops: doc.loops,
+      });
+    } catch {
+      return;
+    }
+    if (this.pendingPreview) {
+      this.scene.remove(this.pendingPreview);
+      this.pendingPreview.geometry.dispose();
+      (this.pendingPreview.material as THREE.Material).dispose();
+    }
+    this.pendingPreview = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({
+        color: sign > 0 ? "#7c3aed" : "#ef4444",
+        transparent: true,
+        opacity: 0.5,
+        roughness: 0.6,
+        metalness: 0.1,
+        depthWrite: false,
+      }),
+    );
+    this.scene.add(this.pendingPreview);
+  }
+
+  private removePendingPreview() {
+    if (!this.pendingPreview) return;
+    this.scene.remove(this.pendingPreview);
+    this.pendingPreview.geometry.dispose();
+    (this.pendingPreview.material as THREE.Material).dispose();
+    this.pendingPreview = null;
+  }
+
+  /** 松手提交：向上 = 拉伸凸台（classic 新实体 / native addSketch），向下 = 切除（classic 布尔差 / native cutSketch） */
+  private async commitPendingExtrude(depth: number) {
+    const ps = this.pendingSketch;
+    if (!ps || Math.abs(depth) < DEPTH_MIN) {
+      if (ps) this.msg("拖动距离太小，没有生成特征");
+      return;
+    }
+    const sign = depth > 0 ? 1 : -1;
+    const d = Math.abs(depth);
+    if (this.nativeGroup && this.nativeCommit) {
+      if (sign < 0 && ps.nativeTarget === null) {
+        this.msg("这张草图不在实体面上，切不了；请在要切除的实体面上重画草图");
+        return;
+      }
+      const doc = pendingLoopsDoc(ps, sign, sign > 0 ? -0.01 : 0.01);
+      const operation: NativeOperation = {
+        id: crypto.randomUUID(),
+        name: sign > 0 ? "草图凸台" : "草图切除",
+        type: sign > 0 ? "addSketch" : "cutSketch",
+        origin: doc.origin,
+        axis: doc.axis,
+        depth: d + 0.01,
+        diameter: 0,
+        width: 0,
+        height: 0,
+        profile: { x: doc.x, y: doc.y, loops: doc.loops },
+      };
+      this.nativeCommit(ps.nativeTarget ?? -1, operation);
+      this.clearPendingSketch();
+      this.msg(sign > 0 ? `已向上拉伸 ${r1(d)} mm` : `已向下切除 ${r1(d)} mm`);
+      return;
+    }
+    if (sign > 0) {
+      // 经典工作区：与「拉伸」一致，新建凸台实体 + 特征记录
+      const doc = pendingLoopsDoc(ps, 1, -PRISM_EMBED);
+      const zAxis = ps.plane.normal.clone();
+      const prism: Prism = {
+        origin: new THREE.Vector3().fromArray(doc.origin),
+        xAxis: ps.plane.xAxis.clone(),
+        yAxis: ps.plane.yAxis.clone(),
+        zAxis,
+        depth: d + PRISM_EMBED,
+      };
+      let geo: THREE.BufferGeometry;
+      try {
+        geo = ps.loops.length > 1
+          ? bodyGeometry({
+              type: "extrusion",
+              name: "拉伸",
+              origin: doc.origin,
+              x: doc.x,
+              y: doc.y,
+              axis: doc.axis,
+              depth: prism.depth,
+              loops: doc.loops,
+            })
+          : extrudePrismGeometry(ps.loops[0], prism);
+      } catch (err) {
+        this.msg(`拉伸轮廓无效：${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      const newSolid = this.addSolid(geo);
+      this.extrudeCount++;
+      const featName = `拉伸${this.extrudeCount}`;
+      this.features.push({
+        id: this.nextFeatureId++,
+        name: featName,
+        type: "extrude",
+        solid: newSolid,
+        bbox: this.solidBBox(newSolid),
+        prism,
+        contourBase: ps.loops[0].map((v) => v.clone()),
+        sketchLoops: ps.loops.length > 1 ? ps.loops.map((l) => l.map((v) => v.clone())) : null,
+        sketchOn: {
+          hostName: ps.hostName,
+          plane: cloneSketchPlane(ps.plane),
+          faceBBox: ps.faceBBox ?? this.solidBBox(newSolid),
+        },
+        sketchPrim: null,
+        sketchPolygon: ps.loops[0].map((v) => v.clone()),
+        depth: d,
+        dir: 1,
+      });
+      this.featureVersion++;
+      this.clearPendingSketch();
+      this.msg(`已向上拉伸 ${r1(d)} mm`);
+      appendFeudal3dLog("ok", `${featName} 已生成`, `拖拽保留草图 · 深度 ${r1(d)} mm`);
+      this.updateDims();
+      this.emit();
+      return;
+    }
+    // 经典工作区切除：对宿主实体做布尔差
+    if (!ps.hostSolid || ps.hostFeatureId === null) {
+      this.msg("这张草图不在实体面上，切不了；请在要切除的实体面上重画草图");
+      return;
+    }
+    await this.applyPendingCut(ps, d);
+  }
+
+  /** 经典工作区布尔切除：工具棱柱 = 草图环沿 −法线 方向 |depth| mm */
+  private async applyPendingCut(ps: PendingSketch, depth: number) {
+    const host = ps.hostSolid!;
+    const hostFeat = this.features.find((f) => f.id === ps.hostFeatureId);
+    const toolPrism: Prism = (() => {
+      const zAxis = ps.plane.normal.clone().negate();
+      return {
+        origin: ps.plane.origin.clone().addScaledVector(ps.plane.normal, 0.01),
+        xAxis: ps.plane.xAxis.clone(),
+        yAxis: ps.plane.yAxis.clone(),
+        zAxis,
+        depth: depth + 0.01,
+      };
+    })();
+    const doc = pendingLoopsDoc(ps, -1, 0.01);
+    let toolGeo: THREE.BufferGeometry;
+    let resultGeo: THREE.BufferGeometry;
+    try {
+      toolGeo = bodyGeometry({
+        type: "extrusion",
+        name: "切除工具",
+        origin: doc.origin,
+        x: doc.x,
+        y: doc.y,
+        axis: doc.axis,
+        depth: toolPrism.depth,
+        loops: doc.loops,
+      });
+    } catch (err) {
+      this.msg(`切除轮廓无效：${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    try {
+      resultGeo = await subtractGeometry(host.mesh.geometry, toolGeo);
+    } catch (err) {
+      this.msg(err instanceof Error ? err.message : String(err));
+      toolGeo.dispose();
+      return;
+    }
+    toolGeo.dispose();
+    if (this.hover?.solid === host) this.hover = null;
+    this.applySolidGeometry(host, resultGeo);
+    for (const g of this.features) if (g.solid === host) g.bbox = this.solidBBox(host);
+    this.cutCount++;
+    const featName = `切除${this.cutCount}`;
+    this.features.push({
+      id: this.nextFeatureId++,
+      name: featName,
+      type: "cutExtrude",
+      solid: host,
+      bbox: this.solidBBox(host),
+      hostId: ps.hostFeatureId ?? undefined,
+      prism: toolPrism,
+      contourBase: ps.loops[0].map((v) => v.clone()),
+      sketchLoops: ps.loops.map((l) => l.map((v) => v.clone())),
+      sketchOn: {
+        hostName: ps.hostName,
+        plane: cloneSketchPlane(ps.plane),
+        faceBBox: ps.faceBBox ?? this.solidBBox(host),
+      },
+      sketchPrim: null,
+      sketchPolygon: ps.loops[0].map((v) => v.clone()),
+      depth,
+      dir: -1,
+    });
+    this.featureVersion++;
+    if (this.selected?.solid === host) {
+      this.selected = null;
+      this.repaint(host);
+    }
+    this.clearPendingSketch();
+    this.msg(`已向下切除 ${r1(depth)} mm`);
+    appendFeudal3dLog("ok", `${featName} 已生成`, `宿主 ${hostFeat?.name ?? ""} · 深度 ${r1(depth)} mm`);
+    this.updateDims();
+    this.emit();
+  }
+
+  /** 切除工具棱柱几何（按特征记录参数重建，撤销/重放宿主时用）；左手系帧（沿 −法线切除）y 取反还原同一几何 */
+  private cutToolGeometry(f: FeatureRecord): THREE.BufferGeometry | null {
+    if (!f.prism || !f.sketchLoops?.length) return null;
+    const p = f.prism;
+    const flip = p.xAxis.clone().cross(p.yAxis).dot(p.zAxis) < 0;
+    try {
+      return bodyGeometry({
+        type: "extrusion",
+        name: f.name,
+        origin: p.origin.toArray(),
+        x: p.xAxis.toArray(),
+        y: (flip ? p.yAxis.clone().negate() : p.yAxis).toArray(),
+        axis: p.zAxis.toArray(),
+        depth: p.depth,
+        loops: f.sketchLoops.map((l) => l.map((q) => (flip ? [q.x, -q.y] : [q.x, q.y]))),
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /** 宿主几何重建后把登记在其上的切除特征按序补切回去（当前几何 = 已重建的基体） */
+  private async replayCutsOnSolid(solid: Solid) {
+    const cuts = this.features.filter((f) => f.type === "cutExtrude" && f.solid === solid);
+    if (!cuts.length) return;
+    for (const cut of cuts) {
+      const tool = this.cutToolGeometry(cut);
+      if (!tool) continue;
+      try {
+        const result = await subtractGeometry(solid.mesh.geometry, tool);
+        if (this.hover?.solid === solid) this.hover = null;
+        this.applySolidGeometry(solid, result);
+      } catch {
+        /* 切不回去（参数过期等）就停在当前结果 */
+      } finally {
+        tool.dispose();
+      }
+    }
+    for (const g of this.features) if (g.solid === solid) g.bbox = this.solidBBox(solid);
+    this.updateDims();
     this.emit();
   }
 
@@ -2195,6 +2726,7 @@ export class Feudal3dEngine {
   setWorkspace(ws: Feudal3dWorkspace) {
     if (ws === this.workspace) return;
     this.backToSelectHard();
+    this.clearPendingSketch();
     if (ws === "sheet") {
       this.savedSolidDepth = this.depth;
       this.workspace = "sheet";
@@ -2543,6 +3075,32 @@ export class Feudal3dEngine {
           sketchPolygon: vec2List(f.sketchPolygon),
           fillets,
         });
+      } else if (f.type === "cutExtrude") {
+        if (f.hostId === undefined || !f.sketchLoops?.length) continue;
+        features.push({
+          type: "cutExtrude",
+          id: f.id,
+          name: f.name,
+          hostId: f.hostId,
+          depth: f.depth ?? 0,
+          prism,
+          sketchLoops: f.sketchLoops.map((l) => vec2List(l) ?? []),
+          sketchOn: f.sketchOn
+            ? {
+                hostName: f.sketchOn.hostName,
+                plane: {
+                  origin: [f.sketchOn.plane.origin.x, f.sketchOn.plane.origin.y, f.sketchOn.plane.origin.z] as [number, number, number],
+                  xAxis: [f.sketchOn.plane.xAxis.x, f.sketchOn.plane.xAxis.y, f.sketchOn.plane.xAxis.z] as [number, number, number],
+                  yAxis: [f.sketchOn.plane.yAxis.x, f.sketchOn.plane.yAxis.y, f.sketchOn.plane.yAxis.z] as [number, number, number],
+                  normal: [f.sketchOn.plane.normal.x, f.sketchOn.plane.normal.y, f.sketchOn.plane.normal.z] as [number, number, number],
+                },
+                faceBBox: {
+                  min: [f.sketchOn.faceBBox.min.x, f.sketchOn.faceBBox.min.y, f.sketchOn.faceBBox.min.z] as [number, number, number],
+                  max: [f.sketchOn.faceBBox.max.x, f.sketchOn.faceBBox.max.y, f.sketchOn.faceBBox.max.z] as [number, number, number],
+                },
+              }
+            : null,
+        });
       }
     }
     return { extrudeCount: this.extrudeCount, features };
@@ -2592,6 +3150,8 @@ export class Feudal3dEngine {
     this.features = [];
     this.extrudeCount = 0;
     this.filletCount = 0;
+    this.cutCount = 0;
+    this.clearPendingSketch();
     this.selected = null;
     this.hover = null;
     for (const fd of doc.features) {
@@ -2614,6 +3174,53 @@ export class Feudal3dEngine {
           prevFillets,
         });
         this.filletCount++;
+        continue;
+      }
+      if (fd.type === "cutExtrude") {
+        const host = this.features.find((f) => f.id === fd.hostId);
+        if (!host || !fd.sketchLoops.length) continue;
+        const rec: FeatureRecord = {
+          id: fd.id,
+          name: fd.name,
+          type: "cutExtrude",
+          solid: host.solid,
+          bbox: this.solidBBox(host.solid),
+          hostId: fd.hostId,
+          prism: {
+            origin: new THREE.Vector3(...fd.prism.origin),
+            xAxis: new THREE.Vector3(...fd.prism.xAxis),
+            yAxis: new THREE.Vector3(...fd.prism.yAxis),
+            zAxis: new THREE.Vector3(...fd.prism.zAxis),
+            depth: fd.prism.depth,
+          },
+          contourBase: fd.sketchLoops[0].map(([x, y]) => new THREE.Vector2(x, y)),
+          sketchLoops: fd.sketchLoops.map((l) => l.map(([x, y]) => new THREE.Vector2(x, y))),
+          sketchOn: fd.sketchOn
+            ? {
+                hostName: fd.sketchOn.hostName,
+                plane: {
+                  origin: new THREE.Vector3(...fd.sketchOn.plane.origin),
+                  xAxis: new THREE.Vector3(...fd.sketchOn.plane.xAxis),
+                  yAxis: new THREE.Vector3(...fd.sketchOn.plane.yAxis),
+                  normal: new THREE.Vector3(...fd.sketchOn.plane.normal),
+                  plane: new THREE.Plane().setFromNormalAndCoplanarPoint(
+                    new THREE.Vector3(...fd.sketchOn.plane.normal),
+                    new THREE.Vector3(...fd.sketchOn.plane.origin),
+                  ),
+                },
+                faceBBox: {
+                  min: new THREE.Vector3(...fd.sketchOn.faceBBox.min),
+                  max: new THREE.Vector3(...fd.sketchOn.faceBBox.max),
+                },
+              }
+            : undefined,
+          sketchPrim: null,
+          sketchPolygon: fd.sketchLoops[0].map(([x, y]) => new THREE.Vector2(x, y)),
+          depth: fd.depth,
+          dir: -1,
+        };
+        this.features.push(rec);
+        this.cutCount++;
         continue;
       }
       const prism: Prism = {
@@ -2688,6 +3295,11 @@ export class Feudal3dEngine {
     this.refreshFeatureHighlight();
     this.updateDims();
     this.featureVersion++;
+    // 序列化时只存切除参数：全部基体装完后按宿主分组补切（manifold 主线程惰性加载，异步）
+    const cutSolids = new Set(
+      this.features.filter((f) => f.type === "cutExtrude").map((f) => f.solid),
+    );
+    for (const solid of cutSolids) void this.replayCutsOnSolid(solid);
   }
 
   /** Agent/演示：矩形基体法兰 + 一条 90° 边线法兰 */
@@ -2935,6 +3547,7 @@ export class Feudal3dEngine {
     this.features = [];
     this.extrudeCount = 0;
     this.filletCount = 0;
+    this.cutCount = 0;
     this.selectedFeatureId = null;
     this.selected = null;
     this.hover = null;
@@ -3150,6 +3763,23 @@ export class Feudal3dEngine {
       this.deleteFeature(last.id);
       return;
     }
+    if (last && last.type === "cutExtrude") {
+      this.features.pop();
+      if (this.selectedFeatureId === last.id) this.selectedFeatureId = null;
+      const host = this.features.find((f) => f.id === last.hostId);
+      if (host) {
+        if (this.hover?.solid === host.solid) this.hover = null;
+        this.rebuildPrismSolid(host);
+        for (const f of this.features) if (f.solid === host.solid) f.bbox = this.solidBBox(host.solid);
+      }
+      this.refreshFeatureHighlight();
+      this.updateDims();
+      this.featureVersion++;
+      this.msg("已撤销切除");
+      appendFeudal3dLog("info", `撤销 ${last.name}`, "宿主按剩余切除重建");
+      this.emit();
+      return;
+    }
     if (last && last.type === "fillet") {
       const host = this.features.find((f) => f.id === last.hostId);
       if (host && host.prism && host.contourBase) {
@@ -3183,6 +3813,7 @@ export class Feudal3dEngine {
       if (this.selectedFeatureId === this.features[fi].id) this.selectedFeatureId = null;
       this.features.splice(fi, 1);
     }
+    if (this.pendingSketch?.hostSolid === lastSolid) this.clearPendingSketch();
     this.refreshFeatureHighlight();
     this.updateDims();
     this.featureVersion++;
@@ -3199,6 +3830,7 @@ export class Feudal3dEngine {
   resetAll() {
     this.backToSelectHard();
     this.clearSketchUndo();
+    this.clearPendingSketch();
     while (this.solids.length > 0) {
       const last = this.solids.pop()!;
       this.disposeSolid(last);
@@ -3225,6 +3857,7 @@ export class Feudal3dEngine {
   loadFeatures(specs: Feudal3dLoadSpec[]) {
     if (specs.length === 0) return;
     this.backToSelectHard();
+    this.clearPendingSketch();
     while (this.solids.length > 0) {
       const last = this.solids.pop()!;
       this.disposeSolid(last);
@@ -3233,6 +3866,7 @@ export class Feudal3dEngine {
     this.features = [];
     this.extrudeCount = 0;
     this.filletCount = 0;
+    this.cutCount = 0;
     this.selectedFeatureId = null;
     for (const spec of specs) {
       if (spec.type === "box") this.loadBox(spec);
@@ -3573,6 +4207,10 @@ export class Feudal3dEngine {
   private rebuildPrismSolid(host: FeatureRecord) {
     const built = this.hostPrismGeometry(host);
     this.applySolidGeometry(host.solid, "geo" in built ? built.geo : extrudePrismGeometry(host.contourBase!, host.prism!));
+    // 宿主上登记过布尔切除：按序补切回去（异步，manifold 惰性加载）
+    if (this.features.some((f) => f.type === "cutExtrude" && f.solid === host.solid)) {
+      void this.replayCutsOnSolid(host.solid);
+    }
   }
 
   /** 倒圆角预览：绿色半透明显示加圆角后的宿主几何 */
@@ -3959,7 +4597,7 @@ export class Feudal3dEngine {
           radius: r1(f.sheetFlange.radius),
         };
       }
-      if (f.type === "extrude") {
+      if (f.type === "extrude" || f.type === "cutExtrude") {
         if (f.sketchOn) {
           info.sketchOn = {
             host: f.sketchOn.hostName,
@@ -4470,6 +5108,9 @@ export class Feudal3dEngine {
     if ("error" in built) return built.error;
     this.applySolidGeometry(f.solid, built.geo);
     for (const g of this.features) if (g.solid === f.solid) g.bbox = this.solidBBox(f.solid);
+    if (this.features.some((g) => g.type === "cutExtrude" && g.solid === f.solid)) {
+      void this.replayCutsOnSolid(f.solid);
+    }
     return null;
   }
 
@@ -4771,13 +5412,24 @@ export class Feudal3dEngine {
       this.features.splice(this.features.indexOf(f), 1);
       this.msg(`已删除 ${f.name}`);
       appendFeudal3dLog("info", `删除 ${f.name}`, `宿主 ${host?.name ?? ""} 按剩余圆角重建`);
+    } else if (f.type === "cutExtrude") {
+      const host = this.features.find((h) => h.id === f.hostId);
+      this.features.splice(this.features.indexOf(f), 1);
+      if (host) {
+        if (this.hover?.solid === host.solid) this.hover = null;
+        this.rebuildPrismSolid(host);
+        for (const g of this.features) if (g.solid === host.solid) g.bbox = this.solidBBox(host.solid);
+      }
+      this.msg(`已删除 ${f.name}（切口已还原）`);
+      appendFeudal3dLog("info", `删除 ${f.name}`, `宿主 ${host?.name ?? ""} 按剩余切除重建`);
     } else {
       const solid = f.solid;
       this.features = this.features.filter(
-        (g) => g !== f && !(g.type === "fillet" && g.hostId === f.id),
+        (g) => g !== f && !(g.type === "fillet" && g.hostId === f.id) && !(g.type === "cutExtrude" && g.hostId === f.id),
       );
       const si = this.solids.indexOf(solid);
       if (si >= 0) this.solids.splice(si, 1);
+      if (this.pendingSketch?.hostSolid === solid) this.clearPendingSketch();
       if (this.selected?.solid === solid) this.selected = null;
       if (this.hover?.solid === solid) this.hover = null;
       this.scene.remove(solid.mesh);
@@ -4903,6 +5555,15 @@ export class Feudal3dEngine {
       .addScaledVector(s.xAxis, v.x)
       .addScaledVector(s.yAxis, v.y)
       .addScaledVector(s.normal, 0.25);
+  }
+
+  /** 同 planeToWorld，但用显式平面（保留草图在退出草图后仍要显示，此时 this.sketch 已为 null） */
+  private planeToWorldOn(plane: SketchPlane, v: THREE.Vector2): THREE.Vector3 {
+    return plane.origin
+      .clone()
+      .addScaledVector(plane.xAxis, v.x)
+      .addScaledVector(plane.yAxis, v.y)
+      .addScaledVector(plane.normal, 0.25);
   }
 
   /** 当前草图轮廓：图元（矩形/圆形）展开成点，或自由绘制多边形 */
@@ -6225,6 +6886,21 @@ export class Feudal3dEngine {
         btn.style.display = "none";
       }
     }
+    // 保留草图拖拽深度标签：跟随中心手柄上方（每帧跟随相机）
+    {
+      const el = this.pendingDepthLabel;
+      const drag = this.pendingExtrudeDrag;
+      const handle = drag?.moved ? this.pendingHandlePoint() : null;
+      if (drag?.moved && handle) {
+        const p = handle.clone().project(this.viewCam);
+        el.style.left = `${((p.x * 0.5 + 0.5) * w).toFixed(1)}px`;
+        el.style.top = `${((-p.y * 0.5 + 0.5) * h - 26).toFixed(1)}px`;
+        el.textContent = `${drag.depth >= 0 ? "拉伸" : "切除"} ${Math.abs(Math.round(drag.depth * 10) / 10)} mm`;
+        el.style.display = "block";
+      } else if (el.style.display !== "none") {
+        el.style.display = "none";
+      }
+    }
     const showPlanes = this.mode === "select" && !(this.nativeGroup && this.nativeSolids.length);
     for (const l of this.planeLabels) {
       l.el.style.display = showPlanes ? "block" : "none";
@@ -6858,6 +7534,8 @@ export class Feudal3dEngine {
 
     if (this.pointers.size >= 2 && this.mode !== "sketch") {
       this.finishPartDrag();
+      this.pendingExtrudeDrag = null;
+      this.removePendingPreview();
       // 进入双指手势（缩放 + 平移）；取最近两个指针，残留的幽灵指针不影响
       const [p1, p2] = [...this.pointers.values()].slice(-2);
       this.pinch = {
@@ -7003,6 +7681,14 @@ export class Feudal3dEngine {
         }
       }
     } else {
+      // 保留草图的中心手柄：按下即进入拖拽拉伸/切除（不转视角、不选面）
+      if (this.pendingSketch && this.hitPendingHandle(e)) {
+        this.pendingExtrudeDrag = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false, depth: 0 };
+        this.dragInfo = null;
+        this.pendingTap = null;
+        this.canvas.style.cursor = "ns-resize";
+        return;
+      }
       this.dragInfo = {
         startX: e.clientX,
         startY: e.clientY,
@@ -7082,6 +7768,24 @@ export class Feudal3dEngine {
       return;
     }
 
+    // 保留草图拖拽拉伸/切除：屏幕位移沿法线投影成深度，实时预览
+    if (this.pendingExtrudeDrag) {
+      const drag = this.pendingExtrudeDrag;
+      if (e.pointerId !== drag.pointerId) return;
+      if (!drag.moved) {
+        const total = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+        if (total <= this.tapSlop(this.coarsePointer(e))) return;
+        drag.moved = true;
+      }
+      const depth = this.pendingExtrudeDepthAt(e);
+      if (!this.pendingPreview || Math.abs(depth - drag.depth) >= 0.4) {
+        drag.depth = depth;
+        this.updatePendingPreview(depth);
+        this.emit();
+      }
+      return;
+    }
+
     if (this.mode === "sketch") {
       if (this.centerDrag) {
         this.applyCenterDragTo(e);
@@ -7149,6 +7853,20 @@ export class Feudal3dEngine {
   private onPointerUp = (e: PointerEvent) => {
     this.pointers.delete(e.pointerId);
     if (this.pinch && this.pointers.size < 2) this.pinch = null;
+
+    // 保留草图拖拽拉伸/切除：松手提交（轻点不动 = 不生成）
+    if (this.pendingExtrudeDrag) {
+      const drag = this.pendingExtrudeDrag;
+      this.pendingExtrudeDrag = null;
+      this.canvas.style.cursor = "default";
+      this.removePendingPreview();
+      if (drag.moved && e.type !== "pointercancel" && this.isPrimaryPointer(e)) {
+        void this.commitPendingExtrude(drag.depth).finally(() => this.emit());
+      } else {
+        this.emit();
+      }
+      return;
+    }
 
     if (this.partDrag) {
       this.finishPartDrag();
@@ -8318,15 +9036,9 @@ export class Feudal3dEngine {
     return this.tool === "free" || this.tool === "polyline";
   }
 
-  /**
-   * 笔画形状识别（带过圈容忍：手绘圆/矩形收笔常越过起点，在笔画前 70% 里找离收笔最近的点，
-   * 从那里截断重叠段成环；最近回环距 ≥32 视为不闭合）：
-   * - 圆：≥5 个简化点，重心距离平均偏差 ≤17% 且最大 ≤40%；
-   * - 矩形：合并近共线角（内角 ≥ ~147° 视为共线）后恰 4 角，四边近似水平/竖直。
-   * 其余返回 null，「自由」工具下会丢弃该笔画并提示改用「多段线」。
-   */
-  private recognizeStrokePrim(pts: THREE.Vector2[]): Extract<SketchPrim, { kind: "rect" | "circle" }> | null {
-    if (pts.length < 4) return null;
+  /** 笔画里的闭合环（带过圈容忍）：在笔画前 70% 里找离收笔最近的点，从那里截断重叠段成环；最近回环距 ≥32 视为不闭合 */
+  private closedLoopOfStroke(pts: THREE.Vector2[]): THREE.Vector2[] | null {
+    if (pts.length < 3) return null;
     const n = pts.length;
     let closeIdx = 0;
     let closeDist = Number.POSITIVE_INFINITY;
@@ -8342,6 +9054,36 @@ export class Feudal3dEngine {
     const loop = pts.slice(closeIdx);
     loop[loop.length - 1] = loop[0].clone();
     if (loop.length > 3 && loop[0].distanceTo(loop[loop.length - 1]) < 1e-6) loop.pop();
+    return loop.length >= 3 ? loop : null;
+  }
+
+  /** 「自由」笔画的任意闭合环按轮廓固定：已有闭合轮廓时追加为下一环（与多段线闭合同款语义） */
+  private acceptClosedStrokeLoop(loop: THREE.Vector2[]) {
+    if (this.prim) this.stashPrimIntoPolys();
+    const prevClosed = this.polygon.length >= 3 && (this.polygonClosed || this.polyChainClosed(this.polygon));
+    if (prevClosed) {
+      this.extraPolys.push(loop);
+      this.extraClosed.push(true);
+    } else {
+      this.polygon = loop;
+      this.polygonClosed = true;
+    }
+    this.sketchLocked = true;
+    this.updateSketchObjects();
+    this.msg(`已识别闭合轮廓（${loop.length} 点）；点「拉伸」生成，退出草图也不丢，可拖中心手柄拉伸`);
+    this.settleDrawState();
+  }
+
+  /**
+   * 笔画形状识别（带过圈容忍：手绘圆/矩形收笔常越过起点，见 closedLoopOfStroke）：
+   * - 圆：≥5 个简化点，重心距离平均偏差 ≤17% 且最大 ≤40%；
+   * - 矩形：合并近共线角（内角 ≥ ~147° 视为共线）后恰 4 角，四边近似水平/竖直。
+   * 其余返回 null，「自由」工具下若笔画闭合会按闭合轮廓保留（closedLoopOfStroke），不闭合才丢弃。
+   */
+  private recognizeStrokePrim(pts: THREE.Vector2[]): Extract<SketchPrim, { kind: "rect" | "circle" }> | null {
+    if (pts.length < 4) return null;
+    const loop = this.closedLoopOfStroke(pts);
+    if (!loop) return null;
     // 圆
     if (loop.length >= 5) {
       const c = new THREE.Vector2();
@@ -8464,9 +9206,16 @@ export class Feudal3dEngine {
         );
         return;
       }
+      // 识别不出圆/矩但笔画闭合：按任意闭合轮廓保留（不再丢弃）
+      const loop = this.closedLoopOfStroke(pts);
+      if (loop && polyArea(loop) >= MIN_AREA) {
+        this.logStroke(this.tool, raw, loop, "loop", null);
+        this.acceptClosedStrokeLoop(loop);
+        return;
+      }
       this.logStroke(this.tool, raw, pts, "none", null);
       this.updateSketchObjects();
-      this.msg("未识别出圆/矩形（形状不像或太小）；要画任意形状请选「多段线」工具");
+      this.msg(loop ? "闭合轮廓太小，请画大一点" : "这一笔没闭合：收笔回到起点附近就能成轮廓（任意形状都认）");
       this.emit();
       return;
     }
@@ -8562,6 +9311,7 @@ export class Feudal3dEngine {
     }
     this.updateDims();
     this.updateSketchObjects();
+    this.updatePendingSketchObjects();
   }
 
   private emit() {
@@ -8605,6 +9355,8 @@ export class Feudal3dEngine {
       messageSeq: this.messageSeq,
       sketchIntent: this.mode === "sketch" ? this.sketchIntent : "",
       sketchLocked: this.mode === "sketch" && this.sketchLocked,
+      pendingSketch: this.pendingSketch !== null,
+      pendingDepth: this.pendingExtrudeDrag?.moved ? Math.round(this.pendingExtrudeDrag.depth * 10) / 10 : null,
       sketchSelCount: this.selectedSketchPts.length,
       sketchLineSelCount: this.sketchLineSelCount(),
       measureCount: this.mode === "measure" ? this.measureFaces.length : 0,

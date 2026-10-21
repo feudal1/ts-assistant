@@ -93,6 +93,8 @@ const initialState: Feudal3dState = {
   messageSeq: 0,
   sketchIntent: "",
   sketchLocked: false,
+  pendingSketch: false,
+  pendingDepth: null,
   sketchSelCount: 0,
   sketchLineSelCount: 0,
   measureCount: 0,
@@ -450,6 +452,7 @@ function FeatureEditPanel(props: {
 /** 特征树条目的摘要文字 */
 function featureSummary(f: Feudal3dFeatureInfo): string {
   if(f.sheetFeature?.suppressed)return '原件中已压缩';
+  if(f.type==='cutExtrude')return `切除 · 深 ${f.extrude?.depth ?? "?"} mm${f.sketchOn?` · 画于 ${f.sketchOn.host}`:''}`;
   if(f.type==='cut')return `切除 · ${f.sheetFeature?.holes?.length ?? 0} 个轮廓${f.sheetFeature?.diameter!=null?` · ⌀${f.sheetFeature.diameter}`:''}`;
   if(f.type==='linearPattern')return `线性阵列 · ${f.sheetFeature?.pattern?.count} 件 · 间距 ${f.sheetFeature?.pattern?.spacing} mm`;
   if (f.type === "fillet") return `倒圆角 r=${f.radius} · 宿主 ${f.hostName}`;
@@ -480,7 +483,7 @@ function featureSummary(f: Feudal3dFeatureInfo): string {
 
 function featureTypeLabel(f:Feudal3dFeatureInfo):string {
   if(f.sheetFeature?.suppressed)return '已压缩';
-  return ({box:'基体',extrude:'拉伸',fillet:'圆角',baseFlange:'基体法兰',edgeFlange:'边线法兰',cut:'切除',linearPattern:'线性阵列'})[f.type];
+  return ({box:'基体',extrude:'拉伸',fillet:'圆角',baseFlange:'基体法兰',edgeFlange:'边线法兰',cut:'切除',linearPattern:'线性阵列',cutExtrude:'切除'})[f.type];
 }
 
 const bottomBarStyle: CSSProperties = {
@@ -845,7 +848,7 @@ function modeHint(st: Feudal3dState): string {
       : "点面即可修改对应特征；用左侧「创建」添加草图、钣金法兰或线性阵列";
   }
   if (st.mode === "select" && st.selectedPlaneName) {
-    return `已选中 ${st.selectedPlaneName}：双击进入草图拉伸，模型为空也能开始建模`;
+    return `已选中 ${st.selectedPlaneName}：点底栏「草图」或双击进入草图，模型为空也能开始建模`;
   }
   if (st.mode === "select" && st.solidCount === 0) {
     return "模型已空：点「上视」基准面画草图重新开始，或用「重置模型」恢复基座";
@@ -883,13 +886,16 @@ function modeHint(st: Feudal3dState): string {
     if (st.tool === "sprocket") {
       return "链轮：按住从中心拖出齿顶圆半径；菜单里改齿数。拉伸后齿顶两侧倒角，不是方棱柱";
     }
-    return "草图：拖动绘制，或用矩形/圆。手柄进入草图后右摇杆是笔尖，A 落点；靠近起点再按 A 闭合。";
+    return "草图：拖动绘制（任意封闭形状都认，不限于圆/矩形），或用矩形/圆。手柄进入草图后右摇杆是笔尖，A 落点；靠近起点再按 A 闭合。";
   }
   if (st.mode === "extrude") {
     return "拉伸预览：调整深度与方向，确认后生成实体；点击尺寸标注可直接修改数值";
   }
+  if (st.mode === "select" && st.pendingSketch) {
+    return "已留草图（紫色）：按住中心手柄上下拖 = 拉伸/切除；点「清除草图」删掉，点原面可回草图继续改";
+  }
   return st.hasSelection
-    ? "已选中面（橙色高亮）：双击进草图，或倒圆角、透明化、删除该特征"
+    ? "已选中面（橙色高亮）：点底栏「草图」或双击进草图；也可透明化、删除该特征"
     : "单击选中面/特征，双击平面进草图；草图中点左上角「退出草图」或按 Esc 退出";
 }
 
@@ -1507,6 +1513,12 @@ export default function Feudal3dPage() {
       if (st.selectedPlaneName || st.hasSelection) {
         actions.push({ id: "clear-sel", label: "取消选择", group: "编辑", run: () => eng()?.clearSelection() });
       }
+      if (st.hasSelection) {
+        actions.push({ id: "sketch-on-face", label: "草图", group: "创建", run: () => eng()?.enterSketch() });
+      }
+      if (st.pendingSketch) {
+        actions.push({ id: "pending-clear", label: "清除保留草图", group: "编辑", run: () => eng()?.clearPendingSketch() });
+      }
       if (faceFeatureId != null) {
         actions.push({ id: "del-face-feat", label: "删除特征", group: "特征", run: () => deleteFaceFeature(faceFeatureId) });
       }
@@ -1658,6 +1670,7 @@ export default function Feudal3dPage() {
     st.moveSnapActive,
     st.moveSnapLabel,
     st.sketchLocked,
+    st.pendingSketch,
     st.tubeWall,
     st.sprocketTeeth,
     st.depth,
@@ -2115,13 +2128,21 @@ export default function Feudal3dPage() {
 
       </>}
       {/* 底部：随模式变化的操作面板 */}
-      {st.mode === "select" && (st.hasSelection || st.selectedPlaneName) ? (
+      {st.mode === "select" && (st.hasSelection || st.selectedPlaneName || st.pendingSketch) ? (
         <div style={bottomBarStyle}>
           {st.selectedPlaneName ? (
             <>
               <span>
                 已选中 <b>{st.selectedPlaneName}</b>
               </span>
+              <button
+                type="button"
+                style={primaryBtnStyle}
+                title="在这个基准面上画草图"
+                onClick={() => eng()?.enterSketch()}
+              >
+                草图
+              </button>
               <button type="button" style={btnStyle} onClick={() => eng()?.clearSelection()}>
                 取消选择
               </button>
@@ -2129,6 +2150,16 @@ export default function Feudal3dPage() {
           ) : (
             <>
               <span>{st.selectedSurface==="cylinder"?"已选中圆柱面":st.selectedSurface==="curved"?"已选中曲面":"已选中一个面"}</span>
+              {st.hasSelection ? (
+                <button
+                  type="button"
+                  style={primaryBtnStyle}
+                  title="在这个面上画草图；画完退出草图不清空，可拖中心手柄拉伸/切除"
+                  onClick={() => eng()?.enterSketch()}
+                >
+                  草图
+                </button>
+              ) : null}
               {faceFeatureId != null ? (
                 <button
                   type="button"
@@ -2139,19 +2170,42 @@ export default function Feudal3dPage() {
                   删除特征
                 </button>
               ) : null}
-              <button
-                type="button"
-                style={st.selectedGhost ? primaryBtnStyle : btnStyle}
-                title={st.selectedGhost ? "恢复这个实体" : "把这个实体画成半透明，方便看被挡住的结构"}
-                onClick={() => eng()?.toggleSelectedGhost()}
-              >
-                {st.selectedGhost ? "取消透明" : "透明"}
-              </button>
-              <button type="button" style={btnStyle} onClick={() => eng()?.clearSelection()}>
-                取消选择
-              </button>
+              {st.hasSelection ? (
+                <button
+                  type="button"
+                  style={st.selectedGhost ? primaryBtnStyle : btnStyle}
+                  title={st.selectedGhost ? "恢复这个实体" : "把这个实体画成半透明，方便看被挡住的结构"}
+                  onClick={() => eng()?.toggleSelectedGhost()}
+                >
+                  {st.selectedGhost ? "取消透明" : "透明"}
+                </button>
+              ) : null}
+              {st.hasSelection ? (
+                <button type="button" style={btnStyle} onClick={() => eng()?.clearSelection()}>
+                  取消选择
+                </button>
+              ) : null}
             </>
           )}
+          {st.pendingSketch ? (
+            <>
+              <span style={{ color: "#7c3aed", fontWeight: 600 }}>
+                {st.pendingDepth != null
+                  ? st.pendingDepth >= 0
+                    ? `拉伸 ${st.pendingDepth} mm…`
+                    : `切除 ${Math.abs(st.pendingDepth)} mm…`
+                  : "已留草图：拖紫色中心手柄上下拉伸（往下拖=切除）"}
+              </span>
+              <button
+                type="button"
+                style={btnStyle}
+                title="清掉保留的草图（模型上紫色线条）"
+                onClick={() => eng()?.clearPendingSketch()}
+              >
+                清除草图
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
 
