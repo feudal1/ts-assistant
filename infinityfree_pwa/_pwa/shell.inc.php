@@ -111,6 +111,15 @@ header('Content-Type: text/html; charset=utf-8');
     #msg { font: 15px/1.6 -apple-system, "Segoe UI", sans-serif; color: #333; max-width: 520px; margin: 56px auto; padding: 0 18px; }
     #msg h2 { color: #c0392b; margin-bottom: 6px; }
     #msg button { font-size: 15px; padding: 8px 18px; border: 0; border-radius: 6px; background: <?= pwaH($themeColor) ?>; color: #fff; }
+    #pwa-inst-chip { position: fixed; left: 10px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 60; font: 13px/1 -apple-system, "Segoe UI", sans-serif; padding: 9px 13px; border: 0; border-radius: 999px; background: rgba(29,33,41,.78); color: #fff; opacity: .85; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+    #pwa-inst-card { position: fixed; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 70; max-width: 360px; margin: 0 auto; background: #fff; border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,.28); padding: 14px 16px; font: 14px/1.7 -apple-system, "Segoe UI", sans-serif; color: #1d2129; }
+    #pwa-inst-card .t { font-weight: 600; margin-bottom: 6px; }
+    #pwa-inst-card ol { margin: 4px 0 10px; padding-left: 18px; }
+    #pwa-inst-card li { margin: 4px 0; }
+    #pwa-inst-go { display: block; width: 100%; margin: 2px 0 10px; padding: 10px; border: 0; border-radius: 8px; background: <?= pwaH($themeColor) ?>; color: #fff; font-size: 15px; }
+    #pwa-inst-close { padding: 8px 16px; border: 0; border-radius: 8px; background: #eef0f3; color: #1d2129; font-size: 14px; }
+    #pwa-inst-card .row { text-align: right; }
+    #pwa-inst-toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 80; background: rgba(29,33,41,.9); color: #fff; font: 13px/1.5 sans-serif; padding: 8px 14px; border-radius: 8px; max-width: 80vw; }
   </style>
 </head>
 <body>
@@ -124,6 +133,18 @@ header('Content-Type: text/html; charset=utf-8');
     <p><button onclick="location.reload()">重试</button></p>
   </div>
 <?php endif; ?>
+<button id="pwa-inst-chip" hidden>⤓ 安装</button>
+<div id="pwa-inst-card" hidden>
+  <div class="t">安装「<?= pwaH($pwaName) ?>」到手机桌面</div>
+  <button id="pwa-inst-go" hidden>一键安装</button>
+  <ol>
+    <li><b>Chrome</b>：菜单 ⋮ →「添加到主屏幕」→ 选「安装」。</li>
+    <li><b>Edge</b>：菜单 ⋯ →「添加到主屏幕」，弹窗里选「<b>添加到主屏幕</b>」（快捷方式）。若点「安装」提示“无法安装此应用”，是安装服务不可用（国内无 Google 服务时常见），快捷方式一样从桌面图标打开。</li>
+    <li>快捷方式打开会带一点浏览器边框，功能不受影响。</li>
+  </ol>
+  <div class="row"><button id="pwa-inst-close">知道了</button></div>
+</div>
+<div id="pwa-inst-toast" hidden></div>
 <script>
 (function () {
   var prefix = <?= json_encode($prefix) ?>;
@@ -149,6 +170,67 @@ header('Content-Type: text/html; charset=utf-8');
   }
   setInterval(check, 60000);
   document.addEventListener("visibilitychange", check);
+})();
+</script>
+<script>
+/* 页面内安装入口：浏览器支持时给「一键安装」（beforeinstallprompt），
+   不支持（如部分 Edge 版本装不了 WebAPK）时给分浏览器手动步骤卡片。 */
+(function () {
+  var chip = document.getElementById("pwa-inst-chip");
+  var card = document.getElementById("pwa-inst-card");
+  var go = document.getElementById("pwa-inst-go");
+  var close = document.getElementById("pwa-inst-close");
+  var toast = document.getElementById("pwa-inst-toast");
+  if (!chip || !card || !close) return;
+  var deferred = null;
+
+  function isStandalone() {
+    return !!(window.matchMedia && (window.matchMedia("(display-mode: standalone)").matches
+      || window.matchMedia("(display-mode: fullscreen)").matches));
+  }
+  function showToast(text) {
+    if (!toast) return;
+    toast.textContent = text;
+    toast.hidden = false;
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(function () { toast.hidden = true; }, 5000);
+  }
+  function recentlyDismissed() {
+    try {
+      var at = Number(localStorage.getItem("pwa-inst-dismissed") || 0);
+      return at && Date.now() - at < 7 * 86400000;
+    } catch (e) { return false; }
+  }
+
+  if (!isStandalone() && !recentlyDismissed()) chip.hidden = false;
+  chip.addEventListener("click", function () { card.hidden = false; });
+  close.addEventListener("click", function () {
+    card.hidden = true;
+    chip.hidden = true;
+    try { localStorage.setItem("pwa-inst-dismissed", String(Date.now())); } catch (e) {}
+  });
+
+  window.addEventListener("beforeinstallprompt", function (e) {
+    e.preventDefault();
+    deferred = e;
+    if (go) go.hidden = false;
+  });
+  window.addEventListener("appinstalled", function () {
+    card.hidden = true;
+    chip.hidden = true;
+    showToast("已安装，桌面图标打开即用");
+  });
+
+  if (go) go.addEventListener("click", function () {
+    if (!deferred) { showToast("此浏览器不支持一键安装，请按下面步骤手动添加"); return; }
+    var p = deferred;
+    deferred = null;
+    p.prompt();
+    p.userChoice.then(function (choice) {
+      if (choice && choice.outcome === "accepted") showToast("正在安装，按手机提示确认即可");
+      else showToast("未完成安装，可稍后用菜单「添加到主屏幕」再试");
+    }).catch(function () {});
+  });
 })();
 </script>
 </body>
