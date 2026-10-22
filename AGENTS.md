@@ -19,6 +19,14 @@
 - 装配、组件与配合数据在 `.f3d.json` 的 `components`、`parts`、`mates` 中；处理配合时先确认当前/最近工程、目标组件实例与接触面，再保存到原工程。
 - **用脚本生成/改造 F3D 工程前先读** `feudal3d-assembly-build-notes.md`（装配出图 SOP、transformSI 坐标约定、manifold 轮廓踩坑、行星轮系相位速算、报错速查）；钣金向改造读 `feudal3d-extrude-to-sheet-notes.md`。生成脚本范例：`scripts/build-planetary-gearbox.mts`（行星齿轮减速器）、`build-fourbar.mts`（四杆）、`build-bench-vise.mts`（台虎钳）。
 
+## Feudal3D 草图选中
+
+- 指针或手柄准星移到图形中点附近（鼠标约 24px、粗指针约 32px）就自动亮起：选中高亮、中心圆点、尺寸都出现，**不必先点轮廓线**。中点按图形算：圆/矩形/方管/六角/链轮用自身中心，折线轮廓用包围盒中心。
+- 这是临时选中。指针离开中点大约 140px（粗指针 180px）后取消；还停在尺寸标注上则保持，方便去改尺寸。点中尺寸、或在中点按下，变成正式选中，移开不再消失。
+- 中点按下可直接拖中心手柄。已经正式选中别的图形时，移到另一个中点只预亮（浅黄轮廓 + 中心点），不抢走当前选中；按下才换成这一个。
+- 手柄：准星对准中点按 A，同样选中。临时选中时右上角删除按钮先不出现（避免一闪而过）；正式选中后才显示。Delete 键在临时选中时仍然有效。
+- 实现在 `src/feudal3dEngine.ts`：`refreshCenterHover` / `centerArm`（临时选中）、`centerHover`（已有正式选中时的预亮）。
+
 ## 「AI 工作流程」编号手册
 
 - 「AI 工作流程」列表 = 本仓库 `scripts/sw-ai/` 下以编号命名的手册（`NN-*.md`，如 `06-mate-clone.md` = 滚筒-链条配合复制）。Electron「AI 工作流程」页的「同步流程到 ZCode」按钮把页面流程定义导出为这里的 `NN-*.md`；带 `<!-- hand-maintained` 标记的是人工维护手册，导出时跳过。
