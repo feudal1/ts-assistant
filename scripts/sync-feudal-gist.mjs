@@ -4,16 +4,18 @@
  * Usage:
  *   node scripts/sync-feudal-gist.mjs [url]
  * Env: GITHUB_GIST_TOKEN (or bom-tunnel.config.json githubToken)
- *      GIST_ID (default 41f85a28aeb7530aadba57963275948e)
- * Reads my_typescript/.tunnel-url when url omitted.
+ *      GIST_ID (default 23062ac03eb13fccda5fdf845ec27258)
+ * Reads .tunnel-url when url omitted.
+ * Always records writer public IP in latest.json + append-only log.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_GIST = "41f85a28aeb7530aadba57963275948e";
+const DEFAULT_GIST = "23062ac03eb13fccda5fdf845ec27258";
 const stateFile = join(root, ".tunnel-gist-synced");
+const changeLog = "/workspace/feudal-watchdog/gist-url-changes.log";
 
 function loadConfig() {
   const p = join(root, "bom-tunnel.config.json");
@@ -48,6 +50,34 @@ function lastSynced() {
   return readFileSync(stateFile, "utf8").trim();
 }
 
+async function resolvePublicIp() {
+  const endpoints = ["https://api.ipify.org", "https://api64.ipify.org"];
+  for (const ep of endpoints) {
+    try {
+      const res = await fetch(ep, { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) continue;
+      const text = (await res.text()).trim();
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(text) || text.includes(":")) return text;
+    } catch {
+      /* try next */
+    }
+  }
+  return "unknown";
+}
+
+function appendChangeLog(ip, url, gistId) {
+  try {
+    mkdirSync(dirname(changeLog), { recursive: true });
+    appendFileSync(
+      changeLog,
+      `${new Date().toISOString()} ip=${ip} url=${url} gist=${gistId}\n`,
+      "utf8",
+    );
+  } catch (err) {
+    console.error("[sync-feudal-gist] log append failed:", err?.message || err);
+  }
+}
+
 async function main() {
   const cfg = loadConfig();
   const token = resolveToken(cfg);
@@ -67,10 +97,19 @@ async function main() {
     return;
   }
   const updatedAt = Math.floor(Date.now() / 1000);
+  const updatedByIp = await resolvePublicIp();
+  let backendOut = (typeof cfg.tunnelBackend === "string" && cfg.tunnelBackend.trim()) || "zrok";
+  try {
+    if (/\.shares\.zrok\.io$/i.test(new URL(url).hostname)) backendOut = "zrok";
+  } catch {
+    /* keep cfg backend */
+  }
   const latest = JSON.stringify({
     url,
-    backend: "cloudflared",
+    backend: backendOut,
     updatedAt: String(updatedAt),
+    updatedByIp,
+    note: "feudal.ifree.page",
   });
   const payload = {
     files: {
@@ -95,7 +134,8 @@ async function main() {
     process.exit(1);
   }
   writeFileSync(stateFile, `${url}\n`, "utf8");
-  console.log("[sync-feudal-gist] OK ->", url);
+  appendChangeLog(updatedByIp, url, gistId);
+  console.log("[sync-feudal-gist] OK ->", url, "ip=", updatedByIp);
 }
 
 main().catch((err) => {

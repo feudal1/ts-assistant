@@ -200,8 +200,6 @@ export default function App() {
       host.endsWith(".ngrok.io") ||
       host.endsWith(".trycloudflare.com") ||
       host.endsWith(".loclx.io") ||
-      host.endsWith(".cpolar.cn") ||
-      host.endsWith(".cpolar.top") ||
       host.endsWith(".lhr.life");
     if (!isTunnel) return;
 

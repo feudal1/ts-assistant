@@ -72,8 +72,6 @@ function swPluginLogProxyStatePlugin(): Plugin {
 function isPublicTunnelHost(hostHeader: string): boolean {
   const host = hostHeader.split(":")[0].toLowerCase();
   return (
-    host.endsWith(".cpolar.cn") ||
-    host.endsWith(".cpolar.top") ||
     host.endsWith(".trycloudflare.com") ||
     host.endsWith(".tunnelmole.net") ||
     host.endsWith(".tunnelmole.com") ||
@@ -173,7 +171,7 @@ function sendTunnelFile(req: IncomingMessage, res: ServerResponse, filePath: str
 }
 
 /**
- * cpolar 等隧道扛不住 Vite 开发态成百上千个未打包模块（连接被掐、页面黑屏）。
+ * 公网隧道扛不住 Vite 开发态成百上千个未打包模块（连接被掐、页面黑屏）。
  * 公网 Host 直接吐 dist-web；本机 localhost / 局域网仍走 HMR。
  */
 function servePackedBuildOnTunnelPlugin(): Plugin {

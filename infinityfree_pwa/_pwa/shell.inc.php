@@ -17,7 +17,7 @@ if (!isset($pwaPage) || !is_array($pwaPage)) {
     exit('pwa page config missing');
 }
 
-$gistId = '41f85a28aeb7530aadba57963275948e';
+$gistId = '23062ac03eb13fccda5fdf845ec27258';
 $gistUser = 'feudal1';
 $htdocs = dirname(__DIR__);
 $localLatest = $htdocs . '/latest.json';

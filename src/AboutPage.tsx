@@ -417,7 +417,7 @@ export default function AboutPage() {
               className="btn"
               disabled={tunnelBusy || restartTBusy || !tunnelStatus?.configPresent}
               onClick={() => void reconnectTunnel()}
-              title="杀掉旧隧道进程后重新拉起 cpolar"
+              title="杀掉旧隧道进程后重新拉起公网隧道"
             >
               {tunnelBusy ? "重连中…" : "重启隧道"}
             </button>

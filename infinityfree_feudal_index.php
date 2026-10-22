@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-$gistId = '41f85a28aeb7530aadba57963275948e';
+$gistId = '23062ac03eb13fccda5fdf845ec27258';
 $gistUser = 'feudal1';
 $fallbackUrl = '';
 $localLatest = __DIR__ . '/latest.json';

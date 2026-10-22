@@ -7069,7 +7069,7 @@ const CODE_SYNC_DEFAULT_CONFIG: CodeSyncConfig = {
 const CODE_SYNC_CONFIG_FILENAME = "code-sync-config.json";
 const CODE_SYNC_HISTORY_DIRNAME = "code-sync-history";
 const CODE_SYNC_HISTORY_MAX_SESSIONS = 10;
-const CODE_SYNC_TUNNEL_GIST_ID = "41f85a28aeb7530aadba57963275948e";
+const CODE_SYNC_TUNNEL_GIST_ID = "23062ac03eb13fccda5fdf845ec27258";
 // Gist 直连失败时，使用已经部署的 PHP 跳转入口获取当前隧道地址。
 // 该入口自身会跟随 Gist 的最新内容，因此可绕过部分网络环境对 api.github.com 的限制。
 const CODE_SYNC_TUNNEL_REDIRECT_URL = "https://rjbbom.ifree.page/";

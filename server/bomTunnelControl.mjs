@@ -7,8 +7,6 @@ const execFileAsync = promisify(execFile);
 
 const BOM_REDIRECT_URL = "https://rjbbom.ifree.page/";
 const CONTROL_UA = "bom-tunnel-control/1.0";
-const CPOLAR_URL_RE = /https:\/\/[A-Za-z0-9-]+\.r\d+\.cpolar\.(?:cn|top)/i;
-
 let reconnectInFlight = null;
 
 function configPath(projectRoot) {
@@ -40,14 +38,18 @@ function cfgStr(cfg, name, fallback = "") {
 }
 
 function resolveBackend(cfg) {
-  const raw = cfgStr(cfg, "tunnelBackend", "cpolar");
-  if (!raw || raw === "mefrp" || raw === "frp") return "cpolar";
+  const raw = cfgStr(cfg, "tunnelBackend", "cloudflared");
+  const allowed = new Set(["ngrok", "cloudflared", "localhost.run"]);
+  if (!allowed.has(raw)) return "cloudflared";
   return raw;
 }
 
-function parseCpolarUrlFromLog(content) {
+const PUBLIC_TUNNEL_URL_RE =
+  /https:\/\/[A-Za-z0-9-]+\.(?:trycloudflare\.com|ngrok(-free)?\.(?:app|dev)|ngrok\.io|lhr\.life|shares\.zrok\.io)/i;
+
+function parsePublicUrlFromLog(content) {
   if (!content) return null;
-  const m = content.match(CPOLAR_URL_RE);
+  const m = content.match(PUBLIC_TUNNEL_URL_RE);
   return m ? m[0] : null;
 }
 
@@ -92,7 +94,7 @@ function processNameForBackend(backend) {
     case "localhost.run":
       return "ssh";
     default:
-      return "cpolar";
+      return "cloudflared";
   }
 }
 
@@ -138,7 +140,7 @@ export async function getBomTunnelStatus(projectRoot) {
     ...(await listProcessPids("mefrpc")),
     ...(await listProcessPids("frpc")),
   ];
-  const logUrl = parseCpolarUrlFromLog(logContent);
+  const logUrl = parsePublicUrlFromLog(logContent);
   const gistId = cfgStr(cfg, "gistId");
   const githubToken = cfgStr(cfg, "githubToken");
   const gist = await fetchGistLatestUrl(gistId, githubToken);
@@ -154,7 +156,7 @@ export async function getBomTunnelStatus(projectRoot) {
 
   const leftoverHint =
     leftoverFrpPids.length > 0
-      ? ` 检测到残留 mefrpc/frpc（PID ${leftoverFrpPids.join(",")}），请停掉，避免和 cpolar 抢连接。`
+      ? ` 检测到残留 mefrpc/frpc（PID ${leftoverFrpPids.join(",")}），请停掉，避免和当前隧道抢连接。`
       : "";
 
   return {

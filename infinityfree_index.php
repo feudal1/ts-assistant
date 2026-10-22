@@ -12,14 +12,14 @@
 declare(strict_types=1);
 
 // === 配置区(上传前请改这两行)============================================
-$gistId = '41f85a28aeb7530aadba57963275948e';
+$gistId = '23062ac03eb13fccda5fdf845ec27258';
 $gistUser = 'feudal1'; // gist.githubusercontent.com/{user}/{id}/raw/latest.json
 // =========================================================================
 
 // 可选: Gist 同步失败时的备用 URL,留空则尝试本地缓存
 $fallbackUrl = '';
 
-// 本地缓存文件(用于 GitHub 偶尔抽风时兜底)。切勿用很长的 TTL，否则会一直跳到旧 cpolar 域名。
+// 本地缓存文件(用于 GitHub 偶尔抽风时兜底)。切勿用很长的 TTL，否则会一直跳到旧隧道域名。
 $cacheFile = __DIR__ . '/bom-url-cache.json';
 $cacheMaxAgeSeconds = 60;
 $staleCacheMaxAgeSeconds = 0;
