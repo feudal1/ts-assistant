@@ -76,6 +76,13 @@ export const MODEL_REF_SITES: ModelRefSite[] = [
     tip: "供应商零件目录",
   },
   {
+    id: "misumi-incad",
+    label: "米思米 inCAD 库",
+    url: "https://www.misumi.com.cn/asia/incadlibrary/?bid_1=navi&bid_2=bid_sh_ec_20241205",
+    embed: "external",
+    tip: "米思米标准件 CAD 免费下载",
+  },
+  {
     id: "grabcad",
     label: "GrabCAD Library",
     url: "https://grabcad.com/library",
