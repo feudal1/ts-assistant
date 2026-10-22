@@ -261,20 +261,22 @@ function buildApiProxy() {
       proxyTimeout: 60_000,
     },
     /**
-     * 日奈剧情演绎（仓库 hina-story/，server.py :8765）：静态页 + /hina-story/api/chat 流式 AI 代理。
-     * 密钥只在 server.py 端读取 ~/.config/hina-story/ai.json；须写在通配 /api 之前。
+     * 日奈剧情演绎（仓库旁 hina-story/）：由 chat-proxy(8787) 提供静态页 + /hina-story/api/chat。
+     * chat-proxy 启动时还会在 127.0.0.1:8765 挂一份，供 Electron file:// 直连。
+     * 密钥只在服务端读取 ~/.config/hina-story/ai.json；须写在通配 /api 之前。
      */
     "/hina-story": {
-      target: "http://127.0.0.1:8765",
+      target: "http://127.0.0.1:8787",
       changeOrigin: true,
-      rewrite: (path: string) => path.replace(/^\/hina-story/, "") || "/",
       timeout: 180_000,
       proxyTimeout: 180_000,
       configure: (proxy: any) => {
         proxy.on("error", (_err: Error, _req: any, res: any) => {
           if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
             res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
-            res.end("日奈剧情演绎服务未启动：cd hina-story && python3 server.py --port 8765");
+            res.end(
+              "日奈剧情演绎服务未启动：请先运行 npm run dev:all（或 npm run dev:api），由 chat-proxy 一并提供，无需再跑 python3 server.py",
+            );
           }
         });
       },

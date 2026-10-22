@@ -2,11 +2,10 @@ import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { openUrlInDefaultBrowser } from "./electronApi";
 
 /**
- * 日奈剧情演绎：iframe 内嵌仓库根目录 hina-story/ 的静态页（由 hina-story/server.py 在 127.0.0.1:8765 提供）。
- * 网页 / 公网隧道经同源 /hina-story/ 由 Vite 代理到 8765（见 vite.config.ts buildApiProxy），
- * 页面里的 AI 请求（相对路径 api/chat）随之走 /hina-story/api/chat → server.py → 服务器端读取
- * ~/.config/hina-story/ai.json 转发，密钥不进前端也不进仓库。
- * Electron 打包版（file://）没有同源代理，直连本机 8765。
+ * 日奈剧情演绎：iframe 内嵌仓库旁 hina-story/ 的静态页。
+ * 网页 / 公网隧道经同源 /hina-story/ 由 Vite 代理到 chat-proxy(8787)（见 vite.config.ts），
+ * AI 请求走 /hina-story/api/chat → 服务端读取 ~/.config/hina-story/ai.json 转发，密钥不进前端。
+ * Electron 打包版（file://）没有同源代理，直连本机 8765（chat-proxy 启动时一并监听）。
  */
 export function hinaStoryBase(): string {
   if (typeof window !== "undefined") {
@@ -83,7 +82,7 @@ export default function HinaStoryPage() {
       <div style={placeholderStyle}>
         <div style={{ fontSize: 16, color: "#303133" }}>日奈剧情演绎服务未启动</div>
         <div>
-          在仓库根目录运行 <code>cd hina-story &amp;&amp; python3 server.py --port 8765</code> 后重试。
+          请先运行 <code>npm run dev:all</code>（或 <code>npm run dev:api</code>），日奈剧情由 chat-proxy 一并启动；然后点重试。
         </div>
         <div>
           <button

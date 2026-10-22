@@ -5859,6 +5859,7 @@ async function completeChatPlain(initialMessages) {
 }
 
 const server = createServer(async (req, res) => {
+  if (await handleHinaStory(req, res)) return;
   if (await handleFeudalExact(req, res)) return;
   if (await handleEndfield(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
@@ -9240,7 +9241,9 @@ server.listen(PORT, HOST, () => {
   console.log(
     `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector${lanHint}`,
   );
+  startHinaStoryListener();
 });
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleSupervisorAgent } from "./supervisorAgentControl.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
+import { handleHinaStory, startHinaStoryListener } from "./hinaStoryProxy.mjs";
