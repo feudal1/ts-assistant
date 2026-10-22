@@ -67,6 +67,28 @@ export function panReferenceOrbit(camera: THREE.PerspectiveCamera, orbit: Refere
   orbit.target.addScaledVector(up, panY * span);
 }
 
+/** 按屏幕像素平移观察目标：拖动方向与模型在画面上的移动一致。viewHeight 用画布 CSS 高度。 */
+export function panReferenceOrbitPixels(
+  camera: THREE.PerspectiveCamera,
+  orbit: ReferenceOrbit,
+  dx: number,
+  dy: number,
+  viewHeight: number,
+): void {
+  if (!dx && !dy) return;
+  const height = Math.max(viewHeight, 1);
+  const worldPerPixel = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * orbit.dist) / height;
+  const offset = new THREE.Vector3().subVectors(camera.position, orbit.target);
+  const right = new THREE.Vector3().crossVectors(offset, camera.up);
+  if (right.lengthSq() < 1e-10) right.set(1, 0, 0);
+  else right.normalize();
+  const up = new THREE.Vector3().crossVectors(right, offset).normalize();
+  // right = 视线 × up，画面上指向左边，正 dx 让目标往左、模型跟着指针往右。
+  // up 是画面向上；正 dy（指针往下）让目标往上、模型跟着指针往下。
+  orbit.target.addScaledVector(right, dx * worldPerPixel);
+  orbit.target.addScaledVector(up, dy * worldPerPixel);
+}
+
 export function fitReferenceOrbit(object: THREE.Object3D, fovDeg = 38): ReferenceOrbit {
   object.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(object);

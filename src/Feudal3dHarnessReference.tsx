@@ -31,7 +31,7 @@ function initialViewMode(): ViewMode {
 
 /**
  * 右上角参考。图由 harness 推送；模型由本地导入（STEP / STL / GLB）。
- * 三杠键打开。模型打开后左摇杆旋转、右摇杆平移、LB/RB 缩放，B 或再按三杠关闭。
+ * 三杠键打开。模型打开后左摇杆旋转、右摇杆平移、LB/RB 缩放；鼠标拖动旋转、Ctrl 上下拖缩放、Shift 拖平移。B 或再按三杠关闭。
  */
 export default function Feudal3dHarnessReference() {
   const [ref, setRef] = useState<Feudal3dReference | null>(null);
@@ -202,7 +202,7 @@ export default function Feudal3dHarnessReference() {
                 <Feudal3dReferenceModelView key={model.name} object={model.root} modelName={model.name} />
                 <div style={captionStyle}>
                   <strong>{model.name}</strong>
-                  <span style={{ color: "#86909c" }}>左摇杆旋转 · 右摇杆平移 · LB/RB 缩放</span>
+                  <span style={{ color: "#86909c" }} title="滚轮也可缩放。手柄：左摇杆旋转，右摇杆平移，LB/RB 缩放">拖动旋转 · Ctrl 上下拖缩放 · Shift 拖平移</span>
                   <span style={{ marginLeft: "auto", color: "#86909c" }}>三杠或 B 关闭</span>
                   <button
                     type="button"
@@ -226,7 +226,7 @@ export default function Feudal3dHarnessReference() {
             <Feudal3dReferenceModelView key={model.name} object={model.root} modelName={model.name} />
             <div style={captionStyle}>
               <strong>{model.name}</strong>
-              <span style={{ color: "#86909c" }}>左摇杆旋转 · 右摇杆平移 · LB/RB 缩放</span>
+              <span style={{ color: "#86909c" }} title="滚轮也可缩放。手柄：左摇杆旋转，右摇杆平移，LB/RB 缩放">拖动旋转 · Ctrl 上下拖缩放 · Shift 拖平移</span>
               <span style={{ marginLeft: "auto", color: "#86909c" }}>三杠或 B 关闭</span>
               <button
                 type="button"

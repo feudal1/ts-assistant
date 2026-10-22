@@ -7,6 +7,7 @@ import {
   fallbackReferenceOrbit,
   fitReferenceOrbit,
   panReferenceOrbit,
+  panReferenceOrbitPixels,
   stepReferenceOrbit,
   type ReferenceOrbit,
 } from "./feudal3dReferenceModel";
@@ -41,7 +42,7 @@ type ReferenceViewApi = {
   deleteSelected: () => void;
 };
 
-/** 打开后的参考模型。左摇杆旋转，右摇杆平移，LB/RB 缩放；鼠标拖动旋转，点面直接出测量，点「确认保留」留在模型上。 */
+/** 打开后的参考模型。左摇杆旋转，右摇杆平移，LB/RB 缩放；鼠标拖动旋转，Ctrl 上下拖缩放，Shift 拖平移，滚轮缩放；点面直接出测量，点「确认保留」留在模型上。 */
 export default function Feudal3dReferenceModelView({ object, modelName }: { object: THREE.Object3D; modelName?: string }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [hasDraft, setHasDraft] = useState(false);
@@ -637,6 +638,7 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
       lastY = event.clientY;
       pressX = event.clientX;
       pressY = event.clientY;
+      canvas.style.cursor = event.shiftKey ? "move" : event.ctrlKey || event.metaKey ? "ns-resize" : "grabbing";
       try {
         canvas.setPointerCapture(event.pointerId);
       } catch {
@@ -649,7 +651,17 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
       const dy = event.clientY - lastY;
       lastX = event.clientX;
       lastY = event.clientY;
-      stepReferenceOrbit(orbit, dx / 80, -dy / 90, 0, 1);
+      if (event.shiftKey) {
+        canvas.style.cursor = "move";
+        panReferenceOrbitPixels(camera, orbit, dx, dy, canvas.clientHeight);
+      } else if (event.ctrlKey || event.metaKey) {
+        canvas.style.cursor = "ns-resize";
+        // 向上拉拉近（放大），向下拉拉远（缩小）
+        stepReferenceOrbit(orbit, 0, 0, -dy / 420, 1);
+      } else {
+        canvas.style.cursor = "grabbing";
+        stepReferenceOrbit(orbit, dx / 80, -dy / 90, 0, 1);
+      }
       paint();
     };
     const onUp = (event: PointerEvent) => {
@@ -657,10 +669,16 @@ export default function Feudal3dReferenceModelView({ object, modelName }: { obje
         pickMeasureFace(event.clientX, event.clientY);
       }
       dragging = false;
+      canvas.style.cursor = "crosshair";
     };
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      stepReferenceOrbit(orbit, 0, 0, event.deltaY > 0 ? -1.1 : 1.1, 0.16);
+      if (event.shiftKey) {
+        panReferenceOrbitPixels(camera, orbit, event.deltaX, event.deltaY, canvas.clientHeight);
+      } else {
+        // 滚轮与 Ctrl+滚轮都缩放；preventDefault 拦住 Ctrl 时的浏览器整页缩放
+        stepReferenceOrbit(orbit, 0, 0, event.deltaY > 0 ? -1.1 : 1.1, 0.16);
+      }
       paint();
     };
     canvas.addEventListener("pointerdown", onDown);
