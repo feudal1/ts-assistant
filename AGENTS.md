@@ -69,6 +69,13 @@
 - 「监督代理」页（菜单 → 监控）：按钮启动、**默认不启动**，启动后每 10 分钟全屏截图交给 AI 分析「用户在干嘛」；重启 chat-proxy 后自动回到未启动。实现看 `server/supervisorAgentControl.mjs`。
 - 模型**强制 grok-4.7 @ rab**（2026-09-30 用户拍板，不要换）。
 
+## 模型设置（出题 / 日奈 / Ollama）
+
+- 「模型设置」页（菜单 → 设置）：配出题（考研三页共用）与日奈剧情的模型 + 本地 Ollama 服务地址。出题三页按钮行、日奈页顶栏有同样的下拉，改的都是同一份服务器配置 `C:\my_data\model_settings\model-settings.json`（`/api/model-settings` GET/PUT，实现 `server/modelSettings.mjs`）。
+- 选择格式 `{provider:"default"|"ollama", model}`：default 空 = 原默认链（出题 = 可用性降级链，日奈 = `~/.config/hina-story/ai.json`）；default 带模型 = 把默认链路钉到该模型；ollama = 本地 Ollama `/v1/chat/completions`（无需密钥）。前端 API 封装 `src/modelSettingsApi.ts`，下拉组件 `src/ModelPicker.tsx`。
+- 出题批改（草稿纸 AI 检查）跟随出题页的选择；`chatWithFallback` 的共用方（musicRoom 等）**不读**这份设置，只在显式传 `modelSel` 时生效。
+- Ollama 思考型模型（qwen3 等）已做适配：出题带 `reasoning_effort:"low"` + **流式** + max_tokens 8000，日奈 max_tokens 下限 6000——否则思考烧光 token 导致正文为空、非流式还会撞 undici 300s 头超时。实测 0.40.x 上 `think:false` 与 `reasoning_effort` 同传会互相失效，只能传后者。本机 qwen3:4b（CPU 档）出一题约 5 分钟属正常。
+
 ## 终末地模型进办公空间
 
 - 从客户端抽出网格再放进「我的办公空间」前先读 `endfield-unpack-notes.md`。原始 `.ab` 交给 AnimeStudio CLI（`--game ArknightsEndfield`，导出 JSON），不要用 UnityPy 重写 CAB 头。模型库目录是 `C:\my_data\endfield_mods\models\<名字>\*.obj`。

@@ -1,0 +1,77 @@
+import { getChatProxyOrigin } from "./chatProxyUrl";
+
+/**
+ * 模型设置（出题/日奈的模型选择 + 本地 Ollama）。
+ * 选择存服务器（my_data/model_settings），「模型设置」页和页面上的下拉都改同一份。
+ */
+export type ModelSelection = { provider: "default" | "ollama"; model: string };
+
+export type ModelSettingsSnapshot = {
+  ok?: boolean;
+  message?: string;
+  settings: {
+    quiz: ModelSelection;
+    hina: ModelSelection;
+    ollama: { baseUrl: string };
+  };
+  ollama: { online: boolean; models: string[]; error?: string };
+  defaults: { quizChain: string[] };
+};
+
+export type ModelSettingsPatch = {
+  quiz?: ModelSelection;
+  hina?: ModelSelection;
+  ollama?: { baseUrl: string };
+};
+
+export function getModelSettingsApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/model-settings`;
+}
+
+export async function fetchModelSettings(): Promise<ModelSettingsSnapshot> {
+  const res = await fetch(getModelSettingsApiUrl(), { cache: "no-store" });
+  const data = (await res.json()) as ModelSettingsSnapshot;
+  if (!res.ok || !data?.settings) throw new Error(data?.message || `HTTP ${res.status}`);
+  return data;
+}
+
+export async function saveModelSettings(patch: ModelSettingsPatch): Promise<ModelSettingsSnapshot> {
+  const res = await fetch(getModelSettingsApiUrl(), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  const data = (await res.json()) as ModelSettingsSnapshot;
+  if (!res.ok || !data?.settings) throw new Error(data?.message || `HTTP ${res.status}`);
+  return data;
+}
+
+/** <select> 用编码：default / default:glm-5.2 / ollama:qwen3:4b */
+export function selectionToValue(sel: ModelSelection | null | undefined): string {
+  if (!sel || !sel.model) return "default";
+  return `${sel.provider}:${sel.model}`;
+}
+
+export function valueToSelection(value: string): ModelSelection {
+  const idx = value.indexOf(":");
+  if (idx <= 0) return { provider: "default", model: "" };
+  const provider = value.slice(0, idx) === "ollama" ? "ollama" : "default";
+  return { provider, model: value.slice(idx + 1) };
+}
+
+export type ModelOption = { value: string; label: string };
+
+/** 下拉选项：默认 + 默认链上可钉的具体模型 + 本地 Ollama 模型 */
+export function buildModelOptions(
+  snap: ModelSettingsSnapshot,
+  defaultLabel: string,
+): ModelOption[] {
+  const opts: ModelOption[] = [{ value: "default", label: defaultLabel }];
+  for (const m of snap.defaults.quizChain) {
+    opts.push({ value: `default:${m}`, label: m });
+  }
+  for (const m of snap.ollama.models) {
+    opts.push({ value: `ollama:${m}`, label: `本地Ollama · ${m}` });
+  }
+  return opts;
+}

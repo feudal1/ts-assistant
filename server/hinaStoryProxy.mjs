@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { getOllamaBase, ollamaChatUrl, resolveSelection } from "./modelSettings.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -85,26 +86,59 @@ async function loadConfig() {
   return { base, key, model };
 }
 
-async function handleStatus(res) {
+/** 「模型设置」里日奈页的当前选择；全默认时 null */
+async function currentSelection() {
   try {
-    const { base, model } = await loadConfig();
+    return await resolveSelection("hina");
+  } catch {
+    return null;
+  }
+}
+
+/** 生效模型的可读文本：ollama:xxx / 钉住的模型名 / ai.json 里的默认模型 */
+async function effectiveModel(cfgModel) {
+  const sel = await currentSelection();
+  if (sel?.provider === "ollama") return `ollama:${sel.model}`;
+  return sel?.model || cfgModel || "";
+}
+
+async function handleStatus(res) {
+  let cfg = null;
+  try {
+    cfg = await loadConfig();
+  } catch (e) {
+    if (!(e && (e.code === "ENOENT" || e.message?.includes("ENOENT")))) {
+      // 配置存在但读不了：仍可能因选中 Ollama 而可用，先记下原因
+      cfg = { loadError: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  const model = await effectiveModel(cfg?.model || "");
+  const sel = await currentSelection();
+  // 选了本地 Ollama 就不依赖 ai.json
+  if (sel?.provider === "ollama" && model) {
     let host = "";
     try {
-      host = new URL(base).hostname || "";
+      host = new URL(await getOllamaBase()).hostname || "";
     } catch {
       host = "";
     }
     sendJson(res, 200, { configured: true, model, host });
-  } catch (e) {
-    if (e && (e.code === "ENOENT" || e.message?.includes("ENOENT"))) {
-      sendJson(res, 200, { configured: false, reason: "未找到本地配置文件" });
-      return;
-    }
-    sendJson(res, 200, {
-      configured: false,
-      reason: e instanceof Error ? e.message : String(e),
-    });
+    return;
   }
+  if (cfg?.base && cfg?.key) {
+    let host = "";
+    try {
+      host = new URL(cfg.base).hostname || "";
+    } catch {
+      host = "";
+    }
+    sendJson(res, 200, { configured: true, model, host });
+    return;
+  }
+  sendJson(res, 200, {
+    configured: false,
+    reason: cfg?.loadError || "未找到本地配置文件（可在「模型设置」页选本地 Ollama 模型）",
+  });
 }
 
 function readBody(req, limit) {
@@ -145,30 +179,47 @@ async function handleChat(req, res) {
     return sendErr(res, 400, "缺少 messages 数组");
   }
 
-  let cfg;
-  try {
-    cfg = await loadConfig();
-  } catch (e) {
-    if (e && (e.code === "ENOENT" || String(e.message || "").includes("ENOENT"))) {
-      return sendErr(res, 500, "服务器上未找到 AI 配置文件（~/.config/hina-story/ai.json）");
-    }
-    return sendErr(res, 500, `AI 配置读取失败：${e instanceof Error ? e.message : String(e)}`);
-  }
-
-  const payload = {};
+  // 「模型设置」里日奈页的选择：选了本地 Ollama 就完全不经 ai.json
+  const sel = await currentSelection();
+  let targetUrl;
+  let payload = {};
   for (const k of PASS_KEYS) {
     if (k in body) payload[k] = body[k];
   }
-  payload.model = cfg.model || body.model || "";
-  if (!payload.model) return sendErr(res, 500, "AI 配置中没有 model 字段");
-  const stream = Boolean(payload.stream);
-
-  let targetUrl;
-  try {
-    targetUrl = new URL(cfg.base.replace(/\/+$/, "") + "/chat/completions");
-  } catch {
-    return sendErr(res, 500, "AI 配置 baseUrl 无效");
+  let authKey;
+  if (sel?.provider === "ollama") {
+    payload.model = sel.model;
+    // qwen3 等思考型模型会把 max_tokens 烧在 reasoning 上导致正文为空（0.40.x 实测
+    // reasoning_effort 对 qwen3 基本无效，出不出正文只取决于 token 余量）。
+    // 前端默认 800 是按云端 API 习惯设的，对本地思考模型不够；给个下限，
+    // 不思考的模型 max_tokens 只是封顶不受影响。
+    payload.max_tokens = Math.max(Number(payload.max_tokens) || 0, 6000);
+    authKey = "ollama"; // Ollama 不校验，占位保持头格式统一
+    try {
+      targetUrl = new URL(ollamaChatUrl(await getOllamaBase()));
+    } catch {
+      return sendErr(res, 500, "模型设置里的 Ollama 地址无效");
+    }
+  } else {
+    let cfg;
+    try {
+      cfg = await loadConfig();
+    } catch (e) {
+      if (e && (e.code === "ENOENT" || String(e.message || "").includes("ENOENT"))) {
+        return sendErr(res, 500, "服务器上未找到 AI 配置文件（~/.config/hina-story/ai.json）");
+      }
+      return sendErr(res, 500, `AI 配置读取失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+    payload.model = sel?.model || cfg.model || body.model || "";
+    if (!payload.model) return sendErr(res, 500, "AI 配置中没有 model 字段");
+    authKey = cfg.key;
+    try {
+      targetUrl = new URL(cfg.base.replace(/\/+$/, "") + "/chat/completions");
+    } catch {
+      return sendErr(res, 500, "AI 配置 baseUrl 无效");
+    }
   }
+  const stream = Boolean(payload.stream);
 
   const isHttps = targetUrl.protocol === "https:";
   const requestFn = isHttps ? httpsRequest : httpRequest;
@@ -185,7 +236,7 @@ async function handleChat(req, res) {
         headers: {
           "Content-Type": "application/json",
           Accept: stream ? "text/event-stream" : "application/json",
-          Authorization: `Bearer ${cfg.key}`,
+          Authorization: `Bearer ${authKey}`,
           "User-Agent": "HinaStory-Proxy/1.0",
           "Content-Length": String(bodyBuf.length),
         },

@@ -50,6 +50,7 @@ export type RootTab =
   | "calculationCommands"
   | "imageVector"
   | "deepseekSettings"
+  | "modelSettings"
   | "generalSettings"
   | "about"
   | "stock"
@@ -112,6 +113,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "calculationCommands",
   "about",
   "deepseekSettings",
+  "modelSettings",
   "generalSettings",
   "stock",
   "supervisorAgent",
@@ -173,6 +175,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   cadAnnotation: "CAD 几何标注",
   calculationCommands: "计算命令",
   deepseekSettings: "DeepSeek 设置",
+  modelSettings: "模型设置",
   generalSettings: "通用设置",
   about: "关于",
   stock: "股票行情",
@@ -299,7 +302,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       },
       {
         label: "设置",
-        tabs: ["generalSettings", "deepseekSettings", "about"],
+        tabs: ["generalSettings", "modelSettings", "deepseekSettings", "about"],
       },
     ],
   },

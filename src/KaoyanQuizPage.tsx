@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import MathText from "./MathText";
 import KaoyanScratchPaper from "./KaoyanScratchPaper";
+import ModelPicker from "./ModelPicker";
 
 type Choice = { key: string; text: string };
 type Question = {
@@ -11,6 +12,8 @@ type Question = {
   answer: string;
   analysis: string;
   copyText: string;
+  /** 出题用的模型（ollama:xxx / 具体模型名），切换模型后便于核对 */
+  model?: string;
 };
 
 /** 后端 my_data/kaoyan_quiz 落盘的缓存题（/api/kaoyan/history 返回项） */
@@ -170,12 +173,18 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
             {historyBusy ? "加载中…" : "刷新"}
           </button>
         ) : null}
+        <ModelPicker page="quiz" style={{ marginLeft: "auto" }} />
       </div>
       {error ? <p style={{ color: "#9b2c2c" }}>{error}</p> : null}
       {!question ? (
         <p style={{ color: "#5c6b7a", textAlign: "center", padding: "36px 0" }}>点击「生成一题」开始。</p>
       ) : (
         <div style={{ background: "#fff", border: "1px solid #d5ddd8", borderRadius: 14, padding: "20px 18px" }}>
+          {question.model ? (
+            <div style={{ font: "0.72rem/1 system-ui,sans-serif", color: "#8a94a4", marginBottom: 10 }}>
+              出题模型：{question.model}
+            </div>
+          ) : null}
           <div style={{ whiteSpace: "pre-wrap" }}>
             <MathText text={question.stem} />
           </div>

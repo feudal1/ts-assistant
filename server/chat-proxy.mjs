@@ -6474,6 +6474,24 @@ const server = createServer(async (req, res) => {
 
   const pathname = String(req.url || "").split(/[?#]/)[0];
 
+  if ((req.method === "GET" || req.method === "PUT") && pathname === "/api/model-settings") {
+    try {
+      const { getSnapshot, saveSettings } = await import("./modelSettings.mjs");
+      if (req.method === "PUT") {
+        const body = await readJsonBody(req);
+        await saveSettings({
+          quiz: body?.quiz,
+          hina: body?.hina,
+          ollama: body?.ollama,
+        });
+      }
+      json(res, 200, { ok: true, ...(await getSnapshot()) });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/api/kaoyan/generate") {
     try {
       const body = await readJsonBody(req);

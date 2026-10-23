@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import {
+  buildModelOptions,
+  fetchModelSettings,
+  saveModelSettings,
+  selectionToValue,
+  valueToSelection,
+  type ModelSelection,
+  type ModelSettingsSnapshot,
+} from "./modelSettingsApi";
+
+/**
+ * 模型切换下拉：出题三页与日奈页共用。
+ * 自己拉 /api/model-settings（也可由父组件传 snapshot 共享一次探测）；
+ * 切换即 PUT 保存到服务器，出题/日奈的后端按这份选择调用。
+ */
+export default function ModelPicker({
+  page,
+  snapshot: externalSnapshot,
+  onSnapshot,
+  defaultLabel = "默认（云端自动降级）",
+  style,
+  selectStyle,
+}: {
+  page: "quiz" | "hina";
+  /** 父组件已拉到的快照（设置页共用一次探测时传）；不传则自己拉 */
+  snapshot?: ModelSettingsSnapshot | null;
+  onSnapshot?: (snap: ModelSettingsSnapshot) => void;
+  defaultLabel?: string;
+  style?: CSSProperties;
+  selectStyle?: CSSProperties;
+}) {
+  const [snap, setSnap] = useState<ModelSettingsSnapshot | null>(externalSnapshot ?? null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (externalSnapshot != null) {
+      setSnap(externalSnapshot);
+      return;
+    }
+    let alive = true;
+    void fetchModelSettings()
+      .then((s) => {
+        if (alive) setSnap(s);
+      })
+      .catch((e) => {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [externalSnapshot]);
+
+  const current = snap ? selectionToValue(snap.settings[page]) : "default";
+  const options = snap ? buildModelOptions(snap, defaultLabel) : [];
+  // 之前选的模型已从 Ollama 删除/改名时，补一项避免下拉显示成空白
+  const known = options.some((o) => o.value === current);
+  if (snap && !known) {
+    options.unshift({
+      value: current,
+      label: `${current}${snap.ollama.online ? "" : "（Ollama 离线）"}`,
+    });
+  }
+
+  const change = useCallback(
+    async (value: string) => {
+      const sel: ModelSelection = valueToSelection(value);
+      setSaving(true);
+      setError("");
+      try {
+        const next = await saveModelSettings({ [page]: sel });
+        setSnap(next);
+        onSnapshot?.(next);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setSaving(false);
+      }
+    },
+    [page, onSnapshot],
+  );
+
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, ...style }}>
+      <span style={{ fontSize: "0.85rem", color: "#5c6b7a" }}>模型</span>
+      <select
+        value={current}
+        disabled={saving || !snap}
+        onChange={(e) => void change(e.target.value)}
+        style={{
+          font: "inherit",
+          fontSize: "0.85rem",
+          padding: "4px 8px",
+          borderRadius: 8,
+          border: "1px solid #c8d2cc",
+          background: "#fff",
+          color: "#2f3a4a",
+          maxWidth: 260,
+          ...selectStyle,
+        }}
+      >
+        {options.length ? (
+          options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))
+        ) : (
+          <option value="default">加载中…</option>
+        )}
+      </select>
+      {saving ? <span style={{ fontSize: "0.78rem", color: "#8a94a4" }}>保存中…</span> : null}
+      {!saving && error ? (
+        <span style={{ fontSize: "0.78rem", color: "#9b2c2c" }}>{error}</span>
+      ) : null}
+    </span>
+  );
+}

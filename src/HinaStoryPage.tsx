@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { openUrlInDefaultBrowser } from "./electronApi";
+import ModelPicker from "./ModelPicker";
 
 /**
  * 日奈剧情演绎：iframe 内嵌仓库旁 hina-story/ 的静态页。
@@ -102,7 +103,8 @@ export default function HinaStoryPage() {
 
   return (
     <div style={fillWrapperStyle}>
-      <div style={{ display: "flex", justifyContent: "flex-end", padding: "4px 8px" }}>
+      <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 12, padding: "4px 8px" }}>
+        <ModelPicker page="hina" defaultLabel="默认（ai.json 配置的模型）" />
         <button
           type="button"
           style={{ ...buttonStyle, padding: "3px 10px", fontSize: 12 }}

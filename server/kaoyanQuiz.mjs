@@ -1,10 +1,16 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  QUIZ_FALLBACK_MODELS as MODELS,
+  getOllamaBase,
+  ollamaChatUrl,
+  resolveSelection,
+} from "./modelSettings.mjs";
 
 // 2026-10 网关渠道变动：deepseek-v4-flash 已无渠道、grok-4.x 上游 405；
 // 按可用性排序逐个降级尝试，可用 KAOYAN_MODEL 环境变量强制指定。
-const MODELS = ["glm-5.2", "gpt-oss-120b", "gpt-5.6-luna", "deepseek-v4-flash"];
+// 默认链列表挪到 modelSettings.mjs（「模型设置」页要展示），这里沿用。
 
 // 手写批改用的 OpenRouter 免费视觉模型链（免费档常限流，逐个降级）
 const VISION_MODELS = [
@@ -146,7 +152,7 @@ async function chatOnceAnthropic({ url, apiKey, model, system, user, images = []
 }
 
 /** 部分模型（如 gpt-5.6-luna）网关强制 SSE 流式返回，这里统一收口成完整文本 */
-async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [] }) {
+async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [], extraBody = {} }) {
   const url = chatUrl || `${baseUrl}/v1/chat/completions`;
   if (isAnthropicEndpoint(url)) {
     return chatOnceAnthropic({ url, apiKey, model, system, user, images });
@@ -169,6 +175,7 @@ async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, im
       ],
       temperature: 0.8,
       max_tokens: 4000,
+      ...extraBody,
     }),
   });
   if (!res.ok) throw new Error(`出题接口 ${model} ${res.status}`);
@@ -257,11 +264,47 @@ async function visionWithFallback({ system, user, images }) {
   throw new Error(`视觉模型都不可用（手写批改暂时用不了）：${lastErr?.message ?? lastErr}`);
 }
 
-/** 按可用性逐个模型降级调用，返回 { content, model }（musicRoom 等模块复用） */
-export async function chatWithFallback({ system, user, images = [] }) {
+/** 按可用性逐个模型降级调用，返回 { content, model }（musicRoom 等模块复用）。
+ * modelSel：{provider:"default"|"ollama", model}，不传 = 全默认链（不读存储的模型设置，
+ * musicRoom 等共用方不受出题页切换影响；出题入口自行解析存储的选择后传入）。
+ * 选了 Ollama：走本地 /v1/chat/completions，失败直接报错（用户明确选了本地，不悄悄换回云端的）；
+ * 带图批改时 Ollama 失败则继续落回视觉模型链，保证手写批改可用。
+ * provider=default 且钉了 model：只在默认链路上用这一个，不再降级。 */
+export async function chatWithFallback({ system, user, images = [], modelSel = null }) {
+  if (modelSel?.provider === "ollama") {
+    try {
+      const content = await chatOnce({
+        baseUrl: "",
+        chatUrl: ollamaChatUrl(await getOllamaBase()),
+        apiKey: "ollama",
+        model: modelSel.model,
+        system,
+        user,
+        images,
+        // qwen3 等思考型模型会把 max_tokens 烧在 reasoning 上导致 content 为空。
+        // 实测 0.40.x：只传 reasoning_effort:"low" 有效；再加 think:false 反而两者都失效。
+        // 必须流式：非流式要等生成完才回头，本机模型慢会撞 undici 300s 头超时（UND_ERR_HEADERS_TIMEOUT）。
+        // token 上限放宽到 8000，防思考加正文被 4000 截断。
+        extraBody: { stream: true, reasoning_effort: "low", max_tokens: 8000 },
+      });
+      return { content, model: `ollama:${modelSel.model}` };
+    } catch (e) {
+      if (images.length === 0) {
+        const cause = e?.cause?.code || e?.cause?.message;
+        throw new Error(
+          `Ollama 模型 ${modelSel.model} 调用失败：${e instanceof Error ? e.message : e}${cause ? `（${cause}）` : ""}（可在「模型设置」切回默认）`,
+        );
+      }
+      // 带图：Ollama 模型未必支持视觉，落回视觉链兜底
+    }
+  }
   if (images.length > 0) return visionWithFallback({ system, user, images });
   const { baseUrl, chatUrl, apiKey } = loadRabbit();
-  const models = process.env.KAOYAN_MODEL ? [process.env.KAOYAN_MODEL] : MODELS;
+  const models = modelSel?.model
+    ? [modelSel.model]
+    : process.env.KAOYAN_MODEL
+      ? [process.env.KAOYAN_MODEL]
+      : MODELS;
   let lastErr = null;
   for (const model of models) {
     try {
@@ -324,11 +367,13 @@ export function extractJson(text) {
   return parseLoose(s.slice(start, end + 1));
 }
 
-export async function generateKaoyanQuestion(subject) {
+export async function generateKaoyanQuestion(subject, modelSel = null) {
   const kind = subject === "english" || subject === "mechanical" ? subject : "math";
   const { content, model: usedModel } = await chatWithFallback({
     system: PROMPTS[kind],
     user: "请出一道新题。只返回 JSON。",
+    // 未显式指定时用「模型设置」里出题页存的选择
+    modelSel: modelSel ?? (await resolveSelection("quiz")),
   });
   const q = extractJson(content);
   const stem = String(q.stem || "").trim();
@@ -358,7 +403,7 @@ export async function generateKaoyanQuestion(subject) {
 
 const CHECK_SUBJECT = { math: "考研数学一", english: "考研英语一", mechanical: "考研机械设计基础" };
 
-export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, draftImage }) {
+export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, draftImage, modelSel = null }) {
   const kind = subject === "english" || subject === "mechanical" ? subject : "math";
   const stemText = String(stem || "").trim();
   if (!stemText) throw new Error("缺少题干");
@@ -383,6 +428,12 @@ export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, 
     `${String(analysis || "").trim()}\n\n【学生草稿】\n${
       draftText || "（手写草稿，见附图）"
     }\n\n请批改。`;
-  const { content, model } = await chatWithFallback({ system, user, images });
+  const { content, model } = await chatWithFallback({
+    system,
+    user,
+    images,
+    // 未显式指定时用「模型设置」里出题页存的选择
+    modelSel: modelSel ?? (await resolveSelection("quiz")),
+  });
   return { subject: kind, model, review: String(content).trim() };
 }

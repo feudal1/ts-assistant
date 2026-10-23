@@ -53,6 +53,7 @@ const EndfieldPage = lazy(() => import("./EndfieldPage"));
 const AssemblyBomPage = lazy(() => import("./AssemblyBomPage"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const DeepSeekSettingsPage = lazy(() => import("./DeepSeekSettingsPage"));
+const ModelSettingsPage = lazy(() => import("./ModelSettingsPage"));
 const GeneralSettingsPage = lazy(() => import("./GeneralSettingsPage"));
 const StockPage = lazy(() => import("./stock/StockPage"));
 const SupervisorAgentPage = lazy(() => import("./SupervisorAgentPage"));
@@ -539,6 +540,8 @@ export default function App() {
       <AboutPage />
     ) : tab === "deepseekSettings" ? (
       <DeepSeekSettingsPage />
+    ) : tab === "modelSettings" ? (
+      <ModelSettingsPage />
     ) : tab === "generalSettings" ? (
       <GeneralSettingsPage />
     ) : tab === "sketch" ? (
