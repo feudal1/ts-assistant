@@ -326,6 +326,101 @@ async function readGitCodeVersion() {
 
 const GIT_PULL_OPTS = { windowsHide: true, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 };const BUILD_WEB_OPTS = { windowsHide: true, timeout: 180_000, maxBuffer: 20 * 1024 * 1024 };
 
+/** 「Git 记录」页：主仓库（code）+ 各子模块的提交记录 / 分支版本 / 时间，只读。 */
+const GIT_LOG_OPTS = { windowsHide: true, timeout: 15_000, maxBuffer: 20 * 1024 * 1024 };
+const GIT_LOG_CACHE_MS = 10_000;
+let gitLogCache = { at: 0, limit: 0, value: null };
+
+async function gitLogStdout(args, cwd) {
+  const { stdout } = await execFileAsync("git", args, { ...GIT_LOG_OPTS, cwd });
+  return String(stdout || "");
+}
+
+/** 主仓库 + .gitmodules 里已检出的子模块；主仓库找不到时至少列出 ts-assistant 自身。 */
+async function discoverGitLogRepos() {
+  const repos = [];
+  const seen = new Set();
+  const addRepo = (repoPath, isMain) => {
+    const resolved = path.resolve(repoPath);
+    const key = resolved.toLowerCase();
+    if (seen.has(key)) return;
+    if (!existsSync(path.join(resolved, ".git"))) return;
+    seen.add(key);
+    repos.push({ path: resolved, name: path.basename(resolved), isMain: Boolean(isMain) });
+  };
+  const mainRoot = path.resolve(PROJECT_ROOT, "..");
+  if (existsSync(path.join(mainRoot, ".git"))) {
+    addRepo(mainRoot, true);
+    try {
+      const raw = readFileSync(path.join(mainRoot, ".gitmodules"), "utf8");
+      for (const m of raw.matchAll(/^\s*path\s*=\s*(.+)$/gm)) {
+        addRepo(path.join(mainRoot, m[1].trim().replace(/\\/g, "/")), false);
+      }
+    } catch { /* 主仓库没有 .gitmodules 时只列主仓库 */ }
+  }
+  addRepo(PROJECT_ROOT, false);
+  return repos;
+}
+
+function parseGitStatusBrief(out) {
+  const lines = String(out || "").split(/\r?\n/);
+  const m = (lines[0] || "").match(/^##\s+(?:No commits yet on\s+)?([^\s]+?)(?:\.\.\.([^\s]+))?(?:\s+\[([^\]]+)\])?\s*$/);
+  const ahead = m?.[3]?.match(/ahead (\d+)/);
+  const behind = m?.[3]?.match(/behind (\d+)/);
+  return {
+    branch: m?.[1] || "",
+    upstream: m?.[2] || "",
+    ahead: ahead ? Number(ahead[1]) : 0,
+    behind: behind ? Number(behind[1]) : 0,
+    dirtyCount: lines.slice(1).filter((l) => l.trim()).length,
+  };
+}
+
+function parseGitLogCommits(out) {
+  return String(out || "")
+    .split("\x1e")
+    .map((rec) => rec.replace(/^\s*\r?\n/, "").trim())
+    .filter(Boolean)
+    .map((rec) => {
+      const [hash = "", short = "", author = "", date = "", subject = "", refs = ""] = rec.split("\x1f");
+      return { hash, short: short || hash.slice(0, 7), author, date, subject, refs: refs.trim() };
+    });
+}
+
+async function readGitLogRepo(repo, limit) {
+  const [statusOut, logOut, describeOut] = await Promise.all([
+    gitLogStdout(["status", "-b", "--porcelain"], repo.path).catch(() => ""),
+    gitLogStdout(
+      ["-c", "i18n.logOutputEncoding=utf-8", "log", `-n${limit}`, "--pretty=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%D%x1e"],
+      repo.path,
+    ).catch(() => ""),
+    gitLogStdout(["describe", "--tags", "--always"], repo.path).catch(() => ""),
+  ]);
+  return {
+    ...repo,
+    ...parseGitStatusBrief(statusOut),
+    // describe --always：没有标签时退回短哈希，页面始终有版本可显
+    version: String(describeOut || "").trim(),
+    commits: parseGitLogCommits(logOut),
+    error: statusOut || logOut ? "" : "git 命令执行失败（该目录可能不是 git 仓库）",
+  };
+}
+
+async function readGitLogAll(limit) {
+  const now = Date.now();
+  if (gitLogCache.value && gitLogCache.limit === limit && now - gitLogCache.at < GIT_LOG_CACHE_MS) {
+    return gitLogCache.value;
+  }
+  const repos = await discoverGitLogRepos();
+  const value = {
+    ok: true,
+    generatedAt: new Date().toISOString(),
+    repos: await Promise.all(repos.map((repo) => readGitLogRepo(repo, limit))),
+  };
+  gitLogCache = { at: now, limit, value };
+  return value;
+}
+
 /** 进行中的 `npm run build:web`，避免连点重复打包。 */
 let buildWebInFlight = null;
 
@@ -5951,7 +6046,7 @@ const server = createServer(async (req, res) => {
           lanAccessible: HOST !== "127.0.0.1" && HOST !== "localhost",
           localhostUrl: `http://127.0.0.1:${PORT}`,
           lanUrls: buildHttpUrls(PORT, "", lanAddresses),
-          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/whole-machine-registry", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull", "/api/git-push", "/api/build-web", "/api/daily-schedule", "/api/fleet/heartbeat", "/api/fleet/machines", "/api/fleet/command", "/api/supervisor/status", "/api/supervisor/start", "/api/supervisor/stop", "/api/supervisor/capture-now", "/api/supervisor/snapshot", "/api/music-room/state", "/api/music-room/pick", "/api/music-room/play", "/api/music-room/ended", "/api/music-room/stop", "/api/music-room/auto-next", "/api/music-room/message", "/api/music-room/quiz-event", "/api/music-room/supervisor-say", "/api/music-room/bili-search", "/api/music-room/rate"],
+          paths: ["/api/chat", "/api/chat-upload", "/api/chat-extract-zip", "/api/chat-artifact", "/api/chat-artifact-copy", "/api/chat-history", "/api/graph", "/api/image-vector", "/api/part-drawing-dimensions", "/api/part-drawing-dimension-thumbnail", "/api/benddim-visualizations", "/api/benddim-visualization-image", "/api/part-drawing-dimension-file", "/api/db-proxy-forward", "/api/assembly-bom-list", "/api/assembly-bom-detail", "/api/assembly-bom-sync-from-excel", "/api/assembly-bom-compute-paint-bom", "/api/assembly-bom-thumbnail", "/api/assembly-bom-item-thumbnail", "/api/part-bom-exports", "/api/part-bom-set-complete", "/api/part-bom-query-by-excel", "/api/part-bom-sync-from-excel", "/api/part-bom-update-production-status", "/api/part-bom-mark-category-status", "/api/part-bom-material-aggregate", "/api/part-bom-machine-catalog-aggregate", "/api/whole-machine-registry", "/api/part-inventory", "/api/part-inventory/ping", "/api/part-inventory/ensure-table", "/api/part-inventory/upsert", "/api/part-inventory/adjust", "/api/part-inventory/set", "/api/part-inventory/delete", "/api/manual-material-prep", "/api/manual-material-prep/events", "/api/manual-material-prep/thumbnails", "/api/manual-material-prep/machines", "/api/manual-material-prep/capacity", "/api/manual-material-prep/upsert", "/api/manual-material-prep/set", "/api/manual-material-prep/delete", "/api/restart-t", "/api/git-pull", "/api/git-push", "/api/git-log", "/api/build-web", "/api/daily-schedule", "/api/fleet/heartbeat", "/api/fleet/machines", "/api/fleet/command", "/api/supervisor/status", "/api/supervisor/start", "/api/supervisor/stop", "/api/supervisor/capture-now", "/api/supervisor/snapshot", "/api/music-room/state", "/api/music-room/pick", "/api/music-room/play", "/api/music-room/ended", "/api/music-room/stop", "/api/music-room/auto-next", "/api/music-room/message", "/api/music-room/quiz-event", "/api/music-room/supervisor-say", "/api/music-room/bili-search", "/api/music-room/rate"],
           note: "局域网设备可经此地址调用 AI 对话、图谱、向量库等 API（须本机已启动 chat-proxy）。",
         },
         {
@@ -6100,6 +6195,22 @@ const server = createServer(async (req, res) => {
       json(res, 500, {
         ok: false,
         success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  // 「Git 记录」页：主仓库 + 各子模块的提交记录 / 分支 / 版本 / 时间（只读，?limit= 每仓库条数，默认 100）
+  const gitLogPath = String(req.url || "").split(/[?#]/)[0];
+  if (req.method === "GET" && gitLogPath === "/api/git-log") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      const limit = Math.min(Math.max(Number(requestUrl.searchParams.get("limit")) || 100, 1), 500);
+      json(res, 200, await readGitLogAll(limit));
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
         message: err instanceof Error ? err.message : String(err),
       });
     }

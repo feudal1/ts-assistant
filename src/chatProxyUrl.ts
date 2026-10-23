@@ -269,6 +269,11 @@ export function getGitPullApiUrl(): string {
   return `${getChatProxyOrigin()}/api/git-pull`;
 }
 
+/** 「Git 记录」页：主仓库 + 各子模块的提交记录 / 版本 / 时间 */
+export function getGitLogApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/git-log`;
+}
+
 /** 重新打包 dist-web（公网隧道 / iPad 用） */
 export function getBuildWebApiUrl(): string {
   return `${getChatProxyOrigin()}/api/build-web`;

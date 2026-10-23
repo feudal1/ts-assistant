@@ -32,6 +32,7 @@ export type RootTab =
   | "pcMonitor"
   | "fleetMachines"
   | "tStartupLog"
+  | "gitLog"
   | "diary"
   | "ttsAudio"
   | "yesterdayReview"
@@ -94,6 +95,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "pcMonitor",
   "fleetMachines",
   "tStartupLog",
+  "gitLog",
   "diary",
   "ttsAudio",
   "yesterdayReview",
@@ -157,6 +159,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   pcMonitor: "电脑监控",
   fleetMachines: "电脑状态",
   tStartupLog: "启动日志",
+  gitLog: "Git 记录",
   diary: "日记",
   ttsAudio: "语音试听",
   yesterdayReview: "昨日复盘",
@@ -267,7 +270,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "orders",
         ],
       },
-      { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "supervisorAgent"] },
+      { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "gitLog", "supervisorAgent"] },
       { label: "行情", tabs: ["stock"] },
       { label: "语音", tabs: ["ttsAudio"] },
       {

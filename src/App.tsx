@@ -19,6 +19,7 @@ const ExtraPartListPage = lazy(() => import("./ExtraPartListPage"));
 const PcMonitorPage = lazy(() => import("./PcMonitorPage"));
 const FleetMachinesPage = lazy(() => import("./FleetMachinesPage"));
 const TStartupLogPage = lazy(() => import("./TStartupLogPage"));
+const GitLogPage = lazy(() => import("./GitLogPage"));
 const PartDrawingStatusPage = lazy(() => import("./PartDrawingStatusPage"));
 const CustomBlankingBomPage = lazy(() => import("./CustomBlankingBomPage"));
 const PartDrawingDimensionPage = lazy(() => import("./PartDrawingDimensionPage"));
@@ -500,6 +501,8 @@ export default function App() {
       <FleetMachinesPage />
     ) : tab === "tStartupLog" ? (
       <TStartupLogPage />
+    ) : tab === "gitLog" ? (
+      <GitLogPage />
     ) : tab === "diary" ? (
       <DiaryPage />
     ) : tab === "yesterdayReview" ? (
