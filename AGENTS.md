@@ -12,6 +12,10 @@
 - `run-electron.bat` 打包版已弃用，不要运行（Electron 主进程代码仅作遗留保留）；改渲染端代码也不必 `build:web`。
 - 已下线模块：SW 命令页面（swCommands）、PA Agent 页面（工具本体在 `E:\别人的code\PA_Agent`，部署笔记见原仓库 `PA_AGENT_DEPLOY.md`）、KiraAI / Kira 对话页面与后端控制。
 
+## Feudal3D
+
+建模源码在同级仓库 `../feudal3d`（code 的子模块，`npm run dev` 单独开在 5183，不依赖本仓库）。本仓库 `src/Feudal3d*`、`src/feudal3d*` 只再导出那边的文件，页签仍从这里进。改功能改 `feudal3d` 仓库。
+
 ## Feudal3D F3D 工程（会话识别）
 
 - 用户说的 **F3D** 通常指 Feudal3D 装配工程，磁盘格式是 `C:\my_data\feudal3d_projects\*.f3d.json`，不是 SolidWorks 原生 `.f3d` 文件。

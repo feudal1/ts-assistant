@@ -3,6 +3,17 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { isAssemblyBomStandaloneRoute } from "./assemblyBomRoute";
 import { isPartDrawingDimensionsStandaloneRoute } from "./partDrawingDimensionsRoute";
+import { isRootTab, requestRootTab } from "./rootTabs";
+
+declare global {
+  interface Window {
+    __requestRootTab?: (tab: string) => void;
+  }
+}
+
+window.__requestRootTab = (tab) => {
+  if (isRootTab(tab)) requestRootTab(tab);
+};
 
 const root = document.getElementById("root")!;
 
