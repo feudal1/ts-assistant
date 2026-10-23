@@ -422,6 +422,24 @@ export default defineConfig(({ mode }) => ({
   optimizeDeps: {
     include: ["react", "react-dom", "react-dom/client"],
   },
+  /**
+   * Feudal3D 源码在同级 ../feudal3d（自带 node_modules），bare import 默认从那边的
+   * 目录向上解析，会把 react/three 等解析成第二份实例，hooks / instanceof 直接报错；
+   * manifold-3d/manifold.wasm?url 更是在那边找不到包。dedupe 统一解析回本仓库这份，
+   * 与「源码还在本仓库时」的解析结果一致。
+   */
+  resolve: {
+    dedupe: [
+      "react",
+      "react-dom",
+      "three",
+      "@react-three/fiber",
+      "@react-three/drei",
+      "manifold-3d",
+      "three-stdlib",
+      "occt-import-js",
+    ],
+  },
   /** 开发态：SW API 经 chat-proxy(8787)；插件日志直连插件 HTTP(8789)，仅 npm run dev 时也可看日志 */
   server: {
     host: true,
