@@ -53,7 +53,12 @@ export default function ModelPicker({
   }, [externalSnapshot]);
 
   const current = snap ? selectionToValue(snap.settings[page]) : "default";
-  const options = snap ? buildModelOptions(snap, defaultLabel) : [];
+  const chainProvider = snap
+    ? page === "quiz"
+      ? snap.defaults.chainProvider
+      : snap.defaults.hinaProvider
+    : "云端";
+  const options = snap ? buildModelOptions(snap, defaultLabel, chainProvider) : [];
   // 之前选的模型已从 Ollama 删除/改名时，补一项避免下拉显示成空白
   const known = options.some((o) => o.value === current);
   if (snap && !known) {

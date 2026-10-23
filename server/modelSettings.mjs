@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 /**
@@ -25,6 +26,62 @@ const DEFAULTS = {
   hina: { provider: "default", model: "" },
   ollama: { baseUrl: DEFAULT_OLLAMA_BASE },
 };
+
+/* ---------- 供应商标注（下拉与模型名展示用） ---------- */
+
+const PROVIDER_CFG_PATH = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
+
+function loadProviderRules() {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(PROVIDER_CFG_PATH, "utf8"));
+    return cfg?.config?.providerConfigRules?.providerRules ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** baseUrl → 供应商显示名：provider_config 里按主机名匹配取 providerName，否则用主机名 */
+export function providerLabelForBaseUrl(rawUrl) {
+  let host = "";
+  try {
+    host = new URL(String(rawUrl || "")).hostname || "";
+  } catch {
+    host = "";
+  }
+  for (const r of loadProviderRules()) {
+    const b = String(r?.config?.api?.baseUrl || "");
+    if (b && host && b.includes(host)) {
+      return String(r?.providerName || "") || host;
+    }
+  }
+  return host || "云端";
+}
+
+/** 出题默认链的供应商（rab 网关优先，取法同 kaoyanQuiz 的 loadRabbit） */
+export function chainProviderLabel() {
+  for (const r of loadProviderRules()) {
+    const name = String(r?.providerName || "");
+    const b = String(r?.config?.api?.baseUrl || "");
+    if (name === "rab" || b.includes("rabbitapi")) {
+      return name || providerLabelForBaseUrl(b);
+    }
+  }
+  return "云端";
+}
+
+/** 日奈 ai.json 的供应商（按其 baseUrl 匹配 provider_config；读不到按"云端"） */
+export function hinaProviderLabel() {
+  try {
+    const cfgPath =
+      process.env.HINA_AI_CONFIG ||
+      path.join(process.env.HOME || process.env.USERPROFILE || "", ".config", "hina-story", "ai.json");
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    const base = String(cfg.baseUrl || cfg.base_url || "").trim();
+    return base ? providerLabelForBaseUrl(base) : "云端";
+  } catch {
+    return "云端";
+  }
+}
 
 async function resolveStoreDir() {
   for (const dir of STORE_DIR_CANDIDATES) {
@@ -111,14 +168,18 @@ export async function probeOllama(baseUrl) {
   }
 }
 
-/** 页面/接口用的快照：设置 + Ollama 在线状态与模型列表 + 默认链 */
+/** 页面/接口用的快照：设置 + Ollama 在线状态与模型列表 + 默认链与其供应商 */
 export async function getSnapshot() {
   const settings = await loadSettings();
   const ollama = await probeOllama(settings.ollama.baseUrl);
   return {
     settings,
     ollama,
-    defaults: { quizChain: QUIZ_FALLBACK_MODELS },
+    defaults: {
+      quizChain: QUIZ_FALLBACK_MODELS,
+      chainProvider: chainProviderLabel(),
+      hinaProvider: hinaProviderLabel(),
+    },
   };
 }
 

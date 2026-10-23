@@ -73,6 +73,7 @@
 
 - 「模型设置」页（菜单 → 设置）：配出题（考研三页共用）与日奈剧情的模型 + 本地 Ollama 服务地址。出题三页按钮行、日奈页顶栏有同样的下拉，改的都是同一份服务器配置 `C:\my_data\model_settings\model-settings.json`（`/api/model-settings` GET/PUT，实现 `server/modelSettings.mjs`）。
 - 选择格式 `{provider:"default"|"ollama", model}`：default 空 = 原默认链（出题 = 可用性降级链，日奈 = `~/.config/hina-story/ai.json`）；default 带模型 = 把默认链路钉到该模型；ollama = 本地 Ollama `/v1/chat/completions`（无需密钥）。前端 API 封装 `src/modelSettingsApi.ts`，下拉组件 `src/ModelPicker.tsx`。
+- 模型名统一带供应商标注：下拉显示 `rab · glm-5.2` / `本地Ollama · xxx`；出题返回与缓存里的 model 字段为 `供应商:模型`（如 `rab:glm-5.2`）。供应商从 `~/.zcode/v2/provider_config.json` 按 baseUrl 匹配 providerName（出题链取 rab 规则，日奈按 ai.json 的 baseUrl，读不到显示「云端」），实现见 `server/modelSettings.mjs` 的 providerLabelForBaseUrl。
 - 出题批改（草稿纸 AI 检查）跟随出题页的选择；`chatWithFallback` 的共用方（musicRoom 等）**不读**这份设置，只在显式传 `modelSel` 时生效。
 - Ollama 思考型模型（qwen3 等）已做适配：出题带 `reasoning_effort:"low"` + **流式** + max_tokens 8000，日奈 max_tokens 下限 6000——否则思考烧光 token 导致正文为空、非流式还会撞 undici 300s 头超时。实测 0.40.x 上 `think:false` 与 `reasoning_effort` 同传会互相失效，只能传后者。本机 qwen3:4b（CPU 档）出一题约 5 分钟属正常。
 

@@ -5,6 +5,7 @@ import {
   QUIZ_FALLBACK_MODELS as MODELS,
   getOllamaBase,
   ollamaChatUrl,
+  providerLabelForBaseUrl,
   resolveSelection,
 } from "./modelSettings.mjs";
 
@@ -45,10 +46,12 @@ function loadRabbit() {
   // KAOYAN_CHAT_URL 直接给完整端点（GLM 套餐官方路径 /api/paas/v4/chat/completions
   // 不带 /v1，与默认拼法 ${baseUrl}/v1/chat/completions 不同，无法用 BASE_URL 表达）
   if ((process.env.KAOYAN_CHAT_URL || process.env.KAOYAN_BASE_URL) && process.env.KAOYAN_API_KEY) {
+    const rawUrl = process.env.KAOYAN_CHAT_URL || process.env.KAOYAN_BASE_URL || "";
     return {
       baseUrl: process.env.KAOYAN_BASE_URL ? normalizeBaseUrl(process.env.KAOYAN_BASE_URL) : "",
       chatUrl: process.env.KAOYAN_CHAT_URL || "",
       apiKey: process.env.KAOYAN_API_KEY,
+      provider: providerLabelForBaseUrl(rawUrl),
     };
   }
   const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
@@ -71,6 +74,7 @@ function loadRabbit() {
     baseUrl: normalizeBaseUrl(rab.config.api.baseUrl),
     chatUrl: "",
     apiKey: String(rab.config.access.apiKey),
+    provider: String(rab.providerName || "") || providerLabelForBaseUrl(rab.config.api.baseUrl),
   };
 }
 
@@ -299,7 +303,7 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
     }
   }
   if (images.length > 0) return visionWithFallback({ system, user, images });
-  const { baseUrl, chatUrl, apiKey } = loadRabbit();
+  const { baseUrl, chatUrl, apiKey, provider } = loadRabbit();
   const models = modelSel?.model
     ? [modelSel.model]
     : process.env.KAOYAN_MODEL
@@ -308,7 +312,9 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
   let lastErr = null;
   for (const model of models) {
     try {
-      return { content: await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user }), model };
+      const content = await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user });
+      // 模型名带供应商标注（如 rab:glm-5.2），与 ollama:xxx 同一格式
+      return { content, model: `${provider}:${model}` };
     } catch (e) {
       lastErr = e;
     }

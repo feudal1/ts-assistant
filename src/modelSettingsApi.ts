@@ -15,7 +15,13 @@ export type ModelSettingsSnapshot = {
     ollama: { baseUrl: string };
   };
   ollama: { online: boolean; models: string[]; error?: string };
-  defaults: { quizChain: string[] };
+  defaults: {
+    quizChain: string[];
+    /** 出题默认链的供应商（如 rab），取自 provider_config */
+    chainProvider: string;
+    /** 日奈 ai.json 接口的供应商（读不到按"云端"） */
+    hinaProvider: string;
+  };
 };
 
 export type ModelSettingsPatch = {
@@ -61,14 +67,16 @@ export function valueToSelection(value: string): ModelSelection {
 
 export type ModelOption = { value: string; label: string };
 
-/** 下拉选项：默认 + 默认链上可钉的具体模型 + 本地 Ollama 模型 */
+/** 下拉选项：默认 + 默认链上可钉的具体模型（带供应商标注）+ 本地 Ollama 模型。
+ * chainProvider：默认链模型前缀（出题传 defaults.chainProvider，日奈传 defaults.hinaProvider）。 */
 export function buildModelOptions(
   snap: ModelSettingsSnapshot,
   defaultLabel: string,
+  chainProvider: string,
 ): ModelOption[] {
   const opts: ModelOption[] = [{ value: "default", label: defaultLabel }];
   for (const m of snap.defaults.quizChain) {
-    opts.push({ value: `default:${m}`, label: m });
+    opts.push({ value: `default:${m}`, label: `${chainProvider} · ${m}` });
   }
   for (const m of snap.ollama.models) {
     opts.push({ value: `ollama:${m}`, label: `本地Ollama · ${m}` });
