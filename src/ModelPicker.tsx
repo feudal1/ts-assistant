@@ -42,7 +42,10 @@ export default function ModelPicker({
     let alive = true;
     void fetchModelSettings()
       .then((s) => {
-        if (alive) setSnap(s);
+        if (!alive) return;
+        setSnap(s);
+        // 初始探测也回传父级（如日奈页悬浮按钮要显示当前模型名）
+        onSnapshot?.(s);
       })
       .catch((e) => {
         if (alive) setError(e instanceof Error ? e.message : String(e));
@@ -50,7 +53,7 @@ export default function ModelPicker({
     return () => {
       alive = false;
     };
-  }, [externalSnapshot]);
+  }, [externalSnapshot, onSnapshot]);
 
   const current = snap ? selectionToValue(snap.settings[page]) : "default";
   const chainProvider = snap
