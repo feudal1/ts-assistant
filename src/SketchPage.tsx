@@ -32,6 +32,15 @@ const MIN_POINT_DIST = 1.2;
 const REF_WIDTH_KEY = "sketch-page-ref-width-v1";
 const REF_OPEN_KEY = "sketch-page-ref-open-v1";
 const MAX_REFS = 20;
+
+/** 手绘对照用的外部图库文章。点工具栏「参考图文章列表」后在新标签打开。 */
+const SKETCH_REF_ARTICLES: { id: string; title: string; url: string }[] = [
+  {
+    id: "safebooru-1girl",
+    title: "Safebooru · 1girl",
+    url: "https://safebooru.org/index.php?page=post&s=list&tags=1girl",
+  },
+];
 /** 按下 Ctrl+V 后等浏览器的 paste 事件；等不到（如 Safari 焦点不在可编辑区）就改用 Clipboard API 兜底。 */
 const PASTE_FALLBACK_MS = 160;
 
@@ -323,6 +332,8 @@ export default function SketchPage() {
     }
   });
   const [dragOver, setDragOver] = useState(false);
+  const [articlesOpen, setArticlesOpen] = useState(false);
+  const articlesWrapRef = useRef<HTMLDivElement | null>(null);
   /** 最近一次在本页 Ctrl+C 复制笔画的时间 */
   const strokeCopyAtRef = useRef(0);
   /** 系统剪贴板可能被换掉的最近时间（离开窗口 / 切走标签页 / 复制图片按钮 / 原生复制） */
@@ -420,6 +431,24 @@ export default function SketchPage() {
   useEffect(() => {
     redraw();
   }, [strokes, selectedIds, redraw]);
+
+  useEffect(() => {
+    if (!articlesOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const wrap = articlesWrapRef.current;
+      if (wrap && event.target instanceof Node && wrap.contains(event.target)) return;
+      setArticlesOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setArticlesOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [articlesOpen]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -935,6 +964,33 @@ export default function SketchPage() {
         <button type="button" onClick={() => void pasteRefFromButton()} title="把剪贴板里的图片放到右侧当参考（Ctrl+V 也可以）">
           粘贴参考图
         </button>
+        <div className="sketch-articles" ref={articlesWrapRef}>
+          <button
+            type="button"
+            className={articlesOpen ? "sketch-tool sketch-tool--active" : "sketch-tool"}
+            aria-expanded={articlesOpen}
+            aria-haspopup="dialog"
+            title="打开参考图文章列表"
+            onClick={() => setArticlesOpen((open) => !open)}
+          >
+            参考图文章列表
+          </button>
+          {articlesOpen ? (
+            <div className="sketch-articles-panel" role="dialog" aria-label="参考图文章列表">
+              <div className="sketch-articles-title">参考图文章</div>
+              <ul>
+                {SKETCH_REF_ARTICLES.map((article) => (
+                  <li key={article.id}>
+                    <a href={article.url} target="_blank" rel="noreferrer" onClick={() => setArticlesOpen(false)}>
+                      {article.title}
+                    </a>
+                    <span>{article.url}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
         {refs.length > 0 ? (
           <button
             type="button"

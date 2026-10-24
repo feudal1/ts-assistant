@@ -93,10 +93,11 @@ function placeFixedMenu(trigger: HTMLElement, menu: HTMLElement, alignEnd: boole
   const gap = 6;
   let left = alignEnd ? rect.right - menuW : rect.left;
   left = Math.max(8, Math.min(left, vw - menuW - 8));
-  let top = rect.bottom + gap;
-  if (top + menuH > vh - 8 && rect.top - gap - menuH >= 8) {
-    top = rect.top - gap - menuH;
-  }
+  const spaceBelow = vh - rect.bottom - gap;
+  const spaceAbove = rect.top - gap;
+  const openAbove = spaceBelow < menuH && spaceAbove > spaceBelow;
+  let top = openAbove ? rect.top - gap - menuH : rect.bottom + gap;
+  top = Math.max(8, Math.min(top, vh - menuH - 8));
   menu.style.top = `${Math.round(top)}px`;
   menu.style.left = `${Math.round(left)}px`;
 }

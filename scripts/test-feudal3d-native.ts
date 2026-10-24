@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { bodyGeometry, reconstructBody, worldMatrix, type SourceMesh } from "../src/feudal3dNative";
+import { bodyGeometry, reconstructBody, toggleNativeOperationKind, worldMatrix, type NativeOperation, type SourceMesh } from "../src/feudal3dNative";
 
 function source(g:THREE.BufferGeometry):SourceMesh{
   const p=g.getAttribute("position");return {qMm:.001,minMm:[0,0,0],pos:Array.from(p.array).map(v=>Math.round(v/.001)),idx:g.index?Array.from(g.index.array):Array.from({length:p.count},(_,i)=>i)};
@@ -64,4 +64,27 @@ assert.throws(
   }),
   /缺少求值网格/,
 );
-console.log("PASS: hollow extrusion, depth edit, arbitrary axis, complex boundary preservation, nested transform, corrupt mesh rejection, revolve tube, hole winding, unevaluated extras rejected");
+const boss: NativeOperation = {
+  id: "b", name: "草图凸台", type: "addSketch",
+  origin: [0, 10, 0], axis: [0, 1, 0], depth: 8.01, diameter: 0, width: 0, height: 0,
+  profile: { x: [1, 0, 0], y: [0, 0, 1], loops: [[[0, 0], [4, 0], [4, 4]]] },
+};
+const cut = toggleNativeOperationKind(boss);
+assert.equal(cut.type, "cutSketch");
+assert.equal(cut.name, "草图切除");
+assert.deepEqual(cut.origin, boss.origin);
+assert.deepEqual(cut.axis, boss.axis);
+assert.equal(cut.depth, boss.depth);
+assert.equal(boss.type, "addSketch", "toggle must not mutate the source feature");
+const back = toggleNativeOperationKind(cut);
+assert.equal(back.type, "addSketch");
+assert.equal(back.name, "草图凸台");
+assert.deepEqual(back.origin, boss.origin);
+assert.deepEqual(back.axis, boss.axis);
+const named = toggleNativeOperationKind({ ...boss, name: "安装台" });
+assert.equal(named.name, "安装台");
+const spun = toggleNativeOperationKind({ ...boss, type: "addRevolve", name: "旋转凸台", axis: [0, 1, 0], origin: [1, 2, 3] });
+assert.equal(spun.type, "cutRevolve");
+assert.deepEqual(spun.axis, [0, 1, 0], "revolve keeps the same tool volume");
+assert.deepEqual(spun.origin, [1, 2, 3]);
+console.log("PASS: hollow extrusion, depth edit, arbitrary axis, complex boundary preservation, nested transform, corrupt mesh rejection, revolve tube, hole winding, unevaluated extras rejected, extrude/cut toggle");

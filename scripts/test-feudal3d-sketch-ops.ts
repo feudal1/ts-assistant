@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { bodyGeometry } from "../src/feudal3dNative.ts";
-import { appendSketchLoop, mirrorPointList, rotatePointList, samePointLoop, translatePointList } from "../src/feudal3dEngine.ts";
+import { bodyGeometry, nativeFeatureOnPlane, type NativeBody } from "../src/feudal3dNative.ts";
+import { appendSketchLoop, circularSketchCopies, extrudeTravelToDatumOffset, linearSketchCopies, mirrorPointList, rotatePointList, samePointLoop, translatePointList } from "../src/feudal3dEngine.ts";
 
 const rect = [
   { x: 20, y: 5 },
@@ -30,6 +30,25 @@ if (row[0].x !== 60) throw new Error("线性阵列平移错误");
 
 const spun = rotatePointList([{ x: 10, y: 0 }], 0, 0, Math.PI / 2);
 if (Math.abs(spun[0].x) > 1e-6 || Math.abs(spun[0].y - 10) > 1e-6) throw new Error(`环形阵列旋转错误 ${JSON.stringify(spun)}`);
+
+const seed = [{ pts: rect, closed: true }];
+const rowCopies = linearSketchCopies(seed, 40, 0, 3);
+if (rowCopies.length !== 2 || rowCopies[0].pts[0].x !== 60 || rowCopies[1].pts[0].x !== 100) {
+  throw new Error(`草图阵列应得到两份，间距 40，实际 ${JSON.stringify(rowCopies.map((c) => c.pts[0]))}`);
+}
+const diag = linearSketchCopies(seed, 0, -10, 2);
+if (diag.length !== 1 || diag[0].pts[0].y !== -5) throw new Error("草图阵列 Y 向反向间距错误");
+
+const ring = circularSketchCopies([{ pts: [{ x: 10, y: 0 }], closed: false }], 0, 0, 4, 360);
+if (ring.length !== 3) throw new Error(`整圆 4 份应只有 3 个副本，实际 ${ring.length}`);
+const at90 = ring[0].pts[0];
+if (Math.abs(at90.x) > 1e-6 || Math.abs(at90.y - 10) > 1e-6) throw new Error(`整圆第一份应在 (0,10)，实际 ${JSON.stringify(at90)}`);
+const arc = circularSketchCopies([{ pts: [{ x: 10, y: 0 }], closed: false }], 0, 0, 3, 180);
+if (arc.length !== 2) throw new Error("180° 共 3 份应有 2 个副本");
+const mid = arc[0].pts[0];
+const end = arc[1].pts[0];
+if (Math.abs(mid.x) > 1e-6 || Math.abs(mid.y - 10) > 1e-6) throw new Error(`180° 中间份应在 (0,10)，实际 ${JSON.stringify(mid)}`);
+if (Math.abs(end.x + 10) > 1e-6 || Math.abs(end.y) > 1e-6) throw new Error(`180° 末份应在 (-10,0)，实际 ${JSON.stringify(end)}`);
 
 const loops = [
   [[0, 0], [10, 0], [10, 8], [0, 8]],
@@ -100,3 +119,47 @@ if (mw < 29) throw new Error(`两段草图拉伸宽度应覆盖 0～30，实际 
 multi.dispose();
 
 console.log("feudal3d sketch accumulate A+B ok");
+
+const square = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const baseBody: NativeBody = {
+  type: "extrusion",
+  name: "拉伸 1",
+  origin: [0, 0, 0],
+  x: [1, 0, 0],
+  y: [0, 1, 0],
+  axis: [0, 0, 1],
+  depth: 20,
+  loops: [square(0, 0, 10, 10)],
+  operations: [{
+    id: "boss",
+    name: "草图凸台",
+    type: "addSketch",
+    origin: [2, 2, 19.99],
+    axis: [0, 0, 1],
+    depth: 5.01,
+    diameter: 0,
+    width: 0,
+    height: 0,
+    profile: { x: [1, 0, 0], y: [0, 1, 0], loops: [square(0, 0, 4, 4)] },
+  }],
+};
+const baseTop = nativeFeatureOnPlane(baseBody, [0, 0, 1], [8, 8, 20]);
+if (baseTop?.opId) throw new Error(`基体顶面应编辑基体，实际 ${baseTop.opId}`);
+const baseSide = nativeFeatureOnPlane(baseBody, [1, 0, 0], [10, 5, 10]);
+if (baseSide?.opId) throw new Error("基体侧面应编辑基体");
+const bossTop = nativeFeatureOnPlane(baseBody, [0, 0, 1], [4, 4, 25]);
+if (bossTop?.opId !== "boss") throw new Error(`凸台顶面应编辑凸台，实际 ${bossTop?.opId}`);
+const bossFoot = nativeFeatureOnPlane(baseBody, [0, 0, 1], [4, 4, 20]);
+if (bossFoot?.opId !== "boss") throw new Error("落在凸台轮廓里的共面应编辑凸台");
+console.log("feudal3d double-click feature face ok");
+
+const up: [number, number, number] = [0, 1, 0];
+const onDatum = extrudeTravelToDatumOffset([0, 0, 0], up, up, 30);
+if (onDatum !== 30) throw new Error(`上视草图偏移 30 应拉 30，实际 ${onDatum}`);
+const above = extrudeTravelToDatumOffset([0, 24, 0], up, up, 40);
+if (above == null || Math.abs(above - 16) > 1e-6) throw new Error(`顶面 y=24 到偏移 40 应是 16，实际 ${above}`);
+const inward = extrudeTravelToDatumOffset([0, 24, 0], up, up, 10);
+if (inward == null || inward >= 0) throw new Error(`偏移面在草图下方时应为负，实际 ${inward}`);
+const side = extrudeTravelToDatumOffset([10, 12, 0], [1, 0, 0], up, 40);
+if (side !== null) throw new Error("侧面草图不应能用上视基准面偏移");
+console.log("feudal3d datum offset extrude ok");
