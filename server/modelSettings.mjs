@@ -148,17 +148,33 @@ export async function saveSettings(partial) {
   return next;
 }
 
-/** 探测 Ollama：/api/tags 列本地模型；3 秒不通视为离线 */
+/** 探测本地模型：先试 Ollama /api/tags，失败或无 models 再试 LM Studio 等 OpenAI 兼容 /v1/models；3 秒不通视为离线 */
 export async function probeOllama(baseUrl) {
   const base = normalizeOllamaBase(baseUrl);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
   try {
-    const res = await fetch(`${base}/api/tags`, { signal: controller.signal });
-    if (!res.ok) return { online: false, models: [], error: `HTTP ${res.status}` };
-    const data = await res.json();
-    const models = (Array.isArray(data?.models) ? data.models : [])
-      .map((m) => String(m?.name || "").trim())
+    // 1) 真 Ollama：/api/tags 且带 models 数组（LM Studio 对未知路径也回 200+error，不能只看 ok）
+    try {
+      const res = await fetch(`${base}/api/tags`, { signal: controller.signal });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.models)) {
+          const models = data.models
+            .map((m) => String(m?.name || "").trim())
+            .filter(Boolean);
+          return { online: true, models };
+        }
+      }
+    } catch {
+      // 继续试 OpenAI 兼容
+    }
+    // 2) LM Studio / 其它 OpenAI 兼容（/v1/models → data[].id）
+    const res2 = await fetch(`${base}/v1/models`, { signal: controller.signal });
+    if (!res2.ok) return { online: false, models: [], error: `HTTP ${res2.status}` };
+    const data2 = await res2.json();
+    const models = (Array.isArray(data2?.data) ? data2.data : [])
+      .map((m) => String(m?.id || "").trim())
       .filter(Boolean);
     return { online: true, models };
   } catch (e) {

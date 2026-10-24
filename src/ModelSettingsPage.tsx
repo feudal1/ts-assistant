@@ -43,7 +43,7 @@ export default function ModelSettingsPage() {
       setOllamaMessage(
         next.ollama.online
           ? `已保存，检测到 ${next.ollama.models.length} 个本地模型。`
-          : `已保存，但连不上这个地址（${next.ollama.error || "无响应"}），请确认已运行 ollama serve。`,
+          : `已保存，但连不上这个地址（${next.ollama.error || "无响应"}），请确认本机 Ollama 或 LM Studio（默认 1234）已启动。`,
       );
     } catch (e) {
       setOllamaMessage(`保存失败：${e instanceof Error ? e.message : String(e)}`);
@@ -57,7 +57,7 @@ export default function ModelSettingsPage() {
       <h2>模型设置</h2>
       <p className="toolbar-muted">
         出题（考研三页）和日奈剧情演绎的 AI 模型选择。页面上的下拉与这里改的是同一份配置，立即生效。
-        选「本地Ollama」的模型需要本机已在运行 Ollama（默认 127.0.0.1:11434）。
+        选「本地Ollama」可用本机 Ollama 或 LM Studio（OpenAI 兼容，默认 1234）。
       </p>
       {loadError ? <p className="about-error">{`读取失败：${loadError}（请确认 API 服务已启动）`}</p> : null}
 
@@ -95,7 +95,7 @@ export default function ModelSettingsPage() {
       </section>
 
       <section className="about-card">
-        <h3>本地 Ollama</h3>
+        <h3>本地 Ollama / LM Studio</h3>
         <div className="about-form-row">
           <label htmlFor="ollama-base-url">服务地址</label>
           <input
@@ -103,7 +103,7 @@ export default function ModelSettingsPage() {
             type="text"
             value={ollamaInput}
             onChange={(event) => setOllamaInput(event.target.value)}
-            placeholder="http://127.0.0.1:11434"
+            placeholder="http://127.0.0.1:1234"
             autoComplete="off"
             spellCheck={false}
           />
@@ -120,11 +120,11 @@ export default function ModelSettingsPage() {
                 {snap.ollama.models.length ? (
                   <code className="about-inline-code">{snap.ollama.models.join("、")}</code>
                 ) : (
-                  "（还没有 pull 任何模型，先 ollama pull 一个）"
+                  "（还没有可用模型：Ollama pull 或在 LM Studio 加载）"
                 )}
               </>
             ) : (
-              `离线（${snap.ollama.error || "无响应"}）。启动：ollama serve`
+              `离线（${snap.ollama.error || "无响应"}）。请启动 Ollama 或 LM Studio（默认 1234）`
             )}
           </div>
         ) : null}
