@@ -4,6 +4,8 @@
  * - GET  /api/status  —— 是否已配置（不返回密钥）
  * - POST /api/chat    —— 读 ~/.config/hina-story/ai.json（或 HINA_AI_CONFIG），
  *                       转发到 {baseUrl}/chat/completions，透传 SSE
+ * - GET/PUT /api/model-settings —— 顶栏模型下拉用：读/改「模型设置」里日奈页的
+ *                       选择（与 ts-assistant 模型设置页同一份存储）
  * - 其余路径          —— 提供仓库旁 ../hina-story/ 静态文件
  *
  * chat-proxy 调用：
@@ -18,7 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { getOllamaBase, ollamaChatUrl, resolveSelection } from "./modelSettings.mjs";
+import { getOllamaBase, getSnapshot, ollamaChatUrl, resolveSelection, saveSettings } from "./modelSettings.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -139,6 +141,59 @@ async function handleStatus(res) {
     configured: false,
     reason: cfg?.loadError || "未找到本地配置文件（可在「模型设置」页选本地 Ollama 模型）",
   });
+}
+
+/** 顶栏模型下拉的数据：当前选择 + 可选项（与 ts-assistant ModelPicker 的编码一致） */
+async function modelSettingsPayload() {
+  const snap = await getSnapshot();
+  const sel = snap.settings.hina;
+  const current = sel && sel.model ? `${sel.provider}:${sel.model}` : "default";
+  const options = [{ value: "default", label: "默认（ai.json 配置的模型）" }];
+  for (const m of snap.defaults.quizChain) {
+    options.push({ value: `default:${m}`, label: `${snap.defaults.hinaProvider} · ${m}` });
+  }
+  for (const m of snap.ollama.models) {
+    options.push({ value: `ollama:${m}`, label: `本地Ollama · ${m}` });
+  }
+  // 选中的模型已从 Ollama 删除/改名时补一项，避免下拉显示成空白
+  if (current !== "default" && !options.some((o) => o.value === current)) {
+    options.unshift({ value: current, label: `${current}${snap.ollama.online ? "" : "（Ollama 离线）"}` });
+  }
+  return { current, options };
+}
+
+async function handleModelSettings(req, res) {
+  if (req.method === "GET") {
+    try {
+      sendJson(res, 200, await modelSettingsPayload());
+    } catch (e) {
+      sendErr(res, 500, `读取模型设置失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+    return;
+  }
+  // PUT { value: "default | default:model | ollama:model" }
+  let raw;
+  try {
+    raw = await readBody(req, 64 * 1024);
+  } catch {
+    return sendErr(res, 400, "读取请求体失败");
+  }
+  let body;
+  try {
+    body = JSON.parse(raw.toString("utf8"));
+  } catch {
+    return sendErr(res, 400, "请求体不是有效的 JSON");
+  }
+  const value = String(body?.value || "default");
+  const idx = value.indexOf(":");
+  const provider = idx > 0 && value.slice(0, idx) === "ollama" ? "ollama" : "default";
+  const model = idx > 0 ? value.slice(idx + 1) : "";
+  try {
+    await saveSettings({ hina: { provider, model } });
+    sendJson(res, 200, await modelSettingsPayload());
+  } catch (e) {
+    sendErr(res, 500, `保存模型设置失败：${e instanceof Error ? e.message : String(e)}`);
+  }
 }
 
 function readBody(req, limit) {
@@ -354,6 +409,10 @@ async function dispatch(req, res, pathname) {
   }
   if (req.method === "POST" && pathname === "/api/chat") {
     await handleChat(req, res);
+    return true;
+  }
+  if ((req.method === "GET" || req.method === "PUT") && pathname === "/api/model-settings") {
+    await handleModelSettings(req, res);
     return true;
   }
   if (req.method === "GET" || req.method === "HEAD") {
