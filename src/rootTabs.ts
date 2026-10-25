@@ -8,6 +8,7 @@ export type RootTab =
   | "modelingWorkflow"
   | "chili3d"
   | "feudal3d"
+  | "simpleRobot"
   | "endfield"
   | "assemblyBom"
   | "partDrawing"
@@ -71,6 +72,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "modelingWorkflow",
   "chili3d",
   "feudal3d",
+  "simpleRobot",
   "endfield",
   "assemblyBom",
   "partDrawing",
@@ -135,6 +137,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   modelingWorkflow: "建模工作流",
   chili3d: "Chili3D",
   feudal3d: "Feudal3D",
+  simpleRobot: "简易机器人",
   endfield: "我的空间",
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
@@ -253,7 +256,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       { label: "学习", tabs: ["musicRoom", "aiMonitor"] },
       {
         label: "工作流",
-        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "endfield"],
+        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "endfield"],
       },
       {
         label: "零件",

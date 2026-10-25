@@ -1,0 +1,629 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { readScopedLocal, writeScopedLocal } from "./instanceScope";
+
+const STORAGE_KEY = "simple-robot-panel";
+const PRESETS = [0, 45, 90, 135, 180];
+
+type Status = {
+  connected?: boolean;
+  port?: string | null;
+  angle?: number | null;
+};
+
+type Step = {
+  id: string;
+  angle: string;
+  speed: string;
+  home?: boolean;
+};
+
+type Pose = {
+  angle: number;
+  speed: number;
+};
+
+type Stored = {
+  angle?: number;
+  speed?: number;
+  text?: string;
+  steps?: Step[];
+  baseline?: Partial<Pose>;
+};
+
+function stepId(): string {
+  return typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `step-${Date.now()}-${Math.random()}`;
+}
+
+function newStep(angle: string, speed: string, home = false): Step {
+  const step: Step = { id: stepId(), angle, speed };
+  if (home) step.home = true;
+  return step;
+}
+
+function digitsOf(value: unknown): string {
+  return String(value ?? "").replace(/[^\d]/g, "").slice(0, 3);
+}
+
+function readSteps(raw: unknown): Step[] {
+  if (!Array.isArray(raw)) return [];
+  const items = raw.slice(0, 12).filter((item) => item && typeof item === "object") as Array<Record<string, unknown>>;
+  if (items.length === 0) return [];
+  const legacy = items.some((item) => item.from != null || item.to != null) && items.every((item) => item.angle == null);
+  if (!legacy) {
+    return items.map((item) => {
+      const step: Step = {
+        id: typeof item.id === "string" && item.id ? item.id : stepId(),
+        angle: digitsOf(item.angle),
+        speed: digitsOf(item.speed ?? "90") || "90",
+      };
+      if (item.home === true) step.home = true;
+      return step;
+    });
+  }
+  const points: Step[] = [];
+  let prev = "";
+  items.forEach((item, index) => {
+    const from = digitsOf(item.from);
+    const to = digitsOf(item.to);
+    const speed = digitsOf(item.speed ?? "90") || "90";
+    if (index === 0 || from !== prev) points.push({ id: stepId(), angle: from, speed });
+    points.push({ id: typeof item.id === "string" && item.id ? item.id : stepId(), angle: to, speed });
+    prev = to;
+  });
+  return points.slice(0, 12);
+}
+
+function readStored(): Stored {
+  try {
+    const raw = readScopedLocal(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Stored;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function clamp(n: number, min: number, max: number): number {
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function readPose(angle: unknown, speed: unknown, fallback: Pose): Pose {
+  const nextAngle = Number(angle);
+  const nextSpeed = Number(speed);
+  return {
+    angle: Number.isFinite(nextAngle) ? clamp(nextAngle, 0, 180) : fallback.angle,
+    speed: Number.isFinite(nextSpeed) ? clamp(nextSpeed, 1, 360) : fallback.speed,
+  };
+}
+
+/** 鼠标抬起之后再选中，避免点击把光标放进数字里，导致再打 5 变成 905。 */
+function selectEntire(event: { currentTarget: HTMLInputElement }) {
+  const el = event.currentTarget;
+  requestAnimationFrame(() => el.select());
+}
+
+/** 框里已有 90 时再打一个 5，不要收成 905；只留下刚打的那个数。 */
+function nextDegreeDigits(previous: string, raw: string, max = 180): string {
+  let digits = raw.replace(/[^\d]/g, "").slice(0, 3);
+  if (
+    digits !== "" &&
+    Number(digits) > max &&
+    previous !== "" &&
+    digits.startsWith(previous) &&
+    digits.length === previous.length + 1
+  ) {
+    digits = digits.slice(previous.length);
+  }
+  return digits;
+}
+
+export default function SimpleRobotPage() {
+  const stored = readStored();
+  const initialPose = readPose(stored.angle ?? 90, stored.speed ?? 90, { angle: 90, speed: 90 });
+  const [angle, setAngle] = useState(initialPose.angle);
+  const [angleText, setAngleText] = useState(String(initialPose.angle));
+  const [speed, setSpeed] = useState(initialPose.speed);
+  const [speedText, setSpeedText] = useState(String(initialPose.speed));
+  const speedDraft = useRef(String(initialPose.speed));
+  const [text, setText] = useState(() => String(stored.text ?? "").slice(0, 40));
+  const [steps, setSteps] = useState<Step[]>(() => readSteps(stored.steps));
+  const [allSpeed, setAllSpeed] = useState(() => {
+    const first = readSteps(stored.steps)[0];
+    const parsed = Number(first?.speed);
+    return parsed >= 1 && parsed <= 360 ? parsed : initialPose.speed;
+  });
+  const [baseline, setBaseline] = useState<Pose>(() => readPose(stored.baseline?.angle, stored.baseline?.speed, initialPose));
+  const [busy, setBusy] = useState<"" | "move" | "show" | "sequence">("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState<Status | null>(null);
+  const [lastAngle, setLastAngle] = useState<number | null>(null);
+  const angleDraft = useRef(String(initialPose.angle));
+
+  useEffect(() => {
+    writeScopedLocal(STORAGE_KEY, JSON.stringify({ angle, speed, text, steps, baseline }));
+  }, [angle, speed, text, steps, baseline]);
+
+  const refreshStatus = useCallback(async (withAngle = false) => {
+    try {
+      const res = await fetch(withAngle ? "/api/simple-robot?angle=1" : "/api/simple-robot");
+      const data = (await res.json()) as Status;
+      setStatus(data);
+      if (withAngle && typeof data.angle === "number" && data.angle >= 0 && data.angle <= 180) {
+        setLastAngle(data.angle);
+      }
+    } catch {
+      setStatus({ connected: false, port: null });
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStatus(true);
+  }, [refreshStatus]);
+
+  const writeAngleDraft = useCallback((raw: string) => {
+    const digits = nextDegreeDigits(angleDraft.current, raw);
+    angleDraft.current = digits;
+    setAngleText(digits);
+    if (/^\d{1,3}$/.test(digits) && Number(digits) <= 180) setAngle(Number(digits));
+    return digits;
+  }, []);
+
+  const commitAngle = useCallback((raw: string) => {
+    if (!/^\d{1,3}$/.test(raw) || Number(raw) > 180) {
+      const fallback = String(angle);
+      angleDraft.current = fallback;
+      setAngleText(fallback);
+      return angle;
+    }
+    const next = clamp(Number(raw), 0, 180);
+    angleDraft.current = String(next);
+    setAngle(next);
+    setAngleText(String(next));
+    return next;
+  }, [angle]);
+
+  const commitSpeed = useCallback((raw: string) => {
+    const next = Number(raw);
+    if (!/^\d{1,3}$/.test(raw) || next < 1 || next > 360) {
+      const fallback = String(speed);
+      speedDraft.current = fallback;
+      setSpeedText(fallback);
+      return speed;
+    }
+    speedDraft.current = String(next);
+    setSpeed(next);
+    setSpeedText(String(next));
+    return next;
+  }, [speed]);
+
+  const applyPose = useCallback((pose: Pose) => {
+    const next = readPose(pose.angle, pose.speed, { angle: 90, speed: 90 });
+    angleDraft.current = String(next.angle);
+    speedDraft.current = String(next.speed);
+    setAngle(next.angle);
+    setAngleText(String(next.angle));
+    setSpeed(next.speed);
+    setSpeedText(String(next.speed));
+  }, []);
+
+  const move = useCallback(
+    async (explicit?: number) => {
+      const rate = commitSpeed(speedDraft.current);
+      const target = explicit == null ? commitAngle(angleDraft.current) : clamp(explicit, 0, 180);
+      if (explicit != null) {
+        angleDraft.current = String(target);
+        setAngle(target);
+        setAngleText(String(target));
+      }
+      setBusy("move");
+      setError("");
+      setMessage("正在转动…");
+      try {
+        const res = await fetch("/api/simple-robot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "move",
+            angle: target,
+            speed: rate,
+            ...(lastAngle == null ? {} : { from: lastAngle }),
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; message?: string; angle?: number };
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || "转动失败");
+        }
+        setLastAngle(typeof data.angle === "number" ? data.angle : target);
+        if (steps.length === 0) setBaseline({ angle: target, speed: rate });
+        setMessage(data.message || `已转到 ${target}°`);
+        void refreshStatus();
+      } catch (err) {
+        setMessage("");
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy("");
+      }
+    },
+    [commitAngle, commitSpeed, lastAngle, refreshStatus, steps.length],
+  );
+
+  const showText = useCallback(async (override?: string) => {
+    const next = (override ?? text).trim();
+    if (!next) {
+      setError("先填写要显示的文字");
+      setMessage("");
+      return;
+    }
+    setBusy("show");
+    setError("");
+    setMessage("正在显示…");
+    try {
+      const res = await fetch("/api/simple-robot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "show", text: next }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.message || "显示失败");
+      }
+      setMessage(data.message || "屏幕已更新。");
+      void refreshStatus();
+    } catch (err) {
+      setMessage("");
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy("");
+    }
+  }, [refreshStatus, text]);
+
+  const addStep = useCallback(() => {
+    if (steps.length >= 12) return;
+    const target = commitAngle(angleText);
+    const rate = commitSpeed(speedText);
+    setSteps((current) => [...current, newStep(String(target), String(rate))]);
+  }, [angleText, commitAngle, commitSpeed, speedText, steps.length]);
+
+  const undoStep = useCallback(() => {
+    if (steps.length === 0) return;
+    const next = steps.slice(0, -1);
+    const previous = next[next.length - 1];
+    applyPose(previous ? readPose(previous.angle, previous.speed, baseline) : baseline);
+    setSteps(next);
+  }, [applyPose, baseline, steps]);
+
+  const setStepSpeed = useCallback((id: string, value: number) => {
+    const rate = clamp(value, 1, 360);
+    setSteps((current) => current.map((step) => (step.id === id ? { ...step, speed: String(rate) } : step)));
+  }, []);
+
+  const setEverySpeed = useCallback((value: number) => {
+    const rate = clamp(value, 1, 360);
+    setAllSpeed(rate);
+    setSteps((current) => current.map((step) => ({ ...step, speed: String(rate) })));
+  }, []);
+
+  const playSteps = useCallback(async () => {
+    if (steps.length < 1) {
+      setError("先添加一个动作。会从当前角度匀速走到它。");
+      setMessage("");
+      return;
+    }
+    const points: Array<{ angle: number; speed: number }> = [];
+    for (let index = 0; index < steps.length; index += 1) {
+      const step = steps[index];
+      const stepAngle = Number(step.angle);
+      const stepSpeed = Number(step.speed);
+      if (!/^\d{1,3}$/.test(step.angle) || stepAngle > 180) {
+        setError(`第 ${index + 1} 行的角度要在 0 到 180`);
+        setMessage("");
+        return;
+      }
+      if (!/^\d{1,3}$/.test(step.speed) || stepSpeed < 1 || stepSpeed > 360) {
+        setError(`第 ${index + 1} 行的速度要在 1 到 360`);
+        setMessage("");
+        return;
+      }
+      points.push({ angle: stepAngle, speed: stepSpeed });
+    }
+    const homeSpeed = clamp(allSpeed, 1, 360);
+    const lastPoint = points[points.length - 1];
+    const route = lastPoint.angle === baseline.angle ? points : [...points, { angle: baseline.angle, speed: homeSpeed }];
+    setBusy("sequence");
+    setError("");
+    setMessage(route.length === points.length ? "正在从当前角度匀速按列表走…" : `正在按列表走，最后按 ${homeSpeed} 度/秒回到最初 ${baseline.angle}°…`);
+    try {
+      const res = await fetch("/api/simple-robot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "sequence",
+          points: route,
+          ...(lastAngle == null ? {} : { from: lastAngle }),
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; stopped?: boolean; message?: string; angle?: number | null };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.message || "列表执行失败");
+      }
+      if (data.stopped) {
+        if (typeof data.angle === "number") setLastAngle(data.angle);
+        setMessage(data.message || "已退出列表");
+        return;
+      }
+      const endPoint = route[route.length - 1];
+      const end = typeof data.angle === "number" ? data.angle : endPoint.angle;
+      setLastAngle(end);
+      applyPose({ angle: end, speed: endPoint.speed });
+      setMessage(data.message || `已匀速走完，停在 ${end}°`);
+      void refreshStatus();
+    } catch (err) {
+      setMessage("");
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy("");
+    }
+  }, [allSpeed, applyPose, baseline.angle, lastAngle, refreshStatus, steps]);
+
+  const returnNow = useCallback(() => {
+    const rate = clamp(allSpeed, 1, 360);
+    speedDraft.current = String(rate);
+    setSpeed(rate);
+    setSpeedText(String(rate));
+    void move(baseline.angle);
+  }, [allSpeed, baseline.angle, move]);
+
+  const stopSequence = useCallback(async () => {
+    try {
+      await fetch("/api/simple-robot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "stop" }),
+      });
+    } catch {
+      setError("退出列表没有发出去");
+    }
+  }, []);
+
+  const travel = lastAngle == null ? null : Math.abs(angle - lastAngle) / speed;
+
+  return (
+    <div className="workflow-shell workflow-shell--page-scroll about-page" style={{ padding: 16, maxWidth: 720 }}>
+      <h2>简易机器人</h2>
+      <p className="toolbar-muted" style={{ margin: 0 }}>
+        舵机接 GPIO14，红线 5V，棕或黑接 GND。屏幕 VCC 接 3V3，SDA 接 1，SCL 接 21，GND 接 GND。
+      </p>
+
+      <section className="about-card">
+        <h3>连接</h3>
+        <div className="about-muted">
+          {status == null
+            ? "正在查找板子…"
+            : status.connected
+              ? `已看到板子 ${status.port}`
+              : "还没看到板子。把 USB 插上后再点转到或显示。"}
+        </div>
+      </section>
+
+      <section className="about-card">
+        <h3>舵机</h3>
+        <div style={{ fontSize: 28, fontWeight: 700, lineHeight: 1.2 }}>
+          当前角度 {lastAngle == null ? "…" : `${lastAngle}°`}
+        </div>
+        <div className="about-muted" style={{ marginTop: 4 }}>
+          这是舵机现在停的位置。下面的框是要转到的目标，点一下会选中原来的数字，直接打 5 就是 5 度。
+        </div>
+        <div className="about-form-row" style={{ marginTop: 10 }}>
+          <label htmlFor="robot-angle-value">目标</label>
+          <input
+            id="robot-angle-value"
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={3}
+            value={angleText}
+            disabled={Boolean(busy)}
+            onFocus={selectEntire}
+            onMouseUp={selectEntire}
+            onChange={(event) => writeAngleDraft(event.target.value)}
+            onBlur={() => commitAngle(angleDraft.current)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void move();
+              }
+            }}
+            style={{ width: 88, flex: "0 0 88px", minWidth: 88 }}
+          />
+          <span className="about-muted">度，回车就转</span>
+          <button
+            type="button"
+            disabled={Boolean(busy) || lastAngle == null}
+            onClick={() => void showText(`${lastAngle}°`)}
+          >
+            显示当前角度
+          </button>
+        </div>
+        <div className="about-form-row" style={{ marginTop: 10 }}>
+          <input
+            id="robot-angle"
+            aria-label="角度滑条"
+            type="range"
+            min={0}
+            max={180}
+            step={1}
+            value={angle}
+            disabled={Boolean(busy)}
+            onChange={(event) => {
+              const next = clamp(Number(event.target.value), 0, 180);
+              angleDraft.current = String(next);
+              setAngle(next);
+              setAngleText(String(next));
+            }}
+            style={{ flex: "1 1 180px", minWidth: 160 }}
+          />
+        </div>
+        <div className="about-card-actions" style={{ marginTop: 10 }}>
+          {PRESETS.map((preset) => (
+            <button key={preset} type="button" disabled={Boolean(busy)} onClick={() => void move(preset)}>
+              {preset}°
+            </button>
+          ))}
+          <button type="button" className="primary" disabled={Boolean(busy)} onClick={() => void move()}>
+            {busy === "move" ? "转动中…" : "转到"}
+          </button>
+        </div>
+        <div className="about-form-row" style={{ marginTop: 12 }}>
+          <label htmlFor="robot-speed">速度</label>
+          <input
+            id="robot-speed"
+            type="range"
+            min={1}
+            max={360}
+            step={1}
+            value={speed}
+            disabled={Boolean(busy)}
+            onChange={(event) => {
+              const next = clamp(Number(event.target.value), 1, 360);
+              speedDraft.current = String(next);
+              setSpeed(next);
+              setSpeedText(String(next));
+            }}
+            style={{ flex: "1 1 180px", minWidth: 160 }}
+          />
+          <input
+            aria-label="速度数值"
+            type="text"
+            inputMode="numeric"
+            maxLength={3}
+            value={speedText}
+            disabled={Boolean(busy)}
+            onFocus={selectEntire}
+            onMouseUp={selectEntire}
+            onChange={(event) => {
+              const digits = nextDegreeDigits(speedDraft.current, event.target.value, 360);
+              speedDraft.current = digits;
+              setSpeedText(digits);
+              const next = Number(digits);
+              if (/^\d{1,3}$/.test(digits) && next >= 1 && next <= 360) setSpeed(next);
+            }}
+            onBlur={() => commitSpeed(speedDraft.current)}
+            style={{ width: 72, flex: "0 0 72px", minWidth: 72 }}
+          />
+          <span className="about-muted">度/秒，可以填 5</span>
+        </div>
+        <div className="about-muted" style={{ marginTop: 8 }}>
+          {travel == null ? "当前角度读出来之后，这里会显示还要转多久。" : travel < 0.05 ? "目标和当前角度一样，再执行会重新定位一次。" : `从当前 ${lastAngle}° 转到 ${angle}° 大约 ${travel.toFixed(1)} 秒。`}
+        </div>
+      </section>
+
+      <section className="about-card">
+        <div className="about-card-head">
+          <h3>动作列表</h3>
+          <button type="button" disabled={Boolean(busy) || steps.length >= 12} onClick={addStep}>
+            添加动作
+          </button>
+          <button type="button" disabled={Boolean(busy) || steps.length === 0} onClick={undoStep}>
+            回退
+          </button>
+        </div>
+        <div className="about-form-row" style={{ marginTop: 8 }}>
+          <label htmlFor="robot-all-speed">全部速度</label>
+          <input
+            id="robot-all-speed"
+            type="range"
+            min={1}
+            max={360}
+            step={1}
+            value={allSpeed}
+            disabled={Boolean(busy)}
+            onChange={(event) => setEverySpeed(Number(event.target.value))}
+            style={{ flex: "1 1 160px", minWidth: 140 }}
+          />
+          <span className="about-muted">{allSpeed} 度/秒</span>
+        </div>
+        {steps.length === 0 ? (
+          <div className="about-muted">还没有动作。先在上面定好目标，再点添加。第一下会从当前角度匀速走过去，走完再按全部速度回到最初 {baseline.angle}°。</div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {steps.map((step, index) => (
+              <div key={step.id}>
+                <div className="about-form-row">
+                  <span className="about-muted" style={{ width: 28 }}>{index + 1}.</span>
+                  <span>{step.angle}°</span>
+                  <span className="about-muted">{step.home ? "回到最初角度" : index === 0 ? "从当前角度过来" : "从上一步过来"}</span>
+                </div>
+                <div className="about-form-row" style={{ marginLeft: 28 }}>
+                  <label htmlFor={`robot-step-speed-${step.id}`}>速度</label>
+                  <input
+                    id={`robot-step-speed-${step.id}`}
+                    aria-label={`第${index + 1}步速度`}
+                    type="range"
+                    min={1}
+                    max={360}
+                    step={1}
+                    value={Math.min(360, Math.max(1, Number(step.speed) || 1))}
+                    disabled={Boolean(busy)}
+                    onChange={(event) => setStepSpeed(step.id, Number(event.target.value))}
+                    style={{ flex: "1 1 140px", minWidth: 120 }}
+                  />
+                  <span className="about-muted">{step.speed} 度/秒</span>
+                </div>
+              </div>
+            ))}
+            {steps[steps.length - 1]?.angle === String(baseline.angle) ? null : (
+              <div className="about-muted">默认结尾：按全部速度 {allSpeed} 度/秒匀速回到最初 {baseline.angle}°</div>
+            )}
+          </div>
+        )}
+        <div className="about-card-actions" style={{ marginTop: 10 }}>
+          <button type="button" className="primary" disabled={Boolean(busy) || steps.length < 1} onClick={() => void playSteps()}>
+            {busy === "sequence" ? "列表转动中…" : "按列表执行"}
+          </button>
+          <button type="button" disabled={Boolean(busy)} onClick={returnNow}>
+            马上匀速回到最初 {baseline.angle}°
+          </button>
+          <button type="button" disabled={busy !== "sequence"} onClick={() => void stopSequence()}>
+            退出列表
+          </button>
+        </div>
+        <div className="about-muted" style={{ marginTop: 8 }}>
+          按列表执行会走完各步，再按全部速度匀速回到最初 {baseline.angle}°。马上匀速回到最初不用跑列表，现在就按全部速度转回去。每一行滑条只改这一步，拖全部速度会一起改。
+        </div>
+      </section>
+
+      <section className="about-card">
+        <h3>屏幕</h3>
+        <div className="about-form-row">
+          <label htmlFor="robot-text">文字</label>
+          <input
+            id="robot-text"
+            type="text"
+            maxLength={40}
+            value={text}
+            disabled={Boolean(busy)}
+            placeholder="要显示的字"
+            onChange={(event) => setText(event.target.value.slice(0, 40))}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void showText();
+              }
+            }}
+          />
+          <button type="button" className="primary" disabled={Boolean(busy)} onClick={() => void showText()}>
+            {busy === "show" ? "显示中…" : "显示"}
+          </button>
+        </div>
+        <div className="about-muted" style={{ marginTop: 8 }}>
+          128×32 屏幕，最多两行。中文、英文都可以。点显示不会带动舵机。
+        </div>
+      </section>
+      {message ? <div className="about-muted">{message}</div> : null}
+      {error ? <p className="about-error">{error}</p> : null}
+    </div>
+  );
+}

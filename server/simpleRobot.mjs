@@ -1,0 +1,576 @@
+import { execFile } from "node:child_process";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+/**
+ * 简易机器人面板：POST /api/simple-robot
+ * 舵机 GPIO14（50Hz，0°=1ms，180°=2ms），屏幕 SSD1306 128×32，SDA=1 SCL=21。
+ * 每次命令用 mpremote 执行一段脚本。当前角度记在板子上的 robot_state.json。
+ * 转动按时间匀速走，大约每 20ms 跟进一步，从当前角度走到目标，不按一秒跳一档。
+ */
+
+const execFileAsync = promisify(execFile);
+
+let chain = Promise.resolve();
+let cachedPort = { port: "", at: 0 };
+let activeChild = null;
+let stopRequested = false;
+
+function enqueue(task) {
+  const result = chain.then(task, task);
+  chain = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+function sendJson(res, status, body) {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": "no-store",
+  });
+  res.end(JSON.stringify(body));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function clampInt(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+async function findPort() {
+  if (cachedPort.port && Date.now() - cachedPort.at < 4000) return cachedPort.port;
+  try {
+    const { stdout } = await execFileAsync("python", ["-m", "mpremote", "connect", "list"], {
+      timeout: 8000,
+      windowsHide: true,
+      encoding: "utf8",
+    });
+    const lines = String(stdout).split(/\r?\n/);
+    const espressif = lines.find((line) => /303a/i.test(line) && /COM\d+/i.test(line));
+    const any = lines.find((line) => /COM\d+/i.test(line));
+    const match = (espressif || any || "").match(/COM\d+/i);
+    const port = match ? match[0].toUpperCase() : "";
+    if (port) cachedPort = { port, at: Date.now() };
+    return port;
+  } catch {
+    return "";
+  }
+}
+
+const OLED_RENDER_PY = `from PIL import Image, ImageDraw, ImageFont
+import sys
+text = open(sys.argv[1], encoding="utf-8").read().replace("\\r", "")[:40]
+W, H = 128, 32
+img = Image.new("1", (W, H), 0)
+draw = ImageDraw.Draw(img)
+font = None
+for font_path, size in ((r"C:\\Windows\\Fonts\\msyh.ttc", 14), (r"C:\\Windows\\Fonts\\simhei.ttf", 14), (r"C:\\Windows\\Fonts\\arial.ttf", 14)):
+    try:
+        font = ImageFont.truetype(font_path, size)
+        break
+    except Exception:
+        pass
+if font is None:
+    font = ImageFont.load_default()
+
+def wrap(s):
+    lines = []
+    for para in s.split("\\n"):
+        line = ""
+        for ch in para:
+            trial = line + ch
+            if draw.textlength(trial, font=font) <= W - 2:
+                line = trial
+            else:
+                if line:
+                    lines.append(line)
+                line = ch
+            if len(lines) >= 2:
+                return lines[:2]
+        if line:
+            lines.append(line)
+        if len(lines) >= 2:
+            return lines[:2]
+    return lines[:2]
+
+lines = wrap(text)
+ys = [8] if len(lines) <= 1 else [0, 16]
+for i, line in enumerate(lines):
+    bbox = draw.textbbox((0, 0), line, font=font)
+    tw = bbox[2] - bbox[0]
+    x = max(0, (W - tw) // 2)
+    draw.text((x, ys[i] - bbox[1]), line, font=font, fill=1)
+buf = bytearray(W * (H // 8))
+for y in range(H):
+    for x in range(W):
+        if img.getpixel((x, y)):
+            buf[(y // 8) * W + x] |= 1 << (y % 8)
+sys.stdout.write(buf.hex())
+`;
+
+async function renderOled(text) {
+  const dir = path.join(os.tmpdir(), "simple-robot");
+  await fs.mkdir(dir, { recursive: true });
+  const scriptPath = path.join(dir, "oled.py");
+  const textPath = path.join(dir, "oled.txt");
+  await fs.writeFile(scriptPath, OLED_RENDER_PY, "utf8");
+  await fs.writeFile(textPath, text, "utf8");
+  let stdout = "";
+  try {
+    const result = await execFileAsync("python", [scriptPath, textPath], {
+      timeout: 8000,
+      windowsHide: true,
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024,
+    });
+    stdout = result.stdout;
+  } catch (error) {
+    const detail = `${error?.stderr || ""}\n${error?.stdout || ""}`.trim();
+    throw new Error(detail.slice(0, 500) || "屏幕画面生成失败");
+  }
+  const hex = String(stdout).trim().toLowerCase();
+  if (!/^[0-9a-f]{1024}$/.test(hex)) {
+    throw new Error("屏幕画面生成失败");
+  }
+  return hex;
+}
+
+function showScript(hex) {
+  return `from machine import Pin, SoftI2C
+try:
+    data = bytes.fromhex("${hex}")
+    i2c = SoftI2C(sda=Pin(1), scl=Pin(21), freq=100000)
+    def cmd(c):
+        i2c.writeto(0x3C, bytes((0x80, c)))
+    H = 32
+    W = 128
+    for c in (0xAE, 0xD5, 0x80, 0xA8, H - 1, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8, 0xDA, 0x02, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF):
+        cmd(c)
+    cmd(0x21); cmd(0); cmd(W - 1)
+    cmd(0x22); cmd(0); cmd(H // 8 - 1)
+    i = 0
+    while i < len(data):
+        i2c.writeto(0x3C, b"\\x40" + data[i:i + 16])
+        i += 16
+    print("OLED ok")
+except Exception:
+    print("OLED fail")
+`;
+}
+
+function servoScript(from) {
+  const start = from == null ? "read_start()" : String(from);
+  return `import json, time
+from machine import Pin, PWM
+
+def read_start():
+    try:
+        f = open("robot_state.json")
+        a = int(json.loads(f.read()).get("a", 90))
+        f.close()
+        return a
+    except Exception:
+        return 90
+
+cur = float(${start})
+if cur < 0:
+    cur = 0
+if cur > 180:
+    cur = 180
+print("FROM", int(cur + 0.5))
+
+def pulse_us(a):
+    if a < 0:
+        a = 0
+    if a > 180:
+        a = 180
+    return 1000.0 + float(a) * 1000.0 / 180.0
+
+start_us = pulse_us(cur)
+use_u16 = True
+try:
+    pwm = PWM(Pin(14), freq=50, duty_u16=int(start_us * 65535 / 20000))
+except Exception:
+    use_u16 = False
+    pwm = PWM(Pin(14), freq=50, duty=int(start_us * 1023 / 20000))
+
+def go(a):
+    us = pulse_us(a)
+    if use_u16:
+        pwm.duty_u16(int(us * 65535 / 20000))
+    else:
+        pwm.duty(int(us * 1023 / 20000))
+
+def save(a):
+    shown = int(float(a) + 0.5)
+    if shown < 0:
+        shown = 0
+    if shown > 180:
+        shown = 180
+    try:
+        f = open("robot_state.json", "w")
+        f.write(json.dumps({"a": shown}))
+        f.close()
+    except Exception:
+        pass
+
+def sweep(target, spd):
+    global cur
+    target = float(target)
+    if target < 0:
+        target = 0
+    if target > 180:
+        target = 180
+    spd = float(spd)
+    if spd < 1:
+        spd = 1
+    origin = float(cur)
+    span = abs(target - origin)
+    if span < 0.2:
+        go(target)
+        cur = target
+        save(cur)
+        return
+    direction = 1 if target > origin else -1
+    duration_ms = int(span / spd * 1000)
+    if duration_ms < 20:
+        duration_ms = 20
+    t0 = time.ticks_ms()
+    last_report = t0
+    while True:
+        now = time.ticks_ms()
+        elapsed = time.ticks_diff(now, t0)
+        if elapsed >= duration_ms:
+            break
+        pos = origin + direction * span * (float(elapsed) / float(duration_ms))
+        go(pos)
+        if time.ticks_diff(now, last_report) >= 200:
+            shown = int(pos + 0.5)
+            if shown < 0:
+                shown = 0
+            if shown > 180:
+                shown = 180
+            print("POS", shown)
+            last_report = now
+        time.sleep(0.02)
+    go(target)
+    cur = target
+    save(cur)
+`;
+}
+
+function deviceScript(angle, speed, from = null) {
+  return `${servoScript(from)}sweep(${angle}, ${speed})
+time.sleep(0.12)
+print("ANGLE", int(cur + 0.5))
+`;
+}
+
+function friendlyPortError(detail) {
+  if (/could not enter raw repl|failed to access|could not open|no device|ENOENT|busy|access is denied/i.test(detail)) {
+    return "连不上这块板。确认 USB 已插好，并且没有别的程序占用串口。";
+  }
+  return "";
+}
+
+function stoppedError(out) {
+  const error = new Error("已退出列表");
+  error.code = "STOPPED";
+  error.out = out || "";
+  return error;
+}
+
+function requestStop() {
+  stopRequested = true;
+  if (activeChild && !activeChild.killed) activeChild.kill();
+}
+
+function runScript(script, timeout, options = {}) {
+  const interruptible = options.interruptible !== false;
+  return findPort().then((port) => {
+    if (!port) throw new Error("没找到 ESP32。把板子的 USB 插到电脑上再试。");
+    if (interruptible && stopRequested) throw stoppedError("");
+    return new Promise((resolve, reject) => {
+      const child = execFile(
+        "python",
+        ["-m", "mpremote", "connect", port, "exec", script],
+        { timeout, windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 },
+        (error, stdout, stderr) => {
+          if (activeChild === child) activeChild = null;
+          const out = `${stdout || ""}\n${stderr || ""}`;
+          if (interruptible && stopRequested) {
+            reject(stoppedError(out));
+            return;
+          }
+          if (error) {
+            const detail = `${stderr || ""}\n${stdout || ""}\n${error.message || ""}`.trim();
+            const friendly = friendlyPortError(detail);
+            cachedPort = { port: "", at: 0 };
+            reject(new Error(friendly || detail.slice(0, 400) || "执行失败"));
+            return;
+          }
+          resolve({ port, out });
+        },
+      );
+      activeChild = child;
+      if (interruptible && stopRequested) child.kill();
+    });
+  });
+}
+
+function lastReportedAngle(out) {
+  const text = String(out || "");
+  const poses = [...text.matchAll(/POS\s+(\d+)/g)];
+  if (poses.length) return Number(poses[poses.length - 1][1]);
+  const angles = [...text.matchAll(/ANGLE\s+(\d+)/g)];
+  if (angles.length) return Number(angles[angles.length - 1][1]);
+  return null;
+}
+
+async function readStoredAngle() {
+  const { port, out } = await runScript(
+    `import json
+try:
+    f = open("robot_state.json")
+    print("ANGLE", int(json.loads(f.read()).get("a", 90)))
+    f.close()
+except Exception:
+    print("ANGLE", -1)
+`,
+    12000,
+  );
+  const angle = Number(out.match(/ANGLE\s+(-?\d+)/)?.[1]);
+  return { port, angle: Number.isFinite(angle) && angle >= 0 ? angle : null };
+}
+
+async function runMove(angle, speed, from = null) {
+  const origin = Number.isFinite(from) ? from : null;
+  const span = origin == null ? 180 : Math.abs(angle - origin);
+  const timeout = Math.round((span / Math.max(1, speed)) * 1000 + 15000);
+  const { port, out } = await runScript(deviceScript(angle, speed, origin), timeout);
+  const started = Number(out.match(/FROM\s+(\d+)/)?.[1]);
+  const done = Number(out.match(/ANGLE\s+(\d+)/)?.[1]);
+  if (!Number.isFinite(done)) {
+    throw new Error(out.trim().slice(0, 400) || "板子没有返回结果");
+  }
+  return { port, from: Number.isFinite(started) ? started : null, angle: done };
+}
+
+async function runShow(hex) {
+  const { port, out } = await runScript(showScript(hex), 15000);
+  if (/OLED ok/.test(out)) return { port, oled: "ok" };
+  throw new Error("屏幕没写上，对一下 3V3、SDA=1、SCL=21。");
+}
+
+function sequenceScript(points, from = null) {
+  const literal = points.map((point) => `(${point.angle}, ${point.speed})`).join(", ");
+  return `${servoScript(from)}points = (${literal},)
+idx = 0
+while idx < len(points):
+    if idx > 0:
+        print("STEP", int(points[idx - 1][0]), int(points[idx][0]))
+    sweep(points[idx][0], points[idx][1])
+    idx += 1
+time.sleep(0.12)
+print("ANGLE", int(cur + 0.5))
+`;
+}
+
+function sequenceSeconds(points, from = null) {
+  let prev = Number.isFinite(from) ? from : null;
+  let seconds = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const speed = Math.max(1, points[index].speed);
+    const leg = prev == null ? 180 : Math.abs(points[index].angle - prev);
+    seconds += leg / speed;
+    prev = points[index].angle;
+  }
+  return seconds;
+}
+
+async function holdAngle(angle) {
+  const target = clampInt(angle, 0, 180, NaN);
+  if (!Number.isFinite(target)) return;
+  await runScript(
+    `${servoScript(target)}save(cur)
+print("ANGLE", int(cur + 0.5))
+`,
+    12000,
+    { interruptible: false },
+  );
+}
+
+async function runSequence(steps, from = null) {
+  const timeout = Math.round(sequenceSeconds(steps, from) * 1000 + 15000);
+  const { port, out } = await runScript(sequenceScript(steps, from), timeout);
+  const done = Number(out.match(/ANGLE\s+(\d+)/)?.[1]);
+  if (!Number.isFinite(done)) {
+    throw new Error(out.trim().slice(0, 400) || "板子没有返回结果");
+  }
+  const count = (out.match(/STEP\s+\d+\s+\d+/g) || []).length;
+  return { port, angle: done, count };
+}
+
+function moveMessage(result, speed) {
+  const fromText = result.from == null ? "" : `从 ${result.from}° `;
+  const seconds = result.from == null ? "" : `，约 ${Math.max(0.2, Math.abs(result.angle - result.from) / speed).toFixed(1)} 秒`;
+  return `舵机${fromText}转到 ${result.angle}°，速度 ${speed}°/秒${seconds}。`;
+}
+
+export async function handleSimpleRobot(req, res) {
+  const url = new URL(req.url || "/", "http://127.0.0.1");
+  if (url.pathname !== "/api/simple-robot") return false;
+  if (req.method !== "GET" && req.method !== "POST") return false;
+
+  try {
+    if (req.method === "GET") {
+      const port = await findPort();
+      let angle = null;
+      if (port && url.searchParams.get("angle") === "1") {
+        try {
+          const read = await enqueue(() => readStoredAngle());
+          angle = read.angle;
+        } catch {
+          angle = null;
+        }
+      }
+      sendJson(res, 200, {
+        ok: true,
+        connected: Boolean(port),
+        port: port || null,
+        angle,
+        servoPin: 14,
+        sda: 1,
+        scl: 21,
+      });
+      return true;
+    }
+
+    const body = await readBody(req);
+    if (body?.action === "stop") {
+      requestStop();
+      sendJson(res, 200, { ok: true, message: "正在退出列表" });
+      return true;
+    }
+    stopRequested = false;
+    const action = body?.action === "show" ? "show" : body?.action === "sequence" ? "sequence" : "move";
+    if (action === "sequence") {
+      const rawPoints = Array.isArray(body?.points) ? body.points.slice(0, 13) : [];
+      if (rawPoints.length < 1) {
+        sendJson(res, 400, { ok: false, message: "先添加一个动作。会从当前角度匀速走到它。" });
+        return true;
+      }
+      const points = [];
+      for (const raw of rawPoints) {
+        const angle = clampInt(raw?.angle, 0, 180, NaN);
+        const speed = clampInt(raw?.speed, 1, 360, 90);
+        if (!Number.isFinite(angle)) {
+          sendJson(res, 400, { ok: false, message: "每一行的角度要在 0 到 180" });
+          return true;
+        }
+        points.push({ angle, speed });
+      }
+      const fromRaw = Number(body?.from);
+      const from = Number.isFinite(fromRaw) ? clampInt(fromRaw, 0, 180, NaN) : null;
+      try {
+        const result = await enqueue(async () => {
+          try {
+            return await runSequence(points, from);
+          } catch (error) {
+            if (error?.code === "STOPPED") {
+              const stoppedAt = lastReportedAngle(error.out);
+              if (Number.isFinite(stoppedAt)) {
+                try {
+                  await holdAngle(stoppedAt);
+                } catch {
+                  /* 板子正在重连时记不住这一下，仍按退出返回 */
+                }
+              }
+              error.angle = Number.isFinite(stoppedAt) ? stoppedAt : null;
+            }
+            throw error;
+          }
+        });
+        const route = points.map((point) => `${point.angle}°`).join(" → ");
+        const fromText = from == null ? "" : `从 ${from}° `;
+        sendJson(res, 200, {
+          ok: true,
+          ...result,
+          points,
+          message: `已${fromText}匀速走完：${route}。停在 ${result.angle}°。`,
+        });
+      } catch (error) {
+        if (error?.code === "STOPPED") {
+          const angle = Number.isFinite(error.angle) ? error.angle : null;
+          sendJson(res, 200, {
+            ok: true,
+            stopped: true,
+            angle,
+            message: angle == null ? "已退出列表。" : `已退出列表，停在 ${angle}°。`,
+          });
+          return true;
+        }
+        throw error;
+      }
+      return true;
+    }
+    if (action === "show") {
+      const text = String(body?.text ?? "").replace(/\r/g, "").trim().slice(0, 40);
+      if (!text) {
+        sendJson(res, 400, { ok: false, message: "先填写要显示的文字" });
+        return true;
+      }
+      const result = await enqueue(async () => {
+        const hex = await renderOled(text);
+        return runShow(hex);
+      });
+      sendJson(res, 200, { ok: true, ...result, text, message: "屏幕已更新。" });
+      return true;
+    }
+
+    const angle = clampInt(body?.angle, 0, 180, NaN);
+    const speed = clampInt(body?.speed, 1, 360, 90);
+    if (!Number.isFinite(angle)) {
+      sendJson(res, 400, { ok: false, message: "角度要在 0 到 180 之间" });
+      return true;
+    }
+    const fromRaw = Number(body?.from);
+    const from = Number.isFinite(fromRaw) ? clampInt(fromRaw, 0, 180, NaN) : null;
+    const result = await enqueue(() => runMove(angle, speed, from));
+    sendJson(res, 200, {
+      ok: true,
+      ...result,
+      speed,
+      message: moveMessage(result, speed),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    sendJson(res, 502, { ok: false, message });
+  }
+  return true;
+}

@@ -50,6 +50,7 @@ const ModelingWorkflowPage = lazy(() => import("./ModelingWorkflowPage"));
 const InsertMachinePage = lazy(() => import("./InsertMachinePage"));
 const Chili3dPage = lazy(() => import("./Chili3dPage"));
 const Feudal3dPage = lazy(() => import("./Feudal3dPage"));
+const SimpleRobotPage = lazy(() => import("./SimpleRobotPage"));
 const EndfieldPage = lazy(() => import("./EndfieldPage"));
 const AssemblyBomPage = lazy(() => import("./AssemblyBomPage"));
 const AboutPage = lazy(() => import("./AboutPage"));
@@ -455,6 +456,8 @@ export default function App() {
       <Chili3dPage />
     ) : tab === "feudal3d" ? (
       <Feudal3dPage />
+    ) : tab === "simpleRobot" ? (
+      <SimpleRobotPage />
     ) : tab === "endfield" ? (
       <EndfieldPage />
     ) : tab === "assemblyBom" ? (

@@ -5554,6 +5554,7 @@ const server = createServer(async (req, res) => {
   if (await handleEndfield(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
   if (await handleMusicRoom(req, res)) return;
+  if (await handleSimpleRobot(req, res)) return;
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": ALLOW_ORIGIN,
@@ -8575,4 +8576,5 @@ server.listen(PORT, HOST, () => {
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleSupervisorAgent } from "./supervisorAgentControl.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
+import { handleSimpleRobot } from "./simpleRobot.mjs";
 import { handleHinaStory, startHinaStoryListener } from "./hinaStoryProxy.mjs";

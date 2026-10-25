@@ -1,6 +1,7 @@
 /**
  * 简易机器人：机身装 MG90S 和 57×28 的 ESP32-S3 CAM 板，头里放 OV2640 和表情屏。
  * 连接全是插头和杜邦线。左侧空出约 18 mm，给朝上弯的 USB-C 公头。
+ * 装配里另有三束示意线（头束、电源束、舵机束），只用于看走线，不写进打印文件。
  * 运行：npx tsx scripts/build-simple-robot.mts
  */
 import { spawnSync } from "node:child_process";
@@ -318,6 +319,101 @@ const head: NativeBody = bodyOf(
   ],
 );
 
+type Pt = [number, number, number];
+
+function vsub(a: Pt, b: Pt): Pt {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+function vadd(a: Pt, b: Pt): Pt {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+}
+function vmul(a: Pt, s: number): Pt {
+  return [a[0] * s, a[1] * s, a[2] * s];
+}
+function vlen(a: Pt): number {
+  return Math.hypot(a[0], a[1], a[2]);
+}
+function vnorm(a: Pt): Pt {
+  const l = vlen(a);
+  if (!(l > 1e-6)) throw new Error("线段长度为零");
+  return [a[0] / l, a[1] / l, a[2] / l];
+}
+function vcross(a: Pt, b: Pt): Pt {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+function vperp(axis: Pt): Pt {
+  const ref: Pt = Math.abs(axis[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0];
+  return vnorm(vcross(axis, ref));
+}
+
+/** 折线圆管。接头互相伸进一个半径，避免拐角断开。颜色只给装配显示。 */
+function wireBody(name: string, color: string, diameter: number, points: Pt[]): NativeBody {
+  const r = diameter / 2;
+  const segs: { a: Pt; b: Pt }[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const delta = vsub(b, a);
+    const span = vlen(delta);
+    if (span < 0.8) continue;
+    const u = vnorm(delta);
+    const tuck = Math.min(r, span * 0.25);
+    segs.push({
+      a: i === 0 ? a : vadd(a, vmul(u, -tuck)),
+      b: i === points.length - 2 ? b : vadd(b, vmul(u, tuck)),
+    });
+  }
+  if (segs.length < 1) throw new Error(`${name} 没有线段`);
+  const first = segs[0]!;
+  const axis = vnorm(vsub(first.b, first.a));
+  const x = vperp(axis);
+  const y = vnorm(vcross(axis, x));
+  const operations: NativeOperation[] = [];
+  segs.slice(1).forEach((seg, i) => {
+    const dir = vsub(seg.b, seg.a);
+    operations.push(cyl(`w${i}`, `${name}${i + 2}`, "addCylinder", seg.a, vnorm(dir), diameter, vlen(dir)));
+  });
+  return {
+    type: "extrusion",
+    name,
+    color,
+    origin: first.a,
+    x,
+    y,
+    axis,
+    depth: vlen(vsub(first.b, first.a)),
+    loops: [circleLoop(r)],
+    operations,
+  };
+}
+
+// 头束：屏的四根杜邦和摄像头排线并成一束，贴腔体右前，从颈盖过线孔进头。
+const headLoom = wireBody("头束", "#f59e0b", 4, [
+  [22, 8, 20],
+  [28, 12, 30],
+  [18, 14, 58],
+  [4, 14.5, 80],
+  [0, 13, 90],
+  [0, 10, 104],
+  [0, 12, 124],
+]);
+// 电源束：侧口延长线到充电板，再短接到板子 5V/GND，留在电池仓这一面。
+const powerLoom = wireBody("电源束", "#dc2626", 3.2, [
+  [-42, 0, 28],
+  [-30, -10, 30],
+  [-12, -17, 38],
+  [4, -16, 44],
+  [10, -12, 22],
+]);
+// 舵机束：三根线留在颈盖下面，沿右侧落到信号脚，不穿过腔体中间。
+const servoLoom = wireBody("舵机束", "#2563eb", 3, [
+  [-18, 2, 76],
+  [4, 8, 78],
+  [22, 10, 72],
+  [24, 8, 40],
+  [16, 6, 20],
+]);
+
 const plugR = 10.8;
 const plugLoop = circleLoop(plugR).map(([x, y]) => [+(x + plugR).toFixed(4), +(y + plugR).toFixed(4)]);
 const plug: NativeBody = bodyOf("顶塞", [-plugR, -plugR, 0], [plugLoop], 2, []);
@@ -332,10 +428,16 @@ const torsoMesh = build(torso);
 const lidMesh = build(lid);
 const headMesh = build(head);
 const plugMesh = build(plug);
+const headLoomMesh = build(headLoom);
+const powerLoomMesh = build(powerLoom);
+const servoLoomMesh = build(servoLoom);
 torso.evaluated = torsoMesh;
 lid.evaluated = lidMesh;
 head.evaluated = headMesh;
 plug.evaluated = plugMesh;
+headLoom.evaluated = headLoomMesh;
+powerLoom.evaluated = powerLoomMesh;
+servoLoom.evaluated = servoLoomMesh;
 
 const torsoBox = bbox(torsoMesh.positions);
 const lidBox = bbox(lidMesh.positions);
@@ -422,6 +524,23 @@ for (const p of [[20, 10, 84], [0, -16, 84], [-20, -15, 83.2], [28, 0, 84.5]] as
 if (lidAt([34, 0, 85.9]) || !solidAt(torsoMesh, [34, 0, 85.9])) throw new Error("颈盖外沿不该埋进机身顶面");
 if (!lidAt([-19.4, 4, 87]) || solidAt(torsoMesh, [-19.4, 4, 87])) throw new Error("舵机耳朵上方的盖板不对");
 
+function airAt(p: Pt): boolean {
+  if (solidAt(torsoMesh, p)) return false;
+  if (solidAt(lidMesh, [p[0], p[1], p[2] - 86])) return false;
+  if (solidAt(headMesh, [p[0], p[1], p[2] - 89])) return false;
+  return true;
+}
+const loomPoints: [string, Pt[]][] = [
+  ["头束", [[22, 8, 20], [28, 12, 30], [18, 14, 58], [4, 14.5, 80], [0, 13, 90], [0, 10, 104], [0, 12, 124]]],
+  ["电源束", [[-42, 0, 28], [-30, -10, 30], [-12, -17, 38], [4, -16, 44], [10, -12, 22]]],
+  ["舵机束", [[-18, 2, 76], [4, 8, 78], [22, 10, 72], [24, 8, 40], [16, 6, 20]]],
+];
+for (const [label, pts] of loomPoints) {
+  for (const p of pts) {
+    if (!airAt(p)) throw new Error(`${label} 穿进实体 ${p.join(",")}`);
+  }
+}
+
 const bed = (mesh: EvaluatedBody) => shift(mesh.positions, [0, 0, -bbox(mesh.positions).min[2]]);
 const torsoPrint = bed(torsoMesh);
 const lidPrint = bed(lidMesh);
@@ -452,6 +571,9 @@ const cfg = "默认";
 const torsoPath = "feudal3d:机身";
 const lidPath = "feudal3d:颈盖";
 const headPath = "feudal3d:头";
+const headLoomPath = "feudal3d:头束";
+const powerLoomPath = "feudal3d:电源束";
+const servoLoomPath = "feudal3d:舵机束";
 const row = (body: NativeBody) => ({ bodies: 1, nativeBodies: [body] });
 const project = {
   format: "feudal3d-assembly-2",
@@ -463,6 +585,9 @@ const project = {
     component("机身-1", torsoPath, 0, true),
     component("颈盖-1", lidPath, 86, true),
     component("头-1", headPath, 89, false),
+    component("头束", headLoomPath, 0, true),
+    component("电源束", powerLoomPath, 0, true),
+    component("舵机束", servoLoomPath, 0, true),
   ],
   mates: [
     {
@@ -501,6 +626,9 @@ const project = {
     [`${torsoPath}|${cfg}`]: row(torso),
     [`${lidPath}|${cfg}`]: row(lid),
     [`${headPath}|${cfg}`]: row(head),
+    [`${headLoomPath}|${cfg}`]: row(headLoom),
+    [`${powerLoomPath}|${cfg}`]: row(powerLoom),
+    [`${servoLoomPath}|${cfg}`]: row(servoLoom),
   },
 };
 fs.writeFileSync(PROJECT_PATH, JSON.stringify(project), "utf8");
