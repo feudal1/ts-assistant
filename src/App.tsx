@@ -51,6 +51,7 @@ const InsertMachinePage = lazy(() => import("./InsertMachinePage"));
 const Chili3dPage = lazy(() => import("./Chili3dPage"));
 const Feudal3dPage = lazy(() => import("./Feudal3dPage"));
 const SimpleRobotPage = lazy(() => import("./SimpleRobotPage"));
+const RadarTeachPage = lazy(() => import("./RadarTeachPage"));
 const EndfieldPage = lazy(() => import("./EndfieldPage"));
 const AssemblyBomPage = lazy(() => import("./AssemblyBomPage"));
 const AboutPage = lazy(() => import("./AboutPage"));
@@ -342,6 +343,7 @@ export default function App() {
 
   const isGraphTab = tab === "knowledgeGraph";
   const isFeudal3dTab = tab === "feudal3d";
+  const isRadarTeachTab = tab === "radarTeach";
   const isEndfieldTab = tab === "endfield";
   const isSketchTab = tab === "sketch";
 
@@ -431,7 +433,9 @@ export default function App() {
         ? "root-main root-main--graph-tab"
         : isFeudal3dTab
           ? "root-main root-main--feudal3d-tab"
-          : isEndfieldTab
+          : isRadarTeachTab
+            ? "root-main root-main--radar-teach-tab"
+            : isEndfieldTab
             ? "root-main root-main--endfield-tab"
             : isSketchTab
               ? "root-main root-main--sketch-tab"
@@ -458,6 +462,8 @@ export default function App() {
       <Feudal3dPage />
     ) : tab === "simpleRobot" ? (
       <SimpleRobotPage />
+    ) : tab === "radarTeach" ? (
+      <RadarTeachPage />
     ) : tab === "endfield" ? (
       <EndfieldPage />
     ) : tab === "assemblyBom" ? (
