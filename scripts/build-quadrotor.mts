@@ -10,6 +10,10 @@ import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
 const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
 const r6 = (v: number) => +v.toFixed(5);
 
+const PRINT = "#d5dbe3";
+const ELECTRONIC = "#2f6cb5";
+const PROP_COLOR = "#323844";
+
 const PLATE = 68;
 const PLATE_T = 8;
 const ARM_R0 = 16;
@@ -67,8 +71,6 @@ const arms = [0, 1, 2, 3].map((i) => {
 
 const frameOps: NativeOperation[] = [
   boxOp("deck", "上盖", 0, PLATE_T + 1, 0, Y, 6, 48, 48),
-  boxOp("battery", "电池", 0, -3, 0, Y, 16, 40, 26),
-  boxOp("camera", "机头相机", 40, 5, 0, X, 22, 18, 12),
 ];
 
 for (const arm of arms) {
@@ -102,6 +104,7 @@ frameOps.push(
 const frame: NativeBody = {
   type: "extrusion",
   name: "中心板",
+  color: PRINT,
   origin: [0, 0, 0],
   x: X, y: Z, axis: Y,
   depth: PLATE_T,
@@ -109,9 +112,24 @@ const frame: NativeBody = {
   operations: frameOps,
 };
 
+function boxBody(
+  name: string, color: string,
+  origin: number[], axis: number[], sketchX: number[], sketchY: number[],
+  depth: number, width: number, height: number,
+): NativeBody {
+  return {
+    type: "extrusion", name, color, origin, x: sketchX, y: sketchY, axis, depth,
+    loops: [rectLoop(0, 0, width, height)],
+  };
+}
+
+const battery = boxBody("电池", ELECTRONIC, [0, -16.2, 0], Y, X, Z, 16, 40, 26);
+const camera = boxBody("机头相机", ELECTRONIC, [34.4, 5, 0], X, Y, Z, 22, 18, 12);
+
 const motor: NativeBody = {
   type: "extrusion",
   name: "电机定子",
+  color: ELECTRONIC,
   origin: [0, 0, 0],
   x: X, y: Z, axis: Y,
   depth: 14,
@@ -125,6 +143,7 @@ const motor: NativeBody = {
 const prop: NativeBody = {
   type: "extrusion",
   name: "桨毂",
+  color: PROP_COLOR,
   origin: [0, 0, 0],
   x: X, y: Z, axis: Y,
   depth: 3,
@@ -145,7 +164,7 @@ const prop: NativeBody = {
 };
 
 type Catalog = Record<string, NativeBody[]>;
-const catalog: Catalog = { 机架: [frame], 电机: [motor], 螺旋桨: [prop] };
+const catalog: Catalog = { 机架: [frame, battery, camera], 电机: [motor], 螺旋桨: [prop] };
 
 type Instance = {
   id: string;
