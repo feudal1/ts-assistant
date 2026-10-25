@@ -8,12 +8,13 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import Module from "manifold-3d";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel";
 import type { EvaluatedBody, NativeBody, NativeOperation } from "../src/feudal3dNative";
 
-const OUT_DIR = "C:\\my_data\\feudal3d_projects";
-const PRINT_DIR = path.join(OUT_DIR, "简易机器人-打印");
+const OUT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../models/简易机器人");
+const PRINT_DIR = path.join(OUT_DIR, "打印");
 const PROJECT_PATH = path.join(OUT_DIR, "简易机器人.f3d.json");
 
 const ZUP = [0, 0, 1];

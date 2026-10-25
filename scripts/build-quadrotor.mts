@@ -1,8 +1,9 @@
 // X 型四旋翼 → Feudal3D 装配（.f3d.json）
 // 250 级简化：机架（中心板 + 四臂 + 电池 + 起落架）固定，电机与双叶桨各 4 个实例。
-// 零件局部坐标，Y 向上。用法：npx tsx scripts/build-quadrotor.mts <输出.f3d.json>
+// 零件局部坐标，Y 向上。默认写到 models/四旋翼/四旋翼.f3d.json，也可传入别的路径。
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import Module from "manifold-3d";
 import type { NativeBody, NativeOperation } from "../src/feudal3dNative.ts";
 import { evaluateNativeBody } from "../src/feudal3dSolidKernel.ts";
@@ -249,9 +250,11 @@ const snapshot = {
   parts,
 };
 
+const defaultOut = resolve(dirname(fileURLToPath(import.meta.url)), "../models/四旋翼/四旋翼.f3d.json");
 const outs = process.argv.slice(2);
-if (!outs.length) throw new Error("请给出输出 .f3d.json 路径");
-for (const out of outs) {
+const targets = outs.length ? outs : [defaultOut];
+for (const out of targets) {
+  snapshot.sourcePath = resolve(out);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(snapshot));
   console.log(`已写入 ${out}`);
