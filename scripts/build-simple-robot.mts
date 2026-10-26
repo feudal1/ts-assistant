@@ -240,6 +240,7 @@ const kernel = await Module();
 kernel.setup();
 
 // MG90S 外壳约 23×12 mm，安装耳孔距 27.8 mm。齿轴偏向外壳中心约 5.5 mm，坑位已把齿轴对准机器人中心。
+// 耳不在平顶：矩形身从底到耳面约 18 mm，耳以上是圆凸台+齿轴，不是一块平顶板。
 const servoX = -5.5;
 // 宽 X 加到 118，横着站立的 110 mm 面包板才进得了内腔。前后内腔仍是 44，板厚只有 12，竖板不往身后加深度。高度 110。背板厚 2 mm。
 const SHELL_W = 118;
@@ -434,7 +435,8 @@ const lid: NativeBody = bodyOf(
     cyl("servo-screw-b", "舵机螺丝孔", "cutCylinder", [servoX + 13.9, 0, -0.1], ZUP, 2.2, 3.4),
     cyl("servo-top-a", "舵机螺丝顶沉孔", "cutCylinder", [servoX - 13.9, 0, 3.2], [0, 0, -1], 4.6, 1.4),
     cyl("servo-top-b", "舵机螺丝顶沉孔", "cutCylinder", [servoX + 13.9, 0, 3.2], [0, 0, -1], 4.6, 1.4),
-    cyl("shaft-hole", "齿轴孔", "cutCylinder", [0, 0, -3.3], ZUP, 11, 7),
+    // 耳面以上圆凸台 Ø11.6×4，孔略放大让位。
+    cyl("shaft-hole", "齿轴孔", "cutCylinder", [0, 0, -3.3], ZUP, 12.5, 7.5),
     // 环槽从唇底贯穿到顶面，转头全程过线不断。
     sketch("cable-ring", "转头环槽", "cutSketch", [0, 0, -3.3], ZUP, 6.6, [1, 0, 0], [0, 1, 0], circleLoop(16.5), circleLoop(12)),
   ],
@@ -606,25 +608,30 @@ const plugR = 10.8;
 const plugLoop = circleLoop(plugR).map(([x, y]) => [+(x + plugR).toFixed(4), +(y + plugR).toFixed(4)]);
 const plug: NativeBody = bodyOf("顶塞", [-plugR, -plugR, 0], [plugLoop], 2, []);
 
-// MG90S 示意：齿轴对中心，外壳中心在 servoX。耳顶面贴颈盖底面 z=0，身在下方。
+// MG90S 示意：齿轴对中心，外壳中心在 servoX。耳顶面贴颈盖底面 z=0。
+// 矩形身底→耳面约 18 mm；耳以上只有圆凸台和齿轴，不是与耳齐平的平顶。
 const SERVO_BODY_L = 22.8;
 const SERVO_BODY_W = 12.2;
-const SERVO_BODY_H = 22.5;
+const SERVO_BOTTOM_TO_EAR = 18;
 const SERVO_EAR_L = 32.5;
 const SERVO_EAR_T = 2.5;
 const SERVO_HOLE_SPAN = 27.8;
+const SERVO_HUB_H = 4;
+const SERVO_SPLINE_H = 3.5;
+const servoBottomZ = -SERVO_BOTTOM_TO_EAR;
 const servo: NativeBody = {
   ...bodyOf(
     "MG90S",
-    [servoX - SERVO_BODY_L / 2, -SERVO_BODY_W / 2, -SERVO_EAR_T - SERVO_BODY_H],
+    [servoX - SERVO_BODY_L / 2, -SERVO_BODY_W / 2, servoBottomZ],
     [[[0, 0], [SERVO_BODY_L, 0], [SERVO_BODY_L, SERVO_BODY_W], [0, SERVO_BODY_W]]],
-    SERVO_BODY_H,
+    SERVO_BOTTOM_TO_EAR,
     [
       box("ears", "安装耳", "addBox", [servoX, 0, -SERVO_EAR_T], SERVO_EAR_L, SERVO_BODY_W, SERVO_EAR_T),
       cyl("ear-hole-a", "耳孔", "cutCylinder", [servoX - SERVO_HOLE_SPAN / 2, 0, -SERVO_EAR_T - 0.1], ZUP, 2.2, SERVO_EAR_T + 0.3),
       cyl("ear-hole-b", "耳孔", "cutCylinder", [servoX + SERVO_HOLE_SPAN / 2, 0, -SERVO_EAR_T - 0.1], ZUP, 2.2, SERVO_EAR_T + 0.3),
-      cyl("hub", "齿轴凸台", "addCylinder", [0, 0, -SERVO_EAR_T], ZUP, 11.6, SERVO_EAR_T + 3.2),
-      cyl("spline", "齿轴", "addCylinder", [0, 0, 3.2], ZUP, 4.8, 3.5),
+      // 耳面以上是圆凸台，不是平顶板。
+      cyl("hub", "齿轴凸台", "addCylinder", [0, 0, 0], ZUP, 11.6, SERVO_HUB_H),
+      cyl("spline", "齿轴", "addCylinder", [0, 0, SERVO_HUB_H], ZUP, 4.8, SERVO_SPLINE_H),
     ],
   ),
   color: "#1e3a5f",
@@ -783,7 +790,11 @@ for (const [x, y] of lidLockCenters) {
   check(`颈盖锁耳${x},${y}`, lidMesh, [x + (x > 0 ? 2.5 : -2.5), y + (y > 0 ? 2.5 : -2.5), 1.5], true);
 }
 check("舵机耳贴底面", servoMesh, [servoX, 0, -0.2], true);
-check("舵机齿轴对中", servoMesh, [0, 0, 4], true);
+check("舵机底到耳约18", servoMesh, [servoX, 0, servoBottomZ + 0.5], true);
+check("舵机耳下有身", servoMesh, [servoX, 0, -9], true);
+check("舵机耳上不是平顶", servoMesh, [servoX + SERVO_BODY_L / 2 - 1, SERVO_BODY_W / 2 - 1, 1.5], false);
+check("舵机齿轴凸台", servoMesh, [0, 0, 2], true);
+check("舵机齿轴对中", servoMesh, [0, 0, SERVO_HUB_H + 1], true);
 check("头环槽", headMesh, [0, 14.5, 2], false);
 check("头环槽侧面", headMesh, [14.5, 0, 2], false);
 check("头底不再是一条宽缝", headMesh, [22, 14, 2], true);
