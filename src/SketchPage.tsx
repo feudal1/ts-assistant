@@ -1360,7 +1360,7 @@ export default function SketchPage() {
 
   const currentLayer = activeLayer(doc);
   const canClear = maskEditing ? (currentLayer.mask?.length ?? 0) > 0 : currentLayer.strokes.length > 0;
-  const dirty = doc.updatedAt > (savedAt ?? loadedAtRef.current);
+  const dirty = savedAt === null || doc.updatedAt > savedAt;
 
   return (
     <div className="sketch-page" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
