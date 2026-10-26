@@ -3,9 +3,8 @@
  * 连接全是插头和杜邦线。侧壁不再开充电口，线从背板出去。
  * 躯干宽 X 为 110，颈盖插槽在宽度正中。前后保持原来的厚度，高度 Z 为 110。没有底座，底板不再开开发板定位槽和左侧插头让位。背后用 2 mm 背板，上下沿 M4 锁上（腔里不再竖螺丝柱/压板耳，110 宽面包板才能从后口推进去），左右各一个偏低的 13×8 圆角 Type-C 出线口，两孔靠近并落在宽度正中。
  * 一块 85×110×12 的面包板站在腔里，长边 110 沿左右横放，高 85，厚 12 沿前后，孔面朝后。板上没有安装孔。ESP32 插在孔面正中，竖着，板面 25×25、厚 3。四颗螺丝从背板外往里顶孔面，板被顶到前方挡条上。躯干加宽到 118 才放得下这块横板，前后深度和高度仍是原来的 44 和 110。
- * 头腔保留。摄像头和表情屏坐在腔里的安装座上，头背用 2 mm 背板和四颗 M2 锁上。颈盖和头底的过线是绕齿轴的环槽，环槽贯穿盖厚，头转动时线槽仍然对齐。
- * 颈盖四角锁耳用 M2 锁到机身顶面。转头环槽顶面整圈敞开，扁线能升进头里，转头不被径向墙挡住；槽底留 1.5 mm 把中心连住。正前方再开一条上下通的扁线口。舵机两耳锁在顶板上，耳贴顶盖底面。装配里放 MG90S 示意件。
- * 头底不再整圈割穿（否则舵盘岛浮空）。只在正前方开同一条扁线口，通进头腔，摄像头扁线从这里上去。
+ * 头腔保留。摄像头和表情屏坐在腔里的安装座上，头背用 2 mm 背板和四颗 M2 锁上。颈盖和头底不再开圆环形槽，按舵机矩形出口整块挖通，扁线从这里上去。
+ * 颈盖四角锁耳用 M2 锁到机身顶面。舵机两耳锁在出口两侧的顶板上，耳贴顶盖底面。装配里放 MG90S 示意件。
  * 装配里另有三束示意线（头束、电源束、舵机束），只用于看走线，不写进打印文件。
  * 运行：npx tsx scripts/build-simple-robot.mts
  */
@@ -244,6 +243,8 @@ kernel.setup();
 // 耳不在平顶：矩形身从底到耳面约 18 mm，吊在颈盖下面，面包板顶要让开这段。
 const servoX = -5.5;
 const SERVO_BOTTOM_TO_EAR = 18;
+const SERVO_EXIT_W = 22.8;
+const SERVO_EXIT_H = 24;
 // 宽 X 加到 118，横着站立的 110 mm 面包板才进得了内腔。前后内腔仍是 44，板厚只有 12，竖板不往身后加深度。高度 110。背板厚 2 mm。
 const SHELL_W = 118;
 const SHELL_X0 = -SHELL_W / 2;
@@ -421,7 +422,7 @@ const lidLockCenters: [number, number][] = [
   [-34, -22],
   [34, -22],
 ];
-// 左耳在环槽外圈，右耳在环槽内圈。两耳都锁在顶板上，中间不搭径向桥，否则环槽被掐断。
+// 两耳锁在矩形出口两侧，出口本身按舵机身挖通，不再做圆槽。
 const servoScrewL: [number, number] = [servoX - 13.9, 0];
 const servoScrewR: [number, number] = [servoX + 13.9, 0];
 const lid: NativeBody = bodyOf(
@@ -435,12 +436,8 @@ const lid: NativeBody = bodyOf(
     ...lidLockCenters.map(([x, y], i) => box(`lock-tab-${i}`, `颈盖锁耳${i + 1}`, "addBox", [x, y, 0], 8, 8, 3)),
     ...lidLockCenters.map(([x, y], i) => cyl(`lock-clear-${i}`, `颈盖锁过孔${i + 1}`, "cutCylinder", [x, y, -0.2], ZUP, 2.4, 3.6)),
     ...lidLockCenters.map(([x, y], i) => cyl(`lock-cs-${i}`, `颈盖锁沉孔${i + 1}`, "cutCylinder", [x, y, 3.2], [0, 0, -1], 4.6, 1.4)),
-    // 环槽顶面敞开到盖顶，底留到 z=-1.5，中心靠这圈底连着外圈。整圈没有径向墙。
-    sketch("cable-ring", "转头环槽", "cutSketch", [0, 0, -1.5], ZUP, 4.8, [1, 0, 0], [0, 1, 0], circleLoop(16.5), circleLoop(12)),
-    // 正前方扁线口：把槽底也打穿，摄像头排线从机身腔里穿上来。
-    box("ribbon-gate", "扁线口", "cutBox", [0, 14.2, -3.3], 22, 6.5, 6.8),
-    // 耳面以上圆凸台 Ø11.6，只在中心开让位，不碰到环槽。
-    cyl("shaft-hole", "齿轴孔", "cutCylinder", [0, 0, -0.2], ZUP, 12.5, 3.5),
+    // 舵机出口是矩形，整块挖通，凸台和扁线都从这里过。
+    box("servo-exit", "舵机出口", "cutBox", [servoX, 0, -3.3], SERVO_EXIT_W, SERVO_EXIT_H, 6.8),
     // 耳槽顶面切到 z=0，与顶盖底面同面，舵机耳贴平。
     box("ear-pocket", "舵机耳槽", "cutBox", [servoX, 0, -3.2], 34.4, 14.2, 3.2),
     cyl("servo-screw-a", "舵机螺丝孔", "cutCylinder", [servoScrewL[0], servoScrewL[1], -0.1], ZUP, 2.2, 3.4),
@@ -478,19 +475,15 @@ const head: NativeBody = bodyOf(
   [[[0, 0], [64, 0], [64, 48], [0, 48]]],
   52,
   [
-    // 头腔保留。背后开口用头背板盖上。底面不整圈割穿，舵盘岛和外壳连在一起。
+    // 头腔保留。背后开口用头背板盖上。底面按同一个矩形出口挖通，不再开环槽。
     box("hollow", "头腔", "cutBox", [0, -0.5, 3.2], 58, 41, 45.8),
     box("back-open", "头背开口", "cutBox", [0, -22.4, 6], 44, 3.6, 43),
     ...seatRibs("cam", "摄像头座", 39, 26.6, 18, 12.5, 20.8),
     ...seatRibs("scr", "表情屏座", 16, 40.6, 16.6, 16.5, 20.8),
-    // 只在正前方打穿，和颈盖扁线口对齐，排线从这里进头腔。其余底面留着，避免浮空岛。
-    box("ribbon-gate", "扁线口", "cutBox", [0, 14.2, -0.3], 22, 6.5, 8),
+    box("servo-exit", "舵机出口", "cutBox", [servoX, 0, -0.3], SERVO_EXIT_W, SERVO_EXIT_H, 8),
     ...headBosses.map((b) => cyl(`boss-${b.name}`, `头背板底孔${b.name}`, "cutCylinder", [b.x, -24.2, b.z], YPLUS, 1.6, 6)),
     cyl("horn", "舵盘坑", "cutCylinder", [0, 0, -0.3], ZUP, 21, 2.6),
-    cyl("spline", "齿轴让位", "cutCylinder", [0, 0, -0.3], ZUP, 8, 5),
     cyl("horn-screw-a", "舵盘锁紧孔", "cutCylinder", [8, 0, 4.2], [0, 0, -1], 2.2, 5),
-    cyl("horn-screw-b", "舵盘锁紧孔", "cutCylinder", [-8, 0, 4.2], [0, 0, -1], 2.2, 5),
-    cyl("horn-screw-d", "舵盘锁紧孔", "cutCylinder", [0, -8, 4.2], [0, 0, -1], 2.2, 5),
     cyl("driver-seat", "螺丝刀口沉台", "cutCylinder", [0, 0, 52.2], [0, 0, -1], 22, 2.2),
     cyl("driver-hole", "螺丝刀口", "cutCylinder", [0, 0, 50.2], [0, 0, -1], 20, 2.2),
     cyl("cam-bezel", "摄像头镜圈", "cutCylinder", [0, 24.3, 39], YMINUS, 18, 1.4),
@@ -585,14 +578,14 @@ function wireBody(name: string, color: string, diameter: number, points: Pt[]): 
   };
 }
 
-// 线从站着的面包板前方绕上去，再穿进绕齿轴的环槽。头腔里避开摄像头和屏的压块。
+// 线从站着的面包板前方绕上去，穿过矩形舵机出口进头腔。避开摄像头和屏的压块。
 const headLoomPoints: Pt[] = [
-  [0, 10, 40],
-  [0, 12, 70],
-  [0, 14, 100],
-  [0, 14.5, BODY_TOP_Z - 4],
-  [0, 14.5, LID_Z],
-  [0, 14.5, HEAD_Z + 2],
+  [0, 9, 40],
+  [0, 9, 70],
+  [0, 9, 100],
+  [0, 9, BODY_TOP_Z - 4],
+  [0, 9, LID_Z + 1],
+  [0, 9, HEAD_Z + 4],
   [18, -8, HEAD_Z + 20],
   [18, -8, HEAD_Z + 40],
 ];
@@ -782,25 +775,16 @@ check("颈盖螺丝孔右", lidMesh, [servoScrewR[0], 0, 1], false);
 check("颈盖螺丝打穿", lidMesh, [servoScrewL[0], 0, 2.9], false);
 check("舵机左耳落在实板", lidMesh, [servoScrewL[0], 5, 1.5], true);
 check("舵机右耳落在顶板", lidMesh, [servoScrewR[0], 5, 2.2], true);
-check("齿轴孔", lidMesh, [0, 0, 1], false);
-check("中心连在顶板上", lidMesh, [0, 9, 2.2], true);
-check("舵机安装面留耳槽", lidMesh, [servoX, 0, -1.5], false);
+check("舵机出口挖通", lidMesh, [servoX, 0, 1], false);
+check("舵机出口底也通", lidMesh, [servoX, 0, -2], false);
+check("出口外不再开环槽", lidMesh, [0, 14.5, 1.5], true);
+check("舵机安装面留耳槽", lidMesh, [servoX, 4, -2.4], false);
 check("舵盘锁紧孔", headMesh, [8, 0, 2.7], false);
 check("螺丝刀口", headMesh, [0, 0, 51], false);
 check("头背开口", headMesh, [0, -22, 26], false);
 check("头背边框", headMesh, [29, -22, 26], true);
 check("头腔还在", headMesh, [0, 0, 26], false);
 const lidAt = (p: number[]) => solidAt(lidMesh, [p[0], p[1], p[2] - LID_Z]);
-// 环槽顶面整圈敞开，底圈还连着。正前方扁线口上下都通。耳槽挖掉的那一段底不拿来当连接。
-for (let deg = 0; deg < 360; deg += 45) {
-  const a = (deg * Math.PI) / 180;
-  const x = +(14.5 * Math.cos(a)).toFixed(3);
-  const y = +(14.5 * Math.sin(a)).toFixed(3);
-  check(`环槽${deg}°顶上通`, lidMesh, [x, y, 1.5], false);
-  const inEarPocket = Math.abs(x - servoX) < 17 && Math.abs(y) < 7;
-  if (deg === 90) check(`环槽${deg}°扁线口打穿`, lidMesh, [x, y, -2.2], false);
-  else if (!inEarPocket) check(`环槽${deg}°底还连着`, lidMesh, [x, y, -2.2], true);
-}
 for (const [x, y] of lidLockCenters) {
   check(`颈盖锁过孔${x},${y}`, lidMesh, [x, y, 1], false);
   check(`机身锁底孔${x},${y}`, torsoMesh, [x, y, BODY_TOP_Z - 2], false);
@@ -812,10 +796,10 @@ check("舵机耳下有身", servoMesh, [servoX, 0, -9], true);
 check("舵机耳上不是平顶", servoMesh, [servoX + SERVO_BODY_L / 2 - 1, SERVO_BODY_W / 2 - 1, 1.5], false);
 check("舵机齿轴凸台", servoMesh, [0, 0, 2], true);
 check("舵机齿轴对中", servoMesh, [0, 0, SERVO_HUB_H + 1], true);
-check("头扁线口", headMesh, [0, 14.5, 2], false);
-check("头扁线口通到腔", headMesh, [0, 14.5, 5], false);
+check("头舵机出口", headMesh, [servoX, 0, 2], false);
+check("头舵机出口通腔", headMesh, [servoX, 4, 5], false);
+check("头底不再开环槽", headMesh, [0, 14.5, 2], true);
 check("头底侧面还连着", headMesh, [14.5, 0, 1.5], true);
-check("头舵盘岛没浮空", headMesh, [11, 0, 1.5], true);
 check("头底不再是一条宽缝", headMesh, [22, 14, 2], true);
 check("摄像头座", headMesh, [-14.3, 18, 39], true);
 check("摄像头座是空的", headMesh, [0, 16, 39], false);
@@ -827,7 +811,7 @@ for (const b of headBosses) {
   check(`头背板过孔${b.name}`, headPlateMesh, [b.x, -25, b.z], false);
   check(`头背板底孔${b.name}`, headMesh, [b.x, -23, b.z], false);
 }
-// 插唇取样避开贯穿环槽（r=12..16.5）和锁耳/舵机耳槽。
+// 插唇取样避开舵机出口和锁耳。
 for (const p of [[20, 10, BODY_TOP_Z - 2], [0, -19, BODY_TOP_Z - 2], [-20, -15, BODY_TOP_Z - 2.8], [28, 0, BODY_TOP_Z - 1.5]] as number[][]) {
   if (solidAt(torsoMesh, p) && lidAt(p)) throw new Error(`机身和颈盖干涉 ${p.join(",")}`);
   if (!lidAt(p)) throw new Error(`颈盖插唇缺失 ${p.join(",")}`);
