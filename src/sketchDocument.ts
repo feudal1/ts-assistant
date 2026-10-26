@@ -39,11 +39,21 @@ export type SketchDoc = {
 
 export type SketchSnapKind = "temp" | "minute" | "saved";
 
+export type SketchRefRecord = {
+  id: string;
+  name: string;
+  createdAt: number;
+  /** 图片本体在 images 表里的键；没有文件时只留 url */
+  imageKey: string | null;
+  url?: string;
+};
+
 export type SketchSnap = {
   id: string;
   kind: SketchSnapKind;
   at: number;
   doc: SketchDoc;
+  refs?: SketchRefRecord[];
 };
 
 const DOC_KEY = "sketch-page-doc-v1";
@@ -287,12 +297,30 @@ export async function saveSketchSnap(snap: SketchSnap): Promise<boolean> {
   return saved !== undefined;
 }
 
+function parseRefRecords(raw: unknown): SketchRefRecord[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const records: SketchRefRecord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Partial<SketchRefRecord>;
+    if (typeof row.id !== "string" || !row.id) continue;
+    records.push({
+      id: row.id,
+      name: typeof row.name === "string" && row.name.trim() ? row.name : "参考图",
+      createdAt: typeof row.createdAt === "number" ? row.createdAt : 0,
+      imageKey: typeof row.imageKey === "string" && row.imageKey ? row.imageKey : null,
+      url: typeof row.url === "string" ? row.url : undefined,
+    });
+  }
+  return records;
+}
+
 export async function loadSketchSnap(id: string): Promise<SketchSnap | null> {
   const row = await withStore<SketchSnap | undefined>(SNAP_STORE, "readonly", (store) => store.get(id));
   if (!row || (row.kind !== "temp" && row.kind !== "minute" && row.kind !== "saved") || typeof row.at !== "number") return null;
   const doc = parseDoc(row.doc);
   if (!doc) return null;
-  return { id: row.id, kind: row.kind, at: row.at, doc };
+  return { id: row.id, kind: row.kind, at: row.at, doc, refs: parseRefRecords(row.refs) };
 }
 
 export async function listSketchSnaps(): Promise<SketchSnap[]> {
@@ -302,7 +330,7 @@ export async function listSketchSnaps(): Promise<SketchSnap[]> {
   for (const row of all) {
     const doc = parseDoc(row?.doc);
     if (!doc || (row.kind !== "temp" && row.kind !== "minute" && row.kind !== "saved")) continue;
-    snaps.push({ id: row.id, kind: row.kind, at: row.at, doc });
+    snaps.push({ id: row.id, kind: row.kind, at: row.at, doc, refs: parseRefRecords(row.refs) });
   }
   snaps.sort((a, b) => b.at - a.at);
   return snaps;
@@ -329,6 +357,7 @@ export async function pruneSketchHistory(extraImageKeys: string[]): Promise<void
   for (const snap of snaps) {
     if (dropped.has(snap.id)) continue;
     if (snap.doc.baseImageKey) keepImages.add(snap.doc.baseImageKey);
+    for (const ref of snap.refs ?? []) if (ref.imageKey) keepImages.add(ref.imageKey);
   }
   for (const key of await listImageKeys()) {
     if (!keepImages.has(key)) await withStore(IMAGE_STORE, "readwrite", (store) => store.delete(key));

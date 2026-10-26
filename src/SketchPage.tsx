@@ -25,6 +25,7 @@ import {
   type Point,
   type SketchDoc,
   type SketchLayer,
+  type SketchRefRecord,
   type SketchSnap,
   type Stroke,
 } from "./sketchDocument";
@@ -92,14 +93,6 @@ function cloneStrokes(strokes: Stroke[]): Stroke[] {
   }));
 }
 
-function pointInRect(point: Point, rect: { x: number; y: number; w: number; h: number }): boolean {
-  const x0 = Math.min(rect.x, rect.x + rect.w);
-  const x1 = Math.max(rect.x, rect.x + rect.w);
-  const y0 = Math.min(rect.y, rect.y + rect.h);
-  const y1 = Math.max(rect.y, rect.y + rect.h);
-  return point.x >= x0 && point.x <= x1 && point.y >= y0 && point.y <= y1;
-}
-
 function distToSegment(px: number, py: number, a: Point, b: Point): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -118,8 +111,25 @@ function strokeHitsPoint(stroke: Stroke, x: number, y: number, pad: number): boo
   return false;
 }
 
-function strokeHitsRect(stroke: Stroke, rect: { x: number; y: number; w: number; h: number }): boolean {
-  return stroke.points.some((point) => pointInRect(point, rect));
+function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
+  const cross = (p: Point, q: Point, r: Point) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const ab = cross(a, b, c);
+  const cd = cross(c, d, a);
+  if (ab === 0 && cd === 0) return false;
+  return ab * cross(a, b, d) <= 0 && cd * cross(c, d, b) <= 0;
+}
+
+/** 笔画有点落在手绘圈里，或线段穿过圈边，就算选中。 */
+function strokeHitsLasso(stroke: Stroke, poly: Point[]): boolean {
+  if (poly.length < 3) return false;
+  if (stroke.points.some((point) => pointInFrame(point, poly))) return true;
+  const edges = poly.map((point, index) => [point, poly[(index + 1) % poly.length]] as const);
+  for (let i = 1; i < stroke.points.length; i += 1) {
+    const a = stroke.points[i - 1];
+    const b = stroke.points[i];
+    if (edges.some(([c, d]) => segmentsIntersect(a, b, c, d))) return true;
+  }
+  return false;
 }
 
 function circleCrossings(a: Point, b: Point, center: Point, radius: number): number[] {
@@ -467,7 +477,7 @@ export default function SketchPage() {
   const draftKindRef = useRef<"stroke" | "mask">("stroke");
   const maskEditingRef = useRef(false);
   const eraserRef = useRef<Point | null>(null);
-  const marqueeRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const marqueeRef = useRef<Point[] | null>(null);
   const copyDragRef = useRef<{
     x: number;
     y: number;
@@ -501,6 +511,7 @@ export default function SketchPage() {
   // ---- 右侧参考图（只显示，不画进画布） ----
   const [refs, setRefs] = useState<SketchRef[]>([]);
   const refsRef = useRef<SketchRef[]>([]);
+  const refRecordsRef = useRef<StoredSketchRef[]>([]);
   const [activeRefId, setActiveRefId] = useState<string | null>(null);
   const [refOpen, setRefOpen] = useState(() => {
     try {
@@ -708,14 +719,18 @@ export default function SketchPage() {
       ctx.restore();
     }
     const marquee = marqueeRef.current;
-    if (marquee) {
+    if (marquee && marquee.length > 0) {
       ctx.save();
       ctx.strokeStyle = "#1664ff";
       ctx.fillStyle = "rgba(22, 100, 255, 0.08)";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 3]);
-      ctx.fillRect(marquee.x, marquee.y, marquee.w, marquee.h);
-      ctx.strokeRect(marquee.x, marquee.y, marquee.w, marquee.h);
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(marquee[0].x, marquee[0].y);
+      for (const point of marquee.slice(1)) ctx.lineTo(point.x, point.y);
+      if (marquee.length > 2) ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
     const eraser = eraserRef.current;
@@ -792,6 +807,19 @@ export default function SketchPage() {
     };
   }, [doc.baseImageKey, redraw]);
 
+  const snapshotRefRecords = async (): Promise<SketchRefRecord[]> => {
+    const records: SketchRefRecord[] = [];
+    for (const row of refRecordsRef.current) {
+      let imageKey: string | null = null;
+      if (row.blob) {
+        imageKey = `ref:${row.id}`;
+        await putSketchImage(imageKey, row.blob);
+      }
+      records.push({ id: row.id, name: row.name, createdAt: row.createdAt, imageKey, url: row.url });
+    }
+    return records;
+  };
+
   const [backupReady, setBackupReady] = useState(false);
   const backupReadyRef = useRef(false);
 
@@ -831,28 +859,34 @@ export default function SketchPage() {
     const timer = window.setTimeout(() => {
       const current = docRef.current;
       void enqueueSketchPersist(async () => {
-        const ok = await saveSketchSnap({ id: "temp", kind: "temp", at: Date.now(), doc: current });
+        const refs = await snapshotRefRecords();
+        const ok = await saveSketchSnap({ id: "temp", kind: "temp", at: Date.now(), doc: current, refs });
         if (ok) setTempAt(Date.now());
       });
     }, BACKUP_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [doc, backupReady]);
+  }, [doc, refs, backupReady]);
 
   useEffect(() => {
-    minuteSigRef.current = docSignature(docRef.current);
+    const paintSig = () => `${docSignature(docRef.current)}\n${refRecordsRef.current.map((row) => row.id).join(",")}`;
+    minuteSigRef.current = paintSig();
     const writeTemp = () => {
       if (!backupReadyRef.current) return;
       const current = docRef.current;
-      void enqueueSketchPersist(() => saveSketchSnap({ id: "temp", kind: "temp", at: Date.now(), doc: current }));
+      void enqueueSketchPersist(async () => {
+        const refs = await snapshotRefRecords();
+        await saveSketchSnap({ id: "temp", kind: "temp", at: Date.now(), doc: current, refs });
+      });
     };
     const timer = window.setInterval(() => {
       const current = docRef.current;
-      const sig = docSignature(current);
+      const sig = paintSig();
       if (sig === minuteSigRef.current) return;
       minuteSigRef.current = sig;
       const at = Date.now();
       void enqueueSketchPersist(async () => {
-        const ok = await saveSketchSnap({ id: `m-${at}`, kind: "minute", at, doc: current });
+        const refs = await snapshotRefRecords();
+        const ok = await saveSketchSnap({ id: `m-${at}`, kind: "minute", at, doc: current, refs });
         if (!ok) return;
         await pruneSketchHistory(current.baseImageKey ? [current.baseImageKey] : []);
         setMinuteAt(at);
@@ -917,7 +951,7 @@ export default function SketchPage() {
     const ids = new Set(selectedRef.current);
     const picked = readActive().strokes.filter((stroke) => ids.has(stroke.id));
     if (picked.length === 0) {
-      setStatus("先用复制工具框选笔画");
+      setStatus("先用复制工具圈选笔画");
       return;
     }
     clipboardRef.current = cloneStrokes(picked);
@@ -948,8 +982,23 @@ export default function SketchPage() {
   const addRefs = useCallback(
     (items: Array<{ name: string; blob?: Blob; url?: string }>) => {
       if (items.length === 0) return;
+      void (async () => {
+      const resolved = await Promise.all(
+        items.map(async (item) => {
+          if (item.blob || !item.url) return item;
+          try {
+            const response = await fetch(item.url);
+            if (!response.ok) return item;
+            const blob = await response.blob();
+            if (!blob.type.startsWith("image/")) return item;
+            return { ...item, blob };
+          } catch {
+            return item;
+          }
+        }),
+      );
       const now = Date.now();
-      const rows: StoredSketchRef[] = items.map((item, index) => ({
+      const rows: StoredSketchRef[] = resolved.map((item, index) => ({
         id: makeRefId(),
         name: item.name || "参考图",
         createdAt: now + index,
@@ -963,11 +1012,17 @@ export default function SketchPage() {
         revokeRef(ref);
         void deleteSketchRef(ref.id);
       }
-      updateRefs(all.slice(-MAX_REFS));
+      const kept = all.slice(-MAX_REFS);
+      refRecordsRef.current = [
+        ...refRecordsRef.current.filter((row) => kept.some((ref) => ref.id === row.id)),
+        ...rows.filter((row) => kept.some((ref) => ref.id === row.id)),
+      ];
+      updateRefs(kept);
       setActiveRefId(added[added.length - 1].id);
       setRefOpen(true);
       for (const row of rows) void saveSketchRef(row);
-      setStatus(added.length > 1 ? `已添加 ${added.length} 张参考图（在右侧，不会画进画布）` : "已添加参考图（在右侧，不会画进画布）");
+      setStatus(added.length > 1 ? `已添加 ${added.length} 张参考图，会随备份保存` : "已添加参考图，会随备份保存");
+      })();
     },
     [updateRefs],
   );
@@ -980,6 +1035,7 @@ export default function SketchPage() {
       const next = refsRef.current.filter((ref) => ref.id !== id);
       revokeRef(target);
       void deleteSketchRef(id);
+      refRecordsRef.current = refRecordsRef.current.filter((row) => row.id !== id);
       updateRefs(next);
       setActiveRefId(next[Math.min(index, next.length - 1)]?.id ?? null);
       setStatus(next.length > 0 ? "已删除这张参考图" : "参考图已全部删除");
@@ -990,24 +1046,53 @@ export default function SketchPage() {
   const clearRefs = useCallback(() => {
     for (const ref of refsRef.current) revokeRef(ref);
     void clearSketchRefs();
+    refRecordsRef.current = [];
     updateRefs([]);
     setActiveRefId(null);
     setStatus("参考图已全部删除");
   }, [updateRefs]);
 
+  const applyRefRecords = useCallback(
+    async (records: SketchRefRecord[]) => {
+      const rows: StoredSketchRef[] = [];
+      for (const record of records) {
+        const blob = record.imageKey ? (await getSketchImage(record.imageKey)) ?? undefined : undefined;
+        if (!blob && !record.url) continue;
+        rows.push({ id: record.id, name: record.name, createdAt: record.createdAt, blob: blob ?? undefined, url: record.url });
+      }
+      for (const ref of refsRef.current) revokeRef(ref);
+      await clearSketchRefs();
+      for (const row of rows) await saveSketchRef(row);
+      refRecordsRef.current = rows;
+      const shown = rows.map(toSketchRef);
+      updateRefs(shown);
+      setActiveRefId(shown[shown.length - 1]?.id ?? null);
+      if (shown.length > 0) setRefOpen(true);
+    },
+    [updateRefs],
+  );
+
   useEffect(() => {
     let cancelled = false;
-    void loadSketchRefs().then((rows) => {
-      if (cancelled || rows.length === 0) return;
+    void (async () => {
+      let rows = await loadSketchRefs();
+      if (cancelled) return;
+      if (rows.length === 0) {
+        const temp = await loadSketchSnap("temp");
+        if (cancelled || !temp?.refs?.length) return;
+        await applyRefRecords(temp.refs);
+        return;
+      }
+      refRecordsRef.current = rows;
       const loaded = rows.map(toSketchRef);
       const known = new Set(refsRef.current.map((ref) => ref.id));
       updateRefs([...loaded.filter((ref) => !known.has(ref.id)), ...refsRef.current]);
       setActiveRefId((current) => current ?? loaded[loaded.length - 1].id);
-    });
+    })();
     return () => {
       cancelled = true;
     };
-  }, [updateRefs]);
+  }, [applyRefRecords, updateRefs]);
 
   useEffect(
     () => () => {
@@ -1245,7 +1330,7 @@ export default function SketchPage() {
     }
     selectIds([]);
     selectGestureRef.current = null;
-    marqueeRef.current = { x: point.x, y: point.y, w: 0, h: 0 };
+    marqueeRef.current = [point];
   };
 
   const updateSelectGesture = (point: Point) => {
@@ -1348,7 +1433,7 @@ export default function SketchPage() {
       } else {
         selectIds([]);
         copyDragRef.current = null;
-        marqueeRef.current = { x: point.x, y: point.y, w: 0, h: 0 };
+        marqueeRef.current = [point];
       }
     }
     setTick((n) => n + 1);
@@ -1381,8 +1466,9 @@ export default function SketchPage() {
       copyDragRef.current.dx = point.x - copyDragRef.current.x;
       copyDragRef.current.dy = point.y - copyDragRef.current.y;
     } else if (marqueeRef.current) {
-      marqueeRef.current.w = point.x - marqueeRef.current.x;
-      marqueeRef.current.h = point.y - marqueeRef.current.y;
+      const path = marqueeRef.current;
+      const last = path[path.length - 1];
+      if (!last || Math.hypot(point.x - last.x, point.y - last.y) >= 2) path.push(point);
     }
     redraw();
   };
@@ -1436,17 +1522,17 @@ export default function SketchPage() {
         setStatus(`已复制 ${copies.length} 笔`);
       }
     } else if (marqueeRef.current) {
-      const rect = marqueeRef.current;
+      const path = marqueeRef.current;
       marqueeRef.current = null;
-      if (Math.abs(rect.w) > 4 || Math.abs(rect.h) > 4) {
-        const ids = readActive().strokes.filter((stroke) => strokeHitsRect(stroke, rect)).map((stroke) => stroke.id);
+      if (path.length >= 3) {
+        const ids = readActive().strokes.filter((stroke) => strokeHitsLasso(stroke, path)).map((stroke) => stroke.id);
         selectIds(ids);
         setStatus(
           ids.length > 0
             ? toolRef.current === "select"
-              ? `已选 ${ids.length} 笔，拖动移动，方块缩放，圆点旋转`
-              : `已选 ${ids.length} 笔，拖动即可复制`
-            : "框内没有笔画",
+              ? `已圈选 ${ids.length} 笔，拖动移动，方块缩放，圆点旋转`
+              : `已圈选 ${ids.length} 笔，拖动即可复制`
+            : "圈里没有笔画",
         );
       }
     }
@@ -1474,8 +1560,8 @@ export default function SketchPage() {
       : tool === "erase"
         ? "按住擦除当前图层经过的笔画"
         : tool === "select"
-          ? "点选或框选；拖动移动，四边方块缩放，上方圆点旋转"
-          : "拖动画布上的线即可复制；空白处拖出框可选多笔";
+          ? "按住画出选区；拖动移动，方块缩放，上方圆点旋转"
+          : "按住画出选区，再拖动选中的线即可复制";
 
   const selectTool = (id: Tool) => {
     toolRef.current = id;
@@ -1653,7 +1739,10 @@ export default function SketchPage() {
     const next = { ...docRef.current, updatedAt: at };
     docRef.current = next;
     setDoc(next);
-    void enqueueSketchPersist(() => saveSketchSnap({ id: "saved", kind: "saved", at, doc: next })).then((ok) => {
+    void enqueueSketchPersist(async () => {
+      const refs = await snapshotRefRecords();
+      return saveSketchSnap({ id: "saved", kind: "saved", at, doc: next, refs });
+    }).then((ok) => {
       if (!ok) {
         setStatus("保存失败，临时备份仍会继续写");
         return;
@@ -1675,6 +1764,7 @@ export default function SketchPage() {
     commitDoc(snap.doc, true);
     selectIds([]);
     setRecordsOpen(false);
+    if (snap.refs) void applyRefRecords(snap.refs);
     const label = snap.kind === "temp" ? "临时备份" : snap.kind === "saved" ? "手动保存" : "每分钟记录";
     setStatus(`已恢复${label} ${formatBackupTime(snap.at)}`);
   };
