@@ -241,8 +241,9 @@ const kernel = await Module();
 kernel.setup();
 
 // MG90S 外壳约 23×12 mm，安装耳孔距 27.8 mm。齿轴偏向外壳中心约 5.5 mm，坑位已把齿轴对准机器人中心。
-// 耳不在平顶：矩形身从底到耳面约 18 mm，耳以上是圆凸台+齿轴，不是一块平顶板。
+// 耳不在平顶：矩形身从底到耳面约 18 mm，吊在颈盖下面，面包板顶要让开这段。
 const servoX = -5.5;
+const SERVO_BOTTOM_TO_EAR = 18;
 // 宽 X 加到 118，横着站立的 110 mm 面包板才进得了内腔。前后内腔仍是 44，板厚只有 12，竖板不往身后加深度。高度 110。背板厚 2 mm。
 const SHELL_W = 118;
 const SHELL_X0 = -SHELL_W / 2;
@@ -289,7 +290,8 @@ const BB_W = 110;
 const BB_H = 85;
 const BB_T = 12;
 const BB_X0 = -BB_W / 2;
-const BB_Z0 = 10;
+// 舵机身底在颈盖下 18 mm。板顶再低 3 mm，避免和舵机身相撞。
+const BB_Z0 = LID_Z - SERVO_BOTTOM_TO_EAR - 3 - BB_H;
 const BB_FRONT = STOP_Y - STOP_D / 2 - 0.1;
 const BB_BACK = BB_FRONT - BB_T;
 const ESP_W = 25;
@@ -619,7 +621,6 @@ const plug: NativeBody = bodyOf("顶塞", [-plugR, -plugR, 0], [plugLoop], 2, []
 // 矩形身底→耳面约 18 mm；耳以上只有圆凸台和齿轴，不是与耳齐平的平顶。
 const SERVO_BODY_L = 22.8;
 const SERVO_BODY_W = 12.2;
-const SERVO_BOTTOM_TO_EAR = 18;
 const SERVO_EAR_L = 32.5;
 const SERVO_EAR_T = 2.5;
 const SERVO_HOLE_SPAN = 27.8;
@@ -857,7 +858,7 @@ check("面包板是站着的", breadboardMesh, [0, bbMidY, BB_Z0 + BB_H - 2], tr
 check("ESP32竖在板中", espMesh, [0, BB_BACK - 1, ESP_Z0 + ESP_H / 2], true);
 check("ESP32没有躺平", espMesh, [0, BB_BACK - 1, ESP_Z0 + ESP_H - 1], true);
 check("ESP32插在孔面", breadboardMesh, [0, BB_BACK + 0.1, bbMidZ], true);
-check("托台", torsoMesh, [0, -6, 6], true);
+check("托台", torsoMesh, [0, (BB_BACK + BB_FRONT) / 2, 3.3], true);
 for (const c of clampCenters) {
   check(`前挡${c.name}`, torsoMesh, [c.x + (c.x > 0 ? 8 : -8), STOP_Y, c.z], true);
   check(`螺丝头在板外${c.name}`, screwMesh, [c.x, SCREW_HEAD_Y + 0.6, c.z], true);
@@ -869,6 +870,15 @@ if (Math.abs(SCREW_TIP_Y - SCREW_HEAD_Y - SCREW_TOTAL) > 0.01) throw new Error("
 if (BB_W !== 110 || BB_H !== 85 || BB_T !== 12) throw new Error("面包板尺寸不是 110×85×12");
 if (ESP_H !== 25 || ESP_W !== 25) throw new Error("ESP32 竖板不是 25 mm");
 if (BB_Z0 + BB_H >= CAVITY_TOP_Z) throw new Error("站着的面包板顶到腔顶");
+if (BB_Z0 < FLOOR_Z) throw new Error("面包板扎进底板");
+if (BB_Z0 + BB_H > LID_Z - SERVO_BOTTOM_TO_EAR - 1) throw new Error("面包板顶进舵机");
+for (const p of [
+  [servoX, -4, LID_Z - SERVO_BOTTOM_TO_EAR + 1],
+  [servoX, 0, LID_Z - 9],
+  [0, -4, LID_Z - 9],
+] as number[][]) {
+  if (solidAt(breadboardMesh, p)) throw new Error(`舵机和面包板干涉 ${p.join(",")}`);
+}
 if (BB_BACK < BACK_INNER_Y) throw new Error("面包板穿出后口");
 if (!(SCREW_SHANK > 0.5)) throw new Error("夹紧螺杆太短");
 const loomPoints: [string, Pt[]][] = [
