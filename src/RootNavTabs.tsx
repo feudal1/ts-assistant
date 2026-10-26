@@ -13,6 +13,7 @@ import {
 import type { useRootTabDragPopout } from "./useRootTabDragPopout";
 import { useClickVsDrag } from "./useClickVsDrag";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
+import { openDshWeb } from "./dshWeb";
 
 const GROUP_LAST_STORAGE_KEY = "root-nav-group-last";
 /** 真机触摸：窄屏，或无 hover 的触摸设备（含横屏手机，宽度可能 >767）。 */
@@ -143,6 +144,8 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
   const compact = useCompactNav();
   const chili3dProjectPath = useChili3dProjectPath();
   const [openGroupId, setOpenGroupId] = useState<string | null>(null);
+  const [dshBusy, setDshBusy] = useState(false);
+  const [dshError, setDshError] = useState("");
   const [closeArmed, setCloseArmed] = useState(false);
   const [fades, setFades] = useState<TabsFadeState>({ left: false, right: false });
   const navRef = useRef<HTMLDivElement | null>(null);
@@ -211,6 +214,22 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
   const toggleGroup = useCallback((id: string) => {
     setOpenGroupId((prev) => (prev === id ? null : id));
   }, []);
+
+  const openDshFromMenu = useCallback(async () => {
+    if (dshBusy) return;
+    setDshBusy(true);
+    setDshError("");
+    try {
+      const result = await openDshWeb();
+      if (!result.ok) {
+        setDshError(result.message);
+        return;
+      }
+      setOpenGroupId(null);
+    } finally {
+      setDshBusy(false);
+    }
+  }, [dshBusy]);
 
   useEffect(() => {
     const group = findRootNavGroup(tab);
@@ -333,8 +352,12 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
             {(() => {
               const sections = openGroup.sections?.length
                 ? openGroup.sections
-                    .map((sec) => ({ label: sec.label, tabs: visibleSectionTabs(sec.tabs) }))
-                    .filter((sec) => sec.tabs.length > 0)
+                    .map((sec) => ({
+                      label: sec.label,
+                      tabs: visibleSectionTabs(sec.tabs),
+                      links: sec.links ?? [],
+                    }))
+                    .filter((sec) => sec.tabs.length > 0 || sec.links.length > 0)
                 : null;
               const renderMenuItem = (id: RootTab) => {
                 const clickVsDrag = bindClickVsDrag(() => goToTab(id));
@@ -381,6 +404,24 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
                         <div className="root-tab-group-section" key={sec.label}>
                           <div className="root-tab-group-menu-head">{sec.label}</div>
                           {sec.tabs.map(renderMenuItem)}
+                          {sec.links.map((link) =>
+                            link.id === "dsh-web" ? (
+                              <button
+                                key={link.id}
+                                type="button"
+                                role="menuitem"
+                                className="root-tab-group-item"
+                                title={dshError || link.title}
+                                disabled={dshBusy}
+                                onClick={() => void openDshFromMenu()}
+                              >
+                                {dshBusy ? "正在启动…" : link.label}
+                              </button>
+                            ) : null,
+                          )}
+                          {sec.links.some((link) => link.id === "dsh-web") && dshError ? (
+                            <div className="root-tab-group-link-error">{dshError}</div>
+                          ) : null}
                         </div>
                       ))}
                     </div>

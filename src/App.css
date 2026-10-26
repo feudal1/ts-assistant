@@ -1482,6 +1482,19 @@ body {
   background: #f2f3f5;
 }
 
+.root-tab-group-item:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.root-tab-group-link-error {
+  padding: 0 10px 6px;
+  color: #cb2634;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
 .root-tab-group-item--active {
   background: #e8f0ff;
   color: #1664ff;

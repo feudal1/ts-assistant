@@ -1,0 +1,151 @@
+import { spawn } from "node:child_process";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const DSH_WEB_URL = "http://127.0.0.1:3080";
+const DSH_PORT = 3080;
+const READY_TIMEOUT_MS = 90_000;
+
+function dshBinPath() {
+  const appData = process.env.APPDATA || "";
+  return path.join(appData, "npm", "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
+}
+
+function workspaceDir() {
+  const dir = path.join(os.homedir(), "Documents", "Default Project", "deepseek-harness");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** dsh 启动日志里的地址带一次性 token，不带 token 打开会 401。 */
+function readAdvertisedUrl(cwd) {
+  const logPath = path.join(cwd, "dsh-web.log");
+  if (!existsSync(logPath)) return DSH_WEB_URL;
+  try {
+    const text = readFileSync(logPath, "utf8");
+    const matches = [...text.matchAll(/dsh web: (https?:\/\/\S+)/g)];
+    return matches.at(-1)?.[1] || DSH_WEB_URL;
+  } catch {
+    return DSH_WEB_URL;
+  }
+}
+
+async function advertisedUrl(cwd) {
+  const deadline = Date.now() + 8_000;
+  let url = readAdvertisedUrl(cwd);
+  while (!url.includes("token=") && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    url = readAdvertisedUrl(cwd);
+  }
+  return url;
+}
+
+async function httpReady() {
+  try {
+    const res = await fetch(DSH_WEB_URL, {
+      signal: AbortSignal.timeout(1500),
+      redirect: "manual",
+    });
+    return res.status > 0 && res.status < 500;
+  } catch {
+    return false;
+  }
+}
+
+function startDsh(bin, cwd) {
+  const logPath = path.join(cwd, "dsh-web.log");
+  const stamp = new Date().toLocaleString("zh-CN", { hour12: false });
+  appendFileSync(logPath, `\n===== ${stamp} 启动 dsh web --port ${DSH_PORT} =====\n`, "utf8");
+  const outFd = openSync(logPath, "a");
+  try {
+    const child = spawn(process.execPath, [bin, "web", "--port", String(DSH_PORT), "--no-open"], {
+      cwd,
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", outFd, outFd],
+      env: process.env,
+    });
+    child.on("error", (err) => {
+      try {
+        appendFileSync(logPath, `[工作助手] 进程错误：${err instanceof Error ? err.message : String(err)}\n`, "utf8");
+      } catch {
+        /* 日志写失败不影响启动结果 */
+      }
+    });
+    child.unref();
+    if (!child.pid) {
+      return { ok: false, message: "未能创建 dsh 进程。", logPath };
+    }
+    return { ok: true, pid: child.pid, logPath };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `dsh 启动失败：${err instanceof Error ? err.message : String(err)}`,
+      logPath,
+    };
+  } finally {
+    try {
+      closeSync(outFd);
+    } catch {
+      /* 父进程关掉自己的 fd，子进程已继承 */
+    }
+  }
+}
+
+async function waitUntilReady() {
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (await httpReady()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return false;
+}
+
+/** 同一时刻只拉起一次，重复点击共用同一次等待。 */
+let pending = null;
+
+async function ensureDshWebOnce() {
+  const cwd = workspaceDir();
+  if (await httpReady()) {
+    return {
+      ok: true,
+      started: false,
+      url: await advertisedUrl(cwd),
+      message: "DeepSeek Harness 已在运行。",
+    };
+  }
+  const bin = dshBinPath();
+  if (!existsSync(bin)) {
+    return {
+      ok: false,
+      started: false,
+      url: DSH_WEB_URL,
+      message: "未找到已安装的 dsh。请先执行 npm install -g @deepseek-ai/dsh。",
+    };
+  }
+  const spawned = startDsh(bin, cwd);
+  if (!spawned.ok) {
+    return { ok: false, started: false, url: DSH_WEB_URL, message: spawned.message };
+  }
+  const up = await waitUntilReady();
+  const url = await advertisedUrl(cwd);
+  if (!up) {
+    return {
+      ok: false,
+      started: true,
+      url,
+      message: `dsh 已启动，但 ${READY_TIMEOUT_MS / 1000} 秒内 ${DSH_WEB_URL} 未就绪。日志：${spawned.logPath}`,
+    };
+  }
+  return { ok: true, started: true, url, message: "已启动 DeepSeek Harness。" };
+}
+
+export function ensureDshWeb() {
+  if (!pending) {
+    pending = ensureDshWebOnce().finally(() => {
+      pending = null;
+    });
+  }
+  return pending;
+}

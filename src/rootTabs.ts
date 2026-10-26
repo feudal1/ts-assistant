@@ -205,9 +205,17 @@ export const ROOT_TAB_PINNED: readonly RootTab[] = [
   "drawingTolerance",
 ];
 
+export type RootNavLink = {
+  id: string;
+  label: string;
+  title?: string;
+};
+
 export type RootNavSection = {
   label: string;
   tabs: readonly RootTab[];
+  /** 不切换本应用页面，点击后走外部动作（如启动并打开本机服务） */
+  links?: readonly RootNavLink[];
 };
 
 export type RootNavGroup = {
@@ -254,6 +262,13 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "partDrawingDimensions",
           "drawingTolerance",
           "benddimVisuals",
+        ],
+        links: [
+          {
+            id: "dsh-web",
+            label: "DeepSeek Harness",
+            title: "打开 http://127.0.0.1:3080；服务未启动时先启动再打开",
+          },
         ],
       },
       { label: "学习", tabs: ["musicRoom", "aiMonitor"] },
