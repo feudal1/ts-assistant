@@ -50,6 +50,39 @@ function parseTencentDaily(body, code, fallbackName) {
   return { code, name, klines };
 }
 const BIG_BANKS = [
+  // —— 香港 / 港股银行 ——
+  {
+    shortName: "汇丰控股",
+    code: "0005.HK",
+    aliases: ["汇丰控股", "汇丰银行股份有限公司", "香港上海汇丰银行", "汇丰银行", "汇丰"]
+  },
+  {
+    shortName: "渣打控股",
+    code: "2888.HK",
+    aliases: ["渣打控股", "渣打银行", "渣打"]
+  },
+  {
+    shortName: "恒生控股",
+    code: "0011.HK",
+    aliases: ["恒生控股", "恒生银行", "恒生"]
+  },
+  {
+    shortName: "中银香港",
+    code: "2388.HK",
+    aliases: ["中银香港", "中国银行（香港）", "中国银行(香港)", "中银香港有限公司"]
+  },
+  {
+    shortName: "民生银行",
+    code: "1988.HK",
+    aliases: ["中国民生银行", "民生银行", "民生"]
+  },
+  // 原深圳发展银行（后并入平安银行）；股东名单偶见旧称。3968.HK 实为招商银行 H 股，此处不用该代码。
+  {
+    shortName: "深圳发展银行",
+    code: "—",
+    aliases: ["深圳发展银行", "深圳发展"]
+  },
+  // —— 内地大行 ——
   { shortName: "工商银行", code: "601398", aliases: ["工商银行", "中国工商银行"] },
   { shortName: "农业银行", code: "601288", aliases: ["农业银行", "中国农业银行"] },
   { shortName: "中国银行", code: "601988", aliases: ["中国银行"] },
@@ -601,6 +634,8 @@ const ROOT_TAB_IDS = [
   "modelingWorkflow",
   "chili3d",
   "feudal3d",
+  "simpleRobot",
+  "radarTeach",
   "endfield",
   "assemblyBom",
   "partDrawing",
@@ -617,6 +652,7 @@ const ROOT_TAB_IDS = [
   "partVersionTree",
   "knowledgeGraph",
   "aiMemory",
+  "codeChatMemory",
   "todoTask",
   "dailySchedule",
   "planCards",
@@ -625,6 +661,7 @@ const ROOT_TAB_IDS = [
   "pcMonitor",
   "fleetMachines",
   "tStartupLog",
+  "gitLog",
   "diary",
   "ttsAudio",
   "yesterdayReview",
@@ -644,6 +681,7 @@ const ROOT_TAB_IDS = [
   "calculationCommands",
   "about",
   "deepseekSettings",
+  "modelSettings",
   "generalSettings",
   "stock",
   "supervisorAgent",
@@ -662,6 +700,8 @@ const ROOT_TAB_LABELS = {
   modelingWorkflow: "建模工作流",
   chili3d: "Chili3D",
   feudal3d: "Feudal3D",
+  simpleRobot: "简易机器人",
+  radarTeach: "雷达避让",
   endfield: "我的空间",
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
@@ -678,6 +718,7 @@ const ROOT_TAB_LABELS = {
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记图谱",
   aiMemory: "AI 记忆库",
+  codeChatMemory: "代码对话记忆",
   todoTask: "待做任务",
   dailySchedule: "日程表",
   planCards: "订阅套餐",
@@ -686,6 +727,7 @@ const ROOT_TAB_LABELS = {
   pcMonitor: "电脑监控",
   fleetMachines: "电脑状态",
   tStartupLog: "启动日志",
+  gitLog: "Git 记录",
   diary: "日记",
   ttsAudio: "语音试听",
   yesterdayReview: "昨日复盘",
@@ -704,6 +746,7 @@ const ROOT_TAB_LABELS = {
   cadAnnotation: "CAD 几何标注",
   calculationCommands: "计算命令",
   deepseekSettings: "DeepSeek 设置",
+  modelSettings: "模型设置",
   generalSettings: "通用设置",
   about: "关于",
   stock: "股票行情",
@@ -742,12 +785,19 @@ const ROOT_NAV_ITEMS = [
           "partDrawingDimensions",
           "drawingTolerance",
           "benddimVisuals"
+        ],
+        links: [
+          {
+            id: "dsh-web",
+            label: "DeepSeek Harness",
+            title: "打开 http://127.0.0.1:3080；服务未启动时先启动再打开"
+          }
         ]
       },
       { label: "学习", tabs: ["musicRoom", "aiMonitor"] },
       {
         label: "工作流",
-        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "endfield"]
+        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "endfield"]
       },
       {
         label: "零件",
@@ -764,7 +814,7 @@ const ROOT_NAV_ITEMS = [
           "orders"
         ]
       },
-      { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "supervisorAgent"] },
+      { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "gitLog", "supervisorAgent"] },
       { label: "行情", tabs: ["stock"] },
       { label: "语音", tabs: ["ttsAudio"] },
       {
@@ -781,6 +831,7 @@ const ROOT_NAV_ITEMS = [
           "dimensionChange",
           "knowledgeGraph",
           "aiMemory",
+          "codeChatMemory",
           "imageVector",
           "kaoyanMath",
           "kaoyanEnglish",
@@ -799,7 +850,7 @@ const ROOT_NAV_ITEMS = [
       },
       {
         label: "设置",
-        tabs: ["generalSettings", "deepseekSettings", "about"]
+        tabs: ["generalSettings", "modelSettings", "deepseekSettings", "about"]
       }
     ]
   }
@@ -7226,7 +7277,7 @@ const CODE_SYNC_DEFAULT_CONFIG = {
 const CODE_SYNC_CONFIG_FILENAME = "code-sync-config.json";
 const CODE_SYNC_HISTORY_DIRNAME = "code-sync-history";
 const CODE_SYNC_HISTORY_MAX_SESSIONS = 10;
-const CODE_SYNC_TUNNEL_GIST_ID = "41f85a28aeb7530aadba57963275948e";
+const CODE_SYNC_TUNNEL_GIST_ID = "23062ac03eb13fccda5fdf845ec27258";
 const CODE_SYNC_TUNNEL_REDIRECT_URL = "https://rjbbom.ifree.page/";
 const codeSyncState = {
   config: { ...CODE_SYNC_DEFAULT_CONFIG },

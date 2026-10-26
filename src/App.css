@@ -9152,6 +9152,138 @@ html {
   gap: 10px;
 }
 
+.sketch-layers {
+  position: relative;
+  flex: 0 0 232px;
+  width: 232px;
+  align-self: stretch;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  overflow: auto;
+}
+
+.sketch-layers button {
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.sketch-layers-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1f2329;
+}
+
+.sketch-base {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eef0f3;
+}
+
+.sketch-base-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.sketch-base-row > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.sketch-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.sketch-layer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #f7f8fa;
+  cursor: pointer;
+}
+
+.sketch-layer--active {
+  border-color: #1664ff;
+  background: #f3f7ff;
+}
+
+.sketch-layer--hidden {
+  opacity: 0.55;
+}
+
+.sketch-layer-main,
+.sketch-layer-ops,
+.sketch-layer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.sketch-layer-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.sketch-backup-status,
+.sketch-records p {
+  margin: 0;
+  color: #5c6370;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.sketch-records {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  max-height: 55%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+}
+
+.sketch-records-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sketch-records > button {
+  width: 100%;
+  text-align: left;
+}
+
 .sketch-side-group {
   display: flex;
   flex-direction: column;
@@ -9385,6 +9517,17 @@ html {
 @media (max-width: 760px) {
   .sketch-board {
     position: relative;
+  }
+
+  .sketch-layers {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    z-index: 4;
+    width: min(70%, 240px);
+    flex-basis: auto;
+    max-height: 46%;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   }
 
   .sketch-ref-panel {

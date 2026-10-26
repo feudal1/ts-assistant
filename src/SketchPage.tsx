@@ -8,6 +8,27 @@ import {
 } from "react";
 import SketchReferencePanel, { REF_PANEL_MIN_WIDTH, type SketchRef } from "./SketchReferencePanel";
 import {
+  activeLayer,
+  cloneDoc,
+  docSignature,
+  enqueueSketchPersist,
+  getSketchImage,
+  listSketchSnaps,
+  loadDocLocal,
+  loadSketchSnap,
+  maxStrokeId,
+  pruneSketchHistory,
+  putSketchImage,
+  saveDocLocal,
+  saveSketchSnap,
+  type MaskStroke,
+  type Point,
+  type SketchDoc,
+  type SketchLayer,
+  type SketchSnap,
+  type Stroke,
+} from "./sketchDocument";
+import {
   clearSketchRefs,
   deleteSketchRef,
   loadSketchRefs,
@@ -15,19 +36,11 @@ import {
   type StoredSketchRef,
 } from "./sketchReferenceStore";
 
-type Point = { x: number; y: number };
-
-type Stroke = {
-  id: number;
-  points: Point[];
-  color: string;
-  width: number;
-};
-
 type Tool = "draw" | "erase" | "copy";
 
-const STORAGE_KEY = "sketch-page-strokes-v1";
 const COLORS = ["#1a1a1a", "#e53935", "#1664ff", "#2e7d32", "#f9a825", "#8e24aa"];
+const BACKUP_DEBOUNCE_MS = 1500;
+const MINUTE_MS = 60_000;
 const MIN_POINT_DIST = 1.2;
 const REF_WIDTH_KEY = "sketch-page-ref-width-v1";
 const REF_OPEN_KEY = "sketch-page-ref-open-v1";
@@ -56,40 +69,6 @@ function cloneStrokes(strokes: Stroke[]): Stroke[] {
     ...stroke,
     points: stroke.points.map((point) => ({ ...point })),
   }));
-}
-
-function loadStrokes(): Stroke[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const strokes: Stroke[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== "object") continue;
-      const row = item as Partial<Stroke>;
-      if (!Array.isArray(row.points) || row.points.length < 2) continue;
-      const points = row.points.filter(
-        (point): point is Point =>
-          !!point &&
-          typeof point === "object" &&
-          typeof point.x === "number" &&
-          typeof point.y === "number",
-      );
-      if (points.length < 2) continue;
-      const id = typeof row.id === "number" ? row.id : nextStrokeId();
-      strokeSeq = Math.max(strokeSeq, id);
-      strokes.push({
-        id,
-        points,
-        color: typeof row.color === "string" ? row.color : "#1a1a1a",
-        width: typeof row.width === "number" && row.width > 0 ? row.width : 3,
-      });
-    }
-    return strokes;
-  } catch {
-    return [];
-  }
 }
 
 function pointInRect(point: Point, rect: { x: number; y: number; w: number; h: number }): boolean {
@@ -149,7 +128,7 @@ function pointOutside(point: Point, center: Point, radius: number): boolean {
 }
 
 /** 用橡皮圆切开笔画，圆外的线段保留。 */
-function eraseStroke(stroke: Stroke, center: Point, radius: number): Stroke[] {
+function eraseStroke<T extends { id: number; points: Point[]; width: number }>(stroke: T, center: Point, radius: number): T[] {
   const points = stroke.points;
   let touched = points.some((point) => !pointOutside(point, center, radius));
   const runs: Point[][] = [];
@@ -195,7 +174,7 @@ function eraseStroke(stroke: Stroke, center: Point, radius: number): Stroke[] {
   return runs.map((runPoints) => ({ ...stroke, id: nextStrokeId(), points: runPoints }));
 }
 
-function eraseAt(strokes: Stroke[], x: number, y: number, radius: number): Stroke[] {
+function eraseAt<T extends { id: number; points: Point[]; width: number }>(strokes: T[], x: number, y: number, radius: number): T[] {
   const center = { x, y };
   return strokes.flatMap((stroke) => eraseStroke(stroke, center, radius));
 }
@@ -266,12 +245,12 @@ function imageUrlFrom(dt: DataTransfer | null): string | null {
   return null;
 }
 
-function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke) {
-  const [first, ...rest] = stroke.points;
+function traceStroke(ctx: CanvasRenderingContext2D, points: Point[], width: number, color: string) {
+  const [first, ...rest] = points;
   if (!first) return;
   ctx.beginPath();
-  ctx.strokeStyle = stroke.color;
-  ctx.lineWidth = stroke.width;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.moveTo(first.x, first.y);
@@ -279,15 +258,65 @@ function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke) {
   ctx.stroke();
 }
 
+function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke) {
+  traceStroke(ctx, stroke.points, stroke.width, stroke.color);
+}
+
+function drawContain(ctx: CanvasRenderingContext2D, img: CanvasImageSource & { naturalWidth: number; naturalHeight: number }, w: number, h: number) {
+  const ir = img.naturalWidth / img.naturalHeight;
+  if (!Number.isFinite(ir) || ir <= 0) return;
+  const cr = w / h;
+  const dw = ir > cr ? w : h * ir;
+  const dh = ir > cr ? w / ir : h;
+  ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+}
+
+function sizedCanvas(slot: { current: HTMLCanvasElement | null }, w: number, h: number): HTMLCanvasElement {
+  if (!slot.current) slot.current = document.createElement("canvas");
+  const canvas = slot.current;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  return canvas;
+}
+
+function formatBackupTime(at: number): string {
+  const date = new Date(at);
+  const time = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  if (date.toDateString() === new Date().toDateString()) return time;
+  return `${date.getMonth() + 1}/${date.getDate()} ${time}`;
+}
+
+function nextLayerName(layers: SketchLayer[]): string {
+  let max = 0;
+  for (const layer of layers) {
+    const matched = /^图层\s*(\d+)$/.exec(layer.name);
+    if (matched) max = Math.max(max, Number(matched[1]));
+  }
+  return `图层 ${Math.max(max, layers.length) + 1}`;
+}
+
 export default function SketchPage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const strokesRef = useRef<Stroke[]>(loadStrokes());
-  const undoRef = useRef<Stroke[][]>([]);
+  const layerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const baseFileRef = useRef<HTMLInputElement | null>(null);
+  const baseImgRef = useRef<HTMLImageElement | null>(null);
+  const [doc, setDoc] = useState<SketchDoc>(() => {
+    const loaded = loadDocLocal();
+    strokeSeq = Math.max(strokeSeq, maxStrokeId(loaded));
+    return loaded;
+  });
+  const docRef = useRef(doc);
+  const undoRef = useRef<SketchDoc[]>([]);
   const toolRef = useRef<Tool>("draw");
   const colorRef = useRef(COLORS[0]);
   const widthRef = useRef(3);
-  const draftRef = useRef<Stroke | null>(null);
+  const draftRef = useRef<Stroke | MaskStroke | null>(null);
+  const draftKindRef = useRef<"stroke" | "mask">("stroke");
+  const maskEditingRef = useRef(false);
   const eraserRef = useRef<Point | null>(null);
   const marqueeRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const copyDragRef = useRef<{
@@ -300,14 +329,21 @@ export default function SketchPage() {
   const clipboardRef = useRef<Stroke[]>([]);
   const pasteNudgeRef = useRef(0);
   const drawingRef = useRef(false);
+  const loadedAtRef = useRef(doc.updatedAt);
+  const minuteSigRef = useRef("");
 
-  const [strokes, setStrokes] = useState<Stroke[]>(() => strokesRef.current);
   const [tool, setTool] = useState<Tool>("draw");
   const [color, setColor] = useState(COLORS[0]);
   const [lineWidth, setLineWidth] = useState(3);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [status, setStatus] = useState("");
   const [canUndo, setCanUndo] = useState(false);
+  const [maskEditing, setMaskEditing] = useState(false);
+  const [tempAt, setTempAt] = useState<number | null>(null);
+  const [minuteAt, setMinuteAt] = useState<number | null>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [recordsOpen, setRecordsOpen] = useState(false);
+  const [records, setRecords] = useState<SketchSnap[]>([]);
   const [, setTick] = useState(0);
 
   const selectedRef = useRef<number[]>([]);
@@ -340,15 +376,65 @@ export default function SketchPage() {
   const systemClipAtRef = useRef(0);
   const pasteTimerRef = useRef<number | null>(null);
 
-  const commitStrokes = useCallback((next: Stroke[], rememberUndo: boolean) => {
+  const readActive = () => activeLayer(docRef.current);
+
+  const commitDoc = useCallback((next: SketchDoc, rememberUndo: boolean) => {
+    const stamped = { ...next, updatedAt: Date.now() };
     if (rememberUndo) {
-      undoRef.current.push(cloneStrokes(strokesRef.current));
+      undoRef.current.push(cloneDoc(docRef.current));
       if (undoRef.current.length > 40) undoRef.current.shift();
       setCanUndo(true);
     }
-    strokesRef.current = next;
-    setStrokes(next);
+    docRef.current = stamped;
+    setDoc(stamped);
   }, []);
+
+  const replaceActive = useCallback(
+    (patch: Partial<SketchLayer>, rememberUndo: boolean) => {
+      const current = docRef.current;
+      commitDoc(
+        {
+          ...current,
+          layers: current.layers.map((layer) => (layer.id === current.activeLayerId ? { ...layer, ...patch } : layer)),
+        },
+        rememberUndo,
+      );
+    },
+    [commitDoc],
+  );
+
+  const paintLayer = (ctx: CanvasRenderingContext2D, layer: SketchLayer, w: number, h: number) => {
+    if (!layer.mask) {
+      for (const stroke of layer.strokes) drawStroke(ctx, stroke);
+      return;
+    }
+    const colorCanvas = sizedCanvas(layerCanvasRef, w, h);
+    const maskCanvas = sizedCanvas(maskCanvasRef, w, h);
+    const colorCtx = colorCanvas.getContext("2d");
+    const maskCtx = maskCanvas.getContext("2d");
+    if (!colorCtx || !maskCtx) {
+      for (const stroke of layer.strokes) drawStroke(ctx, stroke);
+      return;
+    }
+    colorCtx.setTransform(1, 0, 0, 1, 0, 0);
+    colorCtx.globalCompositeOperation = "source-over";
+    colorCtx.clearRect(0, 0, w, h);
+    for (const stroke of layer.strokes) drawStroke(colorCtx, stroke);
+    maskCtx.setTransform(1, 0, 0, 1, 0, 0);
+    maskCtx.globalCompositeOperation = "source-over";
+    maskCtx.clearRect(0, 0, w, h);
+    maskCtx.fillStyle = "#ffffff";
+    maskCtx.fillRect(0, 0, w, h);
+    for (const stroke of layer.mask) {
+      maskCtx.globalCompositeOperation = stroke.mode === "hide" ? "destination-out" : "source-over";
+      traceStroke(maskCtx, stroke.points, stroke.width, "#000000");
+    }
+    maskCtx.globalCompositeOperation = "source-over";
+    colorCtx.globalCompositeOperation = "destination-in";
+    colorCtx.drawImage(maskCanvas, 0, 0);
+    colorCtx.globalCompositeOperation = "source-over";
+    ctx.drawImage(colorCanvas, 0, 0);
+  };
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -368,14 +454,30 @@ export default function SketchPage() {
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, w, h);
-    for (const stroke of strokesRef.current) drawStroke(ctx, stroke);
+    const base = baseImgRef.current;
+    if (base && base.complete && base.naturalWidth > 0) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(100, docRef.current.baseFade)) / 100;
+      drawContain(ctx, base, w, h);
+      ctx.restore();
+    }
     const draft = draftRef.current;
-    if (draft) drawStroke(ctx, draft);
+    const activeId = docRef.current.activeLayerId;
+    for (const layer of docRef.current.layers) {
+      if (!layer.visible) continue;
+      let shown = layer;
+      if (draft && layer.id === activeId) {
+        if (draftKindRef.current === "mask" && layer.mask) shown = { ...layer, mask: [...layer.mask, draft as MaskStroke] };
+        else if (draftKindRef.current === "stroke") shown = { ...layer, strokes: [...layer.strokes, draft as Stroke] };
+      }
+      paintLayer(ctx, shown, w, h);
+    }
     const drag = copyDragRef.current;
+    const activeStrokes = readActive().strokes;
     if (drag && (drag.dx !== 0 || drag.dy !== 0)) {
       ctx.save();
       ctx.globalAlpha = 0.55;
-      for (const stroke of strokesRef.current) {
+      for (const stroke of activeStrokes) {
         if (!drag.ids.includes(stroke.id)) continue;
         drawStroke(ctx, {
           ...stroke,
@@ -385,12 +487,12 @@ export default function SketchPage() {
       ctx.restore();
     }
     const selected = new Set(selectedRef.current);
-    if (selected.size > 0) {
+    if (selected.size > 0 && readActive().visible) {
       ctx.save();
       ctx.strokeStyle = "#1664ff";
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
-      for (const stroke of strokesRef.current) {
+      for (const stroke of activeStrokes) {
         if (!selected.has(stroke.id)) continue;
         let minX = Infinity;
         let minY = Infinity;
@@ -430,7 +532,7 @@ export default function SketchPage() {
 
   useEffect(() => {
     redraw();
-  }, [strokes, selectedIds, redraw]);
+  }, [doc, selectedIds, maskEditing, redraw]);
 
   useEffect(() => {
     if (!articlesOpen) return;
@@ -460,11 +562,115 @@ export default function SketchPage() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(strokes));
+      saveDocLocal(doc);
     } catch {
-      /* 配额不足时忽略 */
+      setStatus("浏览器空间不够，这份画会改写入临时备份");
     }
-  }, [strokes]);
+  }, [doc]);
+
+  useEffect(() => {
+    const key = doc.baseImageKey;
+    if (!key) {
+      baseImgRef.current = null;
+      redraw();
+      return;
+    }
+    let cancelled = false;
+    let url: string | null = null;
+    void getSketchImage(key).then((blob) => {
+      if (cancelled || !blob) return;
+      url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        if (cancelled) return;
+        baseImgRef.current = img;
+        redraw();
+      };
+      img.src = url;
+    });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [doc.baseImageKey, redraw]);
+
+  const [backupReady, setBackupReady] = useState(false);
+  const backupReadyRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadedAt = docRef.current.updatedAt;
+    const loadedSig = docSignature(docRef.current);
+    void (async () => {
+      const temp = await loadSketchSnap("temp");
+      if (!cancelled && temp) setTempAt(temp.at);
+      if (
+        !cancelled &&
+        temp &&
+        docRef.current.updatedAt === loadedAt &&
+        temp.doc.updatedAt > loadedAt &&
+        docSignature(temp.doc) !== loadedSig
+      ) {
+        strokeSeq = Math.max(strokeSeq, maxStrokeId(temp.doc));
+        docRef.current = temp.doc;
+        setDoc(temp.doc);
+        setStatus("已从临时备份恢复");
+      }
+      const saved = await loadSketchSnap("saved");
+      if (!cancelled && saved) setSavedAt(saved.at);
+      if (!cancelled) {
+        backupReadyRef.current = true;
+        setBackupReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!backupReady) return;
+    const timer = window.setTimeout(() => {
+      const current = docRef.current;
+      void enqueueSketchPersist(async () => {
+        const ok = await saveSketchSnap({ id: "temp", kind: "temp", at: Date.now(), doc: current });
+        if (ok) setTempAt(Date.now());
+      });
+    }, BACKUP_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [doc, backupReady]);
+
+  useEffect(() => {
+    minuteSigRef.current = docSignature(docRef.current);
+    const writeTemp = () => {
+      if (!backupReadyRef.current) return;
+      const current = docRef.current;
+      void enqueueSketchPersist(() => saveSketchSnap({ id: "temp", kind: "temp", at: Date.now(), doc: current }));
+    };
+    const timer = window.setInterval(() => {
+      const current = docRef.current;
+      const sig = docSignature(current);
+      if (sig === minuteSigRef.current) return;
+      minuteSigRef.current = sig;
+      const at = Date.now();
+      void enqueueSketchPersist(async () => {
+        const ok = await saveSketchSnap({ id: `m-${at}`, kind: "minute", at, doc: current });
+        if (!ok) return;
+        await pruneSketchHistory(current.baseImageKey ? [current.baseImageKey] : []);
+        setMinuteAt(at);
+      });
+    }, MINUTE_MS);
+    const onHide = () => {
+      if (document.visibilityState === "hidden") writeTemp();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", writeTemp);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", writeTemp);
+    };
+  }, []);
 
   const localPoint = (event: ReactPointerEvent<HTMLCanvasElement>): Point => {
     const canvas = canvasRef.current;
@@ -484,8 +690,9 @@ export default function SketchPage() {
       setStatus("没有可撤销的操作");
       return;
     }
-    strokesRef.current = prev;
-    setStrokes(prev);
+    const stamped = { ...prev, updatedAt: Date.now() };
+    docRef.current = stamped;
+    setDoc(stamped);
     selectIds([]);
     setCanUndo(undoRef.current.length > 0);
     setStatus("已撤销");
@@ -510,7 +717,7 @@ export default function SketchPage() {
 
   const copySelection = useCallback(() => {
     const ids = new Set(selectedRef.current);
-    const picked = strokesRef.current.filter((stroke) => ids.has(stroke.id));
+    const picked = readActive().strokes.filter((stroke) => ids.has(stroke.id));
     if (picked.length === 0) {
       setStatus("先用复制工具框选笔画");
       return;
@@ -530,10 +737,10 @@ export default function SketchPage() {
     pasteNudgeRef.current += 1;
     const nudge = 16 * pasteNudgeRef.current;
     const copies = source.map((stroke) => translateStroke(stroke, nudge, nudge));
-    commitStrokes([...strokesRef.current, ...copies], true);
+    replaceActive({ strokes: [...readActive().strokes, ...copies] }, true);
     selectIds(copies.map((stroke) => stroke.id));
     setStatus(`已粘贴 ${copies.length} 笔`);
-  }, [commitStrokes]);
+  }, [replaceActive]);
 
   const updateRefs = useCallback((next: SketchRef[]) => {
     refsRef.current = next;
@@ -770,6 +977,23 @@ export default function SketchPage() {
     else if (url) addRefs([{ name: "拖入的图片", url }]);
   };
 
+  const applyLive = (patch: Partial<SketchLayer>) => {
+    const current = docRef.current;
+    const stamped: SketchDoc = {
+      ...current,
+      updatedAt: Date.now(),
+      layers: current.layers.map((layer) => (layer.id === current.activeLayerId ? { ...layer, ...patch } : layer)),
+    };
+    docRef.current = stamped;
+    setDoc(stamped);
+  };
+
+  const pushUndo = () => {
+    undoRef.current.push(cloneDoc(docRef.current));
+    if (undoRef.current.length > 40) undoRef.current.shift();
+    setCanUndo(true);
+  };
+
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0) return;
     try {
@@ -778,29 +1002,47 @@ export default function SketchPage() {
       /* 指针已结束时忽略 */
     }
     const point = localPoint(event);
+    const layer = readActive();
     drawingRef.current = true;
+    if (!layer.visible) setStatus("当前图层已隐藏，画上去要等显示后才看得见");
     if (toolRef.current === "draw") {
-      draftRef.current = {
-        id: nextStrokeId(),
-        points: [point],
-        color: colorRef.current,
-        width: widthRef.current,
-      };
+      if (maskEditingRef.current) {
+        if (!layer.mask) {
+          drawingRef.current = false;
+          setStatus("先给当前图层加蒙版");
+          return;
+        }
+        draftKindRef.current = "mask";
+        draftRef.current = { id: nextStrokeId(), points: [point], width: Math.max(12, widthRef.current * 2), mode: "hide" };
+      } else {
+        draftKindRef.current = "stroke";
+        draftRef.current = {
+          id: nextStrokeId(),
+          points: [point],
+          color: colorRef.current,
+          width: widthRef.current,
+        };
+      }
       selectIds([]);
     } else if (toolRef.current === "erase") {
-      undoRef.current.push(cloneStrokes(strokesRef.current));
-      if (undoRef.current.length > 40) undoRef.current.shift();
-      setCanUndo(true);
+      pushUndo();
       eraserRef.current = point;
-      const radius = Math.max(8, widthRef.current * 2);
-      const next = eraseAt(strokesRef.current, point.x, point.y, radius);
-      strokesRef.current = next;
-      setStrokes(next);
+      const radius = maskEditingRef.current ? Math.max(12, widthRef.current * 2) : Math.max(8, widthRef.current * 2);
+      if (maskEditingRef.current) {
+        if (!layer.mask) {
+          undoRef.current.pop();
+          setCanUndo(undoRef.current.length > 0);
+          drawingRef.current = false;
+          setStatus("先给当前图层加蒙版");
+          return;
+        }
+        applyLive({ mask: eraseAt(layer.mask, point.x, point.y, radius) });
+      } else {
+        applyLive({ strokes: eraseAt(layer.strokes, point.x, point.y, radius) });
+      }
     } else {
       const hit =
-        [...strokesRef.current]
-          .reverse()
-          .find((stroke) => strokeHitsPoint(stroke, point.x, point.y, 6)) ?? null;
+        [...layer.strokes].reverse().find((stroke) => strokeHitsPoint(stroke, point.x, point.y, 6)) ?? null;
       if (hit) {
         const ids = selectedRef.current.includes(hit.id) ? selectedRef.current : [hit.id];
         selectIds(ids);
@@ -821,10 +1063,10 @@ export default function SketchPage() {
     if (toolRef.current === "erase") {
       eraserRef.current = point;
       if (drawingRef.current) {
-        const radius = Math.max(8, widthRef.current * 2);
-        const next = eraseAt(strokesRef.current, point.x, point.y, radius);
-        strokesRef.current = next;
-        setStrokes(next);
+        const radius = maskEditingRef.current ? Math.max(12, widthRef.current * 2) : Math.max(8, widthRef.current * 2);
+        const layer = readActive();
+        if (maskEditingRef.current && layer.mask) applyLive({ mask: eraseAt(layer.mask, point.x, point.y, radius) });
+        else if (!maskEditingRef.current) applyLive({ strokes: eraseAt(layer.strokes, point.x, point.y, radius) });
       } else {
         redraw();
       }
@@ -854,30 +1096,41 @@ export default function SketchPage() {
     }
     if (toolRef.current === "draw" && draftRef.current) {
       const draft = draftRef.current;
+      const kind = draftKindRef.current;
       draftRef.current = null;
       if (draft.points.length === 1) {
         const only = draft.points[0];
         draft.points.push({ x: only.x + 0.5, y: only.y + 0.5 });
       }
-      if (draft.points.length >= 2) commitStrokes([...strokesRef.current, draft], true);
+      if (draft.points.length >= 2) {
+        if (kind === "mask") replaceActive({ mask: [...(readActive().mask ?? []), draft as MaskStroke] }, true);
+        else replaceActive({ strokes: [...readActive().strokes, draft as Stroke] }, true);
+      }
     } else if (toolRef.current === "erase") {
       const before = undoRef.current[undoRef.current.length - 1];
-      if (before && JSON.stringify(before) === JSON.stringify(strokesRef.current)) {
-        undoRef.current.pop();
-        setCanUndo(undoRef.current.length > 0);
+      const current = docRef.current;
+      if (before && activeLayer(before).id === activeLayer(current).id) {
+        const prevLayer = activeLayer(before);
+        const nowLayer = activeLayer(current);
+        const unchanged =
+          JSON.stringify(prevLayer.strokes) === JSON.stringify(nowLayer.strokes) &&
+          JSON.stringify(prevLayer.mask) === JSON.stringify(nowLayer.mask);
+        if (unchanged) {
+          undoRef.current.pop();
+          setCanUndo(undoRef.current.length > 0);
+        }
       }
     } else if (copyDragRef.current) {
       const drag = copyDragRef.current;
       copyDragRef.current = null;
       if (Math.hypot(drag.dx, drag.dy) >= 4) {
         const idSet = new Set(drag.ids);
-        const copies = strokesRef.current
-          .filter((stroke) => idSet.has(stroke.id))
-          .map((stroke) => translateStroke(stroke, drag.dx, drag.dy));
-        const originals = strokesRef.current.filter((stroke) => idSet.has(stroke.id));
+        const source = readActive().strokes;
+        const copies = source.filter((stroke) => idSet.has(stroke.id)).map((stroke) => translateStroke(stroke, drag.dx, drag.dy));
+        const originals = source.filter((stroke) => idSet.has(stroke.id));
         clipboardRef.current = cloneStrokes(originals);
         pasteNudgeRef.current = 0;
-        commitStrokes([...strokesRef.current, ...copies], true);
+        replaceActive({ strokes: [...source, ...copies] }, true);
         selectIds(copies.map((stroke) => stroke.id));
         setStatus(`已复制 ${copies.length} 笔`);
       }
@@ -885,7 +1138,7 @@ export default function SketchPage() {
       const rect = marqueeRef.current;
       marqueeRef.current = null;
       if (Math.abs(rect.w) > 4 || Math.abs(rect.h) > 4) {
-        const ids = strokesRef.current.filter((stroke) => strokeHitsRect(stroke, rect)).map((stroke) => stroke.id);
+        const ids = readActive().strokes.filter((stroke) => strokeHitsRect(stroke, rect)).map((stroke) => stroke.id);
         selectIds(ids);
         setStatus(ids.length > 0 ? `已选 ${ids.length} 笔，拖动即可复制` : "框内没有笔画");
       }
@@ -894,17 +1147,25 @@ export default function SketchPage() {
   };
 
   const clearAll = () => {
-    if (strokesRef.current.length === 0) return;
-    commitStrokes([], true);
+    const layer = readActive();
+    if (maskEditingRef.current) {
+      if (!layer.mask || layer.mask.length === 0) return;
+      replaceActive({ mask: [] }, true);
+      setStatus("已清空当前蒙版");
+      return;
+    }
+    if (layer.strokes.length === 0) return;
+    replaceActive({ strokes: [] }, true);
     selectIds([]);
-    setStatus("已清空");
+    setStatus("已清空当前图层");
   };
 
-  const hint =
-    tool === "draw"
-      ? "按住拖动画线；Ctrl+V 可粘贴参考图到右侧"
+  const hint = maskEditing
+    ? "蒙版：笔把当前图层涂掉，橡皮把蒙版擦开"
+    : tool === "draw"
+      ? "按住拖动画线；底图浓淡默认 90；未保存也会写临时备份"
       : tool === "erase"
-        ? "按住擦除经过的笔画"
+        ? "按住擦除当前图层经过的笔画"
         : "拖动画布上的线即可复制；空白处拖出框可选多笔";
 
   const selectTool = (id: Tool) => {
@@ -914,6 +1175,192 @@ export default function SketchPage() {
     eraserRef.current = null;
     redraw();
   };
+
+  const exitMaskEdit = () => {
+    maskEditingRef.current = false;
+    setMaskEditing(false);
+  };
+
+  const selectLayer = (id: string) => {
+    if (docRef.current.activeLayerId === id) return;
+    exitMaskEdit();
+    const next = { ...docRef.current, activeLayerId: id };
+    docRef.current = next;
+    setDoc(next);
+    selectIds([]);
+  };
+
+  const toggleVisible = (id: string) => {
+    const current = docRef.current;
+    const layer = current.layers.find((item) => item.id === id);
+    if (!layer) return;
+    if (layer.visible && maskEditingRef.current && current.activeLayerId === id) exitMaskEdit();
+    commitDoc(
+      {
+        ...current,
+        layers: current.layers.map((item) => (item.id === id ? { ...item, visible: !item.visible } : item)),
+      },
+      true,
+    );
+  };
+
+  const toggleMaskEdit = (id: string) => {
+    const current = docRef.current;
+    const layer = current.layers.find((item) => item.id === id);
+    if (!layer) return;
+    if (!layer.visible) {
+      setStatus("先显示这个图层，再编蒙版");
+      return;
+    }
+    if (maskEditingRef.current && current.activeLayerId === id) {
+      exitMaskEdit();
+      return;
+    }
+    const next: SketchDoc = layer.mask
+      ? { ...current, activeLayerId: id }
+      : {
+          ...current,
+          activeLayerId: id,
+          layers: current.layers.map((item) => (item.id === id ? { ...item, mask: [] } : item)),
+        };
+    if (layer.mask) {
+      docRef.current = next;
+      setDoc(next);
+    } else {
+      commitDoc(next, true);
+    }
+    maskEditingRef.current = true;
+    setMaskEditing(true);
+    selectTool("draw");
+    selectIds([]);
+    setStatus(layer.mask ? "正在编蒙版" : "已加蒙版，笔涂掉、橡皮擦开");
+  };
+
+  const deleteMask = (id: string) => {
+    const current = docRef.current;
+    const layer = current.layers.find((item) => item.id === id);
+    if (!layer?.mask) return;
+    if (maskEditingRef.current && current.activeLayerId === id) exitMaskEdit();
+    commitDoc(
+      {
+        ...current,
+        layers: current.layers.map((item) => (item.id === id ? { ...item, mask: null } : item)),
+      },
+      true,
+    );
+    setStatus("已删除蒙版");
+  };
+
+  const moveLayer = (id: string, dir: -1 | 1) => {
+    const layers = [...docRef.current.layers];
+    const index = layers.findIndex((layer) => layer.id === id);
+    const target = index + dir;
+    if (index < 0 || target < 0 || target >= layers.length) return;
+    const [item] = layers.splice(index, 1);
+    layers.splice(target, 0, item);
+    commitDoc({ ...docRef.current, layers }, true);
+  };
+
+  const addLayer = () => {
+    exitMaskEdit();
+    const current = docRef.current;
+    const id = `layer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const layer: SketchLayer = { id, name: nextLayerName(current.layers), visible: true, strokes: [], mask: null };
+    commitDoc({ ...current, activeLayerId: id, layers: [...current.layers, layer] }, true);
+    selectIds([]);
+    setStatus(`已新建${layer.name}`);
+  };
+
+  const deleteActiveLayer = () => {
+    const current = docRef.current;
+    if (current.layers.length < 2) return;
+    exitMaskEdit();
+    const index = current.layers.findIndex((layer) => layer.id === current.activeLayerId);
+    const layers = current.layers.filter((layer) => layer.id !== current.activeLayerId);
+    const activeLayerId = layers[Math.max(0, index - 1)]?.id ?? layers[0].id;
+    commitDoc({ ...current, layers, activeLayerId }, true);
+    selectIds([]);
+    setStatus("已删除图层");
+  };
+
+  const setBaseFade = (baseFade: number) => {
+    const next = { ...docRef.current, baseFade, updatedAt: Date.now() };
+    docRef.current = next;
+    setDoc(next);
+    redraw();
+  };
+
+  const applyBaseBlob = async (blob: Blob) => {
+    if (!blob.type.startsWith("image/")) {
+      setStatus("底图需要是图片");
+      return;
+    }
+    const key = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const ok = await putSketchImage(key, blob);
+    if (!ok) {
+      setStatus("底图没写进本地备份");
+      return;
+    }
+    commitDoc({ ...docRef.current, baseImageKey: key }, true);
+    setStatus("已设为底图");
+  };
+
+  const useActiveRefAsBase = async () => {
+    const ref = refsRef.current.find((item) => item.id === activeRefId) ?? refsRef.current[refsRef.current.length - 1];
+    if (!ref?.src) {
+      baseFileRef.current?.click();
+      setStatus("先选一张参考图，或直接上传底图");
+      return;
+    }
+    try {
+      const response = await fetch(ref.src);
+      if (!response.ok) throw new Error("fetch failed");
+      await applyBaseBlob(await response.blob());
+    } catch {
+      setStatus("这张参考图读不到像素，请改用上传底图");
+    }
+  };
+
+  const clearBase = () => {
+    if (!docRef.current.baseImageKey) return;
+    commitDoc({ ...docRef.current, baseImageKey: null }, true);
+    setStatus("已清除底图");
+  };
+
+  const savePainting = () => {
+    const at = Date.now();
+    const next = { ...docRef.current, updatedAt: at };
+    docRef.current = next;
+    setDoc(next);
+    void enqueueSketchPersist(() => saveSketchSnap({ id: "saved", kind: "saved", at, doc: next })).then((ok) => {
+      if (!ok) {
+        setStatus("保存失败，临时备份仍会继续写");
+        return;
+      }
+      setSavedAt(at);
+      setStatus("已保存");
+    });
+  };
+
+  const openRecords = async () => {
+    const snaps = await listSketchSnaps();
+    setRecords(snaps);
+    setRecordsOpen(true);
+  };
+
+  const restoreSnap = (snap: SketchSnap) => {
+    strokeSeq = Math.max(strokeSeq, maxStrokeId(snap.doc));
+    exitMaskEdit();
+    commitDoc(snap.doc, true);
+    selectIds([]);
+    setRecordsOpen(false);
+    const label = snap.kind === "temp" ? "临时备份" : snap.kind === "saved" ? "手动保存" : "每分钟记录";
+    setStatus(`已恢复${label} ${formatBackupTime(snap.at)}`);
+  };
+
+  const currentLayer = activeLayer(doc);
+  const canClear = maskEditing ? (currentLayer.mask?.length ?? 0) > 0 : currentLayer.strokes.length > 0;
+  const dirty = doc.updatedAt > (savedAt ?? loadedAtRef.current);
 
   return (
     <div className="sketch-page" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
@@ -955,7 +1402,7 @@ export default function SketchPage() {
           />
           <span>{lineWidth}</span>
         </label>
-        <button type="button" onClick={clearAll} disabled={strokes.length === 0}>
+        <button type="button" onClick={clearAll} disabled={!canClear}>
           清空
         </button>
         <button type="button" onClick={() => void copyImage()}>
@@ -1004,6 +1451,158 @@ export default function SketchPage() {
         <span className="sketch-hint">{status || hint}</span>
       </div>
       <div className="sketch-board">
+        <aside className="sketch-layers">
+          <div className="sketch-layers-title">图层</div>
+          <div className="sketch-base">
+            <div className="sketch-base-row">
+              <span>底图</span>
+              <button type="button" onClick={() => void useActiveRefAsBase()}>
+                用参考图
+              </button>
+              <button type="button" onClick={() => baseFileRef.current?.click()}>
+                上传
+              </button>
+              <button type="button" onClick={clearBase} disabled={!doc.baseImageKey}>
+                清除
+              </button>
+            </div>
+            <label className="sketch-width" title="100 是原来的颜色，数字越小底图越淡">
+              浓淡
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={doc.baseFade}
+                onChange={(event) => setBaseFade(Number(event.target.value))}
+              />
+              <span>{doc.baseFade}</span>
+            </label>
+            <input
+              ref={baseFileRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void applyBaseBlob(file);
+              }}
+            />
+          </div>
+          <div className="sketch-layer-list">
+            {[...doc.layers].reverse().map((layer) => {
+              const selected = layer.id === doc.activeLayerId;
+              return (
+                <div
+                  key={layer.id}
+                  className={
+                    selected
+                      ? layer.visible
+                        ? "sketch-layer sketch-layer--active"
+                        : "sketch-layer sketch-layer--active sketch-layer--hidden"
+                      : layer.visible
+                        ? "sketch-layer"
+                        : "sketch-layer sketch-layer--hidden"
+                  }
+                  onClick={() => selectLayer(layer.id)}
+                >
+                  <div className="sketch-layer-main">
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleVisible(layer.id);
+                      }}
+                    >
+                      {layer.visible ? "隐藏" : "显示"}
+                    </button>
+                    <span className="sketch-layer-name">
+                      {layer.name}
+                      {layer.mask ? " · 蒙版" : ""}
+                    </span>
+                  </div>
+                  {selected ? (
+                    <div className="sketch-layer-ops">
+                      <button
+                        type="button"
+                        className={maskEditing ? "sketch-tool sketch-tool--active" : "sketch-tool"}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleMaskEdit(layer.id);
+                        }}
+                      >
+                        {maskEditing ? "退出蒙版" : layer.mask ? "编蒙版" : "加蒙版"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!layer.mask}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          deleteMask(layer.id);
+                        }}
+                      >
+                        删蒙版
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          moveLayer(layer.id, 1);
+                        }}
+                      >
+                        上
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          moveLayer(layer.id, -1);
+                        }}
+                      >
+                        下
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          <div className="sketch-layer-actions">
+            <button type="button" onClick={addLayer}>
+              新建图层
+            </button>
+            <button type="button" onClick={deleteActiveLayer} disabled={doc.layers.length < 2}>
+              删除图层
+            </button>
+            <button type="button" onClick={savePainting}>
+              保存
+            </button>
+            <button type="button" onClick={() => void openRecords()}>
+              绘画记录
+            </button>
+          </div>
+          <p className="sketch-backup-status">
+            {dirty ? "未保存" : "已保存"}
+            {tempAt ? ` · 临时备份 ${formatBackupTime(tempAt)}` : " · 临时备份写入中"}
+            {minuteAt ? ` · 记录 ${formatBackupTime(minuteAt)}` : " · 每分钟记录一次"}
+          </p>
+          {recordsOpen ? (
+            <div className="sketch-records" role="dialog" aria-label="绘画记录">
+              <div className="sketch-records-head">
+                <span>绘画记录</span>
+                <button type="button" onClick={() => setRecordsOpen(false)}>
+                  关闭
+                </button>
+              </div>
+              {records.length === 0 ? <p>还没有记录</p> : null}
+              {records.map((snap) => (
+                <button key={snap.id} type="button" onClick={() => restoreSnap(snap)}>
+                  {snap.kind === "temp" ? "临时备份" : snap.kind === "saved" ? "手动保存" : "每分钟"} · {formatBackupTime(snap.at)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </aside>
         <div className="sketch-stage" ref={stageRef}>
         <canvas
           ref={canvasRef}
