@@ -9175,9 +9175,25 @@ html {
 }
 
 .sketch-layers-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   font-size: 13px;
   font-weight: 700;
   color: #1f2329;
+}
+
+.sketch-layers-tab {
+  flex: 0 0 auto;
+  align-self: stretch;
+  width: 36px;
+  padding: 8px 0;
+  writing-mode: vertical-rl;
+  letter-spacing: 0.2em;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .sketch-base {
@@ -9349,6 +9365,10 @@ html {
 
 .sketch-canvas--copy {
   cursor: copy;
+}
+
+.sketch-canvas--select {
+  cursor: default;
 }
 
 /* 手绘页右侧参考图：只显示不进画布；可拖左边缘调宽、滚轮/双指缩放、拖动平移 */
@@ -9528,6 +9548,15 @@ html {
     flex-basis: auto;
     max-height: 46%;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  }
+
+  .sketch-layers-tab {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    z-index: 4;
+    height: 72px;
+    align-self: auto;
   }
 
   .sketch-ref-panel {

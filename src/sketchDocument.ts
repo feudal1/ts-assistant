@@ -13,7 +13,7 @@ export type MaskStroke = {
   id: number;
   points: Point[];
   width: number;
-  /** hide 把图层挖空，reveal 把蒙版补回来 */
+  /** hide 把经过的颜色洗淡，reveal 把这块淡化擦掉、恢复原色 */
   mode: "hide" | "reveal";
 };
 
@@ -22,8 +22,10 @@ export type SketchLayer = {
   name: string;
   visible: boolean;
   strokes: Stroke[];
-  /** null 表示没有蒙版；空数组表示蒙版全开、图层完整可见 */
+  /** null 表示没有蒙版；空数组表示蒙版还没涂 */
   mask: MaskStroke[] | null;
+  /** 蒙版浓淡 0–100。100 是原色，越小涂过的地方越淡，默认 90 */
+  maskFade: number;
 };
 
 export type SketchDoc = {
@@ -103,7 +105,7 @@ export function emptySketchDoc(): SketchDoc {
     activeLayerId: id,
     baseFade: 90,
     baseImageKey: null,
-    layers: [{ id, name: "图层 1", visible: true, strokes: [], mask: null }],
+    layers: [{ id, name: "图层 1", visible: true, strokes: [], mask: null, maskFade: 90 }],
   };
 }
 
@@ -124,6 +126,7 @@ export function parseDoc(raw: unknown): SketchDoc | null {
       visible: layer.visible !== false,
       strokes,
       mask,
+      maskFade: clampFade(layer.maskFade),
     });
   }
   if (layers.length === 0) return null;
@@ -177,6 +180,7 @@ export function cloneDoc(doc: SketchDoc): SketchDoc {
       id: layer.id,
       name: layer.name,
       visible: layer.visible,
+      maskFade: layer.maskFade,
       strokes: layer.strokes.map((stroke) => ({
         ...stroke,
         points: stroke.points.map((point) => ({ ...point })),

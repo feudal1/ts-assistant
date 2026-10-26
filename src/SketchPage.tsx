@@ -36,7 +36,27 @@ import {
   type StoredSketchRef,
 } from "./sketchReferenceStore";
 
-type Tool = "draw" | "erase" | "copy";
+type Tool = "draw" | "erase" | "copy" | "select";
+
+type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
+type ScaleHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+type SelectHandle = ScaleHandle | "rotate";
+type SelectGesture = {
+  mode: "move" | "scale" | "rotate";
+  handle: SelectHandle | "move";
+  start: Point;
+  ids: number[];
+  originals: Stroke[];
+  bounds: Bounds;
+  anchor: Point;
+  cx: number;
+  cy: number;
+  dx: number;
+  dy: number;
+  sx: number;
+  sy: number;
+  rot: number;
+};
 
 const COLORS = ["#1a1a1a", "#e53935", "#1664ff", "#2e7d32", "#f9a825", "#8e24aa"];
 const BACKUP_DEBOUNCE_MS = 1500;
@@ -44,6 +64,7 @@ const MINUTE_MS = 60_000;
 const MIN_POINT_DIST = 1.2;
 const REF_WIDTH_KEY = "sketch-page-ref-width-v1";
 const REF_OPEN_KEY = "sketch-page-ref-open-v1";
+const LAYERS_OPEN_KEY = "sketch-page-layers-open-v1";
 const MAX_REFS = 20;
 
 /** 手绘对照用的外部图库文章。点工具栏「参考图文章列表」后在新标签打开。 */
@@ -297,6 +318,134 @@ function nextLayerName(layers: SketchLayer[]): string {
   return `图层 ${Math.max(max, layers.length) + 1}`;
 }
 
+function strokeBounds(stroke: Stroke): Bounds {
+  const pad = stroke.width / 2;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const point of stroke.points) {
+    minX = Math.min(minX, point.x - pad);
+    minY = Math.min(minY, point.y - pad);
+    maxX = Math.max(maxX, point.x + pad);
+    maxY = Math.max(maxY, point.y + pad);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function unionBounds(strokes: Stroke[]): Bounds | null {
+  if (strokes.length === 0) return null;
+  const bounds = strokeBounds(strokes[0]);
+  for (const stroke of strokes.slice(1)) {
+    const next = strokeBounds(stroke);
+    bounds.minX = Math.min(bounds.minX, next.minX);
+    bounds.minY = Math.min(bounds.minY, next.minY);
+    bounds.maxX = Math.max(bounds.maxX, next.maxX);
+    bounds.maxY = Math.max(bounds.maxY, next.maxY);
+  }
+  return bounds;
+}
+
+function cornerPoints(bounds: Bounds): [Point, Point, Point, Point] {
+  return [
+    { x: bounds.minX, y: bounds.minY },
+    { x: bounds.maxX, y: bounds.minY },
+    { x: bounds.maxX, y: bounds.maxY },
+    { x: bounds.minX, y: bounds.maxY },
+  ];
+}
+
+function midPoint(a: Point, b: Point): Point {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+function mapSelectPoint(point: Point, gesture: SelectGesture): Point {
+  if (gesture.mode === "move") return { x: point.x + gesture.dx, y: point.y + gesture.dy };
+  if (gesture.mode === "rotate") {
+    const x = point.x - gesture.cx;
+    const y = point.y - gesture.cy;
+    const c = Math.cos(gesture.rot);
+    const s = Math.sin(gesture.rot);
+    return { x: gesture.cx + x * c - y * s, y: gesture.cy + x * s + y * c };
+  }
+  return {
+    x: gesture.anchor.x + (point.x - gesture.anchor.x) * gesture.sx,
+    y: gesture.anchor.y + (point.y - gesture.anchor.y) * gesture.sy,
+  };
+}
+
+function mapSelectStroke(stroke: Stroke, gesture: SelectGesture): Stroke {
+  const width =
+    gesture.mode === "scale" ? Math.max(0.4, (stroke.width * (Math.abs(gesture.sx) + Math.abs(gesture.sy))) / 2) : stroke.width;
+  return { ...stroke, width, points: stroke.points.map((point) => mapSelectPoint(point, gesture)) };
+}
+
+function selectionFrame(bounds: Bounds, gesture: SelectGesture | null): Point[] {
+  const corners = cornerPoints(bounds);
+  if (!gesture) return corners;
+  return corners.map((point) => mapSelectPoint(point, gesture));
+}
+
+function rotateHandle(corners: Point[]): Point {
+  const top = midPoint(corners[0], corners[1]);
+  const center = midPoint(corners[0], corners[2]);
+  const dx = top.x - center.x;
+  const dy = top.y - center.y;
+  const len = Math.hypot(dx, dy) || 1;
+  return { x: top.x + (dx / len) * 28, y: top.y + (dy / len) * 28 };
+}
+
+function frameHandles(corners: Point[]): Record<SelectHandle, Point> {
+  return {
+    nw: corners[0],
+    n: midPoint(corners[0], corners[1]),
+    ne: corners[1],
+    e: midPoint(corners[1], corners[2]),
+    se: corners[2],
+    s: midPoint(corners[2], corners[3]),
+    sw: corners[3],
+    w: midPoint(corners[3], corners[0]),
+    rotate: rotateHandle(corners),
+  };
+}
+
+function nearestHandle(point: Point, corners: Point[]): SelectHandle | null {
+  const handles = frameHandles(corners);
+  let best: SelectHandle | null = null;
+  let bestDist = Infinity;
+  for (const key of Object.keys(handles) as SelectHandle[]) {
+    const dist = Math.hypot(point.x - handles[key].x, point.y - handles[key].y);
+    const limit = key === "rotate" ? 14 : 12;
+    if (dist <= limit && dist < bestDist) {
+      best = key;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+function pointInFrame(point: Point, corners: Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = corners.length - 1; i < corners.length; j = i, i += 1) {
+    const a = corners[i];
+    const b = corners[j];
+    const hit = a.y > point.y !== b.y > point.y && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y || 1e-6) + a.x;
+    if (hit) inside = !inside;
+  }
+  return inside;
+}
+
+const OPPOSITE_HANDLE: Record<ScaleHandle, ScaleHandle> = {
+  nw: "se",
+  n: "s",
+  ne: "sw",
+  e: "w",
+  se: "nw",
+  s: "n",
+  sw: "ne",
+  w: "e",
+};
+
 export default function SketchPage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -326,6 +475,7 @@ export default function SketchPage() {
     dy: number;
     ids: number[];
   } | null>(null);
+  const selectGestureRef = useRef<SelectGesture | null>(null);
   const clipboardRef = useRef<Stroke[]>([]);
   const pasteNudgeRef = useRef(0);
   const drawingRef = useRef(false);
@@ -368,6 +518,13 @@ export default function SketchPage() {
     }
   });
   const [dragOver, setDragOver] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(() => {
+    try {
+      return localStorage.getItem(LAYERS_OPEN_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
   const [articlesOpen, setArticlesOpen] = useState(false);
   const articlesWrapRef = useRef<HTMLDivElement | null>(null);
   /** 最近一次在本页 Ctrl+C 复制笔画的时间 */
@@ -423,16 +580,19 @@ export default function SketchPage() {
     maskCtx.setTransform(1, 0, 0, 1, 0, 0);
     maskCtx.globalCompositeOperation = "source-over";
     maskCtx.clearRect(0, 0, w, h);
-    maskCtx.fillStyle = "#ffffff";
-    maskCtx.fillRect(0, 0, w, h);
     for (const stroke of layer.mask) {
-      maskCtx.globalCompositeOperation = stroke.mode === "hide" ? "destination-out" : "source-over";
-      traceStroke(maskCtx, stroke.points, stroke.width, "#000000");
+      maskCtx.globalCompositeOperation = stroke.mode === "hide" ? "source-over" : "destination-out";
+      traceStroke(maskCtx, stroke.points, stroke.width, "#ffffff");
     }
     maskCtx.globalCompositeOperation = "source-over";
-    colorCtx.globalCompositeOperation = "destination-in";
-    colorCtx.drawImage(maskCanvas, 0, 0);
-    colorCtx.globalCompositeOperation = "source-over";
+    const wash = 1 - Math.max(0, Math.min(100, layer.maskFade ?? 90)) / 100;
+    if (wash > 0) {
+      colorCtx.globalCompositeOperation = "source-atop";
+      colorCtx.globalAlpha = wash;
+      colorCtx.drawImage(maskCanvas, 0, 0);
+      colorCtx.globalAlpha = 1;
+      colorCtx.globalCompositeOperation = "source-over";
+    }
     ctx.drawImage(colorCanvas, 0, 0);
   };
 
@@ -463,12 +623,20 @@ export default function SketchPage() {
     }
     const draft = draftRef.current;
     const activeId = docRef.current.activeLayerId;
+    const gesture = selectGestureRef.current;
     for (const layer of docRef.current.layers) {
       if (!layer.visible) continue;
       let shown = layer;
+      if (gesture && layer.id === activeId) {
+        const idSet = new Set(gesture.ids);
+        shown = {
+          ...shown,
+          strokes: shown.strokes.map((stroke) => (idSet.has(stroke.id) ? mapSelectStroke(stroke, gesture) : stroke)),
+        };
+      }
       if (draft && layer.id === activeId) {
-        if (draftKindRef.current === "mask" && layer.mask) shown = { ...layer, mask: [...layer.mask, draft as MaskStroke] };
-        else if (draftKindRef.current === "stroke") shown = { ...layer, strokes: [...layer.strokes, draft as Stroke] };
+        if (draftKindRef.current === "mask" && layer.mask) shown = { ...shown, mask: [...(shown.mask ?? []), draft as MaskStroke] };
+        else if (draftKindRef.current === "stroke") shown = { ...shown, strokes: [...shown.strokes, draft as Stroke] };
       }
       paintLayer(ctx, shown, w, h);
     }
@@ -487,7 +655,37 @@ export default function SketchPage() {
       ctx.restore();
     }
     const selected = new Set(selectedRef.current);
-    if (selected.size > 0 && readActive().visible) {
+    if (toolRef.current === "select" && selected.size > 0 && readActive().visible) {
+      const bounds = gesture ? gesture.bounds : unionBounds(activeStrokes.filter((stroke) => selected.has(stroke.id)));
+      if (bounds) {
+        const corners = selectionFrame(bounds, gesture);
+        const handles = frameHandles(corners);
+        ctx.save();
+        ctx.strokeStyle = "#1664ff";
+        ctx.fillStyle = "#1664ff";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(corners[0].x, corners[0].y);
+        for (const corner of corners.slice(1)) ctx.lineTo(corner.x, corner.y);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const top = midPoint(corners[0], corners[1]);
+        ctx.beginPath();
+        ctx.moveTo(top.x, top.y);
+        ctx.lineTo(handles.rotate.x, handles.rotate.y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(handles.rotate.x, handles.rotate.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        for (const key of ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as ScaleHandle[]) {
+          const handle = handles[key];
+          ctx.fillRect(handle.x - 4, handle.y - 4, 8, 8);
+        }
+        ctx.restore();
+      }
+    } else if (selected.size > 0 && readActive().visible && toolRef.current === "copy") {
       ctx.save();
       ctx.strokeStyle = "#1664ff";
       ctx.lineWidth = 1;
@@ -823,10 +1021,11 @@ export default function SketchPage() {
     try {
       localStorage.setItem(REF_OPEN_KEY, refOpen ? "1" : "0");
       localStorage.setItem(REF_WIDTH_KEY, String(refWidth));
+      localStorage.setItem(LAYERS_OPEN_KEY, layersOpen ? "1" : "0");
     } catch {
       /* 忽略 */
     }
-  }, [refOpen, refWidth]);
+  }, [refOpen, refWidth, layersOpen]);
 
   /** 用 Clipboard API 读图（「粘贴参考图」按钮、以及 Ctrl+V 收不到 paste 事件时的兜底）。 */
   const readClipboardImages = useCallback(async (): Promise<Blob[] | null> => {
@@ -994,6 +1193,102 @@ export default function SketchPage() {
     setCanUndo(true);
   };
 
+  const startSelectGesture = (mode: SelectGesture["mode"], handle: SelectGesture["handle"], point: Point, ids: number[]) => {
+    const originals = cloneStrokes(readActive().strokes.filter((stroke) => ids.includes(stroke.id)));
+    const bounds = unionBounds(originals);
+    if (!bounds) return;
+    const corners = cornerPoints(bounds);
+    const handles = frameHandles(corners);
+    const anchor = handle !== "move" && handle !== "rotate" ? handles[OPPOSITE_HANDLE[handle]] : { x: bounds.minX, y: bounds.minY };
+    selectGestureRef.current = {
+      mode,
+      handle,
+      start: point,
+      ids: [...ids],
+      originals,
+      bounds,
+      anchor,
+      cx: (bounds.minX + bounds.maxX) / 2,
+      cy: (bounds.minY + bounds.maxY) / 2,
+      dx: 0,
+      dy: 0,
+      sx: 1,
+      sy: 1,
+      rot: 0,
+    };
+  };
+
+  const beginSelect = (point: Point) => {
+    const strokes = readActive().strokes;
+    const ids = selectedRef.current;
+    const selected = strokes.filter((stroke) => ids.includes(stroke.id));
+    const bounds = unionBounds(selected);
+    if (bounds) {
+      const corners = cornerPoints(bounds);
+      const handle = nearestHandle(point, corners);
+      if (handle) {
+        startSelectGesture(handle === "rotate" ? "rotate" : "scale", handle, point, ids);
+        return;
+      }
+      if (pointInFrame(point, corners)) {
+        startSelectGesture("move", "move", point, ids);
+        return;
+      }
+    }
+    const hit = [...strokes].reverse().find((stroke) => strokeHitsPoint(stroke, point.x, point.y, 6)) ?? null;
+    if (hit) {
+      const nextIds = ids.includes(hit.id) ? ids : [hit.id];
+      selectIds(nextIds);
+      startSelectGesture("move", "move", point, nextIds);
+      marqueeRef.current = null;
+      return;
+    }
+    selectIds([]);
+    selectGestureRef.current = null;
+    marqueeRef.current = { x: point.x, y: point.y, w: 0, h: 0 };
+  };
+
+  const updateSelectGesture = (point: Point) => {
+    const gesture = selectGestureRef.current;
+    if (!gesture) return;
+    if (gesture.mode === "move") {
+      gesture.dx = point.x - gesture.start.x;
+      gesture.dy = point.y - gesture.start.y;
+    } else if (gesture.mode === "rotate") {
+      const start = Math.atan2(gesture.start.y - gesture.cy, gesture.start.x - gesture.cx);
+      const now = Math.atan2(point.y - gesture.cy, point.x - gesture.cx);
+      gesture.rot = now - start;
+    } else {
+      const lockX = gesture.handle === "n" || gesture.handle === "s";
+      const lockY = gesture.handle === "e" || gesture.handle === "w";
+      const baseX = gesture.start.x - gesture.anchor.x;
+      const baseY = gesture.start.y - gesture.anchor.y;
+      let sx = lockX ? 1 : (point.x - gesture.anchor.x) / (baseX || 1e-6);
+      let sy = lockY ? 1 : (point.y - gesture.anchor.y) / (baseY || 1e-6);
+      if (!Number.isFinite(sx) || Math.abs(sx) < 0.05) sx = 0.05 * Math.sign(sx || 1);
+      if (!Number.isFinite(sy) || Math.abs(sy) < 0.05) sy = 0.05 * Math.sign(sy || 1);
+      gesture.sx = sx;
+      gesture.sy = sy;
+    }
+  };
+
+  const finishSelectGesture = () => {
+    const gesture = selectGestureRef.current;
+    selectGestureRef.current = null;
+    if (!gesture) return;
+    const moved = gesture.mode === "move" && Math.hypot(gesture.dx, gesture.dy) >= 2;
+    const scaled = gesture.mode === "scale" && (Math.abs(gesture.sx - 1) > 0.01 || Math.abs(gesture.sy - 1) > 0.01);
+    const rotated = gesture.mode === "rotate" && Math.abs(gesture.rot) > 0.01;
+    if (!moved && !scaled && !rotated) return;
+    const mapped = new Map(gesture.originals.map((stroke) => [stroke.id, mapSelectStroke(stroke, gesture)]));
+    replaceActive(
+      { strokes: readActive().strokes.map((stroke) => mapped.get(stroke.id) ?? stroke) },
+      true,
+    );
+    const label = gesture.mode === "move" ? "已移动" : gesture.mode === "rotate" ? "已旋转" : "已缩放";
+    setStatus(`${label} ${gesture.ids.length} 笔`);
+  };
+
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0) return;
     try {
@@ -1013,7 +1308,7 @@ export default function SketchPage() {
           return;
         }
         draftKindRef.current = "mask";
-        draftRef.current = { id: nextStrokeId(), points: [point], width: Math.max(12, widthRef.current * 2), mode: "hide" };
+        draftRef.current = { id: nextStrokeId(), points: [point], width: Math.max(1, widthRef.current), mode: "hide" };
       } else {
         draftKindRef.current = "stroke";
         draftRef.current = {
@@ -1027,7 +1322,7 @@ export default function SketchPage() {
     } else if (toolRef.current === "erase") {
       pushUndo();
       eraserRef.current = point;
-      const radius = maskEditingRef.current ? Math.max(12, widthRef.current * 2) : Math.max(8, widthRef.current * 2);
+      const radius = Math.max(8, widthRef.current * 2);
       if (maskEditingRef.current) {
         if (!layer.mask) {
           undoRef.current.pop();
@@ -1040,6 +1335,8 @@ export default function SketchPage() {
       } else {
         applyLive({ strokes: eraseAt(layer.strokes, point.x, point.y, radius) });
       }
+    } else if (toolRef.current === "select") {
+      beginSelect(point);
     } else {
       const hit =
         [...layer.strokes].reverse().find((stroke) => strokeHitsPoint(stroke, point.x, point.y, 6)) ?? null;
@@ -1063,7 +1360,7 @@ export default function SketchPage() {
     if (toolRef.current === "erase") {
       eraserRef.current = point;
       if (drawingRef.current) {
-        const radius = maskEditingRef.current ? Math.max(12, widthRef.current * 2) : Math.max(8, widthRef.current * 2);
+        const radius = Math.max(8, widthRef.current * 2);
         const layer = readActive();
         if (maskEditingRef.current && layer.mask) applyLive({ mask: eraseAt(layer.mask, point.x, point.y, radius) });
         else if (!maskEditingRef.current) applyLive({ strokes: eraseAt(layer.strokes, point.x, point.y, radius) });
@@ -1078,6 +1375,8 @@ export default function SketchPage() {
       if (!last || Math.hypot(point.x - last.x, point.y - last.y) >= MIN_POINT_DIST) {
         draftRef.current.points.push(point);
       }
+    } else if (selectGestureRef.current) {
+      updateSelectGesture(point);
     } else if (copyDragRef.current) {
       copyDragRef.current.dx = point.x - copyDragRef.current.x;
       copyDragRef.current.dy = point.y - copyDragRef.current.y;
@@ -1120,6 +1419,8 @@ export default function SketchPage() {
           setCanUndo(undoRef.current.length > 0);
         }
       }
+    } else if (selectGestureRef.current) {
+      finishSelectGesture();
     } else if (copyDragRef.current) {
       const drag = copyDragRef.current;
       copyDragRef.current = null;
@@ -1140,7 +1441,13 @@ export default function SketchPage() {
       if (Math.abs(rect.w) > 4 || Math.abs(rect.h) > 4) {
         const ids = readActive().strokes.filter((stroke) => strokeHitsRect(stroke, rect)).map((stroke) => stroke.id);
         selectIds(ids);
-        setStatus(ids.length > 0 ? `已选 ${ids.length} 笔，拖动即可复制` : "框内没有笔画");
+        setStatus(
+          ids.length > 0
+            ? toolRef.current === "select"
+              ? `已选 ${ids.length} 笔，拖动移动，方块缩放，圆点旋转`
+              : `已选 ${ids.length} 笔，拖动即可复制`
+            : "框内没有笔画",
+        );
       }
     }
     redraw();
@@ -1161,17 +1468,20 @@ export default function SketchPage() {
   };
 
   const hint = maskEditing
-    ? "蒙版：笔把当前图层涂掉，橡皮把蒙版擦开"
+    ? "蒙版：笔刷过的颜色变淡，浓淡默认 90；橡皮把淡化擦掉，线条形状不变"
     : tool === "draw"
       ? "按住拖动画线；底图浓淡默认 90；未保存也会写临时备份"
       : tool === "erase"
         ? "按住擦除当前图层经过的笔画"
-        : "拖动画布上的线即可复制；空白处拖出框可选多笔";
+        : tool === "select"
+          ? "点选或框选；拖动移动，四边方块缩放，上方圆点旋转"
+          : "拖动画布上的线即可复制；空白处拖出框可选多笔";
 
   const selectTool = (id: Tool) => {
     toolRef.current = id;
     setTool(id);
-    if (id !== "copy") selectIds([]);
+    if (id !== "copy" && id !== "select") selectIds([]);
+    selectGestureRef.current = null;
     eraserRef.current = null;
     redraw();
   };
@@ -1233,7 +1543,7 @@ export default function SketchPage() {
     setMaskEditing(true);
     selectTool("draw");
     selectIds([]);
-    setStatus(layer.mask ? "正在编蒙版" : "已加蒙版，笔涂掉、橡皮擦开");
+    setStatus(layer.mask ? "正在编蒙版，涂过的颜色会变淡" : "已加蒙版，涂过的颜色变淡，线条不会被切断");
   };
 
   const deleteMask = (id: string) => {
@@ -1265,7 +1575,7 @@ export default function SketchPage() {
     exitMaskEdit();
     const current = docRef.current;
     const id = `layer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const layer: SketchLayer = { id, name: nextLayerName(current.layers), visible: true, strokes: [], mask: null };
+    const layer: SketchLayer = { id, name: nextLayerName(current.layers), visible: true, strokes: [], mask: null, maskFade: 90 };
     commitDoc({ ...current, activeLayerId: id, layers: [...current.layers, layer] }, true);
     selectIds([]);
     setStatus(`已新建${layer.name}`);
@@ -1281,6 +1591,17 @@ export default function SketchPage() {
     commitDoc({ ...current, layers, activeLayerId }, true);
     selectIds([]);
     setStatus("已删除图层");
+  };
+
+  const setMaskFade = (id: string, maskFade: number) => {
+    const next = {
+      ...docRef.current,
+      updatedAt: Date.now(),
+      layers: docRef.current.layers.map((layer) => (layer.id === id ? { ...layer, maskFade } : layer)),
+    };
+    docRef.current = next;
+    setDoc(next);
+    redraw();
   };
 
   const setBaseFade = (baseFade: number) => {
@@ -1367,6 +1688,13 @@ export default function SketchPage() {
       <div className="sketch-toolbar">
         <button
           type="button"
+          className={tool === "select" ? "sketch-tool sketch-tool--active" : "sketch-tool"}
+          onClick={() => selectTool("select")}
+        >
+          选取
+        </button>
+        <button
+          type="button"
           className={tool === "copy" ? "sketch-tool sketch-tool--active" : "sketch-tool"}
           onClick={() => selectTool("copy")}
         >
@@ -1451,8 +1779,19 @@ export default function SketchPage() {
         <span className="sketch-hint">{status || hint}</span>
       </div>
       <div className="sketch-board">
+        {layersOpen ? null : (
+          <button type="button" className="sketch-layers-tab" onClick={() => setLayersOpen(true)}>
+            图层
+          </button>
+        )}
+        {layersOpen ? (
         <aside className="sketch-layers">
-          <div className="sketch-layers-title">图层</div>
+          <div className="sketch-layers-title">
+            <span>图层</span>
+            <button type="button" onClick={() => setLayersOpen(false)}>
+              收起
+            </button>
+          </div>
           <div className="sketch-base">
             <div className="sketch-base-row">
               <span>底图</span>
@@ -1543,6 +1882,23 @@ export default function SketchPage() {
                       >
                         删蒙版
                       </button>
+                      {layer.mask ? (
+                        <label
+                          className="sketch-width"
+                          title="100 是原来的颜色，数字越小蒙到的地方越淡"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          浓淡
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={layer.maskFade}
+                            onChange={(event) => setMaskFade(layer.id, Number(event.target.value))}
+                          />
+                          <span>{layer.maskFade}</span>
+                        </label>
+                      ) : null}
                       <button
                         type="button"
                         onClick={(event) => {
@@ -1603,11 +1959,18 @@ export default function SketchPage() {
             </div>
           ) : null}
         </aside>
+        ) : null}
         <div className="sketch-stage" ref={stageRef}>
         <canvas
           ref={canvasRef}
           className={
-            tool === "erase" ? "sketch-canvas sketch-canvas--erase" : tool === "copy" ? "sketch-canvas sketch-canvas--copy" : "sketch-canvas"
+            tool === "erase"
+              ? "sketch-canvas sketch-canvas--erase"
+              : tool === "copy"
+                ? "sketch-canvas sketch-canvas--copy"
+                : tool === "select"
+                  ? "sketch-canvas sketch-canvas--select"
+                  : "sketch-canvas"
           }
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
