@@ -3,7 +3,8 @@
  * 连接全是插头和杜邦线。侧壁不再开充电口，线从背板出去。
  * 躯干宽 X 为 110，颈盖插槽在宽度正中。前后保持原来的厚度，高度 Z 为 110。没有底座，底板不再开开发板定位槽和左侧插头让位。背后用 2 mm 背板，四角 M4 锁上，左右各一个偏低的 13×8 圆角 Type-C 出线口，两孔靠近并落在宽度正中。
  * 一块 85×110×12 的面包板站在腔里，长边 110 沿左右横放，高 85，厚 12 沿前后，孔面朝后。板上没有安装孔。ESP32 插在孔面正中，竖着，板面 25×25、厚 3。四颗全长 10 mm 的螺丝从背后往腔里拧，顶住孔面，板被顶到前方挡条上。躯干加宽到 118 才放得下这块横板，前后深度和高度仍是原来的 44 和 110。
- * 头腔保留。摄像头和表情屏坐在腔里的安装座上，头背用 2 mm 背板和四颗 M2 锁上。颈盖和头底的过线是绕齿轴的环槽，头转动时线槽仍然对齐。
+ * 头腔保留。摄像头和表情屏坐在腔里的安装座上，头背用 2 mm 背板和四颗 M2 锁上。颈盖和头底的过线是绕齿轴的环槽，环槽贯穿盖厚，头转动时线槽仍然对齐。
+ * 颈盖四角锁耳用 M2 锁到机身顶面；舵机耳贴死顶盖底面（安装面与底面同面），装配里放 MG90S 示意件。
  * 装配里另有三束示意线（头束、电源束、舵机束），只用于看走线，不写进打印文件。
  * 运行：npx tsx scripts/build-simple-robot.mts
  */
@@ -337,6 +338,10 @@ const torso: NativeBody = bodyOf(
     ...bossOps,
     box("neck-groove", "颈盖插槽", "cutBox", [BODY_CX, 0, BODY_TOP_Z - 3.3], 65.8, 43.8, 3.6),
     box("neck-open", "顶部装配口", "cutBox", [BODY_CX, 1.2, BODY_TOP_Z - 6.2], 60, 40.4, 6.6),
+    // 颈盖四角锁耳落点：在插槽外沿顶面打 M2 底孔，盖板锁死不转不拔。
+    ...([[-34, 22], [34, 22], [-34, -22], [34, -22]] as [number, number][]).map(([x, y], i) =>
+      cyl(`lid-lock-${i}`, `颈盖锁底孔${i + 1}`, "cutCylinder", [x, y, BODY_TOP_Z + 0.2], [0, 0, -1], 1.8, 8),
+    ),
     box("bb-shelf", "面包板托台", "addBox", [0, -6.75, 3], 92, 12.5, BB_Z0 - 0.2 - 3),
     ...clampCenters.map((c) => {
       const reach = c.x > 0 ? INNER_X1 + 0.4 : INNER_X0 - 0.4;
@@ -415,6 +420,12 @@ const clampScrews: NativeBody = {
   color: "#cbd5e1",
 };
 
+const lidLockCenters: [number, number][] = [
+  [-34, 22],
+  [34, 22],
+  [-34, -22],
+  [34, -22],
+];
 const lid: NativeBody = bodyOf(
   "颈盖",
   [-32.5, -21.5, -3],
@@ -422,16 +433,19 @@ const lid: NativeBody = bodyOf(
   3.15,
   [
     box("cap", "顶盖", "addBox", [0, 0, 0], 70, 48, 3),
-    box("ear-pocket", "舵机耳槽", "cutBox", [servoX, 0, -3.2], 34.4, 14.2, 3.25),
-    cyl("servo-seat-a", "舵机螺丝沉孔", "cutCylinder", [servoX - 13.9, 0, -0.4], ZUP, 5, 0.8),
-    cyl("servo-seat-b", "舵机螺丝沉孔", "cutCylinder", [servoX + 13.9, 0, -0.4], ZUP, 5, 0.8),
-    cyl("servo-screw-a", "舵机螺丝孔", "cutCylinder", [servoX - 13.9, 0, -0.5], ZUP, 2.2, 4.2),
-    cyl("servo-screw-b", "舵机螺丝孔", "cutCylinder", [servoX + 13.9, 0, -0.5], ZUP, 2.2, 4.2),
+    // 四角锁耳伸出插槽外，坐在机身顶面上，和顶盖同高。
+    ...lidLockCenters.map(([x, y], i) => box(`lock-tab-${i}`, `颈盖锁耳${i + 1}`, "addBox", [x, y, 0], 8, 8, 3)),
+    ...lidLockCenters.map(([x, y], i) => cyl(`lock-clear-${i}`, `颈盖锁过孔${i + 1}`, "cutCylinder", [x, y, -0.2], ZUP, 2.4, 3.6)),
+    ...lidLockCenters.map(([x, y], i) => cyl(`lock-cs-${i}`, `颈盖锁沉孔${i + 1}`, "cutCylinder", [x, y, 3.2], [0, 0, -1], 4.6, 1.4)),
+    // 耳槽顶面切到 z=0，与顶盖底面同面，舵机耳贴平不再落台阶。
+    box("ear-pocket", "舵机耳槽", "cutBox", [servoX, 0, -3.2], 34.4, 14.2, 3.2),
+    cyl("servo-screw-a", "舵机螺丝孔", "cutCylinder", [servoX - 13.9, 0, -0.1], ZUP, 2.2, 3.4),
+    cyl("servo-screw-b", "舵机螺丝孔", "cutCylinder", [servoX + 13.9, 0, -0.1], ZUP, 2.2, 3.4),
     cyl("servo-top-a", "舵机螺丝顶沉孔", "cutCylinder", [servoX - 13.9, 0, 3.2], [0, 0, -1], 4.6, 1.4),
     cyl("servo-top-b", "舵机螺丝顶沉孔", "cutCylinder", [servoX + 13.9, 0, 3.2], [0, 0, -1], 4.6, 1.4),
     cyl("shaft-hole", "齿轴孔", "cutCylinder", [0, 0, -3.3], ZUP, 11, 7),
-    cyl("cable-entry", "环槽进线", "cutCylinder", [0, 14.5, -3.3], ZUP, 8, 4),
-    sketch("cable-ring", "转头环槽", "cutSketch", [0, 0, 0.1], ZUP, 3.2, [1, 0, 0], [0, 1, 0], circleLoop(16.5), circleLoop(12)),
+    // 环槽从唇底贯穿到顶面，转头全程过线不断。
+    sketch("cable-ring", "转头环槽", "cutSketch", [0, 0, -3.3], ZUP, 6.6, [1, 0, 0], [0, 1, 0], circleLoop(16.5), circleLoop(12)),
   ],
 );
 
@@ -601,6 +615,30 @@ const plugR = 10.8;
 const plugLoop = circleLoop(plugR).map(([x, y]) => [+(x + plugR).toFixed(4), +(y + plugR).toFixed(4)]);
 const plug: NativeBody = bodyOf("顶塞", [-plugR, -plugR, 0], [plugLoop], 2, []);
 
+// MG90S 示意：齿轴对中心，外壳中心在 servoX。耳顶面贴颈盖底面 z=0，身在下方。
+const SERVO_BODY_L = 22.8;
+const SERVO_BODY_W = 12.2;
+const SERVO_BODY_H = 22.5;
+const SERVO_EAR_L = 32.5;
+const SERVO_EAR_T = 2.5;
+const SERVO_HOLE_SPAN = 27.8;
+const servo: NativeBody = {
+  ...bodyOf(
+    "MG90S",
+    [servoX - SERVO_BODY_L / 2, -SERVO_BODY_W / 2, -SERVO_EAR_T - SERVO_BODY_H],
+    [[[0, 0], [SERVO_BODY_L, 0], [SERVO_BODY_L, SERVO_BODY_W], [0, SERVO_BODY_W]]],
+    SERVO_BODY_H,
+    [
+      box("ears", "安装耳", "addBox", [servoX, 0, -SERVO_EAR_T], SERVO_EAR_L, SERVO_BODY_W, SERVO_EAR_T),
+      cyl("ear-hole-a", "耳孔", "cutCylinder", [servoX - SERVO_HOLE_SPAN / 2, 0, -SERVO_EAR_T - 0.1], ZUP, 2.2, SERVO_EAR_T + 0.3),
+      cyl("ear-hole-b", "耳孔", "cutCylinder", [servoX + SERVO_HOLE_SPAN / 2, 0, -SERVO_EAR_T - 0.1], ZUP, 2.2, SERVO_EAR_T + 0.3),
+      cyl("hub", "齿轴凸台", "addCylinder", [0, 0, -SERVO_EAR_T], ZUP, 11.6, SERVO_EAR_T + 3.2),
+      cyl("spline", "齿轴", "addCylinder", [0, 0, 3.2], ZUP, 4.8, 3.5),
+    ],
+  ),
+  color: "#1e3a5f",
+};
+
 function build(body: NativeBody): EvaluatedBody {
   const evaluated = evaluateNativeBody(kernel, body);
   if (!(evaluated.volumeMm3 > 0) || evaluated.indices.length < 30) throw new Error(`${body.name} 没有生成实体`);
@@ -616,6 +654,7 @@ const lidMesh = build(lid);
 const headMesh = build(head);
 const headPlateMesh = build(headPlate);
 const plugMesh = build(plug);
+const servoMesh = build(servo);
 const headLoomMesh = build(headLoom);
 const powerLoomMesh = build(powerLoom);
 const servoLoomMesh = build(servoLoom);
@@ -628,6 +667,7 @@ lid.evaluated = lidMesh;
 head.evaluated = headMesh;
 headPlate.evaluated = headPlateMesh;
 plug.evaluated = plugMesh;
+servo.evaluated = servoMesh;
 headLoom.evaluated = headLoomMesh;
 powerLoom.evaluated = powerLoomMesh;
 servoLoom.evaluated = servoLoomMesh;
@@ -729,16 +769,26 @@ for (const screw of screwCenters) {
 }
 check("颈盖螺丝孔", lidMesh, [servoX - 13.9, 0, 1], false);
 check("颈盖螺丝打穿", lidMesh, [servoX - 13.9, 0, 2.9], false);
+check("舵机安装面与底面同面", lidMesh, [servoX, 6.5, -0.05], false);
+check("舵机安装面留耳槽", lidMesh, [servoX, 0, -1.5], false);
 check("舵盘锁紧孔", headMesh, [8, 0, 2.7], false);
 check("螺丝刀口", headMesh, [0, 0, 51], false);
 check("头背开口", headMesh, [0, -22, 26], false);
 check("头背边框", headMesh, [29, -22, 26], true);
 check("头腔还在", headMesh, [0, 0, 26], false);
 const lidAt = (p: number[]) => solidAt(lidMesh, [p[0], p[1], p[2] - LID_Z]);
-check("颈盖过线孔", lidMesh, [0, 14.5, 1], false);
+check("颈盖环槽贯穿顶", lidMesh, [0, 14.5, 1], false);
+check("颈盖环槽贯穿底", lidMesh, [0, 14.5, -2], false);
 check("颈盖环槽侧面", lidMesh, [14.5, 0, 1], false);
 check("颈盖环槽背后", lidMesh, [0, -14.5, 1], false);
 check("颈盖环槽中心留料", lidMesh, [0, 8, 1], true);
+for (const [x, y] of lidLockCenters) {
+  check(`颈盖锁过孔${x},${y}`, lidMesh, [x, y, 1], false);
+  check(`机身锁底孔${x},${y}`, torsoMesh, [x, y, BODY_TOP_Z - 2], false);
+  check(`颈盖锁耳${x},${y}`, lidMesh, [x + (x > 0 ? 2.5 : -2.5), y + (y > 0 ? 2.5 : -2.5), 1.5], true);
+}
+check("舵机耳贴底面", servoMesh, [servoX, 0, -0.2], true);
+check("舵机齿轴对中", servoMesh, [0, 0, 4], true);
 check("头环槽", headMesh, [0, 14.5, 2], false);
 check("头环槽侧面", headMesh, [14.5, 0, 2], false);
 check("头底不再是一条宽缝", headMesh, [22, 14, 2], true);
@@ -752,7 +802,8 @@ for (const b of headBosses) {
   check(`头背板过孔${b.name}`, headPlateMesh, [b.x, -25, b.z], false);
   check(`头背板底孔${b.name}`, headMesh, [b.x, -23, b.z], false);
 }
-for (const p of [[20, 10, BODY_TOP_Z - 2], [0, -16, BODY_TOP_Z - 2], [-20, -15, BODY_TOP_Z - 2.8], [28, 0, BODY_TOP_Z - 1.5]] as number[][]) {
+// 插唇取样避开贯穿环槽（r=12..16.5）和锁耳/舵机耳槽。
+for (const p of [[20, 10, BODY_TOP_Z - 2], [0, -19, BODY_TOP_Z - 2], [-20, -15, BODY_TOP_Z - 2.8], [28, 0, BODY_TOP_Z - 1.5]] as number[][]) {
   if (solidAt(torsoMesh, p) && lidAt(p)) throw new Error(`机身和颈盖干涉 ${p.join(",")}`);
   if (!lidAt(p)) throw new Error(`颈盖插唇缺失 ${p.join(",")}`);
   if (solidAt(torsoMesh, p)) throw new Error(`插槽未掏空 ${p.join(",")}`);
@@ -769,6 +820,7 @@ function airAt(p: Pt): boolean {
   if (solidAt(breadboardMesh, p)) return false;
   if (solidAt(espMesh, p)) return false;
   if (solidAt(screwMesh, p)) return false;
+  if (solidAt(servoMesh, [p[0], p[1], p[2] - LID_Z])) return false;
   return true;
 }
 const bbMidY = (BB_BACK + BB_FRONT) / 2;
@@ -851,6 +903,7 @@ const headPlatePath = "feudal3d:头背板";
 const headLoomPath = "feudal3d:头束";
 const powerLoomPath = "feudal3d:电源束";
 const servoLoomPath = "feudal3d:舵机束";
+const servoPath = "feudal3d:MG90S";
 const row = (body: NativeBody) => ({ bodies: 1, nativeBodies: [body] });
 const project = {
   format: "feudal3d-assembly-2",
@@ -862,6 +915,7 @@ const project = {
     component("机身-1", torsoPath, 0, true),
     component("背板-1", platePath, 0, true),
     component("颈盖-1", lidPath, LID_Z, true),
+    { ...component("MG90S-1", servoPath, LID_Z, true), parentId: "颈盖-1" },
     component("头-1", headPath, HEAD_Z, false),
     { ...component("头背板-1", headPlatePath, HEAD_Z, false), parentId: "头-1" },
     component("头束", headLoomPath, 0, true),
@@ -913,6 +967,7 @@ const project = {
     [`${headLoomPath}|${cfg}`]: row(headLoom),
     [`${powerLoomPath}|${cfg}`]: row(powerLoom),
     [`${servoLoomPath}|${cfg}`]: row(servoLoom),
+    [`${servoPath}|${cfg}`]: row(servo),
     [`feudal3d:面包板|${cfg}`]: row(breadboard),
     [`feudal3d:ESP32|${cfg}`]: row(esp32),
     [`feudal3d:夹紧螺丝|${cfg}`]: row(clampScrews),
