@@ -157,11 +157,28 @@ function splitStrokeByLasso(stroke: Stroke, poly: Point[]): { inside: Stroke[]; 
   const inside = pieces.filter((piece) => piece.inside && piece.points.length >= 2);
   const outside = pieces.filter((piece) => !piece.inside && piece.points.length >= 2);
   if (inside.length === 0) return null;
-  if (outside.length === 0 && inside.length === 1) return { inside: [stroke], outside: [] };
+  const insideSpan = inside.reduce((sum, piece) => sum + polylineLength(piece.points), 0);
+  const whole = polylineLength(stroke.points);
+  if (outside.length === 0 && inside.length === 1 && insideSpan > whole * 0.92) return { inside: [stroke], outside: [] };
   return {
     inside: inside.map((piece) => ({ ...stroke, id: nextStrokeId(), points: piece.points })),
     outside: outside.map((piece) => ({ ...stroke, id: nextStrokeId(), points: piece.points })),
   };
+}
+
+function polylineLength(points: Point[]): number {
+  let length = 0;
+  for (let i = 1; i < points.length; i += 1) length += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+  return length;
+}
+
+/** 绕一圈或明显拐弯的是截断；近乎直线的拖动才是移动已截出的那段。 */
+function pathIsCut(path: Point[]): boolean {
+  if (path.length < 3) return false;
+  let travel = 0;
+  for (let i = 1; i < path.length; i += 1) travel += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+  const chord = Math.hypot(path[path.length - 1].x - path[0].x, path[path.length - 1].y - path[0].y);
+  return travel > 28 && travel > chord * 1.35;
 }
 
 function circleCrossings(a: Point, b: Point, center: Point, radius: number): number[] {
@@ -1336,32 +1353,20 @@ export default function SketchPage() {
   };
 
   const beginSelect = (point: Point) => {
-    const strokes = readActive().strokes;
     const ids = selectedRef.current;
-    const selected = strokes.filter((stroke) => ids.includes(stroke.id));
+    const selected = readActive().strokes.filter((stroke) => ids.includes(stroke.id));
     const bounds = unionBounds(selected);
-    if (bounds) {
-      const corners = cornerPoints(bounds);
-      const handle = nearestHandle(point, corners);
+    if (bounds && toolRef.current === "select") {
+      const handle = nearestHandle(point, cornerPoints(bounds));
       if (handle) {
         startSelectGesture(handle === "rotate" ? "rotate" : "scale", handle, point, ids);
-        return;
-      }
-      if (pointInFrame(point, corners)) {
-        startSelectGesture("move", "move", point, ids);
+        marqueeRef.current = null;
+        copyDragRef.current = null;
         return;
       }
     }
-    const hit = [...strokes].reverse().find((stroke) => strokeHitsPoint(stroke, point.x, point.y, 6)) ?? null;
-    if (hit) {
-      const nextIds = ids.includes(hit.id) ? ids : [hit.id];
-      selectIds(nextIds);
-      startSelectGesture("move", "move", point, nextIds);
-      marqueeRef.current = null;
-      return;
-    }
-    selectIds([]);
     selectGestureRef.current = null;
+    copyDragRef.current = null;
     marqueeRef.current = [point];
   };
 
@@ -1387,6 +1392,76 @@ export default function SketchPage() {
       gesture.sx = sx;
       gesture.sy = sy;
     }
+  };
+
+  const finishDrawnSelection = () => {
+    const path = marqueeRef.current;
+    marqueeRef.current = null;
+    if (!path || path.length < 2) return;
+    const end = path[path.length - 1];
+    const dx = end.x - path[0].x;
+    const dy = end.y - path[0].y;
+    const selected = readActive().strokes.filter((stroke) => selectedRef.current.includes(stroke.id));
+    const startedOnSelection = selected.some((stroke) => strokeHitsPoint(stroke, path[0].x, path[0].y, 8));
+    if (!pathIsCut(path) && startedOnSelection && Math.hypot(dx, dy) >= 4) {
+      if (toolRef.current === "copy") {
+        const copies = selected.map((stroke) => translateStroke(stroke, dx, dy));
+        clipboardRef.current = cloneStrokes(selected);
+        pasteNudgeRef.current = 0;
+        replaceActive({ strokes: [...readActive().strokes, ...copies] }, true);
+        selectIds(copies.map((stroke) => stroke.id));
+        setStatus(`已复制 ${copies.length} 段`);
+      } else {
+        const idSet = new Set(selectedRef.current);
+        replaceActive(
+          {
+            strokes: readActive().strokes.map((stroke) =>
+              idSet.has(stroke.id)
+                ? { ...stroke, points: stroke.points.map((point) => ({ x: point.x + dx, y: point.y + dy })) }
+                : stroke,
+            ),
+          },
+          true,
+        );
+        setStatus(`已移动 ${selected.length} 段`);
+      }
+      return;
+    }
+    if (!pathIsCut(path)) {
+      setStatus("画出一圈才会截断，按住线拖动不会把整条选走");
+      return;
+    }
+    const next: Stroke[] = [];
+    const ids: number[] = [];
+    let cut = false;
+    for (const stroke of readActive().strokes) {
+      const parts = splitStrokeByLasso(stroke, path);
+      if (!parts) {
+        next.push(stroke);
+        continue;
+      }
+      const whole = parts.outside.length === 0 && parts.inside.length === 1 && parts.inside[0].id === stroke.id;
+      if (whole) {
+        next.push(stroke);
+        ids.push(stroke.id);
+        continue;
+      }
+      cut = true;
+      next.push(...parts.outside, ...parts.inside);
+      ids.push(...parts.inside.map((piece) => piece.id));
+    }
+    if (ids.length === 0) {
+      selectIds([]);
+      setStatus("圈里没有笔画");
+      return;
+    }
+    if (cut) replaceActive({ strokes: next }, true);
+    selectIds(ids);
+    setStatus(
+      toolRef.current === "select"
+        ? `已截出 ${ids.length} 段，直线拖动这段可移动，方块缩放，圆点旋转`
+        : `已截出 ${ids.length} 段，直线拖动这段可复制`,
+    );
   };
 
   const finishSelectGesture = () => {
@@ -1452,21 +1527,8 @@ export default function SketchPage() {
       } else {
         applyLive({ strokes: eraseAt(layer.strokes, point.x, point.y, radius) });
       }
-    } else if (toolRef.current === "select") {
-      beginSelect(point);
     } else {
-      const hit =
-        [...layer.strokes].reverse().find((stroke) => strokeHitsPoint(stroke, point.x, point.y, 6)) ?? null;
-      if (hit) {
-        const ids = selectedRef.current.includes(hit.id) ? selectedRef.current : [hit.id];
-        selectIds(ids);
-        copyDragRef.current = { x: point.x, y: point.y, dx: 0, dy: 0, ids: [...ids] };
-        marqueeRef.current = null;
-      } else {
-        selectIds([]);
-        copyDragRef.current = null;
-        marqueeRef.current = [point];
-      }
+      beginSelect(point);
     }
     setTick((n) => n + 1);
     redraw();
@@ -1554,41 +1616,7 @@ export default function SketchPage() {
         setStatus(`已复制 ${copies.length} 笔`);
       }
     } else if (marqueeRef.current) {
-      const path = marqueeRef.current;
-      marqueeRef.current = null;
-      if (path.length >= 3) {
-        const next: Stroke[] = [];
-        const ids: number[] = [];
-        let cut = false;
-        for (const stroke of readActive().strokes) {
-          const parts = splitStrokeByLasso(stroke, path);
-          if (!parts) {
-            next.push(stroke);
-            continue;
-          }
-          const whole = parts.outside.length === 0 && parts.inside.length === 1 && parts.inside[0].id === stroke.id;
-          if (whole) {
-            next.push(stroke);
-            ids.push(stroke.id);
-            continue;
-          }
-          cut = true;
-          next.push(...parts.outside, ...parts.inside);
-          ids.push(...parts.inside.map((piece) => piece.id));
-        }
-        if (ids.length === 0) {
-          selectIds([]);
-          setStatus("圈里没有笔画");
-        } else {
-          if (cut) replaceActive({ strokes: next }, true);
-          selectIds(ids);
-          setStatus(
-            toolRef.current === "select"
-              ? `已截出 ${ids.length} 段，拖动移动，方块缩放，圆点旋转`
-              : `已截出 ${ids.length} 段，拖动即可复制`,
-          );
-        }
-      }
+      finishDrawnSelection();
     }
     redraw();
   };
@@ -1614,8 +1642,8 @@ export default function SketchPage() {
       : tool === "erase"
         ? "按住擦除当前图层经过的笔画"
         : tool === "select"
-          ? "按住画出选区，只截断圈里的一段；再拖动、缩放或旋转"
-          : "按住画出选区，只截断圈里的一段，再拖动即可复制";
+          ? "画出一圈只截断圈里的一段；从线上按下也不会整条选中"
+          : "画出一圈只截断圈里的一段，再直线拖动可复制";
 
   const selectTool = (id: Tool) => {
     toolRef.current = id;
