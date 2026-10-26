@@ -107,7 +107,7 @@ export default function CodeChatMemoryPage() {
         <div>
           <h1 className="part-drawing-title">代码对话记忆</h1>
           <p className="part-drawing-subtitle">
-            命令号 90，符号 §。正常聊天就会自动记成 TypeScript 文档，同一段对话写在同一份文件里。本页只查看。
+            命令号 90，打 #90 就行。正常聊天就会自动记成 TypeScript 文档，同一段对话写在同一份文件里。本页只查看。
             {dir ? ` 目录 ${dir}` : ""}
           </p>
         </div>

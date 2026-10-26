@@ -35,7 +35,7 @@
 
 - 「AI 工作流程」列表 = 本仓库 `scripts/sw-ai/` 下以编号命名的手册（`NN-*.md`，如 `06-mate-clone.md` = 滚筒-链条配合复制）。Electron「AI 工作流程」页的「同步流程到 ZCode」按钮把页面流程定义导出为这里的 `NN-*.md`；带 `<!-- hand-maintained` 标记的是人工维护手册，导出时跳过。
 - 用户说「**执行 AI 工作流程 N**」→ 读取对应编号文件，按手册逐步执行。每个 tool 节点按「执行方式」分发：SolidWorks 用命令桥 action；Blender 用节点指定的 HTTP 服务（mod 制作相关已拆到 `mod-making` 仓库）；Python / UE / 系统命令按指定工作目录和参数执行；Agent 节点用当前会话对应工具。「AI 核对」节点由 AI 看图裁决。
-- **命令号 90 · 符号 `§`** = 代码对话记忆，手册 `scripts/sw-ai/90-code-chat-memory.md`。用户写出 `§`，或说「命令 90」「执行 AI 工作流程 90」时先读该文件，不要把符号当成新指令。编号 1–5 已废弃不回收，7 起留给其他流程，90 固定给这条。
+- **命令号 90 · 写成 `#90`** = 代码对话记忆，手册 `scripts/sw-ai/90-code-chat-memory.md`。用户写出 `#90`，或说「命令 90」「执行 AI 工作流程 90」时先读该文件，不要把 `#90` 当成新指令。不要用 `§`（键盘打不出）。编号 1–5 已废弃不回收，7 起留给其他流程，90 固定给这条。
 - **SolidWorks tool 步骤执行入口**（前提：Windows，SolidWorks 已打开且 `cad-sw-plugin` 仓库的 sw_plugin 已加载，命名管道 `my_c_sw_command_bridge_v1` 可用）：
 
   ```bash
@@ -57,7 +57,7 @@
 
 - 回忆/检索：`npx tsx scripts/ai-memory.ts find 关键词`（`list` 全量，`delete <id>` 删除）。
 - 应用内「AI 对话」已接入：聊天 system 自动带相关记忆节选，助手有 `memory_add` / `memory_find` 工具，与上面同一份文件。
-- **代码对话记忆 · 命令号 90 · 符号 `§`**（菜单 → 知识库 → 代码对话记忆）：「AI 对话」每轮正常回复后自动写成 `<my_data>/ai_memory/code/*.ts`，同一段对话覆盖同一份文件。页面只查看这些 TypeScript 文档。手册 `scripts/sw-ai/90-code-chat-memory.md`。和上面的 JSONL 记忆库是两份东西。回复里不要向用户说明正在记录。
+- **代码对话记忆 · 命令号 90 · 写成 `#90`**（菜单 → 知识库 → 代码对话记忆）：「AI 对话」每轮正常回复后自动写成 `<my_data>/ai_memory/code/*.ts`，同一段对话覆盖同一份文件。页面只查看这些 TypeScript 文档。手册 `scripts/sw-ai/90-code-chat-memory.md`。和上面的 JSONL 记忆库是两份东西。回复里不要向用户说明正在记录。不要用 `§`。
 
 ## 日程表
 
