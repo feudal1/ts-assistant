@@ -1,6 +1,9 @@
 /**
  * 简易机器人：机身装 MG90S 和 57×28 的 ESP32-S3 CAM 板，头里放 OV2640 和表情屏。
- * 连接全是插头和杜邦线。左侧空出约 18 mm，给朝上弯的 USB-C 公头。
+ * 连接全是插头和杜邦线。侧壁不再开充电口，线从背板出去。
+ * 躯干宽 X 为 110，颈盖插槽在宽度正中。前后保持原来的厚度，高度 Z 为 110。没有底座，底板不再开开发板定位槽和左侧插头让位。背后用 2 mm 背板，四角 M4 锁上，左右各一个偏低的 13×8 圆角 Type-C 出线口，两孔靠近并落在宽度正中。
+ * 一块 85×110×12 的面包板站在腔里，长边 110 沿左右横放，高 85，厚 12 沿前后，孔面朝后。板上没有安装孔。ESP32 插在孔面正中，竖着，板面 25×25、厚 3。四颗全长 10 mm 的螺丝从背后往腔里拧，顶住孔面，板被顶到前方挡条上。躯干加宽到 118 才放得下这块横板，前后深度和高度仍是原来的 44 和 110。
+ * 头腔保留。摄像头和表情屏坐在腔里的安装座上，头背用 2 mm 背板和四颗 M2 锁上。颈盖和头底的过线是绕齿轴的环槽，头转动时线槽仍然对齐。
  * 装配里另有三束示意线（头束、电源束、舵机束），只用于看走线，不写进打印文件。
  * 运行：npx tsx scripts/build-simple-robot.mts
  */
@@ -18,40 +21,8 @@ const PRINT_DIR = path.join(OUT_DIR, "打印");
 const PROJECT_PATH = path.join(OUT_DIR, "简易机器人.f3d.json");
 
 const ZUP = [0, 0, 1];
-const XPLUS = [1, 0, 0];
 const YMINUS = [0, -1, 0];
-
-function dedupe(loop: number[][]): number[][] {
-  const out: number[][] = [];
-  for (const p of loop) {
-    const prev = out[out.length - 1];
-    if (prev && Math.hypot(prev[0] - p[0], prev[1] - p[1]) < 1e-6) continue;
-    out.push(p);
-  }
-  if (out.length > 2) {
-    const a = out[0];
-    const b = out[out.length - 1];
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6) out.pop();
-  }
-  return out;
-}
-
-/** 腰形孔，宽沿草图 x、高沿草图 y，逆时针。高的一半就是两端半径。 */
-function stadium(width: number, height: number, n = 12): number[][] {
-  const r = height / 2;
-  const hx = width / 2 - r;
-  if (!(hx >= 0)) throw new Error("腰形宽度必须不小于高度");
-  const pts: number[][] = [];
-  const arc = (cx: number, a0: number, a1: number) => {
-    for (let i = 0; i <= n; i++) {
-      const a = a0 + ((a1 - a0) * i) / n;
-      pts.push([+(cx + Math.cos(a) * r).toFixed(4), +(Math.sin(a) * r).toFixed(4)]);
-    }
-  };
-  arc(hx, -Math.PI / 2, Math.PI / 2);
-  arc(-hx, Math.PI / 2, Math.PI * 1.5);
-  return dedupe(pts);
-}
+const YPLUS = [0, 1, 0];
 
 function circleLoop(radius: number, n = 32): number[][] {
   const pts: number[][] = [];
@@ -86,6 +57,10 @@ function box(id: string, name: string, type: "addBox" | "cutBox", origin: number
   return { id, name, type, origin, axis: ZUP, depth, diameter: 0, width, height };
 }
 
+function boxAlong(id: string, name: string, type: "addBox" | "cutBox", origin: number[], axis: number[], width: number, height: number, depth: number): NativeOperation {
+  return { id, name, type, origin, axis, depth, diameter: 0, width, height };
+}
+
 function cyl(id: string, name: string, type: "addCylinder" | "cutCylinder", origin: number[], axis: number[], diameter: number, depth: number): NativeOperation {
   return { id, name, type, origin, axis, depth, diameter, width: diameter, height: diameter };
 }
@@ -118,6 +93,16 @@ function bbox(pos: number[]) {
     }
   }
   return { min, max };
+}
+
+function swapYZ(pos: number[]): number[] {
+  const out = pos.slice();
+  for (let i = 0; i < out.length; i += 3) {
+    const y = out[i + 1];
+    out[i + 1] = out[i + 2];
+    out[i + 2] = -y;
+  }
+  return out;
 }
 
 function shift(pos: number[], delta: number[]): number[] {
@@ -255,29 +240,180 @@ kernel.setup();
 
 // MG90S 外壳约 23×12 mm，安装耳孔距 27.8 mm。齿轴偏向外壳中心约 5.5 mm，坑位已把齿轴对准机器人中心。
 const servoX = -5.5;
-const portCenterZ = 28;
+// 宽 X 加到 118，横着站立的 110 mm 面包板才进得了内腔。前后内腔仍是 44，板厚只有 12，竖板不往身后加深度。高度 110。背板厚 2 mm。
+const SHELL_W = 118;
+const SHELL_X0 = -SHELL_W / 2;
+const SHELL_X1 = SHELL_W / 2;
+const BODY_CX = 0;
+const FRONT_Y = 25;
+const WALL = 3;
+const INNER_DEPTH = 44;
+const FRONT_INNER_Y = FRONT_Y - WALL;
+const BACK_INNER_Y = FRONT_INNER_Y - INNER_DEPTH;
+const PLATE_T = 2;
+const BACK_OUTER_Y = BACK_INNER_Y - PLATE_T;
+const SHELL_Y = FRONT_Y - BACK_INNER_Y;
+const BODY_TOP_Z = 110;
+const FLOOR_Z = 3.2;
+const CAP_Z = 5.8;
+const CAVITY_Z = BODY_TOP_Z - FLOOR_Z - CAP_Z;
+const CAVITY_TOP_Z = FLOOR_Z + CAVITY_Z;
+const LID_Z = BODY_TOP_Z;
+const HEAD_Z = LID_Z + 3;
+const INNER_X0 = SHELL_X0 + WALL;
+const INNER_X1 = SHELL_X1 - WALL;
+const BOSS_W = 12;
+const BOSS_D = 8;
+const M4_CLEAR = 4.5;
+const M4_PILOT = 3.3;
+const EXIT_W = 13;
+const EXIT_H = 8;
+const EXIT_R = 2.5;
+const exitLoop = roundRect(EXIT_W, EXIT_H, EXIT_R);
+const topBossZ0 = CAVITY_TOP_Z - 6;
+const screwCenters: { name: string; x: number; z: number; z0: number; h: number }[] = [
+  { name: "左下", x: SHELL_X0 + BOSS_W / 2, z: 7.2, z0: 1.2, h: 12 },
+  { name: "右下", x: SHELL_X1 - BOSS_W / 2, z: 7.2, z0: 1.2, h: 12 },
+  { name: "左上", x: SHELL_X0 + BOSS_W / 2, z: topBossZ0 + 4, z0: topBossZ0, h: BODY_TOP_Z - topBossZ0 },
+  { name: "右上", x: SHELL_X1 - BOSS_W / 2, z: topBossZ0 + 4, z0: topBossZ0, h: BODY_TOP_Z - topBossZ0 },
+];
+const exitCenters = [BODY_CX - 14, BODY_CX + 14];
+const EXIT_Z = 22;
+// 面包板站着：左右 110、高 85、厚 12 朝前。孔面朝后，停在后螺丝柱前面 2 mm。没有安装孔。
+const BB_W = 110;
+const BB_H = 85;
+const BB_T = 12;
+const BB_X0 = -BB_W / 2;
+const BB_Z0 = 10;
+const BB_BACK = BACK_INNER_Y + BOSS_D + 2;
+const BB_FRONT = BB_BACK + BB_T;
+const ESP_W = 25;
+const ESP_T = 3;
+const ESP_H = 25;
+const ESP_Z0 = BB_Z0 + BB_H / 2 - ESP_H / 2;
+const ESP_BACK = BB_BACK - ESP_T + 0.2;
+const SCREW_TOTAL = 10;
+const SCREW_HEAD_H = 2;
+const SCREW_HEAD_D = 5.5;
+const SCREW_SHANK_D = 3;
+const SCREW_SHANK = SCREW_TOTAL - SCREW_HEAD_H;
+// 螺丝从背后往腔里拧：尖头扎进孔面 0.2，头留在背板内侧。
+const SCREW_TIP_Y = BB_BACK + 0.2;
+const SCREW_HEAD_Y = SCREW_TIP_Y - SCREW_TOTAL;
+const EAR_T = 3;
+const EAR_Y0 = SCREW_HEAD_Y + SCREW_HEAD_H + 0.1;
+const EAR_Y = EAR_Y0 + EAR_T / 2;
+const clampCenters = [
+  { name: "左下", x: BB_X0 + 14, z: BB_Z0 + 14 },
+  { name: "右下", x: BB_X0 + BB_W - 14, z: BB_Z0 + 14 },
+  { name: "左上", x: BB_X0 + 14, z: BB_Z0 + BB_H - 14 },
+  { name: "右上", x: BB_X0 + BB_W - 14, z: BB_Z0 + BB_H - 14 },
+];
+const STOP_Y = 1.4;
 
-// 躯干偏左加宽。开发板仍在中间槽里，左边留出弯头公头，右边留排线向上折。
+const bossOps: NativeOperation[] = screwCenters.flatMap((screw) => [
+  box(`boss-${screw.name}`, `背板螺丝柱${screw.name}`, "addBox", [screw.x, BACK_INNER_Y + BOSS_D / 2, screw.z0], BOSS_W, BOSS_D, screw.h),
+  cyl(`pilot-${screw.name}`, `M4底孔${screw.name}`, "cutCylinder", [screw.x, BACK_INNER_Y - 0.2, screw.z], YPLUS, M4_PILOT, BOSS_D + 0.6),
+]);
+const plateOps: NativeOperation[] = [
+  ...screwCenters.map((screw) => cyl(`screw-${screw.name}`, `M4过孔${screw.name}`, "cutCylinder", [screw.x, BACK_OUTER_Y - 0.2, screw.z], YPLUS, M4_CLEAR, PLATE_T + 0.6)),
+  ...clampCenters.map((c) => cyl(`clamp-driver-${c.name}`, `夹紧螺丝刀口${c.name}`, "cutCylinder", [c.x, BACK_OUTER_Y - 0.2, c.z], YPLUS, 4.2, PLATE_T + 0.6)),
+  ...exitCenters.map((x, i) => {
+    const op = sketch(`exit-${i}`, i === 0 ? "左侧Type-C线出口" : "右侧Type-C线出口", "cutSketch", [x, BACK_OUTER_Y - 0.2, EXIT_Z], YPLUS, PLATE_T + 0.6, [1, 0, 0], [0, 0, 1], exitLoop);
+    op.width = EXIT_W;
+    op.height = EXIT_H;
+    return op;
+  }),
+];
+
+// 机身以 x=0 为中线，和颈盖、头对齐。侧壁不开孔。背后敞开，用背板封上。
 const torso: NativeBody = bodyOf(
   "机身",
-  [-56, -34, 0],
-  [[[0, 0], [102, 0], [102, 65], [0, 65]]],
-  12,
+  [SHELL_X0, BACK_INNER_Y, 0],
+  [[[0, 0], [SHELL_W, 0], [SHELL_W, SHELL_Y], [0, SHELL_Y]]],
+  BODY_TOP_Z,
   [
-    box("torso", "躯干", "addBox", [-5, 0, 11.8], 90, 50, 74.2),
-    // 603040 立放，电芯 40×30×6：40 朝上，30 横放，6 朝后。口袋略大，充电板贴在大面上。
-    box("battery-pack", "电池仓外壳", "addBox", [0, -26.75, 11.8], 38, 7.5, 53),
-    box("cavity", "内腔", "cutBox", [-5, 0, 15], 84, 44, 65.2),
-    box("battery-bay", "电池仓", "cutBox", [0, -22, 15], 33, 12, 46),
-    box("board", "开发板定位槽", "cutBox", [0, 0, 13.8], 58, 30, 1.4),
-    box("plug-bay", "左侧插头让位", "cutBox", [-37.5, 0, 13.8], 18, 26, 1.6),
-    box("neck-groove", "颈盖插槽", "cutBox", [0, 0, 82.7], 65.8, 43.8, 3.6),
-    box("neck-open", "顶部装配口", "cutBox", [0, 1.2, 79.8], 60, 40.4, 6.6),
-    sketch("usbc-mouth", "Type-C口倒角", "cutSketch", [-50.2, 0, portCenterZ], XPLUS, 1.0, [0, 1, 0], [0, 0, 1], stadium(11, 4.2)),
-    sketch("usbc", "Type-C充电口", "cutSketch", [-50.2, 0, portCenterZ], XPLUS, 2.2, [0, 1, 0], [0, 0, 1], stadium(9.2, 3.4)),
-    sketch("usbc-seat", "母头让位", "cutSketch", [-48.05, 0, portCenterZ], XPLUS, 8, [0, 1, 0], [0, 0, 1], [[-10, -6], [10, -6], [10, 6], [-10, 6]]),
+    box("cavity", "内腔", "cutBox", [(INNER_X0 + INNER_X1) / 2, (BACK_INNER_Y - 2 + FRONT_INNER_Y) / 2, FLOOR_Z], INNER_X1 - INNER_X0, FRONT_INNER_Y - (BACK_INNER_Y - 2), CAVITY_Z),
+    ...bossOps,
+    box("neck-groove", "颈盖插槽", "cutBox", [BODY_CX, 0, BODY_TOP_Z - 3.3], 65.8, 43.8, 3.6),
+    box("neck-open", "顶部装配口", "cutBox", [BODY_CX, 1.2, BODY_TOP_Z - 6.2], 60, 40.4, 6.6),
+    box("bb-shelf", "面包板托台", "addBox", [0, -6.75, 3], 92, 12.5, BB_Z0 - 0.2 - 3),
+    ...clampCenters.map((c) => {
+      const reach = c.x > 0 ? INNER_X1 + 0.4 : INNER_X0 - 0.4;
+      const x0 = Math.min(c.x - 6, reach);
+      const x1 = Math.max(c.x + 6, reach);
+      return box(`stop-${c.name}`, `前挡${c.name}`, "addBox", [(x0 + x1) / 2, STOP_Y, c.z - 7], x1 - x0, 3.2, 14);
+    }),
+    ...clampCenters.map((c) => {
+      const reach = c.x > 0 ? INNER_X1 + 0.4 : INNER_X0 - 0.4;
+      const x0 = Math.min(c.x - 6, reach);
+      const x1 = Math.max(c.x + 6, reach);
+      return box(`ear-${c.name}`, `压板耳${c.name}`, "addBox", [(x0 + x1) / 2, EAR_Y, c.z - 7], x1 - x0, EAR_T, 14);
+    }),
+    ...clampCenters.map((c) => cyl(`screw-clear-${c.name}`, `螺丝过孔${c.name}`, "cutCylinder", [c.x, EAR_Y0 - 0.3, c.z], YPLUS, SCREW_SHANK_D + 0.4, EAR_T + 1.2)),
   ],
 );
+
+// 草图是背后那张大面，沿 Y 只挤板厚。不要把 74.2 的高度当成拉伸深度。
+const backPlate: NativeBody = {
+  ...bodyOf(
+    "背板",
+    [SHELL_X0, BACK_OUTER_Y, 0],
+    [[[0, 0], [SHELL_W, 0], [SHELL_W, BODY_TOP_Z], [0, BODY_TOP_Z]]],
+    PLATE_T,
+    plateOps,
+  ),
+  x: [1, 0, 0],
+  y: [0, 0, 1],
+  axis: [0, 1, 0],
+};
+
+const breadboard: NativeBody = {
+  ...bodyOf(
+    "面包板",
+    [BB_X0, BB_BACK, BB_Z0],
+    [[[0, 0], [BB_W, 0], [BB_W, BB_H], [0, BB_H]]],
+    BB_T,
+    [],
+  ),
+  x: [1, 0, 0],
+  y: [0, 0, 1],
+  axis: [0, 1, 0],
+  color: "#d6e4f5",
+};
+const esp32: NativeBody = {
+  ...bodyOf(
+    "ESP32",
+    [-ESP_W / 2, ESP_BACK, ESP_Z0],
+    [[[0, 0], [ESP_W, 0], [ESP_W, ESP_H], [0, ESP_H]]],
+    ESP_T,
+    [],
+  ),
+  x: [1, 0, 0],
+  y: [0, 0, 1],
+  axis: [0, 1, 0],
+  color: "#14532d",
+};
+const firstClamp = clampCenters[0]!;
+const clampScrews: NativeBody = {
+  ...bodyOf(
+    "夹紧螺丝",
+    [firstClamp.x, SCREW_HEAD_Y, firstClamp.z],
+    [circleLoop(SCREW_HEAD_D / 2)],
+    SCREW_HEAD_H,
+    [
+      cyl("shank-0", "螺杆", "addCylinder", [firstClamp.x, SCREW_HEAD_Y + SCREW_HEAD_H, firstClamp.z], YPLUS, SCREW_SHANK_D, SCREW_SHANK),
+      ...clampCenters.slice(1).flatMap((c, i) => [
+        cyl(`head-${i + 1}`, "螺丝头", "addCylinder", [c.x, SCREW_HEAD_Y, c.z], YPLUS, SCREW_HEAD_D, SCREW_HEAD_H),
+        cyl(`shank-${i + 1}`, "螺杆", "addCylinder", [c.x, SCREW_HEAD_Y + SCREW_HEAD_H, c.z], YPLUS, SCREW_SHANK_D, SCREW_SHANK),
+      ]),
+    ],
+  ),
+  x: [1, 0, 0],
+  y: [0, 0, 1],
+  axis: [0, 1, 0],
+  color: "#cbd5e1",
+};
 
 const lid: NativeBody = bodyOf(
   "颈盖",
@@ -294,9 +430,32 @@ const lid: NativeBody = bodyOf(
     cyl("servo-top-a", "舵机螺丝顶沉孔", "cutCylinder", [servoX - 13.9, 0, 3.2], [0, 0, -1], 4.6, 1.4),
     cyl("servo-top-b", "舵机螺丝顶沉孔", "cutCylinder", [servoX + 13.9, 0, 3.2], [0, 0, -1], 4.6, 1.4),
     cyl("shaft-hole", "齿轴孔", "cutCylinder", [0, 0, -3.3], ZUP, 11, 7),
-    box("cable-lid", "过线孔", "cutBox", [0, 14.5, -3.3], 22, 13, 7),
+    cyl("cable-entry", "环槽进线", "cutCylinder", [0, 14.5, -3.3], ZUP, 8, 4),
+    sketch("cable-ring", "转头环槽", "cutSketch", [0, 0, 0.1], ZUP, 3.2, [1, 0, 0], [0, 1, 0], circleLoop(16.5), circleLoop(12)),
   ],
 );
+
+const headBosses = [
+  { name: "左下", x: -27, z: 3 },
+  { name: "右下", x: 27, z: 3 },
+  { name: "左上", x: -27, z: 50.5 },
+  { name: "右上", x: 27, z: 50.5 },
+];
+
+/** 贴在前壁内侧的矩形座。模块比窗口大，靠前壁挡住，背板压块从后面顶住。 */
+function seatRibs(id: string, label: string, cz: number, pocketW: number, pocketH: number, y0: number, y1: number): NativeOperation[] {
+  const t = 2;
+  const y = (y0 + y1) / 2;
+  const yh = y1 - y0;
+  const halfW = pocketW / 2;
+  const z0 = cz - pocketH / 2;
+  return [
+    box(`${id}-l`, `${label}左肋`, "addBox", [-halfW - t / 2, y, z0], t, yh, pocketH),
+    box(`${id}-r`, `${label}右肋`, "addBox", [halfW + t / 2, y, z0], t, yh, pocketH),
+    box(`${id}-b`, `${label}下肋`, "addBox", [0, y, z0 - t], pocketW + t * 2, yh, t + 0.2),
+    box(`${id}-t`, `${label}上肋`, "addBox", [0, y, z0 + pocketH - 0.2], pocketW + t * 2, yh, t + 0.2),
+  ];
+}
 
 const head: NativeBody = bodyOf(
   "头",
@@ -304,9 +463,13 @@ const head: NativeBody = bodyOf(
   [[[0, 0], [64, 0], [64, 48], [0, 48]]],
   52,
   [
-    // 腔从脖子底面掏，后背和两侧保持封闭。线从底面进颈盖，外面看不到。
+    // 头腔保留。背后开口用头背板盖上，底面改成绕齿轴的环槽，转头时和颈盖的环槽仍然对齐。
     box("hollow", "头腔", "cutBox", [0, -0.5, 3.2], 58, 41, 45.8),
-    box("hatch", "底面走线口", "cutBox", [0, 14, -0.3], 52, 16, 4.2),
+    box("back-open", "头背开口", "cutBox", [0, -22.4, 6], 44, 3.6, 43),
+    ...seatRibs("cam", "摄像头座", 39, 26.6, 18, 12.5, 20.8),
+    ...seatRibs("scr", "表情屏座", 16, 40.6, 16.6, 16.5, 20.8),
+    sketch("cable-ring", "转头环槽", "cutSketch", [0, 0, -0.3], ZUP, 5.2, [1, 0, 0], [0, 1, 0], circleLoop(16.5), circleLoop(12)),
+    ...headBosses.map((b) => cyl(`boss-${b.name}`, `头背板底孔${b.name}`, "cutCylinder", [b.x, -24.2, b.z], YPLUS, 1.6, 6)),
     cyl("horn", "舵盘坑", "cutCylinder", [0, 0, -0.3], ZUP, 21, 2.6),
     cyl("spline", "齿轴让位", "cutCylinder", [0, 0, -0.3], ZUP, 8, 5),
     cyl("horn-screw-a", "舵盘锁紧孔", "cutCylinder", [8, 0, 4.2], [0, 0, -1], 2.2, 5),
@@ -319,6 +482,24 @@ const head: NativeBody = bodyOf(
     sketch("screen", "表情屏窗口", "cutSketch", [0, 24.3, 16], YMINUS, 6, [1, 0, 0], [0, 0, 1], roundRect(32, 14, 2)),
   ],
 );
+
+const headPlate: NativeBody = {
+  ...bodyOf(
+    "头背板",
+    [-32, -26, 0],
+    [[[0, 0], [64, 0], [64, 52], [0, 52]]],
+    2,
+    [
+      ...headBosses.map((b) => cyl(`hp-${b.name}`, `头背板过孔${b.name}`, "cutCylinder", [b.x, -26.2, b.z], YPLUS, 2.4, 2.6)),
+      boxAlong("cam-pad", "摄像头压块", "addBox", [0, -24.2, 39], YPLUS, 16, 12, 36.9),
+      boxAlong("scr-pad", "表情屏压块", "addBox", [0, -24.2, 16], YPLUS, 28, 10, 40.9),
+    ],
+  ),
+  x: [1, 0, 0],
+  y: [0, 0, 1],
+  axis: [0, 1, 0],
+  color: "#94a3b8",
+};
 
 type Pt = [number, number, number];
 
@@ -388,32 +569,33 @@ function wireBody(name: string, color: string, diameter: number, points: Pt[]): 
   };
 }
 
-// 头束：屏的四根杜邦和摄像头排线并成一束，贴腔体右前，从颈盖过线孔进头。
-const headLoom = wireBody("头束", "#f59e0b", 4, [
-  [22, 8, 20],
-  [28, 12, 30],
-  [18, 14, 58],
-  [4, 14.5, 80],
-  [0, 13, 90],
-  [0, 10, 104],
-  [0, 12, 124],
-]);
-// 电源束：侧口延长线到充电板，再短接到板子 5V/GND，留在电池仓这一面。
-const powerLoom = wireBody("电源束", "#dc2626", 3.2, [
-  [-42, 0, 28],
-  [-30, -10, 30],
-  [-12, -17, 38],
-  [4, -16, 44],
-  [10, -12, 22],
-]);
-// 舵机束：三根线留在颈盖下面，沿右侧落到信号脚，不穿过腔体中间。
-const servoLoom = wireBody("舵机束", "#2563eb", 3, [
-  [-18, 2, 76],
-  [4, 8, 78],
-  [22, 10, 72],
-  [24, 8, 40],
-  [16, 6, 20],
-]);
+// 线从站着的面包板前方绕上去，再穿进绕齿轴的环槽。头腔里避开摄像头和屏的压块。
+const headLoomPoints: Pt[] = [
+  [0, 10, 40],
+  [0, 12, 70],
+  [0, 14, 100],
+  [0, 14.5, BODY_TOP_Z - 4],
+  [0, 14.5, LID_Z],
+  [0, 14.5, HEAD_Z + 2],
+  [18, -8, HEAD_Z + 20],
+  [18, -8, HEAD_Z + 40],
+];
+const headLoom = wireBody("头束", "#f59e0b", 4, headLoomPoints);
+const powerLoomPoints: Pt[] = [
+  [exitCenters[0]!, BACK_INNER_Y + 4, 22],
+  [-20, -18, 22],
+  [-20, -18, 98],
+  [-20, 14, 98],
+  [-20, 14, 40],
+];
+const powerLoom = wireBody("电源束", "#dc2626", 3.2, powerLoomPoints);
+const servoLoomPoints: Pt[] = [
+  [-6, 12, LID_Z - 8],
+  [-6, 14, 100],
+  [-20, 14, 60],
+  [-50, 14, 28],
+];
+const servoLoom = wireBody("舵机束", "#2563eb", 3, servoLoomPoints);
 
 const plugR = 10.8;
 const plugLoop = circleLoop(plugR).map(([x, y]) => [+(x + plugR).toFixed(4), +(y + plugR).toFixed(4)]);
@@ -426,34 +608,54 @@ function build(body: NativeBody): EvaluatedBody {
 }
 
 const torsoMesh = build(torso);
+const plateMesh = build(backPlate);
+const breadboardMesh = build(breadboard);
+const espMesh = build(esp32);
+const screwMesh = build(clampScrews);
 const lidMesh = build(lid);
 const headMesh = build(head);
+const headPlateMesh = build(headPlate);
 const plugMesh = build(plug);
 const headLoomMesh = build(headLoom);
 const powerLoomMesh = build(powerLoom);
 const servoLoomMesh = build(servoLoom);
 torso.evaluated = torsoMesh;
+backPlate.evaluated = plateMesh;
+breadboard.evaluated = breadboardMesh;
+esp32.evaluated = espMesh;
+clampScrews.evaluated = screwMesh;
 lid.evaluated = lidMesh;
 head.evaluated = headMesh;
+headPlate.evaluated = headPlateMesh;
 plug.evaluated = plugMesh;
 headLoom.evaluated = headLoomMesh;
 powerLoom.evaluated = powerLoomMesh;
 servoLoom.evaluated = servoLoomMesh;
 
 const torsoBox = bbox(torsoMesh.positions);
+const plateBox = bbox(plateMesh.positions);
 const lidBox = bbox(lidMesh.positions);
 const headBox = bbox(headMesh.positions);
 const expect = (label: string, actual: number, wanted: number, tol: number) => {
   if (Math.abs(actual - wanted) > tol) throw new Error(`${label} ${actual.toFixed(2)} 偏离 ${wanted}（允许 ±${tol}）`);
 };
 expect("机身底", torsoBox.min[2], 0, 0.05);
-expect("机身顶", torsoBox.max[2], 86, 0.15);
-expect("机身宽", torsoBox.max[0] - torsoBox.min[0], 102, 0.2);
+expect("机身顶", torsoBox.max[2], BODY_TOP_Z, 0.15);
+expect("机身宽", torsoBox.max[0] - torsoBox.min[0], SHELL_W, 0.2);
+expect("颈盖插槽居中", (torsoBox.min[0] + torsoBox.max[0]) / 2, BODY_CX, 0.2);
+expect("背板居中", (plateBox.min[0] + plateBox.max[0]) / 2, BODY_CX, 0.2);
+expect("机身前", torsoBox.max[1], FRONT_Y, 0.2);
+expect("机身后", torsoBox.min[1], BACK_INNER_Y, 0.2);
+expect("背板外", plateBox.min[1], BACK_OUTER_Y, 0.15);
+expect("背板厚", plateBox.max[1] - plateBox.min[1], PLATE_T, 0.2);
+if (Math.abs(FRONT_INNER_Y - BACK_INNER_Y - INNER_DEPTH) > 0.01) throw new Error(`内腔前后 ${FRONT_INNER_Y - BACK_INNER_Y} 不是 ${INNER_DEPTH}`);
+expect("机身高", torsoBox.max[2] - torsoBox.min[2], BODY_TOP_Z, 0.2);
+expect("背板高", plateBox.max[2] - plateBox.min[2], BODY_TOP_Z, 0.2);
 expect("颈盖顶", lidBox.max[2], 3, 0.15);
 expect("颈盖唇底", lidBox.min[2], -3, 0.15);
 expect("头高", headBox.max[2] - headBox.min[2], 52, 0.2);
 expect("头底", headBox.min[2], 0, 0.05);
-if (torsoMesh.volumeMm3 < 100000 || torsoMesh.volumeMm3 > 280000) throw new Error(`机身体积异常 ${torsoMesh.volumeMm3}`);
+if (torsoMesh.volumeMm3 < 40000 || torsoMesh.volumeMm3 > 420000) throw new Error(`机身体积异常 ${torsoMesh.volumeMm3}`);
 if (headMesh.volumeMm3 < 25000 || headMesh.volumeMm3 > 90000) throw new Error(`头体积异常 ${headMesh.volumeMm3}`);
 
 function solidAt(mesh: EvaluatedBody, p: number[]): boolean {
@@ -499,42 +701,104 @@ function solidAt(mesh: EvaluatedBody, p: number[]): boolean {
 const check = (label: string, mesh: EvaluatedBody, p: number[], wantSolid: boolean) => {
   if (solidAt(mesh, p) !== wantSolid) throw new Error(`${label} ${p.join(",")} 实体状态不对`);
 };
-check("插头空位", torsoMesh, [-38, 0, 18], false);
-check("充电口", torsoMesh, [-49, 0, 28], false);
-check("左侧壁", torsoMesh, [-49, 0, 50], true);
-check("母头位", torsoMesh, [-44, 0, 28], false);
-check("板槽", torsoMesh, [0, 0, 20], false);
-check("脚", torsoMesh, [-20, 0, 6], true);
-check("电池仓", torsoMesh, [0, -22, 36], false);
-check("电池仓后壁", torsoMesh, [0, -29.6, 36], true);
-check("电池仓顶", torsoMesh, [0, -26, 63], true);
-check("顶部开口", torsoMesh, [0, 0, 84], false);
-check("插槽台阶", torsoMesh, [32, 18, 82.2], true);
+check("侧壁没有充电口", torsoMesh, [SHELL_X0 + 1.5, 0, 16.2], true);
+check("左侧壁", torsoMesh, [SHELL_X0 + 1.5, 0, 40], true);
+check("侧壁内侧", torsoMesh, [SHELL_X0 + 2.4, 0, 16.2], true);
+check("底板没有定位槽", torsoMesh, [BODY_CX, 0, 2.6], true);
+check("底板没有插头让位", torsoMesh, [SHELL_X0 + 12.5, 0, 2.6], true);
+check("内腔仍是空的", torsoMesh, [BODY_CX, 0, 10], false);
+check("底板", torsoMesh, [BODY_CX, 0, 1.5], true);
+check("没有底座", torsoMesh, [SHELL_X0 - 4, 0, 6], false);
+check("前壁", torsoMesh, [0, 24, 30], true);
+const plateMidY = BACK_INNER_Y - PLATE_T / 2;
+check("内腔深处", torsoMesh, [0, BACK_INNER_Y + 1, 40], false);
+check("顶部开口", torsoMesh, [0, 0, BODY_TOP_Z - 2], false);
+check("插槽台阶", torsoMesh, [32, 18, BODY_TOP_Z - 3.8], true);
+check("出线口之间留料", plateMesh, [BODY_CX, plateMidY, EXIT_Z], true);
+if (Math.abs((exitCenters[0] + exitCenters[1]) / 2 - BODY_CX) > 0.01) throw new Error("两个出线口没有居中");
+if (exitCenters[1] - exitCenters[0] <= EXIT_W) throw new Error("两个出线口叠在一起");
+check("左出线口", plateMesh, [exitCenters[0], plateMidY, EXIT_Z], false);
+check("右出线口", plateMesh, [exitCenters[1], plateMidY, EXIT_Z], false);
+check("出线口左右够宽", plateMesh, [exitCenters[0] + 5, plateMidY, EXIT_Z], false);
+check("出线口上下到边", plateMesh, [exitCenters[0], plateMidY, EXIT_Z + 5], true);
+check("出线口圆角", plateMesh, [exitCenters[0] + EXIT_W / 2 - 0.3, plateMidY, EXIT_Z + EXIT_H / 2 - 0.3], true);
+for (const screw of screwCenters) {
+  check(`背板${screw.name}过孔`, plateMesh, [screw.x, plateMidY, screw.z], false);
+  check(`机身${screw.name}底孔`, torsoMesh, [screw.x, BACK_INNER_Y + 3, screw.z], false);
+  check(`螺丝柱${screw.name}`, torsoMesh, [screw.x + (screw.x < 0 ? 3 : -3), BACK_INNER_Y + 3, screw.z], true);
+}
 check("颈盖螺丝孔", lidMesh, [servoX - 13.9, 0, 1], false);
 check("颈盖螺丝打穿", lidMesh, [servoX - 13.9, 0, 2.9], false);
 check("舵盘锁紧孔", headMesh, [8, 0, 2.7], false);
 check("螺丝刀口", headMesh, [0, 0, 51], false);
-check("头后壁", headMesh, [0, -22, 26], true);
-const lidAt = (p: number[]) => solidAt(lidMesh, [p[0], p[1], p[2] - 86]);
+check("头背开口", headMesh, [0, -22, 26], false);
+check("头背边框", headMesh, [29, -22, 26], true);
+check("头腔还在", headMesh, [0, 0, 26], false);
+const lidAt = (p: number[]) => solidAt(lidMesh, [p[0], p[1], p[2] - LID_Z]);
 check("颈盖过线孔", lidMesh, [0, 14.5, 1], false);
-for (const p of [[20, 10, 84], [0, -16, 84], [-20, -15, 83.2], [28, 0, 84.5]] as number[][]) {
+check("颈盖环槽侧面", lidMesh, [14.5, 0, 1], false);
+check("颈盖环槽背后", lidMesh, [0, -14.5, 1], false);
+check("颈盖环槽中心留料", lidMesh, [0, 8, 1], true);
+check("头环槽", headMesh, [0, 14.5, 2], false);
+check("头环槽侧面", headMesh, [14.5, 0, 2], false);
+check("头底不再是一条宽缝", headMesh, [22, 14, 2], true);
+check("摄像头座", headMesh, [-14.3, 18, 39], true);
+check("摄像头座是空的", headMesh, [0, 16, 39], false);
+check("表情屏座", headMesh, [-21.3, 18, 16], true);
+check("表情屏座是空的", headMesh, [0, 18, 16], false);
+check("摄像头压块", headPlateMesh, [0, 0, 39], true);
+check("表情屏压块", headPlateMesh, [0, 0, 16], true);
+for (const b of headBosses) {
+  check(`头背板过孔${b.name}`, headPlateMesh, [b.x, -25, b.z], false);
+  check(`头背板底孔${b.name}`, headMesh, [b.x, -23, b.z], false);
+}
+for (const p of [[20, 10, BODY_TOP_Z - 2], [0, -16, BODY_TOP_Z - 2], [-20, -15, BODY_TOP_Z - 2.8], [28, 0, BODY_TOP_Z - 1.5]] as number[][]) {
   if (solidAt(torsoMesh, p) && lidAt(p)) throw new Error(`机身和颈盖干涉 ${p.join(",")}`);
   if (!lidAt(p)) throw new Error(`颈盖插唇缺失 ${p.join(",")}`);
   if (solidAt(torsoMesh, p)) throw new Error(`插槽未掏空 ${p.join(",")}`);
 }
-if (lidAt([34, 0, 85.9]) || !solidAt(torsoMesh, [34, 0, 85.9])) throw new Error("颈盖外沿不该埋进机身顶面");
-if (!lidAt([-19.4, 4, 87]) || solidAt(torsoMesh, [-19.4, 4, 87])) throw new Error("舵机耳朵上方的盖板不对");
+if (lidAt([34, 0, BODY_TOP_Z - 0.1]) || !solidAt(torsoMesh, [34, 0, BODY_TOP_Z - 0.1])) throw new Error("颈盖外沿不该埋进机身顶面");
+if (!lidAt([-19.4, 4, BODY_TOP_Z + 1]) || solidAt(torsoMesh, [-19.4, 4, BODY_TOP_Z + 1])) throw new Error("舵机耳朵上方的盖板不对");
 
 function airAt(p: Pt): boolean {
   if (solidAt(torsoMesh, p)) return false;
-  if (solidAt(lidMesh, [p[0], p[1], p[2] - 86])) return false;
-  if (solidAt(headMesh, [p[0], p[1], p[2] - 89])) return false;
+  if (solidAt(plateMesh, p)) return false;
+  if (solidAt(lidMesh, [p[0], p[1], p[2] - LID_Z])) return false;
+  if (solidAt(headMesh, [p[0], p[1], p[2] - HEAD_Z])) return false;
+  if (solidAt(headPlateMesh, [p[0], p[1], p[2] - HEAD_Z])) return false;
+  if (solidAt(breadboardMesh, p)) return false;
+  if (solidAt(espMesh, p)) return false;
+  if (solidAt(screwMesh, p)) return false;
   return true;
 }
+const bbMidY = (BB_BACK + BB_FRONT) / 2;
+const bbMidZ = BB_Z0 + BB_H / 2;
+check("面包板本体", breadboardMesh, [0, bbMidY, bbMidZ], true);
+check("面包板没有安装孔", breadboardMesh, [20, bbMidY, bbMidZ], true);
+check("面包板让开机身", torsoMesh, [0, bbMidY, bbMidZ], false);
+check("孔面朝后", breadboardMesh, [0, BB_BACK + 1, bbMidZ], true);
+check("面包板是站着的", breadboardMesh, [0, bbMidY, BB_Z0 + BB_H - 2], true);
+check("ESP32竖在板中", espMesh, [0, BB_BACK - 1, ESP_Z0 + ESP_H / 2], true);
+check("ESP32没有躺平", espMesh, [0, BB_BACK - 1, ESP_Z0 + ESP_H - 1], true);
+check("ESP32插在孔面", breadboardMesh, [0, BB_BACK + 0.1, bbMidZ], true);
+check("托台", torsoMesh, [0, -6, 6], true);
+for (const c of clampCenters) {
+  check(`压板耳${c.name}`, torsoMesh, [c.x + (c.x > 0 ? 8 : -8), EAR_Y, c.z], true);
+  check(`螺丝过孔${c.name}`, torsoMesh, [c.x, EAR_Y, c.z], false);
+  check(`前挡${c.name}`, torsoMesh, [c.x + (c.x > 0 ? 8 : -8), STOP_Y, c.z], true);
+  check(`螺丝头${c.name}`, screwMesh, [c.x, SCREW_HEAD_Y + 0.6, c.z], true);
+  check(`螺丝顶住板${c.name}`, screwMesh, [c.x, SCREW_TIP_Y - 0.4, c.z], true);
+  check(`板被螺丝顶住${c.name}`, breadboardMesh, [c.x, BB_BACK + 0.5, c.z], true);
+  check(`背后能拧到${c.name}`, plateMesh, [c.x, plateMidY, c.z], false);
+}
+if (Math.abs(SCREW_TIP_Y - SCREW_HEAD_Y - SCREW_TOTAL) > 0.01) throw new Error("螺丝全长不是 10 mm");
+if (BB_W !== 110 || BB_H !== 85 || BB_T !== 12) throw new Error("面包板尺寸不是 110×85×12");
+if (ESP_H !== 25 || ESP_W !== 25) throw new Error("ESP32 竖板不是 25 mm");
+if (BB_Z0 + BB_H >= CAVITY_TOP_Z) throw new Error("站着的面包板顶到腔顶");
 const loomPoints: [string, Pt[]][] = [
-  ["头束", [[22, 8, 20], [28, 12, 30], [18, 14, 58], [4, 14.5, 80], [0, 13, 90], [0, 10, 104], [0, 12, 124]]],
-  ["电源束", [[-42, 0, 28], [-30, -10, 30], [-12, -17, 38], [4, -16, 44], [10, -12, 22]]],
-  ["舵机束", [[-18, 2, 76], [4, 8, 78], [22, 10, 72], [24, 8, 40], [16, 6, 20]]],
+  ["头束", headLoomPoints],
+  ["电源束", powerLoomPoints],
+  ["舵机束", servoLoomPoints],
 ];
 for (const [label, pts] of loomPoints) {
   for (const p of pts) {
@@ -544,34 +808,46 @@ for (const [label, pts] of loomPoints) {
 
 const bed = (mesh: EvaluatedBody) => shift(mesh.positions, [0, 0, -bbox(mesh.positions).min[2]]);
 const torsoPrint = bed(torsoMesh);
+const plateTurned = swapYZ(plateMesh.positions);
+const plateFlat = shift(plateTurned, [0, 0, -bbox(plateTurned).min[2]]);
 const lidPrint = bed(lidMesh);
 const headPrint = bed(headMesh);
+const headPlateTurned = swapYZ(headPlateMesh.positions);
+const headPlateFlat = shift(headPlateTurned, [0, 0, -bbox(headPlateTurned).min[2]]);
 const place = (pos: number[], x: number) => {
   const b = bbox(pos);
   return shift(pos, [x - b.min[0], -b.min[1], 0]);
 };
 const torsoLaid = place(torsoPrint, 0);
-const lidLaid = place(lidPrint, bbox(torsoLaid).max[0] + 12);
+const plateLaid = place(plateFlat, bbox(torsoLaid).max[0] + 12);
+const lidLaid = place(lidPrint, bbox(plateLaid).max[0] + 12);
 const headLaid = place(headPrint, bbox(lidLaid).max[0] + 12);
+const headPlateLaid = place(headPlateFlat, bbox(headLaid).max[0] + 12);
 const plugPrint = bed(plugMesh);
-const plugLaid = place(plugPrint, bbox(headLaid).max[0] + 12);
+const plugLaid = place(plugPrint, bbox(headPlateLaid).max[0] + 12);
 
 fs.mkdirSync(PRINT_DIR, { recursive: true });
 writeBinaryStl(path.join(PRINT_DIR, "机身.stl"), torsoPrint, torsoMesh.indices);
+writeBinaryStl(path.join(PRINT_DIR, "背板.stl"), plateFlat, plateMesh.indices);
 writeBinaryStl(path.join(PRINT_DIR, "颈盖.stl"), lidPrint, lidMesh.indices);
 writeBinaryStl(path.join(PRINT_DIR, "头.stl"), headPrint, headMesh.indices);
+writeBinaryStl(path.join(PRINT_DIR, "头背板.stl"), headPlateFlat, headPlateMesh.indices);
 writeBinaryStl(path.join(PRINT_DIR, "顶塞.stl"), plugPrint, plugMesh.indices);
 write3mf(path.join(PRINT_DIR, "简易机器人.3mf"), [
   { name: "机身", pos: explode(torsoLaid, torsoMesh.indices) },
+  { name: "背板", pos: explode(plateLaid, plateMesh.indices) },
   { name: "颈盖", pos: explode(lidLaid, lidMesh.indices) },
   { name: "头", pos: explode(headLaid, headMesh.indices) },
+  { name: "头背板", pos: explode(headPlateLaid, headPlateMesh.indices) },
   { name: "顶塞", pos: explode(plugLaid, plugMesh.indices) },
 ]);
 
 const cfg = "默认";
 const torsoPath = "feudal3d:机身";
+const platePath = "feudal3d:背板";
 const lidPath = "feudal3d:颈盖";
 const headPath = "feudal3d:头";
+const headPlatePath = "feudal3d:头背板";
 const headLoomPath = "feudal3d:头束";
 const powerLoomPath = "feudal3d:电源束";
 const servoLoomPath = "feudal3d:舵机束";
@@ -584,11 +860,16 @@ const project = {
   capturedAt: new Date().toISOString(),
   components: [
     component("机身-1", torsoPath, 0, true),
-    component("颈盖-1", lidPath, 86, true),
-    component("头-1", headPath, 89, false),
+    component("背板-1", platePath, 0, true),
+    component("颈盖-1", lidPath, LID_Z, true),
+    component("头-1", headPath, HEAD_Z, false),
+    { ...component("头背板-1", headPlatePath, HEAD_Z, false), parentId: "头-1" },
     component("头束", headLoomPath, 0, true),
     component("电源束", powerLoomPath, 0, true),
     component("舵机束", servoLoomPath, 0, true),
+    component("面包板", "feudal3d:面包板", 0, true),
+    component("ESP32", "feudal3d:ESP32", 0, true),
+    component("夹紧螺丝", "feudal3d:夹紧螺丝", 0, true),
   ],
   mates: [
     {
@@ -605,7 +886,7 @@ const project = {
           reportedType: 2,
           surfaceType: 4001,
           parametersFrame: "world",
-          parametersSI: [0, 0, 0.089, 0, 0, 1],
+          parametersSI: [0, 0, HEAD_Z / 1000, 0, 0, 1],
           bodyIndex: 0,
           faceId: 0,
         },
@@ -615,7 +896,7 @@ const project = {
           reportedType: 2,
           surfaceType: 4001,
           parametersFrame: "world",
-          parametersSI: [0, 0, 0.089, 0, 0, -1],
+          parametersSI: [0, 0, HEAD_Z / 1000, 0, 0, -1],
           bodyIndex: 0,
           faceId: 0,
         },
@@ -625,11 +906,16 @@ const project = {
   warnings: [],
   parts: {
     [`${torsoPath}|${cfg}`]: row(torso),
+    [`${platePath}|${cfg}`]: row(backPlate),
     [`${lidPath}|${cfg}`]: row(lid),
     [`${headPath}|${cfg}`]: row(head),
+    [`${headPlatePath}|${cfg}`]: row(headPlate),
     [`${headLoomPath}|${cfg}`]: row(headLoom),
     [`${powerLoomPath}|${cfg}`]: row(powerLoom),
     [`${servoLoomPath}|${cfg}`]: row(servoLoom),
+    [`feudal3d:面包板|${cfg}`]: row(breadboard),
+    [`feudal3d:ESP32|${cfg}`]: row(esp32),
+    [`feudal3d:夹紧螺丝|${cfg}`]: row(clampScrews),
   },
 };
 fs.writeFileSync(PROJECT_PATH, JSON.stringify(project), "utf8");
@@ -656,11 +942,13 @@ console.log(JSON.stringify({
   print: PRINT_DIR,
   volumeMm3: {
     torso: Math.round(torsoMesh.volumeMm3),
+    plate: Math.round(plateMesh.volumeMm3),
     lid: Math.round(lidMesh.volumeMm3),
     head: Math.round(headMesh.volumeMm3),
   },
   bboxMm: {
     torso: torsoBox.min.map(fmt).join(",") + " → " + torsoBox.max.map(fmt).join(","),
+    plate: plateBox.min.map(fmt).join(",") + " → " + plateBox.max.map(fmt).join(","),
     lid: lidBox.min.map(fmt).join(",") + " → " + lidBox.max.map(fmt).join(","),
     head: headBox.min.map(fmt).join(",") + " → " + headBox.max.map(fmt).join(","),
   },
