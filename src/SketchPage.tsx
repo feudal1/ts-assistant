@@ -125,41 +125,101 @@ function segmentCutT(a: Point, b: Point, c: Point, d: Point): number | null {
   return t;
 }
 
-/** 按手绘圈把笔画切开：圈内的段单独成笔，圈外的留下。整段都在圈里则不切开。 */
-function splitStrokeByLasso(stroke: Stroke, poly: Point[]): { inside: Stroke[]; outside: Stroke[] } | null {
-  if (poly.length < 3 || stroke.points.length < 2) return null;
-  const pieces: { inside: boolean; points: Point[] }[] = [];
-  for (let i = 1; i < stroke.points.length; i += 1) {
-    const from = stroke.points[i - 1];
-    const to = stroke.points[i];
-    const cuts: number[] = [];
-    for (let edge = 0; edge < poly.length; edge += 1) {
-      const t = segmentCutT(from, to, poly[edge], poly[(edge + 1) % poly.length]);
-      if (t !== null) cuts.push(t);
-    }
-    cuts.sort((p, q) => p - q);
-    const marks = [0];
-    for (const t of cuts) {
-      if (t - marks[marks.length - 1] > 1e-3) marks.push(t);
-    }
-    if (marks[marks.length - 1] < 1) marks.push(1);
-    for (let mark = 1; mark < marks.length; mark += 1) {
-      const start = lerpPoint(from, to, marks[mark - 1]);
-      const end = lerpPoint(from, to, marks[mark]);
-      if (Math.hypot(end.x - start.x, end.y - start.y) < 0.4) continue;
-      const mid = lerpPoint(start, end, 0.5);
-      const inside = pointInFrame(mid, poly);
-      const last = pieces[pieces.length - 1];
-      if (last && last.inside === inside) last.points.push(end);
-      else pieces.push({ inside, points: [start, end] });
+function simplifyPath(path: Point[], minDist: number): Point[] {
+  const out: Point[] = [path[0]];
+  for (const point of path.slice(1)) {
+    const last = out[out.length - 1];
+    if (Math.hypot(point.x - last.x, point.y - last.y) >= minDist) out.push(point);
+  }
+  const end = path[path.length - 1];
+  const last = out[out.length - 1];
+  if (last.x !== end.x || last.y !== end.y) out.push(end);
+  return out;
+}
+
+function polygonArea(poly: Point[]): number {
+  let sum = 0;
+  for (let i = 0; i < poly.length; i += 1) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(sum) / 2;
+}
+
+/** 圈没合上时，不要用收口直线去包住整条长线；只取笔画自己交叉围出来的那一块。合不上就放弃。 */
+function lassoPolygon(path: Point[]): Point[] | null {
+  const simplified = simplifyPath(path, 3);
+  if (simplified.length < 3) return null;
+  const gap = Math.hypot(simplified[0].x - simplified[simplified.length - 1].x, simplified[0].y - simplified[simplified.length - 1].y);
+  if (gap <= 72) return simplified;
+  let best: Point[] | null = null;
+  let bestArea = 0;
+  const count = simplified.length;
+  for (let i = 0; i < count - 3; i += 1) {
+    for (let j = i + 2; j < count - 1; j += 1) {
+      const t = segmentCutT(simplified[i], simplified[i + 1], simplified[j], simplified[j + 1]);
+      if (t === null) continue;
+      const hit = lerpPoint(simplified[i], simplified[i + 1], t);
+      const loop = [hit, ...simplified.slice(i + 1, j + 1)];
+      const area = polygonArea(loop);
+      if (area > bestArea) {
+        bestArea = area;
+        best = loop;
+      }
     }
   }
-  const inside = pieces.filter((piece) => piece.inside && piece.points.length >= 2);
-  const outside = pieces.filter((piece) => !piece.inside && piece.points.length >= 2);
+  if (best && bestArea >= 120) return best;
+  return null;
+}
+
+function walkPolyline(points: Point[], step: number): Point[] {
+  const out: Point[] = [];
+  const push = (point: Point) => {
+    const last = out[out.length - 1];
+    if (!last || Math.hypot(point.x - last.x, point.y - last.y) >= 0.4) out.push(point);
+  };
+  push(points[0]);
+  for (let i = 1; i < points.length; i += 1) {
+    const from = points[i - 1];
+    const to = points[i];
+    const len = Math.hypot(to.x - from.x, to.y - from.y);
+    const parts = Math.max(1, Math.ceil(len / step));
+    for (let part = 1; part <= parts; part += 1) push(lerpPoint(from, to, part / parts));
+  }
+  return out;
+}
+
+function distToPolyEdge(point: Point, poly: Point[]): number {
+  let best = Infinity;
+  for (let i = 0; i < poly.length; i += 1) {
+    best = Math.min(best, distToSegment(point.x, point.y, poly[i], poly[(i + 1) % poly.length]));
+  }
+  return best;
+}
+
+/** 按手绘圈把笔画切开。只保留真正落在圈内部的那一段，贴着圈边或整段中点碰巧在圈里的长线不会整段带走。 */
+function splitStrokeByLasso(stroke: Stroke, poly: Point[]): { inside: Stroke[]; outside: Stroke[] } | null {
+  if (poly.length < 3 || stroke.points.length < 2) return null;
+  const samples = walkPolyline(stroke.points, 4);
+  const insideAt = samples.map((point) => pointInFrame(point, poly) && distToPolyEdge(point, poly) > 0.8);
+  if (!insideAt.some(Boolean)) return null;
+  const pieces: { inside: boolean; points: Point[] }[] = [];
+  let index = 0;
+  while (index < samples.length) {
+    const inside = insideAt[index];
+    let end = index;
+    while (end + 1 < samples.length && insideAt[end + 1] === inside) end += 1;
+    const from = Math.max(0, index - (index > 0 ? 1 : 0));
+    const to = Math.min(samples.length - 1, end + (end < samples.length - 1 ? 1 : 0));
+    const points = samples.slice(from, to + 1);
+    if (points.length >= 2 && polylineLength(points) >= 1.2) pieces.push({ inside, points });
+    index = end + 1;
+  }
+  const inside = pieces.filter((piece) => piece.inside);
+  const outside = pieces.filter((piece) => !piece.inside);
   if (inside.length === 0) return null;
-  const insideSpan = inside.reduce((sum, piece) => sum + polylineLength(piece.points), 0);
-  const whole = polylineLength(stroke.points);
-  if (outside.length === 0 && inside.length === 1 && insideSpan > whole * 0.92) return { inside: [stroke], outside: [] };
+  if (outside.length === 0 && inside.length === 1 && insideAt.every(Boolean)) return { inside: [stroke], outside: [] };
   return {
     inside: inside.map((piece) => ({ ...stroke, id: nextStrokeId(), points: piece.points })),
     outside: outside.map((piece) => ({ ...stroke, id: nextStrokeId(), points: piece.points })),
@@ -716,6 +776,16 @@ export default function SketchPage() {
     }
     const selected = new Set(selectedRef.current);
     if (toolRef.current === "select" && selected.size > 0 && readActive().visible) {
+      ctx.save();
+      ctx.strokeStyle = "#1664ff";
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const stroke of activeStrokes) {
+        if (!selected.has(stroke.id)) continue;
+        const shown = gesture ? mapSelectStroke(stroke, gesture) : stroke;
+        traceStroke(ctx, shown.points, Math.max(shown.width, 2), "#1664ff");
+      }
+      ctx.restore();
       const bounds = gesture ? gesture.bounds : unionBounds(activeStrokes.filter((stroke) => selected.has(stroke.id)));
       if (bounds) {
         const corners = selectionFrame(bounds, gesture);
@@ -777,7 +847,8 @@ export default function SketchPage() {
       ctx.beginPath();
       ctx.moveTo(marquee[0].x, marquee[0].y);
       for (const point of marquee.slice(1)) ctx.lineTo(point.x, point.y);
-      if (marquee.length > 2) ctx.closePath();
+      const gap = Math.hypot(marquee[0].x - marquee[marquee.length - 1].x, marquee[0].y - marquee[marquee.length - 1].y);
+      if (marquee.length > 2 && gap <= 72) ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.restore();
@@ -1431,11 +1502,17 @@ export default function SketchPage() {
       setStatus("画出一圈才会截断，按住线拖动不会把整条选走");
       return;
     }
+    const poly = lassoPolygon(path);
+    if (!poly) {
+      selectIds([]);
+      setStatus("圈还没合上，不会把整条线选走");
+      return;
+    }
     const next: Stroke[] = [];
     const ids: number[] = [];
     let cut = false;
     for (const stroke of readActive().strokes) {
-      const parts = splitStrokeByLasso(stroke, path);
+      const parts = splitStrokeByLasso(stroke, poly);
       if (!parts) {
         next.push(stroke);
         continue;
@@ -1642,8 +1719,8 @@ export default function SketchPage() {
       : tool === "erase"
         ? "按住擦除当前图层经过的笔画"
         : tool === "select"
-          ? "画出一圈只截断圈里的一段；从线上按下也不会整条选中"
-          : "画出一圈只截断圈里的一段，再直线拖动可复制";
+          ? "把圈画到快合上，只截断圈里面的一段，线头留在原地"
+          : "把圈画到快合上，只截断圈里面的一段，再直线拖动可复制";
 
   const selectTool = (id: Tool) => {
     toolRef.current = id;
