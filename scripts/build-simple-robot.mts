@@ -1,8 +1,8 @@
 /**
  * 简易机器人：机身装 MG90S 和 57×28 的 ESP32-S3 CAM 板，头里放 OV2640 和表情屏。
  * 连接全是插头和杜邦线。侧壁不再开充电口，线从背板出去。
- * 躯干宽 X 为 110，颈盖插槽在宽度正中。前后保持原来的厚度，高度 Z 为 110。没有底座，底板不再开开发板定位槽和左侧插头让位。背后用 2 mm 背板，四角 M4 锁上，左右各一个偏低的 13×8 圆角 Type-C 出线口，两孔靠近并落在宽度正中。
- * 一块 85×110×12 的面包板站在腔里，长边 110 沿左右横放，高 85，厚 12 沿前后，孔面朝后。板上没有安装孔。ESP32 插在孔面正中，竖着，板面 25×25、厚 3。四颗全长 10 mm 的螺丝从背后往腔里拧，顶住孔面，板被顶到前方挡条上。躯干加宽到 118 才放得下这块横板，前后深度和高度仍是原来的 44 和 110。
+ * 躯干宽 X 为 110，颈盖插槽在宽度正中。前后保持原来的厚度，高度 Z 为 110。没有底座，底板不再开开发板定位槽和左侧插头让位。背后用 2 mm 背板，上下沿 M4 锁上（腔里不再竖螺丝柱/压板耳，110 宽面包板才能从后口推进去），左右各一个偏低的 13×8 圆角 Type-C 出线口，两孔靠近并落在宽度正中。
+ * 一块 85×110×12 的面包板站在腔里，长边 110 沿左右横放，高 85，厚 12 沿前后，孔面朝后。板上没有安装孔。ESP32 插在孔面正中，竖着，板面 25×25、厚 3。四颗螺丝从背板外往里顶孔面，板被顶到前方挡条上。躯干加宽到 118 才放得下这块横板，前后深度和高度仍是原来的 44 和 110。
  * 头腔保留。摄像头和表情屏坐在腔里的安装座上，头背用 2 mm 背板和四颗 M2 锁上。颈盖和头底的过线是绕齿轴的环槽，环槽贯穿盖厚，头转动时线槽仍然对齐。
  * 颈盖四角锁耳用 M2 锁到机身顶面；舵机耳贴死顶盖底面（安装面与底面同面），装配里放 MG90S 示意件。
  * 装配里另有三束示意线（头束、电源束、舵机束），只用于看走线，不写进打印文件。
@@ -263,62 +263,60 @@ const LID_Z = BODY_TOP_Z;
 const HEAD_Z = LID_Z + 3;
 const INNER_X0 = SHELL_X0 + WALL;
 const INNER_X1 = SHELL_X1 - WALL;
-const BOSS_W = 12;
-const BOSS_D = 8;
 const M4_CLEAR = 4.5;
 const M4_PILOT = 3.3;
 const EXIT_W = 13;
 const EXIT_H = 8;
 const EXIT_R = 2.5;
 const exitLoop = roundRect(EXIT_W, EXIT_H, EXIT_R);
-const topBossZ0 = CAVITY_TOP_Z - 6;
-const screwCenters: { name: string; x: number; z: number; z0: number; h: number }[] = [
-  { name: "左下", x: SHELL_X0 + BOSS_W / 2, z: 7.2, z0: 1.2, h: 12 },
-  { name: "右下", x: SHELL_X1 - BOSS_W / 2, z: 7.2, z0: 1.2, h: 12 },
-  { name: "左上", x: SHELL_X0 + BOSS_W / 2, z: topBossZ0 + 4, z0: topBossZ0, h: BODY_TOP_Z - topBossZ0 },
-  { name: "右上", x: SHELL_X1 - BOSS_W / 2, z: topBossZ0 + 4, z0: topBossZ0, h: BODY_TOP_Z - topBossZ0 },
+const PLATE_TAB_D = 6;
+const PLATE_TAB_H = 8;
+// 背板锁在上下沿凸台上，凸台躲开面包板高度，后口全宽可推进 110 板。
+const plateScrewCenters: { name: string; x: number; z: number; z0: number }[] = [
+  { name: "左下", x: -40, z: 4, z0: 0.8 },
+  { name: "右下", x: 40, z: 4, z0: 0.8 },
+  { name: "左上", x: -40, z: CAVITY_TOP_Z - 2, z0: CAVITY_TOP_Z - PLATE_TAB_H },
+  { name: "右上", x: 40, z: CAVITY_TOP_Z - 2, z0: CAVITY_TOP_Z - PLATE_TAB_H },
 ];
 const exitCenters = [BODY_CX - 14, BODY_CX + 14];
 const EXIT_Z = 22;
-// 面包板站着：左右 110、高 85、厚 12 朝前。孔面朝后，停在后螺丝柱前面 2 mm。没有安装孔。
+const STOP_Y = 1.4;
+const STOP_D = 3.2;
+// 面包板站着：左右 110、高 85、厚 12 朝前。孔面朝后，顶到前挡；后口无侧伸耳/螺丝柱。
 const BB_W = 110;
 const BB_H = 85;
 const BB_T = 12;
 const BB_X0 = -BB_W / 2;
 const BB_Z0 = 10;
-const BB_BACK = BACK_INNER_Y + BOSS_D + 2;
-const BB_FRONT = BB_BACK + BB_T;
+const BB_FRONT = STOP_Y - STOP_D / 2 - 0.1;
+const BB_BACK = BB_FRONT - BB_T;
 const ESP_W = 25;
 const ESP_T = 3;
 const ESP_H = 25;
 const ESP_Z0 = BB_Z0 + BB_H / 2 - ESP_H / 2;
 const ESP_BACK = BB_BACK - ESP_T + 0.2;
-const SCREW_TOTAL = 10;
 const SCREW_HEAD_H = 2;
 const SCREW_HEAD_D = 5.5;
 const SCREW_SHANK_D = 3;
-const SCREW_SHANK = SCREW_TOTAL - SCREW_HEAD_H;
-// 螺丝从背后往腔里拧：尖头扎进孔面 0.2，头留在背板内侧。
+// 螺丝从背板外侧往里拧：头在板外，尖头扎进孔面 0.2。
 const SCREW_TIP_Y = BB_BACK + 0.2;
-const SCREW_HEAD_Y = SCREW_TIP_Y - SCREW_TOTAL;
-const EAR_T = 3;
-const EAR_Y0 = SCREW_HEAD_Y + SCREW_HEAD_H + 0.1;
-const EAR_Y = EAR_Y0 + EAR_T / 2;
+const SCREW_HEAD_Y = BACK_OUTER_Y - SCREW_HEAD_H;
+const SCREW_SHANK = SCREW_TIP_Y - (SCREW_HEAD_Y + SCREW_HEAD_H);
+const SCREW_TOTAL = SCREW_HEAD_H + SCREW_SHANK;
 const clampCenters = [
   { name: "左下", x: BB_X0 + 14, z: BB_Z0 + 14 },
   { name: "右下", x: BB_X0 + BB_W - 14, z: BB_Z0 + 14 },
   { name: "左上", x: BB_X0 + 14, z: BB_Z0 + BB_H - 14 },
   { name: "右上", x: BB_X0 + BB_W - 14, z: BB_Z0 + BB_H - 14 },
 ];
-const STOP_Y = 1.4;
 
-const bossOps: NativeOperation[] = screwCenters.flatMap((screw) => [
-  box(`boss-${screw.name}`, `背板螺丝柱${screw.name}`, "addBox", [screw.x, BACK_INNER_Y + BOSS_D / 2, screw.z0], BOSS_W, BOSS_D, screw.h),
-  cyl(`pilot-${screw.name}`, `M4底孔${screw.name}`, "cutCylinder", [screw.x, BACK_INNER_Y - 0.2, screw.z], YPLUS, M4_PILOT, BOSS_D + 0.6),
+const plateMountOps: NativeOperation[] = plateScrewCenters.flatMap((screw) => [
+  box(`ptab-${screw.name}`, `背板锁台${screw.name}`, "addBox", [screw.x, BACK_INNER_Y + PLATE_TAB_D / 2, screw.z0], 14, PLATE_TAB_D, PLATE_TAB_H),
+  cyl(`pilot-${screw.name}`, `M4底孔${screw.name}`, "cutCylinder", [screw.x, BACK_INNER_Y - 0.2, screw.z], YPLUS, M4_PILOT, PLATE_TAB_D + 0.6),
 ]);
 const plateOps: NativeOperation[] = [
-  ...screwCenters.map((screw) => cyl(`screw-${screw.name}`, `M4过孔${screw.name}`, "cutCylinder", [screw.x, BACK_OUTER_Y - 0.2, screw.z], YPLUS, M4_CLEAR, PLATE_T + 0.6)),
-  ...clampCenters.map((c) => cyl(`clamp-driver-${c.name}`, `夹紧螺丝刀口${c.name}`, "cutCylinder", [c.x, BACK_OUTER_Y - 0.2, c.z], YPLUS, 4.2, PLATE_T + 0.6)),
+  ...plateScrewCenters.map((screw) => cyl(`screw-${screw.name}`, `M4过孔${screw.name}`, "cutCylinder", [screw.x, BACK_OUTER_Y - 0.2, screw.z], YPLUS, M4_CLEAR, PLATE_T + 0.6)),
+  ...clampCenters.map((c) => cyl(`clamp-driver-${c.name}`, `夹紧过孔${c.name}`, "cutCylinder", [c.x, BACK_OUTER_Y - 0.2, c.z], YPLUS, SCREW_SHANK_D + 0.4, PLATE_T + 0.6)),
   ...exitCenters.map((x, i) => {
     const op = sketch(`exit-${i}`, i === 0 ? "左侧Type-C线出口" : "右侧Type-C线出口", "cutSketch", [x, BACK_OUTER_Y - 0.2, EXIT_Z], YPLUS, PLATE_T + 0.6, [1, 0, 0], [0, 0, 1], exitLoop);
     op.width = EXIT_W;
@@ -335,27 +333,20 @@ const torso: NativeBody = bodyOf(
   BODY_TOP_Z,
   [
     box("cavity", "内腔", "cutBox", [(INNER_X0 + INNER_X1) / 2, (BACK_INNER_Y - 2 + FRONT_INNER_Y) / 2, FLOOR_Z], INNER_X1 - INNER_X0, FRONT_INNER_Y - (BACK_INNER_Y - 2), CAVITY_Z),
-    ...bossOps,
+    ...plateMountOps,
     box("neck-groove", "颈盖插槽", "cutBox", [BODY_CX, 0, BODY_TOP_Z - 3.3], 65.8, 43.8, 3.6),
     box("neck-open", "顶部装配口", "cutBox", [BODY_CX, 1.2, BODY_TOP_Z - 6.2], 60, 40.4, 6.6),
     // 颈盖四角锁耳落点：在插槽外沿顶面打 M2 底孔，盖板锁死不转不拔。
     ...([[-34, 22], [34, 22], [-34, -22], [34, -22]] as [number, number][]).map(([x, y], i) =>
       cyl(`lid-lock-${i}`, `颈盖锁底孔${i + 1}`, "cutCylinder", [x, y, BODY_TOP_Z + 0.2], [0, 0, -1], 1.8, 8),
     ),
-    box("bb-shelf", "面包板托台", "addBox", [0, -6.75, 3], 92, 12.5, BB_Z0 - 0.2 - 3),
+    box("bb-shelf", "面包板托台", "addBox", [0, (BB_BACK + BB_FRONT) / 2, 3], 92, BB_T + 1, BB_Z0 - 0.2 - 3),
     ...clampCenters.map((c) => {
       const reach = c.x > 0 ? INNER_X1 + 0.4 : INNER_X0 - 0.4;
       const x0 = Math.min(c.x - 6, reach);
       const x1 = Math.max(c.x + 6, reach);
-      return box(`stop-${c.name}`, `前挡${c.name}`, "addBox", [(x0 + x1) / 2, STOP_Y, c.z - 7], x1 - x0, 3.2, 14);
+      return box(`stop-${c.name}`, `前挡${c.name}`, "addBox", [(x0 + x1) / 2, STOP_Y, c.z - 7], x1 - x0, STOP_D, 14);
     }),
-    ...clampCenters.map((c) => {
-      const reach = c.x > 0 ? INNER_X1 + 0.4 : INNER_X0 - 0.4;
-      const x0 = Math.min(c.x - 6, reach);
-      const x1 = Math.max(c.x + 6, reach);
-      return box(`ear-${c.name}`, `压板耳${c.name}`, "addBox", [(x0 + x1) / 2, EAR_Y, c.z - 7], x1 - x0, EAR_T, 14);
-    }),
-    ...clampCenters.map((c) => cyl(`screw-clear-${c.name}`, `螺丝过孔${c.name}`, "cutCylinder", [c.x, EAR_Y0 - 0.3, c.z], YPLUS, SCREW_SHANK_D + 0.4, EAR_T + 1.2)),
   ],
 );
 
@@ -762,11 +753,15 @@ check("右出线口", plateMesh, [exitCenters[1], plateMidY, EXIT_Z], false);
 check("出线口左右够宽", plateMesh, [exitCenters[0] + 5, plateMidY, EXIT_Z], false);
 check("出线口上下到边", plateMesh, [exitCenters[0], plateMidY, EXIT_Z + 5], true);
 check("出线口圆角", plateMesh, [exitCenters[0] + EXIT_W / 2 - 0.3, plateMidY, EXIT_Z + EXIT_H / 2 - 0.3], true);
-for (const screw of screwCenters) {
+for (const screw of plateScrewCenters) {
   check(`背板${screw.name}过孔`, plateMesh, [screw.x, plateMidY, screw.z], false);
   check(`机身${screw.name}底孔`, torsoMesh, [screw.x, BACK_INNER_Y + 3, screw.z], false);
-  check(`螺丝柱${screw.name}`, torsoMesh, [screw.x + (screw.x < 0 ? 3 : -3), BACK_INNER_Y + 3, screw.z], true);
+  check(`背板锁台${screw.name}`, torsoMesh, [screw.x + (screw.x < 0 ? 4 : -4), BACK_INNER_Y + PLATE_TAB_D / 2, screw.z], true);
 }
+// 后口全宽空出，110 面包板能推进去；原先侧伸压板耳/竖螺丝柱的位置必须是空气。
+check("后口左侧无压板耳", torsoMesh, [BB_X0 + 14, BACK_INNER_Y + 4, BB_Z0 + 14], false);
+check("后口右侧无压板耳", torsoMesh, [BB_X0 + BB_W - 14, BACK_INNER_Y + 4, BB_Z0 + BB_H - 14], false);
+check("后口中部可过板", torsoMesh, [0, BACK_INNER_Y + 4, BB_Z0 + BB_H / 2], false);
 check("颈盖螺丝孔", lidMesh, [servoX - 13.9, 0, 1], false);
 check("颈盖螺丝打穿", lidMesh, [servoX - 13.9, 0, 2.9], false);
 check("舵机安装面与底面同面", lidMesh, [servoX, 6.5, -0.05], false);
@@ -835,18 +830,18 @@ check("ESP32没有躺平", espMesh, [0, BB_BACK - 1, ESP_Z0 + ESP_H - 1], true);
 check("ESP32插在孔面", breadboardMesh, [0, BB_BACK + 0.1, bbMidZ], true);
 check("托台", torsoMesh, [0, -6, 6], true);
 for (const c of clampCenters) {
-  check(`压板耳${c.name}`, torsoMesh, [c.x + (c.x > 0 ? 8 : -8), EAR_Y, c.z], true);
-  check(`螺丝过孔${c.name}`, torsoMesh, [c.x, EAR_Y, c.z], false);
   check(`前挡${c.name}`, torsoMesh, [c.x + (c.x > 0 ? 8 : -8), STOP_Y, c.z], true);
-  check(`螺丝头${c.name}`, screwMesh, [c.x, SCREW_HEAD_Y + 0.6, c.z], true);
+  check(`螺丝头在板外${c.name}`, screwMesh, [c.x, SCREW_HEAD_Y + 0.6, c.z], true);
   check(`螺丝顶住板${c.name}`, screwMesh, [c.x, SCREW_TIP_Y - 0.4, c.z], true);
   check(`板被螺丝顶住${c.name}`, breadboardMesh, [c.x, BB_BACK + 0.5, c.z], true);
   check(`背后能拧到${c.name}`, plateMesh, [c.x, plateMidY, c.z], false);
 }
-if (Math.abs(SCREW_TIP_Y - SCREW_HEAD_Y - SCREW_TOTAL) > 0.01) throw new Error("螺丝全长不是 10 mm");
+if (Math.abs(SCREW_TIP_Y - SCREW_HEAD_Y - SCREW_TOTAL) > 0.01) throw new Error("夹紧螺丝长度对不上");
 if (BB_W !== 110 || BB_H !== 85 || BB_T !== 12) throw new Error("面包板尺寸不是 110×85×12");
 if (ESP_H !== 25 || ESP_W !== 25) throw new Error("ESP32 竖板不是 25 mm");
 if (BB_Z0 + BB_H >= CAVITY_TOP_Z) throw new Error("站着的面包板顶到腔顶");
+if (BB_BACK < BACK_INNER_Y) throw new Error("面包板穿出后口");
+if (!(SCREW_SHANK > 0.5)) throw new Error("夹紧螺杆太短");
 const loomPoints: [string, Pt[]][] = [
   ["头束", headLoomPoints],
   ["电源束", powerLoomPoints],
