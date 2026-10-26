@@ -52,6 +52,17 @@ import {
   findAiMemories,
   formatAiMemoriesText,
 } from "./aiMemoryStore.mjs";
+import {
+  CODE_CHAT_MEMORY_TRIGGER,
+  buildCodeChatMemoryBlockForLlm,
+  codeChatMemoryNoteFromMessages,
+  collectCodeChatTurns,
+  deleteCodeChatMemory,
+  getCodeChatMemoryDir,
+  listCodeChatMemories,
+  readCodeChatMemory,
+  writeCodeChatMemory,
+} from "./codeChatMemory.mjs";
 import { readDailySchedule, writeDailySchedule } from "./dailyScheduleStore.mjs";
 import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
@@ -893,6 +904,10 @@ const chatRequestContext = new AsyncLocalStorage();
 
 function getChatSessionKey() {
   return String(chatRequestContext.getStore()?.sessionKey ?? "").trim();
+}
+
+function getCodeChatMemoryRequest() {
+  return chatRequestContext.getStore()?.codeChatMemory ?? null;
 }
 
 function isSheetMetalPipelineConfirmedForRequest() {
@@ -2524,6 +2539,7 @@ const AGENT_TOOLS_SYSTEM_BLOCK = [
   "- todo_tasks_get：读取应用「待做任务」页同步到项目的清单（来源 todo-cache.json，不含图片像素）；需要提及待办时必须先调用，勿假定清单已在对话正文里。",
   "- memory_add：把值得跨会话长期记住的事实写入「AI 记忆库」（用户偏好、环境约定、踩坑结论、项目决定）。用户说「记住…」「以后都…」时必须调用；写入内容在应用「AI 记忆库」页可见。",
   "- memory_find：按关键词检索「AI 记忆库」的长期记忆（query 省略=最近记忆）。涉及用户偏好、历史决定、踩坑结论而对话正文没有时先调用，勿凭空假设；system 里的[用户长期记忆]块只是节选。",
+  `- code_chat_memory_write：把当前这段 AI 对话写成一份 TypeScript 记忆文档（目录 ai_memory/code/*.ts，「代码对话记忆」页可打开）。用户本条消息里出现符号 ${CODE_CHAT_MEMORY_TRIGGER} 时必须调用；${CODE_CHAT_MEMORY_TRIGGER} 后面的文字是要记住的重点。title 写短标题，summary 写可长期复用的结论，tags 写关键词。对话原文由服务端附上，不要在参数里粘贴全文。写完后用一句话告诉用户文件名。`,
   "- open_local_folder：在用户电脑上打开本地文件夹，或在资源管理器中选中某个文件/文件夹。参数 folderPath（目录绝对路径）与 selectItemPath（文件或目录绝对路径，会打开父目录并选中该项）二选一；仅在本应用以 Electron 客户端连接时由前端执行。",
   "- sw_open_document：打开 SolidWorks 文档（.sldprt/.sldasm/.slddrw）。参数 documentPath（绝对路径）。需 SW 插件桥 8789 可用。",
   "- sw_execute_command：执行 SW 插件命令（commandName 如 newdrw、exportdwg、drw2dwg）。零件命令需已打开对应文档；可先 sw_open_document。常用：1004 newdrw 新建工程图，1002 exportdwg 导出展开。",
@@ -2602,6 +2618,27 @@ const AGENT_TOOLS = [
           },
         },
         required: ["content"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "code_chat_memory_write",
+      description:
+        "把当前 AI 对话写成一份 TypeScript 记忆文档，应用「代码对话记忆」页可打开该 .ts 文件。用户本条消息含符号 § 时必须调用。对话原文由服务端从本轮消息附上。",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "短标题，会用作文件名的一部分" },
+          summary: { type: "string", description: "可长期复用的结论，不要粘贴整段对话" },
+          tags: {
+            type: "array",
+            items: { type: "string" },
+            description: "关键词标签",
+          },
+        },
+        required: ["title", "summary"],
       },
     },
   },
@@ -4202,6 +4239,69 @@ async function aiMemoryFindToolExec(argsRaw) {
   }
 }
 
+/** § 触发：把本轮对话写成 TypeScript 记忆文档。原文取请求上下文，不信模型粘贴。 */
+async function codeChatMemoryWriteToolExec(argsRaw) {
+  const parsed = parseToolArgsJson(argsRaw) ?? {};
+  const ctx = getCodeChatMemoryRequest();
+  const title = typeof parsed.title === "string" ? parsed.title.trim() : "";
+  const summary = typeof parsed.summary === "string" ? parsed.summary.trim() : "";
+  const note = typeof ctx?.note === "string" ? ctx.note : "";
+  try {
+    const written = await writeCodeChatMemory({
+      title: title || note.slice(0, 36) || "对话记忆",
+      summary,
+      tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+      note,
+      turns: ctx?.turns ?? [],
+    });
+    if (ctx) ctx.written = true;
+    return JSON.stringify({
+      ok: true,
+      fileName: written.fileName,
+      path: written.path,
+      note: "已写成 TypeScript 记忆文档，应用「代码对话记忆」页可打开。请向用户简短确认文件名。",
+    });
+  } catch (err) {
+    return JSON.stringify({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * 用户写了 § 但模型没调用工具时，服务端补写一份，避免符号触发落空。
+ * 已写过则原样返回。
+ */
+async function finishWithCodeChatMemory(initialMessages, result) {
+  try {
+    const ctx = getCodeChatMemoryRequest();
+    const note = ctx?.note ?? codeChatMemoryNoteFromMessages(initialMessages);
+    const wrote =
+      ctx?.written === true ||
+      (Array.isArray(result?.toolTrace) &&
+        result.toolTrace.some((item) => item?.name === "code_chat_memory_write"));
+    if (note == null || wrote) return result;
+    const reply = String(result?.reply ?? "").trim();
+    const turns = [
+      ...(Array.isArray(ctx?.turns) ? ctx.turns : collectCodeChatTurns(initialMessages)),
+      ...(reply ? [{ role: "assistant", text: reply.slice(0, 1600) }] : []),
+    ];
+    const written = await writeCodeChatMemory({
+      title: note.replace(/\s+/g, " ").slice(0, 36) || "对话记忆",
+      summary: reply.slice(0, 1200) || note || "本轮对话",
+      tags: ["§"],
+      note,
+      turns,
+    });
+    const line = `已写成代码记忆 \`${written.fileName}\`，在「代码对话记忆」页可以打开。`;
+    return { ...result, reply: reply ? `${reply}\n\n${line}` : line };
+  } catch (err) {
+    console.error("code-chat-memory:", err);
+    return result;
+  }
+}
+
 async function readTodoTasksSnapshotForTool() {
   try {
     const raw = await fs.readFile(TODO_FILE_PATH, "utf8");
@@ -4633,6 +4733,13 @@ async function executeReActTool(name, argsRaw, toolProgress) {
   if (name === "memory_find") {
     return {
       toolContent: await aiMemoryFindToolExec(argsRaw),
+      sideEffects,
+    };
+  }
+
+  if (name === "code_chat_memory_write") {
+    return {
+      toolContent: await codeChatMemoryWriteToolExec(argsRaw),
       sideEffects,
     };
   }
@@ -5414,21 +5521,24 @@ async function completeChatWithAgentToolsStream(res, initialMessages) {
   };
 
   try {
-    const result = await completeChatWithReAct({
+    const result = await finishWithCodeChatMemory(
       initialMessages,
-      knownToolNames: getAgentToolNames(),
-      fetchCompletionStream: (messages, onAccumulated) =>
-        fetchDeepSeekCompletionStream(messages, onAccumulated),
-      executeTool: async (name, argsRaw) => {
-        const { toolContent, sideEffects } = await executeReActTool(
-          name,
-          argsRaw,
-          toolProgress,
-        );
-        return { toolContent, sideEffects };
-      },
-      onProgress: emitProgress,
-    });
+      await completeChatWithReAct({
+        initialMessages,
+        knownToolNames: getAgentToolNames(),
+        fetchCompletionStream: (messages, onAccumulated) =>
+          fetchDeepSeekCompletionStream(messages, onAccumulated),
+        executeTool: async (name, argsRaw) => {
+          const { toolContent, sideEffects } = await executeReActTool(
+            name,
+            argsRaw,
+            toolProgress,
+          );
+          return { toolContent, sideEffects };
+        },
+        onProgress: emitProgress,
+      }),
+    );
     writeNdjsonLine(res, { event: "done", ...result });
   } catch (err) {
     writeNdjsonLine(res, {
@@ -5455,11 +5565,16 @@ async function completeChatPlainStream(res, initialMessages) {
       }
     });
     const displayText = String(content ?? "").trim() || "（无回复内容）";
-    writeNdjsonLine(res, {
-      event: "done",
+    const finished = await finishWithCodeChatMemory(initialMessages, {
       reply: displayText,
       toolTrace: [],
       usage: mergeChatUsage({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, usage),
+    });
+    writeNdjsonLine(res, {
+      event: "done",
+      reply: finished.reply,
+      toolTrace: [],
+      usage: finished.usage,
     });
   } catch (err) {
     writeNdjsonLine(res, {
@@ -5502,15 +5617,18 @@ async function completeChatWithAgentTools(initialMessages) {
     return { content, usage: data?.usage };
   }
 
-  return completeChatWithReAct({
+  return finishWithCodeChatMemory(
     initialMessages,
-    knownToolNames: getAgentToolNames(),
-    fetchCompletion,
-    executeTool: async (name, argsRaw) => {
-      const { toolContent, sideEffects } = await executeReActTool(name, argsRaw);
-      return { toolContent, sideEffects };
-    },
-  });
+    await completeChatWithReAct({
+      initialMessages,
+      knownToolNames: getAgentToolNames(),
+      fetchCompletion,
+      executeTool: async (name, argsRaw) => {
+        const { toolContent, sideEffects } = await executeReActTool(name, argsRaw);
+        return { toolContent, sideEffects };
+      },
+    }),
+  );
 }
 
 /** 无 tools 单次补全 */
@@ -5546,7 +5664,11 @@ async function completeChatPlain(initialMessages) {
 
   const displayText = content.trim() || "（无回复内容）";
 
-  return { reply: displayText, toolTrace: [], usage: usageAcc };
+  return finishWithCodeChatMemory(initialMessages, {
+    reply: displayText,
+    toolTrace: [],
+    usage: usageAcc,
+  });
 }
 
 const server = createServer(async (req, res) => {
@@ -5964,6 +6086,42 @@ const server = createServer(async (req, res) => {
         parameters: tool?.function?.parameters ?? {},
       })).filter((tool) => tool.name),
     });
+    return;
+  }
+
+  // 代码对话记忆：AI 对话用 § 写成的 TypeScript 文档，页面只查看
+  if (String(req.url || "").split(/[?#]/)[0] === "/api/code-chat-memory") {
+    const name = new URL(req.url, "http://localhost").searchParams.get("name") ?? "";
+    try {
+      if (req.method === "GET" && !name) {
+        json(res, 200, {
+          success: true,
+          dir: getCodeChatMemoryDir(),
+          items: await listCodeChatMemories(),
+        });
+        return;
+      }
+      if (req.method === "GET") {
+        const doc = await readCodeChatMemory(name);
+        if (!doc) {
+          json(res, 404, { success: false, message: "没有这份记忆文档" });
+          return;
+        }
+        json(res, 200, { success: true, ...doc });
+        return;
+      }
+      if (req.method === "DELETE") {
+        const ok = await deleteCodeChatMemory(name);
+        json(res, ok ? 200 : 404, {
+          success: ok,
+          message: ok ? "已删除" : "没有这份记忆文档",
+        });
+        return;
+      }
+      json(res, 405, { success: false, message: "只支持 GET / DELETE" });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
     return;
   }
 
@@ -8460,6 +8618,14 @@ const server = createServer(async (req, res) => {
       console.error("design-notes index for LLM:", e);
     }
     const normalized = normalizeMessages(body?.messages);
+    const requestStore = chatRequestContext.getStore();
+    if (requestStore) {
+      requestStore.codeChatMemory = {
+        note: codeChatMemoryNoteFromMessages(normalized),
+        turns: collectCodeChatTurns(normalized),
+        written: false,
+      };
+    }
     const vision = messagesUseVision(normalized);
     const aliVisionKey = (
       process.env.ALI_VISION_API_KEY ||
@@ -8483,6 +8649,7 @@ const server = createServer(async (req, res) => {
     const noMemoryInject = body?.noMemoryInject === true;
     /** 长期记忆注入：与最后一条用户消息相关的记忆 + 最近记忆（无相关命中时），与工具目录一起进 system */
     let aiMemoryPrefix = "";
+    let codeMemoryPrefix = "";
     if (!noMemoryInject) {
       try {
         const lastUser = [...normalized].reverse().find((m) => m?.role === "user");
@@ -8492,12 +8659,17 @@ const server = createServer(async (req, res) => {
       } catch (e) {
         console.error("ai-memory inject:", e);
       }
+      try {
+        codeMemoryPrefix = await buildCodeChatMemoryBlockForLlm();
+      } catch (e) {
+        console.error("code-chat-memory inject:", e);
+      }
     }
     let messages = noMemoryInject
       ? normalized
       : injectAgentToolsSystem(
           normalized,
-          [aiMemoryPrefix, designNotesPrefix].filter(Boolean).join("\n\n---\n\n"),
+          [aiMemoryPrefix, codeMemoryPrefix, designNotesPrefix].filter(Boolean).join("\n\n---\n\n"),
         );
     if (!noMemoryInject && !plainCompletion) {
       messages = injectSwPluginIntentHint(messages);
