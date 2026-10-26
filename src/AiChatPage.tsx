@@ -1017,8 +1017,8 @@ export default function AiChatPage() {
             rows={3}
             placeholder={
               isElectron()
-                ? "输入消息… 可拖入 .sldprt / .zip / .dwg 等文件；消息里写 § 会把这段对话写成代码记忆；Enter 发送"
-                : "输入消息… 可拖入或添加 .sldprt / .zip / .dwg 等文件（将上传到本机 chat-proxy）；消息里写 § 会把这段对话写成代码记忆；Enter 发送"
+                ? "输入消息… 可拖入 .sldprt / .zip / .dwg 等文件；Enter 发送"
+                : "输入消息… 可拖入或添加 .sldprt / .zip / .dwg 等文件（将上传到本机 chat-proxy）；Enter 发送"
             }
             value={draft}
             onChange={(e) => setDraft(e.target.value)}

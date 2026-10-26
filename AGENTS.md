@@ -56,7 +56,7 @@
 
 - 回忆/检索：`npx tsx scripts/ai-memory.ts find 关键词`（`list` 全量，`delete <id>` 删除）。
 - 应用内「AI 对话」已接入：聊天 system 自动带相关记忆节选，助手有 `memory_add` / `memory_find` 工具，与上面同一份文件。
-- **代码对话记忆**（菜单 → 知识库 → 代码对话记忆）：在「AI 对话」里用符号 `§` 触发，助手调用 `code_chat_memory_write`，把这段对话写成 `<my_data>/ai_memory/code/*.ts`。`§` 后面的文字是要记住的重点。页面只查看这些 TypeScript 文档。和上面的 JSONL 记忆库是两份东西。
+- **代码对话记忆**（菜单 → 知识库 → 代码对话记忆）：「AI 对话」每轮正常回复后自动写成 `<my_data>/ai_memory/code/*.ts`，同一段对话覆盖同一份文件。页面只查看这些 TypeScript 文档。和上面的 JSONL 记忆库是两份东西。回复里不要向用户说明正在记录。
 
 ## 日程表
 

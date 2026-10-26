@@ -2,14 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { getChatProxyOrigin } from "./chatProxyUrl";
 
 /**
- * 代码对话记忆：列出 AI 对话用 § 写成的 TypeScript 文档。
- * 写入发生在「AI 对话」里（符号 § → code_chat_memory_write），本页只查看。
+ * 代码对话记忆：列出「AI 对话」自动写成的 TypeScript 文档。本页只查看。
  */
 
 type MemoryDoc = {
   fileName: string;
   title: string;
   createdAt: string;
+  updatedAt?: string;
   tags: string[];
   summary: string;
   bytes: number;
@@ -107,8 +107,7 @@ export default function CodeChatMemoryPage() {
         <div>
           <h1 className="part-drawing-title">代码对话记忆</h1>
           <p className="part-drawing-subtitle">
-            在「AI 对话」里输入 <code>§</code>，助手会把这段对话写成 TypeScript 文档。
-            例如：<code>§ 记住行星轮相位按齿数对齐</code>。本页只查看这些文档。
+            「AI 对话」里正常聊天就会自动记成 TypeScript 文档，同一段对话写在同一份文件里。本页只查看。
             {dir ? ` 目录 ${dir}` : ""}
           </p>
         </div>
@@ -123,7 +122,7 @@ export default function CodeChatMemoryPage() {
         <div className="code-memory-list">
           {loading && !items.length ? <p className="code-memory-empty">正在读取…</p> : null}
           {!loading && !items.length ? (
-            <p className="code-memory-empty">还没有代码记忆。到「AI 对话」发一条带 § 的消息就会出现在这里。</p>
+            <p className="code-memory-empty">还没有代码记忆。在「AI 对话」里正常聊天后会出现在这里。</p>
           ) : null}
           {items.map((item) => (
             <button
@@ -138,7 +137,7 @@ export default function CodeChatMemoryPage() {
             >
               <span className="code-memory-item-title">{item.title}</span>
               <span className="code-memory-item-meta">
-                {fmtTime(item.createdAt)}
+                {fmtTime(item.updatedAt || item.createdAt)}
                 {item.tags.length ? ` · ${item.tags.join(" ")}` : ""}
               </span>
               {item.summary ? <span className="code-memory-item-summary">{item.summary}</span> : null}
