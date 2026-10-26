@@ -7,6 +7,7 @@
  * 颈盖四角锁耳用 M2 锁到机身顶面。舵机两耳锁在出口两侧的顶板上，耳贴顶盖底面。装配里放 MG90S 示意件。
  * 装配里另有三束示意线（头束、电源束、舵机束），只用于看走线，不写进打印文件。
  * 运行：npx tsx scripts/build-simple-robot.mts
+ * 打印件写到 C:\my_data\3d打印\简易机器人（STL + 3MF），不进本仓库。
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -18,7 +19,8 @@ import { evaluateNativeBody } from "../src/feudal3dSolidKernel";
 import type { EvaluatedBody, NativeBody, NativeOperation } from "../src/feudal3dNative";
 
 const OUT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../models/简易机器人");
-const PRINT_DIR = path.join(OUT_DIR, "打印");
+// 打印网格放资料目录，不进源码仓库。
+const PRINT_DIR = "C:\\my_data\\3d打印\\简易机器人";
 const PROJECT_PATH = path.join(OUT_DIR, "简易机器人.f3d.json");
 
 const ZUP = [0, 0, 1];
@@ -897,6 +899,21 @@ const plugPrint = bed(plugMesh);
 const plugLaid = place(plugPrint, bbox(headPlateLaid).max[0] + 12);
 
 fs.mkdirSync(PRINT_DIR, { recursive: true });
+fs.writeFileSync(path.join(PRINT_DIR, "打印说明.txt"), [
+  "简易机器人  打印件（不进源码）",
+  "重新生成：在 ts-assistant 仓库运行 npx tsx scripts/build-simple-robot.mts",
+  "",
+  "要打印（STL 已放平，底面在 Z=0；简易机器人.3mf 是同一批排在一盘上）：",
+  "- 机身.stl",
+  "- 背板.stl",
+  "- 颈盖.stl",
+  "- 头.stl",
+  "- 头背板.stl",
+  "- 顶塞.stl  螺丝刀口的塞子",
+  "",
+  "不打印：面包板、ESP32、MG90S、夹紧螺丝、三束示意线。这些只在装配里看位置。",
+  "",
+].join("\r\n"), "utf8");
 writeBinaryStl(path.join(PRINT_DIR, "机身.stl"), torsoPrint, torsoMesh.indices);
 writeBinaryStl(path.join(PRINT_DIR, "背板.stl"), plateFlat, plateMesh.indices);
 writeBinaryStl(path.join(PRINT_DIR, "颈盖.stl"), lidPrint, lidMesh.indices);
