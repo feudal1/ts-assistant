@@ -111,25 +111,57 @@ function strokeHitsPoint(stroke: Stroke, x: number, y: number, pad: number): boo
   return false;
 }
 
-function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
-  const cross = (p: Point, q: Point, r: Point) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-  const ab = cross(a, b, c);
-  const cd = cross(c, d, a);
-  if (ab === 0 && cd === 0) return false;
-  return ab * cross(a, b, d) <= 0 && cd * cross(c, d, b) <= 0;
+/** 线段 ab 与 cd 相交时，返回交点在 ab 上的比例，不含端点。 */
+function segmentCutT(a: Point, b: Point, c: Point, d: Point): number | null {
+  const rx = b.x - a.x;
+  const ry = b.y - a.y;
+  const sx = d.x - c.x;
+  const sy = d.y - c.y;
+  const denom = rx * sy - ry * sx;
+  if (Math.abs(denom) < 1e-8) return null;
+  const t = ((c.x - a.x) * sy - (c.y - a.y) * sx) / denom;
+  const u = ((c.x - a.x) * ry - (c.y - a.y) * rx) / denom;
+  if (t <= 1e-4 || t >= 1 - 1e-4 || u < -1e-4 || u > 1 + 1e-4) return null;
+  return t;
 }
 
-/** 笔画有点落在手绘圈里，或线段穿过圈边，就算选中。 */
-function strokeHitsLasso(stroke: Stroke, poly: Point[]): boolean {
-  if (poly.length < 3) return false;
-  if (stroke.points.some((point) => pointInFrame(point, poly))) return true;
-  const edges = poly.map((point, index) => [point, poly[(index + 1) % poly.length]] as const);
+/** 按手绘圈把笔画切开：圈内的段单独成笔，圈外的留下。整段都在圈里则不切开。 */
+function splitStrokeByLasso(stroke: Stroke, poly: Point[]): { inside: Stroke[]; outside: Stroke[] } | null {
+  if (poly.length < 3 || stroke.points.length < 2) return null;
+  const pieces: { inside: boolean; points: Point[] }[] = [];
   for (let i = 1; i < stroke.points.length; i += 1) {
-    const a = stroke.points[i - 1];
-    const b = stroke.points[i];
-    if (edges.some(([c, d]) => segmentsIntersect(a, b, c, d))) return true;
+    const from = stroke.points[i - 1];
+    const to = stroke.points[i];
+    const cuts: number[] = [];
+    for (let edge = 0; edge < poly.length; edge += 1) {
+      const t = segmentCutT(from, to, poly[edge], poly[(edge + 1) % poly.length]);
+      if (t !== null) cuts.push(t);
+    }
+    cuts.sort((p, q) => p - q);
+    const marks = [0];
+    for (const t of cuts) {
+      if (t - marks[marks.length - 1] > 1e-3) marks.push(t);
+    }
+    if (marks[marks.length - 1] < 1) marks.push(1);
+    for (let mark = 1; mark < marks.length; mark += 1) {
+      const start = lerpPoint(from, to, marks[mark - 1]);
+      const end = lerpPoint(from, to, marks[mark]);
+      if (Math.hypot(end.x - start.x, end.y - start.y) < 0.4) continue;
+      const mid = lerpPoint(start, end, 0.5);
+      const inside = pointInFrame(mid, poly);
+      const last = pieces[pieces.length - 1];
+      if (last && last.inside === inside) last.points.push(end);
+      else pieces.push({ inside, points: [start, end] });
+    }
   }
-  return false;
+  const inside = pieces.filter((piece) => piece.inside && piece.points.length >= 2);
+  const outside = pieces.filter((piece) => !piece.inside && piece.points.length >= 2);
+  if (inside.length === 0) return null;
+  if (outside.length === 0 && inside.length === 1) return { inside: [stroke], outside: [] };
+  return {
+    inside: inside.map((piece) => ({ ...stroke, id: nextStrokeId(), points: piece.points })),
+    outside: outside.map((piece) => ({ ...stroke, id: nextStrokeId(), points: piece.points })),
+  };
 }
 
 function circleCrossings(a: Point, b: Point, center: Point, radius: number): number[] {
@@ -1525,15 +1557,37 @@ export default function SketchPage() {
       const path = marqueeRef.current;
       marqueeRef.current = null;
       if (path.length >= 3) {
-        const ids = readActive().strokes.filter((stroke) => strokeHitsLasso(stroke, path)).map((stroke) => stroke.id);
-        selectIds(ids);
-        setStatus(
-          ids.length > 0
-            ? toolRef.current === "select"
-              ? `已圈选 ${ids.length} 笔，拖动移动，方块缩放，圆点旋转`
-              : `已圈选 ${ids.length} 笔，拖动即可复制`
-            : "圈里没有笔画",
-        );
+        const next: Stroke[] = [];
+        const ids: number[] = [];
+        let cut = false;
+        for (const stroke of readActive().strokes) {
+          const parts = splitStrokeByLasso(stroke, path);
+          if (!parts) {
+            next.push(stroke);
+            continue;
+          }
+          const whole = parts.outside.length === 0 && parts.inside.length === 1 && parts.inside[0].id === stroke.id;
+          if (whole) {
+            next.push(stroke);
+            ids.push(stroke.id);
+            continue;
+          }
+          cut = true;
+          next.push(...parts.outside, ...parts.inside);
+          ids.push(...parts.inside.map((piece) => piece.id));
+        }
+        if (ids.length === 0) {
+          selectIds([]);
+          setStatus("圈里没有笔画");
+        } else {
+          if (cut) replaceActive({ strokes: next }, true);
+          selectIds(ids);
+          setStatus(
+            toolRef.current === "select"
+              ? `已截出 ${ids.length} 段，拖动移动，方块缩放，圆点旋转`
+              : `已截出 ${ids.length} 段，拖动即可复制`,
+          );
+        }
       }
     }
     redraw();
@@ -1560,8 +1614,8 @@ export default function SketchPage() {
       : tool === "erase"
         ? "按住擦除当前图层经过的笔画"
         : tool === "select"
-          ? "按住画出选区；拖动移动，方块缩放，上方圆点旋转"
-          : "按住画出选区，再拖动选中的线即可复制";
+          ? "按住画出选区，只截断圈里的一段；再拖动、缩放或旋转"
+          : "按住画出选区，只截断圈里的一段，再拖动即可复制";
 
   const selectTool = (id: Tool) => {
     toolRef.current = id;
