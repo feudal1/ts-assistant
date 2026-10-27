@@ -20,18 +20,37 @@ const VISION_MODELS = [
   "google/gemma-4-31b-it:free",
 ];
 
+/** 出题难度三档（前端按钮同一套取值，easy 为默认） */
+export const KAOYAN_DIFFICULTIES = ["easy", "medium", "hard"];
+
+const DIFFICULTY_CLAUSES = {
+  easy: "难度定为简单：只考单一基础知识点，思路直接、计算量小，类似教材课后基础题",
+  medium: "难度定为中等：接近考研正式考试的平均难度，不要出过于简单的题",
+  hard: "难度定为困难：接近考试压轴题水平，多个知识点综合，推理和计算量较大",
+};
+
+function normalizeDifficulty(level) {
+  return level === "medium" || level === "hard" ? level : "easy";
+}
+
 const PROMPTS = {
-  math:
-    "你是考研数学一出题专家。请出一道原创的考研数学一难度练习题（高等数学、线性代数、概率论与数理统计三选一），难度接近正式考试，不要出过于简单的初级极限题。不要声称是历年真题。" +
+  math: (diff) =>
+    "你是考研数学一出题专家。请出一道原创的考研数学一练习题（高等数学、线性代数、概率论与数理统计三选一），" +
+    DIFFICULTY_CLAUSES[diff] +
+    "。不要声称是历年真题。" +
     "数学公式一律用 \\(...\\) 包裹（行内）或 \\[...\\]（独立成行的公式），不要用 $ 定界，不要输出无定界的裸 LaTeX。" +
     "只返回一个 JSON 对象，不要 markdown，不要其它文字。格式：" +
     '{"stem":"题干","choices":["选项A","选项B","选项C","选项D"]或null,"answer":"正确答案","analysis":"简短解析","copyText":"题干加选项，不含答案和解析"}',
-  english:
-    "你是考研英语一出题专家。请出一道原创练习题，类型在语法填空、短文阅读加一道选择题、英译汉或汉译英之间轮换。难度接近英语一，不要声称是历年真题。" +
+  english: (diff) =>
+    "你是考研英语一出题专家。请出一道原创练习题，类型在语法填空、短文阅读加一道选择题、英译汉或汉译英之间轮换，" +
+    DIFFICULTY_CLAUSES[diff] +
+    "。不要声称是历年真题。" +
     "只返回一个 JSON 对象，不要 markdown，不要其它文字。格式：" +
     '{"stem":"题干","choices":["选项A","选项B","选项C","选项D"]或null,"answer":"正确答案","analysis":"简短解析","copyText":"题干加选项，不含答案和解析"}',
-  mechanical:
-    "你是考研机械设计基础（机械原理+机械设计）出题专家。请出一道原创的考研专业课难度练习题，知识点在平面机构自由度计算、平面连杆机构、凸轮机构、齿轮机构与轮系传动比、带传动与链传动、螺纹连接、轴与轴承、键连接与联轴器、摩擦磨损与润滑之间轮换，题型在选择题、填空题、简答题、计算分析题之间轮换，难度接近正式考试。不要声称是历年真题。" +
+  mechanical: (diff) =>
+    "你是考研机械设计基础（机械原理+机械设计）出题专家。请出一道原创的考研专业课练习题，知识点在平面机构自由度计算、平面连杆机构、凸轮机构、齿轮机构与轮系传动比、带传动与链传动、螺纹连接、轴与轴承、键连接与联轴器、摩擦磨损与润滑之间轮换，题型在选择题、填空题、简答题、计算分析题之间轮换，" +
+    DIFFICULTY_CLAUSES[diff] +
+    "。不要声称是历年真题。" +
     "数学公式一律用 \\(...\\) 包裹（行内）或 \\[...\\]（独立成行的公式），不要用 $ 定界，不要输出无定界的裸 LaTeX。" +
     "只返回一个 JSON 对象，不要 markdown，不要其它文字。格式：" +
     '{"stem":"题干","choices":["选项A","选项B","选项C","选项D"]或null,"answer":"正确答案","analysis":"简短解析","copyText":"题干加选项，不含答案和解析"}',
@@ -378,10 +397,11 @@ export function extractJson(text) {
   return parseLoose(s.slice(start, end + 1));
 }
 
-export async function generateKaoyanQuestion(subject, modelSel = null) {
+export async function generateKaoyanQuestion(subject, modelSel = null, difficulty = "easy") {
   const kind = subject === "english" || subject === "mechanical" ? subject : "math";
+  const diff = normalizeDifficulty(difficulty);
   const { content, model: usedModel } = await chatWithFallback({
-    system: PROMPTS[kind],
+    system: PROMPTS[kind](diff),
     user: "请出一道新题。只返回 JSON。",
     // 未显式指定时用「模型设置」里出题页存的选择
     modelSel: modelSel ?? (await resolveSelection("quiz")),
@@ -407,7 +427,7 @@ export async function generateKaoyanQuestion(subject, modelSel = null) {
     copyText = stem;
     if (choices) copyText += "\n" + choices.map((c) => `${c.key}. ${c.text}`).join("\n");
   }
-  return { subject: kind, model: usedModel, stem, choices, answer, analysis, copyText };
+  return { subject: kind, difficulty: diff, model: usedModel, stem, choices, answer, analysis, copyText };
 }
 
 /* ---------- AI 检查作业：批改学生草稿 ---------- */

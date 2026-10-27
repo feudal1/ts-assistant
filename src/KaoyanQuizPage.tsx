@@ -14,6 +14,8 @@ type Question = {
   copyText: string;
   /** 出题用的模型（ollama:xxx / 具体模型名），切换模型后便于核对 */
   model?: string;
+  /** 出题难度（老缓存题可能没有） */
+  difficulty?: string;
 };
 
 /** 后端 my_data/kaoyan_quiz 落盘的缓存题（/api/kaoyan/history 返回项） */
@@ -26,6 +28,18 @@ type HistoryItem = Question & {
 };
 
 export type KaoyanSubject = "math" | "english" | "mechanical";
+export type KaoyanDifficulty = "easy" | "medium" | "hard";
+
+const DIFFICULTY_OPTIONS: { value: KaoyanDifficulty; label: string }[] = [
+  { value: "easy", label: "简单" },
+  { value: "medium", label: "中等" },
+  { value: "hard", label: "困难" },
+];
+const DIFFICULTY_LABEL: Record<string, string> = {
+  easy: "简单",
+  medium: "中等",
+  hard: "困难",
+};
 
 export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) {
   const [question, setQuestion] = useState<Question | null>(null);
@@ -36,6 +50,7 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
   const [history, setHistory] = useState<HistoryItem[] | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
+  const [difficulty, setDifficulty] = useState<KaoyanDifficulty>("easy");
   const SUBJECT_META: Record<KaoyanSubject, { accent: string; title: string }> = {
     math: { accent: "#2a7a5c", title: "考研数学一" },
     english: { accent: "#3a5a9a", title: "考研英语一" },
@@ -52,7 +67,7 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
       const res = await fetch("/api/kaoyan/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject }),
+        body: JSON.stringify({ subject, difficulty }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -134,7 +149,31 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
       <p style={{ margin: "0 0 16px", color: "#5c6b7a", fontSize: "0.85rem" }}>
         练习题，非历年真题。点一次出一道，生成的题会缓存到服务器留档。
       </p>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 16 }}>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span style={{ fontSize: "0.85rem", color: "#5c6b7a" }}>难度</span>
+          <div style={{ display: "inline-flex", border: `1px solid ${accent}`, borderRadius: 10, overflow: "hidden" }}>
+            {DIFFICULTY_OPTIONS.map((d) => (
+              <button
+                key={d.value}
+                type="button"
+                onClick={() => setDifficulty(d.value)}
+                disabled={busy}
+                style={{
+                  font: "inherit",
+                  fontSize: "0.85rem",
+                  padding: "9px 14px",
+                  cursor: "pointer",
+                  border: "none",
+                  background: difficulty === d.value ? accent : "#fff",
+                  color: difficulty === d.value ? "#fff" : accent,
+                }}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <button type="button" onClick={() => void generate()} disabled={busy} style={btn(accent, true)}>
           {busy ? "正在出题…" : "生成一题"}
         </button>
@@ -180,9 +219,11 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
         <p style={{ color: "#5c6b7a", textAlign: "center", padding: "36px 0" }}>点击「生成一题」开始。</p>
       ) : (
         <div style={{ background: "#fff", border: "1px solid #d5ddd8", borderRadius: 14, padding: "20px 18px" }}>
-          {question.model ? (
+          {question.difficulty || question.model ? (
             <div style={{ font: "0.72rem/1 system-ui,sans-serif", color: "#8a94a4", marginBottom: 10 }}>
-              出题模型：{question.model}
+              {question.difficulty ? `难度：${DIFFICULTY_LABEL[question.difficulty] ?? question.difficulty}` : ""}
+              {question.difficulty && question.model ? " · " : ""}
+              {question.model ? `出题模型：${question.model}` : ""}
             </div>
           ) : null}
           <div style={{ whiteSpace: "pre-wrap" }}>
