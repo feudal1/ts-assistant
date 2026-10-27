@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useState } from "react";
+import { getChatProxyOrigin } from "./chatProxyUrl";
+
+/**
+ * 代码记忆库：查看 ai-tools/memory 下由 /duihua 对话写成的 TypeScript 文档。只读；
+ * 写入与删除走 ZCode /duihua 流程（ts-assistant 仓库 git 管理）。
+ */
+
+type MemoryDoc = {
+  fileName: string;
+  title: string;
+  createdAt: string;
+  updatedAt?: string;
+  tags: string[];
+  summary: string;
+  bytes: number;
+  mtimeMs: number;
+};
+
+function apiUrl(name = ""): string {
+  const base = `${getChatProxyOrigin()}/api/code-chat-memory`;
+  return name ? `${base}?name=${encodeURIComponent(name)}` : base;
+}
+
+function fmtTime(iso: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default function CodeChatMemoryPage() {
+  const [dir, setDir] = useState("");
+  const [items, setItems] = useState<MemoryDoc[]>([]);
+  const [selected, setSelected] = useState("");
+  const [source, setSource] = useState("");
+  const [status, setStatus] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const loadList = useCallback(async () => {
+    const res = await fetch(apiUrl());
+    const data = (await res.json()) as { success?: boolean; dir?: string; items?: MemoryDoc[]; message?: string };
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || `列表请求失败（${res.status}）`);
+    }
+    setDir(typeof data.dir === "string" ? data.dir : "");
+    setItems(Array.isArray(data.items) ? data.items : []);
+    return Array.isArray(data.items) ? data.items : [];
+  }, []);
+
+  const openDoc = useCallback(async (fileName: string) => {
+    setSelected(fileName);
+    setSource("");
+    const res = await fetch(apiUrl(fileName));
+    const data = (await res.json()) as { success?: boolean; source?: string; message?: string };
+    if (!res.ok || !data.success || typeof data.source !== "string") {
+      throw new Error(data.message || "打不开这份文档");
+    }
+    setSource(data.source);
+  }, []);
+
+  const refreshList = useCallback(async () => {
+    try {
+      const next = await loadList();
+      setStatus("");
+      setSelected((current) => (current && !next.some((item) => item.fileName === current) ? "" : current));
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [loadList]);
+
+  useEffect(() => {
+    void refreshList();
+    const timer = window.setInterval(() => {
+      void refreshList();
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [refreshList]);
+
+  useEffect(() => {
+    if (!selected) setSource("");
+  }, [selected]);
+
+  return (
+    <div className="part-drawing-page code-memory-page">
+      <header className="part-drawing-header">
+        <div>
+          <h1 className="part-drawing-title">代码记忆库</h1>
+          <p className="part-drawing-subtitle">
+            用代码记录对话（ai-tools/memory，跟着仓库 git 走）。ZCode 里 /duihua 开始的对话每轮自动写成一份
+            TypeScript 文档，本页只查看。
+            {dir ? ` 目录 ${dir}` : ""}
+          </p>
+        </div>
+        <div className="part-drawing-actions">
+          <button type="button" className="part-drawing-btn" onClick={() => void refreshList()}>
+            刷新
+          </button>
+        </div>
+      </header>
+      {status ? <p className="part-drawing-subtitle">{status}</p> : null}
+      <div className="code-memory-body">
+        <div className="code-memory-list">
+          {loading && !items.length ? <p className="code-memory-empty">正在读取…</p> : null}
+          {!loading && !items.length ? (
+            <p className="code-memory-empty">还没有代码记忆。在 ZCode 里 /duihua 聊过一轮后会出现在这里。</p>
+          ) : null}
+          {items.map((item) => (
+            <button
+              key={item.fileName}
+              type="button"
+              className={`code-memory-item${item.fileName === selected ? " is-active" : ""}`}
+              onClick={() => {
+                void openDoc(item.fileName).catch((err: unknown) => {
+                  setStatus(err instanceof Error ? err.message : String(err));
+                });
+              }}
+            >
+              <span className="code-memory-item-title">{item.title}</span>
+              <span className="code-memory-item-meta">
+                {fmtTime(item.updatedAt || item.createdAt)}
+                {item.tags.length ? ` · ${item.tags.join(" ")}` : ""}
+              </span>
+              {item.summary ? <span className="code-memory-item-summary">{item.summary}</span> : null}
+              <span className="code-memory-item-meta">{item.fileName}</span>
+            </button>
+          ))}
+        </div>
+        <div className="code-memory-view">
+          {selected ? (
+            <>
+              <div className="code-memory-view-bar">
+                <strong>{selected}</strong>
+              </div>
+              <pre className="code-memory-source">{source || "正在打开…"}</pre>
+            </>
+          ) : (
+            <p className="code-memory-empty">点左边一份文档，这里显示 TypeScript 源码。</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

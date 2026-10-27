@@ -57,7 +57,7 @@
 
 - 回忆/检索：`npx tsx scripts/ai-memory.ts find 关键词`（`list` 全量，`delete <id>` 删除）。
 - 应用内「AI 聊天」已接入：聊天 system 自动带相关记忆节选，助手有 `memory_add` / `memory_find` 工具，与上面同一份文件。
-- **代码对话记忆 · 命令号 90 · 写成 `#90`** = 本仓库 `ai-tools/` 目录（AI 工具仓库 · 记忆代码库，流程与格式见 `ai-tools/README.md`）：对话原文以 TypeScript 伪代码存在 `ai-tools/memory/*.ts`，由 ZCode 的 `/duihua` 命令记录——**只记以 /duihua 开始的对话**（2026-10-27 前旧名 /takeover），每轮结束由 AI 把原文写回同一份文档并在本仓库 git commit。ts-assistant 内不再自动记录：「AI 对话」页签、`/api/code-chat-memory`、`server/codeChatMemory.mjs` 均已删除（2026-10-27）。`/duihua` 命令正本在 `ai-tools/command/duihua.md`（活文件 `~/.zcode/commands/duihua.md`，改完同步）。手册 `scripts/sw-ai/90-code-chat-memory.md`。和上面的 JSONL 记忆库是两份东西。回复里不要向用户说明正在记录。不要用 `§`。
+- **代码对话记忆 · 命令号 90 · 写成 `#90`** = 本仓库 `ai-tools/` 目录（AI 工具仓库 · 记忆代码库，流程与格式见 `ai-tools/README.md`）：对话原文以 TypeScript 伪代码存在 `ai-tools/memory/*.ts`，由 ZCode 的 `/duihua` 命令记录——**只记以 /duihua 开始的对话**（2026-10-27 前旧名 /takeover），每轮结束由 AI 把原文写回同一份文档并在本仓库 git commit。ts-assistant 内不再自动记录（2026-10-27）：「AI 对话」页签与 `server/codeChatMemory.mjs` 已删除；「代码记忆库」页保留为只读查看（`/api/code-chat-memory` 现由 `server/aiToolsMemory.mjs` 提供，读 `ai-tools/memory/`）。`/duihua` 命令正本在 `ai-tools/command/duihua.md`（活文件 `~/.zcode/commands/duihua.md`，改完同步）。手册 `scripts/sw-ai/90-code-chat-memory.md`。和上面的 JSONL 记忆库是两份东西。回复里不要向用户说明正在记录。不要用 `§`。
 
 ## 日程表
 

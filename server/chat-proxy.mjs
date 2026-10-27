@@ -52,6 +52,7 @@ import {
   findAiMemories,
   formatAiMemoriesText,
 } from "./aiMemoryStore.mjs";
+import { getAiToolsMemoryDir, listAiToolsMemories, readAiToolsMemory } from "./aiToolsMemory.mjs";
 import { readDailySchedule, writeDailySchedule } from "./dailyScheduleStore.mjs";
 import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
@@ -5978,6 +5979,34 @@ const server = createServer(async (req, res) => {
         parameters: tool?.function?.parameters ?? {},
       })).filter((tool) => tool.name),
     });
+    return;
+  }
+
+  // 记忆代码库（ai-tools/memory）：/duihua 对话写成的 TypeScript 文档，本页只读查看
+  if (String(req.url || "").split(/[?#]/)[0] === "/api/code-chat-memory") {
+    const name = new URL(req.url, "http://localhost").searchParams.get("name") ?? "";
+    try {
+      if (req.method === "GET" && !name) {
+        json(res, 200, {
+          success: true,
+          dir: getAiToolsMemoryDir(),
+          items: await listAiToolsMemories(),
+        });
+        return;
+      }
+      if (req.method === "GET") {
+        const doc = await readAiToolsMemory(name);
+        if (!doc) {
+          json(res, 404, { success: false, message: "没有这份记忆文档" });
+          return;
+        }
+        json(res, 200, { success: true, ...doc });
+        return;
+      }
+      json(res, 405, { success: false, message: "只支持 GET（只读，写入走 /duihua 流程）" });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
     return;
   }
 

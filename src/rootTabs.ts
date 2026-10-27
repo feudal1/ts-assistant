@@ -25,6 +25,7 @@ export type RootTab =
   | "partVersionTree"
   | "knowledgeGraph"
   | "aiMemory"
+  | "codeChatMemory"
   | "todoTask"
   | "dailySchedule"
   | "planCards"
@@ -92,6 +93,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "partVersionTree",
   "knowledgeGraph",
   "aiMemory",
+  "codeChatMemory",
   "todoTask",
   "dailySchedule",
   "planCards",
@@ -160,6 +162,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记",
   aiMemory: "AI 记忆库",
+  codeChatMemory: "代码记忆库",
   todoTask: "待做任务",
   dailySchedule: "日程表",
   planCards: "订阅套餐",
@@ -324,6 +327,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "vectorLabels",
           "dimensionChange",
           "aiMemory",
+          "codeChatMemory",
           "imageVector",
           "kaoyanMath",
           "kaoyanEnglish",

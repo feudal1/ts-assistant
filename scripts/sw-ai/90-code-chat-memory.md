@@ -10,7 +10,7 @@
 代码对话记忆 = 本仓库 **`ai-tools/` 目录**（AI 工具仓库 · 记忆代码库，流程与格式见 `ai-tools/README.md`）：对话原文以 TypeScript 伪代码存在 `ai-tools/memory/*.ts`（`@meta` 头 + `export const codeChatMemory = {...} as const`），由 **ZCode 的 `/duihua` 命令**记录——只记以 `/duihua` 开始的对话（2026-10-27 前旧名 /takeover），每轮结束由 AI 把原文写回同一份文档并 git commit。
 
 - ts-assistant 内**不再自动记录**：「AI 对话」页签、`/api/code-chat-memory`、`server/codeChatMemory.mjs` 已删除。
-- 应用内没有对应页面；要看记忆直接读 `ai-tools/memory/` 下的 `.ts` 文件。
+- 应用内「代码记忆库」页（菜单 → 知识库）只读查看，走 `/api/code-chat-memory` 读 `ai-tools/memory/`；删除与写入不做，由 /duihua 流程 + git 管理。
 - 和「AI 记忆库」的 `memories.jsonl` 是两份东西。用户说「记住…」仍走 `memory_add` / `scripts/ai-memory.ts`，不要写进 ai-tools。
 
 ## 看到 #90 或命令 90 时

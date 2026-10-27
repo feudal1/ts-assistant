@@ -7,7 +7,7 @@ ts-assistant 仓库里的独立目录，用代码记录记忆。对话不存数�
 - **记忆 = 代码**：`memory/*.ts`，`@meta` 头 + `export const codeChatMemory = {...} as const`。伪代码，永远不会被 import。
 - **ZCode 是触发 agent**：用户只负责触发 `/duihua`（命令正本在 `command/duihua.md`，活文件复制到 `~/.zcode/commands/duihua.md`）；列文档、读原文、复述、接着聊、把新轮次写回同一份文档，全部由 AI 完成，用户不做记忆管理。
 - **只记录以 `/duihua` 开始的对话**（2026-10-27 前旧名 /takeover）。普通工作会话（写代码、修 bug、跑命令）不入库。
-- ts-assistant「AI 对话」页签及其服务端自动记录已于 2026-10-27 移除，本目录是唯一记忆库。
+- ts-assistant「AI 对话」页签及其服务端自动记录已于 2026-10-27 移除，本目录是唯一记忆库；应用内「代码记忆库」页（菜单 → 知识库）只读查看本目录，写入与删除只走 /duihua 流程 + git。
 
 ## 流程（/duihua 一轮）
 

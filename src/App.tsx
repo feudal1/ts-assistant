@@ -42,6 +42,7 @@ const MateAnnotationPage = lazy(() => import("./MateAnnotationPage"));
 const MateFaceVisualPage = lazy(() => import("./MateFaceVisualPage"));
 const AiWorkflowPage = lazy(() => import("./AiWorkflowPage"));
 const AiMemoryPage = lazy(() => import("./AiMemoryPage"));
+const CodeChatMemoryPage = lazy(() => import("./CodeChatMemoryPage"));
 const TtsAudioPage = lazy(() => import("./TtsAudioPage"));
 const TopologyRegistryPage = lazy(() => import("./TopologyRegistryPage"));
 const PartFaceAnnotationPage = lazy(() => import("./PartFaceAnnotationPage"));
@@ -500,6 +501,8 @@ export default function App() {
       <AiWorkflowPage />
     ) : tab === "aiMemory" ? (
       <AiMemoryPage />
+    ) : tab === "codeChatMemory" ? (
+      <CodeChatMemoryPage />
     ) : tab === "ttsAudio" ? (
       <TtsAudioPage />
     ) : tab === "modelingWorkflow" ? (
