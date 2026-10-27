@@ -1,11 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 
 export type InkStroke = { id: string; w: number; pts: number[][] };
 /** 贴在纸上的图片对象（题目截图等），与笔迹一样可框选/移动/复制/缩放 */
@@ -233,12 +236,20 @@ async function selectionToPngBlob(strokes: InkStroke[], images: InkImage[]): Pro
 export default function KaoyanInkCanvas({
   doc,
   onChange,
+  toolbarHost,
 }: {
   doc: InkDoc;
   onChange: (next: InkDoc) => void;
+  /** 工具条渲染进这个容器（草稿纸把它放在固定顶栏区），不传就画在纸上方原位 */
+  toolbarHost?: RefObject<HTMLDivElement | null>;
 }) {
   const { strokes, images } = doc;
   const [tool, setTool] = useState<"pen" | "select" | "eraser">("pen");
+  // 工具条送进固定顶栏：宿主 div 与本组件同一帧挂载，布局效果里取到节点再用传送门搬过去
+  const [toolbarHostEl, setToolbarHostEl] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    setToolbarHostEl(toolbarHost?.current ?? null);
+  }, [toolbarHost]);
   const svgRef = useRef<SVGSVGElement>(null);
   const undoStack = useRef<InkDoc[]>([]);
   const [live, setLive] = useState<InkStroke | null>(null);
@@ -562,9 +573,8 @@ export default function KaoyanInkCanvas({
   const selCount = selIds.length + selImageIds.length;
   const xform = selBox ? selectionTransform(selBox, dragOffset, scaleLive) : undefined;
 
-  return (
-    <div>
-      <div style={toolbarStyle}>
+  const toolbarNode = (
+    <div style={toolbarStyle}>
         <button type="button" onClick={() => setTool("pen")} style={tool === "pen" ? activeTool : toolBtn}>
           ✍ 笔
         </button>
@@ -624,6 +634,11 @@ export default function KaoyanInkCanvas({
           清空笔迹
         </button>
       </div>
+  );
+
+  return (
+    <div>
+      {toolbarHostEl ? createPortal(toolbarNode, toolbarHostEl) : toolbarNode}
       <div style={paperStyle}>
         <svg
           ref={svgRef}

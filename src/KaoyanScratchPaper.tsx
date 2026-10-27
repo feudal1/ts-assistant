@@ -230,6 +230,8 @@ export default function KaoyanScratchPaper({
   const pendingSave = useRef<{ blocks: DraftBlock[]; doc: InkDoc } | null>(null);
   const renderRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  /** 手写工具条（笔/框选/橡皮…）的固定宿主行，收进顶栏区不随纸面滚走 */
+  const inkToolbarHostRef = useRef<HTMLDivElement>(null);
   /** 题目图贴上后要落盘；在 setState 更新函数里置位，效果里真正保存 */
   const pendingPersist = useRef(false);
   const pastedOnce = useRef(false);
@@ -782,6 +784,9 @@ export default function KaoyanScratchPaper({
           关闭（Esc）
         </button>
       </div>
+      {mode === "ink" ? (
+        <div ref={inkToolbarHostRef} style={inkToolbarHostStyle} />
+      ) : null}
       <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px 48px" }}>
         <div ref={contentRef} style={{ width: "100%" }}>
           {review || reviewError ? (
@@ -819,7 +824,7 @@ export default function KaoyanScratchPaper({
             </div>
           ) : null}
           {mode === "ink" ? (
-            <KaoyanInkCanvas doc={inkDoc} onChange={handleInkChange} />
+            <KaoyanInkCanvas doc={inkDoc} onChange={handleInkChange} toolbarHost={inkToolbarHostRef} />
           ) : (
             <>
               {blocks.map((b, i) => (
@@ -950,6 +955,14 @@ const headerStyle: CSSProperties = {
   borderBottom: "1px solid #e2ddcc",
   flexShrink: 0,
   flexWrap: "wrap",
+};
+
+/** 手写工具条的固定宿主行：KaoyanInkCanvas 把笔/框选/橡皮等按钮传送到这里 */
+const inkToolbarHostStyle: CSSProperties = {
+  flexShrink: 0,
+  background: "#fff",
+  borderBottom: "1px solid #e2ddcc",
+  padding: "2px 16px 0",
 };
 
 const toolBtn: CSSProperties = {
