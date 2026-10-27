@@ -5,6 +5,7 @@ import path from "node:path";
  * 代码对话记忆：AI 对话每轮正常回复后自动写成 TypeScript 文档。
  * 同一 chatSessionKey 覆盖同一份文件，目录 <my_data>/ai_memory/code/*.ts。
  * 「代码对话记忆」页只读这些文档。
+ * 只记用户原话与 AI 正式回复，全量原文不截断；思考过程与思考总结不入记忆。
  */
 
 /** 与记忆库同一份 my_data：环境变量优先，否则用已经有 ai_memory 目录的盘 */
@@ -42,9 +43,15 @@ function messagePlainText(content) {
   if (!Array.isArray(content)) return "";
   const parts = [];
   for (const part of content) {
-    if (typeof part === "string") parts.push(part);
-    else if (part && typeof part.text === "string") parts.push(part.text);
-    else if (part && typeof part.content === "string") parts.push(part.content);
+    if (typeof part === "string") {
+      parts.push(part);
+    } else if (part && (part.type === "thinking" || part.type === "reasoning")) {
+      continue;
+    } else if (part && typeof part.text === "string") {
+      parts.push(part.text);
+    } else if (part && typeof part.content === "string") {
+      parts.push(part.content);
+    }
   }
   return parts.join("\n");
 }
@@ -53,17 +60,25 @@ function stripChatMessageIdPrefix(text) {
   return String(text ?? "").replace(/^\[chat_message_id:[^\]]+\]\n?/, "");
 }
 
-/** 从本轮请求里的用户/助手消息抽出可写入文档的对话（不含 system） */
-export function collectCodeChatTurns(messages, { maxTurns = 16, maxChars = 1600 } = {}) {
+const THINK_BLOCK_RE = /<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi;
+
+/** 思考过程与思考总结不入记忆：去掉内联思考块 */
+export function stripInlineThinking(text) {
+  return String(text ?? "")
+    .replace(THINK_BLOCK_RE, "")
+    .trim();
+}
+
+/** 从本轮请求里的用户/助手消息抽出对话原文（不含 system；全量保存，不截断） */
+export function collectCodeChatTurns(messages) {
   const turns = [];
   for (const message of Array.isArray(messages) ? messages : []) {
     if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
-    let text = stripChatMessageIdPrefix(messagePlainText(message.content)).trim();
+    const text = stripInlineThinking(stripChatMessageIdPrefix(messagePlainText(message.content)));
     if (!text || text.startsWith("Observation:")) continue;
-    if (text.length > maxChars) text = `${text.slice(0, maxChars)}…`;
     turns.push({ role: message.role, text });
   }
-  return turns.slice(-maxTurns);
+  return turns;
 }
 
 function normalizeTags(tags) {
@@ -186,7 +201,6 @@ export async function upsertCodeChatMemory({ sessionKey, title, summary, tags, n
       role: turn?.role,
       content: typeof turn?.text === "string" ? turn.text : turn?.content,
     })),
-    { maxTurns: 40, maxChars: 1600 },
   );
   const doc = {
     id: typeof previous?.id === "string" && previous.id ? previous.id : newId(),

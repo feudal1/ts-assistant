@@ -59,6 +59,7 @@ import {
   getCodeChatMemoryDir,
   listCodeChatMemories,
   readCodeChatMemory,
+  stripInlineThinking,
   upsertCodeChatMemory,
 } from "./codeChatMemory.mjs";
 import { readDailySchedule, writeDailySchedule } from "./dailyScheduleStore.mjs";
@@ -4228,11 +4229,11 @@ async function finishWithCodeChatMemory(initialMessages, result) {
   try {
     const ctx = getCodeChatMemoryRequest();
     if (!ctx?.autoRecord) return result;
-    const reply = String(result?.reply ?? "").trim();
+    const reply = stripInlineThinking(result?.reply);
     if (!reply) return result;
     const turns = [
       ...(Array.isArray(ctx.turns) ? ctx.turns : collectCodeChatTurns(initialMessages)),
-      { role: "assistant", text: reply.slice(0, 1600) },
+      { role: "assistant", text: reply },
     ];
     const userTurn = turns.find((turn) => turn.role === "user" && String(turn.text ?? "").trim());
     if (!userTurn) return result;
