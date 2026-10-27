@@ -1,0 +1,53 @@
+# ai-tools（AI 工具仓库 · 记忆代码库）
+
+ts-assistant 仓库里的独立目录，用代码记录记忆。对话不存数据库、不挂在任何应用里——每段对话是一份 TypeScript 伪代码文档，躺在 `memory/` 下，像源码一样被 git 管理。
+
+## 定位
+
+- **记忆 = 代码**：`memory/*.ts`，`@meta` 头 + `export const codeChatMemory = {...} as const`。伪代码，永远不会被 import。
+- **ZCode 是触发 agent**：用户只负责触发 `/takeover`（命令正本在 `command/takeover.md`，活文件复制到 `~/.zcode/commands/takeover.md`）；列文档、读原文、复述、接着聊、把新轮次写回同一份文档，全部由 AI 完成，用户不做记忆管理。
+- **只记录以 `/takeover` 开始的对话**。普通工作会话（写代码、修 bug、跑命令）不入库。
+- ts-assistant「AI 对话」页签及其服务端自动记录已于 2026-10-27 移除，本目录是唯一记忆库。
+
+## 流程（/takeover 一轮）
+
+1. 用户 `/takeover [关键词 或 新话题]`。
+2. AI 扫 `memory/*.ts`：命中关键词取最近更新的一份；没给关键词取最近一份；空库或话题是全新的 → 直接当新对话开始，不问用户。
+3. 接旧对话：Read 全文 → 三五句复述（做什么 / 结论 / 停在哪）→ 直接接着聊，不要停在复述。
+4. **每轮结束写回**（AI 手写，见下）：本轮用户原话 + AI 正式回复追加进同一份文档，在 ts-assistant 仓库 git commit（顺手 push，失败不阻塞）。
+5. 新对话：AI 新建 `YYYYMMDD-HHMMSS-标题slug.ts`。
+
+## 为什么不是 Stop 钩子
+
+ZCode 客户端当前不加载配置文件级 hooks（启动日志 `hookCount: 0`，`Stop` 阶段从未触发过），自动钩子路线不可用。写回由 `/takeover` 命令在每轮末尾由 AI 自己完成，效果等价且每一步可审计。若未来客户端支持了配置钩子，可以再评估要不要加自动兜底。
+
+## 文档格式
+
+```ts
+/**
+ * 记忆代码库文档。由 ZCode 在 /takeover 对话每轮结束后写入。
+ * @meta {"id":"...","sessionKey":"sess_...","title":"...","createdAt":"...","updatedAt":"...","tags":["zcode"],"summary":"..."}
+ */
+export const codeChatMemory = {
+  id: "...",
+  sessionKey: "sess_...",
+  title: "...",
+  createdAt: "2026-10-27T00:00:00.000Z",
+  updatedAt: "2026-10-27T00:00:00.000Z",
+  tags: ["zcode"],
+  note: "记忆代码库文档。由 ZCode 在 /takeover 对话每轮结束后写入。",
+  summary: "整体结论（写到最新一轮为止）",
+  turns: [
+    { "role": "user", "text": "用户原话" },
+    { "role": "assistant", "text": "AI 正式回复" },
+  ],
+} as const;
+```
+
+规则：`id/sessionKey/title/createdAt/tags` 跨轮次保持原值；`updatedAt`/`summary` 每轮刷新；`turns` 只增不改，全量原文不截断；思考、工具调用、系统提醒永不入库；时间用 UTC ISO。文件名一旦建了就不再改（跨轮次写回同一份）。
+
+## 部署到其他电脑
+
+1. clone ts-assistant 仓库，本目录跟着走（`git pull` 即同步记忆）。
+2. 把 `command/takeover.md` 复制到 `~/.zcode/commands/takeover.md`；以后改命令先改本目录正本，再同步过去。
+3. 可选：设 `AI_TOOLS_DIR` 指向本目录（默认按 `E:/code/code/ts-assistant/ai-tools` 解析）。

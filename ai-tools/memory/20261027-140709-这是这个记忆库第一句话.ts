@@ -1,0 +1,24 @@
+/**
+ * 记忆代码库文档。由 ZCode 在 /takeover 对话每轮结束后写入。
+ * @meta {"id":"1a17bf84256-b52784f3","sessionKey":"sess_b52784f3-73eb-4e03-80d8-7b3eb33c9bf0","title":"这是这个记忆库第一句话","createdAt":"2026-10-27T05:41:00.000Z","updatedAt":"2026-10-27T06:10:00.000Z","tags":["zcode"],"summary":"记忆库第一段对话，也是它定形的一段：定位从「接手旧对话」改成「在记忆代码库里对话」——文档用 TypeScript 伪代码、只记 /takeover 开始的对话、ZCode 是触发 agent 而非记录对象；ts-assistant「AI 对话」页签与服务端自动记录整套删除；Stop 钩子因客户端不加载配置级 hooks（hookCount:0，从未触发）废弃，改为命令内置每轮 AI 写回 + git commit。最终落位：不单独建库，收进 ts-assistant 仓库 ai-tools/ 目录（README 流程 + command/takeover.md 正本 + memory/ 文档），ts-assistant 已推送，主仓库指针已同步。"}
+ */
+export const codeChatMemory = {
+  id: "1a17bf84256-b52784f3",
+  sessionKey: "sess_b52784f3-73eb-4e03-80d8-7b3eb33c9bf0",
+  title: "这是这个记忆库第一句话",
+  createdAt: "2026-10-27T05:41:00.000Z",
+  updatedAt: "2026-10-27T06:10:00.000Z",
+  tags: ["zcode"],
+  note: "记忆代码库文档。由 ZCode 在 /takeover 对话每轮结束后写入。",
+  summary: "记忆库第一段对话，也是它定形的一段：定位从「接手旧对话」改成「在记忆代码库里对话」——文档用 TypeScript 伪代码、只记 /takeover 开始的对话、ZCode 是触发 agent 而非记录对象；ts-assistant「AI 对话」页签与服务端自动记录整套删除；Stop 钩子因客户端不加载配置级 hooks（hookCount:0，从未触发）废弃，改为命令内置每轮 AI 写回 + git commit。最终落位：不单独建库，收进 ts-assistant 仓库 ai-tools/ 目录（README 流程 + command/takeover.md 正本 + memory/ 文档），ts-assistant 已推送，主仓库指针已同步。",
+  turns: [
+    { "role": "user", "text": "/takeover  这是这个记忆库第一句话" },
+    { "role": "user", "text": "（接手来源问询的选择）不接了" },
+    { "role": "assistant", "text": "好，那本次就不接手任何对话了。\n\n现状一句话：代码对话记忆库（`E:/my_data/ai_memory/code`）目前还是空的，只有空的 index.json——等你在 ZCode 或 ts-assistant「AI 对话」里完整聊过一轮后，会自动生成第一份记忆文档，之后再用 `/takeover` 就能直接接上了。" },
+    { "role": "user", "text": "不是接手对话，是在记忆代码库里对话，保存的文档要是代码的格式，这是一个用代码记录记忆的项目，zcode是触发agent的能力，而不是要记录zcode有哪些对话，不用接 ts-assistant「AI 对话」， ts-assistant「AI 对话」这个项目都可以删掉了，改成ai工具仓库，把对应的流程记录下来就行了" },
+    { "role": "user", "text": "只记录/takeover开始的对话" },
+    { "role": "assistant", "text": "收到，两条新要求一起纳入：只记录 /takeover 开始的对话（Stop 钩子不再全量记 ZCode 会话），并且跟 ts-assistant「AI 对话」彻底解耦。执行结果：\n\n1) /takeover 命令重写：唯一来源就是记忆库，去掉 ts-assistant 调用和「接 ZCode 历史会话」来源；空库直接当新对话开始，不再停下来问。\n2) 诊断结论：旧 Stop 钩子从未触发过（客户端启动日志 hookCount: 0，配置级 hooks 不被加载），自动钩子路线废弃，改为命令内置「每轮结束 AI 自己写回同一份文档 + git commit」——这也解释了之前记忆库为什么一直是空的。死钩子配置与脚本已清理。\n3) ts-assistant 删除：「AI 对话」页签（chat）、代码对话记忆页、`server/codeChatMemory.mjs`、`/api/code-chat-memory`、聊天后自动记录与 system 注入整套移除（提交 2f7ebb6）；共享的 aiChatShared / chatAssistantReply 保留（chatLite 等还在用）。AGENTS.md 与 #90 手册改为指向新流程。" },
+    { "role": "user", "text": "搞在ts工作助手下面就行了吧，有必要单独建库吗" },
+    { "role": "assistant", "text": "没必要单独建库——已收进 ts-assistant 仓库 `ai-tools/` 目录（AI 工具仓库 · 记忆代码库）：\n\n- `ai-tools/README.md`：定位、流程、文档格式、部署说明（含「为什么不是 Stop 钩子」的结论）。\n- `ai-tools/command/takeover.md`：/takeover 命令正本（活文件 `~/.zcode/commands/takeover.md`，改完同步）。\n- `ai-tools/memory/*.ts`：记忆文档，本文件即第一份；每轮写回在 ts-assistant 仓库 commit + push，跟着主仓库子模块走，其他电脑 clone ts-assistant 就有全部记忆。\n- 独立仓库方案（E:\\code\\ai-tools + gitee 建仓）已撤销，不留悬而未决的事。" },
+  ],
+} as const;
