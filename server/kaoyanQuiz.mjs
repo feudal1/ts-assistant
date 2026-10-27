@@ -319,6 +319,11 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
       lastErr = e;
     }
   }
+  // 钉死模型不降级（设计如此），失败时指路「模型设置」，别让 1211 这类裸错误晾着
+  if (modelSel?.model) {
+    const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
+    throw new Error(`${msg}（「模型设置」钉的模型当前通道不可用，可切回默认）`);
+  }
   throw lastErr instanceof Error ? lastErr : new Error("没有可用出题模型");
 }
 

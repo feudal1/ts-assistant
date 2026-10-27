@@ -21,6 +21,14 @@ export const DEFAULT_OLLAMA_BASE = "http://127.0.0.1:11434";
 /** 出题默认降级链（kaoyanQuiz 复用；2026-10 网关渠道按可用性排序） */
 export const QUIZ_FALLBACK_MODELS = ["glm-5.2", "gpt-oss-120b", "gpt-5.6-luna", "deepseek-v4-flash"];
 
+/** 下拉展示的出题默认链：env 直连（KAOYAN_CHAT_URL + KAOYAN_MODEL，如 GLM 套餐
+ * Anthropic 端点）时默认就是那一个模型，不能展示 rab 降级链——否则会把 rab 专属
+ * 模型名钉到直连端点上，报 1211 模型不存在（2026-10-27 踩过）。 */
+export function quizChainModels() {
+  if (process.env.KAOYAN_CHAT_URL && process.env.KAOYAN_MODEL) return [process.env.KAOYAN_MODEL];
+  return QUIZ_FALLBACK_MODELS;
+}
+
 const DEFAULTS = {
   quiz: { provider: "default", model: "" },
   hina: { provider: "default", model: "" },
@@ -192,7 +200,7 @@ export async function getSnapshot() {
     settings,
     ollama,
     defaults: {
-      quizChain: QUIZ_FALLBACK_MODELS,
+      quizChain: quizChainModels(),
       chainProvider: chainProviderLabel(),
       hinaProvider: hinaProviderLabel(),
     },
