@@ -309,7 +309,7 @@ function buildApiProxy() {
           if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
             res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
             res.end(
-              "日奈剧情演绎服务未启动：请先运行 npm run dev:all（或 npm run dev:api），由 chat-proxy 一并提供，无需再跑 python3 server.py",
+              "日奈剧情暂时连不上后端（chat-proxy）。时间线静态页需主服务代理；AI 功能会在页内提示。",
             );
           }
         });

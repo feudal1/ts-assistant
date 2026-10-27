@@ -1,5 +1,3 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
-
 /**
  * 日奈剧情演绎：iframe 内嵌仓库旁 hina-story/ 的静态页。
  * 网页 / 公网隧道经同源 /hina-story/ 由 Vite 代理到 chat-proxy(8787)（见 vite.config.ts），
@@ -7,7 +5,11 @@ import { useCallback, useEffect, useState, type CSSProperties } from "react";
  * Electron 打包版（file://）没有同源代理，直连本机 8765（chat-proxy 启动时一并监听）。
  * 模型选择在 hina-story 页面自己的顶栏（分支下拉左侧），经 /hina-story/api/model-settings
  * 与「模型设置」页改同一份存储。
+ *
+ * 不在此页拦截「服务未启动」：直接打开页面；AI/代理是否可用由 hina-story 页内自行提示。
  */
+import type { CSSProperties } from "react";
+
 export function hinaStoryBase(): string {
   if (typeof window !== "undefined") {
     const { protocol } = window.location;
@@ -33,77 +35,11 @@ const fillElementStyle: CSSProperties = {
   backgroundColor: "#fff",
 };
 
-const placeholderStyle: CSSProperties = {
-  ...fillWrapperStyle,
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 8,
-  color: "#909399",
-  padding: 24,
-  textAlign: "center",
-};
-
-const buttonStyle: CSSProperties = {
-  padding: "7px 16px",
-  borderRadius: 6,
-  border: "1px solid #d9dfe8",
-  backgroundColor: "#fff",
-  color: "#303133",
-  font: "inherit",
-  cursor: "pointer",
-};
-
-type Status = "checking" | "ok" | "down";
-
 export default function HinaStoryPage() {
   const base = hinaStoryBase();
-  const [status, setStatus] = useState<Status>("checking");
-  const [epoch, setEpoch] = useState(0);
-
-  const check = useCallback(async () => {
-    setStatus("checking");
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 6000);
-    try {
-      const res = await fetch(`${base}api/status`, { cache: "no-store", signal: controller.signal });
-      setStatus(res.ok ? "ok" : "down");
-    } catch {
-      setStatus("down");
-    } finally {
-      window.clearTimeout(timer);
-    }
-  }, [base]);
-
-  useEffect(() => {
-    void check();
-  }, [check]);
-
-  if (status === "down") {
-    return (
-      <div style={placeholderStyle}>
-        <div style={{ fontSize: 16, color: "#303133" }}>日奈剧情演绎服务未启动</div>
-        <div>
-          请先运行 <code>npm run dev:all</code>（或 <code>npm run dev:api</code>），日奈剧情由 chat-proxy 一并启动；然后点重试。
-        </div>
-        <div>
-          <button
-            type="button"
-            style={buttonStyle}
-            onClick={() => {
-              setEpoch((n) => n + 1);
-              void check();
-            }}
-          >
-            重试
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div style={fillWrapperStyle}>
-      <iframe key={epoch} src={base} title="日奈剧情演绎" style={fillElementStyle} />
+      <iframe src={base} title="日奈剧情演绎" style={fillElementStyle} />
     </div>
   );
 }
