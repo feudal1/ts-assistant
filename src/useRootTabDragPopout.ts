@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
-import type { RootTab } from "./rootTabs";
+import { isRootTabOpenAsPopup, type RootTab } from "./rootTabs";
+import { openRootTabAsPopup } from "./openRootTabAsPopup";
 
 const DRAG_START_PX = 6;
 /** 拖出标签栏一定距离后松手即打开独立窗口（类似浏览器标签） */
@@ -57,6 +58,11 @@ export function useRootTabDragPopout() {
   );
 
   const openDetached = useCallback((tab: RootTab) => {
+    // 配置了 OPEN_AS_POPUP 的页：拖出走独立弹窗，不落浮游球
+    if (isRootTabOpenAsPopup(tab)) {
+      openRootTabAsPopup(tab);
+      return;
+    }
     void getElectronApi()?.openDetachedWindow(tab);
   }, []);
 

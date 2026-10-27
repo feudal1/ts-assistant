@@ -7,9 +7,11 @@ import {
   ROOT_TAB_LABELS,
   findRootNavGroup,
   groupAllTabs,
+  isRootTabOpenAsPopup,
   type RootNavGroup,
   type RootTab,
 } from "./rootTabs";
+import { openRootTabAsPopup } from "./openRootTabAsPopup";
 import type { useRootTabDragPopout } from "./useRootTabDragPopout";
 import { useClickVsDrag } from "./useClickVsDrag";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
@@ -203,6 +205,12 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
 
   const goToTab = useCallback(
     (id: RootTab) => {
+      // 少数页（如神楽大戦）以独立弹窗打开，不切换主窗口页签
+      if (isRootTabOpenAsPopup(id)) {
+        openRootTabAsPopup(id);
+        setOpenGroupId(null);
+        return;
+      }
       const group = findRootNavGroup(id);
       if (group) rememberGroupTab(group.id, id);
       selectTab(id);

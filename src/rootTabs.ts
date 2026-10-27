@@ -37,11 +37,14 @@ export type RootTab =
   | "tStartupLog"
   | "gitLog"
   | "diary"
+  | "dailyNotes"
   | "ttsAudio"
   | "yesterdayReview"
   | "arxivReader"
   | "ehentai"
   | "hinaStory"
+  | "kagurataisen"
+  | "github"
   | "orders"
   | "partInventory"
   | "manualMaterialPrep"
@@ -103,11 +106,14 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "tStartupLog",
   "gitLog",
   "diary",
+  "dailyNotes",
   "ttsAudio",
   "yesterdayReview",
   "arxivReader",
   "ehentai",
   "hinaStory",
+  "kagurataisen",
+  "github",
   "imageVector",
   "orders",
   "partInventory",
@@ -157,7 +163,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   vectorLabels: "向量标注库",
   dimensionChange: "尺寸变更规则",
   partVersionTree: "零件版本树",
-  knowledgeGraph: "设计笔记图谱",
+  knowledgeGraph: "设计笔记",
   aiMemory: "AI 记忆库",
   codeChatMemory: "代码对话记忆",
   todoTask: "待做任务",
@@ -170,11 +176,14 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   tStartupLog: "启动日志",
   gitLog: "Git 记录",
   diary: "日记",
+  dailyNotes: "一般笔记",
   ttsAudio: "语音试听",
   yesterdayReview: "昨日复盘",
   arxivReader: "arXiv 阅读",
   ehentai: "E-Hentai",
   hinaStory: "日奈剧情演绎",
+  kagurataisen: "神楽大戦",
+  github: "GitHub",
   imageVector: "图片向量库",
   orders: "订单管理",
   partInventory: "零件库存",
@@ -213,6 +222,12 @@ export type RootNavLink = {
   label: string;
   title?: string;
 };
+/** 菜单/入口点击时以独立弹窗打开，不切换主窗口页签 */
+export const ROOT_TAB_OPEN_AS_POPUP: ReadonlySet<RootTab> = new Set(["kagurataisen"]);
+
+export function isRootTabOpenAsPopup(tab: RootTab): boolean {
+  return ROOT_TAB_OPEN_AS_POPUP.has(tab);
+}
 
 export type RootNavSection = {
   label: string;
@@ -298,6 +313,10 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       { label: "行情", tabs: ["stock"] },
       { label: "语音", tabs: ["ttsAudio"] },
       {
+        label: "笔记",
+        tabs: ["knowledgeGraph", "dailyNotes", "todoTask"],
+      },
+      {
         label: "知识库",
         tabs: [
           "diary",
@@ -305,11 +324,12 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "arxivReader",
           "ehentai",
           "hinaStory",
+          "kagurataisen",
+          "github",
           "topologyRegistry",
           "partFaceAnnotation",
           "vectorLabels",
           "dimensionChange",
-          "knowledgeGraph",
           "aiMemory",
           "codeChatMemory",
           "imageVector",

@@ -1601,6 +1601,11 @@ html.detached-window-orb #root {
   background: #f0f2f5;
 }
 
+.app-shell--detached-popup > .root-main {
+  flex: 1;
+  min-height: 0;
+}
+
 .app-shell--detached-float {
   width: 100%;
   flex: 1;
@@ -1775,6 +1780,110 @@ html.detached-window-orb #root {
 .root-main--endfield-tab canvas {
   background: #ffffff;
 }
+
+
+/* GitHub iframe：铺满主区 */
+.root-main--github-tab {
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0d1117;
+}
+
+.root-main--github-tab .github-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 神楽大戦 iframe：铺满主区，禁止整页滚动 */
+.root-main--kagurataisen-tab {
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0b0d12;
+}
+
+.root-main--kagurataisen-tab .kagurataisen-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 独立弹窗内：游戏页铺满该窗（不作用于主工作助手外壳） */
+html.detached-window--popup .kagurataisen-page--game {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  background: #000;
+}
+
+.kagurataisen-game-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, rgba(8, 10, 16, 0.92), rgba(8, 10, 16, 0.55) 70%, transparent);
+  color: #f2f3f5;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.kagurataisen-game-bar.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.kagurataisen-game-bar__title {
+  font-weight: 600;
+  font-size: 13px;
+  margin-right: auto;
+}
+
+.kagurataisen-page:not(.kagurataisen-page--game) .kagurataisen-game-bar {
+  position: relative;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  background: #fff;
+  color: #1d2129;
+  border-bottom: 1px solid #e5e6eb;
+}
+
+.kagurataisen-page:not(.kagurataisen-page--game) .kagurataisen-game-bar button {
+  border-color: #d0d5dd !important;
+  background: #fff !important;
+  color: #1d2129 !important;
+}
+
+.kagurataisen-frame--crop {
+  overflow: hidden;
+  background: #000;
+}
+
+.kagurataisen-crop-nudge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+
 
 .graph-page-root {
   flex: 1;
@@ -9589,6 +9698,22 @@ html {
 
 .code-memory-list,
 .code-memory-view {
+
+
+/* —— 设计笔记（列表+分类，无图谱） —— */
+.design-notes-shell,
+.daily-notes-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.design-notes-side,
+.design-notes-detail,
+.daily-notes-list-panel,
+.daily-notes-editor-panel {
   background: #fff;
   border-radius: 8px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -9679,3 +9804,312 @@ html {
   }
 }
 
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.design-notes-side,
+.daily-notes-list-panel {
+  padding: 12px;
+}
+
+.design-notes-side-head,
+.daily-notes-list-head,
+.design-notes-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.design-notes-side-head h2,
+.daily-notes-list-head h2,
+.design-notes-detail-head h3 {
+  margin: 0;
+  flex: 1;
+  font-size: 16px;
+}
+
+.design-notes-search,
+.daily-notes-search,
+.design-notes-field input,
+.design-notes-field textarea,
+.design-notes-field select,
+.daily-notes-title-input,
+.daily-notes-category-select,
+.daily-notes-body {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  border: 1px solid #c9cdd4;
+  border-radius: 6px;
+}
+
+.design-notes-search,
+.daily-notes-search {
+  margin: 8px 0;
+  padding: 7px 9px;
+}
+
+.design-notes-cat-scroll,
+.daily-notes-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.design-notes-cat,
+.daily-notes-cat {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid #e5e6eb;
+  background: #f7f8fa;
+  cursor: pointer;
+  color: #4e5969;
+}
+
+.design-notes-cat--active,
+.daily-notes-cat--active {
+  border-color: #b4cdff;
+  background: #e8f0ff;
+  color: #1d2129;
+}
+
+.design-notes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.design-notes-actions button {
+  font: inherit;
+  font-size: 12px;
+}
+
+.design-notes-list,
+.daily-notes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.design-notes-item,
+.daily-notes-item {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  font: inherit;
+}
+
+.design-notes-item:hover,
+.daily-notes-item:hover {
+  background: #f7f8fa;
+}
+
+.design-notes-item--active,
+.daily-notes-item--active {
+  border-color: #b4cdff;
+  background: #e8f0ff;
+}
+
+.design-notes-item-meta {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.design-notes-item-kind {
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #eef2f8;
+  color: #4e5969;
+}
+
+.design-notes-item-cat,
+.daily-notes-item-cat {
+  font-size: 12px;
+  color: #86909c;
+}
+
+.design-notes-item-title,
+.daily-notes-item-title {
+  font-weight: 600;
+  color: #1d2129;
+}
+
+.daily-notes-item-snippet {
+  font-size: 12px;
+  color: #86909c;
+}
+
+.design-notes-detail,
+.daily-notes-editor-panel {
+  padding: 14px 16px;
+}
+
+.design-notes-detail-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.design-notes-danger,
+.daily-notes-delete-btn {
+  color: #c62828;
+  border-color: #ef9a9a;
+  font: inherit;
+}
+
+.design-notes-text {
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #fafbfc;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.design-notes-image-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: #f5f6f8;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.design-notes-image {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.design-notes-empty,
+.daily-notes-empty {
+  margin: auto;
+  text-align: center;
+  color: #86909c;
+}
+
+.design-notes-create {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.design-notes-create h3 {
+  margin: 0;
+}
+
+.design-notes-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: #4e5969;
+}
+
+.design-notes-field input,
+.design-notes-field select {
+  padding: 7px 9px;
+}
+
+.design-notes-field textarea {
+  padding: 8px 10px;
+  resize: vertical;
+  min-height: 160px;
+}
+
+.design-notes-create-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.design-notes-check {
+  margin-right: auto;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.design-notes-sketch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.design-notes-sketch-canvas {
+  border: 1px solid #c9cdd4;
+  border-radius: 8px;
+  cursor: crosshair;
+  touch-action: none;
+  background: #fff;
+  max-width: 100%;
+}
+
+.design-notes-sketch-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.daily-notes-editor-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.daily-notes-title-input {
+  flex: 1;
+  padding: 7px 9px;
+}
+
+.daily-notes-category-select {
+  width: auto;
+  padding: 7px 9px;
+}
+
+.daily-notes-body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px;
+  resize: none;
+  line-height: 1.55;
+}
+
+.root-tab-graph .design-notes-shell {
+  height: 100%;
+}

@@ -55,7 +55,7 @@ type ExcelReadWorkbook = {
 import { parseTencentDaily, tencentDailyUrl, tencentSymbol } from "../src/stock/quote";
 import { fetchPickFiltersDirect } from "../src/stock/pickFilters";
 import { fetchBigMoneyDirect } from "../src/stock/bigMoney";
-import { ROOT_TAB_LABELS, isRootTab, type RootTab } from "../src/rootTabs";
+import { ROOT_TAB_LABELS, isRootTab, isRootTabOpenAsPopup, type RootTab } from "../src/rootTabs";
 import { SHELL_COMMAND_ROWS } from "../src/shellCommandRegistry";
 import type { PaAgentStatus, ShellRunResult } from "../src/electronApiTypes";
 import { parseBomExcelMatrix, parsedRowsToWorkflowItems } from "../src/bomExcelImport";
@@ -3258,6 +3258,7 @@ const DETACHED_WINDOW_SIZE: Partial<Record<RootTab, { width: number; height: num
   yesterdayReview: { width: 920, height: 860 },
   workflowHall: { width: 1100, height: 860 },
   materialPrepCalc: { width: 980, height: 820 },
+  kagurataisen: { width: 1200, height: 860 },
 };
 const DETACHED_ORB_SIZE = 56;
 const DETACHED_WINDOWS_SESSION_KEY = "detached_windows.v1";
@@ -3864,7 +3865,12 @@ function openDetachedOrb(
   restore?: { orbBounds?: { x: number; y: number }; expandedBounds?: { x: number; y: number; width: number; height: number } },
 ): void {
   if (process.env.FEUDAL_ELECTRON_WINDOWS !== "1") {
-    void openAppInBrowser({ initialTab, ...extraQuery });
+    void openAppInBrowser({
+      initialTab,
+      detached: "1",
+      windowMode: "float",
+      ...extraQuery,
+    });
     return;
   }
   const existing = findDetachedWindowByTab(initialTab, "float", extraQuery);
@@ -3967,7 +3973,12 @@ function openDetachedPopup(
   extraQuery: Record<string, string> = {},
 ): void {
   if (process.env.FEUDAL_ELECTRON_WINDOWS !== "1") {
-    void openAppInBrowser({ initialTab, ...extraQuery });
+    void openAppInBrowser({
+      initialTab,
+      detached: "1",
+      windowMode: "popup",
+      ...extraQuery,
+    });
     return;
   }
   const existing = findDetachedWindowByTab(initialTab, "popup", extraQuery);
@@ -3992,8 +4003,8 @@ function openDetachedPopup(
     // 迷你输入浮窗：无边框（无标题栏/菜单栏），拖动与关闭由渲染层承接
     frame: !isMiniInput,
     ...(isMiniInput ? { autoHideMenuBar: true } : {}),
-    alwaysOnTop: true,
-    skipTaskbar: true,
+    alwaysOnTop: isMiniInput,
+    skipTaskbar: isMiniInput,
     title: tabLabel,
     show: false,
     webPreferences: {
@@ -4042,7 +4053,10 @@ function openDetachedWindow(
   if (!isRootTab(initialTab)) {
     return;
   }
-  const mode = resolveDetachedWindowMode(extraQuery, _restore, options?.mode);
+  // 神楽大戦等菜单弹窗页：强制 popup，禁止落入浮游球
+  const mode = isRootTabOpenAsPopup(initialTab)
+    ? "popup"
+    : resolveDetachedWindowMode(extraQuery, _restore, options?.mode);
   if (mode === "popup") {
     openDetachedPopup(initialTab, extraQuery);
     return;

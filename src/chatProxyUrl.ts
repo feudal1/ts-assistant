@@ -261,6 +261,14 @@ export function getBomTunnelReconnectApiUrl(): string {
   return `${getChatProxyOrigin()}/api/bom-tunnel-reconnect`;
 }
 
+export function getFeudalTunnelStatusApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/feudal-tunnel-status`;
+}
+
+export function getFeudalTunnelReconnectApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/feudal-tunnel-reconnect`;
+}
+
 export function getRestartTApiUrl(): string {
   return `${getChatProxyOrigin()}/api/restart-t`;
 }

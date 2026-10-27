@@ -67,3 +67,6 @@ data/ehentai-store.json*
 
 # 由模型现算的打印网格，不入库
 models/简易机器人/打印件/
+
+# Cursor / 自动化 webhook 真配置（含 url+key），勿提交；用 .example
+reconnect-webhook.json

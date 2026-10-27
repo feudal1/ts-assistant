@@ -120,12 +120,38 @@ header('Content-Type: text/html; charset=utf-8');
     #pwa-inst-close { padding: 8px 16px; border: 0; border-radius: 8px; background: #eef0f3; color: #1d2129; font-size: 14px; }
     #pwa-inst-card .row { text-align: right; }
     #pwa-inst-toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 80; background: rgba(29,33,41,.9); color: #fff; font: 13px/1.5 sans-serif; padding: 8px 14px; border-radius: 8px; max-width: 80vw; }
+    #kagura-capture-btn {
+      position: fixed; top: 10px; right: 10px; z-index: 20;
+      font: 13px/1.2 -apple-system, "Segoe UI", sans-serif;
+      padding: 8px 14px; border: 0; border-radius: 8px;
+      background: <?= pwaH($themeColor) ?>; color: #fff;
+      box-shadow: 0 2px 10px rgba(0,0,0,.25); cursor: pointer;
+    }
+    #kagura-capture-btn:disabled { opacity: .65; cursor: wait; }
+    #kagura-capture-preview {
+      position: fixed; inset: 0; z-index: 30; background: rgba(15,23,42,.72);
+      display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px;
+    }
+    #kagura-capture-preview.show { display: flex; }
+    #kagura-capture-preview img {
+      max-width: min(960px, 96vw); max-height: min(70vh, 720px); object-fit: contain;
+      background: #000; border-radius: 8px;
+    }
+    #kagura-capture-preview .row { display: flex; gap: 10px; }
+    #kagura-capture-preview button {
+      font-size: 14px; padding: 8px 16px; border: 0; border-radius: 6px; cursor: pointer;
+      background: <?= pwaH($themeColor) ?>; color: #fff;
+    }
+    #kagura-capture-preview button.secondary { background: #fff; color: #1d2129; }
   </style>
 </head>
 <body>
 <?php if ($target !== ''): ?>
   <iframe id="pwa-frame" src="<?= pwaH($target) ?>" data-base="<?= pwaH($base) ?>" title="<?= pwaH($pwaName) ?>"
-    allow="fullscreen; clipboard-read; clipboard-write; autoplay; xr-spatial-tracking; screen-wake-lock"></iframe>
+    allow="fullscreen; clipboard-read; clipboard-write; autoplay; xr-spatial-tracking; screen-wake-lock; display-capture"></iframe>
+<?php if ($pwaDir === 'kagura'): ?>
+  <button type="button" id="kagura-capture-btn" title="抓取内嵌游戏画面">抓取</button>
+<?php endif; ?>
 <?php else: ?>
   <div id="msg">
     <h2><?= pwaH($pwaName) ?> 暂时连不上</h2>
@@ -145,6 +171,15 @@ header('Content-Type: text/html; charset=utf-8');
   <div class="row"><button id="pwa-inst-close">知道了</button></div>
 </div>
 <div id="pwa-inst-toast" hidden></div>
+<?php if ($pwaDir === 'kagura'): ?>
+<div id="kagura-capture-preview" aria-label="抓取预览">
+  <img alt="抓取预览" />
+  <div class="row">
+    <button type="button" id="kagura-capture-save">下载 PNG</button>
+    <button type="button" class="secondary" id="kagura-capture-close">关闭</button>
+  </div>
+</div>
+<?php endif; ?>
 <script>
 (function () {
   var prefix = <?= json_encode($prefix) ?>;
@@ -170,6 +205,154 @@ header('Content-Type: text/html; charset=utf-8');
   }
   setInterval(check, 60000);
   document.addEventListener("visibilitychange", check);
+
+  // 神楽大戦：HTTPS 外壳代抓（组网 HTTP 内页无法 getDisplayMedia）
+  var captureBtn = document.getElementById("kagura-capture-btn");
+  var preview = document.getElementById("kagura-capture-preview");
+  var previewImg = preview ? preview.querySelector("img") : null;
+  var lastDataUrl = "";
+
+  function stopStream(stream) {
+    if (!stream) return;
+    stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+  }
+
+  function waitFrame(video) {
+    return new Promise(function (resolve) {
+      if (video.requestVideoFrameCallback) {
+        video.requestVideoFrameCallback(function () { resolve(); });
+        return;
+      }
+      if (video.readyState >= 2) { resolve(); return; }
+      video.onloadeddata = function () { resolve(); };
+    });
+  }
+
+  async function captureTab(cropCss) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      throw new Error("当前浏览器不支持屏幕捕获");
+    }
+    var stream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: false,
+      preferCurrentTab: true,
+      selfBrowserSurface: "include",
+      surfaceSwitching: "exclude",
+      systemAudio: "exclude"
+    });
+    try {
+      var track = stream.getVideoTracks()[0];
+      if (!track) throw new Error("未获得视频轨");
+      if (window.CropTarget && typeof track.cropTo === "function" && frame) {
+        try {
+          var target = await window.CropTarget.fromElement(frame);
+          await track.cropTo(target);
+        } catch (e) {}
+      }
+      var video = document.createElement("video");
+      video.playsInline = true;
+      video.muted = true;
+      video.srcObject = stream;
+      await video.play();
+      await waitFrame(video);
+      await new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); });
+      var vw = Math.max(1, video.videoWidth);
+      var vh = Math.max(1, video.videoHeight);
+      var canvas = document.createElement("canvas");
+      var ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("无法创建画布");
+      if (cropCss && cropCss.width > 1 && cropCss.height > 1) {
+        // 内页坐标相对 pwa-frame 内容；frame 铺满视口时与外壳视口一致
+        var scaleX = vw / Math.max(1, window.innerWidth);
+        var scaleY = vh / Math.max(1, window.innerHeight);
+        var sx = Math.max(0, Math.round(cropCss.left * scaleX));
+        var sy = Math.max(0, Math.round(cropCss.top * scaleY));
+        var sw = Math.max(1, Math.round(cropCss.width * scaleX));
+        var sh = Math.max(1, Math.round(cropCss.height * scaleY));
+        canvas.width = sw;
+        canvas.height = sh;
+        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+      } else {
+        canvas.width = vw;
+        canvas.height = vh;
+        ctx.drawImage(video, 0, 0);
+      }
+      return canvas.toDataURL("image/png");
+    } finally {
+      stopStream(stream);
+    }
+  }
+
+  function showPreview(dataUrl) {
+    lastDataUrl = dataUrl || "";
+    if (!preview || !previewImg) return;
+    previewImg.src = lastDataUrl;
+    preview.classList.add("show");
+  }
+
+  async function runCapture(cropCss) {
+    if (captureBtn) captureBtn.disabled = true;
+    try {
+      var dataUrl = await captureTab(cropCss);
+      showPreview(dataUrl);
+      return dataUrl;
+    } finally {
+      if (captureBtn) captureBtn.disabled = false;
+    }
+  }
+
+  if (captureBtn) {
+    captureBtn.addEventListener("click", function () {
+      runCapture(null).catch(function (err) {
+        alert(err && err.message ? err.message : "抓取失败");
+      });
+    });
+  }
+  if (preview) {
+    var saveBtn = document.getElementById("kagura-capture-save");
+    var closeBtn = document.getElementById("kagura-capture-close");
+    if (saveBtn) saveBtn.addEventListener("click", function () {
+      if (!lastDataUrl) return;
+      var a = document.createElement("a");
+      a.href = lastDataUrl;
+      a.download = "kagurataisen-" + Date.now() + ".png";
+      a.click();
+    });
+    if (closeBtn) closeBtn.addEventListener("click", function () {
+      preview.classList.remove("show");
+    });
+    preview.addEventListener("click", function (e) {
+      if (e.target === preview) preview.classList.remove("show");
+    });
+  }
+
+  window.addEventListener("message", function (ev) {
+    var data = ev.data;
+    if (!data || data.source !== "feudal-kagura-capture" || data.type !== "request") return;
+    var requestId = data.requestId;
+    var rect = data.rect;
+    runCapture(rect).then(function (dataUrl) {
+      if (frame && frame.contentWindow) {
+        frame.contentWindow.postMessage({
+          source: "feudal-kagura-capture",
+          type: "result",
+          requestId: requestId,
+          ok: true,
+          dataUrl: dataUrl
+        }, "*");
+      }
+    }).catch(function (err) {
+      if (frame && frame.contentWindow) {
+        frame.contentWindow.postMessage({
+          source: "feudal-kagura-capture",
+          type: "result",
+          requestId: requestId,
+          ok: false,
+          error: (err && err.message) ? err.message : String(err)
+        }, "*");
+      }
+    });
+  });
 })();
 </script>
 <script>

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { getElectronApi, isElectron } from "./electronApi";
 import type { DetachedWindowStatus } from "./electronApiTypes";
-import { ROOT_TAB_LABELS, type RootTab } from "./rootTabs";
+import { isRootTabOpenAsPopup, ROOT_TAB_LABELS, type RootTab } from "./rootTabs";
+import { openRootTabAsPopup } from "./openRootTabAsPopup";
 
 const CLOSED: DetachedWindowStatus = { open: false };
 
@@ -40,6 +41,11 @@ export function useDetachedWindowControl(tab: RootTab) {
   }, [enabled, refresh, tab]);
 
   const openOrFocus = useCallback(async () => {
+    if (isRootTabOpenAsPopup(tab)) {
+      openRootTabAsPopup(tab);
+      await refresh();
+      return;
+    }
     await getElectronApi()?.openDetachedWindow(tab);
     await refresh();
   }, [refresh, tab]);

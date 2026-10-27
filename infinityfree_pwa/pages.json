@@ -18,6 +18,15 @@
       "tabPath": "/?initialTab=ehentai",
       "themeColor": "#9d174d",
       "backgroundColor": "#f2f3f5"
+    },
+    {
+      "dir": "kagura",
+      "name": "神楽大戦",
+      "shortName": "神楽大戦",
+      "description": "神楽大戦・陰之巻（稳定入口 feudal.ifree.page/kagura/，自动跟随当前组网地址）",
+      "tabPath": "/?initialTab=kagurataisen",
+      "themeColor": "#1664ff",
+      "backgroundColor": "#f0f2f5"
     }
   ]
 }

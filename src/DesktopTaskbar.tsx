@@ -9,7 +9,8 @@ import type {
   TaskbarTrayIcon,
   TaskbarVolume,
 } from "./electronApiTypes";
-import { ROOT_NAV_ITEMS, ROOT_TAB_LABELS, type RootTab } from "./rootTabs";
+import { ROOT_NAV_ITEMS, ROOT_TAB_LABELS, isRootTabOpenAsPopup, type RootTab } from "./rootTabs";
+import { openRootTabAsPopup } from "./openRootTabAsPopup";
 import { useClickVsDrag } from "./useClickVsDrag";
 import "./desktopTaskbar.css";
 
@@ -35,6 +36,10 @@ function PageMenu() {
   const { bind: bindClickVsDrag } = useClickVsDrag();
 
   const open = (tab: RootTab) => {
+    if (isRootTabOpenAsPopup(tab)) {
+      openRootTabAsPopup(tab);
+      return;
+    }
     void getElectronApi()?.openAppPage?.(tab);
   };
 

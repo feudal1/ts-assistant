@@ -11,9 +11,32 @@ import {
 import {
   getBomTunnelReconnectApiUrl,
   getBomTunnelStatusApiUrl,
+  getFeudalTunnelReconnectApiUrl,
+  getFeudalTunnelStatusApiUrl,
   getRestartTApiUrl,
 } from "./chatProxyUrl";
 import { fetchSwPluginHostInfo, type SwPluginHostInfo } from "./swMcpClient";
+
+
+type FeudalTunnelStatus = {
+  ok?: boolean;
+  state?: string;
+  backend?: string;
+  clientRunning?: boolean;
+  sharePid?: number | null;
+  publicUrl?: string | null;
+  publicOk?: boolean;
+  redirectUrl?: string;
+  viteOk?: boolean;
+  ehProxyOk?: boolean;
+  tokenPresent?: boolean;
+  checkPresent?: boolean;
+  reconnecting?: boolean;
+  logTail?: string;
+  hint?: string;
+  message?: string;
+  autoReconnect?: boolean;
+};
 
 type BomTunnelStatus = {
   ok?: boolean;
@@ -88,6 +111,24 @@ function describeTunnelState(state?: string): string {
   }
 }
 
+
+function describeFeudalTunnelState(state?: string): string {
+  switch (state) {
+    case "up":
+      return "已连接";
+    case "starting_or_stuck":
+      return "启动中 / 卡住";
+    case "local_down":
+      return "本机服务未就绪";
+    case "down":
+      return "未运行";
+    case "reconnecting":
+      return "重连中…";
+    default:
+      return "未知";
+  }
+}
+
 export default function AboutPage() {
   const [accessInfo, setAccessInfo] = useState<AccessInfo | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -97,6 +138,10 @@ export default function AboutPage() {
   const [tunnelError, setTunnelError] = useState("");
   const [tunnelBusy, setTunnelBusy] = useState(false);
   const [tunnelMsg, setTunnelMsg] = useState("");
+  const [feudalStatus, setFeudalStatus] = useState<FeudalTunnelStatus | null>(null);
+  const [feudalError, setFeudalError] = useState("");
+  const [feudalBusy, setFeudalBusy] = useState(false);
+  const [feudalMsg, setFeudalMsg] = useState("");
   const [restartTBusy, setRestartTBusy] = useState(false);
   const [restartTGitPull, setRestartTGitPull] = useState(false);
   const [shortcutBusy, setShortcutBusy] = useState(false);
@@ -155,6 +200,56 @@ export default function AboutPage() {
       setTunnelBusy(false);
     }
   }, [loadTunnelStatus, tunnelBusy]);
+
+  const loadFeudalStatus = useCallback(async () => {
+    setFeudalError("");
+    try {
+      const res = await fetch(getFeudalTunnelStatusApiUrl(), { cache: "no-store" });
+      if (!res.ok) {
+        setFeudalStatus(null);
+        setFeudalError(`封建隧道状态 HTTP ${res.status}`);
+        return;
+      }
+      const data = (await res.json()) as FeudalTunnelStatus;
+      setFeudalStatus(data);
+    } catch (err) {
+      setFeudalStatus(null);
+      setFeudalError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const reconnectFeudal = useCallback(async () => {
+    if (feudalBusy) return;
+    setFeudalBusy(true);
+    setFeudalMsg("正在重开本机服务与 Tailscale 组网代理（最多约 2 分钟）…");
+    setFeudalError("");
+    try {
+      const res = await fetch(getFeudalTunnelReconnectApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = (await res.json()) as FeudalTunnelStatus & {
+        ok?: boolean;
+        message?: string;
+        status?: FeudalTunnelStatus;
+        publicUrl?: string | null;
+      };
+      if (data.status) setFeudalStatus(data.status);
+      else await loadFeudalStatus();
+      setFeudalMsg(data.message || (data.ok ? "续连完成" : "续连失败"));
+      if (!data.ok) {
+        setFeudalError(data.message || `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFeudalError(msg);
+      setFeudalMsg("");
+      await loadFeudalStatus();
+    } finally {
+      setFeudalBusy(false);
+    }
+  }, [loadFeudalStatus, feudalBusy]);
 
   const restartT = useCallback(async (gitPull: boolean) => {
     if (restartTBusy || tunnelBusy) return;
@@ -222,6 +317,7 @@ export default function AboutPage() {
       fetchAccessInfo(),
       fetchSwPluginHostInfo(),
       loadTunnelStatus(),
+      loadFeudalStatus(),
     ]);
     setAccessInfo(info);
     setSwPluginInfo(pluginInfo);
@@ -233,7 +329,7 @@ export default function AboutPage() {
       );
     }
     setRefreshing(false);
-  }, [accessInfoUrl, loadTunnelStatus]);
+  }, [accessInfoUrl, loadTunnelStatus, loadFeudalStatus]);
 
   useEffect(() => {
     void load();
@@ -402,6 +498,124 @@ export default function AboutPage() {
 
       <section className="about-card">
         <div className="about-card-head">
+          <h3>封建组网（Tailscale）</h3>
+          <div className="about-card-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={refreshing || feudalBusy}
+              onClick={() => void loadFeudalStatus()}
+            >
+              刷新状态
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={feudalBusy || !feudalStatus?.checkPresent}
+              onClick={() => void reconnectFeudal()}
+              title="确保本机 Vite/eh-proxy 与 Tailscale 组网代理，并同步 feudal.ifree.page"
+            >
+              {feudalBusy ? "续连中…" : "续连 / 重开组网"}
+            </button>
+          </div>
+        </div>
+        <p className="about-muted" style={{ marginTop: 0 }}>
+          自动续连已关闭。组网断了请点上面的按钮重开。
+          入口 https://feudal.ifree.page/ 仅引导 Tailscale 组网；也可在聊天里说「续连」。
+        </p>
+        {feudalError ? <p className="about-error">{feudalError}</p> : null}
+        {feudalMsg ? <p className="about-muted">{feudalMsg}</p> : null}
+        {feudalStatus && feudalStatus.state !== "up" ? (
+          <p className="about-error" style={{ marginTop: 4 }}>
+            组网当前异常（{describeFeudalTunnelState(feudalStatus.state)}），可点「续连 / 重开组网」。
+          </p>
+        ) : null}
+        <table className="about-table">
+          <tbody>
+            <tr>
+              <th>状态</th>
+              <td>
+                {describeFeudalTunnelState(feudalStatus?.state)}
+                {feudalStatus?.backend ? (
+                  <span className="about-muted"> · {feudalStatus.backend}</span>
+                ) : null}
+                {feudalStatus?.clientRunning ? (
+                  <span className="about-muted"> · 客户端运行中</span>
+                ) : (
+                  <span className="about-muted"> · 客户端未运行</span>
+                )}
+                {feudalStatus?.viteOk === false ? (
+                  <span className="about-muted"> · Vite 未就绪</span>
+                ) : null}
+                {feudalStatus?.ehProxyOk === false ? (
+                  <span className="about-muted"> · eh-proxy 未就绪</span>
+                ) : null}
+              </td>
+            </tr>
+            <tr>
+              <th>组网入口</th>
+              <td>
+                {feudalStatus?.publicUrl ? (
+                  <ul className="about-url-list">
+                    <li>
+                      <code className="about-url">{feudalStatus.publicUrl}</code>
+                      <button
+                        type="button"
+                        className="about-copy-btn"
+                        onClick={() => copyText(feudalStatus.publicUrl || "")}
+                      >
+                        复制
+                      </button>
+                    </li>
+                  </ul>
+                ) : (
+                  <span className="about-muted">—</span>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <th>固定跳转</th>
+              <td>
+                {feudalStatus?.redirectUrl ? (
+                  <ul className="about-url-list">
+                    <li>
+                      <code className="about-url">{feudalStatus.redirectUrl}</code>
+                      <button
+                        type="button"
+                        className="about-copy-btn"
+                        onClick={() => copyText(feudalStatus.redirectUrl || "")}
+                      >
+                        复制
+                      </button>
+                    </li>
+                  </ul>
+                ) : (
+                  <span className="about-muted">—</span>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <th>说明</th>
+              <td>
+                <div className="about-muted">
+                  {feudalStatus?.hint ?? "需 chat-proxy 在线。"}
+                </div>
+              </td>
+            </tr>
+            {feudalStatus?.logTail ? (
+              <tr>
+                <th>最近日志</th>
+                <td>
+                  <pre className="about-log-tail">{feudalStatus.logTail}</pre>
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="about-card">
+        <div className="about-card-head">
           <h3>BOM 公网隧道</h3>
           <div className="about-card-actions">
             <button
@@ -445,7 +659,7 @@ export default function AboutPage() {
               </td>
             </tr>
             <tr>
-              <th>公网入口</th>
+              <th>组网入口</th>
               <td>
                 {tunnelStatus?.publicUrl ? (
                   <ul className="about-url-list">

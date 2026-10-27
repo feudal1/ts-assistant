@@ -128,6 +128,10 @@ import {
   reconnectBomTunnel,
   spawnRestartTPs1,
 } from "./bomTunnelControl.mjs";
+import {
+  getFeudalTunnelStatus,
+  reconnectFeudalTunnel,
+} from "./feudalTunnelControl.mjs";
 
 // Node 进程不会像 Vite 一样自动读取 .env.local，这里显式加载其它运行配置。
 // 使用项目根绝对路径，避免从其它 cwd 启动 `node server/chat-proxy.mjs` 时读到错误的 .env / 仍用旧进程环境。
@@ -6215,6 +6219,32 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && req.url === "/api/feudal-tunnel-status") {
+    try {
+      const status = await getFeudalTunnelStatus(PROJECT_ROOT);
+      json(res, 200, status);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/feudal-tunnel-reconnect") {
+    try {
+      const result = await reconnectFeudalTunnel(PROJECT_ROOT);
+      json(res, result.ok ? 200 : 502, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
   const restartTPath = String(req.url || "").split(/[?#]/)[0];
   if (req.method === "GET" && restartTPath === "/api/restart-t") {
     json(res, 200, {
@@ -8432,6 +8462,60 @@ const server = createServer(async (req, res) => {
   }
 
   /** 在「设计笔记」下创建子文件夹（与新建图表同名归类）；路径段经 sanitize，可多段如 a/b */
+  if (req.method === "POST" && req.url === "/api/design-notes/save-txt") {
+    try {
+      const body = await readJsonBody(req);
+      const rawBase =
+        typeof body.baseName === "string"
+          ? body.baseName
+          : typeof body.filename === "string"
+            ? body.filename
+            : "";
+      const baseName = sanitizeDesignNoteBasename(rawBase.replace(/\.txt$/i, "").trim());
+      const subDirRaw =
+        typeof body.subDir === "string"
+          ? body.subDir
+          : typeof body.relativeDir === "string"
+            ? body.relativeDir
+            : "";
+      const dirSegments = sanitizeDesignNoteRelDirSegments(subDirRaw);
+      const content = typeof body.content === "string" ? body.content : "";
+      const overwrite = Boolean(body.overwrite);
+      if (!baseName) {
+        json(res, 400, { error: "文件名无效" });
+        return;
+      }
+      await fs.mkdir(NOTES_DIR, { recursive: true });
+      const targetDir =
+        dirSegments.length > 0 ? path.join(NOTES_DIR, ...dirSegments) : NOTES_DIR;
+      await fs.mkdir(targetDir, { recursive: true });
+      const abs = path.join(targetDir, `${baseName}.txt`);
+      const relCheck = path.relative(path.normalize(NOTES_DIR), path.normalize(abs));
+      if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
+        json(res, 400, { error: "非法保存路径" });
+        return;
+      }
+      try {
+        await fs.access(abs);
+        if (!overwrite) {
+          json(res, 409, { error: "文件已存在", exists: true });
+          return;
+        }
+      } catch (accErr) {
+        if (!(accErr && typeof accErr === "object" && "code" in accErr && accErr.code === "ENOENT")) {
+          throw accErr;
+        }
+      }
+      await fs.writeFile(abs, content, "utf8");
+      const relPosix = path.relative(NOTES_DIR, abs).replace(/\\/g, "/");
+      const id = designNoteIdFromRelPosix(relPosix);
+      json(res, 200, { ok: true, id, baseName, subDir: dirSegments.join("/") });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/api/design-notes/mkdir") {
     try {
       const body = await readJsonBody(req);

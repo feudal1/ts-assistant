@@ -8,9 +8,12 @@ const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
 const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
 const EhentaiPage = lazy(() => import("./EhentaiPage"));
 const HinaStoryPage = lazy(() => import("./HinaStoryPage"));
+const KagurataisenPage = lazy(() => import("./KagurataisenPage"));
+const GithubPage = lazy(() => import("./GithubPage"));
 const DiaryPage = lazy(() => import("./DiaryPage"));
+const DailyNotesPage = lazy(() => import("./DailyNotesPage"));
 const ImageVectorPage = lazy(() => import("./ImageVectorPage"));
-const DesignKnowledgeGraphPage = lazy(() => import("./DesignKnowledgeGraphPage"));
+const DesignNotesPage = lazy(() => import("./DesignNotesPage"));
 const TodoTaskPage = lazy(() => import("./TodoTaskPage"));
 const DailySchedulePage = lazy(() => import("./DailySchedulePage"));
 const PlanCardsPage = lazy(() => import("./PlanCardsPage"));
@@ -112,17 +115,22 @@ function readAutoReviewFlag(): boolean {
 
 export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
-  const initialTab = parseRootTabFromUrl() ?? DEFAULT_ROOT_TAB;
+  // URL 的 initialTab 优先于 localStorage；识别不到时才走默认/已存页签。
+  const urlTab = parseRootTabFromUrl();
+  const initialTab = urlTab ?? DEFAULT_ROOT_TAB;
   // 类浏览器的已打开页签：打开过的页面保留在菜单栏，直到用户手动关闭；
-  // 「待做任务」是主页（不进页签栏），页签可以全部关空停在主页。
-  // 桌面独立小窗（detached）只显示单页，不参与页签栏与持久化。
+  // 「待办任务」是主页（不进页签栏），页签可以全部关空停在主页。
+  // 桌面独立小窗（detached）或带 initialTab 的外壳只显示单页，不参与页签栏与持久化。
   const [tab, setTab] = useState<RootTab>(() => {
-    if (detachedLayout || parseRootTabFromUrl()) return initialTab;
+    if (detachedLayout || urlTab) return initialTab;
     const stored = readOpenTabsStorage();
     return stored.active ?? initialTab;
   });
   const [openTabs, setOpenTabs] = useState<RootTab[]>(() => {
-    if (detachedLayout) return initialTab === DEFAULT_ROOT_TAB ? [] : [initialTab];
+    // detached / PWA 外壳：只挂当前 URL 指定页，避免恢复出 ehentai 等其它页签
+    if (detachedLayout || urlTab) {
+      return initialTab === DEFAULT_ROOT_TAB ? [] : [initialTab];
+    }
     const stored = readOpenTabsStorage();
     const list = stored.tabs.filter((id) => id !== DEFAULT_ROOT_TAB);
     return initialTab === DEFAULT_ROOT_TAB || list.includes(initialTab)
@@ -184,7 +192,7 @@ export default function App() {
     };
   }, []);
 
-  // 公网隧道宿主：健康探测连续失败时引导到 feudal.ifree.page 续连页（不碰 localhost）
+  // 遗留公网隧道宿主：健康探测连续失败时引导到 feudal.ifree.page 组网页（不碰 localhost / Tailscale）
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (isElectron()) return;
@@ -209,55 +217,94 @@ export default function App() {
     if (!isTunnel) return;
 
     let fails = 0;
+    let firstFailAt = 0;
+    let busy = false;
     let stopped = false;
+    let lastDismissAt = 0;
     const RECONNECT = "https://feudal.ifree.page/?reconnect=1";
+    const PROBE_TIMEOUT = 15000;
+    const MIN_FAILS = 3;
+    const MIN_FAIL_SPAN = 60000;
+    const DL_QUIET = 5 * 60000;
+    const DISMISS_QUIET = 10 * 60000;
 
-    const tick = () => {
-      if (stopped) return;
+    const stripBusy = () => {
+      const at = (window as unknown as { __feudalStripDlAt?: number }).__feudalStripDlAt ?? 0;
+      return at > 0 && Date.now() - at < DL_QUIET;
+    };
+    const shouldSkip = () =>
+      stopped || busy || document.hidden || stripBusy() ||
+      (lastDismissAt > 0 && Date.now() - lastDismissAt < DISMISS_QUIET);
+
+    const probe = async (): Promise<boolean> => {
       const ctrl = new AbortController();
-      const t = window.setTimeout(() => ctrl.abort(), 5000);
-      fetch(`${window.location.origin}/?__feudal_health=${Date.now()}`, {
-        method: "GET",
-        cache: "no-store",
-        signal: ctrl.signal,
-        headers: { skip_zrok_interstitial: "true" },
-      })
-        .then((r) => {
-          if (r.ok) {
-            fails = 0;
-            return;
-          }
-          fails += 1;
-          if (fails >= 3) {
-            stopped = true;
-            if (window.confirm("公网隧道似乎已断开。是否跳转到续连页？")) {
-              window.location.href = RECONNECT;
-            } else {
-              fails = 0;
-              stopped = false;
-            }
-          }
-        })
-        .catch(() => {
-          fails += 1;
-          if (fails >= 3) {
-            stopped = true;
-            if (window.confirm("公网隧道似乎已断开。是否跳转到续连页？")) {
-              window.location.href = RECONNECT;
-            } else {
-              fails = 0;
-              stopped = false;
-            }
-          }
-        })
-        .finally(() => window.clearTimeout(t));
+      const t = window.setTimeout(() => ctrl.abort(), PROBE_TIMEOUT);
+      try {
+        const r = await fetch(`${window.location.origin}/?__feudal_health=${Date.now()}`, {
+          method: "GET",
+          cache: "no-store",
+          signal: ctrl.signal,
+        });
+        return r.ok;
+      } catch {
+        return false;
+      } finally {
+        window.clearTimeout(t);
+      }
+    };
+    const reset = () => {
+      fails = 0;
+      firstFailAt = 0;
     };
 
-    const id = window.setInterval(tick, 20000);
+    const tick = async () => {
+      if (shouldSkip()) {
+        if (document.hidden || stripBusy()) reset();
+        return;
+      }
+      busy = true;
+      try {
+        const ok = await probe();
+        if (ok) {
+          reset();
+          return;
+        }
+        // 下载中或切到后台期间的失败不算
+        if (document.hidden || stripBusy()) {
+          reset();
+          return;
+        }
+        fails += 1;
+        if (!firstFailAt) firstFailAt = Date.now();
+        if (fails < MIN_FAILS || Date.now() - firstFailAt < MIN_FAIL_SPAN) return;
+        // 弹窗前最后再确认一次
+        const ok2 = await probe();
+        if (ok2 || document.hidden || stripBusy() || stopped) {
+          reset();
+          return;
+        }
+        if (window.confirm("公网隧道似乎已断开。是否跳转到续连页？")) {
+          stopped = true;
+          window.location.href = RECONNECT;
+        } else {
+          lastDismissAt = Date.now();
+          reset();
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) reset();
+    };
+    document.addEventListener("visibilitychange", onVis);
+
+    const id = window.setInterval(() => void tick(), 20000);
     // first probe after a short delay so initial load is not counted as fail
-    const first = window.setTimeout(tick, 8000);
+    const first = window.setTimeout(() => void tick(), 8000);
     return () => {
       stopped = true;
+      document.removeEventListener("visibilitychange", onVis);
       window.clearInterval(id);
       window.clearTimeout(first);
     };
@@ -279,11 +326,11 @@ export default function App() {
     setOpenTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
   }, []);
 
-  // 当前页落盘：刷新后回到上次页面（带 initialTab 的标签以地址为准）
+  // 当前页落盘：刷新后回到上次页面（带 initialTab / detached 的外壳以地址为准，不写回）
   useEffect(() => {
-    if (detachedLayout) return;
+    if (detachedLayout || urlTab) return;
     writeOpenTabsStorage({ tabs: openTabs, active: tab });
-  }, [detachedLayout, openTabs, tab]);
+  }, [detachedLayout, urlTab, openTabs, tab]);
 
   useEffect(() => {
     const onSelect = (event: Event) => {
@@ -347,6 +394,8 @@ export default function App() {
   const isRadarTeachTab = tab === "radarTeach";
   const isEndfieldTab = tab === "endfield";
   const isSketchTab = tab === "sketch";
+  const isKagurataisenTab = tab === "kagurataisen";
+  const isGithubTab = tab === "github";
 
   useEffect(() => {
     ensureSwCommandAiBatchSchedulerStarted();
@@ -440,7 +489,11 @@ export default function App() {
             ? "root-main root-main--endfield-tab"
             : isSketchTab
               ? "root-main root-main--sketch-tab"
-              : "root-main";
+              : isKagurataisenTab
+                ? "root-main root-main--kagurataisen-tab"
+                : isGithubTab
+                  ? "root-main root-main--github-tab"
+                  : "root-main";
 
   const tabBody =
     tab === "chat" ? (
@@ -496,7 +549,7 @@ export default function App() {
     ) : tab === "partVersionTree" ? (
       <PartVersionTreePage />
     ) : tab === "knowledgeGraph" ? (
-      <DesignKnowledgeGraphPage />
+      <DesignNotesPage />
     ) : tab === "todoTask" ? (
       <TodoTaskPage />
     ) : tab === "dailySchedule" ? (
@@ -517,6 +570,8 @@ export default function App() {
       <GitLogPage />
     ) : tab === "diary" ? (
       <DiaryPage />
+    ) : tab === "dailyNotes" ? (
+      <DailyNotesPage />
     ) : tab === "yesterdayReview" ? (
       <YesterdayReviewPage autoSummarize={yesterdayAutoReview} />
     ) : tab === "arxivReader" ? (
@@ -525,6 +580,10 @@ export default function App() {
       <EhentaiPage />
     ) : tab === "hinaStory" ? (
       <HinaStoryPage />
+    ) : tab === "kagurataisen" ? (
+      <KagurataisenPage />
+    ) : tab === "github" ? (
+      <GithubPage />
     ) : tab === "imageVector" ? (
       <ImageVectorPage />
     ) : tab === "orders" ? (
@@ -591,8 +650,18 @@ export default function App() {
     return (
       <DetachedFloatingShell tab={tab} codeVersion={codeVersion}>
         <main className={tabMainClass}>
-        <Suspense fallback={null}>{tabContent}</Suspense>
-      </main>
+          <Suspense
+            fallback={
+              <div style={{ padding: 16, color: "#4e5969" }}>加载中…</div>
+            }
+          >
+            {tabContent ?? (
+              <div style={{ padding: 16, color: "#c03639" }}>
+                未知页签：{tab}
+              </div>
+            )}
+          </Suspense>
+        </main>
       </DetachedFloatingShell>
     );
   }

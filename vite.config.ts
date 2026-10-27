@@ -86,7 +86,10 @@ function isPublicTunnelHost(hostHeader: string): boolean {
     host.endsWith(".ngrok.io") ||
     host.endsWith(".lhr.life") ||
     host.endsWith(".localhost.run") ||
-    host.endsWith(".serveo.net")
+    host.endsWith(".serveo.net") ||
+    host.endsWith(".loclx.io") ||
+    host.endsWith(".ts.net") ||
+    host.startsWith("100.")
   );
 }
 
@@ -255,8 +258,41 @@ function buildApiProxy() {
       target: "http://127.0.0.1:8801",
       changeOrigin: true,
       rewrite: (path: string) => path.replace(/^\/eh-proxy/, "") || "/",
-      timeout: 60_000,
-      proxyTimeout: 60_000,
+      // Large gallery strips (100MB+ PNG) must not die at 60s over mesh/mobile.
+      timeout: 900_000,
+      proxyTimeout: 900_000,
+    },
+    /** GitHub 本机反向代理（github-proxy :8802）；客户端连不上 github.com 时经盒子出口 */
+    "/github-proxy": {
+      target: "http://127.0.0.1:8802",
+      changeOrigin: true,
+      rewrite: (path: string) => path.replace(/^\/github-proxy/, "") || "/",
+      timeout: 120_000,
+      proxyTimeout: 120_000,
+      configure: (proxy: any) => {
+        proxy.on("error", (_err: Error, _req: any, res: any) => {
+          if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
+            res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("GitHub 代理未启动：cd /workspace/github-proxy && bash run-forever.sh");
+          }
+        });
+      },
+    },
+    /** 神楽大戦 / nijiyome 本机反向代理（nijiyome-proxy :8803） */
+    "/kagura-proxy": {
+      target: "http://127.0.0.1:8803",
+      changeOrigin: true,
+      rewrite: (path: string) => path.replace(/^\/kagura-proxy/, "") || "/",
+      timeout: 180_000,
+      proxyTimeout: 180_000,
+      configure: (proxy: any) => {
+        proxy.on("error", (_err: Error, _req: any, res: any) => {
+          if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
+            res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("神楽代理未启动：cd /workspace/nijiyome-proxy && bash run-forever.sh");
+          }
+        });
+      },
     },
     /**
      * 日奈剧情演绎（仓库旁 hina-story/）：由 chat-proxy(8787) 提供静态页 + /hina-story/api/chat。
@@ -474,6 +510,7 @@ export default defineConfig(({ mode }) => ({
     feudal3dSketchLogPlugin(),
     servePackedBuildOnTunnelPlugin(),
     swPluginLogProxyStatePlugin(),
+    feudal3dPracticePlugin(),
     react(),
     ...(mode === "web"
       ? []

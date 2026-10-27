@@ -15,7 +15,38 @@ window.__requestRootTab = (tab) => {
   if (isRootTab(tab)) requestRootTab(tab);
 };
 
-const root = document.getElementById("root")!;
+/**
+ * When a mesh reverse-proxy iframe loses its /github-proxy|/kagura-proxy|/eh-proxy prefix,
+ * Vite SPA fallback serves this feudal shell inside the iframe → stacked「菜单」bars.
+ * Refuse to mount nested feudal chrome; ask parent page to reset the iframe.
+ */
+const __feudalProxyNestBlocked = (function guardProxyNest(): boolean {
+  try {
+    if (window === window.top) return false;
+    const path = window.location.pathname || "/";
+    const ok =
+      path === "/github-proxy" ||
+      path.startsWith("/github-proxy/") ||
+      path === "/kagura-proxy" ||
+      path.startsWith("/kagura-proxy/") ||
+      path === "/eh-proxy" ||
+      path.startsWith("/eh-proxy/") ||
+      path.startsWith("/hina-story");
+    if (ok) return false;
+    document.documentElement.innerHTML =
+      '<body style="margin:0;background:#0d1117;color:#8b949e;font:13px/1.4 system-ui,sans-serif;padding:12px">代理路径丢失（嵌套壳已拦截）。正在通知外层重置…</body>';
+    try {
+      window.parent.postMessage({ type: "feudal-proxy-nest", path }, "*");
+    } catch {
+      /* ignore */
+    }
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+const root = document.getElementById("root") as HTMLElement | null;
 
 function isDesktopTaskbarShell(): boolean {
   try {
@@ -34,7 +65,7 @@ async function bootstrap() {
     document.documentElement.classList.add("desktop-taskbar-root");
     const { default: DesktopTaskbar } = await import("./DesktopTaskbar");
     logTiming("desktop-taskbar-imported");
-    createRoot(root).render(
+    createRoot(root!).render(
       <StrictMode>
         <DesktopTaskbar />
       </StrictMode>,
@@ -50,7 +81,7 @@ async function bootstrap() {
 
   if (isAssemblyBomStandaloneRoute()) {
     const { default: AssemblyBomStandaloneApp } = await import("./AssemblyBomStandaloneApp");
-    createRoot(root).render(
+    createRoot(root!).render(
       <StrictMode>
         <AssemblyBomStandaloneApp />
       </StrictMode>,
@@ -61,7 +92,7 @@ async function bootstrap() {
     const { default: PartDrawingDimensionsStandaloneApp } = await import(
       "./PartDrawingDimensionsStandaloneApp"
     );
-    createRoot(root).render(
+    createRoot(root!).render(
       <StrictMode>
         <PartDrawingDimensionsStandaloneApp />
       </StrictMode>,
@@ -70,11 +101,11 @@ async function bootstrap() {
   }
 
   const { default: App } = await import("./App");
-  createRoot(root).render(
+  createRoot(root!).render(
     <StrictMode>
       <App />
     </StrictMode>,
   );
 }
 
-void bootstrap();
+if (!__feudalProxyNestBlocked && root) void bootstrap();

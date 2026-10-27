@@ -5,7 +5,12 @@ import {
   type GitCodeVersion,
 } from "./aboutAccessInfo";
 import { getElectronApi } from "./electronApi";
-import { ROOT_TAB_LABELS, rootTabOrbChar, type RootTab } from "./rootTabs";
+import {
+  isRootTabOpenAsPopup,
+  ROOT_TAB_LABELS,
+  rootTabOrbChar,
+  type RootTab,
+} from "./rootTabs";
 
 const ORB_DRAG_THRESHOLD_PX = 5;
 
@@ -24,18 +29,26 @@ type WindowDragSession = {
   moved: boolean;
 };
 
-function readDetachedWindowMode(): "float" | "popup" {
+/**
+ * 读 URL windowMode。缺省按 popup（带标题栏内容窗），避免旧链接只有 detached=1
+ * 时误进浮游球。显式 windowMode=float 才显示圆球。
+ * ROOT_TAB_OPEN_AS_POPUP 页永远不当浮游球。
+ */
+function readDetachedWindowMode(tab: RootTab): "float" | "popup" {
+  if (isRootTabOpenAsPopup(tab)) {
+    return "popup";
+  }
   try {
-    return new URLSearchParams(window.location.search).get("windowMode") === "popup"
-      ? "popup"
-      : "float";
+    const raw = new URLSearchParams(window.location.search).get("windowMode");
+    if (raw === "float") return "float";
+    return "popup";
   } catch {
-    return "float";
+    return "popup";
   }
 }
 
 export default function DetachedFloatingShell({ tab, codeVersion, children }: Props) {
-  const windowMode = readDetachedWindowMode();
+  const windowMode = readDetachedWindowMode(tab);
   const dragRef = useRef<WindowDragSession | null>(null);
   const label = ROOT_TAB_LABELS[tab];
   const orbChar = rootTabOrbChar(tab);
