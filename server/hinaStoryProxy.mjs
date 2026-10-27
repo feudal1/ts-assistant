@@ -64,13 +64,22 @@ const MIME = {
   ".md": "text/plain; charset=utf-8",
 };
 
+function corsHeaders(extra) {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+    ...extra,
+  };
+}
+
 function sendJson(res, status, obj) {
   const data = Buffer.from(JSON.stringify(obj), "utf8");
-  res.writeHead(status, {
+  res.writeHead(status, corsHeaders({
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": String(data.length),
     "Cache-Control": "no-store",
-  });
+  }));
   res.end(data);
 }
 
@@ -301,12 +310,12 @@ async function handleChat(req, res) {
         const ctype =
           resp.headers["content-type"] ||
           (stream ? "text/event-stream" : "application/json");
-        res.writeHead(resp.statusCode || 502, {
+        res.writeHead(resp.statusCode || 502, corsHeaders({
           "Content-Type": ctype,
           "Cache-Control": "no-store",
           "X-Accel-Buffering": "no",
           Connection: "close",
-        });
+        }));
         resp.on("error", () => {
           try {
             res.end();
@@ -361,7 +370,7 @@ function serveStatic(req, res, urlPath) {
   }
   let filePath = safeJoin(ROOT, urlPath);
   if (!filePath) {
-    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.writeHead(400, corsHeaders({ "Content-Type": "text/plain; charset=utf-8" }));
     res.end("Bad path");
     return;
   }
@@ -372,18 +381,18 @@ function serveStatic(req, res, urlPath) {
       st = statSync(filePath);
     }
     if (!st.isFile()) {
-      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(404, corsHeaders({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }));
       res.end("Not found");
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
+    res.writeHead(200, corsHeaders({
       "Content-Type": MIME[ext] || "application/octet-stream",
       "Cache-Control": "no-store",
-    });
+    }));
     createReadStream(filePath).pipe(res);
   } catch {
-    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.writeHead(404, corsHeaders({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }));
     res.end("Not found");
   }
 }
@@ -394,12 +403,7 @@ function serveStatic(req, res, urlPath) {
  */
 async function dispatch(req, res, pathname) {
   if (req.method === "OPTIONS") {
-    res.writeHead(204, {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Cache-Control": "no-store",
-    });
+    res.writeHead(204, corsHeaders({ "Cache-Control": "no-store" }));
     res.end();
     return true;
   }
