@@ -52,16 +52,6 @@ import {
   findAiMemories,
   formatAiMemoriesText,
 } from "./aiMemoryStore.mjs";
-import {
-  buildCodeChatMemoryBlockForLlm,
-  collectCodeChatTurns,
-  deleteCodeChatMemory,
-  getCodeChatMemoryDir,
-  listCodeChatMemories,
-  readCodeChatMemory,
-  stripInlineThinking,
-  upsertCodeChatMemory,
-} from "./codeChatMemory.mjs";
 import { readDailySchedule, writeDailySchedule } from "./dailyScheduleStore.mjs";
 import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
@@ -907,10 +897,6 @@ const chatRequestContext = new AsyncLocalStorage();
 
 function getChatSessionKey() {
   return String(chatRequestContext.getStore()?.sessionKey ?? "").trim();
-}
-
-function getCodeChatMemoryRequest() {
-  return chatRequestContext.getStore()?.codeChatMemory ?? null;
 }
 
 function isSheetMetalPipelineConfirmedForRequest() {
@@ -4221,37 +4207,6 @@ async function aiMemoryFindToolExec(argsRaw) {
   }
 }
 
-/**
- * 正常 AI 对话每轮回复后自动落成 TypeScript 文档。不改回复正文。
- * 定时摘要、出题等 plainCompletion 请求不记。
- */
-async function finishWithCodeChatMemory(initialMessages, result) {
-  try {
-    const ctx = getCodeChatMemoryRequest();
-    if (!ctx?.autoRecord) return result;
-    const reply = stripInlineThinking(result?.reply);
-    if (!reply) return result;
-    const turns = [
-      ...(Array.isArray(ctx.turns) ? ctx.turns : collectCodeChatTurns(initialMessages)),
-      { role: "assistant", text: reply },
-    ];
-    const userTurn = turns.find((turn) => turn.role === "user" && String(turn.text ?? "").trim());
-    if (!userTurn) return result;
-    await upsertCodeChatMemory({
-      sessionKey: getChatSessionKey(),
-      title: userTurn.text.replace(/\s+/g, " ").trim().slice(0, 36),
-      summary: reply.slice(0, 1200),
-      tags: ["对话"],
-      note: "",
-      turns,
-    });
-    return result;
-  } catch (err) {
-    console.error("code-chat-memory:", err);
-    return result;
-  }
-}
-
 async function readTodoTasksSnapshotForTool() {
   try {
     const raw = await fs.readFile(TODO_FILE_PATH, "utf8");
@@ -5464,13 +5419,11 @@ async function completeChatWithAgentToolsStream(res, initialMessages) {
   };
 
   try {
-    const result = await finishWithCodeChatMemory(
+    const result = await completeChatWithReAct({
       initialMessages,
-      await completeChatWithReAct({
-        initialMessages,
-        knownToolNames: getAgentToolNames(),
-        fetchCompletionStream: (messages, onAccumulated) =>
-          fetchDeepSeekCompletionStream(messages, onAccumulated),
+      knownToolNames: getAgentToolNames(),
+      fetchCompletionStream: (messages, onAccumulated) =>
+        fetchDeepSeekCompletionStream(messages, onAccumulated),
         executeTool: async (name, argsRaw) => {
           const { toolContent, sideEffects } = await executeReActTool(
             name,
@@ -5480,8 +5433,7 @@ async function completeChatWithAgentToolsStream(res, initialMessages) {
           return { toolContent, sideEffects };
         },
         onProgress: emitProgress,
-      }),
-    );
+      });
     writeNdjsonLine(res, { event: "done", ...result });
   } catch (err) {
     writeNdjsonLine(res, {
@@ -5508,11 +5460,11 @@ async function completeChatPlainStream(res, initialMessages) {
       }
     });
     const displayText = String(content ?? "").trim() || "（无回复内容）";
-    const finished = await finishWithCodeChatMemory(initialMessages, {
+    const finished = {
       reply: displayText,
       toolTrace: [],
       usage: mergeChatUsage({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, usage),
-    });
+    };
     writeNdjsonLine(res, {
       event: "done",
       reply: finished.reply,
@@ -5560,18 +5512,15 @@ async function completeChatWithAgentTools(initialMessages) {
     return { content, usage: data?.usage };
   }
 
-  return finishWithCodeChatMemory(
+  return completeChatWithReAct({
     initialMessages,
-    await completeChatWithReAct({
-      initialMessages,
-      knownToolNames: getAgentToolNames(),
-      fetchCompletion,
-      executeTool: async (name, argsRaw) => {
-        const { toolContent, sideEffects } = await executeReActTool(name, argsRaw);
-        return { toolContent, sideEffects };
-      },
-    }),
-  );
+    knownToolNames: getAgentToolNames(),
+    fetchCompletion,
+    executeTool: async (name, argsRaw) => {
+      const { toolContent, sideEffects } = await executeReActTool(name, argsRaw);
+      return { toolContent, sideEffects };
+    },
+  });
 }
 
 /** 无 tools 单次补全 */
@@ -5607,11 +5556,11 @@ async function completeChatPlain(initialMessages) {
 
   const displayText = content.trim() || "（无回复内容）";
 
-  return finishWithCodeChatMemory(initialMessages, {
+  return {
     reply: displayText,
     toolTrace: [],
     usage: usageAcc,
-  });
+  };
 }
 
 const server = createServer(async (req, res) => {
@@ -6029,42 +5978,6 @@ const server = createServer(async (req, res) => {
         parameters: tool?.function?.parameters ?? {},
       })).filter((tool) => tool.name),
     });
-    return;
-  }
-
-  // 代码对话记忆：AI 对话自动写成的 TypeScript 文档，页面只查看
-  if (String(req.url || "").split(/[?#]/)[0] === "/api/code-chat-memory") {
-    const name = new URL(req.url, "http://localhost").searchParams.get("name") ?? "";
-    try {
-      if (req.method === "GET" && !name) {
-        json(res, 200, {
-          success: true,
-          dir: getCodeChatMemoryDir(),
-          items: await listCodeChatMemories(),
-        });
-        return;
-      }
-      if (req.method === "GET") {
-        const doc = await readCodeChatMemory(name);
-        if (!doc) {
-          json(res, 404, { success: false, message: "没有这份记忆文档" });
-          return;
-        }
-        json(res, 200, { success: true, ...doc });
-        return;
-      }
-      if (req.method === "DELETE") {
-        const ok = await deleteCodeChatMemory(name);
-        json(res, ok ? 200 : 404, {
-          success: ok,
-          message: ok ? "已删除" : "没有这份记忆文档",
-        });
-        return;
-      }
-      json(res, 405, { success: false, message: "只支持 GET / DELETE" });
-    } catch (err) {
-      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
-    }
     return;
   }
 
@@ -8642,13 +8555,6 @@ const server = createServer(async (req, res) => {
       console.error("design-notes index for LLM:", e);
     }
     const normalized = normalizeMessages(body?.messages);
-    const requestStore = chatRequestContext.getStore();
-    if (requestStore) {
-      requestStore.codeChatMemory = {
-        turns: collectCodeChatTurns(normalized),
-        autoRecord: false,
-      };
-    }
     const vision = messagesUseVision(normalized);
     const aliVisionKey = (
       process.env.ALI_VISION_API_KEY ||
@@ -8670,12 +8576,8 @@ const server = createServer(async (req, res) => {
       body?.noMemoryInject === true;
     /** 流程命名等多模态请求：不注入 Agent 工具 system，减轻 token */
     const noMemoryInject = body?.noMemoryInject === true;
-    if (requestStore?.codeChatMemory) {
-      requestStore.codeChatMemory.autoRecord = !plainCompletion;
-    }
     /** 长期记忆注入：与最后一条用户消息相关的记忆 + 最近记忆（无相关命中时），与工具目录一起进 system */
     let aiMemoryPrefix = "";
-    let codeMemoryPrefix = "";
     if (!noMemoryInject) {
       try {
         const lastUser = [...normalized].reverse().find((m) => m?.role === "user");
@@ -8685,17 +8587,12 @@ const server = createServer(async (req, res) => {
       } catch (e) {
         console.error("ai-memory inject:", e);
       }
-      try {
-        codeMemoryPrefix = await buildCodeChatMemoryBlockForLlm();
-      } catch (e) {
-        console.error("code-chat-memory inject:", e);
-      }
     }
     let messages = noMemoryInject
       ? normalized
       : injectAgentToolsSystem(
           normalized,
-          [aiMemoryPrefix, codeMemoryPrefix, designNotesPrefix].filter(Boolean).join("\n\n---\n\n"),
+          [aiMemoryPrefix, designNotesPrefix].filter(Boolean).join("\n\n---\n\n"),
         );
     if (!noMemoryInject && !plainCompletion) {
       messages = injectSwPluginIntentHint(messages);

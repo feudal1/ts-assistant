@@ -1744,11 +1744,6 @@ html.detached-window-orb #root {
   overflow-y: auto;
 }
 
-/* AI 对话：仅消息列表区域纵向滚动，避免与 root-main 双层整页滚动 */
-.root-main--chat-tab {
-  overflow-y: hidden;
-}
-
 /* 设计笔记图谱：锁定画布高度，仅左侧素材列表内部滚动 */
 .root-main--graph-tab {
   overflow: hidden;

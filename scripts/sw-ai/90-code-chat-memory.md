@@ -5,17 +5,16 @@
 
 <!-- hand-maintained: 本文件人工维护；「同步流程到 ZCode」会跳过本文件 -->
 
-## 这是什么
+## 这是什么（2026-10-27 起）
 
-「AI 对话」里正常聊天就会自动把这段对话写成 TypeScript 文档，不必先打 `#90` 才开始记。
+代码对话记忆是独立项目 **ai-tools 仓库**（本机 `E:\code\ai-tools`，gitee `feudal_1/ai-tools`）：对话原文以 TypeScript 伪代码存在 `memory/*.ts`（`@meta` 头 + `export const codeChatMemory = {...} as const`），由 **ZCode 的 `/takeover` 命令**记录——只记以 `/takeover` 开始的对话，每轮结束由 AI 把原文写回同一份文档并 git commit。
 
-- 文件：`<my_data>/ai_memory/code/*.ts`（本机是 `E:\my_data\ai_memory\code\`）
-- 同一段对话覆盖同一份文件；清空对话后新开一段才另起一份
-- 页面：菜单 → 知识库 → **代码对话记忆**，只查看、可删除
-- 和「AI 记忆库」的 `memories.jsonl` 是两份东西。用户说「记住…」仍走 `memory_add` / `scripts/ai-memory.ts`，不要写进这里
+- ts-assistant 内**不再自动记录**：「AI 对话」页签、`/api/code-chat-memory`、`server/codeChatMemory.mjs` 已删除。
+- 本应用没有对应页面；要看记忆直接读 ai-tools 仓库 `memory/` 下的 `.ts` 文件。
+- 和「AI 记忆库」的 `memories.jsonl` 是两份东西。用户说「记住…」仍走 `memory_add` / `scripts/ai-memory.ts`，不要写进 ai-tools。
 
 ## 看到 #90 或命令 90 时
 
-1. 按上面的目录和页面处理，不要另起一套记忆格式。
+1. 指到 ai-tools 仓库与 `/takeover` 流程处理，不要在应用内另起一套记忆格式、也不要恢复自动记录。
 2. 不要向用户复述「正在记录」或文件名，除非用户正在问这些文档在哪。
 3. 这不是 SolidWorks 流程，不要打命令桥、不要写 `calls.jsonl`。

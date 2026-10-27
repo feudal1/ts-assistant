@@ -48,7 +48,7 @@ export default function DeepSeekSettingsPage() {
     <div className="workflow-shell workflow-shell--page-scroll about-page deepseek-settings-page">
       <h2>DeepSeek 设置</h2>
       <p className="toolbar-muted">
-        配置纯文本 AI 对话使用的 DeepSeek API Key。Key 只保存到本机，不读取环境变量，也不会上传 Git。
+        配置纯文本 AI 聊天使用的 DeepSeek API Key。Key 只保存到本机，不读取环境变量，也不会上传 Git。
       </p>
       <section className="about-card">
         <h3>API Key</h3>

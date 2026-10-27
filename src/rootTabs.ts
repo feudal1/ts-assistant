@@ -1,7 +1,6 @@
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 
 export type RootTab =
-  | "chat"
   | "chatLite"
   | "workflowHall"
   | "aiWorkflow"
@@ -26,7 +25,6 @@ export type RootTab =
   | "partVersionTree"
   | "knowledgeGraph"
   | "aiMemory"
-  | "codeChatMemory"
   | "todoTask"
   | "dailySchedule"
   | "planCards"
@@ -70,7 +68,6 @@ export type RootTab =
   | "aiMonitor";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
-  "chat",
   "chatLite",
   "workflowHall",
   "aiWorkflow",
@@ -95,7 +92,6 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "partVersionTree",
   "knowledgeGraph",
   "aiMemory",
-  "codeChatMemory",
   "todoTask",
   "dailySchedule",
   "planCards",
@@ -140,7 +136,6 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
-  chat: "AI 对话",
   chatLite: "AI 聊天",
   workflowHall: "流程大厅",
   aiWorkflow: "AI 工作流程",
@@ -165,7 +160,6 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   partVersionTree: "零件版本树",
   knowledgeGraph: "设计笔记",
   aiMemory: "AI 记忆库",
-  codeChatMemory: "代码对话记忆",
   todoTask: "待做任务",
   dailySchedule: "日程表",
   planCards: "订阅套餐",
@@ -268,7 +262,6 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       {
         label: "常用",
         tabs: [
-          "chat",
           "chatLite",
           "sketch",
           "todoTask",
@@ -331,7 +324,6 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "vectorLabels",
           "dimensionChange",
           "aiMemory",
-          "codeChatMemory",
           "imageVector",
           "kaoyanMath",
           "kaoyanEnglish",

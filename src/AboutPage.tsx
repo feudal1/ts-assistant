@@ -346,7 +346,7 @@ export default function AboutPage() {
     <div className="workflow-shell workflow-shell--page-scroll about-page">
       <h2>关于</h2>
       <p className="toolbar-muted">
-        工作项目助手整合 AI 对话、SolidWorks / CAD 插件桥、流程大厅与出图管理等能力。
+        工作项目助手整合 AI 聊天、SolidWorks / CAD 插件桥、流程大厅与出图管理等能力。
         同一局域网内的设备可访问下方列出的 HTTP 服务（须本机已启动对应进程）。
       </p>
 

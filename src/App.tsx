@@ -2,7 +2,6 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerE
 import { getElectronApi, isElectron } from "./electronApi";
 import { useFleetHeartbeat } from "./fleetMachinesApi";
 
-const AiChatPage = lazy(() => import("./AiChatPage"));
 const AiChatLitePage = lazy(() => import("./AiChatLitePage"));
 const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
 const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
@@ -43,7 +42,6 @@ const MateAnnotationPage = lazy(() => import("./MateAnnotationPage"));
 const MateFaceVisualPage = lazy(() => import("./MateFaceVisualPage"));
 const AiWorkflowPage = lazy(() => import("./AiWorkflowPage"));
 const AiMemoryPage = lazy(() => import("./AiMemoryPage"));
-const CodeChatMemoryPage = lazy(() => import("./CodeChatMemoryPage"));
 const TtsAudioPage = lazy(() => import("./TtsAudioPage"));
 const TopologyRegistryPage = lazy(() => import("./TopologyRegistryPage"));
 const PartFaceAnnotationPage = lazy(() => import("./PartFaceAnnotationPage"));
@@ -477,15 +475,13 @@ export default function App() {
   }, [isGraphTab]);
 
   const tabMainClass =
-    tab === "chat"
-      ? "root-main root-main--chat-tab"
-      : isGraphTab
-        ? "root-main root-main--graph-tab"
-        : isFeudal3dTab
-          ? "root-main root-main--feudal3d-tab"
-          : isRadarTeachTab
-            ? "root-main root-main--radar-teach-tab"
-            : isEndfieldTab
+    isGraphTab
+      ? "root-main root-main--graph-tab"
+      : isFeudal3dTab
+        ? "root-main root-main--feudal3d-tab"
+        : isRadarTeachTab
+          ? "root-main root-main--radar-teach-tab"
+          : isEndfieldTab
             ? "root-main root-main--endfield-tab"
             : isSketchTab
               ? "root-main root-main--sketch-tab"
@@ -496,9 +492,7 @@ export default function App() {
                   : "root-main";
 
   const tabBody =
-    tab === "chat" ? (
-      <AiChatPage />
-    ) : tab === "chatLite" ? (
+    tab === "chatLite" ? (
       <AiChatLitePage />
     ) : tab === "workflowHall" ? (
       <WorkflowHallPage />
@@ -506,8 +500,6 @@ export default function App() {
       <AiWorkflowPage />
     ) : tab === "aiMemory" ? (
       <AiMemoryPage />
-    ) : tab === "codeChatMemory" ? (
-      <CodeChatMemoryPage />
     ) : tab === "ttsAudio" ? (
       <TtsAudioPage />
     ) : tab === "modelingWorkflow" ? (

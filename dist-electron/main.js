@@ -1,55 +1,40 @@
-var _a;
-import { app, session, ipcMain, dialog, shell, powerMonitor, BrowserWindow, screen, nativeImage, Tray, Menu } from "electron";
-import { mkdirSync, appendFileSync, existsSync, statSync, readFileSync, writeFileSync, watch, openSync, closeSync, unlinkSync, createReadStream } from "node:fs";
-import os from "node:os";
-import { execFile, spawn, execFileSync } from "node:child_process";
-import { promisify } from "node:util";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { createRequire } from "node:module";
-import { createServer } from "node:http";
-import net from "node:net";
-import { createHash, createDecipheriv } from "node:crypto";
-const DAILY_LIMIT = 800;
-function tencentSymbol(code) {
-  if (code.startsWith("6") || code.startsWith("9")) return `sh${code}`;
-  if (code.startsWith("4") || code.startsWith("8")) return `bj${code}`;
-  return `sz${code}`;
+import { app as N, session as Li, ipcMain as S, dialog as tt, shell as te, powerMonitor as ke, BrowserWindow as W, screen as xe, nativeImage as Ln, Tray as Ri, Menu as vi } from "electron";
+import { mkdirSync as rn, appendFileSync as nt, existsSync as I, statSync as Yn, readFileSync as Lt, writeFileSync as he, watch as Is, openSync as xs, closeSync as As, unlinkSync as Ds, createReadStream as Ns } from "node:fs";
+import Kt from "node:os";
+import { execFile as Oi, spawn as ye, execFileSync as $i } from "node:child_process";
+import { promisify as Mi } from "node:util";
+import _ from "node:fs/promises";
+import u from "node:path";
+import { fileURLToPath as ks, pathToFileURL as Xn } from "node:url";
+import { createRequire as Wi } from "node:module";
+import { createServer as Ls } from "node:http";
+import Fi from "node:net";
+import { createHash as sn, createDecipheriv as Bi } from "node:crypto";
+const Ui = 800;
+function Rs(t) {
+  return t.startsWith("6") || t.startsWith("9") ? `sh${t}` : t.startsWith("4") || t.startsWith("8") ? `bj${t}` : `sz${t}`;
 }
-function parseTencentBar(row) {
-  if (!Array.isArray(row) || row.length < 6) return null;
-  const [date, open, close, high, low, volume] = row;
-  const bar = {
-    date: String(date),
-    open: Number(open),
-    close: Number(close),
-    high: Number(high),
-    low: Number(low),
-    volume: Number(volume)
+function Hi(t) {
+  if (!Array.isArray(t) || t.length < 6) return null;
+  const [e, n, r, s, o, i] = t, a = {
+    date: String(e),
+    open: Number(n),
+    close: Number(r),
+    high: Number(s),
+    low: Number(o),
+    volume: Number(i)
   };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(bar.date)) return null;
-  if (![bar.open, bar.close, bar.high, bar.low, bar.volume].every(Number.isFinite)) return null;
-  return bar;
+  return !/^\d{4}-\d{2}-\d{2}$/.test(a.date) || ![a.open, a.close, a.high, a.low, a.volume].every(Number.isFinite) ? null : a;
 }
-function tencentDailyUrl(symbol) {
-  return `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${symbol},day,,,${DAILY_LIMIT},qfq`;
+function ji(t) {
+  return `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${t},day,,,${Ui},qfq`;
 }
-function parseTencentDaily(body, code, fallbackName) {
-  var _a2, _b;
-  const symbol = tencentSymbol(code);
-  const node = body.data && !Array.isArray(body.data) ? body.data[symbol] : void 0;
-  const rows = ((_a2 = node == null ? void 0 : node.qfqday) == null ? void 0 : _a2.length) ? node.qfqday : (node == null ? void 0 : node.day) ?? [];
-  const klines = rows.map(parseTencentBar).filter((bar) => bar !== null);
-  const quote = (_b = node == null ? void 0 : node.qt) == null ? void 0 : _b[symbol];
-  const quotedName = Array.isArray(quote) ? String(quote[1] ?? "").trim() : "";
-  const name = quotedName || fallbackName || code;
-  if (klines.length === 0) {
-    return { code, name, klines: [], error: "没有查到这只股票的行情" };
-  }
-  return { code, name, klines };
+function Gi(t, e, n) {
+  var h, w;
+  const r = Rs(e), s = t.data && !Array.isArray(t.data) ? t.data[r] : void 0, i = ((h = s == null ? void 0 : s.qfqday) != null && h.length ? s.qfqday : (s == null ? void 0 : s.day) ?? []).map(Hi).filter((d) => d !== null), a = (w = s == null ? void 0 : s.qt) == null ? void 0 : w[r], l = (Array.isArray(a) ? String(a[1] ?? "").trim() : "") || n || e;
+  return i.length === 0 ? { code: e, name: l, klines: [], error: "没有查到这只股票的行情" } : { code: e, name: l, klines: i };
 }
-const BIG_BANKS = [
+const qi = [
   // —— 香港 / 港股银行 ——
   {
     shortName: "汇丰控股",
@@ -90,85 +75,72 @@ const BIG_BANKS = [
   { shortName: "交通银行", code: "601328", aliases: ["交通银行"] },
   { shortName: "邮储银行", code: "601658", aliases: ["邮储银行", "邮政储蓄银行"] },
   { shortName: "招商银行", code: "600036", aliases: ["招商银行"] }
-];
-const RECENT_HOLDER_WINDOW_DAYS = 120;
-const cache$1 = /* @__PURE__ */ new Map();
-const CACHE_TTL_MS$1 = 10 * 60 * 1e3;
-function cacheGet$1(key) {
-  const hit = cache$1.get(key);
-  if (!hit) return void 0;
-  if (Date.now() - hit.at > CACHE_TTL_MS$1) {
-    cache$1.delete(key);
-    return void 0;
+], Ki = 120, Rn = /* @__PURE__ */ new Map(), zi = 10 * 60 * 1e3;
+function Jn(t) {
+  const e = Rn.get(t);
+  if (e) {
+    if (Date.now() - e.at > zi) {
+      Rn.delete(t);
+      return;
+    }
+    return e.value;
   }
-  return hit.value;
 }
-function cacheSet$1(key, value) {
-  cache$1.set(key, { at: Date.now(), value });
-  return value;
+function Zn(t, e) {
+  return Rn.set(t, { at: Date.now(), value: e }), e;
 }
-function eastmoneySecCode(code) {
-  if (code.startsWith("6") || code.startsWith("9")) return `SH${code}`;
-  if (code.startsWith("4") || code.startsWith("8")) return `BJ${code}`;
-  return `SZ${code}`;
+function Qn(t) {
+  return t.startsWith("6") || t.startsWith("9") ? `SH${t}` : t.startsWith("4") || t.startsWith("8") ? `BJ${t}` : `SZ${t}`;
 }
-function zyzbUrl(code, viaProxy) {
-  const sec = eastmoneySecCode(code);
-  return `https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew?type=0&code=${encodeURIComponent(sec)}`;
+function Vi(t, e) {
+  const n = Qn(t);
+  return `https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew?type=0&code=${encodeURIComponent(n)}`;
 }
-function sdltgdUrl(code, date, viaProxy) {
-  const sec = eastmoneySecCode(code);
-  const q = date ? `code=${encodeURIComponent(sec)}&date=${encodeURIComponent(date)}` : `code=${encodeURIComponent(sec)}`;
-  return `https://emweb.securities.eastmoney.com/PC_HSF10/ShareholderResearch/PageSDLTGD?${q}`;
+function Yi(t, e, n) {
+  const r = Qn(t);
+  return `https://emweb.securities.eastmoney.com/PC_HSF10/ShareholderResearch/PageSDLTGD?${e ? `code=${encodeURIComponent(r)}&date=${encodeURIComponent(e)}` : `code=${encodeURIComponent(r)}`}`;
 }
-function holdersAjaxUrl(code, viaProxy) {
-  const sec = eastmoneySecCode(code);
-  return `https://emweb.securities.eastmoney.com/PC_HSF10/ShareholderResearch/PageAjax?code=${encodeURIComponent(sec)}`;
+function Xi(t, e) {
+  const n = Qn(t);
+  return `https://emweb.securities.eastmoney.com/PC_HSF10/ShareholderResearch/PageAjax?code=${encodeURIComponent(n)}`;
 }
-function ymd$1(raw) {
-  if (!raw) return "";
-  const m = String(raw).match(/(\d{4}-\d{2}-\d{2})/);
-  return m ? m[1] : "";
+function It(t) {
+  if (!t) return "";
+  const e = String(t).match(/(\d{4}-\d{2}-\d{2})/);
+  return e ? e[1] : "";
 }
-function daysBetween(a, b) {
-  const ta = Date.parse(`${a}T00:00:00+08:00`);
-  const tb = Date.parse(`${b}T00:00:00+08:00`);
-  if (!Number.isFinite(ta) || !Number.isFinite(tb)) return Number.POSITIVE_INFINITY;
-  return Math.abs(ta - tb) / 864e5;
+function Ji(t, e) {
+  const n = Date.parse(`${t}T00:00:00+08:00`), r = Date.parse(`${e}T00:00:00+08:00`);
+  return !Number.isFinite(n) || !Number.isFinite(r) ? Number.POSITIVE_INFINITY : Math.abs(n - r) / 864e5;
 }
-function parseHoldNumChange(raw) {
-  if (raw === null || raw === void 0) return { changeNum: null, increased: false, raw: "" };
-  const s = String(raw).trim();
-  if (!s) return { changeNum: null, increased: false, raw: s };
-  if (s === "不变" || s === "--" || s === "-") return { changeNum: 0, increased: false, raw: s };
-  if (s.includes("新进") || s === "新进") return { changeNum: null, increased: true, raw: s };
-  const n = Number(s.replace(/,/g, ""));
-  if (!Number.isFinite(n)) return { changeNum: null, increased: false, raw: s };
-  return { changeNum: n, increased: n > 0, raw: s };
+function Zi(t) {
+  if (t == null) return { changeNum: null, increased: !1, raw: "" };
+  const e = String(t).trim();
+  if (!e) return { changeNum: null, increased: !1, raw: e };
+  if (e === "不变" || e === "--" || e === "-") return { changeNum: 0, increased: !1, raw: e };
+  if (e.includes("新进") || e === "新进") return { changeNum: null, increased: !0, raw: e };
+  const n = Number(e.replace(/,/g, ""));
+  return Number.isFinite(n) ? { changeNum: n, increased: n > 0, raw: e } : { changeNum: null, increased: !1, raw: e };
 }
-function matchBigBank(holderName) {
-  const name = holderName.trim();
-  if (!name) return null;
-  for (const bank of BIG_BANKS) {
-    if (bank.aliases.some((a) => name.includes(a))) return bank.shortName;
-  }
+function Qi(t) {
+  const e = t.trim();
+  if (!e) return null;
+  for (const n of qi)
+    if (n.aliases.some((r) => e.includes(r))) return n.shortName;
   return null;
 }
-function isAnnualType(t) {
+function Br(t) {
   return t.includes("年报");
 }
-function isQuarterlyType(t) {
+function ea(t) {
   return t.includes("一季报") || t.includes("三季报") || t.includes("中报") || t.includes("季报");
 }
-function rowProfit(parentNetProfit, eps) {
-  if (parentNetProfit !== null && Number.isFinite(parentNetProfit)) return parentNetProfit > 0;
-  if (eps !== null && Number.isFinite(eps)) return eps > 0;
-  return null;
+function ta(t, e) {
+  return t !== null && Number.isFinite(t) ? t > 0 : e !== null && Number.isFinite(e) ? e > 0 : null;
 }
-function parseProfitFromZyzb(body) {
-  const payload = body;
-  const rows = Array.isArray(payload == null ? void 0 : payload.data) ? payload.data : [];
-  if (rows.length === 0) {
+function na(t) {
+  const e = t, n = Array.isArray(e == null ? void 0 : e.data) ? e.data : [];
+  if (n.length === 0)
     return {
       annualProfit: null,
       quarterlyProfit: null,
@@ -177,196 +149,154 @@ function parseProfitFromZyzb(body) {
       detail: "未拿到主要指标数据",
       error: "未拿到主要指标数据"
     };
-  }
-  const mapped = rows.map((r) => {
-    const reportDate = ymd$1(String(r.REPORT_DATE ?? ""));
-    const reportType = String(r.REPORT_TYPE ?? r.REPORT_DATE_NAME ?? "");
-    const parentNetProfit = r.PARENTNETPROFIT === null || r.PARENTNETPROFIT === void 0 || r.PARENTNETPROFIT === "" ? null : Number(r.PARENTNETPROFIT);
-    const eps = r.EPSJB === null || r.EPSJB === void 0 || r.EPSJB === "" ? null : Number(r.EPSJB);
-    const pnp = parentNetProfit !== null && Number.isFinite(parentNetProfit) ? parentNetProfit : null;
-    const e = eps !== null && Number.isFinite(eps) ? eps : null;
+  const r = n.map((l) => {
+    const h = It(String(l.REPORT_DATE ?? "")), w = String(l.REPORT_TYPE ?? l.REPORT_DATE_NAME ?? ""), d = l.PARENTNETPROFIT === null || l.PARENTNETPROFIT === void 0 || l.PARENTNETPROFIT === "" ? null : Number(l.PARENTNETPROFIT), m = l.EPSJB === null || l.EPSJB === void 0 || l.EPSJB === "" ? null : Number(l.EPSJB), p = d !== null && Number.isFinite(d) ? d : null, g = m !== null && Number.isFinite(m) ? m : null;
     return {
-      reportDate,
-      reportType,
-      parentNetProfit: pnp,
-      eps: e,
-      profitable: rowProfit(pnp, e)
+      reportDate: h,
+      reportType: w,
+      parentNetProfit: p,
+      eps: g,
+      profitable: ta(p, g)
     };
-  }).filter((r) => r.reportDate);
-  mapped.sort((a, b) => a.reportDate < b.reportDate ? 1 : a.reportDate > b.reportDate ? -1 : 0);
-  const annual = mapped.find((r) => isAnnualType(r.reportType)) ?? null;
-  const quarterly = mapped.find((r) => isQuarterlyType(r.reportType) && !isAnnualType(r.reportType)) ?? null;
-  const annualProfit = (annual == null ? void 0 : annual.profitable) ?? null;
-  const quarterlyProfit = (quarterly == null ? void 0 : quarterly.profitable) ?? null;
-  const bits = [];
-  if (annual) {
-    bits.push(
-      `年报 ${annual.reportDate}（${annual.reportType}）净利润=${annual.parentNetProfit ?? "—"} EPS=${annual.eps ?? "—"} → ${annualProfit === true ? "盈利" : annualProfit === false ? "亏损" : "未知"}`
-    );
-  } else {
-    bits.push("未找到年报");
-  }
-  if (quarterly) {
-    bits.push(
-      `季报 ${quarterly.reportDate}（${quarterly.reportType}）净利润=${quarterly.parentNetProfit ?? "—"} EPS=${quarterly.eps ?? "—"} → ${quarterlyProfit === true ? "盈利" : quarterlyProfit === false ? "亏损" : "未知"}`
-    );
-  } else {
-    bits.push("未找到季报");
-  }
-  return {
-    annualProfit,
-    quarterlyProfit,
-    annual,
-    quarterly,
-    detail: bits.join("；")
+  }).filter((l) => l.reportDate);
+  r.sort((l, h) => l.reportDate < h.reportDate ? 1 : l.reportDate > h.reportDate ? -1 : 0);
+  const s = r.find((l) => Br(l.reportType)) ?? null, o = r.find((l) => ea(l.reportType) && !Br(l.reportType)) ?? null, i = (s == null ? void 0 : s.profitable) ?? null, a = (o == null ? void 0 : o.profitable) ?? null, c = [];
+  return s ? c.push(
+    `年报 ${s.reportDate}（${s.reportType}）净利润=${s.parentNetProfit ?? "—"} EPS=${s.eps ?? "—"} → ${i === !0 ? "盈利" : i === !1 ? "亏损" : "未知"}`
+  ) : c.push("未找到年报"), o ? c.push(
+    `季报 ${o.reportDate}（${o.reportType}）净利润=${o.parentNetProfit ?? "—"} EPS=${o.eps ?? "—"} → ${a === !0 ? "盈利" : a === !1 ? "亏损" : "未知"}`
+  ) : c.push("未找到季报"), {
+    annualProfit: i,
+    quarterlyProfit: a,
+    annual: s,
+    quarterly: o,
+    detail: c.join("；")
   };
 }
-function extractBankIncreases(rows, endDateFallback = "") {
-  const out = [];
-  for (const row of rows) {
-    const holderName = String(row.HOLDER_NAME ?? "").trim();
-    const bank = matchBigBank(holderName);
-    if (!bank) continue;
-    const parsed = parseHoldNumChange(row.HOLD_NUM_CHANGE);
-    const holdNumRaw = row.HOLD_NUM;
-    const holdNum = holdNumRaw === null || holdNumRaw === void 0 || holdNumRaw === "" ? null : Number(holdNumRaw);
-    out.push({
-      bank,
-      holderName,
-      endDate: ymd$1(row.END_DATE) || endDateFallback,
-      holdNum: holdNum !== null && Number.isFinite(holdNum) ? holdNum : null,
-      changeRaw: parsed.raw,
-      changeNum: parsed.changeNum,
-      increased: parsed.increased
+function ra(t, e = "") {
+  const n = [];
+  for (const r of t) {
+    const s = String(r.HOLDER_NAME ?? "").trim(), o = Qi(s);
+    if (!o) continue;
+    const i = Zi(r.HOLD_NUM_CHANGE), a = r.HOLD_NUM, c = a == null || a === "" ? null : Number(a);
+    n.push({
+      bank: o,
+      holderName: s,
+      endDate: It(r.END_DATE) || e,
+      holdNum: c !== null && Number.isFinite(c) ? c : null,
+      changeRaw: i.raw,
+      changeNum: i.changeNum,
+      increased: i.increased
     });
   }
-  return out;
+  return n;
 }
-function parseBankHoldingFromReports(reportDates, rowsByDate) {
-  const checked = reportDates.filter(Boolean);
-  const changes = [];
-  for (const d of checked) {
-    const rows = rowsByDate[d] ?? [];
-    changes.push(...extractBankIncreases(rows, d));
+function sa(t, e) {
+  const n = t.filter(Boolean), r = [];
+  for (const i of n) {
+    const a = e[i] ?? [];
+    r.push(...ra(a, i));
   }
-  const added = [...new Set(changes.filter((c) => c.increased).map((c) => c.bank))];
-  const detailParts = [];
-  detailParts.push(
-    checked.length ? `已检查报告期：${checked.join("、")}` : "没有可检查的流通股东报告期"
-  );
-  if (added.length) {
-    detailParts.push(`近期增持银行：${added.join("、")}`);
-  } else {
-    const seen = [...new Set(changes.map((c) => c.bank))];
-    detailParts.push(
-      seen.length ? `名单中出现银行但无增持：${seen.join("、")}` : "流通股东中未出现关注的大银行"
+  const s = [...new Set(r.filter((i) => i.increased).map((i) => i.bank))], o = [];
+  if (o.push(
+    n.length ? `已检查报告期：${n.join("、")}` : "没有可检查的流通股东报告期"
+  ), s.length)
+    o.push(`近期增持银行：${s.join("、")}`);
+  else {
+    const i = [...new Set(r.map((a) => a.bank))];
+    o.push(
+      i.length ? `名单中出现银行但无增持：${i.join("、")}` : "流通股东中未出现关注的大银行"
     );
   }
   return {
-    banksAdded: added,
-    bankAddedCount: added.length,
-    changes,
-    reportDatesChecked: checked,
-    detail: detailParts.join("。"),
-    error: checked.length === 0 ? "没有可检查的流通股东报告期" : void 0
+    banksAdded: s,
+    bankAddedCount: s.length,
+    changes: r,
+    reportDatesChecked: n,
+    detail: o.join("。"),
+    error: n.length === 0 ? "没有可检查的流通股东报告期" : void 0
   };
 }
-function selectRecentHolderDates(dates) {
-  const uniq = [...new Set(dates.map(ymd$1).filter(Boolean))].sort((a, b) => a < b ? 1 : -1);
-  if (uniq.length === 0) return [];
-  const latest = uniq[0];
-  const selected = [latest];
-  for (let i = 1; i < uniq.length; i++) {
-    if (daysBetween(latest, uniq[i]) <= RECENT_HOLDER_WINDOW_DAYS) {
-      selected.push(uniq[i]);
+function oa(t) {
+  const e = [...new Set(t.map(It).filter(Boolean))].sort((s, o) => s < o ? 1 : -1);
+  if (e.length === 0) return [];
+  const n = e[0], r = [n];
+  for (let s = 1; s < e.length; s++)
+    if (Ji(n, e[s]) <= Ki) {
+      r.push(e[s]);
       break;
     }
-  }
-  return selected;
+  return r;
 }
-function evaluatePickable(profit, banks) {
-  const annualOk = profit.annualProfit === true;
-  const quarterlyOk = profit.quarterlyProfit === true;
-  const bankOk = banks.bankAddedCount >= 1;
-  const pickable = annualOk && quarterlyOk && bankOk;
-  const fail = [];
-  if (profit.annualProfit !== true) fail.push(profit.annualProfit === false ? "年报未盈利" : "年报数据缺失");
-  if (profit.quarterlyProfit !== true) fail.push(profit.quarterlyProfit === false ? "季报未盈利" : "季报数据缺失");
-  if (!bankOk) fail.push(banks.error ? `银行增持：${banks.error}` : "无大银行近期增持");
-  return {
-    pickable,
-    detail: pickable ? `通过：年报盈利、季报盈利、大银行增持（${banks.banksAdded.join("、")}）` : `未通过：${fail.join("；")}`
+function ia(t, e) {
+  const n = t.annualProfit === !0, r = t.quarterlyProfit === !0, s = e.bankAddedCount >= 1, o = n && r && s, i = [];
+  return t.annualProfit !== !0 && i.push(t.annualProfit === !1 ? "年报未盈利" : "年报数据缺失"), t.quarterlyProfit !== !0 && i.push(t.quarterlyProfit === !1 ? "季报未盈利" : "季报数据缺失"), s || i.push(e.error ? `银行增持：${e.error}` : "无大银行近期增持"), {
+    pickable: o,
+    detail: o ? `通过：年报盈利、季报盈利、大银行增持（${e.banksAdded.join("、")}）` : `未通过：${i.join("；")}`
   };
 }
-const FETCH_HEADERS$1 = {
+const aa = {
   "User-Agent": "Mozilla/5.0",
   Referer: "https://emweb.securities.eastmoney.com/"
 };
-async function fetchJson$1(url) {
-  const resp = await fetch(url, { headers: FETCH_HEADERS$1 });
-  if (!resp.ok) throw new Error(`接口返回 ${resp.status}`);
-  return resp.json();
+async function vn(t) {
+  const e = await fetch(t, { headers: aa });
+  if (!e.ok) throw new Error(`接口返回 ${e.status}`);
+  return e.json();
 }
-async function fetchProfitFilter(code, viaProxy) {
-  const key = `profit:${"d"}:${code}`;
-  const cached = cacheGet$1(key);
-  if (cached) return cached;
+async function ca(t, e) {
+  const n = `profit:d:${t}`, r = Jn(n);
+  if (r) return r;
   try {
-    const body = await fetchJson$1(zyzbUrl(code, viaProxy));
-    return cacheSet$1(key, parseProfitFromZyzb(body));
-  } catch (err) {
+    const s = await vn(Vi(t, e));
+    return Zn(n, na(s));
+  } catch (s) {
     return {
       annualProfit: null,
       quarterlyProfit: null,
       annual: null,
       quarterly: null,
-      detail: err instanceof Error ? err.message : "盈利数据加载失败",
-      error: err instanceof Error ? err.message : "盈利数据加载失败"
+      detail: s instanceof Error ? s.message : "盈利数据加载失败",
+      error: s instanceof Error ? s.message : "盈利数据加载失败"
     };
   }
 }
-async function fetchBankHoldingFilter(code, viaProxy) {
-  var _a2, _b;
-  const key = `banks:${"d"}:${code}`;
-  const cached = cacheGet$1(key);
-  if (cached) return cached;
+async function la(t, e) {
+  var s, o;
+  const n = `banks:d:${t}`, r = Jn(n);
+  if (r) return r;
   try {
-    const ajax = await fetchJson$1(holdersAjaxUrl(code, viaProxy));
-    const dateList = (ajax.sdltgd_date ?? []).map((d) => ymd$1(d.END_DATE)).filter(Boolean);
-    const fallbackLatest = ymd$1((_b = (_a2 = ajax.sdltgd) == null ? void 0 : _a2[0]) == null ? void 0 : _b.END_DATE);
-    const candidates = dateList.length ? dateList : fallbackLatest ? [fallbackLatest] : [];
-    const selected = selectRecentHolderDates(candidates);
-    const rowsByDate = {};
-    for (const d of selected) {
-      if (fallbackLatest === d && Array.isArray(ajax.sdltgd) && ajax.sdltgd.length) {
-        rowsByDate[d] = ajax.sdltgd;
+    const i = await vn(Xi(t, e)), a = (i.sdltgd_date ?? []).map((d) => It(d.END_DATE)).filter(Boolean), c = It((o = (s = i.sdltgd) == null ? void 0 : s[0]) == null ? void 0 : o.END_DATE), l = a.length ? a : c ? [c] : [], h = oa(l), w = {};
+    for (const d of h) {
+      if (c === d && Array.isArray(i.sdltgd) && i.sdltgd.length) {
+        w[d] = i.sdltgd;
         continue;
       }
-      const page = await fetchJson$1(sdltgdUrl(code, d, viaProxy));
-      rowsByDate[d] = page.sdltgd ?? [];
+      const m = await vn(Yi(t, d, e));
+      w[d] = m.sdltgd ?? [];
     }
-    return cacheSet$1(key, parseBankHoldingFromReports(selected, rowsByDate));
-  } catch (err) {
+    return Zn(n, sa(h, w));
+  } catch (i) {
     return {
       banksAdded: [],
       bankAddedCount: 0,
       changes: [],
       reportDatesChecked: [],
-      detail: err instanceof Error ? err.message : "股东数据加载失败",
-      error: err instanceof Error ? err.message : "股东数据加载失败"
+      detail: i instanceof Error ? i.message : "股东数据加载失败",
+      error: i instanceof Error ? i.message : "股东数据加载失败"
     };
   }
 }
-async function fetchPickFilters(code, viaProxy) {
-  const trimmed = code.trim();
-  if (!/^\d{6}$/.test(trimmed)) {
+async function ua(t, e) {
+  const n = t.trim();
+  if (!/^\d{6}$/.test(n))
     return {
-      code: trimmed,
+      code: n,
       annualProfit: null,
       quarterlyProfit: null,
       banksAdded: [],
       bankAddedCount: 0,
-      pickable: false,
+      pickable: !1,
       profit: {
         annualProfit: null,
         quarterlyProfit: null,
@@ -386,248 +316,195 @@ async function fetchPickFilters(code, viaProxy) {
       detail: "股票代码无效",
       error: "股票代码无效"
     };
-  }
-  const key = `pick:${"d"}:${trimmed}`;
-  const cached = cacheGet$1(key);
-  if (cached) return cached;
-  const [profit, banks] = await Promise.all([
-    fetchProfitFilter(trimmed, viaProxy),
-    fetchBankHoldingFilter(trimmed, viaProxy)
-  ]);
-  const gate = evaluatePickable(profit, banks);
-  const errors = [profit.error, banks.error].filter(Boolean);
-  const result = {
-    code: trimmed,
-    annualProfit: profit.annualProfit,
-    quarterlyProfit: profit.quarterlyProfit,
-    banksAdded: banks.banksAdded,
-    bankAddedCount: banks.bankAddedCount,
-    pickable: gate.pickable,
-    profit,
-    banks,
-    detail: `${gate.detail}｜${profit.detail}｜${banks.detail}`,
-    error: errors.length ? errors.join("；") : void 0
+  const r = `pick:d:${n}`, s = Jn(r);
+  if (s) return s;
+  const [o, i] = await Promise.all([
+    ca(n, e),
+    la(n, e)
+  ]), a = ia(o, i), c = [o.error, i.error].filter(Boolean), l = {
+    code: n,
+    annualProfit: o.annualProfit,
+    quarterlyProfit: o.quarterlyProfit,
+    banksAdded: i.banksAdded,
+    bankAddedCount: i.bankAddedCount,
+    pickable: a.pickable,
+    profit: o,
+    banks: i,
+    detail: `${a.detail}｜${o.detail}｜${i.detail}`,
+    error: c.length ? c.join("；") : void 0
   };
-  return cacheSet$1(key, result);
+  return Zn(r, l);
 }
-function fetchPickFiltersDirect(code) {
-  return fetchPickFilters(code, false);
+function da(t) {
+  return ua(t, !1);
 }
-const BIG_MONEY_WINDOW_DAYS = 60;
-const cache = /* @__PURE__ */ new Map();
-const CACHE_TTL_MS = 10 * 60 * 1e3;
-function cacheGet(key) {
-  const hit = cache.get(key);
-  if (!hit) return void 0;
-  if (Date.now() - hit.at > CACHE_TTL_MS) {
-    cache.delete(key);
-    return void 0;
+const dt = 60, On = /* @__PURE__ */ new Map(), fa = 10 * 60 * 1e3;
+function ma(t) {
+  const e = On.get(t);
+  if (e) {
+    if (Date.now() - e.at > fa) {
+      On.delete(t);
+      return;
+    }
+    return e.value;
   }
-  return hit.value;
 }
-function cacheSet(key, value) {
-  cache.set(key, { at: Date.now(), value });
-  return value;
+function ha(t, e) {
+  return On.set(t, { at: Date.now(), value: e }), e;
 }
-function datacenterQuery(reportName, filter, pageSize) {
+function vs(t, e, n) {
   return [
     "sortColumns=TRADE_DATE",
     "sortTypes=-1",
-    `pageSize=${pageSize}`,
+    `pageSize=${n}`,
     "pageNumber=1",
-    `reportName=${reportName}`,
+    `reportName=${t}`,
     "columns=ALL",
-    `filter=${encodeURIComponent(filter)}`
+    `filter=${encodeURIComponent(e)}`
   ].join("&");
 }
-function lhbUrl(code, viaProxy) {
-  const q = datacenterQuery("RPT_DAILYBILLBOARD_DETAILSNEW", `(SECURITY_CODE="${code}")`, 8);
-  return `https://datacenter-web.eastmoney.com/api/data/v1/get?${q}`;
+function pa(t, e) {
+  return `https://datacenter-web.eastmoney.com/api/data/v1/get?${vs("RPT_DAILYBILLBOARD_DETAILSNEW", `(SECURITY_CODE="${t}")`, 8)}`;
 }
-function blockTradeUrl(code, viaProxy) {
-  const q = datacenterQuery("RPT_DATA_BLOCKTRADE", `(SECURITY_CODE="${code}")`, 8);
-  return `https://datacenter-web.eastmoney.com/api/data/v1/get?${q}`;
+function ga(t, e) {
+  return `https://datacenter-web.eastmoney.com/api/data/v1/get?${vs("RPT_DATA_BLOCKTRADE", `(SECURITY_CODE="${t}")`, 8)}`;
 }
-function sinaDaima(code) {
-  if (code.startsWith("6") || code.startsWith("9")) return `sh${code}`;
-  if (code.startsWith("4") || code.startsWith("8")) return `bj${code}`;
-  return `sz${code}`;
+function wa(t) {
+  return t.startsWith("6") || t.startsWith("9") ? `sh${t}` : t.startsWith("4") || t.startsWith("8") ? `bj${t}` : `sz${t}`;
 }
-function fundFlowUrl(code, viaProxy) {
-  const q = `page=1&num=30&sort=opendate&asc=0&daima=${encodeURIComponent(sinaDaima(code))}`;
-  return `https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb?${q}`;
+function ya(t, e) {
+  return `https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb?${`page=1&num=30&sort=opendate&asc=0&daima=${encodeURIComponent(wa(t))}`}`;
 }
-function ymd(raw) {
-  if (raw === null || raw === void 0) return "";
-  const m = String(raw).match(/(\d{4}-\d{2}-\d{2})/);
-  return m ? m[1] : "";
+function Os(t) {
+  if (t == null) return "";
+  const e = String(t).match(/(\d{4}-\d{2}-\d{2})/);
+  return e ? e[1] : "";
 }
-function num(raw) {
-  if (raw === null || raw === void 0 || raw === "") return null;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : null;
+function ee(t) {
+  if (t == null || t === "") return null;
+  const e = Number(t);
+  return Number.isFinite(e) ? e : null;
 }
-function daysAgo(date) {
-  const t = Date.parse(`${date}T00:00:00+08:00`);
-  if (!Number.isFinite(t)) return Number.POSITIVE_INFINITY;
-  const today = /* @__PURE__ */ new Date();
-  const t0 = Date.parse(
-    `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}T00:00:00+08:00`
+function Ur(t) {
+  const e = Date.parse(`${t}T00:00:00+08:00`);
+  if (!Number.isFinite(e)) return Number.POSITIVE_INFINITY;
+  const n = /* @__PURE__ */ new Date(), r = Date.parse(
+    `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}T00:00:00+08:00`
   );
-  return Math.round((t0 - t) / 864e5);
+  return Math.round((r - e) / 864e5);
 }
-function fmtAmt(n) {
-  if (n === null || n === void 0 || !Number.isFinite(n)) return "—";
-  const sign = n < 0 ? "-" : "";
-  const abs = Math.abs(n);
-  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
-  if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(abs >= 1e7 ? 0 : 1)}万`;
-  return `${sign}${abs.toFixed(0)}`;
+function ft(t) {
+  if (t == null || !Number.isFinite(t)) return "—";
+  const e = t < 0 ? "-" : "", n = Math.abs(t);
+  return n >= 1e8 ? `${e}${(n / 1e8).toFixed(2)}亿` : n >= 1e4 ? `${e}${(n / 1e4).toFixed(n >= 1e7 ? 0 : 1)}万` : `${e}${n.toFixed(0)}`;
 }
-function parseLhbRows(body) {
-  var _a2;
-  const payload = body;
-  const rows = Array.isArray((_a2 = payload == null ? void 0 : payload.result) == null ? void 0 : _a2.data) ? payload.result.data : [];
-  return rows.map((r) => ({
-    tradeDate: ymd(r.TRADE_DATE),
-    changeRate: num(r.CHANGE_RATE),
-    netAmt: num(r.BILLBOARD_NET_AMT),
-    buyAmt: num(r.BILLBOARD_BUY_AMT),
-    sellAmt: num(r.BILLBOARD_SELL_AMT),
-    explain: String(r.EXPLAIN ?? "").trim(),
-    reason: String(r.EXPLANATION ?? "").trim(),
-    d1Chg: num(r.D1_CLOSE_ADJCHRATE),
-    d5Chg: num(r.D5_CLOSE_ADJCHRATE)
-  })).filter((r) => r.tradeDate);
+function ba(t) {
+  var r;
+  const e = t;
+  return (Array.isArray((r = e == null ? void 0 : e.result) == null ? void 0 : r.data) ? e.result.data : []).map((s) => ({
+    tradeDate: Os(s.TRADE_DATE),
+    changeRate: ee(s.CHANGE_RATE),
+    netAmt: ee(s.BILLBOARD_NET_AMT),
+    buyAmt: ee(s.BILLBOARD_BUY_AMT),
+    sellAmt: ee(s.BILLBOARD_SELL_AMT),
+    explain: String(s.EXPLAIN ?? "").trim(),
+    reason: String(s.EXPLANATION ?? "").trim(),
+    d1Chg: ee(s.D1_CLOSE_ADJCHRATE),
+    d5Chg: ee(s.D5_CLOSE_ADJCHRATE)
+  })).filter((s) => s.tradeDate);
 }
-function parseBlockTradeRows(body) {
-  var _a2;
-  const payload = body;
-  const rows = Array.isArray((_a2 = payload == null ? void 0 : payload.result) == null ? void 0 : _a2.data) ? payload.result.data : [];
-  return rows.map((r) => ({
-    tradeDate: ymd(r.TRADE_DATE),
-    dealPrice: num(r.DEAL_PRICE),
-    premiumRatio: num(r.PREMIUM_RATIO),
-    dealVolume: num(r.DEAL_VOLUME),
-    dealAmt: num(r.DEAL_AMT),
-    buyerName: String(r.BUYER_NAME ?? "").trim(),
-    sellerName: String(r.SELLER_NAME ?? "").trim()
-  })).filter((r) => r.tradeDate);
+function Sa(t) {
+  var r;
+  const e = t;
+  return (Array.isArray((r = e == null ? void 0 : e.result) == null ? void 0 : r.data) ? e.result.data : []).map((s) => ({
+    tradeDate: Os(s.TRADE_DATE),
+    dealPrice: ee(s.DEAL_PRICE),
+    premiumRatio: ee(s.PREMIUM_RATIO),
+    dealVolume: ee(s.DEAL_VOLUME),
+    dealAmt: ee(s.DEAL_AMT),
+    buyerName: String(s.BUYER_NAME ?? "").trim(),
+    sellerName: String(s.SELLER_NAME ?? "").trim()
+  })).filter((s) => s.tradeDate);
 }
-function parseFundFlowHistory(body) {
-  const rows = Array.isArray(body) ? body : [];
-  const out = [];
-  for (const r of rows) {
-    const date = String(r.opendate ?? "").slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
-    const huge = num(r.r0_net);
-    const big = num(r.r1_net);
-    if (huge === null || big === null) continue;
-    const ratio = num(r.changeratio);
-    out.push({
-      date,
-      mainIn: huge + big,
-      bigIn: big,
-      hugeIn: huge,
-      close: num(r.trade),
-      changeRate: ratio !== null ? ratio * 100 : null
+function _a(t) {
+  const e = Array.isArray(t) ? t : [], n = [];
+  for (const r of e) {
+    const s = String(r.opendate ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) continue;
+    const o = ee(r.r0_net), i = ee(r.r1_net);
+    if (o === null || i === null) continue;
+    const a = ee(r.changeratio);
+    n.push({
+      date: s,
+      mainIn: o + i,
+      bigIn: i,
+      hugeIn: o,
+      close: ee(r.trade),
+      changeRate: a !== null ? a * 100 : null
     });
   }
-  return out.reverse();
+  return n.reverse();
 }
-function sumMainIn(flows, lastN) {
-  if (flows.length === 0) return null;
-  return flows.slice(-lastN).reduce((sum, f) => sum + f.mainIn, 0);
+function Hr(t, e) {
+  return t.length === 0 ? null : t.slice(-e).reduce((n, r) => n + r.mainIn, 0);
 }
-function evaluateBigMoney(code, lhb, trades, flows) {
-  const lhbRecent = lhb.filter((r) => daysAgo(r.tradeDate) <= BIG_MONEY_WINDOW_DAYS);
-  const lhbNet60d = lhbRecent.reduce((sum, r) => sum + (r.netAmt ?? 0), 0);
-  const tradesRecent = trades.filter((r) => daysAgo(r.tradeDate) <= BIG_MONEY_WINDOW_DAYS);
-  const blockAmt60d = tradesRecent.reduce((sum, r) => sum + (r.dealAmt ?? 0), 0);
-  const blockPremiumAmt60d = tradesRecent.filter((r) => (r.premiumRatio ?? -1) >= 0).reduce((sum, r) => sum + (r.dealAmt ?? 0), 0);
-  const mainIn5d = sumMainIn(flows, 5);
-  const mainIn20d = sumMainIn(flows, 20);
-  const lhbHit = lhbNet60d > 0;
-  const blockHit = blockPremiumAmt60d > 0;
-  const flowHit = (mainIn20d ?? 0) > 0;
-  const bigBuySignal = lhbHit || blockHit || flowHit;
-  const bits = [];
-  if (lhbRecent.length) {
-    bits.push(`近${BIG_MONEY_WINDOW_DAYS}天龙虎榜上榜${lhbRecent.length}次、净买${fmtAmt(lhbNet60d)}`);
-  } else {
-    bits.push(`近${BIG_MONEY_WINDOW_DAYS}天无龙虎榜记录${lhb.length ? `（最近一次 ${lhb[0].tradeDate}）` : ""}`);
-  }
-  if (tradesRecent.length) {
-    bits.push(
-      `大宗交易${tradesRecent.length}笔共${fmtAmt(blockAmt60d)}${blockPremiumAmt60d > 0 ? `（平价/溢价${fmtAmt(blockPremiumAmt60d)}）` : "（全部折价）"}`
-    );
-  } else {
-    bits.push(`近${BIG_MONEY_WINDOW_DAYS}天无大宗交易${trades.length ? `（最近一次 ${trades[0].tradeDate}）` : ""}`);
-  }
-  bits.push(`近5日主力净流入${fmtAmt(mainIn5d)}、近20日${fmtAmt(mainIn20d)}（新浪口径）`);
-  const why = [lhbHit ? "龙虎榜净买" : "", blockHit ? "大宗溢价成交" : "", flowHit ? "近20日主力净流入" : ""].filter(Boolean);
+function jr(t, e, n, r) {
+  const s = e.filter((y) => Ur(y.tradeDate) <= dt), o = s.reduce((y, E) => y + (E.netAmt ?? 0), 0), i = n.filter((y) => Ur(y.tradeDate) <= dt), a = i.reduce((y, E) => y + (E.dealAmt ?? 0), 0), c = i.filter((y) => (y.premiumRatio ?? -1) >= 0).reduce((y, E) => y + (E.dealAmt ?? 0), 0), l = Hr(r, 5), h = Hr(r, 20), w = o > 0, d = c > 0, m = (h ?? 0) > 0, p = w || d || m, g = [];
+  s.length ? g.push(`近${dt}天龙虎榜上榜${s.length}次、净买${ft(o)}`) : g.push(`近${dt}天无龙虎榜记录${e.length ? `（最近一次 ${e[0].tradeDate}）` : ""}`), i.length ? g.push(
+    `大宗交易${i.length}笔共${ft(a)}${c > 0 ? `（平价/溢价${ft(c)}）` : "（全部折价）"}`
+  ) : g.push(`近${dt}天无大宗交易${n.length ? `（最近一次 ${n[0].tradeDate}）` : ""}`), g.push(`近5日主力净流入${ft(l)}、近20日${ft(h)}（新浪口径）`);
+  const f = [w ? "龙虎榜净买" : "", d ? "大宗溢价成交" : "", m ? "近20日主力净流入" : ""].filter(Boolean);
   return {
-    code,
-    lhb,
-    blockTrades: trades,
-    flows,
-    lhbNet60d,
-    blockAmt60d,
-    blockPremiumAmt60d,
-    mainIn5d,
-    mainIn20d,
-    bigBuySignal,
-    summary: bigBuySignal ? `有大客户大手笔买入迹象：${why.join("、")}` : "近期未见大手笔买入信号（三大来源均无净买入）"
+    code: t,
+    lhb: e,
+    blockTrades: n,
+    flows: r,
+    lhbNet60d: o,
+    blockAmt60d: a,
+    blockPremiumAmt60d: c,
+    mainIn5d: l,
+    mainIn20d: h,
+    bigBuySignal: p,
+    summary: p ? `有大客户大手笔买入迹象：${f.join("、")}` : "近期未见大手笔买入信号（三大来源均无净买入）"
   };
 }
-const FETCH_HEADERS = {
+const Ea = {
   "User-Agent": "Mozilla/5.0",
   Referer: "https://data.eastmoney.com/"
-};
-const SINA_FETCH_HEADERS = {
+}, Pa = {
   "User-Agent": "Mozilla/5.0",
   Referer: "https://finance.sina.com.cn/"
 };
-async function fetchJson(url, headers = FETCH_HEADERS) {
-  const resp = await fetch(url, { headers });
-  if (!resp.ok) throw new Error(`接口返回 ${resp.status}`);
-  return resp.json();
+async function pn(t, e = Ea) {
+  const n = await fetch(t, { headers: e });
+  if (!n.ok) throw new Error(`接口返回 ${n.status}`);
+  return n.json();
 }
-async function fetchBigMoney(code, viaProxy) {
-  const trimmed = code.trim();
-  if (!/^\d{6}$/.test(trimmed)) {
+async function Ta(t, e) {
+  const n = t.trim();
+  if (!/^\d{6}$/.test(n))
     return {
-      ...evaluateBigMoney(trimmed, [], [], []),
+      ...jr(n, [], [], []),
       summary: "股票代码无效",
       error: "股票代码无效"
     };
+  const r = `bigmoney:d:${n}`, s = ma(r);
+  if (s) return s;
+  const [o, i, a] = await Promise.all([
+    pn(pa(n)).catch(() => null),
+    pn(ga(n)).catch(() => null),
+    pn(ya(n), Pa).catch(() => null)
+  ]), c = o ? ba(o) : [], l = i ? Sa(i) : [], h = a ? _a(a) : [], w = jr(n, c, l, h);
+  if (!o || !i || !a) {
+    const d = [];
+    o || d.push("龙虎榜"), i || d.push("大宗交易"), a || d.push("资金流"), w.error = `${d.join("、")}数据加载失败`;
   }
-  const key = `bigmoney:${"d"}:${trimmed}`;
-  const cached = cacheGet(key);
-  if (cached) return cached;
-  const [lhbBody, tradeBody, flowBody] = await Promise.all([
-    fetchJson(lhbUrl(trimmed)).catch(() => null),
-    fetchJson(blockTradeUrl(trimmed)).catch(() => null),
-    fetchJson(fundFlowUrl(trimmed), SINA_FETCH_HEADERS).catch(() => null)
-  ]);
-  const lhb = lhbBody ? parseLhbRows(lhbBody) : [];
-  const trades = tradeBody ? parseBlockTradeRows(tradeBody) : [];
-  const flows = flowBody ? parseFundFlowHistory(flowBody) : [];
-  const result = evaluateBigMoney(trimmed, lhb, trades, flows);
-  if (!lhbBody || !tradeBody || !flowBody) {
-    const failed = [];
-    if (!lhbBody) failed.push("龙虎榜");
-    if (!tradeBody) failed.push("大宗交易");
-    if (!flowBody) failed.push("资金流");
-    result.error = `${failed.join("、")}数据加载失败`;
-  }
-  return cacheSet(key, result);
+  return ha(r, w);
 }
-function fetchBigMoneyDirect(code) {
-  return fetchBigMoney(code);
+function Ca(t) {
+  return Ta(t);
 }
-const ROOT_TAB_IDS = [
-  "chat",
+const $s = [
   "chatLite",
   "workflowHall",
   "aiWorkflow",
@@ -652,7 +529,6 @@ const ROOT_TAB_IDS = [
   "partVersionTree",
   "knowledgeGraph",
   "aiMemory",
-  "codeChatMemory",
   "todoTask",
   "dailySchedule",
   "planCards",
@@ -663,11 +539,14 @@ const ROOT_TAB_IDS = [
   "tStartupLog",
   "gitLog",
   "diary",
+  "dailyNotes",
   "ttsAudio",
   "yesterdayReview",
   "arxivReader",
   "ehentai",
   "hinaStory",
+  "kagurataisen",
+  "github",
   "imageVector",
   "orders",
   "partInventory",
@@ -691,9 +570,7 @@ const ROOT_TAB_IDS = [
   "kaoyanMechanical",
   "musicRoom",
   "aiMonitor"
-];
-const ROOT_TAB_LABELS = {
-  chat: "AI 对话",
+], Ia = {
   chatLite: "AI 聊天",
   workflowHall: "流程大厅",
   aiWorkflow: "AI 工作流程",
@@ -716,9 +593,8 @@ const ROOT_TAB_LABELS = {
   vectorLabels: "向量标注库",
   dimensionChange: "尺寸变更规则",
   partVersionTree: "零件版本树",
-  knowledgeGraph: "设计笔记图谱",
+  knowledgeGraph: "设计笔记",
   aiMemory: "AI 记忆库",
-  codeChatMemory: "代码对话记忆",
   todoTask: "待做任务",
   dailySchedule: "日程表",
   planCards: "订阅套餐",
@@ -729,11 +605,14 @@ const ROOT_TAB_LABELS = {
   tStartupLog: "启动日志",
   gitLog: "Git 记录",
   diary: "日记",
+  dailyNotes: "一般笔记",
   ttsAudio: "语音试听",
   yesterdayReview: "昨日复盘",
   arxivReader: "arXiv 阅读",
   ehentai: "E-Hentai",
   hinaStory: "日奈剧情演绎",
+  kagurataisen: "神楽大戦",
+  github: "GitHub",
   imageVector: "图片向量库",
   orders: "订单管理",
   partInventory: "零件库存",
@@ -757,13 +636,15 @@ const ROOT_TAB_LABELS = {
   kaoyanMechanical: "考研机械设计基础",
   musicRoom: "B站听歌",
   aiMonitor: "AI 监控室"
-};
-function groupAllTabs(group) {
-  var _a2;
-  if (!((_a2 = group.sections) == null ? void 0 : _a2.length)) return group.tabs;
-  return [...group.tabs, ...group.sections.flatMap((s) => s.tabs)];
+}, xa = /* @__PURE__ */ new Set(["kagurataisen"]);
+function Aa(t) {
+  return xa.has(t);
 }
-const ROOT_NAV_ITEMS = [
+function Da(t) {
+  var e;
+  return (e = t.sections) != null && e.length ? [...t.tabs, ...t.sections.flatMap((n) => n.tabs)] : t.tabs;
+}
+const Na = [
   {
     kind: "group",
     id: "all",
@@ -773,7 +654,6 @@ const ROOT_NAV_ITEMS = [
       {
         label: "常用",
         tabs: [
-          "chat",
           "chatLite",
           "sketch",
           "todoTask",
@@ -818,6 +698,10 @@ const ROOT_NAV_ITEMS = [
       { label: "行情", tabs: ["stock"] },
       { label: "语音", tabs: ["ttsAudio"] },
       {
+        label: "笔记",
+        tabs: ["knowledgeGraph", "dailyNotes", "todoTask"]
+      },
+      {
         label: "知识库",
         tabs: [
           "diary",
@@ -825,13 +709,13 @@ const ROOT_NAV_ITEMS = [
           "arxivReader",
           "ehentai",
           "hinaStory",
+          "kagurataisen",
+          "github",
           "topologyRegistry",
           "partFaceAnnotation",
           "vectorLabels",
           "dimensionChange",
-          "knowledgeGraph",
           "aiMemory",
-          "codeChatMemory",
           "imageVector",
           "kaoyanMath",
           "kaoyanEnglish",
@@ -855,27 +739,22 @@ const ROOT_NAV_ITEMS = [
     ]
   }
 ];
-function collectNavTabIds() {
-  const seen = /* @__PURE__ */ new Set();
-  for (const item of ROOT_NAV_ITEMS) {
-    if (item.kind === "tab") {
-      seen.add(item.id);
-    } else {
-      for (const id of groupAllTabs(item)) seen.add(id);
-    }
-  }
-  return seen;
+function ka() {
+  const t = /* @__PURE__ */ new Set();
+  for (const e of Na)
+    if (e.kind === "tab")
+      t.add(e.id);
+    else
+      for (const n of Da(e)) t.add(n);
+  return t;
 }
-const NAV_TAB_IDS = collectNavTabIds();
-for (const id of ROOT_TAB_IDS) {
-  if (!NAV_TAB_IDS.has(id)) {
-    console.warn(`[rootTabs] 页面「${id}」未放入 ROOT_NAV_ITEMS，顶部导航会找不到它`);
-  }
+const La = ka();
+for (const t of $s)
+  La.has(t) || console.warn(`[rootTabs] 页面「${t}」未放入 ROOT_NAV_ITEMS，顶部导航会找不到它`);
+function Rt(t) {
+  return $s.includes(t);
 }
-function isRootTab(value) {
-  return ROOT_TAB_IDS.includes(value);
-}
-const SHELL_COMMAND_ROWS = [
+const Ra = [
   {
     id: "sw-plugin-hot-reload",
     label: "SW插件: 编译并热重载",
@@ -981,33 +860,21 @@ const SHELL_COMMAND_ROWS = [
     kind: "oneshot",
     launchConfig: "渲染: 方管插槽可视化"
   }
-];
-const BOM_WORKFLOW_DEFAULT_DB = "E:\\my_data\\bom_workflow.db";
-const PRODUCTION_STATUS_DEFAULT = "未提交";
-const SHEET_METAL_PRODUCTION_STATUSES = [
+], pe = "E:\\my_data\\bom_workflow.db", Ms = "未提交", va = [
   "未提交",
   "已下料折弯",
   "已喷漆入库"
-];
-const PURCHASED_PRODUCTION_STATUSES = ["未提交", "已提交", "已入库"];
-const PIPE_PRODUCTION_STATUSES = [
+], Gr = ["未提交", "已提交", "已入库"], Oa = [
   "未提交",
   "已提交",
   "已焊接",
   "已喷漆入库"
 ];
-function shouldAppendProductionStatusLog(previousStatus, nextStatus, options) {
-  const prev = (previousStatus ?? "").trim();
-  const next = (nextStatus ?? "").trim();
-  if (!next || prev === next) {
-    return false;
-  }
-  if (!prev && next === PRODUCTION_STATUS_DEFAULT) {
-    return false;
-  }
-  return true;
+function Ws(t, e, n) {
+  const r = (t ?? "").trim(), s = (e ?? "").trim();
+  return !(!s || r === s || !r && s === Ms);
 }
-const PRODUCTION_CATEGORY_ORDER = [
+const qr = [
   "钣金",
   "方管",
   "机加",
@@ -1018,487 +885,334 @@ const PRODUCTION_CATEGORY_ORDER = [
   "组合件",
   "其他"
 ];
-function productionCategoryRank(categoryGroup) {
-  const c = (categoryGroup ?? "").trim();
-  const idx = PRODUCTION_CATEGORY_ORDER.findIndex(
-    (x) => x.toLowerCase() === c.toLowerCase()
+function zt(t) {
+  const e = (t ?? "").trim(), n = qr.findIndex(
+    (r) => r.toLowerCase() === e.toLowerCase()
   );
-  return idx >= 0 ? idx : PRODUCTION_CATEGORY_ORDER.length;
+  return n >= 0 ? n : qr.length;
 }
-function compareSpecDimension(a, b) {
-  var _a2, _b;
-  const da = (a ?? "").trim();
-  const db = (b ?? "").trim();
-  if (!da && !db) return 0;
-  if (!da) return 1;
-  if (!db) return -1;
-  const numsA = ((_a2 = da.match(/-?\d+(?:\.\d+)?/g)) == null ? void 0 : _a2.map(Number)) ?? [];
-  const numsB = ((_b = db.match(/-?\d+(?:\.\d+)?/g)) == null ? void 0 : _b.map(Number)) ?? [];
-  const n = Math.max(numsA.length, numsB.length);
-  for (let i = 0; i < n; i++) {
-    const xa = numsA[i];
-    const xb = numsB[i];
-    if (xa === void 0 && xb === void 0) break;
-    if (xa === void 0) return -1;
-    if (xb === void 0) return 1;
-    if (xa !== xb) return xa - xb;
+function Kr(t, e) {
+  var a, c;
+  const n = (t ?? "").trim(), r = (e ?? "").trim();
+  if (!n && !r) return 0;
+  if (!n) return 1;
+  if (!r) return -1;
+  const s = ((a = n.match(/-?\d+(?:\.\d+)?/g)) == null ? void 0 : a.map(Number)) ?? [], o = ((c = r.match(/-?\d+(?:\.\d+)?/g)) == null ? void 0 : c.map(Number)) ?? [], i = Math.max(s.length, o.length);
+  for (let l = 0; l < i; l++) {
+    const h = s[l], w = o[l];
+    if (h === void 0 && w === void 0) break;
+    if (h === void 0) return -1;
+    if (w === void 0) return 1;
+    if (h !== w) return h - w;
   }
-  return da.localeCompare(db, "zh-CN", { numeric: true, sensitivity: "base" });
+  return n.localeCompare(r, "zh-CN", { numeric: !0, sensitivity: "base" });
 }
-function productionStatusOptions(categoryGroup) {
-  const c = (categoryGroup ?? "").trim();
-  if (c === "钣金") return SHEET_METAL_PRODUCTION_STATUSES;
-  if (c === "方管") return PIPE_PRODUCTION_STATUSES;
-  if (c === "外购") return PURCHASED_PRODUCTION_STATUSES;
-  return PURCHASED_PRODUCTION_STATUSES;
+function Fs(t) {
+  const e = (t ?? "").trim();
+  return e === "钣金" ? va : e === "方管" ? Oa : Gr;
 }
-function defaultProductionStatus(_categoryGroup) {
-  return PRODUCTION_STATUS_DEFAULT;
+function vt(t) {
+  return Ms;
 }
-function finalProductionStatus(categoryGroup) {
-  const c = (categoryGroup ?? "").trim();
-  if (c === "钣金" || c === "方管") return "已喷漆入库";
-  if (c === "外购") return "已入库";
-  return "已入库";
+function er(t) {
+  const e = (t ?? "").trim();
+  return e === "钣金" || e === "方管" ? "已喷漆入库" : "已入库";
 }
-function coerceProductionStatus(categoryGroup, raw) {
-  const text = (raw ?? "").trim();
-  const options = productionStatusOptions(categoryGroup);
-  if (text && options.includes(text)) {
-    return text;
-  }
-  return defaultProductionStatus();
+function ve(t, e) {
+  const n = (e ?? "").trim(), r = Fs(t);
+  return n && r.includes(n) ? n : vt();
 }
-function productionStatusRank(categoryGroup, status) {
-  const options = productionStatusOptions(categoryGroup);
-  const idx = options.indexOf(coerceProductionStatus(categoryGroup, status));
-  return idx >= 0 ? idx : options.length;
+function zr(t, e) {
+  const n = Fs(t), r = n.indexOf(ve(t, e));
+  return r >= 0 ? r : n.length;
 }
-function isProductionComplete(categoryGroup, status) {
-  return coerceProductionStatus(categoryGroup, status) === finalProductionStatus(categoryGroup);
+function $a(t, e) {
+  return ve(t, e) === er(t);
 }
-function migrateLegacyIsProduced(categoryGroup, isProduced) {
-  return isProduced ? finalProductionStatus(categoryGroup) : defaultProductionStatus();
+function Bs(t, e) {
+  return e ? er(t) : vt();
 }
-function sortBomWorkflowItems(items) {
-  return [...items].sort((a, b) => {
-    const cat = productionCategoryRank(a.categoryGroup) - productionCategoryRank(b.categoryGroup);
-    if (cat !== 0) return cat;
-    const status = productionStatusRank(a.categoryGroup, a.productionStatus) - productionStatusRank(b.categoryGroup, b.productionStatus);
-    if (status !== 0) return status;
-    return a.partName.localeCompare(b.partName, "zh-CN");
+function Us(t) {
+  return [...t].sort((e, n) => {
+    const r = zt(e.categoryGroup) - zt(n.categoryGroup);
+    if (r !== 0) return r;
+    const s = zr(e.categoryGroup, e.productionStatus) - zr(n.categoryGroup, n.productionStatus);
+    return s !== 0 ? s : e.partName.localeCompare(n.partName, "zh-CN");
   });
 }
-function mapExcelCategoryToGroup(raw, exportType) {
-  const t = (raw ?? "").trim();
-  if (t) {
-    if (t.includes("钣金")) return "钣金";
-    if (t.includes("管件") || t.includes("方管")) return "方管";
-    if (t.includes("机加")) return "机加";
-    if (t.includes("外购")) return "外购";
-    if (t.includes("组合") || t.includes("装配")) return "装配体";
-    return t;
-  }
-  const et = (exportType ?? "").trim();
-  if (et === "喷漆" || et === "装配体层级表") return "喷漆";
-  if (et.includes("钣金")) return "钣金";
-  if (et.includes("管件") || et.includes("方管")) return "方管";
-  if (et.includes("机加")) return "机加";
-  return "其他";
+function Vr(t, e) {
+  const n = (t ?? "").trim();
+  if (n)
+    return n.includes("钣金") ? "钣金" : n.includes("管件") || n.includes("方管") ? "方管" : n.includes("机加") ? "机加" : n.includes("外购") ? "外购" : n.includes("组合") || n.includes("装配") ? "装配体" : n;
+  const r = (e ?? "").trim();
+  return r === "喷漆" || r === "装配体层级表" ? "喷漆" : r.includes("钣金") ? "钣金" : r.includes("管件") || r.includes("方管") ? "方管" : r.includes("机加") ? "机加" : "其他";
 }
-function normalizeHeader(cell) {
-  return (cell ?? "").trim().replace(/\s+/g, "");
+function yt(t) {
+  return (t ?? "").trim().replace(/\s+/g, "");
 }
-function isPartNameHeader(cell) {
-  const h = normalizeHeader(cell);
-  return h === "零件号" || h === "零件名称" || h === "零件名";
+function Hs(t) {
+  const e = yt(t);
+  return e === "零件号" || e === "零件名称" || e === "零件名";
 }
-function isMachineNameHeader(cell) {
-  const h = normalizeHeader(cell);
-  return h === "整机名称" || h === "整机名" || h === "机型名称";
+function js(t) {
+  const e = yt(t);
+  return e === "整机名称" || e === "整机名" || e === "机型名称";
 }
-function findHeaderRowIndex(matrix) {
-  for (let i = 0; i < Math.min(matrix.length, 8); i++) {
-    const row = matrix[i] ?? [];
-    if (row.some((cell) => isPartNameHeader(cell) || isMachineNameHeader(cell))) {
-      return i;
-    }
-  }
+function Ma(t) {
+  for (let e = 0; e < Math.min(t.length, 8); e++)
+    if ((t[e] ?? []).some((r) => Hs(r) || js(r)))
+      return e;
   return 0;
 }
-function columnIndex(headers, candidates) {
-  for (let i = 0; i < headers.length; i++) {
-    const h = normalizeHeader(headers[i] ?? "");
-    for (const c of candidates) {
-      if (h === normalizeHeader(c) || h.includes(normalizeHeader(c))) {
-        return i;
-      }
-    }
+function ae(t, e) {
+  for (let n = 0; n < t.length; n++) {
+    const r = yt(t[n] ?? "");
+    for (const s of e)
+      if (r === yt(s) || r.includes(yt(s)))
+        return n;
   }
   return -1;
 }
-function parseQuantity(text) {
-  const n = Math.floor(Number(String(text ?? "").trim()));
-  return Number.isFinite(n) && n > 0 ? n : 1;
+function gn(t) {
+  const e = Math.floor(Number(String(t ?? "").trim()));
+  return Number.isFinite(e) && e > 0 ? e : 1;
 }
-function cellAt(row, index) {
-  if (index < 0) return "";
-  return String(row[index] ?? "").trim();
+function Z(t, e) {
+  return e < 0 ? "" : String(t[e] ?? "").trim();
 }
-function parseBomExcelMatrix(matrix, exportType) {
-  if (matrix.length === 0) {
+function Wa(t, e) {
+  if (t.length === 0)
     return { assemblyDisplayName: "", headerRowIndex: -1, rows: [], kind: "empty" };
-  }
-  const headerRowIndex = findHeaderRowIndex(matrix);
-  const headers = matrix[headerRowIndex] ?? [];
-  const partCol = columnIndex(headers, ["零件号", "零件名称", "零件名"]);
-  const machineCol = columnIndex(headers, ["整机名称", "整机名", "机型名称"]);
-  if (partCol < 0 && machineCol >= 0) {
-    const qtyCol2 = columnIndex(headers, ["套数", "数量", "总数"]);
-    const dimCol2 = columnIndex(headers, ["尺寸", "规格尺寸", "展开尺寸"]);
-    const catCol2 = columnIndex(headers, ["类别", "类型", "生产类型"]);
-    const paintStatusCol2 = columnIndex(headers, ["喷漆/非喷漆", "喷漆状态"]);
-    const paintColorCol2 = columnIndex(headers, ["喷漆颜色", "颜色"]);
-    let assemblyDisplayName2 = "";
-    if (headerRowIndex > 0) {
-      const titleRow = matrix[headerRowIndex - 1] ?? [];
-      assemblyDisplayName2 = cellAt(titleRow, 0) || titleRow.find((c) => c.trim()) || "";
+  const n = Ma(t), r = t[n] ?? [], s = ae(r, ["零件号", "零件名称", "零件名"]), o = ae(r, ["整机名称", "整机名", "机型名称"]);
+  if (s < 0 && o >= 0) {
+    const m = ae(r, ["套数", "数量", "总数"]), p = ae(r, ["尺寸", "规格尺寸", "展开尺寸"]), g = ae(r, ["类别", "类型", "生产类型"]), f = ae(r, ["喷漆/非喷漆", "喷漆状态"]), y = ae(r, ["喷漆颜色", "颜色"]);
+    let E = "";
+    if (n > 0) {
+      const x = t[n - 1] ?? [];
+      E = Z(x, 0) || x.find((b) => b.trim()) || "";
     }
-    const rows2 = [];
-    for (let r = headerRowIndex + 1; r < matrix.length; r++) {
-      const row = matrix[r] ?? [];
-      if (row.every((c) => !String(c ?? "").trim())) continue;
-      const machineName = cellAt(row, machineCol);
-      if (!machineName || isMachineNameHeader(machineName)) continue;
-      rows2.push({
-        partName: machineName,
-        quantity: qtyCol2 >= 0 ? parseQuantity(cellAt(row, qtyCol2)) : 1,
-        dimension: dimCol2 >= 0 ? cellAt(row, dimCol2) : "",
-        categoryGroup: catCol2 >= 0 ? mapExcelCategoryToGroup(cellAt(row, catCol2), exportType) || "目录" : "目录",
-        paintStatus: paintStatusCol2 >= 0 ? cellAt(row, paintStatusCol2) : "",
-        paintColor: paintColorCol2 >= 0 ? cellAt(row, paintColorCol2) : ""
+    const C = [];
+    for (let x = n + 1; x < t.length; x++) {
+      const b = t[x] ?? [];
+      if (b.every((A) => !String(A ?? "").trim())) continue;
+      const T = Z(b, o);
+      !T || js(T) || C.push({
+        partName: T,
+        quantity: m >= 0 ? gn(Z(b, m)) : 1,
+        dimension: p >= 0 ? Z(b, p) : "",
+        categoryGroup: g >= 0 && Vr(Z(b, g), e) || "目录",
+        paintStatus: f >= 0 ? Z(b, f) : "",
+        paintColor: y >= 0 ? Z(b, y) : ""
       });
     }
-    return { assemblyDisplayName: assemblyDisplayName2, headerRowIndex, rows: rows2, kind: "目录" };
+    return { assemblyDisplayName: E, headerRowIndex: n, rows: C, kind: "目录" };
   }
-  if (partCol < 0) {
+  if (s < 0)
     return { assemblyDisplayName: "", headerRowIndex: -1, rows: [], kind: "empty" };
+  const i = ae(r, ["数量", "总数"]), a = ae(r, ["尺寸", "规格尺寸", "展开尺寸"]), c = ae(r, ["类别", "生产类型"]), l = ae(r, ["喷漆/非喷漆", "喷漆状态"]), h = ae(r, ["喷漆颜色", "颜色"]);
+  let w = "";
+  if (n > 0) {
+    const m = t[n - 1] ?? [];
+    w = Z(m, 0) || m.find((p) => p.trim()) || "";
   }
-  const qtyCol = columnIndex(headers, ["数量", "总数"]);
-  const dimCol = columnIndex(headers, ["尺寸", "规格尺寸", "展开尺寸"]);
-  const catCol = columnIndex(headers, ["类别", "生产类型"]);
-  const paintStatusCol = columnIndex(headers, ["喷漆/非喷漆", "喷漆状态"]);
-  const paintColorCol = columnIndex(headers, ["喷漆颜色", "颜色"]);
-  let assemblyDisplayName = "";
-  if (headerRowIndex > 0) {
-    const titleRow = matrix[headerRowIndex - 1] ?? [];
-    assemblyDisplayName = cellAt(titleRow, 0) || titleRow.find((c) => c.trim()) || "";
-  }
-  const rows = [];
-  for (let r = headerRowIndex + 1; r < matrix.length; r++) {
-    const row = matrix[r] ?? [];
-    if (row.every((c) => !String(c ?? "").trim())) {
+  const d = [];
+  for (let m = n + 1; m < t.length; m++) {
+    const p = t[m] ?? [];
+    if (p.every((f) => !String(f ?? "").trim()))
       continue;
-    }
-    const partName = cellAt(row, partCol);
-    if (!partName || isPartNameHeader(partName)) {
-      continue;
-    }
-    rows.push({
-      partName,
-      quantity: qtyCol >= 0 ? parseQuantity(cellAt(row, qtyCol)) : parseQuantity(cellAt(row, 2)),
-      dimension: dimCol >= 0 ? cellAt(row, dimCol) : "",
-      categoryGroup: mapExcelCategoryToGroup(
-        catCol >= 0 ? cellAt(row, catCol) : "",
-        exportType
+    const g = Z(p, s);
+    !g || Hs(g) || d.push({
+      partName: g,
+      quantity: i >= 0 ? gn(Z(p, i)) : gn(Z(p, 2)),
+      dimension: a >= 0 ? Z(p, a) : "",
+      categoryGroup: Vr(
+        c >= 0 ? Z(p, c) : "",
+        e
       ),
-      paintStatus: paintStatusCol >= 0 ? cellAt(row, paintStatusCol) : "",
-      paintColor: paintColorCol >= 0 ? cellAt(row, paintColorCol) : ""
+      paintStatus: l >= 0 ? Z(p, l) : "",
+      paintColor: h >= 0 ? Z(p, h) : ""
     });
   }
-  return { assemblyDisplayName, headerRowIndex, rows, kind: "parts" };
+  return { assemblyDisplayName: w, headerRowIndex: n, rows: d, kind: "parts" };
 }
-function parsedRowsToWorkflowItems(exportId, parsed, existingStatuses) {
-  return parsed.map((row, index) => {
-    const section = String(row.sectionName ?? "").trim();
-    const key = `${section}\0${row.partName.trim().toLowerCase()}\0${row.categoryGroup.trim().toLowerCase()}`;
-    const legacyKey = `${row.partName.trim().toLowerCase()}\0${row.categoryGroup.trim().toLowerCase()}`;
-    const preserved = existingStatuses.get(key) ?? existingStatuses.get(legacyKey);
+function Fa(t, e, n) {
+  return e.map((r, s) => {
+    const o = String(r.sectionName ?? "").trim(), i = `${o}\0${r.partName.trim().toLowerCase()}\0${r.categoryGroup.trim().toLowerCase()}`, a = `${r.partName.trim().toLowerCase()}\0${r.categoryGroup.trim().toLowerCase()}`, c = n.get(i) ?? n.get(a);
     return {
       id: 0,
-      exportId,
-      rowIndex: index,
-      partName: row.partName,
-      quantity: row.quantity,
-      dimension: row.dimension,
-      categoryGroup: row.categoryGroup,
-      paintStatus: row.paintStatus,
-      paintColor: row.paintColor,
-      productionStatus: preserved ?? defaultProductionStatus(row.categoryGroup),
-      sectionName: section || void 0,
+      exportId: t,
+      rowIndex: s,
+      partName: r.partName,
+      quantity: r.quantity,
+      dimension: r.dimension,
+      categoryGroup: r.categoryGroup,
+      paintStatus: r.paintStatus,
+      paintColor: r.paintColor,
+      productionStatus: c ?? vt(r.categoryGroup),
+      sectionName: o || void 0,
       statusHistory: []
     };
   });
 }
-const ORDER_SCOPE_PATH_MARKERS = ["订单", "散件", "打包机"];
-function isOrderScopeAnchorSegment(segment) {
-  const seg = String(segment ?? "");
-  return ORDER_SCOPE_PATH_MARKERS.some((marker) => seg === marker || seg.includes(marker));
+const Gs = ["订单", "散件", "打包机"];
+function Ba(t) {
+  const e = String(t ?? "");
+  return Gs.some((n) => e === n || e.includes(n));
 }
-function isOrderScopedAbsolutePath(fullPath) {
-  const p = String(fullPath ?? "").trim();
-  if (!p) return false;
-  return ORDER_SCOPE_PATH_MARKERS.some((marker) => p.includes(marker));
+function xt(t) {
+  const e = String(t ?? "").trim();
+  return e ? Gs.some((n) => e.includes(n)) : !1;
 }
-function resolveOrderFolderFromAbsolutePath(fullPath) {
-  const raw = String(fullPath ?? "").trim();
-  if (!isOrderScopedAbsolutePath(raw)) return null;
-  const sep = raw.includes("\\") ? "\\" : "/";
-  const parts = raw.replace(/[/\\]+$/, "").split(/[/\\]/).filter(Boolean);
-  if (!parts.length) return null;
-  for (let i = 0; i < parts.length; i++) {
-    if (!isOrderScopeAnchorSegment(parts[i])) continue;
-    if (i + 1 < parts.length) {
-      return parts.slice(0, i + 2).join(sep);
-    }
-    return parts.slice(0, i + 1).join(sep);
-  }
+function At(t) {
+  const e = String(t ?? "").trim();
+  if (!xt(e)) return null;
+  const n = e.includes("\\") ? "\\" : "/", r = e.replace(/[/\\]+$/, "").split(/[/\\]/).filter(Boolean);
+  if (!r.length) return null;
+  for (let s = 0; s < r.length; s++)
+    if (Ba(r[s]))
+      return s + 1 < r.length ? r.slice(0, s + 2).join(n) : r.slice(0, s + 1).join(n);
   return null;
 }
-function resolveOrderFolderForPartPaths(filePath, assemblyPath) {
-  return resolveOrderFolderFromAbsolutePath(filePath) ?? (assemblyPath ? resolveOrderFolderFromAbsolutePath(assemblyPath) : null);
+function Ua(t, e) {
+  return At(t) ?? (e ? At(e) : null);
 }
-function isOrderScopedPartPaths(filePath, assemblyPath) {
-  return isOrderScopedAbsolutePath(filePath) || isOrderScopedAbsolutePath(assemblyPath ?? "");
+function Ha(t, e) {
+  return xt(t) || xt(e ?? "");
 }
-const PLUGIN_APPDATA_SUBDIR = "SolidWorksAddinStudy";
-const PART_DRAWING_STATUS_LATEST_FILENAME = "part_drawing_status_latest.json";
-function buildPartDrawingStatusLatestJsonFullPath(appDataDir) {
-  const trimmed = (appDataDir ?? "").trim().replace(/[/\\]+$/, "");
-  if (!trimmed) {
-    return `${PLUGIN_APPDATA_SUBDIR}\\${PART_DRAWING_STATUS_LATEST_FILENAME}`;
-  }
-  return `${trimmed}\\${PLUGIN_APPDATA_SUBDIR}\\${PART_DRAWING_STATUS_LATEST_FILENAME}`;
+const Yr = "SolidWorksAddinStudy", $n = "part_drawing_status_latest.json";
+function ja(t) {
+  const e = (t ?? "").trim().replace(/[/\\]+$/, "");
+  return e ? `${e}\\${Yr}\\${$n}` : `${Yr}\\${$n}`;
 }
-const T0 = performance.timeOrigin;
-function startupSeconds() {
-  return (Date.now() - T0) / 1e3;
+const Ga = performance.timeOrigin;
+function qa() {
+  return (Date.now() - Ga) / 1e3;
 }
-function startupTimingLogFile() {
-  return path.join(app.getPath("userData"), "startup-timing.log");
+function qs() {
+  return u.join(N.getPath("userData"), "startup-timing.log");
 }
-function markStartup(step, detail = "") {
-  const t = startupSeconds();
-  console.log(`[startup-timing] main:${step} +${t.toFixed(2)}s${detail ? ` ${detail}` : ""}`);
+function Xe(t, e = "") {
+  const n = qa();
+  console.log(`[startup-timing] main:${t} +${n.toFixed(2)}s${e ? ` ${e}` : ""}`);
   try {
-    const file = startupTimingLogFile();
-    mkdirSync(path.dirname(file), { recursive: true });
-    appendFileSync(file, `${(/* @__PURE__ */ new Date()).toISOString()} main:${step} +${t.toFixed(2)}s${detail ? ` ${detail}` : ""}
+    const r = qs();
+    rn(u.dirname(r), { recursive: !0 }), nt(r, `${(/* @__PURE__ */ new Date()).toISOString()} main:${t} +${n.toFixed(2)}s${e ? ` ${e}` : ""}
 `);
   } catch {
   }
 }
-function appendRendererTiming(message) {
+function Ka(t) {
   try {
-    appendFileSync(startupTimingLogFile(), `${(/* @__PURE__ */ new Date()).toISOString()} ${message.trim()}
+    nt(qs(), `${(/* @__PURE__ */ new Date()).toISOString()} ${t.trim()}
 `);
   } catch {
   }
 }
-const __dirname$1 = path.dirname(fileURLToPath(import.meta.url));
-const require$1 = createRequire(import.meta.url);
-const ExcelJSWorkbook = require$1("exceljs").Workbook;
-const execFileAsync = promisify(execFile);
-process.env.APP_ROOT = path.join(__dirname$1, "..");
-const SW_DATA_DIR = ((_a = process.env.SW_DATA_DIR) == null ? void 0 : _a.trim()) || "E:\\my_data";
-const PART_DRAWING_DIMENSION_DEFAULT_DB = path.join(SW_DATA_DIR, "part_drawing_dimensions.db");
-const PAINTED_PARTS_VECTOR_DEFAULT_DB = path.join(SW_DATA_DIR, "painted_parts_vector.db");
-const ASSEMBLY_REFRESH_RECORD_DEFAULT_DB = path.join(SW_DATA_DIR, "assembly_refresh_records.db");
-const TODO_TASKS_DEFAULT_DB = path.join(SW_DATA_DIR, "todo_tasks.db");
-const EXTRA_PART_ITEMS_DEFAULT_DB = path.join(SW_DATA_DIR, "extra_part_items.db");
-const TOPOLOGY_LABELS_DEFAULT_DB = path.join(SW_DATA_DIR, "topology_labels.db");
-const CAD_GEOMETRY_PATTERNS_DEFAULT_DB = path.join(SW_DATA_DIR, "cad_geometry_patterns.db");
-const SHEET_METAL_CARBON_DENSITY_KG_PER_MM3 = 7.85 / 1e6;
-const SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3 = 7.93 / 1e6;
-function formatSheetMetalMassKgDisplay(options) {
-  const quantity = Math.max(1, Math.floor(options.quantity || 1));
-  const thicknessMm = options.thicknessMm ?? 0;
-  const surfaceArea = options.surfaceArea ?? 0;
-  if (quantity <= 0 || thicknessMm <= 0 || surfaceArea <= 0) {
+const V = u.dirname(ks(import.meta.url)), Ks = Wi(import.meta.url), Ot = Ks("exceljs").Workbook, $ = Mi(Oi);
+process.env.APP_ROOT = u.join(V, "..");
+var Cs;
+const Ke = ((Cs = process.env.SW_DATA_DIR) == null ? void 0 : Cs.trim()) || "E:\\my_data", ut = u.join(Ke, "part_drawing_dimensions.db"), za = u.join(Ke, "painted_parts_vector.db"), zs = u.join(Ke, "assembly_refresh_records.db"), tr = u.join(Ke, "todo_tasks.db"), Vs = u.join(Ke, "extra_part_items.db"), Va = u.join(Ke, "topology_labels.db"), Mn = u.join(Ke, "cad_geometry_patterns.db"), Ya = 7.85 / 1e6, Xa = 7.93 / 1e6;
+function Ys(t) {
+  const e = Math.max(1, Math.floor(t.quantity || 1)), n = t.thicknessMm ?? 0, r = t.surfaceArea ?? 0;
+  if (e <= 0 || n <= 0 || r <= 0)
     return "";
-  }
-  const density = options.isStainless ? SHEET_METAL_STAINLESS_DENSITY_KG_PER_MM3 : SHEET_METAL_CARBON_DENSITY_KG_PER_MM3;
-  const totalKg = quantity * thicknessMm * surfaceArea * density;
-  return totalKg > 0 ? totalKg.toFixed(2) : "";
+  const s = t.isStainless ? Xa : Ya, o = e * n * r * s;
+  return o > 0 ? o.toFixed(2) : "";
 }
-function formatPartDrawingPaintDisplay(row) {
-  const color = String(row.paintColor ?? "").trim();
-  if (color) {
-    return color;
-  }
-  return row.isPainted ? "喷漆" : "";
+function Xr(t) {
+  const e = String(t.paintColor ?? "").trim();
+  return e || (t.isPainted ? "喷漆" : "");
 }
-function extractDocumentNameFromPath(filePath) {
-  const base = path.basename(filePath.trim());
-  const dot = base.lastIndexOf(".");
-  return dot > 0 ? base.slice(0, dot) : base;
+function Ja(t) {
+  const e = u.basename(t.trim()), n = e.lastIndexOf(".");
+  return n > 0 ? e.slice(0, n) : e;
 }
-async function loadPaintedDocumentNameSet() {
-  const dbPath = PAINTED_PARTS_VECTOR_DEFAULT_DB;
-  if (!existsSync(dbPath)) {
+async function Xs() {
+  const t = za;
+  if (!I(t))
     return /* @__PURE__ */ new Set();
-  }
   try {
-    const SQL = await loadSqlJs();
-    const fileBuffer = readFileSync(dbPath);
-    const db = new SQL.Database(fileBuffer);
+    const e = await ue(), n = Lt(t), r = new e.Database(n);
     try {
-      const result = db.exec("SELECT document_name FROM painted_parts");
-      const names = /* @__PURE__ */ new Set();
-      if (result.length > 0) {
-        for (const row of result[0].values) {
-          const name = String(row[0] ?? "").trim();
-          if (name) {
-            names.add(name.toLowerCase());
-          }
+      const s = r.exec("SELECT document_name FROM painted_parts"), o = /* @__PURE__ */ new Set();
+      if (s.length > 0)
+        for (const i of s[0].values) {
+          const a = String(i[0] ?? "").trim();
+          a && o.add(a.toLowerCase());
         }
-      }
-      return names;
+      return o;
     } finally {
-      db.close();
+      r.close();
     }
   } catch {
     return /* @__PURE__ */ new Set();
   }
 }
-function enrichPartDrawingRowsWithPaintVectorStore(rows, paintedNames) {
-  if (paintedNames.size === 0) {
-    return;
-  }
-  for (const row of rows) {
-    if (row.isPainted) {
-      continue;
+function Js(t, e) {
+  if (e.size !== 0)
+    for (const n of t) {
+      if (n.isPainted)
+        continue;
+      const r = (n.partPath || n.partName || "").trim();
+      if (!r)
+        continue;
+      const s = Ja(r).toLowerCase();
+      s && e.has(s) && (n.isPainted = !0);
     }
-    const lookup = (row.partPath || row.partName || "").trim();
-    if (!lookup) {
-      continue;
-    }
-    const docName = extractDocumentNameFromPath(lookup).toLowerCase();
-    if (docName && paintedNames.has(docName)) {
-      row.isPainted = true;
-    }
-  }
 }
-let sqlJsInitPromise = null;
-async function loadSqlJsModule() {
-  const initSqlJs = require$1("sql.js");
-  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
-  const wasmPath = path.join(root, "node_modules", "sql.js", "dist", "sql-wasm.wasm");
-  return initSqlJs({ locateFile: () => wasmPath });
+let wn = null;
+async function Za() {
+  const t = Ks("sql.js"), e = process.env.APP_ROOT ?? u.join(V, ".."), n = u.join(e, "node_modules", "sql.js", "dist", "sql-wasm.wasm");
+  return t({ locateFile: () => n });
 }
-async function loadSqlJs() {
-  if (!sqlJsInitPromise) {
-    sqlJsInitPromise = loadSqlJsModule();
-  }
-  return sqlJsInitPromise;
+async function ue() {
+  return wn || (wn = Za()), wn;
 }
-function partDrawingDbColumnExists(db, columnName) {
-  var _a2, _b;
-  const safeName = columnName.replace(/'/g, "''");
-  const result = db.exec(
-    `SELECT COUNT(*) FROM pragma_table_info('part_drawing_dimensions') WHERE name='${safeName}'`
-  );
-  const count = (_b = (_a2 = result[0]) == null ? void 0 : _a2.values[0]) == null ? void 0 : _b[0];
-  return Number(count) > 0;
+function M(t, e) {
+  var o, i;
+  const n = e.replace(/'/g, "''"), s = (i = (o = t.exec(
+    `SELECT COUNT(*) FROM pragma_table_info('part_drawing_dimensions') WHERE name='${n}'`
+  )[0]) == null ? void 0 : o.values[0]) == null ? void 0 : i[0];
+  return Number(s) > 0;
 }
-function partDrawingDbIndexExists(db, indexName) {
-  var _a2, _b;
-  const safeName = indexName.replace(/'/g, "''");
-  const result = db.exec(
-    `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='${safeName}'`
-  );
-  const count = (_b = (_a2 = result[0]) == null ? void 0 : _a2.values[0]) == null ? void 0 : _b[0];
-  return Number(count) > 0;
+function Qa(t, e) {
+  var o, i;
+  const n = e.replace(/'/g, "''"), s = (i = (o = t.exec(
+    `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='${n}'`
+  )[0]) == null ? void 0 : o.values[0]) == null ? void 0 : i[0];
+  return Number(s) > 0;
 }
-function dedupePartDrawingDimensionsByFilePath(db) {
-  var _a2, _b, _c, _d;
-  const before = db.exec("SELECT COUNT(*) FROM part_drawing_dimensions");
-  const countBefore = Number(((_b = (_a2 = before[0]) == null ? void 0 : _a2.values[0]) == null ? void 0 : _b[0]) ?? 0);
-  db.run(`
+function ec(t) {
+  var o, i, a, c;
+  const e = t.exec("SELECT COUNT(*) FROM part_drawing_dimensions"), n = Number(((i = (o = e[0]) == null ? void 0 : o.values[0]) == null ? void 0 : i[0]) ?? 0);
+  t.run(`
     DELETE FROM part_drawing_dimensions
     WHERE id NOT IN (
       SELECT MAX(id) FROM part_drawing_dimensions GROUP BY file_path
     )`);
-  const after = db.exec("SELECT COUNT(*) FROM part_drawing_dimensions");
-  const countAfter = Number(((_d = (_c = after[0]) == null ? void 0 : _c.values[0]) == null ? void 0 : _d[0]) ?? 0);
-  return countAfter < countBefore;
+  const r = t.exec("SELECT COUNT(*) FROM part_drawing_dimensions");
+  return Number(((c = (a = r[0]) == null ? void 0 : a.values[0]) == null ? void 0 : c[0]) ?? 0) < n;
 }
-function ensurePartDrawingDimensionSchema(db) {
-  let modified = false;
-  if (!partDrawingDbColumnExists(db, "assembly_path")) {
-    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN assembly_path TEXT");
-    modified = true;
-  }
-  if (!partDrawingDbColumnExists(db, "thickness_mm")) {
-    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN thickness_mm REAL");
-    modified = true;
-  }
-  if (!partDrawingDbColumnExists(db, "is_stainless")) {
-    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_stainless INTEGER NOT NULL DEFAULT 0");
-    modified = true;
-  }
-  if (!partDrawingDbColumnExists(db, "material_display")) {
-    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN material_display TEXT");
-    modified = true;
-  }
-  if (!partDrawingDbColumnExists(db, "is_cut")) {
-    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_cut INTEGER NOT NULL DEFAULT 0");
-    modified = true;
-  }
-  if (!partDrawingDbColumnExists(db, "part_path")) {
-    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN part_path TEXT");
-    modified = true;
-  }
-  if (!partDrawingDbColumnExists(db, "paint_color")) {
-    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN paint_color TEXT");
-    modified = true;
-  }
-  if (!partDrawingDbColumnExists(db, "is_painted")) {
-    db.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_painted INTEGER NOT NULL DEFAULT 0");
-    modified = true;
-  }
-  if (partDrawingDbColumnExists(db, "part_path")) {
-    db.run(`
+function tc(t) {
+  let e = !1;
+  return M(t, "assembly_path") || (t.run("ALTER TABLE part_drawing_dimensions ADD COLUMN assembly_path TEXT"), e = !0), M(t, "thickness_mm") || (t.run("ALTER TABLE part_drawing_dimensions ADD COLUMN thickness_mm REAL"), e = !0), M(t, "is_stainless") || (t.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_stainless INTEGER NOT NULL DEFAULT 0"), e = !0), M(t, "material_display") || (t.run("ALTER TABLE part_drawing_dimensions ADD COLUMN material_display TEXT"), e = !0), M(t, "is_cut") || (t.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_cut INTEGER NOT NULL DEFAULT 0"), e = !0), M(t, "part_path") || (t.run("ALTER TABLE part_drawing_dimensions ADD COLUMN part_path TEXT"), e = !0), M(t, "paint_color") || (t.run("ALTER TABLE part_drawing_dimensions ADD COLUMN paint_color TEXT"), e = !0), M(t, "is_painted") || (t.run("ALTER TABLE part_drawing_dimensions ADD COLUMN is_painted INTEGER NOT NULL DEFAULT 0"), e = !0), M(t, "part_path") && (t.run(`
       UPDATE part_drawing_dimensions
       SET part_path = file_path
       WHERE (part_path IS NULL OR part_path = '')
-        AND lower(file_path) LIKE '%.sldprt'`);
-    modified = true;
-  }
-  const removed = dedupePartDrawingDimensionsByFilePath(db);
-  if (removed) {
-    modified = true;
-  }
-  if (!partDrawingDbIndexExists(db, "idx_pdd_file_path_unique")) {
-    db.run(
-      "CREATE UNIQUE INDEX IF NOT EXISTS idx_pdd_file_path_unique ON part_drawing_dimensions(file_path)"
-    );
-    modified = true;
-  }
-  return modified;
+        AND lower(file_path) LIKE '%.sldprt'`), e = !0), ec(t) && (e = !0), Qa(t, "idx_pdd_file_path_unique") || (t.run(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_pdd_file_path_unique ON part_drawing_dimensions(file_path)"
+  ), e = !0), e;
 }
-async function openPartDrawingDimensionDb(dbPath) {
-  const SQL = await loadSqlJs();
-  const buffer = await fs.readFile(dbPath);
-  const db = new SQL.Database(buffer);
-  if (ensurePartDrawingDimensionSchema(db)) {
-    const exported = db.export();
-    await fs.writeFile(dbPath, Buffer.from(exported));
+async function $t(t) {
+  const e = await ue(), n = await _.readFile(t), r = new e.Database(n);
+  if (tc(r)) {
+    const s = r.export();
+    await _.writeFile(t, Buffer.from(s));
   }
-  return db;
+  return r;
 }
-function buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols, hasMaterialDisplayCol, hasIsCutCol, hasPartPathCol = false, hasPaintCols = false) {
-  const cols = [
+function Zs(t, e, n, r, s = !1, o = !1) {
+  const i = [
     "id",
     "part_name",
     "file_path",
@@ -1511,142 +1225,76 @@ function buildPartDrawingRecentSelectCols(hasAssemblyPath, hasThicknessCols, has
     "created_at",
     "quantity"
   ];
-  if (hasPartPathCol) {
-    cols.push("part_path");
-  }
-  if (hasThicknessCols) {
-    cols.push("thickness_mm", "is_stainless");
-  }
-  if (hasMaterialDisplayCol) {
-    cols.push("material_display");
-  }
-  if (hasAssemblyPath) {
-    cols.push("assembly_path");
-  }
-  if (hasIsCutCol) {
-    cols.push("is_cut");
-  }
-  if (hasPaintCols) {
-    cols.push("paint_color", "is_painted");
-  }
-  cols.push(
+  return s && i.push("part_path"), e && i.push("thickness_mm", "is_stainless"), n && i.push("material_display"), t && i.push("assembly_path"), r && i.push("is_cut"), o && i.push("paint_color", "is_painted"), i.push(
     "(CASE WHEN thumbnail_png IS NOT NULL AND length(thumbnail_png) > 0 THEN 1 ELSE 0 END) AS has_thumbnail"
-  );
-  return cols.join(", ");
+  ), i.join(", ");
 }
-function buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat, hasPartPathCol = false, hasPaintCols = false) {
-  const clauses = [
-    `part_name LIKE '${pat}' COLLATE NOCASE`,
-    `file_path LIKE '${pat}' COLLATE NOCASE`,
-    `category LIKE '${pat}' COLLATE NOCASE`,
-    `spec_dimension LIKE '${pat}' COLLATE NOCASE`,
-    `unfolded_dimension LIKE '${pat}' COLLATE NOCASE`,
-    `source LIKE '${pat}' COLLATE NOCASE`,
-    `material_display LIKE '${pat}' COLLATE NOCASE`
+function Qs(t, e, n = !1, r = !1) {
+  const s = [
+    `part_name LIKE '${e}' COLLATE NOCASE`,
+    `file_path LIKE '${e}' COLLATE NOCASE`,
+    `category LIKE '${e}' COLLATE NOCASE`,
+    `spec_dimension LIKE '${e}' COLLATE NOCASE`,
+    `unfolded_dimension LIKE '${e}' COLLATE NOCASE`,
+    `source LIKE '${e}' COLLATE NOCASE`,
+    `material_display LIKE '${e}' COLLATE NOCASE`
   ];
-  if (hasPartPathCol) {
-    clauses.push(`part_path LIKE '${pat}' COLLATE NOCASE`);
-  }
-  if (hasAssemblyPath) {
-    clauses.push(`assembly_path LIKE '${pat}' COLLATE NOCASE`);
-  }
-  if (hasPaintCols) {
-    clauses.push(`paint_color LIKE '${pat}' COLLATE NOCASE`);
-  }
-  return `WHERE ${clauses.join(" OR ")}`;
+  return n && s.push(`part_path LIKE '${e}' COLLATE NOCASE`), t && s.push(`assembly_path LIKE '${e}' COLLATE NOCASE`), r && s.push(`paint_color LIKE '${e}' COLLATE NOCASE`), `WHERE ${s.join(" OR ")}`;
 }
-const RENDERER_DIST = path.join(process.env.APP_ROOT, "dist");
-const VITE_DEV_SERVER_URL = process.env["VITE_DEV_SERVER_URL"];
-const TRAY_FALLBACK_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-let mainWindow = null;
-let tray = null;
-let isQuitting = false;
-function resolveTrayIcon() {
-  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
-  const icoCandidates = [
-    path.join(root, "public", "favicon.ico"),
-    path.join(root, "dist", "favicon.ico")
+const nc = u.join(process.env.APP_ROOT, "dist"), Ge = process.env.VITE_DEV_SERVER_URL, rc = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+let Q = null, Te = null, be = !1;
+function sc() {
+  const t = process.env.APP_ROOT ?? u.join(V, ".."), e = [
+    u.join(t, "public", "favicon.ico"),
+    u.join(t, "dist", "favicon.ico")
+  ], n = process.platform === "win32" ? [] : [
+    u.join(t, "public", "favicon.svg"),
+    u.join(t, "dist", "favicon.svg")
   ];
-  const svgCandidates = process.platform === "win32" ? [] : [
-    path.join(root, "public", "favicon.svg"),
-    path.join(root, "dist", "favicon.svg")
-  ];
-  for (const p of [...icoCandidates, ...svgCandidates]) {
-    if (!existsSync(p)) {
-      continue;
-    }
-    try {
-      let img = nativeImage.createFromPath(p);
-      if (img.isEmpty()) {
-        continue;
-      }
-      if (process.platform === "win32") {
-        const { width, height } = img.getSize();
-        if (width > 32 || height > 32) {
-          img = img.resize({ width: 16, height: 16 });
+  for (const r of [...e, ...n])
+    if (I(r))
+      try {
+        let s = Ln.createFromPath(r);
+        if (s.isEmpty())
+          continue;
+        if (process.platform === "win32") {
+          const { width: o, height: i } = s.getSize();
+          (o > 32 || i > 32) && (s = s.resize({ width: 16, height: 16 }));
         }
+        return s;
+      } catch {
       }
-      return img;
-    } catch {
-    }
-  }
-  return nativeImage.createFromBuffer(Buffer.from(TRAY_FALLBACK_PNG_BASE64, "base64"));
+  return Ln.createFromBuffer(Buffer.from(rc, "base64"));
 }
-function resolveWindowIconPath() {
-  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
-  const candidates = [
-    path.join(root, "public", "favicon.ico"),
-    path.join(root, "dist", "favicon.ico")
+function ze() {
+  const t = process.env.APP_ROOT ?? u.join(V, ".."), e = [
+    u.join(t, "public", "favicon.ico"),
+    u.join(t, "dist", "favicon.ico")
   ];
-  for (const p of candidates) {
-    if (existsSync(p)) {
-      return p;
-    }
-  }
-  return void 0;
+  for (const n of e)
+    if (I(n))
+      return n;
 }
-function showMainWindow() {
-  const win = mainWindow;
-  if (!win || win.isDestroyed()) {
+function oc() {
+  const t = Q;
+  !t || t.isDestroyed() || (t.show(), t.setSkipTaskbar(!0), t.isMinimized() && t.restore(), t.focus(), t.webContents.focus());
+}
+function ic() {
+  const t = Q;
+  !t || t.isDestroyed() || (t.hide(), t.setSkipTaskbar(!0));
+}
+function ac() {
+  if (Te)
     return;
-  }
-  win.show();
-  win.setSkipTaskbar(true);
-  if (win.isMinimized()) {
-    win.restore();
-  }
-  win.focus();
-  win.webContents.focus();
+  const t = sc();
+  Te = new Ri(t), Te.setToolTip(N.name || "应用"), Te.on("click", () => {
+    oc();
+  }), so();
 }
-function hideToTray() {
-  const win = mainWindow;
-  if (!win || win.isDestroyed()) {
-    return;
-  }
-  win.hide();
-  win.setSkipTaskbar(true);
+function cc() {
+  Te && (Te.destroy(), Te = null);
 }
-function setupTray() {
-  if (tray) {
-    return;
-  }
-  const icon = resolveTrayIcon();
-  tray = new Tray(icon);
-  tray.setToolTip(app.name || "应用");
-  tray.on("click", () => {
-    showMainWindow();
-  });
-  rebuildTrayMenu();
-}
-function destroyTray() {
-  if (tray) {
-    tray.destroy();
-    tray = null;
-  }
-}
-const DESKTOP_BAR_HEIGHT = 40;
-const DESKTOP_SHELL_PREF = "desktop-shell.json";
-const WIN_TASKBAR_CSHARP = `
+const rt = 40, lc = "desktop-shell.json", eo = `
 using System;
 using System.Runtime.InteropServices;
 public static class WinTaskbarCtrl {
@@ -1745,137 +1393,116 @@ public static class WinTaskbarCtrl {
   }
 }
 `;
-let desktopBar = null;
-let pageMenu = null;
-let volumeWin = null;
-let touchpadWin = null;
-let touchpadCursorWin = null;
-let touchpadCursorTimer = null;
-let touchpadRevealTimer = null;
-let touchpadHelper = null;
-let touchpadHelperReady = false;
-const touchpadHelperQueue = [];
-let nativeTaskbarHidden = false;
-let taskbarQuitRestoreInFlight = false;
-let taskbarQuitRestoreDone = false;
-let savedWorkArea = null;
-let lastAppliedWorkAreaKey = "";
-let taskbarHelper = null;
-let taskbarHelperBuf = "";
-const taskbarQueue = [];
-let taskbarRehideTimer = null;
-let desktopBarKeepVisibleTimer = null;
-let desktopShellMetricsHooked = false;
-function desktopShellPrefPath() {
-  return path.join(app.getPath("userData"), DESKTOP_SHELL_PREF);
+let k = null, q = null, X = null, B = null, le = null, bt = null, St = null, Pe = null, _t = !1;
+const Ne = [];
+let oe = !1, Jr = !1, Zr = !1, ce = null, Vt = "", ne = null, We = "";
+const He = [];
+let Et = null, Pt = null, Qr = !1;
+function to() {
+  return u.join(N.getPath("userData"), lc);
 }
-const DESKTOP_SHELL_USER_QUIT_FLAG = path.join(os.tmpdir(), "work-project-flow-desktop-quit");
-function markDesktopShellUserQuit() {
+const Wn = u.join(Kt.tmpdir(), "work-project-flow-desktop-quit");
+function uc() {
   try {
-    writeFileSync(DESKTOP_SHELL_USER_QUIT_FLAG, String(Date.now()), "utf8");
-  } catch (err) {
-    console.warn("[desktop-shell] 写入退出标记失败", err);
+    he(Wn, String(Date.now()), "utf8");
+  } catch (t) {
+    console.warn("[desktop-shell] 写入退出标记失败", t);
   }
 }
-function clearDesktopShellUserQuit() {
+function dc() {
   try {
-    if (existsSync(DESKTOP_SHELL_USER_QUIT_FLAG)) unlinkSync(DESKTOP_SHELL_USER_QUIT_FLAG);
-  } catch (err) {
-    console.warn("[desktop-shell] 清除退出标记失败", err);
+    I(Wn) && Ds(Wn);
+  } catch (t) {
+    console.warn("[desktop-shell] 清除退出标记失败", t);
   }
 }
-function nativeTaskbarHiddenMarkPath() {
-  return path.join(app.getPath("userData"), "native-taskbar-hidden.txt");
+function nr() {
+  return u.join(N.getPath("userData"), "native-taskbar-hidden.txt");
 }
-function markNativeTaskbarHiddenOnDisk() {
+function fc() {
   try {
-    writeFileSync(nativeTaskbarHiddenMarkPath(), "1", "utf8");
-  } catch (err) {
-    console.warn("[desktop-shell] 记下任务栏已隐藏失败", err);
+    he(nr(), "1", "utf8");
+  } catch (t) {
+    console.warn("[desktop-shell] 记下任务栏已隐藏失败", t);
   }
 }
-function clearNativeTaskbarHiddenOnDisk() {
+function no() {
   try {
-    const filePath = nativeTaskbarHiddenMarkPath();
-    if (existsSync(filePath)) unlinkSync(filePath);
-  } catch (err) {
-    console.warn("[desktop-shell] 清除任务栏隐藏标记失败", err);
+    const t = nr();
+    I(t) && Ds(t);
+  } catch (t) {
+    console.warn("[desktop-shell] 清除任务栏隐藏标记失败", t);
   }
 }
-function diskSaysNativeTaskbarHidden() {
+function rr() {
   try {
-    return existsSync(nativeTaskbarHiddenMarkPath());
+    return I(nr());
   } catch {
-    return false;
+    return !1;
   }
 }
-function readHideNativeTaskbarPref() {
+function mc() {
   try {
-    const parsed = JSON.parse(readFileSync(desktopShellPrefPath(), "utf8"));
-    if (typeof parsed.hideNativeTaskbar === "boolean") return parsed.hideNativeTaskbar;
+    const t = JSON.parse(Lt(to(), "utf8"));
+    if (typeof t.hideNativeTaskbar == "boolean") return t.hideNativeTaskbar;
   } catch {
   }
-  return true;
+  return !0;
 }
-function writeHideNativeTaskbarPref(hidden) {
+function hc(t) {
   try {
-    writeFileSync(
-      desktopShellPrefPath(),
-      JSON.stringify({ hideNativeTaskbar: hidden }),
+    he(
+      to(),
+      JSON.stringify({ hideNativeTaskbar: t }),
       "utf8"
     );
-  } catch (err) {
-    console.warn("[desktop-shell] 写入偏好失败", err);
+  } catch (e) {
+    console.warn("[desktop-shell] 写入偏好失败", e);
   }
 }
-function buildDesktopShellState() {
+function ro() {
   return {
-    nativeTaskbarHidden,
+    nativeTaskbarHidden: oe,
     platformSupported: process.platform === "win32"
   };
 }
-function broadcastDesktopShellChanged() {
-  const state = buildDesktopShellState();
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    win.webContents.send("desktop-shell:changed", state);
-  }
-  rebuildTrayMenu();
+function pc() {
+  const t = ro();
+  for (const e of W.getAllWindows())
+    e.isDestroyed() || e.webContents.send("desktop-shell:changed", t);
+  so();
 }
-function rebuildTrayMenu() {
-  if (!tray) return;
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: "在浏览器中打开", click: () => void openAppInBrowser({}) },
+function so() {
+  Te && Te.setContextMenu(
+    vi.buildFromTemplate([
+      { label: "在浏览器中打开", click: () => void st({}) },
       {
-        label: nativeTaskbarHidden ? "恢复 Windows 任务栏" : "隐藏 Windows 任务栏",
+        label: oe ? "恢复 Windows 任务栏" : "隐藏 Windows 任务栏",
         click: () => {
-          void setNativeTaskbarHidden(!nativeTaskbarHidden);
+          an(!oe);
         }
       },
       { type: "separator" },
       {
         label: "退出",
         click: () => {
-          isQuitting = true;
-          app.quit();
+          be = !0, N.quit();
         }
       }
     ])
   );
 }
-function taskbarHelperScriptPath() {
-  return path.join(app.getPath("userData"), "win-taskbar-helper.ps1");
+function gc() {
+  return u.join(N.getPath("userData"), "win-taskbar-helper.ps1");
 }
-function ensureTaskbarHelperScript() {
-  const filePath = taskbarHelperScriptPath();
-  const script = [
+function wc() {
+  const t = gc(), e = [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
     "[Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false",
     "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false",
     "$taskbarSource = @'",
-    WIN_TASKBAR_CSHARP.trim(),
+    eo.trim(),
     "'@",
     "Add-Type -TypeDefinition $taskbarSource -Language CSharp",
     "while ($true) {",
@@ -1900,396 +1527,291 @@ function ensureTaskbarHelperScript() {
     "  [Console]::Out.Flush()",
     "}",
     ""
-  ].join("\r\n");
-  writeFileSync(filePath, script, "utf8");
-  return filePath;
+  ].join(`\r
+`);
+  return he(t, e, "utf8"), t;
 }
-function noteHelperPipeError(proc, err, clear, rejectQueued) {
-  const error = err instanceof Error ? err : new Error(String(err));
-  console.warn("[desktop-shell] 助手管道断开", error.message);
-  clear();
-  rejectQueued(error);
-  if (proc.exitCode === null && !proc.killed) {
+function oo(t, e, n, r) {
+  const s = e instanceof Error ? e : new Error(String(e));
+  if (console.warn("[desktop-shell] 助手管道断开", s.message), n(), r(s), t.exitCode === null && !t.killed)
     try {
-      proc.kill();
+      t.kill();
     } catch {
     }
-  }
 }
-function writeHelperLine(proc, line, onError) {
+function io(t, e, n) {
   try {
-    if (!proc.stdin.writable || proc.stdin.destroyed) {
-      onError(new Error("助手管道已关闭"));
+    if (!t.stdin.writable || t.stdin.destroyed) {
+      n(new Error("助手管道已关闭"));
       return;
     }
-    proc.stdin.write(`${line}
-`, (err) => {
-      if (err) onError(err);
+    t.stdin.write(`${e}
+`, (r) => {
+      r && n(r);
     });
-  } catch (err) {
-    onError(err instanceof Error ? err : new Error(String(err)));
+  } catch (r) {
+    n(r instanceof Error ? r : new Error(String(r)));
   }
 }
-function rejectTaskbarQueue(err) {
-  while (taskbarQueue.length > 0) {
-    const slot = taskbarQueue.shift();
-    if (!slot || slot.done) continue;
-    slot.done = true;
-    slot.reject(err);
+function es(t) {
+  for (; He.length > 0; ) {
+    const e = He.shift();
+    !e || e.done || (e.done = !0, e.reject(t));
   }
 }
-function ensureTaskbarHelper() {
-  if (taskbarHelper && taskbarHelper.exitCode === null && !taskbarHelper.killed) {
-    return taskbarHelper;
-  }
-  const scriptPath = ensureTaskbarHelperScript();
-  const proc = spawn(
+function yc() {
+  if (ne && ne.exitCode === null && !ne.killed)
+    return ne;
+  const t = wc(), e = ye(
     "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
-    { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", t],
+    { windowsHide: !0, stdio: ["pipe", "pipe", "pipe"] }
   );
-  taskbarHelper = proc;
-  taskbarHelperBuf = "";
-  const dropTaskbar = (err) => {
-    noteHelperPipeError(
-      proc,
-      err,
+  ne = e, We = "";
+  const n = (r) => {
+    oo(
+      e,
+      r,
       () => {
-        if (taskbarHelper === proc) taskbarHelper = null;
+        ne === e && (ne = null);
       },
-      rejectTaskbarQueue
+      es
     );
   };
-  proc.stdin.on("error", dropTaskbar);
-  proc.stdout.on("error", dropTaskbar);
-  proc.stderr.on("error", dropTaskbar);
-  proc.stdout.setEncoding("utf8");
-  proc.stdout.on("data", (chunk) => {
-    taskbarHelperBuf += chunk;
-    let idx = taskbarHelperBuf.indexOf("\n");
-    while (idx >= 0) {
-      const line = taskbarHelperBuf.slice(0, idx).replace(/\r$/, "").trim();
-      taskbarHelperBuf = taskbarHelperBuf.slice(idx + 1);
-      idx = taskbarHelperBuf.indexOf("\n");
-      if (!line) continue;
-      const slot = taskbarQueue.shift();
-      if (!slot || slot.done) continue;
-      slot.done = true;
-      slot.resolve(line);
+  return e.stdin.on("error", n), e.stdout.on("error", n), e.stderr.on("error", n), e.stdout.setEncoding("utf8"), e.stdout.on("data", (r) => {
+    We += r;
+    let s = We.indexOf(`
+`);
+    for (; s >= 0; ) {
+      const o = We.slice(0, s).replace(/\r$/, "").trim();
+      if (We = We.slice(s + 1), s = We.indexOf(`
+`), !o) continue;
+      const i = He.shift();
+      !i || i.done || (i.done = !0, i.resolve(o));
     }
-  });
-  proc.on("exit", () => {
-    if (taskbarHelper === proc) taskbarHelper = null;
-    rejectTaskbarQueue(new Error("任务栏助手进程已退出"));
-  });
-  proc.stderr.setEncoding("utf8");
-  proc.stderr.on("data", (chunk) => {
-    const text = chunk.trim();
-    if (text) console.warn("[desktop-shell]", text);
-  });
-  return proc;
+  }), e.on("exit", () => {
+    ne === e && (ne = null), es(new Error("任务栏助手进程已退出"));
+  }), e.stderr.setEncoding("utf8"), e.stderr.on("data", (r) => {
+    const s = r.trim();
+    s && console.warn("[desktop-shell]", s);
+  }), e;
 }
-function sendTaskbarCommand(cmd) {
-  const proc = ensureTaskbarHelper();
-  return new Promise((resolve, reject) => {
-    const slot = {
-      done: false,
-      resolve: (line) => resolve(line),
-      reject
-    };
-    const timer = setTimeout(() => {
-      if (slot.done) return;
-      slot.done = true;
-      reject(new Error(`任务栏命令超时: ${cmd}`));
-    }, 8e3);
-    const finish = slot.resolve;
-    slot.resolve = (line) => {
-      clearTimeout(timer);
-      finish(line);
-    };
-    taskbarQueue.push(slot);
-    writeHelperLine(proc, cmd, (err) => {
-      if (slot.done) return;
-      slot.done = true;
-      clearTimeout(timer);
-      const index = taskbarQueue.indexOf(slot);
-      if (index >= 0) taskbarQueue.splice(index, 1);
-      if (taskbarHelper === proc) taskbarHelper = null;
-      reject(err);
+function je(t) {
+  const e = yc();
+  return new Promise((n, r) => {
+    const s = {
+      done: !1,
+      resolve: (a) => n(a),
+      reject: r
+    }, o = setTimeout(() => {
+      s.done || (s.done = !0, r(new Error(`任务栏命令超时: ${t}`)));
+    }, 8e3), i = s.resolve;
+    s.resolve = (a) => {
+      clearTimeout(o), i(a);
+    }, He.push(s), io(e, t, (a) => {
+      if (s.done) return;
+      s.done = !0, clearTimeout(o);
+      const c = He.indexOf(s);
+      c >= 0 && He.splice(c, 1), ne === e && (ne = null), r(a);
     });
   });
 }
-function parseWorkArea(line) {
-  const parts = line.trim().split(/\s+/).map((n) => Number(n));
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
-  return { l: parts[0], t: parts[1], r: parts[2], b: parts[3] };
+function bc(t) {
+  const e = t.trim().split(/\s+/).map((n) => Number(n));
+  return e.length !== 4 || e.some((n) => !Number.isFinite(n)) ? null : { l: e[0], t: e[1], r: e[2], b: e[3] };
 }
-function primaryCustomWorkArea() {
-  const display = screen.getPrimaryDisplay();
-  const scale = display.scaleFactor || 1;
-  const bounds = display.bounds;
-  const barPx = Math.max(1, Math.round(DESKTOP_BAR_HEIGHT * scale));
-  const rect = {
-    l: Math.round(bounds.x * scale),
-    t: Math.round(bounds.y * scale),
-    r: Math.round((bounds.x + bounds.width) * scale),
-    b: Math.round((bounds.y + bounds.height) * scale) - barPx
+function Sc() {
+  const t = xe.getPrimaryDisplay(), e = t.scaleFactor || 1, n = t.bounds, r = Math.max(1, Math.round(rt * e)), s = {
+    l: Math.round(n.x * e),
+    t: Math.round(n.y * e),
+    r: Math.round((n.x + n.width) * e),
+    b: Math.round((n.y + n.height) * e) - r
   };
-  if (rect.r <= rect.l || rect.b <= rect.t) return null;
-  return rect;
+  return s.r <= s.l || s.b <= s.t ? null : s;
 }
-async function captureWorkAreaIfNeeded() {
-  if (savedWorkArea) return;
-  const line = await sendTaskbarCommand("getworkarea");
-  const rect = parseWorkArea(line);
-  if (rect) savedWorkArea = rect;
+async function _c() {
+  if (ce) return;
+  const t = await je("getworkarea"), e = bc(t);
+  e && (ce = e);
 }
-async function applyCustomWorkArea() {
-  const rect = primaryCustomWorkArea();
-  if (!rect) return;
-  const key = `${rect.l} ${rect.t} ${rect.r} ${rect.b}`;
-  if (key === lastAppliedWorkAreaKey) return;
-  const line = await sendTaskbarCommand(`setworkarea ${key}`);
-  if (line !== "ok") throw new Error(line || "设置工作区失败");
-  lastAppliedWorkAreaKey = key;
+async function ao() {
+  const t = Sc();
+  if (!t) return;
+  const e = `${t.l} ${t.t} ${t.r} ${t.b}`;
+  if (e === Vt) return;
+  const n = await je(`setworkarea ${e}`);
+  if (n !== "ok") throw new Error(n || "设置工作区失败");
+  Vt = e;
 }
-function suppressDwmNotificationWindow() {
-  if (process.platform !== "win32") return;
-  void sendTaskbarCommand("hidedwm").catch(() => void 0);
-}
-function layoutDesktopBar() {
-  const win = desktopBar;
-  if (!win || win.isDestroyed()) return;
-  const bounds = screen.getPrimaryDisplay().bounds;
-  win.setBounds({
-    x: bounds.x,
-    y: bounds.y + bounds.height - DESKTOP_BAR_HEIGHT,
-    width: bounds.width,
-    height: DESKTOP_BAR_HEIGHT
+function Dt() {
+  process.platform === "win32" && je("hidedwm").catch(() => {
   });
 }
-function keepDesktopBarVisible() {
-  const win = desktopBar;
-  if (!win || win.isDestroyed()) return;
-  if (!win.isVisible()) win.showInactive();
+function Je() {
+  const t = k;
+  if (!t || t.isDestroyed()) return;
+  const e = xe.getPrimaryDisplay().bounds;
+  t.setBounds({
+    x: e.x,
+    y: e.y + e.height - rt,
+    width: e.width,
+    height: rt
+  });
 }
-function stopDesktopBarKeepVisible() {
-  if (!desktopBarKeepVisibleTimer) return;
-  clearInterval(desktopBarKeepVisibleTimer);
-  desktopBarKeepVisibleTimer = null;
+function ts() {
+  const t = k;
+  !t || t.isDestroyed() || t.isVisible() || t.showInactive();
 }
-function startDesktopBarKeepVisible() {
-  keepDesktopBarVisible();
-  if (desktopBarKeepVisibleTimer) return;
-  desktopBarKeepVisibleTimer = setInterval(keepDesktopBarVisible, 5e3);
+function Ec() {
+  Pt && (clearInterval(Pt), Pt = null);
 }
-function startTaskbarRehide() {
-  if (taskbarRehideTimer) return;
-  taskbarRehideTimer = setInterval(() => {
-    if (!nativeTaskbarHidden || taskbarQueue.length > 0) return;
-    void sendTaskbarCommand("hide").catch(() => void 0);
-  }, 5e3);
+function Pc() {
+  ts(), !Pt && (Pt = setInterval(ts, 5e3));
 }
-function stopTaskbarRehide() {
-  if (!taskbarRehideTimer) return;
-  clearInterval(taskbarRehideTimer);
-  taskbarRehideTimer = null;
+function ns() {
+  Et || (Et = setInterval(() => {
+    !oe || He.length > 0 || je("hide").catch(() => {
+    });
+  }, 5e3));
 }
-function restoreNativeTaskbarSync() {
+function on() {
+  Et && (clearInterval(Et), Et = null);
+}
+function sr() {
   if (process.platform !== "win32") return;
-  const restore = savedWorkArea ? `[void][WinTaskbarCtrl]::SetWorkArea(${savedWorkArea.l},${savedWorkArea.t},${savedWorkArea.r},${savedWorkArea.b})` : "";
-  const script = [
+  const t = ce ? `[void][WinTaskbarCtrl]::SetWorkArea(${ce.l},${ce.t},${ce.r},${ce.b})` : "", e = [
     "$ErrorActionPreference = 'Stop'",
     "$taskbarSource = @'",
-    WIN_TASKBAR_CSHARP.trim(),
+    eo.trim(),
     "'@",
     "Add-Type -TypeDefinition $taskbarSource -Language CSharp",
     "$shown = [WinTaskbarCtrl]::ShowAll()",
     `if ($shown -ne 'ok') { throw "show $shown" }`,
-    restore
-  ].join("\r\n");
-  const filePath = path.join(app.getPath("userData"), "win-taskbar-restore-once.ps1");
-  writeFileSync(filePath, script, "utf8");
-  execFileSync(
+    t
+  ].join(`\r
+`), n = u.join(N.getPath("userData"), "win-taskbar-restore-once.ps1");
+  he(n, e, "utf8"), $i(
     "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filePath],
-    { windowsHide: true, timeout: 2e4 }
-  );
-  nativeTaskbarHidden = false;
-  lastAppliedWorkAreaKey = "";
-  clearNativeTaskbarHiddenOnDisk();
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", n],
+    { windowsHide: !0, timeout: 2e4 }
+  ), oe = !1, Vt = "", no();
 }
-async function restoreNativeTaskbarForQuit() {
-  stopTaskbarRehide();
-  if (process.platform !== "win32") return;
-  nativeTaskbarHidden = true;
-  const result = await setNativeTaskbarHidden(false, { persist: false });
-  if (result.success && !nativeTaskbarHidden && !diskSaysNativeTaskbarHidden()) return;
-  restoreNativeTaskbarSync();
+async function Tc() {
+  on(), !(process.platform !== "win32" || (oe = !0, (await an(!1, { persist: !1 })).success && !oe && !rr())) && sr();
 }
-function stopDesktopShell() {
-  stopTaskbarRehide();
-  stopDesktopBarKeepVisible();
-  stopForegroundWatch();
-  if (pageMenu && !pageMenu.isDestroyed()) pageMenu.destroy();
-  pageMenu = null;
-  if (volumeWin && !volumeWin.isDestroyed()) volumeWin.destroy();
-  volumeWin = null;
-  stopTouchpadCursor();
-  if (touchpadWin && !touchpadWin.isDestroyed()) touchpadWin.destroy();
-  touchpadWin = null;
-  if (touchpadCursorWin && !touchpadCursorWin.isDestroyed()) touchpadCursorWin.destroy();
-  touchpadCursorWin = null;
-  const padProc = touchpadHelper;
-  touchpadHelper = null;
-  touchpadHelperReady = false;
-  touchpadHelperQueue.length = 0;
-  if (padProc && !padProc.killed) padProc.kill();
-  const proc = taskbarHelper;
-  taskbarHelper = null;
-  if (proc && !proc.killed) proc.kill();
-  const winProc = windowHelper;
-  windowHelper = null;
-  if (winProc && !winProc.killed) winProc.kill();
+function Cc() {
+  on(), Ec(), Vc(), q && !q.isDestroyed() && q.destroy(), q = null, X && !X.isDestroyed() && X.destroy(), X = null, ho(), B && !B.isDestroyed() && B.destroy(), B = null, le && !le.isDestroyed() && le.destroy(), le = null;
+  const t = Pe;
+  Pe = null, _t = !1, Ne.length = 0, t && !t.killed && t.kill();
+  const e = ne;
+  ne = null, e && !e.killed && e.kill();
+  const n = re;
+  re = null, n && !n.killed && n.kill();
 }
-function createDesktopBar(cacheCleared) {
-  if (desktopBar && !desktopBar.isDestroyed()) {
-    layoutDesktopBar();
+function co(t) {
+  if (k && !k.isDestroyed()) {
+    Je();
     return;
   }
-  const iconPath = resolveWindowIconPath();
-  const win = new BrowserWindow({
-    ...iconPath ? { icon: iconPath } : {},
-    frame: false,
-    thickFrame: false,
-    roundedCorners: false,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    skipTaskbar: true,
-    focusable: true,
-    hasShadow: false,
-    show: false,
-    autoHideMenuBar: true,
+  const e = ze(), n = new W({
+    ...e ? { icon: e } : {},
+    frame: !1,
+    thickFrame: !1,
+    roundedCorners: !1,
+    resizable: !1,
+    movable: !1,
+    minimizable: !1,
+    maximizable: !1,
+    skipTaskbar: !0,
+    focusable: !0,
+    hasShadow: !1,
+    show: !1,
+    autoHideMenuBar: !0,
     backgroundColor: "#1b1b1b",
     webPreferences: {
-      preload: path.join(__dirname$1, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      backgroundThrottling: false
+      preload: u.join(V, "preload.cjs"),
+      contextIsolation: !0,
+      nodeIntegration: !1,
+      sandbox: !1,
+      backgroundThrottling: !1
     }
   });
-  markStartup("bar-window-created");
-  desktopBar = win;
-  layoutDesktopBar();
-  win.webContents.on("console-message", (_event, _level, message) => {
-    const text = typeof message === "string" ? message : String(message ?? "");
-    if (text.includes("[render-timing]")) appendRendererTiming(text);
-  });
-  win.webContents.on("did-finish-load", () => {
-    if (win === desktopBar) markStartup("bar-did-finish-load");
-  });
-  win.setVisibleOnAllWorkspaces(true);
-  suppressDwmNotificationWindow();
-  win.on("close", (event) => {
-    if (!isQuitting) event.preventDefault();
-  });
-  win.once("ready-to-show", () => {
-    if (win.isDestroyed()) return;
-    layoutDesktopBar();
-    win.show();
-    suppressDwmNotificationWindow();
-    markStartup("bar-visible", "任务栏已可见");
-  });
-  void (cacheCleared ?? Promise.resolve()).then(() => {
-    if (win.isDestroyed()) return;
-    loadRendererInto(win, { shell: "taskbar" });
+  Xe("bar-window-created"), k = n, Je(), n.webContents.on("console-message", (r, s, o) => {
+    const i = typeof o == "string" ? o : String(o ?? "");
+    i.includes("[render-timing]") && Ka(i);
+  }), n.webContents.on("did-finish-load", () => {
+    n === k && Xe("bar-did-finish-load");
+  }), n.setVisibleOnAllWorkspaces(!0), Dt(), n.on("close", (r) => {
+    be || r.preventDefault();
+  }), n.once("ready-to-show", () => {
+    n.isDestroyed() || (Je(), n.show(), Dt(), Xe("bar-visible", "任务栏已可见"));
+  }), (t ?? Promise.resolve()).then(() => {
+    n.isDestroyed() || Ve(n, { shell: "taskbar" });
   });
 }
-function hidePageMenu() {
-  if (pageMenu && !pageMenu.isDestroyed()) pageMenu.hide();
+function Ic() {
+  q && !q.isDestroyed() && q.hide();
 }
-function showPageMenu() {
-  const bounds = screen.getPrimaryDisplay().bounds;
-  const barHeight = desktopBar && !desktopBar.isDestroyed() ? desktopBar.getBounds().height : DESKTOP_BAR_HEIGHT;
-  const height = Math.min(560, Math.max(240, bounds.height - barHeight - 16));
-  const width = 280;
-  const x = bounds.x + 8;
-  const y = bounds.y + bounds.height - barHeight - height;
-  if (!pageMenu || pageMenu.isDestroyed()) {
-    const iconPath = resolveWindowIconPath();
-    const win = new BrowserWindow({
-      ...iconPath ? { icon: iconPath } : {},
-      frame: false,
-      thickFrame: false,
-      roundedCorners: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      show: false,
-      autoHideMenuBar: true,
+function xc() {
+  const t = xe.getPrimaryDisplay().bounds, e = k && !k.isDestroyed() ? k.getBounds().height : rt, n = Math.min(560, Math.max(240, t.height - e - 16)), r = 280, s = t.x + 8, o = t.y + t.height - e - n;
+  if (!q || q.isDestroyed()) {
+    const i = ze(), a = new W({
+      ...i ? { icon: i } : {},
+      frame: !1,
+      thickFrame: !1,
+      roundedCorners: !1,
+      resizable: !1,
+      movable: !1,
+      minimizable: !1,
+      maximizable: !1,
+      skipTaskbar: !0,
+      alwaysOnTop: !0,
+      show: !1,
+      autoHideMenuBar: !0,
       backgroundColor: "#1b1b1b",
       webPreferences: {
-        preload: path.join(__dirname$1, "preload.cjs"),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: false
+        preload: u.join(V, "preload.cjs"),
+        contextIsolation: !0,
+        nodeIntegration: !1,
+        sandbox: !1
       }
     });
-    pageMenu = win;
-    win.setAlwaysOnTop(true, "pop-up-menu");
-    win.on("blur", () => {
+    q = a, a.setAlwaysOnTop(!0, "pop-up-menu"), a.on("blur", () => {
       setTimeout(() => {
-        if (win.isDestroyed() || !win.isVisible() || win.isFocused()) return;
-        win.hide();
+        a.isDestroyed() || !a.isVisible() || a.isFocused() || a.hide();
       }, 160);
-    });
-    win.on("close", (event) => {
-      if (!isQuitting) {
-        event.preventDefault();
-        win.hide();
-      }
-    });
-    loadRendererInto(win, { shell: "taskbar", menu: "1" });
+    }), a.on("close", (c) => {
+      be || (c.preventDefault(), a.hide());
+    }), Ve(a, { shell: "taskbar", menu: "1" });
   }
-  pageMenu.setBounds({ x, y, width, height });
-  pageMenu.show();
-  pageMenu.focus();
+  q.setBounds({ x: s, y: o, width: r, height: n }), q.show(), q.focus();
 }
-function togglePageMenu() {
-  if (pageMenu && !pageMenu.isDestroyed() && pageMenu.isVisible()) {
-    pageMenu.hide();
+function Ac() {
+  if (q && !q.isDestroyed() && q.isVisible()) {
+    q.hide();
     return;
   }
-  showPageMenu();
+  xc();
 }
-const TOUCHPAD_WIDTH = 340;
-const TOUCHPAD_HEIGHT = 248;
-function touchpadIsOpen() {
-  return Boolean(touchpadWin && !touchpadWin.isDestroyed() && touchpadWin.isVisible());
+const rs = 340, ss = 248;
+function Fn() {
+  return !!(B && !B.isDestroyed() && B.isVisible());
 }
-function broadcastTouchpad(open) {
-  for (const win of [desktopBar, touchpadWin]) {
-    if (win && !win.isDestroyed()) win.webContents.send("desktop-shell:touchpad", open);
-  }
+function lo(t) {
+  for (const e of [k, B])
+    e && !e.isDestroyed() && e.webContents.send("desktop-shell:touchpad", t);
 }
-function layoutVirtualTouchpad() {
-  if (!touchpadWin || touchpadWin.isDestroyed()) return;
-  const bounds = screen.getPrimaryDisplay().bounds;
-  const barHeight = desktopBar && !desktopBar.isDestroyed() ? desktopBar.getBounds().height : DESKTOP_BAR_HEIGHT;
-  touchpadWin.setBounds({
-    x: bounds.x + bounds.width - TOUCHPAD_WIDTH - 8,
-    y: bounds.y + bounds.height - barHeight - TOUCHPAD_HEIGHT - 6,
-    width: TOUCHPAD_WIDTH,
-    height: TOUCHPAD_HEIGHT
+function uo() {
+  if (!B || B.isDestroyed()) return;
+  const t = xe.getPrimaryDisplay().bounds, e = k && !k.isDestroyed() ? k.getBounds().height : rt;
+  B.setBounds({
+    x: t.x + t.width - rs - 8,
+    y: t.y + t.height - e - ss - 6,
+    width: rs,
+    height: ss
   });
 }
-function touchpadHelperScript() {
+function Dc() {
   return [
     "$src = @'",
     "using System;",
@@ -2350,126 +1872,97 @@ function touchpadHelperScript() {
     "  } catch { }",
     "}",
     ""
-  ].join("\r\n");
-}
-function writeTouchpadLine(proc, line) {
-  if (line.startsWith("c ")) beginTouchpadClickThrough();
-  proc.stdin.write(`${line}
+  ].join(`\r
 `);
 }
-let touchpadClickThroughTimer = null;
-function beginTouchpadClickThrough() {
-  const win = touchpadWin;
-  if (!win || win.isDestroyed()) return;
-  win.setIgnoreMouseEvents(true);
-  if (touchpadClickThroughTimer) clearTimeout(touchpadClickThroughTimer);
-  touchpadClickThroughTimer = setTimeout(() => endTouchpadClickThrough(), 400);
+function fo(t, e) {
+  e.startsWith("c ") && Nc(), t.stdin.write(`${e}
+`);
 }
-function endTouchpadClickThrough() {
-  if (touchpadClickThroughTimer) {
-    clearTimeout(touchpadClickThroughTimer);
-    touchpadClickThroughTimer = null;
-  }
-  const win = touchpadWin;
-  if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(false);
+let Ze = null;
+function Nc() {
+  const t = B;
+  !t || t.isDestroyed() || (t.setIgnoreMouseEvents(!0), Ze && clearTimeout(Ze), Ze = setTimeout(() => or(), 400));
 }
-function ensureTouchpadHelper() {
-  if (touchpadHelper && touchpadHelper.exitCode === null && !touchpadHelper.killed) return touchpadHelper;
-  const scriptPath = path.join(app.getPath("userData"), "win-touchpad-helper.ps1");
-  writeFileSync(scriptPath, touchpadHelperScript(), "utf8");
-  const proc = spawn(
+function or() {
+  Ze && (clearTimeout(Ze), Ze = null);
+  const t = B;
+  t && !t.isDestroyed() && t.setIgnoreMouseEvents(!1);
+}
+function mo() {
+  if (Pe && Pe.exitCode === null && !Pe.killed) return Pe;
+  const t = u.join(N.getPath("userData"), "win-touchpad-helper.ps1");
+  he(t, Dc(), "utf8");
+  const e = ye(
     "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
-    { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", t],
+    { windowsHide: !0, stdio: ["pipe", "pipe", "pipe"] }
   );
-  touchpadHelper = proc;
-  touchpadHelperReady = false;
-  const drop = () => {
-    if (touchpadHelper === proc) {
-      touchpadHelper = null;
-      touchpadHelperReady = false;
-    }
+  Pe = e, _t = !1;
+  const n = () => {
+    Pe === e && (Pe = null, _t = !1);
   };
-  proc.stdin.on("error", drop);
-  proc.on("exit", drop);
-  proc.stderr.setEncoding("utf8");
-  proc.stderr.on("data", (chunk) => {
-    const text = chunk.trim();
-    if (text) console.warn("[desktop-shell] 触摸板", text);
-  });
-  proc.stdout.setEncoding("utf8");
-  let buf = "";
-  proc.stdout.on("data", (chunk) => {
-    buf += chunk;
-    let idx = buf.indexOf("\n");
-    while (idx >= 0) {
-      const line = buf.slice(0, idx).replace(/\r$/, "").trim();
-      buf = buf.slice(idx + 1);
-      idx = buf.indexOf("\n");
-      if (line === "ready") {
-        touchpadHelperReady = true;
-        const queued = touchpadHelperQueue.splice(0);
-        for (const item of queued) writeTouchpadLine(proc, item);
-      } else if (line === "ok") {
-        endTouchpadClickThrough();
-      }
+  e.stdin.on("error", n), e.on("exit", n), e.stderr.setEncoding("utf8"), e.stderr.on("data", (s) => {
+    const o = s.trim();
+    o && console.warn("[desktop-shell] 触摸板", o);
+  }), e.stdout.setEncoding("utf8");
+  let r = "";
+  return e.stdout.on("data", (s) => {
+    r += s;
+    let o = r.indexOf(`
+`);
+    for (; o >= 0; ) {
+      const i = r.slice(0, o).replace(/\r$/, "").trim();
+      if (r = r.slice(o + 1), o = r.indexOf(`
+`), i === "ready") {
+        _t = !0;
+        const a = Ne.splice(0);
+        for (const c of a) fo(e, c);
+      } else i === "ok" && or();
     }
-  });
-  return proc;
+  }), e;
 }
-function sendTouchpadCommand(line) {
+function Be(t) {
   try {
-    const proc = ensureTouchpadHelper();
-    if (!touchpadHelperReady) {
-      const last = touchpadHelperQueue[touchpadHelperQueue.length - 1];
-      if (line.startsWith("m ") && (last == null ? void 0 : last.startsWith("m "))) {
-        const a = last.slice(2).split(" ");
-        const b = line.slice(2).split(" ");
-        const dx = Number(a[0]) + Number(b[0]);
-        const dy = Number(a[1]) + Number(b[1]);
-        touchpadHelperQueue[touchpadHelperQueue.length - 1] = `m ${dx} ${dy}`;
-      } else if (touchpadHelperQueue.length < 80) {
-        touchpadHelperQueue.push(line);
-      }
+    const e = mo();
+    if (!_t) {
+      const n = Ne[Ne.length - 1];
+      if (t.startsWith("m ") && (n != null && n.startsWith("m "))) {
+        const r = n.slice(2).split(" "), s = t.slice(2).split(" "), o = Number(r[0]) + Number(s[0]), i = Number(r[1]) + Number(s[1]);
+        Ne[Ne.length - 1] = `m ${o} ${i}`;
+      } else Ne.length < 80 && Ne.push(t);
       return;
     }
-    writeTouchpadLine(proc, line);
-  } catch (err) {
-    console.warn("[desktop-shell] 触摸板输入失败", err);
+    fo(e, t);
+  } catch (e) {
+    console.warn("[desktop-shell] 触摸板输入失败", e);
   }
 }
-function clampTouchpadInt(value, limit) {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return null;
-  return Math.max(-limit, Math.min(limit, Math.round(n)));
+function yn(t, e) {
+  const n = typeof t == "number" ? t : Number(t);
+  return Number.isFinite(n) ? Math.max(-e, Math.min(e, Math.round(n))) : null;
 }
-function applyTouchpadInput(payload) {
-  if (!payload || typeof payload !== "object") return;
-  const row = payload;
-  const side = row.button === "right" ? "r" : row.button === "middle" ? "m" : row.button === "left" ? "l" : "";
-  if (row.kind === "move") {
-    const dx = clampTouchpadInt(row.dx, 600);
-    const dy = clampTouchpadInt(row.dy, 600);
-    if (dx === null || dy === null || dx === 0 && dy === 0) return;
-    sendTouchpadCommand(`m ${dx} ${dy}`);
+function kc(t) {
+  if (!t || typeof t != "object") return;
+  const e = t, n = e.button === "right" ? "r" : e.button === "middle" ? "m" : e.button === "left" ? "l" : "";
+  if (e.kind === "move") {
+    const r = yn(e.dx, 600), s = yn(e.dy, 600);
+    if (r === null || s === null || r === 0 && s === 0) return;
+    Be(`m ${r} ${s}`);
     return;
   }
-  if (side === "") {
-    if (row.kind === "wheel") {
-      const delta = clampTouchpadInt(row.delta, 2400);
-      if (delta === null || delta === 0) return;
-      sendTouchpadCommand(`w ${delta}`);
+  if (n === "") {
+    if (e.kind === "wheel") {
+      const r = yn(e.delta, 2400);
+      if (r === null || r === 0) return;
+      Be(`w ${r}`);
     }
     return;
   }
-  if (row.kind === "click") sendTouchpadCommand(`c ${side}`);
-  else if (row.kind === "down") sendTouchpadCommand(`d ${side}`);
-  else if (row.kind === "up") sendTouchpadCommand(`u ${side}`);
+  e.kind === "click" ? Be(`c ${n}`) : e.kind === "down" ? Be(`d ${n}`) : e.kind === "up" && Be(`u ${n}`);
 }
-const TOUCHPAD_CURSOR_SIZE = 128;
-const TOUCHPAD_CURSOR_HOT_X = 8;
-const TOUCHPAD_CURSOR_HOT_Y = 4;
-function touchpadCursorHtml() {
+const os = 128, Lc = 8, Rc = 4;
+function vc() {
   return [
     "<!DOCTYPE html>",
     '<html><head><meta charset="utf-8"><style>',
@@ -2481,234 +1974,148 @@ function touchpadCursorHtml() {
     "</svg></body></html>"
   ].join("");
 }
-function placeTouchpadCursor() {
-  const win = touchpadCursorWin;
-  if (!win || win.isDestroyed()) return;
-  const point = screen.getCursorScreenPoint();
-  const x = Math.round(point.x - TOUCHPAD_CURSOR_HOT_X);
-  const y = Math.round(point.y - TOUCHPAD_CURSOR_HOT_Y);
-  const bounds = win.getBounds();
-  if (bounds.x === x && bounds.y === y) return;
-  win.setBounds({ x, y, width: TOUCHPAD_CURSOR_SIZE, height: TOUCHPAD_CURSOR_SIZE });
+function bn() {
+  const t = le;
+  if (!t || t.isDestroyed()) return;
+  const e = xe.getCursorScreenPoint(), n = Math.round(e.x - Lc), r = Math.round(e.y - Rc), s = t.getBounds();
+  s.x === n && s.y === r || t.setBounds({ x: n, y: r, width: os, height: os });
 }
-function showTouchpadCursor() {
-  if (!touchpadCursorWin || touchpadCursorWin.isDestroyed()) {
-    const htmlPath = path.join(app.getPath("userData"), "touchpad-cursor.html");
-    writeFileSync(htmlPath, touchpadCursorHtml(), "utf8");
-    const win = new BrowserWindow({
-      frame: false,
-      thickFrame: false,
-      roundedCorners: false,
-      transparent: true,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      focusable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      hasShadow: false,
-      show: false,
+function Oc() {
+  if (!le || le.isDestroyed()) {
+    const e = u.join(N.getPath("userData"), "touchpad-cursor.html");
+    he(e, vc(), "utf8");
+    const n = new W({
+      frame: !1,
+      thickFrame: !1,
+      roundedCorners: !1,
+      transparent: !0,
+      resizable: !1,
+      movable: !1,
+      minimizable: !1,
+      maximizable: !1,
+      focusable: !1,
+      skipTaskbar: !0,
+      alwaysOnTop: !0,
+      hasShadow: !1,
+      show: !1,
       backgroundColor: "#00000000",
       webPreferences: {
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true
+        contextIsolation: !0,
+        nodeIntegration: !1,
+        sandbox: !0
       }
     });
-    touchpadCursorWin = win;
-    win.setAlwaysOnTop(true, "screen-saver");
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    win.setIgnoreMouseEvents(true);
-    win.once("ready-to-show", () => {
-      if (win.isDestroyed() || !touchpadIsOpen()) return;
-      placeTouchpadCursor();
-      win.showInactive();
-    });
-    void win.loadFile(htmlPath);
+    le = n, n.setAlwaysOnTop(!0, "screen-saver"), n.setVisibleOnAllWorkspaces(!0, { visibleOnFullScreen: !0 }), n.setIgnoreMouseEvents(!0), n.once("ready-to-show", () => {
+      n.isDestroyed() || !Fn() || (bn(), n.showInactive());
+    }), n.loadFile(e);
   }
-  const cursor = touchpadCursorWin;
-  if (!cursor || cursor.isDestroyed()) return;
-  placeTouchpadCursor();
-  if (!cursor.webContents.isLoading()) cursor.showInactive();
-  if (!touchpadCursorTimer) touchpadCursorTimer = setInterval(placeTouchpadCursor, 16);
-  if (!touchpadRevealTimer) {
-    touchpadRevealTimer = setInterval(() => {
-      if (touchpadIsOpen()) sendTouchpadCommand("s");
-    }, 200);
-  }
-  sendTouchpadCommand("s");
+  const t = le;
+  !t || t.isDestroyed() || (bn(), t.webContents.isLoading() || t.showInactive(), bt || (bt = setInterval(bn, 16)), St || (St = setInterval(() => {
+    Fn() && Be("s");
+  }, 200)), Be("s"));
 }
-function stopTouchpadCursor() {
-  if (touchpadCursorTimer) {
-    clearInterval(touchpadCursorTimer);
-    touchpadCursorTimer = null;
-  }
-  if (touchpadRevealTimer) {
-    clearInterval(touchpadRevealTimer);
-    touchpadRevealTimer = null;
-  }
-  if (touchpadCursorWin && !touchpadCursorWin.isDestroyed()) touchpadCursorWin.hide();
+function ho() {
+  bt && (clearInterval(bt), bt = null), St && (clearInterval(St), St = null), le && !le.isDestroyed() && le.hide();
 }
-function showVirtualTouchpad() {
-  if (!touchpadWin || touchpadWin.isDestroyed()) {
-    const iconPath = resolveWindowIconPath();
-    const win = new BrowserWindow({
-      ...iconPath ? { icon: iconPath } : {},
-      frame: false,
-      thickFrame: false,
-      roundedCorners: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      focusable: false,
-      show: false,
-      autoHideMenuBar: true,
+function $c() {
+  if (!B || B.isDestroyed()) {
+    const t = ze(), e = new W({
+      ...t ? { icon: t } : {},
+      frame: !1,
+      thickFrame: !1,
+      roundedCorners: !1,
+      resizable: !1,
+      movable: !1,
+      minimizable: !1,
+      maximizable: !1,
+      skipTaskbar: !0,
+      alwaysOnTop: !0,
+      focusable: !1,
+      show: !1,
+      autoHideMenuBar: !0,
       backgroundColor: "#1b1b1b",
       webPreferences: {
-        preload: path.join(__dirname$1, "preload.cjs"),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: false
+        preload: u.join(V, "preload.cjs"),
+        contextIsolation: !0,
+        nodeIntegration: !1,
+        sandbox: !1
       }
     });
-    touchpadWin = win;
-    win.setAlwaysOnTop(true, "pop-up-menu");
-    win.on("close", (event) => {
-      if (!isQuitting) {
-        event.preventDefault();
-        hideVirtualTouchpad();
-      }
+    B = e, e.setAlwaysOnTop(!0, "pop-up-menu"), e.on("close", (n) => {
+      be || (n.preventDefault(), po());
+    }), Ve(e, { shell: "taskbar", pad: "1" });
+  }
+  uo(), mo(), B.showInactive(), Oc(), lo(!0);
+}
+function po() {
+  or(), ho(), B && !B.isDestroyed() && B.hide(), lo(!1);
+}
+async function Mc() {
+  if (process.platform !== "win32")
+    return { success: !1, message: "只有 Windows 能使用虚拟触摸板", open: !1 };
+  if (Fn())
+    return po(), { success: !0, message: "", open: !1 };
+  const t = F;
+  return k && !k.isDestroyed() && k.blur(), $c(), await Bn(t), { success: !0, message: "", open: !0 };
+}
+function Wc() {
+  Qr || (Qr = !0, xe.on("display-metrics-changed", () => {
+    Je(), uo(), oe && ao().catch((t) => {
+      console.warn("[desktop-shell] 更新工作区失败", t);
     });
-    loadRendererInto(win, { shell: "taskbar", pad: "1" });
-  }
-  layoutVirtualTouchpad();
-  ensureTouchpadHelper();
-  touchpadWin.showInactive();
-  showTouchpadCursor();
-  broadcastTouchpad(true);
+  }));
 }
-function hideVirtualTouchpad() {
-  endTouchpadClickThrough();
-  stopTouchpadCursor();
-  if (touchpadWin && !touchpadWin.isDestroyed()) touchpadWin.hide();
-  broadcastTouchpad(false);
-}
-async function toggleVirtualTouchpad() {
-  if (process.platform !== "win32") {
-    return { success: false, message: "只有 Windows 能使用虚拟触摸板", open: false };
-  }
-  if (touchpadIsOpen()) {
-    hideVirtualTouchpad();
-    return { success: true, message: "", open: false };
-  }
-  const restoreTo = lastExternalForeground;
-  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
-  showVirtualTouchpad();
-  await restoreForegroundForKeyboard(restoreTo);
-  return { success: true, message: "", open: true };
-}
-function hookDesktopShellMetrics() {
-  if (desktopShellMetricsHooked) return;
-  desktopShellMetricsHooked = true;
-  screen.on("display-metrics-changed", () => {
-    layoutDesktopBar();
-    layoutVirtualTouchpad();
-    if (!nativeTaskbarHidden) return;
-    void applyCustomWorkArea().catch((err) => {
-      console.warn("[desktop-shell] 更新工作区失败", err);
-    });
-  });
-}
-async function setNativeTaskbarHidden(hidden, opts) {
-  if (process.platform !== "win32") {
-    return { success: false, message: "只有 Windows 能隐藏任务栏" };
-  }
+async function an(t, e) {
+  if (process.platform !== "win32")
+    return { success: !1, message: "只有 Windows 能隐藏任务栏" };
   try {
-    if (hidden) {
-      await captureWorkAreaIfNeeded();
-      const hideLine = await sendTaskbarCommand("hide");
-      if (hideLine !== "ok") throw new Error(hideLine || "隐藏任务栏失败");
-      nativeTaskbarHidden = true;
-      markNativeTaskbarHiddenOnDisk();
-      layoutDesktopBar();
-      await applyCustomWorkArea();
-      startTaskbarRehide();
+    if (t) {
+      await _c();
+      const n = await je("hide");
+      if (n !== "ok") throw new Error(n || "隐藏任务栏失败");
+      oe = !0, fc(), Je(), await ao(), ns();
     } else {
-      stopTaskbarRehide();
+      on();
       try {
-        const showLine = await sendTaskbarCommand("show");
-        if (showLine !== "ok") throw new Error(showLine || "恢复任务栏失败");
-        layoutDesktopBar();
-        if (savedWorkArea) {
-          const key = `${savedWorkArea.l} ${savedWorkArea.t} ${savedWorkArea.r} ${savedWorkArea.b}`;
-          const line = await sendTaskbarCommand(`setworkarea ${key}`);
-          if (line !== "ok") throw new Error(line || "恢复工作区失败");
+        const n = await je("show");
+        if (n !== "ok") throw new Error(n || "恢复任务栏失败");
+        if (Je(), ce) {
+          const r = `${ce.l} ${ce.t} ${ce.r} ${ce.b}`, s = await je(`setworkarea ${r}`);
+          if (s !== "ok") throw new Error(s || "恢复工作区失败");
         }
-        lastAppliedWorkAreaKey = "";
-        nativeTaskbarHidden = false;
-        clearNativeTaskbarHiddenOnDisk();
-      } catch (err) {
-        if (!isQuitting) startTaskbarRehide();
-        throw err;
+        Vt = "", oe = !1, no();
+      } catch (n) {
+        throw be || ns(), n;
       }
     }
-    if ((opts == null ? void 0 : opts.persist) !== false) writeHideNativeTaskbarPref(hidden);
-    broadcastDesktopShellChanged();
-    return {
-      success: true,
-      message: hidden ? "已隐藏 Windows 任务栏" : "已恢复 Windows 任务栏"
+    return (e == null ? void 0 : e.persist) !== !1 && hc(t), pc(), {
+      success: !0,
+      message: t ? "已隐藏 Windows 任务栏" : "已恢复 Windows 任务栏"
     };
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    return { success: false, message };
+  } catch (n) {
+    return { success: !1, message: n instanceof Error ? n.message : String(n) };
   }
 }
-function appPageUrl(query) {
-  if (!VITE_DEV_SERVER_URL) return null;
-  const url = new URL(VITE_DEV_SERVER_URL);
-  for (const [key, value] of Object.entries(query)) {
-    if (value) url.searchParams.set(key, value);
-  }
-  return url.toString();
+function Fc(t) {
+  if (!Ge) return null;
+  const e = new URL(Ge);
+  for (const [n, r] of Object.entries(t))
+    r && e.searchParams.set(n, r);
+  return e.toString();
 }
-async function openAppInBrowser(query = {}) {
-  const url = appPageUrl(query);
-  if (!url) {
-    return {
-      success: false,
-      message: "没有页面地址。请用开发服务启动后再从菜单打开。"
-    };
-  }
-  await shell.openExternal(url);
-  hidePageMenu();
-  return { success: true, message: "已在浏览器打开" };
+async function st(t = {}) {
+  const e = Fc(t);
+  return e ? (await te.openExternal(e), Ic(), { success: !0, message: "已在浏览器打开" }) : {
+    success: !1,
+    message: "没有页面地址。请用开发服务启动后再从菜单打开。"
+  };
 }
-function toggleMainWindow() {
-  if (process.env.FEUDAL_ELECTRON_WINDOWS === "1") {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isVisible()) {
-        mainWindow.hide();
-      } else {
-        mainWindow.show();
-        mainWindow.focus();
-      }
-      return true;
-    }
-    createWindow();
-    void restoreDetachedWindowsOnStartup();
-    void openDailyYesterdayReviewIfNeeded();
-    return true;
-  }
-  void openAppInBrowser({});
-  return true;
+function Bc() {
+  return process.env.FEUDAL_ELECTRON_WINDOWS === "1" ? Q && !Q.isDestroyed() ? (Q.isVisible() ? Q.hide() : (Q.show(), Q.focus()), !0) : (Cl(), vl(), fd(), !0) : (st({}), !0);
 }
-function pinnedTaskbarDir() {
-  return path.join(
-    app.getPath("appData"),
+function go() {
+  return u.join(
+    N.getPath("appData"),
     "Microsoft",
     "Internet Explorer",
     "Quick Launch",
@@ -2716,86 +2123,74 @@ function pinnedTaskbarDir() {
     "TaskBar"
   );
 }
-function expandWindowsEnv(input) {
-  return input.replace(/%([^%]+)%/g, (_, name) => {
-    return process.env[name] ?? process.env[name.toUpperCase()] ?? `%${name}%`;
-  });
+function Yt(t) {
+  return t.replace(/%([^%]+)%/g, (e, n) => process.env[n] ?? process.env[n.toUpperCase()] ?? `%${n}%`);
 }
-function shortcutIconCandidates(lnkPath) {
-  var _a2;
-  const found = [];
+function Uc(t) {
+  var n;
+  const e = [];
   try {
-    const link = shell.readShortcutLink(lnkPath);
-    const rawIcon = expandWindowsEnv(((_a2 = (link.icon || "").split(",")[0]) == null ? void 0 : _a2.trim()) ?? "");
-    const target = expandWindowsEnv((link.target || "").trim());
-    if (rawIcon) found.push(rawIcon);
-    if (target) found.push(target);
+    const r = te.readShortcutLink(t), s = Yt(((n = (r.icon || "").split(",")[0]) == null ? void 0 : n.trim()) ?? ""), o = Yt((r.target || "").trim());
+    s && e.push(s), o && e.push(o);
   } catch {
   }
-  found.push(lnkPath);
-  return found;
+  return e.push(t), e;
 }
-async function shortcutIconDataUrl(lnkPath) {
-  for (const candidate of shortcutIconCandidates(lnkPath)) {
-    if (!candidate || !existsSync(candidate)) continue;
-    const ext = path.extname(candidate).toLowerCase();
-    if (ext === ".ico" || ext === ".png" || ext === ".bmp") {
-      const image = nativeImage.createFromPath(candidate);
-      if (!image.isEmpty()) {
-        return image.resize({ width: 32, height: 32 }).toDataURL();
-      }
+async function Hc(t) {
+  for (const e of Uc(t)) {
+    if (!e || !I(e)) continue;
+    const n = u.extname(e).toLowerCase();
+    if (n === ".ico" || n === ".png" || n === ".bmp") {
+      const r = Ln.createFromPath(e);
+      if (!r.isEmpty())
+        return r.resize({ width: 32, height: 32 }).toDataURL();
       continue;
     }
     try {
-      const image = await app.getFileIcon(candidate, { size: "large" });
-      if (!image.isEmpty()) return image.toDataURL();
+      const r = await N.getFileIcon(e, { size: "large" });
+      if (!r.isEmpty()) return r.toDataURL();
     } catch {
     }
   }
   return "";
 }
-async function listTaskbarShortcuts() {
+async function jc() {
   if (process.platform !== "win32") return [];
-  const dir = pinnedTaskbarDir();
-  let names = [];
+  const t = go();
+  let e = [];
   try {
-    names = (await fs.readdir(dir)).filter((name) => name.toLowerCase().endsWith(".lnk"));
+    e = (await _.readdir(t)).filter((r) => r.toLowerCase().endsWith(".lnk"));
   } catch {
     return [];
   }
-  names.sort((a, b) => a.localeCompare(b, "zh-CN"));
-  const shortcuts = [];
-  for (const name of names) {
-    const lnkPath = path.join(dir, name);
-    shortcuts.push({
-      name: name.replace(/\.lnk$/i, ""),
-      lnkPath,
-      iconDataUrl: await shortcutIconDataUrl(lnkPath)
+  e.sort((r, s) => r.localeCompare(s, "zh-CN"));
+  const n = [];
+  for (const r of e) {
+    const s = u.join(t, r);
+    n.push({
+      name: r.replace(/\.lnk$/i, ""),
+      lnkPath: s,
+      iconDataUrl: await Hc(s)
     });
   }
-  return shortcuts;
+  return n;
 }
-function shortcutExeName(lnkPath) {
-  var _a2;
+function Gc(t) {
+  var e;
   try {
-    const link = shell.readShortcutLink(lnkPath);
-    const target = expandWindowsEnv((link.target || "").trim());
-    const icon = expandWindowsEnv(((_a2 = (link.icon || "").split(",")[0]) == null ? void 0 : _a2.trim()) ?? "");
-    const file = target || icon;
-    return file ? path.basename(file) : "";
+    const n = te.readShortcutLink(t), r = Yt((n.target || "").trim()), s = Yt(((e = (n.icon || "").split(",")[0]) == null ? void 0 : e.trim()) ?? ""), o = r || s;
+    return o ? u.basename(o) : "";
   } catch {
     return "";
   }
 }
-function isExeFileName(name) {
-  return /^[A-Za-z0-9._-]+\.exe$/i.test(name);
+function wo(t) {
+  return /^[A-Za-z0-9._-]+\.exe$/i.test(t);
 }
-let windowHelper = null;
-let windowHelperBuf = "";
-const windowQueue = [];
-let foregroundWatch = null;
-let lastExternalForeground = null;
-function windowHelperScript() {
+let re = null, Fe = "";
+const Qe = [];
+let Tt = null, F = null;
+function qc() {
   return [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
@@ -3377,359 +2772,293 @@ function windowHelperScript() {
     "  [Console]::Out.Flush()",
     "}",
     ""
-  ].join("\r\n");
+  ].join(`\r
+`);
 }
-function rejectWindowQueue(err) {
-  while (windowQueue.length > 0) {
-    const slot = windowQueue.shift();
-    if (!slot || slot.done) continue;
-    slot.done = true;
-    slot.reject(err);
+function is(t) {
+  for (; Qe.length > 0; ) {
+    const e = Qe.shift();
+    !e || e.done || (e.done = !0, e.reject(t));
   }
 }
-function ensureWindowHelper() {
-  if (windowHelper && windowHelper.exitCode === null && !windowHelper.killed) return windowHelper;
-  const scriptPath = path.join(app.getPath("userData"), "win-window-helper.ps1");
-  writeFileSync(scriptPath, windowHelperScript(), "utf8");
-  const proc = spawn(
+function Kc() {
+  if (re && re.exitCode === null && !re.killed) return re;
+  const t = u.join(N.getPath("userData"), "win-window-helper.ps1");
+  he(t, qc(), "utf8");
+  const e = ye(
     "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
-    { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", t],
+    { windowsHide: !0, stdio: ["pipe", "pipe", "pipe"] }
   );
-  windowHelper = proc;
-  windowHelperBuf = "";
-  const dropWindow = (err) => {
-    noteHelperPipeError(
-      proc,
-      err,
+  re = e, Fe = "";
+  const n = (r) => {
+    oo(
+      e,
+      r,
       () => {
-        if (windowHelper === proc) windowHelper = null;
+        re === e && (re = null);
       },
-      rejectWindowQueue
+      is
     );
   };
-  proc.stdin.on("error", dropWindow);
-  proc.stdout.on("error", dropWindow);
-  proc.stderr.on("error", dropWindow);
-  proc.stdout.setEncoding("utf8");
-  proc.stdout.on("data", (chunk) => {
-    windowHelperBuf += chunk;
-    let idx = windowHelperBuf.indexOf("\n");
-    while (idx >= 0) {
-      const line = windowHelperBuf.slice(0, idx).replace(/\r$/, "").trim();
-      windowHelperBuf = windowHelperBuf.slice(idx + 1);
-      idx = windowHelperBuf.indexOf("\n");
-      if (!line) continue;
-      const slot = windowQueue.shift();
-      if (!slot || slot.done) continue;
-      slot.done = true;
-      slot.resolve(line);
+  return e.stdin.on("error", n), e.stdout.on("error", n), e.stderr.on("error", n), e.stdout.setEncoding("utf8"), e.stdout.on("data", (r) => {
+    Fe += r;
+    let s = Fe.indexOf(`
+`);
+    for (; s >= 0; ) {
+      const o = Fe.slice(0, s).replace(/\r$/, "").trim();
+      if (Fe = Fe.slice(s + 1), s = Fe.indexOf(`
+`), !o) continue;
+      const i = Qe.shift();
+      !i || i.done || (i.done = !0, i.resolve(o));
     }
-  });
-  proc.on("exit", () => {
-    if (windowHelper === proc) windowHelper = null;
-    rejectWindowQueue(new Error("窗口助手进程已退出"));
-  });
-  proc.stderr.setEncoding("utf8");
-  proc.stderr.on("data", (chunk) => {
-    const text = chunk.trim();
-    if (text) console.warn("[desktop-shell] window", text);
-  });
-  return proc;
+  }), e.on("exit", () => {
+    re === e && (re = null), is(new Error("窗口助手进程已退出"));
+  }), e.stderr.setEncoding("utf8"), e.stderr.on("data", (r) => {
+    const s = r.trim();
+    s && console.warn("[desktop-shell] window", s);
+  }), e;
 }
-function sendWindowCommand(cmd) {
-  const proc = ensureWindowHelper();
-  return new Promise((resolve, reject) => {
-    const slot = { done: false, resolve, reject };
-    const timer = setTimeout(() => {
-      if (slot.done) return;
-      slot.done = true;
-      reject(new Error(`窗口命令超时: ${cmd}`));
-    }, 8e3);
-    const finish = slot.resolve;
-    slot.resolve = (line) => {
-      clearTimeout(timer);
-      finish(line);
-    };
-    windowQueue.push(slot);
-    writeHelperLine(proc, cmd, (err) => {
-      if (slot.done) return;
-      slot.done = true;
-      clearTimeout(timer);
-      const index = windowQueue.indexOf(slot);
-      if (index >= 0) windowQueue.splice(index, 1);
-      if (windowHelper === proc) windowHelper = null;
-      reject(err);
+function z(t) {
+  const e = Kc();
+  return new Promise((n, r) => {
+    const s = { done: !1, resolve: n, reject: r }, o = setTimeout(() => {
+      s.done || (s.done = !0, r(new Error(`窗口命令超时: ${t}`)));
+    }, 8e3), i = s.resolve;
+    s.resolve = (a) => {
+      clearTimeout(o), i(a);
+    }, Qe.push(s), io(e, t, (a) => {
+      if (s.done) return;
+      s.done = !0, clearTimeout(o);
+      const c = Qe.indexOf(s);
+      c >= 0 && Qe.splice(c, 1), re === e && (re = null), r(a);
     });
   });
 }
-async function rememberExternalForeground() {
+async function as() {
   try {
-    const line = await sendWindowCommand("fg");
-    const matched = /^(\d+) (\d+) (\S+)$/.exec(line);
-    if (!matched) return;
-    const pid = Number(matched[1]);
-    if (pid === process.pid) return;
-    lastExternalForeground = { pid, hwnd: matched[2], exe: matched[3] };
+    const t = await z("fg"), e = /^(\d+) (\d+) (\S+)$/.exec(t);
+    if (!e) return;
+    const n = Number(e[1]);
+    if (n === process.pid) return;
+    F = { pid: n, hwnd: e[2], exe: e[3] };
   } catch {
   }
 }
-function startForegroundWatch() {
-  if (foregroundWatch || process.platform !== "win32") return;
-  void rememberExternalForeground();
-  foregroundWatch = setInterval(() => {
-    void rememberExternalForeground();
-  }, 400);
+function zc() {
+  Tt || process.platform !== "win32" || (as(), Tt = setInterval(() => {
+    as();
+  }, 400));
 }
-function stopForegroundWatch() {
-  if (!foregroundWatch) return;
-  clearInterval(foregroundWatch);
-  foregroundWatch = null;
+function Vc() {
+  Tt && (clearInterval(Tt), Tt = null);
 }
-async function openWindowsSearch() {
-  if (process.platform !== "win32") {
-    return { success: false, message: "只有 Windows 能打开搜索" };
-  }
+async function Yc() {
+  if (process.platform !== "win32")
+    return { success: !1, message: "只有 Windows 能打开搜索" };
   try {
-    if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
-    const line = await sendWindowCommand("search");
-    if (line !== "ok") return { success: false, message: line || "打不开搜索" };
-    return { success: true, message: "已打开搜索" };
-  } catch (e) {
-    return { success: false, message: e instanceof Error ? e.message : String(e) };
+    k && !k.isDestroyed() && k.blur();
+    const t = await z("search");
+    return t !== "ok" ? { success: !1, message: t || "打不开搜索" } : { success: !0, message: "已打开搜索" };
+  } catch (t) {
+    return { success: !1, message: t instanceof Error ? t.message : String(t) };
   }
 }
-function noteBroughtToFront(hwnd, exe) {
-  lastExternalForeground = { pid: (lastExternalForeground == null ? void 0 : lastExternalForeground.pid) ?? 0, hwnd, exe };
+function ir(t, e) {
+  F = { pid: (F == null ? void 0 : F.pid) ?? 0, hwnd: t, exe: e };
 }
-function noteMinimizedFromBar(hwnd) {
-  if ((lastExternalForeground == null ? void 0 : lastExternalForeground.hwnd) === hwnd) lastExternalForeground = null;
+function yo(t) {
+  (F == null ? void 0 : F.hwnd) === t && (F = null);
 }
-async function toggleOrLaunchShortcut(exeName) {
-  if (!isExeFileName(exeName)) return false;
-  const line = await sendWindowCommand(`list ${exeName}`);
-  if (!line || line === "none" || line.startsWith("err")) return false;
-  const windows = line.split("|").map((item) => {
-    const [hwnd, flag] = item.trim().split(" ");
-    return { hwnd, minimized: flag === "m" };
-  }).filter((item) => /^\d+$/.test(item.hwnd));
-  if (windows.length === 0) return false;
-  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
-  const front = windows.find((item) => !item.minimized && item.hwnd === (lastExternalForeground == null ? void 0 : lastExternalForeground.hwnd));
-  if (front) {
-    const minimized = await sendWindowCommand(`min ${front.hwnd}`);
-    if (minimized === "ok") noteMinimizedFromBar(front.hwnd);
-    return minimized === "ok";
+async function Xc(t) {
+  if (!wo(t)) return !1;
+  const e = await z(`list ${t}`);
+  if (!e || e === "none" || e.startsWith("err")) return !1;
+  const n = e.split("|").map((i) => {
+    const [a, c] = i.trim().split(" ");
+    return { hwnd: a, minimized: c === "m" };
+  }).filter((i) => /^\d+$/.test(i.hwnd));
+  if (n.length === 0) return !1;
+  k && !k.isDestroyed() && k.blur();
+  const r = n.find((i) => !i.minimized && i.hwnd === (F == null ? void 0 : F.hwnd));
+  if (r) {
+    const i = await z(`min ${r.hwnd}`);
+    return i === "ok" && yo(r.hwnd), i === "ok";
   }
-  const target = windows.find((item) => !item.minimized) ?? windows[0];
-  const activated = await sendWindowCommand(`act ${target.hwnd}`);
-  if (activated === "ok") noteBroughtToFront(target.hwnd, exeName);
-  return activated === "ok";
+  const s = n.find((i) => !i.minimized) ?? n[0], o = await z(`act ${s.hwnd}`);
+  return o === "ok" && ir(s.hwnd, t), o === "ok";
 }
-async function focusLaunchedShortcut(exeName) {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 350));
+async function Jc(t) {
+  for (let e = 0; e < 8; e += 1) {
+    await new Promise((n) => setTimeout(n, 350));
     try {
-      const line = await sendWindowCommand(`list ${exeName}`);
-      if (!line || line === "none" || line.startsWith("err")) continue;
-      const windows = line.split("|").map((item) => {
-        const [hwnd, flag] = item.trim().split(" ");
-        return { hwnd, minimized: flag === "m" };
-      }).filter((item) => /^\d+$/.test(item.hwnd));
-      const target = windows.find((item) => !item.minimized) ?? windows[0];
-      if (!target) continue;
-      if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
-      const activated = await sendWindowCommand(`act ${target.hwnd}`);
-      if (activated === "ok") {
-        noteBroughtToFront(target.hwnd, exeName);
+      const n = await z(`list ${t}`);
+      if (!n || n === "none" || n.startsWith("err")) continue;
+      const r = n.split("|").map((i) => {
+        const [a, c] = i.trim().split(" ");
+        return { hwnd: a, minimized: c === "m" };
+      }).filter((i) => /^\d+$/.test(i.hwnd)), s = r.find((i) => !i.minimized) ?? r[0];
+      if (!s) continue;
+      if (k && !k.isDestroyed() && k.blur(), await z(`act ${s.hwnd}`) === "ok") {
+        ir(s.hwnd, t);
         return;
       }
     } catch {
     }
   }
 }
-const taskbarWindowIconCache = /* @__PURE__ */ new Map();
-const taskbarWindowOrder = [];
-const taskbarWindowSnapshot = /* @__PURE__ */ new Map();
-async function windowAliveState(hwnd) {
-  if (!/^\d+$/.test(hwnd)) return "no";
+const cs = /* @__PURE__ */ new Map(), Sn = [], mt = /* @__PURE__ */ new Map();
+async function bo(t) {
+  if (!/^\d+$/.test(t)) return "no";
   try {
-    const line = await sendWindowCommand(`alive ${hwnd}`);
-    if (line === "min" || line === "yes") return line;
+    const e = await z(`alive ${t}`);
+    if (e === "min" || e === "yes") return e;
   } catch {
     return "yes";
   }
   return "no";
 }
-async function freezeTaskbarWindowOrder(current) {
-  const byHwnd = new Map(current.map((item) => [item.hwnd, item]));
-  for (const item of current) {
-    const prev = taskbarWindowSnapshot.get(item.hwnd);
-    const title = item.minimized && (prev == null ? void 0 : prev.title) ? prev.title : item.title || (prev == null ? void 0 : prev.title) || item.title;
-    taskbarWindowSnapshot.set(item.hwnd, {
-      title,
-      iconDataUrl: item.iconDataUrl || (prev == null ? void 0 : prev.iconDataUrl) || "",
-      exePath: item.exePath || (prev == null ? void 0 : prev.exePath) || ""
-    });
-    item.title = title;
-    item.iconDataUrl = item.iconDataUrl || (prev == null ? void 0 : prev.iconDataUrl) || "";
+async function Zc(t) {
+  const e = new Map(t.map((o) => [o.hwnd, o]));
+  for (const o of t) {
+    const i = mt.get(o.hwnd), a = o.minimized && (i != null && i.title) ? i.title : o.title || (i == null ? void 0 : i.title) || o.title;
+    mt.set(o.hwnd, {
+      title: a,
+      iconDataUrl: o.iconDataUrl || (i == null ? void 0 : i.iconDataUrl) || "",
+      exePath: o.exePath || (i == null ? void 0 : i.exePath) || ""
+    }), o.title = a, o.iconDataUrl = o.iconDataUrl || (i == null ? void 0 : i.iconDataUrl) || "";
   }
-  const missing = [...taskbarWindowSnapshot.keys()].filter((hwnd) => !byHwnd.has(hwnd));
+  const n = [...mt.keys()].filter((o) => !e.has(o));
   await Promise.all(
-    missing.map(async (hwnd) => {
-      const snap = taskbarWindowSnapshot.get(hwnd);
-      if (!snap) return;
-      const state = await windowAliveState(hwnd);
-      if (state === "no") {
-        taskbarWindowSnapshot.delete(hwnd);
+    n.map(async (o) => {
+      const i = mt.get(o);
+      if (!i) return;
+      const a = await bo(o);
+      if (a === "no") {
+        mt.delete(o);
         return;
       }
-      byHwnd.set(hwnd, {
-        hwnd,
-        title: snap.title,
-        minimized: state === "min",
-        active: false,
-        iconDataUrl: snap.iconDataUrl,
-        exePath: snap.exePath
+      e.set(o, {
+        hwnd: o,
+        title: i.title,
+        minimized: a === "min",
+        active: !1,
+        iconDataUrl: i.iconDataUrl,
+        exePath: i.exePath
       });
     })
   );
-  const live = new Set(byHwnd.keys());
-  const ordered = [];
-  for (const hwnd of taskbarWindowOrder) {
-    const item = byHwnd.get(hwnd);
-    if (!item) continue;
-    ordered.push(item);
-    byHwnd.delete(hwnd);
+  const r = new Set(e.keys()), s = [];
+  for (const o of Sn) {
+    const i = e.get(o);
+    i && (s.push(i), e.delete(o));
   }
-  for (const item of byHwnd.values()) ordered.push(item);
-  taskbarWindowOrder.splice(
+  for (const o of e.values()) s.push(o);
+  return Sn.splice(
     0,
-    taskbarWindowOrder.length,
-    ...ordered.map((item) => item.hwnd).filter((hwnd) => live.has(hwnd))
-  );
-  return ordered;
+    Sn.length,
+    ...s.map((o) => o.hwnd).filter((o) => r.has(o))
+  ), s;
 }
-async function taskbarWindowIcon(exePath) {
-  const cached = taskbarWindowIconCache.get(exePath);
-  if (cached !== void 0) return cached;
-  let iconDataUrl = "";
+async function Qc(t) {
+  const e = cs.get(t);
+  if (e !== void 0) return e;
+  let n = "";
   try {
-    if (exePath && existsSync(exePath)) {
-      const image = await app.getFileIcon(exePath, { size: "small" });
-      if (!image.isEmpty()) iconDataUrl = image.toDataURL();
+    if (t && I(t)) {
+      const r = await N.getFileIcon(t, { size: "small" });
+      r.isEmpty() || (n = r.toDataURL());
     }
   } catch {
-    iconDataUrl = "";
+    n = "";
   }
-  taskbarWindowIconCache.set(exePath, iconDataUrl);
-  return iconDataUrl;
+  return cs.set(t, n), n;
 }
-async function listOpenTaskbarWindows() {
+async function So() {
   if (process.platform !== "win32") return [];
-  const line = await sendWindowCommand(`apps ${process.pid}`);
-  if (!line || line === "none" || line.startsWith("err")) return [];
-  const rows = line.split("");
-  const windows = [];
-  for (const row of rows) {
-    const [hwnd, flag, exePath, ...titleParts] = row.split("	");
-    if (!hwnd || !/^\d+$/.test(hwnd)) continue;
-    const title = titleParts.join("	").trim();
-    if (!title) continue;
-    windows.push({
-      hwnd,
-      title,
-      minimized: flag === "m",
-      active: (lastExternalForeground == null ? void 0 : lastExternalForeground.hwnd) === hwnd,
+  const t = await z(`apps ${process.pid}`);
+  if (!t || t === "none" || t.startsWith("err")) return [];
+  const e = t.split(""), n = [];
+  for (const r of e) {
+    const [s, o, i, ...a] = r.split("	");
+    if (!s || !/^\d+$/.test(s)) continue;
+    const c = a.join("	").trim();
+    c && n.push({
+      hwnd: s,
+      title: c,
+      minimized: o === "m",
+      active: (F == null ? void 0 : F.hwnd) === s,
       iconDataUrl: "",
-      exePath: exePath ?? ""
+      exePath: i ?? ""
     });
   }
-  for (const item of windows) {
-    item.iconDataUrl = await taskbarWindowIcon(item.exePath);
-  }
-  return (await freezeTaskbarWindowOrder(windows)).map((item) => ({
-    hwnd: item.hwnd,
-    title: item.title,
-    minimized: item.minimized,
-    active: item.active,
-    iconDataUrl: item.iconDataUrl
+  for (const r of n)
+    r.iconDataUrl = await Qc(r.exePath);
+  return (await Zc(n)).map((r) => ({
+    hwnd: r.hwnd,
+    title: r.title,
+    minimized: r.minimized,
+    active: r.active,
+    iconDataUrl: r.iconDataUrl
   }));
 }
-async function listTrayIcons() {
+async function el() {
   if (process.platform !== "win32") return [];
-  const line = await sendWindowCommand("nicons");
-  if (!line || line === "none" || line.startsWith("err")) return [];
-  const rows = [];
-  for (const row of line.split("")) {
-    const [id, name, b64] = row.split("	");
-    if (!id || !/^\d+$/.test(id)) continue;
-    if (/onedrive/i.test(name || "")) continue;
-    rows.push({
-      id,
-      name: name || "托盘",
-      iconDataUrl: b64 ? `data:image/png;base64,${b64}` : ""
+  const t = await z("nicons");
+  if (!t || t === "none" || t.startsWith("err")) return [];
+  const e = [];
+  for (const n of t.split("")) {
+    const [r, s, o] = n.split("	");
+    !r || !/^\d+$/.test(r) || /onedrive/i.test(s || "") || e.push({
+      id: r,
+      name: s || "托盘",
+      iconDataUrl: o ? `data:image/png;base64,${o}` : ""
     });
   }
-  return rows;
+  return e;
 }
-async function clickTrayIcon(id) {
-  if (!/^\d+$/.test(id)) return { success: false, message: "托盘图标无效" };
-  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
-  const line = await sendWindowCommand(`nclick ${id}`);
-  if (line !== "ok") return { success: false, message: line || "打不开托盘图标" };
-  return { success: true, message: "" };
+async function tl(t) {
+  if (!/^\d+$/.test(t)) return { success: !1, message: "托盘图标无效" };
+  k && !k.isDestroyed() && k.blur();
+  const e = await z(`nclick ${t}`);
+  return e !== "ok" ? { success: !1, message: e || "打不开托盘图标" } : { success: !0, message: "" };
 }
-async function toggleTaskbarWindow(hwnd) {
-  if (!/^\d+$/.test(hwnd)) return { success: false, message: "窗口无效" };
-  const windows = await listOpenTaskbarWindows();
-  const target = windows.find((item) => item.hwnd === hwnd);
-  if (!target) return { success: false, message: "窗口已关闭" };
-  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
-  const front = !target.minimized && (lastExternalForeground == null ? void 0 : lastExternalForeground.hwnd) === hwnd;
-  const line = await sendWindowCommand(front ? `min ${hwnd}` : `act ${hwnd}`);
-  if (line !== "ok") return { success: false, message: line || "切换窗口失败" };
-  if (front) noteMinimizedFromBar(hwnd);
-  else noteBroughtToFront(hwnd, (lastExternalForeground == null ? void 0 : lastExternalForeground.exe) ?? "");
-  return { success: true, message: "" };
+async function nl(t) {
+  if (!/^\d+$/.test(t)) return { success: !1, message: "窗口无效" };
+  const n = (await So()).find((o) => o.hwnd === t);
+  if (!n) return { success: !1, message: "窗口已关闭" };
+  k && !k.isDestroyed() && k.blur();
+  const r = !n.minimized && (F == null ? void 0 : F.hwnd) === t, s = await z(r ? `min ${t}` : `act ${t}`);
+  return s !== "ok" ? { success: !1, message: s || "切换窗口失败" } : (r ? yo(t) : ir(t, (F == null ? void 0 : F.exe) ?? ""), { success: !0, message: "" });
 }
-async function launchTaskbarShortcut(lnkPath) {
-  const dir = path.resolve(pinnedTaskbarDir());
-  const resolved = path.resolve(String(lnkPath));
-  const prefix = dir.endsWith(path.sep) ? dir : dir + path.sep;
-  if (!resolved.toLowerCase().startsWith(prefix.toLowerCase()) || !resolved.toLowerCase().endsWith(".lnk")) {
-    return { success: false, message: "快捷方式路径无效" };
-  }
-  const exeName = shortcutExeName(resolved);
+async function rl(t) {
+  const e = u.resolve(go()), n = u.resolve(String(t)), r = e.endsWith(u.sep) ? e : e + u.sep;
+  if (!n.toLowerCase().startsWith(r.toLowerCase()) || !n.toLowerCase().endsWith(".lnk"))
+    return { success: !1, message: "快捷方式路径无效" };
+  const s = Gc(n);
   try {
-    if (await toggleOrLaunchShortcut(exeName)) {
-      return { success: true, message: "" };
+    if (await Xc(s))
+      return { success: !0, message: "" };
+  } catch (i) {
+    console.warn("[desktop-shell] 切换已有窗口失败，改为打开快捷方式", i);
+  }
+  const o = await te.openPath(n);
+  return o ? { success: !1, message: o } : (wo(s) && Jc(s), { success: !0, message: "已打开" });
+}
+async function Bn(t) {
+  if (!(!t || !/^\d+$/.test(t.hwnd)))
+    try {
+      if (await bo(t.hwnd) !== "yes") return;
+      await z(`act ${t.hwnd}`);
+    } catch {
     }
-  } catch (e) {
-    console.warn("[desktop-shell] 切换已有窗口失败，改为打开快捷方式", e);
-  }
-  const error = await shell.openPath(resolved);
-  if (error) return { success: false, message: error };
-  if (isExeFileName(exeName)) void focusLaunchedShortcut(exeName);
-  return { success: true, message: "已打开" };
 }
-async function restoreForegroundForKeyboard(target) {
-  if (!target || !/^\d+$/.test(target.hwnd)) return;
-  try {
-    const alive = await windowAliveState(target.hwnd);
-    if (alive !== "yes") return;
-    await sendWindowCommand(`act ${target.hwnd}`);
-  } catch {
-  }
-}
-async function toggleTouchKeyboard() {
-  if (process.platform !== "win32") {
-    return { success: false, message: "只有 Windows 能唤起虚拟键盘" };
-  }
-  const restoreTo = lastExternalForeground;
-  if (desktopBar && !desktopBar.isDestroyed()) desktopBar.blur();
-  const scriptPath = path.join(app.getPath("userData"), "touch-keyboard.ps1");
-  const ps = [
+async function sl() {
+  if (process.platform !== "win32")
+    return { success: !1, message: "只有 Windows 能唤起虚拟键盘" };
+  const t = F;
+  k && !k.isDestroyed() && k.blur();
+  const e = u.join(N.getPath("userData"), "touch-keyboard.ps1"), n = [
     "$src = @'",
     "using System;",
     "using System.Runtime.InteropServices;",
@@ -3752,116 +3081,88 @@ async function toggleTouchKeyboard() {
     "Add-Type -TypeDefinition $src -Language CSharp",
     "[TouchKeyboardToggle]::Toggle()",
     ""
-  ].join("\r\n");
-  writeFileSync(scriptPath, ps, "utf8");
+  ].join(`\r
+`);
+  he(e, n, "utf8");
   try {
-    await execFileAsync(
+    return await $(
       "powershell.exe",
-      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
-      { windowsHide: true, timeout: 15e3 }
-    );
-    await restoreForegroundForKeyboard(restoreTo);
-    return { success: true, message: "已切换虚拟键盘" };
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    console.warn("[desktop-shell] 触摸键盘切换失败，改开屏幕键盘", message);
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", e],
+      { windowsHide: !0, timeout: 15e3 }
+    ), await Bn(t), { success: !0, message: "已切换虚拟键盘" };
+  } catch (r) {
+    const s = r instanceof Error ? r.message : String(r);
+    console.warn("[desktop-shell] 触摸键盘切换失败，改开屏幕键盘", s);
     try {
-      const child = spawn("osk.exe", [], { detached: true, stdio: "ignore", windowsHide: false });
-      child.unref();
-      await restoreForegroundForKeyboard(restoreTo);
-      return { success: true, message: "已打开屏幕键盘" };
-    } catch (err) {
+      return ye("osk.exe", [], { detached: !0, stdio: "ignore", windowsHide: !1 }).unref(), await Bn(t), { success: !0, message: "已打开屏幕键盘" };
+    } catch (o) {
       return {
-        success: false,
-        message: err instanceof Error ? err.message : message
+        success: !1,
+        message: o instanceof Error ? o.message : s
       };
     }
   }
 }
-function openTaskManager() {
-  if (process.platform !== "win32") {
-    return { success: false, message: "只有 Windows 能打开任务管理器" };
-  }
-  const exe = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskmgr.exe");
-  if (!existsSync(exe)) return { success: false, message: "找不到任务管理器" };
+function ol() {
+  if (process.platform !== "win32")
+    return { success: !1, message: "只有 Windows 能打开任务管理器" };
+  const t = u.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskmgr.exe");
+  if (!I(t)) return { success: !1, message: "找不到任务管理器" };
   try {
-    const child = spawn(exe, [], { detached: true, stdio: "ignore", windowsHide: false });
-    child.unref();
-    return { success: true, message: "已打开任务管理器" };
-  } catch (err) {
-    return { success: false, message: err instanceof Error ? err.message : String(err) };
+    return ye(t, [], { detached: !0, stdio: "ignore", windowsHide: !1 }).unref(), { success: !0, message: "已打开任务管理器" };
+  } catch (e) {
+    return { success: !1, message: e instanceof Error ? e.message : String(e) };
   }
 }
-const VOLUME_POPUP_WIDTH = 320;
-const VOLUME_POPUP_HEIGHT = 480;
-function hideVolumePopup() {
-  if (volumeWin && !volumeWin.isDestroyed()) volumeWin.hide();
+const _n = 320, En = 480;
+function il() {
+  X && !X.isDestroyed() && X.hide();
 }
-function showVolumePopup() {
-  const bounds = screen.getPrimaryDisplay().bounds;
-  const barHeight = desktopBar && !desktopBar.isDestroyed() ? desktopBar.getBounds().height : DESKTOP_BAR_HEIGHT;
-  const x = bounds.x + bounds.width - VOLUME_POPUP_WIDTH - 8;
-  const y = bounds.y + bounds.height - barHeight - VOLUME_POPUP_HEIGHT - 8;
-  if (!volumeWin || volumeWin.isDestroyed()) {
-    const iconPath = resolveWindowIconPath();
-    const win = new BrowserWindow({
-      ...iconPath ? { icon: iconPath } : {},
-      x,
-      y,
-      width: VOLUME_POPUP_WIDTH,
-      height: VOLUME_POPUP_HEIGHT,
-      frame: false,
-      thickFrame: false,
-      roundedCorners: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      skipTaskbar: true,
+function al() {
+  const t = xe.getPrimaryDisplay().bounds, e = k && !k.isDestroyed() ? k.getBounds().height : rt, n = t.x + t.width - _n - 8, r = t.y + t.height - e - En - 8;
+  if (!X || X.isDestroyed()) {
+    const s = ze(), o = new W({
+      ...s ? { icon: s } : {},
+      x: n,
+      y: r,
+      width: _n,
+      height: En,
+      frame: !1,
+      thickFrame: !1,
+      roundedCorners: !1,
+      resizable: !1,
+      movable: !1,
+      minimizable: !1,
+      maximizable: !1,
+      skipTaskbar: !0,
       // 主动唤出的弹窗保持置顶（任务栏本体已不置顶，不受全屏游戏诉求影响）
-      alwaysOnTop: true,
-      focusable: true,
-      show: false,
-      autoHideMenuBar: true,
+      alwaysOnTop: !0,
+      focusable: !0,
+      show: !1,
+      autoHideMenuBar: !0,
       backgroundColor: "#1b1b1b",
       webPreferences: {
-        preload: path.join(__dirname$1, "preload.cjs"),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: false
+        preload: u.join(V, "preload.cjs"),
+        contextIsolation: !0,
+        nodeIntegration: !1,
+        sandbox: !1
       }
     });
-    volumeWin = win;
-    win.setAlwaysOnTop(true, "pop-up-menu");
-    win.on("blur", () => {
+    X = o, o.setAlwaysOnTop(!0, "pop-up-menu"), o.on("blur", () => {
       setTimeout(() => {
-        if (win.isDestroyed() || !win.isVisible() || win.isFocused()) return;
-        win.hide();
+        o.isDestroyed() || !o.isVisible() || o.isFocused() || o.hide();
       }, 160);
-    });
-    win.on("close", (event) => {
-      if (!isQuitting) {
-        event.preventDefault();
-        win.hide();
-      }
-    });
-    loadRendererInto(win, { shell: "taskbar", volume: "1" });
+    }), o.on("close", (i) => {
+      be || (i.preventDefault(), o.hide());
+    }), Ve(o, { shell: "taskbar", volume: "1" });
   }
-  volumeWin.setBounds({ x, y, width: VOLUME_POPUP_WIDTH, height: VOLUME_POPUP_HEIGHT });
-  volumeWin.show();
-  volumeWin.focus();
+  X.setBounds({ x: n, y: r, width: _n, height: En }), X.show(), X.focus();
 }
-function toggleVolumePopup() {
-  if (volumeWin && !volumeWin.isDestroyed() && volumeWin.isVisible()) {
-    hideVolumePopup();
-    return false;
-  }
-  showVolumePopup();
-  return true;
+function cl() {
+  return X && !X.isDestroyed() && X.isVisible() ? (il(), !1) : (al(), !0);
 }
-async function confirmPushThenShutdownFromBar() {
-  const parent = desktopBar && !desktopBar.isDestroyed() ? desktopBar : mainWindow && !mainWindow.isDestroyed() ? mainWindow : void 0;
-  const options = {
+async function ll() {
+  const t = k && !k.isDestroyed() ? k : Q && !Q.isDestroyed() ? Q : void 0, e = {
     type: "warning",
     buttons: ["取消", "push 并关机"],
     defaultId: 0,
@@ -3869,1446 +3170,1100 @@ async function confirmPushThenShutdownFromBar() {
     title: "push 后关机",
     message: "git push 成功后 60 秒关机",
     detail: "将执行 git add、commit、push。push 失败则不关机，关机前可在底栏取消。",
-    noLink: true
-  };
-  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-  if (response !== 1) return { success: false, message: "已取消" };
-  return triggerGitPushNowFromUi(void 0, { shutdownAfter: true });
+    noLink: !0
+  }, { response: n } = t ? await tt.showMessageBox(t, e) : await tt.showMessageBox(e);
+  return n !== 1 ? { success: !1, message: "已取消" } : ti(void 0, { shutdownAfter: !0 });
 }
-const QQ_OCCLUSION_FLAG = "--disable-features=CalculateNativeWinOcclusion";
-async function patchQqShortcuts() {
+const ul = "--disable-features=CalculateNativeWinOcclusion";
+async function dl() {
   if (process.platform !== "win32") return;
-  const roots = [
-    path.join(process.env.ProgramData || "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"),
-    path.join(process.env.APPDATA || "", "Microsoft", "Windows", "Start Menu"),
-    path.join(process.env.APPDATA || "", "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar")
-  ];
-  const visit = async (dir) => {
-    let entries;
+  const t = [
+    u.join(process.env.ProgramData || "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"),
+    u.join(process.env.APPDATA || "", "Microsoft", "Windows", "Start Menu"),
+    u.join(process.env.APPDATA || "", "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar")
+  ], e = async (n) => {
+    let r;
     try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
+      r = await _.readdir(n, { withFileTypes: !0 });
     } catch {
       return;
     }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        await visit(full);
+    for (const s of r) {
+      const o = u.join(n, s.name);
+      if (s.isDirectory()) {
+        await e(o);
         continue;
       }
-      if (!entry.name.toLowerCase().endsWith(".lnk")) continue;
-      try {
-        const link = shell.readShortcutLink(full);
-        if (path.basename(link.target || "").toLowerCase() !== "qq.exe") continue;
-        const args = link.args || "";
-        if (args.includes("CalculateNativeWinOcclusion")) continue;
-        shell.writeShortcutLink(full, "update", {
-          target: link.target,
-          args: `${args} ${QQ_OCCLUSION_FLAG}`.trim()
-        });
-      } catch (err) {
-        console.warn("[desktop-shell] 写入 QQ 启动参数失败", full, err);
-      }
+      if (s.name.toLowerCase().endsWith(".lnk"))
+        try {
+          const i = te.readShortcutLink(o);
+          if (u.basename(i.target || "").toLowerCase() !== "qq.exe") continue;
+          const a = i.args || "";
+          if (a.includes("CalculateNativeWinOcclusion")) continue;
+          te.writeShortcutLink(o, "update", {
+            target: i.target,
+            args: `${a} ${ul}`.trim()
+          });
+        } catch (i) {
+          console.warn("[desktop-shell] 写入 QQ 启动参数失败", o, i);
+        }
     }
   };
-  for (const root of roots) await visit(root);
+  for (const n of t) await e(n);
 }
-async function startDesktopShell(cacheCleared) {
-  clearDesktopShellUserQuit();
-  if (diskSaysNativeTaskbarHidden()) nativeTaskbarHidden = true;
-  void patchQqShortcuts();
-  hookDesktopShellMetrics();
-  createDesktopBar(cacheCleared);
-  startDesktopBarKeepVisible();
-  setTimeout(suppressDwmNotificationWindow, 600);
-  setTimeout(suppressDwmNotificationWindow, 1600);
-  if (process.platform !== "win32") return;
-  process.once("exit", () => {
-    if (!nativeTaskbarHidden) return;
-    try {
-      restoreNativeTaskbarSync();
-    } catch (err) {
-      console.warn("[desktop-shell] 退出时恢复任务栏失败", err);
-    }
-  });
-  startForegroundWatch();
-  if (!readHideNativeTaskbarPref()) return;
-  const result = await setNativeTaskbarHidden(true, { persist: false });
-  markStartup("native-taskbar-hidden", result.success ? "ok" : `失败：${result.message}`);
-  if (!result.success) {
-    console.warn("[desktop-shell] 启动时隐藏任务栏失败", result.message);
-  }
-}
-function resolveSafePath(requested) {
-  const resolved = path.resolve(requested);
-  return resolved;
-}
-async function ensureParentDir(filePath) {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-}
-const fileLockQueues = /* @__PURE__ */ new Map();
-const FILE_LOCK_STALE_MS = 5e3;
-const FILE_LOCK_RETRY_MS = 25;
-const FILE_LOCK_TIMEOUT_MS = 5e3;
-async function acquireLockFile(lockPath) {
-  const deadline = Date.now() + FILE_LOCK_TIMEOUT_MS;
-  await ensureParentDir(lockPath);
-  for (; ; ) {
-    try {
-      const handle = await fs.open(lockPath, "wx");
-      await handle.writeFile(String(process.pid), "utf8");
-      await handle.close();
-      return;
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
+async function fl(t) {
+  if (dc(), rr() && (oe = !0), dl(), Wc(), co(t), Pc(), setTimeout(Dt, 600), setTimeout(Dt, 1600), process.platform !== "win32" || (process.once("exit", () => {
+    if (oe)
       try {
-        const st = await fs.stat(lockPath);
-        if (Date.now() - st.mtimeMs > FILE_LOCK_STALE_MS) {
-          await fs.unlink(lockPath).catch(() => void 0);
+        sr();
+      } catch (n) {
+        console.warn("[desktop-shell] 退出时恢复任务栏失败", n);
+      }
+  }), zc(), !mc())) return;
+  const e = await an(!0, { persist: !1 });
+  Xe("native-taskbar-hidden", e.success ? "ok" : `失败：${e.message}`), e.success || console.warn("[desktop-shell] 启动时隐藏任务栏失败", e.message);
+}
+function D(t) {
+  return u.resolve(t);
+}
+async function H(t) {
+  await _.mkdir(u.dirname(t), { recursive: !0 });
+}
+const ls = /* @__PURE__ */ new Map(), ml = 5e3, hl = 25, pl = 5e3;
+async function us(t) {
+  const e = Date.now() + pl;
+  for (await H(t); ; )
+    try {
+      const n = await _.open(t, "wx");
+      await n.writeFile(String(process.pid), "utf8"), await n.close();
+      return;
+    } catch (n) {
+      if (n.code !== "EEXIST") throw n;
+      try {
+        const r = await _.stat(t);
+        if (Date.now() - r.mtimeMs > ml) {
+          await _.unlink(t).catch(() => {
+          });
           continue;
         }
       } catch {
         continue;
       }
-      if (Date.now() > deadline) {
-        throw new Error(`获取文件锁超时：${lockPath}`);
-      }
-      await new Promise((r) => setTimeout(r, FILE_LOCK_RETRY_MS));
+      if (Date.now() > e)
+        throw new Error(`获取文件锁超时：${t}`);
+      await new Promise((r) => setTimeout(r, hl));
     }
-  }
 }
-async function withFileLock(targetPath, fn) {
-  const key = path.resolve(targetPath);
-  const lockPath = `${key}.lock`;
-  const prev = fileLockQueues.get(key) ?? Promise.resolve();
-  const run = prev.then(
+async function ar(t, e) {
+  const n = u.resolve(t), r = `${n}.lock`, o = (ls.get(n) ?? Promise.resolve()).then(
     async () => {
-      await acquireLockFile(lockPath);
+      await us(r);
       try {
-        return await fn();
+        return await e();
       } finally {
-        await fs.unlink(lockPath).catch(() => void 0);
+        await _.unlink(r).catch(() => {
+        });
       }
     },
     async () => {
-      await acquireLockFile(lockPath);
+      await us(r);
       try {
-        return await fn();
+        return await e();
       } finally {
-        await fs.unlink(lockPath).catch(() => void 0);
+        await _.unlink(r).catch(() => {
+        });
       }
     }
   );
-  fileLockQueues.set(
-    key,
-    run.then(
-      () => void 0,
-      () => void 0
+  return ls.set(
+    n,
+    o.then(
+      () => {
+      },
+      () => {
+      }
     )
-  );
-  return run;
+  ), o;
 }
-async function writeFileAtomic(filePath, content) {
-  await ensureParentDir(filePath);
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(tmp, content);
-  await fs.rename(tmp, filePath);
+async function cr(t, e) {
+  await H(t);
+  const n = `${t}.${process.pid}.${Date.now()}.tmp`;
+  await _.writeFile(n, e), await _.rename(n, t);
 }
-async function writeWin32CodepageFile(filePath, content, codepage) {
+async function gl(t, e, n) {
   if (process.platform !== "win32") {
-    await fs.writeFile(filePath, content, "utf8");
+    await _.writeFile(t, e, "utf8");
     return;
   }
-  const tmp = `${filePath}.${process.pid}.utf8tmp`;
-  await fs.writeFile(tmp, content, "utf8");
-  const ps = [
+  const r = `${t}.${process.pid}.utf8tmp`;
+  await _.writeFile(r, e, "utf8");
+  const s = [
     "$utf8 = New-Object System.Text.UTF8Encoding $false",
-    `$enc = [Text.Encoding]::GetEncoding(${codepage})`,
-    `$t = [IO.File]::ReadAllText(${JSON.stringify(tmp)}, $utf8)`,
-    `[IO.File]::WriteAllText(${JSON.stringify(filePath)}, $t, $enc)`
+    `$enc = [Text.Encoding]::GetEncoding(${n})`,
+    `$t = [IO.File]::ReadAllText(${JSON.stringify(r)}, $utf8)`,
+    `[IO.File]::WriteAllText(${JSON.stringify(t)}, $t, $enc)`
   ].join("; ");
   try {
-    await execFileAsync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], {
+    await $("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", s], {
       timeout: 12e4,
-      windowsHide: true
+      windowsHide: !0
     });
   } finally {
-    await fs.unlink(tmp).catch(() => void 0);
+    await _.unlink(r).catch(() => {
+    });
   }
 }
-async function openCadDxfOnce(filePath) {
-  if (process.platform !== "win32") {
-    const err = await shell.openPath(filePath);
-    return err || null;
-  }
-  const scriptPath = path.join(resolveRepoRoot(), ".vscode", "scripts", "open-cad-dxf.ps1");
+async function wl(t) {
+  if (process.platform !== "win32")
+    return await te.openPath(t) || null;
+  const e = u.join(J(), ".vscode", "scripts", "open-cad-dxf.ps1");
   try {
-    await execFileAsync(
+    return await $(
       "powershell.exe",
-      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-FilePath", filePath],
-      { timeout: 9e4, windowsHide: true }
-    );
-    return null;
-  } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", e, "-FilePath", t],
+      { timeout: 9e4, windowsHide: !0 }
+    ), null;
+  } catch (n) {
+    return n instanceof Error ? n.message : String(n);
   }
 }
-const APP_CACHE_SUBDIR = "app-cache";
-const YESTERDAY_REVIEW_DAILY_POPUP_KEY = "yesterday_review_daily_popup_last_date_v2";
-const YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY = "yesterday_review_daily_popup_enabled_v1";
-function appCacheFilePath(key) {
-  const safe = key.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 180) || "key";
-  return path.join(app.getPath("userData"), APP_CACHE_SUBDIR, `${safe}.json`);
+const yl = "app-cache", bl = "yesterday_review_daily_popup_last_date_v2", Sl = "yesterday_review_daily_popup_enabled_v1";
+function Ce(t) {
+  const e = t.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 180) || "key";
+  return u.join(N.getPath("userData"), yl, `${e}.json`);
 }
-function attachWindowToTray(win) {
-  win.on("close", (event) => {
-    if (!isQuitting) {
-      event.preventDefault();
-      hideToTray();
-    }
+function _l(t) {
+  t.on("close", (e) => {
+    be || (e.preventDefault(), ic());
   });
 }
-function loadRendererInto(win, query) {
-  if (VITE_DEV_SERVER_URL) {
-    const u = new URL(VITE_DEV_SERVER_URL);
-    for (const [k, v] of Object.entries(query)) {
-      u.searchParams.set(k, v);
-    }
-    void win.loadURL(u.toString());
+function Ve(t, e) {
+  if (Ge) {
+    const n = new URL(Ge);
+    for (const [r, s] of Object.entries(e))
+      n.searchParams.set(r, s);
+    t.loadURL(n.toString());
   } else {
-    const indexPath = path.join(RENDERER_DIST, "index.html");
-    const fileHref = pathToFileURL(indexPath).href;
-    const u = new URL(fileHref);
-    for (const [k, v] of Object.entries(query)) {
-      u.searchParams.set(k, String(v));
-    }
-    void win.loadURL(u.toString());
+    const n = u.join(nc, "index.html"), r = Xn(n).href, s = new URL(r);
+    for (const [o, i] of Object.entries(e))
+      s.searchParams.set(o, String(i));
+    t.loadURL(s.toString());
   }
 }
-function attachWebContentsFocusOnActivate(win) {
-  win.on("focus", () => {
-    if (!win.isDestroyed() && win.isFocused()) {
-      win.webContents.focus();
-    }
+function lr(t) {
+  t.on("focus", () => {
+    !t.isDestroyed() && t.isFocused() && t.webContents.focus();
   });
 }
-function isHttpOrHttpsUrl(url) {
+function El(t) {
   try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    const e = new URL(t);
+    return e.protocol === "http:" || e.protocol === "https:";
   } catch {
-    return false;
+    return !1;
   }
 }
-function isAppRendererUrl(url) {
+function Pl(t) {
   try {
-    const parsed = new URL(url);
-    if (parsed.protocol === "file:") {
-      return true;
-    }
-    if (!VITE_DEV_SERVER_URL) {
-      return false;
-    }
-    return parsed.origin === new URL(VITE_DEV_SERVER_URL).origin;
+    const e = new URL(t);
+    return e.protocol === "file:" ? !0 : Ge ? e.origin === new URL(Ge).origin : !1;
   } catch {
-    return false;
+    return !1;
   }
 }
-function shouldOpenInDefaultBrowser(url) {
-  return isHttpOrHttpsUrl(url) && !isAppRendererUrl(url);
+function Un(t) {
+  return El(t) && !Pl(t);
 }
-function attachOpenExternalLinksInDefaultBrowser(contents) {
-  contents.setWindowOpenHandler(({ url }) => {
-    if (shouldOpenInDefaultBrowser(url)) {
-      void shell.openExternal(url);
-      return { action: "deny" };
-    }
-    return { action: "allow" };
-  });
-  contents.on("will-navigate", (event, url) => {
-    if (!shouldOpenInDefaultBrowser(url)) {
-      return;
-    }
-    event.preventDefault();
-    void shell.openExternal(url);
+function Tl(t) {
+  t.setWindowOpenHandler(({ url: e }) => Un(e) ? (te.openExternal(e), { action: "deny" }) : { action: "allow" }), t.on("will-navigate", (e, n) => {
+    Un(n) && (e.preventDefault(), te.openExternal(n));
   });
 }
-function refocusRendererFromIpc(event) {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed() || !win.isFocused()) {
-    return;
-  }
-  event.sender.focus();
+function Mt(t) {
+  const e = W.fromWebContents(t.sender);
+  !e || e.isDestroyed() || !e.isFocused() || t.sender.focus();
 }
-function createWindow() {
-  const iconPath = resolveWindowIconPath();
-  const win = new BrowserWindow({
-    ...iconPath ? { icon: iconPath } : {},
+function Cl() {
+  const t = ze(), e = new W({
+    ...t ? { icon: t } : {},
     width: 580,
     height: 800,
-    skipTaskbar: true,
+    skipTaskbar: !0,
     webPreferences: {
-      preload: path.join(__dirname$1, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false
+      preload: u.join(V, "preload.cjs"),
+      contextIsolation: !0,
+      nodeIntegration: !1,
+      sandbox: !1
     }
   });
-  mainWindow = win;
-  setupTray();
-  attachWindowToTray(win);
-  attachWebContentsFocusOnActivate(win);
-  loadRendererInto(win, {});
-  return win;
+  return Q = e, ac(), _l(e), lr(e), Ve(e, {}), e;
 }
-const DETACHED_WINDOW_DEFAULT = { width: 640, height: 820 };
-const KIRA_MINI_INPUT_SIZE = { width: 480, height: 132 };
-const DETACHED_WINDOW_SIZE = {
+const ur = { width: 640, height: 820 }, Il = { width: 480, height: 132 }, dr = {
   todoTask: { width: 960, height: 820 },
   extraPartList: { width: 960, height: 820 },
   diary: { width: 1100, height: 860 },
   yesterdayReview: { width: 920, height: 860 },
   workflowHall: { width: 1100, height: 860 },
-  materialPrepCalc: { width: 980, height: 820 }
-};
-const DETACHED_ORB_SIZE = 56;
-const DETACHED_WINDOWS_SESSION_KEY = "detached_windows.v1";
-const detachedExpandedBounds = /* @__PURE__ */ new Map();
-const detachedOrbPosition = /* @__PURE__ */ new Map();
-const detachedPopupBoundsByTab = /* @__PURE__ */ new Map();
-const detachedWindowMeta = /* @__PURE__ */ new Map();
-let persistDetachedSessionEnabled = true;
-function detachedOrbCacheKey(tab) {
-  return `detached_orb_position.v1.${tab}`;
+  materialPrepCalc: { width: 980, height: 820 },
+  kagurataisen: { width: 1200, height: 860 }
+}, j = 56, _o = "detached_windows.v1", ot = /* @__PURE__ */ new Map(), et = /* @__PURE__ */ new Map(), fr = /* @__PURE__ */ new Map(), ie = /* @__PURE__ */ new Map();
+let Hn = !0;
+function Eo(t) {
+  return `detached_orb_position.v1.${t}`;
 }
-async function loadDetachedOrbPosition(tab) {
+async function xl(t) {
   try {
-    const raw = await fs.readFile(appCacheFilePath(detachedOrbCacheKey(tab)), "utf8");
-    const j = JSON.parse(raw);
-    const x = Number(j.x);
-    const y = Number(j.y);
-    if (Number.isFinite(x) && Number.isFinite(y)) {
-      return { x: Math.round(x), y: Math.round(y) };
-    }
+    const e = await _.readFile(Ce(Eo(t)), "utf8"), n = JSON.parse(e), r = Number(n.x), s = Number(n.y);
+    if (Number.isFinite(r) && Number.isFinite(s))
+      return { x: Math.round(r), y: Math.round(s) };
   } catch {
   }
   return null;
 }
-function saveDetachedOrbPosition(tab, pos) {
-  void (async () => {
+function Al(t, e) {
+  (async () => {
     try {
-      const filePath = appCacheFilePath(detachedOrbCacheKey(tab));
-      await ensureParentDir(filePath);
-      await fs.writeFile(
-        filePath,
-        JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) }),
+      const n = Ce(Eo(t));
+      await H(n), await _.writeFile(
+        n,
+        JSON.stringify({ x: Math.round(e.x), y: Math.round(e.y) }),
         "utf8"
       );
     } catch {
     }
   })();
 }
-function rememberDetachedOrbPosition(win, bounds) {
-  const b = bounds ?? win.getBounds();
-  const pos = { x: Math.round(b.x), y: Math.round(b.y) };
-  detachedOrbPosition.set(win.id, pos);
-  const meta = detachedWindowMeta.get(win.id);
-  if (meta) {
-    saveDetachedOrbPosition(meta.initialTab, pos);
-  }
+function mr(t, e) {
+  const n = e ?? t.getBounds(), r = { x: Math.round(n.x), y: Math.round(n.y) };
+  et.set(t.id, r);
+  const s = ie.get(t.id);
+  s && Al(s.initialTab, r);
 }
-function normalizeOrbPosition(raw) {
-  if (!raw || typeof raw !== "object") {
+function Dl(t) {
+  if (!t || typeof t != "object")
     return null;
-  }
-  const o = raw;
-  const x = Number(o.x);
-  const y = Number(o.y);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) {
-    return null;
-  }
-  return { x: Math.round(x), y: Math.round(y) };
+  const e = t, n = Number(e.x), r = Number(e.y);
+  return !Number.isFinite(n) || !Number.isFinite(r) ? null : { x: Math.round(n), y: Math.round(r) };
 }
-function parseDetachedWindowMode(raw) {
-  return raw === "popup" || raw === "float" ? raw : void 0;
+function Po(t) {
+  return t === "popup" || t === "float" ? t : void 0;
 }
-function resolveDetachedWindowMode(extraQuery, restore, explicit) {
-  return explicit ?? (extraQuery.autoReview === "1" ? "popup" : "float");
+function Nl(t, e, n) {
+  return n ?? (t.autoReview === "1" ? "popup" : "float");
 }
-function parseDetachedExtraQuery(raw) {
-  if (!raw || typeof raw !== "object") {
-    return void 0;
-  }
-  const o = raw;
-  const out = {};
-  if (o.autoReview === true || o.autoReview === "1") {
-    out.autoReview = "1";
-  }
-  return Object.keys(out).length > 0 ? out : void 0;
+function kl(t) {
+  if (!t || typeof t != "object")
+    return;
+  const e = t, n = {};
+  return (e.autoReview === !0 || e.autoReview === "1") && (n.autoReview = "1"), Object.keys(n).length > 0 ? n : void 0;
 }
-function collectDetachedWindowsForSession() {
-  const out = [];
-  for (const [winId, meta] of detachedWindowMeta) {
-    if (meta.mode !== "float") {
+function Ll() {
+  const t = [];
+  for (const [e, n] of ie) {
+    if (n.mode !== "float")
       continue;
-    }
-    const win = BrowserWindow.fromId(winId);
-    if (!win || win.isDestroyed()) {
+    const r = W.fromId(e);
+    if (!r || r.isDestroyed())
       continue;
-    }
-    const bounds = win.getBounds();
-    const expandedFromMap = normalizeDetachedBounds(detachedExpandedBounds.get(winId));
-    const expandedBounds = expandedFromMap ?? {
-      x: bounds.x,
-      y: bounds.y,
-      width: meta.defaultWidth,
-      height: meta.defaultHeight
-    };
-    const orbPos = detachedOrbPosition.get(winId) ?? { x: bounds.x, y: bounds.y };
-    const extraQuery = Object.keys(meta.extraQuery).length > 0 ? meta.extraQuery : void 0;
-    out.push({
-      tab: meta.initialTab,
-      orbCollapsed: true,
-      expandedBounds,
+    const s = r.getBounds(), i = it(ot.get(e)) ?? {
+      x: s.x,
+      y: s.y,
+      width: n.defaultWidth,
+      height: n.defaultHeight
+    }, a = et.get(e) ?? { x: s.x, y: s.y }, c = Object.keys(n.extraQuery).length > 0 ? n.extraQuery : void 0;
+    t.push({
+      tab: n.initialTab,
+      orbCollapsed: !0,
+      expandedBounds: i,
       mode: "float",
-      orbBounds: orbPos,
-      ...extraQuery ? { extraQuery } : {}
+      orbBounds: a,
+      ...c ? { extraQuery: c } : {}
     });
   }
-  return out;
+  return t;
 }
-function persistDetachedWindowsSession() {
-  if (!persistDetachedSessionEnabled) {
-    return;
-  }
-  void (async () => {
+function Oe() {
+  Hn && (async () => {
     try {
-      const filePath = appCacheFilePath(DETACHED_WINDOWS_SESSION_KEY);
-      await withFileLock(
-        filePath,
-        () => writeFileAtomic(filePath, JSON.stringify({ version: 1, windows: collectDetachedWindowsForSession() }))
+      const t = Ce(_o);
+      await ar(
+        t,
+        () => cr(t, JSON.stringify({ version: 1, windows: Ll() }))
       );
     } catch {
     }
   })();
 }
-async function loadDetachedWindowsSession() {
+async function Rl() {
   try {
-    const raw = await fs.readFile(appCacheFilePath(DETACHED_WINDOWS_SESSION_KEY), "utf8");
-    const j = JSON.parse(raw);
-    if (j.version !== 1 || !Array.isArray(j.windows)) {
+    const t = await _.readFile(Ce(_o), "utf8"), e = JSON.parse(t);
+    if (e.version !== 1 || !Array.isArray(e.windows))
       return [];
-    }
-    const out = [];
-    for (const item of j.windows) {
-      if (!item || typeof item !== "object") {
+    const n = [];
+    for (const r of e.windows) {
+      if (!r || typeof r != "object")
         continue;
-      }
-      const o = item;
-      const tabRaw = typeof o.tab === "string" ? o.tab : "";
-      if (!isRootTab(tabRaw)) {
+      const s = r, o = typeof s.tab == "string" ? s.tab : "";
+      if (!Rt(o))
         continue;
-      }
-      const expandedBounds = normalizeDetachedBounds(o.expandedBounds);
-      if (!expandedBounds) {
+      const i = it(s.expandedBounds);
+      if (!i)
         continue;
-      }
-      const orbBounds = normalizeOrbPosition(o.orbBounds) ?? void 0;
-      const extraQuery = parseDetachedExtraQuery(o.extraQuery);
-      const mode = parseDetachedWindowMode(o.mode);
-      out.push({
-        tab: tabRaw,
-        orbCollapsed: o.orbCollapsed === true,
-        expandedBounds,
-        ...mode ? { mode } : {},
-        ...orbBounds ? { orbBounds } : {},
-        ...extraQuery ? { extraQuery } : {}
+      const a = Dl(s.orbBounds) ?? void 0, c = kl(s.extraQuery), l = Po(s.mode);
+      n.push({
+        tab: o,
+        orbCollapsed: s.orbCollapsed === !0,
+        expandedBounds: i,
+        ...l ? { mode: l } : {},
+        ...a ? { orbBounds: a } : {},
+        ...c ? { extraQuery: c } : {}
       });
     }
-    return out;
+    return n;
   } catch {
     return [];
   }
 }
-async function restoreDetachedWindowsOnStartup() {
-  if (process.env.FEUDAL_ELECTRON_WINDOWS !== "1") return;
-  persistDetachedSessionEnabled = false;
-  try {
-    const entries = await loadDetachedWindowsSession();
-    for (const entry of entries) {
-      if (entry.mode === "popup") {
-        continue;
+async function vl() {
+  if (process.env.FEUDAL_ELECTRON_WINDOWS === "1") {
+    Hn = !1;
+    try {
+      const t = await Rl();
+      for (const e of t)
+        e.mode !== "popup" && No(e.tab, e.extraQuery ?? {}, {
+          orbBounds: e.orbBounds,
+          expandedBounds: e.expandedBounds
+        });
+    } finally {
+      Hn = !0, Oe();
+    }
+  }
+}
+function hr(t) {
+  var s;
+  const e = ie.get(t.id);
+  if (!e || e.mode !== "popup" || ((s = e.extraQuery) == null ? void 0 : s.mini) === "1")
+    return;
+  const n = t.getBounds();
+  if (n.width <= j || n.height <= j)
+    return;
+  const r = {
+    x: n.x,
+    y: n.y,
+    width: n.width,
+    height: n.height
+  };
+  ot.set(t.id, r), fr.set(e.initialTab, r);
+}
+function To(t) {
+  const e = () => {
+    if (t.isDestroyed())
+      return;
+    const n = ie.get(t.id);
+    if (n) {
+      if (n.mode === "float") {
+        mr(t), Oe();
+        return;
       }
-      openDetachedOrb(entry.tab, entry.extraQuery ?? {}, {
-        orbBounds: entry.orbBounds,
-        expandedBounds: entry.expandedBounds
-      });
+      hr(t), Oe();
     }
-  } finally {
-    persistDetachedSessionEnabled = true;
-    persistDetachedWindowsSession();
-  }
-}
-function rememberDetachedPopupBoundsFromWindow(win) {
-  var _a2;
-  const meta = detachedWindowMeta.get(win.id);
-  if (!meta || meta.mode !== "popup") {
-    return;
-  }
-  if (((_a2 = meta.extraQuery) == null ? void 0 : _a2.mini) === "1") {
-    return;
-  }
-  const bounds = win.getBounds();
-  if (bounds.width <= DETACHED_ORB_SIZE || bounds.height <= DETACHED_ORB_SIZE) {
-    return;
-  }
-  const saved = {
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height
   };
-  detachedExpandedBounds.set(win.id, saved);
-  detachedPopupBoundsByTab.set(meta.initialTab, saved);
+  t.on("moved", e), t.on("resized", e);
 }
-function attachDetachedWindowPersistenceHandlers(win) {
-  const onBoundsChanged = () => {
-    if (win.isDestroyed()) {
-      return;
-    }
-    const meta = detachedWindowMeta.get(win.id);
-    if (!meta) {
-      return;
-    }
-    if (meta.mode === "float") {
-      rememberDetachedOrbPosition(win);
-      persistDetachedWindowsSession();
-      return;
-    }
-    rememberDetachedPopupBoundsFromWindow(win);
-    persistDetachedWindowsSession();
-  };
-  win.on("moved", onBoundsChanged);
-  win.on("resized", onBoundsChanged);
-}
-function setDetachedOrbShape(win) {
-  if (process.platform !== "win32" && process.platform !== "darwin") {
+function Ol(t) {
+  if (process.platform !== "win32" && process.platform !== "darwin")
     return;
+  const e = j, n = e / 2, r = [];
+  for (let s = 0; s < e; s += 1) {
+    const o = s + 0.5 - n, i = Math.sqrt(Math.max(0, n * n - o * o)), a = Math.ceil(i * 2), c = Math.floor(n - i);
+    a > 0 && r.push({ x: c, y: s, width: a, height: 1 });
   }
-  const size = DETACHED_ORB_SIZE;
-  const radius = size / 2;
-  const rects = [];
-  for (let y = 0; y < size; y += 1) {
-    const dy = y + 0.5 - radius;
-    const halfWidth = Math.sqrt(Math.max(0, radius * radius - dy * dy));
-    const width = Math.ceil(halfWidth * 2);
-    const x = Math.floor(radius - halfWidth);
-    if (width > 0) {
-      rects.push({ x, y, width, height: 1 });
-    }
-  }
-  win.setShape(rects);
+  t.setShape(r);
 }
-function normalizeDetachedBounds(raw) {
-  if (!raw || typeof raw !== "object") {
+function it(t) {
+  if (!t || typeof t != "object")
     return null;
-  }
-  const o = raw;
-  const bounds = {
-    x: Number(o.x),
-    y: Number(o.y),
-    width: Number(o.width),
-    height: Number(o.height)
+  const e = t, n = {
+    x: Number(e.x),
+    y: Number(e.y),
+    width: Number(e.width),
+    height: Number(e.height)
   };
-  if (!Number.isFinite(bounds.x) || !Number.isFinite(bounds.y) || !Number.isFinite(bounds.width) || !Number.isFinite(bounds.height) || bounds.width <= DETACHED_ORB_SIZE || bounds.height <= DETACHED_ORB_SIZE) {
-    return null;
-  }
-  return bounds;
+  return !Number.isFinite(n.x) || !Number.isFinite(n.y) || !Number.isFinite(n.width) || !Number.isFinite(n.height) || n.width <= j || n.height <= j ? null : n;
 }
-function setupDetachedOrbWindow(win, orbPos) {
-  win.setMinimumSize(DETACHED_ORB_SIZE, DETACHED_ORB_SIZE);
-  win.setMaximumSize(DETACHED_ORB_SIZE, DETACHED_ORB_SIZE);
-  win.setResizable(false);
-  win.setBounds(
+function ds(t, e) {
+  t.setMinimumSize(j, j), t.setMaximumSize(j, j), t.setResizable(!1), t.setBounds(
     {
-      x: orbPos.x,
-      y: orbPos.y,
-      width: DETACHED_ORB_SIZE,
-      height: DETACHED_ORB_SIZE
+      x: e.x,
+      y: e.y,
+      width: j,
+      height: j
     },
-    false
-  );
-  rememberDetachedOrbPosition(win, orbPos);
-  setDetachedOrbShape(win);
+    !1
+  ), mr(t, e), Ol(t);
 }
-function findDetachedWindowByTab(tab, mode, extraQuery) {
-  var _a2, _b, _c, _d;
-  const wantHall = ((extraQuery == null ? void 0 : extraQuery.hallTab) ?? "").trim();
-  const wantExcel = ((extraQuery == null ? void 0 : extraQuery.excelPath) ?? "").trim().toLowerCase();
-  const wantPrepMachine = ((extraQuery == null ? void 0 : extraQuery.prepMachineName) ?? "").trim();
-  const wantPrepOrder = ((extraQuery == null ? void 0 : extraQuery.prepOrderFolderName) ?? "").trim();
-  for (const [winId, meta] of detachedWindowMeta) {
-    if (meta.initialTab !== tab) {
+function Xt(t, e, n) {
+  var a, c, l, h;
+  const r = ((n == null ? void 0 : n.hallTab) ?? "").trim(), s = ((n == null ? void 0 : n.excelPath) ?? "").trim().toLowerCase(), o = ((n == null ? void 0 : n.prepMachineName) ?? "").trim(), i = ((n == null ? void 0 : n.prepOrderFolderName) ?? "").trim();
+  for (const [w, d] of ie) {
+    if (d.initialTab !== t || e && d.mode !== e)
       continue;
-    }
-    if (mode && meta.mode !== mode) {
+    const m = (((a = d.extraQuery) == null ? void 0 : a.hallTab) ?? "").trim();
+    if (r !== m)
       continue;
-    }
-    const haveHall = (((_a2 = meta.extraQuery) == null ? void 0 : _a2.hallTab) ?? "").trim();
-    if (wantHall !== haveHall) {
+    const p = (((c = d.extraQuery) == null ? void 0 : c.excelPath) ?? "").trim().toLowerCase();
+    if (s !== p)
       continue;
-    }
-    const haveExcel = (((_b = meta.extraQuery) == null ? void 0 : _b.excelPath) ?? "").trim().toLowerCase();
-    if (wantExcel !== haveExcel) {
+    const g = (((l = d.extraQuery) == null ? void 0 : l.prepMachineName) ?? "").trim();
+    if (o !== g)
       continue;
-    }
-    const havePrepMachine = (((_c = meta.extraQuery) == null ? void 0 : _c.prepMachineName) ?? "").trim();
-    if (wantPrepMachine !== havePrepMachine) {
+    const f = (((h = d.extraQuery) == null ? void 0 : h.prepOrderFolderName) ?? "").trim();
+    if (i !== f)
       continue;
-    }
-    const havePrepOrder = (((_d = meta.extraQuery) == null ? void 0 : _d.prepOrderFolderName) ?? "").trim();
-    if (wantPrepOrder !== havePrepOrder) {
-      continue;
-    }
-    const win = BrowserWindow.fromId(winId);
-    if (win && !win.isDestroyed()) {
-      return win;
-    }
+    const y = W.fromId(w);
+    if (y && !y.isDestroyed())
+      return y;
   }
   return null;
 }
-function detachedWindowTitle(initialTab, extraQuery) {
-  if (extraQuery.mini === "1") {
+function Co(t, e) {
+  if (e.mini === "1")
     return "Kira 输入";
-  }
-  if (extraQuery.hallTab === "material") {
+  if (e.hallTab === "material")
     return "备料汇总";
-  }
-  if (extraQuery.hallTab === "catalog") {
+  if (e.hallTab === "catalog")
     return "整机目录BOM";
+  if (e.hallTab === "partBom") {
+    const r = (e.orderFolderName ?? "").trim();
+    return r ? `零件 BOM · ${r}` : "零件 BOM";
   }
-  if (extraQuery.hallTab === "partBom") {
-    const order = (extraQuery.orderFolderName ?? "").trim();
-    return order ? `零件 BOM · ${order}` : "零件 BOM";
+  const n = (e.prepMachineName ?? "").trim();
+  if (n) {
+    const r = (e.prepOrderFolderName ?? "").trim();
+    return r ? `${n} · ${r}` : n;
   }
-  const prepMachine = (extraQuery.prepMachineName ?? "").trim();
-  if (prepMachine) {
-    const order = (extraQuery.prepOrderFolderName ?? "").trim();
-    return order ? `${prepMachine} · ${order}` : prepMachine;
-  }
-  return ROOT_TAB_LABELS[initialTab];
+  return Ia[t];
 }
-function fillDetachedHallExtraQuery(o, extraQuery) {
-  const hallTab = String(o.hallTab ?? "").trim();
-  if (hallTab === "tables" || hallTab === "material" || hallTab === "catalog" || hallTab === "partBom") {
-    extraQuery.hallTab = hallTab;
-  }
-  const excelPath = String(o.excelPath ?? "").trim();
-  if (excelPath) {
-    extraQuery.excelPath = excelPath;
-  }
-  const assemblyPath = String(o.assemblyPath ?? "").trim();
-  if (assemblyPath) {
-    extraQuery.assemblyPath = assemblyPath;
-  }
-  const orderFolderName = String(o.orderFolderName ?? "").trim();
-  if (orderFolderName) {
-    extraQuery.orderFolderName = orderFolderName;
-  }
-  const exportType = String(o.exportType ?? "").trim();
-  if (exportType) {
-    extraQuery.exportType = exportType;
-  }
-  const prepMachineName = String(o.prepMachineName ?? "").trim();
-  if (prepMachineName) {
-    extraQuery.prepMachineName = prepMachineName;
-  }
-  const prepOrderFolderName = String(o.prepOrderFolderName ?? "").trim();
-  if (prepOrderFolderName) {
-    extraQuery.prepOrderFolderName = prepOrderFolderName;
-  }
-  const targetUnits = String(o.targetUnits ?? "").trim();
-  if (targetUnits) {
-    extraQuery.targetUnits = targetUnits;
-  }
+function Io(t, e) {
+  const n = String(t.hallTab ?? "").trim();
+  (n === "tables" || n === "material" || n === "catalog" || n === "partBom") && (e.hallTab = n);
+  const r = String(t.excelPath ?? "").trim();
+  r && (e.excelPath = r);
+  const s = String(t.assemblyPath ?? "").trim();
+  s && (e.assemblyPath = s);
+  const o = String(t.orderFolderName ?? "").trim();
+  o && (e.orderFolderName = o);
+  const i = String(t.exportType ?? "").trim();
+  i && (e.exportType = i);
+  const a = String(t.prepMachineName ?? "").trim();
+  a && (e.prepMachineName = a);
+  const c = String(t.prepOrderFolderName ?? "").trim();
+  c && (e.prepOrderFolderName = c);
+  const l = String(t.targetUnits ?? "").trim();
+  l && (e.targetUnits = l);
 }
-function getDetachedWindowStatusForTab(tab) {
-  var _a2;
-  const orbWin = findDetachedWindowByTab(tab, "float");
-  const popupWin = findDetachedWindowByTab(tab, "popup");
-  if (!orbWin && !popupWin) {
-    return { open: false };
-  }
-  return {
-    open: !!orbWin,
-    orbCollapsed: !!orbWin,
-    popupOpen: !!popupWin,
-    visible: (_a2 = orbWin ?? popupWin) == null ? void 0 : _a2.isVisible()
+function xo(t) {
+  var r;
+  const e = Xt(t, "float"), n = Xt(t, "popup");
+  return !e && !n ? { open: !1 } : {
+    open: !!e,
+    orbCollapsed: !!e,
+    popupOpen: !!n,
+    visible: (r = e ?? n) == null ? void 0 : r.isVisible()
   };
 }
-function broadcastDetachedWindowStatus(tab) {
-  const status = { tab, ...getDetachedWindowStatusForTab(tab) };
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send("detached-window:status-changed", status);
-    }
-  }
+function Wt(t) {
+  const e = { tab: t, ...xo(t) };
+  for (const n of W.getAllWindows())
+    n.isDestroyed() || n.webContents.send("detached-window:status-changed", e);
 }
-const PART_DRAWING_STATUS_IPC_CHANNEL = "part-drawing-status:cache-updated";
-let partDrawingStatusWatchDebounce = null;
-function broadcastPartDrawingStatusCacheUpdated() {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send(PART_DRAWING_STATUS_IPC_CHANNEL);
-    }
-  }
+const $l = "part-drawing-status:cache-updated";
+let Ht = null;
+function Ml() {
+  for (const t of W.getAllWindows())
+    t.isDestroyed() || t.webContents.send($l);
 }
-function schedulePartDrawingStatusCacheBroadcast() {
-  if (partDrawingStatusWatchDebounce) {
-    clearTimeout(partDrawingStatusWatchDebounce);
-  }
-  partDrawingStatusWatchDebounce = setTimeout(() => {
-    partDrawingStatusWatchDebounce = null;
-    broadcastPartDrawingStatusCacheUpdated();
+function Wl() {
+  Ht && clearTimeout(Ht), Ht = setTimeout(() => {
+    Ht = null, Ml();
   }, 150);
 }
-function startPartDrawingStatusFileWatcher() {
+function Fl() {
   try {
-    const jsonPath = buildPartDrawingStatusLatestJsonFullPath(app.getPath("appData"));
-    const dir = path.dirname(jsonPath);
-    const targetName = PART_DRAWING_STATUS_LATEST_FILENAME.toLowerCase();
-    if (!existsSync(dir)) {
+    const t = ja(N.getPath("appData")), e = u.dirname(t), n = $n.toLowerCase();
+    if (!I(e))
       try {
-        mkdirSync(dir, { recursive: true });
+        rn(e, { recursive: !0 });
       } catch {
         return;
       }
-    }
-    const watcher = watch(dir, (eventType, filename) => {
-      if (!filename) {
-        return;
-      }
-      if (String(filename).toLowerCase() !== targetName) {
-        return;
-      }
-      if (eventType !== "change" && eventType !== "rename") {
-        return;
-      }
-      schedulePartDrawingStatusCacheBroadcast();
+    Is(e, (s, o) => {
+      o && String(o).toLowerCase() === n && (s !== "change" && s !== "rename" || Wl());
+    }).on("error", (s) => {
+      console.warn("[part-drawing-status] fs.watch 错误", s);
     });
-    watcher.on("error", (err) => {
-      console.warn("[part-drawing-status] fs.watch 错误", err);
-    });
-  } catch (e) {
-    console.warn("[part-drawing-status] 监听落盘 JSON 失败", e);
+  } catch (t) {
+    console.warn("[part-drawing-status] 监听落盘 JSON 失败", t);
   }
 }
-function focusDetachedWindow(win) {
-  if (win.isMinimized()) {
-    win.restore();
-  }
-  win.show();
-  win.focus();
-  const meta = detachedWindowMeta.get(win.id);
-  if (meta) {
-    broadcastDetachedWindowStatus(meta.initialTab);
-  }
+function Ao(t) {
+  t.isMinimized() && t.restore(), t.show(), t.focus();
+  const e = ie.get(t.id);
+  e && Wt(e.initialTab);
 }
-function closeDetachedWindowForTab(tab) {
-  for (const [winId, meta] of detachedWindowMeta) {
-    if (meta.initialTab !== tab) {
+function Bl(t) {
+  for (const [e, n] of ie) {
+    if (n.initialTab !== t)
       continue;
-    }
-    const win = BrowserWindow.fromId(winId);
-    if (win && !win.isDestroyed()) {
-      win.close();
-    }
+    const r = W.fromId(e);
+    r && !r.isDestroyed() && r.close();
   }
 }
-function attachDetachedWindowClosedHandler(win, initialTab) {
-  win.on("close", () => {
-    if (!win.isDestroyed()) {
-      rememberDetachedPopupBoundsFromWindow(win);
-    }
-  });
-  win.on("closed", () => {
-    detachedExpandedBounds.delete(win.id);
-    detachedOrbPosition.delete(win.id);
-    detachedWindowMeta.delete(win.id);
-    persistDetachedWindowsSession();
-    broadcastDetachedWindowStatus(initialTab);
+function Do(t, e) {
+  t.on("close", () => {
+    t.isDestroyed() || hr(t);
+  }), t.on("closed", () => {
+    ot.delete(t.id), et.delete(t.id), ie.delete(t.id), Oe(), Wt(e);
   });
 }
-function resolveDetachedPopupBounds(tab, override) {
-  const fromOverride = normalizeDetachedBounds(override);
-  if (fromOverride) {
-    return fromOverride;
-  }
-  const saved = normalizeDetachedBounds(detachedPopupBoundsByTab.get(tab));
-  if (saved) {
-    return saved;
-  }
-  const size = DETACHED_WINDOW_SIZE[tab] ?? DETACHED_WINDOW_DEFAULT;
-  return { width: size.width, height: size.height };
+function Ul(t, e) {
+  const n = it(e);
+  if (n)
+    return n;
+  const r = it(fr.get(t));
+  if (r)
+    return r;
+  const s = dr[t] ?? ur;
+  return { width: s.width, height: s.height };
 }
-function openDetachedOrb(initialTab, extraQuery = {}, restore) {
+function No(t, e = {}, n) {
   if (process.env.FEUDAL_ELECTRON_WINDOWS !== "1") {
-    void openAppInBrowser({ initialTab, ...extraQuery });
+    st({
+      initialTab: t,
+      detached: "1",
+      windowMode: "float",
+      ...e
+    });
     return;
   }
-  const existing = findDetachedWindowByTab(initialTab, "float", extraQuery);
-  if (existing) {
-    focusDetachedWindow(existing);
+  const r = Xt(t, "float", e);
+  if (r) {
+    Ao(r);
     return;
   }
-  const iconPath = resolveWindowIconPath();
-  const size = DETACHED_WINDOW_SIZE[initialTab] ?? DETACHED_WINDOW_DEFAULT;
-  const tabLabel = detachedWindowTitle(initialTab, extraQuery);
-  const savedOrb = (restore == null ? void 0 : restore.orbBounds) ?? null;
-  const orbPos = savedOrb ?? { x: 0, y: 0 };
-  const win = new BrowserWindow({
-    ...iconPath ? { icon: iconPath } : {},
-    x: orbPos.x,
-    y: orbPos.y,
-    width: DETACHED_ORB_SIZE,
-    height: DETACHED_ORB_SIZE,
-    minWidth: DETACHED_ORB_SIZE,
-    minHeight: DETACHED_ORB_SIZE,
-    maxWidth: DETACHED_ORB_SIZE,
-    maxHeight: DETACHED_ORB_SIZE,
-    resizable: false,
-    frame: false,
-    transparent: true,
+  const s = ze(), o = dr[t] ?? ur, i = Co(t, e), a = (n == null ? void 0 : n.orbBounds) ?? null, c = a ?? { x: 0, y: 0 }, l = new W({
+    ...s ? { icon: s } : {},
+    x: c.x,
+    y: c.y,
+    width: j,
+    height: j,
+    minWidth: j,
+    minHeight: j,
+    maxWidth: j,
+    maxHeight: j,
+    resizable: !1,
+    frame: !1,
+    transparent: !0,
     backgroundColor: "#00000000",
-    hasShadow: false,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    title: tabLabel,
-    show: false,
+    hasShadow: !1,
+    alwaysOnTop: !0,
+    skipTaskbar: !0,
+    title: i,
+    show: !1,
     webPreferences: {
-      preload: path.join(__dirname$1, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false
+      preload: u.join(V, "preload.cjs"),
+      contextIsolation: !0,
+      nodeIntegration: !1,
+      sandbox: !1
     }
   });
-  if (restore == null ? void 0 : restore.expandedBounds) {
-    detachedExpandedBounds.set(win.id, restore.expandedBounds);
-  } else {
-    detachedExpandedBounds.set(win.id, {
-      x: orbPos.x,
-      y: orbPos.y,
-      width: size.width,
-      height: size.height
-    });
-  }
-  detachedWindowMeta.set(win.id, {
-    initialTab,
-    defaultWidth: size.width,
-    defaultHeight: size.height,
-    extraQuery,
-    orbCollapsed: true,
+  n != null && n.expandedBounds ? ot.set(l.id, n.expandedBounds) : ot.set(l.id, {
+    x: c.x,
+    y: c.y,
+    width: o.width,
+    height: o.height
+  }), ie.set(l.id, {
+    initialTab: t,
+    defaultWidth: o.width,
+    defaultHeight: o.height,
+    extraQuery: e,
+    orbCollapsed: !0,
     mode: "float"
-  });
-  if (savedOrb) {
-    detachedOrbPosition.set(win.id, savedOrb);
-  } else {
-    void loadDetachedOrbPosition(initialTab).then((pos) => {
-      if (pos && !win.isDestroyed()) {
-        detachedOrbPosition.set(win.id, pos);
-        setupDetachedOrbWindow(win, pos);
-      }
-    });
-  }
-  attachDetachedWindowPersistenceHandlers(win);
-  attachDetachedWindowClosedHandler(win, initialTab);
-  attachWebContentsFocusOnActivate(win);
-  win.once("ready-to-show", () => {
-    const pos = detachedOrbPosition.get(win.id) ?? savedOrb ?? (() => {
-      const display = screen.getPrimaryDisplay();
-      const { width, height } = display.workAreaSize;
-      const { x: wx, y: wy } = display.workArea;
+  }), a ? et.set(l.id, a) : xl(t).then((h) => {
+    h && !l.isDestroyed() && (et.set(l.id, h), ds(l, h));
+  }), To(l), Do(l, t), lr(l), l.once("ready-to-show", () => {
+    const h = et.get(l.id) ?? a ?? (() => {
+      const w = xe.getPrimaryDisplay(), { width: d, height: m } = w.workAreaSize, { x: p, y: g } = w.workArea;
       return {
-        x: Math.round(wx + width - DETACHED_ORB_SIZE - 24),
-        y: Math.round(wy + height - DETACHED_ORB_SIZE - 24)
+        x: Math.round(p + d - j - 24),
+        y: Math.round(g + m - j - 24)
       };
     })();
-    setupDetachedOrbWindow(win, pos);
-    win.show();
-    suppressDwmNotificationWindow();
-    persistDetachedWindowsSession();
-    broadcastDetachedWindowStatus(initialTab);
-  });
-  loadRendererInto(win, {
-    initialTab,
+    ds(l, h), l.show(), Dt(), Oe(), Wt(t);
+  }), Ve(l, {
+    initialTab: t,
     detached: "1",
     windowMode: "float",
-    ...extraQuery
+    ...e
   });
 }
-function openDetachedPopup(initialTab, extraQuery = {}) {
+function cn(t, e = {}) {
   if (process.env.FEUDAL_ELECTRON_WINDOWS !== "1") {
-    void openAppInBrowser({ initialTab, ...extraQuery });
+    st({
+      initialTab: t,
+      detached: "1",
+      windowMode: "popup",
+      ...e
+    });
     return;
   }
-  const existing = findDetachedWindowByTab(initialTab, "popup", extraQuery);
-  if (existing) {
-    focusDetachedWindow(existing);
+  const n = Xt(t, "popup", e);
+  if (n) {
+    Ao(n);
     return;
   }
-  const isMiniInput = extraQuery.mini === "1";
-  const iconPath = resolveWindowIconPath();
-  const size = isMiniInput ? KIRA_MINI_INPUT_SIZE : DETACHED_WINDOW_SIZE[initialTab] ?? DETACHED_WINDOW_DEFAULT;
-  const tabLabel = detachedWindowTitle(initialTab, extraQuery);
-  const bounds = isMiniInput ? { width: size.width, height: size.height } : resolveDetachedPopupBounds(initialTab);
-  const win = new BrowserWindow({
-    ...iconPath ? { icon: iconPath } : {},
-    ...bounds,
-    minWidth: isMiniInput ? 260 : 320,
-    minHeight: isMiniInput ? 90 : 240,
+  const r = e.mini === "1", s = ze(), o = r ? Il : dr[t] ?? ur, i = Co(t, e), a = r ? { width: o.width, height: o.height } : Ul(t), c = new W({
+    ...s ? { icon: s } : {},
+    ...a,
+    minWidth: r ? 260 : 320,
+    minHeight: r ? 90 : 240,
     // 迷你输入浮窗：无边框（无标题栏/菜单栏），拖动与关闭由渲染层承接
-    frame: !isMiniInput,
-    ...isMiniInput ? { autoHideMenuBar: true } : {},
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    title: tabLabel,
-    show: false,
+    frame: !r,
+    ...r ? { autoHideMenuBar: !0 } : {},
+    alwaysOnTop: r,
+    skipTaskbar: r,
+    title: i,
+    show: !1,
     webPreferences: {
-      preload: path.join(__dirname$1, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false
+      preload: u.join(V, "preload.cjs"),
+      contextIsolation: !0,
+      nodeIntegration: !1,
+      sandbox: !1
     }
   });
-  detachedWindowMeta.set(win.id, {
-    initialTab,
-    defaultWidth: size.width,
-    defaultHeight: size.height,
-    extraQuery,
-    orbCollapsed: false,
+  ie.set(c.id, {
+    initialTab: t,
+    defaultWidth: o.width,
+    defaultHeight: o.height,
+    extraQuery: e,
+    orbCollapsed: !1,
     mode: "popup"
   });
-  const persistentBounds = normalizeDetachedBounds(bounds);
-  if (persistentBounds) {
-    detachedPopupBoundsByTab.set(initialTab, persistentBounds);
-    detachedExpandedBounds.set(win.id, persistentBounds);
-  }
-  attachDetachedWindowPersistenceHandlers(win);
-  attachDetachedWindowClosedHandler(win, initialTab);
-  attachWebContentsFocusOnActivate(win);
-  win.once("ready-to-show", () => {
-    rememberDetachedPopupBoundsFromWindow(win);
-    win.show();
-    persistDetachedWindowsSession();
-    broadcastDetachedWindowStatus(initialTab);
-  });
-  loadRendererInto(win, {
-    initialTab,
+  const l = it(a);
+  l && (fr.set(t, l), ot.set(c.id, l)), To(c), Do(c, t), lr(c), c.once("ready-to-show", () => {
+    hr(c), c.show(), Oe(), Wt(t);
+  }), Ve(c, {
+    initialTab: t,
     detached: "1",
     windowMode: "popup",
-    ...extraQuery
+    ...e
   });
 }
-function openDetachedWindow(initialTab, extraQuery = {}, _restore, options) {
-  if (!isRootTab(initialTab)) {
+function fs(t, e = {}, n, r) {
+  if (!Rt(t))
+    return;
+  if ((Aa(t) ? "popup" : Nl(e, n, r == null ? void 0 : r.mode)) === "popup") {
+    cn(t, e);
     return;
   }
-  const mode = resolveDetachedWindowMode(extraQuery, _restore, options == null ? void 0 : options.mode);
-  if (mode === "popup") {
-    openDetachedPopup(initialTab, extraQuery);
-    return;
-  }
-  openDetachedOrb(initialTab, extraQuery);
+  No(t, e);
 }
-app.on("web-contents-created", (_event, contents) => {
-  attachOpenExternalLinksInDefaultBrowser(contents);
+N.on("web-contents-created", (t, e) => {
+  Tl(e);
 });
-app.whenReady().then(async () => {
-  markStartup("whenReady");
-  const cacheCleared = VITE_DEV_SERVER_URL ? session.defaultSession.clearCache().then(() => markStartup("clearCache-done")).catch((err) => {
-    console.warn("[electron] 清空 HTTP 缓存失败（忽略）", err);
+N.whenReady().then(async () => {
+  Xe("whenReady");
+  const t = Ge ? Li.defaultSession.clearCache().then(() => Xe("clearCache-done")).catch((e) => {
+    console.warn("[electron] 清空 HTTP 缓存失败（忽略）", e);
   }) : Promise.resolve();
-  void startDesktopShell(cacheCleared);
-  void bootDeferredServices();
-  app.on("activate", () => {
-    const bar = desktopBar;
-    if (bar && !bar.isDestroyed()) {
-      bar.show();
+  fl(t), Hl(), N.on("activate", () => {
+    const e = k;
+    if (e && !e.isDestroyed()) {
+      e.show();
       return;
     }
-    createDesktopBar();
+    co();
   });
-}).catch((err) => {
-  console.error("[electron] app.whenReady 失败", err);
+}).catch((t) => {
+  console.error("[electron] app.whenReady 失败", t);
 });
-async function bootDeferredServices() {
-  startPartDrawingStatusFileWatcher();
-  void purgeTStartupRowsFromPluginLogDb();
+async function Hl() {
+  Fl(), Gl();
   try {
-    await initGitPushSchedule();
-    await loadCodeSyncConfig();
-    startCodeSyncWatcher();
-    startCodeSyncLocalTriggerServer();
-    void refreshGitNeedsPushCache();
-    startGitNeedsPushCacheTimer();
-  } catch (err) {
-    console.error("[electron] 后台服务启动失败", err);
+    await rd(), await ku(), Nr(), Qu(), Ft(), hu();
+  } catch (t) {
+    console.error("[electron] 后台服务启动失败", t);
   }
 }
-app.on("window-all-closed", () => {
-  if (desktopBar && !desktopBar.isDestroyed()) return;
-  if (process.platform !== "darwin") app.quit();
+N.on("window-all-closed", () => {
+  k && !k.isDestroyed() || process.platform !== "darwin" && N.quit();
 });
-app.on("before-quit", (event) => {
-  isQuitting = true;
-  persistDetachedWindowsSession();
-  stopTaskbarRehide();
-  if (!appRelaunchingForRestart) markDesktopShellUserQuit();
-  const taskbarPending = process.platform === "win32" && !appRelaunchingForRestart && !taskbarQuitRestoreDone;
-  if (taskbarPending) {
-    event.preventDefault();
-    if (!taskbarQuitRestoreInFlight) {
-      taskbarQuitRestoreInFlight = true;
-      void restoreNativeTaskbarForQuit().catch((err) => {
-        console.warn("[desktop-shell] 退出时恢复任务栏失败", err);
-      }).finally(() => {
-        taskbarQuitRestoreDone = true;
-        app.quit();
-      });
-    }
-  }
-  resetShutdownPushStateIfStale();
-  if (!appRelaunchingForRestart && !shutdownGitPushState.settled) {
-    event.preventDefault();
-    void startShutdownGitPush().finally(() => {
-      app.quit();
-    });
-  }
+N.on("before-quit", (t) => {
+  be = !0, Oe(), on(), qt || uc(), process.platform === "win32" && !qt && !Zr && (t.preventDefault(), Jr || (Jr = !0, Tc().catch((n) => {
+    console.warn("[desktop-shell] 退出时恢复任务栏失败", n);
+  }).finally(() => {
+    Zr = !0, N.quit();
+  }))), Qo(), !qt && !K.settled && (t.preventDefault(), qn().finally(() => {
+    N.quit();
+  }));
 });
-app.on("browser-window-created", (_event, win) => {
-  if (process.platform !== "win32") return;
-  win.on("query-session-end", (event) => {
-    resetShutdownPushStateIfStale();
-    if (shutdownGitPushState.settled) return;
-    if (gitNeedsPushCache.cached !== true) {
-      void startShutdownGitPush();
+N.on("browser-window-created", (t, e) => {
+  process.platform === "win32" && e.on("query-session-end", (n) => {
+    if (Qo(), K.settled) return;
+    if (de.cached !== !0) {
+      qn();
       return;
     }
-    if (Array.isArray(event.reasons) && event.reasons.length > 0 && event.reasons.every((reason) => reason === "close-app")) {
+    if (Array.isArray(n.reasons) && n.reasons.length > 0 && n.reasons.every((s) => s === "close-app"))
       return;
-    }
-    const wantsLogoff = Array.isArray(event.reasons) && event.reasons.includes("logoff");
-    event.preventDefault();
-    void (async () => {
+    const r = Array.isArray(n.reasons) && n.reasons.includes("logoff");
+    n.preventDefault(), (async () => {
       try {
-        await startShutdownGitPush();
-        if (!shutdownGitPushState.rearmDone) {
-          shutdownGitPushState.rearmDone = true;
-          await armWindowsShutdown(
-            3,
-            wantsLogoff ? "关机自动 push 已完成，注销" : "关机自动 push 已完成，3 秒后继续关机",
-            wantsLogoff ? "/l" : "/s"
-          );
-        }
+        await qn(), K.rearmDone || (K.rearmDone = !0, await ei(
+          3,
+          r ? "关机自动 push 已完成，注销" : "关机自动 push 已完成，3 秒后继续关机",
+          r ? "/l" : "/s"
+        ));
       } catch {
       } finally {
-        shutdownGitPushState.settled = true;
-        shutdownGitPushState.settledAt = Date.now();
+        K.settled = !0, K.settledAt = Date.now();
       }
     })();
   });
 });
-app.on("will-quit", () => {
-  if (process.platform === "win32" && (nativeTaskbarHidden || diskSaysNativeTaskbarHidden())) {
+N.on("will-quit", () => {
+  if (process.platform === "win32" && (oe || rr()))
     try {
-      restoreNativeTaskbarSync();
-    } catch (err) {
-      console.warn("[desktop-shell] 退出时恢复任务栏失败", err);
+      sr();
+    } catch (t) {
+      console.warn("[desktop-shell] 退出时恢复任务栏失败", t);
     }
-  }
-  destroyTray();
-  stopDesktopShell();
-  clearGitPushScheduleTimer();
-  clearSourceMachineAutoPushListeners();
-  stopGitNeedsPushCacheTimer();
-  stopCodeSyncWatcher();
-  stopCodeSyncLocalTriggerServer();
+  cc(), Cc(), Jo(), Zo(), pu(), Ar(), ed();
 });
-ipcMain.handle("fs:readText", async (_e, filePath) => {
-  const p = resolveSafePath(String(filePath));
-  return await fs.readFile(p, "utf8");
+S.handle("fs:readText", async (t, e) => {
+  const n = D(String(e));
+  return await _.readFile(n, "utf8");
 });
-ipcMain.handle("fs:stat", async (_e, filePath) => {
-  const p = resolveSafePath(String(filePath));
+S.handle("fs:stat", async (t, e) => {
+  const n = D(String(e));
   try {
-    const st = await fs.stat(p);
-    return { exists: true, mtimeMs: st.mtimeMs, size: st.size };
+    const r = await _.stat(n);
+    return { exists: !0, mtimeMs: r.mtimeMs, size: r.size };
   } catch {
-    return { exists: false, mtimeMs: 0, size: 0 };
+    return { exists: !1, mtimeMs: 0, size: 0 };
   }
 });
-ipcMain.handle("fs:readBinary", async (_e, filePath) => {
-  const p = resolveSafePath(String(filePath));
-  return (await fs.readFile(p)).toString("base64");
+S.handle("fs:readBinary", async (t, e) => {
+  const n = D(String(e));
+  return (await _.readFile(n)).toString("base64");
 });
-ipcMain.handle("app:relaunch", () => {
+S.handle("app:relaunch", () => {
   setTimeout(() => {
-    isQuitting = true;
-    appRelaunchingForRestart = true;
-    app.relaunch();
-    app.quit();
+    be = !0, qt = !0, N.relaunch(), N.quit();
   }, 120);
 });
-ipcMain.handle("fs:writeText", async (_e, filePath, content, encoding) => {
-  const p = resolveSafePath(String(filePath));
-  await ensureParentDir(p);
-  const enc = String(encoding || "utf8").toLowerCase();
-  if (enc === "gbk" || enc === "gb2312" || enc === "cp936") {
-    await writeWin32CodepageFile(p, String(content), 936);
+S.handle("fs:writeText", async (t, e, n, r) => {
+  const s = D(String(e));
+  await H(s);
+  const o = String(r || "utf8").toLowerCase();
+  if (o === "gbk" || o === "gb2312" || o === "cp936") {
+    await gl(s, String(n), 936);
     return;
   }
-  await fs.writeFile(p, String(content), "utf8");
+  await _.writeFile(s, String(n), "utf8");
 });
-ipcMain.handle("plugin-logs:read", async () => {
-  var _a2, _b, _c;
-  const dbPath = path.join(app.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
+S.handle("plugin-logs:read", async () => {
+  var e, n, r;
+  const t = u.join(N.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
   try {
-    const SQL = await loadSqlJs();
-    const db = new SQL.Database(await fs.readFile(dbPath));
-    let rows = [];
-    let withDate = false;
-    let withCaller = false;
+    const s = await ue(), o = new s.Database(await _.readFile(t));
+    let i = [], a = !1, c = !1;
     try {
-      const dated = db.exec("SELECT id, timestamp_ms, plugin, title, content, year, month, day, local_date, caller_folder FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
-      rows = ((_a2 = dated[0]) == null ? void 0 : _a2.values) ?? [];
-      withDate = true;
-      withCaller = true;
+      i = ((e = o.exec("SELECT id, timestamp_ms, plugin, title, content, year, month, day, local_date, caller_folder FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200")[0]) == null ? void 0 : e.values) ?? [], a = !0, c = !0;
     } catch {
       try {
-        const dated = db.exec("SELECT id, timestamp_ms, plugin, title, content, year, month, day, local_date FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
-        rows = ((_b = dated[0]) == null ? void 0 : _b.values) ?? [];
-        withDate = true;
+        i = ((n = o.exec("SELECT id, timestamp_ms, plugin, title, content, year, month, day, local_date FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200")[0]) == null ? void 0 : n.values) ?? [], a = !0;
       } catch {
-        const result = db.exec("SELECT id, timestamp_ms, plugin, title, content FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200");
-        rows = ((_c = result[0]) == null ? void 0 : _c.values) ?? [];
+        i = ((r = o.exec("SELECT id, timestamp_ms, plugin, title, content FROM plugin_logs ORDER BY timestamp_ms DESC, id DESC LIMIT 200")[0]) == null ? void 0 : r.values) ?? [];
       }
     }
-    db.close();
-    return rows.map((row) => ({
-      id: Number(row[0]),
-      timestamp: Number(row[1]),
-      plugin: String(row[2] ?? ""),
-      title: String(row[3] ?? ""),
-      content: String(row[4] ?? ""),
-      year: withDate && row[5] != null ? Number(row[5]) : void 0,
-      month: withDate && row[6] != null ? Number(row[6]) : void 0,
-      day: withDate && row[7] != null ? Number(row[7]) : void 0,
-      localDate: withDate && row[8] != null ? String(row[8]) : void 0,
-      callerFolder: withCaller && row[9] != null ? String(row[9]) : void 0
+    return o.close(), i.map((l) => ({
+      id: Number(l[0]),
+      timestamp: Number(l[1]),
+      plugin: String(l[2] ?? ""),
+      title: String(l[3] ?? ""),
+      content: String(l[4] ?? ""),
+      year: a && l[5] != null ? Number(l[5]) : void 0,
+      month: a && l[6] != null ? Number(l[6]) : void 0,
+      day: a && l[7] != null ? Number(l[7]) : void 0,
+      localDate: a && l[8] != null ? String(l[8]) : void 0,
+      callerFolder: c && l[9] != null ? String(l[9]) : void 0
     }));
   } catch {
     return [];
   }
 });
-ipcMain.handle("plugin-logs:clear", async () => {
-  const dbPath = path.join(app.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
-  const SQL = await loadSqlJs();
-  const db = new SQL.Database(await fs.readFile(dbPath));
-  db.run("DELETE FROM plugin_logs");
-  const exported = db.export();
-  db.close();
-  await fs.writeFile(dbPath, Buffer.from(exported));
+S.handle("plugin-logs:clear", async () => {
+  const t = u.join(N.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db"), e = await ue(), n = new e.Database(await _.readFile(t));
+  n.run("DELETE FROM plugin_logs");
+  const r = n.export();
+  n.close(), await _.writeFile(t, Buffer.from(r));
 });
-const T_STARTUP_LOG_FILE = "t-startup.log";
-function resolveTStartupLogPath() {
-  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
-  return path.join(root, T_STARTUP_LOG_FILE);
+const ko = "t-startup.log";
+function Lo() {
+  const t = process.env.APP_ROOT ?? u.join(V, "..");
+  return u.join(t, ko);
 }
-function decodeTStartupLog(raw) {
-  return raw[0] === 255 && raw[1] === 254 ? raw.toString("utf16le").slice(1) : raw.toString("utf8");
+function jl(t) {
+  return t[0] === 255 && t[1] === 254 ? t.toString("utf16le").slice(1) : t.toString("utf8");
 }
-ipcMain.handle("t-startup-log:read", async () => {
-  const file = resolveTStartupLogPath();
+S.handle("t-startup-log:read", async () => {
+  const t = Lo();
   try {
-    const [raw, stat] = await Promise.all([fs.readFile(file), fs.stat(file)]);
+    const [e, n] = await Promise.all([_.readFile(t), _.stat(t)]);
     return {
-      exists: true,
-      content: decodeTStartupLog(raw),
-      mtimeMs: stat.mtimeMs,
-      size: raw.length
+      exists: !0,
+      content: jl(e),
+      mtimeMs: n.mtimeMs,
+      size: e.length
     };
   } catch {
-    return { exists: false, content: "", mtimeMs: 0, size: 0 };
+    return { exists: !1, content: "", mtimeMs: 0, size: 0 };
   }
 });
-ipcMain.handle("t-startup-log:clear", async () => {
-  const file = resolveTStartupLogPath();
+S.handle("t-startup-log:clear", async () => {
+  const t = Lo();
   try {
-    await fs.writeFile(file, "", "utf8");
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return await _.writeFile(t, "", "utf8"), { ok: !0 };
+  } catch (e) {
+    return { ok: !1, error: e instanceof Error ? e.message : String(e) };
   }
 });
-async function purgeTStartupRowsFromPluginLogDb() {
-  var _a2, _b, _c;
-  const dbPath = path.join(app.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
-  if (!existsSync(dbPath)) return;
-  try {
-    const SQL = await loadSqlJs();
-    const db = new SQL.Database(await fs.readFile(dbPath));
+async function Gl() {
+  var e, n, r;
+  const t = u.join(N.getPath("appData"), "SolidWorksAddinStudy", "plugin_logs.db");
+  if (I(t))
     try {
-      const before = db.exec("SELECT COUNT(*) FROM plugin_logs WHERE plugin = '启动脚本'");
-      const count = Number(((_c = (_b = (_a2 = before[0]) == null ? void 0 : _a2.values) == null ? void 0 : _b[0]) == null ? void 0 : _c[0]) ?? 0);
-      if (count > 0) {
-        db.run("DELETE FROM plugin_logs WHERE plugin = '启动脚本'");
-        const exported = db.export();
-        await fs.writeFile(dbPath, Buffer.from(exported));
-        console.warn(`[electron] 已从插件日志库清理 ${count} 条历史 t.ps1 日志行`);
+      const s = await ue(), o = new s.Database(await _.readFile(t));
+      try {
+        const i = o.exec("SELECT COUNT(*) FROM plugin_logs WHERE plugin = '启动脚本'"), a = Number(((r = (n = (e = i[0]) == null ? void 0 : e.values) == null ? void 0 : n[0]) == null ? void 0 : r[0]) ?? 0);
+        if (a > 0) {
+          o.run("DELETE FROM plugin_logs WHERE plugin = '启动脚本'");
+          const c = o.export();
+          await _.writeFile(t, Buffer.from(c)), console.warn(`[electron] 已从插件日志库清理 ${a} 条历史 t.ps1 日志行`);
+        }
+      } finally {
+        o.close();
       }
-    } finally {
-      db.close();
+    } catch (s) {
+      console.warn("[electron] 清理插件日志库中的 t.ps1 历史行失败（忽略）", s);
     }
-  } catch (err) {
-    console.warn("[electron] 清理插件日志库中的 t.ps1 历史行失败（忽略）", err);
-  }
 }
-ipcMain.handle("kira:auto-login", async () => {
+S.handle("kira:auto-login", async () => {
   try {
-    const candidates = [
-      path.join(app.getAppPath(), "..", "..", "KiraAI", "data", "webui.json"),
+    const t = [
+      u.join(N.getAppPath(), "..", "..", "KiraAI", "data", "webui.json"),
       "E:\\code\\KiraAI\\data\\webui.json"
     ];
-    let accessToken = "";
-    for (const p of candidates) {
+    let e = "";
+    for (const s of t)
       try {
-        const parsed = JSON.parse(await fs.readFile(p, "utf-8"));
-        if (parsed.access_token) {
-          accessToken = parsed.access_token;
+        const o = JSON.parse(await _.readFile(s, "utf-8"));
+        if (o.access_token) {
+          e = o.access_token;
           break;
         }
       } catch {
       }
-    }
-    if (!accessToken) {
+    if (!e)
       return { error: "未找到 KiraAI 访问令牌（E:\\code\\KiraAI\\data\\webui.json）" };
-    }
-    const resp = await fetch("http://127.0.0.1:5267/api/auth/login", {
+    const n = await fetch("http://127.0.0.1:5267/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ access_token: accessToken })
+      body: JSON.stringify({ access_token: e })
     });
-    if (!resp.ok) return { error: `KiraAI 登录失败（HTTP ${resp.status}）` };
-    const data = await resp.json();
-    if (!data.access_token) return { error: "KiraAI 登录响应缺少 token" };
-    return { jwt: data.access_token };
-  } catch (err) {
-    return { error: `KiraAI 登录异常：${String(err)}` };
+    if (!n.ok) return { error: `KiraAI 登录失败（HTTP ${n.status}）` };
+    const r = await n.json();
+    return r.access_token ? { jwt: r.access_token } : { error: "KiraAI 登录响应缺少 token" };
+  } catch (t) {
+    return { error: `KiraAI 登录异常：${String(t)}` };
   }
 });
-const KIRA_WEBUI_PORT = 5267;
-const KIRA_ASSISTANT_LOG_REL = path.join("data", "kira_assistant.log");
-const KIRA_LOG_MAX_CHARS = 4e5;
-function kiraProjectCandidates(payload) {
+const Ro = 5267, ql = u.join("data", "kira_assistant.log"), ms = 4e5;
+function vo(t) {
   return [
-    typeof (payload == null ? void 0 : payload.projectPath) === "string" ? payload.projectPath.trim() : "",
-    path.join(app.getAppPath(), "..", "..", "KiraAI"),
+    typeof (t == null ? void 0 : t.projectPath) == "string" ? t.projectPath.trim() : "",
+    u.join(N.getAppPath(), "..", "..", "KiraAI"),
     "E:\\code\\KiraAI"
-  ].filter((candidate) => candidate.length > 0);
+  ].filter((e) => e.length > 0);
 }
-function kiraAssistantLogPath(projectDir) {
-  return path.join(projectDir, KIRA_ASSISTANT_LOG_REL);
+function jn(t) {
+  return u.join(t, ql);
 }
-function findKiraProjectDir(payload) {
-  for (const projectDir of kiraProjectCandidates(payload)) {
-    const python = path.join(projectDir, "venv", "Scripts", "python.exe");
-    const mainPy = path.join(projectDir, "main.py");
-    if (existsSync(python) && existsSync(mainPy)) return projectDir;
+function pr(t) {
+  for (const e of vo(t)) {
+    const n = u.join(e, "venv", "Scripts", "python.exe"), r = u.join(e, "main.py");
+    if (I(n) && I(r)) return e;
   }
   return null;
 }
-function resolveKiraAssistantLogPath(payload) {
-  for (const projectDir2 of kiraProjectCandidates(payload)) {
-    const logPath = kiraAssistantLogPath(projectDir2);
-    if (existsSync(logPath)) return logPath;
+function Oo(t) {
+  for (const n of vo(t)) {
+    const r = jn(n);
+    if (I(r)) return r;
   }
-  const projectDir = findKiraProjectDir(payload);
-  return projectDir ? kiraAssistantLogPath(projectDir) : null;
+  const e = pr(t);
+  return e ? jn(e) : null;
 }
-async function findKiraPidByPort() {
+async function Gn() {
   try {
-    const { stdout } = await execFileAsync("netstat.exe", ["-ano"]);
-    for (const line of stdout.split("\n")) {
-      if (!line.includes(`:${KIRA_WEBUI_PORT} `) || !line.includes("LISTENING")) continue;
-      const columns = line.trim().split(/\s+/);
-      const pid = Number(columns[columns.length - 1]);
-      if (Number.isInteger(pid) && pid > 0) return pid;
+    const { stdout: t } = await $("netstat.exe", ["-ano"]);
+    for (const e of t.split(`
+`)) {
+      if (!e.includes(`:${Ro} `) || !e.includes("LISTENING")) continue;
+      const n = e.trim().split(/\s+/), r = Number(n[n.length - 1]);
+      if (Number.isInteger(r) && r > 0) return r;
     }
   } catch {
   }
   return null;
 }
-function spawnKiraHidden(projectDir) {
-  const python = path.join(projectDir, "venv", "Scripts", "python.exe");
-  const dataDir = path.join(projectDir, "data");
-  mkdirSync(dataDir, { recursive: true });
-  const logPath = kiraAssistantLogPath(projectDir);
-  const stamp = (/* @__PURE__ */ new Date()).toLocaleString("zh-CN", { hour12: false });
-  appendFileSync(logPath, `
-===== ${stamp} 启动 KiraAI（后台无窗口） =====
+function $o(t) {
+  const e = u.join(t, "venv", "Scripts", "python.exe"), n = u.join(t, "data");
+  rn(n, { recursive: !0 });
+  const r = jn(t), s = (/* @__PURE__ */ new Date()).toLocaleString("zh-CN", { hour12: !1 });
+  nt(r, `
+===== ${s} 启动 KiraAI（后台无窗口） =====
 `, "utf8");
-  const outFd = openSync(logPath, "a");
+  const o = xs(r, "a");
   try {
-    const child = spawn(python, ["-u", "main.py", "--disable-webui-auth"], {
-      cwd: projectDir,
-      detached: true,
-      windowsHide: true,
-      stdio: ["ignore", outFd, outFd],
+    const i = ye(e, ["-u", "main.py", "--disable-webui-auth"], {
+      cwd: t,
+      detached: !0,
+      windowsHide: !0,
+      stdio: ["ignore", o, o],
       env: {
         ...process.env,
         PYTHONUNBUFFERED: "1",
         PYTHONIOENCODING: "utf-8"
       }
     });
-    child.on("error", (err) => {
+    return i.on("error", (a) => {
       try {
-        appendFileSync(
-          logPath,
-          `[工作助手] 进程错误：${err instanceof Error ? err.message : String(err)}
+        nt(
+          r,
+          `[工作助手] 进程错误：${a instanceof Error ? a.message : String(a)}
 `,
           "utf8"
         );
       } catch {
       }
-    });
-    child.unref();
-    if (!child.pid) {
-      return { success: false, message: "未能创建 KiraAI 进程（无 PID）。" };
-    }
-    return {
-      success: true,
+    }), i.unref(), i.pid ? {
+      success: !0,
       message: "已在后台启动 KiraAI（不弹出终端），日志在本页下方，服务就绪后会自动加载。",
-      detached: true
-    };
-  } catch (err) {
+      detached: !0
+    } : { success: !1, message: "未能创建 KiraAI 进程（无 PID）。" };
+  } catch (i) {
     return {
-      success: false,
-      message: `KiraAI 启动失败：${err instanceof Error ? err.message : String(err)}`
+      success: !1,
+      message: `KiraAI 启动失败：${i instanceof Error ? i.message : String(i)}`
     };
   } finally {
     try {
-      closeSync(outFd);
+      As(o);
     } catch {
     }
   }
 }
-ipcMain.handle(
+S.handle(
   "kira:start",
-  async (_e, payload) => {
-    if (process.platform !== "win32") {
-      return { success: false, message: "KiraAI 启动当前仅在 Windows 上可用。" };
-    }
-    if (await findKiraPidByPort() !== null) {
-      return { success: true, message: "KiraAI 已在运行（端口已监听），无需再次启动。" };
-    }
-    const projectDir = findKiraProjectDir(payload);
-    if (!projectDir) {
-      return {
-        success: false,
-        message: "未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。"
-      };
-    }
-    return spawnKiraHidden(projectDir);
+  async (t, e) => {
+    if (process.platform !== "win32")
+      return { success: !1, message: "KiraAI 启动当前仅在 Windows 上可用。" };
+    if (await Gn() !== null)
+      return { success: !0, message: "KiraAI 已在运行（端口已监听），无需再次启动。" };
+    const n = pr(e);
+    return n ? $o(n) : {
+      success: !1,
+      message: "未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。"
+    };
   }
 );
-ipcMain.handle("kira:read-log", async (_e, payload) => {
-  const logPath = resolveKiraAssistantLogPath(payload);
-  if (!logPath || !existsSync(logPath)) {
-    return { exists: false, content: "", mtimeMs: 0, size: 0, path: logPath ?? "" };
-  }
+S.handle("kira:read-log", async (t, e) => {
+  const n = Oo(e);
+  if (!n || !I(n))
+    return { exists: !1, content: "", mtimeMs: 0, size: 0, path: n ?? "" };
   try {
-    const st = statSync(logPath);
-    let content = readFileSync(logPath, "utf8");
-    if (content.length > KIRA_LOG_MAX_CHARS) content = content.slice(-KIRA_LOG_MAX_CHARS);
-    return { exists: true, content, mtimeMs: st.mtimeMs, size: st.size, path: logPath };
-  } catch (err) {
+    const r = Yn(n);
+    let s = Lt(n, "utf8");
+    return s.length > ms && (s = s.slice(-ms)), { exists: !0, content: s, mtimeMs: r.mtimeMs, size: r.size, path: n };
+  } catch (r) {
     return {
-      exists: false,
+      exists: !1,
       content: "",
       mtimeMs: 0,
       size: 0,
-      path: logPath,
-      error: err instanceof Error ? err.message : String(err)
+      path: n,
+      error: r instanceof Error ? r.message : String(r)
     };
   }
 });
-ipcMain.handle("kira:clear-log", async (_e, payload) => {
-  const logPath = resolveKiraAssistantLogPath(payload);
-  if (!logPath) return { ok: false, error: "未找到 KiraAI 日志文件" };
+S.handle("kira:clear-log", async (t, e) => {
+  const n = Oo(e);
+  if (!n) return { ok: !1, error: "未找到 KiraAI 日志文件" };
   try {
-    writeFileSync(logPath, "", "utf8");
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return he(n, "", "utf8"), { ok: !0 };
+  } catch (r) {
+    return { ok: !1, error: r instanceof Error ? r.message : String(r) };
   }
 });
-ipcMain.handle(
+S.handle(
   "kira:restart",
-  async (_e, payload) => {
-    if (process.platform !== "win32") {
-      return { success: false, message: "KiraAI 重启当前仅在 Windows 上可用。" };
-    }
-    const pid = await findKiraPidByPort();
-    if (pid === null) {
+  async (t, e) => {
+    if (process.platform !== "win32")
+      return { success: !1, message: "KiraAI 重启当前仅在 Windows 上可用。" };
+    const n = await Gn();
+    if (n === null)
       return {
-        success: false,
-        message: `未发现正在运行的 KiraAI（端口 ${KIRA_WEBUI_PORT} 无监听进程）。`
+        success: !1,
+        message: `未发现正在运行的 KiraAI（端口 ${Ro} 无监听进程）。`
       };
-    }
     try {
-      await execFileAsync("taskkill", ["/F", "/T", "/PID", String(pid)]);
-    } catch (err) {
+      await $("taskkill", ["/F", "/T", "/PID", String(n)]);
+    } catch (o) {
       return {
-        success: false,
-        message: `结束 KiraAI 进程失败：${err instanceof Error ? err.message : String(err)}`
+        success: !1,
+        message: `结束 KiraAI 进程失败：${o instanceof Error ? o.message : String(o)}`
       };
     }
-    for (let i = 0; i < 20; i++) {
-      if (await findKiraPidByPort() === null) break;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    const projectDir = findKiraProjectDir(payload);
-    if (!projectDir) {
+    for (let o = 0; o < 20 && await Gn() !== null; o++)
+      await new Promise((i) => setTimeout(i, 500));
+    const r = pr(e);
+    if (!r)
       return {
-        success: false,
+        success: !1,
         message: "重启时未找到 KiraAI（目录下需同时存在 main.py 与 venv\\Scripts\\python.exe）。请在通用设置中填写正确的本地项目地址。"
       };
-    }
-    const result = spawnKiraHidden(projectDir);
-    if (result.success) {
-      return { ...result, message: "已后台重启 KiraAI，日志在本页下方，服务就绪后会自动恢复。" };
-    }
-    return result;
+    const s = $o(r);
+    return s.success ? { ...s, message: "已后台重启 KiraAI，日志在本页下方，服务就绪后会自动恢复。" } : s;
   }
 );
-const PA_AGENT_PROJECT_DIR = "E:\\别人的code\\PA_Agent";
-const PA_AGENT_LOG_REL = path.join("data", "pa_agent_launcher.log");
-const PA_AGENT_LOG_MAX_CHARS = 4e5;
-function paAgentProjectDir() {
-  return PA_AGENT_PROJECT_DIR;
+const Kl = "E:\\别人的code\\PA_Agent", zl = u.join("data", "pa_agent_launcher.log"), hs = 4e5;
+function ln() {
+  return Kl;
 }
-function paAgentPythonPath(projectDir) {
-  return path.join(projectDir, ".venv", "Scripts", "python.exe");
+function gr(t) {
+  return u.join(t, ".venv", "Scripts", "python.exe");
 }
-function paAgentLauncherLogPath(projectDir) {
-  return path.join(projectDir, PA_AGENT_LOG_REL);
+function un(t) {
+  return u.join(t, zl);
 }
-function paAgentInstalled(projectDir) {
-  return existsSync(paAgentPythonPath(projectDir)) && existsSync(path.join(projectDir, "run.py"));
+function Mo(t) {
+  return I(gr(t)) && I(u.join(t, "run.py"));
 }
-async function findPaAgentPids() {
+async function wr() {
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout: t } = await $(
       "powershell.exe",
       [
         "-NoProfile",
@@ -5316,248 +4271,206 @@ async function findPaAgentPids() {
         "-Command",
         `Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" | Where-Object { ($_.CommandLine -match 'run\\.py') -and (($_.CommandLine -match 'PA_Agent') -or ($_.ExecutablePath -match 'PA_Agent')) } | ForEach-Object { $_.ProcessId }`
       ],
-      { timeout: 1e4, windowsHide: true }
+      { timeout: 1e4, windowsHide: !0 }
     );
-    return stdout.split(/\r?\n/).map((line) => Number(line.trim())).filter((pid) => Number.isInteger(pid) && pid > 0);
+    return t.split(/\r?\n/).map((e) => Number(e.trim())).filter((e) => Number.isInteger(e) && e > 0);
   } catch {
   }
   return [];
 }
-function spawnPaAgentHidden(projectDir) {
-  const python = paAgentPythonPath(projectDir);
-  mkdirSync(path.join(projectDir, "data"), { recursive: true });
-  const logPath = paAgentLauncherLogPath(projectDir);
-  const stamp = (/* @__PURE__ */ new Date()).toLocaleString("zh-CN", { hour12: false });
-  appendFileSync(logPath, `
-===== ${stamp} 启动 PA_Agent（后台无窗口） =====
+function Vl(t) {
+  const e = gr(t);
+  rn(u.join(t, "data"), { recursive: !0 });
+  const n = un(t), r = (/* @__PURE__ */ new Date()).toLocaleString("zh-CN", { hour12: !1 });
+  nt(n, `
+===== ${r} 启动 PA_Agent（后台无窗口） =====
 `, "utf8");
-  const outFd = openSync(logPath, "a");
+  const s = xs(n, "a");
   try {
-    const child = spawn(python, ["-u", "run.py"], {
-      cwd: projectDir,
-      detached: true,
-      windowsHide: true,
-      stdio: ["ignore", outFd, outFd],
+    const o = ye(e, ["-u", "run.py"], {
+      cwd: t,
+      detached: !0,
+      windowsHide: !0,
+      stdio: ["ignore", s, s],
       env: {
         ...process.env,
         PYTHONUNBUFFERED: "1",
         PYTHONIOENCODING: "utf-8"
       }
     });
-    child.on("error", (err) => {
+    return o.on("error", (i) => {
       try {
-        appendFileSync(
-          logPath,
-          `[PA_Agent] 进程错误：${err instanceof Error ? err.message : String(err)}
+        nt(
+          n,
+          `[PA_Agent] 进程错误：${i instanceof Error ? i.message : String(i)}
 `,
           "utf8"
         );
       } catch {
       }
-    });
-    child.unref();
-    if (!child.pid) {
-      return { success: false, message: "未能创建 PA_Agent 进程（无 PID）。" };
-    }
-    return {
-      success: true,
+    }), o.unref(), o.pid ? {
+      success: !0,
       message: "已在后台启动 PA_Agent（不弹出终端），程序窗口出现后即可使用，日志在本页下方。",
-      detached: true
-    };
-  } catch (err) {
+      detached: !0
+    } : { success: !1, message: "未能创建 PA_Agent 进程（无 PID）。" };
+  } catch (o) {
     return {
-      success: false,
-      message: `PA_Agent 启动失败：${err instanceof Error ? err.message : String(err)}`
+      success: !1,
+      message: `PA_Agent 启动失败：${o instanceof Error ? o.message : String(o)}`
     };
   } finally {
     try {
-      closeSync(outFd);
+      As(s);
     } catch {
     }
   }
 }
-ipcMain.handle("pa-agent:start", async () => {
-  if (process.platform !== "win32") {
-    return { success: false, message: "PA_Agent 管理当前仅在 Windows 上可用。" };
-  }
-  const projectDir = paAgentProjectDir();
-  if (!paAgentInstalled(projectDir)) {
+S.handle("pa-agent:start", async () => {
+  if (process.platform !== "win32")
+    return { success: !1, message: "PA_Agent 管理当前仅在 Windows 上可用。" };
+  const t = ln();
+  if (!Mo(t))
     return {
-      success: false,
-      message: `未找到 PA_Agent 部署（需同时存在 run.py 与 .venv\\Scripts\\python.exe）：${projectDir}`
+      success: !1,
+      message: `未找到 PA_Agent 部署（需同时存在 run.py 与 .venv\\Scripts\\python.exe）：${t}`
     };
-  }
-  const existing = await findPaAgentPids();
-  if (existing.length > 0) {
-    return {
-      success: true,
-      message: `PA_Agent 已在运行（PID ${existing.join("、")}），无需再次启动。`
-    };
-  }
-  return spawnPaAgentHidden(projectDir);
+  const e = await wr();
+  return e.length > 0 ? {
+    success: !0,
+    message: `PA_Agent 已在运行（PID ${e.join("、")}），无需再次启动。`
+  } : Vl(t);
 });
-ipcMain.handle("pa-agent:stop", async () => {
-  if (process.platform !== "win32") {
-    return { success: false, message: "PA_Agent 管理当前仅在 Windows 上可用。" };
-  }
-  const pids = await findPaAgentPids();
-  if (pids.length === 0) {
-    return { success: true, message: "PA_Agent 未在运行。" };
-  }
-  const errors = [];
-  for (const pid of pids) {
+S.handle("pa-agent:stop", async () => {
+  if (process.platform !== "win32")
+    return { success: !1, message: "PA_Agent 管理当前仅在 Windows 上可用。" };
+  const t = await wr();
+  if (t.length === 0)
+    return { success: !0, message: "PA_Agent 未在运行。" };
+  const e = [];
+  for (const n of t)
     try {
-      await execFileAsync("taskkill", ["/F", "/T", "/PID", String(pid)]);
-    } catch (err) {
-      errors.push(`PID ${pid}：${err instanceof Error ? err.message : String(err)}`);
+      await $("taskkill", ["/F", "/T", "/PID", String(n)]);
+    } catch (r) {
+      e.push(`PID ${n}：${r instanceof Error ? r.message : String(r)}`);
     }
-  }
-  if (errors.length > 0) {
-    return { success: false, message: `结束 PA_Agent 进程失败：${errors.join("；")}` };
-  }
-  return { success: true, message: `已结束 PA_Agent 进程树（${pids.length} 个进程）。` };
+  return e.length > 0 ? { success: !1, message: `结束 PA_Agent 进程失败：${e.join("；")}` } : { success: !0, message: `已结束 PA_Agent 进程树（${t.length} 个进程）。` };
 });
-ipcMain.handle("pa-agent:status", async () => {
-  const projectDir = paAgentProjectDir();
-  const pids = process.platform === "win32" ? await findPaAgentPids() : [];
+S.handle("pa-agent:status", async () => {
+  const t = ln(), e = process.platform === "win32" ? await wr() : [];
   return {
-    running: pids.length > 0,
-    pids,
-    installed: paAgentInstalled(projectDir),
-    projectDir,
-    pythonPath: paAgentPythonPath(projectDir),
-    logPath: paAgentLauncherLogPath(projectDir)
+    running: e.length > 0,
+    pids: e,
+    installed: Mo(t),
+    projectDir: t,
+    pythonPath: gr(t),
+    logPath: un(t)
   };
 });
-ipcMain.handle("pa-agent:read-log", async () => {
-  const logPath = paAgentLauncherLogPath(paAgentProjectDir());
-  if (!existsSync(logPath)) {
-    return { exists: false, content: "", mtimeMs: 0, size: 0, path: logPath };
-  }
+S.handle("pa-agent:read-log", async () => {
+  const t = un(ln());
+  if (!I(t))
+    return { exists: !1, content: "", mtimeMs: 0, size: 0, path: t };
   try {
-    const st = statSync(logPath);
-    let content = readFileSync(logPath, "utf8");
-    if (content.length > PA_AGENT_LOG_MAX_CHARS) content = content.slice(-PA_AGENT_LOG_MAX_CHARS);
-    return { exists: true, content, mtimeMs: st.mtimeMs, size: st.size, path: logPath };
-  } catch (err) {
+    const e = Yn(t);
+    let n = Lt(t, "utf8");
+    return n.length > hs && (n = n.slice(-hs)), { exists: !0, content: n, mtimeMs: e.mtimeMs, size: e.size, path: t };
+  } catch (e) {
     return {
-      exists: false,
+      exists: !1,
       content: "",
       mtimeMs: 0,
       size: 0,
-      path: logPath,
-      error: err instanceof Error ? err.message : String(err)
+      path: t,
+      error: e instanceof Error ? e.message : String(e)
     };
   }
 });
-ipcMain.handle("pa-agent:clear-log", async () => {
-  const logPath = paAgentLauncherLogPath(paAgentProjectDir());
-  if (!existsSync(logPath)) return { ok: false, error: "还没有 PA_Agent 启动日志文件" };
+S.handle("pa-agent:clear-log", async () => {
+  const t = un(ln());
+  if (!I(t)) return { ok: !1, error: "还没有 PA_Agent 启动日志文件" };
   try {
-    writeFileSync(logPath, "", "utf8");
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return he(t, "", "utf8"), { ok: !0 };
+  } catch (e) {
+    return { ok: !1, error: e instanceof Error ? e.message : String(e) };
   }
 });
-const KIRA_REPO_URL = "https://github.com/xxynet/KiraAI.git";
-const KIRA_MIRROR_PREFIXES = [
+const ps = "https://github.com/xxynet/KiraAI.git", Yl = [
   "https://gh-proxy.com/",
   "https://ghfast.top/",
   "https://github.moeyy.xyz/"
 ];
-ipcMain.handle(
+S.handle(
   "kira:download",
-  async (_e, payload) => {
-    const parentDir = typeof (payload == null ? void 0 : payload.parentDir) === "string" ? payload.parentDir.trim() : "";
-    if (!parentDir) return { success: false, message: "未指定下载文件夹。" };
-    if (!existsSync(parentDir)) {
-      return { success: false, message: `文件夹不存在：${parentDir}` };
-    }
-    const projectPath = path.join(parentDir, "KiraAI");
-    if (existsSync(path.join(projectPath, "main.py"))) {
+  async (t, e) => {
+    const n = typeof (e == null ? void 0 : e.parentDir) == "string" ? e.parentDir.trim() : "";
+    if (!n) return { success: !1, message: "未指定下载文件夹。" };
+    if (!I(n))
+      return { success: !1, message: `文件夹不存在：${n}` };
+    const r = u.join(n, "KiraAI");
+    if (I(u.join(r, "main.py")))
       return {
-        success: false,
-        message: `该文件夹下已有 KiraAI（存在 main.py）：${projectPath}`
+        success: !1,
+        message: `该文件夹下已有 KiraAI（存在 main.py）：${r}`
       };
-    }
-    if (existsSync(projectPath) && (await fs.readdir(projectPath)).length > 0) {
+    if (I(r) && (await _.readdir(r)).length > 0)
       return {
-        success: false,
-        message: `该文件夹下已有同名 KiraAI 目录且非空，请换一个文件夹或手动清空后重试：${projectPath}`
+        success: !1,
+        message: `该文件夹下已有同名 KiraAI 目录且非空，请换一个文件夹或手动清空后重试：${r}`
       };
-    }
-    const send = (progress) => {
-      if (!_e.sender.isDestroyed()) _e.sender.send("kira:download-progress", progress);
-    };
-    const urls = [
-      ...KIRA_MIRROR_PREFIXES.map((prefix) => `${prefix}${KIRA_REPO_URL}`),
-      KIRA_REPO_URL
+    const s = (i) => {
+      t.sender.isDestroyed() || t.sender.send("kira:download-progress", i);
+    }, o = [
+      ...Yl.map((i) => `${i}${ps}`),
+      ps
     ];
-    for (const url of urls) {
-      send({ phase: "clone", url, message: `正在下载：${url}` });
-      await fs.rm(projectPath, { recursive: true, force: true });
+    for (const i of o) {
+      s({ phase: "clone", url: i, message: `正在下载：${i}` }), await _.rm(r, { recursive: !0, force: !0 });
       try {
-        await new Promise((resolve, reject) => {
-          var _a2;
-          const child = spawn(
+        await new Promise((a, c) => {
+          var d;
+          const l = ye(
             "git",
-            ["clone", "--progress", url, projectPath],
-            { windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }
+            ["clone", "--progress", i, r],
+            { windowsHide: !0, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }
           );
-          let lastPercent = -1;
-          let errTail = "";
-          (_a2 = child.stderr) == null ? void 0 : _a2.on("data", (chunk) => {
-            const text = chunk.toString();
-            const matches = [...text.matchAll(/(\d{1,3})%/g)];
-            if (matches.length > 0) {
-              const percent = Number(matches[matches.length - 1][1]);
-              if (percent !== lastPercent) {
-                lastPercent = percent;
-                send({ phase: "clone", url, percent, message: "正在下载…" });
-              }
+          let h = -1, w = "";
+          (d = l.stderr) == null || d.on("data", (m) => {
+            const p = m.toString(), g = [...p.matchAll(/(\d{1,3})%/g)];
+            if (g.length > 0) {
+              const f = Number(g[g.length - 1][1]);
+              f !== h && (h = f, s({ phase: "clone", url: i, percent: f, message: "正在下载…" }));
             }
-            errTail = (errTail + text).slice(-2e3);
-          });
-          child.on("error", (err) => {
-            if (err.code === "ENOENT") {
-              reject(new Error("未找到 git，请先安装 Git（https://git-scm.com）并加入 PATH。"));
-            } else {
-              reject(err);
-            }
-          });
-          child.on("close", (code) => {
-            if (code === 0) {
-              resolve();
+            w = (w + p).slice(-2e3);
+          }), l.on("error", (m) => {
+            m.code === "ENOENT" ? c(new Error("未找到 git，请先安装 Git（https://git-scm.com）并加入 PATH。")) : c(m);
+          }), l.on("close", (m) => {
+            if (m === 0) {
+              a();
               return;
             }
-            const lastLine = errTail.trim().split("\n").filter(Boolean).pop();
-            reject(new Error(lastLine || `git clone 退出码 ${code}`));
+            const p = w.trim().split(`
+`).filter(Boolean).pop();
+            c(new Error(p || `git clone 退出码 ${m}`));
           });
         });
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
-        if (reason.startsWith("未找到 git")) {
-          await fs.rm(projectPath, { recursive: true, force: true });
-          return { success: false, message: reason };
-        }
+      } catch (a) {
+        const c = a instanceof Error ? a.message : String(a);
+        if (c.startsWith("未找到 git"))
+          return await _.rm(r, { recursive: !0, force: !0 }), { success: !1, message: c };
         continue;
       }
-      send({ phase: "done", url, message: `下载完成：${projectPath}` });
-      return {
-        success: true,
-        message: `已下载到 ${projectPath}，已填入「本地项目地址」，点「保存」即可启用 KiraAI 页（首次运行前需在项目里自建 venv 并安装依赖）。`,
-        projectPath
+      return s({ phase: "done", url: i, message: `下载完成：${r}` }), {
+        success: !0,
+        message: `已下载到 ${r}，已填入「本地项目地址」，点「保存」即可启用 KiraAI 页（首次运行前需在项目里自建 venv 并安装依赖）。`,
+        projectPath: r
       };
     }
-    await fs.rm(projectPath, { recursive: true, force: true });
-    return { success: false, message: "所有镜像与直连均下载失败，请检查网络后重试。" };
+    return await _.rm(r, { recursive: !0, force: !0 }), { success: !1, message: "所有镜像与直连均下载失败，请检查网络后重试。" };
   }
 );
-const CHILI3D_PORT = 5273;
-let chili3dServer = null;
-let chili3dServerDir = "";
-const CHILI3D_MIME_TYPES = {
+const Pn = 5273;
+let jt = null, Wo = "";
+const Xl = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
@@ -5580,482 +4493,381 @@ const CHILI3D_MIME_TYPES = {
   ".xml": "application/xml",
   ".webmanifest": "application/manifest+json"
 };
-function resolveChili3dDistDir(payloadProjectPath) {
-  const candidates = [
-    typeof payloadProjectPath === "string" ? payloadProjectPath.trim() : "",
+function Jl(t) {
+  const e = [
+    typeof t == "string" ? t.trim() : "",
     "C:\\othercode\\chili3d-0.7.0"
-  ].filter((candidate) => candidate.length > 0);
-  for (const projectDir of candidates) {
-    if (existsSync(path.join(projectDir, "dist", "index.html"))) {
-      return path.join(projectDir, "dist");
-    }
-    if (existsSync(path.join(projectDir, "index.html"))) {
-      return projectDir;
-    }
+  ].filter((n) => n.length > 0);
+  for (const n of e) {
+    if (I(u.join(n, "dist", "index.html")))
+      return u.join(n, "dist");
+    if (I(u.join(n, "index.html")))
+      return n;
   }
   return null;
 }
-function startChili3dStaticServer(distDir) {
-  return new Promise((resolve) => {
-    const previous = chili3dServer;
-    const boot = () => {
-      const server = createServer((req, res) => {
+function Zl(t) {
+  return new Promise((e) => {
+    const n = jt, r = () => {
+      const s = Ls((o, i) => {
         try {
-          const rawUrl = decodeURIComponent((req.url ?? "/").split("?")[0]);
-          const relative = rawUrl === "/" ? "index.html" : rawUrl.replace(/^\/+/, "");
-          const filePath = path.normalize(path.join(distDir, relative));
-          if (!filePath.startsWith(path.normalize(distDir + path.sep)) && filePath !== path.normalize(distDir)) {
-            res.writeHead(403);
-            res.end("Forbidden");
+          const a = decodeURIComponent((o.url ?? "/").split("?")[0]), c = a === "/" ? "index.html" : a.replace(/^\/+/, ""), l = u.normalize(u.join(t, c));
+          if (!l.startsWith(u.normalize(t + u.sep)) && l !== u.normalize(t)) {
+            i.writeHead(403), i.end("Forbidden");
             return;
           }
-          if (!existsSync(filePath) || !statSync(filePath).isFile()) {
-            res.writeHead(404);
-            res.end("Not Found");
+          if (!I(l) || !Yn(l).isFile()) {
+            i.writeHead(404), i.end("Not Found");
             return;
           }
-          const mime = CHILI3D_MIME_TYPES[path.extname(filePath).toLowerCase()] ?? "application/octet-stream";
-          res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-cache" });
-          createReadStream(filePath).pipe(res);
-        } catch (err) {
-          res.writeHead(500);
-          res.end(`Internal Error: ${err instanceof Error ? err.message : String(err)}`);
+          const h = Xl[u.extname(l).toLowerCase()] ?? "application/octet-stream";
+          i.writeHead(200, { "Content-Type": h, "Cache-Control": "no-cache" }), Ns(l).pipe(i);
+        } catch (a) {
+          i.writeHead(500), i.end(`Internal Error: ${a instanceof Error ? a.message : String(a)}`);
         }
       });
-      server.once("error", (err) => {
-        resolve({
-          success: false,
-          message: `Chili3D 本地服务启动失败（端口 ${CHILI3D_PORT}）：${err instanceof Error ? err.message : String(err)}`
+      s.once("error", (o) => {
+        e({
+          success: !1,
+          message: `Chili3D 本地服务启动失败（端口 ${Pn}）：${o instanceof Error ? o.message : String(o)}`
         });
-      });
-      server.listen(CHILI3D_PORT, "127.0.0.1", () => {
-        chili3dServer = server;
-        chili3dServerDir = distDir;
-        resolve({
-          success: true,
-          message: `Chili3D 本地服务已就绪（http://127.0.0.1:${CHILI3D_PORT}，托管 ${distDir}）。`
+      }), s.listen(Pn, "127.0.0.1", () => {
+        jt = s, Wo = t, e({
+          success: !0,
+          message: `Chili3D 本地服务已就绪（http://127.0.0.1:${Pn}，托管 ${t}）。`
         });
       });
     };
-    if (previous) {
-      chili3dServer = null;
-      previous.close(() => boot());
-    } else {
-      boot();
-    }
+    n ? (jt = null, n.close(() => r())) : r();
   });
 }
-ipcMain.handle(
+S.handle(
   "chili3d:serve",
-  async (_e, payload) => {
-    const distDir = resolveChili3dDistDir(
-      typeof (payload == null ? void 0 : payload.projectPath) === "string" ? payload.projectPath : ""
+  async (t, e) => {
+    const n = Jl(
+      typeof (e == null ? void 0 : e.projectPath) == "string" ? e.projectPath : ""
     );
-    if (!distDir) {
-      return {
-        success: false,
-        message: "未找到 Chili3D（目录下需存在 dist\\index.html，或本身就是含 index.html 的 dist 目录）。请在通用设置中填写正确的本地项目地址。"
-      };
-    }
-    if (chili3dServer && chili3dServerDir === distDir) {
-      return { success: true, message: "Chili3D 本地服务已在运行。" };
-    }
-    return startChili3dStaticServer(distDir);
+    return n ? jt && Wo === n ? { success: !0, message: "Chili3D 本地服务已在运行。" } : Zl(n) : {
+      success: !1,
+      message: "未找到 Chili3D（目录下需存在 dist\\index.html，或本身就是含 index.html 的 dist 目录）。请在通用设置中填写正确的本地项目地址。"
+    };
   }
 );
-ipcMain.handle("fs:writeBinary", async (_e, filePath, base64) => {
-  const p = resolveSafePath(String(filePath));
-  await ensureParentDir(p);
-  await fs.writeFile(p, Buffer.from(String(base64), "base64"));
+S.handle("fs:writeBinary", async (t, e, n) => {
+  const r = D(String(e));
+  await H(r), await _.writeFile(r, Buffer.from(String(n), "base64"));
 });
-ipcMain.handle(
+S.handle(
   "fs:copyFile",
-  async (_e, payload) => {
-    const sourcePath = resolveSafePath(String((payload == null ? void 0 : payload.sourcePath) ?? "").trim());
-    const destPath = resolveSafePath(String((payload == null ? void 0 : payload.destPath) ?? "").trim());
-    if (!sourcePath || !destPath) {
-      return { success: false, message: "sourcePath 与 destPath 不能为空" };
-    }
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.sourcePath) ?? "").trim()), r = D(String((e == null ? void 0 : e.destPath) ?? "").trim());
+    if (!n || !r)
+      return { success: !1, message: "sourcePath 与 destPath 不能为空" };
     try {
-      await fs.access(sourcePath);
+      await _.access(n);
     } catch {
-      return { success: false, message: `源文件不存在:${sourcePath}` };
+      return { success: !1, message: `源文件不存在:${n}` };
     }
-    await ensureParentDir(destPath);
-    await fs.copyFile(sourcePath, destPath);
-    return { success: true, message: "已复制", destPath };
+    return await H(r), await _.copyFile(n, r), { success: !0, message: "已复制", destPath: r };
   }
 );
-function isPathInside(child, parent) {
-  const rel = path.relative(parent, child);
-  return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+function Ql(t, e) {
+  const n = u.relative(e, t);
+  return !!n && !n.startsWith("..") && !u.isAbsolute(n);
 }
-async function copyDirectoryRecursive(sourceDir, destDir) {
-  await fs.mkdir(destDir, { recursive: true });
-  let fileCount = 0;
-  const entries = await fs.readdir(sourceDir, { withFileTypes: true });
-  for (const ent of entries) {
-    if (ent.name.startsWith("~$")) continue;
-    if (ent.isSymbolicLink()) continue;
-    const src = path.join(sourceDir, ent.name);
-    const dest = path.join(destDir, ent.name);
-    if (ent.isDirectory()) {
-      fileCount += await copyDirectoryRecursive(src, dest);
-    } else if (ent.isFile()) {
-      await fs.copyFile(src, dest);
-      fileCount += 1;
-    }
+async function Fo(t, e) {
+  await _.mkdir(e, { recursive: !0 });
+  let n = 0;
+  const r = await _.readdir(t, { withFileTypes: !0 });
+  for (const s of r) {
+    if (s.name.startsWith("~$") || s.isSymbolicLink()) continue;
+    const o = u.join(t, s.name), i = u.join(e, s.name);
+    s.isDirectory() ? n += await Fo(o, i) : s.isFile() && (await _.copyFile(o, i), n += 1);
   }
-  return fileCount;
+  return n;
 }
-ipcMain.handle("fs:ensureDir", async (_e, dirPath) => {
-  const p = resolveSafePath(String(dirPath ?? "").trim());
-  if (!p) {
-    return { success: false, message: "dirPath 不能为空" };
-  }
+S.handle("fs:ensureDir", async (t, e) => {
+  const n = D(String(e ?? "").trim());
+  if (!n)
+    return { success: !1, message: "dirPath 不能为空" };
   try {
-    await fs.mkdir(p, { recursive: true });
-    return { success: true, message: "ok", path: p };
-  } catch (err) {
+    return await _.mkdir(n, { recursive: !0 }), { success: !0, message: "ok", path: n };
+  } catch (r) {
     return {
-      success: false,
-      message: err instanceof Error ? err.message : String(err)
+      success: !1,
+      message: r instanceof Error ? r.message : String(r)
     };
   }
 });
-ipcMain.handle(
+S.handle(
   "fs:copyDirectory",
-  async (_e, payload) => {
-    const sourceDir = resolveSafePath(String((payload == null ? void 0 : payload.sourceDir) ?? "").trim());
-    const destDir = resolveSafePath(String((payload == null ? void 0 : payload.destDir) ?? "").trim());
-    if (!sourceDir || !destDir) {
-      return { success: false, message: "sourceDir 与 destDir 不能为空" };
-    }
-    if (sourceDir.toLowerCase() === destDir.toLowerCase()) {
-      return { success: false, message: "目标目录不能与源目录相同" };
-    }
-    if (isPathInside(destDir, sourceDir)) {
-      return { success: false, message: "目标目录不能位于源目录内" };
-    }
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.sourceDir) ?? "").trim()), r = D(String((e == null ? void 0 : e.destDir) ?? "").trim());
+    if (!n || !r)
+      return { success: !1, message: "sourceDir 与 destDir 不能为空" };
+    if (n.toLowerCase() === r.toLowerCase())
+      return { success: !1, message: "目标目录不能与源目录相同" };
+    if (Ql(r, n))
+      return { success: !1, message: "目标目录不能位于源目录内" };
     try {
-      const st = await fs.stat(sourceDir);
-      if (!st.isDirectory()) {
-        return { success: false, message: "源路径不是文件夹" };
-      }
+      if (!(await _.stat(n)).isDirectory())
+        return { success: !1, message: "源路径不是文件夹" };
     } catch {
-      return { success: false, message: `源目录不存在:${sourceDir}` };
+      return { success: !1, message: `源目录不存在:${n}` };
     }
     try {
-      const fileCount = await copyDirectoryRecursive(sourceDir, destDir);
+      const s = await Fo(n, r);
       return {
-        success: true,
-        message: `已复制 ${fileCount} 个文件`,
-        destDir,
-        fileCount
+        success: !0,
+        message: `已复制 ${s} 个文件`,
+        destDir: r,
+        fileCount: s
       };
-    } catch (err) {
+    } catch (s) {
       return {
-        success: false,
-        message: err instanceof Error ? err.message : String(err)
+        success: !1,
+        message: s instanceof Error ? s.message : String(s)
       };
     }
   }
 );
-ipcMain.handle("fs:pathExists", async (_e, filePath) => {
-  const p = resolveSafePath(String(filePath ?? "").trim());
-  if (!p) return false;
+S.handle("fs:pathExists", async (t, e) => {
+  const n = D(String(e ?? "").trim());
+  if (!n) return !1;
   try {
-    await fs.access(p);
-    return true;
+    return await _.access(n), !0;
   } catch {
-    return false;
+    return !1;
   }
 });
-ipcMain.handle(
+S.handle(
   "fs:readdir",
-  async (_e, dirPath, options) => {
-    const p = resolveSafePath(String(dirPath ?? "").trim());
-    if (!p) {
+  async (t, e, n) => {
+    const r = D(String(e ?? "").trim());
+    if (!r)
       return {
-        success: false,
+        success: !1,
         message: "dirPath 不能为空",
         names: [],
         entries: []
       };
-    }
     try {
-      const st = await fs.stat(p);
-      if (!st.isDirectory()) {
+      if (!(await _.stat(r)).isDirectory())
         return {
-          success: false,
+          success: !1,
           message: "路径不是文件夹",
           names: [],
           entries: []
         };
+      let o = await _.readdir(r);
+      const i = String((n == null ? void 0 : n.extension) ?? "").trim().toLowerCase();
+      if (i) {
+        const c = i.startsWith(".") ? i : `.${i}`;
+        o = o.filter((l) => l.toLowerCase().endsWith(c));
       }
-      let names = await fs.readdir(p);
-      const ext = String((options == null ? void 0 : options.extension) ?? "").trim().toLowerCase();
-      if (ext) {
-        const withDot = ext.startsWith(".") ? ext : `.${ext}`;
-        names = names.filter((n) => n.toLowerCase().endsWith(withDot));
-      }
-      const result = { success: true, message: `ok:${names.length}`, names };
-      if (options == null ? void 0 : options.withFileTypes) {
-        result.entries = await Promise.all(
-          names.map(async (name) => ({
-            name,
-            isDirectory: await pathEntryKind(path.join(p, name)).then((kind) => kind === "dir").catch(() => false)
-          }))
-        );
-      }
-      return result;
-    } catch (err) {
+      const a = { success: !0, message: `ok:${o.length}`, names: o };
+      return n != null && n.withFileTypes && (a.entries = await Promise.all(
+        o.map(async (c) => ({
+          name: c,
+          isDirectory: await yr(u.join(r, c)).then((l) => l === "dir").catch(() => !1)
+        }))
+      )), a;
+    } catch (s) {
       return {
-        success: false,
-        message: err instanceof Error ? err.message : String(err),
+        success: !1,
+        message: s instanceof Error ? s.message : String(s),
         names: [],
         entries: []
       };
     }
   }
 );
-const INVALID_WIN_DIR_CHARS = /[<>:"/\\|?*\u0000-\u001f]/g;
-ipcMain.handle(
+const eu = /[<>:"/\\|?*\u0000-\u001f]/g;
+S.handle(
   "fs:deleteFiles",
-  async (_e, filePaths) => {
-    const list = Array.isArray(filePaths) ? filePaths.map((x) => String(x ?? "").trim()) : [];
-    const cleaned = list.filter((x) => x.length > 0);
-    if (!cleaned.length) {
-      return { success: false, message: "filePaths 不能为空", deleted: [], errors: [] };
-    }
-    const deleted = [];
-    const errors = [];
-    for (const raw of cleaned) {
-      const p = resolveSafePath(raw);
+  async (t, e) => {
+    const r = (Array.isArray(e) ? e.map((i) => String(i ?? "").trim()) : []).filter((i) => i.length > 0);
+    if (!r.length)
+      return { success: !1, message: "filePaths 不能为空", deleted: [], errors: [] };
+    const s = [], o = [];
+    for (const i of r) {
+      const a = D(i);
       try {
-        const st = await fs.stat(p);
-        if (st.isDirectory()) {
-          errors.push({ path: p, message: "路径是文件夹，拒绝删除" });
+        if ((await _.stat(a)).isDirectory()) {
+          o.push({ path: a, message: "路径是文件夹，拒绝删除" });
           continue;
         }
-        await fs.rm(p, { force: true });
-        deleted.push(p);
-      } catch (err) {
-        if (err.code === "ENOENT") {
-          deleted.push(p);
+        await _.rm(a, { force: !0 }), s.push(a);
+      } catch (c) {
+        if (c.code === "ENOENT") {
+          s.push(a);
           continue;
         }
-        errors.push({ path: p, message: err instanceof Error ? err.message : String(err) });
+        o.push({ path: a, message: c instanceof Error ? c.message : String(c) });
       }
     }
     return {
-      success: errors.length === 0,
-      message: errors.length === 0 ? `已删除 ${deleted.length} 个文件` : `已删除 ${deleted.length} 个，${errors.length} 个失败`,
-      deleted,
-      errors
+      success: o.length === 0,
+      message: o.length === 0 ? `已删除 ${s.length} 个文件` : `已删除 ${s.length} 个，${o.length} 个失败`,
+      deleted: s,
+      errors: o
     };
   }
 );
-function sanitizeFsDirBaseMain(raw) {
-  let s = String(raw ?? "").replace(INVALID_WIN_DIR_CHARS, "_").replace(/[. ]+$/g, "").trim();
-  if (!s) s = "未命名";
-  if (s.length > 180) s = s.slice(0, 180).trim() || "未命名";
-  return s;
+function Bo(t) {
+  let e = String(t ?? "").replace(eu, "_").replace(/[. ]+$/g, "").trim();
+  return e || (e = "未命名"), e.length > 180 && (e = e.slice(0, 180).trim() || "未命名"), e;
 }
-async function pathEntryKind(fullPath) {
+async function yr(t) {
   try {
-    const st = await fs.stat(fullPath);
-    return st.isDirectory() ? "dir" : "file";
+    return (await _.stat(t)).isDirectory() ? "dir" : "file";
   } catch (e) {
     if (e.code === "ENOENT") return "missing";
     throw e;
   }
 }
-function normPathKey(p) {
-  return path.normalize(String(p)).replace(/\\/g, "/").toLowerCase();
+function gs(t) {
+  return u.normalize(String(t)).replace(/\\/g, "/").toLowerCase();
 }
-ipcMain.handle(
+S.handle(
   "fs:mkdirUniqueChild",
-  async (_e, parentDir, baseName) => {
-    const parent = resolveSafePath(String(parentDir ?? ""));
-    const safe = sanitizeFsDirBaseMain(String(baseName ?? ""));
+  async (t, e, n) => {
+    const r = D(String(e ?? "")), s = Bo(String(n ?? ""));
     try {
-      await fs.mkdir(parent, { recursive: true });
-    } catch (e) {
+      await _.mkdir(r, { recursive: !0 });
+    } catch (o) {
       return {
-        ok: false,
-        error: `无法创建或访问父目录:${e instanceof Error ? e.message : String(e)}`
+        ok: !1,
+        error: `无法创建或访问父目录:${o instanceof Error ? o.message : String(o)}`
       };
     }
-    for (let counter = 0; counter < 500; counter++) {
-      const label = counter === 0 ? safe : `${safe} (${counter + 1})`;
-      const candidate = path.join(parent, label);
-      const kind = await pathEntryKind(candidate);
-      if (kind === "missing") {
+    for (let o = 0; o < 500; o++) {
+      const i = o === 0 ? s : `${s} (${o + 1})`, a = u.join(r, i), c = await yr(a);
+      if (c === "missing")
         try {
-          await fs.mkdir(candidate, { recursive: true });
-          return { ok: true, path: candidate };
-        } catch (e) {
+          return await _.mkdir(a, { recursive: !0 }), { ok: !0, path: a };
+        } catch (l) {
           return {
-            ok: false,
-            error: `创建文件夹失败:${e instanceof Error ? e.message : String(e)}`
+            ok: !1,
+            error: `创建文件夹失败:${l instanceof Error ? l.message : String(l)}`
           };
         }
-      }
-      if (kind === "file") {
-        continue;
-      }
     }
-    return { ok: false, error: "无法生成唯一文件夹名(重试次数过多)" };
+    return { ok: !1, error: "无法生成唯一文件夹名(重试次数过多)" };
   }
 );
-ipcMain.handle("path:join", (_e, segments) => {
-  const arr = Array.isArray(segments) ? segments : [];
-  if (!arr.length) return "";
-  return path.join(...arr.map((x) => String(x ?? "")));
+S.handle("path:join", (t, e) => {
+  const n = Array.isArray(e) ? e : [];
+  return n.length ? u.join(...n.map((r) => String(r ?? ""))) : "";
 });
-ipcMain.handle(
+S.handle(
   "fs:renameOrderDirectory",
-  async (_e, oldPathRaw, newOrderNameRaw) => {
-    const oldPath = resolveSafePath(String(oldPathRaw ?? ""));
-    const safeBase = sanitizeFsDirBaseMain(String(newOrderNameRaw ?? ""));
-    let st;
+  async (t, e, n) => {
+    const r = D(String(e ?? "")), s = Bo(String(n ?? ""));
+    let o;
     try {
-      st = await fs.stat(oldPath);
+      o = await _.stat(r);
     } catch {
-      return { ok: false, error: "原订单文件夹不存在或无法访问" };
+      return { ok: !1, error: "原订单文件夹不存在或无法访问" };
     }
-    if (!st.isDirectory()) {
-      return { ok: false, error: "原路径不是文件夹" };
-    }
-    const parent = path.dirname(oldPath);
-    const normalizedOldKey = normPathKey(oldPath);
-    for (let counter = 0; counter < 500; counter++) {
-      const label = counter === 0 ? safeBase : `${safeBase} (${counter + 1})`;
-      const candidate = path.join(parent, label);
-      if (normPathKey(candidate) === normalizedOldKey) {
-        return { ok: true, path: oldPath };
-      }
-      const kind = await pathEntryKind(candidate);
-      if (kind === "missing") {
+    if (!o.isDirectory())
+      return { ok: !1, error: "原路径不是文件夹" };
+    const i = u.dirname(r), a = gs(r);
+    for (let c = 0; c < 500; c++) {
+      const l = c === 0 ? s : `${s} (${c + 1})`, h = u.join(i, l);
+      if (gs(h) === a)
+        return { ok: !0, path: r };
+      const w = await yr(h);
+      if (w === "missing")
         try {
-          await fs.rename(oldPath, candidate);
-          return { ok: true, path: candidate };
-        } catch (e) {
+          return await _.rename(r, h), { ok: !0, path: h };
+        } catch (d) {
           return {
-            ok: false,
-            error: `重命名失败:${e instanceof Error ? e.message : String(e)}`
+            ok: !1,
+            error: `重命名失败:${d instanceof Error ? d.message : String(d)}`
           };
         }
-      }
-      if (kind === "file") {
-        continue;
-      }
     }
-    return { ok: false, error: "目标文件夹名均被占用,无法重命名" };
+    return { ok: !1, error: "目标文件夹名均被占用,无法重命名" };
   }
 );
-ipcMain.handle("dialog:openFile", async (event, options) => {
-  const res = await dialog.showOpenDialog({
+S.handle("dialog:openFile", async (t, e) => {
+  const n = await tt.showOpenDialog({
     properties: ["openFile"],
-    ...options
+    ...e
   });
-  refocusRendererFromIpc(event);
-  if (res.canceled || !res.filePaths[0]) return null;
-  return res.filePaths[0];
+  return Mt(t), n.canceled || !n.filePaths[0] ? null : n.filePaths[0];
 });
-ipcMain.handle("dialog:openFiles", async (event, options) => {
-  const res = await dialog.showOpenDialog({
+S.handle("dialog:openFiles", async (t, e) => {
+  const n = await tt.showOpenDialog({
     properties: ["openFile", "multiSelections"],
-    ...options
+    ...e
   });
-  refocusRendererFromIpc(event);
-  if (res.canceled) return [];
-  return res.filePaths;
+  return Mt(t), n.canceled ? [] : n.filePaths;
 });
-ipcMain.handle("dialog:openDirectory", async (event, options) => {
-  const res = await dialog.showOpenDialog({
+S.handle("dialog:openDirectory", async (t, e) => {
+  const n = await tt.showOpenDialog({
     properties: ["openDirectory"],
-    ...options
+    ...e
   });
-  refocusRendererFromIpc(event);
-  if (res.canceled || !res.filePaths[0]) return null;
-  return res.filePaths[0];
+  return Mt(t), n.canceled || !n.filePaths[0] ? null : n.filePaths[0];
 });
-ipcMain.handle("dialog:saveFile", async (event, options) => {
-  const res = await dialog.showSaveDialog(
-    options
+S.handle("dialog:saveFile", async (t, e) => {
+  const n = await tt.showSaveDialog(
+    e
   );
-  refocusRendererFromIpc(event);
-  if (res.canceled || !res.filePath) return null;
-  return res.filePath;
+  return Mt(t), n.canceled || !n.filePath ? null : n.filePath;
 });
-ipcMain.handle("app:getPath", (_e, name) => {
-  return app.getPath(name);
-});
-ipcMain.handle("system:hostname", () => os.hostname());
-const STARTUP_SHORTCUT_NAME = "工作项目助手.lnk";
-function resolveWindowsStartupDir() {
-  if (process.platform !== "win32") {
+S.handle("app:getPath", (t, e) => N.getPath(e));
+S.handle("system:hostname", () => Kt.hostname());
+const Uo = "工作项目助手.lnk";
+function tu() {
+  if (process.platform !== "win32")
     return null;
-  }
-  const appData = process.env.APPDATA;
-  if (!appData) {
-    return null;
-  }
-  return path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
+  const t = process.env.APPDATA;
+  return t ? u.join(t, "Microsoft", "Windows", "Start Menu", "Programs", "Startup") : null;
 }
-function resolveBootStartScriptPath() {
-  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
-  return path.join(root, "boot-start.ps1");
+function Ho() {
+  const t = process.env.APP_ROOT ?? u.join(V, "..");
+  return u.join(t, "boot-start.ps1");
 }
-function resolveStartupShortcutPath() {
-  const dir = resolveWindowsStartupDir();
-  if (!dir) {
-    return null;
-  }
-  return path.join(dir, STARTUP_SHORTCUT_NAME);
+function jo() {
+  const t = tu();
+  return t ? u.join(t, Uo) : null;
 }
-function shouldUseWindowsStartupScript() {
-  return process.platform === "win32" && existsSync(resolveBootStartScriptPath());
+function Go() {
+  return process.platform === "win32" && I(Ho());
 }
-function readOpenAtLoginSettings() {
-  const shortcutPath = resolveStartupShortcutPath();
-  if (shouldUseWindowsStartupScript() && shortcutPath && existsSync(shortcutPath)) {
-    return { enabled: true, via: "startupShortcut", startupShortcutPath: shortcutPath };
-  }
-  const login = app.getLoginItemSettings();
+function qo() {
+  const t = jo();
+  if (Go() && t && I(t))
+    return { enabled: !0, via: "startupShortcut", startupShortcutPath: t };
+  const e = N.getLoginItemSettings();
   return {
-    enabled: login.openAtLogin,
-    via: login.openAtLogin ? "loginItem" : void 0,
-    startupShortcutPath: shortcutPath && existsSync(shortcutPath) ? shortcutPath : null
+    enabled: e.openAtLogin,
+    via: e.openAtLogin ? "loginItem" : void 0,
+    startupShortcutPath: t && I(t) ? t : null
   };
 }
-async function setWindowsStartupShortcut(enabled) {
-  const shortcutPath = resolveStartupShortcutPath();
-  const bootScript = resolveBootStartScriptPath();
-  if (!shortcutPath) {
+async function nu(t) {
+  const e = jo(), n = Ho();
+  if (!e)
     throw new Error("无法解析 Windows 启动文件夹。");
-  }
-  if (!existsSync(bootScript)) {
-    throw new Error(`缺少启动脚本:${bootScript}`);
-  }
-  if (!enabled) {
-    if (existsSync(shortcutPath)) {
-      await fs.unlink(shortcutPath);
-    }
+  if (!I(n))
+    throw new Error(`缺少启动脚本:${n}`);
+  if (!t) {
+    I(e) && await _.unlink(e);
     return;
   }
-  const workDir = path.dirname(bootScript);
-  const psScript = `
+  const r = u.dirname(n), s = `
 $boot = @'
-${bootScript}
+${n}
 '@
 $work = @'
-${workDir}
+${r}
 '@
 $lnk = @'
-${shortcutPath}
+${e}
 '@
 $WshShell = New-Object -ComObject WScript.Shell
 $sc = $WshShell.CreateShortcut($lnk)
@@ -6065,70 +4877,55 @@ $sc.WorkingDirectory = $work
 $sc.Description = "工作项目助手开机启动"
 $sc.Save()
 `.trim();
-  await execFileAsync(
+  await $(
     "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript],
-    { windowsHide: true }
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", s],
+    { windowsHide: !0 }
   );
 }
-async function applyOpenAtLogin(enabled) {
-  if (shouldUseWindowsStartupScript()) {
-    await setWindowsStartupShortcut(enabled);
-    app.setLoginItemSettings({ openAtLogin: false });
-  } else {
-    app.setLoginItemSettings({
-      openAtLogin: enabled,
-      path: process.execPath,
-      args: enabled ? process.argv.slice(1).filter((arg) => arg !== "--updated") : []
-    });
-  }
-  return readOpenAtLoginSettings();
+async function ru(t) {
+  return Go() ? (await nu(t), N.setLoginItemSettings({ openAtLogin: !1 })) : N.setLoginItemSettings({
+    openAtLogin: t,
+    path: process.execPath,
+    args: t ? process.argv.slice(1).filter((e) => e !== "--updated") : []
+  }), qo();
 }
-ipcMain.handle("app:getOpenAtLogin", () => readOpenAtLoginSettings());
-ipcMain.handle("app:setOpenAtLogin", async (_e, enabled) => {
-  if (typeof enabled !== "boolean") {
+S.handle("app:getOpenAtLogin", () => qo());
+S.handle("app:setOpenAtLogin", async (t, e) => {
+  if (typeof e != "boolean")
     throw new Error("enabled 须为 boolean");
-  }
-  return applyOpenAtLogin(enabled);
+  return ru(e);
 });
-function resolveLauncherScriptPath() {
-  const root = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
-  return path.join(root, "t.ps1");
+function su() {
+  const t = process.env.APP_ROOT ?? u.join(V, "..");
+  return u.join(t, "t.ps1");
 }
-async function createDesktopShortcut() {
-  if (process.platform !== "win32") {
+async function ou() {
+  if (process.platform !== "win32")
     throw new Error("仅支持 Windows。");
-  }
-  const launcher = resolveLauncherScriptPath();
-  if (!existsSync(launcher)) {
-    throw new Error(`缺少启动脚本:${launcher}`);
-  }
-  const workDir = path.dirname(launcher);
-  const desktop = app.getPath("desktop");
-  const lnkPath = path.join(desktop, STARTUP_SHORTCUT_NAME);
-  const electronExe = path.join(workDir, "node_modules", "electron", "dist", "electron.exe");
-  const icon = existsSync(electronExe) ? `${electronExe},0` : "";
-  const vbsPath = path.join(workDir, "launch-t.vbs");
-  const logPath = path.join(workDir, T_STARTUP_LOG_FILE);
-  const vbsContent = [
-    `'hidden launcher for t.ps1 (no console window); output -> t-startup.log`,
-    `Set sh = CreateObject("WScript.Shell")`,
-    `sh.CurrentDirectory = "${workDir.replace(/"/g, "")}"`,
-    `sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ""& '${launcher.replace(/'/g, "")}' *> '${logPath.replace(/'/g, "")}'"" ", 0, False`
-  ].join("\r\n");
-  await fs.writeFile(vbsPath, vbsContent, "utf8");
-  const psScript = `
+  const t = su();
+  if (!I(t))
+    throw new Error(`缺少启动脚本:${t}`);
+  const e = u.dirname(t), n = N.getPath("desktop"), r = u.join(n, Uo), s = u.join(e, "node_modules", "electron", "dist", "electron.exe"), o = I(s) ? `${s},0` : "", i = u.join(e, "launch-t.vbs"), a = u.join(e, ko), c = [
+    "'hidden launcher for t.ps1 (no console window); output -> t-startup.log",
+    'Set sh = CreateObject("WScript.Shell")',
+    `sh.CurrentDirectory = "${e.replace(/"/g, "")}"`,
+    `sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ""& '${t.replace(/'/g, "")}' *> '${a.replace(/'/g, "")}'"" ", 0, False`
+  ].join(`\r
+`);
+  await _.writeFile(i, c, "utf8");
+  const l = `
 $lnk = @'
-${lnkPath}
+${r}
 '@
 $vbs = @'
-${vbsPath}
+${i}
 '@
 $work = @'
-${workDir}
+${e}
 '@
 $icon = @'
-${icon}
+${o}
 '@
 $WshShell = New-Object -ComObject WScript.Shell
 $sc = $WshShell.CreateShortcut($lnk)
@@ -6139,54 +4936,48 @@ $sc.Description = "工作项目助手"
 if ($icon) { $sc.IconLocation = $icon }
 $sc.Save()
 `.trim();
-  await execFileAsync(
+  return await $(
     "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript],
-    { windowsHide: true }
-  );
-  return lnkPath;
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", l],
+    { windowsHide: !0 }
+  ), r;
 }
-ipcMain.handle("app:createDesktopShortcut", () => createDesktopShortcut());
-ipcMain.handle("shell:openPath", async (_e, targetPath) => {
-  const err = await shell.openPath(resolveSafePath(String(targetPath)));
-  return err || null;
+S.handle("app:createDesktopShortcut", () => ou());
+S.handle("shell:openPath", async (t, e) => await te.openPath(D(String(e))) || null);
+S.handle("shell:openCadDxf", async (t, e) => {
+  const n = D(String(e));
+  return wl(n);
 });
-ipcMain.handle("shell:openCadDxf", async (_e, targetPath) => {
-  const p = resolveSafePath(String(targetPath));
-  return openCadDxfOnce(p);
-});
-async function fetchTencentDaily(code, name) {
-  const resp = await fetch(tencentDailyUrl(tencentSymbol(code)), {
+async function iu(t, e) {
+  const n = await fetch(ji(Rs(t)), {
     headers: { "User-Agent": "Mozilla/5.0" }
   });
-  if (!resp.ok) throw new Error(`行情接口返回 ${resp.status}`);
-  return parseTencentDaily(await resp.json(), code, name);
+  if (!n.ok) throw new Error(`行情接口返回 ${n.status}`);
+  return Gi(await n.json(), t, e);
 }
-ipcMain.handle("stock:fetch-daily", async (_e, rawCode, rawName) => {
-  const code = String(rawCode ?? "").trim();
-  const name = String(rawName ?? "").trim() || code;
-  if (!/^\d{6}$/.test(code)) {
-    return { code, name, klines: [], error: "请填写 6 位股票代码" };
-  }
+S.handle("stock:fetch-daily", async (t, e, n) => {
+  const r = String(e ?? "").trim(), s = String(n ?? "").trim() || r;
+  if (!/^\d{6}$/.test(r))
+    return { code: r, name: s, klines: [], error: "请填写 6 位股票代码" };
   try {
-    return await fetchTencentDaily(code, name);
-  } catch (err) {
+    return await iu(r, s);
+  } catch (o) {
     return {
-      code,
-      name,
+      code: r,
+      name: s,
       klines: [],
-      error: err instanceof Error ? err.message : "行情加载失败"
+      error: o instanceof Error ? o.message : "行情加载失败"
     };
   }
 });
-ipcMain.handle("stock:fetch-big-money", async (_e, rawCode) => {
-  const code = String(rawCode ?? "").trim();
+S.handle("stock:fetch-big-money", async (t, e) => {
+  const n = String(e ?? "").trim();
   try {
-    return await fetchBigMoneyDirect(code);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "大资金动向加载失败";
+    return await Ca(n);
+  } catch (r) {
+    const s = r instanceof Error ? r.message : "大资金动向加载失败";
     return {
-      code,
+      code: n,
       lhb: [],
       blockTrades: [],
       flows: [],
@@ -6195,946 +4986,809 @@ ipcMain.handle("stock:fetch-big-money", async (_e, rawCode) => {
       blockPremiumAmt60d: 0,
       mainIn5d: null,
       mainIn20d: null,
-      bigBuySignal: false,
-      summary: msg,
-      error: msg
+      bigBuySignal: !1,
+      summary: s,
+      error: s
     };
   }
 });
-ipcMain.handle("stock:fetch-pick-filters", async (_e, rawCode) => {
-  const code = String(rawCode ?? "").trim();
+S.handle("stock:fetch-pick-filters", async (t, e) => {
+  const n = String(e ?? "").trim();
   try {
-    return await fetchPickFiltersDirect(code);
-  } catch (err) {
+    return await da(n);
+  } catch (r) {
     return {
-      code,
+      code: n,
       annualProfit: null,
       quarterlyProfit: null,
       banksAdded: [],
       bankAddedCount: 0,
-      pickable: false,
+      pickable: !1,
       profit: {
         annualProfit: null,
         quarterlyProfit: null,
         annual: null,
         quarterly: null,
-        detail: err instanceof Error ? err.message : "挑股筛选失败",
-        error: err instanceof Error ? err.message : "挑股筛选失败"
+        detail: r instanceof Error ? r.message : "挑股筛选失败",
+        error: r instanceof Error ? r.message : "挑股筛选失败"
       },
       banks: {
         banksAdded: [],
         bankAddedCount: 0,
         changes: [],
         reportDatesChecked: [],
-        detail: err instanceof Error ? err.message : "挑股筛选失败",
-        error: err instanceof Error ? err.message : "挑股筛选失败"
+        detail: r instanceof Error ? r.message : "挑股筛选失败",
+        error: r instanceof Error ? r.message : "挑股筛选失败"
       },
-      detail: err instanceof Error ? err.message : "挑股筛选失败",
-      error: err instanceof Error ? err.message : "挑股筛选失败"
+      detail: r instanceof Error ? r.message : "挑股筛选失败",
+      error: r instanceof Error ? r.message : "挑股筛选失败"
     };
   }
 });
-ipcMain.handle("shell:openExternal", async (_e, rawUrl) => {
-  if (typeof rawUrl !== "string" || !shouldOpenInDefaultBrowser(rawUrl)) {
-    return { ok: false, error: "仅支持用默认浏览器打开 http(s) 外链" };
-  }
+S.handle("shell:openExternal", async (t, e) => {
+  if (typeof e != "string" || !Un(e))
+    return { ok: !1, error: "仅支持用默认浏览器打开 http(s) 外链" };
   try {
-    await shell.openExternal(rawUrl);
-    return { ok: true };
-  } catch (err) {
+    return await te.openExternal(e), { ok: !0 };
+  } catch (n) {
     return {
-      ok: false,
-      error: err instanceof Error ? err.message : String(err)
+      ok: !1,
+      error: n instanceof Error ? n.message : String(n)
     };
   }
 });
-ipcMain.handle("shell:showItemInFolder", (_e, fullPath) => {
-  shell.showItemInFolder(resolveSafePath(String(fullPath)));
+S.handle("shell:showItemInFolder", (t, e) => {
+  te.showItemInFolder(D(String(e)));
 });
-ipcMain.handle("plan-quota:query", async () => {
-  const modUrl = pathToFileURL(
-    path.join(resolveRepoRoot(), "my_typescript", "server", "planQuota.mjs")
-  ).href;
-  const { queryPlanQuotas } = await import(modUrl);
-  return queryPlanQuotas();
+S.handle("plan-quota:query", async () => {
+  const t = Xn(
+    u.join(J(), "my_typescript", "server", "planQuota.mjs")
+  ).href, { queryPlanQuotas: e } = await import(t);
+  return e();
 });
-function resolveRepoRoot() {
-  const appRoot = process.env.APP_ROOT ?? path.join(__dirname$1, "..");
-  let current = path.resolve(appRoot);
-  for (let i = 0; i < 6; i += 1) {
-    if (existsSync(path.join(current, ".git"))) return current;
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
+function J() {
+  const t = process.env.APP_ROOT ?? u.join(V, "..");
+  let e = u.resolve(t);
+  for (let n = 0; n < 6; n += 1) {
+    if (I(u.join(e, ".git"))) return e;
+    const r = u.dirname(e);
+    if (r === e) break;
+    e = r;
   }
-  return path.resolve(appRoot, "..");
+  return u.resolve(t, "..");
 }
-function joinOutput(stdout, stderr) {
-  const parts = [stdout, stderr].map((chunk) => (chunk == null ? "" : String(chunk)).trim()).filter(Boolean);
-  return parts.join("\n");
+function se(t, e) {
+  return [t, e].map((r) => (r == null ? "" : String(r)).trim()).filter(Boolean).join(`
+`);
 }
-async function runPowerShellScript(repoRoot, scriptRelativePath, extraArgs = [], successMessage) {
-  const scriptPath = path.join(repoRoot, scriptRelativePath);
-  const dotnetExe = await resolveDotnetExecutable();
+async function Ee(t, e, n = [], r) {
+  const s = u.join(t, e), o = await gi();
   try {
-    const { stdout, stderr } = await execFileAsync(
+    const { stdout: i, stderr: a } = await $(
       "powershell.exe",
       [
         "-NoProfile",
         "-ExecutionPolicy",
         "Bypass",
         "-File",
-        scriptPath,
-        ...extraArgs
+        s,
+        ...n
       ],
       {
-        cwd: repoRoot,
-        maxBuffer: 20 * 1024 * 1024,
-        windowsHide: true,
-        env: dotnetExe ? envWithDotnet(dotnetExe) : process.env
+        cwd: t,
+        maxBuffer: 20971520,
+        windowsHide: !0,
+        env: o ? wi(o) : process.env
       }
     );
     return {
-      success: true,
-      message: successMessage,
-      output: joinOutput(stdout, stderr) || void 0
+      success: !0,
+      message: r,
+      output: se(i, a) || void 0
     };
-  } catch (e) {
-    const err = e;
+  } catch (i) {
+    const a = i;
     return {
-      success: false,
-      message: err.message || "PowerShell 脚本执行失败",
-      output: joinOutput(err.stdout, err.stderr) || void 0,
-      exitCode: typeof err.code === "number" ? err.code : void 0
+      success: !1,
+      message: a.message || "PowerShell 脚本执行失败",
+      output: se(a.stdout, a.stderr) || void 0,
+      exitCode: typeof a.code == "number" ? a.code : void 0
     };
   }
 }
-async function runPythonScript(repoRoot, scriptRelativePath, venvRelativePath, extraArgs = [], successMessage = "Python 脚本执行完成") {
-  const scriptPath = path.join(repoRoot, scriptRelativePath);
-  const pythonExe = path.join(repoRoot, venvRelativePath);
+async function au(t, e, n, r = [], s = "Python 脚本执行完成") {
+  const o = u.join(t, e), i = u.join(t, n);
   try {
-    const { stdout, stderr } = await execFileAsync(
-      pythonExe,
-      [scriptPath, ...extraArgs],
+    const { stdout: a, stderr: c } = await $(
+      i,
+      [o, ...r],
       {
-        cwd: path.dirname(scriptPath),
-        maxBuffer: 10 * 1024 * 1024,
-        windowsHide: true
+        cwd: u.dirname(o),
+        maxBuffer: 10485760,
+        windowsHide: !0
       }
     );
     return {
-      success: true,
-      message: successMessage,
-      output: joinOutput(stdout, stderr) || void 0
+      success: !0,
+      message: s,
+      output: se(a, c) || void 0
     };
-  } catch (e) {
-    const err = e;
+  } catch (a) {
+    const c = a;
     return {
-      success: false,
-      message: err.message || "Python 脚本执行失败",
-      output: joinOutput(err.stdout, err.stderr) || void 0,
-      exitCode: typeof err.code === "number" ? err.code : void 0
+      success: !1,
+      message: c.message || "Python 脚本执行失败",
+      output: se(c.stdout, c.stderr) || void 0,
+      exitCode: typeof c.code == "number" ? c.code : void 0
     };
   }
 }
-function normalizeGitCommitMessage(raw) {
-  if (typeof raw !== "string") return "a";
-  const trimmed = raw.trim().replace(/\r?\n/g, " ");
-  return trimmed.length > 0 ? trimmed : "a";
+function cu(t) {
+  if (typeof t != "string") return "a";
+  const e = t.trim().replace(/\r?\n/g, " ");
+  return e.length > 0 ? e : "a";
 }
-async function runGitCommitAndPush(repoRoot, commitMessage, opts) {
-  const message = normalizeGitCommitMessage(commitMessage);
-  const fast = (opts == null ? void 0 : opts.fast) === true;
-  const stepTimeoutMs = (normalMs, fastMs) => fast ? fastMs : normalMs;
-  const outputParts = [];
-  const runGit = async (args, timeoutMs = 3e5) => {
+async function br(t, e, n) {
+  const r = cu(e), s = (n == null ? void 0 : n.fast) === !0, o = (E, C) => s ? C : E, i = [], a = async (E, C = 3e5) => {
     try {
-      const result = await execFileAsync("git", args, {
-        cwd: repoRoot,
-        maxBuffer: 10 * 1024 * 1024,
-        windowsHide: true,
+      const x = await $("git", E, {
+        cwd: t,
+        maxBuffer: 10485760,
+        windowsHide: !0,
         encoding: "utf8",
-        timeout: timeoutMs
+        timeout: C
       });
       return {
-        ok: true,
-        stdout: String(result.stdout ?? ""),
-        stderr: String(result.stderr ?? "")
+        ok: !0,
+        stdout: String(x.stdout ?? ""),
+        stderr: String(x.stderr ?? "")
       };
-    } catch (e) {
-      const err = e;
+    } catch (x) {
+      const b = x;
       return {
-        ok: false,
-        stdout: err.stdout == null ? "" : String(err.stdout),
-        stderr: err.stderr == null ? "" : String(err.stderr),
-        code: err.code
+        ok: !1,
+        stdout: b.stdout == null ? "" : String(b.stdout),
+        stderr: b.stderr == null ? "" : String(b.stderr),
+        code: b.code
       };
     }
-  };
-  const fail = (step, r) => {
-    const detail = [r.stderr, r.stdout].map((x) => x.trim()).filter(Boolean).join("\n");
-    const head = detail ? detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ") : `${step} 失败`;
+  }, c = (E, C) => {
+    const x = [C.stderr, C.stdout].map((T) => T.trim()).filter(Boolean).join(`
+`);
     return {
-      success: false,
-      message: `git push 失败：${head}`,
-      output: [...outputParts, detail].filter(Boolean).join("\n") || void 0,
-      exitCode: typeof r.code === "number" ? r.code : void 0
+      success: !1,
+      message: `git push 失败：${x ? x.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ") : `${E} 失败`}`,
+      output: [...i, x].filter(Boolean).join(`
+`) || void 0,
+      exitCode: typeof C.code == "number" ? C.code : void 0
     };
-  };
-  const indexPath = path.join(repoRoot, ".git", "index.lock");
+  }, l = u.join(t, ".git", "index.lock");
   try {
-    const lockStat = await fs.stat(indexPath);
-    if (Date.now() - lockStat.mtimeMs > 6e4) {
-      await fs.rm(indexPath, { force: true });
-    }
+    const E = await _.stat(l);
+    Date.now() - E.mtimeMs > 6e4 && await _.rm(l, { force: !0 });
   } catch {
   }
-  const branchResult = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], stepTimeoutMs(15e3, 5e3));
-  const branch = branchResult.stdout.trim();
-  if (!branchResult.ok || !branch) {
+  const h = await a(["symbolic-ref", "--quiet", "--short", "HEAD"], o(15e3, 5e3)), w = h.stdout.trim();
+  if (!h.ok || !w)
     return {
-      success: false,
+      success: !1,
       message: "git push 失败：当前不在任何 git 分支上（可能处于分离 HEAD 状态）"
     };
+  if (s) {
+    const E = await a(["status", "--porcelain", "--branch"], o(6e4, 5e3));
+    if (E.ok && !/\[ahead \d+\]/.test(E.stdout) && !E.stdout.split(/\r?\n/).some((x) => x.length > 0 && !x.startsWith("##")))
+      return { success: !0, message: "工作区干净,无需 push", output: "NO_CHANGES_TO_PUSH" };
   }
-  if (fast) {
-    const pre = await runGit(["status", "--porcelain", "--branch"], stepTimeoutMs(6e4, 5e3));
-    if (pre.ok && !/\[ahead \d+\]/.test(pre.stdout)) {
-      const dirty = pre.stdout.split(/\r?\n/).some((line) => line.length > 0 && !line.startsWith("##"));
-      if (!dirty) {
-        return { success: true, message: "工作区干净,无需 push", output: "NO_CHANGES_TO_PUSH" };
-      }
-    }
-  }
-  const addResult = await runGit(["add", "-A", "."], stepTimeoutMs(3e5, 1e4));
-  if (!addResult.ok) return fail("git add", addResult);
-  outputParts.push(
-    ...[addResult.stdout, addResult.stderr].map((s) => s.trim()).filter(Boolean)
+  const d = await a(["add", "-A", "."], o(3e5, 1e4));
+  if (!d.ok) return c("git add", d);
+  i.push(
+    ...[d.stdout, d.stderr].map((E) => E.trim()).filter(Boolean)
   );
-  const diffCached = await runGit(["diff", "--cached", "--quiet"], stepTimeoutMs(6e4, 5e3));
-  const hasStaged = !diffCached.ok && diffCached.code === 1;
-  if (!diffCached.ok && diffCached.code !== 1) {
-    return fail("git diff --cached", diffCached);
-  }
-  const statusResult = await runGit(["status", "--porcelain", "--branch"], stepTimeoutMs(6e4, 5e3));
-  const hasUnpushed = /\[ahead \d+\]/.test(statusResult.stdout);
-  if (!hasStaged && !hasUnpushed) {
-    return { success: true, message: "工作区干净,无需 push", output: "NO_CHANGES_TO_PUSH" };
-  }
-  if (hasStaged) {
-    const commitResult = await runGit(["commit", "-m", message], stepTimeoutMs(3e5, 1e4));
-    if (!commitResult.ok) return fail("git commit", commitResult);
-    outputParts.push(
-      ...[commitResult.stdout, commitResult.stderr].map((s) => s.trim()).filter(Boolean)
+  const m = await a(["diff", "--cached", "--quiet"], o(6e4, 5e3)), p = !m.ok && m.code === 1;
+  if (!m.ok && m.code !== 1)
+    return c("git diff --cached", m);
+  const g = await a(["status", "--porcelain", "--branch"], o(6e4, 5e3)), f = /\[ahead \d+\]/.test(g.stdout);
+  if (!p && !f)
+    return { success: !0, message: "工作区干净,无需 push", output: "NO_CHANGES_TO_PUSH" };
+  if (p) {
+    const E = await a(["commit", "-m", r], o(3e5, 1e4));
+    if (!E.ok) return c("git commit", E);
+    i.push(
+      ...[E.stdout, E.stderr].map((C) => C.trim()).filter(Boolean)
     );
   }
-  if (!fast) {
-    const lsRemote = await runGit(
-      ["ls-remote", "--exit-code", "origin", `refs/heads/${branch}`],
+  if (!s && (await a(
+    ["ls-remote", "--exit-code", "origin", `refs/heads/${w}`],
+    6e4
+  )).ok) {
+    const C = await a(["fetch", "origin", w]);
+    if (!C.ok) return c("git fetch", C);
+    i.push(
+      ...[C.stdout, C.stderr].map((T) => T.trim()).filter(Boolean)
+    );
+    const x = await a(
+      ["rev-list", "--count", `HEAD..origin/${w}`],
       6e4
-    );
-    if (lsRemote.ok) {
-      const fetchResult = await runGit(["fetch", "origin", branch]);
-      if (!fetchResult.ok) return fail("git fetch", fetchResult);
-      outputParts.push(
-        ...[fetchResult.stdout, fetchResult.stderr].map((s) => s.trim()).filter(Boolean)
+    ), b = Number.parseInt(x.stdout.trim(), 10);
+    if (x.ok && Number.isFinite(b) && b > 0) {
+      const T = await a(["rebase", "--autostash", `origin/${w}`]);
+      if (!T.ok)
+        return await a(["rebase", "--abort"], 3e4), c(`git rebase（落后 ${b} 个提交）`, T);
+      i.push(
+        ...[T.stdout, T.stderr].map((A) => A.trim()).filter(Boolean)
       );
-      const behindResult = await runGit(
-        ["rev-list", "--count", `HEAD..origin/${branch}`],
-        6e4
-      );
-      const behind = Number.parseInt(behindResult.stdout.trim(), 10);
-      if (behindResult.ok && Number.isFinite(behind) && behind > 0) {
-        const rebaseResult = await runGit(["rebase", "--autostash", `origin/${branch}`]);
-        if (!rebaseResult.ok) {
-          await runGit(["rebase", "--abort"], 3e4);
-          return fail(`git rebase（落后 ${behind} 个提交）`, rebaseResult);
-        }
-        outputParts.push(
-          ...[rebaseResult.stdout, rebaseResult.stderr].map((s) => s.trim()).filter(Boolean)
-        );
-      }
     }
   }
-  const pushResult = await runGit(["push", "-u", "origin", branch], stepTimeoutMs(3e5, 15e3));
-  if (!pushResult.ok) return fail("git push", pushResult);
-  outputParts.push(
-    ...[pushResult.stdout, pushResult.stderr].map((s) => s.trim()).filter(Boolean)
-  );
-  return {
-    success: true,
+  const y = await a(["push", "-u", "origin", w], o(3e5, 15e3));
+  return y.ok ? (i.push(
+    ...[y.stdout, y.stderr].map((E) => E.trim()).filter(Boolean)
+  ), {
+    success: !0,
     message: "git add / commit / pull --rebase / push 已完成",
-    output: outputParts.join("\n") || void 0
-  };
+    output: i.join(`
+`) || void 0
+  }) : c("git push", y);
 }
-const GIT_PUSH_SCHEDULE_DEFAULT_CONFIG = {
-  enabled: true,
+const Gt = {
+  enabled: !0,
   hour: 5,
   minute: 30
-};
-const GIT_PUSH_SCHEDULE_HISTORY_CAP = 20;
-const GIT_PUSH_SCHEDULE_CONFIG_FILENAME = "git-push-schedule.json";
-const gitPushScheduleState = {
-  config: { ...GIT_PUSH_SCHEDULE_DEFAULT_CONFIG },
+}, Ko = 20, lu = "git-push-schedule.json", L = {
+  config: { ...Gt },
   history: [],
-  running: false,
+  running: !1,
   timer: null,
-  sourceAutoPushListening: false,
-  pushingOnLock: false
+  sourceAutoPushListening: !1,
+  pushingOnLock: !1
 };
-let gitPullRunning = false;
-function gitPushScheduleConfigFilePath() {
-  return path.join(app.getPath("userData"), GIT_PUSH_SCHEDULE_CONFIG_FILENAME);
+let Re = !1;
+function zo() {
+  return u.join(N.getPath("userData"), lu);
 }
-function clampHour(value, fallback) {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(0, Math.min(23, Math.floor(n)));
+function Vo(t, e) {
+  const n = typeof t == "number" ? t : Number(t);
+  return Number.isFinite(n) ? Math.max(0, Math.min(23, Math.floor(n))) : e;
 }
-function clampMinute(value, fallback) {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(0, Math.min(59, Math.floor(n)));
+function Yo(t, e) {
+  const n = typeof t == "number" ? t : Number(t);
+  return Number.isFinite(n) ? Math.max(0, Math.min(59, Math.floor(n))) : e;
 }
-function normalizeGitPushScheduleConfig(raw) {
-  const obj = raw && typeof raw === "object" ? raw : {};
+function uu(t) {
+  const e = t && typeof t == "object" ? t : {};
   return {
-    enabled: typeof obj.enabled === "boolean" ? obj.enabled : GIT_PUSH_SCHEDULE_DEFAULT_CONFIG.enabled,
-    hour: clampHour(obj.hour, GIT_PUSH_SCHEDULE_DEFAULT_CONFIG.hour),
-    minute: clampMinute(
-      obj.minute,
-      GIT_PUSH_SCHEDULE_DEFAULT_CONFIG.minute
+    enabled: typeof e.enabled == "boolean" ? e.enabled : Gt.enabled,
+    hour: Vo(e.hour, Gt.hour),
+    minute: Yo(
+      e.minute,
+      Gt.minute
     )
   };
 }
-function normalizeGitPushScheduleHistory(raw) {
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const o = item;
-    if (typeof o.timestamp !== "number" || !Number.isFinite(o.timestamp)) continue;
-    if (typeof o.message !== "string") continue;
-    out.push({
-      timestamp: o.timestamp,
-      success: o.success === true,
-      message: o.message,
-      operation: o.operation === "pull" ? "pull" : "push",
-      scheduled: o.scheduled === true,
-      output: typeof o.output === "string" ? o.output : void 0
+function du(t) {
+  if (!Array.isArray(t)) return [];
+  const e = [];
+  for (const n of t) {
+    if (!n || typeof n != "object") continue;
+    const r = n;
+    typeof r.timestamp != "number" || !Number.isFinite(r.timestamp) || typeof r.message == "string" && e.push({
+      timestamp: r.timestamp,
+      success: r.success === !0,
+      message: r.message,
+      operation: r.operation === "pull" ? "pull" : "push",
+      scheduled: r.scheduled === !0,
+      output: typeof r.output == "string" ? r.output : void 0
     });
   }
-  return out.slice(0, GIT_PUSH_SCHEDULE_HISTORY_CAP);
+  return e.slice(0, Ko);
 }
-async function loadGitPushSchedulePersistedState() {
+async function fu() {
   try {
-    const filePath = gitPushScheduleConfigFilePath();
-    const raw = await fs.readFile(filePath, "utf8");
-    const parsed = JSON.parse(raw);
-    gitPushScheduleState.config = normalizeGitPushScheduleConfig(parsed.config);
-    gitPushScheduleState.history = normalizeGitPushScheduleHistory(
-      parsed.history
+    const t = zo(), e = await _.readFile(t, "utf8"), n = JSON.parse(e);
+    L.config = uu(n.config), L.history = du(
+      n.history
     );
   } catch {
   }
 }
-async function persistGitPushScheduleState() {
-  const filePath = gitPushScheduleConfigFilePath();
-  await ensureParentDir(filePath);
-  const payload = {
-    config: gitPushScheduleState.config,
-    history: gitPushScheduleState.history
+async function dn() {
+  const t = zo();
+  await H(t);
+  const e = {
+    config: L.config,
+    history: L.history
   };
-  await fs.writeFile(filePath, JSON.stringify(payload, null, 2), "utf8");
+  await _.writeFile(t, JSON.stringify(e, null, 2), "utf8");
 }
-function nextGitPushScheduleRunAt(cfg, fromMs = Date.now()) {
-  if (!cfg.enabled) return null;
-  const now = new Date(fromMs);
-  const target = new Date(now);
-  target.setHours(cfg.hour, cfg.minute, 0, 0);
-  if (target.getTime() <= now.getTime()) {
-    target.setDate(target.getDate() + 1);
-  }
-  return target.getTime();
+function Xo(t, e = Date.now()) {
+  if (!t.enabled) return null;
+  const n = new Date(e), r = new Date(n);
+  return r.setHours(t.hour, t.minute, 0, 0), r.getTime() <= n.getTime() && r.setDate(r.getDate() + 1), r.getTime();
 }
-function buildGitPushScheduleStatus() {
-  const cfg = gitPushScheduleState.config;
+function Sr() {
+  const t = L.config;
   return {
-    config: { ...cfg },
-    running: gitPushScheduleState.running,
-    history: [...gitPushScheduleState.history],
-    nextRunAt: nextGitPushScheduleRunAt(cfg),
-    repoRoot: resolveRepoRoot()
+    config: { ...t },
+    running: L.running,
+    history: [...L.history],
+    nextRunAt: Xo(t),
+    repoRoot: J()
   };
 }
-function broadcastGitPushScheduleChanged() {
-  const status = buildGitPushScheduleStatus();
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    win.webContents.send("git-push-schedule:changed", status);
-  }
+function at() {
+  const t = Sr();
+  for (const e of W.getAllWindows())
+    e.isDestroyed() || e.webContents.send("git-push-schedule:changed", t);
 }
-function clearGitPushScheduleTimer() {
-  if (gitPushScheduleState.timer) {
-    clearTimeout(gitPushScheduleState.timer);
-    gitPushScheduleState.timer = null;
-  }
+function Jo() {
+  L.timer && (clearTimeout(L.timer), L.timer = null);
 }
-function armGitPushScheduleTimer() {
-  clearGitPushScheduleTimer();
-  const nextAt = nextGitPushScheduleRunAt(gitPushScheduleState.config);
-  if (!nextAt) return;
-  const delay = Math.max(1e3, nextAt - Date.now());
-  gitPushScheduleState.timer = setTimeout(() => {
-    gitPushScheduleState.timer = null;
-    void runScheduledGitPush();
-  }, delay);
+function Jt() {
+  Jo();
+  const t = Xo(L.config);
+  if (!t) return;
+  const e = Math.max(1e3, t - Date.now());
+  L.timer = setTimeout(() => {
+    L.timer = null, mu();
+  }, e);
 }
-function appendGitPushHistory(entry) {
-  gitPushScheduleState.history = [entry, ...gitPushScheduleState.history].slice(
+function _r(t) {
+  return L.history = [t, ...L.history].slice(
     0,
-    GIT_PUSH_SCHEDULE_HISTORY_CAP
-  );
-  return gitPushScheduleState.history;
+    Ko
+  ), L.history;
 }
-async function executeScheduledGitPushOnce(options) {
-  if (gitPushScheduleState.running || gitPullRunning) return;
-  gitPushScheduleState.running = true;
-  broadcastGitPushScheduleChanged();
-  const repoRoot = resolveRepoRoot();
-  const startedAt = Date.now();
-  let result;
+async function Er(t) {
+  if (L.running || Re) return;
+  L.running = !0, at();
+  const e = J(), n = Date.now();
+  let r;
   try {
-    result = await runGitCommitAndPush(repoRoot, void 0, { fast: (options == null ? void 0 : options.fast) === true });
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    result = { success: false, message };
+    r = await br(e, void 0, { fast: (t == null ? void 0 : t.fast) === !0 });
+  } catch (o) {
+    r = { success: !1, message: o instanceof Error ? o.message : String(o) };
   }
-  const isCleanNoop = result.success && (result.output === "NO_CHANGES_TO_PUSH" || result.message.includes("工作区干净"));
-  if (!((options == null ? void 0 : options.skipCleanNoopHistory) && isCleanNoop)) {
-    const message = (options == null ? void 0 : options.label) ? `${options.label}：${result.message}` : result.message;
-    appendGitPushHistory({
-      timestamp: startedAt,
-      success: result.success,
-      message,
+  const s = r.success && (r.output === "NO_CHANGES_TO_PUSH" || r.message.includes("工作区干净"));
+  if (!(t != null && t.skipCleanNoopHistory && s)) {
+    const o = t != null && t.label ? `${t.label}：${r.message}` : r.message;
+    _r({
+      timestamp: n,
+      success: r.success,
+      message: o,
       operation: "push",
-      scheduled: true,
-      output: result.output
+      scheduled: !0,
+      output: r.output
     });
     try {
-      await persistGitPushScheduleState();
+      await dn();
     } catch {
     }
   }
-  gitPushScheduleState.running = false;
-  broadcastGitPushScheduleChanged();
-  broadcastGitBehindChanged();
-  void refreshGitNeedsPushCache();
+  L.running = !1, at(), Tr(), Ft();
 }
-async function runScheduledGitPush() {
-  if (gitPushScheduleState.running) return;
-  if (gitPullRunning) {
-    armGitPushScheduleTimer();
-    return;
-  }
-  await executeScheduledGitPushOnce();
-  armGitPushScheduleTimer();
-}
-function onSourceMachineLockOrSuspend() {
-  if (gitPushScheduleState.pushingOnLock) return;
-  gitPushScheduleState.pushingOnLock = true;
-  void executeScheduledGitPushOnce({ skipCleanNoopHistory: true });
-}
-function onSourceMachineUnlockOrResume() {
-  gitPushScheduleState.pushingOnLock = false;
-}
-function clearSourceMachineAutoPushListeners() {
-  if (!gitPushScheduleState.sourceAutoPushListening) return;
-  powerMonitor.removeListener("lock-screen", onSourceMachineLockOrSuspend);
-  powerMonitor.removeListener("suspend", onSourceMachineLockOrSuspend);
-  powerMonitor.removeListener("unlock-screen", onSourceMachineUnlockOrResume);
-  powerMonitor.removeListener("resume", onSourceMachineUnlockOrResume);
-  gitPushScheduleState.sourceAutoPushListening = false;
-  gitPushScheduleState.pushingOnLock = false;
-}
-const SHUTDOWN_PUSH_BUDGET_MS = 2e4;
-const shutdownGitPushState = { settled: false, settledAt: 0, promise: null, rearmDone: false };
-function resetShutdownPushStateIfStale() {
-  if (!shutdownGitPushState.settled) return;
-  if (Date.now() - shutdownGitPushState.settledAt < 3e4) return;
-  shutdownGitPushState.settled = false;
-  shutdownGitPushState.rearmDone = false;
-  shutdownGitPushState.promise = null;
-}
-const gitNeedsPushCache = { cached: null, checking: false, timer: null };
-async function refreshGitNeedsPushCache() {
-  if (gitNeedsPushCache.checking) return;
-  gitNeedsPushCache.checking = true;
-  try {
-    const result = await execFileAsync(
-      "git",
-      ["status", "--porcelain", "--branch"],
-      {
-        cwd: resolveRepoRoot(),
-        timeout: 1e4,
-        windowsHide: true,
-        maxBuffer: 10 * 1024 * 1024,
-        encoding: "utf8"
-      }
-    );
-    const out = String(result.stdout ?? "");
-    const dirty = out.split(/\r?\n/).some((line) => line.length > 0 && !line.startsWith("##"));
-    gitNeedsPushCache.cached = dirty || /\[ahead \d+\]/.test(out);
-  } catch {
-  } finally {
-    gitNeedsPushCache.checking = false;
+async function mu() {
+  if (!L.running) {
+    if (Re) {
+      Jt();
+      return;
+    }
+    await Er(), Jt();
   }
 }
-function startGitNeedsPushCacheTimer() {
-  var _a2, _b;
-  if (gitNeedsPushCache.timer) return;
-  gitNeedsPushCache.timer = setInterval(() => {
-    void refreshGitNeedsPushCache();
-  }, 6e4);
-  (_b = (_a2 = gitNeedsPushCache.timer).unref) == null ? void 0 : _b.call(_a2);
+function Zt() {
+  L.pushingOnLock || (L.pushingOnLock = !0, Er({ skipCleanNoopHistory: !0 }));
 }
-function stopGitNeedsPushCacheTimer() {
-  if (gitNeedsPushCache.timer) {
-    clearInterval(gitNeedsPushCache.timer);
-    gitNeedsPushCache.timer = null;
+function Qt() {
+  L.pushingOnLock = !1;
+}
+function Zo() {
+  L.sourceAutoPushListening && (ke.removeListener("lock-screen", Zt), ke.removeListener("suspend", Zt), ke.removeListener("unlock-screen", Qt), ke.removeListener("resume", Qt), L.sourceAutoPushListening = !1, L.pushingOnLock = !1);
+}
+const ws = 2e4, K = { settled: !1, settledAt: 0, promise: null, rearmDone: !1 };
+function Qo() {
+  K.settled && (Date.now() - K.settledAt < 3e4 || (K.settled = !1, K.rearmDone = !1, K.promise = null));
+}
+const de = { cached: null, checking: !1, timer: null };
+async function Ft() {
+  if (!de.checking) {
+    de.checking = !0;
+    try {
+      const t = await $(
+        "git",
+        ["status", "--porcelain", "--branch"],
+        {
+          cwd: J(),
+          timeout: 1e4,
+          windowsHide: !0,
+          maxBuffer: 10485760,
+          encoding: "utf8"
+        }
+      ), e = String(t.stdout ?? ""), n = e.split(/\r?\n/).some((r) => r.length > 0 && !r.startsWith("##"));
+      de.cached = n || /\[ahead \d+\]/.test(e);
+    } catch {
+    } finally {
+      de.checking = !1;
+    }
   }
 }
-let appRelaunchingForRestart = false;
-function sleepMs(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function hu() {
+  var t, e;
+  de.timer || (de.timer = setInterval(() => {
+    Ft();
+  }, 6e4), (e = (t = de.timer).unref) == null || e.call(t));
 }
-function startShutdownGitPush() {
-  if (shutdownGitPushState.promise) return shutdownGitPushState.promise;
-  shutdownGitPushState.promise = (async () => {
+function pu() {
+  de.timer && (clearInterval(de.timer), de.timer = null);
+}
+let qt = !1;
+function ys(t) {
+  return new Promise((e) => setTimeout(e, t));
+}
+function qn() {
+  return K.promise || (K.promise = (async () => {
     try {
       await Promise.race([
         (async () => {
-          const deadline = Date.now() + SHUTDOWN_PUSH_BUDGET_MS;
-          while ((gitPushScheduleState.running || gitPullRunning) && Date.now() < deadline) {
-            await sleepMs(200);
-          }
-          await executeScheduledGitPushOnce({
-            skipCleanNoopHistory: true,
-            fast: true,
+          const t = Date.now() + ws;
+          for (; (L.running || Re) && Date.now() < t; )
+            await ys(200);
+          await Er({
+            skipCleanNoopHistory: !0,
+            fast: !0,
             label: "关机自动 push"
           });
         })(),
-        sleepMs(SHUTDOWN_PUSH_BUDGET_MS)
+        ys(ws)
       ]);
     } catch {
     } finally {
-      shutdownGitPushState.settled = true;
-      shutdownGitPushState.settledAt = Date.now();
+      K.settled = !0, K.settledAt = Date.now();
     }
-  })();
-  return shutdownGitPushState.promise;
+  })()), K.promise;
 }
-async function armWindowsShutdown(seconds, comment, switchFlag = "/s") {
-  if (process.platform !== "win32") {
-    return { success: false, message: "当前系统不支持 shutdown 命令" };
-  }
-  const args = switchFlag === "/l" ? ["/l"] : [switchFlag, "/t", String(seconds), "/c", comment.slice(0, 200)];
+async function ei(t, e, n = "/s") {
+  if (process.platform !== "win32")
+    return { success: !1, message: "当前系统不支持 shutdown 命令" };
+  const r = n === "/l" ? ["/l"] : [n, "/t", String(t), "/c", e.slice(0, 200)];
   try {
-    const { stdout } = await execFileAsync("shutdown", args, {
-      windowsHide: true,
+    const { stdout: s } = await $("shutdown", r, {
+      windowsHide: !0,
       encoding: "utf8"
     });
     return {
-      success: true,
-      message: stdout.trim() || (switchFlag === "/l" ? "立即注销" : `${seconds} 秒后关机`)
+      success: !0,
+      message: s.trim() || (n === "/l" ? "立即注销" : `${t} 秒后关机`)
     };
-  } catch (e) {
-    const err = e;
+  } catch (s) {
+    const o = s;
     return {
-      success: false,
-      message: String(err.stderr ?? err.message ?? e).trim() || "shutdown 执行失败"
+      success: !1,
+      message: String(o.stderr ?? o.message ?? s).trim() || "shutdown 执行失败"
     };
   }
 }
-async function cancelWindowsShutdown() {
-  if (process.platform !== "win32") {
-    return { success: false, message: "当前系统不支持 shutdown 命令" };
-  }
+async function gu() {
+  if (process.platform !== "win32")
+    return { success: !1, message: "当前系统不支持 shutdown 命令" };
   try {
-    await execFileAsync("shutdown", ["/a"], {
-      windowsHide: true,
+    return await $("shutdown", ["/a"], {
+      windowsHide: !0,
       encoding: "utf8"
-    });
-    return { success: true, message: "已取消关机" };
-  } catch (e) {
-    const err = e;
+    }), { success: !0, message: "已取消关机" };
+  } catch (t) {
+    const e = t;
     return {
-      success: false,
-      message: String(err.stderr ?? err.message ?? e).trim() || "没有正在进行的计划关机"
+      success: !1,
+      message: String(e.stderr ?? e.message ?? t).trim() || "没有正在进行的计划关机"
     };
   }
 }
-async function applyShutdownAfterPush(result) {
-  if (!result.success) {
-    return { ...result, message: `${result.message}（push 未成功，不关机）` };
-  }
-  const shutdown = await armWindowsShutdown(60, "git push 已完成，60 秒后关机");
-  if (!shutdown.success) {
-    return {
-      ...result,
-      message: `${result.message}；但计划关机失败：${shutdown.message}`
-    };
-  }
-  return { ...result, message: `${result.message}；60 秒后关机（可取消）` };
+async function wu(t) {
+  if (!t.success)
+    return { ...t, message: `${t.message}（push 未成功，不关机）` };
+  const e = await ei(60, "git push 已完成，60 秒后关机");
+  return e.success ? { ...t, message: `${t.message}；60 秒后关机（可取消）` } : {
+    ...t,
+    message: `${t.message}；但计划关机失败：${e.message}`
+  };
 }
-async function triggerGitPushNowFromUi(commitMessage, opts) {
-  if (gitPushScheduleState.running) {
+async function ti(t, e) {
+  if (L.running)
     return {
-      success: false,
+      success: !1,
       message: "已有 git push 正在执行,请稍候。"
     };
-  }
-  if (gitPullRunning) {
+  if (Re)
     return {
-      success: false,
+      success: !1,
       message: "已有 git pull 正在执行,请稍候。"
     };
-  }
-  gitPushScheduleState.running = true;
-  broadcastGitPushScheduleChanged();
-  const repoRoot = resolveRepoRoot();
-  const startedAt = Date.now();
-  let result;
+  L.running = !0, at();
+  const n = J(), r = Date.now();
+  let s;
   try {
-    result = await runGitCommitAndPush(repoRoot, commitMessage);
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    result = { success: false, message };
+    s = await br(n, t);
+  } catch (o) {
+    s = { success: !1, message: o instanceof Error ? o.message : String(o) };
   }
-  if (opts == null ? void 0 : opts.shutdownAfter) {
-    result = await applyShutdownAfterPush(result);
-  }
-  appendGitPushHistory({
-    timestamp: startedAt,
-    success: result.success,
-    message: result.message,
+  e != null && e.shutdownAfter && (s = await wu(s)), _r({
+    timestamp: r,
+    success: s.success,
+    message: s.message,
     operation: "push",
-    scheduled: false,
-    output: result.output
+    scheduled: !1,
+    output: s.output
   });
   try {
-    await persistGitPushScheduleState();
+    await dn();
   } catch {
   }
-  gitPushScheduleState.running = false;
-  broadcastGitPushScheduleChanged();
-  broadcastGitBehindChanged();
-  void refreshGitNeedsPushCache();
-  return result;
+  return L.running = !1, at(), Tr(), Ft(), s;
 }
-async function runGitPull(repoRoot) {
-  const runGit = async (args, cwd, timeoutMs = 12e4) => {
+async function yu(t) {
+  const e = async (p, g, f = 12e4) => {
     try {
-      const result = await execFileAsync("git", args, {
-        cwd,
-        maxBuffer: 10 * 1024 * 1024,
-        windowsHide: true,
+      const y = await $("git", p, {
+        cwd: g,
+        maxBuffer: 10485760,
+        windowsHide: !0,
         encoding: "utf8",
-        timeout: timeoutMs
+        timeout: f
       });
-      return { ok: true, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
-    } catch (e) {
-      const err = e;
+      return { ok: !0, stdout: String(y.stdout ?? ""), stderr: String(y.stderr ?? "") };
+    } catch (y) {
+      const E = y;
       return {
-        ok: false,
-        stdout: err.stdout == null ? "" : String(err.stdout),
-        stderr: err.stderr == null ? "" : String(err.stderr),
-        code: err.code
+        ok: !1,
+        stdout: E.stdout == null ? "" : String(E.stdout),
+        stderr: E.stderr == null ? "" : String(E.stderr),
+        code: E.code
       };
     }
-  };
-  const gitRootResult = await runGit(["rev-parse", "--show-toplevel"], repoRoot);
-  const gitRoot = gitRootResult.stdout.trim();
-  if (!gitRootResult.ok || !gitRoot) {
-    const detail = (gitRootResult.stderr || gitRootResult.stdout).trim();
+  }, n = await e(["rev-parse", "--show-toplevel"], t), r = n.stdout.trim();
+  if (!n.ok || !r) {
+    const p = (n.stderr || n.stdout).trim();
     return {
-      success: false,
-      message: `git pull 失败：找不到 Git 仓库（检查目录：${repoRoot}）${detail ? `：${detail}` : ""}`,
-      output: detail || void 0,
-      exitCode: typeof gitRootResult.code === "number" ? gitRootResult.code : 1
+      success: !1,
+      message: `git pull 失败：找不到 Git 仓库（检查目录：${t}）${p ? `：${p}` : ""}`,
+      output: p || void 0,
+      exitCode: typeof n.code == "number" ? n.code : 1
     };
   }
-  const branchResult = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], gitRoot);
-  const branch = branchResult.stdout.trim();
-  if (!branchResult.ok || !branch) {
+  const s = await e(["symbolic-ref", "--quiet", "--short", "HEAD"], r), o = s.stdout.trim();
+  if (!s.ok || !o)
     return {
-      success: false,
-      message: `git pull 失败：仓库 ${gitRoot} 当前不在任何分支上（可能处于分离 HEAD 状态）。请先执行 git switch <分支名>。`,
-      output: branchResult.stderr.trim() || void 0,
-      exitCode: typeof branchResult.code === "number" ? branchResult.code : 1
+      success: !1,
+      message: `git pull 失败：仓库 ${r} 当前不在任何分支上（可能处于分离 HEAD 状态）。请先执行 git switch <分支名>。`,
+      output: s.stderr.trim() || void 0,
+      exitCode: typeof s.code == "number" ? s.code : 1
+    };
+  const i = await e(["fetch", "origin", o], r);
+  if (!i.ok) {
+    const p = (i.stderr || i.stdout).trim();
+    return {
+      success: !1,
+      message: p ? `git pull 失败：${p.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
+      output: [i.stdout, i.stderr].filter(Boolean).join(`
+`) || void 0,
+      exitCode: typeof i.code == "number" ? i.code : 1
     };
   }
-  const fetchResult = await runGit(["fetch", "origin", branch], gitRoot);
-  if (!fetchResult.ok) {
-    const detail = (fetchResult.stderr || fetchResult.stdout).trim();
+  const a = u.join(r, ".git", "rebase-merge");
+  if (I(u.join(a, "head-name")))
     return {
-      success: false,
-      message: detail ? `git pull 失败：${detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
-      output: [fetchResult.stdout, fetchResult.stderr].filter(Boolean).join("\n") || void 0,
-      exitCode: typeof fetchResult.code === "number" ? fetchResult.code : 1
-    };
-  }
-  const rebaseMergeDir = path.join(gitRoot, ".git", "rebase-merge");
-  if (existsSync(path.join(rebaseMergeDir, "head-name"))) {
-    return {
-      success: false,
+      success: !1,
       message: "git pull 失败：仓库处于未完成的变基状态（上一次操作可能被中断）。请在该电脑上执行 git rebase --continue 或 git rebase --abort 后重试。"
     };
-  }
-  const autostashFile = path.join(rebaseMergeDir, "autostash");
-  if (existsSync(autostashFile)) {
-    const stashSha = readFileSync(autostashFile, "utf8").trim();
-    const quitResult = await runGit(["rebase", "--quit"], gitRoot, 3e4);
-    let recovered = quitResult.ok;
-    if (recovered && stashSha) {
-      const applyResult = await runGit(["stash", "apply", stashSha], gitRoot, 12e4);
-      recovered = applyResult.ok;
-      if (applyResult.ok) {
-        await runGit(["stash", "drop"], gitRoot, 3e4);
-      } else {
-        const dirtyAfter = await runGit(
+  const c = u.join(a, "autostash");
+  if (I(c)) {
+    const p = Lt(c, "utf8").trim();
+    let f = (await e(["rebase", "--quit"], r, 3e4)).ok;
+    if (f && p) {
+      const y = await e(["stash", "apply", p], r, 12e4);
+      if (f = y.ok, y.ok)
+        await e(["stash", "drop"], r, 3e4);
+      else {
+        const E = await e(
           ["status", "--porcelain", "--untracked-files=no"],
-          gitRoot
+          r
         );
-        if (dirtyAfter.ok && dirtyAfter.stdout.trim()) {
-          await runGit(["stash", "drop"], gitRoot, 3e4);
-          recovered = true;
-        }
+        E.ok && E.stdout.trim() && (await e(["stash", "drop"], r, 3e4), f = !0);
       }
     }
-    if (!recovered) {
+    if (!f)
       return {
-        success: false,
-        message: `git pull 失败：发现被中断的变基残留（autostash=${stashSha.slice(0, 8) || "?"}），自动恢复失败。请在该电脑上检查 git stash list 与 git status 后重试。`
+        success: !1,
+        message: `git pull 失败：发现被中断的变基残留（autostash=${p.slice(0, 8) || "?"}），自动恢复失败。请在该电脑上检查 git stash list 与 git status 后重试。`
       };
-    }
   }
-  const behindCountResult = await runGit(["rev-list", "--count", `HEAD..origin/${branch}`], gitRoot);
-  const aheadCountResult = await runGit(["rev-list", "--count", `origin/${branch}..HEAD`], gitRoot);
-  const behindCount = Number.parseInt(behindCountResult.stdout.trim(), 10);
-  const aheadCount = Number.parseInt(aheadCountResult.stdout.trim(), 10);
-  if (behindCountResult.ok && aheadCountResult.ok && Number.isFinite(behindCount) && Number.isFinite(aheadCount) && behindCount === 0) {
+  const l = await e(["rev-list", "--count", `HEAD..origin/${o}`], r), h = await e(["rev-list", "--count", `origin/${o}..HEAD`], r), w = Number.parseInt(l.stdout.trim(), 10), d = Number.parseInt(h.stdout.trim(), 10);
+  if (l.ok && h.ok && Number.isFinite(w) && Number.isFinite(d) && w === 0)
     return {
-      success: true,
-      message: aheadCount > 0 ? `git pull 已完成（${branch}，已是最新；本地有 ${aheadCount} 个未推送提交）` : `git pull 已完成（${branch}，已是最新）`,
-      output: joinOutput(fetchResult.stdout, fetchResult.stderr) || void 0
+      success: !0,
+      message: d > 0 ? `git pull 已完成（${o}，已是最新；本地有 ${d} 个未推送提交）` : `git pull 已完成（${o}，已是最新）`,
+      output: se(i.stdout, i.stderr) || void 0
     };
-  }
-  if (behindCountResult.ok && aheadCountResult.ok && Number.isFinite(behindCount) && Number.isFinite(aheadCount) && aheadCount === 0) {
-    const dirtyResult = await runGit(["status", "--porcelain", "--untracked-files=no"], gitRoot);
-    let stashed = false;
-    if (dirtyResult.ok && dirtyResult.stdout.trim()) {
-      const stashResult = await runGit(
+  if (l.ok && h.ok && Number.isFinite(w) && Number.isFinite(d) && d === 0) {
+    const p = await e(["status", "--porcelain", "--untracked-files=no"], r);
+    let g = !1;
+    if (p.ok && p.stdout.trim()) {
+      const y = await e(
         ["stash", "push", "-m", "fleet pull autostash", "--"],
-        gitRoot,
+        r,
         12e4
       );
-      if (!stashResult.ok) {
+      if (!y.ok)
         return {
-          success: false,
+          success: !1,
           message: "git pull 失败：本地修改暂存（stash push）失败，未改动工作区。",
-          output: joinOutput(stashResult.stdout, stashResult.stderr) || void 0
+          output: se(y.stdout, y.stderr) || void 0
         };
-      }
-      stashed = true;
+      g = !0;
     }
-    const mergeResult = await runGit(["merge", "--ff-only", `origin/${branch}`], gitRoot);
-    if (stashed) {
-      const popResult = await runGit(["stash", "pop"], gitRoot, 12e4);
-      if (!popResult.ok) {
+    const f = await e(["merge", "--ff-only", `origin/${o}`], r);
+    if (g) {
+      const y = await e(["stash", "pop"], r, 12e4);
+      if (!y.ok)
         return {
-          success: true,
-          message: `git pull 已完成（${branch}），但本地修改恢复失败：修改保留在 stash 里，请执行 git stash pop`,
-          output: [mergeResult.stdout, mergeResult.stderr, popResult.stdout, popResult.stderr].filter(Boolean).join("\n") || void 0
+          success: !0,
+          message: `git pull 已完成（${o}），但本地修改恢复失败：修改保留在 stash 里，请执行 git stash pop`,
+          output: [f.stdout, f.stderr, y.stdout, y.stderr].filter(Boolean).join(`
+`) || void 0
         };
-      }
     }
-    if (!mergeResult.ok) {
-      const detail = (mergeResult.stderr || mergeResult.stdout).trim();
+    if (!f.ok) {
+      const y = (f.stderr || f.stdout).trim();
       return {
-        success: false,
-        message: detail ? `git pull 失败：${detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
-        output: joinOutput(mergeResult.stdout, mergeResult.stderr) || void 0
+        success: !1,
+        message: y ? `git pull 失败：${y.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
+        output: se(f.stdout, f.stderr) || void 0
       };
     }
     return {
-      success: true,
-      message: `git pull 已完成（${branch}，快进 ${behindCount} 个提交）`,
-      output: [fetchResult.stdout, fetchResult.stderr, mergeResult.stdout, mergeResult.stderr].filter(Boolean).join("\n") || void 0
+      success: !0,
+      message: `git pull 已完成（${o}，快进 ${w} 个提交）`,
+      output: [i.stdout, i.stderr, f.stdout, f.stderr].filter(Boolean).join(`
+`) || void 0
     };
   }
-  const rebaseResult = await runGit(["rebase", "--autostash", `origin/${branch}`], gitRoot);
-  if (!rebaseResult.ok) {
-    const abortResult = await runGit(["rebase", "--abort"], gitRoot, 3e4);
-    if (!abortResult.ok) {
-      await runGit(["rebase", "--quit"], gitRoot, 3e4);
-    }
-    const detail = (rebaseResult.stderr || rebaseResult.stdout).trim();
+  const m = await e(["rebase", "--autostash", `origin/${o}`], r);
+  if (!m.ok) {
+    (await e(["rebase", "--abort"], r, 3e4)).ok || await e(["rebase", "--quit"], r, 3e4);
+    const g = (m.stderr || m.stdout).trim();
     return {
-      success: false,
-      message: detail ? `git pull 失败：${detail.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
-      output: [fetchResult.stdout, fetchResult.stderr, rebaseResult.stdout, rebaseResult.stderr].filter(Boolean).join("\n") || void 0,
-      exitCode: typeof rebaseResult.code === "number" ? rebaseResult.code : 1
+      success: !1,
+      message: g ? `git pull 失败：${g.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}` : "git pull 失败",
+      output: [i.stdout, i.stderr, m.stdout, m.stderr].filter(Boolean).join(`
+`) || void 0,
+      exitCode: typeof m.code == "number" ? m.code : 1
     };
   }
   return {
-    success: true,
-    message: `git pull 已完成（${branch}）`,
-    output: [fetchResult.stdout, fetchResult.stderr, rebaseResult.stdout, rebaseResult.stderr].filter(Boolean).join("\n") || void 0
+    success: !0,
+    message: `git pull 已完成（${o}）`,
+    output: [i.stdout, i.stderr, m.stdout, m.stderr].filter(Boolean).join(`
+`) || void 0
   };
 }
-async function triggerGitPullNowFromUi() {
-  if (gitPushScheduleState.running) {
+async function ni() {
+  if (L.running)
     return {
-      success: false,
+      success: !1,
       message: "已有 git push 正在执行,请稍候。"
     };
-  }
-  if (gitPullRunning) {
+  if (Re)
     return {
-      success: false,
+      success: !1,
       message: "已有 git pull 正在执行,请稍候。"
     };
-  }
-  gitPullRunning = true;
-  const startedAt = Date.now();
-  let result;
+  Re = !0;
+  const t = Date.now();
+  let e;
   try {
-    result = await runGitPull(resolveRepoRoot());
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    result = { success: false, message };
+    e = await yu(J());
+  } catch (n) {
+    e = { success: !1, message: n instanceof Error ? n.message : String(n) };
   } finally {
-    gitPullRunning = false;
+    Re = !1;
   }
-  appendGitPushHistory({
-    timestamp: startedAt,
-    success: result.success,
-    message: result.message,
+  _r({
+    timestamp: t,
+    success: e.success,
+    message: e.message,
     operation: "pull",
-    scheduled: false,
-    output: result.output
+    scheduled: !1,
+    output: e.output
   });
   try {
-    await persistGitPushScheduleState();
+    await dn();
   } catch {
   }
-  broadcastGitPushScheduleChanged();
-  broadcastGitBehindChanged();
-  void refreshGitNeedsPushCache();
-  return result;
+  return at(), Tr(), Ft(), e;
 }
-let gitBehindCheckInFlight = null;
-async function checkGitBehindStatus() {
-  if (gitBehindCheckInFlight) return gitBehindCheckInFlight;
-  gitBehindCheckInFlight = (async () => {
-    const checkedAt = Date.now();
-    const fail = (message) => ({
-      ok: false,
+let ht = null;
+async function Pr() {
+  if (ht) return ht;
+  ht = (async () => {
+    const t = Date.now(), e = (d) => ({
+      ok: !1,
       branch: "",
       behind: 0,
       ahead: 0,
-      message,
-      checkedAt
-    });
-    const runGit = async (args, timeoutMs) => {
+      message: d,
+      checkedAt: t
+    }), n = async (d, m) => {
       try {
-        const result = await execFileAsync("git", args, {
-          cwd: resolveRepoRoot(),
-          maxBuffer: 10 * 1024 * 1024,
-          windowsHide: true,
+        const p = await $("git", d, {
+          cwd: J(),
+          maxBuffer: 10485760,
+          windowsHide: !0,
           encoding: "utf8",
           // fetch 走网络，给足超时避免打开应用时 IPC 久挂；rev-list 不会触发
-          timeout: timeoutMs
+          timeout: m
         });
-        return { ok: true, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
-      } catch (e) {
-        const err = e;
+        return { ok: !0, stdout: String(p.stdout ?? ""), stderr: String(p.stderr ?? "") };
+      } catch (p) {
+        const g = p;
         return {
-          ok: false,
-          stdout: err.stdout == null ? "" : String(err.stdout),
-          stderr: err.stderr == null ? "" : String(err.stderr)
+          ok: !1,
+          stdout: g.stdout == null ? "" : String(g.stdout),
+          stderr: g.stderr == null ? "" : String(g.stderr)
         };
       }
-    };
-    const gitRootResult = await runGit(["rev-parse", "--show-toplevel"]);
-    const gitRoot = gitRootResult.stdout.trim();
-    if (!gitRootResult.ok || !gitRoot) {
-      return fail(`找不到 Git 仓库：${(gitRootResult.stderr || gitRootResult.stdout).trim()}`);
+    }, r = await n(["rev-parse", "--show-toplevel"]), s = r.stdout.trim();
+    if (!r.ok || !s)
+      return e(`找不到 Git 仓库：${(r.stderr || r.stdout).trim()}`);
+    const o = await n(["symbolic-ref", "--quiet", "--short", "HEAD"]), i = o.stdout.trim();
+    if (!o.ok || !i)
+      return e("当前不在任何分支上（分离 HEAD），无法比较远程");
+    const a = await n(["fetch", "origin", i], 2e4);
+    if (!a.ok) {
+      const d = (a.stderr || a.stdout).trim();
+      return e(d ? d.split(/\r?\n/).filter(Boolean).slice(-2).join(" | ") : "git fetch 失败");
     }
-    const branchResult = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-    const branch = branchResult.stdout.trim();
-    if (!branchResult.ok || !branch) {
-      return fail("当前不在任何分支上（分离 HEAD），无法比较远程");
-    }
-    const fetchResult = await runGit(["fetch", "origin", branch], 2e4);
-    if (!fetchResult.ok) {
-      const detail = (fetchResult.stderr || fetchResult.stdout).trim();
-      return fail(detail ? detail.split(/\r?\n/).filter(Boolean).slice(-2).join(" | ") : "git fetch 失败");
-    }
-    const behindResult = await runGit(["rev-list", "--count", `HEAD..origin/${branch}`]);
-    const aheadResult = await runGit(["rev-list", "--count", `origin/${branch}..HEAD`]);
-    if (!behindResult.ok || !aheadResult.ok) {
-      return fail(`无法比较 origin/${branch}（远程可能没有该分支）`);
-    }
-    const behind = Number.parseInt(behindResult.stdout.trim(), 10);
-    const ahead = Number.parseInt(aheadResult.stdout.trim(), 10);
-    if (!Number.isFinite(behind) || !Number.isFinite(ahead)) {
-      return fail("rev-list 输出无法解析");
-    }
-    return { ok: true, branch, behind, ahead, message: "", checkedAt };
+    const c = await n(["rev-list", "--count", `HEAD..origin/${i}`]), l = await n(["rev-list", "--count", `origin/${i}..HEAD`]);
+    if (!c.ok || !l.ok)
+      return e(`无法比较 origin/${i}（远程可能没有该分支）`);
+    const h = Number.parseInt(c.stdout.trim(), 10), w = Number.parseInt(l.stdout.trim(), 10);
+    return !Number.isFinite(h) || !Number.isFinite(w) ? e("rev-list 输出无法解析") : { ok: !0, branch: i, behind: h, ahead: w, message: "", checkedAt: t };
   })();
   try {
-    return await gitBehindCheckInFlight;
+    return await ht;
   } finally {
-    gitBehindCheckInFlight = null;
+    ht = null;
   }
 }
-function broadcastGitBehindChanged() {
-  void checkGitBehindStatus().then((status) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (win.isDestroyed()) continue;
-      win.webContents.send("git-behind:changed", status);
-    }
+function Tr() {
+  Pr().then((t) => {
+    for (const e of W.getAllWindows())
+      e.isDestroyed() || e.webContents.send("git-behind:changed", t);
   }).catch(() => {
   });
 }
-const FLEET_GIT_SNAPSHOT_TTL_MS = 18e4;
-const FLEET_ACTIVITY_TAIL_BYTES = 64 * 1024;
-let fleetGitSnapshotCache = null;
-async function runFleetGit(args) {
+const bu = 18e4, Su = 64 * 1024;
+let pt = null;
+async function Tn(t) {
   try {
-    const { stdout } = await execFileAsync("git", args, {
-      cwd: resolveRepoRoot(),
-      maxBuffer: 10 * 1024 * 1024,
-      windowsHide: true,
+    const { stdout: e } = await $("git", t, {
+      cwd: J(),
+      maxBuffer: 10485760,
+      windowsHide: !0,
       encoding: "utf8",
       timeout: 15e3
     });
-    return String(stdout ?? "").trim();
+    return String(e ?? "").trim();
   } catch {
     return "";
   }
 }
-async function collectFleetGitSnapshot() {
-  const now = Date.now();
-  if (fleetGitSnapshotCache && now - fleetGitSnapshotCache.at < FLEET_GIT_SNAPSHOT_TTL_MS) {
-    return fleetGitSnapshotCache.value;
-  }
-  const commit = await runFleetGit(["rev-parse", "--short", "HEAD"]);
-  if (!commit) {
-    const value2 = {
-      ok: false,
+async function _u() {
+  const t = Date.now();
+  if (pt && t - pt.at < bu)
+    return pt.value;
+  const e = await Tn(["rev-parse", "--short", "HEAD"]);
+  if (!e) {
+    const a = {
+      ok: !1,
       message: "未找到 Git 仓库（非 git 检出安装？）",
       branch: "",
       commit: "",
@@ -7142,146 +5796,112 @@ async function collectFleetGitSnapshot() {
       behind: 0,
       ahead: 0
     };
-    fleetGitSnapshotCache = { at: now, value: value2 };
-    return value2;
+    return pt = { at: t, value: a }, a;
   }
-  let branch = await runFleetGit(["branch", "--show-current"]);
-  if (!branch) branch = "detached";
-  const porcelain = await runFleetGit(["status", "--porcelain", "--untracked-files=no"]);
-  const dirtyCount = porcelain ? porcelain.split("\n").filter(Boolean).length : 0;
-  const behindStatus = await checkGitBehindStatus();
-  const value = {
-    ok: true,
+  let n = await Tn(["branch", "--show-current"]);
+  n || (n = "detached");
+  const r = await Tn(["status", "--porcelain", "--untracked-files=no"]), s = r ? r.split(`
+`).filter(Boolean).length : 0, o = await Pr(), i = {
+    ok: !0,
     message: "",
-    branch,
-    commit,
-    dirtyCount,
-    behind: behindStatus.ok ? behindStatus.behind : -1,
-    ahead: behindStatus.ok ? behindStatus.ahead : -1
+    branch: n,
+    commit: e,
+    dirtyCount: s,
+    behind: o.ok ? o.behind : -1,
+    ahead: o.ok ? o.ahead : -1
   };
-  fleetGitSnapshotCache = { at: now, value };
-  return value;
+  return pt = { at: t, value: i }, i;
 }
-async function readFleetRecentActivity() {
-  const base = process.env.MY_DATA_DIR || "E:/my_data";
-  const file = path.join(base, "ai_workflow_runs", "calls.jsonl");
-  let text = "";
+async function Eu() {
+  const t = process.env.MY_DATA_DIR || "E:/my_data", e = u.join(t, "ai_workflow_runs", "calls.jsonl");
+  let n = "";
   try {
-    const stat = await fs.stat(file);
-    const start = Math.max(0, stat.size - FLEET_ACTIVITY_TAIL_BYTES);
-    const handle = await fs.open(file, "r");
+    const o = await _.stat(e), i = Math.max(0, o.size - Su), a = await _.open(e, "r");
     try {
-      const buffer = Buffer.alloc(stat.size - start);
-      await handle.read(buffer, 0, buffer.length, start);
-      text = buffer.toString("utf8");
+      const c = Buffer.alloc(o.size - i);
+      await a.read(c, 0, c.length, i), n = c.toString("utf8");
     } finally {
-      await handle.close();
+      await a.close();
     }
   } catch {
     return [];
   }
-  const lines = text.split(/\r?\n/).filter(Boolean);
-  const out = [];
-  for (const line of lines.slice(-10 * 2)) {
+  const r = n.split(/\r?\n/).filter(Boolean), s = [];
+  for (const o of r.slice(-10 * 2))
     try {
-      const raw = JSON.parse(line);
-      const entry = { ts: Number(raw.ts) || 0 };
-      if (raw.kind === "event") {
-        entry.kind = "event";
-        entry.event = typeof raw.event === "string" ? raw.event : "";
-        if (typeof raw.note === "string") entry.note = raw.note.slice(0, 160);
-      } else {
-        entry.kind = "call";
-        entry.action = typeof raw.action === "string" ? raw.action : "";
-        entry.success = raw.success === true;
-      }
-      if (typeof raw.wfNum === "number") entry.wfNum = raw.wfNum;
-      if (typeof raw.wfStep === "string") entry.wfStep = raw.wfStep;
-      out.push(entry);
+      const i = JSON.parse(o), a = { ts: Number(i.ts) || 0 };
+      i.kind === "event" ? (a.kind = "event", a.event = typeof i.event == "string" ? i.event : "", typeof i.note == "string" && (a.note = i.note.slice(0, 160))) : (a.kind = "call", a.action = typeof i.action == "string" ? i.action : "", a.success = i.success === !0), typeof i.wfNum == "number" && (a.wfNum = i.wfNum), typeof i.wfStep == "string" && (a.wfStep = i.wfStep), s.push(a);
     } catch {
     }
-  }
-  return out.slice(-10);
+  return s.slice(-10);
 }
-async function probeLocalChatProxyLanUrls() {
-  const port = Number(process.env.CHAT_PROXY_PORT || 8787);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
+async function Pu() {
+  const t = Number(process.env.CHAT_PROXY_PORT || 8787), e = new AbortController(), n = setTimeout(() => e.abort(), 2500);
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/access-info`, {
-      signal: controller.signal
+    const r = await fetch(`http://127.0.0.1:${t}/api/access-info`, {
+      signal: e.signal
     });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const host = typeof data.host === "string" ? data.host.trim() : "";
-    if (host === "127.0.0.1" || host === "localhost") return [];
-    if (!Array.isArray(data.lanUrls)) return [];
-    return data.lanUrls.filter(
-      (u) => typeof u === "string" && /^https?:\/\//i.test(u.trim()) && !!u.trim()
-    );
+    if (!r.ok) return [];
+    const s = await r.json(), o = typeof s.host == "string" ? s.host.trim() : "";
+    return o === "127.0.0.1" || o === "localhost" ? [] : Array.isArray(s.lanUrls) ? s.lanUrls.filter(
+      (i) => typeof i == "string" && /^https?:\/\//i.test(i.trim()) && !!i.trim()
+    ) : [];
   } catch {
     return [];
   } finally {
-    clearTimeout(timer);
+    clearTimeout(n);
   }
 }
-async function collectFleetHeartbeatStatus() {
-  const [git, activity, lanUrls] = await Promise.all([
-    collectFleetGitSnapshot(),
-    readFleetRecentActivity(),
-    probeLocalChatProxyLanUrls()
+async function Tu() {
+  const [t, e, n] = await Promise.all([
+    _u(),
+    Eu(),
+    Pu()
   ]);
   return {
-    name: os.hostname(),
-    platform: `${process.platform} ${os.release()}`,
-    appVersion: app.getVersion(),
-    repoRoot: resolveRepoRoot(),
-    git,
-    activity,
-    pullRunning: gitPullRunning,
-    pushRunning: gitPushScheduleState.running,
-    lanUrls,
+    name: Kt.hostname(),
+    platform: `${process.platform} ${Kt.release()}`,
+    appVersion: N.getVersion(),
+    repoRoot: J(),
+    git: t,
+    activity: e,
+    pullRunning: Re,
+    pushRunning: L.running,
+    lanUrls: n,
     ts: Date.now()
   };
 }
-async function executeFleetCommand(command) {
-  const finishedAt = Date.now();
-  if (command.cmd !== "git-pull") {
+async function Cu(t) {
+  const e = Date.now();
+  if (t.cmd !== "git-pull")
     return {
-      cmdId: command.cmdId,
-      cmd: command.cmd,
-      ok: false,
-      message: `未知命令 ${command.cmd}`,
-      finishedAt
+      cmdId: t.cmdId,
+      cmd: t.cmd,
+      ok: !1,
+      message: `未知命令 ${t.cmd}`,
+      finishedAt: e
     };
-  }
-  const result = await triggerGitPullNowFromUi();
+  const n = await ni();
   return {
-    cmdId: command.cmdId,
-    cmd: command.cmd,
-    ok: result.success,
-    message: result.message,
-    output: result.output,
+    cmdId: t.cmdId,
+    cmd: t.cmd,
+    ok: n.success,
+    message: n.message,
+    output: n.output,
     finishedAt: Date.now()
   };
 }
-const CODE_SYNC_DEFAULT_CONFIG = {
+const Iu = {
   role: "copy",
-  tunnelMachine: false,
+  tunnelMachine: !1,
   localPath: "",
   peerUrl: "",
   projectId: "work-project",
   token: "",
-  enabled: false
-};
-const CODE_SYNC_CONFIG_FILENAME = "code-sync-config.json";
-const CODE_SYNC_HISTORY_DIRNAME = "code-sync-history";
-const CODE_SYNC_HISTORY_MAX_SESSIONS = 10;
-const CODE_SYNC_TUNNEL_GIST_ID = "23062ac03eb13fccda5fdf845ec27258";
-const CODE_SYNC_TUNNEL_REDIRECT_URL = "https://rjbbom.ifree.page/";
-const codeSyncState = {
-  config: { ...CODE_SYNC_DEFAULT_CONFIG },
-  running: false,
+  enabled: !1
+}, xu = "code-sync-config.json", Au = "code-sync-history", ri = 10, Du = "23062ac03eb13fccda5fdf845ec27258", Cn = "https://rjbbom.ifree.page/", P = {
+  config: { ...Iu },
+  running: !1,
   lastRunAt: null,
   lastSuccess: null,
   lastMessage: "尚未同步",
@@ -7292,1857 +5912,1486 @@ const codeSyncState = {
   eventAbort: null,
   reconnectTimer: null
 };
-function syncSourceMachineAutoPushListeners() {
-  if (codeSyncState.config.role !== "source") {
-    clearSourceMachineAutoPushListeners();
+function si() {
+  if (P.config.role !== "source") {
+    Zo();
     return;
   }
-  if (gitPushScheduleState.sourceAutoPushListening) return;
-  powerMonitor.on("lock-screen", onSourceMachineLockOrSuspend);
-  powerMonitor.on("suspend", onSourceMachineLockOrSuspend);
-  powerMonitor.on("unlock-screen", onSourceMachineUnlockOrResume);
-  powerMonitor.on("resume", onSourceMachineUnlockOrResume);
-  gitPushScheduleState.sourceAutoPushListening = true;
+  L.sourceAutoPushListening || (ke.on("lock-screen", Zt), ke.on("suspend", Zt), ke.on("unlock-screen", Qt), ke.on("resume", Qt), L.sourceAutoPushListening = !0);
 }
-let codeSyncLocalTriggerServer = null;
-const CODE_SYNC_LOCAL_TRIGGER_PORT = Number(process.env.CODE_SYNC_LOCAL_TRIGGER_PORT || 8793);
-function codeSyncConfigFilePath() {
-  return path.join(app.getPath("userData"), CODE_SYNC_CONFIG_FILENAME);
+let Ue = null;
+const Ye = Number(process.env.CODE_SYNC_LOCAL_TRIGGER_PORT || 8793);
+function oi() {
+  return u.join(N.getPath("userData"), xu);
 }
-function normalizeCodeSyncConfig(raw) {
-  const obj = raw && typeof raw === "object" ? raw : {};
-  const role = obj.role === "source" ? "source" : "copy";
+function ii(t) {
+  const e = t && typeof t == "object" ? t : {};
   return {
-    role,
-    tunnelMachine: obj.tunnelMachine === true,
-    localPath: typeof obj.localPath === "string" ? obj.localPath.trim() : "",
-    peerUrl: typeof obj.peerUrl === "string" ? obj.peerUrl.trim().replace(/\/$/, "") : "",
+    role: e.role === "source" ? "source" : "copy",
+    tunnelMachine: e.tunnelMachine === !0,
+    localPath: typeof e.localPath == "string" ? e.localPath.trim() : "",
+    peerUrl: typeof e.peerUrl == "string" ? e.peerUrl.trim().replace(/\/$/, "") : "",
     projectId: "work-project",
-    token: typeof obj.token === "string" ? obj.token.trim() : "",
-    enabled: obj.enabled === true
+    token: typeof e.token == "string" ? e.token.trim() : "",
+    enabled: e.enabled === !0
   };
 }
-function buildCodeSyncStatus() {
+function Cr() {
   return {
-    config: { ...codeSyncState.config },
-    running: codeSyncState.running,
-    lastRunAt: codeSyncState.lastRunAt,
-    lastSuccess: codeSyncState.lastSuccess,
-    lastMessage: codeSyncState.lastMessage,
-    pendingFiles: codeSyncState.pendingFiles,
-    pendingMessage: codeSyncState.pendingMessage,
-    history: listVisibleCodeSyncHistory()
+    config: { ...P.config },
+    running: P.running,
+    lastRunAt: P.lastRunAt,
+    lastSuccess: P.lastSuccess,
+    lastMessage: P.lastMessage,
+    pendingFiles: P.pendingFiles,
+    pendingMessage: P.pendingMessage,
+    history: Ru()
   };
 }
-function broadcastCodeSyncChanged() {
-  const status = buildCodeSyncStatus();
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send("code-sync:changed", status);
-  }
+function fe() {
+  const t = Cr();
+  for (const e of W.getAllWindows())
+    e.isDestroyed() || e.webContents.send("code-sync:changed", t);
 }
-async function persistCodeSyncConfig() {
-  const filePath = codeSyncConfigFilePath();
-  await ensureParentDir(filePath);
-  await fs.writeFile(filePath, JSON.stringify(codeSyncState.config, null, 2), "utf8");
+async function Nu() {
+  const t = oi();
+  await H(t), await _.writeFile(t, JSON.stringify(P.config, null, 2), "utf8");
 }
-async function loadCodeSyncConfig() {
+async function ku() {
   try {
-    const raw = await fs.readFile(codeSyncConfigFilePath(), "utf8");
-    codeSyncState.config = normalizeCodeSyncConfig(JSON.parse(raw));
+    const t = await _.readFile(oi(), "utf8");
+    P.config = ii(JSON.parse(t));
   } catch {
   }
-  await loadCodeSyncHistory();
-  syncSourceMachineAutoPushListeners();
+  await vu(), si();
 }
-let codeSyncHistory = [];
-function codeSyncHistoryRoot() {
-  return path.join(app.getPath("userData"), CODE_SYNC_HISTORY_DIRNAME);
+let we = [];
+function Ir() {
+  return u.join(N.getPath("userData"), Au);
 }
-function codeSyncHistoryIndexPath() {
-  return path.join(codeSyncHistoryRoot(), "index.json");
+function ai() {
+  return u.join(Ir(), "index.json");
 }
-function codeSyncHistorySessionDir(sessionId) {
-  return path.join(codeSyncHistoryRoot(), "sessions", sessionId);
+function ct(t) {
+  return u.join(Ir(), "sessions", t);
 }
-function codeSyncLastKnownRoot() {
-  const key = createHash("sha256").update(codeSyncState.config.localPath.trim().toLowerCase()).digest("hex").slice(0, 16);
-  return path.join(codeSyncHistoryRoot(), "last-known", key);
+function xr() {
+  const t = sn("sha256").update(P.config.localPath.trim().toLowerCase()).digest("hex").slice(0, 16);
+  return u.join(Ir(), "last-known", t);
 }
-function resolveSafeRelFile(root, relativePath) {
-  const rel = String(relativePath || "").replace(/\\/g, "/");
-  if (!rel || rel.includes("..") || path.isAbsolute(rel)) return null;
-  const full = path.resolve(root, ...rel.split("/"));
-  const prefix = `${root}${path.sep}`;
-  if (full !== root && !full.startsWith(prefix)) return null;
-  return full;
+function Le(t, e) {
+  const n = String(e || "").replace(/\\/g, "/");
+  if (!n || n.includes("..") || u.isAbsolute(n)) return null;
+  const r = u.resolve(t, ...n.split("/")), s = `${t}${u.sep}`;
+  return r !== t && !r.startsWith(s) ? null : r;
 }
-function newCodeSyncHistoryId() {
-  return `${Date.now().toString(36)}-${createHash("sha1").update(`${process.hrtime.bigint()}-${Math.random()}`).digest("hex").slice(0, 8)}`;
+function bs() {
+  return `${Date.now().toString(36)}-${sn("sha1").update(`${process.hrtime.bigint()}-${Math.random()}`).digest("hex").slice(0, 8)}`;
 }
-function normalizeCodeSyncHistorySession(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const obj = raw;
-  if (typeof obj.id !== "string" || !obj.id.trim()) return null;
-  if (typeof obj.at !== "number" || !Number.isFinite(obj.at)) return null;
-  const files = Array.isArray(obj.files) ? obj.files.flatMap((item) => {
-    if (!item || typeof item !== "object") return [];
-    const file = item;
-    if (typeof file.path !== "string" || !file.path.trim()) return [];
-    const action = file.action === "create" ? "create" : "modify";
-    return [{ path: file.path.replace(/\\/g, "/"), action }];
+function Lu(t) {
+  if (!t || typeof t != "object") return null;
+  const e = t;
+  if (typeof e.id != "string" || !e.id.trim() || typeof e.at != "number" || !Number.isFinite(e.at)) return null;
+  const n = Array.isArray(e.files) ? e.files.flatMap((r) => {
+    if (!r || typeof r != "object") return [];
+    const s = r;
+    if (typeof s.path != "string" || !s.path.trim()) return [];
+    const o = s.action === "create" ? "create" : "modify";
+    return [{ path: s.path.replace(/\\/g, "/"), action: o }];
   }) : [];
-  if (!files.length) return null;
-  return {
-    id: obj.id.trim(),
-    at: obj.at,
-    role: obj.role === "source" ? "source" : "copy",
-    localPath: typeof obj.localPath === "string" ? obj.localPath : "",
-    files
-  };
+  return n.length ? {
+    id: e.id.trim(),
+    at: e.at,
+    role: e.role === "source" ? "source" : "copy",
+    localPath: typeof e.localPath == "string" ? e.localPath : "",
+    files: n
+  } : null;
 }
-function listVisibleCodeSyncHistory() {
-  const localPath = codeSyncState.config.localPath.trim().toLowerCase();
-  return codeSyncHistory.filter((session2) => !localPath || session2.localPath.trim().toLowerCase() === localPath).slice(0, CODE_SYNC_HISTORY_MAX_SESSIONS).map((session2) => {
-    const verb = session2.role === "source" ? "上传" : "下载";
+function Ru() {
+  const t = P.config.localPath.trim().toLowerCase();
+  return we.filter((e) => !t || e.localPath.trim().toLowerCase() === t).slice(0, ri).map((e) => {
+    const n = e.role === "source" ? "上传" : "下载";
     return {
-      id: session2.id,
-      at: session2.at,
-      role: session2.role,
-      fileCount: session2.files.length,
-      files: session2.files.slice(0, 8).map((item) => item.path),
-      label: `${verb} ${session2.files.length} 个文件`
+      id: e.id,
+      at: e.at,
+      role: e.role,
+      fileCount: e.files.length,
+      files: e.files.slice(0, 8).map((r) => r.path),
+      label: `${n} ${e.files.length} 个文件`
     };
   });
 }
-async function persistCodeSyncHistory() {
-  const filePath = codeSyncHistoryIndexPath();
-  await ensureParentDir(filePath);
-  await fs.writeFile(filePath, JSON.stringify({ sessions: codeSyncHistory }, null, 2), "utf8");
+async function ci() {
+  const t = ai();
+  await H(t), await _.writeFile(t, JSON.stringify({ sessions: we }, null, 2), "utf8");
 }
-async function loadCodeSyncHistory() {
+async function vu() {
   try {
-    const raw = await fs.readFile(codeSyncHistoryIndexPath(), "utf8");
-    const parsed = JSON.parse(raw);
-    codeSyncHistory = Array.isArray(parsed.sessions) ? parsed.sessions.flatMap((item) => {
-      const session2 = normalizeCodeSyncHistorySession(item);
-      return session2 ? [session2] : [];
+    const t = await _.readFile(ai(), "utf8"), e = JSON.parse(t);
+    we = Array.isArray(e.sessions) ? e.sessions.flatMap((n) => {
+      const r = Lu(n);
+      return r ? [r] : [];
     }) : [];
   } catch {
-    codeSyncHistory = [];
+    we = [];
   }
 }
-async function pruneCodeSyncHistory() {
-  while (codeSyncHistory.length > CODE_SYNC_HISTORY_MAX_SESSIONS) {
-    const oldest = codeSyncHistory.pop();
-    if (!oldest) break;
+async function Ou() {
+  for (; we.length > ri; ) {
+    const t = we.pop();
+    if (!t) break;
     try {
-      await fs.rm(codeSyncHistorySessionDir(oldest.id), { recursive: true, force: true });
+      await _.rm(ct(t.id), { recursive: !0, force: !0 });
     } catch {
     }
   }
 }
-async function commitCodeSyncHistory(sessionId, files) {
-  if (!files.length) {
+async function Ss(t, e) {
+  if (!e.length) {
     try {
-      await fs.rm(codeSyncHistorySessionDir(sessionId), { recursive: true, force: true });
+      await _.rm(ct(t), { recursive: !0, force: !0 });
     } catch {
     }
     return;
   }
-  codeSyncHistory.unshift({
-    id: sessionId,
+  we.unshift({
+    id: t,
     at: Date.now(),
-    role: codeSyncState.config.role,
-    localPath: codeSyncState.config.localPath,
-    files
-  });
-  await pruneCodeSyncHistory();
-  await persistCodeSyncHistory();
+    role: P.config.role,
+    localPath: P.config.localPath,
+    files: e
+  }), await Ou(), await ci();
 }
-async function copyToCodeSyncLastKnown(relativePath, sourceFile) {
-  const dest = resolveSafeRelFile(codeSyncLastKnownRoot(), relativePath);
-  if (!dest) return;
-  await ensureParentDir(dest);
-  await fs.copyFile(sourceFile, dest);
+async function Kn(t, e) {
+  const n = Le(xr(), t);
+  n && (await H(n), await _.copyFile(e, n));
 }
-async function snapshotFileToHistorySession(sessionDir, relativePath, sourceFile) {
-  const dest = resolveSafeRelFile(sessionDir, relativePath);
-  if (!dest) return false;
+async function li(t, e, n) {
+  const r = Le(t, e);
+  if (!r) return !1;
   try {
-    await fs.stat(sourceFile);
+    await _.stat(n);
   } catch {
-    return false;
+    return !1;
   }
-  await ensureParentDir(dest);
-  await fs.copyFile(sourceFile, dest);
-  return true;
+  return await H(r), await _.copyFile(n, r), !0;
 }
-async function capturePreviousForSourceUpload(item, remote, fileBase, projectQuery, sessionDir) {
-  const lastKnown = resolveSafeRelFile(codeSyncLastKnownRoot(), item.path);
-  if (lastKnown) {
+async function $u(t, e, n, r, s) {
+  const o = Le(xr(), t.path);
+  if (o)
     try {
-      const oldHash = await sha256CodeSyncFile(lastKnown);
-      if (oldHash !== item.hash && await snapshotFileToHistorySession(sessionDir, item.path, lastKnown)) {
-        return { path: item.path, action: "modify" };
-      }
-      if (oldHash === item.hash) return null;
+      const i = await tn(o);
+      if (i !== t.hash && await li(s, t.path, o))
+        return { path: t.path, action: "modify" };
+      if (i === t.hash) return null;
     } catch {
     }
-  }
-  if (!remote.has(item.path)) return { path: item.path, action: "create" };
+  if (!e.has(t.path)) return { path: t.path, action: "create" };
   try {
-    const fileRes = await fetch(`${fileBase}/file?${projectQuery}&path=${encodeURIComponent(item.path)}`, {
+    const i = await fetch(`${n}/file?${r}&path=${encodeURIComponent(t.path)}`, {
       signal: AbortSignal.timeout(12e4)
     });
-    if (!fileRes.ok) return null;
-    const body = Buffer.from(await fileRes.arrayBuffer());
-    const oldHash = createHash("sha256").update(body).digest("hex");
-    if (oldHash === item.hash) return null;
-    const dest = resolveSafeRelFile(sessionDir, item.path);
-    if (!dest) return null;
-    await ensureParentDir(dest);
-    await fs.writeFile(dest, body);
-    return { path: item.path, action: "modify" };
+    if (!i.ok) return null;
+    const a = Buffer.from(await i.arrayBuffer());
+    if (sn("sha256").update(a).digest("hex") === t.hash) return null;
+    const l = Le(s, t.path);
+    return l ? (await H(l), await _.writeFile(l, a), { path: t.path, action: "modify" }) : null;
   } catch {
     return null;
   }
 }
-async function putCodeSyncRemoteFile(base, projectQuery, relativePath, body, mtimeMs) {
-  const uploadUrl = `${base}/agent/file?${projectQuery}&path=${encodeURIComponent(relativePath)}&mtimeMs=${mtimeMs}`;
-  let result = null;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    result = await fetch(uploadUrl, {
-      method: "PUT",
-      headers: { "Content-Type": "application/octet-stream" },
-      body,
-      signal: AbortSignal.timeout(12e4)
-    });
-    if (result.status !== 429 || attempt === 4) break;
-    const retryAfter = Number(result.headers.get("retry-after") || "");
-    const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1e3, 3e4) : Math.min(2 ** attempt * 2e3, 3e4);
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
+async function ui(t, e, n, r, s) {
+  const o = `${t}/agent/file?${e}&path=${encodeURIComponent(n)}&mtimeMs=${s}`;
+  let i = null;
+  for (let a = 0; a < 5 && (i = await fetch(o, {
+    method: "PUT",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: r,
+    signal: AbortSignal.timeout(12e4)
+  }), !(i.status !== 429 || a === 4)); a += 1) {
+    const c = Number(i.headers.get("retry-after") || ""), l = Number.isFinite(c) && c > 0 ? Math.min(c * 1e3, 3e4) : Math.min(2 ** a * 2e3, 3e4);
+    await new Promise((h) => setTimeout(h, l));
   }
-  if (!result) throw new Error(`上传 ${relativePath} 失败：没有收到服务器响应`);
-  if (!result.ok) {
-    const detail = (await result.text()).replace(/\s+/g, " ").trim().slice(0, 240);
-    throw new Error(`上传 ${relativePath} 失败 HTTP ${result.status}${detail ? `：${detail}` : ""}`);
+  if (!i) throw new Error(`上传 ${n} 失败：没有收到服务器响应`);
+  if (!i.ok) {
+    const a = (await i.text()).replace(/\s+/g, " ").trim().slice(0, 240);
+    throw new Error(`上传 ${n} 失败 HTTP ${i.status}${a ? `：${a}` : ""}`);
   }
 }
-async function deleteCodeSyncRemoteFile(base, projectQuery, relativePath) {
-  const deleteUrl = `${base}/agent/file?${projectQuery}&path=${encodeURIComponent(relativePath)}`;
-  const result = await fetch(deleteUrl, { method: "DELETE", signal: AbortSignal.timeout(3e4) });
-  if (result.ok || result.status === 404) return;
-  const detail = (await result.text()).replace(/\s+/g, " ").trim().slice(0, 240);
-  throw new Error(`删除远端 ${relativePath} 失败 HTTP ${result.status}${detail ? `：${detail}` : ""}`);
+async function Mu(t, e, n) {
+  const r = `${t}/agent/file?${e}&path=${encodeURIComponent(n)}`, s = await fetch(r, { method: "DELETE", signal: AbortSignal.timeout(3e4) });
+  if (s.ok || s.status === 404) return;
+  const o = (await s.text()).replace(/\s+/g, " ").trim().slice(0, 240);
+  throw new Error(`删除远端 ${n} 失败 HTTP ${s.status}${o ? `：${o}` : ""}`);
 }
-async function undoCodeSync(payload) {
-  if (codeSyncState.running) {
-    return { success: false, message: "代码同步正在执行中，请稍候。" };
-  }
-  const cfg = codeSyncState.config;
-  if (!cfg.localPath) return { success: false, message: "请先配置本机目录。" };
-  const obj = payload && typeof payload === "object" ? payload : {};
-  const localPath = cfg.localPath.trim().toLowerCase();
-  const visible = codeSyncHistory.filter(
-    (session2) => !localPath || session2.localPath.trim().toLowerCase() === localPath
+async function Wu(t) {
+  if (P.running)
+    return { success: !1, message: "代码同步正在执行中，请稍候。" };
+  const e = P.config;
+  if (!e.localPath) return { success: !1, message: "请先配置本机目录。" };
+  const n = t && typeof t == "object" ? t : {}, r = e.localPath.trim().toLowerCase(), s = we.filter(
+    (l) => !r || l.localPath.trim().toLowerCase() === r
   );
-  if (!visible.length) return { success: false, message: "没有可撤回的同步记录。" };
-  let count = 1;
-  if (typeof obj.sessionId === "string" && obj.sessionId.trim()) {
-    const sessionId = obj.sessionId.trim();
-    const index = visible.findIndex((session2) => session2.id === sessionId);
-    if (index < 0) return { success: false, message: "找不到该同步记录。" };
-    count = index + 1;
-  } else if (typeof obj.steps === "number" && Number.isFinite(obj.steps)) {
-    count = Math.max(1, Math.min(Math.floor(obj.steps), visible.length));
-  }
-  const sessions = visible.slice(0, count);
-  const root = path.resolve(cfg.localPath);
-  const relayUrl = await resolveCodeSyncPeerUrl();
-  if (!relayUrl) {
+  if (!s.length) return { success: !1, message: "没有可撤回的同步记录。" };
+  let o = 1;
+  if (typeof n.sessionId == "string" && n.sessionId.trim()) {
+    const l = n.sessionId.trim(), h = s.findIndex((w) => w.id === l);
+    if (h < 0) return { success: !1, message: "找不到该同步记录。" };
+    o = h + 1;
+  } else typeof n.steps == "number" && Number.isFinite(n.steps) && (o = Math.max(1, Math.min(Math.floor(n.steps), s.length)));
+  const i = s.slice(0, o), a = u.resolve(e.localPath), c = await lt();
+  if (!c)
     return {
-      success: false,
-      message: `未获取到 API 地址。${codeSyncResolveDiagnostic || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。`
+      success: !1,
+      message: `未获取到 API 地址。${Nt || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。`
     };
-  }
-  codeSyncState.running = true;
-  broadcastCodeSyncChanged();
-  stopCodeSyncWatcher();
+  P.running = !0, fe(), Ar();
   try {
-    const base = `${relayUrl}/api/code-sync`;
-    const projectQuery = `projectId=${encodeURIComponent(cfg.projectId)}`;
-    const affected = /* @__PURE__ */ new Set();
-    for (const session2 of sessions) {
-      const sessionDir = codeSyncHistorySessionDir(session2.id);
-      for (const file of session2.files) {
-        const dest = resolveSafeRelFile(root, file.path);
-        if (!dest) continue;
-        if (file.action === "create") {
+    const l = `${c}/api/code-sync`, h = `projectId=${encodeURIComponent(e.projectId)}`, w = /* @__PURE__ */ new Set();
+    for (const m of i) {
+      const p = ct(m.id);
+      for (const g of m.files) {
+        const f = Le(a, g.path);
+        if (!f) continue;
+        if (g.action === "create") {
           try {
-            await fs.unlink(dest);
+            await _.unlink(f);
           } catch {
           }
-          affected.add(file.path);
+          w.add(g.path);
           continue;
         }
-        const blob = resolveSafeRelFile(sessionDir, file.path);
-        if (!blob) continue;
-        try {
-          await ensureParentDir(dest);
-          await fs.copyFile(blob, dest);
-          affected.add(file.path);
-        } catch (error) {
-          if (error.code === "ENOENT") continue;
-          throw error;
-        }
-      }
-    }
-    for (const relativePath of affected) {
-      const dest = resolveSafeRelFile(root, relativePath);
-      if (!dest) continue;
-      try {
-        const stat = await fs.stat(dest);
-        const body = await fs.readFile(dest);
-        await putCodeSyncRemoteFile(base, projectQuery, relativePath, body, stat.mtimeMs);
-        await copyToCodeSyncLastKnown(relativePath, dest);
-      } catch (error) {
-        const missing = error.code === "ENOENT";
-        if (!missing) throw error;
-        await deleteCodeSyncRemoteFile(base, projectQuery, relativePath);
-        const lastKnown = resolveSafeRelFile(codeSyncLastKnownRoot(), relativePath);
-        if (lastKnown) {
+        const y = Le(p, g.path);
+        if (y)
           try {
-            await fs.unlink(lastKnown);
-          } catch {
+            await H(f), await _.copyFile(y, f), w.add(g.path);
+          } catch (E) {
+            if (E.code === "ENOENT") continue;
+            throw E;
           }
-        }
       }
     }
-    const undoneIds = new Set(sessions.map((session2) => session2.id));
-    codeSyncHistory = codeSyncHistory.filter((session2) => !undoneIds.has(session2.id));
-    await persistCodeSyncHistory();
-    for (const session2 of sessions) {
+    for (const m of w) {
+      const p = Le(a, m);
+      if (p)
+        try {
+          const g = await _.stat(p), f = await _.readFile(p);
+          await ui(l, h, m, f, g.mtimeMs), await Kn(m, p);
+        } catch (g) {
+          if (!(g.code === "ENOENT")) throw g;
+          await Mu(l, h, m);
+          const y = Le(xr(), m);
+          if (y)
+            try {
+              await _.unlink(y);
+            } catch {
+            }
+        }
+    }
+    const d = new Set(i.map((m) => m.id));
+    we = we.filter((m) => !d.has(m.id)), await ci();
+    for (const m of i)
       try {
-        await fs.rm(codeSyncHistorySessionDir(session2.id), { recursive: true, force: true });
+        await _.rm(ct(m.id), { recursive: !0, force: !0 });
       } catch {
       }
-    }
-    codeSyncState.lastRunAt = Date.now();
-    codeSyncState.lastSuccess = true;
-    codeSyncState.lastMessage = `已撤回 ${sessions.length} 步（${affected.size} 个文件）`;
-    return { success: true, message: codeSyncState.lastMessage };
-  } catch (e) {
-    codeSyncState.lastRunAt = Date.now();
-    codeSyncState.lastSuccess = false;
-    codeSyncState.lastMessage = `撤回失败：${e instanceof Error ? e.message : String(e)}`;
-    return { success: false, message: codeSyncState.lastMessage };
+    return P.lastRunAt = Date.now(), P.lastSuccess = !0, P.lastMessage = `已撤回 ${i.length} 步（${w.size} 个文件）`, { success: !0, message: P.lastMessage };
+  } catch (l) {
+    return P.lastRunAt = Date.now(), P.lastSuccess = !1, P.lastMessage = `撤回失败：${l instanceof Error ? l.message : String(l)}`, { success: !1, message: P.lastMessage };
   } finally {
-    codeSyncState.running = false;
-    startCodeSyncWatcher();
-    broadcastCodeSyncChanged();
+    P.running = !1, Nr(), fe();
   }
 }
-function stopCodeSyncWatcher() {
-  var _a2, _b;
-  if (codeSyncState.debounce) clearTimeout(codeSyncState.debounce);
-  codeSyncState.debounce = null;
-  (_a2 = codeSyncState.watcher) == null ? void 0 : _a2.close();
-  codeSyncState.watcher = null;
-  (_b = codeSyncState.eventAbort) == null ? void 0 : _b.abort();
-  codeSyncState.eventAbort = null;
-  if (codeSyncState.reconnectTimer) clearTimeout(codeSyncState.reconnectTimer);
-  codeSyncState.reconnectTimer = null;
+function Ar() {
+  var t, e;
+  P.debounce && clearTimeout(P.debounce), P.debounce = null, (t = P.watcher) == null || t.close(), P.watcher = null, (e = P.eventAbort) == null || e.abort(), P.eventAbort = null, P.reconnectTimer && clearTimeout(P.reconnectTimer), P.reconnectTimer = null;
 }
-function codeSyncServerConfigPath() {
-  const repoRoot = resolveRepoRoot();
-  const appRootConfig = path.join(repoRoot, "my_typescript", "code-sync-server.json");
-  return existsSync(path.dirname(appRootConfig)) ? appRootConfig : path.join(repoRoot, "code-sync-server.json");
+function In() {
+  const t = J(), e = u.join(t, "my_typescript", "code-sync-server.json");
+  return I(u.dirname(e)) ? e : u.join(t, "code-sync-server.json");
 }
-const CODE_SYNC_IGNORED_NAMES = /* @__PURE__ */ new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]);
-const CODE_SYNC_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
-const CODE_SYNC_PEER_CACHE_FILENAME = "code-sync-peer-cache.json";
-let codeSyncResolveDiagnostic = "";
-let codeSyncResolveInFlight = null;
-let codeSyncGithubRateLimitedUntil = 0;
-let codeSyncEventBackoffMs = 3e3;
-let codeSyncIfreeCookie = "";
-let codeSyncIfreeCookieUntil = 0;
-async function readCodeSyncJson(response, requestUrl = "") {
-  const body = await response.text();
+const Fu = /* @__PURE__ */ new Set([".git", "node_modules", "dist", "dist-electron", "dist-web"]), di = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", Bu = "code-sync-peer-cache.json";
+let Nt = "", gt = null, xn = 0, wt = 3e3, An = "", _s = 0;
+async function en(t, e = "") {
+  const n = await t.text();
   try {
-    return JSON.parse(body);
+    return JSON.parse(n);
   } catch {
-    const contentType = response.headers.get("content-type") || "未知 Content-Type";
-    const preview = body.replace(/\s+/g, " ").trim().slice(0, 160);
-    const suffix = preview ? `，内容片段：${preview}` : "，响应为空";
-    throw new Error(`API 服务器清单失败 HTTP ${response.status}（${contentType}）${requestUrl ? `：${requestUrl}` : ""}：返回了非 JSON 内容${suffix}。请检查隧道地址是否指向 chat-proxy`);
+    const r = t.headers.get("content-type") || "未知 Content-Type", s = n.replace(/\s+/g, " ").trim().slice(0, 160), o = s ? `，内容片段：${s}` : "，响应为空";
+    throw new Error(`API 服务器清单失败 HTTP ${t.status}（${r}）${e ? `：${e}` : ""}：返回了非 JSON 内容${o}。请检查隧道地址是否指向 chat-proxy`);
   }
 }
-async function resolveCodeSyncTunnelGistId() {
+async function Uu() {
   try {
-    const raw = await fs.readFile(path.join(resolveRepoRoot(), "my_typescript", "bom-tunnel.config.json"), "utf8");
-    const cfg = JSON.parse(raw.charCodeAt(0) === 65279 ? raw.slice(1) : raw);
-    if (typeof cfg.gistId === "string" && /^[a-f0-9]{32}$/i.test(cfg.gistId.trim())) return cfg.gistId.trim();
+    const t = await _.readFile(u.join(J(), "my_typescript", "bom-tunnel.config.json"), "utf8"), e = JSON.parse(t.charCodeAt(0) === 65279 ? t.slice(1) : t);
+    if (typeof e.gistId == "string" && /^[a-f0-9]{32}$/i.test(e.gistId.trim())) return e.gistId.trim();
   } catch {
   }
-  return CODE_SYNC_TUNNEL_GIST_ID;
+  return Du;
 }
-async function resolveCodeSyncTunnelToken() {
+async function Hu() {
   try {
-    const raw = await fs.readFile(path.join(resolveRepoRoot(), "my_typescript", "bom-tunnel.config.json"), "utf8");
-    const cfg = JSON.parse(raw.charCodeAt(0) === 65279 ? raw.slice(1) : raw);
-    if (typeof cfg.githubToken === "string" && cfg.githubToken.trim()) return cfg.githubToken.trim();
+    const t = await _.readFile(u.join(J(), "my_typescript", "bom-tunnel.config.json"), "utf8"), e = JSON.parse(t.charCodeAt(0) === 65279 ? t.slice(1) : t);
+    if (typeof e.githubToken == "string" && e.githubToken.trim()) return e.githubToken.trim();
   } catch {
   }
   return "";
 }
-function normalizeCodeSyncPeerUrl(raw) {
-  const value = raw.trim();
-  if (!value) return "";
+function Dr(t) {
+  const e = t.trim();
+  if (!e) return "";
   try {
-    const url = new URL(value);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-    return url.origin;
+    const n = new URL(e);
+    return n.protocol !== "http:" && n.protocol !== "https:" ? "" : n.origin;
   } catch {
     return "";
   }
 }
-async function sha256CodeSyncFile(filePath) {
-  return new Promise((resolve, reject) => {
-    const hash = createHash("sha256");
-    const stream = createReadStream(filePath);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("end", () => resolve(hash.digest("hex")));
-    stream.on("error", reject);
+async function tn(t) {
+  return new Promise((e, n) => {
+    const r = sn("sha256"), s = Ns(t);
+    s.on("data", (o) => r.update(o)), s.on("end", () => e(r.digest("hex"))), s.on("error", n);
   });
 }
-async function listLocalCodeSyncFiles(root, current = root, out = []) {
-  if (current === root && out.length === 0) {
+async function fn(t, e = t, n = []) {
+  if (e === t && n.length === 0)
     try {
-      const { stdout } = await execFileAsync("git", ["-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
-        windowsHide: true,
+      const { stdout: r } = await $("git", ["-C", t, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
+        windowsHide: !0,
+        maxBuffer: 31457280
+      }), { stdout: s } = await $("git", ["-C", t, "ls-files", "-ci", "--exclude-standard", "-z"], {
+        windowsHide: !0,
         maxBuffer: 30 * 1024 * 1024
-      });
-      const { stdout: ignoredStdout } = await execFileAsync("git", ["-C", root, "ls-files", "-ci", "--exclude-standard", "-z"], {
-        windowsHide: true,
-        maxBuffer: 30 * 1024 * 1024
-      });
-      const ignored = new Set(String(ignoredStdout).split("\0").filter(Boolean));
-      const files = String(stdout).split("\0").filter((relativePath) => relativePath && !ignored.has(relativePath));
-      for (const relativePath of files) {
-        const fullPath = path.resolve(root, ...relativePath.replace(/\\/g, "/").split("/"));
+      }), o = new Set(String(s).split("\0").filter(Boolean)), i = String(r).split("\0").filter((a) => a && !o.has(a));
+      for (const a of i) {
+        const c = u.resolve(t, ...a.replace(/\\/g, "/").split("/"));
         try {
-          const stat = await fs.stat(fullPath);
-          if (stat.isFile()) out.push({ path: path.relative(root, fullPath).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, fullPath, hash: await sha256CodeSyncFile(fullPath) });
+          const l = await _.stat(c);
+          l.isFile() && n.push({ path: u.relative(t, c).replace(/\\/g, "/"), size: l.size, mtimeMs: l.mtimeMs, fullPath: c, hash: await tn(c) });
         } catch {
         }
       }
-      return out;
+      return n;
     } catch {
     }
-  }
-  for (const entry of await fs.readdir(current, { withFileTypes: true })) {
-    if (CODE_SYNC_IGNORED_NAMES.has(entry.name)) continue;
-    const fullPath = path.join(current, entry.name);
-    if (entry.isDirectory()) await listLocalCodeSyncFiles(root, fullPath, out);
-    else if (entry.isFile()) {
-      const stat = await fs.stat(fullPath);
-      out.push({ path: path.relative(root, fullPath).replace(/\\/g, "/"), size: stat.size, mtimeMs: stat.mtimeMs, fullPath, hash: await sha256CodeSyncFile(fullPath) });
+  for (const r of await _.readdir(e, { withFileTypes: !0 })) {
+    if (Fu.has(r.name)) continue;
+    const s = u.join(e, r.name);
+    if (r.isDirectory()) await fn(t, s, n);
+    else if (r.isFile()) {
+      const o = await _.stat(s);
+      n.push({ path: u.relative(t, s).replace(/\\/g, "/"), size: o.size, mtimeMs: o.mtimeMs, fullPath: s, hash: await tn(s) });
     }
   }
-  return out;
+  return n;
 }
-async function persistCodeSyncServerConfig() {
-  const cfg = codeSyncState.config;
-  const tunnelMarker = path.join(path.dirname(codeSyncServerConfigPath()), "tunnel-machine.enabled");
-  if (cfg.tunnelMachine) await fs.writeFile(tunnelMarker, "enabled\n", "utf8");
-  else {
+async function ju() {
+  const t = P.config, e = u.join(u.dirname(In()), "tunnel-machine.enabled");
+  if (t.tunnelMachine) await _.writeFile(e, `enabled
+`, "utf8");
+  else
     try {
-      await fs.unlink(tunnelMarker);
+      await _.unlink(e);
     } catch {
     }
-  }
-  if (cfg.role !== "source" || !cfg.localPath) {
+  if (t.role !== "source" || !t.localPath) {
     try {
-      await fs.unlink(codeSyncServerConfigPath());
+      await _.unlink(In());
     } catch {
     }
     return;
   }
-  await fs.writeFile(codeSyncServerConfigPath(), JSON.stringify({
-    root: path.resolve(cfg.localPath),
-    projectId: cfg.projectId,
-    token: cfg.token
+  await _.writeFile(In(), JSON.stringify({
+    root: u.resolve(t.localPath),
+    projectId: t.projectId,
+    token: t.token
   }, null, 2), "utf8");
 }
-function codeSyncPeerCachePath() {
-  return path.join(app.getPath("userData"), CODE_SYNC_PEER_CACHE_FILENAME);
+function fi() {
+  return u.join(N.getPath("userData"), Bu);
 }
-async function readCodeSyncLastKnownPeerUrl() {
+async function Gu() {
   try {
-    const raw = await fs.readFile(codeSyncPeerCachePath(), "utf8");
-    const parsed = JSON.parse(raw);
-    return typeof parsed.url === "string" ? normalizeCodeSyncPeerUrl(parsed.url) : "";
+    const t = await _.readFile(fi(), "utf8"), e = JSON.parse(t);
+    return typeof e.url == "string" ? Dr(e.url) : "";
   } catch {
     return "";
   }
 }
-async function writeCodeSyncLastKnownPeerUrl(url) {
-  const normalized = normalizeCodeSyncPeerUrl(url);
-  if (!normalized) return;
-  try {
-    await fs.writeFile(codeSyncPeerCachePath(), JSON.stringify({ url: normalized, updatedAt: Date.now() }, null, 2), "utf8");
-  } catch {
-  }
+async function qu(t) {
+  const e = Dr(t);
+  if (e)
+    try {
+      await _.writeFile(fi(), JSON.stringify({ url: e, updatedAt: Date.now() }, null, 2), "utf8");
+    } catch {
+    }
 }
-function parseCodeSyncTunnelUrlFromText(raw) {
-  const text = raw.trim();
-  if (!text) return "";
+function nn(t) {
+  const e = t.trim();
+  if (!e) return "";
   try {
-    const parsed = JSON.parse(text);
-    return typeof parsed.url === "string" ? parsed.url : "";
-  } catch {
-    return "";
-  }
-}
-function solveInfinityFreeTestCookie(html) {
-  const nums = [...html.matchAll(/toNumbers\("([0-9a-f]+)"\)/gi)].map((match) => match[1]);
-  const keyHex = nums[0];
-  const ivHex = nums[1];
-  const dataHex = nums[2];
-  if (!keyHex || !ivHex || !dataHex) return "";
-  try {
-    const decipher = createDecipheriv("aes-128-cbc", Buffer.from(keyHex, "hex"), Buffer.from(ivHex, "hex"));
-    decipher.setAutoPadding(false);
-    return Buffer.concat([decipher.update(Buffer.from(dataHex, "hex")), decipher.final()]).toString("hex");
+    const n = JSON.parse(e);
+    return typeof n.url == "string" ? n.url : "";
   } catch {
     return "";
   }
 }
-async function fetchCodeSyncUrlFromGithubGist(gistId) {
-  var _a2;
-  if (Date.now() < codeSyncGithubRateLimitedUntil) {
-    return { url: "", note: `GitHub API 限额冷却中（约 ${Math.max(1, Math.ceil((codeSyncGithubRateLimitedUntil - Date.now()) / 6e4))} 分钟）` };
+function Ku(t) {
+  const e = [...t.matchAll(/toNumbers\("([0-9a-f]+)"\)/gi)].map((o) => o[1]), n = e[0], r = e[1], s = e[2];
+  if (!n || !r || !s) return "";
+  try {
+    const o = Bi("aes-128-cbc", Buffer.from(n, "hex"), Buffer.from(r, "hex"));
+    return o.setAutoPadding(!1), Buffer.concat([o.update(Buffer.from(s, "hex")), o.final()]).toString("hex");
+  } catch {
+    return "";
   }
-  const token = await resolveCodeSyncTunnelToken();
-  const gistHeaders = {
+}
+async function zu(t) {
+  var l;
+  if (Date.now() < xn)
+    return { url: "", note: `GitHub API 限额冷却中（约 ${Math.max(1, Math.ceil((xn - Date.now()) / 6e4))} 分钟）` };
+  const e = await Hu(), n = {
     Accept: "application/vnd.github+json",
     "User-Agent": "work-project-flow-code-sync"
   };
-  if (token) gistHeaders.Authorization = `Bearer ${token}`;
-  const res = await fetch(`https://api.github.com/gists/${gistId}?t=${Date.now()}`, {
-    headers: gistHeaders,
+  e && (n.Authorization = `Bearer ${e}`);
+  const r = await fetch(`https://api.github.com/gists/${t}?t=${Date.now()}`, {
+    headers: n,
     signal: AbortSignal.timeout(8e3)
   });
-  if (res.status === 403) {
-    const resetSec = Number(res.headers.get("x-ratelimit-reset") || 0);
-    codeSyncGithubRateLimitedUntil = Number.isFinite(resetSec) && resetSec > 0 ? resetSec * 1e3 : Date.now() + 6e4;
-    const body = await res.text().catch(() => "");
-    const rateLimited = /rate limit/i.test(body) || res.headers.get("x-ratelimit-remaining") === "0";
-    return { url: "", note: rateLimited ? "GitHub API HTTP 403（未认证限额 60 次/小时已用尽）" : `GitHub API HTTP 403` };
+  if (r.status === 403) {
+    const h = Number(r.headers.get("x-ratelimit-reset") || 0);
+    xn = Number.isFinite(h) && h > 0 ? h * 1e3 : Date.now() + 6e4;
+    const w = await r.text().catch(() => "");
+    return { url: "", note: /rate limit/i.test(w) || r.headers.get("x-ratelimit-remaining") === "0" ? "GitHub API HTTP 403（未认证限额 60 次/小时已用尽）" : "GitHub API HTTP 403" };
   }
-  if (!res.ok) return { url: "", note: `GitHub API HTTP ${res.status}` };
-  const gist = await res.json();
-  const rawFile = (_a2 = gist.files) == null ? void 0 : _a2["latest.json"];
-  const fromContent = parseCodeSyncTunnelUrlFromText((rawFile == null ? void 0 : rawFile.content) || "");
-  if (fromContent) return { url: fromContent, note: "" };
-  const rawUrl = typeof (rawFile == null ? void 0 : rawFile.raw_url) === "string" ? rawFile.raw_url : "";
-  if (!rawUrl) return { url: "", note: "GitHub API 未包含 latest.json" };
-  const rawRes = await fetch(`${rawUrl}${rawUrl.includes("?") ? "&" : "?"}t=${Date.now()}`, {
+  if (!r.ok) return { url: "", note: `GitHub API HTTP ${r.status}` };
+  const o = (l = (await r.json()).files) == null ? void 0 : l["latest.json"], i = nn((o == null ? void 0 : o.content) || "");
+  if (i) return { url: i, note: "" };
+  const a = typeof (o == null ? void 0 : o.raw_url) == "string" ? o.raw_url : "";
+  if (!a) return { url: "", note: "GitHub API 未包含 latest.json" };
+  const c = await fetch(`${a}${a.includes("?") ? "&" : "?"}t=${Date.now()}`, {
     signal: AbortSignal.timeout(6e3)
   });
-  if (!rawRes.ok) return { url: "", note: `Gist raw HTTP ${rawRes.status}` };
-  return { url: parseCodeSyncTunnelUrlFromText(await rawRes.text()), note: "" };
+  return c.ok ? { url: nn(await c.text()), note: "" } : { url: "", note: `Gist raw HTTP ${c.status}` };
 }
-async function fetchCodeSyncUrlFromGistRawPage(gistId) {
-  const res = await fetch(`https://gist.github.com/${gistId}/raw/latest.json?t=${Date.now()}`, {
-    headers: { "User-Agent": CODE_SYNC_BROWSER_UA, Accept: "application/json,text/plain" },
+async function Vu(t) {
+  const e = await fetch(`https://gist.github.com/${t}/raw/latest.json?t=${Date.now()}`, {
+    headers: { "User-Agent": di, Accept: "application/json,text/plain" },
     signal: AbortSignal.timeout(3e3)
   });
-  if (!res.ok) return { url: "", note: `Gist 直链 HTTP ${res.status}` };
-  return { url: parseCodeSyncTunnelUrlFromText(await res.text()), note: "" };
+  return e.ok ? { url: nn(await e.text()), note: "" } : { url: "", note: `Gist 直链 HTTP ${e.status}` };
 }
-async function fetchCodeSyncUrlFromPhpRedirect() {
-  const headers = {
-    "User-Agent": CODE_SYNC_BROWSER_UA,
+async function Yu() {
+  const t = {
+    "User-Agent": di,
     Accept: "application/json,text/html"
   };
-  if (codeSyncIfreeCookie && Date.now() < codeSyncIfreeCookieUntil) {
-    headers.Cookie = `__test=${codeSyncIfreeCookie}`;
-  }
-  const requestUrl = `${CODE_SYNC_TUNNEL_REDIRECT_URL}?format=json&t=${Date.now()}`;
-  let res = await fetch(requestUrl, {
-    headers,
+  An && Date.now() < _s && (t.Cookie = `__test=${An}`);
+  const e = `${Cn}?format=json&t=${Date.now()}`;
+  let n = await fetch(e, {
+    headers: t,
     redirect: "manual",
     signal: AbortSignal.timeout(1e4)
-  });
-  let body = await res.text();
-  if (/toNumbers\("/i.test(body) && /__test=/.test(body)) {
-    const cookie = solveInfinityFreeTestCookie(body);
-    if (!cookie) return { url: "", note: "跳转入口返回 InfinityFree 验证页，但未能解开 cookie" };
-    codeSyncIfreeCookie = cookie;
-    codeSyncIfreeCookieUntil = Date.now() + 5 * 60 * 60 * 1e3;
-    res = await fetch(requestUrl, {
-      headers: { ...headers, Cookie: `__test=${cookie}` },
+  }), r = await n.text();
+  if (/toNumbers\("/i.test(r) && /__test=/.test(r)) {
+    const i = Ku(r);
+    if (!i) return { url: "", note: "跳转入口返回 InfinityFree 验证页，但未能解开 cookie" };
+    An = i, _s = Date.now() + 5 * 60 * 60 * 1e3, n = await fetch(e, {
+      headers: { ...t, Cookie: `__test=${i}` },
       redirect: "manual",
       signal: AbortSignal.timeout(1e4)
-    });
-    body = await res.text();
+    }), r = await n.text();
   }
-  const location = res.headers.get("location") || "";
-  if (location && !location.startsWith(CODE_SYNC_TUNNEL_REDIRECT_URL)) return { url: location, note: "" };
-  const fromJson = parseCodeSyncTunnelUrlFromText(body);
-  if (fromJson) return { url: fromJson, note: "" };
-  if (res.url && !res.url.startsWith(CODE_SYNC_TUNNEL_REDIRECT_URL)) return { url: res.url, note: "" };
-  if (/This site requires Javascript/i.test(body) || /slowAES\.decrypt/i.test(body)) {
-    return { url: "", note: "跳转入口仍停在 InfinityFree JS 验证页" };
-  }
-  return { url: "", note: `跳转入口 HTTP ${res.status} 未返回地址` };
+  const s = n.headers.get("location") || "";
+  if (s && !s.startsWith(Cn)) return { url: s, note: "" };
+  const o = nn(r);
+  return o ? { url: o, note: "" } : n.url && !n.url.startsWith(Cn) ? { url: n.url, note: "" } : /This site requires Javascript/i.test(r) || /slowAES\.decrypt/i.test(r) ? { url: "", note: "跳转入口仍停在 InfinityFree JS 验证页" } : { url: "", note: `跳转入口 HTTP ${n.status} 未返回地址` };
 }
-async function probeCodeSyncPeerUrl(candidate) {
+async function Xu(t) {
   try {
-    const probeUrl = `${candidate}/api/code-sync/manifest?projectId=${encodeURIComponent(codeSyncState.config.projectId)}`;
-    const probe = await fetch(probeUrl, {
+    const e = `${t}/api/code-sync/manifest?projectId=${encodeURIComponent(P.config.projectId)}`, n = await fetch(e, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(8e3)
-    });
-    const body = await probe.json();
-    if (Array.isArray(body.files)) return { ok: true, detail: "" };
-    if (typeof body.message === "string") return { ok: true, detail: `HTTP ${probe.status}：${body.message}` };
-    return { ok: false, detail: `${candidate}（JSON 无 files）` };
+    }), r = await n.json();
+    return Array.isArray(r.files) ? { ok: !0, detail: "" } : typeof r.message == "string" ? { ok: !0, detail: `HTTP ${n.status}：${r.message}` } : { ok: !1, detail: `${t}（JSON 无 files）` };
   } catch {
-    return { ok: false, detail: candidate };
+    return { ok: !1, detail: t };
   }
 }
-async function resolveCodeSyncPeerUrlUncached() {
-  const candidates = [];
-  const notes = [];
-  const addCandidate = (raw) => {
-    const url = normalizeCodeSyncPeerUrl(raw);
-    if (url && !candidates.includes(url)) candidates.push(url);
+async function Ju() {
+  const t = [], e = [], n = (m) => {
+    const p = Dr(m);
+    p && !t.includes(p) && t.push(p);
   };
-  addCandidate(codeSyncState.config.peerUrl);
-  addCandidate(await readCodeSyncLastKnownPeerUrl());
-  const cachedCandidates = [...candidates];
-  const probeList = async (urls, label) => {
-    const failed = [];
-    for (const candidate of urls) {
-      const probed = await probeCodeSyncPeerUrl(candidate);
-      if (probed.ok) {
-        if (probed.detail) codeSyncResolveDiagnostic = `隧道地址 ${candidate} 可达，但服务端返回 ${probed.detail}`;
-        await writeCodeSyncLastKnownPeerUrl(candidate);
-        return candidate;
-      }
-      failed.push(probed.detail);
+  n(P.config.peerUrl), n(await Gu());
+  const r = [...t], s = async (m, p) => {
+    const g = [];
+    for (const f of m) {
+      const y = await Xu(f);
+      if (y.ok)
+        return y.detail && (Nt = `隧道地址 ${f} 可达，但服务端返回 ${y.detail}`), await qu(f), f;
+      g.push(y.detail);
     }
-    if (failed.length) notes.push(`${label}：${failed.join("、")}`);
-    return "";
-  };
-  const existing = await probeList(cachedCandidates, "已缓存地址不可用");
-  if (existing) return existing;
-  const gistId = await resolveCodeSyncTunnelGistId();
-  const discovered = await Promise.allSettled([
-    fetchCodeSyncUrlFromGithubGist(gistId),
-    fetchCodeSyncUrlFromGistRawPage(gistId),
-    fetchCodeSyncUrlFromPhpRedirect()
-  ]);
-  const labels = ["GitHub API", "Gist 直链", "PHP 跳转"];
-  discovered.forEach((result, index) => {
-    if (result.status === "fulfilled") {
-      addCandidate(result.value.url);
-      if (result.value.note) notes.push(result.value.note);
-      else if (!result.value.url) notes.push(`${labels[index]}未返回地址`);
-    } else {
-      const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
-      notes.push(`${labels[index]}失败：${reason.replace(/\s+/g, " ").slice(0, 120)}`);
+    return g.length && e.push(`${p}：${g.join("、")}`), "";
+  }, o = await s(r, "已缓存地址不可用");
+  if (o) return o;
+  const i = await Uu(), a = await Promise.allSettled([
+    zu(i),
+    Vu(i),
+    Yu()
+  ]), c = ["GitHub API", "Gist 直链", "PHP 跳转"];
+  a.forEach((m, p) => {
+    if (m.status === "fulfilled")
+      n(m.value.url), m.value.note ? e.push(m.value.note) : m.value.url || e.push(`${c[p]}未返回地址`);
+    else {
+      const g = m.reason instanceof Error ? m.reason.message : String(m.reason);
+      e.push(`${c[p]}失败：${g.replace(/\s+/g, " ").slice(0, 120)}`);
     }
   });
-  const freshCandidates = candidates.filter((url) => !cachedCandidates.includes(url));
-  const found = await probeList(freshCandidates, "新解析地址不可用");
-  if (found) return found;
-  const failedCandidates = [];
-  for (const candidate of candidates) failedCandidates.push(candidate);
-  const extra = notes.filter(Boolean).slice(0, 4).join("；");
-  codeSyncResolveDiagnostic = `Gist ${gistId}；候选 ${candidates.length} 个均不可用${failedCandidates.length ? `：${failedCandidates.join("、")}` : "（Gist/API/跳转均未返回地址）"}${extra ? `。${extra}` : ""}`;
-  return "";
+  const l = t.filter((m) => !r.includes(m)), h = await s(l, "新解析地址不可用");
+  if (h) return h;
+  const w = [];
+  for (const m of t) w.push(m);
+  const d = e.filter(Boolean).slice(0, 4).join("；");
+  return Nt = `Gist ${i}；候选 ${t.length} 个均不可用${w.length ? `：${w.join("、")}` : "（Gist/API/跳转均未返回地址）"}${d ? `。${d}` : ""}`, "";
 }
-async function resolveCodeSyncPeerUrl() {
-  if (codeSyncResolveInFlight) return codeSyncResolveInFlight;
-  codeSyncResolveInFlight = resolveCodeSyncPeerUrlUncached().finally(() => {
-    codeSyncResolveInFlight = null;
-  });
-  return codeSyncResolveInFlight;
+async function lt() {
+  return gt || (gt = Ju().finally(() => {
+    gt = null;
+  }), gt);
 }
-async function runCodeSync() {
-  if (codeSyncState.running) {
-    return { success: false, message: "代码同步正在执行中，请稍候。" };
-  }
-  const cfg = codeSyncState.config;
-  if (cfg.role === "source") {
-    const relayUrl2 = await resolveCodeSyncPeerUrl();
-    if (!cfg.localPath) return { success: false, message: "请先配置源代码目录。" };
-    if (!relayUrl2) return { success: false, message: `未获取到 API 地址。${codeSyncResolveDiagnostic || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。` };
-    codeSyncState.running = true;
-    broadcastCodeSyncChanged();
+async function mn() {
+  if (P.running)
+    return { success: !1, message: "代码同步正在执行中，请稍候。" };
+  const t = P.config;
+  if (t.role === "source") {
+    const a = await lt();
+    if (!t.localPath) return { success: !1, message: "请先配置源代码目录。" };
+    if (!a) return { success: !1, message: `未获取到 API 地址。${Nt || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。` };
+    P.running = !0, fe();
     try {
-      const base = `${relayUrl2}/api/code-sync`;
-      const projectQuery = `projectId=${encodeURIComponent(cfg.projectId)}`;
-      const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
-      const manifestUrl = `${base}/manifest?${projectQuery}`;
-      const manifestRes = await fetch(manifestUrl, { signal: AbortSignal.timeout(3e4) });
-      const remoteManifest = await readCodeSyncJson(manifestRes, manifestUrl);
-      if (!manifestRes.ok) {
-        const detail = typeof remoteManifest.message === "string" ? `：${remoteManifest.message}` : "";
-        throw new Error(`API 服务器清单失败 HTTP ${manifestRes.status}${detail}`);
+      const c = `${a}/api/code-sync`, l = `projectId=${encodeURIComponent(t.projectId)}`, h = await fn(u.resolve(t.localPath)), w = `${c}/manifest?${l}`, d = await fetch(w, { signal: AbortSignal.timeout(3e4) }), m = await en(d, w);
+      if (!d.ok) {
+        const b = typeof m.message == "string" ? `：${m.message}` : "";
+        throw new Error(`API 服务器清单失败 HTTP ${d.status}${b}`);
       }
-      const remote = new Map((remoteManifest.files ?? []).map((item) => [item.path, item]));
-      let uploaded = 0;
-      const sessionId2 = newCodeSyncHistoryId();
-      const sessionDir2 = codeSyncHistorySessionDir(sessionId2);
-      const pendingHistory2 = [];
-      let historyCommitted2 = false;
-      const commitHistory2 = async () => {
-        if (historyCommitted2) return;
-        historyCommitted2 = true;
-        await commitCodeSyncHistory(sessionId2, pendingHistory2);
+      const p = new Map((m.files ?? []).map((b) => [b.path, b]));
+      let g = 0;
+      const f = bs(), y = ct(f), E = [];
+      let C = !1;
+      const x = async () => {
+        C || (C = !0, await Ss(f, E));
       };
       try {
-        for (const item of localFiles) {
-          const old = remote.get(item.path);
-          if (old && old.size === item.size && old.hash && old.hash === item.hash) continue;
-          if (old && old.size === item.size && !old.hash && Math.abs(old.mtimeMs - item.mtimeMs) < 1500) continue;
-          const previous = await capturePreviousForSourceUpload(item, remote, base, projectQuery, sessionDir2);
-          const body = await fs.readFile(item.fullPath);
-          await putCodeSyncRemoteFile(base, projectQuery, item.path, body, item.mtimeMs);
-          if (previous) pendingHistory2.push(previous);
-          await copyToCodeSyncLastKnown(item.path, item.fullPath);
-          uploaded += 1;
+        for (const b of h) {
+          const T = p.get(b.path);
+          if (T && T.size === b.size && T.hash && T.hash === b.hash || T && T.size === b.size && !T.hash && Math.abs(T.mtimeMs - b.mtimeMs) < 1500) continue;
+          const A = await $u(b, p, c, l, y), v = await _.readFile(b.fullPath);
+          await ui(c, l, b.path, v, b.mtimeMs), A && E.push(A), await Kn(b.path, b.fullPath), g += 1;
         }
-        await commitHistory2();
-      } catch (error) {
-        await commitHistory2();
-        throw error;
+        await x();
+      } catch (b) {
+        throw await x(), b;
       }
-      codeSyncState.lastRunAt = Date.now();
-      codeSyncState.lastSuccess = true;
-      codeSyncState.lastMessage = `已发布（${uploaded} 个文件）`;
-      return { success: true, message: codeSyncState.lastMessage };
-    } catch (e) {
-      codeSyncState.lastRunAt = Date.now();
-      codeSyncState.lastSuccess = false;
-      codeSyncState.lastMessage = `发布失败：${e instanceof Error ? e.message : String(e)}`;
-      return { success: false, message: codeSyncState.lastMessage };
+      return P.lastRunAt = Date.now(), P.lastSuccess = !0, P.lastMessage = `已发布（${g} 个文件）`, { success: !0, message: P.lastMessage };
+    } catch (c) {
+      return P.lastRunAt = Date.now(), P.lastSuccess = !1, P.lastMessage = `发布失败：${c instanceof Error ? c.message : String(c)}`, { success: !1, message: P.lastMessage };
     } finally {
-      codeSyncState.running = false;
-      broadcastCodeSyncChanged();
+      P.running = !1, fe();
     }
   }
-  const relayUrl = await resolveCodeSyncPeerUrl();
-  if (!cfg.localPath) return { success: false, message: "请先配置拷贝目录。" };
-  if (!relayUrl) return { success: false, message: `未获取到 API 地址。${codeSyncResolveDiagnostic || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。` };
-  codeSyncState.running = true;
-  broadcastCodeSyncChanged();
-  const sessionId = newCodeSyncHistoryId();
-  const sessionDir = codeSyncHistorySessionDir(sessionId);
-  const pendingHistory = [];
-  let historyCommitted = false;
-  const commitHistory = async () => {
-    if (historyCommitted) return;
-    historyCommitted = true;
-    await commitCodeSyncHistory(sessionId, pendingHistory);
+  const e = await lt();
+  if (!t.localPath) return { success: !1, message: "请先配置拷贝目录。" };
+  if (!e) return { success: !1, message: `未获取到 API 地址。${Nt || "请确认内网穿透已启动并已同步 Gist。"} 也可以在“同步 API 地址”中直接填写公网地址。` };
+  P.running = !0, fe();
+  const n = bs(), r = ct(n), s = [];
+  let o = !1;
+  const i = async () => {
+    o || (o = !0, await Ss(n, s));
   };
   try {
-    const base = `${relayUrl}/api/code-sync`;
-    const projectQuery = `projectId=${encodeURIComponent(cfg.projectId)}`;
-    const manifestUrl = `${base}/manifest?${projectQuery}`;
-    const manifestRes = await fetch(manifestUrl, { signal: AbortSignal.timeout(3e4) });
-    const manifest = await readCodeSyncJson(manifestRes, manifestUrl);
-    if (!manifestRes.ok) throw new Error(`同步清单失败 HTTP ${manifestRes.status}`);
-    const root = path.resolve(cfg.localPath);
-    let copied = 0;
-    for (const item of manifest.files ?? []) {
-      const rel = String(item.path || "").replace(/\\/g, "/");
-      if (!rel || rel.includes("..") || path.isAbsolute(rel)) continue;
-      const dest = path.resolve(root, ...rel.split("/"));
-      if (!dest.startsWith(`${root}${path.sep}`)) continue;
-      let same = false;
+    const a = `${e}/api/code-sync`, c = `projectId=${encodeURIComponent(t.projectId)}`, l = `${a}/manifest?${c}`, h = await fetch(l, { signal: AbortSignal.timeout(3e4) }), w = await en(h, l);
+    if (!h.ok) throw new Error(`同步清单失败 HTTP ${h.status}`);
+    const d = u.resolve(t.localPath);
+    let m = 0;
+    for (const p of w.files ?? []) {
+      const g = String(p.path || "").replace(/\\/g, "/");
+      if (!g || g.includes("..") || u.isAbsolute(g)) continue;
+      const f = u.resolve(d, ...g.split("/"));
+      if (!f.startsWith(`${d}${u.sep}`)) continue;
+      let y = !1;
       try {
-        const stat = await fs.stat(dest);
-        same = stat.size === item.size && Math.abs(stat.mtimeMs - item.mtimeMs) < 1500;
+        const x = await _.stat(f);
+        y = x.size === p.size && Math.abs(x.mtimeMs - p.mtimeMs) < 1500;
       } catch {
       }
-      if (same) continue;
-      const existed = await snapshotFileToHistorySession(sessionDir, rel, dest);
-      const fileRes = await fetch(`${base}/file?${projectQuery}&path=${encodeURIComponent(rel)}`, { signal: AbortSignal.timeout(12e4) });
-      if (!fileRes.ok) throw new Error(`下载 ${rel} 失败 HTTP ${fileRes.status}`);
-      await fs.mkdir(path.dirname(dest), { recursive: true });
-      await fs.writeFile(dest, Buffer.from(await fileRes.arrayBuffer()));
-      pendingHistory.push({ path: rel, action: existed ? "modify" : "create" });
-      await copyToCodeSyncLastKnown(rel, dest);
-      copied += 1;
+      if (y) continue;
+      const E = await li(r, g, f), C = await fetch(`${a}/file?${c}&path=${encodeURIComponent(g)}`, { signal: AbortSignal.timeout(12e4) });
+      if (!C.ok) throw new Error(`下载 ${g} 失败 HTTP ${C.status}`);
+      await _.mkdir(u.dirname(f), { recursive: !0 }), await _.writeFile(f, Buffer.from(await C.arrayBuffer())), s.push({ path: g, action: E ? "modify" : "create" }), await Kn(g, f), m += 1;
     }
-    await commitHistory();
-    codeSyncState.lastRunAt = Date.now();
-    codeSyncState.lastSuccess = true;
-    codeSyncState.lastMessage = `代码已下载（${copied} 个文件）`;
-    return { success: true, message: codeSyncState.lastMessage };
-  } catch (e) {
-    await commitHistory();
-    codeSyncState.lastRunAt = Date.now();
-    codeSyncState.lastSuccess = false;
-    codeSyncState.lastMessage = `同步失败：${e instanceof Error ? e.message : String(e)}`;
-    return {
-      success: false,
-      message: codeSyncState.lastMessage
+    return await i(), P.lastRunAt = Date.now(), P.lastSuccess = !0, P.lastMessage = `代码已下载（${m} 个文件）`, { success: !0, message: P.lastMessage };
+  } catch (a) {
+    return await i(), P.lastRunAt = Date.now(), P.lastSuccess = !1, P.lastMessage = `同步失败：${a instanceof Error ? a.message : String(a)}`, {
+      success: !1,
+      message: P.lastMessage
     };
   } finally {
-    codeSyncState.running = false;
-    broadcastCodeSyncChanged();
+    P.running = !1, fe();
   }
 }
-async function refreshCodeSyncPendingCount() {
-  const cfg = codeSyncState.config;
-  codeSyncState.pendingFiles = null;
-  codeSyncState.pendingMessage = null;
-  broadcastCodeSyncChanged();
+async function mi() {
+  const t = P.config;
+  P.pendingFiles = null, P.pendingMessage = null, fe();
   try {
-    const relayUrl = await resolveCodeSyncPeerUrl();
-    if (!cfg.localPath || !relayUrl) throw new Error("同步配置未就绪");
-    const base = `${relayUrl}/api/code-sync`;
-    const projectQuery = `projectId=${encodeURIComponent(cfg.projectId)}`;
-    const manifestUrl = `${base}/manifest?${projectQuery}`;
-    const manifestRes = await fetch(manifestUrl, { signal: AbortSignal.timeout(3e4) });
-    const manifest = await readCodeSyncJson(manifestRes, manifestUrl);
-    if (!manifestRes.ok) throw new Error(`同步清单失败 HTTP ${manifestRes.status}`);
-    const remote = new Map((manifest.files ?? []).map((item) => [item.path, item]));
-    let pending = 0;
-    if (cfg.role === "source") {
-      const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
-      for (const item of localFiles) {
-        const old = remote.get(item.path);
-        if (!old || old.size !== item.size || (old.hash ? old.hash !== item.hash : Math.abs(old.mtimeMs - item.mtimeMs) >= 1500)) pending += 1;
+    const e = await lt();
+    if (!t.localPath || !e) throw new Error("同步配置未就绪");
+    const n = `${e}/api/code-sync`, r = `projectId=${encodeURIComponent(t.projectId)}`, s = `${n}/manifest?${r}`, o = await fetch(s, { signal: AbortSignal.timeout(3e4) }), i = await en(o, s);
+    if (!o.ok) throw new Error(`同步清单失败 HTTP ${o.status}`);
+    const a = new Map((i.files ?? []).map((l) => [l.path, l]));
+    let c = 0;
+    if (t.role === "source") {
+      const l = await fn(u.resolve(t.localPath));
+      for (const h of l) {
+        const w = a.get(h.path);
+        (!w || w.size !== h.size || (w.hash ? w.hash !== h.hash : Math.abs(w.mtimeMs - h.mtimeMs) >= 1500)) && (c += 1);
       }
     } else {
-      const root = path.resolve(cfg.localPath);
-      for (const item of manifest.files ?? []) {
-        const rel = String(item.path || "").replace(/\\/g, "/");
-        if (!rel || rel.includes("..") || path.isAbsolute(rel)) continue;
-        const dest = path.resolve(root, ...rel.split("/"));
-        if (!dest.startsWith(`${root}${path.sep}`)) continue;
-        try {
-          const stat = await fs.stat(dest);
-          if (stat.size !== item.size) pending += 1;
-          else if (item.hash) {
-            if (await sha256CodeSyncFile(dest) !== item.hash) pending += 1;
-          } else if (Math.abs(stat.mtimeMs - item.mtimeMs) >= 1500) pending += 1;
-        } catch {
-          pending += 1;
-        }
+      const l = u.resolve(t.localPath);
+      for (const h of i.files ?? []) {
+        const w = String(h.path || "").replace(/\\/g, "/");
+        if (!w || w.includes("..") || u.isAbsolute(w)) continue;
+        const d = u.resolve(l, ...w.split("/"));
+        if (d.startsWith(`${l}${u.sep}`))
+          try {
+            const m = await _.stat(d);
+            m.size !== h.size ? c += 1 : h.hash ? await tn(d) !== h.hash && (c += 1) : Math.abs(m.mtimeMs - h.mtimeMs) >= 1500 && (c += 1);
+          } catch {
+            c += 1;
+          }
       }
     }
-    codeSyncState.pendingFiles = pending;
-  } catch (error) {
-    codeSyncState.pendingFiles = null;
-    codeSyncState.pendingMessage = error instanceof Error ? error.message : String(error);
-  }
-  broadcastCodeSyncChanged();
-  return codeSyncState.pendingFiles;
-}
-async function inspectCodeSyncFiles() {
-  const cfg = codeSyncState.config;
-  const relayUrl = await resolveCodeSyncPeerUrl();
-  if (!cfg.localPath || !relayUrl) throw new Error("同步配置未就绪");
-  const base = `${relayUrl}/api/code-sync`;
-  const projectQuery = `projectId=${encodeURIComponent(cfg.projectId)}`;
-  const manifestUrl = `${base}/manifest?${projectQuery}`;
-  const manifestRes = await fetch(manifestUrl, { signal: AbortSignal.timeout(3e4) });
-  const manifest = await readCodeSyncJson(manifestRes, manifestUrl);
-  if (!manifestRes.ok) throw new Error(`客户端清单失败 HTTP ${manifestRes.status}`);
-  const remoteFiles = manifest.files ?? [];
-  const remote = new Map(remoteFiles.map((item) => [item.path, item]));
-  const localFiles = await listLocalCodeSyncFiles(path.resolve(cfg.localPath));
-  const local = new Map(localFiles.map((item) => [item.path, item]));
-  const toUpload = localFiles.filter((item) => {
-    const old = remote.get(item.path);
-    return !old || old.size !== item.size || (old.hash ? old.hash !== item.hash : Math.abs(old.mtimeMs - item.mtimeMs) >= 1500);
-  });
-  const remoteOnly = remoteFiles.filter((item) => !local.has(item.path));
-  return {
-    success: true,
-    role: cfg.role,
-    localRoot: path.resolve(cfg.localPath),
-    remoteRoot: "客户端同步服务配置的 root",
-    localCount: localFiles.length,
-    remoteCount: remoteFiles.length,
-    toUploadCount: toUpload.length,
-    remoteOnlyCount: remoteOnly.length,
-    toUpload: toUpload.map((item) => ({ path: item.path, size: item.size, mtimeMs: item.mtimeMs })),
-    remoteOnly: remoteOnly.map((item) => ({ path: item.path, size: item.size, mtimeMs: item.mtimeMs })),
-    remoteFiles: remoteFiles.map((item) => ({ path: item.path, size: item.size, mtimeMs: item.mtimeMs }))
-  };
-}
-function startCodeSyncLocalTriggerServer() {
-  if (codeSyncLocalTriggerServer) return;
-  if (!Number.isInteger(CODE_SYNC_LOCAL_TRIGGER_PORT) || CODE_SYNC_LOCAL_TRIGGER_PORT < 1 || CODE_SYNC_LOCAL_TRIGGER_PORT > 65535) {
-    console.warn(`[code-sync] 本机触发接口端口无效：${CODE_SYNC_LOCAL_TRIGGER_PORT}`);
-    return;
-  }
-  codeSyncLocalTriggerServer = createServer((req, res) => {
-    const requestUrl = new URL(req.url || "/", "http://127.0.0.1");
-    res.setHeader("Content-Type", "application/json; charset=utf-8");
-    res.setHeader("Cache-Control", "no-store");
-    if (req.method === "GET" && requestUrl.pathname === "/api/code-sync/pending") {
-      void refreshCodeSyncPendingCount().then((pendingFiles) => {
-        res.writeHead(pendingFiles === null ? 503 : 200);
-        res.end(JSON.stringify({ success: pendingFiles !== null, pendingFiles }));
-      });
-      return;
-    }
-    if (req.method === "GET" && requestUrl.pathname === "/api/code-sync/inspect") {
-      void inspectCodeSyncFiles().then((result) => {
-        res.writeHead(200);
-        res.end(JSON.stringify(result));
-      }).catch((error) => {
-        res.writeHead(502);
-        res.end(JSON.stringify({ success: false, message: error instanceof Error ? error.message : String(error) }));
-      });
-      return;
-    }
-    if (req.method !== "POST" || requestUrl.pathname !== "/api/code-sync/trigger") {
-      res.writeHead(req.method === "POST" ? 404 : 405);
-      res.end(JSON.stringify({ success: false, message: "仅支持 POST /api/code-sync/trigger" }));
-      return;
-    }
-    void runCodeSync().then((result) => {
-      res.writeHead(result.success ? 200 : 409);
-      res.end(JSON.stringify(result));
-    }).catch((error) => {
-      res.writeHead(500);
-      res.end(JSON.stringify({ success: false, message: error instanceof Error ? error.message : String(error) }));
-    });
-  });
-  codeSyncLocalTriggerServer.on("error", (error) => {
-    console.error("[code-sync] 本机触发接口启动失败", error);
-    codeSyncLocalTriggerServer = null;
-  });
-  codeSyncLocalTriggerServer.listen(CODE_SYNC_LOCAL_TRIGGER_PORT, "127.0.0.1", () => {
-    console.log(`[code-sync] 本机触发接口已启动：http://127.0.0.1:${CODE_SYNC_LOCAL_TRIGGER_PORT}/api/code-sync/trigger`);
-  });
-}
-function stopCodeSyncLocalTriggerServer() {
-  const server = codeSyncLocalTriggerServer;
-  codeSyncLocalTriggerServer = null;
-  server == null ? void 0 : server.close();
-}
-function startCodeSyncWatcher() {
-  stopCodeSyncWatcher();
-  if (!codeSyncState.config.enabled) return;
-  if (codeSyncState.config.role === "copy") {
-    void connectCodeSyncEvents();
-    return;
-  }
-  const watchedPath = codeSyncState.config.localPath;
-  if (!watchedPath) return;
-  try {
-    codeSyncState.watcher = watch(watchedPath, { recursive: true }, () => {
-      if (codeSyncState.debounce) clearTimeout(codeSyncState.debounce);
-      codeSyncState.debounce = setTimeout(() => {
-        codeSyncState.debounce = null;
-        void runCodeSync();
-      }, 800);
-    });
-    codeSyncState.watcher.on("error", (err) => {
-      codeSyncState.lastMessage = `自动监听失败：${err.message}`;
-      broadcastCodeSyncChanged();
-    });
+    P.pendingFiles = c;
   } catch (e) {
-    codeSyncState.lastMessage = `无法监听目录：${e instanceof Error ? e.message : String(e)}`;
-    broadcastCodeSyncChanged();
+    P.pendingFiles = null, P.pendingMessage = e instanceof Error ? e.message : String(e);
+  }
+  return fe(), P.pendingFiles;
+}
+async function Zu() {
+  const t = P.config, e = await lt();
+  if (!t.localPath || !e) throw new Error("同步配置未就绪");
+  const n = `${e}/api/code-sync`, r = `projectId=${encodeURIComponent(t.projectId)}`, s = `${n}/manifest?${r}`, o = await fetch(s, { signal: AbortSignal.timeout(3e4) }), i = await en(o, s);
+  if (!o.ok) throw new Error(`客户端清单失败 HTTP ${o.status}`);
+  const a = i.files ?? [], c = new Map(a.map((m) => [m.path, m])), l = await fn(u.resolve(t.localPath)), h = new Map(l.map((m) => [m.path, m])), w = l.filter((m) => {
+    const p = c.get(m.path);
+    return !p || p.size !== m.size || (p.hash ? p.hash !== m.hash : Math.abs(p.mtimeMs - m.mtimeMs) >= 1500);
+  }), d = a.filter((m) => !h.has(m.path));
+  return {
+    success: !0,
+    role: t.role,
+    localRoot: u.resolve(t.localPath),
+    remoteRoot: "客户端同步服务配置的 root",
+    localCount: l.length,
+    remoteCount: a.length,
+    toUploadCount: w.length,
+    remoteOnlyCount: d.length,
+    toUpload: w.map((m) => ({ path: m.path, size: m.size, mtimeMs: m.mtimeMs })),
+    remoteOnly: d.map((m) => ({ path: m.path, size: m.size, mtimeMs: m.mtimeMs })),
+    remoteFiles: a.map((m) => ({ path: m.path, size: m.size, mtimeMs: m.mtimeMs }))
+  };
+}
+function Qu() {
+  if (!Ue) {
+    if (!Number.isInteger(Ye) || Ye < 1 || Ye > 65535) {
+      console.warn(`[code-sync] 本机触发接口端口无效：${Ye}`);
+      return;
+    }
+    Ue = Ls((t, e) => {
+      const n = new URL(t.url || "/", "http://127.0.0.1");
+      if (e.setHeader("Content-Type", "application/json; charset=utf-8"), e.setHeader("Cache-Control", "no-store"), t.method === "GET" && n.pathname === "/api/code-sync/pending") {
+        mi().then((r) => {
+          e.writeHead(r === null ? 503 : 200), e.end(JSON.stringify({ success: r !== null, pendingFiles: r }));
+        });
+        return;
+      }
+      if (t.method === "GET" && n.pathname === "/api/code-sync/inspect") {
+        Zu().then((r) => {
+          e.writeHead(200), e.end(JSON.stringify(r));
+        }).catch((r) => {
+          e.writeHead(502), e.end(JSON.stringify({ success: !1, message: r instanceof Error ? r.message : String(r) }));
+        });
+        return;
+      }
+      if (t.method !== "POST" || n.pathname !== "/api/code-sync/trigger") {
+        e.writeHead(t.method === "POST" ? 404 : 405), e.end(JSON.stringify({ success: !1, message: "仅支持 POST /api/code-sync/trigger" }));
+        return;
+      }
+      mn().then((r) => {
+        e.writeHead(r.success ? 200 : 409), e.end(JSON.stringify(r));
+      }).catch((r) => {
+        e.writeHead(500), e.end(JSON.stringify({ success: !1, message: r instanceof Error ? r.message : String(r) }));
+      });
+    }), Ue.on("error", (t) => {
+      console.error("[code-sync] 本机触发接口启动失败", t), Ue = null;
+    }), Ue.listen(Ye, "127.0.0.1", () => {
+      console.log(`[code-sync] 本机触发接口已启动：http://127.0.0.1:${Ye}/api/code-sync/trigger`);
+    });
   }
 }
-function scheduleCodeSyncEventReconnect(resolveFailed) {
-  if (codeSyncState.reconnectTimer) clearTimeout(codeSyncState.reconnectTimer);
-  const delay = resolveFailed ? codeSyncEventBackoffMs : 3e3;
-  if (resolveFailed) codeSyncEventBackoffMs = Math.min(codeSyncEventBackoffMs * 2, 5 * 60 * 1e3);
-  else codeSyncEventBackoffMs = 3e3;
-  codeSyncState.reconnectTimer = setTimeout(() => void connectCodeSyncEvents(), delay);
+function ed() {
+  const t = Ue;
+  Ue = null, t == null || t.close();
 }
-async function connectCodeSyncEvents() {
-  const cfg = codeSyncState.config;
-  if (cfg.role !== "copy" || !cfg.enabled) return;
-  const relayUrl = await resolveCodeSyncPeerUrl();
-  if (!relayUrl) {
-    scheduleCodeSyncEventReconnect(true);
+function Nr() {
+  if (Ar(), !P.config.enabled) return;
+  if (P.config.role === "copy") {
+    hi();
     return;
   }
-  codeSyncEventBackoffMs = 3e3;
-  const abort = new AbortController();
-  codeSyncState.eventAbort = abort;
+  const t = P.config.localPath;
+  if (t)
+    try {
+      P.watcher = Is(t, { recursive: !0 }, () => {
+        P.debounce && clearTimeout(P.debounce), P.debounce = setTimeout(() => {
+          P.debounce = null, mn();
+        }, 800);
+      }), P.watcher.on("error", (e) => {
+        P.lastMessage = `自动监听失败：${e.message}`, fe();
+      });
+    } catch (e) {
+      P.lastMessage = `无法监听目录：${e instanceof Error ? e.message : String(e)}`, fe();
+    }
+}
+function Es(t) {
+  P.reconnectTimer && clearTimeout(P.reconnectTimer);
+  const e = t ? wt : 3e3;
+  t ? wt = Math.min(wt * 2, 5 * 60 * 1e3) : wt = 3e3, P.reconnectTimer = setTimeout(() => void hi(), e);
+}
+async function hi() {
+  const t = P.config;
+  if (t.role !== "copy" || !t.enabled) return;
+  const e = await lt();
+  if (!e) {
+    Es(!0);
+    return;
+  }
+  wt = 3e3;
+  const n = new AbortController();
+  P.eventAbort = n;
   try {
-    const res = await fetch(`${relayUrl}/api/code-sync/events?projectId=${encodeURIComponent(cfg.projectId)}`, {
+    const r = await fetch(`${e}/api/code-sync/events?projectId=${encodeURIComponent(t.projectId)}`, {
       headers: { Accept: "text/event-stream" },
-      signal: abort.signal
+      signal: n.signal
     });
-    if (!res.ok || !res.body) throw new Error(`事件连接 HTTP ${res.status}`);
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    while (true) {
-      const part = await reader.read();
-      if (part.done) break;
-      buffer += decoder.decode(part.value, { stream: true });
-      const events = buffer.split(/\r?\n\r?\n/);
-      buffer = events.pop() || "";
-      for (const event of events) if (event.includes("data:")) void runCodeSync();
+    if (!r.ok || !r.body) throw new Error(`事件连接 HTTP ${r.status}`);
+    const s = r.body.getReader(), o = new TextDecoder();
+    let i = "";
+    for (; ; ) {
+      const a = await s.read();
+      if (a.done) break;
+      i += o.decode(a.value, { stream: !0 });
+      const c = i.split(/\r?\n\r?\n/);
+      i = c.pop() || "";
+      for (const l of c) l.includes("data:") && mn();
     }
   } catch {
-    if (!abort.signal.aborted && codeSyncState.config.enabled) {
-      scheduleCodeSyncEventReconnect(false);
-    }
+    !n.signal.aborted && P.config.enabled && Es(!1);
   }
 }
-async function setCodeSyncConfig(patch) {
-  const obj = patch && typeof patch === "object" ? patch : {};
-  codeSyncState.config = normalizeCodeSyncConfig({ ...codeSyncState.config, ...obj });
-  await persistCodeSyncConfig();
-  await persistCodeSyncServerConfig();
-  startCodeSyncWatcher();
-  syncSourceMachineAutoPushListeners();
-  broadcastCodeSyncChanged();
-  return buildCodeSyncStatus();
+async function td(t) {
+  const e = t && typeof t == "object" ? t : {};
+  return P.config = ii({ ...P.config, ...e }), await Nu(), await ju(), Nr(), si(), fe(), Cr();
 }
-async function updateGitPushScheduleConfig(patch) {
-  const obj = patch && typeof patch === "object" ? patch : {};
-  const current = gitPushScheduleState.config;
-  const next = {
-    enabled: typeof obj.enabled === "boolean" ? obj.enabled : obj.enabled === void 0 ? current.enabled : Boolean(obj.enabled),
-    hour: obj.hour === void 0 ? current.hour : clampHour(obj.hour, current.hour),
-    minute: obj.minute === void 0 ? current.minute : clampMinute(obj.minute, current.minute)
+async function nd(t) {
+  const e = t && typeof t == "object" ? t : {}, n = L.config, r = {
+    enabled: typeof e.enabled == "boolean" ? e.enabled : e.enabled === void 0 ? n.enabled : !!e.enabled,
+    hour: e.hour === void 0 ? n.hour : Vo(e.hour, n.hour),
+    minute: e.minute === void 0 ? n.minute : Yo(e.minute, n.minute)
   };
-  gitPushScheduleState.config = next;
+  L.config = r;
   try {
-    await persistGitPushScheduleState();
+    await dn();
   } catch {
   }
-  armGitPushScheduleTimer();
-  const status = buildGitPushScheduleStatus();
-  broadcastGitPushScheduleChanged();
-  return status;
+  Jt();
+  const s = Sr();
+  return at(), s;
 }
-async function initGitPushSchedule() {
-  await loadGitPushSchedulePersistedState();
-  if (gitPushScheduleState.config.enabled) {
-    armGitPushScheduleTimer();
-  }
+async function rd() {
+  await fu(), L.config.enabled && Jt();
 }
-function dotnetRootHasSdk(dotnetRoot) {
-  return existsSync(path.join(dotnetRoot, "sdk"));
+function pi(t) {
+  return I(u.join(t, "sdk"));
 }
-async function resolveDotnetExecutable() {
-  const candidates = [];
-  const add = (value) => {
-    const raw = String(value ?? "").trim();
-    if (!raw) return;
-    const exe = /\.exe$/i.test(raw) || /(^|[\\/])dotnet$/i.test(raw) ? raw : path.join(raw, process.platform === "win32" ? "dotnet.exe" : "dotnet");
-    candidates.push(path.normalize(exe));
+async function gi() {
+  const t = [], e = (s) => {
+    const o = String(s ?? "").trim();
+    if (!o) return;
+    const i = /\.exe$/i.test(o) || /(^|[\\/])dotnet$/i.test(o) ? o : u.join(o, process.platform === "win32" ? "dotnet.exe" : "dotnet");
+    t.push(u.normalize(i));
   };
-  add(process.env.DOTNET_EXE_PATH);
-  add(process.env.DOTNET_ROOT);
-  add(process.env.DOTNET_ROOT_X64);
-  const home = process.env.USERPROFILE || process.env.HOME;
-  if (home) add(path.join(home, ".dotnet"));
-  if (process.env.ProgramFiles) add(path.join(process.env.ProgramFiles, "dotnet"));
-  add("C:\\Program Files\\dotnet");
+  e(process.env.DOTNET_EXE_PATH), e(process.env.DOTNET_ROOT), e(process.env.DOTNET_ROOT_X64);
+  const n = process.env.USERPROFILE || process.env.HOME;
+  n && e(u.join(n, ".dotnet")), process.env.ProgramFiles && e(u.join(process.env.ProgramFiles, "dotnet")), e("C:\\Program Files\\dotnet");
   try {
-    const { stdout } = await execFileAsync("where.exe", ["dotnet"]);
-    for (const line of String(stdout).split(/\r?\n/)) add(line);
+    const { stdout: s } = await $("where.exe", ["dotnet"]);
+    for (const o of String(s).split(/\r?\n/)) e(o);
   } catch {
   }
-  const unique = [...new Set(candidates)];
-  for (const exe of unique) {
-    if (existsSync(exe) && dotnetRootHasSdk(path.dirname(exe))) return exe;
-  }
-  for (const exe of unique) {
-    if (existsSync(exe)) return exe;
-  }
+  const r = [...new Set(t)];
+  for (const s of r)
+    if (I(s) && pi(u.dirname(s))) return s;
+  for (const s of r)
+    if (I(s)) return s;
   return "";
 }
-function envWithDotnet(dotnetExe) {
-  const root = path.dirname(dotnetExe);
-  const current = process.env.PATH || process.env.Path || "";
-  const first = (current.split(path.delimiter)[0] || "").trim();
-  const alreadyFirst = path.normalize(first).toLowerCase() === path.normalize(root).toLowerCase();
+function wi(t) {
+  const e = u.dirname(t), n = process.env.PATH || process.env.Path || "", r = (n.split(u.delimiter)[0] || "").trim(), s = u.normalize(r).toLowerCase() === u.normalize(e).toLowerCase();
   return {
     ...process.env,
-    DOTNET_ROOT: root,
-    PATH: alreadyFirst ? current : `${root}${path.delimiter}${current}`
+    DOTNET_ROOT: e,
+    PATH: s ? n : `${e}${u.delimiter}${n}`
   };
 }
-async function runDotnetBuild(csprojPath, successMessage) {
-  const dotnetExe = await resolveDotnetExecutable();
-  if (!dotnetExe) {
+async function Ps(t, e) {
+  const n = await gi();
+  if (!n)
     return {
-      success: false,
+      success: !1,
       message: "未找到 dotnet.exe。请安装 .NET SDK（https://aka.ms/dotnet-download），或设置 DOTNET_ROOT / DOTNET_EXE_PATH。"
     };
-  }
-  if (!dotnetRootHasSdk(path.dirname(dotnetExe))) {
+  if (!pi(u.dirname(n)))
     return {
-      success: false,
-      message: `找到的 dotnet 没有 SDK：${dotnetExe}
+      success: !1,
+      message: `找到的 dotnet 没有 SDK：${n}
 C:\\Program Files\\dotnet 经常只有运行时。请安装 SDK，或使用用户级安装（%USERPROFILE%\\.dotnet）。`
     };
-  }
   try {
-    const { stdout, stderr } = await execFileAsync(
-      dotnetExe,
-      ["build", csprojPath, "-c", "Debug"],
+    const { stdout: r, stderr: s } = await $(
+      n,
+      ["build", t, "-c", "Debug"],
       {
-        cwd: path.dirname(csprojPath),
-        maxBuffer: 30 * 1024 * 1024,
-        windowsHide: true,
-        env: envWithDotnet(dotnetExe)
+        cwd: u.dirname(t),
+        maxBuffer: 31457280,
+        windowsHide: !0,
+        env: wi(n)
       }
     );
     return {
-      success: true,
-      message: successMessage,
-      output: joinOutput(stdout, stderr) || void 0
+      success: !0,
+      message: e,
+      output: se(r, s) || void 0
     };
-  } catch (e) {
-    const err = e;
+  } catch (r) {
+    const s = r;
     return {
-      success: false,
-      message: err.message || "dotnet build 失败",
-      output: joinOutput(err.stdout, err.stderr) || void 0,
-      exitCode: typeof err.code === "number" ? err.code : void 0
+      success: !1,
+      message: s.message || "dotnet build 失败",
+      output: se(s.stdout, s.stderr) || void 0,
+      exitCode: typeof s.code == "number" ? s.code : void 0
     };
   }
 }
-async function resolveMsbuildExecutable() {
-  const candidates = /* @__PURE__ */ new Set();
-  const addCandidate = (value) => {
-    const candidate = String(value ?? "").trim();
-    if (candidate) candidates.add(candidate);
+async function sd() {
+  const t = /* @__PURE__ */ new Set(), e = (o) => {
+    const i = String(o ?? "").trim();
+    i && t.add(i);
   };
-  addCandidate(process.env.MSBUILD_EXE_PATH);
-  addCandidate(process.env.MSBUILD_PATH);
-  addCandidate(
-    process.env.VSINSTALLDIR ? path.join(process.env.VSINSTALLDIR, "MSBuild", "Current", "Bin", "MSBuild.exe") : ""
-  );
-  addCandidate("F:\\vsstudio\\MSBuild\\Current\\Bin\\MSBuild.exe");
-  const programFiles = process.env.ProgramFiles;
-  const programFilesX86 = process.env["ProgramFiles(x86)"];
-  for (const root of [programFiles, programFilesX86]) {
-    if (!root) continue;
-    for (const edition of ["2022\\Community", "2022\\Professional", "2022\\Enterprise", "2022\\BuildTools"]) {
-      addCandidate(path.join(root, "Microsoft Visual Studio", edition, "MSBuild", "Current", "Bin", "MSBuild.exe"));
-    }
-  }
-  const vsWhereCandidates = [
-    process.env["ProgramFiles(x86)"] ? path.join(process.env["ProgramFiles(x86)"], "Microsoft Visual Studio", "Installer", "vswhere.exe") : "",
-    process.env.ProgramFiles ? path.join(process.env.ProgramFiles, "Microsoft Visual Studio", "Installer", "vswhere.exe") : ""
+  e(process.env.MSBUILD_EXE_PATH), e(process.env.MSBUILD_PATH), e(
+    process.env.VSINSTALLDIR ? u.join(process.env.VSINSTALLDIR, "MSBuild", "Current", "Bin", "MSBuild.exe") : ""
+  ), e("F:\\vsstudio\\MSBuild\\Current\\Bin\\MSBuild.exe");
+  const n = process.env.ProgramFiles, r = process.env["ProgramFiles(x86)"];
+  for (const o of [n, r])
+    if (o)
+      for (const i of ["2022\\Community", "2022\\Professional", "2022\\Enterprise", "2022\\BuildTools"])
+        e(u.join(o, "Microsoft Visual Studio", i, "MSBuild", "Current", "Bin", "MSBuild.exe"));
+  const s = [
+    process.env["ProgramFiles(x86)"] ? u.join(process.env["ProgramFiles(x86)"], "Microsoft Visual Studio", "Installer", "vswhere.exe") : "",
+    process.env.ProgramFiles ? u.join(process.env.ProgramFiles, "Microsoft Visual Studio", "Installer", "vswhere.exe") : ""
   ];
-  for (const vsWhere of vsWhereCandidates) {
-    if (!existsSync(vsWhere)) continue;
-    try {
-      const { stdout } = await execFileAsync(vsWhere, [
-        "-latest",
-        "-products",
-        "*",
-        "-requires",
-        "Microsoft.Component.MSBuild",
-        "-find",
-        "MSBuild\\**\\Bin\\MSBuild.exe"
-      ]);
-      for (const line of String(stdout).split(/\r?\n/)) addCandidate(line);
-    } catch {
-    }
-  }
+  for (const o of s)
+    if (I(o))
+      try {
+        const { stdout: i } = await $(o, [
+          "-latest",
+          "-products",
+          "*",
+          "-requires",
+          "Microsoft.Component.MSBuild",
+          "-find",
+          "MSBuild\\**\\Bin\\MSBuild.exe"
+        ]);
+        for (const a of String(i).split(/\r?\n/)) e(a);
+      } catch {
+      }
   try {
-    const { stdout } = await execFileAsync("where.exe", ["msbuild.exe"]);
-    for (const line of String(stdout).split(/\r?\n/)) addCandidate(line);
+    const { stdout: o } = await $("where.exe", ["msbuild.exe"]);
+    for (const i of String(o).split(/\r?\n/)) e(i);
   } catch {
   }
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
+  for (const o of t)
+    if (I(o)) return o;
   return "";
 }
-async function runMsbuild(vcxprojPath, configuration, platform, successMessage) {
-  const msbuildExe = await resolveMsbuildExecutable();
-  if (!msbuildExe) {
+async function od(t, e, n, r) {
+  const s = await sd();
+  if (!s)
     return {
-      success: false,
+      success: !1,
       message: "未找到 MSBuild.exe。请设置 MSBUILD_EXE_PATH，或安装 Visual Studio C++/MSBuild。"
     };
-  }
   try {
-    const args = [vcxprojPath, `-p:Configuration=${configuration}`, `-p:Platform=${platform}`];
-    const { stdout, stderr } = await execFileAsync(msbuildExe, args, {
-      cwd: path.dirname(vcxprojPath),
+    const o = [t, `-p:Configuration=${e}`, `-p:Platform=${n}`], { stdout: i, stderr: a } = await $(s, o, {
+      cwd: u.dirname(t),
       maxBuffer: 30 * 1024 * 1024,
-      windowsHide: true
-    });
-    const outputPath = path.join(path.dirname(vcxprojPath), "x64", configuration, "mycaxa.crx");
-    const output = joinOutput(stdout, stderr);
-    if (!existsSync(outputPath)) {
-      return {
-        success: false,
-        message: `MSBuild 返回成功，但未找到 CAXA 输出：${outputPath}`,
-        output: output || void 0
-      };
-    }
-    return {
-      success: true,
-      message: `${successMessage}：${outputPath}`,
-      output: output || void 0
+      windowsHide: !0
+    }), c = u.join(u.dirname(t), "x64", e, "mycaxa.crx"), l = se(i, a);
+    return I(c) ? {
+      success: !0,
+      message: `${r}：${c}`,
+      output: l || void 0
+    } : {
+      success: !1,
+      message: `MSBuild 返回成功，但未找到 CAXA 输出：${c}`,
+      output: l || void 0
     };
-  } catch (e) {
-    const err = e;
+  } catch (o) {
+    const i = o;
     return {
-      success: false,
-      message: err.message || "msbuild 编译失败",
-      output: joinOutput(err.stdout, err.stderr) || void 0,
-      exitCode: typeof err.code === "number" ? err.code : void 0
+      success: !1,
+      message: i.message || "msbuild 编译失败",
+      output: se(i.stdout, i.stderr) || void 0,
+      exitCode: typeof i.code == "number" ? i.code : void 0
     };
   }
 }
-async function runLcaJupyterNotebook(repoRoot) {
-  const lcaDir = path.join(repoRoot, "otherpeople_code", "langchain-academy-main");
-  const python = path.join(lcaDir, "lc-academy-env", "Scripts", "python.exe");
-  if (!existsSync(python)) {
-    return {
-      success: false,
-      message: `虚拟环境 Python 不存在:${python}
-请在 ${lcaDir} 下创建 lc-academy-env 并安装 notebook(pip install notebook)。`
-    };
-  }
-  if (!existsSync(lcaDir)) {
-    return {
-      success: false,
-      message: `LangChain Academy 目录不存在:${lcaDir}`
-    };
-  }
-  const child = spawn(
+async function id(t) {
+  const e = u.join(t, "otherpeople_code", "langchain-academy-main"), n = u.join(e, "lc-academy-env", "Scripts", "python.exe");
+  return I(n) ? I(e) ? (ye(
     "cmd.exe",
-    ["/c", "start", "LCA Jupyter", "cmd", "/k", python, "-m", "notebook"],
+    ["/c", "start", "LCA Jupyter", "cmd", "/k", n, "-m", "notebook"],
     {
-      cwd: lcaDir,
-      detached: true,
+      cwd: e,
+      detached: !0,
       stdio: "ignore",
-      windowsHide: false
+      windowsHide: !1
     }
-  );
-  child.unref();
-  return {
-    success: true,
+  ).unref(), {
+    success: !0,
     message: "已在新的终端窗口启动 Jupyter Notebook。",
-    detached: true
+    detached: !0
+  }) : {
+    success: !1,
+    message: `LangChain Academy 目录不存在:${e}`
+  } : {
+    success: !1,
+    message: `虚拟环境 Python 不存在:${n}
+请在 ${e} 下创建 lc-academy-env 并安装 notebook(pip install notebook)。`
   };
 }
-async function runShellCommandById(commandId) {
-  if (process.platform !== "win32") {
+async function ad(t) {
+  if (process.platform !== "win32")
     return {
-      success: false,
+      success: !1,
       message: "Shell 快捷命令当前仅在 Windows 上可用。"
     };
-  }
-  const known = SHELL_COMMAND_ROWS.find((row) => row.id === commandId);
-  if (!known) {
+  if (!Ra.find((r) => r.id === t))
     return {
-      success: false,
-      message: `未知命令:${commandId}`
+      success: !1,
+      message: `未知命令:${t}`
     };
-  }
-  const repoRoot = resolveRepoRoot();
-  switch (commandId) {
+  const n = J();
+  switch (t) {
     case "sw-plugin-hot-reload":
-      return runPowerShellScript(
-        repoRoot,
+      return Ee(
+        n,
         ".vscode/scripts/reload-sw-plugin.ps1",
         [],
         "SW 插件编译并热重载已完成"
       );
     case "sw-plugin-hot-reload-skip-build":
-      return runPowerShellScript(
-        repoRoot,
+      return Ee(
+        n,
         ".vscode/scripts/reload-sw-plugin.ps1",
         ["-SkipBuild"],
         "SW 插件热重载(SkipBuild)已完成"
       );
     case "sw-plugin-bridge-reload":
-      return runPowerShellScript(
-        repoRoot,
+      return Ee(
+        n,
         ".vscode/scripts/sw-bridge-reload-plugin.ps1",
         [],
         "桥接触发 reload_plugin 已完成"
       );
     case "launch-solidworks":
-      return runPowerShellScript(
-        repoRoot,
+      return Ee(
+        n,
         ".vscode/scripts/launch-solidworks.ps1",
         [],
         "SolidWorks 已启动"
       );
     case "launch-autocad":
-      return runPowerShellScript(
-        repoRoot,
+      return Ee(
+        n,
         ".vscode/scripts/launch-autocad.ps1",
         [],
         "AutoCAD 已启动"
       );
     case "launch-caxa":
-      return runPowerShellScript(
-        repoRoot,
+      return Ee(
+        n,
         ".vscode/scripts/launch-caxa.ps1",
         [],
         "CAXA 已启动"
       );
     case "compile-sw-plugin":
-      return runDotnetBuild(
-        path.join(repoRoot, "csharp_sw", "sw_plugin", "sw_plugin.csproj"),
+      return Ps(
+        u.join(n, "csharp_sw", "sw_plugin", "sw_plugin.csproj"),
         "SW 插件编译完成"
       );
     case "compile-cad-plugin":
-      return runDotnetBuild(
-        path.join(repoRoot, "csharp_cad", "cad_plugin", "cad_plugin.csproj"),
+      return Ps(
+        u.join(n, "csharp_cad", "cad_plugin", "cad_plugin.csproj"),
         "CAD 插件编译完成"
       );
     case "compile-caxa-plugin":
-      return runMsbuild(
-        path.join(repoRoot, "my_caxa", "ObjectCRX_Samples", "mycaxa", "mycaxa.vcxproj"),
+      return od(
+        u.join(n, "my_caxa", "ObjectCRX_Samples", "mycaxa", "mycaxa.vcxproj"),
         "Debug-VS2026",
         "x64",
         "CAXA 插件编译完成"
       );
     case "register-cad-plugin":
-      return runPowerShellScript(
-        repoRoot,
+      return Ee(
+        n,
         ".vscode/scripts/register-cad-plugin.ps1",
         [],
         "CAD 插件注册完成"
       );
     case "register-sw-plugin":
-      return runPowerShellScript(
-        repoRoot,
+      return Ee(
+        n,
         ".vscode/scripts/register-sw-plugin.ps1",
         [],
         "SW 插件已注册并加载仓库最新版"
       );
     case "register-caxa-plugin":
-      return runPowerShellScript(
-        repoRoot,
+      return Ee(
+        n,
         ".vscode/scripts/register-caxa-plugin.ps1",
         [],
         "CAXA 插件注册完成"
       );
     case "git-commit-push":
-      return runGitCommitAndPush(repoRoot);
+      return br(n);
     case "lca-jupyter-notebook":
-      return runLcaJupyterNotebook(repoRoot);
+      return id(n);
     case "slot-viz-render": {
-      const vizResult = await runPythonScript(
-        repoRoot,
+      const r = await au(
+        n,
         "render_slot_viz.py",
         "my_python/.venv/Scripts/python.exe",
         [],
         "方管插槽可视化已生成 → slot_visualization.png"
       );
-      if (vizResult.success) {
-        const htmlPath = path.join(repoRoot, "slot_visualization.html");
-        await shell.openPath(htmlPath);
+      if (r.success) {
+        const s = u.join(n, "slot_visualization.html");
+        await te.openPath(s);
       }
-      return vizResult;
+      return r;
     }
     default:
       return {
-        success: false,
-        message: `命令尚未实现:${commandId}`
+        success: !1,
+        message: `命令尚未实现:${t}`
       };
   }
 }
-ipcMain.handle("shell:runCommand", async (_e, body) => {
-  const commandId = typeof body === "object" && body !== null && "commandId" in body && typeof body.commandId === "string" ? body.commandId.trim() : "";
-  if (!commandId) {
-    return { success: false, message: "缺少 commandId" };
-  }
-  return runShellCommandById(commandId);
+S.handle("shell:runCommand", async (t, e) => {
+  const n = typeof e == "object" && e !== null && "commandId" in e && typeof e.commandId == "string" ? e.commandId.trim() : "";
+  return n ? ad(n) : { success: !1, message: "缺少 commandId" };
 });
-async function copyFilesToClipboardWin(filePaths) {
-  const safePaths = filePaths.map((p) => resolveSafePath(String(p).trim())).filter((p) => p.length > 0 && existsSync(p));
-  if (safePaths.length === 0) {
+async function yi(t) {
+  const e = t.map((s) => D(String(s).trim())).filter((s) => s.length > 0 && I(s));
+  if (e.length === 0)
     throw new Error("文件不存在或路径无效");
-  }
-  const addLines = safePaths.map((p) => {
-    const esc = p.replace(/'/g, "''");
-    return `$coll.Add('${esc}')`;
-  }).join("\n");
-  const ps = [
+  const r = [
     "Add-Type -AssemblyName System.Windows.Forms",
     "$coll = New-Object System.Collections.Specialized.StringCollection",
-    addLines,
+    e.map((s) => `$coll.Add('${s.replace(/'/g, "''")}')`).join(`
+`),
     "[System.Windows.Forms.Clipboard]::SetFileDropList($coll)"
-  ].join("\n");
-  await execFileAsync(
+  ].join(`
+`);
+  await $(
     "powershell.exe",
-    ["-NoProfile", "-STA", "-Command", ps],
-    { windowsHide: true }
+    ["-NoProfile", "-STA", "-Command", r],
+    { windowsHide: !0 }
   );
 }
-ipcMain.handle("shell:copyFilesToClipboard", async (_e, filePaths) => {
-  const list = Array.isArray(filePaths) ? filePaths.map((p) => String(p ?? "").trim()).filter(Boolean) : [];
-  if (list.length === 0) {
-    return { ok: false, error: "未指定文件" };
-  }
+S.handle("shell:copyFilesToClipboard", async (t, e) => {
+  const n = Array.isArray(e) ? e.map((r) => String(r ?? "").trim()).filter(Boolean) : [];
+  if (n.length === 0)
+    return { ok: !1, error: "未指定文件" };
   try {
-    if (process.platform === "win32") {
-      await copyFilesToClipboardWin(list);
-      return { ok: true };
-    }
-    return { ok: false, error: "当前平台不支持复制文件到剪贴板" };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: msg };
+    return process.platform === "win32" ? (await yi(n), { ok: !0 }) : { ok: !1, error: "当前平台不支持复制文件到剪贴板" };
+  } catch (r) {
+    return { ok: !1, error: r instanceof Error ? r.message : String(r) };
   }
 });
-async function findLatestDistributionZip(repoRoot) {
-  const distDir = path.join(repoRoot, "distribution");
-  if (!existsSync(distDir)) {
-    return void 0;
-  }
-  const entries = await fs.readdir(distDir, { withFileTypes: true });
-  let latest = null;
-  for (const entry of entries) {
-    if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== ".zip") {
+async function cd(t) {
+  const e = u.join(t, "distribution");
+  if (!I(e))
+    return;
+  const n = await _.readdir(e, { withFileTypes: !0 });
+  let r = null;
+  for (const s of n) {
+    if (!s.isFile() || u.extname(s.name).toLowerCase() !== ".zip")
       continue;
-    }
-    const stat = await fs.stat(path.join(distDir, entry.name));
-    if (!latest || stat.mtimeMs > latest.mtimeMs) {
-      latest = { name: entry.name, mtimeMs: stat.mtimeMs };
-    }
+    const o = await _.stat(u.join(e, s.name));
+    (!r || o.mtimeMs > r.mtimeMs) && (r = { name: s.name, mtimeMs: o.mtimeMs });
   }
-  return latest ? path.join(distDir, latest.name) : void 0;
+  return r ? u.join(e, r.name) : void 0;
 }
-function resolveBuildDistributionRoot() {
-  const candidates = [resolveRepoRoot(), path.resolve(resolveRepoRoot(), ".."), process.cwd()];
-  const seen = /* @__PURE__ */ new Set();
-  for (const root of candidates) {
-    const normalized = path.resolve(root);
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    if (existsSync(path.join(normalized, "build_distribution.ps1"))) {
-      return normalized;
-    }
+function ld() {
+  const t = [J(), u.resolve(J(), ".."), process.cwd()], e = /* @__PURE__ */ new Set();
+  for (const n of t) {
+    const r = u.resolve(n);
+    if (!e.has(r) && (e.add(r), I(u.join(r, "build_distribution.ps1"))))
+      return r;
   }
-  return void 0;
 }
-async function buildDistributionAndCopy() {
-  if (process.platform !== "win32") {
-    return { success: false, message: "仅 Windows 支持分发包构建" };
-  }
-  const repoRoot = resolveBuildDistributionRoot();
-  if (!repoRoot) {
-    return { success: false, message: "未找到 build_distribution.ps1" };
-  }
-  const scriptPath = path.join(repoRoot, "build_distribution.ps1");
+async function ud() {
+  if (process.platform !== "win32")
+    return { success: !1, message: "仅 Windows 支持分发包构建" };
+  const t = ld();
+  if (!t)
+    return { success: !1, message: "未找到 build_distribution.ps1" };
+  const e = u.join(t, "build_distribution.ps1");
   try {
-    await execFileAsync(
+    await $(
       "powershell.exe",
-      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-NoWait"],
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", e, "-NoWait"],
       {
-        cwd: repoRoot,
+        cwd: t,
         maxBuffer: 80 * 1024 * 1024,
-        windowsHide: true
+        windowsHide: !0
       }
     );
-  } catch (e) {
-    const err = e;
+  } catch (r) {
+    const s = r;
     return {
-      success: false,
-      message: err.message || "构建分发包失败",
-      ...joinOutput(err.stdout, err.stderr) ? { zipPath: joinOutput(err.stdout, err.stderr) } : {}
+      success: !1,
+      message: s.message || "构建分发包失败",
+      ...se(s.stdout, s.stderr) ? { zipPath: se(s.stdout, s.stderr) } : {}
     };
   }
-  const zipPath = await findLatestDistributionZip(repoRoot);
-  if (!zipPath) {
-    return { success: false, message: "未找到生成的 ZIP 文件" };
-  }
+  const n = await cd(t);
+  if (!n)
+    return { success: !1, message: "未找到生成的 ZIP 文件" };
   try {
-    await copyFilesToClipboardWin([zipPath]);
-    return { success: true, message: "分发包已构建并复制到剪贴板", zipPath };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return { success: false, message: `构建完成但复制到剪贴板失败：${msg}`, zipPath };
+    return await yi([n]), { success: !0, message: "分发包已构建并复制到剪贴板", zipPath: n };
+  } catch (r) {
+    return { success: !1, message: `构建完成但复制到剪贴板失败：${r instanceof Error ? r.message : String(r)}`, zipPath: n };
   }
 }
-ipcMain.handle("distribution:build-and-copy", async () => buildDistributionAndCopy());
-ipcMain.handle("app-cache:read", async (_e, key) => {
-  const filePath = appCacheFilePath(String(key));
+S.handle("distribution:build-and-copy", async () => ud());
+S.handle("app-cache:read", async (t, e) => {
+  const n = Ce(String(e));
   try {
-    return await fs.readFile(filePath, "utf8");
-  } catch (e) {
-    if (e.code === "ENOENT") {
+    return await _.readFile(n, "utf8");
+  } catch (r) {
+    if (r.code === "ENOENT")
       return null;
-    }
-    throw e;
+    throw r;
   }
 });
-ipcMain.handle("app-cache:write", async (_e, key, content) => {
-  const filePath = appCacheFilePath(String(key));
-  await withFileLock(filePath, () => writeFileAtomic(filePath, String(content)));
+S.handle("app-cache:write", async (t, e, n) => {
+  const r = Ce(String(e));
+  await ar(r, () => cr(r, String(n)));
 });
-ipcMain.handle("app-cache:remove", async (_e, key) => {
-  const filePath = appCacheFilePath(String(key));
+S.handle("app-cache:remove", async (t, e) => {
+  const n = Ce(String(e));
   try {
-    await fs.unlink(filePath);
-  } catch (e) {
-    if (e.code !== "ENOENT") {
-      throw e;
-    }
+    await _.unlink(n);
+  } catch (r) {
+    if (r.code !== "ENOENT")
+      throw r;
   }
 });
-async function openCadGeometryPatternsDb() {
-  const SQL = await loadSqlJs();
-  let db;
+async function kr() {
+  const t = await ue();
+  let e;
   try {
-    db = new SQL.Database(await fs.readFile(CAD_GEOMETRY_PATTERNS_DEFAULT_DB));
-  } catch (e) {
-    if (e.code !== "ENOENT") throw e;
-    db = new SQL.Database();
+    e = new t.Database(await _.readFile(Mn));
+  } catch (n) {
+    if (n.code !== "ENOENT") throw n;
+    e = new t.Database();
   }
-  db.run(`CREATE TABLE IF NOT EXISTS cad_geometry_patterns (
+  return e.run(`CREATE TABLE IF NOT EXISTS cad_geometry_patterns (
     signature TEXT PRIMARY KEY NOT NULL,
     payload TEXT NOT NULL,
     updated_at INTEGER NOT NULL
-  )`);
-  return db;
+  )`), e;
 }
-function localDateKey(now = /* @__PURE__ */ new Date()) {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+function dd(t = /* @__PURE__ */ new Date()) {
+  const e = t.getFullYear(), n = String(t.getMonth() + 1).padStart(2, "0"), r = String(t.getDate()).padStart(2, "0");
+  return `${e}-${n}-${r}`;
 }
-async function openDailyYesterdayReviewIfNeeded() {
-  const enabledPath = appCacheFilePath(YESTERDAY_REVIEW_DAILY_POPUP_ENABLED_KEY);
-  let enabled = "";
+async function fd() {
+  const t = Ce(Sl);
+  let e = "";
   try {
-    enabled = (await fs.readFile(enabledPath, "utf8")).trim();
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    e = (await _.readFile(t, "utf8")).trim();
+  } catch (o) {
+    if (o.code !== "ENOENT") throw o;
   }
-  if (enabled !== "1") return;
-  const today = localDateKey();
-  const cachePath = appCacheFilePath(YESTERDAY_REVIEW_DAILY_POPUP_KEY);
-  let last = "";
+  if (e !== "1") return;
+  const n = dd(), r = Ce(bl);
+  let s = "";
   try {
-    last = (await fs.readFile(cachePath, "utf8")).trim();
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    s = (await _.readFile(r, "utf8")).trim();
+  } catch (o) {
+    if (o.code !== "ENOENT") throw o;
   }
-  if (last === today) return;
-  await ensureParentDir(cachePath);
-  await fs.writeFile(cachePath, today, "utf8");
-  openDetachedPopup("yesterdayReview", { autoReview: "1" });
+  s !== n && (await H(r), await _.writeFile(r, n, "utf8"), cn("yesterdayReview", { autoReview: "1" }));
 }
-async function persistCadGeometryPatternsDb(db) {
-  await ensureParentDir(CAD_GEOMETRY_PATTERNS_DEFAULT_DB);
-  const exported = db.export();
-  await fs.writeFile(CAD_GEOMETRY_PATTERNS_DEFAULT_DB, Buffer.from(exported));
+async function bi(t) {
+  await H(Mn);
+  const e = t.export();
+  await _.writeFile(Mn, Buffer.from(e));
 }
-ipcMain.handle("cad-patterns:list", async () => {
-  var _a2;
-  const db = await openCadGeometryPatternsDb();
+S.handle("cad-patterns:list", async () => {
+  var e;
+  const t = await kr();
   try {
-    const result = db.exec("SELECT payload FROM cad_geometry_patterns ORDER BY updated_at DESC");
     return {
-      success: true,
-      patterns: (((_a2 = result[0]) == null ? void 0 : _a2.values) ?? []).map((row) => String(row[0] ?? ""))
+      success: !0,
+      patterns: (((e = t.exec("SELECT payload FROM cad_geometry_patterns ORDER BY updated_at DESC")[0]) == null ? void 0 : e.values) ?? []).map((r) => String(r[0] ?? ""))
     };
   } finally {
-    db.close();
+    t.close();
   }
 });
-ipcMain.handle("cad-patterns:save", async (_e, payload) => {
+S.handle("cad-patterns:save", async (t, e) => {
   try {
-    const parsed = JSON.parse(String(payload));
-    const signature = typeof (parsed == null ? void 0 : parsed.signature) === "string" ? parsed.signature.trim() : "";
-    const updatedAt = Number(parsed == null ? void 0 : parsed.updatedAt);
-    if (!signature || !Number.isFinite(updatedAt)) return { success: false, message: "图案数据无效" };
-    const db = await openCadGeometryPatternsDb();
+    const n = JSON.parse(String(e)), r = typeof (n == null ? void 0 : n.signature) == "string" ? n.signature.trim() : "", s = Number(n == null ? void 0 : n.updatedAt);
+    if (!r || !Number.isFinite(s)) return { success: !1, message: "图案数据无效" };
+    const o = await kr();
     try {
-      db.run("INSERT INTO cad_geometry_patterns(signature, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(signature) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at", [signature, String(payload), updatedAt]);
-      await persistCadGeometryPatternsDb(db);
-      return { success: true };
+      return o.run("INSERT INTO cad_geometry_patterns(signature, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(signature) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at", [r, String(e), s]), await bi(o), { success: !0 };
     } finally {
-      db.close();
+      o.close();
     }
-  } catch (e) {
-    return { success: false, message: e instanceof Error ? e.message : String(e) };
+  } catch (n) {
+    return { success: !1, message: n instanceof Error ? n.message : String(n) };
   }
 });
-ipcMain.handle("cad-patterns:remove", async (_e, signature) => {
-  const db = await openCadGeometryPatternsDb();
+S.handle("cad-patterns:remove", async (t, e) => {
+  const n = await kr();
   try {
-    db.run("DELETE FROM cad_geometry_patterns WHERE signature = ?", [String(signature)]);
-    await persistCadGeometryPatternsDb(db);
-    return { success: true };
+    return n.run("DELETE FROM cad_geometry_patterns WHERE signature = ?", [String(e)]), await bi(n), { success: !0 };
   } finally {
-    db.close();
+    n.close();
   }
 });
-ipcMain.handle(
+S.handle(
   "part-drawing-dimensions:query",
-  async (_e, payload) => {
-    const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
-    const search = String((payload == null ? void 0 : payload.search) ?? "").trim();
-    const limit = Math.min(Math.max(Number((payload == null ? void 0 : payload.limit) ?? 500) || 500, 1), 5e3);
-    if (!existsSync(dbPath)) {
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.dbPath) ?? ut)), r = String((e == null ? void 0 : e.search) ?? "").trim(), s = Math.min(Math.max(Number((e == null ? void 0 : e.limit) ?? 500) || 500, 1), 5e3);
+    if (!I(n))
       return {
-        success: true,
+        success: !0,
         message: "数据库文件尚不存在(请先生成工程图)",
-        dbPath,
+        dbPath: n,
         rows: []
       };
-    }
     try {
-      const db = await openPartDrawingDimensionDb(dbPath);
+      const o = await $t(n);
       try {
-        const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
-        const hasThicknessCols = partDrawingDbColumnExists(db, "thickness_mm");
-        const hasMaterialDisplayCol = partDrawingDbColumnExists(db, "material_display");
-        const hasIsCutCol = partDrawingDbColumnExists(db, "is_cut");
-        const hasPartPathCol = partDrawingDbColumnExists(db, "part_path");
-        const hasPaintCols = partDrawingDbColumnExists(db, "paint_color");
-        const selectCols = buildPartDrawingRecentSelectCols(
-          hasAssemblyPath,
-          hasThicknessCols,
-          hasMaterialDisplayCol,
-          hasIsCutCol,
-          hasPartPathCol,
-          hasPaintCols
-        );
-        const mapRow = (values) => {
-          const byName = {};
-          const names = selectCols.split(",").map((s) => s.trim());
-          names.forEach((name, idx) => {
-            byName[name] = values[idx];
+        const i = M(o, "assembly_path"), a = M(o, "thickness_mm"), c = M(o, "material_display"), l = M(o, "is_cut"), h = M(o, "part_path"), w = M(o, "paint_color"), d = Zs(
+          i,
+          a,
+          c,
+          l,
+          h,
+          w
+        ), m = (f) => {
+          const y = {};
+          d.split(",").map((U) => U.trim()).forEach((U, Y) => {
+            y[U] = f[Y];
           });
-          const quantity = byName.quantity == null || byName.quantity === "" ? 1 : Math.max(1, Math.floor(Number(byName.quantity) || 1));
-          const surfaceArea = byName.surface_area == null || byName.surface_area === "" ? null : Number(byName.surface_area);
-          const thicknessMm = byName.thickness_mm == null || byName.thickness_mm === "" ? null : Number(byName.thickness_mm);
-          const isStainless = Number(byName.is_stainless ?? 0) !== 0;
-          const isCut = Number(byName.is_cut ?? 0) !== 0;
-          const hasThumbnail = Number(byName.has_thumbnail ?? 0) !== 0;
-          const isPainted = hasPaintCols && Number(byName.is_painted ?? 0) !== 0;
-          const paintColor = hasPaintCols && byName.paint_color != null ? String(byName.paint_color) : "";
-          const materialDisplay = byName.material_display == null ? "" : String(byName.material_display);
+          const C = y.quantity == null || y.quantity === "" ? 1 : Math.max(1, Math.floor(Number(y.quantity) || 1)), x = y.surface_area == null || y.surface_area === "" ? null : Number(y.surface_area), b = y.thickness_mm == null || y.thickness_mm === "" ? null : Number(y.thickness_mm), T = Number(y.is_stainless ?? 0) !== 0, A = Number(y.is_cut ?? 0) !== 0, v = Number(y.has_thumbnail ?? 0) !== 0, O = w && Number(y.is_painted ?? 0) !== 0, R = w && y.paint_color != null ? String(y.paint_color) : "", G = y.material_display == null ? "" : String(y.material_display);
           return {
-            id: Number(byName.id),
-            partName: String(byName.part_name ?? ""),
-            filePath: String(byName.file_path ?? ""),
-            partPath: byName.part_path == null ? "" : String(byName.part_path),
-            drwPath: byName.drw_path == null ? "" : String(byName.drw_path),
-            category: String(byName.category ?? ""),
-            specDimension: String(byName.spec_dimension ?? ""),
-            unfoldedDimension: String(byName.unfolded_dimension ?? ""),
-            surfaceArea,
-            thicknessMm: thicknessMm != null && Number.isFinite(thicknessMm) && thicknessMm > 0 ? thicknessMm : null,
-            isStainless,
-            materialDisplay,
-            massKg: formatSheetMetalMassKgDisplay({
-              quantity,
-              thicknessMm: thicknessMm != null && Number.isFinite(thicknessMm) ? thicknessMm : null,
-              surfaceArea: surfaceArea != null && Number.isFinite(surfaceArea) ? surfaceArea : null,
-              isStainless
+            id: Number(y.id),
+            partName: String(y.part_name ?? ""),
+            filePath: String(y.file_path ?? ""),
+            partPath: y.part_path == null ? "" : String(y.part_path),
+            drwPath: y.drw_path == null ? "" : String(y.drw_path),
+            category: String(y.category ?? ""),
+            specDimension: String(y.spec_dimension ?? ""),
+            unfoldedDimension: String(y.unfolded_dimension ?? ""),
+            surfaceArea: x,
+            thicknessMm: b != null && Number.isFinite(b) && b > 0 ? b : null,
+            isStainless: T,
+            materialDisplay: G,
+            massKg: Ys({
+              quantity: C,
+              thicknessMm: b != null && Number.isFinite(b) ? b : null,
+              surfaceArea: x != null && Number.isFinite(x) ? x : null,
+              isStainless: T
             }),
-            source: String(byName.source ?? ""),
-            createdAt: String(byName.created_at ?? ""),
-            quantity,
-            isCut,
-            hasThumbnail,
-            isPainted,
-            paintColor,
-            assemblyPath: byName.assembly_path == null ? "" : String(byName.assembly_path)
+            source: String(y.source ?? ""),
+            createdAt: String(y.created_at ?? ""),
+            quantity: C,
+            isCut: A,
+            hasThumbnail: v,
+            isPainted: O,
+            paintColor: R,
+            assemblyPath: y.assembly_path == null ? "" : String(y.assembly_path)
           };
         };
-        let rows = [];
-        if (!search) {
-          const sql = `SELECT ${selectCols}
+        let p = [];
+        if (r) {
+          const f = `%${r.replace(/'/g, "''")}%`, y = `SELECT ${d}
             FROM part_drawing_dimensions
+            ${Qs(i, f, h, w)}
             ORDER BY created_at DESC, id DESC
-            LIMIT ${limit}`;
-          const result = db.exec(sql);
-          if (result.length > 0 && result[0].values.length > 0) {
-            rows = result[0].values.map((v) => mapRow(v));
-          }
+            LIMIT ${s}`, E = o.exec(y);
+          E.length > 0 && E[0].values.length > 0 && (p = E[0].values.map((C) => m(C)));
         } else {
-          const pat = `%${search.replace(/'/g, "''")}%`;
-          const sql = `SELECT ${selectCols}
+          const f = `SELECT ${d}
             FROM part_drawing_dimensions
-            ${buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat, hasPartPathCol, hasPaintCols)}
             ORDER BY created_at DESC, id DESC
-            LIMIT ${limit}`;
-          const result = db.exec(sql);
-          if (result.length > 0 && result[0].values.length > 0) {
-            rows = result[0].values.map((v) => mapRow(v));
-          }
+            LIMIT ${s}`, y = o.exec(f);
+          y.length > 0 && y[0].values.length > 0 && (p = y[0].values.map((E) => m(E)));
         }
-        const paintedNames = await loadPaintedDocumentNameSet();
-        enrichPartDrawingRowsWithPaintVectorStore(rows, paintedNames);
-        return {
-          success: true,
-          message: rows.length > 0 ? `共 ${rows.length} 条` : "尚无出图尺寸记录",
-          dbPath,
-          rows
+        const g = await Xs();
+        return Js(p, g), {
+          success: !0,
+          message: p.length > 0 ? `共 ${p.length} 条` : "尚无出图尺寸记录",
+          dbPath: n,
+          rows: p
         };
       } finally {
-        db.close();
+        o.close();
       }
-    } catch (e) {
+    } catch (o) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath,
+        success: !1,
+        message: o instanceof Error ? o.message : String(o),
+        dbPath: n,
         rows: []
       };
     }
   }
 );
-async function loadPartDrawingDimensionExportRows(dbPath, search, limit) {
-  const db = await openPartDrawingDimensionDb(dbPath);
+async function md(t, e, n) {
+  const r = await $t(t);
   try {
-    const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
-    const hasThicknessCols = partDrawingDbColumnExists(db, "thickness_mm");
-    const hasMaterialDisplayCol = partDrawingDbColumnExists(db, "material_display");
-    const hasPartPathCol = partDrawingDbColumnExists(db, "part_path");
-    const hasPaintCols = partDrawingDbColumnExists(db, "paint_color");
-    const selectCols = [
+    const s = M(r, "assembly_path"), o = M(r, "thickness_mm"), i = M(r, "material_display"), a = M(r, "part_path"), c = M(r, "paint_color"), l = [
       "part_name",
       "quantity",
       "unfolded_dimension",
       "surface_area",
-      ...hasThicknessCols ? ["thickness_mm", "is_stainless"] : [],
-      ...hasMaterialDisplayCol ? ["material_display"] : [],
-      ...hasPaintCols ? ["paint_color", "is_painted"] : [],
-      ...hasPartPathCol ? ["part_path"] : [],
+      ...o ? ["thickness_mm", "is_stainless"] : [],
+      ...i ? ["material_display"] : [],
+      ...c ? ["paint_color", "is_painted"] : [],
+      ...a ? ["part_path"] : [],
       "category",
       "created_at",
       "source",
-      ...hasAssemblyPath ? ["assembly_path"] : [],
+      ...s ? ["assembly_path"] : [],
       "thumbnail_png"
     ].join(", ");
-    let sql;
-    if (!search) {
-      sql = `SELECT ${selectCols}
+    let h;
+    if (!e)
+      h = `SELECT ${l}
         FROM part_drawing_dimensions
         ORDER BY created_at DESC, id DESC
-        LIMIT ${limit}`;
-    } else {
-      const pat = `%${search.replace(/'/g, "''")}%`;
-      sql = `SELECT ${selectCols}
+        LIMIT ${n}`;
+    else {
+      const g = `%${e.replace(/'/g, "''")}%`;
+      h = `SELECT ${l}
         FROM part_drawing_dimensions
-        ${buildPartDrawingRecentSearchWhere(hasAssemblyPath, pat, hasPartPathCol, hasPaintCols)}
+        ${Qs(s, g, a, c)}
         ORDER BY created_at DESC, id DESC
-        LIMIT ${limit}`;
+        LIMIT ${n}`;
     }
-    const result = db.exec(sql);
-    if (!result.length || !result[0].values.length) {
+    const w = r.exec(h);
+    if (!w.length || !w[0].values.length)
       return [];
-    }
-    const colNames = selectCols.split(",").map((s) => s.trim());
-    const rows = result[0].values.map((values) => {
-      const byName = {};
-      colNames.forEach((name, idx) => {
-        byName[name] = values[idx];
+    const d = l.split(",").map((g) => g.trim()), m = w[0].values.map((g) => {
+      const f = {};
+      d.forEach((R, G) => {
+        f[R] = g[G];
       });
-      const thumbRaw = byName.thumbnail_png;
-      let thumbnail = null;
-      if (thumbRaw instanceof Uint8Array && thumbRaw.length > 0) {
-        thumbnail = Buffer.from(thumbRaw);
-      } else if (Buffer.isBuffer(thumbRaw) && thumbRaw.length > 0) {
-        thumbnail = thumbRaw;
-      }
-      const quantity = Math.max(1, Math.floor(Number(byName.quantity) || 1));
-      const surfaceAreaNum = byName.surface_area == null || byName.surface_area === "" ? null : Number(byName.surface_area);
-      const thicknessMm = byName.thickness_mm == null || byName.thickness_mm === "" ? null : Number(byName.thickness_mm);
-      const isStainless = Number(byName.is_stainless ?? 0) !== 0;
-      const isPainted = hasPaintCols && Number(byName.is_painted ?? 0) !== 0;
-      const paintColor = hasPaintCols && byName.paint_color != null ? String(byName.paint_color) : "";
-      const row = {
-        partName: String(byName.part_name ?? ""),
-        partPath: hasPartPathCol && byName.part_path != null ? String(byName.part_path) : "",
-        quantity,
-        massKg: formatSheetMetalMassKgDisplay({
-          quantity,
-          thicknessMm: thicknessMm != null && Number.isFinite(thicknessMm) && thicknessMm > 0 ? thicknessMm : null,
-          surfaceArea: surfaceAreaNum != null && Number.isFinite(surfaceAreaNum) && surfaceAreaNum > 0 ? surfaceAreaNum : null,
-          isStainless
+      const y = f.thumbnail_png;
+      let E = null;
+      y instanceof Uint8Array && y.length > 0 ? E = Buffer.from(y) : Buffer.isBuffer(y) && y.length > 0 && (E = y);
+      const C = Math.max(1, Math.floor(Number(f.quantity) || 1)), x = f.surface_area == null || f.surface_area === "" ? null : Number(f.surface_area), b = f.thickness_mm == null || f.thickness_mm === "" ? null : Number(f.thickness_mm), T = Number(f.is_stainless ?? 0) !== 0, A = c && Number(f.is_painted ?? 0) !== 0, v = c && f.paint_color != null ? String(f.paint_color) : "", O = {
+        partName: String(f.part_name ?? ""),
+        partPath: a && f.part_path != null ? String(f.part_path) : "",
+        quantity: C,
+        massKg: Ys({
+          quantity: C,
+          thicknessMm: b != null && Number.isFinite(b) && b > 0 ? b : null,
+          surfaceArea: x != null && Number.isFinite(x) && x > 0 ? x : null,
+          isStainless: T
         }),
-        materialDisplay: hasMaterialDisplayCol && byName.material_display != null ? String(byName.material_display) : "",
+        materialDisplay: i && f.material_display != null ? String(f.material_display) : "",
         paintDisplay: "",
-        isPainted,
-        paintColor,
-        unfoldedDimension: String(byName.unfolded_dimension ?? ""),
-        surfaceArea: byName.surface_area == null || byName.surface_area === "" ? "" : String(byName.surface_area),
-        category: String(byName.category ?? ""),
-        createdAt: String(byName.created_at ?? ""),
-        source: String(byName.source ?? ""),
-        assemblyPath: String(byName.assembly_path ?? ""),
-        thumbnail
+        isPainted: A,
+        paintColor: v,
+        unfoldedDimension: String(f.unfolded_dimension ?? ""),
+        surfaceArea: f.surface_area == null || f.surface_area === "" ? "" : String(f.surface_area),
+        category: String(f.category ?? ""),
+        createdAt: String(f.created_at ?? ""),
+        source: String(f.source ?? ""),
+        assemblyPath: String(f.assembly_path ?? ""),
+        thumbnail: E
       };
-      row.paintDisplay = formatPartDrawingPaintDisplay(row);
-      return row;
-    });
-    const paintedNames = await loadPaintedDocumentNameSet();
-    enrichPartDrawingRowsWithPaintVectorStore(rows, paintedNames);
-    for (const row of rows) {
-      row.paintDisplay = formatPartDrawingPaintDisplay(row);
-    }
-    return rows.map(({ partName, quantity, massKg, materialDisplay, paintDisplay, unfoldedDimension, surfaceArea, category, createdAt, source, assemblyPath, thumbnail }) => ({
-      partName,
-      quantity,
-      massKg,
-      materialDisplay,
-      paintDisplay,
-      unfoldedDimension,
-      surfaceArea,
-      category,
-      createdAt,
-      source,
-      assemblyPath,
-      thumbnail
+      return O.paintDisplay = Xr(O), O;
+    }), p = await Xs();
+    Js(m, p);
+    for (const g of m)
+      g.paintDisplay = Xr(g);
+    return m.map(({ partName: g, quantity: f, massKg: y, materialDisplay: E, paintDisplay: C, unfoldedDimension: x, surfaceArea: b, category: T, createdAt: A, source: v, assemblyPath: O, thumbnail: R }) => ({
+      partName: g,
+      quantity: f,
+      massKg: y,
+      materialDisplay: E,
+      paintDisplay: C,
+      unfoldedDimension: x,
+      surfaceArea: b,
+      category: T,
+      createdAt: A,
+      source: v,
+      assemblyPath: O,
+      thumbnail: R
     }));
   } finally {
-    db.close();
+    r.close();
   }
 }
-ipcMain.handle(
+S.handle(
   "part-drawing-dimensions:export-excel",
-  async (_e, payload) => {
-    let excelPath = resolveSafePath(String((payload == null ? void 0 : payload.excelPath) ?? "").trim());
-    if (!excelPath) {
-      return { success: false, message: "excelPath 不能为空" };
-    }
-    if (!excelPath.toLowerCase().endsWith(".xlsx")) {
-      excelPath = `${excelPath}.xlsx`;
-    }
-    const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
-    const search = String((payload == null ? void 0 : payload.search) ?? "").trim();
-    const limit = Math.min(Math.max(Number((payload == null ? void 0 : payload.limit) ?? 5e3) || 5e3, 1), 5e3);
-    if (!existsSync(dbPath)) {
-      return { success: false, message: "数据库文件尚不存在(请先生成工程图)" };
-    }
+  async (t, e) => {
+    let n = D(String((e == null ? void 0 : e.excelPath) ?? "").trim());
+    if (!n)
+      return { success: !1, message: "excelPath 不能为空" };
+    n.toLowerCase().endsWith(".xlsx") || (n = `${n}.xlsx`);
+    const r = D(String((e == null ? void 0 : e.dbPath) ?? ut)), s = String((e == null ? void 0 : e.search) ?? "").trim(), o = Math.min(Math.max(Number((e == null ? void 0 : e.limit) ?? 5e3) || 5e3, 1), 5e3);
+    if (!I(r))
+      return { success: !1, message: "数据库文件尚不存在(请先生成工程图)" };
     try {
-      const rows = await loadPartDrawingDimensionExportRows(dbPath, search, limit);
-      if (rows.length === 0) {
-        return { success: false, message: "没有可导出的出图尺寸记录" };
-      }
-      await ensureParentDir(excelPath);
-      const wb = new ExcelJSWorkbook();
-      const ws = wb.addWorksheet("出图尺寸BOM");
-      ws.columns = [
+      const i = await md(r, s, o);
+      if (i.length === 0)
+        return { success: !1, message: "没有可导出的出图尺寸记录" };
+      await H(n);
+      const a = new Ot(), c = a.addWorksheet("出图尺寸BOM");
+      c.columns = [
         { header: "缩略图", key: "thumb", width: 14 },
         { header: "零件号", key: "partName", width: 36 },
         { header: "数量", key: "quantity", width: 8 },
@@ -9156,105 +7405,91 @@ ipcMain.handle(
         { header: "来源", key: "source", width: 12 },
         { header: "装配体", key: "assemblyPath", width: 48 }
       ];
-      const headerRow = ws.getRow(1);
-      headerRow.alignment = { vertical: "middle", horizontal: "center" };
-      headerRow.font = { bold: true };
-      let embedded = 0;
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        const excelRowNumber = i + 2;
-        ws.addRow({
+      const l = c.getRow(1);
+      l.alignment = { vertical: "middle", horizontal: "center" }, l.font = { bold: !0 };
+      let h = 0;
+      for (let w = 0; w < i.length; w++) {
+        const d = i[w], m = w + 2;
+        c.addRow({
           thumb: "",
-          partName: row.partName,
-          quantity: row.quantity,
-          massKg: row.massKg,
-          materialDisplay: row.materialDisplay,
-          paintDisplay: row.paintDisplay,
-          unfoldedDimension: row.unfoldedDimension,
-          surfaceArea: row.surfaceArea,
-          category: row.category,
-          createdAt: row.createdAt,
-          source: row.source,
-          assemblyPath: row.assemblyPath
+          partName: d.partName,
+          quantity: d.quantity,
+          massKg: d.massKg,
+          materialDisplay: d.materialDisplay,
+          paintDisplay: d.paintDisplay,
+          unfoldedDimension: d.unfoldedDimension,
+          surfaceArea: d.surfaceArea,
+          category: d.category,
+          createdAt: d.createdAt,
+          source: d.source,
+          assemblyPath: d.assemblyPath
         });
-        const dataRow = ws.getRow(excelRowNumber);
-        dataRow.height = 56;
-        dataRow.alignment = { vertical: "middle", horizontal: "center" };
-        if (row.thumbnail && row.thumbnail.length > 0) {
+        const p = c.getRow(m);
+        if (p.height = 56, p.alignment = { vertical: "middle", horizontal: "center" }, d.thumbnail && d.thumbnail.length > 0)
           try {
-            const imageId = wb.addImage({
-              buffer: row.thumbnail,
+            const g = a.addImage({
+              buffer: d.thumbnail,
               extension: "png"
             });
-            ws.addImage(imageId, {
-              tl: { col: 0, row: excelRowNumber - 1 },
-              br: { col: 1, row: excelRowNumber },
+            c.addImage(g, {
+              tl: { col: 0, row: m - 1 },
+              br: { col: 1, row: m },
               editAs: "twoCell"
               // 图片随单元格移动且缩放（move and size with cells）
-            });
-            embedded++;
+            }), h++;
           } catch {
           }
-        }
       }
-      await wb.xlsx.writeFile(excelPath);
-      return {
-        success: true,
-        message: `已导出 BOM Excel(${rows.length} 行,${embedded} 张缩略图)`,
-        excelPath
+      return await a.xlsx.writeFile(n), {
+        success: !0,
+        message: `已导出 BOM Excel(${i.length} 行,${h} 张缩略图)`,
+        excelPath: n
       };
-    } catch (e) {
+    } catch (i) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: i instanceof Error ? i.message : String(i)
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "part-drawing-status:export-roller-bom",
-  async (_e, payload) => {
-    const excelPath = resolveSafePath(String((payload == null ? void 0 : payload.excelPath) ?? "").trim());
-    if (!excelPath) {
-      return { success: false, message: "未选择保存路径" };
-    }
-    const rawRows = Array.isArray(payload == null ? void 0 : payload.rows) ? payload.rows : [];
-    if (rawRows.length === 0) {
-      return { success: false, message: "没有可导出的滚筒零件" };
-    }
-    const outPath = excelPath.toLowerCase().endsWith(".xlsx") ? excelPath : `${excelPath}.xlsx`;
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.excelPath) ?? "").trim());
+    if (!n)
+      return { success: !1, message: "未选择保存路径" };
+    const r = Array.isArray(e == null ? void 0 : e.rows) ? e.rows : [];
+    if (r.length === 0)
+      return { success: !1, message: "没有可导出的滚筒零件" };
+    const s = n.toLowerCase().endsWith(".xlsx") ? n : `${n}.xlsx`;
     try {
-      await ensureParentDir(outPath);
-      const decodeBase64Image = (raw) => {
-        const s = String(raw ?? "").trim();
-        if (!s) return null;
+      await H(s);
+      const o = (b) => {
+        const T = String(b ?? "").trim();
+        if (!T) return null;
         try {
-          const buf = Buffer.from(s, "base64");
-          return buf.length > 0 ? buf : null;
+          const A = Buffer.from(T, "base64");
+          return A.length > 0 ? A : null;
         } catch {
           return null;
         }
-      };
-      const rows = rawRows.map((r) => {
-        const row = r;
-        const section = String(row.sectionName ?? "").trim();
+      }, i = r.map((b) => {
+        const T = b, A = String(T.sectionName ?? "").trim();
         return {
-          partName: String(row.partName ?? ""),
-          partType: String(row.partType ?? ""),
-          dimension: String(row.dimension ?? ""),
-          quantity: String(row.quantity ?? ""),
-          sectionName: section === "全部" ? "" : section,
-          thumbnail: decodeBase64Image(row.thumbnailBase64)
+          partName: String(T.partName ?? ""),
+          partType: String(T.partType ?? ""),
+          dimension: String(T.dimension ?? ""),
+          quantity: String(T.quantity ?? ""),
+          sectionName: A === "全部" ? "" : A,
+          thumbnail: o(T.thumbnailBase64)
         };
-      });
-      const wb = new ExcelJSWorkbook();
-      const sheet = wb.addWorksheet("滚筒BOM");
-      let embeddedThumbnails = 0;
-      const boldCentered = {
-        font: { bold: true },
+      }), a = new Ot(), c = a.addWorksheet("滚筒BOM");
+      let l = 0;
+      const h = {
+        font: { bold: !0 },
         alignment: { vertical: "middle", horizontal: "center" }
-      };
-      const columns = [
+      }, w = [
         { header: "序号", width: 8 },
         { header: "缩略图", width: 14 },
         { header: "零件名称", width: 36 },
@@ -9262,89 +7497,68 @@ ipcMain.handle(
         { header: "展开尺寸", width: 16 },
         { header: "数量", width: 10 }
       ];
-      sheet.columns = columns.map((c) => ({ header: c.header, key: c.header, width: c.width }));
-      const groupOrder = [];
-      const rowsByGroup = /* @__PURE__ */ new Map();
-      for (const r of rows) {
-        let bucket = rowsByGroup.get(r.sectionName);
-        if (!bucket) {
-          bucket = [];
-          rowsByGroup.set(r.sectionName, bucket);
-          groupOrder.push(r.sectionName);
-        }
-        bucket.push(r);
+      c.columns = w.map((b) => ({ header: b.header, key: b.header, width: b.width }));
+      const d = [], m = /* @__PURE__ */ new Map();
+      for (const b of i) {
+        let T = m.get(b.sectionName);
+        T || (T = [], m.set(b.sectionName, T), d.push(b.sectionName)), T.push(b);
       }
-      const hasWholeMachineGroups = groupOrder.some((g) => g !== "");
-      const assemblyTitle = String((payload == null ? void 0 : payload.assemblyName) ?? "").trim();
-      let rowIdx = 0;
-      if (assemblyTitle) {
-        rowIdx++;
-        sheet.mergeCells(rowIdx, 1, rowIdx, columns.length);
-        const titleCell = sheet.getCell(rowIdx, 1);
-        titleCell.value = assemblyTitle;
-        titleCell.font = boldCentered.font;
-        titleCell.alignment = boldCentered.alignment;
-        sheet.getRow(rowIdx).height = 24;
+      const p = d.some((b) => b !== ""), g = String((e == null ? void 0 : e.assemblyName) ?? "").trim();
+      let f = 0;
+      if (g) {
+        f++, c.mergeCells(f, 1, f, w.length);
+        const b = c.getCell(f, 1);
+        b.value = g, b.font = h.font, b.alignment = h.alignment, c.getRow(f).height = 24;
       }
-      rowIdx++;
-      for (let c = 0; c < columns.length; c++) {
-        const hc = sheet.getCell(rowIdx, c + 1);
-        hc.value = columns[c].header;
-        hc.font = boldCentered.font;
-        hc.alignment = boldCentered.alignment;
+      f++;
+      for (let b = 0; b < w.length; b++) {
+        const T = c.getCell(f, b + 1);
+        T.value = w[b].header, T.font = h.font, T.alignment = h.alignment;
       }
-      let serialNo = 0;
-      for (const group of groupOrder) {
-        const bucket = rowsByGroup.get(group);
-        if (bucket.length === 0) continue;
-        if (hasWholeMachineGroups) {
-          rowIdx++;
-          rowIdx++;
-          sheet.mergeCells(rowIdx, 1, rowIdx, columns.length);
-          const groupCell = sheet.getCell(rowIdx, 1);
-          groupCell.value = group || "其它";
-          groupCell.font = boldCentered.font;
-          groupCell.alignment = boldCentered.alignment;
-        }
-        for (const r of bucket) {
-          rowIdx++;
-          serialNo++;
-          sheet.getRow(rowIdx).height = 56;
-          const values = [
-            serialNo,
-            "",
-            r.partName,
-            r.partType,
-            r.dimension,
-            r.quantity
-          ];
-          for (let c = 0; c < values.length; c++) {
-            const cell = sheet.getCell(rowIdx, c + 1);
-            cell.value = values[c];
-            cell.alignment = { vertical: "middle", horizontal: "center" };
+      let y = 0;
+      for (const b of d) {
+        const T = m.get(b);
+        if (T.length !== 0) {
+          if (p) {
+            f++, f++, c.mergeCells(f, 1, f, w.length);
+            const A = c.getCell(f, 1);
+            A.value = b || "其它", A.font = h.font, A.alignment = h.alignment;
           }
-          if (r.thumbnail) {
-            try {
-              const imageId = wb.addImage({
-                buffer: r.thumbnail,
-                extension: "png"
-              });
-              sheet.addImage(imageId, {
-                tl: { col: 1, row: rowIdx - 1 },
-                br: { col: 2, row: rowIdx },
-                editAs: "twoCell"
-                // 图片随单元格移动且缩放（move and size with cells）
-              });
-              embeddedThumbnails++;
-            } catch {
+          for (const A of T) {
+            f++, y++, c.getRow(f).height = 56;
+            const v = [
+              y,
+              "",
+              A.partName,
+              A.partType,
+              A.dimension,
+              A.quantity
+            ];
+            for (let O = 0; O < v.length; O++) {
+              const R = c.getCell(f, O + 1);
+              R.value = v[O], R.alignment = { vertical: "middle", horizontal: "center" };
             }
+            if (A.thumbnail)
+              try {
+                const O = a.addImage({
+                  buffer: A.thumbnail,
+                  extension: "png"
+                });
+                c.addImage(O, {
+                  tl: { col: 1, row: f - 1 },
+                  br: { col: 2, row: f },
+                  editAs: "twoCell"
+                  // 图片随单元格移动且缩放（move and size with cells）
+                }), l++;
+              } catch {
+              }
           }
         }
       }
-      await wb.xlsx.writeFile(outPath);
-      const extras = [];
+      await a.xlsx.writeFile(s);
+      const E = [];
       try {
-        await execFileAsync(
+        await $(
           "powershell.exe",
           [
             "-NoProfile",
@@ -9354,510 +7568,411 @@ ipcMain.handle(
           ],
           {
             timeout: 8e3,
-            windowsHide: true,
-            env: { ...process.env, ROLLER_BOM_CLIP: outPath }
+            windowsHide: !0,
+            env: { ...process.env, ROLLER_BOM_CLIP: s }
           }
-        );
-        extras.push("文件已复制到剪贴板");
+        ), E.push("文件已复制到剪贴板");
       } catch {
       }
       try {
-        const openErr = await shell.openPath(outPath);
-        if (!openErr) extras.push("已打开");
+        await te.openPath(s) || E.push("已打开");
       } catch {
       }
-      const suffix = extras.length > 0 ? `，${extras.join("，")}` : "";
-      const machineCount = groupOrder.filter((g) => g !== "").length;
+      const C = E.length > 0 ? `，${E.join("，")}` : "", x = d.filter((b) => b !== "").length;
       return {
-        success: true,
-        message: hasWholeMachineGroups ? `已导出滚筒BOM(${rows.length} 行，${machineCount} 个整机分组，${embeddedThumbnails} 张缩略图)${suffix}` : `已导出滚筒BOM(${rows.length} 行，${embeddedThumbnails} 张缩略图)${suffix}`,
-        excelPath: outPath
+        success: !0,
+        message: p ? `已导出滚筒BOM(${i.length} 行，${x} 个整机分组，${l} 张缩略图)${C}` : `已导出滚筒BOM(${i.length} 行，${l} 张缩略图)${C}`,
+        excelPath: s
       };
-    } catch (e) {
+    } catch (o) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: o instanceof Error ? o.message : String(o)
       };
     }
   }
 );
-async function loadAssemblyRefreshRecordExportRows(dbPath, search, limit) {
-  var _a2, _b;
-  const SQL = await loadSqlJs();
-  const buffer = await fs.readFile(dbPath);
-  const db = new SQL.Database(buffer);
+async function Si(t, e, n) {
+  var i, a;
+  const r = await ue(), s = await _.readFile(t), o = new r.Database(s);
   try {
-    const selectCols = "assembly_name, assembly_path, first_refreshed_at, last_refreshed_at, thumbnail_png";
-    let sql;
-    const orderBy = "ORDER BY COALESCE(NULLIF(TRIM(last_refreshed_at), ''), first_refreshed_at) DESC, id DESC";
-    if (!search) {
-      sql = `SELECT ${selectCols}
+    const c = "assembly_name, assembly_path, first_refreshed_at, last_refreshed_at, thumbnail_png";
+    let l;
+    const h = "ORDER BY COALESCE(NULLIF(TRIM(last_refreshed_at), ''), first_refreshed_at) DESC, id DESC";
+    if (!e)
+      l = `SELECT ${c}
         FROM assembly_refresh_records
-        ${orderBy}
-        LIMIT ${limit}`;
-    } else {
-      const pat = `%${search.replace(/'/g, "''")}%`;
-      sql = `SELECT ${selectCols}
+        ${h}
+        LIMIT ${n}`;
+    else {
+      const g = `%${e.replace(/'/g, "''")}%`;
+      l = `SELECT ${c}
         FROM assembly_refresh_records
-        WHERE assembly_name LIKE '${pat}' COLLATE NOCASE
-           OR assembly_path LIKE '${pat}' COLLATE NOCASE
-        ${orderBy}
-        LIMIT ${limit}`;
+        WHERE assembly_name LIKE '${g}' COLLATE NOCASE
+           OR assembly_path LIKE '${g}' COLLATE NOCASE
+        ${h}
+        LIMIT ${n}`;
     }
-    let result;
+    let w;
     try {
-      result = db.exec(sql);
+      w = o.exec(l);
     } catch {
-      const legacyCols = "assembly_name, assembly_path, first_refreshed_at, thumbnail_png";
-      if (!search) {
-        sql = `SELECT ${legacyCols}
+      const g = "assembly_name, assembly_path, first_refreshed_at, thumbnail_png";
+      if (!e)
+        l = `SELECT ${g}
           FROM assembly_refresh_records
           ORDER BY first_refreshed_at DESC, id DESC
-          LIMIT ${limit}`;
-      } else {
-        const pat = `%${search.replace(/'/g, "''")}%`;
-        sql = `SELECT ${legacyCols}
+          LIMIT ${n}`;
+      else {
+        const f = `%${e.replace(/'/g, "''")}%`;
+        l = `SELECT ${g}
           FROM assembly_refresh_records
-          WHERE assembly_name LIKE '${pat}' COLLATE NOCASE
-             OR assembly_path LIKE '${pat}' COLLATE NOCASE
+          WHERE assembly_name LIKE '${f}' COLLATE NOCASE
+             OR assembly_path LIKE '${f}' COLLATE NOCASE
           ORDER BY first_refreshed_at DESC, id DESC
-          LIMIT ${limit}`;
+          LIMIT ${n}`;
       }
-      result = db.exec(sql);
+      w = o.exec(l);
     }
-    if (!result.length || !((_b = (_a2 = result[0]) == null ? void 0 : _a2.values) == null ? void 0 : _b.length)) {
+    if (!w.length || !((a = (i = w[0]) == null ? void 0 : i.values) != null && a.length))
       return [];
-    }
-    const { columns, values } = result[0];
-    const idx = (name) => columns.indexOf(name);
-    return values.map((row) => {
-      const thumbVal = row[idx("thumbnail_png")];
-      let thumbnail = null;
-      if (thumbVal instanceof Uint8Array) {
-        thumbnail = Buffer.from(thumbVal);
-      } else if (Array.isArray(thumbVal)) {
-        thumbnail = Buffer.from(thumbVal);
-      }
-      const firstRefreshedAt = String(row[idx("first_refreshed_at")] ?? "");
-      const lastIdx = idx("last_refreshed_at");
-      const lastRefreshedAt = lastIdx >= 0 ? String(row[lastIdx] ?? "").trim() || firstRefreshedAt : firstRefreshedAt;
+    const { columns: d, values: m } = w[0], p = (g) => d.indexOf(g);
+    return m.map((g) => {
+      const f = g[p("thumbnail_png")];
+      let y = null;
+      (f instanceof Uint8Array || Array.isArray(f)) && (y = Buffer.from(f));
+      const E = String(g[p("first_refreshed_at")] ?? ""), C = p("last_refreshed_at"), x = C >= 0 && String(g[C] ?? "").trim() || E;
       return {
-        assemblyName: String(row[idx("assembly_name")] ?? ""),
-        assemblyPath: String(row[idx("assembly_path")] ?? ""),
-        firstRefreshedAt,
-        lastRefreshedAt,
-        thumbnail
+        assemblyName: String(g[p("assembly_name")] ?? ""),
+        assemblyPath: String(g[p("assembly_path")] ?? ""),
+        firstRefreshedAt: E,
+        lastRefreshedAt: x,
+        thumbnail: y
       };
     });
   } finally {
-    db.close();
+    o.close();
   }
 }
-ipcMain.handle(
+S.handle(
   "assembly-refresh-records:query",
-  async (_e, payload) => {
-    const dbPath = resolveSafePath(
-      String((payload == null ? void 0 : payload.dbPath) ?? ASSEMBLY_REFRESH_RECORD_DEFAULT_DB).trim()
-    );
-    const search = String((payload == null ? void 0 : payload.search) ?? "").trim();
-    const limit = Math.min(Math.max(Number((payload == null ? void 0 : payload.limit) ?? 500) || 500, 1), 5e3);
+  async (t, e) => {
+    const n = D(
+      String((e == null ? void 0 : e.dbPath) ?? zs).trim()
+    ), r = String((e == null ? void 0 : e.search) ?? "").trim(), s = Math.min(Math.max(Number((e == null ? void 0 : e.limit) ?? 500) || 500, 1), 5e3);
     try {
-      if (!existsSync(dbPath)) {
+      if (!I(n))
         return {
-          success: true,
+          success: !0,
           message: "尚无装配体刷新记录(请先对装配体执行「刷新模型」)",
-          dbPath,
+          dbPath: n,
           rows: []
         };
-      }
-      const rawRows = await loadAssemblyRefreshRecordExportRows(dbPath, search, limit);
-      const rows = rawRows.map((row) => ({
-        assemblyName: row.assemblyName,
-        assemblyPath: row.assemblyPath,
-        firstRefreshedAt: row.firstRefreshedAt,
-        lastRefreshedAt: row.lastRefreshedAt,
-        ...row.thumbnail && row.thumbnail.length > 0 ? { thumbnailBase64: row.thumbnail.toString("base64") } : {}
+      const i = (await Si(n, r, s)).map((a) => ({
+        assemblyName: a.assemblyName,
+        assemblyPath: a.assemblyPath,
+        firstRefreshedAt: a.firstRefreshedAt,
+        lastRefreshedAt: a.lastRefreshedAt,
+        ...a.thumbnail && a.thumbnail.length > 0 ? { thumbnailBase64: a.thumbnail.toString("base64") } : {}
       }));
       return {
-        success: true,
-        message: rows.length > 0 ? `共 ${rows.length} 条` : "暂无记录",
-        dbPath,
-        rows
+        success: !0,
+        message: i.length > 0 ? `共 ${i.length} 条` : "暂无记录",
+        dbPath: n,
+        rows: i
       };
-    } catch (e) {
+    } catch (o) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath,
+        success: !1,
+        message: o instanceof Error ? o.message : String(o),
+        dbPath: n,
         rows: []
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "assembly-refresh-records:export-excel",
-  async (_e, payload) => {
-    let excelPath = resolveSafePath(String((payload == null ? void 0 : payload.excelPath) ?? "").trim());
-    if (!excelPath) {
-      return { success: false, message: "excelPath 不能为空" };
-    }
-    if (!excelPath.toLowerCase().endsWith(".xlsx")) {
-      excelPath = `${excelPath}.xlsx`;
-    }
-    const dbPath = resolveSafePath(
-      String((payload == null ? void 0 : payload.dbPath) ?? ASSEMBLY_REFRESH_RECORD_DEFAULT_DB)
-    );
-    const search = String((payload == null ? void 0 : payload.search) ?? "").trim();
-    const limit = Math.min(Math.max(Number((payload == null ? void 0 : payload.limit) ?? 5e3) || 5e3, 1), 5e3);
-    if (!existsSync(dbPath)) {
-      return { success: false, message: "尚无装配体刷新记录(请先对装配体执行「刷新模型」)" };
-    }
+  async (t, e) => {
+    let n = D(String((e == null ? void 0 : e.excelPath) ?? "").trim());
+    if (!n)
+      return { success: !1, message: "excelPath 不能为空" };
+    n.toLowerCase().endsWith(".xlsx") || (n = `${n}.xlsx`);
+    const r = D(
+      String((e == null ? void 0 : e.dbPath) ?? zs)
+    ), s = String((e == null ? void 0 : e.search) ?? "").trim(), o = Math.min(Math.max(Number((e == null ? void 0 : e.limit) ?? 5e3) || 5e3, 1), 5e3);
+    if (!I(r))
+      return { success: !1, message: "尚无装配体刷新记录(请先对装配体执行「刷新模型」)" };
     try {
-      const rows = await loadAssemblyRefreshRecordExportRows(dbPath, search, limit);
-      if (rows.length === 0) {
-        return { success: false, message: "没有可导出的装配体刷新记录" };
-      }
-      await ensureParentDir(excelPath);
-      const wb = new ExcelJSWorkbook();
-      const ws = wb.addWorksheet("装配体刷新记录");
-      ws.columns = [
+      const i = await Si(r, s, o);
+      if (i.length === 0)
+        return { success: !1, message: "没有可导出的装配体刷新记录" };
+      await H(n);
+      const a = new Ot(), c = a.addWorksheet("装配体刷新记录");
+      c.columns = [
         { header: "缩略图", key: "thumb", width: 14 },
         { header: "装配体名称", key: "assemblyName", width: 28 },
         { header: "装配体路径", key: "assemblyPath", width: 56 },
         { header: "最近更新时间", key: "lastRefreshedAt", width: 20 },
         { header: "首次刷新时间", key: "firstRefreshedAt", width: 20 }
       ];
-      const headerRow = ws.getRow(1);
-      headerRow.alignment = { vertical: "middle", horizontal: "center" };
-      headerRow.font = { bold: true };
-      let embedded = 0;
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        const excelRowNumber = i + 2;
-        ws.addRow({
+      const l = c.getRow(1);
+      l.alignment = { vertical: "middle", horizontal: "center" }, l.font = { bold: !0 };
+      let h = 0;
+      for (let w = 0; w < i.length; w++) {
+        const d = i[w], m = w + 2;
+        c.addRow({
           thumb: "",
-          assemblyName: row.assemblyName,
-          assemblyPath: row.assemblyPath,
-          lastRefreshedAt: row.lastRefreshedAt || row.firstRefreshedAt,
-          firstRefreshedAt: row.firstRefreshedAt
+          assemblyName: d.assemblyName,
+          assemblyPath: d.assemblyPath,
+          lastRefreshedAt: d.lastRefreshedAt || d.firstRefreshedAt,
+          firstRefreshedAt: d.firstRefreshedAt
         });
-        const dataRow = ws.getRow(excelRowNumber);
-        dataRow.height = 56;
-        dataRow.alignment = { vertical: "middle", horizontal: "center" };
-        if (row.thumbnail && row.thumbnail.length > 0) {
+        const p = c.getRow(m);
+        if (p.height = 56, p.alignment = { vertical: "middle", horizontal: "center" }, d.thumbnail && d.thumbnail.length > 0)
           try {
-            const imageId = wb.addImage({
-              buffer: row.thumbnail,
+            const g = a.addImage({
+              buffer: d.thumbnail,
               extension: "png"
             });
-            ws.addImage(imageId, {
-              tl: { col: 0, row: excelRowNumber - 1 },
-              br: { col: 1, row: excelRowNumber },
+            c.addImage(g, {
+              tl: { col: 0, row: m - 1 },
+              br: { col: 1, row: m },
               editAs: "twoCell"
               // 图片随单元格移动且缩放（move and size with cells）
-            });
-            embedded++;
+            }), h++;
           } catch {
           }
-        }
       }
-      await wb.xlsx.writeFile(excelPath);
-      return {
-        success: true,
-        message: `已导出装配体刷新记录 Excel(${rows.length} 行,${embedded} 张缩略图)`,
-        excelPath
+      return await a.xlsx.writeFile(n), {
+        success: !0,
+        message: `已导出装配体刷新记录 Excel(${i.length} 行,${h} 张缩略图)`,
+        excelPath: n
       };
-    } catch (e) {
+    } catch (i) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: i instanceof Error ? i.message : String(i)
       };
     }
   }
 );
-function excelCellToDisplayText(value) {
-  if (value == null) {
+function Lr(t) {
+  if (t == null)
     return "";
+  if (t instanceof Date)
+    return t.toLocaleString("zh-CN", { hour12: !1 });
+  if (typeof t == "object") {
+    const e = t;
+    if (Array.isArray(e.richText))
+      return e.richText.map((n) => n && typeof n == "object" && "text" in n ? String(n.text ?? "") : "").join("");
+    if (typeof e.text == "string")
+      return e.text;
+    if ("result" in e && e.result != null)
+      return Lr(e.result);
+    if (typeof e.formula == "string")
+      return e.formula;
   }
-  if (value instanceof Date) {
-    return value.toLocaleString("zh-CN", { hour12: false });
-  }
-  if (typeof value === "object") {
-    const obj = value;
-    if (Array.isArray(obj.richText)) {
-      return obj.richText.map((part) => {
-        if (part && typeof part === "object" && "text" in part) {
-          return String(part.text ?? "");
-        }
-        return "";
-      }).join("");
-    }
-    if (typeof obj.text === "string") {
-      return obj.text;
-    }
-    if ("result" in obj && obj.result != null) {
-      return excelCellToDisplayText(obj.result);
-    }
-    if (typeof obj.formula === "string") {
-      return obj.formula;
-    }
-  }
-  return String(value);
+  return String(t);
 }
-ipcMain.handle(
+S.handle(
   "excel:read-preview",
-  async (_e, payload) => {
-    const filePath = resolveSafePath(String((payload == null ? void 0 : payload.filePath) ?? "").trim());
-    if (!filePath) {
-      return { success: false, message: "filePath 不能为空" };
-    }
-    if (!existsSync(filePath)) {
-      return { success: false, message: "Excel 文件不存在" };
-    }
-    const lower = filePath.toLowerCase();
-    if (!lower.endsWith(".xlsx") && !lower.endsWith(".xlsm")) {
-      return { success: false, message: "仅支持 .xlsx / .xlsm 文件" };
-    }
-    const maxRows = Math.min(Math.max(Number((payload == null ? void 0 : payload.maxRows) ?? 200) || 200, 1), 2e3);
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.filePath) ?? "").trim());
+    if (!n)
+      return { success: !1, message: "filePath 不能为空" };
+    if (!I(n))
+      return { success: !1, message: "Excel 文件不存在" };
+    const r = n.toLowerCase();
+    if (!r.endsWith(".xlsx") && !r.endsWith(".xlsm"))
+      return { success: !1, message: "仅支持 .xlsx / .xlsm 文件" };
+    const s = Math.min(Math.max(Number((e == null ? void 0 : e.maxRows) ?? 200) || 200, 1), 2e3);
     try {
-      const wb = new ExcelJSWorkbook();
-      await wb.xlsx.readFile(filePath);
-      const ws = wb.worksheets[0];
-      if (!ws) {
-        return { success: false, message: "Excel 中没有工作表" };
-      }
-      const matrix = [];
-      ws.eachRow({ includeEmpty: true }, (row) => {
-        const cells = [];
-        row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-          while (cells.length < colNumber - 1) {
-            cells.push("");
-          }
-          cells[colNumber - 1] = excelCellToDisplayText(cell.value);
-        });
-        matrix.push(cells);
-      });
-      while (matrix.length > 0 && matrix[matrix.length - 1].every((cell) => !cell.trim())) {
-        matrix.pop();
-      }
-      if (matrix.length === 0) {
+      const o = new Ot();
+      await o.xlsx.readFile(n);
+      const i = o.worksheets[0];
+      if (!i)
+        return { success: !1, message: "Excel 中没有工作表" };
+      const a = [];
+      for (i.eachRow({ includeEmpty: !0 }, (g) => {
+        const f = [];
+        g.eachCell({ includeEmpty: !0 }, (y, E) => {
+          for (; f.length < E - 1; )
+            f.push("");
+          f[E - 1] = Lr(y.value);
+        }), a.push(f);
+      }); a.length > 0 && a[a.length - 1].every((g) => !g.trim()); )
+        a.pop();
+      if (a.length === 0)
         return {
-          success: true,
+          success: !0,
           message: "工作表为空",
-          sheetName: ws.name,
+          sheetName: i.name,
           headers: [],
           rows: [],
           totalRows: 0,
-          truncated: false
+          truncated: !1
         };
-      }
-      const colCount = matrix.reduce((max, row) => Math.max(max, row.length), 0);
-      const normalized = matrix.map((row) => {
-        const next = [...row];
-        while (next.length < colCount) {
-          next.push("");
-        }
-        return next;
-      });
-      const headers = normalized[0] ?? [];
-      const dataRows = normalized.slice(1);
-      const totalRows = dataRows.length;
-      const truncated = totalRows > maxRows;
-      const rows = truncated ? dataRows.slice(0, maxRows) : dataRows;
+      const c = a.reduce((g, f) => Math.max(g, f.length), 0), l = a.map((g) => {
+        const f = [...g];
+        for (; f.length < c; )
+          f.push("");
+        return f;
+      }), h = l[0] ?? [], w = l.slice(1), d = w.length, m = d > s, p = m ? w.slice(0, s) : w;
       return {
-        success: true,
-        message: truncated ? `已读取 ${maxRows} / ${totalRows} 行(仅预览前 ${maxRows} 行)` : `已读取 ${totalRows} 行`,
-        sheetName: ws.name,
-        headers,
-        rows,
-        totalRows,
-        truncated
+        success: !0,
+        message: m ? `已读取 ${s} / ${d} 行(仅预览前 ${s} 行)` : `已读取 ${d} 行`,
+        sheetName: i.name,
+        headers: h,
+        rows: p,
+        totalRows: d,
+        truncated: m
       };
-    } catch (e) {
+    } catch (o) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: o instanceof Error ? o.message : String(o)
       };
     }
   }
 );
-async function persistSqliteDatabase(db, dbPath) {
-  const data = db.export();
-  await withFileLock(dbPath, () => writeFileAtomic(dbPath, Buffer.from(data)));
+async function Ae(t, e) {
+  const n = t.export();
+  await ar(e, () => cr(e, Buffer.from(n)));
 }
-ipcMain.handle(
+S.handle(
   "part-drawing-dimensions:update-quantity",
-  async (_e, payload) => {
-    const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
-    const id = Math.floor(Number(payload == null ? void 0 : payload.id) || 0);
-    const quantity = Math.max(1, Math.floor(Number(payload == null ? void 0 : payload.quantity) || 1));
-    if (id <= 0) {
-      return { success: false, message: "记录 id 无效" };
-    }
-    if (!existsSync(dbPath)) {
-      return { success: false, message: "数据库文件尚不存在" };
-    }
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.dbPath) ?? ut)), r = Math.floor(Number(e == null ? void 0 : e.id) || 0), s = Math.max(1, Math.floor(Number(e == null ? void 0 : e.quantity) || 1));
+    if (r <= 0)
+      return { success: !1, message: "记录 id 无效" };
+    if (!I(n))
+      return { success: !1, message: "数据库文件尚不存在" };
     try {
-      const SQL = await loadSqlJs();
-      const buffer = await fs.readFile(dbPath);
-      const db = new SQL.Database(buffer);
+      const o = await ue(), i = await _.readFile(n), a = new o.Database(i);
       try {
-        db.run(
+        return a.run(
           "UPDATE part_drawing_dimensions SET quantity = ? WHERE id = ?",
-          [quantity, id]
-        );
-        const changed = db.getRowsModified();
-        if (changed <= 0) {
-          return { success: false, message: `未找到 id=${id} 的出图尺寸记录` };
-        }
-        await persistSqliteDatabase(db, dbPath);
-        return { success: true, message: `已更新 #${id} 数量为 ${quantity}` };
+          [s, r]
+        ), a.getRowsModified() <= 0 ? { success: !1, message: `未找到 id=${r} 的出图尺寸记录` } : (await Ae(a, n), { success: !0, message: `已更新 #${r} 数量为 ${s}` });
       } finally {
-        db.close();
+        a.close();
       }
-    } catch (e) {
+    } catch (o) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: o instanceof Error ? o.message : String(o)
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "part-drawing-dimensions:update-is-cut",
-  async (_e, payload) => {
-    const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
-    const id = Math.floor(Number(payload == null ? void 0 : payload.id) || 0);
-    const isCut = (payload == null ? void 0 : payload.isCut) === true;
-    if (id <= 0) {
-      return { success: false, message: "记录 id 无效" };
-    }
-    if (!existsSync(dbPath)) {
-      return { success: false, message: "数据库文件尚不存在" };
-    }
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.dbPath) ?? ut)), r = Math.floor(Number(e == null ? void 0 : e.id) || 0), s = (e == null ? void 0 : e.isCut) === !0;
+    if (r <= 0)
+      return { success: !1, message: "记录 id 无效" };
+    if (!I(n))
+      return { success: !1, message: "数据库文件尚不存在" };
     try {
-      const db = await openPartDrawingDimensionDb(dbPath);
+      const o = await $t(n);
       try {
-        db.run(
+        return o.run(
           "UPDATE part_drawing_dimensions SET is_cut = ? WHERE id = ?",
-          [isCut ? 1 : 0, id]
-        );
-        const changed = db.getRowsModified();
-        if (changed <= 0) {
-          return { success: false, message: `未找到 id=${id} 的出图尺寸记录` };
-        }
-        await persistSqliteDatabase(db, dbPath);
-        return { success: true, message: `已更新 #${id} 是否已切割为 ${isCut ? "是" : "否"}` };
+          [s ? 1 : 0, r]
+        ), o.getRowsModified() <= 0 ? { success: !1, message: `未找到 id=${r} 的出图尺寸记录` } : (await Ae(o, n), { success: !0, message: `已更新 #${r} 是否已切割为 ${s ? "是" : "否"}` });
       } finally {
-        db.close();
+        o.close();
       }
-    } catch (e) {
+    } catch (o) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: o instanceof Error ? o.message : String(o)
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "part-drawing-dimensions:thumbnail",
-  async (_e, payload) => {
-    var _a2, _b;
-    const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? PART_DRAWING_DIMENSION_DEFAULT_DB));
-    const id = Math.floor(Number(payload == null ? void 0 : payload.id) || 0);
-    if (id <= 0) {
-      return { success: false, message: "记录 id 无效" };
-    }
-    if (!existsSync(dbPath)) {
-      return { success: false, message: "数据库文件尚不存在" };
-    }
+  async (t, e) => {
+    var s, o;
+    const n = D(String((e == null ? void 0 : e.dbPath) ?? ut)), r = Math.floor(Number(e == null ? void 0 : e.id) || 0);
+    if (r <= 0)
+      return { success: !1, message: "记录 id 无效" };
+    if (!I(n))
+      return { success: !1, message: "数据库文件尚不存在" };
     try {
-      const db = await openPartDrawingDimensionDb(dbPath);
+      const i = await $t(n);
       try {
-        const result = db.exec(
-          `SELECT thumbnail_png FROM part_drawing_dimensions WHERE id = ${id} AND thumbnail_png IS NOT NULL LIMIT 1`
-        );
-        const raw = (_b = (_a2 = result[0]) == null ? void 0 : _a2.values[0]) == null ? void 0 : _b[0];
-        if (!raw) {
-          return { success: false, message: `id=${id} 无缩略图` };
-        }
-        const buf = raw instanceof Uint8Array ? Buffer.from(raw) : Buffer.from(raw);
-        if (buf.length === 0) {
-          return { success: false, message: `id=${id} 无缩略图` };
-        }
-        return {
-          success: true,
+        const c = (o = (s = i.exec(
+          `SELECT thumbnail_png FROM part_drawing_dimensions WHERE id = ${r} AND thumbnail_png IS NOT NULL LIMIT 1`
+        )[0]) == null ? void 0 : s.values[0]) == null ? void 0 : o[0];
+        if (!c)
+          return { success: !1, message: `id=${r} 无缩略图` };
+        const l = (c instanceof Uint8Array, Buffer.from(c));
+        return l.length === 0 ? { success: !1, message: `id=${r} 无缩略图` } : {
+          success: !0,
           message: "ok",
-          base64: buf.toString("base64")
+          base64: l.toString("base64")
         };
       } finally {
-        db.close();
+        i.close();
       }
-    } catch (e) {
+    } catch (i) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: i instanceof Error ? i.message : String(i)
       };
     }
   }
 );
-function normalizeDbPath(dbPathRaw, fallback) {
-  const p = String(dbPathRaw ?? "").trim();
-  return p ? resolveSafePath(p) : fallback;
+function Se(t, e) {
+  const n = String(t ?? "").trim();
+  return n ? D(n) : e;
 }
-function bomWorkflowColumnExists(db, columnName) {
-  return bomWorkflowTableColumnExists(db, "bom_export_items", columnName);
+function me(t, e) {
+  return _e(t, "bom_export_items", e);
 }
-function bomWorkflowTableColumnExists(db, tableName, columnName) {
-  var _a2, _b;
-  const safeTable = tableName.replace(/'/g, "''");
-  const safeName = columnName.replace(/'/g, "''");
-  const result = db.exec(
-    `SELECT COUNT(*) FROM pragma_table_info('${safeTable}') WHERE name='${safeName}'`
+function _e(t, e, n) {
+  var i, a;
+  const r = e.replace(/'/g, "''"), s = n.replace(/'/g, "''"), o = t.exec(
+    `SELECT COUNT(*) FROM pragma_table_info('${r}') WHERE name='${s}'`
   );
-  return Number(((_b = (_a2 = result[0]) == null ? void 0 : _a2.values[0]) == null ? void 0 : _b[0]) ?? 0) > 0;
+  return Number(((a = (i = o[0]) == null ? void 0 : i.values[0]) == null ? void 0 : a[0]) ?? 0) > 0;
 }
-function ensureBomExportsUniqueConstraint(db) {
-  var _a2, _b, _c, _d, _e, _f;
+function hd(t) {
+  var e, n, r, s, o, i;
   try {
-    const idx = db.exec(
-      `SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_be_assembly_export_uq' LIMIT 1`
+    const a = t.exec(
+      "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_be_assembly_export_uq' LIMIT 1"
     );
-    if (idx.length && ((_b = (_a2 = idx[0]) == null ? void 0 : _a2.values) == null ? void 0 : _b.length)) {
+    if (a.length && ((n = (e = a[0]) == null ? void 0 : e.values) != null && n.length))
       return;
-    }
-    const tableSql = db.exec(
-      `SELECT sql FROM sqlite_master WHERE type='table' AND name='bom_exports' LIMIT 1`
+    const c = t.exec(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='bom_exports' LIMIT 1"
     );
-    const createSql = String(((_e = (_d = (_c = tableSql[0]) == null ? void 0 : _c.values) == null ? void 0 : _d[0]) == null ? void 0 : _e[0]) ?? "");
-    if (createSql.toUpperCase().includes("UNIQUE(ASSEMBLY_PATH, EXPORT_TYPE)")) {
+    if (String(((o = (s = (r = c[0]) == null ? void 0 : r.values) == null ? void 0 : s[0]) == null ? void 0 : o[0]) ?? "").toUpperCase().includes("UNIQUE(ASSEMBLY_PATH, EXPORT_TYPE)"))
       return;
-    }
-    const orphans = db.exec(`
+    const w = (((i = t.exec(`
       SELECT id FROM bom_exports
       WHERE id NOT IN (
         SELECT MAX(id) FROM bom_exports GROUP BY assembly_path, export_type
       )
-    `);
-    const orphanIds = (((_f = orphans[0]) == null ? void 0 : _f.values) ?? []).map((row) => Number(row[0] ?? 0)).filter((id) => id > 0);
-    for (const id of orphanIds) {
-      db.run(`DELETE FROM bom_export_item_children WHERE export_id = ?`, [id]);
-      db.run(`DELETE FROM bom_export_items WHERE export_id = ?`, [id]);
-      db.run(`DELETE FROM bom_export_item_status_log WHERE export_id = ?`, [id]);
-      db.run(`DELETE FROM bom_exports WHERE id = ?`, [id]);
-    }
-    db.run(
-      `CREATE UNIQUE INDEX IF NOT EXISTS idx_be_assembly_export_uq ON bom_exports(assembly_path, export_type)`
+    `)[0]) == null ? void 0 : i.values) ?? []).map((d) => Number(d[0] ?? 0)).filter((d) => d > 0);
+    for (const d of w)
+      t.run("DELETE FROM bom_export_item_children WHERE export_id = ?", [d]), t.run("DELETE FROM bom_export_items WHERE export_id = ?", [d]), t.run("DELETE FROM bom_export_item_status_log WHERE export_id = ?", [d]), t.run("DELETE FROM bom_exports WHERE id = ?", [d]);
+    t.run(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_be_assembly_export_uq ON bom_exports(assembly_path, export_type)"
     );
-  } catch (e) {
+  } catch (a) {
     console.warn(
       "[bom_workflow] ensureBomExportsUniqueConstraint failed:",
-      e instanceof Error ? e.message : e
+      a instanceof Error ? a.message : a
     );
   }
 }
-function ensureBomWorkflowSchema(db) {
-  db.run(`
+function pd(t) {
+  if (t.run(`
     CREATE TABLE IF NOT EXISTS bom_exports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       assembly_path TEXT NOT NULL,
@@ -9867,9 +7982,7 @@ function ensureBomWorkflowSchema(db) {
       exported_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
       UNIQUE(assembly_path, export_type)
     );
-  `);
-  db.run(`CREATE INDEX IF NOT EXISTS idx_be_excel_path ON bom_exports(excel_path);`);
-  db.run(`
+  `), t.run("CREATE INDEX IF NOT EXISTS idx_be_excel_path ON bom_exports(excel_path);"), t.run(`
     CREATE TABLE IF NOT EXISTS bom_export_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       export_id INTEGER NOT NULL,
@@ -9883,9 +7996,7 @@ function ensureBomWorkflowSchema(db) {
       production_status TEXT NOT NULL DEFAULT '未提交',
       UNIQUE(export_id, row_index)
     );
-  `);
-  db.run(`CREATE INDEX IF NOT EXISTS idx_bei_export_id ON bom_export_items(export_id);`);
-  db.run(`
+  `), t.run("CREATE INDEX IF NOT EXISTS idx_bei_export_id ON bom_export_items(export_id);"), t.run(`
     CREATE TABLE IF NOT EXISTS bom_export_item_status_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       export_id INTEGER NOT NULL,
@@ -9894,11 +8005,9 @@ function ensureBomWorkflowSchema(db) {
       production_status TEXT NOT NULL,
       changed_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
     );
-  `);
-  db.run(
-    `CREATE INDEX IF NOT EXISTS idx_beisl_export_part ON bom_export_item_status_log(export_id, part_name, category_group);`
-  );
-  db.run(`
+  `), t.run(
+    "CREATE INDEX IF NOT EXISTS idx_beisl_export_part ON bom_export_item_status_log(export_id, part_name, category_group);"
+  ), t.run(`
     CREATE TABLE IF NOT EXISTS bom_export_item_children (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       export_id INTEGER NOT NULL,
@@ -9912,221 +8021,159 @@ function ensureBomWorkflowSchema(db) {
       paint_color TEXT,
       FOREIGN KEY(export_id) REFERENCES bom_exports(id) ON DELETE CASCADE
     );
-  `);
-  db.run(
-    `CREATE INDEX IF NOT EXISTS idx_beic_export_parent ON bom_export_item_children(export_id, parent_part_name);`
-  );
-  ensureBomExportsUniqueConstraint(db);
-  if (!bomWorkflowColumnExists(db, "production_status")) {
-    db.run(`ALTER TABLE bom_export_items ADD COLUMN production_status TEXT NOT NULL DEFAULT '未提交'`);
-  }
-  if (!bomWorkflowColumnExists(db, "section_name")) {
-    db.run(`ALTER TABLE bom_export_items ADD COLUMN section_name TEXT NOT NULL DEFAULT ''`);
-  }
-  if (!bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete")) {
-    db.run(`ALTER TABLE bom_exports ADD COLUMN workflow_complete INTEGER NOT NULL DEFAULT 0`);
-  }
-  if (bomWorkflowColumnExists(db, "is_produced")) {
-    const legacy = db.exec(
-      `SELECT id, category_group, is_produced, production_status FROM bom_export_items`
+  `), t.run(
+    "CREATE INDEX IF NOT EXISTS idx_beic_export_parent ON bom_export_item_children(export_id, parent_part_name);"
+  ), hd(t), me(t, "production_status") || t.run("ALTER TABLE bom_export_items ADD COLUMN production_status TEXT NOT NULL DEFAULT '未提交'"), me(t, "section_name") || t.run("ALTER TABLE bom_export_items ADD COLUMN section_name TEXT NOT NULL DEFAULT ''"), _e(t, "bom_exports", "workflow_complete") || t.run("ALTER TABLE bom_exports ADD COLUMN workflow_complete INTEGER NOT NULL DEFAULT 0"), me(t, "is_produced")) {
+    const e = t.exec(
+      "SELECT id, category_group, is_produced, production_status FROM bom_export_items"
     );
-    if (legacy.length && legacy[0].values.length) {
-      for (const row of legacy[0].values) {
-        const v = row;
-        const id = Number(v[0] ?? 0);
-        const categoryGroup = String(v[1] ?? "");
-        const isProduced = Number(v[2] ?? 0) !== 0;
-        const current = String(v[3] ?? "").trim();
-        if (!id || current && current !== defaultProductionStatus()) {
+    if (e.length && e[0].values.length)
+      for (const n of e[0].values) {
+        const r = n, s = Number(r[0] ?? 0), o = String(r[1] ?? ""), i = Number(r[2] ?? 0) !== 0, a = String(r[3] ?? "").trim();
+        if (!s || a && a !== vt())
           continue;
-        }
-        const next = migrateLegacyIsProduced(categoryGroup, isProduced);
-        db.run(`UPDATE bom_export_items SET production_status = ? WHERE id = ?`, [next, id]);
+        const c = Bs(o, i);
+        t.run("UPDATE bom_export_items SET production_status = ? WHERE id = ?", [c, s]);
       }
-    }
   }
 }
-async function openBomWorkflowDb(dbPath) {
-  const SQL = await loadSqlJs();
-  let db;
-  if (existsSync(dbPath)) {
-    const buffer = await fs.readFile(dbPath);
-    db = new SQL.Database(buffer);
+async function ge(t) {
+  const e = await ue();
+  let n;
+  if (I(t)) {
+    const r = await _.readFile(t);
+    n = new e.Database(r);
   } else {
-    const dir = path.dirname(dbPath);
-    await fs.mkdir(dir, { recursive: true });
-    db = new SQL.Database();
+    const r = u.dirname(t);
+    await _.mkdir(r, { recursive: !0 }), n = new e.Database();
   }
-  ensureBomWorkflowSchema(db);
-  return db;
+  return pd(n), n;
 }
-function bomItemKey(partName, categoryGroup) {
-  return `${partName.trim().toLowerCase()}\0${categoryGroup.trim().toLowerCase()}`;
+function _i(t, e) {
+  return `${t.trim().toLowerCase()}\0${e.trim().toLowerCase()}`;
 }
-function appendProductionStatusLog(db, exportId, partName, categoryGroup, productionStatus) {
-  var _a2, _b, _c, _d;
-  const status = coerceProductionStatus(categoryGroup, productionStatus);
-  db.run(
+function Ei(t, e, n, r, s) {
+  var h, w, d, m;
+  const o = ve(r, s);
+  t.run(
     `INSERT INTO bom_export_item_status_log
       (export_id, part_name, category_group, production_status, changed_at)
      VALUES (?, ?, ?, ?, datetime('now','localtime'))`,
-    [exportId, partName, categoryGroup, status]
+    [e, n, r, o]
   );
-  const result = db.exec(`SELECT last_insert_rowid()`);
-  const logId = Number(((_b = (_a2 = result[0]) == null ? void 0 : _a2.values[0]) == null ? void 0 : _b[0]) ?? 0);
-  const timeResult = db.exec(
-    `SELECT changed_at FROM bom_export_item_status_log WHERE id = ${Math.floor(logId)} LIMIT 1`
-  );
-  const changedAt = String(((_d = (_c = timeResult[0]) == null ? void 0 : _c.values[0]) == null ? void 0 : _d[0]) ?? "");
-  return logId > 0 ? { id: logId, productionStatus: status, changedAt } : null;
+  const i = t.exec("SELECT last_insert_rowid()"), a = Number(((w = (h = i[0]) == null ? void 0 : h.values[0]) == null ? void 0 : w[0]) ?? 0), c = t.exec(
+    `SELECT changed_at FROM bom_export_item_status_log WHERE id = ${Math.floor(a)} LIMIT 1`
+  ), l = String(((m = (d = c[0]) == null ? void 0 : d.values[0]) == null ? void 0 : m[0]) ?? "");
+  return a > 0 ? { id: a, productionStatus: o, changedAt: l } : null;
 }
-function loadStatusHistoryMap(db, exportId) {
-  const map = /* @__PURE__ */ new Map();
-  const result = db.exec(
+function gd(t, e) {
+  const n = /* @__PURE__ */ new Map(), r = t.exec(
     `SELECT id, part_name, category_group, production_status, changed_at
      FROM bom_export_item_status_log
-     WHERE export_id = ${Math.floor(exportId)}
+     WHERE export_id = ${Math.floor(e)}
      ORDER BY id DESC`
   );
-  if (!result.length) {
-    return map;
+  if (!r.length)
+    return n;
+  for (const s of r[0].values) {
+    const o = s, i = String(o[1] ?? ""), a = String(o[2] ?? ""), c = _i(i, a), l = {
+      id: Number(o[0] ?? 0),
+      productionStatus: String(o[3] ?? ""),
+      changedAt: String(o[4] ?? "")
+    }, h = n.get(c) ?? [];
+    h.push(l), n.set(c, h);
   }
-  for (const row of result[0].values) {
-    const v = row;
-    const partName = String(v[1] ?? "");
-    const categoryGroup = String(v[2] ?? "");
-    const key = bomItemKey(partName, categoryGroup);
-    const entry = {
-      id: Number(v[0] ?? 0),
-      productionStatus: String(v[3] ?? ""),
-      changedAt: String(v[4] ?? "")
-    };
-    const list = map.get(key) ?? [];
-    list.push(entry);
-    map.set(key, list);
-  }
-  return map;
+  return n;
 }
-function readBomItemById(db, itemId) {
-  const hasLegacy = bomWorkflowColumnExists(db, "is_produced");
-  const selectCols = hasLegacy ? "export_id, part_name, category_group, production_status, is_produced" : "export_id, part_name, category_group, production_status";
-  const result = db.exec(
-    `SELECT ${selectCols} FROM bom_export_items WHERE id = ${Math.floor(itemId)} LIMIT 1`
+function wd(t, e) {
+  const n = me(t, "is_produced"), r = n ? "export_id, part_name, category_group, production_status, is_produced" : "export_id, part_name, category_group, production_status", s = t.exec(
+    `SELECT ${r} FROM bom_export_items WHERE id = ${Math.floor(e)} LIMIT 1`
   );
-  if (!result.length || !result[0].values.length) {
+  if (!s.length || !s[0].values.length)
     return null;
-  }
-  const v = result[0].values[0];
-  const categoryGroup = String(v[2] ?? "");
-  const rowRecord = { production_status: v[3] };
-  if (hasLegacy) {
-    rowRecord.is_produced = v[4];
-  }
-  return {
-    exportId: Number(v[0] ?? 0),
-    partName: String(v[1] ?? ""),
-    categoryGroup,
-    productionStatus: readBomItemProductionStatus(rowRecord, categoryGroup)
+  const o = s[0].values[0], i = String(o[2] ?? ""), a = { production_status: o[3] };
+  return n && (a.is_produced = o[4]), {
+    exportId: Number(o[0] ?? 0),
+    partName: String(o[1] ?? ""),
+    categoryGroup: i,
+    productionStatus: Rr(a, i)
   };
 }
-function readBomItemProductionStatus(row, categoryGroup) {
-  const fromColumn = String(row.production_status ?? "").trim();
-  if (fromColumn) {
-    return coerceProductionStatus(categoryGroup, fromColumn);
-  }
-  if ("is_produced" in row) {
-    return migrateLegacyIsProduced(categoryGroup, Number(row.is_produced ?? 0) !== 0);
-  }
-  return defaultProductionStatus();
+function Rr(t, e) {
+  const n = String(t.production_status ?? "").trim();
+  return n ? ve(e, n) : "is_produced" in t ? Bs(e, Number(t.is_produced ?? 0) !== 0) : vt();
 }
-function readBomExportByExcelPath(db, excelPath) {
-  var _a2;
-  const hasComplete = bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete");
-  const cols = hasComplete ? "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete" : "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at";
-  const result = db.exec(
-    `SELECT ${cols}
+function kt(t, e) {
+  var i;
+  const n = _e(t, "bom_exports", "workflow_complete"), r = n ? "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete" : "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at", s = t.exec(
+    `SELECT ${r}
      FROM bom_exports
-     WHERE lower(excel_path) = lower('${excelPath.replace(/'/g, "''")}')
+     WHERE lower(excel_path) = lower('${e.replace(/'/g, "''")}')
      LIMIT 1`
   );
-  if (!result.length || !((_a2 = result[0]) == null ? void 0 : _a2.values.length)) {
+  if (!s.length || !((i = s[0]) != null && i.values.length))
     return null;
-  }
-  const v = result[0].values[0];
+  const o = s[0].values[0];
   return {
-    id: Number(v[0] ?? 0),
-    assemblyPath: String(v[1] ?? ""),
-    exportType: String(v[2] ?? ""),
-    excelPath: String(v[3] ?? ""),
-    assemblyDisplayName: String(v[4] ?? ""),
-    exportedAt: String(v[5] ?? ""),
-    workflowComplete: hasComplete ? Number(v[6] ?? 0) !== 0 : false
+    id: Number(o[0] ?? 0),
+    assemblyPath: String(o[1] ?? ""),
+    exportType: String(o[2] ?? ""),
+    excelPath: String(o[3] ?? ""),
+    assemblyDisplayName: String(o[4] ?? ""),
+    exportedAt: String(o[5] ?? ""),
+    workflowComplete: n ? Number(o[6] ?? 0) !== 0 : !1
   };
 }
-function readBomExportByAssemblyPath(db, assemblyPath, exportType) {
-  var _a2;
-  const asm = assemblyPath.replace(/'/g, "''");
-  const type = exportType.replace(/'/g, "''");
-  const hasComplete = bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete");
-  const cols = hasComplete ? "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete" : "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at";
-  const result = db.exec(
-    `SELECT ${cols}
+function Pi(t, e, n) {
+  var l;
+  const r = e.replace(/'/g, "''"), s = n.replace(/'/g, "''"), o = _e(t, "bom_exports", "workflow_complete"), i = o ? "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete" : "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at", a = t.exec(
+    `SELECT ${i}
      FROM bom_exports
-     WHERE lower(assembly_path) = lower('${asm}')
-       AND export_type = '${type}'
+     WHERE lower(assembly_path) = lower('${r}')
+       AND export_type = '${s}'
      LIMIT 1`
   );
-  if (!result.length || !((_a2 = result[0]) == null ? void 0 : _a2.values.length)) {
+  if (!a.length || !((l = a[0]) != null && l.values.length))
     return null;
-  }
-  const v = result[0].values[0];
+  const c = a[0].values[0];
   return {
-    id: Number(v[0] ?? 0),
-    assemblyPath: String(v[1] ?? ""),
-    exportType: String(v[2] ?? ""),
-    excelPath: String(v[3] ?? ""),
-    assemblyDisplayName: String(v[4] ?? ""),
-    exportedAt: String(v[5] ?? ""),
-    workflowComplete: hasComplete ? Number(v[6] ?? 0) !== 0 : false
+    id: Number(c[0] ?? 0),
+    assemblyPath: String(c[1] ?? ""),
+    exportType: String(c[2] ?? ""),
+    excelPath: String(c[3] ?? ""),
+    assemblyDisplayName: String(c[4] ?? ""),
+    exportedAt: String(c[5] ?? ""),
+    workflowComplete: o ? Number(c[6] ?? 0) !== 0 : !1
   };
 }
-function readBomItemChildrenByExportId(db, exportId) {
-  const map = /* @__PURE__ */ new Map();
-  const result = db.exec(
+function yd(t, e) {
+  const n = /* @__PURE__ */ new Map(), r = t.exec(
     `SELECT parent_part_name, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color
      FROM bom_export_item_children
-     WHERE export_id = ${Math.floor(exportId)}
+     WHERE export_id = ${Math.floor(e)}
      ORDER BY parent_part_name, row_index`
   );
-  if (!result.length) {
-    return map;
+  if (!r.length)
+    return n;
+  const s = r[0].columns;
+  for (const o of r[0].values) {
+    const i = o, a = (w) => {
+      const d = s.indexOf(w);
+      return d >= 0 ? i[d] : "";
+    }, c = String(a("parent_part_name") ?? ""), l = {
+      partName: String(a("part_name") ?? ""),
+      quantity: Number(a("quantity") ?? 1) || 1,
+      dimension: String(a("dimension") ?? ""),
+      categoryGroup: String(a("category_group") ?? ""),
+      paintStatus: String(a("paint_status") ?? ""),
+      paintColor: String(a("paint_color") ?? "")
+    }, h = n.get(c) ?? [];
+    h.push(l), n.set(c, h);
   }
-  const cols = result[0].columns;
-  for (const row of result[0].values) {
-    const v = row;
-    const get = (name) => {
-      const idx = cols.indexOf(name);
-      return idx >= 0 ? v[idx] : "";
-    };
-    const parentPartName = String(get("parent_part_name") ?? "");
-    const child = {
-      partName: String(get("part_name") ?? ""),
-      quantity: Number(get("quantity") ?? 1) || 1,
-      dimension: String(get("dimension") ?? ""),
-      categoryGroup: String(get("category_group") ?? ""),
-      paintStatus: String(get("paint_status") ?? ""),
-      paintColor: String(get("paint_color") ?? "")
-    };
-    const bucket = map.get(parentPartName) ?? [];
-    bucket.push(child);
-    map.set(parentPartName, bucket);
-  }
-  return map;
+  return n;
 }
-function readBomItemsByExportId(db, exportId) {
-  const hasLegacy = bomWorkflowColumnExists(db, "is_produced");
-  const hasSection = bomWorkflowColumnExists(db, "section_name");
-  const selectCols = [
+function qe(t, e) {
+  const n = me(t, "is_produced"), r = me(t, "section_name"), s = [
     "id",
     "export_id",
     "row_index",
@@ -10137,1054 +8184,816 @@ function readBomItemsByExportId(db, exportId) {
     "paint_status",
     "paint_color",
     "production_status",
-    ...hasLegacy ? ["is_produced"] : [],
-    ...hasSection ? ["section_name"] : []
-  ].join(", ");
-  const result = db.exec(
-    `SELECT ${selectCols}
+    ...n ? ["is_produced"] : [],
+    ...r ? ["section_name"] : []
+  ].join(", "), o = t.exec(
+    `SELECT ${s}
      FROM bom_export_items
-     WHERE export_id = ${Math.floor(exportId)}`
+     WHERE export_id = ${Math.floor(e)}`
   );
-  if (!result.length) {
+  if (!o.length)
     return [];
-  }
-  const cols = result[0].columns;
-  const historyMap = loadStatusHistoryMap(db, exportId);
-  const childrenMap = readBomItemChildrenByExportId(db, exportId);
-  const items = result[0].values.map((row) => {
-    const v = row;
-    const get = (name) => {
-      const idx = cols.indexOf(name);
-      return idx >= 0 ? v[idx] : "";
+  const i = o[0].columns, a = gd(t, e), c = yd(t, e), l = o[0].values.map((h) => {
+    const w = h, d = (E) => {
+      const C = i.indexOf(E);
+      return C >= 0 ? w[C] : "";
+    }, m = String(d("category_group") ?? ""), p = String(d("part_name") ?? ""), g = {
+      production_status: d("production_status")
     };
-    const categoryGroup = String(get("category_group") ?? "");
-    const partName = String(get("part_name") ?? "");
-    const rowRecord = {
-      production_status: get("production_status")
-    };
-    if (hasLegacy) {
-      rowRecord.is_produced = get("is_produced");
-    }
-    const children = childrenMap.get(partName) ?? [];
-    const sectionName = hasSection ? String(get("section_name") ?? "").trim() : "";
+    n && (g.is_produced = d("is_produced"));
+    const f = c.get(p) ?? [], y = r ? String(d("section_name") ?? "").trim() : "";
     return {
-      id: Number(get("id") ?? 0),
-      exportId: Number(get("export_id") ?? 0),
-      rowIndex: Number(get("row_index") ?? 0),
-      partName,
-      quantity: Number(get("quantity") ?? 1) || 1,
-      dimension: String(get("dimension") ?? ""),
-      categoryGroup,
-      paintStatus: String(get("paint_status") ?? ""),
-      paintColor: String(get("paint_color") ?? ""),
-      productionStatus: readBomItemProductionStatus(rowRecord, categoryGroup),
-      sectionName: sectionName || void 0,
-      statusHistory: historyMap.get(bomItemKey(partName, categoryGroup)) ?? [],
-      children: children.length > 0 ? children : void 0,
-      childCount: children.length > 0 ? children.length : void 0
+      id: Number(d("id") ?? 0),
+      exportId: Number(d("export_id") ?? 0),
+      rowIndex: Number(d("row_index") ?? 0),
+      partName: p,
+      quantity: Number(d("quantity") ?? 1) || 1,
+      dimension: String(d("dimension") ?? ""),
+      categoryGroup: m,
+      paintStatus: String(d("paint_status") ?? ""),
+      paintColor: String(d("paint_color") ?? ""),
+      productionStatus: Rr(g, m),
+      sectionName: y || void 0,
+      statusHistory: a.get(_i(p, m)) ?? [],
+      children: f.length > 0 ? f : void 0,
+      childCount: f.length > 0 ? f.length : void 0
     };
   });
-  return sortBomWorkflowItems(items);
+  return Us(l);
 }
-function loadProductionStatuses(db, exportId) {
-  const map = /* @__PURE__ */ new Map();
-  const hasLegacy = bomWorkflowColumnExists(db, "is_produced");
-  const hasSection = bomWorkflowColumnExists(db, "section_name");
-  const selectCols = [
+function bd(t, e) {
+  const n = /* @__PURE__ */ new Map(), r = me(t, "is_produced"), s = me(t, "section_name"), o = [
     "part_name",
     "category_group",
     "production_status",
-    ...hasLegacy ? ["is_produced"] : [],
-    ...hasSection ? ["section_name"] : []
-  ].join(", ");
-  const result = db.exec(
-    `SELECT ${selectCols} FROM bom_export_items WHERE export_id = ${Math.floor(exportId)}`
+    ...r ? ["is_produced"] : [],
+    ...s ? ["section_name"] : []
+  ].join(", "), i = t.exec(
+    `SELECT ${o} FROM bom_export_items WHERE export_id = ${Math.floor(e)}`
   );
-  if (!result.length) {
-    return map;
-  }
-  const cols = result[0].columns;
-  for (const row of result[0].values) {
-    const v = row;
-    const get = (name) => {
-      const idx = cols.indexOf(name);
-      return idx >= 0 ? v[idx] : "";
+  if (!i.length)
+    return n;
+  const a = i[0].columns;
+  for (const c of i[0].values) {
+    const l = c, h = (f) => {
+      const y = a.indexOf(f);
+      return y >= 0 ? l[y] : "";
+    }, w = String(h("part_name") ?? ""), d = String(h("category_group") ?? ""), m = s ? String(h("section_name") ?? "").trim() : "", p = {
+      production_status: h("production_status")
     };
-    const partName = String(get("part_name") ?? "");
-    const categoryGroup = String(get("category_group") ?? "");
-    const section = hasSection ? String(get("section_name") ?? "").trim() : "";
-    const rowRecord = {
-      production_status: get("production_status")
-    };
-    if (hasLegacy) {
-      rowRecord.is_produced = get("is_produced");
-    }
-    const status = readBomItemProductionStatus(rowRecord, categoryGroup);
-    map.set(`${section}\0${partName.trim().toLowerCase()}\0${categoryGroup.trim().toLowerCase()}`, status);
-    map.set(`${partName.trim().toLowerCase()}\0${categoryGroup.trim().toLowerCase()}`, status);
+    r && (p.is_produced = h("is_produced"));
+    const g = Rr(p, d);
+    n.set(`${m}\0${w.trim().toLowerCase()}\0${d.trim().toLowerCase()}`, g), n.set(`${w.trim().toLowerCase()}\0${d.trim().toLowerCase()}`, g);
   }
-  return map;
+  return n;
 }
-async function readExcelMatricesWithSheetNames(filePath) {
-  const wb = new ExcelJSWorkbook();
-  await wb.xlsx.readFile(filePath);
-  const out = [];
-  for (const ws of wb.worksheets) {
-    const matrix = [];
-    ws.eachRow({ includeEmpty: true }, (row) => {
-      const cells = [];
-      row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-        while (cells.length < colNumber - 1) {
-          cells.push("");
-        }
-        cells[colNumber - 1] = excelCellToDisplayText(cell.value);
-      });
-      matrix.push(cells);
-    });
-    while (matrix.length > 0 && matrix[matrix.length - 1].every((cell) => !cell.trim())) {
-      matrix.pop();
-    }
-    if (matrix.length) {
-      out.push({ sheetName: String(ws.name ?? "").trim(), matrix });
-    }
+async function Sd(t) {
+  const e = new Ot();
+  await e.xlsx.readFile(t);
+  const n = [];
+  for (const r of e.worksheets) {
+    const s = [];
+    for (r.eachRow({ includeEmpty: !0 }, (o) => {
+      const i = [];
+      o.eachCell({ includeEmpty: !0 }, (a, c) => {
+        for (; i.length < c - 1; )
+          i.push("");
+        i[c - 1] = Lr(a.value);
+      }), s.push(i);
+    }); s.length > 0 && s[s.length - 1].every((o) => !o.trim()); )
+      s.pop();
+    s.length && n.push({ sheetName: String(r.name ?? "").trim(), matrix: s });
   }
-  return out;
+  return n;
 }
-function pathLeafNameLocal(fullPath) {
-  const t = String(fullPath ?? "").replace(/[\\/]+$/, "");
-  const parts = t.split(/[/\\]/);
-  return parts[parts.length - 1] ?? "";
+function Bt(t) {
+  const n = String(t ?? "").replace(/[\\/]+$/, "").split(/[/\\]/);
+  return n[n.length - 1] ?? "";
 }
-function orderFolderMeta(assemblyPath, excelPath) {
-  const folder = resolveOrderFolderFromAbsolutePath(excelPath) ?? resolveOrderFolderFromAbsolutePath(assemblyPath);
+function $e(t, e) {
+  const n = At(e) ?? At(t);
   return {
-    orderFolder: folder,
-    orderFolderName: folder ? pathLeafNameLocal(folder) : null
+    orderFolder: n,
+    orderFolderName: n ? Bt(n) : null
   };
 }
-function upsertBomExportHeader(db, assemblyPath, exportType, excelPath, assemblyDisplayName) {
-  var _a2, _b;
-  const hasComplete = bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete");
-  if (hasComplete) {
-    db.run(
-      `INSERT INTO bom_exports (assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete)
+function Ti(t, e, n, r, s) {
+  var c, l;
+  _e(t, "bom_exports", "workflow_complete") ? t.run(
+    `INSERT INTO bom_exports (assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete)
        VALUES (?, ?, ?, ?, datetime('now','localtime'), 0)
        ON CONFLICT(assembly_path, export_type) DO UPDATE SET
          excel_path = excluded.excel_path,
          assembly_display_name = excluded.assembly_display_name,
          exported_at = excluded.exported_at`,
-      [assemblyPath, exportType, excelPath, assemblyDisplayName]
-    );
-  } else {
-    db.run(
-      `INSERT INTO bom_exports (assembly_path, export_type, excel_path, assembly_display_name, exported_at)
+    [e, n, r, s]
+  ) : t.run(
+    `INSERT INTO bom_exports (assembly_path, export_type, excel_path, assembly_display_name, exported_at)
        VALUES (?, ?, ?, ?, datetime('now','localtime'))
        ON CONFLICT(assembly_path, export_type) DO UPDATE SET
          excel_path = excluded.excel_path,
          assembly_display_name = excluded.assembly_display_name,
          exported_at = excluded.exported_at`,
-      [assemblyPath, exportType, excelPath, assemblyDisplayName]
-    );
-  }
-  const result = db.exec(
-    `SELECT id FROM bom_exports
-     WHERE lower(assembly_path) = lower('${assemblyPath.replace(/'/g, "''")}')
-       AND lower(export_type) = lower('${exportType.replace(/'/g, "''")}')
-     LIMIT 1`
+    [e, n, r, s]
   );
-  const id = (_b = (_a2 = result[0]) == null ? void 0 : _a2.values[0]) == null ? void 0 : _b[0];
-  return Number(id ?? 0);
+  const a = (l = (c = t.exec(
+    `SELECT id FROM bom_exports
+     WHERE lower(assembly_path) = lower('${e.replace(/'/g, "''")}')
+       AND lower(export_type) = lower('${n.replace(/'/g, "''")}')
+     LIMIT 1`
+  )[0]) == null ? void 0 : c.values[0]) == null ? void 0 : l[0];
+  return Number(a ?? 0);
 }
-ipcMain.handle(
+S.handle(
   "bom-workflow:query-by-excel",
-  async (_e, payload) => {
-    const excelPath = resolveSafePath(String((payload == null ? void 0 : payload.excelPath) ?? "").trim());
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    if (!excelPath) {
-      return { success: false, message: "excelPath 不能为空" };
-    }
-    if (!existsSync(dbPath)) {
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.excelPath) ?? "").trim()), r = Se(e == null ? void 0 : e.dbPath, pe);
+    if (!n)
+      return { success: !1, message: "excelPath 不能为空" };
+    if (!I(r))
       return {
-        success: true,
+        success: !0,
         message: "数据库尚不存在,预览时将尝试从 Excel 导入",
-        dbPath,
+        dbPath: r,
         export: null,
         items: []
       };
-    }
     try {
-      const db = await openBomWorkflowDb(dbPath);
+      const s = await ge(r);
       try {
-        const exp = readBomExportByExcelPath(db, excelPath);
-        if (!exp) {
+        const o = kt(s, n);
+        if (!o)
           return {
-            success: true,
+            success: !0,
             message: "数据库中尚无该 Excel 对应记录",
-            dbPath,
+            dbPath: r,
             export: null,
             items: []
           };
-        }
-        const items = readBomItemsByExportId(db, exp.id);
+        const i = qe(s, o.id);
         return {
-          success: true,
-          message: items.length > 0 ? `共 ${items.length} 条零件` : "尚无零件明细",
-          dbPath,
-          export: exp,
-          items
+          success: !0,
+          message: i.length > 0 ? `共 ${i.length} 条零件` : "尚无零件明细",
+          dbPath: r,
+          export: o,
+          items: i
         };
       } finally {
-        db.close();
+        s.close();
       }
-    } catch (e) {
+    } catch (s) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath,
+        success: !1,
+        message: s instanceof Error ? s.message : String(s),
+        dbPath: r,
         export: null,
         items: []
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "bom-workflow:query-by-assembly",
-  async (_e, payload) => {
-    const assemblyPath = resolveSafePath(String((payload == null ? void 0 : payload.assemblyPath) ?? "").trim());
-    const exportType = String((payload == null ? void 0 : payload.exportType) ?? "喷漆").trim() || "喷漆";
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    if (!assemblyPath) {
-      return { success: false, message: "assemblyPath 不能为空" };
-    }
-    if (!existsSync(dbPath)) {
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.assemblyPath) ?? "").trim()), r = String((e == null ? void 0 : e.exportType) ?? "喷漆").trim() || "喷漆", s = Se(e == null ? void 0 : e.dbPath, pe);
+    if (!n)
+      return { success: !1, message: "assemblyPath 不能为空" };
+    if (!I(s))
       return {
-        success: true,
+        success: !0,
         message: "数据库尚不存在",
-        dbPath,
+        dbPath: s,
         export: null,
         items: []
       };
-    }
     try {
-      const db = await openBomWorkflowDb(dbPath);
+      const o = await ge(s);
       try {
-        const exp = readBomExportByAssemblyPath(db, assemblyPath, exportType);
-        if (!exp) {
+        const i = Pi(o, n, r);
+        if (!i)
           return {
-            success: true,
+            success: !0,
             message: "数据库中尚无该装配体的喷漆 BOM 记录",
-            dbPath,
+            dbPath: s,
             export: null,
             items: []
           };
-        }
-        const items = readBomItemsByExportId(db, exp.id);
+        const a = qe(o, i.id);
         return {
-          success: true,
-          message: items.length > 0 ? `共 ${items.length} 条零件` : "尚无零件明细",
-          dbPath,
-          export: exp,
-          items
+          success: !0,
+          message: a.length > 0 ? `共 ${a.length} 条零件` : "尚无零件明细",
+          dbPath: s,
+          export: i,
+          items: a
         };
       } finally {
-        db.close();
+        o.close();
       }
-    } catch (e) {
+    } catch (o) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath,
+        success: !1,
+        message: o instanceof Error ? o.message : String(o),
+        dbPath: s,
         export: null,
         items: []
       };
     }
   }
 );
-const PAINT_BOM_EXPORT_TYPES = ["喷漆单位零件BOM", "喷漆", "装配体层级表"];
-function queryBomWorkflowDetailInDb(db, assemblyPath, excelPaths, exportTypes) {
-  var _a2;
-  if (assemblyPath.trim() && exportTypes.length > 0) {
-    const asm = assemblyPath.replace(/'/g, "''");
-    const typeList = exportTypes.map((t) => `'${String(t ?? "").trim().replace(/'/g, "''").toLowerCase()}'`).filter((t) => t !== "''").join(", ");
-    const typeOrder = exportTypes.map((t, i) => `WHEN lower(export_type) = '${String(t ?? "").trim().replace(/'/g, "''").toLowerCase()}' THEN ${i}`).join(" ");
-    if (typeList) {
-      const result = db.exec(
+const _d = ["喷漆单位零件BOM", "喷漆", "装配体层级表"];
+function Ed(t, e, n, r) {
+  var o;
+  if (e.trim() && r.length > 0) {
+    const i = e.replace(/'/g, "''"), a = r.map((l) => `'${String(l ?? "").trim().replace(/'/g, "''").toLowerCase()}'`).filter((l) => l !== "''").join(", "), c = r.map((l, h) => `WHEN lower(export_type) = '${String(l ?? "").trim().replace(/'/g, "''").toLowerCase()}' THEN ${h}`).join(" ");
+    if (a) {
+      const l = t.exec(
         `SELECT id, assembly_path, export_type, excel_path, assembly_display_name, exported_at
          FROM bom_exports
-         WHERE lower(assembly_path) = lower('${asm}')
-           AND lower(export_type) IN (${typeList})
-         ORDER BY CASE ${typeOrder} ELSE 99 END, exported_at DESC, id DESC
+         WHERE lower(assembly_path) = lower('${i}')
+           AND lower(export_type) IN (${a})
+         ORDER BY CASE ${c} ELSE 99 END, exported_at DESC, id DESC
          LIMIT 1`
       );
-      if (result.length && ((_a2 = result[0]) == null ? void 0 : _a2.values.length)) {
-        const v = result[0].values[0];
-        const exp = {
-          id: Number(v[0] ?? 0),
-          assemblyPath: String(v[1] ?? ""),
-          exportType: String(v[2] ?? ""),
-          excelPath: String(v[3] ?? ""),
-          assemblyDisplayName: String(v[4] ?? ""),
-          exportedAt: String(v[5] ?? "")
-        };
-        const items = readBomItemsByExportId(db, exp.id);
-        if (items.length > 0) {
-          return { export: exp, items };
-        }
+      if (l.length && ((o = l[0]) != null && o.values.length)) {
+        const h = l[0].values[0], w = {
+          id: Number(h[0] ?? 0),
+          assemblyPath: String(h[1] ?? ""),
+          exportType: String(h[2] ?? ""),
+          excelPath: String(h[3] ?? ""),
+          assemblyDisplayName: String(h[4] ?? ""),
+          exportedAt: String(h[5] ?? "")
+        }, d = qe(t, w.id);
+        if (d.length > 0)
+          return { export: w, items: d };
       }
     }
   }
-  const seenExcel = /* @__PURE__ */ new Set();
-  for (const excelPath of excelPaths) {
-    const key = excelPath.trim().toLowerCase();
-    if (!key || seenExcel.has(key)) {
+  const s = /* @__PURE__ */ new Set();
+  for (const i of n) {
+    const a = i.trim().toLowerCase();
+    if (!a || s.has(a))
       continue;
-    }
-    seenExcel.add(key);
-    const exp = readBomExportByExcelPath(db, excelPath);
-    if (!exp) {
+    s.add(a);
+    const c = kt(t, i);
+    if (!c)
       continue;
-    }
-    const items = readBomItemsByExportId(db, exp.id);
-    if (items.length > 0) {
-      return { export: exp, items };
-    }
+    const l = qe(t, c.id);
+    if (l.length > 0)
+      return { export: c, items: l };
   }
   return null;
 }
-ipcMain.handle(
+S.handle(
   "bom-workflow:query-detail",
-  async (_e, payload) => {
-    const assemblyPath = resolveSafePath(String((payload == null ? void 0 : payload.assemblyPath) ?? "").trim());
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    const excelPaths = (Array.isArray(payload == null ? void 0 : payload.excelPaths) ? payload.excelPaths : []).map((p) => resolveSafePath(String(p ?? "").trim())).filter(Boolean);
-    const exportTypes = (Array.isArray(payload == null ? void 0 : payload.exportTypes) && payload.exportTypes.length > 0 ? payload.exportTypes : [...PAINT_BOM_EXPORT_TYPES]).map((t) => String(t ?? "").trim()).filter(Boolean);
-    if (!assemblyPath && excelPaths.length === 0) {
-      return { success: false, message: "assemblyPath 或 excelPaths 不能为空" };
-    }
-    if (!existsSync(dbPath)) {
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.assemblyPath) ?? "").trim()), r = Se(e == null ? void 0 : e.dbPath, pe), s = (Array.isArray(e == null ? void 0 : e.excelPaths) ? e.excelPaths : []).map((i) => D(String(i ?? "").trim())).filter(Boolean), o = (Array.isArray(e == null ? void 0 : e.exportTypes) && e.exportTypes.length > 0 ? e.exportTypes : [..._d]).map((i) => String(i ?? "").trim()).filter(Boolean);
+    if (!n && s.length === 0)
+      return { success: !1, message: "assemblyPath 或 excelPaths 不能为空" };
+    if (!I(r))
       return {
-        success: true,
+        success: !0,
         message: "数据库尚不存在",
-        dbPath,
+        dbPath: r,
         export: null,
         items: []
       };
-    }
     try {
-      const db = await openBomWorkflowDb(dbPath);
+      const i = await ge(r);
       try {
-        const hit = queryBomWorkflowDetailInDb(db, assemblyPath, excelPaths, exportTypes);
-        if (!hit) {
-          return {
-            success: true,
-            message: "数据库中尚无该装配体的 BOM 明细",
-            dbPath,
-            export: null,
-            items: []
-          };
-        }
-        return {
-          success: true,
-          message: `共 ${hit.items.length} 条 BOM 明细`,
-          dbPath,
-          export: hit.export,
-          items: hit.items
+        const a = Ed(i, n, s, o);
+        return a ? {
+          success: !0,
+          message: `共 ${a.items.length} 条 BOM 明细`,
+          dbPath: r,
+          export: a.export,
+          items: a.items
+        } : {
+          success: !0,
+          message: "数据库中尚无该装配体的 BOM 明细",
+          dbPath: r,
+          export: null,
+          items: []
         };
       } finally {
-        db.close();
+        i.close();
       }
-    } catch (e) {
+    } catch (i) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath,
+        success: !1,
+        message: i instanceof Error ? i.message : String(i),
+        dbPath: r,
         export: null,
         items: []
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "bom-workflow:sync-from-excel",
-  async (_e, payload) => {
-    const excelPath = resolveSafePath(String((payload == null ? void 0 : payload.excelPath) ?? "").trim());
-    const assemblyPath = resolveSafePath(String((payload == null ? void 0 : payload.assemblyPath) ?? "").trim());
-    const exportType = String((payload == null ? void 0 : payload.exportType) ?? "").trim();
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    if (!excelPath || !existsSync(excelPath)) {
-      return { success: false, message: "Excel 文件不存在" };
-    }
-    if (!assemblyPath || !exportType) {
-      return { success: false, message: "assemblyPath 与 exportType 不能为空" };
-    }
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.excelPath) ?? "").trim()), r = D(String((e == null ? void 0 : e.assemblyPath) ?? "").trim()), s = String((e == null ? void 0 : e.exportType) ?? "").trim(), o = Se(e == null ? void 0 : e.dbPath, pe);
+    if (!n || !I(n))
+      return { success: !1, message: "Excel 文件不存在" };
+    if (!r || !s)
+      return { success: !1, message: "assemblyPath 与 exportType 不能为空" };
     try {
-      const sheets = await readExcelMatricesWithSheetNames(excelPath);
-      const mergedRows = [];
-      let assemblyDisplayName = "";
-      let sheetOrder = 0;
-      for (const sheet of sheets) {
-        const one = parseBomExcelMatrix(sheet.matrix, exportType);
-        if (!one.rows.length) continue;
-        if (!assemblyDisplayName && one.assemblyDisplayName) {
-          assemblyDisplayName = one.assemblyDisplayName;
-        }
-        const sectionName = one.kind === "目录" ? "目录" : String(sheet.sheetName ?? "").trim() || String(one.assemblyDisplayName ?? "").replace(/\s+\d+套$/, "").trim() || `页${sheetOrder + 1}`;
-        sheetOrder += 1;
-        for (const row of one.rows) {
-          mergedRows.push({ ...row, sectionName });
-        }
+      const i = await Sd(n), a = [];
+      let c = "", l = 0;
+      for (const m of i) {
+        const p = Wa(m.matrix, s);
+        if (!p.rows.length) continue;
+        !c && p.assemblyDisplayName && (c = p.assemblyDisplayName);
+        const g = p.kind === "目录" ? "目录" : String(m.sheetName ?? "").trim() || String(p.assemblyDisplayName ?? "").replace(/\s+\d+套$/, "").trim() || `页${l + 1}`;
+        l += 1;
+        for (const f of p.rows)
+          a.push({ ...f, sectionName: g });
       }
-      if (mergedRows.length === 0) {
-        return { success: false, message: "未能从 Excel 解析出 BOM 零件行" };
-      }
-      const mergedByKey = /* @__PURE__ */ new Map();
-      for (const row of mergedRows) {
-        const section = String(row.sectionName ?? "").trim() || "全部";
-        if (section === "目录") {
-          mergedByKey.set(`目录\0${row.partName}\0${mergedByKey.size}`, { ...row, sectionName: section });
+      if (a.length === 0)
+        return { success: !1, message: "未能从 Excel 解析出 BOM 零件行" };
+      const h = /* @__PURE__ */ new Map();
+      for (const m of a) {
+        const p = String(m.sectionName ?? "").trim() || "全部";
+        if (p === "目录") {
+          h.set(`目录\0${m.partName}\0${h.size}`, { ...m, sectionName: p });
           continue;
         }
-        const key = `${section}\0${String(row.partName ?? "").trim().toLowerCase()}\0${String(row.categoryGroup ?? "").trim().toLowerCase()}`;
-        const prev = mergedByKey.get(key);
-        if (!prev) {
-          mergedByKey.set(key, { ...row, sectionName: section });
-        } else {
-          prev.quantity = (Number(prev.quantity) || 0) + (Number(row.quantity) || 0);
-        }
+        const g = `${p}\0${String(m.partName ?? "").trim().toLowerCase()}\0${String(m.categoryGroup ?? "").trim().toLowerCase()}`, f = h.get(g);
+        f ? f.quantity = (Number(f.quantity) || 0) + (Number(m.quantity) || 0) : h.set(g, { ...m, sectionName: p });
       }
-      const parsedRows = [...mergedByKey.values()];
-      const db = await openBomWorkflowDb(dbPath);
+      const w = [...h.values()], d = await ge(o);
       try {
-        const existing = readBomExportByExcelPath(db, excelPath);
-        const preserved = existing ? loadProductionStatuses(db, existing.id) : /* @__PURE__ */ new Map();
-        const exportId = upsertBomExportHeader(
-          db,
-          assemblyPath,
-          exportType,
-          excelPath,
-          String((payload == null ? void 0 : payload.assemblyDisplayName) ?? assemblyDisplayName ?? "").trim()
+        const m = kt(d, n), p = m ? bd(d, m.id) : /* @__PURE__ */ new Map(), g = Ti(
+          d,
+          r,
+          s,
+          n,
+          String((e == null ? void 0 : e.assemblyDisplayName) ?? c ?? "").trim()
         );
-        if (exportType.trim() === PART_BOM_EXPORT_TYPE) {
-          dedupePartBomsByOrderFolder(db, { keepExportId: exportId });
-        }
-        db.run(`DELETE FROM bom_export_items WHERE export_id = ?`, [exportId]);
-        const items = sortBomWorkflowItems(
-          parsedRowsToWorkflowItems(exportId, parsedRows, preserved)
-        );
-        const hasSection = bomWorkflowColumnExists(db, "section_name");
-        for (let i = 0; i < items.length; i++) {
-          const item = items[i];
-          if (hasSection) {
-            db.run(
-              `INSERT INTO bom_export_items
+        s.trim() === Ie && Ci(d, { keepExportId: g }), d.run("DELETE FROM bom_export_items WHERE export_id = ?", [g]);
+        const f = Us(
+          Fa(g, w, p)
+        ), y = me(d, "section_name");
+        for (let x = 0; x < f.length; x++) {
+          const b = f[x];
+          y ? d.run(
+            `INSERT INTO bom_export_items
                 (export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status, section_name)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                exportId,
-                i,
-                item.partName,
-                item.quantity,
-                item.dimension,
-                item.categoryGroup,
-                item.paintStatus,
-                item.paintColor,
-                coerceProductionStatus(item.categoryGroup, item.productionStatus),
-                String(item.sectionName ?? "").trim()
-              ]
-            );
-          } else {
-            db.run(
-              `INSERT INTO bom_export_items
+            [
+              g,
+              x,
+              b.partName,
+              b.quantity,
+              b.dimension,
+              b.categoryGroup,
+              b.paintStatus,
+              b.paintColor,
+              ve(b.categoryGroup, b.productionStatus),
+              String(b.sectionName ?? "").trim()
+            ]
+          ) : d.run(
+            `INSERT INTO bom_export_items
                 (export_id, row_index, part_name, quantity, dimension, category_group, paint_status, paint_color, production_status)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                exportId,
-                i,
-                item.partName,
-                item.quantity,
-                item.dimension,
-                item.categoryGroup,
-                item.paintStatus,
-                item.paintColor,
-                coerceProductionStatus(item.categoryGroup, item.productionStatus)
-              ]
-            );
-          }
+            [
+              g,
+              x,
+              b.partName,
+              b.quantity,
+              b.dimension,
+              b.categoryGroup,
+              b.paintStatus,
+              b.paintColor,
+              ve(b.categoryGroup, b.productionStatus)
+            ]
+          );
         }
-        await persistSqliteDatabase(db, dbPath);
-        const exp = readBomExportByExcelPath(db, excelPath);
-        const savedItems = readBomItemsByExportId(db, exportId);
+        await Ae(d, o);
+        const E = kt(d, n), C = qe(d, g);
         return {
-          success: true,
-          message: `已从 Excel 导入 ${savedItems.length} 条零件`,
-          dbPath,
-          export: exp,
-          items: savedItems
+          success: !0,
+          message: `已从 Excel 导入 ${C.length} 条零件`,
+          dbPath: o,
+          export: E,
+          items: C
         };
       } finally {
-        db.close();
+        d.close();
       }
-    } catch (e) {
+    } catch (i) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: i instanceof Error ? i.message : String(i)
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "bom-workflow:update-production-status",
-  async (_e, payload) => {
-    const itemId = Math.floor(Number(payload == null ? void 0 : payload.itemId) || 0);
-    const categoryGroup = String((payload == null ? void 0 : payload.categoryGroup) ?? "").trim();
-    const productionStatus = coerceProductionStatus(
-      categoryGroup,
-      String((payload == null ? void 0 : payload.productionStatus) ?? "")
-    );
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    if (itemId <= 0) {
-      return { success: false, message: "itemId 无效" };
-    }
-    if (!existsSync(dbPath)) {
-      return { success: false, message: "数据库文件尚不存在" };
-    }
+  async (t, e) => {
+    const n = Math.floor(Number(e == null ? void 0 : e.itemId) || 0), r = String((e == null ? void 0 : e.categoryGroup) ?? "").trim(), s = ve(
+      r,
+      String((e == null ? void 0 : e.productionStatus) ?? "")
+    ), o = Se(e == null ? void 0 : e.dbPath, pe);
+    if (n <= 0)
+      return { success: !1, message: "itemId 无效" };
+    if (!I(o))
+      return { success: !1, message: "数据库文件尚不存在" };
     try {
-      const db = await openBomWorkflowDb(dbPath);
+      const i = await ge(o);
       try {
-        const current = readBomItemById(db, itemId);
-        if (!current) {
-          return { success: false, message: `未找到 id=${itemId} 的零件记录` };
-        }
-        if (current.productionStatus === productionStatus) {
+        const a = wd(i, n);
+        if (!a)
+          return { success: !1, message: `未找到 id=${n} 的零件记录` };
+        if (a.productionStatus === s)
           return {
-            success: true,
-            message: `生产状态已是「${productionStatus}」`,
+            success: !0,
+            message: `生产状态已是「${s}」`,
             logEntry: null
           };
-        }
-        db.run(`UPDATE bom_export_items SET production_status = ? WHERE id = ?`, [
-          productionStatus,
-          itemId
+        i.run("UPDATE bom_export_items SET production_status = ? WHERE id = ?", [
+          s,
+          n
         ]);
-        let logEntry = null;
-        if (shouldAppendProductionStatusLog(current.productionStatus, productionStatus)) {
-          logEntry = appendProductionStatusLog(
-            db,
-            current.exportId,
-            current.partName,
-            current.categoryGroup,
-            productionStatus
-          );
-        }
-        await persistSqliteDatabase(db, dbPath);
-        return {
-          success: true,
-          message: `生产状态已更新为「${productionStatus}」`,
+        let c = null;
+        return Ws(a.productionStatus, s) && (c = Ei(
+          i,
+          a.exportId,
+          a.partName,
+          a.categoryGroup,
+          s
+        )), await Ae(i, o), {
+          success: !0,
+          message: `生产状态已更新为「${s}」`,
           changed: 1,
-          logEntry
+          logEntry: c
         };
       } finally {
-        db.close();
+        i.close();
       }
-    } catch (e) {
+    } catch (i) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: i instanceof Error ? i.message : String(i)
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "bom-workflow:mark-category-status",
-  async (_e, payload) => {
-    const exportId = Math.floor(Number(payload == null ? void 0 : payload.exportId) || 0);
-    const categoryGroup = String((payload == null ? void 0 : payload.categoryGroup) ?? "").trim();
-    const productionStatus = coerceProductionStatus(
-      categoryGroup,
-      String((payload == null ? void 0 : payload.productionStatus) ?? finalProductionStatus(categoryGroup))
-    );
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    if (exportId <= 0) {
-      return { success: false, message: "exportId 无效" };
-    }
-    if (!categoryGroup) {
-      return { success: false, message: "categoryGroup 不能为空" };
-    }
-    if (!existsSync(dbPath)) {
-      return { success: false, message: "数据库文件尚不存在" };
-    }
+  async (t, e) => {
+    const n = Math.floor(Number(e == null ? void 0 : e.exportId) || 0), r = String((e == null ? void 0 : e.categoryGroup) ?? "").trim(), s = ve(
+      r,
+      String((e == null ? void 0 : e.productionStatus) ?? er(r))
+    ), o = Se(e == null ? void 0 : e.dbPath, pe);
+    if (n <= 0)
+      return { success: !1, message: "exportId 无效" };
+    if (!r)
+      return { success: !1, message: "categoryGroup 不能为空" };
+    if (!I(o))
+      return { success: !1, message: "数据库文件尚不存在" };
     try {
-      const db = await openBomWorkflowDb(dbPath);
+      const i = await ge(o);
       try {
-        const beforeItems = readBomItemsByExportId(db, exportId).filter(
-          (x) => x.categoryGroup === categoryGroup
+        const a = qe(i, n).filter(
+          (l) => l.categoryGroup === r
         );
-        db.run(
-          `UPDATE bom_export_items SET production_status = ? WHERE export_id = ? AND category_group = ?`,
-          [productionStatus, exportId, categoryGroup]
+        i.run(
+          "UPDATE bom_export_items SET production_status = ? WHERE export_id = ? AND category_group = ?",
+          [s, n, r]
         );
-        let changed = 0;
-        for (const item of beforeItems) {
-          if (item.productionStatus === productionStatus) {
-            continue;
-          }
-          if (shouldAppendProductionStatusLog(item.productionStatus, productionStatus)) {
-            appendProductionStatusLog(
-              db,
-              exportId,
-              item.partName,
-              item.categoryGroup,
-              productionStatus
-            );
-          }
-          changed++;
-        }
-        await persistSqliteDatabase(db, dbPath);
-        return {
-          success: true,
-          message: `已将 ${changed} 条「${categoryGroup}」更新为「${productionStatus}」`,
-          changed
+        let c = 0;
+        for (const l of a)
+          l.productionStatus !== s && (Ws(l.productionStatus, s) && Ei(
+            i,
+            n,
+            l.partName,
+            l.categoryGroup,
+            s
+          ), c++);
+        return await Ae(i, o), {
+          success: !0,
+          message: `已将 ${c} 条「${r}」更新为「${s}」`,
+          changed: c
         };
       } finally {
-        db.close();
+        i.close();
       }
-    } catch (e) {
+    } catch (i) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: i instanceof Error ? i.message : String(i)
       };
     }
   }
 );
-const PART_BOM_EXPORT_TYPE = "喷漆单位零件BOM";
-function deleteBomExportCascade(db, exportId) {
-  const id = Math.floor(Number(exportId) || 0);
-  if (id <= 0) return;
-  try {
-    db.run(`DELETE FROM bom_export_item_status_log WHERE export_id = ?`, [id]);
-  } catch {
+const Ie = "喷漆单位零件BOM";
+function Pd(t, e) {
+  const n = Math.floor(Number(e) || 0);
+  if (!(n <= 0)) {
+    try {
+      t.run("DELETE FROM bom_export_item_status_log WHERE export_id = ?", [n]);
+    } catch {
+    }
+    t.run("DELETE FROM bom_export_item_children WHERE export_id = ?", [n]), t.run("DELETE FROM bom_export_items WHERE export_id = ?", [n]), t.run("DELETE FROM bom_exports WHERE id = ?", [n]);
   }
-  db.run(`DELETE FROM bom_export_item_children WHERE export_id = ?`, [id]);
-  db.run(`DELETE FROM bom_export_items WHERE export_id = ?`, [id]);
-  db.run(`DELETE FROM bom_exports WHERE id = ?`, [id]);
 }
-function dedupePartBomsByOrderFolder(db, options) {
-  const keepHint = Math.floor(Number(options == null ? void 0 : options.keepExportId) || 0);
-  const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
-  const hasComplete = bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete");
-  const cols = hasComplete ? "id, assembly_path, excel_path, exported_at, COALESCE(workflow_complete, 0)" : "id, assembly_path, excel_path, exported_at";
-  const res = db.exec(
-    `SELECT ${cols}
+function Ci(t, e) {
+  const n = Math.floor(Number(e == null ? void 0 : e.keepExportId) || 0), r = Ie.replace(/'/g, "''"), s = _e(t, "bom_exports", "workflow_complete"), o = s ? "id, assembly_path, excel_path, exported_at, COALESCE(workflow_complete, 0)" : "id, assembly_path, excel_path, exported_at", i = t.exec(
+    `SELECT ${o}
      FROM bom_exports
-     WHERE lower(export_type) = lower('${typeKey}')
+     WHERE lower(export_type) = lower('${r}')
      ORDER BY exported_at DESC, id DESC`
   );
-  if (!res.length) return 0;
-  const keepByFolder = /* @__PURE__ */ new Map();
-  const folderHadComplete = /* @__PURE__ */ new Map();
-  const victims = [];
-  for (const row of res[0].values) {
-    const id = Number(row[0] ?? 0);
-    const assemblyPath = String(row[1] ?? "");
-    const excelPath = String(row[2] ?? "");
-    const complete = hasComplete ? Number(row[4] ?? 0) !== 0 : false;
-    const order = orderFolderMeta(assemblyPath, excelPath);
-    if (!order.orderFolder) continue;
-    const key = order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
-    if (complete) folderHadComplete.set(key, true);
-    if (keepHint > 0 && id === keepHint) {
-      const prev = keepByFolder.get(key);
-      if (prev && prev !== id) victims.push(prev);
-      keepByFolder.set(key, id);
+  if (!i.length) return 0;
+  const a = /* @__PURE__ */ new Map(), c = /* @__PURE__ */ new Map(), l = [];
+  for (const h of i[0].values) {
+    const w = Number(h[0] ?? 0), d = String(h[1] ?? ""), m = String(h[2] ?? ""), p = s ? Number(h[4] ?? 0) !== 0 : !1, g = $e(d, m);
+    if (!g.orderFolder) continue;
+    const f = g.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
+    if (p && c.set(f, !0), n > 0 && w === n) {
+      const y = a.get(f);
+      y && y !== w && l.push(y), a.set(f, w);
       continue;
     }
-    if (!keepByFolder.has(key)) {
-      keepByFolder.set(key, id);
-    } else if (keepByFolder.get(key) !== id) {
-      victims.push(id);
-    }
+    a.has(f) ? a.get(f) !== w && l.push(w) : a.set(f, w);
   }
-  if (hasComplete) {
-    for (const [folderKey, keepId] of keepByFolder) {
-      if (!folderHadComplete.get(folderKey)) continue;
-      db.run(`UPDATE bom_exports SET workflow_complete = 1 WHERE id = ?`, [keepId]);
-    }
-  }
-  for (const id of victims) {
-    deleteBomExportCascade(db, id);
-  }
-  return victims.length;
+  if (s)
+    for (const [h, w] of a)
+      c.get(h) && t.run("UPDATE bom_exports SET workflow_complete = 1 WHERE id = ?", [w]);
+  for (const h of l)
+    Pd(t, h);
+  return l.length;
 }
-function listPartBomExportIdsInOrderFolder(db, orderFolder) {
-  const key = orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
-  if (!key) return [];
-  const typeKey = PART_BOM_EXPORT_TYPE.replace(/'/g, "''");
-  const res = db.exec(
+function Td(t, e) {
+  const n = e.trim().replace(/[/\\]+$/, "").toLowerCase();
+  if (!n) return [];
+  const r = Ie.replace(/'/g, "''"), s = t.exec(
     `SELECT id, assembly_path, excel_path
      FROM bom_exports
-     WHERE lower(export_type) = lower('${typeKey}')`
+     WHERE lower(export_type) = lower('${r}')`
   );
-  if (!res.length) return [];
-  const ids = [];
-  for (const row of res[0].values) {
-    const id = Number(row[0] ?? 0);
-    const order = orderFolderMeta(String(row[1] ?? ""), String(row[2] ?? ""));
-    if (!order.orderFolder) continue;
-    if (order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase() !== key) continue;
-    if (id > 0) ids.push(id);
+  if (!s.length) return [];
+  const o = [];
+  for (const i of s[0].values) {
+    const a = Number(i[0] ?? 0), c = $e(String(i[1] ?? ""), String(i[2] ?? ""));
+    c.orderFolder && c.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase() === n && a > 0 && o.push(a);
   }
-  return ids;
+  return o;
 }
-function sortPartBomExportRows(rows) {
-  rows.sort((a, b) => {
-    const ac = Boolean(a.workflowComplete);
-    const bc = Boolean(b.workflowComplete);
-    if (ac !== bc) return ac ? 1 : -1;
-    return String(b.exportedAt).localeCompare(String(a.exportedAt));
-  });
-  return rows;
+function Cd(t) {
+  return t.sort((e, n) => {
+    const r = !!e.workflowComplete, s = !!n.workflowComplete;
+    return r !== s ? r ? 1 : -1 : String(n.exportedAt).localeCompare(String(e.exportedAt));
+  }), t;
 }
-function countPartBomProgress(db, exportId) {
-  const items = readBomItemsByExportId(db, exportId).filter((x) => {
-    const sec = String(x.sectionName ?? "").trim();
-    return sec !== "目录";
-  });
-  const completedItemCount = items.filter(
-    (x) => isProductionComplete(x.categoryGroup, x.productionStatus)
+function Id(t, e) {
+  const n = qe(t, e).filter((s) => String(s.sectionName ?? "").trim() !== "目录"), r = n.filter(
+    (s) => $a(s.categoryGroup, s.productionStatus)
   ).length;
-  return { itemCount: items.length, completedItemCount };
+  return { itemCount: n.length, completedItemCount: r };
 }
-ipcMain.handle(
+S.handle(
   "bom-workflow:list-part-bom-exports",
-  async (_e, payload) => {
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    const includeCompleted = (payload == null ? void 0 : payload.includeCompleted) !== false;
-    if (!existsSync(dbPath)) {
+  async (t, e) => {
+    const n = Se(e == null ? void 0 : e.dbPath, pe), r = (e == null ? void 0 : e.includeCompleted) !== !1;
+    if (!I(n))
       return {
-        success: true,
+        success: !0,
         message: "数据库尚不存在",
-        dbPath,
+        dbPath: n,
         rows: []
       };
-    }
     try {
-      const db = await openBomWorkflowDb(dbPath);
+      const s = await ge(n);
       try {
-        const removedDupes = dedupePartBomsByOrderFolder(db);
-        if (removedDupes > 0) {
-          await persistSqliteDatabase(db, dbPath);
-        }
-        const hasComplete = bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete");
-        const cols = hasComplete ? "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete" : "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at";
-        const result = db.exec(
-          `SELECT ${cols}
+        Ci(s) > 0 && await Ae(s, n);
+        const i = _e(s, "bom_exports", "workflow_complete"), a = i ? "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at, workflow_complete" : "id, assembly_path, export_type, excel_path, assembly_display_name, exported_at", c = s.exec(
+          `SELECT ${a}
            FROM bom_exports
-           WHERE lower(export_type) = lower('${PART_BOM_EXPORT_TYPE.replace(/'/g, "''")}')
+           WHERE lower(export_type) = lower('${Ie.replace(/'/g, "''")}')
            ORDER BY exported_at DESC, id DESC`
-        );
-        const rows = [];
-        const seenOrderFolder = /* @__PURE__ */ new Set();
-        if (result.length) {
-          for (const row of result[0].values) {
-            const v = row;
-            const exportId = Number(v[0] ?? 0);
-            const assemblyPath = String(v[1] ?? "");
-            const excelPath = String(v[3] ?? "");
-            const workflowComplete = hasComplete ? Number(v[6] ?? 0) !== 0 : false;
-            if (!includeCompleted && workflowComplete) continue;
-            const progress = countPartBomProgress(db, exportId);
-            const order = orderFolderMeta(assemblyPath, excelPath);
-            if (!order.orderFolder) continue;
-            const folderKey = order.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
-            if (seenOrderFolder.has(folderKey)) continue;
-            seenOrderFolder.add(folderKey);
-            rows.push({
-              exportId,
-              assemblyPath,
-              assemblyDisplayName: String(v[4] ?? "") || pathLeafNameLocal(assemblyPath),
-              excelPath,
-              exportType: String(v[2] ?? ""),
-              exportedAt: String(v[5] ?? ""),
-              workflowComplete,
-              itemCount: progress.itemCount,
-              completedItemCount: progress.completedItemCount,
-              orderFolder: order.orderFolder,
-              orderFolderName: order.orderFolderName
-            });
+        ), l = [], h = /* @__PURE__ */ new Set();
+        if (c.length)
+          for (const w of c[0].values) {
+            const d = w, m = Number(d[0] ?? 0), p = String(d[1] ?? ""), g = String(d[3] ?? ""), f = i ? Number(d[6] ?? 0) !== 0 : !1;
+            if (!r && f) continue;
+            const y = Id(s, m), E = $e(p, g);
+            if (!E.orderFolder) continue;
+            const C = E.orderFolder.trim().replace(/[/\\]+$/, "").toLowerCase();
+            h.has(C) || (h.add(C), l.push({
+              exportId: m,
+              assemblyPath: p,
+              assemblyDisplayName: String(d[4] ?? "") || Bt(p),
+              excelPath: g,
+              exportType: String(d[2] ?? ""),
+              exportedAt: String(d[5] ?? ""),
+              workflowComplete: f,
+              itemCount: y.itemCount,
+              completedItemCount: y.completedItemCount,
+              orderFolder: E.orderFolder,
+              orderFolderName: E.orderFolderName
+            }));
           }
-        }
-        sortPartBomExportRows(rows);
-        return {
-          success: true,
-          message: rows.length > 0 ? `共 ${rows.length} 张有订单/项目的零件 BOM` : "尚无落在订单/散件/打包机下的零件 BOM",
-          dbPath,
-          rows
+        return Cd(l), {
+          success: !0,
+          message: l.length > 0 ? `共 ${l.length} 张有订单/项目的零件 BOM` : "尚无落在订单/散件/打包机下的零件 BOM",
+          dbPath: n,
+          rows: l
         };
       } finally {
-        db.close();
+        s.close();
       }
-    } catch (e) {
+    } catch (s) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath,
+        success: !1,
+        message: s instanceof Error ? s.message : String(s),
+        dbPath: n,
         rows: []
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "bom-workflow:set-export-workflow-complete",
-  async (_e, payload) => {
-    var _a2, _b, _c, _d, _e2, _f, _g, _h, _i, _j;
-    const exportIdHint = Math.floor(Number(payload == null ? void 0 : payload.exportId) || 0);
-    const excelPathRaw = String((payload == null ? void 0 : payload.excelPath) ?? "").trim();
-    const assemblyPathRaw = String((payload == null ? void 0 : payload.assemblyPath) ?? "").trim();
-    const excelPath = excelPathRaw ? resolveSafePath(excelPathRaw) : "";
-    const assemblyPath = assemblyPathRaw ? resolveSafePath(assemblyPathRaw) : "";
-    const exportType = String((payload == null ? void 0 : payload.exportType) ?? "").trim() || PART_BOM_EXPORT_TYPE;
-    const assemblyDisplayName = String((payload == null ? void 0 : payload.assemblyDisplayName) ?? "").trim() || (assemblyPath ? pathLeafNameLocal(assemblyPath).replace(/\.sldasm$/i, "") : "");
-    const workflowComplete = Boolean(payload == null ? void 0 : payload.workflowComplete);
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    if (exportIdHint <= 0 && !excelPath && !assemblyPath) {
-      return { success: false, message: "exportId / excelPath / assemblyPath 不能为空" };
-    }
+  async (t, e) => {
+    var w, d, m, p, g, f, y, E, C, x;
+    const n = Math.floor(Number(e == null ? void 0 : e.exportId) || 0), r = String((e == null ? void 0 : e.excelPath) ?? "").trim(), s = String((e == null ? void 0 : e.assemblyPath) ?? "").trim(), o = r ? D(r) : "", i = s ? D(s) : "", a = String((e == null ? void 0 : e.exportType) ?? "").trim() || Ie, c = String((e == null ? void 0 : e.assemblyDisplayName) ?? "").trim() || (i ? Bt(i).replace(/\.sldasm$/i, "") : ""), l = !!(e != null && e.workflowComplete), h = Se(e == null ? void 0 : e.dbPath, pe);
+    if (n <= 0 && !o && !i)
+      return { success: !1, message: "exportId / excelPath / assemblyPath 不能为空" };
     try {
-      const db = await openBomWorkflowDb(dbPath);
+      const b = await ge(h);
       try {
-        if (!bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete")) {
-          db.run(
-            `ALTER TABLE bom_exports ADD COLUMN workflow_complete INTEGER NOT NULL DEFAULT 0`
-          );
-        }
-        let exportId = exportIdHint;
-        if (exportId > 0) {
-          const hit = db.exec(`SELECT id FROM bom_exports WHERE id = ${exportId} LIMIT 1`);
-          if (!((_b = (_a2 = hit[0]) == null ? void 0 : _a2.values) == null ? void 0 : _b.length)) exportId = 0;
-        }
-        if (exportId <= 0 && excelPath) {
-          exportId = ((_c = readBomExportByExcelPath(db, excelPath)) == null ? void 0 : _c.id) ?? 0;
-        }
-        if (exportId <= 0 && assemblyPath) {
-          exportId = ((_d = readBomExportByAssemblyPath(db, assemblyPath, exportType)) == null ? void 0 : _d.id) ?? 0;
-        }
-        if (exportId <= 0 && assemblyPath && excelPath) {
-          exportId = upsertBomExportHeader(
-            db,
-            assemblyPath,
-            exportType,
-            excelPath,
-            assemblyDisplayName
-          );
-        }
-        if (exportId <= 0) {
+        _e(b, "bom_exports", "workflow_complete") || b.run(
+          "ALTER TABLE bom_exports ADD COLUMN workflow_complete INTEGER NOT NULL DEFAULT 0"
+        );
+        let T = n;
+        if (T > 0 && ((d = (w = b.exec(`SELECT id FROM bom_exports WHERE id = ${T} LIMIT 1`)[0]) == null ? void 0 : w.values) != null && d.length || (T = 0)), T <= 0 && o && (T = ((m = kt(b, o)) == null ? void 0 : m.id) ?? 0), T <= 0 && i && (T = ((p = Pi(b, i, a)) == null ? void 0 : p.id) ?? 0), T <= 0 && i && o && (T = Ti(
+          b,
+          i,
+          a,
+          o,
+          c
+        )), T <= 0)
           return {
-            success: false,
+            success: !1,
             message: "未找到对应的零件 BOM 导出记录（Excel 可能已移动或删除，且缺少装配体路径）"
           };
-        }
-        db.run(`UPDATE bom_exports SET workflow_complete = ? WHERE id = ?`, [
-          workflowComplete ? 1 : 0,
-          exportId
+        b.run("UPDATE bom_exports SET workflow_complete = ? WHERE id = ?", [
+          l ? 1 : 0,
+          T
         ]);
-        const header = db.exec(
-          `SELECT assembly_path, excel_path FROM bom_exports WHERE id = ${exportId} LIMIT 1`
-        );
-        const headerAsm = String(((_g = (_f = (_e2 = header[0]) == null ? void 0 : _e2.values) == null ? void 0 : _f[0]) == null ? void 0 : _g[0]) ?? assemblyPath);
-        const headerExcel = String(((_j = (_i = (_h = header[0]) == null ? void 0 : _h.values) == null ? void 0 : _i[0]) == null ? void 0 : _j[1]) ?? excelPath);
-        const order = orderFolderMeta(headerAsm, headerExcel);
-        let changed = 1;
-        if (order.orderFolder) {
-          for (const id of listPartBomExportIdsInOrderFolder(db, order.orderFolder)) {
-            if (id === exportId) continue;
-            db.run(`UPDATE bom_exports SET workflow_complete = ? WHERE id = ?`, [
-              workflowComplete ? 1 : 0,
-              id
-            ]);
-            changed += 1;
-          }
-        }
-        await persistSqliteDatabase(db, dbPath);
-        return {
-          success: true,
-          message: workflowComplete ? changed > 1 ? `已勾选为完成（同订单共 ${changed} 张）` : "已勾选为完成" : changed > 1 ? `已取消完成（同订单共 ${changed} 张）` : "已取消完成",
-          changed,
-          exportId,
-          workflowComplete
+        const A = b.exec(
+          `SELECT assembly_path, excel_path FROM bom_exports WHERE id = ${T} LIMIT 1`
+        ), v = String(((y = (f = (g = A[0]) == null ? void 0 : g.values) == null ? void 0 : f[0]) == null ? void 0 : y[0]) ?? i), O = String(((x = (C = (E = A[0]) == null ? void 0 : E.values) == null ? void 0 : C[0]) == null ? void 0 : x[1]) ?? o), R = $e(v, O);
+        let G = 1;
+        if (R.orderFolder)
+          for (const U of Td(b, R.orderFolder))
+            U !== T && (b.run("UPDATE bom_exports SET workflow_complete = ? WHERE id = ?", [
+              l ? 1 : 0,
+              U
+            ]), G += 1);
+        return await Ae(b, h), {
+          success: !0,
+          message: l ? G > 1 ? `已勾选为完成（同订单共 ${G} 张）` : "已勾选为完成" : G > 1 ? `已取消完成（同订单共 ${G} 张）` : "已取消完成",
+          changed: G,
+          exportId: T,
+          workflowComplete: l
         };
       } finally {
-        db.close();
+        b.close();
       }
-    } catch (e) {
+    } catch (b) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e)
+        success: !1,
+        message: b instanceof Error ? b.message : String(b)
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "bom-workflow:aggregate-incomplete-parts",
-  async (_e, payload) => {
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    const keyword = String((payload == null ? void 0 : payload.partNameKeyword) ?? "").trim().toLowerCase();
-    if (!existsSync(dbPath)) {
+  async (t, e) => {
+    const n = Se(e == null ? void 0 : e.dbPath, pe), r = String((e == null ? void 0 : e.partNameKeyword) ?? "").trim().toLowerCase();
+    if (!I(n))
       return {
-        success: true,
+        success: !0,
         message: "数据库尚不存在",
-        dbPath,
+        dbPath: n,
         incompleteExportCount: 0,
         rows: []
       };
-    }
     try {
-      const db = await openBomWorkflowDb(dbPath);
+      const s = await ge(n);
       try {
-        const hasComplete = bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete");
-        const hasSection = bomWorkflowColumnExists(db, "section_name");
-        const completeFilter = hasComplete ? "AND COALESCE(e.workflow_complete, 0) = 0" : "";
-        const sectionSelect = hasSection ? "COALESCE(NULLIF(TRIM(i.section_name), ''), '全部')" : "'全部'";
-        const sectionFilter = hasSection ? "AND TRIM(COALESCE(i.section_name, '')) != '目录'" : "";
-        const detail = db.exec(
+        const o = _e(s, "bom_exports", "workflow_complete"), i = me(s, "section_name"), a = o ? "AND COALESCE(e.workflow_complete, 0) = 0" : "", c = i ? "COALESCE(NULLIF(TRIM(i.section_name), ''), '全部')" : "'全部'", l = i ? "AND TRIM(COALESCE(i.section_name, '')) != '目录'" : "", h = s.exec(
           `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
-                  i.part_name, i.category_group, i.quantity, ${sectionSelect} AS section_name,
+                  i.part_name, i.category_group, i.quantity, ${c} AS section_name,
                   COALESCE(TRIM(i.dimension), '') AS dimension
            FROM bom_export_items i
            INNER JOIN bom_exports e ON e.id = i.export_id
-           WHERE lower(e.export_type) = lower('${PART_BOM_EXPORT_TYPE.replace(/'/g, "''")}')
-             ${completeFilter}
-             ${sectionFilter}
+           WHERE lower(e.export_type) = lower('${Ie.replace(/'/g, "''")}')
+             ${a}
+             ${l}
            ORDER BY i.part_name COLLATE NOCASE, e.id, section_name`
-        );
-        const agg = /* @__PURE__ */ new Map();
-        if (detail.length) {
-          for (const row of detail[0].values) {
-            const v = row;
-            const exportId = Number(v[0] ?? 0);
-            const assemblyPath = String(v[1] ?? "");
-            const assemblyDisplayName = String(v[2] ?? "").trim() || pathLeafNameLocal(assemblyPath);
-            const excelPath = String(v[3] ?? "");
-            const partName = String(v[4] ?? "").trim();
-            const categoryGroup = String(v[5] ?? "").trim();
-            const quantity = Number(v[6] ?? 0) || 0;
-            const sectionName = String(v[7] ?? "").trim() || "全部";
-            const dimension = String(v[8] ?? "").trim();
-            if (!partName || quantity <= 0) continue;
-            if (keyword && !partName.toLowerCase().includes(keyword)) continue;
-            const order = orderFolderMeta(assemblyPath, excelPath);
-            if (!order.orderFolder) continue;
-            const key = `${partName.toLowerCase()}\0${categoryGroup.toLowerCase()}`;
-            let bucket = agg.get(key);
-            if (!bucket) {
-              bucket = {
-                partName,
-                categoryGroup,
-                totalQuantity: 0,
-                dimension: "",
-                _dims: /* @__PURE__ */ new Set(),
-                sources: []
-              };
-              agg.set(key, bucket);
-            }
-            bucket.totalQuantity += quantity;
-            if (dimension) bucket._dims.add(dimension);
-            const source = {
-              exportId,
-              assemblyPath,
-              assemblyDisplayName,
-              excelPath,
-              sectionName,
-              quantity,
-              orderFolder: order.orderFolder,
-              orderFolderName: order.orderFolderName
-            };
-            const existingSrc = bucket.sources.find(
-              (s) => s.exportId === exportId && s.sectionName.toLowerCase() === sectionName.toLowerCase()
+        ), w = /* @__PURE__ */ new Map();
+        if (h.length)
+          for (const g of h[0].values) {
+            const f = g, y = Number(f[0] ?? 0), E = String(f[1] ?? ""), C = String(f[2] ?? "").trim() || Bt(E), x = String(f[3] ?? ""), b = String(f[4] ?? "").trim(), T = String(f[5] ?? "").trim(), A = Number(f[6] ?? 0) || 0, v = String(f[7] ?? "").trim() || "全部", O = String(f[8] ?? "").trim();
+            if (!b || A <= 0 || r && !b.toLowerCase().includes(r)) continue;
+            const R = $e(E, x);
+            if (!R.orderFolder) continue;
+            const G = `${b.toLowerCase()}\0${T.toLowerCase()}`;
+            let U = w.get(G);
+            U || (U = {
+              partName: b,
+              categoryGroup: T,
+              totalQuantity: 0,
+              dimension: "",
+              _dims: /* @__PURE__ */ new Set(),
+              sources: []
+            }, w.set(G, U)), U.totalQuantity += A, O && U._dims.add(O);
+            const Y = {
+              exportId: y,
+              assemblyPath: E,
+              assemblyDisplayName: C,
+              excelPath: x,
+              sectionName: v,
+              quantity: A,
+              orderFolder: R.orderFolder,
+              orderFolderName: R.orderFolderName
+            }, Me = U.sources.find(
+              (De) => De.exportId === y && De.sectionName.toLowerCase() === v.toLowerCase()
             );
-            if (existingSrc) {
-              existingSrc.quantity += quantity;
-            } else {
-              bucket.sources.push(source);
-            }
+            Me ? Me.quantity += A : U.sources.push(Y);
           }
-        }
-        const rows = [...agg.values()].map((row) => {
-          return {
-            partName: row.partName,
-            categoryGroup: row.categoryGroup,
-            totalQuantity: row.totalQuantity,
-            dimension: [...row._dims].sort(compareSpecDimension).join(" / "),
-            sources: row.sources.sort(
-              (a, b) => a.assemblyDisplayName.localeCompare(b.assemblyDisplayName, "zh-CN") || a.sectionName.localeCompare(b.sectionName, "zh-CN")
-            )
-          };
-        });
-        rows.sort(
-          (a, b) => productionCategoryRank(a.categoryGroup) - productionCategoryRank(b.categoryGroup) || compareSpecDimension(a.dimension, b.dimension) || a.partName.localeCompare(b.partName, "zh-CN")
+        const d = [...w.values()].map((g) => ({
+          partName: g.partName,
+          categoryGroup: g.categoryGroup,
+          totalQuantity: g.totalQuantity,
+          dimension: [...g._dims].sort(Kr).join(" / "),
+          sources: g.sources.sort(
+            (f, y) => f.assemblyDisplayName.localeCompare(y.assemblyDisplayName, "zh-CN") || f.sectionName.localeCompare(y.sectionName, "zh-CN")
+          )
+        }));
+        d.sort(
+          (g, f) => zt(g.categoryGroup) - zt(f.categoryGroup) || Kr(g.dimension, f.dimension) || g.partName.localeCompare(f.partName, "zh-CN")
         );
-        const scopedIncomplete = db.exec(
+        const m = s.exec(
           `SELECT e.id, e.assembly_path, e.excel_path FROM bom_exports e
-           WHERE lower(e.export_type) = lower('${PART_BOM_EXPORT_TYPE.replace(/'/g, "''")}')
-           ${completeFilter}`
+           WHERE lower(e.export_type) = lower('${Ie.replace(/'/g, "''")}')
+           ${a}`
         );
-        let scopedIncompleteCount = 0;
-        if (scopedIncomplete.length) {
-          for (const row of scopedIncomplete[0].values) {
-            const order = orderFolderMeta(String(row[1] ?? ""), String(row[2] ?? ""));
-            if (order.orderFolder) scopedIncompleteCount += 1;
-          }
-        }
+        let p = 0;
+        if (m.length)
+          for (const g of m[0].values)
+            $e(String(g[1] ?? ""), String(g[2] ?? "")).orderFolder && (p += 1);
         return {
-          success: true,
-          message: rows.length > 0 ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种零件` : scopedIncompleteCount > 0 ? "未完成订单表中尚无零件明细" : "没有未完成且带订单/项目的零件 BOM 表",
-          dbPath,
-          incompleteExportCount: scopedIncompleteCount,
-          rows
+          success: !0,
+          message: d.length > 0 ? `未完成订单表 ${p} 张，汇总 ${d.length} 种零件` : p > 0 ? "未完成订单表中尚无零件明细" : "没有未完成且带订单/项目的零件 BOM 表",
+          dbPath: n,
+          incompleteExportCount: p,
+          rows: d
         };
       } finally {
-        db.close();
+        s.close();
       }
-    } catch (e) {
+    } catch (s) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath,
+        success: !1,
+        message: s instanceof Error ? s.message : String(s),
+        dbPath: n,
         incompleteExportCount: 0,
         rows: []
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "bom-workflow:aggregate-incomplete-machines",
-  async (_e, payload) => {
-    const dbPath = normalizeDbPath(payload == null ? void 0 : payload.dbPath, BOM_WORKFLOW_DEFAULT_DB);
-    const keyword = String((payload == null ? void 0 : payload.machineNameKeyword) ?? "").trim().toLowerCase();
-    if (!existsSync(dbPath)) {
+  async (t, e) => {
+    const n = Se(e == null ? void 0 : e.dbPath, pe), r = String((e == null ? void 0 : e.machineNameKeyword) ?? "").trim().toLowerCase();
+    if (!I(n))
       return {
-        success: true,
+        success: !0,
         message: "数据库尚不存在",
-        dbPath,
+        dbPath: n,
         incompleteExportCount: 0,
         rows: []
       };
-    }
     try {
-      const db = await openBomWorkflowDb(dbPath);
+      const s = await ge(n);
       try {
-        const hasComplete = bomWorkflowTableColumnExists(db, "bom_exports", "workflow_complete");
-        const hasSection = bomWorkflowColumnExists(db, "section_name");
-        if (!hasSection) {
+        const o = _e(s, "bom_exports", "workflow_complete");
+        if (!me(s, "section_name"))
           return {
-            success: true,
+            success: !0,
             message: "数据库尚无目录分页字段，请先从 Excel 刷新零件 BOM",
-            dbPath,
+            dbPath: n,
             incompleteExportCount: 0,
             rows: []
           };
-        }
-        const completeFilter = hasComplete ? "AND COALESCE(e.workflow_complete, 0) = 0" : "";
-        const detail = db.exec(
+        const a = o ? "AND COALESCE(e.workflow_complete, 0) = 0" : "", l = [s.exec(
           `SELECT e.id, e.assembly_path, e.assembly_display_name, e.excel_path,
                   i.part_name, i.category_group, i.quantity,
                   COALESCE(TRIM(i.dimension), '') AS dimension,
@@ -11192,188 +9001,133 @@ ipcMain.handle(
                   COALESCE(TRIM(i.paint_color), '') AS paint_color
            FROM bom_export_items i
            INNER JOIN bom_exports e ON e.id = i.export_id
-           WHERE lower(e.export_type) = lower('${PART_BOM_EXPORT_TYPE.replace(/'/g, "''")}')
-             ${completeFilter}
+           WHERE lower(e.export_type) = lower('${Ie.replace(/'/g, "''")}')
+             ${a}
              AND TRIM(COALESCE(i.section_name, '')) = '目录'
            ORDER BY i.part_name COLLATE NOCASE, e.id`
-        );
-        const sourceDetails = [detail].filter(
-          (result) => result.length && result[0].values.length
-        );
-        const agg = /* @__PURE__ */ new Map();
-        for (const sourceDetail of sourceDetails) {
-          for (const row of sourceDetail[0].values) {
-            const v = row;
-            const exportId = Number(v[0] ?? 0);
-            const assemblyPath = String(v[1] ?? "");
-            const assemblyDisplayName = String(v[2] ?? "").trim() || pathLeafNameLocal(assemblyPath);
-            const excelPath = String(v[3] ?? "");
-            const machineName = String(v[4] ?? "").trim();
-            const categoryGroup = String(v[5] ?? "").trim() || "目录";
-            const quantity = Number(v[6] ?? 0) || 0;
-            const dimension = String(v[7] ?? "").trim();
-            const paintStatus = String(v[8] ?? "").trim();
-            const paintColor = String(v[9] ?? "").trim();
-            if (!machineName || quantity <= 0) continue;
-            if (keyword && !machineName.toLowerCase().includes(keyword)) continue;
-            const order = orderFolderMeta(assemblyPath, excelPath);
-            if (!order.orderFolder) continue;
-            const key = machineName.toLowerCase();
-            let bucket = agg.get(key);
-            if (!bucket) {
-              bucket = {
-                machineName,
-                categoryGroup,
-                totalQuantity: 0,
-                dimension: "",
-                paintStatus: "",
-                paintColor: "",
-                _dims: /* @__PURE__ */ new Set(),
-                _paints: /* @__PURE__ */ new Set(),
-                _colors: /* @__PURE__ */ new Set(),
-                sources: []
-              };
-              agg.set(key, bucket);
-            }
-            bucket.totalQuantity += quantity;
-            if (dimension) bucket._dims.add(dimension);
-            if (paintStatus) bucket._paints.add(paintStatus);
-            if (paintColor) bucket._colors.add(paintColor);
-            if (categoryGroup && categoryGroup !== "目录") {
-              bucket.categoryGroup = categoryGroup;
-            }
-            const source = {
-              exportId,
-              assemblyPath,
-              assemblyDisplayName,
-              excelPath,
-              quantity,
-              orderFolder: order.orderFolder,
-              orderFolderName: order.orderFolderName,
-              categoryGroup,
-              dimension,
-              paintStatus,
-              paintColor
-            };
-            const existingSrc = bucket.sources.find((s) => s.exportId === exportId);
-            if (existingSrc) {
-              existingSrc.quantity += quantity;
-            } else {
-              bucket.sources.push(source);
-            }
+        )].filter(
+          (p) => p.length && p[0].values.length
+        ), h = /* @__PURE__ */ new Map();
+        for (const p of l)
+          for (const g of p[0].values) {
+            const f = g, y = Number(f[0] ?? 0), E = String(f[1] ?? ""), C = String(f[2] ?? "").trim() || Bt(E), x = String(f[3] ?? ""), b = String(f[4] ?? "").trim(), T = String(f[5] ?? "").trim() || "目录", A = Number(f[6] ?? 0) || 0, v = String(f[7] ?? "").trim(), O = String(f[8] ?? "").trim(), R = String(f[9] ?? "").trim();
+            if (!b || A <= 0 || r && !b.toLowerCase().includes(r)) continue;
+            const G = $e(E, x);
+            if (!G.orderFolder) continue;
+            const U = b.toLowerCase();
+            let Y = h.get(U);
+            Y || (Y = {
+              machineName: b,
+              categoryGroup: T,
+              totalQuantity: 0,
+              dimension: "",
+              paintStatus: "",
+              paintColor: "",
+              _dims: /* @__PURE__ */ new Set(),
+              _paints: /* @__PURE__ */ new Set(),
+              _colors: /* @__PURE__ */ new Set(),
+              sources: []
+            }, h.set(U, Y)), Y.totalQuantity += A, v && Y._dims.add(v), O && Y._paints.add(O), R && Y._colors.add(R), T && T !== "目录" && (Y.categoryGroup = T);
+            const Me = {
+              exportId: y,
+              assemblyPath: E,
+              assemblyDisplayName: C,
+              excelPath: x,
+              quantity: A,
+              orderFolder: G.orderFolder,
+              orderFolderName: G.orderFolderName,
+              categoryGroup: T,
+              dimension: v,
+              paintStatus: O,
+              paintColor: R
+            }, De = Y.sources.find((Ut) => Ut.exportId === y);
+            De ? De.quantity += A : Y.sources.push(Me);
           }
-        }
-        const rows = [...agg.values()].map((row) => ({
-          machineName: row.machineName,
-          categoryGroup: row.categoryGroup,
-          totalQuantity: row.totalQuantity,
-          dimension: [...row._dims].join(" / "),
-          paintStatus: [...row._paints].join(" / "),
-          paintColor: [...row._colors].join(" / "),
-          sources: row.sources.sort(
-            (a, b) => String(a.orderFolderName || "").localeCompare(String(b.orderFolderName || ""), "zh-CN") || a.assemblyDisplayName.localeCompare(b.assemblyDisplayName, "zh-CN")
+        const w = [...h.values()].map((p) => ({
+          machineName: p.machineName,
+          categoryGroup: p.categoryGroup,
+          totalQuantity: p.totalQuantity,
+          dimension: [...p._dims].join(" / "),
+          paintStatus: [...p._paints].join(" / "),
+          paintColor: [...p._colors].join(" / "),
+          sources: p.sources.sort(
+            (g, f) => String(g.orderFolderName || "").localeCompare(String(f.orderFolderName || ""), "zh-CN") || g.assemblyDisplayName.localeCompare(f.assemblyDisplayName, "zh-CN")
           )
         }));
-        rows.sort((a, b) => a.machineName.localeCompare(b.machineName, "zh-CN"));
-        const scopedIncomplete = db.exec(
+        w.sort((p, g) => p.machineName.localeCompare(g.machineName, "zh-CN"));
+        const d = s.exec(
           `SELECT e.id, e.assembly_path, e.excel_path FROM bom_exports e
-           WHERE lower(e.export_type) = lower('${PART_BOM_EXPORT_TYPE.replace(/'/g, "''")}')
-           ${completeFilter}`
+           WHERE lower(e.export_type) = lower('${Ie.replace(/'/g, "''")}')
+           ${a}`
         );
-        let scopedIncompleteCount = 0;
-        if (scopedIncomplete.length) {
-          for (const row of scopedIncomplete[0].values) {
-            const order = orderFolderMeta(String(row[1] ?? ""), String(row[2] ?? ""));
-            if (order.orderFolder) scopedIncompleteCount += 1;
-          }
-        }
+        let m = 0;
+        if (d.length)
+          for (const p of d[0].values)
+            $e(String(p[1] ?? ""), String(p[2] ?? "")).orderFolder && (m += 1);
         return {
-          success: true,
-          message: rows.length > 0 ? `未完成订单表 ${scopedIncompleteCount} 张，汇总 ${rows.length} 种整机` : scopedIncompleteCount > 0 ? "未完成订单表中尚无整机分段（零件行无 section_name，且无目录页）" : "没有未完成且带订单/项目的零件 BOM 表",
-          dbPath,
-          incompleteExportCount: scopedIncompleteCount,
-          rows
+          success: !0,
+          message: w.length > 0 ? `未完成订单表 ${m} 张，汇总 ${w.length} 种整机` : m > 0 ? "未完成订单表中尚无整机分段（零件行无 section_name，且无目录页）" : "没有未完成且带订单/项目的零件 BOM 表",
+          dbPath: n,
+          incompleteExportCount: m,
+          rows: w
         };
       } finally {
-        db.close();
+        s.close();
       }
-    } catch (e) {
+    } catch (s) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath,
+        success: !1,
+        message: s instanceof Error ? s.message : String(s),
+        dbPath: n,
         incompleteExportCount: 0,
         rows: []
       };
     }
   }
 );
-function swPluginBridgePostUrl() {
-  const raw = String(process.env.SW_PLUGIN_BRIDGE_URL ?? "").trim();
-  const base = (raw || "http://127.0.0.1:8789").replace(/\/$/, "");
-  return `${base}/`;
+function vr() {
+  return `${(String(process.env.SW_PLUGIN_BRIDGE_URL ?? "").trim() || "http://127.0.0.1:8789").replace(/\/$/, "")}/`;
 }
-function swPluginHttpBase() {
-  return swPluginBridgePostUrl().replace(/\/$/, "");
+function xd() {
+  return vr().replace(/\/$/, "");
 }
-function localDateKeyFromDate(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+function Or(t) {
+  const e = t.getFullYear(), n = String(t.getMonth() + 1).padStart(2, "0"), r = String(t.getDate()).padStart(2, "0");
+  return `${e}-${n}-${r}`;
 }
-function yesterdayDateKey(now = /* @__PURE__ */ new Date()) {
-  const d = new Date(now);
-  d.setDate(d.getDate() - 1);
-  return localDateKeyFromDate(d);
+function Ad(t = /* @__PURE__ */ new Date()) {
+  const e = new Date(t);
+  return e.setDate(e.getDate() - 1), Or(e);
 }
-function todayDateKey(now = /* @__PURE__ */ new Date()) {
-  return localDateKeyFromDate(now);
+function $r(t = /* @__PURE__ */ new Date()) {
+  return Or(t);
 }
-function buildReviewPeriodLabel(reviewDate, includeToday) {
-  const today = todayDateKey();
-  if (includeToday && reviewDate !== today) {
-    return `${reviewDate} ~ ${today}`;
-  }
-  return reviewDate;
+function Dd(t, e) {
+  const n = $r();
+  return e && t !== n ? `${t} ~ ${n}` : t;
 }
-function buildSqlDateRangeWhere(column, reviewDate, includeToday, useLocaltime = false) {
-  const safeStart = reviewDate.replace(/'/g, "''");
-  const today = todayDateKey();
-  const endDate = includeToday ? today : reviewDate;
-  const safeEnd = endDate.replace(/'/g, "''");
-  const col = useLocaltime ? `date(${column}, 'localtime')` : `date(${column})`;
-  if (reviewDate === endDate) {
-    return `${col} = date('${safeStart}')`;
-  }
-  return `${col} >= date('${safeStart}') AND ${col} <= date('${safeEnd}')`;
+function Dn(t, e, n, r = !1) {
+  const s = e.replace(/'/g, "''"), o = $r(), i = n ? o : e, a = i.replace(/'/g, "''"), c = r ? `date(${t}, 'localtime')` : `date(${t})`;
+  return e === i ? `${c} = date('${s}')` : `${c} >= date('${s}') AND ${c} <= date('${a}')`;
 }
-function dayRangeMs(dateKey) {
-  const parts = dateKey.split("-").map((x) => Number(x));
-  const y = parts[0] ?? 1970;
-  const m = parts[1] ?? 1;
-  const day = parts[2] ?? 1;
-  const start = new Date(y, m - 1, day, 0, 0, 0, 0);
-  const end = new Date(y, m - 1, day + 1, 0, 0, 0, 0);
-  return { startMs: start.getTime(), endMs: end.getTime() };
+function zn(t) {
+  const e = t.split("-").map((a) => Number(a)), n = e[0] ?? 1970, r = e[1] ?? 1, s = e[2] ?? 1, o = new Date(n, r - 1, s, 0, 0, 0, 0), i = new Date(n, r - 1, s + 1, 0, 0, 0, 0);
+  return { startMs: o.getTime(), endMs: i.getTime() };
 }
-function dateKeyOffset(dateKey, deltaDays) {
-  const { startMs } = dayRangeMs(dateKey);
-  const d = new Date(startMs);
-  d.setDate(d.getDate() + deltaDays);
-  return localDateKeyFromDate(d);
+function Nd(t, e) {
+  const { startMs: n } = zn(t), r = new Date(n);
+  return r.setDate(r.getDate() + e), Or(r);
 }
-async function openTodoTasksDb(dbPath) {
-  const SQL = await loadSqlJs();
-  await ensureParentDir(dbPath);
-  let db;
-  if (existsSync(dbPath)) {
-    const buffer = await fs.readFile(dbPath);
-    db = new SQL.Database(buffer);
-  } else {
-    db = new SQL.Database();
-  }
-  db.run(`
+async function Mr(t) {
+  const e = await ue();
+  await H(t);
+  let n;
+  if (I(t)) {
+    const r = await _.readFile(t);
+    n = new e.Database(r);
+  } else
+    n = new e.Database();
+  n.run(`
     CREATE TABLE IF NOT EXISTS todo_tasks (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -11385,136 +9139,115 @@ async function openTodoTasksDb(dbPath) {
       updated_at_ms INTEGER NOT NULL
     )`);
   try {
-    db.run("ALTER TABLE todo_tasks ADD COLUMN awaiting_confirm INTEGER NOT NULL DEFAULT 0");
+    n.run("ALTER TABLE todo_tasks ADD COLUMN awaiting_confirm INTEGER NOT NULL DEFAULT 0");
   } catch {
   }
-  db.run(
+  return n.run(
     "CREATE INDEX IF NOT EXISTS idx_todo_created_at_ms ON todo_tasks(created_at_ms)"
-  );
-  return db;
+  ), n;
 }
-function mapTodoTaskDbRow(values) {
+function kd(t) {
   return {
-    id: String(values[0] ?? ""),
-    title: String(values[1] ?? ""),
-    note: String(values[2] ?? ""),
-    imageDataUrl: values[3] == null || values[3] === "" ? void 0 : String(values[3]),
-    completed: Number(values[4] ?? 0) !== 0,
-    awaitingConfirm: Number(values[7] ?? 0) !== 0,
-    createdAt: Number(values[5] ?? 0),
-    completedAt: values[6] == null || values[6] === "" ? void 0 : Number(values[6])
+    id: String(t[0] ?? ""),
+    title: String(t[1] ?? ""),
+    note: String(t[2] ?? ""),
+    imageDataUrl: t[3] == null || t[3] === "" ? void 0 : String(t[3]),
+    completed: Number(t[4] ?? 0) !== 0,
+    awaitingConfirm: Number(t[7] ?? 0) !== 0,
+    createdAt: Number(t[5] ?? 0),
+    completedAt: t[6] == null || t[6] === "" ? void 0 : Number(t[6])
   };
 }
-function listTodoTasksFromDb(db) {
-  const result = db.exec(`
+function Ii(t) {
+  const e = t.exec(`
     SELECT id, title, note, image_data_url, completed, created_at_ms, completed_at_ms, awaiting_confirm
     FROM todo_tasks
     ORDER BY completed ASC, created_at_ms DESC`);
-  if (!result.length || !result[0].values.length) {
-    return [];
-  }
-  return result[0].values.map((row) => mapTodoTaskDbRow(row));
+  return !e.length || !e[0].values.length ? [] : e[0].values.map((n) => kd(n));
 }
-function replaceTodoTasksInDb(db, tasks) {
-  db.run("DELETE FROM todo_tasks");
-  const now = Date.now();
-  for (const task of tasks) {
-    const id = String(task.id ?? "").replace(/'/g, "''");
-    if (!id) continue;
-    const title = String(task.title ?? "").replace(/'/g, "''");
-    const note = String(task.note ?? "").replace(/'/g, "''");
-    const image = task.imageDataUrl && task.imageDataUrl.length > 0 ? `'${String(task.imageDataUrl).replace(/'/g, "''")}'` : "NULL";
-    const completed = task.completed ? 1 : 0;
-    const awaitingConfirm = task.awaitingConfirm ? 1 : 0;
-    const createdAt = Math.floor(Number(task.createdAt) || now);
-    const completedAt = task.completedAt != null && Number.isFinite(task.completedAt) ? String(Math.floor(Number(task.completedAt))) : "NULL";
-    const updatedAt = now;
-    db.run(`
+function Ld(t, e) {
+  t.run("DELETE FROM todo_tasks");
+  const n = Date.now();
+  for (const r of e) {
+    const s = String(r.id ?? "").replace(/'/g, "''");
+    if (!s) continue;
+    const o = String(r.title ?? "").replace(/'/g, "''"), i = String(r.note ?? "").replace(/'/g, "''"), a = r.imageDataUrl && r.imageDataUrl.length > 0 ? `'${String(r.imageDataUrl).replace(/'/g, "''")}'` : "NULL", c = r.completed ? 1 : 0, l = r.awaitingConfirm ? 1 : 0, h = Math.floor(Number(r.createdAt) || n), w = r.completedAt != null && Number.isFinite(r.completedAt) ? String(Math.floor(Number(r.completedAt))) : "NULL", d = n;
+    t.run(`
       INSERT INTO todo_tasks (
         id, title, note, image_data_url, completed, created_at_ms, completed_at_ms, updated_at_ms, awaiting_confirm
       ) VALUES (
-        '${id}', '${title}', '${note}', ${image}, ${completed}, ${createdAt}, ${completedAt}, ${updatedAt}, ${awaitingConfirm}
+        '${s}', '${o}', '${i}', ${a}, ${c}, ${h}, ${w}, ${d}, ${l}
       )`);
   }
 }
-async function openTopologyLabelsDb(dbPath) {
-  if (!existsSync(dbPath)) {
+async function Rd(t) {
+  if (!I(t))
     return null;
-  }
-  const SQL = await loadSqlJs();
-  const buffer = await fs.readFile(dbPath);
-  return new SQL.Database(buffer);
+  const e = await ue(), n = await _.readFile(t);
+  return new e.Database(n);
 }
-ipcMain.handle("todo-tasks:list", async (_e, payload) => {
-  const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? TODO_TASKS_DEFAULT_DB));
+S.handle("todo-tasks:list", async (t, e) => {
+  const n = D(String((e == null ? void 0 : e.dbPath) ?? tr));
   try {
-    const db = await openTodoTasksDb(dbPath);
+    const r = await Mr(n);
     try {
-      const tasks = listTodoTasksFromDb(db);
-      return { success: true, message: `共 ${tasks.length} 项`, dbPath, tasks };
+      const s = Ii(r);
+      return { success: !0, message: `共 ${s.length} 项`, dbPath: n, tasks: s };
     } finally {
-      db.close();
+      r.close();
     }
-  } catch (e) {
+  } catch (r) {
     return {
-      success: false,
-      message: e instanceof Error ? e.message : String(e),
-      dbPath,
+      success: !1,
+      message: r instanceof Error ? r.message : String(r),
+      dbPath: n,
       tasks: []
     };
   }
 });
-ipcMain.handle(
+S.handle(
   "todo-tasks:save-all",
-  async (_e, payload) => {
-    const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? TODO_TASKS_DEFAULT_DB));
-    const rawTasks = Array.isArray(payload == null ? void 0 : payload.tasks) ? payload.tasks : [];
-    const tasks = rawTasks.map((item) => {
-      if (!item || typeof item !== "object") return null;
-      const t = item;
-      const id = typeof t.id === "string" ? t.id.trim() : "";
-      const title = typeof t.title === "string" ? t.title.trim() : "";
-      if (!id || !title) return null;
-      return {
-        id,
-        title,
-        note: typeof t.note === "string" ? t.note : "",
-        imageDataUrl: typeof t.imageDataUrl === "string" && t.imageDataUrl.length > 0 ? t.imageDataUrl : void 0,
-        completed: Boolean(t.completed),
-        awaitingConfirm: Boolean(t.awaitingConfirm),
-        createdAt: typeof t.createdAt === "number" && Number.isFinite(t.createdAt) ? t.createdAt : Date.now(),
-        completedAt: typeof t.completedAt === "number" && Number.isFinite(t.completedAt) ? t.completedAt : void 0
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.dbPath) ?? tr)), s = (Array.isArray(e == null ? void 0 : e.tasks) ? e.tasks : []).map((o) => {
+      if (!o || typeof o != "object") return null;
+      const i = o, a = typeof i.id == "string" ? i.id.trim() : "", c = typeof i.title == "string" ? i.title.trim() : "";
+      return !a || !c ? null : {
+        id: a,
+        title: c,
+        note: typeof i.note == "string" ? i.note : "",
+        imageDataUrl: typeof i.imageDataUrl == "string" && i.imageDataUrl.length > 0 ? i.imageDataUrl : void 0,
+        completed: !!i.completed,
+        awaitingConfirm: !!i.awaitingConfirm,
+        createdAt: typeof i.createdAt == "number" && Number.isFinite(i.createdAt) ? i.createdAt : Date.now(),
+        completedAt: typeof i.completedAt == "number" && Number.isFinite(i.completedAt) ? i.completedAt : void 0
       };
-    }).filter((t) => t != null);
+    }).filter((o) => o != null);
     try {
-      const db = await openTodoTasksDb(dbPath);
+      const o = await Mr(n);
       try {
-        replaceTodoTasksInDb(db, tasks);
-        await persistSqliteDatabase(db, dbPath);
-        return { success: true, message: `已保存 ${tasks.length} 项`, dbPath };
+        return Ld(o, s), await Ae(o, n), { success: !0, message: `已保存 ${s.length} 项`, dbPath: n };
       } finally {
-        db.close();
+        o.close();
       }
-    } catch (e) {
+    } catch (o) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath
+        success: !1,
+        message: o instanceof Error ? o.message : String(o),
+        dbPath: n
       };
     }
   }
 );
-async function openExtraPartItemsDb(dbPath) {
-  const SQL = await loadSqlJs();
-  await ensureParentDir(dbPath);
-  let db;
-  if (existsSync(dbPath)) {
-    const buffer = await fs.readFile(dbPath);
-    db = new SQL.Database(buffer);
-  } else {
-    db = new SQL.Database();
-  }
-  db.run(`
+async function xi(t) {
+  const e = await ue();
+  await H(t);
+  let n;
+  if (I(t)) {
+    const r = await _.readFile(t);
+    n = new e.Database(r);
+  } else
+    n = new e.Database();
+  return n.run(`
     CREATE TABLE IF NOT EXISTS extra_part_items (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -11525,840 +9258,651 @@ async function openExtraPartItemsDb(dbPath) {
       created_at_ms INTEGER NOT NULL,
       completed_at_ms INTEGER,
       updated_at_ms INTEGER NOT NULL
-    )`);
-  db.run(
+    )`), n.run(
     "CREATE INDEX IF NOT EXISTS idx_extra_part_created_at_ms ON extra_part_items(created_at_ms)"
-  );
-  return db;
+  ), n;
 }
-function mapExtraPartItemDbRow(values) {
+function vd(t) {
   return {
-    id: String(values[0] ?? ""),
-    title: String(values[1] ?? ""),
-    qty: Number(values[2] ?? 1) || 0,
-    note: String(values[3] ?? ""),
-    imageDataUrl: values[4] == null || values[4] === "" ? void 0 : String(values[4]),
-    completed: Number(values[5] ?? 0) !== 0,
-    createdAt: Number(values[6] ?? 0),
-    completedAt: values[7] == null || values[7] === "" ? void 0 : Number(values[7])
+    id: String(t[0] ?? ""),
+    title: String(t[1] ?? ""),
+    qty: Number(t[2] ?? 1) || 0,
+    note: String(t[3] ?? ""),
+    imageDataUrl: t[4] == null || t[4] === "" ? void 0 : String(t[4]),
+    completed: Number(t[5] ?? 0) !== 0,
+    createdAt: Number(t[6] ?? 0),
+    completedAt: t[7] == null || t[7] === "" ? void 0 : Number(t[7])
   };
 }
-function listExtraPartItemsFromDb(db) {
-  const result = db.exec(`
+function Od(t) {
+  const e = t.exec(`
     SELECT id, title, qty, note, image_data_url, completed, created_at_ms, completed_at_ms
     FROM extra_part_items
     ORDER BY completed ASC, created_at_ms DESC`);
-  if (!result.length || !result[0].values.length) {
-    return [];
-  }
-  return result[0].values.map((row) => mapExtraPartItemDbRow(row));
+  return !e.length || !e[0].values.length ? [] : e[0].values.map((n) => vd(n));
 }
-function replaceExtraPartItemsInDb(db, items) {
-  db.run("DELETE FROM extra_part_items");
-  const now = Date.now();
-  for (const item of items) {
-    const id = String(item.id ?? "").replace(/'/g, "''");
-    if (!id) continue;
-    const title = String(item.title ?? "").replace(/'/g, "''");
-    const qty = Number(item.qty) > 0 ? Number(item.qty) : 1;
-    const note = String(item.note ?? "").replace(/'/g, "''");
-    const image = item.imageDataUrl && item.imageDataUrl.length > 0 ? `'${String(item.imageDataUrl).replace(/'/g, "''")}'` : "NULL";
-    const completed = item.completed ? 1 : 0;
-    const createdAt = Math.floor(Number(item.createdAt) || now);
-    const completedAt = item.completedAt != null && Number.isFinite(item.completedAt) ? String(Math.floor(Number(item.completedAt))) : "NULL";
-    const updatedAt = now;
-    db.run(`
+function $d(t, e) {
+  t.run("DELETE FROM extra_part_items");
+  const n = Date.now();
+  for (const r of e) {
+    const s = String(r.id ?? "").replace(/'/g, "''");
+    if (!s) continue;
+    const o = String(r.title ?? "").replace(/'/g, "''"), i = Number(r.qty) > 0 ? Number(r.qty) : 1, a = String(r.note ?? "").replace(/'/g, "''"), c = r.imageDataUrl && r.imageDataUrl.length > 0 ? `'${String(r.imageDataUrl).replace(/'/g, "''")}'` : "NULL", l = r.completed ? 1 : 0, h = Math.floor(Number(r.createdAt) || n), w = r.completedAt != null && Number.isFinite(r.completedAt) ? String(Math.floor(Number(r.completedAt))) : "NULL", d = n;
+    t.run(`
       INSERT INTO extra_part_items (
         id, title, qty, note, image_data_url, completed, created_at_ms, completed_at_ms, updated_at_ms
       ) VALUES (
-        '${id}', '${title}', ${qty}, '${note}', ${image}, ${completed}, ${createdAt}, ${completedAt}, ${updatedAt}
+        '${s}', '${o}', ${i}, '${a}', ${c}, ${l}, ${h}, ${w}, ${d}
       )`);
   }
 }
-ipcMain.handle("extra-part-items:list", async (_e, payload) => {
-  const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? EXTRA_PART_ITEMS_DEFAULT_DB));
+S.handle("extra-part-items:list", async (t, e) => {
+  const n = D(String((e == null ? void 0 : e.dbPath) ?? Vs));
   try {
-    const db = await openExtraPartItemsDb(dbPath);
+    const r = await xi(n);
     try {
-      const items = listExtraPartItemsFromDb(db);
-      return { success: true, message: `共 ${items.length} 项`, dbPath, items };
+      const s = Od(r);
+      return { success: !0, message: `共 ${s.length} 项`, dbPath: n, items: s };
     } finally {
-      db.close();
+      r.close();
     }
-  } catch (e) {
+  } catch (r) {
     return {
-      success: false,
-      message: e instanceof Error ? e.message : String(e),
-      dbPath,
+      success: !1,
+      message: r instanceof Error ? r.message : String(r),
+      dbPath: n,
       items: []
     };
   }
 });
-ipcMain.handle(
+S.handle(
   "extra-part-items:save-all",
-  async (_e, payload) => {
-    const dbPath = resolveSafePath(String((payload == null ? void 0 : payload.dbPath) ?? EXTRA_PART_ITEMS_DEFAULT_DB));
-    const rawItems = Array.isArray(payload == null ? void 0 : payload.items) ? payload.items : [];
-    const items = rawItems.map((item) => {
-      if (!item || typeof item !== "object") return null;
-      const t = item;
-      const id = typeof t.id === "string" ? t.id.trim() : "";
-      const title = typeof t.title === "string" ? t.title.trim() : "";
-      if (!id || !title) return null;
-      const qty = Number(t.qty);
+  async (t, e) => {
+    const n = D(String((e == null ? void 0 : e.dbPath) ?? Vs)), s = (Array.isArray(e == null ? void 0 : e.items) ? e.items : []).map((o) => {
+      if (!o || typeof o != "object") return null;
+      const i = o, a = typeof i.id == "string" ? i.id.trim() : "", c = typeof i.title == "string" ? i.title.trim() : "";
+      if (!a || !c) return null;
+      const l = Number(i.qty);
       return {
-        id,
-        title,
-        qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
-        note: typeof t.note === "string" ? t.note : "",
-        imageDataUrl: typeof t.imageDataUrl === "string" && t.imageDataUrl.length > 0 ? t.imageDataUrl : void 0,
-        completed: Boolean(t.completed),
-        createdAt: typeof t.createdAt === "number" && Number.isFinite(t.createdAt) ? t.createdAt : Date.now(),
-        completedAt: typeof t.completedAt === "number" && Number.isFinite(t.completedAt) ? t.completedAt : void 0
+        id: a,
+        title: c,
+        qty: Number.isFinite(l) && l > 0 ? l : 1,
+        note: typeof i.note == "string" ? i.note : "",
+        imageDataUrl: typeof i.imageDataUrl == "string" && i.imageDataUrl.length > 0 ? i.imageDataUrl : void 0,
+        completed: !!i.completed,
+        createdAt: typeof i.createdAt == "number" && Number.isFinite(i.createdAt) ? i.createdAt : Date.now(),
+        completedAt: typeof i.completedAt == "number" && Number.isFinite(i.completedAt) ? i.completedAt : void 0
       };
-    }).filter((t) => t != null);
+    }).filter((o) => o != null);
     try {
-      const db = await openExtraPartItemsDb(dbPath);
+      const o = await xi(n);
       try {
-        replaceExtraPartItemsInDb(db, items);
-        await persistSqliteDatabase(db, dbPath);
-        return { success: true, message: `已保存 ${items.length} 项`, dbPath };
+        return $d(o, s), await Ae(o, n), { success: !0, message: `已保存 ${s.length} 项`, dbPath: n };
       } finally {
-        db.close();
+        o.close();
       }
-    } catch (e) {
+    } catch (o) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        dbPath
+        success: !1,
+        message: o instanceof Error ? o.message : String(o),
+        dbPath: n
       };
     }
   }
 );
-ipcMain.handle(
+S.handle(
   "yesterday-review:collect",
-  async (_e, payload) => {
-    const includeToday = (payload == null ? void 0 : payload.includeToday) !== false;
-    const reviewDate = String((payload == null ? void 0 : payload.dateKey) ?? yesterdayDateKey()).trim();
-    const throughDate = includeToday ? todayDateKey() : reviewDate;
-    const reviewPeriodLabel = buildReviewPeriodLabel(reviewDate, includeToday);
-    const todoEndMs = dayRangeMs(throughDate).endMs;
-    const todoWindowStartDate = dateKeyOffset(
-      throughDate,
+  async (t, e) => {
+    const n = (e == null ? void 0 : e.includeToday) !== !1, r = String((e == null ? void 0 : e.dateKey) ?? Ad()).trim(), s = n ? $r() : r, o = Dd(r, n), i = zn(s).endMs, a = Nd(
+      s,
       -4
-    );
-    const todoWindowStartMs = dayRangeMs(todoWindowStartDate).startMs;
-    const todoDbPath = resolveSafePath(String((payload == null ? void 0 : payload.todoDbPath) ?? TODO_TASKS_DEFAULT_DB));
-    const partDrawingDbPath = resolveSafePath(
-      String((payload == null ? void 0 : payload.partDrawingDbPath) ?? PART_DRAWING_DIMENSION_DEFAULT_DB)
-    );
-    const topologyDbPath = resolveSafePath(
-      String((payload == null ? void 0 : payload.topologyDbPath) ?? TOPOLOGY_LABELS_DEFAULT_DB)
-    );
-    const bomWorkflowDbPath = resolveSafePath(
-      String((payload == null ? void 0 : payload.bomWorkflowDbPath) ?? BOM_WORKFLOW_DEFAULT_DB)
-    );
-    const newPartDrawingRows = [];
-    const newTopologyParts = [];
-    const newTodoTasks = [];
-    const newWorkflowStatusChanges = [];
+    ), c = zn(a).startMs, l = D(String((e == null ? void 0 : e.todoDbPath) ?? tr)), h = D(
+      String((e == null ? void 0 : e.partDrawingDbPath) ?? ut)
+    ), w = D(
+      String((e == null ? void 0 : e.topologyDbPath) ?? Va)
+    ), d = D(
+      String((e == null ? void 0 : e.bomWorkflowDbPath) ?? pe)
+    ), m = [], p = [], g = [], f = [];
     try {
-      if (existsSync(partDrawingDbPath)) {
-        const db = await openPartDrawingDimensionDb(partDrawingDbPath);
+      if (I(h)) {
+        const C = await $t(h);
         try {
-          const hasAssemblyPath = partDrawingDbColumnExists(db, "assembly_path");
-          const hasPartPathCol = partDrawingDbColumnExists(db, "part_path");
-          const selectCols = buildPartDrawingRecentSelectCols(
-            hasAssemblyPath,
-            partDrawingDbColumnExists(db, "thickness_mm"),
-            partDrawingDbColumnExists(db, "material_display"),
-            partDrawingDbColumnExists(db, "is_cut"),
-            hasPartPathCol
-          );
-          const sql = `SELECT ${selectCols}
+          const x = M(C, "assembly_path"), b = M(C, "part_path"), T = Zs(
+            x,
+            M(C, "thickness_mm"),
+            M(C, "material_display"),
+            M(C, "is_cut"),
+            b
+          ), A = `SELECT ${T}
             FROM part_drawing_dimensions
-            WHERE ${buildSqlDateRangeWhere("created_at", reviewDate, includeToday)}
+            WHERE ${Dn("created_at", r, n)}
             ORDER BY created_at DESC, id DESC
-            LIMIT 500`;
-          const result = db.exec(sql);
-          if (result.length > 0 && result[0].values.length > 0) {
-            for (const values of result[0].values) {
-              const byName = {};
-              const names = selectCols.split(",").map((s) => s.trim());
-              names.forEach((name, idx) => {
-                byName[name] = values[idx];
+            LIMIT 500`, v = C.exec(A);
+          if (v.length > 0 && v[0].values.length > 0)
+            for (const O of v[0].values) {
+              const R = {};
+              T.split(",").map((hn) => hn.trim()).forEach((hn, ki) => {
+                R[hn] = O[ki];
               });
-              const filePath = String(byName.file_path ?? "");
-              const partPath = byName.part_path == null ? "" : String(byName.part_path);
-              const assemblyPath = byName.assembly_path == null ? "" : String(byName.assembly_path);
-              const scopePath = partPath || filePath;
-              if (!isOrderScopedPartPaths(scopePath, assemblyPath)) {
+              const U = String(R.file_path ?? ""), Y = R.part_path == null ? "" : String(R.part_path), Me = R.assembly_path == null ? "" : String(R.assembly_path), De = Y || U;
+              if (!Ha(De, Me))
                 continue;
-              }
-              const orderFolder = resolveOrderFolderForPartPaths(scopePath, assemblyPath);
-              if (!orderFolder) {
-                continue;
-              }
-              newPartDrawingRows.push({
-                partName: String(byName.part_name ?? ""),
-                filePath,
-                orderFolder,
-                category: String(byName.category ?? ""),
-                specDimension: String(byName.spec_dimension ?? ""),
-                source: String(byName.source ?? ""),
-                createdAt: String(byName.created_at ?? "")
+              const Ut = Ua(De, Me);
+              Ut && m.push({
+                partName: String(R.part_name ?? ""),
+                filePath: U,
+                orderFolder: Ut,
+                category: String(R.category ?? ""),
+                specDimension: String(R.spec_dimension ?? ""),
+                source: String(R.source ?? ""),
+                createdAt: String(R.created_at ?? "")
               });
             }
-          }
         } finally {
-          db.close();
+          C.close();
         }
       }
-      const topologyDb = await openTopologyLabelsDb(topologyDbPath);
-      if (topologyDb) {
+      const y = await Rd(w);
+      if (y)
         try {
-          const sql = `SELECT part_name, file_path, datetime(created_at, 'localtime') AS created_at
+          const C = `SELECT part_name, file_path, datetime(created_at, 'localtime') AS created_at
             FROM parts
-            WHERE ${buildSqlDateRangeWhere("created_at", reviewDate, includeToday, true)}
+            WHERE ${Dn("created_at", r, n, !0)}
             ORDER BY datetime(created_at, 'localtime') DESC, id DESC
-            LIMIT 500`;
-          const result = topologyDb.exec(sql);
-          if (result.length > 0 && result[0].values.length > 0) {
-            for (const values of result[0].values) {
-              const row = values;
-              const filePath = String(row[1] ?? "");
-              if (!isOrderScopedAbsolutePath(filePath)) {
+            LIMIT 500`, x = y.exec(C);
+          if (x.length > 0 && x[0].values.length > 0)
+            for (const b of x[0].values) {
+              const T = b, A = String(T[1] ?? "");
+              if (!xt(A))
                 continue;
-              }
-              const orderFolder = resolveOrderFolderFromAbsolutePath(filePath);
-              if (!orderFolder) {
-                continue;
-              }
-              newTopologyParts.push({
-                partName: String(row[0] ?? ""),
-                filePath,
-                orderFolder,
-                createdAt: String(row[2] ?? "")
+              const v = At(A);
+              v && p.push({
+                partName: String(T[0] ?? ""),
+                filePath: A,
+                orderFolder: v,
+                createdAt: String(T[2] ?? "")
               });
             }
-          }
         } finally {
-          topologyDb.close();
+          y.close();
         }
-      }
-      const todoDb = await openTodoTasksDb(todoDbPath);
+      const E = await Mr(l);
       try {
-        const allTasks = listTodoTasksFromDb(todoDb);
-        for (const task of allTasks) {
-          if (!task.completed && task.createdAt >= todoWindowStartMs && task.createdAt < todoEndMs) {
-            newTodoTasks.push(task);
-          }
-        }
+        const C = Ii(E);
+        for (const x of C)
+          !x.completed && x.createdAt >= c && x.createdAt < i && g.push(x);
       } finally {
-        todoDb.close();
+        E.close();
       }
-      if (existsSync(bomWorkflowDbPath)) {
-        const db = await openBomWorkflowDb(bomWorkflowDbPath);
+      if (I(d)) {
+        const C = await ge(d);
         try {
-          const sql = `SELECT e.excel_path, l.part_name, l.category_group, l.production_status, l.changed_at
+          const x = `SELECT e.excel_path, l.part_name, l.category_group, l.production_status, l.changed_at
             FROM bom_export_item_status_log l
             INNER JOIN bom_exports e ON e.id = l.export_id
-            WHERE ${buildSqlDateRangeWhere("l.changed_at", reviewDate, includeToday)}
+            WHERE ${Dn("l.changed_at", r, n)}
             ORDER BY l.changed_at DESC, l.id DESC
-            LIMIT 500`;
-          const result = db.exec(sql);
-          if (result.length > 0 && result[0].values.length > 0) {
-            for (const values of result[0].values) {
-              const row = values;
-              const excelPath = String(row[0] ?? "").trim();
-              const orderFolder = excelPath ? path.dirname(excelPath) : "";
-              if (!orderFolder || !isOrderScopedAbsolutePath(orderFolder)) {
-                continue;
-              }
-              newWorkflowStatusChanges.push({
-                orderFolder,
-                partName: String(row[1] ?? ""),
-                categoryGroup: String(row[2] ?? ""),
-                productionStatus: String(row[3] ?? ""),
-                changedAt: String(row[4] ?? "")
+            LIMIT 500`, b = C.exec(x);
+          if (b.length > 0 && b[0].values.length > 0)
+            for (const T of b[0].values) {
+              const A = T, v = String(A[0] ?? "").trim(), O = v ? u.dirname(v) : "";
+              !O || !xt(O) || f.push({
+                orderFolder: O,
+                partName: String(A[1] ?? ""),
+                categoryGroup: String(A[2] ?? ""),
+                productionStatus: String(A[3] ?? ""),
+                changedAt: String(A[4] ?? "")
               });
             }
-          }
         } finally {
-          db.close();
+          C.close();
         }
       }
       return {
-        success: true,
+        success: !0,
         message: "ok",
-        reviewDate,
-        throughDate,
-        reviewPeriodLabel,
-        includeToday,
-        newPartDrawingRows,
-        newTopologyParts,
-        newTodoTasks,
-        newWorkflowStatusChanges
+        reviewDate: r,
+        throughDate: s,
+        reviewPeriodLabel: o,
+        includeToday: n,
+        newPartDrawingRows: m,
+        newTopologyParts: p,
+        newTodoTasks: g,
+        newWorkflowStatusChanges: f
       };
-    } catch (e) {
+    } catch (y) {
       return {
-        success: false,
-        message: e instanceof Error ? e.message : String(e),
-        reviewDate,
-        throughDate,
-        reviewPeriodLabel,
-        includeToday,
-        newPartDrawingRows,
-        newTopologyParts,
-        newTodoTasks,
-        newWorkflowStatusChanges
+        success: !1,
+        message: y instanceof Error ? y.message : String(y),
+        reviewDate: r,
+        throughDate: s,
+        reviewPeriodLabel: o,
+        includeToday: n,
+        newPartDrawingRows: m,
+        newTopologyParts: p,
+        newTodoTasks: g,
+        newWorkflowStatusChanges: f
       };
     }
   }
 );
-ipcMain.handle("window:focusRenderer", (event) => {
-  refocusRendererFromIpc(event);
+S.handle("window:focusRenderer", (t) => {
+  Mt(t);
 });
-ipcMain.handle("window:adjustWidth", (_event, deltaWidth) => {
-  const targetWin = mainWindow;
-  if (!targetWin || targetWin.isDestroyed()) return;
-  if (targetWin.isMaximized()) return;
-  const dw = Number(deltaWidth);
-  if (!Number.isFinite(dw) || dw === 0) return;
-  const bounds = targetWin.getBounds();
-  const display = screen.getDisplayMatching(bounds);
-  const maxW = display.workAreaSize.width;
-  let newWidth = bounds.width + Math.round(dw);
-  if (newWidth > maxW) newWidth = maxW;
-  if (newWidth < 200) newWidth = 200;
-  targetWin.setBounds({
-    x: bounds.x,
-    y: bounds.y,
-    width: newWidth,
-    height: bounds.height
+S.handle("window:adjustWidth", (t, e) => {
+  const n = Q;
+  if (!n || n.isDestroyed() || n.isMaximized()) return;
+  const r = Number(e);
+  if (!Number.isFinite(r) || r === 0) return;
+  const s = n.getBounds(), i = xe.getDisplayMatching(s).workAreaSize.width;
+  let a = s.width + Math.round(r);
+  a > i && (a = i), a < 200 && (a = 200), n.setBounds({
+    x: s.x,
+    y: s.y,
+    width: a,
+    height: s.height
   });
 });
-ipcMain.handle("window:getAlwaysOnTop", (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
-  if (!win || win.isDestroyed()) return false;
-  return win.isAlwaysOnTop();
+S.handle("window:getAlwaysOnTop", (t) => {
+  const e = W.fromWebContents(t.sender) ?? Q;
+  return !e || e.isDestroyed() ? !1 : e.isAlwaysOnTop();
 });
-ipcMain.handle("window:setAlwaysOnTop", (event, on) => {
-  const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
-  if (!win || win.isDestroyed()) return false;
-  win.setAlwaysOnTop(Boolean(on));
-  return win.isAlwaysOnTop();
+S.handle("window:setAlwaysOnTop", (t, e) => {
+  const n = W.fromWebContents(t.sender) ?? Q;
+  return !n || n.isDestroyed() ? !1 : (n.setAlwaysOnTop(!!e), n.isAlwaysOnTop());
 });
-ipcMain.handle("window:openDetached", (_e, payload) => {
-  if (typeof payload === "string") {
-    openDetachedWindow(payload);
+S.handle("window:openDetached", (t, e) => {
+  if (typeof e == "string") {
+    fs(e);
     return;
   }
-  const o = payload && typeof payload === "object" ? payload : {};
-  const tab = String(o.tab ?? "");
-  const extraQuery = {};
-  if (o.autoReview === true || o.autoReview === "1") {
-    extraQuery.autoReview = "1";
-  }
-  fillDetachedHallExtraQuery(o, extraQuery);
-  const mode = parseDetachedWindowMode(o.mode);
-  openDetachedWindow(tab, extraQuery, void 0, mode ? { mode } : void 0);
+  const n = e && typeof e == "object" ? e : {}, r = String(n.tab ?? ""), s = {};
+  (n.autoReview === !0 || n.autoReview === "1") && (s.autoReview = "1"), Io(n, s);
+  const o = Po(n.mode);
+  fs(r, s, void 0, o ? { mode: o } : void 0);
 });
-ipcMain.handle("window:openDetachedPopup", (_e, _payload) => {
-  const o = _payload && typeof _payload === "object" ? _payload : {};
-  const tab = String(o.tab ?? "");
-  if (!isRootTab(tab)) {
+S.handle("window:openDetachedPopup", (t, e) => {
+  const n = e && typeof e == "object" ? e : {}, r = String(n.tab ?? "");
+  if (!Rt(r))
     return;
-  }
-  const extraQuery = {};
-  if (o.autoReview === true || o.autoReview === "1") {
-    extraQuery.autoReview = "1";
-  }
-  if (o.mini === true || o.mini === "1") {
-    extraQuery.mini = "1";
-  }
-  fillDetachedHallExtraQuery(o, extraQuery);
-  openDetachedPopup(tab, extraQuery);
+  const s = {};
+  (n.autoReview === !0 || n.autoReview === "1") && (s.autoReview = "1"), (n.mini === !0 || n.mini === "1") && (s.mini = "1"), Io(n, s), cn(r, s);
 });
-ipcMain.handle("window:setDetachedOrbMode", (event, _payload) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) {
+S.handle("window:setDetachedOrbMode", (t, e) => {
+  const n = W.fromWebContents(t.sender);
+  if (!n)
     return null;
-  }
-  const meta = detachedWindowMeta.get(win.id);
-  if ((meta == null ? void 0 : meta.mode) === "float") {
-    openDetachedPopup(meta.initialTab, meta.extraQuery);
-  }
-  return win.getBounds();
+  const r = ie.get(n.id);
+  return (r == null ? void 0 : r.mode) === "float" && cn(r.initialTab, r.extraQuery), n.getBounds();
 });
-ipcMain.handle("window:getDetachedBounds", (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) {
+S.handle("window:getDetachedBounds", (t) => {
+  const e = W.fromWebContents(t.sender);
+  if (!e)
     return null;
-  }
-  const bounds = win.getBounds();
-  return normalizeDetachedBounds(bounds) ?? bounds;
+  const n = e.getBounds();
+  return it(n) ?? n;
 });
-ipcMain.handle("window:moveDetachedBy", (event, deltaX, deltaY) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win) {
+S.handle("window:moveDetachedBy", (t, e, n) => {
+  const r = W.fromWebContents(t.sender);
+  if (!r)
     return;
-  }
-  const dx = Number(deltaX);
-  const dy = Number(deltaY);
-  if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx === 0 && dy === 0) {
+  const s = Number(e), o = Number(n);
+  if (!Number.isFinite(s) || !Number.isFinite(o) || s === 0 && o === 0)
     return;
-  }
-  const bounds = win.getBounds();
-  const next = {
-    x: Math.round(bounds.x + dx),
-    y: Math.round(bounds.y + dy),
-    width: bounds.width,
-    height: bounds.height
+  const i = r.getBounds(), a = {
+    x: Math.round(i.x + s),
+    y: Math.round(i.y + o),
+    width: i.width,
+    height: i.height
   };
-  win.setBounds(next);
-  const meta = detachedWindowMeta.get(win.id);
-  if ((meta == null ? void 0 : meta.mode) === "float") {
-    rememberDetachedOrbPosition(win, next);
-    persistDetachedWindowsSession();
-  }
+  r.setBounds(a);
+  const c = ie.get(r.id);
+  (c == null ? void 0 : c.mode) === "float" && (mr(r, a), Oe());
 });
-ipcMain.handle("window:getDetachedStatus", (_event, tabRaw) => {
-  const tab = String(tabRaw ?? "").trim();
-  if (!isRootTab(tab)) {
-    return { open: false };
-  }
-  return getDetachedWindowStatusForTab(tab);
+S.handle("window:getDetachedStatus", (t, e) => {
+  const n = String(e ?? "").trim();
+  return Rt(n) ? xo(n) : { open: !1 };
 });
-ipcMain.handle("window:closeDetached", (_event, tabRaw) => {
-  const tab = String(tabRaw ?? "").trim();
-  if (!isRootTab(tab)) {
+S.handle("window:closeDetached", (t, e) => {
+  const n = String(e ?? "").trim();
+  Rt(n) && Bl(n);
+});
+S.handle("window:closeCurrentDetached", (t) => {
+  const e = W.fromWebContents(t.sender);
+  if (!e || e.isDestroyed())
     return;
-  }
-  closeDetachedWindowForTab(tab);
+  const n = ie.get(e.id);
+  e.close(), n && Wt(n.initialTab);
 });
-ipcMain.handle("window:closeCurrentDetached", (event) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) {
-    return;
-  }
-  const meta = detachedWindowMeta.get(win.id);
-  win.close();
-  if (meta) {
-    broadcastDetachedWindowStatus(meta.initialTab);
-  }
-});
-ipcMain.handle("sw-toolbar:drain", async () => {
-  if (process.platform !== "win32") {
+S.handle("sw-toolbar:drain", async () => {
+  if (process.platform !== "win32")
     return [];
-  }
-  const url = `${swPluginHttpBase()}/api/sw-command-drain`;
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 15e3);
+  const t = `${xd()}/api/sw-command-drain`, e = new AbortController(), n = setTimeout(() => e.abort(), 15e3);
   try {
-    const res = await fetch(url, {
+    const r = await fetch(t, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
-      signal: ac.signal
+      signal: e.signal
     });
-    if (!res.ok) {
+    if (!r.ok)
       return [];
-    }
-    const data = await res.json();
-    return Array.isArray(data.names) ? data.names.map((x) => String(x)) : [];
+    const s = await r.json();
+    return Array.isArray(s.names) ? s.names.map((o) => String(o)) : [];
   } catch {
     return [];
   } finally {
-    clearTimeout(t);
+    clearTimeout(n);
   }
 });
-function ptoolsBridgePostUrl() {
-  const raw = String(process.env.PTOOLS_BRIDGE_URL ?? "").trim();
-  const base = (raw || "http://127.0.0.1:8790").replace(/\/$/, "");
-  return `${base}/`;
+function Ai() {
+  return `${(String(process.env.PTOOLS_BRIDGE_URL ?? "").trim() || "http://127.0.0.1:8790").replace(/\/$/, "")}/`;
 }
-function cadPluginBridgePostUrl() {
-  const raw = String(process.env.CAD_BRIDGE_URL ?? "").trim();
-  const base = (raw || "http://127.0.0.1:8792").replace(/\/$/, "");
-  return `${base}/`;
+function Vn() {
+  return `${(String(process.env.CAD_BRIDGE_URL ?? "").trim() || "http://127.0.0.1:8792").replace(/\/$/, "")}/`;
 }
-let ensureBridgeMod = null;
-async function loadEnsureBridgeModule() {
-  if (!ensureBridgeMod) {
-    const modUrl = pathToFileURL(
-      path.join(path.dirname(fileURLToPath(import.meta.url)), "../server/ensurePluginBridge.mjs")
-    ).href;
-    ensureBridgeMod = await import(modUrl);
-  }
-  return ensureBridgeMod;
+let Nn = null;
+async function Wr() {
+  return Nn || (Nn = await import(Xn(
+    u.join(u.dirname(ks(import.meta.url)), "../server/ensurePluginBridge.mjs")
+  ).href)), Nn;
 }
-let swBridgeEnsureOkUntilMs = 0;
-const SW_BRIDGE_ENSURE_TTL_MS = 3e4;
-async function ensureSwBridgeForIpc() {
-  if (process.platform !== "win32") return { ok: true };
-  const now = Date.now();
-  if (swBridgeEnsureOkUntilMs > now) {
-    return { ok: true };
-  }
-  const mod = await loadEnsureBridgeModule();
-  const result = await mod.ensureSwBridge({
-    bridgeUrl: swPluginBridgePostUrl().replace(/\/$/, "")
+let Ct = 0;
+const Di = 3e4;
+async function Md() {
+  if (process.platform !== "win32") return { ok: !0 };
+  const t = Date.now();
+  if (Ct > t)
+    return { ok: !0 };
+  const n = await (await Wr()).ensureSwBridge({
+    bridgeUrl: vr().replace(/\/$/, "")
   });
-  if (result.ok) {
-    swBridgeEnsureOkUntilMs = now + SW_BRIDGE_ENSURE_TTL_MS;
-  } else {
-    swBridgeEnsureOkUntilMs = now + 2e3;
-  }
-  return result;
+  return n.ok ? Ct = t + Di : Ct = t + 2e3, n;
 }
-async function ensureCadBridgeForIpc() {
-  if (process.platform !== "win32") return { ok: true };
-  const mod = await loadEnsureBridgeModule();
-  return mod.ensureCadBridge({
-    bridgeUrl: cadPluginBridgePostUrl().replace(/\/$/, "")
+async function Wd() {
+  return process.platform !== "win32" ? { ok: !0 } : (await Wr()).ensureCadBridge({
+    bridgeUrl: Vn().replace(/\/$/, "")
   });
 }
-ipcMain.handle("cad-bridge:request", async (_e, body) => {
-  if (process.platform !== "win32") {
+S.handle("cad-bridge:request", async (t, e) => {
+  if (process.platform !== "win32")
     return {
-      success: false,
+      success: !1,
       message: "CAD 命令桥接仅在 Windows 上可用。"
     };
-  }
-  const ensured = await ensureCadBridgeForIpc();
-  if (!ensured.ok) {
+  const n = await Wd();
+  if (!n.ok)
     return {
-      success: false,
-      message: ensured.message || "AutoCAD 桥不可用"
+      success: !1,
+      message: n.message || "AutoCAD 桥不可用"
     };
-  }
-  const url = cadPluginBridgePostUrl();
-  const payload = JSON.stringify(body ?? {});
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 18e4);
+  const r = Vn(), s = JSON.stringify(e ?? {}), o = new AbortController(), i = setTimeout(() => o.abort(), 18e4);
   try {
-    const res = await fetch(url, {
+    const a = await fetch(r, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Content-Length": String(Buffer.byteLength(payload, "utf8"))
+        "Content-Length": String(Buffer.byteLength(s, "utf8"))
       },
-      body: payload,
-      signal: ac.signal
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const msg = typeof data.message === "string" && data.message ? data.message : `HTTP ${res.status}`;
-      return { success: false, message: msg };
-    }
-    return data;
-  } catch (e) {
-    const target = cadPluginBridgePostUrl();
-    const msg = e instanceof Error ? e.name === "AbortError" ? `CAD 命令桥接超时(${target}):请确认 AutoCAD 已启动且已 NETLOAD cad_plugin。` : `无法连接 ${target}:${e.message}。请 NETLOAD cad_plugin;若改端口请设 CAD_BRIDGE_URL。` : String(e);
-    return { success: false, message: msg };
+      body: s,
+      signal: o.signal
+    }), c = await a.json();
+    return a.ok ? c : { success: !1, message: typeof c.message == "string" && c.message ? c.message : `HTTP ${a.status}` };
+  } catch (a) {
+    const c = Vn();
+    return { success: !1, message: a instanceof Error ? a.name === "AbortError" ? `CAD 命令桥接超时(${c}):请确认 AutoCAD 已启动且已 NETLOAD cad_plugin。` : `无法连接 ${c}:${a.message}。请 NETLOAD cad_plugin;若改端口请设 CAD_BRIDGE_URL。` : String(a) };
   } finally {
-    clearTimeout(t);
+    clearTimeout(i);
   }
 });
-ipcMain.handle("ptools-bridge:request", async (_e, body) => {
-  const url = ptoolsBridgePostUrl();
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 6e5);
+S.handle("ptools-bridge:request", async (t, e) => {
+  const n = Ai(), r = new AbortController(), s = setTimeout(() => r.abort(), 6e5);
   try {
-    const res = await fetch(url, {
+    const o = await fetch(n, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body ?? {}),
-      signal: ac.signal
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const msg = typeof data.message === "string" && data.message ? data.message : `HTTP ${res.status}`;
-      return { success: false, message: msg };
-    }
-    return data;
-  } catch (e) {
-    const msg = e instanceof Error ? e.name === "AbortError" ? "ptools 命令桥接超时:请确认已运行 python -m ptools.command_bridge_server。" : e.message : String(e);
-    return { success: false, message: msg };
+      body: JSON.stringify(e ?? {}),
+      signal: r.signal
+    }), i = await o.json();
+    return o.ok ? i : { success: !1, message: typeof i.message == "string" && i.message ? i.message : `HTTP ${o.status}` };
+  } catch (o) {
+    return { success: !1, message: o instanceof Error ? o.name === "AbortError" ? "ptools 命令桥接超时:请确认已运行 python -m ptools.command_bridge_server。" : o.message : String(o) };
   } finally {
-    clearTimeout(t);
+    clearTimeout(s);
   }
 });
-ipcMain.handle("ptools-bridge:start", async () => {
-  if (process.platform !== "win32") {
+S.handle("ptools-bridge:start", async () => {
+  if (process.platform !== "win32")
     return {
-      success: false,
+      success: !1,
       message: "ptools 命令桥启动当前仅在 Windows 上可用。"
     };
-  }
-  const mod = await loadEnsureBridgeModule();
-  const result = await mod.ensurePtoolsBridge({
-    bridgeUrl: ptoolsBridgePostUrl().replace(/\/$/, "")
+  const e = await (await Wr()).ensurePtoolsBridge({
+    bridgeUrl: Ai().replace(/\/$/, "")
   });
-  if (result.ok) {
-    return {
-      success: true,
-      message: result.launched ? "ptools 命令桥已启动并就绪(8790)。" : "ptools 命令桥已在运行。"
-    };
-  }
-  return {
-    success: false,
-    message: result.message || "ptools 命令桥启动失败。请确认 my_python/.venv 已创建(setup_venv.ps1)。"
+  return e.ok ? {
+    success: !0,
+    message: e.launched ? "ptools 命令桥已启动并就绪(8790)。" : "ptools 命令桥已在运行。"
+  } : {
+    success: !1,
+    message: e.message || "ptools 命令桥启动失败。请确认 my_python/.venv 已创建(setup_venv.ps1)。"
   };
 });
-ipcMain.handle(
+S.handle(
   "git-push-schedule:get-status",
-  () => buildGitPushScheduleStatus()
+  () => Sr()
 );
-ipcMain.handle(
+S.handle(
   "git-push-schedule:set-config",
-  async (_e, patch) => updateGitPushScheduleConfig(patch)
+  async (t, e) => nd(e)
 );
-ipcMain.handle(
+S.handle(
   "git-push-schedule:trigger-now",
-  async (_e, commitMessage, opts) => triggerGitPushNowFromUi(
-    typeof commitMessage === "string" ? commitMessage : void 0,
-    opts && typeof opts === "object" && opts.shutdownAfter === true ? { shutdownAfter: true } : void 0
+  async (t, e, n) => ti(
+    typeof e == "string" ? e : void 0,
+    n && typeof n == "object" && n.shutdownAfter === !0 ? { shutdownAfter: !0 } : void 0
   )
 );
-ipcMain.handle("system:shutdown-cancel", async () => cancelWindowsShutdown());
-ipcMain.handle("desktop-shell:get-state", () => buildDesktopShellState());
-ipcMain.handle(
+S.handle("system:shutdown-cancel", async () => gu());
+S.handle("desktop-shell:get-state", () => ro());
+S.handle(
   "desktop-shell:set-native-taskbar",
-  async (_e, hidden) => setNativeTaskbarHidden(hidden === true)
+  async (t, e) => an(e === !0)
 );
-ipcMain.handle("desktop-shell:toggle-main", () => toggleMainWindow());
-ipcMain.handle("desktop-shell:toggle-menu", () => {
-  togglePageMenu();
+S.handle("desktop-shell:toggle-main", () => Bc());
+S.handle("desktop-shell:toggle-menu", () => {
+  Ac();
 });
-const DESKTOP_SUBTITLE_PORT = 8795;
-function desktopSubtitleScriptPath() {
-  const candidates = [
-    path.resolve(__dirname$1, "../../desktop_subtitle.py"),
-    path.resolve(__dirname$1, "../../../desktop_subtitle.py"),
+const Ni = 8795;
+function Fd() {
+  const t = [
+    u.resolve(V, "../../desktop_subtitle.py"),
+    u.resolve(V, "../../../desktop_subtitle.py"),
     "C:\\code\\code\\desktop_subtitle.py"
   ];
-  return candidates.find((item) => existsSync(item)) ?? candidates[0];
+  return t.find((e) => I(e)) ?? t[0];
 }
-function pushDesktopSubtitle(text) {
-  return new Promise((resolve) => {
-    const sock = net.connect({ host: "127.0.0.1", port: DESKTOP_SUBTITLE_PORT });
-    let settled = false;
-    const done = (ok) => {
-      if (settled) return;
-      settled = true;
-      sock.removeAllListeners();
-      sock.destroy();
-      resolve(ok);
+function Ts(t) {
+  return new Promise((e) => {
+    const n = Fi.connect({ host: "127.0.0.1", port: Ni });
+    let r = !1;
+    const s = (o) => {
+      r || (r = !0, n.removeAllListeners(), n.destroy(), e(o));
     };
-    sock.setTimeout(1e3);
-    sock.once("connect", () => {
-      sock.end(Buffer.from(text, "utf8"), () => done(true));
-    });
-    sock.once("timeout", () => done(false));
-    sock.once("error", () => done(false));
+    n.setTimeout(1e3), n.once("connect", () => {
+      n.end(Buffer.from(t, "utf8"), () => s(!0));
+    }), n.once("timeout", () => s(!1)), n.once("error", () => s(!1));
   });
 }
-function launchDesktopSubtitle(preview) {
-  const script = desktopSubtitleScriptPath();
-  if (!existsSync(script)) return Promise.resolve(`找不到字幕脚本：${script}`);
-  const exes = process.platform === "win32" ? ["pythonw", "pyw", "python"] : ["python3", "python"];
-  const tryOne = (exe) => new Promise((resolve) => {
-    const child = spawn(exe, [script, preview], {
-      detached: true,
+function Bd(t) {
+  const e = Fd();
+  if (!I(e)) return Promise.resolve(`找不到字幕脚本：${e}`);
+  const n = process.platform === "win32" ? ["pythonw", "pyw", "python"] : ["python3", "python"], r = (s) => new Promise((o) => {
+    const i = ye(s, [e, t], {
+      detached: !0,
       stdio: "ignore",
-      windowsHide: true,
-      env: { ...process.env, KIRA_SUBTITLE_PORT: String(DESKTOP_SUBTITLE_PORT) }
+      windowsHide: !0,
+      env: { ...process.env, KIRA_SUBTITLE_PORT: String(Ni) }
     });
-    child.once("error", () => resolve("next"));
-    child.once("spawn", () => {
-      child.unref();
-      resolve(null);
+    i.once("error", () => o("next")), i.once("spawn", () => {
+      i.unref(), o(null);
     });
   });
   return (async () => {
-    for (const exe of exes) {
-      const err = await tryOne(exe);
-      if (err === null) return null;
-    }
+    for (const s of n)
+      if (await r(s) === null) return null;
     return "拉不起桌面字幕：本机没有 pythonw / pyw / python";
   })();
 }
-async function showDesktopSubtitle(text) {
-  const body = text.replace(/\s+/g, " ").trim();
-  if (!body) return { success: false, message: "字幕内容为空" };
-  if (await pushDesktopSubtitle(body)) return { success: true, message: "" };
-  const preview = body.length > 1500 ? `${body.slice(0, 1500)}…` : body;
-  const launchError = await launchDesktopSubtitle(preview);
-  if (launchError) return { success: false, message: launchError };
-  if (body.length > 1500) {
-    for (let i = 0; i < 25; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      if (await pushDesktopSubtitle(body)) break;
-    }
-  }
-  return { success: true, message: "" };
+async function Ud(t) {
+  const e = t.replace(/\s+/g, " ").trim();
+  if (!e) return { success: !1, message: "字幕内容为空" };
+  if (await Ts(e)) return { success: !0, message: "" };
+  const n = e.length > 1500 ? `${e.slice(0, 1500)}…` : e, r = await Bd(n);
+  if (r) return { success: !1, message: r };
+  if (e.length > 1500)
+    for (let s = 0; s < 25 && (await new Promise((o) => setTimeout(o, 200)), !await Ts(e)); s += 1)
+      ;
+  return { success: !0, message: "" };
 }
-ipcMain.handle(
+S.handle(
   "desktop-shell:show-subtitle",
-  (_e, text) => showDesktopSubtitle(typeof text === "string" ? text : "")
+  (t, e) => Ud(typeof e == "string" ? e : "")
 );
-ipcMain.handle("desktop-shell:open-page", async (_e, tab) => {
-  const initialTab = typeof tab === "string" ? tab : "";
-  if (!initialTab) return openAppInBrowser({});
-  return openAppInBrowser({ initialTab });
+S.handle("desktop-shell:open-page", async (t, e) => {
+  const n = typeof e == "string" ? e : "";
+  return st(n ? { initialTab: n } : {});
 });
-ipcMain.handle("desktop-shell:list-shortcuts", () => listTaskbarShortcuts());
-ipcMain.handle(
+S.handle("desktop-shell:list-shortcuts", () => jc());
+S.handle(
   "desktop-shell:launch-shortcut",
-  (_e, lnkPath) => launchTaskbarShortcut(typeof lnkPath === "string" ? lnkPath : "")
+  (t, e) => rl(typeof e == "string" ? e : "")
 );
-ipcMain.handle("desktop-shell:list-windows", () => listOpenTaskbarWindows());
-ipcMain.handle("desktop-shell:list-tray-icons", () => listTrayIcons());
-ipcMain.handle(
+S.handle("desktop-shell:list-windows", () => So());
+S.handle("desktop-shell:list-tray-icons", () => el());
+S.handle(
   "desktop-shell:click-tray-icon",
-  (_e, id) => clickTrayIcon(typeof id === "string" ? id : "")
+  (t, e) => tl(typeof e == "string" ? e : "")
 );
-async function readTaskbarBattery() {
+async function Hd() {
   if (process.platform !== "win32") return null;
   try {
-    const line = (await sendWindowCommand("battery")).trim();
-    const parts = line.split(/\s+/);
-    if (parts.length < 3) return null;
-    const percent = Number(parts[0]);
-    if (!Number.isInteger(percent) || percent < 0 || percent > 100) return null;
-    return { percent, ac: parts[1] === "1", charging: parts[2] === "1" };
+    const e = (await z("battery")).trim().split(/\s+/);
+    if (e.length < 3) return null;
+    const n = Number(e[0]);
+    return !Number.isInteger(n) || n < 0 || n > 100 ? null : { percent: n, ac: e[1] === "1", charging: e[2] === "1" };
   } catch {
     return null;
   }
 }
-ipcMain.handle("desktop-shell:battery", () => readTaskbarBattery());
-function parseTaskbarVolume(line) {
-  const parts = line.trim().split(/\s+/);
-  if (parts.length < 2 || parts[0] === "none" || parts[0] === "err") return null;
-  const percent = Number(parts[0]);
-  if (!Number.isInteger(percent) || percent < 0 || percent > 100) return null;
-  return { percent, muted: parts[1] === "1" };
+S.handle("desktop-shell:battery", () => Hd());
+function Fr(t) {
+  const e = t.trim().split(/\s+/);
+  if (e.length < 2 || e[0] === "none" || e[0] === "err") return null;
+  const n = Number(e[0]);
+  return !Number.isInteger(n) || n < 0 || n > 100 ? null : { percent: n, muted: e[1] === "1" };
 }
-async function readTaskbarVolume() {
+async function jd() {
   if (process.platform !== "win32") return null;
   try {
-    return parseTaskbarVolume(await sendWindowCommand("vol"));
+    return Fr(await z("vol"));
   } catch {
     return null;
   }
 }
-async function writeTaskbarVolume(percent) {
+async function Gd(t) {
   if (process.platform !== "win32") return null;
-  const next = Math.max(0, Math.min(100, Math.round(percent)));
+  const e = Math.max(0, Math.min(100, Math.round(t)));
   try {
-    return parseTaskbarVolume(await sendWindowCommand(`volset ${next}`));
+    return Fr(await z(`volset ${e}`));
   } catch {
     return null;
   }
 }
-async function toggleTaskbarMute() {
+async function qd() {
   if (process.platform !== "win32") return null;
   try {
-    return parseTaskbarVolume(await sendWindowCommand("volmute"));
+    return Fr(await z("volmute"));
   } catch {
     return null;
   }
 }
-ipcMain.handle("desktop-shell:volume", () => readTaskbarVolume());
-ipcMain.handle(
+S.handle("desktop-shell:volume", () => jd());
+S.handle(
   "desktop-shell:volume-set",
-  (_e, percent) => writeTaskbarVolume(typeof percent === "number" ? percent : Number(percent))
+  (t, e) => Gd(typeof e == "number" ? e : Number(e))
 );
-ipcMain.handle("desktop-shell:volume-mute", () => toggleTaskbarMute());
-ipcMain.handle(
+S.handle("desktop-shell:volume-mute", () => qd());
+S.handle(
   "desktop-shell:toggle-window",
-  (_e, hwnd) => toggleTaskbarWindow(typeof hwnd === "string" ? hwnd : "")
+  (t, e) => nl(typeof e == "string" ? e : "")
 );
-ipcMain.handle("desktop-shell:toggle-keyboard", () => toggleTouchKeyboard());
-ipcMain.handle("desktop-shell:toggle-touchpad", () => toggleVirtualTouchpad());
-ipcMain.on("desktop-shell:touchpad-input", (event, payload) => {
-  if (!touchpadWin || touchpadWin.isDestroyed() || event.sender !== touchpadWin.webContents) return;
-  applyTouchpadInput(payload);
+S.handle("desktop-shell:toggle-keyboard", () => sl());
+S.handle("desktop-shell:toggle-touchpad", () => Mc());
+S.on("desktop-shell:touchpad-input", (t, e) => {
+  !B || B.isDestroyed() || t.sender !== B.webContents || kc(e);
 });
-ipcMain.handle("desktop-shell:open-task-manager", () => openTaskManager());
-ipcMain.handle("desktop-shell:toggle-volume-popup", () => toggleVolumePopup());
-ipcMain.handle("desktop-shell:open-search", () => openWindowsSearch());
-ipcMain.handle("desktop-shell:quit", () => {
-  isQuitting = true;
-  app.quit();
+S.handle("desktop-shell:open-task-manager", () => ol());
+S.handle("desktop-shell:toggle-volume-popup", () => cl());
+S.handle("desktop-shell:open-search", () => Yc());
+S.handle("desktop-shell:quit", () => {
+  be = !0, N.quit();
 });
-ipcMain.handle(
+S.handle(
   "desktop-shell:confirm-push-shutdown",
-  () => confirmPushThenShutdownFromBar()
+  () => ll()
 );
-ipcMain.handle("git-pull:trigger-now", async () => triggerGitPullNowFromUi());
-ipcMain.handle("git-behind:check", async () => checkGitBehindStatus());
-ipcMain.handle("fleet:collect-heartbeat", async () => collectFleetHeartbeatStatus());
-ipcMain.handle(
+S.handle("git-pull:trigger-now", async () => ni());
+S.handle("git-behind:check", async () => Pr());
+S.handle("fleet:collect-heartbeat", async () => Tu());
+S.handle(
   "fleet:execute-command",
-  async (_e, command) => executeFleetCommand(command)
+  async (t, e) => Cu(e)
 );
-ipcMain.handle("code-sync:get-status", () => buildCodeSyncStatus());
-ipcMain.handle(
+S.handle("code-sync:get-status", () => Cr());
+S.handle(
   "code-sync:set-config",
-  async (_e, patch) => setCodeSyncConfig(patch)
+  async (t, e) => td(e)
 );
-ipcMain.handle("code-sync:trigger-now", async () => runCodeSync());
-ipcMain.handle("code-sync:undo", async (_e, payload) => undoCodeSync(payload));
-ipcMain.handle("code-sync:refresh-pending", async () => refreshCodeSyncPendingCount());
-async function postSwPluginBridge(body) {
-  const url = swPluginBridgePostUrl();
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 6e5);
+S.handle("code-sync:trigger-now", async () => mn());
+S.handle("code-sync:undo", async (t, e) => Wu(e));
+S.handle("code-sync:refresh-pending", async () => mi());
+async function kn(t) {
+  const e = vr(), n = new AbortController(), r = setTimeout(() => n.abort(), 6e5);
   try {
-    const res = await fetch(url, {
+    const s = await fetch(e, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body ?? {}),
-      signal: ac.signal
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const msg = typeof data.message === "string" && data.message ? data.message : `HTTP ${res.status}`;
-      return { success: false, message: msg };
-    }
-    swBridgeEnsureOkUntilMs = Date.now() + SW_BRIDGE_ENSURE_TTL_MS;
-    return data;
-  } catch (e) {
-    const msg = e instanceof Error ? e.name === "AbortError" ? "SolidWorks 命令桥接超时:请确认 SolidWorks 已启动且本仓库插件已加载。" : e.message : String(e);
-    return { success: false, message: msg };
+      body: JSON.stringify(t ?? {}),
+      signal: n.signal
+    }), o = await s.json();
+    return s.ok ? (Ct = Date.now() + Di, o) : { success: !1, message: typeof o.message == "string" && o.message ? o.message : `HTTP ${s.status}` };
+  } catch (s) {
+    return { success: !1, message: s instanceof Error ? s.name === "AbortError" ? "SolidWorks 命令桥接超时:请确认 SolidWorks 已启动且本仓库插件已加载。" : s.message : String(s) };
   } finally {
-    clearTimeout(t);
+    clearTimeout(r);
   }
 }
-ipcMain.handle("sw-bridge:request", async (_e, body) => {
-  if (process.platform !== "win32") {
+S.handle("sw-bridge:request", async (t, e) => {
+  if (process.platform !== "win32")
     return {
-      success: false,
+      success: !1,
       message: "SolidWorks 命令桥接仅在 Windows 上可用。"
     };
-  }
-  const now = Date.now();
-  if (swBridgeEnsureOkUntilMs > now) {
-    return postSwPluginBridge(body);
-  }
-  let data = await postSwPluginBridge(body);
-  if (data.success !== false || !isSwBridgeConnectionError(data.message)) {
-    return data;
-  }
-  const ensured = await ensureSwBridgeForIpc();
-  if (!ensured.ok) {
-    return {
-      success: false,
-      message: ensured.message || data.message || "SolidWorks 桥不可用"
-    };
-  }
-  return postSwPluginBridge(body);
+  const n = Date.now();
+  if (Ct > n)
+    return kn(e);
+  let r = await kn(e);
+  if (r.success !== !1 || !Kd(r.message))
+    return r;
+  const s = await Md();
+  return s.ok ? kn(e) : {
+    success: !1,
+    message: s.message || r.message || "SolidWorks 桥不可用"
+  };
 });
-function isSwBridgeConnectionError(message) {
-  if (typeof message !== "string" || !message.trim()) return true;
-  const m = message.toLowerCase();
-  return m.includes("econnrefused") || m.includes("fetch failed") || m.includes("network") || m.includes("connect") || m.includes("socket") || m.includes("桥接超时");
+function Kd(t) {
+  if (typeof t != "string" || !t.trim()) return !0;
+  const e = t.toLowerCase();
+  return e.includes("econnrefused") || e.includes("fetch failed") || e.includes("network") || e.includes("connect") || e.includes("socket") || e.includes("桥接超时");
 }
