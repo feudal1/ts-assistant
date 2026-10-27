@@ -282,10 +282,51 @@ function buildApiProxy() {
     "/kagura-proxy": {
       target: "http://127.0.0.1:8803",
       changeOrigin: true,
+      // Keep Location relative so phones on mesh never see 127.0.0.1:8803
+      autoRewrite: false,
+      xfwd: true,
       rewrite: (path: string) => path.replace(/^\/kagura-proxy/, "") || "/",
       timeout: 180_000,
       proxyTimeout: 180_000,
       configure: (proxy: any) => {
+        // Tell nijiyome-proxy whether the browser hit us over HTTPS (Serve) or HTTP (IP:8080)
+        proxy.on("proxyReq", (proxyReq: any, req: any) => {
+          const host = String(req?.headers?.host || "");
+          const xf = String(req?.headers?.["x-forwarded-proto"] || "")
+            .split(",")[0]
+            .trim()
+            .toLowerCase();
+          const proto =
+            xf === "https" || xf === "http"
+              ? xf
+              : host.toLowerCase().includes(".ts.net")
+                ? "https"
+                : "http";
+          proxyReq.setHeader("x-forwarded-proto", proto);
+          proxyReq.setHeader("x-feudal-client-proto", proto);
+          if (host) proxyReq.setHeader("x-forwarded-host", host.split(",")[0].trim());
+        });
+        proxy.on("proxyRes", (proxyRes: any) => {
+          const loc = proxyRes.headers?.location || proxyRes.headers?.Location;
+          if (!loc || typeof loc !== "string") return;
+          // Strip accidental absolute listen-address Locations from http-proxy
+          let next = loc.replace(/^https?:\/\/127\.0\.0\.1:8803/i, "");
+          next = next.replace(/^https?:\/\/localhost:8803/i, "");
+          // If still absolute to mesh host with path, leave path-only when it already has /kagura-proxy
+          if (next !== loc) {
+            if (!next.startsWith("/")) next = `/${next}`;
+            proxyRes.headers.location = next;
+            delete proxyRes.headers.Location;
+          } else if (/^https?:\/\/127\.0\.0\.1/i.test(loc) || /^https?:\/\/localhost/i.test(loc)) {
+            try {
+              const u = new URL(loc);
+              proxyRes.headers.location = `${u.pathname}${u.search}${u.hash}`;
+              delete proxyRes.headers.Location;
+            } catch {
+              /* keep */
+            }
+          }
+        });
         proxy.on("error", (_err: Error, _req: any, res: any) => {
           if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
             res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
@@ -309,7 +350,7 @@ function buildApiProxy() {
           if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
             res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
             res.end(
-              "日奈剧情暂时连不上后端（chat-proxy）。时间线静态页需主服务代理；AI 功能会在页内提示。",
+              "日奈剧情暂时连不上后端（chat-proxy）。",
             );
           }
         });

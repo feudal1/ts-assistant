@@ -70,3 +70,9 @@ models/简易机器人/打印件/
 
 # Cursor / 自动化 webhook 真配置（含 url+key），勿提交；用 .example
 reconnect-webhook.json
+
+# Tailscale Serve HTTPS URL (runtime)
+.tunnel-https-url
+
+# 本地设备待办缓存（误放仓库根）
+**/pending-tasks.json

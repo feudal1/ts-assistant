@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "r
 import MathText from "./MathText";
 import KaoyanScratchPaper from "./KaoyanScratchPaper";
 import ModelPicker from "./ModelPicker";
+import { requestRootTab } from "./rootTabs";
 
 type Choice = { key: string; text: string };
 type Question = {
@@ -212,6 +213,14 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
             {historyBusy ? "加载中…" : "刷新"}
           </button>
         ) : null}
+        <button
+          type="button"
+          onClick={() => requestRootTab("modelSettings")}
+          style={btn(accent, false)}
+          title="打开模型设置页，配置出题模型与 API"
+        >
+          模型设置
+        </button>
         <ModelPicker page="quiz" style={{ marginLeft: "auto" }} />
       </div>
       {error ? <p style={{ color: "#9b2c2c" }}>{error}</p> : null}

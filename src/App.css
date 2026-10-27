@@ -1852,7 +1852,27 @@ html.detached-window--popup .kagurataisen-page--game {
 .kagurataisen-game-bar__title {
   font-weight: 600;
   font-size: 13px;
+  flex-shrink: 0;
+}
+
+.kagurataisen-game-bar__url {
+  flex: 1 1 160px;
+  min-width: 120px;
+  max-width: min(560px, 55vw);
   margin-right: auto;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.35);
+  color: #c9d1d9;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+  cursor: text;
 }
 
 .kagurataisen-page:not(.kagurataisen-page--game) .kagurataisen-game-bar {
@@ -1869,6 +1889,12 @@ html.detached-window--popup .kagurataisen-page--game {
   border-color: #d0d5dd !important;
   background: #fff !important;
   color: #1d2129 !important;
+}
+
+.kagurataisen-page:not(.kagurataisen-page--game) .kagurataisen-game-bar__url {
+  border-color: #d0d5dd;
+  background: #f7f8fa;
+  color: #4e5969;
 }
 
 .kagurataisen-frame--crop {

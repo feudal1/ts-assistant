@@ -2,10 +2,11 @@
 /**
  * Sync tunnel URL to GitHub Gist latest.json (feudal.ifree.page fallback).
  * Usage:
- *   node scripts/sync-feudal-gist.mjs [url]
+ *   node scripts/sync-feudal-gist.mjs [url] [--https-url=https://host.ts.net] [--tailscale-url=http://100.x:8080] [--force]
  * Env: GITHUB_GIST_TOKEN (or bom-tunnel.config.json githubToken)
  *      GIST_ID (default 23062ac03eb13fccda5fdf845ec27258)
- * Reads .tunnel-url when url omitted.
+ *      MESH_HTTPS_URL (optional https MagicDNS entry)
+ * Reads .tunnel-url when url omitted; .tunnel-https-url for httpsUrl.
  * Always records writer public IP in latest.json + append-only log.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -36,6 +37,12 @@ function resolveToken(cfg) {
   ).trim();
 }
 
+function argValue(name) {
+  const prefix = `${name}=`;
+  const hit = process.argv.find((a) => a.startsWith(prefix));
+  return hit ? hit.slice(prefix.length).trim() : "";
+}
+
 function resolveUrl() {
   const arg = process.argv[2]?.trim();
   if (arg && /^https?:\/\//.test(arg)) return arg.replace(/\/$/, "");
@@ -43,6 +50,23 @@ function resolveUrl() {
   if (!existsSync(f)) return "";
   const first = readFileSync(f, "utf8").trim().split(/\s+/)[0];
   return /^https?:\/\//.test(first) ? first.replace(/\/$/, "") : "";
+}
+
+function resolveHttpsUrl() {
+  const fromFlag = argValue("--https-url");
+  if (fromFlag && /^https:\/\//.test(fromFlag)) return fromFlag.replace(/\/$/, "");
+  const env = (process.env.MESH_HTTPS_URL || "").trim();
+  if (env && /^https:\/\//.test(env)) return env.replace(/\/$/, "");
+  const f = join(root, ".tunnel-https-url");
+  if (!existsSync(f)) return "";
+  const first = readFileSync(f, "utf8").trim().split(/\s+/)[0];
+  return /^https:\/\//.test(first) ? first.replace(/\/$/, "") : "";
+}
+
+function resolveTailscaleUrl() {
+  const fromFlag = argValue("--tailscale-url");
+  if (fromFlag && /^https?:\/\//.test(fromFlag)) return fromFlag.replace(/\/$/, "");
+  return "";
 }
 
 function lastSynced() {
@@ -83,6 +107,8 @@ async function main() {
   const token = resolveToken(cfg);
   const gistId = (process.env.GIST_ID || cfg.gistId || DEFAULT_GIST).trim();
   const url = resolveUrl();
+  const httpsUrl = resolveHttpsUrl();
+  const tailscaleUrl = resolveTailscaleUrl() || url;
   const force = process.argv.includes("--force");
   if (!token) {
     console.error("[sync-feudal-gist] 缺少 GITHUB_GIST_TOKEN / bom-tunnel.config.json.githubToken");
@@ -92,25 +118,43 @@ async function main() {
     console.error("[sync-feudal-gist] 无 URL：传参或先写 .tunnel-url");
     process.exit(1);
   }
-  if (!force && lastSynced() === url) {
+  const syncKey = `${url}|${httpsUrl || ""}`;
+  if (!force && lastSynced() === syncKey) {
     console.log("[sync-feudal-gist] Gist 已是当前地址，跳过");
     return;
   }
   const updatedAt = Math.floor(Date.now() / 1000);
   const updatedByIp = await resolvePublicIp();
-  let backendOut = (typeof cfg.tunnelBackend === "string" && cfg.tunnelBackend.trim()) || "zrok";
+  let backendOut = (typeof cfg.tunnelBackend === "string" && cfg.tunnelBackend.trim()) || "tailscale";
   try {
     if (/\.shares\.zrok\.io$/i.test(new URL(url).hostname)) backendOut = "zrok";
+    else if (
+      /\.ts\.net$/i.test(new URL(httpsUrl || url).hostname) ||
+      /^100\./.test(new URL(url).hostname)
+    ) {
+      backendOut = "tailscale";
+    }
   } catch {
     /* keep cfg backend */
   }
-  const latest = JSON.stringify({
-    url,
+  // When Serve HTTPS is up, put it in url/tailscaleUrl so feudal.ifree.page
+  // (even the older PHP that ignores httpsUrl) opens HTTPS as the primary button.
+  // Keep the CGNAT HTTP mesh in httpUrl for backup / new PHP.
+  const httpMesh =
+    /^http:\/\//.test(tailscaleUrl) ? tailscaleUrl.replace(/\/$/, "") :
+    (/^http:\/\//.test(url) ? url.replace(/\/$/, "") : "");
+  const primary = httpsUrl || url;
+  const blob = {
+    url: primary,
     backend: backendOut,
     updatedAt: String(updatedAt),
     updatedByIp,
     note: "feudal.ifree.page",
-  });
+    tailscaleUrl: primary,
+  };
+  if (httpsUrl) blob.httpsUrl = httpsUrl;
+  if (httpMesh) blob.httpUrl = httpMesh;
+  const latest = JSON.stringify(blob);
   const payload = {
     files: {
       "latest.json": { content: latest },
@@ -133,9 +177,15 @@ async function main() {
     console.error(`[sync-feudal-gist] PATCH ${res.status}: ${text.slice(0, 300)}`);
     process.exit(1);
   }
-  writeFileSync(stateFile, `${url}\n`, "utf8");
-  appendChangeLog(updatedByIp, url, gistId);
-  console.log("[sync-feudal-gist] OK ->", url, "ip=", updatedByIp);
+  writeFileSync(stateFile, `${syncKey}\n`, "utf8");
+  appendChangeLog(updatedByIp, `${url}${httpsUrl ? ` https=${httpsUrl}` : ""}`, gistId);
+  console.log(
+    "[sync-feudal-gist] OK ->",
+    url,
+    httpsUrl ? `httpsUrl=${httpsUrl}` : "(no httpsUrl)",
+    "ip=",
+    updatedByIp,
+  );
 }
 
 main().catch((err) => {
