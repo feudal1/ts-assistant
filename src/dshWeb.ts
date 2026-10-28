@@ -1,13 +1,17 @@
 import { getChatProxyOrigin } from "./chatProxyUrl";
-import { openUrlInDefaultBrowser } from "./electronApi";
+import { getElectronApi } from "./electronApi";
 
 export const DSH_WEB_URL = "http://127.0.0.1:3080";
+/** 固定标签页名：每次点菜单都导航同一个 dsh 标签页，旧 401 标签页不会再冒充结果。 */
+const DSH_WINDOW_NAME = "dsh_web";
 
 export type DshWebResult = {
   ok: boolean;
   message: string;
   url?: string;
   started?: boolean;
+  /** false = 浏览器拦截了自动打开，界面需给出手动链接。 */
+  opened?: boolean;
 };
 
 /** 3080 未响应时由 chat-proxy 拉起 dsh web，就绪后用系统浏览器打开。 */
@@ -28,6 +32,15 @@ export async function openDshWeb(): Promise<DshWebResult> {
   if (!data.ok) {
     return { ok: false, message: data.message || "启动 DeepSeek Harness 失败" };
   }
-  openUrlInDefaultBrowser(data.url || DSH_WEB_URL);
-  return data;
+  const url = data.url || DSH_WEB_URL;
+  const api = getElectronApi();
+  if (api?.openExternalUrl) {
+    void api.openExternalUrl(url);
+    return { ...data, url, opened: true };
+  }
+  const win = window.open(url, DSH_WINDOW_NAME, "noopener,noreferrer");
+  if (!win) {
+    return { ...data, url, opened: false, message: "浏览器拦截了自动打开，请点下面的链接：" };
+  }
+  return { ...data, url, opened: true };
 }

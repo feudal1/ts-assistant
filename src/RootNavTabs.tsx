@@ -148,6 +148,7 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
   const [openGroupId, setOpenGroupId] = useState<string | null>(null);
   const [dshBusy, setDshBusy] = useState(false);
   const [dshError, setDshError] = useState("");
+  const [dshUrl, setDshUrl] = useState("");
   const [closeArmed, setCloseArmed] = useState(false);
   const [fades, setFades] = useState<TabsFadeState>({ left: false, right: false });
   const navRef = useRef<HTMLDivElement | null>(null);
@@ -227,10 +228,16 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
     if (dshBusy) return;
     setDshBusy(true);
     setDshError("");
+    setDshUrl("");
     try {
       const result = await openDshWeb();
       if (!result.ok) {
         setDshError(result.message);
+        return;
+      }
+      if (result.opened === false) {
+        setDshError(result.message || "浏览器拦截了自动打开，请点下面的链接：");
+        setDshUrl(result.url || "");
         return;
       }
       setOpenGroupId(null);
@@ -428,7 +435,14 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
                             ) : null,
                           )}
                           {sec.links.some((link) => link.id === "dsh-web") && dshError ? (
-                            <div className="root-tab-group-link-error">{dshError}</div>
+                            <div className="root-tab-group-link-error">
+                              {dshError}
+                              {dshUrl ? (
+                                <a href={dshUrl} target="dsh_web" rel="noreferrer">
+                                  打开 DeepSeek Harness
+                                </a>
+                              ) : null}
+                            </div>
                           ) : null}
                         </div>
                       ))}
