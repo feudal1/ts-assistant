@@ -765,6 +765,26 @@ const CAD_BRIDGE_URL = (
 ).replace(/\/$/, "");
 // DeepSeek Key 由网页设置写入本机文件，不读取 DEEPSEEK_API_KEY 环境变量。
 const DEEPSEEK_CONFIG_PATH = path.join(PROJECT_ROOT, ".local", "deepseek-config.json");
+// ZCode（智谱 GLM）Key：网页设置写本机文件；文件没有再兜底环境变量 ZCODE_API_KEY。
+// 注意不用环境变量 ZCODE_BASE_URL——那是 ZCode CLI 自己的网页域（zcode.z.ai），
+// 不是聊天 API；接口基址用 ZCODE_API_BASE（默认智谱开放平台，OpenAI 兼容）。
+const ZCODE_CONFIG_PATH = path.join(PROJECT_ROOT, ".local", "zcode-config.json");
+const ZCODE_API_BASE = (process.env.ZCODE_API_BASE || "https://open.bigmodel.cn/api/paas/v4").trim();
+const ZCODE_MODEL = (process.env.ZCODE_MODEL || "glm-5.3-flash").trim();
+function readZcodeApiKey() {
+  try {
+    const config = JSON.parse(readFileSync(ZCODE_CONFIG_PATH, "utf8"));
+    return String(config?.apiKey || "").trim() || (process.env.ZCODE_API_KEY || "").trim();
+  } catch {
+    return (process.env.ZCODE_API_KEY || "").trim();
+  }
+}
+let ZCODE_API_KEY = readZcodeApiKey();
+if (ZCODE_API_KEY) {
+  console.log(
+    `[chat-proxy] loaded ZCode API key suffix=${ZCODE_API_KEY.slice(-4)} len=${ZCODE_API_KEY.length} (${ZCODE_MODEL})`,
+  );
+}
 function readDeepSeekApiKey() {
   try {
     const config = JSON.parse(readFileSync(DEEPSEEK_CONFIG_PATH, "utf8"));
@@ -2483,6 +2503,16 @@ function resolveAliVisionUpstream() {
  */
 function pickUpstreamChat(messages) {
   const vision = messagesUseVision(messages);
+  // 请求指定 provider=zcode（或 model 以 glm 开头）且已配 Key → 智谱 GLM（含多模态）
+  const preferZcode =
+    chatRequestContext.getStore()?.preferZcode === true && Boolean(ZCODE_API_KEY);
+  if (preferZcode) {
+    return {
+      url: `${ZCODE_API_BASE.replace(/\/$/, "")}/chat/completions`,
+      apiKey: ZCODE_API_KEY,
+      model: ZCODE_MODEL,
+    };
+  }
   if (vision) {
     const ali = resolveAliVisionUpstream();
     if (ali.apiKey) {
@@ -6073,6 +6103,40 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  if ((req.method === "GET" || req.method === "PUT") && req.url === "/api/zcode-config") {
+    if (req.method === "GET") {
+      json(res, 200, {
+        success: true,
+        configured: Boolean(ZCODE_API_KEY),
+        masked: ZCODE_API_KEY ? `********${ZCODE_API_KEY.slice(-4)}` : "",
+        model: ZCODE_MODEL,
+        baseUrl: ZCODE_API_BASE,
+      });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const apiKey = String(body?.apiKey || "").trim();
+      if (apiKey.length > 500) {
+        json(res, 400, { success: false, message: "ZCode API Key 格式无效" });
+        return;
+      }
+      await fs.mkdir(path.dirname(ZCODE_CONFIG_PATH), { recursive: true });
+      await fs.writeFile(ZCODE_CONFIG_PATH, JSON.stringify({ apiKey }, null, 2) + "\n", "utf8");
+      ZCODE_API_KEY = apiKey;
+      json(res, 200, {
+        success: true,
+        configured: Boolean(apiKey),
+        masked: apiKey ? `********${apiKey.slice(-4)}` : "",
+        model: ZCODE_MODEL,
+        baseUrl: ZCODE_API_BASE,
+      });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if (req.method === "GET" && req.url === "/api/access-info") {
     const lanAddresses = listLanIpv4Addresses();
     json(res, 200, {
@@ -8571,10 +8635,15 @@ const server = createServer(async (req, res) => {
         : typeof body.sessionKey === "string"
           ? body.sessionKey.trim()
           : createChatSessionKey();
+    // 请求级模型路由：provider=zcode 或 model 以 glm 开头 → 智谱 GLM（需已配 Key）
+    const preferZcode =
+      body?.provider === "zcode" ||
+      (typeof body?.model === "string" && body.model.trim().toLowerCase().startsWith("glm"));
     await chatRequestContext.run(
       {
         sessionKey,
         sheetMetalPipelineConfirmed: body?.sheetMetalPipelineConfirmed === true,
+        preferZcode,
       },
       async () => {
     let designNotesPrefix = "";
@@ -8590,10 +8659,10 @@ const server = createServer(async (req, res) => {
       process.env.DASHSCOPE_API_KEY ||
       ""
     ).trim();
-    if (!DEEPSEEK_API_KEY && !(vision && aliVisionKey)) {
+    if (!DEEPSEEK_API_KEY && !(vision && aliVisionKey) && !(preferZcode && ZCODE_API_KEY)) {
       json(res, 500, {
         error:
-          "Missing DEEPSEEK_API_KEY。纯文本对话必填；若仅使用流程「附图→AI 命名」，可只配置 ALI_VISION_API_KEY（阿里云 DashScope）。",
+          "Missing DEEPSEEK_API_KEY。纯文本对话必填；若仅使用流程「附图→AI 命名」，可只配置 ALI_VISION_API_KEY（阿里云 DashScope）；用 ZCode（智谱 GLM）请在「AI 模型 Key 设置」页填 Key 并带 provider=zcode。",
       });
       return;
     }

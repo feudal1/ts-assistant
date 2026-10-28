@@ -110,6 +110,11 @@ export function getChatConfigApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat-config`;
 }
 
+/** ZCode（智谱 GLM-5.3-Flash）个人套餐 Key：本机 .local/zcode-config.json */
+export function getZcodeConfigApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/zcode-config`;
+}
+
 /** 任务栏「推送」按钮：git add/commit/push 当前仓库（chat-proxy 里执行） */
 export function getGitPushApiUrl(): string {
   return `${getChatProxyOrigin()}/api/git-push`;

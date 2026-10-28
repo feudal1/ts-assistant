@@ -192,7 +192,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   cadCommands: "CAD 命令",
   cadAnnotation: "CAD 几何标注",
   calculationCommands: "计算命令",
-  deepseekSettings: "DeepSeek 设置",
+  deepseekSettings: "AI 模型 Key 设置",
   modelSettings: "模型设置",
   generalSettings: "通用设置",
   about: "关于",
