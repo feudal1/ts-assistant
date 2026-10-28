@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { defineConfig, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import electron from "vite-plugin-electron/simple";
 import { lazystonesProxyPlugin } from "./vite-lazystones-proxy";
 import { feudal3dPracticePlugin } from "./vite-feudal3d-practice";
 import { feudal3dSketchLogPlugin } from "./vite-feudal3d-sketch-log";
@@ -553,41 +552,6 @@ export default defineConfig(({ mode }) => ({
     swPluginLogProxyStatePlugin(),
     feudal3dPracticePlugin(),
     react(),
-    ...(mode === "web"
-      ? []
-      : [
-          electron({
-            main: {
-              entry: "electron/main.ts",
-              vite: {
-                plugins: [electronMainBuildTimingPlugin()],
-                build: {
-                  rollupOptions: {
-                    /** CJS 库（sql.js / exceljs）打进 ESM main 会在运行时 module.exports 报错 */
-                    external: ["sql.js", "exceljs"],
-                  },
-                },
-              },
-            },
-            preload: {
-              input: "electron/preload.ts",
-              /**
-               * package.json 为 "type":"module" 时，simple 插件会把 CJS 产物命名为 *.mjs，
-               * Node 会按 ESModule 解析 → preload 内 require 报错，electronAPI 永远不注入。
-               * 强制使用 .cjs 扩展名，保证 CommonJS 预加载可执行。
-               */
-              vite: {
-                build: {
-                  rollupOptions: {
-                    output: {
-                      entryFileNames: "preload.cjs",
-                      chunkFileNames: "[name].cjs",
-                    },
-                  },
-                },
-              },
-            },
-          }),
-        ]),
+    /** Electron 打包版已弃用（2026-10-28）：vite-plugin-electron 分支与依赖已移除。 */
   ],
 }));
