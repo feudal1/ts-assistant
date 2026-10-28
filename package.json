@@ -5,6 +5,7 @@
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
+    "postinstall": "node scripts/patch-dsh-picker.mjs",
     "sw-ai": "tsx scripts/sw-ai/cli.ts",
     "dev": "node scripts/check-deps.mjs && vite",
     "dev:web+sw": "node scripts/check-deps.mjs && concurrently -n api,vite -c yellow,cyan \"node --watch server/chat-proxy.mjs\" \"vite --mode web\"",
