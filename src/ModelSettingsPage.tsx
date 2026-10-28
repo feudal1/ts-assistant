@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import ApiKeyCard from "./ApiKeyCard";
 import ModelPicker from "./ModelPicker";
+import { getZcodeConfigApiUrl } from "./chatProxyUrl";
 import {
   fetchModelSettings,
   saveModelSettings,
@@ -93,6 +95,19 @@ export default function ModelSettingsPage() {
           或把 ai.json 的接口钉到其它模型名上。
         </div>
       </section>
+
+      <ApiKeyCard
+        title="ZCode（智谱 GLM-5.3-Flash）"
+        desc="个人套餐 Key。带 provider=zcode 的请求（陪玩字幕 game-buddy、/api/chat 指定 glm 模型）走这里；未配置时自动落回 DeepSeek 链。"
+        inputId="zcode-api-key-modelpage"
+        placeholderPrefix="id.secret"
+        url={getZcodeConfigApiUrl()}
+        extra={
+          <div className="about-muted" style={{ marginTop: 12 }}>
+            与「AI 模型 Key 设置」页是同一份 Key（.local/zcode-config.json），保存即热生效。
+          </div>
+        }
+      />
 
       <section className="about-card">
         <h3>本地 Ollama / LM Studio</h3>
