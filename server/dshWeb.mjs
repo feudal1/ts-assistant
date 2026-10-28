@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,7 +23,7 @@ function workspaceDir() {
   return dir;
 }
 
-/** dsh 启动日志里的地址带一次性 token，不带 token 打开会 401。 */
+/** dsh 启动日志里的地址带本实例专属 token，换了实例旧 token 立即 401。 */
 function readAdvertisedUrl(cwd) {
   const logPath = path.join(cwd, "dsh-web.log");
   if (!existsSync(logPath)) return DSH_WEB_URL;
@@ -55,6 +55,32 @@ async function httpReady() {
     return res.status > 0 && res.status < 500;
   } catch {
     return false;
+  }
+}
+
+/** 有效 token 返回 303，死 token / 不带 token 返回 401。 */
+async function tokenAccepted(url) {
+  try {
+    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(2000) });
+    return res.status !== 401;
+  } catch {
+    return false;
+  }
+}
+
+function listenerPids(port) {
+  const out = spawnSync("netstat", ["-ano"], { encoding: "utf8", windowsHide: true }).stdout || "";
+  const pids = new Set();
+  for (const line of out.split(/\r?\n/)) {
+    const m = line.match(/^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/);
+    if (m && Number(m[1]) === port) pids.add(Number(m[2]));
+  }
+  return pids;
+}
+
+function killDshWeb() {
+  for (const pid of listenerPids(DSH_PORT)) {
+    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
   }
 }
 
@@ -113,12 +139,12 @@ let pending = null;
 async function ensureDshWebOnce() {
   const cwd = workspaceDir();
   if (await httpReady()) {
-    return {
-      ok: true,
-      started: false,
-      url: await advertisedUrl(cwd),
-      message: "DeepSeek Harness 已在运行。",
-    };
+    const url = await advertisedUrl(cwd);
+    if (url.includes("token=") && (await tokenAccepted(url))) {
+      return { ok: true, started: false, url, message: "DeepSeek Harness 已在运行。" };
+    }
+    // 3080 被别的 dsh 实例占着（如手动 dsh web），日志里的 token 已作废 → 重启换新。
+    killDshWeb();
   }
   const bin = dshBinPath();
   if (!existsSync(bin)) {
