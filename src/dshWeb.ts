@@ -14,6 +14,21 @@ export type DshWebResult = {
   opened?: boolean;
 };
 
+/** dsh 地址改用与当前页面相同的主机名（同为回环时）：同站访问，Strict 会话 cookie 才能落地。 */
+function sameHostLoopbackUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    const pageHost = window.location.hostname;
+    const isLoopback = (h: string) => h === "localhost" || h === "127.0.0.1" || h === "[::1]";
+    if (isLoopback(pageHost) && isLoopback(url.hostname) && pageHost !== url.hostname) {
+      url.hostname = pageHost;
+    }
+    return url.href;
+  } catch {
+    return raw;
+  }
+}
+
 /** 3080 未响应时由 chat-proxy 拉起 dsh web，就绪后用系统浏览器打开。 */
 export async function openDshWeb(): Promise<DshWebResult> {
   let data: DshWebResult;
@@ -32,7 +47,7 @@ export async function openDshWeb(): Promise<DshWebResult> {
   if (!data.ok) {
     return { ok: false, message: data.message || "启动 DeepSeek Harness 失败" };
   }
-  const url = data.url || DSH_WEB_URL;
+  const url = sameHostLoopbackUrl(data.url || DSH_WEB_URL);
   const api = getElectronApi();
   if (api?.openExternalUrl) {
     void api.openExternalUrl(url);
