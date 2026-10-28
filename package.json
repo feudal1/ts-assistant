@@ -24,6 +24,7 @@
     "sync:gist": "node scripts/sync-feudal-gist.mjs"
   },
   "dependencies": {
+    "@deepseek-ai/dsh": "^0.2.1-rc.2",
     "@react-three/drei": "^9.122.0",
     "@react-three/fiber": "^8.18.0",
     "dotenv": "^17.4.2",

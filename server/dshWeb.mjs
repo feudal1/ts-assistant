@@ -2,12 +2,17 @@ import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const DSH_WEB_URL = "http://127.0.0.1:3080";
 const DSH_PORT = 3080;
 const READY_TIMEOUT_MS = 90_000;
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+/** dsh 是本仓库依赖；旧机器上残留的全局安装只作兜底。 */
 function dshBinPath() {
+  const local = path.join(REPO_ROOT, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
+  if (existsSync(local)) return local;
   const appData = process.env.APPDATA || "";
   return path.join(appData, "npm", "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
 }
@@ -121,7 +126,7 @@ async function ensureDshWebOnce() {
       ok: false,
       started: false,
       url: DSH_WEB_URL,
-      message: "未找到已安装的 dsh。请先执行 npm install -g @deepseek-ai/dsh。",
+      message: "未找到 dsh（仓库 node_modules 与全局都没有）。请在仓库目录执行 npm install 后重试。",
     };
   }
   const spawned = startDsh(bin, cwd);
