@@ -86,11 +86,15 @@ function killDshWeb() {
 
 function startDsh(bin, cwd) {
   const logPath = path.join(cwd, "dsh-web.log");
+  const publicUrl = `http://localhost:${DSH_PORT}/`;
   const stamp = new Date().toLocaleString("zh-CN", { hour12: false });
-  appendFileSync(logPath, `\n===== ${stamp} 启动 dsh web --port ${DSH_PORT} =====\n`, "utf8");
+  appendFileSync(logPath, `\n===== ${stamp} 启动 dsh web --port ${DSH_PORT} --public-url ${publicUrl} =====\n`, "utf8");
   const outFd = openSync(logPath, "a");
   try {
-    const child = spawn(process.execPath, [bin, "web", "--port", String(DSH_PORT), "--no-open"], {
+    const child = spawn(
+      process.execPath,
+      [bin, "web", "--port", String(DSH_PORT), "--public-url", publicUrl, "--no-open"],
+      {
       cwd,
       detached: true,
       windowsHide: true,
