@@ -606,6 +606,32 @@ Write-Host "bom-tunnel-watcher 已启动 PID=$($watcherProc.Id)（独立进程,�
 Stop-Step -Name "拉起隧道守护 watcher"
 
 # ----------------------------------------------------------------------------
+# 陪玩字幕（game-buddy，L4D2 实时战况 AI）：随工作助手一起启动。
+# 仓库不在 / 端口 8796 已被占（已有实例）/ pythonw 缺失 → 静默跳过。
+# ----------------------------------------------------------------------------
+$gbRoot = Join-Path -Path (Split-Path -Parent $script:Root) -ChildPath "game-buddy"
+if (Test-Path (Join-Path $gbRoot "app\main.py")) {
+    $gbTaken = $false
+    try {
+        $t = New-Object Net.Sockets.TcpClient
+        $t.Connect("127.0.0.1", 8796); $gbTaken = $true; $t.Close()
+    } catch {}
+    if (-not $gbTaken) {
+        $pythonw = Get-Command pythonw.exe -ErrorAction SilentlyContinue
+        if ($pythonw) {
+            Start-Process -FilePath $pythonw.Source `
+                -ArgumentList "app\main.py" -WorkingDirectory $gbRoot `
+                -WindowStyle Hidden | Out-Null
+            Write-Host "陪玩字幕 game-buddy 已拉起（Ctrl+Alt+G 说话 / Ctrl+Alt+S 截图问）。" -ForegroundColor DarkGray
+        } else {
+            Write-Host "陪玩字幕跳过：PATH 里没有 pythonw.exe。" -ForegroundColor DarkGray
+        }
+    } else {
+        Write-Host "陪玩字幕已在运行（8796 被占），不重复拉起。" -ForegroundColor DarkGray
+    }
+}
+
+# ----------------------------------------------------------------------------
 # 汇总：每步耗时 + 总耗时
 # ----------------------------------------------------------------------------
 $script:SwAll.Stop()
