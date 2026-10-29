@@ -484,21 +484,30 @@ try:
                 cam.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
             except Exception as e:
                 print("RECFG", repr(e))
-            for i in range(6):
+            try:
+                cam.set_brightness(1)
+            except Exception:
+                pass
+            good = 0
+            # AEC 收敛前首帧特别暗（实测 47/255），取第 3 张有效帧；亮度 +1 实测收敛后约 114/255
+            for i in range(10):
                 img = cam.capture()
                 if img and len(img) > 200:
-                    f = open("robot_cap.jpg", "wb")
-                    f.write(bytes(img))
-                    f.close()
-                    ok = True
-                    preset_name = p["name"]
-                    print("CAP", len(img), preset_name)
-                    break
-                try:
-                    cam.free_buffer()
-                except Exception:
-                    pass
-                time.sleep(0.3)
+                    good += 1
+                    if good >= 3:
+                        f = open("robot_cap.jpg", "wb")
+                        f.write(bytes(img))
+                        f.close()
+                        ok = True
+                        preset_name = p["name"]
+                        print("CAP", len(img), preset_name)
+                        break
+                else:
+                    try:
+                        cam.free_buffer()
+                    except Exception:
+                        pass
+                time.sleep(0.25)
             if ok:
                 _release(cam)
                 cam = None
