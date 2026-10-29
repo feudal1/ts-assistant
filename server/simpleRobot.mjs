@@ -96,6 +96,7 @@ async function findPort() {
 
 const OLED_RENDER_PY = `from PIL import Image, ImageDraw, ImageFont
 import json, sys
+sys.stdout.reconfigure(encoding="utf-8")
 text = open(sys.argv[1], encoding="utf-8").read().replace("\\r", "")
 W, H = 128, 32
 img = Image.new("1", (W, H), 0)
@@ -209,7 +210,11 @@ const AI_PROMPT_DEFAULT =
 function showScript(hex) {
   return `from machine import Pin, SoftI2C
 try:
-    data = bytes.fromhex("${hex}")
+    try:
+        import binascii
+        data = binascii.unhexlify("${hex}")
+    except Exception:
+        data = bytes.fromhex("${hex}")
     i2c = SoftI2C(sda=Pin(1), scl=Pin(21), freq=100000)
     def cmd(c):
         i2c.writeto(0x3C, bytes((0x80, c)))
@@ -441,58 +446,89 @@ function photoPath() {
   return path.join(photoDir(), "robot_cap.jpg");
 }
 
+/** 24P 排线 OV2640 的常见板载引脚布局，拍照时逐个试，先 Freenove（接线表提示 8/9 被摄像头占用）。 */
+const CAM_PIN_PRESETS = [
+  { name: "freenove", d: [11, 9, 8, 10, 12, 18, 17, 16], vs: 6, hr: 7, pc: 13, xc: 15, sd: 4, sc: 5 },
+  { name: "xiao", d: [15, 17, 18, 16, 14, 12, 11, 48], vs: 38, hr: 47, pc: 13, xc: 10, sd: 40, sc: 39 },
+];
+
 function snapScript(preview) {
-  // 预览模式优先 QVGA 小图（串口拷回快），正式拍照优先 SVGA（AI 看得更清）。
+  // 预览模式拍 QVGA 小图（串口拷回快），正式拍照拍 SVGA（AI 看得更清）。
+  // 兼容两代相机驱动：优先 micropython-camera-API 的 Camera 类（可传引脚），
+  // 没有再退回老式 camera.init(0, ...) 固件。
+  const presets = JSON.stringify(CAM_PIN_PRESETS);
   return `import time
 ok = False
+preset_name = ""
 try:
-    import camera
-    try:
-        camera.deinit()
-    except Exception:
-        pass
-    q_first = ${preview ? "True" : "False"}
-    cands = []
-    if hasattr(camera, "JPEG"):
-        fmt = camera.JPEG
-        pair = [
-            {"format": fmt, "framesize": camera.FRAME_QVGA if hasattr(camera, "FRAME_QVGA") else None},
-            {"format": fmt, "framesize": camera.FRAME_SVGA if hasattr(camera, "FRAME_SVGA") else None},
-        ]
-        pair = [kw for kw in pair if kw["framesize"] is not None]
-        if q_first:
-            pair.reverse()
-        cands.extend(pair)
-        cands.append({"format": fmt})
-    cands.append({})
-    last_err = None
-    for kw in cands:
+    from camera import Camera, FrameSize, PixelFormat
+    presets = ${presets}
+    small = getattr(FrameSize, "QVGA", None)
+    big = getattr(FrameSize, "SVGA", None) or getattr(FrameSize, "VGA", None) or small
+    fs = small if ${preview ? "True" : "False"} else big
+    for p in presets:
+        cam = None
         try:
-            camera.init(0, **kw)
-            last_err = None
-            break
+            cam = Camera(data_pins=p["d"], vsync_pin=p["vs"], href_pin=p["hr"], pclk_pin=p["pc"], xclk_pin=p["xc"], sda_pin=p["sd"], scl_pin=p["sc"], powerdown_pin=-1, reset_pin=-1)
+            try:
+                cam.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
+            except Exception as e:
+                print("RECFG", repr(e))
+            img = None
+            for i in range(3):
+                img = cam.capture()
+                time.sleep(0.12)
+            if img and len(img) > 200:
+                f = open("robot_cap.jpg", "wb")
+                f.write(bytes(img))
+                f.close()
+                ok = True
+                preset_name = p["name"]
+                print("CAP", len(img), preset_name)
+                break
         except Exception as e:
-            last_err = e
-            time.sleep(0.2)
-    if last_err is not None:
-        raise Exception("init fail " + repr(last_err))
+            print("TRY", p.get("name", "?"), repr(e))
+        if cam is not None:
+            try:
+                cam.close()
+            except Exception:
+                pass
+except ImportError as e:
+    print("NOAPI", repr(e))
     try:
-        camera.quality(12)
-    except Exception:
-        pass
-    img = None
-    for i in range(3):
-        img = camera.capture()
-        time.sleep(0.12)
-    if not img:
-        raise Exception("capture empty")
-    f = open("robot_cap.jpg", "wb")
-    f.write(img)
-    f.close()
-    ok = True
-    print("CAP", len(img))
-except Exception as e:
-    print("CAMERR", repr(e))
+        import camera
+        try:
+            camera.deinit()
+        except Exception:
+            pass
+        cands = []
+        if hasattr(camera, "JPEG"):
+            cands.append({"format": camera.JPEG})
+        cands.append({})
+        last_err = None
+        for kw in cands:
+            try:
+                camera.init(0, **kw)
+                last_err = None
+                break
+            except Exception as e:
+                last_err = e
+                time.sleep(0.2)
+        if last_err is not None:
+            raise Exception("legacy init fail " + repr(last_err))
+        img = None
+        for i in range(3):
+            img = camera.capture()
+            time.sleep(0.12)
+        if img:
+            f = open("robot_cap.jpg", "wb")
+            f.write(img)
+            f.close()
+            ok = True
+            preset_name = "legacy"
+            print("CAP", len(img), preset_name)
+    except Exception as e:
+        print("CAMERR", repr(e))
 if not ok:
     print("NOCAP")
 `;
@@ -503,9 +539,10 @@ async function fetchPhotoFromBoard(port) {
   await fs.mkdir(photoDir(), { recursive: true });
   await fs.rm(local, { force: true });
   try {
+    // mpremote 1.29 的 `cp get :src dest` 有 bug，要用 `fs cp :src 本地目录`（按源上的冒号判定方向）。
     await execFileAsync(
       "python",
-      ["-m", "mpremote", "connect", port, "cp", "get", ":robot_cap.jpg", local],
+      ["-m", "mpremote", "connect", port, "fs", "cp", ":robot_cap.jpg", photoDir()],
       { timeout: 120000, windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 },
     );
   } catch (error) {
@@ -533,12 +570,19 @@ async function runSnap(preview = false) {
     }
     throw new Error(`拍照失败：${detail.slice(0, 300)}`);
   }
-  const sizeOnBoard = Number(out.match(/CAP\s+(\d+)/)?.[1]);
+  const cap = out.match(/CAP\s+(\d+)(?:\s+(\w+))?/);
+  const sizeOnBoard = Number(cap?.[1]);
   if (!Number.isFinite(sizeOnBoard)) {
+    const tries = [...out.matchAll(/TRY (\w+) ([^\r\n]*)/g)]
+      .map((m) => `${m[1]}: ${m[2].trim()}`)
+      .join("；");
+    if (tries) {
+      throw new Error(`摄像头引脚布局没试出来：${tries.slice(0, 280)}。把板子型号告诉我，我加对应的引脚表。`);
+    }
     throw new Error(out.trim().slice(0, 300) || "板子没有返回拍照结果");
   }
   const photo = await fetchPhotoFromBoard(port);
-  return { port, size: photo.size, boardSize: sizeOnBoard };
+  return { port, size: photo.size, boardSize: sizeOnBoard, preset: cap?.[2] || "" };
 }
 
 function sequenceScript(points, from = null) {
@@ -652,10 +696,11 @@ export async function handleSimpleRobot(req, res) {
     if (action === "snap") {
       const preview = body?.preview === true;
       const result = await enqueue(() => runSnap(preview));
+      const via = result.preset ? `（引脚布局 ${result.preset}）` : "";
       sendJson(res, 200, {
         ok: true,
         ...result,
-        message: `拍好了，照片 ${result.size} 字节（板子上 ${result.boardSize} 字节）。`,
+        message: `拍好了${via}，照片 ${result.size} 字节（板子上 ${result.boardSize} 字节）。`,
       });
       return true;
     }
