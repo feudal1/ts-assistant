@@ -3,12 +3,15 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { glmLookAtImage } from "./glmVision.mjs";
 
 /**
  * 简易机器人面板：POST /api/simple-robot
  * 舵机 GPIO14（50Hz，0°=1ms，180°=2ms），屏幕 SSD1306 128×32，SDA=1 SCL=21。
  * 每次命令用 mpremote 执行一段脚本。当前角度记在板子上的 robot_state.json。
  * 转动按时间匀速走，大约每 20ms 跟进一步，从当前角度走到目标，不按一秒跳一档。
+ * 摄像头：板载 camera 模块固件，拍照存 robot_cap.jpg 后 mpremote cp get 拉回本机；
+ * action=aiSay 把照片交给智谱 GLM（glm-5.3-flash）看图说话，文案限字后写上屏幕。
  */
 
 const execFileAsync = promisify(execFile);
@@ -71,10 +74,19 @@ async function findPort() {
       encoding: "utf8",
     });
     const lines = String(stdout).split(/\r?\n/);
-    const espressif = lines.find((line) => /303a/i.test(line) && /COM\d+/i.test(line));
-    const any = lines.find((line) => /COM\d+/i.test(line));
-    const match = (espressif || any || "").match(/COM\d+/i);
-    const port = match ? match[0].toUpperCase() : "";
+    // 只认带真实 VID:PID 的 USB 串口（303a=Espressif，10c4=CP210x，1a86=CH340/9102，0403=FTDI…）。
+    // 蓝牙串口和主板自带 COM1 都是 0000:0000，不能当成机器人。
+    const chip = /303a|10c4|1a86|0403|2e8a|239a|2b04/i;
+    let known = "";
+    let fallback = "";
+    for (const line of lines) {
+      const port = line.match(/COM\d+/i)?.[0];
+      const vidpid = line.match(/\b[0-9a-f]{4}:[0-9a-f]{4}\b/i)?.[0]?.toLowerCase();
+      if (!port || !vidpid || vidpid === "0000:0000") continue;
+      if (!fallback) fallback = port.toUpperCase();
+      if (!known && chip.test(vidpid)) known = port.toUpperCase();
+    }
+    const port = known || fallback;
     if (port) cachedPort = { port, at: Date.now() };
     return port;
   } catch {
@@ -83,22 +95,27 @@ async function findPort() {
 }
 
 const OLED_RENDER_PY = `from PIL import Image, ImageDraw, ImageFont
-import sys
-text = open(sys.argv[1], encoding="utf-8").read().replace("\\r", "")[:40]
+import json, sys
+text = open(sys.argv[1], encoding="utf-8").read().replace("\\r", "")
 W, H = 128, 32
 img = Image.new("1", (W, H), 0)
 draw = ImageDraw.Draw(img)
-font = None
-for font_path, size in ((r"C:\\Windows\\Fonts\\msyh.ttc", 14), (r"C:\\Windows\\Fonts\\simhei.ttf", 14), (r"C:\\Windows\\Fonts\\arial.ttf", 14)):
-    try:
-        font = ImageFont.truetype(font_path, size)
+fonts = []
+for font_path in (r"C:\\Windows\\Fonts\\msyh.ttc", r"C:\\Windows\\Fonts\\simhei.ttf", r"C:\\Windows\\Fonts\\arial.ttf"):
+    loaded = []
+    for size in (14, 12):
+        try:
+            loaded.append((size, ImageFont.truetype(font_path, size)))
+        except Exception:
+            pass
+    if loaded:
+        fonts.extend(loaded)
         break
-    except Exception:
-        pass
-if font is None:
-    font = ImageFont.load_default()
+if not fonts:
+    fonts.append((14, ImageFont.load_default()))
+    fonts.append((12, ImageFont.load_default()))
 
-def wrap(s):
+def wrap_all(s, font):
     lines = []
     for para in s.split("\\n"):
         line = ""
@@ -110,15 +127,25 @@ def wrap(s):
                 if line:
                     lines.append(line)
                 line = ch
-            if len(lines) >= 2:
-                return lines[:2]
         if line:
             lines.append(line)
-        if len(lines) >= 2:
-            return lines[:2]
-    return lines[:2]
+    return lines
 
-lines = wrap(text)
+chosen = None
+for size, font in fonts:
+    lines = wrap_all(text, font)
+    if len(lines) <= 2:
+        chosen = (size, font, lines, True)
+        break
+if chosen is None:
+    size, font = fonts[-1]
+    lines = wrap_all(text, font)[:2]
+    complete = False
+else:
+    size, font, lines, complete = chosen
+lines = [line for line in lines if line]
+if not lines:
+    lines = [""]
 ys = [8] if len(lines) <= 1 else [0, 16]
 for i, line in enumerate(lines):
     bbox = draw.textbbox((0, 0), line, font=font)
@@ -130,10 +157,13 @@ for y in range(H):
     for x in range(W):
         if img.getpixel((x, y)):
             buf[(y // 8) * W + x] |= 1 << (y % 8)
+print("SIZE", size)
+print("FIT", "1" if complete else "0")
+print("TEXT", json.dumps("\\n".join(lines), ensure_ascii=False))
 sys.stdout.write(buf.hex())
 `;
 
-async function renderOled(text) {
+export async function renderOled(text) {
   const dir = path.join(os.tmpdir(), "simple-robot");
   await fs.mkdir(dir, { recursive: true });
   const scriptPath = path.join(dir, "oled.py");
@@ -153,12 +183,28 @@ async function renderOled(text) {
     const detail = `${error?.stderr || ""}\n${error?.stdout || ""}`.trim();
     throw new Error(detail.slice(0, 500) || "屏幕画面生成失败");
   }
-  const hex = String(stdout).trim().toLowerCase();
-  if (!/^[0-9a-f]{1024}$/.test(hex)) {
+  const lines = String(stdout).split(/\r?\n/);
+  const hex = [...lines].reverse().find((line) => /^[0-9a-f]{1024}$/.test(line)) || "";
+  const size = Number(stdout.match(/SIZE\s+(\d+)/)?.[1]) || 14;
+  const fit = stdout.match(/FIT\s+([01])/)?.[1] === "1";
+  let screenText = "";
+  const textRaw = stdout.match(/TEXT (.*)/)?.[1];
+  if (textRaw != null) {
+    try {
+      screenText = JSON.parse(textRaw);
+    } catch {
+      screenText = "";
+    }
+  }
+  if (!hex) {
     throw new Error("屏幕画面生成失败");
   }
-  return hex;
+  return { hex, screenText, fontSize: size, fit };
 }
+
+/** 看图说话默认要求：一句话，限字，保证 128×32 两行放得下。 */
+const AI_PROMPT_DEFAULT =
+  "你是机器人的眼睛。看图说话：用一句不超过18个字的中文，说说这张照片拍到了什么。只输出这一句话本身，不要解释、引号或序号。";
 
 function showScript(hex) {
   return `from machine import Pin, SoftI2C
@@ -387,6 +433,106 @@ async function runShow(hex) {
   throw new Error("屏幕没写上，对一下 3V3、SDA=1、SCL=21。");
 }
 
+function photoDir() {
+  return path.join(os.tmpdir(), "simple-robot");
+}
+
+function photoPath() {
+  return path.join(photoDir(), "robot_cap.jpg");
+}
+
+const SNAP_SCRIPT = `import time
+ok = False
+try:
+    import camera
+    try:
+        camera.deinit()
+    except Exception:
+        pass
+    cands = []
+    if hasattr(camera, "JPEG"):
+        fmt = camera.JPEG
+        if hasattr(camera, "FRAME_SVGA"):
+            cands.append({"format": fmt, "framesize": camera.FRAME_SVGA})
+        if hasattr(camera, "FRAME_QVGA"):
+            cands.append({"format": fmt, "framesize": camera.FRAME_QVGA})
+        cands.append({"format": fmt})
+    cands.append({})
+    last_err = None
+    for kw in cands:
+        try:
+            camera.init(0, **kw)
+            last_err = None
+            break
+        except Exception as e:
+            last_err = e
+            time.sleep(0.2)
+    if last_err is not None:
+        raise Exception("init fail " + repr(last_err))
+    try:
+        camera.quality(12)
+    except Exception:
+        pass
+    img = None
+    for i in range(3):
+        img = camera.capture()
+        time.sleep(0.12)
+    if not img:
+        raise Exception("capture empty")
+    f = open("robot_cap.jpg", "wb")
+    f.write(img)
+    f.close()
+    ok = True
+    print("CAP", len(img))
+except Exception as e:
+    print("CAMERR", repr(e))
+if not ok:
+    print("NOCAP")
+`;
+
+async function fetchPhotoFromBoard(port) {
+  const local = photoPath();
+  await fs.mkdir(photoDir(), { recursive: true });
+  await fs.rm(local, { force: true });
+  try {
+    await execFileAsync(
+      "python",
+      ["-m", "mpremote", "connect", port, "cp", "get", ":robot_cap.jpg", local],
+      { timeout: 120000, windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 },
+    );
+  } catch (error) {
+    const detail = `${error?.stderr || ""}\n${error?.stdout || ""}`.trim();
+    throw new Error(detail.slice(0, 300) || "照片从板子拷回来失败");
+  }
+  const head = await fs.readFile(local).catch(() => null);
+  if (!head || head.length < 4) {
+    throw new Error("板子上没有拿到照片文件");
+  }
+  if (!(head[0] === 0xff && head[1] === 0xd8)) {
+    throw new Error("拍到的不是 JPEG（固件相机模块没配成 JPEG 输出），换带 camera.JPEG 支持的固件。");
+  }
+  return { path: local, size: head.length };
+}
+
+async function runSnap() {
+  const { port, out } = await runScript(SNAP_SCRIPT, 30000);
+  if (/CAMERR/.test(out)) {
+    const detail = out.match(/CAMERR (.*)/)?.[1]?.trim() || "";
+    if (/ImportError|no module|unknown import/i.test(detail)) {
+      throw new Error(
+        "板子的固件里没有 camera 模块。摄像头排线插上还不够，要刷带摄像头支持的 MicroPython 固件（ESP32-CAM 固件）。",
+      );
+    }
+    throw new Error(`拍照失败：${detail.slice(0, 300)}`);
+  }
+  const sizeOnBoard = Number(out.match(/CAP\s+(\d+)/)?.[1]);
+  if (!Number.isFinite(sizeOnBoard)) {
+    throw new Error(out.trim().slice(0, 300) || "板子没有返回拍照结果");
+  }
+  const photo = await fetchPhotoFromBoard(port);
+  return { port, size: photo.size, boardSize: sizeOnBoard };
+}
+
 function sequenceScript(points, from = null) {
   const literal = points.map((point) => `(${point.angle}, ${point.speed})`).join(", ");
   return `${servoScript(from)}points = (${literal},)
@@ -449,6 +595,21 @@ export async function handleSimpleRobot(req, res) {
 
   try {
     if (req.method === "GET") {
+      if (url.searchParams.get("photo") === "1") {
+        const jpg = await fs.readFile(photoPath()).catch(() => null);
+        if (!jpg) {
+          sendJson(res, 404, { ok: false, message: "还没有拍过照片" });
+          return true;
+        }
+        res.writeHead(200, {
+          "Content-Type": "image/jpeg",
+          "Content-Length": jpg.length,
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": "*",
+        });
+        res.end(jpg);
+        return true;
+      }
       const port = await findPort();
       let angle = null;
       if (port && url.searchParams.get("angle") === "1") {
@@ -478,7 +639,59 @@ export async function handleSimpleRobot(req, res) {
       return true;
     }
     stopRequested = false;
-    const action = body?.action === "show" ? "show" : body?.action === "sequence" ? "sequence" : "move";
+    const knownActions = new Set(["show", "sequence", "move", "snap", "aiSay"]);
+    const action = knownActions.has(body?.action) ? body.action : "move";
+    if (action === "snap") {
+      const result = await enqueue(() => runSnap());
+      sendJson(res, 200, {
+        ok: true,
+        ...result,
+        message: `拍好了，照片 ${result.size} 字节（板子上 ${result.boardSize} 字节）。`,
+      });
+      return true;
+    }
+    if (action === "aiSay") {
+      const promptRaw = String(body?.prompt ?? "").trim();
+      const prompt = promptRaw.slice(0, 120) || AI_PROMPT_DEFAULT;
+      const reuse = body?.reuse === true;
+      const result = await enqueue(async () => {
+        let size = 0;
+        if (!reuse || !(await fs.stat(photoPath()).catch(() => null))) {
+          const snap = await runSnap();
+          size = snap.size;
+        } else {
+          size = (await fs.stat(photoPath())).size;
+        }
+        const jpg = await fs.readFile(photoPath());
+        const said = await glmLookAtImage({ imageBase64: jpg.toString("base64"), prompt });
+        const clean = said.text.replace(/\s+/g, " ").trim().slice(0, 40);
+        if (!clean) {
+          throw new Error("GLM 回复没有可用文字");
+        }
+        const render = await renderOled(clean);
+        let screenOk = true;
+        let screenError = "";
+        try {
+          await runShow(render.hex);
+        } catch (error) {
+          screenOk = false;
+          screenError = error instanceof Error ? error.message : String(error);
+        }
+        return {
+          text: said.text,
+          screenText: render.screenText,
+          fontSize: render.fontSize,
+          screenOk,
+          screenError,
+          size,
+        };
+      });
+      const message = result.screenOk
+        ? `AI 说：${result.screenText}`
+        : `AI 说完了，但屏幕没写上：${result.screenError}`;
+      sendJson(res, 200, { ok: true, ...result, prompt, message });
+      return true;
+    }
     if (action === "sequence") {
       const rawPoints = Array.isArray(body?.points) ? body.points.slice(0, 13) : [];
       if (rawPoints.length < 1) {
@@ -546,7 +759,7 @@ export async function handleSimpleRobot(req, res) {
         return true;
       }
       const result = await enqueue(async () => {
-        const hex = await renderOled(text);
+        const { hex } = await renderOled(text);
         return runShow(hex);
       });
       sendJson(res, 200, { ok: true, ...result, text, message: "屏幕已更新。" });

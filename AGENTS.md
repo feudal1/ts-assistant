@@ -83,6 +83,13 @@
 
 - 从客户端抽出网格再放进「我的办公空间」前先读 `endfield-unpack-notes.md`。原始 `.ab` 交给 AnimeStudio CLI（`--game ArknightsEndfield`，导出 JSON），不要用 UnityPy 重写 CAB 头。模型库目录是 `C:\my_data\endfield_mods\models\<名字>\*.obj`。
 
+## 简易机器人（simpleRobot）
+
+- 页面「简易机器人」= `src/SimpleRobotPage.tsx`，接口 `server/simpleRobot.mjs`：POST `/api/simple-robot`（action: move/sequence/show/snap/aiSay/stop），GET 同路径查连接与角度，`GET ?photo=1` 返回最近一张照片 JPEG。
+- 硬件：ESP32（MicroPython，mpremote 逐条下发脚本）；舵机 GPIO14；OLED SSD1306 128×32，SDA=1 SCL=21。串口识别只认带真实 VID:PID 的 USB 串口芯片（303a/10c4/1a86/0403…），蓝牙串口和主板自带 COM1（0000:0000）不算机器人（2026-10-29 修过误抓 COM1 的坑）。
+- 摄像头 + AI 看图说话：action=snap 用板子 `camera` 模块拍照存 `%TEMP%\simple-robot\robot_cap.jpg` 并 mpremote cp get 拉回本机；action=aiSay 拍照 → `server/glmVision.mjs` 调智谱 GLM（`glm-5.3-flash`，Key 与 chat-proxy 同源 `.local/zcode-config.json`，`ZCODE_API_BASE/ZCODE_MODEL` 环境变量可换）看图说话 → 文案限字写上屏幕。屏幕限字：默认提示词要求 ≤18 字，渲染按像素换行两行放不下自动降 12 号字，再放不下截断、绝不超出显示范围（`renderOled` 返回 screenText/fontSize/fit，页面回显实际写屏文案）。
+- 2026-10-29 功能上线时板子未在 USB 枚举（Windows 看不到 ESP32），AI 链路与屏显渲染已用真实 GLM 调用验证，板子侧重插后即可联调。
+
 ## 改完验收 → 自动 git push
 
 - AI 可以自行验收（读 diff、跑能跑的检查）。功能做完且自验通过，或用户说 OK / 可用 / 验收通过 → **立刻主动 git push**，不要攒着。

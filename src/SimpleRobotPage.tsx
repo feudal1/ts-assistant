@@ -135,7 +135,12 @@ export default function SimpleRobotPage() {
     return parsed >= 1 && parsed <= 360 ? parsed : initialPose.speed;
   });
   const [baseline, setBaseline] = useState<Pose>(() => readPose(stored.baseline?.angle, stored.baseline?.speed, initialPose));
-  const [busy, setBusy] = useState<"" | "move" | "show" | "sequence">("");
+  const [busy, setBusy] = useState<"" | "move" | "show" | "sequence" | "snap" | "aiSay">("");
+  const [aiPrompt, setAiPrompt] = useState("看图说话：这张照片里有什么");
+  const [hasPhoto, setHasPhoto] = useState(false);
+  const [photoVer, setPhotoVer] = useState(0);
+  const [aiText, setAiText] = useState("");
+  const [screenText, setScreenText] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState<Status | null>(null);
@@ -279,6 +284,71 @@ export default function SimpleRobotPage() {
       setBusy("");
     }
   }, [refreshStatus, text]);
+
+  const snap = useCallback(async () => {
+    setBusy("snap");
+    setError("");
+    setMessage("正在拍照…");
+    try {
+      const res = await fetch("/api/simple-robot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "snap" }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.message || "拍照失败");
+      }
+      setHasPhoto(true);
+      setPhotoVer(Date.now());
+      setMessage(data.message || "拍好了。");
+      void refreshStatus();
+    } catch (err) {
+      setMessage("");
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy("");
+    }
+  }, [refreshStatus]);
+
+  const aiSay = useCallback(
+    async (reuse: boolean) => {
+      const prompt = aiPrompt.trim();
+      setBusy("aiSay");
+      setError("");
+      setAiText("");
+      setScreenText("");
+      setMessage(reuse ? "AI 正在看上次拍的照片…" : "正在拍照并让 AI 看图说话…");
+      try {
+        const res = await fetch("/api/simple-robot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "aiSay", prompt, reuse }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          message?: string;
+          text?: string;
+          screenText?: string;
+        };
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || "AI 看图失败");
+        }
+        setAiText(String(data.text || ""));
+        setScreenText(String(data.screenText || ""));
+        setHasPhoto(true);
+        setPhotoVer(Date.now());
+        setMessage(data.message || "");
+        void refreshStatus();
+      } catch (err) {
+        setMessage("");
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy("");
+      }
+    },
+    [aiPrompt, refreshStatus],
+  );
 
   const addStep = useCallback(() => {
     if (steps.length >= 12) return;
@@ -619,7 +689,77 @@ export default function SimpleRobotPage() {
           </button>
         </div>
         <div className="about-muted" style={{ marginTop: 8 }}>
-          128×32 屏幕，最多两行。中文、英文都可以。点显示不会带动舵机。
+          128×32 屏幕，最多两行。中文、英文都可以。点显示不会带动舵机。AI 说话的文案会自动限字，写不下的内容不会超出屏幕。
+        </div>
+      </section>
+
+      <section className="about-card">
+        <h3>摄像头 · AI 看图说话</h3>
+        <div className="about-form-row">
+          <label htmlFor="robot-ai-prompt">要求</label>
+          <input
+            id="robot-ai-prompt"
+            type="text"
+            maxLength={120}
+            value={aiPrompt}
+            disabled={Boolean(busy)}
+            placeholder="想问 AI 什么，例如：这张照片里有什么"
+            onChange={(event) => setAiPrompt(event.target.value.slice(0, 120))}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void aiSay(false);
+              }
+            }}
+          />
+        </div>
+        <div className="about-card-actions" style={{ marginTop: 10 }}>
+          <button type="button" disabled={Boolean(busy)} onClick={() => void snap()}>
+            {busy === "snap" ? "拍照中…" : "拍照"}
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={Boolean(busy)}
+            onClick={() => void aiSay(false)}
+          >
+            {busy === "aiSay" ? "AI 正在看…" : "AI 看图并显示到屏幕"}
+          </button>
+          <button type="button" disabled={Boolean(busy) || !hasPhoto} onClick={() => void aiSay(true)}>
+            用上次照片再说
+          </button>
+        </div>
+        {hasPhoto ? (
+          <img
+            src={`/api/simple-robot?photo=1&t=${photoVer}`}
+            alt="机器人拍到的照片"
+            style={{
+              marginTop: 10,
+              width: "100%",
+              maxWidth: 320,
+              borderRadius: 10,
+              border: "1px solid #d5ddd6",
+              imageRendering: "pixelated",
+            }}
+          />
+        ) : (
+          <div className="about-muted" style={{ marginTop: 8 }}>
+            还没拍过照片。拍照用板子上的摄像头，AI 说的话会自动限字写上屏幕；屏幕写不上时文案仍会留在页面里。
+          </div>
+        )}
+        {aiText ? (
+          <div style={{ marginTop: 10 }}>
+            <strong>AI 说：</strong>
+            {aiText}
+          </div>
+        ) : null}
+        {screenText ? (
+          <div className="about-muted" style={{ marginTop: 4 }}>
+            屏幕上写的是：{screenText}
+          </div>
+        ) : null}
+        <div className="about-muted" style={{ marginTop: 8 }}>
+          摄像头要刷带 camera 模块的 MicroPython 固件，拍不了会把具体原因写在下面。模型是智谱 GLM（glm-5.3-flash）。
         </div>
       </section>
       {message ? <div className="about-muted">{message}</div> : null}
