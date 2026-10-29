@@ -144,6 +144,7 @@ export default function SimpleRobotPage() {
   const [previewOn, setPreviewOn] = useState(false);
   const [previewNote, setPreviewNote] = useState("");
   const [frameAt, setFrameAt] = useState(0);
+  const [wiringOpen, setWiringOpen] = useState(false);
   const previewOnRef = useRef(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -510,10 +511,54 @@ export default function SimpleRobotPage() {
 
   return (
     <div className="workflow-shell workflow-shell--page-scroll about-page" style={{ padding: 16, maxWidth: 720 }}>
-      <h2>简易机器人</h2>
+      <div className="about-form-row" style={{ marginBottom: 4 }}>
+        <h2 style={{ margin: 0 }}>简易机器人</h2>
+        <button type="button" onClick={() => setWiringOpen((v) => !v)}>
+          {wiringOpen ? "收起接线说明" : "接线说明"}
+        </button>
+      </div>
       <p className="toolbar-muted" style={{ margin: 0 }}>
         舵机接 GPIO14，红线 5V，棕或黑接 GND。屏幕 VCC 接 3V3，SDA 接 1，SCL 接 21，GND 接 GND。
       </p>
+
+      {wiringOpen ? (
+        <section className="about-card">
+          <h3>接线说明</h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
+            <div className="about-form-row">
+              <strong style={{ flex: "0 0 128px" }}>屏幕 SSD1306</strong>
+              <span className="about-muted">头束（琥珀）：GND→GND，VCC→3V3，SDA→1，SCL→21</span>
+            </div>
+            <div className="about-form-row">
+              <strong style={{ flex: "0 0 128px" }}>舵机 MG90S</strong>
+              <span className="about-muted">舵机束（蓝）：棕/黑→GND，红→5V，橙/黄→14</span>
+            </div>
+            <div className="about-form-row">
+              <strong style={{ flex: "0 0 128px" }}>摄像头 OV2640</strong>
+              <span className="about-muted">头束：24 针排线插板载 FPC 卡座，不另接线（固件按 Freenove 布局）</span>
+            </div>
+            <div className="about-form-row">
+              <strong style={{ flex: "0 0 128px" }}>电池</strong>
+              <span className="about-muted">电源束（红）：PH2.0 → TP4056 电池座，红线对 +</span>
+            </div>
+            <div className="about-form-row">
+              <strong style={{ flex: "0 0 128px" }}>充电板输出</strong>
+              <span className="about-muted">TP4056 OUT+ → 板 5V，OUT− → 板 GND</span>
+            </div>
+            <div className="about-form-row">
+              <strong style={{ flex: "0 0 128px" }}>充电口</strong>
+              <span className="about-muted">侧面延长线母头 → TP4056 的 Type-C；公头不要插进开发板自己的 USB</span>
+            </div>
+            <div className="about-form-row">
+              <strong style={{ flex: "0 0 128px" }}>下载程序</strong>
+              <span className="about-muted">数据线插开发板背面标 UART 的口（CH343，页面会显示为 COM 口）；进下载模式：按住 BOOT 再按一下 RESET</span>
+            </div>
+          </div>
+          <div className="about-muted" style={{ marginTop: 8 }}>
+            注意：天线朝上时只用 3V3、5V、GND、1、14、21，其余带下划线的脚是摄像头的不要插；I2C 默认的 8 和 9 已被摄像头占用，屏幕必须 SDA=1、SCL=21；GND 不够用就用一拖三杜邦，把屏幕 GND、舵机棕线、充电板 OUT− 并在一起。摄像头 Freenove 引脚：D0–D7=11,9,8,10,12,18,17,16，VSYNC=6，HREF=7，PCLK=13，XCLK=15，SCCB=4/5。完整表见 `models/简易机器人/简易机器人-接线表.xlsx`。
+          </div>
+        </section>
+      ) : null}
 
       <section className="about-card">
         <h3>摄像头窗口</h3>
