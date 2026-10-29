@@ -363,13 +363,22 @@ function requestStop() {
 
 function runScript(script, timeout, options = {}) {
   const interruptible = options.interruptible !== false;
-  return findPort().then((port) => {
+  return findPort().then(async (port) => {
     if (!port) throw new Error("没找到 ESP32。把板子的 USB 插到电脑上再试。");
     if (interruptible && stopRequested) throw stoppedError("");
+    let mpremoteArgs;
+    if (options.viaFile) {
+      // 拍照走 run（自带软复位），原因见 runSnap 上方注释
+      const file = path.join(os.tmpdir(), `robot_snap_${Date.now()}.py`);
+      await fs.writeFile(file, script, "utf8");
+      mpremoteArgs = ["-m", "mpremote", "connect", port, "run", file];
+    } else {
+      mpremoteArgs = ["-m", "mpremote", "connect", port, "exec", script];
+    }
     return new Promise((resolve, reject) => {
       const child = execFile(
         "python",
-        ["-m", "mpremote", "connect", port, "exec", script],
+        mpremoteArgs,
         { timeout, windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 },
         (error, stdout, stderr) => {
           if (activeChild === child) activeChild = null;
@@ -577,9 +586,10 @@ async function fetchPhotoFromBoard(port) {
   return { path: local, size: head.length };
 }
 
-// 反复 init/deinit 后驱动（v1.27.0-dirty）可能把帧缓冲搞死：ctor 打印 FB-SIZE 0 != n，
-// capture 全空、C 层 cam_hal 日志刷屏（刷屏还会挂掉 mpremote 会话，错误走抛异常路径）。
-// 此时只能整板复位，用 esptool 硬复位最稳。
+// 拍照必须走 mpremote `run`（自带软复位，上面 runScript 的 viaFile 选项）：这个驱动
+// （v1.27.0-dirty）在 `exec` 的非软复位状态下建 Camera 不稳定——capture 全空、FB-OVF
+// 刷屏把会话淹掉（2026-10-29 实测：同样内容 run 每次成功、exec 反复失败）。
+// run 自带软复位，天然避开；重试一次本身就是干净起点，仍不行才 esptool 硬复位。
 async function hardResetBoard(port) {
   await execFileAsync(
     "python",
@@ -589,36 +599,39 @@ async function hardResetBoard(port) {
 }
 
 const FB_DEAD = /FB-SIZE|FB-OVF/;
-
-async function healAndRetry(preview, port) {
-  if (!port) port = (await findPort()) || "";
-  await hardResetBoard(port);
-  await new Promise((resolve) => setTimeout(resolve, 4000));
-  try {
-    return await runScript(snapScript(preview), 30000);
-  } catch (error) {
-    // 刚被超时强杀的 mpremote / esptool 句柄可能没放干净，稍等补拍一次
-    if (!/连不上|in use|access|占用/i.test(error?.message || "")) throw error;
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    return runScript(snapScript(preview), 30000);
-  }
-}
+const snapAttempt = (preview) => runScript(snapScript(preview), 30000, { viaFile: true });
+const isPortBusy = (error) => /连不上|in use|access|占用/i.test(error?.message || "");
 
 async function runSnap(preview = false) {
   let port;
   let out;
   try {
-    ({ port, out } = await runScript(snapScript(preview), 30000));
+    ({ port, out } = await snapAttempt(preview));
   } catch (error) {
-    if (!FB_DEAD.test(error?.message || "")) throw error;
-    ({ port, out } = await healAndRetry(preview, port));
-  }
-  if (!/CAP\s+\d+/.test(out) && FB_DEAD.test(out)) {
-    ({ port, out } = await healAndRetry(preview, port));
+    if (!FB_DEAD.test(error?.message || "") && !isPortBusy(error)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    try {
+      ({ port, out } = await snapAttempt(preview));
+    } catch (error2) {
+      if (!FB_DEAD.test(error2?.message || "") && !isPortBusy(error2)) throw error2;
+      if (!port) port = (await findPort()) || "";
+      await hardResetBoard(port);
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      try {
+        ({ port, out } = await snapAttempt(preview));
+      } catch (error3) {
+        if (FB_DEAD.test(error3?.message || "") || isPortBusy(error3)) {
+          throw new Error(
+            "摄像头帧缓冲起不来（软复位/硬复位自动重试都没救回）。把板子 USB 拔掉等 5 秒再插回，再点一次预览。",
+          );
+        }
+        throw error3;
+      }
+    }
   }
   if (!/CAP\s+\d+/.test(out) && FB_DEAD.test(out)) {
     throw new Error(
-      "摄像头帧缓冲还是起不来（自动复位重试过了）。这块板摄像头没接复位线，整板复位清不掉坏状态——把板子 USB 拔掉等 5 秒再插回，重新点预览。",
+      "摄像头帧缓冲起不来（软复位/硬复位自动重试都没救回）。把板子 USB 拔掉等 5 秒再插回，再点一次预览。",
     );
   }
   if (/CAMERR/.test(out)) {
