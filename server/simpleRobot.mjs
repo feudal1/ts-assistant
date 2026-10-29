@@ -456,10 +456,20 @@ function snapScript(preview) {
   // 预览模式拍 QVGA 小图（串口拷回快），正式拍照拍 SVGA（AI 看得更清）。
   // 兼容两代相机驱动：优先 micropython-camera-API 的 Camera 类（可传引脚），
   // 没有再退回老式 camera.init(0, ...) 固件。
+  // 注意 v0.6.2 驱动没有 close() 只有 deinit()，拍完不释放的话下一个预设
+  // 重复 init 会报 OSError(95, ESP_ERR_NOT_SUPPORTED)。
   const presets = JSON.stringify(CAM_PIN_PRESETS);
   return `import time
 ok = False
 preset_name = ""
+def _release(cam):
+    for m in ("deinit", "close"):
+        fn = getattr(cam, m, None)
+        if fn is not None:
+            try:
+                fn()
+            except Exception:
+                pass
 try:
     from camera import Camera, FrameSize, PixelFormat
     presets = ${presets}
@@ -474,25 +484,29 @@ try:
                 cam.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
             except Exception as e:
                 print("RECFG", repr(e))
-            img = None
-            for i in range(3):
+            for i in range(6):
                 img = cam.capture()
-                time.sleep(0.12)
-            if img and len(img) > 200:
-                f = open("robot_cap.jpg", "wb")
-                f.write(bytes(img))
-                f.close()
-                ok = True
-                preset_name = p["name"]
-                print("CAP", len(img), preset_name)
+                if img and len(img) > 200:
+                    f = open("robot_cap.jpg", "wb")
+                    f.write(bytes(img))
+                    f.close()
+                    ok = True
+                    preset_name = p["name"]
+                    print("CAP", len(img), preset_name)
+                    break
+                try:
+                    cam.free_buffer()
+                except Exception:
+                    pass
+                time.sleep(0.3)
+            if ok:
+                _release(cam)
+                cam = None
                 break
         except Exception as e:
             print("TRY", p.get("name", "?"), repr(e))
         if cam is not None:
-            try:
-                cam.close()
-            except Exception:
-                pass
+            _release(cam)
 except ImportError as e:
     print("NOAPI", repr(e))
     try:
