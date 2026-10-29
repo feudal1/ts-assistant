@@ -502,11 +502,6 @@ try:
                         preset_name = p["name"]
                         print("CAP", len(img), preset_name)
                         break
-                else:
-                    try:
-                        cam.free_buffer()
-                    except Exception:
-                        pass
                 time.sleep(0.25)
             if ok:
                 _release(cam)
@@ -582,8 +577,50 @@ async function fetchPhotoFromBoard(port) {
   return { path: local, size: head.length };
 }
 
+// 反复 init/deinit 后驱动（v1.27.0-dirty）可能把帧缓冲搞死：ctor 打印 FB-SIZE 0 != n，
+// capture 全空、C 层 cam_hal 日志刷屏（刷屏还会挂掉 mpremote 会话，错误走抛异常路径）。
+// 此时只能整板复位，用 esptool 硬复位最稳。
+async function hardResetBoard(port) {
+  await execFileAsync(
+    "python",
+    ["-m", "esptool", "--port", port, "--before", "default-reset", "--after", "hard-reset", "chip-id"],
+    { timeout: 45000, windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 },
+  );
+}
+
+const FB_DEAD = /FB-SIZE|FB-OVF/;
+
+async function healAndRetry(preview, port) {
+  if (!port) port = (await findPort()) || "";
+  await hardResetBoard(port);
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  try {
+    return await runScript(snapScript(preview), 30000);
+  } catch (error) {
+    // 刚被超时强杀的 mpremote / esptool 句柄可能没放干净，稍等补拍一次
+    if (!/连不上|in use|access|占用/i.test(error?.message || "")) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    return runScript(snapScript(preview), 30000);
+  }
+}
+
 async function runSnap(preview = false) {
-  const { port, out } = await runScript(snapScript(preview), 30000);
+  let port;
+  let out;
+  try {
+    ({ port, out } = await runScript(snapScript(preview), 30000));
+  } catch (error) {
+    if (!FB_DEAD.test(error?.message || "")) throw error;
+    ({ port, out } = await healAndRetry(preview, port));
+  }
+  if (!/CAP\s+\d+/.test(out) && FB_DEAD.test(out)) {
+    ({ port, out } = await healAndRetry(preview, port));
+  }
+  if (!/CAP\s+\d+/.test(out) && FB_DEAD.test(out)) {
+    throw new Error(
+      "摄像头帧缓冲还是起不来（自动复位重试过了）。这块板摄像头没接复位线，整板复位清不掉坏状态——把板子 USB 拔掉等 5 秒再插回，重新点预览。",
+    );
+  }
   if (/CAMERR/.test(out)) {
     const detail = out.match(/CAMERR (.*)/)?.[1]?.trim() || "";
     if (/ImportError|no module|unknown import/i.test(detail)) {
