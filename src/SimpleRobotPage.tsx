@@ -28,6 +28,7 @@ type Stored = {
   text?: string;
   steps?: Step[];
   baseline?: Partial<Pose>;
+  cameraOpen?: boolean;
 };
 
 function stepId(): string {
@@ -136,7 +137,7 @@ export default function SimpleRobotPage() {
   });
   const [baseline, setBaseline] = useState<Pose>(() => readPose(stored.baseline?.angle, stored.baseline?.speed, initialPose));
   const [busy, setBusy] = useState<"" | "move" | "show" | "sequence" | "snap" | "aiSay">("");
-  const [aiPrompt, setAiPrompt] = useState("看图说话：这张照片里有什么");
+  const [aiPrompt, setAiPrompt] = useState("这张照片拍到了什么");
   const [hasPhoto, setHasPhoto] = useState(false);
   const [photoVer, setPhotoVer] = useState(0);
   const [aiText, setAiText] = useState("");
@@ -145,6 +146,7 @@ export default function SimpleRobotPage() {
   const [previewNote, setPreviewNote] = useState("");
   const [frameAt, setFrameAt] = useState(0);
   const [wiringOpen, setWiringOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(() => stored.cameraOpen !== false);
   const previewOnRef = useRef(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -153,8 +155,8 @@ export default function SimpleRobotPage() {
   const angleDraft = useRef(String(initialPose.angle));
 
   useEffect(() => {
-    writeScopedLocal(STORAGE_KEY, JSON.stringify({ angle, speed, text, steps, baseline }));
-  }, [angle, speed, text, steps, baseline]);
+    writeScopedLocal(STORAGE_KEY, JSON.stringify({ angle, speed, text, steps, baseline, cameraOpen }));
+  }, [angle, speed, text, steps, baseline, cameraOpen]);
 
   const refreshStatus = useCallback(async (withAngle = false) => {
     try {
@@ -561,8 +563,13 @@ export default function SimpleRobotPage() {
       ) : null}
 
       <section className="about-card">
-        <h3>摄像头窗口</h3>
-        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div className="about-card-head">
+          <h3>摄像头窗口</h3>
+          <button type="button" onClick={() => setCameraOpen((v) => !v)}>
+            {cameraOpen ? "收起窗口" : "展开窗口"}
+          </button>
+        </div>
+        {cameraOpen ? (
           <div
             style={{
               position: "relative",
@@ -576,7 +583,7 @@ export default function SimpleRobotPage() {
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              flex: "0 1 360px",
+              marginTop: 8,
             }}
           >
             {hasPhoto ? (
@@ -630,60 +637,73 @@ export default function SimpleRobotPage() {
               </div>
             ) : null}
           </div>
-          <div style={{ flex: "1 1 240px", minWidth: 240, display: "flex", flexDirection: "column", gap: 8 }}>
-            <div className="about-card-actions" style={{ marginTop: 0 }}>
-              <button type="button" className="primary" onClick={togglePreview}>
-                {previewOn ? "关闭预览" : "开启实时预览"}
-              </button>
-              <button type="button" disabled={Boolean(busy)} onClick={() => void snap()}>
-                {busy === "snap" ? "拍照中…" : "拍照"}
-              </button>
-            </div>
-            <div className="about-form-row">
-              <label htmlFor="robot-ai-prompt">AI 要求</label>
-              <input
-                id="robot-ai-prompt"
-                type="text"
-                maxLength={120}
-                value={aiPrompt}
-                disabled={Boolean(busy)}
-                placeholder="想问 AI 什么，例如：这张照片里有什么"
-                onChange={(event) => setAiPrompt(event.target.value.slice(0, 120))}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    void aiSay(false);
-                  }
-                }}
-              />
-            </div>
-            <div className="about-card-actions" style={{ marginTop: 0 }}>
-              <button
-                type="button"
-                className="primary"
-                disabled={Boolean(busy)}
-                onClick={() => void aiSay(false)}
-              >
-                {busy === "aiSay" ? "AI 正在看…" : "AI 看图并显示到屏幕"}
-              </button>
-              <button type="button" disabled={Boolean(busy) || !hasPhoto} onClick={() => void aiSay(true)}>
-                用上次照片再说
-              </button>
-            </div>
-            {aiText ? (
-              <div>
-                <strong>AI 说：</strong>
-                {aiText}
-              </div>
-            ) : null}
-            {screenText ? (
-              <div className="about-muted">屏幕上写的是：{screenText}</div>
-            ) : null}
+        ) : (
+          <div className="about-muted" style={{ marginTop: 8 }}>
+            窗口已收起{hasPhoto ? "（仍保留最近一张照片）" : ""}
+            {previewOn ? " · 预览仍在后台取帧" : ""}
           </div>
+        )}
+        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="about-card-actions" style={{ marginTop: 0 }}>
+            <button type="button" className="primary" onClick={togglePreview}>
+              {previewOn ? "关闭预览" : "开启实时预览"}
+            </button>
+            <button type="button" disabled={Boolean(busy)} onClick={() => void snap()}>
+              {busy === "snap" ? "拍照中…" : "拍照"}
+            </button>
+          </div>
+          <div className="about-form-row">
+            <label htmlFor="robot-ai-prompt">AI 要求</label>
+            <input
+              id="robot-ai-prompt"
+              type="text"
+              maxLength={120}
+              value={aiPrompt}
+              disabled={Boolean(busy)}
+              placeholder="想问什么，例如：这张照片拍到了什么"
+              onChange={(event) => setAiPrompt(event.target.value.slice(0, 120))}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void aiSay(false);
+                }
+              }}
+            />
+          </div>
+          <div className="about-card-actions" style={{ marginTop: 0 }}>
+            <button
+              type="button"
+              className="primary"
+              disabled={Boolean(busy)}
+              onClick={() => void aiSay(false)}
+            >
+              {busy === "aiSay" ? "AI 正在看…" : "AI 看图（屏+网页）"}
+            </button>
+            <button type="button" disabled={Boolean(busy) || !hasPhoto} onClick={() => void aiSay(true)}>
+              用上次照片再说
+            </button>
+          </div>
+          {screenText ? (
+            <div>
+              <strong>屏幕显示：</strong>
+              <div style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{screenText}</div>
+            </div>
+          ) : null}
+          {aiText ? (
+            <div>
+              <strong>网页显示：</strong>
+              <div style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{aiText}</div>
+            </div>
+          ) : null}
+          {error && /Key|GLM|看图|照片|aiSay/i.test(error) ? (
+            <p className="about-error" style={{ margin: 0 }}>{error}</p>
+          ) : null}
         </div>
         {previewNote ? <p className="about-error" style={{ marginTop: 8 }}>预览停了：{previewNote}</p> : null}
         <div className="about-muted" style={{ marginTop: 8 }}>
-          实时预览走 USB 串口，一帧约几秒，属于幻灯片式的监控画面；预览拍小图快一些。AI 说话的文案会自动限字写上屏幕，写不上时文案仍留在页面。摄像头要刷带 camera 模块的 MicroPython 固件，拍不了会把原因写在下面。模型是智谱 GLM（glm-5.3-flash）。
+          实时预览走 USB 串口，一帧约几秒。AI 会同时给两段：屏幕显示≤18
+          字写上小屏；网页显示不限字。摄像头要刷带 camera 模块的 MicroPython 固件。模型是智谱
+          GLM（glm-5.3-flash），Key 在「模型设置」页的 ZCode 卡片。
         </div>
       </section>
 
@@ -909,7 +929,7 @@ export default function SimpleRobotPage() {
           </button>
         </div>
         <div className="about-muted" style={{ marginTop: 8 }}>
-          128×32 屏幕，最多两行。中文、英文都可以。点显示不会带动舵机。AI 说话的文案会自动限字，写不下的内容不会超出屏幕。
+          128×32 屏幕，最多两行。中文、英文都可以。点显示不会带动舵机。AI 看图会先限到约 18 字再渲染，写不下的字不会超出屏幕。
         </div>
       </section>
       {message ? <div className="about-muted">{message}</div> : null}

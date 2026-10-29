@@ -203,9 +203,56 @@ export async function renderOled(text) {
   return { hex, screenText, fontSize: size, fit };
 }
 
-/** 看图说话默认要求：一句话，限字，保证 128×32 两行放得下。 */
-const AI_PROMPT_DEFAULT =
-  "你是机器人的眼睛。看图说话：用一句不超过18个字的中文，说说这张照片拍到了什么。只输出这一句话本身，不要解释、引号或序号。";
+/** 128×32 两行大约 18 个汉字（14 号字）；超过会被渲染截断。 */
+const OLED_MAX_CHARS = 18;
+
+/** 看图说话：要两段——短句上屏 + 完整说明给网页（网页不限字）。 */
+function buildAiPrompt(userPrompt) {
+  const ask = String(userPrompt || "")
+    .trim()
+    .slice(0, 80)
+    .replace(/\s+/g, " ");
+  const task = ask || "说说这张照片拍到了什么";
+  return (
+    `你是机器人的眼睛。任务：${task}。` +
+    "请严格按下面两段都输出（两段都要有）：\n" +
+    `【屏】一句不超过${OLED_MAX_CHARS}个汉字的中文，给 128×32 小屏幕两行显示；不要引号、序号、markdown。\n` +
+    "【网】完整说明，字数不限，可多句，面向网页阅读。\n" +
+    "不要输出其它前缀或结尾寒暄。"
+  );
+}
+
+/** 把模型回复压成可上屏的短句：去 markdown / 空白，最多 OLED_MAX_CHARS 字。 */
+function compactForScreen(text) {
+  return String(text || "")
+    .replace(/[*_`#>[\]()]+/g, " ")
+    .replace(/\d+\.\s*/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, OLED_MAX_CHARS);
+}
+
+/** 从模型回复里拆出上屏短句与网页全文。 */
+function parseAiSay(text) {
+  const raw = String(text || "").trim();
+  const screenMatch = raw.match(/【屏】\s*([\s\S]*?)(?=【网】|$)/);
+  const webMatch = raw.match(/【网】\s*([\s\S]*?)$/);
+  let screen = compactForScreen(screenMatch?.[1] || "");
+  let web = String(webMatch?.[1] || "")
+    .trim()
+    .replace(/\r\n/g, "\n");
+  if (!screen && !web) {
+    web = raw;
+    screen = compactForScreen(raw);
+  } else if (!screen) {
+    screen = compactForScreen(web);
+  } else if (!web) {
+    web = String(screenMatch?.[1] || "")
+      .trim()
+      .replace(/\s+/g, " ") || screen;
+  }
+  return { screen, web };
+}
 
 function showScript(hex) {
   return `from machine import Pin, SoftI2C
@@ -493,12 +540,9 @@ try:
                 cam.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
             except Exception as e:
                 print("RECFG", repr(e))
-            try:
-                cam.set_brightness(1)
-            except Exception:
-                pass
+            # 千万别 set_brightness：这版固件上调用后出图流直接断掉（帧全 None），实测去掉就正常
             good = 0
-            # AEC 收敛前首帧特别暗（实测 47/255），取第 3 张有效帧；亮度 +1 实测收敛后约 114/255
+            # AEC 收敛前首帧特别暗（实测 47/255），取第 3 张有效帧；无亮度修正收敛态 QVGA≈85/255
             for i in range(10):
                 img = cam.capture()
                 if img and len(img) > 200:
@@ -600,7 +644,7 @@ async function hardResetBoard(port) {
 
 const FB_DEAD = /FB-SIZE|FB-OVF/;
 const snapAttempt = (preview) => runScript(snapScript(preview), 30000, { viaFile: true });
-const isPortBusy = (error) => /连不上|in use|access|占用/i.test(error?.message || "");
+const isRetryable = (error) => /连不上|in use|access|占用|unexpected read|raw paste/i.test(error?.message || "");
 
 async function runSnap(preview = false) {
   let port;
@@ -608,19 +652,19 @@ async function runSnap(preview = false) {
   try {
     ({ port, out } = await snapAttempt(preview));
   } catch (error) {
-    if (!FB_DEAD.test(error?.message || "") && !isPortBusy(error)) throw error;
+    if (!FB_DEAD.test(error?.message || "") && !isRetryable(error)) throw error;
     await new Promise((resolve) => setTimeout(resolve, 3000));
     try {
       ({ port, out } = await snapAttempt(preview));
     } catch (error2) {
-      if (!FB_DEAD.test(error2?.message || "") && !isPortBusy(error2)) throw error2;
+      if (!FB_DEAD.test(error2?.message || "") && !isRetryable(error2)) throw error2;
       if (!port) port = (await findPort()) || "";
       await hardResetBoard(port);
       await new Promise((resolve) => setTimeout(resolve, 5000));
       try {
         ({ port, out } = await snapAttempt(preview));
       } catch (error3) {
-        if (FB_DEAD.test(error3?.message || "") || isPortBusy(error3)) {
+        if (FB_DEAD.test(error3?.message || "") || isRetryable(error3)) {
           throw new Error(
             "摄像头帧缓冲起不来（软复位/硬复位自动重试都没救回）。把板子 USB 拔掉等 5 秒再插回，再点一次预览。",
           );
@@ -779,7 +823,7 @@ export async function handleSimpleRobot(req, res) {
     }
     if (action === "aiSay") {
       const promptRaw = String(body?.prompt ?? "").trim();
-      const prompt = promptRaw.slice(0, 120) || AI_PROMPT_DEFAULT;
+      const prompt = buildAiPrompt(promptRaw);
       const reuse = body?.reuse === true;
       const result = await enqueue(async () => {
         let size = 0;
@@ -791,11 +835,11 @@ export async function handleSimpleRobot(req, res) {
         }
         const jpg = await fs.readFile(photoPath());
         const said = await glmLookAtImage({ imageBase64: jpg.toString("base64"), prompt });
-        const clean = said.text.replace(/\s+/g, " ").trim().slice(0, 40);
-        if (!clean) {
+        const parsed = parseAiSay(said.text);
+        if (!parsed.screen && !parsed.web) {
           throw new Error("GLM 回复没有可用文字");
         }
-        const render = await renderOled(clean);
+        const render = await renderOled(parsed.screen || compactForScreen(parsed.web));
         let screenOk = true;
         let screenError = "";
         try {
@@ -805,7 +849,7 @@ export async function handleSimpleRobot(req, res) {
           screenError = error instanceof Error ? error.message : String(error);
         }
         return {
-          text: said.text,
+          text: parsed.web || render.screenText,
           screenText: render.screenText,
           fontSize: render.fontSize,
           screenOk,
@@ -814,8 +858,8 @@ export async function handleSimpleRobot(req, res) {
         };
       });
       const message = result.screenOk
-        ? `AI 说：${result.screenText}`
-        : `AI 说完了，但屏幕没写上：${result.screenError}`;
+        ? `屏幕：${result.screenText.replace(/\n/g, " / ")}；网页已更新全文`
+        : `网页已更新，但屏幕没写上：${result.screenError}`;
       sendJson(res, 200, { ok: true, ...result, prompt, message });
       return true;
     }

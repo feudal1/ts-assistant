@@ -346,7 +346,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       },
       {
         label: "设置",
-        tabs: ["generalSettings", "modelSettings", "deepseekSettings", "about"],
+        tabs: ["generalSettings", "modelSettings", "about"],
       },
     ],
   },

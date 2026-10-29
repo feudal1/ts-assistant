@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import ApiKeyCard from "./ApiKeyCard";
 import ModelPicker from "./ModelPicker";
-import { getZcodeConfigApiUrl } from "./chatProxyUrl";
+import { getChatConfigApiUrl, getZcodeConfigApiUrl } from "./chatProxyUrl";
 import {
   fetchModelSettings,
   saveModelSettings,
@@ -9,8 +9,8 @@ import {
 } from "./modelSettingsApi";
 
 /**
- * 模型设置：出题（考研三页共用）与日奈剧情的模型选择 + 本地 Ollama。
- * 和出题/日奈页上的下拉改的是同一份服务器配置，这里能看到全貌和 Ollama 状态。
+ * 模型设置：出题/日奈模型选择、ZCode/DeepSeek Key、本地 Ollama。
+ * Key 只在这里配，不再另开「AI 模型 Key 设置」页。
  */
 export default function ModelSettingsPage() {
   const [snap, setSnap] = useState<ModelSettingsSnapshot | null>(null);
@@ -58,10 +58,37 @@ export default function ModelSettingsPage() {
     <div className="workflow-shell workflow-shell--page-scroll about-page">
       <h2>模型设置</h2>
       <p className="toolbar-muted">
-        出题（考研三页）和日奈剧情演绎的 AI 模型选择。页面上的下拉与这里改的是同一份配置，立即生效。
+        出题、日奈、聊天、简易机器人看图用的模型和 Key 都在这里。页面下拉与这里改的是同一份配置，立即生效。
         选「本地Ollama」可用本机 Ollama 或 LM Studio（OpenAI 兼容，默认 1234）。
       </p>
       {loadError ? <p className="about-error">{`读取失败：${loadError}（请确认 API 服务已启动）`}</p> : null}
+
+      <ApiKeyCard
+        title="ZCode（智谱 GLM-5.3-Flash）"
+        desc="个人套餐 Key。简易机器人看图、陪玩字幕、带 provider=zcode / glm 模型的请求走这里。"
+        inputId="zcode-api-key-modelpage"
+        placeholderPrefix="id.secret"
+        url={getZcodeConfigApiUrl()}
+        extra={
+          <div className="about-muted" style={{ marginTop: 12 }}>
+            本地文件：<code>.local/zcode-config.json</code>；模型固定 <code>glm-5.3-flash</code>（可用环境变量
+            ZCODE_MODEL / ZCODE_API_BASE 覆盖）。
+          </div>
+        }
+      />
+
+      <ApiKeyCard
+        title="DeepSeek"
+        desc="纯文本 AI 聊天默认使用的 DeepSeek API Key。"
+        inputId="deepseek-api-key-modelpage"
+        placeholderPrefix="sk-"
+        url={getChatConfigApiUrl()}
+        extra={
+          <div className="about-muted" style={{ marginTop: 12 }}>
+            本地文件：<code>.local/deepseek-config.json</code>
+          </div>
+        }
+      />
 
       <section className="about-card">
         <h3>出题模型（考研数学 / 英语 / 机械共用）</h3>
@@ -95,19 +122,6 @@ export default function ModelSettingsPage() {
           或把 ai.json 的接口钉到其它模型名上。
         </div>
       </section>
-
-      <ApiKeyCard
-        title="ZCode（智谱 GLM-5.3-Flash）"
-        desc="个人套餐 Key。带 provider=zcode 的请求（陪玩字幕 game-buddy、/api/chat 指定 glm 模型）走这里；未配置时自动落回 DeepSeek 链。"
-        inputId="zcode-api-key-modelpage"
-        placeholderPrefix="id.secret"
-        url={getZcodeConfigApiUrl()}
-        extra={
-          <div className="about-muted" style={{ marginTop: 12 }}>
-            与「AI 模型 Key 设置」页是同一份 Key（.local/zcode-config.json），保存即热生效。
-          </div>
-        }
-      />
 
       <section className="about-card">
         <h3>本地 Ollama / LM Studio</h3>

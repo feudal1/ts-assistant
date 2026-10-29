@@ -39,21 +39,26 @@ export default function ApiKeyCard({
     void load();
   }, [load]);
 
-  const save = async () => {
+  const save = async (clear = false) => {
     if (busy) return;
+    const nextKey = clear ? "" : apiKey.trim();
+    if (!clear && !nextKey) {
+      setMessage("请先把 Key 粘贴进输入框，再点保存（占位符不是 Key）。");
+      return;
+    }
     setBusy(true);
     setMessage("");
     try {
       const response = await fetch(url, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apiKey }),
+        body: JSON.stringify({ apiKey: nextKey }),
       });
       const data = (await response.json()) as ChatConfig & { success?: boolean; message?: string };
       if (!response.ok || !data.success) throw new Error(data.message || `HTTP ${response.status}`);
       setConfig(data);
       setApiKey("");
-      setMessage(data.configured ? "已保存到本机配置文件，立即生效" : "已清除本机 Key");
+      setMessage(data.configured ? `已保存，当前 Key：${data.masked || "********"}` : "已清除本机 Key");
     } catch (error) {
       setMessage(`保存失败：${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -75,11 +80,26 @@ export default function ApiKeyCard({
           placeholder={config?.configured ? config.masked : `${placeholderPrefix}…`}
           autoComplete="off"
         />
-        <button type="button" className="btn" disabled={busy} onClick={() => void save()}>
+        <button type="button" className="btn primary" disabled={busy} onClick={() => void save(false)}>
           {busy ? "保存中…" : "保存"}
         </button>
+        <button type="button" className="btn" disabled={busy || !config?.configured} onClick={() => void save(true)}>
+          清除
+        </button>
       </div>
-      {message ? <div className="about-muted" style={{ marginTop: 8 }}>{message}</div> : null}
+      {config ? (
+        <div className="about-muted" style={{ marginTop: 8 }}>
+          {config.configured ? `已配置：${config.masked}` : "还没配置 Key"}
+        </div>
+      ) : null}
+      {message ? (
+        <div
+          className={message.startsWith("保存失败") || message.startsWith("请先") ? "about-error" : "about-muted"}
+          style={{ marginTop: 8 }}
+        >
+          {message}
+        </div>
+      ) : null}
       {extra}
     </section>
   );

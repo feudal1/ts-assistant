@@ -8662,7 +8662,7 @@ const server = createServer(async (req, res) => {
     if (!DEEPSEEK_API_KEY && !(vision && aliVisionKey) && !(preferZcode && ZCODE_API_KEY)) {
       json(res, 500, {
         error:
-          "Missing DEEPSEEK_API_KEY。纯文本对话必填；若仅使用流程「附图→AI 命名」，可只配置 ALI_VISION_API_KEY（阿里云 DashScope）；用 ZCode（智谱 GLM）请在「AI 模型 Key 设置」页填 Key 并带 provider=zcode。",
+          "Missing DEEPSEEK_API_KEY。纯文本对话必填；若仅使用流程「附图→AI 命名」，可只配置 ALI_VISION_API_KEY（阿里云 DashScope）；用 ZCode（智谱 GLM）请在「模型设置」页填 Key 并带 provider=zcode。",
       });
       return;
     }

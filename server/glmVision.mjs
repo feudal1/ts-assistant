@@ -28,7 +28,7 @@ function readApiKey() {
 export async function glmLookAtImage({ imageBase64, prompt, timeoutMs = 120000 }) {
   const apiKey = readApiKey();
   if (!apiKey) {
-    throw new Error("还没配 GLM Key：请在「AI 模型 Key 设置」页填 ZCode（智谱 GLM）Key。");
+    throw new Error("还没配 GLM Key：请在「模型设置」页填 ZCode（智谱 GLM）Key。");
   }
   const base = (process.env.ZCODE_API_BASE || "https://open.bigmodel.cn/api/paas/v4").replace(/\/$/, "");
   const model = (process.env.ZCODE_MODEL || "glm-5.3-flash").trim();

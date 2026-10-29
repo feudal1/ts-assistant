@@ -58,7 +58,6 @@ const RadarTeachPage = lazy(() => import("./RadarTeachPage"));
 const EndfieldPage = lazy(() => import("./EndfieldPage"));
 const AssemblyBomPage = lazy(() => import("./AssemblyBomPage"));
 const AboutPage = lazy(() => import("./AboutPage"));
-const DeepSeekSettingsPage = lazy(() => import("./DeepSeekSettingsPage"));
 const ModelSettingsPage = lazy(() => import("./ModelSettingsPage"));
 const GeneralSettingsPage = lazy(() => import("./GeneralSettingsPage"));
 const StockPage = lazy(() => import("./stock/StockPage"));
@@ -607,9 +606,7 @@ export default function App() {
       <SupervisorAgentPage />
     ) : tab === "about" ? (
       <AboutPage />
-    ) : tab === "deepseekSettings" ? (
-      <DeepSeekSettingsPage />
-    ) : tab === "modelSettings" ? (
+    ) : tab === "deepseekSettings" || tab === "modelSettings" ? (
       <ModelSettingsPage />
     ) : tab === "generalSettings" ? (
       <GeneralSettingsPage />
