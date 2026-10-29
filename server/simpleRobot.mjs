@@ -441,7 +441,9 @@ function photoPath() {
   return path.join(photoDir(), "robot_cap.jpg");
 }
 
-const SNAP_SCRIPT = `import time
+function snapScript(preview) {
+  // 预览模式优先 QVGA 小图（串口拷回快），正式拍照优先 SVGA（AI 看得更清）。
+  return `import time
 ok = False
 try:
     import camera
@@ -449,13 +451,18 @@ try:
         camera.deinit()
     except Exception:
         pass
+    q_first = ${preview ? "True" : "False"}
     cands = []
     if hasattr(camera, "JPEG"):
         fmt = camera.JPEG
-        if hasattr(camera, "FRAME_SVGA"):
-            cands.append({"format": fmt, "framesize": camera.FRAME_SVGA})
-        if hasattr(camera, "FRAME_QVGA"):
-            cands.append({"format": fmt, "framesize": camera.FRAME_QVGA})
+        pair = [
+            {"format": fmt, "framesize": camera.FRAME_QVGA if hasattr(camera, "FRAME_QVGA") else None},
+            {"format": fmt, "framesize": camera.FRAME_SVGA if hasattr(camera, "FRAME_SVGA") else None},
+        ]
+        pair = [kw for kw in pair if kw["framesize"] is not None]
+        if q_first:
+            pair.reverse()
+        cands.extend(pair)
         cands.append({"format": fmt})
     cands.append({})
     last_err = None
@@ -489,6 +496,7 @@ except Exception as e:
 if not ok:
     print("NOCAP")
 `;
+}
 
 async function fetchPhotoFromBoard(port) {
   const local = photoPath();
@@ -514,8 +522,8 @@ async function fetchPhotoFromBoard(port) {
   return { path: local, size: head.length };
 }
 
-async function runSnap() {
-  const { port, out } = await runScript(SNAP_SCRIPT, 30000);
+async function runSnap(preview = false) {
+  const { port, out } = await runScript(snapScript(preview), 30000);
   if (/CAMERR/.test(out)) {
     const detail = out.match(/CAMERR (.*)/)?.[1]?.trim() || "";
     if (/ImportError|no module|unknown import/i.test(detail)) {
@@ -642,7 +650,8 @@ export async function handleSimpleRobot(req, res) {
     const knownActions = new Set(["show", "sequence", "move", "snap", "aiSay"]);
     const action = knownActions.has(body?.action) ? body.action : "move";
     if (action === "snap") {
-      const result = await enqueue(() => runSnap());
+      const preview = body?.preview === true;
+      const result = await enqueue(() => runSnap(preview));
       sendJson(res, 200, {
         ok: true,
         ...result,
