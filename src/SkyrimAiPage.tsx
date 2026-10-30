@@ -471,14 +471,14 @@ export default function SkyrimAiPage() {
               <button
                 type="button"
                 title="Mantella 历史记录（对话结束后落盘）"
-                onClick={() => setLiveMode(false)}
+                onClick={() => { setLiveMode(false); setLogMode(false); }}
                 style={{
                   padding: "2px 12px",
                   fontSize: 12,
                   border: "none",
                   cursor: "pointer",
-                  background: !liveMode ? "#3b6fe0" : "transparent",
-                  color: !liveMode ? "#fff" : "inherit",
+                  background: !liveMode && !logMode ? "#3b6fe0" : "transparent",
+                  color: !liveMode && !logMode ? "#fff" : "inherit",
                 }}
               >
                 历史记录
@@ -486,14 +486,14 @@ export default function SkyrimAiPage() {
               <button
                 type="button"
                 title="镜像代理截取的实时流量（对话进行中即可见）"
-                onClick={() => setLiveMode(true)}
+                onClick={() => { setLiveMode(true); setLogMode(false); }}
                 style={{
                   padding: "2px 12px",
                   fontSize: 12,
                   border: "none",
                   cursor: "pointer",
-                  background: liveMode ? "#3b6fe0" : "transparent",
-                  color: liveMode ? "#fff" : "inherit",
+                  background: liveMode && !logMode ? "#3b6fe0" : "transparent",
+                  color: liveMode && !logMode ? "#fff" : "inherit",
                 }}
               >
                 实时
