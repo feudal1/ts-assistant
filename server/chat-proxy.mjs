@@ -1,7 +1,8 @@
 import { execFile, spawn } from "node:child_process";
+import net from "node:net";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";
-import { createReadStream, existsSync, promises as fs, readFileSync, statSync, watch as fsWatch, watchFile, writeFileSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, openSync, promises as fs, readFileSync, statSync, watch as fsWatch, watchFile, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -8788,6 +8789,35 @@ server.listen(PORT, HOST, () => {
   // 老滚5实时对话镜像代理（4999 → Mantella 4998）：没在跑就 detached 拉起，每分钟巡检自愈
   void ensureSkyrimLiveProxy();
   setInterval(() => void ensureSkyrimLiveProxy(), 60_000).unref();
+  // 老滚5津风语音桥（8792，TTS 合成）：同款巡检，带日志落盘（崩溃可查）
+  const ensureSkyrimTtsBridge = () => {
+    net.connect({ host: "127.0.0.1", port: 8792 })
+      .on("connect", function () { this.destroy(); })
+      .on("error", function () {
+        this.destroy();
+        try {
+          const out = openSync("E:\\my_data\\skyrim_ai\\tts_bridge.log", "a");
+          const child = spawn(
+            "py",
+            ["-3.12", "E:\\code\\skyrim-ai\\mantella_tts_bridge.py"],
+            {
+              cwd: "E:\\code\\skyrim-ai",
+              env: { ...process.env, PYTHONPATH: "E:\\code\\python-tools" },
+              detached: true,
+              windowsHide: true,
+              stdio: ["ignore", out, out],
+            },
+          );
+          child.unref();
+          closeSync(out);
+          console.log(`[skyrim-tts] 已拉起津风语音桥 (pid ${child.pid})`);
+        } catch (e) {
+          console.log(`[skyrim-tts] 拉起失败: ${e?.message || e}`);
+        }
+      });
+  };
+  void ensureSkyrimTtsBridge();
+  setInterval(ensureSkyrimTtsBridge, 60_000).unref();
   // 老滚5输入桥（Ctrl+Alt+M 独立输入窗 → 自动送进游戏）：同款巡检
   const ensureSkyrimInputBridge = async () => {
     try {
