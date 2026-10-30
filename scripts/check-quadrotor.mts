@@ -68,15 +68,16 @@ for (const m of snap.components.filter((c:any)=>c.id.startsWith("电机-"))) {
   for (const dx of [-4.5,4.5]) for (const dy of [-4.5,4.5]) probeHole(x+dx,y+dy,1.05);
   assert.equal(m.transformSI[11]*1000,box.max[2]);
 }
-for (const x of [-10,10]) for (const y of [-10,10]) probeHole(x,y,1.05);
 assert.ok(snap.components.some((c:any)=>c.id==="TFmini-S雷达-1"));
-assert.ok(snap.components.some((c:any)=>c.id==="Matek H743-MINI飞控-1"));
+assert.ok(snap.components.some((c:any)=>c.id==="AET-H743-BASIC飞控-1"));
+assert.ok(snap.components.some((c:any)=>c.id==="AET飞控托架-1"));
+assert.ok(snap.components.some((c:any)=>c.id==="MAVLink机载数传-1"));
 assert.ok(snap.components.some((c:any)=>c.id==="四合一电调-1"));
 assert.ok(snap.components.some((c:any)=>c.id==="M10 GNSS指南针-1"));
 const radar=snap.components.find((c:any)=>c.id==="TFmini-S雷达-1");
-assert.ok(Math.abs(radar.transformSI[9]-0.04)<1e-6&&Math.abs(radar.transformSI[11]-0.016)<1e-6,
+assert.ok(Math.abs(radar.transformSI[9]-0.048)<1e-6&&Math.abs(radar.transformSI[11]-0.016)<1e-6,
   "TFmini-S should sit on the +X nose at the modeled forward mount height");
-console.log("电机孔/轴尾孔/20mm H743堆叠孔与雷达包络通过");
+console.log("电机孔/轴尾孔与AET飞控包络、无孔位托架、雷达/数传包络通过");
 assert.equal(snap.components.filter((c:any)=>c.fixed).length,1);
 assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CW")).length,2);
 assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CCW")).length,2);
@@ -87,10 +88,11 @@ for (const b of snap.purchased) {
   for (const [key,max] of Object.entries(limits)) assert.ok(typeof b[key]==="string"&&b[key].length>0&&b[key].length<=max,`清单字段超长或空白 ${b.id}.${key}`);
   assert.ok(Number(b.qty)>0);
 }
-for (const name of ["Matek H743-MINI ArduPilot飞控","Benewake TFmini-S前向激光测距模块","M10 GNSS+指南针模块"]) {
+for (const name of ["AET-H743-BASIC飞控","Benewake TFmini-S前向激光测距模块","M10 GNSS+指南针模块","MAVLink数传电台（一机载一地面USB端）"]) {
   assert.ok(snap.purchased.some((b:any)=>b.name===name),`外购清单缺少${name}`);
 }
-assert.equal(snap.purchased.length,11,"采购正本项目数变化，需复核整合清单");
-console.log(`采购正本 ${snap.purchased.length} 项，必需飞控/电调/雷达/GNSS均已列入`);
+assert.equal(snap.purchased.length,12,"采购正本项目数变化，需复核整合清单");
+assert.ok(!snap.purchased.some((b:any)=>/PCBA|接口板/i.test(`${b.name} ${b.spec}`)),"当前方案不应依赖PCBA");
+console.log(`采购正本 ${snap.purchased.length} 项，AET飞控/电调/雷达/GNSS/MAVLink数传均已列入且无需PCBA`);
 for (const s of solids.values()) s.delete();
 console.log("通过。此检查仅验证安装几何与数据，不代表推力/强度/飞行验收。");

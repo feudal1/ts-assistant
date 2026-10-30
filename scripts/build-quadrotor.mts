@@ -37,7 +37,7 @@ function sketch(id: string, y: number, depth: number, loop: number[][], cut = fa
     diameter: 0, width: 0, height: 0, profile: { x: X, y: Z, loops: [loop.map(p => p.map(round))] } };
 }
 
-const frame = extrusion("一体机架（打印件）", PRINT, [0,0,0], plateT, [rect(0,0,48,50)]);
+const frame = extrusion("一体机架（打印件）", PRINT, [0,0,0], plateT, [rect(0,0,54,56)]);
 frame.operations = [];
 for (const a of arms) {
   // 平面梯形臂：根部 16、末端 12、厚 5；与中心板/电机座实体相连。
@@ -58,9 +58,6 @@ for (const a of arms) {
   for (const dx of [-4.5,4.5]) for (const dz of [-4.5,4.5]) {
     frame.operations.push(cylinder(`电机M2-${a.i}-${dx}-${dz}`,x+dx,-0.1,z+dz,5.2,2.3,true));
   }
-}
-for (const x of [-10,10]) for (const z of [-10,10]) {
-  frame.operations.push(cylinder(`H743安装M2-${x}-${z}`,x,-0.1,z,5.2,2.3,true));
 }
 for (const x of [-18,18]) frame.operations.push(sketch(`绑带槽-${x}`,-0.1,5.2,rect(x,0,2.5,12),true));
 
@@ -98,6 +95,10 @@ function spacers(name: string, height: number, holeSpacing=20) {
     return b;
   }));
 }
+const fcTray = extrusion("AET飞控无孔位托架（待实物复核）", PRINT, [0,0,0], 2, [rect(0,0,46,46)]);
+fcTray.operations = [];
+for (const x of [-22.5,22.5]) fcTray.operations.push(sketch(`托架侧边-X${x}`,2,1,rect(x,0,2,46)));
+for (const z of [-22.5,22.5]) fcTray.operations.push(sketch(`托架侧边-Z${z}`,2,1,rect(0,z,42,2)));
 // 绑带穿过中心板两槽；底面包住电池，保留 0.2 mm 装配间隙。
 const strap: NativeBody={type:"extrusion",name:"10mm绑带（路径示意）",color:DARK,origin:[0,0,-5],x:X,y:Y,axis:Z,depth:10,
   loops:[rect(0,-9,37,30.4)],operations:[{id:"绑带内腔",name:"绑带内腔",type:"cutSketch",origin:[0,0,-5.1],axis:Z,depth:10.2,diameter:0,width:0,height:0,
@@ -108,11 +109,13 @@ const catalog: Record<string,NativeBody[]>={
   "电池":[extrusion("4S电池最大包络30×60×21",BLUE,[0,0,0],21,[rect(0,0,30,60)])],
   "电池防滑垫":[extrusion("2mm防滑垫",DARK,[0,0,0],2,[rect(0,0,30,50)])],
   "电池绑带":[strap],
-  "Matek H743-MINI飞控":[board("H743-MINI飞控包络",30,20,2)],
+  "AET-H743-BASIC飞控":[extrusion("AET-H743-BASIC飞控外形包络（尺寸待实物测量）",BLUE,[0,0,0],12,[rect(0,0,42,42)])],
+  "AET飞控托架":[fcTray],
   "四合一电调":[board("20×20四合一电调包络",30,20,4)],
+  "MAVLink机载数传":[extrusion("机载MAVLink数传模块包络（尺寸示意）",BLUE,[0,0,0],8,[rect(0,0,30,20)])],
   "TFmini-S雷达":[extrusion("Benewake TFmini-S前向测距包络",BLUE,[0,-8,0],16,[rect(0,0,42,15)])],
   "M10 GNSS指南针":[extrusion("M10 GNSS指南针安装包络",BLUE,[0,-3,0],6,[rect(0,0,25,25)])],
-  "20mm软安装柱":spacers("20mm FC堆叠软安装柱",3,20),
+  "20mm软安装柱":spacers("20mm ESC软安装柱",3,20),
 };
 type Instance={id:string;key:string;pivot:number[];fixed?:boolean};
 const instances: Instance[]=[{id:"机架-1",key:"机架",pivot:[0,0,0],fixed:true}];
@@ -122,18 +125,20 @@ for (const a of arms) {
     {id:`螺旋桨-${a.i+1}-${hand}`,key:`螺旋桨${hand}`,pivot:[x,propY,z]});
 }
 for (const [key,y] of [["电池",-23],["电池防滑垫",-2],["电池绑带",0],
-  ["四合一电调",9],["20mm软安装柱",13],["Matek H743-MINI飞控",16],
-  ["M10 GNSS指南针",24]] as const) {
-  instances.push({id:`${key}-1`,key,pivot:[0,y,0]});
+  ["四合一电调",9],["20mm软安装柱",5],["AET飞控托架",13],["AET-H743-BASIC飞控",15],
+  ["M10 GNSS指南针",32]] as const) {
+  instances.push({id:`${key}-1`,key,pivot:[key==="M10 GNSS指南针"?-32:0,y,0]});
 }
-instances.push({id:"TFmini-S雷达-1",key:"TFmini-S雷达",pivot:[40,16,0]});
+instances.push({id:"MAVLink机载数传-1",key:"MAVLink机载数传",pivot:[0,31,34]});
+instances.push({id:"TFmini-S雷达-1",key:"TFmini-S雷达",pivot:[48,16,0]});
 
 // Excel 和工程外购清单共用正本；数量含备件，备注注明已建模件，避免重复购买。
 export const purchased = [
-  ["fc","Matek H743-MINI ArduPilot飞控","STM32H743；ArduCopter固件；UART接TFmini-S；20×20安装孔（版本复核）","1","块","Matek H743-MINI ArduPilot flight controller","替换HDZero AIO。ArduPilot固件支持H743-MINI系列；各板卡引脚资源不同，下单前核对版本、UART和安装孔。CAD按30×30×2mm包络示意。"],
+  ["fc","AET-H743-BASIC飞控","STM32H743；ArduPilot Copter固件；多UART；板载蓝牙；外形/安装孔以实物为准","1","套","AET-H743-BASIC flight controller","店内唯一在售型号。无需接口转接PCBA；优先用配套预制线束插接。CAD暂按42×42×12mm外形包络占位，不代表实测尺寸或孔距；收到实物后复核托架。"],
   ["esc","20×20四合一电调","3–6S；每路持续≥35A；DShot；20×20软安装；带电压/电流遥测","1","块","20x20 35A 4-in-1 ESC 3-6S DShot telemetry","与1404/3800KV/4S实测电流匹配；独立于飞控，按所选H743固件支持的DShot协议配置。CAD暂按30×30×4mm包络。"],
   ["rx","ELRS 2.4GHz Nano接收机","ExpressLRS 2.4GHz；CRSF串口；5V供电","1","块","ELRS 2.4GHz nano receiver CRSF","飞控改为独立接收机；需与现有遥控器ELRS主版本匹配，占用一个UART。"],
-  ["radar","Benewake TFmini-S前向激光测距模块","约5g；42×15×16mm；UART；窄视场单束测距；室内标称12m、室外按可靠量程设定","1","个","Benewake TFmini-S UART lidar","接飞控空闲UART；ArduPilot按Benewake串口测距仪配置。不是毫米波雷达或全向扫描器；只能检测机头前方窄束，需用ArduPilot避障模式实测。"],
+  ["radar","Benewake TFmini-S前向激光测距模块","约5g；42×15×16mm；UART；窄视场单束测距","1","个","Benewake TFmini-S UART lidar","用厂家配套/确认过针序的预制线束直连飞控UART；5V/GND、TX/RX交叉。无需自制PCBA。单束前向测距，不是全向扫描雷达。"],
+  ["telemetry","MAVLink数传电台（一机载一地面USB端）","透明串口/MAVLink；机载UART；地面USB连接电脑；天线及线束齐全","1","对","MAVLink telemetry radio pair USB ground air unit","让地面电脑接收遥测并发送控制/任务指令；AET板载蓝牙仅近距离调参，不作为远距离链路。购买前核对法规频段、空地套件和串口电平。"],
   ["gnss","M10 GNSS+指南针模块","UART GNSS；外置磁罗盘；5V；ArduPilot兼容","1","套","M10 GPS compass module ArduPilot","用于Loiter/GUIDED等位置控制和避障测试；安装需远离电机、电调与大电流线。具体尺寸、重量和接口随模块版本复核。"],
   ["motor","1404电机四只装（含安装件）","3800KV/4S；9×9 M2底孔；1.5mm轴；T座M2孔距5mm","1","套","1404 3800KV 四只装 9x9 4S","含4电机+20颗M2×8+20个1mm垫圈+12颗M2×6压桨螺丝（均含备件）。底螺丝穿5mm机架+1mm垫圈后入牙2mm，实物螺孔优先；钟罩≤Ø18，总高含轴≤18mm，须核对3020桨4S推力电流表。"],
   ["prop","成品正反桨组合包","3×2×3三叶；1.5mm轴孔；T座孔距5mm；4CW+4CCW","1","包","3020 三叶 1.5mm T座5mm 正反桨 8只","机上2CW+2CCW、备用2CW+2CCW；孔距必须匹配电机，压桨螺丝随电机套装配齐。仅买成品，模型桨是外形示意，不打印飞行桨。"],
@@ -144,23 +149,23 @@ export const purchased = [
 ].map(([id,name,spec,qty,unit,vendor,note]) => ({id:`quad-buy-${id}`,name,spec,qty,unit,vendor,note}));
 
 const notes = [
-  "整合方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。飞控采用ArduPilot兼容Matek H743-MINI，配独立四合一电调和外置ELRS接收机；前向传感器为Benewake TFmini-S。",
+  "整合方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。飞控改为店内唯一在售的AET-H743-BASIC，ArduPilot Copter架构，配独立四合一电调、ELRS接收机、TFmini-S前向测距及MAVLink地面数传。",
   "当前唯一采购正本为《四旋翼物料清单-集成版.xlsx》，已合并旧集成方案与Gamma版清单并统一为ArduPilot架构。外购配件按套装去重；已有兼容遥控器或充电器时可按表备注减购。",
-  "ArduPilot官方文档支持Matek H743-WING/SLIM/MINI/WLITE固件家族，并列出Benewake TFmini串口测距配置。不同板卡版本的引脚、安装孔距和板载供电有差异，采购前以具体版本手册复核。",
+  "AET官方文档列出AET-H743-BASIC的ArduPilot固件与插头接线方式；ELRS建议UART2，板载蓝牙使用UART7。模型按UART2=ELRS、UART3=GNSS、UART4/Serial6=TFmini-S、UART8/Serial8=MAVLink数传预留，最终以所购版本接线图核对。",
   "TFmini-S为单束窄视场激光测距，不是毫米波雷达或360度扫描器。ArduPilot可用支持的测距仪执行简单物体避让，但本配置只覆盖机头前方；要实现侧向/后向绕行需增加方向覆盖传感器，当前模型不承诺全向避障。",
   "自动避障验收：先拆桨确认H743固件、TFmini UART、GNSS/罗盘、ELRS、ESC电机序号和失控保护；启用ArduPilot Simple Object Avoidance后在开阔、低速、有人接管条件下验证Loiter/AltHold避让响应，再逐步扩展。",
-  "CAD中的飞控、ESC、雷达和GNSS均为安装包络；传感器包络按TFmini-S 42×15×16mm建模，H743/ESC/GNSS按候选尺寸示意。下单前必须按实物孔距/接口/外形重核并更新装配。",
+  "CAD中的AET飞控按42×42×12mm外形占位，官方可读资料未给出机械图/孔距；打印托架采用四边限位，不依赖PCB安装孔。此尺寸只是布局包络，收到实物后必须量外形、接口方向与叠层高度再定稿。ESC/GNSS/数传按包络示意，雷达按TFmini-S 42×15×16mm建模。",
   "140mm机架、3寸桨、1404/4S仍是原型基线；增加GNSS和前向传感器后须重新称重、检查重心、桨盘净空和电源余量。当前未完成实飞、强度、振动或避障验证。",
   "相邻电机中心距98.995mm，3寸完整旋转桨盘直径76.2mm，理论边缘净距22.795mm。不能只检查当前桨叶姿态；桨盘最低高度按16.5mm检查中央器件。",
   "工程统一Z朝上，+X为机头。电池最大60(Y)×30(X)×21(Z)mm，底面Z=-23mm，滑橇最低Z=-30.5mm，离地7.5mm。整机包络含旋转桨盘约175.2×175.2×55.5mm；打印机架约123×123×35.5mm。",
-  "H743与20×20 ESC采用双层软安装，CAD暂按30×30mm外包络和20×20安装孔建模；板层、接口朝向和高度须按实物资料调整。",
-  "ELRS接收机用UART/CRSF连接H743；TFmini-S使用另一空闲UART；M10 GNSS用独立UART，罗盘接I2C或模块专用接口。具体SERIAL编号按板卡针脚表分配。",
+  "AET飞控置于新打印四边托架内，托架位于四合一电调上方；AET板外形、侧向插头和层间高度尚未实测，打印件只作适配原型，不可直接作为最终尺寸。无需雷达接口PCBA。",
+  "接线按预制线束直插：ELRS用UART2，M10 GNSS用独立UART3且罗盘接I2C，TFmini-S接UART4/Serial6，机载MAVLink数传接UART8/Serial8，保留UART7给板载蓝牙。UART编号须按实物丝印/说明书复核，不能把多个串口设备并接同一UART。",
   "电机螺丝名义入牙2mm，M2×8配1mm垫圈；压桨M2×6名义入牙2mm。实际螺孔/桨毂深度优先；转子应能手动自由旋转，不能凭M2规格直接拧到底。",
   "电调每路持续额定建议≥35A并支持4S；最终电机+桨+4S组合以厂家实测最大电流和温升选型。450mAh×75C标称33.75A仅供参考，不能用标称C数代替实测。",
   "先称整机含电池重量；目标约≤250g不是已测结果，若250g则总最大静推至少500g（每电机125g）。必须用所选电机/桨/4S实测推力表复核，未做气动/强度/振动/续航验证。",
   "PETG按平面机架/滑橇朝下打印需要支撑，建议0.2mm层高、5–6圈墙、机臂/电机座100%填充；先打印孔距样件。打印机架是试装原型，带桨飞行前应验证臂刚度/层间强度/振动，必要时换碳板承力机架并重新核对尺寸。",
   "螺旋桨仅购买成品；这里的倾斜三叶仅表示手性和空间包络，不是真实翼型/螺距。CW/CCW是从上往下看的旋向，具体电机编号按所用固件的电机测试页映射，拆桨核对转向。",
-  "当前不含摄像头/图传/眼镜。若需要FPV再成套补充并重新核对重量与布局。ArduPilot参数参考：SERIALx_PROTOCOL=9、SERIALx_BAUD=115、RNGFND1_TYPE=20；测距上下限按场地和模块版本设定。首次上电拆桨并用限流器检查。",
+  "地面电脑通过USB数传电台运行算法，经MAVLink链路向飞控发送目标/任务指令；姿态稳定与电机输出仍由飞控完成。AET板载蓝牙适合近距离地面站连接。TFmini参数参考：SERIALx_PROTOCOL=9、SERIALx_BAUD=115、RNGFND1_TYPE=20；首次上电拆桨。",
 ];
 
 // 绕X轴+90°，保持右手系。必须连草图基向量/操作方向一起旋转，不能只旋转缓存网格。
@@ -202,8 +207,8 @@ async function writeBom(out: string) {
   sheet.views=[{state:"frozen",ySplit:1}]; sheet.autoFilter=`A1:G${purchased.length+1}`;
   const print=wb.addWorksheet("自己打印");
   print.columns=[{header:"零件",width:22},{header:"数量",width:8},{header:"材料",width:16},{header:"尺寸mm",width:30},{header:"说明",width:100}];
-  print.addRow(["一体机架与传感器支架",1,"PETG（原型）","约123×123×35.5","机架含20×20 M2飞控堆叠孔、绑带槽和起落架；TFmini-S前向安装支架按实物孔位试装。平放需支撑；带桨前验证强度与振动。"]);
-  print.addRow(["飞控/电调/传感器/电机/桨/电池",0,"外购","见要买页","蓝/深色部件均是外购安装包络，不随机架打印；雷达支架需按实物孔位调整；桨严禁打印飞行使用。"]);
+  print.addRow(["一体机架与AET飞控托架",1,"PETG（原型）","约123×123×35.5","机架加宽至54×56mm中心板；飞控托架无PCB孔位依赖，按42×42×12mm布局包络暂画，须收到实物后复核。平放需支撑；带桨前验证强度与振动。"]);
+  print.addRow(["飞控/电调/传感器/数传/电机/桨/电池",0,"外购","见要买页","蓝/深色部件均是外购安装包络，不随机架打印；TFmini-S支架需按实物外形和线缆方向复核；桨严禁打印飞行使用。"]);
   const note=wb.addWorksheet("检查与装配"); note.columns=[{header:"说明",width:150}]; note.addRows(notes.map(n=>[n]));
   const wire=wb.addWorksheet("接线核对");
   wire.columns=[{header:"连接",width:30},{header:"要求",width:110}];
@@ -211,10 +216,11 @@ async function writeBom(out: string) {
     ["4S电池 → ESC BAT+/GND","满电16.8V；电源线、电容按ESC要求配置；拆桨用万用表核对正负和短路。"],
     ["四个电机 → ESC M1–M4三相输出","按ArduPilot电机测试页核对电机序号、X构型和CW/CCW旋向。"],
     ["ESC信号/遥测 → H743","按具体FC/ESC针脚表连接供电、地、M1–M4和电流/电压遥测。"],
-    ["TFmini-S → H743空闲UART","5V、GND、TX/RX交叉；设置SERIALx_PROTOCOL=9、SERIALx_BAUD=115及RNGFND1_TYPE=20。"],
-    ["ELRS接收机 → H743 UART","CRSF接收机TX/RX连接飞控UART；匹配遥控器ELRS版本并设置失控保护。"],
-    ["M10 GNSS/罗盘 → H743","GNSS接UART，罗盘按模块接I2C/CAN；远离电调、电机和大电流线。"],
-    ["H743 USB → 电脑","烧录MatekH743 ArduPilot固件，配置电机输出、传感器、避障与失控保护。"],
+    ["TFmini-S → AET UART4/Serial6","使用针序确认过的预制线束；5V、GND、TX/RX交叉。配置测距仪协议，禁止按线色猜针序。"],
+    ["ELRS接收机 → AET UART2","CRSF接收机TX/RX交叉连接，供电与GND按AET手册核实；匹配遥控器版本并设置失控保护。"],
+    ["M10 GNSS/罗盘 → AET UART3/I2C","GNSS接独立UART，罗盘接I2C；远离电调、电机和大电流线。"],
+    ["AET UART8/Serial8 → 机载MAVLink数传","核对TTL电平与TX/RX；地面端接电脑USB。板载蓝牙UART7仅近距离使用。"],
+    ["AET USB → 电脑","烧录AET-H743-BASIC对应ArduCopter固件，配置电机输出、传感器、避障与失控保护。"],
   ]);
   for (const s of wb.worksheets) {
     s.eachRow((row:any)=>{row.alignment={vertical:"middle",wrapText:true};});
