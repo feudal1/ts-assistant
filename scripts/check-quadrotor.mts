@@ -81,7 +81,7 @@ for (const b of snap.purchased) {
   assert.ok(Number(b.qty)>0);
 }
 const require=createRequire(import.meta.url),ExcelJS=require("exceljs"),wb=new ExcelJS.Workbook();
-await wb.xlsx.readFile(resolve(dirname(file),"四旋翼物料清单-集成版.xlsx"));
+await wb.xlsx.readFile(resolve(dirname(file),"四旋翼物料清单-HDZero Gamma版.xlsx"));
 const buy=wb.getWorksheet("要买"); assert.equal(buy.rowCount,snap.purchased.length+1);
 snap.purchased.forEach((b:any,i:number)=>assert.deepEqual(buy.getRow(i+2).values.slice(1),[i+1,b.name,b.spec,b.qty,b.unit,b.vendor,b.note]));
 console.log(`外购清单 ${snap.purchased.length} 项，字段可完整保存，与Excel逐行一致`);

@@ -119,7 +119,7 @@ for (const [key,y] of [["电池",-23],["电池防滑垫",-2],["电池绑带",0],
 
 // Excel 和工程外购清单共用正本；数量含备件，备注注明已建模件，避免重复购买。
 export const purchased = [
-  ["aio","飞控+四路电调+ELRS一体板套装","4S；每路持续≥25A；25.5×25.5 M2软装；PCB≤36×36；内置ELRS 2.4GHz","1","套","4S AIO 飞控 电调 内置ELRS 25.5","单块PCB集成飞控、四路电调和接收机；要求卖家配齐M2安装件/4mm软胶、预焊XT30电源线、配套电容及天线。不另购接收机或飞塔。必须确认内置ELRS版本及4S支持；目前为选型约束，未核实具体SKU/套装供货。"],
+  ["aio","HDZero Gamma 45A HD-Ready AIO","STM32G473+ICM陀螺仪；25.5×25.5安装孔；3–6S；AM32四合一ESC每路45A持续/60A峰值；内置串口ELRS 2.4GHz；8V/3A数字图传BEC；PCB包络≤36×36mm","1","块","HDZero Gamma 45A HD-Ready AIO","推荐实物型号，当前CAD安装孔距匹配。盒内含ELRS短天线、5个M2软胶孔套、XT30线及330µF/35V电容；不再另买接收机、独立飞塔、XT30线或电容。官方定义为数字图传优化，取消模拟OSD；本机暂无FPV相机/图传，不影响ELRS遥控。淘宝按完整型号搜索并核对为HD-Ready AIO，别买HDZero视频发射机或AIO5。"],
   ["motor","1404电机四只装（含安装件）","3800KV/4S；9×9 M2底孔；1.5mm轴；T座M2孔距5mm","1","套","1404 3800KV 四只装 9x9 4S","含4电机+20颗M2×8+20个1mm垫圈+12颗M2×6压桨螺丝（均含备件）。底螺丝穿5mm机架+1mm垫圈后入牙2mm，实物螺孔优先；钟罩≤Ø18，总高含轴≤18mm，须核对3020桨4S推力电流表。"],
   ["prop","成品正反桨组合包","3×2×3三叶；1.5mm轴孔；T座孔距5mm；4CW+4CCW","1","包","3020 三叶 1.5mm T座5mm 正反桨 8只","机上2CW+2CCW、备用2CW+2CCW；孔距必须匹配电机，压桨螺丝随电机套装配齐。仅买成品，模型桨是外形示意，不打印飞行桨。"],
   ["battery","动力电池","4S LiPo 450mAh ≥75C；XT30；外形≤60×30×21mm","2","块","4S 450mAh XT30 75C","机上1块、备1块，已画最大包络。核对实际重量与持续放电电流；不把650mAh尺寸视作相同；接头与线从机身中部走。"],
@@ -129,14 +129,15 @@ export const purchased = [
 ].map(([id,name,spec,qty,unit,vendor,note]) => ({id:`quad-buy-${id}`,name,spec,qty,unit,vendor,note}));
 
 const notes = [
-  "集成方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。飞控+四路电调+ELRS 2.4GHz接收机集成在一块AIO PCB上，替换双层飞塔和独立接收机；25.5×25.5 M2软装，PCB包络≤36×36mm。",
+  "集成方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。采用HDZero Gamma 45A HD-Ready AIO，飞控+四路45A电调+ELRS 2.4GHz接收机一体，替换双层飞塔和独立接收机；25.5×25.5安装孔，PCB外包络按≤36×36mm建模。",
   "外购由17类合并为7类：AIO套装、电机四只套装、正反桨包、电池、AC一体平衡充套装、辅料包、遥控器。不是全部器件真的变成7个：螺丝/软胶/电源线/电容随套装配齐；不在清单里重复单买。已有遥控器/充电器则只需新购5类。",
-  "采购以本工程外购清单及《四旋翼物料清单-集成版.xlsx》为准；同目录《四旋翼物料清单.xlsx》是保留的旧版17类清单，不再用于当前AIO模型。",
-  "目前是采购约束与配包要求，尚未核实可供货的具体商品SKU；供应商栏为搜索词。AIO必须同时满足4S、每路持续≥25A和内置ELRS，不能只看到AIO字样就买，也不能用1S/2S板替代。若选定商品孔距/包络不同，先改模型后采购。",
+  "采购以本工程外购清单及《四旋翼物料清单-HDZero Gamma版.xlsx》为准；较早的旧版清单不再用于当前AIO模型。",
+  "AIO已选定HDZero Gamma 45A HD-Ready：官方规格为25.5×25.5安装孔、3–6S、每路45A持续/60A峰值、内置串口ELRS 2.4GHz。其安装孔距匹配模型，配件盒含短天线、5个M2软胶孔套、XT30线及330µF/35V电容。淘宝实际卖家库存/版本仍需下单前核对。",
+  "HDZero Gamma 45A HD-Ready是数字图传优化版，官方说明取消模拟OSD；本项目不含模拟FPV相机，遥控接收功能不受影响。需要模拟OSD或模拟图传时，须另换对应AIO并重新核对孔距和包络。",
   "5mm厚一体机架，机臂根16/端12；Ø24电机座9×9 M2孔及Ø5轴尾孔；已替换为25.5×25.5 M2 AIO安装孔；底置电池、绑带槽、防滑垫与一体起落架。没有双层飞塔层间隔柱、独立接收机和接收机绝缘垫。",
   "相邻电机中心距98.995mm，3寸完整旋转桨盘直径76.2mm，理论边缘净距22.795mm。不能只检查当前桨叶姿态；桨盘最低高度按16.5mm检查中央器件。",
   "工程统一Z朝上，+X为机头。电池最大60(Y)×30(X)×21(Z)mm，底面Z=-23mm，滑橇最低Z=-30.5mm，离地7.5mm。整机包络含旋转桨盘约175.2×175.2×55.5mm；打印机架约123×123×35.5mm。",
-  "AIO安装包络：PCB底Z=9mm、厚2mm、下侧元件突出≤2.5mm（避开Z=6.2mm绑带），顶部元件到Z=16mm；四个软胶下支撑高4mm，使用配套M2×16安装螺丝/螺母并复核实际软胶高度。PCB软胶孔示意Ø3.2，不等于机架螺丝通孔Ø2.3；按实物图重核。USB向侧面接入。",
+  "AIO安装包络：CAD暂按36×36×2mm示意，实际板外形/厚度/元件高度须按HDZero Gamma板图复核；板下元件突出≤2.5mm（避开Z=6.2mm绑带），顶部元件到Z=16mm。官方安装孔距25.5×25.5，与机架匹配；包装含5个M2软胶孔套，实际按板图选择4个对应安装孔，USB向侧面接入。",
   "电池绑带一条穿槽；接收机集成在AIO内，无外接接收机或CRSF接线。板载/外接天线按厂家要求固定在中心上方；预焊XT30线及配套电容沿中心X=0,Y=±20附近固定，电容高≤15mm、直径≤8mm；不得越入桨盘。",
   "电机螺丝名义入牙2mm，M2×8配1mm垫圈；压桨M2×6名义入牙2mm。实际螺孔/桨毂深度优先；转子应能手动自由旋转，不能凭M2规格直接拧到底。",
   "AIO电调≥25A指每路持续额定且须明确支持4S；最终电机+桨+4S组合以厂家实测最大电流和温升选型。集成减少接线，也使单点故障更可能需要更换整板。450mAh×75C标称33.75A仅供参考，不能用标称C数代替实测。",
@@ -171,7 +172,7 @@ const targets=process.argv.slice(2);
 for (const out of targets.length?targets:[resolve(ROOT,"四旋翼.f3d.json")]) {
   snapshot.sourcePath=resolve(out); mkdirSync(dirname(out),{recursive:true});
   writeFileSync(out,JSON.stringify(snapshot));
-  await writeBom(resolve(dirname(out),"四旋翼物料清单-集成版.xlsx"));
+  await writeBom(resolve(dirname(out),"四旋翼物料清单-HDZero Gamma版.xlsx"));
   writeFileSync(resolve(dirname(out),"检查与装配说明.md"),`# 四旋翼检查与装配说明\n\n${notes.map(t=>`- ${t}`).join("\n\n")}\n`);
   console.log(`已写工程、Excel与装配说明：${dirname(out)}`);
 }
@@ -186,7 +187,7 @@ async function writeBom(out: string) {
   const print=wb.addWorksheet("自己打印");
   print.columns=[{header:"零件",width:22},{header:"数量",width:8},{header:"材料",width:16},{header:"尺寸mm",width:30},{header:"说明",width:100}];
   print.addRow(["一体机架",1,"PETG（原型）","约123×123×35.5","5mm板/臂；9×9 M2电机孔、25.5×25.5 M2 AIO孔、绑带槽、起落架。平放需支撑；试装后验证强度与振动。"]);
-  print.addRow(["电机/桨/电池/电子件",0,"外购","见要买页","蓝/深色部件均是外购参考，不随机架打印，桨严禁打印飞行使用。"]);
+  print.addRow(["电机/桨/电池/AIO",0,"外购","见要买页","蓝/深色部件均是外购参考，不随机架打印；AIO使用HDZero Gamma 45A HD-Ready，盒内附件不重复采购；桨严禁打印飞行使用。"]);
   const note=wb.addWorksheet("检查与装配"); note.columns=[{header:"说明",width:150}]; note.addRows(notes.map(n=>[n]));
   const wire=wb.addWorksheet("接线核对");
   wire.columns=[{header:"连接",width:30},{header:"要求",width:110}];
