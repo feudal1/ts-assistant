@@ -1,0 +1,31 @@
+%TF.GenerationSoftware,KiCad,Pcbnew,10.0.6*%
+%TF.CreationDate,2026-10-30T18:02:59+08:00*%
+%TF.ProjectId,TFminiS_UART4_Interface,54466d69-6e69-4535-9f55-415254345f49,rev?*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Copper,L2,Bot*%
+%TF.FilePolarity,Positive*%
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 10.0.6) date 2026-10-30 18:02:59*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+%TA.AperFunction,ViaPad*%
+%ADD10C,0.600000*%
+%TD*%
+%TA.AperFunction,Conductor*%
+%ADD11C,0.500000*%
+%TD*%
+G04 APERTURE END LIST*
+D10*
+X18625000Y-15500000D03*
+X11875000Y-15500000D03*
+X8125000Y-12000000D03*
+X17375000Y-12000000D03*
+D11*
+X18625000Y-15500000D02*
+X11875000Y-15500000D01*
+X17375000Y-12000000D02*
+X8125000Y-12000000D01*
+M02*

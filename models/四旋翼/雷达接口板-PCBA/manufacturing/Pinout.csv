@@ -1,0 +1,11 @@
+Connector,Pin,Net,Connects To,Notes
+J1,1,+5V_BEC,TFmini-S VCC,Confirm actual TFmini-S module/cable pinout before production
+J1,2,FC_TX4_TO_SENSOR_RX,TFmini-S RXD,UART signal from flight controller to sensor
+J1,3,SENSOR_TX_TO_FC_RX4,TFmini-S TXD,UART signal from sensor to flight controller
+J1,4,GND,TFmini-S GND,Common ground
+J2,1,NC,No connection,Do not populate wire
+J2,2,FC_TX4_TO_SENSOR_RX,Flight controller TX4,Prewired to UART4 TX pad or matching plug
+J2,3,SENSOR_TX_TO_FC_RX4,Flight controller RX4,Prewired to UART4 RX pad or matching plug
+J2,4,GND,Flight controller GND,Common ground; do not connect flight controller 5V
+J3,1,+5V_BEC,ESC regulated 5V output,Require BEC rated >=1A
+J3,2,GND,ESC BEC ground,Common ground

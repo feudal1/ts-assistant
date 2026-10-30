@@ -1,0 +1,4 @@
+Designator,Quantity,Manufacturer,Manufacturer Part Number,Description,Assembly Side,Notes
+J1,1,JST,BM04B-GHS-TBT,GH 1.25mm 4-pin SMT top-entry header,Top,TFmini-S cable mating interface; verify module connector before order
+J2,1,JST,BM04B-GHS-TBT,GH 1.25mm 4-pin SMT top-entry header,Top,UART4 harness; pin 1 NC
+J3,1,JST,BM02B-GHS-TBT,GH 1.25mm 2-pin SMT top-entry header,Top,5V BEC input
