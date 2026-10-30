@@ -53,6 +53,12 @@ export async function skyrimSend(text: string): Promise<{ success: boolean; mess
   return (await res.json()) as { success: boolean; message: string };
 }
 
+/** 结束当前对话（切 NPC 前干净收尾） */
+export async function skyrimEnd(): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`/api/skyrim/end`, { method: "POST" });
+  return (await res.json()) as { success: boolean; message: string };
+}
+
 /** Mantella 运行日志尾部（logging.log） */
 export async function skyrimMantellaLog(): Promise<{ success: boolean; lines: string[]; message?: string }> {
   const res = await fetch(`/api/skyrim/mantella-log`, { cache: "no-store" });

@@ -3,6 +3,7 @@ import {
   skyrimCapture,
   skyrimConversations,
   skyrimDeleteShot,
+  skyrimEnd,
   skyrimLive,
   skyrimMantellaLog,
   skyrimReadConversation,
@@ -223,6 +224,19 @@ export default function SkyrimAiPage() {
       setSending(false);
     }
   }, [sendText, sending, refreshLive]);
+
+  const endConversation = useCallback(async () => {
+    setSending(true);
+    try {
+      const r = await skyrimEnd();
+      setHint(r.message);
+      await refreshStatus();
+    } catch (e) {
+      setHint(`结束失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSending(false);
+    }
+  }, [refreshStatus]);
 
   useEffect(() => {
     void refreshStatus();
@@ -630,7 +644,7 @@ export default function SkyrimAiPage() {
                   value={sendText}
                   disabled={sending}
                   maxLength={300}
-                  placeholder="打中文发给 NPC（游戏对话进行中），回车或点发送"
+                  placeholder="打中文发给 NPC（对话进行中），回车或点发送"
                   title="发送后会自动聚焦天际：开输入菜单 → 粘贴 → 回车，别切回游戏前自己先按 H"
                   onChange={(e) => setSendText(e.target.value)}
                   onKeyDown={(e) => {
@@ -640,6 +654,14 @@ export default function SkyrimAiPage() {
                 />
                 <button type="button" disabled={sending || !sendText.trim()} onClick={() => void sendToGame()}>
                   {sending ? "发送中…" : "发送到游戏"}
+                </button>
+                <button
+                  type="button"
+                  title="结束当前对话（换 NPC 前先点这个，避免卡死）"
+                  disabled={sending}
+                  onClick={() => void endConversation()}
+                >
+                  结束对话
                 </button>
               </div>
               </div>

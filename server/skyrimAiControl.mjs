@@ -514,6 +514,24 @@ export async function handleSkyrimAi(req, res) {
       return true;
     }
 
+    // 结束当前对话（等价于游戏里说 goodbye，用于切 NPC 前干净收尾）
+    if (req.method === "POST" && pathname === "/api/skyrim/end") {
+      try {
+        const r = await fetch("http://127.0.0.1:4998/mantella", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mantella_request_type: "mantella_end_conversation" }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        await r.json();
+        logEvent("info", "已结束当前对话");
+        json(res, 200, { success: true, message: "对话已结束，可以对下一个 NPC 施法了" });
+      } catch (e) {
+        json(res, 200, { success: false, message: `Mantella(4998) 没响应：${e?.message || e}` });
+      }
+      return true;
+    }
+
     // 把玩家输入框的文字直接发给 AI（Mantella 魔改版注入接口，4998）：
     // 文字会被当作玩家发言进入对话，游戏内 NPC 直接回应，无需 H 键/粘贴
     if (req.method === "POST" && pathname === "/api/skyrim/send") {
