@@ -514,7 +514,8 @@ export async function handleSkyrimAi(req, res) {
       return true;
     }
 
-    // 把玩家输入框的文字送进游戏内 Mantella 对话（聚焦天际 → H 菜单 → 粘贴 → 回车）
+    // 把玩家输入框的文字送进游戏内 Mantella 对话：转发给输入桥（input_bridge.py 8798），
+    // 桥负责聚焦天际 → H 菜单 → 粘贴 → 回车（ctypes SendInput，无需 PowerShell 编译）
     if (req.method === "POST" && pathname === "/api/skyrim/send") {
       const body = await readJsonBody(req);
       const text = String(body?.text || "").trim();
@@ -526,33 +527,21 @@ export async function handleSkyrimAi(req, res) {
         json(res, 400, { success: false, message: "一次最多 300 字" });
         return true;
       }
-      const textFile = path.join(os.tmpdir(), `skyrim_send_${Date.now()}.txt`);
-      writeFileSync(textFile, text, "utf8");
-      const script = path.join(__dirname, "..", "..", "skyrim-ai", "send_to_skyrim.ps1");
-      if (!existsSync(script)) {
-        rmSync(textFile, { force: true });
-        json(res, 500, { success: false, message: `找不到发送脚本：${script}` });
-        return true;
-      }
       try {
-        const { stdout } = await execFileAsync(
-          "powershell",
-          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-TextFile", textFile],
-          { timeout: 15_000, windowsHide: true },
-        );
-        const out = String(stdout).trim();
-        if (out.includes("SENT=ok")) {
-          logEvent("info", `已发送到游戏对话：${text.slice(0, 50)}`);
-          json(res, 200, { success: true, message: "已发送" });
-        } else if (out.includes("NO_WINDOW")) {
-          json(res, 200, { success: false, message: "没找到天际窗口（游戏没在跑或被最小化了）" });
-        } else {
-          json(res, 200, { success: false, message: out || "发送失败" });
-        }
+        const r = await fetch("http://127.0.0.1:8798/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const data = await r.json();
+        if (data?.success) logEvent("info", `已发送到游戏对话：${text.slice(0, 50)}`);
+        json(res, 200, { success: !!data?.success, message: data?.message || (data?.success ? "已发送" : "发送失败") });
       } catch (e) {
-        json(res, 200, { success: false, message: `发送失败：${e?.message || e}` });
-      } finally {
-        rmSync(textFile, { force: true });
+        json(res, 200, {
+          success: false,
+          message: `输入桥没响应（8798）：${e?.message || e}——重启工作助手或 pythonw input_bridge.py`,
+        });
       }
       return true;
     }
