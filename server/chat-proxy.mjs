@@ -8788,6 +8788,28 @@ server.listen(PORT, HOST, () => {
   // 老滚5实时对话镜像代理（4999 → Mantella 4998）：没在跑就 detached 拉起，每分钟巡检自愈
   void ensureSkyrimLiveProxy();
   setInterval(() => void ensureSkyrimLiveProxy(), 60_000).unref();
+  // 老滚5输入桥（Ctrl+Alt+M 独立输入窗 → 自动送进游戏）：同款巡检
+  const ensureSkyrimInputBridge = async () => {
+    try {
+      await fetch("http://127.0.0.1:8798/health", { signal: AbortSignal.timeout(1500) });
+      return;
+    } catch {
+      /* 没在跑，下面拉起 */
+    }
+    try {
+      const child = spawn(
+        process.env.SKYRIM_INPUT_PYTHON || "pythonw",
+        ["E:\\code\\skyrim-ai\\input_bridge.py"],
+        { detached: true, stdio: "ignore", windowsHide: true },
+      );
+      child.unref();
+      console.log(`[skyrim-input] 已拉起输入桥 (pid ${child.pid})`);
+    } catch (e) {
+      console.log(`[skyrim-input] 拉起失败: ${e?.message || e}`);
+    }
+  };
+  void ensureSkyrimInputBridge();
+  setInterval(() => void ensureSkyrimInputBridge(), 60_000).unref();
 });
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleSupervisorAgent } from "./supervisorAgentControl.mjs";
