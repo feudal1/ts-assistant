@@ -5,6 +5,7 @@ import {
   skyrimDeleteShot,
   skyrimLive,
   skyrimReadConversation,
+  skyrimSend,
   skyrimSetAuto,
   skyrimShots,
   skyrimStatus,
@@ -142,6 +143,8 @@ export default function SkyrimAiPage() {
   const [lightbox, setLightbox] = useState<SkyrimShot | null>(null);
   const [liveMode, setLiveMode] = useState(false);
   const [liveEvents, setLiveEvents] = useState<SkyrimLiveEvent[]>([]);
+  const [sendText, setSendText] = useState("");
+  const [sending, setSending] = useState(false);
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
   const refreshStatus = useCallback(async () => {
@@ -189,6 +192,24 @@ export default function SkyrimAiPage() {
       // 探活失败不打扰（状态栏绿点会提示）
     }
   }, []);
+
+  const sendToGame = useCallback(async () => {
+    const text = sendText.trim();
+    if (!text || sending) return;
+    setSending(true);
+    try {
+      const r = await skyrimSend(text);
+      setHint(r.success ? `已发送到游戏对话：${text}` : r.message);
+      if (r.success) {
+        setSendText("");
+        setTimeout(() => void refreshLive(), 800);
+      }
+    } catch (e) {
+      setHint(`发送失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSending(false);
+    }
+  }, [sendText, sending, refreshLive]);
 
   useEffect(() => {
     void refreshStatus();
@@ -479,10 +500,11 @@ export default function SkyrimAiPage() {
           </div>
           <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
             {liveMode ? (
-              <div ref={chatScrollRef} style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 12 }}>
+              <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0 }}>
+              <div ref={chatScrollRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 12 }}>
                 {liveEvents.length === 0 ? (
                   <div className="toolbar-muted" style={{ padding: 24, textAlign: "center", fontSize: 13 }}>
-                    还没有实时事件：游戏里对 NPC 施法开聊、按 H 打字后，这里会实时跟上。
+                    还没有实时事件：游戏里对 NPC 施法开聊，然后在下面打字发送，这里会实时跟上。
                     若「网页输入」红点（服务卡死），重启 Mantella 黑窗。
                   </div>
                 ) : (
@@ -525,6 +547,32 @@ export default function SkyrimAiPage() {
                     </div>
                   ))
                 )}
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  gap: 8,
+                  padding: "8px 12px",
+                  borderTop: "1px solid #e5e6eb",
+                  flexShrink: 0,
+                }}
+              >
+                <input
+                  value={sendText}
+                  disabled={sending}
+                  maxLength={300}
+                  placeholder="打中文发给 NPC（游戏对话进行中），回车或点发送"
+                  title="发送后会自动聚焦天际：开输入菜单 → 粘贴 → 回车，别切回游戏前自己先按 H"
+                  onChange={(e) => setSendText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void sendToGame();
+                  }}
+                  style={{ flex: 1, fontSize: 13 }}
+                />
+                <button type="button" disabled={sending || !sendText.trim()} onClick={() => void sendToGame()}>
+                  {sending ? "发送中…" : "发送到游戏"}
+                </button>
+              </div>
               </div>
             ) : (
             <div style={{ display: "flex", flex: 1, minHeight: 0 }}>

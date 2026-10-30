@@ -43,6 +43,16 @@ export async function skyrimLive(): Promise<{ success: boolean; events: SkyrimLi
   return (await res.json()) as { success: boolean; events: SkyrimLiveEvent[] };
 }
 
+/** 把文字送进游戏内对话（聚焦天际 → H 菜单 → 粘贴 → 回车） */
+export async function skyrimSend(text: string): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`/api/skyrim/send`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  return (await res.json()) as { success: boolean; message: string };
+}
+
 export type SkyrimShotUrlOptions = { maxAgeMs?: number };
 
 /** 截图回看地址（chat-proxy 直接回 JPEG） */
