@@ -68,8 +68,8 @@ for (const m of snap.components.filter((c:any)=>c.id.startsWith("电机-"))) {
   for (const dx of [-4.5,4.5]) for (const dy of [-4.5,4.5]) probeHole(x+dx,y+dy,1.05);
   assert.equal(m.transformSI[11]*1000,box.max[2]);
 }
-for (const x of [-10,10]) for (const z of [-10,10]) probeHole(x,z,1.05);
-console.log("电机孔/轴尾孔/飞塔孔几何与安装接触面通过");
+for (const x of [-12.75,12.75]) for (const y of [-12.75,12.75]) probeHole(x,y,1.05);
+console.log("电机孔/轴尾孔/25.5mm AIO孔几何与安装接触面通过");
 assert.equal(snap.components.filter((c:any)=>c.fixed).length,1);
 assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CW")).length,2);
 assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CCW")).length,2);
@@ -81,7 +81,7 @@ for (const b of snap.purchased) {
   assert.ok(Number(b.qty)>0);
 }
 const require=createRequire(import.meta.url),ExcelJS=require("exceljs"),wb=new ExcelJS.Workbook();
-await wb.xlsx.readFile(resolve(dirname(file),"四旋翼物料清单.xlsx"));
+await wb.xlsx.readFile(resolve(dirname(file),"四旋翼物料清单-集成版.xlsx"));
 const buy=wb.getWorksheet("要买"); assert.equal(buy.rowCount,snap.purchased.length+1);
 snap.purchased.forEach((b:any,i:number)=>assert.deepEqual(buy.getRow(i+2).values.slice(1),[i+1,b.name,b.spec,b.qty,b.unit,b.vendor,b.note]));
 console.log(`外购清单 ${snap.purchased.length} 项，字段可完整保存，与Excel逐行一致`);

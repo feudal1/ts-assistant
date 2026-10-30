@@ -18,7 +18,7 @@ const arms = Array.from({ length: 4 }, (_, i) => {
   const angle = Math.PI / 4 + i * Math.PI / 2;
   return { i, x: Math.cos(angle), z: Math.sin(angle) };
 });
-const corners = [-10, 10].flatMap(x => [-10, 10].map(z => [x, z]));
+const corners = [-12.75, 12.75].flatMap(x => [-12.75, 12.75].map(z => [x, z]));
 
 function rect(cx: number, cz: number, w: number, h: number) {
   return [[cx-w/2, cz-h/2], [cx+w/2, cz-h/2], [cx+w/2, cz+h/2], [cx-w/2, cz+h/2]];
@@ -59,7 +59,7 @@ for (const a of arms) {
     frame.operations.push(cylinder(`电机M2-${a.i}-${dx}-${dz}`,x+dx,-0.1,z+dz,5.2,2.3,true));
   }
 }
-for (const [x,z] of corners) frame.operations.push(cylinder(`飞塔M2-${x}-${z}`,x,-0.1,z,5.2,2.3,true));
+for (const [x,z] of corners) frame.operations.push(cylinder(`AIO安装M2-${x}-${z}`,x,-0.1,z,5.2,2.3,true));
 for (const x of [-18,18]) frame.operations.push(sketch(`绑带槽-${x}`,-0.1,5.2,rect(x,0,2.5,12),true));
 
 const motor = extrusion("1404 电机安装包络", BLUE, [0,0,0], 3, [circle(0,0,7)]);
@@ -82,8 +82,8 @@ function prop(hand: 1 | -1) {
   return b;
 }
 function board(name: string) {
-  const b=extrusion(name,BLUE,[0,0,0],2,[rect(0,0,26,26)]);
-  b.operations=corners.map(([x,z]) => cylinder(`M2软装孔-${x}-${z}`,x,-0.1,z,2.2,2.3,true));
+  const b=extrusion(name,BLUE,[0,0,0],2,[rect(0,0,36,36)]);
+  b.operations=corners.map(([x,z]) => cylinder(`M2软装胶孔-${x}-${z}`,x,-0.1,z,2.2,3.2,true));
   return b;
 }
 function spacers(name: string, height: number) {
@@ -93,7 +93,7 @@ function spacers(name: string, height: number) {
     return b;
   });
 }
-// 绑带穿过中心板两槽；顶面低于飞塔，底面包住电池，保留 0.2 mm 装配间隙。
+// 绑带穿过中心板两槽；顶面低于AIO，底面包住电池，保留 0.2 mm 装配间隙。
 const strap: NativeBody={type:"extrusion",name:"10mm绑带（路径示意）",color:DARK,origin:[0,0,-5],x:X,y:Y,axis:Z,depth:10,
   loops:[rect(0,-9,37,30.4)],operations:[{id:"绑带内腔",name:"绑带内腔",type:"cutSketch",origin:[0,0,-5.1],axis:Z,depth:10.2,diameter:0,width:0,height:0,
     profile:{x:X,y:Y,loops:[rect(0,-9,35,28.4)]}}]};
@@ -102,10 +102,8 @@ const catalog: Record<string,NativeBody[]>={
   "机架":[frame], "电机":[motor], "螺旋桨CW":[prop(1)], "螺旋桨CCW":[prop(-1)],
   "电池":[extrusion("4S电池最大包络30×60×21",BLUE,[0,0,0],21,[rect(0,0,30,60)])],
   "电池防滑垫":[extrusion("2mm防滑垫",DARK,[0,0,0],2,[rect(0,0,30,50)])],
-  "电池绑带":[strap], "四合一电调":[board("20×20四合一电调PCB包络")], "飞控":[board("20×20飞控PCB包络")],
-  "飞塔下隔柱":spacers("4mm下隔柱",4), "飞塔层间隔柱":spacers("7mm层间隔柱",7),
-  "接收机":[extrusion("ELRS接收机包络",BLUE,[0,0,0],3,[rect(0,0,18,12)])],
-  "接收机绝缘垫":[extrusion("接收机绝缘泡棉",DARK,[0,0,0],2,[rect(0,0,18,12)])],
+  "电池绑带":[strap], "AIO飞控电调接收机":[board("25.5×25.5 AIO单板包络（含ELRS）")],
+  "AIO软安装柱":spacers("4mm软安装柱",4),
 };
 type Instance={id:string;key:string;pivot:number[];fixed?:boolean};
 const instances: Instance[]=[{id:"机架-1",key:"机架",pivot:[0,0,0],fixed:true}];
@@ -114,47 +112,38 @@ for (const a of arms) {
   instances.push({id:`电机-${a.i+1}`,key:"电机",pivot:[x,motorY,z]},
     {id:`螺旋桨-${a.i+1}-${hand}`,key:`螺旋桨${hand}`,pivot:[x,propY,z]});
 }
-for (const [key,y] of [["电池",-23],["电池防滑垫",-2],["电池绑带",0],["四合一电调",9],["飞控",18],
-  ["飞塔下隔柱",5],["飞塔层间隔柱",11],["接收机绝缘垫",5],["接收机",7]] as const) {
-  // 接收机放在飞塔侧边，避开飞控顶面的元件/USB包络。
-  instances.push({id:`${key}-1`,key,pivot:[0,y,key.startsWith("接收机")?-20:0]});
+for (const [key,y] of [["电池",-23],["电池防滑垫",-2],["电池绑带",0],["AIO飞控电调接收机",9],
+  ["AIO软安装柱",5]] as const) {
+  instances.push({id:`${key}-1`,key,pivot:[0,y,0]});
 }
 
 // Excel 和工程外购清单共用正本；数量含备件，备注注明已建模件，避免重复购买。
 export const purchased = [
-  ["motor","无刷电机","1404 3800KV；4S；底孔9×9 M2；1.5mm轴；T座M2孔距5mm","4","只","1404 3800KV 4S 9x9 T座","已画包络；钟罩≤Ø18，总高含轴≤18mm。采购前核对厂家图/3寸桨4S推力电流表；不能用12×12底孔或M5桨座替代。"],
-  ["stack","飞塔（飞控+四合一电调）","F405；20×20 M2软装；PCB≤26×26；4S/25A每路持续；DShot","1","套","F405 20x20 M2 25A 4S 飞塔","已画两块PCB；含软胶/绝缘垫；层间7mm、下间距4mm，总装高度≤21mm（自机架顶）。确认电容/焊线/USB不碰上板；不另买单路电调。"],
-  ["prop","成品3寸三叶桨","3×2×3；1.5mm轴孔；T座M2孔距5mm；CW/CCW","8","只","3寸 3020 三叶 1.5mm T座5mm 正反桨","已画2CW+2CCW；采购4CW+4CCW含一套备桨。轴孔/孔距须匹配电机；外形为示意，严禁导出打印当飞行桨。"],
+  ["aio","飞控+四路电调+ELRS一体板套装","4S；每路持续≥25A；25.5×25.5 M2软装；PCB≤36×36；内置ELRS 2.4GHz","1","套","4S AIO 飞控 电调 内置ELRS 25.5","单块PCB集成飞控、四路电调和接收机；要求卖家配齐M2安装件/4mm软胶、预焊XT30电源线、配套电容及天线。不另购接收机或飞塔。必须确认内置ELRS版本及4S支持；目前为选型约束，未核实具体SKU/套装供货。"],
+  ["motor","1404电机四只装（含安装件）","3800KV/4S；9×9 M2底孔；1.5mm轴；T座M2孔距5mm","1","套","1404 3800KV 四只装 9x9 4S","含4电机+20颗M2×8+20个1mm垫圈+12颗M2×6压桨螺丝（均含备件）。底螺丝穿5mm机架+1mm垫圈后入牙2mm，实物螺孔优先；钟罩≤Ø18，总高含轴≤18mm，须核对3020桨4S推力电流表。"],
+  ["prop","成品正反桨组合包","3×2×3三叶；1.5mm轴孔；T座孔距5mm；4CW+4CCW","1","包","3020 三叶 1.5mm T座5mm 正反桨 8只","机上2CW+2CCW、备用2CW+2CCW；孔距必须匹配电机，压桨螺丝随电机套装配齐。仅买成品，模型桨是外形示意，不打印飞行桨。"],
   ["battery","动力电池","4S LiPo 450mAh ≥75C；XT30；外形≤60×30×21mm","2","块","4S 450mAh XT30 75C","机上1块、备1块，已画最大包络。核对实际重量与持续放电电流；不把650mAh尺寸视作相同；接头与线从机身中部走。"],
-  ["rx","ELRS接收机","2.4GHz UART型；CRSF；≤18×12×3mm；与飞控5V兼容","1","只","ExpressLRS 2.4 UART 接收机","已画包络；若飞控自带相同制式接收机则数量改0。接独立UART TX/RX；与遥控器频段/固件主版本匹配；天线避开桨盘。"],
-  ["charger","平衡充电器及电源","支持4S LiPo；有JST-XH 5针平衡口；可设0.45A充电","1","套","4S LiPo 平衡充电器 0.45A XT30","需要配套市电电源（或内置AC）；主输出配XT30转接线。按450mAh的1C=0.45A设置，不按插头类型判断支持4S。已有则不买。"],
-  ["motor-screw","电机安装螺丝","M2×8 钢螺丝","20","颗","M2x8 内六角 螺丝","16颗安装+4备。机架5mm+1mm垫圈后名义入电机2mm；实物量螺孔深度，螺丝不得触及绕组。"],
-  ["motor-washer","电机螺丝垫圈","M2；厚1mm；外径≤4.5mm","20","个","M2 1mm 厚垫圈","与M2×8配套，不得漏装导致顶绕组；若随电机螺丝已满足2mm有效入牙，可替代此组合。"],
-  ["prop-screw","T座压桨螺丝","M2×6；匹配电机T座","12","颗","M2x6 T座 压桨螺丝","8颗安装+4备。模型桨毂3mm、钟罩到毂间距1mm，名义入牙2mm；实物桨毂厚度不同须重选长度。"],
-  ["stack-fix","飞塔软安装套件","4根M2×25尼龙通杆/螺丝+螺母；4mm下隔柱+7mm层间隔柱各4","1","套","M2 飞塔 尼龙螺丝 软胶柱","已画隔柱。含上垫圈/软胶；与飞塔配套附件合并购买，不用导电铜柱直接压PCB；紧固后不压坏软胶。"],
-  ["strap","电池绑带","宽10mm；长约150mm；可穿2.5×12mm槽","2","条","10mm 150mm 电池绑带","机上1条+备1条，已画穿槽路径；确认扣头可穿槽或能拆扣穿带。"],
-  ["pad","防滑垫/绝缘泡棉","电池垫30×50×2mm；接收机垫18×12×2mm","1","套","电池 防滑垫 2mm 绝缘泡棉","已画包络；接收机底部连同焊点须绝缘，不直接贴裸PCB。"],
-  ["power","电源接头与电源线","XT30公头（机身）+18AWG硅胶红黑线各0.15m+热缩管","1","套","XT30 公头 18AWG 硅胶线","若飞塔附带则不重复买；与电池XT30母头配对，焊接前用万用表确认极性；线固定在中央并留应力释放。"],
-  ["cap","低ESR电解电容","35V 220–470µF；按电调厂家要求；包络≤Ø8×15mm","1","只","35V 330uF 低ESR 电容","电调已配套则不重复买；就近焊电源焊盘并绝缘固定在中央后侧，不能伸入桨盘；极性按器件标记。"],
-  ["wire","信号线与绝缘辅料","28–30AWG信号线；热缩管；小扎带；接收机天线固定件","1","套","30AWG 硅胶线 热缩管 扎带","电机若出厂线长足够不另买动力线；信号地共地，电机相线沿机臂固定在桨下方。"],
+  ["charger","AC一体平衡充套装","内置市电电源；4S LiPo；JST-XH 5针平衡口；含XT30充电线；可设0.45A","1","套","AC 一体 平衡充电器 4S XT30","买内置AC电源的型号并配齐市电线和XT30输出线，省去独立电源与转接头采购。450mAh按1C=0.45A充电；已有兼容设备则不买。"],
+  ["accessory","装机辅料组合包","10×150mm绑带2条；30×50×2mm防滑垫1片；热缩管/小扎带/天线固定件","1","包","穿越机 装机辅料包 10mm 绑带 防滑垫","请卖家按列出内容配包，不代表通用辅料包一定齐全；绑带扣须可拆或可穿2.5×12槽。螺丝/软胶/XT30/电容分别随电机与AIO套装，不重复买；接收机已集成，无外部CRSF线。"],
   ["radio","遥控器（已有可不买）","ExpressLRS 2.4GHz发射端及配套电池/充电方式","1","套","ELRS 2.4GHz 遥控器","没有遥控器则必需；已有兼容设备时改0。先配置解锁、失控保护开关，再做无桨测试。"],
-  ["smoke","限流保护器（已有可不买）","支持4S/XT30的首次上电限流保护器","1","只","4S XT30 smoke stopper 限流","首次焊接后无桨检查短路/极性用，不能串着进行带桨推力或飞行测试；已有则不买。"],
 ].map(([id,name,spec,qty,unit,vendor,note]) => ({id:`quad-buy-${id}`,name,spec,qty,unit,vendor,note}));
 
 const notes = [
-  "方案为140mm轴距、3寸、1404/3800KV/4S/3020三叶、20×20 M2 F405飞塔；采购规格是配套约束，尚未指定已验证的具体商品SKU。供应商栏为搜索词。",
-  "原版问题：无安装孔；机臂8×3.5偏薄；电机底悬空1.75mm；电池32×18×11不符合4S清单；相机无图传且与采购计划矛盾；相同平桨靠摆角不能表示正反桨。",
-  "已改：5mm厚一体机架，机臂根16/端12；Ø24电机座9×9 M2孔及Ø5轴尾孔；20×20 M2飞塔孔；底置电池、绑带槽、防滑垫、加高起落架；分离所有外购参考组件，去掉未采购的相机。",
+  "集成方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。飞控+四路电调+ELRS 2.4GHz接收机集成在一块AIO PCB上，替换双层飞塔和独立接收机；25.5×25.5 M2软装，PCB包络≤36×36mm。",
+  "外购由17类合并为7类：AIO套装、电机四只套装、正反桨包、电池、AC一体平衡充套装、辅料包、遥控器。不是全部器件真的变成7个：螺丝/软胶/电源线/电容随套装配齐；不在清单里重复单买。已有遥控器/充电器则只需新购5类。",
+  "采购以本工程外购清单及《四旋翼物料清单-集成版.xlsx》为准；同目录《四旋翼物料清单.xlsx》是保留的旧版17类清单，不再用于当前AIO模型。",
+  "目前是采购约束与配包要求，尚未核实可供货的具体商品SKU；供应商栏为搜索词。AIO必须同时满足4S、每路持续≥25A和内置ELRS，不能只看到AIO字样就买，也不能用1S/2S板替代。若选定商品孔距/包络不同，先改模型后采购。",
+  "5mm厚一体机架，机臂根16/端12；Ø24电机座9×9 M2孔及Ø5轴尾孔；已替换为25.5×25.5 M2 AIO安装孔；底置电池、绑带槽、防滑垫与一体起落架。没有双层飞塔层间隔柱、独立接收机和接收机绝缘垫。",
   "相邻电机中心距98.995mm，3寸完整旋转桨盘直径76.2mm，理论边缘净距22.795mm。不能只检查当前桨叶姿态；桨盘最低高度按16.5mm检查中央器件。",
   "工程统一Z朝上，+X为机头。电池最大60(Y)×30(X)×21(Z)mm，底面Z=-23mm，滑橇最低Z=-30.5mm，离地7.5mm。整机包络含旋转桨盘约175.2×175.2×55.5mm；打印机架约123×123×35.5mm。",
-  "飞塔PCB只是包络：电调底Z=9mm（下侧元件突出≤2.5mm，避开Z=6.2mm绑带）、飞控底Z=18mm、顶部元件预留至Z=26mm；实际焊盘/元件/接插件高度需按买到的图纸复核。USB从侧面接入，不被打印上盖挡住。",
-  "电池绑带一条穿槽；接收机在飞塔侧边X=0,Y=20,Z=7，上下隔2mm绝缘垫，避开飞控顶部元件；接头/电容建议X=0,Y=-20。天线向上固定在中心区域，不跨四个旋转桨盘。电源线不得从电池外缘直接散出到桨下。",
+  "AIO安装包络：PCB底Z=9mm、厚2mm、下侧元件突出≤2.5mm（避开Z=6.2mm绑带），顶部元件到Z=16mm；四个软胶下支撑高4mm，使用配套M2×16安装螺丝/螺母并复核实际软胶高度。PCB软胶孔示意Ø3.2，不等于机架螺丝通孔Ø2.3；按实物图重核。USB向侧面接入。",
+  "电池绑带一条穿槽；接收机集成在AIO内，无外接接收机或CRSF接线。板载/外接天线按厂家要求固定在中心上方；预焊XT30线及配套电容沿中心X=0,Y=±20附近固定，电容高≤15mm、直径≤8mm；不得越入桨盘。",
   "电机螺丝名义入牙2mm，M2×8配1mm垫圈；压桨M2×6名义入牙2mm。实际螺孔/桨毂深度优先；转子应能手动自由旋转，不能凭M2规格直接拧到底。",
-  "25A电调是每路持续额定且须明确支持4S；最终电机+桨+4S组合以厂家实测最大电流和温升选型。450mAh×75C标称33.75A仅供参考，电池/线/接头持续能力要覆盖任务电流，不能用标称C数代替实测。",
+  "AIO电调≥25A指每路持续额定且须明确支持4S；最终电机+桨+4S组合以厂家实测最大电流和温升选型。集成减少接线，也使单点故障更可能需要更换整板。450mAh×75C标称33.75A仅供参考，不能用标称C数代替实测。",
   "先称整机含电池重量；目标约≤250g不是已测结果，若250g则总最大静推至少500g（每电机125g）。必须用所选电机/桨/4S实测推力表复核，未做气动/强度/振动/续航验证。",
   "PETG按平面机架/滑橇朝下打印需要支撑，建议0.2mm层高、5–6圈墙、机臂/电机座100%填充；先打印孔距样件。打印机架是试装原型，带桨飞行前应验证臂刚度/层间强度/振动，必要时换碳板承力机架并重新核对尺寸。",
   "螺旋桨仅购买成品；这里的倾斜三叶仅表示手性和空间包络，不是真实翼型/螺距。CW/CCW是从上往下看的旋向，具体电机编号按所用固件的电机测试页映射，拆桨核对转向。",
-  "当前不含摄像头/图传/眼镜。若需要FPV再成套补充相机、电压匹配的图传与天线/眼镜，并重新核对重量和布局。先在拆桨状态检查供电、CRSF、解锁与失控保护。",
+  "当前不含摄像头/图传/眼镜。若需要FPV再成套补充并重新核对重量与布局。先拆桨检查供电、内置ELRS绑定、解锁与失控保护；接收机可能是SPI或串口集成，以该AIO的固件target/厂家绑定指南为准。限流器可借用作为首上电工具，不作为必购硬件类别。",
 ];
 
 // 绕X轴+90°，保持右手系。必须连草图基向量/操作方向一起旋转，不能只旋转缓存网格。
@@ -182,7 +171,7 @@ const targets=process.argv.slice(2);
 for (const out of targets.length?targets:[resolve(ROOT,"四旋翼.f3d.json")]) {
   snapshot.sourcePath=resolve(out); mkdirSync(dirname(out),{recursive:true});
   writeFileSync(out,JSON.stringify(snapshot));
-  await writeBom(resolve(dirname(out),"四旋翼物料清单.xlsx"));
+  await writeBom(resolve(dirname(out),"四旋翼物料清单-集成版.xlsx"));
   writeFileSync(resolve(dirname(out),"检查与装配说明.md"),`# 四旋翼检查与装配说明\n\n${notes.map(t=>`- ${t}`).join("\n\n")}\n`);
   console.log(`已写工程、Excel与装配说明：${dirname(out)}`);
 }
@@ -193,20 +182,19 @@ async function writeBom(out: string) {
   sheet.columns=[{header:"序号",width:7},{header:"名称",width:27},{header:"规格",width:66},{header:"数量",width:9},
     {header:"单位",width:9},{header:"搜索词（非指定供应商）",width:43},{header:"备注",width:96}];
   sheet.addRows(purchased.map((b,i)=>[i+1,b.name,b.spec,b.qty,b.unit,b.vendor,b.note]));
-  sheet.views=[{state:"frozen",ySplit:1}]; sheet.autoFilter="A1:G18";
+  sheet.views=[{state:"frozen",ySplit:1}]; sheet.autoFilter=`A1:G${purchased.length+1}`;
   const print=wb.addWorksheet("自己打印");
   print.columns=[{header:"零件",width:22},{header:"数量",width:8},{header:"材料",width:16},{header:"尺寸mm",width:30},{header:"说明",width:100}];
-  print.addRow(["一体机架",1,"PETG（原型）","约123×123×35.5","5mm板/臂；9×9 M2电机孔、20×20 M2飞塔孔、绑带槽、起落架。平放需支撑；试装后验证强度与振动。"]);
+  print.addRow(["一体机架",1,"PETG（原型）","约123×123×35.5","5mm板/臂；9×9 M2电机孔、25.5×25.5 M2 AIO孔、绑带槽、起落架。平放需支撑；试装后验证强度与振动。"]);
   print.addRow(["电机/桨/电池/电子件",0,"外购","见要买页","蓝/深色部件均是外购参考，不随机架打印，桨严禁打印飞行使用。"]);
   const note=wb.addWorksheet("检查与装配"); note.columns=[{header:"说明",width:150}]; note.addRows(notes.map(n=>[n]));
   const wire=wb.addWorksheet("接线核对");
   wire.columns=[{header:"连接",width:30},{header:"要求",width:110}];
   wire.addRows([
-    ["4S电池 → XT30 → 电调BAT+/GND","主电源16.8V满电；电容并在电调输入，注意正负；电机相线接电调四组输出。"],
-    ["电调 → 飞控","使用配套线序，核对VBAT/GND/电流采样/M1–M4；同形插头不代表线序相同。"],
-    ["飞控5V/GND → 接收机5V/GND","购买时确认接收机支持5V；严禁把4S直连接收机。"],
-    ["接收机TX → 飞控空闲UART RX；RX → TX","双向CRSF；飞控开启相应Serial RX并选CRSF；同一UART不同时接其他外设。"],
-    ["飞控电机测试 → 4个电机","拆桨映射机臂编号，确认X构型、板朝向和旋转方向；相邻反向、对角同向，按固件桨内旋/外旋配置装桨。"],
+    ["4S电池 → 预焊XT30 → AIO BAT+/GND","满电16.8V；买已预焊电源线、配套电容的版本，拆桨用万用表核对正负和短路；电容无需再单买。"],
+    ["四个电机 → AIO的M1–M4三相输出","按板上标识焊接（共12根相线），优先买卖家配好线长的电机包；不需要飞控到电调之间的排线。"],
+    ["内置ELRS → 兼容遥控器","没有外部接收机供电/串口线；按该板固件target、SPI或串口接收机说明配置。频段/ELRS主版本匹配并设置失控保护。"],
+    ["AIO USB → 电脑","用于配置固件与拆桨电机测试；核对板朝向、M1–M4映射、X构型与旋向后再装正反桨。"],
   ]);
   for (const s of wb.worksheets) {
     s.eachRow((row:any)=>{row.alignment={vertical:"middle",wrapText:true};});
