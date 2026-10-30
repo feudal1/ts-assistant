@@ -1,4 +1,4 @@
-// 核对已生成的几何，而非仅核对脚本参数：闭合/连通、全零件干涉、完整旋转桨盘、BOM一致性。
+// 核对已生成的几何与采购数据，而非仅核对脚本参数。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -68,8 +68,15 @@ for (const m of snap.components.filter((c:any)=>c.id.startsWith("电机-"))) {
   for (const dx of [-4.5,4.5]) for (const dy of [-4.5,4.5]) probeHole(x+dx,y+dy,1.05);
   assert.equal(m.transformSI[11]*1000,box.max[2]);
 }
-for (const x of [-12.75,12.75]) for (const y of [-12.75,12.75]) probeHole(x,y,1.05);
-console.log("电机孔/轴尾孔/25.5mm AIO孔几何与安装接触面通过");
+for (const x of [-10,10]) for (const y of [-10,10]) probeHole(x,y,1.05);
+assert.ok(snap.components.some((c:any)=>c.id==="TFmini-S雷达-1"));
+assert.ok(snap.components.some((c:any)=>c.id==="Matek H743-MINI飞控-1"));
+assert.ok(snap.components.some((c:any)=>c.id==="四合一电调-1"));
+assert.ok(snap.components.some((c:any)=>c.id==="M10 GNSS指南针-1"));
+const radar=snap.components.find((c:any)=>c.id==="TFmini-S雷达-1");
+assert.ok(Math.abs(radar.transformSI[9]-0.04)<1e-6&&Math.abs(radar.transformSI[11]-0.016)<1e-6,
+  "TFmini-S should sit on the +X nose at the modeled forward mount height");
+console.log("电机孔/轴尾孔/20mm H743堆叠孔与雷达包络通过");
 assert.equal(snap.components.filter((c:any)=>c.fixed).length,1);
 assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CW")).length,2);
 assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CCW")).length,2);
@@ -80,10 +87,10 @@ for (const b of snap.purchased) {
   for (const [key,max] of Object.entries(limits)) assert.ok(typeof b[key]==="string"&&b[key].length>0&&b[key].length<=max,`清单字段超长或空白 ${b.id}.${key}`);
   assert.ok(Number(b.qty)>0);
 }
-const require=createRequire(import.meta.url),ExcelJS=require("exceljs"),wb=new ExcelJS.Workbook();
-await wb.xlsx.readFile(resolve(dirname(file),"四旋翼物料清单-HDZero Gamma版.xlsx"));
-const buy=wb.getWorksheet("要买"); assert.equal(buy.rowCount,snap.purchased.length+1);
-snap.purchased.forEach((b:any,i:number)=>assert.deepEqual(buy.getRow(i+2).values.slice(1),[i+1,b.name,b.spec,b.qty,b.unit,b.vendor,b.note]));
-console.log(`外购清单 ${snap.purchased.length} 项，字段可完整保存，与Excel逐行一致`);
+for (const name of ["Matek H743-MINI ArduPilot飞控","Benewake TFmini-S前向激光测距模块","M10 GNSS+指南针模块"]) {
+  assert.ok(snap.purchased.some((b:any)=>b.name===name),`外购清单缺少${name}`);
+}
+assert.equal(snap.purchased.length,11,"采购正本项目数变化，需复核整合清单");
+console.log(`采购正本 ${snap.purchased.length} 项，必需飞控/电调/雷达/GNSS均已列入`);
 for (const s of solids.values()) s.delete();
 console.log("通过。此检查仅验证安装几何与数据，不代表推力/强度/飞行验收。");

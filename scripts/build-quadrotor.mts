@@ -59,7 +59,9 @@ for (const a of arms) {
     frame.operations.push(cylinder(`电机M2-${a.i}-${dx}-${dz}`,x+dx,-0.1,z+dz,5.2,2.3,true));
   }
 }
-for (const [x,z] of corners) frame.operations.push(cylinder(`AIO安装M2-${x}-${z}`,x,-0.1,z,5.2,2.3,true));
+for (const x of [-10,10]) for (const z of [-10,10]) {
+  frame.operations.push(cylinder(`H743安装M2-${x}-${z}`,x,-0.1,z,5.2,2.3,true));
+}
 for (const x of [-18,18]) frame.operations.push(sketch(`绑带槽-${x}`,-0.1,5.2,rect(x,0,2.5,12),true));
 
 const motor = extrusion("1404 电机安装包络", BLUE, [0,0,0], 3, [circle(0,0,7)]);
@@ -81,19 +83,22 @@ function prop(hand: 1 | -1) {
   for (const x of [-2.5,2.5]) b.operations.push(cylinder(`T座通孔-${x}`,x,-3,0,9,2.2,true));
   return b;
 }
-function board(name: string) {
-  const b=extrusion(name,BLUE,[0,0,0],2,[rect(0,0,36,36)]);
-  b.operations=corners.map(([x,z]) => cylinder(`M2软装胶孔-${x}-${z}`,x,-0.1,z,2.2,3.2,true));
+function board(name: string, size=30, holeSpacing=20, thickness=2) {
+  const half=holeSpacing/2;
+  const b=extrusion(name,BLUE,[0,0,0],thickness,[rect(0,0,size,size)]);
+  b.operations=[-half,half].flatMap(x=>[-half,half].map(z =>
+    cylinder(`M2安装孔-${x}-${z}`,x,-0.1,z,thickness+0.2,2.3,true)));
   return b;
 }
-function spacers(name: string, height: number) {
-  return corners.map(([x,z]) => {
+function spacers(name: string, height: number, holeSpacing=20) {
+  const half=holeSpacing/2;
+  return [-half,half].flatMap(x=>[-half,half].map(z => {
     const b=extrusion(`${name}-${x}-${z}`,"#b7a66b",[x,0,z],height,[circle(0,0,2)]);
     b.operations=[cylinder("M2通孔",x,-0.1,z,height+0.2,2.3,true)];
     return b;
-  });
+  }));
 }
-// 绑带穿过中心板两槽；顶面低于AIO，底面包住电池，保留 0.2 mm 装配间隙。
+// 绑带穿过中心板两槽；底面包住电池，保留 0.2 mm 装配间隙。
 const strap: NativeBody={type:"extrusion",name:"10mm绑带（路径示意）",color:DARK,origin:[0,0,-5],x:X,y:Y,axis:Z,depth:10,
   loops:[rect(0,-9,37,30.4)],operations:[{id:"绑带内腔",name:"绑带内腔",type:"cutSketch",origin:[0,0,-5.1],axis:Z,depth:10.2,diameter:0,width:0,height:0,
     profile:{x:X,y:Y,loops:[rect(0,-9,35,28.4)]}}]};
@@ -102,8 +107,12 @@ const catalog: Record<string,NativeBody[]>={
   "机架":[frame], "电机":[motor], "螺旋桨CW":[prop(1)], "螺旋桨CCW":[prop(-1)],
   "电池":[extrusion("4S电池最大包络30×60×21",BLUE,[0,0,0],21,[rect(0,0,30,60)])],
   "电池防滑垫":[extrusion("2mm防滑垫",DARK,[0,0,0],2,[rect(0,0,30,50)])],
-  "电池绑带":[strap], "AIO飞控电调接收机":[board("25.5×25.5 AIO单板包络（含ELRS）")],
-  "AIO软安装柱":spacers("4mm软安装柱",4),
+  "电池绑带":[strap],
+  "Matek H743-MINI飞控":[board("H743-MINI飞控包络",30,20,2)],
+  "四合一电调":[board("20×20四合一电调包络",30,20,4)],
+  "TFmini-S雷达":[extrusion("Benewake TFmini-S前向测距包络",BLUE,[0,-8,0],16,[rect(0,0,42,15)])],
+  "M10 GNSS指南针":[extrusion("M10 GNSS指南针安装包络",BLUE,[0,-3,0],6,[rect(0,0,25,25)])],
+  "20mm软安装柱":spacers("20mm FC堆叠软安装柱",3,20),
 };
 type Instance={id:string;key:string;pivot:number[];fixed?:boolean};
 const instances: Instance[]=[{id:"机架-1",key:"机架",pivot:[0,0,0],fixed:true}];
@@ -112,39 +121,46 @@ for (const a of arms) {
   instances.push({id:`电机-${a.i+1}`,key:"电机",pivot:[x,motorY,z]},
     {id:`螺旋桨-${a.i+1}-${hand}`,key:`螺旋桨${hand}`,pivot:[x,propY,z]});
 }
-for (const [key,y] of [["电池",-23],["电池防滑垫",-2],["电池绑带",0],["AIO飞控电调接收机",9],
-  ["AIO软安装柱",5]] as const) {
+for (const [key,y] of [["电池",-23],["电池防滑垫",-2],["电池绑带",0],
+  ["四合一电调",9],["20mm软安装柱",13],["Matek H743-MINI飞控",16],
+  ["M10 GNSS指南针",24]] as const) {
   instances.push({id:`${key}-1`,key,pivot:[0,y,0]});
 }
+instances.push({id:"TFmini-S雷达-1",key:"TFmini-S雷达",pivot:[40,16,0]});
 
 // Excel 和工程外购清单共用正本；数量含备件，备注注明已建模件，避免重复购买。
 export const purchased = [
-  ["aio","HDZero Gamma 45A HD-Ready AIO","STM32G473+ICM陀螺仪；25.5×25.5安装孔；3–6S；AM32四合一ESC每路45A持续/60A峰值；内置串口ELRS 2.4GHz；8V/3A数字图传BEC；PCB包络≤36×36mm","1","块","HDZero Gamma 45A HD-Ready AIO","推荐实物型号，当前CAD安装孔距匹配。盒内含ELRS短天线、5个M2软胶孔套、XT30线及330µF/35V电容；不再另买接收机、独立飞塔、XT30线或电容。官方定义为数字图传优化，取消模拟OSD；本机暂无FPV相机/图传，不影响ELRS遥控。淘宝按完整型号搜索并核对为HD-Ready AIO，别买HDZero视频发射机或AIO5。"],
+  ["fc","Matek H743-MINI ArduPilot飞控","STM32H743；ArduCopter固件；UART接TFmini-S；20×20安装孔（版本复核）","1","块","Matek H743-MINI ArduPilot flight controller","替换HDZero AIO。ArduPilot固件支持H743-MINI系列；各板卡引脚资源不同，下单前核对版本、UART和安装孔。CAD按30×30×2mm包络示意。"],
+  ["esc","20×20四合一电调","3–6S；每路持续≥35A；DShot；20×20软安装；带电压/电流遥测","1","块","20x20 35A 4-in-1 ESC 3-6S DShot telemetry","与1404/3800KV/4S实测电流匹配；独立于飞控，按所选H743固件支持的DShot协议配置。CAD暂按30×30×4mm包络。"],
+  ["rx","ELRS 2.4GHz Nano接收机","ExpressLRS 2.4GHz；CRSF串口；5V供电","1","块","ELRS 2.4GHz nano receiver CRSF","飞控改为独立接收机；需与现有遥控器ELRS主版本匹配，占用一个UART。"],
+  ["radar","Benewake TFmini-S前向激光测距模块","约5g；42×15×16mm；UART；窄视场单束测距；室内标称12m、室外按可靠量程设定","1","个","Benewake TFmini-S UART lidar","接飞控空闲UART；ArduPilot按Benewake串口测距仪配置。不是毫米波雷达或全向扫描器；只能检测机头前方窄束，需用ArduPilot避障模式实测。"],
+  ["gnss","M10 GNSS+指南针模块","UART GNSS；外置磁罗盘；5V；ArduPilot兼容","1","套","M10 GPS compass module ArduPilot","用于Loiter/GUIDED等位置控制和避障测试；安装需远离电机、电调与大电流线。具体尺寸、重量和接口随模块版本复核。"],
   ["motor","1404电机四只装（含安装件）","3800KV/4S；9×9 M2底孔；1.5mm轴；T座M2孔距5mm","1","套","1404 3800KV 四只装 9x9 4S","含4电机+20颗M2×8+20个1mm垫圈+12颗M2×6压桨螺丝（均含备件）。底螺丝穿5mm机架+1mm垫圈后入牙2mm，实物螺孔优先；钟罩≤Ø18，总高含轴≤18mm，须核对3020桨4S推力电流表。"],
   ["prop","成品正反桨组合包","3×2×3三叶；1.5mm轴孔；T座孔距5mm；4CW+4CCW","1","包","3020 三叶 1.5mm T座5mm 正反桨 8只","机上2CW+2CCW、备用2CW+2CCW；孔距必须匹配电机，压桨螺丝随电机套装配齐。仅买成品，模型桨是外形示意，不打印飞行桨。"],
   ["battery","动力电池","4S LiPo 450mAh ≥75C；XT30；外形≤60×30×21mm","2","块","4S 450mAh XT30 75C","机上1块、备1块，已画最大包络。核对实际重量与持续放电电流；不把650mAh尺寸视作相同；接头与线从机身中部走。"],
   ["charger","AC一体平衡充套装","内置市电电源；4S LiPo；JST-XH 5针平衡口；含XT30充电线；可设0.45A","1","套","AC 一体 平衡充电器 4S XT30","买内置AC电源的型号并配齐市电线和XT30输出线，省去独立电源与转接头采购。450mAh按1C=0.45A充电；已有兼容设备则不买。"],
-  ["accessory","装机辅料组合包","10×150mm绑带2条；30×50×2mm防滑垫1片；热缩管/小扎带/天线固定件","1","包","穿越机 装机辅料包 10mm 绑带 防滑垫","请卖家按列出内容配包，不代表通用辅料包一定齐全；绑带扣须可拆或可穿2.5×12槽。螺丝/软胶/XT30/电容分别随电机与AIO套装，不重复买；接收机已集成，无外部CRSF线。"],
+  ["accessory","装机辅料组合包","10×150mm绑带2条；30×50×2mm防滑垫1片；热缩管/小扎带/天线固定件","1","包","穿越机 装机辅料包 10mm 绑带 防滑垫","请卖家按列出内容配包，不代表通用辅料包一定齐全；绑带扣须可拆或可穿2.5×12槽。电源线、电容按ESC/电池接头要求配齐，不重复采购。"],
   ["radio","遥控器（已有可不买）","ExpressLRS 2.4GHz发射端及配套电池/充电方式","1","套","ELRS 2.4GHz 遥控器","没有遥控器则必需；已有兼容设备时改0。先配置解锁、失控保护开关，再做无桨测试。"],
 ].map(([id,name,spec,qty,unit,vendor,note]) => ({id:`quad-buy-${id}`,name,spec,qty,unit,vendor,note}));
 
 const notes = [
-  "集成方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。采用HDZero Gamma 45A HD-Ready AIO，飞控+四路45A电调+ELRS 2.4GHz接收机一体，替换双层飞塔和独立接收机；25.5×25.5安装孔，PCB外包络按≤36×36mm建模。",
-  "外购由17类合并为7类：AIO套装、电机四只套装、正反桨包、电池、AC一体平衡充套装、辅料包、遥控器。不是全部器件真的变成7个：螺丝/软胶/电源线/电容随套装配齐；不在清单里重复单买。已有遥控器/充电器则只需新购5类。",
-  "采购以本工程外购清单及《四旋翼物料清单-HDZero Gamma版.xlsx》为准；较早的旧版清单不再用于当前AIO模型。",
-  "AIO已选定HDZero Gamma 45A HD-Ready：官方规格为25.5×25.5安装孔、3–6S、每路45A持续/60A峰值、内置串口ELRS 2.4GHz。其安装孔距匹配模型，配件盒含短天线、5个M2软胶孔套、XT30线及330µF/35V电容。淘宝实际卖家库存/版本仍需下单前核对。",
-  "HDZero Gamma 45A HD-Ready是数字图传优化版，官方说明取消模拟OSD；本项目不含模拟FPV相机，遥控接收功能不受影响。需要模拟OSD或模拟图传时，须另换对应AIO并重新核对孔距和包络。",
-  "5mm厚一体机架，机臂根16/端12；Ø24电机座9×9 M2孔及Ø5轴尾孔；已替换为25.5×25.5 M2 AIO安装孔；底置电池、绑带槽、防滑垫与一体起落架。没有双层飞塔层间隔柱、独立接收机和接收机绝缘垫。",
+  "整合方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。飞控采用ArduPilot兼容Matek H743-MINI，配独立四合一电调和外置ELRS接收机；前向传感器为Benewake TFmini-S。",
+  "当前唯一采购正本为《四旋翼物料清单-集成版.xlsx》，已合并旧集成方案与Gamma版清单并统一为ArduPilot架构。外购配件按套装去重；已有兼容遥控器或充电器时可按表备注减购。",
+  "ArduPilot官方文档支持Matek H743-WING/SLIM/MINI/WLITE固件家族，并列出Benewake TFmini串口测距配置。不同板卡版本的引脚、安装孔距和板载供电有差异，采购前以具体版本手册复核。",
+  "TFmini-S为单束窄视场激光测距，不是毫米波雷达或360度扫描器。ArduPilot可用支持的测距仪执行简单物体避让，但本配置只覆盖机头前方；要实现侧向/后向绕行需增加方向覆盖传感器，当前模型不承诺全向避障。",
+  "自动避障验收：先拆桨确认H743固件、TFmini UART、GNSS/罗盘、ELRS、ESC电机序号和失控保护；启用ArduPilot Simple Object Avoidance后在开阔、低速、有人接管条件下验证Loiter/AltHold避让响应，再逐步扩展。",
+  "CAD中的飞控、ESC、雷达和GNSS均为安装包络；传感器包络按TFmini-S 42×15×16mm建模，H743/ESC/GNSS按候选尺寸示意。下单前必须按实物孔距/接口/外形重核并更新装配。",
+  "140mm机架、3寸桨、1404/4S仍是原型基线；增加GNSS和前向传感器后须重新称重、检查重心、桨盘净空和电源余量。当前未完成实飞、强度、振动或避障验证。",
   "相邻电机中心距98.995mm，3寸完整旋转桨盘直径76.2mm，理论边缘净距22.795mm。不能只检查当前桨叶姿态；桨盘最低高度按16.5mm检查中央器件。",
   "工程统一Z朝上，+X为机头。电池最大60(Y)×30(X)×21(Z)mm，底面Z=-23mm，滑橇最低Z=-30.5mm，离地7.5mm。整机包络含旋转桨盘约175.2×175.2×55.5mm；打印机架约123×123×35.5mm。",
-  "AIO安装包络：CAD暂按36×36×2mm示意，实际板外形/厚度/元件高度须按HDZero Gamma板图复核；板下元件突出≤2.5mm（避开Z=6.2mm绑带），顶部元件到Z=16mm。官方安装孔距25.5×25.5，与机架匹配；包装含5个M2软胶孔套，实际按板图选择4个对应安装孔，USB向侧面接入。",
-  "电池绑带一条穿槽；接收机集成在AIO内，无外接接收机或CRSF接线。板载/外接天线按厂家要求固定在中心上方；预焊XT30线及配套电容沿中心X=0,Y=±20附近固定，电容高≤15mm、直径≤8mm；不得越入桨盘。",
+  "H743与20×20 ESC采用双层软安装，CAD暂按30×30mm外包络和20×20安装孔建模；板层、接口朝向和高度须按实物资料调整。",
+  "ELRS接收机用UART/CRSF连接H743；TFmini-S使用另一空闲UART；M10 GNSS用独立UART，罗盘接I2C或模块专用接口。具体SERIAL编号按板卡针脚表分配。",
   "电机螺丝名义入牙2mm，M2×8配1mm垫圈；压桨M2×6名义入牙2mm。实际螺孔/桨毂深度优先；转子应能手动自由旋转，不能凭M2规格直接拧到底。",
-  "AIO电调≥25A指每路持续额定且须明确支持4S；最终电机+桨+4S组合以厂家实测最大电流和温升选型。集成减少接线，也使单点故障更可能需要更换整板。450mAh×75C标称33.75A仅供参考，不能用标称C数代替实测。",
+  "电调每路持续额定建议≥35A并支持4S；最终电机+桨+4S组合以厂家实测最大电流和温升选型。450mAh×75C标称33.75A仅供参考，不能用标称C数代替实测。",
   "先称整机含电池重量；目标约≤250g不是已测结果，若250g则总最大静推至少500g（每电机125g）。必须用所选电机/桨/4S实测推力表复核，未做气动/强度/振动/续航验证。",
   "PETG按平面机架/滑橇朝下打印需要支撑，建议0.2mm层高、5–6圈墙、机臂/电机座100%填充；先打印孔距样件。打印机架是试装原型，带桨飞行前应验证臂刚度/层间强度/振动，必要时换碳板承力机架并重新核对尺寸。",
   "螺旋桨仅购买成品；这里的倾斜三叶仅表示手性和空间包络，不是真实翼型/螺距。CW/CCW是从上往下看的旋向，具体电机编号按所用固件的电机测试页映射，拆桨核对转向。",
-  "当前不含摄像头/图传/眼镜。若需要FPV再成套补充并重新核对重量与布局。先拆桨检查供电、内置ELRS绑定、解锁与失控保护；接收机可能是SPI或串口集成，以该AIO的固件target/厂家绑定指南为准。限流器可借用作为首上电工具，不作为必购硬件类别。",
+  "当前不含摄像头/图传/眼镜。若需要FPV再成套补充并重新核对重量与布局。ArduPilot参数参考：SERIALx_PROTOCOL=9、SERIALx_BAUD=115、RNGFND1_TYPE=20；测距上下限按场地和模块版本设定。首次上电拆桨并用限流器检查。",
 ];
 
 // 绕X轴+90°，保持右手系。必须连草图基向量/操作方向一起旋转，不能只旋转缓存网格。
@@ -168,13 +184,13 @@ const snapshot={format:"feudal3d-assembly-2",name:"四旋翼",sourcePath:"",conf
   components:instances.map(i => ({id:i.id,parentId:"",name:i.id,path:`feudal3d:${i.key}`,configuration:"默认",assembly:false,
     suppressed:false,hidden:false,fixed:!!i.fixed,transformSI:[1,0,0,0,1,0,0,0,1,...zUp(i.pivot).map(v=>v/1000),1]})),
   mates:[],warnings:["外购件为规格包络；采购前须核对实物尺寸与推力/电流数据。", "打印机架为试装原型，尚未完成强度、振动或飞行验证。"],parts,purchased};
-const targets=process.argv.slice(2);
+const targets=process.argv.slice(2).filter(arg=>arg!=="--assembly-only");
 for (const out of targets.length?targets:[resolve(ROOT,"四旋翼.f3d.json")]) {
   snapshot.sourcePath=resolve(out); mkdirSync(dirname(out),{recursive:true});
   writeFileSync(out,JSON.stringify(snapshot));
-  await writeBom(resolve(dirname(out),"四旋翼物料清单-HDZero Gamma版.xlsx"));
+  if (!process.argv.includes("--assembly-only")) await writeBom(resolve(dirname(out),"四旋翼物料清单-集成版.xlsx"));
   writeFileSync(resolve(dirname(out),"检查与装配说明.md"),`# 四旋翼检查与装配说明\n\n${notes.map(t=>`- ${t}`).join("\n\n")}\n`);
-  console.log(`已写工程、Excel与装配说明：${dirname(out)}`);
+  console.log(`已写工程${process.argv.includes("--assembly-only")?"与":"、Excel与"}装配说明：${dirname(out)}`);
 }
 async function writeBom(out: string) {
   const require=createRequire(import.meta.url),ExcelJS=require("exceljs"),wb=new ExcelJS.Workbook();
@@ -186,16 +202,19 @@ async function writeBom(out: string) {
   sheet.views=[{state:"frozen",ySplit:1}]; sheet.autoFilter=`A1:G${purchased.length+1}`;
   const print=wb.addWorksheet("自己打印");
   print.columns=[{header:"零件",width:22},{header:"数量",width:8},{header:"材料",width:16},{header:"尺寸mm",width:30},{header:"说明",width:100}];
-  print.addRow(["一体机架",1,"PETG（原型）","约123×123×35.5","5mm板/臂；9×9 M2电机孔、25.5×25.5 M2 AIO孔、绑带槽、起落架。平放需支撑；试装后验证强度与振动。"]);
-  print.addRow(["电机/桨/电池/AIO",0,"外购","见要买页","蓝/深色部件均是外购参考，不随机架打印；AIO使用HDZero Gamma 45A HD-Ready，盒内附件不重复采购；桨严禁打印飞行使用。"]);
+  print.addRow(["一体机架与传感器支架",1,"PETG（原型）","约123×123×35.5","机架含20×20 M2飞控堆叠孔、绑带槽和起落架；TFmini-S前向安装支架按实物孔位试装。平放需支撑；带桨前验证强度与振动。"]);
+  print.addRow(["飞控/电调/传感器/电机/桨/电池",0,"外购","见要买页","蓝/深色部件均是外购安装包络，不随机架打印；雷达支架需按实物孔位调整；桨严禁打印飞行使用。"]);
   const note=wb.addWorksheet("检查与装配"); note.columns=[{header:"说明",width:150}]; note.addRows(notes.map(n=>[n]));
   const wire=wb.addWorksheet("接线核对");
   wire.columns=[{header:"连接",width:30},{header:"要求",width:110}];
   wire.addRows([
-    ["4S电池 → 预焊XT30 → AIO BAT+/GND","满电16.8V；买已预焊电源线、配套电容的版本，拆桨用万用表核对正负和短路；电容无需再单买。"],
-    ["四个电机 → AIO的M1–M4三相输出","按板上标识焊接（共12根相线），优先买卖家配好线长的电机包；不需要飞控到电调之间的排线。"],
-    ["内置ELRS → 兼容遥控器","没有外部接收机供电/串口线；按该板固件target、SPI或串口接收机说明配置。频段/ELRS主版本匹配并设置失控保护。"],
-    ["AIO USB → 电脑","用于配置固件与拆桨电机测试；核对板朝向、M1–M4映射、X构型与旋向后再装正反桨。"],
+    ["4S电池 → ESC BAT+/GND","满电16.8V；电源线、电容按ESC要求配置；拆桨用万用表核对正负和短路。"],
+    ["四个电机 → ESC M1–M4三相输出","按ArduPilot电机测试页核对电机序号、X构型和CW/CCW旋向。"],
+    ["ESC信号/遥测 → H743","按具体FC/ESC针脚表连接供电、地、M1–M4和电流/电压遥测。"],
+    ["TFmini-S → H743空闲UART","5V、GND、TX/RX交叉；设置SERIALx_PROTOCOL=9、SERIALx_BAUD=115及RNGFND1_TYPE=20。"],
+    ["ELRS接收机 → H743 UART","CRSF接收机TX/RX连接飞控UART；匹配遥控器ELRS版本并设置失控保护。"],
+    ["M10 GNSS/罗盘 → H743","GNSS接UART，罗盘按模块接I2C/CAN；远离电调、电机和大电流线。"],
+    ["H743 USB → 电脑","烧录MatekH743 ArduPilot固件，配置电机输出、传感器、避障与失控保护。"],
   ]);
   for (const s of wb.worksheets) {
     s.eachRow((row:any)=>{row.alignment={vertical:"middle",wrapText:true};});
