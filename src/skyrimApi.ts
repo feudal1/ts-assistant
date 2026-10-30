@@ -14,6 +14,7 @@ export type SkyrimStatus = {
   ffmpeg: { path: string; found: boolean };
   processes: SkyrimProcessStatus;
   bridge: { port: number; up: boolean };
+  mantellaHttp: { port: number; up: boolean; status: number; ms: number; error?: string };
   shots: { dir: string; count: number };
   conversations: { root: string; exists: boolean; characterCount: number };
   autoCapture: { enabled: boolean; intervalSec: number; nextCaptureAt: number };

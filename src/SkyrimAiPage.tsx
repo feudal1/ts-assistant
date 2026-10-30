@@ -268,12 +268,27 @@ export default function SkyrimAiPage() {
   const auto = status?.autoCapture;
   const characters = convList?.characters ?? [];
   const proc = status?.processes;
+  // Mantella 进程活着但 HTTP 服务不响应 = 已知卡死病（对话等输入堵死事件循环），
+  // 此时游戏里按 H / 网页 /health 全都没反应，唯一解法是重启 Mantella.exe
+  const mantellaWedge = !!(proc?.mantella && status?.mantellaHttp && !status.mantellaHttp.up);
 
   const statusLine = !status
     ? "正在读取状态…"
     : [
         proc ? <StatusDot key="game" ok={proc.skyrim} label="游戏" sub="SkyrimSE.exe 进程" /> : null,
         proc ? <StatusDot key="mantella" ok={proc.mantella} label="Mantella" sub="Mantella.exe 进程" /> : null,
+        status.mantellaHttp ? (
+          <StatusDot
+            key="mantellaHttp"
+            ok={status.mantellaHttp.up}
+            label={`网页输入 ${status.mantellaHttp.port}`}
+            sub={
+              status.mantellaHttp.up
+                ? "Mantella HTTP 服务响应正常"
+                : "Mantella HTTP 服务无响应（卡死）：关掉 Mantella 黑窗重开，再重施法术"
+            }
+          />
+        ) : null,
         status.bridge ? (
           <StatusDot
             key="bridge"
@@ -307,6 +322,14 @@ export default function SkyrimAiPage() {
           <details className="toolbar-muted" style={{ fontSize: 12, maxWidth: "72vw" }}>
             <summary style={{ cursor: "pointer", userSelect: "none" }}>说明（展开）</summary>
             <div style={{ marginTop: 6, lineHeight: 1.7 }}>
+              <b>打字和 NPC 说话（0.14 只能游戏内打）</b>：先在 MCM（系统 → MOD 配置 → Mantella →
+              General）把「Enabled」（麦克风）关掉，然后对 NPC 施法 → 左上角出现 Awaiting player
+              input… → 按 <b>H</b> 弹出输入框 → 打字回车，NPC 用津风语音回应；每轮说完再按 H。
+              本页的「网页输入」绿点 = Mantella HTTP 服务健康；红了就是卡死（对话等输入堵死事件循环，
+              H 也不会有反应），重启 Mantella 黑窗即解。H 无效多半是：① 对话没在进行（先施法），
+              ② MCM 里麦克风没关，③ 服务卡死（看绿点）。打字没有外部注入通道， Mantella 0.14
+              的对话轮由游戏驱动，第三方程序发不了文本。
+              <br />
               截图走 ffmpeg：游戏窗口化/无边框时抓游戏窗口，独占全屏时自动改用桌面复制（DXGI ddagrab，
               2026-10-30 实测全屏也能出图），再不行抓整个桌面。文件存在{" "}
               {status?.shots.dir || "E:\\my_data\\skyrim_ai\\screenshots\\"}。「自动截图」开着时 chat-proxy
@@ -372,6 +395,12 @@ export default function SkyrimAiPage() {
       {hint ? (
         <div className="header-panel" style={{ marginBottom: 8, fontSize: 13, borderLeft: "4px solid #faba14" }}>
           {hint}
+        </div>
+      ) : null}
+      {mantellaWedge ? (
+        <div className="header-panel" style={{ marginBottom: 8, fontSize: 13, borderLeft: "4px solid #d33", color: "#a22" }}>
+          Mantella 网页服务卡死（已知病：对话等输入会堵死它的 HTTP 服务，打字 / 按 H / 网页全都无响应）。
+          处理：关掉 Mantella 黑窗重新打开 → 游戏里重新对 NPC 施法。
         </div>
       ) : null}
       {status?.lastError ? (

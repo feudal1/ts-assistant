@@ -28,6 +28,7 @@ const SHOT_KEEP = 300; // 截图保留张数
 const SHOT_BLACK_BYTES = 30_000; // 低于此体积视为黑帧（独占全屏被 GDI 抓黑）
 const EVENT_LOG_MAX = 120;
 const BRIDGE_PORT = Number(process.env.SKYRIM_TTS_BRIDGE_PORT || 8792);
+const MANTELLA_HTTP_PORT = Number(process.env.SKYRIM_MANTELLA_HTTP_PORT || 4999);
 
 function json(res, statusCode, body) {
   res.writeHead(statusCode, {
@@ -200,6 +201,28 @@ function probeBridge() {
     sock.once("timeout", () => done(false));
     sock.once("error", () => done(false));
   });
+}
+
+// Mantella.exe 的 HTTP 服务（网页设置 UI + 游戏对话接口同端口）。
+// 已知病：对话等输入期间它会把事件循环堵死——新连接全部超时，游戏里按 H/网页都无响应。
+// 这里用短超时探活，卡死时前端直接提示重启 Mantella。
+async function probeMantellaHttp() {
+  const t0 = Date.now();
+  try {
+    const res = await fetch(`http://127.0.0.1:${MANTELLA_HTTP_PORT}/ui/`, {
+      signal: AbortSignal.timeout(2500),
+      cache: "no-store",
+    });
+    return { port: MANTELLA_HTTP_PORT, up: res.ok, status: res.status, ms: Date.now() - t0 };
+  } catch (e) {
+    return {
+      port: MANTELLA_HTTP_PORT,
+      up: false,
+      status: 0,
+      ms: Date.now() - t0,
+      error: e instanceof Error ? e.message : String(e),
+    };
+  }
 }
 
 // —— 截图 ——
@@ -455,11 +478,12 @@ export async function handleSkyrimAi(req, res) {
 
   try {
     if (req.method === "GET" && pathname === "/api/skyrim/status") {
-      const [skyrim, skyrimSE, mantella, bridgeUp] = await Promise.all([
+      const [skyrim, skyrimSE, mantella, bridgeUp, mantellaHttp] = await Promise.all([
         isProcessRunning("Skyrim.exe"),
         isProcessRunning("SkyrimSE.exe"),
         isProcessRunning("Mantella.exe"),
         probeBridge(),
+        probeMantellaHttp(),
       ]);
       const conv = listCharacters();
       const ffmpegPath = resolveFfmpegPath();
@@ -468,6 +492,7 @@ export async function handleSkyrimAi(req, res) {
         ffmpeg: { path: ffmpegPath, found: ffmpegPath !== "ffmpeg" || existsSync("ffmpeg") },
         processes: { skyrim: skyrim || skyrimSE, skyrimSE, mantella },
         bridge: { port: BRIDGE_PORT, up: bridgeUp },
+        mantellaHttp,
         shots: { dir: SHOT_DIR, count: listShots(500).length },
         conversations: { root: conv.root, exists: conv.exists, characterCount: conv.characters.length },
         autoCapture: { ...state.autoCapture, nextCaptureAt: state.autoCapture.enabled ? state.nextCaptureAt : 0 },
