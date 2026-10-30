@@ -96,6 +96,7 @@
 ## 老滚5随从（skyrimAi）
 
 - 页面「老滚5随从」= `src/SkyrimAiPage.tsx`，接口 `server/skyrimAiControl.mjs`（chat-proxy 挂 `/api/skyrim/*`）。游戏本体/Mod 侧见 skyrim-ai 仓库（Mantella + 津风语音桥 8792）。
+- **实时对话**：`server/skyrimLiveProxy.mjs` 独立进程占住 127.0.0.1:4999（游戏 Papyrus 写死的 Mantella 端口），转发到 Mantella.exe（其 config.ini `port=4998`，**别改回 4999 会抢代理**），转发时旁路截取 player_input / npc_talk 追加写 `{my_data}/skyrim_ai/live_conversation.jsonl`（8MB 轮转）。chat-proxy 启动+每 60s 巡检，4999 无人监听就 detached 拉起；`GET /api/skyrim/live` 读尾部 200 条；页面「实时」面板 2s 轮询。代理挂了 = 游戏对话断线（它就是转发体），巡检会自动重新拉起。
 - **游戏截图**：ffmpeg 抓屏，自动链路 = gdigrab 抓「Skyrim Special Edition」窗口 → 黑帧（<30KB，独占全屏抓不到）自动改 **ddagrab 桌面复制**（DXGI，全屏也能出图，2026-10-30 实测）→ gdigrab desktop 兜底。存 `E:\my_data\skyrim_ai\screenshots\shot-*.jpg`，保留 300 张；「自动截图」定时器在 chat-proxy 进程内，重启后自动关闭，间隔存 `E:\my_data\skyrim_ai\settings.json`。
 - **对话记录**：只读 Mantella 的历史 JSON `{Documents}\My Games\Mantella\data\Skyrim\conversations\{存档名}\{角色名}\{角色名}.json`（数组套数组 = 多段对话，每段 OpenAI 格式 `{role, content}`；`*星号*`=旁白，行首「名字:」=多 NPC）。根目录解析顺序：设置覆盖 → env `SKYRIM_CONVERSATIONS_DIR` → Documents → `%LOCALAPPDATA%\ModOrganizer\*\mods\Mantella\...\MantellaSoftware\data\Skyrim\conversations`。首次对话前目录不存在，页面有提示。
 - **ffmpeg**：本机 PATH 里没有，`server/ffmpegPath.mjs` 统一解析（env `FFMPEG_PATH` → `E:\my_data\bin\ffmpeg.exe` [2026-10-30 从 npmmirror 下的静态版 6.1.1，github 直连不通] → ffmpeg-static 包 → PATH）；监督代理截图也改走这个解析。PowerShell 探窗口标题别写 `Get-Process A,B,C`：进程不存在时退出码变 1，Node execFile 会当失败，要用 `Get-Process | Where ProcessName -match ...` 过滤。

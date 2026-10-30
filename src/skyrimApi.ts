@@ -28,6 +28,21 @@ export type SkyrimStatus = {
 
 export type SkyrimShot = { name: string; ts: number; size: number };
 
+export type SkyrimLiveEvent = {
+  ts: number;
+  type: "player" | "npc";
+  speaker?: string;
+  text: string;
+  narration?: boolean;
+};
+
+/** 实时对话（4999 镜像代理截取的流量，对话进行中即有） */
+export async function skyrimLive(): Promise<{ success: boolean; events: SkyrimLiveEvent[] }> {
+  const res = await fetch(`/api/skyrim/live`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as { success: boolean; events: SkyrimLiveEvent[] };
+}
+
 export type SkyrimShotUrlOptions = { maxAgeMs?: number };
 
 /** 截图回看地址（chat-proxy 直接回 JPEG） */

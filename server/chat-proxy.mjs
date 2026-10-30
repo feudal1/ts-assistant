@@ -5599,6 +5599,7 @@ const server = createServer(async (req, res) => {
   if (await handleFeudalExact(req, res)) return;
   if (await handleEndfield(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
+  if (handleSkyrimLive(req, res)) return;
   if (await handleSkyrimAi(req, res)) return;
   if (await handleMusicRoom(req, res)) return;
   if (await handleSimpleRobot(req, res)) return;
@@ -8784,10 +8785,14 @@ server.listen(PORT, HOST, () => {
     `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector${lanHint}`,
   );
   startHinaStoryListener();
+  // 老滚5实时对话镜像代理（4999 → Mantella 4998）：没在跑就 detached 拉起，每分钟巡检自愈
+  void ensureSkyrimLiveProxy();
+  setInterval(() => void ensureSkyrimLiveProxy(), 60_000).unref();
 });
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleSupervisorAgent } from "./supervisorAgentControl.mjs";
 import { handleSkyrimAi } from "./skyrimAiControl.mjs";
+import { ensureSkyrimLiveProxy, handleSkyrimLive } from "./skyrimLiveProxy.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";

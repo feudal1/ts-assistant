@@ -3,6 +3,7 @@ import {
   skyrimCapture,
   skyrimConversations,
   skyrimDeleteShot,
+  skyrimLive,
   skyrimReadConversation,
   skyrimSetAuto,
   skyrimShots,
@@ -10,18 +11,20 @@ import {
   skyrimShotUrl,
   type SkyrimConversationList,
   type SkyrimConversationRead,
+  type SkyrimLiveEvent,
   type SkyrimMessage,
   type SkyrimShot,
   type SkyrimStatus,
 } from "./skyrimApi";
 
 /**
- * 老滚5随从页：两个功能——
- * 1) 游戏画面截图：ffmpeg 抓屏（独占全屏走 ddagrab 桌面复制），可手动截，也可
+ * 老滚5随从页：三个功能——
+ * 1) 实时对话：4999 镜像代理截取游戏↔Mantella 流量，聊天进行中实时显示双方台词；
+ * 2) 游戏画面截图：ffmpeg 抓屏（独占全屏走 ddagrab 桌面复制），可手动截，也可
  *    开自动截图（定时器在 chat-proxy 进程里，重启后回到关闭）。截图存在
  *    E:\my_data\skyrim_ai\screenshots\，保留最近 300 张。
- * 2) 与 AI 的对话记录：读 Mantella 的对话历史（每个角色一份 JSON），按角色浏览，
- *    玩家/NPC 分左右气泡，*旁白* 与多 NPC「名字:」前缀特殊渲染。只读不写。
+ * 3) 与 AI 的对话记录：读 Mantella 的对话历史（每个角色一份 JSON，对话结束才落盘），
+ *    按角色浏览，玩家/NPC 分左右气泡，*旁白* 与多 NPC「名字:」前缀特殊渲染。只读不写。
  */
 
 const STATUS_POLL_MS = 5000;
@@ -137,6 +140,8 @@ export default function SkyrimAiPage() {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [busy, setBusy] = useState<"" | "capture" | "auto">("");
   const [lightbox, setLightbox] = useState<SkyrimShot | null>(null);
+  const [liveMode, setLiveMode] = useState(false);
+  const [liveEvents, setLiveEvents] = useState<SkyrimLiveEvent[]>([]);
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
   const refreshStatus = useCallback(async () => {
@@ -176,11 +181,21 @@ export default function SkyrimAiPage() {
     }
   }, []);
 
+  const refreshLive = useCallback(async () => {
+    try {
+      const r = await skyrimLive();
+      setLiveEvents(r.events ?? []);
+    } catch {
+      // 探活失败不打扰（状态栏绿点会提示）
+    }
+  }, []);
+
   useEffect(() => {
     void refreshStatus();
     void refreshShots();
     void refreshConvList();
-  }, [refreshStatus, refreshShots, refreshConvList]);
+    void refreshLive();
+  }, [refreshStatus, refreshShots, refreshConvList, refreshLive]);
 
   useEffect(() => {
     if (!autoRefresh) return;
@@ -188,12 +203,13 @@ export default function SkyrimAiPage() {
       window.setInterval(() => void refreshStatus(), STATUS_POLL_MS),
       window.setInterval(() => void refreshShots(), SHOTS_POLL_MS),
       window.setInterval(() => void refreshConvList(), CONV_POLL_MS),
+      window.setInterval(() => void refreshLive(), 2000),
       window.setInterval(() => {
         if (selectedKey) void refreshConversation(selectedKey);
       }, CONV_POLL_MS),
     ];
     return () => ids.forEach((id) => window.clearInterval(id));
-  }, [autoRefresh, refreshStatus, refreshShots, refreshConvList, refreshConversation, selectedKey]);
+  }, [autoRefresh, refreshStatus, refreshShots, refreshConvList, refreshLive, refreshConversation, selectedKey]);
 
   // 第一次有角色列表时自动选最近的那个
   useEffect(() => {
@@ -210,10 +226,12 @@ export default function SkyrimAiPage() {
   // 新对话内容到达时滚到底部（用户往上翻超过一屏就不打扰）
   useEffect(() => {
     const el = chatScrollRef.current;
-    if (!el || !conversation) return;
+    if (!el) return;
+    const hasContent = liveMode ? liveEvents.length > 0 : !!conversation;
+    if (!hasContent) return;
     const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (fromBottom < 240) el.scrollTop = el.scrollHeight;
-  }, [conversation]);
+  }, [conversation, liveEvents, liveMode]);
 
   const capture = useCallback(async () => {
     setBusy("capture");
@@ -410,82 +428,172 @@ export default function SkyrimAiPage() {
       ) : null}
 
       <div style={{ display: "flex", gap: 8, flex: 1, minHeight: 0, alignItems: "stretch" }}>
-        {/* —— 左：对话记录 —— */}
+        {/* —— 左：对话记录 / 实时对话 —— */}
         <section className="detail-panel" style={{ flex: 3, minWidth: 0, minHeight: 0 }}>
-          <div className="asm-toolbar" style={{ flexShrink: 0 }}>
-            <span className="toolbar-muted">
-              {convList
-                ? convList.exists
-                  ? `对话记录 · 角色 ${characters.length} 个（点角色切换）`
-                  : "还没有对话记录"
-                : "…"}
+          <div className="asm-toolbar" style={{ flexShrink: 0, display: "flex", gap: 10, alignItems: "center" }}>
+            <span style={{ display: "inline-flex", gap: 0, border: "1px solid #d5d8de", borderRadius: 6, overflow: "hidden" }}>
+              <button
+                type="button"
+                title="Mantella 历史记录（对话结束后落盘）"
+                onClick={() => setLiveMode(false)}
+                style={{
+                  padding: "2px 12px",
+                  fontSize: 12,
+                  border: "none",
+                  cursor: "pointer",
+                  background: !liveMode ? "#3b6fe0" : "transparent",
+                  color: !liveMode ? "#fff" : "inherit",
+                }}
+              >
+                历史记录
+              </button>
+              <button
+                type="button"
+                title="镜像代理截取的实时流量（对话进行中即可见）"
+                onClick={() => setLiveMode(true)}
+                style={{
+                  padding: "2px 12px",
+                  fontSize: 12,
+                  border: "none",
+                  cursor: "pointer",
+                  background: liveMode ? "#3b6fe0" : "transparent",
+                  color: liveMode ? "#fff" : "inherit",
+                }}
+              >
+                实时
+              </button>
             </span>
+            {!liveMode ? (
+              <span className="toolbar-muted">
+                {convList
+                  ? convList.exists
+                    ? `历史记录 · 角色 ${characters.length} 个（点角色切换）`
+                    : "还没有对话记录"
+                  : "…"}
+              </span>
+            ) : (
+              <span className="toolbar-muted">
+                实时对话 · 游戏里施法开聊、按 H 打字，这里 2 秒内跟上（来源：4999 镜像代理）
+              </span>
+            )}
           </div>
           <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-            <div style={{ width: 210, flexShrink: 0, borderRight: "1px solid #e5e6eb", overflowY: "auto" }}>
-              {!convList?.exists ? (
-                <div className="toolbar-muted" style={{ padding: 12, fontSize: 12, lineHeight: 1.7 }}>
-                  游戏里对 NPC 施放 Mantella 法术开始对话后，记录会出现在
-                  <div style={{ wordBreak: "break-all", marginTop: 4 }}>{convList?.root || "…"}</div>
-                </div>
-              ) : characters.length === 0 ? (
-                <div className="toolbar-muted" style={{ padding: 12, fontSize: 12 }}>
-                  对话目录已存在，但还没有角色记录（先在游戏里聊一次）。
-                </div>
-              ) : (
-                characters.map((c) => (
-                  <div
-                    key={c.key}
-                    onClick={() => setSelectedKey(c.key)}
-                    title={`${c.worldId} / ${c.name}\n${c.msgCount} 条消息 · 最近 ${fmtTime(c.lastTs)}`}
-                    style={{
-                      padding: "8px 10px",
-                      cursor: "pointer",
-                      background: c.key === selectedKey ? "#eef4ff" : "transparent",
-                      borderLeft: c.key === selectedKey ? "3px solid #3b6fe0" : "3px solid transparent",
-                    }}
-                  >
-                    <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {c.name}
-                    </div>
-                    <div className="toolbar-muted" style={{ fontSize: 11, marginTop: 2 }}>
-                      {c.msgCount} 条 · {fmtTime(c.lastTs).slice(0, 11)}
-                    </div>
+            {liveMode ? (
+              <div ref={chatScrollRef} style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 12 }}>
+                {liveEvents.length === 0 ? (
+                  <div className="toolbar-muted" style={{ padding: 24, textAlign: "center", fontSize: 13 }}>
+                    还没有实时事件：游戏里对 NPC 施法开聊、按 H 打字后，这里会实时跟上。
+                    若「网页输入」红点（服务卡死），重启 Mantella 黑窗。
                   </div>
-                ))
-              )}
-            </div>
-            <div ref={chatScrollRef} style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 12 }}>
-              {convError ? (
-                <div className="toolbar-muted" style={{ fontSize: 12, color: "#b00" }}>
-                  {convError}
-                </div>
-              ) : !conversation ? (
-                <div className="toolbar-muted" style={{ padding: 24, textAlign: "center", fontSize: 13 }}>
-                  {characters.length === 0 ? "（左边选一个角色看对话）" : "正在读取对话…"}
-                </div>
-              ) : (
-                <>
-                  <div className="toolbar-muted" style={{ fontSize: 12, marginBottom: 10 }}>
-                    {conversation.name} · 存档「{conversation.worldId}」· {conversation.segments.length} 段对话 /{" "}
-                    {conversation.total} 条消息 · 最近 {fmtTime(conversation.lastTs)}
-                  </div>
-                  {conversation.segments.map((seg, si) => (
-                    <div key={si} style={{ marginBottom: 16 }}>
+                ) : (
+                  liveEvents.map((ev, i) => (
+                    <div
+                      key={i}
+                      style={{
+                        display: "flex",
+                        justifyContent: ev.type === "player" ? "flex-end" : "flex-start",
+                        marginBottom: 8,
+                      }}
+                    >
                       <div
-                        className="toolbar-muted"
-                        style={{ fontSize: 11, textAlign: "center", margin: "6px 0 10px", letterSpacing: 1 }}
+                        style={{
+                          maxWidth: "82%",
+                          padding: "7px 11px",
+                          borderRadius: 10,
+                          fontSize: 13,
+                          lineHeight: 1.65,
+                          whiteSpace: "pre-wrap",
+                          wordBreak: "break-word",
+                          background: ev.type === "player" ? "#d9ecff" : "#f1f3f5",
+                          border: `1px solid ${ev.type === "player" ? "#b9d7f7" : "#e0e3e7"}`,
+                        }}
                       >
-                        —— 第 {si + 1} 段 ——
+                        <div className="toolbar-muted" style={{ fontSize: 11, marginBottom: 2 }}>
+                          {ev.type === "player" ? "玩家" : ev.speaker || "NPC"} · {fmtHM(ev.ts)}
+                        </div>
+                        {ev.narration ? (
+                          <i style={{ color: "#9a8c5a" }}>*{ev.text}*</i>
+                        ) : (
+                          ev.text.split("\n").map((line, j, arr) => (
+                            <span key={j}>
+                              {line}
+                              {j < arr.length - 1 ? <br /> : null}
+                            </span>
+                          ))
+                        )}
                       </div>
-                      {seg.map((m, mi) => (
-                        <ChatBubble key={mi} message={m} />
-                      ))}
                     </div>
-                  ))}
-                </>
-              )}
-            </div>
+                  ))
+                )}
+              </div>
+            ) : (
+            <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+              <div style={{ width: 210, flexShrink: 0, borderRight: "1px solid #e5e6eb", overflowY: "auto" }}>
+                {!convList?.exists ? (
+                  <div className="toolbar-muted" style={{ padding: 12, fontSize: 12, lineHeight: 1.7 }}>
+                    游戏里对 NPC 施放 Mantella 法术开始对话后，记录会出现在
+                    <div style={{ wordBreak: "break-all", marginTop: 4 }}>{convList?.root || "…"}</div>
+                  </div>
+                ) : characters.length === 0 ? (
+                  <div className="toolbar-muted" style={{ padding: 12, fontSize: 12 }}>
+                    对话目录已存在，但还没有角色记录（先在游戏里聊一次）。
+                  </div>
+                ) : (
+                  characters.map((c) => (
+                    <div
+                      key={c.key}
+                      onClick={() => setSelectedKey(c.key)}
+                      title={`${c.worldId} / ${c.name}\n${c.msgCount} 条消息 · 最近 ${fmtTime(c.lastTs)}`}
+                      style={{
+                        padding: "8px 10px",
+                        cursor: "pointer",
+                        background: c.key === selectedKey ? "#eef4ff" : "transparent",
+                        borderLeft: c.key === selectedKey ? "3px solid #3b6fe0" : "3px solid transparent",
+                      }}
+                    >
+                      <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {c.name}
+                      </div>
+                      <div className="toolbar-muted" style={{ fontSize: 11, marginTop: 2 }}>
+                        {c.msgCount} 条 · {fmtTime(c.lastTs).slice(0, 11)}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div ref={chatScrollRef} style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 12 }}>
+                {convError ? (
+                  <div className="toolbar-muted" style={{ fontSize: 12, color: "#b00" }}>
+                    {convError}
+                  </div>
+                ) : !conversation ? (
+                  <div className="toolbar-muted" style={{ padding: 24, textAlign: "center", fontSize: 13 }}>
+                    {characters.length === 0 ? "（左边选一个角色看对话）" : "正在读取对话…"}
+                  </div>
+                ) : (
+                  <>
+                    <div className="toolbar-muted" style={{ fontSize: 12, marginBottom: 10 }}>
+                      {conversation.name} · 存档「{conversation.worldId}」· {conversation.segments.length} 段对话 /{" "}
+                      {conversation.total} 条消息 · 最近 {fmtTime(conversation.lastTs)}
+                    </div>
+                    {conversation.segments.map((seg, si) => (
+                      <div key={si} style={{ marginBottom: 16 }}>
+                        <div
+                          className="toolbar-muted"
+                          style={{ fontSize: 11, textAlign: "center", margin: "6px 0 10px", letterSpacing: 1 }}
+                        >
+                          —— 第 {si + 1} 段 ——
+                        </div>
+                        {seg.map((m, mi) => (
+                          <ChatBubble key={mi} message={m} />
+                        ))}
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+              </div>
+            )}
           </div>
         </section>
 
