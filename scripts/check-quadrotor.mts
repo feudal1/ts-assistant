@@ -86,12 +86,14 @@ const ids=new Set();
 for (const b of snap.purchased) {
   assert.ok(!ids.has(b.id)); ids.add(b.id);
   for (const [key,max] of Object.entries(limits)) assert.ok(typeof b[key]==="string"&&b[key].length>0&&b[key].length<=max,`清单字段超长或空白 ${b.id}.${key}`);
-  assert.ok(Number(b.qty)>0);
+  assert.ok(Number(b.qty)>=0);
 }
 for (const name of ["AET-H743-BASIC飞控","Benewake TFmini-S前向激光测距模块","M10 GNSS+指南针模块","MAVLink数传电台（一机载一地面USB端）"]) {
   assert.ok(snap.purchased.some((b:any)=>b.name===name),`外购清单缺少${name}`);
 }
 assert.equal(snap.purchased.length,12,"采购正本项目数变化，需复核整合清单");
+assert.equal(snap.purchased.find((b:any)=>b.id==="quad-buy-fc")?.qty,"0","已下单飞控不可计入待购数量");
+assert.match(snap.purchased.find((b:any)=>b.id==="quad-buy-fc")?.note,/已下单/);
 assert.ok(!snap.purchased.some((b:any)=>/PCBA|接口板/i.test(`${b.name} ${b.spec}`)),"当前方案不应依赖PCBA");
 console.log(`采购正本 ${snap.purchased.length} 项，AET飞控/电调/雷达/GNSS/MAVLink数传均已列入且无需PCBA`);
 for (const s of solids.values()) s.delete();

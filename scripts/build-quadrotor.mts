@@ -134,7 +134,7 @@ instances.push({id:"TFmini-S雷达-1",key:"TFmini-S雷达",pivot:[48,16,0]});
 
 // Excel 和工程外购清单共用正本；数量含备件，备注注明已建模件，避免重复购买。
 export const purchased = [
-  ["fc","AET-H743-BASIC飞控","STM32H743；ArduPilot Copter固件；多UART；板载蓝牙；外形/安装孔以实物为准","1","套","AET-H743-BASIC flight controller","店内唯一在售型号。无需接口转接PCBA；优先用配套预制线束插接。CAD暂按42×42×12mm外形包络占位，不代表实测尺寸或孔距；收到实物后复核托架。"],
+  ["fc","AET-H743-BASIC飞控","STM32H743；ArduPilot Copter固件；多UART；板载蓝牙；外形/安装孔以实物为准","0","套","AET-H743-BASIC flight controller","已下单，不需重复采购。无需接口转接PCBA；优先用配套预制线束插接。CAD暂按42×42×12mm外形包络占位，不代表实测尺寸或孔距；收到实物后复核托架。"],
   ["esc","20×20四合一电调","3–6S；每路持续≥35A；DShot；20×20软安装；带电压/电流遥测","1","块","20x20 35A 4-in-1 ESC 3-6S DShot telemetry","与1404/3800KV/4S实测电流匹配；独立于飞控，按所选H743固件支持的DShot协议配置。CAD暂按30×30×4mm包络。"],
   ["rx","ELRS 2.4GHz Nano接收机","ExpressLRS 2.4GHz；CRSF串口；5V供电","1","块","ELRS 2.4GHz nano receiver CRSF","飞控改为独立接收机；需与现有遥控器ELRS主版本匹配，占用一个UART。"],
   ["radar","Benewake TFmini-S前向激光测距模块","约5g；42×15×16mm；UART；窄视场单束测距","1","个","Benewake TFmini-S UART lidar","用厂家配套/确认过针序的预制线束直连飞控UART；5V/GND、TX/RX交叉。无需自制PCBA。单束前向测距，不是全向扫描雷达。"],
@@ -149,8 +149,8 @@ export const purchased = [
 ].map(([id,name,spec,qty,unit,vendor,note]) => ({id:`quad-buy-${id}`,name,spec,qty,unit,vendor,note}));
 
 const notes = [
-  "整合方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。飞控改为店内唯一在售的AET-H743-BASIC，ArduPilot Copter架构，配独立四合一电调、ELRS接收机、TFmini-S前向测距及MAVLink地面数传。",
-  "当前唯一采购正本为《四旋翼物料清单-集成版.xlsx》，已合并旧集成方案与Gamma版清单并统一为ArduPilot架构。外购配件按套装去重；已有兼容遥控器或充电器时可按表备注减购。",
+  "整合方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。飞控为已下单的AET-H743-BASIC，采用ArduPilot Copter架构，配独立四合一电调、ELRS接收机、TFmini-S前向测距及MAVLink地面数传。",
+  "整机外购清单已统一为ArduPilot架构；AET-H743-BASIC已下单，待购数量为0。外购配件按套装去重；已有兼容遥控器或充电器时可按表备注减购。",
   "AET官方文档列出AET-H743-BASIC的ArduPilot固件与插头接线方式；ELRS建议UART2，板载蓝牙使用UART7。模型按UART2=ELRS、UART3=GNSS、UART4/Serial6=TFmini-S、UART8/Serial8=MAVLink数传预留，最终以所购版本接线图核对。",
   "TFmini-S为单束窄视场激光测距，不是毫米波雷达或360度扫描器。ArduPilot可用支持的测距仪执行简单物体避让，但本配置只覆盖机头前方；要实现侧向/后向绕行需增加方向覆盖传感器，当前模型不承诺全向避障。",
   "自动避障验收：先拆桨确认H743固件、TFmini UART、GNSS/罗盘、ELRS、ESC电机序号和失控保护；启用ArduPilot Simple Object Avoidance后在开阔、低速、有人接管条件下验证Loiter/AltHold避让响应，再逐步扩展。",
