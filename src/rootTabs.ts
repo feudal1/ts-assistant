@@ -10,6 +10,7 @@ export type RootTab =
   | "simpleRobot"
   | "radarTeach"
   | "endfield"
+  | "skyrimAi"
   | "assemblyBom"
   | "partDrawing"
   | "customBlankingBom"
@@ -78,6 +79,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "simpleRobot",
   "radarTeach",
   "endfield",
+  "skyrimAi",
   "assemblyBom",
   "partDrawing",
   "customBlankingBom",
@@ -147,6 +149,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   simpleRobot: "简易机器人",
   radarTeach: "雷达避让",
   endfield: "我的空间",
+  skyrimAi: "老滚5随从",
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",
   customBlankingBom: "自选下料（导出BOM）",
@@ -288,7 +291,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
       { label: "学习", tabs: ["musicRoom", "aiMonitor"] },
       {
         label: "工作流",
-        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "endfield"],
+        tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "endfield", "skyrimAi"],
       },
       {
         label: "零件",

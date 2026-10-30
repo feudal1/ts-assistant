@@ -56,6 +56,7 @@ const Feudal3dPage = lazy(() => import("./Feudal3dPage"));
 const SimpleRobotPage = lazy(() => import("./SimpleRobotPage"));
 const RadarTeachPage = lazy(() => import("./RadarTeachPage"));
 const EndfieldPage = lazy(() => import("./EndfieldPage"));
+const SkyrimAiPage = lazy(() => import("./SkyrimAiPage"));
 const AssemblyBomPage = lazy(() => import("./AssemblyBomPage"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const ModelSettingsPage = lazy(() => import("./ModelSettingsPage"));
@@ -516,6 +517,8 @@ export default function App() {
       <RadarTeachPage />
     ) : tab === "endfield" ? (
       <EndfieldPage />
+    ) : tab === "skyrimAi" ? (
+      <SkyrimAiPage />
     ) : tab === "assemblyBom" ? (
       <AssemblyBomPage />
     ) : tab === "partDrawing" ? (

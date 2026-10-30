@@ -5599,6 +5599,7 @@ const server = createServer(async (req, res) => {
   if (await handleFeudalExact(req, res)) return;
   if (await handleEndfield(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
+  if (await handleSkyrimAi(req, res)) return;
   if (await handleMusicRoom(req, res)) return;
   if (await handleSimpleRobot(req, res)) return;
   if (await handleRadarTeach(req, res)) return;
@@ -8786,6 +8787,7 @@ server.listen(PORT, HOST, () => {
 });
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleSupervisorAgent } from "./supervisorAgentControl.mjs";
+import { handleSkyrimAi } from "./skyrimAiControl.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";

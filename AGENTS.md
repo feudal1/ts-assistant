@@ -93,6 +93,14 @@
 - AI 看图说话：action=aiSay 拍照 → `server/glmVision.mjs` 调智谱 GLM（`glm-5.3-flash`，Key 与 chat-proxy 同源 `.local/zcode-config.json`，`ZCODE_API_BASE/ZCODE_MODEL` 环境变量可换）看图说话 → 限字写上屏幕。屏幕限字：默认提示词要求 ≤18 字，渲染按像素换行两行放不下自动降 12 号字，再放不下截断、绝不超出显示范围（`renderOled` 返回 screenText/fontSize/fit，页面回显实际写屏文案）。串口识别只认带真实 VID:PID 的 USB 串口芯片（303a/1a86/10c4/0403…），蓝牙串口和主板 COM1（0000:0000）不算机器人。
 - 2026-10-29 全链路已实测：舵机 90↔45°、屏显、拍照（SVGA 37KB/预览 3KB）、aiSay「近距离拍到深色纹理布料和白色物体。」16 字两行写屏成功。
 
+## 老滚5随从（skyrimAi）
+
+- 页面「老滚5随从」= `src/SkyrimAiPage.tsx`，接口 `server/skyrimAiControl.mjs`（chat-proxy 挂 `/api/skyrim/*`）。游戏本体/Mod 侧见 skyrim-ai 仓库（Mantella + 津风语音桥 8792）。
+- **游戏截图**：ffmpeg 抓屏，自动链路 = gdigrab 抓「Skyrim Special Edition」窗口 → 黑帧（<30KB，独占全屏抓不到）自动改 **ddagrab 桌面复制**（DXGI，全屏也能出图，2026-10-30 实测）→ gdigrab desktop 兜底。存 `E:\my_data\skyrim_ai\screenshots\shot-*.jpg`，保留 300 张；「自动截图」定时器在 chat-proxy 进程内，重启后自动关闭，间隔存 `E:\my_data\skyrim_ai\settings.json`。
+- **对话记录**：只读 Mantella 的历史 JSON `{Documents}\My Games\Mantella\data\Skyrim\conversations\{存档名}\{角色名}\{角色名}.json`（数组套数组 = 多段对话，每段 OpenAI 格式 `{role, content}`；`*星号*`=旁白，行首「名字:」=多 NPC）。根目录解析顺序：设置覆盖 → env `SKYRIM_CONVERSATIONS_DIR` → Documents → `%LOCALAPPDATA%\ModOrganizer\*\mods\Mantella\...\MantellaSoftware\data\Skyrim\conversations`。首次对话前目录不存在，页面有提示。
+- **ffmpeg**：本机 PATH 里没有，`server/ffmpegPath.mjs` 统一解析（env `FFMPEG_PATH` → `E:\my_data\bin\ffmpeg.exe` [2026-10-30 从 npmmirror 下的静态版 6.1.1，github 直连不通] → ffmpeg-static 包 → PATH）；监督代理截图也改走这个解析。PowerShell 探窗口标题别写 `Get-Process A,B,C`：进程不存在时退出码变 1，Node execFile 会当失败，要用 `Get-Process | Where ProcessName -match ...` 过滤。
+- 2026-10-30 实测：全屏游戏 ddagrab 出图（400~550KB/张）、页内按钮截图/自动截图开关/对话列表与气泡渲染全通过（Playwright 在 IAB 里对按钮 click 会超时，evaluate el.click() 能点，不是页面 bug）。
+
 ## 改完验收 → 自动 git push
 
 - AI 可以自行验收（读 diff、跑能跑的检查）。功能做完且自验通过，或用户说 OK / 可用 / 验收通过 → **立刻主动 git push**，不要攒着。

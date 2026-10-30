@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { readDailySchedule } from "./dailyScheduleStore.mjs";
+import { resolveFfmpegPath } from "./ffmpegPath.mjs";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -356,11 +357,12 @@ function loadModelCandidates() {
 }
 
 /** ffmpeg gdigrab 全屏（整块虚拟屏，含多显示器）截图 → 缩放 → 存 JPEG；返回文件路径。
- * 不用 PowerShell：CopyFromScreen 脚本会被 Defender AMSI 拦（ScriptContainedMaliciousContent）。 */
+ * 不用 PowerShell：CopyFromScreen 脚本会被 Defender AMSI 拦（ScriptContainedMaliciousContent）。
+ * ffmpeg 路径走 ffmpegPath.mjs 解析（本机 PATH 里没有，2026-10-30 落了静态版到 E:\my_data\bin）。 */
 async function captureScreenshot(outPath) {
   try {
     await execFileAsync(
-      "ffmpeg",
+      resolveFfmpegPath(),
       [
         "-hide_banner",
         "-loglevel",
