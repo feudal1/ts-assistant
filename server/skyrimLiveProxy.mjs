@@ -54,8 +54,13 @@ function emit(event) {
   console.log(`[skyrim-live] ${event.type}${event.speaker ? `(${event.speaker})` : ""}: ${event.text}`);
 }
 
-function sniffPair(reqBuf, resBuf) {
+function sniffPair(reqBuf, resBuf, url = "/mantella") {
   const reqJ = safeJson(reqBuf);
+  if (url === "/mantella_inject") {
+    const text = String(reqJ?.text || "").trim();
+    if (text) emit({ type: "player", text });
+    return;
+  }
   if (reqJ?.mantella_request_type === "mantella_player_input") {
     const text = String(reqJ.mantella_player_input || "").trim();
     if (text) emit({ type: "player", text });
@@ -96,7 +101,7 @@ function forward(req, res, reqBody) {
       upRes.on("end", () => {
         const buf = Buffer.concat(chunks);
         try {
-          sniffPair(reqBody, buf);
+          sniffPair(reqBody, buf, url);
         } catch (e) {
           console.log(`[skyrim-live] 解析失败: ${e?.message || e}`);
         }
@@ -128,7 +133,7 @@ function forward(req, res, reqBody) {
 function main() {
   const server = http.createServer((req, res) => {
     const url = (req.url || "").split("?")[0];
-    const sniff = req.method === "POST" && url === "/mantella";
+    const sniff = req.method === "POST" && (url === "/mantella" || url === "/mantella_inject");
     if (!sniff) {
       forward(req, res, null);
       return;

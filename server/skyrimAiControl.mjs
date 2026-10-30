@@ -514,8 +514,8 @@ export async function handleSkyrimAi(req, res) {
       return true;
     }
 
-    // 把玩家输入框的文字送进游戏内 Mantella 对话：转发给输入桥（input_bridge.py 8798），
-    // 桥负责聚焦天际 → H 菜单 → 粘贴 → 回车（ctypes SendInput，无需 PowerShell 编译）
+    // 把玩家输入框的文字直接发给 AI（Mantella 魔改版注入接口，4998）：
+    // 文字会被当作玩家发言进入对话，游戏内 NPC 直接回应，无需 H 键/粘贴
     if (req.method === "POST" && pathname === "/api/skyrim/send") {
       const body = await readJsonBody(req);
       const text = String(body?.text || "").trim();
@@ -528,19 +528,23 @@ export async function handleSkyrimAi(req, res) {
         return true;
       }
       try {
-        const r = await fetch("http://127.0.0.1:8798/send", {
+        const r = await fetch("http://127.0.0.1:4998/mantella_inject", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text }),
-          signal: AbortSignal.timeout(15_000),
+          signal: AbortSignal.timeout(10_000),
         });
         const data = await r.json();
-        if (data?.success) logEvent("info", `已发送到游戏对话：${text.slice(0, 50)}`);
-        json(res, 200, { success: !!data?.success, message: data?.message || (data?.success ? "已发送" : "发送失败") });
+        const ok = String(data?.mantella_reply_type || "").includes("inject_completed");
+        if (ok) logEvent("info", `已注入游戏对话：${text.slice(0, 50)}`);
+        json(res, 200, {
+          success: ok,
+          message: ok ? "已发送" : data?.mantella_error || "Mantella 拒绝了注入（对话没在进行？）",
+        });
       } catch (e) {
         json(res, 200, {
           success: false,
-          message: `输入桥没响应（8798）：${e?.message || e}——重启工作助手或 pythonw input_bridge.py`,
+          message: `Mantella(4998) 没响应：${e?.message || e}——重启 Mantella`,
         });
       }
       return true;
