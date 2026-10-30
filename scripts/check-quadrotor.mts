@@ -1,0 +1,89 @@
+// 核对已生成的几何，而非仅核对脚本参数：闭合/连通、全零件干涉、完整旋转桨盘、BOM一致性。
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import Module from "manifold-3d";
+const file=resolve(process.argv[2]||resolve(dirname(fileURLToPath(import.meta.url)),"../models/四旋翼/四旋翼.f3d.json"));
+const snap=JSON.parse(readFileSync(file,"utf8")),kernel=await (Module as any)(); kernel.setup();
+const solids=new Map<string,any>();
+let checks=0;
+for (const c of snap.components) {
+  const t=c.transformSI;
+  assert.equal(t.length,13); assert.ok(t.every(Number.isFinite));
+  const part=snap.parts[`${c.path}|${c.configuration}`]; assert.ok(part);
+  let acc:any;
+  for (const b of part.nativeBodies) {
+    const ev=b.evaluated; assert.ok(ev?.volumeMm3>0);
+    const pos=new Float32Array(ev.positions.length);
+    for (let i=0;i<pos.length;i+=3) {
+      const [x,y,z]=ev.positions.slice(i,i+3);
+      pos[i]=t[0]*x+t[3]*y+t[6]*z+t[9]*1000;
+      pos[i+1]=t[1]*x+t[4]*y+t[7]*z+t[10]*1000;
+      pos[i+2]=t[2]*x+t[5]*y+t[8]*z+t[11]*1000;
+    }
+    const mesh=new kernel.Mesh({numProp:3,vertProperties:pos,triVerts:new Uint32Array(ev.indices)}); mesh.merge();
+    const man=new kernel.Manifold(mesh); assert.equal(man.status(),"NoError");
+    if (!acc) acc=man;
+    else {const next=acc.add(man);acc.delete();man.delete();acc=next;}
+  }
+  assert.ok(acc.volume()>0); solids.set(c.id,acc);
+}
+const frame=solids.get("机架-1"),pieces=frame.decompose();
+console.log(`机架连通块 ${pieces.length}，体积 ${frame.volume().toFixed(1)} mm³`);
+assert.equal(pieces.length,1,"机架存在悬空/未连接实体"); pieces.forEach((p:any)=>p.delete());
+const box=frame.boundingBox(); console.log(`机架范围 ${JSON.stringify(box)}`);
+for (const [i,[a,sa]] of [...solids].entries()) for (const [b,sb] of [...solids].slice(i+1)) {
+  const inter=sa.intersect(sb),v=inter.volume(); inter.delete(); checks++;
+  assert.ok(v<0.02,`${a} × ${b} 干涉 ${v.toFixed(3)} mm³`);
+}
+console.log(`全部 ${checks} 对组件无体积干涉`);
+const props=snap.components.filter((c:any)=>c.id.startsWith("螺旋桨-"));
+assert.equal(props.length,4);
+const radius=38.1;
+for (const [i,c] of props.entries()) {
+  const cx=c.transformSI[9]*1000,cy=c.transformSI[10]*1000;
+  const sweep=kernel.Manifold.cylinder(7, radius,radius,192).translate([cx,cy,16.5]);
+  for (const other of snap.components) {
+    if (other.id===c.id||other.id===`电机-${i+1}`) continue;
+    const inter=sweep.intersect(solids.get(other.id)),v=inter.volume(); inter.delete();
+    assert.ok(v<0.02,`${c.id}完整旋转桨盘 × ${other.id} 干涉 ${v.toFixed(3)} mm³`);
+  }
+  sweep.delete();
+  for (const d of props.slice(i+1)) {
+    const distance=Math.hypot(cx-d.transformSI[9]*1000,cy-d.transformSI[10]*1000);
+    assert.ok(distance>2*radius);
+    console.log(`${c.id} ↔ ${d.id} 桨盘净距 ${(distance-2*radius).toFixed(3)}mm`);
+  }
+}
+// 实体切孔探针：每个电机座的四个M2通孔和轴尾孔必须贯穿，而不是标注代替几何。
+function probeHole(x:number,y:number,r:number,solid=frame,z=-0.1,h=5.2) {
+  const tool=kernel.Manifold.cylinder(h,r,r,48).translate([x,y,z]);
+  const overlap=tool.intersect(solid); assert.ok(overlap.volume()<0.01,`孔未贯穿 ${x},${y}`); overlap.delete(); tool.delete();
+}
+for (const m of snap.components.filter((c:any)=>c.id.startsWith("电机-"))) {
+  const x=m.transformSI[9]*1000,y=m.transformSI[10]*1000;
+  probeHole(x,y,2.4);
+  for (const dx of [-4.5,4.5]) for (const dy of [-4.5,4.5]) probeHole(x+dx,y+dy,1.05);
+  assert.equal(m.transformSI[11]*1000,box.max[2]);
+}
+for (const x of [-10,10]) for (const z of [-10,10]) probeHole(x,z,1.05);
+console.log("电机孔/轴尾孔/飞塔孔几何与安装接触面通过");
+assert.equal(snap.components.filter((c:any)=>c.fixed).length,1);
+assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CW")).length,2);
+assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CCW")).length,2);
+const limits={id:48,name:80,spec:120,qty:24,unit:16,vendor:80,note:240};
+const ids=new Set();
+for (const b of snap.purchased) {
+  assert.ok(!ids.has(b.id)); ids.add(b.id);
+  for (const [key,max] of Object.entries(limits)) assert.ok(typeof b[key]==="string"&&b[key].length>0&&b[key].length<=max,`清单字段超长或空白 ${b.id}.${key}`);
+  assert.ok(Number(b.qty)>0);
+}
+const require=createRequire(import.meta.url),ExcelJS=require("exceljs"),wb=new ExcelJS.Workbook();
+await wb.xlsx.readFile(resolve(dirname(file),"四旋翼物料清单.xlsx"));
+const buy=wb.getWorksheet("要买"); assert.equal(buy.rowCount,snap.purchased.length+1);
+snap.purchased.forEach((b:any,i:number)=>assert.deepEqual(buy.getRow(i+2).values.slice(1),[i+1,b.name,b.spec,b.qty,b.unit,b.vendor,b.note]));
+console.log(`外购清单 ${snap.purchased.length} 项，字段可完整保存，与Excel逐行一致`);
+for (const s of solids.values()) s.delete();
+console.log("通过。此检查仅验证安装几何与数据，不代表推力/强度/飞行验收。");
