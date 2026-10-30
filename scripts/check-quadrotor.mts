@@ -68,16 +68,13 @@ for (const m of snap.components.filter((c:any)=>c.id.startsWith("电机-"))) {
   for (const dx of [-4.5,4.5]) for (const dy of [-4.5,4.5]) probeHole(x+dx,y+dy,1.05);
   assert.equal(m.transformSI[11]*1000,box.max[2]);
 }
-assert.ok(snap.components.some((c:any)=>c.id==="TFmini-S雷达-1"));
 assert.ok(snap.components.some((c:any)=>c.id==="AET-H743-BASIC飞控-1"));
 assert.ok(snap.components.some((c:any)=>c.id==="AET飞控托架-1"));
 assert.ok(snap.components.some((c:any)=>c.id==="MAVLink机载数传-1"));
 assert.ok(snap.components.some((c:any)=>c.id==="四合一电调-1"));
-assert.ok(snap.components.some((c:any)=>c.id==="M10 GNSS指南针-1"));
-const radar=snap.components.find((c:any)=>c.id==="TFmini-S雷达-1");
-assert.ok(Math.abs(radar.transformSI[9]-0.048)<1e-6&&Math.abs(radar.transformSI[11]-0.016)<1e-6,
-  "TFmini-S should sit on the +X nose at the modeled forward mount height");
-console.log("电机孔/轴尾孔与AET飞控包络、无孔位托架、雷达/数传包络通过");
+assert.ok(snap.components.some((c:any)=>c.id==="AET+70 GPS模块-1"));
+assert.ok(!snap.components.some((c:any)=>/TFmini|M10/.test(c.id)),"首飞装配暂不应包含雷达或独立M10 GPS");
+console.log("电机孔/轴尾孔与AET飞控包络、无孔位托架、GPS/数传包络通过");
 assert.equal(snap.components.filter((c:any)=>c.fixed).length,1);
 assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CW")).length,2);
 assert.equal(props.filter((c:any)=>c.path.endsWith(":螺旋桨CCW")).length,2);
@@ -88,14 +85,16 @@ for (const b of snap.purchased) {
   for (const [key,max] of Object.entries(limits)) assert.ok(typeof b[key]==="string"&&b[key].length>0&&b[key].length<=max,`清单字段超长或空白 ${b.id}.${key}`);
   assert.ok(Number(b.qty)>=0);
 }
-for (const name of ["AET-H743-BASIC飞控","Benewake TFmini-S前向激光测距模块","M10 GNSS+指南针模块","MAVLink数传电台（一机载一地面USB端）"]) {
+for (const name of ["AET-H743-BASIC飞控","Benewake TFmini-S前向激光测距模块（后续选配）","AET配套GPS模块（+70元选配）","MAVLink数传电台（一机载一地面USB端）"]) {
   assert.ok(snap.purchased.some((b:any)=>b.name===name),`外购清单缺少${name}`);
 }
 assert.equal(snap.purchased.length,10,"采购正本项目数变化，需复核整合清单");
 assert.equal(snap.purchased.find((b:any)=>b.id==="quad-buy-fc")?.qty,"0","已下单飞控不可计入待购数量");
 assert.match(snap.purchased.find((b:any)=>b.id==="quad-buy-fc")?.note,/已下单/);
+assert.equal(snap.purchased.find((b:any)=>b.id==="quad-buy-gnss")?.qty,"1","AET GPS选配应列入待购数量");
+assert.equal(snap.purchased.find((b:any)=>b.id==="quad-buy-radar")?.qty,"0","首飞暂不采购雷达");
 assert.ok(!snap.purchased.some((b:any)=>/ELRS|遥控器/.test(b.name)),"地面电脑控制方案不采购手持遥控器/接收机");
 assert.ok(!snap.purchased.some((b:any)=>/PCBA|接口板/i.test(`${b.name} ${b.spec}`)),"当前方案不应依赖PCBA");
-console.log(`采购正本 ${snap.purchased.length} 项，AET飞控/电调/雷达/GNSS/MAVLink数传已列入，无手持遥控器与PCBA`);
+console.log(`采购正本 ${snap.purchased.length} 项，AET飞控/电调/GPS/MAVLink数传已列入；雷达暂缓，无手持遥控器与PCBA`);
 for (const s of solids.values()) s.delete();
 console.log("通过。此检查仅验证安装几何与数据，不代表推力/强度/飞行验收。");

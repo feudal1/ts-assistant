@@ -114,7 +114,7 @@ const catalog: Record<string,NativeBody[]>={
   "四合一电调":[board("20×20四合一电调包络",30,20,4)],
   "MAVLink机载数传":[extrusion("机载MAVLink数传模块包络（尺寸示意）",BLUE,[0,0,0],8,[rect(0,0,30,20)])],
   "TFmini-S雷达":[extrusion("Benewake TFmini-S前向测距包络",BLUE,[0,-8,0],16,[rect(0,0,42,15)])],
-  "M10 GNSS指南针":[extrusion("M10 GNSS指南针安装包络",BLUE,[0,-3,0],6,[rect(0,0,25,25)])],
+  "AET+70 GPS模块":[extrusion("AET配套GPS模块外形占位（尺寸待核对）",BLUE,[0,-3,0],6,[rect(0,0,25,25)])],
   "20mm软安装柱":spacers("20mm ESC软安装柱",3,20),
 };
 type Instance={id:string;key:string;pivot:number[];fixed?:boolean};
@@ -126,19 +126,18 @@ for (const a of arms) {
 }
 for (const [key,y] of [["电池",-23],["电池防滑垫",-2],["电池绑带",0],
   ["四合一电调",9],["20mm软安装柱",5],["AET飞控托架",13],["AET-H743-BASIC飞控",15],
-  ["M10 GNSS指南针",32]] as const) {
-  instances.push({id:`${key}-1`,key,pivot:[key==="M10 GNSS指南针"?-32:0,y,0]});
+  ["AET+70 GPS模块",32]] as const) {
+  instances.push({id:`${key}-1`,key,pivot:[0,y,0]});
 }
 instances.push({id:"MAVLink机载数传-1",key:"MAVLink机载数传",pivot:[0,31,34]});
-instances.push({id:"TFmini-S雷达-1",key:"TFmini-S雷达",pivot:[48,16,0]});
 
 // Excel 和工程外购清单共用正本；数量含备件，备注注明已建模件，避免重复购买。
 export const purchased = [
   ["fc","AET-H743-BASIC飞控","STM32H743；ArduPilot Copter固件；多UART；板载蓝牙；外形/安装孔以实物为准","0","套","AET-H743-BASIC flight controller","已下单，不需重复采购。无需接口转接PCBA；优先用配套预制线束插接。CAD暂按42×42×12mm外形包络占位，不代表实测尺寸或孔距；收到实物后复核托架。"],
   ["esc","20×20四合一电调","3–6S；每路持续≥35A；DShot；20×20软安装；带电压/电流遥测","1","块","20x20 35A 4-in-1 ESC 3-6S DShot telemetry","与1404/3800KV/4S实测电流匹配；独立于飞控，按所选H743固件支持的DShot协议配置。CAD暂按30×30×4mm包络。"],
-  ["radar","Benewake TFmini-S前向激光测距模块","约5g；42×15×16mm；UART；窄视场单束测距","1","个","Benewake TFmini-S UART lidar","用厂家配套/确认过针序的预制线束直连飞控UART；5V/GND、TX/RX交叉。无需自制PCBA。单束前向测距，不是全向扫描雷达。"],
+  ["radar","Benewake TFmini-S前向激光测距模块（后续选配）","约5g；42×15×16mm；UART；窄视场单束测距","0","个","Benewake TFmini-S UART lidar","首飞阶段暂不采购，先验证基础飞行与MAVLink控制；后续做避障时再加，配预制线束直连飞控UART，无需PCBA。"],
   ["telemetry","MAVLink数传电台（一机载一地面USB端）","透明串口/MAVLink；机载UART；地面USB连接电脑；天线及线束齐全","1","对","MAVLink telemetry radio pair USB ground air unit","让地面电脑接收遥测并发送控制/任务指令；AET板载蓝牙仅近距离调参，不作为远距离链路。购买前核对法规频段、空地套件和串口电平。"],
-  ["gnss","M10 GNSS+指南针模块","UART GNSS；外置磁罗盘；5V；ArduPilot兼容","1","套","M10 GPS compass module ArduPilot","用于Loiter/GUIDED等位置控制和避障测试；安装需远离电机、电调与大电流线。具体尺寸、重量和接口随模块版本复核。"],
+  ["gnss","AET配套GPS模块（+70元选配）","UART GNSS；5V供电；ArduPilot兼容；配套罗盘情况待确认","1","套","AET-H743-BASIC GPS option +70","首飞建议选配，支持GPS定点与MAVLink失联RTL；无需另买M10。下单时确认模块针序及是否含罗盘，尺寸按实物复核。"],
   ["motor","1404电机四只装（含安装件）","3800KV/4S；9×9 M2底孔；1.5mm轴；T座M2孔距5mm","1","套","1404 3800KV 四只装 9x9 4S","含4电机+20颗M2×8+20个1mm垫圈+12颗M2×6压桨螺丝（均含备件）。底螺丝穿5mm机架+1mm垫圈后入牙2mm，实物螺孔优先；钟罩≤Ø18，总高含轴≤18mm，须核对3020桨4S推力电流表。"],
   ["prop","成品正反桨组合包","3×2×3三叶；1.5mm轴孔；T座孔距5mm；4CW+4CCW","1","包","3020 三叶 1.5mm T座5mm 正反桨 8只","机上2CW+2CCW、备用2CW+2CCW；孔距必须匹配电机，压桨螺丝随电机套装配齐。仅买成品，模型桨是外形示意，不打印飞行桨。"],
   ["battery","动力电池","4S LiPo 450mAh ≥75C；XT30；外形≤60×30×21mm","2","块","4S 450mAh XT30 75C","机上1块、备1块，已画最大包络。核对实际重量与持续放电电流；不把650mAh尺寸视作相同；接头与线从机身中部走。"],
@@ -147,24 +146,23 @@ export const purchased = [
 ].map(([id,name,spec,qty,unit,vendor,note]) => ({id:`quad-buy-${id}`,name,spec,qty,unit,vendor,note}));
 
 const notes = [
-  "整合方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。已下单的AET-H743-BASIC运行ArduPilot Copter；地面电脑经MAVLink数传发控制指令，飞控负责姿态稳定与电机输出；不配手持遥控器或ELRS接收机。",
+  "首飞整合方案：140mm轴距、3寸、1404/3800KV/4S/3020三叶。已下单AET-H743-BASIC运行ArduPilot Copter，地面电脑经MAVLink数传下发控制指令，飞控负责姿态稳定和电机输出；不配手持遥控器或独立接收机。首飞建议加购AET配套+70元GPS，雷达、视觉SLAM和自动避障暂缓。",
   "整机外购清单已统一为ArduPilot架构；AET-H743-BASIC已下单，待购数量为0。外购配件按套装去重；已有兼容遥控器或充电器时可按表备注减购。",
-  "AET官方文档列出AET-H743-BASIC的ArduPilot固件与插头接线方式；ELRS建议UART2，板载蓝牙使用UART7。模型按UART2=ELRS、UART3=GNSS、UART4/Serial6=TFmini-S、UART8/Serial8=MAVLink数传预留，最终以所购版本接线图核对。",
-  "TFmini-S为单束窄视场激光测距，不是毫米波雷达或360度扫描器。ArduPilot可用支持的测距仪执行简单物体避让，但本配置只覆盖机头前方；要实现侧向/后向绕行需增加方向覆盖传感器，当前模型不承诺全向避障。",
-  "自动避障验收：先拆桨确认AET固件、TFmini UART、GNSS/罗盘、MAVLink数传、ESC电机序号和数传失联保护；启用ArduPilot Simple Object Avoidance后先在地面验证指令与失联返航/降落行为，再在开阔场地低速测试。",
-  "CAD中的AET飞控按42×42×12mm外形占位，官方可读资料未给出机械图/孔距；打印托架采用四边限位，不依赖PCB安装孔。此尺寸只是布局包络，收到实物后必须量外形、接口方向与叠层高度再定稿。ESC/GNSS/数传按包络示意，雷达按TFmini-S 42×15×16mm建模。",
-  "140mm机架、3寸桨、1404/4S仍是原型基线；增加GNSS和前向传感器后须重新称重、检查重心、桨盘净空和电源余量。当前未完成实飞、强度、振动或避障验证。",
+  "AET官方文档列出AET-H743-BASIC的ArduPilot固件与插头接线方式；板载蓝牙使用UART7。模型按UART3=GPS、UART8/Serial8=MAVLink数传预留；具体串口、针序和电平以所购版本接线图核对。",
+  "首飞不装TFmini-S，不做视觉SLAM或自动避障；先验证稳定飞行、GPS定位、地面站MAVLink控制与失联保护。GPS+罗盘组件的配套内容须向卖家确认；没有罗盘时按飞控指南补充兼容罗盘或确认板载罗盘可用。",
+  "CAD中的AET飞控按42×42×12mm外形占位，官方可读资料未给出机械图/孔距；打印托架采用四边限位，不依赖PCB安装孔。此尺寸只是布局包络，收到实物后必须量外形、接口方向与叠层高度再定稿。ESC/GPS/数传按包络示意，GPS模块外形按实物复核。",
+  "140mm机架、3寸桨、1404/4S仍是原型基线；增加相机/视频链路后须重新称重、检查重心、桨盘净空和电源余量。当前未完成实飞、强度、振动或避障验证。",
   "相邻电机中心距98.995mm，3寸完整旋转桨盘直径76.2mm，理论边缘净距22.795mm。不能只检查当前桨叶姿态；桨盘最低高度按16.5mm检查中央器件。",
   "工程统一Z朝上，+X为机头。电池最大60(Y)×30(X)×21(Z)mm，底面Z=-23mm，滑橇最低Z=-30.5mm，离地7.5mm。整机包络含旋转桨盘约175.2×175.2×55.5mm；打印机架约123×123×35.5mm。",
   "AET飞控置于新打印四边托架内，托架位于四合一电调上方；AET板外形、侧向插头和层间高度尚未实测，打印件只作适配原型，不可直接作为最终尺寸。无需雷达接口PCBA。",
-  "接线按预制线束直插：M10 GNSS用UART3且罗盘接I2C，TFmini-S接UART4/Serial6，机载MAVLink数传接UART8/Serial8，保留UART7给板载蓝牙。UART编号须按实物丝印/说明书复核，不能把多个串口设备并接同一UART。",
-  "本低成本方案不采购手持遥控器或ELRS接收机；地面电脑通过MAVLink数传控制，AET飞控仍负责姿态闭环和电机输出。必须配置并验证数传失联后的RTL/降落行为；没有独立手动接管，失联保护未验证前不得飞行。",
+  "接线按预制线束直插：AET配套GPS接对应GPS/UART接口，机载MAVLink数传接UART8/Serial8；保留UART7给板载蓝牙。UART编号、针序和GPS罗盘连接按实物丝印/说明书复核。",
+  "首飞不买手持遥控器或独立接收机；地面电脑通过USB数传电台连接飞控发送控制指令，AET飞控负责姿态闭环和电机输出。GPS RTL仅在完成参数配置、GPS锁定和拆桨失联测试后启用；未验证前不要依赖自动返航。",
   "电机螺丝名义入牙2mm，M2×8配1mm垫圈；压桨M2×6名义入牙2mm。实际螺孔/桨毂深度优先；转子应能手动自由旋转，不能凭M2规格直接拧到底。",
   "电调每路持续额定建议≥35A并支持4S；最终电机+桨+4S组合以厂家实测最大电流和温升选型。450mAh×75C标称33.75A仅供参考，不能用标称C数代替实测。",
   "先称整机含电池重量；目标约≤250g不是已测结果，若250g则总最大静推至少500g（每电机125g）。必须用所选电机/桨/4S实测推力表复核，未做气动/强度/振动/续航验证。",
   "PETG按平面机架/滑橇朝下打印需要支撑，建议0.2mm层高、5–6圈墙、机臂/电机座100%填充；先打印孔距样件。打印机架是试装原型，带桨飞行前应验证臂刚度/层间强度/振动，必要时换碳板承力机架并重新核对尺寸。",
   "螺旋桨仅购买成品；这里的倾斜三叶仅表示手性和空间包络，不是真实翼型/螺距。CW/CCW是从上往下看的旋向，具体电机编号按所用固件的电机测试页映射，拆桨核对转向。",
-  "地面电脑通过USB数传电台运行算法，经MAVLink链路向飞控发送目标/任务指令；姿态稳定与电机输出仍由飞控完成。AET板载蓝牙适合近距离地面站连接。TFmini参数参考：SERIALx_PROTOCOL=9、SERIALx_BAUD=115、RNGFND1_TYPE=20；首次上电拆桨。",
+  "地面电脑通过USB数传电台连接地面站，经MAVLink向飞控发送控制/任务指令；姿态稳定与电机输出由飞控完成。AET板载蓝牙适合近距离调试。先拆桨完成固件、校准、GPS、数传和失控保护检查，再进行开阔场地低速首飞。",
 ];
 
 // 绕X轴+90°，保持右手系。必须连草图基向量/操作方向一起旋转，不能只旋转缓存网格。
@@ -207,7 +205,7 @@ async function writeBom(out: string) {
   const print=wb.addWorksheet("自己打印");
   print.columns=[{header:"零件",width:22},{header:"数量",width:8},{header:"材料",width:16},{header:"尺寸mm",width:30},{header:"说明",width:100}];
   print.addRow(["一体机架与AET飞控托架",1,"PETG（原型）","约123×123×35.5","机架加宽至54×56mm中心板；飞控托架无PCB孔位依赖，按42×42×12mm布局包络暂画，须收到实物后复核。平放需支撑；带桨前验证强度与振动。"]);
-  print.addRow(["飞控/电调/传感器/数传/电机/桨/电池",0,"外购","见要买页","蓝/深色部件均是外购安装包络，不随机架打印；TFmini-S支架需按实物外形和线缆方向复核；桨严禁打印飞行使用。"]);
+  print.addRow(["飞控/电调/GPS/数传/电机/桨/电池",0,"外购","见要买页","蓝/深色部件均是外购安装包络，不随机架打印；GPS支架需按实物外形和线缆方向复核；桨严禁打印飞行使用。"]);
   const note=wb.addWorksheet("检查与装配"); note.columns=[{header:"说明",width:150}]; note.addRows(notes.map(n=>[n]));
   const wire=wb.addWorksheet("接线核对");
   wire.columns=[{header:"连接",width:30},{header:"要求",width:110}];
@@ -215,10 +213,9 @@ async function writeBom(out: string) {
     ["4S电池 → ESC BAT+/GND","满电16.8V；电源线、电容按ESC要求配置；拆桨用万用表核对正负和短路。"],
     ["四个电机 → ESC M1–M4三相输出","按ArduPilot电机测试页核对电机序号、X构型和CW/CCW旋向。"],
     ["ESC信号/遥测 → H743","按具体FC/ESC针脚表连接供电、地、M1–M4和电流/电压遥测。"],
-    ["TFmini-S → AET UART4/Serial6","使用针序确认过的预制线束；5V、GND、TX/RX交叉。配置测距仪协议，禁止按线色猜针序。"],
-    ["M10 GNSS/罗盘 → AET UART3/I2C","GNSS接独立UART，罗盘接I2C；远离电调、电机和大电流线。"],
+    ["AET配套GPS/罗盘 → AET GPS接口","先确认+70元套件是否含罗盘、接口针序与供电；按AET说明插接，罗盘远离电调、电机和大电流线。无需另购M10。"],
     ["AET UART8/Serial8 → 机载MAVLink数传","核对TTL电平与TX/RX；地面端接电脑USB。板载蓝牙UART7仅近距离使用。"],
-    ["AET USB → 电脑","烧录AET-H743-BASIC对应ArduCopter固件，配置电机输出、传感器、避障与失控保护。"],
+    ["AET USB → 电脑","烧录AET-H743-BASIC对应ArduCopter固件，完成校准、GPS/罗盘、数传及失控保护配置；先拆桨验收，不启用未验证的自动返航。"],
   ]);
   for (const s of wb.worksheets) {
     s.eachRow((row:any)=>{row.alignment={vertical:"middle",wrapText:true};});
