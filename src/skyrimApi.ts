@@ -53,6 +53,13 @@ export async function skyrimSend(text: string): Promise<{ success: boolean; mess
   return (await res.json()) as { success: boolean; message: string };
 }
 
+/** Mantella 运行日志尾部（logging.log） */
+export async function skyrimMantellaLog(): Promise<{ success: boolean; lines: string[]; message?: string }> {
+  const res = await fetch(`/api/skyrim/mantella-log`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as { success: boolean; lines: string[]; message?: string };
+}
+
 export type SkyrimShotUrlOptions = { maxAgeMs?: number };
 
 /** 截图回看地址（chat-proxy 直接回 JPEG） */

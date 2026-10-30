@@ -4,6 +4,7 @@ import {
   skyrimConversations,
   skyrimDeleteShot,
   skyrimLive,
+  skyrimMantellaLog,
   skyrimReadConversation,
   skyrimSend,
   skyrimSetAuto,
@@ -143,9 +144,12 @@ export default function SkyrimAiPage() {
   const [lightbox, setLightbox] = useState<SkyrimShot | null>(null);
   const [liveMode, setLiveMode] = useState(false);
   const [liveEvents, setLiveEvents] = useState<SkyrimLiveEvent[]>([]);
+  const [logMode, setLogMode] = useState(false);
+  const [logLines, setLogLines] = useState<string[]>([]);
   const [sendText, setSendText] = useState("");
   const [sending, setSending] = useState(false);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const logScrollRef = useRef<HTMLDivElement>(null);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -193,6 +197,15 @@ export default function SkyrimAiPage() {
     }
   }, []);
 
+  const refreshLog = useCallback(async () => {
+    try {
+      const r = await skyrimMantellaLog();
+      setLogLines(r.lines ?? []);
+    } catch {
+      // 同上
+    }
+  }, []);
+
   const sendToGame = useCallback(async () => {
     const text = sendText.trim();
     if (!text || sending) return;
@@ -216,7 +229,8 @@ export default function SkyrimAiPage() {
     void refreshShots();
     void refreshConvList();
     void refreshLive();
-  }, [refreshStatus, refreshShots, refreshConvList, refreshLive]);
+    void refreshLog();
+  }, [refreshStatus, refreshShots, refreshConvList, refreshLive, refreshLog]);
 
   useEffect(() => {
     if (!autoRefresh) return;
@@ -225,12 +239,13 @@ export default function SkyrimAiPage() {
       window.setInterval(() => void refreshShots(), SHOTS_POLL_MS),
       window.setInterval(() => void refreshConvList(), CONV_POLL_MS),
       window.setInterval(() => void refreshLive(), 2000),
+      window.setInterval(() => void refreshLog(), 2000),
       window.setInterval(() => {
         if (selectedKey) void refreshConversation(selectedKey);
       }, CONV_POLL_MS),
     ];
     return () => ids.forEach((id) => window.clearInterval(id));
-  }, [autoRefresh, refreshStatus, refreshShots, refreshConvList, refreshLive, refreshConversation, selectedKey]);
+  }, [autoRefresh, refreshStatus, refreshShots, refreshConvList, refreshLive, refreshLog, refreshConversation, selectedKey]);
 
   // 第一次有角色列表时自动选最近的那个
   useEffect(() => {
@@ -246,13 +261,13 @@ export default function SkyrimAiPage() {
 
   // 新对话内容到达时滚到底部（用户往上翻超过一屏就不打扰）
   useEffect(() => {
-    const el = chatScrollRef.current;
+    const el = liveMode || logMode ? logScrollRef.current : chatScrollRef.current;
     if (!el) return;
-    const hasContent = liveMode ? liveEvents.length > 0 : !!conversation;
+    const hasContent = liveMode ? liveEvents.length > 0 : logMode ? logLines.length > 0 : !!conversation;
     if (!hasContent) return;
     const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (fromBottom < 240) el.scrollTop = el.scrollHeight;
-  }, [conversation, liveEvents, liveMode]);
+  }, [conversation, liveEvents, liveMode, logLines, logMode]);
 
   const capture = useCallback(async () => {
     setBusy("capture");
@@ -483,8 +498,25 @@ export default function SkyrimAiPage() {
               >
                 实时
               </button>
+              <button
+                type="button"
+                title="Mantella 运行日志（logging.log 尾部 300 行）"
+                onClick={() => { setLogMode(true); setLiveMode(false); }}
+                style={{
+                  padding: "2px 12px",
+                  fontSize: 12,
+                  border: "none",
+                  cursor: "pointer",
+                  background: logMode ? "#3b6fe0" : "transparent",
+                  color: logMode ? "#fff" : "inherit",
+                }}
+              >
+                Mantella 日志
+              </button>
             </span>
-            {!liveMode ? (
+            {logMode ? (
+              <span className="toolbar-muted">Mantella 运行日志 · 2 秒刷新 · ERROR/WARNING 高亮（源码版 Mantella 的黑窗内容）</span>
+            ) : !liveMode ? (
               <span className="toolbar-muted">
                 {convList
                   ? convList.exists
@@ -499,7 +531,44 @@ export default function SkyrimAiPage() {
             )}
           </div>
           <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-            {liveMode ? (
+            {logMode ? (
+              <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0 }}>
+              <div
+                ref={logScrollRef}
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: "auto",
+                  padding: 12,
+                  background: "#14171a",
+                  borderRadius: 6,
+                  fontFamily: "Consolas, 'Courier New', monospace",
+                  fontSize: 11,
+                  lineHeight: 1.5,
+                }}
+              >
+                {logLines.map((l, i) => (
+                  <div
+                    key={i}
+                    style={{
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-all",
+                      color: l.includes("ERROR")
+                        ? "#ff6b6b"
+                        : l.includes("CRITICAL")
+                          ? "#ff4444"
+                          : l.includes("WARNING")
+                            ? "#fabd2f"
+                            : "#8ab4c8",
+                    }}
+                  >
+                    {l}
+                  </div>
+                ))}
+                {logLines.length === 0 ? <div style={{ color: "#666" }}>（日志为空）</div> : null}
+              </div>
+              </div>
+            ) : liveMode ? (
               <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0 }}>
               <div ref={chatScrollRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 12 }}>
                 {liveEvents.length === 0 ? (

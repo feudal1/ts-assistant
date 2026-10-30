@@ -9,7 +9,7 @@
 // chat-proxy 进程内，重启后回到关闭状态（符合默认不启动的约定）。
 import { execFile } from "node:child_process";
 import net from "node:net";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -547,6 +547,30 @@ export async function handleSkyrimAi(req, res) {
           message: `Mantella(4998) 没响应：${e?.message || e}——重启 Mantella`,
         });
       }
+      return true;
+    }
+
+    // Mantella 运行日志尾部（Documents logging.log，源码版/exe 同一份）
+    if (req.method === "GET" && pathname === "/api/skyrim/mantella-log") {
+      const logPath = path.join(os.homedir(), "Documents", "My Games", "Mantella", "logging.log");
+      let lines = [];
+      try {
+        const size = statSync(logPath).size;
+        const start = Math.max(0, size - 256 * 1024);
+        const fd = openSync(logPath, "r");
+        try {
+          const buf = Buffer.alloc(size - start);
+          readSync(fd, buf, 0, buf.length, start);
+          lines = buf.toString("utf8").split("\n");
+          if (start > 0 && lines.length > 0) lines.shift(); // 首行可能被截断
+        } finally {
+          closeSync(fd);
+        }
+      } catch (e) {
+        json(res, 200, { success: false, lines: [], message: `读日志失败：${e?.message || e}` });
+        return true;
+      }
+      json(res, 200, { success: true, lines: lines.slice(-300) });
       return true;
     }
 
