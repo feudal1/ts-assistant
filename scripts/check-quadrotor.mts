@@ -91,10 +91,11 @@ for (const b of snap.purchased) {
 for (const name of ["AET-H743-BASIC飞控","Benewake TFmini-S前向激光测距模块","M10 GNSS+指南针模块","MAVLink数传电台（一机载一地面USB端）"]) {
   assert.ok(snap.purchased.some((b:any)=>b.name===name),`外购清单缺少${name}`);
 }
-assert.equal(snap.purchased.length,12,"采购正本项目数变化，需复核整合清单");
+assert.equal(snap.purchased.length,10,"采购正本项目数变化，需复核整合清单");
 assert.equal(snap.purchased.find((b:any)=>b.id==="quad-buy-fc")?.qty,"0","已下单飞控不可计入待购数量");
 assert.match(snap.purchased.find((b:any)=>b.id==="quad-buy-fc")?.note,/已下单/);
+assert.ok(!snap.purchased.some((b:any)=>/ELRS|遥控器/.test(b.name)),"地面电脑控制方案不采购手持遥控器/接收机");
 assert.ok(!snap.purchased.some((b:any)=>/PCBA|接口板/i.test(`${b.name} ${b.spec}`)),"当前方案不应依赖PCBA");
-console.log(`采购正本 ${snap.purchased.length} 项，AET飞控/电调/雷达/GNSS/MAVLink数传均已列入且无需PCBA`);
+console.log(`采购正本 ${snap.purchased.length} 项，AET飞控/电调/雷达/GNSS/MAVLink数传已列入，无手持遥控器与PCBA`);
 for (const s of solids.values()) s.delete();
 console.log("通过。此检查仅验证安装几何与数据，不代表推力/强度/飞行验收。");
