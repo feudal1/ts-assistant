@@ -2,19 +2,23 @@ import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { glmLookAtImage } from "./glmVision.mjs";
 
 /**
  * 简易机器人面板：POST /api/simple-robot
  * 舵机 GPIO14（50Hz，0°=1ms，180°=2ms），屏幕 SSD1306 128×32，SDA=1 SCL=21。
- * 每次命令用 mpremote 执行一段脚本。当前角度记在板子上的 robot_state.json。
- * 转动按时间匀速走，大约每 20ms 跟进一步，从当前角度走到目标，不按一秒跳一档。
- * 摄像头：板载 camera 模块固件，拍照存 robot_cap.jpg 后 mpremote cp get 拉回本机；
+ * 传输：优先 WiFi HTTP（电池供电可脱机）；未配置或 WiFi 不通时退回 USB 串口 mpremote。
+ * 摄像头：板端拍 JPEG；USB 用 mpremote 拷回，WiFi 用 GET /snap。
  * action=aiSay 把照片交给智谱 GLM（glm-5.3-flash）看图说话，文案限字后写上屏幕。
+ * WiFi：先 USB 部署 firmware/simple-robot/main.py + wifi.json，之后可拔掉 USB。
  */
 
 const execFileAsync = promisify(execFile);
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const WIFI_CONFIG_PATH = path.join(PROJECT_ROOT, ".local", "simple-robot-wifi.json");
+const FIRMWARE_DIR = path.join(PROJECT_ROOT, "firmware", "simple-robot");
 
 let chain = Promise.resolve();
 let cachedPort = { port: "", at: 0 };
@@ -63,6 +67,171 @@ function clampInt(value, min, max, fallback) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+/** @typedef {{ ssid: string, password: string, host: string, port: number, staticIp: string, gateway: string }} WifiConfig */
+
+function cleanIp(value) {
+  const s = String(value || "").trim();
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(s) ? s : "";
+}
+
+async function loadWifiConfig() {
+  try {
+    const raw = await fs.readFile(WIFI_CONFIG_PATH, "utf8");
+    const parsed = JSON.parse(raw);
+    const staticBlock = parsed?.static && typeof parsed.static === "object" ? parsed.static : null;
+    return {
+      ssid: String(parsed?.ssid || ""),
+      password: String(parsed?.password || ""),
+      host: String(parsed?.host || "").trim(),
+      port: clampInt(parsed?.port, 1, 65535, 8080),
+      staticIp: cleanIp(parsed?.staticIp || staticBlock?.ip || ""),
+      gateway: cleanIp(parsed?.gateway || staticBlock?.gw || ""),
+    };
+  } catch {
+    return { ssid: "", password: "", host: "", port: 8080, staticIp: "", gateway: "" };
+  }
+}
+
+async function saveWifiConfig(partial) {
+  const cur = await loadWifiConfig();
+  const next = {
+    ssid: partial.ssid != null ? String(partial.ssid).slice(0, 64) : cur.ssid,
+    // 页面密码框留空 = 不改已保存的密码
+    password:
+      partial.password != null && String(partial.password).length > 0
+        ? String(partial.password).slice(0, 64)
+        : cur.password,
+    host: partial.host != null ? String(partial.host).trim().slice(0, 64) : cur.host,
+    port: partial.port != null ? clampInt(partial.port, 1, 65535, cur.port) : cur.port,
+    staticIp: partial.staticIp != null ? cleanIp(partial.staticIp) : cur.staticIp,
+    gateway: partial.gateway != null ? cleanIp(partial.gateway) : cur.gateway,
+  };
+  await fs.mkdir(path.dirname(WIFI_CONFIG_PATH), { recursive: true });
+  await fs.writeFile(WIFI_CONFIG_PATH, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  return next;
+}
+
+function boardWifiJson(cfg) {
+  const body = { ssid: cfg.ssid, password: cfg.password, port: cfg.port };
+  if (cfg.staticIp) {
+    const gw = cfg.gateway || cfg.staticIp.replace(/\.\d+$/, ".1");
+    body.static = {
+      ip: cfg.staticIp,
+      mask: "255.255.255.0",
+      gw,
+      dns: gw,
+    };
+  }
+  return body;
+}
+
+function wifiBase(cfg) {
+  if (!cfg?.host) return "";
+  return `http://${cfg.host}:${cfg.port || 8080}`;
+}
+
+async function wifiFetch(cfg, pathname, options = {}) {
+  const base = wifiBase(cfg);
+  if (!base) throw new Error("还没填板子的 IP。先部署 WiFi，或在页面里填上屏幕显示的地址。");
+  const timeout = options.timeout ?? 20000;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(`${base}${pathname}`, {
+      method: options.method || "GET",
+      headers: options.headers,
+      body: options.body,
+      signal: ctrl.signal,
+    });
+    return res;
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      throw new Error(`WiFi 超时（${base}）。确认板子和电脑在同一 WiFi，屏幕上的 IP 是否还对。`);
+    }
+    throw new Error(`WiFi 连不上 ${base}：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function wifiStatus(cfg) {
+  const res = await wifiFetch(cfg, "/status", { timeout: 5000 });
+  if (!res.ok) throw new Error(`板子 status ${res.status}`);
+  return res.json();
+}
+
+function lanPrefixes() {
+  const nets = os.networkInterfaces();
+  const out = new Set();
+  for (const list of Object.values(nets)) {
+    for (const n of list || []) {
+      const fam = n.family;
+      if ((fam !== "IPv4" && fam !== 4) || n.internal) continue;
+      const parts = String(n.address || "").split(".");
+      if (parts.length !== 4) continue;
+      // 只扫常见家用网段，避免扫到 100.x Tailscale
+      if (!(parts[0] === "192" && parts[1] === "168") && parts[0] !== "10") continue;
+      out.add(`${parts[0]}.${parts[1]}.${parts[2]}`);
+    }
+  }
+  return [...out];
+}
+
+async function probeWifiHost(host, port, timeoutMs = 500) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`http://${host}:${port}/status`, { signal: ctrl.signal });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data?.ok) return null;
+    return { host, port, status: data };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 扫本机局域网 8080，找已经跑着简易机器人 HTTP 的板子。 */
+async function discoverWifiHost(port = 8080) {
+  const prefixes = lanPrefixes();
+  if (prefixes.length === 0) return null;
+  for (const prefix of prefixes) {
+    const batchSize = 48;
+    for (let start = 1; start <= 254; start += batchSize) {
+      const end = Math.min(254, start + batchSize - 1);
+      const tasks = [];
+      for (let i = start; i <= end; i += 1) {
+        tasks.push(probeWifiHost(`${prefix}.${i}`, port));
+      }
+      const hits = (await Promise.all(tasks)).filter(Boolean);
+      if (hits.length) return hits[0];
+    }
+  }
+  return null;
+}
+
+/** 没 IP 就扫；有 IP 但不通也当 DHCP 变了，重扫并写回。 */
+async function ensureWifiHost(cfg) {
+  if (!cfg?.ssid && !cfg?.host) return cfg;
+  if (cfg.host) {
+    const alive = await probeWifiHost(cfg.host, cfg.port || 8080, 900);
+    if (alive) return cfg;
+  } else if (!cfg.ssid) {
+    return cfg;
+  }
+  const found = await discoverWifiHost(cfg.port || 8080);
+  if (!found?.host) return cfg;
+  return saveWifiConfig({ host: found.host, port: found.port || cfg.port });
+}
+
+function missingWifiHostError() {
+  return new Error(
+    "家里 WiFi 名称已保存，但还没有板子 IP。只「连上 WiFi」不够：请插回 USB 点「USB 部署 WiFi」，或看屏幕第二行把 IP 填进「板子 IP」，也可以点「扫描局域网」。",
+  );
 }
 
 async function findPort() {
@@ -459,7 +628,7 @@ function lastReportedAngle(out) {
   return null;
 }
 
-async function readStoredAngle() {
+async function readStoredAngleUsb() {
   const { port, out } = await runScript(
     `import json
 try:
@@ -472,10 +641,28 @@ except Exception:
     12000,
   );
   const angle = Number(out.match(/ANGLE\s+(-?\d+)/)?.[1]);
-  return { port, angle: Number.isFinite(angle) && angle >= 0 ? angle : null };
+  return { port, angle: Number.isFinite(angle) && angle >= 0 ? angle : null, via: "usb" };
 }
 
-async function runMove(angle, speed, from = null) {
+async function readStoredAngle() {
+  const wifi = await loadWifiConfig();
+  if (wifi.host) {
+    try {
+      const st = await wifiStatus(wifi);
+      const angle = Number(st?.angle);
+      return {
+        port: wifiBase(wifi),
+        angle: Number.isFinite(angle) && angle >= 0 ? angle : null,
+        via: "wifi",
+      };
+    } catch {
+      /* 退回 USB */
+    }
+  }
+  return readStoredAngleUsb();
+}
+
+async function runMoveUsb(angle, speed, from = null) {
   const origin = Number.isFinite(from) ? from : null;
   const span = origin == null ? 180 : Math.abs(angle - origin);
   const timeout = Math.round((span / Math.max(1, speed)) * 1000 + 15000);
@@ -485,13 +672,85 @@ async function runMove(angle, speed, from = null) {
   if (!Number.isFinite(done)) {
     throw new Error(out.trim().slice(0, 400) || "板子没有返回结果");
   }
-  return { port, from: Number.isFinite(started) ? started : null, angle: done };
+  return { port, from: Number.isFinite(started) ? started : null, angle: done, via: "usb" };
+}
+
+async function runMoveWifi(wifi, angle, speed, from = null) {
+  const span = from == null ? 180 : Math.abs(angle - from);
+  const timeout = Math.round((span / Math.max(1, speed)) * 1000 + 20000);
+  const res = await wifiFetch(wifi, "/move", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      angle,
+      speed,
+      ...(Number.isFinite(from) ? { from } : {}),
+    }),
+    timeout,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.message || `WiFi 转动失败（HTTP ${res.status}）`);
+  }
+  const done = Number(data.angle);
+  return {
+    port: wifiBase(wifi),
+    from: Number.isFinite(from) ? from : null,
+    angle: Number.isFinite(done) ? done : angle,
+    via: "wifi",
+  };
+}
+
+async function runMove(angle, speed, from = null) {
+  let wifi = await ensureWifiHost(await loadWifiConfig());
+  if (wifi.host) {
+    try {
+      return await runMoveWifi(wifi, angle, speed, from);
+    } catch (error) {
+      const port = await findPort();
+      if (!port) throw error;
+    }
+  } else if (wifi.ssid) {
+    const port = await findPort();
+    if (!port) throw missingWifiHostError();
+  }
+  return runMoveUsb(angle, speed, from);
+}
+
+async function runShowUsb(hex) {
+  const { port, out } = await runScript(showScript(hex), 15000);
+  if (/OLED ok/.test(out)) return { port, oled: "ok", via: "usb" };
+  throw new Error("屏幕没写上，对一下 3V3、SDA=1、SCL=21。");
+}
+
+async function runShowWifi(wifi, hex) {
+  const res = await wifiFetch(wifi, "/show", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hex }),
+    timeout: 15000,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.message || "WiFi 写屏失败");
+  }
+  return { port: wifiBase(wifi), oled: "ok", via: "wifi" };
 }
 
 async function runShow(hex) {
-  const { port, out } = await runScript(showScript(hex), 15000);
-  if (/OLED ok/.test(out)) return { port, oled: "ok" };
-  throw new Error("屏幕没写上，对一下 3V3、SDA=1、SCL=21。");
+  let wifi = await ensureWifiHost(await loadWifiConfig());
+  if (wifi.host) {
+    try {
+      return await runShowWifi(wifi, hex);
+    } catch (error) {
+      const port = await findPort();
+      if (!port) throw error;
+    }
+  } else if (wifi.ssid) {
+    const port = await findPort();
+    if (!port) throw missingWifiHostError();
+  }
+  return runShowUsb(hex);
 }
 
 function photoDir() {
@@ -646,7 +905,36 @@ const FB_DEAD = /FB-SIZE|FB-OVF/;
 const snapAttempt = (preview) => runScript(snapScript(preview), 30000, { viaFile: true });
 const isRetryable = (error) => /连不上|in use|access|占用|unexpected read|raw paste/i.test(error?.message || "");
 
-async function runSnap(preview = false) {
+async function runSnapWifi(preview = false) {
+  const wifi = await loadWifiConfig();
+  const res = await wifiFetch(wifi, preview ? "/snap?preview=1" : "/snap", {
+    timeout: preview ? 25000 : 45000,
+  });
+  const ctype = String(res.headers.get("content-type") || "");
+  if (!res.ok) {
+    const data = ctype.includes("json") ? await res.json().catch(() => ({})) : {};
+    throw new Error(data?.message || `WiFi 拍照失败（HTTP ${res.status}）`);
+  }
+  if (!ctype.includes("jpeg") && !ctype.includes("octet-stream")) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.message || "板子没返回 JPEG");
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length < 4 || !(buf[0] === 0xff && buf[1] === 0xd8)) {
+    throw new Error("WiFi 收到的不是 JPEG");
+  }
+  await fs.mkdir(photoDir(), { recursive: true });
+  await fs.writeFile(photoPath(), buf);
+  return {
+    port: wifiBase(wifi),
+    size: buf.length,
+    boardSize: buf.length,
+    preset: "wifi",
+    via: "wifi",
+  };
+}
+
+async function runSnapUsb(preview = false) {
   let port;
   let out;
   try {
@@ -699,7 +987,146 @@ async function runSnap(preview = false) {
     throw new Error(out.trim().slice(0, 300) || "板子没有返回拍照结果");
   }
   const photo = await fetchPhotoFromBoard(port);
-  return { port, size: photo.size, boardSize: sizeOnBoard, preset: cap?.[2] || "" };
+  return { port, size: photo.size, boardSize: sizeOnBoard, preset: cap?.[2] || "", via: "usb" };
+}
+
+async function runSnap(preview = false) {
+  const savedWifi = await loadWifiConfig();
+  // 预览会连续取帧。先确认 USB 是否在，避免旧的 DHCP 地址触发局域网扫描
+  // 和 25 秒 WiFi 拍照超时后才回退串口，导致看起来像“实时预览卡死”。
+  const usbPort = await findPort();
+  let wifi = savedWifi;
+  if (wifi.host) {
+    const alive = await probeWifiHost(wifi.host, wifi.port || 8080, usbPort ? 700 : 900);
+    if (alive) {
+      try {
+        return await runSnapWifi(preview);
+      } catch (error) {
+        if (!usbPort) throw error;
+      }
+    } else if (!usbPort) {
+      // 没插 USB 时才扫描 DHCP 变更，避免有线直连预览被发现流程拖慢。
+      wifi = await ensureWifiHost(wifi);
+      if (wifi.host) {
+        return runSnapWifi(preview);
+      }
+    }
+  } else if (wifi.ssid && !usbPort) {
+    wifi = await ensureWifiHost(wifi);
+    if (wifi.host) return runSnapWifi(preview);
+    throw missingWifiHostError();
+  }
+  return runSnapUsb(preview);
+}
+
+async function mpremoteFsCp(port, localPath, remoteName) {
+  await execFileAsync(
+    "python",
+    ["-m", "mpremote", "connect", port, "fs", "cp", localPath, `:${remoteName}`],
+    { timeout: 60000, windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 },
+  );
+}
+
+async function readBoardWifiStatus(port) {
+  const dir = path.join(os.tmpdir(), "simple-robot-wifi-status");
+  await fs.mkdir(dir, { recursive: true });
+  const local = path.join(dir, "wifi_status.json");
+  await fs.rm(local, { force: true });
+  try {
+    await execFileAsync(
+      "python",
+      ["-m", "mpremote", "connect", port, "fs", "cp", ":wifi_status.json", dir],
+      { timeout: 20000, windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 },
+    );
+    const raw = await fs.readFile(local, "utf8");
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function softResetBoard(port) {
+  await execFileAsync(
+    "python",
+    ["-m", "mpremote", "connect", port, "reset"],
+    { timeout: 20000, windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 },
+  );
+}
+
+/** 经 USB 把 WiFi 服务写到板子：main.py + wifi.json，复位后连网，读回 IP。 */
+async function deployWifi(partial = {}) {
+  const cfg = await saveWifiConfig(partial);
+  if (!cfg.ssid) {
+    throw new Error("先填写家里 WiFi 名称（SSID）");
+  }
+  const port = await findPort();
+  if (!port) {
+    throw new Error("部署需要先插 USB。电池供电连上网之后才可以拔掉。");
+  }
+  const mainPy = path.join(FIRMWARE_DIR, "main.py");
+  await fs.access(mainPy);
+  const wifiJsonPath = path.join(os.tmpdir(), `simple-robot-wifi-${Date.now()}.json`);
+  await fs.writeFile(wifiJsonPath, JSON.stringify(boardWifiJson(cfg)), "utf8");
+  // 填了固定 IP 时，部署后直接按它写回本机配置，少等 DHCP
+  if (cfg.staticIp) {
+    await saveWifiConfig({ host: cfg.staticIp });
+  }
+  try {
+    await mpremoteFsCp(port, mainPy, "main.py");
+    await mpremoteFsCp(port, wifiJsonPath, "wifi.json");
+  } finally {
+    await fs.rm(wifiJsonPath, { force: true });
+  }
+  await softResetBoard(port);
+  await new Promise((resolve) => setTimeout(resolve, 12000));
+  let host = cfg.staticIp || cfg.host;
+  const st = await readBoardWifiStatus(port);
+  if (st?.ip && /^\d+\.\d+\.\d+\.\d+$/.test(st.ip)) {
+    host = st.ip;
+  }
+  // 读状态会打断 main.py，再软复位一次让 HTTP 起来
+  await softResetBoard(port);
+  await new Promise((resolve) => setTimeout(resolve, 10000));
+  const saved = await saveWifiConfig({ ...cfg, host });
+  let reachable = false;
+  let probeError = "";
+  if (saved.host) {
+    try {
+      await wifiStatus(saved);
+      reachable = true;
+    } catch (error) {
+      probeError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  return {
+    ...saved,
+    usbPort: port,
+    reachable,
+    probeError,
+    via: "wifi",
+  };
+}
+
+async function probeWifi(partial = {}) {
+  let cfg = await saveWifiConfig(partial);
+  if (!cfg.host) {
+    cfg = await ensureWifiHost(cfg);
+  }
+  if (!cfg.host) throw missingWifiHostError();
+  const st = await wifiStatus(cfg);
+  return { ...cfg, status: st, reachable: true, via: "wifi" };
+}
+
+async function scanWifi(partial = {}) {
+  const cfg = await saveWifiConfig(partial);
+  const found = await discoverWifiHost(cfg.port || 8080);
+  if (!found?.host) {
+    throw new Error(
+      "局域网没扫到板子（8080）。确认电池已供电、已部署过 WiFi 服务、和电脑同一 WiFi；或插 USB 再部署一次。",
+    );
+  }
+  const saved = await saveWifiConfig({ host: found.host, port: found.port || cfg.port });
+  return { ...saved, status: found.status, reachable: true, via: "wifi" };
 }
 
 function sequenceScript(points, from = null) {
@@ -740,7 +1167,7 @@ print("ANGLE", int(cur + 0.5))
   );
 }
 
-async function runSequence(steps, from = null) {
+async function runSequenceUsb(steps, from = null) {
   const timeout = Math.round(sequenceSeconds(steps, from) * 1000 + 15000);
   const { port, out } = await runScript(sequenceScript(steps, from), timeout);
   const done = Number(out.match(/ANGLE\s+(\d+)/)?.[1]);
@@ -748,7 +1175,35 @@ async function runSequence(steps, from = null) {
     throw new Error(out.trim().slice(0, 400) || "板子没有返回结果");
   }
   const count = (out.match(/STEP\s+\d+\s+\d+/g) || []).length;
-  return { port, angle: done, count };
+  return { port, angle: done, count, via: "usb" };
+}
+
+async function runSequenceWifi(wifi, steps, from = null) {
+  let cur = Number.isFinite(from) ? from : null;
+  let last = null;
+  for (const step of steps) {
+    if (stopRequested) throw stoppedError("");
+    last = await runMoveWifi(wifi, step.angle, step.speed, cur);
+    cur = last.angle;
+  }
+  return { port: wifiBase(wifi), angle: last?.angle ?? cur, count: Math.max(0, steps.length - 1), via: "wifi" };
+}
+
+async function runSequence(steps, from = null) {
+  let wifi = await ensureWifiHost(await loadWifiConfig());
+  if (wifi.host) {
+    try {
+      return await runSequenceWifi(wifi, steps, from);
+    } catch (error) {
+      if (error?.code === "STOPPED") throw error;
+      const port = await findPort();
+      if (!port) throw error;
+    }
+  } else if (wifi.ssid) {
+    const port = await findPort();
+    if (!port) throw missingWifiHostError();
+  }
+  return runSequenceUsb(steps, from);
 }
 
 function moveMessage(result, speed) {
@@ -780,8 +1235,18 @@ export async function handleSimpleRobot(req, res) {
         return true;
       }
       const port = await findPort();
+      const wifi = await loadWifiConfig();
+      let wifiOk = false;
+      if (wifi.host) {
+        try {
+          await wifiStatus(wifi);
+          wifiOk = true;
+        } catch {
+          wifiOk = false;
+        }
+      }
       let angle = null;
-      if (port && url.searchParams.get("angle") === "1") {
+      if ((port || wifiOk) && url.searchParams.get("angle") === "1") {
         try {
           const read = await enqueue(() => readStoredAngle());
           angle = read.angle;
@@ -791,8 +1256,18 @@ export async function handleSimpleRobot(req, res) {
       }
       sendJson(res, 200, {
         ok: true,
-        connected: Boolean(port),
+        connected: Boolean(port) || wifiOk,
         port: port || null,
+        via: wifiOk ? "wifi" : port ? "usb" : null,
+        wifi: {
+          ssid: wifi.ssid,
+          host: wifi.host,
+          port: wifi.port,
+          staticIp: wifi.staticIp,
+          gateway: wifi.gateway,
+          hasPassword: Boolean(wifi.password),
+          reachable: wifiOk,
+        },
         angle,
         servoPin: 14,
         sda: 1,
@@ -808,16 +1283,110 @@ export async function handleSimpleRobot(req, res) {
       return true;
     }
     stopRequested = false;
-    const knownActions = new Set(["show", "sequence", "move", "snap", "aiSay"]);
+    const knownActions = new Set([
+      "show",
+      "sequence",
+      "move",
+      "snap",
+      "aiSay",
+      "wifiSave",
+      "wifiDeploy",
+      "wifiProbe",
+      "wifiScan",
+    ]);
     const action = knownActions.has(body?.action) ? body.action : "move";
-    if (action === "snap") {
-      const preview = body?.preview === true;
-      const result = await enqueue(() => runSnap(preview));
-      const via = result.preset ? `（引脚布局 ${result.preset}）` : "";
+    if (action === "wifiSave") {
+      const saved = await saveWifiConfig({
+        ssid: body?.ssid,
+        password: body?.password,
+        host: body?.host,
+        port: body?.port,
+        staticIp: body?.staticIp,
+        gateway: body?.gateway,
+      });
+      sendJson(res, 200, {
+        ok: true,
+        wifi: { ...saved, password: undefined, hasPassword: Boolean(saved.password) },
+        message: saved.staticIp
+          ? `WiFi 设置已保存（固定 IP ${saved.staticIp}）。重新部署后板子会用这个地址。`
+          : "WiFi 设置已保存。DHCP 变了也不怕：预览时会自动重扫局域网。",
+      });
+      return true;
+    }
+    if (action === "wifiDeploy") {
+      const result = await enqueue(() =>
+        deployWifi({
+          ssid: body?.ssid,
+          password: body?.password,
+          host: body?.host,
+          port: body?.port,
+          staticIp: body?.staticIp,
+          gateway: body?.gateway,
+        }),
+      );
+      const ipText = result.host ? `IP ${result.host}:${result.port}` : "没读到 IP，看屏幕第二行后手动填";
+      const reach = result.reachable
+        ? "HTTP 已通，可以拔 USB 用电池。"
+        : `HTTP 还不通：${result.probeError || "稍后再点探测"}`;
       sendJson(res, 200, {
         ok: true,
         ...result,
-        message: `拍好了${via}，照片 ${result.size} 字节（板子上 ${result.boardSize} 字节）。`,
+        password: undefined,
+        message: `已部署到 ${result.usbPort}，${ipText}。${reach}`,
+      });
+      return true;
+    }
+    if (action === "wifiProbe") {
+      const result = await enqueue(() =>
+        probeWifi({
+          ssid: body?.ssid,
+          password: body?.password,
+          host: body?.host,
+          port: body?.port,
+          staticIp: body?.staticIp,
+          gateway: body?.gateway,
+        }),
+      );
+      sendJson(res, 200, {
+        ok: true,
+        ...result,
+        password: undefined,
+        message: `WiFi 通：${result.host}:${result.port}，角度 ${result.status?.angle ?? "?"}°。`,
+      });
+      return true;
+    }
+    if (action === "wifiScan") {
+      const result = await enqueue(() =>
+        scanWifi({
+          ssid: body?.ssid,
+          password: body?.password,
+          host: body?.host,
+          port: body?.port,
+          staticIp: body?.staticIp,
+          gateway: body?.gateway,
+        }),
+      );
+      sendJson(res, 200, {
+        ok: true,
+        ...result,
+        password: undefined,
+        message: `扫到板子 ${result.host}:${result.port}，已写入设置。`,
+      });
+      return true;
+    }
+    if (action === "snap") {
+      const preview = body?.preview === true;
+      const result = await enqueue(() => runSnap(preview));
+      const layout =
+        result.via === "wifi"
+          ? "（WiFi）"
+          : result.preset
+            ? `（引脚布局 ${result.preset}）`
+            : "";
+      sendJson(res, 200, {
+        ok: true,
+        ...result,
+        message: `拍好了${layout}，照片 ${result.size} 字节（板子上 ${result.boardSize} 字节）。`,
       });
       return true;
     }

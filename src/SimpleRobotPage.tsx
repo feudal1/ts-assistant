@@ -4,9 +4,21 @@ import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 const STORAGE_KEY = "simple-robot-panel";
 const PRESETS = [0, 45, 90, 135, 180];
 
+type WifiStatus = {
+  ssid?: string;
+  host?: string;
+  port?: number;
+  staticIp?: string;
+  gateway?: string;
+  hasPassword?: boolean;
+  reachable?: boolean;
+};
+
 type Status = {
   connected?: boolean;
   port?: string | null;
+  via?: "usb" | "wifi" | null;
+  wifi?: WifiStatus;
   angle?: number | null;
 };
 
@@ -152,6 +164,13 @@ export default function SimpleRobotPage() {
   const [error, setError] = useState("");
   const [status, setStatus] = useState<Status | null>(null);
   const [lastAngle, setLastAngle] = useState<number | null>(null);
+  const [wifiSsid, setWifiSsid] = useState("");
+  const [wifiPassword, setWifiPassword] = useState("");
+  const [wifiHost, setWifiHost] = useState("");
+  const [wifiPort, setWifiPort] = useState("8080");
+  const [wifiStaticIp, setWifiStaticIp] = useState("");
+  const [wifiGateway, setWifiGateway] = useState("");
+  const [wifiBusy, setWifiBusy] = useState<"" | "save" | "deploy" | "probe" | "scan">("");
   const angleDraft = useRef(String(initialPose.angle));
 
   useEffect(() => {
@@ -163,6 +182,13 @@ export default function SimpleRobotPage() {
       const res = await fetch(withAngle ? "/api/simple-robot?angle=1" : "/api/simple-robot");
       const data = (await res.json()) as Status;
       setStatus(data);
+      if (data.wifi) {
+        if (data.wifi.ssid) setWifiSsid(data.wifi.ssid);
+        if (data.wifi.host) setWifiHost(data.wifi.host);
+        if (data.wifi.port) setWifiPort(String(data.wifi.port));
+        if (data.wifi.staticIp != null) setWifiStaticIp(data.wifi.staticIp);
+        if (data.wifi.gateway != null) setWifiGateway(data.wifi.gateway);
+      }
       if (withAngle && typeof data.angle === "number" && data.angle >= 0 && data.angle <= 180) {
         setLastAngle(data.angle);
       }
@@ -187,7 +213,7 @@ export default function SimpleRobotPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "snap", preview: true }),
         });
-        const data = (await res.json()) as { ok?: boolean; message?: string };
+        const data = (await res.json()) as { ok?: boolean; message?: string; via?: string };
         if (!previewOnRef.current) break;
         if (!res.ok || !data.ok) {
           throw new Error(data.message || "预览失败");
@@ -196,7 +222,8 @@ export default function SimpleRobotPage() {
         setPhotoVer(Date.now());
         setFrameAt(Date.now());
         setPreviewNote("");
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        // WiFi 一帧通常远快于 USB 串口；歇一会再取下一帧
+        await new Promise((resolve) => setTimeout(resolve, data.via === "wifi" ? 300 : 1000));
       } catch (err) {
         if (!previewOnRef.current) break;
         previewOnRef.current = false;
@@ -509,6 +536,70 @@ export default function SimpleRobotPage() {
     }
   }, []);
 
+  const wifiPayload = useCallback(
+    () => ({
+      ssid: wifiSsid.trim(),
+      password: wifiPassword,
+      host: wifiHost.trim(),
+      port: Number(wifiPort) || 8080,
+      staticIp: wifiStaticIp.trim(),
+      gateway: wifiGateway.trim(),
+    }),
+    [wifiGateway, wifiHost, wifiPassword, wifiPort, wifiSsid, wifiStaticIp],
+  );
+
+  const runWifiAction = useCallback(
+    async (action: "wifiSave" | "wifiDeploy" | "wifiProbe" | "wifiScan") => {
+      setWifiBusy(
+        action === "wifiSave"
+          ? "save"
+          : action === "wifiDeploy"
+            ? "deploy"
+            : action === "wifiScan"
+              ? "scan"
+              : "probe",
+      );
+      setError("");
+      setMessage(
+        action === "wifiDeploy"
+          ? "正在经 USB 部署 WiFi 服务（约半分钟）…"
+          : action === "wifiScan"
+            ? "正在扫描局域网找板子…"
+            : action === "wifiProbe"
+              ? "正在探测板子…"
+              : "正在保存…",
+      );
+      try {
+        const res = await fetch("/api/simple-robot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, ...wifiPayload() }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          message?: string;
+          host?: string;
+          port?: number;
+          ssid?: string;
+        };
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || "WiFi 操作失败");
+        }
+        if (data.ssid) setWifiSsid(data.ssid);
+        if (data.host) setWifiHost(data.host);
+        if (data.port) setWifiPort(String(data.port));
+        setMessage(data.message || "完成");
+        void refreshStatus();
+      } catch (err) {
+        setMessage("");
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setWifiBusy("");
+      }
+    },
+    [refreshStatus, wifiPayload],
+  );
+
   const travel = lastAngle == null ? null : Math.abs(angle - lastAngle) / speed;
 
   return (
@@ -541,11 +632,17 @@ export default function SimpleRobotPage() {
             </div>
             <div className="about-form-row">
               <strong style={{ flex: "0 0 128px" }}>电池</strong>
-              <span className="about-muted">电源束（红）：PH2.0 → TP4056 电池座，红线对 +</span>
+              <span className="about-muted">
+                3.7V 锂电池 PH2.0 → TP4056 电池座（红对 +）。电压对，不是要买 5V 电池。
+              </span>
             </div>
             <div className="about-form-row">
               <strong style={{ flex: "0 0 128px" }}>充电板输出</strong>
-              <span className="about-muted">TP4056 OUT+ → 板 5V，OUT− → 板 GND</span>
+              <span className="about-muted">
+                普通 TP4056 的 OUT 实际≈电池电压（3.7～4.2V），不是 5V。直接接板 5V
+                时：插 USB 正常、拔掉 WiFi 假死，就是电压不够撑发射。稳妥：OUT → 3.7 升 5V
+                模块 → 板 5V/GND；或在板 5V–GND 并 470μF～1000μF 电容先缓解。
+              </span>
             </div>
             <div className="about-form-row">
               <strong style={{ flex: "0 0 128px" }}>充电口</strong>
@@ -701,9 +798,10 @@ export default function SimpleRobotPage() {
         </div>
         {previewNote ? <p className="about-error" style={{ marginTop: 8 }}>预览停了：{previewNote}</p> : null}
         <div className="about-muted" style={{ marginTop: 8 }}>
-          实时预览走 USB 串口，一帧约几秒。AI 会同时给两段：屏幕显示≤18
-          字写上小屏；网页显示不限字。摄像头要刷带 camera 模块的 MicroPython 固件。模型是智谱
-          GLM（glm-5.3-flash），Key 在「模型设置」页的 ZCode 卡片。
+          配好 WiFi 后预览走局域网（可电池供电、拔掉 USB）；未配置时仍走 USB 串口。AI
+          会同时给两段：屏幕显示≤18 字写上小屏；网页显示不限字。摄像头要刷带 camera
+          模块的 MicroPython 固件。模型是智谱 GLM（glm-5.3-flash），Key 在「模型设置」页的 ZCode
+          卡片。
         </div>
       </section>
 
@@ -712,9 +810,115 @@ export default function SimpleRobotPage() {
         <div className="about-muted">
           {status == null
             ? "正在查找板子…"
-            : status.connected
-              ? `已看到板子 ${status.port}`
-              : "还没看到板子。把 USB 插上后再点转到或显示。"}
+            : status.via === "wifi"
+              ? `WiFi 已通 ${status.wifi?.host}:${status.wifi?.port}${status.port ? `（USB ${status.port} 也在）` : "，可拔 USB"}`
+              : status.port
+                ? `USB 已看到 ${status.port}${
+                    status.wifi?.host
+                      ? `；已存 WiFi ${status.wifi.host}（当前不通）`
+                      : status.wifi?.ssid
+                        ? `；WiFi「${status.wifi.ssid}」已填，还缺板子 IP，点部署或扫描`
+                        : ""
+                  }`
+                : status.wifi?.host
+                  ? `还没连上。已存 WiFi ${status.wifi.host}:${status.wifi.port}，点「探测」或检查电池/同一局域网。`
+                  : status.wifi?.ssid
+                    ? `WiFi「${status.wifi.ssid}」已保存，但还没有板子 IP。插 USB 点部署，或点扫描局域网。`
+                    : "还没看到板子。插 USB 部署 WiFi，或填上板子 IP。"}
+        </div>
+      </section>
+
+      <section className="about-card">
+        <h3>WiFi（电池脱机）</h3>
+        <div className="about-muted" style={{ marginBottom: 8 }}>
+          只填家里 WiFi 还不能预览：必须先「USB 部署 WiFi」一次。ESP32 只支持
+          2.4GHz。DHCP 换 IP 也不怕：预览时若旧地址不通会自动扫局域网更新；想一劳永逸可填下面的固定
+          IP（选一个路由器空闲地址，如 192.168.1.50）。
+        </div>
+        <div className="about-form-row">
+          <label htmlFor="robot-wifi-ssid">WiFi 名称</label>
+          <input
+            id="robot-wifi-ssid"
+            type="text"
+            value={wifiSsid}
+            disabled={Boolean(wifiBusy)}
+            placeholder="家里路由器 SSID"
+            onChange={(event) => setWifiSsid(event.target.value.slice(0, 64))}
+          />
+        </div>
+        <div className="about-form-row">
+          <label htmlFor="robot-wifi-password">WiFi 密码</label>
+          <input
+            id="robot-wifi-password"
+            type="password"
+            value={wifiPassword}
+            disabled={Boolean(wifiBusy)}
+            placeholder={status?.wifi?.hasPassword ? "已保存，留空不改" : "密码"}
+            onChange={(event) => setWifiPassword(event.target.value.slice(0, 64))}
+          />
+        </div>
+        <div className="about-form-row">
+          <label htmlFor="robot-wifi-host">板子 IP</label>
+          <input
+            id="robot-wifi-host"
+            type="text"
+            value={wifiHost}
+            disabled={Boolean(wifiBusy)}
+            placeholder="部署后自动填，或看屏幕第二行"
+            onChange={(event) => setWifiHost(event.target.value.slice(0, 64))}
+          />
+        </div>
+        <div className="about-form-row">
+          <label htmlFor="robot-wifi-port">端口</label>
+          <input
+            id="robot-wifi-port"
+            type="text"
+            value={wifiPort}
+            disabled={Boolean(wifiBusy)}
+            placeholder="8080"
+            onChange={(event) => setWifiPort(event.target.value.replace(/[^\d]/g, "").slice(0, 5))}
+          />
+        </div>
+        <div className="about-form-row">
+          <label htmlFor="robot-wifi-static">固定 IP</label>
+          <input
+            id="robot-wifi-static"
+            type="text"
+            value={wifiStaticIp}
+            disabled={Boolean(wifiBusy)}
+            placeholder="可选，如 192.168.1.50"
+            onChange={(event) => setWifiStaticIp(event.target.value.slice(0, 64))}
+          />
+        </div>
+        <div className="about-form-row">
+          <label htmlFor="robot-wifi-gateway">网关</label>
+          <input
+            id="robot-wifi-gateway"
+            type="text"
+            value={wifiGateway}
+            disabled={Boolean(wifiBusy)}
+            placeholder="可选，默认 x.x.x.1"
+            onChange={(event) => setWifiGateway(event.target.value.slice(0, 64))}
+          />
+        </div>
+        <div className="about-card-actions">
+          <button type="button" disabled={Boolean(wifiBusy)} onClick={() => void runWifiAction("wifiSave")}>
+            {wifiBusy === "save" ? "保存中…" : "保存设置"}
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={Boolean(wifiBusy)}
+            onClick={() => void runWifiAction("wifiDeploy")}
+          >
+            {wifiBusy === "deploy" ? "部署中…" : "USB 部署 WiFi"}
+          </button>
+          <button type="button" disabled={Boolean(wifiBusy)} onClick={() => void runWifiAction("wifiProbe")}>
+            {wifiBusy === "probe" ? "探测中…" : "探测"}
+          </button>
+          <button type="button" disabled={Boolean(wifiBusy)} onClick={() => void runWifiAction("wifiScan")}>
+            {wifiBusy === "scan" ? "扫描中…" : "扫描局域网"}
+          </button>
         </div>
       </section>
 
