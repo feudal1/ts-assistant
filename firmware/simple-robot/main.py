@@ -7,11 +7,6 @@ import time
 from machine import PWM, Pin, SoftI2C
 
 try:
-    import _thread
-except ImportError:
-    _thread = None
-
-try:
     import framebuf
 except ImportError:
     framebuf = None
@@ -42,6 +37,8 @@ STATIC = None
 STATE_FILE = "robot_state.json"
 STATUS_FILE = "wifi_status.json"
 STREAM_ACTIVE = False
+CAMERA = None
+CAMERA_SIZE = None
 
 
 def load_wifi():
@@ -186,6 +183,35 @@ def connect_wifi(load_err=""):
     wlan = net.WLAN(net.STA_IF)
     wlan.active(True)
     time.sleep(0.4)
+    if STATIC and STATIC[0]:
+        try:
+            wlan.ifconfig(STATIC)
+        except Exception as e:
+            print("STATIC", e)
+    if not wlan.isconnected():
+        oled_show_lines("WiFi...", SSID[:16])
+        t0 = time.ticks_ms()
+        # A soft reset may leave the radio association running. Wait for that attempt
+        # before calling connect again; ESP-IDF rejects connect() while STA is busy.
+        try:
+            connecting = wlan.status() == net.STAT_CONNECTING
+        except Exception:
+            connecting = False
+        if not connecting:
+            try:
+                wlan.connect(SSID, PASSWORD)
+            except Exception as e:
+                print("WIFI CONNECT", e)
+        while not wlan.isconnected():
+            if time.ticks_diff(time.ticks_ms(), t0) > 25000:
+                try:
+                    wlan.disconnect()
+                except Exception:
+                    pass
+                oled_show_lines("WiFi fail", SSID[:16])
+                save_status("", "connect-timeout")
+                return ""
+            time.sleep(0.3)
     # 电池供不起默认 20dBm 的发射尖峰：屏显示 WiFi OK 但电脑 ARP 都没有。
     # 降功率换稳定；旁边再并一颗 470μF～1000μF 到 5V-GND 更稳。
     try:
@@ -196,21 +222,6 @@ def connect_wifi(load_err=""):
         wlan.config(pm=wlan.PM_NONE)
     except Exception:
         pass
-    if STATIC and STATIC[0]:
-        try:
-            wlan.ifconfig(STATIC)
-        except Exception as e:
-            print("STATIC", e)
-    if not wlan.isconnected():
-        oled_show_lines("WiFi...", SSID[:16])
-        wlan.connect(SSID, PASSWORD)
-        t0 = time.ticks_ms()
-        while not wlan.isconnected():
-            if time.ticks_diff(time.ticks_ms(), t0) > 25000:
-                oled_show_lines("WiFi fail", SSID[:16])
-                save_status("", "connect-timeout")
-                return ""
-            time.sleep(0.3)
     # 有的固件要连上后再设一次静态地址才稳
     if STATIC and STATIC[0]:
         try:
@@ -296,46 +307,40 @@ def _release(cam):
                 pass
 
 
-def capture_jpeg(preview=False):
-    try:
-        from camera import Camera, FrameSize, PixelFormat
-    except ImportError:
-        return None
+def get_camera(preview=True):
+    global CAMERA, CAMERA_SIZE
+    from camera import Camera, FrameSize, PixelFormat
+
     small = getattr(FrameSize, "QVGA", None)
     big = getattr(FrameSize, "SVGA", None) or getattr(FrameSize, "VGA", None) or small
     fs = small if preview else big
-    for p in CAM_PRESETS:
-        cam = None
-        try:
-            cam = Camera(
-                data_pins=p["d"],
-                vsync_pin=p["vs"],
-                href_pin=p["hr"],
-                pclk_pin=p["pc"],
-                xclk_pin=p["xc"],
-                sda_pin=p["sd"],
-                scl_pin=p["sc"],
-                powerdown_pin=-1,
-                reset_pin=-1,
-            )
-            try:
-                cam.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
-            except Exception:
-                pass
-            good = 0
-            for _ in range(10):
-                img = cam.capture()
-                if img and len(img) > 200:
-                    good += 1
-                    if good >= 3:
-                        data = bytes(img)
-                        _release(cam)
-                        return data
-                time.sleep(0.25)
-        except Exception:
-            pass
-        if cam is not None:
-            _release(cam)
+    if CAMERA is None:
+        p = CAM_PRESETS[0]
+        CAMERA = Camera(
+            data_pins=p["d"], vsync_pin=p["vs"], href_pin=p["hr"],
+            pclk_pin=p["pc"], xclk_pin=p["xc"], sda_pin=p["sd"],
+            scl_pin=p["sc"], powerdown_pin=-1, reset_pin=-1,
+        )
+        CAMERA.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG, fb_count=1)
+        CAMERA_SIZE = fs
+    elif CAMERA_SIZE != fs:
+        CAMERA.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
+        CAMERA_SIZE = fs
+    return CAMERA
+
+
+def capture_jpeg(preview=False):
+    cam = get_camera(preview)
+    good = 0
+    for _ in range(12):
+        img = cam.capture()
+        if img and len(img) > 200:
+            good += 1
+            data = bytes(img)
+            cam.free_buffer()
+            if good >= 3:
+                return data
+        time.sleep(0.08)
     return None
 
 
@@ -379,24 +384,17 @@ def parse_req(raw):
 
 
 def send_bytes(conn, status, content_type, data):
-    if data is None:
-        data = b""
-    hdr = (
-        "HTTP/1.0 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n"
+    data = data or b""
+    header = (
+        "HTTP/1.0 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
+        "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n"
         % (status, content_type, len(data))
     )
-    conn.send(hdr.encode("utf-8"))
-    if data:
-        mv = memoryview(data)
-        i = 0
-        while i < len(mv):
-            conn.send(mv[i : i + 1024])
-            i += 1024
+    conn.sendall(header.encode() + data)
 
 
 def send_json(conn, obj, code="200 OK"):
-    raw = json.dumps(obj)
-    send_bytes(conn, code, "application/json", raw.encode("utf-8"))
+    send_bytes(conn, code, "application/json", json.dumps(obj).encode())
 
 
 def stream_camera(conn):
@@ -405,57 +403,44 @@ def stream_camera(conn):
         send_json(conn, {"ok": False, "message": "camera busy"}, "503 Service Unavailable")
         return
     STREAM_ACTIVE = True
-    cam = None
     try:
-        from camera import Camera, FrameSize, PixelFormat
-
-        fs = getattr(FrameSize, "QVGA", None)
-        preset = CAM_PRESETS[0]
-        cam = Camera(
-            data_pins=preset["d"],
-            vsync_pin=preset["vs"],
-            href_pin=preset["hr"],
-            pclk_pin=preset["pc"],
-            xclk_pin=preset["xc"],
-            sda_pin=preset["sd"],
-            scl_pin=preset["sc"],
-            powerdown_pin=-1,
-            reset_pin=-1,
-        )
-        cam.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
-        conn.settimeout(5)
-        conn.send(
+        cam = get_camera(True)
+        # Warm up and validate JPEG before committing the multipart response.
+        image = capture_jpeg(True)
+        if not image:
+            send_json(conn, {"ok": False, "message": "camera returned no JPEG frames"}, "500 Internal Server Error")
+            return
+        conn.settimeout(8)
+        conn.sendall(
             b"HTTP/1.0 200 OK\r\n"
             b"Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
             b"Cache-Control: no-store\r\n"
             b"Access-Control-Allow-Origin: *\r\n"
             b"Connection: close\r\n\r\n"
         )
-        good = 0
         while True:
-            img = cam.capture()
-            if not img or len(img) < 200:
-                time.sleep(0.05)
-                continue
-            good += 1
-            if good <= 2:
-                continue
-            data = bytes(img)
-            head = b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
-            head += str(len(data)).encode() + b"\r\n\r\n"
-            conn.send(head)
-            view = memoryview(data)
+            header = b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+            conn.sendall(header + str(len(image)).encode() + b"\r\n\r\n")
+            view = memoryview(image)
             offset = 0
             while offset < len(view):
-                end = min(offset + 1024, len(view))
-                conn.send(view[offset:end])
-                offset = end
-            conn.send(b"\r\n")
-    except Exception as e:
-        print("STREAM", e)
+                offset += conn.send(view[offset:offset + 1024])
+            conn.sendall(b"\r\n")
+            time.sleep(0.04)
+            frame = cam.capture()
+            image = bytes(frame) if frame and len(frame) > 200 else None
+            cam.free_buffer()
+            if image is None:
+                time.sleep(0.05)
+                frame = cam.capture()
+                image = bytes(frame) if frame and len(frame) > 200 else None
+                cam.free_buffer()
+                if image is None:
+                    raise RuntimeError("camera stopped returning frames")
+    except Exception as error:
+        print("STREAM", error)
     finally:
-        if cam is not None:
-            _release(cam)
+        # Keep the initialized sensor alive. v0.6.2 can wedge after camera deinit/reinit.
         STREAM_ACTIVE = False
 
 
@@ -463,99 +448,71 @@ def handle(conn, ip):
     raw = b""
     try:
         conn.settimeout(3)
-        while True:
+        while b"\r\n\r\n" not in raw and len(raw) < 8192:
             chunk = conn.recv(1024)
             if not chunk:
                 break
             raw += chunk
-            if b"\r\n\r\n" in raw:
-                # 若有 Content-Length，补齐 body
-                head = raw.split(b"\r\n\r\n", 1)[0]
-                cl = 0
-                for h in head.split(b"\r\n"):
-                    if h.lower().startswith(b"content-length:"):
-                        try:
-                            cl = int(h.split(b":", 1)[1].strip())
-                        except Exception:
-                            cl = 0
-                body = raw.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in raw else b""
-                while len(body) < cl:
-                    more = conn.recv(1024)
-                    if not more:
-                        break
-                    body += more
-                    raw = head + b"\r\n\r\n" + body
-                break
-            if len(raw) > 8192:
-                break
-    except Exception:
-        pass
-    if not raw:
-        conn.close()
-        return
-    method, path, q, body = parse_req(raw)
-    if path == "/status" or path == "/":
-        send_json(conn, {"ok": True, "ip": ip, "port": PORT, "angle": read_angle(), "ssid": SSID})
-    elif path == "/snap":
-        if STREAM_ACTIVE:
-            send_json(conn, {"ok": False, "message": "camera busy; stop stream first"}, "503 Service Unavailable")
-            conn.close()
+        if not raw:
             return
-        preview = q.get("preview") in ("1", "true", "True")
-        img = capture_jpeg(preview)
-        if not img:
-            send_json(conn, {"ok": False, "message": "capture failed"}, "500 Internal Server Error")
+        head, body = raw.split(b"\r\n\r\n", 1)
+        content_length = 0
+        for line in head.split(b"\r\n"):
+            if line.lower().startswith(b"content-length:"):
+                content_length = int(line.split(b":", 1)[1].strip())
+        while len(body) < content_length:
+            chunk = conn.recv(min(1024, content_length - len(body)))
+            if not chunk:
+                break
+            body += chunk
+        method, path, query, _ = parse_req(head + b"\r\n\r\n" + body)
+        if path in ("/status", "/"):
+            send_json(conn, {"ok": True, "ip": ip, "port": PORT, "angle": read_angle(), "ssid": SSID, "stream": True, "streaming": STREAM_ACTIVE})
+        elif path == "/stream":
+            stream_camera(conn)
+        elif path == "/snap":
+            if STREAM_ACTIVE:
+                send_json(conn, {"ok": False, "message": "camera busy; stop stream first"}, "503 Service Unavailable")
+            else:
+                image = capture_jpeg(query.get("preview") in ("1", "true", "True"))
+                if image:
+                    send_bytes(conn, "200 OK", "image/jpeg", image)
+                else:
+                    send_json(conn, {"ok": False, "message": "capture failed"}, "500 Internal Server Error")
+        elif path == "/move":
+            payload = json.loads(body.decode()) if body else {}
+            angle = int(query.get("angle", payload.get("angle", 90)))
+            speed = int(query.get("speed", payload.get("speed", 90)))
+            done = servo_sweep(angle, speed, payload.get("from"))
+            send_json(conn, {"ok": True, "angle": done})
+        elif path == "/show":
+            payload = json.loads(body.decode()) if body else {}
+            data = str(query.get("hex") or payload.get("hex") or "")
+            send_json(conn, {"ok": bool(data) and oled_show_hex(data)})
         else:
-            send_bytes(conn, "200 OK", "image/jpeg", img)
-    elif path == "/stream":
-        stream_camera(conn)
+            send_json(conn, {"ok": False, "message": "not found"}, "404 Not Found")
+    except Exception as error:
+        print("HTTP ERROR", error)
+    finally:
         try:
             conn.close()
         except Exception:
             pass
-        return
-    elif path == "/move":
-        try:
-            payload = json.loads(body.decode("utf-8")) if body else {}
-        except Exception:
-            payload = {}
-        angle = int(q.get("angle") or payload.get("angle") or 90)
-        speed = int(q.get("speed") or payload.get("speed") or 90)
-        fr = payload.get("from")
-        done = servo_sweep(angle, speed, fr)
-        send_json(conn, {"ok": True, "angle": done})
-    elif path == "/show":
-        try:
-            payload = json.loads(body.decode("utf-8")) if body else {}
-        except Exception:
-            payload = {}
-        hexdata = str(q.get("hex") or payload.get("hex") or "")
-        ok = bool(hexdata) and oled_show_hex(hexdata)
-        send_json(conn, {"ok": ok})
-    else:
-        send_json(conn, {"ok": False, "message": "not found"}, "404 Not Found")
-    try:
-        conn.close()
-    except Exception:
-        pass
 
 
 def serve(ip):
     addr = socket.getaddrinfo("0.0.0.0", PORT)[0][-1]
-    s = socket.socket()
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(addr)
-    s.listen(2)
-    print("HTTP", ip, PORT)
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(addr)
+    server.listen(2)
+    print("HTTP", ip, PORT, "MJPEG single-task")
     while True:
         try:
-            conn, _ = s.accept()
-            if _thread is None:
-                handle(conn, ip)
-            else:
-                _thread.start_new_thread(handle, (conn, ip))
-        except Exception as e:
-            print("ERR", e)
+            conn, _ = server.accept()
+            handle(conn, ip)
+        except Exception as error:
+            print("ERR", error)
             time.sleep(0.05)
 
 

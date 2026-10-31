@@ -670,6 +670,7 @@ export default function SimpleRobotPage() {
                 src={`/api/simple-robot?stream=1&t=${streamVersion}`}
                 alt="摄像头实时视频流"
                 onError={failStream}
+                onLoad={() => setHasPhoto(true)}
                 style={{ width: "100%", height: "100%", objectFit: "contain" }}
               />
             ) : hasPhoto ? (
@@ -712,7 +713,7 @@ export default function SimpleRobotPage() {
         ) : (
           <div className="about-muted" style={{ marginTop: 8 }}>
             窗口已收起{hasPhoto ? "（仍保留最近一张照片）" : ""}
-            {previewOn ? " · 预览仍在后台取帧" : ""}
+            {previewOn ? " · MJPEG 视频流保持连接" : ""}
           </div>
         )}
         <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
@@ -773,7 +774,7 @@ export default function SimpleRobotPage() {
         </div>
         {previewNote ? <p className="about-error" style={{ marginTop: 8 }}>预览停了：{previewNote}</p> : null}
         <div className="about-muted" style={{ marginTop: 8 }}>
-          视频流走局域网 MJPEG（可电池供电、拔掉 USB）；USB 串口只用于控制和拍照。AI
+          视频流优先走局域网；WiFi 不通时通过 USB 串口连续传 JPEG（低帧率）。USB 视频期间先关闭流再控制机器人。AI
           会同时给两段：屏幕显示≤18 字写上小屏；网页显示不限字。摄像头要刷带 camera
           模块的 MicroPython 固件。模型是智谱 GLM（glm-5.3-flash），Key 在「模型设置」页的 ZCode
           卡片。
@@ -914,7 +915,7 @@ export default function SimpleRobotPage() {
             autoComplete="off"
             maxLength={3}
             value={angleText}
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || previewOn}
             onFocus={selectEntire}
             onMouseUp={selectEntire}
             onChange={(event) => writeAngleDraft(event.target.value)}
@@ -930,7 +931,7 @@ export default function SimpleRobotPage() {
           <span className="about-muted">度，回车就转</span>
           <button
             type="button"
-            disabled={Boolean(busy) || lastAngle == null}
+            disabled={Boolean(busy) || previewOn || lastAngle == null}
             onClick={() => void showText(`${lastAngle}°`)}
           >
             显示当前角度
@@ -945,7 +946,7 @@ export default function SimpleRobotPage() {
             max={180}
             step={1}
             value={angle}
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || previewOn}
             onChange={(event) => {
               const next = clamp(Number(event.target.value), 0, 180);
               angleDraft.current = String(next);
@@ -957,11 +958,11 @@ export default function SimpleRobotPage() {
         </div>
         <div className="about-card-actions" style={{ marginTop: 10 }}>
           {PRESETS.map((preset) => (
-            <button key={preset} type="button" disabled={Boolean(busy)} onClick={() => void move(preset)}>
+            <button key={preset} type="button" disabled={Boolean(busy) || previewOn} onClick={() => void move(preset)}>
               {preset}°
             </button>
           ))}
-          <button type="button" className="primary" disabled={Boolean(busy)} onClick={() => void move()}>
+          <button type="button" className="primary" disabled={Boolean(busy) || previewOn} onClick={() => void move()}>
             {busy === "move" ? "转动中…" : "转到"}
           </button>
         </div>
@@ -974,7 +975,7 @@ export default function SimpleRobotPage() {
             max={360}
             step={1}
             value={speed}
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || previewOn}
             onChange={(event) => {
               const next = clamp(Number(event.target.value), 1, 360);
               speedDraft.current = String(next);
@@ -989,7 +990,7 @@ export default function SimpleRobotPage() {
             inputMode="numeric"
             maxLength={3}
             value={speedText}
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || previewOn}
             onFocus={selectEntire}
             onMouseUp={selectEntire}
             onChange={(event) => {
@@ -1012,10 +1013,10 @@ export default function SimpleRobotPage() {
       <section className="about-card">
         <div className="about-card-head">
           <h3>动作列表</h3>
-          <button type="button" disabled={Boolean(busy) || steps.length >= 12} onClick={addStep}>
+          <button type="button" disabled={Boolean(busy) || previewOn || steps.length >= 12} onClick={addStep}>
             添加动作
           </button>
-          <button type="button" disabled={Boolean(busy) || steps.length === 0} onClick={undoStep}>
+          <button type="button" disabled={Boolean(busy) || previewOn || steps.length === 0} onClick={undoStep}>
             回退
           </button>
         </div>
@@ -1028,7 +1029,7 @@ export default function SimpleRobotPage() {
             max={360}
             step={1}
             value={allSpeed}
-            disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || previewOn}
             onChange={(event) => setEverySpeed(Number(event.target.value))}
             style={{ flex: "1 1 160px", minWidth: 140 }}
           />
@@ -1055,7 +1056,7 @@ export default function SimpleRobotPage() {
                     max={360}
                     step={1}
                     value={Math.min(360, Math.max(1, Number(step.speed) || 1))}
-                    disabled={Boolean(busy)}
+                    disabled={Boolean(busy) || previewOn}
                     onChange={(event) => setStepSpeed(step.id, Number(event.target.value))}
                     style={{ flex: "1 1 140px", minWidth: 120 }}
                   />
@@ -1069,13 +1070,13 @@ export default function SimpleRobotPage() {
           </div>
         )}
         <div className="about-card-actions" style={{ marginTop: 10 }}>
-          <button type="button" className="primary" disabled={Boolean(busy) || steps.length < 1} onClick={() => void playSteps()}>
+          <button type="button" className="primary" disabled={Boolean(busy) || previewOn || steps.length < 1} onClick={() => void playSteps()}>
             {busy === "sequence" ? "列表转动中…" : "按列表执行"}
           </button>
-          <button type="button" disabled={Boolean(busy)} onClick={returnNow}>
+          <button type="button" disabled={Boolean(busy) || previewOn} onClick={returnNow}>
             马上匀速回到最初 {baseline.angle}°
           </button>
-          <button type="button" disabled={busy !== "sequence"} onClick={() => void stopSequence()}>
+          <button type="button" disabled={busy !== "sequence" || previewOn} onClick={() => void stopSequence()}>
             退出列表
           </button>
         </div>
@@ -1093,7 +1094,7 @@ export default function SimpleRobotPage() {
             type="text"
             maxLength={40}
             value={text}
-            disabled={Boolean(busy)}
+            disabled={Boolean(busy) || previewOn}
             placeholder="要显示的字"
             onChange={(event) => setText(event.target.value.slice(0, 40))}
             onKeyDown={(event) => {
@@ -1103,7 +1104,7 @@ export default function SimpleRobotPage() {
               }
             }}
           />
-          <button type="button" className="primary" disabled={Boolean(busy)} onClick={() => void showText()}>
+          <button type="button" className="primary" disabled={Boolean(busy) || previewOn} onClick={() => void showText()}>
             {busy === "show" ? "显示中…" : "显示"}
           </button>
         </div>

@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +23,9 @@ const FIRMWARE_DIR = path.join(PROJECT_ROOT, "firmware", "simple-robot");
 let chain = Promise.resolve();
 let cachedPort = { port: "", at: 0 };
 let activeChild = null;
+let streamChild = null;
+let streamSerial = null;
+let streamBusy = false;
 let stopRequested = false;
 
 function enqueue(task) {
@@ -1212,6 +1215,110 @@ function moveMessage(result, speed) {
   return `舵机${fromText}转到 ${result.angle}°，速度 ${speed}°/秒${seconds}。`;
 }
 
+async function hardResetUsbBoard(port) {
+  try {
+    await execFileAsync(
+      "python",
+      ["-m", "mpremote", "connect", port, "exec", "import machine; machine.reset()"],
+      { timeout: 1800, windowsHide: true },
+    );
+  } catch (error) {
+    // machine.reset() intentionally drops the REPL before mpremote can finish.
+    if (!error.killed) throw error;
+  }
+}
+
+async function streamOverUsb(port, req, res) {
+  if (streamBusy) {
+    sendJson(res, 409, { ok: false, message: "已经有一个 USB 视频流在运行。" });
+    return;
+  }
+  streamBusy = true;
+  streamSerial = port;
+  const script = path.join(FIRMWARE_DIR, "usb_stream.py");
+  try {
+    await fs.access(script);
+    await hardResetUsbBoard(port);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+  } catch (error) {
+    streamBusy = false;
+    streamSerial = null;
+    sendJson(res, 502, { ok: false, message: `复位 USB 板子失败：${error.message}` });
+    return;
+  }
+  const child = spawn("python", ["-m", "mpremote", "connect", port, "run", script], {
+    windowsHide: true,
+    env: { ...process.env, PYTHONUNBUFFERED: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  streamChild = child;
+  let buffer = "";
+  let diagnostic = "";
+  let started = false;
+  let ended = false;
+  let startupTimer;
+  const finish = async (code) => {
+    if (ended) return;
+    ended = true;
+    clearTimeout(startupTimer);
+    if (streamChild === child) streamChild = null;
+    const resetPort = streamSerial;
+    if (!res.destroyed && !res.writableEnded) {
+      if (!started) {
+        sendJson(res, 502, {
+          ok: false,
+          message: diagnostic.trim().slice(-700) || `USB 摄像头流进程已退出（code ${code ?? "?"}）。请检查摄像头排线和固件，再重试。`,
+        });
+      }
+      else res.end();
+    }
+    if (streamSerial === resetPort) streamSerial = null;
+    streamBusy = false;
+  };
+  const stop = () => {
+    if (!child.killed) child.kill();
+  };
+  res.on("close", stop);
+  startupTimer = setTimeout(() => {
+    if (!started) stop();
+  }, 20000);
+  child.stdout.setEncoding("ascii");
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk;
+    if (buffer.length > 300000) buffer = buffer.slice(-300000);
+    let nl;
+    while ((nl = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      const match = line.match(/^ROBOT_FRAME:(\d+):([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        if (line) diagnostic = `${diagnostic}${line}\n`.slice(-1200);
+        continue;
+      }
+      const jpg = Buffer.from(match[2], "base64");
+      if (jpg.length !== Number(match[1]) || jpg[0] !== 0xff || jpg[1] !== 0xd8) continue;
+      if (!started) {
+        started = true;
+        clearTimeout(startupTimer);
+        res.writeHead(200, {
+          "Content-Type": "multipart/x-mixed-replace; boundary=frame",
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
+        });
+      }
+      res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpg.length}\r\n\r\n`);
+      res.write(jpg);
+      res.write("\r\n");
+    }
+  });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    diagnostic = `${diagnostic}${chunk}`.slice(-1200);
+  });
+  child.on("error", finish);
+  child.on("close", finish);
+}
+
 export async function handleSimpleRobot(req, res) {
   const url = new URL(req.url || "/", "http://127.0.0.1");
   if (url.pathname !== "/api/simple-robot") return false;
@@ -1221,18 +1328,21 @@ export async function handleSimpleRobot(req, res) {
     if (req.method === "GET") {
       if (url.searchParams.get("stream") === "1") {
         const wifi = await loadWifiConfig();
-        if (!wifi.host) {
-          sendJson(res, 503, {
-            ok: false,
-            message: "视频流需要先通过 USB 部署 WiFi；USB 串口只支持低速拍照。",
-          });
+        if (streamBusy) {
+          sendJson(res, 409, { ok: false, message: "已经有一个 USB 视频流在运行。" });
           return true;
         }
-        if (!(await probeWifiHost(wifi.host, wifi.port || 8080, 1200))) {
-          sendJson(res, 503, {
-            ok: false,
-            message: `板子 WiFi ${wifi.host}:${wifi.port} 当前不可达。插 USB 后重新部署 WiFi，或确认板子和电脑在同一局域网。`,
-          });
+        const port = await findPort();
+        if (port) {
+          let wifiAlive = false;
+          if (wifi.host) wifiAlive = Boolean(await probeWifiHost(wifi.host, wifi.port || 8080, 900));
+          if (!wifiAlive) {
+            await streamOverUsb(port, req, res);
+            return true;
+          }
+        }
+        if (!wifi.host) {
+          sendJson(res, 503, { ok: false, message: "没检测到 USB 板子，也没有可用的 WiFi 视频服务。" });
           return true;
         }
         const controller = new AbortController();
@@ -1243,6 +1353,10 @@ export async function handleSimpleRobot(req, res) {
           clearTimeout(connectTimer);
           if (!upstream.ok || !upstream.body) {
             const detail = await upstream.text().catch(() => "");
+            if (port && !res.destroyed) {
+              await streamOverUsb(port, req, res);
+              return true;
+            }
             sendJson(res, upstream.status || 502, {
               ok: false,
               message: detail || `板端视频流启动失败（HTTP ${upstream.status}）`,
@@ -1270,6 +1384,10 @@ export async function handleSimpleRobot(req, res) {
           }
         } catch (error) {
           clearTimeout(connectTimer);
+          if (port && !res.destroyed && !controller.signal.aborted) {
+            await streamOverUsb(port, req, res);
+            return true;
+          }
           if (!res.destroyed && !res.headersSent) {
             sendJson(res, 502, {
               ok: false,
@@ -1344,6 +1462,10 @@ export async function handleSimpleRobot(req, res) {
     if (body?.action === "stop") {
       requestStop();
       sendJson(res, 200, { ok: true, message: "正在退出列表" });
+      return true;
+    }
+    if (streamBusy) {
+      sendJson(res, 409, { ok: false, message: "USB 视频流正在运行。请先关闭视频流，再控制机器人。" });
       return true;
     }
     stopRequested = false;
