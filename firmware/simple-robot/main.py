@@ -7,6 +7,11 @@ import time
 from machine import PWM, Pin, SoftI2C
 
 try:
+    import _thread
+except ImportError:
+    _thread = None
+
+try:
     import framebuf
 except ImportError:
     framebuf = None
@@ -36,6 +41,7 @@ PASSWORD = ""
 STATIC = None
 STATE_FILE = "robot_state.json"
 STATUS_FILE = "wifi_status.json"
+STREAM_ACTIVE = False
 
 
 def load_wifi():
@@ -393,6 +399,66 @@ def send_json(conn, obj, code="200 OK"):
     send_bytes(conn, code, "application/json", raw.encode("utf-8"))
 
 
+def stream_camera(conn):
+    global STREAM_ACTIVE
+    if STREAM_ACTIVE:
+        send_json(conn, {"ok": False, "message": "camera busy"}, "503 Service Unavailable")
+        return
+    STREAM_ACTIVE = True
+    cam = None
+    try:
+        from camera import Camera, FrameSize, PixelFormat
+
+        fs = getattr(FrameSize, "QVGA", None)
+        preset = CAM_PRESETS[0]
+        cam = Camera(
+            data_pins=preset["d"],
+            vsync_pin=preset["vs"],
+            href_pin=preset["hr"],
+            pclk_pin=preset["pc"],
+            xclk_pin=preset["xc"],
+            sda_pin=preset["sd"],
+            scl_pin=preset["sc"],
+            powerdown_pin=-1,
+            reset_pin=-1,
+        )
+        cam.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
+        conn.settimeout(5)
+        conn.send(
+            b"HTTP/1.0 200 OK\r\n"
+            b"Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
+            b"Cache-Control: no-store\r\n"
+            b"Access-Control-Allow-Origin: *\r\n"
+            b"Connection: close\r\n\r\n"
+        )
+        good = 0
+        while True:
+            img = cam.capture()
+            if not img or len(img) < 200:
+                time.sleep(0.05)
+                continue
+            good += 1
+            if good <= 2:
+                continue
+            data = bytes(img)
+            head = b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+            head += str(len(data)).encode() + b"\r\n\r\n"
+            conn.send(head)
+            view = memoryview(data)
+            offset = 0
+            while offset < len(view):
+                end = min(offset + 1024, len(view))
+                conn.send(view[offset:end])
+                offset = end
+            conn.send(b"\r\n")
+    except Exception as e:
+        print("STREAM", e)
+    finally:
+        if cam is not None:
+            _release(cam)
+        STREAM_ACTIVE = False
+
+
 def handle(conn, ip):
     raw = b""
     try:
@@ -431,12 +497,23 @@ def handle(conn, ip):
     if path == "/status" or path == "/":
         send_json(conn, {"ok": True, "ip": ip, "port": PORT, "angle": read_angle(), "ssid": SSID})
     elif path == "/snap":
+        if STREAM_ACTIVE:
+            send_json(conn, {"ok": False, "message": "camera busy; stop stream first"}, "503 Service Unavailable")
+            conn.close()
+            return
         preview = q.get("preview") in ("1", "true", "True")
         img = capture_jpeg(preview)
         if not img:
             send_json(conn, {"ok": False, "message": "capture failed"}, "500 Internal Server Error")
         else:
             send_bytes(conn, "200 OK", "image/jpeg", img)
+    elif path == "/stream":
+        stream_camera(conn)
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return
     elif path == "/move":
         try:
             payload = json.loads(body.decode("utf-8")) if body else {}
@@ -473,7 +550,10 @@ def serve(ip):
     while True:
         try:
             conn, _ = s.accept()
-            handle(conn, ip)
+            if _thread is None:
+                handle(conn, ip)
+            else:
+                _thread.start_new_thread(handle, (conn, ip))
         except Exception as e:
             print("ERR", e)
             time.sleep(0.05)

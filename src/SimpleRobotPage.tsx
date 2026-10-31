@@ -156,7 +156,7 @@ export default function SimpleRobotPage() {
   const [screenText, setScreenText] = useState("");
   const [previewOn, setPreviewOn] = useState(false);
   const [previewNote, setPreviewNote] = useState("");
-  const [frameAt, setFrameAt] = useState(0);
+  const [streamVersion, setStreamVersion] = useState(0);
   const [wiringOpen, setWiringOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(() => stored.cameraOpen !== false);
   const previewOnRef = useRef(false);
@@ -204,35 +204,6 @@ export default function SimpleRobotPage() {
     };
   }, [refreshStatus]);
 
-  /** 实时预览循环：一帧拍完拷回来，歇 1 秒再来下一帧。出错自动停。 */
-  const previewLoop = useCallback(async () => {
-    while (previewOnRef.current) {
-      try {
-        const res = await fetch("/api/simple-robot", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "snap", preview: true }),
-        });
-        const data = (await res.json()) as { ok?: boolean; message?: string; via?: string };
-        if (!previewOnRef.current) break;
-        if (!res.ok || !data.ok) {
-          throw new Error(data.message || "预览失败");
-        }
-        setHasPhoto(true);
-        setPhotoVer(Date.now());
-        setFrameAt(Date.now());
-        setPreviewNote("");
-        // WiFi 一帧通常远快于 USB 串口；歇一会再取下一帧
-        await new Promise((resolve) => setTimeout(resolve, data.via === "wifi" ? 300 : 1000));
-      } catch (err) {
-        if (!previewOnRef.current) break;
-        previewOnRef.current = false;
-        setPreviewOn(false);
-        setPreviewNote(err instanceof Error ? err.message : String(err));
-      }
-    }
-  }, []);
-
   const togglePreview = useCallback(() => {
     if (previewOnRef.current) {
       previewOnRef.current = false;
@@ -243,8 +214,19 @@ export default function SimpleRobotPage() {
     previewOnRef.current = true;
     setPreviewOn(true);
     setPreviewNote("");
-    void previewLoop();
-  }, [previewLoop]);
+    setStreamVersion((version) => version + 1);
+  }, []);
+
+  const failStream = useCallback(() => {
+    if (!previewOnRef.current) return;
+    previewOnRef.current = false;
+    setPreviewOn(false);
+    setPreviewNote(
+      status?.port && !status.wifi?.reachable
+        ? "USB 已识别，但板子 WiFi 不通。点「USB 部署 WiFi」后再开视频流。"
+        : "视频流连接失败。确认板子 WiFi 已部署，且板子与电脑在同一局域网。",
+    );
+  }, [status]);
 
   const writeAngleDraft = useCallback((raw: string) => {
     const digits = nextDegreeDigits(angleDraft.current, raw);
@@ -683,7 +665,14 @@ export default function SimpleRobotPage() {
               marginTop: 8,
             }}
           >
-            {hasPhoto ? (
+            {previewOn ? (
+              <img
+                src={`/api/simple-robot?stream=1&t=${streamVersion}`}
+                alt="摄像头实时视频流"
+                onError={failStream}
+                style={{ width: "100%", height: "100%", objectFit: "contain" }}
+              />
+            ) : hasPhoto ? (
               <img
                 src={`/api/simple-robot?photo=1&t=${photoVer}`}
                 alt="摄像头画面"
@@ -717,22 +706,8 @@ export default function SimpleRobotPage() {
                   display: "inline-block",
                 }}
               />
-              {previewOn ? "实时预览中" : "窗口空闲"}
+              {previewOn ? "MJPEG 视频流中" : "窗口空闲"}
             </div>
-            {previewOn && frameAt ? (
-              <div
-                style={{
-                  position: "absolute",
-                  bottom: 6,
-                  right: 10,
-                  fontSize: 11,
-                  color: "#8a9990",
-                  textShadow: "0 1px 2px rgba(0,0,0,0.7)",
-                }}
-              >
-                {new Date(frameAt).toLocaleTimeString("zh-CN", { hour12: false })} 帧
-              </div>
-            ) : null}
           </div>
         ) : (
           <div className="about-muted" style={{ marginTop: 8 }}>
@@ -743,9 +718,9 @@ export default function SimpleRobotPage() {
         <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
           <div className="about-card-actions" style={{ marginTop: 0 }}>
             <button type="button" className="primary" onClick={togglePreview}>
-              {previewOn ? "关闭预览" : "开启实时预览"}
+              {previewOn ? "关闭视频流" : "开启视频流"}
             </button>
-            <button type="button" disabled={Boolean(busy)} onClick={() => void snap()}>
+            <button type="button" disabled={Boolean(busy) || previewOn} onClick={() => void snap()}>
               {busy === "snap" ? "拍照中…" : "拍照"}
             </button>
           </div>
@@ -756,7 +731,7 @@ export default function SimpleRobotPage() {
               type="text"
               maxLength={120}
               value={aiPrompt}
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || previewOn}
               placeholder="想问什么，例如：这张照片拍到了什么"
               onChange={(event) => setAiPrompt(event.target.value.slice(0, 120))}
               onKeyDown={(event) => {
@@ -771,12 +746,12 @@ export default function SimpleRobotPage() {
             <button
               type="button"
               className="primary"
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || previewOn}
               onClick={() => void aiSay(false)}
             >
               {busy === "aiSay" ? "AI 正在看…" : "AI 看图（屏+网页）"}
             </button>
-            <button type="button" disabled={Boolean(busy) || !hasPhoto} onClick={() => void aiSay(true)}>
+            <button type="button" disabled={Boolean(busy) || previewOn || !hasPhoto} onClick={() => void aiSay(true)}>
               用上次照片再说
             </button>
           </div>
@@ -798,7 +773,7 @@ export default function SimpleRobotPage() {
         </div>
         {previewNote ? <p className="about-error" style={{ marginTop: 8 }}>预览停了：{previewNote}</p> : null}
         <div className="about-muted" style={{ marginTop: 8 }}>
-          配好 WiFi 后预览走局域网（可电池供电、拔掉 USB）；未配置时仍走 USB 串口。AI
+          视频流走局域网 MJPEG（可电池供电、拔掉 USB）；USB 串口只用于控制和拍照。AI
           会同时给两段：屏幕显示≤18 字写上小屏；网页显示不限字。摄像头要刷带 camera
           模块的 MicroPython 固件。模型是智谱 GLM（glm-5.3-flash），Key 在「模型设置」页的 ZCode
           卡片。
