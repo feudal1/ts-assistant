@@ -194,7 +194,11 @@ export default function SimpleRobotPage() {
   const [wifiStaticIp, setWifiStaticIp] = useState("");
   const [wifiGateway, setWifiGateway] = useState("");
   const [wifiBusy, setWifiBusy] = useState<"" | "save" | "deploy" | "probe" | "scan">("");
+  const [wifiNote, setWifiNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const angleDraft = useRef(String(initialPose.angle));
+  // WiFi 输入框只在首次加载时用已存配置播种一次；之后的轮询/刷新一律不覆盖，
+  // 不然用户正在打的新 SSID/IP 会被旧值顶掉。
+  const wifiSeededRef = useRef(false);
   // WiFi 视频期间板端主循环空闲（推流在板端线程里），舵机/屏幕可以照常控制；
   // 只有 USB 视频流要独占串口，才锁控件。
   const usbStream = previewOn && status?.streamVia === "usb";
@@ -208,7 +212,8 @@ export default function SimpleRobotPage() {
       const res = await fetch(withAngle ? "/api/simple-robot?angle=1" : "/api/simple-robot");
       const data = (await res.json()) as Status;
       setStatus(data);
-      if (data.wifi) {
+      if (data.wifi && !wifiSeededRef.current) {
+        wifiSeededRef.current = true;
         if (data.wifi.ssid) setWifiSsid(data.wifi.ssid);
         if (data.wifi.host) setWifiHost(data.wifi.host);
         if (data.wifi.port) setWifiPort(String(data.wifi.port));
@@ -602,16 +607,16 @@ export default function SimpleRobotPage() {
               ? "scan"
               : "probe",
       );
-      setError("");
-      setMessage(
-        action === "wifiDeploy"
-          ? "正在经 USB 部署 WiFi 服务（约半分钟）…"
-          : action === "wifiScan"
-            ? "正在扫描局域网找板子…"
-            : action === "wifiProbe"
-              ? "正在探测板子…"
-              : "正在保存…",
-      );
+      setWifiNote({
+        text:
+          action === "wifiDeploy"
+            ? "正在经 USB 部署 WiFi 服务：写 main.py + wifi.json，复位等连网。约半分钟到两分钟，别关页面。"
+            : action === "wifiScan"
+              ? "正在扫描局域网找板子，约十几秒…"
+              : action === "wifiProbe"
+                ? "正在探测板子…"
+                : "正在保存…",
+      });
       try {
         const res = await fetch("/api/simple-robot", {
           method: "POST",
@@ -631,11 +636,10 @@ export default function SimpleRobotPage() {
         if (data.ssid) setWifiSsid(data.ssid);
         if (data.host) setWifiHost(data.host);
         if (data.port) setWifiPort(String(data.port));
-        setMessage(data.message || "完成");
+        setWifiNote({ text: data.message || "完成" });
         void refreshStatus();
       } catch (err) {
-        setMessage("");
-        setError(err instanceof Error ? err.message : String(err));
+        setWifiNote({ text: err instanceof Error ? err.message : String(err), bad: true });
       } finally {
         setWifiBusy("");
       }
@@ -910,9 +914,9 @@ export default function SimpleRobotPage() {
       <section className="about-card">
         <h3>WiFi（电池脱机）</h3>
         <div className="about-muted" style={{ marginBottom: 8 }}>
-          只填家里 WiFi 还不能预览：必须先「USB 部署 WiFi」一次。ESP32 只支持
+          只填家里 WiFi 还不能预览：必须先「USB 部署 WiFi」一次（部署前先关掉视频流）。ESP32 只支持
           2.4GHz。DHCP 换 IP 也不怕：预览时若旧地址不通会自动扫局域网更新；想一劳永逸可填下面的固定
-          IP（选一个路由器空闲地址，如 192.168.1.50）。
+          IP（选一个路由器空闲地址，如 192.168.1.50）。这里填的内容不会被自动刷新覆盖。
         </div>
         <div className="about-form-row">
           <label htmlFor="robot-wifi-ssid">WiFi 名称</label>
@@ -999,6 +1003,14 @@ export default function SimpleRobotPage() {
             {wifiBusy === "scan" ? "扫描中…" : "扫描局域网"}
           </button>
         </div>
+        {wifiNote ? (
+          <div
+            className={wifiNote.bad ? "about-error" : "about-muted"}
+            style={{ marginTop: 8, whiteSpace: "pre-wrap" }}
+          >
+            {wifiNote.text}
+          </div>
+        ) : null}
       </section>
 
       <section className="about-card">
