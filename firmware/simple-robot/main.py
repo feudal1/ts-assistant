@@ -344,6 +344,7 @@ def get_camera(preview=True):
 def capture_jpeg(preview=False):
     cam = get_camera(preview)
     good = 0
+    started = time.ticks_ms()
     for _ in range(12):
         img = cam.capture()
         if img and len(img) > 200:
@@ -353,6 +354,10 @@ def capture_jpeg(preview=False):
             if good >= 3:
                 return data
         time.sleep(0.08)
+        # 摄像头坏了（FB-OVF）时单次 capture 要 4 秒，12 次会把单任务的板子
+        # 卡住近 1 分钟。总预算 9 秒，快速失败返回 None 让 /snap 回 500。
+        if time.ticks_diff(time.ticks_ms(), started) > 9000:
+            break
     return None
 
 
@@ -501,6 +506,9 @@ def stream_camera(conn, ip):
 
 
 def handle(conn, ip, timeout=3):
+    # STREAM_ACTIVE 在 /stream 分支里有赋值，不声明 global 的话整个函数里
+    # 它都是局部变量，/status /snap 一读就 UnboundLocalError（30ms 无回复断连）。
+    global STREAM_ACTIVE
     raw = b""
     try:
         conn.settimeout(timeout)
