@@ -196,6 +196,7 @@ function repasteQuestionImage(doc: InkDoc, shot: InkImage): InkDoc {
  * 框选/移动/复制/放大缩小；另有文本块模式（LaTeX 预览、AI 批改）。
  * AI 批改结果也留底（服务器 my_data/kaoyan_quiz/reviews/ + localStorage），
  * 重开草稿纸自动找回上一次批改。
+ * question 不传时是共用草稿纸（出题页没开题也能随手演算），没有题目贴图和 AI 批改。
  */
 export default function KaoyanScratchPaper({
   questionId,
@@ -205,14 +206,15 @@ export default function KaoyanScratchPaper({
 }: {
   questionId: string;
   subject: string;
-  question: {
+  question?: {
     stem: string;
     choices?: { key: string; text: string }[] | null;
     answer: string;
     analysis: string;
-  };
+  } | null;
   onClose: () => void;
 }) {
+  const hasQuestion = !!question;
   const [blocks, setBlocks] = useState<DraftBlock[]>([]);
   const [inkDoc, setInkDoc] = useState<InkDoc>({ strokes: [], images: [] });
   const [mode, setMode] = useState<"ink" | "text">("ink");
@@ -549,7 +551,7 @@ export default function KaoyanScratchPaper({
 
   // 打开草稿纸就带上当前题目的图，方便框选后复制、放大。删掉后本次不再自动贴回。
   useEffect(() => {
-    if (saveState !== "saved" || pastedOnce.current) return;
+    if (!hasQuestion || saveState !== "saved" || pastedOnce.current) return;
     if (inkDocRef.current.images.some((im) => im.kind === "question")) {
       pastedOnce.current = true;
       return;
@@ -577,7 +579,7 @@ export default function KaoyanScratchPaper({
     return () => {
       cancelled = true;
     };
-  }, [saveState, buildQuestionImage]);
+  }, [hasQuestion, saveState, buildQuestionImage]);
 
   useEffect(() => {
     if (!pendingPersist.current) return;
@@ -631,7 +633,7 @@ export default function KaoyanScratchPaper({
   }
 
   async function checkWork() {
-    if (checking) return;
+    if (!question || checking) return;
     const draft = blocks
       .filter((b) => b.text.trim())
       .map((b) => b.text.trim())
@@ -744,7 +746,9 @@ export default function KaoyanScratchPaper({
         </div>
       ) : null}
       <div style={headerStyle}>
-        <span style={{ fontWeight: 650, fontSize: "0.95rem", color: "#3c4658" }}>草稿纸</span>
+        <span style={{ fontWeight: 650, fontSize: "0.95rem", color: "#3c4658" }}>
+          草稿纸{hasQuestion ? "" : "（共用）"}
+        </span>
         <span style={{ color: "#8a94a4", fontSize: "0.75rem", flexShrink: 0 }}>
           {saveState === "error" ? "⚠ " : ""}
           {saveLabel}
@@ -770,15 +774,17 @@ export default function KaoyanScratchPaper({
             {previewOn ? "关闭公式预览" : "开启公式预览"}
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={() => void checkWork()}
-          disabled={checking}
-          style={checkBtn}
-          title="把题目、参考答案和草稿（文本 + 手写截图）发给 AI 批改"
-        >
-          {checking ? "AI 批改中…" : "AI 检查作业"}
-        </button>
+        {hasQuestion ? (
+          <button
+            type="button"
+            onClick={() => void checkWork()}
+            disabled={checking}
+            style={checkBtn}
+            title="把题目、参考答案和草稿（文本 + 手写截图）发给 AI 批改"
+          >
+            {checking ? "AI 批改中…" : "AI 检查作业"}
+          </button>
+        ) : null}
         <span style={{ flex: 1 }} />
         <button type="button" onClick={onClose} style={toolBtn}>
           关闭（Esc）
@@ -855,19 +861,21 @@ export default function KaoyanScratchPaper({
           )}
         </div>
       </div>
-      {/* 题目截图用的离屏渲染节点（题干+选项，KaTeX 已排版） */}
-      <div ref={renderRef} style={renderBoxStyle}>
-        <MathText text={question.stem} />
-        {question.choices?.length ? (
-          <ol style={{ listStyle: "none", padding: 0, margin: "12px 0 0" }}>
-            {question.choices.map((c) => (
-              <li key={c.key} style={{ margin: "6px 0" }}>
-                {c.key}. <MathText text={c.text} />
-              </li>
-            ))}
-          </ol>
-        ) : null}
-      </div>
+      {/* 题目截图用的离屏渲染节点（题干+选项，KaTeX 已排版）；共用草稿纸没有题目不渲染 */}
+      {question ? (
+        <div ref={renderRef} style={renderBoxStyle}>
+          <MathText text={question.stem} />
+          {question.choices?.length ? (
+            <ol style={{ listStyle: "none", padding: 0, margin: "12px 0 0" }}>
+              {question.choices.map((c) => (
+                <li key={c.key} style={{ margin: "6px 0" }}>
+                  {c.key}. <MathText text={c.text} />
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

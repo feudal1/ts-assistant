@@ -42,6 +42,9 @@ const DIFFICULTY_LABEL: Record<string, string> = {
   hard: "困难",
 };
 
+/** 出题页没开题时的共用草稿纸 id（服务器 drafts/shared.json，各科同一张） */
+const SHARED_DRAFT_ID = "shared";
+
 export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) {
   const [question, setQuestion] = useState<Question | null>(null);
   const [busy, setBusy] = useState(false);
@@ -192,9 +195,8 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
         <button
           type="button"
           onClick={() => setDraftOpen(true)}
-          disabled={!question}
           style={btn(accent, false)}
-          title="每道题一张草稿纸，内容自动保存到服务器"
+          title="打开了题目就是这道题的草稿纸；没打开题目则是一张共用草稿纸，内容自动保存到服务器"
         >
           草稿纸
         </button>
@@ -315,14 +317,25 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
           )}
         </div>
       ) : null}
-      {draftOpen && question?.id ? (
-        <KaoyanScratchPaper
-          key={question.id}
-          questionId={question.id}
-          subject={subject}
-          question={question}
-          onClose={() => setDraftOpen(false)}
-        />
+      {draftOpen ? (
+        question?.id ? (
+          <KaoyanScratchPaper
+            key={question.id}
+            questionId={question.id}
+            subject={subject}
+            question={question}
+            onClose={() => setDraftOpen(false)}
+          />
+        ) : (
+          /* 没打开题目：开共用草稿纸（数学/英语/机械共用一张） */
+          <KaoyanScratchPaper
+            key={SHARED_DRAFT_ID}
+            questionId={SHARED_DRAFT_ID}
+            subject={subject}
+            question={null}
+            onClose={() => setDraftOpen(false)}
+          />
+        )
       ) : null}
     </div>
   );
