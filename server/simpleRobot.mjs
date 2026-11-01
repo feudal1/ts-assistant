@@ -29,6 +29,18 @@ let streamBusy = false;
 let wifiStreamActive = false;
 let stopRequested = false;
 
+// AI 巡视：每 5 分钟拍一张 → GLM 看图 → 说出看到什么（写屏）→ 它自己决定转头角度。
+// 状态只活在 chat-proxy 进程里，重启后自动关（和 skyrim 自动截图一个路数）。
+const LOOK_INTERVAL_MS = 5 * 60 * 1000;
+const LOOK_HISTORY_MAX = 50;
+const LOOK_GET_HISTORY = 20;
+const LOOK_MOVE_SPEED = 60;
+let lookEnabled = false;
+let lookTimer = null;
+let lookBusy = false;
+let lookNextAt = 0;
+let lookHistory = [];
+
 function enqueue(task) {
   const result = chain.then(task, task);
   chain = result.then(
@@ -1320,7 +1332,139 @@ async function streamOverUsb(port, req, res) {
   child.on("close", finish);
 }
 
-export async function handleSimpleRobot(req, res) {
+export function lookSnapshot() {
+  return {
+    on: lookEnabled,
+    busy: lookBusy,
+    intervalMs: LOOK_INTERVAL_MS,
+    nextAt: lookNextAt,
+    history: lookHistory.slice(0, LOOK_GET_HISTORY),
+  };
+}
+
+function scheduleLook(delayMs = LOOK_INTERVAL_MS) {
+  if (lookTimer) clearTimeout(lookTimer);
+  lookNextAt = Date.now() + delayMs;
+  lookTimer = setTimeout(() => {
+    lookTimer = null;
+    void lookAroundTick("auto");
+  }, delayMs);
+  lookTimer.unref?.();
+}
+
+function startLookAround() {
+  lookEnabled = true;
+  if (!lookTimer && !lookBusy) scheduleLook(3000);
+  return lookSnapshot();
+}
+
+function stopLookAround() {
+  lookEnabled = false;
+  if (lookTimer) {
+    clearTimeout(lookTimer);
+    lookTimer = null;
+  }
+  lookNextAt = 0;
+  return lookSnapshot();
+}
+
+function buildLookPrompt(current, recentAngles) {
+  const angleText = current == null ? "未知" : `${current}`;
+  const recent = recentAngles.length ? `最近已经看过这些方向：${recentAngles.join("、")}。` : "";
+  return (
+    `你是一台小机器人，摄像头装在一个舵机上，舵机角度 0° 是最左、180° 是最右，当前镜头朝向 ${angleText}°。${recent}` +
+    "看这张照片，完成两件事：\n" +
+    `1) 用一句不超过${OLED_MAX_CHARS}个汉字的中文说出你看到了什么；\n` +
+    "2) 决定下一步往哪儿看：尽量和最近看过的方向不同，把四周都看一遍。想转头就给 0~180 的整数角度，觉得现在这个方向就合适、不用动就给 null。\n" +
+    '只输出一行 JSON，不要 markdown 也不要别的文字：{"say":"你看到的","look":角度数字或null}'
+  );
+}
+
+/** 解析巡视回复：取第一个 JSON 对象；解析不出就整段当屏幕短句、不转头。 */
+function parseLookAnswer(text) {
+  const raw = String(text || "").trim();
+  const jsonMatch = raw.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const data = JSON.parse(jsonMatch[0]);
+      let look = Number(data.look);
+      if (data.look == null || !Number.isFinite(look)) look = null;
+      else look = clampInt(look, 0, 180, null);
+      return { say: compactForScreen(data.say ?? ""), why: String(data.why ?? "").trim(), look };
+    } catch {
+      /* 掉到兜底 */
+    }
+  }
+  return { say: compactForScreen(raw), why: "", look: null };
+}
+
+async function lookAroundTick(trigger = "auto") {
+  if (lookBusy) return;
+  lookBusy = true;
+  const entry = { at: Date.now(), trigger, ok: false };
+  try {
+    if (streamBusy) throw new Error("USB 视频流占用摄像头，本轮跳过");
+    if (wifiStreamActive) throw new Error("WiFi 视频流占用摄像头，本轮跳过");
+    // 拍照和读角度都走串行队列，别和页面操作抢串口/相机；GLM 思考放队列外面，不挡用户点按钮
+    const current = await enqueue(async () => {
+      try {
+        const read = await readStoredAngle();
+        if (Number.isFinite(read?.angle)) return read.angle;
+      } catch {
+        /* 读不到就按未知角度问 */
+      }
+      return null;
+    });
+    await enqueue(() => runSnap(false));
+    const jpg = await fs.readFile(photoPath());
+    const recentAngles = lookHistory
+      .filter((item) => item.ok && Number.isFinite(item.from))
+      .slice(0, 6)
+      .map((item) => `${item.from}°`);
+    const said = await glmLookAtImage({
+      imageBase64: jpg.toString("base64"),
+      prompt: buildLookPrompt(current, recentAngles),
+      timeoutMs: 90000,
+    });
+    const parsed = parseLookAnswer(said.text);
+    if (!parsed.say && !parsed.why) throw new Error("GLM 回复没有可用文字");
+    const moved = await enqueue(async () => {
+      let to = null;
+      if (parsed.look != null && (current == null || Math.abs(parsed.look - current) >= 5)) {
+        try {
+          const move = await runMove(parsed.look, LOOK_MOVE_SPEED, current);
+          to = move.angle;
+        } catch (error) {
+          entry.note = `转头没成功：${error instanceof Error ? error.message : String(error)}`;
+        }
+      }
+      if (parsed.say) {
+        const render = await renderOled(parsed.say);
+        try {
+          await runShow(render.hex);
+          entry.screen = render.screenText;
+        } catch {
+          /* 写屏失败不算整轮失败 */
+        }
+      }
+      return to;
+    });
+    entry.ok = true;
+    entry.from = current;
+    entry.to = moved;
+    entry.say = parsed.say || compactForScreen(parsed.why);
+    entry.why = parsed.why;
+  } catch (error) {
+    entry.error = error instanceof Error ? error.message : String(error);
+  } finally {
+    lookBusy = false;
+    lookHistory.unshift(entry);
+    if (lookHistory.length > LOOK_HISTORY_MAX) lookHistory.length = LOOK_HISTORY_MAX;
+    if (lookEnabled && !lookTimer) scheduleLook();
+  }
+}
+
+async function handleSimpleRobot(req, res) {
   const url = new URL(req.url || "/", "http://127.0.0.1");
   if (url.pathname !== "/api/simple-robot") return false;
   if (req.method !== "GET" && req.method !== "POST") return false;
@@ -1458,6 +1602,7 @@ export async function handleSimpleRobot(req, res) {
         port: port || null,
         via: wifiOk ? "wifi" : port ? "usb" : null,
         streamVia: streamBusy ? "usb" : wifiStreamActive ? "wifi" : null,
+        look: lookSnapshot(),
         wifi: {
           ssid: wifi.ssid,
           host: wifi.host,
@@ -1496,8 +1641,29 @@ export async function handleSimpleRobot(req, res) {
       "wifiDeploy",
       "wifiProbe",
       "wifiScan",
+      "look",
+      "lookOnce",
     ]);
     const action = knownActions.has(body?.action) ? body.action : "move";
+    if (action === "look") {
+      const on = body?.on !== false;
+      const snap = on ? startLookAround() : stopLookAround();
+      sendJson(res, 200, {
+        ok: true,
+        look: snap,
+        message: on ? "已开启 AI 巡视：马上看一轮，之后每 5 分钟一次。" : "已停止 AI 巡视。",
+      });
+      return true;
+    }
+    if (action === "lookOnce") {
+      if (lookBusy) {
+        sendJson(res, 409, { ok: false, message: "上一轮巡视还没结束" });
+        return true;
+      }
+      void lookAroundTick("manual");
+      sendJson(res, 200, { ok: true, look: lookSnapshot(), message: "正在拍照看四周…" });
+      return true;
+    }
     if (action === "wifiSave") {
       const saved = await saveWifiConfig({
         ssid: body?.ssid,

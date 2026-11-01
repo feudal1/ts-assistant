@@ -14,6 +14,27 @@ type WifiStatus = {
   reachable?: boolean;
 };
 
+type LookEntry = {
+  at: number;
+  trigger?: string;
+  ok?: boolean;
+  from?: number | null;
+  to?: number | null;
+  say?: string;
+  screen?: string;
+  why?: string;
+  note?: string;
+  error?: string;
+};
+
+type LookState = {
+  on?: boolean;
+  busy?: boolean;
+  intervalMs?: number;
+  nextAt?: number;
+  history?: LookEntry[];
+};
+
 type Status = {
   connected?: boolean;
   port?: string | null;
@@ -21,6 +42,7 @@ type Status = {
   streamVia?: "usb" | "wifi" | null;
   wifi?: WifiStatus;
   angle?: number | null;
+  look?: LookState;
 };
 
 type Step = {
@@ -207,6 +229,38 @@ export default function SimpleRobotPage() {
       previewOnRef.current = false;
     };
   }, [refreshStatus]);
+
+  // 巡视开着时定时刷状态（带角度），页面上能看到 AI 每轮转到哪儿了
+  const lookOn = status?.look?.on === true;
+  useEffect(() => {
+    if (!lookOn) return;
+    const timer = window.setInterval(() => void refreshStatus(true), 15000);
+    return () => window.clearInterval(timer);
+  }, [lookOn, refreshStatus]);
+
+  const runLookAction = useCallback(
+    async (on: boolean | "once") => {
+      try {
+        const res = await fetch("/api/simple-robot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(on === "once" ? { action: "lookOnce" } : { action: "look", on }),
+        });
+        const data = (await res.json()) as { ok?: boolean; message?: string };
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || "操作失败");
+        }
+        setError("");
+        setMessage(data.message || "");
+      } catch (err) {
+        setMessage("");
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        void refreshStatus(true);
+      }
+    },
+    [refreshStatus],
+  );
 
   const togglePreview = useCallback(() => {
     if (previewOnRef.current) {
@@ -786,6 +840,48 @@ export default function SimpleRobotPage() {
           字写上小屏；网页显示不限字。摄像头要刷带 camera 模块的 MicroPython 固件。模型是智谱 GLM（glm-5.3-flash），
           Key 在「模型设置」页的 ZCode 卡片。
         </div>
+      </section>
+
+      <section className="about-card">
+        <div className="about-card-head">
+          <h3>AI 巡视</h3>
+          <button type="button" className="primary" onClick={() => void runLookAction(!lookOn)}>
+            {lookOn ? "停止巡视" : "开始巡视（每 5 分钟）"}
+          </button>
+          <button type="button" disabled={Boolean(status?.look?.busy)} onClick={() => void runLookAction("once")}>
+            {status?.look?.busy ? "正在看…" : "现在就看一次"}
+          </button>
+        </div>
+        <div className="about-muted">
+          {lookOn
+            ? status?.look?.busy
+              ? "这一轮正在拍照、看图，可能会转头…"
+              : status?.look?.nextAt
+                ? `下一轮 ${new Date(status.look.nextAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}，每 5 分钟一次。`
+                : "巡视已开启。"
+            : "开启后每 5 分钟拍一张，GLM-5.3 看图说出看到了什么（写上小屏），并自己决定转头看哪个方向。开关在 chat-proxy 进程里，重启后要重新开。"}
+        </div>
+        {(status?.look?.history?.length ?? 0) > 0 ? (
+          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+            {status?.look?.history?.slice(0, 8).map((entry) => (
+              <div key={entry.at}>
+                <div className="about-form-row">
+                  <span className="about-muted" style={{ width: 70, flex: "0 0 70px" }}>
+                    {new Date(entry.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                  <span>{entry.ok ? entry.say || "（没说出什么）" : `没看成：${entry.error}`}</span>
+                </div>
+                <div className="about-muted" style={{ marginLeft: 70 }}>
+                  {entry.ok
+                    ? `${entry.from == null ? "角度未知" : `从 ${entry.from}°`}${
+                        entry.to != null ? ` 转到 ${entry.to}°` : "，没转头"
+                      }${entry.note ? `（${entry.note}）` : ""}`
+                    : ""}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </section>
 
       <section className="about-card">
