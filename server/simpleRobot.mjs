@@ -26,6 +26,7 @@ let activeChild = null;
 let streamChild = null;
 let streamSerial = null;
 let streamBusy = false;
+let wifiStreamActive = false;
 let stopRequested = false;
 
 function enqueue(task) {
@@ -1332,74 +1333,89 @@ export async function handleSimpleRobot(req, res) {
           sendJson(res, 409, { ok: false, message: "已经有一个 USB 视频流在运行。" });
           return true;
         }
-        const port = await findPort();
-        if (port) {
-          let wifiAlive = false;
-          if (wifi.host) wifiAlive = Boolean(await probeWifiHost(wifi.host, wifi.port || 8080, 900));
-          if (!wifiAlive) {
-            await streamOverUsb(port, req, res);
-            return true;
-          }
-        }
-        if (!wifi.host) {
-          sendJson(res, 503, { ok: false, message: "没检测到 USB 板子，也没有可用的 WiFi 视频服务。" });
+        if (wifiStreamActive) {
+          sendJson(res, 409, { ok: false, message: "已经有一个 WiFi 视频流在运行。" });
           return true;
         }
-        const controller = new AbortController();
-        res.on("close", () => controller.abort());
-        const connectTimer = setTimeout(() => controller.abort(), 15000);
+        // 先占位再探测，避免两个并发请求都过了检查后双开视频流
+        wifiStreamActive = true;
         try {
-          const upstream = await fetch(`${wifiBase(wifi)}/stream`, { signal: controller.signal });
-          clearTimeout(connectTimer);
-          if (!upstream.ok || !upstream.body) {
-            const detail = await upstream.text().catch(() => "");
-            if (port && !res.destroyed) {
+          const port = await findPort();
+          if (port) {
+            let wifiAlive = false;
+            if (wifi.host) wifiAlive = Boolean(await probeWifiHost(wifi.host, wifi.port || 8080, 900));
+            if (!wifiAlive) {
+              wifiStreamActive = false;
               await streamOverUsb(port, req, res);
               return true;
             }
-            sendJson(res, upstream.status || 502, {
-              ok: false,
-              message: detail || `板端视频流启动失败（HTTP ${upstream.status}）`,
-            });
+          }
+          if (!wifi.host) {
+            wifiStreamActive = false;
+            sendJson(res, 503, { ok: false, message: "没检测到 USB 板子，也没有可用的 WiFi 视频服务。" });
             return true;
           }
-          res.writeHead(200, {
-            "Content-Type": upstream.headers.get("content-type") || "multipart/x-mixed-replace; boundary=frame",
-            "Cache-Control": "no-store",
-            "Access-Control-Allow-Origin": "*",
-            "X-Accel-Buffering": "no",
-          });
-          const reader = upstream.body.getReader();
+          const controller = new AbortController();
+          res.on("close", () => controller.abort());
+          const connectTimer = setTimeout(() => controller.abort(), 15000);
           try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done || res.destroyed) break;
-              if (!res.write(Buffer.from(value))) {
-                await new Promise((resolve) => res.once("drain", resolve));
+            const upstream = await fetch(`${wifiBase(wifi)}/stream`, { signal: controller.signal });
+            clearTimeout(connectTimer);
+            if (!upstream.ok || !upstream.body) {
+              const detail = await upstream.text().catch(() => "");
+              if (port && !res.destroyed) {
+                wifiStreamActive = false;
+                await streamOverUsb(port, req, res);
+                return true;
               }
+              sendJson(res, upstream.status || 502, {
+                ok: false,
+                message: detail || `板端视频流启动失败（HTTP ${upstream.status}）`,
+              });
+              return true;
             }
-          } finally {
-            reader.cancel().catch(() => {});
-            if (!res.destroyed) res.end();
-          }
-        } catch (error) {
-          clearTimeout(connectTimer);
-          if (port && !res.destroyed && !controller.signal.aborted) {
-            await streamOverUsb(port, req, res);
+            res.writeHead(200, {
+              "Content-Type": upstream.headers.get("content-type") || "multipart/x-mixed-replace; boundary=frame",
+              "Cache-Control": "no-store",
+              "Access-Control-Allow-Origin": "*",
+              "X-Accel-Buffering": "no",
+            });
+            const reader = upstream.body.getReader();
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done || res.destroyed) break;
+                if (!res.write(Buffer.from(value))) {
+                  await new Promise((resolve) => res.once("drain", resolve));
+                }
+              }
+            } finally {
+              reader.cancel().catch(() => {});
+              if (!res.destroyed) res.end();
+            }
+            return true;
+          } catch (error) {
+            clearTimeout(connectTimer);
+            if (port && !res.destroyed && !controller.signal.aborted) {
+              wifiStreamActive = false;
+              await streamOverUsb(port, req, res);
+              return true;
+            }
+            if (!res.destroyed && !res.headersSent) {
+              sendJson(res, 502, {
+                ok: false,
+                message: controller.signal.aborted
+                  ? "视频流连接超时。确认板子 WiFi 已连接且 IP 正确。"
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
+              });
+            }
             return true;
           }
-          if (!res.destroyed && !res.headersSent) {
-            sendJson(res, 502, {
-              ok: false,
-              message: controller.signal.aborted
-                ? "视频流连接超时。确认板子 WiFi 已连接且 IP 正确。"
-                : error instanceof Error
-                  ? error.message
-                  : String(error),
-            });
-          }
+        } finally {
+          wifiStreamActive = false;
         }
-        return true;
       }
       if (url.searchParams.get("photo") === "1") {
         const jpg = await fs.readFile(photoPath()).catch(() => null);
@@ -1441,6 +1457,7 @@ export async function handleSimpleRobot(req, res) {
         connected: Boolean(port) || wifiOk,
         port: port || null,
         via: wifiOk ? "wifi" : port ? "usb" : null,
+        streamVia: streamBusy ? "usb" : wifiStreamActive ? "wifi" : null,
         wifi: {
           ssid: wifi.ssid,
           host: wifi.host,

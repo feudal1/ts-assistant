@@ -11,6 +11,11 @@ try:
 except ImportError:
     framebuf = None
 
+try:
+    import _thread
+except ImportError:
+    _thread = None
+
 
 def get_network():
     """别在文件头 import：拔 USB/电池欠压时过早加载容易 ImportError，屏上就变成 No network。"""
@@ -398,11 +403,9 @@ def send_json(conn, obj, code="200 OK"):
 
 
 def stream_camera(conn):
+    # MJPEG 推流循环。跑在独立线程里（spawn_stream 拉起），主线程继续 accept，
+    # /move /show /status 不再被视频卡住；/snap 在 STREAM_ACTIVE 时会被 503。
     global STREAM_ACTIVE
-    if STREAM_ACTIVE:
-        send_json(conn, {"ok": False, "message": "camera busy"}, "503 Service Unavailable")
-        return
-    STREAM_ACTIVE = True
     try:
         cam = get_camera(True)
         # Warm up and validate JPEG before committing the multipart response.
@@ -442,9 +445,42 @@ def stream_camera(conn):
     finally:
         # Keep the initialized sensor alive. v0.6.2 can wedge after camera deinit/reinit.
         STREAM_ACTIVE = False
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def spawn_stream(conn):
+    # 占住摄像头就回 503；占到了就把推流丢进线程，主线程立刻回去处理别的请求。
+    # 没有 _thread 的环境退回旧版同步推流（视频期间其他请求会等）。
+    global STREAM_ACTIVE
+    if STREAM_ACTIVE:
+        send_json(conn, {"ok": False, "message": "camera busy"}, "503 Service Unavailable")
+        return False
+    if _thread is None:
+        STREAM_ACTIVE = True
+        try:
+            stream_camera(conn)
+        finally:
+            STREAM_ACTIVE = False
+        return False
+    STREAM_ACTIVE = True
+    try:
+        _thread.start_new_thread(stream_camera, (conn,))
+        return True
+    except Exception as error:
+        print("THREAD", error)
+        STREAM_ACTIVE = False
+        try:
+            send_json(conn, {"ok": False, "message": "stream thread failed"}, "500 Internal Server Error")
+        except Exception:
+            pass
+        return False
 
 
 def handle(conn, ip):
+    keep = False
     raw = b""
     try:
         conn.settimeout(3)
@@ -469,7 +505,8 @@ def handle(conn, ip):
         if path in ("/status", "/"):
             send_json(conn, {"ok": True, "ip": ip, "port": PORT, "angle": read_angle(), "ssid": SSID, "stream": True, "streaming": STREAM_ACTIVE})
         elif path == "/stream":
-            stream_camera(conn)
+            # 推流转线程后连接归线程所有，这里不能再 close
+            keep = spawn_stream(conn)
         elif path == "/snap":
             if STREAM_ACTIVE:
                 send_json(conn, {"ok": False, "message": "camera busy; stop stream first"}, "503 Service Unavailable")
@@ -494,10 +531,11 @@ def handle(conn, ip):
     except Exception as error:
         print("HTTP ERROR", error)
     finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
+        if not keep:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def serve(ip):
@@ -505,8 +543,8 @@ def serve(ip):
     server = socket.socket()
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind(addr)
-    server.listen(2)
-    print("HTTP", ip, PORT, "MJPEG single-task")
+    server.listen(4)
+    print("HTTP", ip, PORT, "MJPEG thread + serial cmds")
     while True:
         try:
             conn, _ = server.accept()
@@ -517,6 +555,11 @@ def serve(ip):
 
 
 def main():
+    if _thread is not None:
+        try:
+            _thread.stack_size(16 * 1024)
+        except Exception:
+            pass
     # 稍等再连 WiFi，减轻拔 USB 掉电后立刻射频拉电流导致启动失败
     time.sleep(2.5)
     load_err = load_wifi()
