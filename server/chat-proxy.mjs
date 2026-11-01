@@ -1,4 +1,14 @@
 import { execFile, spawn } from "node:child_process";
+
+// 进程级兜底：未处理异常只打日志不退出。否则一个游离的 rejection 会带崩整个
+// chat-proxy，所有进行中的请求瞬间断流，页面表现为「Unexpected end of JSON input」。
+process.on("unhandledRejection", (reason) => {
+  console.error("[chat-proxy] unhandledRejection:", reason instanceof Error ? reason.stack || reason.message : reason);
+});
+process.on("uncaughtException", (error) => {
+  console.error("[chat-proxy] uncaughtException:", error instanceof Error ? error.stack || error.message : error);
+});
+
 import net from "node:net";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";

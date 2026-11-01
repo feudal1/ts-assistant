@@ -1332,7 +1332,7 @@ async function streamOverUsb(port, req, res) {
   child.on("close", finish);
 }
 
-export function lookSnapshot() {
+function lookSnapshot() {
   return {
     on: lookEnabled,
     busy: lookBusy,
@@ -1464,7 +1464,7 @@ async function lookAroundTick(trigger = "auto") {
   }
 }
 
-async function handleSimpleRobot(req, res) {
+export async function handleSimpleRobot(req, res) {
   const url = new URL(req.url || "/", "http://127.0.0.1");
   if (url.pathname !== "/api/simple-robot") return false;
   if (req.method !== "GET" && req.method !== "POST") return false;

@@ -66,6 +66,21 @@ type Stored = {
   cameraOpen?: boolean;
 };
 
+/** 统一读响应 JSON：空响应/半截响应给出人话，而不是浏览器的「Unexpected end of JSON input」。 */
+async function readJson<T>(res: Response): Promise<T> {
+  const raw = await res.text();
+  if (!raw.trim()) {
+    throw new Error(
+      `服务端没有返回内容（HTTP ${res.status}）。多半是 chat-proxy 没在跑或刚好重启：重启 dev:all（或 dev:api）再刷新页面。`,
+    );
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new Error(`服务端返回了非 JSON 内容（HTTP ${res.status}）：${raw.slice(0, 120)}`);
+  }
+}
+
 function stepId(): string {
   return typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `step-${Date.now()}-${Math.random()}`;
 }
@@ -210,7 +225,7 @@ export default function SimpleRobotPage() {
   const refreshStatus = useCallback(async (withAngle = false) => {
     try {
       const res = await fetch(withAngle ? "/api/simple-robot?angle=1" : "/api/simple-robot");
-      const data = (await res.json()) as Status;
+      const data = await readJson<Status>(res);
       setStatus(data);
       if (data.wifi && !wifiSeededRef.current) {
         wifiSeededRef.current = true;
@@ -251,7 +266,7 @@ export default function SimpleRobotPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(on === "once" ? { action: "lookOnce" } : { action: "look", on }),
         });
-        const data = (await res.json()) as { ok?: boolean; message?: string };
+        const data = await readJson<{ ok?: boolean; message?: string }>(res);
         if (!res.ok || !data.ok) {
           throw new Error(data.message || "操作失败");
         }
@@ -363,7 +378,7 @@ export default function SimpleRobotPage() {
             ...(lastAngle == null ? {} : { from: lastAngle }),
           }),
         });
-        const data = (await res.json()) as { ok?: boolean; message?: string; angle?: number };
+        const data = await readJson<{ ok?: boolean; message?: string; angle?: number }>(res);
         if (!res.ok || !data.ok) {
           throw new Error(data.message || "转动失败");
         }
@@ -397,7 +412,7 @@ export default function SimpleRobotPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "show", text: next }),
       });
-      const data = (await res.json()) as { ok?: boolean; message?: string };
+      const data = await readJson<{ ok?: boolean; message?: string }>(res);
       if (!res.ok || !data.ok) {
         throw new Error(data.message || "显示失败");
       }
@@ -421,7 +436,7 @@ export default function SimpleRobotPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "snap" }),
       });
-      const data = (await res.json()) as { ok?: boolean; message?: string };
+      const data = await readJson<{ ok?: boolean; message?: string }>(res);
       if (!res.ok || !data.ok) {
         throw new Error(data.message || "拍照失败");
       }
@@ -451,12 +466,12 @@ export default function SimpleRobotPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "aiSay", prompt, reuse }),
         });
-        const data = (await res.json()) as {
+        const data = await readJson<{
           ok?: boolean;
           message?: string;
           text?: string;
           screenText?: string;
-        };
+        }>(res);
         if (!res.ok || !data.ok) {
           throw new Error(data.message || "AI 看图失败");
         }
@@ -541,7 +556,7 @@ export default function SimpleRobotPage() {
           ...(lastAngle == null ? {} : { from: lastAngle }),
         }),
       });
-      const data = (await res.json()) as { ok?: boolean; stopped?: boolean; message?: string; angle?: number | null };
+      const data = await readJson<{ ok?: boolean; stopped?: boolean; message?: string; angle?: number | null }>(res);
       if (!res.ok || !data.ok) {
         throw new Error(data.message || "列表执行失败");
       }
@@ -623,13 +638,13 @@ export default function SimpleRobotPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action, ...wifiPayload() }),
         });
-        const data = (await res.json()) as {
+        const data = await readJson<{
           ok?: boolean;
           message?: string;
           host?: string;
           port?: number;
           ssid?: string;
-        };
+        }>(res);
         if (!res.ok || !data.ok) {
           throw new Error(data.message || "WiFi 操作失败");
         }
