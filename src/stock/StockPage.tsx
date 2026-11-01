@@ -6,6 +6,12 @@ import { analyzeAnalysis2, recentAnalysis2Signals } from "./analysis2";
 import { markToMarket, type PaperLedger } from "./paper";
 import paperLedgerJson from "./paper-000157.json";
 import {
+  fetchStockExperience,
+  putStockExperience,
+  todayLocalDate,
+  type StockExperienceItem,
+} from "./experience";
+import {
   fetchPickFiltersInBrowser,
   type PickFilterResult,
 } from "./pickFilters";
@@ -49,6 +55,16 @@ export default function StockPage() {
   const [bigMoney, setBigMoney] = useState<BigMoneyResult | null>(null);
   const [bigMoneyLoading, setBigMoneyLoading] = useState(false);
   const [bigMoneyError, setBigMoneyError] = useState("");
+  const [expOpen, setExpOpen] = useState(false);
+  const [expPanel, setExpPanel] = useState<"write" | "list">("list");
+  const [expItems, setExpItems] = useState<StockExperienceItem[]>([]);
+  const [expLoading, setExpLoading] = useState(false);
+  const [expError, setExpError] = useState("");
+  const [expTitleDraft, setExpTitleDraft] = useState("");
+  const [expContentDraft, setExpContentDraft] = useState("");
+  const [expTagsDraft, setExpTagsDraft] = useState("");
+  const [expFormError, setExpFormError] = useState("");
+  const [expSaving, setExpSaving] = useState(false);
   useEffect(() => {
     if (selectedCode === paperLedger.code && daily.length > 0) {
       const last = daily[daily.length - 1];
@@ -176,6 +192,30 @@ export default function StockPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [holdingOpen]);
+  useEffect(() => {
+    if (!expOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setExpOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expOpen]);
+  useEffect(() => {
+    if (!expOpen) return;
+    let cancelled = false;
+    setExpLoading(true);
+    setExpError("");
+    fetchStockExperience().then(({ items, error }) => {
+      if (cancelled) return;
+      setExpItems(items);
+      setExpError(error);
+    }).finally(() => {
+      if (!cancelled) setExpLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [expOpen]);
   useEffect(() => {
     const current = holdings.find((h) => h.code === selectedCode);
     setCostDraft(current ? String(current.cost) : "");
@@ -326,6 +366,54 @@ export default function StockPage() {
     saveHoldings(next);
   }
 
+  async function submitExperience(event: FormEvent) {
+    event.preventDefault();
+    const title = expTitleDraft.trim();
+    const content = expContentDraft.trim();
+    if (!title) {
+      setExpFormError("填一下标题");
+      return;
+    }
+    if (!content) {
+      setExpFormError("填一下内容");
+      return;
+    }
+    const tags = expTagsDraft.split(/[,,、\s]+/).map((t) => t.trim()).filter(Boolean);
+    const item: StockExperienceItem = {
+      id: `exp-${Date.now()}`,
+      date: todayLocalDate(),
+      title,
+      content,
+      tags,
+    };
+    setExpSaving(true);
+    setExpFormError("");
+    const next = [item, ...expItems];
+    const error = await putStockExperience(next);
+    setExpSaving(false);
+    if (error) {
+      setExpFormError(error);
+      return;
+    }
+    setExpItems(next);
+    setExpTitleDraft("");
+    setExpContentDraft("");
+    setExpTagsDraft("");
+    setExpPanel("list");
+  }
+
+  async function removeExperience(id: string) {
+    const next = expItems.filter((it) => it.id !== id);
+    if (next.length === expItems.length) return;
+    setExpError("");
+    const error = await putStockExperience(next);
+    if (error) {
+      setExpError(error);
+      return;
+    }
+    setExpItems(next);
+  }
+
   return (
     <div className="stock-page">
       <header className="stock-header">
@@ -341,6 +429,16 @@ export default function StockPage() {
           持仓{holdingRows.length > 0
             ? ` ${holdingRows.length}只 ${totalProfit >= 0 ? "+" : ""}${totalProfit.toFixed(2)}`
             : ""}
+        </button>
+        <button
+          type="button"
+          className={`stock-tab stock-holding-btn ${expOpen ? "active" : ""}`}
+          onClick={() => {
+            setExpPanel("list");
+            setExpOpen(true);
+          }}
+        >
+          经验{expItems.length > 0 ? ` ${expItems.length}` : ""}
         </button>
         <div className="stock-selector">
           {stocks.map((s) => (
@@ -531,6 +629,116 @@ export default function StockPage() {
               </div>
             ) : (
               <p className="stock-holding-empty">还没有持仓。切到「写入」填买入价和股数。</p>
+            )}
+          </section>
+        </div>
+      ) : null}
+      {expOpen ? (
+        <div className="stock-modal-backdrop" onClick={() => setExpOpen(false)}>
+          <section
+            className="stock-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="经验记录"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="stock-modal-head">
+              <div className="stock-holding-tabs" role="tablist" aria-label="经验记录">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={expPanel === "write"}
+                  className={`stock-tab ${expPanel === "write" ? "active" : ""}`}
+                  onClick={() => setExpPanel("write")}
+                >
+                  写入
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={expPanel === "list"}
+                  className={`stock-tab ${expPanel === "list" ? "active" : ""}`}
+                  onClick={() => setExpPanel("list")}
+                >
+                  经验{expItems.length > 0 ? ` ${expItems.length}` : ""}
+                </button>
+              </div>
+              <button type="button" className="stock-tab" onClick={() => setExpOpen(false)}>
+                关闭
+              </button>
+            </div>
+            {expPanel === "write" ? (
+              <form className="stock-holding-form stock-exp-form" onSubmit={submitExperience}>
+                <label>
+                  标题
+                  <input
+                    className="stock-add-input stock-exp-wide"
+                    value={expTitleDraft}
+                    onChange={(e) => {
+                      setExpTitleDraft(e.target.value);
+                      setExpFormError("");
+                    }}
+                    placeholder="如：底背离是买入信号"
+                    aria-label="经验标题"
+                  />
+                </label>
+                <label>
+                  内容
+                  <textarea
+                    className="stock-add-input stock-exp-content"
+                    value={expContentDraft}
+                    onChange={(e) => {
+                      setExpContentDraft(e.target.value);
+                      setExpFormError("");
+                    }}
+                    placeholder="什么情况下会涨/跌，看到什么信号怎么做…"
+                    aria-label="经验内容"
+                  />
+                </label>
+                <label>
+                  标签
+                  <input
+                    className="stock-add-input stock-exp-wide"
+                    value={expTagsDraft}
+                    onChange={(e) => setExpTagsDraft(e.target.value)}
+                    placeholder="MACD，买入（可选，逗号分隔）"
+                    aria-label="经验标签"
+                  />
+                </label>
+                <button type="submit" className="stock-tab stock-add-confirm" disabled={expSaving}>
+                  {expSaving ? "保存中" : "保存"}
+                </button>
+                {expFormError ? <span className="stock-add-error">{expFormError}</span> : null}
+              </form>
+            ) : expLoading ? (
+              <p className="stock-holding-empty">正在加载经验…</p>
+            ) : expError ? (
+              <p className="stock-holding-empty stock-status-error">{expError}</p>
+            ) : expItems.length > 0 ? (
+              <div className="stock-exp-list">
+                {expItems.map((it) => (
+                  <div key={it.id} className="holding-row">
+                    <div className="stock-exp-main">
+                      <span className="stock-exp-title">{it.title}</span>
+                      <span className="stock-exp-date">
+                        {it.date}
+                        {it.tags.length > 0 ? ` · ${it.tags.join(" / ")}` : ""}
+                      </span>
+                      <span className="stock-exp-text">{it.content}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="stock-tab holding-row-remove"
+                      aria-label={`删除 ${it.title}`}
+                      onClick={() => removeExperience(it.id)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="stock-holding-empty">还没有经验记录。切到「写入」记一条。</p>
             )}
           </section>
         </div>

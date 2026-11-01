@@ -56,6 +56,11 @@ import {
 import { getAiToolsMemoryDir, listAiToolsMemories, readAiToolsMemory } from "./aiToolsMemory.mjs";
 import { readDailySchedule, writeDailySchedule } from "./dailyScheduleStore.mjs";
 import {
+  readStockExperience,
+  stockExperienceFilePath,
+  writeStockExperience,
+} from "./stockExperienceStore.mjs";
+import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
   readPartDrawingDimensionFilePath,
   readPartDrawingDimensionThumbnailPng,
@@ -290,6 +295,24 @@ let gitCodeVersionCache = { at: 0, value: null };
 async function gitStdout(args, cwd) {
   const { stdout } = await execFileAsync("git", args, { ...GIT_CODE_VERSION_OPTS, cwd });
   return String(stdout || "").trim();
+}
+
+/** 股票页经验记录保存后顺手 git commit：只 add/commit 这一个文件，失败不阻塞保存（改动留在 worktree，下次保存或手动推送再入库）。 */
+async function commitStockExperienceFile(count) {
+  try {
+    const gitRoot = await gitStdout(["rev-parse", "--show-toplevel"], PROJECT_ROOT);
+    if (!gitRoot) return false;
+    const rel = path.relative(gitRoot, stockExperienceFilePath());
+    const opts = { windowsHide: true, timeout: 30_000, maxBuffer: 1024 * 1024, cwd: gitRoot };
+    await execFileAsync("git", ["add", "--", rel], opts);
+    const hasStaged = await execFileAsync("git", ["diff", "--cached", "--quiet", "--", rel], opts)
+      .then(() => false, (err) => err.code === 1);
+    if (!hasStaged) return false;
+    await execFileAsync("git", ["commit", "-m", `stock-experience: 更新买股票经验（${count} 条）`], opts);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 与 t.ps1 启动横幅一致：短哈希 + 分支 + 是否有未提交修改。 */
@@ -6070,6 +6093,33 @@ const server = createServer(async (req, res) => {
         return;
       }
       json(res, 200, { success: true, dir: result.dir, path: result.path });
+    } catch (err) {
+      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  // 股票页「经验记录」：买股票经验存在仓库 src/stock/experience.json（git 管理），
+  // 页面与 ZCode 会话（AGENTS.md 约定）共用这份文件；PUT 保存后顺手 commit 这一个文件
+  if ((req.method === "GET" || req.method === "PUT") && String(req.url || "").split(/[?#]/)[0] === "/api/stock-experience") {
+    if (req.method === "GET") {
+      const result = await readStockExperience();
+      if (!result.ok) {
+        json(res, 500, { success: false, message: result.reason });
+        return;
+      }
+      json(res, 200, { success: true, exists: result.exists, path: result.path, items: result.items });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const result = await writeStockExperience(body?.items);
+      if (!result.ok) {
+        json(res, 400, { success: false, message: result.reason });
+        return;
+      }
+      const committed = await commitStockExperienceFile(result.count);
+      json(res, 200, { success: true, path: result.path, count: result.count, committed });
     } catch (err) {
       json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
     }

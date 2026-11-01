@@ -66,6 +66,12 @@
 - 页面双通道：Electron 端直读磁盘；**浏览器 web 版走 chat-proxy(8787) 的 `/api/daily-schedule`**（GET `?date=` / PUT）。应用以 web 版为主。
 - 默认作息模板：上午线性代数 + 概率论、下午机器学习 + 散步一小时、晚上看动漫 + 约会大作战 galgame。用户日常偏好：喜欢日漫（尤其后宫/恋爱喜剧/galgame 改编）和约会大作战 galgame，推荐动漫时按这个口味来。
 
+## 股票页
+
+- 页面「股票行情」= `src/stock/StockPage.tsx`（浏览器 web 版；行情/财务/资金走腾讯/东财/新浪，Vite `/api` 通配代理到 chat-proxy 8787）。
+- 「经验」按钮 = 买股票经验记录：数据在仓库 `src/stock/experience.json`（git 管理），接口 chat-proxy `/api/stock-experience` GET/PUT（PUT 保存后服务端顺手只 commit 这一个文件，失败不阻塞保存）。页面弹窗可增删，存 `{"id","date","title","content","tags"}`。
+- 用户说「记住股票经验…」→ 直接往 `src/stock/experience.json` 加一条并 commit + push，同时提交代码记忆；不要写到 `C:\my_data\ai_memory`（AI 记忆库是另一份东西）。
+
 ## 监督代理
 
 - 「监督代理」页（菜单 → 监控）：按钮启动、**默认不启动**，启动后每 10 分钟全屏截图交给 AI 分析「用户在干嘛」；重启 chat-proxy 后自动回到未启动。实现看 `server/supervisorAgentControl.mjs`。
