@@ -28,6 +28,26 @@ let streamSerial = null;
 let streamBusy = false;
 let wifiStreamActive = false;
 let stopRequested = false;
+// USB 串口操作（mpremote run/exec/fs）会打断 main.py，板子从此停在 REPL，
+// WiFi HTTP 服务跟着消失。WiFi 用户：USB 操作完延迟 4 秒硬复位一次，把
+// main.py 请回来、WiFi 自己恢复；纯 USB 玩法（没配 wifi.json）保持原样不重启。
+let usbRestoreTimer = null;
+
+function scheduleUsbRestore() {
+  if (usbRestoreTimer) clearTimeout(usbRestoreTimer);
+  usbRestoreTimer = setTimeout(async () => {
+    usbRestoreTimer = null;
+    try {
+      const wifi = await loadWifiConfig();
+      if (!wifi.ssid) return;
+      const port = await findPort();
+      if (port) await hardResetUsbBoard(port);
+    } catch {
+      /* 板子不在了就算了 */
+    }
+  }, 4000);
+  usbRestoreTimer.unref?.();
+}
 
 // AI 巡视：每 5 分钟拍一张 → GLM 看图 → 说出看到什么（写屏）→ 它自己决定转头角度。
 // 状态只活在 chat-proxy 进程里，重启后自动关（和 skyrim 自动截图一个路数）。
@@ -104,6 +124,7 @@ async function loadWifiConfig() {
       port: clampInt(parsed?.port, 1, 65535, 8080),
       staticIp: cleanIp(parsed?.staticIp || staticBlock?.ip || ""),
       gateway: cleanIp(parsed?.gateway || staticBlock?.gw || ""),
+      txpower: Number(parsed?.txpower) || undefined,
     };
   } catch {
     return { ssid: "", password: "", host: "", port: 8080, staticIp: "", gateway: "" };
@@ -123,6 +144,10 @@ async function saveWifiConfig(partial) {
     port: partial.port != null ? clampInt(partial.port, 1, 65535, cur.port) : cur.port,
     staticIp: partial.staticIp != null ? cleanIp(partial.staticIp) : cur.staticIp,
     gateway: partial.gateway != null ? cleanIp(partial.gateway) : cur.gateway,
+    txpower:
+      partial.txpower != null && Number.isFinite(Number(partial.txpower))
+        ? Math.min(20, Math.max(2, Math.round(Number(partial.txpower))))
+        : cur.txpower,
   };
   await fs.mkdir(path.dirname(WIFI_CONFIG_PATH), { recursive: true });
   await fs.writeFile(WIFI_CONFIG_PATH, `${JSON.stringify(next, null, 2)}\n`, "utf8");
@@ -131,6 +156,11 @@ async function saveWifiConfig(partial) {
 
 function boardWifiJson(cfg) {
   const body = { ssid: cfg.ssid, password: cfg.password, port: cfg.port };
+  // 发射功率可选（2~20 dBm）：8 给电池欠压兜底，20 只有 USB 供电稳。不填板端用 13。
+  const txpower = Number(cfg.txpower);
+  if (Number.isFinite(txpower) && txpower >= 2 && txpower <= 20) {
+    body.txpower = Math.round(txpower);
+  }
   if (cfg.staticIp) {
     const gw = cfg.gateway || cfg.staticIp.replace(/\.\d+$/, ".1");
     body.static = {
@@ -645,8 +675,9 @@ function lastReportedAngle(out) {
 }
 
 async function readStoredAngleUsb() {
-  const { port, out } = await runScript(
-    `import json
+  try {
+    const { port, out } = await runScript(
+      `import json
 try:
     f = open("robot_state.json")
     print("ANGLE", int(json.loads(f.read()).get("a", 90)))
@@ -654,10 +685,13 @@ try:
 except Exception:
     print("ANGLE", -1)
 `,
-    12000,
-  );
-  const angle = Number(out.match(/ANGLE\s+(-?\d+)/)?.[1]);
-  return { port, angle: Number.isFinite(angle) && angle >= 0 ? angle : null, via: "usb" };
+      12000,
+    );
+    const angle = Number(out.match(/ANGLE\s+(-?\d+)/)?.[1]);
+    return { port, angle: Number.isFinite(angle) && angle >= 0 ? angle : null, via: "usb" };
+  } finally {
+    scheduleUsbRestore();
+  }
 }
 
 async function readStoredAngle() {
@@ -682,13 +716,17 @@ async function runMoveUsb(angle, speed, from = null) {
   const origin = Number.isFinite(from) ? from : null;
   const span = origin == null ? 180 : Math.abs(angle - origin);
   const timeout = Math.round((span / Math.max(1, speed)) * 1000 + 15000);
-  const { port, out } = await runScript(deviceScript(angle, speed, origin), timeout);
-  const started = Number(out.match(/FROM\s+(\d+)/)?.[1]);
-  const done = Number(out.match(/ANGLE\s+(\d+)/)?.[1]);
-  if (!Number.isFinite(done)) {
-    throw new Error(out.trim().slice(0, 400) || "板子没有返回结果");
+  try {
+    const { port, out } = await runScript(deviceScript(angle, speed, origin), timeout);
+    const started = Number(out.match(/FROM\s+(\d+)/)?.[1]);
+    const done = Number(out.match(/ANGLE\s+(\d+)/)?.[1]);
+    if (!Number.isFinite(done)) {
+      throw new Error(out.trim().slice(0, 400) || "板子没有返回结果");
+    }
+    return { port, from: Number.isFinite(started) ? started : null, angle: done, via: "usb" };
+  } finally {
+    scheduleUsbRestore();
   }
-  return { port, from: Number.isFinite(started) ? started : null, angle: done, via: "usb" };
 }
 
 async function runMoveWifi(wifi, angle, speed, from = null) {
@@ -734,9 +772,13 @@ async function runMove(angle, speed, from = null) {
 }
 
 async function runShowUsb(hex) {
-  const { port, out } = await runScript(showScript(hex), 15000);
-  if (/OLED ok/.test(out)) return { port, oled: "ok", via: "usb" };
-  throw new Error("屏幕没写上，对一下 3V3、SDA=1、SCL=21。");
+  try {
+    const { port, out } = await runScript(showScript(hex), 15000);
+    if (/OLED ok/.test(out)) return { port, oled: "ok", via: "usb" };
+    throw new Error("屏幕没写上，对一下 3V3、SDA=1、SCL=21。");
+  } finally {
+    scheduleUsbRestore();
+  }
 }
 
 async function runShowWifi(wifi, hex) {
@@ -951,6 +993,14 @@ async function runSnapWifi(preview = false) {
 }
 
 async function runSnapUsb(preview = false) {
+  try {
+    return await runSnapUsbInner(preview);
+  } finally {
+    scheduleUsbRestore();
+  }
+}
+
+async function runSnapUsbInner(preview = false) {
   let port;
   let out;
   try {
@@ -1287,6 +1337,9 @@ async function streamOverUsb(port, req, res) {
     }
     if (streamSerial === resetPort) streamSerial = null;
     streamBusy = false;
+    // usb_stream.py 是从 raw REPL 跑起来的，进程被杀时板子就停在 raw REPL，
+    // main.py 不会自己再跑。延迟复位把板子捞回来，不然 WiFi 服务从此失联。
+    scheduleUsbRestore();
   };
   const stop = () => {
     if (!child.killed) child.kill();

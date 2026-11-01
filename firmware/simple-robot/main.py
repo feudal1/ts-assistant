@@ -11,11 +11,6 @@ try:
 except ImportError:
     framebuf = None
 
-try:
-    import _thread
-except ImportError:
-    _thread = None
-
 
 def get_network():
     """别在文件头 import：拔 USB/电池欠压时过早加载容易 ImportError，屏上就变成 No network。"""
@@ -39,21 +34,33 @@ PORT = 8080
 SSID = ""
 PASSWORD = ""
 STATIC = None
+TXPOWER = 13
 STATE_FILE = "robot_state.json"
 STATUS_FILE = "wifi_status.json"
 STREAM_ACTIVE = False
 CAMERA = None
 CAMERA_SIZE = None
+SERVER_SOCK = None
 
 
 def load_wifi():
-    global PORT, SSID, PASSWORD, STATIC
+    global PORT, SSID, PASSWORD, STATIC, TXPOWER
     try:
         raw = open("wifi.json").read()
         cfg = json.loads(raw)
         SSID = str(cfg.get("ssid") or "")
         PASSWORD = str(cfg.get("password") or "")
         PORT = int(cfg.get("port") or 8080)
+        # 发射功率 dBm：默认 13（8 是给电池欠压准备的最低档，链路差时太容易丢包；
+        # 20 只有 USB 供电或电池并联大电容时才顶得住）。wifi.json 可覆盖。
+        try:
+            TXPOWER = int(cfg.get("txpower") or 13)
+        except Exception:
+            TXPOWER = 13
+        if TXPOWER < 2:
+            TXPOWER = 2
+        if TXPOWER > 20:
+            TXPOWER = 20
         st = cfg.get("static")
         if isinstance(st, dict) and st.get("ip"):
             STATIC = (
@@ -220,7 +227,7 @@ def connect_wifi(load_err=""):
     # 电池供不起默认 20dBm 的发射尖峰：屏显示 WiFi OK 但电脑 ARP 都没有。
     # 降功率换稳定；旁边再并一颗 470μF～1000μF 到 5V-GND 更稳。
     try:
-        wlan.config(txpower=8)
+        wlan.config(txpower=TXPOWER)
     except Exception as e:
         print("TXPOWER", e)
     try:
@@ -402,10 +409,49 @@ def send_json(conn, obj, code="200 OK"):
     send_bytes(conn, code, "application/json", json.dumps(obj).encode())
 
 
-def stream_camera(conn):
-    # MJPEG 推流循环。跑在独立线程里（spawn_stream 拉起），主线程继续 accept，
-    # /move /show /status 不再被视频卡住；/snap 在 STREAM_ACTIVE 时会被 503。
-    global STREAM_ACTIVE
+def stream_send(conn, data):
+    # 分块发送并盯进度。对端掉线后 send 要么阻塞到超时（单任务下等于冻结整块板子），
+    # 要么一直"成功"写进系统缓冲；1 秒发送超时 + 1.5 秒总预算 + 零进度检测，
+    # 任何一种都立刻抛错结束推流。
+    view = memoryview(data)
+    offset = 0
+    started = time.ticks_ms()
+    while offset < len(view):
+        n = conn.send(view[offset : offset + 1024])
+        if not n:
+            raise RuntimeError("peer stalled")
+        offset += n
+        if time.ticks_diff(time.ticks_ms(), started) > 1500:
+            raise RuntimeError("send too slow")
+
+
+def drain_pending(ip):
+    # 推流期间用非阻塞 accept 把排队的控制请求顺手处理掉：
+    # /move /show /status 都很短；/move 转头期间画面会停几帧，转完恢复；
+    # /stream 会被 STREAM_ACTIVE 挡成 503。
+    server = SERVER_SOCK
+    if server is None:
+        return
+    server.settimeout(0)
+    while True:
+        try:
+            pending, _ = server.accept()
+        except OSError:
+            return
+        try:
+            handle(pending, ip, timeout=1)
+        except Exception as error:
+            print("INLINE", error)
+        finally:
+            try:
+                pending.close()
+            except Exception:
+                pass
+
+
+def stream_camera(conn, ip):
+    # MJPEG 推流循环，跑在主线程（camera 驱动只能在主线程 + 软复位干净状态下用，
+    # 进 _thread 会把整块板子带死）。控制请求靠帧间隙 drain_pending 处理。
     try:
         cam = get_camera(True)
         # Warm up and validate JPEG before committing the multipart response.
@@ -413,23 +459,22 @@ def stream_camera(conn):
         if not image:
             send_json(conn, {"ok": False, "message": "camera returned no JPEG frames"}, "500 Internal Server Error")
             return
-        conn.settimeout(8)
-        conn.sendall(
+        conn.settimeout(1)
+        stream_send(
+            conn,
             b"HTTP/1.0 200 OK\r\n"
             b"Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
             b"Cache-Control: no-store\r\n"
             b"Access-Control-Allow-Origin: *\r\n"
-            b"Connection: close\r\n\r\n"
+            b"Connection: close\r\n\r\n",
         )
         while True:
-            header = b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
-            conn.sendall(header + str(len(image)).encode() + b"\r\n\r\n")
-            view = memoryview(image)
-            offset = 0
-            while offset < len(view):
-                offset += conn.send(view[offset:offset + 1024])
-            conn.sendall(b"\r\n")
-            time.sleep(0.04)
+            header = b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(image)).encode() + b"\r\n\r\n"
+            stream_send(conn, header)
+            stream_send(conn, image)
+            stream_send(conn, b"\r\n")
+            drain_pending(ip)
+            time.sleep(0.02)
             frame = cam.capture()
             image = bytes(frame) if frame and len(frame) > 200 else None
             cam.free_buffer()
@@ -444,46 +489,21 @@ def stream_camera(conn):
         print("STREAM", error)
     finally:
         # Keep the initialized sensor alive. v0.6.2 can wedge after camera deinit/reinit.
-        STREAM_ACTIVE = False
+        if SERVER_SOCK is not None:
+            try:
+                SERVER_SOCK.settimeout(None)  # 恢复阻塞 accept，serve 主循环还要用
+            except Exception:
+                pass
         try:
             conn.close()
         except Exception:
             pass
 
 
-def spawn_stream(conn):
-    # 占住摄像头就回 503；占到了就把推流丢进线程，主线程立刻回去处理别的请求。
-    # 没有 _thread 的环境退回旧版同步推流（视频期间其他请求会等）。
-    global STREAM_ACTIVE
-    if STREAM_ACTIVE:
-        send_json(conn, {"ok": False, "message": "camera busy"}, "503 Service Unavailable")
-        return False
-    if _thread is None:
-        STREAM_ACTIVE = True
-        try:
-            stream_camera(conn)
-        finally:
-            STREAM_ACTIVE = False
-        return False
-    STREAM_ACTIVE = True
-    try:
-        _thread.start_new_thread(stream_camera, (conn,))
-        return True
-    except Exception as error:
-        print("THREAD", error)
-        STREAM_ACTIVE = False
-        try:
-            send_json(conn, {"ok": False, "message": "stream thread failed"}, "500 Internal Server Error")
-        except Exception:
-            pass
-        return False
-
-
-def handle(conn, ip):
-    keep = False
+def handle(conn, ip, timeout=3):
     raw = b""
     try:
-        conn.settimeout(3)
+        conn.settimeout(timeout)
         while b"\r\n\r\n" not in raw and len(raw) < 8192:
             chunk = conn.recv(1024)
             if not chunk:
@@ -505,8 +525,14 @@ def handle(conn, ip):
         if path in ("/status", "/"):
             send_json(conn, {"ok": True, "ip": ip, "port": PORT, "angle": read_angle(), "ssid": SSID, "stream": True, "streaming": STREAM_ACTIVE})
         elif path == "/stream":
-            # 推流转线程后连接归线程所有，这里不能再 close
-            keep = spawn_stream(conn)
+            if STREAM_ACTIVE:
+                send_json(conn, {"ok": False, "message": "camera busy"}, "503 Service Unavailable")
+            else:
+                STREAM_ACTIVE = True
+                try:
+                    stream_camera(conn, ip)
+                finally:
+                    STREAM_ACTIVE = False
         elif path == "/snap":
             if STREAM_ACTIVE:
                 send_json(conn, {"ok": False, "message": "camera busy; stop stream first"}, "503 Service Unavailable")
@@ -531,20 +557,22 @@ def handle(conn, ip):
     except Exception as error:
         print("HTTP ERROR", error)
     finally:
-        if not keep:
-            try:
-                conn.close()
-            except Exception:
-                pass
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 def serve(ip):
+    global SERVER_SOCK
     addr = socket.getaddrinfo("0.0.0.0", PORT)[0][-1]
     server = socket.socket()
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind(addr)
     server.listen(4)
-    print("HTTP", ip, PORT, "MJPEG thread + serial cmds")
+    server.settimeout(None)
+    SERVER_SOCK = server
+    print("HTTP", ip, PORT, "MJPEG single-task, cmds in frame gaps")
     while True:
         try:
             conn, _ = server.accept()
@@ -555,11 +583,6 @@ def serve(ip):
 
 
 def main():
-    if _thread is not None:
-        try:
-            _thread.stack_size(16 * 1024)
-        except Exception:
-            pass
     # 稍等再连 WiFi，减轻拔 USB 掉电后立刻射频拉电流导致启动失败
     time.sleep(2.5)
     load_err = load_wifi()
