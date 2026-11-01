@@ -43,6 +43,58 @@ function loadImageEl(src: string): Promise<HTMLImageElement> {
   });
 }
 
+/** 服务器草稿单张贴图 src 上限 4MB，留余量按 3MB 判断要不要缩图 */
+const PASTE_SRC_LIMIT = 3_000_000;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("读取剪贴板图片失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** 粘贴图入库：超过限制就降分辨率转 JPEG；宽度超过纸面则缩到纸宽，小图不放大 */
+async function fitPastedImage(src: string, maxW: number): Promise<{ src: string; w: number; h: number }> {
+  const img = await loadImageEl(src);
+  let outSrc = src;
+  if (outSrc.length > PASTE_SRC_LIMIT) {
+    const natW = img.naturalWidth || 600;
+    const natH = img.naturalHeight || 400;
+    for (let side = 1600; side >= 600; side -= 400) {
+      const scale = Math.min(1, side / Math.max(natW, natH));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(natW * scale));
+      canvas.height = Math.max(1, Math.round(natH * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) break;
+      ctx.fillStyle = "#fffdf6";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const jpg = canvas.toDataURL("image/jpeg", 0.85);
+      outSrc = jpg;
+      if (jpg.length <= PASTE_SRC_LIMIT) break;
+    }
+  }
+  let w = img.naturalWidth || 600;
+  let h = img.naturalHeight || 400;
+  if (outSrc !== src) {
+    try {
+      const scaled = await loadImageEl(outSrc);
+      w = scaled.naturalWidth || w;
+      h = scaled.naturalHeight || h;
+    } catch {
+      // 缩图读不出来就按原比例摆
+    }
+  }
+  if (maxW > 0 && w > maxW) {
+    h = Math.round((h * maxW) / w);
+    w = maxW;
+  }
+  return { src: outSrc, w: Math.max(12, w), h: Math.max(12, h) };
+}
+
 /** 手写笔迹 + 纸上贴图按内容裁剪渲染成一张 JPEG（发给 AI 批改用）；空白返回 null */
 async function inkDocToJpeg(doc: InkDoc): Promise<string | null> {
   let minX = Infinity;
@@ -127,7 +179,7 @@ function sanitizeImages(raw: unknown): InkImage[] {
     // qst_ 前缀写在 id 里，旧服务不认 kind 字段时重新打开也不会再贴一张
     if (o.kind === "question" || id.startsWith("qst_")) item.kind = "question";
     out.push(item);
-    if (out.length >= 10) break;
+    if (out.length >= 20) break;
   }
   return out;
 }
@@ -232,6 +284,8 @@ export default function KaoyanScratchPaper({
   const pendingSave = useRef<{ blocks: DraftBlock[]; doc: InkDoc } | null>(null);
   const renderRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  /** 滚动容器：粘贴图片要摆在当前视口中间 */
+  const scrollRef = useRef<HTMLDivElement>(null);
   /** 手写工具条（笔/框选/橡皮…）的固定宿主行，收进顶栏区不随纸面滚走 */
   const inkToolbarHostRef = useRef<HTMLDivElement>(null);
   /** 题目图贴上后要落盘；在 setState 更新函数里置位，效果里真正保存 */
@@ -239,6 +293,13 @@ export default function KaoyanScratchPaper({
   const pastedOnce = useRef(false);
   const inkDocRef = useRef(inkDoc);
   inkDocRef.current = inkDoc;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  /** 粘贴失败的顶栏提示，几秒后自己消失 */
+  const [pasteHint, setPasteHint] = useState("");
+  const pasteTimer = useRef<number | null>(null);
 
   // 听歌房联动：草稿纸左下角显示在放什么歌，可暂停/继续（事件由常驻的听歌页处理）
   const [npSong, setNpSong] = useState<{ title: string; startedAt: number; durationSec: number } | null>(null);
@@ -549,6 +610,95 @@ export default function KaoyanScratchPaper({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [questionId]);
 
+  function flashPaste(text: string) {
+    setPasteHint(text);
+    if (pasteTimer.current != null) window.clearTimeout(pasteTimer.current);
+    pasteTimer.current = window.setTimeout(() => setPasteHint(""), 3200);
+  }
+
+  // 卸载时清掉提示计时器和等待中的防抖保存
+  useEffect(
+    () => () => {
+      if (pasteTimer.current != null) window.clearTimeout(pasteTimer.current);
+    },
+    [],
+  );
+
+  /** 粘贴的图摆在当前视口中间，撞上已有贴图就往下挪；文本模式下没有画布，贴在已有内容末尾 */
+  function placePastedImage(w: number, h: number): [number, number] {
+    const doc = inkDocRef.current;
+    const svg = contentRef.current?.querySelector("svg");
+    const view = scrollRef.current;
+    if (svg && view) {
+      const sr = svg.getBoundingClientRect();
+      const vr = view.getBoundingClientRect();
+      let x = Math.round(Math.max(8, vr.left + vr.width / 2 - sr.left - w / 2));
+      let y = Math.round(Math.max(8, vr.top + vr.height / 2 - sr.top - h / 2));
+      for (let i = 0; i < 24; i++) {
+        const hit = doc.images.some(
+          (im) => x < im.x + im.w && x + w > im.x && y < im.y + im.h && y + h > im.y,
+        );
+        if (!hit) break;
+        y += 32;
+      }
+      return [x, y];
+    }
+    let bottom = 0;
+    for (const im of doc.images) bottom = Math.max(bottom, im.y + im.h);
+    for (const s of doc.strokes) for (const [, py] of s.pts) bottom = Math.max(bottom, py);
+    return [24, bottom ? bottom + 24 : 24];
+  }
+
+  // Ctrl+V 把剪贴板图片贴到纸面（手写/文本模式都行）；输入框里粘的是文字时不拦
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      let file: File | null = null;
+      let hasText = false;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (!file && it.kind === "file" && it.type.startsWith("image/")) file = it.getAsFile();
+        if (it.kind === "string" && it.type === "text/plain") hasText = true;
+      }
+      if (!file) return;
+      const target = e.target as HTMLElement | null;
+      const typing =
+        !!target &&
+        (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable);
+      if (typing && hasText) return;
+      e.preventDefault();
+      void (async () => {
+        try {
+          const raw = await readFileAsDataUrl(file as File);
+          const paperW = (contentRef.current?.clientWidth ?? 760) - 48;
+          const fitted = await fitPastedImage(raw, paperW);
+          const [x, y] = placePastedImage(fitted.w, fitted.h);
+          const im: InkImage = {
+            id: `pimg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+            src: fitted.src,
+            x,
+            y,
+            w: fitted.w,
+            h: fitted.h,
+          };
+          const nextDoc: InkDoc = {
+            strokes: inkDocRef.current.strokes,
+            images: [...inkDocRef.current.images, im],
+          };
+          inkDocRef.current = nextDoc;
+          setInkDoc(nextDoc);
+          if (modeRef.current !== "ink") setMode("ink"); // 刚贴的图要能立刻看见
+          scheduleSave(blocksRef.current, nextDoc);
+        } catch (err) {
+          flashPaste(err instanceof Error ? err.message : "粘贴图片失败");
+        }
+      })();
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [scheduleSave]);
+
   // 打开草稿纸就带上当前题目的图，方便框选后复制、放大。删掉后本次不再自动贴回。
   useEffect(() => {
     if (!hasQuestion || saveState !== "saved" || pastedOnce.current) return;
@@ -753,6 +903,9 @@ export default function KaoyanScratchPaper({
           {saveState === "error" ? "⚠ " : ""}
           {saveLabel}
         </span>
+        {pasteHint ? (
+          <span style={{ color: "#9b2c2c", fontSize: "0.75rem" }}>{pasteHint}</span>
+        ) : null}
         <button
           type="button"
           onClick={() => setMode((m) => (m === "ink" ? "text" : "ink"))}
@@ -793,7 +946,7 @@ export default function KaoyanScratchPaper({
       {mode === "ink" ? (
         <div ref={inkToolbarHostRef} style={inkToolbarHostStyle} />
       ) : null}
-      <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px 48px" }}>
+      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: "12px 16px 48px" }}>
         <div ref={contentRef} style={{ width: "100%" }}>
           {review || reviewError ? (
             <div style={reviewCardStyle}>

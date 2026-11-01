@@ -158,7 +158,7 @@ export async function writeKaoyanDraft(draft) {
               Number(im.w) > 10 &&
               Number(im.h) > 10,
           )
-          .slice(0, 10)
+          .slice(0, 20)
           .map((im, i) => {
             const row = {
               id: String(im.id || `img${i}`).slice(0, 80),
