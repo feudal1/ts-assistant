@@ -55,41 +55,6 @@ html.desktop-taskbar-root #root {
   color: #fff;
 }
 
-.desktop-taskbar-chat {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 1 280px;
-  min-width: 140px;
-}
-
-.desktop-taskbar-chat input {
-  flex: 1;
-  min-width: 0;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: #fff;
-  color: #1d2129;
-  border: 1px solid #e5e6eb;
-  font: inherit;
-  outline: none;
-}
-
-.desktop-taskbar-chat input::placeholder {
-  color: #86909c;
-}
-
-.desktop-taskbar-chat input:focus {
-  background: #fff;
-  border-color: #1664ff;
-}
-
-.desktop-taskbar-chat input:disabled {
-  opacity: 0.7;
-}
-
 .desktop-taskbar-windows {
   display: flex;
   align-items: center;

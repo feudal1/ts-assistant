@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi } from "./electronApi";
-import { getChatLiteApiUrl, getGameBuddyIdleCamApiUrl, getGameBuddyIdleLookApiUrl } from "./chatProxyUrl";
-import { readScopedLocal, writeScopedLocal } from "./instanceScope";
+import { getGameBuddyIdleCamApiUrl, getGameBuddyIdleLookApiUrl } from "./chatProxyUrl";
 import type {
   TaskbarBattery,
   TaskbarOpenWindow,
@@ -176,29 +175,6 @@ function VolumeIcon({ muted, percent }: { muted: boolean; percent: number }) {
   );
 }
 
-const TASKBAR_CHAT_RECENT_KEY = "chat-lite-taskbar-recent";
-const TASKBAR_CHAT_TIMEOUT_MS = 290_000;
-
-type TaskbarChatTurn = { role: "user" | "assistant"; text: string };
-
-function loadTaskbarChatRecent(): TaskbarChatTurn[] {
-  try {
-    const raw = readScopedLocal(TASKBAR_CHAT_RECENT_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is TaskbarChatTurn =>
-        !!item &&
-        typeof item === "object" &&
-        ((item as TaskbarChatTurn).role === "user" || (item as TaskbarChatTurn).role === "assistant") &&
-        typeof (item as TaskbarChatTurn).text === "string",
-    );
-  } catch {
-    return [];
-  }
-}
-
 function pad2(n: number): string {
   return n.toString().padStart(2, "0");
 }
@@ -316,9 +292,6 @@ function TaskbarChrome() {
   const [trayIcons, setTrayIcons] = useState<TaskbarTrayIcon[]>([]);
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
   const { volume, changeVolume, toggleMute } = useTaskbarVolume();
-  const [chatDraft, setChatDraft] = useState("");
-  const [chatSending, setChatSending] = useState(false);
-  const chatRecent = useRef<TaskbarChatTurn[]>(loadTaskbarChatRecent());
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -403,65 +376,6 @@ function TaskbarChrome() {
   const toggleMenu = useCallback(() => {
     void getElectronApi()?.togglePageMenu?.();
   }, []);
-
-  const sendChat = useCallback(async () => {
-    const text = chatDraft.trim();
-    if (chatSending) return;
-    setChatSending(true);
-    setChatDraft("");
-    setNotice(text ? "正在回复…" : "正在截屏并回复…");
-    try {
-      const backend = readScopedLocal("chat-lite-backend") === "cursor" ? "cursor" : "glm";
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), TASKBAR_CHAT_TIMEOUT_MS);
-      const res = await fetch(getChatLiteApiUrl(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text,
-          backend,
-          shot: true,
-          recent: chatRecent.current.slice(-8),
-        }),
-        signal: controller.signal,
-      });
-      window.clearTimeout(timer);
-      const data = (await res.json()) as {
-        ok?: boolean;
-        reply?: string;
-        error?: string;
-        backend?: string;
-        durationMs?: number;
-        screenshotPath?: string;
-      };
-      const reply = (data.reply || data.error || "").trim() || (res.ok ? "（空回复）" : `HTTP ${res.status}`);
-      const next = [
-        ...chatRecent.current,
-        { role: "user" as const, text: text || "（只发截图）" },
-        { role: "assistant" as const, text: reply },
-      ].slice(-8);
-      chatRecent.current = next;
-      try {
-        writeScopedLocal(TASKBAR_CHAT_RECENT_KEY, JSON.stringify(next));
-      } catch {
-        /* 任务栏记不住上下文时，这一轮字幕仍然显示 */
-      }
-      const shown = await getElectronApi()?.showDesktopSubtitle?.(reply);
-      if (shown && !shown.success) setNotice(shown.message || "字幕没显示出来");
-      else setNotice("");
-    } catch (e) {
-      const detail =
-        e instanceof DOMException && e.name === "AbortError"
-          ? "回复超时"
-          : e instanceof Error
-            ? e.message
-            : String(e);
-      setChatDraft(text);
-      setNotice(detail);
-    } finally {
-      setChatSending(false);
-    }
-  }, [chatDraft, chatSending]);
 
   const quit = useCallback(() => {
     void getElectronApi()?.quitDesktopApp?.();
@@ -568,26 +482,6 @@ function TaskbarChrome() {
       <button type="button" className="desktop-taskbar-btn desktop-taskbar-btn--accent" onClick={toggleMenu}>
         菜单
       </button>
-      <form
-        className="desktop-taskbar-chat"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void sendChat();
-        }}
-      >
-        <input
-          type="text"
-          value={chatDraft}
-          placeholder={chatSending ? "正在回复…" : "对 AI 说，留空只发截图"}
-          disabled={chatSending}
-          title="留空发送：只附主屏幕截图"
-          aria-label="AI 聊天"
-          onChange={(event) => setChatDraft(event.target.value)}
-        />
-        <button type="submit" className="desktop-taskbar-btn" disabled={chatSending} title="留空发送：只附主屏幕截图">
-          {chatSending ? "…" : "发送"}
-        </button>
-      </form>
       <div className="desktop-taskbar-shortcuts">
         {shortcuts.map((item) => (
           <button
