@@ -4,8 +4,10 @@ import path from "node:path";
 import {
   QUIZ_FALLBACK_MODELS as MODELS,
   getOllamaBase,
+  getQuizProviders,
   ollamaChatUrl,
   providerLabelForBaseUrl,
+  readQuizProviderKey,
   resolveSelection,
 } from "./modelSettings.mjs";
 
@@ -292,7 +294,10 @@ async function visionWithFallback({ system, user, images }) {
  * musicRoom 等共用方不受出题页切换影响；出题入口自行解析存储的选择后传入）。
  * 选了 Ollama：走本地 /v1/chat/completions，失败直接报错（用户明确选了本地，不悄悄换回云端的）；
  * 带图批改时 Ollama 失败则继续落回视觉模型链，保证手写批改可用。
- * provider=default 且钉了 model：只在默认链路上用这一个，不再降级。 */
+ * 云端部分（2026-11-02）：主链（rab 降级链 / KAOYAN_* 直连，钉了模型就只试钉的那个）
+ * 整条失败后，按 Wawazz → 招财猫逐家回退（「模型设置」里配的地址/模型 + 本机 Key）。
+ * 钉选的云模型仍是首选，挂了照样回退——出题页现在就钉着 glm-5.2，不回退等于白配；
+ * 任何请求失败都算"不行"，不只限额度错误。全部失败时把各段错误汇总抛出。 */
 export async function chatWithFallback({ system, user, images = [], modelSel = null }) {
   if (modelSel?.provider === "ollama") {
     try {
@@ -322,28 +327,57 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
     }
   }
   if (images.length > 0) return visionWithFallback({ system, user, images });
-  const { baseUrl, chatUrl, apiKey, provider } = loadRabbit();
-  const models = modelSel?.model
-    ? [modelSel.model]
-    : process.env.KAOYAN_MODEL
-      ? [process.env.KAOYAN_MODEL]
-      : MODELS;
   let lastErr = null;
-  for (const model of models) {
+  // 主链配置读不到（provider_config 缺失/没有 rab）也按"GLM 不行"处理，继续走备用回退
+  try {
+    const { baseUrl, chatUrl, apiKey, provider } = loadRabbit();
+    const models = modelSel?.model
+      ? [modelSel.model]
+      : process.env.KAOYAN_MODEL
+        ? [process.env.KAOYAN_MODEL]
+        : MODELS;
+    for (const model of models) {
+      try {
+        const content = await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user });
+        // 模型名带供应商标注（如 rab:glm-5.2），与 ollama:xxx 同一格式
+        return { content, model: `${provider}:${model}` };
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+  } catch (e) {
+    lastErr = e instanceof Error ? e : new Error(String(e));
+  }
+  // 钉了模型就只试钉的那个（首选语义，不进降级链）；挂了继续走下面的备用回退
+  // 云端段失败汇总：钉选注明"钉选"，未钉注明"主链"
+  const errors = [
+    modelSel?.model
+      ? `钉选 ${modelSel.model}：${lastErr?.message ?? lastErr}`
+      : `主链：${lastErr?.message ?? lastErr}`,
+  ];
+  // 按 Wawazz → 招财猫逐家回退（Key 没配的家跳过并记原因）
+  const providers = await getQuizProviders();
+  for (const name of ["wawazz", "zhaocaimao"]) {
+    const cfg = providers[name];
+    const key = await readQuizProviderKey(name);
+    if (!key) {
+      errors.push(`${name}：未配 API Key，跳过`);
+      continue;
+    }
     try {
-      const content = await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user });
-      // 模型名带供应商标注（如 rab:glm-5.2），与 ollama:xxx 同一格式
-      return { content, model: `${provider}:${model}` };
+      const content = await chatOnce({
+        baseUrl: normalizeBaseUrl(cfg.baseUrl),
+        apiKey: key,
+        model: cfg.model,
+        system,
+        user,
+      });
+      return { content, model: `${name}:${cfg.model}` };
     } catch (e) {
-      lastErr = e;
+      errors.push(`${name}(${cfg.model})：${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  // 钉死模型不降级（设计如此），失败时指路「模型设置」，别让 1211 这类裸错误晾着
-  if (modelSel?.model) {
-    const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
-    throw new Error(`${msg}（「模型设置」钉的模型当前通道不可用，可切回默认）`);
-  }
-  throw lastErr instanceof Error ? lastErr : new Error("没有可用出题模型");
+  throw new Error(`出题云端链与备用服务都不可用。${errors.join("；")}`);
 }
 
 function parseLoose(s) {

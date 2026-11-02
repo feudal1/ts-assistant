@@ -6801,6 +6801,27 @@ const server = createServer(async (req, res) => {
 
   const pathname = String(req.url || "").split(/[?#]/)[0];
 
+  // 出题备用服务（Wawazz / 招财猫）的 Key：GET 回掩码，PUT 保存到本机 .local（同 DeepSeek/ZCode 卡片）
+  if (
+    (req.method === "GET" || req.method === "PUT") &&
+    /^\/api\/quiz-provider-key\/(wawazz|zhaocaimao)$/.test(pathname)
+  ) {
+    try {
+      const { getQuizProviderKeyStatus, writeQuizProviderKey } = await import("./modelSettings.mjs");
+      const provider = pathname.split("/").pop();
+      if (req.method === "GET") {
+        json(res, 200, { success: true, ...(await getQuizProviderKeyStatus(provider)) });
+      } else {
+        const body = await readJsonBody(req);
+        const result = await writeQuizProviderKey(provider, body?.apiKey);
+        json(res, 200, { success: true, ...result });
+      }
+    } catch (err) {
+      json(res, 400, { success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if ((req.method === "GET" || req.method === "PUT") && pathname === "/api/model-settings") {
     try {
       const { getSnapshot, saveSettings } = await import("./modelSettings.mjs");
@@ -6810,6 +6831,7 @@ const server = createServer(async (req, res) => {
           quiz: body?.quiz,
           hina: body?.hina,
           ollama: body?.ollama,
+          quizProviders: body?.quizProviders,
         });
       }
       json(res, 200, { ok: true, ...(await getSnapshot()) });

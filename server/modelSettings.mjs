@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
- * 模型设置：出题（考研三页）与日奈剧情的模型选择 + 本地 Ollama 地址。
+ * 模型设置：出题（考研三页）与日奈剧情的模型选择 + 本地 Ollama 地址 + 出题备用服务。
  * 落盘 <my_data>/model_settings/model-settings.json，网页在「模型设置」页或
  * 出题/日奈页上的下拉切换，都是改这一份（存服务器，多端一致）。
  *
@@ -11,12 +12,21 @@ import path from "node:path";
  * - provider "default" + model 空 = 走各页面原有默认链（出题 = 可用性降级链，日奈 = ai.json）；
  * - provider "default" + model 非空 = 在默认链路上钉死某个模型；
  * - provider "ollama" + model 非空 = 调本地 Ollama（OpenAI 兼容 /v1/chat/completions）。
+ *
+ * 出题备用服务（quizProviders）：主链（GLM/rab）全挂后按 Wawazz → 招财猫逐家回退。
+ * 地址和模型名存 model-settings.json；API Key 涉密，存仓库 .local/quiz-provider-keys/
+ * （同 DeepSeek/ZCode 卡片惯例，已 gitignore），快照/接口只回 configured + 掩码，绝不回原文。
  */
-
 const STORE_DIR_CANDIDATES = ["C:\\my_data\\model_settings", "E:\\my_data\\model_settings"];
 const STORE_FILE = "model-settings.json";
-
 export const DEFAULT_OLLAMA_BASE = "http://127.0.0.1:11434";
+
+/** 出题备用服务的默认地址/模型（「模型设置」页可改；改坏/非法值回落这里） */
+export const QUIZ_PROVIDER_DEFAULTS = {
+  wawazz: { baseUrl: "https://wawazz.xyz/v1", model: "gpt-6.1-luna" },
+  zhaocaimao: { baseUrl: "https://api.zhaocaimaoai.top/v1", model: "gpt-6.1-terra" },
+};
+const QUIZ_PROVIDER_KEYS = Object.keys(QUIZ_PROVIDER_DEFAULTS);
 
 /** 出题默认降级链（kaoyanQuiz 复用；2026-10 网关渠道按可用性排序） */
 export const QUIZ_FALLBACK_MODELS = ["glm-5.2", "gpt-oss-120b", "gpt-5.6-luna", "deepseek-v4-flash"];
@@ -33,6 +43,7 @@ const DEFAULTS = {
   quiz: { provider: "default", model: "" },
   hina: { provider: "default", model: "" },
   ollama: { baseUrl: DEFAULT_OLLAMA_BASE },
+  quizProviders: structuredClone(QUIZ_PROVIDER_DEFAULTS),
 };
 
 /* ---------- 供应商标注（下拉与模型名展示用） ---------- */
@@ -51,16 +62,10 @@ function loadProviderRules() {
 /** baseUrl → 供应商显示名：provider_config 里按主机名匹配取 providerName，否则用主机名 */
 export function providerLabelForBaseUrl(rawUrl) {
   let host = "";
-  try {
-    host = new URL(String(rawUrl || "")).hostname || "";
-  } catch {
-    host = "";
-  }
+  try { host = new URL(String(rawUrl || "")).hostname || ""; } catch { host = ""; }
   for (const r of loadProviderRules()) {
     const b = String(r?.config?.api?.baseUrl || "");
-    if (b && host && b.includes(host)) {
-      return String(r?.providerName || "") || host;
-    }
+    if (b && host && b.includes(host)) return String(r?.providerName || "") || host;
   }
   return host || "云端";
 }
@@ -70,9 +75,7 @@ export function chainProviderLabel() {
   for (const r of loadProviderRules()) {
     const name = String(r?.providerName || "");
     const b = String(r?.config?.api?.baseUrl || "");
-    if (name === "rab" || b.includes("rabbitapi")) {
-      return name || providerLabelForBaseUrl(b);
-    }
+    if (name === "rab" || b.includes("rabbitapi")) return name || providerLabelForBaseUrl(b);
   }
   return "云端";
 }
@@ -80,26 +83,22 @@ export function chainProviderLabel() {
 /** 日奈 ai.json 的供应商（按其 baseUrl 匹配 provider_config；读不到按"云端"） */
 export function hinaProviderLabel() {
   try {
-    const cfgPath =
-      process.env.HINA_AI_CONFIG ||
-      path.join(process.env.HOME || process.env.USERPROFILE || "", ".config", "hina-story", "ai.json");
+    const cfgPath = process.env.HINA_AI_CONFIG || path.join(process.env.HOME || process.env.USERPROFILE || "", ".config", "hina-story", "ai.json");
     const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
     const base = String(cfg.baseUrl || cfg.base_url || "").trim();
     return base ? providerLabelForBaseUrl(base) : "云端";
-  } catch {
-    return "云端";
-  }
+  } catch { return "云端"; }
 }
 
 async function resolveStoreDir() {
-  for (const dir of STORE_DIR_CANDIDATES) {
-    try {
-      if ((await fs.promises.stat(dir)).isDirectory()) return dir;
-    } catch {
-      // 不存在，试下一个
-    }
+  // 测试可用 MODEL_SETTINGS_DIR 指到临时目录，避免碰真实 my_data 设置
+  const candidates = process.env.MODEL_SETTINGS_DIR
+    ? [process.env.MODEL_SETTINGS_DIR, ...STORE_DIR_CANDIDATES]
+    : STORE_DIR_CANDIDATES;
+  for (const dir of candidates) {
+    try { if ((await fs.promises.stat(dir)).isDirectory()) return dir; } catch { /* try next */ }
   }
-  return STORE_DIR_CANDIDATES[0];
+  return candidates[0];
 }
 
 function normalizeSelection(raw) {
@@ -109,21 +108,37 @@ function normalizeSelection(raw) {
   return { provider, model };
 }
 
+function normalizeHttpBase(raw, fallback) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 500) return fallback;
+  try {
+    const u = new URL(s);
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return fallback;
+    return s.replace(/\/+$/, "");
+  } catch { return fallback; }
+}
+
+function normalizeQuizProviders(raw) {
+  return Object.fromEntries(QUIZ_PROVIDER_KEYS.map((name) => {
+    const d = QUIZ_PROVIDER_DEFAULTS[name];
+    const value = raw?.[name] || {};
+    return [name, {
+      baseUrl: normalizeHttpBase(value.baseUrl, d.baseUrl),
+      model: String(value.model || d.model).trim().slice(0, 200) || d.model,
+    }];
+  }));
+}
+
 /** 读完整设置（缺项补默认）；文件不存在/损坏按默认 */
 export async function loadSettings() {
   const dir = await resolveStoreDir();
   let raw = {};
-  try {
-    raw = JSON.parse(await fs.promises.readFile(path.join(dir, STORE_FILE), "utf8"));
-  } catch {
-    raw = {};
-  }
+  try { raw = JSON.parse(await fs.promises.readFile(path.join(dir, STORE_FILE), "utf8")); } catch { raw = {}; }
   return {
     quiz: normalizeSelection(raw?.quiz),
     hina: normalizeSelection(raw?.hina),
-    ollama: {
-      baseUrl: normalizeOllamaBase(raw?.ollama?.baseUrl),
-    },
+    ollama: { baseUrl: normalizeOllamaBase(raw?.ollama?.baseUrl) },
+    quizProviders: normalizeQuizProviders(raw?.quizProviders),
   };
 }
 
@@ -139,16 +154,15 @@ function normalizeOllamaBase(raw) {
   }
 }
 
-/** 合并保存：partial = { quiz?, hina?, ollama? }，只更新给的节；返回保存后的完整设置 */
+/** 合并保存：partial = { quiz?, hina?, ollama?, quizProviders? }，只更新给的节；返回保存后的完整设置 */
 export async function saveSettings(partial) {
   const cur = await loadSettings();
   const next = { ...cur };
   if (partial && typeof partial === "object") {
     if (partial.quiz && typeof partial.quiz === "object") next.quiz = normalizeSelection(partial.quiz);
     if (partial.hina && typeof partial.hina === "object") next.hina = normalizeSelection(partial.hina);
-    if (partial.ollama && typeof partial.ollama === "object") {
-      next.ollama = { baseUrl: normalizeOllamaBase(partial.ollama.baseUrl) };
-    }
+    if (partial.ollama && typeof partial.ollama === "object") next.ollama = { baseUrl: normalizeOllamaBase(partial.ollama.baseUrl) };
+    if (partial.quizProviders && typeof partial.quizProviders === "object") next.quizProviders = normalizeQuizProviders(partial.quizProviders);
   }
   const dir = await resolveStoreDir();
   await fs.promises.mkdir(dir, { recursive: true });
@@ -192,12 +206,63 @@ export async function probeOllama(baseUrl) {
   }
 }
 
-/** 页面/接口用的快照：设置 + Ollama 在线状态与模型列表 + 默认链与其供应商 */
+/* ---------- 出题备用服务（Wawazz / 招财猫） ---------- */
+
+/** 当前配置的备用服务列表（kaoyanQuiz 回退链用；顺序固定 Wawazz → 招财猫） */
+export async function getQuizProviders() {
+  return (await loadSettings()).quizProviders;
+}
+
+/** Key 文件默认放仓库 .local/quiz-provider-keys/<provider>.json（.gitignore 已忽略 .local/，
+ * 与 zcode-config.json / deepseek-config.json 同一惯例）；本文件在 server/ 下，取仓库根要上一级。
+ * 测试可用 QUIZ_PROVIDER_KEY_DIR 指到临时目录。 */
+function quizProviderKeyPath(name) {
+  if (!QUIZ_PROVIDER_KEYS.includes(name)) throw new Error("未知出题备用供应商");
+  const dir =
+    process.env.QUIZ_PROVIDER_KEY_DIR ||
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".local", "quiz-provider-keys");
+  return path.join(dir, `${name}.json`);
+}
+
+/** 读原文 Key（仅服务端拼请求头用，不给前端）；读不到按没配 */
+export async function readQuizProviderKey(name) {
+  try {
+    const data = JSON.parse(await fs.promises.readFile(quizProviderKeyPath(name), "utf8"));
+    return String(data?.apiKey || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** 给 UI 的状态：只回是否配置 + 掩码（尾 4 位），绝不回原文 */
+export async function getQuizProviderKeyStatus(name) {
+  const key = await readQuizProviderKey(name);
+  return { configured: Boolean(key), masked: key ? `********${key.slice(-4)}` : "" };
+}
+
+/** 保存/清除 Key（传空串 = 清除）；超长直接拒绝 */
+export async function writeQuizProviderKey(name, apiKey) {
+  const value = String(apiKey || "").trim();
+  if (value.length > 500) throw new Error("API Key 长度无效");
+  const file = quizProviderKeyPath(name);
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  await fs.promises.writeFile(file, JSON.stringify({ apiKey: value }, null, 2) + "\n", {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  return { configured: Boolean(value), masked: value ? `********${value.slice(-4)}` : "" };
+}
+
+/** 页面/接口用的快照：设置 + 备用服务 Key 状态（掩码） + Ollama 在线状态与模型列表 + 默认链与其供应商 */
 export async function getSnapshot() {
   const settings = await loadSettings();
   const ollama = await probeOllama(settings.ollama.baseUrl);
+  const quizProviderKeys = Object.fromEntries(
+    await Promise.all(QUIZ_PROVIDER_KEYS.map(async (name) => [name, await getQuizProviderKeyStatus(name)])),
+  );
   return {
     settings,
+    quizProviderKeys,
     ollama,
     defaults: {
       quizChain: quizChainModels(),

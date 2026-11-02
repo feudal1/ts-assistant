@@ -13,7 +13,9 @@ export type ModelSettingsSnapshot = {
     quiz: ModelSelection;
     hina: ModelSelection;
     ollama: { baseUrl: string };
+    quizProviders: Record<"wawazz" | "zhaocaimao", { baseUrl: string; model: string }>;
   };
+  quizProviderKeys: Record<"wawazz" | "zhaocaimao", { configured: boolean; masked: string }>;
   ollama: { online: boolean; models: string[]; error?: string };
   defaults: {
     quizChain: string[];
@@ -28,7 +30,12 @@ export type ModelSettingsPatch = {
   quiz?: ModelSelection;
   hina?: ModelSelection;
   ollama?: { baseUrl: string };
+  quizProviders?: Record<"wawazz" | "zhaocaimao", { baseUrl: string; model: string }>;
 };
+
+export function quizProviderKeyUrl(provider: "wawazz" | "zhaocaimao"): string {
+  return `${getChatProxyOrigin()}/api/quiz-provider-key/${provider}`;
+}
 
 export function getModelSettingsApiUrl(): string {
   return `${getChatProxyOrigin()}/api/model-settings`;

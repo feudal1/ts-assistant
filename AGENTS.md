@@ -83,6 +83,7 @@
 - 选择格式 `{provider:"default"|"ollama", model}`：default 空 = 原默认链（出题 = 可用性降级链，日奈 = `~/.config/hina-story/ai.json`）；default 带模型 = 把默认链路钉到该模型；ollama = 本地 Ollama `/v1/chat/completions`（无需密钥）。前端 API 封装 `src/modelSettingsApi.ts`，下拉组件 `src/ModelPicker.tsx`。
 - 模型名统一带供应商标注：下拉显示 `rab · glm-5.2` / `本地Ollama · xxx`；出题返回与缓存里的 model 字段为 `供应商:模型`（如 `rab:glm-5.2`）。供应商从 `~/.zcode/v2/provider_config.json` 按 baseUrl 匹配 providerName（出题链取 rab 规则，日奈按 ai.json 的 baseUrl，读不到显示「云端」），实现见 `server/modelSettings.mjs` 的 providerLabelForBaseUrl。
 - 出题批改（草稿纸 AI 检查）跟随出题页的选择；`chatWithFallback` 的共用方（musicRoom 等）**不读**这份设置，只在显式传 `modelSel` 时生效。
+- 出题回退链（2026-11-02）：云端段（rab 降级链 / KAOYAN_* 直连 / 钉选的云模型——钉的仍首选，只试它一个）失败后，自动按 **Wawazz → 招财猫** 逐家回退（任何请求失败都算"不行"，不只额度错误）；一家成功即停，全挂时汇总各段错误。两家的 API 地址 + 模型名存 model-settings.json（「模型设置」页两张卡可改，`QUIZ_PROVIDER_DEFAULTS` 是默认值），API Key 存本机 `.local/quiz-provider-keys/<wawazz|zhaocaimao>.json`（gitignore；`/api/quiz-provider-key/<provider>` GET/PUT，GET 只回 configured + 掩码），没配 Key 的家跳过。**钉选本地 Ollama 不参与这个回退**（不悄悄切云端；带图批改仍落视觉链）。实现 `server/kaoyanQuiz.mjs` chatWithFallback + `server/modelSettings.mjs`；测试 `tests/kaoyan-quiz-failover.test.mjs`（`node --test`，用 MODEL_SETTINGS_DIR / QUIZ_PROVIDER_KEY_DIR 指临时目录，不碰真实配置）。
 - Ollama 思考型模型（qwen3 等）已做适配：出题带 `reasoning_effort:"low"` + **流式** + max_tokens 8000，日奈 max_tokens 下限 6000——否则思考烧光 token 导致正文为空、非流式还会撞 undici 300s 头超时。实测 0.40.x 上 `think:false` 与 `reasoning_effort` 同传会互相失效，只能传后者。本机 qwen3:4b（CPU 档）出一题约 5 分钟属正常。
 
 ## 终末地模型进办公空间

@@ -4,9 +4,127 @@ import ModelPicker from "./ModelPicker";
 import { getChatConfigApiUrl, getZcodeConfigApiUrl } from "./chatProxyUrl";
 import {
   fetchModelSettings,
+  quizProviderKeyUrl,
   saveModelSettings,
   type ModelSettingsSnapshot,
 } from "./modelSettingsApi";
+
+/** 出题备用服务：主 GLM 链全挂后按这里配置的顺序逐家回退（Key 单独存本机，页面只见掩码） */
+const QUIZ_PROVIDERS = [
+  {
+    key: "wawazz",
+    title: "Wawazz（出题备用 1）",
+    desc: "出题默认 GLM 链全挂时，第一个回退的备用服务。配 API 地址、模型名和 Key。",
+  },
+  {
+    key: "zhaocaimao",
+    title: "招财猫（出题备用 2）",
+    desc: "出题回退顺序在 Wawazz 之后：Wawazz 也不可用时最后尝试这家。",
+  },
+] as const;
+
+type QuizProviderName = (typeof QUIZ_PROVIDERS)[number]["key"];
+
+/** 一家备用服务的配置卡：Key 用通用 Key 卡片；地址/模型即时保存，存服务器 model-settings.json */
+function QuizProviderCard({
+  provider,
+  title,
+  desc,
+  snap,
+  onSnapshot,
+}: {
+  provider: QuizProviderName;
+  title: string;
+  desc: string;
+  snap: ModelSettingsSnapshot;
+  onSnapshot: (s: ModelSettingsSnapshot) => void;
+}) {
+  const cfg = snap.settings.quizProviders[provider];
+  const [baseUrl, setBaseUrl] = useState(cfg.baseUrl);
+  const [model, setModel] = useState(cfg.model);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  // 快照被别处（下拉/其它卡片）刷新后同步回填
+  useEffect(() => {
+    setBaseUrl(cfg.baseUrl);
+    setModel(cfg.model);
+  }, [cfg.baseUrl, cfg.model]);
+
+  const save = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      // 保存带全量 quizProviders（只改这一家），防止服务端把另一家归回默认
+      const next = await saveModelSettings({
+        quizProviders: {
+          ...snap.settings.quizProviders,
+          [provider]: { baseUrl: baseUrl.trim(), model: model.trim() },
+        },
+      });
+      onSnapshot(next);
+      setMessage("已保存，下次回退时生效。");
+    } catch (e) {
+      setMessage(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, snap, provider, baseUrl, model, onSnapshot]);
+
+  return (
+    <ApiKeyCard
+      title={title}
+      desc={desc}
+      inputId={`quiz-provider-key-${provider}`}
+      placeholderPrefix="sk-"
+      url={quizProviderKeyUrl(provider)}
+      extra={
+        <>
+          <div className="about-form-row">
+            <label htmlFor={`quiz-provider-base-${provider}`}>{title} API 地址</label>
+            <input
+              id={`quiz-provider-base-${provider}`}
+              type="text"
+              value={baseUrl}
+              onChange={(event) => setBaseUrl(event.target.value)}
+              placeholder="https://…/v1"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+          <div className="about-form-row">
+            <label htmlFor={`quiz-provider-model-${provider}`}>{title} 模型名</label>
+            <input
+              id={`quiz-provider-model-${provider}`}
+              type="text"
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              placeholder="model-id"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button type="button" className="btn" disabled={busy} onClick={() => void save()}>
+              {busy ? "保存中…" : "保存"}
+            </button>
+          </div>
+          {message ? (
+            <div
+              className={message.startsWith("保存失败") ? "about-error" : "about-muted"}
+              style={{ marginTop: 8 }}
+            >
+              {message}
+            </div>
+          ) : null}
+          <div className="about-muted" style={{ marginTop: 12 }}>
+            Key 只存服务器本机 <code>.local/quiz-provider-keys/{provider}.json</code>（页面只显示掩码）；
+            地址和模型名存模型设置。没配 Key 的备用服务出题时会跳过。
+          </div>
+        </>
+      }
+    />
+  );
+}
 
 /**
  * 模型设置：出题/日奈模型选择、ZCode/DeepSeek Key、本地 Ollama。
@@ -101,11 +219,25 @@ export default function ModelSettingsPage() {
           />
         </div>
         <div className="about-muted" style={{ marginTop: 8 }}>
-          默认走云端可用性降级链（glm-5.2 → gpt-oss-120b → gpt-5.6-luna → deepseek-v4-flash）；
-          也可以钉死链上某个模型，或选本地 Ollama 模型。手写批改带截图时如选了 Ollama，
-          模型看不了图会自动落回云端视觉模型。
+          默认走云端可用性降级链（glm-5.2 → gpt-oss-120b → gpt-5.6-luna → deepseek-v4-flash），
+          云端全失败（含钉死的模型）会自动按 Wawazz → 招财猫逐家回退（下方两张卡配置）；
+          也可以钉死链上某个模型（仍是首选，挂了同样回退），或选本地 Ollama 模型（失败不切云端）。
+          手写批改带截图时如选了 Ollama，模型看不了图会自动落回云端视觉模型。
         </div>
       </section>
+
+      {snap
+        ? QUIZ_PROVIDERS.map((p) => (
+            <QuizProviderCard
+              key={p.key}
+              provider={p.key}
+              title={p.title}
+              desc={p.desc}
+              snap={snap}
+              onSnapshot={setSnap}
+            />
+          ))
+        : null}
 
       <section className="about-card">
         <h3>日奈剧情模型</h3>
