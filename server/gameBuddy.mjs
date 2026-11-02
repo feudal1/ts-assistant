@@ -63,7 +63,7 @@ export async function handleGameBuddy(req, res) {
   if (url.pathname === "/api/game-buddy/idle-look" && req.method === "POST") {
     try {
       await pushGameBuddyCommand({ cmd: "idle_look" });
-      sendJson(res, 200, { ok: true, message: "已让小悠用摄像头看一眼" });
+      sendJson(res, 200, { ok: true, message: "已让 AI 用摄像头看一眼" });
     } catch (error) {
       sendJson(res, 503, {
         ok: false,

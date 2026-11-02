@@ -232,7 +232,7 @@ function formatCountdown(ms: number): string {
 }
 
 /**
- * 时钟左边的「AI看摄像头」倒计时：小悠（game-buddy）闲时看一眼下次是什么时候。
+ * 时钟左边的「AI看摄像头」倒计时：AI（game-buddy）闲时看一眼下次是什么时候。
  * 15s 轮询一次 next_at，中间用本机时钟每秒走；点一下立刻看一眼。
  */
 function IdleCamBadge({ now }: { now: number }) {
@@ -282,7 +282,7 @@ function IdleCamBadge({ now }: { now: number }) {
     mod = "off";
   } else if (status.busy || pending) {
     text = "看…";
-    title = "小悠正在用摄像头看";
+    title = "AI正在用摄像头看";
     mod = "busy";
   } else {
     text = status.next_at != null ? formatCountdown(status.next_at * 1000 - now) : "—";
@@ -291,7 +291,7 @@ function IdleCamBadge({ now }: { now: number }) {
       title = `游戏中：到点不看，退出游戏后再看（${every}）`;
       mod = "paused";
     } else {
-      title = `${text} 后小悠用转头摄像头看你在干嘛（${every}）。点一下立刻看`;
+      title = `${text} 后AI用转头摄像头看你在干嘛（${every}）。点一下立刻看`;
     }
   }
   return (
