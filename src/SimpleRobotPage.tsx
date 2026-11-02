@@ -193,6 +193,7 @@ export default function SimpleRobotPage() {
   const [aiText, setAiText] = useState("");
   const [screenText, setScreenText] = useState("");
   const [previewOn, setPreviewOn] = useState(false);
+  const [streamLive, setStreamLive] = useState(false);
   const [previewNote, setPreviewNote] = useState("");
   const [streamVersion, setStreamVersion] = useState(0);
   const [wiringOpen, setWiringOpen] = useState(false);
@@ -286,28 +287,41 @@ export default function SimpleRobotPage() {
     if (previewOnRef.current) {
       previewOnRef.current = false;
       setPreviewOn(false);
+      setStreamLive(false);
       setPreviewNote("");
       return;
     }
     previewOnRef.current = true;
     setPreviewOn(true);
+    setStreamLive(false);
     setPreviewNote("");
     setStreamVersion((version) => version + 1);
     // 等服务端把流拉起来后再刷一次状态，拿到 streamVia（wifi 可边看边控，usb 要锁）
     window.setTimeout(() => void refreshStatus(), 1200);
   }, [refreshStatus]);
 
-  const failStream = useCallback(() => {
+  const failStream = useCallback((note?: string) => {
     if (!previewOnRef.current) return;
     previewOnRef.current = false;
     setPreviewOn(false);
+    setStreamLive(false);
     setPreviewNote(
-      status?.port && !status.wifi?.reachable
-        ? "USB 已识别，但板子 WiFi 不通。点「USB 部署 WiFi」后再开视频流。"
-        : "视频流连接失败。确认板子 WiFi 已部署，且板子与电脑在同一局域网。",
+      note ||
+        (status?.port && !status.wifi?.reachable
+          ? "USB 已识别，但板子 WiFi 不通。先点「探测」或「USB 部署 WiFi」让 8080 通了再开视频流；不要反复开流，USB 兜底会打断板端 WiFi 服务。"
+          : "视频流连接失败。确认板子 WiFi 已部署，且板子与电脑在同一局域网。"),
     );
     void refreshStatus();
   }, [status, refreshStatus]);
+
+  // 首帧迟迟不来就当失败：WiFi/USB 推流挂住时 <img> 不一定触发 onError，会一直黑屏。
+  useEffect(() => {
+    if (!previewOn || streamLive) return;
+    const timer = window.setTimeout(() => {
+      failStream("等了 20 秒还没有画面。多半是摄像头帧起不来或 WiFi 推流卡住：先关流，点「探测」确认 WiFi，再重试；仍不行就重插摄像头排线。");
+    }, 20000);
+    return () => window.clearTimeout(timer);
+  }, [previewOn, streamLive, failStream]);
 
   const writeAngleDraft = useCallback((raw: string) => {
     const digits = nextDegreeDigits(angleDraft.current, raw);
@@ -749,8 +763,11 @@ export default function SimpleRobotPage() {
               <img
                 src={`/api/simple-robot?stream=1&t=${streamVersion}`}
                 alt="摄像头实时视频流"
-                onError={failStream}
-                onLoad={() => setHasPhoto(true)}
+                onError={() => failStream()}
+                onLoad={() => {
+                  setStreamLive(true);
+                  setHasPhoto(true);
+                }}
                 style={{ width: "100%", height: "100%", objectFit: "contain" }}
               />
             ) : hasPhoto ? (
@@ -773,7 +790,7 @@ export default function SimpleRobotPage() {
                 alignItems: "center",
                 gap: 6,
                 fontSize: 12,
-                color: previewOn ? "#ff7a63" : "#8a9990",
+                color: streamLive ? "#ff7a63" : previewOn ? "#c9b27a" : "#8a9990",
                 textShadow: "0 1px 2px rgba(0,0,0,0.7)",
               }}
             >
@@ -782,12 +799,12 @@ export default function SimpleRobotPage() {
                   width: 8,
                   height: 8,
                   borderRadius: "50%",
-                  background: previewOn ? "#ff5238" : "#5a6a62",
-                  boxShadow: previewOn ? "0 0 6px #ff5238" : "none",
+                  background: streamLive ? "#ff5238" : previewOn ? "#c9a227" : "#5a6a62",
+                  boxShadow: streamLive ? "0 0 6px #ff5238" : "none",
                   display: "inline-block",
                 }}
               />
-              {previewOn ? "MJPEG 视频流中" : "窗口空闲"}
+              {streamLive ? "MJPEG 视频流中" : previewOn ? "正在连接…" : "窗口空闲"}
             </div>
           </div>
         ) : (
@@ -865,7 +882,7 @@ export default function SimpleRobotPage() {
         <div className="about-card-head">
           <h3>AI 巡视</h3>
           <button type="button" className="primary" onClick={() => void runLookAction(!lookOn)}>
-            {lookOn ? "停止巡视" : "开始巡视（每 5 分钟）"}
+            {lookOn ? "停止巡视" : "开始巡视（每 1 小时）"}
           </button>
           <button type="button" disabled={Boolean(status?.look?.busy)} onClick={() => void runLookAction("once")}>
             {status?.look?.busy ? "正在看…" : "现在就看一次"}
@@ -876,9 +893,9 @@ export default function SimpleRobotPage() {
             ? status?.look?.busy
               ? "这一轮正在拍照、看图，可能会转头…"
               : status?.look?.nextAt
-                ? `下一轮 ${new Date(status.look.nextAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}，每 5 分钟一次。`
+                ? `下一轮 ${new Date(status.look.nextAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}，每 1 小时一次。`
                 : "巡视已开启。"
-            : "开启后每 5 分钟拍一张，GLM-5.3 看图说出看到了什么（写上小屏），并自己决定转头看哪个方向。开关在 chat-proxy 进程里，重启后要重新开。"}
+            : "开启后每 1 小时拍一张，GLM-5.3 看图说出看到了什么（写上小屏），并自己决定转头看哪个方向。开关在 chat-proxy 进程里，重启后要重新开。"}
         </div>
         {(status?.look?.history?.length ?? 0) > 0 ? (
           <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>

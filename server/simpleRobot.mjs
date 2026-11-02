@@ -49,9 +49,9 @@ function scheduleUsbRestore() {
   usbRestoreTimer.unref?.();
 }
 
-// AI 巡视：每 5 分钟拍一张 → GLM 看图 → 说出看到什么（写屏）→ 它自己决定转头角度。
+// AI 巡视：每 1 小时拍一张 → GLM 看图 → 说出看到什么（写屏）→ 它自己决定转头角度。
 // 状态只活在 chat-proxy 进程里，重启后自动关（和 skyrim 自动截图一个路数）。
-const LOOK_INTERVAL_MS = 5 * 60 * 1000;
+const LOOK_INTERVAL_MS = 60 * 60 * 1000;
 const LOOK_HISTORY_MAX = 50;
 const LOOK_GET_HISTORY = 20;
 const LOOK_MOVE_SPEED = 60;
@@ -845,6 +845,10 @@ def _release(cam):
                 pass
 try:
     from camera import Camera, FrameSize, PixelFormat
+    try:
+        from camera import GrabMode
+    except ImportError:
+        GrabMode = None
     presets = ${presets}
     small = getattr(FrameSize, "QVGA", None)
     big = getattr(FrameSize, "SVGA", None) or getattr(FrameSize, "VGA", None) or small
@@ -852,11 +856,17 @@ try:
     for p in presets:
         cam = None
         try:
-            cam = Camera(data_pins=p["d"], vsync_pin=p["vs"], href_pin=p["hr"], pclk_pin=p["pc"], xclk_pin=p["xc"], sda_pin=p["sd"], scl_pin=p["sc"], powerdown_pin=-1, reset_pin=-1)
-            try:
-                cam.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
-            except Exception as e:
-                print("RECFG", repr(e))
+            # 构造就定 JPEG/分辨率/双缓冲；别先默认 RGB565 再 reconfigure（会 FB-SIZE/FB-OVF）
+            kwargs = {
+                "data_pins": p["d"], "vsync_pin": p["vs"], "href_pin": p["hr"],
+                "pclk_pin": p["pc"], "xclk_pin": p["xc"], "sda_pin": p["sd"],
+                "scl_pin": p["sc"], "powerdown_pin": -1, "reset_pin": -1,
+                "pixel_format": PixelFormat.JPEG, "frame_size": fs,
+                "fb_count": 2, "xclk_freq": 10000000, "jpeg_quality": 12,
+            }
+            if GrabMode is not None:
+                kwargs["grab_mode"] = GrabMode.WHEN_EMPTY
+            cam = Camera(**kwargs)
             # 千万别 set_brightness：这版固件上调用后出图流直接断掉（帧全 None），实测去掉就正常
             good = 0
             # AEC 收敛前首帧特别暗（实测 47/255），取第 3 张有效帧；无亮度修正收敛态 QVGA≈85/255
@@ -864,14 +874,24 @@ try:
                 img = cam.capture()
                 if img and len(img) > 200:
                     good += 1
+                    data = bytes(img)
+                    try:
+                        cam.free_buffer()
+                    except Exception:
+                        pass
                     if good >= 3:
                         f = open("robot_cap.jpg", "wb")
-                        f.write(bytes(img))
+                        f.write(data)
                         f.close()
                         ok = True
                         preset_name = p["name"]
-                        print("CAP", len(img), preset_name)
+                        print("CAP", len(data), preset_name)
                         break
+                else:
+                    try:
+                        cam.free_buffer()
+                    except Exception:
+                        pass
                 time.sleep(0.25)
             if ok:
                 _release(cam)
@@ -1525,7 +1545,7 @@ export async function handleSimpleRobot(req, res) {
   try {
     if (req.method === "GET") {
       if (url.searchParams.get("stream") === "1") {
-        const wifi = await loadWifiConfig();
+        let wifi = await loadWifiConfig();
         if (streamBusy) {
           sendJson(res, 409, { ok: false, message: "已经有一个 USB 视频流在运行。" });
           return true;
@@ -1534,24 +1554,18 @@ export async function handleSimpleRobot(req, res) {
           sendJson(res, 409, { ok: false, message: "已经有一个 WiFi 视频流在运行。" });
           return true;
         }
-        // 先占位再探测，避免两个并发请求都过了检查后双开视频流
-        wifiStreamActive = true;
-        try {
-          const port = await findPort();
-          if (port) {
-            let wifiAlive = false;
-            if (wifi.host) wifiAlive = Boolean(await probeWifiHost(wifi.host, wifi.port || 8080, 900));
-            if (!wifiAlive) {
-              wifiStreamActive = false;
-              await streamOverUsb(port, req, res);
-              return true;
-            }
-          }
-          if (!wifi.host) {
-            wifiStreamActive = false;
-            sendJson(res, 503, { ok: false, message: "没检测到 USB 板子，也没有可用的 WiFi 视频服务。" });
-            return true;
-          }
+        const port = await findPort();
+        // 有板子 IP 时优先走 WiFi。以前先用 900ms 探测，偶发抖动就误判不通，
+        // 立刻退到 USB 推流——会打断 main.py，WiFi 服务跟着死，摄像头还经常
+        // 在 USB 路径上报 Failed to capture initial frame，页面就一直黑屏。
+        if (wifi.host || wifi.ssid) {
+          wifi = await ensureWifiHost(wifi);
+        }
+        if (wifi.host) {
+          // 已配置板子 IP：只走 WiFi 推流，绝不自动退 USB。
+          // USB 推流会打断 main.py，把 8080 弄挂；板端摄像头瞬时 500/超时
+          // 时退 USB 只会更糟（同样抓不到帧，还把 WiFi 服务弄死）。
+          wifiStreamActive = true;
           const controller = new AbortController();
           res.on("close", () => controller.abort());
           const connectTimer = setTimeout(() => controller.abort(), 15000);
@@ -1560,14 +1574,17 @@ export async function handleSimpleRobot(req, res) {
             clearTimeout(connectTimer);
             if (!upstream.ok || !upstream.body) {
               const detail = await upstream.text().catch(() => "");
-              if (port && !res.destroyed) {
-                wifiStreamActive = false;
-                await streamOverUsb(port, req, res);
-                return true;
+              let message = detail;
+              try {
+                message = JSON.parse(detail)?.message || detail;
+              } catch {
+                /* 板端可能直接回纯文本 */
               }
               sendJson(res, upstream.status || 502, {
                 ok: false,
-                message: detail || `板端视频流启动失败（HTTP ${upstream.status}）`,
+                message:
+                  message ||
+                  `板端视频流启动失败（HTTP ${upstream.status}）。可点「探测」确认 WiFi，或重插摄像头排线后再开。`,
               });
               return true;
             }
@@ -1593,26 +1610,31 @@ export async function handleSimpleRobot(req, res) {
             return true;
           } catch (error) {
             clearTimeout(connectTimer);
-            if (port && !res.destroyed && !controller.signal.aborted) {
-              wifiStreamActive = false;
-              await streamOverUsb(port, req, res);
-              return true;
-            }
             if (!res.destroyed && !res.headersSent) {
               sendJson(res, 502, {
                 ok: false,
                 message: controller.signal.aborted
-                  ? "视频流连接超时。确认板子 WiFi 已连接且 IP 正确。"
+                  ? "视频流连接超时。点「探测」确认板子 WiFi；若 USB 刚操作过，等几秒让 main.py 恢复再开。"
                   : error instanceof Error
                     ? error.message
                     : String(error),
               });
             }
             return true;
+          } finally {
+            wifiStreamActive = false;
           }
-        } finally {
-          wifiStreamActive = false;
         }
+        // 没配板子 IP 才用 USB 推流
+        if (port) {
+          await streamOverUsb(port, req, res);
+          return true;
+        }
+        sendJson(res, 503, {
+          ok: false,
+          message: "没检测到 USB 板子，也没有可用的 WiFi 视频服务。先填板子 IP 或插 USB 部署 WiFi。",
+        });
+        return true;
       }
       if (url.searchParams.get("photo") === "1") {
         const jpg = await fs.readFile(photoPath()).catch(() => null);
@@ -1704,7 +1726,7 @@ export async function handleSimpleRobot(req, res) {
       sendJson(res, 200, {
         ok: true,
         look: snap,
-        message: on ? "已开启 AI 巡视：马上看一轮，之后每 5 分钟一次。" : "已停止 AI 巡视。",
+        message: on ? "已开启 AI 巡视：马上看一轮，之后每 1 小时一次。" : "已停止 AI 巡视。",
       });
       return true;
     }

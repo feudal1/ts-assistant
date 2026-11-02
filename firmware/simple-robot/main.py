@@ -194,38 +194,13 @@ def connect_wifi(load_err=""):
         return ""
     wlan = net.WLAN(net.STA_IF)
     wlan.active(True)
+    time.sleep(0.5)
+    # 先断开再连。软复位后残留关联 / 先写静态 IP 再 connect，容易 connect-timeout。
+    try:
+        wlan.disconnect()
+    except Exception:
+        pass
     time.sleep(0.4)
-    if STATIC and STATIC[0]:
-        try:
-            wlan.ifconfig(STATIC)
-        except Exception as e:
-            print("STATIC", e)
-    if not wlan.isconnected():
-        oled_show_lines("WiFi...", SSID[:16])
-        t0 = time.ticks_ms()
-        # A soft reset may leave the radio association running. Wait for that attempt
-        # before calling connect again; ESP-IDF rejects connect() while STA is busy.
-        try:
-            connecting = wlan.status() == net.STAT_CONNECTING
-        except Exception:
-            connecting = False
-        if not connecting:
-            try:
-                wlan.connect(SSID, PASSWORD)
-            except Exception as e:
-                print("WIFI CONNECT", e)
-        while not wlan.isconnected():
-            if time.ticks_diff(time.ticks_ms(), t0) > 25000:
-                try:
-                    wlan.disconnect()
-                except Exception:
-                    pass
-                oled_show_lines("WiFi fail", SSID[:16])
-                save_status("", "connect-timeout")
-                return ""
-            time.sleep(0.3)
-    # 电池供不起默认 20dBm 的发射尖峰：屏显示 WiFi OK 但电脑 ARP 都没有。
-    # 降功率换稳定；旁边再并一颗 470μF～1000μF 到 5V-GND 更稳。
     try:
         wlan.config(txpower=TXPOWER)
     except Exception as e:
@@ -234,13 +209,46 @@ def connect_wifi(load_err=""):
         wlan.config(pm=wlan.PM_NONE)
     except Exception:
         pass
-    # 有的固件要连上后再设一次静态地址才稳
+    oled_show_lines("WiFi...", SSID[:16])
+    last_note = "connect-timeout"
+    for attempt in range(3):
+        if wlan.isconnected():
+            break
+        try:
+            # 先 DHCP 连上，连上后再套静态 IP（先 ifconfig 静态再 connect 在本板不稳定）
+            wlan.connect(SSID, PASSWORD)
+        except Exception as e:
+            print("WIFI CONNECT", attempt, e)
+            last_note = "connect-err"
+            time.sleep(1)
+            continue
+        t0 = time.ticks_ms()
+        while not wlan.isconnected():
+            if time.ticks_diff(time.ticks_ms(), t0) > 20000:
+                try:
+                    wlan.disconnect()
+                except Exception:
+                    pass
+                last_note = "connect-timeout"
+                print("WIFI TIMEOUT", attempt, wlan.status())
+                time.sleep(0.5)
+                break
+            time.sleep(0.3)
+    if not wlan.isconnected():
+        oled_show_lines("WiFi fail", SSID[:16])
+        save_status("", last_note)
+        return ""
     if STATIC and STATIC[0]:
         try:
             wlan.ifconfig(STATIC)
-        except Exception:
-            pass
+            time.sleep(0.2)
+        except Exception as e:
+            print("STATIC", e)
     ip = wlan.ifconfig()[0]
+    if not ip or ip == "0.0.0.0":
+        oled_show_lines("WiFi fail", "no ip")
+        save_status("", "no-ip")
+        return ""
     save_status(ip, "ok")
     oled_show_lines("WiFi OK", ip)
     return ip
@@ -323,20 +331,41 @@ def get_camera(preview=True):
     global CAMERA, CAMERA_SIZE
     from camera import Camera, FrameSize, PixelFormat
 
+    try:
+        from camera import GrabMode
+    except ImportError:
+        GrabMode = None
+
+    # 构造时就要 JPEG + QVGA。默认 RGB565/QQVGA 会先踩 FB-SIZE:0!=38400，
+    # 再 reconfigure 往往已经 FB-OVF，后续帧全空。
+    # S3 + OV2640：fb_count=2；xclk 10MHz 降低帧率，缓解 FB-OVF。
     small = getattr(FrameSize, "QVGA", None)
     big = getattr(FrameSize, "SVGA", None) or getattr(FrameSize, "VGA", None) or small
     fs = small if preview else big
     if CAMERA is None:
         p = CAM_PRESETS[0]
-        CAMERA = Camera(
-            data_pins=p["d"], vsync_pin=p["vs"], href_pin=p["hr"],
-            pclk_pin=p["pc"], xclk_pin=p["xc"], sda_pin=p["sd"],
-            scl_pin=p["sc"], powerdown_pin=-1, reset_pin=-1,
-        )
-        CAMERA.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG, fb_count=1)
+        kwargs = {
+            "data_pins": p["d"],
+            "vsync_pin": p["vs"],
+            "href_pin": p["hr"],
+            "pclk_pin": p["pc"],
+            "xclk_pin": p["xc"],
+            "sda_pin": p["sd"],
+            "scl_pin": p["sc"],
+            "powerdown_pin": -1,
+            "reset_pin": -1,
+            "pixel_format": PixelFormat.JPEG,
+            "frame_size": fs,
+            "fb_count": 2,
+            "xclk_freq": 10000000,
+            "jpeg_quality": 12,
+        }
+        if GrabMode is not None:
+            kwargs["grab_mode"] = GrabMode.WHEN_EMPTY
+        CAMERA = Camera(**kwargs)
         CAMERA_SIZE = fs
     elif CAMERA_SIZE != fs:
-        CAMERA.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG)
+        CAMERA.reconfigure(frame_size=fs, pixel_format=PixelFormat.JPEG, fb_count=2)
         CAMERA_SIZE = fs
     return CAMERA
 

@@ -4,12 +4,30 @@ import sys
 import time
 from camera import Camera, FrameSize, PixelFormat
 
-cam = Camera(
-    data_pins=[11, 9, 8, 10, 12, 18, 17, 16], vsync_pin=6, href_pin=7,
-    pclk_pin=13, xclk_pin=15, sda_pin=4, scl_pin=5,
-    powerdown_pin=-1, reset_pin=-1,
+try:
+    from camera import GrabMode
+except ImportError:
+    GrabMode = None
+
+_kwargs = dict(
+    data_pins=[11, 9, 8, 10, 12, 18, 17, 16],
+    vsync_pin=6,
+    href_pin=7,
+    pclk_pin=13,
+    xclk_pin=15,
+    sda_pin=4,
+    scl_pin=5,
+    powerdown_pin=-1,
+    reset_pin=-1,
+    pixel_format=PixelFormat.JPEG,
+    frame_size=FrameSize.QVGA,
+    fb_count=2,
+    xclk_freq=10000000,
+    jpeg_quality=12,
 )
-cam.reconfigure(frame_size=FrameSize.QVGA, pixel_format=PixelFormat.JPEG, fb_count=1)
+if GrabMode is not None:
+    _kwargs["grab_mode"] = GrabMode.WHEN_EMPTY
+cam = Camera(**_kwargs)
 good = 0
 empty_since = time.ticks_ms()
 while True:
