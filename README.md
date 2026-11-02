@@ -6,7 +6,7 @@
 
 - 开发：`start-dev.bat`（API + Vite，等 Vite 就绪后自动打开默认浏览器 `http://localhost:5173`）
 - 公网穿透：`start-dev.bat tunnel` 或 `npm run dev:tunnel`（Cloudflare quick tunnel，URL 写入 `.tunnel-url`）
-- 桌面任务栏宿主（csharp_taskbar / TaskbarHost.exe）已随拆分移除，不在本仓库；如需可另行启用原仓库中的构建。
+- 桌面任务栏宿主（csharp_taskbar / TaskbarHost.exe）随工作助手开机链启动；它只负责任务栏条和工作助手页面。**游戏陪玩 game-buddy 是独立可选任务**，不随工作助手启动；需要某台电脑自动陪玩时，在 `E:\code\game-buddy` 执行 `powershell -ExecutionPolicy Bypass -File register-boot-task.ps1`，不需要则不要注册，已注册可用 `-Unregister` 取消。
 
 ## 已随拆分下线的模块
 
