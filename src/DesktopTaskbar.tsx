@@ -508,6 +508,26 @@ function TaskbarChrome() {
       });
   }, []);
 
+  /** 右键关闭窗口：先确认，再发 WM_CLOSE 让程序走正常退出流程（可能弹保存确认） */
+  const closeWindow = useCallback((item: TaskbarOpenWindow) => {
+    void (async () => {
+      try {
+        const api = getElectronApi();
+        const confirmed = api?.taskbarConfirm
+          ? await api.taskbarConfirm(`关闭「${item.title}」？\n未保存的内容可能会丢失。`)
+          : { ok: window.confirm(`关闭「${item.title}」？未保存的内容可能会丢失。`) };
+        if (!confirmed?.ok) return;
+        const result = await api?.closeOpenWindow?.(item.hwnd);
+        if (result && !result.success) {
+          void api?.taskbarAlert?.(result.message || `关不掉 ${item.title}`);
+          setNotice(result.message || `关不掉 ${item.title}`);
+        }
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : String(e));
+      }
+    })();
+  }, []);
+
   const openTrayIcon = useCallback((item: TaskbarTrayIcon) => {
     void getElectronApi()
       ?.clickTrayIcon?.(item.id)
@@ -599,8 +619,12 @@ function TaskbarChrome() {
               (item.active ? " desktop-taskbar-window--active" : "") +
               (item.minimized ? " desktop-taskbar-window--min" : "")
             }
-            title={item.title}
+            title={`${item.title}（左键切换，右键关闭）`}
             onClick={() => toggleWindow(item)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              closeWindow(item);
+            }}
           >
             {item.iconDataUrl ? <img src={item.iconDataUrl} alt="" /> : null}
             <span>{item.title}</span>

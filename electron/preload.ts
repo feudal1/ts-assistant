@@ -320,6 +320,7 @@ const api: ElectronApi = {
   setTaskbarVolume: (percent) => ipcRenderer.invoke("desktop-shell:volume-set", percent),
   toggleTaskbarMute: () => ipcRenderer.invoke("desktop-shell:volume-mute"),
   toggleOpenWindow: (hwnd) => ipcRenderer.invoke("desktop-shell:toggle-window", hwnd),
+  closeOpenWindow: (hwnd) => ipcRenderer.invoke("desktop-shell:close-window", hwnd),
   toggleTouchKeyboard: () => ipcRenderer.invoke("desktop-shell:toggle-keyboard"),
   toggleVirtualTouchpad: () => ipcRenderer.invoke("desktop-shell:toggle-touchpad"),
   sendVirtualTouchpad: (input) => ipcRenderer.send("desktop-shell:touchpad-input", input),

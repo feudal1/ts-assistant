@@ -2029,6 +2029,13 @@ function windowHelperScript(): string {
     "  public static void Minimize(long hwnd) {",
     "    MinimizeHwnd(new IntPtr(hwnd));",
     "  }",
+    "  public static string Close(long hwnd) {",
+    "    IntPtr h = new IntPtr(hwnd);",
+    "    if (!IsWindow(h)) return \"err no window\";",
+    "    Unpark(h);",
+    "    if (!PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero)) return \"err post\";",
+    "    return \"ok\";",
+    "  }",
     "  public static void Activate(long hwnd) {",
     "    IntPtr h = new IntPtr(hwnd);",
     "    if (!IsWindow(h)) return;",
@@ -2357,6 +2364,7 @@ function windowHelperScript(): string {
     "    elseif ($line.StartsWith('list ')) { [Console]::Out.WriteLine([WinAct]::List($line.Substring(5))) }",
     "    elseif ($line.StartsWith('min ')) { [WinAct]::Minimize([int64]$line.Substring(4)); [Console]::Out.WriteLine('ok') }",
     "    elseif ($line.StartsWith('act ')) { [WinAct]::Activate([int64]$line.Substring(4)); [Console]::Out.WriteLine('ok') }",
+    "    elseif ($line.StartsWith('close ')) { [Console]::Out.WriteLine([WinAct]::Close([int64]$line.Substring(6))) }",
     "    else { [Console]::Out.WriteLine('err unknown') }",
     "  } catch { [Console]::Out.WriteLine('err ' + $_.Exception.Message) }",
     "  [Console]::Out.Flush()",
@@ -2713,6 +2721,14 @@ async function toggleTaskbarWindow(hwnd: string): Promise<ShellRunResult> {
   if (line !== "ok") return { success: false, message: line || "切换窗口失败" };
   if (front) noteMinimizedFromBar(hwnd);
   else noteBroughtToFront(hwnd, lastExternalForeground?.exe ?? "");
+  return { success: true, message: "" };
+}
+
+/** 右键任务栏窗口按钮关闭应用：发 WM_CLOSE 让程序走正常退出流程（可能弹保存确认） */
+async function closeTaskbarWindow(hwnd: string): Promise<ShellRunResult> {
+  if (!/^\d+$/.test(hwnd)) return { success: false, message: "窗口无效" };
+  const line = await sendWindowCommand(`close ${hwnd}`);
+  if (line !== "ok") return { success: false, message: line === "err no window" ? "窗口已关闭" : line || "关闭窗口失败" };
   return { success: true, message: "" };
 }
 
@@ -12992,6 +13008,10 @@ ipcMain.handle("desktop-shell:volume-mute", () => toggleTaskbarMute());
 
 ipcMain.handle("desktop-shell:toggle-window", (_e, hwnd: unknown) =>
   toggleTaskbarWindow(typeof hwnd === "string" ? hwnd : ""),
+);
+
+ipcMain.handle("desktop-shell:close-window", (_e, hwnd: unknown) =>
+  closeTaskbarWindow(typeof hwnd === "string" ? hwnd : ""),
 );
 
 ipcMain.handle("desktop-shell:toggle-keyboard", () => toggleTouchKeyboard());

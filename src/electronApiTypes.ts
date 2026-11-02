@@ -1136,6 +1136,8 @@ export interface ElectronApi {
   toggleTaskbarMute: () => Promise<TaskbarVolume | null>;
   /** 切换到该窗口；若它已在前台则最小化 */
   toggleOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
+  /** 关闭该窗口（右键任务栏窗口按钮；发 WM_CLOSE，程序走正常退出流程） */
+  closeOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
   /** 唤起或收起 Windows 触摸键盘 */
   toggleTouchKeyboard: () => Promise<ShellRunResult>;
   /** 唤起或收起任务栏上方的虚拟触摸板 */
