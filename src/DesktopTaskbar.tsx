@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi } from "./electronApi";
-import { getChatLiteApiUrl } from "./chatProxyUrl";
+import { getChatLiteApiUrl, getGameBuddyIdleCamApiUrl, getGameBuddyIdleLookApiUrl } from "./chatProxyUrl";
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 import type {
   TaskbarBattery,
@@ -211,6 +211,101 @@ function formatClock(now: number): { time: string; date: string } {
     time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
     date: `${d.getMonth() + 1}月${d.getDate()}日 周${WEEKDAYS[d.getDay()]}`,
   };
+}
+
+/** chat-proxy /api/game-buddy/idle-cam 的回包（正本 game-buddy/app/main.py _idle_cam_status）。 */
+type IdleCamStatus = {
+  ok: boolean;
+  online: boolean;
+  enabled?: boolean;
+  minutes?: number;
+  next_at?: number | null; // epoch 秒
+  game_online?: boolean;
+  busy?: boolean;
+};
+
+const IDLE_CAM_POLL_MS = 15000;
+
+function formatCountdown(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
+}
+
+/**
+ * 时钟左边的「AI看摄像头」倒计时：小悠（game-buddy）闲时看一眼下次是什么时候。
+ * 15s 轮询一次 next_at，中间用本机时钟每秒走；点一下立刻看一眼。
+ */
+function IdleCamBadge({ now }: { now: number }) {
+  const [status, setStatus] = useState<IdleCamStatus | null>(null);
+  const [pending, setPending] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(getGameBuddyIdleCamApiUrl(), { cache: "no-store" });
+      setStatus((await res.json()) as IdleCamStatus);
+    } catch {
+      setStatus({ ok: false, online: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), IDLE_CAM_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const lookNow = useCallback(async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      await fetch(getGameBuddyIdleLookApiUrl(), { method: "POST" });
+    } catch {
+      /* 下一轮轮询会把离线状态带回来 */
+    }
+    window.setTimeout(() => {
+      void load();
+      setPending(false);
+    }, 1500);
+  }, [pending, load]);
+
+  if (!status) return null;
+  let text: string;
+  let title: string;
+  let mod = "";
+  if (!status.online) {
+    text = "离线";
+    title = "陪玩字幕 game-buddy 没在跑";
+    mod = "off";
+  } else if (!status.enabled) {
+    text = "关";
+    title = "闲时看一眼已关（game-buddy config idle_cam.minutes=0）";
+    mod = "off";
+  } else if (status.busy || pending) {
+    text = "看…";
+    title = "小悠正在用摄像头看";
+    mod = "busy";
+  } else {
+    text = status.next_at != null ? formatCountdown(status.next_at * 1000 - now) : "—";
+    const every = `每 ${status.minutes ?? "?"} 分钟`;
+    if (status.game_online) {
+      title = `游戏中：到点不看，退出游戏后再看（${every}）`;
+      mod = "paused";
+    } else {
+      title = `${text} 后小悠用转头摄像头看你在干嘛（${every}）。点一下立刻看`;
+    }
+  }
+  return (
+    <button
+      type="button"
+      className={`desktop-taskbar-idlecam${mod ? ` desktop-taskbar-idlecam--${mod}` : ""}`}
+      title={title}
+      disabled={!status.online || pending}
+      onClick={() => void lookNow()}
+    >
+      <span className="desktop-taskbar-idlecam-label">AI看摄像头</span>
+      <span className="desktop-taskbar-idlecam-value">{text}</span>
+    </button>
+  );
 }
 
 function TaskbarChrome() {
@@ -592,6 +687,7 @@ function TaskbarChrome() {
           ))}
         </div>
       ) : null}
+      <IdleCamBadge now={now} />
       <time className="desktop-taskbar-clock" dateTime={new Date(now).toISOString()}>
         <span className="desktop-taskbar-clock-time">{clock.time}</span>
         <span className="desktop-taskbar-clock-date">{clock.date}</span>

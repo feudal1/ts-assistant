@@ -421,6 +421,57 @@ html.desktop-taskbar-root #root {
   color: #4e5969;
 }
 
+/* 「AI看摄像头」倒计时：和时钟同款两行右对齐，整块可点（立刻看一眼） */
+.desktop-taskbar-idlecam {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  margin-left: 8px;
+  padding: 0 6px;
+  height: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.15;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.desktop-taskbar-idlecam:hover:not(:disabled) {
+  background: #f2f3f5;
+}
+
+.desktop-taskbar-idlecam:disabled {
+  cursor: default;
+}
+
+.desktop-taskbar-idlecam-label {
+  font-size: 11px;
+  color: #4e5969;
+}
+
+.desktop-taskbar-idlecam-value {
+  font-size: 13px;
+}
+
+.desktop-taskbar-idlecam--off .desktop-taskbar-idlecam-value {
+  color: #86909c;
+}
+
+.desktop-taskbar-idlecam--busy .desktop-taskbar-idlecam-value {
+  color: #165dff;
+}
+
+.desktop-taskbar-idlecam--paused .desktop-taskbar-idlecam-value {
+  color: #c2410c;
+}
+
 .desktop-menu {
   height: 100%;
   overflow: auto;

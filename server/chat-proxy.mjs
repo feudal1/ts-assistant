@@ -5637,6 +5637,7 @@ const server = createServer(async (req, res) => {
   if (await handleSkyrimAi(req, res)) return;
   if (await handleMusicRoom(req, res)) return;
   if (await handleSimpleRobot(req, res)) return;
+  if (await handleGameBuddy(req, res)) return;
   if (await handleRadarTeach(req, res)) return;
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
@@ -8907,5 +8908,6 @@ import { handleSkyrimAi } from "./skyrimAiControl.mjs";
 import { ensureSkyrimLiveProxy, handleSkyrimLive } from "./skyrimLiveProxy.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
+import { handleGameBuddy } from "./gameBuddy.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";
 import { handleHinaStory, startHinaStoryListener } from "./hinaStoryProxy.mjs";

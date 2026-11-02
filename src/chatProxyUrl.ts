@@ -258,6 +258,16 @@ export function getAccessInfoApiUrl(): string {
   return `${getChatProxyOrigin()}/api/access-info`;
 }
 
+/** 任务栏「AI看摄像头」倒计时：game-buddy 闲时看一眼状态（chat-proxy 透传 8797 /api/idle-cam） */
+export function getGameBuddyIdleCamApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/game-buddy/idle-cam`;
+}
+
+/** 点倒计时：让小悠立刻用摄像头看一眼（chat-proxy → game-buddy 8796 {"cmd":"idle_look"}） */
+export function getGameBuddyIdleLookApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/game-buddy/idle-look`;
+}
+
 export function getBomTunnelStatusApiUrl(): string {
   return `${getChatProxyOrigin()}/api/bom-tunnel-status`;
 }
