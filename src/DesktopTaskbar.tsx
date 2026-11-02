@@ -189,21 +189,19 @@ function formatClock(now: number): { time: string; date: string } {
   };
 }
 
-/** chat-proxy /api/game-buddy/idle-cam 的回包（正本 game-buddy/app/main.py _idle_cam_status）。 */
-type IdleCamStatus = {
+/** chat-proxy /api/game-buddy/idle-cam 的回包（正本 game-buddy/app/main.py _buddy_status）。 */
+type BuddyStatus = {
   ok: boolean;
   online: boolean;
-  enabled?: boolean;
-  minutes?: number;
-  next_at?: number | null; // epoch 秒
+  ai_buddy?: boolean; // AI陪玩总开关：false = 不主动说话（游戏里巡视 + 闲时看一眼都停）
   game_online?: boolean;
-  busy?: boolean;
-  ai_buddy?: boolean; // AI陪玩总开关：false = 不主动说话（游戏内巡视 + 闲时看一眼都停）
-  auto_enabled?: boolean; // 游戏内自动巡视（截屏 + 摄像头）开着
-  auto_gap_sec?: number | null; // 巡视当前间隔：摄像头看到人加快、没看到放慢
-  auto_activity?: "off" | "low" | "medium" | "high";
-  auto_next_at?: number | null; // epoch 秒
-  auto_last_seen?: boolean | null; // 上一轮摄像头看没看到人；null = 还没看过
+  busy?: boolean; // 闲时看一眼：从拍照到AI说完这一轮
+  patrol_enabled?: boolean; // 游戏里巡视（截屏 + 摄像头拍座位）开着
+  idle_enabled?: boolean; // 闲时看一眼（转头摄像头）开着
+  gap_sec?: number; // 统一节奏：当前多少秒主动看一次（看到人 ÷2 最快 1 分钟、没看到 ×2 最慢 12 小时、第一次变化回 20 分钟）
+  activity?: "off" | "low" | "medium" | "high"; // 按 gap 分档配色；off = 当前状态不会主动看
+  next_at?: number | null; // 下次到点 epoch 秒；当前状态不会主动看时 null
+  last_seen?: boolean | null; // 上一轮摄像头看没看到人；null = 还没看过
 };
 
 const IDLE_CAM_POLL_MS = 15000;
@@ -213,25 +211,32 @@ function formatCountdown(ms: number): string {
   return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
 }
 
-function formatGapMinutes(sec: number): string {
-  return `${Number((sec / 60).toFixed(1))} 分钟`;
+/** 间隔秒数 → 「活跃度」徽章：1 小时内「N分」，1 小时起「N时」（最多 1 位小数，去尾 0）。 */
+function formatGapShort(sec: number): string {
+  return sec < 3600 ? `${Number((sec / 60).toFixed(1))}分` : `${Number((sec / 3600).toFixed(1))}时`;
+}
+
+/** 间隔秒数 → 提示文案「N 分钟」/「N 小时」。 */
+function formatGapLong(sec: number): string {
+  return sec < 3600 ? `${Number((sec / 60).toFixed(1))} 分钟` : `${Number((sec / 3600).toFixed(1))} 小时`;
 }
 
 /**
- * 时钟左边的 game-buddy 两个按钮，共用一份 15s 轮询的状态（倒计时中间用本机时钟每秒走）：
- * - 「AI陪玩」开/关：关 = AI 不主动说话（游戏内巡视 + 闲时看一眼都停），热键照常
- * - 「AI看摄像头」倒计时：游戏离线 = 闲时看一眼下次时间；游戏中 = 自动巡视（截屏 + 摄像头）
- *   下次时间，间隔随摄像头看没看到人自适应（最快 1 分钟一次）。点一下立刻看一眼
+ * 时钟左边的 game-buddy 三个徽章，共用一份 15s 轮询的状态（倒计时中间用本机时钟每秒走）：
+ * - 「AI陪玩」开/关：关 = AI 不主动说话（游戏里巡视 + 闲时看一眼都停），热键照常
+ * - 「活跃度」：当前多少分钟主动看一眼/说一句（游戏里巡视和闲时看一眼共用一条节奏：摄像头看到你 ÷2
+ *   最快 1 分钟、没看到 ×2 最慢 12 小时、第一次变化回 20 分钟、你主动说话也算看到）
+ * - 「AI看摄像头」倒计时：下次到点（游戏中 = 截屏 + 摄像头；离线 = 转头摄像头）。点一下立刻看一眼
  */
 function GameBuddyBadges({ now }: { now: number }) {
-  const [status, setStatus] = useState<IdleCamStatus | null>(null);
+  const [status, setStatus] = useState<BuddyStatus | null>(null);
   const [pending, setPending] = useState(false);
   const [toggling, setToggling] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const res = await fetch(getGameBuddyIdleCamApiUrl(), { cache: "no-store" });
-      setStatus((await res.json()) as IdleCamStatus);
+      setStatus((await res.json()) as BuddyStatus);
     } catch {
       setStatus({ ok: false, online: false });
     }
@@ -277,15 +282,18 @@ function GameBuddyBadges({ now }: { now: number }) {
 
   if (!status) return null;
   const buddyOn = status.online && status.ai_buddy !== false;
-  const activity = status.auto_activity ?? (
-    !buddyOn || !status.game_online || !status.auto_enabled || status.auto_gap_sec == null
-      ? "off"
-      : status.auto_gap_sec <= 120
-        ? "high"
-        : status.auto_gap_sec <= 300
-          ? "medium"
-          : "low"
-  );
+  const hasGap = status.online && status.gap_sec != null;
+  const activity = hasGap ? (status.activity ?? "off") : "off";
+  const gapLong = hasGap ? formatGapLong(status.gap_sec!) : "? 分钟";
+  const seen = status.last_seen === true ? "上一轮看到你了" : status.last_seen === false ? "上一轮没看到你" : "还没看过";
+  const rule = "摄像头看到你间隔减半（最快 1 分钟）、没看到翻倍（最慢 12 小时）、刚变化时回到 20 分钟；你主动说话也算看到";
+  const activityTitle = !status.online
+    ? "陪玩字幕 game-buddy 没在跑"
+    : !hasGap
+      ? "game-buddy 没报活跃度（版本太旧？）"
+      : `AI陪玩活跃度：当前每 ${gapLong} 主动看一眼/说一句（${seen}）。${rule}${
+          activity === "off" ? `。现在不会主动看：${buddyOn ? "当前模式没开（config auto_chat_minutes / idle_cam.minutes）" : "AI陪玩关着"}` : ""
+        }`;
   let text: string;
   let title: string;
   let mod = "";
@@ -301,25 +309,17 @@ function GameBuddyBadges({ now }: { now: number }) {
     text = "看…";
     title = "AI正在用摄像头看";
     mod = "busy";
-  } else if (status.game_online && status.auto_enabled) {
-    text = status.auto_next_at != null ? formatCountdown(status.auto_next_at * 1000 - now) : "—";
-    const gap = status.auto_gap_sec != null ? formatGapMinutes(status.auto_gap_sec) : "? 分钟";
-    const seen =
-      status.auto_last_seen === true ? "上一轮看到你了" : status.auto_last_seen === false ? "上一轮没看到你" : "还没看过";
-    title = `游戏中：每 ${gap} 截屏 + 看摄像头说一句（${seen}）。看到你加快、没看到放慢，最快 1 分钟一次`;
-  } else if (!status.enabled) {
+  } else if (status.next_at == null) {
     text = "关";
-    title = "闲时看一眼已关（game-buddy config idle_cam.minutes=0）";
+    title = status.game_online
+      ? "游戏里巡视没开（game-buddy config auto_chat_minutes=0）"
+      : "闲时看一眼没开（game-buddy config idle_cam.minutes=0）";
     mod = "off";
   } else {
-    text = status.next_at != null ? formatCountdown(status.next_at * 1000 - now) : "—";
-    const every = `每 ${status.minutes ?? "?"} 分钟`;
-    if (status.game_online) {
-      title = `游戏中：到点不看，退出游戏后再看（${every}）`;
-      mod = "paused";
-    } else {
-      title = `${text} 后AI用转头摄像头看你在干嘛（${every}）。点一下立刻看`;
-    }
+    text = formatCountdown(status.next_at * 1000 - now);
+    title = status.game_online
+      ? `游戏中：${text} 后截屏 + 看摄像头说一句（每 ${gapLong}，${seen}）。点一下立刻看`
+      : `${text} 后AI用转头摄像头看你在干嘛（每 ${gapLong}，${seen}）。点一下立刻看`;
   }
   return (
     <>
@@ -339,18 +339,9 @@ function GameBuddyBadges({ now }: { now: number }) {
         <span className="desktop-taskbar-idlecam-label">AI陪玩</span>
         <span className="desktop-taskbar-idlecam-value">{!status.online ? "离线" : buddyOn ? "开" : "关"}</span>
       </button>
-      <div
-        className={`desktop-taskbar-activity desktop-taskbar-activity--${activity}`}
-        title={
-          activity === "high" || activity === "medium" || activity === "low"
-            ? `游戏陪玩活跃度：${activity === "high" ? "高" : activity === "medium" ? "中" : "低"}（根据自适应巡视间隔）`
-            : "游戏内自动巡视未启用"
-        }
-      >
+      <div className={`desktop-taskbar-activity desktop-taskbar-activity--${activity}`} title={activityTitle}>
         <span className="desktop-taskbar-idlecam-label">活跃度</span>
-        <span className="desktop-taskbar-idlecam-value">
-          {activity === "high" ? "高" : activity === "medium" ? "中" : activity === "low" ? "低" : "—"}
-        </span>
+        <span className="desktop-taskbar-idlecam-value">{hasGap ? formatGapShort(status.gap_sec!) : "—"}</span>
       </div>
       <button
         type="button"
