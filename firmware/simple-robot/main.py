@@ -559,7 +559,44 @@ def handle(conn, ip, timeout=3):
                 break
             body += chunk
         method, path, query, _ = parse_req(head + b"\r\n\r\n" + body)
-        if path in ("/status", "/"):
+        if path == "/info":
+            # 板端能力清单：外部按 IP 调 http://<ip>:8080/info
+            endpoints = [
+                {"method": "GET", "path": "/info", "summary": "本接口：列出板端全部可用 HTTP 接口"},
+                {"method": "GET", "path": "/status", "summary": "状态：ip/angle/ssid/streaming"},
+                {"method": "GET", "path": "/", "summary": "同 /status"},
+                {"method": "GET", "path": "/stream", "summary": "MJPEG 视频流（推流中其它 /stream 503）"},
+                {
+                    "method": "GET",
+                    "path": "/snap",
+                    "query": {"preview": "1"},
+                    "summary": "拍一张 JPEG；preview=1 为 QVGA",
+                },
+                {
+                    "method": "POST",
+                    "path": "/move",
+                    "body": {"angle": "0~180", "speed": "1~360?", "from": "可选"},
+                    "summary": "舵机转头（也可 GET ?angle=&speed=）",
+                },
+                {
+                    "method": "POST",
+                    "path": "/show",
+                    "body": {"hex": "OLED 位图十六进制"},
+                    "summary": "写屏（也可 GET ?hex=）",
+                },
+            ]
+            send_json(
+                conn,
+                {
+                    "ok": True,
+                    "ip": ip,
+                    "port": PORT,
+                    "base": "http://%s:%d" % (ip, PORT),
+                    "count": len(endpoints),
+                    "endpoints": endpoints,
+                },
+            )
+        elif path in ("/status", "/"):
             send_json(conn, {"ok": True, "ip": ip, "port": PORT, "angle": read_angle(), "ssid": SSID, "stream": True, "streaming": STREAM_ACTIVE})
         elif path == "/stream":
             if STREAM_ACTIVE:

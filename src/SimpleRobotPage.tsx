@@ -28,11 +28,29 @@ type LookEntry = {
 };
 
 type LookState = {
-  on?: boolean;
   busy?: boolean;
-  intervalMs?: number;
-  nextAt?: number;
   history?: LookEntry[];
+};
+
+type ApiEndpoint = {
+  method?: string;
+  path?: string;
+  action?: string;
+  query?: Record<string, string>;
+  body?: unknown;
+  summary?: string;
+  scope?: string;
+};
+
+type ApiInfo = {
+  ok?: boolean;
+  base?: string;
+  url?: string;
+  ip?: string | null;
+  port?: number;
+  source?: string;
+  count?: number;
+  endpoints?: ApiEndpoint[];
 };
 
 type Status = {
@@ -251,37 +269,43 @@ export default function SimpleRobotPage() {
     };
   }, [refreshStatus]);
 
-  // 巡视开着时定时刷状态（带角度），页面上能看到 AI 每轮转到哪儿了
-  const lookOn = status?.look?.on === true;
-  useEffect(() => {
-    if (!lookOn) return;
-    const timer = window.setInterval(() => void refreshStatus(true), 15000);
-    return () => window.clearInterval(timer);
-  }, [lookOn, refreshStatus]);
+  const [apiInfo, setApiInfo] = useState<ApiInfo | null>(null);
 
-  const runLookAction = useCallback(
-    async (on: boolean | "once") => {
-      try {
-        const res = await fetch("/api/simple-robot", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(on === "once" ? { action: "lookOnce" } : { action: "look", on }),
-        });
-        const data = await readJson<{ ok?: boolean; message?: string }>(res);
-        if (!res.ok || !data.ok) {
-          throw new Error(data.message || "操作失败");
-        }
-        setError("");
-        setMessage(data.message || "");
-      } catch (err) {
-        setMessage("");
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        void refreshStatus(true);
+  const refreshApiInfo = useCallback(async () => {
+    try {
+      const res = await fetch("/api/simple-robot?info=1");
+      const data = await readJson<ApiInfo>(res);
+      if (!res.ok || data.ok === false) throw new Error("读取接口列表失败");
+      setApiInfo(data);
+    } catch {
+      setApiInfo(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshApiInfo();
+  }, [refreshApiInfo]);
+
+  const runLookOnce = useCallback(async () => {
+    try {
+      const res = await fetch("/api/simple-robot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "lookOnce" }),
+      });
+      const data = await readJson<{ ok?: boolean; message?: string }>(res);
+      if (!res.ok || !data.ok) {
+        throw new Error(data.message || "操作失败");
       }
-    },
-    [refreshStatus],
-  );
+      setError("");
+      setMessage(data.message || "");
+    } catch (err) {
+      setMessage("");
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      void refreshStatus(true);
+    }
+  }, [refreshStatus]);
 
   const togglePreview = useCallback(() => {
     if (previewOnRef.current) {
@@ -880,40 +904,47 @@ export default function SimpleRobotPage() {
 
       <section className="about-card">
         <div className="about-card-head">
-          <h3>AI 巡视</h3>
-          <button type="button" className="primary" onClick={() => void runLookAction(!lookOn)}>
-            {lookOn ? "停止巡视" : "开始巡视（每 1 小时）"}
+          <h3>接口</h3>
+          <button type="button" onClick={() => void refreshApiInfo()}>
+            刷新列表
           </button>
-          <button type="button" disabled={Boolean(status?.look?.busy)} onClick={() => void runLookAction("once")}>
-            {status?.look?.busy ? "正在看…" : "现在就看一次"}
+          <button type="button" disabled={Boolean(status?.look?.busy)} onClick={() => void runLookOnce()}>
+            {status?.look?.busy ? "正在看…" : "lookOnce 看一次"}
           </button>
         </div>
         <div className="about-muted">
-          {lookOn
-            ? status?.look?.busy
-              ? "这一轮正在拍照、看图，可能会转头…"
-              : status?.look?.nextAt
-                ? `下一轮 ${new Date(status.look.nextAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}，每 1 小时一次。`
-                : "巡视已开启。"
-            : "开启后每 1 小时拍一张，GLM-5.3 看图说出看到了什么（写上小屏），并自己决定转头看哪个方向。开关在 chat-proxy 进程里，重启后要重新开。"}
+          {apiInfo
+            ? `正本在舵机板 ${apiInfo.url || `${apiInfo.base || "http://<板子IP>:8080"}/info`}（${
+                apiInfo.source === "board" ? "已从板子读到" : "板子暂时不通，先显示本地兜底"
+              }）。共 ${apiInfo.count ?? apiInfo.endpoints?.length ?? 0} 个：转头 /move、拍照 /snap、写屏 /show、视频 /stream。`
+            : "正在读取板端接口列表…"}
         </div>
+        {apiInfo?.endpoints?.length ? (
+          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6, maxHeight: 280, overflow: "auto" }}>
+            {apiInfo.endpoints.map((ep, idx) => (
+              <div key={`${ep.method}-${ep.path}-${ep.action || idx}`} className="about-form-row" style={{ alignItems: "flex-start" }}>
+                <span className="about-muted" style={{ width: 52, flex: "0 0 52px", fontFamily: "ui-monospace, monospace" }}>
+                  {ep.method}
+                </span>
+                <span>
+                  <code style={{ fontSize: 12 }}>
+                    {ep.action ? `action=${ep.action}` : ep.query ? `?${Object.keys(ep.query).join("&")}` : ep.path}
+                  </code>
+                  <span className="about-muted"> — {ep.summary}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
         {(status?.look?.history?.length ?? 0) > 0 ? (
-          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-            {status?.look?.history?.slice(0, 8).map((entry) => (
-              <div key={entry.at}>
-                <div className="about-form-row">
-                  <span className="about-muted" style={{ width: 70, flex: "0 0 70px" }}>
-                    {new Date(entry.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
-                  </span>
-                  <span>{entry.ok ? entry.say || "（没说出什么）" : `没看成：${entry.error}`}</span>
-                </div>
-                <div className="about-muted" style={{ marginLeft: 70 }}>
-                  {entry.ok
-                    ? `${entry.from == null ? "角度未知" : `从 ${entry.from}°`}${
-                        entry.to != null ? ` 转到 ${entry.to}°` : "，没转头"
-                      }${entry.note ? `（${entry.note}）` : ""}`
-                    : ""}
-                </div>
+          <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div className="about-muted">最近 lookOnce</div>
+            {status?.look?.history?.slice(0, 5).map((entry) => (
+              <div key={entry.at} className="about-form-row">
+                <span className="about-muted" style={{ width: 70, flex: "0 0 70px" }}>
+                  {new Date(entry.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
+                </span>
+                <span>{entry.ok ? entry.say || "（没说出什么）" : `没看成：${entry.error}`}</span>
               </div>
             ))}
           </div>

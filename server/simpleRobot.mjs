@@ -49,16 +49,11 @@ function scheduleUsbRestore() {
   usbRestoreTimer.unref?.();
 }
 
-// AI 巡视：每 1 小时拍一张 → GLM 看图 → 说出看到什么（写屏）→ 它自己决定转头角度。
-// 状态只活在 chat-proxy 进程里，重启后自动关（和 skyrim 自动截图一个路数）。
-const LOOK_INTERVAL_MS = 60 * 60 * 1000;
+// lookOnce：手动触发一轮「拍照 → GLM 看图写屏 → 可选转头」。没有定时循环。
 const LOOK_HISTORY_MAX = 50;
 const LOOK_GET_HISTORY = 20;
 const LOOK_MOVE_SPEED = 60;
-let lookEnabled = false;
-let lookTimer = null;
 let lookBusy = false;
-let lookNextAt = 0;
 let lookHistory = [];
 
 function enqueue(task) {
@@ -1407,38 +1402,70 @@ async function streamOverUsb(port, req, res) {
 
 function lookSnapshot() {
   return {
-    on: lookEnabled,
     busy: lookBusy,
-    intervalMs: LOOK_INTERVAL_MS,
-    nextAt: lookNextAt,
     history: lookHistory.slice(0, LOOK_GET_HISTORY),
   };
 }
 
-function scheduleLook(delayMs = LOOK_INTERVAL_MS) {
-  if (lookTimer) clearTimeout(lookTimer);
-  lookNextAt = Date.now() + delayMs;
-  lookTimer = setTimeout(() => {
-    lookTimer = null;
-    void lookAroundTick("auto");
-  }, delayMs);
-  lookTimer.unref?.();
+/** 板端能力清单：正本在舵机板 `http://<ip>:8080/info`。代理只是转发/兜底。 */
+function boardApiInfoFallback(host, port = 8080) {
+  const base = host ? `http://${host}:${port || 8080}` : "http://<board>:8080";
+  const endpoints = [
+    { method: "GET", path: "/info", summary: "本接口：列出板端全部可用 HTTP 接口" },
+    { method: "GET", path: "/status", summary: "状态：ip/angle/ssid/streaming" },
+    { method: "GET", path: "/", summary: "同 /status" },
+    { method: "GET", path: "/stream", summary: "MJPEG 视频流（推流中其它 /stream 503）" },
+    {
+      method: "GET",
+      path: "/snap",
+      query: { preview: "1" },
+      summary: "拍一张 JPEG；preview=1 为 QVGA",
+    },
+    {
+      method: "POST",
+      path: "/move",
+      body: { angle: "0~180", speed: "1~360?", from: "可选" },
+      summary: "舵机转头（也可 GET ?angle=&speed=）",
+    },
+    {
+      method: "POST",
+      path: "/show",
+      body: { hex: "OLED 位图十六进制" },
+      summary: "写屏（也可 GET ?hex=）",
+    },
+  ];
+  return {
+    ok: true,
+    source: host ? "fallback" : "offline",
+    ip: host || null,
+    port: port || 8080,
+    base,
+    url: `${base}/info`,
+    count: endpoints.length,
+    endpoints,
+  };
 }
 
-function startLookAround() {
-  lookEnabled = true;
-  if (!lookTimer && !lookBusy) scheduleLook(3000);
-  return lookSnapshot();
-}
-
-function stopLookAround() {
-  lookEnabled = false;
-  if (lookTimer) {
-    clearTimeout(lookTimer);
-    lookTimer = null;
+async function buildApiInfoResponse() {
+  const wifi = await loadWifiConfig();
+  if (wifi.host) {
+    try {
+      const res = await wifiFetch(wifi, "/info", { timeout: 4000 });
+      if (res.ok) {
+        const data = await res.json();
+        return {
+          ...data,
+          ok: true,
+          source: "board",
+          url: `${wifiBase(wifi)}/info`,
+          count: Array.isArray(data.endpoints) ? data.endpoints.length : data.count,
+        };
+      }
+    } catch {
+      /* 板子暂时不通就用兜底清单 */
+    }
   }
-  lookNextAt = 0;
-  return lookSnapshot();
+  return boardApiInfoFallback(wifi.host, wifi.port);
 }
 
 function buildLookPrompt(current, recentAngles) {
@@ -1533,7 +1560,6 @@ async function lookAroundTick(trigger = "auto") {
     lookBusy = false;
     lookHistory.unshift(entry);
     if (lookHistory.length > LOOK_HISTORY_MAX) lookHistory.length = LOOK_HISTORY_MAX;
-    if (lookEnabled && !lookTimer) scheduleLook();
   }
 }
 
@@ -1544,6 +1570,10 @@ export async function handleSimpleRobot(req, res) {
 
   try {
     if (req.method === "GET") {
+      if (url.searchParams.get("info") === "1") {
+        sendJson(res, 200, await buildApiInfoResponse());
+        return true;
+      }
       if (url.searchParams.get("stream") === "1") {
         let wifi = await loadWifiConfig();
         if (streamBusy) {
@@ -1707,6 +1737,7 @@ export async function handleSimpleRobot(req, res) {
     }
     stopRequested = false;
     const knownActions = new Set([
+      "info",
       "show",
       "sequence",
       "move",
@@ -1716,23 +1747,16 @@ export async function handleSimpleRobot(req, res) {
       "wifiDeploy",
       "wifiProbe",
       "wifiScan",
-      "look",
       "lookOnce",
     ]);
     const action = knownActions.has(body?.action) ? body.action : "move";
-    if (action === "look") {
-      const on = body?.on !== false;
-      const snap = on ? startLookAround() : stopLookAround();
-      sendJson(res, 200, {
-        ok: true,
-        look: snap,
-        message: on ? "已开启 AI 巡视：马上看一轮，之后每 1 小时一次。" : "已停止 AI 巡视。",
-      });
+    if (action === "info") {
+      sendJson(res, 200, await buildApiInfoResponse());
       return true;
     }
     if (action === "lookOnce") {
       if (lookBusy) {
-        sendJson(res, 409, { ok: false, message: "上一轮巡视还没结束" });
+        sendJson(res, 409, { ok: false, message: "上一轮 lookOnce 还没结束" });
         return true;
       }
       void lookAroundTick("manual");
