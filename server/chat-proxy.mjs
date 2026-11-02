@@ -8880,9 +8880,13 @@ server.listen(PORT, HOST, () => {
         this.destroy();
         try {
           const out = openSync("E:\\my_data\\skyrim_ai\\tts_bridge.log", "a");
+          // 别用 py.exe：它是控制台程序，detached 会给它开新控制台（windowsHide
+          // 压不住），Win11 再把新控制台交给 Windows Terminal → 开机冒终端黑窗。
+          // pythonw 是 GUI 子系统，永远不会分配控制台，detached 才真的无窗。
           const child = spawn(
-            "py",
-            ["-3.12", "E:\\code\\skyrim-ai\\mantella_tts_bridge.py"],
+            process.env.SKYRIM_TTS_PYTHON ||
+              "C:\\Users\\Administrator\\AppData\\Local\\Programs\\Python\\Python312\\pythonw.exe",
+            ["E:\\code\\skyrim-ai\\mantella_tts_bridge.py"],
             {
               cwd: "E:\\code\\skyrim-ai",
               env: { ...process.env, PYTHONPATH: "E:\\code\\python-tools" },

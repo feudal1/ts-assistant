@@ -164,7 +164,7 @@ function main() {
   });
 }
 
-/** chat-proxy 巡检：4999 无人监听就 detached 拉起本文件（已监听 = 在跑，跳过） */
+/** chat-proxy 巡检：4999 无人监听就隐藏拉起本文件（已监听 = 在跑，跳过） */
 export function ensureSkyrimLiveProxy() {
   return new Promise((resolve) => {
     const sock = net.connect({ host: "127.0.0.1", port: PROXY_PORT });
@@ -174,7 +174,9 @@ export function ensureSkyrimLiveProxy() {
       if (!running) {
         const self = fileURLToPath(import.meta.url);
         const child = spawn(process.execPath, [self], {
-          detached: true,
+          // 不加 detached：console 程序 detached 会拿新控制台（windowsHide 压不住，
+          // Win11 交给 Windows Terminal → 冒终端窗）。去掉后子进程继承父进程已有
+          // 控制台（开机时本来就是隐藏的），父进程退出子进程照活。
           stdio: "ignore",
           windowsHide: true,
         });
