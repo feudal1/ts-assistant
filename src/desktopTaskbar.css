@@ -429,6 +429,10 @@ html.desktop-taskbar-root #root {
   color: #86909c;
 }
 
+.desktop-taskbar-idlecam--on .desktop-taskbar-idlecam-value {
+  color: #00b42a;
+}
+
 .desktop-taskbar-idlecam--busy .desktop-taskbar-idlecam-value {
   color: #165dff;
 }

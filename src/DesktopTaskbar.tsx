@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi } from "./electronApi";
-import { getGameBuddyIdleCamApiUrl, getGameBuddyIdleLookApiUrl } from "./chatProxyUrl";
+import { getGameBuddyAiBuddyApiUrl, getGameBuddyIdleCamApiUrl, getGameBuddyIdleLookApiUrl } from "./chatProxyUrl";
 import type {
   TaskbarBattery,
   TaskbarOpenWindow,
@@ -198,6 +198,11 @@ type IdleCamStatus = {
   next_at?: number | null; // epoch 秒
   game_online?: boolean;
   busy?: boolean;
+  ai_buddy?: boolean; // AI陪玩总开关：false = 不主动说话（游戏内巡视 + 闲时看一眼都停）
+  auto_enabled?: boolean; // 游戏内自动巡视（截屏 + 摄像头）开着
+  auto_gap_sec?: number | null; // 巡视当前间隔：摄像头看到人加快、没看到放慢
+  auto_next_at?: number | null; // epoch 秒
+  auto_last_seen?: boolean | null; // 上一轮摄像头看没看到人；null = 还没看过
 };
 
 const IDLE_CAM_POLL_MS = 15000;
@@ -207,13 +212,20 @@ function formatCountdown(ms: number): string {
   return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
 }
 
+function formatGapMinutes(sec: number): string {
+  return `${Number((sec / 60).toFixed(1))} 分钟`;
+}
+
 /**
- * 时钟左边的「AI看摄像头」倒计时：AI（game-buddy）闲时看一眼下次是什么时候。
- * 15s 轮询一次 next_at，中间用本机时钟每秒走；点一下立刻看一眼。
+ * 时钟左边的 game-buddy 两个按钮，共用一份 15s 轮询的状态（倒计时中间用本机时钟每秒走）：
+ * - 「AI陪玩」开/关：关 = AI 不主动说话（游戏内巡视 + 闲时看一眼都停），热键照常
+ * - 「AI看摄像头」倒计时：游戏离线 = 闲时看一眼下次时间；游戏中 = 自动巡视（截屏 + 摄像头）
+ *   下次时间，间隔随摄像头看没看到人自适应（最快 1 分钟一次）。点一下立刻看一眼
  */
-function IdleCamBadge({ now }: { now: number }) {
+function GameBuddyBadges({ now }: { now: number }) {
   const [status, setStatus] = useState<IdleCamStatus | null>(null);
   const [pending, setPending] = useState(false);
+  const [toggling, setToggling] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -244,7 +256,26 @@ function IdleCamBadge({ now }: { now: number }) {
     }, 1500);
   }, [pending, load]);
 
+  const toggleBuddy = useCallback(async () => {
+    if (toggling || !status?.online) return;
+    setToggling(true);
+    try {
+      await fetch(getGameBuddyAiBuddyApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ on: status.ai_buddy === false }),
+      });
+    } catch {
+      /* 下一轮轮询会把离线状态带回来 */
+    }
+    window.setTimeout(() => {
+      void load();
+      setToggling(false);
+    }, 600);
+  }, [toggling, status, load]);
+
   if (!status) return null;
+  const buddyOn = status.online && status.ai_buddy !== false;
   let text: string;
   let title: string;
   let mod = "";
@@ -252,14 +283,24 @@ function IdleCamBadge({ now }: { now: number }) {
     text = "离线";
     title = "陪玩字幕 game-buddy 没在跑";
     mod = "off";
-  } else if (!status.enabled) {
+  } else if (status.ai_buddy === false) {
     text = "关";
-    title = "闲时看一眼已关（game-buddy config idle_cam.minutes=0）";
+    title = "AI陪玩已关：不主动说话、不看摄像头（点左边「AI陪玩」开启）";
     mod = "off";
   } else if (status.busy || pending) {
     text = "看…";
     title = "AI正在用摄像头看";
     mod = "busy";
+  } else if (status.game_online && status.auto_enabled) {
+    text = status.auto_next_at != null ? formatCountdown(status.auto_next_at * 1000 - now) : "—";
+    const gap = status.auto_gap_sec != null ? formatGapMinutes(status.auto_gap_sec) : "? 分钟";
+    const seen =
+      status.auto_last_seen === true ? "上一轮看到你了" : status.auto_last_seen === false ? "上一轮没看到你" : "还没看过";
+    title = `游戏中：每 ${gap} 截屏 + 看摄像头说一句（${seen}）。看到你加快、没看到放慢，最快 1 分钟一次`;
+  } else if (!status.enabled) {
+    text = "关";
+    title = "闲时看一眼已关（game-buddy config idle_cam.minutes=0）";
+    mod = "off";
   } else {
     text = status.next_at != null ? formatCountdown(status.next_at * 1000 - now) : "—";
     const every = `每 ${status.minutes ?? "?"} 分钟`;
@@ -271,16 +312,34 @@ function IdleCamBadge({ now }: { now: number }) {
     }
   }
   return (
-    <button
-      type="button"
-      className={`desktop-taskbar-idlecam${mod ? ` desktop-taskbar-idlecam--${mod}` : ""}`}
-      title={title}
-      disabled={!status.online || pending}
-      onClick={() => void lookNow()}
-    >
-      <span className="desktop-taskbar-idlecam-label">AI看摄像头</span>
-      <span className="desktop-taskbar-idlecam-value">{text}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        className={`desktop-taskbar-idlecam desktop-taskbar-idlecam--${buddyOn ? "on" : "off"}`}
+        title={
+          !status.online
+            ? "陪玩字幕 game-buddy 没在跑"
+            : buddyOn
+              ? "AI陪玩开着：游戏里截屏 + 看摄像头陪你聊，离线时闲时看一眼。点一下关掉（热键照常）"
+              : "AI陪玩关着：不主动说话。点一下开启"
+        }
+        disabled={!status.online || toggling}
+        onClick={() => void toggleBuddy()}
+      >
+        <span className="desktop-taskbar-idlecam-label">AI陪玩</span>
+        <span className="desktop-taskbar-idlecam-value">{!status.online ? "离线" : buddyOn ? "开" : "关"}</span>
+      </button>
+      <button
+        type="button"
+        className={`desktop-taskbar-idlecam${mod ? ` desktop-taskbar-idlecam--${mod}` : ""}`}
+        title={title}
+        disabled={!status.online || pending}
+        onClick={() => void lookNow()}
+      >
+        <span className="desktop-taskbar-idlecam-label">AI看摄像头</span>
+        <span className="desktop-taskbar-idlecam-value">{text}</span>
+      </button>
+    </>
   );
 }
 
@@ -605,7 +664,7 @@ function TaskbarChrome() {
           ))}
         </div>
       ) : null}
-      <IdleCamBadge now={now} />
+      <GameBuddyBadges now={now} />
       <time className="desktop-taskbar-clock" dateTime={new Date(now).toISOString()}>
         <span className="desktop-taskbar-clock-time">{clock.time}</span>
         <span className="desktop-taskbar-clock-date">{clock.date}</span>

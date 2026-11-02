@@ -268,6 +268,11 @@ export function getGameBuddyIdleLookApiUrl(): string {
   return `${getChatProxyOrigin()}/api/game-buddy/idle-look`;
 }
 
+/** 任务栏「AI陪玩」开关：POST {on}（chat-proxy → game-buddy 8796 {"cmd":"ai_buddy","on":...}） */
+export function getGameBuddyAiBuddyApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/game-buddy/ai-buddy`;
+}
+
 export function getBomTunnelStatusApiUrl(): string {
   return `${getChatProxyOrigin()}/api/bom-tunnel-status`;
 }
