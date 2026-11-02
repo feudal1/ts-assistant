@@ -441,6 +441,35 @@ html.desktop-taskbar-root #root {
   color: #c2410c;
 }
 
+.desktop-taskbar-activity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  margin-left: 4px;
+  padding: 0 6px;
+  height: 100%;
+  line-height: 1.15;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.desktop-taskbar-activity--off .desktop-taskbar-idlecam-value {
+  color: #86909c;
+}
+
+.desktop-taskbar-activity--low .desktop-taskbar-idlecam-value {
+  color: #16845b;
+}
+
+.desktop-taskbar-activity--medium .desktop-taskbar-idlecam-value {
+  color: #d48806;
+}
+
+.desktop-taskbar-activity--high .desktop-taskbar-idlecam-value {
+  color: #cf1322;
+}
+
 .desktop-menu {
   height: 100%;
   overflow: auto;

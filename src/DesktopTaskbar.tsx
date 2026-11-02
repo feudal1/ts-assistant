@@ -201,6 +201,7 @@ type IdleCamStatus = {
   ai_buddy?: boolean; // AI陪玩总开关：false = 不主动说话（游戏内巡视 + 闲时看一眼都停）
   auto_enabled?: boolean; // 游戏内自动巡视（截屏 + 摄像头）开着
   auto_gap_sec?: number | null; // 巡视当前间隔：摄像头看到人加快、没看到放慢
+  auto_activity?: "off" | "low" | "medium" | "high";
   auto_next_at?: number | null; // epoch 秒
   auto_last_seen?: boolean | null; // 上一轮摄像头看没看到人；null = 还没看过
 };
@@ -276,6 +277,15 @@ function GameBuddyBadges({ now }: { now: number }) {
 
   if (!status) return null;
   const buddyOn = status.online && status.ai_buddy !== false;
+  const activity = status.auto_activity ?? (
+    !buddyOn || !status.game_online || !status.auto_enabled || status.auto_gap_sec == null
+      ? "off"
+      : status.auto_gap_sec <= 120
+        ? "high"
+        : status.auto_gap_sec <= 300
+          ? "medium"
+          : "low"
+  );
   let text: string;
   let title: string;
   let mod = "";
@@ -329,6 +339,19 @@ function GameBuddyBadges({ now }: { now: number }) {
         <span className="desktop-taskbar-idlecam-label">AI陪玩</span>
         <span className="desktop-taskbar-idlecam-value">{!status.online ? "离线" : buddyOn ? "开" : "关"}</span>
       </button>
+      <div
+        className={`desktop-taskbar-activity desktop-taskbar-activity--${activity}`}
+        title={
+          activity === "high" || activity === "medium" || activity === "low"
+            ? `游戏陪玩活跃度：${activity === "high" ? "高" : activity === "medium" ? "中" : "低"}（根据自适应巡视间隔）`
+            : "游戏内自动巡视未启用"
+        }
+      >
+        <span className="desktop-taskbar-idlecam-label">活跃度</span>
+        <span className="desktop-taskbar-idlecam-value">
+          {activity === "high" ? "高" : activity === "medium" ? "中" : activity === "low" ? "低" : "—"}
+        </span>
+      </div>
       <button
         type="button"
         className={`desktop-taskbar-idlecam${mod ? ` desktop-taskbar-idlecam--${mod}` : ""}`}
