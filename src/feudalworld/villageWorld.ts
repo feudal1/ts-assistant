@@ -101,7 +101,8 @@ export function createVillageWorld(): VillageWorld {
       panel.rotation.z = -sign * roofAngle;
       box("#604e3d", [0.13, h, 0.14], [sign * width / 2, h / 2, depth / 2 + 0.04], home);
       box("#846c53", [0.13, 2.45, 0.23], [sign * (doorWidth / 2 + 0.05), 1.22, depth / 2 + 0.03], home);
-      box("#604e3d", [width, 0.15, 0.14], [0, 0.6, sign * (depth / 2 + 0.04)], home);
+      // Keep the raised horizontal trim clear of the wall face to avoid depth-buffer flicker.
+      box("#604e3d", [width, 0.15, 0.14], [0, 0.6, sign * (depth / 2 + 0.045)], home);
       box("#346c74", [1.25, 1.25, 0.1], [sign * width * 0.31, 1.9, depth / 2 + 0.15], home);
       box("#ebdfc4", [1.4, 0.09, 0.18], [sign * width * 0.31, 1.9, depth / 2 + 0.2], home);
       box("#ebdfc4", [0.07, 1.4, 0.18], [sign * width * 0.31, 1.9, depth / 2 + 0.2], home);
@@ -265,7 +266,8 @@ export function createVillagePlayer() {
   };
   part([0.5, 0.62, 0.32], [0, 0.96, 0], cloth);
   part([0.36, 0.38, 0.34], [0, 1.47, 0], skin);
-  part([0.4, 0.14, 0.38], [0, 1.68, -0.02], leather);
+  // Shape the cap around the crown so it does not intersect the face/head block.
+  part([0.4, 0.1, 0.36], [0, 1.71, -0.025], leather);
   part([0.28, 0.06, 0.05], [0, 1.5, 0.18], pants);
   part([0.38, 0.42, 0.18], [0, 1.02, -0.25], leather);
   const arms: THREE.Group[] = [], legs: THREE.Group[] = [];
