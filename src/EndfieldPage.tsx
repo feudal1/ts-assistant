@@ -16,6 +16,7 @@ import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
 import { AiCompanion, CompanionPanel, type CompanionCommand } from "./endfield/AiCompanion";
 import { GameTrees } from "./endfield/GameTrees";
+import { VillageMinimap } from "./feudalworld/VillageMinimap";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
@@ -1975,7 +1976,7 @@ export default function EndfieldPage() {
           />
         </Canvas>
         {stage?.userData.feudalworldBuiltin ? (
-          <div className="feudalworld-scene-tag"><strong>河湾小镇</strong><span>WASD / 左摇杆移动 · Shift / 按下左摇杆切换走/跑 · 空格 / A 跳跃 · 三杠键 / I 菜单</span></div>
+          <VillageMinimap stage={stage} player={model} />
         ) : null}
         <div className="endfield-pickup-prompt" ref={promptElRef}>
           <span className="endfield-pickup-key">Y</span>

@@ -8,3 +8,8 @@
 .feudalworld-contacts .feudalworld-pad-focus { outline: 3px solid #287a69; outline-offset: 2px; }
 .feudalworld-contact-messages { max-height: 35vh; min-height: 100px; overflow-y: auto; background: #f0f4f2; border-radius: 8px; padding: 12px; }
 .feudalworld-contact-messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.feudalworld-minimap { position: absolute; top: 12px; left: 12px; z-index: 2; width: clamp(170px, 22vw, 280px); padding: 8px; border: 1px solid #ffffff60; border-radius: 12px; background: #234940e6; color: #f6f2e6; pointer-events: none; box-shadow: 0 3px 16px #0003; font: 12px/1.5 "Microsoft YaHei", sans-serif; }
+.feudalworld-minimap header { display: flex; justify-content: space-between; margin-bottom: 5px; }
+.feudalworld-minimap canvas { display: block; width: 100%; height: auto; border-radius: 6px; }
+.feudalworld-minimap footer { font-size: 11px; margin-top: 4px; }
+@media (max-width: 600px) { .feudalworld-minimap { width: 170px; top: 6px; left: 6px; padding: 5px; } }
