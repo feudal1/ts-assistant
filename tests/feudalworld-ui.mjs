@@ -1,0 +1,59 @@
+/** npm run build:feudalworld, then node tests/feudalworld-ui.mjs [screenshot-directory] */
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile, mkdir } from "node:fs/promises";
+import { dirname, resolve, extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { chromium } from "playwright";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "dist-feudalworld");
+const screenshots = resolve(process.argv[2] || join(tmpdir(), "feudalworld-preview"));
+await mkdir(screenshots, { recursive: true });
+const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".json": "application/json" };
+const server = createServer(async (req, res) => {
+  const relative = new URL(req.url, "http://localhost").pathname.replace(/^\/game\//, "") || "index.html";
+  const file = resolve(root, relative);
+  if (!file.startsWith(root + "/") && !file.startsWith(root + "\\")) { res.writeHead(403); res.end(); return; }
+  try { res.writeHead(200, { "Content-Type": mime[extname(file)] || "application/octet-stream" });res.end(await readFile(file)); }
+  catch { res.writeHead(404);res.end(); }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ headless: true, channel: "msedge" });
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [], requests = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => requests.push(request.url()));
+  await page.goto(`${origin}/game/`, { waitUntil: "networkidle" });
+  await page.waitForFunction(() => window.__feudalWorld?.renderer.info.render.calls > 0);
+  await page.screenshot({ path: join(screenshots, "feudalworld-village.png") });
+  const before = await page.evaluate(() => window.__feudalWorld.player.position.toArray());
+  await page.keyboard.down("KeyW");await page.waitForTimeout(350);await page.keyboard.up("KeyW");
+  const after = await page.evaluate(() => window.__feudalWorld.player.position.toArray());
+  assert.ok(after[2] < before[2] - 1);
+  // Visit the first landmark; advancing the quest is real UI input, not a direct state mutation.
+  await page.evaluate(() => window.__feudalWorld.player.position.set(4 * 12.5, 0, 23 * 12.5));
+  await page.locator(".fw-prompt").waitFor({ state: "visible" });await page.keyboard.press("KeyE");
+  await page.waitForFunction(() => window.__feudalWorld.progress === 1);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForFunction(() => window.__feudalWorld?.progress === 1);
+  // Move through the actual inn doorway, then inspect its room from inside.
+  await page.evaluate(() => window.__feudalWorld.player.position.set(-13 * 12.5, 0, 10 * 12.5));
+  await page.keyboard.down("KeyW");await page.waitForTimeout(1150);await page.keyboard.up("KeyW");
+  const inside = await page.evaluate(() => window.__feudalWorld.player.position.z / 12.5);
+  assert.ok(inside < 8, `player entered the inn, z=${inside}`);
+  await page.screenshot({ path: join(screenshots, "feudalworld-inn.png") });
+  assert.equal(requests.some((url) => url.includes("/api/")), false, "static game must not need a local API");
+  assert.equal(requests.some((url) => !url.startsWith(origin)), false, "all release assets must be self-contained");
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ movement: { before, after }, innZ: inside, requests: [...new Set(requests)], render: await page.evaluate(() => window.__feudalWorld.renderer.info.render), screenshots }, null, 2));
+  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await mobile.goto(`${origin}/game/`, { waitUntil: "networkidle" });
+  await mobile.getByRole("button", { name: "向前", exact: true }).waitFor({ state: "visible" });
+  await mobile.screenshot({ path: join(screenshots, "feudalworld-mobile.png") });
+} finally {
+  await browser.close();
+  await new Promise((resolve) => server.close(resolve));
+}

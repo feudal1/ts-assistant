@@ -40,6 +40,8 @@ import { disposeObject3D } from "./endfield/disposeObject";
 import { openFeudal3dWithMesh, requestFeudal3dEdit } from "./endfield/showInFeudal3d";
 import { readFeudal3dProjectText } from "./feudal3dProjectFile";
 import "./endfield.css";
+import { createVillageWorld, VILLAGE_SCENE } from "./feudalworld/villageWorld";
+import "./feudalworld/worldUi.css";
 
 type OrbitLike = { target: THREE.Vector3; update: () => void };
 
@@ -54,7 +56,7 @@ type MotionEntry = { name: string; file: string; mtimeMs?: number };
 type SceneEntry = {
   name: string;
   files: string[];
-  kind?: "obj" | "pmx" | "glb";
+  kind?: "obj" | "pmx" | "glb" | "builtin";
   hasVegetation?: boolean;
 };
 
@@ -142,17 +144,17 @@ function getSharedHelper(): MMDAnimationHelper {
 }
 
 /** WebGL's default clear is black. Set both the renderer clear and scene.background. */
-function WhiteBackdrop() {
+function WhiteBackdrop({ village = false }: { village?: boolean }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   useLayoutEffect(() => {
-    const color = new THREE.Color(CLEAR);
+    const color = new THREE.Color(village ? "#c9dce2" : CLEAR);
     scene.background = color;
-    scene.fog = null;
+    scene.fog = village ? new THREE.Fog("#c9dce2", 550, 1500) : null;
     gl.setClearColor(color, 1);
     gl.domElement.style.backgroundColor = CLEAR;
-  }, [gl, scene]);
-  return <color attach="background" args={[CLEAR]} />;
+  }, [gl, scene, village]);
+  return <color attach="background" args={[village ? "#c9dce2" : CLEAR]} />;
 }
 
 declare global {
@@ -525,12 +527,22 @@ function EndfieldScene({
   }, [model, helper, stage]);
   return (
     <>
-      <WhiteBackdrop />
+      <WhiteBackdrop village={Boolean(stage?.userData.feudalworldBuiltin)} />
+      {stage?.userData.feudalworldBuiltin ? (
+        <>
+          <hemisphereLight args={["#ecf2e7", "#758966", 1.5]} />
+          <directionalLight position={[-280, 480, 180]} intensity={2.3} color="#fff0cb" castShadow
+            shadow-mapSize={[1024, 1024]} shadow-camera-left={-570} shadow-camera-right={570}
+            shadow-camera-top={570} shadow-camera-bottom={-570} shadow-camera-far={1100} shadow-bias={-0.0005} shadow-normalBias={0.3} />
+        </>
+      ) : null}
+      {!stage?.userData.feudalworldBuiltin ? <>
       <hemisphereLight args={["#f7f8fb", "#6a7264", 0.55]} />
       <directionalLight position={[18, 28, 10]} intensity={1.85} color="#fff4e4" castShadow={false} />
       <directionalLight position={[-12, 8, -8]} intensity={0.45} color="#d5e0ee" />
       <directionalLight position={[0, 6, 12]} intensity={0.35} color="#ffffff" />
       <ambientLight intensity={0.32} color="#ffffff" />
+      </> : null}
 
       {stage ? null : <gridHelper args={[120, 60, "#6b7785", "#c5ced8"]} position={[0, -0.04, 0]} />}
       {stage ? <primitive object={stage} dispose={null} /> : null}
@@ -567,6 +579,8 @@ function EndfieldScene({
           tpDist={tpDist}
           tpHeight={tpHeight}
           fpFov={fpFov}
+          worldCollision={stage?.userData.feudalworldCollision}
+          worldSpawn={stage?.userData.feudalworldSpawn}
         />
       ) : null}
       <PickupPromptWatcher
@@ -899,15 +913,17 @@ export default function EndfieldPage() {
   }, []);
 
   const fetchSceneList = useCallback(async () => {
+    const builtin: SceneEntry = { name: VILLAGE_SCENE, files: [], kind: "builtin" };
     try {
       const res = await fetch("/api/endfield/scenes");
-      if (!res.ok) return [] as SceneEntry[];
+      if (!res.ok) throw new Error("Scene library unavailable");
       const data = (await res.json()) as { scenes?: SceneEntry[] };
-      const list = data.scenes ?? [];
+      const list = [builtin, ...(data.scenes ?? []).filter((scene) => scene.name !== VILLAGE_SCENE)];
       setScenes(list);
       return list;
     } catch {
-      return [] as SceneEntry[];
+      setScenes([builtin]);
+      return [builtin];
     }
   }, []);
 
@@ -920,7 +936,7 @@ export default function EndfieldPage() {
       const glbUrl = urls.find((u) => /\.glb(?:$|\?)/i.test(u) || /\.gltf(?:$|\?)/i.test(u));
       const pmxUrl = urls.find((u) => /\.pmx(?:$|\?)/i.test(u));
       const objUrls = urls.filter((u) => /\.obj(?:$|\?)/i.test(u));
-      const group = glbUrl
+      const group = entry.kind === "builtin" ? createVillageWorld().group : glbUrl
         ? await loadSceneFromGlbUrl(glbUrl)
         : pmxUrl
           ? await loadSceneFromPmxUrl(pmxUrl)
@@ -965,8 +981,6 @@ export default function EndfieldPage() {
       }
       const preferred =
         sceneList.find((s) => s.name === shared.scene) ||
-        sceneList.find((s) => s.name === "武陵梨花小径") ||
-        sceneList.find((s) => s.name === "武陵梨花小道") ||
         sceneList[0];
       if (preferred) {
         const at = sceneList.findIndex((s) => s.name === preferred.name);
@@ -1777,7 +1791,8 @@ export default function EndfieldPage() {
         onDragLeave={onDragLeave}
       >
         <Canvas
-          flat
+          shadows={Boolean(stage?.userData.feudalworldBuiltin)}
+          flat={!Boolean(stage?.userData.feudalworldBuiltin)}
           camera={{ position: [6, 5, 8], fov: 55, near: 0.5, far: SCENE_FAR }}
           dpr={[1, 2]}
           gl={{ antialias: true, alpha: false }}
@@ -1833,6 +1848,9 @@ export default function EndfieldPage() {
             onNudgeItem={nudgeSelectedItem}
           />
         </Canvas>
+        {stage?.userData.feudalworldBuiltin ? (
+          <div className="feudalworld-scene-tag"><strong>河湾小镇</strong><span>房屋可进入 · WASD / 手柄移动 · Shift 快跑</span></div>
+        ) : null}
         <div className="endfield-pickup-prompt" ref={promptElRef}>
           <span className="endfield-pickup-key">Y</span>
           <span>

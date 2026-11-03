@@ -2,6 +2,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { resetToBindPose } from "./modelLoader";
+import { moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
 
 /**
  * 角色操控：手柄左摇杆/WASD 在地面移动模型（面朝移动方向），
@@ -53,6 +54,8 @@ export function CharacterController({
   tpDist = 50,
   tpHeight = 50,
   fpFov = 75,
+  worldCollision,
+  worldSpawn,
 }: {
   object: THREE.Object3D;
   helper: MmdHelperLike | null;
@@ -76,6 +79,8 @@ export function CharacterController({
   tpHeight?: number;
   /** 第一人称视野（FOV，度） */
   fpFov?: number;
+  worldCollision?: WorldCollision;
+  worldSpawn?: { x: number; z: number };
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
@@ -87,6 +92,7 @@ export function CharacterController({
   const standAppliedKeyRef = useRef("");
   const lastMixerRef = useRef<THREE.AnimationMixer | undefined>(undefined);
   const spawnRef = useRef(new THREE.Vector3());
+  const lastWorldSpawnRef = useRef(worldSpawn);
   const padSeenRef = useRef(false);
   const fpRef = useRef({ on: false, yaw: 0, pitch: -0.04 });
   const scratch = useRef({
@@ -138,14 +144,18 @@ export function CharacterController({
   useEffect(() => {
     const isNewObject = lastObjectRef.current !== object;
     lastObjectRef.current = object;
-    if (isNewObject) {
+    const changedWorld = lastWorldSpawnRef.current !== worldSpawn;
+    lastWorldSpawnRef.current = worldSpawn;
+    if (isNewObject || changedWorld) {
+      if (worldSpawn) object.position.set(worldSpawn.x, 0, worldSpawn.z);
+      else if (changedWorld) object.position.set(0, 0, 0);
       spawnRef.current.copy(object.position);
     } else {
       object.position.copy(spawnRef.current);
     }
-    yawRef.current = 0;
-    object.rotation.y = 0;
-  }, [resetKey, object]);
+    yawRef.current = worldSpawn ? Math.PI : 0;
+    object.rotation.y = yawRef.current;
+  }, [resetKey, object, worldSpawn]);
 
   /** 把相机放到第三人称机位（角色身后 tpDist、离地 tpHeight） */
   const applyTpPose = useCallback(() => {
@@ -215,10 +225,15 @@ export function CharacterController({
         .addScaledVector(s.right, ax);
       if (s.move.lengthSq() > 1e-6) {
         s.move.normalize();
-        const step = BASE_SPEED * magnitude * dt;
+        const speed = worldCollision ? 38 * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 1.7 : 1) : BASE_SPEED;
+        const step = speed * magnitude * dt;
         if (movementEnabled) {
           characterMoving = true;
-          object.position.addScaledVector(s.move, step);
+          if (worldCollision) {
+            const next = moveInWorld(object.position.x, object.position.z, s.move.x * step, s.move.z * step, 3.5, worldCollision);
+            characterMoving = Math.hypot(next.x - object.position.x, next.z - object.position.z) > 0.001;
+            object.position.set(next.x, object.position.y, next.z);
+          } else object.position.addScaledVector(s.move, step);
           if (object.position.length() > MAX_RADIUS) object.position.setLength(MAX_RADIUS);
 
           const targetYaw = Math.atan2(s.move.x, s.move.z);

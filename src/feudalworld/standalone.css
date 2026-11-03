@@ -1,0 +1,50 @@
+@import url("./worldUi.css");
+
+* { box-sizing: border-box; }
+html, body, #game { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #f6f4e9; background: #c9dce2; }
+#game > canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+button { font: inherit; cursor: pointer; color: inherit; }
+.fw-hud { position: fixed; z-index: 2; inset: 0; pointer-events: none; }
+.fw-top { position: absolute; left: 32px; right: 32px; top: 28px; display: flex; justify-content: space-between; align-items: flex-start; }
+.fw-brand { font-size: 12px; letter-spacing: 0.2em; text-transform: uppercase; color: #fcfaee; }
+.fw-place { margin: 7px 0 0; font-size: 29px; font-weight: 600; letter-spacing: 0.08em; text-shadow: 0 2px 18px #234a4160; }
+.fw-subtitle { margin: 7px 0 0; color: #f3f4e5; font-size: 11px; letter-spacing: 0.16em; }
+.fw-actions { display: flex; flex-shrink: 0; gap: 8px; pointer-events: auto; }
+.fw-actions button { border: 1px solid #ffffff55; background: #234940aa; border-radius: 20px; padding: 9px 15px; font-size: 12px; backdrop-filter: blur(8px); white-space: nowrap; }
+.fw-actions button:hover { background: #234940; }
+.fw-quest { position: absolute; top: 152px; left: 32px; width: 245px; padding: 17px 20px; border-left: 2px solid #e5bf76; background: linear-gradient(90deg, #193b35bc, #193b3570); border-radius: 0 8px 8px 0; backdrop-filter: blur(8px); }
+.fw-label { font-size: 10px; letter-spacing: 0.2em; color: #e4c892; }
+.fw-quest h2 { font-size: 15px; font-weight: 500; margin: 9px 0; }
+.fw-quest p { font-size: 12px; line-height: 1.7; margin: 0; color: #e5ebe0; }
+.fw-steps { display: flex; gap: 5px; margin-top: 15px; }
+.fw-steps i { display: block; width: 23px; height: 3px; border-radius: 2px; background: #ffffff30; }
+.fw-steps i.done { background: #e5bf76; }
+.fw-controls { position: absolute; left: 32px; bottom: 27px; font-size: 11px; line-height: 2; color: #f1f2e7; text-shadow: 0 1px 7px #102d29; }
+.fw-controls span { display: inline-block; padding: 0 5px; margin-right: 3px; border: 1px solid #ffffff65; border-radius: 3px; font-size: 10px; }
+.fw-minimap { position: absolute; right: 32px; bottom: 27px; width: 164px; background: #203e35d9; border: 1px solid #ffffff30; border-radius: 13px; overflow: hidden; backdrop-filter: blur(8px); }
+.fw-minimap header { display: flex; justify-content: space-between; padding: 10px 13px; font-size: 10px; color: #e8d3a3; letter-spacing: 0.1em; }
+.fw-minimap canvas { width: 164px; height: 145px; display: block; }
+.fw-prompt { position: absolute; bottom: 100px; left: 50%; transform: translateX(-50%); background: #1d3e36df; border: 1px solid #ffffff35; border-radius: 25px; padding: 12px 23px; font-size: 13px; white-space: nowrap; pointer-events: auto; }
+.fw-prompt kbd { display: inline-grid; place-items: center; width: 23px; height: 23px; margin-right: 10px; color: #203e35; background: #ead5a5; border-radius: 5px; }
+.fw-dialog { position: absolute; left: 50%; bottom: 170px; transform: translateX(-50%); width: min(500px, calc(100% - 40px)); padding: 20px 25px; border-radius: 11px; background: #f4efdfef; color: #334c40; box-shadow: 0 15px 40px #193e3625; backdrop-filter: blur(10px); }
+.fw-dialog strong { font-size: 13px; color: #92703c; }
+.fw-dialog p { margin: 9px 0 0; font-size: 14px; line-height: 1.8; }
+.fw-save { position: absolute; bottom: 27px; left: 50%; transform: translateX(-50%); font-size: 10px; letter-spacing: 0.12em; color: #f4f5ea; text-shadow: 0 1px 5px #234b3a; }
+.fw-touch { position: absolute; left: 22px; bottom: 93px; display: none; grid-template-columns: repeat(3, 43px); gap: 5px; pointer-events: auto; }
+.fw-touch button { height: 43px; border: 1px solid #ffffff60; border-radius: 9px; background: #234940aa; touch-action: none; user-select: none; -webkit-user-select: none; }
+.fw-touch button:first-child { grid-column: 2; }
+.fw-touch button:nth-child(2) { grid-column: 1; }
+.fw-touch button:active { background: #a6ba77; }
+.fw-fatal { margin: 10vh auto; padding: 30px; max-width: 550px; color: #284b40; background: #f5f1e6; line-height: 1.8; border-radius: 12px; }
+[hidden] { display: none !important; }
+@media (pointer: coarse) { .fw-touch { display: grid; } .fw-controls { display: none; } }
+@media (max-width: 650px) {
+  .fw-top { top: 20px; left: 20px; right: 20px; } .fw-place { font-size: 23px; }
+  .fw-subtitle { display: none; } .fw-brand { font-size: 10px; letter-spacing: 0.13em; }
+  .fw-quest { top: 127px; left: 20px; width: 207px; padding: 12px 14px; }
+  .fw-minimap { right: 16px; bottom: 20px; width: 124px; } .fw-minimap canvas { width: 124px; height: 110px; }
+  .fw-actions button { padding: 8px 10px; } .fw-actions { gap: 5px; }
+  .fw-controls { left: 20px; font-size: 10px; } .fw-save { bottom: 10px; }
+  .fw-prompt { bottom: 175px; } .fw-dialog { bottom: 235px; }
+}

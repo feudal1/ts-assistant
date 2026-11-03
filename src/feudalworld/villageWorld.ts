@@ -1,0 +1,282 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { WorldCollider, WorldCollision } from "./worldPhysics";
+
+export const VILLAGE_SCENE = "河湾小镇（轻量）";
+export const WORLD_SCALE = 12.5;
+export const VILLAGE_SPAWN = { x: 0, z: 27 * WORLD_SCALE };
+export const VILLAGE_LANDMARKS = [
+  { id: "notice", name: "镇口告示牌", x: 4, z: 22, text: "欢迎来到河湾。沿石板路向前，去喷泉广场看看。" },
+  { id: "fountain", name: "喷泉广场", x: 0, z: 1, text: "听见水声了吗？西侧红屋顶的旅舍为你留了一间房。" },
+  { id: "home", name: "河湾旅舍", x: -13, z: 8, text: "旅舍到了。门是敞开的，走进去看看，再去河边散散步吧。" },
+  { id: "river", name: "河畔木栈台", x: 20, z: -10, text: "小镇初探完成。这里没有时间限制，随意探索吧。" },
+] as const;
+
+export type VillageWorld = {
+  group: THREE.Group;
+  collision: WorldCollision;
+  water: THREE.Mesh[];
+  clouds: THREE.Group;
+};
+
+/** All geometry is generated locally. No GLB, textures, font downloads, or random asset requests. */
+export function createVillageWorld(): VillageWorld {
+  const group = new THREE.Group();
+  group.name = "FeudalWorld / Riverbend";
+  group.scale.setScalar(WORLD_SCALE);
+  const materialCache = new Map<string, THREE.MeshStandardMaterial>();
+  const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
+  const sphereGeometry = new THREE.IcosahedronGeometry(1, 1);
+  const coneGeometry = new THREE.ConeGeometry(1, 1, 7);
+  const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 10);
+  const colliders: WorldCollider[] = [];
+  const material = (color: string) => {
+    if (!materialCache.has(color)) materialCache.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.88 }));
+    return materialCache.get(color)!;
+  };
+  function mesh(geometry: THREE.BufferGeometry, color: string, size: number[], pos: number[], parent = group) {
+    const item = new THREE.Mesh(geometry, material(color));
+    item.scale.set(size[0], size[1], size[2]);
+    item.position.set(pos[0], pos[1], pos[2]);
+    item.castShadow = true;
+    item.receiveShadow = true;
+    parent.add(item);
+    return item;
+  }
+  const box = (color: string, size: number[], pos: number[], parent = group) => mesh(boxGeometry, color, size, pos, parent);
+  function solid(x: number, z: number, width: number, depth: number) {
+    colliders.push({ minX: (x - width / 2) * WORLD_SCALE, maxX: (x + width / 2) * WORLD_SCALE,
+      minZ: (z - depth / 2) * WORLD_SCALE, maxZ: (z + depth / 2) * WORLD_SCALE });
+  }
+  box("#94ad75", [100, 0.25, 100], [0, -0.2, 0]);
+  // Walking routes and a broad square lead the eye from the entrance to the water.
+  box("#d4c5a2", [9, 0.06, 67], [0, 0, 3]);
+  box("#d4c5a2", [40, 0.065, 7], [0, 0.01, 1]);
+  box("#d4c5a2", [17, 0.07, 17], [0, 0.015, 1]);
+  box("#c1b393", [9.5, 0.07, 12], [-12, 0.01, 7]);
+  for (let i = 0; i < 27; i++) {
+    box("#e1d4b6", [1.9, 0.035, 1.65], [i % 2 ? 1.15 : -1.15, 0.06, 31 - i * 2]);
+  }
+  for (let i = 0; i < 11; i++) {
+    box("#cabb9b", [0.07, 0.04, 16], [-8 + i * 1.6, 0.065, 1]);
+    box("#cabb9b", [16, 0.04, 0.07], [0, 0.065, -7 + i * 1.6]);
+  }
+
+  function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0) {
+    const home = new THREE.Group();
+    home.position.set(x, 0, z);
+    home.rotation.y = yaw;
+    group.add(home);
+    const h = 3.4, t = 0.22, doorWidth = 1.7;
+    const addWall = (w: number, d: number, px: number, pz: number, wallH = h, py = h / 2) => {
+      box(walls, [w, wallH, d], [px, py, pz], home);
+      if (py - wallH / 2 > 1.7) return;
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      solid(x + px * c + pz * s, z - px * s + pz * c,
+        Math.abs(w * c) + Math.abs(d * s), Math.abs(w * s) + Math.abs(d * c));
+    };
+    box("#b9aa8d", [width + 0.5, 0.16, depth + 0.5], [0, 0, 0], home);
+    box("#b88d62", [width - t, 0.04, depth - t], [0, 0.1, 0], home);
+    addWall(t, depth, -width / 2, 0);
+    addWall(t, depth, width / 2, 0);
+    addWall(width, t, 0, -depth / 2);
+    const sideWidth = (width - doorWidth) / 2;
+    addWall(sideWidth, t, -(doorWidth + sideWidth) / 2, depth / 2);
+    addWall(sideWidth, t, (doorWidth + sideWidth) / 2, depth / 2);
+    addWall(doorWidth, t, 0, depth / 2, h - 2.45, 2.45 + (h - 2.45) / 2);
+    // Two roof planes form a true gable; the doorway and furnished room remain walkable.
+    const roofAngle = Math.atan2(1.8, width / 2 + 0.5);
+    const roofHalf = Math.hypot(width / 2 + 0.5, 1.8);
+    const gableGeometry = new THREE.BufferGeometry();
+    gableGeometry.setAttribute("position", new THREE.Float32BufferAttribute([-width / 2, h, 0, width / 2, h, 0, 0, h + 1.8, 0], 3));
+    gableGeometry.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 0.5, 1], 2));
+    gableGeometry.computeVertexNormals();
+    for (const side of [-1, 1]) {
+      const gable = new THREE.Mesh(gableGeometry, material(walls));
+      gable.position.z = side * depth / 2; if (side < 0) gable.rotation.y = Math.PI;
+      home.add(gable);
+    }
+    for (const sign of [-1, 1]) {
+      const panel = box(roof, [roofHalf, 0.17, depth + 1], [sign * (width / 4 + 0.25), h + 0.9, 0], home);
+      panel.rotation.z = -sign * roofAngle;
+      box("#604e3d", [0.13, h, 0.14], [sign * width / 2, h / 2, depth / 2 + 0.04], home);
+      box("#846c53", [0.13, 2.45, 0.23], [sign * (doorWidth / 2 + 0.05), 1.22, depth / 2 + 0.03], home);
+      box("#604e3d", [width, 0.15, 0.14], [0, 0.6, sign * (depth / 2 + 0.04)], home);
+      box("#346c74", [1.25, 1.25, 0.1], [sign * width * 0.31, 1.9, depth / 2 + 0.15], home);
+      box("#ebdfc4", [1.4, 0.09, 0.18], [sign * width * 0.31, 1.9, depth / 2 + 0.2], home);
+      box("#ebdfc4", [0.07, 1.4, 0.18], [sign * width * 0.31, 1.9, depth / 2 + 0.2], home);
+      box("#69844b", [1.6, 0.25, 0.4], [sign * width * 0.31, 1.2, depth / 2 + 0.3], home);
+      for (let j = 0; j < 4; j++) mesh(sphereGeometry, j % 2 ? "#db977c" : "#dfc471", [0.16, 0.16, 0.16], [sign * width * 0.31 - 0.5 + j * 0.33, 1.4, depth / 2 + 0.3], home);
+    }
+    box("#604e3d", [width + 0.2, 0.16, 0.18], [0, h - 0.1, depth / 2 + 0.05], home);
+    box("#d9c7ad", [0.6, 1.8, 0.7], [-width / 3, h + 1.3, -depth / 4], home);
+    // Interior: bed, blanket, table and rug. Furniture stays out of the doorway.
+    box("#806044", [1.6, 0.55, 2.5], [-width / 2 + 1.15, 0.4, -depth / 2 + 1.65], home);
+    box("#d9b48b", [1.55, 0.16, 2.45], [-width / 2 + 1.15, 0.75, -depth / 2 + 1.65], home);
+    box("#73999b", [1.5, 0.09, 1.75], [-width / 2 + 1.15, 0.86, -depth / 2 + 2], home);
+    box("#eee4ce", [1.2, 0.2, 0.4], [-width / 2 + 1.15, 0.9, -depth / 2 + 0.75], home);
+    box("#9e7050", [1.5, 0.16, 1], [width / 2 - 1.2, 1, -0.9], home);
+    for (const leg of [-0.5, 0.5]) box("#806044", [0.12, 0.9, 0.7], [width / 2 - 1.2 + leg, 0.5, -0.9], home);
+    box("#c4a77c", [2, 0.03, 1.8], [0.1, 0.15, 0.6], home);
+  }
+  house(-13, 4, 7, 8, "#a7604a", "#efdfbe");
+  house(13, 3, 7, 7, "#587c7d", "#e4d4b3");
+  house(-15, -14, 8, 7, "#977249", "#ece1cb");
+  house(2, -21, 8, 7, "#8d5f52", "#ded6bd");
+  house(17, 21, 6, 6, "#727e65", "#e6cfaa", Math.PI);
+
+  // Central fountain: stone coping, water, pedestal, and a small crown.
+  mesh(cylinderGeometry, "#b6b29e", [2.9, 0.55, 2.9], [0, 0.27, 1]);
+  const waterMaterial = new THREE.MeshStandardMaterial({ color: "#63aeb8", roughness: 0.23, metalness: 0.15, transparent: true, opacity: 0.85 });
+  const water: THREE.Mesh[] = [];
+  const fountain = new THREE.Mesh(new THREE.CircleGeometry(2.6, 32), waterMaterial);
+  fountain.rotation.x = -Math.PI / 2;
+  fountain.position.set(0, 0.57, 1);
+  group.add(fountain);
+  water.push(fountain);
+  mesh(cylinderGeometry, "#e1d6b9", [0.4, 1.7, 0.4], [0, 1.1, 1]);
+  mesh(sphereGeometry, "#c4b389", [0.65, 0.65, 0.65], [0, 2.15, 1]);
+  solid(0, 1, 5.8, 5.8);
+  // River and crossing; collision follows the banks while preserving the bridge corridor.
+  const river = box("#74a7a8", [8, 0.08, 88], [27, -0.015, 0]);
+  river.material = waterMaterial;
+  water.push(river);
+  box("#c9be98", [1, 0.1, 88], [22.8, 0, 0]);
+  box("#c9be98", [1, 0.1, 88], [31.2, 0, 0]);
+  solid(27, -23.125, 7.5, 41.75);
+  solid(27, 23.125, 7.5, 41.75);
+  for (let i = 0; i < 18; i++) box("#9e805b", [0.45, 0.16, 4.5], [22.7 + i * 0.52, 0.12, 0]);
+  for (const z of [-2.2, 2.2]) {
+    box("#6d5d46", [10, 0.12, 0.12], [27, 1.05, z]);
+    for (let x = 22.5; x < 32.5; x += 2) box("#6d5d46", [0.15, 1.25, 0.15], [x, 0.65, z]);
+  }
+  for (let i = 0; i < 12; i++) box("#a88c69", [5, 0.14, 0.4], [20.5, 0.12, -12 + i * 0.43]);
+  box("#8b7856", [6, 0.1, 8], [-25, 0, 13]);
+  for (let row = 0; row < 6; row++) for (let col = 0; col < 4; col++) {
+    mesh(sphereGeometry, "#688746", [0.35, 0.28, 0.35], [-27 + col * 1.3, 0.3, 10 + row * 1.1]);
+  }
+  // A deterministic grove keeps reloads and collision locations consistent.
+  function tree(x: number, z: number, scale = 1, pine = false) {
+    mesh(cylinderGeometry, "#7c6550", [0.23 * scale, 2 * scale, 0.23 * scale], [x, scale, z]);
+    if (pine) {
+      for (let j = 0; j < 3; j++) mesh(coneGeometry, j === 1 ? "#537c64" : "#426d59", [(2 - j * 0.35) * scale, 2.8 * scale, (2 - j * 0.35) * scale], [x, (2.5 + j * 0.9) * scale, z]);
+    } else {
+      mesh(sphereGeometry, "#708f56", [2 * scale, 1.8 * scale, 1.9 * scale], [x, 3.1 * scale, z]);
+      mesh(sphereGeometry, "#829c62", [1.5 * scale, 1.4 * scale, 1.6 * scale], [x + 0.9 * scale, 3.5 * scale, z]);
+    }
+    solid(x, z, 0.55 * scale, 0.55 * scale);
+  }
+  for (let i = 0; i < 34; i++) {
+    const angle = i * 2.39996;
+    const r = 34 + (i % 4) * 2.4;
+    const x = Math.cos(angle) * r, z = Math.sin(angle) * r;
+    if (x > 22 && x < 33) continue;
+    tree(x, z, 0.85 + (i % 3) * 0.22, i % 3 === 0);
+  }
+  [[-8, 17], [8, 15], [-22, -1], [13, -10], [-9, -26]].forEach(([x, z], i) => tree(x, z, 1, i % 2 === 0));
+  // Benches, crates, lamps, a market awning, and small garden flowers.
+  for (const x of [-5.4, 5.4]) {
+    box("#92764f", [2.8, 0.14, 0.65], [x, 0.65, 5]);
+    box("#92764f", [2.8, 0.65, 0.13], [x, 1, 5.32]);
+    for (const d of [-0.9, 0.9]) box("#5f6455", [0.12, 0.6, 0.5], [x + d, 0.3, 5]);
+    solid(x, 5, 2.8, 0.8);
+  }
+  for (const [x, z] of [[-6, 15], [6, 15], [-6, -6], [6, -6]]) {
+    mesh(cylinderGeometry, "#596153", [0.08, 2.9, 0.08], [x, 1.45, z]);
+    box("#efcf86", [0.4, 0.55, 0.4], [x, 3.1, z]);
+    mesh(coneGeometry, "#596153", [0.4, 0.25, 0.4], [x, 3.5, z]);
+  }
+  for (let i = 0; i < 5; i++) box("#a88758", [0.8, 0.8, 0.8], [8.8 + (i % 2) * 0.85, 0.4 + Math.floor(i / 3) * 0.8, -4 + Math.floor(i / 2) * 0.8]);
+  box("#8a6e4f", [4, 1, 1.5], [-8, 0.5, -6]);
+  const awning = box("#d3ab72", [4.8, 0.13, 2.6], [-8, 2.8, -6]);
+  awning.rotation.x = 0.15;
+  for (const x of [-10.1, -5.9]) box("#80684d", [0.12, 2.8, 0.12], [x, 1.4, -6]);
+  solid(-8, -6, 4, 1.5);
+  for (let i = 0; i < 36; i++) {
+    const x = -7 + (i % 9) * 1.65, z = i < 18 ? 12 + (i % 2) : -10 - (i % 2);
+    mesh(sphereGeometry, i % 3 ? "#dba082" : "#e3c975", [0.14, 0.2, 0.14], [x, 0.25, z]);
+  }
+  box("#80674b", [0.14, 2, 0.14], [4, 1, 22]);
+  box("#b9996b", [2.4, 1.15, 0.16], [4, 1.8, 22]);
+  if (typeof document !== "undefined") {
+    const canvas = document.createElement("canvas");canvas.width = 512;canvas.height = 256;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#b9996b";ctx.fillRect(0, 0, 512, 256);
+    ctx.strokeStyle = "#80674b";ctx.lineWidth = 10;ctx.strokeRect(14, 14, 484, 228);
+    ctx.textAlign = "center";ctx.fillStyle = "#4f513f";
+    ctx.font = 'bold 61px "Microsoft YaHei", sans-serif';ctx.fillText("河湾小镇", 256, 120);
+    ctx.font = '25px "Segoe UI", sans-serif';ctx.fillText("WELCOME TO RIVERBEND", 256, 185);
+    const texture = new THREE.CanvasTexture(canvas);texture.colorSpace = THREE.SRGBColorSpace;
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.08), new THREE.MeshStandardMaterial({ map: texture, roughness: 1 }));
+    label.position.set(4, 1.8, 22.09);group.add(label);
+  }
+  solid(4, 22, 0.5, 0.5);
+  // Distant hills are part of the same tiny geometry, with no height-map textures.
+  for (let i = 0; i < 12; i++) {
+    const angle = i * Math.PI / 6;
+    mesh(coneGeometry, i % 2 ? "#a3b39e" : "#aebca6", [14 + i % 3 * 5, 12 + i % 4 * 4, 14], [Math.cos(angle) * 68, 3, Math.sin(angle) * 68]);
+  }
+  const clouds = new THREE.Group();
+  group.add(clouds);
+  for (let i = 0; i < 7; i++) {
+    for (let j = 0; j < 3; j++) mesh(sphereGeometry, "#f5f1e5", [4 + j, 1.1 + j * 0.2, 2.2], [-48 + i * 15 + j * 3, 24 + i % 3 * 3, -30 + i % 4 * 17], clouds);
+  }
+  clouds.traverse((node) => { node.castShadow = false; });
+  // Batch stationary geometry by material: decorative details do not each require a draw call.
+  group.updateMatrixWorld(true);
+  const inverseRoot = group.matrixWorld.clone().invert();
+  const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const staticMeshes: THREE.Mesh[] = [];
+  group.traverse((node) => {
+    if (!(node instanceof THREE.Mesh) || water.includes(node) || node.parent === clouds) return;
+    const geometry = node.geometry.index ? node.geometry.toNonIndexed() : node.geometry.clone();
+    geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverseRoot, node.matrixWorld));
+    const mat = node.material as THREE.Material;
+    const list = batches.get(mat) ?? [];list.push(geometry);batches.set(mat, list);staticMeshes.push(node);
+  });
+  staticMeshes.forEach((item) => item.removeFromParent());
+  for (const [mat, geometries] of batches) {
+    const geometry = mergeGeometries(geometries, false);
+    geometries.forEach((item) => item.dispose());
+    if (!geometry) throw new Error("Village geometry could not be batched");
+    const item = new THREE.Mesh(geometry, mat);item.castShadow = true;item.receiveShadow = true;group.add(item);
+  }
+  const liveGeometry = new Set<THREE.BufferGeometry>();
+  group.traverse((node) => { if (node instanceof THREE.Mesh) liveGeometry.add(node.geometry); });
+  new Set(staticMeshes.map((item) => item.geometry)).forEach((geometry) => { if (!liveGeometry.has(geometry)) geometry.dispose(); });
+  const collision = { colliders, bounds: { minX: -43 * WORLD_SCALE, maxX: 43 * WORLD_SCALE, minZ: -42 * WORLD_SCALE, maxZ: 42 * WORLD_SCALE } };
+  group.userData.feudalworldCollision = collision;
+  group.userData.feudalworldBuiltin = true;
+  group.userData.feudalworldSpawn = VILLAGE_SPAWN;
+  group.updateMatrixWorld(true);
+  return { group, collision, water, clouds };
+}
+
+/** Small original character for the shareable build, without packaging third-party character assets. */
+export function createVillagePlayer() {
+  const root = new THREE.Group();
+  const material = (color: string) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
+  const cloth = material("#326b76"), pants = material("#3d4d53"), skin = material("#e6bd97"), leather = material("#86684f");
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const part = (size: number[], pos: number[], mat: THREE.Material, parent = root) => {
+    const mesh = new THREE.Mesh(geometry, mat);
+    mesh.scale.set(size[0], size[1], size[2]); mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.castShadow = true; parent.add(mesh); return mesh;
+  };
+  part([0.5, 0.62, 0.32], [0, 0.96, 0], cloth);
+  part([0.36, 0.38, 0.34], [0, 1.47, 0], skin);
+  part([0.4, 0.14, 0.38], [0, 1.68, -0.02], leather);
+  part([0.28, 0.06, 0.05], [0, 1.5, 0.18], pants);
+  part([0.38, 0.42, 0.18], [0, 1.02, -0.25], leather);
+  const arms: THREE.Group[] = [], legs: THREE.Group[] = [];
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Group();arm.position.set(side * 0.36, 1.22, 0);root.add(arm);
+    part([0.16, 0.47, 0.18], [0, -0.21, 0], cloth, arm);part([0.14, 0.15, 0.15], [0, -0.49, 0], skin, arm);arms.push(arm);
+    const leg = new THREE.Group();leg.position.set(side * 0.14, 0.68, 0);root.add(leg);
+    part([0.2, 0.53, 0.22], [0, -0.26, 0], pants, leg);part([0.22, 0.13, 0.34], [0, -0.6, 0.05], leather, leg);legs.push(leg);
+  }
+  root.scale.setScalar(WORLD_SCALE);
+  root.position.set(VILLAGE_SPAWN.x, 0, VILLAGE_SPAWN.z);
+  root.rotation.y = Math.PI;
+  return { root, arms, legs };
+}

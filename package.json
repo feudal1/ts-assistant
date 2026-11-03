@@ -5,6 +5,8 @@
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
+    "build:feudalworld": "node scripts/build-feudalworld.mjs",
+    "dev:feudalworld": "vite --config vite.feudalworld.config.ts --host 127.0.0.1 --port 5193",
     "postinstall": "node scripts/patch-dsh-picker.mjs",
     "sw-ai": "tsx scripts/sw-ai/cli.ts",
     "dev": "node scripts/check-deps.mjs && vite",

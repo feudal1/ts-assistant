@@ -183,15 +183,15 @@ async function listProps(root) {
 
 /** scenes/ 下每个子目录一份场景：根目录 .obj（地形）或 .pmx（MMD 舞台）；vegetation/ 另加载。 */
 async function listScenes(root) {
+  const scenes = [{ name: "河湾小镇（轻量）", files: [], kind: "builtin", hasVegetation: false }];
   const dir = path.join(root, "scenes");
-  if (!(await isDirectory(dir))) return [];
+  if (!(await isDirectory(dir))) return scenes;
   let entries;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
-    return [];
+    return scenes;
   }
-  const scenes = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const sceneDir = path.join(dir, entry.name);
@@ -478,6 +478,7 @@ async function isPropModelPath(root, rel) {
 }
 
 async function isSceneName(root, name) {
+  if (name === "河湾小镇（轻量）") return true;
   const clean = String(name || "").replace(/\\/g, "/").split("/").filter(Boolean)[0] || "";
   if (!clean || clean.includes("..")) return false;
   return isDirectory(path.join(root, "scenes", clean));

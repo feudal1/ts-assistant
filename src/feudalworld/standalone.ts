@@ -1,0 +1,218 @@
+import * as THREE from "three";
+import { createVillagePlayer, createVillageWorld, VILLAGE_LANDMARKS, VILLAGE_SPAWN, WORLD_SCALE } from "./villageWorld";
+import { moveInWorld } from "./worldPhysics";
+import "./standalone.css";
+
+const host = document.querySelector<HTMLElement>("#game")!;
+
+function startGame() {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  renderer.domElement.setAttribute("aria-label", "小镇 3D 场景，WASD 移动，E 交互");
+  renderer.domElement.tabIndex = 0;
+  host.append(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#c9dce2");
+  scene.fog = new THREE.Fog("#c9dce2", 550, 1500);
+  scene.add(new THREE.HemisphereLight("#ecf2e7", "#758966", 2.2));
+  const sun = new THREE.DirectionalLight("#fff0cb", 2.8);
+  sun.position.set(-280, 480, 180);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -570, right: 570, top: 570, bottom: -570, near: 10, far: 1100 });
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.3;
+  scene.add(sun);
+  const world = createVillageWorld();
+  scene.add(world.group);
+  const player = createVillagePlayer();
+  scene.add(player.root);
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 2300);
+  const keys = new Set<string>();
+  const orbit = { yaw: 0, pitch: 0.42, distance: 85, dragging: false, x: 0, y: 0 };
+  let progress = 0;
+  let elapsed = 0;
+  let lastSave = 0;
+  let nearIndex = -1;
+  let dialogUntil = 0;
+  let lastMap = 0;
+  const storageKey = "feudalworld-riverbend-v1";
+  const saveState = () => {
+    try { localStorage.setItem(storageKey, JSON.stringify({ progress, x: player.root.position.x, z: player.root.position.z })); } catch { /* Private browsing can disable storage. */ }
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    if (Number.isInteger(saved?.progress) && saved.progress >= 0 && saved.progress <= 4) progress = saved.progress;
+    // Progress is durable; start at the entrance so an old save cannot place the player inside new walls.
+  } catch { /* Start a new visit if an older save is invalid. */ }
+
+  const hud = document.createElement("div");
+  hud.className = "fw-hud";
+  hud.innerHTML = `
+    <div class="fw-top"><div><div class="fw-brand">FEUDALWORLD</div><h1 class="fw-place">河湾小镇</h1><p class="fw-subtitle">RIVERBEND · A QUIET PLACE TO BEGIN</p></div><div class="fw-actions"><button id="respawn" type="button">回到镇口</button><button id="fullscreen" type="button">全屏</button></div></div>
+    <section class="fw-quest" aria-label="探索任务"><div class="fw-label">FIRST STEPS / 初到河湾</div><h2 id="quest-title"></h2><p id="quest-detail"></p><div class="fw-steps" aria-hidden="true"><i></i><i></i><i></i><i></i></div></section>
+    <div class="fw-controls"><div><span>W A S D</span> 移动　<span>SHIFT</span> 快跑　<span>E</span> 交互</div><div>拖动画面转动视角 · 滚轮调整距离 · 手柄左摇杆移动</div></div>
+    <section class="fw-minimap" aria-label="小镇地图"><header><span>河湾 · MAP</span><span>N ↑</span></header><canvas id="minimap" width="328" height="290"></canvas></section>
+    <button class="fw-prompt" type="button" hidden><kbd>E</kbd><span></span></button>
+    <div class="fw-dialog" role="status" hidden><strong></strong><p></p></div>
+    <div class="fw-save">单人探索 · 进度自动保存在此浏览器</div>
+    <nav class="fw-touch" aria-label="触屏方向键"><button data-key="KeyW" aria-label="向前">↑</button><button data-key="KeyA" aria-label="向左">←</button><button data-key="KeyS" aria-label="向后">↓</button><button data-key="KeyD" aria-label="向右">→</button></nav>`;
+  host.append(hud);
+  const ui = <T extends HTMLElement>(selector: string) => hud.querySelector<T>(selector)!;
+  const prompt = ui<HTMLButtonElement>(".fw-prompt");
+  const dialog = ui<HTMLDivElement>(".fw-dialog");
+  const map = ui<HTMLCanvasElement>("#minimap").getContext("2d")!;
+  const questDetails = ["在镇口右侧找到告示牌，按 E 查看。", "沿主路向前，去喷泉边听听水声。", "去广场西侧的红顶旅舍，门是敞开的。", "沿东侧小路，去河畔木栈台。", "小镇初探完成。进屋看看，或到桥上散散步。"];
+  function updateQuest() {
+    ui("#quest-title").textContent = progress < 4 ? `${progress + 1}. ${VILLAGE_LANDMARKS[progress].name}` : "欢迎留在河湾";
+    ui("#quest-detail").textContent = questDetails[progress];
+    hud.querySelectorAll(".fw-steps i").forEach((item, i) => item.classList.toggle("done", i < progress));
+  }
+  updateQuest();
+
+  function interact() {
+    if (nearIndex < 0) return;
+    const landmark = VILLAGE_LANDMARKS[nearIndex];
+    dialog.querySelector("strong")!.textContent = landmark.name;
+    dialog.querySelector("p")!.textContent = landmark.text;
+    dialog.hidden = false;
+    dialogUntil = elapsed + 6;
+    if (nearIndex === progress) { progress += 1; updateQuest(); saveState(); }
+  }
+  prompt.addEventListener("click", interact);
+  ui("#respawn").addEventListener("click", () => {
+    player.root.position.set(VILLAGE_SPAWN.x, 0, VILLAGE_SPAWN.z);
+    orbit.yaw = 0; orbit.pitch = 0.42; keys.clear(); saveState();
+  });
+  ui("#fullscreen").addEventListener("click", () => {
+    const request = document.fullscreenElement ? document.exitFullscreen() : host.requestFullscreen();
+    request.catch(() => { ui("#fullscreen").textContent = "浏览器不支持"; });
+  });
+  window.addEventListener("keydown", (event) => {
+    if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) event.preventDefault();
+    keys.add(event.code);
+    if (event.code === "KeyE" && !event.repeat) interact();
+    if (event.code === "Escape") { keys.clear(); dialog.hidden = true; }
+  });
+  window.addEventListener("keyup", (event) => keys.delete(event.code));
+  window.addEventListener("blur", () => { keys.clear(); orbit.dragging = false; });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { keys.clear(); saveState(); } });
+  const canvas = renderer.domElement;
+  canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+  canvas.addEventListener("pointerdown", (event) => {
+    orbit.dragging = true; orbit.x = event.clientX; orbit.y = event.clientY;
+    canvas.setPointerCapture(event.pointerId); canvas.focus();
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!orbit.dragging) return;
+    orbit.yaw -= (event.clientX - orbit.x) * 0.005;
+    orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + (event.clientY - orbit.y) * 0.004, 0.13, 1.1);
+    orbit.x = event.clientX; orbit.y = event.clientY;
+  });
+  canvas.addEventListener("pointerup", () => { orbit.dragging = false; });
+  canvas.addEventListener("pointercancel", () => { orbit.dragging = false; });
+  canvas.addEventListener("wheel", (event) => {
+    event.preventDefault(); orbit.distance = THREE.MathUtils.clamp(orbit.distance + event.deltaY * 0.08, 32, 170);
+  }, { passive: false });
+  hud.querySelectorAll<HTMLButtonElement>("[data-key]").forEach((button) => {
+    button.addEventListener("pointerdown", (event) => { event.preventDefault(); keys.add(button.dataset.key!); button.setPointerCapture(event.pointerId); });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(type, () => keys.delete(button.dataset.key!));
+  });
+  function resize() { camera.aspect = host.clientWidth / host.clientHeight; camera.updateProjectionMatrix(); renderer.setSize(host.clientWidth, host.clientHeight); }
+  window.addEventListener("resize", resize); resize();
+  const target = new THREE.Vector3();
+  const cameraPosition = new THREE.Vector3();
+  const cameraRay = new THREE.Raycaster();
+  const cameraDirection = new THREE.Vector3();
+  const waypoint = new THREE.Mesh(new THREE.TorusGeometry(0.7 * WORLD_SCALE, 0.045 * WORLD_SCALE, 4, 20), new THREE.MeshBasicMaterial({ color: "#f4d684", depthTest: false, transparent: true, opacity: 0.85 }));
+  waypoint.rotation.x = -Math.PI / 2; waypoint.renderOrder = 10; scene.add(waypoint);
+  function drawMap() {
+    const px = (value: number) => 164 + value / WORLD_SCALE * 3.1;
+    const pz = (value: number) => 145 + value / WORLD_SCALE * 3.1;
+    map.clearRect(0, 0, 328, 290);
+    map.fillStyle = "#789367"; map.fillRect(0, 0, 328, 290);
+    map.fillStyle = "#bdba94"; map.fillRect(px(-4.5 * WORLD_SCALE), 0, 28, 290); map.fillRect(40, pz(-2.5 * WORLD_SCALE), 220, 21);
+    map.fillStyle = "#75a6a8"; map.fillRect(px(23 * WORLD_SCALE), 0, 25, 290);
+    map.fillStyle = "#d3bf95"; map.fillRect(px(23 * WORLD_SCALE), pz(-2 * WORLD_SCALE), 26, 13);
+    map.fillStyle = "#c7d0b4";
+    for (const wall of world.collision.colliders) map.fillRect(px(wall.minX), pz(wall.minZ), Math.max(2, px(wall.maxX) - px(wall.minX)), Math.max(2, pz(wall.maxZ) - pz(wall.minZ)));
+    if (progress < 4) {
+      const point = VILLAGE_LANDMARKS[progress];map.fillStyle = "#f3d17b";
+      map.beginPath();map.arc(px(point.x * WORLD_SCALE), pz(point.z * WORLD_SCALE), 6, 0, Math.PI * 2);map.fill();
+    }
+    map.save();map.translate(px(player.root.position.x), pz(player.root.position.z));map.rotate(-player.root.rotation.y);
+    map.fillStyle = "#fff8e2";map.beginPath();map.moveTo(0, 7);map.lineTo(-5, -5);map.lineTo(5, -5);map.closePath();map.fill();map.restore();
+  }
+  drawMap();
+  let previousTime = performance.now();
+  let padInteract = false;
+  function frame(now: number) {
+    requestAnimationFrame(frame);
+    const dt = Math.min((now - previousTime) / 1000, 0.05); previousTime = now; elapsed += dt;
+    let ax = Number(keys.has("KeyD") || keys.has("ArrowRight")) - Number(keys.has("KeyA") || keys.has("ArrowLeft"));
+    let az = Number(keys.has("KeyS") || keys.has("ArrowDown")) - Number(keys.has("KeyW") || keys.has("ArrowUp"));
+    const pad = Array.from(navigator.getGamepads?.() ?? []).find((item) => item?.connected);
+    if (pad) {
+      const deadzone = (v: number) => Math.abs(v) > 0.18 ? v : 0;
+      ax += deadzone(pad.axes[0] ?? 0); az += deadzone(pad.axes[1] ?? 0);
+      orbit.yaw -= deadzone(pad.axes[2] ?? 0) * dt * 1.8;
+      orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + deadzone(pad.axes[3] ?? 0) * dt, 0.13, 1.1);
+      const pressed = Boolean(pad.buttons[0]?.pressed);if (pressed && !padInteract) interact();padInteract = pressed;
+    }
+    const magnitude = Math.min(1, Math.hypot(ax, az));
+    if (magnitude > 0.01) {
+      const length = Math.hypot(ax, az);ax /= length; az /= length;
+      const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight") || pad?.buttons[7]?.pressed ? 5.8 : 3.1) * WORLD_SCALE * magnitude;
+      const dx = (ax * Math.cos(orbit.yaw) + az * Math.sin(orbit.yaw)) * speed * dt;
+      const dz = (-ax * Math.sin(orbit.yaw) + az * Math.cos(orbit.yaw)) * speed * dt;
+      const moved = moveInWorld(player.root.position.x, player.root.position.z, dx, dz, 0.28 * WORLD_SCALE, world.collision);
+      const actualMove = Math.hypot(moved.x - player.root.position.x, moved.z - player.root.position.z);
+      player.root.position.set(moved.x, 0, moved.z);
+      const yawDelta = Math.atan2(Math.sin(Math.atan2(dx, dz) - player.root.rotation.y), Math.cos(Math.atan2(dx, dz) - player.root.rotation.y));
+      player.root.rotation.y += yawDelta * Math.min(1, dt * 13);
+      const swing = actualMove > 0.01 ? Math.sin(elapsed * (speed > 50 ? 13 : 9)) * 0.55 : 0;
+      player.arms.forEach((arm, index) => { arm.rotation.x = index ? swing : -swing; });
+      player.legs.forEach((leg, index) => { leg.rotation.x = index ? -swing : swing; });
+    } else {
+      [...player.arms, ...player.legs].forEach((limb) => { limb.rotation.x *= Math.exp(-dt * 15); });
+    }
+    target.copy(player.root.position).y += 13;
+    cameraPosition.set(target.x + Math.sin(orbit.yaw) * orbit.distance * Math.cos(orbit.pitch), target.y + Math.sin(orbit.pitch) * orbit.distance, target.z + Math.cos(orbit.yaw) * orbit.distance * Math.cos(orbit.pitch));
+    cameraDirection.copy(cameraPosition).sub(target);
+    cameraRay.set(target, cameraDirection.clone().normalize());
+    cameraRay.far = cameraDirection.length();
+    const obstacle = cameraRay.intersectObjects(world.group.children, true)[0];
+    if (obstacle && obstacle.distance < cameraRay.far) {
+      cameraPosition.copy(target).addScaledVector(cameraDirection.normalize(), Math.max(8, obstacle.distance - 1.5));
+    }
+    camera.position.lerp(cameraPosition, elapsed < 0.1 || obstacle ? 1 : 1 - Math.exp(-dt * 10));camera.lookAt(target);
+    nearIndex = -1;
+    let closest = 3.3 * WORLD_SCALE;
+    VILLAGE_LANDMARKS.forEach((landmark, index) => {
+      const distance = Math.hypot(player.root.position.x - landmark.x * WORLD_SCALE, player.root.position.z - landmark.z * WORLD_SCALE);
+      if (distance < closest) { nearIndex = index; closest = distance; }
+    });
+    prompt.hidden = nearIndex < 0;
+    if (nearIndex >= 0) prompt.querySelector("span")!.textContent = VILLAGE_LANDMARKS[nearIndex].name;
+    if (elapsed > dialogUntil) dialog.hidden = true;
+    waypoint.visible = progress < 4;
+    if (progress < 4) waypoint.position.set(VILLAGE_LANDMARKS[progress].x * WORLD_SCALE, 0.9 + Math.sin(elapsed * 2) * 0.3, VILLAGE_LANDMARKS[progress].z * WORLD_SCALE);
+    world.clouds.position.x = Math.sin(elapsed * 0.025) * 4;
+    (world.water[0].material as THREE.MeshStandardMaterial).opacity = 0.84 + Math.sin(elapsed * 1.8) * 0.04;
+    if (elapsed - lastMap > 0.12) { drawMap(); lastMap = elapsed; }
+    if (elapsed - lastSave > 5) { saveState(); lastSave = elapsed; }
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(frame);
+  // Read-only development handle used by the browser smoke test.
+  Object.assign(window, { __feudalWorld: { player: player.root, world, scene, renderer, camera, get progress() { return progress; } } });
+}
+
+try { startGame(); } catch (error) {
+  host.innerHTML = '<div class="fw-fatal"><h1>FeudalWorld 暂时无法启动</h1><p>请使用支持 WebGL 的浏览器，并开启硬件加速后重试。</p><p id="error-detail"></p></div>';
+  host.querySelector("#error-detail")!.textContent = error instanceof Error ? error.message : String(error);
+}

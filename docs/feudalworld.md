@@ -1,0 +1,36 @@
+# FeudalWorld 场景与资源更新
+
+工作助手的 FeudalWorld 页签沿用 `initialTab=endfield` 和 `/api/endfield/*`。内置「河湾小镇（轻量）」由代码生成：五栋可进入的房屋、家具、广场、河流桥梁、田地和集市；角色移动有墙体和河岸碰撞。无需每次生成大模型或下载外部贴图。
+
+## 资源单独下载
+
+现有角色、动作、武器和大场景已放在独立的[私有 Gitee 资源库](https://gitee.com/feudal_1/feudalworld-assets)。首版压缩约 439.92 MiB，分成 16 个不超过 40 MiB 的包；源码仓库不保存这些二进制文件。
+
+其他电脑先拉源码并安装依赖，再在源码目录执行（需要 Python 3、Git 以及资源库的 Gitee SSH 权限）：
+
+```powershell
+python scripts/feudalworld-assets.py update --all
+```
+
+默认还原至 `C:/my_data/endfield_mods`；需要自定义目录时加 `--target <目录>`，并与服务端数据根路径配置保持一致。省略 `--all` 只解压角色、动作、武器和当前场景；归档大场景仍随资源库下载，位于 `scenes_archive`，不会自动加入当前场景列表或替换当前选择。
+
+首次下载浅克隆至用户目录 `.cache/feudalworld-assets`，后续命令拉取更新，SHA-256 校验后只替换变化的文件。被覆盖的本地旧文件备份到数据根目录 `.asset-backups`；脚本不删除其他本地文件。直接从 Gitee 登录下载 ZIP 并解压也可以安装：
+
+```powershell
+python scripts/feudalworld-assets.py update --all --no-pull --cache E:/downloads/feudalworld-assets
+```
+
+发布新资源，在源码目录运行 `python scripts/feudalworld-assets.py pack --output E:/code/feudalworld-assets`，检查资源库 manifest 后在资源库提交、推送。保留模型原有使用说明，不打包旧 `.bak`、缓存、日志。二进制版本会累积 Git 历史体积，资源库仍受 Gitee 配额约束。
+
+## 独立轻量网页试玩
+
+```powershell
+npm run dev:feudalworld
+npm run build:feudalworld
+```
+
+开发入口 `http://127.0.0.1:5193/feudalworld.html`；构建目录 `dist-feudalworld` 可放到普通静态网站（包括 InfinityFree 的 `htdocs`），无需本地 API。约 532 KiB，HTTP gzip 约 139 KiB，内置原创简模角色、探索任务、小地图、触屏和手柄控制。它用于轻量试玩，完整角色与动作导入仍在工作助手页签中。
+
+WASD 行走、Shift 加速、鼠标拖动转视角和滚轮缩放；独立试玩用 E 与路标交互。场景默认角色朝向小镇入口，房门留有通行空间。
+
+验证：`node --import tsx --test tests/feudalworld-physics.test.ts`、`python tests/feudalworld-assets.test.py`；独立网页构建后可运行 `node tests/feudalworld-ui.mjs` 检查真实键盘行走、入屋、任务进度和手机界面。
