@@ -2,6 +2,9 @@
 .feudalworld-scene-tag strong { display: block; font-size: 17px; letter-spacing: 0.06em; }
 .feudalworld-scene-tag span { opacity: 0.8; font-size: 11px; }
 .feudalworld-contacts { width: min(620px, 90vw); color: #283b38; }
+.feudalworld-resident { padding: 7px; border-radius: 8px; background: #fffffff2; color: #283b38; font: 12px/1.5 "Microsoft YaHei", sans-serif; }
+.feudalworld-resident button { cursor: pointer; padding: 5px; }
+.feudalworld-resident input { width: 190px; max-width: 100%; }
 .feudalworld-contacts form { display: flex; gap: 8px; margin-top: 12px; }
 .feudalworld-contacts input { min-width: 0; flex: 1; padding: 10px; }
 .feudalworld-contacts button { cursor: pointer; padding: 8px 12px; }

@@ -77,7 +77,7 @@ export function AiCompanion({ player, stage, command, onStatus }: {
     const controller = new AbortController();
     const canThink = () => context.current.stage?.userData.feudalworldBuiltin === true && !document.hidden;
     const decide = async (message?: string) => {
-      if (!canThink()) return;
+      if (!canThink() || (!message && action.current !== "follow")) return;
       if (busy) { if (message) pending.current = message; return; }
       busy = true;
       clearTimeout(timer);
@@ -108,7 +108,7 @@ export function AiCompanion({ player, stage, command, onStatus }: {
         if (alive && canThink()) {
           const queued = pending.current; pending.current = undefined;
           if (queued) void decide(queued);
-          else if (action.current === "follow" || action.current === "explore") timer = setTimeout(() => void decide(), 20000);
+          else if (action.current === "follow") timer = setTimeout(() => void decide(), 20000);
         }
       }
     };

@@ -17,6 +17,7 @@ import { CharacterController, type MmdHelperLike } from "./endfield/CharacterCon
 import { AiCompanion, CompanionPanel, type CompanionCommand } from "./endfield/AiCompanion";
 import { GameTrees } from "./endfield/GameTrees";
 import { VillageMinimap } from "./feudalworld/VillageMinimap";
+import { VillageResidents } from "./feudalworld/VillageResidents";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
 import { loadFeudal3dProjectPicks } from "./feudal3dProjectFile";
@@ -612,6 +613,7 @@ function EndfieldScene({
       <ControlsGate disabled={Boolean(draggingId)} />
 
       {model ? <LoadedModel object={model} /> : null}
+      {model && stage?.userData.feudalworldBuiltin ? <VillageResidents player={model} stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (

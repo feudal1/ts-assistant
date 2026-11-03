@@ -1,4 +1,4 @@
-export type WorldCollider = { minX: number; maxX: number; minZ: number; maxZ: number; maxY?: number };
+export type WorldCollider = { minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number };
 export type WorldBounds = { minX: number; maxX: number; minZ: number; maxZ: number };
 export type WorldCollision = { colliders: WorldCollider[]; bounds: WorldBounds; surfaces?: (WorldBounds & { height: number; elevated?: boolean })[] };
 
@@ -8,6 +8,7 @@ export function moveInWorld(
 ): { x: number; z: number } {
   let nextX = Math.max(world.bounds.minX + radius, Math.min(world.bounds.maxX - radius, x + dx));
   for (const wall of world.colliders) {
+    if ((wall.minY ?? 0) > (footHeight ?? 0) + 20) continue;
     if (footHeight !== undefined && wall.maxY !== undefined && footHeight >= wall.maxY) continue;
     if (z + radius <= wall.minZ || z - radius >= wall.maxZ) continue;
     if (dx > 0 && x + radius <= wall.minX && nextX + radius > wall.minX) nextX = Math.min(nextX, wall.minX - radius);
@@ -15,6 +16,7 @@ export function moveInWorld(
   }
   let nextZ = Math.max(world.bounds.minZ + radius, Math.min(world.bounds.maxZ - radius, z + dz));
   for (const wall of world.colliders) {
+    if ((wall.minY ?? 0) > (footHeight ?? 0) + 20) continue;
     if (footHeight !== undefined && wall.maxY !== undefined && footHeight >= wall.maxY) continue;
     if (nextX + radius <= wall.minX || nextX - radius >= wall.maxX) continue;
     if (dz > 0 && z + radius <= wall.minZ && nextZ + radius > wall.minZ) nextZ = Math.min(nextZ, wall.minZ - radius);
@@ -27,8 +29,8 @@ export function moveInWorld(
   for (let i = 1; i <= steps; i++) {
     const tx = x + (nextX - x) * i / steps, tz = z + (nextZ - z) * i / steps;
     const height = groundHeight(px, pz, world, support);
-    if (Math.abs(groundHeight(tx, pz, world, height) - height) <= 3) px = tx;
-    if (Math.abs(groundHeight(px, tz, world, height) - groundHeight(px, pz, world, height)) <= 3) pz = tz;
+    if (groundHeight(tx, pz, world, height) - height <= 3) px = tx;
+    if (groundHeight(px, tz, world, height) - groundHeight(px, pz, world, height) <= 3) pz = tz;
     support = groundHeight(px, pz, world, height);
   }
   return { x: px, z: pz };

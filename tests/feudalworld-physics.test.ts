@@ -93,11 +93,11 @@ test("dense multi-storey housing keeps every entrance clear and buildings apart"
 
   for (const home of homes) {
     const entry = moveInWorld(home.doorX * S, home.doorZ * S,
-      (home.x - home.doorX) * S, (home.z - home.doorZ) * S, 0.28 * S, collision);
+      (home.x - home.doorX) * S, (home.z - home.doorZ) * S, 0.28 * S, collision, home.height * S);
     assert.ok(Math.abs(entry.x - home.x * S) < 0.001 && Math.abs(entry.z - home.z * S) < 0.001,
       `entrance blocked at ${home.x},${home.z}`);
     for (const other of homes) {
-      if (home === other) continue;
+      if (home === other || Math.abs(home.height - other.height) >= 3.2) continue;
       assert.ok(Math.abs(home.x - other.x) >= (home.width + other.width) / 2
         || Math.abs(home.z - other.z) >= (home.depth + other.depth) / 2, "house footprints overlap");
     }

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { groundHeight, type WorldCollider, type WorldCollision } from "./worldPhysics";
+import { NPC_ROSTER } from "./npcRoster";
 
 export const VILLAGE_SCENE = "河湾小镇（轻量）";
 export const WORLD_SCALE = 12.5;
@@ -30,7 +31,7 @@ export function createVillageWorld(): VillageWorld {
   const coneGeometry = new THREE.ConeGeometry(1, 1, 7);
   const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 10);
   const colliders: WorldCollider[] = [];
-  const housePlots: { x: number; z: number; width: number; depth: number; floors: number; doorX: number; doorZ: number }[] = [];
+  const housePlots: { x: number; z: number; width: number; depth: number; floors: number; height: number; doorX: number; doorZ: number }[] = [];
   const laneSegments: { x: number; z: number; nx: number; nz: number; width: number }[] = [];
   const stairPlots: { x: number; z: number; width: number; depth: number }[] = [];
   const surfaces: NonNullable<WorldCollision["surfaces"]> = [];
@@ -139,13 +140,13 @@ export function createVillageWorld(): VillageWorld {
       [-40 + Math.sin(i * 1.7) * 1.5, 0.3, 2 + i * 2.5]);
   }
 
-  function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0, _floors = 1) {
+  function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0, _floors = 1, baseHeight?: number) {
     const floors = 1;
     const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
-    housePlots.push({ x, z, width: width * c + depth * s, depth: width * s + depth * c, floors,
+    housePlots.push({ x, z, width: width * c + depth * s, depth: width * s + depth * c, floors, height: baseHeight ?? groundHeight(x * WORLD_SCALE, z * WORLD_SCALE, collision) / WORLD_SCALE,
       doorX: x + Math.sin(yaw) * (depth / 2 + 1), doorZ: z + Math.cos(yaw) * (depth / 2 + 1) });
     const home = new THREE.Group();
-    home.position.set(x, groundHeight(x * WORLD_SCALE, z * WORLD_SCALE, collision) / WORLD_SCALE, z);
+    home.position.set(x, baseHeight ?? groundHeight(x * WORLD_SCALE, z * WORLD_SCALE, collision) / WORLD_SCALE, z);
     home.rotation.y = yaw;
     group.add(home);
     const storey = 3.2, h = storey * floors, t = 0.22, doorWidth = 1.7;
@@ -155,6 +156,8 @@ export function createVillageWorld(): VillageWorld {
       const c = Math.cos(yaw), s = Math.sin(yaw);
       solid(x + px * c + pz * s, z - px * s + pz * c,
         Math.abs(w * c) + Math.abs(d * s), Math.abs(w * s) + Math.abs(d * c));
+      colliders[colliders.length - 1].minY = home.position.y * WORLD_SCALE;
+      colliders[colliders.length - 1].maxY = (home.position.y + h) * WORLD_SCALE;
     };
     box("#b9aa8d", [width + 0.5, 0.16, depth + 0.5], [0, 0, 0], home);
     box("#b88d62", [width - t, 0.04, depth - t], [0, 0.1, 0], home);
@@ -230,6 +233,26 @@ export function createVillageWorld(): VillageWorld {
   house(-15, -14, 8, 7, "#977249", "#ece1cb", 0, 2);
   house(2, -21, 8, 7, "#8d5f52", "#ded6bd", 0, 3);
   house(17, 21, 6, 6, "#727e65", "#e6cfaa", Math.PI, 2);
+
+  // A compact two-level residents' lane. The upper deck is a bridge, not solid terrain:
+  // the three lower homes and their doors remain accessible at the same map coordinates.
+  box("#b4a78d", [24, .24, 18], [5, 6.28, 37]);
+  surfaces.push({ minX: -7 * WORLD_SCALE, maxX: 17 * WORLD_SCALE,
+    minZ: 28 * WORLD_SCALE, maxZ: 46 * WORLD_SCALE, height: 6.4 * WORLD_SCALE, elevated: true });
+  for (const x of [-6, 16]) for (const z of [29, 45]) {
+    box("#9b927a", [.45, 6.2, .45], [x, 3.1, z]); solid(x, z, .45, .45);
+    colliders[colliders.length - 1].maxY = 6.4 * WORLD_SCALE;
+  }
+  stairs(-4, 37, 2.2, 16, 0, 6.4, "z");
+  lane([[-4, 45], [2, 43], [14, 43]], 6.4, 2);
+  lane([[0, 27], [0, 40], [14, 40]], 0, 2);
+  const residentHomes = NPC_ROSTER.map((npc, index) => {
+    const x = 2 + index % 3 * 6, z = 34, height = index < 3 ? 0 : 6.4;
+    house(x, z, 4.2, 4.4, ["#a7604a", "#587c7d", "#977249"][index % 3], "#ece1cb", 0, 1, height);
+    return { id: npc.id, name: npc.name, job: npc.job, x: x * WORLD_SCALE, z: z * WORLD_SCALE,
+      height: height * WORLD_SCALE, doorX: x * WORLD_SCALE, doorZ: (z + 3.2) * WORLD_SCALE };
+  });
+  group.userData.feudalworldResidentHomes = residentHomes;
 
   // Homes follow the contours, with varied footprints and doors facing local lanes.
   const hillsideHomes = [

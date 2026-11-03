@@ -4,7 +4,8 @@ import * as THREE from "three";
 import { resetToBindPose } from "./modelLoader";
 import { groundHeight, moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
 import { updateRunToggle } from "../feudalworld/playerInput";
-import { JUMP_DURATION, jumpHeight, updateLocomotion, type LocomotionRuntime } from "./locomotion";
+import { updateLocomotion, type LocomotionRuntime } from "./locomotion";
+import { verticalStep } from "../feudalworld/verticalMotion";
 
 /**
  * 角色操控：手柄左摇杆/WASD 在地面移动模型（面朝移动方向），
@@ -94,7 +95,7 @@ export function CharacterController({
   const wasMovingRef = useRef(false);
   const stopBlendRef = useRef(0);
   const runToggleRef = useRef({ running: false, pressed: false });
-  const jumpRef = useRef({ time: -1, ground: 0, pressed: false });
+  const jumpRef = useRef({ time: -1, ground: 0, pressed: false, velocity: 0 });
   const standAppliedKeyRef = useRef("");
   const lastMixerRef = useRef<THREE.AnimationMixer | undefined>(undefined);
   const spawnRef = useRef(new THREE.Vector3());
@@ -166,7 +167,7 @@ export function CharacterController({
     }
     yawRef.current = worldSpawn ? Math.PI : 0;
     object.rotation.y = yawRef.current;
-    jumpRef.current = { time: -1, ground: object.position.y, pressed: false };
+    jumpRef.current = { time: -1, ground: object.position.y, pressed: false, velocity: 0 };
   }, [resetKey, object, worldSpawn]);
 
   /** 把相机放到第三人称机位（角色身后 tpDist、离地 tpHeight） */
@@ -268,20 +269,14 @@ export function CharacterController({
 
     const jump = jumpRef.current;
     if (worldCollision) {
-      jump.ground = groundHeight(object.position.x, object.position.z, worldCollision, jump.ground);
-      if (jump.time < 0) object.position.y = jump.ground;
+      jump.ground = groundHeight(object.position.x, object.position.z, worldCollision, object.position.y);
     }
     const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[0]?.pressed);
-    if (movementEnabled && jumpPressed && !jump.pressed && jump.time < 0) {
-      jump.time = 0;
-      jump.ground = object.position.y;
-    }
+    const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementEnabled && jumpPressed && !jump.pressed);
+    object.position.y = vertical.y;
+    jump.velocity = vertical.velocity;
+    jump.time = vertical.airborne ? Math.max(0, jump.time) + dt : -1;
     jump.pressed = jumpPressed;
-    if (jump.time >= 0) {
-      jump.time += dt;
-      object.position.y = jump.ground + jumpHeight(jump.time);
-      if (jump.time >= JUMP_DURATION) { object.position.y = jump.ground; jump.time = -1; }
-    }
 
     // ---- 相机：第一人称钉头部自由转头；第三人称右摇杆环绕 + 跟随 ----
     const fp = fpRef.current;
