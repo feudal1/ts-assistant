@@ -6,6 +6,9 @@
 //   POST /api/game-buddy/idle-look → 往 game-buddy 8796 命令口发 {"cmd":"idle_look"}，立刻看一眼
 //   POST /api/game-buddy/ai-buddy  → body {on:boolean} → 8796 {"cmd":"ai_buddy","on":...}，AI陪玩开/关
 //                                     （关 = 不主动说话：游戏内巡视 + 闲时看一眼都停，热键照常）
+//   POST /api/game-buddy/activity  → body {level} → 8796 {"cmd":"activity","level":...}，活跃度挡位
+//                                     （high/medium/low = 把节奏夹进挡位区间；摄像头第一次看到/没看到人
+//                                      时 game-buddy 自动切到中挡，2026-11-03 全距 auto 挡已移除）
 // 正本在 game-buddy/app/main.py（_idle_cam_status / _push_server）；这里只做转发，不存状态。
 import net from "node:net";
 
@@ -100,6 +103,27 @@ export async function handleGameBuddy(req, res) {
     try {
       await pushGameBuddyCommand({ cmd: "ai_buddy", on });
       sendJson(res, 200, { ok: true, on, message: on ? "AI陪玩已开启" : "AI陪玩已关闭" });
+    } catch (error) {
+      sendJson(res, 503, {
+        ok: false,
+        message: `game-buddy 不在线（${error instanceof Error ? error.message : String(error)}）`,
+      });
+    }
+    return true;
+  }
+  if (url.pathname === "/api/game-buddy/activity" && req.method === "POST") {
+    let level;
+    try {
+      const body = await readJsonBody(req);
+      level = String(body?.level ?? "").trim().toLowerCase();
+      if (!["high", "medium", "low"].includes(level)) throw new Error("level 只能是 high/medium/low（全距 auto 挡已移除）");
+    } catch (error) {
+      sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : String(error) });
+      return true;
+    }
+    try {
+      await pushGameBuddyCommand({ cmd: "activity", level });
+      sendJson(res, 200, { ok: true, level, message: `活跃度挡位已调到 ${level}` });
     } catch (error) {
       sendJson(res, 503, {
         ok: false,

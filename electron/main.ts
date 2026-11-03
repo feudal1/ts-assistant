@@ -624,6 +624,7 @@ type TaskbarSlot = {
 let desktopBar: BrowserWindow | null = null;
 let pageMenu: BrowserWindow | null = null;
 let volumeWin: BrowserWindow | null = null;
+let activityWin: BrowserWindow | null = null;
 let touchpadWin: BrowserWindow | null = null;
 let touchpadCursorWin: BrowserWindow | null = null;
 let touchpadCursorTimer: ReturnType<typeof setInterval> | null = null;
@@ -1066,6 +1067,8 @@ function stopDesktopShell(): void {
   pageMenu = null;
   if (volumeWin && !volumeWin.isDestroyed()) volumeWin.destroy();
   volumeWin = null;
+  if (activityWin && !activityWin.isDestroyed()) activityWin.destroy();
+  activityWin = null;
   stopTouchpadCursor();
   if (touchpadWin && !touchpadWin.isDestroyed()) touchpadWin.destroy();
   touchpadWin = null;
@@ -2910,6 +2913,79 @@ function toggleVolumePopup(): boolean {
     return false;
   }
   showVolumePopup();
+  return true;
+}
+
+const ACTIVITY_POPUP_WIDTH = 300;
+const ACTIVITY_POPUP_HEIGHT = 320;
+
+function hideActivityPopup(): void {
+  if (activityWin && !activityWin.isDestroyed()) activityWin.hide();
+}
+
+/** 活跃度挡位弹窗（?activity=1）：贴任务栏右侧上方，和音量弹窗同款小窗套路。 */
+function showActivityPopup(): void {
+  const bounds = screen.getPrimaryDisplay().bounds;
+  const barHeight = desktopBar && !desktopBar.isDestroyed()
+    ? desktopBar.getBounds().height
+    : DESKTOP_BAR_HEIGHT;
+  const x = bounds.x + bounds.width - ACTIVITY_POPUP_WIDTH - 8;
+  const y = bounds.y + bounds.height - barHeight - ACTIVITY_POPUP_HEIGHT - 8;
+  if (!activityWin || activityWin.isDestroyed()) {
+    const iconPath = resolveWindowIconPath();
+    const win = new BrowserWindow({
+      ...(iconPath ? { icon: iconPath } : {}),
+      x,
+      y,
+      width: ACTIVITY_POPUP_WIDTH,
+      height: ACTIVITY_POPUP_HEIGHT,
+      frame: false,
+      thickFrame: false,
+      roundedCorners: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      focusable: true,
+      show: false,
+      autoHideMenuBar: true,
+      backgroundColor: "#1b1b1b",
+      webPreferences: {
+        preload: path.join(__dirname, "preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    });
+    activityWin = win;
+    win.setAlwaysOnTop(true, "pop-up-menu");
+    win.on("blur", () => {
+      setTimeout(() => {
+        if (win.isDestroyed() || !win.isVisible() || win.isFocused()) return;
+        win.hide();
+      }, 160);
+    });
+    win.on("close", (event) => {
+      if (!isQuitting) {
+        event.preventDefault();
+        win.hide();
+      }
+    });
+    loadRendererInto(win, { shell: "taskbar", activity: "1" });
+  }
+  activityWin.setBounds({ x, y, width: ACTIVITY_POPUP_WIDTH, height: ACTIVITY_POPUP_HEIGHT });
+  activityWin.show();
+  activityWin.focus();
+}
+
+function toggleActivityPopup(): boolean {
+  if (activityWin && !activityWin.isDestroyed() && activityWin.isVisible()) {
+    hideActivityPopup();
+    return false;
+  }
+  showActivityPopup();
   return true;
 }
 
@@ -13026,6 +13102,8 @@ ipcMain.on("desktop-shell:touchpad-input", (event, payload: unknown) => {
 ipcMain.handle("desktop-shell:open-task-manager", () => openTaskManager());
 
 ipcMain.handle("desktop-shell:toggle-volume-popup", () => toggleVolumePopup());
+
+ipcMain.handle("desktop-shell:toggle-activity-popup", () => toggleActivityPopup());
 
 ipcMain.handle("desktop-shell:open-search", () => openWindowsSearch());
 

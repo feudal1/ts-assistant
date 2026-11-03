@@ -273,6 +273,11 @@ export function getGameBuddyAiBuddyApiUrl(): string {
   return `${getChatProxyOrigin()}/api/game-buddy/ai-buddy`;
 }
 
+/** 任务栏「活跃度」弹窗调挡：POST {level}（chat-proxy → game-buddy 8796 {"cmd":"activity","level":...}） */
+export function getGameBuddyActivityApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/game-buddy/activity`;
+}
+
 export function getBomTunnelStatusApiUrl(): string {
   return `${getChatProxyOrigin()}/api/bom-tunnel-status`;
 }

@@ -174,16 +174,17 @@ function VolumePopup() {
   );
 }
 
-/** 活跃度挡位表：与 game-buddy app/cadence.py ACTIVITY_BANDS 对齐（挡内仍自适应）。 */
+/** 活跃度挡位表：与 game-buddy app/cadence.py ACTIVITY_BANDS 对齐（挡内仍自适应）。
+ *  全距「自动」挡已移除：摄像头第一次看到/第一次没看到人会自动切到「中」挡。 */
 const ACTIVITY_LEVELS = [
-  { key: "auto", label: "自动", desc: "全程自适应，1 分钟 ~ 12 小时" },
   { key: "high", label: "高", desc: "每 1~5 分钟看一眼" },
-  { key: "medium", label: "中", desc: "每 10~40 分钟看一眼" },
+  { key: "medium", label: "中", desc: "每 10~40 分钟看一眼（自动切换落点）" },
   { key: "low", label: "低", desc: "每 1~12 小时看一眼" },
 ] as const;
 
 /** 活跃度挡位弹窗（?activity=1，任务栏「活跃度」徽章唤出）：调 game-buddy 统一节奏的挡位。
- *  挡位只限制自适应范围（看到人加快、没看到放慢不出挡），auto = 不限制；选择持久保存。 */
+ *  挡位只限制自适应范围（看到人加快、没看到放慢不出挡），选择持久保存；
+ *  摄像头第一次看到/第一次没看到人时 game-buddy 会自动把挡位切到「中」。 */
 function ActivityPopup() {
   const [status, setStatus] = useState<BuddyStatus | null>(null);
   const [setting, setSetting] = useState<string | null>(null);
@@ -226,7 +227,7 @@ function ActivityPopup() {
 
   const online = !!status?.online;
   const hasGap = online && status.gap_sec != null;
-  const current = status?.level ?? "auto";
+  const current = status?.level ?? "medium";
   return (
     <div
       className="activity-popup"
@@ -262,7 +263,7 @@ function ActivityPopup() {
         </button>
       ))}
       <p className="activity-popup-note">
-        挡位只限制节奏范围：看到你仍会加快、没看到会放慢，不出挡；「自动」= 不限制，选择会记住。
+        摄像头第一次看到你、第一次没看到你都会自动切到「中」挡；挡内看到你仍会加快、没看到会放慢，不出挡。手动选择会记住，下次自动切换时被「中」挡取代。
       </p>
     </div>
   );
@@ -307,9 +308,9 @@ type BuddyStatus = {
   busy?: boolean; // 闲时看一眼：从拍照到AI说完这一轮
   patrol_enabled?: boolean; // 游戏里巡视（截屏 + 摄像头拍座位）开着
   idle_enabled?: boolean; // 闲时看一眼（转头摄像头）开着
-  gap_sec?: number; // 统一节奏：当前多少秒主动看一次（看到人 ÷2 最快 1 分钟、没看到 ×2 最慢 12 小时、第一次变化回 20 分钟）
+  gap_sec?: number; // 统一节奏：当前多少秒主动看一次（挡内看到人 ÷2、没看到 ×2，第一次变化回 20 分钟并自动切「中」挡）
   activity?: "off" | "low" | "medium" | "high"; // 按 gap 分档配色；off = 当前状态不会主动看
-  level?: "auto" | "high" | "medium" | "low"; // 当前挡位（「活跃度」弹窗高亮用；auto = 全距自适应）
+  level?: "high" | "medium" | "low"; // 当前挡位（「活跃度」弹窗高亮用）；摄像头第一次看到/没看到人自动切「中」挡
   next_at?: number | null; // 下次到点 epoch 秒；当前状态不会主动看时 null
   last_seen?: boolean | null; // 上一轮摄像头看没看到人；null = 还没看过
 };
@@ -334,9 +335,9 @@ function formatGapLong(sec: number): string {
 /**
  * 时钟左边的 game-buddy 三个徽章，共用一份 15s 轮询的状态（倒计时中间用本机时钟每秒走）：
  * - 「AI陪玩」开/关：关 = AI 不主动说话（游戏里巡视 + 闲时看一眼都停），热键照常
- * - 「活跃度」：当前多少分钟主动看一眼/说一句（游戏里巡视和闲时看一眼共用一条节奏：摄像头看到你 ÷2
- *   最快 1 分钟、没看到 ×2 最慢 12 小时、第一次变化回 20 分钟、你主动说话也算看到）。
- *   点一下弹窗调挡位（auto=全程自适应 / high / medium / low = 夹在挡位区间内自适应，持久保存）
+ * - 「活跃度」：当前多少分钟主动看一眼/说一句（游戏里巡视和闲时看一眼共用一条节奏：挡内摄像头看到你 ÷2、
+ *   没看到 ×2、第一次变化回 20 分钟、你主动说话也算看到；第一次看到/没看到自动切「中」挡）。
+ *   点一下弹窗调挡位（high / medium / low = 夹在挡位区间内自适应，持久保存）
  * - 「AI看摄像头」倒计时：下次到点（游戏中 = 截屏 + 摄像头；离线 = 转头摄像头）。点一下立刻看一眼
  */
 function GameBuddyBadges({ now }: { now: number }) {
@@ -397,7 +398,7 @@ function GameBuddyBadges({ now }: { now: number }) {
   const activity = hasGap ? (status.activity ?? "off") : "off";
   const gapLong = hasGap ? formatGapLong(status.gap_sec!) : "? 分钟";
   const seen = status.last_seen === true ? "上一轮看到你了" : status.last_seen === false ? "上一轮没看到你" : "还没看过";
-  const rule = "摄像头看到你间隔减半（最快 1 分钟）、没看到翻倍（最慢 12 小时）、刚变化时回到 20 分钟；你主动说话也算看到";
+  const rule = "挡内看到你间隔减半、没看到翻倍、刚变化时回到 20 分钟（你主动说话也算看到）；摄像头第一次看到/没看到你会自动切到「中」挡";
   const activityTitle = !status.online
     ? "陪玩字幕 game-buddy 没在跑"
     : !hasGap

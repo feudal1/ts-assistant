@@ -313,6 +313,82 @@ html.desktop-taskbar-root #root {
   cursor: default;
 }
 
+/* 任务栏「活跃度」挡位弹窗（独立小窗 ?activity=1，约 300x260） */
+.activity-popup {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 14px 12px;
+  box-sizing: border-box;
+  gap: 8px;
+  background: #fff;
+  color: #1d2129;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  user-select: none;
+  outline: none;
+}
+
+.activity-popup-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.activity-popup-sub {
+  font-size: 12px;
+  color: #4e5969;
+}
+
+.activity-popup-item {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d2129;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.activity-popup-item:hover:not(:disabled) {
+  background: #f2f3f5;
+}
+
+.activity-popup-item--active {
+  border-color: #1a56c4;
+  background: #f0f6ff;
+}
+
+.activity-popup-item--active:hover:not(:disabled) {
+  background: #e8f1ff;
+}
+
+.activity-popup-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.activity-popup-item-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.activity-popup-item-desc {
+  font-size: 12px;
+  color: #4e5969;
+}
+
+.activity-popup-note {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #86909c;
+}
+
 .desktop-taskbar-battery {
   display: inline-flex;
   align-items: center;
@@ -441,7 +517,9 @@ html.desktop-taskbar-root #root {
   color: #c2410c;
 }
 
+/* 「活跃度」徽章：和 AI陪玩/AI看摄像头 同款两行右对齐按钮，点一下弹挡位弹窗 */
 .desktop-taskbar-activity {
+  appearance: none;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -449,9 +527,20 @@ html.desktop-taskbar-root #root {
   margin-left: 4px;
   padding: 0 6px;
   height: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   line-height: 1.15;
   text-align: right;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.desktop-taskbar-activity:hover {
+  background: #f2f3f5;
 }
 
 .desktop-taskbar-activity--off .desktop-taskbar-idlecam-value {
