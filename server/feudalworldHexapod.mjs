@@ -20,7 +20,8 @@ export async function loadHexapod() {
     if (meshes.length) components.push({ name: c.name, parent: c.parentId, transform: c.transformSI, meshes });
   }
   if (!components.length) throw new Error('六足装配没有可显示网格');
-  return { name: snapshot.name, components };
+  const definition = JSON.parse(await fs.readFile(new URL('../../feudal3d/simulation/hexapod/robot.json', import.meta.url), 'utf8'));
+  return { name: snapshot.name, components, definition };
 }
 export async function handleHexapod(req, res) {
   if (req.method !== 'GET' || String(req.url).split('?')[0] !== '/api/endfield/hexapod') return false;

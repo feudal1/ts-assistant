@@ -9,3 +9,7 @@ test('hexapod AI knows its owner and simulated body', async () => {
   }, async () => ({}));
   assert.equal(result.action, 'follow');
 });
+test('hexapod does not accept an unvalidated jump action', async () => {
+  const result = await decideCompanion({ identity: 'hexapod', message: '跳一下' }, async () => ({content:'{"action":"jump","say":"我跳！"}',model:'test'}), async () => ({}));
+  assert.equal(result.action,'wait'); assert.match(result.say,/尚未验证跳跃/);
+});

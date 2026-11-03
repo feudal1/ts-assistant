@@ -4,8 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import ModelPicker from "../ModelPicker";
 import { buildHexapod } from "../feudalworld/hexapod";
-import { groundHeight, moveInWorld } from "../feudalworld/worldPhysics";
-import { JUMP_DURATION, jumpHeight } from "./locomotion";
+import { HexapodPhysics } from "../feudalworld/hexapodPhysics";
 
 type Decision = { action: "follow" | "wait" | "explore" | "jump"; say: string; model?: string };
 export type CompanionCommand = { id: number; message: string };
@@ -27,7 +26,7 @@ export function AiCompanion({ player, stage, command, onStatus }: {
     const root = new THREE.Group();
     root.name = "AI六足机器人";
     root.position.copy(player.position).add(new THREE.Vector3(14, 0, 8));
-    return { root, legs: [] as THREE.Group[], phase: 0 };
+    return { root, physics: undefined as HexapodPhysics | undefined };
   }, [player, stage]);
   useEffect(() => {
     let alive = true;
@@ -36,13 +35,23 @@ export function AiCompanion({ player, stage, command, onStatus }: {
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "模型加载失败");
       if (!alive) return;
-      const loaded = buildHexapod(data.components);
-      body.root.add(loaded.model); body.legs = loaded.legs;
+      const loaded = buildHexapod(data.components, data.definition);
+      body.root.add(loaded.model);
+      body.physics = new HexapodPhysics(body.root, loaded, stage?.userData.feudalworldCollision, () => {
+        const destination = action.current === "follow" ? player.position : target.current;
+        const dx = destination.x-body.root.position.x, dz = destination.z-body.root.position.z;
+        const distance = Math.hypot(dx,dz), stop = action.current === "follow" ? 18 : 3;
+        if (body.physics?.state?.fallen || !["follow","explore"].includes(action.current) || distance <= stop) return [0,0,0];
+        const front = new THREE.Vector3(0,0,1).applyQuaternion(body.root.quaternion);
+        const delta = Math.atan2(dx,dz)-Math.atan2(front.x,front.z);
+        const yawError = Math.atan2(Math.sin(delta),Math.cos(delta));
+        const speed = data.definition.gait.speedMps * Math.max(.15, Math.cos(yawError));
+        return [dx/distance*speed, -dz/distance*speed, Math.max(-.3,Math.min(.3,yawError*.8))];
+      }, text => context.current.onStatus(text));
     }).catch(error => { if (alive) context.current.onStatus(String(error.message)); });
-    return () => { alive = false; controller.abort(); };
+    return () => { alive = false; controller.abort(); body.physics?.dispose(); };
   }, [body]);
   const action = useRef<Decision["action"]>("follow");
-  const jump = useRef(-1);
   const target = useRef(new THREE.Vector3());
   const [say, setSay] = useState("主人，我是你的六足机器人。");
   const context = useRef({ player, stage, body, onStatus, captureView });
@@ -87,7 +96,7 @@ export function AiCompanion({ player, stage, command, onStatus }: {
         if (!alive) return;
         history.current = [...history.current, ...(message ? [`用户：${message}`] : [])].slice(-8);
         action.current = data.action;
-        if (data.action === "jump") jump.current = 0;
+        if (data.action === "jump") action.current = "wait";
         if (data.action === "explore") target.current.copy(current.player.position).add(new THREE.Vector3(Math.random() * 60 - 30, 0, Math.random() * 60 - 30));
         setSay(data.say);
         history.current = [...history.current, `小伴：${data.say}（${data.action}）`].slice(-8);
@@ -105,8 +114,7 @@ export function AiCompanion({ player, stage, command, onStatus }: {
     };
     const visibility = () => {
       clearTimeout(timer);
-      if (document.hidden) { controller.abort(); action.current = "wait"; }
-      else if (alive && !busy) void decide("回到河湾了，继续探索。");
+      if (!document.hidden && alive && !busy) void decide();
     };
     document.addEventListener("visibilitychange", visibility);
     request.current = (message) => void decide(message);
@@ -115,34 +123,8 @@ export function AiCompanion({ player, stage, command, onStatus }: {
   }, [body]);
   useEffect(() => { if (command.id) request.current(command.message); }, [command]);
   useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05);
     const root = body.root;
-    const destination = action.current === "follow" ? player.position : target.current;
-    const distance = Math.hypot(destination.x - root.position.x, destination.z - root.position.z);
-    let moved = 0;
-    if ((action.current === "follow" && distance > 18) || (action.current === "explore" && distance > 3)) {
-      const speed = action.current === "follow" && distance > 65 ? 64.6 : 38;
-      const step = Math.min(distance, speed * dt);
-      const dx = (destination.x - root.position.x) / distance * step;
-      const dz = (destination.z - root.position.z) / distance * step;
-      const collision = stage?.userData.feudalworldCollision;
-      const next = collision ? moveInWorld(root.position.x, root.position.z, dx, dz, 3.5, collision, root.position.y) : { x: root.position.x + dx, z: root.position.z + dz };
-      moved = Math.hypot(next.x - root.position.x, next.z - root.position.z);
-      root.position.x = next.x; root.position.z = next.z;
-      const yaw = Math.atan2(dx, dz);
-      root.rotation.y += Math.atan2(Math.sin(yaw - root.rotation.y), Math.cos(yaw - root.rotation.y)) * Math.min(1, dt * 10);
-    }
-    const collision = stage?.userData.feudalworldCollision;
-    const floor = collision ? groundHeight(root.position.x, root.position.z, collision, root.position.y) : 0;
-    root.position.y = floor;
-    if (jump.current >= 0) {
-      jump.current += dt; root.position.y = floor + jumpHeight(jump.current);
-      if (jump.current >= JUMP_DURATION) { jump.current = -1; root.position.y = floor; action.current = "wait"; }
-    }
-    body.phase += moved * 0.8;
-    body.legs.forEach((leg, index) => {
-      leg.position.z = moved > 0.001 ? Math.max(0, Math.sin(body.phase + (index % 2) * Math.PI)) * 35 : 0;
-    });
+    body.physics?.update(delta);
     root.userData.aiAction = action.current;
     (window as unknown as Record<string, unknown>).__feudalCompanion = root;
   });
@@ -168,7 +150,7 @@ export function CompanionPanel({ enabled, onToggle, status, onCommand, selected,
     <header className="endfield-inventory-head"><strong>{selected ? "六足机器人 · 对话" : "通讯录"}</strong><button type="button" onClick={onBack}>返回</button></header>
     {!selected ? <button type="button" className={`endfield-char-row${padIndex === 0 ? " endfield-char-row--active" : ""}`} onClick={onSelect}><strong>六足机器人</strong><span>　AI 旅伴 · {enabled ? "在场" : "未加入"} · 选择对话</span></button> : <>
     <button type="button" data-pad-contact className={padIndex === 0 ? "feudalworld-pad-focus" : ""} onClick={onToggle}>{enabled ? "移除 AI 六足" : "加入 AI 六足"}</button>
-    {enabled && <><button type="button" data-pad-contact className={padIndex === 1 ? "feudalworld-pad-focus" : ""} aria-pressed={sleeping} onClick={() => onSleepChange(!sleeping)}>{sleeping ? "唤醒 AI" : "AI 休眠"}</button>{!sleeping && <><p>小伴能看到当前游戏画面。AI 与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
+    {enabled && <><button type="button" data-pad-contact className={padIndex === 1 ? "feudalworld-pad-focus" : ""} aria-pressed={sleeping} onClick={() => onSleepChange(!sleeping)}>{sleeping ? "唤醒 AI" : "AI 休眠"}</button>{!sleeping && <><p>六足能看到当前游戏画面，支持跟随、等待和附近探索。当前为平地物理仿真，实机参数待校准；失稳会停止行走。</p><p>AI 与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
       <div className="feudalworld-contact-messages" role="log" aria-label="小伴聊天记录">{messages.length ? messages.map((line, i) => <p key={i}>{line}</p>) : <p>和小伴打个招呼吧。</p>}</div>
       <form onSubmit={(event) => { event.preventDefault(); if (message.trim()) { onCommand(message.trim()); setMessage(""); } }}>
         <input data-pad-contact aria-label="对小伴说话" className={padIndex === 2 ? "feudalworld-pad-focus" : ""} placeholder="跟着我 / 等一下 / 去附近逛逛" value={message} maxLength={1000} onChange={(event) => setMessage(event.target.value)} />
