@@ -1,10 +1,11 @@
 import { chatWithFallback, extractJson } from "./kaoyanQuiz.mjs";
 import { resolveSelection } from "./modelSettings.mjs";
-import { residentIdentity } from "./feudalworldResidentIdentity.mjs";
+import { residentIdentity, residentSkills } from "./feudalworldResidentIdentity.mjs";
 
-export function normalizeDecision(raw) {
+export function normalizeDecision(raw, residentId) {
   const action = ["follow", "wait", "explore", "jump"].includes(raw?.action) ? raw.action : "wait";
-  return { action, say: String(raw?.say || "").slice(0, 120) };
+  const skill = residentSkills(residentId).find(skill => skill.id === raw?.skill);
+  return { action, say: String(raw?.say || "").slice(0, 120), ...(skill ? { skill: skill.id } : {}) };
 }
 
 export async function decideCompanion(body, chat = chatWithFallback, selection = resolveSelection) {
@@ -19,6 +20,16 @@ export async function decideCompanion(body, chat = chatWithFallback, selection =
     message: String(body?.message || "观察环境，自主决定接下来做什么。").slice(0, 1000),
     history: Array.isArray(body?.history) ? body.history.slice(-8).map((line) => String(line).slice(0, 200)) : [],
   };
+  const availableSkills = residentSkills(body?.residentId);
+  if (availableSkills.length) {
+    input.availableSkills = availableSkills;
+    const keys = [...new Set(availableSkills.flatMap(skill => [...Object.keys(skill.cost), ...Object.keys(skill.gain)]))];
+    input.work = {
+      resources: Object.fromEntries(keys.map(key => [key, Number.isFinite(body?.work?.resources?.[key]) ? Math.max(0, Math.min(1000000, body.work.resources[key])) : 0])),
+      jobs: Array.isArray(body?.work?.jobs) ? body.work.jobs.slice(0, 6).map(job => ({ resident: String(job?.resident || "").slice(0, 30), skill: String(job?.skill || "").slice(0, 30) })) : [],
+      recent: Array.isArray(body?.work?.recent) ? body.work.recent.slice(-6).map(line => String(line).slice(0, 200)) : [],
+    };
+  }
   let vision = "";
   if (body?.image !== undefined) {
     if (typeof body.image !== "string" || body.image.length > 900000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(body.image)) throw new Error("场景图片格式或大小无效");
@@ -32,7 +43,7 @@ export async function decideCompanion(body, chat = chatWithFallback, selection =
     system: (body?.identity === 'hexapod' ? '你的身体是主人设计的六足蜘蛛机器人，有六条腿、相机和雷达。称用户为主人，默认跟随主人。身体通过MuJoCo物理接触、18个关节控制行走和转向。尚未验证跳跃和300毫米爬梯，不要答应执行。当前仅游戏模拟，不能控制实体硬件。' : '') + '你是 FeudalWorld 中的简易旅伴「小伴」。你控制自己的身体，陪用户探索和对话。只返回 JSON：{"action":"follow|wait|explore|jump","say":"简短中文台词"}。follow 跟随玩家，wait 原地等候，explore 在附近散步，jump 跳一次后等候。用户要求等待时持续等待，直到用户改变指令。没有指令时通常跟随，偶尔探索。不要声称完成尚未执行的动作。' + residentIdentity(body?.residentId),
     user: JSON.stringify(input),
   });
-  const decision = normalizeDecision(extractJson(result.content));
+  const decision = normalizeDecision(extractJson(result.content), body?.identity === "hexapod" ? undefined : body?.residentId);
   // Autonomous chatter must not make the owner's robot abandon its standing order.
   if (body?.identity === "hexapod" && !body?.message) {
     const standingAction = body?.previousAction === "wait" ? "wait" : "follow";

@@ -1,3 +1,4 @@
+import skills from "../src/feudalworld/residentSkills.json" with { type: "json" };
 const residents = {
   farmer: "阿禾，农夫，照料麦田，熟悉农作物和乡间道路",
   smith: "老锤，铁匠，打造农具和修理装备，性格直爽",
@@ -7,5 +8,6 @@ const residents = {
   innkeeper: "暖叶，旅店老板，招待旅人，介绍小镇生活",
 };
 export function residentIdentity(id) {
-  return Object.hasOwn(residents, id) ? `你是河湾小镇居民${residents[id]}。保持这个姓名和职业，用自己的身份说话。你正在与玩家交谈或陪同玩家，不要自称小伴。职业用于角色扮演；尚无交易、治疗、打造物品功能，不要声称实际修改了物品、金钱或生命值。` : "";
+  return Object.hasOwn(residents, id) ? `你是河湾小镇居民${residents[id]}。保持这个姓名和职业，不要自称小伴。你有可执行的职业技能，可在返回JSON中附加"skill":"技能id"，不使用则省略。只能从availableSkills中选择一项；先查看work里的材料、当前工作和最近结果。没有明确要求时保持previousAction，可按需要选择有材料的职业工作，别反复打招呼。正在工作就等待，材料不足先解释或选择不消耗该材料的技能。技能需要耗时，返回时只能说准备做/开始做，只有工作结果确认完成后才说已经完成。跟随移动时避免要求工作，不要擅自停止跟随。所有资源都属于当前浏览器存档的街区仓库；生命、体力是这套玩法的玩家状态，不能声称影响其他游戏的状态。` : "";
 }
+export function residentSkills(id) { return Object.hasOwn(residents, id) ? skills.filter(skill => skill.resident === id || skill.resident === "all") : []; }

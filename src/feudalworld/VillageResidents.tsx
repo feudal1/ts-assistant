@@ -5,10 +5,13 @@ import * as THREE from "three";
 import { createVillagePlayer, WORLD_SCALE } from "./villageWorld";
 import { groundHeight, moveInWorld, type WorldCollision } from "./worldPhysics";
 import { NPC_ROSTER, npcAwake } from "./npcRoster";
+import { automaticSkill, RESOURCE_NAMES, skillsFor, skillUnavailable, type Resource } from "./residentWork";
+import { useResidentWork, type ResidentWork } from "./useResidentWork";
 
 export function VillageResidents({ player, stage }: { player: THREE.Object3D; stage: THREE.Object3D }) {
   const [selected, setSelected] = useState("");
   const [rosterOpen, setRosterOpen] = useState(false);
+  const work = useResidentWork();
   const rosterAnchor = useRef<THREE.Group>(null);
   useFrame(({ camera }) => {
     if (rosterAnchor.current) camera.getWorldPosition(rosterAnchor.current.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(10));
@@ -16,14 +19,18 @@ export function VillageResidents({ player, stage }: { player: THREE.Object3D; st
   return <><group ref={rosterAnchor}><Html eps={-1} calculatePosition={(_object, _camera, size) => [size.width - 195, 85]} zIndexRange={[90, 90]} style={{ width: 180 }}>
     <div className="feudalworld-resident" onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
       <button type="button" aria-expanded={rosterOpen} onClick={() => setRosterOpen(value => !value)}>镇民 · 六职业街区</button>
+      <div>工作中：{work.state.jobs.length}人</div>
+      <button type="button" aria-pressed={work.state.automatic} onClick={work.toggleAutomatic}>日常工作：{work.state.automatic ? "开启" : "暂停"}</button>
       {rosterOpen && NPC_ROSTER.map(npc => <button key={npc.id} type="button" style={{ display: "block", width: "100%" }} onClick={() => { setSelected(npc.id); setRosterOpen(false); }}>与{npc.name}（{npc.job}）对话</button>)}
+      {rosterOpen && <details><summary>街区仓库 / 玩家状态</summary><div>{Object.entries(work.state.resources).map(([key, count]) => <span key={key} style={{ display: "inline-block", marginRight: 8 }}>{RESOURCE_NAMES[key as Resource]}：{count}</span>)}</div><div role="log" aria-label="工作记录">{work.state.log.slice(-6).map((line, i) => <p key={i}>{line.replace(/^\w+/, id => NPC_ROSTER.find(npc => npc.id === id)?.name || id)}</p>)}</div></details>}
     </div>
-  </Html></group>{NPC_ROSTER.map((npc, index) => <Resident key={npc.id} npc={npc} index={index} player={player} stage={stage} talking={selected === npc.id} onSelect={() => setSelected(npc.id)} onClose={() => setSelected("")} />)}</>;
+    </Html></group>{NPC_ROSTER.map((npc, index) => <Resident key={npc.id} npc={npc} index={index} player={player} stage={stage} work={work} talking={selected === npc.id} onSelect={() => setSelected(npc.id)} onClose={() => setSelected("")} />)}</>;
 }
 
-function Resident({ npc, index, player, stage, talking, onSelect, onClose }: {
+function Resident({ npc, index, player, stage, work, talking, onSelect, onClose }: {
   npc: typeof NPC_ROSTER[number]; index: number; player: THREE.Object3D; stage: THREE.Object3D;
   talking: boolean; onSelect: () => void; onClose: () => void;
+  work: ResidentWork;
 }) {
   const body = useMemo(() => {
     const character = createVillagePlayer();
@@ -49,8 +56,8 @@ function Resident({ npc, index, player, stage, talking, onSelect, onClose }: {
   const [status, setStatus] = useState("在镇上待命");
   const history = useRef<string[]>([]);
   const send = useRef<(message?: string) => void>(() => {});
-  const current = useRef({ following, talking });
-  current.current = { following, talking };
+  const current = useRef({ following, talking, work });
+  current.current = { following, talking, work };
   useEffect(() => {
     let alive = true, busy = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -65,12 +72,18 @@ function Resident({ npc, index, player, stage, talking, onSelect, onClose }: {
         const response = await fetch("/api/endfield/companion", {
           method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
           body: JSON.stringify({ residentId: npc.id, player: player.position, companion: body.root.position,
+            work: { resources: current.current.work.getState().resources, jobs: current.current.work.getState().jobs, recent: current.current.work.getState().log.slice(-6) },
             previousAction: current.current.following ? "follow" : "wait", message: text, history: history.current }),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.message || `HTTP ${response.status}`);
         if (!alive || !awake()) return;
         if (text && (result.action === "follow" || result.action === "wait")) setFollowing(result.action === "follow");
+        if (typeof result.skill === "string") {
+          const executed = current.current.work.start(npc.id, result.skill);
+          history.current = [...history.current, `技能执行结果：${executed.message}`].slice(-8);
+          setLines(lines => [...lines, `执行：${executed.message}`].slice(-30));
+        }
         const line = `${npc.name}：${String(result.say || "我在这里。").slice(0, 120)}`;
         history.current = [...history.current, ...(text ? [`你：${text}`] : []), line].slice(-8);
         setLines(lines => [...lines, line].slice(-30)); setStatus(result.say);
@@ -95,10 +108,17 @@ function Resident({ npc, index, player, stage, talking, onSelect, onClose }: {
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose());
   }, [body]);
   const anchor = useRef<THREE.Group>(null);
+  const nextRoutine = useRef(Date.now() + 3000 + index * 1000);
   const home = stage.userData.feudalworldResidentHomes?.find((home: { id: string }) => home.id === npc.id);
   useFrame(({ clock, camera }, delta) => {
     const root = body.root;
     let moving = false;
+    const now = Date.now();
+    if (!document.hidden && !following && !talking && work.state.automatic && now >= nextRoutine.current) {
+      nextRoutine.current = now + 3000;
+      const skill = automaticSkill(work.getState(), npc.id, now);
+      if (skill) work.start(npc.id, skill);
+    }
     if (following && !document.hidden) {
       const dx = player.position.x - root.position.x, dz = player.position.z - root.position.z;
       const distance = Math.hypot(dx, dz);
@@ -113,17 +133,25 @@ function Resident({ npc, index, player, stage, talking, onSelect, onClose }: {
     }
     body.legs.forEach((leg, i) => { leg.rotation.x = moving ? Math.sin(clock.elapsedTime * 8 + i * Math.PI) * .5 : 0; });
     body.arms.forEach((arm, i) => { arm.rotation.x = moving ? -Math.sin(clock.elapsedTime * 8 + i * Math.PI) * .35 : 0; });
+    const job = work.state.jobs.find(job => job.resident === npc.id);
+    if (job && !moving) body.arms.forEach((arm, i) => { arm.rotation.x = -.65 + Math.sin(clock.elapsedTime * (npc.id === "smith" ? 7 : 3) + i) * .4; });
     if (anchor.current) {
       if (talking) camera.getWorldPosition(anchor.current.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(10));
       else anchor.current.position.copy(root.position).add(new THREE.Vector3(0, 27, 0));
     }
   });
   return <>{home && <Html position={[home.x, home.height + 32, home.z + 30]} center distanceFactor={100} style={{ pointerEvents: "none", whiteSpace: "nowrap", background: "#fff9e9", color: "#283b38", padding: 4 }}>{npc.name}的家 · {npc.job} · {home.height ? "高层" : "底层"}</Html>}
-    <primitive object={body.root} dispose={null} /><group ref={anchor}><Html eps={talking ? -1 : .001} center={!talking} distanceFactor={talking ? undefined : 70} calculatePosition={talking ? () => [24, 130] : undefined} zIndexRange={talking ? [100, 100] : [10, 0]} style={{ width: talking ? 300 : 130 }}>
+    <primitive object={body.root} dispose={null} /><group ref={anchor}><Html eps={talking ? -1 : .001} center={!talking} distanceFactor={talking ? undefined : 70} calculatePosition={talking ? (_object, _camera, size) => [size.width >= 700 ? 330 : 12, 90] : undefined} zIndexRange={talking ? [100, 100] : [10, 0]} style={{ width: talking ? 300 : 130, maxHeight: talking ? "calc(100vh - 110px)" : undefined, overflowY: talking ? "auto" : undefined }}>
     <div className="feudalworld-resident" onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
       <button type="button" onClick={onSelect}>{npc.name} · {npc.job} · {following || talking ? "醒着" : "待命"}</button>
+      {work.state.jobs.filter(job => job.resident === npc.id).map(job => <div key={job.skill}>{skillsFor(npc.id).find(skill => skill.id === job.skill)?.name}中 · 剩余{Math.max(0, Math.ceil((job.ends - work.now) / 1000))}秒<progress aria-label={`${npc.name}工作进度`} value={Math.max(0, work.now - job.started)} max={job.ends - job.started} /></div>)}
       {talking && <section aria-label={`${npc.name}对话`}><p>{npc.duty}</p><p role="status">{status}</p>
         <button type="button" onClick={() => setFollowing(value => !value)}>{following ? "停止跟随" : "跟随我"}</button><button type="button" onClick={onClose}>结束对话</button>
+        <details><summary>职业技能与仓库</summary><div style={{ maxHeight: 180, overflowY: "auto" }}>
+          {skillsFor(npc.id).map(skill => <p key={skill.id}><button type="button" title={skill.description} disabled={Boolean(skillUnavailable(work.state, npc.id, skill.id, Date.now()))} onClick={() => { const result = work.start(npc.id, skill.id); setLines(lines => [...lines, `执行：${result.message}`].slice(-30)); }}>{skill.name}</button> {skill.description}（{skill.seconds}秒）</p>)}
+          <p>{Object.entries(work.state.resources).map(([key, count]) => `${RESOURCE_NAMES[key as Resource]} ${count}`).join(" · ")}</p>
+          <div role="log" aria-label={`${npc.name}工作结果`}>{work.state.log.filter(line => line.startsWith(npc.id + " ")).slice(-3).map((line, i) => <p key={i}>{line.replace(npc.id, npc.name)}</p>)}</div>
+        </div></details>
         <div role="log" style={{ maxHeight: 120, overflowY: "auto" }}>{lines.map((line, i) => <p key={i}>{line}</p>)}</div>
         <form onSubmit={e => { e.preventDefault(); if (message.trim()) { setLines(lines => [...lines, `你：${message.trim()}`]); send.current(message.trim()); setMessage(""); } }}>
           <input aria-label={`对${npc.name}说话`} value={message} maxLength={1000} onChange={e => setMessage(e.target.value)} /><button type="submit" disabled={!message.trim()}>发送</button>

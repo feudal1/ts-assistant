@@ -1,0 +1,16 @@
+[
+  { "id": "sow", "resident": "farmer", "name": "播种", "seconds": 6, "cost": { "seeds": 1 }, "gain": { "crops": 1 }, "description": "消耗1种子，种下一块庄稼" },
+  { "id": "harvest", "resident": "farmer", "name": "收获", "seconds": 8, "cost": { "crops": 1 }, "gain": { "grain": 3, "seeds": 2 }, "description": "收获1块庄稼，得到3粮食和2种子" },
+  { "id": "smelt", "resident": "smith", "name": "冶炼", "seconds": 8, "cost": { "ore": 2 }, "gain": { "ingots": 1 }, "description": "消耗2矿石，炼成1铁锭" },
+  { "id": "forge", "resident": "smith", "name": "锻造工具", "seconds": 10, "cost": { "ingots": 1 }, "gain": { "tools": 1 }, "description": "消耗1铁锭，打造1工具" },
+  { "id": "restock", "resident": "merchant", "name": "进货", "seconds": 6, "cost": { "coins": 5 }, "gain": { "seeds": 2, "ore": 2, "herbs": 1 }, "description": "花费5金币，购入2种子、2矿石、1草药" },
+  { "id": "sell", "resident": "merchant", "name": "售卖粮食", "seconds": 6, "cost": { "grain": 2 }, "gain": { "coins": 8 }, "description": "售出2粮食，收入8金币" },
+  { "id": "gather", "resident": "healer", "name": "整理药圃", "seconds": 8, "cost": {}, "gain": { "herbs": 2 }, "description": "照料门前药圃，采得2草药" },
+  { "id": "brew", "resident": "healer", "name": "配制药剂", "seconds": 10, "cost": { "herbs": 2 }, "gain": { "potions": 1 }, "description": "消耗2草药，配制1药剂" },
+  { "id": "heal", "resident": "healer", "name": "治疗", "seconds": 5, "cost": { "potions": 1 }, "gain": { "health": 30 }, "description": "消耗1药剂，为玩家恢复30生命，上限100" },
+  { "id": "patrol", "resident": "guard", "name": "街口警戒", "seconds": 8, "cost": {}, "gain": { "security": 5 }, "description": "观察周边并警戒，提高5点街区治安，上限100" },
+  { "id": "train", "resident": "guard", "name": "操练", "seconds": 10, "cost": { "energy": 5 }, "gain": { "training": 1 }, "description": "带玩家原地操练，消耗5体力，获得1训练经验" },
+  { "id": "cook", "resident": "innkeeper", "name": "烹饪", "seconds": 8, "cost": { "grain": 2 }, "gain": { "meals": 1 }, "description": "消耗2粮食，做出1份热饭" },
+  { "id": "serve", "resident": "innkeeper", "name": "供餐", "seconds": 5, "cost": { "meals": 1 }, "gain": { "energy": 35 }, "description": "消耗1热饭，为玩家恢复35体力，上限100" },
+  { "id": "rest", "resident": "all", "name": "休息", "seconds": 10, "cost": {}, "gain": { "energy": 10 }, "description": "陪玩家稍作休息，恢复10体力，上限100" }
+]
