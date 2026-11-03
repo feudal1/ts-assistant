@@ -239,7 +239,10 @@ async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, im
  *    端点 + glm-5.3-flash，2026-10 实测能看图；同端点 glm-4.6v/4.5v 收不到图会幻觉，
  *    OpenAI 端点 /api/paas/v4 套餐不含额度报 1113，套餐有 5 小时限额 1308）；
  * 2) provider 配置里的 op（OpenRouter）免费视觉模型链兜底。rab 网关无视觉渠道
- *    （grok-4.x 405、glm/gpt-oss 收图后回「抱歉看不到图」），不进这条链。 */
+ *    （grok-4.x 405、glm/gpt-oss 收图后回「抱歉看不到图」），不进这条链；
+ * 3) 前两者都缺时共用出题主链（loadRabbit，当前 = .env.local 的 GLM 套餐
+ *    Anthropic 直连，glm-5.3 同端点实测能看图；模型跟出题同款：KAOYAN_MODEL
+ *    钉一个，没钉就整条主链降级列表）。 */
 function loadVisionCandidates() {
   const cands = [];
   if (process.env.KAOYAN_VISION_CHAT_URL && process.env.KAOYAN_VISION_API_KEY) {
@@ -265,20 +268,32 @@ function loadVisionCandidates() {
   } catch {
     // op 配置读不到就只剩 env 候选
   }
+  // 视觉 env 与 OpenRouter 都没有：共用出题主链配置，手写批改不至于直接不可用
+  try {
+    const { baseUrl, chatUrl, apiKey } = loadRabbit();
+    cands.push({
+      baseUrl,
+      chatUrl,
+      apiKey,
+      models: process.env.KAOYAN_MODEL ? [process.env.KAOYAN_MODEL] : MODELS,
+    });
+  } catch {
+    // 出题主链也读不到 → visionWithFallback 报配置缺失
+  }
   return cands;
 }
 
 async function visionWithFallback({ system, user, images }) {
   const cands = loadVisionCandidates();
   if (!cands.length) {
-    throw new Error("没有可用的视觉模型配置（KAOYAN_VISION_* env 与 OpenRouter 均缺失）");
+    throw new Error("没有可用的视觉模型配置（KAOYAN_VISION_* env、OpenRouter 与出题主链均缺失）");
   }
   let lastErr = null;
   for (const cand of cands) {
     for (const model of cand.models) {
       try {
         return {
-          content: await chatOnce({ baseUrl: "", chatUrl: cand.chatUrl, apiKey: cand.apiKey, model, system, user, images }),
+          content: await chatOnce({ baseUrl: cand.baseUrl || "", chatUrl: cand.chatUrl, apiKey: cand.apiKey, model, system, user, images }),
           model,
         };
       } catch (e) {
