@@ -30,7 +30,8 @@ export function createVillageWorld(): VillageWorld {
   const coneGeometry = new THREE.ConeGeometry(1, 1, 7);
   const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 10);
   const colliders: WorldCollider[] = [];
-  const housePlots: { x: number; z: number; width: number; depth: number }[] = [];
+  const housePlots: { x: number; z: number; width: number; depth: number; floors: number; doorX: number; doorZ: number }[] = [];
+  const laneSegments: { x: number; z: number; nx: number; nz: number; width: number }[] = [];
   const stairPlots: { x: number; z: number; width: number; depth: number }[] = [];
   const surfaces: NonNullable<WorldCollision["surfaces"]> = [];
   const collision: WorldCollision = { colliders, surfaces, bounds: {
@@ -119,6 +120,7 @@ export function createVillageWorld(): VillageWorld {
   function lane(points: number[][], height: number, width = 1.8) {
     for (let i = 1; i < points.length; i++) {
       const [x, z] = points[i - 1], [nx, nz] = points[i];
+      laneSegments.push({ x, z, nx, nz, width });
       const paving = box("#d4c5a2", [width, 0.035, Math.hypot(nx - x, nz - z) + width / 2],
         [(x + nx) / 2, height + 0.018, (z + nz) / 2]);
       paving.rotation.y = Math.atan2(nx - x, nz - z);
@@ -136,13 +138,15 @@ export function createVillageWorld(): VillageWorld {
       [-40 + Math.sin(i * 1.7) * 1.5, 0.3, 2 + i * 2.5]);
   }
 
-  function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0) {
-    housePlots.push({ x, z, width, depth });
+  function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0, floors = 1) {
+    const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+    housePlots.push({ x, z, width: width * c + depth * s, depth: width * s + depth * c, floors,
+      doorX: x + Math.sin(yaw) * (depth / 2 + 1), doorZ: z + Math.cos(yaw) * (depth / 2 + 1) });
     const home = new THREE.Group();
     home.position.set(x, groundHeight(x * WORLD_SCALE, z * WORLD_SCALE, collision) / WORLD_SCALE, z);
     home.rotation.y = yaw;
     group.add(home);
-    const h = 3.4, t = 0.22, doorWidth = 1.7;
+    const storey = 3.2, h = storey * floors, t = 0.22, doorWidth = 1.7;
     const addWall = (w: number, d: number, px: number, pz: number, wallH = h, py = h / 2) => {
       box(walls, [w, wallH, d], [px, py, pz], home);
       if (py - wallH / 2 > 1.7) return;
@@ -184,6 +188,30 @@ export function createVillageWorld(): VillageWorld {
       box("#69844b", [1.6, 0.25, 0.4], [sign * width * 0.31, 1.2, depth / 2 + 0.3], home);
       for (let j = 0; j < 4; j++) mesh(sphereGeometry, j % 2 ? "#db977c" : "#dfc471", [0.16, 0.16, 0.16], [sign * width * 0.31 - 0.5 + j * 0.33, 1.4, depth / 2 + 0.3], home);
     }
+    // Each upper storey has its own floor slab, timber belt, and framed windows.
+    for (let floor = 1; floor < floors; floor++) {
+      const y = floor * storey;
+      box("#b88d62", [width - t, 0.16, depth - t], [0, y, 0], home);
+      for (const sign of [-1, 1]) {
+        box("#604e3d", [width + 0.14, 0.17, 0.15], [0, y, sign * (depth / 2 + 0.07)], home);
+        box("#604e3d", [0.15, 0.17, depth + 0.14], [sign * (width / 2 + 0.07), y, 0], home);
+        box("#604e3d", [0.14, h, 0.14], [sign * width / 2, h / 2, -depth / 2], home);
+        for (const side of [-1, 1]) {
+          const wx = side * width * 0.27;
+          box("#346c74", [0.95, 1.3, 0.12], [wx, y + 1.6, sign * (depth / 2 + 0.09)], home);
+          box("#ebdfc4", [1.12, 0.1, 0.2], [wx, y + 0.9, sign * (depth / 2 + 0.14)], home);
+          box("#ebdfc4", [1.12, 0.08, 0.18], [wx, y + 2.28, sign * (depth / 2 + 0.14)], home);
+          box("#ebdfc4", [0.08, 1.4, 0.18], [wx, y + 1.6, sign * (depth / 2 + 0.15)], home);
+        }
+        box("#346c74", [0.12, 1.3, 1.05], [sign * (width / 2 + 0.08), y + 1.6, 0], home);
+        box("#ebdfc4", [0.18, 0.1, 1.2], [sign * (width / 2 + 0.12), y + 0.9, 0], home);
+      }
+      if (floor === 1 && width >= 5) {
+        box("#92764f", [2.3, 0.16, 0.8], [0, y + 0.03, depth / 2 + 0.4], home);
+        box("#80674b", [2.3, 0.1, 0.1], [0, y + 0.9, depth / 2 + 0.76], home);
+        for (let j = -2; j <= 2; j++) box("#80674b", [0.08, 0.9, 0.08], [j * 0.53, y + 0.45, depth / 2 + 0.76], home);
+      }
+    }
     box("#604e3d", [width + 0.2, 0.16, 0.18], [0, h - 0.1, depth / 2 + 0.05], home);
     box("#d9c7ad", [0.6, 1.8, 0.7], [-width / 3, h + 1.3, -depth / 4], home);
     // Interior: bed, blanket, table and rug. Furniture stays out of the doorway.
@@ -195,24 +223,55 @@ export function createVillageWorld(): VillageWorld {
     for (const leg of [-0.5, 0.5]) box("#806044", [0.12, 0.9, 0.7], [width / 2 - 1.2 + leg, 0.5, -0.9], home);
     box("#c4a77c", [2, 0.03, 1.8], [0.1, 0.15, 0.6], home);
   }
-  house(-13, 4, 7, 8, "#a7604a", "#efdfbe");
-  house(13, 3, 7, 7, "#587c7d", "#e4d4b3");
-  house(-15, -14, 8, 7, "#977249", "#ece1cb");
-  house(2, -21, 8, 7, "#8d5f52", "#ded6bd");
-  house(17, 21, 6, 6, "#727e65", "#e6cfaa", Math.PI);
+  house(-13, 4, 7, 8, "#a7604a", "#efdfbe", 0, 3);
+  house(13, 3, 7, 7, "#587c7d", "#e4d4b3", 0, 2);
+  house(-15, -14, 8, 7, "#977249", "#ece1cb", 0, 2);
+  house(2, -21, 8, 7, "#8d5f52", "#ded6bd", 0, 3);
+  house(17, 21, 6, 6, "#727e65", "#e6cfaa", Math.PI, 2);
 
   // Homes follow the contours, with varied footprints and doors facing local lanes.
   const hillsideHomes = [
     [-12, -33, 5, 4, 0], [2, -34, 5.8, 4.5, Math.PI / 2],
     [-2, -42, 5, 4, 0], [14, -44, 4.5, 5, 0],
     [-7, -53, 4.5, 4, 0], [4, -52, 5, 4, Math.PI / 2],
-    [-24, -19, 4.5, 5, Math.PI / 2], [-34, -22, 4, 4, Math.PI / 2],
+    [-24, -19, 4.5, 5, 0], [-34, -22, 4, 4, Math.PI / 2],
     [36, 16, 5, 5, Math.PI], [46, 21, 5.5, 4.5, Math.PI / 2], [55, 14, 4, 4.5, Math.PI],
     [-25, 34, 5, 4.5, Math.PI / 2], [-20, 44, 5, 4, 0], [-4, 54, 5, 4, -Math.PI / 2],
   ];
   hillsideHomes.forEach(([x, z, width, depth, yaw], i) => {
-    house(x, z, width, depth, ["#a7604a", "#587c7d", "#977249", "#727e65"][i % 4], i % 2 ? "#e4d4b3" : "#ece1cb", yaw);
+    house(x, z, width, depth, ["#a7604a", "#587c7d", "#977249", "#727e65"][i % 4], i % 2 ? "#e4d4b3" : "#ece1cb", yaw, i % 4 === 0 ? 3 : 2);
   });
+
+  // Infill small plots near existing homes, keeping stairs, lanes, and door approaches free.
+  const doorwayClearance = (plot: { x: number; z: number; width: number; depth: number }, gap: number,
+    x: number, z: number, width: number, depth: number) => Math.abs(x - plot.x) < (width + plot.width) / 2 + gap
+      && Math.abs(z - plot.z) < (depth + plot.depth) / 2 + gap;
+  for (let i = 0; i < 850 && housePlots.length < 43; i++) {
+    const x = -34 + ((i * 37) % 93), z = -55 + ((i * 53) % 112);
+    const width = 3.8 + i % 3 * 0.45, depth = 4 + i % 4 * 0.3;
+    if (x > 21 && x < 33 || Math.hypot(x, z - 1) < 10 || Math.hypot(x, z - 27) < 6) continue;
+    if (x > 32 && (z < 5 || z > 26)) continue;
+    if (x > -30 && x < -20 && z > 7 && z < 19) continue;
+    if (housePlots.every((plot) => Math.hypot(x - plot.x, z - plot.z) > 13)) continue;
+    if (housePlots.some((plot) => doorwayClearance(plot, 1.6, x, z, width, depth))) continue;
+    if (stairPlots.some((plot) => doorwayClearance(plot, 1.2, x, z, width, depth))) continue;
+    if (laneSegments.some((lane) => {
+      const steps = Math.ceil(Math.hypot(lane.nx - lane.x, lane.nz - lane.z) / 0.5);
+      for (let j = 0; j <= steps; j++) {
+        const px = lane.x + (lane.nx - lane.x) * j / steps, pz = lane.z + (lane.nz - lane.z) * j / steps;
+        if (Math.abs(x - px) < width / 2 + lane.width / 2 + 0.5 && Math.abs(z - pz) < depth / 2 + lane.width / 2 + 0.5) return true;
+      }
+      return false;
+    })) continue;
+    const base = groundHeight(x * WORLD_SCALE, z * WORLD_SCALE, collision);
+    if ([-1, 0, 1].some((sx) => [-1, 0, 1].some((sz) =>
+      groundHeight((x + sx * (width / 2 + 0.3)) * WORLD_SCALE, (z + sz * (depth / 2 + 0.3)) * WORLD_SCALE, collision) !== base))) continue;
+    const yaw = z > 25 ? Math.PI : 0;
+    if (groundHeight(x * WORLD_SCALE, (z + Math.cos(yaw) * (depth / 2 + 1)) * WORLD_SCALE, collision) !== base) continue;
+    house(x, z, width, depth, ["#a7604a", "#587c7d", "#977249", "#727e65"][i % 4],
+      i % 2 ? "#e4d4b3" : "#ece1cb", yaw, i % 5 === 0 ? 1 : i % 3 === 0 ? 3 : 2);
+  }
+  group.userData.feudalworldBuildings = housePlots;
 
   // Central fountain: stone coping, water, pedestal, and a small crown.
   mesh(cylinderGeometry, "#b6b29e", [2.9, 0.55, 2.9], [0, 0.27, 1]);

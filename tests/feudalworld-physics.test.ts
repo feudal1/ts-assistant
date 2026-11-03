@@ -84,3 +84,22 @@ test("staggered hillside homes have traversable doors in different directions", 
     assert.equal(groundHeight(door.x, door.z, collision), height * S);
   }
 });
+
+test("dense multi-storey housing keeps every entrance clear and buildings apart", () => {
+  const { group, collision } = createVillageWorld();
+  const homes = group.userData.feudalworldBuildings;
+  assert.ok(homes.length >= 40);
+  assert.ok(homes.filter((home: { floors: number }) => home.floors === 2).length >= 20);
+  assert.ok(homes.filter((home: { floors: number }) => home.floors === 3).length >= 10);
+  for (const home of homes) {
+    const entry = moveInWorld(home.doorX * S, home.doorZ * S,
+      (home.x - home.doorX) * S, (home.z - home.doorZ) * S, 0.28 * S, collision);
+    assert.ok(Math.abs(entry.x - home.x * S) < 0.001 && Math.abs(entry.z - home.z * S) < 0.001,
+      `entrance blocked at ${home.x},${home.z}`);
+    for (const other of homes) {
+      if (home === other) continue;
+      assert.ok(Math.abs(home.x - other.x) >= (home.width + other.width) / 2
+        || Math.abs(home.z - other.z) >= (home.depth + other.depth) / 2, "house footprints overlap");
+    }
+  }
+});
