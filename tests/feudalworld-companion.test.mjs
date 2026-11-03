@@ -18,3 +18,17 @@ test("companion only accepts supported body actions and bounds dialogue", () => 
   assert.equal(normalizeDecision({ action: "execute code", say: "x".repeat(300) }).action, "wait");
   assert.equal(normalizeDecision({ say: "x".repeat(300) }).say.length, 120);
 });
+
+test("scene image is observed before the selected model decides the action", async () => {
+  const calls = [];
+  const result = await decideCompanion({ image: "data:image/jpeg;base64,/9j/", message: "看看附近" }, async (request) => {
+    calls.push(request);
+    return calls.length === 1 ? { content: "道路旁有一栋红顶房屋", model: "vision" } :
+      { content: '{"action":"wait","say":"路边有红顶房屋。"}', model: "selected" };
+  }, async () => ({ provider: "default", model: "selected" }));
+  assert.deepEqual(calls[0].images, ["data:image/jpeg;base64,/9j/"]);
+  assert.equal(JSON.parse(calls[1].user).observation, "道路旁有一栋红顶房屋");
+  assert.equal(calls[1].modelSel.model, "selected");
+  assert.equal(result.vision, true);
+  await assert.rejects(decideCompanion({ image: "https://example.com/image" }), /图片格式/);
+});

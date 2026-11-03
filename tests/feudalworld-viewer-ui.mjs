@@ -8,9 +8,12 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   let decisions = 0;
+  let sceneImage = "";
   await page.route("**/api/endfield/companion", (route) => {
     decisions++;
     const request = route.request().postDataJSON();
+    assert.match(request.image, /^data:image\/jpeg;base64,/);
+    sceneImage = request.image;
     return route.fulfill({ json: { action: request.message ? "jump" : "follow", say: request.message ? "好，跳一下！" : "我跟着你。", model: "test-model" } });
   });
   await page.addInitScript(() => {
@@ -58,9 +61,19 @@ try {
   };
   await checkMovement();
   assert.ok(decisions > 0);
+  assert.equal(await page.getByLabel("对小伴说话").count(), 0);
+  await page.keyboard.press("KeyI");
+  await page.getByRole("menuitem", { name: /通讯录/ }).click();
+  assert.equal(await page.getByLabel("对小伴说话").count(), 0);
+  await page.getByRole("button", { name: /小伴.*选择对话/ }).click();
   await page.getByLabel("对小伴说话").fill("跳一下");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await page.waitForFunction(() => window.__feudalCompanion?.position.y > 1);
+  await page.getByRole("log").getByText("你：跳一下", { exact: true }).waitFor();
+  await page.keyboard.press("Escape"); await page.waitForTimeout(100);
+  await page.keyboard.press("Escape"); await page.waitForTimeout(100);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => window.__endfieldMode === "normal");
   const button = async (index, pressed) => page.evaluate(([i, p]) => { window.__testButtons[i] = { pressed: p, value: Number(p) }; }, [index, pressed]);
   await button(0, true);
   await page.waitForFunction(() => window.__endfieldMesh.position.y > 2);
@@ -91,6 +104,14 @@ try {
     console.log("PMX: walk/run/jump/landing OK");
   }
   assert.deepEqual(errors, []);
+  if (process.env.FEUDALWORLD_LIVE_VISION === "1") {
+    const response = await fetch(`${origin}/api/endfield/companion`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image: sceneImage, message: "看看画面里有什么，先站着别动。" }), signal: AbortSignal.timeout(55000) });
+    const result = await response.json();
+    assert.equal(response.status, 200, result.message);
+    assert.equal(result.vision, true);
+    console.log("Live scene vision:", result.model, result.say);
+  }
   console.log("Viewer: lightweight character menu + walk/run/jump + held-key landing OK");
 } finally { await browser.close(); }
 

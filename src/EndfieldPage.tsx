@@ -219,12 +219,13 @@ function recentProjectThumb(path: string, thumbDataUrl?: string): string {
 }
 
 /** 三杠键 圆形菜单：先选入口，再进入物品栏 / 人物 / 场景。 */
-type SpaceMode = "normal" | "wheel" | "inventory" | "character" | "scene" | "object";
+type SpaceMode = "normal" | "wheel" | "inventory" | "character" | "scene" | "object" | "contacts";
 
 const WHEEL_CHOICES = [
   { label: "物品栏", hint: "拿出零件和武器" },
   { label: "人物", hint: "换模型、选动作" },
   { label: "场景", hint: "换舞台地形" },
+  { label: "通讯录", hint: "选择旅伴并对话" },
 ] as const;
 
 function canEditInFeudal3d(item: ItemOrigin): boolean {
@@ -696,6 +697,12 @@ function ObjectWindow({
 export default function EndfieldPage() {
   const [companionEnabled, setCompanionEnabled] = useState(true);
   const [companionStatus, setCompanionStatus] = useState("");
+  const [contactSelected, setContactSelected] = useState(false);
+  const [companionMessages, setCompanionMessages] = useState<string[]>([]);
+  const updateCompanionStatus = useCallback((text: string) => {
+    setCompanionStatus(text);
+    if (text.includes(" · ")) setCompanionMessages((messages) => [...messages, `小伴：${text.split(" · ").slice(1).join(" · ")}`].slice(-50));
+  }, []);
   const [companionCommand, setCompanionCommand] = useState<CompanionCommand>({ id: 0, message: "" });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const motionInputRef = useRef<HTMLInputElement | null>(null);
@@ -1218,6 +1225,7 @@ export default function EndfieldPage() {
     view: false,
     viewIndex: 0,
     fp: false,
+    contactSelected: false,
   });
   invStateRef.current = {
     mode: itemMode,
@@ -1235,6 +1243,7 @@ export default function EndfieldPage() {
     view: viewPanel,
     viewIndex,
     fp: firstPerson,
+    contactSelected,
   };
   const modelChoicesRef = useRef(modelChoices);
   modelChoicesRef.current = modelChoices;
@@ -1540,14 +1549,26 @@ export default function EndfieldPage() {
             setCharCol(0);
             setCharIndex(modelAt >= 0 ? modelAt : 0);
             setItemMode("character");
-          } else {
+          } else if (st.wheel === 2) {
             const list = scenesRef.current;
             const at = list.findIndex((row) => row.name === sceneNameRef.current);
             setSceneIndex(at >= 0 ? at : 0);
             setItemMode("scene");
+          } else {
+            setContactSelected(false);
+            setItemMode("contacts");
           }
         }
         if (edge("b") || escNow) setItemMode("normal");
+        return;
+      }
+
+      if (st.mode === "contacts") {
+        if (edge("a") || enterNow) setContactSelected(true);
+        if (edge("b") || escNow) {
+          if (st.contactSelected) setContactSelected(false);
+          else setItemMode("wheel");
+        }
         return;
       }
 
@@ -1854,7 +1875,7 @@ export default function EndfieldPage() {
             helper={sharedHelper as MmdHelperLike | null}
             companionEnabled={companionEnabled}
             companionCommand={companionCommand}
-            onCompanionStatus={setCompanionStatus}
+            onCompanionStatus={updateCompanionStatus}
             playing={playing}
             onPadChange={setPadConnected}
             placedItems={placedItems}
@@ -1929,6 +1950,7 @@ export default function EndfieldPage() {
                     }}
                     onMouseEnter={() => setWheelIndex(i)}
                     onClick={() => {
+                      if (i === 3) { setContactSelected(false); setItemMode("contacts"); return; }
                       if (i === 0) {
                         setMenuPage(0);
                         setMenuIndex(0);
@@ -2002,7 +2024,7 @@ export default function EndfieldPage() {
             </div>
           </div>
         ) : null}
-        {itemMode === "normal" ? <CompanionPanel enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} onCommand={(message) => setCompanionCommand((current) => ({ id: current.id + 1, message }))} /> : null}
+        {itemMode === "contacts" ? <CompanionPanel messages={companionMessages} selected={contactSelected} onSelect={() => setContactSelected(true)} onBack={() => contactSelected ? setContactSelected(false) : setItemMode("wheel")} enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} onCommand={(message) => { setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50)); setCompanionCommand((current) => ({ id: current.id + 1, message })); }} /> : null}
         {itemMode === "character" ? (
           <div className="endfield-inventory">
             <div className="endfield-inventory-panel endfield-char-panel">
