@@ -1,0 +1,136 @@
+{
+  "date": "2026-10-27",
+  "questions": [
+    {
+      "id": "kq_mvpyev3y_7wvj",
+      "date": "2026-10-27",
+      "generatedAt": "2026-10-27T00:35:17.374Z",
+      "subject": "mechanical",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "某螺栓材料的屈服极限为 \\( \\sigma_s = 360 \\) MPa，安全系数取 \\( S = 1.8 \\)，若该螺栓承受轴向静载荷，其许用拉应力 \\( [\\sigma] \\) 为多少？若危险截面直径为 \\( d_1 = 17.294 \\) mm（M20 螺栓），该螺栓能承受的最大轴向拉力约为多少？",
+      "choices": [
+        {
+          "key": "A",
+          "text": "200 MPa，约 47 kN"
+        },
+        {
+          "key": "B",
+          "text": "200 MPa，约 94 kN"
+        },
+        {
+          "key": "C",
+          "text": "648 MPa，约 152 kN"
+        },
+        {
+          "key": "D",
+          "text": "180 MPa，约 42 kN"
+        }
+      ],
+      "answer": "A",
+      "analysis": "许用应力 \\( [\\sigma] = \\sigma_s / S = 360/1.8 = 200 \\) MPa；最大轴向拉力 \\( F = [\\sigma] \\cdot \\pi d_1^2/4 = 200 \\times \\pi \\times 17.294^2/4 \\approx 47 \\times 10^3 \\) N ≈ 47 kN，故选 A。",
+      "copyText": "某螺栓材料的屈服极限为 \\( \\sigma_s = 360 \\) MPa，安全系数取 \\( S = 1.8 \\)，若该螺栓承受轴向静载荷，其许用拉应力 \\( [\\sigma] \\) 为多少？若危险截面直径为 \\( d_1 = 17.294 \\) mm（M20 螺栓），该螺栓能承受的最大轴向拉力约为多少？\nA. 200 MPa，约 47 kN\nB. 200 MPa，约 94 kN\nC. 648 MPa，约 152 kN\nD. 180 MPa，约 42 kN"
+    },
+    {
+      "id": "kq_mvpyh0dg_lt5b",
+      "date": "2026-10-27",
+      "generatedAt": "2026-10-27T00:36:57.508Z",
+      "subject": "math",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设函数 \\(f(x,y)\\) 在点 \\((0,0)\\) 的某邻域内有定义，且 \\(f(x,y)=xy+o(\\rho^2)\\)，其中 \\(\\rho=\\sqrt{x^2+y^2}\\)。记 \\(I=\\displaystyle\\iint_{x^2+y^2\\le 1} f(x,y)\\,\\mathrm{d}x\\,\\mathrm{d}y\\)，则下列结论正确的是",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(f\\) 在 \\((0,0)\\) 处可微，且 \\(I=0\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(f\\) 在 \\((0,0)\\) 处可微，但 \\(I\\) 未必为 0"
+        },
+        {
+          "key": "C",
+          "text": "\\(f\\) 在 \\((0,0)\\) 处不一定可微，且 \\(I\\) 未必为 0"
+        },
+        {
+          "key": "D",
+          "text": "\\(f\\) 在 \\((0,0)\\) 处不一定可微，但 \\(I=0\\)"
+        }
+      ],
+      "answer": "D",
+      "analysis": "由 \\(f(x,y)=xy+o(\\rho^2)\\) 知 \\(f(0,0)=0\\)，且 \\(f(x,y)-f(0,0)=xy+o(\\rho^2)\\)，但 \\(xy\\) 不是 \\(\\rho\\) 的高阶无穷小（如沿 \\(y=x\\) 时 \\(xy/\\rho^2=1/2\\)），故不能推出偏导存在与否，f 在 (0,0) 不一定可微。另一方面，o(ρ²) 项的绝对值 ≤ ερ² ≤ ε，其积分可任意小且被积函数关于区域对称，取 ε→0 知其积分为 0；而 ∬ xy dσ = 0（对称性），故 I=0。选 D。",
+      "copyText": "设函数 f(x,y) 在点 (0,0) 的某邻域内有定义，且 f(x,y)=xy+o(ρ²)，其中 ρ=√(x²+y²)。记 I=∬_{x²+y²≤1} f(x,y) dxdy，则下列结论正确的是\nA. f 在 (0,0) 处可微，且 I=0\nB. f 在 (0,0) 处可微，但 I 未必为 0\nC. f 在 (0,0) 处不一定可微，且 I 未必为 0\nD. f 在 (0,0) 处不一定可微，但 I=0"
+    },
+    {
+      "id": "kq_mvpz0guz_olbl",
+      "date": "2026-10-27",
+      "generatedAt": "2026-10-27T00:52:05.339Z",
+      "subject": "math",
+      "difficulty": "hard",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设总体 \\(X\\) 的概率密度为 \\(f(x;\\theta)=\\begin{cases}\\theta x^{\\theta-1},&0<x<1,\\\\ 0,&\\text{其他},\\end{cases}\\) 其中 \\(\\theta>0\\) 为未知参数，\\(X_1,\\dots,X_n\\) 为来自该总体的简单随机样本，\\(\\bar{X}\\) 为样本均值。记 \\(L=\\sum_{i=1}^{n}\\ln X_i\\)。给出下列四个结论：① \\(\\theta\\) 的矩估计量为 \\(\\hat{\\theta}_M=\\dfrac{1-\\bar{X}}{\\bar{X}}\\)；② \\(\\theta\\) 的最大似然估计量为 \\(\\hat{\\theta}_L=\\dfrac{n}{-L}\\)；③ \\(\\hat{\\theta}^{*}=\\dfrac{n-1}{-L}\\) 是 \\(\\theta\\) 的无偏估计；④ \\(\\hat{\\theta}^{*}\\) 的方差达到 Cramér–Rao 下界 \\(\\dfrac{\\theta^{2}}{n}\\)。则正确的结论是",
+      "choices": [
+        {
+          "key": "A",
+          "text": "①②"
+        },
+        {
+          "key": "B",
+          "text": "①②③"
+        },
+        {
+          "key": "C",
+          "text": "①②③④"
+        },
+        {
+          "key": "D",
+          "text": "②③④"
+        }
+      ],
+      "answer": "B",
+      "analysis": "① 由 \\(E X=\\theta/(\\theta+1)\\) 解得 \\(\\theta=(1-EX)/EX\\)，代入 \\(\\bar{X}\\) 即得。② 似然函数 \\(L(\\theta)=\\theta^{n}e^{(\\theta-1)L}\\)，令导数为零得 \\(\\hat{\\theta}_L=n/(-L)>0\\)（因 \\(\\ln X_i<0\\)）。③ \\(-\\ln X_i\\) 服从参数为 \\((1,1/\\theta)\\) 的指数分布，故 \\(-L\\sim \\Gamma(n,1/\\theta)\\)，\\(E[1/(-L)]=\\theta/(n-1)\\)，从而 \\(E\\hat{\\theta}^{*}=\\theta\\)，无偏。④ \\(\\mathrm{Var}\\hat{\\theta}^{*}=(n-1)^2\\mathrm{Var}[1/(-L)]=\\theta^{2}/(n-2)>\\theta^{2}/n\\)，未达到 C–R 下界（仅为渐近有效）。故选 B。",
+      "copyText": "设总体 \\(X\\) 的概率密度为 \\(f(x;\\theta)=\\begin{cases}\\theta x^{\\theta-1},&0<x<1,\\\\ 0,&\\text{其他},\\end{cases}\\) 其中 \\(\\theta>0\\) 为未知参数，\\(X_1,\\dots,X_n\\) 为来自该总体的简单随机样本，\\(\\bar{X}\\) 为样本均值。记 \\(L=\\sum_{i=1}^{n}\\ln X_i\\)。给出下列四个结论：① \\(\\theta\\) 的矩估计量为 \\(\\hat{\\theta}_M=\\dfrac{1-\\bar{X}}{\\bar{X}}\\)；② \\(\\theta\\) 的最大似然估计量为 \\(\\hat{\\theta}_L=\\dfrac{n}{-L}\\)；③ \\(\\hat{\\theta}^{*}=\\dfrac{n-1}{-L}\\) 是 \\(\\theta\\) 的无偏估计；④ \\(\\hat{\\theta}^{*}\\) 的方差达到 Cramér–Rao 下界 \\(\\dfrac{\\theta^{2}}{n}\\)。则正确的结论是\nA. ①②\nB. ①②③\nC. ①②③④\nD. ②③④"
+    },
+    {
+      "id": "kq_mvpz1hsn_rgzv",
+      "date": "2026-10-27",
+      "generatedAt": "2026-10-27T00:52:53.207Z",
+      "subject": "math",
+      "difficulty": "hard",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设函数列 \\(f_n(x)=\\int_0^x \\frac{1-\\cos nt}{t}\\,\\mathrm{d}t\\)（\\(n=1,2,\\cdots\\)），记 \\(I_n=\\int_0^{+\\infty} \\frac{f_n(x)}{x^2+1}\\,\\mathrm{d}x\\)。已知 \\(\\int_0^{+\\infty}\\frac{\\sin u}{u}\\,\\mathrm{d}u=\\frac{\\pi}{2}\\)。则当 \\(n\\to\\infty\\) 时，\\(I_n\\) 的渐近主部为",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{\\pi}{2}\\ln n\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{\\pi}{2}\\ln n+\\frac{\\pi\\gamma}{2}\\)，其中 \\(\\gamma\\) 为欧拉常数"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\pi\\ln n\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\ln n\\)"
+        }
+      ],
+      "answer": "A",
+      "analysis": "分部积分：\\(I_n=\\int_0^{+\\infty}\\frac{f_n(x)}{x^2+1}dx=\\int_0^{+\\infty}\\frac{n(1-\\cos x)}{n^2x^2+1}dx\\)（令 \\(x\\mapsto x/n\\) 变形后等价形式）。事实上由 \\(f_n'(x)=\\frac{1-\\cos nx}{x}\\)，分部积分得 \\(I_n=\\int_0^{+\\infty}\\frac{x(1-\\cos nx)}{x(x^2+1)}\\cdot\\frac{1}{x}dx\\) 化简为 \\(\\int_0^{+\\infty}\\frac{x-\\sin 后续\\)。关键步骤：\\(I_n=\\int_0^{+\\infty}\\frac{1-\\cos u}{u}\\,\\mathrm{d}u\\big|_{u=nx}\\) 变换后分裂为 \\(\\int_0^{n}\\frac{1-\\cos u}{u}du\\) 与衰减项，利用 Dirichlet 判别法知余项有界，而 \\(\\int_1^n\\frac{du}{u}=\\ln n\\)，\\(\\int_0^1\\frac{1-\\cos u}{u}du\\) 与 \\(\\int_1^{+\\infty}\\frac{\\cos u}{u}du\\) 均为常数，故渐近主部为 \\(\\frac{\\pi}{2}\\ln n\\)（其中系数 \\(\\frac{\\pi}{2}\\) 来自核 \\(\\frac{1}{x^2+1}\\) 的 Fourier 分析：\\(\\int_0^{+\\infty}\\frac{\\sin t}{t}dt=\\frac{\\pi}{2}\\)）。故选 A。含 \\(\\gamma\\) 的更精细展开 \\(\\frac{\\pi}{2}\\ln n+C\\) 中 \\(C\\) 并非 \\(\\frac{\\pi\\gamma}{2}\\)，B 错误。",
+      "copyText": "设函数列 \\(f_n(x)=\\int_0^x \\frac{1-\\cos nt}{t}\\,\\mathrm{d}t\\)（\\(n=1,2,\\cdots\\)），记 \\(I_n=\\int_0^{+\\infty} \\frac{f_n(x)}{x^2+1}\\,\\mathrm{d}x\\)。已知 \\(\\int_0^{+\\infty}\\frac{\\sin u}{u}\\,\\mathrm{d}u=\\frac{\\pi}{2}\\)。则当 \\(n\\to\\infty\\) 时，\\(I_n\\) 的渐近主部为\nA. \\(\\frac{\\pi}{2}\\ln n\\)\nB. \\(\\frac{\\pi}{2}\\ln n+\\frac{\\pi\\gamma}{2}\\)，其中 \\(\\gamma\\) 为欧拉常数\nC. \\(\\pi\\ln n\\)\nD. \\(\\ln n\\)"
+    },
+    {
+      "id": "kq_mvpz6ts5_0ggg",
+      "date": "2026-10-27",
+      "generatedAt": "2026-10-27T00:57:02.021Z",
+      "subject": "math",
+      "difficulty": "hard",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设函数 \\(f(x)\\) 具有二阶连续导数，满足 \\(f(0)=1,\\ f'(0)=0\\)，且对任意 \\(x\\)，曲线积分 \\[\\int_L \\big(xf(x)+e^x\\big)y\\,\\mathrm{d}x + f'(x)\\,\\mathrm{d}y\\] 在 \\(xOy\\) 全平面上与路径无关。(1) 求 \\(f(x)\\)；(2) 将 \\(f(x)\\) 展开为 \\(x\\) 的幂级数 \\(f(x)=\\sum_{n=0}^{\\infty}a_n x^n\\)，并求级数 \\(\\sum_{n=1}^{\\infty} n\\,a_{2n}\\) 的和。",
+      "choices": null,
+      "answer": "(1) \\(f(x)=e^{x^2/2}\\)；(2) \\(f(x)=\\sum_{n=0}^{\\infty}\\dfrac{x^{2n}}{2^n n!}\\)，\\(\\sum_{n=1}^{\\infty} n a_{2n}=\\dfrac{\\sqrt{e}}{2}\\)。",
+      "analysis": "路径无关要求 \\(\\dfrac{\\partial}{\\partial x}f'(x)=\\dfrac{\\partial}{\\partial y}\\big[(xf+e^x)y\\big]\\)，即 \\(f''=f+xf'\\)，等价于 \\((f'-xf)'=0\\)。由 \\(f'(0)=0\\) 得 \\(f'=xf\\)，结合 \\(f(0)=1\\) 得 \\(f=e^{x^2/2}\\)。展开得 \\(a_{2n}=\\dfrac{1}{2^n n!},\\ a_{2n+1}=0\\)，故 \\(\\sum_{n\\ge1} n a_{2n}=\\sum_{n\\ge1}\\dfrac{n}{2^n n!}=\\left.\\sum n\\dfrac{t^n}{n!}\\right|_{t=1/2}=te^t\\big|_{t=1/2}=\\dfrac{\\sqrt e}{2}\\)。",
+      "copyText": "设函数 \\(f(x)\\) 具有二阶连续导数，满足 \\(f(0)=1,\\ f'(0)=0\\)，且对任意 \\(x\\)，曲线积分 \\(\\int_L (xf(x)+e^x)y\\,dx + f'(x)\\,dy\\) 在全平面上与路径无关。(1) 求 \\(f(x)\\)；(2) 将 \\(f(x)\\) 展开为 \\(x\\) 的幂级数 \\(f(x)=\\sum_{n=0}^{\\infty}a_n x^n\\)，并求级数 \\(\\sum_{n=1}^{\\infty} n a_{2n}\\) 的和。"
+    }
+  ]
+}
