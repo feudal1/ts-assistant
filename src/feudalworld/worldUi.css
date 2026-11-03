@@ -5,5 +5,6 @@
 .feudalworld-contacts form { display: flex; gap: 8px; margin-top: 12px; }
 .feudalworld-contacts input { min-width: 0; flex: 1; padding: 10px; }
 .feudalworld-contacts button { cursor: pointer; padding: 8px 12px; }
+.feudalworld-contacts .feudalworld-pad-focus { outline: 3px solid #287a69; outline-offset: 2px; }
 .feudalworld-contact-messages { max-height: 35vh; min-height: 100px; overflow-y: auto; background: #f0f4f2; border-radius: 8px; padding: 12px; }
 .feudalworld-contact-messages p { white-space: pre-wrap; overflow-wrap: anywhere; }

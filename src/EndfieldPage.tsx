@@ -730,6 +730,7 @@ export default function EndfieldPage() {
   const [companionSleeping, setCompanionSleeping] = useState(false);
   const [companionStatus, setCompanionStatus] = useState("");
   const [contactSelected, setContactSelected] = useState(false);
+  const [contactIndex, setContactIndex] = useState(0);
   const [companionMessages, setCompanionMessages] = useState<string[]>([]);
   const updateCompanionStatus = useCallback((text: string) => {
     setCompanionStatus(text);
@@ -1264,6 +1265,7 @@ export default function EndfieldPage() {
     viewIndex: 0,
     fp: false,
     contactSelected: false,
+    contactIndex: 0,
   });
   invStateRef.current = {
     mode: itemMode,
@@ -1282,6 +1284,7 @@ export default function EndfieldPage() {
     viewIndex,
     fp: firstPerson,
     contactSelected,
+    contactIndex,
   };
   const modelChoicesRef = useRef(modelChoices);
   modelChoicesRef.current = modelChoices;
@@ -1602,7 +1605,17 @@ export default function EndfieldPage() {
       }
 
       if (st.mode === "contacts") {
-        if (edge("a") || enterNow) setContactSelected(true);
+        const dir = stickDir();
+        const controls = [...document.querySelectorAll<HTMLElement>(".feudalworld-contacts [data-pad-contact]")];
+        if (dir && dir !== lastDir && st.contactSelected && controls.length) {
+          if (dir === "U") setContactIndex((i) => Math.max(0, i - 1));
+          if (dir === "D") setContactIndex((i) => Math.min(controls.length - 1, i + 1));
+        }
+        lastDir = dir;
+        if (edge("a") || enterNow) {
+          if (!st.contactSelected) setContactSelected(true);
+          else controls[st.contactIndex]?.click();
+        }
         if (edge("b") || escNow) {
           if (st.contactSelected) setContactSelected(false);
           else setItemMode("wheel");
@@ -2075,7 +2088,7 @@ export default function EndfieldPage() {
             </div>
           </div>
         ) : null}
-        {itemMode === "contacts" ? <CompanionPanel sleeping={companionSleeping} onSleepChange={setCompanionSleeping} messages={companionMessages} selected={contactSelected} onSelect={() => setContactSelected(true)} onBack={() => contactSelected ? setContactSelected(false) : setItemMode("wheel")} enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} onCommand={(message) => { setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50)); setCompanionCommand((current) => ({ id: current.id + 1, message })); }} /> : null}
+        {itemMode === "contacts" ? <CompanionPanel sleeping={companionSleeping} onSleepChange={setCompanionSleeping} messages={companionMessages} selected={contactSelected} onSelect={() => { setContactIndex(0); setContactSelected(true); }} onBack={() => contactSelected ? setContactSelected(false) : setItemMode("wheel")} enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} padIndex={contactIndex} onCommand={(message) => { setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50)); setCompanionCommand((current) => ({ id: current.id + 1, message })); }} /> : null}
         {itemMode === "character" ? (
           <div className="endfield-inventory">
             <div className="endfield-inventory-panel endfield-char-panel">

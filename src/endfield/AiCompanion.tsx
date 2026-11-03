@@ -146,23 +146,24 @@ function CompanionBubble({ root, say }: { root: THREE.Object3D; say: string }) {
   return <group ref={anchor}><Html center distanceFactor={65} style={{ pointerEvents: "none", width: 170, textAlign: "center", background: "#fffffff0", borderRadius: 8, padding: 6, fontSize: 13, color: "#283b38" }}><strong>AI 小伴</strong><div>{say}</div></Html></group>;
 }
 
-export function CompanionPanel({ enabled, onToggle, status, onCommand, selected, onSelect, onBack, messages, sleeping, onSleepChange }: {
+export function CompanionPanel({ enabled, onToggle, status, onCommand, selected, onSelect, onBack, messages, sleeping, onSleepChange, padIndex }: {
   enabled: boolean; onToggle: () => void; status: string; onCommand: (message: string) => void;
   selected: boolean; onSelect: () => void; onBack: () => void;
   messages: string[];
   sleeping: boolean;
   onSleepChange: (sleeping: boolean) => void;
+  padIndex: number;
 }) {
   const [message, setMessage] = useState("");
   return <div className="endfield-inventory"><section className="endfield-inventory-panel feudalworld-contacts" aria-label="通讯录">
     <header className="endfield-inventory-head"><strong>{selected ? "小伴 · 对话" : "通讯录"}</strong><button type="button" onClick={onBack}>返回</button></header>
-    {!selected ? <button type="button" className="endfield-char-row" onClick={onSelect}><strong>小伴</strong><span>　AI 旅伴 · {enabled ? "在场" : "未加入"} · 选择对话</span></button> : <>
-    <button type="button" onClick={onToggle}>{enabled ? "移除 AI 小伴" : "加入 AI 小伴"}</button>
-    {enabled && <><button type="button" aria-pressed={sleeping} onClick={() => onSleepChange(!sleeping)}>{sleeping ? "唤醒 AI" : "AI 休眠"}</button>{!sleeping && <><p>小伴能看到当前游戏画面。AI 与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
+    {!selected ? <button type="button" className={`endfield-char-row${padIndex === 0 ? " endfield-char-row--active" : ""}`} onClick={onSelect}><strong>小伴</strong><span>　AI 旅伴 · {enabled ? "在场" : "未加入"} · 选择对话</span></button> : <>
+    <button type="button" data-pad-contact className={padIndex === 0 ? "feudalworld-pad-focus" : ""} onClick={onToggle}>{enabled ? "移除 AI 小伴" : "加入 AI 小伴"}</button>
+    {enabled && <><button type="button" data-pad-contact className={padIndex === 1 ? "feudalworld-pad-focus" : ""} aria-pressed={sleeping} onClick={() => onSleepChange(!sleeping)}>{sleeping ? "唤醒 AI" : "AI 休眠"}</button>{!sleeping && <><p>小伴能看到当前游戏画面。AI 与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
       <div className="feudalworld-contact-messages" role="log" aria-label="小伴聊天记录">{messages.length ? messages.map((line, i) => <p key={i}>{line}</p>) : <p>和小伴打个招呼吧。</p>}</div>
       <form onSubmit={(event) => { event.preventDefault(); if (message.trim()) { onCommand(message.trim()); setMessage(""); } }}>
-        <input aria-label="对小伴说话" placeholder="跟着我 / 等一下 / 去附近逛逛" value={message} maxLength={1000} onChange={(event) => setMessage(event.target.value)} />
-        <button type="submit" disabled={!message.trim()}>发送</button>
+        <input data-pad-contact aria-label="对小伴说话" className={padIndex === 2 ? "feudalworld-pad-focus" : ""} placeholder="跟着我 / 等一下 / 去附近逛逛" value={message} maxLength={1000} onChange={(event) => setMessage(event.target.value)} />
+        <button data-pad-contact type="submit" className={padIndex === 3 ? "feudalworld-pad-focus" : ""} disabled={!message.trim()}>发送</button>
       </form></>}</>}</>}
   </section></div>;
 }
