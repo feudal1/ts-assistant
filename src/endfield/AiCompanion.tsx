@@ -1,3 +1,4 @@
+import { StickerMessage, stickerText } from "../feudalworld/StickerMessage";
 import { Html } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -6,7 +7,7 @@ import ModelPicker from "../ModelPicker";
 import { buildHexapod } from "../feudalworld/hexapod";
 import { HexapodPhysics } from "../feudalworld/hexapodPhysics";
 
-type Decision = { action: "follow" | "wait" | "explore" | "jump"; say: string; model?: string };
+type Decision = { action: "follow" | "wait" | "explore" | "jump"; say: string; sticker?: string; model?: string };
 export type CompanionCommand = { id: number; message: string };
 export function AiCompanion({ player, stage, command, onStatus }: {
   player: THREE.Object3D; stage: THREE.Object3D | null; command: CompanionCommand;
@@ -98,9 +99,9 @@ export function AiCompanion({ player, stage, command, onStatus }: {
         action.current = data.action;
         if (data.action === "jump") action.current = "wait";
         if (data.action === "explore") target.current.copy(current.player.position).add(new THREE.Vector3(Math.random() * 60 - 30, 0, Math.random() * 60 - 30));
-        setSay(data.say);
+        setSay(stickerText(data.say, data.sticker));
         history.current = [...history.current, `小伴：${data.say}（${data.action}）`].slice(-8);
-        current.onStatus(`${data.model || "AI"} · ${data.say}`);
+        current.onStatus(`${data.model || "AI"} · ${stickerText(data.say, data.sticker)}`);
       } catch (error) {
         if (alive) { current.onStatus(`小伴暂时无法思考：${error instanceof Error ? error.message : String(error)}`); }
       } finally {
@@ -134,7 +135,7 @@ export function AiCompanion({ player, stage, command, onStatus }: {
 function CompanionBubble({ root, say }: { root: THREE.Object3D; say: string }) {
   const anchor = useRef<THREE.Group>(null);
   useFrame(() => { anchor.current?.position.set(root.position.x, root.position.y + 10, root.position.z); });
-  return <group ref={anchor}><Html center distanceFactor={65} style={{ pointerEvents: "none", width: 170, textAlign: "center", background: "#fffffff0", borderRadius: 8, padding: 6, fontSize: 13, color: "#283b38" }}><strong>AI 六足</strong><div>{say}</div></Html></group>;
+  return <group ref={anchor}><Html center distanceFactor={65} style={{ pointerEvents: "none", width: 170, textAlign: "center", background: "#fffffff0", borderRadius: 8, padding: 6, fontSize: 13, color: "#283b38" }}><strong>AI 六足</strong><div><StickerMessage text={say} /></div></Html></group>;
 }
 
 export function CompanionPanel({ enabled, onToggle, status, onCommand, selected, onSelect, onBack, messages, sleeping, onSleepChange, padIndex }: {
@@ -151,7 +152,7 @@ export function CompanionPanel({ enabled, onToggle, status, onCommand, selected,
     {!selected ? <button type="button" className={`endfield-char-row${padIndex === 0 ? " endfield-char-row--active" : ""}`} onClick={onSelect}><strong>六足机器人</strong><span>　AI 旅伴 · {enabled ? "在场" : "未加入"} · 选择对话</span></button> : <>
     <button type="button" data-pad-contact className={padIndex === 0 ? "feudalworld-pad-focus" : ""} onClick={onToggle}>{enabled ? "移除 AI 六足" : "加入 AI 六足"}</button>
     {enabled && <><button type="button" data-pad-contact className={padIndex === 1 ? "feudalworld-pad-focus" : ""} aria-pressed={sleeping} onClick={() => onSleepChange(!sleeping)}>{sleeping ? "唤醒 AI" : "AI 休眠"}</button>{!sleeping && <><p>六足能看到当前游戏画面，支持跟随、等待和附近探索。当前为平地物理仿真，实机参数待校准；失稳会停止行走。</p><p>AI 与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
-      <div className="feudalworld-contact-messages" role="log" aria-label="小伴聊天记录">{messages.length ? messages.map((line, i) => <p key={i}>{line}</p>) : <p>和小伴打个招呼吧。</p>}</div>
+      <div className="feudalworld-contact-messages" role="log" aria-label="小伴聊天记录">{messages.length ? messages.map((line, i) => <p key={i}><StickerMessage text={line} /></p>) : <p>和小伴打个招呼吧。</p>}</div>
       <form onSubmit={(event) => { event.preventDefault(); if (message.trim()) { onCommand(message.trim()); setMessage(""); } }}>
         <input data-pad-contact aria-label="对小伴说话" className={padIndex === 2 ? "feudalworld-pad-focus" : ""} placeholder="跟着我 / 等一下 / 去附近逛逛" value={message} maxLength={1000} onChange={(event) => setMessage(event.target.value)} />
         <button data-pad-contact type="submit" className={padIndex === 3 ? "feudalworld-pad-focus" : ""} disabled={!message.trim()}>发送</button>

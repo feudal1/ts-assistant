@@ -1,3 +1,4 @@
+import { StickerMessage, stickerText } from "./StickerMessage";
 import { Html } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -97,7 +98,7 @@ function Resident({ npc, index, player, stage, work, talking, onSelect, onClose 
           history.current = [...history.current, `技能执行结果：${executed.message}`].slice(-8);
           setLines(lines => [...lines, `执行：${executed.message}`].slice(-30));
         }
-        const line = `${npc.name}：${String(result.say || "我在这里。").slice(0, 120)}`;
+        const line = `${npc.name}：${stickerText(String(result.say || (result.sticker ? "" : "我在这里。")).slice(0, 120), result.sticker)}`;
         history.current = [...history.current, ...(text ? [`你：${text}`] : []), line].slice(-8);
         setLines(lines => [...lines, line].slice(-30)); setStatus(result.say);
       } catch (error) { if (alive) setStatus(`暂时无法回应：${error instanceof Error ? error.message : String(error)}`); }
@@ -166,7 +167,7 @@ function Resident({ npc, index, player, stage, work, talking, onSelect, onClose 
           <p>{Object.entries(work.state.resources).map(([key, count]) => `${RESOURCE_NAMES[key as Resource]} ${count}`).join(" · ")}</p>
           <div role="log" aria-label={`${npc.name}工作结果`}>{work.state.log.filter(line => line.startsWith(npc.id + " ")).slice(-3).map((line, i) => <p key={i}>{line.replace(npc.id, npc.name)}</p>)}</div>
         </div></details>
-        <div role="log" style={{ maxHeight: 120, overflowY: "auto" }}>{lines.map((line, i) => <p key={i}>{line}</p>)}</div>
+        <div role="log" style={{ maxHeight: 120, overflowY: "auto" }}>{lines.map((line, i) => <p key={i}><StickerMessage text={line} /></p>)}</div>
         <form onSubmit={e => { e.preventDefault(); if (message.trim()) { setLines(lines => [...lines, `你：${message.trim()}`]); send.current(message.trim()); setMessage(""); } }}>
           <input aria-label={`对${npc.name}说话`} value={message} maxLength={1000} onChange={e => setMessage(e.target.value)} /><button type="submit" disabled={!message.trim()}>发送</button>
         </form>

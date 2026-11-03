@@ -33,3 +33,16 @@ test("scene image is observed before the selected model decides the action", asy
   assert.equal(result.vision, true);
   await assert.rejects(decideCompanion({ image: "https://example.com/image" }), /图片格式/);
 });
+
+
+test("companion accepts catalog stickers and discards arbitrary image URLs", async () => {
+  assert.equal(normalizeDecision({ sticker: "happy", say: "好耶" }).sticker, "happy");
+  assert.equal(normalizeDecision({ sticker: "https://example.com/evil.gif" }).sticker, undefined);
+  assert.equal(normalizeDecision({ sticker: "missing" }).sticker, undefined);
+  const result = await decideCompanion({ message: "发个抱抱表情包" }, async request => {
+    assert.match(request.system, /hug=抱抱/);
+    return { content: '{"action":"wait","say":"","sticker":"hug"}', model: "test" };
+  }, async () => ({}));
+  assert.equal(result.sticker, "hug");
+  assert.equal(result.say, "");
+});
