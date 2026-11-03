@@ -201,7 +201,7 @@
       "subject": "math",
       "difficulty": "easy",
       "model": "open.bigmodel.cn:glm-5.3",
-      "stem": "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\$（　）",
+      "stem": "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\)（　）",
       "choices": [
         {
           "key": "A",
