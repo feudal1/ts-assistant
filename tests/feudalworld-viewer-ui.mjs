@@ -69,6 +69,14 @@ try {
   await page.getByRole("menuitem", { name: /通讯录/ }).click();
   assert.equal(await page.getByLabel("对小伴说话").count(), 0);
   await page.getByRole("button", { name: /小伴.*选择对话/ }).click();
+  await page.getByRole("button", { name: "AI 休眠" }).click();
+  await page.waitForFunction(() => !window.__feudalCompanion);
+  const asleepDecisions = decisions;
+  await page.waitForTimeout(350);
+  assert.equal(decisions, asleepDecisions);
+  assert.equal(await page.getByLabel("对小伴说话").count(), 0);
+  await page.getByRole("button", { name: "唤醒 AI" }).click();
+  await page.waitForFunction(() => window.__feudalCompanion);
   await page.getByLabel("对小伴说话").fill("跳一下");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await page.waitForFunction(() => window.__feudalCompanion?.position.y > 1);

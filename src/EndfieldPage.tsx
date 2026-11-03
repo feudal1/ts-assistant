@@ -526,6 +526,7 @@ function EndfieldScene({
   sceneHasVegetation,
   onNudgeItem,
   companionEnabled,
+  companionSleeping,
   companionCommand,
   onCompanionStatus,
   onPickupCritter,
@@ -562,6 +563,7 @@ function EndfieldScene({
   sceneHasVegetation: boolean;
   onNudgeItem?: (dx: number, dz: number) => void;
   companionEnabled: boolean;
+  companionSleeping: boolean;
   companionCommand: CompanionCommand;
   onCompanionStatus: (text: string) => void;
   onPickupCritter: (id: string) => void;
@@ -609,7 +611,7 @@ function EndfieldScene({
       <ControlsGate disabled={Boolean(draggingId)} />
 
       {model ? <LoadedModel object={model} /> : null}
-        {model && stage?.userData.feudalworldBuiltin && companionEnabled ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
+      {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
         <CharacterController
@@ -634,7 +636,7 @@ function EndfieldScene({
       <PickupPromptWatcher
         object={model}
         items={placedItems}
-        companion={companionEnabled ? (window as unknown as { __feudalCompanion?: THREE.Object3D }).__feudalCompanion ?? null : null}
+        companion={companionEnabled && !companionSleeping ? (window as unknown as { __feudalCompanion?: THREE.Object3D }).__feudalCompanion ?? null : null}
         onPickup={onPickupCritter}
         enabled={pickupEnabled}
         padConnected={padConnected}
@@ -725,6 +727,7 @@ function ObjectWindow({
 
 export default function EndfieldPage() {
   const [companionEnabled, setCompanionEnabled] = useState(true);
+  const [companionSleeping, setCompanionSleeping] = useState(false);
   const [companionStatus, setCompanionStatus] = useState("");
   const [contactSelected, setContactSelected] = useState(false);
   const [companionMessages, setCompanionMessages] = useState<string[]>([]);
@@ -1920,6 +1923,7 @@ export default function EndfieldPage() {
             resetKey={resetKey}
             helper={sharedHelper as MmdHelperLike | null}
             companionEnabled={companionEnabled}
+            companionSleeping={companionSleeping}
             companionCommand={companionCommand}
             onCompanionStatus={updateCompanionStatus}
             playing={playing}
@@ -2071,7 +2075,7 @@ export default function EndfieldPage() {
             </div>
           </div>
         ) : null}
-        {itemMode === "contacts" ? <CompanionPanel messages={companionMessages} selected={contactSelected} onSelect={() => setContactSelected(true)} onBack={() => contactSelected ? setContactSelected(false) : setItemMode("wheel")} enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} onCommand={(message) => { setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50)); setCompanionCommand((current) => ({ id: current.id + 1, message })); }} /> : null}
+        {itemMode === "contacts" ? <CompanionPanel sleeping={companionSleeping} onSleepChange={setCompanionSleeping} messages={companionMessages} selected={contactSelected} onSelect={() => setContactSelected(true)} onBack={() => contactSelected ? setContactSelected(false) : setItemMode("wheel")} enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} onCommand={(message) => { setCompanionMessages((messages) => [...messages, `你：${message}`].slice(-50)); setCompanionCommand((current) => ({ id: current.id + 1, message })); }} /> : null}
         {itemMode === "character" ? (
           <div className="endfield-inventory">
             <div className="endfield-inventory-panel endfield-char-panel">
