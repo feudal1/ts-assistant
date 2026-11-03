@@ -1,6 +1,6 @@
 export type WorldCollider = { minX: number; maxX: number; minZ: number; maxZ: number };
 export type WorldBounds = { minX: number; maxX: number; minZ: number; maxZ: number };
-export type WorldCollision = { colliders: WorldCollider[]; bounds: WorldBounds };
+export type WorldCollision = { colliders: WorldCollider[]; bounds: WorldBounds; surfaces?: (WorldBounds & { height: number })[] };
 
 /** Sweep each axis separately so walls stop movement without snagging a player moving along them. */
 export function moveInWorld(
@@ -18,5 +18,23 @@ export function moveInWorld(
     if (dz > 0 && z + radius <= wall.minZ && nextZ + radius > wall.minZ) nextZ = Math.min(nextZ, wall.minZ - radius);
     if (dz < 0 && z - radius >= wall.maxZ && nextZ - radius < wall.maxZ) nextZ = Math.max(nextZ, wall.maxZ + radius);
   }
-  return { x: nextX, z: nextZ };
+  // Subdivide terrain checks so fast movement cannot skip a retaining wall.
+  const steps = Math.max(1, Math.ceil(Math.hypot(nextX - x, nextZ - z) / 0.75));
+  let px = x, pz = z;
+  for (let i = 1; i <= steps; i++) {
+    const tx = x + (nextX - x) * i / steps, tz = z + (nextZ - z) * i / steps;
+    const height = groundHeight(px, pz, world);
+    if (Math.abs(groundHeight(tx, pz, world) - height) <= 3) px = tx;
+    if (Math.abs(groundHeight(px, tz, world) - groundHeight(px, pz, world)) <= 3) pz = tz;
+  }
+  return { x: px, z: pz };
+}
+
+/** Highest supporting terrace or stair tread beneath the feet. */
+export function groundHeight(x: number, z: number, world: WorldCollision): number {
+  let height = 0;
+  for (const surface of world.surfaces ?? []) {
+    if (x >= surface.minX && x <= surface.maxX && z >= surface.minZ && z <= surface.maxZ) height = Math.max(height, surface.height);
+  }
+  return height;
 }

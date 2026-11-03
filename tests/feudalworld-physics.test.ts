@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { moveInWorld, type WorldCollision } from "../src/feudalworld/worldPhysics";
+import { groundHeight, moveInWorld, type WorldCollision } from "../src/feudalworld/worldPhysics";
 import { createVillageWorld, WORLD_SCALE as S } from "../src/feudalworld/villageWorld";
 
 const world: WorldCollision = { colliders: [{ minX: 5, maxX: 6, minZ: -2, maxZ: 2 }], bounds: { minX: -20, maxX: 20, minZ: -20, maxZ: 20 } };
@@ -28,4 +28,24 @@ test("the actual village has an open inn doorway, solid walls, and a traversable
   let meshCount = 0;
   village.group.traverse((object) => { if ((object as { isMesh?: boolean }).isMesh) meshCount += 1; });
   assert.ok(meshCount < 100, `batched village has ${meshCount} meshes`);
+});
+
+test("terraces are reached by stairs while retaining walls stop movement", () => {
+  const { collision } = createVillageWorld();
+  const walk = (x: number, z: number, dx: number, dz: number) => moveInWorld(x * S, z * S, dx * S, dz * S, 0.28 * S, collision);
+  assert.equal(groundHeight(0, 27 * S, collision), 0);
+  const west = walk(-15, -9, -8, 0);
+  assert.equal(west.x, -23 * S);
+  assert.equal(groundHeight(west.x, west.z, collision), 1.6 * S);
+  const middle = walk(-29, -7, 0, -5);
+  assert.equal(middle.z, -12 * S);
+  assert.equal(groundHeight(middle.x, middle.z, collision), 3.2 * S);
+  const top = walk(-32, -11, 0, -9);
+  assert.equal(top.z, -20 * S);
+  assert.equal(groundHeight(top.x, top.z, collision), 4.8 * S);
+  assert.ok(walk(-19, -18, -5, 0).x > -21 * S);
+  const north = walk(11, -19, 0, -12);
+  assert.equal(north.z, -31 * S);
+  assert.equal(groundHeight(north.x, north.z, collision), 2.4 * S);
+  assert.equal(walk(11, -31, 0, 12).z, -19 * S);
 });

@@ -2,7 +2,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { resetToBindPose } from "./modelLoader";
-import { moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
+import { groundHeight, moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
 import { JUMP_DURATION, jumpHeight, updateLocomotion, type LocomotionRuntime } from "./locomotion";
 
 /**
@@ -263,6 +263,10 @@ export function CharacterController({
     }
 
     const jump = jumpRef.current;
+    if (worldCollision) {
+      jump.ground = groundHeight(object.position.x, object.position.z, worldCollision);
+      if (jump.time < 0) object.position.y = jump.ground;
+    }
     const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[0]?.pressed);
     if (movementEnabled && jumpPressed && !jump.pressed && jump.time < 0) {
       jump.time = 0;

@@ -30,6 +30,7 @@ export function createVillageWorld(): VillageWorld {
   const coneGeometry = new THREE.ConeGeometry(1, 1, 7);
   const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 10);
   const colliders: WorldCollider[] = [];
+  const surfaces: NonNullable<WorldCollision["surfaces"]> = [];
   const material = (color: string) => {
     if (!materialCache.has(color)) materialCache.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.88 }));
     return materialCache.get(color)!;
@@ -60,6 +61,40 @@ export function createVillageWorld(): VillageWorld {
   for (let i = 0; i < 11; i++) {
     box("#cabb9b", [0.07, 0.04, 16], [-8 + i * 1.6, 0.065, 1]);
     box("#cabb9b", [16, 0.04, 0.07], [0, 0.065, -7 + i * 1.6]);
+  }
+
+  // Walkable terraces and stone stairways around the preserved town centre.
+  function platform(x: number, z: number, w: number, d: number, h: number, color = "#91a574") {
+    box("#9b927a", [w, h, d], [x, h / 2, z]);
+    box(color, [w, 0.06, d], [x, h - 0.03, z]);
+    surfaces.push({ minX: (x - w / 2) * WORLD_SCALE, maxX: (x + w / 2) * WORLD_SCALE,
+      minZ: (z - d / 2) * WORLD_SCALE, maxZ: (z + d / 2) * WORLD_SCALE, height: h * WORLD_SCALE });
+  }
+  function stairs(x: number, z: number, width: number, length: number, from: number, to: number, axis: "x" | "z", sign = 1) {
+    const count = Math.ceil((to - from) / 0.16), tread = length / count;
+    for (let i = 0; i < count; i++) {
+      const offset = sign * (-length / 2 + (i + 0.5) * tread);
+      platform(x + (axis === "x" ? offset : 0), z + (axis === "z" ? offset : 0),
+        axis === "x" ? tread : width, axis === "z" ? tread : width,
+        from + (to - from) * (i + 1) / count, i % 2 ? "#c3b79d" : "#d0c4a8");
+    }
+  }
+  platform(-29, -14, 16, 22, 1.6);
+  platform(-32, -18, 10, 14, 3.2);
+  platform(-32, -21, 10, 8, 4.8);
+  platform(0, -33, 30, 10, 2.4);
+  platform(36, 13, 8, 18, 1.6);
+  stairs(-18, -9, 4, 6, 0, 1.6, "x", -1);
+  stairs(-29, -9, 3, 4, 1.6, 3.2, "z", -1);
+  stairs(-32, -14, 4, 6, 3.2, 4.8, "z", -1);
+  stairs(11, -24, 3.5, 8, 0, 2.4, "z", -1);
+  stairs(-8, -24, 3.5, 8, 0, 2.4, "z", -1);
+  stairs(36, 1, 4, 6, 0, 1.6, "z");
+  box("#d4c5a2", [4, 0.03, 8], [-32, 4.815, -21]);
+  for (const x of [-35.5, -28.5]) box("#b6ad94", [0.3, 0.65, 7], [x, 5.125, -21]);
+  for (let i = 0; i < 9; i++) {
+    mesh(sphereGeometry, "#688746", [0.55, 0.4, 0.55], [-35, 3.6, -12 - i * 0.5]);
+    mesh(sphereGeometry, i % 2 ? "#8e947b" : "#a1a18b", [1.2, 0.8, 1], [-38, 0.3, 7 + i * 3]);
   }
 
   function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0) {
@@ -245,7 +280,7 @@ export function createVillageWorld(): VillageWorld {
   const liveGeometry = new Set<THREE.BufferGeometry>();
   group.traverse((node) => { if (node instanceof THREE.Mesh) liveGeometry.add(node.geometry); });
   new Set(staticMeshes.map((item) => item.geometry)).forEach((geometry) => { if (!liveGeometry.has(geometry)) geometry.dispose(); });
-  const collision = { colliders, bounds: { minX: -43 * WORLD_SCALE, maxX: 43 * WORLD_SCALE, minZ: -42 * WORLD_SCALE, maxZ: 42 * WORLD_SCALE } };
+  const collision = { colliders, surfaces, bounds: { minX: -43 * WORLD_SCALE, maxX: 43 * WORLD_SCALE, minZ: -42 * WORLD_SCALE, maxZ: 42 * WORLD_SCALE } };
   group.userData.feudalworldCollision = collision;
   group.userData.feudalworldBuiltin = true;
   group.userData.feudalworldSpawn = VILLAGE_SPAWN;

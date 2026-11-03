@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { createVillagePlayer, createVillageWorld, VILLAGE_LANDMARKS, VILLAGE_SPAWN, WORLD_SCALE } from "./villageWorld";
-import { moveInWorld } from "./worldPhysics";
+import { groundHeight, moveInWorld } from "./worldPhysics";
 import "./standalone.css";
 
 const host = document.querySelector<HTMLElement>("#game")!;
@@ -171,7 +171,7 @@ function startGame() {
       const dz = (-ax * Math.sin(orbit.yaw) + az * Math.cos(orbit.yaw)) * speed * dt;
       const moved = moveInWorld(player.root.position.x, player.root.position.z, dx, dz, 0.28 * WORLD_SCALE, world.collision);
       const actualMove = Math.hypot(moved.x - player.root.position.x, moved.z - player.root.position.z);
-      player.root.position.set(moved.x, 0, moved.z);
+      player.root.position.set(moved.x, groundHeight(moved.x, moved.z, world.collision), moved.z);
       const yawDelta = Math.atan2(Math.sin(Math.atan2(dx, dz) - player.root.rotation.y), Math.cos(Math.atan2(dx, dz) - player.root.rotation.y));
       player.root.rotation.y += yawDelta * Math.min(1, dt * 13);
       const swing = actualMove > 0.01 ? Math.sin(elapsed * (speed > 50 ? 13 : 9)) * 0.55 : 0;

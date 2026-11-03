@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import ModelPicker from "../ModelPicker";
 import { createVillagePlayer } from "../feudalworld/villageWorld";
-import { moveInWorld } from "../feudalworld/worldPhysics";
+import { groundHeight, moveInWorld } from "../feudalworld/worldPhysics";
 import { createLocomotionClips, installLocomotion, JUMP_DURATION, jumpHeight, updateLocomotion } from "./locomotion";
 
 type Decision = { action: "follow" | "wait" | "explore" | "jump"; say: string; model?: string };
@@ -128,9 +128,12 @@ export function AiCompanion({ player, stage, command, onStatus }: {
       const yaw = Math.atan2(dx, dz);
       root.rotation.y += Math.atan2(Math.sin(yaw - root.rotation.y), Math.cos(yaw - root.rotation.y)) * Math.min(1, dt * 10);
     }
+    const collision = stage?.userData.feudalworldCollision;
+    const floor = collision ? groundHeight(root.position.x, root.position.z, collision) : 0;
+    root.position.y = floor;
     if (jump.current >= 0) {
-      jump.current += dt; root.position.y = jumpHeight(jump.current);
-      if (jump.current >= JUMP_DURATION) { jump.current = -1; root.position.y = 0; action.current = "wait"; }
+      jump.current += dt; root.position.y = floor + jumpHeight(jump.current);
+      if (jump.current >= JUMP_DURATION) { jump.current = -1; root.position.y = floor; action.current = "wait"; }
     }
     const state = jump.current >= 0 ? "jump" : moved > 0.001 ? (distance > 65 ? "run" : "walk") : "idle";
     updateLocomotion(body.runtime, state, 1); body.runtime.mixer.update(dt);
