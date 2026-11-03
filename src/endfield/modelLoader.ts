@@ -618,7 +618,7 @@ const BONE_ALIASES: Record<string, string> = {
   "つま先": "toe", toe: "toe",
 };
 
-function normalizeBoneKey(name: string): string {
+export function normalizeBoneKey(name: string): string {
   let base = name
     .trim()
     .replace(/^mixamorig[:_\s-]*/i, "")

@@ -1,0 +1,70 @@
+/** Run against npm run dev + API: node tests/feudalworld-viewer-ui.mjs */
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const origin = process.env.FEUDALWORLD_TEST_ORIGIN || "http://127.0.0.1:5173";
+const browser = await chromium.launch({ headless: true, channel: "msedge" });
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  page.on("pageerror", (error) => { errors.push(error.message); console.error(error.message); });
+  // Isolate the test's selection from the user's shared character/scene.
+  let view = { model: "builtin:riverbend-traveler", scene: "河湾小镇（轻量）" };
+  await page.route("**/api/endfield/view", (route) => {
+    if (route.request().method() === "PUT") view = { ...view, ...route.request().postDataJSON() };
+    return route.fulfill({ json: view });
+  });
+  // This test mounts a single page without Vite's HTML transform; HMR is unnecessary.
+  await page.route("**/@vite/client", (route) => route.fulfill({ contentType: "text/javascript", body: "export const createHotContext = () => ({accept(){},prune(){},dispose(){},invalidate(){},on(){},send(){},data:{}}); export const injectQuery = (url) => url; export const updateStyle = () => {}; export const removeStyle = () => {};" }));
+  await page.route("**/__feudalworld_viewer_test__", (route) => route.fulfill({ contentType: "text/html", body: `
+    <style>html,body,#root{height:100%;margin:0}#root{display:flex}</style><div id="root"></div>
+    <script type="module">
+      import RefreshRuntime from '/@react-refresh';
+      RefreshRuntime.injectIntoGlobalHook(window);
+      window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (type) => type;
+      window.__vite_plugin_react_preamble_installed__ = true;
+      const [{default:React},{default:ReactDOM},{default:Page}] = await Promise.all([
+        import('/node_modules/.vite/deps/react.js'), import('/node_modules/.vite/deps/react-dom_client.js'),
+        import('/src/EndfieldPage.tsx')]);
+      ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Page));
+    </script>` }));
+  await page.goto(`${origin}/__feudalworld_viewer_test__`);
+  await page.waitForFunction(() => window.__endfieldMesh?.userData.feudalLocomotion, null, { timeout: 60000 });
+  console.log("Lightweight character loaded");
+  const runtimeState = () => page.evaluate(() => window.__endfieldMesh.userData.feudalLocomotion.current);
+  const checkMovement = async () => {
+    await page.keyboard.down("KeyW");
+    await page.waitForFunction(() => window.__endfieldMesh.userData.feudalLocomotion.current === "walk");
+    await page.keyboard.down("ShiftLeft");
+    await page.waitForFunction(() => window.__endfieldMesh.userData.feudalLocomotion.current === "run");
+    await page.keyboard.down("Space");
+    await page.waitForFunction(() => window.__endfieldMesh.position.y > 2 && window.__endfieldMesh.userData.feudalLocomotion.current === "jump");
+    await page.keyboard.up("KeyW"); await page.keyboard.up("ShiftLeft");
+    // Holding Space cannot trigger another jump on landing.
+    await page.waitForTimeout(1100);
+    assert.equal(await page.evaluate(() => window.__endfieldMesh.position.y), 0);
+    assert.equal(await runtimeState(), "idle");
+    await page.keyboard.up("Space");
+  };
+  await checkMovement();
+  await page.keyboard.press("KeyI");
+  await page.getByText("人物", { exact: true }).first().click();
+  await page.getByRole("button", { name: /河湾旅人/ }).waitFor();
+  const pmx = page.locator(".endfield-char-col").first().getByRole("button").filter({ hasText: /\.pmx/i }).first();
+  if (await pmx.count()) {
+    await pmx.click();
+    await page.waitForFunction(() => window.__endfieldMesh?.isSkinnedMesh && window.__endfieldMesh.userData.feudalLocomotion, null, { timeout: 90000 });
+    await page.waitForFunction(() => !document.querySelector('.endfield-motion-status--loading'), null, { timeout: 60000 });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector('.endfield-inventory'));
+    await checkMovement();
+    assert.equal(await page.evaluate(() => window.__endfieldHelper.enabled.grant), true);
+    console.log("PMX: walk/run/jump/landing OK");
+  }
+  assert.deepEqual(errors, []);
+  console.log("Viewer: lightweight character menu + walk/run/jump + held-key landing OK");
+} finally { await browser.close(); }
+
+

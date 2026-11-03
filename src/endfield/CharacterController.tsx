@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { resetToBindPose } from "./modelLoader";
 import { moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
+import { JUMP_DURATION, jumpHeight, updateLocomotion, type LocomotionRuntime } from "./locomotion";
 
 /**
  * 角色操控：手柄左摇杆/WASD 在地面移动模型（面朝移动方向），
@@ -31,6 +32,7 @@ export type MmdHelperLike = {
   objects: Map<THREE.Object3D, { mixer?: THREE.AnimationMixer }>;
   remove(object: THREE.Object3D): void;
   update(delta?: number): void;
+  enable?(key: string, enabled: boolean): void;
 };
 
 function applyDeadzone(value: number): number {
@@ -90,6 +92,7 @@ export function CharacterController({
   const yawRef = useRef(0);
   const wasMovingRef = useRef(false);
   const stopBlendRef = useRef(0);
+  const jumpRef = useRef({ time: -1, ground: 0, pressed: false });
   const standAppliedKeyRef = useRef("");
   const lastMixerRef = useRef<THREE.AnimationMixer | undefined>(undefined);
   const spawnRef = useRef(new THREE.Vector3());
@@ -107,7 +110,12 @@ export function CharacterController({
 
   // 键盘兜底（没插手柄也能走）
   useEffect(() => {
-    const down = (e: KeyboardEvent) => keysRef.current.add(e.code);
+    const down = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.matches("input, textarea, select, [contenteditable=true]")) return;
+      if (e.code === "Space") e.preventDefault();
+      keysRef.current.add(e.code);
+    };
     const up = (e: KeyboardEvent) => keysRef.current.delete(e.code);
     const blur = () => keysRef.current.clear();
     window.addEventListener("keydown", down);
@@ -156,6 +164,7 @@ export function CharacterController({
     }
     yawRef.current = worldSpawn ? Math.PI : 0;
     object.rotation.y = yawRef.current;
+    jumpRef.current = { time: -1, ground: object.position.y, pressed: false };
   }, [resetKey, object, worldSpawn]);
 
   /** 把相机放到第三人称机位（角色身后 tpDist、离地 tpHeight） */
@@ -211,6 +220,7 @@ export function CharacterController({
     ay = THREE.MathUtils.clamp(ay + kDown - kUp, -1, 1);
 
     const magnitude = Math.min(1, Math.hypot(ax, ay));
+    const running = keys.has("ShiftLeft") || keys.has("ShiftRight") || Boolean(pad?.buttons[10]?.pressed);
 
     // ---- 移动：相对相机方向。角色被选中才走；否则把同一段位移交给选中的物体 ----
     let characterMoving = false;
@@ -227,7 +237,7 @@ export function CharacterController({
         .addScaledVector(s.right, ax);
       if (s.move.lengthSq() > 1e-6) {
         s.move.normalize();
-        const speed = worldCollision ? 38 * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 1.7 : 1) : BASE_SPEED;
+        const speed = (worldCollision ? 38 : BASE_SPEED) * (running ? 1.7 : 1);
         const step = speed * magnitude * dt;
         if (movementEnabled) {
           const oldX = object.position.x;
@@ -250,6 +260,19 @@ export function CharacterController({
           onNudgeRef.current?.(s.move.x * step, s.move.z * step);
         }
       }
+    }
+
+    const jump = jumpRef.current;
+    const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[2]?.pressed);
+    if (movementEnabled && jumpPressed && !jump.pressed && jump.time < 0) {
+      jump.time = 0;
+      jump.ground = object.position.y;
+    }
+    jump.pressed = jumpPressed;
+    if (jump.time >= 0) {
+      jump.time += dt;
+      object.position.y = jump.ground + jumpHeight(jump.time);
+      if (jump.time >= JUMP_DURATION) { object.position.y = jump.ground; jump.time = -1; }
     }
 
     // ---- 相机：第一人称钉头部自由转头；第三人称右摇杆环绕 + 跟随 ----
@@ -306,7 +329,16 @@ export function CharacterController({
 
     // ---- 动作速度联动：跑动必播；「自动播放」只管原地慢速播；停下且自动播放关闭时复位站立 ----
     const moving = characterMoving;
-    if (helper && helper.objects.has(object)) {
+    const locomotion = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
+    if (locomotion) {
+      const state = jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : playing ? "walk" : "idle";
+      const baseSpeed = (worldCollision ? 38 : BASE_SPEED) * (state === "run" ? 1.7 : 1);
+      updateLocomotion(locomotion, state, moving ? actualSpeed / baseSpeed : 0.5);
+      if (helper?.objects.has(object)) {
+        helper.enable?.("ik", Boolean(locomotion.ik[state]));
+        helper.update(dt);
+      } else locomotion.mixer.update(dt);
+    } else if (helper && helper.objects.has(object)) {
       const entry = helper.objects.get(object);
       const mixer = entry?.mixer;
       if (lastMixerRef.current !== mixer) {

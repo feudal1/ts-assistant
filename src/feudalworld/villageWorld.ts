@@ -271,9 +271,17 @@ export function createVillagePlayer() {
   const arms: THREE.Group[] = [], legs: THREE.Group[] = [];
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();arm.position.set(side * 0.36, 1.22, 0);root.add(arm);
+    // MMD-compatible joint names let the full viewer use the same locomotion controller.
+    const prefix = side < 0 ? "左" : "右";
+    arm.name = `${prefix}腕`; arm.userData.limb = true;
     part([0.16, 0.47, 0.18], [0, -0.21, 0], cloth, arm);part([0.14, 0.15, 0.15], [0, -0.49, 0], skin, arm);arms.push(arm);
     const leg = new THREE.Group();leg.position.set(side * 0.14, 0.68, 0);root.add(leg);
-    part([0.2, 0.53, 0.22], [0, -0.26, 0], pants, leg);part([0.22, 0.13, 0.34], [0, -0.6, 0.05], leather, leg);legs.push(leg);
+    leg.name = `${prefix}足`; leg.userData.limb = true;
+    part([0.2, 0.28, 0.22], [0, -0.14, 0], pants, leg);
+    const knee = new THREE.Group(); knee.name = `${prefix}ひざ`; knee.userData.limb = true;
+    knee.position.y = -0.3; leg.add(knee);
+    part([0.18, 0.24, 0.2], [0, -0.12, 0], pants, knee);
+    part([0.22, 0.13, 0.34], [0, -0.3, 0.05], leather, knee);legs.push(leg);
   }
   root.scale.setScalar(WORLD_SCALE);
   root.position.set(VILLAGE_SPAWN.x, 0, VILLAGE_SPAWN.z);

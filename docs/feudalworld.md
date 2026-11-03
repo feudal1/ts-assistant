@@ -33,4 +33,8 @@ npm run build:feudalworld
 
 WASD 行走、Shift 加速、鼠标拖动转视角和滚轮缩放；独立试玩用 E 与路标交互。场景默认角色朝向小镇入口，房门留有通行空间。
 
+工作助手页签的「人物 → 模型库」包含「河湾旅人（内置轻量）」，无需下载。它和 PMX 角色均支持 WASD / 左摇杆行走、Shift / 按左摇杆跑步、空格 / 手柄 X 跳跃；跳跃包含屈膝姿势和起落位移，按住不会连跳。PMX 默认带 FK 站立、走路、跑步、跳跃；选中的 VMD 替换行走或跑步，角色自己的跑步 VMD 自动预载，切换时淡入淡出。当前跳跃落回原地面高度，尚不支持跳上家具和屋顶。
+
+完整版回归：`node --import tsx --test tests/feudalworld-locomotion.test.ts tests/endfield-rig-binding.test.ts`；API 和 Vite 启动后运行 `node tests/feudalworld-viewer-ui.mjs`，验证人物栏、轻量人物与 PMX 的走跑跳切换和落地。
+
 验证：`node --import tsx --test tests/feudalworld-physics.test.ts`、`python tests/feudalworld-assets.test.py`；独立网页构建后可运行 `node tests/feudalworld-ui.mjs` 检查真实键盘行走、入屋、任务进度和手机界面。

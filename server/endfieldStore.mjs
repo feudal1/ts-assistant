@@ -492,7 +492,7 @@ async function writeView(root, body = {}) {
   const nextScene =
     body.scene !== undefined ? String(body.scene || "").replace(/\\/g, "/") : current.scene;
 
-  if (nextModel) {
+  if (nextModel && nextModel !== "builtin:riverbend-traveler") {
     if (await isPropModelPath(root, nextModel)) throw new Error("这是物品，不能当作人物");
     const target = safeResolve(path.join(root, "models"), nextModel);
     if (!target) throw new Error("非法路径");

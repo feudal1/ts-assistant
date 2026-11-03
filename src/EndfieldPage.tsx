@@ -40,7 +40,8 @@ import { disposeObject3D } from "./endfield/disposeObject";
 import { openFeudal3dWithMesh, requestFeudal3dEdit } from "./endfield/showInFeudal3d";
 import { readFeudal3dProjectText } from "./feudal3dProjectFile";
 import "./endfield.css";
-import { createVillageWorld, VILLAGE_SCENE } from "./feudalworld/villageWorld";
+import { createVillagePlayer, createVillageWorld, VILLAGE_SCENE } from "./feudalworld/villageWorld";
+import { createLocomotionClips, installLocomotion, LIGHTWEIGHT_CHARACTER, type LocomotionRuntime } from "./endfield/locomotion";
 import "./feudalworld/worldUi.css";
 
 type OrbitLike = { target: THREE.Vector3; update: () => void };
@@ -137,10 +138,21 @@ function getSharedHelper(): MMDAnimationHelper {
   if (!sharedHelper) {
     sharedHelper = new MMDAnimationHelper();
     // Only initialize once: rendering the page must not reset the active motion's IK setting.
-    sharedHelper.enable("grant", false);
+    sharedHelper.enable("grant", true);
     sharedHelper.enable("ik", false);
   }
   return sharedHelper;
+}
+
+function attachLocomotion(mesh: THREE.SkinnedMesh, clips = createLocomotionClips(mesh), ik: LocomotionRuntime["ik"] = {}) {
+  const helper = getSharedHelper();
+  if (helper.objects.has(mesh)) helper.remove(mesh);
+  resetToBindPose(mesh);
+  helper.enable("grant", true);
+  helper.enable("ik", false);
+  helper.add(mesh, { animation: clips.walk, physics: false });
+  const mixer = helper.objects.get(mesh)?.mixer;
+  if (mixer) installLocomotion(mesh, mixer, clips, ik);
 }
 
 /** WebGL's default clear is black. Set both the renderer clear and scene.background. */
@@ -796,18 +808,22 @@ export default function EndfieldPage() {
       try {
         const url = apiUrl(["motions", file]) + (mtimeMs ? `?v=${mtimeMs}` : "");
         const { clip, rig } = await loadVmdClipFromUrl(url, mesh);
+        const clips = createLocomotionClips(mesh);
+        const slot = /跑步|run/i.test(file) ? "run" : "walk";
+        clips[slot] = clip;
+        const ik: LocomotionRuntime["ik"] = { [slot]: clip.tracks.some((track) => /ik/i.test(track.name.normalize("NFKC"))) };
+        // Preload the character's own run; never borrow a different character's animation.
+        const character = loadedModelPathRef.current.split("/").pop()?.replace(/\.[^.]+$/, "");
+        const run = motionsRef.current.find((motion) => motion.file.startsWith(`${character}·`) && /跑步|run/i.test(motion.file));
+        if (slot !== "run" && run) {
+          try {
+            const loaded = await loadVmdClipFromUrl(apiUrl(["motions", run.file]) + `?v=${run.mtimeMs ?? 0}`, mesh);
+            clips.run = loaded.clip;
+            ik.run = loaded.clip.tracks.some((track) => /ik/i.test(track.name.normalize("NFKC")));
+          } catch { /* Built-in FK running remains available if an optional VMD cannot bind. */ }
+        }
         if (!mountedRef.current || requestId !== motionRequestRef.current || modelRef.current !== mesh) return;
-        const helper = getHelper();
-        if (helper.objects.has(mesh)) helper.remove(mesh);
-        resetToBindPose(mesh);
-        // 纯 FK 动作（无 足IK 关键帧）必须关 IK，否则 IK 目标停在静置位会把腿钉直
-        // （three-stdlib 的 add 参数类型漏了运行时实际支持的 ik 字段）
-        const hasLegIk = clip.tracks.some((t) => t.name.includes("IK") || t.name.includes("ＩＫ"));
-        (helper as unknown as { enable(key: string, enabled: boolean): void }).enable("ik", hasLegIk);
-        const addParams = { animation: clip, physics: false, ik: hasLegIk } as Parameters<
-          ReturnType<typeof getHelper>["add"]
-        >[1];
-        helper.add(mesh, addParams);
+        attachLocomotion(mesh, clips, ik);
         setLoadedMotion(file);
         loadedMotionRef.current = file;
         loadedMotionMtimeRef.current = mtimeMs ?? 0;
@@ -818,7 +834,7 @@ export default function EndfieldPage() {
         setStatus({
           kind: "ready",
           fileName: file,
-          message: `动作已就绪：${file}（${bindingSummary}${missingSummary}${rootSummary}；跑动时自动播放）`,
+          message: `动作已就绪：${file}（${bindingSummary}${missingSummary}${rootSummary}；Shift 跑步 / 空格跳跃）`,
         });
       } catch (err) {
         if (!mountedRef.current || requestId !== motionRequestRef.current) return;
@@ -836,6 +852,15 @@ export default function EndfieldPage() {
     async (pmxPath: string, wantMotionFile: string, wantMotionMtime?: number) => {
       setStatus({ kind: "loading", message: `正在加载模型 ${pmxPath}…` });
       try {
+        if (pmxPath === LIGHTWEIGHT_CHARACTER) {
+          const player = createVillagePlayer();
+          detachModel();
+          installLocomotion(player.root, new THREE.AnimationMixer(player.root), createLocomotionClips(player.root));
+          applyObject(player.root);
+          loadedModelPathRef.current = pmxPath;
+          setStatus({ kind: "ready", fileName: "河湾旅人", message: "河湾旅人（轻量）：WASD 行走 / Shift 跑步 / 空格跳跃" });
+          return;
+        }
         if (pmxPath.toLowerCase().endsWith(".obj")) {
           const group = await loadObjFromUrl(apiUrl(["models", ...pmxPath.split("/")]));
           if (!mountedRef.current) return;
@@ -850,6 +875,7 @@ export default function EndfieldPage() {
         detachModel();
         applyObject(mesh);
         loadedModelPathRef.current = pmxPath;
+        attachLocomotion(mesh);
         setStatus({
           kind: "ready",
           fileName: pmxPath,
@@ -899,7 +925,7 @@ export default function EndfieldPage() {
       const modelsData = (await modelsRes.json()) as { models?: ModelEntry[] };
       const motionsData = (await motionsRes.json()) as { motions?: MotionEntry[] };
       if (!mountedRef.current) return null;
-      const models = modelsData.models ?? [];
+      const models = [{ name: "河湾旅人（内置轻量）", pmxFiles: [LIGHTWEIGHT_CHARACTER], fileCount: 0 }, ...(modelsData.models ?? [])];
       const motions = motionsData.motions ?? [];
       const sig = JSON.stringify([models, motions]);
       if (listSigRef.current === sig) return null;
@@ -1017,7 +1043,7 @@ export default function EndfieldPage() {
           setSelectedPmx(pmx);
           const preferredMotion = chooseMotionForModel(pmx, lists.motions);
           await loadLibraryPmx(pmx, preferredMotion?.file ?? "", preferredMotion?.mtimeMs);
-        } else if (modelRef.current && !loadedMotionRef.current) {
+        } else if (modelRef.current && !loadedMotionRef.current && loadedModelPathRef.current !== LIGHTWEIGHT_CHARACTER) {
           const preferredMotion = chooseMotionForModel(loadedModelPathRef.current, lists.motions);
           if (preferredMotion) await loadMotion(preferredMotion.file, undefined, preferredMotion.mtimeMs);
         } else if (modelRef.current && loadedMotionRef.current) {
@@ -1849,7 +1875,7 @@ export default function EndfieldPage() {
           />
         </Canvas>
         {stage?.userData.feudalworldBuiltin ? (
-          <div className="feudalworld-scene-tag"><strong>河湾小镇</strong><span>房屋可进入 · WASD / 手柄移动 · Shift 快跑</span></div>
+          <div className="feudalworld-scene-tag"><strong>河湾小镇</strong><span>WASD / 左摇杆移动 · Shift / 按左摇杆跑步 · 空格 / 手柄 X 跳跃</span></div>
         ) : null}
         <div className="endfield-pickup-prompt" ref={promptElRef}>
           <span className="endfield-pickup-key">Y</span>
@@ -2001,6 +2027,7 @@ export default function EndfieldPage() {
                 </section>
                 <section className={charCol === 1 ? "endfield-char-col endfield-char-col--active" : "endfield-char-col"}>
                   <h3>动作</h3>
+                  <p className="endfield-char-empty">自带站立、走路、跑步、跳跃。Shift / 按左摇杆跑步；空格 / 手柄 X 跳跃。VMD 可替换行走或跑步动作。</p>
                   <div className="endfield-char-list">
                     {motions.length === 0 ? <p className="endfield-char-empty">还没有 VMD 动作</p> : null}
                     {motions.map((row, i) => (
