@@ -943,7 +943,8 @@ export default function SimpleRobotPage() {
           </button>
           <button
             type="button"
-            disabled={sleepBusy}
+            disabled={sleepBusy || status?.asleep == null}
+            title={status?.asleep == null ? "板子休眠状态未知：工作助手还没重启（服务端没这个接口）或板子不在线" : undefined}
             onClick={() => void runSleep(status?.asleep ? "wake" : "sleep")}
           >
             {sleepBusy ? "执行中…" : status?.asleep ? "唤醒" : "休眠省电"}
