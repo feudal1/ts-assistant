@@ -12,8 +12,10 @@ try {
   await page.route("**/api/endfield/companion", (route) => {
     decisions++;
     const request = route.request().postDataJSON();
-    assert.match(request.image, /^data:image\/jpeg;base64,/);
-    sceneImage = request.image;
+    if (request.image) {
+      assert.match(request.image, /^data:image\/jpeg;base64,/);
+      sceneImage = request.image;
+    }
     return route.fulfill({ json: { action: request.message ? "jump" : "follow", say: request.message ? "好，跳一下！" : "我跟着你。", model: "test-model" } });
   });
   await page.addInitScript(() => {
@@ -44,6 +46,7 @@ try {
   await page.goto(`${origin}/__feudalworld_viewer_test__`);
   await page.waitForFunction(() => window.__endfieldMesh?.userData.feudalLocomotion, null, { timeout: 60000 });
   console.log("Lightweight character loaded");
+  assert.equal(await page.locator(".feudalworld-scene-tag").count(), 1);
   const runtimeState = () => page.evaluate(() => window.__endfieldMesh.userData.feudalLocomotion.current);
   const checkMovement = async () => {
     await page.keyboard.down("KeyW");

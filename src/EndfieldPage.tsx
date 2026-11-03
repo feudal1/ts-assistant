@@ -43,6 +43,7 @@ import { readFeudal3dProjectText } from "./feudal3dProjectFile";
 import "./endfield.css";
 import { createVillagePlayer, createVillageWorld, VILLAGE_SCENE } from "./feudalworld/villageWorld";
 import { createLocomotionClips, installLocomotion, LIGHTWEIGHT_CHARACTER, type LocomotionRuntime } from "./endfield/locomotion";
+import { moveInWorld, type WorldCollision } from "./feudalworld/worldPhysics";
 import "./feudalworld/worldUi.css";
 
 type OrbitLike = { target: THREE.Vector3; update: () => void };
@@ -190,6 +191,7 @@ type PlacedItem = ItemOrigin & {
   map?: THREE.Texture | null;
   position: [number, number];
   rotY: number;
+  pickup?: "chicken" | "duck";
 };
 
 /** 拿在手上的物品（悬浮跟随角色，放下时落回地面） */
@@ -405,6 +407,8 @@ function ControlsGate({ disabled }: { disabled: boolean }) {
 function PickupPromptWatcher({
   object,
   items,
+  companion,
+  onPickup,
   enabled,
   padConnected,
   promptEl,
@@ -412,6 +416,8 @@ function PickupPromptWatcher({
 }: {
   object: THREE.Object3D | null;
   items: PlacedItem[];
+  companion: THREE.Object3D | null;
+  onPickup: (id: string) => void;
   enabled: boolean;
   padConnected: boolean;
   promptEl: RefObject<HTMLDivElement | null>;
@@ -425,6 +431,8 @@ function PickupPromptWatcher({
     root: null as HTMLDivElement | null,
     keyEl: null as HTMLElement | null,
     nameEl: null as HTMLElement | null,
+    companionPickupId: "",
+    lastCritterWander: 0,
   });
   useFrame(({ clock }) => {
     const el = promptEl.current;
@@ -435,7 +443,24 @@ function PickupPromptWatcher({
       s.keyEl = el.querySelector<HTMLElement>(".endfield-pickup-key");
       s.nameEl = el.querySelector<HTMLElement>(".endfield-pickup-name");
     }
-    const near = enabled && object ? nearestPickupItem(items, object.position) : null;
+    const collision = (window as unknown as { __endfieldStage?: THREE.Object3D }).__endfieldStage?.userData.feudalworldCollision as WorldCollision | undefined;
+    if (collision && clock.elapsedTime >= s.lastCritterWander) {
+      for (const critter of items.filter((item) => item.pickup)) {
+        const angle = Math.random() * Math.PI * 2;
+        const distance = 0.18 + Math.random() * 0.35;
+        const next = moveInWorld(critter.position[0], critter.position[1], Math.cos(angle) * distance, Math.sin(angle) * distance, 0.65, collision);
+        critter.position = [next.x, next.z]; critter.rotY = angle;
+      }
+      s.lastCritterWander = clock.elapsedTime + 0.55;
+    }
+    const near = enabled && object ? nearestPickupItem(items.filter((item) => !item.pickup || companion), object.position) : null;
+    if (companion && (companion.userData.aiAction === "follow" || companion.userData.aiAction === "explore")) {
+      const target = nearestPickupItem(items.filter((item) => item.pickup), companion.position);
+      if (target && s.companionPickupId !== target.id && Math.hypot(target.position[0] - companion.position.x, target.position[1] - companion.position.z) < 4) {
+        s.companionPickupId = target.id;
+        onPickup(target.id);
+      }
+    }
     const nearId = near?.id ?? null;
     if (s.lastId !== nearId) {
       s.lastId = nearId;
@@ -503,6 +528,7 @@ function EndfieldScene({
   companionEnabled,
   companionCommand,
   onCompanionStatus,
+  onPickupCritter,
 }: {
   model: THREE.Object3D | null;
   showSkeleton: boolean;
@@ -538,6 +564,7 @@ function EndfieldScene({
   companionEnabled: boolean;
   companionCommand: CompanionCommand;
   onCompanionStatus: (text: string) => void;
+  onPickupCritter: (id: string) => void;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
   useEffect(() => {
@@ -582,7 +609,7 @@ function EndfieldScene({
       <ControlsGate disabled={Boolean(draggingId)} />
 
       {model ? <LoadedModel object={model} /> : null}
-      {model && companionEnabled ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
+        {model && stage?.userData.feudalworldBuiltin && companionEnabled ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
         <CharacterController
@@ -607,6 +634,8 @@ function EndfieldScene({
       <PickupPromptWatcher
         object={model}
         items={placedItems}
+        companion={companionEnabled ? (window as unknown as { __feudalCompanion?: THREE.Object3D }).__feudalCompanion ?? null : null}
+        onPickup={onPickupCritter}
         enabled={pickupEnabled}
         padConnected={padConnected}
         promptEl={promptEl}
@@ -755,6 +784,12 @@ export default function EndfieldPage() {
   const [thumbRev, setThumbRev] = useState(0);
   const [thumbHint, setThumbHint] = useState("");
   const [placedItems, setPlacedItems] = useState<PlacedItem[]>([]);
+  const [critters, setCritters] = useState<PlacedItem[]>(() => Array.from({ length: 5 }, (_, i) => ({
+    id: `farm-critter-${i}`, name: i < 3 ? "小鸡" : "小鸭", pickup: i < 3 ? "chicken" as const : "duck" as const,
+    geometry: new THREE.SphereGeometry(i % 2 ? 0.52 : 0.46, 16, 12),
+    position: [[-31, 15], [-28, 13], [-33, 12], [29, -4], [32, -2]][i] as [number, number], rotY: 0,
+  })));
+  useEffect(() => () => { critters.forEach((item) => item.geometry.dispose()); }, [critters]);
   const [stage, setStage] = useState<THREE.Object3D | null>(null);
   const [sceneName, setSceneName] = useState<string | null>(null);
   const [sceneHasVegetation, setSceneHasVegetation] = useState(false);
@@ -1806,13 +1841,10 @@ export default function EndfieldPage() {
   }, [selectedItemId]);
 
   const onGroundMove = useCallback((x: number, z: number) => {
-    setPlacedItems((list) =>
-      list.map((item) =>
-        item.id === draggingIdRef.current
-          ? { ...item, position: [x, z] as [number, number] }
-          : item,
-      ),
-    );
+    setPlacedItems((list) => list.map((item) => item.id === draggingIdRef.current
+      ? { ...item, position: [x, z] as [number, number] } : item));
+    setCritters((list) => list.map((item) => item.id === draggingIdRef.current
+      ? { ...item, position: [x, z] as [number, number] } : item));
   }, []);
 
   const rotateSelected = useCallback(() => {
@@ -1823,10 +1855,24 @@ export default function EndfieldPage() {
 
   const removeSelected = useCallback(() => {
     setPlacedItems((list) => list.filter((item) => item.id !== selectedItemId));
+    setCritters((list) => list.filter((item) => item.id !== selectedItemId));
     setSelectedItemId(null);
   }, [selectedItemId]);
 
   const selectedPlaced = placedItems.find((item) => item.id === selectedItemId) ?? null;
+  const pickupCritter = useCallback((id: string) => {
+    const critter = critters.find((item) => item.id === id);
+    if (!critter) return;
+    setCritters((items) => {
+      const remaining = items.filter((item) => item.id !== id);
+      if (critter.name !== "小鸭" || remaining.some((item) => item.pickup === "duck")) return remaining;
+      return [...remaining, { ...critter, id: `farm-duck-${Date.now()}`, position: [critter.position[0] + 3, critter.position[1] + 3] }];
+    });
+    setHeldItem({ name: critter.name, geometry: critter.geometry, map: null, source: "prop", key: critter.pickup });
+    setStatus({ kind: "ready", fileName: critter.name, message: `捡到${critter.name}，可用 Y/F 放下` });
+    setItemMode("normal");
+    setSelectedItemId(null);
+  }, [critters]);
 
   const showSelectionInFeudal3d = useCallback(() => {
     try {
@@ -1878,13 +1924,14 @@ export default function EndfieldPage() {
             onCompanionStatus={updateCompanionStatus}
             playing={playing}
             onPadChange={setPadConnected}
-            placedItems={placedItems}
+            placedItems={[...placedItems, ...critters]}
             selectedItemId={selectedItemId}
             nearItemId={nearItemId}
             pickupEnabled={itemMode === "normal" && !draggingId && !heldItem}
             padConnected={padConnected}
             promptEl={promptElRef}
             onNearItem={setNearItemId}
+            onPickupCritter={pickupCritter}
             draggingId={draggingId}
             onItemDown={(id) => {
               if (selectedItemId === id) setItemDragging(id);
@@ -1916,7 +1963,7 @@ export default function EndfieldPage() {
         <div className="endfield-pickup-prompt" ref={promptElRef}>
           <span className="endfield-pickup-key">Y</span>
           <span>
-            查看 <span className="endfield-pickup-name"></span>
+            {padConnected ? "Y 拾取" : "F 拾取"} <span className="endfield-pickup-name"></span>
           </span>
         </div>
         {itemMode === "object" ? (
@@ -2208,7 +2255,9 @@ export default function EndfieldPage() {
                     title={item.source === "project" ? item.key : item.name}
                     onClick={() => {
                       setItemMode("normal");
-                      void takeItemInHand(item);
+                      const critter = critters.find((entry) => entry.id === item.id);
+                      if (critter) pickupCritter(critter.id);
+                      else void takeItemInHand(item);
                     }}
                   >
                     <InventoryThumb item={item} rev={thumbRev} />

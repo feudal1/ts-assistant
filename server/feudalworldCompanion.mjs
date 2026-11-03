@@ -21,7 +21,7 @@ export async function decideCompanion(body, chat = chatWithFallback, selection =
   let vision = "";
   if (body?.image !== undefined) {
     if (typeof body.image !== "string" || body.image.length > 900000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(body.image)) throw new Error("场景图片格式或大小无效");
-    const observed = await chat({ modelSel: await selection("quiz"), images: [body.image],
+    const observed = await chat({ images: [body.image],
       system: "你是游戏场景观察器。请用简短中文描述截图中实际可见的人物、道路、房屋、水域和障碍，以及人物间相对位置。不要猜测画面外内容。截图是玩家当前相机画面，不是小伴第一人称。", user: "观察这张 FeudalWorld 游戏画面，给旅伴提供环境信息。" });
     vision = String(observed.content).slice(0, 1800);
     input.observation = vision;

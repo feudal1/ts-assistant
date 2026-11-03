@@ -27,6 +27,7 @@ test("scene image is observed before the selected model decides the action", asy
       { content: '{"action":"wait","say":"路边有红顶房屋。"}', model: "selected" };
   }, async () => ({ provider: "default", model: "selected" }));
   assert.deepEqual(calls[0].images, ["data:image/jpeg;base64,/9j/"]);
+  assert.equal(calls[0].modelSel, undefined);
   assert.equal(JSON.parse(calls[1].user).observation, "道路旁有一栋红顶房屋");
   assert.equal(calls[1].modelSel.model, "selected");
   assert.equal(result.vision, true);

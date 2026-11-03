@@ -58,7 +58,9 @@ export function AiCompanion({ player, stage, command, onStatus }: {
     let alive = true, busy = false;
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
+    const canThink = () => context.current.stage?.userData.feudalworldBuiltin === true && !document.hidden;
     const decide = async (message?: string) => {
+      if (!canThink()) return;
       if (busy) { if (message) pending.current = message; return; }
       busy = true;
       clearTimeout(timer);
@@ -69,32 +71,39 @@ export function AiCompanion({ player, stage, command, onStatus }: {
           method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
           body: JSON.stringify({ player: current.player.position, companion: current.body.root.position,
             scene: current.stage?.userData.feudalworldBuiltin ? "河湾小镇" : "当前场景",
-            image: current.captureView(),
+            image: message ? current.captureView() : undefined,
             previousAction: action.current, message, history: history.current }),
         });
         const data = await response.json() as Decision & { message?: string };
         if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
         if (!alive) return;
+        history.current = [...history.current, ...(message ? [`用户：${message}`] : [])].slice(-8);
         action.current = data.action;
         if (data.action === "jump") jump.current = 0;
         if (data.action === "explore") target.current.copy(current.player.position).add(new THREE.Vector3(Math.random() * 60 - 30, 0, Math.random() * 60 - 30));
         setSay(data.say);
-        history.current = [...history.current, ...(message ? [`用户：${message}`] : []), `小伴：${data.say}（${data.action}）`].slice(-8);
+        history.current = [...history.current, `小伴：${data.say}（${data.action}）`].slice(-8);
         current.onStatus(`${data.model || "AI"} · ${data.say}`);
       } catch (error) {
         if (alive) { action.current = "wait"; current.onStatus(`小伴暂时无法思考：${error instanceof Error ? error.message : String(error)}`); }
       } finally {
         busy = false;
-        if (alive) {
+        if (alive && canThink()) {
           const queued = pending.current; pending.current = undefined;
           if (queued) void decide(queued);
-          else timer = setTimeout(() => void decide(), 20000);
+          else if (action.current === "follow" || action.current === "explore") timer = setTimeout(() => void decide(), 20000);
         }
       }
     };
+    const visibility = () => {
+      clearTimeout(timer);
+      if (document.hidden) { controller.abort(); action.current = "wait"; }
+      else if (alive && !busy) void decide("回到河湾了，继续探索。");
+    };
+    document.addEventListener("visibilitychange", visibility);
     request.current = (message) => void decide(message);
     void decide();
-    return () => { alive = false; clearTimeout(timer); controller.abort(); pending.current = undefined; };
+    return () => { alive = false; clearTimeout(timer); controller.abort(); pending.current = undefined; document.removeEventListener("visibilitychange", visibility); };
   }, [body]);
   useEffect(() => { if (command.id) request.current(command.message); }, [command]);
   useFrame((_, delta) => {
