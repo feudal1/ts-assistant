@@ -222,7 +222,7 @@
       ],
       "answer": "A",
       "analysis": "令 \\(u=\\ln x\\)，则 \\(\\mathrm{d}u=\\dfrac{1}{x}\\mathrm{d}x\\)，原式 \\(=\\displaystyle\\int_0^1 u\\,\\mathrm{d}u=\\dfrac{1}{2}\\)。",
-      "copyText": "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\$（　）\nA. \\dfrac{1}{2}\\)\nB. \\(1\\)\nC. \\(\\dfrac{e}{2}\\)\nD. \\(e-1\\)",
+      "copyText": "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\)（　）\nA. \\(\\dfrac{1}{2}\\)\nB. \\(1\\)\nC. \\(\\dfrac{e}{2}\\)\nD. \\(e-1\\)",
       "dup": {
         "attempts": 1,
         "similarity": 0.16,
