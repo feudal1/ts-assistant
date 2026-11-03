@@ -1,0 +1,137 @@
+import { Html } from "@react-three/drei";
+import { useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+import ModelPicker from "../ModelPicker";
+import { createVillagePlayer } from "../feudalworld/villageWorld";
+import { moveInWorld } from "../feudalworld/worldPhysics";
+import { createLocomotionClips, installLocomotion, JUMP_DURATION, jumpHeight, updateLocomotion } from "./locomotion";
+
+type Decision = { action: "follow" | "wait" | "explore" | "jump"; say: string; model?: string };
+export type CompanionCommand = { id: number; message: string };
+export function AiCompanion({ player, stage, command, onStatus }: {
+  player: THREE.Object3D; stage: THREE.Object3D | null; command: CompanionCommand;
+  onStatus: (text: string) => void;
+}) {
+  const body = useMemo(() => {
+    const { root } = createVillagePlayer();
+    root.name = "AI旅伴小伴";
+    root.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        const material = object.material as THREE.MeshStandardMaterial;
+        if (material.color.getHexString() === "326b76") {
+          const cloth = material.clone(); cloth.color.set("#aa725c"); object.material = cloth;
+        }
+      }
+    });
+    root.position.copy(player.position).add(new THREE.Vector3(14, 0, 8));
+    return { root, runtime: installLocomotion(root, new THREE.AnimationMixer(root), createLocomotionClips(root)) };
+  }, [player, stage]);
+  const action = useRef<Decision["action"]>("wait");
+  const jump = useRef(-1);
+  const target = useRef(new THREE.Vector3());
+  const [say, setSay] = useState("你好，我是小伴。");
+  const context = useRef({ player, stage, body, onStatus });
+  context.current = { player, stage, body, onStatus };
+  const history = useRef<string[]>([]);
+  const request = useRef<(message?: string) => void>(() => {});
+  const pending = useRef<string | undefined>(undefined);
+  useEffect(() => () => {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    body.root.traverse((object) => {
+      if (object instanceof THREE.Mesh) { geometries.add(object.geometry); materials.add(object.material as THREE.Material); }
+    });
+    geometries.forEach((geometry) => geometry.dispose()); materials.forEach((material) => material.dispose());
+  }, [body]);
+  useEffect(() => {
+    let alive = true, busy = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const controller = new AbortController();
+    const decide = async (message?: string) => {
+      if (busy) { if (message) pending.current = message; return; }
+      busy = true;
+      clearTimeout(timer);
+      const current = context.current;
+      current.onStatus("小伴思考中…");
+      try {
+        const response = await fetch("/api/endfield/companion", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+          body: JSON.stringify({ player: current.player.position, companion: current.body.root.position,
+            scene: current.stage?.userData.feudalworldBuiltin ? "河湾小镇" : "当前场景",
+            previousAction: action.current, message, history: history.current }),
+        });
+        const data = await response.json() as Decision & { message?: string };
+        if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+        if (!alive) return;
+        action.current = data.action;
+        if (data.action === "jump") jump.current = 0;
+        if (data.action === "explore") target.current.copy(current.player.position).add(new THREE.Vector3(Math.random() * 60 - 30, 0, Math.random() * 60 - 30));
+        setSay(data.say);
+        history.current = [...history.current, ...(message ? [`用户：${message}`] : []), `小伴：${data.say}（${data.action}）`].slice(-8);
+        current.onStatus(`${data.model || "AI"} · ${data.say}`);
+      } catch (error) {
+        if (alive) { action.current = "wait"; current.onStatus(`小伴暂时无法思考：${error instanceof Error ? error.message : String(error)}`); }
+      } finally {
+        busy = false;
+        if (alive) {
+          const queued = pending.current; pending.current = undefined;
+          if (queued) void decide(queued);
+          else timer = setTimeout(() => void decide(), 20000);
+        }
+      }
+    };
+    request.current = (message) => void decide(message);
+    void decide();
+    return () => { alive = false; clearTimeout(timer); controller.abort(); pending.current = undefined; };
+  }, [body]);
+  useEffect(() => { if (command.id) request.current(command.message); }, [command]);
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const root = body.root;
+    const destination = action.current === "follow" ? player.position : target.current;
+    const distance = Math.hypot(destination.x - root.position.x, destination.z - root.position.z);
+    let moved = 0;
+    if ((action.current === "follow" && distance > 18) || (action.current === "explore" && distance > 3)) {
+      const speed = action.current === "follow" && distance > 65 ? 64.6 : 38;
+      const step = Math.min(distance, speed * dt);
+      const dx = (destination.x - root.position.x) / distance * step;
+      const dz = (destination.z - root.position.z) / distance * step;
+      const collision = stage?.userData.feudalworldCollision;
+      const next = collision ? moveInWorld(root.position.x, root.position.z, dx, dz, 3.5, collision) : { x: root.position.x + dx, z: root.position.z + dz };
+      moved = Math.hypot(next.x - root.position.x, next.z - root.position.z);
+      root.position.x = next.x; root.position.z = next.z;
+      const yaw = Math.atan2(dx, dz);
+      root.rotation.y += Math.atan2(Math.sin(yaw - root.rotation.y), Math.cos(yaw - root.rotation.y)) * Math.min(1, dt * 10);
+    }
+    if (jump.current >= 0) {
+      jump.current += dt; root.position.y = jumpHeight(jump.current);
+      if (jump.current >= JUMP_DURATION) { jump.current = -1; root.position.y = 0; action.current = "wait"; }
+    }
+    const state = jump.current >= 0 ? "jump" : moved > 0.001 ? (distance > 65 ? "run" : "walk") : "idle";
+    updateLocomotion(body.runtime, state, 1); body.runtime.mixer.update(dt);
+    root.userData.aiAction = action.current;
+    (window as unknown as Record<string, unknown>).__feudalCompanion = root;
+  });
+  return <group><primitive object={body.root} dispose={null} /><CompanionBubble root={body.root} say={say} /></group>;
+}
+
+function CompanionBubble({ root, say }: { root: THREE.Object3D; say: string }) {
+  const anchor = useRef<THREE.Group>(null);
+  useFrame(() => { anchor.current?.position.set(root.position.x, root.position.y + 26, root.position.z); });
+  return <group ref={anchor}><Html center distanceFactor={65} style={{ pointerEvents: "none", width: 170, textAlign: "center", background: "#fffffff0", borderRadius: 8, padding: 6, fontSize: 13, color: "#283b38" }}><strong>AI 小伴</strong><div>{say}</div></Html></group>;
+}
+
+export function CompanionPanel({ enabled, onToggle, status, onCommand }: {
+  enabled: boolean; onToggle: () => void; status: string; onCommand: (message: string) => void;
+}) {
+  const [message, setMessage] = useState("");
+  return <aside className="feudalworld-companion-panel">
+    <button type="button" onClick={onToggle}>{enabled ? "移除 AI 小伴" : "加入 AI 小伴"}</button>
+    {enabled && <><p>与「模型设置 → 出题」共用 AI 选择</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
+      <form onSubmit={(event) => { event.preventDefault(); if (message.trim()) { onCommand(message.trim()); setMessage(""); } }}>
+        <input aria-label="对小伴说话" placeholder="跟着我 / 等一下 / 去附近逛逛" value={message} maxLength={1000} onChange={(event) => setMessage(event.target.value)} />
+        <button type="submit" disabled={!message.trim()}>发送</button>
+      </form></>}
+  </aside>;
+}

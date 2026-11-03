@@ -14,6 +14,7 @@ import {
 import { MMDAnimationHelper } from "three-stdlib";
 import * as THREE from "three";
 import { CharacterController, type MmdHelperLike } from "./endfield/CharacterController";
+import { AiCompanion, CompanionPanel, type CompanionCommand } from "./endfield/AiCompanion";
 import { GameTrees } from "./endfield/GameTrees";
 import { fetchEndfieldWeapons, fetchFeudal3dItems, itemThumbnailUrl, loadFeudal3dItemGeometry, loadFeudal3dProjectGeometry, loadPropGeometry, loadPropMap, loadWeaponGeometry, loadWeaponMap, type Feudal3dItem } from "./endfield/feudal3dItems";
 import { getChatProxyDefaultOrigin } from "./chatProxyUrl";
@@ -217,7 +218,7 @@ function recentProjectThumb(path: string, thumbDataUrl?: string): string {
   return `${getChatProxyDefaultOrigin()}/api/chat-artifact?path=${encodeURIComponent(side)}`;
 }
 
-/** RT 圆形菜单：先选入口，再进入物品栏 / 人物 / 场景。 */
+/** 三杠键 圆形菜单：先选入口，再进入物品栏 / 人物 / 场景。 */
 type SpaceMode = "normal" | "wheel" | "inventory" | "character" | "scene" | "object";
 
 const WHEEL_CHOICES = [
@@ -498,6 +499,9 @@ function EndfieldScene({
   sceneName,
   sceneHasVegetation,
   onNudgeItem,
+  companionEnabled,
+  companionCommand,
+  onCompanionStatus,
 }: {
   model: THREE.Object3D | null;
   showSkeleton: boolean;
@@ -530,6 +534,9 @@ function EndfieldScene({
   sceneName: string | null;
   sceneHasVegetation: boolean;
   onNudgeItem?: (dx: number, dz: number) => void;
+  companionEnabled: boolean;
+  companionCommand: CompanionCommand;
+  onCompanionStatus: (text: string) => void;
 }) {
   // 调试口：控制台/自动化可读取场景与骨骼状态
   useEffect(() => {
@@ -574,6 +581,7 @@ function EndfieldScene({
       <ControlsGate disabled={Boolean(draggingId)} />
 
       {model ? <LoadedModel object={model} /> : null}
+      {model && companionEnabled ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
         <CharacterController
@@ -686,6 +694,9 @@ function ObjectWindow({
 }
 
 export default function EndfieldPage() {
+  const [companionEnabled, setCompanionEnabled] = useState(true);
+  const [companionStatus, setCompanionStatus] = useState("");
+  const [companionCommand, setCompanionCommand] = useState<CompanionCommand>({ id: 0, message: "" });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const motionInputRef = useRef<HTMLInputElement | null>(null);
   const modelRef = useRef<THREE.Object3D | null>(null);
@@ -1190,7 +1201,7 @@ export default function EndfieldPage() {
     setDragging(false);
   };
 
-  // ---- 手柄：RT 开圆形菜单（物品栏 / 人物 / 场景）；RT+RS 开视角调节；Y/F 近距拾取；手持时 A/F 放在面前；B=返回（键盘 I/V/F/Enter/Esc 兜底） ----
+  // ---- 手柄：三杠键 开圆形菜单（物品栏 / 人物 / 场景）；三杠键+RS 开视角调节；Y/F 近距拾取；手持时 Y/F 放在面前；B=返回（键盘 I/V/F/Enter/Esc 兜底） ----
   const invStateRef = useRef({
     mode: "normal" as SpaceMode,
     page: 0,
@@ -1274,7 +1285,7 @@ export default function EndfieldPage() {
         key: item.key,
         projectPath: item.projectPath,
       });
-      setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（走到位置按 A/F 放下）` });
+      setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（走到位置按 Y/F 放下）` });
     } catch (err) {
       if (!mountedRef.current) return;
       setStatus({
@@ -1298,7 +1309,7 @@ export default function EndfieldPage() {
     });
     setObjectTargetId(null);
     setItemMode("normal");
-    setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（走到位置按 A/F 放下）` });
+    setStatus({ kind: "ready", fileName: item.name, message: `手持：${item.name}（走到位置按 Y/F 放下）` });
   }, []);
 
   const editPlaced = useCallback(async (item: PlacedItem) => {
@@ -1343,6 +1354,7 @@ export default function EndfieldPage() {
   useEffect(() => {
     // 键盘兜底：F 拿起/放下、Enter 确认、Esc 取消/关菜单、I 开物品栏、V 切第一人称
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement | null)?.matches("input, textarea, select, [contenteditable=true]")) return;
       if (e.repeat) return;
       if (e.code === "KeyF") fEdgeRef.current = true;
       if (e.code === "Escape") escEdgeRef.current = true;
@@ -1357,13 +1369,13 @@ export default function EndfieldPage() {
     let lastDir = ""; // 菜单摇杆导航的上一次方向（边沿触发）
     let lastViewDir = ""; // 视角面板摇杆导航的上一次方向
     let viewRepeat = 0; // 视角面板滑杆按住连调的计时
-    const prev = { rt: false, rs: false, a: false, b: false, y: false, lb: false, rb: false };
+    const prev = { menu: false, rs: false, a: false, b: false, y: false, lb: false, rb: false };
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const dt = Math.min((performance.now() - last) / 1000, 0.05);
       last = performance.now();
       const pad = sampleEndfieldPad();
-      const edge = (key: "rt" | "rs" | "a" | "b" | "y" | "lb" | "rb") => {
+      const edge = (key: "menu" | "rs" | "a" | "b" | "y" | "lb" | "rb") => {
         const v = pad[key];
         const e = v && !prev[key];
         prev[key] = v;
@@ -1404,16 +1416,16 @@ export default function EndfieldPage() {
         setMenuIndex(0);
       };
 
-      // RT+RS（同按）或键盘 V：开关视角调节面板
-      if ((edge("rs") && pad.rt) || vNow) {
+      // 三杠键+RS（同按）或键盘 V：开关视角调节面板
+      if ((edge("rs") && pad.menu) || vNow) {
         const next = !st.view;
         setViewPanel(next);
         setViewIndex(0);
         if (next && st.mode !== "normal") setItemMode("normal");
       } else if (st.view && escNow) {
         setViewPanel(false);
-      } else if (edge("rt") || iNow) {
-        // RT（或键盘 I）：开关圆形菜单。已在子页里再按一次直接关掉。
+      } else if (edge("menu") || iNow) {
+        // 三杠键（或键盘 I）：开关圆形菜单。已在子页里再按一次直接关掉。
         if (st.mode === "normal") {
           setWheelIndex(0);
           setItemMode("wheel");
@@ -1465,8 +1477,8 @@ export default function EndfieldPage() {
 
       if (st.mode === "normal") {
         if (st.held) {
-          // 手持：A/F/回车 放在角色面前
-          if (edge("a") || fNow || enterNow) {
+          // 手持：Y/F/回车 放在角色面前
+          if (edge("y") || fNow || enterNow) {
             const held = st.held;
             if (mesh) {
               setPlacedItems((list) => [...list, { id: `placed-${Date.now()}`, ...held, ...dropPose(mesh) }]);
@@ -1840,6 +1852,9 @@ export default function EndfieldPage() {
             bounds={bounds}
             resetKey={resetKey}
             helper={sharedHelper as MmdHelperLike | null}
+            companionEnabled={companionEnabled}
+            companionCommand={companionCommand}
+            onCompanionStatus={setCompanionStatus}
             playing={playing}
             onPadChange={setPadConnected}
             placedItems={placedItems}
@@ -1875,7 +1890,7 @@ export default function EndfieldPage() {
           />
         </Canvas>
         {stage?.userData.feudalworldBuiltin ? (
-          <div className="feudalworld-scene-tag"><strong>河湾小镇</strong><span>WASD / 左摇杆移动 · Shift / 按左摇杆跑步 · 空格 / 手柄 X 跳跃</span></div>
+          <div className="feudalworld-scene-tag"><strong>河湾小镇</strong><span>WASD / 左摇杆移动 · Shift / 按左摇杆跑步 · 空格 / A 跳跃 · 三杠键 / I 菜单</span></div>
         ) : null}
         <div className="endfield-pickup-prompt" ref={promptElRef}>
           <span className="endfield-pickup-key">Y</span>
@@ -1987,6 +2002,7 @@ export default function EndfieldPage() {
             </div>
           </div>
         ) : null}
+        {itemMode === "normal" ? <CompanionPanel enabled={companionEnabled} onToggle={() => setCompanionEnabled((enabled) => !enabled)} status={companionStatus} onCommand={(message) => setCompanionCommand((current) => ({ id: current.id + 1, message }))} /> : null}
         {itemMode === "character" ? (
           <div className="endfield-inventory">
             <div className="endfield-inventory-panel endfield-char-panel">
@@ -2027,7 +2043,7 @@ export default function EndfieldPage() {
                 </section>
                 <section className={charCol === 1 ? "endfield-char-col endfield-char-col--active" : "endfield-char-col"}>
                   <h3>动作</h3>
-                  <p className="endfield-char-empty">自带站立、走路、跑步、跳跃。Shift / 按左摇杆跑步；空格 / 手柄 X 跳跃。VMD 可替换行走或跑步动作。</p>
+                  <p className="endfield-char-empty">自带站立、走路、跑步、跳跃。Shift / 按左摇杆跑步；空格 / 手柄 A 跳跃。VMD 可替换行走或跑步动作。</p>
                   <div className="endfield-char-list">
                     {motions.length === 0 ? <p className="endfield-char-empty">还没有 VMD 动作</p> : null}
                     {motions.map((row, i) => (
@@ -2277,7 +2293,7 @@ export default function EndfieldPage() {
         {dragging ? <div className="endfield-drop-overlay">松开以导入模型</div> : null}
         {!model && status.kind !== "loading" ? (
           <div className="endfield-empty">
-            <p>按 RT（键盘 I）打开菜单，在「人物」里选择角色，或将 .fbx / .glb / .gltf 拖到此处</p>
+            <p>按 三杠键（键盘 I）打开菜单，在「人物」里选择角色，或将 .fbx / .glb / .gltf 拖到此处</p>
             <p className="endfield-empty-sub">模型库目录：{MODELS_DIR_HINT}</p>
           </div>
         ) : null}

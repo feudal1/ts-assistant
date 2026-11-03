@@ -1,9 +1,9 @@
-/** 终末地手柄采样：RT 圆形菜单 / RT+RS 视角 / A 确认 / B 返回 / Y 拾取，左摇杆移动（标准映射） */
+/** 终末地手柄采样：三杠键 圆形菜单 / 三杠键+RS 视角 / A 确认 / B 返回 / Y 拾取，左摇杆移动（标准映射） */
 
 export type EndfieldPadSample = {
   ax: number;
   ay: number;
-  rt: boolean;
+  menu: boolean;
   rs: boolean;
   a: boolean;
   b: boolean;
@@ -37,13 +37,13 @@ export function sampleEndfieldPad(): EndfieldPadSample {
     }
   }
   if (!pad) {
-    return { ax: 0, ay: 0, rt: false, rs: false, a: false, b: false, y: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false, connected: false };
+    return { ax: 0, ay: 0, menu: false, rs: false, a: false, b: false, y: false, lb: false, rb: false, du: false, dd: false, dl: false, dr: false, connected: false };
   }
   const pressed = (i: number) => (pad.buttons[i]?.pressed ?? false) || (pad.buttons[i]?.value ?? 0) > TRIGGER;
   return {
     ax: shape(pad.axes[0] ?? 0),
     ay: shape(pad.axes[1] ?? 0),
-    rt: pressed(7),
+    menu: pressed(9),
     rs: pressed(11),
     a: pressed(0),
     b: pressed(1),

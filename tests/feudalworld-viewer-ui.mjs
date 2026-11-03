@@ -7,7 +7,17 @@ const browser = await chromium.launch({ headless: true, channel: "msedge" });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
-  page.on("pageerror", (error) => { errors.push(error.message); console.error(error.message); });
+  let decisions = 0;
+  await page.route("**/api/endfield/companion", (route) => {
+    decisions++;
+    const request = route.request().postDataJSON();
+    return route.fulfill({ json: { action: request.message ? "jump" : "follow", say: request.message ? "好，跳一下！" : "我跟着你。", model: "test-model" } });
+  });
+  await page.addInitScript(() => {
+    window.__testButtons = Array.from({length: 17}, () => ({ pressed: false, value: 0 }));
+    navigator.getGamepads = () => [{ connected: true, axes: [0,0,0,0], buttons: window.__testButtons }];
+  });
+  page.on("pageerror", (error) => { if (!errors.length) console.error(error.stack); errors.push(error.message); });
   // Isolate the test's selection from the user's shared character/scene.
   let view = { model: "builtin:riverbend-traveler", scene: "河湾小镇（轻量）" };
   await page.route("**/api/endfield/view", (route) => {
@@ -47,6 +57,23 @@ try {
     await page.keyboard.up("Space");
   };
   await checkMovement();
+  assert.ok(decisions > 0);
+  await page.getByLabel("对小伴说话").fill("跳一下");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await page.waitForFunction(() => window.__feudalCompanion?.position.y > 1);
+  const button = async (index, pressed) => page.evaluate(([i, p]) => { window.__testButtons[i] = { pressed: p, value: Number(p) }; }, [index, pressed]);
+  await button(0, true);
+  await page.waitForFunction(() => window.__endfieldMesh.position.y > 2);
+  await button(0, false);
+  await page.waitForFunction(() => window.__endfieldMesh.position.y === 0);
+  await button(7, true); await page.waitForTimeout(150); await button(7, false);
+  assert.equal(await page.evaluate(() => window.__endfieldMode), "normal");
+  await button(9, true);
+  await page.waitForFunction(() => window.__endfieldMode === "wheel");
+  await button(9, false); await page.waitForTimeout(150);
+  await button(9, true);
+  await page.waitForFunction(() => window.__endfieldMode === "normal");
+  await button(9, false);
   await page.keyboard.press("KeyI");
   await page.getByText("人物", { exact: true }).first().click();
   await page.getByRole("button", { name: /河湾旅人/ }).waitFor();

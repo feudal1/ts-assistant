@@ -263,7 +263,7 @@ export function CharacterController({
     }
 
     const jump = jumpRef.current;
-    const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[2]?.pressed);
+    const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[0]?.pressed);
     if (movementEnabled && jumpPressed && !jump.pressed && jump.time < 0) {
       jump.time = 0;
       jump.ground = object.position.y;

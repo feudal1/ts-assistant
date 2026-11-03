@@ -25,6 +25,7 @@ try {
   console.warn("[chat-proxy] Feudal3D 接口未挂载（同级 feudal3d 仓库不在）:", err instanceof Error ? err.message : err);
 }
 import { handleEndfield } from "./endfieldStore.mjs";
+import { handleCompanion } from "./feudalworldCompanion.mjs";
 import { ensureDshWeb } from "./dshWeb.mjs";
 import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
@@ -5631,6 +5632,7 @@ async function completeChatPlain(initialMessages) {
 const server = createServer(async (req, res) => {
   if (await handleHinaStory(req, res)) return;
   if (await handleFeudalExact(req, res)) return;
+  if (await handleCompanion(req, res)) return;
   if (await handleEndfield(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
   if (handleSkyrimLive(req, res)) return;
