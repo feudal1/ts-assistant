@@ -84,3 +84,11 @@ AI 计费：小伴只在当前页面已挂载时工作；初次思考和每 20 �
 ## AI 二次元表情包
 
 小伴（含六足头顶气泡）和镇民对话支持 AI 返回可选 `sticker` ID，按语境发送本地 GIF，也可直接说“发个抱抱表情包”。素材与来源清单在 `public/feudalworld-stickers/`；不依赖外部图床。非法 ID 被服务端忽略，旧的不含表情字段的回复继续正常显示。
+
+## QQ 群聊持续学习
+
+采集器在同级 `python-tools/qq_learning`，通过 NapCat 本机 HTTP 接口读取随机群聊。默认每天 3 群、200 条当天消息、20 张不重复候选图片，北京时间 22 点标注与归纳；不开私聊，不发送消息。安装、开机任务、扫码与诊断见该目录 README。
+
+`C:/my_data/feudalworld/qq-learning/catalog.json` 中仅 `isSticker=true` 的素材供游戏使用；服务端读取最近 60 张加入 AI 表情选择清单，旧表情记录仍能按 ID 取图。`study-YYYY-MM-DD.json` 最近三天归纳作为对话表达参考。`QQ_LEARNING_HOME` 可覆盖数据目录，服务与工作助手须保持一致。
+
+图片通过 `/api/endfield/qq-sticker?id=qq_<hash>` 按严格清单读取，不接受任意路径。个人群聊、候选图片、模型输出和配置不入源码仓库，跨电脑不自动同步。标注命令 `scripts/qq-learning-label.mjs` 复用出题模型配置，只解析 JSON，不执行模型生成代码。学习不改变模型权重。
