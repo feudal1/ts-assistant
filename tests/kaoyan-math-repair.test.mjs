@@ -32,6 +32,31 @@ test("缺闭合的 \\( 按普通文本放行，不吞后面内容", () => {
   assert.equal(repairMathDelims(bad), bad);
 });
 
+test("真实翻车样例：缺闭合段内 \\$ 当收尾 \\) 就地闭合", () => {
+  // 2026-11-03 真实落盘：模型把收尾 \\) 写成 \\$，KaTeX 整段不渲染
+  const bad = "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\$（　）";
+  const fixed = "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\)（　）";
+  assert.equal(repairMathDelims(bad), fixed);
+});
+
+test("缺闭合段内裸 $ 同样当收尾闭合", () => {
+  assert.equal(repairMathDelims("算 \\(\\int_0^1 x\\,dx=$（　）"), "算 \\(\\int_0^1 x\\,dx=\\)（　）");
+});
+
+test("copyText 多段合并文本：$ 闭合后后面的选项段正常解析", () => {
+  // 题干坏的 \\$ 不能借后面选项的 \\) 提前闭合，把选项吞进公式
+  const bad =
+    "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\$（　）\nA. \\(\\dfrac{1}{2}\\)\nB. \\(1\\)";
+  const fixed =
+    "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\)（　）\nA. \\(\\dfrac{1}{2}\\)\nB. \\(1\\)";
+  assert.equal(repairMathDelims(bad), fixed);
+});
+
+test("缺闭合段内没有 $ 时维持放行不变", () => {
+  const bad = "面积 \\(S=\\pi r^2，半径为 r";
+  assert.equal(repairMathDelims(bad), bad);
+});
+
 test("孤儿 \\)（没有开段）丢弃", () => {
   assert.equal(repairMathDelims("半径 r\\)，求周长"), "半径 r，求周长");
 });
@@ -45,6 +70,9 @@ test("幂等：修复结果再修一遍不变", () => {
   const bad = "设随机变量 \\(X\\sim N(2,4\\()\\))，则 \\(P(X<4)=\\)";
   const once = repairMathDelims(bad);
   assert.equal(repairMathDelims(once), once);
+  const dollarBad = "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\$（　）\nA. \\(\\dfrac{1}{2}\\)";
+  const dollarOnce = repairMathDelims(dollarBad);
+  assert.equal(repairMathDelims(dollarOnce), dollarOnce);
 });
 
 test("空与非字符串输入返回空串", () => {

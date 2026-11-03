@@ -27,6 +27,7 @@ export function repairMathDelims(raw: string | null | undefined): string {
       let j = i + 2;
       let closed = false;
       let droppedNested = false;
+      let dollarClose = false;
       while (j < n) {
         if (text[j] === "\\" && text[j + 1] === "\\") {
           inner += "\\\\";
@@ -43,8 +44,21 @@ export function repairMathDelims(raw: string | null | undefined): string {
           j += 2;
           continue;
         }
+        // 开段内出现 $（含 \$）：当收尾 \) 用，就地闭合，其后内容留在公式外继续扫描
+        if (text[j] === "$") {
+          dollarClose = true;
+          j += 1;
+          break;
+        }
         inner += text[j];
         j += 1;
+      }
+      if (dollarClose) {
+        // \$ 连同前面的单个转义反斜杠一起去掉
+        const end = inner.endsWith("\\") && !inner.endsWith("\\\\") ? inner.length - 1 : inner.length;
+        out += "\\(" + inner.slice(0, end) + "\\)";
+        i = j;
+        continue;
       }
       if (!closed) {
         out += "\\(";

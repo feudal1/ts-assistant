@@ -6,7 +6,10 @@
  * - 数学段内嵌套的 \( 直接丢（真定界符不会嵌套）；第一个 \) 即视为闭合；
  * - 闭合时段内圆括号恰好差一个、段后又紧跟另一个，吸收进段里（\(f(x\)) → \(f(x)\)）；
  * - 丢弃过嵌套 \( 的段，闭合后紧跟的 ) 一并丢（本次样例：嵌套垃圾总伴一个冗余括号）；
- * - 没有开段的孤儿 \) 丢掉；缺闭合的 \( 按普通文本放行，免得吞掉后面全部内容；
+ * - 没有开段的孤儿 \) 丢掉；开段内一遇到 $（含 \$）就地换成 \) 闭合——提示词禁 $，
+ *   段内 $ 只能是想写的收尾定界符（2026-11-03 实样
+ *   \(\displaystyle\int_1^{e}\frac{\ln x}{x}\,\mathrm{d}x=\$（　）），其后内容留在公式外
+ *   继续正常扫描；完全缺闭合（无 $ 可借）的 \( 才按普通文本放行，免得吞掉后面全部内容；
  * - LaTeX 的 \\ 是转义反斜杠/换行（pmatrix 换行等），不作定界符起点，原样保留。
  * 渲染端 src/mathRepair.ts 是同一算法的 TS 副本，改逻辑两边要同步
  * （用例见 tests/kaoyan-math-repair.test.mjs）。
@@ -35,6 +38,7 @@ export function repairMathDelims(raw) {
       let j = i + 2;
       let closed = false;
       let droppedNested = false;
+      let dollarClose = false;
       while (j < n) {
         if (text[j] === "\\" && text[j + 1] === "\\") {
           inner += "\\\\";
@@ -52,8 +56,21 @@ export function repairMathDelims(raw) {
           j += 2;
           continue;
         }
+        // 开段内出现 $（含 \$）：当收尾 \) 用，就地闭合，其后内容留在公式外继续扫描
+        if (text[j] === "$") {
+          dollarClose = true;
+          j += 1;
+          break;
+        }
         inner += text[j];
         j += 1;
+      }
+      if (dollarClose) {
+        // \$ 连同前面的单个转义反斜杠一起去掉
+        const end = inner.endsWith("\\") && !inner.endsWith("\\\\") ? inner.length - 1 : inner.length;
+        out += "\\(" + inner.slice(0, end) + "\\)";
+        i = j;
+        continue;
       }
       if (!closed) {
         out += "\\(";
