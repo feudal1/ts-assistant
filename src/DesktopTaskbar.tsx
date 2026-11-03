@@ -484,10 +484,61 @@ function TaskbarChrome() {
   const [trayIcons, setTrayIcons] = useState<TaskbarTrayIcon[]>([]);
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
   const { volume, changeVolume, toggleMute } = useTaskbarVolume();
+  const windowsRef = useRef<HTMLDivElement | null>(null);
+  const [windowsScroll, setWindowsScroll] = useState({ left: false, right: false });
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  /** 窗口区两端箭头的可见性：对应方向还有被挡住的窗口才显示。 */
+  const updateWindowsScroll = useCallback(() => {
+    const el = windowsRef.current;
+    if (!el) return;
+    const canScroll = el.scrollWidth - el.clientWidth > 1;
+    const left = canScroll && el.scrollLeft > 1;
+    const right = canScroll && el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setWindowsScroll((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  // 竖向滚轮转横向滚动：条太矮（40 物理px）放不下滚动条，Chromium 默认也不滚横向容器。
+  // preventDefault 需要非 passive 监听，React 的 onWheel 是 passive，走原生 addEventListener。
+  useEffect(() => {
+    const el = windowsRef.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+      if (delta === 0) return;
+      event.preventDefault();
+      el.scrollLeft += delta;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // 列表增减 / 容器尺寸变化（远程桌面换分辨率）后重算箭头
+  useEffect(updateWindowsScroll, [openWindows, updateWindowsScroll]);
+  useEffect(() => {
+    const el = windowsRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(updateWindowsScroll);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [updateWindowsScroll]);
+
+  /** 当前活动窗口换了就把它滚进视野（inline nearest = 本来可见就不动，不打扰手动翻找）。 */
+  const activeHwnd = openWindows.find((item) => item.active)?.hwnd;
+  useEffect(() => {
+    if (!activeHwnd) return;
+    windowsRef.current
+      ?.querySelector(`[data-hwnd="${activeHwnd}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeHwnd]);
+
+  const nudgeWindows = useCallback((dir: number) => {
+    windowsRef.current?.scrollBy({ left: dir * 240, behavior: "smooth" });
   }, []);
 
   useEffect(() => {
@@ -695,27 +746,54 @@ function TaskbarChrome() {
           </button>
         ))}
       </div>
-      <div className="desktop-taskbar-windows">
-        {openWindows.map((item) => (
+      <div className="desktop-taskbar-windows-wrap">
+        <div className="desktop-taskbar-windows" ref={windowsRef} onScroll={updateWindowsScroll}>
+          {openWindows.map((item) => (
+            <button
+              key={item.hwnd}
+              type="button"
+              data-hwnd={item.hwnd}
+              className={
+                "desktop-taskbar-window" +
+                (item.active ? " desktop-taskbar-window--active" : "") +
+                (item.minimized ? " desktop-taskbar-window--min" : "")
+              }
+              title={`${item.title}（左键切换，右键关闭）`}
+              onClick={() => toggleWindow(item)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                closeWindow(item);
+              }}
+            >
+              {item.iconDataUrl ? <img src={item.iconDataUrl} alt="" /> : null}
+              <span>{item.title}</span>
+            </button>
+          ))}
+        </div>
+        {windowsScroll.left ? (
           <button
-            key={item.hwnd}
             type="button"
-            className={
-              "desktop-taskbar-window" +
-              (item.active ? " desktop-taskbar-window--active" : "") +
-              (item.minimized ? " desktop-taskbar-window--min" : "")
-            }
-            title={`${item.title}（左键切换，右键关闭）`}
-            onClick={() => toggleWindow(item)}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              closeWindow(item);
-            }}
+            className="desktop-taskbar-windows-arrow desktop-taskbar-windows-arrow--left"
+            title="往前翻窗口（窗口区滚滚轮也行）"
+            onClick={() => nudgeWindows(-1)}
           >
-            {item.iconDataUrl ? <img src={item.iconDataUrl} alt="" /> : null}
-            <span>{item.title}</span>
+            <svg viewBox="0 0 8 12" width="8" height="12" aria-hidden focusable="false">
+              <path d="M6.5 1L1.5 6l5 5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </button>
-        ))}
+        ) : null}
+        {windowsScroll.right ? (
+          <button
+            type="button"
+            className="desktop-taskbar-windows-arrow desktop-taskbar-windows-arrow--right"
+            title="往后翻窗口（窗口区滚滚轮也行）"
+            onClick={() => nudgeWindows(1)}
+          >
+            <svg viewBox="0 0 8 12" width="8" height="12" aria-hidden focusable="false">
+              <path d="M1.5 1l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        ) : null}
       </div>
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}

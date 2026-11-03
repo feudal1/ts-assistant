@@ -55,6 +55,17 @@ html.desktop-taskbar-root #root {
   color: #fff;
 }
 
+/* 窗口区：条矮（40 物理px）放不下滚动条，滚动条保持隐藏；溢出时靠窗口区滚滚轮 +
+   两端悬浮箭头（只在对应方向有被挡窗口时出现），活动窗口换动时自动滚入视野。 */
+.desktop-taskbar-windows-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
 .desktop-taskbar-windows {
   display: flex;
   align-items: center;
@@ -66,6 +77,37 @@ html.desktop-taskbar-root #root {
 
 .desktop-taskbar-windows::-webkit-scrollbar {
   height: 0;
+}
+
+.desktop-taskbar-windows-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  appearance: none;
+  border: 0;
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(29, 33, 41, 0.62);
+  color: #fff;
+  cursor: pointer;
+}
+
+.desktop-taskbar-windows-arrow:hover {
+  background: rgba(29, 33, 41, 0.85);
+}
+
+.desktop-taskbar-windows-arrow--left {
+  left: -1px;
+}
+
+.desktop-taskbar-windows-arrow--right {
+  right: -1px;
 }
 
 .desktop-taskbar-window {
