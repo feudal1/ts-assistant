@@ -672,7 +672,6 @@ export default function App() {
       }
     >
       <div className="app-main-col">
-      {isEndfieldTab ? null : (
       <nav className="root-nav root-nav--float" aria-label="主导航">
         <RootNavTabs
           tab={tab}
@@ -707,9 +706,8 @@ export default function App() {
           }
         />
       </nav>
-      )}
 
-      {ghost && !isEndfieldTab ? (
+      {ghost ? (
         <div
           className="root-tab-drag-ghost"
           style={{
