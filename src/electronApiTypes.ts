@@ -1140,6 +1140,8 @@ export interface ElectronApi {
   closeOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
   /** 唤起或收起 Windows 触摸键盘 */
   toggleTouchKeyboard: () => Promise<ShellRunResult>;
+  /** 一键熄屏：启动屏保并关闭显示器，动鼠标/键盘恢复（WebView2 宿主实现，Electron 下缺省） */
+  sleepDisplay?: () => Promise<ShellRunResult>;
   /** 唤起或收起任务栏上方的虚拟触摸板 */
   toggleVirtualTouchpad: () => Promise<ShellRunResult & { open: boolean }>;
   /** 虚拟触摸板手势：相对移动、点击、滚轮 */

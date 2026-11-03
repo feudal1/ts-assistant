@@ -718,6 +718,18 @@ function TaskbarChrome() {
       });
   }, []);
 
+  /** 一键熄屏：启动屏保并关闭显示器，动鼠标/键盘恢复（WebView2 宿主原生能力） */
+  const sleepDisplay = useCallback(() => {
+    void getElectronApi()
+      ?.sleepDisplay?.()
+      .then((result) => {
+        if (result && !result.success) setNotice(result.message || "熄屏失败");
+      })
+      .catch((e: unknown) => {
+        setNotice(e instanceof Error ? e.message : String(e));
+      });
+  }, []);
+
   const clock = formatClock(now);
 
   return (
@@ -798,6 +810,18 @@ function TaskbarChrome() {
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}
       </p>
+      {getElectronApi()?.sleepDisplay ? (
+        <button
+          type="button"
+          className="desktop-taskbar-btn desktop-taskbar-key"
+          title="一键熄屏：启动屏保并关闭显示器（动一下鼠标键盘恢复）"
+          onClick={sleepDisplay}
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden focusable="false">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+          </svg>
+        </button>
+      ) : null}
       <button type="button" className="desktop-taskbar-btn" title="打开任务管理器" onClick={openTaskManager}>
         管
       </button>
