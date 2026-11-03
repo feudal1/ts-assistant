@@ -8,7 +8,7 @@ import { verticalStep } from "../src/feudalworld/verticalMotion";
 test("each resident owns a reachable home in the overlapping two-level street", () => {
   const { group, collision } = createVillageWorld();
   const homes = group.userData.feudalworldResidentHomes;
-  assert.equal(homes.length, 6);
+  assert.equal(homes.length, 7);
   for (const home of homes) {
     const entered = moveInWorld(home.doorX, home.doorZ, home.x-home.doorX, home.z-home.doorZ, 3.5, collision, home.height);
     assert.ok(Math.hypot(entered.x-home.x, entered.z-home.z) < .01);
@@ -38,8 +38,8 @@ test("falling from high streets is continuous and lands on the lower ground", ()
 });
 
 test("residents have distinct identities and occupations", () => {
-  assert.equal(new Set(NPC_ROSTER.map(npc => npc.id)).size, 6);
-  assert.equal(new Set(NPC_ROSTER.map(npc => npc.job)).size, 6);
+  assert.equal(new Set(NPC_ROSTER.map(npc => npc.id)).size, 7);
+  assert.equal(new Set(NPC_ROSTER.map(npc => npc.job)).size, 7);
 });
 test("only following or talking residents wake while visible", () => {
   for (const following of [false, true]) for (const talking of [false, true]) {

@@ -4,7 +4,7 @@ import { automaticSkill, finishWork, initialWorkState, loadWorkState, RESIDENT_S
 import { decideCompanion, normalizeDecision } from "../server/feudalworldCompanion.mjs";
 
 test("every recipe reserves ingredients, takes time, rewards exactly once", () => {
-  for (const skill of RESIDENT_SKILLS) {
+  for (const skill of RESIDENT_SKILLS.filter(skill => skill.kind !== "teacher")) {
     const state = initialWorkState();
     for (const key of Object.keys(state.resources)) state.resources[key as keyof typeof state.resources] = 50;
     const resident = skill.resident === "all" ? "farmer" : skill.resident;

@@ -46,10 +46,10 @@ try {
   await page.goto(`${origin}/__feudalworld_viewer_test__`);
   await page.waitForFunction(() => window.__endfieldMesh?.userData.feudalLocomotion, null, { timeout: 60000 });
   console.log("Lightweight character loaded");
-  await page.waitForFunction(() => document.querySelectorAll('.feudalworld-resident').length === 7);
+  await page.waitForFunction(() => document.querySelectorAll('.feudalworld-resident').length === 8);
   await page.getByRole('button', { name: '日常工作：开启', exact: true }).click();
   assert.equal(decisions, 1);
-  await page.getByRole('button', { name: '镇民 · 六职业街区', exact: true }).click();
+  await page.getByRole('button', { name: '镇民 · 七职业街区', exact: true }).click();
   await page.getByRole('button', { name: '与阿禾（农夫）对话', exact: true }).click();
   await page.getByLabel('对阿禾说话').fill('请播种');
   await page.getByLabel('阿禾对话').getByRole('button', { name: '发送', exact: true }).click();
@@ -70,7 +70,7 @@ try {
   await page.getByRole('button', { name: '日常工作：暂停', exact: true }).click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('feudalworld-resident-work-v1')).jobs.length >= 2);
   assert.equal(decisions, before, 'local work must not wake resident AI');
-  await page.getByRole('button', { name: '镇民 · 六职业街区', exact: true }).click();
+  await page.getByRole('button', { name: '镇民 · 七职业街区', exact: true }).click();
   await page.getByRole('button', { name: '与老锤（铁匠）对话', exact: true }).click();
   await page.getByLabel('老锤对话').getByText('职业技能与仓库', { exact: true }).click();
   await page.screenshot({ path: 'E:/tmp/feudalworld-skills.png' });

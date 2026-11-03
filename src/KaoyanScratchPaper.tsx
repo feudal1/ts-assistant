@@ -96,7 +96,7 @@ async function fitPastedImage(src: string, maxW: number): Promise<{ src: string;
 }
 
 /** 手写笔迹 + 纸上贴图按内容裁剪渲染成一张 JPEG（发给 AI 批改用）；空白返回 null */
-async function inkDocToJpeg(doc: InkDoc): Promise<string | null> {
+export async function inkDocToJpeg(doc: InkDoc): Promise<string | null> {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;

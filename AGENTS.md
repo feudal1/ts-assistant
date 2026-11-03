@@ -91,6 +91,8 @@
 
 ## FeudalWorld（原「我的空间」）
 
+- 教师知秋与河湾学堂：`src/feudalworld/TeacherClassroom.tsx` 复用原出题页，服务 `server/feudalworldTeacher*.mjs` 读取真实习题/草稿/批改；做题数与生成数分开。视频经 `scripts/feudalworld-teacher-video.py` 适配同级 python-tools 的 `phil_video` 原管线（先读其 `MATH_VIDEO.md`），只生成JSON讲稿，不执行模型输出的代码；详见 `docs/feudalworld.md`。新批改的逐日事件在习题目录 `review-events.jsonl`，不要提交真实草稿、音频或视频。
+
 - 内置轻量场景「河湾小镇（轻量）」在 `src/feudalworld/villageWorld.ts`；碰撞 `worldPhysics.ts` 与完整角色控制器共享。独立试玩 `npm run build:feudalworld` 输出 `dist-feudalworld`，不依赖 API。详见 `docs/feudalworld.md`。
 - 大模型与场景单独存在私有 `feudal_1/feudalworld-assets`（本机 `E:\code\feudalworld-assets`），不要提交进源码仓库。其他电脑运行 `python scripts/feudalworld-assets.py update --all` 下载更新；默认还原 `C:\my_data\endfield_mods`。资源变更用同脚本 `pack --output E:/code/feudalworld-assets` 后在资源仓库提交推送；保留原模型说明，排除备份缓存。
 - 用户所说的 FeudalWorld = `src/EndfieldPage.tsx` 的角色与场景页；页签显示名已改，旧 `initialTab=endfield`、`/api/endfield/*` 和 `C:\my_data\endfield_mods` 路径保留兼容。

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import MathText from "./MathText";
 import KaoyanScratchPaper from "./KaoyanScratchPaper";
 import ModelPicker from "./ModelPicker";
 import { requestRootTab } from "./rootTabs";
 
 type Choice = { key: string; text: string };
-type Question = {
+export type Question = {
   /** 服务器缓存题 id（历史项自带；新生成的题取自 cache 响应） */
   id?: string;
   stem: string;
@@ -49,9 +49,10 @@ const DIFFICULTY_LABEL: Record<string, string> = {
 /** 出题页没开题时的共用草稿纸 id（服务器 drafts/shared.json，各科同一张） */
 const SHARED_DRAFT_ID = "shared";
 
-export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) {
-  const [question, setQuestion] = useState<Question | null>(null);
+export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionChange, generateRequest = 0 }: { subject: KaoyanSubject; initialQuestion?: Question | null; onQuestionChange?: (question: Question) => void; generateRequest?: number }) {
+  const [question, setQuestion] = useState<Question | null>(initialQuestion || null);
   const [busy, setBusy] = useState(false);
+  const generating = useRef(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
@@ -65,8 +66,13 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
     mechanical: { accent: "#a05a2c", title: "考研机械设计基础" },
   };
   const { accent, title } = SUBJECT_META[subject];
+  useEffect(() => { if (initialQuestion) setQuestion(initialQuestion); }, [initialQuestion]);
+  useEffect(() => { if (question) onQuestionChange?.(question); }, [question, onQuestionChange]);
+  useEffect(() => { if (generateRequest) void generate(); }, [generateRequest]);
 
   async function generate() {
+    if (generating.current) return;
+    generating.current = true;
     setBusy(true);
     setError("");
     setCopied(false);
@@ -93,6 +99,7 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      generating.current = false;
       setBusy(false);
     }
   }

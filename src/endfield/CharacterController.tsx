@@ -192,6 +192,7 @@ export function CharacterController({
   }, [firstPerson, fpFov, tpDist, tpHeight, camera, applyTpPose]);
 
   useFrame((_, rawDelta) => {
+    const movementAllowed = movementEnabled && !object.userData.feudalClassroomOpen;
     const dt = Math.min(rawDelta, 0.05);
     const s = scratch.current;
 
@@ -224,13 +225,13 @@ export function CharacterController({
 
     const magnitude = Math.min(1, Math.hypot(ax, ay));
     if (!pad) runToggleRef.current.running = false;
-    const padRunning = updateRunToggle(runToggleRef.current, Boolean(pad?.buttons[10]?.pressed), movementEnabled);
+    const padRunning = updateRunToggle(runToggleRef.current, Boolean(pad?.buttons[10]?.pressed), movementAllowed);
     const running = keys.has("ShiftLeft") || keys.has("ShiftRight") || padRunning;
 
     // ---- 移动：相对相机方向。角色被选中才走；否则把同一段位移交给选中的物体 ----
     let characterMoving = false;
     let actualSpeed = 0;
-    if (magnitude > 0.01 && (movementEnabled || onNudgeRef.current)) {
+    if (magnitude > 0.01 && !object.userData.feudalClassroomOpen && (movementAllowed || onNudgeRef.current)) {
       camera.getWorldDirection(s.forward);
       s.forward.y = 0;
       if (s.forward.lengthSq() < 1e-6) s.forward.set(0, 0, -1);
@@ -244,7 +245,7 @@ export function CharacterController({
         s.move.normalize();
         const speed = (worldCollision ? 38 : BASE_SPEED) * (running ? 1.7 : 1);
         const step = speed * magnitude * dt;
-        if (movementEnabled) {
+        if (movementAllowed) {
           const oldX = object.position.x;
           const oldZ = object.position.z;
           characterMoving = true;
@@ -272,7 +273,7 @@ export function CharacterController({
       jump.ground = groundHeight(object.position.x, object.position.z, worldCollision, object.position.y);
     }
     const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[0]?.pressed);
-    const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementEnabled && jumpPressed && !jump.pressed);
+    const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementAllowed && jumpPressed && !jump.pressed);
     object.position.y = vertical.y;
     jump.velocity = vertical.velocity;
     jump.time = vertical.airborne ? Math.max(0, jump.time) + dt : -1;

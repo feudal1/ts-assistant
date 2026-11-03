@@ -235,5 +235,6 @@ export async function writeKaoyanReview({ id, subject, model, review }) {
   const filePath = await reviewPath(cleanId);
   await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
   await fs.promises.writeFile(filePath, `${JSON.stringify(clean, null, 2)}\n`, "utf8");
+  await fs.promises.appendFile(path.join(await resolveStoreDir(), "review-events.jsonl"), `${JSON.stringify({ id: cleanId, subject: clean.subject, checkedAt: clean.checkedAt, passed: /\[验收[:：]\s*通过\s*\]/.test(reviewText) && /\[评分[:：]\s*(?:[89](?:\.\d+)?|10)\s*\/\s*10\]/.test(reviewText) })}\n`, "utf8");
   return { ok: true, checkedAt: clean.checkedAt };
 }

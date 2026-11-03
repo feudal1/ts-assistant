@@ -1,5 +1,19 @@
 # FeudalWorld 场景与资源更新
 
+## 河湾学堂与教师
+
+第七位居民「知秋 · 教师」住在高层街区后排的河湾学堂。通过镇民名单或头顶姓名打开对话即可进入学堂，打开期间暂停玩家移动，顶部「关闭课堂」始终可见。学堂直接嵌入原 `KaoyanQuizPage`，数学一、英语一、机械设计基础的出题、历史、草稿纸、模型设置与原页面共用，不另外建立题库。
+
+教师技能：`study_report` 查看真实习题库及最近30天逐日统计，`assign_exercise` 调原出题页布置练习，`accept_homework` 按原题参考答案批改实际作答并保存，`make_lesson_video` 根据当前题目与批改生成视频。AI同时获得服务器统计和当前选题，不能把出题数当成做题数。后台闲聊不会自动出题、交卷或生成视频；教师仍仅跟随或对话时唤醒。
+
+做题数按有实际草稿或提交批改的不同题目统计；仅贴题目图片不计入。生成、做题、批改、验收通过分别显示。同一天重复验收一道题只算一道，新的 `review-events.jsonl` 保留跨日重做记录；老数据仅有最后草稿/批改时间，无法补出已覆盖的历史。验收通过需模型返回明确的评分至少8/10且结论「通过」，缺标签不自动通过；实际验收会读取服务器原题，不接受客户端伪造参考答案。可直接输入解题过程，也可提交原草稿纸的文字、手写或贴图。
+
+视频复用同级 `python-tools/phil_video/matrix_axb/make_clear.py` 与 `tts_batch.py`，SOP见该库 `phil_video/MATH_VIDEO.md`：天津风日语旁白、中文字幕、印刷公式板书、无答案片尾练习页。`scripts/feudalworld-teacher-video.py` 是数据适配器，只读取模型生成的JSON，不执行模型生成的Python。任务写入习题存储目录的 `teacher-videos/`，单任务串行、最多3个排队；同题已有在途或成片则复用。关闭课堂任务继续，服务器重启中断的任务显示失败并允许重试。课堂可查看排队/讲稿/合成/失败状态并播放MP4（支持Range）。
+
+默认Python为本机Python312，需matplotlib、Pillow、imageio_ffmpeg、gsv_tts及原管线音色模型。`FEUDALWORLD_VIDEO_PYTHON` 可覆盖解释器，`FEUDALWORLD_VIDEO_REPO` 可覆盖python-tools目录。缺依赖、公式渲染或TTS出错会显示失败，不会假报视频已完成。长公式或复杂矩阵仍受原mathtext板书能力限制。
+
+验证：`node --test tests/feudalworld-teacher.test.mjs`；API/Vite启动后 `node tests/feudalworld-teacher-ui.mjs`。适配器可用 `--job <含lesson.json的目录> --repo <python-tools目录> --preview` 单独渲染预览；本次已实跑日语TTS至MP4的完整短样片管线。
+
 ## 镇民可执行技能
 
 技能表正本为 `src/feudalworld/residentSkills.json`，前后端共用：农夫播种/收获，铁匠冶炼/锻造，商人进货/售粮，医师整理药圃/制药/治疗，卫兵街口警戒/操练，旅店老板烹饪/供餐，以及全员休息，共14项。技能开始时预留材料，经过5–10秒工作动画后结算产出，完成后休息8秒；生命、体力和治安上限100。跟随和对话之外的居民默认执行本地职业日常，可在「日常工作」开关暂停，不增加AI调用；已接受的工作继续完成。

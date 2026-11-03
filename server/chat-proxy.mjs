@@ -28,6 +28,7 @@ import { handleEndfield } from "./endfieldStore.mjs";
 import { handleHexapodSimulation } from "./feudalworldHexapodSimulation.mjs";
 import { handleHexapod } from "./feudalworldHexapod.mjs";
 import { handleCompanion } from "./feudalworldCompanion.mjs";
+import { handleTeacher } from "./feudalworldTeacher.mjs";
 import { ensureDshWeb } from "./dshWeb.mjs";
 import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
@@ -5637,6 +5638,7 @@ const server = createServer(async (req, res) => {
   if (await handleHexapodSimulation(req, res)) return;
   if (await handleHexapod(req, res)) return;
   if (await handleCompanion(req, res)) return;
+  if (await handleTeacher(req, res)) return;
   if (await handleEndfield(req, res)) return;
   if (await handleSupervisorAgent(req, res)) return;
   if (handleSkyrimLive(req, res)) return;

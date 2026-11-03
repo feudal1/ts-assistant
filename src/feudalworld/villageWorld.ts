@@ -244,13 +244,14 @@ export function createVillageWorld(): VillageWorld {
     colliders[colliders.length - 1].maxY = 6.4 * WORLD_SCALE;
   }
   stairs(-4, 37, 2.2, 16, 0, 6.4, "z");
-  lane([[-4, 45], [2, 43], [14, 43]], 6.4, 2);
+  lane([[-4, 45], [-4, 38.5], [14, 38.5]], 6.4, 2);
   lane([[0, 27], [0, 40], [14, 40]], 0, 2);
   const residentHomes = NPC_ROSTER.map((npc, index) => {
-    const x = 2 + index % 3 * 6, z = 34, height = index < 3 ? 0 : 6.4;
-    house(x, z, 4.2, 4.4, ["#a7604a", "#587c7d", "#977249"][index % 3], "#ece1cb", 0, 1, height);
+    const school = npc.id === "teacher";
+    const x = school ? 8 : 2 + index % 3 * 6, z = school ? 42 : 34, height = index < 3 ? 0 : 6.4;
+    house(x, z, 4.2, 4.4, ["#a7604a", "#587c7d", "#977249"][index % 3], "#ece1cb", school ? Math.PI : 0, 1, height);
     return { id: npc.id, name: npc.name, job: npc.job, x: x * WORLD_SCALE, z: z * WORLD_SCALE,
-      height: height * WORLD_SCALE, doorX: x * WORLD_SCALE, doorZ: (z + 3.2) * WORLD_SCALE };
+      height: height * WORLD_SCALE, doorX: x * WORLD_SCALE, doorZ: (z + (school ? -3.2 : 3.2)) * WORLD_SCALE };
   });
   group.userData.feudalworldResidentHomes = residentHomes;
 

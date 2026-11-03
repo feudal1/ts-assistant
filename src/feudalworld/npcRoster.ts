@@ -5,6 +5,7 @@ export const NPC_ROSTER = [
   { id: "healer", name: "白芷", job: "医师", color: "#d4e6cf", duty: "照顾镇民，认识草药，语气温和" },
   { id: "guard", name: "石岩", job: "卫兵", color: "#526d91", duty: "守护小镇，介绍道路和危险区域" },
   { id: "innkeeper", name: "暖叶", job: "旅店老板", color: "#a65d53", duty: "招待旅人，介绍小镇生活和休息去处" },
+  { id: "teacher", name: "知秋", job: "教师", color: "#6e579b", duty: "查看习题库与每日学习记录，布置练习、批改验收并制作教学视频" },
 ] as const;
 
 export function npcAwake(following: boolean, talking: boolean, visible: boolean) {

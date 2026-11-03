@@ -596,7 +596,7 @@ export async function generateKaoyanQuestion(subject, modelSel = null, difficult
 
 const CHECK_SUBJECT = { math: "考研数学一", english: "考研英语一", mechanical: "考研机械设计基础" };
 
-export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, draftImage, modelSel = null }) {
+export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, draftImage, modelSel = null, acceptance = false }) {
   const kind = subject === "english" || subject === "mechanical" ? subject : "math";
   const stemText = String(stem || "").trim();
   if (!stemText) throw new Error("缺少题干");
@@ -615,7 +615,8 @@ export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, 
     "1) 逐步核对草稿里的每一步：对的简要确认，错的指出具体错在哪一步、为什么错；" +
     "2) 草稿没写完或思路断了的部分，补出正确解法要点；" +
     "3) 最后给总分（满分 10 分）和一句话总结。" +
-    "输出简体中文，数学公式一律用 \\(...\\) 定界，条理用短段落和编号，不要客套。";
+    "输出简体中文，数学公式一律用 \\(...\\) 定界，条理用短段落和编号，不要客套。" +
+    (acceptance ? "这是教师验收。根据实际作答判断，不得把参考答案当成学生作答。末尾严格附上[评分:N/10][验收:通过或需重做或未完成]，N为0到10的数值。至少8分且主要推导完整正确才通过，空缺关键步骤或未完成必须标需重做/未完成。" : "");
   const user =
     `【题目】\n${stemText}\n\n【参考答案】\n${String(answer || "").trim() || "（无）"}\n` +
     `${String(analysis || "").trim()}\n\n【学生草稿】\n${

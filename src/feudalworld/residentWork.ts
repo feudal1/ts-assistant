@@ -3,7 +3,7 @@ import { NPC_ROSTER } from "./npcRoster";
 
 export type Resource = "coins" | "seeds" | "crops" | "grain" | "ore" | "ingots" | "tools" | "herbs" | "potions" | "meals" | "health" | "energy" | "security" | "training";
 export const RESOURCE_NAMES: Record<Resource, string> = { coins: "金币", seeds: "种子", crops: "庄稼", grain: "粮食", ore: "矿石", ingots: "铁锭", tools: "工具", herbs: "草药", potions: "药剂", meals: "热饭", health: "生命", energy: "体力", security: "治安", training: "训练经验" };
-export type Skill = { id: string; resident: string; name: string; seconds: number; cost: Partial<Record<Resource, number>>; gain: Partial<Record<Resource, number>>; description: string };
+export type Skill = { id: string; resident: string; kind?: string; name: string; seconds: number; cost: Partial<Record<Resource, number>>; gain: Partial<Record<Resource, number>>; description: string };
 export const RESIDENT_SKILLS = catalog as Skill[];
 export type WorkState = {
   resources: Record<Resource, number>;
@@ -17,6 +17,7 @@ export function skillsFor(resident: string) { return RESIDENT_SKILLS.filter(skil
 export function skillUnavailable(state: WorkState, resident: string, id: string, now: number): string {
   const skill = NPC_ROSTER.some(npc => npc.id === resident) ? skillsFor(resident).find(skill => skill.id === id) : undefined;
   if (!skill) return "没有这项职业技能";
+  if (skill.kind === "teacher") return "请在河湾学堂中执行";
   if (state.jobs.some(job => job.resident === resident)) return "正在工作，请等完成";
   if ((state.readyAt[resident] ?? 0) > now) return "稍作休息后才能继续";
   for (const [key, count] of Object.entries(skill.cost)) if (state.resources[key as Resource] < count!) return `${RESOURCE_NAMES[key as Resource]}不足`;
@@ -69,7 +70,7 @@ export function loadWorkState(): WorkState {
     base.jobs = Array.isArray(stored.jobs) ? stored.jobs.filter((job: WorkState["jobs"][number]) => {
       if (!job || restored.has(job.resident) || !NPC_ROSTER.some(npc => npc.id === job.resident) || !Number.isFinite(job.started) || !Number.isFinite(job.ends) || job.ends < job.started || !skillsFor(job.resident).some(skill => skill.id === job.skill)) return false;
       restored.add(job.resident); return true;
-    }).slice(0, 6) : [];
+    }).slice(0, NPC_ROSTER.length) : [];
     for (const npc of NPC_ROSTER) if (Number.isFinite(stored.readyAt?.[npc.id])) base.readyAt[npc.id] = Math.min(Date.now() + 8000, stored.readyAt[npc.id]);
     base.log = Array.isArray(stored.log) ? stored.log.slice(-30).map((line: unknown) => String(line).slice(0, 200)) : [];
     base.automatic = stored.automatic !== false;

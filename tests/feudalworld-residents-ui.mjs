@@ -46,9 +46,9 @@ try {
   await page.goto(`${origin}/__feudalworld_viewer_test__`);
   await page.waitForFunction(() => window.__endfieldMesh?.userData.feudalLocomotion, null, { timeout: 60000 });
   console.log("Lightweight character loaded");
-  await page.waitForFunction(() => document.querySelectorAll('.feudalworld-resident').length === 7);
+  await page.waitForFunction(() => document.querySelectorAll('.feudalworld-resident').length === 8);
   assert.equal(decisions, 1, 'only the following robot wakes initially');
-  await page.getByRole('button', { name: '镇民 · 六职业街区', exact: true }).click();
+  await page.getByRole('button', { name: '镇民 · 七职业街区', exact: true }).click();
   await page.getByRole('button', { name: '与阿禾（农夫）对话', exact: true }).click();
   await page.getByLabel('阿禾对话').waitFor();
   await page.waitForFunction(() => document.querySelector('[aria-label="阿禾对话"] [role="status"]').textContent.includes('我跟着你'));
@@ -59,7 +59,7 @@ try {
   await page.getByRole('button', { name: '结束对话', exact: true }).click();
   await page.getByLabel('阿禾对话').waitFor({ state: 'detached' });
   assert.match(await page.locator('.feudalworld-resident').nth(1).textContent(), /阿禾 · 农夫 · 醒着/);
-  await page.getByRole('button', { name: '镇民 · 六职业街区', exact: true }).click();
+  await page.getByRole('button', { name: '镇民 · 七职业街区', exact: true }).click();
   await page.getByRole('button', { name: '与阿禾（农夫）对话', exact: true }).click();
   await page.getByRole('button', { name: '停止跟随', exact: true }).click();
   await page.getByRole('button', { name: '结束对话', exact: true }).click();

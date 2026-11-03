@@ -12,5 +12,9 @@
   { "id": "train", "resident": "guard", "name": "操练", "seconds": 10, "cost": { "energy": 5 }, "gain": { "training": 1 }, "description": "带玩家原地操练，消耗5体力，获得1训练经验" },
   { "id": "cook", "resident": "innkeeper", "name": "烹饪", "seconds": 8, "cost": { "grain": 2 }, "gain": { "meals": 1 }, "description": "消耗2粮食，做出1份热饭" },
   { "id": "serve", "resident": "innkeeper", "name": "供餐", "seconds": 5, "cost": { "meals": 1 }, "gain": { "energy": 35 }, "description": "消耗1热饭，为玩家恢复35体力，上限100" },
+  { "id": "study_report", "resident": "teacher", "kind": "teacher", "name": "查看学习记录", "seconds": 0, "cost": {}, "gain": {}, "description": "读取真实习题库，统计每天作答、批改和验收数量" },
+  { "id": "assign_exercise", "resident": "teacher", "kind": "teacher", "name": "布置练习", "seconds": 0, "cost": {}, "gain": {}, "description": "打开内置出题页，按学生当前选择科目生成一道题并存入原习题库" },
+  { "id": "accept_homework", "resident": "teacher", "kind": "teacher", "name": "验收作答", "seconds": 0, "cost": {}, "gain": {}, "description": "对当前选题的实际作答进行AI批改，明确给出分数和验收结论并保存" },
+  { "id": "make_lesson_video", "resident": "teacher", "kind": "teacher", "name": "生成教学视频", "seconds": 0, "cost": {}, "gain": {}, "description": "根据当前选题及批改，调用现有phil_video管线生成日语旁白、中文字幕和公式板书视频；需学生明确请求" },
   { "id": "rest", "resident": "all", "name": "休息", "seconds": 10, "cost": {}, "gain": { "energy": 10 }, "description": "陪玩家稍作休息，恢复10体力，上限100" }
 ]
