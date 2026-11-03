@@ -1,11 +1,13 @@
 import { useMemo } from "react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import { repairMathDelims } from "./mathRepair";
 
 /**
  * 把带 LaTeX 定界符的文本渲染成公式：
  * 行内 \(...\)、$...$；独立行 \[...\]、$$...$$。
  * 渲染失败（throwOnError:false）时 KaTeX 原样红字显示，不影响其余内容。
+ * 渲染前先过 repairMathDelims，修模型吐坏的定界符。
  */
 const MATH_RE = /\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\)|\$\$([\s\S]*?)\$\$|\$([^$\n]+?)\$/g;
 
@@ -27,7 +29,7 @@ function splitParts(raw: string): Part[] {
 }
 
 export default function MathText({ text }: { text: string }) {
-  const parts = useMemo(() => splitParts(text), [text]);
+  const parts = useMemo(() => splitParts(repairMathDelims(text)), [text]);
   return (
     <>
       {parts.map((p, i) =>

@@ -11,6 +11,7 @@ import {
   resolveSelection,
 } from "./modelSettings.mjs";
 import { readKaoyanHistory } from "./kaoyanQuizStore.mjs";
+import { repairMathDelims } from "./mathRepair.mjs";
 
 // 2026-10 网关渠道变动：deepseek-v4-flash 已无渠道、grok-4.x 上游 405；
 // 按可用性排序逐个降级尝试，可用 KAOYAN_MODEL 环境变量强制指定。
@@ -41,7 +42,7 @@ const PROMPTS = {
     "你是考研数学一出题专家。请出一道原创的考研数学一练习题（高等数学、线性代数、概率论与数理统计三选一），" +
     DIFFICULTY_CLAUSES[diff] +
     "。不要声称是历年真题。" +
-    "数学公式一律用 \\(...\\) 包裹（行内）或 \\[...\\]（独立成行的公式），不要用 $ 定界，不要输出无定界的裸 LaTeX。" +
+    "数学公式一律用 \\(...\\) 包裹（行内）或 \\[...\\]（独立成行的公式），不要用 $ 定界，不要输出无定界的裸 LaTeX。\\( 与 \\) 只出现在公式首尾作定界，公式内部不要出现它们。" +
     "只返回一个 JSON 对象，不要 markdown，不要其它文字。格式：" +
     '{"stem":"题干","choices":["选项A","选项B","选项C","选项D"]或null,"answer":"正确答案","analysis":"简短解析","copyText":"题干加选项，不含答案和解析"}',
   english: (diff) =>
@@ -54,7 +55,7 @@ const PROMPTS = {
     "你是考研机械设计基础（机械原理+机械设计）出题专家。请出一道原创的考研专业课练习题，知识点在平面机构自由度计算、平面连杆机构、凸轮机构、齿轮机构与轮系传动比、带传动与链传动、螺纹连接、轴与轴承、键连接与联轴器、摩擦磨损与润滑之间轮换，题型在选择题、填空题、简答题、计算分析题之间轮换，" +
     DIFFICULTY_CLAUSES[diff] +
     "。不要声称是历年真题。" +
-    "数学公式一律用 \\(...\\) 包裹（行内）或 \\[...\\]（独立成行的公式），不要用 $ 定界，不要输出无定界的裸 LaTeX。" +
+    "数学公式一律用 \\(...\\) 包裹（行内）或 \\[...\\]（独立成行的公式），不要用 $ 定界，不要输出无定界的裸 LaTeX。\\( 与 \\) 只出现在公式首尾作定界，公式内部不要出现它们。" +
     "只返回一个 JSON 对象，不要 markdown，不要其它文字。格式：" +
     '{"stem":"题干","choices":["选项A","选项B","选项C","选项D"]或null,"answer":"正确答案","analysis":"简短解析","copyText":"题干加选项，不含答案和解析"}',
 };
@@ -494,22 +495,23 @@ function maxSimilarity(stem, priorStems) {
   return sim;
 }
 
-/** 出题模型字段清洗：choices 归一化、copyText 兜底 */
+/** 出题模型字段清洗：choices 归一化、copyText 兜底；文本字段过 repairMathDelims
+ * 修模型吐坏的 \( \) 定界符（落盘前最后机会，老数据靠渲染端 MathText 兜底） */
 function finalizeKaoyanQuestion(kind, diff, usedModel, stem, q, dup) {
   let choices = q.choices;
   if (choices != null) {
     if (!Array.isArray(choices)) choices = null;
     else {
       choices = choices.map((c, i) => {
-        const t = String(c ?? "").trim().replace(/^[A-D][\.\)、]\s*/i, "");
+        const t = repairMathDelims(String(c ?? "").trim().replace(/^[A-D][\.\)、]\s*/i, ""));
         return { key: String.fromCharCode(65 + i), text: t };
       }).filter((c) => c.text);
       if (!choices.length) choices = null;
     }
   }
-  const answer = String(q.answer ?? "").trim() || "（未提供）";
-  const analysis = String(q.analysis ?? "").trim() || "（暂无解析）";
-  let copyText = String(q.copyText || "").trim();
+  const answer = repairMathDelims(String(q.answer ?? "").trim()) || "（未提供）";
+  const analysis = repairMathDelims(String(q.analysis ?? "").trim()) || "（暂无解析）";
+  let copyText = repairMathDelims(String(q.copyText || "").trim());
   if (!copyText) {
     copyText = stem;
     if (choices) copyText += "\n" + choices.map((c) => `${c.key}. ${c.text}`).join("\n");
@@ -564,7 +566,7 @@ export async function generateKaoyanQuestion(subject, modelSel = null, difficult
       lastErr = e;
       continue;
     }
-    const stem = String(q.stem || "").trim();
+    const stem = repairMathDelims(String(q.stem || "").trim());
     if (!stem) {
       lastErr = new Error("缺少题干");
       continue;
@@ -626,5 +628,5 @@ export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, 
     // 未显式指定时用「模型设置」里出题页存的选择
     modelSel: modelSel ?? (await resolveSelection("quiz")),
   });
-  return { subject: kind, model, review: String(content).trim() };
+  return { subject: kind, model, review: repairMathDelims(String(content).trim()) };
 }
