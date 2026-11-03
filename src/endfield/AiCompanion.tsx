@@ -126,14 +126,14 @@ export function AiCompanion({ player, stage, command, onStatus }: {
       const dx = (destination.x - root.position.x) / distance * step;
       const dz = (destination.z - root.position.z) / distance * step;
       const collision = stage?.userData.feudalworldCollision;
-      const next = collision ? moveInWorld(root.position.x, root.position.z, dx, dz, 3.5, collision) : { x: root.position.x + dx, z: root.position.z + dz };
+      const next = collision ? moveInWorld(root.position.x, root.position.z, dx, dz, 3.5, collision, root.position.y) : { x: root.position.x + dx, z: root.position.z + dz };
       moved = Math.hypot(next.x - root.position.x, next.z - root.position.z);
       root.position.x = next.x; root.position.z = next.z;
       const yaw = Math.atan2(dx, dz);
       root.rotation.y += Math.atan2(Math.sin(yaw - root.rotation.y), Math.cos(yaw - root.rotation.y)) * Math.min(1, dt * 10);
     }
     const collision = stage?.userData.feudalworldCollision;
-    const floor = collision ? groundHeight(root.position.x, root.position.z, collision) : 0;
+    const floor = collision ? groundHeight(root.position.x, root.position.z, collision, root.position.y) : 0;
     root.position.y = floor;
     if (jump.current >= 0) {
       jump.current += dt; root.position.y = floor + jumpHeight(jump.current);

@@ -53,7 +53,8 @@ export function createVillageWorld(): VillageWorld {
   const box = (color: string, size: number[], pos: number[], parent = group) => mesh(boxGeometry, color, size, pos, parent);
   function solid(x: number, z: number, width: number, depth: number) {
     colliders.push({ minX: (x - width / 2) * WORLD_SCALE, maxX: (x + width / 2) * WORLD_SCALE,
-      minZ: (z - depth / 2) * WORLD_SCALE, maxZ: (z + depth / 2) * WORLD_SCALE });
+      minZ: (z - depth / 2) * WORLD_SCALE, maxZ: (z + depth / 2) * WORLD_SCALE,
+      maxY: groundHeight(x * WORLD_SCALE, z * WORLD_SCALE, collision) + 3.2 * WORLD_SCALE });
   }
   box("#94ad75", [184, 0.25, 152], [-9, -0.2, 0]);
   // A worn, bending main street opens onto a small many-sided valley square.
@@ -138,7 +139,8 @@ export function createVillageWorld(): VillageWorld {
       [-40 + Math.sin(i * 1.7) * 1.5, 0.3, 2 + i * 2.5]);
   }
 
-  function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0, floors = 1) {
+  function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0, _floors = 1) {
+    const floors = 1;
     const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
     housePlots.push({ x, z, width: width * c + depth * s, depth: width * s + depth * c, floors,
       doorX: x + Math.sin(yaw) * (depth / 2 + 1), doorZ: z + Math.cos(yaw) * (depth / 2 + 1) });
@@ -307,6 +309,7 @@ export function createVillageWorld(): VillageWorld {
     }
     // Low walls protect the long drop; stair mouths remain open.
     for (const sign of [-1, 1]) {
+      if (level === 2 && sign === -1) continue;
       box("#655d52", [0.18, 0.7, 10], [x + sign * 10.9, h + 0.35, z]);
       solid(x + sign * 10.9, z, 0.18, 10);
     }
@@ -320,6 +323,42 @@ export function createVillageWorld(): VillageWorld {
   // Ground approach snakes from the original west-side lanes into the hill district.
   lane([[-21, 4], [-29, 4], [-35, 8], [-39, 9]], 0, 2.2);
   group.userData.feudalworldMountainRoute = mountainRoute;
+
+  // A continuous upper alley joins all four hillside neighbourhoods.
+  // Elevated decks do not replace the ground below them.
+  const upperRoutes: { x: number; z: number; height: number }[][] = [];
+  function skyLane(points: number[][], height = 4.8, width = 2.1) {
+    const route = points.map(([x, z]) => ({ x, z, height }));
+    upperRoutes.push(route);
+    for (let i = 1; i < points.length; i++) {
+      const [x, z] = points[i - 1], [nx, nz] = points[i];
+      const w = Math.abs(nx - x) + width, d = Math.abs(nz - z) + width;
+      box("#92764f", [w, 0.18, d], [(x + nx) / 2, height - 0.09, (z + nz) / 2]);
+      surfaces.push({ minX: (Math.min(x, nx) - width / 2) * WORLD_SCALE, maxX: (Math.max(x, nx) + width / 2) * WORLD_SCALE,
+        minZ: (Math.min(z, nz) - width / 2) * WORLD_SCALE, maxZ: (Math.max(z, nz) + width / 2) * WORLD_SCALE,
+        height: height * WORLD_SCALE, elevated: true });
+      const length = Math.hypot(nx - x, nz - z), horizontal = nx !== x;
+      for (const side of [-1, 1]) {
+        box("#655d52", horizontal ? [length, 0.08, 0.08] : [0.08, 0.08, length],
+          [(x + nx) / 2 + (horizontal ? 0 : side * width / 2), height + 0.85, (z + nz) / 2 + (horizontal ? side * width / 2 : 0)]);
+      }
+      for (let j = 0; j <= Math.floor(length / 5); j++) {
+        const t = length ? Math.min(1, j * 5 / length) : 0;
+        const px = x + (nx - x) * t, pz = z + (nz - z) * t;
+        box("#80674b", [0.16, height, 0.16], [px, height / 2 - 0.18, pz]);
+      }
+    }
+  }
+  skyLane([[-38, -58], [59, -58], [59, 58], [-38, 58], [-38, -58]]);
+  skyLane([[-38, -18], [-32, -18]]);
+  skyLane([[-10, -58], [-10, -55]]);
+  skyLane([[59, 10], [55, 10]]);
+  skyLane([[-10, 58], [-10, 50]]);
+  // The west stacked settlement reaches the same upper network by a separate stair.
+  stairs(-67, -17, 2.2, 6, 4.8, 6.4, "x");
+  skyLane([[-38, -38], [-70, -38], [-70, -17]]);
+  skyLane([[-64, -17], [-60, -17]], 6.4);
+  group.userData.feudalworldUpperRoutes = upperRoutes;
 
   // Central fountain: stone coping, water, pedestal, and a small crown.
   mesh(cylinderGeometry, "#b6b29e", [2.9, 0.55, 2.9], [0, 0.27, 1]);

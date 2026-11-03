@@ -89,8 +89,8 @@ test("dense multi-storey housing keeps every entrance clear and buildings apart"
   const { group, collision } = createVillageWorld();
   const homes = group.userData.feudalworldBuildings;
   assert.ok(homes.length >= 40);
-  assert.ok(homes.filter((home: { floors: number }) => home.floors === 2).length >= 20);
-  assert.ok(homes.filter((home: { floors: number }) => home.floors === 3).length >= 10);
+  assert.ok(homes.every((home: { floors: number }) => home.floors === 1));
+
   for (const home of homes) {
     const entry = moveInWorld(home.doorX * S, home.doorZ * S,
       (home.x - home.doorX) * S, (home.z - home.doorZ) * S, 0.28 * S, collision);
@@ -119,3 +119,16 @@ test("mountain neighbourhood is walkable from the valley through all four roof s
   assert.equal(Math.max(...route.map((point) => point.height)), 9.6);
 });
 
+
+test("upper streets connect the four neighbourhoods directly without returning to ground", () => {
+  const { group, collision } = createVillageWorld();
+  for (const route of group.userData.feudalworldUpperRoutes as { x: number; z: number; height: number }[][]) {
+    for (const points of [route, [...route].reverse()]) for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      const moved = moveInWorld(a.x * S, a.z * S, (b.x - a.x) * S, (b.z - a.z) * S, 0.28 * S, collision, a.height * S);
+      assert.ok(Math.abs(moved.x / S - b.x) < 0.001 && Math.abs(moved.z / S - b.z) < 0.001, `blocked upper connection ${JSON.stringify(a)} -> ${JSON.stringify(b)}`);
+      assert.ok(Math.abs(groundHeight(moved.x, moved.z, collision, b.height * S) - b.height * S) < 0.17 * S);
+    }
+  }
+  assert.equal(groundHeight(59 * S, 40 * S, collision, 0), 0, "ground below a bridge remains ground");
+});

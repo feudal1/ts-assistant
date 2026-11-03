@@ -248,7 +248,7 @@ export function CharacterController({
           const oldZ = object.position.z;
           characterMoving = true;
           if (worldCollision) {
-            const next = moveInWorld(object.position.x, object.position.z, s.move.x * step, s.move.z * step, 3.5, worldCollision);
+            const next = moveInWorld(object.position.x, object.position.z, s.move.x * step, s.move.z * step, 3.5, worldCollision, object.position.y);
             characterMoving = Math.hypot(next.x - object.position.x, next.z - object.position.z) > 0.001;
             object.position.set(next.x, object.position.y, next.z);
           } else object.position.addScaledVector(s.move, step);
@@ -268,7 +268,7 @@ export function CharacterController({
 
     const jump = jumpRef.current;
     if (worldCollision) {
-      jump.ground = groundHeight(object.position.x, object.position.z, worldCollision);
+      jump.ground = groundHeight(object.position.x, object.position.z, worldCollision, jump.ground);
       if (jump.time < 0) object.position.y = jump.ground;
     }
     const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[0]?.pressed);
