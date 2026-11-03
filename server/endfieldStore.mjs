@@ -5,6 +5,7 @@ import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { readAssemblyBomItemThumbnailPng } from "./assemblyBomDb.mjs";
+import { importVmdMotion, MAX_MOTION_BYTES } from "./endfieldMotionImport.mjs";
 
 /**
  * 终末地页（EndfieldPage）模型/动作的存储与静态服务。
@@ -433,7 +434,7 @@ async function readJsonBody(req) {
   return JSON.parse(text);
 }
 
-async function readBinaryBody(req, limitBytes = 64 * 1024 * 1024) {
+async function readBinaryBody(req, limitBytes = MAX_MOTION_BYTES) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -642,33 +643,8 @@ export async function handleEndfield(req, res) {
   if (pathname === "/api/endfield/motions" && method === "POST") {
     try {
       const params = new URL(req.url, "http://localhost").searchParams;
-      const requestedName = (params.get("name") || "").replaceAll("\\", "/").split("/").pop() || "";
-      const safeName = requestedName.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").slice(0, 180);
-      if (!safeName.toLowerCase().endsWith(".vmd")) {
-        sendJson(res, 400, { message: "只支持 .vmd 动作文件" });
-        return true;
-      }
       const data = await readBinaryBody(req);
-      if (data.length < 30 || !data.toString("ascii", 0, 20).startsWith("Vocaloid Motion Data")) {
-        sendJson(res, 400, { message: "文件不是有效的 VMD 动作" });
-        return true;
-      }
-      const motionsDir = path.join(root, "motions");
-      await fs.mkdir(motionsDir, { recursive: true });
-      const ext = path.extname(safeName);
-      const stem = path.basename(safeName, ext);
-      let file = safeName;
-      for (let suffix = 2; ; suffix += 1) {
-        try {
-          await fs.writeFile(path.join(motionsDir, file), data, { flag: "wx" });
-          break;
-        } catch (error) {
-          if (error?.code !== "EEXIST") throw error;
-          file = `${stem} (${suffix})${ext}`;
-        }
-      }
-      const stat = await fs.stat(path.join(motionsDir, file));
-      sendJson(res, 201, { file, name: path.basename(file, ext), mtimeMs: stat.mtimeMs });
+      sendJson(res, 201, await importVmdMotion(root, params.get("name") || "", data));
     } catch (error) {
       sendJson(res, 400, { message: error instanceof Error ? error.message : String(error) });
     }

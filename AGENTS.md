@@ -86,7 +86,14 @@
 - 出题回退链（2026-11-02）：云端段（rab 降级链 / KAOYAN_* 直连 / 钉选的云模型——钉的仍首选，只试它一个）失败后，自动按 **Wawazz → 招财猫** 逐家回退（任何请求失败都算"不行"，不只额度错误）；一家成功即停，全挂时汇总各段错误。两家的 API 地址 + 模型名存 model-settings.json（「模型设置」页两张卡可改，`QUIZ_PROVIDER_DEFAULTS` 是默认值），API Key 存本机 `.local/quiz-provider-keys/<wawazz|zhaocaimao>.json`（gitignore；`/api/quiz-provider-key/<provider>` GET/PUT，GET 只回 configured + 掩码），没配 Key 的家跳过。**钉选本地 Ollama 不参与这个回退**（不悄悄切云端；带图批改仍落视觉链）。实现 `server/kaoyanQuiz.mjs` chatWithFallback + `server/modelSettings.mjs`；测试 `tests/kaoyan-quiz-failover.test.mjs`（`node --test`，用 MODEL_SETTINGS_DIR / QUIZ_PROVIDER_KEY_DIR 指临时目录，不碰真实配置）。
 - Ollama 思考型模型（qwen3 等）已做适配：出题带 `reasoning_effort:"low"` + **流式** + max_tokens 8000，日奈 max_tokens 下限 6000——否则思考烧光 token 导致正文为空、非流式还会撞 undici 300s 头超时。实测 0.40.x 上 `think:false` 与 `reasoning_effort` 同传会互相失效，只能传后者。本机 qwen3:4b（CPU 档）出一题约 5 分钟属正常。
 
-## 终末地模型进办公空间
+## FeudalWorld（原「我的空间」）
+
+- 用户所说的 FeudalWorld = `src/EndfieldPage.tsx` 的角色与场景页；页签显示名已改，旧 `initialTab=endfield`、`/api/endfield/*` 和 `C:\my_data\endfield_mods` 路径保留兼容。
+- VMD 导入在「人物 → 导入 VMD 动作」，后端 `server/endfieldMotionImport.mjs` 校验文件并保存到动作库，同名自动编号。PMX + VMD 是当前支持的动作组合，FBX/GLB 模型的通用骨架重定向尚未实现，不可只改骨名就宣称兼容。
+- 动作缓存必须保存原始 VMD 数据；别缓存绑定某个角色后的 AnimationClip。先按当前角色骨名映射原始帧，再用 PMX 原始 bindPose 建动画，避免加载器把上一段动作姿势叠加进新动作。位置控制由 CharacterController 负责，动画根骨只保留竖直起伏。换角色默认选角色自己的跑步/走路动作。
+- 骨架可在「人物 → 显示骨架」检查；同页显示动作匹配结果。专项检查：`node --import tsx --test tests/endfield-rig-binding.test.ts tests/endfield-motion-import.test.mjs`。
+
+## 终末地模型进 FeudalWorld
 
 - 从客户端抽出网格再放进「我的办公空间」前先读 `endfield-unpack-notes.md`。原始 `.ab` 交给 AnimeStudio CLI（`--game ArknightsEndfield`，导出 JSON），不要用 UnityPy 重写 CAB 头。模型库目录是 `C:\my_data\endfield_mods\models\<名字>\*.obj`。
 

@@ -34,6 +34,7 @@ import {
   loadSceneFromGlbUrl,
   loadSceneFromPmxUrl,
   loadVmdClipFromUrl,
+  resetToBindPose,
 } from "./endfield/modelLoader";
 import { disposeObject3D } from "./endfield/disposeObject";
 import { openFeudal3dWithMesh, requestFeudal3dEdit } from "./endfield/showInFeudal3d";
@@ -112,8 +113,11 @@ function LoadedModel({ object }: { object: THREE.Object3D }) {
 function CharacterSkeleton({ object }: { object: THREE.Object3D }) {
   const helper = useMemo(() => {
     const skeleton = new THREE.SkeletonHelper(object);
-    skeleton.material.depthTest = false;
-    skeleton.material.transparent = true;
+    const materials = Array.isArray(skeleton.material) ? skeleton.material : [skeleton.material];
+    materials.forEach((material) => {
+      material.depthTest = false;
+      material.transparent = true;
+    });
     skeleton.renderOrder = 1000;
     skeleton.raycast = () => {};
     return skeleton;
@@ -681,7 +685,6 @@ export default function EndfieldPage() {
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [motions, setMotions] = useState<MotionEntry[]>([]);
   const [selectedPmx, setSelectedPmx] = useState("");
-  const [selectedMotion, setSelectedMotion] = useState("");
   const [loadedMotion, setLoadedMotion] = useState("");
   const [playing, setPlaying] = useState(false);
   const [showSkeleton, setShowSkeleton] = useState(false);
@@ -782,6 +785,7 @@ export default function EndfieldPage() {
         if (!mountedRef.current || requestId !== motionRequestRef.current || modelRef.current !== mesh) return;
         const helper = getHelper();
         if (helper.objects.has(mesh)) helper.remove(mesh);
+        resetToBindPose(mesh);
         // 纯 FK 动作（无 足IK 关键帧）必须关 IK，否则 IK 目标停在静置位会把腿钉直
         // （three-stdlib 的 add 参数类型漏了运行时实际支持的 ik 字段）
         const hasLegIk = clip.tracks.some((t) => t.name.includes("IK") || t.name.includes("ＩＫ"));
@@ -793,7 +797,6 @@ export default function EndfieldPage() {
         setLoadedMotion(file);
         loadedMotionRef.current = file;
         loadedMotionMtimeRef.current = mtimeMs ?? 0;
-        setSelectedMotion(file);
         setPlaying(false); // 默认不自动播放：静止=贴胸站姿，跑动自动播跑步动作
         const bindingSummary = `骨架匹配 ${rig.matchedBones.length}/${rig.matchedBones.length + rig.unmatchedBones.length}`;
         const rootSummary = rig.rootMotionSuppressed ? "，已抑制动作根位移" : "";
@@ -1049,7 +1052,6 @@ export default function EndfieldPage() {
 
   const pickMotion = useCallback(
     (file: string) => {
-      setSelectedMotion(file);
       void loadMotion(file, undefined, motions.find((m) => m.file === file)?.mtimeMs);
     },
     [loadMotion, motions],
@@ -1482,12 +1484,9 @@ export default function EndfieldPage() {
             setItemMode("inventory");
           } else if (st.wheel === 1) {
             const modelsNow = modelChoicesRef.current;
-            const motionsNow = motionsRef.current;
             const modelAt = modelsNow.findIndex((row) => row.path === loadedModelPathRef.current);
-            const motionAt = motionsNow.findIndex((row) => row.file === loadedMotionRef.current);
             setCharCol(0);
             setCharIndex(modelAt >= 0 ? modelAt : 0);
-            if (motionAt >= 0) setSelectedMotion(motionsNow[motionAt].file);
             setItemMode("character");
           } else {
             const list = scenesRef.current;

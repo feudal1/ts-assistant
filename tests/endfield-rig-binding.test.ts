@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
-import { bindVmdToRig, suppressHorizontalRootMotion, type VmdData } from "../src/endfield/modelLoader";
+import { MMDLoader } from "three-stdlib";
+import { bindVmdToRig, chooseMotionForModel, evictClipCache, loadVmdClipFromUrl, suppressHorizontalRootMotion, type VmdData } from "../src/endfield/modelLoader";
 
 function fakeRig(...names: string[]) {
   return { skeleton: { bones: names.map((name) => ({ name })) } } as unknown as Pick<THREE.SkinnedMesh, "skeleton">;
@@ -24,9 +25,67 @@ test("VMD bone aliases are rebuilt independently for each rig", () => {
     "mixamorig:LeftUpLeg",
     "Center",
   ]);
-  assert.deepEqual(mmd.vmd.motions.map((motion) => motion.boneName), ["腕L", "足L", "センター"]);
+  assert.deepEqual(mmd.vmd.motions.map((motion) => motion.boneName).sort(), ["腕L", "足L", "センター"].sort());
   assert.equal(mixamo.rig.coverage, 0.75);
   assert.deepEqual(mixamo.rig.unmatchedBones, ["未定义骨骼"]);
+});
+
+test("alias binding preserves every keyframe and prefers an exact track over a duplicate alias", () => {
+  const source = sourceVmd("足L", "足L", "左足", "左足");
+  source.motions.forEach((motion, index) => { motion.frameNum = index; });
+  const result = bindVmdToRig(source, fakeRig("左足", "左足D"));
+  const main = result.vmd.motions.filter((motion) => motion.boneName === "左足");
+  const deformation = result.vmd.motions.filter((motion) => motion.boneName === "左足D");
+  assert.deepEqual(main.map((motion) => motion.frameNum), [2, 3]);
+  assert.deepEqual(deformation.map((motion) => motion.frameNum), [2, 3]);
+  assert.equal(result.vmd.metadata.motionCount, 4);
+  assert.equal(source.motions.length, 4);
+  assert.deepEqual(source.motions.map((motion) => motion.boneName), ["足L", "足L", "左足", "左足"]);
+});
+
+test("a character's own locomotion takes priority over another character's first listed animation", () => {
+  const motions = ["提弗洛斯·待机.vmd", "祀·待机.vmd", "祀·跑步.vmd", "跑步.vmd"].map((file) => ({ file }));
+  assert.equal(chooseMotionForModel("祀/祀.pmx", motions)?.file, "祀·跑步.vmd");
+  assert.equal(chooseMotionForModel("新角色/新角色.pmx", motions)?.file, "跑步.vmd");
+  assert.equal(chooseMotionForModel("新角色/新角色.pmx", motions.slice(0, 3)), undefined);
+});
+
+test("building cached VMD on different rigs uses each bind pose instead of an animated pose", async () => {
+  const original = MMDLoader.prototype.loadVMD;
+  let loads = 0;
+  const source = sourceVmd("腕L", "腕L");
+  source.metadata.morphCount = 0;
+  source.morphs = [];
+  source.motions.forEach((motion, index) => {
+    motion.frameNum = index * 30;
+    motion.position = [index, 0, 0];
+    motion.interpolation = Array(64).fill(64);
+  });
+  MMDLoader.prototype.loadVMD = (_url, onLoad) => { loads += 1; onLoad(source); };
+  const makeMesh = (name: string, restX: number) => {
+    const mesh = new THREE.SkinnedMesh();
+    const bone = new THREE.Bone();
+    bone.name = name;
+    bone.position.set(999, 999, 999);
+    mesh.skeleton = new THREE.Skeleton([bone]);
+    mesh.userData.bindPose = [new THREE.Vector3(restX, 0, 0)];
+    return mesh;
+  };
+  try {
+    evictClipCache();
+    const a = await loadVmdClipFromUrl("test-motion", makeMesh("左腕", 3));
+    const b = await loadVmdClipFromUrl("test-motion", makeMesh("腕L", 12));
+    const aTrack = a.clip.tracks.find((track) => track.name === ".bones[左腕].position")!;
+    const bTrack = b.clip.tracks.find((track) => track.name === ".bones[腕L].position")!;
+    assert.equal(loads, 1);
+    assert.deepEqual(Array.from(aTrack.values), [3, 0, 0, 4, 0, 0]);
+    assert.deepEqual(Array.from(bTrack.values), [12, 0, 0, 13, 0, 0]);
+    bTrack.values[0] = 100;
+    assert.equal(aTrack.values[0], 3);
+  } finally {
+    MMDLoader.prototype.loadVMD = original;
+    evictClipCache();
+  }
 });
 
 test("leg tracks are copied to D deformation bones", () => {

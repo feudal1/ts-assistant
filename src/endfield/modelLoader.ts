@@ -662,7 +662,13 @@ export function bindVmdToRig(
   const unmatchedBones = new Set<string>();
   const motions: VmdMotion[] = [];
   const selectedSources = new Map<string, string>();
-  const sourceNames = [...new Set(source.motions.map((motion) => motion.boneName))];
+  const motionGroups = new Map<string, VmdMotion[]>();
+  for (const motion of source.motions) {
+    const frames = motionGroups.get(motion.boneName) ?? [];
+    frames.push(motion);
+    motionGroups.set(motion.boneName, frames);
+  }
+  const sourceNames = [...motionGroups.keys()];
   // Exact names take priority over aliases when multiple source bones resolve to the same target.
   sourceNames.sort((a, b) => Number(boneNames.has(b)) - Number(boneNames.has(a)));
   for (const sourceName of sourceNames) {
@@ -687,9 +693,7 @@ export function bindVmdToRig(
     }
   }
   for (const [actual, sourceName] of selectedSources) {
-    for (const motion of source.motions) {
-      if (motion.boneName === sourceName) motions.push({ ...motion, boneName: actual });
-    }
+    for (const motion of motionGroups.get(sourceName) ?? []) motions.push({ ...motion, boneName: actual });
   }
   const metadata = { ...source.metadata, motionCount: motions.length };
   const total = matchedBones.size + unmatchedBones.size;

@@ -85,6 +85,7 @@ export function CharacterController({
   const yawRef = useRef(0);
   const wasMovingRef = useRef(false);
   const standAppliedKeyRef = useRef("");
+  const lastMixerRef = useRef<THREE.AnimationMixer | undefined>(undefined);
   const spawnRef = useRef(new THREE.Vector3());
   const padSeenRef = useRef(false);
   const fpRef = useRef({ on: false, yaw: 0, pitch: -0.04 });
@@ -288,6 +289,10 @@ export function CharacterController({
     if (helper && helper.objects.has(object)) {
       const entry = helper.objects.get(object);
       const mixer = entry?.mixer;
+      if (lastMixerRef.current !== mixer) {
+        lastMixerRef.current = mixer;
+        standAppliedKeyRef.current = "";
+      }
       const action = mixer ? (mixer as unknown as { _actions?: THREE.AnimationAction[] })._actions?.[0] : undefined;
       if (mixer) {
         if (moving) {

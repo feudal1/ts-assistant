@@ -250,8 +250,10 @@
   font-size: 12px;
 }
 
-.endfield-char-panel {
+.endfield-inventory-panel.endfield-char-panel {
   width: min(760px, calc(100% - 48px));
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
 }
 
 .endfield-char-cols {
@@ -318,6 +320,22 @@
   padding: 12px 14px 0;
 }
 
+.endfield-motion-status,
+.endfield-motion-help {
+  margin: 8px 14px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.endfield-motion-status--error {
+  color: #b42318;
+}
+
+.endfield-motion-help {
+  color: #697586;
+}
+
 /* 物品栏（从圆形菜单进入） */
 .endfield-inventory {
   position: absolute;
@@ -361,7 +379,8 @@
 }
 
 .endfield-inv-nav button {
-  width: 22px;
+  min-width: 22px;
+  width: auto;
   height: 22px;
   border-radius: 5px;
   border: 1px solid #d5dee8;
@@ -370,7 +389,8 @@
   font-size: 13px;
   line-height: 1;
   color: #1a1f26;
-  padding: 0;
+  padding: 0 5px;
+  white-space: nowrap;
 }
 
 .endfield-inv-nav button:hover {
