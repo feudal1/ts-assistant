@@ -6859,12 +6859,33 @@ const server = createServer(async (req, res) => {
       } catch (cacheErr) {
         cacheInfo = { error: cacheErr instanceof Error ? cacheErr.message : String(cacheErr) };
       }
+      // 题目 git 备份：后台串行跑，不阻塞响应；失败只在服务端打日志
+      if (cacheInfo?.date && !cacheInfo.error) {
+        const { syncKaoyanQuizDay } = await import("./kaoyanQuizGit.mjs");
+        syncKaoyanQuizDay(cacheInfo.date).then(
+          (r) => {
+            if (!r.ok) console.warn("[kaoyan-quiz] git 备份失败:", r.error || r.reason);
+          },
+          (err) => console.warn("[kaoyan-quiz] git 备份失败:", err instanceof Error ? err.message : String(err)),
+        );
+      }
       json(res, 200, { ok: true, question, cache: cacheInfo });
     } catch (err) {
       json(res, 500, {
         ok: false,
         message: err instanceof Error ? err.message : String(err),
       });
+    }
+    return;
+  }
+
+  // 出题记录手动补同步：把 my_data 里所有日文件镜像进仓库并 commit + push
+  if (req.method === "POST" && pathname === "/api/kaoyan/sync-git") {
+    try {
+      const { syncKaoyanQuizAll } = await import("./kaoyanQuizGit.mjs");
+      json(res, 200, await syncKaoyanQuizAll());
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
     }
     return;
   }

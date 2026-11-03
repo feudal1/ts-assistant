@@ -22,8 +22,9 @@ export function todayKey(d = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
-/** 缓存目录：取第一个已存在的候选目录；都不存在时返回第一个（写入时补建） */
-async function resolveStoreDir() {
+/** 缓存目录：KAOYAN_QUIZ_STORE_DIR 覆盖（测试用，不碰真实数据）；否则取第一个已存在的候选目录，都不存在时返回第一个（写入时补建） */
+export async function resolveStoreDir() {
+  if (process.env.KAOYAN_QUIZ_STORE_DIR) return process.env.KAOYAN_QUIZ_STORE_DIR;
   for (const dir of STORE_DIR_CANDIDATES) {
     try {
       if ((await fs.promises.stat(dir)).isDirectory()) return dir;
@@ -79,7 +80,7 @@ async function doAppendKaoyanQuestion(question) {
     `${JSON.stringify({ date, questions }, null, 2)}\n`,
     "utf8",
   );
-  return { dir, path: filePath, id: record.id, seq };
+  return { dir, path: filePath, date, id: record.id, seq };
 }
 
 /**
