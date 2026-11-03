@@ -85,6 +85,7 @@
 - 出题批改（草稿纸 AI 检查）跟随出题页的选择；`chatWithFallback` 的共用方（musicRoom 等）**不读**这份设置，只在显式传 `modelSel` 时生效。
 - 出题回退链（2026-11-02）：云端段（rab 降级链 / KAOYAN_* 直连 / 钉选的云模型——钉的仍首选，只试它一个）失败后，自动按 **Wawazz → 招财猫** 逐家回退（任何请求失败都算"不行"，不只额度错误）；一家成功即停，全挂时汇总各段错误。两家的 API 地址 + 模型名存 model-settings.json（「模型设置」页两张卡可改，`QUIZ_PROVIDER_DEFAULTS` 是默认值），API Key 存本机 `.local/quiz-provider-keys/<wawazz|zhaocaimao>.json`（gitignore；`/api/quiz-provider-key/<provider>` GET/PUT，GET 只回 configured + 掩码），没配 Key 的家跳过。**钉选本地 Ollama 不参与这个回退**（不悄悄切云端；带图批改仍落视觉链）。实现 `server/kaoyanQuiz.mjs` chatWithFallback + `server/modelSettings.mjs`；测试 `tests/kaoyan-quiz-failover.test.mjs`（`node --test`，用 MODEL_SETTINGS_DIR / QUIZ_PROVIDER_KEY_DIR 指临时目录，不碰真实配置）。
 - 手写批改视觉链（2026-11-03）：候选顺序 `KAOYAN_VISION_*` env → provider_config 的 OpenRouter 免费视觉链 → **共用出题主链**（loadRabbit，当前 = `.env.local` GLM 套餐 Anthropic 直连 glm-5.3，实测能看图；模型跟出题同款 KAOYAN_MODEL/主链降级列表）。三者全缺才报「没有可用的视觉模型配置」。实现 `server/kaoyanQuiz.mjs` loadVisionCandidates。
+- 出题带序号与查重（2026-11-03）：每题落盘时分配 seq（当天同科目第几题；appendKaoyanQuestion 串行化防并发覆盖丢题，seq 机制之前落的老题读历史时按文件顺序补算），题目卡与历史列表显示「第 N 题」。generateKaoyanQuestion 出题前读近 30 天同科目历史题干注入提示词让模型避开，生成后再用字符二元组 Dice 相似度比对（normalizeStem 归一化 + stemSimilarity，阈值 0.7，已导出可单测），疑似重复自动重出（最多 3 次；全撞重复时返回最不相似的一题，前端按返回的 dup 字段提示）。
 - Ollama 思考型模型（qwen3 等）已做适配：出题带 `reasoning_effort:"low"` + **流式** + max_tokens 8000，日奈 max_tokens 下限 6000——否则思考烧光 token 导致正文为空、非流式还会撞 undici 300s 头超时。实测 0.40.x 上 `think:false` 与 `reasoning_effort` 同传会互相失效，只能传后者。本机 qwen3:4b（CPU 档）出一题约 5 分钟属正常。
 
 ## FeudalWorld（原「我的空间」）

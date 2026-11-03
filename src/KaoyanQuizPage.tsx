@@ -17,6 +17,10 @@ type Question = {
   model?: string;
   /** 出题难度（老缓存题可能没有） */
   difficulty?: string;
+  /** 当天同科目的第几题（服务器落盘分配；老缓存题读历史时补算） */
+  seq?: number;
+  /** 出题查重结果（历史缓存题没有）：similarity=与近 30 天历史题的最高相似度 */
+  dup?: { attempts: number; similarity: number; deduped?: boolean; stillSimilar?: boolean };
 };
 
 /** 后端 my_data/kaoyan_quiz 落盘的缓存题（/api/kaoyan/history 返回项） */
@@ -77,13 +81,13 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
         ok?: boolean;
         message?: string;
         question?: Question;
-        cache?: { error?: string; id?: string };
+        cache?: { error?: string; id?: string; seq?: number };
       };
       if (!res.ok || !data.ok || !data.question) {
         throw new Error(data.message || "出题失败");
       }
       const qid = data.cache?.id || `local_${Date.now().toString(36)}`;
-      setQuestion({ ...data.question, id: qid });
+      setQuestion({ ...data.question, id: qid, seq: data.cache?.seq });
       if (data.cache?.error) setError(`题目已生成，但缓存落盘失败：${data.cache.error}`);
       if (history != null) void loadHistory();
     } catch (e) {
@@ -226,12 +230,23 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
         <ModelPicker page="quiz" style={{ marginLeft: "auto" }} />
       </div>
       {error ? <p style={{ color: "#9b2c2c" }}>{error}</p> : null}
+      {question?.dup?.stillSimilar ? (
+        <p style={{ color: "#8a6d1e", margin: "0 0 10px", fontSize: "0.85rem" }}>
+          注意：本题与近 30 天历史题相似度 {Math.round((question.dup.similarity || 0) * 100)}%，已是重出多次后最不重复的一题。
+        </p>
+      ) : question?.dup?.deduped ? (
+        <p style={{ color: "#5c6b7a", margin: "0 0 10px", fontSize: "0.85rem" }}>
+          首次生成的题与历史重复，已自动重出。
+        </p>
+      ) : null}
       {!question ? (
         <p style={{ color: "#5c6b7a", textAlign: "center", padding: "36px 0" }}>点击「生成一题」开始。</p>
       ) : (
         <div style={{ background: "#fff", border: "1px solid #d5ddd8", borderRadius: 14, padding: "20px 18px" }}>
-          {question.difficulty || question.model ? (
+          {question.seq != null || question.difficulty || question.model ? (
             <div style={{ font: "0.72rem/1 system-ui,sans-serif", color: "#8a94a4", marginBottom: 10 }}>
+              {question.seq != null ? `第 ${question.seq} 题` : ""}
+              {question.seq != null && (question.difficulty || question.model) ? " · " : ""}
               {question.difficulty ? `难度：${DIFFICULTY_LABEL[question.difficulty] ?? question.difficulty}` : ""}
               {question.difficulty && question.model ? " · " : ""}
               {question.model ? `出题模型：${question.model}` : ""}
@@ -304,6 +319,7 @@ export default function KaoyanQuizPage({ subject }: { subject: KaoyanSubject }) 
                         }}
                       >
                         <span style={{ color: "#8a94a4", marginRight: 8 }}>
+                          {typeof h.seq === "number" ? `第${h.seq}题 ` : ""}
                           {historyTime(h.generatedAt)}
                         </span>
                         {cleanSnippet(h.stem).slice(0, 60)}

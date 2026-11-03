@@ -10,6 +10,7 @@ import {
   readQuizProviderKey,
   resolveSelection,
 } from "./modelSettings.mjs";
+import { readKaoyanHistory } from "./kaoyanQuizStore.mjs";
 
 // 2026-10 网关渠道变动：deepseek-v4-flash 已无渠道、grok-4.x 上游 405；
 // 按可用性排序逐个降级尝试，可用 KAOYAN_MODEL 环境变量强制指定。
@@ -446,18 +447,55 @@ export function extractJson(text) {
   return parseLoose(s.slice(start, end + 1));
 }
 
-export async function generateKaoyanQuestion(subject, modelSel = null, difficulty = "easy") {
-  const kind = subject === "english" || subject === "mechanical" ? subject : "math";
-  const diff = normalizeDifficulty(difficulty);
-  const { content, model: usedModel } = await chatWithFallback({
-    system: PROMPTS[kind](diff),
-    user: "请出一道新题。只返回 JSON。",
-    // 未显式指定时用「模型设置」里出题页存的选择
-    modelSel: modelSel ?? (await resolveSelection("quiz")),
-  });
-  const q = extractJson(content);
-  const stem = String(q.stem || "").trim();
-  if (!stem) throw new Error("缺少题干");
+/* ---------- 出题查重：归一化题干后按字符二元组 Dice 系数比相似度 ---------- */
+
+/** 疑似重复阈值：模板相同数字不同的题通常落在 0.6~0.9，正好一并拦下；
+ * 同考点不同问法的题一般在 0.3~0.5，不受影响 */
+const DUP_SIMILARITY = 0.7;
+
+/** 比对前归一化：去空白、标点、LaTeX 定界符与命令，留小写字母数字汉字 */
+export function normalizeStem(s) {
+  return String(s ?? "")
+    .toLowerCase()
+    .replace(/\\[a-zA-Z]+\*?/g, "")
+    .replace(/\\[(),]|[$#%&^_{}[\]~]/g, "")
+    .replace(/[\s，。、；：？！,.:;?!"'“”‘’（）()【】\[\]<>《》—\-…·]/g, "");
+}
+
+/** 题干相似度 0~1：字符二元组多重集合的 Dice 系数（完全相同=1，无公共二元组=0） */
+export function stemSimilarity(a, b) {
+  const x = normalizeStem(a);
+  const y = normalizeStem(b);
+  if (!x.length || !y.length) return 0;
+  if (x === y) return 1;
+  const grams = new Map();
+  for (let i = 0; i < x.length - 1; i++) {
+    const g = x.slice(i, i + 2);
+    grams.set(g, (grams.get(g) || 0) + 1);
+  }
+  let hit = 0;
+  for (let i = 0; i < y.length - 1; i++) {
+    const g = y.slice(i, i + 2);
+    const n = grams.get(g) || 0;
+    if (n > 0) {
+      hit++;
+      grams.set(g, n - 1);
+    }
+  }
+  return (2 * hit) / (x.length + y.length - 2);
+}
+
+function maxSimilarity(stem, priorStems) {
+  let sim = 0;
+  for (const p of priorStems) {
+    const s = stemSimilarity(stem, p);
+    if (s > sim) sim = s;
+  }
+  return sim;
+}
+
+/** 出题模型字段清洗：choices 归一化、copyText 兜底 */
+function finalizeKaoyanQuestion(kind, diff, usedModel, stem, q, dup) {
   let choices = q.choices;
   if (choices != null) {
     if (!Array.isArray(choices)) choices = null;
@@ -476,7 +514,80 @@ export async function generateKaoyanQuestion(subject, modelSel = null, difficult
     copyText = stem;
     if (choices) copyText += "\n" + choices.map((c) => `${c.key}. ${c.text}`).join("\n");
   }
-  return { subject: kind, difficulty: diff, model: usedModel, stem, choices, answer, analysis, copyText };
+  return { subject: kind, difficulty: diff, model: usedModel, stem, choices, answer, analysis, copyText, dup };
+}
+
+export async function generateKaoyanQuestion(subject, modelSel = null, difficulty = "easy") {
+  const kind = subject === "english" || subject === "mechanical" ? subject : "math";
+  const diff = normalizeDifficulty(difficulty);
+  const sel = modelSel ?? (await resolveSelection("quiz"));
+
+  // 出题前先看历史有没有重复：近 30 天同科目的已出题干既注入提示词让模型避开，
+  // 也用于生成后的程序化比对。历史读不到就跳过查重，照常出题。
+  let priorStems = [];
+  try {
+    const hist = await readKaoyanHistory({ subject: kind, days: 30, limit: 100 });
+    priorStems = hist.questions.map((q) => String(q?.stem || "")).filter(Boolean);
+  } catch {
+    // 缓存目录不可读时不挡出题
+  }
+  const avoidClause = priorStems.length
+    ? "\n\n下面这些题最近出过，新题的考点、题设数据和问法都不要与它们重复：\n" +
+      priorStems
+        .slice(0, 15)
+        .map((s, i) => `${i + 1}. ${s.length > 120 ? `${s.slice(0, 120)}…` : s}`)
+        .join("\n")
+    : "";
+
+  let lastErr = null;
+  let best = null; // 重试全撞重复时，返回相似度最低的那题兜底
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let content;
+    let usedModel;
+    try {
+      ({ content, model: usedModel } = await chatWithFallback({
+        system: PROMPTS[kind](diff),
+        user: `请出一道新题。只返回 JSON。${avoidClause}`,
+        // 未显式指定时用「模型设置」里出题页存的选择
+        modelSel: sel,
+      }));
+    } catch (e) {
+      // 出题链路整体失败（链内已逐模型降级过），重试没有意义，直接抛
+      lastErr = e;
+      break;
+    }
+    let q;
+    try {
+      q = extractJson(content);
+    } catch (e) {
+      // JSON 坏了换一次生成（下一轮链路可能落到别的模型）
+      lastErr = e;
+      continue;
+    }
+    const stem = String(q.stem || "").trim();
+    if (!stem) {
+      lastErr = new Error("缺少题干");
+      continue;
+    }
+    const sim = maxSimilarity(stem, priorStems);
+    if (!best || sim < best.sim) best = { stem, q, model: usedModel, sim };
+    if (sim < DUP_SIMILARITY) {
+      return finalizeKaoyanQuestion(kind, diff, usedModel, stem, q, {
+        attempts: attempt,
+        similarity: sim,
+        deduped: attempt > 1,
+      });
+    }
+  }
+  if (!best) {
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "出题失败"));
+  }
+  return finalizeKaoyanQuestion(kind, diff, best.model, best.stem, best.q, {
+    attempts: 3,
+    similarity: best.sim,
+    deduped: true,
+    stillSimilar: true,
+  });
 }
 
 /* ---------- AI 检查作业：批改学生草稿 ---------- */

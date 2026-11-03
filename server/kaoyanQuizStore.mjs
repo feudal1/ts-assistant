@@ -49,15 +49,26 @@ async function readDayQuestions(dir, date) {
   }
 }
 
-/** 生成后调用：追加到当天文件，返回落盘信息 */
-export async function appendKaoyanQuestion(question) {
+/** 生成后调用：追加到当天文件，返回落盘信息。seq = 当天同科目的第几题（1 起）；
+ * 多路并发出题时 read-modify-write 会互相覆盖丢题，这里串行化。 */
+let appendChain = Promise.resolve();
+
+export function appendKaoyanQuestion(question) {
+  const run = appendChain.then(() => doAppendKaoyanQuestion(question));
+  appendChain = run.catch(() => {});
+  return run;
+}
+
+async function doAppendKaoyanQuestion(question) {
   const date = todayKey();
   const dir = await resolveStoreDir();
   const questions = await readDayQuestions(dir, date);
+  const seq = questions.filter((q) => q?.subject === question.subject).length + 1;
   const record = {
     id: `kq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     date,
     generatedAt: new Date().toISOString(),
+    seq,
     ...question,
   };
   questions.push(record);
@@ -68,7 +79,7 @@ export async function appendKaoyanQuestion(question) {
     `${JSON.stringify({ date, questions }, null, 2)}\n`,
     "utf8",
   );
-  return { dir, path: filePath, id: record.id };
+  return { dir, path: filePath, id: record.id, seq };
 }
 
 /**
@@ -85,7 +96,16 @@ export async function readKaoyanHistory({ subject, days = 7, limit = 100 } = {})
   const perDay = await Promise.all(
     dates.map(async (date) => {
       try {
-        return await readDayQuestions(dir, date);
+        const dayQs = await readDayQuestions(dir, date);
+        // seq 分配（2026-11-03）之前落的老题没有 seq：按当天文件顺序（即生成顺序）按科目补算
+        const counters = new Map();
+        return dayQs.map((q) => {
+          if (!q || q.seq != null) return q;
+          const key = String(q.subject || "");
+          const next = (counters.get(key) || 0) + 1;
+          counters.set(key, next);
+          return { ...q, seq: next };
+        });
       } catch {
         return [];
       }
