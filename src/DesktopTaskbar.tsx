@@ -799,7 +799,7 @@ function TaskbarChrome() {
         {notice}
       </p>
       <button type="button" className="desktop-taskbar-btn" title="打开任务管理器" onClick={openTaskManager}>
-        任务管理器
+        管
       </button>
       <button type="button" className="desktop-taskbar-btn" title="退出助手并恢复 Windows 任务栏" onClick={quit}>
         退出
