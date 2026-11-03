@@ -3,9 +3,9 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import ModelPicker from "../ModelPicker";
-import { createVillagePlayer } from "../feudalworld/villageWorld";
+import { buildHexapod } from "../feudalworld/hexapod";
 import { groundHeight, moveInWorld } from "../feudalworld/worldPhysics";
-import { createLocomotionClips, installLocomotion, JUMP_DURATION, jumpHeight, updateLocomotion } from "./locomotion";
+import { JUMP_DURATION, jumpHeight } from "./locomotion";
 
 type Decision = { action: "follow" | "wait" | "explore" | "jump"; say: string; model?: string };
 export type CompanionCommand = { id: number; message: string };
@@ -24,23 +24,27 @@ export function AiCompanion({ player, stage, command, onStatus }: {
     return preview.toDataURL("image/jpeg", 0.65);
   };
   const body = useMemo(() => {
-    const { root } = createVillagePlayer();
-    root.name = "AI旅伴小伴";
-    root.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        const material = object.material as THREE.MeshStandardMaterial;
-        if (material.color.getHexString() === "326b76") {
-          const cloth = material.clone(); cloth.color.set("#aa725c"); object.material = cloth;
-        }
-      }
-    });
+    const root = new THREE.Group();
+    root.name = "AI六足机器人";
     root.position.copy(player.position).add(new THREE.Vector3(14, 0, 8));
-    return { root, runtime: installLocomotion(root, new THREE.AnimationMixer(root), createLocomotionClips(root)) };
+    return { root, legs: [] as THREE.Group[], phase: 0 };
   }, [player, stage]);
-  const action = useRef<Decision["action"]>("wait");
+  useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+    fetch("/api/endfield/hexapod", { signal: controller.signal }).then(async response => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "模型加载失败");
+      if (!alive) return;
+      const loaded = buildHexapod(data.components);
+      body.root.add(loaded.model); body.legs = loaded.legs;
+    }).catch(error => { if (alive) context.current.onStatus(String(error.message)); });
+    return () => { alive = false; controller.abort(); };
+  }, [body]);
+  const action = useRef<Decision["action"]>("follow");
   const jump = useRef(-1);
   const target = useRef(new THREE.Vector3());
-  const [say, setSay] = useState("你好，我是小伴。");
+  const [say, setSay] = useState("主人，我是你的六足机器人。");
   const context = useRef({ player, stage, body, onStatus, captureView });
   context.current = { player, stage, body, onStatus, captureView };
   useEffect(() => () => {
@@ -74,7 +78,7 @@ export function AiCompanion({ player, stage, command, onStatus }: {
         const response = await fetch("/api/endfield/companion", {
           method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
           body: JSON.stringify({ player: current.player.position, companion: current.body.root.position,
-            scene: current.stage?.userData.feudalworldBuiltin ? "河湾小镇" : "当前场景",
+            identity: "hexapod", scene: current.stage?.userData.feudalworldBuiltin ? "河湾小镇" : "当前场景",
             image: message ? current.captureView() : undefined,
             previousAction: action.current, message, history: history.current }),
         });
@@ -89,7 +93,7 @@ export function AiCompanion({ player, stage, command, onStatus }: {
         history.current = [...history.current, `小伴：${data.say}（${data.action}）`].slice(-8);
         current.onStatus(`${data.model || "AI"} · ${data.say}`);
       } catch (error) {
-        if (alive) { action.current = "wait"; current.onStatus(`小伴暂时无法思考：${error instanceof Error ? error.message : String(error)}`); }
+        if (alive) { current.onStatus(`小伴暂时无法思考：${error instanceof Error ? error.message : String(error)}`); }
       } finally {
         busy = false;
         if (alive && canThink()) {
@@ -135,8 +139,10 @@ export function AiCompanion({ player, stage, command, onStatus }: {
       jump.current += dt; root.position.y = floor + jumpHeight(jump.current);
       if (jump.current >= JUMP_DURATION) { jump.current = -1; root.position.y = floor; action.current = "wait"; }
     }
-    const state = jump.current >= 0 ? "jump" : moved > 0.001 ? (distance > 65 ? "run" : "walk") : "idle";
-    updateLocomotion(body.runtime, state, 1); body.runtime.mixer.update(dt);
+    body.phase += moved * 0.8;
+    body.legs.forEach((leg, index) => {
+      leg.position.z = moved > 0.001 ? Math.max(0, Math.sin(body.phase + (index % 2) * Math.PI)) * 35 : 0;
+    });
     root.userData.aiAction = action.current;
     (window as unknown as Record<string, unknown>).__feudalCompanion = root;
   });
@@ -145,8 +151,8 @@ export function AiCompanion({ player, stage, command, onStatus }: {
 
 function CompanionBubble({ root, say }: { root: THREE.Object3D; say: string }) {
   const anchor = useRef<THREE.Group>(null);
-  useFrame(() => { anchor.current?.position.set(root.position.x, root.position.y + 26, root.position.z); });
-  return <group ref={anchor}><Html center distanceFactor={65} style={{ pointerEvents: "none", width: 170, textAlign: "center", background: "#fffffff0", borderRadius: 8, padding: 6, fontSize: 13, color: "#283b38" }}><strong>AI 小伴</strong><div>{say}</div></Html></group>;
+  useFrame(() => { anchor.current?.position.set(root.position.x, root.position.y + 10, root.position.z); });
+  return <group ref={anchor}><Html center distanceFactor={65} style={{ pointerEvents: "none", width: 170, textAlign: "center", background: "#fffffff0", borderRadius: 8, padding: 6, fontSize: 13, color: "#283b38" }}><strong>AI 六足</strong><div>{say}</div></Html></group>;
 }
 
 export function CompanionPanel({ enabled, onToggle, status, onCommand, selected, onSelect, onBack, messages, sleeping, onSleepChange, padIndex }: {
@@ -159,9 +165,9 @@ export function CompanionPanel({ enabled, onToggle, status, onCommand, selected,
 }) {
   const [message, setMessage] = useState("");
   return <div className="endfield-inventory"><section className="endfield-inventory-panel feudalworld-contacts" aria-label="通讯录">
-    <header className="endfield-inventory-head"><strong>{selected ? "小伴 · 对话" : "通讯录"}</strong><button type="button" onClick={onBack}>返回</button></header>
-    {!selected ? <button type="button" className={`endfield-char-row${padIndex === 0 ? " endfield-char-row--active" : ""}`} onClick={onSelect}><strong>小伴</strong><span>　AI 旅伴 · {enabled ? "在场" : "未加入"} · 选择对话</span></button> : <>
-    <button type="button" data-pad-contact className={padIndex === 0 ? "feudalworld-pad-focus" : ""} onClick={onToggle}>{enabled ? "移除 AI 小伴" : "加入 AI 小伴"}</button>
+    <header className="endfield-inventory-head"><strong>{selected ? "六足机器人 · 对话" : "通讯录"}</strong><button type="button" onClick={onBack}>返回</button></header>
+    {!selected ? <button type="button" className={`endfield-char-row${padIndex === 0 ? " endfield-char-row--active" : ""}`} onClick={onSelect}><strong>六足机器人</strong><span>　AI 旅伴 · {enabled ? "在场" : "未加入"} · 选择对话</span></button> : <>
+    <button type="button" data-pad-contact className={padIndex === 0 ? "feudalworld-pad-focus" : ""} onClick={onToggle}>{enabled ? "移除 AI 六足" : "加入 AI 六足"}</button>
     {enabled && <><button type="button" data-pad-contact className={padIndex === 1 ? "feudalworld-pad-focus" : ""} aria-pressed={sleeping} onClick={() => onSleepChange(!sleeping)}>{sleeping ? "唤醒 AI" : "AI 休眠"}</button>{!sleeping && <><p>小伴能看到当前游戏画面。AI 与「模型设置 → 出题」共用。</p><ModelPicker page="quiz" /><p role="status">{status || "准备加入…"}</p>
       <div className="feudalworld-contact-messages" role="log" aria-label="小伴聊天记录">{messages.length ? messages.map((line, i) => <p key={i}>{line}</p>) : <p>和小伴打个招呼吧。</p>}</div>
       <form onSubmit={(event) => { event.preventDefault(); if (message.trim()) { onCommand(message.trim()); setMessage(""); } }}>

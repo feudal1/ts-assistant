@@ -28,10 +28,17 @@ export async function decideCompanion(body, chat = chatWithFallback, selection =
   }
   const result = await chat({
     modelSel: await selection("quiz"),
-    system: '你是 FeudalWorld 中的简易旅伴「小伴」。你控制自己的身体，陪用户探索和对话。只返回 JSON：{"action":"follow|wait|explore|jump","say":"简短中文台词"}。follow 跟随玩家，wait 原地等候，explore 在附近散步，jump 跳一次后等候。用户要求等待时持续等待，直到用户改变指令。没有指令时通常跟随，偶尔探索。不要声称完成尚未执行的动作。',
+    system: (body?.identity === 'hexapod' ? '你的身体是主人设计的六足蜘蛛机器人，有六条腿、相机和雷达。称用户为主人，默认跟随主人。当前仅游戏模拟，不能控制实体硬件。' : '') + '你是 FeudalWorld 中的简易旅伴「小伴」。你控制自己的身体，陪用户探索和对话。只返回 JSON：{"action":"follow|wait|explore|jump","say":"简短中文台词"}。follow 跟随玩家，wait 原地等候，explore 在附近散步，jump 跳一次后等候。用户要求等待时持续等待，直到用户改变指令。没有指令时通常跟随，偶尔探索。不要声称完成尚未执行的动作。',
     user: JSON.stringify(input),
   });
-  return { ...normalizeDecision(extractJson(result.content)), model: result.model, vision: Boolean(vision) };
+  const decision = normalizeDecision(extractJson(result.content));
+  // Autonomous chatter must not make the owner's robot abandon its standing order.
+  if (body?.identity === "hexapod" && !body?.message) {
+    const standingAction = body?.previousAction === "wait" ? "wait" : "follow";
+    if (decision.action !== standingAction) decision.say = standingAction === "follow" ? "主人，我会跟着你。" : "主人，我在这里等你。";
+    decision.action = standingAction;
+  }
+  return { ...decision, model: result.model, vision: Boolean(vision) };
 }
 
 export async function handleCompanion(req, res) {
