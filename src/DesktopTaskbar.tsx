@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi } from "./electronApi";
-import { getGameBuddyAiBuddyApiUrl, getGameBuddyIdleCamApiUrl, getGameBuddyIdleLookApiUrl } from "./chatProxyUrl";
+import {
+  getGameBuddyActivityApiUrl,
+  getGameBuddyAiBuddyApiUrl,
+  getGameBuddyIdleCamApiUrl,
+  getGameBuddyIdleLookApiUrl,
+} from "./chatProxyUrl";
 import type {
   TaskbarBattery,
   TaskbarOpenWindow,
@@ -29,6 +34,14 @@ function isVolumeWindow(): boolean {
   }
 }
 
+function isActivityWindow(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("activity") === "1";
+  } catch {
+    return false;
+  }
+}
+
 function PageMenu() {
   const group = ROOT_NAV_ITEMS.find((item) => item.kind === "group");
   const sections = group && group.kind === "group" ? group.sections ?? [] : [];
@@ -37,9 +50,11 @@ function PageMenu() {
   const open = (tab: RootTab) => {
     if (isRootTabOpenAsPopup(tab)) {
       openRootTabAsPopup(tab);
-      return;
+    } else {
+      void getElectronApi()?.openAppPage?.(tab);
     }
-    void getElectronApi()?.openAppPage?.(tab);
+    // 点完任意一项就收起菜单（WebView2 宿主走 WindowCloseRequested 关弹窗）
+    window.close();
   };
 
   return (
@@ -159,6 +174,100 @@ function VolumePopup() {
   );
 }
 
+/** 活跃度挡位表：与 game-buddy app/cadence.py ACTIVITY_BANDS 对齐（挡内仍自适应）。 */
+const ACTIVITY_LEVELS = [
+  { key: "auto", label: "自动", desc: "全程自适应，1 分钟 ~ 12 小时" },
+  { key: "high", label: "高", desc: "每 1~5 分钟看一眼" },
+  { key: "medium", label: "中", desc: "每 10~40 分钟看一眼" },
+  { key: "low", label: "低", desc: "每 1~12 小时看一眼" },
+] as const;
+
+/** 活跃度挡位弹窗（?activity=1，任务栏「活跃度」徽章唤出）：调 game-buddy 统一节奏的挡位。
+ *  挡位只限制自适应范围（看到人加快、没看到放慢不出挡），auto = 不限制；选择持久保存。 */
+function ActivityPopup() {
+  const [status, setStatus] = useState<BuddyStatus | null>(null);
+  const [setting, setSetting] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(getGameBuddyIdleCamApiUrl(), { cache: "no-store" });
+      setStatus((await res.json()) as BuddyStatus);
+    } catch {
+      setStatus({ ok: false, online: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), IDLE_CAM_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const setLevel = useCallback(
+    async (level: string) => {
+      if (setting || !status?.online) return;
+      setSetting(level);
+      try {
+        await fetch(getGameBuddyActivityApiUrl(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ level }),
+        });
+      } catch {
+        /* 下一轮轮询会把状态带回来 */
+      }
+      window.setTimeout(() => {
+        void load();
+        setSetting(null);
+      }, 600);
+    },
+    [setting, status, load],
+  );
+
+  const online = !!status?.online;
+  const hasGap = online && status.gap_sec != null;
+  const current = status?.level ?? "auto";
+  return (
+    <div
+      className="activity-popup"
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") window.close();
+      }}
+    >
+      <div className="activity-popup-title">活跃度挡位</div>
+      <div className="activity-popup-sub">
+        {!online
+          ? "陪玩字幕 game-buddy 没在跑"
+          : hasGap
+            ? `当前每 ${formatGapLong(status.gap_sec!)} 主动看一眼/说一句`
+            : "game-buddy 没报活跃度（版本太旧？）"}
+      </div>
+      {ACTIVITY_LEVELS.map((row) => (
+        <button
+          key={row.key}
+          type="button"
+          className={
+            "activity-popup-item" +
+            (current === row.key ? " activity-popup-item--active" : "")
+          }
+          disabled={!online || setting !== null}
+          onClick={() => void setLevel(row.key)}
+        >
+          <span className="activity-popup-item-label">
+            {row.label}
+            {current === row.key ? "（当前）" : ""}
+          </span>
+          <span className="activity-popup-item-desc">{row.desc}</span>
+        </button>
+      ))}
+      <p className="activity-popup-note">
+        挡位只限制节奏范围：看到你仍会加快、没看到会放慢，不出挡；「自动」= 不限制，选择会记住。
+      </p>
+    </div>
+  );
+}
+
 function VolumeIcon({ muted, percent }: { muted: boolean; percent: number }) {
   const quiet = muted || percent === 0;
   return (
@@ -200,6 +309,7 @@ type BuddyStatus = {
   idle_enabled?: boolean; // 闲时看一眼（转头摄像头）开着
   gap_sec?: number; // 统一节奏：当前多少秒主动看一次（看到人 ÷2 最快 1 分钟、没看到 ×2 最慢 12 小时、第一次变化回 20 分钟）
   activity?: "off" | "low" | "medium" | "high"; // 按 gap 分档配色；off = 当前状态不会主动看
+  level?: "auto" | "high" | "medium" | "low"; // 当前挡位（「活跃度」弹窗高亮用；auto = 全距自适应）
   next_at?: number | null; // 下次到点 epoch 秒；当前状态不会主动看时 null
   last_seen?: boolean | null; // 上一轮摄像头看没看到人；null = 还没看过
 };
@@ -225,7 +335,8 @@ function formatGapLong(sec: number): string {
  * 时钟左边的 game-buddy 三个徽章，共用一份 15s 轮询的状态（倒计时中间用本机时钟每秒走）：
  * - 「AI陪玩」开/关：关 = AI 不主动说话（游戏里巡视 + 闲时看一眼都停），热键照常
  * - 「活跃度」：当前多少分钟主动看一眼/说一句（游戏里巡视和闲时看一眼共用一条节奏：摄像头看到你 ÷2
- *   最快 1 分钟、没看到 ×2 最慢 12 小时、第一次变化回 20 分钟、你主动说话也算看到）
+ *   最快 1 分钟、没看到 ×2 最慢 12 小时、第一次变化回 20 分钟、你主动说话也算看到）。
+ *   点一下弹窗调挡位（auto=全程自适应 / high / medium / low = 夹在挡位区间内自适应，持久保存）
  * - 「AI看摄像头」倒计时：下次到点（游戏中 = 截屏 + 摄像头；离线 = 转头摄像头）。点一下立刻看一眼
  */
 function GameBuddyBadges({ now }: { now: number }) {
@@ -339,10 +450,17 @@ function GameBuddyBadges({ now }: { now: number }) {
         <span className="desktop-taskbar-idlecam-label">AI陪玩</span>
         <span className="desktop-taskbar-idlecam-value">{!status.online ? "离线" : buddyOn ? "开" : "关"}</span>
       </button>
-      <div className={`desktop-taskbar-activity desktop-taskbar-activity--${activity}`} title={activityTitle}>
+      <button
+        type="button"
+        className={`desktop-taskbar-activity desktop-taskbar-activity--${activity}`}
+        title={`${activityTitle}；点一下弹窗调挡位`}
+        onClick={() => {
+          void getElectronApi()?.toggleActivityPopup?.();
+        }}
+      >
         <span className="desktop-taskbar-idlecam-label">活跃度</span>
         <span className="desktop-taskbar-idlecam-value">{hasGap ? formatGapShort(status.gap_sec!) : "—"}</span>
-      </div>
+      </button>
       <button
         type="button"
         className={`desktop-taskbar-idlecam${mod ? ` desktop-taskbar-idlecam--${mod}` : ""}`}
@@ -690,5 +808,6 @@ function TaskbarChrome() {
 export default function DesktopTaskbar() {
   if (isPageMenuWindow()) return <PageMenu />;
   if (isVolumeWindow()) return <VolumePopup />;
+  if (isActivityWindow()) return <ActivityPopup />;
   return <TaskbarChrome />;
 }
