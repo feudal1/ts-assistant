@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import { resetToBindPose } from "./modelLoader";
 import { groundHeight, moveInWorld, type WorldCollision } from "../feudalworld/worldPhysics";
+import { updateRunToggle } from "../feudalworld/playerInput";
 import { JUMP_DURATION, jumpHeight, updateLocomotion, type LocomotionRuntime } from "./locomotion";
 
 /**
@@ -92,6 +93,7 @@ export function CharacterController({
   const yawRef = useRef(0);
   const wasMovingRef = useRef(false);
   const stopBlendRef = useRef(0);
+  const runToggleRef = useRef({ running: false, pressed: false });
   const jumpRef = useRef({ time: -1, ground: 0, pressed: false });
   const standAppliedKeyRef = useRef("");
   const lastMixerRef = useRef<THREE.AnimationMixer | undefined>(undefined);
@@ -220,7 +222,9 @@ export function CharacterController({
     ay = THREE.MathUtils.clamp(ay + kDown - kUp, -1, 1);
 
     const magnitude = Math.min(1, Math.hypot(ax, ay));
-    const running = keys.has("ShiftLeft") || keys.has("ShiftRight") || Boolean(pad?.buttons[10]?.pressed);
+    if (!pad) runToggleRef.current.running = false;
+    const padRunning = updateRunToggle(runToggleRef.current, Boolean(pad?.buttons[10]?.pressed), movementEnabled);
+    const running = keys.has("ShiftLeft") || keys.has("ShiftRight") || padRunning;
 
     // ---- 移动：相对相机方向。角色被选中才走；否则把同一段位移交给选中的物体 ----
     let characterMoving = false;

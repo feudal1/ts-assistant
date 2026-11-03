@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { WorldCollider, WorldCollision } from "./worldPhysics";
+import { groundHeight, type WorldCollider, type WorldCollision } from "./worldPhysics";
 
 export const VILLAGE_SCENE = "河湾小镇（轻量）";
 export const WORLD_SCALE = 12.5;
@@ -30,7 +30,11 @@ export function createVillageWorld(): VillageWorld {
   const coneGeometry = new THREE.ConeGeometry(1, 1, 7);
   const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 10);
   const colliders: WorldCollider[] = [];
+  const housePlots: { x: number; z: number; width: number; depth: number }[] = [];
   const surfaces: NonNullable<WorldCollision["surfaces"]> = [];
+  const collision: WorldCollision = { colliders, surfaces, bounds: {
+    minX: -43 * WORLD_SCALE, maxX: 43 * WORLD_SCALE, minZ: -56 * WORLD_SCALE, maxZ: 42 * WORLD_SCALE,
+  } };
   const material = (color: string) => {
     if (!materialCache.has(color)) materialCache.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.88 }));
     return materialCache.get(color)!;
@@ -49,7 +53,7 @@ export function createVillageWorld(): VillageWorld {
     colliders.push({ minX: (x - width / 2) * WORLD_SCALE, maxX: (x + width / 2) * WORLD_SCALE,
       minZ: (z - depth / 2) * WORLD_SCALE, maxZ: (z + depth / 2) * WORLD_SCALE });
   }
-  box("#94ad75", [100, 0.25, 100], [0, -0.2, 0]);
+  box("#94ad75", [112, 0.25, 128], [0, -0.2, -8]);
   // Walking routes and a broad square lead the eye from the entrance to the water.
   box("#d4c5a2", [9, 0.06, 67], [0, 0, 3]);
   box("#d4c5a2", [40, 0.065, 7], [0, 0.01, 1]);
@@ -82,13 +86,24 @@ export function createVillageWorld(): VillageWorld {
   platform(-29, -14, 16, 22, 1.6);
   platform(-32, -18, 10, 14, 3.2);
   platform(-32, -21, 10, 8, 4.8);
-  platform(0, -33, 30, 10, 2.4);
+  platform(0, -33, 38, 10, 1.6);
+  platform(0, -42, 32, 8, 3.2);
+  platform(0, -50, 28, 8, 4.8);
   platform(36, 13, 8, 18, 1.6);
   stairs(-18, -9, 4, 6, 0, 1.6, "x", -1);
   stairs(-29, -9, 3, 4, 1.6, 3.2, "z", -1);
   stairs(-32, -14, 4, 6, 3.2, 4.8, "z", -1);
-  stairs(11, -24, 3.5, 8, 0, 2.4, "z", -1);
-  stairs(-8, -24, 3.5, 8, 0, 2.4, "z", -1);
+  stairs(11, -24, 3.5, 8, 0, 1.6, "z", -1);
+  stairs(-8, -24, 3.5, 8, 0, 1.6, "z", -1);
+  for (const x of [-7, 7]) {
+    stairs(x, -36, 3, 4, 1.6, 3.2, "z", -1);
+    stairs(x, -44, 3, 4, 3.2, 4.8, "z", -1);
+  }
+  // Paved streets and landings make the four residential levels legible.
+  for (const [z, width, height] of [[-29, 36, 1.6], [-39, 30, 3.2], [-47, 26, 4.8]]) {
+    box("#d4c5a2", [width, 0.035, 1.8], [0, height + 0.0175, z]);
+    for (const x of [-7, 7]) box("#d4c5a2", [2.2, 0.035, 6], [x, height + 0.0175, z - 2]);
+  }
   stairs(36, 1, 4, 6, 0, 1.6, "z");
   box("#d4c5a2", [4, 0.03, 8], [-32, 4.815, -21]);
   for (const x of [-35.5, -28.5]) box("#b6ad94", [0.3, 0.65, 7], [x, 5.125, -21]);
@@ -98,8 +113,9 @@ export function createVillageWorld(): VillageWorld {
   }
 
   function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0) {
+    housePlots.push({ x, z, width, depth });
     const home = new THREE.Group();
-    home.position.set(x, 0, z);
+    home.position.set(x, groundHeight(x * WORLD_SCALE, z * WORLD_SCALE, collision) / WORLD_SCALE, z);
     home.rotation.y = yaw;
     group.add(home);
     const h = 3.4, t = 0.22, doorWidth = 1.7;
@@ -161,6 +177,16 @@ export function createVillageWorld(): VillageWorld {
   house(2, -21, 8, 7, "#8d5f52", "#ded6bd");
   house(17, 21, 6, 6, "#727e65", "#e6cfaa", Math.PI);
 
+  // Nine hillside homes plus additional lower-town cottages: nineteen homes in total.
+  for (const [z, xs] of [[-33, [-14, 0, 14]], [-42, [-11, 0, 11]], [-50, [-9, 0, 9]]] as const) {
+    xs.forEach((x, i) => house(x, z, 5, 4, ["#a7604a", "#587c7d", "#977249"][i], "#ece1cb"));
+  }
+  house(-14, 21, 6, 5, "#727e65", "#e6cfaa");
+  house(-26, 25, 5, 5, "#a7604a", "#efdfbe");
+  house(13, -14, 6, 5, "#977249", "#ece1cb");
+  house(36, 14, 5, 5, "#587c7d", "#e4d4b3");
+  house(-24, 3, 5, 5, "#8d5f52", "#ded6bd");
+
   // Central fountain: stone coping, water, pedestal, and a small crown.
   mesh(cylinderGeometry, "#b6b29e", [2.9, 0.55, 2.9], [0, 0.27, 1]);
   const waterMaterial = new THREE.MeshStandardMaterial({ color: "#63aeb8", roughness: 0.23, metalness: 0.15, transparent: true, opacity: 0.85 });
@@ -193,6 +219,9 @@ export function createVillageWorld(): VillageWorld {
   }
   // A deterministic grove keeps reloads and collision locations consistent.
   function tree(x: number, z: number, scale = 1, pine = false) {
+    if (housePlots.some((plot) => Math.abs(x - plot.x) < plot.width / 2 + 2 * scale
+      && Math.abs(z - plot.z) < plot.depth / 2 + 2 * scale)) return;
+    const firstPart = group.children.length;
     mesh(cylinderGeometry, "#7c6550", [0.23 * scale, 2 * scale, 0.23 * scale], [x, scale, z]);
     if (pine) {
       for (let j = 0; j < 3; j++) mesh(coneGeometry, j === 1 ? "#537c64" : "#426d59", [(2 - j * 0.35) * scale, 2.8 * scale, (2 - j * 0.35) * scale], [x, (2.5 + j * 0.9) * scale, z]);
@@ -200,13 +229,15 @@ export function createVillageWorld(): VillageWorld {
       mesh(sphereGeometry, "#708f56", [2 * scale, 1.8 * scale, 1.9 * scale], [x, 3.1 * scale, z]);
       mesh(sphereGeometry, "#829c62", [1.5 * scale, 1.4 * scale, 1.6 * scale], [x + 0.9 * scale, 3.5 * scale, z]);
     }
+    const base = groundHeight(x * WORLD_SCALE, z * WORLD_SCALE, collision) / WORLD_SCALE;
+    group.children.slice(firstPart).forEach((part) => { part.position.y += base; });
     solid(x, z, 0.55 * scale, 0.55 * scale);
   }
   for (let i = 0; i < 34; i++) {
     const angle = i * 2.39996;
     const r = 34 + (i % 4) * 2.4;
     const x = Math.cos(angle) * r, z = Math.sin(angle) * r;
-    if (x > 22 && x < 33) continue;
+    if ((x > 22 && x < 33) || (z < -26 && Math.abs(x) < 21)) continue;
     tree(x, z, 0.85 + (i % 3) * 0.22, i % 3 === 0);
   }
   [[-8, 17], [8, 15], [-22, -1], [13, -10], [-9, -26]].forEach(([x, z], i) => tree(x, z, 1, i % 2 === 0));
@@ -280,7 +311,6 @@ export function createVillageWorld(): VillageWorld {
   const liveGeometry = new Set<THREE.BufferGeometry>();
   group.traverse((node) => { if (node instanceof THREE.Mesh) liveGeometry.add(node.geometry); });
   new Set(staticMeshes.map((item) => item.geometry)).forEach((geometry) => { if (!liveGeometry.has(geometry)) geometry.dispose(); });
-  const collision = { colliders, surfaces, bounds: { minX: -43 * WORLD_SCALE, maxX: 43 * WORLD_SCALE, minZ: -42 * WORLD_SCALE, maxZ: 42 * WORLD_SCALE } };
   group.userData.feudalworldCollision = collision;
   group.userData.feudalworldBuiltin = true;
   group.userData.feudalworldSpawn = VILLAGE_SPAWN;

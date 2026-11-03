@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { createVillagePlayer, createVillageWorld, VILLAGE_LANDMARKS, VILLAGE_SPAWN, WORLD_SCALE } from "./villageWorld";
 import { groundHeight, moveInWorld } from "./worldPhysics";
+import { updateRunToggle } from "./playerInput";
 import "./standalone.css";
 
 const host = document.querySelector<HTMLElement>("#game")!;
@@ -55,7 +56,7 @@ function startGame() {
   hud.innerHTML = `
     <div class="fw-top"><div><div class="fw-brand">FEUDALWORLD</div><h1 class="fw-place">河湾小镇</h1><p class="fw-subtitle">RIVERBEND · A QUIET PLACE TO BEGIN</p></div><div class="fw-actions"><button id="respawn" type="button">回到镇口</button><button id="fullscreen" type="button">全屏</button></div></div>
     <section class="fw-quest" aria-label="探索任务"><div class="fw-label">FIRST STEPS / 初到河湾</div><h2 id="quest-title"></h2><p id="quest-detail"></p><div class="fw-steps" aria-hidden="true"><i></i><i></i><i></i><i></i></div></section>
-    <div class="fw-controls"><div><span>W A S D</span> 移动　<span>SHIFT</span> 快跑　<span>E</span> 交互</div><div>拖动画面转动视角 · 滚轮调整距离 · 手柄左摇杆移动</div></div>
+    <div class="fw-controls"><div><span>W A S D</span> 移动　<span>SHIFT</span> 快跑　<span>E</span> 交互</div><div>拖动画面转动视角 · 滚轮调整距离 · 手柄左摇杆移动 · 按下左摇杆切换走 / 跑</div></div>
     <section class="fw-minimap" aria-label="小镇地图"><header><span>河湾 · MAP</span><span>N ↑</span></header><canvas id="minimap" width="328" height="290"></canvas></section>
     <button class="fw-prompt" type="button" hidden><kbd>E</kbd><span></span></button>
     <div class="fw-dialog" role="status" hidden><strong></strong><p></p></div>
@@ -131,13 +132,25 @@ function startGame() {
   const waypoint = new THREE.Mesh(new THREE.TorusGeometry(0.7 * WORLD_SCALE, 0.045 * WORLD_SCALE, 4, 20), new THREE.MeshBasicMaterial({ color: "#f4d684", depthTest: false, transparent: true, opacity: 0.85 }));
   waypoint.rotation.x = -Math.PI / 2; waypoint.renderOrder = 10; scene.add(waypoint);
   function drawMap() {
-    const px = (value: number) => 164 + value / WORLD_SCALE * 3.1;
-    const pz = (value: number) => 145 + value / WORLD_SCALE * 3.1;
+    const px = (value: number) => 164 + value / WORLD_SCALE * 2.7;
+    const pz = (value: number) => 164 + value / WORLD_SCALE * 2.7;
     map.clearRect(0, 0, 328, 290);
     map.fillStyle = "#789367"; map.fillRect(0, 0, 328, 290);
-    map.fillStyle = "#bdba94"; map.fillRect(px(-4.5 * WORLD_SCALE), 0, 28, 290); map.fillRect(40, pz(-2.5 * WORLD_SCALE), 220, 21);
-    map.fillStyle = "#75a6a8"; map.fillRect(px(23 * WORLD_SCALE), 0, 25, 290);
-    map.fillStyle = "#d3bf95"; map.fillRect(px(23 * WORLD_SCALE), pz(-2 * WORLD_SCALE), 26, 13);
+    const rect = (x: number, z: number, width: number, depth: number, color: string) => {
+      map.fillStyle = color;map.fillRect(px(x * WORLD_SCALE), pz(z * WORLD_SCALE), width * 2.7, depth * 2.7);
+    };
+    rect(-4.5, -30.5, 9, 67, "#bdba94");rect(-20, -2.5, 40, 7, "#bdba94");
+    rect(23, -44, 8, 88, "#75a6a8");rect(22.5, -2, 10, 4, "#d3bf95");
+    for (const surface of [...(world.collision.surfaces ?? [])].sort((a, b) => a.height - b.height)) {
+      const level = Math.min(2, Math.max(0, Math.ceil(surface.height / WORLD_SCALE / 1.6) - 1));
+      rect(surface.minX / WORLD_SCALE, surface.minZ / WORLD_SCALE,
+        (surface.maxX - surface.minX) / WORLD_SCALE, (surface.maxZ - surface.minZ) / WORLD_SCALE,
+        ["#afba86", "#c2c59a", "#d4cfaa"][level]);
+    }
+    map.fillStyle = "#4f5c45";map.font = "10px sans-serif";
+    for (const [x, z, label] of [[-6, 22, "1F"], [-18, -33, "2F"], [-15, -42, "3F"], [-13, -50, "4F"]] as const) {
+      map.fillText(label, px(x * WORLD_SCALE), pz(z * WORLD_SCALE) + 3);
+    }
     map.fillStyle = "#c7d0b4";
     for (const wall of world.collision.colliders) map.fillRect(px(wall.minX), pz(wall.minZ), Math.max(2, px(wall.maxX) - px(wall.minX)), Math.max(2, pz(wall.maxZ) - pz(wall.minZ)));
     if (progress < 4) {
@@ -150,6 +163,7 @@ function startGame() {
   drawMap();
   let previousTime = performance.now();
   let padInteract = false;
+  const runToggle = { running: false, pressed: false };
   function frame(now: number) {
     requestAnimationFrame(frame);
     const dt = Math.min((now - previousTime) / 1000, 0.05); previousTime = now; elapsed += dt;
@@ -163,10 +177,12 @@ function startGame() {
       orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + deadzone(pad.axes[3] ?? 0) * dt, 0.13, 1.1);
       const pressed = Boolean(pad.buttons[0]?.pressed);if (pressed && !padInteract) interact();padInteract = pressed;
     }
+    if (!pad) runToggle.running = false;
+    const padRunning = updateRunToggle(runToggle, Boolean(pad?.buttons[10]?.pressed));
     const magnitude = Math.min(1, Math.hypot(ax, az));
     if (magnitude > 0.01) {
       const length = Math.hypot(ax, az);ax /= length; az /= length;
-      const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight") || pad?.buttons[7]?.pressed ? 5.8 : 3.1) * WORLD_SCALE * magnitude;
+      const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight") || padRunning ? 5.8 : 3.1) * WORLD_SCALE * magnitude;
       const dx = (ax * Math.cos(orbit.yaw) + az * Math.sin(orbit.yaw)) * speed * dt;
       const dz = (-ax * Math.sin(orbit.yaw) + az * Math.cos(orbit.yaw)) * speed * dt;
       const moved = moveInWorld(player.root.position.x, player.root.position.z, dx, dz, 0.28 * WORLD_SCALE, world.collision);

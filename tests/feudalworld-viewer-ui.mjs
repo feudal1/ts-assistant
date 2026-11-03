@@ -86,6 +86,17 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => window.__endfieldMode === "normal");
   const button = async (index, pressed) => page.evaluate(([i, p]) => { window.__testButtons[i] = { pressed: p, value: Number(p) }; }, [index, pressed]);
+  await page.keyboard.down("KeyW");
+  await page.waitForFunction(() => window.__endfieldMesh.userData.feudalLocomotion.current === "walk");
+  await button(10, true);
+  await page.waitForFunction(() => window.__endfieldMesh.userData.feudalLocomotion.current === "run");
+  await button(10, false);
+  await page.waitForTimeout(250);
+  assert.equal(await runtimeState(), "run", "releasing L3 keeps running");
+  await button(10, true);
+  await page.waitForFunction(() => window.__endfieldMesh.userData.feudalLocomotion.current === "walk");
+  await button(10, false);
+  await page.keyboard.up("KeyW");
   await button(0, true);
   await page.waitForFunction(() => window.__endfieldMesh.position.y > 2);
   await button(0, false);

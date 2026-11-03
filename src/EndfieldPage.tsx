@@ -1975,7 +1975,7 @@ export default function EndfieldPage() {
           />
         </Canvas>
         {stage?.userData.feudalworldBuiltin ? (
-          <div className="feudalworld-scene-tag"><strong>河湾小镇</strong><span>WASD / 左摇杆移动 · Shift / 按左摇杆跑步 · 空格 / A 跳跃 · 三杠键 / I 菜单</span></div>
+          <div className="feudalworld-scene-tag"><strong>河湾小镇</strong><span>WASD / 左摇杆移动 · Shift / 按下左摇杆切换走/跑 · 空格 / A 跳跃 · 三杠键 / I 菜单</span></div>
         ) : null}
         <div className="endfield-pickup-prompt" ref={promptElRef}>
           <span className="endfield-pickup-key">Y</span>
@@ -2129,7 +2129,7 @@ export default function EndfieldPage() {
                 </section>
                 <section className={charCol === 1 ? "endfield-char-col endfield-char-col--active" : "endfield-char-col"}>
                   <h3>动作</h3>
-                  <p className="endfield-char-empty">自带站立、走路、跑步、跳跃。Shift / 按左摇杆跑步；空格 / 手柄 A 跳跃。VMD 可替换行走或跑步动作。</p>
+                  <p className="endfield-char-empty">自带站立、走路、跑步、跳跃。Shift / 按下左摇杆切换走/跑；空格 / 手柄 A 跳跃。VMD 可替换行走或跑步动作。</p>
                   <div className="endfield-char-list">
                     {motions.length === 0 ? <p className="endfield-char-empty">还没有 VMD 动作</p> : null}
                     {motions.map((row, i) => (
