@@ -58,6 +58,7 @@ type Status = {
   port?: string | null;
   via?: "usb" | "wifi" | null;
   streamVia?: "usb" | "wifi" | null;
+  asleep?: boolean | null;
   wifi?: WifiStatus;
   angle?: number | null;
   look?: LookState;
@@ -306,6 +307,35 @@ export default function SimpleRobotPage() {
       void refreshStatus(true);
     }
   }, [refreshStatus]);
+
+  // 休眠省电 / 唤醒：走板端 /sleep /wake（熄屏+关摄像头+WiFi modem sleep）。
+  // game-buddy 在游戏启动/退出时也会自动做同样的事，这里给手动入口。
+  const [sleepBusy, setSleepBusy] = useState(false);
+  const runSleep = useCallback(
+    async (action: "sleep" | "wake") => {
+      setSleepBusy(true);
+      try {
+        const res = await fetch("/api/simple-robot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        });
+        const data = await readJson<{ ok?: boolean; message?: string }>(res);
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || "操作失败");
+        }
+        setError("");
+        setMessage(data.message || "");
+      } catch (err) {
+        setMessage("");
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSleepBusy(false);
+        void refreshStatus();
+      }
+    },
+    [refreshStatus],
+  );
 
   const togglePreview = useCallback(() => {
     if (previewOnRef.current) {
@@ -911,12 +941,20 @@ export default function SimpleRobotPage() {
           <button type="button" disabled={Boolean(status?.look?.busy)} onClick={() => void runLookOnce()}>
             {status?.look?.busy ? "正在看…" : "lookOnce 看一次"}
           </button>
+          <button
+            type="button"
+            disabled={sleepBusy}
+            onClick={() => void runSleep(status?.asleep ? "wake" : "sleep")}
+          >
+            {sleepBusy ? "执行中…" : status?.asleep ? "唤醒" : "休眠省电"}
+          </button>
+          {status?.asleep ? <span className="about-muted">休眠中（游戏退出会自动唤醒）</span> : null}
         </div>
         <div className="about-muted">
           {apiInfo
             ? `正本在舵机板 ${apiInfo.url || `${apiInfo.base || "http://<板子IP>:8080"}/info`}（${
                 apiInfo.source === "board" ? "已从板子读到" : "板子暂时不通，先显示本地兜底"
-              }）。共 ${apiInfo.count ?? apiInfo.endpoints?.length ?? 0} 个：转头 /move、拍照 /snap、写屏 /show、视频 /stream。`
+              }）。共 ${apiInfo.count ?? apiInfo.endpoints?.length ?? 0} 个：转头 /move、拍照 /snap、写屏 /show、视频 /stream、休眠 /sleep。`
             : "正在读取板端接口列表…"}
         </div>
         {apiInfo?.endpoints?.length ? (

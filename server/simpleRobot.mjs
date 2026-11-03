@@ -1431,8 +1431,14 @@ function boardApiInfoFallback(host, port = 8080) {
       method: "POST",
       path: "/show",
       body: { hex: "OLED 位图十六进制" },
-      summary: "写屏（也可 GET ?hex=）",
+      summary: "写屏（也可 GET ?hex=；休眠中会先自动唤醒）",
     },
+    {
+      method: "POST",
+      path: "/sleep",
+      summary: "休眠省电：熄屏+释放摄像头+WiFi modem sleep（推流中 503）",
+    },
+    { method: "POST", path: "/wake", summary: "唤醒：屏幕亮回 IP，摄像头下次 /snap 现建" },
   ];
   return {
     ok: true,
@@ -1684,10 +1690,12 @@ export async function handleSimpleRobot(req, res) {
       const port = await findPort();
       const wifi = await loadWifiConfig();
       let wifiOk = false;
+      let boardAsleep = null;
       if (wifi.host) {
         try {
-          await wifiStatus(wifi);
+          const status = await wifiStatus(wifi);
           wifiOk = true;
+          boardAsleep = typeof status?.asleep === "boolean" ? status.asleep : null;
         } catch {
           wifiOk = false;
         }
@@ -1707,6 +1715,7 @@ export async function handleSimpleRobot(req, res) {
         port: port || null,
         via: wifiOk ? "wifi" : port ? "usb" : null,
         streamVia: streamBusy ? "usb" : wifiStreamActive ? "wifi" : null,
+        asleep: boardAsleep,
         look: lookSnapshot(),
         wifi: {
           ssid: wifi.ssid,
@@ -1729,6 +1738,37 @@ export async function handleSimpleRobot(req, res) {
     if (body?.action === "stop") {
       requestStop();
       sendJson(res, 200, { ok: true, message: "正在退出列表" });
+      return true;
+    }
+    if (body?.action === "sleep" || body?.action === "wake") {
+      // 休眠/唤醒：轻量 WiFi 操作，走板端 /sleep /wake（USB 推流不受影响，也不打断 main.py）
+      let wifi = await loadWifiConfig();
+      if (!wifi.host && wifi.ssid) {
+        wifi = await ensureWifiHost(wifi);
+      }
+      if (!wifi.host) {
+        sendJson(res, 503, { ok: false, message: "休眠/唤醒要走 WiFi（板子 IP）。先部署 WiFi 或在页面里填板子 IP。" });
+        return true;
+      }
+      try {
+        const out = await wifiFetch(wifi, `/${body.action}`, { method: "POST", body: "{}", timeout: 10000 });
+        const data = await out.json().catch(() => ({}));
+        const ok = out.ok && data?.ok !== false;
+        sendJson(res, ok ? 200 : 502, {
+          ok,
+          state: data?.state || (ok ? (body.action === "sleep" ? "asleep" : "awake") : undefined),
+          message: ok
+            ? body.action === "sleep"
+              ? "已休眠：熄屏 + 关摄像头 + WiFi 省电（游戏退出时 game-buddy 会自动唤醒）"
+              : "已唤醒：屏幕亮回 IP，摄像头下次拍照现建"
+            : data?.message || `板子 /${body.action} HTTP ${out.status}`,
+        });
+      } catch (error) {
+        sendJson(res, 502, {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
       return true;
     }
     if (streamBusy) {

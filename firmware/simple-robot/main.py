@@ -1,9 +1,13 @@
 # 简易机器人 WiFi 服务：连上家里 WiFi 后开 HTTP，电脑按 IP 拉图/控舵机。
 # wifi.json: {"ssid":"...","password":"...","port":8080}
 # 可选固定 IP: "static":{"ip":"192.168.1.50","mask":"255.255.255.0","gw":"192.168.1.1","dns":"192.168.1.1"}
+# 可选省电（默认全开）: "sleep_camera":true "sleep_pm":true "wdt":true
+#   /sleep 休眠（关 OLED + 释放摄像头 + WiFi modem sleep，HTTP 服务保活），
+#   /wake 唤醒。game-buddy 在游戏启动/退出时自动调（充电宝省电）。
 import json
 import socket
 import time
+import uselect
 from machine import PWM, Pin, SoftI2C
 
 try:
@@ -35,16 +39,31 @@ SSID = ""
 PASSWORD = ""
 STATIC = None
 TXPOWER = 13
+SLEEP_CAMERA = True  # 休眠时释放摄像头（v0.6.2 deinit/reinit 理论上可能 wedge，WDT 兜底自愈；"sleep_camera":false 只关屏）
+SLEEP_PM = True  # 休眠时开 modem sleep（闲时关射频省电，来包 beacon 醒）
+WDT_ON = True  # 主循环看门狗：摄像头/驱动卡死 15s 自动复位，不用拔电
 STATE_FILE = "robot_state.json"
 STATUS_FILE = "wifi_status.json"
 STREAM_ACTIVE = False
 CAMERA = None
 CAMERA_SIZE = None
 SERVER_SOCK = None
+ASLEEP = False
+WLAN = None
+CUR_IP = ""
+WDT = None
+
+
+def feed_wdt():
+    if WDT is not None:
+        try:
+            WDT.feed()
+        except Exception:
+            pass
 
 
 def load_wifi():
-    global PORT, SSID, PASSWORD, STATIC, TXPOWER
+    global PORT, SSID, PASSWORD, STATIC, TXPOWER, SLEEP_CAMERA, SLEEP_PM, WDT_ON
     try:
         raw = open("wifi.json").read()
         cfg = json.loads(raw)
@@ -61,6 +80,9 @@ def load_wifi():
             TXPOWER = 2
         if TXPOWER > 20:
             TXPOWER = 20
+        SLEEP_CAMERA = cfg.get("sleep_camera") is not False
+        SLEEP_PM = cfg.get("sleep_pm") is not False
+        WDT_ON = cfg.get("wdt") is not False
         st = cfg.get("static")
         if isinstance(st, dict) and st.get("ip"):
             STATIC = (
@@ -182,7 +204,79 @@ def oled_show_hex(hexdata):
         return False
 
 
+def oled_sleep():
+    """熄屏省电：显示关 + charge pump 关。唤醒走 oled_show_lines（自带完整初始化）。"""
+    if framebuf is None:
+        return
+    try:
+        i2c = SoftI2C(sda=Pin(1), scl=Pin(21), freq=100000)
+
+        def cmd(c):
+            i2c.writeto(0x3C, bytes((0x80, c)))
+
+        cmd(0xAE)  # display off
+        cmd(0x8D)
+        cmd(0x10)  # charge pump off
+    except Exception:
+        pass
+
+
+def set_pm(on):
+    """休眠开 modem sleep（省射频电），唤醒关掉保持链路低延迟。"""
+    if WLAN is None:
+        return
+    name = "PM_PERFORMANCE" if on else "PM_NONE"
+    val = getattr(WLAN, name, None)
+    if val is None:
+        try:
+            import network as net
+
+            val = getattr(net, name, None)
+        except Exception:
+            val = None
+    if val is None:
+        return
+    try:
+        WLAN.config(pm=val)
+    except Exception as e:
+        print("PM", e)
+
+
+def board_sleep():
+    """休眠：熄屏 + 释放摄像头 + WiFi modem sleep。HTTP 服务保活，/wake 随叫随醒。"""
+    global ASLEEP, CAMERA, CAMERA_SIZE
+    if ASLEEP:
+        return True, "already"
+    if STREAM_ACTIVE:
+        return False, "streaming"
+    if SLEEP_CAMERA and CAMERA is not None:
+        try:
+            CAMERA.free_buffer()
+        except Exception:
+            pass
+        _release(CAMERA)  # v0.6.2 只有 deinit；万一卡死有 WDT 15s 复位兜底
+        CAMERA = None
+        CAMERA_SIZE = None
+    oled_sleep()
+    if SLEEP_PM:
+        set_pm(True)
+    ASLEEP = True
+    return True, "ok"
+
+
+def board_wake():
+    """唤醒：屏幕亮回 IP，WiFi 回低延迟；摄像头不立刻初始化，下次 /snap 现建（相机驱动别碰 deinit 后的时序）。"""
+    global ASLEEP
+    if not ASLEEP:
+        return True, "already"
+    ASLEEP = False
+    set_pm(False)
+    oled_show_lines("Wake", CUR_IP or "ready")
+    return True, "ok"
+
+
 def connect_wifi(load_err=""):
+    global WLAN
     if not SSID:
         oled_show_lines("No SSID", load_err or "check json")
         save_status("", "no-ssid")
@@ -193,6 +287,7 @@ def connect_wifi(load_err=""):
         save_status("", "no-network")
         return ""
     wlan = net.WLAN(net.STA_IF)
+    WLAN = wlan  # 存全局：休眠/唤醒要现场切 modem sleep
     wlan.active(True)
     time.sleep(0.5)
     # 先断开再连。软复位后残留关联 / 先写静态 IP 再 connect，容易 connect-timeout。
@@ -302,6 +397,7 @@ def servo_sweep(target, spd, start=None):
     t0 = time.ticks_ms()
     origin = cur
     while True:
+        feed_wdt()  # 慢速转头最长 46s，别让看门狗把转一半的板子复位了
         now = time.ticks_ms()
         elapsed = time.ticks_diff(now, t0)
         if elapsed >= duration_ms:
@@ -375,6 +471,7 @@ def capture_jpeg(preview=False):
     good = 0
     started = time.ticks_ms()
     for _ in range(12):
+        feed_wdt()  # 摄像头坏时单次 capture 能到 4s，循环里喂狗防误复位
         img = cam.capture()
         if img and len(img) > 200:
             good += 1
@@ -503,6 +600,7 @@ def stream_camera(conn, ip):
             b"Connection: close\r\n\r\n",
         )
         while True:
+            feed_wdt()
             header = b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(image)).encode() + b"\r\n\r\n"
             stream_send(conn, header)
             stream_send(conn, image)
@@ -582,8 +680,14 @@ def handle(conn, ip, timeout=3):
                     "method": "POST",
                     "path": "/show",
                     "body": {"hex": "OLED 位图十六进制"},
-                    "summary": "写屏（也可 GET ?hex=）",
+                    "summary": "写屏（也可 GET ?hex=；休眠中会先自动唤醒）",
                 },
+                {
+                    "method": "POST",
+                    "path": "/sleep",
+                    "summary": "休眠省电：熄屏+释放摄像头+WiFi modem sleep（推流中 503；/snap /stream 休眠中 503）",
+                },
+                {"method": "POST", "path": "/wake", "summary": "唤醒：屏幕亮回 IP，摄像头下次 /snap 现建"},
             ]
             send_json(
                 conn,
@@ -597,9 +701,17 @@ def handle(conn, ip, timeout=3):
                 },
             )
         elif path in ("/status", "/"):
-            send_json(conn, {"ok": True, "ip": ip, "port": PORT, "angle": read_angle(), "ssid": SSID, "stream": True, "streaming": STREAM_ACTIVE})
+            send_json(conn, {"ok": True, "ip": ip, "port": PORT, "angle": read_angle(), "ssid": SSID, "stream": True, "streaming": STREAM_ACTIVE, "asleep": ASLEEP})
+        elif path == "/sleep":
+            ok, note = board_sleep()
+            send_json(conn, {"ok": ok, "state": "asleep" if ok else "awake", "message": note}, "200 OK" if ok else "503 Service Unavailable")
+        elif path == "/wake":
+            ok, note = board_wake()
+            send_json(conn, {"ok": True, "state": "awake", "message": note})
         elif path == "/stream":
-            if STREAM_ACTIVE:
+            if ASLEEP:
+                send_json(conn, {"ok": False, "message": "sleeping; POST /wake first"}, "503 Service Unavailable")
+            elif STREAM_ACTIVE:
                 send_json(conn, {"ok": False, "message": "camera busy"}, "503 Service Unavailable")
             else:
                 STREAM_ACTIVE = True
@@ -608,7 +720,9 @@ def handle(conn, ip, timeout=3):
                 finally:
                     STREAM_ACTIVE = False
         elif path == "/snap":
-            if STREAM_ACTIVE:
+            if ASLEEP:
+                send_json(conn, {"ok": False, "message": "sleeping; POST /wake first"}, "503 Service Unavailable")
+            elif STREAM_ACTIVE:
                 send_json(conn, {"ok": False, "message": "camera busy; stop stream first"}, "503 Service Unavailable")
             else:
                 image = capture_jpeg(query.get("preview") in ("1", "true", "True"))
@@ -623,6 +737,8 @@ def handle(conn, ip, timeout=3):
             done = servo_sweep(angle, speed, payload.get("from"))
             send_json(conn, {"ok": True, "angle": done})
         elif path == "/show":
+            if ASLEEP:
+                board_wake()  # 写屏是明确的人工操作，先把屏幕点亮
             payload = json.loads(body.decode()) if body else {}
             data = str(query.get("hex") or payload.get("hex") or "")
             send_json(conn, {"ok": bool(data) and oled_show_hex(data)})
@@ -638,7 +754,7 @@ def handle(conn, ip, timeout=3):
 
 
 def serve(ip):
-    global SERVER_SOCK
+    global SERVER_SOCK, CUR_IP, WDT
     addr = socket.getaddrinfo("0.0.0.0", PORT)[0][-1]
     server = socket.socket()
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -646,9 +762,26 @@ def serve(ip):
     server.listen(4)
     server.settimeout(None)
     SERVER_SOCK = server
+    CUR_IP = ip
+    # 看门狗：主循环/推流/转头/拍照循环里都喂了狗。摄像头驱动一旦卡死（历史上
+    # 出过 capture 拖死整板要 esptool 救的事故），15s 自动复位自愈，不用拔电。
+    if WDT_ON:
+        try:
+            from machine import WDT as _WDT
+
+            WDT = _WDT(timeout=15000)
+        except Exception as e:
+            print("WDT", e)
     print("HTTP", ip, PORT, "MJPEG single-task, cmds in frame gaps")
+    poller = uselect.poll()
+    poller.register(server, uselect.POLLIN)
     while True:
         try:
+            # poll 带超时而不是阻塞 accept：休眠待机时每 2s 醒一次喂狗
+            if not poller.poll(2000):
+                feed_wdt()
+                continue
+            feed_wdt()
             conn, _ = server.accept()
             handle(conn, ip)
         except Exception as error:
