@@ -35,7 +35,7 @@ export function createVillageWorld(): VillageWorld {
   const stairPlots: { x: number; z: number; width: number; depth: number }[] = [];
   const surfaces: NonNullable<WorldCollision["surfaces"]> = [];
   const collision: WorldCollision = { colliders, surfaces, bounds: {
-    minX: -43 * WORLD_SCALE, maxX: 60 * WORLD_SCALE, minZ: -60 * WORLD_SCALE, maxZ: 60 * WORLD_SCALE,
+    minX: -78 * WORLD_SCALE, maxX: 60 * WORLD_SCALE, minZ: -60 * WORLD_SCALE, maxZ: 60 * WORLD_SCALE,
   } };
   const material = (color: string) => {
     if (!materialCache.has(color)) materialCache.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.88 }));
@@ -55,7 +55,7 @@ export function createVillageWorld(): VillageWorld {
     colliders.push({ minX: (x - width / 2) * WORLD_SCALE, maxX: (x + width / 2) * WORLD_SCALE,
       minZ: (z - depth / 2) * WORLD_SCALE, maxZ: (z + depth / 2) * WORLD_SCALE });
   }
-  box("#94ad75", [152, 0.25, 152], [4, -0.2, 0]);
+  box("#94ad75", [184, 0.25, 152], [-9, -0.2, 0]);
   // A worn, bending main street opens onto a small many-sided valley square.
   mesh(cylinderGeometry, "#d4c5a2", [8, 0.065, 7.5], [0, 0.005, 1]);
   lane([[0, 32], [-1, 23], [2, 15], [0, 9], [-4, 5], [-4, -3], [2, -10], [11, -19], [11, -24]], 0, 3.5);
@@ -272,6 +272,54 @@ export function createVillageWorld(): VillageWorld {
       i % 2 ? "#e4d4b3" : "#ece1cb", yaw, i % 5 === 0 ? 1 : i % 3 === 0 ? 3 : 2);
   }
   group.userData.feudalworldBuildings = housePlots;
+
+  // Chongqing-style stepped neighbourhood: each roof becomes the next street.
+  // Solid inhabited plinths keep roof streets and their collision at the same height.
+  const mountainRoute: { x: number; z: number; height: number }[] = [];
+  const streetLevels = [0, 3.2, 6.4, 9.6];
+  platform(-51, 8, 20, 10, 0.16, "#b2a08a");
+  stairs(-40, 9, 3, 2, 0, 0.16, "x", -1);
+  mountainRoute.push({ x: -39, z: 9, height: 0 }, { x: -42, z: 9, height: 0.16 });
+  for (let level = 1; level <= 3; level++) {
+    const z = 3 - level * 10, x = -52 + (level % 2 ? -2 : 1);
+    const h = streetLevels[level], previous = level === 1 ? 0.16 : streetLevels[level - 1];
+    platform(x, z, 22, 10, h, level % 2 ? "#b2a08a" : "#a4a08b");
+    const stairX = level % 2 ? -45 : -60;
+    const startZ = z + 15, endZ = z + 5;
+    stairs(stairX, z + 10, 2, 10, previous, h, "z", -1);
+    mountainRoute.push({ x: stairX, z: startZ, height: previous }, { x: stairX, z: endZ, height: h });
+    mountainRoute.push({ x: stairX, z: z + 5, height: h }, { x: level % 2 ? -60 : -45, z: z + 5, height: h });
+    // Narrow lanes run across occupied rooftops to the next flight.
+    lane([[stairX, z + 4], [-52, z + 2], [level % 2 ? -60 : -45, z]], h, 1.6);
+    for (let j = 0; j < 4; j++) {
+      const px = x - 8 + j * 5.2;
+      // Front elevations below the roof street: doors, repairs, pipes, and balconies.
+      const faceZ = z + 5.04;
+      box(j % 2 ? "#bca88b" : "#d2c3a2", [4.9, h - previous, 0.12], [px, (h + previous) / 2, faceZ]);
+      box("#346c74", [0.85, 1.3, 0.15], [px - 0.9, previous + 1.6, faceZ + 0.12]);
+      box("#80674b", [1, 2.2, 0.16], [px + 0.8, previous + 1.1, faceZ + 0.14]);
+      box("#655d52", [0.09, h - previous, 0.12], [px + 2, (h + previous) / 2, faceZ + 0.16]);
+      const shade = box(j % 2 ? "#819d9a" : "#8d5f52", [2, 0.08, 0.8], [px - 0.6, previous + 2.5, faceZ + 0.4]);
+      shade.rotation.x = 0.13;
+      // Offset upper shacks create an irregular skyline, leaving a continuous roof lane.
+      if (Math.abs(px - (level % 2 ? -60 : -45)) > 3) house(px, z - 2.4, 3.4, 3.2, ["#727e65", "#8d5f52", "#587c7d"][j % 3],
+        j % 2 ? "#bca88b" : "#d2c3a2", 0, 1 + (j + level) % 2);
+    }
+    // Low walls protect the long drop; stair mouths remain open.
+    for (const sign of [-1, 1]) {
+      box("#655d52", [0.18, 0.7, 10], [x + sign * 10.9, h + 0.35, z]);
+      solid(x + sign * 10.9, z, 0.18, 10);
+    }
+    const landingZ = z + 4;
+    for (let j = 0; j < 3; j++) box("#80674b", [0.7, 0.7, 0.7], [x - 7 + j * 0.8, h + 0.35, z]);
+    // Laundry on rooftop alleys, with deterministic small colour variations.
+    box("#655d52", [5, 0.035, 0.035], [x + 2, h + 2.5, landingZ]);
+    for (let j = 0; j < 4; j++) box(["#d3b18e", "#819d9a", "#c4b97f", "#ae8576"][j], [0.65, 0.85, 0.035],
+      [x + 0.3 + j, h + 2.03, landingZ]);
+  }
+  // Ground approach snakes from the original west-side lanes into the hill district.
+  lane([[-21, 4], [-29, 4], [-35, 8], [-39, 9]], 0, 2.2);
+  group.userData.feudalworldMountainRoute = mountainRoute;
 
   // Central fountain: stone coping, water, pedestal, and a small crown.
   mesh(cylinderGeometry, "#b6b29e", [2.9, 0.55, 2.9], [0, 0.27, 1]);

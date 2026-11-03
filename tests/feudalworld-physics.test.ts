@@ -103,3 +103,19 @@ test("dense multi-storey housing keeps every entrance clear and buildings apart"
     }
   }
 });
+
+test("mountain neighbourhood is walkable from the valley through all four roof streets and back", () => {
+  const { group, collision } = createVillageWorld();
+  const route = group.userData.feudalworldMountainRoute as { x: number; z: number; height: number }[];
+  const walk = (points: typeof route) => {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      const moved = moveInWorld(a.x * S, a.z * S, (b.x - a.x) * S, (b.z - a.z) * S, 0.28 * S, collision);
+      assert.ok(Math.abs(moved.x / S - b.x) < 0.001 && Math.abs(moved.z / S - b.z) < 0.001, `blocked mountain route ${JSON.stringify(a)} -> ${JSON.stringify(b)}`);
+      assert.ok(Math.abs(groundHeight(moved.x, moved.z, collision) / S - b.height) < 0.17);
+    }
+  };
+  walk(route);walk([...route].reverse());
+  assert.equal(Math.max(...route.map((point) => point.height)), 9.6);
+});
+

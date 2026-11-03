@@ -46,3 +46,5 @@ AI 计费：小伴只在当前页面已挂载时工作；初次思考和每 20 �
 完整版回归：`node --import tsx --test tests/feudalworld-locomotion.test.ts tests/endfield-rig-binding.test.ts`；API 和 Vite 启动后运行 `node tests/feudalworld-viewer-ui.mjs`，验证人物栏、轻量人物与 PMX 的走跑跳切换和落地。
 
 验证：`node --import tsx --test tests/feudalworld-physics.test.ts`、`python tests/feudalworld-assets.test.py`；独立网页构建后可运行 `node tests/feudalworld-ui.mjs` 检查真实键盘行走、入屋、任务进度和手机界面。
+
+西侧新增重庆式山城叠建区：谷底、3.2、6.4、9.6 四层屋顶街道以左右折返石阶连通，可从入口步行到顶并原路返回。下层立面、上层屋顶巷道与错落加建住宅共用同一套地形碰撞。
