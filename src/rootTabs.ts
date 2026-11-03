@@ -148,7 +148,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   feudal3d: "Feudal3D",
   simpleRobot: "简易机器人",
   radarTeach: "雷达避让",
-  endfield: "我的空间",
+  endfield: "FeudalWorld",
   skyrimAi: "老滚5随从",
   assemblyBom: "装配体 BOM",
   partDrawing: "零件出图状态",

@@ -523,87 +523,202 @@ export function evictPmxCache(url?: string): void {
   else pmxCache.clear();
 }
 
-/** VMD 解析结果缓存（键=动作 URL；轨道已按当前骨架重命名） */
-const clipCache = new Map<string, THREE.AnimationClip>();
+/** Parsed VMD data is rig-independent; clips are built separately for each character. */
+const clipCache = new Map<string, VmdData>();
+
+export type VmdRigBinding = {
+  matchedBones: string[];
+  unmatchedBones: string[];
+  coverage: number;
+  rootMotionSuppressed: boolean;
+};
+
+export type VmdMotion = { boneName: string; position: number[]; rotation: number[]; [key: string]: unknown };
+export type VmdData = {
+  metadata: { motionCount: number; [key: string]: unknown };
+  motions: VmdMotion[];
+  [key: string]: unknown;
+};
+
+export function chooseMotionForModel<T extends { file: string }>(modelPath: string, motions: T[]): T | undefined {
+  const modelName = modelPath.replaceAll("\\", "/").split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
+  const own = motions.filter((motion) => motion.file.startsWith(`${modelName}·`));
+  const candidates = own.length ? own : motions.filter((motion) => !motion.file.includes("·"));
+  return candidates.find((motion) => /跑步|run/i.test(motion.file)) ??
+    candidates.find((motion) => /走路|walk/i.test(motion.file)) ?? candidates[0];
+}
 
 /** 从 URL 加载 VMD（MMD 动作）并绑定到指定 SkinnedMesh，得到 AnimationClip。
  *  骨名自动重映射：配布动作多用「足L」后缀命名，而模型可能是「左足」前缀（或反过来），
  *  MMDLoader 按骨名精确匹配，不重映射的话动作会整条失效。 */
-export async function loadVmdClipFromUrl(url: string, mesh: THREE.SkinnedMesh): Promise<THREE.AnimationClip> {
-  const cached = clipCache.get(url);
-  if (cached) return cached;
+export async function loadVmdClipFromUrl(
+  url: string,
+  mesh: THREE.SkinnedMesh,
+): Promise<{ clip: THREE.AnimationClip; rig: VmdRigBinding }> {
   const loader = new MMDLoader();
-  const clip = await new Promise<THREE.AnimationClip>((resolve, reject) => {
-    loader.loadAnimation(
-      url,
-      mesh,
-      (result) => resolve(result as THREE.AnimationClip),
-      undefined,
-      (err: unknown) => {
-        reject(err instanceof Error ? err : new Error(typeof err === "string" ? err : "VMD 解析失败"));
-      },
+  let source = clipCache.get(url);
+  if (!source) {
+    source = await new Promise<VmdData>((resolve, reject) => {
+      loader.loadVMD(
+        url,
+        (result) => resolve(result as VmdData),
+        undefined,
+        (err: unknown) => {
+          reject(err instanceof Error ? err : new Error(typeof err === "string" ? err : "VMD 解析失败"));
+        },
+      );
+    });
+    clipCache.set(url, source);
+  }
+  const { vmd, rig } = bindVmdToRig(source, mesh);
+  if (!rig.matchedBones.length || rig.coverage < 0.45) {
+    const missing = rig.unmatchedBones.slice(0, 5).join("、");
+    throw new Error(
+      `动作骨架不兼容：仅匹配 ${rig.matchedBones.length}/${rig.matchedBones.length + rig.unmatchedBones.length} 根骨骼${missing ? `；未匹配：${missing}` : ""}`,
     );
-  });
-  remapClipBoneNames(clip, mesh);
-  clipCache.set(url, clip);
-  return clip;
+  }
+  // MMDLoader adds each bone's local position to VMD offsets. Never use a live animated pose.
+  const bindPose = mesh.userData.bindPose as THREE.Vector3[] | undefined;
+  const bones = mesh.skeleton.bones.map((bone, index) => ({
+    name: bone.name,
+    position: bindPose?.[index] ?? bone.position,
+  }));
+  const bindingMesh = {
+    skeleton: { bones, getBoneByName: (name: string) => bones.find((bone) => bone.name === name) },
+    morphTargetDictionary: mesh.morphTargetDictionary ?? {},
+  };
+  const builder = loader.animationBuilder as {
+    build(data: VmdData, target: typeof bindingMesh): THREE.AnimationClip;
+  };
+  const clip = builder.build(vmd, bindingMesh);
+  rig.rootMotionSuppressed = suppressHorizontalRootMotion(clip, mesh);
+  return { clip, rig };
 }
 
 export function evictClipCache(): void {
   clipCache.clear();
 }
 
-/** 骨名归一化键：去掉 左/右 前缀或 L/R 后缀，统一 ひじ→肘、ＩＫ→IK，再加边。 */
+const BONE_ALIASES: Record<string, string> = {
+  "全ての親": "root", "全ての親ボーン": "root", root: "root", armature: "root", master: "root",
+  "センター": "center", center: "center", centerofmass: "center",
+  "グルーブ": "groove", groove: "groove", "操作中心": "controlroot",
+  "腰": "hips", hips: "hips", pelvis: "hips",
+  "下半身": "lowerbody", lowerbody: "lowerbody",
+  "上半身": "spine", spine: "spine", spine1: "spine",
+  "上半身2": "spine2", spine2: "spine2", chest: "spine2",
+  "首": "neck", neck: "neck", "頭": "head", head: "head",
+  "肩": "shoulder", shoulder: "shoulder",
+  "腕": "upperarm", upperarm: "upperarm", arm: "upperarm",
+  "ひじ": "forearm", "肘": "forearm", elbow: "forearm", forearm: "forearm", lowerarm: "forearm",
+  "手首": "hand", hand: "hand",
+  "足": "upperleg", thigh: "upperleg", upperleg: "upperleg", upleg: "upperleg",
+  "ひざ": "lowerleg", "膝": "lowerleg", knee: "lowerleg", calf: "lowerleg", lowerleg: "lowerleg", leg: "lowerleg",
+  "足首": "foot", ankle: "foot", foot: "foot",
+  "つま先": "toe", toe: "toe",
+};
+
 function normalizeBoneKey(name: string): string {
+  let base = name
+    .trim()
+    .replace(/^mixamorig[:_\s-]*/i, "")
+    .replace(/[Ａ-Ｚａ-ｚ]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
+    .replace(/[.\s_-]+/g, "")
+    .toLowerCase();
   let side = "";
-  let base = name;
-  if (base.startsWith("左")) {
+  if (base.startsWith("左") || base.startsWith("left")) {
     side = "L";
-    base = base.slice(1);
-  } else if (base.startsWith("右")) {
+    base = base.startsWith("左") ? base.slice(1) : base.slice(4);
+  } else if (base.startsWith("右") || base.startsWith("right")) {
     side = "R";
-    base = base.slice(1);
-  } else if (/[LRＬＲ]$/.test(base)) {
-    side = base.slice(-1).toUpperCase().replace("Ｌ", "L").replace("Ｒ", "R");
+    base = base.startsWith("右") ? base.slice(1) : base.slice(5);
+  } else if (/[lr]$/.test(base) && (BONE_ALIASES[base.slice(0, -1)] || /[^\x00-\x7f]/.test(base.slice(0, -1)))) {
+    side = base.slice(-1).toUpperCase();
     base = base.slice(0, -1);
-  } else {
-    return name; // 无左右之分（センター/首/頭/足IK…）原样作为键
   }
-  base = base.replaceAll("ＩＫ", "IK").replaceAll("ひじ", "肘").replaceAll("ヒジ", "肘");
-  return `${base}${side}`;
+  base = base.replaceAll("ＩＫ", "ik").replaceAll("ひじ", "forearm").replaceAll("ヒジ", "forearm");
+  return `${BONE_ALIASES[base] ?? base}${side}`;
 }
 
-/** 把 clip 的骨轨道重命名成骨架里实际存在的骨名。
- *  另外把腿骨轨道复制一份到同名 D 骨（左足D 等）：游戏改造模型的可见腿蒙皮常在
- *  D 物理链上，而 D 链父级不是主腿骨，不复制的话腿不会弯。 */
-function remapClipBoneNames(clip: THREE.AnimationClip, mesh: THREE.SkinnedMesh): void {
-  const keyToActual = new Map<string, string>();
+function isRootMotionBone(name: string): boolean {
+  const key = normalizeBoneKey(name);
+  return ["root", "center", "hips", "groove", "controlroot"].includes(key);
+}
+
+/** Match raw VMD names before MMDLoader builds tracks, which otherwise discards non-exact names. */
+export function bindVmdToRig(
+  source: VmdData,
+  mesh: Pick<THREE.SkinnedMesh, "skeleton">,
+): { vmd: VmdData; rig: VmdRigBinding } {
+  const keyToActual = new Map<string, string | null>();
   const boneNames = new Set<string>();
   for (const bone of mesh.skeleton.bones) {
     if (!bone.name) continue;
     boneNames.add(bone.name);
     const key = normalizeBoneKey(bone.name);
-    if (!keyToActual.has(key)) keyToActual.set(key, bone.name);
+    keyToActual.set(key, keyToActual.has(key) ? null : bone.name);
   }
-  const seen = new Set<string>();
-  const extra: THREE.KeyframeTrack[] = [];
+  const matchedBones = new Set<string>();
+  const unmatchedBones = new Set<string>();
+  const motions: VmdMotion[] = [];
+  const selectedSources = new Map<string, string>();
+  const sourceNames = [...new Set(source.motions.map((motion) => motion.boneName))];
+  // Exact names take priority over aliases when multiple source bones resolve to the same target.
+  sourceNames.sort((a, b) => Number(boneNames.has(b)) - Number(boneNames.has(a)));
+  for (const sourceName of sourceNames) {
+    const actual = boneNames.has(sourceName) ? sourceName : keyToActual.get(normalizeBoneKey(sourceName));
+    if (!actual) {
+      unmatchedBones.add(sourceName);
+      continue;
+    }
+    if (selectedSources.has(actual)) {
+      unmatchedBones.add(sourceName);
+      continue;
+    }
+    matchedBones.add(sourceName);
+    selectedSources.set(actual, sourceName);
+  }
+  // Compatibility for MMD rigs whose visible legs are skinned to separate D bones.
+  for (const [actual, sourceName] of [...selectedSources]) {
+    const deformationBone = `${actual}D`;
+    if (/^(upperleg|lowerleg|foot)[LR]$/.test(normalizeBoneKey(actual)) &&
+      boneNames.has(deformationBone) && !selectedSources.has(deformationBone)) {
+      selectedSources.set(deformationBone, sourceName);
+    }
+  }
+  for (const [actual, sourceName] of selectedSources) {
+    for (const motion of source.motions) {
+      if (motion.boneName === sourceName) motions.push({ ...motion, boneName: actual });
+    }
+  }
+  const metadata = { ...source.metadata, motionCount: motions.length };
+  const total = matchedBones.size + unmatchedBones.size;
+  return {
+    vmd: { ...source, metadata, motions },
+    rig: {
+      matchedBones: [...matchedBones],
+      unmatchedBones: [...unmatchedBones],
+      coverage: total ? matchedBones.size / total : 0,
+      rootMotionSuppressed: false,
+    },
+  };
+}
+
+export function suppressHorizontalRootMotion(clip: THREE.AnimationClip, mesh?: THREE.SkinnedMesh): boolean {
+  let suppressed = false;
   for (const track of clip.tracks) {
-    const m = track.name.match(/^\.bones\[(.+)\]\.(position|quaternion|scale)$/);
-    if (!m) continue;
-    const actual = keyToActual.get(normalizeBoneKey(m[1]));
-    if (actual && actual !== m[1]) {
-      track.name = `.bones[${actual}].${m[2]}`;
+    const match = track.name.match(/^\.bones\[(.+)\]\.position$/);
+    if (!match || !isRootMotionBone(match[1]) || track.getValueSize() !== 3 || track.values.length < 3) continue;
+    const values = track.values as Float32Array;
+    const index = mesh?.skeleton.bones.findIndex((bone) => bone.name === match[1]) ?? -1;
+    const rest = index >= 0 ? (mesh?.userData.bindPose as THREE.Vector3[] | undefined)?.[index] : undefined;
+    const x = rest?.x ?? values[0];
+    const z = rest?.z ?? values[2];
+    for (let i = 0; i + 2 < values.length; i += 3) {
+      values[i] = x;
+      values[i + 2] = z;
     }
-    const key = track.name;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const cm = track.name.match(/^\.bones\[(.+)\]\.(position|quaternion|scale)$/);
-    if (cm && boneNames.has(cm[1] + "D") && !seen.has(`.bones[${cm[1]}D].${cm[2]}`)) {
-      const copy = track.clone();
-      copy.name = `.bones[${cm[1]}D].${cm[2]}`;
-      seen.add(copy.name);
-      extra.push(copy);
-    }
+    suppressed = true;
   }
-  clip.tracks.push(...extra);
+  return suppressed;
 }

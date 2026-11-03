@@ -22,6 +22,7 @@ import { ensureItemThumbnails, renderAndStoreItemThumbnail } from "./endfield/it
 import { sampleEndfieldPad, stickSector } from "./endfield/endfieldGamepad";
 import { cameraPoseFor, computeBounds, type ModelBounds } from "./endfield/fitCamera";
 import {
+  chooseMotionForModel,
   detectModelKind,
   evictClipCache,
   evictPmxCache,
@@ -108,17 +109,31 @@ function LoadedModel({ object }: { object: THREE.Object3D }) {
   return <primitive object={object} dispose={null} />;
 }
 
+function CharacterSkeleton({ object }: { object: THREE.Object3D }) {
+  const helper = useMemo(() => {
+    const skeleton = new THREE.SkeletonHelper(object);
+    skeleton.material.depthTest = false;
+    skeleton.material.transparent = true;
+    skeleton.renderOrder = 1000;
+    skeleton.raycast = () => {};
+    return skeleton;
+  }, [object]);
+  useEffect(() => () => helper.dispose(), [helper]);
+  return <primitive object={helper} dispose={null} />;
+}
+
 const CLEAR = "#ffffff";
 
 /** 模块级动画 helper 与已加载状态：跨热更新/重挂载存活，导入一次处处复用 */
 let sharedHelper: MMDAnimationHelper | null = null;
 
 function getSharedHelper(): MMDAnimationHelper {
-  if (!sharedHelper) sharedHelper = new MMDAnimationHelper();
-  // 游戏改造模型的付与/IK 表不可靠（静止时 grant solver 也会把姿势打乱），默认全关，
-  // 动作加载时按 VMD 是否带 足IK 再开 IK
-  (sharedHelper as unknown as { enable(key: string, enabled: boolean): void }).enable("grant", false);
-  (sharedHelper as unknown as { enable(key: string, enabled: boolean): void }).enable("ik", false);
+  if (!sharedHelper) {
+    sharedHelper = new MMDAnimationHelper();
+    // Only initialize once: rendering the page must not reset the active motion's IK setting.
+    sharedHelper.enable("grant", false);
+    sharedHelper.enable("ik", false);
+  }
   return sharedHelper;
 }
 
@@ -435,6 +450,7 @@ function PickupPromptWatcher({
 
 function EndfieldScene({
   model,
+  showSkeleton,
   bounds,
   resetKey,
   helper,
@@ -466,6 +482,7 @@ function EndfieldScene({
   onNudgeItem,
 }: {
   model: THREE.Object3D | null;
+  showSkeleton: boolean;
   bounds: ModelBounds | null;
   resetKey: number;
   helper: MmdHelperLike | null;
@@ -529,6 +546,7 @@ function EndfieldScene({
       <ControlsGate disabled={Boolean(draggingId)} />
 
       {model ? <LoadedModel object={model} /> : null}
+      {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
         <CharacterController
           object={model}
@@ -639,6 +657,7 @@ function ObjectWindow({
 
 export default function EndfieldPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const motionInputRef = useRef<HTMLInputElement | null>(null);
   const modelRef = useRef<THREE.Object3D | null>(null);
   const getHelper = useCallback(() => getSharedHelper(), []);
   const mountedRef = useRef(true);
@@ -647,6 +666,7 @@ export default function EndfieldPage() {
   const loadedMotionRef = useRef("");
   const loadedModelPathRef = useRef("");
   const loadedMotionMtimeRef = useRef(0);
+  const motionRequestRef = useRef(0);
   const draggingIdRef = useRef<string | null>(null);
   const setItemDragging = useCallback((id: string | null) => {
     draggingIdRef.current = id;
@@ -664,6 +684,7 @@ export default function EndfieldPage() {
   const [selectedMotion, setSelectedMotion] = useState("");
   const [loadedMotion, setLoadedMotion] = useState("");
   const [playing, setPlaying] = useState(false);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [padConnected, setPadConnected] = useState(false);
   const [itemMode, setItemMode] = useState<SpaceMode>("normal");
   const [wheelIndex, setWheelIndex] = useState(0);
@@ -720,6 +741,7 @@ export default function EndfieldPage() {
 
   /** 从画布摘下模型（不销毁：缓存里的对象热更新/重开页面后还能秒恢复） */
   const detachModel = useCallback(() => {
+    motionRequestRef.current += 1;
     const helper = getSharedHelper() as unknown as MmdHelperLike;
     if (modelRef.current && helper.objects.has(modelRef.current)) {
       helper.remove(modelRef.current);
@@ -743,16 +765,21 @@ export default function EndfieldPage() {
   /** 给当前模型加载 VMD 动作 */
   const loadMotion = useCallback(
     async (file: string, target?: THREE.Object3D, mtimeMs?: number) => {
-      const mesh = (target ?? modelRef.current) as THREE.SkinnedMesh | null;
-      if (!mesh) {
-        setStatus({ kind: "error", message: "请先加载模型，再加载动作" });
+      const candidate = target ?? modelRef.current;
+      const mesh = candidate as THREE.SkinnedMesh | null;
+      if (!mesh?.isSkinnedMesh || !mesh.skeleton?.bones.length) {
+        setStatus({
+          kind: "error",
+          message: candidate ? "当前角色没有可绑定的骨架；请导入带骨骼的 PMX 模型" : "请先加载模型，再加载动作",
+        });
         return;
       }
       setStatus({ kind: "loading", message: `正在加载动作 ${file}…` });
+      const requestId = ++motionRequestRef.current;
       try {
         const url = apiUrl(["motions", file]) + (mtimeMs ? `?v=${mtimeMs}` : "");
-        const clip = await loadVmdClipFromUrl(url, mesh);
-        if (!mountedRef.current) return;
+        const { clip, rig } = await loadVmdClipFromUrl(url, mesh);
+        if (!mountedRef.current || requestId !== motionRequestRef.current || modelRef.current !== mesh) return;
         const helper = getHelper();
         if (helper.objects.has(mesh)) helper.remove(mesh);
         // 纯 FK 动作（无 足IK 关键帧）必须关 IK，否则 IK 目标停在静置位会把腿钉直
@@ -768,9 +795,16 @@ export default function EndfieldPage() {
         loadedMotionMtimeRef.current = mtimeMs ?? 0;
         setSelectedMotion(file);
         setPlaying(false); // 默认不自动播放：静止=贴胸站姿，跑动自动播跑步动作
-        setStatus({ kind: "ready", fileName: file, message: `动作已就绪：${file}（跑动时自动播放）` });
+        const bindingSummary = `骨架匹配 ${rig.matchedBones.length}/${rig.matchedBones.length + rig.unmatchedBones.length}`;
+        const rootSummary = rig.rootMotionSuppressed ? "，已抑制动作根位移" : "";
+        const missingSummary = rig.unmatchedBones.length ? `，忽略 ${rig.unmatchedBones.length} 根不匹配骨骼` : "";
+        setStatus({
+          kind: "ready",
+          fileName: file,
+          message: `动作已就绪：${file}（${bindingSummary}${missingSummary}${rootSummary}；跑动时自动播放）`,
+        });
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || requestId !== motionRequestRef.current) return;
         setStatus({
           kind: "error",
           message: err instanceof Error ? err.message : "VMD 动作加载失败",
@@ -921,11 +955,10 @@ export default function EndfieldPage() {
         return;
       }
       const firstPmx = shared.model || (lists.models[0]?.pmxFiles[0] ?? "");
-      const firstMotion = lists.motions[0]?.file ?? "";
-      const firstMotionMtime = lists.motions[0]?.mtimeMs;
+      const preferredMotion = chooseMotionForModel(firstPmx, lists.motions);
       if (firstPmx) {
         setSelectedPmx(firstPmx);
-        await loadLibraryPmx(firstPmx, firstMotion, firstMotionMtime);
+        await loadLibraryPmx(firstPmx, preferredMotion?.file ?? "", preferredMotion?.mtimeMs);
       }
       const preferred =
         sceneList.find((s) => s.name === shared.scene) ||
@@ -948,7 +981,8 @@ export default function EndfieldPage() {
         if (!mountedRef.current) return;
         if (shared.model && shared.model !== loadedModelPathRef.current) {
           setSelectedPmx(shared.model);
-          await loadLibraryPmx(shared.model, loadedMotionRef.current, loadedMotionMtimeRef.current);
+          const preferredMotion = chooseMotionForModel(shared.model, lists?.motions ?? motionsRef.current);
+          await loadLibraryPmx(shared.model, preferredMotion?.file ?? "", preferredMotion?.mtimeMs);
           return;
         }
         if (shared.scene && shared.scene !== sceneName) {
@@ -964,9 +998,11 @@ export default function EndfieldPage() {
         if (!modelRef.current && lists.models[0]?.pmxFiles[0]) {
           const pmx = lists.models[0].pmxFiles[0];
           setSelectedPmx(pmx);
-          await loadLibraryPmx(pmx, lists.motions[0]?.file ?? "", lists.motions[0]?.mtimeMs);
-        } else if (modelRef.current && !loadedMotionRef.current && lists.motions[0]?.file) {
-          await loadMotion(lists.motions[0].file, undefined, lists.motions[0].mtimeMs);
+          const preferredMotion = chooseMotionForModel(pmx, lists.motions);
+          await loadLibraryPmx(pmx, preferredMotion?.file ?? "", preferredMotion?.mtimeMs);
+        } else if (modelRef.current && !loadedMotionRef.current) {
+          const preferredMotion = chooseMotionForModel(loadedModelPathRef.current, lists.motions);
+          if (preferredMotion) await loadMotion(preferredMotion.file, undefined, preferredMotion.mtimeMs);
         } else if (modelRef.current && loadedMotionRef.current) {
           const cur = lists.motions.find((m) => m.file === loadedMotionRef.current);
           if (cur && (cur.mtimeMs ?? 0) !== loadedMotionMtimeRef.current) {
@@ -995,13 +1031,10 @@ export default function EndfieldPage() {
       setSelectedPmx(pmxPath);
       publishView({ model: pmxPath });
       if (!pmxPath) return;
-      void loadLibraryPmx(
-        pmxPath,
-        loadedMotion || selectedMotion,
-        motions.find((m) => m.file === (loadedMotion || selectedMotion))?.mtimeMs,
-      );
+      const preferredMotion = chooseMotionForModel(pmxPath, motions);
+      void loadLibraryPmx(pmxPath, preferredMotion?.file ?? "", preferredMotion?.mtimeMs);
     },
-    [loadLibraryPmx, loadedMotion, motions, publishView, selectedMotion],
+    [loadLibraryPmx, motions, publishView],
   );
 
   const pickScene = useCallback(
@@ -1066,6 +1099,33 @@ export default function EndfieldPage() {
     const file = event.target.files?.[0];
     event.target.value = "";
     void importFile(file);
+  };
+
+  const onMotionFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".vmd")) {
+      setStatus({ kind: "error", message: "动作文件请使用 .vmd 格式" });
+      return;
+    }
+    void (async () => {
+      setStatus({ kind: "loading", message: `正在导入动作 ${file.name}…` });
+      try {
+        const res = await fetch(`/api/endfield/motions?name=${encodeURIComponent(file.name)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: file,
+        });
+        const data = (await res.json()) as { file?: string; mtimeMs?: number; message?: string };
+        if (!res.ok || !data.file) throw new Error(data.message || "动作导入失败");
+        await fetchLists();
+        if (modelRef.current) await loadMotion(data.file, undefined, data.mtimeMs);
+        else setStatus({ kind: "ready", fileName: data.file, message: `动作已导入：${data.file}（在人物页选择角色后可应用）` });
+      } catch (err) {
+        setStatus({ kind: "error", message: err instanceof Error ? err.message : "动作导入失败" });
+      }
+    })();
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -1736,6 +1796,7 @@ export default function EndfieldPage() {
         >
           <EndfieldScene
             model={model}
+            showSkeleton={showSkeleton}
             bounds={bounds}
             resetKey={resetKey}
             helper={sharedHelper as MmdHelperLike | null}
@@ -1963,6 +2024,12 @@ export default function EndfieldPage() {
                 <button type="button" className="endfield-btn" onClick={() => fileInputRef.current?.click()}>
                   导入 FBX/GLB
                 </button>
+                <button type="button" className="endfield-btn" onClick={() => motionInputRef.current?.click()}>
+                  导入 VMD 动作
+                </button>
+                <button type="button" className="endfield-btn" disabled={!model} aria-pressed={showSkeleton} onClick={() => setShowSkeleton((shown) => !shown)}>
+                  {showSkeleton ? "隐藏骨架" : "显示骨架"}
+                </button>
                 <button
                   type="button"
                   className="endfield-btn"
@@ -1992,7 +2059,12 @@ export default function EndfieldPage() {
                   hidden
                   onChange={onFileChange}
                 />
+                <input ref={motionInputRef} type="file" accept=".vmd" hidden onChange={onMotionFileChange} />
               </div>
+              <p className={`endfield-motion-status endfield-motion-status--${status.kind}`} role={status.kind === "error" ? "alert" : "status"}>
+                {status.message}
+              </p>
+              <p className="endfield-motion-help">VMD 用于 MMD / PMX 骨架；FBX、GLB 的其他骨架需要重定向，不能只靠骨名通用。角色位移由键盘或手柄控制。</p>
               <div className="endfield-inventory-hint">左右选模型或动作 · 上下移动 · A/点击换上 · B 返回菜单</div>
             </div>
           </div>
