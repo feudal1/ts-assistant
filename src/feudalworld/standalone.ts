@@ -132,14 +132,21 @@ function startGame() {
   const waypoint = new THREE.Mesh(new THREE.TorusGeometry(0.7 * WORLD_SCALE, 0.045 * WORLD_SCALE, 4, 20), new THREE.MeshBasicMaterial({ color: "#f4d684", depthTest: false, transparent: true, opacity: 0.85 }));
   waypoint.rotation.x = -Math.PI / 2; waypoint.renderOrder = 10; scene.add(waypoint);
   function drawMap() {
-    const px = (value: number) => 164 + value / WORLD_SCALE * 2.7;
-    const pz = (value: number) => 164 + value / WORLD_SCALE * 2.7;
+    const px = (value: number) => 164 + (value / WORLD_SCALE - 8) * 2.25;
+    const pz = (value: number) => 145 + value / WORLD_SCALE * 2.25;
     map.clearRect(0, 0, 328, 290);
     map.fillStyle = "#789367"; map.fillRect(0, 0, 328, 290);
     const rect = (x: number, z: number, width: number, depth: number, color: string) => {
-      map.fillStyle = color;map.fillRect(px(x * WORLD_SCALE), pz(z * WORLD_SCALE), width * 2.7, depth * 2.7);
+      map.fillStyle = color;map.fillRect(px(x * WORLD_SCALE), pz(z * WORLD_SCALE), width * 2.25, depth * 2.25);
     };
-    rect(-4.5, -30.5, 9, 67, "#bdba94");rect(-20, -2.5, 40, 7, "#bdba94");
+    const route = (points: number[][], width: number) => {
+      map.beginPath();map.lineWidth = width * 2.25;map.lineJoin = "round";map.strokeStyle = "#bdba94";
+      points.forEach(([x, z], i) => { if (i) map.lineTo(px(x * WORLD_SCALE), pz(z * WORLD_SCALE)); else map.moveTo(px(x * WORLD_SCALE), pz(z * WORLD_SCALE)); });
+      map.stroke();
+    };
+    route([[0, 32], [-1, 23], [2, 15], [0, 9], [-4, 5], [-4, -3], [2, -10], [11, -19], [11, -24]], 3.5);
+    route([[-4, 5], [-8, 9], [-13, 10]], 2.5);route([[4, 2], [13, -1], [22.5, 0]], 2.8);
+    route([[-4, 16], [-11, 20], [-16, 23]], 2.3);
     rect(23, -44, 8, 88, "#75a6a8");rect(22.5, -2, 10, 4, "#d3bf95");
     for (const surface of [...(world.collision.surfaces ?? [])].sort((a, b) => a.height - b.height)) {
       const level = Math.min(2, Math.max(0, Math.ceil(surface.height / WORLD_SCALE / 1.6) - 1));
@@ -148,7 +155,7 @@ function startGame() {
         ["#afba86", "#c2c59a", "#d4cfaa"][level]);
     }
     map.fillStyle = "#4f5c45";map.font = "10px sans-serif";
-    for (const [x, z, label] of [[-6, 22, "1F"], [-18, -33, "2F"], [-15, -42, "3F"], [-13, -50, "4F"]] as const) {
+    for (const [x, z, label] of [[-6, 22, "谷底"], [-18, -33, "北坡"], [-39, -15, "西坡"], [42, 29, "东坡"], [-17, 55, "南坡"]] as const) {
       map.fillText(label, px(x * WORLD_SCALE), pz(z * WORLD_SCALE) + 3);
     }
     map.fillStyle = "#c7d0b4";

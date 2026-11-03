@@ -40,8 +40,8 @@ test("terraces are reached by stairs while retaining walls stop movement", () =>
   const middle = walk(-29, -7, 0, -5);
   assert.equal(middle.z, -12 * S);
   assert.equal(groundHeight(middle.x, middle.z, collision), 3.2 * S);
-  const top = walk(-32, -11, 0, -9);
-  assert.equal(top.z, -20 * S);
+  const top = walk(-32, -11, 0, -7);
+  assert.equal(top.z, -18 * S);
   assert.equal(groundHeight(top.x, top.z, collision), 4.8 * S);
   assert.ok(walk(-19, -18, -5, 0).x > -21 * S);
   const north = walk(11, -19, 0, -12);
@@ -50,22 +50,37 @@ test("terraces are reached by stairs while retaining walls stop movement", () =>
   assert.equal(walk(11, -31, 0, 12).z, -19 * S);
 });
 
-test("four residential levels connect by stairs and upper homes have open doors", () => {
+test("all four valley sides have connected switchback stairs and four elevations", () => {
   const { collision } = createVillageWorld();
-  for (const [z, height] of [[27, 0], [-29, 1.6], [-39, 3.2], [-47, 4.8]]) {
-    assert.equal(groundHeight(7 * S, z * S, collision), height * S);
+  const stairs = [
+    [-15, -9, -23, -9], [-29, -7, -29, -12], [-32, -11, -32, -18],
+    [11, -19, 11, -29], [7, -33, 7, -39], [-5, -43, -5, -49],
+    [36, -2, 36, 5], [36, 7, 41, 7], [47, 10, 53, 10],
+    [-16, 22, -16, 30], [-14, 34, -14, 40], [-10, 44, -10, 50],
+  ];
+  for (const [x, z, tx, tz] of stairs) {
+    const up = moveInWorld(x * S, z * S, (tx - x) * S, (tz - z) * S, 0.28 * S, collision);
+    assert.ok(Math.abs(up.x - tx * S) < 0.001 && Math.abs(up.z - tz * S) < 0.001, `blocked stair ${x},${z} -> ${tx},${tz}`);
+    const down = moveInWorld(up.x, up.z, (x - tx) * S, (z - tz) * S, 0.28 * S, collision);
+    assert.ok(Math.abs(down.x - x * S) < 0.001 && Math.abs(down.z - z * S) < 0.001);
   }
-  for (const [start, end] of [[-34, -39], [-42, -47]]) {
-    const up = moveInWorld(7 * S, start * S, 0, (end - start) * S, 0.28 * S, collision);
-    assert.equal(up.z, end * S);
-    const down = moveInWorld(up.x, up.z, 0, (start - end) * S, 0.28 * S, collision);
-    assert.equal(down.z, start * S);
+  for (const [x, z] of [[-32, -18], [-5, -49], [55, 10], [-10, 50]]) {
+    assert.equal(groundHeight(x * S, z * S, collision), 4.8 * S);
   }
-  for (const [z, height] of [[-33, 1.6], [-42, 3.2], [-50, 4.8]]) {
-    const doorway = moveInWorld(0, (z + 3) * S, 0, -3 * S, 0.28 * S, collision);
-    assert.equal(doorway.z, z * S);
-    assert.equal(groundHeight(doorway.x, doorway.z, collision), height * S);
-    const wall = moveInWorld(2 * S, (z + 3) * S, 0, -3 * S, 0.28 * S, collision);
-    assert.ok(wall.z > (z + 2) * S);
+  assert.equal(groundHeight(0, 27 * S, collision), 0);
+});
+
+test("staggered hillside homes have traversable doors in different directions", () => {
+  const { collision } = createVillageWorld();
+  for (const [x, z, yaw, depth, height] of [
+    [-12, -33, 0, 4, 1.6], [-2, -42, 0, 4, 3.2], [-7, -53, 0, 4, 4.8],
+    [-34, -22, Math.PI / 2, 4, 4.8], [55, 14, Math.PI, 4.5, 4.8],
+    [-4, 54, -Math.PI / 2, 4, 4.8],
+  ]) {
+    const distance = depth / 2 + 1;
+    const dx = Math.sin(yaw) * distance, dz = Math.cos(yaw) * distance;
+    const door = moveInWorld((x + dx) * S, (z + dz) * S, -dx * S, -dz * S, 0.28 * S, collision);
+    assert.ok(Math.abs(door.x - x * S) < 0.001 && Math.abs(door.z - z * S) < 0.001, `blocked door at ${x},${z}`);
+    assert.equal(groundHeight(door.x, door.z, collision), height * S);
   }
 });

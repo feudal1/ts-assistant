@@ -31,9 +31,10 @@ export function createVillageWorld(): VillageWorld {
   const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 10);
   const colliders: WorldCollider[] = [];
   const housePlots: { x: number; z: number; width: number; depth: number }[] = [];
+  const stairPlots: { x: number; z: number; width: number; depth: number }[] = [];
   const surfaces: NonNullable<WorldCollision["surfaces"]> = [];
   const collision: WorldCollision = { colliders, surfaces, bounds: {
-    minX: -43 * WORLD_SCALE, maxX: 43 * WORLD_SCALE, minZ: -56 * WORLD_SCALE, maxZ: 42 * WORLD_SCALE,
+    minX: -43 * WORLD_SCALE, maxX: 60 * WORLD_SCALE, minZ: -60 * WORLD_SCALE, maxZ: 60 * WORLD_SCALE,
   } };
   const material = (color: string) => {
     if (!materialCache.has(color)) materialCache.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.88 }));
@@ -53,18 +54,16 @@ export function createVillageWorld(): VillageWorld {
     colliders.push({ minX: (x - width / 2) * WORLD_SCALE, maxX: (x + width / 2) * WORLD_SCALE,
       minZ: (z - depth / 2) * WORLD_SCALE, maxZ: (z + depth / 2) * WORLD_SCALE });
   }
-  box("#94ad75", [112, 0.25, 128], [0, -0.2, -8]);
-  // Walking routes and a broad square lead the eye from the entrance to the water.
-  box("#d4c5a2", [9, 0.06, 67], [0, 0, 3]);
-  box("#d4c5a2", [40, 0.065, 7], [0, 0.01, 1]);
-  box("#d4c5a2", [17, 0.07, 17], [0, 0.015, 1]);
-  box("#c1b393", [9.5, 0.07, 12], [-12, 0.01, 7]);
-  for (let i = 0; i < 27; i++) {
-    box("#e1d4b6", [1.9, 0.035, 1.65], [i % 2 ? 1.15 : -1.15, 0.06, 31 - i * 2]);
-  }
-  for (let i = 0; i < 11; i++) {
-    box("#cabb9b", [0.07, 0.04, 16], [-8 + i * 1.6, 0.065, 1]);
-    box("#cabb9b", [16, 0.04, 0.07], [0, 0.065, -7 + i * 1.6]);
+  box("#94ad75", [152, 0.25, 152], [4, -0.2, 0]);
+  // A worn, bending main street opens onto a small many-sided valley square.
+  mesh(cylinderGeometry, "#d4c5a2", [8, 0.065, 7.5], [0, 0.005, 1]);
+  lane([[0, 32], [-1, 23], [2, 15], [0, 9], [-4, 5], [-4, -3], [2, -10], [11, -19], [11, -24]], 0, 3.5);
+  lane([[-4, 5], [-8, 9], [-13, 10]], 0, 2.5);
+  lane([[4, 2], [13, -1], [22.5, 0]], 0, 2.8);
+  lane([[-4, 16], [-11, 20], [-16, 23]], 0, 2.3);
+  for (let i = 0; i < 21; i++) {
+    box("#e1d4b6", [0.65 + i % 3 * 0.13, 0.025, 0.8],
+      [Math.sin(i * 0.7) * 1.4, 0.055, 30 - i * 1.1]);
   }
 
   // Walkable terraces and stone stairways around the preserved town centre.
@@ -75,6 +74,7 @@ export function createVillageWorld(): VillageWorld {
       minZ: (z - d / 2) * WORLD_SCALE, maxZ: (z + d / 2) * WORLD_SCALE, height: h * WORLD_SCALE });
   }
   function stairs(x: number, z: number, width: number, length: number, from: number, to: number, axis: "x" | "z", sign = 1) {
+    stairPlots.push({ x, z, width: axis === "x" ? length : width, depth: axis === "z" ? length : width });
     const count = Math.ceil((to - from) / 0.16), tread = length / count;
     for (let i = 0; i < count; i++) {
       const offset = sign * (-length / 2 + (i + 0.5) * tread);
@@ -86,30 +86,54 @@ export function createVillageWorld(): VillageWorld {
   platform(-29, -14, 16, 22, 1.6);
   platform(-32, -18, 10, 14, 3.2);
   platform(-32, -21, 10, 8, 4.8);
-  platform(0, -33, 38, 10, 1.6);
-  platform(0, -42, 32, 8, 3.2);
-  platform(0, -50, 28, 8, 4.8);
+  // Four uneven hillsides cup the low town; landings turn between each ascent.
+  platform(-3, -33, 30, 10, 1.6);
+  platform(-16, -30, 8, 6, 1.6);
+  platform(4, -43, 28, 10, 3.2);
+  platform(14, -40, 12, 5, 3.2);
+  platform(-2, -52, 22, 8, 4.8);
+  platform(6, -55, 10, 6, 4.8);
   platform(36, 13, 8, 18, 1.6);
+  platform(46, 16, 12, 20, 3.2);
+  platform(49, 24, 10, 7, 3.2);
+  platform(55, 10, 6, 18, 4.8);
+  platform(-20, 34, 20, 10, 1.6);
+  platform(-28, 37, 9, 9, 1.6);
+  platform(-16, 44, 20, 10, 3.2);
+  platform(-3, 53, 22, 8, 4.8);
+  platform(5, 56, 10, 6, 4.8);
   stairs(-18, -9, 4, 6, 0, 1.6, "x", -1);
   stairs(-29, -9, 3, 4, 1.6, 3.2, "z", -1);
   stairs(-32, -14, 4, 6, 3.2, 4.8, "z", -1);
   stairs(11, -24, 3.5, 8, 0, 1.6, "z", -1);
-  stairs(-8, -24, 3.5, 8, 0, 1.6, "z", -1);
-  for (const x of [-7, 7]) {
-    stairs(x, -36, 3, 4, 1.6, 3.2, "z", -1);
-    stairs(x, -44, 3, 4, 3.2, 4.8, "z", -1);
-  }
-  // Paved streets and landings make the four residential levels legible.
-  for (const [z, width, height] of [[-29, 36, 1.6], [-39, 30, 3.2], [-47, 26, 4.8]]) {
-    box("#d4c5a2", [width, 0.035, 1.8], [0, height + 0.0175, z]);
-    for (const x of [-7, 7]) box("#d4c5a2", [2.2, 0.035, 6], [x, height + 0.0175, z - 2]);
-  }
+  stairs(-8, -24, 3, 8, 0, 1.6, "z", -1);
+  stairs(7, -36, 3, 4, 1.6, 3.2, "z", -1);
+  stairs(-5, -46, 3, 4, 3.2, 4.8, "z", -1);
   stairs(36, 1, 4, 6, 0, 1.6, "z");
-  box("#d4c5a2", [4, 0.03, 8], [-32, 4.815, -21]);
-  for (const x of [-35.5, -28.5]) box("#b6ad94", [0.3, 0.65, 7], [x, 5.125, -21]);
-  for (let i = 0; i < 9; i++) {
-    mesh(sphereGeometry, "#688746", [0.55, 0.4, 0.55], [-35, 3.6, -12 - i * 0.5]);
-    mesh(sphereGeometry, i % 2 ? "#8e947b" : "#a1a18b", [1.2, 0.8, 1], [-38, 0.3, 7 + i * 3]);
+  stairs(38, 7, 3, 4, 1.6, 3.2, "x");
+  stairs(50, 10, 3, 4, 3.2, 4.8, "x");
+  stairs(-16, 26, 3.5, 6, 0, 1.6, "z");
+  stairs(-14, 37, 3, 4, 1.6, 3.2, "z");
+  stairs(-10, 47, 3, 4, 3.2, 4.8, "z");
+  // Short bends and irregular stepping stones replace straight residential boulevards.
+  function lane(points: number[][], height: number, width = 1.8) {
+    for (let i = 1; i < points.length; i++) {
+      const [x, z] = points[i - 1], [nx, nz] = points[i];
+      const paving = box("#d4c5a2", [width, 0.035, Math.hypot(nx - x, nz - z) + width / 2],
+        [(x + nx) / 2, height + 0.018, (z + nz) / 2]);
+      paving.rotation.y = Math.atan2(nx - x, nz - z);
+    }
+  }
+  lane([[11, -28], [9, -30], [7, -31], [7, -34]], 1.6);
+  lane([[7, -38], [5, -39], [-5, -39], [-5, -44]], 3.2);
+  lane([[-5, -48], [-2, -49], [5, -49]], 4.8);
+  lane([[36, 4], [36, 7]], 1.6);
+  lane([[40, 7], [45, 7], [47, 10], [48, 10]], 3.2);
+  lane([[-16, 29], [-16, 33], [-14, 35]], 1.6);
+  lane([[-14, 39], [-12, 41], [-10, 43], [-10, 45]], 3.2);
+  for (let i = 0; i < 11; i++) {
+    mesh(sphereGeometry, i % 2 ? "#8e947b" : "#a1a18b", [1.1 + i % 3 * 0.3, 0.75, 1],
+      [-40 + Math.sin(i * 1.7) * 1.5, 0.3, 2 + i * 2.5]);
   }
 
   function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0) {
@@ -177,15 +201,18 @@ export function createVillageWorld(): VillageWorld {
   house(2, -21, 8, 7, "#8d5f52", "#ded6bd");
   house(17, 21, 6, 6, "#727e65", "#e6cfaa", Math.PI);
 
-  // Nine hillside homes plus additional lower-town cottages: nineteen homes in total.
-  for (const [z, xs] of [[-33, [-14, 0, 14]], [-42, [-11, 0, 11]], [-50, [-9, 0, 9]]] as const) {
-    xs.forEach((x, i) => house(x, z, 5, 4, ["#a7604a", "#587c7d", "#977249"][i], "#ece1cb"));
-  }
-  house(-14, 21, 6, 5, "#727e65", "#e6cfaa");
-  house(-26, 25, 5, 5, "#a7604a", "#efdfbe");
-  house(13, -14, 6, 5, "#977249", "#ece1cb");
-  house(36, 14, 5, 5, "#587c7d", "#e4d4b3");
-  house(-24, 3, 5, 5, "#8d5f52", "#ded6bd");
+  // Homes follow the contours, with varied footprints and doors facing local lanes.
+  const hillsideHomes = [
+    [-12, -33, 5, 4, 0], [2, -34, 5.8, 4.5, Math.PI / 2],
+    [-2, -42, 5, 4, 0], [14, -44, 4.5, 5, 0],
+    [-7, -53, 4.5, 4, 0], [4, -52, 5, 4, Math.PI / 2],
+    [-24, -19, 4.5, 5, Math.PI / 2], [-34, -22, 4, 4, Math.PI / 2],
+    [36, 16, 5, 5, Math.PI], [46, 21, 5.5, 4.5, Math.PI / 2], [55, 14, 4, 4.5, Math.PI],
+    [-25, 34, 5, 4.5, Math.PI / 2], [-20, 44, 5, 4, 0], [-4, 54, 5, 4, -Math.PI / 2],
+  ];
+  hillsideHomes.forEach(([x, z, width, depth, yaw], i) => {
+    house(x, z, width, depth, ["#a7604a", "#587c7d", "#977249", "#727e65"][i % 4], i % 2 ? "#e4d4b3" : "#ece1cb", yaw);
+  });
 
   // Central fountain: stone coping, water, pedestal, and a small crown.
   mesh(cylinderGeometry, "#b6b29e", [2.9, 0.55, 2.9], [0, 0.27, 1]);
@@ -219,7 +246,7 @@ export function createVillageWorld(): VillageWorld {
   }
   // A deterministic grove keeps reloads and collision locations consistent.
   function tree(x: number, z: number, scale = 1, pine = false) {
-    if (housePlots.some((plot) => Math.abs(x - plot.x) < plot.width / 2 + 2 * scale
+    if ([...housePlots, ...stairPlots].some((plot) => Math.abs(x - plot.x) < plot.width / 2 + 2 * scale
       && Math.abs(z - plot.z) < plot.depth / 2 + 2 * scale)) return;
     const firstPart = group.children.length;
     mesh(cylinderGeometry, "#7c6550", [0.23 * scale, 2 * scale, 0.23 * scale], [x, scale, z]);
@@ -237,7 +264,7 @@ export function createVillageWorld(): VillageWorld {
     const angle = i * 2.39996;
     const r = 34 + (i % 4) * 2.4;
     const x = Math.cos(angle) * r, z = Math.sin(angle) * r;
-    if ((x > 22 && x < 33) || (z < -26 && Math.abs(x) < 21)) continue;
+    if ((x > 22 && x < 33) || (z < -26 && Math.abs(x) < 21) || (z > 22 && x < -7)) continue;
     tree(x, z, 0.85 + (i % 3) * 0.22, i % 3 === 0);
   }
   [[-8, 17], [8, 15], [-22, -1], [13, -10], [-9, -26]].forEach(([x, z], i) => tree(x, z, 1, i % 2 === 0));
@@ -279,9 +306,12 @@ export function createVillageWorld(): VillageWorld {
   }
   solid(4, 22, 0.5, 0.5);
   // Distant hills are part of the same tiny geometry, with no height-map textures.
-  for (let i = 0; i < 12; i++) {
-    const angle = i * Math.PI / 6;
-    mesh(coneGeometry, i % 2 ? "#a3b39e" : "#aebca6", [14 + i % 3 * 5, 12 + i % 4 * 4, 14], [Math.cos(angle) * 68, 3, Math.sin(angle) * 68]);
+  for (let i = 0; i < 19; i++) {
+    const angle = i * Math.PI * 2 / 19 + Math.sin(i * 2.1) * 0.06;
+    const radius = 83 + i % 3 * 4;
+    const ridge = mesh(coneGeometry, i % 2 ? "#a3b39e" : "#aebca6", [16 + i % 3 * 4, 17 + i % 5 * 3, 17 + i % 4 * 2],
+      [Math.cos(angle) * radius, 4, Math.sin(angle) * (radius + 3)]);
+    ridge.rotation.y = i * 0.71;
   }
   const clouds = new THREE.Group();
   group.add(clouds);
