@@ -192,6 +192,42 @@
         "similarity": 0.2727272727272727,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw0qqm7s_k3op",
+      "date": "2026-11-03",
+      "generatedAt": "2026-11-03T13:45:56.728Z",
+      "seq": 7,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\$（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\dfrac{1}{2}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\dfrac{e}{2}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(e-1\\)"
+        }
+      ],
+      "answer": "A",
+      "analysis": "令 \\(u=\\ln x\\)，则 \\(\\mathrm{d}u=\\dfrac{1}{x}\\mathrm{d}x\\)，原式 \\(=\\displaystyle\\int_0^1 u\\,\\mathrm{d}u=\\dfrac{1}{2}\\)。",
+      "copyText": "计算反常积分 \\(\\displaystyle\\int_1^{e}\\frac{\\ln x}{x}\\,\\mathrm{d}x=\\$（　）\nA. \\dfrac{1}{2}\\)\nB. \\(1\\)\nC. \\(\\dfrac{e}{2}\\)\nD. \\(e-1\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.16,
+        "deduped": false
+      }
     }
   ]
 }
