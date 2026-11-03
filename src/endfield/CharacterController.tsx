@@ -89,6 +89,7 @@ export function CharacterController({
   onNudgeRef.current = onNudge;
   const yawRef = useRef(0);
   const wasMovingRef = useRef(false);
+  const stopBlendRef = useRef(0);
   const standAppliedKeyRef = useRef("");
   const lastMixerRef = useRef<THREE.AnimationMixer | undefined>(undefined);
   const spawnRef = useRef(new THREE.Vector3());
@@ -213,6 +214,7 @@ export function CharacterController({
 
     // ---- 移动：相对相机方向。角色被选中才走；否则把同一段位移交给选中的物体 ----
     let characterMoving = false;
+    let actualSpeed = 0;
     if (magnitude > 0.01 && (movementEnabled || onNudgeRef.current)) {
       camera.getWorldDirection(s.forward);
       s.forward.y = 0;
@@ -228,6 +230,8 @@ export function CharacterController({
         const speed = worldCollision ? 38 * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 1.7 : 1) : BASE_SPEED;
         const step = speed * magnitude * dt;
         if (movementEnabled) {
+          const oldX = object.position.x;
+          const oldZ = object.position.z;
           characterMoving = true;
           if (worldCollision) {
             const next = moveInWorld(object.position.x, object.position.z, s.move.x * step, s.move.z * step, 3.5, worldCollision);
@@ -235,6 +239,7 @@ export function CharacterController({
             object.position.set(next.x, object.position.y, next.z);
           } else object.position.addScaledVector(s.move, step);
           if (object.position.length() > MAX_RADIUS) object.position.setLength(MAX_RADIUS);
+          actualSpeed = dt > 0 ? Math.hypot(object.position.x - oldX, object.position.z - oldZ) / dt : 0;
 
           const targetYaw = Math.atan2(s.move.x, s.move.z);
           let delta = targetYaw - yawRef.current;
@@ -311,19 +316,28 @@ export function CharacterController({
       const action = mixer ? (mixer as unknown as { _actions?: THREE.AnimationAction[] })._actions?.[0] : undefined;
       if (mixer) {
         if (moving) {
-          if (action && !action.isRunning()) action.reset().fadeIn(0.08).play();
-          mixer.timeScale = 0.6 + 0.5 * magnitude;
+          if (action && (!wasMovingRef.current || !action.isRunning())) {
+            if (!action.isRunning()) action.reset().play();
+            action.fadeIn(0.15);
+          }
+          stopBlendRef.current = 0;
+          mixer.timeScale = actualSpeed / (worldCollision ? 38 : BASE_SPEED);
         } else if (playing) {
           if (action && !action.isRunning()) action.reset().fadeIn(0.15).play();
           mixer.timeScale = 0.25;
+          stopBlendRef.current = 0;
+        } else if (wasMovingRef.current) {
+          action?.fadeOut(0.15);
+          stopBlendRef.current = 0.15;
         }
       }
+      stopBlendRef.current = Math.max(0, stopBlendRef.current - dt);
       helper.update(dt);
       // 停步且自动播放关闭：停 Action、复位「绑定位姿+贴胸站姿」并同步 helper 骨骼备份
       // （helper._animateMesh 每帧 _restoreBones 用上一帧备份覆盖外部改动，必须一起刷；
       //   standApplied 标记保证只在需要时做一次，跑动/自动播放恢复时清除）
       const standKey = `${playing}-${moving}`;
-      if (standKey !== standAppliedKeyRef.current && !moving && !playing) {
+      if (standKey !== standAppliedKeyRef.current && !moving && !playing && stopBlendRef.current === 0) {
         if (action && action.isRunning()) action.stop();
         mixer && (mixer.timeScale = 0);
         const entryAny = helper.objects.get(object) as { backupBones?: Float32Array } | undefined;
@@ -342,7 +356,7 @@ export function CharacterController({
           });
         }
         standAppliedKeyRef.current = standKey;
-      } else if (standKey !== standAppliedKeyRef.current) {
+      } else if (standKey !== standAppliedKeyRef.current && (moving || playing)) {
         standAppliedKeyRef.current = standKey;
       }
     }

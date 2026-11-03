@@ -544,8 +544,8 @@ export function chooseMotionForModel<T extends { file: string }>(modelPath: stri
   const modelName = modelPath.replaceAll("\\", "/").split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
   const own = motions.filter((motion) => motion.file.startsWith(`${modelName}·`));
   const candidates = own.length ? own : motions.filter((motion) => !motion.file.includes("·"));
-  return candidates.find((motion) => /跑步|run/i.test(motion.file)) ??
-    candidates.find((motion) => /走路|walk/i.test(motion.file)) ?? candidates[0];
+  return candidates.find((motion) => /走路|walk/i.test(motion.file)) ??
+    candidates.find((motion) => /跑步|run/i.test(motion.file)) ?? candidates[0];
 }
 
 /** 从 URL 加载 VMD（MMD 动作）并绑定到指定 SkinnedMesh，得到 AnimationClip。
@@ -685,10 +685,17 @@ export function bindVmdToRig(
     selectedSources.set(actual, sourceName);
   }
   // Compatibility for MMD rigs whose visible legs are skinned to separate D bones.
+  const grants = (mesh as THREE.SkinnedMesh).geometry?.userData?.MMD?.grants as
+    { index: number; parentIndex: number; affectRotation: boolean; ratio: number }[] | undefined;
   for (const [actual, sourceName] of [...selectedSources]) {
     const deformationBone = `${actual}D`;
+    const sourceIndex = mesh.skeleton.bones.findIndex((bone) => bone.name === actual);
+    const targetIndex = mesh.skeleton.bones.findIndex((bone) => bone.name === deformationBone);
+    // PMX grant solver already applies this rotation. A copied track would apply it twice.
+    const inheritsRotation = grants?.some((grant) => grant.index === targetIndex &&
+      grant.parentIndex === sourceIndex && grant.affectRotation && grant.ratio !== 0);
     if (/^(upperleg|lowerleg|foot)[LR]$/.test(normalizeBoneKey(actual)) &&
-      boneNames.has(deformationBone) && !selectedSources.has(deformationBone)) {
+      boneNames.has(deformationBone) && !selectedSources.has(deformationBone) && !inheritsRotation) {
       selectedSources.set(deformationBone, sourceName);
     }
   }

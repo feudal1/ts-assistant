@@ -93,6 +93,21 @@ test("leg tracks are copied to D deformation bones", () => {
   assert.deepEqual(result.vmd.motions.map((motion) => motion.boneName), ["足L", "足LD"]);
 });
 
+test("PMX grant-driven D legs receive rotation once through their source bone", () => {
+  const mesh = fakeRig("左足", "左足D", "左ひざ", "左ひざD");
+  Object.assign(mesh, { geometry: { userData: { MMD: { grants: [
+    { index: 1, parentIndex: 0, affectRotation: true, ratio: 1 },
+    { index: 3, parentIndex: 2, affectRotation: true, ratio: 1 },
+  ] } } } });
+  const result = bindVmdToRig(sourceVmd("左足", "左ひざ"), mesh);
+  assert.deepEqual(result.vmd.motions.map((motion) => motion.boneName), ["左足", "左ひざ"]);
+});
+
+test("default locomotion prefers walking when a character has both walk and run", () => {
+  const motions = ["祀·跑步.vmd", "祀·走路.vmd"].map((file) => ({ file }));
+  assert.equal(chooseMotionForModel("祀/祀.pmx", motions)?.file, "祀·走路.vmd");
+});
+
 test("root motion keeps vertical bounce and removes horizontal travel", () => {
   const track = new THREE.VectorKeyframeTrack(
     ".bones[Hips].position",
