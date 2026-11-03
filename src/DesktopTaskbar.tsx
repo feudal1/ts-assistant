@@ -263,7 +263,7 @@ function ActivityPopup() {
         </button>
       ))}
       <p className="activity-popup-note">
-        摄像头第一次看到你、第一次没看到你都会自动切到「中」挡；挡内看到你仍会加快、没看到会放慢，不出挡。手动选择会记住，下次自动切换时被「中」挡取代。
+        游戏里按这轮间隔里你有没有说话、闲时按摄像头在不在你来调频；第一次变化（有↔没有）自动切到「中」挡，挡内有则加快、无则放慢，不出挡。手动选择会记住，下次自动切换时被「中」挡取代。
       </p>
     </div>
   );
@@ -308,11 +308,11 @@ type BuddyStatus = {
   busy?: boolean; // 闲时看一眼：从拍照到AI说完这一轮
   patrol_enabled?: boolean; // 游戏里巡视（截屏 + 摄像头拍座位）开着
   idle_enabled?: boolean; // 闲时看一眼（转头摄像头）开着
-  gap_sec?: number; // 统一节奏：当前多少秒主动看一次（挡内看到人 ÷2、没看到 ×2，第一次变化回 20 分钟并自动切「中」挡）
+  gap_sec?: number; // 统一节奏：当前多少秒主动看一次（游戏里按你有没有说话、闲时按摄像头在不在：有则 ÷2、无则 ×2，第一次变化回 20 分钟并自动切「中」挡）
   activity?: "off" | "low" | "medium" | "high"; // 按 gap 分档配色；off = 当前状态不会主动看
-  level?: "high" | "medium" | "low"; // 当前挡位（「活跃度」弹窗高亮用）；摄像头第一次看到/没看到人自动切「中」挡
+  level?: "high" | "medium" | "low"; // 当前挡位（「活跃度」弹窗高亮用）；第一次变化（说话↔没说话/摄像头有↔没有）自动切「中」挡
   next_at?: number | null; // 下次到点 epoch 秒；当前状态不会主动看时 null
-  last_seen?: boolean | null; // 上一轮摄像头看没看到人；null = 还没看过
+  last_seen?: boolean | null; // 上一轮看没看到你（游戏里 = 你有没有说话；闲时 = 摄像头）；null = 还没看过
 };
 
 const IDLE_CAM_POLL_MS = 15000;
@@ -335,8 +335,8 @@ function formatGapLong(sec: number): string {
 /**
  * 时钟左边的 game-buddy 三个徽章，共用一份 15s 轮询的状态（倒计时中间用本机时钟每秒走）：
  * - 「AI陪玩」开/关：关 = AI 不主动说话（游戏里巡视 + 闲时看一眼都停），热键照常
- * - 「活跃度」：当前多少分钟主动看一眼/说一句（游戏里巡视和闲时看一眼共用一条节奏：挡内摄像头看到你 ÷2、
- *   没看到 ×2、第一次变化回 20 分钟、你主动说话也算看到；第一次看到/没看到自动切「中」挡）。
+ * - 「活跃度」：当前多少分钟主动看一眼/说一句（游戏里巡视和闲时看一眼共用一条节奏：游戏里按这轮
+ *   间隔里你有没有说话调频、闲时按摄像头在不在你，有则 ÷2、无则 ×2、第一次变化回 20 分钟并自动切「中」挡）。
  *   点一下弹窗调挡位（high / medium / low = 夹在挡位区间内自适应，持久保存）
  * - 「AI看摄像头」倒计时：下次到点（游戏中 = 截屏 + 摄像头；离线 = 转头摄像头）。点一下立刻看一眼
  */
@@ -398,7 +398,7 @@ function GameBuddyBadges({ now }: { now: number }) {
   const activity = hasGap ? (status.activity ?? "off") : "off";
   const gapLong = hasGap ? formatGapLong(status.gap_sec!) : "? 分钟";
   const seen = status.last_seen === true ? "上一轮看到你了" : status.last_seen === false ? "上一轮没看到你" : "还没看过";
-  const rule = "挡内看到你间隔减半、没看到翻倍、刚变化时回到 20 分钟（你主动说话也算看到）；摄像头第一次看到/没看到你会自动切到「中」挡";
+  const rule = "游戏里按这轮间隔里你有没有说话调频、闲时按摄像头在不在你：有就间隔减半、没有就翻倍，第一次变化回 20 分钟并自动切「中」挡";
   const activityTitle = !status.online
     ? "陪玩字幕 game-buddy 没在跑"
     : !hasGap
