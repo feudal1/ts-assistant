@@ -303,6 +303,7 @@ function formatClock(now: number): { time: string; date: string } {
 type BuddyStatus = {
   ok: boolean;
   online: boolean;
+  wake_source?: string;
   ai_buddy?: boolean; // AI陪玩总开关：false = 不主动说话（游戏里巡视 + 闲时看一眼都停）
   game_online?: boolean;
   busy?: boolean; // 闲时看一眼：从拍照到AI说完这一轮
@@ -338,7 +339,7 @@ function formatGapLong(sec: number): string {
  * - 「活跃度」：当前多少分钟主动看一眼/说一句（游戏里巡视和闲时看一眼共用一条节奏：游戏里按这轮
  *   间隔里你有没有说话调频、闲时按摄像头在不在你，有则 ÷2、无则 ×2、第一次变化回 20 分钟并自动切「中」挡）。
  *   点一下弹窗调挡位（high / medium / low = 夹在挡位区间内自适应，持久保存）
- * - 「AI看摄像头」倒计时：下次到点（游戏中 = 截屏 + 摄像头；离线 = 转头摄像头）。点一下立刻看一眼
+ * - 「AI下次唤醒」倒计时：下次到点（游戏中 = 截屏 + 摄像头；离线 = 转头摄像头）。点一下立刻看摄像头一眼
  */
 function GameBuddyBadges({ now }: { now: number }) {
   const [status, setStatus] = useState<BuddyStatus | null>(null);
@@ -398,7 +399,7 @@ function GameBuddyBadges({ now }: { now: number }) {
   const activity = hasGap ? (status.activity ?? "off") : "off";
   const gapLong = hasGap ? formatGapLong(status.gap_sec!) : "? 分钟";
   const seen = status.last_seen === true ? "上一轮看到你了" : status.last_seen === false ? "上一轮没看到你" : "还没看过";
-  const rule = "游戏里按这轮间隔里你有没有说话调频、闲时按摄像头在不在你：有就间隔减半、没有就翻倍，第一次变化回 20 分钟并自动切「中」挡";
+  const rule = status.wake_source === "fivem" ? "FiveM：下次主动说话时间由AI每次回复自行选择" : "游戏里按这轮间隔里你有没有说话调频、闲时按摄像头在不在你：有就间隔减半、没有就翻倍，第一次变化回 20 分钟并自动切「中」挡";
   const activityTitle = !status.online
     ? "陪玩字幕 game-buddy 没在跑"
     : !hasGap
@@ -418,8 +419,8 @@ function GameBuddyBadges({ now }: { now: number }) {
     title = "AI陪玩已关：不主动说话、不看摄像头（点左边「AI陪玩」开启）";
     mod = "off";
   } else if (status.busy || pending) {
-    text = "看…";
-    title = "AI正在用摄像头看";
+    text = "思考…";
+    title = "AI正在处理本轮唤醒或对话";
     mod = "busy";
   } else if (status.next_at == null) {
     text = "关";
@@ -430,8 +431,8 @@ function GameBuddyBadges({ now }: { now: number }) {
   } else {
     text = formatCountdown(status.next_at * 1000 - now);
     title = status.game_online
-      ? `游戏中：${text} 后截屏 + 看摄像头说一句（每 ${gapLong}，${seen}）。点一下立刻看`
-      : `${text} 后AI用转头摄像头看你在干嘛（每 ${gapLong}，${seen}）。点一下立刻看`;
+      ? `游戏中：${text} 后AI主动说一句（本轮等待 ${gapLong}）。点一下立刻看摄像头`
+      : `${text} 后AI用转头摄像头看你在干嘛（本轮等待 ${gapLong}）。点一下立刻看摄像头`;
   }
   return (
     <>
@@ -442,7 +443,7 @@ function GameBuddyBadges({ now }: { now: number }) {
           !status.online
             ? "陪玩字幕 game-buddy 没在跑"
             : buddyOn
-              ? "AI陪玩开着：游戏里截屏 + 看摄像头陪你聊，离线时闲时看一眼。点一下关掉（热键照常）"
+              ? "AI陪玩开着：游戏里陪你聊，离线时闲时看一眼。点一下关掉（热键照常）"
               : "AI陪玩关着：不主动说话。点一下开启"
         }
         disabled={!status.online || toggling}
@@ -469,7 +470,7 @@ function GameBuddyBadges({ now }: { now: number }) {
         disabled={!status.online || pending}
         onClick={() => void lookNow()}
       >
-        <span className="desktop-taskbar-idlecam-label">AI看摄像头</span>
+        <span className="desktop-taskbar-idlecam-label">AI下次唤醒</span>
         <span className="desktop-taskbar-idlecam-value">{text}</span>
       </button>
     </>
