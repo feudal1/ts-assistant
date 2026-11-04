@@ -44,7 +44,25 @@ function isActivityWindow(): boolean {
 
 function PageMenu() {
   const group = ROOT_NAV_ITEMS.find((item) => item.kind === "group");
-  const sections = group && group.kind === "group" ? group.sections ?? [] : [];
+  const allSections = group && group.kind === "group" ? group.sections ?? [] : [];
+  const [search, setSearch] = useState("");
+  const keyword = search.trim().toLowerCase();
+  // 分节名命中 → 整节保留；否则只留页面名命中的项，空节隐藏
+  const sections = allSections
+    .map((section) =>
+      section.label.toLowerCase().includes(keyword)
+        ? section
+        : {
+            ...section,
+            tabs: section.tabs.filter(
+              (tab) => ROOT_TAB_LABELS[tab].toLowerCase().includes(keyword),
+            ),
+          },
+    )
+    .filter(
+      (section) =>
+        section.label.toLowerCase().includes(keyword) || section.tabs.length > 0,
+    );
   const { bind: bindClickVsDrag } = useClickVsDrag();
 
   const open = (tab: RootTab) => {
@@ -59,7 +77,18 @@ function PageMenu() {
 
   return (
     <div className="desktop-menu">
-      {sections.map((section) => (
+      <input
+        type="search"
+        className="desktop-menu-search"
+        placeholder="搜索页面…"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        autoFocus
+      />
+      {sections.length === 0 ? (
+        <p className="desktop-menu-empty">没有匹配的页面</p>
+      ) : (
+        sections.map((section) => (
         <section key={section.label} className="desktop-menu-section">
           <h2>{section.label}</h2>
           <div className="desktop-menu-items">
@@ -81,7 +110,8 @@ function PageMenu() {
             })}
           </div>
         </section>
-      ))}
+        ))
+      )}
     </div>
   );
 }

@@ -610,6 +610,33 @@ html.desktop-taskbar-root #root {
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
 }
 
+.desktop-menu-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  margin-bottom: 8px;
+  padding: 0 8px;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.desktop-menu-search:focus {
+  border-color: #b4cdff;
+}
+
+.desktop-menu-empty {
+  margin: 8px 4px;
+  font-size: 12px;
+  color: #86909c;
+}
+
 .desktop-menu-section {
   margin-bottom: 10px;
 }

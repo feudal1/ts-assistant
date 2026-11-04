@@ -892,6 +892,26 @@ body {
   border-bottom: 1px solid #e5e6eb;
 }
 
+.root-tab-menu-search {
+  margin: 0 4px 8px;
+  padding: 5px 8px;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.root-tab-menu-search:focus {
+  border-color: #b4cdff;
+}
+
+.root-tab-menu-empty {
+  padding: 8px 4px;
+  font-size: 12px;
+  color: #86909c;
+}
+
 /* 「菜单」大分组：分节 + 双栏展示，避免长列表一直滚 */
 .root-tab-group-menu--sections {
   display: flex;

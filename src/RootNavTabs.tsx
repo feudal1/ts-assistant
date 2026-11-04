@@ -146,6 +146,7 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
   const compact = useCompactNav();
   const chili3dProjectPath = useChili3dProjectPath();
   const [openGroupId, setOpenGroupId] = useState<string | null>(null);
+  const [menuSearch, setMenuSearch] = useState("");
   const [dshBusy, setDshBusy] = useState(false);
   const [dshError, setDshError] = useState("");
   const [dshUrl, setDshUrl] = useState("");
@@ -254,6 +255,7 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
   useEffect(() => {
     if (!openGroupId) {
       setCloseArmed(false);
+      setMenuSearch(""); // 菜单关掉就清搜索，下次打开是全量列表
       return;
     }
     const timer = window.setTimeout(() => setCloseArmed(true), CLOSE_ARM_MS);
@@ -365,12 +367,19 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
               />
             ) : null}
             {(() => {
+              const kw = menuSearch.trim().toLowerCase();
+              const tabHit = (id: RootTab) => ROOT_TAB_LABELS[id].toLowerCase().includes(kw);
               const sections = openGroup.sections?.length
                 ? openGroup.sections
                     .map((sec) => ({
                       label: sec.label,
-                      tabs: visibleSectionTabs(sec.tabs),
-                      links: sec.links ?? [],
+                      // 分节名命中 → 整节保留；否则只留页面名命中的项
+                      tabs: sec.label.toLowerCase().includes(kw)
+                        ? visibleSectionTabs(sec.tabs)
+                        : visibleSectionTabs(sec.tabs).filter(tabHit),
+                      links: (sec.links ?? []).filter((link) =>
+                        link.label.toLowerCase().includes(kw),
+                      ),
                     }))
                     .filter((sec) => sec.tabs.length > 0 || sec.links.length > 0)
                 : null;
@@ -413,7 +422,18 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
                   aria-label={openGroup.label}
                 >
                   {menuTools ? <div className="root-tab-menu-tools">{menuTools}</div> : null}
+                  <input
+                    type="search"
+                    className="root-tab-menu-search"
+                    placeholder="搜索页面…"
+                    value={menuSearch}
+                    onChange={(event) => setMenuSearch(event.target.value)}
+                    autoFocus={!compact}
+                  />
                   {sections ? (
+                    sections.length === 0 ? (
+                      <div className="root-tab-menu-empty">没有匹配的页面</div>
+                    ) : (
                     <div className="root-tab-group-sections">
                       {sections.map((sec) => (
                         <div className="root-tab-group-section" key={sec.label}>
@@ -447,10 +467,19 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
                         </div>
                       ))}
                     </div>
+                    )
                   ) : (
                     <>
                       <div className="root-tab-group-menu-head">{openGroup.label}</div>
-                      {openGroup.tabs.map(renderMenuItem)}
+                      {(openGroup.label.toLowerCase().includes(kw)
+                        ? openGroup.tabs
+                        : openGroup.tabs.filter(tabHit)
+                      ).map(renderMenuItem)}
+                      {kw !== "" &&
+                      !openGroup.label.toLowerCase().includes(kw) &&
+                      openGroup.tabs.filter(tabHit).length === 0 ? (
+                        <div className="root-tab-menu-empty">没有匹配的页面</div>
+                      ) : null}
                     </>
                   )}
                 </div>
