@@ -5595,6 +5595,7 @@ async function completeChatWithAgentTools(initialMessages) {
 /** 无 tools 单次补全 */
 async function completeChatPlain(initialMessages) {
   const { url, apiKey, model } = pickUpstreamChat(initialMessages);
+  const reasoningEffort = chatRequestContext.getStore()?.reasoningEffort;
   const upstream = await fetch(url, {
     method: "POST",
     headers: {
@@ -5605,6 +5606,7 @@ async function completeChatPlain(initialMessages) {
       model,
       messages: initialMessages,
       stream: false,
+      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     }),
   });
 
@@ -8754,11 +8756,16 @@ const server = createServer(async (req, res) => {
     const preferZcode =
       body?.provider === "zcode" ||
       (typeof body?.model === "string" && body.model.trim().toLowerCase().startsWith("glm"));
+    const reasoningEffort =
+      ["none", "minimal", "low", "medium", "high"].includes(body?.reasoning_effort)
+        ? body.reasoning_effort
+        : null;
     await chatRequestContext.run(
       {
         sessionKey,
         sheetMetalPipelineConfirmed: body?.sheetMetalPipelineConfirmed === true,
         preferZcode,
+        reasoningEffort,
       },
       async () => {
     let designNotesPrefix = "";
