@@ -6,8 +6,9 @@
 # Task action:
 #   powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File start-on-boot.ps1
 # Twin of start-on-boot.bat (manual runs, shows progress). Starts
-# API(8787)+Vite(5173) in a hidden console, opens the browser once port 5173
-# answers. If already running, still opens the browser. Then pulls up
+# API(8787)+Vite(5173) in a hidden console and just waits for port 5173 to
+# answer — no browser is opened; the page is shown by TaskbarHost instead
+# (2026-11-04: dropped the Start-Process on http://localhost:5173). Then pulls up
 # TaskbarHost (../taskbar-host, restored 2026-11-02 so the bar can show the
 # AI-camera countdown). game-buddy and its gsv-lite dependency have their own
 # optional logon task in the game-buddy repository.
@@ -51,8 +52,7 @@ function Start-SideServices {
 "triggered at " + $now | Out-File -FilePath $status -Append -Encoding utf8
 
 if (Test-Port 5173) {
-  "already running at " + $now + ", browser opened" | Out-File -FilePath $status -Append -Encoding utf8
-  Start-Process 'http://localhost:5173'
+  "already running at " + $now | Out-File -FilePath $status -Append -Encoding utf8
   Start-SideServices
   exit 0
 }
@@ -67,8 +67,7 @@ for ($i = 0; $i -lt 360; $i++) {
   if (Test-Port 5173) { $ready = $true; break }
 }
 if ($ready) {
-  ("ready after " + ($i * 0.5) + "s at " + (Get-Date -Format 'HH:mm:ss') + ", browser opened") | Out-File -FilePath $status -Append -Encoding utf8
-  Start-Process 'http://localhost:5173'
+  ("ready after " + ($i * 0.5) + "s at " + (Get-Date -Format 'HH:mm:ss')) | Out-File -FilePath $status -Append -Encoding utf8
 } else {
   "TIMEOUT after 180s, npm output in boot-log.txt" | Out-File -FilePath $status -Append -Encoding utf8
 }
