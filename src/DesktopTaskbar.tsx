@@ -399,7 +399,7 @@ function GameBuddyBadges({ now }: { now: number }) {
   const activity = hasGap ? (status.activity ?? "off") : "off";
   const gapLong = hasGap ? formatGapLong(status.gap_sec!) : "? 分钟";
   const seen = status.last_seen === true ? "上一轮看到你了" : status.last_seen === false ? "上一轮没看到你" : "还没看过";
-  const rule = status.wake_source === "fivem" ? "FiveM：下次主动说话时间由AI每次回复自行选择" : "游戏里按这轮间隔里你有没有说话调频、闲时按摄像头在不在你：有就间隔减半、没有就翻倍，第一次变化回 20 分钟并自动切「中」挡";
+  const rule = (status.wake_source === "fivem" || status.wake_source === "gta5-story") ? "游戏同伴：下次主动说话时间由AI每次回复自行选择" : "游戏里按这轮间隔里你有没有说话调频、闲时按摄像头在不在你：有就间隔减半、没有就翻倍，第一次变化回 20 分钟并自动切「中」挡";
   const activityTitle = !status.online
     ? "陪玩字幕 game-buddy 没在跑"
     : !hasGap
