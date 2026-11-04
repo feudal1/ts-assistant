@@ -115,10 +115,10 @@ html.desktop-taskbar-root #root {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex: 0 1 128px;
-  max-width: 128px;
-  min-width: 56px;
-  height: 24px;
+  flex: 0 1 96px;
+  max-width: 96px;
+  min-width: 48px;
+  height: 28px;
   padding: 0 6px;
   border: 0;
   border-radius: 6px;
