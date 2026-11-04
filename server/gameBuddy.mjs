@@ -9,6 +9,9 @@
 //   POST /api/game-buddy/activity  → body {level} → 8796 {"cmd":"activity","level":...}，活跃度挡位
 //                                     （high/medium/low = 把节奏夹进挡位区间；摄像头第一次看到/没看到人
 //                                      时 game-buddy 自动切到中挡，2026-11-03 全距 auto 挡已移除）
+//   GET  /api/game-buddy/chat-history → 透传 game-buddy 8797 /api/chat-history?source=&limit=
+//                                      （对话正本 chat_history.jsonl；GTA陪玩页带 source=gta5-story 只看
+//                                       GTA 线，2026-11-04 前的旧行没标 source，过滤后不出现）
 // 正本在 game-buddy/app/main.py（_idle_cam_status / _push_server）；这里只做转发，不存状态。
 import net from "node:net";
 
@@ -51,6 +54,28 @@ async function fetchIdleCamStatus() {
   }
 }
 
+async function fetchChatHistory(params) {
+  const qs = new URLSearchParams();
+  if (params.get("source")) qs.set("source", params.get("source"));
+  if (params.get("limit")) qs.set("limit", params.get("limit"));
+  const query = qs.toString();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3000);
+  try {
+    const r = await fetch(
+      `http://127.0.0.1:${GB_PAGE_PORT}/api/chat-history${query ? `?${query}` : ""}`,
+      { signal: ctrl.signal },
+    );
+    if (!r.ok) return { ok: true, online: false, entries: [], message: `game-buddy HTTP ${r.status}` };
+    const entries = await r.json();
+    return { ok: true, online: true, entries: Array.isArray(entries) ? entries : [] };
+  } catch (error) {
+    return { ok: true, online: false, entries: [], message: error instanceof Error ? error.message : String(error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** 往 8796 发一条命令；game-buddy 读到对端关闭才解析，所以 end() 而不是 write()。 */
 function pushGameBuddyCommand(payload) {
   return new Promise((resolve, reject) => {
@@ -76,6 +101,10 @@ export async function handleGameBuddy(req, res) {
   const url = new URL(req.url || "/", "http://127.0.0.1");
   if (url.pathname === "/api/game-buddy/idle-cam" && req.method === "GET") {
     sendJson(res, 200, await fetchIdleCamStatus());
+    return true;
+  }
+  if (url.pathname === "/api/game-buddy/chat-history" && req.method === "GET") {
+    sendJson(res, 200, await fetchChatHistory(url.searchParams));
     return true;
   }
   if (url.pathname === "/api/game-buddy/idle-look" && req.method === "POST") {

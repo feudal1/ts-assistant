@@ -57,6 +57,7 @@ const SimpleRobotPage = lazy(() => import("./SimpleRobotPage"));
 const RadarTeachPage = lazy(() => import("./RadarTeachPage"));
 const EndfieldPage = lazy(() => import("./EndfieldPage"));
 const SkyrimAiPage = lazy(() => import("./SkyrimAiPage"));
+const GtaBuddyPage = lazy(() => import("./GtaBuddyPage"));
 const AssemblyBomPage = lazy(() => import("./AssemblyBomPage"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const ModelSettingsPage = lazy(() => import("./ModelSettingsPage"));
@@ -519,6 +520,8 @@ export default function App() {
       <EndfieldPage />
     ) : tab === "skyrimAi" ? (
       <SkyrimAiPage />
+    ) : tab === "gtaBuddy" ? (
+      <GtaBuddyPage />
     ) : tab === "assemblyBom" ? (
       <AssemblyBomPage />
     ) : tab === "partDrawing" ? (

@@ -278,6 +278,15 @@ export function getGameBuddyActivityApiUrl(): string {
   return `${getChatProxyOrigin()}/api/game-buddy/activity`;
 }
 
+/** GTA陪玩页：对话正本（chat-proxy 透传 game-buddy 8797 /api/chat-history，可按 source 过滤） */
+export function getGameBuddyChatHistoryApiUrl(params?: { source?: string; limit?: number }): string {
+  const qs = new URLSearchParams();
+  if (params?.source) qs.set("source", params.source);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const q = qs.toString();
+  return `${getChatProxyOrigin()}/api/game-buddy/chat-history${q ? `?${q}` : ""}`;
+}
+
 export function getBomTunnelStatusApiUrl(): string {
   return `${getChatProxyOrigin()}/api/bom-tunnel-status`;
 }
