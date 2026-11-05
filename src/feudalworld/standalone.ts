@@ -34,7 +34,7 @@ function startGame() {
   scene.add(player.root);
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 2300);
   const keys = new Set<string>();
-  const orbit = { yaw: -0.5, pitch: 0.58, distance: 73, dragging: false, x: 0, y: 0 };
+  const orbit = { yaw: -0.5, pitch: 0.58, distance: 22, dragging: false, x: 0, y: 0 };
   let progress = 0;
   let elapsed = 0;
   let lastSave = 0;
@@ -87,7 +87,7 @@ function startGame() {
   prompt.addEventListener("click", interact);
   ui("#respawn").addEventListener("click", () => {
     player.root.position.set(VILLAGE_SPAWN.x, 0, VILLAGE_SPAWN.z);
-    orbit.yaw = -0.5; orbit.pitch = 0.58; orbit.distance = 73; keys.clear(); saveState();
+    orbit.yaw = -0.5; orbit.pitch = 0.58; orbit.distance = 22; keys.clear(); saveState();
   });
   ui("#fullscreen").addEventListener("click", () => {
     const request = document.fullscreenElement ? document.exitFullscreen() : host.requestFullscreen();
@@ -117,7 +117,7 @@ function startGame() {
   canvas.addEventListener("pointerup", () => { orbit.dragging = false; });
   canvas.addEventListener("pointercancel", () => { orbit.dragging = false; });
   canvas.addEventListener("wheel", (event) => {
-    event.preventDefault(); orbit.distance = THREE.MathUtils.clamp(orbit.distance + event.deltaY * 0.08, 28, 145);
+    event.preventDefault(); orbit.distance = THREE.MathUtils.clamp(orbit.distance + event.deltaY * 0.025, 8, 44);
   }, { passive: false });
   hud.querySelectorAll<HTMLButtonElement>("[data-key]").forEach((button) => {
     button.addEventListener("pointerdown", (event) => { event.preventDefault(); keys.add(button.dataset.key!); button.setPointerCapture(event.pointerId); });

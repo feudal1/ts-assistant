@@ -22,7 +22,7 @@ test("the actual village has an open inn doorway, solid walls, and a traversable
   const wall = moveInWorld(-16 * S, 11 * S, 0, -5 * S, 0.28 * S, village.collision);
   assert.ok(wall.z > 8 * S);
   const bridge = moveInWorld(22 * S, 0, 11 * S, 0, 0.28 * S, village.collision);
-  assert.equal(bridge.x, 33 * S);
+  assert.ok(Math.abs(bridge.x - 33 * S) < 1e-6);
   const water = moveInWorld(22 * S, 12 * S, 11 * S, 0, 0.28 * S, village.collision);
   assert.ok(water.x < 24 * S);
   let meshCount = 0;
@@ -35,19 +35,19 @@ test("terraces are reached by stairs while retaining walls stop movement", () =>
   const walk = (x: number, z: number, dx: number, dz: number) => moveInWorld(x * S, z * S, dx * S, dz * S, 0.28 * S, collision);
   assert.equal(groundHeight(0, 27 * S, collision), 0);
   const west = walk(-15, -9, -8, 0);
-  assert.equal(west.x, -23 * S);
+  assert.ok(Math.abs(west.x + 23 * S) < 1e-6);
   assert.equal(groundHeight(west.x, west.z, collision), 1.6 * S);
   const middle = walk(-29, -7, 0, -5);
-  assert.equal(middle.z, -12 * S);
+  assert.ok(Math.abs(middle.z - -12 * S) < 1e-6);
   assert.equal(groundHeight(middle.x, middle.z, collision), 3.2 * S);
   const top = walk(-32, -11, 0, -7);
-  assert.equal(top.z, -18 * S);
+  assert.ok(Math.abs(top.z + 18 * S) < 1e-6);
   assert.equal(groundHeight(top.x, top.z, collision), 4.8 * S);
   assert.ok(walk(-19, -18, -5, 0).x > -21 * S);
   const north = walk(11, -19, 0, -12);
-  assert.equal(north.z, -31 * S);
+  assert.ok(Math.abs(north.z + 31 * S) < 1e-6);
   assert.equal(groundHeight(north.x, north.z, collision), 1.6 * S);
-  assert.equal(walk(11, -31, 0, 12).z, -19 * S);
+  assert.ok(Math.abs(walk(11, -31, 0, 12).z + 19 * S) < 1e-6);
 });
 
 test("all four valley sides have connected switchback stairs and four elevations", () => {

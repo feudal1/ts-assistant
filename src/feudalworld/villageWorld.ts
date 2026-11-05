@@ -4,7 +4,7 @@ import { groundHeight, type WorldCollider, type WorldCollision } from "./worldPh
 import { NPC_ROSTER } from "./npcRoster";
 
 export const VILLAGE_SCENE = "河湾小镇（轻量）";
-export const WORLD_SCALE = 10.5;
+export const WORLD_SCALE = 3.15;
 export const VILLAGE_SPAWN = { x: 0, z: 27 * WORLD_SCALE };
 export const VILLAGE_LANDMARKS = [
   { id: "notice", name: "镇口告示牌", x: 4, z: 22, text: "欢迎来到河湾。沿石板路向前，去喷泉广场看看。" },
@@ -35,7 +35,7 @@ export function createVillageWorld(): VillageWorld {
   const laneSegments: { x: number; z: number; nx: number; nz: number; width: number }[] = [];
   const stairPlots: { x: number; z: number; width: number; depth: number }[] = [];
   const surfaces: NonNullable<WorldCollision["surfaces"]> = [];
-  const collision: WorldCollision = { colliders, surfaces, bounds: {
+  const collision: WorldCollision = { colliders, surfaces, scale: WORLD_SCALE, bounds: {
     minX: -78 * WORLD_SCALE, maxX: 60 * WORLD_SCALE, minZ: -60 * WORLD_SCALE, maxZ: 60 * WORLD_SCALE,
   } };
   const material = (color: string) => {
