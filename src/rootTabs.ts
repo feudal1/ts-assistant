@@ -462,11 +462,64 @@ export function rootTabOrbChar(tab: RootTab): string {
 
 export function parseRootTabFromUrl(): RootTab | null {
   try {
+    // 路径式地址优先（如 /kaoyan-math），识别不到再兼容旧的 ?initialTab= 查询参数
+    const fromPath = rootTabFromPath(window.location.pathname);
+    if (fromPath) return fromPath;
     const raw = new URLSearchParams(window.location.search).get("initialTab");
     if (!raw || !isRootTab(raw)) {
       return null;
     }
     return raw;
+  } catch {
+    return null;
+  }
+}
+
+/** 页签 id → kebab-case 路径段：kaoyanMath → kaoyan-math */
+function rootTabKebab(id: RootTab): string {
+  return id.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+}
+
+/**
+ * 路径与 Vite 代理/独立入口冲突时的例外：
+ * - hinaStory：/hina-story 已被代理给日奈剧情工坊应用（vite.config.ts proxy）
+ * - /assembly-bom、/part-drawing-dimensions 与独立入口同路径，main.tsx 里独立页优先，视为同一地址
+ */
+const ROOT_TAB_PATH_OVERRIDES: Partial<Record<RootTab, string>> = {
+  hinaStory: "/hina-story-tab",
+};
+
+/** 每个页签的独立入口路径（每个页面一个地址），如 /kaoyan-math */
+export const ROOT_TAB_PATHS: Readonly<Record<RootTab, string>> = Object.fromEntries(
+  ROOT_TAB_IDS.map((id) => [id, ROOT_TAB_PATH_OVERRIDES[id] ?? `/${rootTabKebab(id)}`]),
+) as Readonly<Record<RootTab, string>>;
+
+const ROOT_TAB_BY_PATH: ReadonlyMap<string, RootTab> = new Map(
+  ROOT_TAB_IDS.map((id) => [ROOT_TAB_PATHS[id].slice(1).toLowerCase(), id]),
+);
+if (ROOT_TAB_BY_PATH.size !== ROOT_TAB_IDS.length) {
+  console.warn("[rootTabs] 页面路径存在重名，页签路径反查会漏页");
+}
+
+/** 页签的独立入口路径，如 /kaoyan-math */
+export function rootTabPath(tab: RootTab): string {
+  return ROOT_TAB_PATHS[tab];
+}
+
+/** 页签的完整入口地址（浏览器 http(s) 源下拼接） */
+export function rootTabAddressUrl(tab: RootTab, origin?: string): string {
+  const base = (
+    origin ?? (typeof window !== "undefined" ? window.location.origin : "")
+  ).replace(/\/+$/, "");
+  return `${base}${ROOT_TAB_PATHS[tab]}`;
+}
+
+/** 路径反查页签：只匹配单段路径（含结尾斜杠），多段子路径/未知路径返回 null */
+export function rootTabFromPath(pathname: string): RootTab | null {
+  try {
+    const seg = pathname.replace(/\/+$/, "").slice(1).toLowerCase();
+    if (!seg || seg.includes("/")) return null;
+    return ROOT_TAB_BY_PATH.get(seg) ?? null;
   } catch {
     return null;
   }

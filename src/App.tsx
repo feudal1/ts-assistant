@@ -74,6 +74,7 @@ import {
   DEFAULT_ROOT_TAB,
   isRootTab,
   parseRootTabFromUrl,
+  rootTabFromPath,
   readOpenTabsStorage,
   ROOT_TAB_LABELS,
   ROOT_TAB_SELECT_EVENT,
@@ -115,6 +116,16 @@ function readAutoReviewFlag(): boolean {
 
 export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
+  // 路径直进的地址（如 /kaoyan-math）：记录入口页签，切到别的页时地址回落到根路径
+  const [entryPathTab] = useState<RootTab | null>(() => {
+    try {
+      return window.location.protocol.startsWith("http")
+        ? rootTabFromPath(window.location.pathname)
+        : null;
+    } catch {
+      return null;
+    }
+  });
   // URL 的 initialTab 优先于 localStorage；识别不到时才走默认/已存页签。
   const urlTab = parseRootTabFromUrl();
   const initialTab = urlTab ?? DEFAULT_ROOT_TAB;
@@ -320,11 +331,23 @@ export default function App() {
   }, [detachedLayout, codeVersionShort, tab]);
 
   /** 打开/切换页面：在当前窗口内切换 */
-  const selectTab = useCallback((next: RootTab) => {
-    setTab(next);
-    if (next === DEFAULT_ROOT_TAB) return;
-    setOpenTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
-  }, []);
+  const selectTab = useCallback(
+    (next: RootTab) => {
+      setTab(next);
+      // 路径直进（/kaoyan-math 等）后切别的页：地址回落到根，刷新不再钉回直进页
+      // （要放在主页提前 return 之前，否则切回主页时地址不回落）
+      if (entryPathTab && entryPathTab !== next) {
+        try {
+          window.history.replaceState(null, "", "/");
+        } catch {
+          /* ignore */
+        }
+      }
+      if (next === DEFAULT_ROOT_TAB) return;
+      setOpenTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
+    },
+    [entryPathTab],
+  );
 
   // 当前页落盘：刷新后回到上次页面（带 initialTab / detached 的外壳以地址为准，不写回）
   useEffect(() => {

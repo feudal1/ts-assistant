@@ -12,6 +12,39 @@ import DetachedWindowToggle from "./DetachedWindowToggle";
 import GitBehindBadge, { GIT_BEHIND_CHANGED_EVENT } from "./GitBehindBadge";
 import GitPullHeaderButton from "./GitPullHeaderButton";
 import type { RootTab } from "./rootTabs";
+import { rootTabAddressUrl } from "./rootTabs";
+
+/** Electron 的 file:// 下 navigator.clipboard 可能不可用，回退 execCommand */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // 回退
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** 页面独立地址只在浏览器 http(s) 源下有意义（Electron 打包版走 file:// 没有地址） */
+function isHttpOrigin(): boolean {
+  try {
+    return window.location.protocol === "http:" || window.location.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 type Props = {
   tab: RootTab;
@@ -30,6 +63,7 @@ export default function HeaderMoreMenu({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [behindCount, setBehindCount] = useState(0);
+  const [addressCopied, setAddressCopied] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const closeArmedRef = useRef(false);
 
@@ -147,6 +181,31 @@ export default function HeaderMoreMenu({
         <div className="nav-more-row">
           <DetachedWindowToggle tab={tab} />
         </div>
+
+        {isHttpOrigin() ? (
+          <>
+            <div className="nav-more-section">地址</div>
+            <div className="nav-more-row">
+              <button
+                type="button"
+                className="nav-more-item"
+                title={`复制当前页面的独立入口地址：${rootTabAddressUrl(tab)}`}
+                onClick={() => {
+                  void copyText(rootTabAddressUrl(tab)).then((ok) => {
+                    if (!ok) return;
+                    setAddressCopied(true);
+                    window.setTimeout(() => setAddressCopied(false), 1500);
+                  });
+                }}
+              >
+                <span className={"nav-more-check" + (addressCopied ? " nav-more-check--on" : "")} aria-hidden>
+                  ✓
+                </span>
+                {addressCopied ? "已复制页面地址" : "复制本页地址"}
+              </button>
+            </div>
+          </>
+        ) : null}
       </div>
     </div>
   );
