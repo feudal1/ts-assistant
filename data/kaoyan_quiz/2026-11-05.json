@@ -218,6 +218,42 @@
         "similarity": 0.34285714285714286,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw3dwheq_gt0w",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:09:53.954Z",
+      "seq": 7,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "计算定积分 \\(\\displaystyle\\int_{0}^{\\pi}\\sin x\\,\\mathrm{d}x=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(0\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(2\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\pi\\)"
+        }
+      ],
+      "answer": "C",
+      "analysis": "由牛顿—莱布尼茨公式，\\(\\int_{0}^{\\pi}\\sin x\\,\\mathrm{d}x=[-\\cos x]_{0}^{\\pi}=-\\cos\\pi+\\cos 0=1+1=2\\)，故选 C。",
+      "copyText": "计算定积分 \\(\\displaystyle\\int_{0}^{\\pi}\\sin x\\,\\mathrm{d}x=\\)（　）\nA. \\(0\\)\nB. \\(1\\)\nC. \\(2\\)\nD. \\(\\pi\\)",
+      "dup": {
+        "attempts": 2,
+        "similarity": 0.47619047619047616,
+        "deduped": true
+      }
     }
   ]
 }
