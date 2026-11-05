@@ -10155,3 +10155,97 @@ html {
 .root-tab-graph .design-notes-shell {
   height: 100%;
 }
+
+/* ===== 菜单主页（根路径 / 的整页菜单，替代原「菜单」下拉） ===== */
+.menu-home {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 20px 24px 110px; /* 底部留出悬浮停靠条 */
+}
+.menu-home-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 15px;
+  background: #fff;
+  color: #1d2129;
+}
+.menu-home-search:focus {
+  outline: none;
+  border-color: #4080ff;
+}
+.menu-home-hint {
+  margin: 8px 2px 0;
+  color: #86909c;
+  font-size: 12px;
+}
+.menu-home-sections {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.menu-home-section {
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 10px;
+  padding: 14px 16px 16px;
+}
+.menu-home-head {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #4e5969;
+}
+.menu-home-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.menu-home-item {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid #e5e6eb;
+  background: #f7f8fa;
+  cursor: pointer;
+  font: inherit;
+  color: #1d2129;
+  text-decoration: none;
+  display: inline-block;
+  white-space: nowrap;
+}
+.menu-home-item:hover {
+  background: #e8f3ff;
+  border-color: #94bfff;
+}
+.menu-home-item--active {
+  background: #e8f3ff;
+  border-color: #4080ff;
+  color: #165dff;
+  font-weight: 600;
+}
+.menu-home-empty {
+  margin-top: 24px;
+  text-align: center;
+  color: #86909c;
+}
+.menu-home-link-error {
+  margin-top: 8px;
+  color: #f53f3f;
+  font-size: 12px;
+}
+.menu-home-link-error a {
+  margin-left: 8px;
+}
+
+/* 停靠条常驻工具（接口 / git push / 更多），随「菜单」按钮同一白色胶囊 */
+.root-nav-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  padding-right: 4px;
+}

@@ -21,12 +21,21 @@ test("考研数学等页面的 kebab 路径映射", () => {
   assert.equal(rootTabPath("aiMonitor"), "/ai-monitor");
 });
 
+test("菜单主页：默认页签是 home，地址就是根路径 /，/home 也不映射", () => {
+  assert.equal(rootTabPath("home"), "/");
+  assert.equal(rootTabFromPath("/"), null); // 根路径走正常主壳的默认主页，不按页签直进解析
+  assert.equal(rootTabFromPath("/home"), null);
+  assert.equal(rootTabFromPath("/no-such-page"), null);
+});
+
 test("全部页签路径唯一且可反查", () => {
   const paths = ROOT_TAB_IDS.map((id) => rootTabPath(id));
   assert.equal(new Set(paths).size, ROOT_TAB_IDS.length);
   for (const id of ROOT_TAB_IDS) {
     assert.ok(isRootTab(id));
     assert.equal(ROOT_TAB_PATHS[id], rootTabPath(id));
+    // home 的地址就是根路径 /，根路径由正常主壳兜底，不走路径反查
+    if (id === "home") continue;
     assert.equal(rootTabFromPath(rootTabPath(id)), id);
   }
 });

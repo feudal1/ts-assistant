@@ -1,0 +1,186 @@
+/**
+ * 菜单主页（根路径 localhost:5173/）：整页列出全部页面，替代原顶栏「菜单」下拉。
+ * 搜索 + 分组展示页面与外链；点页面在当前窗口切换（弹窗页除外），外链新开浏览器标签。
+ */
+import { useCallback, useState } from "react";
+import { useChili3dProjectPath } from "./chili3dSettings";
+import RootTabLabel from "./RootTabLabel";
+import {
+  ROOT_NAV_ITEMS,
+  ROOT_TAB_LABELS,
+  isRootTabOpenAsPopup,
+  type RootNavLink,
+  type RootNavSection,
+  type RootTab,
+} from "./rootTabs";
+import { openRootTabAsPopup } from "./openRootTabAsPopup";
+import { openDshWeb } from "./dshWeb";
+
+type MenuHomePageProps = {
+  /** 当前激活页签：菜单页里高亮已打开的当前页 */
+  tab: RootTab;
+  selectTab: (id: RootTab) => void;
+};
+
+export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
+  const [search, setSearch] = useState("");
+  // 窄屏/触摸设备不自动聚焦搜索框，避免一进主页就弹键盘
+  const [autoFocusSearch] = useState(() => {
+    try {
+      return !window.matchMedia("(max-width: 767px), ((pointer: coarse) and (hover: none))").matches;
+    } catch {
+      return false;
+    }
+  });
+  const [dshBusy, setDshBusy] = useState(false);
+  const [dshError, setDshError] = useState("");
+  const [dshUrl, setDshUrl] = useState("");
+  const chili3dProjectPath = useChili3dProjectPath();
+
+  // 未配置 Chili3D 本地项目地址时不显示对应页（配置入口在通用设置）
+  const isTabVisible = useCallback(
+    (id: RootTab) => chili3dProjectPath !== "" || id !== "chili3d",
+    [chili3dProjectPath],
+  );
+
+  const openTab = useCallback(
+    (id: RootTab) => {
+      // 少数页（如神楽大戦）以独立弹窗打开，不切换主窗口页签
+      if (isRootTabOpenAsPopup(id)) {
+        openRootTabAsPopup(id);
+        return;
+      }
+      selectTab(id);
+    },
+    [selectTab],
+  );
+
+  const openDsh = useCallback(async () => {
+    if (dshBusy) return;
+    setDshBusy(true);
+    setDshError("");
+    setDshUrl("");
+    try {
+      const result = await openDshWeb();
+      if (!result.ok) {
+        setDshError(result.message);
+        return;
+      }
+      if (result.opened === false) {
+        setDshError(result.message || "浏览器拦截了自动打开，请点下面的链接：");
+        setDshUrl(result.url || "");
+      }
+    } finally {
+      setDshBusy(false);
+    }
+  }, [dshBusy]);
+
+  const kw = search.trim().toLowerCase();
+  const tabHit = (id: RootTab) => ROOT_TAB_LABELS[id].toLowerCase().includes(kw);
+
+  const renderLink = (link: RootNavLink) => {
+    if (link.url) {
+      return (
+        <a
+          key={link.id}
+          className="menu-home-item"
+          title={link.title}
+          href={link.url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {link.label}
+        </a>
+      );
+    }
+    if (link.id === "dsh-web") {
+      return (
+        <button
+          key={link.id}
+          type="button"
+          className="menu-home-item"
+          title={dshError || link.title}
+          disabled={dshBusy}
+          onClick={() => void openDsh()}
+        >
+          {dshBusy ? "正在启动…" : link.label}
+        </button>
+      );
+    }
+    return null;
+  };
+
+  const rawSections: readonly RootNavSection[] = ROOT_NAV_ITEMS.flatMap((group) =>
+    group.kind === "group" ? (group.sections ?? [{ label: group.label, tabs: group.tabs }]) : [],
+  );
+  const sections = rawSections
+    .map((sec) => ({
+      label: sec.label,
+      // 分节名命中 → 整节保留；否则只留页面名命中的项
+      tabs: sec.label.toLowerCase().includes(kw)
+        ? sec.tabs.filter(isTabVisible)
+        : sec.tabs.filter((id) => isTabVisible(id) && tabHit(id)),
+      links: (sec.links ?? []).filter((link) => link.label.toLowerCase().includes(kw)),
+    }))
+    .filter((sec) => sec.tabs.length > 0 || sec.links.length > 0);
+
+  const pageUrlHint =
+    typeof window !== "undefined" && window.location.protocol.startsWith("http")
+      ? `${window.location.origin}/kaoyan-math`
+      : "";
+
+  return (
+    <div className="menu-home">
+      <input
+        type="search"
+        className="menu-home-search"
+        placeholder="搜索页面…"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        autoFocus={autoFocusSearch}
+      />
+      {pageUrlHint ? (
+        <p className="menu-home-hint">
+          每个页面都有独立地址，浏览器直接输入即可打开，如 {pageUrlHint}
+        </p>
+      ) : null}
+      {sections.length === 0 ? (
+        <div className="menu-home-empty">没有匹配的页面</div>
+      ) : (
+        <div className="menu-home-sections">
+          {sections.map((sec) => (
+            <section className="menu-home-section" key={sec.label}>
+              <h2 className="menu-home-head">{sec.label}</h2>
+              <div className="menu-home-items">
+                {sec.tabs.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={
+                      tab === id ? "menu-home-item menu-home-item--active" : "menu-home-item"
+                    }
+                    title={ROOT_TAB_LABELS[id]}
+                    onClick={() => openTab(id)}
+                  >
+                    <RootTabLabel tab={id} />
+                  </button>
+                ))}
+                {sec.links.map(renderLink)}
+              </div>
+              {sec.links.some((link) => link.id === "dsh-web") && dshError ? (
+                <div className="menu-home-link-error">
+                  {dshError}
+                  {dshUrl ? (
+                    <a href={dshUrl} target="dsh_web" rel="noreferrer">
+                      打开 DeepSeek Harness
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

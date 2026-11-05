@@ -1,6 +1,7 @@
 import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 
 export type RootTab =
+  | "home"
   | "chatLite"
   | "workflowHall"
   | "aiWorkflow"
@@ -71,6 +72,7 @@ export type RootTab =
   | "aiMonitor";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
+  "home",
   "chatLite",
   "workflowHall",
   "aiWorkflow",
@@ -142,6 +144,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
+  home: "菜单",
   chatLite: "AI 聊天",
   workflowHall: "流程大厅",
   aiWorkflow: "AI 工作流程",
@@ -395,6 +398,8 @@ function collectNavTabIds(): Set<RootTab> {
 
 const NAV_TAB_IDS = collectNavTabIds();
 for (const id of ROOT_TAB_IDS) {
+  // home 是根路径的菜单主页，不进导航分组列表
+  if (id === "home") continue;
   if (!NAV_TAB_IDS.has(id)) {
     console.warn(`[rootTabs] 页面「${id}」未放入 ROOT_NAV_ITEMS，顶部导航会找不到它`);
   }
@@ -404,8 +409,8 @@ export function isRootTabPinned(tab: RootTab): boolean {
   return (ROOT_TAB_PINNED as readonly string[]).includes(tab);
 }
 
-/** 无 initialTab 时的默认页（也是页签全关后的兜底页） */
-export const DEFAULT_ROOT_TAB: RootTab = "todoTask";
+/** 无 initialTab 时的默认页（也是页签全关后的兜底页）：根路径的菜单主页 */
+export const DEFAULT_ROOT_TAB: RootTab = "home";
 
 /** 已打开页签（类浏览器）的 localStorage 键：用户不关就一直留着，重启后恢复 */
 const OPEN_TABS_STORAGE_KEY = "root-open-tabs-v1";
@@ -482,10 +487,12 @@ function rootTabKebab(id: RootTab): string {
 
 /**
  * 路径与 Vite 代理/独立入口冲突时的例外：
+ * - home：菜单主页的地址就是根路径 /
  * - hinaStory：/hina-story 已被代理给日奈剧情工坊应用（vite.config.ts proxy）
  * - /assembly-bom、/part-drawing-dimensions 与独立入口同路径，main.tsx 里独立页优先，视为同一地址
  */
 const ROOT_TAB_PATH_OVERRIDES: Partial<Record<RootTab, string>> = {
+  home: "/",
   hinaStory: "/hina-story-tab",
 };
 

@@ -74,10 +74,10 @@ import {
   DEFAULT_ROOT_TAB,
   isRootTab,
   parseRootTabFromUrl,
-  rootTabFromPath,
   readOpenTabsStorage,
   ROOT_TAB_LABELS,
   ROOT_TAB_SELECT_EVENT,
+  rootTabPath,
   writeOpenTabsStorage,
   type RootTab,
 } from "./rootTabs";
@@ -90,6 +90,7 @@ import {
 } from "./aboutAccessInfo";
 import RootTabLabel from "./RootTabLabel";
 import RootNavTabs from "./RootNavTabs";
+import MenuHomePage from "./MenuHomePage";
 import TargetMachineSwitcher from "./TargetMachineSwitcher";
 import { useRootTabDragPopout } from "./useRootTabDragPopout";
 import SwBridgeToast from "./SwBridgeToast";
@@ -116,26 +117,15 @@ function readAutoReviewFlag(): boolean {
 
 export default function App() {
   const [detachedLayout] = useState(() => readDetachedWindowFlag());
-  // 路径直进的地址（如 /kaoyan-math）：记录入口页签，切到别的页时地址回落到根路径
-  const [entryPathTab] = useState<RootTab | null>(() => {
-    try {
-      return window.location.protocol.startsWith("http")
-        ? rootTabFromPath(window.location.pathname)
-        : null;
-    } catch {
-      return null;
-    }
-  });
-  // URL 的 initialTab 优先于 localStorage；识别不到时才走默认/已存页签。
+  // URL 的 initialTab 优先于 localStorage；识别不到时走根路径的菜单主页。
   const urlTab = parseRootTabFromUrl();
   const initialTab = urlTab ?? DEFAULT_ROOT_TAB;
-  // 类浏览器的已打开页签：打开过的页面保留在菜单栏，直到用户手动关闭；
-  // 「待办任务」是主页（不进页签栏），页签可以全部关空停在主页。
+  // 「菜单」是主页（根路径 /，整页菜单，不进页签栏），页签可以全部关空停在主页。
   // 桌面独立小窗（detached）或带 initialTab 的外壳只显示单页，不参与页签栏与持久化。
+  // 根路径固定进菜单主页：刷新/收藏 localhost:5173/ 永远是菜单页。
   const [tab, setTab] = useState<RootTab>(() => {
     if (detachedLayout || urlTab) return initialTab;
-    const stored = readOpenTabsStorage();
-    return stored.active ?? initialTab;
+    return DEFAULT_ROOT_TAB;
   });
   const [openTabs, setOpenTabs] = useState<RootTab[]>(() => {
     // detached / PWA 外壳：只挂当前 URL 指定页，避免恢复出 ehentai 等其它页签
@@ -143,10 +133,7 @@ export default function App() {
       return initialTab === DEFAULT_ROOT_TAB ? [] : [initialTab];
     }
     const stored = readOpenTabsStorage();
-    const list = stored.tabs.filter((id) => id !== DEFAULT_ROOT_TAB);
-    return initialTab === DEFAULT_ROOT_TAB || list.includes(initialTab)
-      ? list
-      : [...list, initialTab];
+    return stored.tabs.filter((id) => id !== DEFAULT_ROOT_TAB);
   });
   const [yesterdayAutoReview] = useState(() => readAutoReviewFlag());
   // 听歌页一旦打开就常驻（隐藏不卸载）：切到别的页面音乐照常播、听完自动连播不断
@@ -330,23 +317,32 @@ export default function App() {
     );
   }, [detachedLayout, codeVersionShort, tab]);
 
-  /** 打开/切换页面：在当前窗口内切换 */
+  /** 浏览器 http(s) 顶层窗口才同步地址栏；Electron file://、iframe 内嵌外壳不动地址 */
+  const canSyncPageUrl = () => {
+    try {
+      return window.location.protocol.startsWith("http") && window.top === window;
+    } catch {
+      return false;
+    }
+  };
+
+  /** 打开/切换页面：在当前窗口内切换；地址栏同步成当前页的独立地址 */
   const selectTab = useCallback(
     (next: RootTab) => {
       setTab(next);
-      // 路径直进（/kaoyan-math 等）后切别的页：地址回落到根，刷新不再钉回直进页
-      // （要放在主页提前 return 之前，否则切回主页时地址不回落）
-      if (entryPathTab && entryPathTab !== next) {
+      if (next !== DEFAULT_ROOT_TAB) {
+        setOpenTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
+      }
+      // 主页地址固定根路径 /，其余页换成各自路径；刷新/复制链接都停在当前页
+      if (!detachedLayout && canSyncPageUrl()) {
         try {
-          window.history.replaceState(null, "", "/");
+          window.history.replaceState(null, "", rootTabPath(next));
         } catch {
           /* ignore */
         }
       }
-      if (next === DEFAULT_ROOT_TAB) return;
-      setOpenTabs((prev) => (prev.includes(next) ? prev : [...prev, next]));
     },
-    [entryPathTab],
+    [detachedLayout],
   );
 
   // 当前页落盘：刷新后回到上次页面（带 initialTab / detached 的外壳以地址为准，不写回）
@@ -517,7 +513,9 @@ export default function App() {
                   : "root-main";
 
   const tabBody =
-    tab === "chatLite" ? (
+    tab === DEFAULT_ROOT_TAB ? (
+      <MenuHomePage tab={tab} selectTab={selectTab} />
+    ) : tab === "chatLite" ? (
       <AiChatLitePage />
     ) : tab === "workflowHall" ? (
       <WorkflowHallPage />
@@ -702,7 +700,6 @@ export default function App() {
         <RootNavTabs
           tab={tab}
           selectTab={selectTab}
-          drag={drag}
           menuTools={
             <>
               <TargetMachineSwitcher />
