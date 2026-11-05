@@ -39,7 +39,7 @@ export function createWorldVisuals(renderer: THREE.WebGLRenderer, scene: THREE.S
   if (village) {
     sky.scale.setScalar(camera instanceof THREE.PerspectiveCamera ? camera.far : 2000);
     scene.background = null; scene.add(sky);
-    scene.fog = new THREE.Fog("#bad3cf", 750, 2100);
+    scene.fog = new THREE.Fog("#bad3cf", 900, 5600);
     lights.add(new THREE.HemisphereLight("#c4e6ff", "#827257", 0.75));
     const sun = new THREE.DirectionalLight("#ffe1ac", 2.4);
     sun.position.copy(sunDirection).multiplyScalar(800);

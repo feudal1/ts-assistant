@@ -327,6 +327,8 @@ export function CharacterController({
         camera.position.x += controls.target.x - prevX;
         camera.position.y += controls.target.y - prevY;
         camera.position.z += controls.target.z - prevZ;
+        const terrain = worldCollision?.sceneryHeight?.(camera.position.x, camera.position.z);
+        if (terrain !== undefined) camera.position.y = Math.max(camera.position.y, terrain + 6);
         controls.update();
       }
     }

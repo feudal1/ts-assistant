@@ -23,7 +23,7 @@ function startGame() {
   scene.add(world.group);
   const player = createVillagePlayer();
   scene.add(player.root);
-  const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 2300);
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 7000);
   const visuals = createWorldVisuals(renderer, scene, camera, true);
   let look = readWorldLook(); visuals.setLook(look);
   const keys = new Set<string>();
@@ -220,6 +220,7 @@ function startGame() {
     if (obstacle && obstacle.distance < cameraRay.far) {
       cameraPosition.copy(target).addScaledVector(cameraDirection.normalize(), Math.max(8, obstacle.distance - 1.5));
     }
+    cameraPosition.y = Math.max(cameraPosition.y, (world.collision.sceneryHeight?.(cameraPosition.x, cameraPosition.z) ?? 0) + 6);
     camera.position.lerp(cameraPosition, elapsed < 0.1 || obstacle ? 1 : 1 - Math.exp(-dt * 10));camera.lookAt(target);
     nearIndex = -1;
     let closest = 3.3 * WORLD_SCALE;

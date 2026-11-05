@@ -9,8 +9,8 @@ export function saveWorldLook(look: WorldLook) {
   try { localStorage.setItem(LOOK_STORAGE_KEY, look); } catch { /* Storage can be disabled. */ }
 }
 
-type Surface = "plain" | "plaster" | "stone" | "wood" | "roof" | "grass" | "water";
-const surfaceIds: Record<Surface, number> = { plain: 0, plaster: 1, stone: 2, wood: 3, roof: 4, grass: 5, water: 6 };
+export type Surface = "plain" | "plaster" | "stone" | "wood" | "roof" | "grass" | "water" | "terrain" | "leaf";
+const surfaceIds: Record<Surface, number> = { plain: 0, plaster: 1, stone: 2, wood: 3, roof: 4, grass: 5, water: 6, terrain: 7, leaf: 8 };
 const palette: Partial<Record<Surface, string>> = {
   plaster: "#ecdfbd #d2c6ae #e3d9c2 #c8d0ba",
   roof: "#a7604a #587c7d #7f7356 #8f6554",
@@ -31,32 +31,65 @@ float fwNoise(vec2 p) {
 }
 vec2 fwPattern(vec3 p, vec3 n) {
   vec3 weights = abs(n);
-  vec2 uv = weights.y > max(weights.x, weights.z) ? p.xz : (weights.x > weights.z ? p.zy : p.xy);
+  bool top = weights.y > max(weights.x, weights.z);
+  vec2 uv = top ? p.xz : (weights.x > weights.z ? p.zy : p.xy);
   float grain = fwNoise(uv * 24.0);
+  float blotch = fwNoise(uv * 1.3 + 7.0) * 0.6 + fwNoise(uv * 4.1) * 0.4;
   float shade = 0.97 + 0.06 * grain, height = grain * 0.025;
-  if (fwSurface > 1.5 && fwSurface < 2.5 || fwSurface > 3.5 && fwSurface < 4.5) {
+  // Ground-up grime: wet, darker bases on walls and stone near each street level.
+  float level = mod(p.y + 0.02, 6.4);
+  float grime = top ? 0.0 : (1.0 - smoothstep(0.0, 0.9 + blotch * 0.5, level)) * 0.18;
+  if (fwSurface > 0.5 && fwSurface < 1.5) {
+    // Plaster: patchy limewash, hairline cracks and exposed brick at worn corners.
+    float crack = smoothstep(0.985, 1.0, 1.0 - abs(fwNoise(uv * vec2(3.0, 9.0)) - 0.5) * 2.0) * 0.12;
+    vec2 bricks = uv * vec2(4.0, 8.0); bricks.x += mod(floor(bricks.y), 2.0) * 0.5;
+    float worn = smoothstep(0.72, 0.8, blotch) * (1.0 - smoothstep(1.2, 2.4, level));
+    shade = 0.92 + blotch * 0.12 + grain * 0.04 - crack - grime;
+    shade = mix(shade, 0.62 + fwHash(floor(bricks)) * 0.18, worn);
+    height = grain * 0.02 + worn * min(fract(bricks.x), fract(bricks.y)) * 0.04;
+  } else if (fwSurface > 1.5 && fwSurface < 2.5 || fwSurface > 3.5 && fwSurface < 4.5) {
     bool roof = fwSurface > 3.5;
-    vec2 tiles = uv * (roof ? vec2(3.4,5.2) : vec2(2.0,2.8));
+    vec2 tiles = uv * (roof ? vec2(3.4,5.2) : (top ? vec2(1.7,2.3) : vec2(2.0,2.8)));
     tiles.x += mod(floor(tiles.y),2.0)*0.5;
-    vec2 edge = min(fract(tiles),1.0-fract(tiles));
+    vec2 cell = fract(tiles);
+    vec2 edge = min(cell,1.0-cell);
     vec2 aa = max(fwidth(tiles),vec2(0.004));
     float mortar = min(smoothstep(0.015,0.04+aa.x,edge.x),smoothstep(0.018,0.045+aa.y,edge.y));
     float tile = fwHash(floor(tiles));
-    shade = mix(0.63,0.88+tile*0.22,mortar) + grain*0.045;
-    height = mortar * (roof ? 0.09 : 0.055) + grain*0.015;
+    float bevel = roof ? smoothstep(0.0, 0.7, cell.y) : smoothstep(0.0, 0.25, min(edge.x, edge.y));
+    shade = mix(0.6,0.82+tile*0.3,mortar) * mix(0.9, 1.04, bevel) + grain*0.05 - grime;
+    // Moss and lichen gather in shaded mortar and roof valleys.
+    float moss = smoothstep(0.62, 0.8, blotch) * (roof ? 0.35 : 0.2);
+    shade -= moss * 0.12;
+    height = mortar * (roof ? 0.09 : 0.055) * bevel + grain*0.015;
   } else if (fwSurface > 2.5 && fwSurface < 3.5) {
-    float grainLine = sin(uv.x*85.0 + fwNoise(uv*vec2(4.0,0.6))*12.0);
-    shade = 0.88 + grainLine*0.065 + fwNoise(uv*vec2(3,0.5))*0.14;
-    height = grainLine*0.012;
+    float plank = floor(uv.y * 3.2 + fwNoise(uv * 0.3) * 0.2);
+    float seam = smoothstep(0.0, 0.06, min(fract(uv.y * 3.2), 1.0 - fract(uv.y * 3.2)));
+    float grainLine = sin(uv.x*85.0 + fwNoise(uv*vec2(4.0,0.6) + plank)*12.0);
+    float knot = smoothstep(0.9, 0.97, fwNoise(uv * vec2(2.0, 6.0) + plank * 3.1));
+    shade = (0.84 + fwHash(vec2(plank, 2.0)) * 0.16 + grainLine*0.06 + fwNoise(uv*vec2(3,0.5))*0.12 - knot * 0.25) * mix(0.72, 1.0, seam) - grime * 0.6;
+    height = grainLine*0.012 + seam * 0.02;
   } else if (fwSurface > 4.5 && fwSurface < 5.5) {
-    shade = 0.82 + fwNoise(uv*0.8)*0.3 + grain*0.1;
-    height = grain*0.045;
-  } else if (fwSurface > 5.5) {
-    float waves = sin(p.x*3.2 + p.z*1.6 + fwTime*1.1) + sin(p.z*6.0-p.x*1.2-fwTime*1.5)*0.45;
+    shade = 0.8 + fwNoise(uv*0.8)*0.3 + grain*0.12 + fwNoise(uv * 9.0) * 0.08;
+    height = grain*0.05;
+  } else if (fwSurface > 5.5 && fwSurface < 6.5) {
+    float waves = sin(p.x*3.2 + p.z*1.6 + fwTime*1.1) + sin(p.z*6.0-p.x*1.2-fwTime*1.5)*0.45 + sin(p.x*11.0+p.z*9.0+fwTime*2.3)*0.18;
     height = waves*0.11;
     shade = 0.9 + waves*0.08 + pow(max(0.0,sin(p.x*7.0+p.z*4.0+fwTime)),20.0)*0.2;
+  } else if (fwSurface > 6.5 && fwSurface < 7.5) {
+    // Landscape: grass/soil mottling up close, strata bands on steep rock.
+    float strata = sin(p.y * 2.4 + fwNoise(uv * 0.15) * 6.0) * 0.5 + 0.5;
+    float steep = 1.0 - smoothstep(0.55, 0.85, weights.y);
+    shade = 0.84 + fwNoise(uv * 0.35) * 0.18 + grain * 0.1 + fwNoise(uv * 3.0) * 0.08;
+    shade = mix(shade, 0.78 + strata * 0.22 + grain * 0.06, steep);
+    height = grain * 0.06 + steep * strata * 0.08;
+  } else if (fwSurface > 7.5) {
+    // Foliage: leaf clusters break up the low-poly crowns.
+    float leaves = fwNoise(uv * 5.5) * 0.6 + fwNoise(uv * 13.0) * 0.4;
+    shade = 0.72 + leaves * 0.42 + max(n.y, 0.0) * 0.1;
+    height = leaves * 0.1;
   }
-  return vec2(shade,height);
+  return vec2(max(shade, 0.25),height);
 }
 `;
 
@@ -104,7 +137,7 @@ export function styleMaterial(material: THREE.MeshStandardMaterial, look: WorldL
         #include <opaque_fragment>
       `);
     };
-    material.customProgramCacheKey = () => `${previousKey}/feudalworld-surface-v1`;
+    material.customProgramCacheKey = () => `${previousKey}/feudalworld-surface-v2`;
     material.needsUpdate = true;
   }
   uniforms.fwToon.value = look === "toon" ? 1 : 0;

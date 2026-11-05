@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { type WorldCollider, type WorldCollision } from "./worldPhysics";
 import { NPC_ROSTER } from "./npcRoster";
 import { createWorldMaterial } from "./worldMaterials";
+import { createLandscape, instancedTrees, scatterGroundDetail, seededRandom, terrainHeight } from "./villageScenery";
 
 export const VILLAGE_SCENE = "河湾小镇（轻量）";
 // Keep the established character and doorway sizes; shrink occupied land, not models.
@@ -29,7 +30,8 @@ export function createVillageWorld(): VillageWorld {
     minX: VILLAGE_BOUNDS.minX * WORLD_SCALE, maxX: VILLAGE_BOUNDS.maxX * WORLD_SCALE,
     minZ: VILLAGE_BOUNDS.minZ * WORLD_SCALE, maxZ: VILLAGE_BOUNDS.maxZ * WORLD_SCALE,
   };
-  const collision: WorldCollision = { colliders, surfaces, scale: WORLD_SCALE, bounds, groundBounds: bounds };
+  const collision: WorldCollision = { colliders, surfaces, scale: WORLD_SCALE, bounds, groundBounds: bounds,
+    sceneryHeight: (x, z) => terrainHeight(x / WORLD_SCALE, z / WORLD_SCALE) * WORLD_SCALE };
   const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
   const sphereGeometry = new THREE.IcosahedronGeometry(1, 1);
   const coneGeometry = new THREE.ConeGeometry(1, 1, 8);
@@ -39,12 +41,12 @@ export function createVillageWorld(): VillageWorld {
     if (!materialCache.has(color)) materialCache.set(color, createWorldMaterial(color));
     return materialCache.get(color)!;
   };
-  function mesh(geometry: THREE.BufferGeometry, color: string, size: number[], pos: number[], parent = group) {
+  function mesh(geometry: THREE.BufferGeometry, color: string, size: number[], pos: number[], parent: THREE.Object3D = group) {
     const item = new THREE.Mesh(geometry, material(color));
     item.scale.set(size[0], size[1], size[2]); item.position.set(pos[0], pos[1], pos[2]);
     item.castShadow = true; item.receiveShadow = true; parent.add(item); return item;
   }
-  const box = (color: string, size: number[], pos: number[], parent = group) => mesh(boxGeometry, color, size, pos, parent);
+  const box = (color: string, size: number[], pos: number[], parent: THREE.Object3D = group) => mesh(boxGeometry, color, size, pos, parent);
   function solid(x: number, z: number, width: number, depth: number, bottom: number, top: number) {
     colliders.push({ minX: (x - width / 2) * WORLD_SCALE, maxX: (x + width / 2) * WORLD_SCALE,
       minZ: (z - depth / 2) * WORLD_SCALE, maxZ: (z + depth / 2) * WORLD_SCALE,
@@ -264,10 +266,36 @@ export function createVillageWorld(): VillageWorld {
     const lamp = box("#efcf86", [0.4, 0.55, 0.4], [x, 3.1, z]); lamp.material = glow;
     mesh(coneGeometry, "#596153", [0.4, 0.25, 0.4], [x, 3.5, z]);
   }
-  for (const [x, z] of [[-5, 32], [10, 32], [-5, -31]]) {
-    mesh(cylinderGeometry, "#7c6550", [0.2, 2, 0.2], [x, 1, z]);
-    mesh(sphereGeometry, "#708f56", [1.5, 1.6, 1.4], [x, 3.1, z]); solid(x, z, 0.45, 0.45, 0, 2.2);
+  const townTrees: [number, number, "round" | "pine" | "birch"][] = [[-5, 32], [10, 32], [-5, -31], [-8, 33], [14, 33.5], [20, 32], [-2, -33], [6, -33], [-7, 20], [7.5, 18], [-9, -12], [7.5, -20], [2, -16]].map(([x, z], i) => [x, z, i % 4 === 3 ? "birch" : i % 5 === 4 ? "pine" : "round"]);
+  for (const [x, z] of townTrees) solid(x, z, 0.45, 0.45, 0, 2.2);
+  // Street props: barrels, crates, flower planters and a well give lanes some clutter.
+  for (const [x, z, kind] of [[-15.5, 12, 0], [-15.8, 13.2, 0], [-10.5, 12.3, 1], [6.6, -8.5, 1], [7, -9.8, 0], [3.4, 12.6, 2], [-3.4, 12.6, 2], [6, 24.5, 2], [-3.5, 24.5, 2], [14, 2, 1], [15, 2.2, 0], [19.5, -3.5, 0], [-15.6, -24.5, 1], [12.3, -24.5, 0]] as const) {
+    if (kind === 0) {
+      mesh(cylinderGeometry, "#8a6646", [0.45, 1, 0.45], [x, 0.5, z]);
+      for (const y of [0.18, 0.82]) mesh(cylinderGeometry, "#4f4a44", [0.47, 0.07, 0.47], [x, y, z]);
+    } else if (kind === 1) {
+      box("#a7845b", [0.95, 0.85, 0.95], [x, 0.43, z]).rotation.y = x;
+      box("#8d6c49", [0.62, 0.55, 0.62], [x + 0.1, 1.13, z - 0.05]).rotation.y = z;
+    } else {
+      box("#86705a", [1.8, 0.55, 0.7], [x, 0.28, z]); box("#5d4a3a", [1.6, 0.08, 0.5], [x, 0.56, z]);
+      for (let i = 0; i < 5; i++) mesh(sphereGeometry, ["#e86f6a", "#f2d35b", "#b48ad6", "#f4f0e6", "#8fb35a"][(i + Math.round(x)) % 5], [0.22, 0.2, 0.22], [x - 0.68 + i * 0.34, 0.68, z + (i % 2 ? 0.08 : -0.08)]);
+    }
+    const size = kind === 2 ? [1.8, 0.7] : [1, 1];
+    solid(x, z, size[0], size[1], 0, 1.4);
   }
+  // A stone well with a little roof on the east green.
+  mesh(cylinderGeometry, "#a59d8b", [1.1, 0.9, 1.1], [14, 0.45, 8]);
+  mesh(cylinderGeometry, "#2f5a62", [0.9, 0.05, 0.9], [14, 0.86, 8]);
+  for (const dx of [-0.95, 0.95]) box("#6b5440", [0.14, 2.3, 0.14], [14 + dx, 1.6, 8]);
+  for (const sign of [-1, 1]) { const p = box("#8f5c46", [1.35, 0.1, 2.1], [14 + sign * 0.6, 2.85, 8]); p.rotation.z = -sign * 0.55; }
+  solid(14, 8, 2.4, 2.4, 0, 2.5);
+  // Low hedges and a picket fence frame the riverbank greens.
+  for (const [z, len] of [[10.5, 4.5], [24, 6]] as const) {
+    box("#5f8a48", [0.7, 0.75, len], [21.9, 0.38, z]); solid(21.9, z, 0.7, len, 0, 0.8);
+  }
+  for (let i = 0; i < 16; i++) box("#e9e1cf", [0.12, 0.8, 0.08], [-6.8, 0.4, -4 - i * 0.6]);
+  for (const y of [0.3, 0.62]) box("#e9e1cf", [0.06, 0.07, 9.6], [-6.8, y, -8.5]);
+  solid(-6.8, -8.5, 0.2, 9.6, 0, 0.9);
   box("#80674b", [0.14, 2, 0.14], [4, 1, 22]); box("#b9996b", [2.4, 1.15, 0.16], [4, 1.8, 22]); solid(4, 22, 0.5, 0.5, 0, 2.4);
   if (typeof document !== "undefined") {
     const canvas = document.createElement("canvas"); canvas.width = 512; canvas.height = 256;
@@ -309,6 +337,30 @@ export function createVillageWorld(): VillageWorld {
     if (!geometry) throw new Error("Village geometry could not be batched");
     const item = new THREE.Mesh(geometry, mat);item.castShadow = true;item.receiveShadow = true;group.add(item);
   }
+  // Scenery uses instancing / vertex colours, so it joins after static batching.
+  const landscape = createLandscape(box, (color, size, pos, parent) => mesh(cylinderGeometry, color, size, pos, parent));
+  const scenery = new THREE.Group(); scenery.name = "Riverbend scenery";
+  scenery.add(landscape.terrain, landscape.trees, landscape.hills); group.add(scenery);
+  landscape.river.material.userData.fwSurface = 6; water.push(landscape.river); group.add(landscape.river);
+  const random = seededRandom(7);
+  const treeItems = { round: [], pine: [], birch: [] } as Record<"round" | "pine" | "birch", Parameters<typeof instancedTrees>[1]>;
+  const leaf = { round: ["#6f9a4e", "#7fa356", "#94ad5a"], pine: ["#3f6a45", "#4b7449"], birch: ["#9fbf5e", "#b6c867"] };
+  for (const [x, z, kind] of townTrees) treeItems[kind].push({ x, y: 0, z, yaw: random() * 6.28, scale: 1.25 + random() * 0.35, color: new THREE.Color(leaf[kind][Math.floor(random() * leaf[kind].length)]) });
+  for (const kind of ["round", "pine", "birch"] as const) scenery.add(instancedTrees(kind, treeItems[kind], true));
+  const nearSegment = (x: number, z: number, a: number[], b: number[], r: number) => {
+    const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+    return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < r;
+  };
+  const groundLanes = lanes.filter(item => item.height === 0);
+  scenery.add(scatterGroundDetail((x, z, r) => {
+    if (x > 23 && x < 31) return false; // River and its stone banks.
+    if (Math.hypot(x, z - 1) < 4.4 + r || Math.abs(x) > 33.2 || Math.abs(z) > 35.2) return false;
+    if (groundLanes.some(item => item.points.some((p, i) => i > 0 && nearSegment(x, z, item.points[i - 1], p, item.width / 2 + 0.35 + r)))) return false;
+    if (housePlots.some(home => home.height === 0 && Math.abs(x - home.x) < home.width / 2 + 0.8 + r && Math.abs(z - home.z) < home.depth / 2 + 0.8 + r)) return false;
+    if (stairFlights.some(f => f.from.height === 0 && Math.abs(x - f.from.x) < 1.6 && (z - f.from.z) * (z - f.to.z) < 0)) return false;
+    return !colliders.some(c => x * WORLD_SCALE + r * WORLD_SCALE > c.minX && x * WORLD_SCALE - r * WORLD_SCALE < c.maxX
+      && z * WORLD_SCALE + r * WORLD_SCALE > c.minZ && z * WORLD_SCALE - r * WORLD_SCALE < c.maxZ && (c.minY ?? 0) < 1);
+  }, 11));
   const liveGeometry = new Set<THREE.BufferGeometry>();
   group.traverse((node) => { if (node instanceof THREE.Mesh) liveGeometry.add(node.geometry); });
   new Set(staticMeshes.map((item) => item.geometry)).forEach((geometry) => { if (!liveGeometry.has(geometry)) geometry.dispose(); });
