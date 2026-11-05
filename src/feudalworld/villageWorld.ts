@@ -114,13 +114,67 @@ export function createVillageWorld(): VillageWorld {
   mesh(cylinderGeometry, "#d4c5a2", [7.4, 0.04, 7.4], [0, 0.01, 1]);
   const ascent: VillagePoint[] = [{ x: 0, z: 27, height: 0 }, { x: -6, z: 27, height: 0 }, { x: -17.5, z: 27, height: 0 }, { x: -17.5, z: 22, height: 0 }, { x: -31.5, z: 22, height: 0 }];
   const levelAccess: VillagePoint[][] = [[...ascent.slice(0, 4)]];
+  const districtRandom = seededRandom(3301);
+  const pick = <T,>(items: readonly T[]) => items[Math.floor(districtRandom() * items.length)];
+  /**
+   * Upper districts are built from deck chunks of varying width instead of one slab per side:
+   * the inner edges step in and out (with railings following them), outer edges bulge, and each
+   * chunk has its own paving. Chunk joins avoid the bridge mouths so every crossing stays open.
+   */
+  const bridgeMouths = [-27, -2];
+  function districtDecks(side: "west" | "east", h: number) {
+    const cuts = [-30];
+    for (const target of [-20, -10.5, 6, 16]) {
+      let z = target + (districtRandom() - 0.5) * 5;
+      if (bridgeMouths.some(mouth => Math.abs(z - mouth) < 2.6)) z = target;
+      cuts.push(z);
+    }
+    cuts.push(26);
+    const paving = ["#bbab90", "#acb19a", "#b9a98f", "#a9a48f", "#c2b496", "#a7ad99"];
+    let previousInner: number | undefined;
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const z0 = cuts[i], z1 = cuts[i + 1], zc = (z0 + z1) / 2, depth = z1 - z0;
+      const inner = side === "west" ? -15 + districtRandom() * 5.6 : 6.4 + districtRandom() * 2.6;
+      const outer = side === "west" ? -26.1 - districtRandom() * 1.1 : 24 + districtRandom() * 1.2;
+      const minX = Math.min(inner, outer), maxX = Math.max(inner, outer);
+      deck((minX + maxX) / 2, zc, maxX - minX, depth, h, pick(paving));
+      // Fascia beam on the outer edge and a darker trim on the inner edge.
+      box("#6a594a", [0.22, 0.35, depth], [outer, h - 0.25, zc]);
+      box("#5d4d40", [0.16, 0.22, depth], [inner, h - 0.2, zc]);
+      // Railing along this chunk's inner edge, open at bridge mouths.
+      let edge = z0;
+      for (const gap of [...bridgeMouths.filter(m => m > z0 && m < z1), Infinity]) {
+        const end = Math.min(z1, gap - 1.6);
+        if (end - edge > 0.4) rail(inner + (side === "west" ? -0.1 : 0.1), (edge + end) / 2, end - edge, h, "z");
+        edge = gap + 1.6;
+      }
+      if (previousInner !== undefined && Math.abs(previousInner - inner) > 0.3) {
+        const a = Math.min(previousInner, inner), b = Math.max(previousInner, inner);
+        rail((a + b) / 2, z0, b - a, h, "x");
+      }
+      previousInner = inner;
+      // Hanging vines and planters soften the outer edges.
+      for (let v = 0; v < 3; v++) if (districtRandom() < 0.6) {
+        const vz = z0 + 0.8 + districtRandom() * (depth - 1.6), length = 1 + districtRandom() * 2.4;
+        box(pick(["#557d45", "#668f4c", "#4a6e40"]), [0.12, length, 0.5 + districtRandom() * 0.6], [outer + (side === "west" ? -0.12 : 0.12), h - 0.3 - length / 2, vz]);
+      }
+      const spare = side === "west" ? inner - -16.6 : 0;
+      if (spare > 1.6 && Math.abs(zc - -2) > 4 && Math.abs(zc + 27) > 4) {
+        // Wide west chunks get a raised planter bed beside the railing (off the walking lane).
+        const px = inner - 0.9, pz = zc + (districtRandom() - 0.5) * (depth - 4);
+        box("#8a7058", [1.1, 0.6, 2.4], [px, h + 0.3, pz]);
+        box("#5f8a48", [0.9, 0.25, 2.2], [px, h + 0.66, pz]);
+        for (let f = 0; f < 4; f++) mesh(sphereGeometry, pick(["#e86f6a", "#f2d35b", "#b48ad6", "#f4f0e6", "#8fb35a"]), [0.18, 0.16, 0.18], [px + (districtRandom() - 0.5) * 0.6, h + 0.85, pz - 0.8 + f * 0.53]);
+        solid(px, pz, 1.1, 2.4, h, h + 0.9);
+      }
+    }
+  }
   const streetRoutes: VillagePoint[][] = [];
   for (let level = 0; level < VILLAGE_LEVELS.length; level++) {
     const h = VILLAGE_LEVELS[level];
     if (level) {
-      deck(-18, -2, 16, 56, h, level % 2 ? "#bbab90" : "#acb19a");
-      deck(16, -2, 16, 56, h, level % 2 ? "#acb19a" : "#bbab90");
-      for (const x of [-26, 24]) box("#6a594a", [0.22, 0.35, 56], [x, h - 0.25, -2]);
+      districtDecks("west", h);
+      districtDecks("east", h);
       bridge(-17.5, 10.5, -27, h);
       bridge(-17.5, 10.5, -2, h);
       const landingZ = level % 2 ? -2 : 22;
@@ -133,17 +187,14 @@ export function createVillageWorld(): VillageWorld {
       ascent.push({ x: flightX, z: landingZ, height: h });
       levelAccess.push([...ascent, { x: -17.5, z: landingZ, height: h }]);
       for (const x of [-25.8, 23.8]) for (const z of [-29, -15, 10, 24]) {
-        box("#86745c", [0.4, 6.4, 0.4], [x, h - 3.2, z]);
-        solid(x, z, 0.4, 0.4, h - 6.4, h);
+        // Alternate timber posts with chunkier stone piers and diagonal braces.
+        const stone = districtRandom() < 0.45, size = stone ? 0.75 + districtRandom() * 0.25 : 0.4;
+        box(stone ? pick(["#9b927a", "#8f8875", "#a59d88"]) : "#86745c", [size, 6.4, size], [x, h - 3.2, z]);
+        if (stone) box("#7d7564", [size + 0.2, 0.4, size + 0.2], [x, h - 6.2, z]);
+        solid(x, z, size, size, h - 6.4, h);
         box("#645449", [1.2, 0.3, 0.55], [x, h - 0.4, z]);
-      }
-      // Inner parapets leave an opening at each bridge mouth.
-      const gaps = [-27, -2];
-      let edge = -30;
-      for (const gap of [...gaps, 28]) {
-        const end = Math.min(26, gap - 1.6);
-        if (end > edge) for (const x of [-10.1, 8.1]) rail(x, (edge + end) / 2, end - edge, h, "z");
-        edge = gap + 1.6;
+        const brace = box("#6b5845", [0.14, 2.2, 0.14], [x + (x < 0 ? 0.6 : -0.6), h - 1.2, z]);
+        brace.rotation.z = x < 0 ? -0.6 : 0.6;
       }
     } else lane([[-17.5, -27], [10.5, -27], [10.5, 23]], 0);
     lane([[-17.5, 23], [-17.5, -27]], h);
@@ -153,7 +204,9 @@ export function createVillageWorld(): VillageWorld {
   const housePlots: VillageBuilding[] = [], residentHomes: { id: string; name: string; job: string; x: number; z: number; height: number; doorX: number; doorZ: number }[] = [];
   function house(x: number, z: number, width: number, depth: number, height: number, yaw: number, style: number, role = "home") {
     const home = new THREE.Group(); home.position.set(x, height, z); home.rotation.y = yaw; group.add(home);
-    const wall = ["#ecdfbd", "#d2c6ae", "#e3d9c2", "#c8d0ba"][style], roof = ["#a7604a", "#587c7d", "#7f7356", "#8f6554"][style];
+    const tint = districtRandom();
+    const wall = tint < 0.55 ? ["#ecdfbd", "#d2c6ae", "#e3d9c2", "#c8d0ba"][style] : pick(["#e8cfb0", "#d9c9a3", "#efe4cf", "#cbbfa6", "#e2d0bb", "#d6d9c4"]);
+    const roof = tint < 0.55 ? ["#a7604a", "#587c7d", "#7f7356", "#8f6554"][style] : pick(["#9a4f3f", "#4f6f78", "#6e6a4f", "#7d5a4a", "#b06e4f", "#5b6e5a"]);
     const widthCos = Math.abs(Math.cos(yaw)), widthSin = Math.abs(Math.sin(yaw));
     const doorX = x + Math.sin(yaw) * (depth / 2 + 1.1), doorZ = z + Math.cos(yaw) * (depth / 2 + 1.1);
     const plot: VillageBuilding = { x, z, width: width * widthCos + depth * widthSin, depth: width * widthSin + depth * widthCos, floors: 1, height, doorX, doorZ, style, roofTop: height + 3.6, accessRoute: [] };
@@ -229,9 +282,12 @@ export function createVillageWorld(): VillageWorld {
   }
   const residents = new Map<string, string>([["0-west-0", "farmer"], ["0-east-1", "smith"], ["2-east-2", "merchant"], ["3-west-0", "healer"], ["3-east-0", "guard"], ["1-west-3", "innkeeper"], ["4-east-3", "teacher"]]);
   for (let level = 0; level < VILLAGE_LEVELS.length; level++) for (const side of ["west", "east"] as const) for (let row = 0; row < 4; row++) {
-    const h = VILLAGE_LEVELS[level], z = [-21, -10, 5, 16][row], x = side === "west" ? -23 : 18;
+    const h = VILLAGE_LEVELS[level];
+    // Small per-house offsets break up the straight terraces; doors still face the lane.
+    const z = [-21, -10, 5, 16][row] + (districtRandom() - 0.5) * 1.2;
+    const x = (side === "west" ? -23 : 18) + (districtRandom() - 0.5) * 0.9;
     const id = residents.get(level + "-" + side + "-" + row), style = id === "smith" ? 3 : id === "teacher" ? 2 : (row + level + (side === "east" ? 1 : 0)) % 4;
-    const plot = house(x, z, id === "teacher" ? 5.8 : 4.6 + (row % 2) * 0.4, id === "smith" ? 5.4 : 4.6, h, side === "west" ? Math.PI / 2 : -Math.PI / 2, style, id);
+    const plot = house(x, z, id === "teacher" ? 5.8 : 4.3 + districtRandom() * 0.9, id === "smith" ? 5.4 : 4.3 + districtRandom() * 0.6, h, side === "west" ? Math.PI / 2 : -Math.PI / 2, style, id);
     const access = [...levelAccess[level]];
     if (side === "east") access.push({ x: -17.5, z: -27, height: h }, { x: 10.5, z: -27, height: h }, { x: 10.5, z, height: h });
     else access.push({ x: -17.5, z, height: h });

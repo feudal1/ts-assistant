@@ -12,10 +12,10 @@ export function saveWorldLook(look: WorldLook) {
 export type Surface = "plain" | "plaster" | "stone" | "wood" | "roof" | "grass" | "water" | "terrain" | "leaf";
 const surfaceIds: Record<Surface, number> = { plain: 0, plaster: 1, stone: 2, wood: 3, roof: 4, grass: 5, water: 6, terrain: 7, leaf: 8 };
 const palette: Partial<Record<Surface, string>> = {
-  plaster: "#ecdfbd #d2c6ae #e3d9c2 #c8d0ba",
-  roof: "#a7604a #587c7d #7f7356 #8f6554",
-  grass: "#789367 #708f56 #94ad75 #657a60",
-  wood: "#68503c #81684e #80674b #55746a #916643 #b68a60 #6a594a #645449 #86745c #655449 #987e59 #b7986b #806b54 #a6895e #a88c69 #92764f #7c6550 #b9996b",
+  plaster: "#ecdfbd #d2c6ae #e3d9c2 #c8d0ba #e8cfb0 #d9c9a3 #efe4cf #cbbfa6 #e2d0bb #d6d9c4",
+  roof: "#a7604a #587c7d #7f7356 #8f6554 #9a4f3f #4f6f78 #6e6a4f #7d5a4a #b06e4f #5b6e5a",
+  grass: "#789367 #708f56 #94ad75 #657a60 #5f8a48 #557d45 #668f4c #4a6e40",
+  wood: "#68503c #81684e #80674b #55746a #916643 #b68a60 #6a594a #645449 #86745c #655449 #987e59 #b7986b #806b54 #a6895e #a88c69 #92764f #7c6550 #b9996b #6b5845 #5d4d40 #8a7058",
 };
 
 // World coordinates keep grain and masonry at a consistent size on merged/scaled meshes.
