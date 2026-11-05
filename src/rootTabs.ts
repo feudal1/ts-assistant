@@ -224,6 +224,8 @@ export type RootNavLink = {
   id: string;
   label: string;
   title?: string;
+  /** 纯外链：点击直接新开浏览器标签；不填则走 id 特判的本地动作（如 dsh-web） */
+  url?: string;
 };
 /** 菜单/入口点击时以独立弹窗打开，不切换主窗口页签 */
 export const ROOT_TAB_OPEN_AS_POPUP: ReadonlySet<RootTab> = new Set(["kagurataisen"]);
@@ -288,6 +290,18 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             id: "dsh-web",
             label: "DeepSeek Harness",
             title: "打开 http://127.0.0.1:3080；服务未启动时先启动再打开",
+          },
+          {
+            id: "mod-site",
+            label: "Mod 下载站",
+            url: "https://feudalmodmake.ifree.page/",
+            title: "游戏 mod 自留地（feudalmodmake.ifree.page）",
+          },
+          {
+            id: "voice-site",
+            label: "音频模型站",
+            url: "https://feudalvoice.ifree.page/",
+            title: "GPT-SoVITS 角色语音模型下载（feudalvoice.ifree.page）",
           },
         ],
       },

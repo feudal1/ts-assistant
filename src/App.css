@@ -1494,6 +1494,7 @@ body {
   color: #4e5969;
   font: inherit;
   text-align: left;
+  text-decoration: none; /* a 标签外链（Mod/音频模型站）与按钮同观感 */
   cursor: pointer;
   white-space: nowrap;
 }

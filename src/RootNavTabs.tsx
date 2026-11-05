@@ -440,7 +440,19 @@ export default function RootNavTabs({ tab, selectTab, drag, menuTools }: RootNav
                           <div className="root-tab-group-menu-head">{sec.label}</div>
                           {sec.tabs.map(renderMenuItem)}
                           {sec.links.map((link) =>
-                            link.id === "dsh-web" ? (
+                            link.url ? (
+                              <a
+                                key={link.id}
+                                role="menuitem"
+                                className="root-tab-group-item"
+                                title={link.title}
+                                href={link.url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {link.label}
+                              </a>
+                            ) : link.id === "dsh-web" ? (
                               <button
                                 key={link.id}
                                 type="button"
