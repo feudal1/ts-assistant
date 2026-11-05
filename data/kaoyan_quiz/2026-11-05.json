@@ -36,6 +36,42 @@
         "similarity": 0.2,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw301t72_apql",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T03:42:07.887Z",
+      "seq": 2,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "计算不定积分 \\(\\displaystyle\\int \\frac{x}{1+x^2}\\,\\mathrm{d}x=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{1}{2}\\ln(1+x^2)+C\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\ln(1+x^2)+C\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\arctan x+C\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{x^2}{2(1+x^2)}+C\\)"
+        }
+      ],
+      "answer": "\\(\\frac{1}{2}\\ln(1+x^2)+C\\)",
+      "analysis": "令 \\(u=1+x^2\\)，则 \\(\\mathrm{d}u=2x\\,\\mathrm{d}x\\)，故原式 \\(=\\frac{1}{2}\\int\\frac{\\mathrm{d}u}{u}=\\frac{1}{2}\\ln|u|+C=\\frac{1}{2}\\ln(1+x^2)+C\\)。",
+      "copyText": "计算不定积分 \\(\\displaystyle\\int \\frac{x}{1+x^2}\\,\\mathrm{d}x=\\)（　）\nA. \\(\\frac{1}{2}\\ln(1+x^2)+C\\)\nB. \\(\\ln(1+x^2)+C\\)\nC. \\(\\arctan x+C\\)\nD. \\(\\frac{x^2}{2(1+x^2)}+C\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.32,
+        "deduped": false
+      }
     }
   ]
 }
