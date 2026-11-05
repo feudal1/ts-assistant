@@ -91,6 +91,7 @@ import {
 import RootTabLabel from "./RootTabLabel";
 import RootNavTabs from "./RootNavTabs";
 import MenuHomePage from "./MenuHomePage";
+import { pageIconUrl } from "./pageIcons";
 import TargetMachineSwitcher from "./TargetMachineSwitcher";
 import { useRootTabDragPopout } from "./useRootTabDragPopout";
 import SwBridgeToast from "./SwBridgeToast";
@@ -317,6 +318,23 @@ export default function App() {
       codeVersionShort,
     );
   }, [detachedLayout, codeVersionShort, tab]);
+
+  // 切页换网页图标：每页一只赛马娘头像（public/page-icons/，映射见 src/pageIcons.ts）
+  useEffect(() => {
+    if (detachedLayout) return;
+    document
+      .querySelectorAll('link[rel="icon"]:not([data-page-icon])')
+      .forEach((el) => el.remove());
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"][data-page-icon]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      link.type = "image/png";
+      link.dataset.pageIcon = "1";
+      document.head.appendChild(link);
+    }
+    link.href = pageIconUrl(tab);
+  }, [detachedLayout, tab]);
 
   /** 浏览器 http(s) 顶层窗口才同步地址栏；Electron file://、iframe 内嵌外壳不动地址 */
   const canSyncPageUrl = () => {

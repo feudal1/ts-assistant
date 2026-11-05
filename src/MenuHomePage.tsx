@@ -15,6 +15,7 @@ import {
 } from "./rootTabs";
 import { openRootTabAsPopup } from "./openRootTabAsPopup";
 import { openDshWeb } from "./dshWeb";
+import { pageIconUrl } from "./pageIcons";
 
 type MenuHomePageProps = {
   /** 当前激活页签：菜单页里高亮已打开的当前页 */
@@ -162,6 +163,12 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
                     title={ROOT_TAB_LABELS[id]}
                     onClick={() => openTab(id)}
                   >
+                    <img
+                      className="menu-home-item-icon"
+                      src={pageIconUrl(id)}
+                      alt=""
+                      loading="lazy"
+                    />
                     <RootTabLabel tab={id} />
                   </button>
                 ))}

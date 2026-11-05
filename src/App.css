@@ -10249,3 +10249,17 @@ html {
   margin-left: 2px;
   padding-right: 4px;
 }
+
+/* 菜单主页条目图标（赛马娘头像，pageIcons.ts） */
+.menu-home-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.menu-home-item-icon {
+  width: 20px;
+  height: 22px;
+  object-fit: cover;
+  border-radius: 5px;
+  flex: 0 0 auto;
+}
