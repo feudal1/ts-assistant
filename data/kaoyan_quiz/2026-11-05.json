@@ -398,6 +398,42 @@
         "similarity": 0.6896551724137931,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw3ejsvy_w2wx",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:28:01.918Z",
+      "seq": 12,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设函数 \\(y=e^{2x}\\)，则导数 \\(y'=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(e^{2x}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(2e^{2x}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(2xe^{2x}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(e^{2x-1}\\)"
+        }
+      ],
+      "answer": "B",
+      "analysis": "由复合函数求导法则，\\(y'=e^{2x}\\cdot(2x)'=2e^{2x}\\)，故选B。",
+      "copyText": "设函数 \\(y=e^{2x}\\)，则导数 \\(y'=\\)（　）\nA. \\(e^{2x}\\)\nB. \\(2e^{2x}\\)\nC. \\(2xe^{2x}\\)\nD. \\(e^{2x-1}\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.25806451612903225,
+        "deduped": false
+      }
     }
   ]
 }
