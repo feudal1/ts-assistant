@@ -434,6 +434,42 @@
         "similarity": 0.25806451612903225,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw3emku8_bffu",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:30:11.456Z",
+      "seq": 13,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "微分方程 \\(y'=2y\\) 满足初始条件 \\(y(0)=1\\) 的特解为（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(y=e^{2x}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(y=2e^{x}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(y=e^{x^{2}}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(y=2x+1\\)"
+        }
+      ],
+      "answer": "A",
+      "analysis": "方程为可分离变量方程，\\(\\frac{\\mathrm{d}y}{y}=2\\,\\mathrm{d}x\\)，积分得 \\(\\ln y=2x+C\\)，即 \\(y=Ce^{2x}\\)。代入 \\(y(0)=1\\) 得 \\(C=1\\)，故特解为 \\(y=e^{2x}\\)。",
+      "copyText": "微分方程 \\(y'=2y\\) 满足初始条件 \\(y(0)=1\\) 的特解为（　）\nA. \\(y=e^{2x}\\)\nB. \\(y=2e^{x}\\)\nC. \\(y=e^{x^{2}}\\)\nD. \\(y=2x+1\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.1,
+        "deduped": false
+      }
     }
   ]
 }
