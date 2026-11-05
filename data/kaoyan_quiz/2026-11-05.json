@@ -182,6 +182,42 @@
         "similarity": 0.6875,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw3drfqs_moop",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:05:58.516Z",
+      "seq": 6,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\bigg|_{(1,2)}=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(2\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(4\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\frac{1}{2}\\)"
+        }
+      ],
+      "answer": "A",
+      "analysis": "对 \\(x\\) 求偏导得 \\(\\dfrac{\\partial f}{\\partial x}=2xy\\)，代入 \\(x=1,\\ y=2\\)，得 \\(2\times 1\times 2=4\\)……注意 \\(\\dfrac{\\partial f}{\\partial x}\big|_{(1,2)}=2xy=4\\)，故正确值为 \\(4\\)，对应选项B。",
+      "copyText": "设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\bigg|_{(1,2)}=\\)（　）\nA. \\(2\\)\nB. \\(4\\)\nC. \\(1\\)\nD. \\(\frac{1}{2}\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.34285714285714286,
+        "deduped": false
+      }
     }
   ]
 }
