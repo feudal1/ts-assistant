@@ -37,6 +37,14 @@ function normalizeDifficulty(level) {
   return level === "medium" || level === "hard" ? level : "easy";
 }
 
+/** 出题要求清洗：去首尾空白、压成一行、限长（用户自由输入，防止把提示词撑爆） */
+function normalizeRequirement(raw) {
+  const t = String(raw ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t.slice(0, 500);
+}
+
 const PROMPTS = {
   math: (diff) =>
     "你是考研数学一出题专家。请出一道原创的考研数学一练习题（高等数学、线性代数、概率论与数理统计三选一），" +
@@ -499,7 +507,7 @@ function maxSimilarity(stem, priorStems) {
 
 /** 出题模型字段清洗：choices 归一化、copyText 兜底；文本字段过 repairMathDelims
  * 修模型吐坏的 \( \) 定界符（落盘前最后机会，老数据靠渲染端 MathText 兜底） */
-function finalizeKaoyanQuestion(kind, diff, usedModel, stem, q, dup) {
+function finalizeKaoyanQuestion(kind, diff, usedModel, stem, q, dup, req = "") {
   let choices = q.choices;
   if (choices != null) {
     if (!Array.isArray(choices)) choices = null;
@@ -518,12 +526,13 @@ function finalizeKaoyanQuestion(kind, diff, usedModel, stem, q, dup) {
     copyText = stem;
     if (choices) copyText += "\n" + choices.map((c) => `${c.key}. ${c.text}`).join("\n");
   }
-  return { subject: kind, difficulty: diff, model: usedModel, stem, choices, answer, analysis, copyText, dup };
+  return { subject: kind, difficulty: diff, model: usedModel, ...(req ? { req } : {}), stem, choices, answer, analysis, copyText, dup };
 }
 
-export async function generateKaoyanQuestion(subject, modelSel = null, difficulty = "easy") {
+export async function generateKaoyanQuestion(subject, modelSel = null, difficulty = "easy", requirement = "") {
   const kind = subject === "english" || subject === "mechanical" ? subject : "math";
   const diff = normalizeDifficulty(difficulty);
+  const req = normalizeRequirement(requirement);
   const sel = modelSel ?? (await resolveSelection("quiz"));
 
   // 出题前先看历史有没有重复：近 30 天同科目的已出题干既注入提示词让模型避开，
@@ -542,6 +551,8 @@ export async function generateKaoyanQuestion(subject, modelSel = null, difficult
         .map((s, i) => `${i + 1}. ${s.length > 120 ? `${s.slice(0, 120)}…` : s}`)
         .join("\n")
     : "";
+  // 用户指定出题要求（知识点/条件）时强制题目紧扣，权重放在查重避让之前
+  const reqClause = req ? `\n\n出题要求：围绕「${req}」出题，考点和题设必须紧扣这个要求，不要偏离。` : "";
 
   let lastErr = null;
   let best = null; // 重试全撞重复时，返回相似度最低的那题兜底
@@ -551,7 +562,7 @@ export async function generateKaoyanQuestion(subject, modelSel = null, difficult
     try {
       ({ content, model: usedModel } = await chatWithFallback({
         system: PROMPTS[kind](diff),
-        user: `请出一道新题。只返回 JSON。${avoidClause}`,
+        user: `请出一道新题。只返回 JSON。${reqClause}${avoidClause}`,
         // 未显式指定时用「模型设置」里出题页存的选择
         modelSel: sel,
       }));
@@ -580,7 +591,7 @@ export async function generateKaoyanQuestion(subject, modelSel = null, difficult
         attempts: attempt,
         similarity: sim,
         deduped: attempt > 1,
-      });
+      }, req);
     }
   }
   if (!best) {
@@ -591,7 +602,7 @@ export async function generateKaoyanQuestion(subject, modelSel = null, difficult
     similarity: best.sim,
     deduped: true,
     stillSimilar: true,
-  });
+  }, req);
 }
 
 /* ---------- AI 检查作业：批改学生草稿 ---------- */

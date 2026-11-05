@@ -15,6 +15,8 @@ export type Question = {
   copyText: string;
   /** 出题用的模型（ollama:xxx / 具体模型名），切换模型后便于核对 */
   model?: string;
+  /** 出题要求（本题围绕的知识点/条件；老缓存题和导入题没有） */
+  req?: string;
   /** 出题难度（老缓存题可能没有；MD 导入题为 null） */
   difficulty?: string | null;
   /** 当天同科目的第几题（服务器落盘分配；老缓存题读历史时补算；导入题没有） */
@@ -69,6 +71,8 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   const [historyBusy, setHistoryBusy] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
   const [difficulty, setDifficulty] = useState<KaoyanDifficulty>("easy");
+  /** 出题要求（选填）：提示 AI 围绕什么知识点或条件出题，出题时随请求发给模型 */
+  const [requirement, setRequirement] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
   /** 题库视图：all=全部 / none=未分组 / 文件夹 id */
   const [activeFolder, setActiveFolder] = useState<string>("all");
@@ -104,7 +108,11 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
       const res = await fetch("/api/kaoyan/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject, difficulty }),
+        body: JSON.stringify({
+          subject,
+          difficulty,
+          ...(requirement.trim() ? { requirement: requirement.trim() } : {}),
+        }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -348,6 +356,26 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
       <p style={{ margin: "0 0 16px", color: "#5c6b7a", fontSize: "0.85rem" }}>
         练习题，非历年真题。点一次出一道；也可以导入 md 题库文件让 AI 按题拆分，题目用文件夹管理。
       </p>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
+        <span style={{ fontSize: "0.85rem", color: "#5c6b7a", whiteSpace: "nowrap" }}>出题要求</span>
+        <input
+          value={requirement}
+          disabled={busy}
+          maxLength={500}
+          placeholder="选填：提示 AI 围绕什么知识点或条件出题，如「只出泰勒公式的题」"
+          onChange={(e) => setRequirement(e.target.value)}
+          style={{
+            font: "inherit",
+            fontSize: "0.85rem",
+            padding: "8px 12px",
+            borderRadius: 8,
+            border: "1px solid #c6d0c9",
+            flex: 1,
+            minWidth: 200,
+            color: "#2f3a4a",
+          }}
+        />
+      </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <span style={{ fontSize: "0.85rem", color: "#5c6b7a" }}>难度</span>
@@ -495,13 +523,15 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         <p style={{ color: "#5c6b7a", textAlign: "center", padding: "36px 0" }}>点击「生成一题」开始。</p>
       ) : (
         <div style={{ background: "#fff", border: "1px solid #d5ddd8", borderRadius: 14, padding: "20px 18px" }}>
-          {question.seq != null || question.difficulty || question.model ? (
-            <div style={{ font: "0.72rem/1 system-ui,sans-serif", color: "#8a94a4", marginBottom: 10 }}>
+          {question.seq != null || question.difficulty || question.model || question.req ? (
+            <div style={{ font: "0.72rem/1.6 system-ui,sans-serif", color: "#8a94a4", marginBottom: 10 }}>
               {question.seq != null ? `第 ${question.seq} 题` : ""}
-              {question.seq != null && (question.difficulty || question.model) ? " · " : ""}
+              {question.seq != null && (question.difficulty || question.model || question.req) ? " · " : ""}
               {question.difficulty ? `难度：${DIFFICULTY_LABEL[question.difficulty] ?? question.difficulty}` : ""}
-              {question.difficulty && question.model ? " · " : ""}
+              {question.difficulty && (question.model || question.req) ? " · " : ""}
               {question.model ? `出题模型：${question.model}` : ""}
+              {question.model && question.req ? " · " : ""}
+              {question.req ? `要求：${question.req}` : ""}
             </div>
           ) : null}
           <div style={{ whiteSpace: "pre-wrap" }}>

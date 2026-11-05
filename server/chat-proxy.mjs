@@ -6857,8 +6857,9 @@ const server = createServer(async (req, res) => {
       const subject =
         body?.subject === "english" || body?.subject === "mechanical" ? body.subject : "math";
       const difficulty = body?.difficulty === "medium" || body?.difficulty === "hard" ? body.difficulty : "easy";
+      const requirement = typeof body?.requirement === "string" ? body.requirement : "";
       const { generateKaoyanQuestion } = await import("./kaoyanQuiz.mjs");
-      const question = await generateKaoyanQuestion(subject, null, difficulty);
+      const question = await generateKaoyanQuestion(subject, null, difficulty, requirement);
       // 落盘缓存是尽力而为：失败不影响出题，但把错误带回给前端提示
       let cacheInfo = null;
       try {
