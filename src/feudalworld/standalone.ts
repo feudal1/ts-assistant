@@ -34,7 +34,7 @@ function startGame() {
   scene.add(player.root);
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 2300);
   const keys = new Set<string>();
-  const orbit = { yaw: -0.5, pitch: 0.58, distance: 22, dragging: false, x: 0, y: 0 };
+  const orbit = { yaw: 0, pitch: 0.55, distance: 300, dragging: false, x: 0, y: 0 };
   let progress = 0;
   let elapsed = 0;
   let lastSave = 0;
@@ -87,7 +87,7 @@ function startGame() {
   prompt.addEventListener("click", interact);
   ui("#respawn").addEventListener("click", () => {
     player.root.position.set(VILLAGE_SPAWN.x, 0, VILLAGE_SPAWN.z);
-    orbit.yaw = -0.5; orbit.pitch = 0.58; orbit.distance = 22; keys.clear(); saveState();
+    orbit.yaw = 0; orbit.pitch = 0.55; orbit.distance = 300; keys.clear(); saveState();
   });
   ui("#fullscreen").addEventListener("click", () => {
     const request = document.fullscreenElement ? document.exitFullscreen() : host.requestFullscreen();
@@ -117,7 +117,7 @@ function startGame() {
   canvas.addEventListener("pointerup", () => { orbit.dragging = false; });
   canvas.addEventListener("pointercancel", () => { orbit.dragging = false; });
   canvas.addEventListener("wheel", (event) => {
-    event.preventDefault(); orbit.distance = THREE.MathUtils.clamp(orbit.distance + event.deltaY * 0.025, 8, 44);
+    event.preventDefault(); orbit.distance = THREE.MathUtils.clamp(orbit.distance + event.deltaY * 0.1, 55, 420);
   }, { passive: false });
   hud.querySelectorAll<HTMLButtonElement>("[data-key]").forEach((button) => {
     button.addEventListener("pointerdown", (event) => { event.preventDefault(); keys.add(button.dataset.key!); button.setPointerCapture(event.pointerId); });
@@ -132,34 +132,41 @@ function startGame() {
   const waypoint = new THREE.Mesh(new THREE.TorusGeometry(0.7 * WORLD_SCALE, 0.045 * WORLD_SCALE, 4, 20), new THREE.MeshBasicMaterial({ color: "#f4d684", depthTest: false, transparent: true, opacity: 0.85 }));
   waypoint.rotation.x = -Math.PI / 2; waypoint.renderOrder = 10; scene.add(waypoint);
   function drawMap() {
-    const px = (value: number) => 164 + (value / WORLD_SCALE - 8) * 2.25;
-    const pz = (value: number) => 145 + value / WORLD_SCALE * 2.25;
+    const mapScale = 3.55;
+    const px = (value: number) => 164 + value / WORLD_SCALE * mapScale;
+    const pz = (value: number) => 145 + value / WORLD_SCALE * mapScale;
     map.clearRect(0, 0, 328, 290);
     map.fillStyle = "#789367"; map.fillRect(0, 0, 328, 290);
-    const rect = (x: number, z: number, width: number, depth: number, color: string) => {
-      map.fillStyle = color;map.fillRect(px(x * WORLD_SCALE), pz(z * WORLD_SCALE), width * 2.25, depth * 2.25);
-    };
-    const route = (points: number[][], width: number) => {
-      map.beginPath();map.lineWidth = width * 2.25;map.lineJoin = "round";map.strokeStyle = "#bdba94";
-      points.forEach(([x, z], i) => { if (i) map.lineTo(px(x * WORLD_SCALE), pz(z * WORLD_SCALE)); else map.moveTo(px(x * WORLD_SCALE), pz(z * WORLD_SCALE)); });
-      map.stroke();
-    };
-    route([[0, 32], [-1, 23], [2, 15], [0, 9], [-4, 5], [-4, -3], [2, -10], [11, -19], [11, -24]], 3.5);
-    route([[-4, 5], [-8, 9], [-13, 10]], 2.5);route([[4, 2], [13, -1], [22.5, 0]], 2.8);
-    route([[-4, 16], [-11, 20], [-16, 23]], 2.3);
-    rect(23, -44, 8, 88, "#75a6a8");rect(22.5, -2, 10, 4, "#d3bf95");
+    const mapData = world.group.userData.feudalworldMap;
+    map.fillStyle = "#75a6a8";
+    map.fillRect(px(mapData.river.minX * WORLD_SCALE), pz(mapData.river.minZ * WORLD_SCALE),
+      (mapData.river.maxX - mapData.river.minX) * mapScale, (mapData.river.maxZ - mapData.river.minZ) * mapScale);
     for (const surface of [...(world.collision.surfaces ?? [])].sort((a, b) => a.height - b.height)) {
-      const level = Math.min(2, Math.max(0, Math.ceil(surface.height / WORLD_SCALE / 1.6) - 1));
-      rect(surface.minX / WORLD_SCALE, surface.minZ / WORLD_SCALE,
-        (surface.maxX - surface.minX) / WORLD_SCALE, (surface.maxZ - surface.minZ) / WORLD_SCALE,
-        ["#afba86", "#c2c59a", "#d4cfaa"][level]);
+      if (surface.elevated && surface.height > player.root.position.y + 3 * WORLD_SCALE) continue;
+      const tier = Math.min(4, Math.max(0, Math.round(surface.height / WORLD_SCALE / 6.4)));
+      map.fillStyle = ["#afba86", "#b8b894", "#c2b99c", "#c9b79a", "#d3c5a5"][tier];
+      map.fillRect(px(surface.minX), pz(surface.minZ),
+        Math.max(1, (surface.maxX - surface.minX) / WORLD_SCALE * mapScale),
+        Math.max(1, (surface.maxZ - surface.minZ) / WORLD_SCALE * mapScale));
     }
-    map.fillStyle = "#4f5c45";map.font = "10px sans-serif";
-    for (const [x, z, label] of [[-6, 22, "谷底"], [-18, -33, "北坡"], [-39, -15, "西坡"], [42, 29, "东坡"], [-17, 55, "南坡"]] as const) {
+    for (const lane of mapData.lanes) {
+      map.beginPath();map.lineWidth = Math.max(1, lane.width * mapScale);map.lineJoin = "round";
+      map.strokeStyle = lane.height ? "#8c795f" : "#d4c5a2";
+      lane.points.forEach(([x, z]: number[], i: number) => {
+        if (i) map.lineTo(px(x * WORLD_SCALE), pz(z * WORLD_SCALE));
+        else map.moveTo(px(x * WORLD_SCALE), pz(z * WORLD_SCALE));
+      });
+      map.stroke();
+    }
+    map.fillStyle = "#4f5c45";map.font = "bold 9px sans-serif";map.textAlign = "center";
+    for (const [x, z, label] of [[-23, 5, "折返楼梯"], [0, 1, "广场"], [-23, -21, "西侧街区"], [18, -10, "东侧街区"], [27, 0, "河畔桥"]] as const)
       map.fillText(label, px(x * WORLD_SCALE), pz(z * WORLD_SCALE) + 3);
-    }
     map.fillStyle = "#c7d0b4";
-    for (const wall of world.collision.colliders) map.fillRect(px(wall.minX), pz(wall.minZ), Math.max(2, px(wall.maxX) - px(wall.minX)), Math.max(2, pz(wall.maxZ) - pz(wall.minZ)));
+    for (const wall of world.collision.colliders) {
+      if ((wall.minY ?? 0) > player.root.position.y + 2 * WORLD_SCALE) continue;
+      map.fillRect(px(wall.minX), pz(wall.minZ), Math.max(1, (wall.maxX - wall.minX) / WORLD_SCALE * mapScale),
+        Math.max(1, (wall.maxZ - wall.minZ) / WORLD_SCALE * mapScale));
+    }
     if (progress < 4) {
       const point = VILLAGE_LANDMARKS[progress];map.fillStyle = "#f3d17b";
       map.beginPath();map.arc(px(point.x * WORLD_SCALE), pz(point.z * WORLD_SCALE), 6, 0, Math.PI * 2);map.fill();

@@ -5,24 +5,40 @@ import { createVillageWorld, WORLD_SCALE as S } from "../src/feudalworld/village
 import { groundHeight, moveInWorld } from "../src/feudalworld/worldPhysics";
 import { verticalStep } from "../src/feudalworld/verticalMotion";
 
-test("each resident owns a reachable home in the overlapping two-level street", () => {
+test("each resident owns a reachable home on a distinct tiered street", () => {
   const { group, collision } = createVillageWorld();
   const homes = group.userData.feudalworldResidentHomes;
   assert.equal(homes.length, 7);
+  const buildings = group.userData.feudalworldBuildings as {
+    x: number; z: number; height: number; doorX: number; doorZ: number;
+    accessRoute: { x: number; z: number; height: number }[];
+  }[];
+  const walk = (points: typeof buildings[number]["accessRoute"]) => {
+    let x = points[0].x * S, z = points[0].z * S, foot = points[0].height * S;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i], dx = (b.x - a.x) * S, dz = (b.z - a.z) * S;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (0.08 * S)));
+      for (let step = 0; step < steps; step++) {
+        const next = moveInWorld(x, z, dx / steps, dz / steps, 0.28 * S, collision, foot);
+        x = next.x; z = next.z; foot = groundHeight(x, z, collision, foot);
+      }
+      assert.ok(Math.hypot(x / S - b.x, z / S - b.z) < 0.15, "blocked resident route");
+      assert.ok(Math.abs(foot / S - b.height) < 0.3, "resident route changed tiers unexpectedly");
+    }
+  };
   for (const home of homes) {
-    const entered = moveInWorld(home.doorX, home.doorZ, home.x-home.doorX, home.z-home.doorZ, 3.5, collision, home.height);
-    assert.ok(Math.hypot(entered.x-home.x, entered.z-home.z) < .01);
+    const building = buildings.find((item) =>
+      Math.abs(item.x * S - home.x) < 0.01 && Math.abs(item.z * S - home.z) < 0.01
+      && Math.abs(item.height * S - home.height) < 0.01);
+    assert.ok(building, "resident must have a matching modelled home");
+    assert.ok(building.accessRoute.length >= 4);
+    walk(building.accessRoute);
+    walk([...building.accessRoute].reverse());
+    const entered = moveInWorld(home.doorX, home.doorZ, home.x - home.doorX, home.z - home.doorZ, 3.5, collision, home.height);
+    assert.ok(Math.hypot(entered.x - home.x, entered.z - home.z) < 0.01);
     assert.equal(groundHeight(home.doorX, home.doorZ, collision, home.height), home.height);
   }
-  assert.equal(homes[0].x, homes[3].x);
-  assert.equal(homes[0].z, homes[3].z);
-  assert.notEqual(homes[0].height, homes[3].height);
-  const top = moveInWorld(-4*S, 28*S, 0, 17*S, 3.5, collision, 0);
-  assert.equal(top.z, 45*S);
-  assert.equal(groundHeight(top.x, top.z, collision, 6.4*S), 6.4*S);
-  const drop = moveInWorld(16.5*S, 40*S, 4*S, 0, 3.5, collision, 6.4*S);
-  assert.equal(drop.x, 20.5*S);
-  assert.equal(groundHeight(drop.x, drop.z, collision, 6.4*S), 0);
+  assert.equal(new Set(homes.map((home: { height: number }) => home.height)).size, 5);
 });
 
 test("falling from high streets is continuous and lands on the lower ground", () => {

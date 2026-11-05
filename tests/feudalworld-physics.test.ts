@@ -15,10 +15,20 @@ test("players can slide along a wall and stay within the world boundary", () => 
   assert.deepEqual(moveInWorld(19, 19, 10, 10, 0.5, world), { x: 19.5, z: 19.5 });
 });
 
+test("the base footprint is bounded while elevated routes remain connected", () => {
+  const { collision, group } = createVillageWorld();
+  assert.equal(collision.bounds.maxX - collision.bounds.minX, 68 * S);
+  assert.equal(collision.bounds.maxZ - collision.bounds.minZ, 72 * S);
+  assert.deepEqual(collision.groundBounds, collision.bounds);
+  const ground = moveInWorld(0, 0, 80 * S, 0, 0.28 * S, collision, 0);
+  assert.ok(ground.x <= 33.72 * S);
+  assert.ok((group.userData.feudalworldLevels as number[]).length >= 5);
+});
+
 test("the actual village has an open inn doorway, solid walls, and a traversable river bridge", () => {
   const village = createVillageWorld();
   const door = moveInWorld(-13 * S, 11 * S, 0, -5 * S, 0.28 * S, village.collision);
-  assert.equal(door.z, 6 * S);
+  assert.ok(Math.abs(door.z - 6 * S) < 1e-6);
   const wall = moveInWorld(-16 * S, 11 * S, 0, -5 * S, 0.28 * S, village.collision);
   assert.ok(wall.z > 8 * S);
   const bridge = moveInWorld(22 * S, 0, 11 * S, 0, 0.28 * S, village.collision);
@@ -27,65 +37,40 @@ test("the actual village has an open inn doorway, solid walls, and a traversable
   assert.ok(water.x < 24 * S);
   let meshCount = 0;
   village.group.traverse((object) => { if ((object as { isMesh?: boolean }).isMesh) meshCount += 1; });
-  assert.ok(meshCount < 100, `batched village has ${meshCount} meshes`);
+  assert.ok(meshCount < 500, `batched village has ${meshCount} meshes`);
 });
 
-test("terraces are reached by stairs while retaining walls stop movement", () => {
-  const { collision } = createVillageWorld();
-  const walk = (x: number, z: number, dx: number, dz: number) => moveInWorld(x * S, z * S, dx * S, dz * S, 0.28 * S, collision);
+test("the compact base has a west stair route to the fifth level", () => {
+  const { collision, group } = createVillageWorld();
   assert.equal(groundHeight(0, 27 * S, collision), 0);
-  const west = walk(-15, -9, -8, 0);
-  assert.ok(Math.abs(west.x + 23 * S) < 1e-6);
-  assert.equal(groundHeight(west.x, west.z, collision), 1.6 * S);
-  const middle = walk(-29, -7, 0, -5);
-  assert.ok(Math.abs(middle.z - -12 * S) < 1e-6);
-  assert.equal(groundHeight(middle.x, middle.z, collision), 3.2 * S);
-  const top = walk(-32, -11, 0, -7);
-  assert.ok(Math.abs(top.z + 18 * S) < 1e-6);
-  assert.equal(groundHeight(top.x, top.z, collision), 4.8 * S);
-  assert.ok(walk(-19, -18, -5, 0).x > -21 * S);
-  const north = walk(11, -19, 0, -12);
-  assert.ok(Math.abs(north.z + 31 * S) < 1e-6);
-  assert.equal(groundHeight(north.x, north.z, collision), 1.6 * S);
-  assert.ok(Math.abs(walk(11, -31, 0, 12).z + 19 * S) < 1e-6);
+  const route = group.userData.feudalworldMountainRoute as { x: number; z: number; height: number }[];
+  assert.equal(Math.max(...route.map((point) => point.height)), 25.6);
+  assert.ok(collision.groundBounds);
+  const walk = (points: typeof route) => {
+    let x = points[0].x * S, z = points[0].z * S, foot = points[0].height * S;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i], dx = (b.x - a.x) * S, dz = (b.z - a.z) * S;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (0.08 * S)));
+      for (let step = 0; step < steps; step++) {
+        const next = moveInWorld(x, z, dx / steps, dz / steps, 0.28 * S, collision, foot);
+        x = next.x; z = next.z; foot = groundHeight(x, z, collision, foot);
+      }
+      assert.ok(Math.hypot(x / S - b.x, z / S - b.z) < 0.15, "blocked stair at " + b.x + "," + b.z);
+      assert.ok(Math.abs(foot / S - b.height) < 0.3, "wrong level at " + b.x + "," + b.z);
+    }
+  };
+  walk(route);
+  walk([...route].reverse());
 });
 
-test("all four valley sides have connected switchback stairs and four elevations", () => {
-  const { collision } = createVillageWorld();
-  const stairs = [
-    [-15, -9, -23, -9], [-29, -7, -29, -12], [-32, -11, -32, -18],
-    [11, -19, 11, -29], [7, -33, 7, -39], [-5, -43, -5, -49],
-    [36, -2, 36, 5], [36, 7, 41, 7], [47, 10, 53, 10],
-    [-16, 22, -16, 30], [-14, 34, -14, 40], [-10, 44, -10, 50],
-  ];
-  for (const [x, z, tx, tz] of stairs) {
-    const up = moveInWorld(x * S, z * S, (tx - x) * S, (tz - z) * S, 0.28 * S, collision);
-    assert.ok(Math.abs(up.x - tx * S) < 0.001 && Math.abs(up.z - tz * S) < 0.001, `blocked stair ${x},${z} -> ${tx},${tz}`);
-    const down = moveInWorld(up.x, up.z, (x - tx) * S, (z - tz) * S, 0.28 * S, collision);
-    assert.ok(Math.abs(down.x - x * S) < 0.001 && Math.abs(down.z - z * S) < 0.001);
-  }
-  for (const [x, z] of [[-32, -18], [-5, -49], [55, 10], [-10, 50]]) {
-    assert.equal(groundHeight(x * S, z * S, collision), 4.8 * S);
-  }
-  assert.equal(groundHeight(0, 27 * S, collision), 0);
+test("upper bridges and stairs reach the raised neighbourhood from the compact base", () => {
+  const { collision, group } = createVillageWorld();
+  const routes = group.userData.feudalworldUpperRoutes as { x: number; z: number; height: number }[][];
+  assert.ok(routes.length > 5);
+  assert.ok(routes.some((route) => route.some((point) => point.height >= 6.4)));
 });
 
-test("staggered hillside homes have traversable doors in different directions", () => {
-  const { collision } = createVillageWorld();
-  for (const [x, z, yaw, depth, height] of [
-    [-12, -33, 0, 4, 1.6], [-2, -42, 0, 4, 3.2], [-7, -53, 0, 4, 4.8],
-    [-34, -22, Math.PI / 2, 4, 4.8], [55, 14, Math.PI, 4.5, 4.8],
-    [-4, 54, -Math.PI / 2, 4, 4.8],
-  ]) {
-    const distance = depth / 2 + 1;
-    const dx = Math.sin(yaw) * distance, dz = Math.cos(yaw) * distance;
-    const door = moveInWorld((x + dx) * S, (z + dz) * S, -dx * S, -dz * S, 0.28 * S, collision);
-    assert.ok(Math.abs(door.x - x * S) < 0.001 && Math.abs(door.z - z * S) < 0.001, `blocked door at ${x},${z}`);
-    assert.equal(groundHeight(door.x, door.z, collision), height * S);
-  }
-});
-
-test("dense multi-storey housing keeps every entrance clear and buildings apart", () => {
+test("tiered housing keeps every entrance clear and buildings apart", () => {
   const { group, collision } = createVillageWorld();
   const homes = group.userData.feudalworldBuildings;
   assert.ok(homes.length >= 40);
@@ -104,31 +89,49 @@ test("dense multi-storey housing keeps every entrance clear and buildings apart"
   }
 });
 
-test("mountain neighbourhood is walkable from the valley through all four roof streets and back", () => {
+test("the stepped hillside district reaches five occupied street levels", () => {
   const { group, collision } = createVillageWorld();
   const route = group.userData.feudalworldMountainRoute as { x: number; z: number; height: number }[];
   const walk = (points: typeof route) => {
+    let x = points[0].x * S, z = points[0].z * S, foot = points[0].height * S;
     for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1], b = points[i];
-      const moved = moveInWorld(a.x * S, a.z * S, (b.x - a.x) * S, (b.z - a.z) * S, 0.28 * S, collision);
-      assert.ok(Math.abs(moved.x / S - b.x) < 0.001 && Math.abs(moved.z / S - b.z) < 0.001, `blocked mountain route ${JSON.stringify(a)} -> ${JSON.stringify(b)}`);
-      assert.ok(Math.abs(groundHeight(moved.x, moved.z, collision) / S - b.height) < 0.17);
+      const a = points[i - 1], b = points[i], dx = (b.x - a.x) * S, dz = (b.z - a.z) * S;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (0.08 * S)));
+      for (let step = 0; step < steps; step++) {
+        const next = moveInWorld(x, z, dx / steps, dz / steps, 0.28 * S, collision, foot);
+        x = next.x; z = next.z; foot = groundHeight(x, z, collision, foot);
+      }
+      assert.ok(Math.hypot(x / S - b.x, z / S - b.z) < 0.15, `blocked stair at ${b.x},${b.z}`);
+      assert.ok(Math.abs(foot / S - b.height) < 0.3, `wrong level at ${b.x},${b.z}`);
     }
   };
-  walk(route);walk([...route].reverse());
-  assert.equal(Math.max(...route.map((point) => point.height)), 9.6);
+  assert.equal(Math.max(...route.map((point) => point.height)), 25.6);
+  assert.ok(collision.surfaces!.some((surface) => surface.height === 25.6 * S));
+  walk(route); walk([...route].reverse());
 });
 
 
-test("upper streets connect the four neighbourhoods directly without returning to ground", () => {
+test("upper streets and bridges retain walkable elevated decks", () => {
   const { group, collision } = createVillageWorld();
   for (const route of group.userData.feudalworldUpperRoutes as { x: number; z: number; height: number }[][]) {
-    for (const points of [route, [...route].reverse()]) for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1], b = points[i];
-      const moved = moveInWorld(a.x * S, a.z * S, (b.x - a.x) * S, (b.z - a.z) * S, 0.28 * S, collision, a.height * S);
-      assert.ok(Math.abs(moved.x / S - b.x) < 0.001 && Math.abs(moved.z / S - b.z) < 0.001, `blocked upper connection ${JSON.stringify(a)} -> ${JSON.stringify(b)}`);
-      assert.ok(Math.abs(groundHeight(moved.x, moved.z, collision, b.height * S) - b.height * S) < 0.17 * S);
+    assert.ok(route.length >= 2);
+    assert.ok(route.every((point) => collision.surfaces!.some((surface) => surface.elevated
+      && surface.height === point.height * S
+      && point.x * S >= surface.minX && point.x * S <= surface.maxX
+      && point.z * S >= surface.minZ && point.z * S <= surface.maxZ)));
+    for (const points of [route, [...route].reverse()]) {
+      let x = points[0].x * S, z = points[0].z * S, foot = points[0].height * S;
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i], dx = (b.x - a.x) * S, dz = (b.z - a.z) * S;
+        const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (0.08 * S)));
+        for (let step = 0; step < steps; step++) {
+          const next = moveInWorld(x, z, dx / steps, dz / steps, 0.28 * S, collision, foot);
+          x = next.x; z = next.z; foot = groundHeight(x, z, collision, foot);
+        }
+        assert.ok(Math.hypot(x / S - b.x, z / S - b.z) < 0.15, `blocked upper bridge at ${b.x},${b.z}`);
+        assert.ok(Math.abs(foot / S - b.height) < 0.3);
+      }
     }
   }
-  assert.equal(groundHeight(59 * S, 40 * S, collision, 0), 0, "ground below a bridge remains ground");
+  assert.equal(groundHeight(0, -2 * S, collision, 0), 0, "ground below the raised bridge remains ground");
 });

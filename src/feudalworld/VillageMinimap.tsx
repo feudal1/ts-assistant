@@ -4,15 +4,11 @@ import type { WorldCollision } from "./worldPhysics";
 import { WORLD_SCALE } from "./villageWorld";
 
 export const VILLAGE_REGIONS = [
-  { x: -6, z: 23, name: "谷底街区" },
-  { x: 6, z: 38, name: "双层职业街区" },
   { x: 0, z: 1, name: "喷泉广场" },
-  { x: -3, z: -49, name: "北坡住宅区" },
-  { x: -30, z: -24, name: "西坡台地" },
-  { x: -58, z: 0, name: "山城叠建区" },
-  { x: 47, z: 28, name: "东坡住宅区" },
-  { x: -12, z: 50, name: "南坡住宅区" },
-  { x: 30, z: -20, name: "河畔" },
+  { x: -23, z: 5, name: "西侧楼梯" },
+  { x: -23, z: -21, name: "西侧街区" },
+  { x: 18, z: -10, name: "东侧街区" },
+  { x: 27, z: 0, name: "河畔木桥" },
 ] as const;
 
 export function VillageMinimap({ stage, player }: { stage: Object3D; player: Object3D | null }) {
@@ -28,23 +24,34 @@ export function VillageMinimap({ stage, player }: { stage: Object3D; player: Obj
     const draw = () => {
       const floor = player?.position.y ?? 0;
       ctx.fillStyle = "#789367"; ctx.fillRect(0, 0, 328, 288);
-      ctx.fillStyle = "#75a6a8";
-      ctx.fillRect(x(23 * WORLD_SCALE), z(-44 * WORLD_SCALE), 8 * WORLD_SCALE * scale, 88 * WORLD_SCALE * scale);
+      const mapData = stage.userData.feudalworldMap;
+      if (mapData?.river) {
+        ctx.fillStyle = "#75a6a8";
+        ctx.fillRect(x(mapData.river.minX * WORLD_SCALE), z(mapData.river.minZ * WORLD_SCALE),
+          (mapData.river.maxX - mapData.river.minX) * WORLD_SCALE * scale,
+          (mapData.river.maxZ - mapData.river.minZ) * WORLD_SCALE * scale);
+      }
       for (const surface of [...(collision.surfaces ?? [])].sort((a, b) => a.height - b.height)) {
         if (surface.elevated && surface.height > floor + 3) continue;
         ctx.fillStyle = surface.height > 4 * WORLD_SCALE ? "#d4cfaa" : "#afba86";
         ctx.fillRect(x(surface.minX), z(surface.minZ), (surface.maxX - surface.minX) * scale, (surface.maxZ - surface.minZ) * scale);
       }
-      ctx.fillStyle = "#d4c5a2";
-      ctx.fillRect(x(-2 * WORLD_SCALE), z(-20 * WORLD_SCALE), 4 * WORLD_SCALE * scale, 52 * WORLD_SCALE * scale);
-      ctx.fillRect(x(0), z(-2 * WORLD_SCALE), 32 * WORLD_SCALE * scale, 4 * WORLD_SCALE * scale);
+      for (const lane of mapData?.lanes ?? []) {
+        ctx.beginPath(); ctx.lineWidth = Math.max(1.5, lane.width * WORLD_SCALE * scale); ctx.lineJoin = "round";
+        ctx.strokeStyle = lane.height > 0 ? "#8c795f" : "#d4c5a2";
+        lane.points.forEach(([px, pz]: number[], i: number) => {
+          if (i) ctx.lineTo(x(px * WORLD_SCALE), z(pz * WORLD_SCALE));
+          else ctx.moveTo(x(px * WORLD_SCALE), z(pz * WORLD_SCALE));
+        });
+        ctx.stroke();
+      }
       ctx.fillStyle = "#52604c";
       for (const wall of collision.colliders) {
         if ((wall.minY ?? 0) > floor + 20 || (wall.maxY !== undefined && wall.maxY < floor)) continue;
         ctx.fillRect(x(wall.minX), z(wall.minZ), Math.max(1, (wall.maxX - wall.minX) * scale), Math.max(1, (wall.maxZ - wall.minZ) * scale));
       }
       ctx.font = 'bold 12px "Microsoft YaHei", sans-serif'; ctx.textAlign = "left"; ctx.fillStyle = "#243b32";
-      ctx.fillText(`当前：${floor >= 6 * WORLD_SCALE ? "高层" : "底层"} · 高度 ${(floor / WORLD_SCALE).toFixed(1)}`, 10, 18);
+      ctx.fillText(`当前：第 ${Math.round(floor / (6.4 * WORLD_SCALE)) + 1} 层`, 10, 18);
       for (const home of stage.userData.feudalworldResidentHomes ?? []) {
         ctx.fillStyle = Math.abs(home.height - floor) < 20 ? "#c05a3d" : "#c05a3d44";
         ctx.fillRect(x(home.x) - 3, z(home.z) - 3, 6, 6);
