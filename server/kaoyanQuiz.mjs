@@ -425,6 +425,16 @@ function parseLoose(s) {
       if (c === "\\") {
         const nxt = s[i + 1] ?? "";
         if ('"\\/bfnrt'.includes(nxt)) {
+          // \b \f \n \r \t 是合法 JSON 转义，但裸 LaTeX 命令也常以这些字母开头
+          //（\bigg、\frac、\neq、\rho、\times、\theta……）。后面紧跟小写字母的按
+          // LaTeX 字面量补成 \\ 放行，否则解析后会变成退格/换页/换行等控制字符
+          // 把公式吃坏（真实样例 2026-11-05：\bigg|→退格+igg|、\frac{1}{2}→换页+rac）；
+          // 紧跟其它字符的（真换行、\t 制表等）仍按控制转义放行。
+          if ("bfnrt".includes(nxt) && /[a-z]/.test(s[i + 2] ?? "")) {
+            out += "\\\\" + nxt;
+            i++;
+            continue;
+          }
           out += c + nxt;
           i++;
           continue;

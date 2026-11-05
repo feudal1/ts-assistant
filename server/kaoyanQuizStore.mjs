@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { repairMathDelims } from "./mathRepair.mjs";
 
 /**
  * 考研习题缓存：出题接口每生成一题落盘留档。
@@ -39,11 +40,30 @@ function storeFilePath(dir, date) {
   return path.join(dir, `${date}.json`);
 }
 
+/** 旧数据救援：2026-11-05 前 parseLoose 曾把裸 LaTeX 的 \b \f 吃成退格/换页控制字符
+ * 落盘（\bigg→退格+igg、\frac{1}{2}→换页+rac）。repairMathDelims 读时会还原，
+ * 在读取漏斗处过一遍，历史页展示、复制按钮、查重比对拿到的都是干净文本。 */
+function rescueStoredQuestion(q) {
+  if (!q || typeof q !== "object") return q;
+  const fix = (v) => (typeof v === "string" ? repairMathDelims(v) : v);
+  const out = {
+    ...q,
+    stem: fix(q.stem),
+    answer: fix(q.answer),
+    analysis: fix(q.analysis),
+    copyText: fix(q.copyText),
+  };
+  if (Array.isArray(q.choices)) {
+    out.choices = q.choices.map((c) => (c && typeof c === "object" ? { ...c, text: fix(c.text) } : c));
+  }
+  return out;
+}
+
 async function readDayQuestions(dir, date) {
   try {
     const text = await fs.promises.readFile(storeFilePath(dir, date), "utf8");
     const parsed = JSON.parse(text);
-    return Array.isArray(parsed?.questions) ? parsed.questions : [];
+    return Array.isArray(parsed?.questions) ? parsed.questions.map(rescueStoredQuestion) : [];
   } catch (err) {
     if (err && err.code === "ENOENT") return [];
     throw err;

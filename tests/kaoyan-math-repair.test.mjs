@@ -91,3 +91,57 @@ test("集成：非法转义 JSON 里带坏定界符的题干，parse + 修复后
     "设随机变量 \\(X\\sim N(2,4)\\)，则 \\(P(X<4)=\\)（　）。",
   );
 });
+
+test("裸 LaTeX 的 \\bigg \\frac 不再被吃成控制字符（2026-11-05 真实翻车样例）", () => {
+  // 模型真实形态：JSON 里裸写 \bigg、\frac。\b \f 是合法 JSON 转义，旧 parseLoose
+  // 放行后被 JSON.parse 解析成退格/换页控制字符（\bigg|→退格+igg|、\frac→换页+rac）。
+  // 修复规则：bfnrt 后紧跟小写字母的按 LaTeX 字面量补成 \\ 放行。
+  const raw =
+    '{"stem":"设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\\bigg|_{(1,2)}=\\)（　）",' +
+    '"choices":["\\\\(2\\\\)","4","1","\\(\\frac{1}{2}\\)"],"answer":"B"}';
+  const q = extractJson(raw);
+  assert.equal(
+    q.stem,
+    "设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\\bigg|_{(1,2)}=\\)（　）",
+  );
+  // 已按 JSON 转义写法的 \\(2\\) 走老路，不受影响
+  assert.equal(q.choices[0], "\\(2\\)");
+  assert.equal(q.choices[3], "\\(\\frac{1}{2}\\)");
+});
+
+test("常见 bfnrt 开头 LaTeX 命令全部字面量放行", () => {
+  const raw =
+    '{"stem":"\\(\\bar{x}\\neq y\\)，其中 \\(\\rho>0\\)，且 \\(\\theta\\sim N(0,1)\\)、\\(\\nabla f\\cdot\\mathbf{v}\\ne0\\)"}';
+  const q = extractJson(raw);
+  assert.equal(
+    q.stem,
+    "\\(\\bar{x}\\neq y\\)，其中 \\(\\rho>0\\)，且 \\(\\theta\\sim N(0,1)\\)、\\(\\nabla f\\cdot\\mathbf{v}\\ne0\\)",
+  );
+});
+
+test("真换行仍按控制转义放行：\\n 后跟汉字不受影响", () => {
+  const raw = '{"stem":"第一行\\n第二行 \\(x\\neq y\\)"}';
+  const q = extractJson(raw);
+  assert.equal(q.stem, "第一行\n第二行 \\(x\\neq y\\)");
+});
+
+test("旧数据救援：退格/换页控制字符还原成 \\b \\f（2026-11-05 坏题落盘形态）", () => {
+  // 下面字符串里的 \b \f 是 JS 转义写法，即真实落盘数据里的 U+0008 / U+000C
+  const badStem = "设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\bigg|_{(1,2)}=\\)（　）";
+  assert.equal(
+    repairMathDelims(badStem),
+    "设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\\bigg|_{(1,2)}=\\)（　）",
+  );
+  const badChoice = "\\(\frac{1}{2}\\)";
+  assert.equal(repairMathDelims(badChoice), "\\(\\frac{1}{2}\\)");
+});
+
+test("救援幂等：还原结果再修一遍不变", () => {
+  const once = repairMathDelims("\\(\frac{1}{2}\\)");
+  assert.equal(repairMathDelims(once), once);
+});
+
+test("正常换行与制表符不是坏数据，原样保留", () => {
+  const ok = "第一行\n第二行\t缩进内容";
+  assert.equal(repairMathDelims(ok), ok);
+});

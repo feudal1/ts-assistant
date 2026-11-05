@@ -4,7 +4,10 @@
  * 放在 MathText 入口兜底：老数据（落盘时还没修）和批改返回的文本也一并救回来。
  */
 export function repairMathDelims(raw: string | null | undefined): string {
-  const text = String(raw ?? "");
+  // 救旧版 parseLoose 吃坏的题：裸 LaTeX 的 \b \f 曾被当合法 JSON 转义解析成
+  // 退格/换页控制字符（\bigg→退格+igg、\frac→换页+rac）。这俩控制字符在题面里
+  // 不可能合法出现，还原成 LaTeX 命令开头；\n \r \t 有正常用途不还原。
+  const text = String(raw ?? "").replace(/\x08/g, "\\b").replace(/\x0c/g, "\\f");
   const n = text.length;
   let out = "";
   let i = 0;
