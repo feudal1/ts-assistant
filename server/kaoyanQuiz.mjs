@@ -119,7 +119,7 @@ function anthropicImageBlock(dataUrl) {
 
 /** Anthropic messages 协议调用：system 提独立字段，回复在 content[] 的 text 块；
  * thinking:{type:'disabled'} 关闭思考省 token，网关不认时去掉重试一次。 */
-async function chatOnceAnthropic({ url, apiKey, model, system, user, images = [] }) {
+async function chatOnceAnthropic({ url, apiKey, model, system, user, images = [], extraBody = {} }) {
   const userContent =
     images.length > 0
       ? [{ type: "text", text: user }, ...images.map(anthropicImageBlock).filter(Boolean)]
@@ -138,6 +138,7 @@ async function chatOnceAnthropic({ url, apiKey, model, system, user, images = []
         system,
         messages: [{ role: "user", content: userContent }],
         ...(withNoThinking ? { thinking: { type: "disabled" } } : {}),
+        ...extraBody,
       }),
     });
   let res = await doFetch(true);
@@ -182,7 +183,7 @@ async function chatOnceAnthropic({ url, apiKey, model, system, user, images = []
 async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [], extraBody = {} }) {
   const url = chatUrl || `${baseUrl}/v1/chat/completions`;
   if (isAnthropicEndpoint(url)) {
-    return chatOnceAnthropic({ url, apiKey, model, system, user, images });
+    return chatOnceAnthropic({ url, apiKey, model, system, user, images, extraBody });
   }
   const userContent =
     images.length > 0
@@ -315,7 +316,7 @@ async function visionWithFallback({ system, user, images }) {
  * 整条失败后，按 Wawazz → 招财猫逐家回退（「模型设置」里配的地址/模型 + 本机 Key）。
  * 钉选的云模型仍是首选，挂了照样回退——出题页现在就钉着 glm-5.2，不回退等于白配；
  * 任何请求失败都算"不行"，不只限额度错误。全部失败时把各段错误汇总抛出。 */
-export async function chatWithFallback({ system, user, images = [], modelSel = null }) {
+export async function chatWithFallback({ system, user, images = [], modelSel = null, extraBody = {} }) {
   if (modelSel?.provider === "ollama") {
     try {
       const content = await chatOnce({
@@ -330,7 +331,7 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
         // 实测 0.40.x：只传 reasoning_effort:"low" 有效；再加 think:false 反而两者都失效。
         // 必须流式：非流式要等生成完才回头，本机模型慢会撞 undici 300s 头超时（UND_ERR_HEADERS_TIMEOUT）。
         // token 上限放宽到 8000，防思考加正文被 4000 截断。
-        extraBody: { stream: true, reasoning_effort: "low", max_tokens: 8000 },
+        extraBody: { stream: true, reasoning_effort: "low", max_tokens: 8000, ...extraBody },
       });
       return { content, model: `ollama:${modelSel.model}` };
     } catch (e) {
@@ -355,7 +356,7 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
         : MODELS;
     for (const model of models) {
       try {
-        const content = await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user });
+        const content = await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user, extraBody });
         // 模型名带供应商标注（如 rab:glm-5.2），与 ollama:xxx 同一格式
         return { content, model: `${provider}:${model}` };
       } catch (e) {
@@ -388,6 +389,7 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
         model: cfg.model,
         system,
         user,
+        extraBody,
       });
       return { content, model: `${name}:${cfg.model}` };
     } catch (e) {
@@ -630,4 +632,91 @@ export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, 
     modelSel: modelSel ?? (await resolveSelection("quiz")),
   });
   return { subject: kind, model, review: repairMathDelims(String(content).trim()) };
+}
+
+/* ---------- MD 导入拆题：把 markdown 题库资料交给 AI 按题拆开 ---------- */
+
+const SPLIT_SYSTEM =
+  "你是题目整理助手。用户给你一份 markdown 资料，请把其中每一道题目完整地拆出来。要求：" +
+  "1) 只拆真正的题目（有题干，通常带问题或要求作答的部分）；章节标题、知识点讲解、说明性文字不要当成题目。" +
+  "2) 资料里有几道题就拆几道，一题不落；题干保留原文，markdown 列表和 LaTeX 公式（含定界符）原样保留。" +
+  "3) 每题输出字段：stem=题干全文；choices=选择题的选项文本数组（去掉「A.」「（A）」这类字母前缀），非选择题填 null；" +
+  "answer=资料给出的参考答案，资料没给就填「（资料未提供）」；analysis=解析，没有就填「（资料未提供）」；copyText 填空字符串（服务器会自动补）。" +
+  "4) 只返回一个 JSON 对象，不要 markdown 代码块，不要其它文字。格式：" +
+  '{"questions":[{"stem":"题干","choices":["选项1","选项2"]或null,"answer":"答案","analysis":"解析","copyText":""}]}' +
+  "。这份资料里一道完整题目都没有时返回 {\"questions\":[]}。";
+
+/** 长文按空行分块喂给模型（单段超长再硬切），每块 ≤ maxLen 字符，避免输出 token 截断 */
+export function splitMdIntoChunks(text, maxLen = 4000) {
+  const t = String(text || "")
+    .replace(/\r\n/g, "\n")
+    .trim();
+  if (!t) return [];
+  if (t.length <= maxLen) return [t];
+  const chunks = [];
+  let cur = "";
+  const pushCur = () => {
+    if (cur.trim()) chunks.push(cur.trim());
+    cur = "";
+  };
+  for (const para of t.split(/\n\s*\n/)) {
+    const piece = para.trim();
+    if (!piece) continue;
+    if (piece.length > maxLen) {
+      pushCur();
+      for (let i = 0; i < piece.length; i += maxLen) chunks.push(piece.slice(i, i + maxLen));
+      continue;
+    }
+    if (cur && cur.length + 2 + piece.length > maxLen) pushCur();
+    cur = cur ? `${cur}\n\n${piece}` : piece;
+  }
+  pushCur();
+  return chunks;
+}
+
+/** 拆题主入口：分块 → 逐块让模型拆（并发 2 路加速）→ 逐题清洗。
+ * 返回 { questions, model, errors }；全部块都失败时抛错。difficulty 不适用于导入题，落 null。 */
+export async function splitKaoyanQuestionsFromMd({ content, subject = "math", modelSel = null, maxChunks = 60, concurrency = 2 } = {}) {
+  const chunks = splitMdIntoChunks(content);
+  if (!chunks.length) throw new Error("文件内容是空的");
+  if (chunks.length > maxChunks) {
+    throw new Error(`文件太长（约 ${chunks.length} 块），请拆成多个 md 文件分批导入`);
+  }
+  const sel = modelSel ?? (await resolveSelection("quiz"));
+  const perChunk = new Array(chunks.length);
+  const errors = [];
+  let usedModel = "";
+  let next = 0;
+  async function worker() {
+    for (;;) {
+      const i = next++;
+      if (i >= chunks.length) return;
+      try {
+        const { content: raw, model } = await chatWithFallback({
+          system: SPLIT_SYSTEM,
+          user: `【markdown 资料 · 第 ${i + 1}/${chunks.length} 块】\n${chunks[i]}\n\n请把里面的题目逐题拆出，只返回 JSON。`,
+          modelSel: sel,
+          extraBody: { max_tokens: 8000 },
+        });
+        if (!usedModel && model) usedModel = model;
+        const parsed = extractJson(raw);
+        perChunk[i] = Array.isArray(parsed?.questions) ? parsed.questions : [];
+      } catch (e) {
+        errors.push(`第 ${i + 1}/${chunks.length} 块拆题失败：${e instanceof Error ? e.message : String(e)}`);
+        perChunk[i] = [];
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, chunks.length) }, worker));
+  const kind = subject === "english" || subject === "mechanical" ? subject : "math";
+  const questions = [];
+  for (const q of perChunk.flat()) {
+    const stem = repairMathDelims(String(q?.stem || "").trim());
+    if (!stem) continue;
+    questions.push(finalizeKaoyanQuestion(kind, null, usedModel, stem, q, undefined));
+  }
+  if (!questions.length && errors.length) {
+    throw new Error(`拆题失败：${errors.join("；")}`);
+  }
+  return { questions, model: usedModel, errors };
 }

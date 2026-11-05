@@ -7007,16 +7007,181 @@ const server = createServer(async (req, res) => {
         subjectParam === "english" || subjectParam === "mechanical" || subjectParam === "math"
           ? subjectParam
           : undefined;
-      const days = Math.min(90, Math.max(1, Number(params.get("days")) || 7));
-      const limit = Math.min(500, Math.max(1, Number(params.get("limit")) || 100));
+      // folder：文件夹 id = 只回该文件夹；"none" = 只回未分组；缺省不过滤
+      const folderParam = params.get("folder") || "";
+      const folder =
+        folderParam === "none" || /^[A-Za-z0-9_-]{1,80}$/.test(folderParam) ? folderParam : undefined;
+      const days = Math.min(3650, Math.max(1, Number(params.get("days")) || 7));
+      const limit = Math.min(2000, Math.max(1, Number(params.get("limit")) || 100));
       const { readKaoyanHistory } = await import("./kaoyanQuizStore.mjs");
-      const history = await readKaoyanHistory({ subject, days, limit });
+      const history = await readKaoyanHistory({ subject, folder, days, limit });
       json(res, 200, { ok: true, count: history.questions.length, questions: history.questions });
     } catch (err) {
       json(res, 500, {
         ok: false,
         message: err instanceof Error ? err.message : String(err),
       });
+    }
+    return;
+  }
+
+  // ----------------------- 题库：MD 导入拆题 + 文件夹管理 -----------------------
+
+  // 导入 md 题库文件：AI 逐块拆题后批量落盘到目标文件夹（新文件夹按需创建）
+  if (req.method === "POST" && pathname === "/api/kaoyan/import-md") {
+    try {
+      const body = await readJsonBody(req);
+      const subject =
+        body?.subject === "english" || body?.subject === "mechanical" ? body.subject : "math";
+      const content = String(body?.content || "");
+      if (!content.trim()) {
+        json(res, 400, { ok: false, message: "文件内容是空的" });
+        return;
+      }
+      if (content.length > 300_000) {
+        json(res, 400, { ok: false, message: "文件太大（超过 300KB），请拆成多个 md 分批导入" });
+        return;
+      }
+      const filename = String(body?.filename || "").slice(0, 200);
+      const { listKaoyanFolders, createKaoyanFolder, appendImportedKaoyanQuestions } = await import(
+        "./kaoyanQuizStore.mjs"
+      );
+      let folderId = String(body?.folderId || "");
+      let folderName = "";
+      if (folderId) {
+        const hit = (await listKaoyanFolders()).folders.find((f) => f?.id === folderId);
+        if (!hit) {
+          json(res, 400, { ok: false, message: "目标文件夹不存在，刷新后重选" });
+          return;
+        }
+        folderName = String(hit.name || "");
+      } else {
+        const newName =
+          String(body?.newFolderName || "").trim() || filename.replace(/\.(md|markdown|txt)$/i, "");
+        const created = await createKaoyanFolder(newName);
+        if (!created.ok) {
+          // 同名文件夹已存在 → 直接放进已有的那个；其余错误才挡
+          const hit = (await listKaoyanFolders()).folders.find(
+            (f) => f?.name === String(newName).trim().slice(0, 60),
+          );
+          if (!hit) {
+            json(res, 400, { ok: false, message: created.reason });
+            return;
+          }
+          folderId = String(hit.id);
+          folderName = String(hit.name || "");
+        } else {
+          folderId = created.folder.id;
+          folderName = created.folder.name;
+        }
+      }
+      const { splitKaoyanQuestionsFromMd } = await import("./kaoyanQuiz.mjs");
+      const split = await splitKaoyanQuestionsFromMd({ content, subject });
+      const saved = await appendImportedKaoyanQuestions({
+        subject,
+        folder: folderId,
+        origin: filename,
+        questions: split.questions,
+      });
+      // 导入题同样走 git 备份后台链
+      if (saved.count) {
+        const { syncKaoyanQuizDay } = await import("./kaoyanQuizGit.mjs");
+        syncKaoyanQuizDay(saved.date).then(
+          (r) => {
+            if (!r.ok) console.warn("[kaoyan-quiz] git 备份失败:", r.error || r.reason);
+          },
+          (err) => console.warn("[kaoyan-quiz] git 备份失败:", err instanceof Error ? err.message : String(err)),
+        );
+      }
+      json(res, 200, {
+        ok: true,
+        count: saved.count,
+        folder: { id: folderId, name: folderName },
+        model: split.model,
+        errors: split.errors,
+        date: saved.date,
+      });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/kaoyan/folders") {
+    try {
+      const { listKaoyanFolders } = await import("./kaoyanQuizStore.mjs");
+      const { folders } = await listKaoyanFolders();
+      json(res, 200, { ok: true, folders });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/kaoyan/folders") {
+    try {
+      const body = await readJsonBody(req);
+      const { createKaoyanFolder } = await import("./kaoyanQuizStore.mjs");
+      const result = await createKaoyanFolder(body?.name);
+      if (!result.ok) {
+        json(res, 400, { ok: false, message: result.reason });
+        return;
+      }
+      json(res, 200, { ok: true, folder: result.folder });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "PUT" && pathname === "/api/kaoyan/folders") {
+    try {
+      const body = await readJsonBody(req);
+      const { renameKaoyanFolder } = await import("./kaoyanQuizStore.mjs");
+      const result = await renameKaoyanFolder(body?.id, body?.name);
+      if (!result.ok) {
+        json(res, 400, { ok: false, message: result.reason });
+        return;
+      }
+      json(res, 200, { ok: true, folder: result.folder });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (req.method === "DELETE" && pathname === "/api/kaoyan/folders") {
+    try {
+      const requestUrl = new URL(req.url || "", "http://127.0.0.1");
+      const { deleteKaoyanFolder } = await import("./kaoyanQuizStore.mjs");
+      const result = await deleteKaoyanFolder(requestUrl.searchParams.get("id") || "");
+      if (!result.ok) {
+        json(res, 400, { ok: false, message: result.reason });
+        return;
+      }
+      json(res, 200, { ok: true, id: result.id });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  // 题目移动到文件夹（folder 空 = 移回未分组）
+  if (req.method === "POST" && pathname === "/api/kaoyan/move") {
+    try {
+      const body = await readJsonBody(req);
+      const { moveKaoyanQuestion } = await import("./kaoyanQuizStore.mjs");
+      const result = await moveKaoyanQuestion(body?.id, body?.folder);
+      if (!result.ok) {
+        json(res, 400, { ok: false, message: result.reason });
+        return;
+      }
+      json(res, 200, { ok: true, id: result.id, folder: result.folder, date: result.date });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
     }
     return;
   }

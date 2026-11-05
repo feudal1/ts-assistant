@@ -64,7 +64,8 @@ async function doAppendKaoyanQuestion(question) {
   const date = todayKey();
   const dir = await resolveStoreDir();
   const questions = await readDayQuestions(dir, date);
-  const seq = questions.filter((q) => q?.subject === question.subject).length + 1;
+  // seq 只数 AI 生成的题（MD 导入题没有「当天第几题」的概念，不占号）
+  const seq = questions.filter((q) => q?.subject === question.subject && q?.source !== "import").length + 1;
   const record = {
     id: `kq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     date,
@@ -84,24 +85,34 @@ async function doAppendKaoyanQuestion(question) {
 }
 
 /**
- * 读最近 days 天（含今天）的缓存题，可选按科目过滤，新题在前。
+ * 读最近 days 天（含今天）的缓存题，可选按科目 / 文件夹过滤，新题在前。
+ * folder：文件夹 id = 只回该文件夹的题；"none" = 只回未分组的题；缺省不过滤。
  */
-export async function readKaoyanHistory({ subject, days = 7, limit = 100 } = {}) {
+export async function readKaoyanHistory({ subject, folder, days = 7, limit = 100 } = {}) {
   const dir = await resolveStoreDir();
-  const dates = [];
-  for (let i = 0; i < days; i++) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    dates.push(todayKey(d));
+  const from = new Date();
+  from.setDate(from.getDate() - (Math.max(1, days) - 1));
+  const cutoff = todayKey(from);
+  let names = [];
+  try {
+    // 目录列一次再按日期过滤，比逐日 stat 快得多（days 拉满时也就几百个条目）
+    names = (await fs.promises.readdir(dir))
+      .map((n) => (/^(\d{4}-\d{2}-\d{2})\.json$/.exec(n)?.[1] ?? ""))
+      .filter((d) => d && d >= cutoff)
+      .sort()
+      .reverse();
+  } catch {
+    names = [];
   }
   const perDay = await Promise.all(
-    dates.map(async (date) => {
+    names.map(async (date) => {
       try {
         const dayQs = await readDayQuestions(dir, date);
-        // seq 分配（2026-11-03）之前落的老题没有 seq：按当天文件顺序（即生成顺序）按科目补算
+        // seq 分配（2026-11-03）之前落的老题没有 seq：按当天文件顺序（即生成顺序）按科目补算。
+        // MD 导入的题（source:"import"）没有「当天第几题」的概念，不参与补算
         const counters = new Map();
         return dayQs.map((q) => {
-          if (!q || q.seq != null) return q;
+          if (!q || q.seq != null || q.source === "import") return q;
           const key = String(q.subject || "");
           const next = (counters.get(key) || 0) + 1;
           counters.set(key, next);
@@ -114,8 +125,178 @@ export async function readKaoyanHistory({ subject, days = 7, limit = 100 } = {})
   );
   let all = perDay.flat();
   if (subject) all = all.filter((q) => q.subject === subject);
+  if (folder === "none") all = all.filter((q) => !q?.folder);
+  else if (folder) all = all.filter((q) => q?.folder === folder);
   all.sort((a, b) => String(b.generatedAt || "").localeCompare(String(a.generatedAt || "")));
   return { dir, questions: all.slice(0, limit) };
+}
+
+/* ---------- 题库文件夹：<my_data>/kaoyan_quiz/folders.json ----------
+ * 题本身还在日文件里，靠记录上的 folder 字段归属；没这个字段 = 「未分组」。 */
+
+function foldersFilePath(dir) {
+  return path.join(dir, "folders.json");
+}
+
+async function readFoldersFile(dir) {
+  try {
+    const parsed = JSON.parse(await fs.promises.readFile(foldersFilePath(dir), "utf8"));
+    return Array.isArray(parsed?.folders) ? parsed.folders : [];
+  } catch (err) {
+    if (err && err.code === "ENOENT") return [];
+    throw err;
+  }
+}
+
+async function writeFoldersFile(dir, folders) {
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(foldersFilePath(dir), `${JSON.stringify({ folders }, null, 2)}\n`, "utf8");
+}
+
+function cleanFolderName(name) {
+  return String(name || "").replace(/[\r\n]+/g, " ").trim().slice(0, 60);
+}
+
+export async function listKaoyanFolders() {
+  const dir = await resolveStoreDir();
+  return { dir, folders: await readFoldersFile(dir) };
+}
+
+export async function createKaoyanFolder(name) {
+  const clean = cleanFolderName(name);
+  if (!clean) return { ok: false, reason: "文件夹名不能为空" };
+  const dir = await resolveStoreDir();
+  const folders = await readFoldersFile(dir);
+  if (folders.some((f) => f?.name === clean)) return { ok: false, reason: `文件夹「${clean}」已存在` };
+  const folder = {
+    id: `fd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    name: clean,
+    createdAt: new Date().toISOString(),
+  };
+  folders.push(folder);
+  await writeFoldersFile(dir, folders);
+  return { ok: true, folder };
+}
+
+export async function renameKaoyanFolder(id, name) {
+  if (!DRAFT_ID_RE.test(String(id || ""))) return { ok: false, reason: "文件夹 id 不合法" };
+  const clean = cleanFolderName(name);
+  if (!clean) return { ok: false, reason: "文件夹名不能为空" };
+  const dir = await resolveStoreDir();
+  const folders = await readFoldersFile(dir);
+  const folder = folders.find((f) => f?.id === id);
+  if (!folder) return { ok: false, reason: "文件夹不存在" };
+  if (folders.some((f) => f?.id !== id && f?.name === clean)) {
+    return { ok: false, reason: `文件夹「${clean}」已存在` };
+  }
+  folder.name = clean;
+  await writeFoldersFile(dir, folders);
+  return { ok: true, folder };
+}
+
+/** 删除文件夹：题目不删，把归属它的记录的 folder 字段清掉回到「未分组」（尽力而为） */
+export async function deleteKaoyanFolder(id) {
+  if (!DRAFT_ID_RE.test(String(id || ""))) return { ok: false, reason: "文件夹 id 不合法" };
+  const dir = await resolveStoreDir();
+  const folders = await readFoldersFile(dir);
+  const idx = folders.findIndex((f) => f?.id === id);
+  if (idx < 0) return { ok: false, reason: "文件夹不存在" };
+  folders.splice(idx, 1);
+  await writeFoldersFile(dir, folders);
+  try {
+    const names = (await fs.promises.readdir(dir)).filter((n) => /^(\d{4}-\d{2}-\d{2})\.json$/.test(n));
+    for (const name of names) {
+      const filePath = path.join(dir, name);
+      let parsed;
+      try {
+        parsed = JSON.parse(await fs.promises.readFile(filePath, "utf8"));
+      } catch {
+        continue;
+      }
+      const qs = Array.isArray(parsed?.questions) ? parsed.questions : null;
+      if (!qs) continue;
+      let changed = false;
+      for (const q of qs) {
+        if (q && q.folder === id) {
+          delete q.folder;
+          changed = true;
+        }
+      }
+      if (changed) await fs.promises.writeFile(filePath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+    }
+  } catch {
+    // 清归属失败不挡删除：文件夹已经没了，前端按未分组兜底
+  }
+  return { ok: true, id };
+}
+
+/* ---------- MD 导入的题目批量落盘 / 移动题目 ---------- */
+
+/** 一次导入的题批量 append 到当天文件：source:"import"、origin=来源文件名、folder=归属文件夹。
+ * 与出题 appendKaoyanQuestion 共用同一条串行链，避免并发写互相覆盖丢题。 */
+export function appendImportedKaoyanQuestions({ subject, folder = "", origin = "", questions }) {
+  const run = appendChain.then(() => doAppendImportedKaoyanQuestions({ subject, folder, origin, questions }));
+  appendChain = run.catch(() => {});
+  return run;
+}
+
+async function doAppendImportedKaoyanQuestions({ subject, folder, origin, questions }) {
+  const list = (Array.isArray(questions) ? questions : []).filter((q) => q && String(q?.stem || "").trim());
+  const date = todayKey();
+  if (!list.length) return { date, count: 0, ids: [] };
+  const dir = await resolveStoreDir();
+  const dayQs = await readDayQuestions(dir, date);
+  const importedAt = new Date().toISOString();
+  const records = list.map((q) => ({
+    id: `kq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}_${Math.random().toString(36).slice(2, 6)}`,
+    date,
+    generatedAt: importedAt,
+    source: "import",
+    ...(origin ? { origin: String(origin).slice(0, 200) } : {}),
+    ...(folder ? { folder: String(folder) } : {}),
+    ...q,
+  }));
+  const filePath = storeFilePath(dir, date);
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(
+    filePath,
+    `${JSON.stringify({ date, questions: [...dayQs, ...records] }, null, 2)}\n`,
+    "utf8",
+  );
+  return { date, count: records.length, ids: records.map((r) => r.id) };
+}
+
+/** 移动题目到文件夹（folder="" = 移回未分组）：扫日文件找到 id 改 folder 字段 */
+export async function moveKaoyanQuestion(id, folder) {
+  const cleanId = String(id || "");
+  if (!DRAFT_ID_RE.test(cleanId)) return { ok: false, reason: "题目 id 不合法" };
+  const folderId = String(folder || "");
+  if (folderId && !DRAFT_ID_RE.test(folderId)) return { ok: false, reason: "文件夹 id 不合法" };
+  const dir = await resolveStoreDir();
+  let names = [];
+  try {
+    names = (await fs.promises.readdir(dir)).filter((n) => /^(\d{4}-\d{2}-\d{2})\.json$/.test(n)).sort().reverse();
+  } catch {
+    return { ok: false, reason: "题目目录不可读" };
+  }
+  for (const name of names) {
+    const filePath = path.join(dir, name);
+    let parsed;
+    try {
+      parsed = JSON.parse(await fs.promises.readFile(filePath, "utf8"));
+    } catch {
+      continue;
+    }
+    const qs = Array.isArray(parsed?.questions) ? parsed.questions : null;
+    if (!qs) continue;
+    const target = qs.find((q) => q?.id === cleanId);
+    if (!target) continue;
+    if (folderId) target.folder = folderId;
+    else delete target.folder;
+    await fs.promises.writeFile(filePath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+    return { ok: true, id: cleanId, folder: folderId, date: name.slice(0, 10) };
+  }
+  return { ok: false, reason: "找不到这道题" };
 }
 
 /* ---------- 草稿纸：每道题一张，<my_data>/kaoyan_quiz/drafts/<题目id>.json ---------- */

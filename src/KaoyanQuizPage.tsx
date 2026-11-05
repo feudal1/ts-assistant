@@ -15,12 +15,18 @@ export type Question = {
   copyText: string;
   /** 出题用的模型（ollama:xxx / 具体模型名），切换模型后便于核对 */
   model?: string;
-  /** 出题难度（老缓存题可能没有） */
-  difficulty?: string;
-  /** 当天同科目的第几题（服务器落盘分配；老缓存题读历史时补算） */
+  /** 出题难度（老缓存题可能没有；MD 导入题为 null） */
+  difficulty?: string | null;
+  /** 当天同科目的第几题（服务器落盘分配；老缓存题读历史时补算；导入题没有） */
   seq?: number;
   /** 出题查重结果（历史缓存题没有）：similarity=与近 30 天历史题的最高相似度 */
   dup?: { attempts: number; similarity: number; deduped?: boolean; stillSimilar?: boolean };
+  /** 所属题库文件夹 id（没有 = 未分组） */
+  folder?: string;
+  /** MD 导入题标记 */
+  source?: string;
+  /** MD 导入题的来源文件名 */
+  origin?: string;
 };
 
 /** 后端 my_data/kaoyan_quiz 落盘的缓存题（/api/kaoyan/history 返回项） */
@@ -34,6 +40,9 @@ type HistoryItem = Question & {
 
 export type KaoyanSubject = "math" | "english" | "mechanical";
 export type KaoyanDifficulty = "easy" | "medium" | "hard";
+
+/** 题库文件夹（服务器 folders.json；题目记录靠 folder 字段归属，没有 = 未分组） */
+type Folder = { id: string; name: string; createdAt: string };
 
 const DIFFICULTY_OPTIONS: { value: KaoyanDifficulty; label: string }[] = [
   { value: "easy", label: "简单" },
@@ -60,6 +69,20 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   const [historyBusy, setHistoryBusy] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
   const [difficulty, setDifficulty] = useState<KaoyanDifficulty>("easy");
+  const [folders, setFolders] = useState<Folder[]>([]);
+  /** 题库视图：all=全部 / none=未分组 / 文件夹 id */
+  const [activeFolder, setActiveFolder] = useState<string>("all");
+  /** 新建/重命名文件夹的行内输入框（folderMode 非空 = 显示） */
+  const [folderMode, setFolderMode] = useState<"create" | "rename" | "">("");
+  const [folderInput, setFolderInput] = useState("");
+  /** MD 导入：选好的文件 + 目标文件夹（__new__ = 用文件名建新文件夹）+ 进度 */
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importFile, setImportFile] = useState<{ name: string; content: string } | null>(null);
+  const [importTarget, setImportTarget] = useState("__new__");
+  const [importFolderName, setImportFolderName] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [moving, setMoving] = useState(false);
   const SUBJECT_META: Record<KaoyanSubject, { accent: string; title: string }> = {
     math: { accent: "#2a7a5c", title: "考研数学一" },
     english: { accent: "#3a5a9a", title: "考研英语一" },
@@ -104,16 +127,17 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     }
   }
 
+  // 题库视图拉全量（days 拉满），按文件夹在前端分片；导入题也在这里
   const loadHistory = useCallback(async () => {
     setHistoryBusy(true);
     try {
-      const res = await fetch(`/api/kaoyan/history?subject=${subject}&days=30&limit=50`);
+      const res = await fetch(`/api/kaoyan/history?subject=${subject}&days=3650&limit=2000`);
       const data = (await res.json()) as {
         ok?: boolean;
         message?: string;
         questions?: HistoryItem[];
       };
-      if (!res.ok || !data.ok) throw new Error(data.message || "读历史失败");
+      if (!res.ok || !data.ok) throw new Error(data.message || "读题库失败");
       setHistory(data.questions ?? []);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -122,24 +146,48 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     }
   }, [subject]);
 
-  // 进页面自动加载历史列表，不用手动点开
+  // 进页面自动加载题库列表，不用手动点开
   useEffect(() => {
     setHistory([]);
     void loadHistory();
   }, [loadHistory]);
 
+  const loadFolders = useCallback(async () => {
+    try {
+      const res = await fetch("/api/kaoyan/folders");
+      const data = (await res.json()) as { ok?: boolean; folders?: Folder[] };
+      if (res.ok && data.ok) setFolders(data.folders ?? []);
+    } catch {
+      // 文件夹读不到不挡做题
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFolders();
+  }, [loadFolders]);
+
+  /** 当前文件夹视图下的题：all=全部 / none=未分组 / 指定文件夹 */
+  const shownQuestions = useMemo(() => {
+    const list = history ?? [];
+    if (activeFolder === "all") return list;
+    if (activeFolder === "none") return list.filter((h) => !h.folder);
+    return list.filter((h) => h.folder === activeFolder);
+  }, [history, activeFolder]);
+
   const historyGroups = useMemo(() => {
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const groups: { label: string; items: HistoryItem[] }[] = [];
-    for (const h of history ?? []) {
-      const label = h.date === today ? "今天" : h.date.slice(5).replace("-", "/");
+    for (const h of shownQuestions) {
+      const label = h.date.slice(5).replace("-", "/");
       const last = groups[groups.length - 1];
       if (last && last.label === label) last.items.push(h);
       else groups.push({ label, items: [h] });
     }
     return groups;
-  }, [history]);
+  }, [shownQuestions]);
+
+  const folderName = (id: string) => folders.find((f) => f.id === id)?.name ?? "未知文件夹";
+  const activeFolderLabel = () =>
+    activeFolder === "all" ? "全部" : activeFolder === "none" ? "未分组" : folderName(activeFolder);
 
   async function copyQuestion() {
     if (!question) return;
@@ -158,11 +206,147 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     window.setTimeout(() => setCopied(false), 1200);
   }
 
+  /* ---------- MD 导入拆题 ---------- */
+
+  async function onPickFile(file: File) {
+    let content = "";
+    try {
+      content = await file.text();
+    } catch {
+      setError("读文件失败");
+      return;
+    }
+    if (!content.trim()) {
+      setError("这个文件是空的");
+      return;
+    }
+    setError("");
+    setImportMsg(null);
+    setImportFile({ name: file.name, content });
+    setImportTarget("__new__");
+    setImportFolderName(file.name.replace(/\.[^.]+$/, ""));
+  }
+
+  async function startImport() {
+    if (!importFile || importing) return;
+    setImporting(true);
+    setImportMsg(null);
+    try {
+      const res = await fetch("/api/kaoyan/import-md", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject,
+          content: importFile.content,
+          filename: importFile.name,
+          ...(importTarget === "__new__"
+            ? { newFolderName: importFolderName.trim() || importFile.name.replace(/\.[^.]+$/, "") }
+            : { folderId: importTarget }),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        count?: number;
+        folder?: { id: string; name: string };
+        errors?: string[];
+      };
+      if (!res.ok || !data.ok) throw new Error(data.message || "导入失败");
+      const failed = data.errors?.length ?? 0;
+      const text = data.count
+        ? `导入完成：AI 拆出 ${data.count} 题，已存入「${data.folder?.name ?? ""}」${
+            failed ? `；另有 ${failed} 块拆题失败，可重试补导` : ""
+          }`
+        : `整份资料没拆出题目（可能没有完整题目）${failed ? `；${failed} 块拆题失败：${data.errors?.[0] ?? ""}` : ""}`;
+      setImportMsg({ ok: Boolean(data.count), text });
+      if (data.folder?.id) setActiveFolder(data.folder.id);
+      setImportFile(null);
+      void loadFolders();
+      void loadHistory();
+    } catch (e) {
+      setImportMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  /* ---------- 文件夹管理 ---------- */
+
+  async function submitFolder() {
+    const name = folderInput.trim();
+    if (!name) {
+      setFolderMode("");
+      return;
+    }
+    try {
+      if (folderMode === "create") {
+        const res = await fetch("/api/kaoyan/folders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        const data = (await res.json()) as { ok?: boolean; message?: string; folder?: Folder };
+        if (!res.ok || !data.ok) throw new Error(data.message || "新建文件夹失败");
+        await loadFolders();
+        setActiveFolder(data.folder?.id ?? "all");
+      } else if (folderMode === "rename" && activeFolder !== "all" && activeFolder !== "none") {
+        const res = await fetch("/api/kaoyan/folders", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: activeFolder, name }),
+        });
+        const data = (await res.json()) as { ok?: boolean; message?: string };
+        if (!res.ok || !data.ok) throw new Error(data.message || "重命名失败");
+        await loadFolders();
+      }
+      setFolderMode("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function deleteActiveFolder() {
+    if (activeFolder === "all" || activeFolder === "none") return;
+    if (!window.confirm(`删除文件夹「${folderName(activeFolder)}」？里面的题目会回到「未分组」，题目本身不删。`)) return;
+    try {
+      const res = await fetch(`/api/kaoyan/folders?id=${encodeURIComponent(activeFolder)}`, { method: "DELETE" });
+      const data = (await res.json()) as { ok?: boolean; message?: string };
+      if (!res.ok || !data.ok) throw new Error(data.message || "删除失败");
+      setActiveFolder("all");
+      await loadFolders();
+      void loadHistory();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /* ---------- 题目移动到文件夹 ---------- */
+
+  async function moveQuestion(q: Question, folder: string) {
+    if (!q?.id || moving) return;
+    setMoving(true);
+    try {
+      const res = await fetch("/api/kaoyan/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: q.id, folder }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string };
+      if (!res.ok || !data.ok) throw new Error(data.message || "移动失败");
+      setQuestion({ ...q, folder: folder || undefined });
+      if (history != null) void loadHistory();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMoving(false);
+    }
+  }
+
   return (
     <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 16px 48px" }}>
       <h1 style={{ margin: "0 0 6px", fontSize: "1.35rem", color: accent }}>{title}</h1>
       <p style={{ margin: "0 0 16px", color: "#5c6b7a", fontSize: "0.85rem" }}>
-        练习题，非历年真题。点一次出一道，生成的题会缓存到服务器留档。
+        练习题，非历年真题。点一次出一道；也可以导入 md 题库文件让 AI 按题拆分，题目用文件夹管理。
       </p>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -211,6 +395,26 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         >
           草稿纸
         </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".md,.markdown,.txt"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void onPickFile(f);
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={importing}
+          style={btn(accent, false)}
+          title="选一个 md 题库文件，AI 自动按题拆分后存进文件夹"
+        >
+          导入MD
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -219,7 +423,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
           }}
           style={btn(accent, false)}
         >
-          {history == null ? "历史记录" : "收起历史"}
+          {history == null ? "题库" : "收起题库"}
         </button>
         {history != null ? (
           <button type="button" onClick={() => void loadHistory()} disabled={historyBusy} style={btn(accent, false)}>
@@ -236,6 +440,47 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         </button>
         <ModelPicker page="quiz" style={{ marginLeft: "auto" }} />
       </div>
+      {importFile ? (
+        <div style={{ background: "#fff", border: `1px solid ${accent}`, borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
+          <div style={{ fontWeight: 650, marginBottom: 8, fontSize: "0.9rem" }}>
+            导入 {importFile.name}（{(importFile.content.length / 1024).toFixed(1)} KB）· AI 按题拆分
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: "0.85rem", color: "#5c6b7a" }}>
+            <span>存入</span>
+            <select
+              value={importTarget}
+              disabled={importing}
+              onChange={(e) => setImportTarget(e.target.value)}
+              style={{ font: "inherit", fontSize: "0.85rem", padding: "7px 10px", borderRadius: 8, border: "1px solid #c6d0c9", color: "#2f3a4a" }}
+            >
+              <option value="__new__">新文件夹</option>
+              {folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+            {importTarget === "__new__" ? (
+              <input
+                value={importFolderName}
+                disabled={importing}
+                placeholder="文件夹名"
+                onChange={(e) => setImportFolderName(e.target.value)}
+                style={{ font: "inherit", fontSize: "0.85rem", padding: "7px 10px", borderRadius: 8, border: "1px solid #c6d0c9", width: 180 }}
+              />
+            ) : null}
+            <button type="button" onClick={() => void startImport()} disabled={importing} style={btn(accent, true)}>
+              {importing ? "AI 拆题中…（题多要等几分钟）" : "开始导入"}
+            </button>
+            <button type="button" onClick={() => setImportFile(null)} disabled={importing} style={btn(accent, false)}>
+              取消
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {importMsg ? (
+        <p style={{ color: importMsg.ok ? "#2a7a5c" : "#9b2c2c", margin: "0 0 10px", fontSize: "0.85rem" }}>{importMsg.text}</p>
+      ) : null}
       {error ? <p style={{ color: "#9b2c2c" }}>{error}</p> : null}
       {question?.dup?.stillSimilar ? (
         <p style={{ color: "#8a6d1e", margin: "0 0 10px", fontSize: "0.85rem" }}>
@@ -281,15 +526,103 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
               </div>
             </div>
           ) : null}
+          {question.id && folders.length > 0 ? (
+            <div style={{ marginTop: 14, display: "flex", gap: 8, alignItems: "center", fontSize: "0.8rem", color: "#5c6b7a" }}>
+              <span>所属文件夹</span>
+              <select
+                value={question.folder || ""}
+                disabled={moving}
+                onChange={(e) => void moveQuestion(question, e.target.value)}
+                title="把这道题挪到别的文件夹"
+                style={{ font: "inherit", fontSize: "0.8rem", padding: "5px 8px", borderRadius: 8, border: "1px solid #c6d0c9", color: "#2f3a4a" }}
+              >
+                <option value="">未分组</option>
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
         </div>
       )}
       {history != null ? (
         <div style={{ marginTop: 20 }}>
           <div style={{ fontWeight: 650, marginBottom: 8, color: "#3c4658" }}>
-            历史记录 · 近 30 天 {history.length} 题{historyBusy ? "（加载中…）" : "（点题回看）"}
+            题库 · {activeFolderLabel()} {shownQuestions.length} 题{historyBusy ? "（加载中…）" : "（点题回看）"}
           </div>
-          {history.length === 0 && !historyBusy ? (
-            <p style={{ color: "#5c6b7a", fontSize: "0.85rem" }}>最近 30 天没有缓存题。</p>
+          {/* 文件夹条：全部 / 未分组 / 各文件夹 + 新建；选中具体文件夹时可改名/删除 */}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+            <button type="button" onClick={() => setActiveFolder("all")} style={chipStyle(activeFolder === "all", accent)}>
+              全部（{(history ?? []).length}）
+            </button>
+            <button type="button" onClick={() => setActiveFolder("none")} style={chipStyle(activeFolder === "none", accent)}>
+              未分组（{(history ?? []).filter((h) => !h.folder).length}）
+            </button>
+            {folders.map((f) => (
+              <button key={f.id} type="button" onClick={() => setActiveFolder(f.id)} style={chipStyle(activeFolder === f.id, accent)}>
+                {f.name}（{(history ?? []).filter((h) => h.folder === f.id).length}）
+              </button>
+            ))}
+            {folderMode === "" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setFolderMode("create");
+                  setFolderInput("");
+                }}
+                style={chipStyle(false, accent)}
+              >
+                ＋新建
+              </button>
+            ) : null}
+            {activeFolder !== "all" && activeFolder !== "none" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFolderMode("rename");
+                    setFolderInput(folderName(activeFolder));
+                  }}
+                  style={chipStyle(false, accent)}
+                  title="重命名当前文件夹"
+                >
+                  ✎改名
+                </button>
+                <button type="button" onClick={() => void deleteActiveFolder()} style={chipStyle(false, accent)} title="删除文件夹，题目回到未分组">
+                  🗑删除
+                </button>
+              </>
+            ) : null}
+          </div>
+          {folderMode !== "" ? (
+            <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+              <input
+                value={folderInput}
+                autoFocus
+                placeholder={folderMode === "create" ? "新文件夹名" : "新名字"}
+                onChange={(e) => setFolderInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void submitFolder();
+                  if (e.key === "Escape") setFolderMode("");
+                }}
+                style={{ font: "inherit", fontSize: "0.85rem", padding: "6px 10px", borderRadius: 8, border: "1px solid #c6d0c9", flex: 1, minWidth: 160 }}
+              />
+              <button type="button" onClick={() => void submitFolder()} style={btn(accent, true)}>
+                确定
+              </button>
+              <button type="button" onClick={() => setFolderMode("")} style={btn(accent, false)}>
+                取消
+              </button>
+            </div>
+          ) : null}
+          {shownQuestions.length === 0 && !historyBusy ? (
+            <p style={{ color: "#5c6b7a", fontSize: "0.85rem" }}>
+              {activeFolder === "all"
+                ? "还没有缓存题。生成一题，或点「导入MD」把题库文件交给 AI 拆题。"
+                : "这个文件夹还没有题。打开题目后可以用「所属文件夹」把题挪进来。"}
+            </p>
           ) : (
             historyGroups.map((g) => (
               <div key={g.label} style={{ marginBottom: 10 }}>
@@ -326,8 +659,9 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
                         }}
                       >
                         <span style={{ color: "#8a94a4", marginRight: 8 }}>
-                          {typeof h.seq === "number" ? `第${h.seq}题 ` : ""}
-                          {historyTime(h.generatedAt)}
+                          {h.source === "import"
+                            ? `导入 ${h.date.slice(5).replace("-", "/")}`
+                            : `${typeof h.seq === "number" ? `第${h.seq}题 ` : ""}${historyTime(h.generatedAt)}`}
                         </span>
                         {cleanSnippet(h.stem).slice(0, 60)}
                         {cleanSnippet(h.stem).length > 60 ? "…" : ""}
@@ -395,5 +729,19 @@ function btn(accent: string, primary: boolean): CSSProperties {
     border: primary ? "none" : `1px solid ${accent}`,
     background: primary ? accent : "#fff",
     color: primary ? "#fff" : accent,
+  };
+}
+
+/** 题库文件夹条的小圆角片（全部 / 未分组 / 各文件夹） */
+function chipStyle(active: boolean, accent: string): CSSProperties {
+  return {
+    font: "inherit",
+    fontSize: "0.8rem",
+    padding: "5px 12px",
+    borderRadius: 999,
+    cursor: "pointer",
+    border: `1px solid ${accent}`,
+    background: active ? accent : "#fff",
+    color: active ? "#fff" : accent,
   };
 }
