@@ -310,10 +310,11 @@ export default function App() {
 
   useEffect(() => {
     if (detachedLayout) return;
+    // 页面名放最前：浏览器多开标签时靠标题分清是哪个页，应用名/版本跟在后面
     document.title = joinWindowTitle(
+      ROOT_TAB_LABELS[tab],
       APP_DISPLAY_NAME,
       codeVersionShort,
-      ROOT_TAB_LABELS[tab],
     );
   }, [detachedLayout, codeVersionShort, tab]);
 
