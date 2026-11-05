@@ -1,3 +1,4 @@
+import { followRider, mountOf } from "../feudalworld/horse";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
@@ -102,6 +103,7 @@ export function CharacterController({
   const lastWorldSpawnRef = useRef(worldSpawn);
   const padSeenRef = useRef(false);
   const fpRef = useRef({ on: false, yaw: 0, pitch: -0.04 });
+  const liftRef = useRef(0);
   const scratch = useRef({
     move: new THREE.Vector3(),
     forward: new THREE.Vector3(),
@@ -168,6 +170,9 @@ export function CharacterController({
     yawRef.current = worldSpawn ? Math.PI : 0;
     object.rotation.y = yawRef.current;
     jumpRef.current = { time: -1, ground: object.position.y, pressed: false, velocity: 0 };
+    // Resetting always puts the rider back on foot; the horse stays where it was left.
+    delete object.userData.feudalMount;
+    liftRef.current = 0;
   }, [resetKey, object, worldSpawn]);
 
   /** 把相机放到第三人称机位（角色身后 tpDist、离地 tpHeight） */
@@ -191,9 +196,13 @@ export function CharacterController({
     }
   }, [firstPerson, fpFov, tpDist, tpHeight, camera, applyTpPose]);
 
-  useFrame((_, rawDelta) => {
+  useFrame((frameState, rawDelta) => {
     const movementAllowed = movementEnabled && !object.userData.feudalClassroomOpen;
     const dt = Math.min(rawDelta, 0.05);
+    // Riding: physics works at hoof level, the rider is drawn at saddle height afterwards.
+    object.position.y -= liftRef.current;
+    const riding = mountOf(object);
+    liftRef.current = 0;
     const s = scratch.current;
 
     // ---- 输入采集：手柄优先，键盘叠加 ----
@@ -243,14 +252,14 @@ export function CharacterController({
         .addScaledVector(s.right, ax);
       if (s.move.lengthSq() > 1e-6) {
         s.move.normalize();
-        const speed = (worldCollision ? 38 : BASE_SPEED) * (running ? 1.7 : 1);
+        const speed = (worldCollision ? 38 : BASE_SPEED) * (running ? 1.7 : 1) * (riding?.speed ?? 1);
         const step = speed * magnitude * dt;
         if (movementAllowed) {
           const oldX = object.position.x;
           const oldZ = object.position.z;
           characterMoving = true;
           if (worldCollision) {
-            const next = moveInWorld(object.position.x, object.position.z, s.move.x * step, s.move.z * step, 3.5, worldCollision, object.position.y);
+            const next = moveInWorld(object.position.x, object.position.z, s.move.x * step, s.move.z * step, riding ? 6 : 3.5, worldCollision, object.position.y);
             characterMoving = Math.hypot(next.x - object.position.x, next.z - object.position.z) > 0.001;
             object.position.set(next.x, object.position.y, next.z);
           } else object.position.addScaledVector(s.move, step);
@@ -317,7 +326,7 @@ export function CharacterController({
           s.spherical.phi = THREE.MathUtils.clamp(s.spherical.phi - camY * dt * 1.6, 0.08, Math.PI * 0.495);
           camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
         }
-        s.followTarget.set(object.position.x, object.position.y + focusY, object.position.z);
+        s.followTarget.set(object.position.x, object.position.y + focusY + (riding?.lift ?? 0), object.position.z);
         const prevX = controls.target.x;
         const prevY = controls.target.y;
         const prevZ = controls.target.z;
@@ -337,7 +346,7 @@ export function CharacterController({
     const moving = characterMoving;
     const locomotion = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
     if (locomotion) {
-      const state = jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : playing ? "walk" : "idle";
+      const state = riding ? "idle" : jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : playing ? "walk" : "idle";
       const baseSpeed = (worldCollision ? 38 : BASE_SPEED) * (state === "run" ? 1.7 : 1);
       updateLocomotion(locomotion, state, moving ? actualSpeed / baseSpeed : 0.5);
       if (helper?.objects.has(object)) {
@@ -399,6 +408,11 @@ export function CharacterController({
       }
     }
     wasMovingRef.current = moving;
+    if (riding) {
+      followRider(object, object.position.y, actualSpeed, dt, frameState.clock.elapsedTime);
+      object.position.y += riding.lift;
+      liftRef.current = riding.lift;
+    }
   });
 
   return null;

@@ -19,6 +19,8 @@ export const VILLAGE_LANDMARKS = [
 ] as const;
 export type VillagePoint = { x: number; z: number; height: number };
 export type VillageBuilding = { x: number; z: number; width: number; depth: number; floors: number; height: number; doorX: number; doorZ: number; style: number; roofTop: number; accessRoute: VillagePoint[] };
+/** Where the town horse waits (village units), at the hitching rail inside the south gate. */
+export const VILLAGE_HORSE = { x: 6.5, z: 29.8, yaw: -Math.PI / 2 };
 export type VillageWorld = { group: THREE.Group; collision: WorldCollision; water: THREE.Mesh[]; clouds: THREE.Group };
 
 /** Original local geometry, shared by the full viewer and the offline game. */
@@ -105,8 +107,52 @@ export function createVillageWorld(): VillageWorld {
   }
   box("#657a60", [68, 2.2, 72], [0, -1.23, 0]);
   box("#94ad75", [68, 0.25, 72], [0, -0.15, 0]);
-  for (const x of [-33.7, 33.7]) box("#9b927a", [0.4, 0.55, 72], [x, 0.2, 0]);
-  for (const z of [-35.7, 35.7]) box("#9b927a", [68, 0.55, 0.4], [0, 0.2, z]);
+  // Crenellated town wall with a south gatehouse and a water gate where the river leaves town.
+  const wallStone = "#a39a85", wallCap = "#b4aa90";
+  function wallRun(axis: "x" | "z", fixed: number, from: number, to: number) {
+    const length = to - from, mid = (from + to) / 2;
+    const size = axis === "x" ? [length, 2.6, 0.6] : [0.6, 2.6, length];
+    const pos = axis === "x" ? [mid, 1.3, fixed] : [fixed, 1.3, mid];
+    box(wallStone, size, pos);
+    box(wallCap, axis === "x" ? [length, 0.16, 0.8] : [0.8, 0.16, length], [pos[0], 2.66, pos[2]]);
+    for (let i = 0; i < Math.floor(length / 1.4); i++) {
+      const t = from + 0.7 + i * 1.4;
+      box(wallCap, [0.7, 0.55, 0.7], axis === "x" ? [t, 3.0, fixed] : [fixed, 3.0, t]);
+    }
+    solid(pos[0], pos[2], size[0], size[2], 0, 2.6);
+  }
+  function tower(x: number, z: number, size: number, height: number, banner?: string) {
+    box(wallStone, [size, height, size], [x, height / 2, z]);
+    box("#8f8672", [size + 0.3, 0.5, size + 0.3], [x, 0.25, z]);
+    box(wallCap, [size + 0.3, 0.2, size + 0.3], [x, height + 0.1, z]);
+    for (let i = 0; i < 4; i++) for (const sign of [-1, 1]) {
+      const t = -size / 2 + 0.3 + i * (size - 0.6) / 3;
+      box(wallCap, [0.5, 0.6, 0.5], [x + t, height + 0.5, z + sign * (size / 2)]);
+      box(wallCap, [0.5, 0.6, 0.5], [x + sign * (size / 2), height + 0.5, z + t]);
+    }
+    for (const dy of [height * 0.45, height * 0.75]) box("#2f2a26", [0.14, 0.6, size + 0.02], [x, dy, z]);
+    solid(x, z, size, size, 0, height);
+    if (banner) {
+      box("#3b3330", [0.1, 2.6, 0.1], [x, height + 1.5, z]);
+      box(banner, [0.05, 1.3, 0.9], [x, height + 2.0, z + 0.5]);
+      box("#d6b25a", [0.06, 0.12, 0.9], [x, height + 1.4, z + 0.5]);
+    }
+  }
+  wallRun("z", -33.7, -35.4, 35.4); wallRun("z", 33.7, -35.4, 35.4);
+  wallRun("x", -35.7, -34, 23.4); wallRun("x", -35.7, 30.6, 34);
+  wallRun("x", 35.7, -34, -5.3); wallRun("x", 35.7, 5.3, 23.4); wallRun("x", 35.7, 30.6, 34);
+  for (const z of [-35.7, 35.7]) {
+    // Water gate arch over the river.
+    box(wallStone, [7.2, 1.2, 0.6], [27, 2.6, z]);
+    for (let i = 0; i < 9; i++) box("#3a3532", [0.08, 1.3, 0.08], [24 + i * 0.75, 1.5, z]);
+  }
+  for (const sign of [-1, 1]) tower(sign * 4, 35, 2.6, 5.4, "#8e2f2a");
+  for (const [x, z] of [[-33.2, -35.2], [33.2, -35.2], [-33.2, 35.2], [33.2, 35.2]]) tower(x, z, 2, 4.2);
+  // Gate arch: lintel and raised portcullis above the opening (walk-through stays clear).
+  box(wallStone, [5.4, 1.5, 1.4], [0, 4.25, 35.2]);
+  box(wallCap, [5.6, 0.2, 1.5], [0, 5.1, 35.2]);
+  for (let i = 0; i < 7; i++) box("#3a3532", [0.08, 0.6, 0.08], [-1.8 + i * 0.6, 3.25, 35.2]);
+  box("#3a3532", [3.8, 0.08, 0.08], [0, 3.5, 35.2]);
   lane([[0, 33], [0, 27], [-2, 19], [0, 10], [4, 7], [4, -27]], 0, 3);
   lane([[0, 10], [-13, 10], [-17.5, 10], [-17.5, -27]], 0, 2.2);
   lane([[4, 0], [32, 0], [32, -25]], 0, 2.5);
@@ -217,6 +263,8 @@ export function createVillageWorld(): VillageWorld {
       const c = Math.cos(yaw), s = Math.sin(yaw);
       solid(x + px * c + pz * s, z - px * s + pz * c, Math.abs(w * c) + Math.abs(d * s), Math.abs(w * s) + Math.abs(d * c), height, height + 3.2);
     }
+    const timber = pick(["#4a3527", "#5b4030", "#3f2f25", "#6a4c36"]);
+    const stone = pick(["#9b927a", "#8f8875", "#a59d88", "#b0a68f"]);
     box("#a7987d", [width + 0.35, 0.16, depth + 0.35], [0, 0.02, 0], home);
     box("#b68a60", [width - 0.2, 0.06, depth - 0.2], [0, 0.12, 0], home);
     wallPart(0.2, depth, -width / 2, 0); wallPart(0.2, depth, width / 2, 0); wallPart(width, 0.2, 0, -depth / 2);
@@ -233,22 +281,45 @@ export function createVillageWorld(): VillageWorld {
       box("#e4d3af", [0.07, 1.3, 0.18], [wx, 1.85, depth / 2 + 0.2], home);
       box(style % 2 ? "#55746a" : "#916643", [0.3, 1.35, 0.11], [wx + sign * 0.6, 1.85, depth / 2 + 0.1], home);
     }
+    // Medieval half-timbering: stone plinth, corner posts, rails and diagonal braces (decorative only).
+    box(stone, [width + 0.1, 0.7, 0.28], [0, 0.35, -depth / 2], home);
+    for (const sign of [-1, 1]) {
+      box(stone, [0.28, 0.7, depth + 0.1], [sign * width / 2, 0.35, 0], home);
+      box(stone, [side, 0.7, 0.28], [sign * (door + side) / 2, 0.35, depth / 2], home);
+      box(timber, [0.16, 2.5, 0.16], [sign * width / 2, 1.95, -depth / 2 - 0.1], home);
+      const wx = sign * (width / 2 + 0.11);
+      box(timber, [0.1, 0.12, depth], [wx, 1.3, 0], home);
+      box(timber, [0.1, 0.14, depth + 0.2], [wx, 3.12, 0], home);
+      box(timber, [0.1, 1.82, 0.12], [wx, 2.21, 0], home);
+      for (const dir of [-1, 1]) {
+        const brace = box(timber, [0.09, Math.hypot(depth / 2, 1.82) - 0.1, 0.1], [wx, 2.21, dir * depth / 4], home);
+        brace.rotation.x = dir * Math.atan2(depth / 2, 1.82);
+      }
+    }
+    box(timber, [width, 0.12, 0.1], [0, 1.3, -depth / 2 - 0.11], home);
+    box(timber, [width + 0.2, 0.14, 0.1], [0, 3.12, -depth / 2 - 0.11], home);
+    for (const dir of [-1, 1]) {
+      const brace = box(timber, [Math.hypot(width / 2, 1.82) - 0.1, 0.09, 0.1], [dir * width / 4, 2.21, -depth / 2 - 0.12], home);
+      brace.rotation.z = dir * Math.atan2(1.82, width / 2);
+    }
+    box(timber, [width + 0.2, 0.14, 0.1], [0, 3.12, depth / 2 + 0.16], home);
+    box(timber, [door + 0.4, 0.16, 0.12], [0, 2.48, depth / 2 + 0.16], home);
     if (style === 3) {
-      // A stone flat-roof workshop with a parapet, distinct from the pitched houses.
-      box("#9b927a", [width + 0.45, 0.28, depth + 0.45], [0, 3.28, 0], home);
+      // A stone workshop / guardhouse with a crenellated parapet.
+      box(stone, [width + 0.45, 0.28, depth + 0.45], [0, 3.28, 0], home);
       for (const sign of [-1, 1]) box("#b4aa90", [0.16, 0.35, depth + 0.45], [sign * (width / 2 + 0.14), 3.55, 0], home);
       box("#b4aa90", [width + 0.45, 0.35, 0.16], [0, 3.55, -depth / 2 - 0.14], home);
-      plot.roofTop = height + 3.75;
-    } else if (style === 1) {
-      // An asymmetric single-slope roof, deep porch and supporting brackets.
-      const angle = 0.18;
-      const panel = box(roof, [width + 1, 0.18, depth + 1], [0, 3.7, 0], home); panel.rotation.x = angle;
-      for (const side of [-1, 1]) box("#65513f", [0.16, 0.65, 1], [side * width / 2, 3.05, depth / 2 + 0.25], home);
-      plot.roofTop = height + 3.9 + (depth + 1) * Math.sin(angle) / 2;
+      for (let i = 0; i < Math.floor(depth / 0.9); i++) for (const sign of [-1, 1]) box("#b4aa90", [0.2, 0.32, 0.42], [sign * (width / 2 + 0.14), 3.88, -depth / 2 + 0.45 + i * 0.9], home);
+      for (let i = 0; i < Math.floor(width / 0.9); i++) box("#b4aa90", [0.42, 0.32, 0.2], [-width / 2 + 0.45 + i * 0.9, 3.88, -depth / 2 - 0.14], home);
+      plot.roofTop = height + 4.05;
     } else {
-      const rise = style === 2 ? 1.9 : 1.35, half = width / 2 + 0.45, length = Math.hypot(half, rise);
+      // Steep medieval gables: style 1 is a thick thatch, others are tiled.
+      const thatch = style === 1;
+      const rise = style === 2 ? 2.3 : thatch ? 2.1 + districtRandom() * 0.3 : 1.7 + districtRandom() * 0.5;
+      const half = width / 2 + (thatch ? 0.65 : 0.45), length = Math.hypot(half, rise);
+      const cover = thatch ? pick(["#c2a35d", "#b39250", "#cfae68"]) : roof;
       for (const sign of [-1, 1]) {
-        const panel = box(roof, [length, 0.18, depth + 0.9], [sign * half / 2, 3.2 + rise / 2, 0], home);
+        const panel = box(cover, [length, thatch ? 0.36 : 0.18, depth + (thatch ? 1.1 : 0.9)], [sign * half / 2, 3.2 + rise / 2, 0], home);
         panel.rotation.z = -sign * Math.atan2(rise, half);
         const g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.Float32BufferAttribute([-width / 2, 3.2, 0, width / 2, 3.2, 0, 0, 3.2 + rise, 0], 3));
@@ -256,14 +327,44 @@ export function createVillageWorld(): VillageWorld {
         const gable = new THREE.Mesh(g, material(wall)); gable.position.z = sign * depth / 2;
         if (sign < 0) gable.rotation.y = Math.PI; home.add(gable);
       }
-      box("#705340", [0.2, 0.2, depth + 1], [0, 3.2 + rise, 0], home);
+      box(thatch ? "#8f7442" : "#705340", [thatch ? 0.42 : 0.2, thatch ? 0.3 : 0.2, depth + (thatch ? 1.15 : 1)], [0, 3.2 + rise + (thatch ? 0.05 : 0), 0], home);
+      // Gable timbers: king post and struts on both gable ends.
+      for (const sign of [-1, 1]) {
+        box(timber, [0.12, rise - 0.15, 0.1], [0, 3.2 + (rise - 0.15) / 2, sign * (depth / 2 + 0.06)], home);
+        for (const dir of [-1, 1]) {
+          const strut = box(timber, [Math.hypot(width / 4, rise / 2), 0.09, 0.1], [dir * width / 8, 3.2 + rise / 4, sign * (depth / 2 + 0.06)], home);
+          strut.rotation.z = -dir * Math.atan2(rise / 2, width / 4);
+        }
+      }
+      // Tall stone chimney poking through one slope.
+      const cx = pick([-1, 1]) * width * (0.18 + districtRandom() * 0.12), cz = (districtRandom() - 0.5) * depth * 0.5;
+      const chimneyTop = 3.2 + rise * (1 - Math.abs(cx) / half) + 0.8;
+      box(stone, [0.5, chimneyTop - 2.6, 0.5], [cx, (chimneyTop + 2.6) / 2, cz], home);
+      box("#6f685b", [0.62, 0.12, 0.62], [cx, chimneyTop + 0.05, cz], home);
       if (style === 2) {
         mesh(cylinderGeometry, "#eee0b9", [0.48, 0.08, 0.48], [0, 3.9, depth / 2 + 0.12], home).rotation.x = Math.PI / 2;
         box("#76604b", [width + 0.25, 0.14, 0.18], [0, 3.15, depth / 2 + 0.12], home);
       }
       plot.roofTop = height + 3.4 + rise;
     }
-    box("#c9bda5", [0.48, 0.8, 0.5], [-width * 0.32, 3.8, -depth / 4], home);
+    // A corbelled corner turret (bartizan) on some houses and every guardhouse.
+    if (districtRandom() < 0.3 || role === "guard") {
+      const extra = height >= VILLAGE_LEVELS[VILLAGE_LEVELS.length - 1] ? 2.2 : 0;
+      const tx = pick([-1, 1]) * width / 2, tz = -depth / 2;
+      const corbel = mesh(coneGeometry, stone, [0.62, 0.6, 0.62], [tx, 2.2, tz], home); corbel.rotation.x = Math.PI;
+      mesh(cylinderGeometry, stone, [0.6, 2.1 + extra, 0.6], [tx, 2.5 + (2.1 + extra) / 2, tz], home);
+      box("#2f2a26", [0.12, 0.45, 0.02], [tx, 3.6, tz + 0.6], home);
+      mesh(coneGeometry, pick(["#8f4a3c", "#4f6f78", "#5b4a3c"]), [0.78, 1.3 + extra * 0.4, 0.78], [tx, 4.55 + extra + (1.3 + extra * 0.4) / 2, tz], home);
+    }
+    // Guild sign on a wrought bracket beside the door.
+    const emblem: Record<string, string> = { farmer: "#d7b84f", smith: "#5d6064", merchant: "#e1b84b", healer: "#5f9a5c", guard: "#a8392f", innkeeper: "#8a5a34", teacher: "#4f6f9a" };
+    if (emblem[role] || districtRandom() < 0.25) {
+      const sx = (width / 2 - 0.35) * (role === "teacher" ? -1 : 1);
+      box("#2f2b28", [0.06, 0.06, 1], [sx, 2.75, depth / 2 + 0.6], home);
+      box("#2f2b28", [0.04, 0.3, 0.04], [sx, 2.6, depth / 2 + 0.95], home);
+      box("#a07a52", [0.06, 0.55, 0.65], [sx, 2.2, depth / 2 + 0.85], home);
+      box(emblem[role] ?? pick(["#a8392f", "#4f6f9a", "#d7b84f"]), [0.08, 0.28, 0.32], [sx, 2.2, depth / 2 + 0.85], home);
+    }
     // Furnishings and profession-specific silhouettes never occupy the doorway.
     box("#816044", [1.1, 0.45, 2.1], [-width / 2 + 0.8, 0.4, -depth / 2 + 1.2], home);
     box(style % 2 ? "#829890" : "#c69975", [1.05, 0.15, 1.9], [-width / 2 + 0.8, 0.7, -depth / 2 + 1.2], home);
@@ -286,8 +387,9 @@ export function createVillageWorld(): VillageWorld {
     // Small per-house offsets break up the straight terraces; doors still face the lane.
     const z = [-21, -10, 5, 16][row] + (districtRandom() - 0.5) * 1.2;
     const x = (side === "west" ? -23 : 18) + (districtRandom() - 0.5) * 0.9;
-    const id = residents.get(level + "-" + side + "-" + row), style = id === "smith" ? 3 : id === "teacher" ? 2 : (row + level + (side === "east" ? 1 : 0)) % 4;
-    const plot = house(x, z, id === "teacher" ? 5.8 : 4.3 + districtRandom() * 0.9, id === "smith" ? 5.4 : 4.3 + districtRandom() * 0.6, h, side === "west" ? Math.PI / 2 : -Math.PI / 2, style, id);
+    const id = residents.get(level + "-" + side + "-" + row);
+    const style = id === "smith" || id === "guard" ? 3 : id === "teacher" ? 2 : pick([0, 0, 1, 1, 1, 2, 3]);
+    const plot = house(x, z, id === "teacher" ? 5.8 : 4.3 + districtRandom() * 0.9, id === "smith" ? 5.4 : 4.3 + districtRandom() * 0.6, h, (side === "west" ? Math.PI / 2 : -Math.PI / 2) + (districtRandom() - 0.5) * 0.14, style, id);
     const access = [...levelAccess[level]];
     if (side === "east") access.push({ x: -17.5, z: -27, height: h }, { x: 10.5, z: -27, height: h }, { x: 10.5, z, height: h });
     else access.push({ x: -17.5, z, height: h });
@@ -338,6 +440,20 @@ export function createVillageWorld(): VillageWorld {
     }
     const size = kind === 2 ? [1.8, 0.7] : [1, 1];
     solid(x, z, size[0], size[1], 0, 1.4);
+  }
+  // Hitching rail for the town horse beside the gate road.
+  for (const x of [4.6, 8.4]) box("#5b4030", [0.16, 1.1, 0.16], [x, 0.55, 31.4]);
+  box("#6a4c36", [4.2, 0.12, 0.12], [6.5, 1.0, 31.4]);
+  box("#7d6a48", [1.2, 0.3, 0.6], [9.6, 0.15, 30.4]);
+  solid(6.5, 31.4, 4, 0.2, 0, 1.1);
+  // Market stalls with striped awnings on the east green.
+  for (const [x, z, a, b] of [[7.6, 4.6, "#a8392f", "#efe6d0"], [7.6, -4.5, "#3f5f8a", "#e9d9a8"]] as const) {
+    box("#7a5a3e", [2.4, 0.9, 1.2], [x, 0.45, z]);
+    box("#9c7a52", [2.5, 0.08, 1.3], [x, 0.92, z]);
+    for (let i = 0; i < 5; i++) mesh(sphereGeometry, ["#d7b84f", "#c0603d", "#8fb35a", "#e3c16f", "#b2553e"][i], [0.2, 0.18, 0.2], [x - 0.9 + i * 0.45, 1.05, z + 0.2]);
+    for (const dx of [-1.15, 1.15]) for (const dz of [-0.55, 0.55]) box("#5b4030", [0.1, 2.3, 0.1], [x + dx, 1.15, z + dz]);
+    for (let i = 0; i < 6; i++) { const stripe = box(i % 2 ? b : a, [0.42, 0.06, 1.6], [x - 1.05 + i * 0.42, 2.35, z + 0.15]); stripe.rotation.x = -0.22; }
+    solid(x, z, 2.5, 1.3, 0, 1.4);
   }
   // A stone well with a little roof on the east green.
   mesh(cylinderGeometry, "#a59d8b", [1.1, 0.9, 1.1], [14, 0.45, 8]);
@@ -423,6 +539,7 @@ export function createVillageWorld(): VillageWorld {
   group.userData.feudalworldCollision = collision;
   group.userData.feudalworldBuiltin = true;
   group.userData.feudalworldSpawn = VILLAGE_SPAWN;
+  group.userData.feudalworldHorse = { x: VILLAGE_HORSE.x * WORLD_SCALE, z: VILLAGE_HORSE.z * WORLD_SCALE, yaw: VILLAGE_HORSE.yaw };
   group.updateMatrixWorld(true);
   return { group, collision, water, clouds };
 }
