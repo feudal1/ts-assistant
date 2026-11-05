@@ -146,6 +146,40 @@ export default function MusicRoomPage() {
     }
   }, []);
 
+  /** 向全页面广播实时播放状态（music-room:state），浮窗/草稿纸音乐条靠它显示进度 */
+  const broadcastLive = useCallback(() => {
+    const song = playingRef.current;
+    const elapsedSec = song
+      ? Math.min(
+          ((pausedRef.current ? pausedAtRef.current : Date.now()) - playStartedAtRef.current) / 1000,
+          song.durationSec,
+        )
+      : 0;
+    try {
+      window.dispatchEvent(
+        new CustomEvent("music-room:state", {
+          detail: {
+            song: song
+              ? {
+                  bvid: song.bvid,
+                  title: song.title,
+                  songName: song.songName,
+                  author: song.author,
+                  durationSec: song.durationSec,
+                  cover: song.cover,
+                }
+              : null,
+            elapsedSec,
+            paused: pausedRef.current,
+            autoNext: autoNextRef.current,
+          },
+        }),
+      );
+    } catch {
+      /* 广播失败不影响播放 */
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       const snap = await fetchMusicRoomState();
@@ -331,17 +365,37 @@ export default function MusicRoomPage() {
     })();
   }, []);
 
-  // 状态轮询 + 播放进度秒级刷新
+  // 状态轮询 + 播放进度秒级刷新（顺带广播实时状态给浮窗/草稿纸）
   useEffect(() => {
     const poll = window.setInterval(() => void refresh(), 8000);
-    const tickTimer = window.setInterval(() => setTick((t) => t + 1), 1000);
+    const tickTimer = window.setInterval(() => {
+      setTick((t) => t + 1);
+      broadcastLive();
+    }, 1000);
     return () => {
       window.clearInterval(poll);
       window.clearInterval(tickTimer);
       clearEndTimer();
       if (popupDismissTimerRef.current != null) window.clearTimeout(popupDismissTimerRef.current);
     };
-  }, [refresh, clearEndTimer]);
+  }, [refresh, clearEndTimer, broadcastLive]);
+
+  // 浮窗/草稿纸发来的「切歌」：当作听完进下一首
+  useEffect(() => {
+    const onSkip = () => void handleSongEndedRef.current(true);
+    window.addEventListener("music-room:skip", onSkip);
+    return () => window.removeEventListener("music-room:skip", onSkip);
+  }, []);
+
+  // 浮窗发来的音量调节（0~1）
+  useEffect(() => {
+    const onVolume = (e: Event) => {
+      const v = Number((e as CustomEvent).detail);
+      if (Number.isFinite(v)) changeVolume(Math.min(1, Math.max(0, v)));
+    };
+    window.addEventListener("music-room:volume", onVolume);
+    return () => window.removeEventListener("music-room:volume", onVolume);
+  }, []);
 
   /** 「让 AI 直接选」/「换一首」/「重试」：GLM 选一首直接播 */
   async function directPickAndPlay() {

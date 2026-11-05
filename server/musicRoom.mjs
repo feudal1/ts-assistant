@@ -235,7 +235,8 @@ function chooseMusicVideo(list) {
 
 const DJ_TASTE =
   "用户喜欢：日漫歌曲（OP/ED/角色歌/翻唱）、galgame 与约会大作战相关音乐、J-POP、轻音乐纯音乐、好听的网络翻唱；学习做题时也听歌。" +
-  "上下文里【用户评价】是重要参考：4~5 星的多来同类，1~2 星的避开。";;
+  "上下文里【用户评价】是重要参考：4~5 星的多来同类，1~2 星的避开。" +
+  "【今天听歌】是用户当天真实收听记录（听了几遍、累计听多久）：反复听、听得久的更对口味，优先来同类；只听了一遍就结束的可以换换花样。";
 
 const DJ_SINGLE_SYSTEM =
   `你是 B 站听歌房的 DJ，给一位正在备考考研的用户挑歌。${DJ_TASTE}` +
@@ -274,6 +275,57 @@ function shortTime(iso) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+function dayKey(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * 按本地日期汇总听歌记录：song-start 与 song-end 配对，得到每天每首听了几遍、累计听多久。
+ * 返回 [{ date: "YYYY-MM-DD", totalSec, songs: [{ bvid, title, songName, plays, totalSec }] }]，新的日期在前。
+ * playedSec 没记上（中途停止）的遍次计次数不计时长。
+ */
+async function aggregateDailyListening(days = 14) {
+  const events = await readRecentEvents(HISTORY_KEEP);
+  const byDay = new Map();
+  let pending = null;
+  for (const e of events) {
+    if (e.type === "song-start") {
+      pending = { date: dayKey(e.ts), bvid: e.bvid, title: e.title, songName: e.songName };
+    } else if (e.type === "song-end" && pending) {
+      const date = pending.date || dayKey(e.ts);
+      if (date) {
+        const dayMap = byDay.get(date) ?? new Map();
+        const key = pending.bvid || pending.title;
+        const item =
+          dayMap.get(key) ?? { bvid: pending.bvid, title: pending.title, songName: pending.songName, plays: 0, totalSec: 0 };
+        item.plays += 1;
+        const played = Number(e.playedSec);
+        if (Number.isFinite(played) && played > 0) item.totalSec += Math.round(played);
+        dayMap.set(key, item);
+        byDay.set(date, dayMap);
+      }
+      pending = null;
+    }
+  }
+  return [...byDay.entries()]
+    .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+    .slice(0, Math.max(1, days))
+    .map(([date, dayMap]) => {
+      const songs = [...dayMap.values()].sort((a, b) => b.totalSec - a.totalSec);
+      return { date, totalSec: songs.reduce((acc, s) => acc + s.totalSec, 0), songs };
+    });
+}
+
+/** 分钟的口语说法（给 GLM 上下文和页面摘要用） */
+function fmtMinutes(sec) {
+  const m = Math.round(sec / 60);
+  if (m < 1) return `${Math.round(sec)}秒`;
+  if (m < 60) return `${m}分钟`;
+  return `${Math.floor(m / 60)}小时${m % 60 ? `${m % 60}分` : ""}`;
+}
+
 /** 给 GLM 的上下文：在听什么、最近听歌、最近做题、最近留言 */
 async function buildLlmContext(extraQuiz = null) {
   const [events, st] = await Promise.all([readRecentEvents(120), readState()]);
@@ -287,6 +339,18 @@ async function buildLlmContext(extraQuiz = null) {
   const songs = events.filter((e) => e.type === "song-start").slice(-10).reverse();
   if (songs.length) {
     lines.push(`【最近听过（选歌别重复）】${songs.map((e) => stripSnippet(e.title, 40)).join("；")}`);
+  }
+  // 今天真实听歌记录（遍数 + 累计时长）：比「最近听过」更能反映口味
+  const daily = await aggregateDailyListening(2);
+  const today = daily.find((d) => d.date === dayKey(new Date().toISOString()));
+  if (today?.songs.length) {
+    const detail = today.songs
+      .slice(0, 8)
+      .map((s) => `《${stripSnippet(s.songName || s.title, 30)}》${s.plays}遍 ${fmtMinutes(s.totalSec)}`)
+      .join("；");
+    lines.push(`【今天听歌】已听 ${today.songs.length} 首共 ${fmtMinutes(today.totalSec)}：${detail}`);
+  } else {
+    lines.push("【今天听歌】今天还没听过歌");
   }
   const quizzes = events.filter((e) => e.type === "quiz-check").slice(-5).reverse();
   if (extraQuiz) quizzes.unshift(extraQuiz);
@@ -498,6 +562,12 @@ export async function handleMusicRoom(req, res) {
         .slice(-15)
         .reverse();
       sendJson(res, 200, { ok: true, state, events: events.slice(-80).reverse(), recentSongs });
+      return true;
+    }
+
+    if (req.method === "GET" && pathname === "/api/music-room/daily") {
+      const days = Math.min(60, Math.max(1, Math.round(Number(url.searchParams.get("days")) || 14)));
+      sendJson(res, 200, { ok: true, days: await aggregateDailyListening(days) });
       return true;
     }
 

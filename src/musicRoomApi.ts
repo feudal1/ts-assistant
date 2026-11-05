@@ -40,6 +40,46 @@ export type MusicRoomSnapshot = {
   recentSongs?: (MusicRoomSong & { ts: string; chosenBy: string })[];
 };
 
+/** 按天汇总的一首歌：plays=听了几遍，totalSec=累计听了多少秒（中途停止的遍次只计次数） */
+export type MusicRoomDailySong = {
+  bvid: string;
+  title: string;
+  songName?: string;
+  plays: number;
+  totalSec: number;
+};
+
+/** 按天汇总的听歌记录（/api/music-room/daily） */
+export type MusicRoomDailyDay = {
+  date: string; // YYYY-MM-DD（本地时区）
+  totalSec: number;
+  songs: MusicRoomDailySong[];
+};
+
+/** 听歌页每秒广播的实时播放状态（window 事件 music-room:state），浮窗/草稿纸条用 */
+export type MusicRoomLiveState = {
+  song: Pick<MusicRoomSong, "bvid" | "title" | "songName" | "author" | "durationSec" | "cover"> | null;
+  elapsedSec: number;
+  paused: boolean;
+  autoNext: boolean;
+};
+
+/** 从 music-room:state 事件里取实时状态，格式不对返回 null */
+export function readLiveState(e: Event): MusicRoomLiveState | null {
+  const d = (e as CustomEvent).detail as MusicRoomLiveState | undefined;
+  if (!d || typeof d !== "object" || !("song" in d)) return null;
+  return d;
+}
+
+export async function fetchMusicRoomDaily(days = 14): Promise<{
+  ok?: boolean;
+  message?: string;
+  days?: MusicRoomDailyDay[];
+}> {
+  const res = await fetch(`/api/music-room/daily?days=${days}`);
+  return (await res.json()) as { ok?: boolean; message?: string; days?: MusicRoomDailyDay[] };
+}
+
 export async function fetchMusicRoomState(): Promise<MusicRoomSnapshot> {
   const res = await fetch("/api/music-room/state");
   return (await res.json()) as MusicRoomSnapshot;

@@ -254,6 +254,7 @@ export default function KaoyanScratchPaper({
   questionId,
   subject,
   question,
+  onNextQuestion,
   onClose,
 }: {
   questionId: string;
@@ -264,6 +265,8 @@ export default function KaoyanScratchPaper({
     answer: string;
     analysis: string;
   } | null;
+  /** 点「下一题」：出题页生成新题并换过来（草稿纸组件因题目 id 变化整体重挂） */
+  onNextQuestion?: () => Promise<void>;
   onClose: () => void;
 }) {
   const hasQuestion = !!question;
@@ -278,6 +281,8 @@ export default function KaoyanScratchPaper({
   const [reviewAt, setReviewAt] = useState("");
   const [reviewError, setReviewError] = useState("");
   const [imageWarn, setImageWarn] = useState("");
+  /** 「下一题」生成中：换题前禁用按钮防连点 */
+  const [nextBusy, setNextBusy] = useState(false);
   const saveTimer = useRef<number | null>(null);
   const lastSaved = useRef<string>("");
   /** 防抖等待中的最新内容；已存过的补存是 no-op，所以不用清掉 */
@@ -301,12 +306,14 @@ export default function KaoyanScratchPaper({
   const [pasteHint, setPasteHint] = useState("");
   const pasteTimer = useRef<number | null>(null);
 
-  // 听歌房联动：草稿纸左下角显示在放什么歌，可暂停/继续（事件由常驻的听歌页处理）
+  // 听歌房联动：草稿纸左下角显示在放什么歌，可暂停/切歌（事件由常驻的听歌页处理）
   const [npSong, setNpSong] = useState<{ title: string; startedAt: number; durationSec: number } | null>(null);
   const [npPaused, setNpPaused] = useState(false);
   const [, setNpTick] = useState(0);
   // 暂停偏移：服务器 startedAt 不知道暂停，本地把暂停时长扣掉，chip 进度才冻结
   const npPauseRef = useRef({ paused: false, since: 0, offsetMs: 0 });
+  // 记住上次这首歌的 startedAt：切歌换了新歌时清掉旧歌攒下的暂停偏移
+  const npStartedAtRef = useRef(0);
   useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -323,6 +330,11 @@ export default function KaoyanScratchPaper({
         const startedAt = np?.startedAt ? Date.parse(np.startedAt) : 0;
         const dur = Number(np?.durationSec) || 0;
         if (data?.ok && np && startedAt && dur && Date.now() - startedAt < dur * 1000 + 90_000) {
+          if (startedAt !== npStartedAtRef.current) {
+            npStartedAtRef.current = startedAt;
+            npPauseRef.current = { paused: false, since: 0, offsetMs: 0 };
+            setNpPaused(false);
+          }
           setNpSong({ title: String(np.songName || np.title || ""), startedAt, durationSec: dur });
         } else {
           setNpSong(null);
@@ -860,7 +872,7 @@ export default function KaoyanScratchPaper({
 
   return (
     <div style={overlayStyle}>
-      {/* 左下角：正在听的歌 + 暂停/继续（B 站弹窗在右下角，互不挡） */}
+      {/* 左下角：正在听的歌 + 暂停/切歌（B 站弹窗在右下角，互不挡） */}
       {npSong ? (
         <div style={musicChipStyle}>
           <span style={{ color: "#fb7299" }}>♪</span>
@@ -885,7 +897,23 @@ export default function KaoyanScratchPaper({
           <button
             type="button"
             onClick={() => {
+              // 当作听完进下一首：连播开着 AI 直接接，没开在右下角弹候选
+              npPauseRef.current = { paused: false, since: 0, offsetMs: 0 };
+              npStartedAtRef.current = 0;
+              setNpPaused(false);
+              window.dispatchEvent(new CustomEvent("music-room:skip"));
+            }}
+            style={chipBtnStyle}
+            title="切歌：当作这首听完，接下一首"
+          >
+            ⏭
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               window.dispatchEvent(new CustomEvent("music-room:stop"));
+              npPauseRef.current = { paused: false, since: 0, offsetMs: 0 };
+              npStartedAtRef.current = 0;
               setNpSong(null);
             }}
             style={{ ...chipBtnStyle, color: "#8a94a4" }}
@@ -936,6 +964,23 @@ export default function KaoyanScratchPaper({
             title="把题目、参考答案和草稿（文本 + 手写截图）发给 AI 批改"
           >
             {checking ? "AI 批改中…" : "AI 检查作业"}
+          </button>
+        ) : null}
+        {hasQuestion && onNextQuestion ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (nextBusy) return;
+              setNextBusy(true);
+              void onNextQuestion()
+                .catch(() => {})
+                .finally(() => setNextBusy(false));
+            }}
+            disabled={nextBusy}
+            style={toolBtn}
+            title="让 AI 直接出下一题，草稿纸跟着换到新题（当前草稿已自动保存）；出错时错误显示在后面的出题页上"
+          >
+            {nextBusy ? "出题中…" : "下一题"}
           </button>
         ) : null}
         <span style={{ flex: 1 }} />
