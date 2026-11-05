@@ -108,6 +108,43 @@
         "similarity": 0.5671641791044776,
         "deduped": true
       }
+    },
+    {
+      "id": "kq_mw3dip8c_hoe1",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T09:59:10.908Z",
+      "seq": 4,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "req": "行列式不等于0的来一题",
+      "stem": "设矩阵 \\(A=\\begin{pmatrix} 1 & 2 \\\\ 3 & \\lambda \\end{pmatrix}\\)，若 \\(A\\) 可逆，即 \\(|A|\\neq 0\\)，则参数 \\(\\lambda\\) 应满足（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\lambda\\neq 6\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\lambda\\neq -6\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\lambda\\neq 5\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\lambda\\neq \\frac{2}{3}\\)"
+        }
+      ],
+      "answer": "\\(\\lambda\\neq 6\\)",
+      "analysis": "\\(A\\) 可逆的充要条件是其行列式不等于零。\\(|A|=1\\cdot\\lambda-2\\cdot 3=\\lambda-6\\)。令 \\(|A|\\neq 0\\)，得 \\(\\lambda\\neq 6\\)，故选 A。",
+      "copyText": "设矩阵 \\(A=\\begin{pmatrix} 1 & 2 \\\\ 3 & \\lambda \\end{pmatrix}\\)，若 \\(A\\) 可逆，即 \\(|A|\\neq 0\\)，则参数 \\(\\lambda\\) 应满足（　）\nA. \\(\\lambda\\neq 6\\)\nB. \\(\\lambda\\neq -6\\)\nC. \\(\\lambda\\neq 5\\)\nD. \\(\\lambda\\neq \\frac{2}{3}\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.5757575757575758,
+        "deduped": false
+      }
     }
   ]
 }
