@@ -611,7 +611,7 @@ function EndfieldScene({
       <ControlsGate disabled={Boolean(draggingId)} />
 
       {model ? <LoadedModel object={model} /> : null}
-      {model && stage?.userData.feudalworldBuiltin ? <VillageResidents player={model} stage={stage} /> : null}
+      {model && stage?.userData.feudalworldBuiltin ? <VillageResidents player={model} stage={stage} interactEnabled={itemMode === "normal" && !viewPanelOpen && !draggingId} /> : null}
       {model && stage?.userData.feudalworldBuiltin ? <VillageHorse player={model} stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}

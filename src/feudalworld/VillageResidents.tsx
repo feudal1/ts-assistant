@@ -10,13 +10,99 @@ import { automaticSkill, RESOURCE_NAMES, skillsFor, skillUnavailable, type Resou
 import { useResidentWork, type ResidentWork } from "./useResidentWork";
 import TeacherClassroom, { type TeacherTask } from "./TeacherClassroom";
 
-export function VillageResidents({ player, stage }: { player: THREE.Object3D; stage: THREE.Object3D }) {
+/** 走到居民身边多近可以对话（3D 距离，世界单位；上下层楼层间距约 80，天然隔开） */
+const TALK_RADIUS = 16;
+
+function talkControls() {
+  // 只取可见控件：知秋的对话 details 默认收起，里面的按钮不能被手柄焦点命中
+  return [...document.querySelectorAll<HTMLElement>(".feudalworld-talk [data-pad-resident]")].filter((el) => el.offsetParent !== null);
+}
+
+export function VillageResidents({ player, stage, interactEnabled = true }: { player: THREE.Object3D; stage: THREE.Object3D; interactEnabled?: boolean }) {
   const [selected, setSelected] = useState("");
   const [rosterOpen, setRosterOpen] = useState(false);
+  const [nearId, setNearId] = useState<string | null>(null);
+  const [padConnected, setPadConnected] = useState(false);
+  const [talkFocus, setTalkFocus] = useState(0);
   const work = useResidentWork();
+  const rootsRef = useRef(new Map<string, THREE.Object3D>());
+  const nearRef = useRef<string | null>(null);
+  const selectedRef = useRef("");
+  const talkFocusRef = useRef(0);
+  const padEdge = useRef({ x: false, b: false, du: false, dd: false });
   const rosterAnchor = useRef<THREE.Group>(null);
+  // 调试口：自动化测试读取居民根节点与最近交互对象
+  useEffect(() => {
+    (window as unknown as Record<string, unknown>).__feudalResidentRoots = rootsRef.current;
+  }, []);
+  selectedRef.current = selected;
+  talkFocusRef.current = talkFocus;
+  useEffect(() => setTalkFocus(0), [selected]);
+  useEffect(() => {
+    const check = () => setPadConnected(Boolean(Array.from(navigator.getGamepads?.() ?? []).some((pad) => pad?.connected)));
+    check();
+    const timer = window.setInterval(check, 2000);
+    window.addEventListener("gamepadconnected", check);
+    window.addEventListener("gamepaddisconnected", check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("gamepadconnected", check);
+      window.removeEventListener("gamepaddisconnected", check);
+    };
+  }, []);
+  // 键盘 E 对话 / Esc 结束对话（输入框聚焦时不抢键）
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.matches("input, textarea, select, [contenteditable=true]")) return;
+      if (event.code === "KeyE" && interactEnabled && nearRef.current) setSelected(nearRef.current);
+      if (event.code === "Escape" && selectedRef.current) setSelected("");
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, [interactEnabled]);
   useFrame(({ camera }) => {
     if (rosterAnchor.current) camera.getWorldPosition(rosterAnchor.current.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(10));
+  });
+  // 最近居民检测 + 手柄互动：X=对话/确认，B=结束，十字键上下=面板选项
+  useFrame(() => {
+    const pos = player.position;
+    let best: string | null = null;
+    let bestDistance = TALK_RADIUS;
+    rootsRef.current.forEach((root, id) => {
+      const distance = Math.hypot(root.position.x - pos.x, root.position.y - pos.y, root.position.z - pos.z);
+      if (distance < bestDistance) { bestDistance = distance; best = id; }
+    });
+    if (best !== nearRef.current) { nearRef.current = best; setNearId(best); }
+    (window as unknown as Record<string, unknown>).__feudalResidentNear = best;
+    if (document.hidden) return;
+    const pad = Array.from(navigator.getGamepads?.() ?? []).find((item) => item?.connected);
+    const pressed = (index: number) => Boolean(pad?.buttons[index]?.pressed || (pad?.buttons[index]?.value ?? 0) > 0.5);
+    const x = pressed(2), b = pressed(1), du = pressed(12), dd = pressed(13);
+    const prev = padEdge.current;
+    const talking = Boolean(selectedRef.current);
+    if (interactEnabled && x && !prev.x) {
+      if (talking) {
+        const controls = talkControls();
+        controls[Math.min(talkFocusRef.current, controls.length - 1)]?.click();
+      } else if (nearRef.current) setSelected(nearRef.current);
+    }
+    if (b && !prev.b && talking) setSelected("");
+    if (talking && interactEnabled) {
+      const direction = du && !prev.du ? -1 : dd && !prev.dd ? 1 : 0;
+      if (direction) {
+        const count = talkControls().length;
+        if (count) setTalkFocus((index) => (index + direction + count) % count);
+      }
+      // 焦点高亮逐帧同步：Html portal 的 DOM 比 React effect 晚一个 commit 出现，不能用 effect 一次性打 class
+      const controls = talkControls();
+      controls.forEach((el, i) => {
+        const on = i === talkFocusRef.current;
+        if (el.classList.contains("feudalworld-pad-focus") !== on) el.classList.toggle("feudalworld-pad-focus", on);
+      });
+    }
+    padEdge.current = { x, b, du, dd };
   });
   return <><group ref={rosterAnchor}><Html eps={-1} calculatePosition={(_object, _camera, size) => [size.width - 195, 85]} zIndexRange={[90, 90]} style={{ width: 180 }}>
     <div className="feudalworld-resident" onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
@@ -26,12 +112,13 @@ export function VillageResidents({ player, stage }: { player: THREE.Object3D; st
       {rosterOpen && NPC_ROSTER.map(npc => <button key={npc.id} type="button" style={{ display: "block", width: "100%" }} onClick={() => { setSelected(npc.id); setRosterOpen(false); }}>与{npc.name}（{npc.job}）对话</button>)}
       {rosterOpen && <details><summary>街区仓库 / 玩家状态</summary><div>{Object.entries(work.state.resources).map(([key, count]) => <span key={key} style={{ display: "inline-block", marginRight: 8 }}>{RESOURCE_NAMES[key as Resource]}：{count}</span>)}</div><div role="log" aria-label="工作记录">{work.state.log.slice(-6).map((line, i) => <p key={i}>{line.replace(/^\w+/, id => NPC_ROSTER.find(npc => npc.id === id)?.name || id)}</p>)}</div></details>}
     </div>
-    </Html></group>{NPC_ROSTER.map((npc, index) => <Resident key={npc.id} npc={npc} index={index} player={player} stage={stage} work={work} talking={selected === npc.id} onSelect={() => setSelected(npc.id)} onClose={() => setSelected("")} />)}</>;
+    </Html></group>{NPC_ROSTER.map((npc, index) => <Resident key={npc.id} npc={npc} index={index} player={player} stage={stage} work={work} talking={selected === npc.id} near={interactEnabled && nearId === npc.id} padConnected={padConnected} roots={rootsRef.current} onSelect={() => setSelected(npc.id)} onClose={() => setSelected("")} />)}</>;
 }
 
-function Resident({ npc, index, player, stage, work, talking, onSelect, onClose }: {
+function Resident({ npc, index, player, stage, work, talking, near, padConnected, roots, onSelect, onClose }: {
   npc: typeof NPC_ROSTER[number]; index: number; player: THREE.Object3D; stage: THREE.Object3D;
-  talking: boolean; onSelect: () => void; onClose: () => void;
+  talking: boolean; near: boolean; padConnected: boolean; roots: Map<string, THREE.Object3D>;
+  onSelect: () => void; onClose: () => void;
   work: ResidentWork;
 }) {
   const body = useMemo(() => {
@@ -52,6 +139,11 @@ function Resident({ npc, index, player, stage, work, talking, onSelect, onClose 
     });
     return character;
   }, [npc, index, stage]);
+  // 登记到父级 roots，供最近居民检测使用
+  useEffect(() => {
+    roots.set(npc.id, body.root);
+    return () => { roots.delete(npc.id); };
+  }, [roots, npc.id, body]);
   const [following, setFollowing] = useState(false);
   const [teacherTask, setTeacherTask] = useState<TeacherTask>({ id: 0, skill: "" });
   const teacherContext = useRef<{ questionId: string; subject: string } | null>(null);
@@ -145,6 +237,15 @@ function Resident({ npc, index, player, stage, work, talking, onSelect, onClose 
         root.rotation.y = Math.atan2(dx, dz);
       }
     }
+    // 对话中或玩家走近时，转身面向玩家
+    if ((talking || near) && !document.hidden) {
+      const faceX = player.position.x - root.position.x, faceZ = player.position.z - root.position.z;
+      if (faceX * faceX + faceZ * faceZ > 1) {
+        const targetYaw = Math.atan2(faceX, faceZ);
+        const turn = Math.atan2(Math.sin(targetYaw - root.rotation.y), Math.cos(targetYaw - root.rotation.y));
+        root.rotation.y += turn * Math.min(1, delta * 6);
+      }
+    }
     body.legs.forEach((leg, i) => { leg.rotation.x = moving ? Math.sin(clock.elapsedTime * 8 + i * Math.PI) * .5 : 0; });
     body.arms.forEach((arm, i) => { arm.rotation.x = moving ? -Math.sin(clock.elapsedTime * 8 + i * Math.PI) * .35 : 0; });
     const job = work.state.jobs.find(job => job.resident === npc.id);
@@ -158,12 +259,14 @@ function Resident({ npc, index, player, stage, work, talking, onSelect, onClose 
     <primitive object={body.root} dispose={null} /><group ref={anchor}><Html eps={talking ? -1 : .001} center={!talking} distanceFactor={talking ? undefined : 70} calculatePosition={talking ? (_object, _camera, size) => [npc.id === "teacher" ? Math.max(12, (size.width - Math.min(900, size.width-24))/2) : size.width >= 700 ? 330 : 12, 90] : undefined} zIndexRange={talking ? [20000000, 20000000] : [10, 0]} style={{ width: talking ? npc.id === "teacher" ? "min(900px, calc(100vw - 24px))" : 300 : 130, maxHeight: talking ? "calc(100vh - 110px)" : undefined, overflowY: talking ? "auto" : undefined }}>
     <div className="feudalworld-resident" onPointerDown={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
       {talking && npc.id === "teacher" && <div className="feudalworld-classroom-top"><strong>知秋老师 · 河湾学堂</strong><button type="button" onClick={onClose}>关闭课堂</button></div>}
+      {near && !talking && <div className="feudalworld-near-hint"><kbd>{padConnected ? "X" : "E"}</kbd>对话</div>}
       <button type="button" onClick={onSelect}>{npc.name} · {npc.job} · {following || talking ? "醒着" : "待命"}</button>
       {work.state.jobs.filter(job => job.resident === npc.id).map(job => <div key={job.skill}>{skillsFor(npc.id).find(skill => skill.id === job.skill)?.name}中 · 剩余{Math.max(0, Math.ceil((job.ends - work.now) / 1000))}秒<progress aria-label={`${npc.name}工作进度`} value={Math.max(0, work.now - job.started)} max={job.ends - job.started} /></div>)}
-      {talking && <details open={npc.id !== "teacher"}><summary style={{ display: npc.id === "teacher" ? "list-item" : "none" }}>与知秋对话 / 跟随</summary><section aria-label={`${npc.name}对话`}><p>{npc.duty}</p><p role="status">{status}</p>
-        <button type="button" onClick={() => setFollowing(value => !value)}>{following ? "停止跟随" : "跟随我"}</button><button type="button" onClick={onClose}>结束对话</button>
-        <details><summary>职业技能与仓库</summary><div style={{ maxHeight: 180, overflowY: "auto" }}>
-          {skillsFor(npc.id).filter(skill => skill.kind !== "teacher").map(skill => <p key={skill.id}><button type="button" title={skill.description} disabled={Boolean(skillUnavailable(work.state, npc.id, skill.id, Date.now()))} onClick={() => { const result = work.start(npc.id, skill.id); setLines(lines => [...lines, `执行：${result.message}`].slice(-30)); }}>{skill.name}</button> {skill.description}（{skill.seconds}秒）</p>)}
+      {talking && <details open={npc.id !== "teacher"}><summary style={{ display: npc.id === "teacher" ? "list-item" : "none" }}>与知秋对话 / 跟随</summary><section className="feudalworld-talk" aria-label={`${npc.name}对话`}><p>{npc.duty}</p><p role="status">{status}</p>
+        {padConnected && <p className="feudalworld-pad-hint">手柄：十字键选择 · X 确认 · B 结束对话</p>}
+        <button type="button" data-pad-resident onClick={() => setFollowing(value => !value)}>{following ? "停止跟随" : "跟随我"}</button><button type="button" data-pad-resident onClick={onClose}>结束对话</button>
+        <details open={padConnected}><summary>职业技能与仓库</summary><div style={{ maxHeight: 180, overflowY: "auto" }}>
+          {skillsFor(npc.id).filter(skill => skill.kind !== "teacher").map(skill => <p key={skill.id}><button type="button" data-pad-resident title={skill.description} disabled={Boolean(skillUnavailable(work.state, npc.id, skill.id, Date.now()))} onClick={() => { const result = work.start(npc.id, skill.id); setLines(lines => [...lines, `执行：${result.message}`].slice(-30)); }}>{skill.name}</button> {skill.description}（{skill.seconds}秒）</p>)}
           <p>{Object.entries(work.state.resources).map(([key, count]) => `${RESOURCE_NAMES[key as Resource]} ${count}`).join(" · ")}</p>
           <div role="log" aria-label={`${npc.name}工作结果`}>{work.state.log.filter(line => line.startsWith(npc.id + " ")).slice(-3).map((line, i) => <p key={i}>{line.replace(npc.id, npc.name)}</p>)}</div>
         </div></details>
