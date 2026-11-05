@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-05",
+  "questions": [
+    {
+      "id": "kq_mw2zui90_lk4r",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T03:36:27.108Z",
+      "seq": 1,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "求极限 \\(\\displaystyle\\lim_{x\\to 0}\\frac{\\sin 3x}{x}=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "0"
+        },
+        {
+          "key": "B",
+          "text": "1"
+        },
+        {
+          "key": "C",
+          "text": "3"
+        },
+        {
+          "key": "D",
+          "text": "\\dfrac{1}{3}"
+        }
+      ],
+      "answer": "C",
+      "analysis": "由重要极限 \\(\\lim_{x\\to 0}\\frac{\\sin 3x}{x}=\\lim_{x\\to 0}\\frac{\\sin 3x}{3x}\\cdot 3=1\\times 3=3\\)，故选 C。",
+      "copyText": "求极限 \\(\\displaystyle\\lim_{x\\to 0}\\frac{\\sin 3x}{x}=\\)（　）\nA. 0\nB. 1\nC. 3\nD. \\dfrac{1}{3}",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.2,
+        "deduped": false
+      }
+    }
+  ]
+}
