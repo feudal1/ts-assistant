@@ -542,6 +542,42 @@
         "similarity": 0.16,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw3fefaw_gah3",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:51:50.648Z",
+      "seq": 16,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "曲线 \\(y=\\ln x\\) 在点 \\((e,1)\\) 处的切线斜率为（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(e\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\dfrac{1}{e}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(1\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(0\\)"
+        }
+      ],
+      "answer": "B",
+      "analysis": "由 \\(y'=\\dfrac{1}{x}\\)，得在 \\(x=e\\) 处切线斜率为 \\(y'(e)=\\dfrac{1}{e}\\)，故选 B。",
+      "copyText": "曲线 \\(y=\\ln x\\) 在点 \\((e,1)\\) 处的切线斜率为（　）\nA. \\(e\\)\nB. \\(\\dfrac{1}{e}\\)\nC. \\(1\\)\nD. \\(0\\)",
+      "dup": {
+        "attempts": 2,
+        "similarity": 0.11764705882352941,
+        "deduped": true
+      }
     }
   ]
 }
