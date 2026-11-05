@@ -300,8 +300,8 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           {
             id: "voice-site",
             label: "音频模型站",
-            url: "https://feudalvoice.ifree.page/",
-            title: "GPT-SoVITS 角色语音模型下载（feudalvoice.ifree.page）",
+            url: "https://feudalmodmake.ifree.page/voice/",
+            title: "GPT-SoVITS 角色语音模型下载（feudalmodmake.ifree.page/voice）",
           },
         ],
       },
