@@ -470,6 +470,42 @@
         "similarity": 0.1,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw3ewj9f_h5vx",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:37:55.971Z",
+      "seq": 14,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "求极限 \\(\\displaystyle\\lim_{x\\to 0}(1+2x)^{\\frac{1}{x}}=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(e^{2}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(e^{\\frac{1}{2}}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(e\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(1\\)"
+        }
+      ],
+      "answer": "\\(e^{2}\\)",
+      "analysis": "这是重要极限 \\(\\lim_{x\\to 0}(1+x)^{\\frac{1}{x}}=e\\) 的推广。由于 \\((1+2x)^{\\frac{1}{x}}=\\left[(1+2x)^{\\frac{1}{2x}}\\right]^{2}\\)，当 \\(x\\to 0\\) 时内部趋于 \\(e\\)，故极限为 \\(e^{2}\\)。",
+      "copyText": "求极限 \\(\\displaystyle\\lim_{x\\to 0}(1+2x)^{\\frac{1}{x}}=\\)（　）\nA. \\(e^{2}\\)\nB. \\(e^{\\frac{1}{2}}\\)\nC. \\(e\\)\nD. \\(1\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.5263157894736842,
+        "deduped": false
+      }
     }
   ]
 }
