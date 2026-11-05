@@ -166,7 +166,7 @@ function WhiteBackdrop({ village = false }: { village?: boolean }) {
   useLayoutEffect(() => {
     const color = new THREE.Color(village ? "#c9dce2" : CLEAR);
     scene.background = color;
-    scene.fog = village ? new THREE.Fog("#c9dce2", 550, 1500) : null;
+    scene.fog = village ? new THREE.Fog("#d5e1df", 420, 1250) : null;
     gl.setClearColor(color, 1);
     gl.domElement.style.backgroundColor = CLEAR;
   }, [gl, scene, village]);
@@ -581,10 +581,10 @@ function EndfieldScene({
       <WhiteBackdrop village={Boolean(stage?.userData.feudalworldBuiltin)} />
       {stage?.userData.feudalworldBuiltin ? (
         <>
-          <hemisphereLight args={["#ecf2e7", "#758966", 1.5]} />
-          <directionalLight position={[-280, 480, 180]} intensity={2.3} color="#fff0cb" castShadow
-            shadow-mapSize={[1024, 1024]} shadow-camera-left={-570} shadow-camera-right={570}
-            shadow-camera-top={570} shadow-camera-bottom={-570} shadow-camera-far={1100} shadow-bias={-0.0005} shadow-normalBias={0.3} />
+          <hemisphereLight args={["#ecf2e7", "#758966", 1.25]} />
+          <directionalLight position={[-180, 280, 140]} intensity={2.8} color="#ffe7c2" castShadow
+            shadow-mapSize={[2048, 2048]} shadow-camera-left={-390} shadow-camera-right={390}
+            shadow-camera-top={390} shadow-camera-bottom={-390} shadow-camera-far={850} shadow-bias={-0.0003} shadow-normalBias={0.06} />
         </>
       ) : null}
       {!stage?.userData.feudalworldBuiltin ? <>

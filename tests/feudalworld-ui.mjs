@@ -32,17 +32,24 @@ try {
   const before = await page.evaluate(() => window.__feudalWorld.player.position.toArray());
   await page.keyboard.down("KeyW");await page.waitForTimeout(350);await page.keyboard.up("KeyW");
   const after = await page.evaluate(() => window.__feudalWorld.player.position.toArray());
-  assert.ok(after[2] < before[2] - 1);
+  assert.ok(Math.hypot(after[0] - before[0], after[2] - before[2]) > 1);
   // Visit the first landmark; advancing the quest is real UI input, not a direct state mutation.
-  await page.evaluate(() => window.__feudalWorld.player.position.set(4 * 12.5, 0, 23 * 12.5));
+  await page.evaluate(() => {
+    const scale = window.__feudalWorld.world.group.scale.x;
+    window.__feudalWorld.player.position.set(4 * scale, 0, 23 * scale);
+  });
   await page.locator(".fw-prompt").waitFor({ state: "visible" });await page.keyboard.press("KeyE");
   await page.waitForFunction(() => window.__feudalWorld.progress === 1);
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForFunction(() => window.__feudalWorld?.progress === 1);
   // Move through the actual inn doorway, then inspect its room from inside.
-  await page.evaluate(() => window.__feudalWorld.player.position.set(-13 * 12.5, 0, 10 * 12.5));
+  await page.evaluate(() => {
+    const scale = window.__feudalWorld.world.group.scale.x;
+    window.__feudalWorld.player.position.set(-13 * scale, 0, 10 * scale);
+    window.__feudalWorld.orbit.yaw = 0;
+  });
   await page.keyboard.down("KeyW");await page.waitForTimeout(1150);await page.keyboard.up("KeyW");
-  const inside = await page.evaluate(() => window.__feudalWorld.player.position.z / 12.5);
+  const inside = await page.evaluate(() => window.__feudalWorld.player.position.z / window.__feudalWorld.world.group.scale.x);
   assert.ok(inside < 8, `player entered the inn, z=${inside}`);
   await page.screenshot({ path: join(screenshots, "feudalworld-inn.png") });
   assert.equal(requests.some((url) => url.includes("/api/")), false, "static game must not need a local API");

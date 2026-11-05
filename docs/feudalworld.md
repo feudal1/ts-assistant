@@ -30,7 +30,7 @@ AI输入包含职业技能清单、可用材料、正在执行的工作和最近
 
 角色可以从高层边缘走落或按空格起跳落到底层，下落保持连续重力运动；上坡台阶限制和墙体碰撞仍生效。验证：`node --import tsx --test tests/feudalworld-residents.test.ts tests/feudalworld-physics.test.ts tests/feudalworld-locomotion.test.ts`；启动 API/Vite 后运行 `node tests/feudalworld-residents-ui.mjs`，检查六居民、对话、跟随、休眠停止轮询和真实角色下落。
 
-工作助手的 FeudalWorld 页签沿用 `initialTab=endfield` 和 `/api/endfield/*`。内置「河湾小镇（轻量）」由代码生成：密集单层住宅（屋顶街道上继续加建单层房屋）、四面谷地、错落民居和折返石阶（保留地面 / 1.6 / 3.2 / 4.8 四层高度）、家具、广场、河流桥梁、田地和集市；角色移动有墙体和河岸碰撞。无需每次生成大模型或下载外部贴图。
+工作助手的 FeudalWorld 页签沿用 `initialTab=endfield` 和 `/api/endfield/*`。内置「河湾小镇（轻量）」由代码生成：较紧凑的单层住宅（屋顶街道上继续加建单层房屋）、四面谷地、错落民居和折返石阶（保留地面 / 1.6 / 3.2 / 4.8 四层高度）、不同屋脊与檐口轮廓的旅舍 / 商铺 / 工坊 / 学堂、家具、广场、河流桥梁、田地和集市；角色移动有墙体和河岸碰撞。场景采用高分辨率斜阳阴影与柔和雾色。无需每次生成大模型或下载外部贴图。
 
 ## 资源单独下载
 

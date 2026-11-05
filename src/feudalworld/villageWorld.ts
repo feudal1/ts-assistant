@@ -4,7 +4,7 @@ import { groundHeight, type WorldCollider, type WorldCollision } from "./worldPh
 import { NPC_ROSTER } from "./npcRoster";
 
 export const VILLAGE_SCENE = "河湾小镇（轻量）";
-export const WORLD_SCALE = 12.5;
+export const WORLD_SCALE = 10.5;
 export const VILLAGE_SPAWN = { x: 0, z: 27 * WORLD_SCALE };
 export const VILLAGE_LANDMARKS = [
   { id: "notice", name: "镇口告示牌", x: 4, z: 22, text: "欢迎来到河湾。沿石板路向前，去喷泉广场看看。" },
@@ -140,7 +140,7 @@ export function createVillageWorld(): VillageWorld {
       [-40 + Math.sin(i * 1.7) * 1.5, 0.3, 2 + i * 2.5]);
   }
 
-  function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0, _floors = 1, baseHeight?: number) {
+  function house(x: number, z: number, width: number, depth: number, roof: string, walls: string, yaw = 0, _floors = 1, baseHeight?: number, style = 0) {
     const floors = 1;
     const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
     housePlots.push({ x, z, width: width * c + depth * s, depth: width * s + depth * c, floors, height: baseHeight ?? groundHeight(x * WORLD_SCALE, z * WORLD_SCALE, collision) / WORLD_SCALE,
@@ -169,10 +169,12 @@ export function createVillageWorld(): VillageWorld {
     addWall(sideWidth, t, (doorWidth + sideWidth) / 2, depth / 2);
     addWall(doorWidth, t, 0, depth / 2, h - 2.45, 2.45 + (h - 2.45) / 2);
     // Two roof planes form a true gable; the doorway and furnished room remain walkable.
-    const roofAngle = Math.atan2(1.8, width / 2 + 0.5);
-    const roofHalf = Math.hypot(width / 2 + 0.5, 1.8);
+    const roofRise = style === 1 ? 1.15 : style === 2 ? 2.45 : style === 3 ? 0.8 : 1.8;
+    const roofWidth = width / 2 + (style === 1 ? 1.15 : style === 3 ? 0.2 : 0.5);
+    const roofAngle = Math.atan2(roofRise, roofWidth);
+    const roofHalf = Math.hypot(roofWidth, roofRise);
     const gableGeometry = new THREE.BufferGeometry();
-    gableGeometry.setAttribute("position", new THREE.Float32BufferAttribute([-width / 2, h, 0, width / 2, h, 0, 0, h + 1.8, 0], 3));
+    gableGeometry.setAttribute("position", new THREE.Float32BufferAttribute([-width / 2, h, 0, width / 2, h, 0, 0, h + roofRise, 0], 3));
     gableGeometry.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 0.5, 1], 2));
     gableGeometry.computeVertexNormals();
     for (const side of [-1, 1]) {
@@ -181,8 +183,12 @@ export function createVillageWorld(): VillageWorld {
       home.add(gable);
     }
     for (const sign of [-1, 1]) {
-      const panel = box(roof, [roofHalf, 0.17, depth + 1], [sign * (width / 4 + 0.25), h + 0.9, 0], home);
+      const panel = box(roof, [roofHalf, style === 3 ? 0.3 : 0.2, depth + (style === 1 ? 1.8 : 1)], [sign * (width / 4 + (roofWidth - width / 2) / 2), h + roofRise / 2, 0], home);
       panel.rotation.z = -sign * roofAngle;
+      if (style === 1 || style === 3) {
+        const eave = box(style === 1 ? "#80634a" : "#665247", [0.22, 0.28, depth + 1.8], [sign * roofWidth, h + 0.08, 0], home);
+        eave.rotation.z = -sign * roofAngle * 0.15;
+      }
       box("#604e3d", [0.13, h, 0.14], [sign * width / 2, h / 2, depth / 2 + 0.04], home);
       box("#846c53", [0.13, 2.45, 0.23], [sign * (doorWidth / 2 + 0.05), 1.22, depth / 2 + 0.03], home);
       // Keep the raised horizontal trim clear of the wall face to avoid depth-buffer flicker.
@@ -192,6 +198,17 @@ export function createVillageWorld(): VillageWorld {
       box("#ebdfc4", [0.07, 1.4, 0.18], [sign * width * 0.31, 1.9, depth / 2 + 0.2], home);
       box("#69844b", [1.6, 0.25, 0.4], [sign * width * 0.31, 1.2, depth / 2 + 0.3], home);
       for (let j = 0; j < 4; j++) mesh(sphereGeometry, j % 2 ? "#db977c" : "#dfc471", [0.16, 0.16, 0.16], [sign * width * 0.31 - 0.5 + j * 0.33, 1.4, depth / 2 + 0.3], home);
+    }
+    if (style === 2) {
+      box("#76604b", [width + 0.4, 0.22, depth + 0.35], [0, h - 0.2, 0], home);
+      box(roof, [width + 0.9, 0.28, depth + 0.8], [0, h + 0.45, 0], home);
+      box("#76604b", [width + 0.35, 0.13, 0.16], [0, h + 0.22, depth / 2 + 0.18], home);
+      for (const side of [-1, 1]) box("#76604b", [0.14, 0.14, depth + 0.35], [side * (width / 2 + 0.17), h + 0.22, 0], home);
+    } else if (style === 3) {
+      for (const side of [-1, 1]) {
+        box("#80634a", [0.18, 1.15, depth + 0.35], [side * (width / 2 + 0.18), h - 0.65, 0], home);
+        box("#80634a", [width + 0.4, 0.18, 0.18], [0, h - 0.12, depth / 2 + 0.18], home);
+      }
     }
     // Each upper storey has its own floor slab, timber belt, and framed windows.
     for (let floor = 1; floor < floors; floor++) {
@@ -228,11 +245,11 @@ export function createVillageWorld(): VillageWorld {
     for (const leg of [-0.5, 0.5]) box("#806044", [0.12, 0.9, 0.7], [width / 2 - 1.2 + leg, 0.5, -0.9], home);
     box("#c4a77c", [2, 0.03, 1.8], [0.1, 0.15, 0.6], home);
   }
-  house(-13, 4, 7, 8, "#a7604a", "#efdfbe", 0, 3);
-  house(13, 3, 7, 7, "#587c7d", "#e4d4b3", 0, 2);
-  house(-15, -14, 8, 7, "#977249", "#ece1cb", 0, 2);
-  house(2, -21, 8, 7, "#8d5f52", "#ded6bd", 0, 3);
-  house(17, 21, 6, 6, "#727e65", "#e6cfaa", Math.PI, 2);
+  house(-13, 4, 7, 8, "#a7604a", "#efdfbe", 0, 3, undefined, 1);
+  house(13, 3, 7, 7, "#587c7d", "#e4d4b3", 0, 2, undefined, 2);
+  house(-15, -14, 8, 7, "#977249", "#ece1cb", 0, 2, undefined, 3);
+  house(2, -21, 8, 7, "#8d5f52", "#ded6bd", 0, 3, undefined, 1);
+  house(17, 21, 6, 6, "#727e65", "#e6cfaa", Math.PI, 2, undefined, 2);
 
   // A compact two-level residents' lane. The upper deck is a bridge, not solid terrain:
   // the three lower homes and their doors remain accessible at the same map coordinates.
@@ -249,7 +266,7 @@ export function createVillageWorld(): VillageWorld {
   const residentHomes = NPC_ROSTER.map((npc, index) => {
     const school = npc.id === "teacher";
     const x = school ? 8 : 2 + index % 3 * 6, z = school ? 42 : 34, height = index < 3 ? 0 : 6.4;
-    house(x, z, 4.2, 4.4, ["#a7604a", "#587c7d", "#977249"][index % 3], "#ece1cb", school ? Math.PI : 0, 1, height);
+    house(x, z, 4.2, 4.4, ["#a7604a", "#587c7d", "#977249"][index % 3], "#ece1cb", school ? Math.PI : 0, 1, height, index % 3 + 1);
     return { id: npc.id, name: npc.name, job: npc.job, x: x * WORLD_SCALE, z: z * WORLD_SCALE,
       height: height * WORLD_SCALE, doorX: x * WORLD_SCALE, doorZ: (z + (school ? -3.2 : 3.2)) * WORLD_SCALE };
   });
@@ -265,7 +282,7 @@ export function createVillageWorld(): VillageWorld {
     [-25, 34, 5, 4.5, Math.PI / 2], [-20, 44, 5, 4, 0], [-4, 54, 5, 4, -Math.PI / 2],
   ];
   hillsideHomes.forEach(([x, z, width, depth, yaw], i) => {
-    house(x, z, width, depth, ["#a7604a", "#587c7d", "#977249", "#727e65"][i % 4], i % 2 ? "#e4d4b3" : "#ece1cb", yaw, i % 4 === 0 ? 3 : 2);
+    house(x, z, width, depth, ["#a7604a", "#587c7d", "#977249", "#727e65"][i % 4], i % 2 ? "#e4d4b3" : "#ece1cb", yaw, i % 4 === 0 ? 3 : 2, undefined, (i + 1) % 4);
   });
 
   // Infill small plots near existing homes, keeping stairs, lanes, and door approaches free.
@@ -295,7 +312,7 @@ export function createVillageWorld(): VillageWorld {
     const yaw = z > 25 ? Math.PI : 0;
     if (groundHeight(x * WORLD_SCALE, (z + Math.cos(yaw) * (depth / 2 + 1)) * WORLD_SCALE, collision) !== base) continue;
     house(x, z, width, depth, ["#a7604a", "#587c7d", "#977249", "#727e65"][i % 4],
-      i % 2 ? "#e4d4b3" : "#ece1cb", yaw, i % 5 === 0 ? 1 : i % 3 === 0 ? 3 : 2);
+      i % 2 ? "#e4d4b3" : "#ece1cb", yaw, i % 5 === 0 ? 1 : i % 3 === 0 ? 3 : 2, undefined, i % 4);
   }
   group.userData.feudalworldBuildings = housePlots;
 
@@ -329,7 +346,7 @@ export function createVillageWorld(): VillageWorld {
       shade.rotation.x = 0.13;
       // Offset upper shacks create an irregular skyline, leaving a continuous roof lane.
       if (Math.abs(px - (level % 2 ? -60 : -45)) > 3) house(px, z - 2.4, 3.4, 3.2, ["#727e65", "#8d5f52", "#587c7d"][j % 3],
-        j % 2 ? "#bca88b" : "#d2c3a2", 0, 1 + (j + level) % 2);
+        j % 2 ? "#bca88b" : "#d2c3a2", 0, 1 + (j + level) % 2, undefined, (j + level) % 4);
     }
     // Low walls protect the long drop; stair mouths remain open.
     for (const sign of [-1, 1]) {

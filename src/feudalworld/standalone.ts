@@ -12,21 +12,21 @@ function startGame() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.04;
   renderer.domElement.setAttribute("aria-label", "小镇 3D 场景，WASD 移动，E 交互");
   renderer.domElement.tabIndex = 0;
   host.append(renderer.domElement);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#c9dce2");
-  scene.fog = new THREE.Fog("#c9dce2", 550, 1500);
-  scene.add(new THREE.HemisphereLight("#ecf2e7", "#758966", 2.2));
-  const sun = new THREE.DirectionalLight("#fff0cb", 2.8);
-  sun.position.set(-280, 480, 180);
+  scene.fog = new THREE.Fog("#d5e1df", 420, 1250);
+  scene.add(new THREE.HemisphereLight("#ecf2e7", "#758966", 1.8));
+  const sun = new THREE.DirectionalLight("#ffe7c2", 3.1);
+  sun.position.set(-180, 280, 140);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  Object.assign(sun.shadow.camera, { left: -570, right: 570, top: 570, bottom: -570, near: 10, far: 1100 });
-  sun.shadow.bias = -0.0005;
-  sun.shadow.normalBias = 0.3;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -390, right: 390, top: 390, bottom: -390, near: 5, far: 850 });
+  sun.shadow.bias = -0.0003;
+  sun.shadow.normalBias = 0.06;
   scene.add(sun);
   const world = createVillageWorld();
   scene.add(world.group);
@@ -34,7 +34,7 @@ function startGame() {
   scene.add(player.root);
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 2300);
   const keys = new Set<string>();
-  const orbit = { yaw: 0, pitch: 0.42, distance: 85, dragging: false, x: 0, y: 0 };
+  const orbit = { yaw: -0.5, pitch: 0.58, distance: 73, dragging: false, x: 0, y: 0 };
   let progress = 0;
   let elapsed = 0;
   let lastSave = 0;
@@ -87,7 +87,7 @@ function startGame() {
   prompt.addEventListener("click", interact);
   ui("#respawn").addEventListener("click", () => {
     player.root.position.set(VILLAGE_SPAWN.x, 0, VILLAGE_SPAWN.z);
-    orbit.yaw = 0; orbit.pitch = 0.42; keys.clear(); saveState();
+    orbit.yaw = -0.5; orbit.pitch = 0.58; orbit.distance = 73; keys.clear(); saveState();
   });
   ui("#fullscreen").addEventListener("click", () => {
     const request = document.fullscreenElement ? document.exitFullscreen() : host.requestFullscreen();
@@ -117,7 +117,7 @@ function startGame() {
   canvas.addEventListener("pointerup", () => { orbit.dragging = false; });
   canvas.addEventListener("pointercancel", () => { orbit.dragging = false; });
   canvas.addEventListener("wheel", (event) => {
-    event.preventDefault(); orbit.distance = THREE.MathUtils.clamp(orbit.distance + event.deltaY * 0.08, 32, 170);
+    event.preventDefault(); orbit.distance = THREE.MathUtils.clamp(orbit.distance + event.deltaY * 0.08, 28, 145);
   }, { passive: false });
   hud.querySelectorAll<HTMLButtonElement>("[data-key]").forEach((button) => {
     button.addEventListener("pointerdown", (event) => { event.preventDefault(); keys.add(button.dataset.key!); button.setPointerCapture(event.pointerId); });
@@ -232,7 +232,7 @@ function startGame() {
   }
   requestAnimationFrame(frame);
   // Read-only development handle used by the browser smoke test.
-  Object.assign(window, { __feudalWorld: { player: player.root, world, scene, renderer, camera, get progress() { return progress; } } });
+  Object.assign(window, { __feudalWorld: { player: player.root, world, scene, renderer, camera, orbit, get progress() { return progress; } } });
 }
 
 try { startGame(); } catch (error) {
