@@ -506,6 +506,42 @@
         "similarity": 0.5263157894736842,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw3ez0sx_7gn8",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:39:52.017Z",
+      "seq": 15,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "当 \\(x\\to 0\\) 时，函数 \\(e^{x}-1\\) 与 \\(x\\) 相比较是（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "比 \\(x\\) 高阶的无穷小"
+        },
+        {
+          "key": "B",
+          "text": "比 \\(x\\) 低阶的无穷小"
+        },
+        {
+          "key": "C",
+          "text": "与 \\(x\\) 同阶但不等价的无穷小"
+        },
+        {
+          "key": "D",
+          "text": "与 \\(x\\) 等价的无穷小"
+        }
+      ],
+      "answer": "D",
+      "analysis": "由等价无穷小关系，当 \\(x\\to 0\\) 时，\\(e^{x}-1\\sim x\\)。也可用洛必达法则：\\(\\lim_{x\\to 0}\\dfrac{e^{x}-1}{x}=\\lim_{x\\to 0}e^{x}=1\\)，故二者等价。",
+      "copyText": "当 \\(x\\to 0\\) 时，函数 \\(e^{x}-1\\) 与 \\(x\\) 相比较是（　）\nA. 比 \\(x\\) 高阶的无穷小\nB. 比 \\(x\\) 低阶的无穷小\nC. 与 \\(x\\) 同阶但不等价的无穷小\nD. 与 \\(x\\) 等价的无穷小",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.16,
+        "deduped": false
+      }
     }
   ]
 }
