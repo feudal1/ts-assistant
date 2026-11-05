@@ -145,6 +145,43 @@
         "similarity": 0.5757575757575758,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw3djspy_kpe4",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:00:02.086Z",
+      "seq": 5,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "req": "行列式不等于0的计算题来一题",
+      "stem": "计算行列式 \\(\\begin{vmatrix} 2 & 0 & 1 \\\\ 0 & 3 & 0 \\\\ 1 & 0 & 2 \\end{vmatrix}=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(9\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(12\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(15\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(11\\)"
+        }
+      ],
+      "answer": "\\(9\\)",
+      "analysis": "按第二行展开：\\(D=(-1)^{2+2}\\cdot 3\\cdot\\begin{vmatrix} 2 & 1 \\\\ 1 & 2 \\end{vmatrix}=3\\times(4-1)=9\\)。",
+      "copyText": "计算行列式 \\(\\begin{vmatrix} 2 & 0 & 1 \\\\ 0 & 3 & 0 \\\\ 1 & 0 & 2 \\end{vmatrix}=\\)（　）\nA. \\(9\\)\nB. \\(12\\)\nC. \\(15\\)\nD. \\(11\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.6875,
+        "deduped": false
+      }
     }
   ]
 }
