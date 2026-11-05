@@ -254,6 +254,42 @@
         "similarity": 0.47619047619047616,
         "deduped": true
       }
+    },
+    {
+      "id": "kq_mw3e0156_gmtt",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:12:39.498Z",
+      "seq": 8,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设随机变量 \\(X\\) 服从参数为 \\(\\lambda=2\\) 的泊松分布，则 \\(P(X=0)=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(e^{-2}\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(2e^{-2}\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(1-e^{-2}\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\dfrac{1}{2}\\)"
+        }
+      ],
+      "answer": "\\(e^{-2}\\)",
+      "analysis": "泊松分布的分布律为 \\(P(X=k)=\\dfrac{\\lambda^{k}e^{-\\lambda}}{k!}\\)。故 \\(P(X=0)=\\dfrac{2^{0}e^{-2}}{0!}=e^{-2}\\)，选 A。",
+      "copyText": "设随机变量 X 服从参数为 λ=2 的泊松分布，则 P(X=0)=（　）\nA. e^{-2}\nB. 2e^{-2}\nC. 1-e^{-2}\nD. 1/2",
+      "dup": {
+        "attempts": 3,
+        "similarity": 0.35555555555555557,
+        "deduped": true
+      }
     }
   ]
 }
