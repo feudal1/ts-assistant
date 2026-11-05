@@ -362,6 +362,42 @@
         "similarity": 0.4827586206896552,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw3egozk_kpvd",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:25:36.896Z",
+      "seq": 11,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设矩阵 \\(A=\\begin{pmatrix} 1 & 2 \\ 2 & 1 \\end{pmatrix}\\)，则 \\(A\\) 的特征值为（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\lambda_1=1,\\ \\lambda_2=2\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\lambda_1=-1,\\ \\lambda_2=3\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\lambda_1=1,\\ \\lambda_2=-2\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\lambda_1=2,\\ \\lambda_2=3\\)"
+        }
+      ],
+      "answer": "B",
+      "analysis": "特征多项式为 \\(|A-\\lambda E|=(1-\\lambda)^2-4=(\\lambda-3)(\\lambda+1)\\)，故特征值为 \\(\\lambda_1=-1,\\ \\lambda_2=3\\)，选 B。",
+      "copyText": "设矩阵 \\(A=\\begin{pmatrix} 1 & 2 \\ 2 & 1 \\end{pmatrix}\\)，则 \\(A\\) 的特征值为（　）\nA. \\(\\lambda_1=1,\\ \\lambda_2=2\\)\nB. \\(\\lambda_1=-1,\\ \\lambda_2=3\\)\nC. \\(\\lambda_1=1,\\ \\lambda_2=-2\\)\nD. \\(\\lambda_1=2,\\ \\lambda_2=3\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.6896551724137931,
+        "deduped": false
+      }
     }
   ]
 }
