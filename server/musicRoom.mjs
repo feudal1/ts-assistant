@@ -231,6 +231,62 @@ function chooseMusicVideo(list) {
   return nice[0] || okLen[0] || list[0];
 }
 
+/* ---------- B 站直链解析（前端 <video> 播放用，替代跨域 iframe） ---------- */
+
+/** 播放直链内存缓存：bvid → { url, durationSec, ts }。B 站直链带签名有有效期，缓存 25 分钟够一首歌换着用 */
+const streamCache = new Map();
+const STREAM_CACHE_TTL_MS = 25 * 60_000;
+
+/**
+ * 解析可直接放进 <video> 播的 MP4 直链：
+ * pagelist 拿 cid（view 接口对 node 的 TLS 指纹会 412，pagelist 不会）→
+ * playurl(platform=html5) 拿 durl 直链（720P，免登录）。
+ * CDN 不校验 Referer、支持 Range，跨域页面直接播没问题（2026-11-05 实测）。
+ */
+async function resolveBiliStream(bvid) {
+  const cached = streamCache.get(bvid);
+  if (cached && Date.now() - cached.ts < STREAM_CACHE_TTL_MS) return cached;
+
+  const cookie = await getBuvidCookie();
+  const headers = {
+    "User-Agent": BILI_UA,
+    Referer: "https://www.bilibili.com/",
+    Accept: "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    Cookie: cookie,
+  };
+  const page = await fetch(`https://api.bilibili.com/x/player/pagelist?bvid=${encodeURIComponent(bvid)}`, {
+    headers,
+    signal: AbortSignal.timeout(12_000),
+  }).then((r) => r.json());
+  if (page?.code !== 0) throw new Error(`bilibili 拿不到视频信息 ${page?.code}：${page?.message || ""}`);
+  const cid = Number(page?.data?.[0]?.cid);
+  if (!cid) throw new Error("bilibili 没返回 cid");
+  const durationSec = Math.round(Number(page?.data?.[0]?.duration) || 0);
+
+  const play = await fetch(
+    `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(bvid)}&cid=${cid}&qn=64&platform=html5&high_quality=1`,
+    { headers, signal: AbortSignal.timeout(12_000) },
+  ).then((r) => r.json());
+  if (play?.code !== 0) throw new Error(`bilibili 解析直链失败 ${play?.code}：${play?.message || ""}`);
+  const durl = play?.data?.durl?.[0];
+  const url = String(durl?.url || "");
+  if (!url.startsWith("http")) throw new Error("bilibili 直链是空的");
+  // 分段视频（durl 多段）只取第一段，时长按第一段算，避免进度条对不上
+  const stream = {
+    ts: Date.now(),
+    url,
+    durationSec: durl?.length ? Math.round(Number(durl.length) / 1000) : durationSec,
+    quality: String(play?.data?.quality || ""),
+  };
+  streamCache.set(bvid, stream);
+  // 顺手清掉过期缓存，防止 Map 无限涨
+  for (const [k, v] of streamCache) {
+    if (Date.now() - v.ts > STREAM_CACHE_TTL_MS) streamCache.delete(k);
+  }
+  return stream;
+}
+
 /* ---------- GLM：DJ 选歌 / 监督官 / 留言回复 ---------- */
 
 const DJ_TASTE =
@@ -579,6 +635,22 @@ export async function handleMusicRoom(req, res) {
       }
       const list = (await biliSearchVideo(q)).slice(0, 10);
       sendJson(res, 200, { ok: true, list });
+      return true;
+    }
+
+    if (req.method === "GET" && pathname === "/api/music-room/stream") {
+      const bvid = String(url.searchParams.get("bvid") || "").trim();
+      if (!/^BV[0-9A-Za-z]{8,12}$/.test(bvid)) {
+        sendJson(res, 400, { ok: false, message: "bvid 不合法" });
+        return true;
+      }
+      const stream = await resolveBiliStream(bvid);
+      sendJson(res, 200, {
+        ok: true,
+        url: stream.url,
+        durationSec: stream.durationSec,
+        quality: stream.quality,
+      });
       return true;
     }
 

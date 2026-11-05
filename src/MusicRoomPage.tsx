@@ -12,6 +12,7 @@ import {
   musicRoomSendMessage,
   musicRoomSetAutoNext,
   musicRoomStop,
+  musicRoomStream,
   type MusicRoomCandidate,
   type MusicRoomEvent,
   type MusicRoomSnapshot,
@@ -19,7 +20,6 @@ import {
 } from "./musicRoomApi";
 
 const ACCENT = "#fb7299"; // B 站粉
-const END_MARGIN_MS = 2500; // 提前判定「听完」，避免 iframe 播完还挂着
 const VOLUME_STORAGE_KEY = "musicRoomVolume";
 
 /** 歌放完后的右下角弹窗状态机 */
@@ -30,11 +30,10 @@ type NextPopup =
   | { phase: "candidates"; candidates: MusicRoomCandidate[] }
   | { phase: "error"; message: string };
 
-/** B 站听歌房：GLM 选歌、外链播放器播放、听完自动接下一首，附留言板 */
+/** B 站听歌房：GLM 选歌、直链 <video> 播放、听完自动接下一首，附留言板 */
 export default function MusicRoomPage() {
   const [snapshot, setSnapshot] = useState<MusicRoomSnapshot | null>(null);
   const [playing, setPlaying] = useState<MusicRoomSong | null>(null);
-  const [playStartedAt, setPlayStartedAt] = useState(0);
   const [busy, setBusy] = useState<"" | "pick" | "candidates" | "message">("");
   const [error, setError] = useState("");
   const [candidates, setCandidates] = useState<MusicRoomCandidate[] | null>(null);
@@ -59,18 +58,21 @@ export default function MusicRoomPage() {
     if (res && !res.ok) setError(res.message || "评分没存上");
   }
 
-  const endTimerRef = useRef<number | null>(null);
   const playingRef = useRef<MusicRoomSong | null>(null);
   const autoNextRef = useRef(false);
   const resumedRef = useRef(false);
 
-  // 暂停：postMessage 控制 B 站外链播放器（听歌页/草稿纸都能触发）
-  const playerFrameRef = useRef<HTMLIFrameElement | null>(null);
-  const pausedRef = useRef(false);
-  const pausedAtRef = useRef(0);
+  /** <video> 直链播放器：音量/暂停/进度/播完判定全部直接控制元素（跨域 iframe 时代控制不了） */
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [stream, setStream] = useState<{ bvid: string; url: string } | null>(null);
+  const [streamBusy, setStreamBusy] = useState(false);
+  /** 自动播放被浏览器拦下时降级成了静音播放，等用户点一下恢复有声 */
+  const [playBlocked, setPlayBlocked] = useState(false);
   const [paused, setPausedUi] = useState(false);
+  /** 续播要 seek 到的位置（秒），onLoadedMetadata 时应用 */
+  const pendingSeekRef = useRef<number | null>(null);
 
-  // 音量：postMessage 控制 B 站外链播放器（0~1），默认 40%，localStorage 记忆
+  // 音量：直接设 video.volume（0~1），localStorage 记忆，浮窗/听歌页共用同一份
   const [volume, setVolumeState] = useState(() => {
     try {
       const n = Number(window.localStorage.getItem(VOLUME_STORAGE_KEY));
@@ -83,27 +85,6 @@ export default function MusicRoomPage() {
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
 
-  function postVolume(v: number) {
-    const win = playerFrameRef.current?.contentWindow;
-    if (!win) return;
-    // B 站未公开音量命令名，两种流传格式都发一遍（不认会被忽略，无副作用）
-    for (const command of ["setVideoVolume", "setVolume"]) {
-      try {
-        win.postMessage(JSON.stringify({ command, progress: v }), "*");
-      } catch {
-        /* 播放器不认就算了 */
-      }
-    }
-  }
-
-  /** 播放器加载完应用音量；初始化慢，1.5s/4s 后各补发一次防早发被丢 */
-  function applyVolume() {
-    const v = volumeRef.current;
-    postVolume(v);
-    window.setTimeout(() => postVolume(v), 1500);
-    window.setTimeout(() => postVolume(v), 4000);
-  }
-
   function changeVolume(v: number) {
     const clamped = Math.min(1, Math.max(0, v));
     volumeRef.current = clamped;
@@ -113,7 +94,15 @@ export default function MusicRoomPage() {
     } catch {
       /* 写不进就算了 */
     }
-    postVolume(clamped);
+    const el = videoRef.current;
+    if (el) {
+      // 之前因自动播放被拦降级成静音的话，动音量=想听，顺手解除静音
+      if (el.muted) {
+        el.muted = false;
+        setPlayBlocked(false);
+      }
+      el.volume = clamped;
+    }
   }
 
   // 歌放完的右下角弹窗（portal 到 body：听歌页隐藏时也能弹）
@@ -139,22 +128,11 @@ export default function MusicRoomPage() {
     }, 10_000);
   }
 
-  const clearEndTimer = useCallback(() => {
-    if (endTimerRef.current != null) {
-      window.clearTimeout(endTimerRef.current);
-      endTimerRef.current = null;
-    }
-  }, []);
-
   /** 向全页面广播实时播放状态（music-room:state），浮窗/草稿纸音乐条靠它显示进度 */
   const broadcastLive = useCallback(() => {
     const song = playingRef.current;
-    const elapsedSec = song
-      ? Math.min(
-          ((pausedRef.current ? pausedAtRef.current : Date.now()) - playStartedAtRef.current) / 1000,
-          song.durationSec,
-        )
-      : 0;
+    const el = videoRef.current;
+    const elapsedSec = song ? Math.min(el?.currentTime ?? 0, song.durationSec) : 0;
     try {
       window.dispatchEvent(
         new CustomEvent("music-room:state", {
@@ -170,7 +148,7 @@ export default function MusicRoomPage() {
                 }
               : null,
             elapsedSec,
-            paused: pausedRef.current,
+            paused: el?.paused ?? false,
             autoNext: autoNextRef.current,
           },
         }),
@@ -192,18 +170,63 @@ export default function MusicRoomPage() {
     }
   }, []);
 
-  const scheduleEnd = useCallback(
-    (durationSec: number, startedAtMs: number, onEnd: () => void) => {
-      clearEndTimer();
-      const remaining = durationSec * 1000 - (Date.now() - startedAtMs) - END_MARGIN_MS;
-      if (remaining <= 0) {
-        onEnd();
-        return;
+  /** 播放失败兜底：自动播放被浏览器拦时降级静音播 + 出「点一下开声音」提示 */
+  async function attemptPlay(unmute = false) {
+    const el = videoRef.current;
+    if (!el || !playingRef.current) return;
+    if (unmute) {
+      el.muted = false;
+      el.volume = volumeRef.current;
+    }
+    try {
+      await el.play();
+      setPlayBlocked(false);
+    } catch {
+      if (!el.muted) {
+        el.muted = true;
+        try {
+          await el.play();
+          setPlayBlocked(true);
+        } catch {
+          /* 彻底播不了：等用户点画面重试 */
+        }
       }
-      endTimerRef.current = window.setTimeout(onEnd, remaining);
-    },
-    [clearEndTimer],
-  );
+    }
+  }
+
+  // 直链解析唯一入口：playing 一变就对不上缓存就解析（换歌 / 热更新丢状态后都能自愈）
+  useEffect(() => {
+    if (!playing) return;
+    if (stream && stream.bvid === playing.bvid) return;
+    let alive = true;
+    setStreamBusy(true);
+    void (async () => {
+      try {
+        const res = await musicRoomStream(playing.bvid);
+        if (!alive) return;
+        if (!res.ok || !res.url) throw new Error(res.message || "解析直链失败");
+        if (res.durationSec && Math.abs(res.durationSec - playing.durationSec) > 3) {
+          // 分段视频只播第一段：时长按第一段算，进度和「听完」判定才对得上
+          const fixed = { ...playing, durationSec: res.durationSec };
+          playingRef.current = fixed;
+          setPlaying(fixed);
+        }
+        setStream({ bvid: playing.bvid, url: res.url });
+      } catch (e) {
+        if (!alive) return;
+        playingRef.current = null;
+        setPlaying(null);
+        setStream(null);
+        setError(`直链解析失败：${e instanceof Error ? e.message : String(e)}`);
+        void musicRoomStop();
+      } finally {
+        if (alive) setStreamBusy(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [playing, stream]);
 
   /** 听完一首（或手动切歌）：
    *  - 开了自动连播：AI 直接接下一首（右下角弹通知，可换一首/停止）
@@ -211,15 +234,15 @@ export default function MusicRoomPage() {
   const handleSongEnded = useCallback(
     async (manual = false) => {
       const song = playingRef.current;
-      clearEndTimer();
+      videoRef.current?.pause();
       playingRef.current = null;
       setPlaying(null);
-      pausedRef.current = false;
+      setStream(null);
       setPausedUi(false);
       if (!song) return;
       const playedSec = manual
-        ? Math.round((Date.now() - playStartedAtRef.current) / 1000)
-        : song.durationSec;
+        ? Math.round(videoRef.current?.currentTime || song.durationSec)
+        : Math.round(videoRef.current?.duration || song.durationSec);
       const session = ++pickSessionRef.current;
       updatePopup({ phase: autoNextRef.current ? "pick-single" : "pick-candidates" });
       try {
@@ -249,7 +272,7 @@ export default function MusicRoomPage() {
       }
       void refresh();
     },
-    [clearEndTimer, refresh],
+    [refresh],
   );
 
   const handleSongEndedRef = useRef(handleSongEnded);
@@ -257,62 +280,46 @@ export default function MusicRoomPage() {
     handleSongEndedRef.current = handleSongEnded;
   }, [handleSongEnded]);
 
-  const playStartedAtRef = useRef(0);
-
   const startPlay = useCallback(
     (song: MusicRoomSong, chosenBy: "ai" | "user" | "manual", startedAtMs = Date.now()) => {
-      clearEndTimer();
       playingRef.current = song;
-      playStartedAtRef.current = startedAtMs;
       setPlaying(song);
-      setPlayStartedAt(startedAtMs);
       setCandidates(null);
-      pausedRef.current = false;
-      pausedAtRef.current = 0;
+      setError("");
       setPausedUi(false);
+      setPlayBlocked(false);
       setRated(null);
+      // 续播：按服务器记的开始时间 seek 到进度处（<video> 能拖，不用再从头放）；新歌 elapsed≈0 不触发
+      const elapsed = Math.max(0, (Date.now() - startedAtMs) / 1000);
+      pendingSeekRef.current = elapsed > 3 && elapsed < song.durationSec - 5 ? elapsed : null;
       // 新歌开播，作废进行中的挑歌会话并收起弹窗（autoNext 流程会在 startPlay 之后重新弹通知）
       pickSessionRef.current += 1;
       updatePopup(null);
-      scheduleEnd(song.durationSec, startedAtMs, () => void handleSongEndedRef.current(false));
+      if (stream && stream.bvid === song.bvid && videoRef.current) {
+        // 重复点同一首（直链还在）：进度归零重播，别卡在 ended 状态
+        videoRef.current.currentTime = 0;
+        void attemptPlay();
+      }
       void musicRoomPlay(song, chosenBy);
     },
-    [clearEndTimer, scheduleEnd],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stream],
   );
 
-  /** 暂停/继续：postMessage 通知 B 站播放器，暂停期间冻结「听完」计时和进度 */
-  const setPaused = useCallback(
-    (next: boolean) => {
-      const song = playingRef.current;
-      if (!song || next === pausedRef.current) return;
-      pausedRef.current = next;
-      setPausedUi(next);
-      window.dispatchEvent(new CustomEvent("music-room:pause-state", { detail: next }));
-      try {
-        playerFrameRef.current?.contentWindow?.postMessage(
-          JSON.stringify({ command: next ? "pause" : "play" }),
-          "*",
-        );
-      } catch {
-        /* 个别播放器不认 postMessage 也不影响计时暂停 */
-      }
-      if (next) {
-        pausedAtRef.current = Date.now();
-        clearEndTimer();
-      } else {
-        playStartedAtRef.current += Date.now() - pausedAtRef.current;
-        setPlayStartedAt(playStartedAtRef.current);
-        scheduleEnd(song.durationSec, playStartedAtRef.current, () =>
-          void handleSongEndedRef.current(false),
-        );
-      }
-    },
-    [clearEndTimer, scheduleEnd],
-  );
+  /** 暂停/继续：直接控制 <video>；真正的暂停状态以元素 pause/play 事件回填 UI */
+  const setPaused = useCallback((next: boolean) => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (next) {
+      el.pause();
+    } else {
+      void attemptPlay();
+    }
+  }, []);
 
   // 草稿纸等页面发来的暂停/继续
   useEffect(() => {
-    const onToggle = () => setPaused(!pausedRef.current);
+    const onToggle = () => setPaused(!videoRef.current?.paused);
     window.addEventListener("music-room:toggle-pause", onToggle);
     return () => window.removeEventListener("music-room:toggle-pause", onToggle);
   }, [setPaused]);
@@ -321,16 +328,17 @@ export default function MusicRoomPage() {
   useEffect(() => {
     const onStop = () => {
       pickSessionRef.current += 1;
-      clearEndTimer();
+      videoRef.current?.pause();
       playingRef.current = null;
       setPlaying(null);
+      setStream(null);
       setResumeOffer(null);
       updatePopup(null);
       void musicRoomStop();
     };
     window.addEventListener("music-room:stop", onStop);
     return () => window.removeEventListener("music-room:stop", onStop);
-  }, [clearEndTimer]);
+  }, []);
 
   // 首次加载：歌在服务器还在播时**不自动出声**（重开页面自己响很烦），
   // 只弹一条「接着播」；点了才续，点「算了」就停掉服务器状态
@@ -375,10 +383,9 @@ export default function MusicRoomPage() {
     return () => {
       window.clearInterval(poll);
       window.clearInterval(tickTimer);
-      clearEndTimer();
       if (popupDismissTimerRef.current != null) window.clearTimeout(popupDismissTimerRef.current);
     };
-  }, [refresh, clearEndTimer, broadcastLive]);
+  }, [refresh, broadcastLive]);
 
   // 浮窗/草稿纸发来的「切歌」：当作听完进下一首
   useEffect(() => {
@@ -396,6 +403,12 @@ export default function MusicRoomPage() {
     window.addEventListener("music-room:volume", onVolume);
     return () => window.removeEventListener("music-room:volume", onVolume);
   }, []);
+
+  // 直链就位：主动播一次（autoPlay 属性之外的双保险），被浏览器拦时降级静音并出提示
+  useEffect(() => {
+    if (stream && playing && stream.bvid === playing.bvid) void attemptPlay();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream]);
 
   /** 「让 AI 直接选」/「换一首」/「重试」：GLM 选一首直接播 */
   async function directPickAndPlay() {
@@ -427,9 +440,10 @@ export default function MusicRoomPage() {
   /** 停止播放并收起弹窗 */
   function stopFromPopup() {
     pickSessionRef.current += 1;
-    clearEndTimer();
+    videoRef.current?.pause();
     playingRef.current = null;
     setPlaying(null);
+    setStream(null);
     setResumeOffer(null);
     void musicRoomStop();
     updatePopup(null);
@@ -501,18 +515,14 @@ export default function MusicRoomPage() {
     (e) => e.type === "message-user" || e.type === "message-ai",
   ) as (MusicRoomEvent & { text: string })[];
   const recentSongs = snapshot?.recentSongs ?? [];
-  const elapsedSec = playing
-    ? Math.min(
-        ((pausedRef.current ? pausedAtRef.current : Date.now()) - playStartedAt) / 1000,
-        playing.durationSec,
-      )
-    : 0;
+  // 进度直接来自 <video> 的 currentTime，每秒 tick 重渲染时读取
+  const elapsedSec = playing ? Math.min(videoRef.current?.currentTime ?? 0, playing.durationSec) : 0;
 
   return (
     <div style={{ maxWidth: 860, margin: "0 auto", padding: "20px 16px 48px" }}>
       <h1 style={{ margin: "0 0 6px", fontSize: "1.35rem", color: ACCENT }}>B 站听歌房</h1>
       <p style={{ margin: "0 0 16px", color: "#5c6b7a", fontSize: "0.85rem" }}>
-        GLM 当 DJ 帮你选歌，B 站外链播放器播放；听完自动接下一首。切到别的页面（比如去做题）音乐照常播、自动连播不断，做完回来歌还在。
+        GLM 当 DJ 帮你选歌，B 站直链视频播放；听完自动接下一首。切到别的页面（比如去做题）音乐照常播、自动连播不断，做完回来歌还在。
       </p>
 
       {/* 播放器 */}
@@ -527,16 +537,74 @@ export default function MusicRoomPage() {
             background: "#000",
           }}
         >
-          <iframe
-            key={playing.bvid}
-            ref={playerFrameRef}
-            onLoad={applyVolume}
-            src={`https://player.bilibili.com/player.html?bvid=${playing.bvid}&autoplay=1&high_quality=1&danmaku=0`}
-            style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
-            allow="autoplay; fullscreen"
-            allowFullScreen
-            title={playing.title}
-          />
+          {stream && stream.bvid === playing.bvid ? (
+            <video
+              ref={videoRef}
+              src={stream.url}
+              poster={playing.cover}
+              autoPlay
+              playsInline
+              preload="auto"
+              style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
+              onLoadedMetadata={() => {
+                const el = videoRef.current;
+                if (!el) return;
+                el.volume = volumeRef.current;
+                if (pendingSeekRef.current != null) {
+                  try {
+                    el.currentTime = pendingSeekRef.current;
+                  } catch {
+                    /* seek 失败就从头播 */
+                  }
+                  pendingSeekRef.current = null;
+                }
+              }}
+              onPlay={() => {
+                setPausedUi(false);
+                setPlayBlocked(false);
+              }}
+              onPause={() => setPausedUi(true)}
+              onEnded={() => void handleSongEndedRef.current(false)}
+              onClick={() => setPaused(!videoRef.current?.paused)}
+              title="点一下暂停 / 继续"
+            />
+          ) : (
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#c9a7b5",
+                fontSize: "0.95rem",
+              }}
+            >
+              {streamBusy ? "正在解析 B 站直链…" : "直链还没就位…"}
+            </div>
+          )}
+          {playBlocked ? (
+            <button
+              type="button"
+              onClick={() => void attemptPlay(true)}
+              style={{
+                position: "absolute",
+                inset: "auto 0 0 0",
+                margin: "0 auto 14px",
+                width: "fit-content",
+                padding: "8px 16px",
+                borderRadius: 999,
+                border: "none",
+                background: "rgba(0,0,0,0.72)",
+                color: "#fff",
+                font: "inherit",
+                fontSize: "0.85rem",
+                cursor: "pointer",
+              }}
+            >
+              🔇 浏览器拦了自动播放，点这里开声音
+            </button>
+          ) : null}
         </div>
       ) : resumeOffer ? (
         <div
@@ -677,7 +745,7 @@ export default function MusicRoomPage() {
           </button>
           <button
             type="button"
-            onClick={() => setPaused(!pausedRef.current)}
+            onClick={() => setPaused(!videoRef.current?.paused)}
             disabled={!playing}
             style={btn(ACCENT, false)}
           >
@@ -702,7 +770,7 @@ export default function MusicRoomPage() {
               value={Math.round(volume * 100)}
               onChange={(e) => changeVolume(Number(e.target.value) / 100)}
               style={{ width: 90 }}
-              title="B 站播放器音量（换歌自动重设）"
+              title="播放音量（和浮窗同一份记忆）"
             />
             {Math.round(volume * 100)}%
           </label>

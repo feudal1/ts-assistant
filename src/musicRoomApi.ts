@@ -184,6 +184,24 @@ export async function musicRoomBiliSearch(q: string): Promise<{ ok?: boolean; me
   return (await res.json()) as { ok?: boolean; message?: string; list?: MusicRoomSong[] };
 }
 
+/** B 站视频的 <video> 直链（服务端解析，跨域 iframe 播不了才走这条路） */
+export async function musicRoomStream(bvid: string): Promise<{
+  ok?: boolean;
+  message?: string;
+  url?: string;
+  durationSec?: number;
+  quality?: string;
+}> {
+  const res = await fetch(`/api/music-room/stream?bvid=${encodeURIComponent(bvid)}`);
+  return (await res.json()) as {
+    ok?: boolean;
+    message?: string;
+    url?: string;
+    durationSec?: number;
+    quality?: string;
+  };
+}
+
 /** mm:ss 显示 */
 export function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
