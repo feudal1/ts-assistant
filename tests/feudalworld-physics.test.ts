@@ -135,3 +135,27 @@ test("upper streets and bridges retain walkable elevated decks", () => {
   }
   assert.equal(groundHeight(0, -2 * S, collision, 0), 0, "ground below the raised bridge remains ground");
 });
+
+test("spiral storeys climb as one helix and no upper storey lies in a single plane", () => {
+  const { group, collision } = createVillageWorld();
+  const route = group.userData.feudalworldSpiralRoute as { x: number; z: number; height: number }[];
+  for (let i = 1; i < route.length; i++) assert.ok(route[i].height >= route[i - 1].height - 0.61, `helix drops at ${route[i].x},${route[i].z}`);
+  assert.ok(route[route.length - 1].height >= 28.8);
+  for (const points of [route, [...route].reverse()]) {
+    let x = points[0].x * S, z = points[0].z * S, foot = points[0].height * S;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i], dx = (b.x - a.x) * S, dz = (b.z - a.z) * S;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (0.08 * S)));
+      for (let step = 0; step < steps; step++) {
+        const next = moveInWorld(x, z, dx / steps, dz / steps, 0.28 * S, collision, foot);
+        x = next.x; z = next.z; foot = groundHeight(x, z, collision, foot);
+      }
+      assert.ok(Math.hypot(x / S - b.x, z / S - b.z) < 0.15, `blocked helix at ${b.x},${b.z}`);
+      assert.ok(Math.abs(foot / S - b.height) < 0.3, `wrong helix height at ${b.x},${b.z}`);
+    }
+  }
+  for (const level of [1, 2, 3, 4]) {
+    const heights = new Set(collision.surfaces!.filter(s => s.elevated && Math.floor((s.height / S + 0.01) / 6.4) === level).map(s => Math.round(s.height / S * 10)));
+    assert.ok(heights.size >= 6, `storey ${level} has only ${heights.size} heights`);
+  }
+});

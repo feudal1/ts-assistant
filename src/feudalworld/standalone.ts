@@ -156,7 +156,7 @@ function startGame() {
       (mapData.river.maxX - mapData.river.minX) * mapScale, (mapData.river.maxZ - mapData.river.minZ) * mapScale);
     for (const surface of [...(world.collision.surfaces ?? [])].sort((a, b) => a.height - b.height)) {
       if (surface.elevated && surface.height > player.root.position.y + 3 * WORLD_SCALE) continue;
-      const tier = Math.min(4, Math.max(0, Math.round(surface.height / WORLD_SCALE / 6.4)));
+      const tier = Math.min(4, Math.max(0, Math.floor(surface.height / WORLD_SCALE / 6.4 + 0.01)));
       map.fillStyle = ["#afba86", "#b8b894", "#c2b99c", "#c9b79a", "#d3c5a5"][tier];
       map.fillRect(px(surface.minX), pz(surface.minZ),
         Math.max(1, (surface.maxX - surface.minX) / WORLD_SCALE * mapScale),

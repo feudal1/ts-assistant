@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { type WorldCollider, type WorldCollision } from "./worldPhysics";
+import { groundHeight, moveInWorld, type WorldCollider, type WorldCollision } from "./worldPhysics";
 import { NPC_ROSTER } from "./npcRoster";
 import { createWorldMaterial } from "./worldMaterials";
 import { createLandscape, instancedTrees, scatterGroundDetail, seededRandom, terrainHeight } from "./villageScenery";
@@ -10,9 +10,11 @@ export const VILLAGE_SCENE = "河湾小镇（轻量）";
 export const WORLD_SCALE = 12.5;
 export const VILLAGE_BOUNDS = { minX: -34, maxX: 34, minZ: -36, maxZ: 36 };
 export const VILLAGE_LEVELS = [0, 6.4, 12.8, 19.2, 25.6] as const;
+/** The east half of every upper storey sits this much above the west half (spiral storeys). */
+export const VILLAGE_HALF_STOREY = 3.2;
 export const VILLAGE_SPAWN = { x: 0, z: 27 * WORLD_SCALE };
 export const VILLAGE_LANDMARKS = [
-  { id: "notice", name: "镇口告示牌", x: 4, z: 22, text: "欢迎来到河湾。住宅沿两侧向上叠建，西侧折返楼梯通往五层街区。" },
+  { id: "notice", name: "镇口告示牌", x: 4, z: 22, text: "欢迎来到河湾。街区像盘山路一样螺旋上升：沿桥绕一圈就上一层，西侧楼梯是近路。" },
   { id: "fountain", name: "喷泉广场", x: 0, z: 1, text: "抬头看看桥上的街巷。广场向天空敞开，西侧红顶旅舍的门为你留着。" },
   { id: "home", name: "河湾旅舍", x: -13, z: 8, text: "旅舍到了。从西侧楼梯上行，各层的桥都会带你到另一侧街区。" },
   { id: "river", name: "河畔木栈台", x: 20, z: -10, text: "从河边能看见层层屋檐。所有街区都在这片小镇占地里，往高处继续探索吧。" },
@@ -49,6 +51,14 @@ export function createVillageWorld(): VillageWorld {
     item.castShadow = true; item.receiveShadow = true; parent.add(item); return item;
   }
   const box = (color: string, size: number[], pos: number[], parent: THREE.Object3D = group) => mesh(boxGeometry, color, size, pos, parent);
+  // Rock uses the landscape "terrain" surface (strata bands) rather than masonry bricks.
+  const rockCache = new Map<string, THREE.MeshStandardMaterial>();
+  function rock(color: string, size: number[], pos: number[]) {
+    if (!rockCache.has(color)) rockCache.set(color, createWorldMaterial(color, "terrain"));
+    const item = new THREE.Mesh(boxGeometry, rockCache.get(color)!);
+    item.scale.set(size[0], size[1], size[2]); item.position.set(pos[0], pos[1], pos[2]);
+    item.castShadow = true; item.receiveShadow = true; group.add(item); return item;
+  }
   function solid(x: number, z: number, width: number, depth: number, bottom: number, top: number) {
     colliders.push({ minX: (x - width / 2) * WORLD_SCALE, maxX: (x + width / 2) * WORLD_SCALE,
       minZ: (z - depth / 2) * WORLD_SCALE, maxZ: (z + depth / 2) * WORLD_SCALE,
@@ -77,15 +87,26 @@ export function createVillageWorld(): VillageWorld {
     solid(x, z, axis === "x" ? length : 0.1, axis === "z" ? length : 0.1, height, height + 1);
   }
   const upperRoutes: VillagePoint[][] = [], bridges: { x: number; z: number; width: number; depth: number; height: number }[] = [];
-  function bridge(fromX: number, toX: number, z: number, height: number) {
-    const length = toX - fromX, x = (fromX + toX) / 2;
-    deck(x, z, length + 1.6, 2.6, height, "#987e59");
-    for (let i = 0; i < Math.ceil(length / 0.5); i++) box("#b7986b", [0.06, 0.035, 2.5], [fromX + i * 0.5, height + 0.025, z]);
-    for (const side of [-1, 1]) rail(x, z + side * 1.23, length - 3.2, height, "x");
-    box("#655449", [length + 1.6, 0.35, 0.2], [x, height - 0.4, z - 1]);
-    box("#655449", [length + 1.6, 0.35, 0.2], [x, height - 0.4, z + 1]);
-    upperRoutes.push([{ x: fromX, z, height }, { x: toX, z, height }]);
-    bridges.push({ x, z, width: length + 1.6, depth: 2.6, height });
+  /** Bridge between two deck inner edges; when the ends differ in height it climbs on small treads (<= 0.14 rise each). */
+  function bridge(laneA: number, edgeA: number, hA: number, laneB: number, edgeB: number, hB: number, z: number) {
+    const span = edgeB - edgeA, rise = hB - hA;
+    const n = Math.max(1, Math.ceil(Math.abs(span) / 0.6), Math.ceil(Math.abs(rise) / 0.14));
+    const heights: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const x0 = edgeA + span * i / n, x1 = edgeA + span * (i + 1) / n, h = hA + rise * (i + 0.5) / n;
+      heights.push(h);
+      deck((x0 + x1) / 2, z, Math.abs(x1 - x0) + 0.02, 2.6, h, "#987e59");
+      for (const side of [-1, 1]) box("#655449", [Math.abs(x1 - x0) + 0.02, 0.35, 0.2], [(x0 + x1) / 2, h - 0.4, z + side]);
+    }
+    // Side rails in short runs so each run follows the slope.
+    const runs = Math.max(1, Math.ceil(Math.abs(span) / 3)), per = Math.ceil(n / runs);
+    for (let r = 0; r * per < n; r++) {
+      const i0 = r * per, i1 = Math.min(n, i0 + per), x0 = edgeA + span * i0 / n, x1 = edgeA + span * i1 / n;
+      const h = Math.min(...heights.slice(i0, i1));
+      for (const side of [-1, 1]) rail((x0 + x1) / 2, z + side * 1.23, Math.abs(x1 - x0), h, "x");
+    }
+    upperRoutes.push([{ x: laneA, z, height: hA }, { x: laneB, z, height: hB }]);
+    bridges.push({ x: (edgeA + edgeB) / 2, z, width: Math.abs(span), depth: 2.6, height: Math.max(hA, hB) });
   }
   const stairFlights: { from: VillagePoint; to: VillagePoint; width: number }[] = [];
   function stairs(x: number, fromZ: number, toZ: number, from: number, to: number) {
@@ -168,22 +189,71 @@ export function createVillageWorld(): VillageWorld {
    * chunk has its own paving. Chunk joins avoid the bridge mouths so every crossing stays open.
    */
   const bridgeMouths = [-27, -2];
-  function districtDecks(side: "west" | "east", h: number) {
-    const cuts = [-30];
-    for (const target of [-20, -10.5, 6, 16]) {
-      let z = target + (districtRandom() - 0.5) * 5;
-      if (bridgeMouths.some(mouth => Math.abs(z - mouth) < 2.6)) z = target;
-      cuts.push(z);
+  const rockColors = ["#8d867a", "#7c776c", "#9a9382", "#6f6b62", "#a39b88"];
+  /**
+   * Layered mountain mass. `inner` is the side facing the town: its strata jitter back from that face so the
+   * silhouette is ragged, while the far side stays flush with the town wall. Grass caps the top.
+   */
+  function mountain(x0: number, x1: number, z0: number, z1: number, y0: number, top: number, inner: "x0" | "x1" | "z0" | "z1") {
+    const strata = Math.max(1, Math.round((top - y0) / 3.2)), span = (top - y0) / strata;
+    for (let i = 0; i < strata; i++) {
+      let a = x0, b = x1, c = z0, d = z1;
+      const back = districtRandom() * 0.9;
+      if (inner === "x0") a += back; else if (inner === "x1") b -= back; else if (inner === "z0") c += back; else d -= back;
+      rock(pick(rockColors), [b - a, span + 0.04, d - c], [(a + b) / 2, y0 + span * (i + 0.5), (c + d) / 2]);
     }
-    cuts.push(26);
+    rock("#6f9a4e", [x1 - x0, 0.3, z1 - z0], [(x0 + x1) / 2, top + 0.1, (z0 + z1) / 2]);
+    solid((x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, y0, top);
+  }
+  function mountainWalls() {
+    const top = VILLAGE_LEVELS[VILLAGE_LEVELS.length - 1] + VILLAGE_HALF_STOREY + 2.2, arch = 4.6;
+    // West: a thin backing wall where the stair flights climb, full mass on the rest.
+    mountain(-33.4, -27.2, -33.4, -4.6, 0, top, "x1"); mountain(-33.4, -32.7, -4.6, 24.6, 0, top, "x1"); mountain(-33.4, -27.2, 24.6, 33.4, 0, top, "x1");
+    // East: the river runs under an overhanging cliff, ground lane (x = 32) stays open.
+    mountain(25.4, 33.4, -33.4, 33.4, arch, top, "x0");
+    mountain(31, 33.4, -33.4, -27.5, 0, arch, "x0"); mountain(31, 33.4, 2.5, 33.4, 0, arch, "x0");
+    // North: river gate arch at x 23.5..30.5 stays open below the overhang.
+    mountain(-33.4, 23.5, -33.4, -30.4, 0, top, "z1"); mountain(30.5, 33.4, -33.4, -30.4, 0, top, "z1"); mountain(23.5, 30.5, -33.4, -30.4, arch, top, "z1");
+    // South: leave the gate lane, the river and the horse yard free.
+    mountain(-33.4, -6.8, 31.2, 33.4, 0, top - 6.4, "z0"); mountain(6.8, 23.5, 31.2, 33.4, 0, top - 6.4, "z0"); mountain(23.5, 30.5, 31.2, 33.4, arch, top - 6.4, "z0");
+  }
+  type Chunk = { z0: number; z1: number; h: number };
+  const tiers = new Map<string, Chunk[]>(), innerEdges = new Map<string, number[]>();
+  /** Nominal height of one half of a storey: the east half sits half a storey above the west half. */
+  const sideBase = (side: "west" | "east", level: number) => level ? VILLAGE_LEVELS[level] + (side === "east" ? VILLAGE_HALF_STOREY : 0) : 0;
+  const chunkAt = (side: "west" | "east", level: number, z: number) => {
+    const chunks = tiers.get(side + level)!;
+    const i = chunks.findIndex(c => z >= c.z0 && z < c.z1);
+    return i < 0 ? (z < chunks[0].z0 ? 0 : chunks.length - 1) : i;
+  };
+  /** Actual paving height at z: every deck chunk is lifted a little, so a storey never lies in one plane. */
+  const tierHeight = (side: "west" | "east", level: number, z: number) => level ? tiers.get(side + level)![chunkAt(side, level, z)].h : 0;
+  const innerAt = (side: "west" | "east", level: number, z: number) => innerEdges.get(side + level)![chunkAt(side, level, z)];
+  function districtDecks(side: "west" | "east", level: number) {
+    const base = sideBase(side, level), laneX = side === "west" ? -17.5 : 10.5;
+    // Chunk joins sit between house rows (where the rock columns stand), clear of the bridge mouths.
+    const cuts = [-30, ...[-15.5, -5.4, 10.5].map(target => target + (districtRandom() - 0.5) * 0.8), 26];
+    // Lifts step by 0.2 (walkable without treads); the chunk holding the stair landing keeps a lift that
+    // the stair flight absorbs, so the storey twists from one end to the other.
+    const lift = side === "west" ? (level % 2 ? [0.4, 0.2, 0, 0.2] : [0.6, 0.4, 0.2, 0]) : (level % 2 ? [0, 0.2, 0.4, 0.6] : [0.6, 0.4, 0.2, 0]);
+    const chunks: Chunk[] = [], inners: number[] = [];
+    tiers.set(side + level, chunks); innerEdges.set(side + level, inners);
     const paving = ["#bbab90", "#acb19a", "#b9a98f", "#a9a48f", "#c2b496", "#a7ad99"];
-    let previousInner: number | undefined;
+    let previousInner: number | undefined, previousH = base;
     for (let i = 0; i < cuts.length - 1; i++) {
-      const z0 = cuts[i], z1 = cuts[i + 1], zc = (z0 + z1) / 2, depth = z1 - z0;
+      const z0 = cuts[i], z1 = cuts[i + 1], zc = (z0 + z1) / 2, depth = z1 - z0, h = base + lift[i];
+      chunks.push({ z0, z1, h });
       const inner = side === "west" ? -15 + districtRandom() * 5.6 : 6.4 + districtRandom() * 2.6;
-      const outer = side === "west" ? -26.1 - districtRandom() * 1.1 : 24 + districtRandom() * 1.2;
+      inners.push(inner);
+      // Outer edges wander by ~2.5 m so the terraces read as natural ledges (deck limits: x -25 / 22.4, rock face at -27.2 / 25.4).
+      const outer = side === "west" ? -25 - districtRandom() * 2.2 : 22.4 + districtRandom() * 2.8;
       const minX = Math.min(inner, outer), maxX = Math.max(inner, outer);
       deck((minX + maxX) / 2, zc, maxX - minX, depth, h, pick(paving));
+      lane([[laneX, z0 + 0.6], [laneX, z1 - 0.6]], h);
+      // Bedrock slab under the paving so each chunk sits on stone rather than a thin plank.
+      box(pick(rockColors), [maxX - minX - 0.1, 1.2, depth - 0.05], [(minX + maxX) / 2, h - 0.9, zc]);
+      // A low riser face where this chunk steps above its neighbour.
+      if (i && h !== previousH) box("#8f8470", [maxX - minX, Math.abs(h - previousH), 0.12], [(minX + maxX) / 2, (h + previousH) / 2, z0]);
       // Fascia beam on the outer edge and a darker trim on the inner edge.
       box("#6a594a", [0.22, 0.35, depth], [outer, h - 0.25, zc]);
       box("#5d4d40", [0.16, 0.22, depth], [inner, h - 0.2, zc]);
@@ -196,56 +266,91 @@ export function createVillageWorld(): VillageWorld {
       }
       if (previousInner !== undefined && Math.abs(previousInner - inner) > 0.3) {
         const a = Math.min(previousInner, inner), b = Math.max(previousInner, inner);
-        rail((a + b) / 2, z0, b - a, h, "x");
+        rail((a + b) / 2, z0, b - a, Math.max(h, previousH), "x");
       }
-      previousInner = inner;
-      // Hanging vines and planters soften the outer edges.
+      previousInner = inner; previousH = h;
+      // Hanging vines soften the outer edges.
       for (let v = 0; v < 3; v++) if (districtRandom() < 0.6) {
         const vz = z0 + 0.8 + districtRandom() * (depth - 1.6), length = 1 + districtRandom() * 2.4;
         box(pick(["#557d45", "#668f4c", "#4a6e40"]), [0.12, length, 0.5 + districtRandom() * 0.6], [outer + (side === "west" ? -0.12 : 0.12), h - 0.3 - length / 2, vz]);
       }
       const spare = side === "west" ? inner - -16.6 : 0;
-      if (spare > 1.6 && Math.abs(zc - -2) > 4 && Math.abs(zc + 27) > 4) {
-        // Wide west chunks get a raised planter bed beside the railing (off the walking lane).
-        const px = inner - 0.9, pz = zc + (districtRandom() - 0.5) * (depth - 4);
+      const px = inner - 0.9, pz = zc + (districtRandom() - 0.5) * (depth - 4);
+      if (spare > 1.6 && bridgeMouths.every(mouth => Math.abs(pz - mouth) > 3.2)) {
+        // Wide west chunks get a raised planter bed beside the railing (off the walking lane and bridge mouths).
         box("#8a7058", [1.1, 0.6, 2.4], [px, h + 0.3, pz]);
         box("#5f8a48", [0.9, 0.25, 2.2], [px, h + 0.66, pz]);
         for (let f = 0; f < 4; f++) mesh(sphereGeometry, pick(["#e86f6a", "#f2d35b", "#b48ad6", "#f4f0e6", "#8fb35a"]), [0.18, 0.16, 0.18], [px + (districtRandom() - 0.5) * 0.6, h + 0.85, pz - 0.8 + f * 0.53]);
         solid(px, pz, 1.1, 2.4, h, h + 0.9);
       }
     }
+    // Posts and piers reach down to the half below (or the ground under the first deck).
+    const below = level > 1 ? sideBase(side, level - 1) : 0, x = side === "west" ? -25.8 : 23.8;
+    for (const z of [-29, -15, 10, 24]) {
+      const top = tierHeight(side, level, z), tall = top - below;
+      // Alternate timber posts with chunkier stone piers and diagonal braces.
+      const stone = districtRandom() < 0.45, size = stone ? 0.75 + districtRandom() * 0.25 : 0.4;
+      box(stone ? pick(["#9b927a", "#8f8875", "#a59d88"]) : "#86745c", [size, tall, size], [x, below + tall / 2, z]);
+      if (stone) box("#7d7564", [size + 0.2, 0.4, size + 0.2], [x, below + 0.2, z]);
+      solid(x, z, size, size, below, top);
+      box("#645449", [1.2, 0.3, 0.55], [x, top - 0.4, z]);
+      const brace = box("#6b5845", [0.14, 2.2, 0.14], [x + (x < 0 ? 0.6 : -0.6), top - 1.2, z]);
+      brace.rotation.z = x < 0 ? -0.6 : 0.6;
+    }
   }
   const streetRoutes: VillagePoint[][] = [];
+  /**
+   * Spiral (盘山) storeys: each storey is a west half and an east half lifted half a storey, and each half twists
+   * chunk by chunk. North bridges (z -27) climb west L -> east L, south bridges (z -2) climb east L -> west L+1, so
+   * walking the ring north-east-south-west keeps climbing: one continuous helix with no flat storey. The west
+   * stair flights stay as a shortcut between the west halves.
+   */
+  const landingHeights: number[] = [0];
   for (let level = 0; level < VILLAGE_LEVELS.length; level++) {
-    const h = VILLAGE_LEVELS[level];
     if (level) {
-      districtDecks("west", h);
-      districtDecks("east", h);
-      bridge(-17.5, 10.5, -27, h);
-      bridge(-17.5, 10.5, -2, h);
-      const landingZ = level % 2 ? -2 : 22;
+      districtDecks("west", level);
+      districtDecks("east", level);
+      const landingZ = level % 2 ? -2 : 22, h = tierHeight("west", level, landingZ);
+      landingHeights.push(h);
       deck(-26.75, landingZ, 13.5, 2.8, h, "#bcae93");
       const flightX = (level - 1) % 2 ? -28.5 : -31.5;
       const lowZ = level % 2 ? 22 : -2;
-      stairs(flightX, lowZ, landingZ, VILLAGE_LEVELS[level - 1], h);
+      stairs(flightX, lowZ, landingZ, landingHeights[level - 1], h);
       const last = ascent[ascent.length - 1];
-      if (last.x !== flightX) ascent.push({ x: flightX, z: lowZ, height: VILLAGE_LEVELS[level - 1] });
+      if (last.x !== flightX) ascent.push({ x: flightX, z: lowZ, height: landingHeights[level - 1] });
       ascent.push({ x: flightX, z: landingZ, height: h });
       levelAccess.push([...ascent, { x: -17.5, z: landingZ, height: h }]);
-      for (const x of [-25.8, 23.8]) for (const z of [-29, -15, 10, 24]) {
-        // Alternate timber posts with chunkier stone piers and diagonal braces.
-        const stone = districtRandom() < 0.45, size = stone ? 0.75 + districtRandom() * 0.25 : 0.4;
-        box(stone ? pick(["#9b927a", "#8f8875", "#a59d88"]) : "#86745c", [size, 6.4, size], [x, h - 3.2, z]);
-        if (stone) box("#7d7564", [size + 0.2, 0.4, size + 0.2], [x, h - 6.2, z]);
-        solid(x, z, size, size, h - 6.4, h);
-        box("#645449", [1.2, 0.3, 0.55], [x, h - 0.4, z]);
-        const brace = box("#6b5845", [0.14, 2.2, 0.14], [x + (x < 0 ? 0.6 : -0.6), h - 1.2, z]);
-        brace.rotation.z = x < 0 ? -0.6 : 0.6;
+      const w = (z: number) => tierHeight("west", level, z), e = (z: number) => tierHeight("east", level, z);
+      streetRoutes.push([[-17.5, 22, w(22)], [-17.5, -27, w(-27)], [10.5, -27, e(-27)], [10.5, 23, e(23)]].map(([x, z, height]) => ({ x, z, height })));
+    } else {
+      lane([[-17.5, -27], [10.5, -27], [10.5, 23]], 0); lane([[-17.5, 23], [-17.5, -27]], 0);
+      streetRoutes.push([[-17.5, 22], [-17.5, -27], [10.5, -27], [10.5, 23], [-17.5, 23], [-17.5, 22]].map(([x, z]) => ({ x, z, height: 0 })));
+    }
+  }
+  const spiral: VillagePoint[] = [...levelAccess[1]];
+  for (let level = 1; level < VILLAGE_LEVELS.length; level++) {
+    const wn = tierHeight("west", level, -27), en = tierHeight("east", level, -27);
+    bridge(-17.5, innerAt("west", level, -27), wn, 10.5, innerAt("east", level, -27), en, -27);
+    spiral.push({ x: -17.5, z: -27, height: wn }, { x: 10.5, z: -27, height: en });
+    if (level + 1 < VILLAGE_LEVELS.length) {
+      const es = tierHeight("east", level, -2), ws = tierHeight("west", level + 1, -2);
+      bridge(10.5, innerAt("east", level, -2), es, -17.5, innerAt("west", level + 1, -2), ws, -2);
+      spiral.push({ x: 10.5, z: -2, height: es }, { x: -17.5, z: -2, height: ws });
+    }
+  }
+  mountainWalls();
+  // Rock columns in the gaps between house rows, from one half-storey down to the next.
+  for (let level = 1; level < VILLAGE_LEVELS.length; level++) for (const side of ["west", "east"] as const) {
+    const y0 = level > 1 ? sideBase(side, level - 1) : 0, y1 = sideBase(side, level) - 0.25, span = y1 - y0;
+    const [x0, x1] = side === "west" ? [-27.2, -19.8] : [12, 25.2];
+    for (const z of side === "west" ? [-15.5, -5.4] : [-15.5, -5.4, 10.5]) {
+      const strata = 2, step = span / strata;
+      for (let i = 0; i < strata; i++) {
+        const jx = districtRandom() * 0.5, jz = districtRandom() * 0.4;
+        rock(pick(rockColors), [x1 - x0 - jx, step + 0.04, 3 - jz], [(x0 + x1) / 2 + jx / 2, y0 + step * (i + 0.5), z]);
       }
-    } else lane([[-17.5, -27], [10.5, -27], [10.5, 23]], 0);
-    lane([[-17.5, 23], [-17.5, -27]], h);
-    lane([[10.5, -27], [10.5, 23]], h);
-    streetRoutes.push([[-17.5, 22], [-17.5, -27], [10.5, -27], [10.5, 23], [-17.5, 23], [-17.5, 22]].map(([x, z]) => ({ x, z, height: h })));
+      solid((x0 + x1) / 2, z, x1 - x0, 3, y0, y1);
+    }
   }
   const housePlots: VillageBuilding[] = [], residentHomes: { id: string; name: string; job: string; x: number; z: number; height: number; doorX: number; doorZ: number }[] = [];
   function house(x: number, z: number, width: number, depth: number, height: number, yaw: number, style: number, role = "home") {
@@ -260,8 +365,14 @@ export function createVillageWorld(): VillageWorld {
     function wallPart(w: number, d: number, px: number, pz: number, h = 3.2, py = h / 2) {
       box(wall, [w, h, d], [px, py, pz], home);
       if (py - h / 2 > 1.8) return;
-      const c = Math.cos(yaw), s = Math.sin(yaw);
-      solid(x + px * c + pz * s, z - px * s + pz * c, Math.abs(w * c) + Math.abs(d * s), Math.abs(w * s) + Math.abs(d * c), height, height + 3.2);
+      // Colliders are axis-aligned, so a turned wall is split into short pieces to keep its bounding boxes tight (door gaps stay open).
+      const c = Math.cos(yaw), s = Math.sin(yaw), alongW = w >= d, length = alongW ? w : d;
+      const pieces = Math.abs(s * c) < 0.02 ? 1 : Math.ceil(length / 0.25), pieceLength = length / pieces;
+      for (let i = 0; i < pieces; i++) {
+        const t = -length / 2 + (i + 0.5) * pieceLength, qx = px + (alongW ? t : 0), qz = pz + (alongW ? 0 : t);
+        const pw = alongW ? pieceLength : w, pd = alongW ? d : pieceLength;
+        solid(x + qx * c + qz * s, z - qx * s + qz * c, Math.abs(pw * c) + Math.abs(pd * s), Math.abs(pw * s) + Math.abs(pd * c), height, height + 3.2);
+      }
     }
     const timber = pick(["#4a3527", "#5b4030", "#3f2f25", "#6a4c36"]);
     const stone = pick(["#9b927a", "#8f8875", "#a59d88", "#b0a68f"]);
@@ -381,22 +492,56 @@ export function createVillageWorld(): VillageWorld {
     }
     return plot;
   }
+  const streetProps = [[-15.5, 12, 0], [-15.8, 13.2, 0], [-10.5, 12.3, 1], [6.6, -8.5, 1], [7, -9.8, 0], [3.4, 12.6, 2], [-3.4, 12.6, 2], [6, 24.5, 2], [-3.5, 24.5, 2], [14, 2, 1], [15, 2.2, 0], [19.5, -3.5, 0], [-15.6, -24.5, 1], [12.3, -24.5, 0]] as const;
+  /** Walks a route in small steps with the real collision code; ground-level routes must also clear the street props. */
+  function walkable(points: VillagePoint[], level: number) {
+    let x = points[0].x * WORLD_SCALE, z = points[0].z * WORLD_SCALE, foot = points[0].height * WORLD_SCALE;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i], dx = (b.x - a.x) * WORLD_SCALE, dz = (b.z - a.z) * WORLD_SCALE;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (0.08 * WORLD_SCALE)));
+      for (let step = 0; step < steps; step++) {
+        const next = moveInWorld(x, z, dx / steps, dz / steps, 0.28 * WORLD_SCALE, collision, foot);
+        x = next.x; z = next.z; foot = groundHeight(x, z, collision, foot);
+        if (!level && streetProps.some(([px, pz]) => Math.hypot(x / WORLD_SCALE - px, z / WORLD_SCALE - pz) < 0.9)) return false;
+      }
+      if (Math.hypot(x / WORLD_SCALE - b.x, z / WORLD_SCALE - b.z) >= 0.15) return false;
+    }
+    return true;
+  }
   const residents = new Map<string, string>([["0-west-0", "farmer"], ["0-east-1", "smith"], ["2-east-2", "merchant"], ["3-west-0", "healer"], ["3-east-0", "guard"], ["1-west-3", "innkeeper"], ["4-east-3", "teacher"]]);
   for (let level = 0; level < VILLAGE_LEVELS.length; level++) for (const side of ["west", "east"] as const) for (let row = 0; row < 4; row++) {
-    const h = VILLAGE_LEVELS[level];
     // Small per-house offsets break up the straight terraces; doors still face the lane.
-    const z = [-21, -10, 5, 16][row] + (districtRandom() - 0.5) * 1.2;
-    const x = (side === "west" ? -23 : 18) + (districtRandom() - 0.5) * 0.9;
+    const z = [-21, -10, 5, 16][row] + (districtRandom() - 0.5) * 2.4 * (row === 3 && side === "west" ? 0.5 : 1);
+    const h = tierHeight(side, level, z);
+    const x = (side === "west" ? -22.6 : 17.6) + (districtRandom() - 0.5) * 1.8;
     const id = residents.get(level + "-" + side + "-" + row);
     const style = id === "smith" || id === "guard" ? 3 : id === "teacher" ? 2 : pick([0, 0, 1, 1, 1, 2, 3]);
-    const plot = house(x, z, id === "teacher" ? 5.8 : 4.3 + districtRandom() * 0.9, id === "smith" ? 5.4 : 4.3 + districtRandom() * 0.6, h, (side === "west" ? Math.PI / 2 : -Math.PI / 2) + (districtRandom() - 0.5) * 0.14, style, id);
+    // Doors only loosely face the lane (about ±0.8 rad) so rows no longer line up; rotated footprints are kept on the deck.
+    const hw = id === "teacher" ? 5.8 : 3.9 + districtRandom() * 1.5, hd = id === "smith" ? 5.4 : 3.9 + districtRandom() * 1.1;
+    const deviation = (districtRandom() - 0.5) * 1.6;
     const access = [...levelAccess[level]];
-    if (side === "east") access.push({ x: -17.5, z: -27, height: h }, { x: 10.5, z: -27, height: h }, { x: 10.5, z, height: h });
+    if (side === "east") access.push({ x: -17.5, z: -27, height: tierHeight("west", level, -27) }, { x: 10.5, z: -27, height: tierHeight("east", level, -27) }, { x: 10.5, z, height: h });
     else access.push({ x: -17.5, z, height: h });
-    plot.accessRoute = [...access, { x: plot.doorX, z: plot.doorZ, height: h }, { x, z, height: h }];
+    // Try the full turn first, then milder ones, until the walk from the lane to the door is free of rock, props and walls.
+    let plot!: VillageBuilding, houseX = x, yaw = 0;
+    for (const scale of [1, 0.6, 0.3, 0]) {
+      yaw = (side === "west" ? Math.PI / 2 : -Math.PI / 2) + deviation * scale;
+      const reach = (hw * Math.abs(Math.cos(yaw)) + hd * Math.abs(Math.sin(yaw))) / 2;
+      houseX = side === "west" ? Math.max(x, -25 + reach) : Math.min(x, 22.4 - reach);
+      const marks = { colliders: colliders.length, children: group.children.length, plots: housePlots.length };
+      plot = house(houseX, z, hw, hd, h, yaw, style, id);
+      // The door can face off-axis, so approach it from a point out in front of it instead of cutting across the walls.
+      const porch = { x: plot.doorX + Math.sin(yaw) * 1.8, z: plot.doorZ + Math.cos(yaw) * 1.8, height: h };
+      plot.accessRoute = [...access, porch, { x: plot.doorX, z: plot.doorZ, height: h }, { x: houseX, z, height: h }];
+      // The door must also let a single full-length move reach the house centre (the entrance regression test does exactly that).
+      const entry = moveInWorld(plot.doorX * WORLD_SCALE, plot.doorZ * WORLD_SCALE, (houseX - plot.doorX) * WORLD_SCALE, (z - plot.doorZ) * WORLD_SCALE, 0.28 * WORLD_SCALE, collision, h * WORLD_SCALE);
+      const entered = Math.abs(entry.x - houseX * WORLD_SCALE) < 0.001 && Math.abs(entry.z - z * WORLD_SCALE) < 0.001;
+      if (scale === 0 || (entered && walkable(plot.accessRoute.slice(access.length - 1), h))) break;
+      colliders.length = marks.colliders; group.children.length = marks.children; housePlots.length = marks.plots;
+    }
     if (id) {
       const npc = NPC_ROSTER.find(npc => npc.id === id)!;
-      residentHomes.push({ id, name: npc.name, job: npc.job, x: x * WORLD_SCALE, z: z * WORLD_SCALE, height: h * WORLD_SCALE, doorX: plot.doorX * WORLD_SCALE, doorZ: plot.doorZ * WORLD_SCALE });
+      residentHomes.push({ id, name: npc.name, job: npc.job, x: houseX * WORLD_SCALE, z: z * WORLD_SCALE, height: h * WORLD_SCALE, doorX: plot.doorX * WORLD_SCALE, doorZ: plot.doorZ * WORLD_SCALE });
     }
   }
   const inn = house(-13, 4, 7, 8, 0, 0, 1, "innkeeper");
@@ -427,7 +572,7 @@ export function createVillageWorld(): VillageWorld {
   const townTrees: [number, number, "round" | "pine" | "birch"][] = [[-5, 32], [10, 32], [-5, -31], [-8, 33], [14, 33.5], [20, 32], [-2, -33], [6, -33], [-7, 20], [7.5, 18], [-9, -12], [7.5, -20], [2, -16]].map(([x, z], i) => [x, z, i % 4 === 3 ? "birch" : i % 5 === 4 ? "pine" : "round"]);
   for (const [x, z] of townTrees) solid(x, z, 0.45, 0.45, 0, 2.2);
   // Street props: barrels, crates, flower planters and a well give lanes some clutter.
-  for (const [x, z, kind] of [[-15.5, 12, 0], [-15.8, 13.2, 0], [-10.5, 12.3, 1], [6.6, -8.5, 1], [7, -9.8, 0], [3.4, 12.6, 2], [-3.4, 12.6, 2], [6, 24.5, 2], [-3.5, 24.5, 2], [14, 2, 1], [15, 2.2, 0], [19.5, -3.5, 0], [-15.6, -24.5, 1], [12.3, -24.5, 0]] as const) {
+  for (const [x, z, kind] of streetProps) {
     if (kind === 0) {
       mesh(cylinderGeometry, "#8a6646", [0.45, 1, 0.45], [x, 0.5, z]);
       for (const y of [0.18, 0.82]) mesh(cylinderGeometry, "#4f4a44", [0.47, 0.07, 0.47], [x, y, z]);
@@ -484,6 +629,7 @@ export function createVillageWorld(): VillageWorld {
   group.userData.feudalworldBuildings = housePlots;
   group.userData.feudalworldResidentHomes = residentHomes;
   group.userData.feudalworldMountainRoute = ascent;
+  group.userData.feudalworldSpiralRoute = spiral;
   group.userData.feudalworldUpperRoutes = upperRoutes;
   group.userData.feudalworldStreetRoutes = streetRoutes;
   group.userData.feudalworldStairFlights = stairFlights;

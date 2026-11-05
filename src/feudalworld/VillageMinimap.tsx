@@ -51,7 +51,7 @@ export function VillageMinimap({ stage, player }: { stage: Object3D; player: Obj
         ctx.fillRect(x(wall.minX), z(wall.minZ), Math.max(1, (wall.maxX - wall.minX) * scale), Math.max(1, (wall.maxZ - wall.minZ) * scale));
       }
       ctx.font = 'bold 12px "Microsoft YaHei", sans-serif'; ctx.textAlign = "left"; ctx.fillStyle = "#243b32";
-      ctx.fillText(`当前：第 ${Math.round(floor / (6.4 * WORLD_SCALE)) + 1} 层`, 10, 18);
+      ctx.fillText(`当前：第 ${Math.floor(floor / (6.4 * WORLD_SCALE) + 0.01) + 1} 层`, 10, 18);
       for (const home of stage.userData.feudalworldResidentHomes ?? []) {
         ctx.fillStyle = Math.abs(home.height - floor) < 20 ? "#c05a3d" : "#c05a3d44";
         ctx.fillRect(x(home.x) - 3, z(home.z) - 3, 6, 6);

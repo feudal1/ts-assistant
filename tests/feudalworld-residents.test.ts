@@ -38,7 +38,8 @@ test("each resident owns a reachable home on a distinct tiered street", () => {
     assert.ok(Math.hypot(entered.x - home.x, entered.z - home.z) < 0.01);
     assert.equal(groundHeight(home.doorX, home.doorZ, collision, home.height), home.height);
   }
-  assert.equal(new Set(homes.map((home: { height: number }) => home.height)).size, 5);
+  // Storeys twist (east half +3.2, chunks +0..0.6), so count storeys rather than exact heights.
+  assert.equal(new Set(homes.map((home: { height: number }) => Math.floor((home.height / S + 0.01) / 6.4))).size, 5);
 });
 
 test("falling from high streets is continuous and lands on the lower ground", () => {
