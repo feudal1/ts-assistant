@@ -439,3 +439,30 @@ export async function writeKaoyanReview({ id, subject, model, review }) {
   await fs.promises.appendFile(path.join(await resolveStoreDir(), "review-events.jsonl"), `${JSON.stringify({ id: cleanId, subject: clean.subject, checkedAt: clean.checkedAt, passed: /\[验收[:：]\s*通过\s*\]/.test(reviewText) && /\[评分[:：]\s*(?:[89](?:\.\d+)?|10)\s*\/\s*10\]/.test(reviewText) })}\n`, "utf8");
   return { ok: true, checkedAt: clean.checkedAt };
 }
+
+/* ---------- 教学视频任务：草稿纸按钮下发，<my_data>/kaoyan_quiz/video-tasks/<题目id>-<时间戳>.json ---------- */
+
+/** 草稿纸「AI 出教学视频」落底：每次下发一条，留任务单供排查；题面快照跟批改缓存同一套 id 校验 */
+export async function recordKaoyanVideoTask({ id, subject, stem, choices, answer, analysis }) {
+  const cleanId = String(id || "");
+  if (!DRAFT_ID_RE.test(cleanId)) return { ok: false, reason: "视频任务 id 不合法" };
+  const stemText = String(stem || "").slice(0, 20_000);
+  if (!stemText.trim()) return { ok: false, reason: "题面为空" };
+  const createdAt = new Date().toISOString();
+  const clean = {
+    id: cleanId,
+    subject: VALID_SUBJECTS.has(subject) ? subject : null,
+    stem: stemText,
+    choices: Array.isArray(choices) ? choices.slice(0, 12) : null,
+    answer: String(answer || "").slice(0, 20_000),
+    analysis: String(analysis || "").slice(0, 40_000),
+    status: "dispatched",
+    createdAt,
+  };
+  const dir = path.join(await resolveStoreDir(), "video-tasks");
+  const fileName = `${cleanId}-${createdAt.replace(/[:.]/g, "-")}.json`;
+  const filePath = path.join(dir, fileName);
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(filePath, `${JSON.stringify(clean, null, 2)}\n`, "utf8");
+  return { ok: true, taskId: fileName.replace(/\.json$/, ""), createdAt, path: filePath };
+}

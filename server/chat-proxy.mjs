@@ -6899,6 +6899,65 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // 草稿纸「AI 出教学视频」：把题目丢给 ZCode 无头会话，走 phil_video_build 讲题管线
+  //（日语旁白 + 中文字幕 + 印刷体板书，米浴音色）自动出片。出片要 20-40 分钟，
+  // detached 发射后不管，HTTP 立即返回；任务单落 video-tasks/ 供排查。
+  if (req.method === "POST" && pathname === "/api/kaoyan/teach-video") {
+    try {
+      const body = await readJsonBody(req);
+      const { recordKaoyanVideoTask } = await import("./kaoyanQuizStore.mjs");
+      const saved = await recordKaoyanVideoTask({
+        id: body?.id,
+        subject: body?.subject,
+        stem: body?.stem,
+        choices: body?.choices,
+        answer: body?.answer,
+        analysis: body?.analysis,
+      });
+      if (!saved.ok) {
+        json(res, 400, { ok: false, message: saved.reason });
+        return;
+      }
+      const choicesText = Array.isArray(body?.choices) && body.choices.length
+        ? body.choices.map((c) => `${c?.key ?? ""}. ${c?.text ?? ""}`).join("　")
+        : "（无选项）";
+      const prompt = [
+        "针对下面这道题出一部讲题教学视频，走本机现成的讲题视频管线。",
+        "",
+        `科目：${String(body?.subject || "")}`,
+        `题目：${String(body?.stem || "")}`,
+        `选项：${choicesText}`,
+        `参考答案：${String(body?.answer || "")}`,
+        `解析：${String(body?.analysis || "")}`,
+        "",
+        "做法：",
+        "1. 先读 E:\\code\\phil_video_build\\MATH_VIDEO.md（讲题视频管线完整指南，样板课 green 格林公式与 poisson 泊松分布）。",
+        "2. 在 E:\\code\\phil_video_build 复制 poisson 目录的管线文件（make_clear.py、poisson_boards.py 改名成本课 boards、tts_batch.py、script.json；不要复制 manifest.json 和 audio）起新课目录，目录名用题目主题的英文 slug。",
+        "3. 讲稿 script.json：5-7 章，日语旁白（每句 ≤40 字，公式口语化读法如 ラムダ、マイナス、2乗、2分の1）+ 中文字幕；先把题意和涉及的公式讲清楚再动笔算，推导每步都写；片尾题目页列本题与一道变式，只写题面不写答案。",
+        "4. 板书 at 严格对齐句子下标；公式只出现在板书，字幕不写符号。",
+        "5. TTS 用米浴音色（poisson/tts_batch.py 已配好 rice 模型路径，直接复制改稿），用 Python 3.12 全局解释器跑，先合成第 1 章试语速再全量。",
+        "6. make_clear.py preview 检查公式与图，确认后出整片；成片 mp4 放本课目录，文件名用课名。",
+        "7. 完成后把成片路径和时长写进最终回复；中途有验收不通过的，修到通过为止。",
+        "",
+        "注意：你是无头会话，没有人回答你的问题，不要问确认，直接做到出片为止。数学内容先自己核对再写进板书。",
+      ].join("\n");
+      // detached + ignore：ZCode 会话独立跑到出片，本进程退出也不受影响
+      const child = spawn(
+        "node",
+        ["D:/zcode/resources/glm/zcode.cjs", "--prompt", prompt, "--cwd", "E:/code", "--no-color"],
+        { detached: true, stdio: "ignore", windowsHide: true },
+      );
+      child.unref();
+      json(res, 200, { ok: true, taskId: saved.taskId, dispatchedAt: saved.createdAt });
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/api/kaoyan/check") {
     try {
       const body = await readJsonBody(req);

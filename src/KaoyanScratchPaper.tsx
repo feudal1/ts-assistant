@@ -283,6 +283,9 @@ export default function KaoyanScratchPaper({
   const [imageWarn, setImageWarn] = useState("");
   /** 「下一题」生成中：换题前禁用按钮防连点 */
   const [nextBusy, setNextBusy] = useState(false);
+  /** 「AI 出教学视频」下发中/下发结果提示：ZCode 无头会话在后台出片，本页不等 */
+  const [videoBusy, setVideoBusy] = useState(false);
+  const [videoMsg, setVideoMsg] = useState("");
   const saveTimer = useRef<number | null>(null);
   const lastSaved = useRef<string>("");
   /** 防抖等待中的最新内容；已存过的补存是 no-op，所以不用清掉 */
@@ -861,6 +864,34 @@ export default function KaoyanScratchPaper({
     }
   }
 
+  /** 把当前题面交给 ZCode 无头会话出教学视频（phil_video_build 管线，约半小时）；本页只下发不等结果 */
+  async function requestTeachVideo() {
+    if (!question || videoBusy) return;
+    setVideoBusy(true);
+    setVideoMsg("");
+    try {
+      const res = await fetch("/api/kaoyan/teach-video", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: questionId,
+          subject,
+          stem: question.stem,
+          choices: question.choices ?? null,
+          answer: question.answer,
+          analysis: question.analysis,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string };
+      if (!res.ok || !data.ok) throw new Error(data.message || "视频任务下发失败");
+      setVideoMsg("ZCode 已开工，出片约半小时，成片会出现在 phil_video_build\\poisson 类新课目录里");
+    } catch (e) {
+      setVideoMsg(`视频任务下发失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setVideoBusy(false);
+    }
+  }
+
   const saveLabel =
     saveState === "loading"
       ? "读取中…"
@@ -965,6 +996,22 @@ export default function KaoyanScratchPaper({
           >
             {checking ? "AI 批改中…" : "AI 检查作业"}
           </button>
+        ) : null}
+        {hasQuestion ? (
+          <button
+            type="button"
+            onClick={() => void requestTeachVideo()}
+            disabled={videoBusy}
+            style={toolBtn}
+            title="把题目交给 ZCode 无头会话，走 phil_video_build 管线自动出讲题教学视频（日语旁白 + 中文字幕 + 板书，米浴音色，约半小时）"
+          >
+            {videoBusy ? "下发中…" : "AI 出教学视频"}
+          </button>
+        ) : null}
+        {videoMsg ? (
+          <span style={{ color: videoMsg.includes("失败") ? "#9b2c2c" : "#1f5c3a", fontSize: "0.75rem" }}>
+            {videoMsg}
+          </span>
         ) : null}
         {hasQuestion && onNextQuestion ? (
           <button
