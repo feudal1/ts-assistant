@@ -191,7 +191,7 @@
       "subject": "math",
       "difficulty": "easy",
       "model": "open.bigmodel.cn:glm-5.3",
-      "stem": "设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\bigg|_{(1,2)}=\\)（　）",
+      "stem": "设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\\bigg|_{(1,2)}=\\)（　）",
       "choices": [
         {
           "key": "A",
@@ -207,12 +207,12 @@
         },
         {
           "key": "D",
-          "text": "\\(\frac{1}{2}\\)"
+          "text": "\\(\\frac{1}{2}\\)"
         }
       ],
       "answer": "A",
-      "analysis": "对 \\(x\\) 求偏导得 \\(\\dfrac{\\partial f}{\\partial x}=2xy\\)，代入 \\(x=1,\\ y=2\\)，得 \\(2\times 1\times 2=4\\)……注意 \\(\\dfrac{\\partial f}{\\partial x}\big|_{(1,2)}=2xy=4\\)，故正确值为 \\(4\\)，对应选项B。",
-      "copyText": "设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\bigg|_{(1,2)}=\\)（　）\nA. \\(2\\)\nB. \\(4\\)\nC. \\(1\\)\nD. \\(\frac{1}{2}\\)",
+      "analysis": "对 \\(x\\) 求偏导得 \\(\\dfrac{\\partial f}{\\partial x}=2xy\\)，代入 \\(x=1,\\ y=2\\)，得 \\(2\times 1\times 2=4\\)……注意 \\(\\dfrac{\\partial f}{\\partial x}\\big|_{(1,2)}=2xy=4\\)，故正确值为 \\(4\\)，对应选项B。",
+      "copyText": "设函数 \\(f(x,y)=x^{2}y\\)，则偏导数 \\(\\dfrac{\\partial f}{\\partial x}\\bigg|_{(1,2)}=\\)（　）\nA. \\(2\\)\nB. \\(4\\)\nC. \\(1\\)\nD. \\(\\frac{1}{2}\\)",
       "dup": {
         "attempts": 1,
         "similarity": 0.34285714285714286,
@@ -289,6 +289,78 @@
         "attempts": 3,
         "similarity": 0.35555555555555557,
         "deduped": true
+      }
+    },
+    {
+      "id": "kq_mw3e2kbp_efz5",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:14:37.669Z",
+      "seq": 9,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设函数 \\(f(x)=x^{3}-3x^{2}\\)，则 \\(f(x)\\) 的极大值为（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(-4\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(0\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(-2\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(4\\)"
+        }
+      ],
+      "answer": "\\(0\\)",
+      "analysis": "令 \\(f'(x)=3x^2-6x=3x(x-2)=0\\)，得 \\(x=0\\) 或 \\(x=2\\)。当 \\(x<0\\) 时 \\(f'>0\\)，当 \\(0<x<2\\) 时 \\(f'<0\\)，故 \\(x=0\\) 为极大值点，极大值为 \\(f(0)=0\\)。",
+      "copyText": "设函数 \\(f(x)=x^{3}-3x^{2}\\)，则 \\(f(x)\\) 的极大值为（　）\nA. \\(-4\\)\nB. \\(0\\)\nC. \\(-2\\)\nD. \\(4\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.5333333333333333,
+        "deduped": false
+      }
+    },
+    {
+      "id": "kq_mw3e9put_hh43",
+      "date": "2026-11-05",
+      "generatedAt": "2026-11-05T10:20:11.429Z",
+      "seq": 10,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设随机变量 \\(X\\sim B(10,0.3)\\)，即 \\(X\\) 服从参数为 \\(n=10,\\ p=0.3\\) 的二项分布，则 \\(E(X)=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "1"
+        },
+        {
+          "key": "B",
+          "text": "3"
+        },
+        {
+          "key": "C",
+          "text": "5"
+        },
+        {
+          "key": "D",
+          "text": "7"
+        }
+      ],
+      "answer": "B",
+      "analysis": "二项分布的期望公式为 \\(E(X)=np=10\\times 0.3=3\\)，故选 B。",
+      "copyText": "设随机变量 \\(X\\sim B(10,0.3)\\)，即 \\(X\\) 服从参数为 \\(n=10,\\ p=0.3\\) 的二项分布，则 \\(E(X)=\\)（　）\nA. 1\nB. 3\nC. 5\nD. 7",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.4827586206896552,
+        "deduped": false
       }
     }
   ]
