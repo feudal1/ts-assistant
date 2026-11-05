@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { type WorldCollider, type WorldCollision } from "./worldPhysics";
 import { NPC_ROSTER } from "./npcRoster";
+import { createWorldMaterial } from "./worldMaterials";
 
 export const VILLAGE_SCENE = "河湾小镇（轻量）";
 // Keep the established character and doorway sizes; shrink occupied land, not models.
@@ -35,7 +36,7 @@ export function createVillageWorld(): VillageWorld {
   const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 12);
   const materialCache = new Map<string, THREE.MeshStandardMaterial>();
   const material = (color: string) => {
-    if (!materialCache.has(color)) materialCache.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.86 }));
+    if (!materialCache.has(color)) materialCache.set(color, createWorldMaterial(color));
     return materialCache.get(color)!;
   };
   function mesh(geometry: THREE.BufferGeometry, color: string, size: number[], pos: number[], parent = group) {
@@ -242,7 +243,7 @@ export function createVillageWorld(): VillageWorld {
   inn.accessRoute = [...levelAccess[0], { x: -17.5, z: 10, height: 0 }, { x: -13, z: 10, height: 0 }, { x: -13, z: 4, height: 0 }];
   residentHomes.sort((a, b) => NPC_ROSTER.findIndex(npc => npc.id === a.id) - NPC_ROSTER.findIndex(npc => npc.id === b.id));
   // Fountain, riverbank and the ground bridge stay at their established quest positions.
-  const waterMaterial = new THREE.MeshStandardMaterial({ color: "#63aeb8", roughness: 0.22, metalness: 0.12, transparent: true, opacity: 0.86 });
+  const waterMaterial = createWorldMaterial("#389da8", "water");
   const water: THREE.Mesh[] = [];
   mesh(cylinderGeometry, "#b6b29e", [2.9, 0.55, 2.9], [0, 0.27, 1]);
   const fountain = new THREE.Mesh(new THREE.CircleGeometry(2.6, 32), waterMaterial); fountain.rotation.x = -Math.PI / 2; fountain.position.set(0, 0.57, 1); group.add(fountain); water.push(fountain);
@@ -327,7 +328,7 @@ export function createVillagePlayer() {
   const part = (size: number[], pos: number[], mat: THREE.Material, parent = root) => {
     const mesh = new THREE.Mesh(geometry, mat);
     mesh.scale.set(size[0], size[1], size[2]); mesh.position.set(pos[0], pos[1], pos[2]);
-    mesh.castShadow = true; parent.add(mesh); return mesh;
+    mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh;
   };
   part([0.5, 0.62, 0.32], [0, 0.96, 0], cloth);
   part([0.36, 0.38, 0.34], [0, 1.47, 0], skin);

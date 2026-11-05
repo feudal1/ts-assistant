@@ -1,5 +1,11 @@
 .feudalworld-scene-tag { position: absolute; top: 18px; left: 18px; z-index: 2; padding: 12px 16px; color: #f6f2e6; background: #234940cc; border: 1px solid #ffffff40; border-radius: 10px; pointer-events: none; font: 12px/1.7 "Segoe UI", "Microsoft YaHei", sans-serif; }
 .feudalworld-scene-tag strong { display: block; font-size: 17px; letter-spacing: 0.06em; }
+.feudalworld-look { position: absolute; right: 16px; top: 16px; z-index: 3; display: flex; align-items: center; gap: 4px; padding: 5px; border: 1px solid #ffffff50; border-radius: 24px; color: #f6f2e6; background: #183d39df; box-shadow: 0 4px 20px #102d2930; font: 12px/1.5 "Microsoft YaHei", sans-serif; }
+.feudalworld-look span { padding: 0 9px; opacity: 0.75; }
+.feudalworld-look button { cursor: pointer; font: inherit; color: inherit; background: transparent; border: 0; border-radius: 18px; padding: 7px 12px; }
+.feudalworld-look button[aria-pressed="true"] { background: #ecd4a2; color: #243f3a; }
+.feudalworld-look button:focus-visible { outline: 2px solid #fff3cf; outline-offset: 2px; }
+@media (max-width: 600px) { .feudalworld-look { right: 6px; top: 6px; gap: 0; } .feudalworld-look span { display: none; } .feudalworld-look button { padding: 6px 9px; } }
 .feudalworld-scene-tag span { opacity: 0.8; font-size: 11px; }
 .feudalworld-contacts { width: min(620px, 90vw); color: #283b38; }
 .feudalworld-resident { padding: 7px; border-radius: 8px; background: #fffffff2; color: #283b38; font: 12px/1.5 "Microsoft YaHei", sans-serif; }

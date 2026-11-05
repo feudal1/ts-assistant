@@ -47,6 +47,8 @@ import { createVillagePlayer, createVillageWorld, VILLAGE_SCENE } from "./feudal
 import { createLocomotionClips, installLocomotion, LIGHTWEIGHT_CHARACTER, type LocomotionRuntime } from "./endfield/locomotion";
 import { moveInWorld, type WorldCollision } from "./feudalworld/worldPhysics";
 import "./feudalworld/worldUi.css";
+import { WorldVisuals } from "./feudalworld/WorldLookRenderer";
+import { readWorldLook, saveWorldLook, type WorldLook } from "./feudalworld/worldMaterials";
 
 type OrbitLike = { target: THREE.Vector3; update: () => void };
 
@@ -496,6 +498,7 @@ function PickupPromptWatcher({
 }
 
 function EndfieldScene({
+  look,
   model,
   showSkeleton,
   bounds,
@@ -533,6 +536,7 @@ function EndfieldScene({
   onCompanionStatus,
   onPickupCritter,
 }: {
+  look: WorldLook;
   model: THREE.Object3D | null;
   showSkeleton: boolean;
   bounds: ModelBounds | null;
@@ -579,14 +583,7 @@ function EndfieldScene({
   return (
     <>
       <WhiteBackdrop village={Boolean(stage?.userData.feudalworldBuiltin)} />
-      {stage?.userData.feudalworldBuiltin ? (
-        <>
-          <hemisphereLight args={["#ecf2e7", "#758966", 1.25]} />
-          <directionalLight position={[-180, 280, 140]} intensity={2.8} color="#ffe7c2" castShadow
-            shadow-mapSize={[2048, 2048]} shadow-camera-left={-390} shadow-camera-right={390}
-            shadow-camera-top={390} shadow-camera-bottom={-390} shadow-camera-far={850} shadow-bias={-0.0003} shadow-normalBias={0.06} />
-        </>
-      ) : null}
+      {stage ? <WorldVisuals village={Boolean(stage.userData.feudalworldBuiltin)} look={look} /> : null}
       {!stage?.userData.feudalworldBuiltin ? <>
       <hemisphereLight args={["#f7f8fb", "#6a7264", 0.55]} />
       <directionalLight position={[18, 28, 10]} intensity={1.85} color="#fff4e4" castShadow={false} />
@@ -768,6 +765,7 @@ export default function EndfieldPage() {
   const [loadedMotion, setLoadedMotion] = useState("");
   const [playing, setPlaying] = useState(false);
   const [showSkeleton, setShowSkeleton] = useState(false);
+  const [worldLook, setWorldLook] = useState<WorldLook>(readWorldLook);
   const [padConnected, setPadConnected] = useState(false);
   const [itemMode, setItemMode] = useState<SpaceMode>("normal");
   const [wheelIndex, setWheelIndex] = useState(0);
@@ -821,6 +819,13 @@ export default function EndfieldPage() {
   }, []);
 
   const applyObject = useCallback((object: THREE.Object3D) => {
+    object.traverse(node => {
+      if (node instanceof THREE.Mesh) {
+        node.receiveShadow = true;
+        const materials = Array.isArray(node.material) ? node.material : [node.material];
+        node.castShadow = !materials.every(material => material.transparent);
+      }
+    });
     modelRef.current = object;
     const nextBounds = computeBounds(object);
     setModel(object);
@@ -1918,7 +1923,7 @@ export default function EndfieldPage() {
           shadows={Boolean(stage?.userData.feudalworldBuiltin)}
           flat={!Boolean(stage?.userData.feudalworldBuiltin)}
           camera={{ position: [6, 5, 8], fov: 55, near: 0.5, far: SCENE_FAR }}
-          dpr={[1, 2]}
+          dpr={[1, 1.5]}
           gl={{ antialias: true, alpha: false }}
           style={{ width: "100%", height: "100%", background: CLEAR }}
           onPointerMissed={() => {
@@ -1933,6 +1938,7 @@ export default function EndfieldPage() {
           }}
         >
           <EndfieldScene
+            look={worldLook}
             model={model}
             showSkeleton={showSkeleton}
             bounds={bounds}
@@ -1977,6 +1983,15 @@ export default function EndfieldPage() {
             onNudgeItem={nudgeSelectedItem}
           />
         </Canvas>
+        <div className="feudalworld-look" role="group" aria-label="画面风格">
+          <span>画面风格</span>
+          {(["toon", "cinematic"] as const).map(look => (
+            <button key={look} type="button" aria-pressed={worldLook === look}
+              onClick={() => { setWorldLook(look); saveWorldLook(look); }}>
+              {look === "toon" ? "卡通" : "电影"}
+            </button>
+          ))}
+        </div>
         {stage?.userData.feudalworldBuiltin ? (
           <VillageMinimap stage={stage} player={model} />
         ) : null}

@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { createVillagePlayer, createVillageWorld, VILLAGE_LANDMARKS, VILLAGE_SPAWN, WORLD_SCALE } from "./villageWorld";
 import { groundHeight, moveInWorld } from "./worldPhysics";
 import { updateRunToggle } from "./playerInput";
+import { createWorldVisuals } from "./worldVisuals";
+import { readWorldLook, saveWorldLook } from "./worldMaterials";
 import "./standalone.css";
 
 const host = document.querySelector<HTMLElement>("#game")!;
@@ -10,29 +12,20 @@ function startGame() {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.04;
   renderer.domElement.setAttribute("aria-label", "小镇 3D 场景，WASD 移动，E 交互");
   renderer.domElement.tabIndex = 0;
   host.append(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#c9dce2");
-  scene.fog = new THREE.Fog("#d5e1df", 420, 1250);
-  scene.add(new THREE.HemisphereLight("#ecf2e7", "#758966", 1.8));
-  const sun = new THREE.DirectionalLight("#ffe7c2", 3.1);
-  sun.position.set(-180, 280, 140);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -390, right: 390, top: 390, bottom: -390, near: 5, far: 850 });
-  sun.shadow.bias = -0.0003;
-  sun.shadow.normalBias = 0.06;
-  scene.add(sun);
   const world = createVillageWorld();
   scene.add(world.group);
   const player = createVillagePlayer();
   scene.add(player.root);
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 2300);
+  const visuals = createWorldVisuals(renderer, scene, camera, true);
+  let look = readWorldLook(); visuals.setLook(look);
   const keys = new Set<string>();
   const orbit = { yaw: 0, pitch: 0.55, distance: 300, dragging: false, x: 0, y: 0 };
   let progress = 0;
@@ -63,6 +56,14 @@ function startGame() {
     <div class="fw-save">单人探索 · 进度自动保存在此浏览器</div>
     <nav class="fw-touch" aria-label="触屏方向键"><button data-key="KeyW" aria-label="向前">↑</button><button data-key="KeyA" aria-label="向左">←</button><button data-key="KeyS" aria-label="向后">↓</button><button data-key="KeyD" aria-label="向右">→</button></nav>`;
   host.append(hud);
+  const lookButton = document.createElement("button");
+  lookButton.type = "button"; lookButton.setAttribute("aria-label", "切换画面风格");
+  const updateLookButton = () => { lookButton.textContent = look === "toon" ? "画风 · 卡通" : "画风 · 电影"; };
+  updateLookButton(); hud.querySelector(".fw-actions")!.prepend(lookButton);
+  lookButton.addEventListener("click", () => {
+    look = look === "toon" ? "cinematic" : "toon";
+    saveWorldLook(look); visuals.setLook(look); updateLookButton();
+  });
   const ui = <T extends HTMLElement>(selector: string) => hud.querySelector<T>(selector)!;
   const prompt = ui<HTMLButtonElement>(".fw-prompt");
   const dialog = ui<HTMLDivElement>(".fw-dialog");
@@ -123,7 +124,7 @@ function startGame() {
     button.addEventListener("pointerdown", (event) => { event.preventDefault(); keys.add(button.dataset.key!); button.setPointerCapture(event.pointerId); });
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(type, () => keys.delete(button.dataset.key!));
   });
-  function resize() { camera.aspect = host.clientWidth / host.clientHeight; camera.updateProjectionMatrix(); renderer.setSize(host.clientWidth, host.clientHeight); }
+  function resize() { camera.aspect = host.clientWidth / host.clientHeight; camera.updateProjectionMatrix(); renderer.setSize(host.clientWidth, host.clientHeight); visuals.resize(host.clientWidth, host.clientHeight); }
   window.addEventListener("resize", resize); resize();
   const target = new THREE.Vector3();
   const cameraPosition = new THREE.Vector3();
@@ -232,10 +233,9 @@ function startGame() {
     waypoint.visible = progress < 4;
     if (progress < 4) waypoint.position.set(VILLAGE_LANDMARKS[progress].x * WORLD_SCALE, 0.9 + Math.sin(elapsed * 2) * 0.3, VILLAGE_LANDMARKS[progress].z * WORLD_SCALE);
     world.clouds.position.x = Math.sin(elapsed * 0.025) * 4;
-    (world.water[0].material as THREE.MeshStandardMaterial).opacity = 0.84 + Math.sin(elapsed * 1.8) * 0.04;
     if (elapsed - lastMap > 0.12) { drawMap(); lastMap = elapsed; }
     if (elapsed - lastSave > 5) { saveState(); lastSave = elapsed; }
-    renderer.render(scene, camera);
+    visuals.render(elapsed, dt);
   }
   requestAnimationFrame(frame);
   // Read-only development handle used by the browser smoke test.

@@ -25,10 +25,14 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [], requests = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error" && /THREE|WebGL|shader/i.test(message.text())) errors.push(message.text()); });
   page.on("request", (request) => requests.push(request.url()));
   await page.goto(`${origin}/game/`, { waitUntil: "networkidle" });
   await page.waitForFunction(() => window.__feudalWorld?.renderer.info.render.calls > 0);
   await page.screenshot({ path: join(screenshots, "feudalworld-village.png") });
+  await page.getByRole("button", { name: "切换画面风格" }).click();
+  await page.waitForFunction(() => window.__feudalWorld.scene.userData.feudalworldLook === "cinematic");
+  await page.screenshot({ path: join(screenshots, "feudalworld-cinematic.png") });
   const before = await page.evaluate(() => window.__feudalWorld.player.position.toArray());
   await page.keyboard.down("KeyW");await page.waitForTimeout(350);await page.keyboard.up("KeyW");
   const after = await page.evaluate(() => window.__feudalWorld.player.position.toArray());
@@ -42,6 +46,7 @@ try {
   await page.waitForFunction(() => window.__feudalWorld.progress === 1);
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForFunction(() => window.__feudalWorld?.progress === 1);
+  assert.equal(await page.evaluate(() => window.__feudalWorld.scene.userData.feudalworldLook), "cinematic", "look persists after reload");
   // Move through the actual inn doorway, then inspect its room from inside.
   await page.evaluate(() => {
     const scale = window.__feudalWorld.world.group.scale.x;

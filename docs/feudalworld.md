@@ -1,5 +1,13 @@
 # FeudalWorld 场景与资源更新
 
+## 材质与画面风格
+
+右上角「画面风格」可选「卡通 / 电影」，默认卡通，选择保存在当前浏览器；独立试玩用「画风」按钮切换。卡通采用柔和的分层漫反射和轮廓亮边，电影采用连续 PBR 受光；两档共用天空环境反射、斜阳投影、接触阴影、轻量辉光、调色和 FXAA。角色保留原贴图、骨骼与透明材质。这里改善的是现有资源的渲染，并未替换成写实高精度模型。
+
+内置小镇新增按世界尺寸生成的石砖、灰泥、木纹、屋瓦、草地与动态水波凹凸；合批后纹理尺度保持一致，不增加外部贴图或 HDR 下载。完整版导入场景保留原材质贴图并应用画风和环境反射；接触阴影限定在已知比例的小镇，宽度小于700px时关闭以降低手机开销。渲染分辨率最高1.5倍设备像素比。
+
+实现：`src/feudalworld/worldMaterials.ts`、`worldVisuals.ts`、`WorldLookRenderer.tsx`。专项验收：Vite/API运行时执行 `node tests/feudalworld-rendering-ui.mjs`，覆盖两档实际渲染、移动、刷新记忆、手机布局和卸载；独立版执行 `npm run build:feudalworld` 后运行 `node tests/feudalworld-ui.mjs`。截图默认输出系统临时目录。
+
 ## 河湾学堂与教师
 
 第七位居民「知秋 · 教师」住在高层街区后排的河湾学堂。通过镇民名单或头顶姓名打开对话即可进入学堂，打开期间暂停玩家移动，顶部「关闭课堂」始终可见。学堂直接嵌入原 `KaoyanQuizPage`，数学一、英语一、机械设计基础的出题、历史、草稿纸、模型设置与原页面共用，不另外建立题库。
@@ -59,7 +67,7 @@ npm run dev:feudalworld
 npm run build:feudalworld
 ```
 
-开发入口 `http://127.0.0.1:5193/feudalworld.html`；构建目录 `dist-feudalworld` 可放到普通静态网站（包括 InfinityFree 的 `htdocs`），无需本地 API。约 532 KiB，HTTP gzip 约 139 KiB，内置原创简模角色、探索任务、小地图、触屏和手柄控制。它用于轻量试玩，完整角色与动作导入仍在工作助手页签中。
+开发入口 `http://127.0.0.1:5193/feudalworld.html`；构建目录 `dist-feudalworld` 可放到普通静态网站（包括 InfinityFree 的 `htdocs`），无需本地 API。约 601 KiB，HTTP gzip 约 160 KiB，内置原创简模角色、探索任务、小地图、触屏和手柄控制。它用于轻量试玩，完整角色与动作导入仍在工作助手页签中。
 
 WASD 行走、Shift 加速、鼠标拖动转视角和滚轮缩放；独立试玩用 E 与路标交互。场景默认角色朝向小镇入口，房门留有通行空间。
 

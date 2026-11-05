@@ -44,7 +44,7 @@ button { font: inherit; cursor: pointer; color: inherit; }
   .fw-subtitle { display: none; } .fw-brand { font-size: 10px; letter-spacing: 0.13em; }
   .fw-quest { top: 127px; left: 20px; width: 207px; padding: 12px 14px; }
   .fw-minimap { right: 16px; bottom: 20px; width: 124px; } .fw-minimap canvas { width: 124px; height: 110px; }
-  .fw-actions button { padding: 8px 10px; } .fw-actions { gap: 5px; }
+  .fw-actions button { padding: 8px 10px; } .fw-actions { gap: 5px; flex-wrap: wrap; justify-content: flex-end; max-width: 180px; }
   .fw-controls { left: 20px; font-size: 10px; } .fw-save { bottom: 10px; }
   .fw-prompt { bottom: 175px; } .fw-dialog { bottom: 235px; }
 }
