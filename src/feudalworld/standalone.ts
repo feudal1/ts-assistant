@@ -145,9 +145,10 @@ function startGame() {
   const waypoint = new THREE.Mesh(new THREE.TorusGeometry(0.7 * WORLD_SCALE, 0.045 * WORLD_SCALE, 4, 20), new THREE.MeshBasicMaterial({ color: "#f4d684", depthTest: false, transparent: true, opacity: 0.85 }));
   waypoint.rotation.x = -Math.PI / 2; waypoint.renderOrder = 10; scene.add(waypoint);
   function drawMap() {
-    const mapScale = 3.55;
-    const px = (value: number) => 164 + value / WORLD_SCALE * mapScale;
-    const pz = (value: number) => 145 + value / WORLD_SCALE * mapScale;
+    const bounds = world.collision.bounds;
+    const mapScale = Math.min(316 / (bounds.maxX - bounds.minX), 276 / (bounds.maxZ - bounds.minZ));
+    const px = (value: number) => 164 + (value - (bounds.minX + bounds.maxX) / 2) * mapScale;
+    const pz = (value: number) => 145 + (value - (bounds.minZ + bounds.maxZ) / 2) * mapScale;
     map.clearRect(0, 0, 328, 290);
     map.fillStyle = "#789367"; map.fillRect(0, 0, 328, 290);
     const mapData = world.group.userData.feudalworldMap;
@@ -159,8 +160,8 @@ function startGame() {
       const tier = Math.min(4, Math.max(0, Math.floor(surface.height / WORLD_SCALE / 6.4 + 0.01)));
       map.fillStyle = ["#afba86", "#b8b894", "#c2b99c", "#c9b79a", "#d3c5a5"][tier];
       map.fillRect(px(surface.minX), pz(surface.minZ),
-        Math.max(1, (surface.maxX - surface.minX) / WORLD_SCALE * mapScale),
-        Math.max(1, (surface.maxZ - surface.minZ) / WORLD_SCALE * mapScale));
+        Math.max(1, (surface.maxX - surface.minX) * mapScale),
+        Math.max(1, (surface.maxZ - surface.minZ) * mapScale));
     }
     for (const lane of mapData.lanes) {
       map.beginPath();map.lineWidth = Math.max(1, lane.width * mapScale);map.lineJoin = "round";
@@ -177,8 +178,8 @@ function startGame() {
     map.fillStyle = "#c7d0b4";
     for (const wall of world.collision.colliders) {
       if ((wall.minY ?? 0) > player.root.position.y + 2 * WORLD_SCALE) continue;
-      map.fillRect(px(wall.minX), pz(wall.minZ), Math.max(1, (wall.maxX - wall.minX) / WORLD_SCALE * mapScale),
-        Math.max(1, (wall.maxZ - wall.minZ) / WORLD_SCALE * mapScale));
+      map.fillRect(px(wall.minX), pz(wall.minZ), Math.max(1, (wall.maxX - wall.minX) * mapScale),
+        Math.max(1, (wall.maxZ - wall.minZ) * mapScale));
     }
     if (progress < 4) {
       const point = VILLAGE_LANDMARKS[progress];map.fillStyle = "#f3d17b";

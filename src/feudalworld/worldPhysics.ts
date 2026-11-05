@@ -2,7 +2,9 @@ export type WorldCollider = { minX: number; maxX: number; minZ: number; maxZ: nu
 export type WorldBounds = { minX: number; maxX: number; minZ: number; maxZ: number };
 export type WorldCollision = { colliders: WorldCollider[]; bounds: WorldBounds; groundBounds?: WorldBounds; scale?: number; surfaces?: (WorldBounds & { height: number; elevated?: boolean })[];
   /** Decorative landscape height outside the walkable area; cameras stay above it. */
-  sceneryHeight?: (x: number, z: number) => number };
+  sceneryHeight?: (x: number, z: number) => number;
+  /** Walkable terrain outside `area` (world units); inside `area` the built-up floor (surfaces/0) still applies. */
+  groundTerrain?: { area: WorldBounds; height: (x: number, z: number) => number } };
 
 /** Sweep each axis separately so walls stop movement without snagging a player moving along them. */
 export function moveInWorld(
@@ -45,6 +47,10 @@ export function moveInWorld(
 /** Highest supporting terrace or stair tread beneath the feet. */
 export function groundHeight(x: number, z: number, world: WorldCollision, footHeight?: number): number {
   const unit = world.scale ?? 12.5;
+  const terrain = world.groundTerrain;
+  if (terrain && (x < terrain.area.minX || x > terrain.area.maxX || z < terrain.area.minZ || z > terrain.area.maxZ)) {
+    return terrain.height(x, z);
+  }
   const step = 0.24 * unit;
   const epsilon = 1e-6 * unit;
   let height = 0;

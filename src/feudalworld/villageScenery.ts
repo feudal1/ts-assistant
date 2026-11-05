@@ -215,6 +215,8 @@ function forest(random: () => number) {
       color: new THREE.Color(palette[Math.floor(random() * palette.length)]) });
   }
   const group = new THREE.Group(); group.name = "Riverbend forests";
+  // Positions stay available so the walkable area can put trunk colliders on the trees.
+  group.userData.feudalTrees = items;
   for (const kind of ["pine", "round", "birch"] as const) group.add(instancedTrees(kind, items[kind], false));
   return group;
 }

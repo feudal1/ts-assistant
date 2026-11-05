@@ -9,6 +9,11 @@ export const VILLAGE_SCENE = "河湾小镇（轻量）";
 // Keep the established character and doorway sizes; shrink occupied land, not models.
 export const WORLD_SCALE = 12.5;
 export const VILLAGE_BOUNDS = { minX: -34, maxX: 34, minZ: -36, maxZ: 36 };
+/** Walkable area beyond the walls: same centre, ~5x the town footprint (sqrt(5) per side). */
+export const VILLAGE_PLAY_BOUNDS = {
+  minX: VILLAGE_BOUNDS.minX * Math.sqrt(5), maxX: VILLAGE_BOUNDS.maxX * Math.sqrt(5),
+  minZ: VILLAGE_BOUNDS.minZ * Math.sqrt(5), maxZ: VILLAGE_BOUNDS.maxZ * Math.sqrt(5),
+};
 export const VILLAGE_LEVELS = [0, 6.4, 12.8, 19.2, 25.6] as const;
 /** The east half of every upper storey sits this much above the west half (spiral storeys). */
 export const VILLAGE_HALF_STOREY = 3.2;
@@ -30,12 +35,17 @@ export function createVillageWorld(): VillageWorld {
   const group = new THREE.Group(); group.name = "FeudalWorld / Vertical Riverbend";
   group.scale.setScalar(WORLD_SCALE);
   const colliders: WorldCollider[] = [], surfaces: NonNullable<WorldCollision["surfaces"]> = [];
-  const bounds = {
+  const playBounds = {
+    minX: VILLAGE_PLAY_BOUNDS.minX * WORLD_SCALE, maxX: VILLAGE_PLAY_BOUNDS.maxX * WORLD_SCALE,
+    minZ: VILLAGE_PLAY_BOUNDS.minZ * WORLD_SCALE, maxZ: VILLAGE_PLAY_BOUNDS.maxZ * WORLD_SCALE,
+  };
+  const townBounds = {
     minX: VILLAGE_BOUNDS.minX * WORLD_SCALE, maxX: VILLAGE_BOUNDS.maxX * WORLD_SCALE,
     minZ: VILLAGE_BOUNDS.minZ * WORLD_SCALE, maxZ: VILLAGE_BOUNDS.maxZ * WORLD_SCALE,
   };
-  const collision: WorldCollision = { colliders, surfaces, scale: WORLD_SCALE, bounds, groundBounds: bounds,
-    sceneryHeight: (x, z) => terrainHeight(x / WORLD_SCALE, z / WORLD_SCALE) * WORLD_SCALE };
+  const sceneryHeight = (x: number, z: number) => terrainHeight(x / WORLD_SCALE, z / WORLD_SCALE) * WORLD_SCALE;
+  const collision: WorldCollision = { colliders, surfaces, scale: WORLD_SCALE, bounds: playBounds, groundBounds: playBounds,
+    groundTerrain: { area: townBounds, height: sceneryHeight }, sceneryHeight };
   const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
   const sphereGeometry = new THREE.IcosahedronGeometry(1, 1);
   const coneGeometry = new THREE.ConeGeometry(1, 1, 8);
@@ -659,6 +669,14 @@ export function createVillageWorld(): VillageWorld {
   const landscape = createLandscape(box, (color, size, pos, parent) => mesh(cylinderGeometry, color, size, pos, parent));
   const scenery = new THREE.Group(); scenery.name = "Riverbend scenery";
   scenery.add(landscape.terrain, landscape.trees, landscape.hills); group.add(scenery);
+  // Trees and the windmill block walking inside the expanded playable area.
+  const forestItems = (landscape.trees.userData.feudalTrees ?? {}) as Record<string, { x: number; y: number; z: number; scale: number }[]>;
+  for (const items of Object.values(forestItems)) for (const tree of items) {
+    if (Math.abs(tree.x) > VILLAGE_PLAY_BOUNDS.maxX || Math.abs(tree.z) > VILLAGE_PLAY_BOUNDS.maxZ) continue;
+    solid(tree.x, tree.z, 0.55, 0.55, tree.y - 0.4, tree.y + tree.scale * 4.5);
+  }
+  const windmillY = terrainHeight(-48, 78);
+  solid(-48, 78, 4.5, 4.5, windmillY - 0.5, windmillY + 9);
   landscape.river.material.userData.fwSurface = 6; water.push(landscape.river); group.add(landscape.river);
   const random = seededRandom(7);
   const treeItems = { round: [], pine: [], birch: [] } as Record<"round" | "pine" | "birch", Parameters<typeof instancedTrees>[1]>;
@@ -683,6 +701,7 @@ export function createVillageWorld(): VillageWorld {
   group.traverse((node) => { if (node instanceof THREE.Mesh) liveGeometry.add(node.geometry); });
   new Set(staticMeshes.map((item) => item.geometry)).forEach((geometry) => { if (!liveGeometry.has(geometry)) geometry.dispose(); });
   group.userData.feudalworldCollision = collision;
+  group.userData.feudalworldMapBounds = townBounds;
   group.userData.feudalworldBuiltin = true;
   group.userData.feudalworldSpawn = VILLAGE_SPAWN;
   group.userData.feudalworldHorse = { x: VILLAGE_HORSE.x * WORLD_SCALE, z: VILLAGE_HORSE.z * WORLD_SCALE, yaw: VILLAGE_HORSE.yaw };

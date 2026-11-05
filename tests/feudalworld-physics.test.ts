@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groundHeight, moveInWorld, type WorldCollision } from "../src/feudalworld/worldPhysics";
-import { createVillageWorld, WORLD_SCALE as S } from "../src/feudalworld/villageWorld";
+import { createVillageWorld, VILLAGE_PLAY_BOUNDS, WORLD_SCALE as S } from "../src/feudalworld/villageWorld";
+import { terrainHeight } from "../src/feudalworld/villageScenery";
 
 const world: WorldCollision = { colliders: [{ minX: 5, maxX: 6, minZ: -2, maxZ: 2 }], bounds: { minX: -20, maxX: 20, minZ: -20, maxZ: 20 } };
 
@@ -15,14 +16,26 @@ test("players can slide along a wall and stay within the world boundary", () => 
   assert.deepEqual(moveInWorld(19, 19, 10, 10, 0.5, world), { x: 19.5, z: 19.5 });
 });
 
-test("the base footprint is bounded while elevated routes remain connected", () => {
+test("the playable bounds cover five times the town footprint", () => {
   const { collision, group } = createVillageWorld();
-  assert.equal(collision.bounds.maxX - collision.bounds.minX, 68 * S);
-  assert.equal(collision.bounds.maxZ - collision.bounds.minZ, 72 * S);
+  assert.ok(Math.abs(collision.bounds.maxX - collision.bounds.minX - 68 * Math.sqrt(5) * S) < 1e-6);
+  assert.ok(Math.abs(collision.bounds.maxZ - collision.bounds.minZ - 72 * Math.sqrt(5) * S) < 1e-6);
   assert.deepEqual(collision.groundBounds, collision.bounds);
+  assert.ok(VILLAGE_PLAY_BOUNDS.maxZ > 80);
   const ground = moveInWorld(0, 0, 80 * S, 0, 0.28 * S, collision, 0);
-  assert.ok(ground.x <= 33.72 * S);
+  assert.ok(ground.x <= 33.2 * S && ground.x > 32 * S, `east wall still blocks at ${ground.x / S}`);
   assert.ok((group.userData.feudalworldLevels as number[]).length >= 5);
+});
+
+test("the south gate opens onto walkable outer terrain", () => {
+  const { collision } = createVillageWorld();
+  let x = 0, z = 30 * S, foot = 0;
+  for (let i = 0; i < 500; i++) {
+    const next = moveInWorld(x, z, 0, 2 * S, 0.28 * S, collision, foot);
+    x = next.x; z = next.z; foot = groundHeight(x, z, collision, foot);
+  }
+  assert.ok(z / S > 40, `expected to walk out of the south gate, stopped at z=${z / S}`);
+  assert.ok(Math.abs(foot / S - terrainHeight(x / S, z / S)) < 0.2, `feet should follow terrain, got ${foot / S} vs ${terrainHeight(x / S, z / S)}`);
 });
 
 test("the actual village has an open inn doorway, solid walls, and a traversable river bridge", () => {

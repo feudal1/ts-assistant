@@ -17,7 +17,8 @@ export function VillageMinimap({ stage, player }: { stage: Object3D; player: Obj
     const ctx = canvas.current?.getContext("2d");
     const collision = stage.userData.feudalworldCollision as WorldCollision | undefined;
     if (!ctx || !collision) return;
-    const { minX, maxX, minZ, maxZ } = collision.bounds!;
+    const mapBounds = (stage.userData.feudalworldMapBounds ?? collision.bounds) as WorldCollision["bounds"];
+    const { minX, maxX, minZ, maxZ } = mapBounds!;
     const scale = Math.min(304 / (maxX - minX), 264 / (maxZ - minZ));
     const x = (v: number) => 164 + (v - (minX + maxX) / 2) * scale;
     const z = (v: number) => 144 + (v - (minZ + maxZ) / 2) * scale;
