@@ -72,12 +72,49 @@ if (!fs.existsSync(path.join(jdkHome, "bin", "javac.exe"))) {
 
 const serverUrl = resolveServerUrl();
 console.log(`[apk-kaoyan] 接口电脑：${serverUrl}`);
+
+// 1.5) 手机直连出题配置：从 ~/.zcode/v2/provider_config.json 读 rabbit 规则（同 server/kaoyanQuiz.mjs loadRabbit），
+//      烘 VITE_KAOYAN_DIRECT_BASE/KEY/MODEL —— key 会随 APK 公开，个人工具接受此 tradeoff
+function resolveDirectLlm() {
+  try {
+    const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
+    const rab =
+      rules.find((r) => r?.providerName === "rab") ??
+      rules.find((r) => String(r?.config?.api?.baseUrl || "").includes("rabbitapi"));
+    const base = String(rab?.config?.api?.baseUrl || "")
+      .replace(/\/+$/, "")
+      .replace(/\/v1$/, "");
+    const key = String(rab?.config?.access?.apiKey || "");
+    if (!base || !key) throw new Error("rabbit 规则缺 baseUrl/apiKey");
+    // 与 server modelSettings.mjs QUIZ_FALLBACK_MODELS 首位一致（出题默认链主模型）
+    const model = "glm-5.2";
+    console.log(`[apk-kaoyan] 直连出题：${base} / ${model}（key 烘入包内）`);
+    return { base, key, model };
+  } catch (e) {
+    console.warn(`[apk-kaoyan] 直连出题配置读不到（${e?.message ?? e}），本包只走电脑接口出题`);
+    return null;
+  }
+}
+const directLlm = resolveDirectLlm();
 const wwwDir = path.join(shellRoot, "www");
 
-// 1) web 构建：ts-assistant 根目录 vite build，产物进 apk-kaoyan/www（base 走默认相对路径 ./）
+// 2) web 构建：ts-assistant 根目录 vite build，产物进 apk-kaoyan/www（base 走默认相对路径 ./）
 run("npx", ["vite", "build", "--outDir", wwwDir, "--emptyOutDir"], {
   cwd: assistantRoot,
-  env: { ...process.env, VITE_CHAT_API_URL: serverUrl, VITE_DEFAULT_TAB: "kaoyanMath" },
+  env: {
+    ...process.env,
+    VITE_CHAT_API_URL: serverUrl,
+    VITE_DEFAULT_TAB: "kaoyanMath",
+    ...(directLlm
+      ? {
+          VITE_KAOYAN_DIRECT_BASE: directLlm.base,
+          VITE_KAOYAN_DIRECT_KEY: directLlm.key,
+          VITE_KAOYAN_DIRECT_MODEL: directLlm.model,
+        }
+      : {}),
+  },
 });
 
 // 2) 裁剪 www：3D/贴图大目录与 PWA 缓存对考研包无用

@@ -6,6 +6,7 @@ import MusicFloatWidget from "./MusicFloatWidget";
 import { requestRootTab } from "./rootTabs";
 import { getChatProxyOrigin, isCapacitorNative } from "./chatProxyUrl";
 import * as bank from "./kaoyanLocalBank";
+import { directGenerateKaoyanQuestion, hasDirectConfig, todayKey } from "./kaoyanDirectGenerate";
 
 /** 数据接口统一走 chat-proxy 源：桌面/隧道同源时等于原相对路径，Capacitor APK 里指向电脑 */
 const api = (path: string) => `${getChatProxyOrigin()}${path}`;
@@ -112,7 +113,33 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     setError("");
     setCopied(false);
     setShowAnalysis(false);
+    // APK 直连：key 烘在包里，手机自己调 LLM 出题，不依赖电脑；
+    // 题目落手机镜像题库（id = local_*），联网后电脑题库同步时以电脑为准不会回推。
+    // 直连失败（无网/网关挂）则继续走下面的电脑接口路径（局域网内可兜底）。
     try {
+      if (isCapacitorNative() && hasDirectConfig()) {
+        try {
+          const priorStems = (await bank.loadQuestions(subject)).map(
+            (q) => String((q as { stem?: string }).stem || ""),
+          );
+          const dq = await directGenerateKaoyanQuestion({ subject, difficulty, requirement, priorStems });
+          const now = new Date();
+          const item = {
+            ...dq,
+            id: `local_${now.getTime().toString(36)}`,
+            date: todayKey(now),
+            generatedAt: now.toISOString(),
+          } as unknown as HistoryItem;
+          const cur = await bank.loadQuestions(subject);
+          await bank.saveQuestions(subject, [item, ...cur]);
+          await bank.saveMeta({ questionsAt: new Date().toISOString(), count: cur.length + 1 });
+          setQuestion(item as unknown as Question);
+          setHistory((await bank.loadQuestions(subject)) as HistoryItem[]);
+          return;
+        } catch (e) {
+          setError(`手机直连出题失败：${e instanceof Error ? e.message : String(e)}，改走电脑接口…`);
+        }
+      }
       const res = await fetch(api("/api/kaoyan/generate"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
