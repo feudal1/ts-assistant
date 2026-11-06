@@ -72,6 +72,42 @@
         "similarity": 0.6956521739130435,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw4nmlxz_44gt",
+      "date": "2026-11-06",
+      "generatedAt": "2026-11-06T07:29:55.607Z",
+      "seq": 3,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设随机变量 \\(X\\sim N(2,4)\\)，则概率 \\(P(X\\le 2)=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(0.25\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(0.5\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(0.75\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(1\\)"
+        }
+      ],
+      "answer": "\\(0.5\\)",
+      "analysis": "\\(X\\sim N(2,4)\\) 时密度函数关于 \\(x=2\\) 对称，故 \\(P(X\\le 2)=\\dfrac{1}{2}\\)。",
+      "copyText": "设随机变量 \\(X\\sim N(2,4)\\)，则概率 \\(P(X\\le 2)=\\)（　）\nA. \\(0.25\\)\nB. \\(0.5\\)\nC. \\(0.75\\)\nD. \\(1\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.5405405405405406,
+        "deduped": false
+      }
     }
   ]
 }
