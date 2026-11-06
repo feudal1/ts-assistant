@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-06",
+  "questions": [
+    {
+      "id": "kq_mw4n1eer_g1s6",
+      "date": "2026-11-06",
+      "generatedAt": "2026-11-06T07:13:26.067Z",
+      "seq": 1,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "设函数 $f(x)=\\dfrac{\\sin x}{x}$，求极限 $\\displaystyle\\lim_{x\\to 0}f(x)=$（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "$0$"
+        },
+        {
+          "key": "B",
+          "text": "$1$"
+        },
+        {
+          "key": "C",
+          "text": "$\\dfrac{1}{2}$"
+        },
+        {
+          "key": "D",
+          "text": "不存在"
+        }
+      ],
+      "answer": "B",
+      "analysis": "由重要极限知 $\\displaystyle\\lim_{x\\to 0}\\frac{\\sin x}{x}=1$，故选B。",
+      "copyText": "设函数 $f(x)=\\dfrac{\\sin x}{x}$，求极限 $\\displaystyle\\lim_{x\\to 0}f(x)=$（　）\nA. $0$\nB. $1$\nC. $\\dfrac{1}{2}$\nD. 不存在",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.5925925925925926,
+        "deduped": false
+      }
+    }
+  ]
+}
