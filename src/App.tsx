@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
-import { getElectronApi, isElectron } from "./electronApi";
+import { isElectron } from "./electronApi";
 import { useFleetHeartbeat } from "./fleetMachinesApi";
 
 const AiChatLitePage = lazy(() => import("./AiChatLitePage"));
@@ -88,17 +88,11 @@ import {
   joinWindowTitle,
   type GitCodeVersion,
 } from "./aboutAccessInfo";
-import RootTabLabel from "./RootTabLabel";
-import RootNavTabs from "./RootNavTabs";
 import MenuHomePage from "./MenuHomePage";
 import { pageIconUrl } from "./pageIcons";
-import TargetMachineSwitcher from "./TargetMachineSwitcher";
-import { useRootTabDragPopout } from "./useRootTabDragPopout";
 import SwBridgeToast from "./SwBridgeToast";
 import { ensureSwCommandAiBatchSchedulerStarted } from "./swCommandAiBatch";
 import DetachedFloatingShell from "./DetachedFloatingShell";
-import GitPushHeaderButton from "./GitPushHeaderButton";
-import HeaderMoreMenu from "./HeaderMoreMenu";
 
 function readDetachedWindowFlag(): boolean {
   try {
@@ -156,29 +150,9 @@ export default function App() {
       return isElectron();
     }
   });
-  /** 窗口置顶状态（仅 Electron；启动时读一次主进程真实状态） */
-  const [alwaysOnTop, setAlwaysOnTop] = useState(false);
-  useEffect(() => {
-    const api = getElectronApi();
-    if (!api?.getWindowAlwaysOnTop) return;
-    api
-      .getWindowAlwaysOnTop()
-      .then(setAlwaysOnTop)
-      .catch(() => {});
-  }, []);
-  const toggleAlwaysOnTop = useCallback(() => {
-    const api = getElectronApi();
-    if (!api?.setWindowAlwaysOnTop) return;
-    api
-      .setWindowAlwaysOnTop(!alwaysOnTop)
-      .then(setAlwaysOnTop)
-      .catch(() => {});
-  }, [alwaysOnTop]);
   const [logPanelWidth, setLogPanelWidth] = useState(360);
   const [codeVersion, setCodeVersion] = useState<GitCodeVersion | null>(null);
   const logResizeRef = useRef<{ startX: number; startW: number } | null>(null);
-  const drag = useRootTabDragPopout();
-  const { ghost } = drag;
   const codeVersionShort = formatCodeVersionShort(codeVersion);
 
   useEffect(() => {
@@ -715,52 +689,6 @@ export default function App() {
       }
     >
       <div className="app-main-col">
-      <nav className="root-nav root-nav--float" aria-label="主导航">
-        <RootNavTabs
-          tab={tab}
-          selectTab={selectTab}
-          menuTools={
-            <>
-              <TargetMachineSwitcher />
-              <GitPushHeaderButton />
-              <HeaderMoreMenu
-                tab={tab}
-                showLogPanel={showLogPanel}
-                onToggleLogPanel={() =>
-                  setShowLogPanel((v) => {
-                    if (!v) {
-                      try {
-                        if (window.innerWidth < 900) {
-                          const clamped = Math.max(240, Math.min(logPanelWidth, window.innerWidth - 320));
-                          if (clamped !== logPanelWidth) setLogPanelWidth(clamped);
-                        }
-                      } catch {
-                        /* ignore */
-                      }
-                    }
-                    return !v;
-                  })
-                }
-                alwaysOnTop={alwaysOnTop}
-                onToggleAlwaysOnTop={toggleAlwaysOnTop}
-              />
-            </>
-          }
-        />
-      </nav>
-
-      {ghost ? (
-        <div
-          className="root-tab-drag-ghost"
-          style={{
-            left: ghost.x,
-            top: ghost.y,
-          }}
-          aria-hidden
-        >
-          <RootTabLabel tab={ghost.tab} />
-        </div>
-      ) : null}
 
       <main className={tabMainClass} onPointerDown={onMainPointerDown}>
         <Suspense fallback={null}>{tabContent}</Suspense>
