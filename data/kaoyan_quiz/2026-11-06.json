@@ -36,6 +36,42 @@
         "similarity": 0.5925925925925926,
         "deduped": false
       }
+    },
+    {
+      "id": "kq_mw4nggm5_txbr",
+      "date": "2026-11-06",
+      "generatedAt": "2026-11-06T07:25:08.765Z",
+      "seq": 2,
+      "subject": "math",
+      "difficulty": "easy",
+      "model": "open.bigmodel.cn:glm-5.3",
+      "stem": "计算不定积分 \\(\\displaystyle\\int x\\cos x\\,\\mathrm{d}x=\\)（　）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(x\\sin x+\\cos x+C\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(x\\sin x-\\cos x+C\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(-x\\sin x+\\cos x+C\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(-x\\sin x-\\cos x+C\\)"
+        }
+      ],
+      "answer": "A",
+      "analysis": "分部积分：\\(\\int x\\cos x\\,\\mathrm{d}x=x\\sin x-\\int\\sin x\\,\\mathrm{d}x=x\\sin x+\\cos x+C\\)，故选 A。",
+      "copyText": "计算不定积分 \\(\\displaystyle\\int x\\cos x\\,\\mathrm{d}x=\\)（　）\nA. \\(x\\sin x+\\cos x+C\\)\nB. \\(x\\sin x-\\cos x+C\\)\nC. \\(-x\\sin x+\\cos x+C\\)\nD. \\(-x\\sin x-\\cos x+C\\)",
+      "dup": {
+        "attempts": 1,
+        "similarity": 0.6956521739130435,
+        "deduped": false
+      }
     }
   ]
 }
