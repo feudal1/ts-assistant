@@ -4,6 +4,11 @@ import KaoyanScratchPaper from "./KaoyanScratchPaper";
 import ModelPicker from "./ModelPicker";
 import MusicFloatWidget from "./MusicFloatWidget";
 import { requestRootTab } from "./rootTabs";
+import { getChatProxyOrigin, isCapacitorNative } from "./chatProxyUrl";
+import * as bank from "./kaoyanLocalBank";
+
+/** 数据接口统一走 chat-proxy 源：桌面/隧道同源时等于原相对路径，Capacitor APK 里指向电脑 */
+const api = (path: string) => `${getChatProxyOrigin()}${path}`;
 
 type Choice = { key: string; text: string };
 export type Question = {
@@ -88,6 +93,8 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   const [importing, setImporting] = useState(false);
   const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [moving, setMoving] = useState(false);
+  /** APK 离线模式：history/folders 来自手机本地镜像题库（联网时自动整包同步） */
+  const [offlineBank, setOfflineBank] = useState<{ count: number; syncedAt?: string } | null>(null);
   const SUBJECT_META: Record<KaoyanSubject, { accent: string; title: string }> = {
     math: { accent: "#2a7a5c", title: "考研数学一" },
     english: { accent: "#3a5a9a", title: "考研英语一" },
@@ -106,7 +113,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     setCopied(false);
     setShowAnalysis(false);
     try {
-      const res = await fetch("/api/kaoyan/generate", {
+      const res = await fetch(api("/api/kaoyan/generate"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -136,19 +143,37 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     }
   }
 
-  // 题库视图拉全量（days 拉满），按文件夹在前端分片；导入题也在这里
+  // 题库视图拉全量（days 拉满），按文件夹在前端分片；导入题也在这里。
+  // APK：联网成功顺带整包落手机镜像库；断网则读镜像——纯离线可翻题做题看解析
   const loadHistory = useCallback(async () => {
     setHistoryBusy(true);
     try {
-      const res = await fetch(`/api/kaoyan/history?subject=${subject}&days=3650&limit=2000`);
+      const res = await fetch(api(`/api/kaoyan/history?subject=${subject}&days=3650&limit=2000`));
       const data = (await res.json()) as {
         ok?: boolean;
         message?: string;
         questions?: HistoryItem[];
       };
       if (!res.ok || !data.ok) throw new Error(data.message || "读题库失败");
-      setHistory(data.questions ?? []);
+      const questions = data.questions ?? [];
+      setHistory(questions);
+      setOfflineBank(null);
+      if (isCapacitorNative()) {
+        void bank.saveQuestions(subject, questions).then(() =>
+          bank.saveMeta({ questionsAt: new Date().toISOString(), count: questions.length }),
+        );
+      }
     } catch (e) {
+      if (isCapacitorNative()) {
+        const cached = await bank.loadQuestions(subject);
+        if (cached.length) {
+          const meta = await bank.loadMeta();
+          setHistory(cached as HistoryItem[]);
+          setOfflineBank({ count: cached.length, syncedAt: meta.questionsAt });
+          setHistoryBusy(false);
+          return;
+        }
+      }
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setHistoryBusy(false);
@@ -158,15 +183,25 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   // 进页面自动加载题库列表，不用手动点开
   useEffect(() => {
     setHistory([]);
+    setOfflineBank(null);
     void loadHistory();
   }, [loadHistory]);
 
   const loadFolders = useCallback(async () => {
     try {
-      const res = await fetch("/api/kaoyan/folders");
+      const res = await fetch(api("/api/kaoyan/folders"));
       const data = (await res.json()) as { ok?: boolean; folders?: Folder[] };
-      if (res.ok && data.ok) setFolders(data.folders ?? []);
+      if (res.ok && data.ok) {
+        setFolders(data.folders ?? []);
+        if (isCapacitorNative()) {
+          void bank.saveFolders(data.folders ?? []).then(() => bank.saveMeta({ foldersAt: new Date().toISOString() }));
+        }
+      }
     } catch {
+      if (isCapacitorNative()) {
+        const cached = await bank.loadFolders();
+        if (cached.length) setFolders(cached);
+      }
       // 文件夹读不到不挡做题
     }
   }, []);
@@ -241,7 +276,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     setImporting(true);
     setImportMsg(null);
     try {
-      const res = await fetch("/api/kaoyan/import-md", {
+      const res = await fetch(api("/api/kaoyan/import-md"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -289,7 +324,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     }
     try {
       if (folderMode === "create") {
-        const res = await fetch("/api/kaoyan/folders", {
+        const res = await fetch(api("/api/kaoyan/folders"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name }),
@@ -299,7 +334,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         await loadFolders();
         setActiveFolder(data.folder?.id ?? "all");
       } else if (folderMode === "rename" && activeFolder !== "all" && activeFolder !== "none") {
-        const res = await fetch("/api/kaoyan/folders", {
+        const res = await fetch(api("/api/kaoyan/folders"), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: activeFolder, name }),
@@ -318,7 +353,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     if (activeFolder === "all" || activeFolder === "none") return;
     if (!window.confirm(`删除文件夹「${folderName(activeFolder)}」？里面的题目会回到「未分组」，题目本身不删。`)) return;
     try {
-      const res = await fetch(`/api/kaoyan/folders?id=${encodeURIComponent(activeFolder)}`, { method: "DELETE" });
+      const res = await fetch(api(`/api/kaoyan/folders?id=${encodeURIComponent(activeFolder)}`), { method: "DELETE" });
       const data = (await res.json()) as { ok?: boolean; message?: string };
       if (!res.ok || !data.ok) throw new Error(data.message || "删除失败");
       setActiveFolder("all");
@@ -335,7 +370,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     if (!q?.id || moving) return;
     setMoving(true);
     try {
-      const res = await fetch("/api/kaoyan/move", {
+      const res = await fetch(api("/api/kaoyan/move"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: q.id, folder }),
@@ -471,6 +506,23 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         </button>
         <ModelPicker page="quiz" style={{ marginLeft: "auto" }} />
       </div>
+      {offlineBank ? (
+        <p
+          style={{
+            margin: "0 0 12px",
+            padding: "8px 12px",
+            borderRadius: 10,
+            background: "#fff7e6",
+            border: "1px solid #ffd591",
+            color: "#8c6a1f",
+            fontSize: "0.82rem",
+          }}
+        >
+          离线题库 · {offlineBank.count} 题（上次同步
+          {offlineBank.syncedAt ? ` ${formatSyncedAt(offlineBank.syncedAt)}` : ""}）。可翻题做题看解析；
+          出题 / AI 批改 / 导入要连上电脑后刷新恢复。
+        </p>
+      ) : null}
       {importFile ? (
         <div style={{ background: "#fff", border: `1px solid ${accent}`, borderRadius: 12, padding: "12px 14px", marginBottom: 14 }}>
           <div style={{ fontWeight: 650, marginBottom: 8, fontSize: "0.9rem" }}>
@@ -751,6 +803,15 @@ function historyTime(iso: string): string {
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
   return `${hh}:${mm}`;
+}
+
+/** 离线题库横幅用：上次整包同步时间（本地时区 MM-DD HH:mm） */
+function formatSyncedAt(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${mm}-${dd} ${historyTime(iso)}`;
 }
 
 function btn(accent: string, primary: boolean): CSSProperties {
