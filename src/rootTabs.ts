@@ -471,10 +471,15 @@ export function parseRootTabFromUrl(): RootTab | null {
     const fromPath = rootTabFromPath(window.location.pathname);
     if (fromPath) return fromPath;
     const raw = new URLSearchParams(window.location.search).get("initialTab");
-    if (!raw || !isRootTab(raw)) {
-      return null;
+    if (raw && isRootTab(raw)) {
+      return raw;
     }
-    return raw;
+    // APK 离线包构建时烘的默认页（VITE_DEFAULT_TAB，如考研数学包）：无 URL 指定时顶上
+    const baked = String(import.meta.env.VITE_DEFAULT_TAB ?? "").trim();
+    if (baked && isRootTab(baked)) {
+      return baked;
+    }
+    return null;
   } catch {
     return null;
   }

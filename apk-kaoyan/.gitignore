@@ -1,4 +1,5 @@
 node_modules/
+www/
 android/.gradle/
 android/app/build/
 android/build/
@@ -6,4 +7,6 @@ android/capacitor-cordova-android-plugins/build/
 android/keystore.properties
 android/*.keystore
 android/local.properties
+android/default-server.txt
 android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/public/

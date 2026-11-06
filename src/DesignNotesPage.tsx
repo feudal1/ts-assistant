@@ -6,7 +6,15 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import indexMd from "../相关文档/设计笔记/INDEX.md?raw";
+// INDEX.md 2026-10-28 起不在仓库（「移除 Electron」提交顺带删了，静态 ?raw 导入会炸掉整个生产构建）：
+// glob 取不到就空表，分类走 inferCategory 的关键词兜底；文件以后恢复会自动生效
+const indexMdRaw = Object.values(
+  import.meta.glob<string>("../相关文档/设计笔记/INDEX.md", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  }),
+)[0];
 
 type AssetKind = "txt" | "png";
 
@@ -103,7 +111,7 @@ function parseIndexCategoryMap(raw: string): Map<string, DesignNoteCategory> {
   return map;
 }
 
-const INDEX_CATEGORY_MAP = parseIndexCategoryMap(indexMd.replace(/^\uFEFF/, ""));
+const INDEX_CATEGORY_MAP = parseIndexCategoryMap((indexMdRaw ?? "").replace(/^\uFEFF/, ""));
 
 function inferCategory(title: string): DesignNoteCategory {
   const folder = folderOfTitle(title);

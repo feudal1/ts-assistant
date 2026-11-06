@@ -5635,6 +5635,16 @@ async function completeChatPlain(initialMessages) {
 }
 
 const server = createServer(async (req, res) => {
+  // Capacitor APK（https://localhost 源）等跨域客户端访问 /api：统一放开 CORS
+  // （ALLOW_ORIGIN 默认 *，可 env 覆盖；handler 自己 writeHead 的头照常生效，setHeader 未发出的会被合并）
+  {
+    const corsPath = String(req.url || "").split(/[?#]/)[0];
+    if (corsPath.startsWith("/api/")) {
+      res.setHeader("Access-Control-Allow-Origin", ALLOW_ORIGIN);
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+    }
+  }
   if (await handleHinaStory(req, res)) return;
   if (await handleFeudalExact(req, res)) return;
   if (await handleHexapodSimulation(req, res)) return;

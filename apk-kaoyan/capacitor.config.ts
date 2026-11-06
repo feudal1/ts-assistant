@@ -1,20 +1,18 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 /**
- * 考研数学 APK（Capacitor WebView 壳）。
- * - 不打包本地 web：server.url 直接加载 feudal.ifree.page/kaoyan/ 的 PWA 外壳，
- *   外壳 PHP 每次现查穿透地址 iframe 嵌 /?initialTab=kaoyanMath，隧道变了不用重装 App。
- * - allowNavigation 全放开：外壳/穿透域名都可能跳转，私有工具不设白名单。
- * - allowMixedContent：穿透页内可能有 http 资源，放开混合内容。
+ * 考研数学 APK（Capacitor 全量离线包，与 feudal3d 同模式）。
+ * - webDir 指向构建脚本从 ts-assistant vite build 产出的 www/（整包工作助手 web，离线可开 UI）
+ * - 数据接口走打包时 VITE_CHAT_API_URL 烘进去的电脑地址（默认探测局域网 :8787），
+ *   见 src/chatProxyUrl.ts 的 isCapacitorNative 分支（不走 webview 同源/Gist）
+ * - 打开默认停在考研数学页：构建注入 VITE_DEFAULT_TAB=kaoyanMath（rootTabs.ts 兜底）
+ * - allowMixedContent：App 内页面是 https://localhost，数据接口走局域网 http://电脑IP:8787
+ *   AndroidManifest 里已开 usesCleartextTraffic
  */
 const config: CapacitorConfig = {
   appId: "com.feudal.kaoyan",
   appName: "考研数学",
   webDir: "www",
-  server: {
-    url: "https://feudal.ifree.page/kaoyan/",
-    allowNavigation: ["*"],
-  },
   android: {
     allowMixedContent: true,
   },

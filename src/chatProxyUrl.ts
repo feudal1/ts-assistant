@@ -63,18 +63,29 @@ export function getChatProxyOrigin(): string {
   return getChatProxyDefaultOrigin();
 }
 
+/** 是否跑在 Capacitor App（Android APK）里；App 内 webview 同源(https://localhost)没有 /api 服务，与 Electron 同理 */
+export function isCapacitorNative(): boolean {
+  if (typeof window === "undefined") return false;
+  const cap = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return !!cap?.isNativePlatform?.();
+}
+
 /** 默认接口源（源码机）：机群清单等注册表类接口始终走这里，不受切换影响 */
 export function getChatProxyDefaultOrigin(): string {
   const fromEnv = import.meta.env.VITE_CHAT_API_URL?.trim() ?? "";
   if (typeof window !== "undefined") {
-    const { protocol } = window.location;
-    if (protocol === "http:" || protocol === "https:") {
-      return window.location.origin;
+    // Capacitor APK：webview 同源无 /api，也不做 Gist 隧道地址发现（出门在外用隧道版 PWA），
+    // 直接用打包时 VITE_CHAT_API_URL 烘进包里的局域网电脑地址。
+    if (!isCapacitorNative()) {
+      const { protocol } = window.location;
+      if (protocol === "http:" || protocol === "https:") {
+        return window.location.origin;
+      }
+      const fromGist = normalizeServerOrigin(
+        window.sessionStorage.getItem(SERVER_URL_STORAGE_KEY) ?? "",
+      );
+      if (fromGist) return fromGist;
     }
-    const fromGist = normalizeServerOrigin(
-      window.sessionStorage.getItem(SERVER_URL_STORAGE_KEY) ?? "",
-    );
-    if (fromGist) return fromGist;
   }
   if (fromEnv) {
     try {
