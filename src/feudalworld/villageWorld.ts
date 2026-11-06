@@ -28,6 +28,8 @@ export type VillagePoint = { x: number; z: number; height: number };
 export type VillageBuilding = { x: number; z: number; width: number; depth: number; floors: number; height: number; doorX: number; doorZ: number; style: number; roofTop: number; accessRoute: VillagePoint[] };
 /** Where the town horse waits (village units), at the hitching rail inside the south gate. */
 export const VILLAGE_HORSE = { x: 6.5, z: 29.8, yaw: -Math.PI / 2 };
+/** Where the imported race car is parked (village units): on the south country road past the gate, facing along it. */
+export const VILLAGE_CAR = { x: 2.97, z: 46, yaw: 0.283 };
 export type VillageWorld = { group: THREE.Group; collision: WorldCollision; water: THREE.Mesh[]; clouds: THREE.Group };
 
 /** Original local geometry, shared by the full viewer and the offline game. */
@@ -70,9 +72,10 @@ export function createVillageWorld(): VillageWorld {
     item.castShadow = true; item.receiveShadow = true; group.add(item); return item;
   }
   function solid(x: number, z: number, width: number, depth: number, bottom: number, top: number) {
-    colliders.push({ minX: (x - width / 2) * WORLD_SCALE, maxX: (x + width / 2) * WORLD_SCALE,
+    const collider: WorldCollider = { minX: (x - width / 2) * WORLD_SCALE, maxX: (x + width / 2) * WORLD_SCALE,
       minZ: (z - depth / 2) * WORLD_SCALE, maxZ: (z + depth / 2) * WORLD_SCALE,
-      minY: bottom * WORLD_SCALE, maxY: top * WORLD_SCALE });
+      minY: bottom * WORLD_SCALE, maxY: top * WORLD_SCALE };
+    colliders.push(collider); return collider;
   }
   const lanes: { points: number[][]; height: number; width: number }[] = [];
   function lane(points: number[][], height: number, width = 2) {
@@ -596,6 +599,8 @@ export function createVillageWorld(): VillageWorld {
     const size = kind === 2 ? [1.8, 0.7] : [1, 1];
     solid(x, z, size[0], size[1], 0, 1.4);
   }
+  // Parked race car on the south country road; car.ts keeps this blocker glued to the model.
+  const carCollider = solid(VILLAGE_CAR.x, VILLAGE_CAR.z, 3.1, 4.7, 0, 1.6);
   // Hitching rail for the town horse beside the gate road.
   for (const x of [4.6, 8.4]) box("#5b4030", [0.16, 1.1, 0.16], [x, 0.55, 31.4]);
   box("#6a4c36", [4.2, 0.12, 0.12], [6.5, 1.0, 31.4]);
@@ -705,6 +710,7 @@ export function createVillageWorld(): VillageWorld {
   group.userData.feudalworldBuiltin = true;
   group.userData.feudalworldSpawn = VILLAGE_SPAWN;
   group.userData.feudalworldHorse = { x: VILLAGE_HORSE.x * WORLD_SCALE, z: VILLAGE_HORSE.z * WORLD_SCALE, yaw: VILLAGE_HORSE.yaw };
+  group.userData.feudalworldCar = { x: VILLAGE_CAR.x * WORLD_SCALE, z: VILLAGE_CAR.z * WORLD_SCALE, yaw: VILLAGE_CAR.yaw, collider: carCollider };
   group.updateMatrixWorld(true);
   return { group, collision, water, clouds };
 }

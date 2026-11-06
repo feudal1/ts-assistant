@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { createVillagePlayer, createVillageWorld, VILLAGE_HORSE, VILLAGE_LANDMARKS, VILLAGE_SPAWN, WORLD_SCALE } from "./villageWorld";
 import { animateHorse, createHorse, dismount, followRider, mount, mountOf, nearHorse, standable } from "./horse";
+import { carOf, enterCar, exitCar, nearCar, stepCar, syncCarCollider, type RaceCar } from "./car";
+import { loadRaceCar } from "./carModel";
 import { groundHeight, moveInWorld } from "./worldPhysics";
 import { updateRunToggle } from "./playerInput";
 import { createWorldVisuals } from "./worldVisuals";
@@ -28,9 +30,26 @@ function startGame() {
   horse.root.position.set(VILLAGE_HORSE.x * WORLD_SCALE, 0, VILLAGE_HORSE.z * WORLD_SCALE);
   horse.root.rotation.y = VILLAGE_HORSE.yaw;
   scene.add(horse.root);
+  const carSpot = world.group.userData.feudalworldCar as { x: number; z: number; yaw: number; collider?: Parameters<typeof syncCarCollider>[1] };
+  let car: RaceCar | null = null;
+  loadRaceCar().then((item) => {
+    car = item;
+    item.root.position.set(carSpot.x, groundHeight(carSpot.x, carSpot.z, world.collision), carSpot.z);
+    item.root.rotation.y = carSpot.yaw; item.heading = carSpot.yaw;
+    scene.add(item.root);
+  }).catch(() => { /* The car is optional; the town still runs without it. */ });
   let footY = 0;
   function toggleRide() {
-    if (mountOf(player.root)) { dismount(player.root, (x, z) => standable(world.collision, x, z, footY)); footY = player.root.position.y; }
+    const driving = carOf(player.root);
+    if (driving) {
+      const carY = driving.car.root.position.y;
+      const others = { ...world.collision, colliders: world.collision.colliders.filter((c) => c !== carSpot.collider) };
+      exitCar(player.root, (x, z) => standable(others, x, z, carY));
+      player.root.visible = true;
+      footY = player.root.position.y;
+    } else if (car && nearCar(player.root, car)) {
+      enterCar(player.root, car, carSpot.collider);
+    } else if (mountOf(player.root)) { dismount(player.root, (x, z) => standable(world.collision, x, z, footY)); footY = player.root.position.y; }
     else if (nearHorse(player.root, horse)) { mount(player.root, horse); }
   }
   const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 7000);
@@ -59,7 +78,7 @@ function startGame() {
   hud.innerHTML = `
     <div class="fw-top"><div><div class="fw-brand">FEUDALWORLD</div><h1 class="fw-place">河湾小镇</h1><p class="fw-subtitle">RIVERBEND · A QUIET PLACE TO BEGIN</p></div><div class="fw-actions"><button id="respawn" type="button">回到镇口</button><button id="fullscreen" type="button">全屏</button></div></div>
     <section class="fw-quest" aria-label="探索任务"><div class="fw-label">FIRST STEPS / 初到河湾</div><h2 id="quest-title"></h2><p id="quest-detail"></p><div class="fw-steps" aria-hidden="true"><i></i><i></i><i></i><i></i></div></section>
-    <div class="fw-controls"><div><span>W A S D</span> 移动　<span>SHIFT</span> 快跑　<span>E</span> 交互　<span>R</span> 上/下马</div><div>拖动画面转动视角 · 滚轮调整距离 · 手柄左摇杆移动 · 按下左摇杆切换走 / 跑</div></div>
+    <div class="fw-controls"><div><span>W A S D</span> 移动　<span>SHIFT</span> 快跑　<span>E</span> 交互　<span>R</span> 上/下马 · 开车</div><div>拖动画面转动视角 · 滚轮调整距离 · 手柄左摇杆移动 · 按下左摇杆切换走 / 跑</div></div>
     <section class="fw-minimap" aria-label="小镇地图"><header><span>河湾 · MAP</span><span>N ↑</span></header><canvas id="minimap" width="328" height="290"></canvas></section>
     <button class="fw-prompt" type="button" hidden><kbd>E</kbd><span></span></button>
     <div class="fw-dialog" role="status" hidden><strong></strong><p></p></div>
@@ -97,7 +116,8 @@ function startGame() {
   }
   prompt.addEventListener("click", interact);
   ui("#respawn").addEventListener("click", () => {
-    if (mountOf(player.root)) toggleRide();
+    if (mountOf(player.root) || carOf(player.root)) toggleRide();
+    player.root.visible = true;
     player.root.position.set(VILLAGE_SPAWN.x, 0, VILLAGE_SPAWN.z);
     orbit.yaw = 0; orbit.pitch = 0.55; orbit.distance = 300; keys.clear(); saveState();
   });
@@ -211,10 +231,21 @@ function startGame() {
     const padRunning = updateRunToggle(runToggle, Boolean(pad?.buttons[10]?.pressed));
     const magnitude = Math.min(1, Math.hypot(ax, az));
     const riding = mountOf(player.root);
+    const driving = carOf(player.root);
     // Physics runs at hoof / foot level; the rider is lifted onto the saddle after the move.
     player.root.position.y = footY;
     let groundSpeed = 0;
-    if (magnitude > 0.01) {
+    if (driving?.car) {
+      const throttle = THREE.MathUtils.clamp(-az, -1, 1);
+      const steer = THREE.MathUtils.clamp(ax, -1, 1);
+      const boost = keys.has("ShiftLeft") || keys.has("ShiftRight") || padRunning;
+      stepCar(driving.car, throttle, steer, boost, dt, world.collision);
+      footY = driving.car.root.position.y;
+      player.root.position.set(driving.car.root.position.x, footY, driving.car.root.position.z);
+      player.root.rotation.y = driving.car.heading;
+      player.root.visible = false;
+      [...player.arms, ...player.legs].forEach((limb) => { limb.rotation.x *= Math.exp(-dt * 15); });
+    } else if (magnitude > 0.01) {
       const length = Math.hypot(ax, az);ax /= length; az /= length;
       const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight") || padRunning ? 5.8 : 3.1) * WORLD_SCALE * magnitude * (riding?.speed ?? 1);
       const dx = (ax * Math.cos(orbit.yaw) + az * Math.sin(orbit.yaw)) * speed * dt;
@@ -235,7 +266,10 @@ function startGame() {
     if (riding) {
       followRider(player.root, footY, groundSpeed, dt, elapsed);
       player.root.position.y = footY + riding.lift;
-    } else animateHorse(horse, 0, dt, elapsed);
+    } else {
+      animateHorse(horse, 0, dt, elapsed);
+      if (driving) player.root.position.y = footY + driving.lift;
+    }
     target.copy(player.root.position).y += 13;
     cameraPosition.set(target.x + Math.sin(orbit.yaw) * orbit.distance * Math.cos(orbit.pitch), target.y + Math.sin(orbit.pitch) * orbit.distance, target.z + Math.cos(orbit.yaw) * orbit.distance * Math.cos(orbit.pitch));
     cameraDirection.copy(cameraPosition).sub(target);
@@ -259,13 +293,14 @@ function startGame() {
     waypoint.visible = progress < 4;
     if (progress < 4) waypoint.position.set(VILLAGE_LANDMARKS[progress].x * WORLD_SCALE, 0.9 + Math.sin(elapsed * 2) * 0.3, VILLAGE_LANDMARKS[progress].z * WORLD_SCALE);
     world.clouds.position.x = Math.sin(elapsed * 0.025) * 4;
+    if (car) syncCarCollider(car, carSpot.collider, Boolean(driving));
     if (elapsed - lastMap > 0.12) { drawMap(); lastMap = elapsed; }
     if (elapsed - lastSave > 5) { saveState(); lastSave = elapsed; }
     visuals.render(elapsed, dt);
   }
   requestAnimationFrame(frame);
   // Read-only development handle used by the browser smoke test.
-  Object.assign(window, { __feudalWorld: { player: player.root, horse: horse.root, get riding() { return Boolean(mountOf(player.root)); }, world, scene, renderer, camera, orbit, get progress() { return progress; } } });
+  Object.assign(window, { __feudalWorld: { player: player.root, horse: horse.root, get car() { return (car as RaceCar | null)?.root ?? null; }, get riding() { return Boolean(mountOf(player.root)); }, get driving() { return Boolean(carOf(player.root)); }, world, scene, renderer, camera, orbit, get progress() { return progress; } } });
 }
 
 try { startGame(); } catch (error) {

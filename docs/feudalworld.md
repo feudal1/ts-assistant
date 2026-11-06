@@ -14,6 +14,8 @@
 
 骑马：南门内拴马桩旁有一匹披红色马衣的马。靠近按 R（手柄 X / 按钮 2）上马，再按下马；骑乘移动速度为步行的 2.4 倍，Shift/L3 奔跑仍可叠加，马会随速度小跑、点头、甩尾。骑乘时碰撞半径加大，仍能穿过城门和街巷；下马落在马的左侧空地（不通则原地）。完整版与独立版都支持，「回到镇口」/重置会先下马。实现 `src/feudalworld/horse.ts`、`VillageHorse.tsx`；测试 `tests/feudalworld-horse.test.ts`，API/Vite 运行时 `node tests/feudalworld-horse-ui.mjs`。
 
+赛车：南门外乡村公路（`VILLAGE_CAR`，村庄单位约 (3, 46)）停着一辆真实 GLB 赛车（poly.pizza「Racing car」by scaranto，CC0，`src/feudalworld/race-car.glb`，构建时经 `carModel.ts` 的 `?url` 打包进产物，独立版同样可用）。靠近按 R 上车：W/S 油门刹车倒车、A/D 转向、Shift 加速，速度约为骑马跑步的 3 倍；再按 R 在车左侧下车（不通则车旁）。车身有街道碰撞（`syncCarCollider` 随车移动、驾驶时临时关闭），可开出镇口沿乡村公路到可玩边界。实现 `src/feudalworld/car.ts`（物理/上下车/碰撞体）、`carModel.ts`（GLB 加载归一化）、`VillageCar.tsx`（完整版）、`standalone.ts`（独立版）；测试 `tests/feudalworld-car.test.ts`、独立版 `node tests/feudalworld-car-ui.mjs`、完整版 `node tests/feudalworld-car-viewer-ui.mjs`。
+
 实现：`src/feudalworld/worldMaterials.ts`、`worldVisuals.ts`、`WorldLookRenderer.tsx`。专项验收：Vite/API运行时执行 `node tests/feudalworld-rendering-ui.mjs`，覆盖两档实际渲染、移动、刷新记忆、手机布局和卸载；独立版执行 `npm run build:feudalworld` 后运行 `node tests/feudalworld-ui.mjs`。截图默认输出系统临时目录。
 
 ## 河湾学堂与教师

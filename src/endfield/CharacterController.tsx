@@ -1,4 +1,5 @@
 import { followRider, mountOf } from "../feudalworld/horse";
+import { carOf, stepCar, syncCarCollider, type CarState } from "../feudalworld/car";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
@@ -172,6 +173,12 @@ export function CharacterController({
     jumpRef.current = { time: -1, ground: object.position.y, pressed: false, velocity: 0 };
     // Resetting always puts the rider back on foot; the horse stays where it was left.
     delete object.userData.feudalMount;
+    // Same for the car: the vehicle stays parked where it was, its blocker re-arms.
+    const carState = object.userData.feudalCar as CarState | undefined;
+    if (carState) {
+      delete object.userData.feudalCar;
+      if (carState.collider) syncCarCollider(carState.car, carState.collider, false);
+    }
     liftRef.current = 0;
   }, [resetKey, object, worldSpawn]);
 
@@ -202,6 +209,7 @@ export function CharacterController({
     // Riding: physics works at hoof level, the rider is drawn at saddle height afterwards.
     object.position.y -= liftRef.current;
     const riding = mountOf(object);
+    const driving = carOf(object);
     liftRef.current = 0;
     const s = scratch.current;
 
@@ -240,7 +248,15 @@ export function CharacterController({
     // ---- 移动：相对相机方向。角色被选中才走；否则把同一段位移交给选中的物体 ----
     let characterMoving = false;
     let actualSpeed = 0;
-    if (magnitude > 0.01 && !object.userData.feudalClassroomOpen && (movementAllowed || onNudgeRef.current)) {
+    if (driving && movementAllowed && worldCollision) {
+      // Driving: sticks are car controls (W/S throttle, A/D steer), not camera-relative walking.
+      stepCar(driving.car, THREE.MathUtils.clamp(-ay, -1, 1), THREE.MathUtils.clamp(ax, -1, 1),
+        keys.has("ShiftLeft") || keys.has("ShiftRight") || padRunning, dt, worldCollision);
+      object.position.set(driving.car.root.position.x, driving.car.root.position.y, driving.car.root.position.z);
+      object.rotation.y = driving.car.heading;
+      yawRef.current = driving.car.heading;
+      actualSpeed = Math.abs(driving.car.speed);
+    } else if (magnitude > 0.01 && !object.userData.feudalClassroomOpen && (movementAllowed || onNudgeRef.current)) {
       camera.getWorldDirection(s.forward);
       s.forward.y = 0;
       if (s.forward.lengthSq() < 1e-6) s.forward.set(0, 0, -1);
@@ -282,7 +298,7 @@ export function CharacterController({
       jump.ground = groundHeight(object.position.x, object.position.z, worldCollision, object.position.y);
     }
     const jumpPressed = keys.has("Space") || Boolean(pad?.buttons[0]?.pressed);
-    const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementAllowed && jumpPressed && !jump.pressed);
+    const vertical = verticalStep(object.position.y, jump.velocity, jump.ground, dt, movementAllowed && !driving && jumpPressed && !jump.pressed);
     object.position.y = vertical.y;
     jump.velocity = vertical.velocity;
     jump.time = vertical.airborne ? Math.max(0, jump.time) + dt : -1;
@@ -326,7 +342,7 @@ export function CharacterController({
           s.spherical.phi = THREE.MathUtils.clamp(s.spherical.phi - camY * dt * 1.6, 0.08, Math.PI * 0.495);
           camera.position.copy(controls.target).add(s.offset.setFromSpherical(s.spherical));
         }
-        s.followTarget.set(object.position.x, object.position.y + focusY + (riding?.lift ?? 0), object.position.z);
+        s.followTarget.set(object.position.x, object.position.y + focusY + (riding?.lift ?? driving?.lift ?? 0), object.position.z);
         const prevX = controls.target.x;
         const prevY = controls.target.y;
         const prevZ = controls.target.z;
@@ -346,7 +362,7 @@ export function CharacterController({
     const moving = characterMoving;
     const locomotion = object.userData.feudalLocomotion as LocomotionRuntime | undefined;
     if (locomotion) {
-      const state = riding ? "idle" : jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : playing ? "walk" : "idle";
+      const state = riding || driving ? "idle" : jump.time >= 0 ? "jump" : moving ? (running ? "run" : "walk") : playing ? "walk" : "idle";
       const baseSpeed = (worldCollision ? 38 : BASE_SPEED) * (state === "run" ? 1.7 : 1);
       updateLocomotion(locomotion, state, moving ? actualSpeed / baseSpeed : 0.5);
       if (helper?.objects.has(object)) {
@@ -412,7 +428,12 @@ export function CharacterController({
       followRider(object, object.position.y, actualSpeed, dt, frameState.clock.elapsedTime);
       object.position.y += riding.lift;
       liftRef.current = riding.lift;
+    } else if (driving) {
+      object.position.y += driving.lift;
+      liftRef.current = driving.lift;
+      object.visible = false;
     }
+    object.visible = fpRef.current.on || Boolean(driving) ? false : true;
   });
 
   return null;

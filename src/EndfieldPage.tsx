@@ -45,6 +45,7 @@ import { readFeudal3dProjectText } from "./feudal3dProjectFile";
 import "./endfield.css";
 import { createVillagePlayer, createVillageWorld, VILLAGE_SCENE } from "./feudalworld/villageWorld";
 import { VillageHorse } from "./feudalworld/VillageHorse";
+import { VillageCar } from "./feudalworld/VillageCar";
 import { createLocomotionClips, installLocomotion, LIGHTWEIGHT_CHARACTER, type LocomotionRuntime } from "./endfield/locomotion";
 import { moveInWorld, type WorldCollision } from "./feudalworld/worldPhysics";
 import "./feudalworld/worldUi.css";
@@ -613,6 +614,7 @@ function EndfieldScene({
       {model ? <LoadedModel object={model} /> : null}
       {model && stage?.userData.feudalworldBuiltin ? <VillageResidents player={model} stage={stage} interactEnabled={itemMode === "normal" && !viewPanelOpen && !draggingId} /> : null}
       {model && stage?.userData.feudalworldBuiltin ? <VillageHorse player={model} stage={stage} /> : null}
+      {model && stage?.userData.feudalworldBuiltin ? <VillageCar player={model} stage={stage} /> : null}
       {model && stage?.userData.feudalworldBuiltin && companionEnabled && !companionSleeping ? <AiCompanion player={model} stage={stage} command={companionCommand} onStatus={onCompanionStatus} /> : null}
       {model && showSkeleton ? <CharacterSkeleton object={model} /> : null}
       {model ? (
