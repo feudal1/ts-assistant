@@ -61,10 +61,11 @@ function Find-SshHosts([string[]]$Subnets, [int]$Port) {
 }
 
 function Test-MainMachine([string]$Ip) {
-  # 标记：有天津风 ckpt 目录的就是主讲机。走 cmd 吞 stderr（连接失败/known_hosts 警告不该炸脚本）
-  $cmd = "ssh -i `"$Key`" -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -p $SshPort $RemoteUser@$Ip ""cmd /c if exist E:\code\python-tools\ptools\tts\amatsukaze_ckpt (echo __MAIN__) else (echo __NO__)"" 2>nul"
-  $out = cmd /c $cmd
-  ($out -join "") -match "__MAIN__"
+  # 标记：amatsukaze_ckpt 挂在 E:\code\python-tools 下。别嵌套 cmd /c + if exist（多层引号在
+  # PS→cmd→ssh→远端 cmd 里会被吃掉），直接 dir 靠退出码+输出判断；连接失败时退出码非 0。
+  $out = ssh -i $Key -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -p $SshPort "$RemoteUser@$Ip" "dir /b E:\code\python-tools\ptools\tts\amatsukaze_ckpt" 2>&1
+  $text = ($out | ForEach-Object { "$_" }) -join "`n"
+  ($LASTEXITCODE -eq 0) -and ($text -match "amatsukaze")
 }
 
 function Update-SshConfig([string]$Ip) {
@@ -91,11 +92,12 @@ if (-not $main) { Write-Host "在线主机里没有标记目录（E:\code\python
 Write-Host "=== 找到主讲机：$main ==="
 Update-SshConfig $main
 
-Write-Host "=== 2) 天津风 GPT ckpt（amatsukaze_ckpt）==="
-scp -i $Key -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -r "workspace:E:/code/python-tools/ptools/tts/amatsukaze_ckpt" "E:/code/code/python-tools/ptools/tts/"
+Write-Host "=== 2) 天津风 GPT ckpt（只拷管线用到的 e10）==="
+New-Item -ItemType Directory -Force -Path "E:\code\code\python-tools\ptools\tts\amatsukaze_ckpt\e10" | Out-Null
+scp -i $Key -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR "workspace:E:/code/python-tools/ptools/tts/amatsukaze_ckpt/e10/amatsukaze-e10.ckpt" "E:/code/code/python-tools/ptools/tts/amatsukaze_ckpt/e10/"
 if ($LASTEXITCODE -ne 0) { Write-Host "ckpt 拷贝失败（退出码 $LASTEXITCODE），检查主讲机路径后重跑"; exit 1 }
 
-Write-Host "=== 3) SoVITS 权重（~/.cache/gsv）==="
+Write-Host "=== 3) SoVITS 权重与推理缓存（~/.cache/gsv 整目录，约 2GB）==="
 scp -i $Key -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -r "workspace:C:/Users/Administrator/.cache/gsv" "$env:USERPROFILE/.cache/"
 if ($LASTEXITCODE -ne 0) { Write-Host "SoVITS 权重拷贝失败（退出码 $LASTEXITCODE），检查主讲机路径后重跑"; exit 1 }
 
