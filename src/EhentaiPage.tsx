@@ -1,8 +1,53 @@
+/** cache-bust: dock-stack-column-20261104 */
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./ehentai.css";
 
+/** Minimal FSA types for environments where DOM lib lacks them. */
+type FileSystemFileHandle = {
+  createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }>;
+  getFile: () => Promise<File>;
+};
+
 /** Same-origin vite/chat path → local eh-proxy (8801). */
 const EH_PROXY_PREFIX = "/eh-proxy";
+
+/** How tapping a gallery opens it: page-by-page online, or stitch+download strip. */
+type EhOpenMode = "direct" | "strip";
+const EH_OPEN_MODE_KEY = "ehentai.openMode.v1";
+
+/** Tailscale mesh: 100.x CGNAT, MagicDNS *.ts.net, or :8080 on a 100.* bind. */
+function isTailscaleAccess(): boolean {
+  try {
+    const host = String(window.location.hostname || "").toLowerCase();
+    if (host.endsWith(".ts.net")) return true;
+    if (/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function readStoredOpenMode(): EhOpenMode | null {
+  try {
+    const v = localStorage.getItem(EH_OPEN_MODE_KEY);
+    if (v === "direct" || v === "strip") return v;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function defaultOpenMode(): EhOpenMode {
+  return readStoredOpenMode() ?? (isTailscaleAccess() ? "direct" : "strip");
+}
+
+function persistOpenMode(mode: EhOpenMode): void {
+  try {
+    localStorage.setItem(EH_OPEN_MODE_KEY, mode);
+  } catch {
+    /* ignore */
+  }
+}
 
 export type EhGallery = {
   gid: number;
@@ -42,6 +87,10 @@ type GalleryPageInfo = {
   index: number;
   thumb: string;
   viewPath: string;
+  /** Proxied /__ehimg/... when known (from server prefetch). */
+  src?: string;
+  /** Reading-optimized /__ehxfer/... for phone transfer (smaller webp). */
+  xferSrc?: string;
 };
 
 type ReaderSlot = GalleryPageInfo & {
@@ -67,6 +116,8 @@ const RANDOM_PAGE_FALLBACK_MAX = 20000;
 /** Empty / fully-duplicate draws before this scroll (or first load) gives up. */
 const RANDOM_EMPTY_RETRIES = 12;
 const READER_CONCURRENCY = 3;
+/** Concurrent browser blob pulls while transferring server cache to the phone. */
+const PRELOAD_CONCURRENCY = 12;
 
 /** Client reinforce: keep Doujinshi only; drop Gay / AI / yaoi-ish. */
 function galleryPassesContentFilter(g: EhGallery): boolean {
@@ -104,8 +155,21 @@ function fisherYates<T>(items: T[]): T[] {
 
 /** Uniform among indexes in [0, lastPage] not yet drawn this session. */
 function pickUnusedPage(used: Set<number>, lastPage: number): number | null {
-  const free: number[] = [];
   const last = Math.max(0, lastPage);
+  const total = last + 1;
+  let usedInRange = 0;
+  for (const p of used) {
+    if (p >= 0 && p <= last) usedInRange += 1;
+  }
+  if (usedInRange >= total) return null;
+  // Rejection sampling for large catalogs (avoid allocating 30k+ arrays).
+  if (total > 4096 && usedInRange / total < 0.55) {
+    for (let i = 0; i < 80; i++) {
+      const p = Math.floor(Math.random() * total);
+      if (!used.has(p)) return p;
+    }
+  }
+  const free: number[] = [];
   for (let i = 0; i <= last; i++) {
     if (!used.has(i)) free.push(i);
   }
@@ -732,7 +796,6 @@ function buildGalleryUrl(pageNum: number, minRating: number | null, search: stri
 const READER_CACHE_MAX_GALLERIES = 6;
 const READER_CACHE_MAX_BYTES = 200 * 1024 * 1024;
 const READER_META_SS_KEY = "ehentai.readerMeta.v1";
-const PRELOAD_CONCURRENCY = 4;
 
 type ReaderGalleryMeta = {
   title: string;
@@ -753,6 +816,8 @@ const readerCache = new Map<string, ReaderCacheEntry>();
 let readerCacheBytes = 0;
 /** While preloading, never evict this gallery — large books must stay complete. */
 let readerCacheProtectedKey: string | null = null;
+/** Server disk prefetch finished for this session; reader may open without all browser blobs. */
+const serverPrefetchReady = new Set<string>();
 
 function readerCacheKey(gid: number, token: string): string {
   return `${gid}-${token}`;
@@ -787,6 +852,15 @@ function getReaderCache(gid: number, token: string): ReaderCacheEntry | null {
 function isGalleryFullyCached(gid: number, token: string): boolean {
   const e = getReaderCache(gid, token);
   return Boolean(e && e.meta.pages.length > 0 && e.images.size >= e.meta.pages.length);
+}
+
+/** Open reader when fully blob-cached, or server prefetch done with page meta (lazy load). */
+function isGalleryReadyToOpen(gid: number, token: string): boolean {
+  if (isGalleryFullyCached(gid, token)) return true;
+  const key = readerCacheKey(gid, token);
+  if (!serverPrefetchReady.has(key)) return false;
+  const e = getReaderCache(gid, token);
+  return Boolean(e && e.meta.pages.length > 0);
 }
 
 function putReaderMeta(gid: number, token: string, meta: ReaderGalleryMeta): ReaderCacheEntry {
@@ -863,7 +937,15 @@ async function fetchReaderImageBlob(srcPath: string, signal?: AbortSignal): Prom
   return blob;
 }
 
-/** Download one page into the reader cache (gallery-image → image blob), with a few retries. */
+/** Prefer /__ehxfer reading copy; derive from /__ehimg when needed. */
+function resolveXferPath(page: GalleryPageInfo): string {
+  if (page.xferSrc) return page.xferSrc;
+  const src = page.src || "";
+  if (src.startsWith("/__ehimg/")) return src.replace("/__ehimg/", "/__ehxfer/");
+  return "";
+}
+
+/** Download one page into the reader cache via reading-optimized /__ehxfer (not fullimg). */
 async function downloadPageToCache(
   gid: number,
   token: string,
@@ -877,14 +959,22 @@ async function downloadPageToCache(
     if (signal.aborted) throw new DOMException("Aborted", "AbortError");
     if (attempt > 0) await sleepMs(Math.min(3000, 500 * 2 ** (attempt - 1)), signal);
     try {
-      const url = new URL(`${EH_PROXY_PREFIX}/api/gallery-image`, window.location.origin);
-      url.searchParams.set("view", page.viewPath);
-      const { status, ok, data } = await fetchEhJson<{ ok?: boolean; src?: string; error?: string }>(
-        url.toString(),
-        signal,
-      );
-      if (!ok || !data.ok || !data.src) throw new Error(data.error || `HTTP ${status}`);
-      const blob = await fetchReaderImageBlob(thumbSrc(data.src), signal);
+      let srcPath = page.src || "";
+      let xferPath = resolveXferPath(page);
+      if (!xferPath && !srcPath) {
+        const url = new URL(`${EH_PROXY_PREFIX}/api/gallery-image`, window.location.origin);
+        url.searchParams.set("view", page.viewPath);
+        const { status, ok, data } = await fetchEhJson<{ ok?: boolean; src?: string; error?: string }>(
+          url.toString(),
+          signal,
+        );
+        if (!ok || !data.ok || !data.src) throw new Error(data.error || `HTTP ${status}`);
+        srcPath = data.src;
+        xferPath = resolveXferPath({ ...page, src: srcPath });
+      }
+      const fetchPath = xferPath || srcPath;
+      if (!fetchPath) throw new Error("no image path");
+      const blob = await fetchReaderImageBlob(thumbSrc(fetchPath), signal);
       putReaderImage(gid, token, page.index, blob);
       return;
     } catch (err) {
@@ -895,131 +985,1313 @@ async function downloadPageToCache(
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
+type PrefetchPageTiming = {
+  index: number;
+  ms: number;
+  via: string;
+  bytes?: number;
+};
+
+type PrefetchTimings = {
+  startedAt?: number;
+  listingMs?: number;
+  downloadMs?: number;
+  totalMs?: number;
+  pagesDone?: number;
+  pagesTotal?: number;
+  fullimgOk?: number;
+  imgFallback?: number;
+  cacheHits?: number;
+  avgPageMs?: number;
+  maxPageMs?: number;
+  /** Cumulative original image bytes finished downloading on the box. */
+  bytesDone?: number;
+  /** Wall-clock download throughput (bytes/sec) from download start. */
+  downloadBps?: number;
+  lastPage?: PrefetchPageTiming;
+  slowest?: PrefetchPageTiming[];
+};
+
+type StripPhase = "idle" | "building" | "uploading" | "ready" | "error";
+
+type PrefetchStatus = {
+  ok?: boolean;
+  error?: string;
+  phase?: "listing" | "downloading" | "done" | "error" | "idle";
+  done?: number;
+  total?: number;
+  title?: string;
+  tags?: string[];
+  fileCount?: number | null;
+  pages?: GalleryPageInfo[];
+  timings?: PrefetchTimings;
+  stripPhase?: StripPhase;
+  stripBytes?: number;
+  stripMs?: number;
+  stripUrl?: string;
+  viaTunnel?: boolean;
+  stripError?: string;
+  stripWidth?: number;
+  stripQuality?: number;
+  stripPagesDone?: number;
+  stripAttempt?: number;
+  stripAttemptTotal?: number;
+  stripUploadDone?: number;
+  stripUploadTotal?: number;
+  stripSkipped?: number;
+  stripPartCount?: number;
+  stripParts?: { index: number; url: string; bytes?: number; width?: number; height?: number }[];
+  /** Server served on-disk strip.json without re-download/stitch. */
+  stripCached?: boolean;
+  stripFormat?: string;
+  stripExt?: string;
+  /** HTML reader shell (no attachment) — open in a tab to read. */
+  stripViewUrl?: string;
+};
+
+type StripReadyInfo = {
+  stripUrl: string;
+  viaTunnel: boolean;
+  stripBytes: number;
+  stripMs?: number;
+  stripPartCount?: number;
+  stripParts?: { index: number; url: string; bytes?: number; width?: number; height?: number }[];
+  stripCached?: boolean;
+  /** Server encode format: jpeg | png | webp (PNG when taller than JPEG max). */
+  stripFormat?: string;
+  stripExt?: string;
+  stripViewUrl?: string;
+};
+
+function absoluteStripUrl(url: string): string {
+  const u = String(url || "").trim();
+  if (!u) return "";
+  if (/^https?:\/\//i.test(u)) return u;
+  return `${window.location.origin}${u.startsWith("/") ? "" : "/"}${u}`;
+}
+
+/** Derive HTML reader URL from a /api/gallery-strip download URL. */
+function stripViewUrlFromDownload(url: string): string {
+  const u = String(url || "").trim();
+  if (!u) return "";
+  if (/\/api\/gallery-strip-view\b/i.test(u)) return u;
+  return u.replace(/\/api\/gallery-strip\b/i, "/api/gallery-strip-view");
+}
+
+/** Auto-open strip: viewer pages in a new tab (keep list SPA); binary strips download. */
+function isStripViewerPage(href: string): boolean {
+  if (/\/api\/gallery-strip-view\b/i.test(href)) return true;
+  if (/\.(jpe?g|png|webp)(\?|$)/i.test(href)) return false;
+  if (/\/api\/gallery-strip\b/i.test(href)) return false;
+  return true;
+}
+
+/** @returns true if viewer tab was opened via window.open (overlay may dismiss). */
+function triggerStripAutoDownload(url: string, filename: string): boolean {
+  try {
+    (window as unknown as { __feudalStripDlAt?: number }).__feudalStripDlAt = Date.now();
+  } catch {
+    /* ignore */
+  }
+  const href = absoluteStripUrl(url);
+  if (!href) return false;
+  if (isStripViewerPage(href)) {
+    // InfinityFree HTML viewer: open a new tab so this SPA (list scroll/filters) stays put.
+    // Do not use location.href — leaving origin breaks Back into a fresh home.
+    try {
+      // Omit noopener in features: some browsers then return null even when a tab opened.
+      const opened = window.open(href, "_blank");
+      if (opened) {
+        try {
+          opened.opener = null;
+        } catch {
+          /* ignore */
+        }
+        return true;
+      }
+    } catch {
+      /* popup blocked — overlay keeps backup link */
+    }
+    // Anchor fallback may still open; treat as blocked so overlay keeps a clickable link.
+    try {
+      const a = document.createElement("a");
+      a.href = href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch {
+      /* ignore */
+    }
+    return false;
+  }
+  // Image/strip URL: ONE save only. Never open the network URL in a tab —
+  // /api/gallery-strip sends Content-Disposition: attachment, so target=_blank
+  // would trigger a second download.
+  // IMPORTANT: use exactly ONE transfer. Firing both <a download> and a hidden
+  // iframe started 2 parallel downloads on Android and halved effective speed
+  // on a slow mobile path. Prefer iframe so Chrome's download
+  // manager gets Content-Disposition:attachment; fall back to <a download>.
+  try {
+    const iframe = document.createElement("iframe");
+    iframe.style.display = "none";
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.src = href;
+    document.body.appendChild(iframe);
+    window.setTimeout(() => {
+      try {
+        iframe.remove();
+      } catch {
+        /* ignore */
+      }
+    }, 300_000);
+    return true;
+  } catch {
+    /* fall through */
+  }
+  try {
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = filename || "gallery-strip.jpg";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Fetch a strip part as a Blob (same-origin /eh-proxy). */
+async function fetchStripPartBlob(url: string): Promise<Blob> {
+  const href = absoluteStripUrl(url);
+  const res = await fetch(href, { credentials: "same-origin" });
+  if (!res.ok) throw new Error(`strip part HTTP ${res.status}`);
+  return await res.blob();
+}
+
+/** Stack JPEG part blobs into one baseline JPEG when the device canvas allows it. */
+async function mergeStripPartBlobs(blobs: Blob[]): Promise<Blob> {
+  if (blobs.length === 1) return blobs[0];
+  const bitmaps = await Promise.all(blobs.map((b) => createImageBitmap(b)));
+  try {
+    const width = Math.max(...bitmaps.map((b) => b.width));
+    const height = bitmaps.reduce((s, b) => s + b.height, 0);
+    if (!width || !height) throw new Error("empty merge geometry");
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("no 2d context");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    let y = 0;
+    for (const bm of bitmaps) {
+      ctx.drawImage(bm, Math.max(0, Math.floor((width - bm.width) / 2)), y);
+      y += bm.height;
+    }
+    const out = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("toBlob failed"))),
+        "image/jpeg",
+        0.92,
+      );
+    });
+    return out;
+  } finally {
+    for (const bm of bitmaps) {
+      try {
+        bm.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+type StripDeliverResult = {
+  opened: boolean;
+  saved: boolean;
+  objectUrl?: string;
+  /** How the file was opened / optionally saved. */
+  mode?: "fsa" | "download" | "open-picker" | "viewer" | "blob-tab";
+  /** Need a user click when popup was blocked (re-open / optional download). */
+  needsLocalGesture?: boolean;
+  /** Bytes kept for rare multi-part blob download fallback. */
+  blob?: Blob;
+  filename?: string;
+};
+
+/** Keep object URLs alive for the read tab; revoke only after a long delay. */
+function scheduleStripBlobRevoke(objectUrl: string): void {
+  window.setTimeout(() => {
+    try {
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      /* ignore */
+    }
+  }, 60 * 60_000);
+}
+
+function stripFilename(baseName: string, ext?: string): string {
+  const e = String(ext || "jpg").replace(/^\./, "").toLowerCase() || "jpg";
+  return `${baseName}.${e}`;
+}
+
 /**
- * Fetch gallery metadata, then download every missing page into the LRU cache.
- * Calls onProgress(done, total) after each page. Throws AbortError if cancelled.
+ * Open an already-saved local File/Blob in a new tab for reading.
+ * Use an HTML shell with <img> so mobile browsers do not treat a large image
+ * blob navigation as another download. Never open network strip URLs here.
+ */
+function openObjectUrlInTab(objectUrl: string): boolean {
+  try {
+    const safeSrc = String(objectUrl || "").replace(/"/g, "&quot;");
+    if (!safeSrc) return false;
+    const html =
+      "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
+      "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+      "<title>长图</title>" +
+      "<style>html,body{margin:0;background:#111;min-height:100%}" +
+      "img{display:block;width:100%;height:auto}</style></head>" +
+      "<body><img src=\"" +
+      safeSrc +
+      "\" alt=\"strip\"/></body></html>";
+    const pageUrl = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+    scheduleStripBlobRevoke(pageUrl);
+    const w = window.open(pageUrl, "_blank");
+    if (w) {
+      try {
+        w.opener = null;
+      } catch {
+        /* ignore */
+      }
+      return true;
+    }
+  } catch {
+    /* popup blocked */
+  }
+  // Last resort: navigate directly to the image blob (may still download on some phones).
+  try {
+    const w = window.open(objectUrl, "_blank");
+    if (w) {
+      try {
+        w.opener = null;
+      } catch {
+        /* ignore */
+      }
+      return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+function downloadBlobViaAnchor(blob: Blob, filename: string): boolean {
+  try {
+    const objectUrl = URL.createObjectURL(blob);
+    scheduleStripBlobRevoke(objectUrl);
+    const a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = filename || "gallery-strip.jpg";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Open strip bytes in a new tab for reading only — no save / download / FSA picker. */
+function openStripBlobInTab(blob: Blob, filename?: string): StripDeliverResult {
+  const objectUrl = URL.createObjectURL(blob);
+  scheduleStripBlobRevoke(objectUrl);
+  const opened = openObjectUrlInTab(objectUrl);
+  return {
+    opened,
+    saved: false,
+    objectUrl,
+    mode: "blob-tab",
+    needsLocalGesture: !opened,
+    blob,
+    filename,
+  };
+}
+
+/**
+ * Optional manual save (overlay 「下载长图」 backup). Silent <a download> only — no FSA picker.
+ */
+async function downloadStripBlobOptional(
+  blob: Blob,
+  filename: string,
+): Promise<StripDeliverResult> {
+  const saved = downloadBlobViaAnchor(blob, filename);
+  return { opened: false, saved, blob, filename, mode: "download" };
+}
+
+/** Re-open an already-fetched strip blob in a new tab (user gesture / overlay). */
+function reopenStripBlobInTab(blob: Blob, filename?: string): StripDeliverResult {
+  return openStripBlobInTab(blob, filename);
+}
+
+function localizeClientStripError(msg: string): string {
+  const m = String(msg || "");
+  if (!m) return "拼长图失败";
+  if (/too large for the JPEG/i.test(m)) return "长图尺寸超出 JPEG 限制，请重试（将自动改用 PNG）";
+  if (/empty strip geometry/i.test(m)) return "拼图尺寸无效";
+  if (m === "cancelled" || /已取消/.test(m)) return "已取消";
+  if (/[\u4e00-\u9fff]/.test(m)) return m;
+  return m;
+}
+
+/**
+ * Deliver strip as ONE image: silent native download into Downloads only.
+ * No FSA / showSaveFilePicker. Do NOT auto-open gallery-strip-view or any new tab.
+ * Overlay 「重新下载长图」 is the retry path if the browser blocked auto-download.
+ * Reading via strip-view remains optional (secondary overlay control), never primary.
+ */
+async function triggerStripPartsDownload(
+  strip: StripReadyInfo,
+  baseName: string,
+  _existingHandle?: FileSystemFileHandle | null,
+): Promise<StripDeliverResult> {
+  const parts =
+    Array.isArray(strip.stripParts) && strip.stripParts.length
+      ? strip.stripParts
+      : strip.stripUrl
+        ? [{ index: 0, url: strip.stripUrl }]
+        : [];
+  if (!parts.length) return { opened: false, saved: false };
+  const ext = strip.stripExt || (strip.stripFormat === "png" ? "png" : strip.stripFormat === "webp" ? "webp" : "jpg");
+  const fileName = stripFilename(baseName, ext);
+  const firstHref = absoluteStripUrl(parts[0].url);
+  // InfinityFree / site HTML viewer: do NOT auto-open — caller adds to ready list; user clicks to open.
+  if (parts.length === 1 && isStripViewerPage(firstHref)) {
+    return {
+      opened: false,
+      saved: false,
+      mode: "viewer",
+      needsLocalGesture: true,
+      filename: fileName,
+      objectUrl: firstHref || undefined,
+    };
+  }
+  // Single-part strip (normal tunnel path): NEVER fetch 100MB+ into JS memory.
+  // <a download> + hidden iframe + Content-Disposition:attachment → system Downloads.
+  if (parts.length === 1) {
+    const viewRel =
+      strip.stripViewUrl || stripViewUrlFromDownload(parts[0].url) || "";
+    const viewAbs = viewRel ? absoluteStripUrl(viewRel) : "";
+    let saved = false;
+    try {
+      saved = triggerStripAutoDownload(parts[0].url, fileName);
+    } catch (err) {
+      console.warn("[eh] native strip download failed", err);
+    }
+    return {
+      opened: false,
+      saved,
+      objectUrl: viewAbs || undefined,
+      mode: "download",
+      // Gesture needed only when auto-download likely failed — overlay shows 「重新下载长图」.
+      needsLocalGesture: !saved,
+      filename: fileName,
+    };
+  }
+  // Multi-part only: merge in memory (rare; prefs prefer one unsplit image).
+  try {
+    const blobs = await Promise.all(parts.map((p) => fetchStripPartBlob(p.url)));
+    const out = await mergeStripPartBlobs(blobs);
+    const typed =
+      out.type && out.type !== "application/octet-stream"
+        ? out
+        : new Blob([out], {
+            type: ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg",
+          });
+    const saved = downloadBlobViaAnchor(typed, fileName);
+    return {
+      opened: false,
+      saved,
+      mode: "download",
+      needsLocalGesture: !saved,
+      blob: typed,
+      filename: fileName,
+    };
+  } catch (err) {
+    console.warn("[eh] fetch/download strip failed", err);
+  }
+  return { opened: false, saved: false, needsLocalGesture: true, mode: "download", filename: fileName };
+}
+
+function formatStripBytes(n: number | undefined): string {
+  const b = typeof n === "number" && Number.isFinite(n) ? Math.max(0, n) : 0;
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function formatPrefetchMs(ms: number | undefined): string {
+  const n = typeof ms === "number" && Number.isFinite(ms) ? Math.max(0, ms) : 0;
+  if (n < 1000) return `${Math.round(n)}ms`;
+  return `${(n / 1000).toFixed(1)}s`;
+}
+
+/** Human download speed for Chinese UI (KB/s or MB/s). */
+function formatDownloadSpeed(bps: number | undefined): string {
+  const n = typeof bps === "number" && Number.isFinite(bps) ? Math.max(0, bps) : 0;
+  if (n <= 0) return "—";
+  if (n < 1024) return `${Math.round(n)} B/s`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB/s`;
+  return `${(n / 1024 / 1024).toFixed(2)} MB/s`;
+}
+
+/** Client clock: open tap → reader visible (optional debug). */
+let ehOpenTapAt = 0;
+let ehLastTimingsLogKey = "";
+
+/**
+ * Phase 1: poll server-side gallery prefetch (box downloads originals).
+ * Phase 2: wait for vertical long-image stitch on the box; deliver via tunnel HTTPS.
+ * Caller auto-starts strip download when ready; optional 在线试看 uses lazy reader.
  */
 async function preloadGallery(
   gallery: EhGallery,
   signal: AbortSignal,
-  onProgress: (done: number, total: number) => void,
-): Promise<ReaderGalleryMeta> {
-  // Keep the modal at “正在读取页列表…” until /api/gallery returns (setState from openReader).
-  onProgress(0, 0);
+  onProgress: (
+    done: number,
+    total: number,
+    timings?: PrefetchTimings,
+    stage?: "server" | "strip" | "ready",
+    strip?: StripReadyInfo | null,
+    stripMeta?: {
+      stripAttempt?: number;
+      stripAttemptTotal?: number;
+      stripPhase?: StripPhase | string;
+      stripSkipped?: number;
+      downloadDone?: number;
+      downloadTotal?: number;
+      uploadDone?: number;
+      uploadTotal?: number;
+      stripCached?: boolean;
+    },
+  ) => void,
+  opts?: { retryStrip?: boolean },
+): Promise<{ meta: ReaderGalleryMeta; strip: StripReadyInfo }> {
+  onProgress(0, 0, undefined, "server", null);
   const protectKey = readerCacheKey(gallery.gid, gallery.token);
   readerCacheProtectedKey = protectKey;
-  try {
-  let meta: ReaderGalleryMeta | undefined;
-  const cachedMeta = getReaderCache(gallery.gid, gallery.token)?.meta;
-  const url = new URL(`${EH_PROXY_PREFIX}/api/gallery`, window.location.origin);
-  url.searchParams.set("gid", String(gallery.gid));
-  url.searchParams.set("token", gallery.token);
-  try {
-    const { status, ok, data } = await fetchEhJson<{
-      ok?: boolean;
-      error?: string;
-      title?: string;
-      fileCount?: number;
-      tags?: string[];
-      pages?: GalleryPageInfo[];
-    }>(url.toString(), signal);
-    if (!ok || !data.ok) throw new Error(data.error || `HTTP ${status}`);
-    meta = {
-      title: data.title || gallery.title || "",
-      tags: Array.isArray(data.tags) ? data.tags.map((t) => String(t)) : [],
-      fileCount: typeof data.fileCount === "number" ? data.fileCount : null,
-      pages: data.pages || [],
-    };
-  } catch (err) {
-    // Fall back to cached / session metadata if the network fails mid-list.
-    meta = cachedMeta?.pages.length
-      ? cachedMeta
-      : getReaderMetaFromSession(gallery.gid, gallery.token) || undefined;
-    if (!meta?.pages.length) throw err;
-  }
-  putReaderMeta(gallery.gid, gallery.token, meta);
+  const statusUrl = new URL(`${EH_PROXY_PREFIX}/api/gallery-prefetch`, window.location.origin);
+  statusUrl.searchParams.set("gid", String(gallery.gid));
+  statusUrl.searchParams.set("token", gallery.token);
+  if (opts?.retryStrip) statusUrl.searchParams.set("retryStrip", "1");
 
-  const pages = meta.pages;
-  const total = pages.length || meta.fileCount || 0;
-  const entry = getReaderCache(gallery.gid, gallery.token);
-  let done = entry ? pages.filter((pg) => entry.images.has(pg.index)).length : 0;
-  onProgress(done, total || pages.length);
-  if (pages.length > 0 && done >= pages.length) return meta;
-  if (!pages.length) throw new Error("未获取到页面列表");
+  const fireCancel = () => {
+    const cancelUrl = new URL(statusUrl.toString());
+    cancelUrl.searchParams.set("cancel", "1");
+    void fetch(cancelUrl.toString(), { credentials: "omit", cache: "no-store" }).catch(() => {});
+  };
 
-  const pageTotal = pages.length;
-  const missing = pages.filter((pg) => !getReaderCache(gallery.gid, gallery.token)?.images.has(pg.index));
-  onProgress(done, pageTotal);
-  let cursor = 0;
-  const workers = Array.from({ length: Math.min(PRELOAD_CONCURRENCY, Math.max(1, missing.length)) }, async () => {
-    while (cursor < missing.length) {
-      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      const i = cursor++;
-      const page = missing[i];
-      await downloadPageToCache(gallery.gid, gallery.token, page, signal);
-      done += 1;
-      onProgress(done, pageTotal);
+  try {
+    if (signal.aborted) {
+      fireCancel();
+      throw new DOMException("Aborted", "AbortError");
     }
-  });
-  await Promise.all(workers);
-  const final = getReaderCache(gallery.gid, gallery.token);
-  const have = final ? pages.filter((pg) => final.images.has(pg.index)).length : 0;
-  if (have < pages.length) {
-    throw new Error(`缓存未完成（${have}/${pages.length}），请重试`);
-  }
-  onProgress(pages.length, pages.length);
-  return meta;
+    // Box avoids TS control-flow treating lastMeta as always-null inside while(true).
+    const metaBox: { current: ReaderGalleryMeta | null } = { current: null };
+    let lastTimingsKey = "";
+    let serverTimings: PrefetchTimings | undefined;
+
+    const applyPages = (data: PrefetchStatus) => {
+      if (!Array.isArray(data.pages) || !data.pages.length) return;
+      metaBox.current = {
+        title: data.title || gallery.title || metaBox.current?.title || "",
+        tags: Array.isArray(data.tags) ? data.tags.map((t) => String(t)) : metaBox.current?.tags || [],
+        fileCount:
+          typeof data.fileCount === "number" ? data.fileCount : metaBox.current?.fileCount ?? null,
+        pages: data.pages.map((p) => ({
+          index: p.index,
+          viewPath: p.viewPath,
+          thumb: p.thumb || "",
+          ...(p.src ? { src: p.src } : {}),
+          ...(p.xferSrc ? { xferSrc: p.xferSrc } : {}),
+        })),
+      };
+      putReaderMeta(gallery.gid, gallery.token, metaBox.current);
+    };
+
+    while (true) {
+      if (signal.aborted) {
+        fireCancel();
+        throw new DOMException("Aborted", "AbortError");
+      }
+      const { status, ok, data } = await fetchEhJson<PrefetchStatus>(statusUrl.toString(), signal);
+      if (!ok || !data.ok) throw new Error(data.error || `HTTP ${status}`);
+      const done = typeof data.done === "number" ? data.done : 0;
+      const total = typeof data.total === "number" ? data.total : 0;
+      const timings = data.timings;
+      if (timings) serverTimings = timings;
+      applyPages(data);
+
+      if (timings) {
+        const key = `${timings.pagesDone}|${timings.totalMs}|${timings.listingMs}|${timings.downloadMs}|${data.stripPhase}|${data.stripBytes}`;
+        if (key !== lastTimingsKey) {
+          lastTimingsKey = key;
+          ehLastTimingsLogKey = key;
+          console.info("[eh] prefetch timings", timings, {
+            stripPhase: data.stripPhase,
+            stripBytes: data.stripBytes,
+            stripUrl: data.stripUrl,
+          });
+        }
+      }
+
+      if (data.phase === "error") {
+        throw new Error(data.error || "下载失败");
+      }
+
+      const sp = (data.stripPhase || "idle") as StripPhase | string;
+      const stitchDone =
+        typeof data.stripPagesDone === "number" && data.stripPagesDone > 0
+          ? data.stripPagesDone
+          : typeof data.stripUploadDone === "number"
+            ? data.stripUploadDone
+            : 0;
+      const stitchTotalRaw =
+        typeof data.stripUploadTotal === "number" && data.stripUploadTotal > 0
+          ? data.stripUploadTotal
+          : total > 0
+            ? total
+            : done;
+      const uploadTotal = stitchTotalRaw;
+      const uploadDone = stitchDone;
+      const skipped = typeof data.stripSkipped === "number" ? data.stripSkipped : 0;
+      // Leave "本机下载" as soon as stitch/upload is in progress (or phase already done).
+      const uploadActive =
+        sp === "uploading" ||
+        sp === "building" ||
+        (uploadTotal > 0 && sp !== "ready" && sp !== "error" && sp !== "idle" && (uploadDone > 0 || sp === "building"));
+      const dualMeta = {
+        stripSkipped: skipped,
+        downloadDone: done,
+        downloadTotal: total,
+        uploadDone,
+        uploadTotal,
+        stripAttempt: typeof data.stripAttempt === "number" ? data.stripAttempt : 0,
+        stripAttemptTotal:
+          typeof data.stripAttemptTotal === "number" ? data.stripAttemptTotal : 0,
+        stripPhase: sp,
+      };
+
+      // Ready can arrive while phase is still downloading (fast path) or after phase=done.
+      if (sp === "ready" && data.stripUrl) {
+        serverPrefetchReady.add(protectKey);
+        if (!metaBox.current?.pages.length) {
+          // Listing may not have landed in pages[] yet — synthesize from totals.
+          metaBox.current = {
+            title: data.title || gallery.title || "",
+            tags: Array.isArray(data.tags) ? data.tags.map((t) => String(t)) : [],
+            fileCount: typeof data.fileCount === "number" ? data.fileCount : total || null,
+            pages: Array.from({ length: Math.max(total, done, 1) }, (_, i) => ({
+              index: i + 1,
+              viewPath: "",
+              thumb: "",
+            })),
+          };
+        }
+        putReaderMeta(gallery.gid, gallery.token, metaBox.current);
+        const stripParts = Array.isArray(data.stripParts)
+          ? data.stripParts.map((p, i) => ({
+              index: typeof p.index === "number" ? p.index : i,
+              url: String(p.url || ""),
+              bytes: typeof p.bytes === "number" ? p.bytes : undefined,
+              width: typeof p.width === "number" ? p.width : undefined,
+              height: typeof p.height === "number" ? p.height : undefined,
+            })).filter((p) => p.url)
+          : [];
+        const strip: StripReadyInfo = {
+          stripUrl: data.stripUrl,
+          viaTunnel: Boolean(data.viaTunnel),
+          stripBytes: typeof data.stripBytes === "number" ? data.stripBytes : 0,
+          stripMs: typeof data.stripMs === "number" ? data.stripMs : undefined,
+          stripPartCount:
+            typeof data.stripPartCount === "number" ? data.stripPartCount : stripParts.length || 1,
+          stripParts,
+          stripCached: Boolean(data.stripCached),
+          stripFormat: typeof data.stripFormat === "string" ? data.stripFormat : undefined,
+          stripExt: typeof data.stripExt === "string" ? data.stripExt : undefined,
+          stripViewUrl:
+            typeof data.stripViewUrl === "string" && data.stripViewUrl
+              ? data.stripViewUrl
+              : stripViewUrlFromDownload(data.stripUrl),
+        };
+        const pagesLen = metaBox.current.pages.length;
+        onProgress(pagesLen, pagesLen, serverTimings || timings, "ready", strip, {
+          ...dualMeta,
+          downloadDone: pagesLen,
+          downloadTotal: pagesLen,
+          uploadDone: uploadTotal > 0 ? uploadTotal : pagesLen,
+          uploadTotal: uploadTotal > 0 ? uploadTotal : pagesLen,
+          stripPhase: "ready",
+          stripCached: Boolean(data.stripCached),
+        });
+        return { meta: metaBox.current, strip };
+      }
+
+      if (sp === "error") {
+        throw new Error(localizeClientStripError(data.stripError || "拼长图失败"));
+      }
+
+      if (uploadActive || data.phase === "done") {
+        serverPrefetchReady.add(protectKey);
+        if (metaBox.current?.pages.length) putReaderMeta(gallery.gid, gallery.token, metaBox.current);
+
+        // building → 拼长图进度；uploading kept for optional FTP opt-in
+        onProgress(done, total, serverTimings || timings, "strip", null, {
+          ...dualMeta,
+          stripPhase: sp === "building" ? "building" : sp === "uploading" ? "uploading" : sp,
+        });
+        await sleepMs(data.phase === "done" ? 250 : 200, signal);
+        continue;
+      }
+
+      // Pure download; stitch not started yet.
+      onProgress(done, total, timings, "server", null, dualMeta);
+      await sleepMs(200, signal);
+    }
   } finally {
+    if (signal.aborted) fireCancel();
     if (readerCacheProtectedKey === protectKey) readerCacheProtectedKey = null;
   }
 }
+
+
+/**
+ * Online-read path: server prefetch (mode=read, no strip) then pull every page into
+ * the browser blob cache. Caller opens the reader only when fully cached (or early).
+ */
+async function preloadGalleryForRead(
+  gallery: EhGallery,
+  signal: AbortSignal,
+  onProgress: (
+    done: number,
+    total: number,
+    timings?: PrefetchTimings,
+    stage?: "server" | "client" | "ready",
+    meta?: {
+      downloadDone?: number;
+      downloadTotal?: number;
+      clientDone?: number;
+      clientTotal?: number;
+      clientBps?: number;
+      failed?: number;
+    },
+  ) => void,
+): Promise<ReaderGalleryMeta> {
+  onProgress(0, 0, undefined, "server");
+  const protectKey = readerCacheKey(gallery.gid, gallery.token);
+  readerCacheProtectedKey = protectKey;
+
+  const statusUrl = new URL(`${EH_PROXY_PREFIX}/api/gallery-prefetch`, window.location.origin);
+  statusUrl.searchParams.set("gid", String(gallery.gid));
+  statusUrl.searchParams.set("token", gallery.token);
+  statusUrl.searchParams.set("mode", "read");
+
+  const fireCancel = () => {
+    const cancelUrl = new URL(statusUrl.toString());
+    cancelUrl.searchParams.set("cancel", "1");
+    void fetch(cancelUrl.toString(), { credentials: "omit", cache: "no-store" }).catch(() => {});
+  };
+
+  try {
+    if (signal.aborted) {
+      fireCancel();
+      throw new DOMException("Aborted", "AbortError");
+    }
+
+    // Already fully in browser memory — skip network.
+    if (isGalleryFullyCached(gallery.gid, gallery.token)) {
+      const hit = getReaderCache(gallery.gid, gallery.token)!;
+      const n = hit.meta.pages.length;
+      serverPrefetchReady.add(protectKey);
+      onProgress(n, n, undefined, "ready", {
+        downloadDone: n,
+        downloadTotal: n,
+        clientDone: n,
+        clientTotal: n,
+      });
+      return hit.meta;
+    }
+
+    const metaBox: { current: ReaderGalleryMeta | null } = { current: null };
+    let serverTimings: PrefetchTimings | undefined;
+
+    const applyPages = (data: PrefetchStatus) => {
+      if (!Array.isArray(data.pages) || !data.pages.length) return;
+      metaBox.current = {
+        title: data.title || gallery.title || metaBox.current?.title || "",
+        tags: Array.isArray(data.tags) ? data.tags.map((t) => String(t)) : metaBox.current?.tags || [],
+        fileCount:
+          typeof data.fileCount === "number" ? data.fileCount : metaBox.current?.fileCount ?? null,
+        pages: data.pages.map((p) => ({
+          index: p.index,
+          viewPath: p.viewPath,
+          thumb: p.thumb || "",
+          ...(p.src ? { src: p.src } : {}),
+          ...(p.xferSrc ? { xferSrc: p.xferSrc } : {}),
+        })),
+      };
+      putReaderMeta(gallery.gid, gallery.token, metaBox.current);
+    };
+
+    // Phase 1: wait for box to finish downloading originals (+xfer).
+    while (true) {
+      if (signal.aborted) {
+        fireCancel();
+        throw new DOMException("Aborted", "AbortError");
+      }
+      const { status, ok, data } = await fetchEhJson<PrefetchStatus>(statusUrl.toString(), signal);
+      if (!ok || !data.ok) throw new Error(data.error || `HTTP ${status}`);
+      if (data.phase === "error") {
+        throw new Error(
+          data.error === "cancelled" ? "已取消" : data.error || "下载失败",
+        );
+      }
+      const done = typeof data.done === "number" ? data.done : 0;
+      const total = typeof data.total === "number" ? data.total : 0;
+      if (data.timings) serverTimings = data.timings;
+      applyPages(data);
+      onProgress(done, total, serverTimings || data.timings, "server", {
+        downloadDone: done,
+        downloadTotal: total,
+      });
+      if (data.phase === "done" && metaBox.current?.pages.length) {
+        serverPrefetchReady.add(protectKey);
+        break;
+      }
+      // phase=done with empty pages (shouldn't happen in read mode) — fall through to /api/gallery
+      if (data.phase === "done") break;
+      await sleepMs(200, signal);
+    }
+
+    // Fallback listing if prefetch returned no pages.
+    if (!metaBox.current?.pages.length) {
+      const url = new URL(`${EH_PROXY_PREFIX}/api/gallery`, window.location.origin);
+      url.searchParams.set("gid", String(gallery.gid));
+      url.searchParams.set("token", gallery.token);
+      const { status, ok, data } = await fetchEhJson<{
+        ok?: boolean;
+        error?: string;
+        title?: string;
+        fileCount?: number;
+        tags?: string[];
+        pages?: GalleryPageInfo[];
+      }>(url.toString(), signal);
+      if (!ok || !data.ok) throw new Error(data.error || `HTTP ${status}`);
+      metaBox.current = {
+        title: data.title || gallery.title || "",
+        tags: Array.isArray(data.tags) ? data.tags.map((t) => String(t)) : [],
+        fileCount: typeof data.fileCount === "number" ? data.fileCount : null,
+        pages: data.pages || [],
+      };
+      putReaderMeta(gallery.gid, gallery.token, metaBox.current);
+    }
+
+    const pages = metaBox.current.pages;
+    if (!pages.length) throw new Error("未获取到页面列表");
+
+    // Phase 2: pull each page into the phone browser blob cache.
+    const total = pages.length;
+    let clientDone = 0;
+    let failed = 0;
+    const started = performance.now();
+    let bytesDone = 0;
+    onProgress(0, total, serverTimings, "client", {
+      downloadDone: total,
+      downloadTotal: total,
+      clientDone: 0,
+      clientTotal: total,
+      clientBps: 0,
+      failed: 0,
+    });
+
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(PRELOAD_CONCURRENCY, total) }, async () => {
+      while (true) {
+        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+        const i = cursor++;
+        if (i >= total) return;
+        const page = pages[i];
+        try {
+          await downloadPageToCache(gallery.gid, gallery.token, page, signal);
+          const blob = getReaderCache(gallery.gid, gallery.token)?.images.get(page.index);
+          if (blob) bytesDone += blob.size;
+        } catch (err) {
+          if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) throw err;
+          failed += 1;
+        }
+        clientDone += 1;
+        const elapsed = Math.max(0.05, (performance.now() - started) / 1000);
+        onProgress(clientDone, total, serverTimings, "client", {
+          downloadDone: total,
+          downloadTotal: total,
+          clientDone,
+          clientTotal: total,
+          clientBps: bytesDone > 0 ? Math.round(bytesDone / elapsed) : 0,
+          failed,
+        });
+      }
+    });
+    await Promise.all(workers);
+
+    if (signal.aborted) {
+      fireCancel();
+      throw new DOMException("Aborted", "AbortError");
+    }
+
+    const cached = getReaderCache(gallery.gid, gallery.token);
+    const okCount = cached?.images.size ?? 0;
+    if (okCount < total) {
+      const miss = total - okCount;
+      throw new Error(`缓存未完成：已缓存 ${okCount}/${total} 页，失败 ${miss} 页`);
+    }
+
+    onProgress(total, total, serverTimings, "ready", {
+      downloadDone: total,
+      downloadTotal: total,
+      clientDone: total,
+      clientTotal: total,
+      failed: 0,
+    });
+    return metaBox.current;
+  } finally {
+    if (signal.aborted) fireCancel();
+    if (readerCacheProtectedKey === protectKey) readerCacheProtectedKey = null;
+  }
+}
+
+
+type ReadyStripItem = {
+  id: string;
+  gallery: EhGallery;
+  stripUrl: string;
+  stripBytes?: number;
+  stripCached?: boolean;
+  readyAt: number;
+};
 
 function EhPreloadOverlay({
   gallery,
   done,
   total,
   error,
+  timings,
+  stage = "server",
+  variant = "strip",
+  stripUrl,
+  viaTunnel,
+  stripBytes,
+  stripAttempt = 0,
+  stripAttemptTotal = 0,
+  stripPhase,
+  stripSkipped = 0,
+  downloadDone: downloadDoneProp,
+  downloadTotal: downloadTotalProp,
+  uploadDone: uploadDoneProp,
+  uploadTotal: uploadTotalProp,
+  clientDone: clientDoneProp,
+  clientTotal: clientTotalProp,
+  clientBps = 0,
+  popupBlocked = false,
+  stripCached = false,
+  alreadyDelivered = false,
+  stripParts,
+  stripReadUrl,
+  stripSaved = false,
+  needsLocalGesture = false,
+  stripExt,
+  stripFilename,
+  compact = false,
   onCancel,
   onRetry,
+  onPreview,
+  onSaveOpenLocal,
+  onOpenFromDownloads,
 }: {
   gallery: EhGallery;
   done: number;
   total: number;
   error: string;
+  timings?: PrefetchTimings | null;
+  stage?: "server" | "strip" | "client" | "ready";
+  /** strip = stitch+download; read = online cache-then-open */
+  variant?: "strip" | "read";
+  stripUrl?: string;
+  viaTunnel?: boolean;
+  stripBytes?: number;
+  stripAttempt?: number;
+  stripAttemptTotal?: number;
+  stripPhase?: string;
+  stripSkipped?: number;
+  downloadDone?: number;
+  downloadTotal?: number;
+  uploadDone?: number;
+  uploadTotal?: number;
+  clientDone?: number;
+  clientTotal?: number;
+  clientBps?: number;
+  popupBlocked?: boolean;
+  stripCached?: boolean;
+  alreadyDelivered?: boolean;
+  stripParts?: StripReadyInfo["stripParts"];
+  /** object URL from on-disk File when FSA succeeded */
+  stripReadUrl?: string;
+  stripSaved?: boolean;
+  needsLocalGesture?: boolean;
+  stripExt?: string;
+  stripFilename?: string;
+  /** Slim bottom-right dock row (no timings / long copy). */
+  compact?: boolean;
   onCancel: () => void;
   onRetry: () => void;
+  onPreview?: () => void;
+  onSaveOpenLocal?: () => void;
+  onOpenFromDownloads?: () => void;
 }) {
-  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
   const title = (gallery.title || "").trim() || `${gallery.gid}/${gallery.token}`;
+  const listingMs = timings?.listingMs ?? 0;
+  const downloadMs = timings?.downloadMs ?? 0;
+  const totalMs = timings?.totalMs ?? 0;
+  const fullimgOk = timings?.fullimgOk ?? 0;
+  const imgFallback = timings?.imgFallback ?? 0;
+  const cacheHits = timings?.cacheHits ?? 0;
+  const avgPageMs = timings?.avgPageMs ?? 0;
+  const maxPageMs = timings?.maxPageMs ?? 0;
+  const bytesDone = timings?.bytesDone ?? 0;
+  const downloadBps = timings?.downloadBps ?? 0;
+  const slowest = timings?.slowest?.[0];
+  const slowIdx = slowest?.index ?? timings?.lastPage?.index;
+  const slowMs = slowest?.ms ?? maxPageMs;
+  const showTimings = Boolean(timings) && !error;
+  const isRead = variant === "read";
+  const isStrip = stage === "strip";
+  const isClient = stage === "client";
+  const isReady = stage === "ready";
+  const absUrl = stripUrl ? absoluteStripUrl(stripUrl) : "";
+  const isSiteViewer = Boolean(absUrl && /ifree\.page|infinityfree/i.test(absUrl));
+  const readHref = (stripReadUrl || absUrl || "").trim();
+  const fileName = stripFilename || `${gallery.gid}-${gallery.token}.${stripExt || "jpg"}`;
+
+  // Dual bars: download (top) + upload/client (bottom). Prefer dedicated fields; fall back to done/total.
+  const dlDone = typeof downloadDoneProp === "number" ? downloadDoneProp : isStrip || isReady || isClient ? Math.max(done, total) : done;
+  const dlTotal = typeof downloadTotalProp === "number" ? downloadTotalProp : total;
+  const clientDone =
+    typeof clientDoneProp === "number"
+      ? clientDoneProp
+      : isRead && (isClient || isReady)
+        ? done
+        : 0;
+  const clientTotal =
+    typeof clientTotalProp === "number"
+      ? clientTotalProp
+      : isRead && (isClient || isReady)
+        ? total
+        : 0;
+  const upDone =
+    typeof uploadDoneProp === "number"
+      ? uploadDoneProp
+      : isReady && !isRead
+        ? Math.max(dlDone, dlTotal)
+        : isStrip && (stripPhase === "uploading" || stripPhase === "building")
+          ? done
+          : 0;
+  const upTotal =
+    typeof uploadTotalProp === "number"
+      ? uploadTotalProp
+      : isReady && !isRead
+        ? Math.max(dlDone, dlTotal)
+        : isStrip && (stripPhase === "uploading" || stripPhase === "building")
+          ? total
+          : 0;
+  const dlPct = dlTotal > 0 ? Math.min(100, Math.round((dlDone / dlTotal) * 100)) : 0;
+  const upPct = upTotal > 0 ? Math.min(100, Math.round((upDone / upTotal) * 100)) : 0;
+  const clientPct =
+    clientTotal > 0 ? Math.min(100, Math.round((clientDone / clientTotal) * 100)) : 0;
+  const stitching = !isRead && (stripPhase === "building" || (isStrip && stripPhase !== "uploading"));
+  const dlSpeedHint =
+    !isReady && !error && !isClient && downloadBps > 0
+      ? ` · ${formatDownloadSpeed(downloadBps)}`
+      : !isReady && !error && !isClient && bytesDone > 0
+        ? ` · ${formatStripBytes(bytesDone)}`
+        : "";
+  const dlLabel = isRead
+    ? dlTotal > 0
+      ? `盒子缓存 ${dlDone} / ${dlTotal}${dlSpeedHint}`
+      : `盒子缓存 …${dlSpeedHint}`
+    : dlTotal > 0
+      ? `本机下载 ${dlDone} / ${dlTotal}${dlSpeedHint}`
+      : `本机下载 …${dlSpeedHint}`;
+  const clientSpeedHint =
+    !isReady && !error && clientBps > 0 ? ` · ${formatDownloadSpeed(clientBps)}` : "";
+  const clientLabel =
+    clientTotal > 0
+      ? `已缓存 ${clientDone} / ${clientTotal} 页${clientSpeedHint}`
+      : `已缓存 …${clientSpeedHint}`;
+  const upLabel = (() => {
+    if (isRead) return clientLabel;
+    const skip = stripSkipped > 0 ? `（跳过 ${stripSkipped}）` : "";
+    if (stripPhase === "uploading") {
+      return upTotal > 0
+        ? `上传到你的站点 ${upDone}/${upTotal}${skip}`
+        : `上传到你的站点 …${skip}`;
+    }
+    const attemptHint =
+      stripAttemptTotal > 1 && stripAttempt > 0
+        ? ` · 尝试 ${stripAttempt}/${stripAttemptTotal}`
+        : "";
+    if (upTotal > 0) return `拼成长图 ${upDone} / ${upTotal}${skip}${attemptHint}`;
+    if (stitching || isStrip || isReady) return `拼成长图 …${skip}${attemptHint}`;
+    return "拼成长图 0 / ?";
+  })();
+
+  const statusText = error
+    ? error
+    : isRead
+      ? isReady
+        ? "缓存完成，正在打开阅读…"
+        : isClient
+          ? "正在把页图缓存到手机…完成后自动打开；可点「提前阅读」"
+          : "正在下载页图到盒子…完成后会再缓存到手机"
+      : isReady
+      ? alreadyDelivered
+        ? "已缓存，本会话已下载过；可点下方重新下载"
+        : stripCached
+          ? needsLocalGesture
+            ? "已缓存；若未开始下载，请点下方「重新下载长图」"
+            : "已缓存，已自动下载到本机"
+          : needsLocalGesture
+            ? isSiteViewer
+              ? "弹窗被拦截，请点下方链接打开长图"
+              : "若未开始下载，请点下方「重新下载长图」"
+            : isSiteViewer
+              ? "已上传到你的站点 · 点右下角「完成」打开"
+              : "长图已就绪 · 点右下角「完成」打开"
+      : stitching
+        ? "正在拼成长图…（可点「直接看」逐页阅读，不下载整张）"
+        : "本机下载并上传到你的站点；完成后右下角出「完成」，点了才开新标签；单页超时则跳过";
+
   return (
-    <div className="eh-preload" role="dialog" aria-modal="true" aria-label="下载进度">
+    <div
+      className={`eh-preload${compact ? " is-compact" : ""}`}
+      role="status"
+      aria-live="polite"
+      aria-label="下载进度"
+    >
       <div className="eh-preload-card">
-        <p className="eh-preload-title" title={title}>
-          {title}
-        </p>
-        <p className="eh-preload-status">
-          {error
-            ? error
-            : total > 0
-              ? `已下载 ${done} / ${total}`
-              : "正在读取页列表…"}
-        </p>
-        <div className={`eh-preload-bar${total <= 0 && !error ? " is-indeterminate" : ""}`} aria-hidden="true">
-          <div className="eh-preload-bar-fill" style={{ width: total > 0 ? `${pct}%` : "30%" }} />
+        <div className="eh-preload-head">
+          <p className="eh-preload-title" title={title}>
+            {title}
+          </p>
+          <button type="button" className="eh-preload-x" onClick={onCancel} title={isReady ? "关闭" : "取消"}>
+            ×
+          </button>
         </div>
-        <p className="eh-muted eh-preload-pct">
-          {error ? "" : total > 0 ? `${pct}%` : "已下载 0 / ?"}
-        </p>
+        {!compact || error ? <p className="eh-preload-status">{statusText}</p> : null}
+        {!error && !isReady ? (
+          <div className="eh-preload-tracks">
+            <div className="eh-preload-track">
+              <p className="eh-preload-track-label">
+                {dlLabel}
+                {compact && dlTotal > 0 ? ` · ${dlPct}%` : ""}
+              </p>
+              <div
+                className={`eh-preload-bar${dlTotal <= 0 ? " is-indeterminate" : ""}`}
+                aria-hidden="true"
+              >
+                <div
+                  className="eh-preload-bar-fill"
+                  style={{ width: dlTotal > 0 ? `${dlPct}%` : "30%" }}
+                />
+              </div>
+              {!compact ? (
+                <p className="eh-muted eh-preload-pct">
+                  {dlTotal > 0
+                    ? `${dlPct}%${!isClient && downloadBps > 0 ? ` · ${formatDownloadSpeed(downloadBps)}` : !isClient && bytesDone > 0 ? ` · ${formatStripBytes(bytesDone)}` : ""}`
+                    : "等待列表…"}
+                </p>
+              ) : null}
+            </div>
+            <div className="eh-preload-track">
+              <p className="eh-preload-track-label">
+                {upLabel}
+                {compact
+                  ? isRead
+                    ? clientTotal > 0
+                      ? ` · ${clientPct}%`
+                      : ""
+                    : upTotal > 0
+                      ? ` · ${upPct}%`
+                      : ""
+                  : ""}
+              </p>
+              <div
+                className={`eh-preload-bar eh-preload-bar--upload${
+                  isRead
+                    ? clientTotal <= 0
+                      ? " is-indeterminate"
+                      : ""
+                    : upTotal <= 0
+                      ? " is-indeterminate"
+                      : ""
+                }`}
+                aria-hidden="true"
+              >
+                <div
+                  className="eh-preload-bar-fill"
+                  style={{
+                    width: isRead
+                      ? clientTotal > 0
+                        ? `${clientPct}%`
+                        : "30%"
+                      : upTotal > 0
+                        ? `${upPct}%`
+                        : "30%",
+                  }}
+                />
+              </div>
+              {!compact ? (
+                <p className="eh-muted eh-preload-pct">
+                  {isRead
+                    ? clientTotal > 0
+                      ? `${clientPct}%${clientBps > 0 ? ` · ${formatDownloadSpeed(clientBps)}` : ""}`
+                      : stage === "server"
+                        ? "等待手机缓存…"
+                        : "缓存中…"
+                    : upTotal > 0
+                      ? `${upPct}%`
+                      : "等待上传…"}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {!compact && !isRead && isReady && !error ? (
+          <p className="eh-muted eh-preload-pct" style={{ marginTop: 0, textAlign: "left" }}>
+            {viaTunnel
+              ? stripCached
+                ? `${formatStripBytes(stripBytes)} · 本地缓存命中，跳过下载/拼接`
+                : `${formatStripBytes(stripBytes)} · 经当前隧道拼成单张长图（${(stripExt || "jpg").toUpperCase()}）`
+              : isSiteViewer
+                ? popupBlocked
+                  ? "点链接打开后可关掉本窗口，列表位置不变"
+                  : `${formatStripBytes(stripBytes)} · 直链`
+                : `${formatStripBytes(stripBytes)} · 已自动下载到本机`}
+          </p>
+        ) : null}
+        {showTimings && !compact && !isReady && !(isRead && isClient) ? (
+          <div className="eh-preload-timings eh-muted" aria-live="polite">
+            <div>
+              列表 {formatPrefetchMs(listingMs)} · 下载 {formatPrefetchMs(downloadMs)}
+              {downloadBps > 0 ? ` · ${formatDownloadSpeed(downloadBps)}` : ""}
+              {bytesDone > 0 ? ` · ${formatStripBytes(bytesDone)}` : ""}
+              {" "}· 合计 {formatPrefetchMs(totalMs)}
+            </div>
+            {!isStrip ? (
+              <div>
+                fullimg {fullimgOk} · 换节点 {imgFallback} · 缓存命中 {cacheHits} · 页均{" "}
+                {formatPrefetchMs(avgPageMs)}
+                {typeof slowIdx === "number" && slowMs > 0
+                  ? ` · 最慢第${slowIdx}页 ${formatPrefetchMs(slowMs)}`
+                  : ""}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {!compact && !isRead && isReady && (readHref || absUrl || needsLocalGesture) && !error ? (
+          <div className="eh-preload-strip-link">
+            {isSiteViewer ? (
+              <a href={absUrl} target="_blank" rel="noopener noreferrer">
+                在新标签打开长图
+              </a>
+            ) : (
+              <div>
+                {onOpenFromDownloads ? (
+                  <p style={{ margin: "0 0 8px" }}>
+                    <button type="button" className="eh-preload-primary-link" onClick={onOpenFromDownloads}>
+                      重新下载长图
+                    </button>
+                  </p>
+                ) : absUrl ? (
+                  <p style={{ margin: "0 0 8px" }}>
+                    <a className="eh-preload-primary-link" href={absUrl} download={fileName} rel="noopener noreferrer">
+                      重新下载长图（{fileName}）
+                    </a>
+                  </p>
+                ) : null}
+                {readHref ? (
+                  <p style={{ margin: "0 0 6px" }}>
+                    <a href={readHref} target="_blank" rel="noopener noreferrer">
+                      可选：打开阅读页
+                    </a>
+                  </p>
+                ) : onSaveOpenLocal ? (
+                  <p style={{ margin: "0 0 6px" }}>
+                    <button type="button" className="eh-preload-secondary" onClick={onSaveOpenLocal}>
+                      可选：打开阅读页
+                    </button>
+                  </p>
+                ) : null}
+              </div>
+            )}
+            <p className="eh-muted" style={{ margin: "6px 0 0", fontSize: "0.75rem", wordBreak: "break-all" }}>
+              {fileName}
+              {absUrl ? ` · ${absUrl}` : ""}
+            </p>
+          </div>
+        ) : null}
+        {(!compact || error) ? (
         <div className="eh-preload-actions">
           {error ? (
             <button type="button" onClick={onRetry}>
               重试
             </button>
           ) : null}
-          <button type="button" onClick={onCancel}>
-            取消
-          </button>
+          {!error && onPreview && !compact ? (
+            <button type="button" className="eh-preload-secondary" onClick={onPreview}>
+              {isRead
+                ? isReady
+                  ? "打开阅读"
+                  : "提前阅读"
+                : isReady
+                  ? "在线阅读"
+                  : "直接看（不拼长图）"}
+            </button>
+          ) : null}
+          {!compact && !isRead && isReady && !error && isSiteViewer && absUrl ? (
+            <a className="eh-preload-primary-link" href={absUrl} target="_blank" rel="noopener noreferrer">
+              新标签打开
+            </a>
+          ) : null}
+          {!compact && !isRead && isReady && !error && !isSiteViewer && onOpenFromDownloads ? (
+            <button type="button" className="eh-preload-primary-link" onClick={onOpenFromDownloads}>
+              重新下载长图
+            </button>
+          ) : null}
+          {!compact ? (
+            <button type="button" onClick={onCancel}>
+              {isReady ? "关闭" : "取消"}
+            </button>
+          ) : (
+            <button type="button" onClick={onCancel}>
+              关闭
+            </button>
+          )}
         </div>
+        ) : null}
       </div>
     </div>
   );
@@ -1029,10 +2301,13 @@ function EhReader({
   gallery,
   onClose,
   onSearchAuthor,
+  onDownloadStrip,
 }: {
   gallery: EhGallery;
   onClose: () => void;
   onSearchAuthor: (query: string) => void;
+  /** Optional: stitch+download long strip (explicit; not auto on Tailscale direct). */
+  onDownloadStrip?: () => void;
 }) {
   const cached = getReaderCache(gallery.gid, gallery.token);
   const meta = cached?.meta;
@@ -1066,6 +2341,11 @@ function EhReader({
 
   useEffect(() => {
     aliveRef.current = true;
+    if (ehOpenTapAt > 0) {
+      const ms = Math.round(performance.now() - ehOpenTapAt);
+      console.info("[eh] open→reader visible", { ms, gid: gallery.gid, token: gallery.token });
+      ehOpenTapAt = 0;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -1239,6 +2519,11 @@ function EhReader({
           {shown ? `${slots.length || shown} 页` : ""}
           {listLoading ? " · 读取全部页面…" : " · 向下滚动"}
         </span>
+        {onDownloadStrip ? (
+          <button type="button" className="eh-reader-strip-btn" onClick={onDownloadStrip} title="拼成长图并下载到本机">
+            下载长图
+          </button>
+        ) : null}
       </header>
       <div className="eh-reader-scroll" ref={scrollerRef}>
         {listError ? <p className="eh-error">{listError}</p> : null}
@@ -1419,21 +2704,63 @@ export default function EhentaiPage() {
   const [lastDrawnPage, setLastDrawnPage] = useState<number | null>(null);
   const [catalogLastPage, setCatalogLastPage] = useState<number | null>(null);
   const [reader, setReader] = useState<EhGallery | null>(null);
+  /** Completed InfinityFree strips — user clicks to open new tab (no auto-open). */
+  const [readyStrips, setReadyStrips] = useState<ReadyStripItem[]>([]);
+  const readyStripsRef = useRef<ReadyStripItem[]>([]);
+  readyStripsRef.current = readyStrips;
+
   const [preload, setPreload] = useState<null | {
     gallery: EhGallery;
     done: number;
     total: number;
     error: string;
+    timings?: PrefetchTimings | null;
+    stage?: "server" | "strip" | "client" | "ready";
+    /** strip stitch path vs online cache-then-open */
+    variant?: "strip" | "read";
+    clientDone?: number;
+    clientTotal?: number;
+    clientBps?: number;
+    stripUrl?: string;
+    viaTunnel?: boolean;
+    stripBytes?: number;
+    stripAttempt?: number;
+    stripAttemptTotal?: number;
+    stripPhase?: string;
+    stripSkipped?: number;
+    stripPartCount?: number;
+    stripParts?: StripReadyInfo["stripParts"];
+    stripCached?: boolean;
+    alreadyDelivered?: boolean;
+    downloadDone?: number;
+    downloadTotal?: number;
+    uploadDone?: number;
+    uploadTotal?: number;
+    popupBlocked?: boolean;
+    /** object URL from on-disk File (FSA) when available — not the primary network blob path */
+    stripReadUrl?: string;
+    stripSaved?: boolean;
+    needsLocalGesture?: boolean;
+    stripExt?: string;
+    stripFormat?: string;
+    stripFilename?: string;
   }>(null);
+  const stripAutoDlKeysRef = useRef<Set<string>>(new Set());
+  /** Unused after open-only mode; kept null so dismiss/cancel cleanup stays simple. */
+  const stripSaveHandleRef = useRef<FileSystemFileHandle | null>(null);
+  /** Blob kept for overlay optional download fallback (rare multi-part). */
+  const stripPendingBlobRef = useRef<Blob | null>(null);
   const preloadAcRef = useRef<AbortController | null>(null);
   const preloadPushedRef = useRef(false);
+  const preloadRef = useRef(preload);
+  preloadRef.current = preload;
 
 
-  // Let the reader cover the app shell chrome while it is open.
+  // Only the full-page reader covers app chrome; progress dock must not.
   useEffect(() => {
-    document.documentElement.classList.toggle("eh-reader-open", reader != null || preload != null);
+    document.documentElement.classList.toggle("eh-reader-open", reader != null);
     return () => document.documentElement.classList.remove("eh-reader-open");
-  }, [reader, preload]);
+  }, [reader]);
 
   const [history, setHistory] = useState<EhSavedItem[]>(() => readHistory());
   const [favorites, setFavorites] = useState<EhSavedItem[]>(() => readFavorites());
@@ -1450,6 +2777,10 @@ export default function EhentaiPage() {
     };
   }, []);
   const [view, setView] = useState<"list" | "favorites" | "history">("list");
+  /** Tailscale defaults to direct page viewing; strip stitch remains optional. */
+  const [openMode, setOpenMode] = useState<EhOpenMode>(() => defaultOpenMode());
+  const openModeRef = useRef(openMode);
+  openModeRef.current = openMode;
   const viewRef = useRef(view);
   viewRef.current = view;
   const listScrollRef = useRef(0);
@@ -1463,9 +2794,10 @@ export default function EhentaiPage() {
   readerOpenRef.current = reader != null;
 
   const showReader = useCallback((g: EhGallery) => {
-    // Hard gate: never mount the reader until every page Blob is in the LRU.
-    if (!isGalleryFullyCached(g.gid, g.token)) {
-      console.warn("[eh] showReader blocked: gallery not fully cached", galleryKey(g));
+    // Gate: every page blob must be in the browser LRU before the reader opens.
+    // Direct/Tailscale path uses openDirectReader instead (EhReader loads /api/gallery itself).
+    if (!isGalleryReadyToOpen(g.gid, g.token)) {
+      console.warn("[eh] showReader blocked: gallery not ready", galleryKey(g));
       return;
     }
     setReader(g);
@@ -1488,91 +2820,367 @@ export default function EhentaiPage() {
     }
   }, []);
 
-  const cancelPreload = useCallback(() => {
+  /**
+   * Mesh/direct online read: cache every page first (progress overlay), then open reader.
+   * opts.earlySkipCache = open immediately with lazy loads (「提前阅读」 / strip overlay shortcut).
+   */
+  const openDirectReader = useCallback(
+    (g: EhGallery, opts?: { earlySkipCache?: boolean }) => {
+      setHistory(pushHistory(g));
+      ehOpenTapAt = performance.now();
+
+      const openNow = () => {
+        preloadAcRef.current?.abort();
+        preloadAcRef.current = null;
+        stripPendingBlobRef.current = null;
+        stripSaveHandleRef.current = null;
+        setPreload(null);
+        setReader(g);
+        try {
+          const base = window.history.state;
+          const prev = base && typeof base === "object" ? (base as Record<string, unknown>) : {};
+          const nextUrl = `${window.location.pathname}${window.location.search}#eh-reader`;
+          if (preloadPushedRef.current) {
+            window.history.replaceState({ ...prev, ehReader: galleryKey(g) }, "", nextUrl);
+            preloadPushedRef.current = false;
+            readerPushedRef.current = true;
+          } else {
+            window.history.pushState({ ...prev, ehReader: galleryKey(g) }, "", nextUrl);
+            readerPushedRef.current = true;
+          }
+        } catch {
+          readerPushedRef.current = false;
+          preloadPushedRef.current = false;
+        }
+      };
+
+      // Already fully cached this session — open immediately.
+      if (opts?.earlySkipCache || isGalleryFullyCached(g.gid, g.token)) {
+        openNow();
+        return;
+      }
+
+      setPreload({
+        gallery: g,
+        done: 0,
+        total: 0,
+        error: "",
+        timings: null,
+        stage: "server",
+        variant: "read",
+        clientDone: 0,
+        clientTotal: 0,
+        clientBps: 0,
+        downloadDone: 0,
+        downloadTotal: 0,
+        uploadDone: 0,
+        uploadTotal: 0,
+      });
+      preloadAcRef.current?.abort();
+      const ac = new AbortController();
+      preloadAcRef.current = ac;
+      // Non-blocking dock while caching for reader.
+      preloadPushedRef.current = false;
+
+      void preloadGalleryForRead(g, ac.signal, (done, total, timings, stage, meta) => {
+        if (ac.signal.aborted) return;
+        setPreload((prev) => {
+          if (!prev || prev.gallery.gid !== g.gid) return prev;
+          if (prev.error === "已取消") return prev;
+          const clientDone = typeof meta?.clientDone === "number" ? meta.clientDone : prev.clientDone ?? 0;
+          const clientTotal =
+            typeof meta?.clientTotal === "number" && meta.clientTotal > 0
+              ? meta.clientTotal
+              : prev.clientTotal ?? 0;
+          const dlDone =
+            typeof meta?.downloadDone === "number"
+              ? Math.max(prev.downloadDone ?? 0, meta.downloadDone)
+              : Math.max(prev.downloadDone ?? 0, done);
+          const dlTotal =
+            typeof meta?.downloadTotal === "number" && meta.downloadTotal > 0
+              ? meta.downloadTotal
+              : total > 0
+                ? total
+                : prev.downloadTotal ?? prev.total;
+          return {
+            ...prev,
+            variant: "read",
+            done: stage === "client" || stage === "ready" ? clientDone : dlDone,
+            total: stage === "client" || stage === "ready" ? clientTotal || dlTotal : dlTotal,
+            error: "",
+            timings: timings ?? prev.timings ?? null,
+            stage: stage ?? prev.stage ?? "server",
+            downloadDone: dlDone,
+            downloadTotal: dlTotal,
+            clientDone,
+            clientTotal,
+            clientBps: typeof meta?.clientBps === "number" ? meta.clientBps : prev.clientBps ?? 0,
+          };
+        });
+      })
+        .then(() => {
+          if (ac.signal.aborted) return;
+          // Cache complete — open reader (reuse preload history entry).
+          openNow();
+        })
+        .catch((err) => {
+          if (ac.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+          setPreload((prev) =>
+            prev && prev.gallery.gid === g.gid
+              ? {
+                  ...prev,
+                  variant: "read",
+                  error: err instanceof Error ? err.message : "缓存失败",
+                }
+              : prev,
+          );
+        });
+    },
+    [],
+  );
+
+  const chooseOpenMode = useCallback((mode: EhOpenMode) => {
+    setOpenMode(mode);
+    persistOpenMode(mode);
+  }, []);
+
+  const dismissPreloadOverlay = useCallback((opts?: { cancelServer?: boolean }) => {
+    const cancelServer = opts?.cancelServer !== false;
     preloadAcRef.current?.abort();
     preloadAcRef.current = null;
     readerCacheProtectedKey = null;
-    setPreload(null);
+    stripSaveHandleRef.current = null;
+    stripPendingBlobRef.current = null;
+    setPreload((cur) => {
+      if (cur && cancelServer) {
+        const cancelUrl = new URL(`${EH_PROXY_PREFIX}/api/gallery-prefetch`, window.location.origin);
+        cancelUrl.searchParams.set("gid", String(cur.gallery.gid));
+        cancelUrl.searchParams.set("token", cur.gallery.token);
+        cancelUrl.searchParams.set("cancel", "1");
+        void fetch(cancelUrl.toString(), { credentials: "omit", cache: "no-store" }).catch(() => {});
+      }
+      return null;
+    });
     if (!preloadPushedRef.current) return;
     preloadPushedRef.current = false;
     window.history.back();
   }, []);
 
-  /** Download every page into the LRU cache, then open the reader. Cancel returns to the list. */
-  const openReader = useCallback((g: EhGallery) => {
-    setHistory(pushHistory(g));
-    // Show the progress modal on the same tap, before any await.
-    setPreload({ gallery: g, done: 0, total: 0, error: "" });
-    if (isGalleryFullyCached(g.gid, g.token)) {
-      const n = getReaderCache(g.gid, g.token)?.meta.pages.length || 1;
-      setPreload({ gallery: g, done: n, total: n, error: "" });
-      window.setTimeout(() => {
-        setPreload(null);
-        showReader(g);
-      }, 180);
+  /** Soft-cancel in-flight strip: keep overlay on 「已取消」 so 「重试」 can restart. */
+  const cancelPreload = useCallback(() => {
+    const cur = preloadRef.current;
+    if (!cur) {
+      dismissPreloadOverlay({ cancelServer: false });
       return;
     }
+    // 「关闭」 when ready, or dismiss when already errored / soft-cancelled.
+    if (cur.stage === "ready" || cur.error) {
+      dismissPreloadOverlay({ cancelServer: false });
+      return;
+    }
+    // Mid-flight: abort client + server, keep overlay for 「重试」.
+    preloadAcRef.current?.abort();
+    preloadAcRef.current = null;
+    const cancelUrl = new URL(`${EH_PROXY_PREFIX}/api/gallery-prefetch`, window.location.origin);
+    cancelUrl.searchParams.set("gid", String(cur.gallery.gid));
+    cancelUrl.searchParams.set("token", cur.gallery.token);
+    cancelUrl.searchParams.set("cancel", "1");
+    void fetch(cancelUrl.toString(), { credentials: "omit", cache: "no-store" }).catch(() => {});
+    setPreload((prev) => (prev && prev.gallery.gid === cur.gallery.gid ? { ...prev, error: "已取消" } : prev));
+  }, [dismissPreloadOverlay]);
+
+  /** Phase1 本机下载 → Phase2 上传站点 → 右下角变「完成」按钮；绝不自动开新标签，仅点击「完成」才打开。 */
+  const openReader = useCallback((g: EhGallery, opts?: { retryStrip?: boolean }) => {
+    setHistory(pushHistory(g));
+    ehOpenTapAt = performance.now();
+    // Already ready this session: bump to top of list, no re-download / no auto tab.
+    if (!opts?.retryStrip) {
+      const id = galleryKey(g);
+      const existing = readyStripsRef.current.find((x) => x.id === id);
+      if (existing?.stripUrl) {
+        setReadyStrips((prev) => {
+          const rest = prev.filter((x) => x.id !== id);
+          return [{ ...existing, gallery: g, readyAt: Date.now() }, ...rest];
+        });
+        return;
+      }
+    }
+    // Progress stays on overlay — do not open a blank/preparing tab on tap.
+    stripPendingBlobRef.current = null;
+    stripSaveHandleRef.current = null;
+    setPreload({
+      gallery: g,
+      done: 0,
+      total: 0,
+      error: "",
+      timings: null,
+      stage: "server",
+      variant: "strip",
+      stripAttempt: 0,
+      stripAttemptTotal: 0,
+      stripPhase: undefined,
+      stripSkipped: 0,
+      downloadDone: 0,
+      downloadTotal: 0,
+      uploadDone: 0,
+      uploadTotal: 0,
+      popupBlocked: false,
+      stripReadUrl: undefined,
+      stripSaved: false,
+      needsLocalGesture: false,
+      stripExt: undefined,
+      stripFormat: undefined,
+      stripFilename: undefined,
+    });
     preloadAcRef.current?.abort();
     const ac = new AbortController();
     preloadAcRef.current = ac;
-    try {
-      const base = window.history.state;
-      const prev = base && typeof base === "object" ? (base as Record<string, unknown>) : {};
-      window.history.pushState(
-        { ...prev, ehDownloading: galleryKey(g) },
-        "",
-        `${window.location.pathname}${window.location.search}#eh-download`,
-      );
-      preloadPushedRef.current = true;
-    } catch {
-      preloadPushedRef.current = false;
-    }
-    // Defer the network work one frame so React can paint the modal first.
-    const start = () => {
-      void preloadGallery(g, ac.signal, (done, total) => {
-        setPreload((prev) =>
-          prev && prev.gallery.gid === g.gid ? { ...prev, done, total, error: "" } : prev,
-        );
-      })
-      .then((meta) => {
-        if (ac.signal.aborted) return;
-        if (!meta.pages.length) {
+    // Non-blocking dock: do not push #eh-download — list stays tappable / Back stays free.
+    preloadPushedRef.current = false;
+
+    const beginAfterGesture = async () => {
+      // No early save picker — user asked not to auto-prompt for save.
+      if (ac.signal.aborted) return;
+      void preloadGallery(
+        g,
+        ac.signal,
+        (done, total, timings, stage, strip, stripMeta) => {
+          if (ac.signal.aborted) return;
+          setPreload((prev) => {
+            if (!prev || prev.gallery.gid !== g.gid) return prev;
+            // Soft-cancel set 「已取消」; do not wipe it with a late progress tick.
+            if (prev.error === "已取消") return prev;
+            let nextStage = stage ?? prev.stage ?? "server";
+            // Never regress from strip/ready back to server (parallel upload UI).
+            if (
+              nextStage === "server" &&
+              (prev.stage === "strip" || prev.stage === "ready" || prev.stripPhase === "uploading")
+            ) {
+              nextStage = prev.stage === "ready" ? "ready" : "strip";
+            }
+            const nextDlDone =
+              typeof stripMeta?.downloadDone === "number"
+                ? Math.max(prev.downloadDone ?? 0, stripMeta.downloadDone)
+                : Math.max(prev.downloadDone ?? 0, done);
+            const nextDlTotal =
+              typeof stripMeta?.downloadTotal === "number" && stripMeta.downloadTotal > 0
+                ? stripMeta.downloadTotal
+                : total > 0
+                  ? total
+                  : prev.downloadTotal ?? prev.total;
+            const nextUpDone =
+              typeof stripMeta?.uploadDone === "number"
+                ? Math.max(prev.uploadDone ?? 0, stripMeta.uploadDone)
+                : prev.uploadDone ?? 0;
+            const nextUpTotal =
+              typeof stripMeta?.uploadTotal === "number" && stripMeta.uploadTotal > 0
+                ? stripMeta.uploadTotal
+                : prev.uploadTotal ?? 0;
+            return {
+              ...prev,
+              done: nextDlDone,
+              total: nextDlTotal,
+              error: "",
+              timings: timings ?? prev.timings ?? null,
+              stage: nextStage,
+              stripUrl: strip?.stripUrl ?? prev.stripUrl,
+              viaTunnel: strip?.viaTunnel ?? prev.viaTunnel,
+              stripBytes: strip?.stripBytes ?? prev.stripBytes,
+              stripAttempt: stripMeta?.stripAttempt ?? prev.stripAttempt ?? 0,
+              stripAttemptTotal: stripMeta?.stripAttemptTotal ?? prev.stripAttemptTotal ?? 0,
+              stripPhase: stripMeta?.stripPhase ?? prev.stripPhase,
+              stripSkipped: stripMeta?.stripSkipped ?? prev.stripSkipped ?? 0,
+              stripCached: stripMeta?.stripCached ?? strip?.stripCached ?? prev.stripCached,
+              stripExt: strip?.stripExt ?? prev.stripExt,
+              stripFormat: strip?.stripFormat ?? prev.stripFormat,
+              stripFilename:
+                strip?.stripExt
+                  ? `${g.gid}-${g.token}.${strip.stripExt}`
+                  : prev.stripFilename,
+              downloadDone: nextDlDone,
+              downloadTotal: nextDlTotal,
+              uploadDone: nextUpDone,
+              uploadTotal: nextUpTotal,
+            };
+          });
+        },
+        { retryStrip: Boolean(opts?.retryStrip) },
+      )
+        .then(async ({ meta, strip }) => {
+          if (ac.signal.aborted) return;
+          if (!meta.pages.length) {
+            setPreload((prev) =>
+              prev && prev.gallery.gid === g.gid
+                ? { ...prev, done: 0, total: 0, error: "未获取到页面列表" }
+                : prev,
+            );
+            return;
+          }
+          if (!strip?.stripUrl) {
+            setPreload((prev) =>
+              prev && prev.gallery.gid === g.gid
+                ? { ...prev, error: "上传完成但未拿到直链" }
+                : prev,
+            );
+            return;
+          }
+          const abs = absoluteStripUrl(strip.stripUrl);
+          if (!abs) {
+            setPreload((prev) =>
+              prev && prev.gallery.gid === g.gid
+                ? { ...prev, error: "上传完成但未拿到直链" }
+                : prev,
+            );
+            return;
+          }
+          const itemId = galleryKey(g);
+          stripAutoDlKeysRef.current.add(`${g.gid}/${g.token}:${strip.stripUrl}:${strip.stripPartCount || 1}`);
+          setReadyStrips((prev) => {
+            const rest = prev.filter((x) => x.id !== itemId);
+            return [
+              {
+                id: itemId,
+                gallery: g,
+                stripUrl: abs,
+                stripBytes: strip.stripBytes,
+                stripCached: Boolean(strip.stripCached),
+                readyAt: Date.now(),
+              },
+              ...rest,
+            ].slice(0, 30);
+          });
+          // Close progress; item stays as compact 「完成」 in ready list until user clicks.
+          dismissPreloadOverlay({ cancelServer: false });
+        })
+        .catch((err) => {
+          if (ac.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
           setPreload((prev) =>
             prev && prev.gallery.gid === g.gid
-              ? { ...prev, done: 0, total: 0, error: "未获取到页面列表" }
+              ? {
+                  ...prev,
+                  error: localizeClientStripError(
+                    err instanceof Error ? err.message : "下载失败",
+                  ),
+                }
               : prev,
           );
-          return;
-        }
-        if (!isGalleryFullyCached(g.gid, g.token)) {
-          const e = getReaderCache(g.gid, g.token);
-          const have = e?.images.size ?? 0;
-          const need = e?.meta.pages.length ?? meta.pages.length;
-          setPreload((prev) =>
-            prev && prev.gallery.gid === g.gid
-              ? { ...prev, done: have, total: need, error: `缓存未完成（${have}/${need}），请重试` }
-              : prev,
-          );
-          return;
-        }
-        setPreload(null);
-        showReader(g);
-      })
-      .catch((err) => {
-        if (ac.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
-        setPreload((prev) =>
-          prev && prev.gallery.gid === g.gid
-            ? { ...prev, error: err instanceof Error ? err.message : "下载失败" }
-            : prev,
-        );
-      });
+        });
     };
-    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-      window.requestAnimationFrame(() => window.setTimeout(start, 0));
-    } else {
-      window.setTimeout(start, 0);
-    }
-  }, [showReader]);
+    // Start preload immediately (no save picker on tap).
+    void beginAfterGesture();
+  }, [dismissPreloadOverlay]);
+
+  const openGallery = useCallback(
+    (g: EhGallery, opts?: { retryStrip?: boolean; forceMode?: EhOpenMode; earlySkipCache?: boolean }) => {
+      const mode = opts?.forceMode || openModeRef.current;
+      if (mode === "direct" && !opts?.retryStrip) {
+        openDirectReader(g, { earlySkipCache: opts?.earlySkipCache });
+        return;
+      }
+      openReader(g, { retryStrip: opts?.retryStrip });
+    },
+    [openDirectReader, openReader],
+  );
 
   const closeReader = useCallback(() => {
     setReader(null);
@@ -1657,19 +3265,18 @@ export default function EhentaiPage() {
 
   const openSaved = useCallback(
     (item: EhSavedItem) => {
-      openReader(savedToGallery(item));
+      openGallery(savedToGallery(item));
     },
-    [openReader],
+    [openGallery],
   );
 
   const handleToggleFavorite = useCallback((g: SavableGallery) => {
     setFavorites(toggleFavorite(g));
   }, []);
 
-  /** Clear an author/keyword search and return to the default random list. */
+  /** Clear an author/keyword search and return to a fresh random home (always reshuffle). */
   const clearSearchToRandom = useCallback(() => {
     leaveFavoritesPage();
-    const applied = filtersRef.current.search.trim();
     const wasRandom = randomModeRef.current;
     setSearch("");
     setSearchDraft("");
@@ -1678,8 +3285,8 @@ export default function EhentaiPage() {
     setBlocked(false);
     lockRef.current = false;
     setHasMore(true);
-    if (!applied && wasRandom) return;
     setGalleries([]);
+    // Always bump session so 首页 does not keep the previous first page.
     if (wasRandom) setRandomSession((n) => n + 1);
     else setRandomMode(true);
   }, [leaveFavoritesPage]);
@@ -1723,6 +3330,17 @@ export default function EhentaiPage() {
   filtersRef.current = { minRating, search };
   randomModeRef.current = randomMode;
 
+  // Leaving the list pauses random/sequential fetches; bump gens so late responses cannot setGalleries.
+  // Do not clear galleries or bump randomSession — returning to list resumes without a fresh shuffle.
+  useEffect(() => {
+    if (view === "list") return;
+    randomGenRef.current += 1;
+    reqIdRef.current += 1;
+    appendInflightRef.current = false;
+    lockRef.current = false;
+    setLoading(false);
+  }, [view]);
+
   const resetPaging = useCallback(() => {
     lockRef.current = false;
     reqIdRef.current += 1;
@@ -1734,6 +3352,7 @@ export default function EhentaiPage() {
   }, [randomMode]);
 
   const loadSequential = useCallback(async (append: boolean) => {
+    if (viewRef.current !== "list") return;
     if (append && appendInflightRef.current) return;
     if (append) appendInflightRef.current = true;
     const pageNum = sequentialPageRef.current;
@@ -1750,7 +3369,7 @@ export default function EhentaiPage() {
     const url = buildGalleryUrl(pageNum, mr, q);
     try {
       const { status, ok, data } = await fetchEhJson<ListResponse>(url.toString());
-      if (id !== reqIdRef.current || randomModeRef.current) return;
+      if (id !== reqIdRef.current || randomModeRef.current || viewRef.current !== "list") return;
       if (!ok || !data.ok) {
         if (append && !data.blocked) {
           setAppendFailed(true);
@@ -1776,7 +3395,7 @@ export default function EhentaiPage() {
       if (!combined.length) setError(EMPTY_HINT);
       else setError("");
     } catch (err) {
-      if (id !== reqIdRef.current || randomModeRef.current) return;
+      if (id !== reqIdRef.current || randomModeRef.current || viewRef.current !== "list") return;
       if (append) {
         // Keep loaded cards; show the small retry line instead of a raw error.
         setAppendFailed(true);
@@ -1828,10 +3447,15 @@ export default function EhentaiPage() {
 
   useEffect(() => {
     if (randomMode) return;
+    if (viewRef.current !== "list") return;
     void loadSequential(false);
   }, [loadSequential, randomMode, minRating, search]);
 
   const loadRandom = useCallback(async (append: boolean, gen: number) => {
+    if (viewRef.current !== "list") {
+      lockRef.current = false;
+      return;
+    }
     if (gen !== randomGenRef.current) {
       lockRef.current = false;
       return;
@@ -1850,10 +3474,42 @@ export default function EhentaiPage() {
     let accumulated = append ? galleriesRef.current.slice() : [];
     let addedAny = false;
     let upstreamUrl = "";
+    /** Page reserved for the in-flight attempt; released on gen/view abort or transport fail. */
+    let attemptPage: number | null = null;
+    const releaseAttemptPage = () => {
+      if (attemptPage == null) return;
+      usedPagesRef.current.delete(attemptPage);
+      setUsedPageCount(usedPagesRef.current.size);
+      attemptPage = null;
+    };
+    const isAborted = () => gen !== randomGenRef.current || viewRef.current !== "list";
 
     try {
+      // Warm real lastPage before the first random draw. Sampling 0..FALLBACK_MAX
+      // while unknown makes the proxy clamp over-range requests onto one fixed page
+      // (usually the oldest / "first screen" always looks the same on cold start).
+      if (catalogLastPageRef.current == null) {
+        const warmUrl = buildGalleryUrl(0, mr, q);
+        try {
+          const warmResp = await fetchEhJson<ListResponse>(warmUrl.toString());
+          if (isAborted()) return;
+          const learnedWarm = catalogLastFrom(warmResp.data);
+          if (learnedWarm != null) {
+            catalogLastPageRef.current = learnedWarm;
+            setCatalogLastPage(learnedWarm);
+          }
+          if (warmResp.data?.upstream) upstreamUrl = warmResp.data.upstream;
+        } catch {
+          if (isAborted()) return;
+          // Fall through with FALLBACK_MAX if warm fails.
+        }
+      }
+
       for (let attempt = 0; attempt < RANDOM_EMPTY_RETRIES; attempt++) {
-        if (gen !== randomGenRef.current) return;
+        if (isAborted()) {
+          releaseAttemptPage();
+          return;
+        }
         const lastKnown = catalogLastPageRef.current ?? RANDOM_PAGE_FALLBACK_MAX;
         const pageNum = pickUnusedPage(usedPagesRef.current, lastKnown);
         if (pageNum == null) {
@@ -1861,6 +3517,7 @@ export default function EhentaiPage() {
           break;
         }
         usedPagesRef.current.add(pageNum);
+        attemptPage = pageNum;
         setUsedPageCount(usedPagesRef.current.size);
 
         const url = buildGalleryUrl(pageNum, mr, q);
@@ -1869,12 +3526,14 @@ export default function EhentaiPage() {
           resp = await fetchEhJson<ListResponse>(url.toString());
         } catch (err) {
           // Transport failure: this page was never seen, allow it to be drawn again.
-          usedPagesRef.current.delete(pageNum);
-          setUsedPageCount(usedPagesRef.current.size);
+          releaseAttemptPage();
           throw err;
         }
         const { status, ok, data } = resp;
-        if (gen !== randomGenRef.current) return;
+        if (isAborted()) {
+          releaseAttemptPage();
+          return;
+        }
 
         const learned = catalogLastFrom(data);
         if (learned != null) {
@@ -1885,17 +3544,21 @@ export default function EhentaiPage() {
         if (!ok || !data.ok) {
           setUpstream(upstreamUrl);
           if (append && !data.blocked) {
-            usedPagesRef.current.delete(pageNum);
-            setUsedPageCount(usedPagesRef.current.size);
+            releaseAttemptPage();
             setAppendFailed(true);
             return;
           }
+          // Hard failure: keep page marked used (upstream answered).
+          attemptPage = null;
           setBlocked(Boolean(data.blocked));
           setError(data.error || `加载失败 HTTP ${status}`);
           if (!append && !addedAny) setGalleries([]);
           setHasMore(false);
           return;
         }
+
+        // Successful JSON: keep page in usedPages even if empty / all-dupe (seen).
+        attemptPage = null;
 
         // Shuffle this page only so we don't present it grouped by rating.
         // Already-shown cards stay put; new pages are appended, not re-sorted.
@@ -1916,7 +3579,10 @@ export default function EhentaiPage() {
         break;
       }
 
-      if (gen !== randomGenRef.current) return;
+      if (isAborted()) {
+        releaseAttemptPage();
+        return;
+      }
       setUpstream(upstreamUrl);
       if (!addedAny) {
         setHasMore(false);
@@ -1926,7 +3592,10 @@ export default function EhentaiPage() {
         }
       }
     } catch (err) {
-      if (gen !== randomGenRef.current) return;
+      if (isAborted()) {
+        releaseAttemptPage();
+        return;
+      }
       if (append) {
         setAppendFailed(true);
         return;
@@ -1935,6 +3604,7 @@ export default function EhentaiPage() {
       setError(err instanceof EhApiError ? "加载失败，请点刷新重试" : err instanceof Error ? err.message : String(err));
       setHasMore(false);
     } finally {
+      if (isAborted()) releaseAttemptPage();
       if (append) {
         appendInflightRef.current = false;
         lockRef.current = false;
@@ -1948,6 +3618,8 @@ export default function EhentaiPage() {
 
   useEffect(() => {
     if (!randomMode) return;
+    // Favorites/history: pause random; do not put `view` in deps (would restart a fresh session on return).
+    if (viewRef.current !== "list") return;
     const gen = ++randomGenRef.current;
     reqIdRef.current += 1;
     usedPagesRef.current = new Set();
@@ -1965,14 +3637,37 @@ export default function EhentaiPage() {
     };
   }, [randomMode, minRating, search, randomSession, loadRandom]);
 
+  // Return to list after favorites/history aborted a random fetch: if nothing loaded, reset used pages and reload.
+  // Do not reshuffle when galleries already has items.
+  const prevListViewRef = useRef(view);
   useEffect(() => {
-    if (!hasMore || galleries.length === 0 || reader || appendFailed) return;
+    const prev = prevListViewRef.current;
+    prevListViewRef.current = view;
+    if (view !== "list" || prev === "list") return;
+    if (!randomModeRef.current || galleriesRef.current.length > 0) return;
+    const gen = ++randomGenRef.current;
+    reqIdRef.current += 1;
+    usedPagesRef.current = new Set();
+    catalogLastPageRef.current = null;
+    setCatalogLastPage(null);
+    setUsedPageCount(0);
+    setLastDrawnPage(null);
+    setHasMore(true);
+    setError("");
+    setBlocked(false);
+    lockRef.current = false;
+    void loadRandom(false, gen);
+  }, [view, loadRandom]);
+
+  useEffect(() => {
+    if (!hasMore || galleries.length === 0 || reader || appendFailed || view !== "list") return;
     const node = sentinelRef.current;
     if (!node) return;
     const shell = node.closest(".eh-shell");
     // Use the shell only if it is the real scroller; otherwise (e.g. Safari page scroll) use the viewport.
     const root = shell instanceof HTMLElement && shell.scrollHeight > shell.clientHeight + 1 ? shell : null;
     const tryLoad = () => {
+      if (viewRef.current !== "list") return;
       if (loadingRef.current || appendInflightRef.current || !hasMoreRef.current || lockRef.current) return;
       lockRef.current = true;
       if (randomModeRef.current) void loadRandom(true, randomGenRef.current);
@@ -1996,9 +3691,10 @@ export default function EhentaiPage() {
       window.clearTimeout(recheck);
       obs.disconnect();
     };
-  }, [randomMode, hasMore, galleries.length, loading, loadRandom, loadSequential, reader, appendFailed]);
+  }, [randomMode, hasMore, galleries.length, loading, loadRandom, loadSequential, reader, appendFailed, view]);
 
   const retryAppend = useCallback(() => {
+    if (viewRef.current !== "list") return;
     if (appendInflightRef.current || loadingRef.current) return;
     setAppendFailed(false);
     lockRef.current = true;
@@ -2059,6 +3755,31 @@ export default function EhentaiPage() {
         <div className="eh-toolbar-row">
           <h2 className="eh-title">E-Hentai · Doujinshi</h2>
           <span className="eh-muted">仅 Doujinshi · 已排除 AI Generated / Gay（yaoi）· 经本机代理</span>
+        </div>
+        <div className="eh-toolbar-row eh-open-mode" role="group" aria-label="打开方式">
+          <button
+            type="button"
+            className={openMode === "direct" ? "is-active" : ""}
+            title="组网/代理逐页阅读，不拼长图"
+            onClick={() => chooseOpenMode("direct")}
+          >
+            在线阅读
+          </button>
+          <button
+            type="button"
+            className={openMode === "strip" ? "is-active" : ""}
+            title="本机拼成长图并静默下载"
+            onClick={() => chooseOpenMode("strip")}
+          >
+            下载长图
+          </button>
+          <span className="eh-muted">
+            {openMode === "direct"
+              ? isTailscaleAccess()
+                ? "组网直连 · 点封面直接看，不自动合并"
+                : "点封面逐页阅读，不自动合并"
+              : "点封面拼长图并下载（可随时改回在线阅读）"}
+          </span>
         </div>
         <form
           className="eh-toolbar-row eh-search"
@@ -2217,7 +3938,7 @@ export default function EhentaiPage() {
               <button
                 type="button"
                 className="eh-card"
-                onClick={() => openReader(g)}
+                onClick={() => openGallery(g)}
               >
                 <div className="eh-thumb-wrap">
                   {g.thumb ? (
@@ -2262,15 +3983,219 @@ export default function EhentaiPage() {
         <p className="eh-empty">暂无画廊</p>
       ) : null}
       </div>
-      {preload ? (
-        <EhPreloadOverlay
-          gallery={preload.gallery}
-          done={preload.done}
-          total={preload.total}
-          error={preload.error}
-          onCancel={cancelPreload}
-          onRetry={() => openReader(preload.gallery)}
-        />
+      {(preload || readyStrips.length) ? (
+        <div className="eh-dl-dock" aria-label="下载与已加载">
+          <div className="eh-dock-stack">
+            {readyStrips.length ? (
+              <div className="eh-ready-dock" aria-label="已加载完成">
+                <ul className="eh-ready-list">
+                  {[...readyStrips].slice().reverse().map((item) => {
+                    const title = (item.gallery.title || "").trim() || item.id;
+                    const tip = item.stripCached
+                      ? `缓存已完成 · ${title}`
+                      : `已完成 · ${title}`;
+                    return (
+                      <li key={item.id} className="eh-ready-item">
+                        <button
+                          type="button"
+                          className="eh-ready-open"
+                          title={tip}
+                          onClick={() => {
+                            // Only user gesture opens the strip tab; never auto-open on load finish.
+                            const href = absoluteStripUrl(item.stripUrl);
+                            if (!href) return;
+                            let opened = false;
+                            try {
+                              const w = window.open(href, "_blank");
+                              if (w) {
+                                try {
+                                  w.opener = null;
+                                } catch {
+                                  /* ignore */
+                                }
+                                opened = true;
+                              }
+                            } catch {
+                              /* popup blocked — fall through to anchor */
+                            }
+                            if (!opened) {
+                              try {
+                                const a = document.createElement("a");
+                                a.href = href;
+                                a.target = "_blank";
+                                a.rel = "noopener noreferrer";
+                                a.style.display = "none";
+                                document.body.appendChild(a);
+                                a.click();
+                                a.remove();
+                                opened = true;
+                              } catch {
+                                /* ignore */
+                              }
+                            }
+                            if (opened) {
+                              setReadyStrips((prev) => prev.filter((x) => x.id !== item.id));
+                            }
+                          }}
+                        >
+                          <span className="eh-ready-title">{title}</span>
+                          <span className="eh-ready-done">
+                            {item.stripCached ? "缓存完成" : "完成"}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="eh-ready-x"
+                          title="移除"
+                          onClick={() => setReadyStrips((prev) => prev.filter((x) => x.id !== item.id))}
+                        >
+                          ×
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+            {preload ? (
+              <EhPreloadOverlay
+                compact
+                gallery={preload.gallery}
+                done={preload.done}
+                total={preload.total}
+                timings={preload.timings}
+                stage={preload.stage || "server"}
+                variant={preload.variant || "strip"}
+                stripUrl={preload.stripUrl}
+                viaTunnel={preload.viaTunnel}
+                stripBytes={preload.stripBytes}
+                stripAttempt={preload.stripAttempt || 0}
+                stripAttemptTotal={preload.stripAttemptTotal || 0}
+                stripPhase={preload.stripPhase}
+                stripSkipped={preload.stripSkipped || 0}
+                downloadDone={preload.downloadDone}
+                downloadTotal={preload.downloadTotal}
+                uploadDone={preload.uploadDone}
+                uploadTotal={preload.uploadTotal}
+                clientDone={preload.clientDone}
+                clientTotal={preload.clientTotal}
+                clientBps={preload.clientBps || 0}
+                popupBlocked={Boolean(preload.popupBlocked)}
+                stripCached={Boolean(preload.stripCached)}
+                alreadyDelivered={Boolean(preload.alreadyDelivered)}
+                stripParts={preload.stripParts}
+                stripReadUrl={preload.stripReadUrl}
+                stripSaved={Boolean(preload.stripSaved)}
+                needsLocalGesture={Boolean(preload.needsLocalGesture)}
+                stripExt={preload.stripExt}
+                stripFilename={preload.stripFilename}
+                error={preload.error}
+                onCancel={cancelPreload}
+                onRetry={() =>
+                  openGallery(preload.gallery, {
+                    retryStrip: preload.variant !== "read",
+                    forceMode: preload.variant === "read" ? "direct" : "strip",
+                  })
+                }
+                onSaveOpenLocal={
+                  preload.stage === "ready"
+                    ? () => {
+                        const blob = stripPendingBlobRef.current;
+                        const fname =
+                          preload.stripFilename ||
+                          `${preload.gallery.gid}-${preload.gallery.token}.${preload.stripExt || "jpg"}`;
+                        const viewRel =
+                          preload.stripReadUrl ||
+                          (preload.stripUrl ? stripViewUrlFromDownload(preload.stripUrl) : "");
+                        let deliver: StripDeliverResult;
+                        if (blob) {
+                          deliver = reopenStripBlobInTab(blob, fname);
+                        } else if (viewRel) {
+                          const viewAbs = absoluteStripUrl(viewRel);
+                          let opened = false;
+                          try {
+                            const w = window.open(viewAbs, "_blank");
+                            if (w) {
+                              try {
+                                w.opener = null;
+                              } catch {
+                                /* ignore */
+                              }
+                              opened = true;
+                            }
+                          } catch {
+                            /* popup blocked */
+                          }
+                          deliver = {
+                            opened,
+                            saved: false,
+                            objectUrl: viewAbs,
+                            mode: "viewer",
+                            needsLocalGesture: !opened,
+                            filename: fname,
+                          };
+                        } else {
+                          return;
+                        }
+                        if (deliver.blob) stripPendingBlobRef.current = deliver.blob;
+                        setPreload((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                popupBlocked: !deliver.opened,
+                                stripReadUrl: deliver.objectUrl || prev.stripReadUrl,
+                                needsLocalGesture: Boolean(deliver.needsLocalGesture) && !deliver.opened,
+                              }
+                            : prev,
+                        );
+                      }
+                    : undefined
+                }
+                onOpenFromDownloads={
+                  preload.stage === "ready"
+                    ? () => {
+                        const fname =
+                          preload.stripFilename ||
+                          `${preload.gallery.gid}-${preload.gallery.token}.${preload.stripExt || "jpg"}`;
+                        if (preload.stripUrl) {
+                          const saved = triggerStripAutoDownload(preload.stripUrl, fname);
+                          setPreload((prev) =>
+                            prev ? { ...prev, stripSaved: prev.stripSaved || saved } : prev,
+                          );
+                          return;
+                        }
+                        const blob = stripPendingBlobRef.current;
+                        if (!blob) return;
+                        void downloadStripBlobOptional(blob, fname).then((deliver) => {
+                          setPreload((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  stripSaved: prev.stripSaved || deliver.saved,
+                                }
+                              : prev,
+                          );
+                        });
+                      }
+                    : undefined
+                }
+                onPreview={() => {
+                  const g = preload.gallery;
+                  if (preload.variant === "read") {
+                    openDirectReader(g, { earlySkipCache: true });
+                    return;
+                  }
+                  if (preload.stage === "ready" && isGalleryReadyToOpen(g.gid, g.token)) {
+                    setPreload(null);
+                    showReader(g);
+                    return;
+                  }
+                  openDirectReader(g, { earlySkipCache: true });
+                }}
+              />
+            ) : null}
+          </div>
+        </div>
       ) : null}
       {reader ? (
         <EhReader
@@ -2278,6 +4203,11 @@ export default function EhentaiPage() {
           gallery={reader}
           onClose={closeReader}
           onSearchAuthor={searchByAuthor}
+          onDownloadStrip={() => {
+            const g = reader;
+            setReader(null);
+            openGallery(g, { forceMode: "strip" });
+          }}
         />
       ) : null}
     </div>

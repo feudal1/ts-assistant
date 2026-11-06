@@ -5,6 +5,7 @@
  * 优先 GitHub Gist latest.json，其次同目录 latest.json，最后本地缓存。
  * httpsUrl（MagicDNS HTTPS）优先主按钮；httpUrl 为 HTTP 组网备用；Gist 的 url/tailscaleUrl 在有 HTTPS 时也写 HTTPS（兼容旧 PHP）。
  * ?reconnect=1 展示组网续连页；?go=mesh 一键组网。
+ * latest.json 含 meshOk/checkedAt，页面醒目显示连通状态并每 20s 刷新。
  */
 declare(strict_types=1);
 
@@ -113,7 +114,7 @@ function pickMeshUrl(?array $data): ?string
     return null;
 }
 
-/** @return array{url:?string,httpsUrl:?string,httpUrl:?string,updatedAt:?int}|null */
+/** @return array{url:?string,httpsUrl:?string,httpUrl:?string,updatedAt:?int,meshOk:?bool,checkedAt:?string}|null */
 function readLatestFromFile(string $path, int $maxAge = 0): ?array
 {
     if (!file_exists($path)) {
@@ -132,11 +133,21 @@ function readLatestFromFile(string $path, int $maxAge = 0): ?array
     if (!$mesh) {
         return null;
     }
+    $meshOk = null;
+    if (array_key_exists('meshOk', $data)) {
+        $meshOk = (bool) $data['meshOk'];
+    }
+    $checkedAt = null;
+    if (!empty($data['checkedAt']) && is_string($data['checkedAt'])) {
+        $checkedAt = $data['checkedAt'];
+    }
     return [
         'url' => $mesh,
         'httpsUrl' => $https,
         'httpUrl' => $http,
         'updatedAt' => isset($data['updatedAt']) ? (int)$data['updatedAt'] : null,
+        'meshOk' => $meshOk,
+        'checkedAt' => $checkedAt,
     ];
 }
 
@@ -155,7 +166,7 @@ function writeUrlToCache(string $cacheFile, string $primaryUrl, ?string $httpsUr
     @file_put_contents($cacheFile, json_encode($payload, JSON_UNESCAPED_SLASHES));
 }
 
-/** @return array{url:?string,httpsUrl:?string,httpUrl:?string}|null */
+/** @return array{url:?string,httpsUrl:?string,httpUrl:?string,meshOk:?bool,checkedAt:?string}|null */
 function fetchLatestFromGistRaw(string $gistUser, string $gistId): ?array
 {
     if ($gistUser === '' || $gistId === '') {
@@ -165,7 +176,7 @@ function fetchLatestFromGistRaw(string $gistUser, string $gistId): ?array
     $ctx = stream_context_create([
         'http' => [
             'timeout' => 8,
-            'user_agent' => 'feudal-ifree-redirect/2.1-mesh-https',
+            'user_agent' => 'feudal-ifree-redirect/2.2-mesh-status',
             'ignore_errors' => true,
         ],
     ]);
@@ -183,10 +194,20 @@ function fetchLatestFromGistRaw(string $gistUser, string $gistId): ?array
     if (!$mesh) {
         return null;
     }
+    $meshOk = null;
+    if (array_key_exists('meshOk', $inner)) {
+        $meshOk = (bool) $inner['meshOk'];
+    }
+    $checkedAt = null;
+    if (!empty($inner['checkedAt']) && is_string($inner['checkedAt'])) {
+        $checkedAt = $inner['checkedAt'];
+    }
     return [
         'url' => $mesh,
         'httpsUrl' => $https,
         'httpUrl' => $http,
+        'meshOk' => $meshOk,
+        'checkedAt' => $checkedAt,
     ];
 }
 
@@ -235,7 +256,7 @@ function showJsNavigate(string $url, string $label): void
     echo '<script>location.href=' . $js . ';</script></body></html>';
 }
 
-function showMeshPage(string $webhookUrl, string $meshUrl, string $pathQuery, string $gistUser, string $gistId, bool $forceReconnect, string $httpsUrl = '', string $httpUrl = ''): void
+function showMeshPage(string $webhookUrl, string $meshUrl, string $pathQuery, string $gistUser, string $gistId, bool $forceReconnect, string $httpsUrl = '', string $httpUrl = '', ?bool $meshOk = null, string $checkedAt = ''): void
 {
     http_response_code(200);
     $hasWebhook = $webhookUrl !== '';
@@ -254,11 +275,16 @@ function showMeshPage(string $webhookUrl, string $meshUrl, string $pathQuery, st
     $pathJs = json_encode($pathQuery, JSON_UNESCAPED_SLASHES);
     $gistRaw = 'https://gist.githubusercontent.com/' . rawurlencode($gistUser) . '/' . rawurlencode($gistId) . '/raw/latest.json';
     $gistJs = json_encode($gistRaw, JSON_UNESCAPED_SLASHES);
+    $localLatestJs = json_encode('./latest.json', JSON_UNESCAPED_SLASHES);
+    $meshOkJs = $meshOk === null ? 'null' : ($meshOk ? 'true' : 'false');
+    $checkedJs = json_encode($checkedAt, JSON_UNESCAPED_SLASHES);
     $refreshHref = './';
     if ($pathQuery !== '') {
         $refreshHref .= '?path=' . rawurlencode($pathQuery);
     }
     $pageTitle = $forceReconnect ? '组网续连 · feudal.ifree.page' : '打开组网 · feudal.ifree.page';
+    // Only auto-open when we know mesh is up (or unknown legacy without meshOk). Never when meshOk=false.
+    $autoOpen = (!$forceReconnect && $hasMesh && $meshOk !== false) ? 'true' : 'false';
     header('Content-Type: text/html; charset=utf-8');
     echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width,initial-scale=1">';
@@ -273,7 +299,13 @@ h1{font-size:1.35rem;margin:0 0 8px;font-weight:650}
 .btn.secondary{background:#2c3846;color:#e7ecf1;border:1px solid #3d4f63}
 .btn:disabled{opacity:.45;cursor:not-allowed;background:#4a5563}
 .btn:not(:disabled):active{transform:scale(.98)}
-.status{margin-top:12px;min-height:1.4em;color:#b8c4d0;font-size:.95rem}
+.mesh-state{margin:0 0 16px;padding:14px 16px;border-radius:12px;border:1px solid #3d4f63;background:#141b22;font-size:1.02rem;font-weight:650;line-height:1.45}
+.mesh-state .detail{display:block;margin-top:4px;font-size:.82rem;font-weight:500;opacity:.9}
+.mesh-state.checking{color:#c5d0db;border-color:#3d4f63}
+.mesh-state.up{color:#0b3d2e;background:#b8f0d4;border-color:#5ddea8}
+.mesh-state.down{color:#5c1a1a;background:#f5c2c2;border-color:#e07a7a}
+.mesh-state.stale{color:#4a3b12;background:#f5e6b8;border-color:#e0c35c}
+.status{margin-top:12px;min-height:1.4em;color:#e7ecf1;font-size:1.02rem;font-weight:650;padding:10px 12px;border-radius:10px;background:#141b22;border:1px solid #3d4f63}
 .ok{color:#5ddea8}
 .links{margin-top:18px;display:flex;gap:14px;flex-wrap:wrap}
 .links a{color:#7eb6ff;text-decoration:none;font-size:.9rem}
@@ -282,6 +314,7 @@ code{font-size:.8rem;word-break:break-all;color:#8b9aab}
 </style></head><body><div class="card">';
     echo '<h1>' . ($forceReconnect ? '组网续连' : '打开组网地址') . '</h1>';
     echo '<p class="sub">仅 Tailscale 组网。请先在手机打开 Tailscale 并登录同一账号。</p>';
+    echo '<div class="mesh-state checking" id="meshState" role="status" aria-live="polite">检测组网状态中…<span class="detail" id="meshStateDetail"></span></div>';
     if ($hasMesh) {
         echo '<button type="button" class="btn" id="btnTailscale">打开组网地址</button>';
         if ($hasHttps) {
@@ -300,6 +333,10 @@ code{font-size:.8rem;word-break:break-all;color:#8b9aab}
     }
     if ($hasWebhook) {
         echo '<button type="button" class="btn secondary" id="btnReconnect">点击续连</button>';
+        echo '<form id="reconnectForm" method="post" action="./reconnect-fire.php" target="_blank" style="margin:0 0 10px">';
+        echo '<button type="submit" class="btn secondary" id="btnReconnectForm">续连（表单备用·新标签）</button>';
+        echo '</form>';
+        echo '<p class="hint" id="reconnectHint">点「点击续连」后应弹出提示。若没弹窗，再用「表单备用」；仍不行就在聊天说「续连」。</p>';
     }
     echo '<p class="status" id="status"></p>';
     echo '<div class="links">';
@@ -315,16 +352,119 @@ code{font-size:.8rem;word-break:break-all;color:#8b9aab}
   var httpUrl = ' . $httpJs . ';
   var pathQ = ' . $pathJs . ';
   var gistRaw = ' . $gistJs . ';
-  var autoOpen = ' . ($forceReconnect ? 'false' : 'true') . ';
+  var localLatest = ' . $localLatestJs . ';
+  var initialMeshOk = ' . $meshOkJs . ';
+  var initialCheckedAt = ' . $checkedJs . ';
+  var autoOpen = ' . $autoOpen . ';
   var btnTailscale = document.getElementById("btnTailscale");
   var btnHttpBackup = document.getElementById("btnHttpBackup");
   var btnReconnect = document.getElementById("btnReconnect");
   var statusEl = document.getElementById("status");
+  var meshStateEl = document.getElementById("meshState");
+  var meshDetailEl = document.getElementById("meshStateDetail");
   var polling = false;
+  var STALE_MS = 20 * 60 * 1000;
+  var lastMeshOk = initialMeshOk;
+  var lastCheckedAt = initialCheckedAt || "";
 
   function setStatus(t, ok){
     statusEl.textContent = t || "";
     statusEl.className = "status" + (ok ? " ok" : "");
+  }
+
+  function formatChecked(s){
+    if (!s) return "";
+    // Prefer Asia/Shanghai readable: 2026-10-27T13:43:13+08:00 -> 2026-10-27 13:43:13
+    var m = String(s).match(/^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2}:\\d{2})/);
+    if (m) return m[1] + " " + m[2] + "（上海时区）";
+    try {
+      var d = new Date(s);
+      if (!isNaN(d.getTime())) {
+        return d.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) + "（上海时区）";
+      }
+    } catch (e) {}
+    return String(s);
+  }
+
+  function checkedAgeMs(s){
+    if (!s) return null;
+    var t = Date.parse(s);
+    if (isNaN(t)) return null;
+    return Date.now() - t;
+  }
+
+  function renderMeshState(meshOk, checkedAt, source){
+    lastMeshOk = (typeof meshOk === "boolean") ? meshOk : null;
+    lastCheckedAt = checkedAt || lastCheckedAt || "";
+    var age = checkedAgeMs(lastCheckedAt);
+    var stale = age !== null && age > STALE_MS;
+    var label, cls, tip;
+    if (meshOk === true && !stale) {
+      cls = "up";
+      label = "组网已连通";
+      tip = "可直接点「打开组网地址」。检测时间：" + (formatChecked(lastCheckedAt) || "刚刚");
+    } else if (meshOk === false) {
+      cls = "down";
+      label = "组网未连通";
+      tip = "请点「点击续连」，或聊天说「续连」。" + (lastCheckedAt ? "检测时间：" + formatChecked(lastCheckedAt) : "");
+    } else if (stale) {
+      cls = "stale";
+      label = "组网状态超时";
+      tip = "上次检测过久，建议点「点击续连」再开。" + (lastCheckedAt ? "检测时间：" + formatChecked(lastCheckedAt) : "");
+    } else if (meshOk === true && stale) {
+      cls = "stale";
+      label = "组网状态超时";
+      tip = "上次显示已连通，但检测过久。建议点「点击续连」。检测时间：" + formatChecked(lastCheckedAt);
+    } else {
+      cls = "checking";
+      label = "检测组网状态中…";
+      tip = source ? ("来源：" + source) : "正在读取 Gist / latest.json";
+    }
+    meshStateEl.className = "mesh-state " + cls;
+    while (meshStateEl.firstChild) meshStateEl.removeChild(meshStateEl.firstChild);
+    meshStateEl.appendChild(document.createTextNode(label));
+    var detail = document.createElement("span");
+    detail.className = "detail";
+    detail.id = "meshStateDetail";
+    detail.textContent = tip;
+    meshStateEl.appendChild(detail);
+    meshDetailEl = detail;
+  }
+
+  function applyLatest(data, source){
+    if (!data || typeof data !== "object") return false;
+    var nextHttps = "";
+    var nextHttp = "";
+    if (data.httpsUrl) nextHttps = String(data.httpsUrl).replace(/\\/$/, "");
+    if (data.httpUrl) nextHttp = String(data.httpUrl).replace(/\\/$/, "");
+    else if (data.tailscaleUrl && String(data.tailscaleUrl).indexOf("http://") === 0) nextHttp = String(data.tailscaleUrl).replace(/\\/$/, "");
+    else if (data.url && String(data.url).indexOf("http://") === 0) nextHttp = String(data.url).replace(/\\/$/, "");
+    if (nextHttps) { httpsUrl = nextHttps; meshUrl = nextHttps; }
+    if (nextHttp) { httpUrl = nextHttp; if (!httpsUrl) meshUrl = nextHttp; }
+    if (!meshUrl && data.url) meshUrl = String(data.url).replace(/\\/$/, "");
+    if (btnTailscale && meshUrl) btnTailscale.style.display = "";
+    var ok = (typeof data.meshOk === "boolean") ? data.meshOk : null;
+    var checked = data.checkedAt ? String(data.checkedAt) : "";
+    renderMeshState(ok, checked, source);
+    return true;
+  }
+
+  function fetchStatus(){
+    // Prefer本站 latest.json: Gist raw CDN often sticks on an old checkedAt for hours.
+    var urls = [localLatest + "?t=" + Date.now(), gistRaw + "?t=" + Date.now()];
+    var i = 0;
+    function tryNext(){
+      if (i >= urls.length) {
+        if (lastMeshOk === null) renderMeshState(null, lastCheckedAt, "读取失败");
+        return;
+      }
+      var u = urls[i++];
+      fetch(u, { cache: "no-store" })
+        .then(function(r){ if (!r.ok) throw new Error("http "+r.status); return r.json(); })
+        .then(function(data){ if (!applyLatest(data, u.indexOf("gist") >= 0 ? "Gist" : "本站 latest.json")) tryNext(); })
+        .catch(function(){ tryNext(); });
+    }
+    tryNext();
   }
 
   function buildTarget(base){
@@ -341,6 +481,7 @@ code{font-size:.8rem;word-break:break-all;color:#8b9aab}
       return;
     }
     var target = buildTarget(base);
+    // Keep mesh-state banner; only put progress in #status
     if (preferHttp) {
       setStatus("正在打开 HTTP 备用（无需 MagicDNS）…");
     } else if (httpsUrl && base === httpsUrl) {
@@ -361,28 +502,24 @@ code{font-size:.8rem;word-break:break-all;color:#8b9aab}
       fetch(gistRaw + "?t=" + Date.now(), { cache: "no-store" })
         .then(function(r){ return r.json(); })
         .then(function(data){
-          var nextHttps = "";
-          var nextHttp = "";
-          if (data && data.httpsUrl) nextHttps = String(data.httpsUrl).replace(/\\/$/, "");
-          if (data && data.tailscaleUrl) nextHttp = String(data.tailscaleUrl).replace(/\\/$/, "");
-          else if (data && data.url && String(data.url).indexOf("http://") === 0) nextHttp = String(data.url).replace(/\\/$/, "");
+          applyLatest(data, "Gist");
+          var nextHttps = httpsUrl;
+          var nextHttp = httpUrl;
           var next = nextHttps || nextHttp || (data && data.url ? String(data.url).replace(/\\/$/, "") : "");
-          if (next) {
-            if (nextHttps) { httpsUrl = nextHttps; meshUrl = nextHttps; }
-            if (nextHttp) { httpUrl = nextHttp; if (!httpsUrl) meshUrl = nextHttp; }
-            if (btnTailscale) btnTailscale.style.display = "";
+          var okNow = (typeof data.meshOk === "boolean") ? data.meshOk : true;
+          if (next && okNow) {
             if (next !== prevUrl || tries >= 2) {
-              setStatus("已拿到组网地址，正在跳转…", true);
-              location.href = buildTarget(next);
+              setStatus("组网已恢复，可点「打开组网地址」。", true);
+              polling = false;
               return;
             }
           }
           if (tries < 60) setTimeout(tick, 3500);
-          else setStatus("仍未恢复。可点「打开组网地址」，或聊天说「续连」。");
+          else { setStatus("仍未恢复。可点「打开组网地址」，或聊天说「续连」。"); polling = false; }
         })
         .catch(function(){
           if (tries < 60) setTimeout(tick, 3500);
-          else setStatus("读取状态失败。请稍后刷新，或聊天说「续连」。");
+          else { setStatus("读取状态失败。请稍后刷新，或聊天说「续连」。"); polling = false; }
         });
     }
     tick();
@@ -397,48 +534,92 @@ code{font-size:.8rem;word-break:break-all;color:#8b9aab}
 
   if (btnReconnect) {
     btnReconnect.addEventListener("click", function(){
+      if (btnReconnect.dataset.busy === "1") return;
+      btnReconnect.dataset.busy = "1";
       btnReconnect.disabled = true;
-      setStatus("正在触发续连…");
+      var oldLabel = btnReconnect.textContent;
+      btnReconnect.textContent = "续连中…";
+      setStatus("正在触发续连…（约数秒，请稍候）");
+      renderMeshState(null, lastCheckedAt, "续连中");
       var fireUrl = "./reconnect-fire.php";
-      fetch(fireUrl, {
+      var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+      var to = setTimeout(function(){ try { if (ctrl) ctrl.abort(); } catch (e) {} }, 15000);
+      var opts = {
         method: "POST",
         cache: "no-store",
         headers: { "Accept": "application/json", "Content-Type": "application/json" },
         body: "{}"
-      })
+      };
+      if (ctrl) opts.signal = ctrl.signal;
+      fetch(fireUrl, opts)
         .then(function(r){
-          return r.json().then(function(data){
-            return { http: r.status, data: data || {} };
-          }).catch(function(){
-            return { http: r.status, data: { ok: false, message: "续连接口返回非 JSON（HTTP " + r.status + "）" } };
+          return r.text().then(function(txt){
+            var data = null;
+            try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+            if (!data) {
+              data = { ok: false, message: "续连接口返回非 JSON（HTTP " + r.status + "）。可直接在聊天说「续连」。" };
+            }
+            return { http: r.status, data: data };
           });
         })
         .then(function(res){
+          clearTimeout(to);
           var data = res.data || {};
           if (data.ok) {
-            setStatus(data.message || "已触发续连，等待组网…", true);
+            btnReconnect.textContent = "已触发";
+            setStatus((data.message || "已触发续连") + " 正在等待组网恢复…", true);
+            try { alert("已触发续连。请保持手机 Tailscale 打开；组网恢复后点「打开组网地址」。"); } catch (e) {}
             pollUntilUp(meshUrl);
+            setTimeout(function(){
+              btnReconnect.dataset.busy = "0";
+              btnReconnect.disabled = false;
+              btnReconnect.textContent = oldLabel;
+            }, 8000);
             return;
           }
           var msg = data.message || ("续连失败（HTTP " + res.http + "）");
           if (data.error === "webhook_key_missing") {
-            msg = "缺 webhook 密钥：打开例程「feudal 手动续连」复制 sender key，写入站点 reconnect-webhook.json 的 key 后刷新再点。也可直接在聊天说「续连」。";
+            msg = "缺 webhook 密钥。请直接在聊天说「续连」。";
+          } else if (data.error === "upstream_transport" || res.http === 502 || res.http === 0) {
+            msg = msg + " 若按钮一直无反馈，请直接在聊天说「续连」。";
           }
           setStatus(msg);
+          try { alert(msg); } catch (e) {}
+          btnReconnect.dataset.busy = "0";
           btnReconnect.disabled = false;
+          btnReconnect.textContent = oldLabel;
+          fetchStatus();
         })
         .catch(function(err){
-          setStatus("续连请求失败：" + (err && err.message ? err.message : String(err)) + "。可聊天说「续连」。");
+          clearTimeout(to);
+          var aborted = err && (err.name === "AbortError" || /abort/i.test(String(err && err.message || err)));
+          var msg = aborted
+            ? "续连超时（站点可能拦了出站请求）。请直接在聊天说「续连」。"
+            : ("续连请求失败：" + (err && err.message ? err.message : String(err)) + "。请直接在聊天说「续连」。");
+          setStatus(msg);
+          try { alert(msg); } catch (e) {}
+          btnReconnect.dataset.busy = "0";
           btnReconnect.disabled = false;
+          btnReconnect.textContent = oldLabel;
+          fetchStatus();
         });
     });
   }
 
+  // Initial paint from server-side Gist fields, then refresh from network.
+  renderMeshState(initialMeshOk, initialCheckedAt, "页面加载");
+  fetchStatus();
+  setInterval(fetchStatus, 20000);
+
   if (autoOpen && meshUrl) {
-    setStatus(httpsUrl ? "正在打开 HTTPS 组网…" : "正在打开组网地址…", true);
-    setTimeout(function(){ openMesh(false); }, 80);
+    setStatus(httpsUrl ? "组网已连通，正在打开 HTTPS…" : "组网已连通，正在打开…", true);
+    setTimeout(function(){ openMesh(false); }, 600);
   } else if (meshUrl) {
-    setStatus(httpsUrl ? "点绿色按钮打开 HTTPS（需 MagicDNS）；或点 HTTP 备用。" : "点绿色按钮打开组网（需已开 Tailscale）。", true);
+    if (initialMeshOk === false) {
+      setStatus("组网未连通：请先点「点击续连」，成功后再打开。");
+    } else {
+      setStatus(httpsUrl ? "点绿色按钮打开 HTTPS（需 MagicDNS）；或点 HTTP 备用。" : "点绿色按钮打开组网（需已开 Tailscale）。", true);
+    }
     if (btnTailscale) btnTailscale.focus();
   }
 })();
@@ -450,13 +631,16 @@ $forceReconnect = isset($_GET['reconnect']) && $_GET['reconnect'] === '1';
 $path = isset($_GET['path']) ? (string)$_GET['path'] : '';
 $go = isset($_GET['go']) ? strtolower(trim((string)$_GET['go'])) : '';
 
-$latest = fetchLatestFromGistRaw($gistUser, $gistId);
+// Prefer local latest.json (FTP-updated); Gist raw CDN can lag hours behind API.
+$latest = readLatestFromFile($localLatest, 0);
 if (!$latest) {
-    $latest = readLatestFromFile($localLatest, 0);
+    $latest = fetchLatestFromGistRaw($gistUser, $gistId);
 }
 $httpsUrl = is_array($latest) ? ($latest['httpsUrl'] ?? null) : null;
 $httpUrl = is_array($latest) ? ($latest['httpUrl'] ?? null) : null;
 $meshUrl = is_array($latest) ? ($latest['url'] ?? null) : null;
+$meshOk = is_array($latest) && array_key_exists('meshOk', $latest) ? $latest['meshOk'] : null;
+$checkedAt = is_array($latest) && !empty($latest['checkedAt']) && is_string($latest['checkedAt']) ? $latest['checkedAt'] : '';
 if ($meshUrl && isValidTunnelUrl($meshUrl)) {
     writeUrlToCache($cacheFile, $meshUrl, $httpsUrl, $httpUrl);
 } elseif (!$skipCache) {
@@ -468,6 +652,12 @@ if ($meshUrl && isValidTunnelUrl($meshUrl)) {
         }
         if (!$httpUrl) {
             $httpUrl = $cached['httpUrl'] ?? null;
+        }
+        if ($meshOk === null && array_key_exists('meshOk', $cached)) {
+            $meshOk = $cached['meshOk'];
+        }
+        if ($checkedAt === '' && !empty($cached['checkedAt'])) {
+            $checkedAt = (string) $cached['checkedAt'];
         }
     }
 }
@@ -482,6 +672,9 @@ if (!$httpsUrl) {
 }
 if (!$httpUrl) {
     $httpUrl = '';
+}
+if (!$checkedAt) {
+    $checkedAt = '';
 }
 if ($httpsUrl !== '' && isValidTunnelUrl($httpsUrl)) {
     $meshUrl = $httpsUrl;
@@ -500,9 +693,14 @@ if ($wantJson) {
             'url' => buildPathTarget($meshUrl, $path),
             'tailscaleUrl' => ($httpUrl !== '' ? $httpUrl : $meshUrl),
             'backend' => 'tailscale',
+            'meshOk' => $meshOk,
+            'checkedAt' => ($checkedAt !== '' ? $checkedAt : null),
         ];
         if ($httpsUrl !== '') {
             $out['httpsUrl'] = $httpsUrl;
+        }
+        if ($httpUrl !== '') {
+            $out['httpUrl'] = $httpUrl;
         }
         echo json_encode($out, JSON_UNESCAPED_SLASHES);
     } else {
@@ -513,6 +711,8 @@ if ($wantJson) {
             'reconnect' => true,
             'tailscaleUrl' => null,
             'httpsUrl' => null,
+            'meshOk' => false,
+            'checkedAt' => ($checkedAt !== '' ? $checkedAt : null),
         ], JSON_UNESCAPED_SLASHES);
     }
     exit;
@@ -528,5 +728,5 @@ if (!$forceReconnect && $go === 'mesh' && $meshTarget !== '') {
 }
 
 // Default: mesh landing (auto-open unless ?reconnect=1)
-showMeshPage(readWebhookUrl($webhookFile), $meshUrl, $path, $gistUser, $gistId, $forceReconnect, $httpsUrl, $httpUrl);
+showMeshPage(readWebhookUrl($webhookFile), $meshUrl, $path, $gistUser, $gistId, $forceReconnect, $httpsUrl, $httpUrl, is_bool($meshOk) ? $meshOk : null, $checkedAt);
 exit;

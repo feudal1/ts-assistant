@@ -78,3 +78,7 @@ reconnect-webhook.json
 
 # 本地设备待办缓存（误放仓库根）
 **/pending-tasks.json
+
+# box runtime / secrets (do not commit)
+*.ts.net.crt
+*.ts.net.key

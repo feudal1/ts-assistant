@@ -3,8 +3,8 @@
  * feudal.ifree.page 可安装 PWA 外壳（共享实现）。
  *
  * 每个页面目录（/app/、/eh/ …）的 index.php 只定义 $pwaPage 然后 require 本文件。
- * 外壳不跳转（跳出 scope 会出现地址栏），而是全屏 iframe 嵌入当前穿透地址上的目标页
- * （<tunnel><tabPath>）。穿透地址变了也不用重装：每次打开由 PHP 现查 Gist / latest.json，
+ * 外壳不跳转（跳出 scope 会出现地址栏），而是全屏 iframe 嵌入当前组网地址上的目标页
+ * （优先 httpsUrl / MagicDNS，失败可切 httpUrl）。组网地址变了也不用重装：每次打开由 PHP 现查 Gist / latest.json，
  * 页面在前台时每分钟复查一次。
  *
  * <dir>/?format=json → {"base": 隧道根, "url": iframe 地址}
@@ -41,31 +41,90 @@ function pwaValidUrl(?string $url): bool
         && filter_var($url, FILTER_VALIDATE_URL) !== false;
 }
 
-function pwaReadFile(string $path, int $maxAge = 0): ?string
+/** @return array<string,mixed>|null */
+function pwaDecodeLatest(?string $json): ?array
+{
+    if ($json === null || $json === '') {
+        return null;
+    }
+    $data = json_decode($json, true);
+    return is_array($data) ? $data : null;
+}
+
+/** @return array<string,mixed>|null */
+function pwaReadLatestFile(string $path, int $maxAge = 0): ?array
 {
     if (!file_exists($path)) {
         return null;
     }
-    $data = json_decode((string) file_get_contents($path), true);
-    if (!is_array($data) || empty($data['url']) || !is_string($data['url'])) {
+    $data = pwaDecodeLatest((string) file_get_contents($path));
+    if ($data === null) {
         return null;
     }
     if ($maxAge > 0 && !empty($data['updatedAt']) && (time() - (int) $data['updatedAt']) > $maxAge) {
         return null;
     }
-    return $data['url'];
+    return $data;
 }
 
-function pwaFetchGist(string $user, string $id): ?string
+/** @return array<string,mixed>|null */
+function pwaFetchGistLatest(string $user, string $id): ?array
 {
     $raw = 'https://gist.githubusercontent.com/' . rawurlencode($user) . '/' . rawurlencode($id) . '/raw/latest.json?t=' . time();
-    $ctx = stream_context_create(['http' => ['timeout' => 6, 'user_agent' => 'feudal-ifree-pwa/1.1', 'ignore_errors' => true]]);
+    $ctx = stream_context_create(['http' => ['timeout' => 6, 'user_agent' => 'feudal-ifree-pwa/1.2', 'ignore_errors' => true]]);
     $resp = @file_get_contents($raw, false, $ctx);
     if ($resp === false) {
         return null;
     }
-    $inner = json_decode($resp, true);
-    return is_array($inner) && isset($inner['url']) && is_string($inner['url']) ? $inner['url'] : null;
+    return pwaDecodeLatest($resp);
+}
+
+function pwaLooksLikeMeshHttp(string $url): bool
+{
+    if (stripos($url, 'http://') !== 0) {
+        return false;
+    }
+    $host = strtolower((string) (parse_url($url, PHP_URL_HOST) ?: ''));
+    return (bool) preg_match('/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./', $host);
+}
+
+function pwaPickHttps(?array $data): string
+{
+    if (!$data) {
+        return '';
+    }
+    foreach (['httpsUrl', 'url', 'tailscaleUrl'] as $key) {
+        if (empty($data[$key]) || !is_string($data[$key])) {
+            continue;
+        }
+        $u = rtrim($data[$key], '/');
+        if (!pwaValidUrl($u) || stripos($u, 'https://') !== 0) {
+            continue;
+        }
+        $host = strtolower((string) (parse_url($u, PHP_URL_HOST) ?: ''));
+        if (str_ends_with($host, '.ts.net')) {
+            return $u;
+        }
+    }
+    return '';
+}
+
+function pwaPickHttp(?array $data): string
+{
+    if (!$data) {
+        return '';
+    }
+    foreach (['httpUrl', 'tailscaleUrl', 'url'] as $key) {
+        if (empty($data[$key]) || !is_string($data[$key])) {
+            continue;
+        }
+        $u = rtrim($data[$key], '/');
+        if (!pwaValidUrl($u) || !pwaLooksLikeMeshHttp($u)) {
+            continue;
+        }
+        return $u;
+    }
+    return '';
 }
 
 function pwaH(string $s): string
@@ -73,21 +132,48 @@ function pwaH(string $s): string
     return htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 }
 
-$base = pwaFetchGist($gistUser, $gistId);
-if (!pwaValidUrl($base)) {
-    $base = pwaReadFile($localLatest);
+$latest = pwaFetchGistLatest($gistUser, $gistId);
+if ($latest === null) {
+    $latest = pwaReadLatestFile($localLatest);
 }
-if (pwaValidUrl($base)) {
-    @file_put_contents($cacheFile, json_encode(['url' => $base, 'updatedAt' => time()], JSON_UNESCAPED_SLASHES));
+$httpsBase = pwaPickHttps($latest);
+$httpBase = pwaPickHttp($latest);
+// Prefer HTTPS MagicDNS; fall back to HTTP mesh IP when HTTPS missing.
+$base = $httpsBase !== '' ? $httpsBase : $httpBase;
+if ($base !== '') {
+    @file_put_contents($cacheFile, json_encode([
+        'url' => $base,
+        'httpsUrl' => $httpsBase !== '' ? $httpsBase : null,
+        'httpUrl' => $httpBase !== '' ? $httpBase : null,
+        'updatedAt' => time(),
+    ], JSON_UNESCAPED_SLASHES));
 } else {
-    $base = pwaReadFile($cacheFile, $cacheMaxAgeSeconds);
+    $cached = pwaReadLatestFile($cacheFile, $cacheMaxAgeSeconds);
+    $httpsBase = pwaPickHttps($cached);
+    $httpBase = pwaPickHttp($cached);
+    $base = $httpsBase !== '' ? $httpsBase : $httpBase;
+    if ($base === '' && is_array($cached) && !empty($cached['url']) && is_string($cached['url']) && pwaValidUrl($cached['url'])) {
+        $base = rtrim($cached['url'], '/');
+    }
 }
-$base = pwaValidUrl($base) ? rtrim((string) $base, '/') : '';
+$base = $base !== '' ? rtrim($base, '/') : '';
+$httpsBase = $httpsBase !== '' ? rtrim($httpsBase, '/') : '';
+$httpBase = $httpBase !== '' ? rtrim($httpBase, '/') : '';
 $target = $base !== '' ? $base . $tabPath : '';
+$httpsTarget = $httpsBase !== '' ? $httpsBase . $tabPath : '';
+$httpTarget = $httpBase !== '' ? $httpBase . $tabPath : '';
+$reconnectUrl = 'https://feudal.ifree.page/?reconnect=1';
 
 if (isset($_GET['format']) && $_GET['format'] === 'json') {
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode(['base' => $base, 'url' => $target], JSON_UNESCAPED_SLASHES);
+    echo json_encode([
+        'base' => $base,
+        'url' => $target,
+        'httpsUrl' => $httpsBase,
+        'httpUrl' => $httpBase,
+        'httpsTarget' => $httpsTarget,
+        'httpTarget' => $httpTarget,
+    ], JSON_UNESCAPED_SLASHES);
     exit;
 }
 
@@ -143,19 +229,59 @@ header('Content-Type: text/html; charset=utf-8');
       background: <?= pwaH($themeColor) ?>; color: #fff;
     }
     #kagura-capture-preview button.secondary { background: #fff; color: #1d2129; }
+    #mesh-help { position: fixed; inset: 0; z-index: 40; background: <?= pwaH($bgColor) ?>; overflow: auto;
+      font: 15px/1.65 -apple-system, "Segoe UI", sans-serif; color: #1d2129; padding: 40px 18px 28px; }
+    #mesh-help .box { max-width: 520px; margin: 0 auto; }
+    #mesh-help h2 { color: #c0392b; margin: 0 0 8px; font-size: 18px; }
+    #mesh-help code { word-break: break-all; font-size: 13px; background: #eef0f3; padding: 2px 6px; border-radius: 4px; }
+    #mesh-help a.btn, #mesh-help button.btn { display: inline-block; margin: 6px 8px 6px 0; font-size: 15px; padding: 9px 16px;
+      border: 0; border-radius: 8px; background: <?= pwaH($themeColor) ?>; color: #fff; text-decoration: none; cursor: pointer; }
+    #mesh-help button.secondary { background: #eef0f3; color: #1d2129; }
+    #mesh-help ol { padding-left: 1.2em; margin: 8px 0 12px; }
+    #mesh-help li { margin: 4px 0; }
+    #mesh-help-chip { position: fixed; right: 10px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 50;
+      font: 13px/1 -apple-system, "Segoe UI", sans-serif; padding: 9px 13px; border: 0; border-radius: 999px;
+      background: rgba(192,57,43,.92); color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
   </style>
 </head>
 <body>
 <?php if ($target !== ''): ?>
-  <iframe id="pwa-frame" src="<?= pwaH($target) ?>" data-base="<?= pwaH($base) ?>" title="<?= pwaH($pwaName) ?>"
+  <iframe id="pwa-frame" src="<?= pwaH($target) ?>" data-base="<?= pwaH($base) ?>"
+    data-https="<?= pwaH($httpsTarget) ?>" data-http="<?= pwaH($httpTarget) ?>"
+    title="<?= pwaH($pwaName) ?>"
     allow="fullscreen; clipboard-read; clipboard-write; autoplay; xr-spatial-tracking; screen-wake-lock; display-capture"></iframe>
 <?php if ($pwaDir === 'kagura'): ?>
   <button type="button" id="kagura-capture-btn" title="抓取内嵌游戏画面">抓取</button>
 <?php endif; ?>
+  <div id="mesh-help" hidden>
+    <div class="box">
+      <h2><?= pwaH($pwaName) ?> 需要 Tailscale 组网</h2>
+      <p>盒子服务在线。请先打开<strong>手机/电脑 Tailscale</strong>（同一账号）并打开开关；用 HTTPS 时请开 <strong>MagicDNS</strong>。</p>
+      <ol>
+        <li>打开 Tailscale App → 登录同一账号 → 开关打开</li>
+        <li>Android/iOS：设置里打开 MagicDNS（若用 HTTPS）</li>
+        <li>仍不行：去续连页点「点击续连」后再打开</li>
+      </ol>
+      <?php if ($httpsTarget !== ''): ?>
+      <p>HTTPS：<code><?= pwaH($httpsTarget) ?></code></p>
+      <p><a class="btn" id="mesh-open-https" href="<?= pwaH($httpsTarget) ?>" target="_blank" rel="noopener">打开 HTTPS</a></p>
+      <?php endif; ?>
+      <?php if ($httpTarget !== ''): ?>
+      <p>HTTP 备用：<code><?= pwaH($httpTarget) ?></code></p>
+      <p><button type="button" class="btn secondary" id="mesh-use-http">改用 HTTP 备用嵌入</button>
+         <a class="btn secondary" href="<?= pwaH($httpTarget) ?>" target="_blank" rel="noopener">外开 HTTP</a></p>
+      <?php endif; ?>
+      <p><a class="btn" href="<?= pwaH($reconnectUrl) ?>">打开续连页</a>
+         <button type="button" class="btn secondary" onclick="location.reload()">重试</button></p>
+    </div>
+  </div>
+  <button type="button" id="mesh-help-chip" hidden>组网打不开？</button>
 <?php else: ?>
   <div id="msg">
     <h2><?= pwaH($pwaName) ?> 暂时连不上</h2>
-    <p>穿透地址还没同步（本机服务或隧道可能在重启）。稍等一两分钟再试。</p>
+    <p>还没拿到组网地址。请打开手机/电脑 <strong>Tailscale</strong>（同一账号），再到
+      <a href="<?= pwaH($reconnectUrl) ?>">续连页</a> 点「点击续连」。</p>
+    <p>当前组网地址请打开 <a href="https://feudal.ifree.page/?reconnect=1">续连页</a> 查看（需已登录同一 Tailscale 账号；HTTPS 需 MagicDNS）。</p>
     <p><button onclick="location.reload()">重试</button></p>
   </div>
 <?php endif; ?>
@@ -187,17 +313,106 @@ header('Content-Type: text/html; charset=utf-8');
     navigator.serviceWorker.register(prefix + "sw.js", { scope: prefix }).catch(function () {});
   }
   var frame = document.getElementById("pwa-frame");
+  var meshHelp = document.getElementById("mesh-help");
+  var meshChip = document.getElementById("mesh-help-chip");
   if (!frame) { setTimeout(function () { location.reload(); }, 30000); return; }
   var checking = false;
+  var usingHttp = false;
+  var probeTimer = null;
+
+  function showMeshHelp(show) {
+    if (meshHelp) meshHelp.hidden = !show;
+    if (frame) frame.style.visibility = show ? "hidden" : "visible";
+    if (meshChip) meshChip.hidden = !!show;
+  }
+
+  function currentProbeOrigin() {
+    try {
+      var src = frame.getAttribute("src") || "";
+      return new URL(src).origin;
+    } catch (e) {
+      return frame.getAttribute("data-base") || "";
+    }
+  }
+
+  function probeMesh(done) {
+    var origin = currentProbeOrigin();
+    if (!origin) { if (done) done(false); return; }
+    var img = new Image();
+    var settled = false;
+    function finish(ok) {
+      if (settled) return;
+      settled = true;
+      if (done) done(ok);
+    }
+    img.onload = function () { finish(true); };
+    img.onerror = function () { finish(false); };
+    img.src = origin + "/favicon.ico?t=" + Date.now();
+    setTimeout(function () { finish(false); }, 5000);
+  }
+
+  function scheduleProbe() {
+    clearTimeout(probeTimer);
+    probeTimer = setTimeout(function () {
+      probeMesh(function (ok) {
+        if (!ok) {
+          if (meshChip) meshChip.hidden = false;
+        } else {
+          showMeshHelp(false);
+          if (meshChip) meshChip.hidden = true;
+        }
+      });
+    }, 2500);
+  }
+
+  frame.addEventListener("load", scheduleProbe);
+  frame.addEventListener("error", function () {
+    if (meshChip) meshChip.hidden = false;
+  });
+  scheduleProbe();
+
+  if (meshChip) {
+    meshChip.addEventListener("click", function () { showMeshHelp(true); });
+  }
+  if (meshHelp) {
+    meshHelp.addEventListener("click", function (e) {
+      if (e.target === meshHelp) showMeshHelp(false);
+    });
+  }
+
+  var useHttpBtn = document.getElementById("mesh-use-http");
+  if (useHttpBtn) {
+    useHttpBtn.addEventListener("click", function () {
+      var http = frame.getAttribute("data-http") || "";
+      if (!http) return;
+      usingHttp = true;
+      try {
+        var u = new URL(http);
+        frame.setAttribute("data-base", u.origin);
+      } catch (e) {
+        frame.setAttribute("data-base", http);
+      }
+      frame.src = http;
+      showMeshHelp(false);
+      scheduleProbe();
+    });
+  }
+
   function check() {
     if (checking || document.visibilityState !== "visible") return;
     checking = true;
     fetch(prefix + "?format=json&t=" + Date.now(), { credentials: "include", cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (j) {
-        if (j && j.base && j.url && j.base !== frame.getAttribute("data-base")) {
-          frame.setAttribute("data-base", j.base);
-          frame.src = j.url;
+        if (!j) return;
+        if (j.httpsTarget) frame.setAttribute("data-https", j.httpsTarget);
+        if (j.httpTarget) frame.setAttribute("data-http", j.httpTarget);
+        var next = usingHttp ? (j.httpTarget || j.url) : (j.httpsTarget || j.url);
+        var nextBase = usingHttp ? (j.httpUrl || j.base) : (j.httpsUrl || j.base);
+        if (next && nextBase && nextBase !== frame.getAttribute("data-base")) {
+          frame.setAttribute("data-base", nextBase);
+          frame.src = next;
+          scheduleProbe();
         }
       })
       .catch(function () {})

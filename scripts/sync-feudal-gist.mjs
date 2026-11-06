@@ -2,7 +2,7 @@
 /**
  * Sync tunnel URL to GitHub Gist latest.json (feudal.ifree.page fallback).
  * Usage:
- *   node scripts/sync-feudal-gist.mjs [url] [--https-url=https://host.ts.net] [--tailscale-url=http://100.x:8080] [--force]
+ *   node scripts/sync-feudal-gist.mjs [url] [--https-url=https://host.ts.net] [--tailscale-url=http://100.x:8080] [--mesh-ok=true|false] [--force]
  * Env: GITHUB_GIST_TOKEN (or bom-tunnel.config.json githubToken)
  *      GIST_ID (default 23062ac03eb13fccda5fdf845ec27258)
  *      MESH_HTTPS_URL (optional https MagicDNS entry)
@@ -124,6 +124,16 @@ async function main() {
     return;
   }
   const updatedAt = Math.floor(Date.now() / 1000);
+  const meshOkFlag = argValue("--mesh-ok");
+  const meshOk =
+    meshOkFlag === "0" || meshOkFlag.toLowerCase() === "false"
+      ? false
+      : meshOkFlag === "1" || meshOkFlag.toLowerCase() === "true"
+        ? true
+        : process.env.MESH_OK === "0"
+          ? false
+          : true;
+  const checkedAt = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" }).replace(" ", "T") + "+08:00";
   const updatedByIp = await resolvePublicIp();
   let backendOut = (typeof cfg.tunnelBackend === "string" && cfg.tunnelBackend.trim()) || "tailscale";
   try {
@@ -140,9 +150,20 @@ async function main() {
   // When Serve HTTPS is up, put it in url/tailscaleUrl so feudal.ifree.page
   // (even the older PHP that ignores httpsUrl) opens HTTPS as the primary button.
   // Keep the CGNAT HTTP mesh in httpUrl for backup / new PHP.
-  const httpMesh =
+  let httpMesh =
     /^http:\/\//.test(tailscaleUrl) ? tailscaleUrl.replace(/\/$/, "") :
     (/^http:\/\//.test(url) ? url.replace(/\/$/, "") : "");
+  // Safari often opens bare http://100.x/ (port 80). Prefer that as httpUrl; keep :8080 explicit.
+  let httpMesh8080 = "";
+  try {
+    if (httpMesh) {
+      const u = new URL(httpMesh);
+      if (/^100\./.test(u.hostname) && (!u.port || u.port === "8080" || u.port === "80")) {
+        httpMesh8080 = `http://${u.hostname}:8080`;
+        httpMesh = `http://${u.hostname}`;
+      }
+    }
+  } catch { /* keep */ }
   const primary = httpsUrl || url;
   const blob = {
     url: primary,
@@ -151,9 +172,15 @@ async function main() {
     updatedByIp,
     note: "feudal.ifree.page",
     tailscaleUrl: primary,
+    meshOk,
+    checkedAt,
   };
   if (httpsUrl) blob.httpsUrl = httpsUrl;
   if (httpMesh) blob.httpUrl = httpMesh;
+  if (httpMesh8080) {
+    blob.httpUrl80 = httpMesh;
+    blob.httpUrl8080 = httpMesh8080;
+  }
   const latest = JSON.stringify(blob);
   const payload = {
     files: {
@@ -183,6 +210,10 @@ async function main() {
     "[sync-feudal-gist] OK ->",
     url,
     httpsUrl ? `httpsUrl=${httpsUrl}` : "(no httpsUrl)",
+    "meshOk=",
+    meshOk,
+    "checkedAt=",
+    checkedAt,
     "ip=",
     updatedByIp,
   );

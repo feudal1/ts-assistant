@@ -73,8 +73,8 @@ if (function_exists('curl_init')) {
         ],
         CURLOPT_POSTFIELDS => $payload,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT => 25,
-        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT => 12,
+        CURLOPT_CONNECTTIMEOUT => 5,
     ]);
     $body = curl_exec($ch);
     if ($body === false) {

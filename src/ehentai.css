@@ -205,12 +205,19 @@
   padding: 8px 0 12px;
 }
 
-button.eh-card {
+button.eh-card,
+a.eh-card {
   text-align: left;
   width: 100%;
   font: inherit;
   cursor: pointer;
   padding: 0;
+  color: inherit;
+  box-sizing: border-box;
+}
+
+a.eh-card:visited {
+  color: inherit;
 }
 
 /* The reader is a true image-only surface: cover the app menu/taskbar too. */
@@ -610,24 +617,131 @@ html.eh-reader-open .desktop-taskbar {
   display: block;
 }
 
-.eh-preload {
+/* Non-blocking multi-download dock (minimizable). */
+.eh-dl-dock {
   position: fixed;
-  inset: 0;
+  right: 10px;
+  bottom: 10px;
   z-index: 2000;
-  display: grid;
-  place-items: center;
-  background: rgba(17, 20, 24, 0.72);
-  padding: 20px;
-  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0;
+  max-width: min(320px, calc(100vw - 20px));
+  pointer-events: none;
 }
 
-.eh-preload-card {
-  width: min(420px, 100%);
+.eh-dl-dock > * {
+  pointer-events: auto;
+}
+
+/* Normal column: DOM order = top→bottom; ready rows first, loading last (nearest bottom). */
+.eh-dock-stack {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  gap: 0;
+  width: min(320px, calc(100vw - 20px));
+  max-height: min(70vh, 520px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  pointer-events: none;
+}
+
+.eh-dock-stack > * {
+  position: relative;
+  inset: auto;
+  pointer-events: auto;
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 0;
+}
+
+/* gap fallback for older WebViews that ignore flex gap */
+.eh-dock-stack > * + * {
+  margin-top: 6px;
+}
+
+.eh-dl-card {
+  width: min(320px, 100%);
   background: #1c2128;
   color: #f2f3f5;
-  border-radius: 12px;
-  padding: 20px 18px 16px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  border-radius: 10px;
+  padding: 10px 10px 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+
+.eh-dl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: min(420px, 100%);
+}
+
+.eh-dl-chip {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 220px;
+  background: #1c2128;
+  color: #f2f3f5;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  border: 1px solid #3a4450;
+}
+
+.eh-dl-chip.is-error {
+  border-color: #b42318;
+}
+
+.eh-dl-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px 8px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.eh-dl-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+  font-size: 0.8rem;
+}
+
+.eh-dl-chip-pct {
+  flex: 0 0 auto;
+  font-size: 0.78rem;
+  color: #9aa4b2;
+}
+
+.eh-dl-chip-open {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  color: #8ec2ff;
+}
+
+.eh-dl-chip-x {
+  border: 0;
+  border-left: 1px solid #3a4450;
+  background: #2a313a;
+  color: #f2f3f5;
+  padding: 0 10px;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.eh-dl-chip-x:hover {
+  background: #343c47;
 }
 
 .eh-preload-title {
@@ -694,4 +808,306 @@ html.eh-reader-open .desktop-taskbar {
 @keyframes eh-preload-slide {
   0% { transform: translateX(-120%); }
   100% { transform: translateX(350%); }
+}
+
+
+/* Completed strips — click to open InfinityFree (no auto tab); removed after open. */
+.eh-ready-dock {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  width: 100%;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  color: #f2f3f5;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+  pointer-events: auto;
+  flex: 0 0 auto;
+}
+/* Normal column; JSX renders oldest→newest so newest sits just above the loading row. */
+.eh-ready-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+}
+.eh-ready-item {
+  position: relative;
+  inset: auto;
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 32px;
+  box-sizing: border-box;
+}
+.eh-ready-item + .eh-ready-item {
+  margin-top: 6px;
+}
+.eh-ready-open {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #2f6f45;
+  background: #1c2128;
+  color: #f2f3f5;
+  cursor: pointer;
+  font: inherit;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.eh-ready-open:hover {
+  border-color: #3f9a5c;
+  background: #24302a;
+}
+.eh-ready-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  color: #c5ced8;
+}
+.eh-ready-done {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #2f6f45;
+  color: #e8fff0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.eh-ready-open:hover .eh-ready-done {
+  background: #3f9a5c;
+}
+.eh-ready-x {
+  flex: 0 0 24px;
+  width: 24px;
+  border-radius: 6px;
+  border: 1px solid #3a4452;
+  background: #1c2128;
+  color: #c5ced8;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.eh-ready-x:hover {
+  background: #3a4452;
+  color: #fff;
+}
+
+
+/* Non-blocking bottom-right progress panel (no full-screen modal). */
+.eh-preload {
+  position: relative;
+  inset: auto;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  z-index: auto;
+  display: block;
+  background: transparent;
+  padding: 0;
+  box-sizing: border-box;
+  width: 100%;
+  flex: 0 0 auto;
+  pointer-events: auto;
+}
+.eh-preload-card {
+  width: 100%;
+  background: #1c2128;
+  color: #f2f3f5;
+  border-radius: 10px;
+  padding: 14px 12px 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+.eh-preload.is-compact .eh-preload-card {
+  padding: 8px 8px 7px;
+}
+.eh-preload-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.eh-preload-x {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid #3a4452;
+  background: #2a3340;
+  color: #c5ced8;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+.eh-preload-x:hover {
+  background: #3a4452;
+  color: #fff;
+}
+.eh-preload-title {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+}
+.eh-preload.is-compact .eh-preload-title {
+  margin: 0;
+  font-size: 0.75rem;
+  -webkit-line-clamp: 1;
+  white-space: nowrap;
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.eh-preload-status {
+  margin: 0 0 8px;
+  font-size: 0.82rem;
+  color: #c8d0da;
+}
+.eh-preload.is-compact .eh-preload-status {
+  margin: 4px 0 0;
+  font-size: 0.7rem;
+}
+.eh-preload-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 2px;
+}
+.eh-preload.is-compact .eh-preload-tracks {
+  gap: 5px;
+  margin-top: 6px;
+}
+.eh-preload-track-label {
+  margin: 0 0 5px;
+  font-size: 0.8rem;
+  color: #c8d0da;
+}
+.eh-preload.is-compact .eh-preload-track-label {
+  margin: 0 0 3px;
+  font-size: 0.68rem;
+}
+.eh-preload-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #2c333d;
+  overflow: hidden;
+}
+.eh-preload.is-compact .eh-preload-bar {
+  height: 5px;
+}
+.eh-preload-bar--upload .eh-preload-bar-fill {
+  background: #3db88a;
+}
+.eh-preload-bar-fill {
+  height: 100%;
+  background: #2f80ed;
+  transition: width 0.2s ease;
+}
+.eh-preload-pct {
+  margin: 6px 0 0;
+  text-align: right;
+  font-size: 0.75rem;
+}
+.eh-preload.is-compact .eh-preload-actions {
+  margin-top: 6px;
+  gap: 6px;
+}
+.eh-preload.is-compact .eh-preload-actions button {
+  padding: 4px 8px;
+  font-size: 0.72rem;
+}
+.eh-preload-timings {
+  margin: 6px 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  line-height: 1.4;
+  text-align: left;
+  word-break: break-word;
+}
+.eh-preload-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.eh-preload-actions button {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #3a4450;
+  background: #2a313a;
+  color: #f2f3f5;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+.eh-preload-actions button:hover {
+  background: #343c47;
+}
+.eh-preload-bar.is-indeterminate .eh-preload-bar-fill {
+  width: 30% !important;
+  animation: eh-preload-slide 1.1s ease-in-out infinite;
+}
+@keyframes eh-preload-slide {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(350%); }
+}
+.eh-preload-strip-link {
+  margin-top: 10px;
+  text-align: left;
+}
+.eh-preload-strip-link a {
+  color: #7eb6ff;
+  font-size: 0.85rem;
+  word-break: break-all;
+}
+.eh-preload-actions .eh-preload-primary-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #3d6ea8;
+  background: #2a5a96;
+  color: #f2f3f5;
+  text-decoration: none;
+  font-size: 0.8rem;
+}
+.eh-preload-actions .eh-preload-primary-link:hover {
+  background: #346eb0;
+}
+.eh-preload-actions .eh-preload-secondary {
+  border-color: #4a5560;
+  background: #252b33;
 }
