@@ -1,0 +1,17 @@
+{
+  "name": "apk-kaoyan",
+  "private": true,
+  "version": "1.0.0",
+  "description": "考研数学安卓壳：Capacitor WebView 全屏加载 feudal.ifree.page/kaoyan/（自动跟随穿透地址）",
+  "scripts": {
+    "apk:debug": "node scripts/build-apk.mjs debug",
+    "apk:release": "node scripts/build-apk.mjs release"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/core": "^8.6.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.0"
+  }
+}

@@ -10,7 +10,21 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 S = 1024
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+# 候选字体按序取第一个存在的：Linux DejaVu → Windows 中文字体（雅黑/黑体）→ Windows Arial
+import os as _os
+FONT = next(
+    (
+        p
+        for p in [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "C:/Windows/Fonts/msyhbd.ttc",
+            "C:/Windows/Fonts/simhei.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+        ]
+        if _os.path.exists(p)
+    ),
+    "",
+)
 
 
 def cube(d, cx, cy, sc):

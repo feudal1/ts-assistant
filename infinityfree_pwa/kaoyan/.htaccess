@@ -1,0 +1,7 @@
+AddType application/manifest+json .webmanifest
+AddType text/javascript .js
+<IfModule mod_headers.c>
+  <FilesMatch "\.(webmanifest|js)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

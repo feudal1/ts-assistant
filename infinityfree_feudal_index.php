@@ -343,6 +343,7 @@ code{font-size:.8rem;word-break:break-all;color:#8b9aab}
     echo '<a href="' . htmlspecialchars($refreshHref, ENT_QUOTES, 'UTF-8') . '" id="linkRefresh">刷新</a>';
     echo '<a href="?reconnect=1' . ($pathQuery !== '' ? '&path=' . rawurlencode($pathQuery) : '') . '">强制续连页</a>';
     echo '<a href="/apk/feudal3d.apk">Feudal3D 安卓 APK 下载</a>';
+    echo '<a href="/apk/kaoyan.apk">考研数学 安卓 APK 下载</a>';
     echo '</div></div>';
     echo '<script>
 (function(){

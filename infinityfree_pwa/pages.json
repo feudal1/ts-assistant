@@ -27,6 +27,15 @@
       "tabPath": "/?initialTab=kagurataisen",
       "themeColor": "#1664ff",
       "backgroundColor": "#f0f2f5"
+    },
+    {
+      "dir": "kaoyan",
+      "name": "考研数学",
+      "shortName": "考研数学",
+      "description": "考研数学一刷题讲题（稳定入口 feudal.ifree.page/kaoyan/，自动跟随当前穿透地址）",
+      "tabPath": "/?initialTab=kaoyanMath",
+      "themeColor": "#7c3aed",
+      "backgroundColor": "#f5f3ff"
     }
   ]
 }

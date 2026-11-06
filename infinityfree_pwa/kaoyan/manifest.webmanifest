@@ -1,0 +1,43 @@
+{
+  "id": "/kaoyan/",
+  "name": "考研数学",
+  "short_name": "考研数学",
+  "description": "考研数学一刷题讲题（稳定入口 feudal.ifree.page/kaoyan/，自动跟随当前穿透地址）",
+  "lang": "zh-CN",
+  "start_url": "/kaoyan/",
+  "scope": "/kaoyan/",
+  "display": "standalone",
+  "display_override": [
+    "fullscreen",
+    "standalone"
+  ],
+  "orientation": "any",
+  "background_color": "#f5f3ff",
+  "theme_color": "#7c3aed",
+  "icons": [
+    {
+      "src": "/kaoyan/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/kaoyan/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/kaoyan/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/kaoyan/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
