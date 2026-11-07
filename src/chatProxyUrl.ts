@@ -107,6 +107,21 @@ export function nativeProbeTimeout(ms = 8000): RequestInit | undefined {
   return isCapacitorNative() ? { signal: AbortSignal.timeout(ms) } : undefined;
 }
 
+/**
+ * App 内快速探测电脑接口是否可达：没配直连 API、或直连失败后走电脑兜底前先探一下，
+ * 电脑完全没开时几秒内返回 false，不让出题/批改这类长请求干等超时。
+ * 任意 HTTP 响应（含 4xx/5xx）都算可达——能连上就说明有服务在跑。
+ */
+export async function nativeServerReachable(ms = 4000): Promise<boolean> {
+  if (!isCapacitorNative()) return true;
+  try {
+    await fetchChatApi("/api/model-settings", { cache: "no-store", ...nativeProbeTimeout(ms) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getChatApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat`;
 }

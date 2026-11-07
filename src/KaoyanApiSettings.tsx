@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  bakedDirectHint,
   directConfigSource,
   getManualDirectConfig,
   normalizeDirectConfig,
@@ -9,24 +10,23 @@ import { testDirectLlm } from "./kaoyanDirectGenerate";
 
 /**
  * 手机「API 设置」卡：考研出题/批改直连用的 OpenAI 兼容三件套（地址/Key/模型）。
- * 只存这台手机 localStorage，不上传到任何服务器；清除后回落到打包烘入的默认配置。
+ * 只存这台手机 localStorage，不上传到任何服务器；APK 不烘 key，清除后即未配置。
  * 仅 Capacitor App 内渲染（调用方已判 isCapacitorNative）。
  */
 export default function KaoyanApiSettings({ accent }: { accent: string }) {
   const manual = getManualDirectConfig();
-  const [baseUrl, setBaseUrl] = useState(manual?.baseUrl ?? "");
+  const hint = bakedDirectHint();
+  const [baseUrl, setBaseUrl] = useState(manual?.baseUrl ?? hint?.baseUrl ?? "");
   const [apiKey, setApiKey] = useState(manual?.apiKey ?? "");
-  const [model, setModel] = useState(manual?.model ?? "");
+  const [model, setModel] = useState(manual?.model ?? hint?.model ?? "");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState<"" | "save" | "test" | "clear">("");
 
   const source = directConfigSource();
   const sourceText =
     source === "manual"
-      ? "当前：手机手动配置"
-      : source === "baked"
-        ? "当前：打包内置默认（未手动配置）"
-        : "当前：未配置（出题/批改只能走电脑接口）";
+      ? "当前：已配置（保存在这台手机）"
+      : "当前：未配置——出题/批改需先填下面三项（本地刷题不受影响）";
 
   const inputStyle = {
     font: "inherit",
@@ -87,10 +87,8 @@ export default function KaoyanApiSettings({ accent }: { accent: string }) {
   function clear() {
     if (busy) return;
     saveManualDirectConfig(null);
-    setBaseUrl("");
     setApiKey("");
-    setModel("");
-    setMsg("已清除手动配置，回到打包内置默认。");
+    setMsg("已清除，恢复未配置状态。");
   }
 
   return (
@@ -139,7 +137,7 @@ export default function KaoyanApiSettings({ accent }: { accent: string }) {
             {busy === "test" ? "测试中…" : "测试连接"}
           </button>
           <button type="button" onClick={clear} disabled={busy !== ""} style={btn(false)}>
-            清除（用内置默认）
+            清除配置
           </button>
           {msg ? (
             <span style={{ fontSize: "0.8rem", color: msg.startsWith("连接失败") || msg.startsWith("三项") || msg.startsWith("先填") ? "#c0392b" : "#2a7a5c" }}>

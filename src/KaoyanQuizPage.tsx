@@ -5,7 +5,7 @@ import ModelPicker from "./ModelPicker";
 import MusicFloatWidget from "./MusicFloatWidget";
 import KaoyanApiSettings from "./KaoyanApiSettings";
 import { requestRootTab } from "./rootTabs";
-import { fetchChatApi, isCapacitorNative, nativeProbeTimeout } from "./chatProxyUrl";
+import { fetchChatApi, isCapacitorNative, nativeProbeTimeout, nativeServerReachable } from "./chatProxyUrl";
 import * as bank from "./kaoyanLocalBank";
 import { directGenerateKaoyanQuestion, hasDirectConfig, todayKey } from "./kaoyanDirectGenerate";
 
@@ -113,7 +113,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     setError("");
     setCopied(false);
     setShowAnalysis(false);
-    // APK 直连：key 烘在包里，手机自己调 LLM 出题，不依赖电脑；
+    // APK 直连：手机上「API 设置」配的 key，自己调 LLM 出题，不依赖电脑；
     // 题目落手机镜像题库（id = local_*），联网后电脑题库同步时以电脑为准不会回推。
     // 直连失败（无网/网关挂）则继续走下面的电脑接口路径（局域网内可兜底）。
     try {
@@ -139,6 +139,10 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         } catch (e) {
           setError(`手机直连出题失败：${e instanceof Error ? e.message : String(e)}，改走电脑接口…`);
         }
+      }
+      // 走电脑接口前先探活：App 内电脑完全没开时 4 秒内失败，不让出题干等两分钟超时
+      if (isCapacitorNative() && !(await nativeServerReachable(4000))) {
+        throw new Error("连不上电脑接口，也未配置直连 API——点「API设置」填地址/Key/模型即可离线出题");
       }
       const res = await fetchChatApi("/api/kaoyan/generate", {
         method: "POST",
@@ -304,6 +308,10 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     setImporting(true);
     setImportMsg(null);
     try {
+      // 导入是电脑端 AI 拆题：App 内先探活，连不上直接提示而不是干等 3 分钟
+      if (isCapacitorNative() && !(await nativeServerReachable(4000))) {
+        throw new Error("导入需要电脑接口（AI 拆题在电脑上跑），当前连不上");
+      }
       const res = await fetchChatApi("/api/kaoyan/import-md", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

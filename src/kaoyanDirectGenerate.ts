@@ -2,9 +2,8 @@
  * 考研出题·手机直连 LLM（Capacitor APK 专用）。
  * 服务端同款逻辑的精简移植（server/kaoyanQuiz.mjs）：单模型、无降级链，
  * OpenAI 兼容端点（rabbitapi），JSON/SSE 两种返回都收。
- * 端点/Key/模型两级来源（kaoyanDirectConfig.ts）：App 内「API 设置」手动填的
- * （localStorage，只存这台手机）优先，其次打包脚本烘进包的 VITE_KAOYAN_DIRECT_*
- * （从 ~/.zcode/v2/provider_config.json 读 rabbit 规则——包公开可下载，烘包 key 等于随包公开，个人工具可接受）。
+ * 端点/Key/模型：App 内「API 设置」手动填的三件套（localStorage，只存这台手机）。
+ * APK 分发版不烘 key——每人装完自己配；覆盖升级本地数据保留、配置继续可用。
  * 网页端（桌面/隧道/PWA）不启用：hasDirectConfig() 只在 Capacitor 原生 + 有配置时为真。
  * 提示词与 server/kaoyanQuiz.mjs 的 PROMPTS 保持一致，改动两边要同步。
  */
@@ -291,7 +290,7 @@ async function chatOnce(
   opts?: { images?: string[]; config?: DirectLlmConfig },
 ): Promise<string> {
   const cfg = opts?.config ?? resolveDirectConfig();
-  if (!cfg) throw new Error("未配置直连 API（App 内「API 设置」里填，或重新打包含烘包配置的包）");
+  if (!cfg) throw new Error("未配置直连 API（App 内「API 设置」里填地址/Key/模型）");
   const url = `${cfg.baseUrl}/v1/chat/completions`;
   const headers = { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" };
   const images = opts?.images ?? [];

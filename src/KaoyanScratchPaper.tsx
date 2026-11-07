@@ -8,7 +8,7 @@ import {
 import { toPng, getFontEmbedCSS } from "html-to-image";
 import MathText from "./MathText";
 import KaoyanInkCanvas, { INK_COLOR, type InkDoc, type InkImage, type InkStroke } from "./KaoyanInkCanvas";
-import { fetchChatApi, isCapacitorNative, nativeProbeTimeout } from "./chatProxyUrl";
+import { fetchChatApi, isCapacitorNative, nativeProbeTimeout, nativeServerReachable } from "./chatProxyUrl";
 import { directCheckKaoyanWork, hasDirectConfig } from "./kaoyanDirectGenerate";
 
 export type DraftBlock = { id: string; text: string };
@@ -843,6 +843,10 @@ export default function KaoyanScratchPaper({
         }
       }
       if (!reviewText) {
+        // 走电脑接口前先探活：App 内电脑完全没开时快速失败，不让批改干等超时
+        if (isCapacitorNative() && !(await nativeServerReachable(4000))) {
+          throw new Error("连不上电脑接口，且直连批改未配置/失败——点「API设置」填地址/Key/模型（需视觉模型）");
+        }
         const res = await fetchChatApi("/api/kaoyan/check", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
