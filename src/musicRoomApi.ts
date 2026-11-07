@@ -184,6 +184,35 @@ export async function musicRoomBiliSearch(q: string): Promise<{ ok?: boolean; me
   return (await res.json()) as { ok?: boolean; message?: string; list?: MusicRoomSong[] };
 }
 
+/** 页面外发起的播放命令：POST /api/music-room/cmd 入队（单槽、60s 有效），
+ *  MusicRoomPage 约每 1.5s 轮询 GET /api/music-room/cmd 取走执行（取走即清）。
+ *  game-buddy AI / skill 的切歌、暂停、指定歌曲播放都走这条道。 */
+export type MusicRoomCmdAction = "skip" | "pause" | "resume" | "toggle" | "stop" | "pick" | "play";
+
+export type MusicRoomCmd = {
+  action: MusicRoomCmdAction;
+  ts: number;
+  by?: string;
+  song?: MusicRoomSong;
+};
+
+export async function postMusicRoomCmd(
+  action: MusicRoomCmdAction,
+  extra: { song?: MusicRoomSong; by?: string } = {},
+): Promise<{ ok?: boolean; message?: string; action?: string }> {
+  return (await postAndParse("/api/music-room/cmd", { action, ...extra })) as {
+    ok?: boolean;
+    message?: string;
+    action?: string;
+  };
+}
+
+/** 取走一条待执行命令（取走即清，防重复执行）；没有返回 cmd:null */
+export async function fetchMusicRoomCmd(): Promise<{ ok?: boolean; cmd?: MusicRoomCmd | null }> {
+  const res = await fetch("/api/music-room/cmd");
+  return (await res.json()) as { ok?: boolean; cmd?: MusicRoomCmd | null };
+}
+
 /** B 站视频的 <video> 直链（服务端解析，跨域 iframe 播不了才走这条路） */
 export async function musicRoomStream(bvid: string): Promise<{
   ok?: boolean;

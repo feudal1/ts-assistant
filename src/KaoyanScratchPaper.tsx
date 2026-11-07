@@ -359,79 +359,6 @@ export default function KaoyanScratchPaper({
   const [pasteHint, setPasteHint] = useState("");
   const pasteTimer = useRef<number | null>(null);
 
-  // 听歌房联动：草稿纸左下角显示在放什么歌，可暂停/切歌（事件由常驻的听歌页处理）
-  const [npSong, setNpSong] = useState<{ title: string; startedAt: number; durationSec: number } | null>(null);
-  const [npPaused, setNpPaused] = useState(false);
-  const [, setNpTick] = useState(0);
-  // 暂停偏移：服务器 startedAt 不知道暂停，本地把暂停时长扣掉，chip 进度才冻结
-  const npPauseRef = useRef({ paused: false, since: 0, offsetMs: 0 });
-  // 记住上次这首歌的 startedAt：切歌换了新歌时清掉旧歌攒下的暂停偏移
-  const npStartedAtRef = useRef(0);
-  useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const res = await fetchChatApi("/api/music-room/state", nativeProbeTimeout(4000));
-        const data = (await res.json()) as {
-          ok?: boolean;
-          state?: {
-            nowPlaying?: { title?: string; songName?: string; durationSec?: number; startedAt?: string } | null;
-          };
-        };
-        if (!alive) return;
-        const np = data?.state?.nowPlaying;
-        const startedAt = np?.startedAt ? Date.parse(np.startedAt) : 0;
-        const dur = Number(np?.durationSec) || 0;
-        if (data?.ok && np && startedAt && dur && Date.now() - startedAt < dur * 1000 + 90_000) {
-          if (startedAt !== npStartedAtRef.current) {
-            npStartedAtRef.current = startedAt;
-            npPauseRef.current = { paused: false, since: 0, offsetMs: 0 };
-            setNpPaused(false);
-          }
-          setNpSong({ title: String(np.songName || np.title || ""), startedAt, durationSec: dur });
-        } else {
-          setNpSong(null);
-        }
-      } catch {
-        /* 听歌服务没起就当没在听 */
-      }
-    };
-    void load();
-    const poll = window.setInterval(() => void load(), 5000);
-    const tick = window.setInterval(() => setNpTick((t) => t + 1), 1000);
-    const onPauseState = (e: Event) => {
-      const next = Boolean((e as CustomEvent).detail);
-      const cur = npPauseRef.current;
-      if (next && !cur.paused) {
-        npPauseRef.current = { paused: true, since: Date.now(), offsetMs: cur.offsetMs };
-      } else if (!next && cur.paused) {
-        npPauseRef.current = {
-          paused: false,
-          since: 0,
-          offsetMs: cur.offsetMs + (Date.now() - cur.since),
-        };
-      }
-      setNpPaused(next);
-    };
-    window.addEventListener("music-room:pause-state", onPauseState);
-    return () => {
-      alive = false;
-      window.clearInterval(poll);
-      window.clearInterval(tick);
-      window.removeEventListener("music-room:pause-state", onPauseState);
-    };
-  }, []);
-  const npElapsedSec = npSong
-    ? Math.min(
-        (Date.now() -
-          npSong.startedAt -
-          npPauseRef.current.offsetMs -
-          (npPauseRef.current.paused ? Date.now() - npPauseRef.current.since : 0)) /
-          1000,
-        npSong.durationSec,
-      )
-    : 0;
-
   // 题目截图：把题干+选项（含 KaTeX 公式）渲染成 PNG 贴进草稿纸
   const buildQuestionImage = useCallback(async (): Promise<InkImage | null> => {
     const node = renderRef.current;
@@ -997,57 +924,6 @@ export default function KaoyanScratchPaper({
 
   return (
     <div style={overlayStyle}>
-      {/* 左下角：正在听的歌 + 暂停/切歌（B 站弹窗在右下角，互不挡） */}
-      {npSong ? (
-        <div style={musicChipStyle}>
-          <span style={{ color: "#fb7299" }}>♪</span>
-          <span
-            style={{ maxWidth: 190, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-            title={npSong.title}
-          >
-            {npSong.title}
-          </span>
-          <span style={{ color: "#a8a0a6", fontSize: "0.72rem", flexShrink: 0 }}>
-            {Math.floor(npElapsedSec / 60)}:{String(Math.floor(npElapsedSec % 60)).padStart(2, "0")}
-            {npPaused ? " · 已暂停" : ""}
-          </span>
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent("music-room:toggle-pause"))}
-            style={chipBtnStyle}
-            title={npPaused ? "继续播放" : "暂停"}
-          >
-            {npPaused ? "▶" : "⏸"}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              // 当作听完进下一首：连播开着 AI 直接接，没开在右下角弹候选
-              npPauseRef.current = { paused: false, since: 0, offsetMs: 0 };
-              npStartedAtRef.current = 0;
-              setNpPaused(false);
-              window.dispatchEvent(new CustomEvent("music-room:skip"));
-            }}
-            style={chipBtnStyle}
-            title="切歌：当作这首听完，接下一首"
-          >
-            ⏭
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent("music-room:stop"));
-              npPauseRef.current = { paused: false, since: 0, offsetMs: 0 };
-              npStartedAtRef.current = 0;
-              setNpSong(null);
-            }}
-            style={{ ...chipBtnStyle, color: "#8a94a4" }}
-            title="停止播放"
-          >
-            ⏹
-          </button>
-        </div>
-      ) : null}
       <div style={headerStyle}>
         <span style={{ fontWeight: 650, fontSize: "0.95rem", color: "#3c4658" }}>
           草稿纸{hasQuestion ? "" : "（共用）"}
@@ -1319,34 +1195,6 @@ const overlayStyle: CSSProperties = {
   background: "#f5f3ea",
   display: "flex",
   flexDirection: "column",
-};
-
-/** 草稿纸左下角的「正在听」胶囊：z 低于听歌房右下角弹窗（9999） */
-const musicChipStyle: CSSProperties = {
-  position: "fixed",
-  left: 14,
-  bottom: 12,
-  zIndex: 110,
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  background: "#fff",
-  border: "1px solid #e3ddd0",
-  borderRadius: 20,
-  padding: "5px 12px",
-  font: "0.8rem/1.3 system-ui,sans-serif",
-  color: "#5c6b7a",
-  boxShadow: "0 3px 10px rgba(60,50,30,0.1)",
-  pointerEvents: "auto",
-};
-
-const chipBtnStyle: CSSProperties = {
-  border: "none",
-  background: "none",
-  cursor: "pointer",
-  padding: "2px 4px",
-  font: "0.9rem/1 system-ui,sans-serif",
-  color: "#fb7299",
 };
 
 const headerStyle: CSSProperties = {

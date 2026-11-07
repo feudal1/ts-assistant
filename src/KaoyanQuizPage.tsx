@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import MathText from "./MathText";
 import KaoyanScratchPaper from "./KaoyanScratchPaper";
 import ModelPicker from "./ModelPicker";
-import MusicFloatWidget from "./MusicFloatWidget";
 import KaoyanApiSettings from "./KaoyanApiSettings";
 import { requestRootTab } from "./rootTabs";
 import { fetchChatApi, isCapacitorNative, nativeProbeTimeout, nativeServerReachable } from "./chatProxyUrl";
@@ -583,8 +582,6 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
 
   return (
     <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 16px 48px" }}>
-      {/* 左上角听歌浮窗：切歌/暂停/音量 + 今天已听（portal 到 body，拖动记忆位置） */}
-      <MusicFloatWidget />
       <h1 style={{ margin: "0 0 6px", fontSize: "1.35rem", color: accent }}>{title}</h1>
       <p style={{ margin: "0 0 16px", color: "#5c6b7a", fontSize: "0.85rem" }}>
         练习题，非历年真题。点一次出一道；也可以导入 md 题库文件让 AI 按题拆分，题目用文件夹管理。

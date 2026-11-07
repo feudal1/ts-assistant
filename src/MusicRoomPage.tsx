@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { createPortal } from "react-dom";
 import {
   eventTime,
+  fetchMusicRoomCmd,
   fetchMusicRoomState,
   fmtDuration,
   musicRoomBiliSearch,
@@ -109,6 +110,8 @@ export default function MusicRoomPage() {
   const [popup, setPopup] = useState<NextPopup | null>(null);
   const popupRef = useRef<NextPopup | null>(null);
   const pickSessionRef = useRef(0);
+  /** 「让 AI 选一首」进行中：挡掉命令通道/连点造成的并发挑歌（会话号只能保最后一个，重复调用纯属浪费 GLM） */
+  const pickInFlightRef = useRef(false);
   const popupDismissTimerRef = useRef<number | null>(null);
 
   function updatePopup(next: NextPopup | null) {
@@ -324,21 +327,23 @@ export default function MusicRoomPage() {
     return () => window.removeEventListener("music-room:toggle-pause", onToggle);
   }, [setPaused]);
 
-  // 任何页面发来的「停止」：停播放 + 作废进行中的自动选歌 + 清服务器状态
+  // 任何页面发来的「停止」+ 命令通道的 stop：停播放 + 作废进行中的自动选歌 + 清服务器状态
+  const stopPlayback = useCallback(() => {
+    pickSessionRef.current += 1;
+    videoRef.current?.pause();
+    playingRef.current = null;
+    setPlaying(null);
+    setStream(null);
+    setResumeOffer(null);
+    updatePopup(null);
+    void musicRoomStop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
-    const onStop = () => {
-      pickSessionRef.current += 1;
-      videoRef.current?.pause();
-      playingRef.current = null;
-      setPlaying(null);
-      setStream(null);
-      setResumeOffer(null);
-      updatePopup(null);
-      void musicRoomStop();
-    };
+    const onStop = () => stopPlayback();
     window.addEventListener("music-room:stop", onStop);
     return () => window.removeEventListener("music-room:stop", onStop);
-  }, []);
+  }, [stopPlayback]);
 
   // 首次加载：歌在服务器还在播时**不自动出声**（重开页面自己响很烦），
   // 只弹一条「接着播」；点了才续，点「算了」就停掉服务器状态
@@ -404,6 +409,42 @@ export default function MusicRoomPage() {
     return () => window.removeEventListener("music-room:volume", onVolume);
   }, []);
 
+  // 页面外命令通道（game-buddy AI / skill 的切歌、暂停、指定放歌）：
+  // POST /api/music-room/cmd 入队，这里约每 1.5s 轮询取走执行（取走即清，防重复执行）
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      try {
+        const res = await fetchMusicRoomCmd();
+        const cmd = res?.cmd;
+        if (!alive || !cmd) return;
+        if (cmd.action === "skip") {
+          void handleSongEndedRef.current(true);
+        } else if (cmd.action === "stop") {
+          stopPlayback();
+        } else if (cmd.action === "toggle") {
+          setPaused(!videoRef.current?.paused);
+        } else if (cmd.action === "pause") {
+          setPaused(true);
+        } else if (cmd.action === "resume") {
+          setPaused(false);
+        } else if (cmd.action === "pick") {
+          runPickGuardedRef.current();
+        } else if (cmd.action === "play" && cmd.song) {
+          startPlay(cmd.song, "ai");
+        }
+      } catch {
+        /* 听歌服务没起就下一轮再试 */
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setPaused, stopPlayback, startPlay]);
+
   // 直链就位：主动播一次（autoPlay 属性之外的双保险），被浏览器拦时降级静音并出提示
   useEffect(() => {
     if (stream && playing && stream.bvid === playing.bvid) void attemptPlay();
@@ -430,6 +471,19 @@ export default function MusicRoomPage() {
     }
     void refresh();
   }
+
+  /** 命令通道的 pick 入口：进行中再来一条直接丢（会话号保最后一个，重复调用只是浪费一次 GLM） */
+  const runPickGuarded = () => {
+    if (pickInFlightRef.current) return;
+    pickInFlightRef.current = true;
+    void directPickAndPlay().finally(() => {
+      pickInFlightRef.current = false;
+    });
+  };
+  const runPickGuardedRef = useRef(runPickGuarded);
+  useEffect(() => {
+    runPickGuardedRef.current = runPickGuarded;
+  });
 
   /** 收起弹窗：同时作废进行中的挑歌会话（不想让 AI 接歌了） */
   function closePopup() {

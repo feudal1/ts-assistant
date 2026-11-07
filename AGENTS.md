@@ -137,6 +137,12 @@
 - **ffmpeg**：本机 PATH 里没有，`server/ffmpegPath.mjs` 统一解析（env `FFMPEG_PATH` → `E:\my_data\bin\ffmpeg.exe` [2026-10-30 从 npmmirror 下的静态版 6.1.1，github 直连不通] → ffmpeg-static 包 → PATH）；监督代理截图也改走这个解析。PowerShell 探窗口标题别写 `Get-Process A,B,C`：进程不存在时退出码变 1，Node execFile 会当失败，要用 `Get-Process | Where ProcessName -match ...` 过滤。
 - 2026-10-30 实测：全屏游戏 ddagrab 出图（400~550KB/张）、页内按钮截图/自动截图开关/对话列表与气泡渲染全通过（Playwright 在 IAB 里对按钮 click 会超时，evaluate el.click() 能点，不是页面 bug）。
 
+## 听歌房（B站音乐室）
+
+- 页面「B 站听歌房」= `src/MusicRoomPage.tsx`；`App.tsx` 首次打开后常驻挂载（隐藏不卸），切页签不打断 `<video>` 播放。服务端 `server/musicRoom.mjs`（chat-proxy 挂 `/api/music-room/*`），状态/歌单历史存 `C:\my_data\music_room\`（`state.json` + `history.jsonl`）。
+- **页面外控制通道（2026-11-07）**：`POST /api/music-room/cmd` body `{action, by?, song?}` 入队**单槽**命令（60s 有效、只留最新一条），`MusicRoomPage` 约每 1.5s `GET /api/music-room/cmd` 取走执行（取走即清，防重复执行）。action = `skip`/`pause`/`resume`/`toggle`/`stop`/`pick`/`play`；skip 复用「歌听完」路径（autoNext 开着 AI 自动接下一首），play 的 `song` 走 `normalizeIncomingSong` 校验。前端封装 `src/musicRoomApi.ts` 的 `postMusicRoomCmd`/`fetchMusicRoomCmd`。消费方 = game-buddy（`app/musicctl.py`，「歌：」标记 + Ctrl+Alt+G 当前歌曲标签 + skill/music-room + MCP `music_state`/`music_cmd`）。
+- 出题页/草稿纸的音乐浮窗已移除：`MusicFloatWidget.tsx` 删除，`KaoyanScratchPaper` 的音乐 chip/`music-room:pause-state` 事件链一并删除，音乐控制统一归 game-buddy。
+
 ## 改完验收 → 自动 git push
 
 - AI 可以自行验收（读 diff、跑能跑的检查）。功能做完且自验通过，或用户说 OK / 可用 / 验收通过 → **立刻主动 git push**，不要攒着。

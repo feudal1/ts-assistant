@@ -287,6 +287,15 @@ async function resolveBiliStream(bvid) {
   return stream;
 }
 
+/* ---------- 外部播放控制（game-buddy AI / skill 等页面外发起的命令） ----------
+ * 播放实体是浏览器听歌房页的 <video>：命令先进内存单槽，MusicRoomPage 约每 1.5s
+ * 轮询 GET /api/music-room/cmd 取走执行（取走即清，避免重复执行）。
+ * 只留最新一条、60 秒有效：听歌房页从没打开过时旧命令不积压。
+ */
+let pendingCmd = null;
+const CMD_TTL_MS = 60_000;
+const CMD_ACTIONS = new Set(["skip", "pause", "resume", "toggle", "stop", "pick", "play"]);
+
 /* ---------- GLM：DJ 选歌 / 监督官 / 留言回复 ---------- */
 
 const DJ_TASTE =
@@ -651,6 +660,37 @@ export async function handleMusicRoom(req, res) {
         durationSec: stream.durationSec,
         quality: stream.quality,
       });
+      return true;
+    }
+
+    if (req.method === "POST" && pathname === "/api/music-room/cmd") {
+      const body = await readBodyJson(req);
+      const action = String(body?.action || "").trim().toLowerCase();
+      if (!CMD_ACTIONS.has(action)) {
+        sendJson(res, 400, {
+          ok: false,
+          message: `不认识的音乐命令：${action || "（空）"}（可用：${[...CMD_ACTIONS].join("/")}）`,
+        });
+        return true;
+      }
+      const cmd = { action, ts: Date.now(), by: stripSnippet(body?.by, 40) || undefined };
+      if (action === "play") {
+        try {
+          cmd.song = normalizeIncomingSong(body?.song);
+        } catch (e) {
+          sendJson(res, 400, { ok: false, message: e instanceof Error ? e.message : String(e) });
+          return true;
+        }
+      }
+      pendingCmd = cmd;
+      sendJson(res, 200, { ok: true, action });
+      return true;
+    }
+
+    if (req.method === "GET" && pathname === "/api/music-room/cmd") {
+      const cmd = pendingCmd && Date.now() - pendingCmd.ts <= CMD_TTL_MS ? pendingCmd : null;
+      pendingCmd = null;
+      sendJson(res, 200, { ok: true, cmd });
       return true;
     }
 
