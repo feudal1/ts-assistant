@@ -343,7 +343,7 @@ code{font-size:.8rem;word-break:break-all;color:#8b9aab}
     $apkLatest = [];
     foreach (glob(__DIR__ . '/apk/*.apk') ?: [] as $apkFile) {
         $bn = basename($apkFile);
-        if (preg_match('/^(kaoyan|feudal3d)-v(\d+\.\d+\.\d+)\.apk$/', $bn, $m)) {
+        if (preg_match('/^(kaoyan|feudal3d)-v(\d+(?:\.\d+){1,2})\.apk$/', $bn, $m)) {
             $key = $m[1];
             if (!isset($apkLatest[$key]) || version_compare($m[2], $apkLatest[$key][1], '>')) {
                 $apkLatest[$key] = ['/apk/' . $bn, $m[2]];
