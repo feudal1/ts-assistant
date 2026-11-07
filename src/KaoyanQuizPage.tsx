@@ -5,7 +5,7 @@ import ModelPicker from "./ModelPicker";
 import MusicFloatWidget from "./MusicFloatWidget";
 import KaoyanApiSettings from "./KaoyanApiSettings";
 import { requestRootTab } from "./rootTabs";
-import { fetchChatApi, isCapacitorNative } from "./chatProxyUrl";
+import { fetchChatApi, isCapacitorNative, nativeProbeTimeout } from "./chatProxyUrl";
 import * as bank from "./kaoyanLocalBank";
 import { directGenerateKaoyanQuestion, hasDirectConfig, todayKey } from "./kaoyanDirectGenerate";
 
@@ -148,6 +148,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
           difficulty,
           ...(requirement.trim() ? { requirement: requirement.trim() } : {}),
         }),
+        ...nativeProbeTimeout(120000),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -175,7 +176,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   const loadHistory = useCallback(async () => {
     setHistoryBusy(true);
     try {
-      const res = await fetchChatApi(`/api/kaoyan/history?subject=${subject}&days=3650&limit=2000`);
+      const res = await fetchChatApi(`/api/kaoyan/history?subject=${subject}&days=3650&limit=2000`, nativeProbeTimeout(10000));
       const data = (await res.json()) as {
         ok?: boolean;
         message?: string;
@@ -216,7 +217,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
 
   const loadFolders = useCallback(async () => {
     try {
-      const res = await fetchChatApi("/api/kaoyan/folders");
+      const res = await fetchChatApi("/api/kaoyan/folders", nativeProbeTimeout(8000));
       const data = (await res.json()) as { ok?: boolean; folders?: Folder[] };
       if (res.ok && data.ok) {
         setFolders(data.folders ?? []);
@@ -314,6 +315,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
             ? { newFolderName: importFolderName.trim() || importFile.name.replace(/\.[^.]+$/, "") }
             : { folderId: importTarget }),
         }),
+        ...nativeProbeTimeout(180000),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -355,6 +357,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name }),
+          ...nativeProbeTimeout(10000),
         });
         const data = (await res.json()) as { ok?: boolean; message?: string; folder?: Folder };
         if (!res.ok || !data.ok) throw new Error(data.message || "新建文件夹失败");
@@ -365,6 +368,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: activeFolder, name }),
+          ...nativeProbeTimeout(10000),
         });
         const data = (await res.json()) as { ok?: boolean; message?: string };
         if (!res.ok || !data.ok) throw new Error(data.message || "重命名失败");
@@ -380,7 +384,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     if (activeFolder === "all" || activeFolder === "none") return;
     if (!window.confirm(`删除文件夹「${folderName(activeFolder)}」？里面的题目会回到「未分组」，题目本身不删。`)) return;
     try {
-      const res = await fetchChatApi(`/api/kaoyan/folders?id=${encodeURIComponent(activeFolder)}`, { method: "DELETE" });
+      const res = await fetchChatApi(`/api/kaoyan/folders?id=${encodeURIComponent(activeFolder)}`, { method: "DELETE", ...nativeProbeTimeout(10000) });
       const data = (await res.json()) as { ok?: boolean; message?: string };
       if (!res.ok || !data.ok) throw new Error(data.message || "删除失败");
       setActiveFolder("all");
@@ -401,6 +405,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: q.id, folder }),
+        ...nativeProbeTimeout(10000),
       });
       const data = (await res.json()) as { ok?: boolean; message?: string };
       if (!res.ok || !data.ok) throw new Error(data.message || "移动失败");

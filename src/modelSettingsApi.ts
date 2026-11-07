@@ -1,4 +1,4 @@
-import { fetchChatApi, getChatProxyOrigin } from "./chatProxyUrl";
+import { fetchChatApi, getChatProxyOrigin, nativeProbeTimeout } from "./chatProxyUrl";
 
 /**
  * 模型设置（出题/日奈的模型选择 + 本地 Ollama）。
@@ -42,7 +42,7 @@ export function getModelSettingsApiUrl(): string {
 }
 
 export async function fetchModelSettings(): Promise<ModelSettingsSnapshot> {
-  const res = await fetchChatApi("/api/model-settings", { cache: "no-store" });
+  const res = await fetchChatApi("/api/model-settings", { cache: "no-store", ...nativeProbeTimeout(8000) });
   const data = (await res.json()) as ModelSettingsSnapshot;
   if (!res.ok || !data?.settings) throw new Error(data?.message || `HTTP ${res.status}`);
   return data;

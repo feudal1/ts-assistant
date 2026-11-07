@@ -98,6 +98,15 @@ export function getChatProxyDefaultOrigin(): string {
   return "http://127.0.0.1:8787";
 }
 
+/**
+ * App 内「自动加载/兜底探测」类请求的超时 init：电脑完全没开时，
+ * 不让历史/草稿/状态轮询这些请求在死源上空等（Tailscale/Gist 都可能长 TCP 超时）。
+ * 只用于后台自动请求；用户主动操作（出题/导入/保存）的长请求不要加。
+ */
+export function nativeProbeTimeout(ms = 8000): RequestInit | undefined {
+  return isCapacitorNative() ? { signal: AbortSignal.timeout(ms) } : undefined;
+}
+
 export function getChatApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat`;
 }

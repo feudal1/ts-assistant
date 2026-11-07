@@ -8,7 +8,7 @@ import {
 import { toPng, getFontEmbedCSS } from "html-to-image";
 import MathText from "./MathText";
 import KaoyanInkCanvas, { INK_COLOR, type InkDoc, type InkImage, type InkStroke } from "./KaoyanInkCanvas";
-import { fetchChatApi, isCapacitorNative } from "./chatProxyUrl";
+import { fetchChatApi, isCapacitorNative, nativeProbeTimeout } from "./chatProxyUrl";
 import { directCheckKaoyanWork, hasDirectConfig } from "./kaoyanDirectGenerate";
 
 export type DraftBlock = { id: string; text: string };
@@ -275,7 +275,7 @@ export default function KaoyanScratchPaper({
   const [blocks, setBlocks] = useState<DraftBlock[]>([]);
   const [inkDoc, setInkDoc] = useState<InkDoc>({ strokes: [], images: [] });
   const [mode, setMode] = useState<"ink" | "text">("ink");
-  const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
+  const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error" | "local">("loading");
   const [previewOn, setPreviewOn] = useState(true);
   const [checking, setChecking] = useState(false);
   const [review, setReview] = useState<string | null>(null);
@@ -323,7 +323,7 @@ export default function KaoyanScratchPaper({
     let alive = true;
     const load = async () => {
       try {
-        const res = await fetchChatApi("/api/music-room/state");
+        const res = await fetchChatApi("/api/music-room/state", nativeProbeTimeout(4000));
         const data = (await res.json()) as {
           ok?: boolean;
           state?: {
@@ -437,7 +437,7 @@ export default function KaoyanScratchPaper({
         qImage?: unknown;
       } | null = null;
       try {
-        const res = await fetchChatApi(`/api/kaoyan/draft?id=${encodeURIComponent(questionId)}`);
+        const res = await fetchChatApi(`/api/kaoyan/draft?id=${encodeURIComponent(questionId)}`, nativeProbeTimeout(8000));
         const data = (await res.json()) as {
           ok?: boolean;
           draft?: {
@@ -508,7 +508,7 @@ export default function KaoyanScratchPaper({
     void (async () => {
       let cached: { review?: string; model?: string; checkedAt?: string } | null = null;
       try {
-        const res = await fetchChatApi(`/api/kaoyan/review?id=${encodeURIComponent(questionId)}`);
+        const res = await fetchChatApi(`/api/kaoyan/review?id=${encodeURIComponent(questionId)}`, nativeProbeTimeout(8000));
         const data = (await res.json()) as {
           ok?: boolean;
           review?: string | null;
@@ -575,13 +575,15 @@ export default function KaoyanScratchPaper({
             strokes: nextDoc.strokes,
             images: nextDoc.images,
           }),
+          ...nativeProbeTimeout(8000),
         });
         const data = (await res.json()) as { ok?: boolean; message?: string };
         if (!res.ok || !data.ok) throw new Error(data.message || "保存失败");
         lastSaved.current = payload;
         setSaveState("saved");
       } catch {
-        setSaveState("error");
+        // App 里同步不上不算失败：localStorage 已留底，标「已存本机」而不是吓人的报错
+        setSaveState(isCapacitorNative() ? "local" : "error");
       }
     },
     [questionId, subject],
@@ -853,6 +855,7 @@ export default function KaoyanScratchPaper({
             draft,
             ...(draftImage ? { draftImage } : {}),
           }),
+          ...nativeProbeTimeout(90000),
         });
         const data = (await res.json()) as { ok?: boolean; message?: string; review?: string; model?: string };
         if (!res.ok || !data.ok || !data.review) {
@@ -927,7 +930,9 @@ export default function KaoyanScratchPaper({
         ? "保存中…"
         : saveState === "error"
           ? "保存失败（本地已留底）"
-          : "已自动保存";
+          : saveState === "local"
+            ? "已存本机（未连上电脑）"
+            : "已自动保存";
 
   return (
     <div style={overlayStyle}>
