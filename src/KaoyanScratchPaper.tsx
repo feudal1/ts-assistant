@@ -36,6 +36,33 @@ function formatReviewTime(iso: string): string {
   return `${d.getMonth() + 1}-${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** 从批改文本解析总分（满分 10）；解析不到返回 null */
+export function reviewScoreOf(text: string): number | null {
+  const m =
+    /(?:总分|得分|评分)\D{0,8}(\d+(?:\.\d+)?)/.exec(text) ??
+    /(\d+(?:\.\d+)?)\s*\/\s*10\b/.exec(text);
+  return m ? Number(m[1]) : null;
+}
+
+/** 批改结论：correct=判对（含没满分）/ wrong=判错 / unknown=看不出。
+ *  先剔「没有错误/无误」类否定再查错词；答案级判错（答案/结果本身错）优先于过程性失误；
+ *  有明确判对词（答案正确/基本正确/做对了…）即算对，没满分也算；都没有才看总分兜底。 */
+export function reviewVerdict(text: string, score: number | null): "correct" | "wrong" | "unknown" {
+  if (!text) return "unknown";
+  const stripped = text.replace(/没有错误|无错误|没错|无误|不算错|没有问题|无问题/g, "");
+  const answerWrong =
+    /答错|解错|最终答案[^，。；\n]{0,8}(错|不对|错误|有误)|(?:最终|最后)?答案[^，。；\n]{0,4}(错误|不正确|不对|错了|算错)|结果[^，。；\n]{0,4}(错误|不正确|不对|错了|算错)/.test(
+      stripped,
+    );
+  if (answerWrong) return "wrong";
+  if (/全对|完全正确|满分|均正确|都正确|答案正确|结果正确|做对了|答对|基本正确|思路正确|回答正确/.test(text)) {
+    return "correct";
+  }
+  if (/错误|算错|失误|不对|不正确|错了|漏掉|漏写|漏题|遗漏|偏差|未完成|未写完|大错|全错/.test(stripped)) return "wrong";
+  if (score != null) return score >= 10 ? "correct" : score <= 4 ? "wrong" : "unknown";
+  return "unknown";
+}
+
 function loadImageEl(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -265,6 +292,8 @@ export default function KaoyanScratchPaper({
   question,
   onNextQuestion,
   onSkipQuestion,
+  onGradedAllCorrect,
+  onGradedWrong,
   difficulty,
   onDifficultyChange,
   onClose,
@@ -281,6 +310,10 @@ export default function KaoyanScratchPaper({
   onNextQuestion?: () => Promise<void>;
   /** 点「不会做」：当前题记入出题页的「不会做」清单，然后出下一题 */
   onSkipQuestion?: () => Promise<void>;
+  /** AI 批改判「对」（含没满分）时回调（带总分，解析不到为 null），出题页记入「全对」清单 */
+  onGradedAllCorrect?: (score: number | null) => void;
+  /** AI 批改判「错」时回调，出题页自动记入「不会做」清单（不出下一题） */
+  onGradedWrong?: () => void;
   /** 「下一题」难度（出题页状态）；传了才显示难度切换 */
   difficulty?: "easy" | "medium" | "hard";
   onDifficultyChange?: (d: "easy" | "medium" | "hard") => void;
@@ -886,6 +919,11 @@ export default function KaoyanScratchPaper({
       setReview(reviewText);
       setReviewModel(reviewModelName);
       setReviewAt(checkedAt);
+      // 批改结论回传出题页：判对记「全对」组、判错自动记「不会做」组（只在新批改时触发，缓存回放不重复记）
+      const freshScore = reviewScoreOf(reviewText);
+      const verdict = reviewVerdict(reviewText, freshScore);
+      if (verdict === "correct") onGradedAllCorrect?.(freshScore);
+      else if (verdict === "wrong") onGradedWrong?.();
       // 批改结果本地留底（服务器 reviews/ 目录之外的 localStorage 兜底），重开草稿纸还能看到
       try {
         window.localStorage.setItem(
@@ -943,13 +981,8 @@ export default function KaoyanScratchPaper({
   }
 
   /** 批改判有错（总分 <10）或批改请求失败时，「AI 批改」标题显示红色 */
-  const reviewHasError = Boolean(reviewError) || (() => {
-    if (!review) return false;
-    const m =
-      /(?:总分|得分|评分)\D{0,8}(\d+(?:\.\d+)?)/.exec(review) ??
-      /(\d+(?:\.\d+)?)\s*\/\s*10\b/.exec(review);
-    return m ? Number(m[1]) < 10 : false;
-  })();
+  const reviewScore = review ? reviewScoreOf(review) : null;
+  const reviewHasError = Boolean(reviewError) || (reviewScore != null && reviewScore < 10);
 
   const saveLabel =
     saveState === "loading"

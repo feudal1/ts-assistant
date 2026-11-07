@@ -65,25 +65,31 @@ const DIFFICULTY_LABEL: Record<string, string> = {
 /** 出题页没开题时的共用草稿纸 id（服务器 drafts/shared.json，各科同一张） */
 const SHARED_DRAFT_ID = "shared";
 
-/** 「不会做」清单条目：存整题（题干/选项/答案/解析），点回看不用再翻题库 */
-type SkipEntry = { id: string; question: Question; markedAt: string };
+/** 练习清单条目（「不会做」/「AI 批改全对」两组共用）：存整题（题干/选项/答案/解析），点回看不用再翻题库；score 仅「全对」组记录批改总分 */
+type ListEntry = { id: string; question: Question; markedAt: string; score?: number };
+type SkipEntry = ListEntry;
+type DoneEntry = ListEntry;
 
 function skipStorageKey(subject: KaoyanSubject): string {
   return `kaoyan-skip-${subject}`;
 }
 
-function loadSkipList(subject: KaoyanSubject): SkipEntry[] {
+function doneStorageKey(subject: KaoyanSubject): string {
+  return `kaoyan-done-${subject}`;
+}
+
+function loadList(key: string): ListEntry[] {
   try {
-    const raw = window.localStorage.getItem(skipStorageKey(subject));
+    const raw = window.localStorage.getItem(key);
     const arr = raw ? (JSON.parse(raw) as unknown) : [];
     if (!Array.isArray(arr)) return [];
     return arr
       .filter(
-        (e): e is SkipEntry =>
+        (e): e is ListEntry =>
           !!e &&
           typeof e === "object" &&
-          typeof (e as SkipEntry).id === "string" &&
-          !!(e as SkipEntry).question?.id,
+          typeof (e as ListEntry).id === "string" &&
+          !!(e as ListEntry).question?.id,
       )
       .slice(0, 200);
   } catch {
@@ -91,12 +97,28 @@ function loadSkipList(subject: KaoyanSubject): SkipEntry[] {
   }
 }
 
-function saveSkipList(subject: KaoyanSubject, list: SkipEntry[]): void {
+function saveList(key: string, list: ListEntry[]): void {
   try {
-    window.localStorage.setItem(skipStorageKey(subject), JSON.stringify(list.slice(0, 200)));
+    window.localStorage.setItem(key, JSON.stringify(list.slice(0, 200)));
   } catch {
     // 存不下就算了，不挡做题
   }
+}
+
+function loadSkipList(subject: KaoyanSubject): SkipEntry[] {
+  return loadList(skipStorageKey(subject));
+}
+
+function saveSkipList(subject: KaoyanSubject, list: SkipEntry[]): void {
+  saveList(skipStorageKey(subject), list);
+}
+
+function loadDoneList(subject: KaoyanSubject): DoneEntry[] {
+  return loadList(doneStorageKey(subject));
+}
+
+function saveDoneList(subject: KaoyanSubject, list: DoneEntry[]): void {
+  saveList(doneStorageKey(subject), list);
 }
 
 export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionChange, generateRequest = 0 }: { subject: KaoyanSubject; initialQuestion?: Question | null; onQuestionChange?: (question: Question) => void; generateRequest?: number }) {
@@ -130,8 +152,9 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   const [offlineBank, setOfflineBank] = useState<{ count: number; syncedAt?: string } | null>(null);
   /** APK「API 设置」卡开合（手动配直连 LLM 三件套，存手机本地） */
   const [apiOpen, setApiOpen] = useState(false);
-  /** 「不会做」清单（本机 localStorage，离线可用）与开合状态 */
+  /** 「不会做」/「AI 批改全对」清单（本机 localStorage，离线可用）与开合状态 */
   const [skipList, setSkipList] = useState<SkipEntry[]>(() => loadSkipList(subject));
+  const [doneList, setDoneList] = useState<DoneEntry[]>(() => loadDoneList(subject));
   const [skipOpen, setSkipOpen] = useState(false);
   const SUBJECT_META: Record<KaoyanSubject, { accent: string; title: string }> = {
     math: { accent: "#2a7a5c", title: "考研数学一" },
@@ -142,9 +165,10 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   useEffect(() => { if (initialQuestion) setQuestion(initialQuestion); }, [initialQuestion]);
   useEffect(() => { if (question) onQuestionChange?.(question); }, [question, onQuestionChange]);
   useEffect(() => { if (generateRequest) void generate(); }, [generateRequest]);
-  // 换科目时重读该科的「不会做」清单
+  // 换科目时重读该科的「不会做」/「全对」清单
   useEffect(() => {
     setSkipList(loadSkipList(subject));
+    setDoneList(loadDoneList(subject));
     setSkipOpen(false);
   }, [subject]);
 
@@ -445,14 +469,23 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     }
   }
 
-  /** 「不会做」：当前题记进清单（同题只留最新一条，排最前），然后按当前难度出下一题 */
-  async function markWontDo() {
-    if (question?.id) {
-      const entry: SkipEntry = { id: question.id, question, markedAt: new Date().toISOString() };
-      const next = [entry, ...skipList.filter((e) => e.id !== question.id)];
-      setSkipList(next);
-      saveSkipList(subject, next);
+  /** 把当前题记进「不会做」清单（同题只留最新一条，排最前；不出下一题）；两组清单互斥 */
+  function recordWontDo() {
+    if (!question?.id) return;
+    const entry: SkipEntry = { id: question.id, question, markedAt: new Date().toISOString() };
+    const next = [entry, ...skipList.filter((e) => e.id !== question.id)];
+    setSkipList(next);
+    saveSkipList(subject, next);
+    if (doneList.some((e) => e.id === question.id)) {
+      const dn = doneList.filter((e) => e.id !== question.id);
+      setDoneList(dn);
+      saveDoneList(subject, dn);
     }
+  }
+
+  /** 「不会做」：当前题记进清单，然后按当前难度出下一题 */
+  async function markWontDo() {
+    recordWontDo();
     await generate();
   }
 
@@ -460,6 +493,69 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     const next = skipList.filter((e) => e.id !== id);
     setSkipList(next);
     saveSkipList(subject, next);
+  }
+
+  /** AI 批改判「全对」：记进「全对」清单（同题只留最新一条，排最前），并移出「不会做」 */
+  function recordGradedDone(score: number | null) {
+    if (!question?.id) return;
+    const entry: DoneEntry = {
+      id: question.id,
+      question,
+      markedAt: new Date().toISOString(),
+      ...(score != null ? { score } : {}),
+    };
+    const next = [entry, ...doneList.filter((e) => e.id !== question.id)];
+    setDoneList(next);
+    saveDoneList(subject, next);
+    if (skipList.some((e) => e.id === question.id)) {
+      const sk = skipList.filter((e) => e.id !== question.id);
+      setSkipList(sk);
+      saveSkipList(subject, sk);
+    }
+  }
+
+  function removeDoneEntry(id: string) {
+    const next = doneList.filter((e) => e.id !== id);
+    setDoneList(next);
+    saveDoneList(subject, next);
+  }
+
+  /** 清单条目按钮（不会做/全对两组共用）：点题回看 + 「移出」 */
+  function renderPracticeEntry(e: ListEntry, badge: string, onRemove: () => void) {
+    return (
+      <li key={e.id} style={{ marginBottom: 6, display: "flex", gap: 6, alignItems: "stretch" }}>
+        <button
+          type="button"
+          onClick={() => {
+            setQuestion(e.question);
+            setShowAnalysis(false);
+            setCopied(false);
+          }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            textAlign: "left",
+            font: "0.85rem/1.5 system-ui,sans-serif",
+            color: "#2f3a4a",
+            background: "#fff",
+            border: "1px solid #d5ddd8",
+            borderRadius: 8,
+            padding: "8px 10px",
+            cursor: "pointer",
+          }}
+        >
+          <span style={{ color: "#8a94a4", marginRight: 8 }}>
+            {badge}
+            {e.markedAt.slice(5, 10).replace("-", "/")}
+          </span>
+          {cleanSnippet(e.question.stem).slice(0, 60)}
+          {cleanSnippet(e.question.stem).length > 60 ? "…" : ""}
+        </button>
+        <button type="button" onClick={onRemove} style={btn(accent, false)} title="从清单移除">
+          移出
+        </button>
+      </li>
+    );
   }
 
   /* ---------- 题目移动到文件夹 ---------- */
@@ -565,9 +661,9 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
           type="button"
           onClick={() => setSkipOpen((v) => !v)}
           style={btn(accent, false)}
-          title="查看标记过「不会做」的题：点题回看，会了点「移出」"
+          title="查看「不会做」和 AI 批改全对的题：点题回看，会了/忘了点「移出」"
         >
-          {skipOpen ? "收起清单" : `不会做清单${skipList.length ? `（${skipList.length}）` : ""}`}
+          {skipOpen ? "收起清单" : `练习清单${skipList.length + doneList.length ? `（${skipList.length + doneList.length}）` : ""}`}
         </button>
         <button
           type="button"
@@ -762,51 +858,35 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
       {skipOpen ? (
         <div style={{ marginTop: 20 }}>
           <div style={{ fontWeight: 650, marginBottom: 8, color: "#3c4658" }}>
-            不会做清单 · {skipList.length} 题（点题回看，会了点「移出」）
+            不会做 · {skipList.length} 题（点题回看，会了点「移出」）
           </div>
           {skipList.length === 0 ? (
             <p style={{ color: "#5c6b7a", fontSize: "0.85rem" }}>还没有标记过「不会做」的题。</p>
           ) : (
             <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>
-              {skipList.map((e) => (
-                <li key={e.id} style={{ marginBottom: 6, display: "flex", gap: 6, alignItems: "stretch" }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuestion(e.question);
-                      setShowAnalysis(false);
-                      setCopied(false);
-                    }}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      textAlign: "left",
-                      font: "0.85rem/1.5 system-ui,sans-serif",
-                      color: "#2f3a4a",
-                      background: "#fff",
-                      border: "1px solid #d5ddd8",
-                      borderRadius: 8,
-                      padding: "8px 10px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <span style={{ color: "#8a94a4", marginRight: 8 }}>
-                      {e.question.difficulty ? `${DIFFICULTY_LABEL[e.question.difficulty] ?? e.question.difficulty} · ` : ""}
-                      {e.markedAt.slice(5, 10).replace("-", "/")}
-                    </span>
-                    {cleanSnippet(e.question.stem).slice(0, 60)}
-                    {cleanSnippet(e.question.stem).length > 60 ? "…" : ""}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeSkipEntry(e.id)}
-                    style={btn(accent, false)}
-                    title="这题会了，从清单移除"
-                  >
-                    移出
-                  </button>
-                </li>
-              ))}
+              {skipList.map((e) =>
+                renderPracticeEntry(
+                  e,
+                  `${e.question.difficulty ? `${DIFFICULTY_LABEL[e.question.difficulty] ?? e.question.difficulty} · ` : ""}`,
+                  () => removeSkipEntry(e.id),
+                ),
+              )}
+            </ol>
+          )}
+          <div style={{ fontWeight: 650, margin: "16px 0 8px", color: "#3c4658" }}>
+            AI 批改全对 · {doneList.length} 题（点题回看，忘了点「移出」）
+          </div>
+          {doneList.length === 0 ? (
+            <p style={{ color: "#5c6b7a", fontSize: "0.85rem" }}>还没有 AI 批改全对的题。</p>
+          ) : (
+            <ol style={{ listStyle: "none", padding: 0, margin: 0 }}>
+              {doneList.map((e) =>
+                renderPracticeEntry(
+                  e,
+                  `全对${e.score != null ? ` ${e.score}分` : ""}${e.question.difficulty ? ` · ${DIFFICULTY_LABEL[e.question.difficulty] ?? e.question.difficulty}` : ""} · `,
+                  () => removeDoneEntry(e.id),
+                ),
+              )}
             </ol>
           )}
         </div>
@@ -947,6 +1027,8 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
             question={question}
             onNextQuestion={() => generate()}
             onSkipQuestion={() => markWontDo()}
+            onGradedAllCorrect={(score) => recordGradedDone(score)}
+            onGradedWrong={() => recordWontDo()}
             difficulty={difficulty}
             onDifficultyChange={setDifficulty}
             onClose={() => setDraftOpen(false)}
