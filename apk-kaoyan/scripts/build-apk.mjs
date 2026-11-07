@@ -73,6 +73,23 @@ if (!fs.existsSync(path.join(jdkHome, "bin", "javac.exe"))) {
 const serverUrl = resolveServerUrl();
 console.log(`[apk-kaoyan] 接口电脑：${serverUrl}`);
 
+// 1.2) Tailscale 组网地址（家里这台电脑的 tailnet IP，稳定不漂移）：
+//      手机装 Tailscale 登录同账号时，人在外面也能直连电脑，不依赖隧道 VM
+function detectTailnetOrigin() {
+  try {
+    const res = spawnSync("tailscale", ["ip", "-4"], { encoding: "utf8", shell: process.platform === "win32" });
+    const ip = (res.stdout || "").trim().split(/\r?\n/)[0];
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) {
+      console.log(`[apk-kaoyan] Tailscale 直连：http://${ip}:${PORT}`);
+      return `http://${ip}:${PORT}`;
+    }
+  } catch {
+    // 没有 tailscale CLI 就跳过
+  }
+  return "";
+}
+const tailnetOrigin = detectTailnetOrigin();
+
 // 1.5) 手机直连出题配置：从 ~/.zcode/v2/provider_config.json 读 rabbit 规则（同 server/kaoyanQuiz.mjs loadRabbit），
 //      烘 VITE_KAOYAN_DIRECT_BASE/KEY/MODEL —— key 会随 APK 公开，个人工具接受此 tradeoff
 function resolveDirectLlm() {
@@ -107,6 +124,8 @@ run("npx", ["vite", "build", "--outDir", wwwDir, "--emptyOutDir"], {
     ...process.env,
     VITE_CHAT_API_URL: serverUrl,
     VITE_DEFAULT_TAB: "kaoyanMath",
+    // Tailscale 直连源（fetchChatApi 第二候选）：手机 tailnet 内直达家里这台
+    ...(tailnetOrigin ? { VITE_KAOYAN_TAILNET_ORIGIN: tailnetOrigin } : {}),
     // 隧道地址发现（fetchChatApi 的备源）：LAN IP 漂移时自动改走隧道，与续连页同一个 Gist
     VITE_SERVER_GIST_ID: "23062ac03eb13fccda5fdf845ec27258",
     ...(directLlm

@@ -109,6 +109,9 @@ export function getChatApiUrl(): string {
 let pinnedOrigin = "";
 let gistHydrateKicked = false;
 
+/** Tailscale 直连源：家里这台电脑的 tailnet IP（打包时探测烘入），手机 tailnet 内可用 */
+const TAILNET_ORIGIN = import.meta.env.VITE_KAOYAN_TAILNET_ORIGIN?.trim() ?? "";
+
 function nativeGistOrigin(): string {
   if (!isCapacitorNative()) return "";
   if (!gistHydrateKicked) {
@@ -121,14 +124,15 @@ function nativeGistOrigin(): string {
 }
 
 /**
- * kaoyan 页等 App 内数据请求统一走这里：主源（LAN）网络层失败时自动改试 Gist 隧道源，
+ * kaoyan 页等 App 内数据请求统一走这里：主源（LAN）网络层失败时依次改试
+ * Tailscale 直连（家里这台，手机装 Tailscale 时可用）、Gist 隧道源，
  * 通了的源记住给后续请求用。HTTP 4xx/5xx 不算源失效（那是业务错误），原样返回。
  */
 export async function fetchChatApi(path: string, init?: RequestInit): Promise<Response> {
   const candidates: string[] = [];
   const primary = getChatProxyOrigin();
   if (pinnedOrigin) candidates.push(pinnedOrigin);
-  for (const o of [primary, nativeGistOrigin()]) {
+  for (const o of [primary, isCapacitorNative() ? TAILNET_ORIGIN : "", nativeGistOrigin()]) {
     if (o && !candidates.includes(o)) candidates.push(o);
   }
   let lastErr: unknown = null;
