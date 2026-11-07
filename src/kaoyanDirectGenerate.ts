@@ -2,19 +2,17 @@
  * 考研出题·手机直连 LLM（Capacitor APK 专用）。
  * 服务端同款逻辑的精简移植（server/kaoyanQuiz.mjs）：单模型、无降级链，
  * OpenAI 兼容端点（rabbitapi），JSON/SSE 两种返回都收。
- * 端点与 Key 由 apk-kaoyan 打包脚本从 ~/.zcode/v2/provider_config.json 读出烘进包
- * （VITE_KAOYAN_DIRECT_BASE/KEY/MODEL）——包是公开可下载的，等于 key 随包公开，个人工具可接受。
+ * 端点/Key/模型两级来源（kaoyanDirectConfig.ts）：App 内「API 设置」手动填的
+ * （localStorage，只存这台手机）优先，其次打包脚本烘进包的 VITE_KAOYAN_DIRECT_*
+ * （从 ~/.zcode/v2/provider_config.json 读 rabbit 规则——包公开可下载，烘包 key 等于随包公开，个人工具可接受）。
  * 网页端（桌面/隧道/PWA）不启用：hasDirectConfig() 只在 Capacitor 原生 + 有配置时为真。
  * 提示词与 server/kaoyanQuiz.mjs 的 PROMPTS 保持一致，改动两边要同步。
  */
 import { repairMathDelims } from "./mathRepair";
-
-const DIRECT_BASE = import.meta.env.VITE_KAOYAN_DIRECT_BASE?.trim() ?? "";
-const DIRECT_KEY = import.meta.env.VITE_KAOYAN_DIRECT_KEY?.trim() ?? "";
-const DIRECT_MODEL = import.meta.env.VITE_KAOYAN_DIRECT_MODEL?.trim() ?? "";
+import { resolveDirectConfig, type DirectLlmConfig } from "./kaoyanDirectConfig";
 
 export function hasDirectConfig(): boolean {
-  return !!(DIRECT_BASE && DIRECT_KEY && DIRECT_MODEL);
+  return resolveDirectConfig() != null;
 }
 
 export type DirectQuestion = {
@@ -287,14 +285,27 @@ function errorDetailFromBody(raw: unknown): string {
   return typeof msg === "string" && msg.trim() ? `：${msg.trim().slice(0, 120)}` : "";
 }
 
-async function chatOnce(system: string, user: string): Promise<string> {
-  const url = `${DIRECT_BASE}/v1/chat/completions`;
-  const headers = { Authorization: `Bearer ${DIRECT_KEY}`, "Content-Type": "application/json" };
+async function chatOnce(
+  system: string,
+  user: string,
+  opts?: { images?: string[]; config?: DirectLlmConfig },
+): Promise<string> {
+  const cfg = opts?.config ?? resolveDirectConfig();
+  if (!cfg) throw new Error("未配置直连 API（App 内「API 设置」里填，或重新打包含烘包配置的包）");
+  const url = `${cfg.baseUrl}/v1/chat/completions`;
+  const headers = { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" };
+  const images = opts?.images ?? [];
+  const userContent = images.length
+    ? [
+        { type: "text", text: user },
+        ...images.map((u) => ({ type: "image_url", image_url: { url: u } })),
+      ]
+    : user;
   const body = {
-    model: DIRECT_MODEL,
+    model: cfg.model,
     messages: [
       { role: "system", content: system },
-      { role: "user", content: user },
+      { role: "user", content: userContent },
     ],
     temperature: 0.8,
     max_tokens: 4000,
@@ -311,7 +322,7 @@ async function chatOnce(system: string, user: string): Promise<string> {
       readTimeout: 120000,
     });
     if (res.status < 200 || res.status >= 300) {
-      throw new Error(`出题接口 ${DIRECT_MODEL} ${res.status}${errorDetailFromBody(res.data)}`);
+      throw new Error(`直连接口 ${cfg.model} ${res.status}${errorDetailFromBody(res.data)}`);
     }
     const rawText = typeof res.data === "string" ? res.data : JSON.stringify(res.data);
     const ctLike = rawText.trimStart();
@@ -321,7 +332,7 @@ async function chatOnce(system: string, user: string): Promise<string> {
     if (!content.trim()) content = contentFromSse(rawText);
     if (!content.trim()) {
       const detail = errorDetailFromBody(res.data);
-      throw new Error(detail ? `${DIRECT_MODEL} 返回错误${detail}` : `${DIRECT_MODEL} 返回为空`);
+      throw new Error(detail ? `${cfg.model} 返回错误${detail}` : `${cfg.model} 返回为空`);
     }
     return content;
   }
@@ -333,7 +344,7 @@ async function chatOnce(system: string, user: string): Promise<string> {
     } catch {
       // 读 body 失败就只报状态码
     }
-    throw new Error(`出题接口 ${DIRECT_MODEL} ${res.status}${detail}`);
+    throw new Error(`直连接口 ${cfg.model} ${res.status}${detail}`);
   }
   const ct = res.headers.get("content-type") || "";
   let content = "";
@@ -352,7 +363,7 @@ async function chatOnce(system: string, user: string): Promise<string> {
   } else {
     content = contentFromJson(JSON.parse(await res.text()));
   }
-  if (!content.trim()) throw new Error(`${DIRECT_MODEL} 返回为空`);
+  if (!content.trim()) throw new Error(`${cfg.model} 返回为空`);
   return content;
 }
 
@@ -376,6 +387,7 @@ function finalizeKaoyanQuestion(
   q: Record<string, unknown>,
   dup: DirectQuestion["dup"],
   req = "",
+  model = "",
 ): DirectQuestion {
   let choices: { key: string; text: string }[] | null = null;
   const rawChoices = q.choices;
@@ -396,7 +408,7 @@ function finalizeKaoyanQuestion(
   return {
     subject: kind,
     difficulty: diff,
-    model: DIRECT_MODEL,
+    model,
     ...(req ? { req } : {}),
     stem,
     choices: choices as DirectQuestion["choices"],
@@ -416,6 +428,7 @@ export async function directGenerateKaoyanQuestion(opts: {
   const kind = opts.subject === "english" || opts.subject === "mechanical" ? opts.subject : "math";
   const diff = normalizeDifficulty(opts.difficulty);
   const req = normalizeRequirement(opts.requirement);
+  const modelName = resolveDirectConfig()?.model ?? "";
   const priorStems = opts.priorStems.filter(Boolean);
   const avoidClause = priorStems.length
     ? "\n\n下面这些题最近出过，新题的考点、题设数据和问法都不要与它们重复：\n" +
@@ -451,7 +464,7 @@ export async function directGenerateKaoyanQuestion(opts: {
     const sim = maxSimilarity(stem, priorStems);
     if (!best || sim < best.sim) best = { stem, q, sim };
     if (sim < DUP_SIMILARITY) {
-      return finalizeKaoyanQuestion(kind, diff, stem, q, { attempts: attempt, similarity: sim, deduped: attempt > 1 }, req);
+      return finalizeKaoyanQuestion(kind, diff, stem, q, { attempts: attempt, similarity: sim, deduped: attempt > 1 }, req, modelName);
     }
   }
   if (!best) {
@@ -462,7 +475,58 @@ export async function directGenerateKaoyanQuestion(opts: {
     similarity: best.sim,
     deduped: true,
     stillSimilar: true,
-  }, req);
+  }, req, modelName);
+}
+
+/* ---------- AI 批改直连（与 server/kaoyanQuiz.mjs checkKaoyanWork 同步，acceptance=false 分支） ---------- */
+
+const CHECK_SUBJECT: Record<string, string> = {
+  math: "考研数学一",
+  english: "考研英语一",
+  mechanical: "考研机械设计基础",
+};
+
+/** 手机直连批改：草稿文本 + 手写截图走配置的 OpenAI 兼容视觉模型，不经过电脑 */
+export async function directCheckKaoyanWork(opts: {
+  subject: string;
+  stem: string;
+  answer: string;
+  analysis: string;
+  draft: string;
+  draftImage?: string | null;
+}): Promise<{ review: string; model: string }> {
+  const cfg = resolveDirectConfig();
+  if (!cfg) throw new Error("未配置直连 API");
+  const kind = opts.subject === "english" || opts.subject === "mechanical" ? opts.subject : "math";
+  const stemText = String(opts.stem || "").trim();
+  if (!stemText) throw new Error("缺少题干");
+  const draftText = String(opts.draft || "").trim();
+  const images: string[] = [];
+  const di = String(opts.draftImage || "");
+  if (di) {
+    if (!/^data:image\/(png|jpe?g);base64,/.test(di)) throw new Error("手写截图格式不对");
+    if (di.length > 8000000) throw new Error("手写截图太大");
+    images.push(di);
+  }
+  if (!draftText && !images.length) throw new Error("草稿是空的");
+  const system =
+    `你是${CHECK_SUBJECT[kind]}辅导老师，负责批改学生的解题草稿。学生草稿可能不完整、分块记录，公式可能用 LaTeX 记，` +
+    "也可能是一张手写笔迹的截图（题目本身可能也贴在纸上，只需当上下文，不用批改题目本身）。批改要求：" +
+    "1) 逐步核对草稿里的每一步：对的简要确认，错的指出具体错在哪一步、为什么错；" +
+    "2) 草稿没写完或思路断了的部分，补出正确解法要点；" +
+    "3) 最后给总分（满分 10 分）和一句话总结。" +
+    "输出简体中文，数学公式一律用 \\(...\\) 定界，条理用短段落和编号，不要客套。";
+  const user =
+    `【题目】\n${stemText}\n\n【参考答案】\n${String(opts.answer || "").trim() || "（无）"}\n` +
+    `${String(opts.analysis || "").trim()}\n\n【学生草稿】\n${draftText || "（手写草稿，见附图）"}\n\n请批改。`;
+  const content = await chatOnce(system, user, { images, config: cfg });
+  return { review: repairMathDelims(content.trim()), model: cfg.model };
+}
+
+/** 「API 设置」里测试连接：用传入（未保存）的配置发一条最小请求 */
+export async function testDirectLlm(cfg: DirectLlmConfig): Promise<string> {
+  const content = await chatOnce("你是助手。", "只回复两个字：好的", { config: cfg });
+  return content.trim().slice(0, 60) || "（空回复）";
 }
 
 /** 本地时区 YYYY-MM-DD（与 server todayKey 一致），直连出的题进手机镜像题库时用 */

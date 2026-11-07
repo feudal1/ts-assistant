@@ -8,7 +8,8 @@ import {
 import { toPng, getFontEmbedCSS } from "html-to-image";
 import MathText from "./MathText";
 import KaoyanInkCanvas, { INK_COLOR, type InkDoc, type InkImage, type InkStroke } from "./KaoyanInkCanvas";
-import { fetchChatApi } from "./chatProxyUrl";
+import { fetchChatApi, isCapacitorNative } from "./chatProxyUrl";
+import { directCheckKaoyanWork, hasDirectConfig } from "./kaoyanDirectGenerate";
 
 export type DraftBlock = { id: string; text: string };
 
@@ -813,36 +814,61 @@ export default function KaoyanScratchPaper({
     setReview(null);
     setReviewAt("");
     setReviewError("");
+    // 直连失败原因先记下：电脑接口也失败时两段错误一起报，方便定位
+    let directErr = "";
     try {
       // 手写笔迹截图成一张图发给视觉模型；同时有文本块就两者都发
       const draftImage = inkDoc.strokes.length ? await inkDocToJpeg(inkDoc) : null;
       if (!draft && !draftImage) throw new Error("手写截图生成失败，稍后再试");
       const checkedAt = new Date().toISOString();
-      const res = await fetchChatApi("/api/kaoyan/check", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: questionId,
-          subject,
-          stem: question.stem,
-          answer: question.answer,
-          analysis: question.analysis,
-          draft,
-          ...(draftImage ? { draftImage } : {}),
-        }),
-      });
-      const data = (await res.json()) as { ok?: boolean; message?: string; review?: string; model?: string };
-      if (!res.ok || !data.ok || !data.review) {
-        throw new Error(data.message || "批改失败");
+      let reviewText = "";
+      let reviewModelName = "";
+      // APK 直连批改：手动配置的 OpenAI 兼容 API（模型需能看图），失败回落电脑接口
+      if (isCapacitorNative() && hasDirectConfig()) {
+        try {
+          const dr = await directCheckKaoyanWork({
+            subject,
+            stem: question.stem,
+            answer: question.answer,
+            analysis: question.analysis,
+            draft,
+            draftImage,
+          });
+          reviewText = dr.review;
+          reviewModelName = dr.model;
+        } catch (e) {
+          directErr = e instanceof Error ? e.message : String(e);
+        }
       }
-      setReview(data.review);
-      setReviewModel(data.model || "");
+      if (!reviewText) {
+        const res = await fetchChatApi("/api/kaoyan/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: questionId,
+            subject,
+            stem: question.stem,
+            answer: question.answer,
+            analysis: question.analysis,
+            draft,
+            ...(draftImage ? { draftImage } : {}),
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; message?: string; review?: string; model?: string };
+        if (!res.ok || !data.ok || !data.review) {
+          throw new Error(data.message || "批改失败");
+        }
+        reviewText = data.review;
+        reviewModelName = data.model || "";
+      }
+      setReview(reviewText);
+      setReviewModel(reviewModelName);
       setReviewAt(checkedAt);
       // 批改结果本地留底（服务器 reviews/ 目录之外的 localStorage 兜底），重开草稿纸还能看到
       try {
         window.localStorage.setItem(
           reviewLocalKey(questionId),
-          JSON.stringify({ review: data.review, model: data.model || "", checkedAt }),
+          JSON.stringify({ review: reviewText, model: reviewModelName, checkedAt }),
         );
       } catch {
         // 存不进去就算了
@@ -854,12 +880,13 @@ export default function KaoyanScratchPaper({
         body: JSON.stringify({
           subject,
           stem: question.stem,
-          review: data.review,
-          model: data.model || "",
+          review: reviewText,
+          model: reviewModelName,
         }),
       }).catch(() => {});
     } catch (e) {
-      setReviewError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setReviewError(directErr ? `直连批改失败：${directErr}；电脑接口：${msg}` : msg);
     } finally {
       setChecking(false);
     }

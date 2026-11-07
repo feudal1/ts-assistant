@@ -3,6 +3,7 @@ import MathText from "./MathText";
 import KaoyanScratchPaper from "./KaoyanScratchPaper";
 import ModelPicker from "./ModelPicker";
 import MusicFloatWidget from "./MusicFloatWidget";
+import KaoyanApiSettings from "./KaoyanApiSettings";
 import { requestRootTab } from "./rootTabs";
 import { fetchChatApi, isCapacitorNative } from "./chatProxyUrl";
 import * as bank from "./kaoyanLocalBank";
@@ -93,6 +94,8 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   const [moving, setMoving] = useState(false);
   /** APK 离线模式：history/folders 来自手机本地镜像题库（联网时自动整包同步） */
   const [offlineBank, setOfflineBank] = useState<{ count: number; syncedAt?: string } | null>(null);
+  /** APK「API 设置」卡开合（手动配直连 LLM 三件套，存手机本地） */
+  const [apiOpen, setApiOpen] = useState(false);
   const SUBJECT_META: Record<KaoyanSubject, { accent: string; title: string }> = {
     math: { accent: "#2a7a5c", title: "考研数学一" },
     english: { accent: "#3a5a9a", title: "考研英语一" },
@@ -528,8 +531,19 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         >
           模型设置
         </button>
+        {isCapacitorNative() ? (
+          <button
+            type="button"
+            onClick={() => setApiOpen((v) => !v)}
+            style={btn(accent, false)}
+            title="配置手机直连 AI 的 API 地址 / Key / 模型（只存这台手机）"
+          >
+            {apiOpen ? "收起API" : "API设置"}
+          </button>
+        ) : null}
         <ModelPicker page="quiz" style={{ marginLeft: "auto" }} />
       </div>
+      {isCapacitorNative() && apiOpen ? <KaoyanApiSettings accent={accent} /> : null}
       {offlineBank ? (
         <p
           style={{
@@ -544,7 +558,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         >
           离线题库 · {offlineBank.count} 题（上次同步
           {offlineBank.syncedAt ? ` ${formatSyncedAt(offlineBank.syncedAt)}` : ""}）。可翻题做题看解析；
-          出题 / AI 批改 / 导入要连上电脑后刷新恢复。
+          出题 / AI 批改走「API 设置」里的直连配置，导入题库要连上电脑。
         </p>
       ) : null}
       {importFile ? (
