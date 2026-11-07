@@ -339,11 +339,24 @@ code{font-size:.8rem;word-break:break-all;color:#8b9aab}
         echo '<p class="hint" id="reconnectHint">点「点击续连」后应弹出提示。若没弹窗，再用「表单备用」；仍不行就在聊天说「续连」。</p>';
     }
     echo '<p class="status" id="status"></p>';
+    // APK 下载：优先 apk/ 下带版本号的最新包（kaoyan-v1.11.apk / feudal3d-v1.4.apk），没有则回退固定名
+    $apkLatest = [];
+    foreach (glob(__DIR__ . '/apk/*.apk') ?: [] as $apkFile) {
+        $bn = basename($apkFile);
+        if (preg_match('/^(kaoyan|feudal3d)-v(\d+\.\d+\.\d+)\.apk$/', $bn, $m)) {
+            $key = $m[1];
+            if (!isset($apkLatest[$key]) || version_compare($m[2], $apkLatest[$key][1], '>')) {
+                $apkLatest[$key] = ['/apk/' . $bn, $m[2]];
+            }
+        }
+    }
+    $feudal3dApk = $apkLatest['feudal3d'] ?? ['/apk/feudal3d.apk', ''];
+    $kaoyanApk = $apkLatest['kaoyan'] ?? ['/apk/kaoyan.apk', ''];
     echo '<div class="links">';
     echo '<a href="' . htmlspecialchars($refreshHref, ENT_QUOTES, 'UTF-8') . '" id="linkRefresh">刷新</a>';
     echo '<a href="?reconnect=1' . ($pathQuery !== '' ? '&path=' . rawurlencode($pathQuery) : '') . '">强制续连页</a>';
-    echo '<a href="/apk/feudal3d.apk">Feudal3D 安卓 APK 下载</a>';
-    echo '<a href="/apk/kaoyan.apk">考研数学 安卓 APK 下载</a>';
+    echo '<a href="' . htmlspecialchars($feudal3dApk[0], ENT_QUOTES, 'UTF-8') . '">Feudal3D 安卓 APK' . ($feudal3dApk[1] !== '' ? ' v' . $feudal3dApk[1] : '') . ' 下载</a>';
+    echo '<a href="' . htmlspecialchars($kaoyanApk[0], ENT_QUOTES, 'UTF-8') . '">考研数学 安卓 APK' . ($kaoyanApk[1] !== '' ? ' v' . $kaoyanApk[1] : '') . ' 下载</a>';
     echo '</div></div>';
     echo '<script>
 (function(){

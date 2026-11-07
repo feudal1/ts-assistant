@@ -252,11 +252,21 @@ function repasteQuestionImage(doc: InkDoc, shot: InkImage): InkDoc {
  * 重开草稿纸自动找回上一次批改。
  * question 不传时是共用草稿纸（出题页没开题也能随手演算），没有题目贴图和 AI 批改。
  */
+/** 「下一题」难度的简短标签（与出题页 KaoyanDifficulty 对应） */
+const NEXT_DIFF_LABEL: Record<"easy" | "medium" | "hard", string> = {
+  easy: "简单",
+  medium: "中等",
+  hard: "困难",
+};
+
 export default function KaoyanScratchPaper({
   questionId,
   subject,
   question,
   onNextQuestion,
+  onSkipQuestion,
+  difficulty,
+  onDifficultyChange,
   onClose,
 }: {
   questionId: string;
@@ -269,6 +279,11 @@ export default function KaoyanScratchPaper({
   } | null;
   /** 点「下一题」：出题页生成新题并换过来（草稿纸组件因题目 id 变化整体重挂） */
   onNextQuestion?: () => Promise<void>;
+  /** 点「不会做」：当前题记入出题页的「不会做」清单，然后出下一题 */
+  onSkipQuestion?: () => Promise<void>;
+  /** 「下一题」难度（出题页状态）；传了才显示难度切换 */
+  difficulty?: "easy" | "medium" | "hard";
+  onDifficultyChange?: (d: "easy" | "medium" | "hard") => void;
   onClose: () => void;
 }) {
   const hasQuestion = !!question;
@@ -927,6 +942,15 @@ export default function KaoyanScratchPaper({
     }
   }
 
+  /** 批改判有错（总分 <10）或批改请求失败时，「AI 批改」标题显示红色 */
+  const reviewHasError = Boolean(reviewError) || (() => {
+    if (!review) return false;
+    const m =
+      /(?:总分|得分|评分)\D{0,8}(\d+(?:\.\d+)?)/.exec(review) ??
+      /(\d+(?:\.\d+)?)\s*\/\s*10\b/.exec(review);
+    return m ? Number(m[1]) < 10 : false;
+  })();
+
   const saveLabel =
     saveState === "loading"
       ? "读取中…"
@@ -1050,6 +1074,56 @@ export default function KaoyanScratchPaper({
             {videoMsg}
           </span>
         ) : null}
+        {hasQuestion && onNextQuestion && difficulty && onDifficultyChange ? (
+          <span
+            role="group"
+            aria-label="下一题难度"
+            title="下一题的难度（改的是出题页的难度选择）"
+            style={{
+              display: "inline-flex",
+              border: "1px solid #c9c4ae",
+              borderRadius: 8,
+              overflow: "hidden",
+            }}
+          >
+            {(["easy", "medium", "hard"] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                disabled={nextBusy}
+                onClick={() => onDifficultyChange(d)}
+                style={{
+                  ...toolBtn,
+                  border: "none",
+                  borderRadius: 0,
+                  padding: "5px 8px",
+                  fontSize: "0.75rem",
+                  background: difficulty === d ? "#4a4636" : "#fff",
+                  color: difficulty === d ? "#fff" : "#4a4636",
+                }}
+              >
+                {NEXT_DIFF_LABEL[d]}
+              </button>
+            ))}
+          </span>
+        ) : null}
+        {hasQuestion && onSkipQuestion ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (nextBusy) return;
+              setNextBusy(true);
+              void onSkipQuestion()
+                .catch(() => {})
+                .finally(() => setNextBusy(false));
+            }}
+            disabled={nextBusy}
+            style={toolBtn}
+            title="这题记进「不会做」清单（出题页「不会做清单」可查看/点回看），然后按上面难度出下一题"
+          >
+            {nextBusy ? "跳题中…" : "不会做"}
+          </button>
+        ) : null}
         {hasQuestion && onNextQuestion ? (
           <button
             type="button"
@@ -1080,7 +1154,13 @@ export default function KaoyanScratchPaper({
           {review || reviewError ? (
             <div style={reviewCardStyle}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-                <span style={{ fontWeight: 650, fontSize: "0.9rem", color: "#1f5c3a" }}>
+                <span
+                  style={{
+                    fontWeight: 650,
+                    fontSize: "0.9rem",
+                    color: reviewHasError ? "#9b2c2c" : "#1f5c3a",
+                  }}
+                >
                   AI 批改{reviewModel ? `（${reviewModel}）` : ""}
                 </span>
                 {reviewAt ? (
