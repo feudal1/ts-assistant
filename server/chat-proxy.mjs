@@ -10,6 +10,7 @@ process.on("uncaughtException", (error) => {
 });
 
 import net from "node:net";
+import { homedir } from "node:os";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";
 import { closeSync, createReadStream, existsSync, openSync, promises as fs, readFileSync, statSync, watch as fsWatch, watchFile, writeFileSync } from "node:fs";
@@ -2537,20 +2538,12 @@ function resolveAliVisionUpstream() {
 }
 
 /**
+ * 默认上游（非 zcode 路由）：附图 → 阿里云 DashScope（有 key）否则 DeepSeek 视觉；
+ * 纯文本 → DeepSeek。provider=zcode 请求由 pickUpstreamChatChain 另行前置 GLM。
  * @returns {{ url: string; apiKey: string; model: string }}
  */
-function pickUpstreamChat(messages) {
+function pickDefaultUpstreamChat(messages) {
   const vision = messagesUseVision(messages);
-  // 请求指定 provider=zcode（或 model 以 glm 开头）且已配 Key → 智谱 GLM（含多模态）
-  const preferZcode =
-    chatRequestContext.getStore()?.preferZcode === true && Boolean(ZCODE_API_KEY);
-  if (preferZcode) {
-    return {
-      url: `${ZCODE_API_BASE.replace(/\/$/, "")}/chat/completions`,
-      apiKey: ZCODE_API_KEY,
-      model: ZCODE_MODEL,
-    };
-  }
   if (vision) {
     const ali = resolveAliVisionUpstream();
     if (ali.apiKey) {
@@ -2583,6 +2576,90 @@ function pickUpstreamChat(messages) {
     apiKey: DEEPSEEK_API_KEY,
     model: (process.env.DEEPSEEK_MODEL || "deepseek-chat").trim(),
   };
+}
+
+const ZCODE_PROVIDER_CONFIG_PATH = path.join(homedir(), ".zcode", "v2", "provider_config.json");
+
+/** baseUrl → OpenAI 兼容 chat/completions 端点：以 /v1、/api/paas/v4、/api/anthropic 结尾的直接拼，否则补 /v1 */
+function openAiCompatChatUrl(baseUrl) {
+  const b = String(baseUrl || "").trim().replace(/\/+$/, "");
+  if (!b) return "";
+  if (/\/(?:v1|api\/paas\/v4|api\/anthropic)$/.test(b)) return `${b}/chat/completions`;
+  return `${b}/v1/chat/completions`;
+}
+
+/** provider_config.json（ZCode CLI 的供应商配置）里其它 OpenAI 兼容供应商，作 plain 对话兜底。
+ *  60s 缓存；只取 type=openai-chat-completions（或缺省）且有 key+baseUrl+模型的；
+ *  OpenRouter 免费模型垫底。 */
+let providerFallbackCache = { ts: 0, list: [] };
+function loadProviderFallbackUpstreams() {
+  if (Date.now() - providerFallbackCache.ts < 60_000) return providerFallbackCache.list;
+  const out = [];
+  try {
+    const cfg = JSON.parse(readFileSync(ZCODE_PROVIDER_CONFIG_PATH, "utf8"));
+    const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
+    for (const r of rules) {
+      const api = r?.config?.api || {};
+      const apiType = String(api.type || "");
+      if (apiType && apiType !== "openai-chat-completions") continue;
+      const baseUrl = String(api.baseUrl || "").trim();
+      const apiKey = String(r?.config?.access?.apiKey || "").trim();
+      const models = Array.isArray(r?.config?.modelOrder) && r.config.modelOrder.length
+        ? r.config.modelOrder
+        : r?.config?.personalModelIds;
+      const model = String(Array.isArray(models) ? models[0] : models || "").trim();
+      const url = openAiCompatChatUrl(baseUrl);
+      if (!url || !apiKey || !model) continue;
+      out.push({
+        url,
+        apiKey,
+        model,
+        label: `${r?.providerName || "provider"}/${model}`,
+        openrouter: /openrouter\.ai/i.test(baseUrl),
+      });
+    }
+  } catch {
+    // 配置读不到 → 无兜底
+  }
+  out.sort((a, b) => Number(a.openrouter) - Number(b.openrouter));
+  providerFallbackCache = { ts: Date.now(), list: out };
+  return out;
+}
+
+/**
+ * plainCompletion 上游候选链（按序尝试，失败自动换下一家）：
+ * provider=zcode（或 model 以 glm 开头）且已配 Key → 智谱 GLM 打头，
+ * 默认上游（DeepSeek/视觉链）第二，其后追加 provider_config.json 里的其它
+ * 供应商兜底（game-buddy 陪玩等显式走 zcode 路由的请求受益）；
+ * 非 zcode 请求返回单元素链，行为与之前一致。
+ * allowReasoningEffort=false 的兜底不透传 reasoning_effort（陌生参数怕被网关 400）。
+ */
+function pickUpstreamChatChain(messages) {
+  const preferZcode =
+    chatRequestContext.getStore()?.preferZcode === true && Boolean(ZCODE_API_KEY);
+  if (!preferZcode) {
+    const def = pickDefaultUpstreamChat(messages);
+    return [{ ...def, label: "default", allowReasoningEffort: true }];
+  }
+  const chain = [{
+    url: `${ZCODE_API_BASE.replace(/\/$/, "")}/chat/completions`,
+    apiKey: ZCODE_API_KEY,
+    model: ZCODE_MODEL,
+    label: `zcode/${ZCODE_MODEL}`,
+    allowReasoningEffort: true,
+  }];
+  try {
+    const def = pickDefaultUpstreamChat(messages);
+    if (!chain.some((u) => u.url === def.url)) {
+      chain.push({ ...def, label: "default", allowReasoningEffort: true });
+    }
+  } catch {
+    // 默认上游没配 key（如纯文本无 DEEPSEEK_API_KEY）→ 只剩 zcode + 供应商兜底
+  }
+  for (const fb of loadProviderFallbackUpstreams()) {
+    if (!chain.some((u) => u.url === fb.url)) chain.push({ ...fb, allowReasoningEffort: false });
+  }
+  return chain;
 }
 
 /** ReAct 工具说明与 SolidWorks 插件纪律（注入 system） */
@@ -5592,46 +5669,63 @@ async function completeChatWithAgentTools(initialMessages) {
   });
 }
 
-/** 无 tools 单次补全 */
+/** 无 tools 单次补全：上游候选链按序尝试，失败（网络/HTTP/超时）自动换下一家 */
 async function completeChatPlain(initialMessages) {
-  const { url, apiKey, model } = pickUpstreamChat(initialMessages);
+  const chain = pickUpstreamChatChain(initialMessages);
   const reasoningEffort = chatRequestContext.getStore()?.reasoningEffort;
-  const upstream = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: initialMessages,
-      stream: false,
-      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
-    }),
-  });
+  let lastError = null;
+  for (let i = 0; i < chain.length; i++) {
+    const up = chain[i];
+    try {
+      const upstream = await fetch(up.url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${up.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: up.model,
+          messages: initialMessages,
+          stream: false,
+          ...(reasoningEffort && up.allowReasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+        }),
+        signal: AbortSignal.timeout(120_000),
+      });
 
-  const raw = await upstream.text();
-  if (!upstream.ok) {
-    throw new Error(raw || `DeepSeek HTTP ${upstream.status}`);
+      const raw = await upstream.text();
+      if (!upstream.ok) {
+        throw new Error(raw || `${up.label} HTTP ${upstream.status}`);
+      }
+
+      let content = "";
+      let usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+      try {
+        const data = JSON.parse(raw);
+        content = data?.choices?.[0]?.message?.content?.toString() ?? "";
+        usageAcc = mergeChatUsage(usageAcc, data?.usage);
+      } catch {
+        content = raw;
+      }
+
+      const displayText = content.trim() || "（无回复内容）";
+      if (i > 0) {
+        console.log(`[chat-proxy] plain 上游回退成功：${up.label}（前面 ${i} 家失败）`);
+      }
+      return {
+        reply: displayText,
+        toolTrace: [],
+        usage: usageAcc,
+      };
+    } catch (e) {
+      lastError = e;
+      console.error(
+        `[chat-proxy] plain 上游 ${up.label} 失败${i + 1 < chain.length ? "，切换下一家" : ""}:`,
+        e instanceof Error ? e.message : e,
+      );
+    }
   }
-
-  let content = "";
-  let usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-  try {
-    const data = JSON.parse(raw);
-    content = data?.choices?.[0]?.message?.content?.toString() ?? "";
-    usageAcc = mergeChatUsage(usageAcc, data?.usage);
-  } catch {
-    content = raw;
-  }
-
-  const displayText = content.trim() || "（无回复内容）";
-
-  return {
-    reply: displayText,
-    toolTrace: [],
-    usage: usageAcc,
-  };
+  const msg = lastError instanceof Error ? lastError.message : String(lastError);
+  throw new Error(`chat 上游全部失败（${chain.map((u) => u.label).join(" → ")}）：${msg}`);
 }
 
 const server = createServer(async (req, res) => {
