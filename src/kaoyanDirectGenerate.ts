@@ -2,16 +2,16 @@
  * 考研出题·手机直连 LLM（Capacitor APK 专用）。
  * 服务端同款逻辑的精简移植（server/kaoyanQuiz.mjs）：单模型、无降级链，
  * OpenAI 兼容端点（rabbitapi），JSON/SSE 两种返回都收。
- * 端点/Key/模型：App 内「API 设置」手动填的三件套（localStorage，只存这台手机）。
- * APK 分发版不烘 key——每人装完自己配；覆盖升级本地数据保留、配置继续可用。
+ * 端点/Key/模型：App 内「API 设置」手动填的三件套列表（localStorage，只存这台手机），
+ * 按顺序尝试、一个不行退下一个。APK 分发版不烘任何默认值。
  * 网页端（桌面/隧道/PWA）不启用：hasDirectConfig() 只在 Capacitor 原生 + 有配置时为真。
  * 提示词与 server/kaoyanQuiz.mjs 的 PROMPTS 保持一致，改动两边要同步。
  */
 import { repairMathDelims } from "./mathRepair";
-import { resolveDirectConfig, type DirectLlmConfig } from "./kaoyanDirectConfig";
+import { resolveDirectConfigs, type DirectLlmConfig } from "./kaoyanDirectConfig";
 
 export function hasDirectConfig(): boolean {
-  return resolveDirectConfig() != null;
+  return resolveDirectConfigs().length > 0;
 }
 
 export type DirectQuestion = {
@@ -284,16 +284,39 @@ function errorDetailFromBody(raw: unknown): string {
   return typeof msg === "string" && msg.trim() ? `：${msg.trim().slice(0, 120)}` : "";
 }
 
+/**
+ * 单次对话调用：按配置列表顺序逐个尝试，一个失败（网络/HTTP 错/空回复）自动退下一个，
+ * 全部失败才抛错（错误里带各配置的失败原因）。返回实际用成功的配置，供调用方记录 model。
+ */
 async function chatOnce(
   system: string,
   user: string,
   opts?: { images?: string[]; config?: DirectLlmConfig },
+): Promise<{ content: string; config: DirectLlmConfig }> {
+  const configs = opts?.config ? [opts.config] : resolveDirectConfigs();
+  if (!configs.length) throw new Error("未配置直连 API（App 内「API 设置」里填地址/Key/模型）");
+  const images = opts?.images ?? [];
+  const errs: string[] = [];
+  for (const cfg of configs) {
+    try {
+      const content = await chatOnceSingle(system, user, cfg, images);
+      return { content, config: cfg };
+    } catch (e) {
+      errs.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  const detail = errs.length > 1 ? `（${errs.length} 个配置都试过）：${errs.join("；")}` : `：${errs[0] ?? "直连失败"}`;
+  throw new Error(`直连 API 全部失败${detail}`);
+}
+
+async function chatOnceSingle(
+  system: string,
+  user: string,
+  cfg: DirectLlmConfig,
+  images: string[],
 ): Promise<string> {
-  const cfg = opts?.config ?? resolveDirectConfig();
-  if (!cfg) throw new Error("未配置直连 API（App 内「API 设置」里填地址/Key/模型）");
   const url = `${cfg.baseUrl}/v1/chat/completions`;
   const headers = { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" };
-  const images = opts?.images ?? [];
   const userContent = images.length
     ? [
         { type: "text", text: user },
@@ -427,7 +450,7 @@ export async function directGenerateKaoyanQuestion(opts: {
   const kind = opts.subject === "english" || opts.subject === "mechanical" ? opts.subject : "math";
   const diff = normalizeDifficulty(opts.difficulty);
   const req = normalizeRequirement(opts.requirement);
-  const modelName = resolveDirectConfig()?.model ?? "";
+  let usedModel = "";
   const priorStems = opts.priorStems.filter(Boolean);
   const avoidClause = priorStems.length
     ? "\n\n下面这些题最近出过，新题的考点、题设数据和问法都不要与它们重复：\n" +
@@ -443,7 +466,9 @@ export async function directGenerateKaoyanQuestion(opts: {
   for (let attempt = 1; attempt <= 3; attempt++) {
     let content: string;
     try {
-      content = await chatOnce(PROMPTS[kind](diff), `请出一道新题。只返回 JSON。${reqClause}${avoidClause}`);
+      const r = await chatOnce(PROMPTS[kind](diff), `请出一道新题。只返回 JSON。${reqClause}${avoidClause}`);
+      content = r.content;
+      usedModel = r.config.model;
     } catch (e) {
       lastErr = e;
       break;
@@ -463,7 +488,7 @@ export async function directGenerateKaoyanQuestion(opts: {
     const sim = maxSimilarity(stem, priorStems);
     if (!best || sim < best.sim) best = { stem, q, sim };
     if (sim < DUP_SIMILARITY) {
-      return finalizeKaoyanQuestion(kind, diff, stem, q, { attempts: attempt, similarity: sim, deduped: attempt > 1 }, req, modelName);
+      return finalizeKaoyanQuestion(kind, diff, stem, q, { attempts: attempt, similarity: sim, deduped: attempt > 1 }, req, usedModel);
     }
   }
   if (!best) {
@@ -474,7 +499,7 @@ export async function directGenerateKaoyanQuestion(opts: {
     similarity: best.sim,
     deduped: true,
     stillSimilar: true,
-  }, req, modelName);
+  }, req, usedModel);
 }
 
 /* ---------- AI 批改直连（与 server/kaoyanQuiz.mjs checkKaoyanWork 同步，acceptance=false 分支） ---------- */
@@ -494,8 +519,7 @@ export async function directCheckKaoyanWork(opts: {
   draft: string;
   draftImage?: string | null;
 }): Promise<{ review: string; model: string }> {
-  const cfg = resolveDirectConfig();
-  if (!cfg) throw new Error("未配置直连 API");
+  if (!resolveDirectConfigs().length) throw new Error("未配置直连 API");
   const kind = opts.subject === "english" || opts.subject === "mechanical" ? opts.subject : "math";
   const stemText = String(opts.stem || "").trim();
   if (!stemText) throw new Error("缺少题干");
@@ -518,14 +542,14 @@ export async function directCheckKaoyanWork(opts: {
   const user =
     `【题目】\n${stemText}\n\n【参考答案】\n${String(opts.answer || "").trim() || "（无）"}\n` +
     `${String(opts.analysis || "").trim()}\n\n【学生草稿】\n${draftText || "（手写草稿，见附图）"}\n\n请批改。`;
-  const content = await chatOnce(system, user, { images, config: cfg });
-  return { review: repairMathDelims(content.trim()), model: cfg.model };
+  const r = await chatOnce(system, user, { images });
+  return { review: repairMathDelims(r.content.trim()), model: r.config.model };
 }
 
 /** 「API 设置」里测试连接：用传入（未保存）的配置发一条最小请求 */
 export async function testDirectLlm(cfg: DirectLlmConfig): Promise<string> {
-  const content = await chatOnce("你是助手。", "只回复两个字：好的", { config: cfg });
-  return content.trim().slice(0, 60) || "（空回复）";
+  const r = await chatOnce("你是助手。", "只回复两个字：好的", { config: cfg });
+  return r.content.trim().slice(0, 60) || "（空回复）";
 }
 
 /** 本地时区 YYYY-MM-DD（与 server todayKey 一致），直连出的题进手机镜像题库时用 */

@@ -90,31 +90,8 @@ function detectTailnetOrigin() {
 }
 const tailnetOrigin = detectTailnetOrigin();
 
-// 1.5) 手机直连 API 配置提示：从 ~/.zcode/v2/provider_config.json 读 rabbit 规则（同 server/kaoyanQuiz.mjs loadRabbit），
-//      只烘 VITE_KAOYAN_DIRECT_BASE/MODEL 做「API 设置」表单的预填提示——不烘 key，
-//      APK 分发给别人用，每人手动填自己的 key（手动配置存手机 localStorage，覆盖升级保留）
-function resolveDirectLlmHint() {
-  try {
-    const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
-    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
-    const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
-    const rab =
-      rules.find((r) => r?.providerName === "rab") ??
-      rules.find((r) => String(r?.config?.api?.baseUrl || "").includes("rabbitapi"));
-    const base = String(rab?.config?.api?.baseUrl || "")
-      .replace(/\/+$/, "")
-      .replace(/\/v1$/, "");
-    if (!base) throw new Error("rabbit 规则缺 baseUrl");
-    // 与 server modelSettings.mjs QUIZ_FALLBACK_MODELS 首位一致（出题默认链主模型）
-    const model = "glm-5.2";
-    console.log(`[apk-kaoyan] 直连 API 提示：${base} / ${model}（key 不烘包，各人手动配）`);
-    return { base, model };
-  } catch (e) {
-    console.warn(`[apk-kaoyan] 直连 API 提示读不到（${e?.message ?? e}），表单用通用占位符`);
-    return null;
-  }
-}
-const directLlmHint = resolveDirectLlmHint();
+// 1.5) 直连 LLM 不烘任何默认值：API 三件套由手机上「API 设置」手动配置（可多个、按序回退），
+//      包里不出现任何供应商地址/模型名/key，分发给谁都一样。
 const wwwDir = path.join(shellRoot, "www");
 
 // 2) web 构建：ts-assistant 根目录 vite build，产物进 apk-kaoyan/www（base 走默认相对路径 ./）
@@ -128,12 +105,6 @@ run("npx", ["vite", "build", "--outDir", wwwDir, "--emptyOutDir"], {
     ...(tailnetOrigin ? { VITE_KAOYAN_TAILNET_ORIGIN: tailnetOrigin } : {}),
     // 隧道地址发现（fetchChatApi 的备源）：LAN IP 漂移时自动改走隧道，与续连页同一个 Gist
     VITE_SERVER_GIST_ID: "23062ac03eb13fccda5fdf845ec27258",
-    ...(directLlmHint
-      ? {
-          VITE_KAOYAN_DIRECT_BASE: directLlmHint.base,
-          VITE_KAOYAN_DIRECT_MODEL: directLlmHint.model,
-        }
-      : {}),
   },
 });
 
