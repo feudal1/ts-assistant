@@ -102,6 +102,49 @@ export function getChatApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat`;
 }
 
+/* ---------- 原生端双源回退（Capacitor APK）：电脑 LAN IP 会因 DHCP 漂移 ----------
+ * 主源 = 打包烘的 LAN 地址；备源 = Gist 里的当前隧道地址（电脑换网后隧道仍在）。
+ * fetchChatApi：网络层失败自动换下一个源，谁通就记住谁（pinnedOrigin）。 */
+
+let pinnedOrigin = "";
+let gistHydrateKicked = false;
+
+function nativeGistOrigin(): string {
+  if (!isCapacitorNative()) return "";
+  if (!gistHydrateKicked) {
+    gistHydrateKicked = true;
+    void hydrateChatProxyOriginFromGist();
+  }
+  return normalizeServerOrigin(
+    typeof window !== "undefined" ? window.sessionStorage.getItem(SERVER_URL_STORAGE_KEY) ?? "" : "",
+  );
+}
+
+/**
+ * kaoyan 页等 App 内数据请求统一走这里：主源（LAN）网络层失败时自动改试 Gist 隧道源，
+ * 通了的源记住给后续请求用。HTTP 4xx/5xx 不算源失效（那是业务错误），原样返回。
+ */
+export async function fetchChatApi(path: string, init?: RequestInit): Promise<Response> {
+  const candidates: string[] = [];
+  const primary = getChatProxyOrigin();
+  if (pinnedOrigin) candidates.push(pinnedOrigin);
+  for (const o of [primary, nativeGistOrigin()]) {
+    if (o && !candidates.includes(o)) candidates.push(o);
+  }
+  let lastErr: unknown = null;
+  for (const origin of candidates) {
+    try {
+      const res = await fetch(`${origin}${path}`, init);
+      pinnedOrigin = origin;
+      return res;
+    } catch (e) {
+      lastErr = e;
+      if (pinnedOrigin === origin) pinnedOrigin = "";
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "所有接口源都连不上"));
+}
+
 /** 「AI 聊天」页：截图 + 无头 CLI（GLM/Cursor），经 chat-proxy 转发 */
 export function getChatLiteApiUrl(): string {
   return `${getChatProxyOrigin()}/api/chat-lite`;

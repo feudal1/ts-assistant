@@ -8,10 +8,7 @@ import {
 import { toPng, getFontEmbedCSS } from "html-to-image";
 import MathText from "./MathText";
 import KaoyanInkCanvas, { INK_COLOR, type InkDoc, type InkImage, type InkStroke } from "./KaoyanInkCanvas";
-import { getChatProxyOrigin } from "./chatProxyUrl";
-
-/** 数据接口统一走 chat-proxy 源：桌面/隧道同源不变，Capacitor APK 里指向电脑 */
-const api = (path: string) => `${getChatProxyOrigin()}${path}`;
+import { fetchChatApi } from "./chatProxyUrl";
 
 export type DraftBlock = { id: string; text: string };
 
@@ -325,7 +322,7 @@ export default function KaoyanScratchPaper({
     let alive = true;
     const load = async () => {
       try {
-        const res = await fetch(api("/api/music-room/state"));
+        const res = await fetchChatApi("/api/music-room/state");
         const data = (await res.json()) as {
           ok?: boolean;
           state?: {
@@ -439,7 +436,7 @@ export default function KaoyanScratchPaper({
         qImage?: unknown;
       } | null = null;
       try {
-        const res = await fetch(api(`/api/kaoyan/draft?id=${encodeURIComponent(questionId)}`));
+        const res = await fetchChatApi(`/api/kaoyan/draft?id=${encodeURIComponent(questionId)}`);
         const data = (await res.json()) as {
           ok?: boolean;
           draft?: {
@@ -510,7 +507,7 @@ export default function KaoyanScratchPaper({
     void (async () => {
       let cached: { review?: string; model?: string; checkedAt?: string } | null = null;
       try {
-        const res = await fetch(api(`/api/kaoyan/review?id=${encodeURIComponent(questionId)}`));
+        const res = await fetchChatApi(`/api/kaoyan/review?id=${encodeURIComponent(questionId)}`);
         const data = (await res.json()) as {
           ok?: boolean;
           review?: string | null;
@@ -567,7 +564,7 @@ export default function KaoyanScratchPaper({
       }
       try {
         window.localStorage.setItem(localKey(questionId), payload);
-        const res = await fetch(api("/api/kaoyan/draft"), {
+        const res = await fetchChatApi("/api/kaoyan/draft", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -821,7 +818,7 @@ export default function KaoyanScratchPaper({
       const draftImage = inkDoc.strokes.length ? await inkDocToJpeg(inkDoc) : null;
       if (!draft && !draftImage) throw new Error("手写截图生成失败，稍后再试");
       const checkedAt = new Date().toISOString();
-      const res = await fetch(api("/api/kaoyan/check"), {
+      const res = await fetchChatApi("/api/kaoyan/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

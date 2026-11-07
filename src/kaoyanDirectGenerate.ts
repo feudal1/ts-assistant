@@ -297,18 +297,14 @@ function finalizeKaoyanQuestion(
   dup: DirectQuestion["dup"],
   req = "",
 ): DirectQuestion {
-  let choices = q.choices as unknown;
-  if (choices != null) {
-    if (!Array.isArray(choices)) choices = null;
-    else {
-      const mapped = (choices as unknown[])
-        .map((c, i) => {
-          const t = repairMathDelims(String(c ?? "").trim().replace(/^[A-D][.、)]\s*/i, ""));
-          return { key: String.fromCharCode(65 + i), text: t };
-        })
-        .filter((c) => c.text);
-      choices = mapped.length ? mapped : null;
-    }
+  let choices: { key: string; text: string }[] | null = null;
+  const rawChoices = q.choices;
+  if (Array.isArray(rawChoices)) {
+    const mapped = rawChoices.map((c, i) => {
+      const t = repairMathDelims(String(c ?? "").trim().replace(/^[A-D][.、)]\s*/i, ""));
+      return { key: String.fromCharCode(65 + i), text: t };
+    }).filter((c) => c.text);
+    if (mapped.length) choices = mapped;
   }
   const answer = repairMathDelims(String(q.answer ?? "").trim()) || "（未提供）";
   const analysis = repairMathDelims(String(q.analysis ?? "").trim()) || "（暂无解析）";

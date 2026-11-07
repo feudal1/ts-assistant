@@ -4,12 +4,9 @@ import KaoyanScratchPaper from "./KaoyanScratchPaper";
 import ModelPicker from "./ModelPicker";
 import MusicFloatWidget from "./MusicFloatWidget";
 import { requestRootTab } from "./rootTabs";
-import { getChatProxyOrigin, isCapacitorNative } from "./chatProxyUrl";
+import { fetchChatApi, isCapacitorNative } from "./chatProxyUrl";
 import * as bank from "./kaoyanLocalBank";
 import { directGenerateKaoyanQuestion, hasDirectConfig, todayKey } from "./kaoyanDirectGenerate";
-
-/** 数据接口统一走 chat-proxy 源：桌面/隧道同源时等于原相对路径，Capacitor APK 里指向电脑 */
-const api = (path: string) => `${getChatProxyOrigin()}${path}`;
 
 type Choice = { key: string; text: string };
 export type Question = {
@@ -140,7 +137,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
           setError(`手机直连出题失败：${e instanceof Error ? e.message : String(e)}，改走电脑接口…`);
         }
       }
-      const res = await fetch(api("/api/kaoyan/generate"), {
+      const res = await fetchChatApi("/api/kaoyan/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -175,7 +172,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   const loadHistory = useCallback(async () => {
     setHistoryBusy(true);
     try {
-      const res = await fetch(api(`/api/kaoyan/history?subject=${subject}&days=3650&limit=2000`));
+      const res = await fetchChatApi(`/api/kaoyan/history?subject=${subject}&days=3650&limit=2000`);
       const data = (await res.json()) as {
         ok?: boolean;
         message?: string;
@@ -216,7 +213,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
 
   const loadFolders = useCallback(async () => {
     try {
-      const res = await fetch(api("/api/kaoyan/folders"));
+      const res = await fetchChatApi("/api/kaoyan/folders");
       const data = (await res.json()) as { ok?: boolean; folders?: Folder[] };
       if (res.ok && data.ok) {
         setFolders(data.folders ?? []);
@@ -303,7 +300,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     setImporting(true);
     setImportMsg(null);
     try {
-      const res = await fetch(api("/api/kaoyan/import-md"), {
+      const res = await fetchChatApi("/api/kaoyan/import-md", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -351,7 +348,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     }
     try {
       if (folderMode === "create") {
-        const res = await fetch(api("/api/kaoyan/folders"), {
+        const res = await fetchChatApi("/api/kaoyan/folders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name }),
@@ -361,7 +358,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
         await loadFolders();
         setActiveFolder(data.folder?.id ?? "all");
       } else if (folderMode === "rename" && activeFolder !== "all" && activeFolder !== "none") {
-        const res = await fetch(api("/api/kaoyan/folders"), {
+        const res = await fetchChatApi("/api/kaoyan/folders", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: activeFolder, name }),
@@ -380,7 +377,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     if (activeFolder === "all" || activeFolder === "none") return;
     if (!window.confirm(`删除文件夹「${folderName(activeFolder)}」？里面的题目会回到「未分组」，题目本身不删。`)) return;
     try {
-      const res = await fetch(api(`/api/kaoyan/folders?id=${encodeURIComponent(activeFolder)}`), { method: "DELETE" });
+      const res = await fetchChatApi(`/api/kaoyan/folders?id=${encodeURIComponent(activeFolder)}`, { method: "DELETE" });
       const data = (await res.json()) as { ok?: boolean; message?: string };
       if (!res.ok || !data.ok) throw new Error(data.message || "删除失败");
       setActiveFolder("all");
@@ -397,7 +394,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     if (!q?.id || moving) return;
     setMoving(true);
     try {
-      const res = await fetch(api("/api/kaoyan/move"), {
+      const res = await fetchChatApi("/api/kaoyan/move", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: q.id, folder }),

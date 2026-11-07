@@ -1,4 +1,4 @@
-import { getChatProxyOrigin } from "./chatProxyUrl";
+import { fetchChatApi, getChatProxyOrigin } from "./chatProxyUrl";
 
 /**
  * 模型设置（出题/日奈的模型选择 + 本地 Ollama）。
@@ -42,14 +42,14 @@ export function getModelSettingsApiUrl(): string {
 }
 
 export async function fetchModelSettings(): Promise<ModelSettingsSnapshot> {
-  const res = await fetch(getModelSettingsApiUrl(), { cache: "no-store" });
+  const res = await fetchChatApi("/api/model-settings", { cache: "no-store" });
   const data = (await res.json()) as ModelSettingsSnapshot;
   if (!res.ok || !data?.settings) throw new Error(data?.message || `HTTP ${res.status}`);
   return data;
 }
 
 export async function saveModelSettings(patch: ModelSettingsPatch): Promise<ModelSettingsSnapshot> {
-  const res = await fetch(getModelSettingsApiUrl(), {
+  const res = await fetchChatApi("/api/model-settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),

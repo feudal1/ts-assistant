@@ -107,6 +107,8 @@ run("npx", ["vite", "build", "--outDir", wwwDir, "--emptyOutDir"], {
     ...process.env,
     VITE_CHAT_API_URL: serverUrl,
     VITE_DEFAULT_TAB: "kaoyanMath",
+    // 隧道地址发现（fetchChatApi 的备源）：LAN IP 漂移时自动改走隧道，与续连页同一个 Gist
+    VITE_SERVER_GIST_ID: "23062ac03eb13fccda5fdf845ec27258",
     ...(directLlm
       ? {
           VITE_KAOYAN_DIRECT_BASE: directLlm.base,
