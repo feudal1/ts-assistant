@@ -64,48 +64,89 @@ const PROMPTS: Record<string, (diff: string) => string> = {
     JSON_FORMAT,
 };
 
-/* ---------- 宽松 JSON 解析（与 server parseLoose/extractJson 同步） ---------- */
+/* ---------- 宽松 JSON 解析（server parseLoose/extractJson 的超集：多两级单引号/裸 key 兜底） ---------- */
 
-function parseLoose(s: string): Record<string, unknown> {
-  try {
-    return JSON.parse(s) as Record<string, unknown>;
-  } catch {
-    // 模型常把 LaTeX（\int、\( ... \) 等）直接塞进 JSON 字符串，属于非法转义：
-    // 只在字符串字面量里给裸反斜杠补 \\，\b \f \n \r \t 后跟小写字母按 LaTeX 字面量放行
-    let out = "";
-    let inStr = false;
-    for (let i = 0; i < s.length; i++) {
-      const c = s[i];
-      if (!inStr) {
-        out += c;
-        if (c === '"') inStr = true;
-        continue;
-      }
+/** 只在双引号字符串之外把 ' 换成 "（字符串内的英文撇号不受影响） */
+function swapSingleQuotes(s: string): string {
+  let out = "";
+  let inStr = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) {
+      out += c;
       if (c === "\\") {
-        const nxt = s[i + 1] ?? "";
-        if ('"\\/bfnrt'.includes(nxt)) {
-          if ("bfnrt".includes(nxt) && /[a-z]/.test(s[i + 2] ?? "")) {
-            out += "\\\\" + nxt;
-            i++;
-            continue;
-          }
-          out += c + nxt;
-          i++;
-          continue;
-        }
-        if (nxt === "u" && i + 5 < s.length && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 2, i + 6))) {
-          out += s.slice(i, i + 6);
-          i += 5;
-          continue;
-        }
-        out += "\\\\";
+        out += s[i + 1] ?? "";
+        i++;
         continue;
       }
       if (c === '"') inStr = false;
-      out += c;
+      continue;
     }
-    return JSON.parse(out) as Record<string, unknown>;
+    if (c === '"') {
+      inStr = true;
+      out += c;
+      continue;
+    }
+    out += c === "'" ? '"' : c;
   }
+  return out;
+}
+
+/** 兜底：{stem: ...} / ,answer: 这类裸 key 补上引号（只在严格解析全失败后才用） */
+function quoteBareKeys(s: string): string {
+  return s.replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:/g, '$1"$2":');
+}
+
+function parseLoose(s: string): Record<string, unknown> {
+  // 模型常把 LaTeX（\int、\( ... \) 等）直接塞进 JSON 字符串，属于非法转义：
+  // 只在字符串字面量里给裸反斜杠补 \\，\b \f \n \r \t 后跟小写字母按 LaTeX 字面量放行
+  let repaired = "";
+  let inStr = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (!inStr) {
+      repaired += c;
+      if (c === '"') inStr = true;
+      continue;
+    }
+    if (c === "\\") {
+      const nxt = s[i + 1] ?? "";
+      if ('"\\/bfnrt'.includes(nxt)) {
+        if ("bfnrt".includes(nxt) && /[a-z]/.test(s[i + 2] ?? "")) {
+          repaired += "\\\\" + nxt;
+          i++;
+          continue;
+        }
+        repaired += c + nxt;
+        i++;
+        continue;
+      }
+      if (nxt === "u" && i + 5 < s.length && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 2, i + 6))) {
+        repaired += s.slice(i, i + 6);
+        i += 5;
+        continue;
+      }
+      repaired += "\\\\";
+      continue;
+    }
+    if (c === '"') inStr = false;
+    repaired += c;
+  }
+  // 依次尝试：原文 → 反斜杠修复 → 单引号转双引号 → 裸 key 补引号
+  const candidates = [s, repaired];
+  const swapped = swapSingleQuotes(repaired);
+  if (swapped !== repaired) candidates.push(swapped);
+  const keyed = quoteBareKeys(swapped);
+  if (keyed !== swapped) candidates.push(keyed);
+  let lastErr: unknown = null;
+  for (const c of candidates) {
+    try {
+      return JSON.parse(c) as Record<string, unknown>;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 function extractJson(text: string): Record<string, unknown> {
@@ -203,10 +244,23 @@ function contentFromSse(text: string): string {
 }
 
 function contentFromJson(raw: unknown): string {
-  if (typeof raw === "string") return raw;
+  if (typeof raw === "string") {
+    // 字符串形态：可能是 JSON 文本（信封）也可能是 SSE/其它，先试解析信封
+    const t = raw.trim();
+    if (!t) return "";
+    if (t.startsWith("{") || t.startsWith("[")) {
+      try {
+        return contentFromJson(JSON.parse(t));
+      } catch {
+        return raw;
+      }
+    }
+    return raw;
+  }
   const data = raw as {
     choices?: { message?: { content?: string }; text?: string }[];
     content?: { type?: string; text?: string }[];
+    error?: { message?: string };
   };
   const oc = data?.choices?.[0]?.message?.content ?? data?.choices?.[0]?.text;
   if (typeof oc === "string") return oc;
@@ -216,6 +270,21 @@ function contentFromJson(raw: unknown): string {
       .join("");
   }
   return "";
+}
+
+/** 错误响应体里抠 message（{"error":{"message":"..."}} 或 {"message":"..."}），抠不到返回空 */
+function errorDetailFromBody(raw: unknown): string {
+  let data: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      return "";
+    }
+  }
+  const msg = (data as { error?: { message?: unknown }; message?: unknown })?.error?.message
+    ?? (data as { message?: unknown })?.message;
+  return typeof msg === "string" && msg.trim() ? `：${msg.trim().slice(0, 120)}` : "";
 }
 
 async function chatOnce(system: string, user: string): Promise<string> {
@@ -242,19 +311,30 @@ async function chatOnce(system: string, user: string): Promise<string> {
       readTimeout: 120000,
     });
     if (res.status < 200 || res.status >= 300) {
-      throw new Error(`出题接口 ${DIRECT_MODEL} ${res.status}`);
+      throw new Error(`出题接口 ${DIRECT_MODEL} ${res.status}${errorDetailFromBody(res.data)}`);
     }
     const rawText = typeof res.data === "string" ? res.data : JSON.stringify(res.data);
     const ctLike = rawText.trimStart();
     let content = ctLike.startsWith("data:") || rawText.includes("\ndata:")
       ? contentFromSse(rawText)
-      : contentFromJson(rawText);
+      : contentFromJson(res.data ?? rawText);
     if (!content.trim()) content = contentFromSse(rawText);
-    if (!content.trim()) throw new Error(`${DIRECT_MODEL} 返回为空`);
+    if (!content.trim()) {
+      const detail = errorDetailFromBody(res.data);
+      throw new Error(detail ? `${DIRECT_MODEL} 返回错误${detail}` : `${DIRECT_MODEL} 返回为空`);
+    }
     return content;
   }
   const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
-  if (!res.ok) throw new Error(`出题接口 ${DIRECT_MODEL} ${res.status}`);
+  if (!res.ok) {
+    let detail = "";
+    try {
+      detail = errorDetailFromBody(await res.text());
+    } catch {
+      // 读 body 失败就只报状态码
+    }
+    throw new Error(`出题接口 ${DIRECT_MODEL} ${res.status}${detail}`);
+  }
   const ct = res.headers.get("content-type") || "";
   let content = "";
   if (ct.includes("event-stream") && res.body) {
