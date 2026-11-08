@@ -619,19 +619,19 @@ export async function generateKaoyanQuestion(subject, modelSel = null, difficult
 
 const CHECK_SUBJECT = { math: "考研数学一", english: "考研英语一", mechanical: "考研机械设计基础" };
 
-export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, draftImage, modelSel = null, acceptance = false }) {
+export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, draftImage, modelSel = null, acceptance = false, blank = false }) {
   const kind = subject === "english" || subject === "mechanical" ? subject : "math";
   const stemText = String(stem || "").trim();
   if (!stemText) throw new Error("缺少题干");
-  const draftText = String(draft || "").trim();
+  const draftText = blank ? "" : String(draft || "").trim();
   const images = [];
-  const di = String(draftImage || "");
+  const di = blank ? "" : String(draftImage || "");
   if (di) {
     if (!/^data:image\/(png|jpe?g);base64,/.test(di)) throw new Error("手写截图格式不对");
     if (di.length > 8000000) throw new Error("手写截图太大");
     images.push(di);
   }
-  if (!draftText && !images.length) throw new Error("草稿是空的");
+  if (!blank && !draftText && !images.length) throw new Error("草稿是空的");
   const system =
     `你是${CHECK_SUBJECT[kind]}辅导老师，负责批改学生的解题草稿。学生草稿可能不完整、分块记录，公式可能用 LaTeX 记，` +
     "也可能是一张手写笔迹的截图（题目本身可能也贴在纸上，只需当上下文，不用批改题目本身）。批改要求：" +
@@ -639,11 +639,12 @@ export async function checkKaoyanWork({ subject, stem, answer, analysis, draft, 
     "2) 草稿没写完或思路断了的部分，补出正确解法要点；" +
     "3) 最后给总分（满分 10 分）和一句话总结。" +
     "输出简体中文，数学公式一律用 \\(...\\) 定界，条理用短段落和编号，不要客套。" +
+    (blank ? "注意：学生交的是白卷，完全没有作答。直接按 0 分处理：给出总分 0 分，然后用正确解法要点完整讲解这道题怎么做，不要凭空编造学生写过的内容。" : "") +
     (acceptance ? "这是教师验收。根据实际作答判断，不得把参考答案当成学生作答。末尾严格附上[评分:N/10][验收:通过或需重做或未完成]，N为0到10的数值。至少8分且主要推导完整正确才通过，空缺关键步骤或未完成必须标需重做/未完成。" : "");
   const user =
     `【题目】\n${stemText}\n\n【参考答案】\n${String(answer || "").trim() || "（无）"}\n` +
     `${String(analysis || "").trim()}\n\n【学生草稿】\n${
-      draftText || "（手写草稿，见附图）"
+      blank ? "（白卷：学生没有作答）" : draftText || "（手写草稿，见附图）"
     }\n\n请批改。`;
   const { content, model } = await chatWithFallback({
     system,

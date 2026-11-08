@@ -7137,6 +7137,7 @@ const server = createServer(async (req, res) => {
         analysis: body?.analysis,
         draft: body?.draft,
         draftImage: body?.draftImage,
+        blank: body?.blank === true,
       });
       // 批改结果落盘留档（带题目 id 才存）：失败不影响批改返回，只带回提示
       let cacheInfo = null;

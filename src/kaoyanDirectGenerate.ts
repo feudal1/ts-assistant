@@ -518,30 +518,33 @@ export async function directCheckKaoyanWork(opts: {
   analysis: string;
   draft: string;
   draftImage?: string | null;
+  blank?: boolean;
 }): Promise<{ review: string; model: string }> {
   if (!resolveDirectConfigs().length) throw new Error("未配置直连 API");
   const kind = opts.subject === "english" || opts.subject === "mechanical" ? opts.subject : "math";
   const stemText = String(opts.stem || "").trim();
   if (!stemText) throw new Error("缺少题干");
-  const draftText = String(opts.draft || "").trim();
+  const blank = opts.blank === true;
+  const draftText = blank ? "" : String(opts.draft || "").trim();
   const images: string[] = [];
-  const di = String(opts.draftImage || "");
+  const di = blank ? "" : String(opts.draftImage || "");
   if (di) {
     if (!/^data:image\/(png|jpe?g);base64,/.test(di)) throw new Error("手写截图格式不对");
     if (di.length > 8000000) throw new Error("手写截图太大");
     images.push(di);
   }
-  if (!draftText && !images.length) throw new Error("草稿是空的");
+  if (!blank && !draftText && !images.length) throw new Error("草稿是空的");
   const system =
     `你是${CHECK_SUBJECT[kind]}辅导老师，负责批改学生的解题草稿。学生草稿可能不完整、分块记录，公式可能用 LaTeX 记，` +
     "也可能是一张手写笔迹的截图（题目本身可能也贴在纸上，只需当上下文，不用批改题目本身）。批改要求：" +
     "1) 逐步核对草稿里的每一步：对的简要确认，错的指出具体错在哪一步、为什么错；" +
     "2) 草稿没写完或思路断了的部分，补出正确解法要点；" +
     "3) 最后给总分（满分 10 分）和一句话总结。" +
-    "输出简体中文，数学公式一律用 \\(...\\) 定界，条理用短段落和编号，不要客套。";
+    "输出简体中文，数学公式一律用 \\(...\\) 定界，条理用短段落和编号，不要客套。" +
+    (blank ? "注意：学生交的是白卷，完全没有作答。直接按 0 分处理：给出总分 0 分，然后用正确解法要点完整讲解这道题怎么做，不要凭空编造学生写过的内容。" : "");
   const user =
     `【题目】\n${stemText}\n\n【参考答案】\n${String(opts.answer || "").trim() || "（无）"}\n` +
-    `${String(opts.analysis || "").trim()}\n\n【学生草稿】\n${draftText || "（手写草稿，见附图）"}\n\n请批改。`;
+    `${String(opts.analysis || "").trim()}\n\n【学生草稿】\n${blank ? "（白卷：学生没有作答）" : draftText || "（手写草稿，见附图）"}\n\n请批改。`;
   const r = await chatOnce(system, user, { images });
   return { review: repairMathDelims(r.content.trim()), model: r.config.model };
 }

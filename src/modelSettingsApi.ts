@@ -74,16 +74,38 @@ export function valueToSelection(value: string): ModelSelection {
 
 export type ModelOption = { value: string; label: string };
 
-/** 下拉选项：默认 + 默认链上可钉的具体模型（带供应商标注）+ 本地 Ollama 模型。
+/** 备用服务在页面/下拉里的显示名（key 与 model-settings.json 的 quizProviders 节一致） */
+const QUIZ_PROVIDER_LABELS: Record<string, string> = {
+  wawazz: "Wawazz",
+  zhaocaimao: "招财猫",
+};
+
+/** 下拉选项：默认 + 默认链上可钉的具体模型（带供应商标注）+ 备用服务模型 + 本地 Ollama 模型。
  * chainProvider：默认链模型前缀（出题传 defaults.chainProvider，日奈传 defaults.hinaProvider）。 */
 export function buildModelOptions(
   snap: ModelSettingsSnapshot,
   defaultLabel: string,
   chainProvider: string,
+  withQuizProviders = false,
 ): ModelOption[] {
   const opts: ModelOption[] = [{ value: "default", label: defaultLabel }];
+  const seen = new Set<string>();
+  const pushDefault = (model: string, label: string) => {
+    const value = `default:${model}`;
+    if (!model || seen.has(value)) return;
+    seen.add(value);
+    opts.push({ value, label });
+  };
   for (const m of snap.defaults.quizChain) {
-    opts.push({ value: `default:${m}`, label: `${chainProvider} · ${m}` });
+    pushDefault(m, `${chainProvider} · ${m}`);
+  }
+  if (withQuizProviders) {
+    // 备用服务的模型也能钉：钉了先在主链试（主链没有就失败），挂了照样回退到备用服务
+    for (const name of Object.keys(QUIZ_PROVIDER_LABELS) as ("wawazz" | "zhaocaimao")[]) {
+      if (!snap.quizProviderKeys?.[name]?.configured) continue;
+      const m = String(snap.settings.quizProviders?.[name]?.model || "").trim();
+      if (m) pushDefault(m, `${QUIZ_PROVIDER_LABELS[name]} · ${m}`);
+    }
   }
   for (const m of snap.ollama.models) {
     opts.push({ value: `ollama:${m}`, label: `本地Ollama · ${m}` });

@@ -326,6 +326,7 @@ export default function KaoyanScratchPaper({
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error" | "local">("loading");
   const [previewOn, setPreviewOn] = useState(true);
   const [checking, setChecking] = useState(false);
+  const [showAnswer, setShowAnswer] = useState(false);
   const [review, setReview] = useState<string | null>(null);
   const [reviewModel, setReviewModel] = useState("");
   const [reviewAt, setReviewAt] = useState("");
@@ -776,13 +777,15 @@ export default function KaoyanScratchPaper({
     scheduleSave(blocks, next);
   }
 
-  async function checkWork() {
+  async function checkWork(blank = false) {
     if (!question || checking) return;
-    const draft = blocks
-      .filter((b) => b.text.trim())
-      .map((b) => b.text.trim())
-      .join("\n\n");
-    if (!draft && !inkDoc.strokes.length) {
+    const draft = blank
+      ? ""
+      : blocks
+          .filter((b) => b.text.trim())
+          .map((b) => b.text.trim())
+          .join("\n\n");
+    if (!blank && !draft && !inkDoc.strokes.length) {
       setReview(null);
       setReviewError("草稿是空的，打几个字或手写一点再让 AI 检查吧。");
       return;
@@ -794,9 +797,9 @@ export default function KaoyanScratchPaper({
     // 直连失败原因先记下：电脑接口也失败时两段错误一起报，方便定位
     let directErr = "";
     try {
-      // 手写笔迹截图成一张图发给视觉模型；同时有文本块就两者都发
-      const draftImage = inkDoc.strokes.length ? await inkDocToJpeg(inkDoc) : null;
-      if (!draft && !draftImage) throw new Error("手写截图生成失败，稍后再试");
+      // 手写笔迹截图成一张图发给视觉模型；同时有文本块就两者都发（交白卷不发草稿内容）
+      const draftImage = !blank && inkDoc.strokes.length ? await inkDocToJpeg(inkDoc) : null;
+      if (!blank && !draft && !draftImage) throw new Error("手写截图生成失败，稍后再试");
       const checkedAt = new Date().toISOString();
       let reviewText = "";
       let reviewModelName = "";
@@ -810,6 +813,7 @@ export default function KaoyanScratchPaper({
             analysis: question.analysis,
             draft,
             draftImage,
+            blank,
           });
           reviewText = dr.review;
           reviewModelName = dr.model;
@@ -833,6 +837,7 @@ export default function KaoyanScratchPaper({
             analysis: question.analysis,
             draft,
             ...(draftImage ? { draftImage } : {}),
+            ...(blank ? { blank: true } : {}),
           }),
           ...nativeProbeTimeout(90000),
         });
@@ -970,6 +975,27 @@ export default function KaoyanScratchPaper({
         {hasQuestion ? (
           <button
             type="button"
+            onClick={() => void checkWork(true)}
+            disabled={checking}
+            style={toolBtn}
+            title="交白卷：不算纸上的内容，让 AI 按 0 分批改并讲解正确做法（判错会自动记进「不会做」清单）"
+          >
+            空白交卷
+          </button>
+        ) : null}
+        {hasQuestion ? (
+          <button
+            type="button"
+            onClick={() => setShowAnswer((v) => !v)}
+            style={toolBtn}
+            title="查看这道题参考答案和解析"
+          >
+            {showAnswer ? "收起答案" : "看答案"}
+          </button>
+        ) : null}
+        {hasQuestion ? (
+          <button
+            type="button"
             onClick={() => void requestTeachVideo()}
             disabled={videoBusy}
             style={toolBtn}
@@ -1060,6 +1086,28 @@ export default function KaoyanScratchPaper({
       ) : null}
       <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: "12px 16px 48px" }}>
         <div ref={contentRef} style={{ width: "100%" }}>
+          {showAnswer && question ? (
+            <div style={reviewCardStyle}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                <span style={{ fontWeight: 650, fontSize: "0.9rem", color: "#3c4658" }}>参考答案</span>
+                <span style={{ flex: 1 }} />
+                <button
+                  type="button"
+                  onClick={() => setShowAnswer(false)}
+                  style={delBtnStyle}
+                  title="收起答案"
+                >
+                  ×
+                </button>
+              </div>
+              <div style={{ fontWeight: 650, marginBottom: 6 }}>
+                答案 <MathText text={question.answer} />
+              </div>
+              <div style={{ whiteSpace: "pre-wrap", font: "0.92rem/1.75 system-ui,sans-serif", color: "#33413a" }}>
+                <MathText text={question.analysis} />
+              </div>
+            </div>
+          ) : null}
           {review || reviewError ? (
             <div style={reviewCardStyle}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>

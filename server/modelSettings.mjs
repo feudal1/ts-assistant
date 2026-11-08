@@ -21,10 +21,11 @@ const STORE_DIR_CANDIDATES = ["C:\\my_data\\model_settings", "E:\\my_data\\model
 const STORE_FILE = "model-settings.json";
 export const DEFAULT_OLLAMA_BASE = "http://127.0.0.1:11434";
 
-/** 出题备用服务的默认地址/模型（「模型设置」页可改；改坏/非法值回落这里） */
+/** 出题备用服务的默认地址/模型（「模型设置」页可改；改坏/非法值回落这里）。
+ * 2026-11-08 实测：wawazz 的 gpt-6.1-luna 已无渠道（404），两家 gpt-6.1-sol 都可用。 */
 export const QUIZ_PROVIDER_DEFAULTS = {
-  wawazz: { baseUrl: "https://wawazz.xyz/v1", model: "gpt-6.1-luna" },
-  zhaocaimao: { baseUrl: "https://api.zhaocaimaoai.top/v1", model: "gpt-6.1-terra" },
+  wawazz: { baseUrl: "https://wawazz.xyz/v1", model: "gpt-6.1-sol" },
+  zhaocaimao: { baseUrl: "https://api.zhaocaimaoai.top/v1", model: "gpt-6.1-sol" },
 };
 const QUIZ_PROVIDER_KEYS = Object.keys(QUIZ_PROVIDER_DEFAULTS);
 

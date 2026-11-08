@@ -84,7 +84,7 @@ test("GLM 全挂后回退 Wawazz，成功则不再试招财猫", async () => {
   await writeQuizProviderKey("wawazz", "sk-wawazz-1234");
   await writeQuizProviderKey("zhaocaimao", "sk-zcm-5678");
   const { model } = await chatWithFallback({ system: "s", user: "u" });
-  assert.equal(model, "wawazz:gpt-6.1-luna");
+  assert.equal(model, "wawazz:gpt-6.1-sol");
   assert.equal(hostCalls("mock-glm.test").length, 4, "主链 4 个模型都试过");
   assert.equal(hostCalls("wawazz.xyz").length, 1);
   assert.equal(hostCalls("zhaocaimaoai.top").length, 0, "Wawazz 成功就不碰招财猫");
@@ -98,7 +98,7 @@ test("GLM 全挂后回退 Wawazz，成功则不再试招财猫", async () => {
 test("Wawazz 也挂才按顺序试招财猫", async () => {
   await arm({ glm: 500, wawazz: 502, zhaocaimao: "ok" });
   const { model } = await chatWithFallback({ system: "s", user: "u" });
-  assert.equal(model, "zhaocaimao:gpt-6.1-terra");
+  assert.equal(model, "zhaocaimao:gpt-6.1-sol");
   const firstWawazz = calls.findIndex((c) => c.url.includes("wawazz.xyz"));
   const firstZcm = calls.findIndex((c) => c.url.includes("zhaocaimaoai.top"));
   assert.ok(firstWawazz >= 0 && firstZcm > firstWawazz, "先 Wawazz 后招财猫");
@@ -111,8 +111,8 @@ test("主链与备用全挂时汇总各段错误", async () => {
     (err) => {
       assert.match(err.message, /出题云端链与备用服务都不可用/);
       assert.match(err.message, /主链：/);
-      assert.match(err.message, /wawazz\(gpt-6\.1-luna\)：出题接口 gpt-6\.1-luna 500/);
-      assert.match(err.message, /zhaocaimao\(gpt-6\.1-terra\)：出题接口 gpt-6\.1-terra 500/);
+      assert.match(err.message, /wawazz\(gpt-6\.1-sol\)：出题接口 gpt-6\.1-sol 500/);
+      assert.match(err.message, /zhaocaimao\(gpt-6\.1-sol\)：出题接口 gpt-6\.1-sol 500/);
       return true;
     },
   );
@@ -156,7 +156,7 @@ test("钉死云模型仍是首选，失败后照样回退 Wawazz", async () => {
     user: "u",
     modelSel: { provider: "default", model: "glm-5.2" },
   });
-  assert.equal(model, "wawazz:gpt-6.1-luna");
+  assert.equal(model, "wawazz:gpt-6.1-sol");
   assert.equal(hostCalls("mock-glm.test").length, 1, "钉选只试钉的那个模型，不进降级链");
 });
 
