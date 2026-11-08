@@ -296,6 +296,19 @@ let pendingCmd = null;
 const CMD_TTL_MS = 60_000;
 const CMD_ACTIONS = new Set(["skip", "pause", "resume", "toggle", "stop", "pick", "play"]);
 
+/* 命令消费者仲裁：浏览器 MusicRoomPage（who=page/缺省）和无头播放器
+ * server/music_player.py（who=player）都可能轮询 /cmd。谁最近 10s 内轮询过
+ * 谁就是 consumer，命令只发给 consumer——页面开着归页面（行为不变），
+ * 页面关了/后台标签页被节流后归播放器，音乐不间断。 */
+const lastCmdPoll = { page: 0, player: 0 };
+const CMD_POLL_WINDOW_MS = 10_000;
+function musicConsumer() {
+  const now = Date.now();
+  if (now - lastCmdPoll.page < CMD_POLL_WINDOW_MS) return "page";
+  if (now - lastCmdPoll.player < CMD_POLL_WINDOW_MS) return "player";
+  return "player"; // 都没人轮询：默认播放器（它是常驻守护）
+}
+
 /* ---------- GLM：DJ 选歌 / 监督官 / 留言回复 ---------- */
 
 const DJ_TASTE =
@@ -626,7 +639,7 @@ export async function handleMusicRoom(req, res) {
         .filter((e) => e.type === "song-start")
         .slice(-15)
         .reverse();
-      sendJson(res, 200, { ok: true, state, events: events.slice(-80).reverse(), recentSongs });
+      sendJson(res, 200, { ok: true, state, events: events.slice(-80).reverse(), recentSongs, consumer: musicConsumer() });
       return true;
     }
 
@@ -688,9 +701,15 @@ export async function handleMusicRoom(req, res) {
     }
 
     if (req.method === "GET" && pathname === "/api/music-room/cmd") {
-      const cmd = pendingCmd && Date.now() - pendingCmd.ts <= CMD_TTL_MS ? pendingCmd : null;
-      pendingCmd = null;
-      sendJson(res, 200, { ok: true, cmd });
+      const who = url.searchParams.get("who") === "player" ? "player" : "page";
+      lastCmdPoll[who] = Date.now();
+      const consumer = musicConsumer();
+      let cmd = null;
+      if (consumer === who) {
+        if (pendingCmd && Date.now() - pendingCmd.ts <= CMD_TTL_MS) cmd = pendingCmd;
+        pendingCmd = null; // 只有 consumer 取走才清槽，非 consumer 的轮询不吞命令
+      }
+      sendJson(res, 200, { ok: true, cmd, consumer });
       return true;
     }
 

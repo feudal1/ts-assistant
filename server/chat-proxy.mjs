@@ -9356,6 +9356,30 @@ server.listen(PORT, HOST, () => {
   };
   void ensureSkyrimInputBridge();
   setInterval(() => void ensureSkyrimInputBridge(), 60_000).unref();
+  // 听歌房无头播放器（server/music_player.py，健康口 MUSIC_PLAYER_PORT 默认 18766）：
+  // 浏览器音乐房页不在时接管 B 站播放，页面开着自动让位；MUSIC_PLAYER=0 关闭
+  const MUSIC_PLAYER_PORT = Number(process.env.MUSIC_PLAYER_PORT || 18766);
+  const ensureMusicPlayer = () => {
+    if (process.env.MUSIC_PLAYER === "0") return;
+    net.connect({ host: "127.0.0.1", port: MUSIC_PLAYER_PORT })
+      .on("connect", function () { this.destroy(); })
+      .on("error", function () {
+        this.destroy();
+        try {
+          const child = spawn(
+            process.env.MUSIC_PLAYER_PYTHON || "pythonw",
+            ["server/music_player.py"],
+            { cwd: PROJECT_ROOT, detached: true, stdio: "ignore", windowsHide: true },
+          );
+          child.unref();
+          console.log(`[music-player] 已拉起无头播放器 (pid ${child.pid})`);
+        } catch (e) {
+          console.log(`[music-player] 拉起失败: ${e?.message || e}`);
+        }
+      });
+  };
+  setTimeout(() => void ensureMusicPlayer(), 3000).unref();
+  setInterval(() => void ensureMusicPlayer(), 60_000).unref();
 });
 import { handleFeudalExact } from "./feudal-exact-proxy.mjs";
 import { handleSupervisorAgent } from "./supervisorAgentControl.mjs";
