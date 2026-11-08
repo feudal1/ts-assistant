@@ -2590,9 +2590,9 @@ function openAiCompatChatUrl(baseUrl) {
 
 /** provider_config.json（ZCode CLI 的供应商配置）里其它 OpenAI 兼容供应商，作 plain 对话兜底。
  *  60s 缓存；只取 type=openai-chat-completions（或缺省）且有 key+baseUrl+模型的；
- *  OpenRouter 免费模型垫底。 */
+ *  每家最多带 3 个模型（modelOrder 优先），OpenRouter 免费模型垫底。 */
 let providerFallbackCache = { ts: 0, list: [] };
-function loadProviderFallbackUpstreams() {
+function loadProviderFallbackProviders() {
   if (Date.now() - providerFallbackCache.ts < 60_000) return providerFallbackCache.list;
   const out = [];
   try {
@@ -2607,14 +2607,15 @@ function loadProviderFallbackUpstreams() {
       const models = Array.isArray(r?.config?.modelOrder) && r.config.modelOrder.length
         ? r.config.modelOrder
         : r?.config?.personalModelIds;
-      const model = String(Array.isArray(models) ? models[0] : models || "").trim();
       const url = openAiCompatChatUrl(baseUrl);
-      if (!url || !apiKey || !model) continue;
+      const modelList = [...new Set((Array.isArray(models) ? models : [])
+        .map((m) => String(m || "").trim()).filter(Boolean))].slice(0, 3);
+      if (!url || !apiKey || !modelList.length) continue;
       out.push({
         url,
         apiKey,
-        model,
-        label: `${r?.providerName || "provider"}/${model}`,
+        models: modelList,
+        providerName: String(r?.providerName || "provider"),
         openrouter: /openrouter\.ai/i.test(baseUrl),
       });
     }
@@ -2656,8 +2657,19 @@ function pickUpstreamChatChain(messages) {
   } catch {
     // 默认上游没配 key（如纯文本无 DEEPSEEK_API_KEY）→ 只剩 zcode + 供应商兜底
   }
-  for (const fb of loadProviderFallbackUpstreams()) {
-    if (!chain.some((u) => u.url === fb.url)) chain.push({ ...fb, allowReasoningEffort: false });
+  for (const prov of loadProviderFallbackProviders()) {
+    // 同 url+key 的供应商整家跳过；同网关不同 key（分组/额度不同，如 rabbitapi
+    // 的 vip 与公益 key）必须都保留，否则会把能用的 key 误杀
+    if (chain.some((u) => u.url === prov.url && u.apiKey === prov.apiKey)) continue;
+    for (const model of prov.models) {
+      chain.push({
+        url: prov.url,
+        apiKey: prov.apiKey,
+        model,
+        label: `${prov.providerName}/${model}`,
+        allowReasoningEffort: false,
+      });
+    }
   }
   return chain;
 }
