@@ -223,12 +223,14 @@ export async function biliSearchVideo(keyword) {
   throw new Error(`B 站搜不到「${kw}」（可能被限流，稍等一会儿再试）`);
 }
 
-/** 从搜索结果里挑适合「听」的一条：时长 45s~25min，避开直播录播，取第一个合格的 */
+/** 从搜索结果里挑适合「听」的一条：时长 45s~25min，避开直播录播；
+ *  歌曲区间 1~10 分钟优先——不然点歌会挑到歌词解读/合集长视频 */
 function chooseMusicVideo(list) {
   if (!list?.length) return null;
   const okLen = list.filter((v) => v.durationSec >= 45 && v.durationSec <= 1500);
   const nice = okLen.filter((v) => !/直播|录播|回放/.test(v.title));
-  return nice[0] || okLen[0] || list[0];
+  const songlike = nice.filter((v) => v.durationSec >= 60 && v.durationSec <= 600);
+  return songlike[0] || nice[0] || okLen[0] || list[0];
 }
 
 /* ---------- B 站直链解析（前端 <video> 播放用，替代跨域 iframe） ---------- */

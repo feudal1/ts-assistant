@@ -118,6 +118,7 @@ class Player:
         self._ended_queue: list[dict] = []      # 播放线程上报的结束事件
         self._lock = threading.Lock()
         self._pick_busy = False
+        self._gen = 0                           # 播放代数：start() +1，旧线程凭它知道自己已过期
 
     # ---------- 音量 / 断点 ----------
 
@@ -190,24 +191,32 @@ class Player:
         """切歌/起播：杀旧进程 → POST /play 登记 → 解析直链 → ffmpeg → 声卡。
         pos=0 从头放（页面点歌/自动接歌都是）；自动续播由调用方算好位置传进来。"""
         self.stop()
+        self._gen += 1
+        gen = self._gen
         self.song = song
         self.playing = True
         self.paused.clear()
         self._yield_paused = False
         self.stopped.clear()
         self._bytes_played = 0
+        self.proc = None
+        self.stream = None
         try:
             http_json("POST", "/api/music-room/play", {"song": song, "chosenBy": "ai"})
         except Exception as e:
             log(f"/play 上报失败（继续放）: {e}")
-        self.play_thread = threading.Thread(target=self._play_loop, args=(song, pos), daemon=True)
+        self.play_thread = threading.Thread(target=self._play_loop, args=(song, pos, gen), daemon=True)
         self.play_thread.start()
 
     def _resolve_stream(self, bvid: str) -> dict:
         return http_json("GET", f"/api/music-room/stream?bvid={bvid}", timeout=20)
 
-    def _play_loop(self, song: dict, pos: float) -> None:
+    def _play_loop(self, song: dict, pos: float, gen: int) -> None:
         bvid = song["bvid"]
+        # 换代检测：start() 又起新歌后，本线程的 proc/stream 已不是 self 上那份，
+        # finally 不能清 self.proc/self.stream（实测：旧线程把新 ffmpeg 句柄置 None →
+        # 新线程 poll() 炸 'NoneType'，歌被误报结束）
+        stale = lambda: self._gen != gen
         try:
             st = self._resolve_stream(bvid)
             url = str(st.get("url") or "")
@@ -215,7 +224,8 @@ class Player:
                 raise RuntimeError("直链是空的")
         except Exception as e:
             log(f"直链解析失败 {bvid}: {e}")
-            self._ended_queue.append({"error": str(e)[:200]})
+            if not stale():
+                self._ended_queue.append({"error": str(e)[:200]})
             return
         cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
         if pos > 1:
@@ -232,12 +242,14 @@ class Player:
         except Exception:
             errlog = subprocess.DEVNULL
         try:
-            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errlog)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errlog)
+            self.proc = proc  # stop() 靠它杀当前 ffmpeg；本线程后续一律用局部 proc
             if errlog is not subprocess.DEVNULL:
                 errlog.close()  # 子进程已持有句柄，父进程这份关掉防泄漏
         except Exception as e:
             log(f"ffmpeg 起不来: {e}")
-            self._ended_queue.append({"error": f"ffmpeg: {e}"[:200]})
+            if not stale():
+                self._ended_queue.append({"error": f"ffmpeg: {e}"[:200]})
             return
         # RawOutputStream：write() 直接收 PCM 字节；OutputStream 要 (frames,channels)
         # 数组，喂 bytes 会报 "number of channels must match"
@@ -247,7 +259,8 @@ class Player:
             stream.start()
         except Exception as e:
             log(f"声卡打开失败: {e}")
-            self._ended_queue.append({"error": f"声卡: {e}"[:200]})
+            if not stale():
+                self._ended_queue.append({"error": f"声卡: {e}"[:200]})
             return
         self.position_sec = pos
         self._bytes_played = int(pos * SAMPLE_RATE * 2 * 2)
@@ -255,14 +268,14 @@ class Player:
         natural_end = False
         try:
             while True:
-                if self.stopped.is_set():
+                if stale() or self.stopped.is_set():
                     return
-                while self.paused.is_set() and not self.stopped.is_set():
+                while self.paused.is_set() and not stale() and not self.stopped.is_set():
                     time.sleep(0.2)
-                if self.stopped.is_set():
+                if stale() or self.stopped.is_set():
                     return
                 # os.read 单次返回就到的数据（read(65536) 会攒满才返回，拖节奏）
-                chunk = os.read(self.proc.stdout.fileno(), 65536)
+                chunk = os.read(proc.stdout.fileno(), 65536)
                 if not chunk:
                     natural_end = True
                     break
@@ -287,8 +300,8 @@ class Player:
                 except Exception as e:
                     log(f"声卡写入失败: {e}")
                     break
-            rc = self.proc.poll()
-            if rc not in (0, None):
+            rc = proc.poll()
+            if rc not in (0, None) and not stale() and not self.stopped.is_set():
                 log(f"ffmpeg 退出码 {rc}（{bvid}）")
         except Exception as e:
             log(f"播放循环异常 {bvid}: {e}")
@@ -298,14 +311,17 @@ class Player:
                 stream.close()
             except Exception:
                 pass
-            self.stream = None
-            if self.proc and self.proc.poll() is None:
+            if proc.poll() is None:
                 try:
-                    self.proc.terminate()
+                    proc.terminate()
                 except Exception:
                     pass
-            self.proc = None
-        if self.stopped.is_set():
+            # 只在自己仍是当前代才清 self.proc/self.stream；旧线程的 finally
+            # 不能动新一代刚起的句柄
+            if self._gen == gen:
+                self.stream = None
+                self.proc = None
+        if stale() or self.stopped.is_set():
             return
         if natural_end:
             self._ended_queue.append({"natural": True})
