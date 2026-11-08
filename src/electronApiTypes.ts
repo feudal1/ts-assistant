@@ -1126,6 +1126,10 @@ export interface ElectronApi {
   listTrayIcons: () => Promise<TaskbarTrayIcon[]>;
   /** 点托盘图标：打开对应程序的窗口 */
   clickTrayIcon: (id: string) => Promise<ShellRunResult>;
+  /** 托盘图标右键菜单（仅 C# 宿主实现）：原生弹「打开/关闭应用」，action= open|close|空（取消） */
+  trayIconMenu?: () => Promise<ShellRunResult & { action?: string }>;
+  /** 结束托盘图标对应应用的全部进程（右键菜单「关闭应用」，调用前先 taskbarConfirm） */
+  closeTrayApp?: (id: string) => Promise<ShellRunResult>;
   /** 本机电量。没有电池时为 null */
   getTaskbarBattery: () => Promise<TaskbarBattery | null>;
   /** 系统主音量。读不到设备时为 null */

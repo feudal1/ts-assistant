@@ -727,6 +727,40 @@ function TaskbarChrome() {
       });
   }, []);
 
+  /** 托盘图标右键「关闭应用」：先确认，再结束该应用全部进程（helper 先 WM_CLOSE 宽限再强杀） */
+  const closeTrayApp = useCallback((item: TaskbarTrayIcon) => {
+    void (async () => {
+      try {
+        const api = getElectronApi();
+        const confirmed = api?.taskbarConfirm
+          ? await api.taskbarConfirm(`关闭「${item.name}」？\n将结束该应用的全部进程，未保存的内容可能会丢失。`)
+          : { ok: window.confirm(`关闭「${item.name}」？未保存的内容可能会丢失。`) };
+        if (!confirmed?.ok) return;
+        const result = await api?.closeTrayApp?.(item.id);
+        if (result && !result.success) {
+          void api?.taskbarAlert?.(result.message || `关不掉 ${item.name}`);
+          setNotice(result.message || `关不掉 ${item.name}`);
+        }
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : String(e));
+      }
+    })();
+  }, []);
+
+  /** 托盘图标右键：原生菜单「打开 / 关闭应用」（仅 C# 宿主实现，选完才返回） */
+  const trayIconMenu = useCallback((item: TaskbarTrayIcon) => {
+    void (async () => {
+      try {
+        const api = getElectronApi();
+        const res = await api?.trayIconMenu?.();
+        if (res?.action === "open") openTrayIcon(item);
+        else if (res?.action === "close") closeTrayApp(item);
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : String(e));
+      }
+    })();
+  }, [openTrayIcon, closeTrayApp]);
+
   const openTaskManager = useCallback(() => {
     void getElectronApi()
       ?.openTaskManager?.()
@@ -922,8 +956,12 @@ function TaskbarChrome() {
               key={item.id}
               type="button"
               className="desktop-taskbar-tray-btn"
-              title={item.name}
+              title={`${item.name}（左键打开，右键菜单）`}
               onClick={() => openTrayIcon(item)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                trayIconMenu(item);
+              }}
             >
               {item.iconDataUrl ? <img src={item.iconDataUrl} alt="" /> : <span>{item.name.slice(0, 1)}</span>}
             </button>
