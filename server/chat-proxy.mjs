@@ -2616,6 +2616,7 @@ function loadProviderFallbackProviders() {
         apiKey,
         models: modelList,
         providerName: String(r?.providerName || "provider"),
+        openrouter: /openrouter\.ai/i.test(baseUrl),
       });
     }
   } catch {
@@ -2626,6 +2627,34 @@ function loadProviderFallbackProviders() {
   return out;
 }
 
+const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
+let openRouterFreeCache = { ts: 0, list: [] };
+
+/** OpenRouter 免费模型实时列表（:free 后缀，模型上下架频繁不写死）；
+ *  vision=true 时只回 input_modalities 含 image 的。10min 缓存，拉取失败用旧缓存。 */
+async function openRouterFreeModels(vision) {
+  if (Date.now() - openRouterFreeCache.ts >= 10 * 60_000) {
+    try {
+      const res = await fetch(OPENROUTER_MODELS_URL, { signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const list = (Array.isArray(data?.data) ? data.data : [])
+        .filter((m) => String(m?.id || "").endsWith(":free"))
+        .map((m) => ({
+          id: String(m.id),
+          vision: Array.isArray(m?.architecture?.input_modalities)
+            && m.architecture.input_modalities.includes("image"),
+        }));
+      openRouterFreeCache = { ts: Date.now(), list };
+    } catch (e) {
+      console.error("[chat-proxy] OpenRouter 免费模型列表拉取失败:", e instanceof Error ? e.message : e);
+    }
+  }
+  const pool = openRouterFreeCache.list;
+  if (!vision) return pool;
+  return pool.filter((m) => m.vision);
+}
+
 /**
  * plainCompletion 上游候选链（按序尝试，失败自动换下一家）：
  * provider=zcode（或 model 以 glm 开头）且已配 Key → 智谱 GLM 打头，
@@ -2634,7 +2663,7 @@ function loadProviderFallbackProviders() {
  * 非 zcode 请求返回单元素链，行为与之前一致。
  * allowReasoningEffort=false 的兜底不透传 reasoning_effort（陌生参数怕被网关 400）。
  */
-function pickUpstreamChatChain(messages) {
+async function pickUpstreamChatChain(messages) {
   const preferZcode =
     chatRequestContext.getStore()?.preferZcode === true && Boolean(ZCODE_API_KEY);
   if (!preferZcode) {
@@ -2656,11 +2685,20 @@ function pickUpstreamChatChain(messages) {
   } catch {
     // 默认上游没配 key（如纯文本无 DEEPSEEK_API_KEY）→ 只剩 zcode + 供应商兜底
   }
+  const vision = messagesUseVision(messages);
   for (const prov of loadProviderFallbackProviders()) {
     // 同 url+key 的供应商整家跳过；同网关不同 key（分组/额度不同，如 rabbitapi
     // 的 vip 与公益 key）必须都保留，否则会把能用的 key 误杀
     if (chain.some((u) => u.url === prov.url && u.apiKey === prov.apiKey)) continue;
-    for (const model of prov.models) {
+    // OpenRouter 免费模型动态识别（:free 后缀实时拉，模型上下架不写死）；
+    // 带图请求只挑 input_modalities 含 image 的，免得拿纯文本模型白试
+    let models = prov.models;
+    if (prov.openrouter) {
+      const free = await openRouterFreeModels(vision);
+      if (free.length) models = free.slice(0, 3).map((m) => m.id);
+      else if (vision) continue; // 视觉请求且没有视觉免费模型 → 整家跳过
+    }
+    for (const model of models) {
       chain.push({
         url: prov.url,
         apiKey: prov.apiKey,
@@ -5682,7 +5720,7 @@ async function completeChatWithAgentTools(initialMessages) {
 
 /** 无 tools 单次补全：上游候选链按序尝试，失败（网络/HTTP/超时）自动换下一家 */
 async function completeChatPlain(initialMessages) {
-  const chain = pickUpstreamChatChain(initialMessages);
+  const chain = await pickUpstreamChatChain(initialMessages);
   const reasoningEffort = chatRequestContext.getStore()?.reasoningEffort;
   let lastError = null;
   for (let i = 0; i < chain.length; i++) {
@@ -5718,12 +5756,17 @@ async function completeChatPlain(initialMessages) {
         content = raw;
       }
 
-      const displayText = content.trim() || "（无回复内容）";
+      // HTTP 200 但正文为空（免费模型常见：视觉不支持/内容被吞）→ 视为失败换下一家，
+      // 否则陪玩会拿到「（无回复内容）」当成功回复
+      const text = content.trim();
+      if (!text) {
+        throw new Error(`${up.label} 返回空内容`);
+      }
       if (i > 0) {
         console.log(`[chat-proxy] plain 上游回退成功：${up.label}（前面 ${i} 家失败）`);
       }
       return {
-        reply: displayText,
+        reply: text,
         toolTrace: [],
         usage: usageAcc,
       };
