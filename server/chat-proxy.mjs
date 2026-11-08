@@ -2590,7 +2590,7 @@ function openAiCompatChatUrl(baseUrl) {
 
 /** provider_config.json（ZCode CLI 的供应商配置）里其它 OpenAI 兼容供应商，作 plain 对话兜底。
  *  60s 缓存；只取 type=openai-chat-completions（或缺省）且有 key+baseUrl+模型的；
- *  每家最多带 3 个模型（modelOrder 优先），OpenRouter 免费模型垫底。 */
+ *  每家最多带 3 个模型（modelOrder 优先）；顺序跟 providerRules 一致（不再垫底 OpenRouter）。 */
 let providerFallbackCache = { ts: 0, list: [] };
 function loadProviderFallbackProviders() {
   if (Date.now() - providerFallbackCache.ts < 60_000) return providerFallbackCache.list;
@@ -2616,13 +2616,12 @@ function loadProviderFallbackProviders() {
         apiKey,
         models: modelList,
         providerName: String(r?.providerName || "provider"),
-        openrouter: /openrouter\.ai/i.test(baseUrl),
       });
     }
   } catch {
     // 配置读不到 → 无兜底
   }
-  out.sort((a, b) => Number(a.openrouter) - Number(b.openrouter));
+  // 顺序 = provider_config.json 的 providerRules 顺序（用户可在 ZCode 里拖动调整优先级）
   providerFallbackCache = { ts: Date.now(), list: out };
   return out;
 }
