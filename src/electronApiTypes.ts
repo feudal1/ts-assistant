@@ -694,6 +694,8 @@ export type TaskbarOpenWindow = {
   minimized: boolean;
   active: boolean;
   iconDataUrl: string;
+  /** 窗口对应的 exe 路径（右键「固定在任务栏」用；Electron 版可能没有） */
+  exePath?: string;
 };
 
 /** 自绘托盘里正在运行、并固定到通知区的图标 */
@@ -1142,6 +1144,13 @@ export interface ElectronApi {
   toggleOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
   /** 关闭该窗口（右键任务栏窗口按钮；发 WM_CLOSE，程序走正常退出流程） */
   closeOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
+  /** 窗口按钮右键菜单（仅 C# 宿主实现）：原生弹「固定在任务栏/关闭窗口」，action= pin|close|空（取消）；
+   *  canPin=false 时「固定在任务栏」置灰（窗口没有可固定的 exe 路径） */
+  openWindowMenu?: (canPin: boolean) => Promise<ShellRunResult & { action?: string }>;
+  /** 把窗口程序固定到任务栏快捷方式区（仅 C# 宿主实现；在 Quick Launch\User Pinned\TaskBar 建 .lnk） */
+  pinTaskbarShortcut?: (exePath: string) => Promise<ShellRunResult>;
+  /** 打开 Windows 蓝牙设置（仅 C# 宿主实现） */
+  openBluetoothSettings?: () => Promise<ShellRunResult>;
   /** 唤起或收起 Windows 触摸键盘 */
   toggleTouchKeyboard: () => Promise<ShellRunResult>;
   /** 一键熄屏：启动屏保并关闭显示器，动鼠标/键盘恢复（WebView2 宿主实现，Electron 下缺省） */

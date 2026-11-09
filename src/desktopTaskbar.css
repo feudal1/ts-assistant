@@ -19,7 +19,7 @@ html.desktop-taskbar-root #root {
   color: #1d2129;
   user-select: none;
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .desktop-taskbar-btn {
@@ -29,8 +29,8 @@ html.desktop-taskbar-root #root {
   background: #fff;
   color: #1d2129;
   border: 1px solid #e5e6eb;
-  height: 28px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 12px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -110,18 +110,21 @@ html.desktop-taskbar-root #root {
   right: -1px;
 }
 
+/* 窗口按钮只显图标不显名称（标题在 tooltip 里），固定 44px 见方 */
 .desktop-taskbar-window {
   appearance: none;
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex: 0 1 96px;
-  max-width: 96px;
-  min-width: 48px;
-  height: 28px;
-  padding: 0 6px;
+  justify-content: center;
+  gap: 0;
+  flex: 0 0 44px;
+  width: 44px;
+  max-width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: #fff;
   color: #1d2129;
   border: 1px solid #e5e6eb;
@@ -130,12 +133,13 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-window img {
-  width: 14px;
-  height: 14px;
+  width: 30px;
+  height: 30px;
   flex: 0 0 auto;
 }
 
 .desktop-taskbar-window span {
+  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -181,19 +185,19 @@ html.desktop-taskbar-root #root {
 .desktop-taskbar-shortcut {
   appearance: none;
   flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
+  width: 46px;
+  height: 46px;
   padding: 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
 
 .desktop-taskbar-shortcut img {
-  width: 24px;
-  height: 24px;
+  width: 34px;
+  height: 34px;
   display: block;
 }
 
@@ -202,7 +206,7 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-key {
-  width: 32px;
+  width: 44px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -464,19 +468,19 @@ html.desktop-taskbar-root #root {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 42px;
+  height: 42px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
 
 .desktop-taskbar-tray-btn img {
-  width: 16px;
-  height: 16px;
+  width: 26px;
+  height: 26px;
 }
 
 .desktop-taskbar-tray-btn:hover {
@@ -489,116 +493,19 @@ html.desktop-taskbar-root #root {
   align-items: flex-end;
   justify-content: center;
   margin-left: 8px;
-  min-width: 92px;
+  min-width: 100px;
   line-height: 1.15;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
 .desktop-taskbar-clock-time {
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .desktop-taskbar-clock-date {
-  font-size: 11px;
+  font-size: 12px;
   color: #4e5969;
-}
-
-/* 「AI看摄像头」倒计时：和时钟同款两行右对齐，整块可点（立刻看一眼） */
-.desktop-taskbar-idlecam {
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  margin-left: 8px;
-  padding: 0 6px;
-  height: 100%;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  line-height: 1.15;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.desktop-taskbar-idlecam:hover:not(:disabled) {
-  background: #f2f3f5;
-}
-
-.desktop-taskbar-idlecam:disabled {
-  cursor: default;
-}
-
-.desktop-taskbar-idlecam-label {
-  font-size: 11px;
-  color: #4e5969;
-}
-
-.desktop-taskbar-idlecam-value {
-  font-size: 13px;
-}
-
-.desktop-taskbar-idlecam--off .desktop-taskbar-idlecam-value {
-  color: #86909c;
-}
-
-.desktop-taskbar-idlecam--on .desktop-taskbar-idlecam-value {
-  color: #00b42a;
-}
-
-.desktop-taskbar-idlecam--busy .desktop-taskbar-idlecam-value {
-  color: #165dff;
-}
-
-.desktop-taskbar-idlecam--paused .desktop-taskbar-idlecam-value {
-  color: #c2410c;
-}
-
-/* 「活跃度」徽章：和 AI陪玩/AI看摄像头 同款两行右对齐按钮，点一下弹挡位弹窗 */
-.desktop-taskbar-activity {
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  margin-left: 4px;
-  padding: 0 6px;
-  height: 100%;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  line-height: 1.15;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.desktop-taskbar-activity:hover {
-  background: #f2f3f5;
-}
-
-.desktop-taskbar-activity--off .desktop-taskbar-idlecam-value {
-  color: #86909c;
-}
-
-.desktop-taskbar-activity--low .desktop-taskbar-idlecam-value {
-  color: #16845b;
-}
-
-.desktop-taskbar-activity--medium .desktop-taskbar-idlecam-value {
-  color: #d48806;
-}
-
-.desktop-taskbar-activity--high .desktop-taskbar-idlecam-value {
-  color: #cf1322;
 }
 
 .desktop-menu {
@@ -656,6 +563,10 @@ html.desktop-taskbar-root #root {
 
 .desktop-menu-items button {
   appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -667,7 +578,19 @@ html.desktop-taskbar-root #root {
   font: inherit;
 }
 
-.desktop-menu-items button:hover {
+.desktop-menu-items button:hover:not(:disabled) {
   background: #f2f3f5;
   color: #1d2129;
+}
+
+.desktop-menu-items button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 菜单项右侧的状态值（AI陪玩 开/关、活跃度间隔、唤醒倒计时） */
+.desktop-menu-item-value {
+  flex: 0 0 auto;
+  color: #4e5969;
+  font-variant-numeric: tabular-nums;
 }

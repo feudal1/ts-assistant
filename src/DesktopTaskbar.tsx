@@ -85,6 +85,8 @@ function PageMenu() {
         onChange={(event) => setSearch(event.target.value)}
         autoFocus
       />
+      <BuddyMenuSection />
+      <SystemMenuSection />
       {sections.length === 0 ? (
         <p className="desktop-menu-empty">没有匹配的页面</p>
       ) : (
@@ -364,14 +366,13 @@ function formatGapLong(sec: number): string {
 }
 
 /**
- * 时钟左边的 game-buddy 三个徽章，共用一份 15s 轮询的状态（倒计时中间用本机时钟每秒走）：
+ * 陪玩三行菜单项的共享状态：15s 轮询 idle-cam + 操作回读。
  * - 「AI陪玩」开/关：关 = AI 不主动说话（游戏里巡视 + 闲时看一眼都停），热键照常
  * - 「活跃度」：当前多少分钟主动看一眼/说一句（游戏里巡视和闲时看一眼共用一条节奏：游戏里按这轮
- *   间隔里你有没有说话调频、闲时按摄像头在不在你，有则 ÷2、无则 ×2、第一次变化回 20 分钟并自动切「中」挡）。
- *   点一下弹窗调挡位（high / medium / low = 夹在挡位区间内自适应，持久保存）
- * - 「AI下次唤醒」倒计时：下次到点（游戏中 = 截屏 + 摄像头；离线 = 转头摄像头）。点一下立刻看摄像头一眼
+ *   间隔里你有没有说话调频、闲时按摄像头在不在你，有则 ÷2、无则 ×2、第一次变化回 20 分钟并自动切「中」挡）
+ * - 「AI下次唤醒」倒计时：下次到点（游戏中 = 截屏 + 摄像头；离线 = 转头摄像头）
  */
-function GameBuddyBadges({ now }: { now: number }) {
+function useBuddyStatus() {
   const [status, setStatus] = useState<BuddyStatus | null>(null);
   const [pending, setPending] = useState(false);
   const [toggling, setToggling] = useState(false);
@@ -423,6 +424,28 @@ function GameBuddyBadges({ now }: { now: number }) {
     }, 600);
   }, [toggling, status, load]);
 
+  return { status, pending, toggling, lookNow, toggleBuddy };
+}
+
+/** 「下次唤醒」一行的值：离线/关/思考…/mm:ss 倒计时。 */
+function buddyWakeText(status: BuddyStatus, pending: boolean, now: number): string {
+  if (!status.online) return "离线";
+  if (status.ai_buddy === false) return "关";
+  if (status.busy || pending) return "思考…";
+  if (status.next_at == null) return "关";
+  return formatCountdown(status.next_at * 1000 - now);
+}
+
+/** 菜单里的「陪玩」一节：原来任务栏时钟左边的三个徽章搬进来（点活跃度仍弹挡位小窗）。 */
+function BuddyMenuSection() {
+  const { status, pending, toggling, lookNow, toggleBuddy } = useBuddyStatus();
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   if (!status) return null;
   const buddyOn = status.online && status.ai_buddy !== false;
   const hasGap = status.online && status.gap_sec != null;
@@ -437,73 +460,92 @@ function GameBuddyBadges({ now }: { now: number }) {
       : `AI陪玩活跃度：当前每 ${gapLong} 主动看一眼/说一句（${seen}）。${rule}${
           activity === "off" ? `。现在不会主动看：${buddyOn ? "当前模式没开（config auto_chat_minutes / idle_cam.minutes）" : "AI陪玩关着"}` : ""
         }`;
-  let text: string;
-  let title: string;
-  let mod = "";
-  if (!status.online) {
-    text = "离线";
-    title = "陪玩字幕 game-buddy 没在跑";
-    mod = "off";
-  } else if (status.ai_buddy === false) {
-    text = "关";
-    title = "AI陪玩已关：不主动说话、不看摄像头（点左边「AI陪玩」开启）";
-    mod = "off";
-  } else if (status.busy || pending) {
-    text = "思考…";
-    title = "AI正在处理本轮唤醒或对话";
-    mod = "busy";
-  } else if (status.next_at == null) {
-    text = "关";
-    title = status.game_online
-      ? "游戏里巡视没开（game-buddy config auto_chat_minutes=0）"
-      : "闲时看一眼没开（game-buddy config idle_cam.minutes=0）";
-    mod = "off";
-  } else {
-    text = formatCountdown(status.next_at * 1000 - now);
-    title = status.game_online
-      ? `游戏中：${text} 后AI主动说一句（本轮等待 ${gapLong}）。点一下立刻看摄像头`
-      : `${text} 后AI用转头摄像头看你在干嘛（本轮等待 ${gapLong}）。点一下立刻看摄像头`;
-  }
+  const wakeText = buddyWakeText(status, pending, now);
+  const wakeTitle = !status.online
+    ? "陪玩字幕 game-buddy 没在跑"
+    : status.ai_buddy === false
+      ? "AI陪玩已关：不主动说话、不看摄像头"
+      : status.busy || pending
+        ? "AI正在处理本轮唤醒或对话"
+        : status.next_at == null
+          ? status.game_online
+            ? "游戏里巡视没开（game-buddy config auto_chat_minutes=0）"
+            : "闲时看一眼没开（game-buddy config idle_cam.minutes=0）"
+          : status.game_online
+            ? `游戏中：${wakeText} 后AI主动说一句（本轮等待 ${gapLong}）。点一下立刻看摄像头`
+            : `${wakeText} 后AI用转头摄像头看你在干嘛（本轮等待 ${gapLong}）。点一下立刻看摄像头`;
   return (
-    <>
-      <button
-        type="button"
-        className={`desktop-taskbar-idlecam desktop-taskbar-idlecam--${buddyOn ? "on" : "off"}`}
-        title={
-          !status.online
-            ? "陪玩字幕 game-buddy 没在跑"
-            : buddyOn
-              ? "AI陪玩开着：游戏里陪你聊，离线时闲时看一眼。点一下关掉（热键照常）"
-              : "AI陪玩关着：不主动说话。点一下开启"
-        }
-        disabled={!status.online || toggling}
-        onClick={() => void toggleBuddy()}
-      >
-        <span className="desktop-taskbar-idlecam-label">AI陪玩</span>
-        <span className="desktop-taskbar-idlecam-value">{!status.online ? "离线" : buddyOn ? "开" : "关"}</span>
-      </button>
-      <button
-        type="button"
-        className={`desktop-taskbar-activity desktop-taskbar-activity--${activity}`}
-        title={`${activityTitle}；点一下弹窗调挡位`}
-        onClick={() => {
-          void getElectronApi()?.toggleActivityPopup?.();
-        }}
-      >
-        <span className="desktop-taskbar-idlecam-label">活跃度</span>
-        <span className="desktop-taskbar-idlecam-value">{hasGap ? formatGapShort(status.gap_sec!) : "—"}</span>
-      </button>
-      <button
-        type="button"
-        className={`desktop-taskbar-idlecam${mod ? ` desktop-taskbar-idlecam--${mod}` : ""}`}
-        title={title}
-        disabled={!status.online || pending}
-        onClick={() => void lookNow()}
-      >
-        <span className="desktop-taskbar-idlecam-label">AI下次唤醒</span>
-        <span className="desktop-taskbar-idlecam-value">{text}</span>
-      </button>
-    </>
+    <section className="desktop-menu-section">
+      <h2>陪玩</h2>
+      <div className="desktop-menu-items">
+        <button
+          type="button"
+          title={
+            !status.online
+              ? "陪玩字幕 game-buddy 没在跑"
+              : buddyOn
+                ? "AI陪玩开着：游戏里陪你聊，离线时闲时看一眼。点一下关掉（热键照常）"
+                : "AI陪玩关着：不主动说话。点一下开启"
+          }
+          disabled={!status.online || toggling}
+          onClick={() => void toggleBuddy()}
+        >
+          <span>AI陪玩</span>
+          <span className="desktop-menu-item-value">{!status.online ? "离线" : buddyOn ? "开" : "关"}</span>
+        </button>
+        <button
+          type="button"
+          title={`${activityTitle}；点一下弹窗调挡位`}
+          onClick={() => {
+            void getElectronApi()?.toggleActivityPopup?.();
+            window.close();
+          }}
+        >
+          <span>活跃度</span>
+          <span className="desktop-menu-item-value">{hasGap ? formatGapShort(status.gap_sec!) : "—"}</span>
+        </button>
+        <button
+          type="button"
+          title={wakeTitle}
+          disabled={!status.online || pending}
+          onClick={() => void lookNow()}
+        >
+          <span>下次唤醒</span>
+          <span className="desktop-menu-item-value">{wakeText}</span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** 菜单里的「系统」一节：原来任务栏右半的按钮搬进来（虚拟键盘/蓝牙/任务管理器/熄屏/退出）。 */
+function SystemMenuSection() {
+  const api = getElectronApi();
+  const items: { label: string; run: () => void }[] = [];
+  if (api?.toggleTouchKeyboard) items.push({ label: "虚拟键盘", run: () => void api.toggleTouchKeyboard() });
+  if (api?.openBluetoothSettings) items.push({ label: "蓝牙设置", run: () => void api.openBluetoothSettings?.() });
+  if (api?.openTaskManager) items.push({ label: "任务管理器", run: () => void api.openTaskManager() });
+  if (api?.sleepDisplay) items.push({ label: "熄屏", run: () => void api.sleepDisplay?.() });
+  if (api?.quitDesktopApp) items.push({ label: "退出助手", run: () => void api.quitDesktopApp() });
+  if (items.length === 0) return null;
+  return (
+    <section className="desktop-menu-section">
+      <h2>系统</h2>
+      <div className="desktop-menu-items">
+        {items.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            onClick={() => {
+              item.run();
+              window.close();
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -516,6 +558,7 @@ function TaskbarChrome() {
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
   const { volume, changeVolume, toggleMute } = useTaskbarVolume();
   const windowsRef = useRef<HTMLDivElement | null>(null);
+  const windowOrderRef = useRef<string[]>([]);
   const [windowsScroll, setWindowsScroll] = useState({ left: false, right: false });
 
   useEffect(() => {
@@ -572,7 +615,7 @@ function TaskbarChrome() {
     windowsRef.current?.scrollBy({ left: dir * 240, behavior: "smooth" });
   }, []);
 
-  useEffect(() => {
+  const loadShortcuts = useCallback(() => {
     void getElectronApi()
       ?.listTaskbarShortcuts?.()
       .then((rows) => setShortcuts(rows ?? []))
@@ -580,12 +623,29 @@ function TaskbarChrome() {
   }, []);
 
   useEffect(() => {
+    loadShortcuts();
+  }, [loadShortcuts]);
+
+  useEffect(() => {
     let cancelled = false;
     const load = () => {
       void getElectronApi()
         ?.listOpenWindows?.()
         .then((rows) => {
-          if (!cancelled) setOpenWindows(rows ?? []);
+          if (cancelled) return;
+          const list = rows ?? [];
+          // 稳定排序：helper 按 Z 序枚举，最小化/激活会让图标跳位；
+          // 按首次出现的顺序固定位置，点缩小不换位置
+          const order = windowOrderRef.current;
+          const seen = new Set(order);
+          for (const row of list) {
+            if (seen.has(row.hwnd)) continue;
+            seen.add(row.hwnd);
+            order.push(row.hwnd);
+          }
+          const rank = new Map(order.map((h, i) => [h, i] as const));
+          list.sort((a, b) => (rank.get(a.hwnd) ?? 0) - (rank.get(b.hwnd) ?? 0));
+          setOpenWindows(list);
         })
         .catch(() => {
           if (!cancelled) setOpenWindows([]);
@@ -649,10 +709,6 @@ function TaskbarChrome() {
 
   const toggleMenu = useCallback(() => {
     void getElectronApi()?.togglePageMenu?.();
-  }, []);
-
-  const quit = useCallback(() => {
-    void getElectronApi()?.quitDesktopApp?.();
   }, []);
 
   /** 右键移除固定快捷方式：原生弹窗确认后删 .lnk（Quick Launch\User Pinned\TaskBar） */
@@ -761,39 +817,33 @@ function TaskbarChrome() {
     })();
   }, [openTrayIcon, closeTrayApp]);
 
-  const openTaskManager = useCallback(() => {
-    void getElectronApi()
-      ?.openTaskManager?.()
-      .then((result) => {
-        if (result && !result.success) setNotice(result.message || "打不开任务管理器");
-      })
-      .catch((e: unknown) => {
-        setNotice(e instanceof Error ? e.message : String(e));
-      });
-  }, []);
-
-  const toggleKeyboard = useCallback(() => {
-    void getElectronApi()
-      ?.toggleTouchKeyboard?.()
-      .then((result) => {
-        if (result?.message) setNotice(result.message);
-      })
-      .catch((e: unknown) => {
-        setNotice(e instanceof Error ? e.message : String(e));
-      });
-  }, []);
-
-  /** 一键熄屏：启动屏保并关闭显示器，动鼠标/键盘恢复（WebView2 宿主原生能力） */
-  const sleepDisplay = useCallback(() => {
-    void getElectronApi()
-      ?.sleepDisplay?.()
-      .then((result) => {
-        if (result && !result.success) setNotice(result.message || "熄屏失败");
-      })
-      .catch((e: unknown) => {
-        setNotice(e instanceof Error ? e.message : String(e));
-      });
-  }, []);
+  /** 窗口图标右键：原生菜单「固定在任务栏 / 关闭窗口」（仅 C# 宿主；其它宿主回退为原来的直接关闭）。 */
+  const windowMenu = useCallback(
+    (item: TaskbarOpenWindow) => {
+      void (async () => {
+        const api = getElectronApi();
+        if (!api?.openWindowMenu) {
+          closeWindow(item);
+          return;
+        }
+        try {
+          const res = await api.openWindowMenu(Boolean(item.exePath));
+          if (res?.action === "pin") {
+            if (!item.exePath) return;
+            const r = await api.pinTaskbarShortcut?.(item.exePath);
+            if (r && !r.success) setNotice(r.message || "固定失败");
+            else setNotice("");
+            loadShortcuts();
+          } else if (res?.action === "close") {
+            closeWindow(item);
+          }
+        } catch (e) {
+          setNotice(e instanceof Error ? e.message : String(e));
+        }
+      })();
+    },
+    [closeWindow, loadShortcuts],
+  );
 
   const clock = formatClock(now);
 
@@ -835,15 +885,14 @@ function TaskbarChrome() {
                 (item.active ? " desktop-taskbar-window--active" : "") +
                 (item.minimized ? " desktop-taskbar-window--min" : "")
               }
-              title={`${item.title}（左键切换，右键关闭）`}
+              title={`${item.title}（左键切换，右键菜单）`}
               onClick={() => toggleWindow(item)}
               onContextMenu={(event) => {
                 event.preventDefault();
-                closeWindow(item);
+                windowMenu(item);
               }}
             >
-              {item.iconDataUrl ? <img src={item.iconDataUrl} alt="" /> : null}
-              <span>{item.title}</span>
+              {item.iconDataUrl ? <img src={item.iconDataUrl} alt="" /> : <span>{item.title.slice(0, 1)}</span>}
             </button>
           ))}
         </div>
@@ -875,35 +924,6 @@ function TaskbarChrome() {
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}
       </p>
-      {getElectronApi()?.sleepDisplay ? (
-        <button
-          type="button"
-          className="desktop-taskbar-btn desktop-taskbar-key"
-          title="一键熄屏：启动屏保并关闭显示器（动一下鼠标键盘恢复）"
-          onClick={sleepDisplay}
-        >
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden focusable="false">
-            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-          </svg>
-        </button>
-      ) : null}
-      <button type="button" className="desktop-taskbar-btn" title="打开任务管理器" onClick={openTaskManager}>
-        管
-      </button>
-      <button type="button" className="desktop-taskbar-btn" title="退出助手并恢复 Windows 任务栏" onClick={quit}>
-        退出
-      </button>
-      <button
-        type="button"
-        className="desktop-taskbar-btn desktop-taskbar-key"
-        title="唤起或收起虚拟键盘"
-        onClick={toggleKeyboard}
-      >
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden focusable="false">
-          <rect x="1" y="3" width="14" height="10" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M3.5 6h1.2M7.4 6h1.2M11.3 6h1.2M3.5 8.4h1.2M7.4 8.4h1.2M11.3 8.4h1.2M5 11h6" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-        </svg>
-      </button>
       {volume ? (
         <div
           className="desktop-taskbar-volume"
@@ -968,7 +988,6 @@ function TaskbarChrome() {
           ))}
         </div>
       ) : null}
-      <GameBuddyBadges now={now} />
       <time className="desktop-taskbar-clock" dateTime={new Date(now).toISOString()}>
         <span className="desktop-taskbar-clock-time">{clock.time}</span>
         <span className="desktop-taskbar-clock-date">{clock.date}</span>
