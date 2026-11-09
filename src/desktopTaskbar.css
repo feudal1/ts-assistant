@@ -494,6 +494,12 @@ html.desktop-taskbar-root #root {
   background: #e5e6eb;
 }
 
+/* 蓝牙耳机已连状态标蓝 */
+.desktop-taskbar-bt-on {
+  color: #1a56c4;
+  border-color: #aac1ea;
+}
+
 /* 音量按钮彻底隐藏（原生托盘条带带真音量图标；条上也用不着） */
 .desktop-taskbar-volume {
   display: none;

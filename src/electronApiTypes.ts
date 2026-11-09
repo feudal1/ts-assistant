@@ -1155,6 +1155,12 @@ export interface ElectronApi {
   launchExePath?: (exePath: string) => Promise<ShellRunResult>;
   /** 打开 Windows 蓝牙设置（仅 C# 宿主实现） */
   openBluetoothSettings?: () => Promise<ShellRunResult>;
+  /** 蓝牙耳机状态（found=找到配对设备，connected=当前已连；仅 C# 宿主实现） */
+  btHeadsetStatus?: () => Promise<{ found: boolean; connected: boolean; name: string }>;
+  /** 蓝牙耳机连/断切换（仅 C# 宿主实现） */
+  toggleBtHeadset?: () => Promise<{ found: boolean; connected: boolean; name: string }>;
+  /** 蓝牙设备选择菜单：列出全部配对设备，点哪台切哪台（仅 C# 宿主实现） */
+  btHeadsetMenu?: () => Promise<ShellRunResult>;
   /** 条当前形态（仅 C# 宿主实现）：strip=true 表示原生托盘条带正露在主屏右端，
    *  页面应藏掉自绘托盘图标和时钟，避免和真条带重复 */
   barInfo?: () => Promise<ShellRunResult & { strip?: boolean }>;

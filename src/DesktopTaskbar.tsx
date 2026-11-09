@@ -549,6 +549,43 @@ function SystemMenuSection() {
   );
 }
 
+/** 蓝牙耳机连/断键：状态轮询，点一下切（仅 C# 宿主；没这 API 时整个键不渲染） */
+function BtHeadsetButton() {
+  const [st, setSt] = useState<{ found: boolean; connected: boolean; name: string } | null>(null);
+  const supported = Boolean(getElectronApi()?.btHeadsetStatus);
+  useEffect(() => {
+    if (!supported) return;
+    let dead = false;
+    const poll = () => {
+      void getElectronApi()?.btHeadsetStatus?.()
+        .then((s) => { if (!dead && s) setSt(s); })
+        .catch(() => {});
+    };
+    poll();
+    const t = window.setInterval(poll, 15000);
+    return () => { dead = true; window.clearInterval(t); };
+  }, [supported]);
+  if (!supported || !st?.found) return null;
+  return (
+    <button
+      type="button"
+      className={`desktop-taskbar-btn desktop-taskbar-key${st.connected ? " desktop-taskbar-bt-on" : ""}`}
+      title={st.connected ? "蓝牙设备已连接，点击选择" : "蓝牙设备，点击选择连接"}
+      onClick={() => {
+        const api = getElectronApi();
+        const done = () => void api?.btHeadsetStatus?.().then((s) => { if (s) setSt(s); }).catch(() => {});
+        if (api?.btHeadsetMenu) void api.btHeadsetMenu().then(done).catch(done);
+        else void api?.toggleBtHeadset?.().then(done).catch(done);
+      }}
+    >
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
+        <path d="M12 3.5 18.5 9l-4.4 3 4.4 3L12 20.5V13l-3.8 3L7 14.6 12 10 7 5.4l1.2-1.4L12 7Z"
+          fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
+}
+
 function TaskbarChrome() {
   const [now, setNow] = useState(() => Date.now());
   const [notice, setNotice] = useState("");
@@ -954,6 +991,7 @@ function TaskbarChrome() {
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}
       </p>
+      <BtHeadsetButton />
       <button
         type="button"
         className="desktop-taskbar-btn desktop-taskbar-key"
