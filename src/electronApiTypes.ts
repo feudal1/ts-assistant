@@ -685,6 +685,8 @@ export type TaskbarPinnedShortcut = {
   name: string;
   lnkPath: string;
   iconDataUrl: string;
+  /** .lnk 指向的目标程序路径（C# 宿主提供；用于和已开窗口的 exePath 匹配合并图标） */
+  target?: string;
 };
 
 /** 当前打开的顶层窗口，显示在自绘任务栏上 */
@@ -1149,6 +1151,8 @@ export interface ElectronApi {
   openWindowMenu?: (canPin: boolean) => Promise<ShellRunResult & { action?: string }>;
   /** 把窗口程序固定到任务栏快捷方式区（仅 C# 宿主实现；在 Quick Launch\User Pinned\TaskBar 建 .lnk） */
   pinTaskbarShortcut?: (exePath: string) => Promise<ShellRunResult>;
+  /** 按 exe 路径启动一个新实例（窗口菜单「打开新窗口」；仅 C# 宿主实现） */
+  launchExePath?: (exePath: string) => Promise<ShellRunResult>;
   /** 打开 Windows 蓝牙设置（仅 C# 宿主实现） */
   openBluetoothSettings?: () => Promise<ShellRunResult>;
   /** 条当前形态（仅 C# 宿主实现）：strip=true 表示原生托盘条带正露在主屏右端，

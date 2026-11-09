@@ -202,6 +202,12 @@ html.desktop-taskbar-root #root {
   display: block;
 }
 
+/* 已开窗口的固定快捷方式：加白底框标记「运行中」（窗口不再在窗口区重复显示） */
+.desktop-taskbar-shortcut--running {
+  background: #fff;
+  border: 1px solid #e5e6eb;
+}
+
 .desktop-taskbar-shortcut:hover {
   background: #e5e6eb;
 }

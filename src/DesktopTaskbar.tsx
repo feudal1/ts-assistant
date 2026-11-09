@@ -842,6 +842,8 @@ function TaskbarChrome() {
             if (r && !r.success) setNotice(r.message || "固定失败");
             else setNotice("");
             loadShortcuts();
+          } else if (res?.action === "new") {
+            if (item.exePath) void api.launchExePath?.(item.exePath);
           } else if (res?.action === "close") {
             closeWindow(item);
           }
@@ -855,22 +857,41 @@ function TaskbarChrome() {
 
   const clock = formatClock(now);
 
+  // 固定快捷方式 ↔ 已开窗口按 exe 合并：命中时快捷方式键就当前窗口按钮用，
+  // 该窗口不再在窗口区重复出现（和原版任务栏「固定的运行中应用只占一个图标」一致）
+  const shortcutWindows = new Map<string, TaskbarOpenWindow>();
+  const consumedHwnd = new Set<string>();
+  for (const sc of shortcuts) {
+    const target = (sc.target ?? "").trim().toLowerCase();
+    if (!target) continue;
+    const w = openWindows.find(
+      (o) => !consumedHwnd.has(o.hwnd) && (o.exePath ?? "").trim().toLowerCase() === target,
+    );
+    if (w) {
+      shortcutWindows.set(sc.lnkPath, w);
+      consumedHwnd.add(w.hwnd);
+    }
+  }
+  const visibleWindows = openWindows.filter((w) => !consumedHwnd.has(w.hwnd));
+
   return (
     <div className={`desktop-taskbar${nativeStrip ? " native-strip" : ""}`}>
       <button type="button" className="desktop-taskbar-btn desktop-taskbar-btn--accent" onClick={toggleMenu}>
         菜单
       </button>
       <div className="desktop-taskbar-shortcuts">
-        {shortcuts.map((item) => (
+        {shortcuts.map((item) => {
+          const running = shortcutWindows.get(item.lnkPath);
+          return (
           <button
             key={item.lnkPath}
             type="button"
-            className="desktop-taskbar-shortcut"
-            title={`${item.name}（左键打开，右键移除）`}
-            onClick={() => launchShortcut(item)}
+            className={`desktop-taskbar-shortcut${running ? " desktop-taskbar-shortcut--running" : ""}`}
+            title={running ? `${item.name}（左键切换，右键菜单）` : `${item.name}（左键打开，右键移除）`}
+            onClick={() => { if (running) toggleWindow(running); else launchShortcut(item); }}
             onContextMenu={(event) => {
               event.preventDefault();
-              removeShortcut(item);
+              if (running) windowMenu(running); else removeShortcut(item);
             }}
           >
             {item.iconDataUrl ? (
@@ -879,11 +900,12 @@ function TaskbarChrome() {
               <span>{item.name.slice(0, 1)}</span>
             )}
           </button>
-        ))}
+          );
+        })}
       </div>
       <div className="desktop-taskbar-windows-wrap">
         <div className="desktop-taskbar-windows" ref={windowsRef} onScroll={updateWindowsScroll}>
-          {openWindows.map((item) => (
+          {visibleWindows.map((item) => (
             <button
               key={item.hwnd}
               type="button"
