@@ -5,7 +5,7 @@ html.desktop-taskbar-root #root {
   max-height: 100%;
   margin: 0;
   overflow: hidden;
-  background: #e9eff7;
+  background: transparent;
   color: #1d2129;
 }
 
@@ -15,8 +15,8 @@ html.desktop-taskbar-root #root {
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 6px;
-  /* 不透明纯色（近似原生浅色任务栏冰蓝）——透明方案点击有问题，先保证能用 */
-  background: #e9eff7;
+  /* 透明 → 透出宿主的 Acrylic 毛玻璃（半透明随背景变）；不支持时窗体纯色兜底 */
+  background: transparent;
   color: #1d2129;
   user-select: none;
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
