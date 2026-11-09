@@ -934,13 +934,21 @@ function TaskbarChrome() {
       </p>
       <button
         type="button"
-        className="desktop-taskbar-btn"
+        className="desktop-taskbar-btn desktop-taskbar-key"
         title="熄屏（关显示器，鼠标键盘唤醒）"
         onClick={() => {
           void getElectronApi()?.sleepDisplay?.();
         }}
       >
-        熄屏
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
+          <path
+            d="M20.4 14.2A8.8 8.8 0 0 1 9.8 3.6a8.8 8.8 0 1 0 10.6 10.6Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+        </svg>
       </button>
       {volume ? (
         <div

@@ -5,7 +5,7 @@ html.desktop-taskbar-root #root {
   max-height: 100%;
   margin: 0;
   overflow: hidden;
-  background: #e9eff7;
+  background: transparent;
   color: #1d2129;
 }
 
@@ -15,8 +15,8 @@ html.desktop-taskbar-root #root {
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 6px;
-  /* 近似 Win11 浅色主题原生任务栏的 Mica 冰蓝底（实测采样 ~#E4EAF9~#F0F0F2） */
-  background: #e9eff7;
+  /* 真透明（宿主 TransparencyKey 镂空），随桌面背景变——和原生任务栏 Mica 同观感 */
+  background: transparent;
   color: #1d2129;
   user-select: none;
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
@@ -486,6 +486,11 @@ html.desktop-taskbar-root #root {
 
 .desktop-taskbar-tray-btn:hover {
   background: #e5e6eb;
+}
+
+/* 音量按钮彻底隐藏（原生托盘条带带真音量图标；条上也用不着） */
+.desktop-taskbar-volume {
+  display: none;
 }
 
 /* 原生托盘条带露在主屏右端时，藏掉自绘托盘图标/时钟/音量/电量（真条带全都有，重复了）；熄屏键保留 */
