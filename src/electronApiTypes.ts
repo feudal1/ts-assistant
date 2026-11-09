@@ -1151,6 +1151,9 @@ export interface ElectronApi {
   pinTaskbarShortcut?: (exePath: string) => Promise<ShellRunResult>;
   /** 打开 Windows 蓝牙设置（仅 C# 宿主实现） */
   openBluetoothSettings?: () => Promise<ShellRunResult>;
+  /** 条当前形态（仅 C# 宿主实现）：strip=true 表示原生托盘条带正露在主屏右端，
+   *  页面应藏掉自绘托盘图标和时钟，避免和真条带重复 */
+  barInfo?: () => Promise<ShellRunResult & { strip?: boolean }>;
   /** 唤起或收起 Windows 触摸键盘 */
   toggleTouchKeyboard: () => Promise<ShellRunResult>;
   /** 一键熄屏：启动屏保并关闭显示器，动鼠标/键盘恢复（WebView2 宿主实现，Electron 下缺省） */

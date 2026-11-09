@@ -555,6 +555,7 @@ function TaskbarChrome() {
   const [shortcuts, setShortcuts] = useState<TaskbarPinnedShortcut[]>([]);
   const [openWindows, setOpenWindows] = useState<TaskbarOpenWindow[]>([]);
   const [trayIcons, setTrayIcons] = useState<TaskbarTrayIcon[]>([]);
+  const [nativeStrip, setNativeStrip] = useState(false);
   const [battery, setBattery] = useState<TaskbarBattery | null>(null);
   const { volume, changeVolume, toggleMute } = useTaskbarVolume();
   const windowsRef = useRef<HTMLDivElement | null>(null);
@@ -662,7 +663,8 @@ function TaskbarChrome() {
   useEffect(() => {
     let cancelled = false;
     const load = () => {
-      void getElectronApi()
+      const api = getElectronApi();
+      void api
         ?.listTrayIcons?.()
         .then((rows) => {
           if (!cancelled) setTrayIcons(rows ?? []);
@@ -670,6 +672,12 @@ function TaskbarChrome() {
         .catch(() => {
           if (!cancelled) setTrayIcons([]);
         });
+      void api
+        ?.barInfo?.()
+        .then((row) => {
+          if (!cancelled) setNativeStrip(Boolean(row?.strip));
+        })
+        .catch(() => {});
     };
     load();
     const timer = window.setInterval(load, 3000);
@@ -848,7 +856,7 @@ function TaskbarChrome() {
   const clock = formatClock(now);
 
   return (
-    <div className="desktop-taskbar">
+    <div className={`desktop-taskbar${nativeStrip ? " native-strip" : ""}`}>
       <button type="button" className="desktop-taskbar-btn desktop-taskbar-btn--accent" onClick={toggleMenu}>
         菜单
       </button>
@@ -924,6 +932,16 @@ function TaskbarChrome() {
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}
       </p>
+      <button
+        type="button"
+        className="desktop-taskbar-btn"
+        title="熄屏（关显示器，鼠标键盘唤醒）"
+        onClick={() => {
+          void getElectronApi()?.sleepDisplay?.();
+        }}
+      >
+        熄屏
+      </button>
       {volume ? (
         <div
           className="desktop-taskbar-volume"

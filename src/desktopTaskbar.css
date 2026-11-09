@@ -5,7 +5,7 @@ html.desktop-taskbar-root #root {
   max-height: 100%;
   margin: 0;
   overflow: hidden;
-  background: #f2f3f5;
+  background: #e9eff7;
   color: #1d2129;
 }
 
@@ -15,7 +15,8 @@ html.desktop-taskbar-root #root {
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 6px;
-  background: #f7f8fa;
+  /* 近似 Win11 浅色主题原生任务栏的 Mica 冰蓝底（实测采样 ~#E4EAF9~#F0F0F2） */
+  background: #e9eff7;
   color: #1d2129;
   user-select: none;
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
@@ -29,7 +30,7 @@ html.desktop-taskbar-root #root {
   background: #fff;
   color: #1d2129;
   border: 1px solid #e5e6eb;
-  height: 40px;
+  height: 36px;
   padding: 0 12px;
   cursor: pointer;
   white-space: nowrap;
@@ -110,18 +111,18 @@ html.desktop-taskbar-root #root {
   right: -1px;
 }
 
-/* 窗口按钮只显图标不显名称（标题在 tooltip 里），固定 44px 见方 */
+/* 窗口按钮只显图标不显名称（标题在 tooltip 里），固定 40px 见方 */
 .desktop-taskbar-window {
   appearance: none;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0;
-  flex: 0 0 44px;
-  width: 44px;
-  max-width: 44px;
-  min-width: 44px;
-  height: 44px;
+  flex: 0 0 40px;
+  width: 40px;
+  max-width: 40px;
+  min-width: 40px;
+  height: 40px;
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -133,8 +134,8 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-window img {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   flex: 0 0 auto;
 }
 
@@ -185,8 +186,8 @@ html.desktop-taskbar-root #root {
 .desktop-taskbar-shortcut {
   appearance: none;
   flex: 0 0 auto;
-  width: 46px;
-  height: 46px;
+  width: 42px;
+  height: 42px;
   padding: 4px;
   border: 0;
   border-radius: 8px;
@@ -196,8 +197,8 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-shortcut img {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   display: block;
 }
 
@@ -206,7 +207,7 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-key {
-  width: 44px;
+  width: 38px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -468,8 +469,8 @@ html.desktop-taskbar-root #root {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -479,12 +480,20 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-tray-btn img {
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
 }
 
 .desktop-taskbar-tray-btn:hover {
   background: #e5e6eb;
+}
+
+/* 原生托盘条带露在主屏右端时，藏掉自绘托盘图标/时钟/音量/电量（真条带全都有，重复了）；熄屏键保留 */
+.desktop-taskbar.native-strip .desktop-taskbar-tray,
+.desktop-taskbar.native-strip .desktop-taskbar-clock,
+.desktop-taskbar.native-strip .desktop-taskbar-volume,
+.desktop-taskbar.native-strip .desktop-taskbar-battery {
+  display: none;
 }
 
 .desktop-taskbar-clock {
@@ -500,11 +509,11 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-clock-time {
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .desktop-taskbar-clock-date {
-  font-size: 12px;
+  font-size: 11px;
   color: #4e5969;
 }
 
