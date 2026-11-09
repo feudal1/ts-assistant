@@ -5,7 +5,7 @@ html.desktop-taskbar-root #root {
   max-height: 100%;
   margin: 0;
   overflow: hidden;
-  background: transparent;
+  background: rgba(255, 255, 255, 0.03);
   color: #1d2129;
 }
 
@@ -15,8 +15,9 @@ html.desktop-taskbar-root #root {
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 6px;
-  /* 真透明（宿主 TransparencyKey 镂空），随桌面背景变——和原生任务栏 Mica 同观感 */
-  background: transparent;
+  /* 近全透：极薄罩色让整面像素不等于镂空键色——透明区才能收鼠标点击
+     （真全透的镂空像素点不中，2026-11-09 实测），视觉上仍 ~97% 透 */
+  background: rgba(255, 255, 255, 0.03);
   color: #1d2129;
   user-select: none;
   font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
