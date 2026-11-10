@@ -706,3 +706,36 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+
+/* AI 自选8只跟盘 */
+.stock-selfsim-books {
+  max-height: 260px;
+}
+.stock-selfsim-book {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.stock-selfsim-book.active {
+  background: #2a3340;
+  outline: 1px solid #4a90d9;
+}
+.stock-selfsim-code {
+  background: transparent;
+  border: 0;
+  color: #9ecbff;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-decoration: underline;
+}
+.stock-selfsim-code:hover {
+  color: #fff;
+}
+.stock-paper-item .qty.up { color: #ef5350; }
+.stock-paper-item .qty.down { color: #26c6da; }

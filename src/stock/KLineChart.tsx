@@ -1,10 +1,20 @@
 import { useEffect, useRef } from "react";
 import type { KLine, MacdData, KdjData } from "./types";
 
+export interface ChartMarker {
+  /** 日线用 YYYY-MM-DD；分时可用完整 day */
+  date: string;
+  side: "buy" | "sell";
+  price?: number;
+  label?: string;
+}
+
 interface Props {
   klines: KLine[];
   macd: MacdData[];
   kdj: KdjData[];
+  /** AI / 模拟买卖点，按 date 对齐 K 线 */
+  markers?: ChartMarker[];
   /** 从最近一根往回数，画面上放多少根。不传则按宽度塞满。 */
   visibleCount?: number;
   width?: number;
@@ -13,7 +23,7 @@ interface Props {
 
 const MA_PERIODS = [5, 10, 20];
 
-export default function KLineChart({ klines, macd, kdj, visibleCount, width = 960, height = 640 }: Props) {
+export default function KLineChart({ klines, macd, kdj, markers, visibleCount, width = 960, height = 640 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -27,8 +37,8 @@ export default function KLineChart({ klines, macd, kdj, visibleCount, width = 96
     if (!ctx) return;
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
-    drawChart(ctx, klines, macd, kdj, width, height, visibleCount);
-  }, [klines, macd, kdj, width, height, visibleCount]);
+    drawChart(ctx, klines, macd, kdj, width, height, visibleCount, markers);
+  }, [klines, macd, kdj, markers, width, height, visibleCount]);
   return (
     <canvas
       ref={canvasRef}
@@ -45,6 +55,7 @@ function drawChart(
   W: number,
   H: number,
   requestedCount?: number,
+  markers?: ChartMarker[],
 ) {
   const padLeft = 56;
   const padRight = 12;
@@ -120,9 +131,13 @@ function drawChart(
   ctx.textAlign = "center";
   ctx.fillStyle = "#888";
   const dateStep = Math.max(1, Math.floor(visibleKlines.length / 6));
+  const minuteMode = visibleKlines.some((k) => k.date.length > 10);
   visibleKlines.forEach((k, i) => {
     if (i % dateStep === 0) {
-      ctx.fillText(k.date.slice(5), xAt(i), H - 4);
+      const label = minuteMode
+        ? (k.date.slice(5, 16) || k.date.slice(5))
+        : k.date.slice(5);
+      ctx.fillText(label, xAt(i), H - 4);
     }
   });
   const closes = klines.map((k) => k.close);
@@ -164,6 +179,64 @@ function drawChart(
   drawLine(ctx, seriesPoints(visibleKdj, dateIndex, (k) => k.k), xAt, (v) => yKdj(v), "#ffeb3b", 1.2);
   drawLine(ctx, seriesPoints(visibleKdj, dateIndex, (k) => k.d), xAt, (v) => yKdj(v), "#4fc3f7", 1.2);
   drawLine(ctx, seriesPoints(visibleKdj, dateIndex, (k) => k.j), xAt, (v) => yKdj(v), "#ff8a65", 1.2);
+
+  if (markers && markers.length) {
+    const byDate = new Map<string, number>();
+    visibleKlines.forEach((k, i) => {
+      byDate.set(k.date.slice(0, 10), i);
+      byDate.set(k.date, i);
+      if (k.date.length >= 16) byDate.set(k.date.slice(0, 16), i);
+    });
+    const findIndex = (raw: string): number | undefined => {
+      let day = raw;
+      if (day.length === 16) day = `${day}:00`;
+      const exact = byDate.get(day) ?? byDate.get(day.slice(0, 16)) ?? byDate.get(day.slice(0, 10));
+      if (exact !== undefined) return exact;
+      // 分钟图：对齐到最近一根（买卖在 30 分节点时 15 分图也能落点）
+      if (!minuteMode || day.length < 16) return undefined;
+      const target = Date.parse(day.replace(" ", "T"));
+      if (!Number.isFinite(target)) return undefined;
+      let bestI = -1;
+      let bestDiff = Infinity;
+      visibleKlines.forEach((k, i) => {
+        const ts = Date.parse(k.date.replace(" ", "T"));
+        if (!Number.isFinite(ts)) return;
+        const d = Math.abs(ts - target);
+        if (d < bestDiff) {
+          bestDiff = d;
+          bestI = i;
+        }
+      });
+      return bestI >= 0 && bestDiff <= 30 * 60 * 1000 ? bestI : undefined;
+    };
+    markers.forEach((m) => {
+      const i = findIndex(m.date);
+      if (i === undefined) return;
+      const k = visibleKlines[i];
+      const x = xAt(i);
+      const isBuy = m.side === "buy";
+      const y = yMain(m.price ?? (isBuy ? k.low : k.high));
+      const size = 7;
+      ctx.beginPath();
+      if (isBuy) {
+        ctx.moveTo(x, y + size + 2);
+        ctx.lineTo(x - size, y + 2);
+        ctx.lineTo(x + size, y + 2);
+      } else {
+        ctx.moveTo(x, y - size - 2);
+        ctx.lineTo(x - size, y - 2);
+        ctx.lineTo(x + size, y - 2);
+      }
+      ctx.closePath();
+      ctx.fillStyle = isBuy ? "#ef5350" : "#26c6da";
+      ctx.fill();
+      ctx.fillStyle = isBuy ? "#ffcdd2" : "#b2ebf2";
+      ctx.font = "10px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(m.label || (isBuy ? "买" : "卖"), x, isBuy ? y + size + 14 : y - size - 6);
+    });
+  }
+
   ctx.textAlign = "left";
   ctx.font = "bold 11px sans-serif";
   let lx = padLeft + 4;

@@ -52,7 +52,14 @@ type ExcelReadWorkbook = {
   xlsx: { readFile: (filePath: string) => Promise<void> };
   worksheets: ExcelReadWorksheet[];
 };
-import { parseTencentDaily, tencentDailyUrl, tencentSymbol } from "../src/stock/quote";
+import {
+  parseTencentDaily,
+  tencentDailyUrl,
+  tencentSymbol,
+  parseSinaMinuteBars,
+  sinaMinuteSymbol,
+  MINUTE_LIMIT,
+} from "../src/stock/quote";
 import { fetchPickFiltersDirect } from "../src/stock/pickFilters";
 import { fetchBigMoneyDirect } from "../src/stock/bigMoney";
 import { ROOT_TAB_LABELS, isRootTab, isRootTabOpenAsPopup, type RootTab } from "../src/rootTabs";
@@ -5714,6 +5721,29 @@ ipcMain.handle("stock:fetch-daily", async (_e, rawCode: unknown, rawName: unknow
       error: err instanceof Error ? err.message : "行情加载失败",
     };
   }
+});
+
+
+ipcMain.handle("stock:fetch-minute", async (_e, code: string, scale: 15 | 30 = 15, name = "") => {
+  const symbol = sinaMinuteSymbol(String(code || "").trim());
+  const q = new URLSearchParams({
+    symbol,
+    scale: String(scale || 15),
+    ma: "no",
+    datalen: String(MINUTE_LIMIT),
+  });
+  const url =
+    "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?" +
+    q.toString();
+  const resp = await fetch(url, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      Referer: "https://finance.sina.com.cn/",
+    },
+  });
+  if (!resp.ok) throw new Error(`分钟线接口返回 ${resp.status}`);
+  return parseSinaMinuteBars(await resp.json(), String(code || "").trim(), String(name || "").trim());
 });
 
 ipcMain.handle("stock:fetch-big-money", async (_e, rawCode: unknown) => {

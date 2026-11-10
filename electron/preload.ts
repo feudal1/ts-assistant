@@ -348,6 +348,7 @@ const api: ElectronApi = {
     return () => ipcRenderer.removeListener("desktop-shell:changed", handler);
   },
   fetchStockDaily: (code, name) => ipcRenderer.invoke("stock:fetch-daily", code, name),
+  fetchStockMinute: (code, scale, name) => ipcRenderer.invoke("stock:fetch-minute", code, scale, name),
   fetchStockPickFilters: (code) => ipcRenderer.invoke("stock:fetch-pick-filters", code),
   fetchStockBigMoney: (code) => ipcRenderer.invoke("stock:fetch-big-money", code),
 };

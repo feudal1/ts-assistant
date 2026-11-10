@@ -685,8 +685,6 @@ export type TaskbarPinnedShortcut = {
   name: string;
   lnkPath: string;
   iconDataUrl: string;
-  /** .lnk 指向的目标程序路径（C# 宿主提供；用于和已开窗口的 exePath 匹配合并图标） */
-  target?: string;
 };
 
 /** 当前打开的顶层窗口，显示在自绘任务栏上 */
@@ -696,8 +694,6 @@ export type TaskbarOpenWindow = {
   minimized: boolean;
   active: boolean;
   iconDataUrl: string;
-  /** 窗口对应的 exe 路径（右键「固定在任务栏」用；Electron 版可能没有） */
-  exePath?: string;
 };
 
 /** 自绘托盘里正在运行、并固定到通知区的图标 */
@@ -1130,10 +1126,6 @@ export interface ElectronApi {
   listTrayIcons: () => Promise<TaskbarTrayIcon[]>;
   /** 点托盘图标：打开对应程序的窗口 */
   clickTrayIcon: (id: string) => Promise<ShellRunResult>;
-  /** 托盘图标右键菜单（仅 C# 宿主实现）：原生弹「打开/关闭应用」，action= open|close|空（取消） */
-  trayIconMenu?: () => Promise<ShellRunResult & { action?: string }>;
-  /** 结束托盘图标对应应用的全部进程（右键菜单「关闭应用」，调用前先 taskbarConfirm） */
-  closeTrayApp?: (id: string) => Promise<ShellRunResult>;
   /** 本机电量。没有电池时为 null */
   getTaskbarBattery: () => Promise<TaskbarBattery | null>;
   /** 系统主音量。读不到设备时为 null */
@@ -1146,24 +1138,6 @@ export interface ElectronApi {
   toggleOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
   /** 关闭该窗口（右键任务栏窗口按钮；发 WM_CLOSE，程序走正常退出流程） */
   closeOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
-  /** 窗口按钮右键菜单（仅 C# 宿主实现）：原生弹「固定在任务栏/关闭窗口」，action= pin|close|空（取消）；
-   *  canPin=false 时「固定在任务栏」置灰（窗口没有可固定的 exe 路径） */
-  openWindowMenu?: (canPin: boolean) => Promise<ShellRunResult & { action?: string }>;
-  /** 把窗口程序固定到任务栏快捷方式区（仅 C# 宿主实现；在 Quick Launch\User Pinned\TaskBar 建 .lnk） */
-  pinTaskbarShortcut?: (exePath: string) => Promise<ShellRunResult>;
-  /** 按 exe 路径启动一个新实例（窗口菜单「打开新窗口」；仅 C# 宿主实现） */
-  launchExePath?: (exePath: string) => Promise<ShellRunResult>;
-  /** 打开 Windows 蓝牙设置（仅 C# 宿主实现） */
-  openBluetoothSettings?: () => Promise<ShellRunResult>;
-  /** 蓝牙耳机状态（found=找到配对设备，connected=当前已连；仅 C# 宿主实现） */
-  btHeadsetStatus?: () => Promise<{ found: boolean; connected: boolean; name: string }>;
-  /** 蓝牙耳机连/断切换（仅 C# 宿主实现） */
-  toggleBtHeadset?: () => Promise<{ found: boolean; connected: boolean; name: string }>;
-  /** 蓝牙设备选择菜单：列出全部配对设备，点哪台切哪台（仅 C# 宿主实现） */
-  btHeadsetMenu?: () => Promise<ShellRunResult>;
-  /** 条当前形态（仅 C# 宿主实现）：strip=true 表示原生托盘条带正露在主屏右端，
-   *  页面应藏掉自绘托盘图标和时钟，避免和真条带重复 */
-  barInfo?: () => Promise<ShellRunResult & { strip?: boolean }>;
   /** 唤起或收起 Windows 触摸键盘 */
   toggleTouchKeyboard: () => Promise<ShellRunResult>;
   /** 一键熄屏：启动屏保并关闭显示器，动鼠标/键盘恢复（WebView2 宿主实现，Electron 下缺省） */
@@ -1190,6 +1164,7 @@ export interface ElectronApi {
   ) => () => void;
   /** 按股票代码拉日线（前复权）。名称可空，空则用行情里的名称。 */
   fetchStockDaily: (code: string, name?: string) => Promise<import("./stock/types").StockDailyResult>;
+  fetchStockMinute: (code: string, scale?: 15 | 30, name?: string) => Promise<import("./stock/types").StockDailyResult>;
   /** 挑股筛选：年报/季报盈利 + 大银行（内地+香港）近期增持（东方财富 F10）。 */
   fetchStockPickFilters: (code: string) => Promise<import("./stock/pickFilters").PickFilterResult>;
   /** 大资金动向：最近有没有大客户大手笔买入（龙虎榜/大宗交易/主力资金，东方财富）。 */

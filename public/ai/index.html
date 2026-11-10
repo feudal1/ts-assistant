@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Feudal3D · AI access</title>
+  <style>
+    body{font:16px/1.55 system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 16px;color:#e7ecf1;background:#0f1419}
+    a{color:#7eb6ff} code,pre{background:#1a222c;border-radius:8px}
+    code{padding:2px 6px} pre{padding:14px;overflow:auto}
+    h1{font-size:1.5rem} .card{border:1px solid #2c3846;border-radius:14px;padding:18px;background:#1a222c;margin:16px 0}
+  </style>
+</head>
+<body>
+  <h1>Feudal3D for external AIs</h1>
+  <p>Machine-readable instructions: <a href="/llms.txt"><code>/llms.txt</code></a> · skill: <a href="/ai/skill.md"><code>/ai/skill.md</code></a>. Open the CAD UI: <a href="/?initialTab=feudal3d"><code>/?initialTab=feudal3d</code></a>.</p>
+  <div class="card">
+    <p><strong>Draw + see</strong></p>
+    <ol>
+      <li>Keep the Feudal3D tab open.</li>
+      <li><code>POST /api/feudal3d-ai/create</code> with a box/plate/cylinder recipe, or <code>POST /api/feudal3d-sketch-to-3d</code> with <code>imageDataUrl</code>.</li>
+      <li>Read <code>/api/feudal3d-ai/preview?id=…</code> (live 3D camera/WebGL) or <code>/api/feudal3d-ai/preview-3view?id=…</code> (orthographic/schematic). Also <code>/api/feudal3d-view.png</code>.</li>
+    </ol>
+  </div>
+  <p>API index: <a href="/api/feudal3d-ai"><code>/api/feudal3d-ai</code></a></p>
+</body>
+</html>

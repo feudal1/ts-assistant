@@ -1,0 +1,26 @@
+# Feudal3D public AI API
+
+AI_BASE = https://distinction-baskets-stereo-primary.trycloudflare.com
+
+Cloudflare quick tunnel (Windows PC). No Visit Site. If AI_BASE is ngrok again, use header ngrok-skip-browser-warning: 1
+
+One skill (draw + cut + extrude + assembly + preview):
+https://gist.githubusercontent.com/feudal1/23062ac03eb13fccda5fdf845ec27258/raw/skill.md
+
+- GET /llms.txt
+- GET /ai/skill.md
+- GET /api/feudal3d-ai
+- GET /api/feudal3d-ai/projects
+- GET /api/feudal3d-ai/document?id={id}
+- GET /api/feudal3d-ai/preview?id={id}       → live 3D camera/WebGL capture (needs UI open)
+- GET /api/feudal3d-ai/preview-3view?id={id} → orthographic/schematic PNG from document (no UI)
+- POST /api/feudal3d-ai/create
+- POST /api/feudal3d-sketch-to-3d
+- POST /api/feudal3d-project-write
+- POST /api/feudal3d-project-save
+- POST /api/feudal3d-assembly-open
+- GET|PUT /api/feudal3d-document
+- GET /api/feudal3d-view.png
+
+Project ids persist under feudal3d_projects; list with GET /api/feudal3d-ai/projects.
+preview = 3D; preview-3view = three-view/schematic. Keep /?initialTab=feudal3d open for preview.

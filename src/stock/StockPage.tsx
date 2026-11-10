@@ -5,6 +5,7 @@ import { aggregateKLines, calcMacd, calcKdj } from "./calc";
 import { analyzeAnalysis2, recentAnalysis2Signals } from "./analysis2";
 import { markToMarket, type PaperLedger } from "./paper";
 import paperLedgerJson from "./paper-000157.json";
+import { selfSimAllTrades, selfSimBooks, selfSimLedger, selfSimMarkersForCode } from "./selfSim";
 import {
   fetchStockExperience,
   putStockExperience,
@@ -22,7 +23,7 @@ import {
   type BigMoneyResult,
 } from "./bigMoney";
 import { getElectronApi } from "../electronApi";
-import { fetchStockDailyInBrowser } from "./quote";
+import { fetchStockDailyInBrowser, fetchStockMinuteInBrowser } from "./quote";
 import KLineChart from "./KLineChart";
 import "./stock.css";
 
@@ -37,6 +38,7 @@ export default function StockPage() {
   const [addError, setAddError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [daily, setDaily] = useState<KLine[]>([]);
+  const [minute, setMinute] = useState<KLine[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [holdings, setHoldings] = useState<StockHolding[]>(() => loadHoldings());
@@ -102,14 +104,17 @@ export default function StockPage() {
     }
     const load = getElectronApi()?.fetchStockDaily ?? fetchStockDailyInBrowser;
     let cancelled = false;
-    setLoading(true);
-    setLoadError("");
+    // 15分图由分钟线 effect 管 loading，避免日线回来把转圈关掉
+    if (period !== "m15") {
+      setLoading(true);
+      setLoadError("");
+    }
     load(code).then((result) => {
       if (cancelled) return;
       setDaily(result.klines);
-      setLoadError(result.error ?? "");
+      if (period !== "m15") setLoadError(result.error ?? "");
       const price = result.klines.at(-1)?.close;
-      if (price !== undefined) setPrices((prev) => ({ ...prev, [code]: price }));
+      if (price !== undefined && period !== "m15") setPrices((prev) => ({ ...prev, [code]: price }));
       const quotedName = result.name.trim();
       if (!quotedName || quotedName === code || result.klines.length === 0) return;
       setStocks((prev) => {
@@ -122,14 +127,44 @@ export default function StockPage() {
     }).catch((err: unknown) => {
       if (cancelled) return;
       setDaily([]);
-      setLoadError(err instanceof Error ? err.message : "行情加载失败");
+      if (period !== "m15") setLoadError(err instanceof Error ? err.message : "行情加载失败");
+    }).finally(() => {
+      if (!cancelled && period !== "m15") setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCode, period]);
+
+  useEffect(() => {
+    const code = selectedCode;
+    if (!code || period !== "m15") {
+      if (period !== "m15") setMinute([]);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setLoadError("");
+    const loadMinute = getElectronApi()?.fetchStockMinute
+      ? getElectronApi()!.fetchStockMinute(code, 15)
+      : fetchStockMinuteInBrowser(code, 15);
+    loadMinute.then((result) => {
+      if (cancelled) return;
+      setMinute(result.klines);
+      setLoadError(result.error ?? "");
+      const price = result.klines.at(-1)?.close;
+      if (price !== undefined) setPrices((prev) => ({ ...prev, [code]: price }));
+    }).catch((err: unknown) => {
+      if (cancelled) return;
+      setMinute([]);
+      setLoadError(err instanceof Error ? err.message : "分钟线加载失败");
     }).finally(() => {
       if (!cancelled) setLoading(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [selectedCode]);
+  }, [selectedCode, period]);
   useEffect(() => {
     const code = selectedCode;
     if (!code) {
@@ -243,7 +278,7 @@ export default function StockPage() {
       cancelled = true;
     };
   }, [heldCodes, selectedCode]);
-  const klines = useMemo(() => aggregateKLines(daily, period), [daily, period]);
+  const klines = useMemo(() => (period === "m15" ? minute : aggregateKLines(daily, period)), [daily, minute, period]);
   const shown = Math.min(Math.max(zoom, 20), Math.max(klines.length, 20));
   const zoomLabel = klines.length > 0
     ? `${klines[Math.max(0, klines.length - shown)].date} 至 ${klines[klines.length - 1].date}`
@@ -264,6 +299,13 @@ export default function StockPage() {
   const analysis2Latest = analysis2Recent[0];
   const paperMtm = paperClose !== null ? markToMarket(paperLedger, paperClose) : null;
   const paperTrades = paperLedger.trades.slice(-8).reverse();
+  const selfSimBooksList = useMemo(() => selfSimBooks(selfSimLedger), []);
+  const selfSimTrades = useMemo(() => selfSimAllTrades(selfSimLedger), []);
+  const selfSimMarkers = useMemo(
+    () => (selectedCode ? selfSimMarkersForCode(selectedCode, selfSimLedger, period) : []),
+    [selectedCode, period],
+  );
+  const selfSimTotalPnl = selfSimBooksList.reduce((s, b) => s + (b.cum_pnl ?? 0), 0);
   const latest = klines[klines.length - 1];
   const prev = klines[klines.length - 2];
   const change = latest && prev ? latest.close - prev.close : 0;
@@ -332,7 +374,11 @@ export default function StockPage() {
   function removeStock(code: string) {
     const next = stocks.filter((s) => s.code !== code);
     setStocks(next);
-    saveCustomStocks(next);
+    try {
+      saveCustomStocks(next);
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : "本地存储失败");
+    }
     if (selectedCode === code) setSelectedCode(next[0]?.code ?? "");
     clearHolding(code);
   }
@@ -747,6 +793,7 @@ export default function StockPage() {
         <div className="period-bar" role="tablist" aria-label="K线周期">
           {([
             ["day", "日图"],
+            ["m15", "15分"],
             ["week", "周图"],
             ["month", "月图"],
           ] as const).map(([id, label]) => (
@@ -786,7 +833,7 @@ export default function StockPage() {
         ) : loadError && daily.length === 0 ? (
           <p className="stock-status stock-status-error">{loadError}</p>
         ) : (
-          <KLineChart klines={klines} macd={macd} kdj={kdj} visibleCount={shown} />
+          <KLineChart klines={klines} macd={macd} kdj={kdj} markers={selfSimMarkers} visibleCount={shown} />
         )}
       </section>
       <section className="stock-analysis2" aria-label="股票分析2">
@@ -983,6 +1030,91 @@ export default function StockPage() {
         ) : (
           <p className="stock-bigmoney-empty">暂无大资金数据。</p>
         )}
+      </section>
+      <section className="stock-paper" aria-label="AI自选8只跟盘">
+        <div className="stock-paper-head">
+          <h3>AI自选跟盘 · 8只</h3>
+          <span className="stock-paper-note">
+            {selfSimLedger.as_of ? `截至 ${selfSimLedger.as_of}` : "纸面跟盘"} · 持仓按收盘浮动计价（当天买入也会显示浮动）· 点列表切行情，15分图可看买卖点
+          </span>
+        </div>
+        <div className="stock-paper-stats">
+          <div className="summary-item">
+            <span className="label">合计盈亏</span>
+            <span className={`value ${selfSimTotalPnl > 0 ? "up" : selfSimTotalPnl < 0 ? "down" : ""}`}>
+              {selfSimTotalPnl > 0 ? "+" : ""}{selfSimTotalPnl.toFixed(2)}
+            </span>
+          </div>
+          <div className="summary-item">
+            <span className="label">成交笔数</span>
+            <span className="value">{selfSimTrades.length}</span>
+          </div>
+        </div>
+        <ul className="stock-paper-list stock-selfsim-books">
+          {selfSimBooksList.map((b) => (
+            <li key={b.code}>
+              <button
+                type="button"
+                className={`stock-paper-item stock-selfsim-book ${selectedCode === b.code ? "active" : ""}`}
+                onClick={() => {
+                  if (!stocks.some((s) => s.code === b.code)) {
+                    const next = [...stocks, { code: b.code, name: b.name }];
+                    setStocks(next);
+                    try {
+                      saveCustomStocks(next);
+                    } catch (err) {
+                      setAddError(err instanceof Error ? err.message : "本地存储失败");
+                      return;
+                    }
+                  }
+                  setSelectedCode(b.code);
+                }}
+              >
+                <span className="date">{b.code}</span>
+                <span className="qty">{b.name}</span>
+                <span className="detail">{b.strategy_id} · {b.today_action || "—"}</span>
+                <span className={`qty ${(b.cum_pnl ?? 0) > 0 ? "up" : (b.cum_pnl ?? 0) < 0 ? "down" : ""}`}>
+                  {b.shares > 0 ? "浮动 " : "累计 "}
+                  {(b.cum_pnl ?? 0) > 0 ? "+" : ""}{(b.cum_pnl ?? 0).toFixed(2)}
+                </span>
+                <span className="detail">
+                  {b.shares > 0 ? `持仓 ${b.shares} @ ${b.entry.toFixed(2)}（今买也会按收盘浮动）` : "空仓"} · 收 {b.last_close.toFixed(2)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {selfSimTrades.length > 0 ? (
+          <ul className="stock-paper-list" style={{ marginTop: 8 }}>
+            {selfSimTrades.map((t, i) => (
+              <li key={`${t.code}-${t.day}-${t.side}-${i}`} className="stock-paper-item">
+                <span className={`stock-analysis2-side ${t.side}`}>{t.side === "buy" ? "买" : "卖"}</span>
+                <span className="date">{t.day.slice(0, 16)}</span>
+                <button
+                  type="button"
+                  className="stock-selfsim-code"
+                  onClick={() => {
+                    if (!stocks.some((s) => s.code === t.code)) {
+                      const next = [...stocks, { code: t.code, name: t.name }];
+                      setStocks(next);
+                      try {
+                        saveCustomStocks(next);
+                      } catch (err) {
+                        setAddError(err instanceof Error ? err.message : "本地存储失败");
+                        return;
+                      }
+                    }
+                    setSelectedCode(t.code);
+                  }}
+                >
+                  {t.code} {t.name}
+                </button>
+                <span className="qty">{t.shares}股 @ {t.price.toFixed(2)}</span>
+                <span className="detail">{t.strategy}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </section>
       <section className="stock-paper" aria-label="AI模拟盘 000157">
         <div className="stock-paper-head">

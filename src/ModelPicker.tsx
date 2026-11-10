@@ -40,18 +40,26 @@ export default function ModelPicker({
       return;
     }
     let alive = true;
-    void fetchModelSettings()
-      .then((s) => {
-        if (!alive) return;
-        setSnap(s);
-        // 初始探测也回传父级（如日奈页悬浮按钮要显示当前模型名）
-        onSnapshot?.(s);
-      })
-      .catch((e) => {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
-      });
+    let timer: number | undefined;
+    const load = () => {
+      void fetchModelSettings()
+        .then((s) => {
+          if (!alive) return;
+          setError("");
+          setSnap(s);
+          // 初始探测也回传父级（如日奈页悬浮按钮要显示当前模型名）
+          onSnapshot?.(s);
+        })
+        .catch((e) => {
+          if (!alive) return;
+          setError(e instanceof Error ? e.message : String(e));
+          timer = window.setTimeout(load, 2000);
+        });
+    };
+    load();
     return () => {
       alive = false;
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [externalSnapshot, onSnapshot]);
 

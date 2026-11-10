@@ -1,6 +1,41 @@
 import type { StockHolding, StockInfo } from "./types";
 
 const CUSTOM_STOCKS_KEY = "stock-custom-list-v1";
+const HOLDINGS_KEY = "stock-holdings-v1";
+
+/** Keys we may drop first when localStorage is full (non-critical). */
+const DISPOSABLE_KEYS = [
+  "stock-experience-cache-v1",
+  "stock-experience-v1",
+  "code-chat-memory-cache",
+];
+
+function trySetItem(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+    return;
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : "";
+    const quota =
+      name === "QuotaExceededError" ||
+      name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+      (err instanceof DOMException && err.code === 22);
+    if (!quota) throw err;
+    for (const disposable of DISPOSABLE_KEYS) {
+      try {
+        localStorage.removeItem(disposable);
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      localStorage.setItem(key, value);
+      return;
+    } catch {
+      throw new Error("浏览器本地存储已满，清掉站点数据后再试，或先删几只自选股");
+    }
+  }
+}
 
 /** 用户自己加进股票栏的股票。 */
 export function loadCustomStocks(): StockInfo[] {
@@ -25,13 +60,11 @@ export function loadCustomStocks(): StockInfo[] {
 }
 
 export function saveCustomStocks(stocks: readonly StockInfo[]): void {
-  localStorage.setItem(
+  trySetItem(
     CUSTOM_STOCKS_KEY,
     JSON.stringify(stocks.map((s) => ({ code: s.code, name: s.name }))),
   );
 }
-
-const HOLDINGS_KEY = "stock-holdings-v1";
 
 /** 每只股票的成本价和股数。没填的不在里面。 */
 export function loadHoldings(): StockHolding[] {
@@ -57,7 +90,7 @@ export function loadHoldings(): StockHolding[] {
 }
 
 export function saveHoldings(holdings: readonly StockHolding[]): void {
-  localStorage.setItem(
+  trySetItem(
     HOLDINGS_KEY,
     JSON.stringify(holdings.map((h) => ({ code: h.code, cost: h.cost, shares: h.shares }))),
   );

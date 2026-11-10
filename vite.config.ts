@@ -92,6 +92,56 @@ function isPublicTunnelHost(hostHeader: string): boolean {
   );
 }
 
+
+function isFeudal3dPublicPath(rawUrl: string): boolean {
+  let pathName = "/";
+  let search = "";
+  try {
+    const u = new URL(rawUrl || "/", "http://local");
+    pathName = u.pathname;
+    search = u.search;
+  } catch {
+    pathName = (rawUrl || "/").split("?")[0] || "/";
+    search = (rawUrl || "").includes("?") ? "?" + (rawUrl || "").split("?").slice(1).join("?") : "";
+  }
+  const exact = new Set([
+    "/llms.txt",
+    "/favicon.ico",
+    "/favicon.svg",
+    "/manifest.webmanifest",
+    "/robots.txt",
+  ]);
+  if (exact.has(pathName)) return true;
+  if (pathName === "/ai" || pathName.startsWith("/ai/")) return true;
+  if (pathName.startsWith("/api/feudal3d")) return true;
+  if (pathName.startsWith("/api/feudal-tunnel")) return true;
+  if (pathName.startsWith("/assets/")) return true;
+  if (pathName.startsWith("/pwa/")) return true;
+  if (pathName.startsWith("/draco/")) return true;
+  if (pathName === "/" || pathName === "/index.html") {
+    const tab = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search)
+      .get("initialTab")
+      ?.trim()
+      .toLowerCase();
+    // bare / rewritten to feudal3d; other tabs denied
+    return !tab || tab === "feudal3d";
+  }
+  return false;
+}
+
+function denyFeudal3dPublic(res: ServerResponse, rawUrl: string) {
+  const body = JSON.stringify({
+    ok: false,
+    error: "forbidden",
+    message: "Public tunnel only allows Feudal3D APIs, AI docs, and the feudal3d UI.",
+    path: (rawUrl || "/").split("?")[0] || "/",
+  });
+  res.statusCode = 403;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(body);
+}
+
 const TUNNEL_STATIC_MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -108,11 +158,13 @@ const TUNNEL_STATIC_MIME: Record<string, string> = {
   ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".map": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
 };
 
 /** In-memory cache of compressed dist-web files, keyed by path+mtime+encoding. */
 const tunnelCompressCache = new Map<string, Buffer>();
-const COMPRESSIBLE_EXT = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".map"]);
+const COMPRESSIBLE_EXT = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".map", ".txt", ".md"]);
 
 function pickEncoding(req: IncomingMessage): "br" | "gzip" | null {
   const ae = String(req.headers["accept-encoding"] || "");
@@ -182,23 +234,35 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
     configureServer(server) {
       const distDir = path.resolve(projectRoot, "dist-web");
       let logged = false;
-      // 公网 Host 仍须把 buildApiProxy() 的前缀交给 Vite proxy，勿被 dist-web SPA 吞掉
-      const proxySkipPrefixes = Object.keys(buildApiProxy());
       server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
         if (!isPublicTunnelHost(String(req.headers.host || ""))) {
           next();
           return;
         }
-        const urlPath = decodeURIComponent((req.url || "/").split("?")[0] || "/");
-        const isProxied = proxySkipPrefixes.some(
-          (prefix) => urlPath === prefix || urlPath.startsWith(`${prefix}/`),
-        );
-        if (
-          isProxied ||
-          urlPath.startsWith("/@") ||
-          urlPath.startsWith("/node_modules")
-        ) {
+        const rawUrl = req.url || "/";
+        const urlPath = decodeURIComponent(rawUrl.split("?")[0] || "/");
+        // Force SPA onto feudal3d tab
+        if ((urlPath === "/" || urlPath === "/index.html") && !rawUrl.includes("initialTab=")) {
+          res.statusCode = 302;
+          res.setHeader("Location", "/?initialTab=feudal3d");
+          res.setHeader("Cache-Control", "no-store");
+          res.end();
+          return;
+        }
+        if (!isFeudal3dPublicPath(rawUrl)) {
+          denyFeudal3dPublic(res, rawUrl);
+          return;
+        }
+        // Only Feudal3D APIs go through Vite proxy; never expose other /api/* on public Host
+        const feudalApi =
+          urlPath.startsWith("/api/feudal3d") || urlPath.startsWith("/api/feudal-tunnel");
+        if (feudalApi) {
           next();
+          return;
+        }
+        // Do not expose Vite transform / node_modules on public Host
+        if (urlPath.startsWith("/@") || urlPath.startsWith("/node_modules")) {
+          denyFeudal3dPublic(res, rawUrl);
           return;
         }
         if (!logged) {
@@ -227,6 +291,13 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
           res.statusCode = 400;
           res.end("Bad path");
           return;
+        }
+        if (relative && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+          const dirIndex = path.join(candidate, "index.html");
+          if (fs.existsSync(dirIndex) && fs.statSync(dirIndex).isFile()) {
+            sendTunnelIndexHtml(req, res, dirIndex);
+            return;
+          }
         }
         if (relative && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
           sendTunnelFile(req, res, candidate, urlPath);
@@ -406,6 +477,17 @@ function buildApiProxy() {
           "/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb",
         ),
     },
+    /** 新浪·分钟 K 线（15/30 等） */
+    "/api/stock-minute": {
+      target: "https://money.finance.sina.com.cn",
+      changeOrigin: true,
+      headers: { Referer: "https://finance.sina.com.cn/" },
+      rewrite: (path: string) =>
+        path.replace(
+          /^\/api\/stock-minute/,
+          "/quotes_service/api/json_v2.php/CN_MarketData.getKLineData",
+        ),
+    },
     "/api/sw-plugin-log": {
       target: "http://127.0.0.1:8789",
       changeOrigin: true,
@@ -442,6 +524,22 @@ function buildApiProxy() {
       changeOrigin: true,
       timeout: 130_000,
       proxyTimeout: 130_000,
+      configure: (proxy: any) => {
+        proxy.on("error", (err: Error, _req: any, res: any) => {
+          if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
+            const msg = `接口暂时不可用：${err.message}`;
+            const body = Buffer.from(
+              JSON.stringify({ ok: false, message: msg, error: { message: msg, type: "proxy_error" } }),
+              "utf8",
+            );
+            res.writeHead(502, {
+              "Content-Type": "application/json; charset=utf-8",
+              "Content-Length": String(body.length),
+            });
+            res.end(body);
+          }
+        });
+      },
     },
   };
 }

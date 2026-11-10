@@ -1,6 +1,6 @@
 /** 单根 K 线数据 */
 export interface KLine {
-  /** 日期，格式 YYYY-MM-DD */
+  /** 日期：日线 YYYY-MM-DD；分钟线 YYYY-MM-DD HH:MM:SS */
   date: string;
   /** 开盘价 */
   open: number;
@@ -51,8 +51,8 @@ export interface StockDailyResult {
   error?: string;
 }
 
-/** K 线周期：日 / 周 / 月 */
-export type ChartPeriod = "day" | "week" | "month";
+/** K 线周期：日 / 周 / 月 / 15分钟 */
+export type ChartPeriod = "day" | "week" | "month" | "m15";
 
 /** 持仓：成本价（元）和股数。 */
 export interface StockHolding {

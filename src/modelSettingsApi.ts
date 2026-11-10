@@ -46,11 +46,38 @@ export function getModelSettingsApiUrl(): string {
   return `${getChatProxyOrigin()}/api/model-settings`;
 }
 
-export async function fetchModelSettings(): Promise<ModelSettingsSnapshot> {
+async function readJsonResponse(res: Response): Promise<any> {
+  const text = await res.text();
+  if (!text.trim()) {
+    throw new Error(res.ok ? "接口返回为空" : `接口暂时不可用（HTTP ${res.status}）`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("接口返回不是有效 JSON");
+  }
+}
+
+async function loadModelSettingsOnce(): Promise<ModelSettingsSnapshot> {
   const res = await fetchChatApi("/api/model-settings", { cache: "no-store", ...nativeProbeTimeout(8000) });
-  const data = (await res.json()) as ModelSettingsSnapshot;
+  const data = (await readJsonResponse(res)) as ModelSettingsSnapshot;
   if (!res.ok || !data?.settings) throw new Error(data?.message || `HTTP ${res.status}`);
   return data;
+}
+
+export async function fetchModelSettings(): Promise<ModelSettingsSnapshot> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      return await loadModelSettingsOnce();
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 4) {
+        await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "接口探测失败"));
 }
 
 export async function saveModelSettings(patch: ModelSettingsPatch): Promise<ModelSettingsSnapshot> {
@@ -59,7 +86,7 @@ export async function saveModelSettings(patch: ModelSettingsPatch): Promise<Mode
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
   });
-  const data = (await res.json()) as ModelSettingsSnapshot;
+  const data = (await readJsonResponse(res)) as ModelSettingsSnapshot;
   if (!res.ok || !data?.settings) throw new Error(data?.message || `HTTP ${res.status}`);
   return data;
 }

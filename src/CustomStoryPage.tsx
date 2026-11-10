@@ -1,9 +1,9 @@
 /**
  * 自定义剧情对话（参考日奈剧情工坊的 AI 演绎）：
- * 左侧剧情卡列表（世界观 + 角色设定 + 开场白全部自己填），右侧选一条会话和 AI 角色扮演。
+ * 左侧剧情卡列表（导入 txt 全文，由 AI 带入女主演绎），右侧选一条会话和 AI 角色扮演。
  * AI 请求走 chat-proxy /api/story/chat → 「模型设置」story 节的当前选择
  * （默认链 = 日奈同款 ai.json；本地 Ollama / LM Studio 在顶栏下拉直接选）。
- * 数据全部在 localStorage（App/WebView 本地），备份走导入导出 JSON。
+ * 剧情库优先落到本机磁盘（/api/story/store），避免浏览器存储配额把长篇导入和对话存爆。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import ModelPicker from "./ModelPicker";
@@ -14,11 +14,10 @@ import {
   addSession,
   buildApiMessages,
   buildSystemPrompt,
-  exportStoryStore,
-  importStoryStore,
+  importStoryFile,
   loadStoryStore,
-  newScenario,
-  saveStoryStore,
+  loadStoryStoreAsync,
+  saveStoryStoreAsync,
   uid,
   type StoryMessage,
   type StoryScenario,
@@ -233,8 +232,8 @@ function ScenarioEditor({
 
 export default function CustomStoryPage() {
   const [store, setStore] = useState<StoryStore>(() => loadStoryStore());
+  const persistGen = useRef(0);
   const [editDraft, setEditDraft] = useState<StoryScenario | null>(null);
-  const [editingNew, setEditingNew] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState(store.settings);
   const [promptView, setPromptView] = useState<string | null>(null);
@@ -248,14 +247,28 @@ export default function CustomStoryPage() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const busy = streamText !== null;
 
+  useEffect(() => {
+    let alive = true;
+    const gen = persistGen.current;
+    void loadStoryStoreAsync().then((s) => {
+      if (!alive) return;
+      if (persistGen.current !== gen) return;
+      setStore(s);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  const storeRef = useRef(store);
+  storeRef.current = store;
+
   const persist = useCallback((mut: (draft: StoryStore) => void) => {
-    setStore((prev) => {
-      const next = structuredClone(prev);
-      mut(next);
-      if (!saveStoryStore(next)) {
-        window.alert("保存失败：本地存储空间可能已满，建议先导出备份再清理旧会话。");
-      }
-      return next;
+    persistGen.current += 1;
+    const next = structuredClone(storeRef.current);
+    mut(next);
+    storeRef.current = next;
+    setStore(next);
+    void saveStoryStoreAsync(next).then((result) => {
+      if (!result.ok) window.alert(`保存失败：${result.error || "无法写入本地剧情库"}`);
     });
   }, []);
 
@@ -268,11 +281,26 @@ export default function CustomStoryPage() {
   /* 连接状态（模型设置变更后由 statusTick 触发重拉） */
   useEffect(() => {
     let alive = true;
-    fetchChatApi("/api/story/status", { cache: "no-store", ...nativeProbeTimeout(8000) })
-      .then((r) => r.json())
-      .then((d) => { if (alive) setStatus(d); })
-      .catch(() => { if (alive) setStatus(null); });
-    return () => { alive = false; };
+    let timer: number | undefined;
+    const load = () => {
+      fetchChatApi("/api/story/status", { cache: "no-store", ...nativeProbeTimeout(8000) })
+        .then(async (r) => {
+          const text = await r.text();
+          if (!text.trim()) throw new Error("empty");
+          return JSON.parse(text) as { configured: boolean; model?: string; host?: string; reason?: string };
+        })
+        .then((d) => { if (alive) setStatus(d); })
+        .catch(() => {
+          if (!alive) return;
+          setStatus({ configured: false, reason: "接口暂时不可用，正在重试…" });
+          timer = window.setTimeout(load, 2000);
+        });
+    };
+    load();
+    return () => {
+      alive = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [statusTick]);
 
   useEffect(() => {
@@ -396,7 +424,6 @@ export default function CustomStoryPage() {
       d.activeId = rec.id;
     });
     setEditDraft(null);
-    setEditingNew(false);
   };
 
   const removeScenario = (id: string) => {
@@ -483,20 +510,43 @@ export default function CustomStoryPage() {
     setEditMsg(null);
   };
 
-  /* ---------- 导入 / 导出 ---------- */
+  /* ---------- 导入 ---------- */
 
-  const doExport = () => {
-    const blob = new Blob([exportStoryStore(store)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `custom-story-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  };
+
+async function readImportText(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder("utf-8").decode(bytes.subarray(3));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+  }
+  const utf8 = new TextDecoder("utf-8").decode(bytes);
+  let best = utf8;
+  let bestBad = (utf8.match(/\uFFFD/g) || []).length;
+  if (bestBad > 0) {
+    for (const enc of ["gbk", "gb18030"]) {
+      try {
+        const s = new TextDecoder(enc).decode(bytes);
+        const bad = (s.match(/\uFFFD/g) || []).length;
+        if (bad < bestBad) {
+          best = s;
+          bestBad = bad;
+        }
+      } catch {
+        /* 浏览器可能不支持该编码 */
+      }
+    }
+  }
+  return best;
+}
 
   const doImport = async (file: File) => {
     try {
-      const next = importStoryStore(await file.text());
+      const next = importStoryFile(await readImportText(file), file.name);
       persist((d) => {
         d.scenarios = [...next.scenarios, ...d.scenarios];
         d.activeId = next.scenarios[0]?.id ?? d.activeId;
@@ -530,11 +580,9 @@ export default function CustomStoryPage() {
           {statusText}
         </span>
         <span style={{ flex: 1 }} />
-        <button style={S.btn} onClick={() => { setEditingNew(true); setEditDraft(newScenario()); }}>＋ 新剧情</button>
-        <button style={S.btn} onClick={doExport}>导出</button>
         <button style={S.btn} onClick={() => fileRef.current?.click()}>导入</button>
         <button style={S.btn} onClick={() => { setSettingsDraft(store.settings); setSettingsOpen(true); }}>演绎设置</button>
-        <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void doImport(f); e.target.value = ""; }} />
+        <input ref={fileRef} type="file" accept=".json,.txt,application/json,text/plain" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void doImport(f); e.target.value = ""; }} />
       </div>
 
       <div style={S.body}>
@@ -543,7 +591,7 @@ export default function CustomStoryPage() {
           <div style={S.list}>
             {store.scenarios.length === 0 ? (
               <div style={{ ...S.muted, padding: 10, lineHeight: 1.7 }}>
-                还没有剧情。点右上「＋ 新剧情」，写下世界观、角色设定和开场白就能开演。
+                还没有剧情。点右上「导入」，选一篇 txt，AI 会带入女主按全文演绎。
               </div>
             ) : (
               store.scenarios.map((sc) => (
@@ -577,7 +625,7 @@ export default function CustomStoryPage() {
             <div style={S.empty}>
               <div style={{ fontSize: "2rem" }}>✦</div>
               <div>选一段剧情开始，或新建你自己的故事。</div>
-              <div style={S.muted}>世界观、角色、开场白都由你定；模型在顶栏切换，支持云端、本地 Ollama 与 LM Studio。</div>
+              <div style={S.muted}>导入一篇 txt 后，点「让 AI 开场」即可开演；模型在顶栏切换，支持云端、本地 Ollama 与 LM Studio。</div>
             </div>
           ) : (
             <>
@@ -598,7 +646,7 @@ export default function CustomStoryPage() {
                 <button style={S.btn} onClick={renameSession}>重命名</button>
                 <button style={S.btn} onClick={removeSession}>删会话</button>
                 <span style={{ color: "#d9d2c4" }}>|</span>
-                <button style={S.btn} onClick={() => { setEditingNew(false); setEditDraft(structuredClone(scenario)); }}>编辑剧情</button>
+                <button style={S.btn} onClick={() => { setEditDraft(structuredClone(scenario)); }}>编辑剧情</button>
                 <button style={S.btn} onClick={() => setPromptView(buildSystemPrompt(scenario))}>系统提示</button>
                 <span style={{ flex: 1 }} />
                 <span style={S.muted}>我扮演</span>
@@ -679,7 +727,7 @@ export default function CustomStoryPage() {
 
       {editDraft ? (
         <Modal
-          title={editingNew ? "新剧情" : `编辑剧情 · ${editDraft.title}`}
+          title={`编辑剧情 · ${editDraft.title}`}
           onClose={() => setEditDraft(null)}
           footer={(
             <>

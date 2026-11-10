@@ -1,8 +1,11 @@
 /**
  * 自定义剧情对话的本地存储（localStorage），结构与日奈剧情工坊同思路：
  * 剧情卡（世界观 + 角色设定 + 开场白）→ 每个剧情下多条会话（≈日奈的分支演绎记录）。
- * 数据留在本机浏览器/App WebView；换机/备份走「导出 / 导入」JSON。
+ * 优先落到本机磁盘（chat-proxy /api/story/store → C:\\my_data\\custom_story\\store.json），
+ * 避免浏览器 localStorage 配额把长篇 txt 和对话存爆；首次会从 localStorage 迁过去。
  */
+
+import { fetchChatApi } from "./chatProxyUrl";
 
 export type StoryRole = "user" | "assistant";
 
@@ -202,6 +205,63 @@ export function importStoryStore(text: string): StoryStore {
   return sanitize(data);
 }
 
+function titleFromImportName(fileName?: string): string {
+  if (!fileName) return "";
+  return fileName.replace(/^.*[/\\]/, "").replace(/\.[^.]+$/, "").trim();
+}
+
+/** 把 txt 全文当成一篇要演的故事：AI 带入女主，按原文走向演绎。 */
+export function scenarioFromPlainText(text: string, fileName?: string): StoryScenario {
+  const body = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  if (!body) {
+    throw new Error("文本文件是空的");
+  }
+  const sc = newScenario();
+  sc.title = titleFromImportName(fileName) || "导入的剧情";
+  sc.summary = "按导入全文演绎，AI 扮演女主";
+  sc.worldPrompt =
+    "下面是完整故事原文。请先通读全文，把握情节、人物关系与女主性格，再据此演绎这一段剧情。\n\n" + body;
+  sc.charName = "女主";
+  sc.charPrompt = [
+    "你就是这篇故事里的女主角。先完整理解原文，再以她的身份沉浸演绎。",
+    "言行、语气和选择要符合原文里女主的性格、经历与关系；沿原文走向推进，但不要一次把后文剧情说完。",
+    "需要时可以兼任旁白和其他配角，但绝不代替用户说话或做决定。",
+  ].join("\n");
+  sc.userName = "我";
+  sc.extraPrompt = "每次只演一小段，停在适合用户接话的地方。用户插入新发展时，顺着用户演，同时尽量不违背女主已有的性格。";
+  sc.greeting = "";
+  sc.updatedAt = Date.now();
+  return sc;
+}
+
+function looksLikeJson(text: string): boolean {
+  const t = text.replace(/^\uFEFF/, "").trimStart();
+  return t.startsWith("{") || t.startsWith("[");
+}
+
+/**
+ * 导入备份 JSON，或把 txt 全文建成一条「AI 扮演女主、按原文演绎」的剧情。
+ * fileName 用作剧情标题（通常是所选文件名）。
+ */
+export function importStoryFile(text: string, fileName?: string): StoryStore {
+  const raw = text.replace(/^\uFEFF/, "");
+  if (!raw.trim()) {
+    throw new Error("文件是空的");
+  }
+  const preferJson = looksLikeJson(raw) || Boolean(fileName && /\.json$/i.test(fileName));
+  if (preferJson) {
+    try {
+      return importStoryStore(raw);
+    } catch (e) {
+      if (looksLikeJson(raw) || (fileName && /\.json$/i.test(fileName))) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    }
+  }
+  return sanitize({ schema: 1, scenarios: [scenarioFromPlainText(raw, fileName)] });
+}
+
+
 /* ---------- 系统提示 ---------- */
 
 export function buildSystemPrompt(sc: StoryScenario): string {
@@ -258,4 +318,71 @@ export function buildApiMessages(
   }
   history = history.slice(start);
   return msgs.concat(history.map((m) => ({ role: m.role, content: m.content })));
+}
+
+
+/** 从磁盘剧情库读取；磁盘还没有时回退并迁出 localStorage。 */
+export async function loadStoryStoreAsync(): Promise<StoryStore> {
+  try {
+    const r = await fetchChatApi("/api/story/store", { cache: "no-store" });
+    if (r.ok) {
+      const data = (await r.json()) as { ok?: boolean; exists?: boolean; store?: unknown };
+      if (data?.ok && data.exists && data.store) {
+        return sanitize(data.store);
+      }
+    }
+  } catch {
+    /* 接口暂时不可用时走本地 */
+  }
+  const local = loadStoryStore();
+  if (local.scenarios.length) {
+    const saved = await saveStoryStoreAsync(local);
+    if (saved.ok) return local;
+  }
+  return local;
+}
+
+export type SaveStoryStoreResult = { ok: boolean; error?: string };
+
+async function putStoryStoreOnce(store: StoryStore): Promise<SaveStoryStoreResult> {
+  const r = await fetchChatApi("/api/story/store", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(store),
+  });
+  if (r.ok) {
+    try {
+      window.localStorage.removeItem(STORE_KEY);
+    } catch {
+      /* ignore */
+    }
+    return { ok: true };
+  }
+  let detail = `HTTP ${r.status}`;
+  try {
+    const data = (await r.json()) as { error?: { message?: string } };
+    if (data?.error?.message) detail = data.error.message;
+  } catch {
+    /* ignore */
+  }
+  return { ok: false, error: detail };
+}
+
+/** 写入磁盘剧情库；成功后清掉 localStorage 里的旧副本以腾出配额。 */
+export async function saveStoryStoreAsync(store: StoryStore): Promise<SaveStoryStoreResult> {
+  let lastErr = "";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const result = await putStoryStoreOnce(store);
+      if (result.ok) return result;
+      lastErr = result.error || lastErr;
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : String(e);
+    }
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 80 * attempt));
+    }
+  }
+  if (saveStoryStore(store)) return { ok: true };
+  return { ok: false, error: lastErr || "无法写入本地剧情库" };
 }

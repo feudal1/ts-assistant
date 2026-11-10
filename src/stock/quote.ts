@@ -59,3 +59,63 @@ export function parseTencentDaily(body: TencentPayload, code: string, fallbackNa
   }
   return { code, name, klines };
 }
+
+
+/** 新浪分钟线：scale=15/30/60/120/240，datalen 最多约 1023。 */
+export const MINUTE_LIMIT = 480;
+
+export function sinaMinuteSymbol(code: string): string {
+  return (code.startsWith("6") || code.startsWith("9") || code.startsWith("68") ? "sh" : "sz") + code;
+}
+
+type SinaMinuteBar = {
+  day?: string;
+  open?: string | number;
+  high?: string | number;
+  low?: string | number;
+  close?: string | number;
+  volume?: string | number;
+};
+
+export function parseSinaMinuteBars(rows: unknown, code: string, name: string): StockDailyResult {
+  if (!Array.isArray(rows)) {
+    return { code, name, klines: [], error: "分钟线返回格式不对" };
+  }
+  const klines: KLine[] = [];
+  for (const row of rows as SinaMinuteBar[]) {
+    if (!row || typeof row !== "object") continue;
+    let day = String(row.day ?? "").trim();
+    if (day.length === 16) day = `${day}:00`;
+    const open = Number(row.open);
+    const high = Number(row.high);
+    const low = Number(row.low);
+    const close = Number(row.close);
+    const volume = Number(row.volume ?? 0);
+    if (!day || ![open, high, low, close].every(Number.isFinite)) continue;
+    klines.push({ date: day, open, high, low, close, volume: Number.isFinite(volume) ? volume : 0 });
+  }
+  klines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  if (klines.length === 0) {
+    return { code, name, klines: [], error: "没有查到分钟线" };
+  }
+  return { code, name, klines };
+}
+
+/** 浏览器开发态走 Vite 代理拉新浪 15/30 分钟线。 */
+export async function fetchStockMinuteInBrowser(
+  code: string,
+  scale: 15 | 30 = 15,
+  name = "",
+): Promise<StockDailyResult> {
+  const symbol = sinaMinuteSymbol(code);
+  const q = new URLSearchParams({
+    symbol,
+    scale: String(scale),
+    ma: "no",
+    datalen: String(MINUTE_LIMIT),
+  });
+  const resp = await fetch(`/api/stock-minute?${q.toString()}`);
+  if (!resp.ok) throw new Error(`分钟线接口返回 ${resp.status}`);
+  const body = await resp.json();
+  return parseSinaMinuteBars(body, code, name.trim() || code);
+}

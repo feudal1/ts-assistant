@@ -131,7 +131,7 @@ function formatDate(d: Date): string {
 }
 
 /** 周线按周一归桶，月线按年月归桶 */
-function periodKey(date: string, period: Exclude<ChartPeriod, "day">): string {
+function periodKey(date: string, period: Exclude<ChartPeriod, "day" | "m15">): string {
   if (period === "month") return date.slice(0, 7);
   const d = new Date(`${date}T00:00:00`);
   const weekday = d.getDay();
@@ -145,7 +145,7 @@ function periodKey(date: string, period: Exclude<ChartPeriod, "day">): string {
  * 开盘取周期第一根，收盘取最后一根，高低取极值，成交量相加。
  */
 export function aggregateKLines(klines: KLine[], period: ChartPeriod): KLine[] {
-  if (period === "day") return klines;
+  if (period === "day" || period === "m15") return klines;
   const groups = new Map<string, KLine>();
   for (const k of klines) {
     const key = periodKey(k.date, period);
@@ -167,5 +167,6 @@ export function aggregateKLines(klines: KLine[], period: ChartPeriod): KLine[] {
 export function dailyCountFor(period: ChartPeriod): number {
   if (period === "week") return 260 * 6;
   if (period === "month") return 260 * 16;
+  if (period === "m15") return 0;
   return 260;
 }

@@ -3,6 +3,7 @@
  *
  * - GET  /api/story/status —— 生效模型/接口是否可用（不返回密钥）
  * - POST /api/story/chat   —— {messages, stream, temperature, ...} → 上游 /chat/completions，透传 SSE
+ * - GET/PUT /api/story/store —— 剧情库落盘 C:\\my_data\\custom_story\\store.json（避开浏览器 localStorage 配额）
  *
  * 模型选择走「模型设置」的 story 节（/api/model-settings，页面下拉直接改）：
  * - default        → 与日奈页共用 ~/.config/hina-story/ai.json（密钥不出本进程）
@@ -217,6 +218,7 @@ async function handleChat(req, res) {
   const isHttps = targetUrl.protocol === "https:";
   const requestFn = isHttps ? httpsRequest : httpRequest;
   const bodyBuf = Buffer.from(JSON.stringify(payload), "utf8");
+  console.log(`[story/chat] model=${payload.model} stream=${Boolean(payload.stream)} messages=${Array.isArray(payload.messages) ? payload.messages.length : 0} bytes=${bodyBuf.length} -> ${targetUrl}`);
 
   await new Promise((resolve) => {
     const upstream = requestFn(
@@ -239,6 +241,7 @@ async function handleChat(req, res) {
         const ctype =
           resp.headers["content-type"] ||
           (stream ? "text/event-stream" : "application/json");
+        console.log(`[story/chat] upstream status=${resp.statusCode}`);
         res.writeHead(resp.statusCode || 502, corsHeaders({
           "Content-Type": ctype,
           "Cache-Control": "no-store",
@@ -283,6 +286,74 @@ async function handleChat(req, res) {
   });
 }
 
+const STORY_STORE_PATH = (
+  process.env.CUSTOM_STORY_STORE ||
+  path.join("C:", "my_data", "custom_story", "store.json")
+);
+const STORE_MAX_BODY = 32 * 1024 * 1024;
+
+async function handleStoreGet(res) {
+  try {
+    const raw = await fs.readFile(STORY_STORE_PATH, "utf8");
+    const store = JSON.parse(raw);
+    sendJson(res, 200, { ok: true, exists: true, store });
+  } catch (e) {
+    if (e && e.code === "ENOENT") {
+      sendJson(res, 200, { ok: true, exists: false, store: null });
+      return;
+    }
+    sendErr(res, 500, `读取剧情库失败：${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+let storeWriteChain = Promise.resolve();
+
+function enqueueStoreWrite(fn) {
+  const run = storeWriteChain.then(fn, fn);
+  storeWriteChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+async function writeStoreAtomic(store) {
+  await fs.mkdir(path.dirname(STORY_STORE_PATH), { recursive: true });
+  const tmp = `${STORY_STORE_PATH}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(store), "utf8");
+  try {
+    try {
+      await fs.rename(tmp, STORY_STORE_PATH);
+    } catch {
+      await fs.copyFile(tmp, STORY_STORE_PATH);
+    }
+  } finally {
+    await fs.unlink(tmp).catch(() => {});
+  }
+}
+
+async function handleStorePut(req, res) {
+  let raw;
+  try {
+    raw = await readBody(req, STORE_MAX_BODY);
+  } catch (e) {
+    if (e && e.code === "TOO_LARGE") return sendErr(res, 400, "剧情库过大（超过 32MB）");
+    return sendErr(res, 400, "读取请求体失败");
+  }
+  let store;
+  try {
+    store = JSON.parse(raw.toString("utf8"));
+  } catch {
+    return sendErr(res, 400, "请求体不是有效的 JSON");
+  }
+  if (!store || typeof store !== "object" || Array.isArray(store)) {
+    return sendErr(res, 400, "剧情库格式无效");
+  }
+  try {
+    await enqueueStoreWrite(() => writeStoreAtomic(store));
+    sendJson(res, 200, { ok: true });
+  } catch (e) {
+    sendErr(res, 500, `写入剧情库失败：${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 /**
  * chat-proxy 入口：仅处理以 /api/story 开头的请求。
  * @returns {Promise<boolean>} true = 已处理
@@ -301,6 +372,14 @@ export async function handleCustomStory(req, res) {
   }
   if (req.method === "POST" && pathname === "/api/story/chat") {
     await handleChat(req, res);
+    return true;
+  }
+  if (req.method === "GET" && pathname === "/api/story/store") {
+    await handleStoreGet(res);
+    return true;
+  }
+  if (req.method === "PUT" && pathname === "/api/story/store") {
+    await handleStorePut(req, res);
     return true;
   }
   sendErr(res, 404, "Not found");
