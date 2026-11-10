@@ -2729,7 +2729,7 @@ async function pickUpstreamChatChain(messages) {
     chatRequestContext.getStore()?.preferZcode === true && Boolean(ZCODE_API_KEY);
   if (!preferZcode) {
     const def = pickDefaultUpstreamChat(messages);
-    return [{ ...def, label: "default", allowReasoningEffort: true }];
+    return [{ ...def, label: `default/${def.model}`, allowReasoningEffort: true }];
   }
   const zcodeUp = {
     url: `${ZCODE_API_BASE.replace(/\/$/, "")}/chat/completions`,
@@ -2747,7 +2747,7 @@ async function pickUpstreamChatChain(messages) {
     try {
       const def = pickDefaultUpstreamChat(messages);
       if (!chain.some((u) => u.url === def.url)) {
-        chain.push({ ...def, label: "default", allowReasoningEffort: true });
+        chain.push({ ...def, label: `default/${def.model}`, allowReasoningEffort: true });
       }
     } catch {
       // 默认上游没配 key（如纯文本无 DEEPSEEK_API_KEY）→ 只剩 zcode + 供应商兜底
@@ -2787,7 +2787,7 @@ async function pickUpstreamChatChain(messages) {
     try {
       const def = pickDefaultUpstreamChat(messages);
       if (def.url !== zcodeUp.url) {
-        head.push({ ...def, label: "default", allowReasoningEffort: true });
+        head.push({ ...def, label: `default/${def.model}`, allowReasoningEffort: true });
       }
     } catch {
       // 默认上游没配 key → 只有 GLM 打头
@@ -5869,6 +5869,7 @@ async function completeChatPlain(initialMessages) {
         reply: text,
         toolTrace: [],
         usage: usageAcc,
+        model: up.label,
       };
     } catch (e) {
       lastError = e;
@@ -9360,6 +9361,7 @@ const server = createServer(async (req, res) => {
 
     json(res, 200, {
       reply: result.reply,
+      ...(result.model ? { model: result.model } : {}),
       ...(result.usage && typeof result.usage === "object" ? { usage: result.usage } : {}),
       ...(Array.isArray(result.toolTrace) && result.toolTrace.length
         ? { toolTrace: result.toolTrace }
