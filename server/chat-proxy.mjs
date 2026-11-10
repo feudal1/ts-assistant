@@ -2657,9 +2657,11 @@ async function openRouterFreeModels(vision) {
 
 /**
  * plainCompletion 上游候选链（按序尝试，失败自动换下一家）：
- * provider=zcode（或 model 以 glm 开头）且已配 Key → 智谱 GLM 打头，
- * 默认上游（DeepSeek/视觉链）第二，其后追加 provider_config.json 里的其它
- * 供应商兜底（game-buddy 陪玩等显式走 zcode 路由的请求受益）；
+ * provider=zcode（或 model 以 glm 开头）且已配 Key → 走 zcode 路由。
+ * GLM（zcode key）的位置 = provider_config.json providerRules 里同网关规则
+ * （如 bigmodel）所在的位置，优先级可在 ZCode 里拖动调整；默认上游
+ * （DeepSeek/视觉链）跟在 GLM 后面。没有同网关规则时维持原行为
+ * （GLM 打头 + default 第二）。其余供应商按 providerRules 顺序追加兜底。
  * 非 zcode 请求返回单元素链，行为与之前一致。
  * allowReasoningEffort=false 的兜底不透传 reasoning_effort（陌生参数怕被网关 400）。
  */
@@ -2670,23 +2672,35 @@ async function pickUpstreamChatChain(messages) {
     const def = pickDefaultUpstreamChat(messages);
     return [{ ...def, label: "default", allowReasoningEffort: true }];
   }
-  const chain = [{
+  const zcodeUp = {
     url: `${ZCODE_API_BASE.replace(/\/$/, "")}/chat/completions`,
     apiKey: ZCODE_API_KEY,
     model: ZCODE_MODEL,
     label: `zcode/${ZCODE_MODEL}`,
     allowReasoningEffort: true,
-  }];
-  try {
-    const def = pickDefaultUpstreamChat(messages);
-    if (!chain.some((u) => u.url === def.url)) {
-      chain.push({ ...def, label: "default", allowReasoningEffort: true });
+  };
+  const chain = [];
+  const pushZcode = () => {
+    if (chain.some((u) => u.url === zcodeUp.url && u.apiKey === zcodeUp.apiKey)) {
+      return;
     }
-  } catch {
-    // 默认上游没配 key（如纯文本无 DEEPSEEK_API_KEY）→ 只剩 zcode + 供应商兜底
-  }
+    chain.push(zcodeUp);
+    try {
+      const def = pickDefaultUpstreamChat(messages);
+      if (!chain.some((u) => u.url === def.url)) {
+        chain.push({ ...def, label: "default", allowReasoningEffort: true });
+      }
+    } catch {
+      // 默认上游没配 key（如纯文本无 DEEPSEEK_API_KEY）→ 只剩 zcode + 供应商兜底
+    }
+  };
   const vision = messagesUseVision(messages);
+  let zcodePlaced = false;
   for (const prov of loadProviderFallbackProviders()) {
+    if (!zcodePlaced && prov.url === zcodeUp.url) {
+      pushZcode();
+      zcodePlaced = true;
+    }
     // 同 url+key 的供应商整家跳过；同网关不同 key（分组/额度不同，如 rabbitapi
     // 的 vip 与公益 key）必须都保留，否则会把能用的 key 误杀
     if (chain.some((u) => u.url === prov.url && u.apiKey === prov.apiKey)) continue;
@@ -2707,6 +2721,19 @@ async function pickUpstreamChatChain(messages) {
         allowReasoningEffort: false,
       });
     }
+  }
+  if (!zcodePlaced) {
+    // providerRules 里没有同网关规则可定位 → 维持原行为：GLM 打头、default 第二
+    const head = [zcodeUp];
+    try {
+      const def = pickDefaultUpstreamChat(messages);
+      if (def.url !== zcodeUp.url) {
+        head.push({ ...def, label: "default", allowReasoningEffort: true });
+      }
+    } catch {
+      // 默认上游没配 key → 只有 GLM 打头
+    }
+    chain.unshift(...head);
   }
   return chain;
 }
