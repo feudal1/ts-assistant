@@ -45,6 +45,7 @@ export type RootTab =
   | "arxivReader"
   | "ehentai"
   | "hinaStory"
+  | "customStory"
   | "kagurataisen"
   | "github"
   | "orders"
@@ -116,6 +117,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "arxivReader",
   "ehentai",
   "hinaStory",
+  "customStory",
   "kagurataisen",
   "github",
   "imageVector",
@@ -188,6 +190,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   arxivReader: "arXiv 阅读",
   ehentai: "E-Hentai",
   hinaStory: "日奈剧情演绎",
+  customStory: "自定义剧情",
   kagurataisen: "神楽大戦",
   github: "GitHub",
   imageVector: "图片向量库",
@@ -343,6 +346,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "arxivReader",
           "ehentai",
           "hinaStory",
+          "customStory",
           "kagurataisen",
           "github",
           "topologyRegistry",

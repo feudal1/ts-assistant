@@ -3,8 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import {
   QUIZ_FALLBACK_MODELS as MODELS,
+  getLmstudioBase,
   getOllamaBase,
   getQuizProviders,
+  lmstudioChatUrl,
   ollamaChatUrl,
   providerLabelForBaseUrl,
   readQuizProviderKey,
@@ -325,12 +327,16 @@ async function visionWithFallback({ system, user, images }) {
  * 钉选的云模型仍是首选，挂了照样回退——出题页现在就钉着 glm-5.2，不回退等于白配；
  * 任何请求失败都算"不行"，不只限额度错误。全部失败时把各段错误汇总抛出。 */
 export async function chatWithFallback({ system, user, images = [], modelSel = null, extraBody = {} }) {
-  if (modelSel?.provider === "ollama") {
+  if (modelSel?.provider === "ollama" || modelSel?.provider === "lmstudio") {
+    const localLabel = modelSel.provider === "lmstudio" ? "LM Studio" : "Ollama";
     try {
+      const chatUrl = modelSel.provider === "lmstudio"
+        ? lmstudioChatUrl(await getLmstudioBase())
+        : ollamaChatUrl(await getOllamaBase());
       const content = await chatOnce({
         baseUrl: "",
-        chatUrl: ollamaChatUrl(await getOllamaBase()),
-        apiKey: "ollama",
+        chatUrl,
+        apiKey: "local",
         model: modelSel.model,
         system,
         user,
@@ -341,15 +347,15 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
         // token 上限放宽到 8000，防思考加正文被 4000 截断。
         extraBody: { stream: true, reasoning_effort: "low", max_tokens: 8000, ...extraBody },
       });
-      return { content, model: `ollama:${modelSel.model}` };
+      return { content, model: `${modelSel.provider}:${modelSel.model}` };
     } catch (e) {
       if (images.length === 0) {
         const cause = e?.cause?.code || e?.cause?.message;
         throw new Error(
-          `Ollama 模型 ${modelSel.model} 调用失败：${e instanceof Error ? e.message : e}${cause ? `（${cause}）` : ""}（可在「模型设置」切回默认）`,
+          `${localLabel} 模型 ${modelSel.model} 调用失败：${e instanceof Error ? e.message : e}${cause ? `（${cause}）` : ""}（可在「模型设置」切回默认）`,
         );
       }
-      // 带图：Ollama 模型未必支持视觉，落回视觉链兜底
+      // 带图：本地模型未必支持视觉，落回视觉链兜底
     }
   }
   if (images.length > 0) return visionWithFallback({ system, user, images });

@@ -10,9 +10,9 @@ import {
 } from "./modelSettingsApi";
 
 /**
- * 模型切换下拉：出题三页与日奈页共用。
+ * 模型切换下拉：出题三页、日奈页与自定义剧情页共用。
  * 自己拉 /api/model-settings（也可由父组件传 snapshot 共享一次探测）；
- * 切换即 PUT 保存到服务器，出题/日奈的后端按这份选择调用。
+ * 切换即 PUT 保存到服务器，各页后端按这份选择调用。
  */
 export default function ModelPicker({
   page,
@@ -22,7 +22,7 @@ export default function ModelPicker({
   style,
   selectStyle,
 }: {
-  page: "quiz" | "hina";
+  page: "quiz" | "hina" | "story";
   /** 父组件已拉到的快照（设置页共用一次探测时传）；不传则自己拉 */
   snapshot?: ModelSettingsSnapshot | null;
   onSnapshot?: (snap: ModelSettingsSnapshot) => void;
@@ -60,17 +60,18 @@ export default function ModelPicker({
     ? page === "quiz"
       ? snap.defaults.chainProvider
       : snap.defaults.hinaProvider
-    : "云端";
+    : "云端"; // story 与日奈共用 ai.json 默认链，供应商标注同 hina
   const options = snap
     ? buildModelOptions(snap, defaultLabel, chainProvider, page === "quiz")
     : // 拉不到设置（APK 里电脑不在同一个网/关机等）：不卡「加载中」，给默认项 + 错误提示
       [{ value: "default", label: error ? defaultLabel : "加载中…" }];
-  // 之前选的模型已从 Ollama 删除/改名时，补一项避免下拉显示成空白
+  // 之前选的模型已从本地服务删除/改名时，补一项避免下拉显示成空白
   const known = options.some((o) => o.value === current);
   if (snap && !known) {
+    const anyLocal = snap.ollama.online || snap.lmstudio?.online;
     options.unshift({
       value: current,
-      label: `${current}${snap.ollama.online ? "" : "（Ollama 离线）"}`,
+      label: `${current}${anyLocal ? "" : "（本地服务离线）"}`,
     });
   }
 

@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 const STORE_DIR_CANDIDATES = ["C:\\my_data\\model_settings", "E:\\my_data\\model_settings"];
 const STORE_FILE = "model-settings.json";
 export const DEFAULT_OLLAMA_BASE = "http://127.0.0.1:11434";
+export const DEFAULT_LMSTUDIO_BASE = "http://127.0.0.1:1234";
 
 /** 出题备用服务的默认地址/模型（「模型设置」页可改；改坏/非法值回落这里）。
  * 2026-11-08 实测：wawazz 的 gpt-6.1-luna 已无渠道（404），两家 gpt-6.1-sol 都可用。 */
@@ -43,7 +44,9 @@ export function quizChainModels() {
 const DEFAULTS = {
   quiz: { provider: "default", model: "" },
   hina: { provider: "default", model: "" },
+  story: { provider: "default", model: "" },
   ollama: { baseUrl: DEFAULT_OLLAMA_BASE },
+  lmstudio: { baseUrl: DEFAULT_LMSTUDIO_BASE },
   quizProviders: structuredClone(QUIZ_PROVIDER_DEFAULTS),
 };
 
@@ -102,10 +105,12 @@ async function resolveStoreDir() {
   return candidates[0];
 }
 
+const LOCAL_PROVIDERS = ["ollama", "lmstudio"];
+
 function normalizeSelection(raw) {
-  const provider = raw?.provider === "ollama" ? "ollama" : "default";
+  const provider = LOCAL_PROVIDERS.includes(raw?.provider) ? raw.provider : "default";
   const model = String(raw?.model || "").trim().slice(0, 200);
-  if (provider === "ollama" && !model) return { ...DEFAULTS.quiz };
+  if (provider !== "default" && !model) return { ...DEFAULTS.quiz };
   return { provider, model };
 }
 
@@ -138,7 +143,9 @@ export async function loadSettings() {
   return {
     quiz: normalizeSelection(raw?.quiz),
     hina: normalizeSelection(raw?.hina),
+    story: normalizeSelection(raw?.story),
     ollama: { baseUrl: normalizeOllamaBase(raw?.ollama?.baseUrl) },
+    lmstudio: { baseUrl: normalizeLmstudioBase(raw?.lmstudio?.baseUrl) },
     quizProviders: normalizeQuizProviders(raw?.quizProviders),
   };
 }
@@ -155,6 +162,19 @@ function normalizeOllamaBase(raw) {
   }
 }
 
+/** LM Studio 地址：用户从 LM Studio 界面复制常带 /v1，统一剥掉存纯主机根 */
+function normalizeLmstudioBase(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return DEFAULT_LMSTUDIO_BASE;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return DEFAULT_LMSTUDIO_BASE;
+    return s.replace(/\/+$/, "").replace(/\/v1$/i, "");
+  } catch {
+    return DEFAULT_LMSTUDIO_BASE;
+  }
+}
+
 /** 合并保存：partial = { quiz?, hina?, ollama?, quizProviders? }，只更新给的节；返回保存后的完整设置 */
 export async function saveSettings(partial) {
   const cur = await loadSettings();
@@ -162,7 +182,9 @@ export async function saveSettings(partial) {
   if (partial && typeof partial === "object") {
     if (partial.quiz && typeof partial.quiz === "object") next.quiz = normalizeSelection(partial.quiz);
     if (partial.hina && typeof partial.hina === "object") next.hina = normalizeSelection(partial.hina);
+    if (partial.story && typeof partial.story === "object") next.story = normalizeSelection(partial.story);
     if (partial.ollama && typeof partial.ollama === "object") next.ollama = { baseUrl: normalizeOllamaBase(partial.ollama.baseUrl) };
+    if (partial.lmstudio && typeof partial.lmstudio === "object") next.lmstudio = { baseUrl: normalizeLmstudioBase(partial.lmstudio.baseUrl) };
     if (partial.quizProviders && typeof partial.quizProviders === "object") next.quizProviders = normalizeQuizProviders(partial.quizProviders);
   }
   const dir = await resolveStoreDir();
@@ -197,6 +219,26 @@ export async function probeOllama(baseUrl) {
     if (!res2.ok) return { online: false, models: [], error: `HTTP ${res2.status}` };
     const data2 = await res2.json();
     const models = (Array.isArray(data2?.data) ? data2.data : [])
+      .map((m) => String(m?.id || "").trim())
+      .filter(Boolean);
+    return { online: true, models };
+  } catch (e) {
+    return { online: false, models: [], error: e instanceof Error ? e.name : String(e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 探测 LM Studio：只走 OpenAI 兼容 /v1/models（不用先探 /api/tags），3 秒不通视为离线 */
+export async function probeLmstudio(baseUrl) {
+  const base = normalizeLmstudioBase(baseUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch(`${base}/v1/models`, { signal: controller.signal });
+    if (!res.ok) return { online: false, models: [], error: `HTTP ${res.status}` };
+    const data = await res.json();
+    const models = (Array.isArray(data?.data) ? data.data : [])
       .map((m) => String(m?.id || "").trim())
       .filter(Boolean);
     return { online: true, models };
@@ -258,6 +300,7 @@ export async function writeQuizProviderKey(name, apiKey) {
 export async function getSnapshot() {
   const settings = await loadSettings();
   const ollama = await probeOllama(settings.ollama.baseUrl);
+  const lmstudio = await probeLmstudio(settings.lmstudio.baseUrl);
   const quizProviderKeys = Object.fromEntries(
     await Promise.all(QUIZ_PROVIDER_KEYS.map(async (name) => [name, await getQuizProviderKeyStatus(name)])),
   );
@@ -265,6 +308,7 @@ export async function getSnapshot() {
     settings,
     quizProviderKeys,
     ollama,
+    lmstudio,
     defaults: {
       quizChain: quizChainModels(),
       chainProvider: chainProviderLabel(),
@@ -274,14 +318,14 @@ export async function getSnapshot() {
 }
 
 /**
- * 取某页（"quiz" | "hina"）当前生效的选择；全默认时返回 null。
- * provider=default 且 model 空 = 不钉模型；ollama 选择缺模型按默认处理。
+ * 取某页（"quiz" | "hina" | "story"）当前生效的选择；全默认时返回 null。
+ * provider=default 且 model 空 = 不钉模型；ollama/lmstudio 选择缺模型按默认处理。
  */
 export async function resolveSelection(section) {
   const settings = await loadSettings();
   const sel = settings[section];
   if (!sel) return null;
-  if (sel.provider === "ollama") return sel.model ? sel : null;
+  if (sel.provider !== "default") return sel.model ? sel : null;
   return sel.model ? sel : null;
 }
 
@@ -290,7 +334,17 @@ export async function getOllamaBase() {
   return (await loadSettings()).ollama.baseUrl;
 }
 
+/** 当前设置的 LM Studio 地址（已归一化，不带 /v1 尾） */
+export async function getLmstudioBase() {
+  return (await loadSettings()).lmstudio.baseUrl;
+}
+
 /** Ollama 的 OpenAI 兼容 chat 端点 */
 export function ollamaChatUrl(baseUrl) {
   return `${normalizeOllamaBase(baseUrl)}/v1/chat/completions`;
+}
+
+/** LM Studio 的 OpenAI 兼容 chat 端点 */
+export function lmstudioChatUrl(baseUrl) {
+  return `${normalizeLmstudioBase(baseUrl)}/v1/chat/completions`;
 }

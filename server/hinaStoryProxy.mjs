@@ -20,7 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { getOllamaBase, getSnapshot, ollamaChatUrl, resolveSelection, saveSettings } from "./modelSettings.mjs";
+import { getLmstudioBase, getOllamaBase, getSnapshot, lmstudioChatUrl, ollamaChatUrl, resolveSelection, saveSettings } from "./modelSettings.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -106,10 +106,22 @@ async function currentSelection() {
   }
 }
 
-/** 生效模型的可读文本：ollama:xxx / 钉住的模型名 / ai.json 里的默认模型 */
+const LOCAL_PROVIDERS = new Set(["ollama", "lmstudio"]);
+
+/** 本地供应商（ollama / lmstudio）的 chat 端点与基地址 */
+async function localTarget(provider) {
+  if (provider === "lmstudio") {
+    const base = await getLmstudioBase();
+    return { base, url: lmstudioChatUrl(base) };
+  }
+  const base = await getOllamaBase();
+  return { base, url: ollamaChatUrl(base) };
+}
+
+/** 生效模型的可读文本：ollama:xxx / lmstudio:xxx / 钉住的模型名 / ai.json 里的默认模型 */
 async function effectiveModel(cfgModel) {
   const sel = await currentSelection();
-  if (sel?.provider === "ollama") return `ollama:${sel.model}`;
+  if (sel && LOCAL_PROVIDERS.has(sel.provider)) return `${sel.provider}:${sel.model}`;
   return sel?.model || cfgModel || "";
 }
 
@@ -125,11 +137,12 @@ async function handleStatus(res) {
   }
   const model = await effectiveModel(cfg?.model || "");
   const sel = await currentSelection();
-  // 选了本地 Ollama 就不依赖 ai.json
-  if (sel?.provider === "ollama" && model) {
+  // 选了本地 Ollama / LM Studio 就不依赖 ai.json
+  if (sel && LOCAL_PROVIDERS.has(sel.provider) && model) {
     let host = "";
     try {
-      host = new URL(await getOllamaBase()).hostname || "";
+      const t = await localTarget(sel.provider);
+      host = new URL(t.base).hostname || "";
     } catch {
       host = "";
     }
@@ -148,7 +161,7 @@ async function handleStatus(res) {
   }
   sendJson(res, 200, {
     configured: false,
-    reason: cfg?.loadError || "未找到本地配置文件（可在「模型设置」页选本地 Ollama 模型）",
+    reason: cfg?.loadError || "未找到本地配置文件（可在「模型设置」页选本地 Ollama / LM Studio 模型）",
   });
 }
 
@@ -164,9 +177,12 @@ async function modelSettingsPayload() {
   for (const m of snap.ollama.models) {
     options.push({ value: `ollama:${m}`, label: `本地Ollama · ${m}` });
   }
-  // 选中的模型已从 Ollama 删除/改名时补一项，避免下拉显示成空白
+  for (const m of snap.lmstudio?.models || []) {
+    options.push({ value: `lmstudio:${m}`, label: `LM Studio · ${m}` });
+  }
+  // 选中的模型已从本地服务删除/改名时补一项，避免下拉显示成空白
   if (current !== "default" && !options.some((o) => o.value === current)) {
-    options.unshift({ value: current, label: `${current}${snap.ollama.online ? "" : "（Ollama 离线）"}` });
+    options.unshift({ value: current, label: `${current}${snap.ollama.online || snap.lmstudio?.online ? "" : "（本地服务离线）"}` });
   }
   return { current, options };
 }
@@ -195,7 +211,8 @@ async function handleModelSettings(req, res) {
   }
   const value = String(body?.value || "default");
   const idx = value.indexOf(":");
-  const provider = idx > 0 && value.slice(0, idx) === "ollama" ? "ollama" : "default";
+  const head = idx > 0 ? value.slice(0, idx) : "";
+  const provider = LOCAL_PROVIDERS.has(head) ? head : "default";
   const model = idx > 0 ? value.slice(idx + 1) : "";
   try {
     await saveSettings({ hina: { provider, model } });
@@ -243,7 +260,7 @@ async function handleChat(req, res) {
     return sendErr(res, 400, "缺少 messages 数组");
   }
 
-  // 「模型设置」里日奈页的选择：选了本地 Ollama 就完全不经 ai.json
+  // 「模型设置」里日奈页的选择：选了本地 Ollama / LM Studio 就完全不经 ai.json
   const sel = await currentSelection();
   let targetUrl;
   let payload = {};
@@ -251,18 +268,19 @@ async function handleChat(req, res) {
     if (k in body) payload[k] = body[k];
   }
   let authKey;
-  if (sel?.provider === "ollama") {
+  if (sel && LOCAL_PROVIDERS.has(sel.provider)) {
     payload.model = sel.model;
     // qwen3 等思考型模型会把 max_tokens 烧在 reasoning 上导致正文为空（0.40.x 实测
     // reasoning_effort 对 qwen3 基本无效，出不出正文只取决于 token 余量）。
     // 前端默认 800 是按云端 API 习惯设的，对本地思考模型不够；给个下限，
     // 不思考的模型 max_tokens 只是封顶不受影响。
     payload.max_tokens = Math.max(Number(payload.max_tokens) || 0, 6000);
-    authKey = "ollama"; // Ollama 不校验，占位保持头格式统一
+    authKey = "local"; // 本地服务不校验，占位保持头格式统一
     try {
-      targetUrl = new URL(ollamaChatUrl(await getOllamaBase()));
+      const t = await localTarget(sel.provider);
+      targetUrl = new URL(t.url);
     } catch {
-      return sendErr(res, 500, "模型设置里的 Ollama 地址无效");
+      return sendErr(res, 500, "模型设置里的本地服务地址无效");
     }
   } else {
     let cfg;

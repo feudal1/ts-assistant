@@ -7,6 +7,7 @@ const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
 const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
 const EhentaiPage = lazy(() => import("./EhentaiPage"));
 const HinaStoryPage = lazy(() => import("./HinaStoryPage"));
+const CustomStoryPage = lazy(() => import("./CustomStoryPage"));
 const KagurataisenPage = lazy(() => import("./KagurataisenPage"));
 const GithubPage = lazy(() => import("./GithubPage"));
 const DiaryPage = lazy(() => import("./DiaryPage"));
@@ -594,6 +595,8 @@ export default function App() {
       <EhentaiPage />
     ) : tab === "hinaStory" ? (
       <HinaStoryPage />
+    ) : tab === "customStory" ? (
+      <CustomStoryPage />
     ) : tab === "kagurataisen" ? (
       <KagurataisenPage />
     ) : tab === "github" ? (

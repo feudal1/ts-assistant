@@ -51,6 +51,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   arxivReader: "chr_1043.png", // 新光风
   ehentai: "chr_1044.png", // 东商变革
   hinaStory: "chr_1045.png", // 超级小海湾
+  customStory: "custom-story.svg", // 自定义剧情（SVG 图标）
   kagurataisen: "chr_1046.png", // 醒目飞鹰
   github: "chr_1047.png", // 荒漠英雄
   imageVector: "chr_1048.png", // 东瀛佐敦

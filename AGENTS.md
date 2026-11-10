@@ -78,11 +78,17 @@
 - 「监督代理」页（菜单 → 监控）：按钮启动、**默认不启动**，启动后每 10 分钟全屏截图交给 AI 分析「用户在干嘛」；重启 chat-proxy 后自动回到未启动。实现看 `server/supervisorAgentControl.mjs`。
 - 模型**强制 grok-4.7 @ rab**（2026-09-30 用户拍板，不要换）。
 
-## 模型设置（出题 / 日奈 / Ollama）
+## 模型设置（出题 / 日奈 / 剧情 / Ollama / LM Studio）
 
-- 「模型设置」页（菜单 → 设置）：配出题（考研三页共用）与日奈剧情的模型 + 本地 Ollama 服务地址。出题三页按钮行、日奈页顶栏有同样的下拉，改的都是同一份服务器配置 `C:\my_data\model_settings\model-settings.json`（`/api/model-settings` GET/PUT，实现 `server/modelSettings.mjs`）。
-- 选择格式 `{provider:"default"|"ollama", model}`：default 空 = 原默认链（出题 = 可用性降级链，日奈 = `~/.config/hina-story/ai.json`）；default 带模型 = 把默认链路钉到该模型；ollama = 本地 Ollama `/v1/chat/completions`（无需密钥）。前端 API 封装 `src/modelSettingsApi.ts`，下拉组件 `src/ModelPicker.tsx`。
-- 模型名统一带供应商标注：下拉显示 `rab · glm-5.2` / `本地Ollama · xxx`；出题返回与缓存里的 model 字段为 `供应商:模型`（如 `rab:glm-5.2`）。供应商从 `~/.zcode/v2/provider_config.json` 按 baseUrl 匹配 providerName（出题链取 rab 规则，日奈按 ai.json 的 baseUrl，读不到显示「云端」），实现见 `server/modelSettings.mjs` 的 providerLabelForBaseUrl。
+- 「模型设置」页（菜单 → 设置）：配出题（考研三页共用）、日奈剧情与自定义剧情的模型 + 本地 Ollama / LM Studio 服务地址。出题三页按钮行、日奈页顶栏、自定义剧情页顶栏有同样的下拉，改的都是同一份服务器配置 `C:\my_data\model_settings\model-settings.json`（`/api/model-settings` GET/PUT，实现 `server/modelSettings.mjs`）。
+- 选择格式 `{provider:"default"|"ollama"|"lmstudio", model}`：default 空 = 原默认链（出题 = 可用性降级链，日奈/剧情 = `~/.config/hina-story/ai.json`）；default 带模型 = 把默认链路钉到该模型；ollama = 本地 Ollama `/v1/chat/completions`；lmstudio = 本地 LM Studio `/v1/chat/completions`（均无需密钥）。LM Studio 地址单独存 `lmstudio.baseUrl`（默认 `http://127.0.0.1:1234`，粘贴带 /v1 的地址会自动剥掉），模型列表探测走 `/v1/models`（`probeLmstudio`）。前端 API 封装 `src/modelSettingsApi.ts`，下拉组件 `src/ModelPicker.tsx`（page: quiz/hina/story）。
+- 模型名统一带供应商标注：下拉显示 `rab · glm-5.2` / `本地Ollama · xxx` / `LM Studio · xxx`；出题返回与缓存里的 model 字段为 `供应商:模型`（如 `rab:glm-5.2`）。供应商从 `~/.zcode/v2/provider_config.json` 按 baseUrl 匹配 providerName（出题链取 rab 规则，日奈/剧情按 ai.json 的 baseUrl，读不到显示「云端」），实现见 `server/modelSettings.mjs` 的 providerLabelForBaseUrl。
+
+## 自定义剧情对话
+
+- 「自定义剧情」页（菜单 → 知识库，`src/CustomStoryPage.tsx` + `src/customStoryStore.ts`）：参考日奈剧情工坊的 AI 演绎——剧情卡（标题/简介/世界观/角色设定/用户扮演/开场白/附加指令）自己写，每张卡下多条会话；流式对话、重新生成、让 AI 开场、消息编辑/删除、查看系统提示、导入导出 JSON。数据在 localStorage `customStory.state.v1`（App/浏览器本地），不存服务器。
+- AI 请求走 `POST /api/story/chat`（`server/customStory.mjs`，OpenAI 兼容转发 + SSE 透传，max_tokens 对本地模型抬下限 6000 同 Ollama 逻辑）；`GET /api/story/status` 给页头连接状态。模型用「模型设置」story 节的选择（与日奈独立但默认链同一份 ai.json）；本地选 `ollama:`/`lmstudio:` 即直连本机服务，LM Studio 要勾「Serve on local network」手机才连得上。
+- **剧情对话 APK** 在 `apk-story/`（`npm run apk:release`，`VITE_DEFAULT_TAB=customStory`，appId `com.feudal.story`，流程同 apk-kaoyan：vite build → 裁剪 → cap sync → gradlew）；发布 `npm run apk:publish` 挂 Gitee apks 发行版 `story.apk`。签名复用 kaoyan.keystore 同一把钥匙（改名 story.keystore，不入库）。
 - 出题批改（草稿纸 AI 检查）跟随出题页的选择；`chatWithFallback` 的共用方（musicRoom 等）**不读**这份设置，只在显式传 `modelSel` 时生效。
 - 出题回退链（2026-11-02）：云端段（rab 降级链 / KAOYAN_* 直连 / 钉选的云模型——钉的仍首选，只试它一个）失败后，自动按 **Wawazz → 招财猫** 逐家回退（任何请求失败都算"不行"，不只额度错误）；一家成功即停，全挂时汇总各段错误。两家的 API 地址 + 模型名存 model-settings.json（「模型设置」页两张卡可改，`QUIZ_PROVIDER_DEFAULTS` 是默认值），API Key 存本机 `.local/quiz-provider-keys/<wawazz|zhaocaimao>.json`（gitignore；`/api/quiz-provider-key/<provider>` GET/PUT，GET 只回 configured + 掩码），没配 Key 的家跳过。**钉选本地 Ollama 不参与这个回退**（不悄悄切云端；带图批改仍落视觉链）。实现 `server/kaoyanQuiz.mjs` chatWithFallback + `server/modelSettings.mjs`；测试 `tests/kaoyan-quiz-failover.test.mjs`（`node --test`，用 MODEL_SETTINGS_DIR / QUIZ_PROVIDER_KEY_DIR 指临时目录，不碰真实配置）。
 - **出题/批改钉 gpt-6.1-sol（2026-11-08）**：用户指定出题用 gpt-6.1-sol、批改同款。sol 不在 rab（vip 组 503 model_not_found），在 wawazz 与招财猫两家（均实测 200）。做法：`model-settings.json` 里 `quiz.model` 钉 `gpt-6.1-sol` + 两家 quizProviders 模型都改 sol + `.local/quiz-provider-keys/` 从 provider_config 的 wawa/造成毛 同步了 Key（此前没配，备用服务一直是跳过的）。链路 = rab:sol 秒 503 → wawazz:sol 命中，返回 model=`wawazz:gpt-6.1-sol`。注意 wawazz 的 gpt-6.1-luna 已无渠道（404），别换回去。模型下拉（出题页/模型设置）现在也会列出配了 Key 的备用服务模型（`buildModelOptions` 第 4 参，日奈下拉不带）。

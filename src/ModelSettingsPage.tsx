@@ -136,12 +136,16 @@ export default function ModelSettingsPage() {
   const [ollamaInput, setOllamaInput] = useState("");
   const [savingOllama, setSavingOllama] = useState(false);
   const [ollamaMessage, setOllamaMessage] = useState("");
+  const [lmstudioInput, setLmstudioInput] = useState("");
+  const [savingLmstudio, setSavingLmstudio] = useState(false);
+  const [lmstudioMessage, setLmstudioMessage] = useState("");
 
   const load = useCallback(async () => {
     try {
       const s = await fetchModelSettings();
       setSnap(s);
       setOllamaInput(s.settings.ollama.baseUrl);
+      setLmstudioInput(s.settings.lmstudio?.baseUrl ?? "");
       setLoadError("");
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : String(e));
@@ -171,6 +175,26 @@ export default function ModelSettingsPage() {
       setSavingOllama(false);
     }
   }, [ollamaInput, savingOllama]);
+
+  const saveLmstudioBase = useCallback(async () => {
+    if (savingLmstudio) return;
+    setSavingLmstudio(true);
+    setLmstudioMessage("");
+    try {
+      const next = await saveModelSettings({ lmstudio: { baseUrl: lmstudioInput.trim() } });
+      setSnap(next);
+      setLmstudioInput(next.settings.lmstudio.baseUrl);
+      setLmstudioMessage(
+        next.lmstudio.online
+          ? `已保存，检测到 ${next.lmstudio.models.length} 个已加载模型。`
+          : `已保存，但连不上这个地址（${next.lmstudio.error || "无响应"}），请确认 LM Studio 已启动本地服务（默认 1234，需勾选 Serve on local network 才能手机访问）。`,
+      );
+    } catch (e) {
+      setLmstudioMessage(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSavingLmstudio(false);
+    }
+  }, [lmstudioInput, savingLmstudio]);
 
   return (
     <div className="workflow-shell workflow-shell--page-scroll about-page">
@@ -250,8 +274,24 @@ export default function ModelSettingsPage() {
           />
         </div>
         <div className="about-muted" style={{ marginTop: 8 }}>
-          默认用服务器上 ~/.config/hina-story/ai.json 配置的模型；可切换为本地 Ollama 模型，
-          或把 ai.json 的接口钉到其它模型名上。
+          默认用服务器上 ~/.config/hina-story/ai.json 配置的模型；可切换为本地 Ollama / LM Studio
+          模型，或把 ai.json 的接口钉到其它模型名上。
+        </div>
+      </section>
+
+      <section className="about-card">
+        <h3>剧情对话模型（自定义剧情）</h3>
+        <div className="about-form-row">
+          <ModelPicker
+            page="story"
+            snapshot={snap}
+            onSnapshot={setSnap}
+            defaultLabel="默认（ai.json 配置的模型）"
+          />
+        </div>
+        <div className="about-muted" style={{ marginTop: 8 }}>
+          「自定义剧情」页演绎用的模型，与日奈页是同一份 ai.json 默认链但独立选择；
+          可切换为本地 Ollama / LM Studio 模型，或把 ai.json 的接口钉到其它模型名上。
         </div>
       </section>
 
@@ -296,6 +336,51 @@ export default function ModelSettingsPage() {
         ) : null}
         <div className="about-muted" style={{ marginTop: 8 }}>
           出题与日奈走 Ollama 的 OpenAI 兼容接口（/v1/chat/completions），密钥不需要。
+        </div>
+      </section>
+
+      <section className="about-card">
+        <h3>本地 LM Studio</h3>
+        <div className="about-form-row">
+          <label htmlFor="lmstudio-base-url">服务地址</label>
+          <input
+            id="lmstudio-base-url"
+            type="text"
+            value={lmstudioInput}
+            onChange={(event) => setLmstudioInput(event.target.value)}
+            placeholder="http://127.0.0.1:1234"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button type="button" className="btn" disabled={savingLmstudio} onClick={() => void saveLmstudioBase()}>
+            {savingLmstudio ? "保存中…" : "保存并检测"}
+          </button>
+        </div>
+        {snap ? (
+          <div className="about-muted" style={{ marginTop: 8 }}>
+            状态：
+            {snap.lmstudio?.online ? (
+              <>
+                在线，{snap.lmstudio.models.length} 个已加载模型：
+                {snap.lmstudio.models.length ? (
+                  <code className="about-inline-code">{snap.lmstudio.models.join("、")}</code>
+                ) : (
+                  "（LM Studio 里还没有加载模型）"
+                )}
+              </>
+            ) : (
+              `离线（${snap.lmstudio?.error || "无响应"}）。请启动 LM Studio 本地服务（Developer → Start Server，默认 1234）`
+            )}
+          </div>
+        ) : null}
+        {lmstudioMessage ? (
+          <div className="about-muted" style={{ marginTop: 6 }}>
+            {lmstudioMessage}
+          </div>
+        ) : null}
+        <div className="about-muted" style={{ marginTop: 8 }}>
+          地址不带 /v1 也可以直接粘贴 LM Studio 界面给的 http://…:1234/v1（会自动归一）。
+          手机 App 要走服务器转发，LM Studio 需勾选「Serve on local network」并确认 Windows 防火墙放行。
         </div>
       </section>
     </div>
