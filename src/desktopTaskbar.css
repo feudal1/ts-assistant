@@ -500,15 +500,9 @@ html.desktop-taskbar-root #root {
   border-color: #aac1ea;
 }
 
-/* 音量按钮彻底隐藏（原生托盘条带带真音量图标；条上也用不着） */
-.desktop-taskbar-volume {
-  display: none;
-}
-
-/* 原生托盘条带露在主屏右端时，藏掉自绘托盘图标/时钟/音量/电量（真条带全都有，重复了）；熄屏键保留 */
+/* 原生托盘条带露在主屏右端时，藏掉自绘托盘图标/时钟/电量（真条带全都有，重复了）；音量键保留（滚轮调音量比系统条带好用），熄屏键保留 */
 .desktop-taskbar.native-strip .desktop-taskbar-tray,
 .desktop-taskbar.native-strip .desktop-taskbar-clock,
-.desktop-taskbar.native-strip .desktop-taskbar-volume,
 .desktop-taskbar.native-strip .desktop-taskbar-battery {
   display: none;
 }
