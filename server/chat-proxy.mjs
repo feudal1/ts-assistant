@@ -6999,7 +6999,9 @@ const server = createServer(async (req, res) => {
         await saveSettings({
           quiz: body?.quiz,
           hina: body?.hina,
+          story: body?.story,
           ollama: body?.ollama,
+          lmstudio: body?.lmstudio,
           quizProviders: body?.quizProviders,
         });
       }
