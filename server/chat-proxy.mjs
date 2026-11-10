@@ -5745,9 +5745,20 @@ async function completeChatWithAgentTools(initialMessages) {
   });
 }
 
+/** 上次成功的免费模型（按视觉/文本分别记）下次排第一：免费模型上下架/限流频繁，
+ *  命中过一次的优先复用；只记 :free 赢家，付费兜底成功不抢免费优先位。 */
+const plainLastGood = { vision: null, text: null };
+const plainKeyOf = (u) => `${u.url}|${u.apiKey}|${u.model}`;
+
 /** 无 tools 单次补全：上游候选链按序尝试，失败（网络/HTTP/超时）自动换下一家 */
 async function completeChatPlain(initialMessages) {
   const chain = await pickUpstreamChatChain(initialMessages);
+  const kind = messagesUseVision(initialMessages) ? "vision" : "text";
+  const lastGood = plainLastGood[kind];
+  if (lastGood) {
+    const idx = chain.findIndex((u) => plainKeyOf(u) === lastGood);
+    if (idx > 0) chain.unshift(chain.splice(idx, 1)[0]);
+  }
   const reasoningEffort = chatRequestContext.getStore()?.reasoningEffort;
   let lastError = null;
   for (let i = 0; i < chain.length; i++) {
@@ -5791,6 +5802,9 @@ async function completeChatPlain(initialMessages) {
       }
       if (i > 0) {
         console.log(`[chat-proxy] plain 上游回退成功：${up.label}（前面 ${i} 家失败）`);
+      }
+      if (String(up.model).endsWith(":free")) {
+        plainLastGood[kind] = plainKeyOf(up);
       }
       return {
         reply: text,
