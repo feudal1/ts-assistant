@@ -527,6 +527,65 @@ async function runBuildWebNow() {
   return buildWebInFlight;
 }
 
+/** dist-web 的构建输入：比产物新就需要重打（公网隧道/iPad 吃的是打包页）。 */
+const DIST_WEB_INPUTS = [
+  "src",
+  "public",
+  "index.html",
+  "vite.config.ts",
+  "tsconfig.json",
+  "package.json",
+  "package-lock.json",
+  // Feudal3D 页源码在同级仓库，re-export 进包
+  path.join("..", "feudal3d", "src"),
+];
+
+async function newestMtimeUnder(absPath) {
+  let st;
+  try {
+    st = await fs.stat(absPath);
+  } catch {
+    return 0;
+  }
+  if (!st.isDirectory()) return st.mtimeMs;
+  let newest = st.mtimeMs;
+  let entries;
+  try {
+    entries = await fs.readdir(absPath, { recursive: true, withFileTypes: true });
+  } catch {
+    return newest;
+  }
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    try {
+      // Dirent.parentPath：Node 20.12+；老版本字段名是 .path
+      const f = await fs.stat(path.join(e.parentPath || e.path || absPath, e.name));
+      if (f.mtimeMs > newest) newest = f.mtimeMs;
+    } catch {
+      // 扫描间隙文件被删
+    }
+  }
+  return newest;
+}
+
+async function distWebStale() {
+  const builtAt = readDistWebBuiltAt();
+  if (builtAt == null) return true;
+  for (const rel of DIST_WEB_INPUTS) {
+    if ((await newestMtimeUnder(path.resolve(PROJECT_ROOT, rel))) > builtAt) return true;
+  }
+  return false;
+}
+
+/** 代码有变（git pull / 本地改动）就后台重打 dist-web；正在打或产物还新则跳过。 */
+async function ensureDistWebFresh(reason) {
+  if (buildWebInFlight) return;
+  if (!(await distWebStale())) return;
+  console.log(`[dist-web] ${reason}: 源码比 dist-web 新，自动重打…`);
+  const r = await runBuildWebNow();
+  console.log(`[dist-web] 自动构建${r.success ? "完成" : "失败"}：${r.message}`);
+}
+
 /** 远程 git pull：fetch 后先数提交——已是最新 / 纯快进不碰工作区（绕开 autostash
  * rebase 在大仓库 + 杀软扫描下的卡顿）；分叉时才 rebase --autostash 保留本地提交。 */
 async function runGitPullNow() {
@@ -6617,6 +6676,7 @@ const server = createServer(async (req, res) => {
     try {
       const result = await runGitPullNow();
       json(res, 200, result);
+      void ensureDistWebFresh("git-pull");
     } catch (err) {
       json(res, 500, {
         ok: false,
@@ -9343,6 +9403,9 @@ server.listen(PORT, HOST, () => {
     `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector${lanHint}`,
   );
   startHinaStoryListener();
+  // dist-web（公网隧道/iPad 的打包页）：启动查一遍，之后每 5 分钟巡检，源码更新就后台重打
+  void ensureDistWebFresh("startup");
+  setInterval(() => void ensureDistWebFresh("interval"), 300_000).unref();
   // 老滚5实时对话镜像代理（4999 → Mantella 4998）：没在跑就 detached 拉起，每分钟巡检自愈
   void ensureSkyrimLiveProxy();
   setInterval(() => void ensureSkyrimLiveProxy(), 60_000).unref();
