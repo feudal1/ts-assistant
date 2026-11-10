@@ -2724,7 +2724,50 @@ async function openRouterFreeModels(vision) {
  * 非 zcode 请求返回单元素链，行为与之前一致。
  * allowReasoningEffort=false 的兜底不透传 reasoning_effort（陌生参数怕被网关 400）。
  */
+/** preferFree（provider=free）：免费模型打头——所有 :free 上游（OpenRouter 动态列表，
+ *  带图只挑视觉款）排最前，之后默认上游 + providerRules 其余模型兜底；不走 zcode/GLM。 */
+async function pickFreeFirstChatChain(messages) {
+  const vision = messagesUseVision(messages);
+  const free = [];
+  const rest = [];
+  const seen = new Set();
+  for (const prov of loadProviderFallbackProviders()) {
+    const key = `${prov.url}|${prov.apiKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    let models = prov.models;
+    if (prov.openrouter) {
+      const fl = await openRouterFreeModels(vision);
+      if (fl.length) models = fl.slice(0, 3).map((m) => m.id);
+      else if (vision) continue; // 视觉请求且没有视觉免费模型 → 整家跳过
+    }
+    for (const model of models) {
+      const entry = {
+        url: prov.url,
+        apiKey: prov.apiKey,
+        model,
+        label: `${prov.providerName}/${model}`,
+        allowReasoningEffort: false,
+      };
+      (String(model).endsWith(":free") ? free : rest).push(entry);
+    }
+  }
+  const chain = [...free];
+  try {
+    const def = pickDefaultUpstreamChat(messages);
+    chain.push({ ...def, label: `default/${def.model}`, allowReasoningEffort: true });
+  } catch {
+    // 默认上游没配 key → 只剩免费模型 + 供应商兜底
+  }
+  chain.push(...rest);
+  return chain;
+}
+
 async function pickUpstreamChatChain(messages) {
+  const preferFree = chatRequestContext.getStore()?.preferFree === true;
+  if (preferFree) {
+    return pickFreeFirstChatChain(messages);
+  }
   const preferZcode =
     chatRequestContext.getStore()?.preferZcode === true && Boolean(ZCODE_API_KEY);
   if (!preferZcode) {
@@ -9251,10 +9294,13 @@ const server = createServer(async (req, res) => {
         : typeof body.sessionKey === "string"
           ? body.sessionKey.trim()
           : createChatSessionKey();
-    // 请求级模型路由：provider=zcode 或 model 以 glm 开头 → 智谱 GLM（需已配 Key）
+    // 请求级模型路由：provider=zcode 或 model 以 glm 开头 → 智谱 GLM（需已配 Key）；
+    // provider=free / preferFree=true → 免费模型优先（:free 上游打头），不走 zcode
+    const preferFree = body?.preferFree === true || body?.provider === "free";
     const preferZcode =
-      body?.provider === "zcode" ||
-      (typeof body?.model === "string" && body.model.trim().toLowerCase().startsWith("glm"));
+      !preferFree &&
+      (body?.provider === "zcode" ||
+        (typeof body?.model === "string" && body.model.trim().toLowerCase().startsWith("glm")));
     const reasoningEffort =
       ["none", "minimal", "low", "medium", "high"].includes(body?.reasoning_effort)
         ? body.reasoning_effort
@@ -9264,6 +9310,7 @@ const server = createServer(async (req, res) => {
         sessionKey,
         sheetMetalPipelineConfirmed: body?.sheetMetalPipelineConfirmed === true,
         preferZcode,
+        preferFree,
         reasoningEffort,
       },
       async () => {
@@ -9280,7 +9327,8 @@ const server = createServer(async (req, res) => {
       process.env.DASHSCOPE_API_KEY ||
       ""
     ).trim();
-    if (!DEEPSEEK_API_KEY && !(vision && aliVisionKey) && !(preferZcode && ZCODE_API_KEY)) {
+    if (!DEEPSEEK_API_KEY && !(vision && aliVisionKey) && !(preferZcode && ZCODE_API_KEY)
+        && !(preferFree && loadProviderFallbackProviders().some((p) => p.openrouter))) {
       json(res, 500, {
         error:
           "Missing DEEPSEEK_API_KEY。纯文本对话必填；若仅使用流程「附图→AI 命名」，可只配置 ALI_VISION_API_KEY（阿里云 DashScope）；用 ZCode（智谱 GLM）请在「模型设置」页填 Key 并带 provider=zcode。",
