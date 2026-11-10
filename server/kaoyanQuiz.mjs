@@ -19,10 +19,14 @@ import { repairMathDelims } from "./mathRepair.mjs";
 // 按可用性排序逐个降级尝试，可用 KAOYAN_MODEL 环境变量强制指定。
 // 默认链列表挪到 modelSettings.mjs（「模型设置」页要展示），这里沿用。
 
-// 手写批改用的 OpenRouter 免费视觉模型链（免费档常限流，逐个降级）
+// 手写批改用的 OpenRouter 免费视觉模型链（免费档常限流，逐个降级）。
+// 2026-11-10 实测：前三个发图均能正确作答；gemma-4 两款当日 429、
+// inkling-2-small 403，只留 gemma-4-31b 垫底。注意给足 max_tokens——
+// 这些模型先推理后答，token 不够时 content 会整个为空。
 const VISION_MODELS = [
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "nvidia/nemotron-3.5-super-vl:free",
   "dots-studio/dots-3-note-preview:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
   "google/gemma-4-31b-it:free",
 ];
 
@@ -251,8 +255,10 @@ async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, im
  * 1) env（KAOYAN_VISION_CHAT_URL/KEY/MODEL，当前配 GLM Coding Plan 套餐 Anthropic
  *    端点 + glm-5.3-flash，2026-10 实测能看图；同端点 glm-4.6v/4.5v 收不到图会幻觉，
  *    OpenAI 端点 /api/paas/v4 套餐不含额度报 1113，套餐有 5 小时限额 1308）；
- * 2) provider 配置里的 op（OpenRouter）免费视觉模型链兜底。rab 网关无视觉渠道
- *    （grok-4.x 405、glm/gpt-oss 收图后回「抱歉看不到图」），不进这条链；
+ * 2) provider 配置里的 op（OpenRouter）免费视觉模型链兜底。rab 网关的免费
+ *    （公益 key）模型全是文本（glm-5.3/kimi-k3/minimax-m3/qwen3.7-flash 等，
+ *    2026-11-10 实测发图 400/lacks vision），不进这条链；付费 key 的 grok-4.7
+ *    能看图但要烧额度，免费链够用就不放进来；
  * 3) 前两者都缺时共用出题主链（loadRabbit，当前 = .env.local 的 GLM 套餐
  *    Anthropic 直连，glm-5.3 同端点实测能看图；模型跟出题同款：KAOYAN_MODEL
  *    钉一个，没钉就整条主链降级列表）。 */
