@@ -46,7 +46,9 @@ function splitPayload(questions) {
 function mockFetch(url, options = {}) {
   const u = String(url);
   calls.push({ url: u, body: options.body ? JSON.parse(options.body) : null });
-  const step = script[Math.min(calls.length - 1, script.length - 1)];
+  // 应答步进只按主链端点调用计数（免费段探测调用不挤占序号）
+  const splitCallCount = calls.filter((c) => c.url.includes("mock-split.test")).length;
+  const step = script[Math.min(splitCallCount - 1, script.length - 1)];
   if (u.includes("mock-split.test")) {
     if (typeof step === "number") return Promise.resolve(new Response("mock down", { status: step }));
     return Promise.resolve(
@@ -200,7 +202,9 @@ test("splitKaoyanQuestionsFromMd：清洗选项前缀 / copyText 兜底 / diffic
   calls.length = 0;
   script = ["ok"];
   const { questions, model, errors } = await splitKaoyanQuestionsFromMd({ content: "一小段资料", subject: "math" });
-  assert.equal(calls.length, 1);
+  // 免费段候选探测（gongyi/op 的 /v1/models 与模型调用）也算调用，只数主链端点
+  const splitCalls = () => calls.filter((c) => c.url.includes("mock-split.test"));
+  assert.equal(splitCalls().length, 1);
   assert.ok(model);
   assert.deepEqual(errors, []);
   assert.equal(questions.length, 2);
@@ -215,7 +219,7 @@ test("splitKaoyanQuestionsFromMd：清洗选项前缀 / copyText 兜底 / diffic
   assert.equal(questions[1].choices, null);
 
   // max_tokens 放宽到 8000 传进请求体（extraBody 透传）
-  assert.equal(calls[0].body.max_tokens, 8000);
+  assert.equal(splitCalls()[0].body.max_tokens, 8000);
 });
 
 test("splitKaoyanQuestionsFromMd：长文分块逐块调模型，块间并发但每块一次", async () => {
@@ -224,8 +228,9 @@ test("splitKaoyanQuestionsFromMd：长文分块逐块调模型，块间并发但
   const paras = Array.from({ length: 10 }, (_, i) => `题干${i}。${"内容".repeat(500)}`);
   const content = paras.join("\n\n");
   const { questions } = await splitKaoyanQuestionsFromMd({ content, subject: "math" });
-  assert.equal(calls.length, splitMdIntoChunks(content).length);
-  assert.equal(questions.length, calls.length * 2);
+  const splitCalls = calls.filter((c) => c.url.includes("mock-split.test"));
+  assert.equal(splitCalls.length, splitMdIntoChunks(content).length);
+  assert.equal(questions.length, splitCalls.length * 2);
 });
 
 test("splitKaoyanQuestionsFromMd：部分块失败带 errors，全部失败抛错", async () => {

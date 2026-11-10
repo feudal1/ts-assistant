@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  listBuiltinDirectConfigs,
   listDirectConfigs,
   normalizeDirectConfig,
   saveDirectConfigs,
@@ -10,11 +11,13 @@ import { testDirectLlm } from "./kaoyanDirectGenerate";
 /**
  * 手机「API 设置」卡：考研出题/批改直连用的 OpenAI 兼容三件套（地址/Key/模型）。
  * 可存多个配置，按列表顺序调用、一个失败自动退下一个（备用 key/备用站点）。
- * 只存这台手机 localStorage，不上传到任何服务器；APK 不含任何默认配置。
+ * 只存这台手机 localStorage，不上传到任何服务器；
+ * 手动配置全挂/没配时落到包内烘的免费兜底（OpenRouter :free，下面只读展示）。
  * 仅 Capacitor App 内渲染（调用方已判 isCapacitorNative）。
  */
 export default function KaoyanApiSettings({ accent }: { accent: string }) {
   const [configs, setConfigs] = useState<DirectLlmConfig[]>(() => listDirectConfigs());
+  const [builtins] = useState<DirectLlmConfig[]>(() => listBuiltinDirectConfigs());
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("");
@@ -22,8 +25,10 @@ export default function KaoyanApiSettings({ accent }: { accent: string }) {
   const [busy, setBusy] = useState<"" | "add" | "test" | "clear">("");
 
   const statusText = configs.length
-    ? `已存 ${configs.length} 个配置，按顺序调用、失败自动换下一个`
-    : "未配置——出题/批改需先添加下面三项（本地刷题不受影响）";
+    ? `已存 ${configs.length} 个配置，按顺序调用、失败自动换下一个${builtins.length ? `（+${builtins.length} 个内置免费兜底）` : ""}`
+    : builtins.length
+      ? `未手动配置——走包内 ${builtins.length} 个内置免费 API（也可添加自己的配置优先调用）`
+      : "未配置——出题/批改需先添加下面三项（本地刷题不受影响）";
 
   const inputStyle = {
     font: "inherit",
@@ -164,6 +169,31 @@ export default function KaoyanApiSettings({ accent }: { accent: string }) {
               <button type="button" onClick={() => remove(i)} style={smallBtn}>
                 删
               </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {builtins.length ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
+          {builtins.map((c, i) => (
+            <div
+              key={`builtin-${c.model}-${i}`}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: "0.8rem",
+                color: "#7a8794",
+                background: "#f0f3f1",
+                borderRadius: 8,
+                padding: "6px 8px",
+              }}
+            >
+              <span style={{ color: "#a5b1bc", minWidth: 34 }}>免{i + 1}</span>
+              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {c.model}{c.vision ? "（可看图）" : ""} · 内置免费
+              </span>
             </div>
           ))}
         </div>

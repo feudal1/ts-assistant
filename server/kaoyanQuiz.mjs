@@ -193,8 +193,10 @@ async function chatOnceAnthropic({ url, apiKey, model, system, user, images = []
   return content;
 }
 
-/** 部分模型（如 gpt-5.6-luna）网关强制 SSE 流式返回，这里统一收口成完整文本 */
-async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [], extraBody = {} }) {
+/** 部分模型（如 gpt-5.6-luna）网关强制 SSE 流式返回，这里统一收口成完整文本。
+ * timeoutMs 只给免费段候选用：免费上游偶发挂死，限时好让降级链往下走；
+ * 主链/付费备用不传 = 维持 undici 默认，不改旧行为。 */
+async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, images = [], extraBody = {}, timeoutMs = 0 }) {
   const url = chatUrl || `${baseUrl}/v1/chat/completions`;
   if (isAnthropicEndpoint(url)) {
     return chatOnceAnthropic({ url, apiKey, model, system, user, images, extraBody });
@@ -219,6 +221,7 @@ async function chatOnce({ baseUrl, chatUrl = "", apiKey, model, system, user, im
       max_tokens: 4000,
       ...extraBody,
     }),
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
   });
   if (!res.ok) throw new Error(`出题接口 ${model} ${res.status}`);
   const ct = res.headers.get("content-type") || "";
@@ -323,14 +326,137 @@ async function visionWithFallback({ system, user, images }) {
   throw new Error(`视觉模型都不可用（手写批改暂时用不了）：${lastErr?.message ?? lastErr}`);
 }
 
+/* ---------- 出题文本链：免费模型段 + 赢家提首 ---------- */
+
+const FREE_MODELS_CACHE_TTL = 10 * 60_000;
+
+/** GET {base}/models 的模型 id 列表（OpenAI 兼容，15s 超时） */
+async function fetchModelIds(base, apiKey) {
+  const res = await fetch(`${base}/models`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  return (Array.isArray(data?.data) ? data.data : [])
+    .map((m) => String(m?.id || "").trim())
+    .filter(Boolean);
+}
+
+/** gongyi 公益 key 的模型清单：实时拉 /v1/models（10min 缓存，
+ *  免费模型与分组权限变动频繁，拉不到回落 provider_config 配的个人列表） */
+let gongyiModelsCache = { ts: 0, list: [] };
+/** OpenRouter :free 列表（10min 缓存；文本出题全部 :free 都可试，不挑视觉） */
+let opFreeCache = { ts: 0, list: [] };
+
+/** 免费文本候选（2026-11-10 用户要求：出题可以用文本模型）：
+ *  gongyi 公益 key（rabbitapi，旗舰文本模型）→ OpenRouter :free 实时列表前三。 */
+async function loadFreeTextCandidates() {
+  const out = [];
+  let rules = [];
+  try {
+    const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
+  } catch {
+    return out;
+  }
+  const gongyi = rules.find(
+    (r) => String(r?.providerName || "") === "gongyi"
+      && r?.config?.api?.baseUrl && r?.config?.access?.apiKey,
+  );
+  if (gongyi) {
+    const base = normalizeBaseUrl(gongyi.config.api.baseUrl);
+    const apiKey = String(gongyi.config.access.apiKey);
+    if (Date.now() - gongyiModelsCache.ts >= FREE_MODELS_CACHE_TTL || !gongyiModelsCache.list.length) {
+      try {
+        const ids = await fetchModelIds(`${base}/v1`, apiKey);
+        if (ids.length) gongyiModelsCache = { ts: Date.now(), list: ids };
+      } catch { /* 拉不到用旧缓存/回落 */ }
+    }
+    const models = gongyiModelsCache.list.length
+      ? gongyiModelsCache.list
+      : (gongyi.config.modelOrder ?? gongyi.config.personalModelIds ?? []).map(String);
+    for (const model of models.slice(0, 5)) {
+      out.push({ baseUrl: base, chatUrl: "", apiKey, model, label: `gongyi:${model}`, free: true });
+    }
+  }
+  const op = rules.find(
+    (r) => String(r?.config?.api?.baseUrl || "").includes("openrouter")
+      && r?.config?.access?.apiKey,
+  );
+  if (op) {
+    const base = normalizeBaseUrl(op.config.api.baseUrl);
+    const apiKey = String(op.config.access.apiKey);
+    if (Date.now() - opFreeCache.ts >= FREE_MODELS_CACHE_TTL || !opFreeCache.list.length) {
+      try {
+        const ids = (await fetchModelIds(`${base}/v1`, apiKey)).filter((id) => id.endsWith(":free"));
+        if (ids.length) opFreeCache = { ts: Date.now(), list: ids };
+      } catch { /* 拉不到用旧缓存 */ }
+    }
+    for (const model of opFreeCache.list.slice(0, 3)) {
+      out.push({ baseUrl: base, chatUrl: "", apiKey, model, label: `op:${model}`, free: true });
+    }
+  }
+  return out;
+}
+
+/** 上次出题成功的免费模型（chatUrl/baseUrl|apiKey|model），下次提链首——
+ *  同 chat-proxy plainLastGood 思路：免费模型上下架/限流频繁，命中过一次优先复用；
+ *  只记免费赢家，付费兜底成功不抢免费优先位。 */
+let quizLastGoodFree = null;
+const quizCandKey = (c) => `${c.chatUrl || c.baseUrl}|${c.apiKey}|${c.model}`;
+
+/** 出题文本候选链：钉选模型仍排最前（用户显式选择）；其余按
+ *  免费文本段 → 主链降级列表（未钉时）→ Wawazz → 招财猫 排列。
+ *  返回 { cands, notes }，notes 收集各家不可用原因拼进失败汇总。 */
+async function loadQuizTextCandidates(modelSel) {
+  const cands = [];
+  const notes = [];
+  const seen = new Set();
+  const push = ({ baseUrl = "", chatUrl = "", apiKey, model, label, free = false }) => {
+    if (!apiKey || !model) return;
+    const k = `${chatUrl || baseUrl}|${apiKey}|${model}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    cands.push({ baseUrl, chatUrl, apiKey, model, label, free });
+  };
+  const pinned = modelSel?.model || String(process.env.KAOYAN_MODEL || "");
+  let main = null;
+  try {
+    main = loadRabbit();
+  } catch (e) {
+    notes.push(`主链：${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (pinned && main) {
+    push({ baseUrl: main.baseUrl, chatUrl: main.chatUrl, apiKey: main.apiKey, model: pinned, label: `${main.provider}:${pinned}` });
+  }
+  for (const c of await loadFreeTextCandidates()) push(c);
+  if (!pinned && main) {
+    for (const model of MODELS) {
+      push({ baseUrl: main.baseUrl, chatUrl: main.chatUrl, apiKey: main.apiKey, model, label: `${main.provider}:${model}` });
+    }
+  }
+  const providers = await getQuizProviders();
+  for (const name of ["wawazz", "zhaocaimao"]) {
+    const cfg = providers[name];
+    const key = await readQuizProviderKey(name);
+    if (!key) {
+      notes.push(`${name}：未配 API Key，跳过`);
+      continue;
+    }
+    push({ baseUrl: normalizeBaseUrl(cfg.baseUrl), apiKey: key, model: cfg.model, label: `${name}:${cfg.model}` });
+  }
+  return { cands, notes };
+}
+
 /** 按可用性逐个模型降级调用，返回 { content, model }（musicRoom 等模块复用）。
  * modelSel：{provider:"default"|"ollama", model}，不传 = 全默认链（不读存储的模型设置，
  * musicRoom 等共用方不受出题页切换影响；出题入口自行解析存储的选择后传入）。
  * 选了 Ollama：走本地 /v1/chat/completions，失败直接报错（用户明确选了本地，不悄悄换回云端的）；
  * 带图批改时 Ollama 失败则继续落回视觉模型链，保证手写批改可用。
- * 云端部分（2026-11-02）：主链（rab 降级链 / KAOYAN_* 直连，钉了模型就只试钉的那个）
- * 整条失败后，按 Wawazz → 招财猫逐家回退（「模型设置」里配的地址/模型 + 本机 Key）。
- * 钉选的云模型仍是首选，挂了照样回退——出题页现在就钉着 glm-5.2，不回退等于白配；
+ * 云端文本链（2026-11-10 改）：钉选模型 → 免费文本段（gongyi 公益 + OpenRouter :free）
+ * → 主链降级列表 → Wawazz → 招财猫；上次成功的免费模型下次排第一（赢家提首）。
  * 任何请求失败都算"不行"，不只限额度错误。全部失败时把各段错误汇总抛出。 */
 export async function chatWithFallback({ system, user, images = [], modelSel = null, extraBody = {} }) {
   if (modelSel?.provider === "ollama" || modelSel?.provider === "lmstudio") {
@@ -365,55 +491,29 @@ export async function chatWithFallback({ system, user, images = [], modelSel = n
     }
   }
   if (images.length > 0) return visionWithFallback({ system, user, images });
-  let lastErr = null;
-  // 主链配置读不到（provider_config 缺失/没有 rab）也按"GLM 不行"处理，继续走备用回退
-  try {
-    const { baseUrl, chatUrl, apiKey, provider } = loadRabbit();
-    const models = modelSel?.model
-      ? [modelSel.model]
-      : process.env.KAOYAN_MODEL
-        ? [process.env.KAOYAN_MODEL]
-        : MODELS;
-    for (const model of models) {
-      try {
-        const content = await chatOnce({ baseUrl, chatUrl, apiKey, model, system, user, extraBody });
-        // 模型名带供应商标注（如 rab:glm-5.2），与 ollama:xxx 同一格式
-        return { content, model: `${provider}:${model}` };
-      } catch (e) {
-        lastErr = e;
-      }
-    }
-  } catch (e) {
-    lastErr = e instanceof Error ? e : new Error(String(e));
+  const { cands, notes } = await loadQuizTextCandidates(modelSel);
+  // 赢家提首：上次成功的免费模型这次排第一（同游戏助手 plainLastGood）
+  if (quizLastGoodFree) {
+    const idx = cands.findIndex((c) => c.free && quizCandKey(c) === quizLastGoodFree);
+    if (idx > 0) cands.unshift(cands.splice(idx, 1)[0]);
   }
-  // 钉了模型就只试钉的那个（首选语义，不进降级链）；挂了继续走下面的备用回退
-  // 云端段失败汇总：钉选注明"钉选"，未钉注明"主链"
-  const errors = [
-    modelSel?.model
-      ? `钉选 ${modelSel.model}：${lastErr?.message ?? lastErr}`
-      : `主链：${lastErr?.message ?? lastErr}`,
-  ];
-  // 按 Wawazz → 招财猫逐家回退（Key 没配的家跳过并记原因）
-  const providers = await getQuizProviders();
-  for (const name of ["wawazz", "zhaocaimao"]) {
-    const cfg = providers[name];
-    const key = await readQuizProviderKey(name);
-    if (!key) {
-      errors.push(`${name}：未配 API Key，跳过`);
-      continue;
-    }
+  const errors = [...notes];
+  for (const cand of cands) {
     try {
       const content = await chatOnce({
-        baseUrl: normalizeBaseUrl(cfg.baseUrl),
-        apiKey: key,
-        model: cfg.model,
+        baseUrl: cand.baseUrl,
+        chatUrl: cand.chatUrl,
+        apiKey: cand.apiKey,
+        model: cand.model,
         system,
         user,
         extraBody,
+        timeoutMs: cand.free ? 120_000 : 0,
       });
-      return { content, model: `${name}:${cfg.model}` };
+      if (cand.free) quizLastGoodFree = quizCandKey(cand);
+      return { content, model: cand.label };
     } catch (e) {
-      errors.push(`${name}(${cfg.model})：${e instanceof Error ? e.message : String(e)}`);
+      errors.push(`${cand.label}：${e instanceof Error ? e.message : String(e)}`);
     }
   }
   throw new Error(`出题云端链与备用服务都不可用。${errors.join("；")}`);

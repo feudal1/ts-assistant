@@ -297,7 +297,11 @@ async function chatOnce(
   if (!configs.length) throw new Error("未配置直连 API（App 内「API 设置」里填地址/Key/模型）");
   const images = opts?.images ?? [];
   const errs: string[] = [];
+  let tried = 0;
   for (const cfg of configs) {
+    // 内置免费模型明确标了 vision=false 的不能看图，带图请求跳过不白试
+    if (images.length && cfg.vision === false) continue;
+    tried++;
     try {
       const content = await chatOnceSingle(system, user, cfg, images);
       return { content, config: cfg };
@@ -305,6 +309,7 @@ async function chatOnce(
       errs.push(e instanceof Error ? e.message : String(e));
     }
   }
+  if (!tried) throw new Error("没有支持图片输入的配置（批改需要视觉模型）");
   const detail = errs.length > 1 ? `（${errs.length} 个配置都试过）：${errs.join("；")}` : `：${errs[0] ?? "直连失败"}`;
   throw new Error(`直连 API 全部失败${detail}`);
 }

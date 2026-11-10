@@ -90,8 +90,98 @@ function detectTailnetOrigin() {
 }
 const tailnetOrigin = detectTailnetOrigin();
 
-// 1.5) 直连 LLM 不烘任何默认值：API 三件套由手机上「API 设置」手动配置（可多个、按序回退），
-//      包里不出现任何供应商地址/模型名/key，分发给谁都一样。
+// 1.5) 直连 LLM 内置免费兜底：OpenRouter :free 模型烘进包（op key 从 ~/.zcode
+//      provider_config 读出——key 只进 apk 不进仓库；包公开下载 = key 随包公开，
+//      免费 key 个人工具可接受，与 v1.3 烘包同一取舍）。
+//      模型基线 = 相邻 feudal3d 仓库 server/feudal3dAiChat.mjs 的 FREE_MODEL_PREFERENCE
+//      （从源码抠出来，保持两处一致），构建时对照实时 :free 列表过滤已下架的、
+//      再把不在偏好里的免费视觉模型追加垫底（批改必须能看图）。
+//      手动配置的优先，这些是排在最后的兜底——手机开箱即有免费模型可用。
+const FEUDAL_PREF_FALLBACK = [
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "dots-studio/dots-3-note-preview:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "xingchen-agi/xing4.0-29b-a4b:free",
+];
+// 拉不到实时列表时用的视觉标记（与 2026-11-10 实测一致）
+const KNOWN_VISION = new Set([
+  "nvidia/nemotron-3.5-super-vl:free",
+  "dots-studio/dots-3-note-preview:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+]);
+
+function feudal3dFreePreference() {
+  try {
+    const src = fs.readFileSync(
+      path.join(assistantRoot, "..", "feudal3d", "server", "feudal3dAiChat.mjs"),
+      "utf8",
+    );
+    const m = src.match(/FREE_MODEL_PREFERENCE\s*=\s*\[([\s\S]*?)\]/);
+    const ids = m ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]) : [];
+    return ids.length ? ids : FEUDAL_PREF_FALLBACK;
+  } catch {
+    return FEUDAL_PREF_FALLBACK;
+  }
+}
+
+async function buildBuiltinConfigs() {
+  try {
+    const cfgPath = path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    const rules = cfg?.config?.providerConfigRules?.providerRules ?? [];
+    const op = rules.find(
+      (r) => String(r?.config?.api?.baseUrl || "").includes("openrouter")
+        && r?.config?.access?.apiKey,
+    );
+    if (!op) return "";
+    const apiKey = String(op.config.access.apiKey);
+    const pref = feudal3dFreePreference();
+    let freeInfo = [];
+    try {
+      const res = await fetch("https://openrouter.ai/api/v1/models", {
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        freeInfo = (Array.isArray(data?.data) ? data.data : [])
+          .filter((m) => String(m?.id || "").endsWith(":free"))
+          .map((m) => ({
+            id: String(m.id),
+            vision: Array.isArray(m?.architecture?.input_modalities)
+              && m.architecture.input_modalities.includes("image"),
+          }));
+      }
+    } catch {
+      // 拉不到实时列表：偏好全烘 + 静态视觉表
+    }
+    const liveIds = new Set(freeInfo.map((m) => m.id));
+    const visionOf = (id) =>
+      freeInfo.length ? freeInfo.find((m) => m.id === id)?.vision === true : KNOWN_VISION.has(id);
+    const models = pref.filter((id) => !freeInfo.length || liveIds.has(id));
+    for (const m of freeInfo) {
+      if (m.vision && !models.includes(m.id)) models.push(m.id);
+    }
+    const configs = models.map((id) => ({
+      baseUrl: "https://openrouter.ai/api",
+      apiKey,
+      model: id,
+      vision: visionOf(id),
+    }));
+    console.log(`[apk-kaoyan] 内置免费配置 ${configs.length} 个（视觉 ${configs.filter((c) => c.vision).length}）`);
+    return JSON.stringify(configs);
+  } catch (e) {
+    console.warn(`[apk-kaoyan] 内置免费配置生成失败，本包不带：${e instanceof Error ? e.message : e}`);
+    return "";
+  }
+}
+const builtinConfigs = await buildBuiltinConfigs();
+
 const wwwDir = path.join(shellRoot, "www");
 
 // 2) web 构建：ts-assistant 根目录 vite build，产物进 apk-kaoyan/www（base 走默认相对路径 ./）
@@ -105,6 +195,8 @@ run("npx", ["vite", "build", "--outDir", wwwDir, "--emptyOutDir"], {
     ...(tailnetOrigin ? { VITE_KAOYAN_TAILNET_ORIGIN: tailnetOrigin } : {}),
     // 隧道地址发现（fetchChatApi 的备源）：LAN IP 漂移时自动改走隧道，与续连页同一个 Gist
     VITE_SERVER_GIST_ID: "23062ac03eb13fccda5fdf845ec27258",
+    // 内置免费直连配置（JSON 数组；空串 = 本包不带）
+    VITE_KAOYAN_BUILTIN_CONFIGS: builtinConfigs,
   },
 });
 

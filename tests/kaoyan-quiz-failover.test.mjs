@@ -9,6 +9,8 @@ import { getSnapshot, saveSettings, writeQuizProviderKey } from "../server/model
 // 出题回退链测试：mock 全局 fetch，验证
 // GLM 主链成功不碰备用 → 全挂后按 Wawazz → 招财猫回退 → 全挂汇总错误；
 // Key 只回掩码；钉死模型 / 钉选 Ollama 不触发云端回退。
+// 2026-11-10 起文本链含免费段（gongyi 公益 / OpenRouter :free）：mock 里
+// rabbitapi.online 默认 404、gongyi 回落 personalModelIds 三个模型、op 无候选。
 // 存储与 Key 都用 MODEL_SETTINGS_DIR / QUIZ_PROVIDER_KEY_DIR 指到临时目录，
 // GLM 主链用 KAOYAN_CHAT_URL/KEY 指到 mock 端点，全程不碰真实配置。
 
@@ -34,6 +36,7 @@ function mockFetch(url, options = {}) {
   if (u.includes("mock-glm.test")) return Promise.resolve(pick(scenario.glm));
   if (u.includes("wawazz.xyz")) return Promise.resolve(pick(scenario.wawazz));
   if (u.includes("zhaocaimaoai.top")) return Promise.resolve(pick(scenario.zhaocaimao));
+  if (u.includes("rabbitapi.online")) return Promise.resolve(pick(scenario.rabbit ?? 404));
   // Ollama 探测 / 调用一律当离线/失败处理
   return Promise.resolve(new Response("no", { status: 404 }));
 }
@@ -110,9 +113,9 @@ test("主链与备用全挂时汇总各段错误", async () => {
     () => chatWithFallback({ system: "s", user: "u" }),
     (err) => {
       assert.match(err.message, /出题云端链与备用服务都不可用/);
-      assert.match(err.message, /主链：/);
-      assert.match(err.message, /wawazz\(gpt-6\.1-sol\)：出题接口 gpt-6\.1-sol 500/);
-      assert.match(err.message, /zhaocaimao\(gpt-6\.1-sol\)：出题接口 gpt-6\.1-sol 500/);
+      assert.match(err.message, /mock-glm\.test:glm-5\.2：出题接口 glm-5\.2 500/);
+      assert.match(err.message, /wawazz:gpt-6\.1-sol：出题接口 gpt-6\.1-sol 500/);
+      assert.match(err.message, /zhaocaimao:gpt-6\.1-sol：出题接口 gpt-6\.1-sol 500/);
       return true;
     },
   );
@@ -160,7 +163,7 @@ test("钉死云模型仍是首选，失败后照样回退 Wawazz", async () => {
   assert.equal(hostCalls("mock-glm.test").length, 1, "钉选只试钉的那个模型，不进降级链");
 });
 
-test("钉选云模型与备用全挂时错误注明钉选", async () => {
+test("钉选云模型与备用全挂时错误逐候选列出", async () => {
   await arm({ glm: 500, wawazz: 500, zhaocaimao: 500 });
   await assert.rejects(
     () =>
@@ -169,7 +172,7 @@ test("钉选云模型与备用全挂时错误注明钉选", async () => {
         user: "u",
         modelSel: { provider: "default", model: "glm-5.2" },
       }),
-    /钉选 glm-5\.2：出题接口 glm-5\.2 500/,
+    /mock-glm\.test:glm-5\.2：出题接口 glm-5\.2 500/,
   );
 });
 
@@ -186,4 +189,27 @@ test("钉选本地 Ollama 失败不悄悄切云端", async () => {
 test("未知备用供应商写 Key 直接拒绝", async () => {
   await arm({});
   await assert.rejects(() => writeQuizProviderKey("nope", "sk-x"), /未知出题备用供应商/);
+});
+
+// 注意：本用例会写 quizLastGoodFree（模块级），必须放最后——
+// 之后的用例若再调 chatWithFallback 会看到它排在链首。
+test("上次成功的免费模型下次提链首", async () => {
+  await arm({ glm: 500, rabbit: "ok", wawazz: "ok" });
+  const first = await chatWithFallback({
+    system: "s",
+    user: "u",
+    modelSel: { provider: "default", model: "glm-5.2" },
+  });
+  assert.match(first.model, /^gongyi:/);
+  calls.length = 0;
+  await chatWithFallback({
+    system: "s",
+    user: "u",
+    modelSel: { provider: "default", model: "glm-5.2" },
+  });
+  const firstCompletion = calls.find((c) => c.url.endsWith("/chat/completions"));
+  assert.ok(
+    firstCompletion?.url.includes("rabbitapi.online"),
+    "赢家提首后首个 chat 请求就是免费模型",
+  );
 });
