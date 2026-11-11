@@ -90,6 +90,55 @@ export function resolveDirectConfigs(): DirectLlmConfig[] {
   return [...listDirectConfigs(), ...listBuiltinDirectConfigs()];
 }
 
+/* ---------- 从文本/md 导入配置 ---------- */
+
+const FIELD_KEYS: Record<string, keyof DirectLlmConfig> = {
+  base: "baseUrl",
+  baseurl: "baseUrl",
+  url: "baseUrl",
+  "api-base": "baseUrl",
+  地址: "baseUrl",
+  key: "apiKey",
+  apikey: "apiKey",
+  "api-key": "apiKey",
+  "api_key": "apiKey",
+  密钥: "apiKey",
+  model: "model",
+  模型: "model",
+};
+
+/** 解析「字段名: 值 / 字段名=值」行成配置列表。
+ *  兼容块式（每条三行、空行分隔）与分列式：所有字段行按类型归到三组再按下标一一配对，
+ *  三组数量不一致时多出的字段行计入 skipped。 */
+export function parseDirectConfigsText(text: string): { configs: DirectLlmConfig[]; skipped: number } {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const buckets: Record<"baseUrl" | "apiKey" | "model", string[]> = { baseUrl: [], apiKey: [], model: [] };
+  let skipped = 0;
+  for (const raw of lines) {
+    const line = raw
+      .replace(/^\s*[-*#>|`>\d.\s]+/, "") // 去行首列表/标题/行号标记
+      .trim()
+      .replace(/[`'"]/g, "")
+      .trim();
+    if (!line) continue;
+    const m = /^([A-Za-z_\-\u4e00-\u9fa5]{1,12})\s*[:：=]\s*(.+)$/.exec(line);
+    if (!m) continue;
+    const field = FIELD_KEYS[m[1].toLowerCase()];
+    if (!field) continue;
+    buckets[field].push(m[2].trim());
+  }
+  const n = Math.min(buckets.baseUrl.length, buckets.apiKey.length, buckets.model.length);
+  const maxN = Math.max(buckets.baseUrl.length, buckets.apiKey.length, buckets.model.length);
+  const configs: DirectLlmConfig[] = [];
+  for (let i = 0; i < n; i++) {
+    const c = normalizeDirectConfig({ baseUrl: buckets.baseUrl[i], apiKey: buckets.apiKey[i], model: buckets.model[i] });
+    if (c) configs.push(c);
+    else skipped++;
+  }
+  skipped += maxN - n; // 字段对不齐的行也算跳过
+  return { configs, skipped };
+}
+
 /** 规整：去空白、去尾斜杠、去末尾 /v1（chatOnce 统一拼 /v1/chat/completions） */
 export function normalizeDirectConfig(cfg: DirectLlmConfig): DirectLlmConfig | null {
   const baseUrl = String(cfg.baseUrl ?? "")

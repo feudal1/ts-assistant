@@ -3,6 +3,7 @@ import {
   listBuiltinDirectConfigs,
   listDirectConfigs,
   normalizeDirectConfig,
+  parseDirectConfigsText,
   saveDirectConfigs,
   type DirectLlmConfig,
 } from "./kaoyanDirectConfig";
@@ -22,7 +23,9 @@ export default function KaoyanApiSettings({ accent }: { accent: string }) {
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("");
   const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState<"" | "add" | "test" | "clear">("");
+  const [busy, setBusy] = useState<"" | "add" | "test" | "clear" | "import">("");
+  const [showImport, setShowImport] = useState(false);
+  const [importText, setImportText] = useState("");
 
   const statusText = configs.length
     ? `已存 ${configs.length} 个配置，按顺序调用、失败自动换下一个${builtins.length ? `（+${builtins.length} 个内置免费兜底）` : ""}`
@@ -106,6 +109,30 @@ export default function KaoyanApiSettings({ accent }: { accent: string }) {
     setApiKey("");
     setModel("");
     setMsg("已清空全部配置。");
+  }
+
+  function importFromText() {
+    if (busy) return;
+    setBusy("import");
+    try {
+      const { configs: parsed, skipped } = parseDirectConfigsText(importText);
+      if (!parsed.length) {
+        setMsg("没解析到配置——格式：base=地址、key=密钥、model=模型，每条三行");
+        return;
+      }
+      const seen = new Set(configs.map((c) => `${c.baseUrl}|${c.model}`));
+      const fresh = parsed.filter((c) => !seen.has(`${c.baseUrl}|${c.model}`));
+      if (!fresh.length) {
+        setMsg(`解析到 ${parsed.length} 条，但列表里已有同地址同模型的配置，没有新增。`);
+      } else {
+        persist([...configs, ...fresh]);
+        setMsg(`已导入 ${fresh.length} 条配置（排在内置免费前面）${skipped ? `，跳过 ${skipped} 行不完整` : ""}。`);
+        setShowImport(false);
+        setImportText("");
+      }
+    } finally {
+      setBusy("");
+    }
   }
 
   async function test() {
@@ -237,6 +264,14 @@ export default function KaoyanApiSettings({ accent }: { accent: string }) {
               清空全部
             </button>
           ) : null}
+          <button
+            type="button"
+            onClick={() => setShowImport((v) => !v)}
+            disabled={busy !== ""}
+            style={btn(false)}
+          >
+            {showImport ? "收起导入" : "导入文本"}
+          </button>
           {msg ? (
             <span style={{ fontSize: "0.8rem", color: msg.startsWith("连接失败") || msg.startsWith("三项") || msg.startsWith("先填") ? "#c0392b" : "#2a7a5c" }}>
               {msg}
@@ -244,6 +279,25 @@ export default function KaoyanApiSettings({ accent }: { accent: string }) {
           ) : null}
         </div>
       </div>
+      {showImport ? (
+        <div style={{ marginTop: 10 }}>
+          <textarea
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            placeholder={
+              "粘贴配置文本/md，每条三行：\nbase=https://openrouter.ai/api\nkey=sk-...\nmodel=nvidia/nemotron-3.5-super-vl:free\n\n字段名也认 baseUrl/apiKey/url/地址/密钥/模型，多条用空行隔开"
+            }
+            spellCheck={false}
+            style={{ ...inputStyle, width: "100%", minHeight: 110, resize: "vertical", boxSizing: "border-box" }}
+          />
+          <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
+            <button type="button" onClick={importFromText} disabled={busy !== "" || !importText.trim()} style={btn(true)}>
+              {busy === "import" ? "导入中…" : "解析并导入"}
+            </button>
+            <span style={{ fontSize: "0.75rem", color: "#8a97a5" }}>导入项追加到手动列表末尾，排在内置免费之前</span>
+          </div>
+        </div>
+      ) : null}
       <div style={{ fontSize: "0.75rem", color: "#8a97a5", marginTop: 8 }}>
         Key 只保存在这台手机上，不会上传到任何服务器。可添加多个配置做主备：上面排前面的先用，挂了自动换下一个。批改手写截图需要模型支持图片输入。
       </div>
