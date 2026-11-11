@@ -168,7 +168,8 @@ function bindVmdToTarget(vmd, skinned) {
   }
   const motions = [];
   for (const [actual, s] of picked) for (const mo of groups.get(s)) motions.push({ ...mo, boneName: actual });
-  return { vmd: { ...vmd, motions }, matched: picked.size, unmatched };
+  const metadata = { ...vmd.metadata, motionCount: motions.length };
+  return { vmd: { ...vmd, metadata, motions }, matched: picked.size, unmatched };
 }
 
 // ---------- 主流程 ----------

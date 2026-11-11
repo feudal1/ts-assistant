@@ -10,7 +10,7 @@ import { chromium } from "playwright";
 
 const [glbPath, outPrefix, clipFilter] = process.argv.slice(2);
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const nodeModules = path.join(scriptDir, "node_modules");
+const nodeModules = path.join(scriptDir, "..", "node_modules");
 const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "anim-"));
 fs.copyFileSync(glbPath, path.join(appDir, "m.glb"));
 
@@ -19,7 +19,8 @@ fs.writeFileSync(path.join(appDir, "index.html"), `<!doctype html><meta charset=
 <script type="module">
 import * as THREE from "three";
 import { GLTFLoader } from "/nm/three/examples/jsm/loaders/GLTFLoader.js";
-const gltf = await new GLTFLoader().loadAsync("/m.glb");
+window.addEventListener("unhandledrejection", (e) => { window.__ERR = String(e.reason?.stack ?? e.reason); });
+const gltf = await new GLTFLoader().loadAsync("/m.glb").catch((e) => { window.__ERR = String(e?.stack ?? e); throw e; });
 const root = gltf.scene;
 console.log("clips:", gltf.animations.map(c => c.name + "@" + c.duration.toFixed(2) + "s/" + c.tracks.length + "tr").join(" | "));
 const scene = new THREE.Scene(); scene.background = new THREE.Color("#e8ecf1");
@@ -64,7 +65,7 @@ const server = http.createServer((req, res) => {
   const p = url === "/m.glb" ? path.join(appDir, "m.glb")
     : url === "/index.html" || url === "/" ? path.join(appDir, "index.html")
     : path.join(nodeModules, url.replace(/^\/nm\//, ""));
-  if (!fs.existsSync(p)) { res.writeHead(404); res.end(); return; }
+  if (!fs.existsSync(p)) { console.error("[404]", url); res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "content-type": { ".html": "text/html", ".js": "text/javascript" }[path.extname(p)] ?? "application/octet-stream" });
   fs.createReadStream(p).pipe(res);
 });
@@ -75,7 +76,9 @@ try {
   page.on("console", (m) => console.error("[page]", m.text()));
   page.on("pageerror", (e) => console.error("[pageerror]", e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-  await page.waitForFunction(() => window.__DONE === true, null, { timeout: 120000 });
+  await page.waitForFunction(() => window.__DONE === true || window.__ERR, null, { timeout: 120000 });
+  const err = await page.evaluate(() => window.__ERR);
+  if (err) { console.error("[page-error]", err); process.exit(1); }
   const results = JSON.parse(await page.evaluate(() => window.__RESULT));
   for (const [name, dataUrl] of Object.entries(results)) {
     const f = `${outPrefix}-${name.replace(/[^\w一-鿿·@.-]+/g, "_")}.png`;
