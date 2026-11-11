@@ -60,6 +60,14 @@ AI输入包含职业技能清单、可用材料、正在执行的工作和最近
 
 外部场景库：`C:/my_data/endfield_mods/scenes/<场景名>/` 下放 `.glb/.gltf/.pmx/.obj` 即成为可选场景（`/api/endfield/scenes` 自动列出，glb 优先于 pmx/obj）。GLB 场景加载时整体缩放 ×12.5 并把顶点最密地面挪到原点；外部场景没有碰撞数据，角色在 y=0 平面自由行走。场景「工坊」(`scenes/工坊/workshop.glb`) = 仓库厂房内放大型发电机与叉车，由三个 poly.pizza 模型缩放落地居中后合并为单文件（厂房 Warehouse by Lavender Harmony、发电机 Large Electric Generator by miro_art_studio、叉车 Forklift by KolosStudios，均 CC-BY，链接与处理说明见场景目录 `README.txt`）。拼装/检查 GLB 场景可用 `scripts/glb-preview.mjs`（离屏拼图）、`scripts/glb-analyze.mjs`（射线可行走性分析）、`scripts/glb-playerview.mjs`（按游戏视角渲染）。
 
+场景「河湾·中世纪镇」(`scenes/河湾·中世纪镇/scene.glb`，约 100MB) = 用本机 `H:\QuixelMegascans\3d-model` 里 90+ 种 Megascans 3D 扫描件拼的写实中世纪镇：砖墙围合、半木屋、石井广场、教堂废墟、护城河与拱桥、冬季枯树和整套农场道具。产物与中间缓存不进仓库（Fab 许可），重建：
+
+```powershell
+npm run megascan-town            # = node scripts/build-megascan-town.mjs（加 --fast 跳几何简化快排）
+```
+
+脚本两阶段：先把每个源 GLB 缓存优化到 `C:/my_data/endfield_mods/_megatown-cache`（webp1024 贴图 + 焊接 + 简化），再按布局表摆实例、生成地面/河道/水面导出单文件。摆位坐标 = 各资产包围盒中心；注意源 GLB 的 leaf 节点普遍烘了 -90°X 旋转，居中只能改平移列（`scripts/build-megascan-town.mjs` 里有注释）。外部场景同样无碰撞。
+
 ## 资源单独下载
 
 现有角色、动作、武器和大场景已放在独立的[私有 Gitee 资源库](https://gitee.com/feudal_1/feudalworld-assets)。首版压缩约 439.92 MiB，分成 16 个不超过 40 MiB 的包；源码仓库不保存这些二进制文件。
