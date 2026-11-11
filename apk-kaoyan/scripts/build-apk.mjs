@@ -90,13 +90,14 @@ function detectTailnetOrigin() {
 }
 const tailnetOrigin = detectTailnetOrigin();
 
-// 1.5) 直连 LLM 内置免费兜底：OpenRouter :free 模型烘进包（op key 从 ~/.zcode
-//      provider_config 读出——key 只进 apk 不进仓库；包公开下载 = key 随包公开，
-//      免费 key 个人工具可接受，与 v1.3 烘包同一取舍）。
+// 1.5) 直连 LLM 内置免费兜底：【默认关闭，v1.16 起】KAOYAN_BAKE_BUILTIN=1 才把
+//      OpenRouter :free 模型烘进包（op key 从 ~/.zcode provider_config 读出——
+//      key 只进 apk 不进仓库；包公开下载 = key 随包公开，key 泄露风险高于便利收益，
+//      用户要求默认不烘、手机端用「导入文本」导 md 配置）。
 //      模型基线 = 相邻 feudal3d 仓库 server/feudal3dAiChat.mjs 的 FREE_MODEL_PREFERENCE
 //      （从源码抠出来，保持两处一致），构建时对照实时 :free 列表过滤已下架的、
 //      再把不在偏好里的免费视觉模型追加垫底（批改必须能看图）。
-//      手动配置的优先，这些是排在最后的兜底——手机开箱即有免费模型可用。
+//      手动配置的优先，这些是排在最后的兜底——烘包时手机开箱即有免费模型可用。
 const FEUDAL_PREF_FALLBACK = [
   "nvidia/nemotron-3-ultra-550b-a55b:free",
   "nvidia/nemotron-3.5-super-vl:free",
@@ -180,7 +181,9 @@ async function buildBuiltinConfigs() {
     return "";
   }
 }
-const builtinConfigs = await buildBuiltinConfigs();
+const builtinConfigs = process.env.KAOYAN_BAKE_BUILTIN === "1"
+  ? await buildBuiltinConfigs()
+  : (console.log("[apk-kaoyan] 内置免费配置已关闭（KAOYAN_BAKE_BUILTIN=1 才烘）"), "");
 
 const wwwDir = path.join(shellRoot, "www");
 
