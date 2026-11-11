@@ -1,4 +1,4 @@
-# Boot autostart, no visible windows. Fired by the Scheduled Task
+﻿# Boot autostart, no visible windows. Fired by the Scheduled Task
 # '工作项目助手-开机启动' (trigger = at logon, register via
 # register-boot-task.ps1). The old shell:startup shortcut was throttled
 # by Explorer's startup-item delay: on a busy logon it fired ~3 minutes
@@ -59,7 +59,19 @@ if (Test-Port 5173) {
 
 ("==== boot " + $now + " ====") | Out-File -FilePath $log -Encoding utf8
 ("==== boot " + $now + " ====") | Out-File -FilePath $status -Append -Encoding utf8
-Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "npm run dev:web+sw >> `"$log`" 2>&1" -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
+# Services live in dedicated scheduled tasks (工作项目助手-chat-proxy / -vite,
+# launched under conhost --headless so no terminal window ever shows) that the
+# watchdog keeps alive. `schtasks /Run` on an already-running task errors —
+# harmless. Fallback for machines where those tasks were never registered:
+# the legacy hidden `npm run dev:web+sw` console.
+$proxyTask = Get-ScheduledTask -TaskName '工作项目助手-chat-proxy' -ErrorAction SilentlyContinue
+$viteTask = Get-ScheduledTask -TaskName '工作项目助手-vite' -ErrorAction SilentlyContinue
+if ($proxyTask -and $viteTask) {
+  schtasks.exe /Run /TN '工作项目助手-chat-proxy' | Out-Null
+  schtasks.exe /Run /TN '工作项目助手-vite' | Out-Null
+} else {
+  Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "npm run dev:web+sw >> `"$log`" 2>&1" -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
+}
 
 $ready = $false
 for ($i = 0; $i -lt 360; $i++) {
