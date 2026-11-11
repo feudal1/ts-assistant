@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "updated_at": "2026-11-09T15:33:33.366202+08:00",
-  "as_of": "2026-11-09",
+  "updated_at": "2026-11-10T15:36:56.986667+08:00",
+  "as_of": "2026-11-10",
   "first_run": false,
   "principal_per_symbol": 100000.0,
   "lot": 100,
@@ -14,11 +14,11 @@
       "shares": 0,
       "entry": 0.0,
       "peak_close": 0.0,
-      "last_bar": "2026-11-09 15:00:00",
+      "last_bar": "2026-11-10 15:00:00",
       "realized_pnl": 0.0,
-      "last_close": 15.07,
+      "last_close": 15.42,
       "trades": [],
-      "data_last_bar": "2026-11-09 15:00:00",
+      "data_last_bar": "2026-11-10 15:00:00",
       "n_bars": 2048,
       "n_today_bars": 8,
       "today_trades": [],
@@ -35,9 +35,9 @@
       "shares": 4000,
       "entry": 24.42,
       "peak_close": 24.42,
-      "last_bar": "2026-11-09 15:00:00",
+      "last_bar": "2026-11-10 15:00:00",
       "realized_pnl": 0.0,
-      "last_close": 23.65,
+      "last_close": 24.26,
       "trades": [
         {
           "side": "buy",
@@ -48,23 +48,14 @@
           "strategy": "S13-flex"
         }
       ],
-      "data_last_bar": "2026-11-09 15:00:00",
+      "data_last_bar": "2026-11-10 15:00:00",
       "n_bars": 2048,
       "n_today_bars": 8,
-      "today_trades": [
-        {
-          "side": "buy",
-          "day": "2026-11-09 11:00:00",
-          "price": 24.42,
-          "shares": 4000,
-          "cost": 97680.0,
-          "strategy": "S13-flex"
-        }
-      ],
-      "today_action": "买入",
-      "equity": 96920.0,
-      "cum_pnl": -3080.0,
-      "unrealized": -3080.0000000000127
+      "today_trades": [],
+      "today_action": "持有",
+      "equity": 99360.0,
+      "cum_pnl": -640.0,
+      "unrealized": -640.0000000000006
     },
     "300461": {
       "code": "300461",
@@ -73,10 +64,10 @@
       "cash": 1814.0,
       "shares": 2200,
       "entry": 44.63,
-      "peak_close": 44.63,
-      "last_bar": "2026-11-09 15:00:00",
+      "peak_close": 47.3,
+      "last_bar": "2026-11-10 15:00:00",
       "realized_pnl": 0.0,
-      "last_close": 44.63,
+      "last_close": 46.81,
       "trades": [
         {
           "side": "buy",
@@ -87,23 +78,14 @@
           "strategy": "S7"
         }
       ],
-      "data_last_bar": "2026-11-09 15:00:00",
+      "data_last_bar": "2026-11-10 15:00:00",
       "n_bars": 2048,
       "n_today_bars": 8,
-      "today_trades": [
-        {
-          "side": "buy",
-          "day": "2026-11-09 15:00:00",
-          "price": 44.63,
-          "shares": 2200,
-          "cost": 98186.0,
-          "strategy": "S7"
-        }
-      ],
-      "today_action": "买入",
-      "equity": 100000.0,
-      "cum_pnl": 0.0,
-      "unrealized": 0.0
+      "today_trades": [],
+      "today_action": "持有",
+      "equity": 104796.0,
+      "cum_pnl": 4796.0,
+      "unrealized": 4795.999999999999
     },
     "300199": {
       "code": "300199",
@@ -113,11 +95,11 @@
       "shares": 0,
       "entry": 0.0,
       "peak_close": 0.0,
-      "last_bar": "2026-11-09 15:00:00",
+      "last_bar": "2026-11-10 15:00:00",
       "realized_pnl": 0.0,
-      "last_close": 23.55,
+      "last_close": 23.6,
       "trades": [],
-      "data_last_bar": "2026-11-09 15:00:00",
+      "data_last_bar": "2026-11-10 15:00:00",
       "n_bars": 2048,
       "n_today_bars": 8,
       "today_trades": [],
@@ -134,11 +116,11 @@
       "shares": 0,
       "entry": 0.0,
       "peak_close": 0.0,
-      "last_bar": "2026-11-09 15:00:00",
+      "last_bar": "2026-11-10 15:00:00",
       "realized_pnl": 0.0,
-      "last_close": 10.38,
+      "last_close": 10.52,
       "trades": [],
-      "data_last_bar": "2026-11-09 15:00:00",
+      "data_last_bar": "2026-11-10 15:00:00",
       "n_bars": 2048,
       "n_today_bars": 8,
       "today_trades": [],
@@ -155,11 +137,11 @@
       "shares": 0,
       "entry": 0.0,
       "peak_close": 0.0,
-      "last_bar": "2026-11-09 15:00:00",
+      "last_bar": "2026-11-10 15:00:00",
       "realized_pnl": 0.0,
-      "last_close": 10.13,
+      "last_close": 10.63,
       "trades": [],
-      "data_last_bar": "2026-11-09 15:00:00",
+      "data_last_bar": "2026-11-10 15:00:00",
       "n_bars": 2048,
       "n_today_bars": 8,
       "today_trades": [],
@@ -172,19 +154,37 @@
       "code": "603321",
       "name": "梅轮电梯",
       "strategy_id": "S2",
-      "cash": 100000.0,
-      "shares": 0,
-      "entry": 0.0,
-      "peak_close": 0.0,
-      "last_bar": "2026-11-09 15:00:00",
+      "cash": 370.0,
+      "shares": 16200,
+      "entry": 6.15,
+      "peak_close": 6.15,
+      "last_bar": "2026-11-10 15:00:00",
       "realized_pnl": 0.0,
-      "last_close": 6.12,
-      "trades": [],
-      "data_last_bar": "2026-11-09 15:00:00",
+      "last_close": 6.15,
+      "trades": [
+        {
+          "side": "buy",
+          "day": "2026-11-10 15:00:00",
+          "price": 6.15,
+          "shares": 16200,
+          "cost": 99630.0,
+          "strategy": "S2"
+        }
+      ],
+      "data_last_bar": "2026-11-10 15:00:00",
       "n_bars": 2048,
       "n_today_bars": 8,
-      "today_trades": [],
-      "today_action": "空仓观望",
+      "today_trades": [
+        {
+          "side": "buy",
+          "day": "2026-11-10 15:00:00",
+          "price": 6.15,
+          "shares": 16200,
+          "cost": 99630.0,
+          "strategy": "S2"
+        }
+      ],
+      "today_action": "买入",
       "equity": 100000.0,
       "cum_pnl": 0.0,
       "unrealized": 0.0
@@ -197,11 +197,11 @@
       "shares": 0,
       "entry": 0.0,
       "peak_close": 0.0,
-      "last_bar": "2026-11-09 15:00:00",
+      "last_bar": "2026-11-10 15:00:00",
       "realized_pnl": 0.0,
-      "last_close": 16.1,
+      "last_close": 16.75,
       "trades": [],
-      "data_last_bar": "2026-11-09 15:00:00",
+      "data_last_bar": "2026-11-10 15:00:00",
       "n_bars": 2048,
       "n_today_bars": 8,
       "today_trades": [],
@@ -319,6 +319,111 @@
           "strategy_id": "S13-flex",
           "action": "空仓观望",
           "close": 16.1,
+          "shares": 0,
+          "cash": 100000.0,
+          "cum_pnl": 0.0,
+          "trades": []
+        }
+      ]
+    },
+    {
+      "date": "2026-11-10",
+      "total_pnl": 4156.0,
+      "total_equity": 804156.0,
+      "n_traded": 1,
+      "actions": [
+        {
+          "code": "301516",
+          "name": "中远通",
+          "strategy_id": "S13-flex",
+          "action": "空仓观望",
+          "close": 15.42,
+          "shares": 0,
+          "cash": 100000.0,
+          "cum_pnl": 0.0,
+          "trades": []
+        },
+        {
+          "code": "688311",
+          "name": "盟升电子",
+          "strategy_id": "S13-flex",
+          "action": "持有",
+          "close": 24.26,
+          "shares": 4000,
+          "cash": 2320.0,
+          "cum_pnl": -640.0,
+          "trades": []
+        },
+        {
+          "code": "300461",
+          "name": "田中精机",
+          "strategy_id": "S7",
+          "action": "持有",
+          "close": 46.81,
+          "shares": 2200,
+          "cash": 1814.0,
+          "cum_pnl": 4796.0,
+          "trades": []
+        },
+        {
+          "code": "300199",
+          "name": "翰宇药业",
+          "strategy_id": "S7",
+          "action": "空仓观望",
+          "close": 23.6,
+          "shares": 0,
+          "cash": 100000.0,
+          "cum_pnl": 0.0,
+          "trades": []
+        },
+        {
+          "code": "000737",
+          "name": "北方铜业",
+          "strategy_id": "S13-flex",
+          "action": "空仓观望",
+          "close": 10.52,
+          "shares": 0,
+          "cash": 100000.0,
+          "cum_pnl": 0.0,
+          "trades": []
+        },
+        {
+          "code": "301198",
+          "name": "喜悦智行",
+          "strategy_id": "S13-flex",
+          "action": "空仓观望",
+          "close": 10.63,
+          "shares": 0,
+          "cash": 100000.0,
+          "cum_pnl": 0.0,
+          "trades": []
+        },
+        {
+          "code": "603321",
+          "name": "梅轮电梯",
+          "strategy_id": "S2",
+          "action": "买入",
+          "close": 6.15,
+          "shares": 16200,
+          "cash": 370.0,
+          "cum_pnl": 0.0,
+          "trades": [
+            {
+              "side": "buy",
+              "day": "2026-11-10 15:00:00",
+              "price": 6.15,
+              "shares": 16200,
+              "cost": 99630.0,
+              "strategy": "S2"
+            }
+          ]
+        },
+        {
+          "code": "000681",
+          "name": "视觉中国",
+          "strategy_id": "S13-flex",
+          "action": "空仓观望",
+          "close": 16.75,
           "shares": 0,
           "cash": 100000.0,
           "cum_pnl": 0.0,

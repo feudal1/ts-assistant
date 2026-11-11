@@ -6450,6 +6450,42 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // 股票页「导出图」：跑 stock-sim-qqbot 的 detail 命令（30m K线 + AI买卖点标记）
+  // 渲染成 PNG 直接回图。模拟盘账本在它自己的仓库，不复制数据。
+  if (req.method === "GET" && String(req.url || "").split(/[?#]/)[0] === "/api/stock-sim-detail") {
+    try {
+      const u = new URL(String(req.url || ""), "http://localhost");
+      const code = String(u.searchParams.get("code") || "").trim();
+      const name = String(u.searchParams.get("name") || "").trim();
+      const days = Math.min(120, Math.max(5, Number(u.searchParams.get("days")) || 20));
+      if (!/^\d{6}$/.test(code)) {
+        json(res, 400, { success: false, message: "code 需要 6 位股票代码" });
+        return;
+      }
+      const root = "E:/code/stock-sim-qqbot";
+      const out = path.join(root, "data", "reports", `api-${code}.png`);
+      const args = ["-X", "utf8", "-m", "stock_sim_qqbot", "detail", code,
+        "--days", String(days), "--out", out];
+      if (name) args.push("--name", name);
+      await execFileAsync(
+        path.join(root, ".venv", "Scripts", "python.exe"), args,
+        { cwd: root, timeout: 120000, maxBuffer: 4 * 1024 * 1024 });
+      const buf = await fs.readFile(out);
+      res.writeHead(200, {
+        "Content-Type": "image/png",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+      });
+      res.end(buf);
+    } catch (err) {
+      json(res, 500, {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
   if ((req.method === "GET" || req.method === "PUT") && req.url === "/api/chat-config") {
     if (req.method === "GET") {
       json(res, 200, {

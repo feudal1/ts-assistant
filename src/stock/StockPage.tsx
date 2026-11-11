@@ -486,6 +486,22 @@ export default function StockPage() {
         >
           经验{expItems.length > 0 ? ` ${expItems.length}` : ""}
         </button>
+        {selfSimLedger.books[selectedCode] ? (
+          <button
+            type="button"
+            className="stock-tab stock-holding-btn"
+            title="导出 AI 模拟盘 30m K线买卖标记图（PNG 新窗口打开）"
+            onClick={() => {
+              const name = stocks.find((s) => s.code === selectedCode)?.name ?? "";
+              window.open(
+                `/api/stock-sim-detail?code=${selectedCode}&name=${encodeURIComponent(name)}`,
+                "_blank",
+              );
+            }}
+          >
+            导出图
+          </button>
+        ) : null}
         <div className="stock-selector">
           {stocks.map((s) => (
             <span key={s.code} className={`stock-tab-wrap ${selectedCode === s.code ? "active" : ""}`}>
