@@ -1989,10 +1989,10 @@ export default function EndfieldPage() {
         </Canvas>
         <div className="feudalworld-look" role="group" aria-label="画面风格">
           <span>画面风格</span>
-          {(["toon", "cinematic"] as const).map(look => (
+          {(["toon", "cinematic", "megascan"] as const).map(look => (
             <button key={look} type="button" aria-pressed={worldLook === look}
               onClick={() => { setWorldLook(look); saveWorldLook(look); }}>
-              {look === "toon" ? "卡通" : "电影"}
+              {look === "toon" ? "卡通" : look === "cinematic" ? "电影" : "写实"}
             </button>
           ))}
         </div>

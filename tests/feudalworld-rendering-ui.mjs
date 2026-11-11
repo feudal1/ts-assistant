@@ -65,6 +65,13 @@ try {
   assert.deepEqual((await state()).position, before.position);
   assert.equal((await state()).material, 0);
   assert.notDeepEqual(await page.locator("canvas").first().screenshot(), toon, "the rendered styles must differ");
+  await styles.getByRole("button", { name: "写实", exact: true }).click();
+  await page.waitForFunction(() => window.__endfieldStage.parent.userData.feudalworldLook === "megascan");
+  await page.waitForTimeout(1500); // local Megascans maps stream in, then materials flip
+  await page.screenshot({ path: join(screenshots, "viewer-megascan.png") });
+  assert.deepEqual(errors, [], "megascan look renders without shader errors");
+  await styles.getByRole("button", { name: "电影", exact: true }).click();
+  await page.waitForFunction(() => window.__endfieldStage.parent.userData.feudalworldLook === "cinematic");
   await page.keyboard.down("KeyW");
   await page.waitForFunction(() => window.__endfieldMesh.userData.feudalLocomotion.current === "walk");
   await page.keyboard.up("KeyW");

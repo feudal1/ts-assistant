@@ -87,10 +87,12 @@ function startGame() {
   host.append(hud);
   const lookButton = document.createElement("button");
   lookButton.type = "button"; lookButton.setAttribute("aria-label", "切换画面风格");
-  const updateLookButton = () => { lookButton.textContent = look === "toon" ? "画风 · 卡通" : "画风 · 电影"; };
+  const lookLabels: Record<typeof look, string> = { toon: "画风 · 卡通", cinematic: "画风 · 电影", megascan: "画风 · 写实" };
+  const lookOrder: typeof look[] = ["toon", "cinematic", "megascan"];
+  const updateLookButton = () => { lookButton.textContent = lookLabels[look]; };
   updateLookButton(); hud.querySelector(".fw-actions")!.prepend(lookButton);
   lookButton.addEventListener("click", () => {
-    look = look === "toon" ? "cinematic" : "toon";
+    look = lookOrder[(lookOrder.indexOf(look) + 1) % lookOrder.length];
     saveWorldLook(look); visuals.setLook(look); updateLookButton();
   });
   const ui = <T extends HTMLElement>(selector: string) => hud.querySelector<T>(selector)!;

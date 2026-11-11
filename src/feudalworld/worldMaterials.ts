@@ -1,9 +1,13 @@
 import * as THREE from "three";
+import { megascanSurface } from "./megascanTextures";
 
-export type WorldLook = "toon" | "cinematic";
+export type WorldLook = "toon" | "cinematic" | "megascan";
 export const LOOK_STORAGE_KEY = "feudalworld-look-v1";
 export function readWorldLook(): WorldLook {
-  try { return localStorage.getItem(LOOK_STORAGE_KEY) === "cinematic" ? "cinematic" : "toon"; } catch { return "toon"; }
+  try {
+    const stored = localStorage.getItem(LOOK_STORAGE_KEY);
+    return stored === "cinematic" || stored === "megascan" ? stored : "toon";
+  } catch { return "toon"; }
 }
 export function saveWorldLook(look: WorldLook) {
   try { localStorage.setItem(LOOK_STORAGE_KEY, look); } catch { /* Storage can be disabled. */ }
@@ -11,6 +15,10 @@ export function saveWorldLook(look: WorldLook) {
 
 export type Surface = "plain" | "plaster" | "stone" | "wood" | "roof" | "grass" | "water" | "terrain" | "leaf";
 const surfaceIds: Record<Surface, number> = { plain: 0, plaster: 1, stone: 2, wood: 3, roof: 4, grass: 5, water: 6, terrain: 7, leaf: 8 };
+const surfaceById = Object.keys(surfaceIds) as Surface[];
+// Placeholder so sampler uniforms always bind before a texture set is requested.
+const emptyTexture = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+emptyTexture.needsUpdate = true;
 const palette: Partial<Record<Surface, string>> = {
   plaster: "#ecdfbd #d2c6ae #e3d9c2 #c8d0ba #e8cfb0 #d9c9a3 #efe4cf #cbbfa6 #e2d0bb #d6d9c4",
   roof: "#a7604a #587c7d #7f7356 #8f6554 #9a4f3f #4f6f78 #6e6a4f #7d5a4a #b06e4f #5b6e5a #8f4a3c #5b4a3c",
@@ -23,6 +31,11 @@ const surfaceGLSL = /* glsl */`
 uniform float fwToon;
 uniform float fwSurface;
 uniform float fwTime;
+uniform sampler2D fwAlbedo;
+uniform sampler2D fwHeightTex;
+uniform vec3 fwAvg;
+uniform float fwTexScale;
+uniform float fwTexMode;
 varying vec3 fwPosition;
 float fwHash(vec2 p) { return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
 float fwNoise(vec2 p) {
@@ -93,11 +106,19 @@ vec2 fwPattern(vec3 p, vec3 n) {
 }
 `;
 
+type FwUniforms = {
+  fwToon: { value: number }; fwTime: { value: number }; fwSurface: { value: number };
+  fwAlbedo: { value: THREE.Texture | null }; fwHeightTex: { value: THREE.Texture | null };
+  fwAvg: { value: THREE.Vector3 }; fwTexScale: { value: number }; fwTexMode: { value: number };
+};
+
 /** Retains original maps, skinning, alpha and PBR reflections while adding a soft cel ramp. */
 export function styleMaterial(material: THREE.MeshStandardMaterial, look: WorldLook, time: number) {
-  let uniforms = material.userData.fwUniforms as { fwToon: { value: number }; fwTime: { value: number }; fwSurface: { value: number } } | undefined;
+  let uniforms = material.userData.fwUniforms as FwUniforms | undefined;
   if (!uniforms) {
-    uniforms = { fwToon: { value: 1 }, fwTime: { value: time }, fwSurface: { value: material.userData.fwSurface ?? 0 } };
+    uniforms = { fwToon: { value: 1 }, fwTime: { value: time }, fwSurface: { value: material.userData.fwSurface ?? 0 },
+      fwAlbedo: { value: emptyTexture }, fwHeightTex: { value: emptyTexture },
+      fwAvg: { value: new THREE.Vector3(1, 1, 1) }, fwTexScale: { value: 0.5 }, fwTexMode: { value: 0 } };
     material.userData.fwUniforms = uniforms;
     const previous = material.onBeforeCompile;
     const previousKey = material.customProgramCacheKey();
@@ -122,12 +143,24 @@ export function styleMaterial(material: THREE.MeshStandardMaterial, look: WorldL
         #include <normal_fragment_maps>
         if (fwSurface > 0.5) {
           vec3 fwWorldNormal = inverseTransformDirection(normal, viewMatrix);
-          vec2 pattern = fwPattern(fwPosition, fwWorldNormal);
-          diffuseColor.rgb *= mix(pattern.x, 0.6 + pattern.x*0.4, fwToon*0.55);
+          vec3 fwMul; float fwBump;
+          if (fwTexMode > 0.5 && (fwSurface < 5.5 || fwSurface > 6.5)) {
+            // Megascans: triplanar albedo normalized by its own average keeps the
+            // authored per-color tint; the map's own channel doubles as bump height.
+            vec3 fwWeights = abs(fwWorldNormal);
+            vec2 fwTuv = (fwWeights.y > max(fwWeights.x, fwWeights.z) ? fwPosition.xz
+              : (fwWeights.x > fwWeights.z ? fwPosition.zy : fwPosition.xy)) * fwTexScale;
+            fwMul = texture2D(fwAlbedo, fwTuv).rgb / fwAvg;
+            fwBump = texture2D(fwHeightTex, fwTuv).g * 0.22;
+          } else {
+            vec2 pattern = fwPattern(fwPosition, fwWorldNormal);
+            fwMul = vec3(pattern.x); fwBump = pattern.y;
+          }
+          diffuseColor.rgb *= mix(fwMul, vec3(0.6) + fwMul*0.4, fwToon*0.55);
           vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition);
           vec3 r1 = cross(q1,normal), r2 = cross(normal,q0);
           float det = dot(q0,r1);
-          vec3 grad = sign(det)*(dFdx(pattern.y)*r1 + dFdy(pattern.y)*r2);
+          vec3 grad = sign(det)*(dFdx(fwBump)*r1 + dFdy(fwBump)*r2);
           normal = normalize(abs(det)*normal - grad*mix(1.0,0.45,fwToon));
         }
       `);
@@ -137,11 +170,19 @@ export function styleMaterial(material: THREE.MeshStandardMaterial, look: WorldL
         #include <opaque_fragment>
       `);
     };
-    material.customProgramCacheKey = () => `${previousKey}/feudalworld-surface-v2`;
+    material.customProgramCacheKey = () => `${previousKey}/feudalworld-surface-v3`;
     material.needsUpdate = true;
   }
   uniforms.fwToon.value = look === "toon" ? 1 : 0;
   uniforms.fwTime.value = time;
+  const set = look === "megascan" ? megascanSurface(surfaceById[uniforms.fwSurface.value] ?? "plain") : null;
+  if (set) {
+    uniforms.fwAlbedo.value = set.albedo;
+    uniforms.fwHeightTex.value = set.height;
+    uniforms.fwAvg.value.copy(set.avg);
+    uniforms.fwTexScale.value = set.scale;
+  }
+  uniforms.fwTexMode.value = set?.ready ? 1 : 0;
 }
 
 export function createWorldMaterial(color: string, surface?: Surface): THREE.MeshStandardMaterial {

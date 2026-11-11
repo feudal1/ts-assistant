@@ -33,6 +33,10 @@ try {
   await page.getByRole("button", { name: "切换画面风格" }).click();
   await page.waitForFunction(() => window.__feudalWorld.scene.userData.feudalworldLook === "cinematic");
   await page.screenshot({ path: join(screenshots, "feudalworld-cinematic.png") });
+  await page.getByRole("button", { name: "切换画面风格" }).click();
+  await page.waitForFunction(() => window.__feudalWorld.scene.userData.feudalworldLook === "megascan");
+  await page.waitForTimeout(1200); // local Megascans maps stream in, then materials flip
+  await page.screenshot({ path: join(screenshots, "feudalworld-megascan.png") });
   const before = await page.evaluate(() => window.__feudalWorld.player.position.toArray());
   await page.keyboard.down("KeyW");await page.waitForTimeout(350);await page.keyboard.up("KeyW");
   const after = await page.evaluate(() => window.__feudalWorld.player.position.toArray());
@@ -46,7 +50,7 @@ try {
   await page.waitForFunction(() => window.__feudalWorld.progress === 1);
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForFunction(() => window.__feudalWorld?.progress === 1);
-  assert.equal(await page.evaluate(() => window.__feudalWorld.scene.userData.feudalworldLook), "cinematic", "look persists after reload");
+  assert.equal(await page.evaluate(() => window.__feudalWorld.scene.userData.feudalworldLook), "megascan", "look persists after reload");
   // Move through the actual inn doorway, then inspect its room from inside.
   await page.evaluate(() => {
     const scale = window.__feudalWorld.world.group.scale.x;
