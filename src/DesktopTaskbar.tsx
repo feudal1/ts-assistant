@@ -5,6 +5,8 @@ import {
   getGameBuddyAiBuddyApiUrl,
   getGameBuddyIdleCamApiUrl,
   getGameBuddyIdleLookApiUrl,
+  getGameBuddyStartApiUrl,
+  getGameBuddyStopApiUrl,
 } from "./chatProxyUrl";
 import type {
   TaskbarBattery,
@@ -586,6 +588,69 @@ function BtHeadsetButton() {
   );
 }
 
+/** 任务栏「陪玩程序」键：进程级启动/停止 game-buddy（跟菜单里「AI陪玩」语音开关、
+ *  息屏自动暂停不冲突——那两个是活动闸门，这个是整个进程在不在）。
+ *  亮 = 在跑，暗 = 没在跑；状态轮询 idle-cam 的 online 字段。 */
+function BuddyPowerButton() {
+  const [online, setOnline] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(getGameBuddyIdleCamApiUrl(), { cache: "no-store" });
+      const data = (await res.json()) as { online?: boolean };
+      setOnline(Boolean(data?.online));
+    } catch {
+      setOnline(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), IDLE_CAM_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const toggle = useCallback(() => {
+    if (busy || online === null) return;
+    setBusy(true);
+    void fetch(online ? getGameBuddyStopApiUrl() : getGameBuddyStartApiUrl(), {
+      method: "POST",
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        // 拉起要几秒（8797 绑定好才亮），退出也要一小会：3 秒后回读真实状态
+        window.setTimeout(() => {
+          void load();
+          setBusy(false);
+        }, 3000);
+      });
+  }, [busy, online, load]);
+
+  return (
+    <button
+      type="button"
+      className={`desktop-taskbar-btn desktop-taskbar-key${online ? " desktop-taskbar-bt-on" : ""}`}
+      title={
+        online === null
+          ? "陪玩程序状态查询中…"
+          : online
+            ? "陪玩程序在跑：点一下整个退出"
+            : "陪玩程序没在跑：点一下启动"
+      }
+      disabled={busy || online === null}
+      onClick={toggle}
+    >
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
+        <rect x="2.5" y="7.5" width="19" height="10" rx="5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M8.2 10.3v4.4M6 12.5h4.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="15.6" cy="11.4" r="1" fill="currentColor" />
+        <circle cx="18" cy="13.6" r="1" fill="currentColor" />
+      </svg>
+    </button>
+  );
+}
+
 function TaskbarChrome() {
   const [now, setNow] = useState(() => Date.now());
   const [notice, setNotice] = useState("");
@@ -992,6 +1057,7 @@ function TaskbarChrome() {
         {notice}
       </p>
       <BtHeadsetButton />
+      <BuddyPowerButton />
       <button
         type="button"
         className="desktop-taskbar-btn desktop-taskbar-key"

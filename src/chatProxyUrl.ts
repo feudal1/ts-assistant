@@ -360,6 +360,16 @@ export function getGameBuddyActivityApiUrl(): string {
   return `${getChatProxyOrigin()}/api/game-buddy/activity`;
 }
 
+/** 任务栏「陪玩程序」键：POST 拉起整个 game-buddy 进程（chat-proxy → ../game-buddy/start-on-boot.ps1） */
+export function getGameBuddyStartApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/game-buddy/start`;
+}
+
+/** 任务栏「陪玩程序」键：POST 让整个 game-buddy 进程退出（chat-proxy → 8796 {"cmd":"quit"}） */
+export function getGameBuddyStopApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/game-buddy/stop`;
+}
+
 /** GTA陪玩页：对话正本（chat-proxy 透传 game-buddy 8797 /api/chat-history，可按 source 过滤） */
 export function getGameBuddyChatHistoryApiUrl(params?: { source?: string; limit?: number }): string {
   const qs = new URLSearchParams();

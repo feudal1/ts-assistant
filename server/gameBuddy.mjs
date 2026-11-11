@@ -9,14 +9,23 @@
 //   POST /api/game-buddy/activity  → body {level} → 8796 {"cmd":"activity","level":...}，活跃度挡位
 //                                     （high/medium/low = 把节奏夹进挡位区间；摄像头第一次看到/没看到人
 //                                      时 game-buddy 自动切到中挡，2026-11-03 全距 auto 挡已移除）
+//   POST /api/game-buddy/start     → 陪玩程序没在跑（8796 连不上）就拉起 ../game-buddy/start-on-boot.ps1
+//                                     （和开机任务同一入口，顺带起 gsv-lite）；在跑直接 200 online:true
+//   POST /api/game-buddy/stop      → 8796 {"cmd":"quit"}，进程级停止（与 ai_buddy 开关/息屏暂停不冲突）
 //   GET  /api/game-buddy/chat-history → 透传 game-buddy 8797 /api/chat-history?source=&limit=
 //                                      （对话正本 chat_history.jsonl；GTA陪玩页带 source=gta5-story 只看
 //                                       GTA 线，2026-11-04 前的旧行没标 source，过滤后不出现）
 // 正本在 game-buddy/app/main.py（_idle_cam_status / _push_server）；这里只做转发，不存状态。
 import net from "node:net";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const GB_PAGE_PORT = 8797; // autoshots 记录页 + /api/idle-cam
 const GB_PUSH_PORT = 8796; // 推字幕/命令口（收完整段再解析：发完要关写端）
+// 同级仓库 ../game-buddy：start-on-boot.ps1 是启动正本（顺带起 gsv-lite TTS）
+const GB_REPO = fileURLToPath(new URL("../../game-buddy", import.meta.url));
 
 function sendJson(res, status, body) {
   res.writeHead(status, {
@@ -97,8 +106,63 @@ function pushGameBuddyCommand(payload) {
   });
 }
 
+/** 8796 命令口能不能连上 = game-buddy 进程在不在跑（空连接对端解析为空文本，无副作用）。 */
+function pushPortAlive(timeoutMs = 800) {
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ host: "127.0.0.1", port: GB_PUSH_PORT });
+    const done = (ok) => {
+      clearTimeout(timer);
+      sock.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), timeoutMs);
+    sock.once("error", () => done(false));
+    sock.once("connect", () => done(true));
+  });
+}
+
 export async function handleGameBuddy(req, res) {
   const url = new URL(req.url || "/", "http://127.0.0.1");
+  if (url.pathname === "/api/game-buddy/start" && req.method === "POST") {
+    // 任务栏「陪玩程序」启动键：和开机任务同一入口（start-on-boot.ps1，顺带起 gsv-lite 8791）
+    if (await pushPortAlive()) {
+      sendJson(res, 200, { ok: true, online: true, message: "game-buddy 已在跑" });
+      return true;
+    }
+    const script = join(GB_REPO, "start-on-boot.ps1");
+    if (!existsSync(script)) {
+      sendJson(res, 500, { ok: false, message: `找不到 ${script}` });
+      return true;
+    }
+    try {
+      // windowsHide = CREATE_NO_WINDOW（真不分配控制台）；不能加 detached:true——
+      // Windows 下 detached = DETACHED_PROCESS，powershell/conhost 这类控制台
+      // 程序没控制台会秒退、脚本根本不跑（2026-11-11 实测）。unref 让 node 不等它
+      const child = spawn(
+        "powershell",
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
+        { cwd: GB_REPO, stdio: "ignore", windowsHide: true },
+      );
+      child.unref();
+      sendJson(res, 200, { ok: true, online: false, message: "已拉起 game-buddy（几秒后徽章亮起）" });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, message: error instanceof Error ? error.message : String(error) });
+    }
+    return true;
+  }
+  if (url.pathname === "/api/game-buddy/stop" && req.method === "POST") {
+    // 任务栏「陪玩程序」停止键：8796 {"cmd":"quit"} → 主线程 destroy 优雅退出
+    try {
+      await pushGameBuddyCommand({ cmd: "quit" });
+      sendJson(res, 200, { ok: true, message: "已让 game-buddy 退出" });
+    } catch (error) {
+      sendJson(res, 503, {
+        ok: false,
+        message: `game-buddy 不在线（${error instanceof Error ? error.message : String(error)}）`,
+      });
+    }
+    return true;
+  }
   if (url.pathname === "/api/game-buddy/idle-cam" && req.method === "GET") {
     sendJson(res, 200, await fetchIdleCamStatus());
     return true;
