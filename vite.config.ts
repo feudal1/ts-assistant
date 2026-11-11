@@ -86,10 +86,14 @@ function isPublicTunnelHost(hostHeader: string): boolean {
     host.endsWith(".lhr.life") ||
     host.endsWith(".localhost.run") ||
     host.endsWith(".serveo.net") ||
-    host.endsWith(".loclx.io") ||
-    host.endsWith(".ts.net") ||
-    host.startsWith("100.")
+    host.endsWith(".loclx.io")
   );
+}
+
+/** Packed static build for high-latency links: public tunnels and Tailscale mesh. */
+function isPackedBuildHost(hostHeader: string): boolean {
+  const host = hostHeader.split(":")[0].toLowerCase();
+  return isPublicTunnelHost(host) || host.endsWith(".ts.net") || host.startsWith("100.");
 }
 
 
@@ -235,23 +239,26 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
       const distDir = path.resolve(projectRoot, "dist-web");
       let logged = false;
       server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
-        if (!isPublicTunnelHost(String(req.headers.host || ""))) {
+        const hostHeader = String(req.headers.host || "");
+        if (!isPackedBuildHost(hostHeader)) {
           next();
           return;
         }
         const rawUrl = req.url || "/";
         const urlPath = decodeURIComponent(rawUrl.split("?")[0] || "/");
-        // Force SPA onto feudal3d tab
-        if ((urlPath === "/" || urlPath === "/index.html") && !rawUrl.includes("initialTab=")) {
-          res.statusCode = 302;
-          res.setHeader("Location", "/?initialTab=feudal3d");
-          res.setHeader("Cache-Control", "no-store");
-          res.end();
-          return;
-        }
-        if (!isFeudal3dPublicPath(rawUrl)) {
-          denyFeudal3dPublic(res, rawUrl);
-          return;
+        // Public intranet tunnels stay feudal3d-only. Mesh (100.x / *.ts.net) serves the full assistant; / is the menu home.
+        if (isPublicTunnelHost(hostHeader)) {
+          if ((urlPath === "/" || urlPath === "/index.html") && !rawUrl.includes("initialTab=")) {
+            res.statusCode = 302;
+            res.setHeader("Location", "/?initialTab=feudal3d");
+            res.setHeader("Cache-Control", "no-store");
+            res.end();
+            return;
+          }
+          if (!isFeudal3dPublicPath(rawUrl)) {
+            denyFeudal3dPublic(res, rawUrl);
+            return;
+          }
         }
         // Only Feudal3D APIs go through Vite proxy; never expose other /api/* on public Host
         const feudalApi =
