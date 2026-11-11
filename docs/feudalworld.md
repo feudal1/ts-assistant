@@ -68,6 +68,15 @@ npm run megascan-town            # = node scripts/build-megascan-town.mjs（加 
 
 脚本两阶段：先把每个源 GLB 缓存优化到 `C:/my_data/endfield_mods/_megatown-cache`（webp1024 贴图 + 焊接 + 简化），再按布局表摆实例、生成地面/河道/水面导出单文件。摆位坐标 = 各资产包围盒中心；注意源 GLB 的 leaf 节点普遍烘了 -90°X 旋转，居中只能改平移列（`scripts/build-megascan-town.mjs` 里有注释）。外部场景同样无碰撞。
 
+跨骨架动作重定向：`scripts/retarget-motion.mjs` 把任意人物模型（pmx/fbx/glb）+ 任意来源动作（vmd 直接绑、fbx/glb 走 SkeletonUtils.retargetClip 世界空间重定向）烘成单文件带动画 GLB——两侧骨名先归一到标准人形键（hips/spine/arm/leg…，mixamorig 前缀与 MMD 日文名都能认），目标骨长和绑定姿势自动保留，髋部平移按两侧髋高比缩放，配不上的骨名用 `--map <json>`（标准键→源骨名）手动补：
+
+```powershell
+npm run retarget-motion -- <模型.pmx|fbx|glb> <输出.glb> <动作1> [动作2...] [--in-place] [--map m.json] [--report]
+node scripts/anim-check.mjs <输出.glb> <截图前缀> [clip名]   # 验收：侧面 0/25/50/75% 帧 + 骨架图
+```
+
+`--in-place` 去掉髋骨水平位移做原地循环。Mixamo 下的 FBX/GLB、MMD 配的 VMD、别家动画 GLB 都能当动作源；PMX 的 Toon 材质导出时自动转 Standard。
+
 ## 资源单独下载
 
 现有角色、动作、武器和大场景已放在独立的[私有 Gitee 资源库](https://gitee.com/feudal_1/feudalworld-assets)。首版压缩约 439.92 MiB，分成 16 个不超过 40 MiB 的包；源码仓库不保存这些二进制文件。
