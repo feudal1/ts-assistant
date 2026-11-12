@@ -138,12 +138,25 @@ const GAME_PROCESS_PATTERNS = [
   /^monsterhunterworld\.exe$/i,
 ];
 
+// Sifu 专属侧车：游戏内 dsound.dll 只读写 %TEMP%\GameBuddySifu 的文件，
+// sifu_bridge.py 负责 state.json -> 8809 /aiped/state、commands.json <- 大脑。
+// 没有它 AI 指令永远到不了游戏（"让它打打不了"），game-buddy 也收不到心跳
+// 会误判没游戏、走闲时截屏——边打游戏边全屏截图就是"很卡"。所以它必须跟
+// Sifu 进程同生共死，而不是跟 game-buddy。
+const SIFU_PROCESS_NAME = "sifu-win64-shipping.exe";
+const SIFU_BRIDGE_SCRIPT = fileURLToPath(
+  new URL("../../game-dev/sifu/bridge/sifu_bridge.py", import.meta.url),
+);
+const SIFU_BRIDGE_CHECK_MS = 60000; // 游戏进行中每分钟确认桥还活着，避免进程拉起抖动
+
 const WATCH_INTERVAL_MS = 8000;
 
 let watchGameRunning = false;
 let watchAutoStarted = false;
 let watchSuppressed = false;
 let watchTimer = null;
+let sifuBridgeSeen = false;
+let sifuBridgeCheckedAt = 0;
 
 /** 枚举当前进程名集合；失败返回 null（保持原状，绝不能当成"没游戏"误杀）。 */
 function listRunningProcessNames() {
@@ -180,6 +193,51 @@ function startGameBuddyProcess() {
   return true;
 }
 
+/** 按命令行找 sifu_bridge.py 进程 PID（不依赖本进程 spawn 句柄，重启后也能找回）。 */
+function findSifuBridgePids() {
+  return new Promise((resolve) => {
+    execFile(
+      "powershell",
+      [
+        "-NoProfile",
+        "-Command",
+        "(Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | " +
+          "Where-Object { $_.CommandLine -match 'sifu_bridge' } | " +
+          "Select-Object -ExpandProperty ProcessId) -join ','",
+      ],
+      { timeout: 8000, windowsHide: true },
+      (error, stdout) => {
+        if (error) return resolve([]);
+        resolve(
+          String(stdout)
+            .split(",")
+            .map((s) => parseInt(s.trim(), 10))
+            .filter((n) => Number.isInteger(n) && n > 0),
+        );
+      },
+    );
+  });
+}
+
+function startSifuBridge() {
+  if (!existsSync(SIFU_BRIDGE_SCRIPT)) return false;
+  // pythonw：纯后台轮询进程，stdio 全丢；不要 detached（同上的 CREATE_NO_WINDOW 坑）。
+  const child = spawn("pythonw", [SIFU_BRIDGE_SCRIPT], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  child.unref();
+  return true;
+}
+
+async function stopSifuBridge() {
+  const pids = await findSifuBridgePids();
+  for (const pid of pids) {
+    execFile("taskkill", ["/PID", String(pid), "/F"], { windowsHide: true }, () => {});
+  }
+  return pids.length;
+}
+
 async function gameBuddyWatchTick() {
   const names = await listRunningProcessNames();
   if (names === null) return;
@@ -196,6 +254,11 @@ async function gameBuddyWatchTick() {
 
   if (!game) {
     watchSuppressed = false;
+    if (sifuBridgeSeen) {
+      sifuBridgeSeen = false;
+      const killed = await stopSifuBridge();
+      if (killed > 0) console.log(`[game-buddy-watch] Sifu 已退出 -> 已停 sifu_bridge x${killed}`);
+    }
     if (watchGameRunning && watchAutoStarted) {
       watchAutoStarted = false;
       try {
@@ -207,6 +270,22 @@ async function gameBuddyWatchTick() {
     }
     watchGameRunning = false;
     return;
+  }
+
+  if (names.has(SIFU_PROCESS_NAME)) {
+    const now = Date.now();
+    if (!sifuBridgeSeen || now - sifuBridgeCheckedAt > SIFU_BRIDGE_CHECK_MS) {
+      sifuBridgeCheckedAt = now;
+      const pids = await findSifuBridgePids();
+      if (pids.length === 0 && startSifuBridge()) {
+        console.log("[game-buddy-watch] Sifu 在跑 -> 已拉起 sifu_bridge");
+      }
+    }
+    sifuBridgeSeen = true;
+  } else if (sifuBridgeSeen) {
+    sifuBridgeSeen = false;
+    const killed = await stopSifuBridge();
+    if (killed > 0) console.log(`[game-buddy-watch] Sifu 已退出 -> 已停 sifu_bridge x${killed}`);
   }
 
   watchGameRunning = true;
