@@ -17,7 +17,7 @@
 //                                       GTA 线，2026-11-04 前的旧行没标 source，过滤后不出现）
 // 正本在 game-buddy/app/main.py（_idle_cam_status / _push_server）；这里只做转发，不存状态。
 import net from "node:net";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,6 +121,119 @@ function pushPortAlive(timeoutMs = 800) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// 游戏进程看守（2026-11-14，用户拍板）：检测到受支持的游戏在跑就自动拉起
+// game-buddy，游戏全部退出后看守自动把它关掉。任务栏 start/stop 只管闲时——
+// 游戏里按 stop 立刻退出并且本局不再自动拉起（尊重手动指令）；手动启动的
+// 实例（不是看守拉起的）游戏退出后照常留着。
+// 进程名匹配列表即「game-buddy 认识的游戏」：Sifu / GTA5传承版 / FiveM /
+// L4D2 / MHW。新增支持的游戏往这里加一行。
+
+const GAME_PROCESS_PATTERNS = [
+  /^sifu-win64-shipping\.exe$/i,
+  /^gta5_enhanced(_be)?\.exe$/i,
+  /^gta5\.exe$/i,
+  /^fivem.*\.exe$/i,
+  /^left4dead2\.exe$/i,
+  /^monsterhunterworld\.exe$/i,
+];
+
+const WATCH_INTERVAL_MS = 8000;
+
+let watchGameRunning = false;
+let watchAutoStarted = false;
+let watchSuppressed = false;
+let watchTimer = null;
+
+/** 枚举当前进程名集合；失败返回 null（保持原状，绝不能当成"没游戏"误杀）。 */
+function listRunningProcessNames() {
+  return new Promise((resolve) => {
+    execFile(
+      "tasklist",
+      ["/FO", "CSV", "/NH"],
+      { timeout: 8000, windowsHide: true },
+      (error, stdout) => {
+        if (error) return resolve(null);
+        const names = new Set();
+        for (const line of String(stdout).split(/\r?\n/)) {
+          const m = /^"([^"]+)"/.exec(line.trim());
+          if (m) names.add(m[1].toLowerCase());
+        }
+        resolve(names);
+      },
+    );
+  });
+}
+
+/** 和开机任务同一入口（start-on-boot.ps1，顺带起 gsv-lite 8791）。 */
+function startGameBuddyProcess() {
+  const script = join(GB_REPO, "start-on-boot.ps1");
+  if (!existsSync(script)) return false;
+  // windowsHide = CREATE_NO_WINDOW；不能加 detached:true（Windows 下 =
+  // DETACHED_PROCESS，powershell 没控制台秒退、脚本根本不跑，实测踩过）。
+  const child = spawn(
+    "powershell",
+    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
+    { cwd: GB_REPO, stdio: "ignore", windowsHide: true },
+  );
+  child.unref();
+  return true;
+}
+
+async function gameBuddyWatchTick() {
+  const names = await listRunningProcessNames();
+  if (names === null) return;
+  let game = false;
+  for (const name of names) {
+    for (const re of GAME_PROCESS_PATTERNS) {
+      if (re.test(name)) {
+        game = true;
+        break;
+      }
+    }
+    if (game) break;
+  }
+
+  if (!game) {
+    watchSuppressed = false;
+    if (watchGameRunning && watchAutoStarted) {
+      watchAutoStarted = false;
+      try {
+        await pushGameBuddyCommand({ cmd: "quit" });
+        console.log("[game-buddy-watch] 游戏已退出 -> 已让 game-buddy 退出");
+      } catch {
+        /* 已死/已退，无需处理 */
+      }
+    }
+    watchGameRunning = false;
+    return;
+  }
+
+  watchGameRunning = true;
+  if (watchSuppressed) return;
+  if (await pushPortAlive()) return; // 已在跑（手动或看守拉起都算）
+  if (startGameBuddyProcess()) {
+    watchAutoStarted = true;
+    console.log("[game-buddy-watch] 检测到游戏进程 -> 已拉起 game-buddy");
+  }
+}
+
+/** 任务栏 stop 键点下时通知看守：游戏里手动关 = 本局不再自动拉起。 */
+export function noteGameBuddyUserStop() {
+  if (watchGameRunning) {
+    watchSuppressed = true;
+    watchAutoStarted = false;
+  }
+}
+
+/** chat-proxy 启动时调用一次；进程生命周期跟随 8787。 */
+export function startGameBuddyWatcher() {
+  if (watchTimer) return;
+  void gameBuddyWatchTick();
+  watchTimer = setInterval(() => void gameBuddyWatchTick(), WATCH_INTERVAL_MS);
+  watchTimer.unref();
+}
+
 export async function handleGameBuddy(req, res) {
   const url = new URL(req.url || "/", "http://127.0.0.1");
   if (url.pathname === "/api/game-buddy/start" && req.method === "POST") {
@@ -135,15 +248,7 @@ export async function handleGameBuddy(req, res) {
       return true;
     }
     try {
-      // windowsHide = CREATE_NO_WINDOW（真不分配控制台）；不能加 detached:true——
-      // Windows 下 detached = DETACHED_PROCESS，powershell/conhost 这类控制台
-      // 程序没控制台会秒退、脚本根本不跑（2026-11-11 实测）。unref 让 node 不等它
-      const child = spawn(
-        "powershell",
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
-        { cwd: GB_REPO, stdio: "ignore", windowsHide: true },
-      );
-      child.unref();
+      startGameBuddyProcess();
       sendJson(res, 200, { ok: true, online: false, message: "已拉起 game-buddy（几秒后徽章亮起）" });
     } catch (error) {
       sendJson(res, 500, { ok: false, message: error instanceof Error ? error.message : String(error) });
@@ -152,6 +257,7 @@ export async function handleGameBuddy(req, res) {
   }
   if (url.pathname === "/api/game-buddy/stop" && req.method === "POST") {
     // 任务栏「陪玩程序」停止键：8796 {"cmd":"quit"} → 主线程 destroy 优雅退出
+    noteGameBuddyUserStop();
     try {
       await pushGameBuddyCommand({ cmd: "quit" });
       sendJson(res, 200, { ok: true, message: "已让 game-buddy 退出" });

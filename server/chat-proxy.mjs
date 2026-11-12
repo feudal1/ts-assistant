@@ -9489,6 +9489,9 @@ server.listen(PORT, HOST, () => {
     `chat proxy: http://127.0.0.1:${PORT}/api/chat  listen=${HOST}:${PORT}  ReAct: on  image-vector: /api/image-vector${lanHint}`,
   );
   startHinaStoryListener();
+  // 游戏进程看守：受支持的游戏在跑就拉起 game-buddy，游戏退出自动退出（闲时
+  // 手动控制仍走任务栏 start/stop）
+  startGameBuddyWatcher();
   // dist-web（公网隧道/iPad 的打包页）：启动查一遍，之后每 5 分钟巡检，源码更新就后台重打
   void ensureDistWebFresh("startup");
   setInterval(() => void ensureDistWebFresh("interval"), 300_000).unref();
@@ -9581,7 +9584,7 @@ import { handleSkyrimAi } from "./skyrimAiControl.mjs";
 import { ensureSkyrimLiveProxy, handleSkyrimLive } from "./skyrimLiveProxy.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
-import { handleGameBuddy } from "./gameBuddy.mjs";
+import { handleGameBuddy, startGameBuddyWatcher } from "./gameBuddy.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";
 import { handleHinaStory, startHinaStoryListener } from "./hinaStoryProxy.mjs";
 import { handleCustomStory } from "./customStory.mjs";
