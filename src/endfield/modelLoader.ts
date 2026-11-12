@@ -694,8 +694,7 @@ export function bindVmdToRig(
     // PMX grant solver already applies this rotation. A copied track would apply it twice.
     const inheritsRotation = grants?.some((grant) => grant.index === targetIndex &&
       grant.parentIndex === sourceIndex && grant.affectRotation && grant.ratio !== 0);
-    if (/^(upperleg|lowerleg|foot)[LR]$/.test(normalizeBoneKey(actual)) &&
-      boneNames.has(deformationBone) && !selectedSources.has(deformationBone) && !inheritsRotation) {
+    if (boneNames.has(deformationBone) && !selectedSources.has(deformationBone) && !inheritsRotation) {
       selectedSources.set(deformationBone, sourceName);
     }
   }

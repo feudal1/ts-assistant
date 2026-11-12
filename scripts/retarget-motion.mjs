@@ -1,5 +1,8 @@
 // 跨骨架动作重定向烘焙：任意人物模型 + 任意来源动作 → 单文件带动画 GLB。
 //   node scripts/retarget-motion.mjs <模型.{pmx,fbx,glb,gltf}> <输出.glb> <动作1.{vmd,fbx,glb}> [动作2...]
+//   --via <模型>  VMD 先绑到该模型骨架（动作的作者模型），再经标准骨名重定向到目标——
+//                 解决「动作是给别的绑定做的」时直接绑到目标会摆位姿势崩（脊柱前弯等）。
+//   --vmd-out <目录> 额外把每个输出 clip 写成贴合目标骨架的 .vmd（应用内 MMD 链路直接可用）
 //   --in-place   去掉髋骨水平位移（原地踏步，适合游戏内循环播放）
 //   --map <json> 追加「标准骨名 → 目标骨骼名」覆盖表（映射缺漏时手动补）
 //   --report     打印骨名映射明细
@@ -13,16 +16,47 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import iconv from "iconv-lite";
 
 const args = process.argv.slice(2);
 const flags = { inPlace: args.includes("--in-place"), report: args.includes("--report") };
 const mapIdx = args.indexOf("--map");
 flags.mapFile = mapIdx >= 0 ? args[mapIdx + 1] : null;
-const positional = args.filter((a, i) => !a.startsWith("--") && a !== flags.mapFile);
+const viaIdx = args.indexOf("--via");
+flags.viaFile = viaIdx >= 0 ? args[viaIdx + 1] : null;
+const vmdIdx = args.indexOf("--vmd-out");
+flags.vmdOut = vmdIdx >= 0 ? args[vmdIdx + 1] : null;
+const flagArgs = new Set([flags.mapFile, flags.viaFile, flags.vmdOut].filter(Boolean));
+const positional = args.filter((a) => !a.startsWith("--") && !flagArgs.has(a));
 const [modelPath, outPath, ...motionPaths] = positional;
 if (!modelPath || !outPath || !motionPaths.length) {
   console.error("usage: node scripts/retarget-motion.mjs <model.{pmx,fbx,glb}> <out.glb> <motion...> [--in-place] [--map m.json] [--report]");
   process.exit(2);
+}
+
+// ---- VMD 写盘：clip 序列化结果 → 目标骨架可直接绑的 .vmd ----
+const VMD_INTERP = Uint8Array.from([
+  20, 20, 20, 20, 107, 107, 107, 107, 20, 20, 20, 20, 107, 107, 107, 107, 1,
+  ...new Array(47).fill(0),
+]);
+function writeVmdFile(file, modelName, motions) {
+  const header = Buffer.alloc(30, 0);
+  Buffer.from("Vocaloid Motion Data 0002", "ascii").copy(header);
+  const name = Buffer.alloc(20, 0);
+  iconv.encode(modelName, "Shift_JIS").subarray(0, 20).copy(name);
+  const parts = [header, name];
+  const count = Buffer.alloc(4); count.writeUInt32LE(motions.length); parts.push(count);
+  for (const mo of motions) {
+    const rec = Buffer.alloc(111, 0);
+    iconv.encode(mo.boneName, "Shift_JIS").subarray(0, 15).copy(rec);
+    rec.writeUInt32LE(mo.frameNum, 15);
+    for (let i = 0; i < 3; i++) rec.writeFloatLE(mo.position[i], 19 + i * 4);
+    for (let i = 0; i < 4; i++) rec.writeFloatLE(mo.rotation[i], 31 + i * 4);
+    Buffer.from(VMD_INTERP).copy(rec, 47);
+    parts.push(rec);
+  }
+  parts.push(Buffer.alloc(20, 0)); // morph/camera/light/selfshadow/ik 各 u32 计数 = 0
+  fs.writeFileSync(file, Buffer.concat(parts));
 }
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -32,17 +66,20 @@ const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "retarget-"));
 const filesDir = path.join(appDir, "files");
 
 // 模型整目录拷贝（PMX 贴图按相对路径找）；动作只拷文件本体。
+const copyTree = (srcDir, dstDir) => {
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const src = path.join(entry.parentPath ?? entry.path, entry.name);
+    const dst = path.join(dstDir, path.relative(srcDir, src));
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+  }
+};
 const modelDir = path.dirname(path.resolve(modelPath));
 const modelName = path.basename(modelPath);
-fs.mkdirSync(path.join(filesDir, "model"), { recursive: true });
-for (const entry of fs.readdirSync(modelDir, { recursive: true, withFileTypes: true })) {
-  if (!entry.isFile()) continue;
-  const src = path.join(entry.parentPath ?? entry.path, entry.name);
-  const rel = path.relative(modelDir, src);
-  const dst = path.join(filesDir, "model", rel);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.copyFileSync(src, dst);
-}
+copyTree(modelDir, path.join(filesDir, "model"));
+if (flags.viaFile) copyTree(path.dirname(path.resolve(flags.viaFile)), path.join(filesDir, "via"));
 for (const m of motionPaths) {
   fs.copyFileSync(path.resolve(m), path.join(filesDir, path.basename(m)));
 }
@@ -63,6 +100,7 @@ const MOTIONS = ${JSON.stringify(motionPaths.map((m) => `/f/${path.basename(m)}`
 const MAP_OVERRIDE = ${JSON.stringify(mapOverride)};
 const IN_PLACE = ${flags.inPlace};
 const REPORT = ${flags.report};
+const VIA = ${JSON.stringify(flags.viaFile ? `/f/via/${path.basename(flags.viaFile)}` : null)};
 const log = (...a) => console.log("[rt]", ...a);
 
 // ---------- 标准骨名归一（与 modelLoader.ts 的 normalizeBoneKey 同源） ----------
@@ -101,6 +139,10 @@ function normalizeBoneKey(name) {
     side = base.slice(-1).toUpperCase(); base = base.slice(0, -1);
   }
   base = base.replaceAll("ＩＫ", "ik").replaceAll("ひじ", "forearm").replaceAll("ヒジ", "forearm");
+  // MMD 形变骨（左足首D 等）：剥掉 D 尾缀归并到同名标准骨——D 骨才是蒙皮实际跟随的骨
+  if (/d$/.test(base) && (BONE_ALIASES[base.slice(0, -1)] || /[^\\x00-\\x7f]/.test(base.slice(0, -1)))) {
+    base = base.slice(0, -1);
+  }
   // mixamorig:LeftHandThumb1 → thumb1L：指名+序号
   const fing = base.match(/^(thumb|index|middle|ring|pinky)(\\d+)?$/);
   if (fing) return (BONE_ALIASES[fing[1]] ?? fing[1]) + (fing[2] ?? "") + side;
@@ -156,15 +198,11 @@ function bindVmdToTarget(vmd, skinned) {
     if (!actual || picked.has(actual)) { unmatched.push(s); continue; }
     picked.set(actual, s);
   }
-  // PMX 的 D 骨（蒙皮实际绑的形变骨）继承旋转
-  const grants = skinned.geometry?.userData?.MMD?.grants ?? [];
+  // PMX 的 D 骨（蒙皮实际跟随的形变骨，左足首D 等）：输出是无 grant 解算器的纯 GLB，
+  // 必须把旋转直接写到 D 骨上，否则腿等部位在导出文件里不会动。
   for (const [actual, s] of [...picked]) {
     const dName = actual + "D";
-    const si = bones.findIndex(b => b.name === actual);
-    const di = bones.findIndex(b => b.name === dName);
-    const inherits = grants.some(g => g.index === di && g.parentIndex === si && g.affectRotation && g.ratio !== 0);
-    if (/^(upperleg|lowerleg|foot)[LR]$/.test(normalizeBoneKey(actual)) && boneNames.has(dName) && !picked.has(dName) && !inherits)
-      picked.set(dName, s);
+    if (boneNames.has(dName) && !picked.has(dName)) picked.set(dName, s);
   }
   const motions = [];
   for (const [actual, s] of picked) for (const mo of groups.get(s)) motions.push({ ...mo, boneName: actual });
@@ -187,24 +225,70 @@ const tHipKey = hipKeyFor(new Set(tByKey.keys())) ?? "hips";
 const tHip = tByKey.get(tHipKey);
 const tHipY = tHip ? tHip.getWorldPosition(new THREE.Vector3()).y : 1;
 
+function buildBindingMesh(skinned) {
+  const bindPose = skinned.userData.bindPose;
+  const m = {
+    skeleton: {
+      bones: skinned.skeleton.bones.map((b, i) => ({
+        name: b.name, position: bindPose?.[i] ?? b.position,
+      })),
+      getBoneByName: (n) => m.skeleton.bones.find(b => b.name === n),
+    },
+  };
+  return m;
+}
+
+// 共享重定向：源骨架对象（带 .skeleton）+ 源 clip → 目标 clip
+function retargetOne(srcObj, sBones, clip, clipName) {
+  const sByKey = new Map(sBones.map(b => [normalizeBoneKey(b.name), b]));
+  const names = {}, missed = [];
+  for (const tb of tBones) {
+    const key = normalizeBoneKey(tb.name);
+    const override = MAP_OVERRIDE[key];
+    const sb = override ? sBones.find(b => b.name === override) : sByKey.get(key);
+    if (sb) names[tb.name] = sb.name; else missed.push(\`\${tb.name}(\${key})\`);
+  }
+  // 源髋骨 = 带根平移的骨：MMD 是 センター(center)，Mixamo 系是 Hips(hips)
+  const sHipBone = ["center", "hips", "lowerbody"].map(k => sByKey.get(k)).find(Boolean);
+  srcObj.updateMatrixWorld(true);
+  const sHipY = sHipBone ? sHipBone.getWorldPosition(new THREE.Vector3()).y : 1;
+  const scale = sHipY !== 0 ? tHipY / sHipY : 1;
+  log(clipName, "mapped", Object.keys(names).length, "/", tBones.length, "bones; hip", sHipBone?.name, "scale", scale.toFixed(3));
+  if (missed.length) log("unmatched target bones:", missed.slice(0, 12).join(", "));
+  if (REPORT) log("name map:", JSON.stringify(names));
+  const rc = retargetClip(target, srcObj, clip, {
+    names, hip: sHipBone?.name ?? "hips", scale, fps: 30, useTargetMatrix: true,
+  });
+  rc.name = clipName;
+  log("retargeted", rc.name, rc.duration.toFixed(2) + "s", rc.tracks.length, "tracks");
+  return rc;
+}
+
+const viaModel = VIA ? await loadAny(VIA) : null;
+if (viaModel) {
+  if (!viaModel.skinned) throw new Error("--via 模型里找不到 SkinnedMesh");
+  viaModel.skinned.userData.bindPose ??= viaModel.skinned.skeleton.bones.map(b => b.position.clone());
+  viaModel.root.updateMatrixWorld(true);
+  log("via model bones", bonesOf(viaModel.skinned).length);
+}
+
 const outClips = [];
 for (const url of MOTIONS) {
   const ext = url.toLowerCase().split(".").pop();
   const clipName = decodeURIComponent(url.split("/").pop()).replace(/\\.[^.]+$/, "");
   if (ext === "vmd") {
     const vmd = await new Promise((res, rej) => new MMDLoader().loadVMD(url, res, undefined, rej));
+    if (viaModel) {
+      // 先绑到动作原作者的骨架，再按标准骨名重定向到目标
+      const { vmd: bound, matched, unmatched } = bindVmdToTarget(vmd, viaModel.skinned);
+      log(clipName, "vmd→via matched", matched, unmatched.length ? "unmatched:" + unmatched.slice(0, 5).join(",") : "");
+      const clip = new MMDLoader().animationBuilder.build(bound, buildBindingMesh(viaModel.skinned));
+      outClips.push(retargetOne(viaModel.skinned, viaModel.skinned.skeleton.bones, clip, clipName));
+      continue;
+    }
     const { vmd: bound, matched, unmatched } = bindVmdToTarget(vmd, target);
     log(clipName, "vmd matched", matched, unmatched.length ? "unmatched:" + unmatched.slice(0, 5).join(",") : "");
-    const bindPose = target.userData.bindPose;
-    const bindingMesh = {
-      skeleton: {
-        bones: target.skeleton.bones.map((b, i) => ({
-          name: b.name, position: bindPose?.[i] ?? b.position,
-        })),
-        getBoneByName: (n) => bindingMesh.skeleton.bones.find(b => b.name === n),
-      },
-    };
-    const clip = new MMDLoader().animationBuilder.build(bound, bindingMesh);
+    const clip = new MMDLoader().animationBuilder.build(bound, buildBindingMesh(target));
     clip.name = clipName;
     outClips.push(clip);
     continue;
@@ -213,34 +297,14 @@ for (const url of MOTIONS) {
   const src = await loadAny(url);
   const sBones = bonesOf(src.skinned ?? src.root);
   if (!sBones.length) { log(clipName, "no source bones, skipped"); continue; }
-  const sByKey = new Map(sBones.map(b => [normalizeBoneKey(b.name), b]));
-  // names: 目标骨名 → 源骨名（按标准键对齐；--map 可手动补键名）
-  const names = {}, missed = [];
-  for (const tb of tBones) {
-    const key = normalizeBoneKey(tb.name);
-    const override = MAP_OVERRIDE[key];
-    const sb = override ? sBones.find(b => b.name === override) : sByKey.get(key);
-    if (sb) names[tb.name] = sb.name; else missed.push(\`\${tb.name}(\${key})\`);
-  }
-  const sHipKey = hipKeyFor(new Set(sByKey.keys())) ?? "hips";
-  const sHipBone = sByKey.get(sHipKey);
-  src.root.updateMatrixWorld(true);
-  const sHipY = sHipBone ? sHipBone.getWorldPosition(new THREE.Vector3()).y : 1;
-  const scale = sHipY !== 0 ? tHipY / sHipY : 1;
-  log(clipName, "mapped", Object.keys(names).length, "/", tBones.length, "bones; hip", sHipBone?.name, "scale", scale.toFixed(3));
-  if (missed.length) log("unmatched target bones:", missed.slice(0, 12).join(", "));
-  if (REPORT) log("name map:", JSON.stringify(names));
   // mixer 绑在含骨架根的对象上（PropertyBinding 会经 root.skeleton 解析骨骼轨迹），
   // 无蒙皮的纯骨骼 FBX 就把 skeleton 挂到 root 上。
   const srcObj = src.skinned ?? src.root;
   srcObj.skeleton ??= new THREE.Skeleton(sBones);
+  srcObj.updateMatrixWorld(true);
   for (const clip of src.animations ?? []) {
-    const rc = retargetClip(target, srcObj, clip, {
-      names, hip: sHipBone?.name ?? "hips", scale, fps: 30, useTargetMatrix: true,
-    });
-    rc.name = src.animations.length > 1 ? \`\${clipName}·\${clip.name}\` : clipName;
-    outClips.push(rc);
-    log("retargeted", rc.name, rc.duration.toFixed(2) + "s", rc.tracks.length, "tracks");
+    const name = src.animations.length > 1 ? \`\${clipName}·\${clip.name}\` : clipName;
+    outClips.push(retargetOne(srcObj, sBones, clip, name));
   }
 }
 
@@ -260,6 +324,48 @@ for (const clip of outClips) {
       for (let i = 0; i + 2 < v.length; i += 3) { v[i] = v[0]; v[i + 2] = v[2]; }
     }
   }
+}
+
+// --vmd-out：把 clip 序列化成 VMD motion 列表（目标骨架本地四元数 + 髋骨位置偏移）
+const VMD_OUT = ${flags.vmdOut ? "true" : "false"};
+if (VMD_OUT) {
+  const bindPosOf = (bone) => {
+    const i = target.skeleton.bones.indexOf(bone);
+    return target.userData.bindPose?.[i] ?? bone.position;
+  };
+  window.__VMD_CLIPS = JSON.stringify(outClips.map(clip => {
+    const byBone = new Map();
+    for (const tr of clip.tracks) {
+      const m = tr.name.match(/^(.+)\.(quaternion|position)$/);
+      if (!m || !boneNameSet.has(m[1])) continue;
+      const e = byBone.get(m[1]) ?? {};
+      e[m[2]] = tr; byBone.set(m[1], e);
+    }
+    const motions = [];
+    for (const [name, e] of byBone) {
+      const q = e.quaternion;
+      if (!q) continue;
+      const bone = target.skeleton.getBoneByName(name);
+      const bp = bone ? bindPosOf(bone) : { x: 0, y: 0, z: 0 };
+      const p = e.position;
+      let px = 0, py = 0, pz = 0, pw = 0;
+      for (let i = 0; i < q.times.length; i++) {
+        const qv = [q.values[4*i], q.values[4*i+1], q.values[4*i+2], q.values[4*i+3]];
+        // VMD 按四元数球面插值，先保证半球连续防闪
+        if (i > 0 && px*qv[0] + py*qv[1] + pz*qv[2] + pw*qv[3] < 0) { qv[0]*=-1; qv[1]*=-1; qv[2]*=-1; qv[3]*=-1; }
+        [px, py, pz, pw] = qv;
+        motions.push({
+          boneName: name,
+          frameNum: Math.round(q.times[i] * 30),
+          position: p && i < p.times.length
+            ? [p.values[3*i] - bp.x, p.values[3*i+1] - bp.y, p.values[3*i+2] - bp.z]
+            : [0, 0, 0],
+          rotation: qv,
+        });
+      }
+    }
+    return { name: clip.name, motions };
+  }));
 }
 
 // Toon 材质 GLTFExporter 不认，换成 Standard 保留贴图和颜色
@@ -313,6 +419,16 @@ try {
   fs.writeFileSync(outPath, glb);
   console.log(JSON.parse(await page.evaluate(() => window.__REPORT)));
   console.log("wrote", path.resolve(outPath), `${(glb.length / 1e6).toFixed(1)}MB`);
+  if (flags.vmdOut) {
+    const vmdDir = path.resolve(flags.vmdOut);
+    fs.mkdirSync(vmdDir, { recursive: true });
+    const modelName = path.basename(modelPath).replace(/\.[^.]+$/, "");
+    for (const clip of JSON.parse(await page.evaluate(() => window.__VMD_CLIPS ?? "[]"))) {
+      const f = path.join(vmdDir, `${clip.name}.vmd`);
+      writeVmdFile(f, modelName, clip.motions);
+      console.log("wrote", f, clip.motions.length, "keys");
+    }
+  }
 } finally {
   await browser.close();
   server.close();
