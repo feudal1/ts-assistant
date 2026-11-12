@@ -5,6 +5,8 @@ export interface SelfSimTrade {
   shares: number;
   cost?: number;
   strategy?: string;
+  /** 触发的判断标准（哪条规则命中），由账本生成方填写 */
+  reason?: string;
 }
 
 export interface SelfSimBook {

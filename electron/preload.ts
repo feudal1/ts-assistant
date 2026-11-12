@@ -349,6 +349,7 @@ const api: ElectronApi = {
   },
   fetchStockDaily: (code, name) => ipcRenderer.invoke("stock:fetch-daily", code, name),
   fetchStockMinute: (code, scale, name) => ipcRenderer.invoke("stock:fetch-minute", code, scale, name),
+  fetchSelfSimLedger: () => ipcRenderer.invoke("stock:fetch-self-sim-ledger"),
   fetchStockPickFilters: (code) => ipcRenderer.invoke("stock:fetch-pick-filters", code),
   fetchStockBigMoney: (code) => ipcRenderer.invoke("stock:fetch-big-money", code),
 };

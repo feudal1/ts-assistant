@@ -5,7 +5,7 @@ import { aggregateKLines, calcMacd, calcKdj } from "./calc";
 import { analyzeAnalysis2, recentAnalysis2Signals } from "./analysis2";
 import { markToMarket, type PaperLedger } from "./paper";
 import paperLedgerJson from "./paper-000157.json";
-import { selfSimAllTrades, selfSimBooks, selfSimLedger, selfSimMarkersForCode } from "./selfSim";
+import { fetchSelfSimLedger, selfSimAllTrades, selfSimBooks, selfSimLedger as bundledSelfSimLedger, selfSimMarkersForCode } from "./selfSim";
 import {
   fetchStockExperience,
   putStockExperience,
@@ -31,6 +31,7 @@ export default function StockPage() {
   const [stocks, setStocks] = useState<StockInfo[]>(() => loadCustomStocks());
   const [selectedCode, setSelectedCode] = useState<string>(() => loadCustomStocks()[0]?.code ?? "");
   const [period, setPeriod] = useState<ChartPeriod>("day");
+  const [selfSimLedger, setSelfSimLedger] = useState(bundledSelfSimLedger);
   const [zoom, setZoom] = useState(120);
   const [adding, setAdding] = useState(false);
   const [draftCode, setDraftCode] = useState("");
@@ -299,11 +300,31 @@ export default function StockPage() {
   const analysis2Latest = analysis2Recent[0];
   const paperMtm = paperClose !== null ? markToMarket(paperLedger, paperClose) : null;
   const paperTrades = paperLedger.trades.slice(-8).reverse();
-  const selfSimBooksList = useMemo(() => selfSimBooks(selfSimLedger), []);
-  const selfSimTrades = useMemo(() => selfSimAllTrades(selfSimLedger), []);
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const next = await fetchSelfSimLedger();
+        if (!cancelled) setSelfSimLedger(next);
+      } catch {
+        // keep the bundled copy already on screen
+      }
+    };
+    void load();
+    const onVis = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+  const selfSimBooksList = useMemo(() => selfSimBooks(selfSimLedger), [selfSimLedger]);
+  const selfSimTrades = useMemo(() => selfSimAllTrades(selfSimLedger), [selfSimLedger]);
   const selfSimMarkers = useMemo(
     () => (selectedCode ? selfSimMarkersForCode(selectedCode, selfSimLedger, period) : []),
-    [selectedCode, period],
+    [selectedCode, period, selfSimLedger],
   );
   const selfSimTotalPnl = selfSimBooksList.reduce((s, b) => s + (b.cum_pnl ?? 0), 0);
   const latest = klines[klines.length - 1];
@@ -486,22 +507,6 @@ export default function StockPage() {
         >
           经验{expItems.length > 0 ? ` ${expItems.length}` : ""}
         </button>
-        {selfSimLedger.books[selectedCode] ? (
-          <button
-            type="button"
-            className="stock-tab stock-holding-btn"
-            title="导出 AI 模拟盘 30m K线买卖标记图（PNG 新窗口打开）"
-            onClick={() => {
-              const name = stocks.find((s) => s.code === selectedCode)?.name ?? "";
-              window.open(
-                `/api/stock-sim-detail?code=${selectedCode}&name=${encodeURIComponent(name)}`,
-                "_blank",
-              );
-            }}
-          >
-            导出图
-          </button>
-        ) : null}
         <div className="stock-selector">
           {stocks.map((s) => (
             <span key={s.code} className={`stock-tab-wrap ${selectedCode === s.code ? "active" : ""}`}>
@@ -1126,7 +1131,7 @@ export default function StockPage() {
                   {t.code} {t.name}
                 </button>
                 <span className="qty">{t.shares}股 @ {t.price.toFixed(2)}</span>
-                <span className="detail">{t.strategy}</span>
+                <span className="detail">{t.strategy}{t.rule ? ` · ${t.rule}` : ""}</span>
               </li>
             ))}
           </ul>
@@ -1196,6 +1201,9 @@ export default function StockPage() {
         </p>
         <p>
           大资金：近60天龙虎榜净买&gt;0、大宗平价/溢价成交、近20日主力净流入&gt;0（新浪口径），任一命中即「有大手笔买入迹象」
+        </p>
+        <p>
+          跟盘策略（30分钟线）：S13-flex=弱市门内金叉+15均线上行或低吸，crash模型分过滤，MACD死叉/跌破成本-2%/峰值回撤4%卖；S7=金叉买、峰值-1.8×ATR14跟踪止损卖；S2=60均线上行才金叉买、K下破80或MACD死叉卖。每笔成交旁的「· 」后是该次触发的判断标准
         </p>
       </footer>
     </div>

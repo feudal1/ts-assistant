@@ -29,6 +29,7 @@ import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } fr
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { readLatestSelfSimLedger } from "../selfSimLedgerFs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
@@ -1911,9 +1912,7 @@ function windowHelperScript(): string {
     "    return path.Length == 0 ? \"\" : System.IO.Path.GetFileName(path);",
     "  }",
     "  public static bool IsTaskButton(IntPtr hWnd, uint selfPid) {",
-    "    // 正常最小化的窗口仍带 WS_VISIBLE（IsWindowVisible=true）；!visible 只命中被应用",
-    "    // 藏进托盘的窗（关到托盘：先最小化再隐藏）——它们在原生任务栏也没有按钮。",
-    "    if (!IsWindowVisible(hWnd)) return false;",
+    "    if (!IsWindowVisible(hWnd) && !IsIconic(hWnd)) return false;",
     "    if ((GetWindowLong(hWnd, -20) & 0x80) != 0) return false;",
     "    int cloaked; DwmGetWindowAttribute(hWnd, 14, out cloaked, 4); if (cloaked != 0 && !IsIconic(hWnd)) return false;",
     "    RECT rc; if (!GetWindowRect(hWnd, out rc)) return false;",
@@ -1947,7 +1946,7 @@ function windowHelperScript(): string {
     "    return list.Count == 0 ? \"none\" : string.Join(\"\\u001e\", list.ToArray());",
     "  }",
     "  public static bool IsUsable(IntPtr hWnd, string exe) {",
-    "    if (!IsWindowVisible(hWnd)) return false;",
+    "    if (!IsWindowVisible(hWnd) && !IsIconic(hWnd)) return false;",
     "    if ((GetWindowLong(hWnd, -20) & 0x80) != 0) return false;",
     "    int cloaked; DwmGetWindowAttribute(hWnd, 14, out cloaked, 4); if (cloaked != 0 && !IsIconic(hWnd)) return false;",
     "    RECT rc; if (!GetWindowRect(hWnd, out rc)) return false;",
@@ -5746,6 +5745,21 @@ ipcMain.handle("stock:fetch-minute", async (_e, code: string, scale: 15 | 30 = 1
   });
   if (!resp.ok) throw new Error(`分钟线接口返回 ${resp.status}`);
   return parseSinaMinuteBars(await resp.json(), String(code || "").trim(), String(name || "").trim());
+});
+
+
+ipcMain.handle("stock:fetch-self-sim-ledger", async () => {
+  const roots = [process.cwd()];
+  try {
+    roots.push(path.dirname(fileURLToPath(import.meta.url)));
+  } catch {
+    // ignore
+  }
+  const found = readLatestSelfSimLedger(...roots);
+  if (!found) {
+    throw new Error("self_sim_ledger not found");
+  }
+  return found.ledger;
 });
 
 ipcMain.handle("stock:fetch-big-money", async (_e, rawCode: unknown) => {

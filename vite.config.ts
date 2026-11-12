@@ -9,6 +9,7 @@ import react from "@vitejs/plugin-react";
 import { lazystonesProxyPlugin } from "./vite-lazystones-proxy";
 import { feudal3dPracticePlugin } from "./vite-feudal3d-practice";
 import { feudal3dSketchLogPlugin } from "./vite-feudal3d-sketch-log";
+import { selfSimLedgerPlugin } from "./vite-self-sim-ledger";
 
 // 东方财富 push2his 等域名的 IPv6 端点会掐断 Node 出站连接（curl 正常），
 // 进程级 IPv4 优先，避免 dev 代理偶发 socket hang up。
@@ -531,22 +532,6 @@ function buildApiProxy() {
       changeOrigin: true,
       timeout: 130_000,
       proxyTimeout: 130_000,
-      configure: (proxy: any) => {
-        proxy.on("error", (err: Error, _req: any, res: any) => {
-          if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
-            const msg = `接口暂时不可用：${err.message}`;
-            const body = Buffer.from(
-              JSON.stringify({ ok: false, message: msg, error: { message: msg, type: "proxy_error" } }),
-              "utf8",
-            );
-            res.writeHead(502, {
-              "Content-Type": "application/json; charset=utf-8",
-              "Content-Length": String(body.length),
-            });
-            res.end(body);
-          }
-        });
-      },
     },
   };
 }
@@ -649,6 +634,7 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     viteStartupTimingPlugin(),
+    selfSimLedgerPlugin(projectRoot),
     /** 懒石网参考面板同源代理；须在 servePackedBuildOnTunnelPlugin 之前 */
     lazystonesProxyPlugin(),
     feudal3dPracticePlugin(),
