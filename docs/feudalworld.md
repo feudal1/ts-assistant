@@ -77,7 +77,9 @@ node scripts/anim-check.mjs <输出.glb> <截图前缀> [clip名]   # 验收：�
 
 `--in-place` 去掉髋骨水平位移做原地循环。Mixamo 下的 FBX/GLB、MMD 配的 VMD、别家动画 GLB 都能当动作源；PMX 的 Toon 材质导出时自动转 Standard。
 
-补充参数：`--via <模型>` 把 VMD 先绑到动作原作者的骨架、再重定向到目标（动作是为别的绑定做的、直接绑会摆位崩时用）；`--vmd-out <目录>` 把每个输出 clip 另写成贴合目标骨架的 .vmd（可直接放进 `endfield_mods/motions` 走应用内 MMD 链路）。注意 PMX 的 D 骨（左足首D 等）才是蒙皮实际跟随的形变骨、和普通骨是平行链：导出的 GLB 已把旋转直接烘到 D 骨上；应用内 VMD 链路靠 MMDAnimationHelper 的 grant 解算传播，`bindVmdToRig` 对没有 grant 的 D 骨会自动补轨。
+补充参数：`--via <模型>` 把 VMD 先绑到动作原作者的骨架、再重定向到目标（动作是为别的绑定做的、直接绑会摆位崩时用）；`--vmd-out <目录>` 把每个输出 clip 另写成贴合目标骨架的 .vmd（可直接放进 `endfield_mods/motions` 走应用内 MMD 链路；D 骨轨道不落盘，留给 grant 解算传播避免旋转加倍）。注意 PMX 的 D 骨（左足首D 等）才是蒙皮实际跟随的形变骨、和普通骨是平行链：导出的 GLB 已把旋转直接烘到 D 骨上；应用内 VMD 链路靠 MMDAnimationHelper 的 grant 解算传播，`bindVmdToRig` 对没有 grant 的 D 骨会自动补轨。
+
+动作命名约定：`模型名·动作.vmd` 只配该模型；**不带 `·` 的文件名（待机.vmd / 走路.vmd / 跑步.vmd）是通用动作**，模型没有专属动作时自动兜底（默认取走路，Shift 跑步预载跑步）。通用 VMD 用 `--vmd-out` 从标准 MMD 骨架烘出即可获得标准骨名，绝大多数 PMX 直绑。
 
 ## 资源单独下载
 

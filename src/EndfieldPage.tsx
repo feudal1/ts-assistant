@@ -883,7 +883,8 @@ export default function EndfieldPage() {
         const ik: LocomotionRuntime["ik"] = { [slot]: clip.tracks.some((track) => /ik/i.test(track.name.normalize("NFKC"))) };
         // Preload the character's own run; never borrow a different character's animation.
         const character = loadedModelPathRef.current.split("/").pop()?.replace(/\.[^.]+$/, "");
-        const run = motionsRef.current.find((motion) => motion.file.startsWith(`${character}·`) && /跑步|run/i.test(motion.file));
+        const run = motionsRef.current.find((motion) => motion.file.startsWith(`${character}·`) && /跑步|run/i.test(motion.file)) ??
+          motionsRef.current.find((motion) => !motion.file.includes("·") && /跑步|run/i.test(motion.file));
         if (slot !== "run" && run) {
           try {
             const loaded = await loadVmdClipFromUrl(apiUrl(["motions", run.file]) + `?v=${run.mtimeMs ?? 0}`, mesh);

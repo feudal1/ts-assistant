@@ -338,6 +338,9 @@ if (VMD_OUT) {
     for (const tr of clip.tracks) {
       const m = tr.name.match(/^(.+)\.(quaternion|position)$/);
       if (!m || !boneNameSet.has(m[1])) continue;
+      // D 骨（左足首D 等）不写进 VMD：MMD 链路靠 grant 解算从主骨传播，
+      // 两边都写会在 PMX 上旋转加倍。GLB 导出仍保留 D 骨轨道。
+      if (/D$/.test(m[1]) && boneNameSet.has(m[1].slice(0, -1))) continue;
       const e = byBone.get(m[1]) ?? {};
       e[m[2]] = tr; byBone.set(m[1], e);
     }
