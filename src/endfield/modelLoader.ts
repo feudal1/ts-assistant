@@ -531,6 +531,8 @@ export type VmdRigBinding = {
   unmatchedBones: string[];
   coverage: number;
   rootMotionSuppressed: boolean;
+  /** 补了跟随轨的辅助形变骨数量（袖/裙摆等平行链，没物理时会冻结拉皮） */
+  auxFollowBones?: number;
 };
 
 export type VmdMotion = { boneName: string; position: number[]; rotation: number[]; [key: string]: unknown };
@@ -591,6 +593,7 @@ export async function loadVmdClipFromUrl(
     build(data: VmdData, target: typeof bindingMesh): THREE.AnimationClip;
   };
   const clip = builder.build(vmd, bindingMesh);
+  rig.auxFollowBones = augmentClipWithAuxFollow(clip, mesh);
   rig.rootMotionSuppressed = suppressHorizontalRootMotion(clip, mesh);
   return { clip, rig };
 }
@@ -712,6 +715,86 @@ export function bindVmdToRig(
       rootMotionSuppressed: false,
     },
   };
+}
+
+/** PMX 的辅助形变骨（袖/装饰等平行链）不在动作里、没物理时冻结在绑定姿势会把蒙皮拉成尖刺。
+ *  给「带蒙皮权重、无旋转轨、父骨也无轨」的骨补一条跟随轨：复制最近有轨骨的旋转增量。
+ *  有轨父骨的子骨不补——跟随父骨刚体运动才是正确姿态。返回补轨的骨数。 */
+export function augmentClipWithAuxFollow(clip: THREE.AnimationClip, mesh: THREE.SkinnedMesh): number {
+  const bones = mesh.skeleton.bones;
+  const indexOf = new Map<THREE.Object3D, number>(bones.map((b, i) => [b, i]));
+  const parentIndex = bones.map((b) => (b.parent ? indexOf.get(b.parent) ?? -1 : -1));
+  const quatTracks = new Map<string, THREE.QuaternionKeyframeTrack>();
+  for (const track of clip.tracks) {
+    const m = track.name.match(/^\.bones\[(.+)\]\.quaternion$/);
+    if (m) quatTracks.set(m[1], track as THREE.QuaternionKeyframeTrack);
+  }
+  if (!quatTracks.size) return 0;
+  const tracked = (i: number) => quatTracks.has(bones[i].name);
+  // 哪些骨带蒙皮权重（IK/控制骨天然无权重，不会被误补）
+  const si = mesh.geometry.getAttribute("skinIndex") as THREE.BufferAttribute | undefined;
+  const sw = mesh.geometry.getAttribute("skinWeight") as THREE.BufferAttribute | undefined;
+  const weighted = new Array<boolean>(bones.length).fill(false);
+  if (si && sw) {
+    for (let i = 0; i < si.count; i++) {
+      for (const c of ["getX", "getY", "getZ", "getW"] as const) {
+        if (sw[c](i) > 0.01) weighted[si[c](i)] = true;
+      }
+    }
+  }
+  // 绑定姿势全部从 boneInverses 反推，不受当前姿态影响
+  const bindWorld = mesh.skeleton.boneInverses.map((m) => m.clone().invert());
+  const bindWorldPos = bindWorld.map((m) => new THREE.Vector3().setFromMatrixPosition(m));
+  const tmpM = new THREE.Matrix4();
+  const bindLocalQ = bones.map((_, i) => {
+    const local = parentIndex[i] >= 0 ? tmpM.copy(bindWorld[parentIndex[i]]).invert().multiply(bindWorld[i]) : bindWorld[i];
+    return new THREE.Quaternion().setFromRotationMatrix(local);
+  });
+  // 「主干骨」= 某个有轨骨的祖先：它们夹在有轨骨之间，保持绑定刚体关系才对（如 肩C 位于 肩 与 腕 之间）。
+  // 只补「叶子侧」辅助骨：无轨、带权、不存在有轨后代、父骨既无轨也未被补——即未跟随子树的顶端。
+  const ancestorOfTracked = new Array<boolean>(bones.length).fill(false);
+  for (let i = 0; i < bones.length; i++) {
+    if (!tracked(i)) continue;
+    for (let p = parentIndex[i]; p >= 0; p = parentIndex[p]) ancestorOfTracked[p] = true;
+  }
+  const depth = bones.map((_, i) => {
+    let d = 0;
+    for (let p = parentIndex[i]; p >= 0; p = parentIndex[p]) d++;
+    return d;
+  });
+  const order = [...bones.keys()].sort((a, b) => depth[a] - depth[b]);
+  const donated = new Set<number>();
+  let added = 0;
+  for (const i of order) {
+    const bone = bones[i];
+    const pi = parentIndex[i];
+    if (!bone.name || !weighted[i] || tracked(i) || ancestorOfTracked[i]) continue;
+    if (pi >= 0 && (tracked(pi) || donated.has(pi))) continue;
+    let donorIdx = -1, best = Infinity;
+    for (let j = 0; j < bones.length; j++) {
+      if (!tracked(j)) continue;
+      const d = bindWorldPos[i].distanceToSquared(bindWorldPos[j]);
+      if (d < best) { best = d; donorIdx = j; }
+    }
+    const donor = quatTracks.get(bones[donorIdx].name);
+    if (!donor) continue;
+    // q_aux(t) = qBind_aux · qBind_donor⁻¹ · q_donor(t)：把供体局部增量叠到自己的绑定旋转上
+    const qb = bindLocalQ[i];
+    const qbdInv = bindLocalQ[donorIdx].clone().invert();
+    const q = new THREE.Quaternion(), out = new THREE.Quaternion(), prev = new THREE.Quaternion();
+    const values = new Float32Array(donor.times.length * 4);
+    for (let k = 0; k < donor.times.length; k++) {
+      q.fromArray(donor.values, k * 4);
+      out.copy(qb).multiply(qbdInv).multiply(q);
+      if (k > 0 && prev.dot(out) < 0) { out.x *= -1; out.y *= -1; out.z *= -1; out.w *= -1; }
+      prev.copy(out);
+      out.toArray(values, k * 4);
+    }
+    clip.tracks.push(new THREE.QuaternionKeyframeTrack(`.bones[${bone.name}].quaternion`, Array.from(donor.times), Array.from(values)));
+    donated.add(i);
+    added++;
+  }
+  return added;
 }
 
 export function suppressHorizontalRootMotion(clip: THREE.AnimationClip, mesh?: THREE.SkinnedMesh): boolean {

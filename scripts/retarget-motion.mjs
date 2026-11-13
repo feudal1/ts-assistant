@@ -326,6 +326,79 @@ for (const clip of outClips) {
   }
 }
 
+// PMX 辅助形变骨（袖/装饰平行链）不在动作里也没物理：冻结会把蒙皮拉成尖刺。
+// 给「带蒙皮权重、无旋转轨、父骨也无轨、无轨后代」的骨补跟随轨：复制最近有轨骨的旋转增量。
+function augmentClipWithAuxFollow(clip) {
+  const bones = target.skeleton.bones;
+  const indexOf = new Map(bones.map((b, i) => [b, i]));
+  const parentIndex = bones.map((b) => (b.parent ? indexOf.get(b.parent) ?? -1 : -1));
+  const quatTracks = new Map();
+  for (const track of clip.tracks) {
+    const m = track.name.match(/^(.+)\.quaternion$/);
+    if (m && boneNameSet.has(m[1])) quatTracks.set(m[1], track);
+  }
+  if (!quatTracks.size) return 0;
+  const tracked = (i) => quatTracks.has(bones[i].name);
+  const si = target.geometry.getAttribute("skinIndex");
+  const sw = target.geometry.getAttribute("skinWeight");
+  const weighted = new Array(bones.length).fill(false);
+  if (si && sw) {
+    for (let i = 0; i < si.count; i++) {
+      if (sw.getX(i) > 0.01) weighted[si.getX(i)] = true;
+      if (sw.getY(i) > 0.01) weighted[si.getY(i)] = true;
+      if (sw.getZ(i) > 0.01) weighted[si.getZ(i)] = true;
+      if (sw.getW(i) > 0.01) weighted[si.getW(i)] = true;
+    }
+  }
+  const bindWorld = target.skeleton.boneInverses.map((m) => m.clone().invert());
+  const bindWorldPos = bindWorld.map((m) => new THREE.Vector3().setFromMatrixPosition(m));
+  const tmpM = new THREE.Matrix4();
+  const bindLocalQ = bones.map((_, i) => {
+    const local = parentIndex[i] >= 0 ? tmpM.copy(bindWorld[parentIndex[i]]).invert().multiply(bindWorld[i]) : bindWorld[i];
+    return new THREE.Quaternion().setFromRotationMatrix(local);
+  });
+  const ancestorOfTracked = new Array(bones.length).fill(false);
+  for (let i = 0; i < bones.length; i++) {
+    if (!tracked(i)) continue;
+    for (let p = parentIndex[i]; p >= 0; p = parentIndex[p]) ancestorOfTracked[p] = true;
+  }
+  const depth = bones.map((_, i) => { let d = 0; for (let p = parentIndex[i]; p >= 0; p = parentIndex[p]) d++; return d; });
+  const order = [...bones.keys()].sort((a, b) => depth[a] - depth[b]);
+  const donated = new Set();
+  let added = 0;
+  for (const i of order) {
+    const bone = bones[i];
+    const pi = parentIndex[i];
+    if (!bone.name || !weighted[i] || tracked(i) || ancestorOfTracked[i]) continue;
+    if (pi >= 0 && (tracked(pi) || donated.has(pi))) continue;
+    let donorIdx = -1, best = Infinity;
+    for (let j = 0; j < bones.length; j++) {
+      if (!tracked(j)) continue;
+      const d = bindWorldPos[i].distanceToSquared(bindWorldPos[j]);
+      if (d < best) { best = d; donorIdx = j; }
+    }
+    const donor = quatTracks.get(bones[donorIdx].name);
+    if (!donor) continue;
+    const qb = bindLocalQ[i];
+    const qbdInv = bindLocalQ[donorIdx].clone().invert();
+    const q = new THREE.Quaternion(), out = new THREE.Quaternion(), prev = new THREE.Quaternion();
+    const values = new Float32Array(donor.times.length * 4);
+    for (let k = 0; k < donor.times.length; k++) {
+      q.fromArray(donor.values, k * 4);
+      out.copy(qb).multiply(qbdInv).multiply(q);
+      if (k > 0 && prev.dot(out) < 0) { out.x *= -1; out.y *= -1; out.z *= -1; out.w *= -1; }
+      prev.copy(out);
+      out.toArray(values, k * 4);
+    }
+    clip.tracks.push(new THREE.QuaternionKeyframeTrack(\`\${bone.name}.quaternion\`, Array.from(donor.times), Array.from(values)));
+    donated.add(i);
+    added++;
+  }
+  if (added) log("aux follow bones +", added);
+  return added;
+}
+for (const clip of outClips) augmentClipWithAuxFollow(clip);
+
 // --vmd-out：把 clip 序列化成 VMD motion 列表（目标骨架本地四元数 + 髋骨位置偏移）
 const VMD_OUT = ${flags.vmdOut ? "true" : "false"};
 if (VMD_OUT) {
