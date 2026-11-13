@@ -299,9 +299,9 @@ async function gameBuddyWatchTick() {
 
 // ---------------------------------------------------------------------------
 // Ctrl+Alt+G 离线热键桩（game-buddy/app/hotkey_stub.py）：陪玩没跑时接管
-// Ctrl+Alt+G——按下拉起 start-on-boot.ps1 并发 8796 {"cmd":"chat_input"}
-// 弹对话窗（完整历史 + B站 pending 补播照常）；陪玩在线时桩不抢键
-// （本体 hotkey_loop 每 5 秒重试抢回），过渡期桩按下也转发 chat_input。
+// Ctrl+Alt+G——按下拉起 app/history_viewer.py 只读历史窗（不启动陪玩服务，
+// 8802 单实例再按回前台）；陪玩在线时桩不抢键（本体 hotkey_loop 每 5 秒
+// 重试抢回），过渡期桩还占着键时按下转发 8796 {"cmd":"chat_input"} 弹真对话窗。
 const GB_HOTKEY_STUB = join(GB_REPO, "app", "hotkey_stub.py");
 let stubChild = null;
 let stubTimer = null;
