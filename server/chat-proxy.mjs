@@ -5951,6 +5951,7 @@ const server = createServer(async (req, res) => {
   if (await handleMusicRoom(req, res)) return;
   if (await handleSimpleRobot(req, res)) return;
   if (await handleGameBuddy(req, res)) return;
+  if (await handleBiliMsg(req, res)) return;
   if (await handleRadarTeach(req, res)) return;
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
@@ -9492,6 +9493,8 @@ server.listen(PORT, HOST, () => {
   // 游戏进程看守：受支持的游戏在跑就拉起 game-buddy，游戏退出自动退出（闲时
   // 手动控制仍走任务栏 start/stop）
   startGameBuddyWatcher();
+  // B站私信/回复/艾特监听：有新消息 → 8796 bili_msg → 陪玩字幕+朗读提醒
+  startBiliMsgWatcher();
   // dist-web（公网隧道/iPad 的打包页）：启动查一遍，之后每 5 分钟巡检，源码更新就后台重打
   void ensureDistWebFresh("startup");
   setInterval(() => void ensureDistWebFresh("interval"), 300_000).unref();
@@ -9585,6 +9588,7 @@ import { ensureSkyrimLiveProxy, handleSkyrimLive } from "./skyrimLiveProxy.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
 import { handleGameBuddy, startGameBuddyWatcher } from "./gameBuddy.mjs";
+import { handleBiliMsg, startBiliMsgWatcher } from "./biliMsg.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";
 import { handleHinaStory, startHinaStoryListener } from "./hinaStoryProxy.mjs";
 import { handleCustomStory } from "./customStory.mjs";

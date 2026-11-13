@@ -67,6 +67,12 @@
 - 页面双通道：Electron 端直读磁盘；**浏览器 web 版走 chat-proxy(8787) 的 `/api/daily-schedule`**（GET `?date=` / PUT）。应用以 web 版为主。
 - 默认作息模板：上午线性代数 + 概率论、下午机器学习 + 散步一小时、晚上看动漫 + 约会大作战 galgame。用户日常偏好：喜欢日漫（尤其后宫/恋爱喜剧/galgame 改编）和约会大作战 galgame，推荐动漫时按这个口味来。
 
+## B站消息提醒
+
+- `server/biliMsg.mjs`（2026-11-13）：chat-proxy 常驻轮询 B站私信（`api.vc.bilibili.com` 的 `session_svr` `single_unread`+`get_sessions`；注意 `msgfeed/unread` **不含**私信）+「回复我的」「艾特我的」（`/x/msgfeed/reply|at`）。有新消息 → game-buddy 8796 `{"cmd":"bili_msg","text":"摘要"}` → autochat GLM 人设提醒（字幕+津风朗读）；陪玩不在线按 `settings.auto_start` 拉起，拉不起攒 pending 上线合并补播。
+- 凭证 = 扫码登录存 `.local/bili-msg.json`（含 refresh_token，官方 cookie 刷新流程已内置约6h一查）。扫码页 `http://localhost:8787/api/bili-msg/login`，状态 `GET /api/bili-msg/status`，全链路自测 `POST /api/bili-msg/test`。
+- 过滤：只报真人私信（`msg_source` 白名单 0/1/2/3/4/7，官方推送/自动回复/系统会话不算）；首次轮询只记基线不报历史未读；私信去重用 `session_ts`（微秒）——`msg_key` 超 JS 安全整数别碰。
+
 ## 股票页
 
 - 页面「股票行情」= `src/stock/StockPage.tsx`（浏览器 web 版；行情/财务/资金走腾讯/东财/新浪，Vite `/api` 通配代理到 chat-proxy 8787）。
