@@ -9493,6 +9493,8 @@ server.listen(PORT, HOST, () => {
   // 游戏进程看守：受支持的游戏在跑就拉起 game-buddy，游戏退出自动退出（闲时
   // 手动控制仍走任务栏 start/stop）
   startGameBuddyWatcher();
+  // Ctrl+Alt+G 离线热键桩：陪玩没跑时按下热键自动拉起并弹对话窗
+  startGameBuddyHotkeyStub();
   // B站私信/回复/艾特监听：有新消息 → 8796 bili_msg → 陪玩字幕+朗读提醒
   startBiliMsgWatcher();
   // dist-web（公网隧道/iPad 的打包页）：启动查一遍，之后每 5 分钟巡检，源码更新就后台重打
@@ -9587,7 +9589,7 @@ import { handleSkyrimAi } from "./skyrimAiControl.mjs";
 import { ensureSkyrimLiveProxy, handleSkyrimLive } from "./skyrimLiveProxy.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
-import { handleGameBuddy, startGameBuddyWatcher } from "./gameBuddy.mjs";
+import { handleGameBuddy, startGameBuddyWatcher, startGameBuddyHotkeyStub } from "./gameBuddy.mjs";
 import { handleBiliMsg, startBiliMsgWatcher } from "./biliMsg.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";
 import { handleHinaStory, startHinaStoryListener } from "./hinaStoryProxy.mjs";

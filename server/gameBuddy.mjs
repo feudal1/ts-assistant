@@ -297,6 +297,44 @@ async function gameBuddyWatchTick() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Ctrl+Alt+G 离线热键桩（game-buddy/app/hotkey_stub.py）：陪玩没跑时接管
+// Ctrl+Alt+G——按下拉起 start-on-boot.ps1 并发 8796 {"cmd":"chat_input"}
+// 弹对话窗（完整历史 + B站 pending 补播照常）；陪玩在线时桩不抢键
+// （本体 hotkey_loop 每 5 秒重试抢回），过渡期桩按下也转发 chat_input。
+const GB_HOTKEY_STUB = join(GB_REPO, "app", "hotkey_stub.py");
+let stubChild = null;
+let stubTimer = null;
+
+function spawnHotkeyStub() {
+  if (!existsSync(GB_HOTKEY_STUB)) return false;
+  const child = spawn("pythonw", [GB_HOTKEY_STUB], {
+    cwd: GB_REPO,
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  child.unref();
+  stubChild = child;
+  const forget = () => {
+    if (stubChild === child) stubChild = null;
+  };
+  // 退出码 0 = 命名互斥被旧实例拿着（chat-proxy 重启重拉场景），不告警；
+  // 崩溃退出也等下一轮 ensure 补拉，这里只管清引用
+  child.on("exit", forget);
+  child.on("error", forget);
+  return true;
+}
+
+/** chat-proxy 启动时调用一次：常驻离线热键桩，每分钟确认还活着。 */
+export function startGameBuddyHotkeyStub() {
+  if (stubTimer) return;
+  spawnHotkeyStub();
+  stubTimer = setInterval(() => {
+    if (!stubChild) spawnHotkeyStub();
+  }, 60_000);
+  stubTimer.unref();
+}
+
 /** 任务栏 stop 键点下时通知看守：游戏里手动关 = 本局不再自动拉起。 */
 export function noteGameBuddyUserStop() {
   if (watchGameRunning) {

@@ -69,7 +69,7 @@
 
 ## B站消息提醒
 
-- `server/biliMsg.mjs`（2026-11-13）：chat-proxy 常驻轮询 B站私信（`api.vc.bilibili.com` 的 `session_svr` `single_unread`+`get_sessions`；注意 `msgfeed/unread` **不含**私信）+「回复我的」「艾特我的」（`/x/msgfeed/reply|at`）。有新消息 → game-buddy 8796 `{"cmd":"bili_msg","text":"摘要"}` → autochat GLM 人设提醒（字幕+津风朗读）；陪玩不在线按 `settings.auto_start` 拉起，拉不起攒 pending 上线合并补播。
+- `server/biliMsg.mjs`（2026-11-13）：chat-proxy 常驻轮询 B站私信（`api.vc.bilibili.com` 的 `session_svr` `single_unread`+`get_sessions`；注意 `msgfeed/unread` **不含**私信）+「回复我的」「艾特我的」（`/x/msgfeed/reply|at`）。有新消息 → game-buddy 8796 `{"cmd":"bili_msg","text":"摘要"}` → autochat GLM 人设提醒（字幕+津风朗读）；陪玩不在线按 `settings.auto_start` 拉起，拉不起攒 pending 上线合并补播。**离线热键桩（2026-11-13）**：chat-proxy 启动时拉起 `game-buddy/app/hotkey_stub.py`（`startGameBuddyHotkeyStub`，60s 巡检）——陪玩不在线时桩接管 Ctrl+Alt+G，按下拉起陪玩并发 `{"cmd":"chat_input"}` 弹对话窗（窗内即完整历史）；陪玩在线桩让位，本体 hotkey_loop 重试抢回。
 - 凭证 = 扫码登录存 `.local/bili-msg.json`（含 refresh_token，官方 cookie 刷新流程已内置约6h一查）。扫码页 `http://localhost:8787/api/bili-msg/login`，状态 `GET /api/bili-msg/status`，全链路自测 `POST /api/bili-msg/test`。
 - 过滤：只报真人私信（`msg_source` 白名单 0/1/2/3/4/7，官方推送/自动回复/系统会话不算）；首次轮询只记基线不报历史未读；私信去重用 `session_ts`（微秒）——`msg_key` 超 JS 安全整数别碰。
 
