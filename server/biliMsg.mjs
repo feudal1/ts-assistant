@@ -254,20 +254,27 @@ function describeDmContent(lastMsg) {
   return byType[Number(lastMsg?.msg_type)] || `[类型${lastMsg?.msg_type}的消息]`;
 }
 
-/** 私信会话里有新消息的 → [{who, text, unread}] */
+/** 私信会话里有新消息的 → [{who, text, unread}]
+ *  注意 query session_type：1=用户+系统会话，2=未关注人（陌生人）消息，
+ *  single_unread 的 unfollow_unread 对应后者——不查它会漏掉陌生人私信。 */
 async function fetchNewDmSessions() {
-  const q = wbiSign(
-    { session_type: 1, group_fold: 1, unfollow_fold: 0, sort_rule: 2, build: 0, mobi_app: "web", size: 20 },
-    await getWbiKey(),
-  );
-  const data = await biliGetJson(
-    `https://api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions?${q}`,
-  );
-  if (data?.code !== 0) throw new Error(`get_sessions ${data?.code}：${data?.message || ""}`);
+  const key = await getWbiKey();
+  const params = (sessionType) =>
+    wbiSign(
+      { session_type: sessionType, group_fold: 1, unfollow_fold: 0, sort_rule: 2, build: 0, mobi_app: "web", size: 20 },
+      key,
+    );
+  const [d1, d2] = await Promise.all([
+    biliGetJson(`https://api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions?${params(1)}`),
+    biliGetJson(`https://api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions?${params(2)}`),
+  ]);
+  const data = d1?.code === 0 ? d1 : d2?.code === 0 ? d2 : null;
+  const lists = [d1, d2].filter((d) => d?.code === 0).flatMap((d) => d?.data?.session_list || []);
+  if (!data) throw new Error(`get_sessions ${d1?.code}/${d2?.code}：${d1?.message || d2?.message || ""}`);
   const st = loadStore().state;
   const me = String(loadStore().credential?.dedeuserid || "");
   const events = [];
-  for (const sess of data?.data?.session_list || []) {
+  for (const sess of lists) {
     const talker = String(sess.talker_id);
     const prevTs = Number(st.seen[talker] || 0);
     const curTs = Number(sess.session_ts || 0);
