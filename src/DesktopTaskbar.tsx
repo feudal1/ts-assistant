@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi } from "./electronApi";
 import {
+  getChatProxyOrigin,
   getGameBuddyActivityApiUrl,
   getGameBuddyAiBuddyApiUrl,
   getGameBuddyIdleCamApiUrl,
@@ -664,6 +665,21 @@ interface TaskbarNoticeItem {
   id: string;
   ts: number;
   text: string;
+  path?: string;
+}
+
+/** 打开通知里的本地文件：Electron 走 openPath，web 版走 chat-proxy /api/open-path */
+function openNoticeFile(path: string) {
+  const api = getElectronApi();
+  if (api?.openPath) {
+    void api.openPath(path);
+    return;
+  }
+  void fetch(`${getChatProxyOrigin()}/api/open-path`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  }).catch(() => {});
 }
 
 /** 提示队列轮询：chat-proxy /api/taskbar-notify，外部事件（打印完成等）投进来 */
@@ -735,18 +751,29 @@ function NotifyPopup() {
       </div>
       {items.length ? (
         items.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="desktop-taskbar-notify-row"
-            title={`${item.text}（点我消除）`}
-            onClick={() => dismiss(item.id)}
-          >
-            <span className="desktop-taskbar-notify-row-text">{item.text}</span>
-            <span className="desktop-taskbar-notify-row-time">
-              {new Date(item.ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
-            </span>
-          </button>
+          <div key={item.id} className="desktop-taskbar-notify-row-wrap">
+            <button
+              type="button"
+              className="desktop-taskbar-notify-row"
+              title={`${item.text}（点我消除）`}
+              onClick={() => dismiss(item.id)}
+            >
+              <span className="desktop-taskbar-notify-row-text">{item.text}</span>
+              <span className="desktop-taskbar-notify-row-time">
+                {new Date(item.ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
+              </span>
+            </button>
+            {item.path ? (
+              <button
+                type="button"
+                className="desktop-taskbar-notify-open"
+                title={item.path}
+                onClick={() => openNoticeFile(item.path!)}
+              >
+                打开文件
+              </button>
+            ) : null}
+          </div>
         ))
       ) : (
         <div className="desktop-taskbar-notify-empty">暂无提示</div>

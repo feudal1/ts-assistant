@@ -1806,14 +1806,17 @@ async function writeTaskbarNotices(items) {
   );
 }
 
-/** 追加一条任务栏提示（HTTP POST 与 biliMsg 内部投递共用） */
-async function appendTaskbarNotice(text) {
+/** 追加一条任务栏提示（HTTP POST 与 biliMsg 内部投递共用）；path 可选，任务栏渲染成可点击打开的文件链接 */
+async function appendTaskbarNotice(text, filePath = "") {
   const items = await readTaskbarNotices();
-  items.push({
+  const item = {
     id: `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
     ts: Date.now(),
     text: String(text || "").trim().slice(0, 200),
-  });
+  };
+  const p = String(filePath || "").trim().slice(0, 500);
+  if (p) item.path = p;
+  items.push(item);
   await writeTaskbarNotices(items);
   return items.length;
 }
@@ -7095,10 +7098,34 @@ const server = createServer(async (req, res) => {
         json(res, 400, { error: "需要 text" });
         return;
       }
-      const count = await appendTaskbarNotice(text);
+      const count = await appendTaskbarNotice(
+        text,
+        typeof body.path === "string" ? body.path : "",
+      );
       json(res, 200, { ok: true, count });
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  // 任务栏通知里的文件链接：POST {path} 用系统默认程序打开本地文件（仅本机 API）
+  if (req.method === "POST" && req.url === "/api/open-path") {
+    try {
+      const body = await readJsonBody(req);
+      const p = String(body?.path || "").trim();
+      if (!p || p.length > 500 || !existsSync(p)) {
+        json(res, 400, { ok: false, error: "文件不存在" });
+        return;
+      }
+      spawn(`${process.env.SystemRoot}\\explorer.exe`, [p], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+      }).unref();
+      json(res, 200, { ok: true });
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
     }
     return;
   }
