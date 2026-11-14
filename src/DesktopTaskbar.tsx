@@ -7,6 +7,7 @@ import {
   getGameBuddyIdleLookApiUrl,
   getGameBuddyStartApiUrl,
   getGameBuddyStopApiUrl,
+  getTaskbarNotifyApiUrl,
 } from "./chatProxyUrl";
 import type {
   TaskbarBattery,
@@ -651,6 +652,54 @@ function BuddyPowerButton() {
   );
 }
 
+interface TaskbarNoticeItem {
+  id: string;
+  ts: number;
+  text: string;
+}
+
+/** 提示队列：chat-proxy /api/taskbar-notify 轮询，外部事件（打印完成等）投进来，点一条消一条 */
+function TaskbarNotices() {
+  const [items, setItems] = useState<TaskbarNoticeItem[]>([]);
+  useEffect(() => {
+    let dead = false;
+    const load = async () => {
+      try {
+        const res = await fetch(getTaskbarNotifyApiUrl(), { cache: "no-store" });
+        const j = await res.json();
+        if (!dead) setItems(Array.isArray(j?.items) ? j.items : []);
+      } catch {
+        /* 8787 没起来就空着 */
+      }
+    };
+    void load();
+    const t = window.setInterval(() => void load(), 5000);
+    return () => {
+      dead = true;
+      window.clearInterval(t);
+    };
+  }, []);
+  if (!items.length) return null;
+  return (
+    <div className="desktop-taskbar-notifies">
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          className="desktop-taskbar-notify"
+          title={`${item.text}（点我消除）`}
+          onClick={() => {
+            setItems((prev) => prev.filter((x) => x.id !== item.id));
+            void fetch(getTaskbarNotifyApiUrl(item.id), { method: "DELETE" }).catch(() => {});
+          }}
+        >
+          {item.text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function TaskbarChrome() {
   const [now, setNow] = useState(() => Date.now());
   const [notice, setNotice] = useState("");
@@ -1053,6 +1102,7 @@ function TaskbarChrome() {
           </button>
         ) : null}
       </div>
+      <TaskbarNotices />
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}
       </p>

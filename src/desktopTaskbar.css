@@ -160,6 +160,36 @@ html.desktop-taskbar-root #root {
   background: #f2f3f5;
 }
 
+.desktop-taskbar-notifies {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.desktop-taskbar-notify {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid #f59e0b;
+  border-radius: 10px;
+  background: #fff7e0;
+  color: #92610a;
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.desktop-taskbar-notify:hover {
+  background: #ffefc4;
+}
+
 .desktop-taskbar-notice {
   flex: 0 1 160px;
   min-width: 0;

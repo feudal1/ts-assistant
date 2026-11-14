@@ -975,6 +975,11 @@ const SW_TOOLBAR_QUEUE_PATH = path.resolve(
   process.cwd(),
   "相关文档/设计笔记/sw-toolbar-queue.json",
 );
+/** 任务栏提示队列：外部事件（打印完成等）POST 入队，任务栏页面轮询展示、点击消除 */
+const TASKBAR_NOTIFY_PATH = path.resolve(
+  process.cwd(),
+  "相关文档/设计笔记/taskbar-notify.json",
+);
 /** 模型通过工具维护的「会话流程」时间线（Markdown，与对话中的 SW 插件行、用户步骤对应） */
 const SESSION_WORKFLOW_MD_PATH = path.resolve(
   process.cwd(),
@@ -1774,6 +1779,28 @@ async function writeToolbarQueueNames(names) {
   await fs.writeFile(
     SW_TOOLBAR_QUEUE_PATH,
     `${JSON.stringify({ names }, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+async function readTaskbarNotices() {
+  try {
+    const raw = await fs.readFile(TASKBAR_NOTIFY_PATH, "utf8");
+    const o = raw ? JSON.parse(raw) : {};
+    return Array.isArray(o.items)
+      ? o.items.filter((i) => i && typeof i.text === "string")
+      : [];
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") return [];
+    throw err;
+  }
+}
+
+async function writeTaskbarNotices(items) {
+  await ensureChatHistoryDir();
+  await fs.writeFile(
+    TASKBAR_NOTIFY_PATH,
+    `${JSON.stringify({ items }, null, 2)}\n`,
     "utf8",
   );
 }
@@ -7015,6 +7042,52 @@ const server = createServer(async (req, res) => {
       const names = await readToolbarQueueNames();
       await writeToolbarQueueNames([]);
       json(res, 200, { ok: true, names });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/api/taskbar-notify") {
+    try {
+      json(res, 200, { ok: true, items: await readTaskbarNotices() });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/taskbar-notify") {
+    try {
+      const body = await readJsonBody(req);
+      const text =
+        typeof body.text === "string" ? body.text.trim().slice(0, 200) : "";
+      if (!text) {
+        json(res, 400, { error: "需要 text" });
+        return;
+      }
+      const items = await readTaskbarNotices();
+      items.push({
+        id: `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+        ts: Date.now(),
+        text,
+      });
+      await writeTaskbarNotices(items);
+      json(res, 200, { ok: true, count: items.length });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  if (req.method === "DELETE" && String(req.url || "").startsWith("/api/taskbar-notify")) {
+    try {
+      const u = new URL(req.url, "http://localhost");
+      const id = u.searchParams.get("id");
+      const items = await readTaskbarNotices();
+      const next = id ? items.filter((i) => String(i.id) !== id) : [];
+      await writeTaskbarNotices(next);
+      json(res, 200, { ok: true, count: next.length });
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
     }

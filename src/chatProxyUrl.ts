@@ -379,6 +379,11 @@ export function getGameBuddyChatHistoryApiUrl(params?: { source?: string; limit?
   return `${getChatProxyOrigin()}/api/game-buddy/chat-history${q ? `?${q}` : ""}`;
 }
 
+/** 任务栏提示队列：GET 列出 / POST {text} 入队 / DELETE ?id= 消掉一条（外部事件如打印完成也往这里投） */
+export function getTaskbarNotifyApiUrl(id?: string): string {
+  return `${getChatProxyOrigin()}/api/taskbar-notify${id ? `?id=${encodeURIComponent(id)}` : ""}`;
+}
+
 export function getBomTunnelStatusApiUrl(): string {
   return `${getChatProxyOrigin()}/api/bom-tunnel-status`;
 }
