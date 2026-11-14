@@ -122,6 +122,11 @@ export async function fetchAllStocksInBrowser(
   return out;
 }
 
+/** 从本地缓存的全 A 池里查名字（没缓存或没这只返回 undefined） */
+export function stockNameFromUniverse(code: string): string | undefined {
+  return readCache()?.find((s) => s.code === code)?.name;
+}
+
 /** Fisher-Yates 抽 n 只 */
 export function randomPick(list: StockInfo[], n: number): StockInfo[] {
   const idx = list.map((_, i) => i);

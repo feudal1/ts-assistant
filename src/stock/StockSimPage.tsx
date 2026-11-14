@@ -10,7 +10,7 @@ import {
   simStrategyById,
   type SimResult,
 } from "./simStrategies";
-import { fetchAllStocksInBrowser, randomPick } from "./universe";
+import { fetchAllStocksInBrowser, randomPick, stockNameFromUniverse } from "./universe";
 import KLineChart, { type ChartMarker } from "./KLineChart";
 import "./stock.css";
 
@@ -207,7 +207,12 @@ export default function StockSimPage() {
     return res.klines;
   }
 
-  async function runSim(refresh: boolean, codesOverride?: string[], names?: Map<string, string>) {
+  async function runSim(
+    refresh: boolean,
+    codesOverride?: string[],
+    names?: Map<string, string>,
+    refreshStale = false,
+  ) {
     if (running) return;
     const codes = (codesOverride ?? selectedCodes).slice(0, SIM_MAX_STOCKS);
     if (codes.length === 0) {
@@ -231,8 +236,10 @@ export default function StockSimPage() {
         const pair = barsCache.current.get(code) ?? {};
         let result: SimResult;
         try {
-          if (!pair.m15) pair.m15 = await fetchBars(code, infoName, 15);
-          if (strategy.needs60m && !pair.m60) {
+          if (!pair.m15 || (refreshStale && barsStale(pair.m15))) {
+            pair.m15 = await fetchBars(code, infoName, 15);
+          }
+          if (strategy.needs60m && (!pair.m60 || (refreshStale && barsStale(pair.m60)))) {
             pair.m60 = await fetchBars(code, infoName, 60);
           }
           pair.name = infoName || pair.name || code;
@@ -324,6 +331,35 @@ export default function StockSimPage() {
       setStatusMsg(err instanceof Error ? err.message : "股票池拉取失败");
       setRandomLoading(false);
     }
+  }
+
+  /** 单股模拟：输入框第一个 6 位代码直接跑当前方法；这只的缓存行情旧了先重抓，跑完自动展开看图 */
+  async function simSingle() {
+    if (running) return;
+    const code = parseCodes(draft)[0];
+    if (!code) {
+      setStatusMsg("先在输入框填一个 6 位代码再点单股模拟");
+      return;
+    }
+    const poolName = pool.find((s) => s.code === code)?.name;
+    const name =
+      (poolName && poolName !== code ? poolName : undefined) ??
+      stockNameFromUniverse(code) ??
+      code;
+    setPool((prev) => {
+      const i = prev.findIndex((s) => s.code === code);
+      if (i < 0) return [...prev, { code, name }];
+      if (prev[i].name === prev[i].code && name !== code) {
+        const next = [...prev];
+        next[i] = { code, name };
+        return next;
+      }
+      return prev;
+    });
+    setDraft("");
+    setExpanded("");
+    await runSim(false, [code], new Map([[code, name]]), true);
+    setExpanded(code);
   }
 
   /** 载入一个已存模拟仓：票池、结果、曲线全部恢复，可直接再用别的方法重跑 */
@@ -555,6 +591,13 @@ export default function StockSimPage() {
           />
           <button className="stock-tab stock-add-confirm" type="submit">加入并选中</button>
         </form>
+        <button
+          className="stock-tab"
+          title="输入框第一个代码单独跑一遍当前买卖方法；这只的缓存行情旧了会自动重抓"
+          onClick={() => void simSingle()}
+        >
+          单股模拟
+        </button>
         <button className="stock-tab" onClick={() => setSelected(new Set(pool.slice(0, SIM_MAX_STOCKS).map((s) => s.code)))}>
           全选（前 {SIM_MAX_STOCKS}）
         </button>
@@ -713,6 +756,17 @@ function ExpandedChart({ code, name, bars, result }: {
       </div>
     </div>
   );
+}
+
+/** 缓存行情旧不旧：最后一根不是今天，或离现在超 30 分钟（盘中落根了没拉进来）就算旧 */
+function barsStale(klines: KLine[]): boolean {
+  const last = klines.at(-1)?.date;
+  if (!last) return true;
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  if (last.slice(0, 10) < today) return true;
+  const t = new Date(last.replace(" ", "T")).getTime();
+  return !Number.isFinite(t) || Date.now() - t > 30 * 60 * 1000;
 }
 
 function emptyResult(code: string, name: string, error: string): SimResult {
