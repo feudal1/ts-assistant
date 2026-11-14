@@ -865,6 +865,12 @@
   margin: 4px 0 8px;
 }
 .stock-sim-trades { max-height: 200px; }
+.stock-sim-tfbar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.stock-sim-tf { padding: 3px 14px; }
 .stock-sim-random {
   background: #5b3a8c;
   border-color: #9a6fd0;

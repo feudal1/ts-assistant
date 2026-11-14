@@ -143,6 +143,8 @@ export default function StockSimPage() {
   const [results, setResults] = useState<SimResult[]>([]);
   const [ranStrategyId, setRanStrategyId] = useState("");
   const [expanded, setExpanded] = useState("");
+  /** 展开图当前看的周期（按钮切换，一次只显示一张） */
+  const [chartTf, setChartTf] = useState<15 | 30 | 60>(15);
   const [statusMsg, setStatusMsg] = useState("");
   const [warehouses, setWarehouses] = useState<SimWarehouse[]>(() => loadWarehouses());
   const [activeWhId, setActiveWhId] = useState("");
@@ -746,19 +748,36 @@ export default function StockSimPage() {
               </button>
               {expanded === r.code && expandedResult && (
                 <div className="stock-sim-detail">
-                  {expandedPair?.m15?.length ? (
-                    <>
-                      <ExpandedChart label="15m" code={r.code} name={r.name} bars={expandedPair.m15} result={expandedResult} visibleCount={160} height={560} />
-                      {expandedPair.m30?.length ? (
-                        <ExpandedChart label="30m" code={r.code} name={r.name} bars={expandedPair.m30} result={expandedResult} visibleCount={110} height={440} />
-                      ) : null}
-                      {expandedPair.m60?.length ? (
-                        <ExpandedChart label="60m" code={r.code} name={r.name} bars={expandedPair.m60} result={expandedResult} visibleCount={80} height={440} />
-                      ) : null}
-                    </>
-                  ) : (
-                    <div className="stock-status">15m/30m/60m 行情拉取中或拉取失败</div>
-                  )}
+                  <div className="stock-sim-tfbar">
+                    {([15, 30, 60] as const).map((tf) => (
+                      <button
+                        key={tf}
+                        className={`stock-tab stock-sim-tf${chartTf === tf ? " active" : ""}`}
+                        onClick={() => setChartTf(tf)}
+                      >
+                        {tf}m
+                      </button>
+                    ))}
+                  </div>
+                  {(() => {
+                    const bars =
+                      chartTf === 15 ? expandedPair?.m15
+                      : chartTf === 30 ? expandedPair?.m30
+                      : expandedPair?.m60;
+                    return bars?.length ? (
+                      <ExpandedChart
+                        label={`${chartTf}m`}
+                        code={r.code}
+                        name={r.name}
+                        bars={bars}
+                        result={expandedResult}
+                        visibleCount={chartTf === 15 ? 160 : chartTf === 30 ? 110 : 80}
+                        height={chartTf === 15 ? 560 : 480}
+                      />
+                    ) : (
+                      <div className="stock-status">{chartTf}m 行情拉取中或拉取失败</div>
+                    );
+                  })()}
                   <ul className="stock-paper-list stock-sim-trades">
                     {[...r.trades].reverse().map((t, i) => (
                       <li key={i} className="stock-paper-item">
