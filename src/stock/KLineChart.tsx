@@ -93,6 +93,18 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
     };
   }, [view, klines.length, visibleCount, width]);
 
+  // 遮蔽状态下方向键逐根挪遮蔽点（输入框聚焦时不抢）
+  useEffect(() => {
+    if (maskIdx === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === "ArrowLeft") setMaskIdx((v) => Math.max(0, (v ?? 0) - 1));
+      else if (e.key === "ArrowRight") setMaskIdx((v) => Math.min(klines.length - 1, (v ?? 0) + 1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [maskIdx === null, klines.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || klines.length === 0) return;
@@ -184,7 +196,21 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
           </button>
           {maskIdx !== null && (
             <>
+              <button
+                className="stock-tab stock-sim-tf"
+                title="遮蔽点往前挪一根（←）"
+                onClick={() => setMaskIdx((v) => Math.max(0, (v ?? 0) - 1))}
+              >
+                ◀上一根
+              </button>
               <span className="stock-chart-viewlbl">已遮蔽 {klines[maskIdx]?.date.slice(5, 16)} 之后</span>
+              <button
+                className="stock-tab stock-sim-tf"
+                title="遮蔽点往后挪一根（→）"
+                onClick={() => setMaskIdx((v) => Math.min(klines.length - 1, (v ?? 0) + 1))}
+              >
+                下一根▶
+              </button>
               <button className="stock-tab stock-sim-tf" onClick={() => setMaskIdx(null)}>清除</button>
             </>
           )}
