@@ -1805,6 +1805,18 @@ async function writeTaskbarNotices(items) {
   );
 }
 
+/** 追加一条任务栏提示（HTTP POST 与 biliMsg 内部投递共用） */
+async function appendTaskbarNotice(text) {
+  const items = await readTaskbarNotices();
+  items.push({
+    id: `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+    ts: Date.now(),
+    text: String(text || "").trim().slice(0, 200),
+  });
+  await writeTaskbarNotices(items);
+  return items.length;
+}
+
 function sanitizeDesignNoteBasename(name) {
   return String(name ?? "")
     .replace(/[/\\?%*:|"<>]/g, "_")
@@ -7066,14 +7078,8 @@ const server = createServer(async (req, res) => {
         json(res, 400, { error: "需要 text" });
         return;
       }
-      const items = await readTaskbarNotices();
-      items.push({
-        id: `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
-        ts: Date.now(),
-        text,
-      });
-      await writeTaskbarNotices(items);
-      json(res, 200, { ok: true, count: items.length });
+      const count = await appendTaskbarNotice(text);
+      json(res, 200, { ok: true, count });
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
     }
@@ -9482,8 +9488,9 @@ server.listen(PORT, HOST, () => {
   startGameBuddyWatcher();
   // Ctrl+Alt+G 离线热键桩：陪玩没跑时按下热键自动拉起并弹对话窗
   startGameBuddyHotkeyStub();
-  // B站私信/回复/艾特监听：有新消息 → 8796 bili_msg → 陪玩字幕+朗读提醒
-  startBiliMsgWatcher();
+  // B站私信/回复/艾特监听：有新消息 → 8796 bili_msg → 陪玩字幕+朗读提醒，
+  // 同时投任务栏铃铛队列（onTaskbarNotice → /api/taskbar-notify）
+  startBiliMsgWatcher({ onTaskbarNotice: appendTaskbarNotice });
   // dist-web（公网隧道/iPad 的打包页）：启动查一遍，之后每 5 分钟巡检，源码更新就后台重打
   void ensureDistWebFresh("startup");
   setInterval(() => void ensureDistWebFresh("interval"), 300_000).unref();

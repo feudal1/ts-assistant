@@ -4,6 +4,7 @@
 //   有新消息 → 8796 {"cmd":"bili_msg","text":"..."} → game-buddy autochat
 //   → GLM 人设口吻提醒 + 字幕 + 朗读；陪玩没跑就拉起（settings.auto_start），
 //   拉不起/没拉起成功的消息进 pending，陪玩上线时补播（合并成一条）。
+//   同一条文本同时投进任务栏铃铛队列（chat-proxy 注入 onTaskbarNotice）。
 //
 // 登录凭证：.local/bili-msg.json（gitignored），扫码登录页
 //   http://localhost:8787/api/bili-msg/login 。SESSDATA 会过期 →
@@ -26,6 +27,17 @@ import { fileURLToPath } from "node:url";
 const DATA_PATH = fileURLToPath(new URL("../.local/bili-msg.json", import.meta.url));
 const GB_REPO = fileURLToPath(new URL("../../game-buddy", import.meta.url));
 const GB_PUSH_PORT = 8796;
+
+/** 任务栏铃铛队列挂钩：chat-proxy 启动时经 startBiliMsgWatcher 注入，
+ *  新 B 站消息在推给陪玩的同时投一条进 /api/taskbar-notify。 */
+let taskbarNotifyHook = null;
+
+function pushTaskbarNotice(text) {
+  if (!taskbarNotifyHook) return;
+  Promise.resolve()
+    .then(() => taskbarNotifyHook(text))
+    .catch((e) => console.log(`[bili-msg] 任务栏提示入队失败: ${e?.message || e}`));
+}
 
 const BILI_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -543,9 +555,11 @@ async function pollTick() {
     saveStore();
 
     if (events.length) {
-      st.state.pending.push({ id: Date.now(), ts: new Date().toISOString(), text: eventsToText(events) });
+      const text = eventsToText(events);
+      st.state.pending.push({ id: Date.now(), ts: new Date().toISOString(), text });
       st.state.pending = st.state.pending.slice(-20);
       saveStore();
+      pushTaskbarNotice(text);
     }
     await flushPending();
   } catch (e) {
@@ -558,8 +572,9 @@ async function pollTick() {
   }
 }
 
-export function startBiliMsgWatcher() {
+export function startBiliMsgWatcher(opts = {}) {
   if (pollTimer) return;
+  taskbarNotifyHook = typeof opts.onTaskbarNotice === "function" ? opts.onTaskbarNotice : null;
   const sec = Math.max(15, Number(loadStore().settings.poll_sec) || 30);
   void pollTick();
   pollTimer = setInterval(() => void pollTick(), sec * 1000);
@@ -762,13 +777,15 @@ export async function handleBiliMsg(req, res) {
   if (url.pathname === "/api/bili-msg/test" && req.method === "POST") {
     // 全链路自测：编一条假消息走完投递管线（pending→8796→autochat 字幕+朗读）
     const st = loadStore().state;
+    const testText = "【B站私信】测试君发来1条新私信，最新一条：「这是一条测试消息，听到说明管线通了」";
     st.pending.push({
       id: Date.now(),
       ts: new Date().toISOString(),
-      text: "【B站私信】测试君发来1条新私信，最新一条：「这是一条测试消息，听到说明管线通了」",
+      text: testText,
     });
     st.pending = st.pending.slice(-20);
     saveStore();
+    pushTaskbarNotice(testText);
     await flushPending();
     sendJson(res, 200, {
       ok: true,
