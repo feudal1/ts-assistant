@@ -315,25 +315,41 @@ function drawChart(
       const k = visibleKlines[i];
       const x = xAt(i);
       const isBuy = m.side === "buy";
+      const col = isBuy ? "#ef5350" : "#26c6da";
       const y = yMain(m.price ?? (isBuy ? k.low : k.high));
-      const size = 7;
+      const size = 10;
+      // 大三角 + 深色描边
       ctx.beginPath();
       if (isBuy) {
-        ctx.moveTo(x, y + size + 2);
-        ctx.lineTo(x - size, y + 2);
-        ctx.lineTo(x + size, y + 2);
+        ctx.moveTo(x, y + size + 5);
+        ctx.lineTo(x - size, y + 1);
+        ctx.lineTo(x + size, y + 1);
       } else {
-        ctx.moveTo(x, y - size - 2);
-        ctx.lineTo(x - size, y - 2);
-        ctx.lineTo(x + size, y - 2);
+        ctx.moveTo(x, y - size - 5);
+        ctx.lineTo(x - size, y - 1);
+        ctx.lineTo(x + size, y - 1);
       }
       ctx.closePath();
-      ctx.fillStyle = isBuy ? "#ef5350" : "#26c6da";
+      ctx.fillStyle = col;
       ctx.fill();
-      ctx.fillStyle = isBuy ? "#ffcdd2" : "#b2ebf2";
-      ctx.font = "10px sans-serif";
+      ctx.strokeStyle = "#0d0d0d";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      // 文字做成色底白字小牌子
+      const label = m.label || (isBuy ? "买" : "卖");
+      ctx.font = "bold 12px sans-serif";
+      const bw = ctx.measureText(label).width + 12;
+      const bh = 17;
+      const by = isBuy ? y + size + 9 : y - size - 9 - bh;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(x - bw / 2, by, bw, bh, 4);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
       ctx.textAlign = "center";
-      ctx.fillText(m.label || (isBuy ? "买" : "卖"), x, isBuy ? y + size + 14 : y - size - 6);
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x, by + bh / 2 + 0.5);
+      ctx.textBaseline = "alphabetic";
     });
   }
 
