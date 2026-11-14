@@ -37,10 +37,17 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
   /** 画标记时记下的命中框（CSS 像素坐标），点击气泡用 */
   const hitRef = useRef<Array<{ x1: number; y1: number; x2: number; y2: number; m: ChartMarker }>>([]);
   const [tip, setTip] = useState<{ x: number; y: number; m: ChartMarker } | null>(null);
+  /** 遮蔽模式：开启后点击某根 K 线遮住它之后的记录（回看信号当时形态） */
+  const [maskMode, setMaskMode] = useState(false);
+  /** 绝对下标，>maskIdx 的 K 线被遮住；null=不遮 */
+  const [maskIdx, setMaskIdx] = useState<number | null>(null);
   const periods = maPeriods ?? MA_PERIODS;
 
   // 换数据重置回最新视图
-  useEffect(() => setView({ end: 0 }), [klines]);
+  useEffect(() => {
+    setView({ end: 0 });
+    setMaskIdx(null);
+  }, [klines]);
 
   // 滚轮缩放（拉近拉远），非 passive 才能 preventDefault 阻止页面滚动
   useEffect(() => {
@@ -99,8 +106,8 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
     hitRef.current = [];
-    drawChart(ctx, klines, macd, kdj, width, height, visibleCount, markers, view, periods, hitRef.current);
-  }, [klines, macd, kdj, markers, width, height, visibleCount, view, periods]);
+    drawChart(ctx, klines, macd, kdj, width, height, visibleCount, markers, view, periods, hitRef.current, maskIdx ?? undefined);
+  }, [klines, macd, kdj, markers, width, height, visibleCount, view, periods, maskIdx]);
   const n = klines.length;
   const chartW = width - 68;
   const effCount = Math.min(
@@ -113,7 +120,13 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
     <div style={{ position: "relative" }}>
       <canvas
         ref={canvasRef}
-        style={{ display: "block", background: "#1a1a1a", borderRadius: 6, cursor: "grab", touchAction: "none" }}
+        style={{
+          display: "block",
+          background: "#1a1a1a",
+          borderRadius: 6,
+          cursor: maskMode ? "crosshair" : "grab",
+          touchAction: "none",
+        }}
         onMouseDown={(e) => {
           movedRef.current = false;
           dragRef.current = { x: e.clientX, end: view.end };
@@ -128,6 +141,15 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
           const rect = canvas.getBoundingClientRect();
           const cx = e.clientX - rect.left;
           const cy = e.clientY - rect.top;
+          if (maskMode) {
+            const padLeft = 56;
+            const startIdx = Math.min(Math.max(0, n - effEnd - effCount), n - 1);
+            const slot = chartW / Math.max(effCount, 1);
+            const i = Math.floor((cx - padLeft) / slot);
+            if (i >= 0 && i < effCount) setMaskIdx(Math.min(n - 1, startIdx + i));
+            setTip(null);
+            return;
+          }
           const hit = hitRef.current.find((h) => cx >= h.x1 && cx <= h.x2 && cy >= h.y1 && cy <= h.y2);
           setTip(hit ? { x: cx, y: cy, m: hit.m } : null);
         }}
@@ -148,6 +170,22 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
       )}
       {n > 12 && (
         <div className="stock-chart-viewbar">
+          <button
+            className={`stock-tab stock-sim-tf${maskMode ? " active" : ""}`}
+            title="开启后点击图上某根 K 线，遮住它之后的记录；再点一次或点清除取消"
+            onClick={() => {
+              setMaskMode((v) => !v);
+              if (maskMode) setMaskIdx(null);
+            }}
+          >
+            遮蔽
+          </button>
+          {maskIdx !== null && (
+            <>
+              <span className="stock-chart-viewlbl">已遮蔽 {klines[maskIdx]?.date.slice(5, 16)} 之后</span>
+              <button className="stock-tab stock-sim-tf" onClick={() => setMaskIdx(null)}>清除</button>
+            </>
+          )}
           <span className="stock-chart-viewlbl">密度</span>
           <input
             type="range"
@@ -193,6 +231,8 @@ function drawChart(
   view?: { count?: number; end: number },
   maPeriods: number[] = MA_PERIODS,
   hitOut?: Array<{ x1: number; y1: number; x2: number; y2: number; m: ChartMarker }>,
+  /** 绝对下标：这根之后的记录全部遮住 */
+  maskAt?: number,
 ) {
   const padLeft = 56;
   const padRight = 12;
@@ -419,6 +459,26 @@ function drawChart(
   ctx.font = "10px sans-serif";
   ctx.textAlign = "right";
   ctx.fillText("滚轮缩放 · 拖动平移", W - padRight - 4, H - 6);
+
+  // 遮蔽：maskAt 之后的记录整片盖住（K线/指标/标记都在未来，不许偷看）
+  if (maskAt !== undefined && maskAt < startIdx + count) {
+    const rel = maskAt - startIdx;
+    const xEdge = rel >= 0 ? xAt(rel) + slot / 2 : padLeft;
+    ctx.fillStyle = "#1a1a1a";
+    ctx.fillRect(xEdge, 0, W - padRight - xEdge, H - 14);
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = "#ffa726";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(xEdge, padTop);
+    ctx.lineTo(xEdge, H - 18);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#ffa726";
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("已遮蔽", Math.min(xEdge + 5, W - padRight - 40), padTop + 12);
+  }
 }
 
 interface LinePoint {
