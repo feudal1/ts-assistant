@@ -514,10 +514,12 @@ export default function StockSimPage() {
         </span>
       </div>
 
-      {warehouses.length > 0 && (
-        <div className="stock-sim-whbar">
-          <span className="stock-sim-whlabel">模拟仓</span>
-          {warehouses.map((w) => {
+      <div className="stock-sim-whbar">
+        <span className="stock-sim-whlabel">模拟仓</span>
+        {warehouses.length === 0 && (
+          <span className="stock-sim-status">暂无（跑完一次模拟自动存成仓）</span>
+        )}
+        {warehouses.map((w) => {
             const pnl = w.results.reduce((s, r) => s + (r.error ? 0 : r.cumPnl), 0);
             return (
               <span key={w.id} className={`stock-sim-wh${activeWhId === w.id ? " active" : ""}`}>
@@ -541,8 +543,7 @@ export default function StockSimPage() {
               </span>
             );
           })}
-        </div>
-      )}
+      </div>
 
       <div className="stock-sim-poolbar">
         <form className="stock-add-form" onSubmit={addCodes}>
