@@ -146,6 +146,8 @@ export default function StockSimPage() {
   const [statusMsg, setStatusMsg] = useState("");
   const [warehouses, setWarehouses] = useState<SimWarehouse[]>(() => loadWarehouses());
   const [activeWhId, setActiveWhId] = useState("");
+  /** "" = 当前勾选；模拟仓 id = 用那仓的票重跑 */
+  const [simSource, setSimSource] = useState("");
   const [aggOverride, setAggOverride] = useState<Array<{ t: string; eq: number }> | null>(null);
   const [barsVersion, setBarsVersion] = useState(0);
 
@@ -213,6 +215,7 @@ export default function StockSimPage() {
     codesOverride?: string[],
     names?: Map<string, string>,
     refreshStale = false,
+    saveWh = true,
   ) {
     if (running) return;
     const codes = (codesOverride ?? selectedCodes).slice(0, SIM_MAX_STOCKS);
@@ -266,8 +269,12 @@ export default function StockSimPage() {
     if (runIdRef.current === runId) {
       setRanStrategyId(strategy.id);
       setRunning(false);
-      setStatusMsg(`模拟完成：${codes.length} 只`);
-      finishAsWarehouse(acc, codes, names);
+      if (saveWh) {
+        setStatusMsg(`模拟完成：${codes.length} 只`);
+        finishAsWarehouse(acc, codes, names);
+      } else {
+        setStatusMsg(`单股模拟完成：${codes.join("、")}（不落模拟仓）`);
+      }
     }
   }
 
@@ -366,7 +373,7 @@ export default function StockSimPage() {
     });
     setDraft("");
     setExpanded("");
-    await runSim(false, [code], new Map([[code, name]]), true);
+    await runSim(false, [code], new Map([[code, name]]), true, false);
     setExpanded(code);
   }
 
@@ -397,6 +404,18 @@ export default function StockSimPage() {
       return next;
     });
     if (activeWhId === id) setActiveWhId("");
+    if (simSource === id) setSimSource("");
+  }
+
+  /** 开始模拟：选策略 + 选数据源（当前勾选 或 某个模拟仓的那批票，旧行情自动重抓），跑完另存新仓 */
+  function startRun(refresh: boolean) {
+    const src = warehouses.find((w) => w.id === simSource);
+    if (src) {
+      const names = new Map(src.codes.map((s) => [s.code, s.name]));
+      void runSim(refresh, src.codes.map((s) => s.code), names, true);
+    } else {
+      void runSim(refresh);
+    }
   }
 
   /** 换方法：已有缓存行情就直接重算 */
@@ -524,17 +543,29 @@ export default function StockSimPage() {
             onChange={(e) => setCash0(Math.max(0, Number(e.target.value) || SIM_DEFAULT_PRINCIPAL))}
           />
         </label>
+        <select
+          className="stock-sim-select"
+          value={simSource}
+          disabled={running}
+          title="100 只模拟用哪批票：选某个模拟仓就用它那批股票重跑（旧行情自动重抓），结果另存为新仓"
+          onChange={(e) => setSimSource(e.target.value)}
+        >
+          <option value="">当前勾选（{selectedCodes.length} 只）</option>
+          {warehouses.map((w) => (
+            <option key={w.id} value={w.id}>{w.name}（{w.codes.length} 只）</option>
+          ))}
+        </select>
         {running ? (
           <button className="stock-tab" onClick={stopSim}>停止</button>
         ) : (
           <>
-            <button className="stock-tab stock-add-confirm" onClick={() => void runSim(false)}>
-              开始模拟（{selectedCodes.length} 只）
+            <button className="stock-tab stock-add-confirm" onClick={() => startRun(false)}>
+              开始模拟（{(warehouses.find((w) => w.id === simSource)?.codes.length ?? selectedCodes.length)} 只）
             </button>
             <button
               className="stock-tab"
               title="清空缓存重新拉行情"
-              onClick={() => void runSim(true)}
+              onClick={() => startRun(true)}
             >
               重拉行情
             </button>
@@ -775,7 +806,7 @@ function ExpandedChart({ label, code, name, bars, result, visibleCount, height }
   }));
   return (
     <div className="stock-chart">
-      <KLineChart klines={bars} macd={macd} kdj={kdj} markers={markers} visibleCount={visibleCount} height={height} />
+      <KLineChart klines={bars} macd={macd} kdj={kdj} markers={markers} visibleCount={visibleCount} height={height} maPeriods={[4, 7, 15, 27]} />
       <div className="stock-sim-status">
         {name}（{code}）{label}，最近 {Math.min(visibleCount, bars.length)} 根，共 {bars.length} 根
       </div>

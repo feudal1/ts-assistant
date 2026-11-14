@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KLine, MacdData, KdjData } from "./types";
 
 export interface ChartMarker {
@@ -15,16 +15,70 @@ interface Props {
   kdj: KdjData[];
   /** AI / 模拟买卖点，按 date 对齐 K 线 */
   markers?: ChartMarker[];
-  /** 从最近一根往回数，画面上放多少根。不传则按宽度塞满。 */
+  /** 从最近一根往回数，画面上放多少根。不传则按宽度塞满。滚轮缩放以此为初始值 */
   visibleCount?: number;
+  /** 主图均线周期，默认 [5,10,20] */
+  maPeriods?: number[];
   width?: number;
   height?: number;
 }
 
 const MA_PERIODS = [5, 10, 20];
+const MA_COLORS = ["#ffeb3b", "#4fc3f7", "#ff8a65", "#e040fb", "#8bc34a"];
 
-export default function KLineChart({ klines, macd, kdj, markers, visibleCount, width = 960, height = 640 }: Props) {
+export default function KLineChart({ klines, macd, kdj, markers, visibleCount, maPeriods, width = 960, height = 640 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  /** end = 视窗右缘距最新一根多少根（0=最新）；count=显示根数（滚轮缩放改） */
+  const [view, setView] = useState<{ count?: number; end: number }>({ end: 0 });
+  const dragRef = useRef<{ x: number; end: number } | null>(null);
+  const periods = maPeriods ?? MA_PERIODS;
+
+  // 换数据重置回最新视图
+  useEffect(() => setView({ end: 0 }), [klines]);
+
+  // 滚轮缩放（拉近拉远），非 passive 才能 preventDefault 阻止页面滚动
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setView((v) => {
+        const n = klines.length;
+        if (n === 0) return v;
+        const chartW = width - 68;
+        const base = v.count ?? Math.min(n, Math.max(1, visibleCount ?? Math.floor(chartW / 6)));
+        const count = Math.min(n, Math.max(12, Math.round(base * (e.deltaY > 0 ? 1.25 : 0.8))));
+        const end = Math.min(Math.max(0, v.end), Math.max(0, n - count));
+        return { count, end };
+      });
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, [klines.length, visibleCount, width]);
+
+  // 拖动平移（左右拖看前后段）
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const n = klines.length;
+      const chartW = width - 68;
+      const count = view.count ?? Math.min(n, Math.max(1, visibleCount ?? Math.floor(chartW / 6)));
+      const slot = chartW / Math.max(count, 1);
+      const dxBars = Math.round((e.clientX - drag.x) / slot);
+      setView({ count: view.count, end: Math.min(Math.max(0, drag.end + dxBars), Math.max(0, n - count)) });
+    };
+    const onUp = () => {
+      dragRef.current = null;
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [view, klines.length, visibleCount, width]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || klines.length === 0) return;
@@ -37,12 +91,15 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, w
     if (!ctx) return;
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
-    drawChart(ctx, klines, macd, kdj, width, height, visibleCount, markers);
-  }, [klines, macd, kdj, markers, width, height, visibleCount]);
+    drawChart(ctx, klines, macd, kdj, width, height, visibleCount, markers, view, periods);
+  }, [klines, macd, kdj, markers, width, height, visibleCount, view, periods]);
   return (
     <canvas
       ref={canvasRef}
-      style={{ display: "block", background: "#1a1a1a", borderRadius: 6 }}
+      style={{ display: "block", background: "#1a1a1a", borderRadius: 6, cursor: "grab", touchAction: "none" }}
+      onMouseDown={(e) => {
+        dragRef.current = { x: e.clientX, end: view.end };
+      }}
     />
   );
 }
@@ -56,15 +113,17 @@ function drawChart(
   H: number,
   requestedCount?: number,
   markers?: ChartMarker[],
+  view?: { count?: number; end: number },
+  maPeriods: number[] = MA_PERIODS,
 ) {
   const padLeft = 56;
   const padRight = 12;
   const padTop = 32;
   const chartW = W - padLeft - padRight;
   const n = klines.length;
-  const visibleCount = Math.min(n, Math.max(1, requestedCount ?? Math.floor(chartW / 6)));
-  const startIdx = n - visibleCount;
-  const visibleKlines = klines.slice(startIdx);
+  const visibleCount = Math.min(n, Math.max(1, view?.count ?? requestedCount ?? Math.floor(chartW / 6)));
+  const startIdx = Math.min(Math.max(0, n - (view?.end ?? 0) - visibleCount), n - 1);
+  const visibleKlines = klines.slice(startIdx, startIdx + visibleCount);
   const count = visibleKlines.length;
   const slot = chartW / Math.max(count, 1);
   const xAt = (i: number) => padLeft + slot * (i + 0.5);
@@ -141,8 +200,8 @@ function drawChart(
     }
   });
   const closes = klines.map((k) => k.close);
-  const maColors = ["#ffeb3b", "#4fc3f7", "#ff8a65"];
-  MA_PERIODS.forEach((period, idx) => {
+  const maColors = MA_COLORS;
+  maPeriods.forEach((period, idx) => {
     const series = sma(closes, period);
     const points: LinePoint[] = [];
     for (let i = 0; i < count; i++) {
@@ -241,7 +300,7 @@ function drawChart(
   ctx.font = "bold 11px sans-serif";
   let lx = padLeft + 4;
   const ly = padTop - 18;
-  MA_PERIODS.forEach((p, i) => {
+  maPeriods.forEach((p, i) => {
     ctx.fillStyle = maColors[i]; ctx.fillRect(lx, ly, 12, 8);
     ctx.fillStyle = "#ddd"; ctx.fillText("MA" + p, lx + 16, ly + 8);
     lx += 60;
@@ -251,6 +310,10 @@ function drawChart(
     ctx.fillStyle = item.c; ctx.fillRect(x, ly, 12, 8);
     ctx.fillStyle = "#ddd"; ctx.fillText(item.t, x + 16, ly + 8);
   });
+  ctx.fillStyle = "#666";
+  ctx.font = "10px sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillText("滚轮缩放 · 拖动平移", W - padRight - 4, H - 6);
 }
 
 interface LinePoint {
