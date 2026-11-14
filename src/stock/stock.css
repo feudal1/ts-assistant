@@ -871,6 +871,24 @@
   margin-bottom: 8px;
 }
 .stock-sim-tf { padding: 3px 14px; }
+.stock-chart-viewbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.stock-chart-viewlbl {
+  font-size: 11px;
+  color: #888;
+  white-space: nowrap;
+}
+.stock-chart-viewbar input[type="range"] {
+  accent-color: #4fc3f7;
+  height: 14px;
+  margin: 0;
+}
+.stock-chart-density { width: 140px; }
+.stock-chart-scrollbar { flex: 1; }
 .stock-sim-random {
   background: #5b3a8c;
   border-color: #9a6fd0;

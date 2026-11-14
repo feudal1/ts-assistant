@@ -47,7 +47,7 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
         if (n === 0) return v;
         const chartW = width - 68;
         const base = v.count ?? Math.min(n, Math.max(1, visibleCount ?? Math.floor(chartW / 6)));
-        const count = Math.min(n, Math.max(12, Math.round(base * (e.deltaY > 0 ? 1.25 : 0.8))));
+        const count = Math.min(n, Math.max(12, Math.round(base * (e.deltaY > 0 ? 1.12 : 1 / 1.12))));
         const end = Math.min(Math.max(0, v.end), Math.max(0, n - count));
         return { count, end };
       });
@@ -93,14 +93,55 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
     ctx.clearRect(0, 0, width, height);
     drawChart(ctx, klines, macd, kdj, width, height, visibleCount, markers, view, periods);
   }, [klines, macd, kdj, markers, width, height, visibleCount, view, periods]);
+  const n = klines.length;
+  const chartW = width - 68;
+  const effCount = Math.min(
+    Math.max(1, n),
+    Math.max(1, view.count ?? visibleCount ?? Math.floor(chartW / 6)),
+  );
+  const maxEnd = Math.max(0, n - effCount);
+  const effEnd = Math.min(Math.max(0, view.end), maxEnd);
   return (
-    <canvas
-      ref={canvasRef}
-      style={{ display: "block", background: "#1a1a1a", borderRadius: 6, cursor: "grab", touchAction: "none" }}
-      onMouseDown={(e) => {
-        dragRef.current = { x: e.clientX, end: view.end };
-      }}
-    />
+    <div>
+      <canvas
+        ref={canvasRef}
+        style={{ display: "block", background: "#1a1a1a", borderRadius: 6, cursor: "grab", touchAction: "none" }}
+        onMouseDown={(e) => {
+          dragRef.current = { x: e.clientX, end: view.end };
+        }}
+      />
+      {n > 12 && (
+        <div className="stock-chart-viewbar">
+          <span className="stock-chart-viewlbl">密度</span>
+          <input
+            type="range"
+            className="stock-chart-density"
+            min={12}
+            max={n}
+            step={1}
+            value={effCount}
+            title={`显示 ${effCount}/${n} 根`}
+            onChange={(e) => {
+              const count = Number(e.target.value);
+              setView((v) => ({ count, end: Math.min(v.end, Math.max(0, n - count)) }));
+            }}
+          />
+          <span className="stock-chart-viewlbl">位置</span>
+          <input
+            type="range"
+            className="stock-chart-scrollbar"
+            min={0}
+            max={maxEnd}
+            step={1}
+            value={maxEnd - effEnd}
+            title="拖动看前后段（左老右新）"
+            onChange={(e) => {
+              setView((v) => ({ count: v.count, end: maxEnd - Number(e.target.value) }));
+            }}
+          />
+        </div>
+      )}
+    </div>
   );
 }
 
