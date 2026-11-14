@@ -73,13 +73,10 @@
 - 凭证 = 扫码登录存 `.local/bili-msg.json`（含 refresh_token，官方 cookie 刷新流程已内置约6h一查）。扫码页 `http://localhost:8787/api/bili-msg/login`，状态 `GET /api/bili-msg/status`，全链路自测 `POST /api/bili-msg/test`。
 - 过滤：只报真人私信（`msg_source` 白名单 0/1/2/3/4/7，官方推送/自动回复/系统会话不算）；首次轮询只记基线不报历史未读；私信去重用 `session_ts`（微秒）——`msg_key` 超 JS 安全整数别碰。
 
-## 股票页
+## 股票页（已迁出）
 
-- 页面「股票行情」= `src/stock/StockPage.tsx`（浏览器 web 版；行情/财务/资金走腾讯/东财/新浪，Vite `/api` 通配代理到 chat-proxy 8787）。
-- 「经验」按钮 = 买股票经验记录：数据在仓库 `src/stock/experience.json`（git 管理），接口 chat-proxy `/api/stock-experience` GET/PUT（PUT 保存后服务端顺手只 commit 这一个文件，失败不阻塞保存）。页面弹窗可增删，存 `{"id","date","title","content","tags"}`。
-- 用户说「记住股票经验…」→ 直接往 `src/stock/experience.json` 加一条并 commit + push，同时提交代码记忆；不要写到 `C:\my_data\ai_memory`（AI 记忆库是另一份东西）。
-- 「AI自选跟盘」账本 = `src/stock/self_sim_ledger.json`（页面 `/api/self-sim-ledger` 读最新，JSON 内置作兜底）。每笔 `trades[]` 成交要加 `reason` 字段 = 该次触发的判断标准（如「金叉入场：MA8上穿MA15且15均线上行，crash分0.124<veto0.147」），页面显示在策略名后面；缺省时页面按策略通用规则兜底（`src/stock/selfSim.ts` 的 `STRATEGY_RULES`）。`books[].trades[]` 与 `daily[].actions[].trades[]` 两处都要写。历史成交补 reason 可用 `E:\code\stock-sim-qqbot\data\lab\backfill_trade_reasons.py`。
-- 「买卖模拟」页 = `src/stock/StockSimPage.tsx`（行情→买卖模拟，路径 `/stock-sim`）：买卖方法下拉可多选对比（方法库在 `src/stock/simStrategies.ts`，执行周期一律 15m），最多选 100 只跑纸面模拟；「随机100只」按钮从全 A 抽样直接开跑（股票池 = 新浪 `Market_Center.getHQNodeData` 分页拉全量，`src/stock/universe.ts`，走 `/api/stock-sina/*` 通用代理，localStorage 缓存 24h；**别用东财 clist——push2 系会掐 Node 连接返回 500**）；结果上方画组合总权益曲线（各股 15m 权益按时间戳并集对齐求和）。浏览器内拉新浪分钟线（`/api/stock-minute`，`quote.ts` 的 `MinuteScale` 15/30/60/120/240、datalen≤1023），行情缓存在页面 ref，换方法直接用缓存重算。离线冒烟 `npx tsx scripts/sim-smoke.mts`（打 localhost:5173 代理）。
+- 股票功能（股票行情 + 买卖模拟 + 模拟仓 + 经验记录 + AI自选跟盘账本展示）已整体迁到 **`E:\code\stock-sim-qqbot\web/`**，独立 Vite 应用（`cd web && npm run dev`，端口 5174），不再依赖本仓库；本仓库 `src/stock/`、相关 Vite 代理、chat-proxy 的 `/api/stock-experience`、`/api/self-sim-ledger`（原 `vite-self-sim-ledger.ts`）、`/api/stock-sim-detail` 及 Electron 侧 `stock:*` IPC 已随迁移删除。
+- 用户说「记住股票经验…」→ 去 stock-sim-qqbot 仓库改 `web/src/stock/experience.json` 加一条并 commit + push；不要写到 `C:\my_data\ai_memory`。
 
 ## 监督代理
 

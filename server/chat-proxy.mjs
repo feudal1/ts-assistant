@@ -71,11 +71,6 @@ import {
 import { getAiToolsMemoryDir, listAiToolsMemories, readAiToolsMemory } from "./aiToolsMemory.mjs";
 import { readDailySchedule, writeDailySchedule } from "./dailyScheduleStore.mjs";
 import {
-  readStockExperience,
-  stockExperienceFilePath,
-  writeStockExperience,
-} from "./stockExperienceStore.mjs";
-import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
   readPartDrawingDimensionFilePath,
   readPartDrawingDimensionThumbnailPng,
@@ -310,24 +305,6 @@ let gitCodeVersionCache = { at: 0, value: null };
 async function gitStdout(args, cwd) {
   const { stdout } = await execFileAsync("git", args, { ...GIT_CODE_VERSION_OPTS, cwd });
   return String(stdout || "").trim();
-}
-
-/** 股票页经验记录保存后顺手 git commit：只 add/commit 这一个文件，失败不阻塞保存（改动留在 worktree，下次保存或手动推送再入库）。 */
-async function commitStockExperienceFile(count) {
-  try {
-    const gitRoot = await gitStdout(["rev-parse", "--show-toplevel"], PROJECT_ROOT);
-    if (!gitRoot) return false;
-    const rel = path.relative(gitRoot, stockExperienceFilePath());
-    const opts = { windowsHide: true, timeout: 30_000, maxBuffer: 1024 * 1024, cwd: gitRoot };
-    await execFileAsync("git", ["add", "--", rel], opts);
-    const hasStaged = await execFileAsync("git", ["diff", "--cached", "--quiet", "--", rel], opts)
-      .then(() => false, (err) => err.code === 1);
-    if (!hasStaged) return false;
-    await execFileAsync("git", ["commit", "-m", `stock-experience: 更新买股票经验（${count} 条）`], opts);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** 与 t.ps1 启动横幅一致：短哈希 + 分支 + 是否有未提交修改。 */
@@ -6420,69 +6397,6 @@ const server = createServer(async (req, res) => {
       json(res, 200, { success: true, dir: result.dir, path: result.path });
     } catch (err) {
       json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
-    }
-    return;
-  }
-
-  // 股票页「经验记录」：买股票经验存在仓库 src/stock/experience.json（git 管理），
-  // 页面与 ZCode 会话（AGENTS.md 约定）共用这份文件；PUT 保存后顺手 commit 这一个文件
-  if ((req.method === "GET" || req.method === "PUT") && String(req.url || "").split(/[?#]/)[0] === "/api/stock-experience") {
-    if (req.method === "GET") {
-      const result = await readStockExperience();
-      if (!result.ok) {
-        json(res, 500, { success: false, message: result.reason });
-        return;
-      }
-      json(res, 200, { success: true, exists: result.exists, path: result.path, items: result.items });
-      return;
-    }
-    try {
-      const body = await readJsonBody(req);
-      const result = await writeStockExperience(body?.items);
-      if (!result.ok) {
-        json(res, 400, { success: false, message: result.reason });
-        return;
-      }
-      const committed = await commitStockExperienceFile(result.count);
-      json(res, 200, { success: true, path: result.path, count: result.count, committed });
-    } catch (err) {
-      json(res, 500, { success: false, message: err instanceof Error ? err.message : String(err) });
-    }
-    return;
-  }
-
-  // 股票页「导出图」：跑 stock-sim-qqbot 的 detail 命令（30m K线 + AI买卖点标记）
-  // 渲染成 PNG 直接回图。模拟盘账本在它自己的仓库，不复制数据。
-  if (req.method === "GET" && String(req.url || "").split(/[?#]/)[0] === "/api/stock-sim-detail") {
-    try {
-      const u = new URL(String(req.url || ""), "http://localhost");
-      const code = String(u.searchParams.get("code") || "").trim();
-      const name = String(u.searchParams.get("name") || "").trim();
-      const days = Math.min(120, Math.max(5, Number(u.searchParams.get("days")) || 20));
-      if (!/^\d{6}$/.test(code)) {
-        json(res, 400, { success: false, message: "code 需要 6 位股票代码" });
-        return;
-      }
-      const root = "E:/code/stock-sim-qqbot";
-      const out = path.join(root, "data", "reports", `api-${code}.png`);
-      const args = ["-X", "utf8", "-m", "stock_sim_qqbot", "detail", code,
-        "--days", String(days), "--out", out];
-      if (name) args.push("--name", name);
-      await execFileAsync(
-        path.join(root, ".venv", "Scripts", "python.exe"), args,
-        { cwd: root, timeout: 120000, maxBuffer: 4 * 1024 * 1024 });
-      const buf = await fs.readFile(out);
-      res.writeHead(200, {
-        "Content-Type": "image/png",
-        "Cache-Control": "no-store",
-        "Access-Control-Allow-Origin": "*",
-      });
-      res.end(buf);
-    } catch (err) {
-      json(res, 500, {
-        success: false,
-        message: err instanceof Error ? err.message : String(err),
-      });
     }
     return;
   }

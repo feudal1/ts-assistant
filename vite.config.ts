@@ -9,7 +9,6 @@ import react from "@vitejs/plugin-react";
 import { lazystonesProxyPlugin } from "./vite-lazystones-proxy";
 import { feudal3dPracticePlugin } from "./vite-feudal3d-practice";
 import { feudal3dSketchLogPlugin } from "./vite-feudal3d-sketch-log";
-import { selfSimLedgerPlugin } from "./vite-self-sim-ledger";
 
 // 东方财富 push2his 等域名的 IPv6 端点会掐断 Node 出站连接（curl 正常），
 // 进程级 IPv4 优先，避免 dev 代理偶发 socket hang up。
@@ -434,77 +433,6 @@ function buildApiProxy() {
         });
       },
     },
-    "/api/stock-kline": {
-      target: "https://web.ifzq.gtimg.cn",
-      changeOrigin: true,
-      rewrite: (path: string) => path.replace(/^\/api\/stock-kline/, "/appstock/app/fqkline/get"),
-    },
-    /** 东方财富主要指标（年报/季报盈利） */
-    "/api/stock-zyzb": {
-      target: "https://emweb.securities.eastmoney.com",
-      changeOrigin: true,
-      rewrite: (path: string) =>
-        path.replace(/^\/api\/stock-zyzb/, "/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew"),
-    },
-    /** 东方财富十大流通股东（按报告期） */
-    "/api/stock-sdltgd": {
-      target: "https://emweb.securities.eastmoney.com",
-      changeOrigin: true,
-      rewrite: (path: string) =>
-        path.replace(/^\/api\/stock-sdltgd/, "/PC_HSF10/ShareholderResearch/PageSDLTGD"),
-    },
-    /** 东方财富股东研究汇总（报告期列表） */
-    "/api/stock-holders": {
-      target: "https://emweb.securities.eastmoney.com",
-      changeOrigin: true,
-      rewrite: (path: string) =>
-        path.replace(/^\/api\/stock-holders/, "/PC_HSF10/ShareholderResearch/PageAjax"),
-    },
-    /** 东方财富数据中心·龙虎榜（大资金动向） */
-    "/api/stock-lhb": {
-      target: "https://datacenter-web.eastmoney.com",
-      changeOrigin: true,
-      headers: { Referer: "https://data.eastmoney.com/" },
-      rewrite: (path: string) => path.replace(/^\/api\/stock-lhb/, "/api/data/v1/get"),
-    },
-    /** 东方财富数据中心·大宗交易（大资金动向） */
-    "/api/stock-dzjy": {
-      target: "https://datacenter-web.eastmoney.com",
-      changeOrigin: true,
-      headers: { Referer: "https://data.eastmoney.com/" },
-      rewrite: (path: string) => path.replace(/^\/api\/stock-dzjy/, "/api/data/v1/get"),
-    },
-    /** 新浪·个股历史每日资金流（大资金动向；东财 push2his 掐 Node 连接，新浪可用） */
-    "/api/stock-fflow": {
-      target: "https://vip.stock.finance.sina.com.cn",
-      changeOrigin: true,
-      headers: { Referer: "https://finance.sina.com.cn/" },
-      rewrite: (path: string) =>
-        path.replace(
-          /^\/api\/stock-fflow/,
-          "/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb",
-        ),
-    },
-    /** 新浪·通用 json_v2 接口（买卖模拟页全 A 股票池 getHQNode* 等）。
-     *  注：东财 push2 掐 Node 连接会 500，股票池不走东财 clist。 */
-    "/api/stock-sina": {
-      target: "https://vip.stock.finance.sina.com.cn",
-      changeOrigin: true,
-      headers: { Referer: "https://finance.sina.com.cn/" },
-      rewrite: (path: string) =>
-        path.replace(/^\/api\/stock-sina/, "/quotes_service/api/json_v2.php"),
-    },
-    /** 新浪·分钟 K 线（15/30 等） */
-    "/api/stock-minute": {
-      target: "https://money.finance.sina.com.cn",
-      changeOrigin: true,
-      headers: { Referer: "https://finance.sina.com.cn/" },
-      rewrite: (path: string) =>
-        path.replace(
-          /^\/api\/stock-minute/,
-          "/quotes_service/api/json_v2.php/CN_MarketData.getKLineData",
-        ),
-    },
     "/api/sw-plugin-log": {
       target: "http://127.0.0.1:8789",
       changeOrigin: true,
@@ -643,7 +571,6 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     viteStartupTimingPlugin(),
-    selfSimLedgerPlugin(projectRoot),
     /** 懒石网参考面板同源代理；须在 servePackedBuildOnTunnelPlugin 之前 */
     lazystonesProxyPlugin(),
     feudal3dPracticePlugin(),

@@ -29,7 +29,6 @@ import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } fr
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { readLatestSelfSimLedger } from "../selfSimLedgerFs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
@@ -53,16 +52,6 @@ type ExcelReadWorkbook = {
   xlsx: { readFile: (filePath: string) => Promise<void> };
   worksheets: ExcelReadWorksheet[];
 };
-import {
-  parseTencentDaily,
-  tencentDailyUrl,
-  tencentSymbol,
-  parseSinaMinuteBars,
-  sinaMinuteSymbol,
-  MINUTE_LIMIT,
-} from "../src/stock/quote";
-import { fetchPickFiltersDirect } from "../src/stock/pickFilters";
-import { fetchBigMoneyDirect } from "../src/stock/bigMoney";
 import { ROOT_TAB_LABELS, isRootTab, isRootTabOpenAsPopup, type RootTab } from "../src/rootTabs";
 import { SHELL_COMMAND_ROWS } from "../src/shellCommandRegistry";
 import type { PaAgentStatus, ShellRunResult } from "../src/electronApiTypes";
@@ -5696,127 +5685,6 @@ ipcMain.handle("shell:openPath", async (_e, targetPath: string) => {
 ipcMain.handle("shell:openCadDxf", async (_e, targetPath: string) => {
   const p = resolveSafePath(String(targetPath));
   return openCadDxfOnce(p);
-});
-
-async function fetchTencentDaily(code: string, name: string): Promise<import("../src/stock/types").StockDailyResult> {
-  const resp = await fetch(tencentDailyUrl(tencentSymbol(code)), {
-    headers: { "User-Agent": "Mozilla/5.0" },
-  });
-  if (!resp.ok) throw new Error(`行情接口返回 ${resp.status}`);
-  return parseTencentDaily(await resp.json(), code, name);
-}
-
-ipcMain.handle("stock:fetch-daily", async (_e, rawCode: unknown, rawName: unknown) => {
-  const code = String(rawCode ?? "").trim();
-  const name = String(rawName ?? "").trim() || code;
-  if (!/^\d{6}$/.test(code)) {
-    return { code, name, klines: [], error: "请填写 6 位股票代码" };
-  }
-  try {
-    return await fetchTencentDaily(code, name);
-  } catch (err) {
-    return {
-      code,
-      name,
-      klines: [],
-      error: err instanceof Error ? err.message : "行情加载失败",
-    };
-  }
-});
-
-
-ipcMain.handle("stock:fetch-minute", async (_e, code: string, scale: number = 15, name = "") => {
-  const symbol = sinaMinuteSymbol(String(code || "").trim());
-  const q = new URLSearchParams({
-    symbol,
-    scale: String(scale || 15),
-    ma: "no",
-    datalen: String(MINUTE_LIMIT),
-  });
-  const url =
-    "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?" +
-    q.toString();
-  const resp = await fetch(url, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      Referer: "https://finance.sina.com.cn/",
-    },
-  });
-  if (!resp.ok) throw new Error(`分钟线接口返回 ${resp.status}`);
-  return parseSinaMinuteBars(await resp.json(), String(code || "").trim(), String(name || "").trim());
-});
-
-
-ipcMain.handle("stock:fetch-self-sim-ledger", async () => {
-  const roots = [process.cwd()];
-  try {
-    roots.push(path.dirname(fileURLToPath(import.meta.url)));
-  } catch {
-    // ignore
-  }
-  const found = readLatestSelfSimLedger(...roots);
-  if (!found) {
-    throw new Error("self_sim_ledger not found");
-  }
-  return found.ledger;
-});
-
-ipcMain.handle("stock:fetch-big-money", async (_e, rawCode: unknown) => {
-  const code = String(rawCode ?? "").trim();
-  try {
-    return await fetchBigMoneyDirect(code);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "大资金动向加载失败";
-    return {
-      code,
-      lhb: [],
-      blockTrades: [],
-      flows: [],
-      lhbNet60d: 0,
-      blockAmt60d: 0,
-      blockPremiumAmt60d: 0,
-      mainIn5d: null,
-      mainIn20d: null,
-      bigBuySignal: false,
-      summary: msg,
-      error: msg,
-    };
-  }
-});
-
-ipcMain.handle("stock:fetch-pick-filters", async (_e, rawCode: unknown) => {
-  const code = String(rawCode ?? "").trim();
-  try {
-    return await fetchPickFiltersDirect(code);
-  } catch (err) {
-    return {
-      code,
-      annualProfit: null,
-      quarterlyProfit: null,
-      banksAdded: [],
-      bankAddedCount: 0,
-      pickable: false,
-      profit: {
-        annualProfit: null,
-        quarterlyProfit: null,
-        annual: null,
-        quarterly: null,
-        detail: err instanceof Error ? err.message : "挑股筛选失败",
-        error: err instanceof Error ? err.message : "挑股筛选失败",
-      },
-      banks: {
-        banksAdded: [],
-        bankAddedCount: 0,
-        changes: [],
-        reportDatesChecked: [],
-        detail: err instanceof Error ? err.message : "挑股筛选失败",
-        error: err instanceof Error ? err.message : "挑股筛选失败",
-      },
-      detail: err instanceof Error ? err.message : "挑股筛选失败",
-      error: err instanceof Error ? err.message : "挑股筛选失败",
-    };
-  }
 });
 
 ipcMain.handle("shell:openExternal", async (_e, rawUrl: unknown) => {

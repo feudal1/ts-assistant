@@ -63,8 +63,6 @@ export type RootTab =
   | "modelSettings"
   | "generalSettings"
   | "about"
-  | "stock"
-  | "stockSim"
   | "supervisorAgent"
   | "sketch"
   | "kaoyanMath"
@@ -136,8 +134,6 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "deepseekSettings",
   "modelSettings",
   "generalSettings",
-  "stock",
-  "stockSim",
   "supervisorAgent",
   "sketch",
   "kaoyanMath",
@@ -210,8 +206,6 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   modelSettings: "模型设置",
   generalSettings: "通用设置",
   about: "关于",
-  stock: "股票行情",
-  stockSim: "买卖模拟",
   supervisorAgent: "监督代理",
   sketch: "手绘",
   kaoyanMath: "考研数学一",
@@ -335,7 +329,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         ],
       },
       { label: "监控", tabs: ["pcMonitor", "fleetMachines", "tStartupLog", "gitLog", "supervisorAgent"] },
-      { label: "行情", tabs: ["stock", "stockSim"] },
+
       { label: "语音", tabs: ["ttsAudio"] },
       {
         label: "笔记",

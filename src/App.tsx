@@ -63,8 +63,7 @@ const AssemblyBomPage = lazy(() => import("./AssemblyBomPage"));
 const AboutPage = lazy(() => import("./AboutPage"));
 const ModelSettingsPage = lazy(() => import("./ModelSettingsPage"));
 const GeneralSettingsPage = lazy(() => import("./GeneralSettingsPage"));
-const StockPage = lazy(() => import("./stock/StockPage"));
-const StockSimPage = lazy(() => import("./stock/StockSimPage"));
+
 const SupervisorAgentPage = lazy(() => import("./SupervisorAgentPage"));
 const SketchPage = lazy(() => import("./SketchPage"));
 const KaoyanQuizPage = lazy(() => import("./KaoyanQuizPage"));
@@ -624,10 +623,6 @@ export default function App() {
       <CadAnnotationPage />
     ) : tab === "calculationCommands" ? (
       <CalculationCommandsPage />
-    ) : tab === "stock" ? (
-      <StockPage />
-    ) : tab === "stockSim" ? (
-      <StockSimPage />
     ) : tab === "supervisorAgent" ? (
       <SupervisorAgentPage />
     ) : tab === "about" ? (
