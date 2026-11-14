@@ -45,6 +45,14 @@ function isActivityWindow(): boolean {
   }
 }
 
+function isNotifyWindow(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("notify") === "1";
+  } catch {
+    return false;
+  }
+}
+
 function PageMenu() {
   const group = ROOT_NAV_ITEMS.find((item) => item.kind === "group");
   const allSections = group && group.kind === "group" ? group.sections ?? [] : [];
@@ -658,8 +666,8 @@ interface TaskbarNoticeItem {
   text: string;
 }
 
-/** 提示队列：chat-proxy /api/taskbar-notify 轮询，外部事件（打印完成等）投进来，点一条消一条 */
-function TaskbarNotices() {
+/** 提示队列轮询：chat-proxy /api/taskbar-notify，外部事件（打印完成等）投进来 */
+function useTaskbarNotices(intervalMs = 5000) {
   const [items, setItems] = useState<TaskbarNoticeItem[]>([]);
   useEffect(() => {
     let dead = false;
@@ -673,29 +681,76 @@ function TaskbarNotices() {
       }
     };
     void load();
-    const t = window.setInterval(() => void load(), 5000);
+    const t = window.setInterval(() => void load(), intervalMs);
     return () => {
       dead = true;
       window.clearInterval(t);
     };
-  }, []);
-  if (!items.length) return null;
+  }, [intervalMs]);
+  const dismiss = (id?: string) => {
+    setItems((prev) => (id ? prev.filter((x) => x.id !== id) : []));
+    void fetch(getTaskbarNotifyApiUrl(id), { method: "DELETE" }).catch(() => {});
+  };
+  return { items, dismiss };
+}
+
+/** 条上的提示按钮：有未读就带计数徽章，点开弹窗看列表 */
+function NotifyButton() {
+  const { items } = useTaskbarNotices();
   return (
-    <div className="desktop-taskbar-notifies">
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          className="desktop-taskbar-notify"
-          title={`${item.text}（点我消除）`}
-          onClick={() => {
-            setItems((prev) => prev.filter((x) => x.id !== item.id));
-            void fetch(getTaskbarNotifyApiUrl(item.id), { method: "DELETE" }).catch(() => {});
-          }}
-        >
-          {item.text}
-        </button>
-      ))}
+    <button
+      type="button"
+      className="desktop-taskbar-btn desktop-taskbar-key desktop-taskbar-notify-btn"
+      title={items.length ? `${items.length} 条提示（点开查看）` : "提示（暂无）"}
+      onClick={() => {
+        void getElectronApi()?.toggleNotifyPopup?.();
+      }}
+    >
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
+        <path
+          d="M12 3a6 6 0 0 0-6 6v3.2l-1.6 3.2A1 1 0 0 0 5.3 17h13.4a1 1 0 0 0 .9-1.6L18 12.2V9a6 6 0 0 0-6-6Zm0 18a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 21Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinejoin="round"
+        />
+      </svg>
+      {items.length ? <span className="desktop-taskbar-notify-count">{items.length}</span> : null}
+    </button>
+  );
+}
+
+/** 提示弹窗（?notify=1 独立小窗）：列出队列，点一条消一条，可清空 */
+function NotifyPopup() {
+  const { items, dismiss } = useTaskbarNotices(3000);
+  return (
+    <div className="desktop-taskbar-notify-popup">
+      <div className="desktop-taskbar-notify-popup-head">
+        <span>提示（{items.length}）</span>
+        {items.length ? (
+          <button type="button" onClick={() => dismiss()}>
+            全部清除
+          </button>
+        ) : null}
+      </div>
+      {items.length ? (
+        items.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="desktop-taskbar-notify-row"
+            title={`${item.text}（点我消除）`}
+            onClick={() => dismiss(item.id)}
+          >
+            <span className="desktop-taskbar-notify-row-text">{item.text}</span>
+            <span className="desktop-taskbar-notify-row-time">
+              {new Date(item.ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
+            </span>
+          </button>
+        ))
+      ) : (
+        <div className="desktop-taskbar-notify-empty">暂无提示</div>
+      )}
     </div>
   );
 }
@@ -1102,7 +1157,7 @@ function TaskbarChrome() {
           </button>
         ) : null}
       </div>
-      <TaskbarNotices />
+      <NotifyButton />
       <p className="desktop-taskbar-notice" title={notice}>
         {notice}
       </p>
@@ -1202,5 +1257,6 @@ export default function DesktopTaskbar() {
   if (isPageMenuWindow()) return <PageMenu />;
   if (isVolumeWindow()) return <VolumePopup />;
   if (isActivityWindow()) return <ActivityPopup />;
+  if (isNotifyWindow()) return <NotifyPopup />;
   return <TaskbarChrome />;
 }

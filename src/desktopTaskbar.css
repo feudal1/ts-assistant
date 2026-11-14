@@ -160,34 +160,89 @@ html.desktop-taskbar-root #root {
   background: #f2f3f5;
 }
 
-.desktop-taskbar-notifies {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
+.desktop-taskbar-notify-btn {
+  position: relative;
 }
 
-.desktop-taskbar-notify {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border: 1px solid #f59e0b;
-  border-radius: 10px;
-  background: #fff7e0;
-  color: #92610a;
+.desktop-taskbar-notify-count {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: #e25822;
+  color: #fff;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.desktop-taskbar-notify-popup {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden auto;
+  background: #f6f7f9;
+  font-family: inherit;
+}
+
+.desktop-taskbar-notify-popup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #33404f;
+  border-bottom: 1px solid #e2e6ea;
+}
+
+.desktop-taskbar-notify-popup-head button {
+  border: none;
+  background: none;
+  color: #4a76d1;
   font-size: 12px;
-  line-height: 20px;
-  padding: 0 8px;
   cursor: pointer;
 }
 
-.desktop-taskbar-notify:hover {
+.desktop-taskbar-notify-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 10px 0;
+  padding: 10px 12px;
+  border: 1px solid #f0c36a;
+  border-radius: 8px;
+  background: #fff7e0;
+  color: #5a4a12;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.desktop-taskbar-notify-row:hover {
   background: #ffefc4;
+}
+
+.desktop-taskbar-notify-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.desktop-taskbar-notify-row-time {
+  flex: 0 0 auto;
+  color: #a08a4a;
+  font-size: 11px;
+}
+
+.desktop-taskbar-notify-empty {
+  margin: 40px 0;
+  text-align: center;
+  color: #98a2ad;
+  font-size: 13px;
 }
 
 .desktop-taskbar-notice {

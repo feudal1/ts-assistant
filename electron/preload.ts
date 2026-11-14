@@ -336,6 +336,7 @@ const api: ElectronApi = {
   openTaskManager: () => ipcRenderer.invoke("desktop-shell:open-task-manager"),
   toggleVolumePopup: () => ipcRenderer.invoke("desktop-shell:toggle-volume-popup"),
   toggleActivityPopup: () => ipcRenderer.invoke("desktop-shell:toggle-activity-popup"),
+  toggleNotifyPopup: () => ipcRenderer.invoke("desktop-shell:toggle-notify-popup"),
   openWindowsSearch: () => ipcRenderer.invoke("desktop-shell:open-search"),
   quitDesktopApp: () => ipcRenderer.invoke("desktop-shell:quit"),
   confirmPushThenShutdown: () =>

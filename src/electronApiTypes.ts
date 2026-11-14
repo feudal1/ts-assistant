@@ -1153,6 +1153,8 @@ export interface ElectronApi {
   toggleVolumePopup: () => Promise<boolean>;
   /** 打开/收起任务栏「活跃度」挡位弹窗；返回弹窗是否打开 */
   toggleActivityPopup: () => Promise<boolean>;
+  /** 打开/收起任务栏「提示队列」弹窗；返回弹窗是否打开 */
+  toggleNotifyPopup: () => Promise<boolean>;
   /** 打开 Windows 搜索（与任务栏搜索按钮相同） */
   openWindowsSearch: () => Promise<ShellRunResult>;
   /** 退出应用；退出前恢复 Windows 任务栏 */
