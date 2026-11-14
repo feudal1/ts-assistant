@@ -106,8 +106,10 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
     hitRef.current = [];
-    drawChart(ctx, klines, macd, kdj, width, height, visibleCount, markers, view, periods, hitRef.current, maskIdx ?? undefined);
-  }, [klines, macd, kdj, markers, width, height, visibleCount, view, periods, maskIdx]);
+    // 遮蔽模式下所有买卖标记都藏起来：选点复盘时不被任何交易剧透
+    const drawnMarkers = maskMode ? undefined : markers;
+    drawChart(ctx, klines, macd, kdj, width, height, visibleCount, drawnMarkers, view, periods, hitRef.current, maskIdx ?? undefined);
+  }, [klines, macd, kdj, markers, width, height, visibleCount, view, periods, maskIdx, maskMode]);
   const n = klines.length;
   const chartW = width - 68;
   const effCount = Math.min(
