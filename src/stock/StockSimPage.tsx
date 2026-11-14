@@ -113,6 +113,7 @@ function parseCodes(text: string): string[] {
 
 interface BarsPair {
   m15?: KLine[];
+  m30?: KLine[];
   m60?: KLine[];
   name?: string;
 }
@@ -450,24 +451,30 @@ export default function StockSimPage() {
     return { pnl, equity, trips, wins, buys, sells, holding };
   }, [results]);
 
-  /** 展开行但没缓存行情（载入旧仓）时，单只补拉 15m */
+  /** 展开行时把缺的 15m/30m/60m 行情补齐（模拟只用策略需要的周期，看图三周期都要） */
   useEffect(() => {
     if (!expanded) return;
-    if (barsCache.current.get(expanded)?.m15?.length) return;
+    const pair = barsCache.current.get(expanded) ?? {};
+    const need: Array<[MinuteScale, "m15" | "m30" | "m60"]> = [];
+    if (!pair.m15?.length) need.push([15, "m15"]);
+    if (!pair.m30?.length) need.push([30, "m30"]);
+    if (!pair.m60?.length) need.push([60, "m60"]);
+    if (need.length === 0) return;
     const name = pool.find((s) => s.code === expanded)?.name ?? expanded;
     let cancelled = false;
-    fetchBars(expanded, name, 15)
-      .then((klines) => {
-        if (cancelled) return;
-        const pair = barsCache.current.get(expanded) ?? {};
-        pair.m15 = klines;
-        pair.name = name;
-        barsCache.current.set(expanded, pair);
-        setBarsVersion((v) => v + 1);
-      })
-      .catch(() => {
-        if (!cancelled) setStatusMsg(`${expanded} 的 15m 行情拉取失败`);
+    Promise.all(
+      need.map(([scale]) => fetchBars(expanded, name, scale).catch(() => null)),
+    ).then((fetched) => {
+      if (cancelled) return;
+      const p = barsCache.current.get(expanded) ?? {};
+      need.forEach(([, key], idx) => {
+        const b = fetched[idx];
+        if (b && b.length) p[key] = b;
       });
+      p.name = name;
+      barsCache.current.set(expanded, p);
+      setBarsVersion((v) => v + 1);
+    });
     return () => {
       cancelled = true;
     };
@@ -475,8 +482,8 @@ export default function StockSimPage() {
   }, [expanded]);
 
   const expandedResult = results.find((r) => r.code === expanded);
-  const expandedBars = useMemo(
-    () => (expanded ? barsCache.current.get(expanded)?.m15 : undefined),
+  const expandedPair = useMemo(
+    () => (expanded ? barsCache.current.get(expanded) : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [expanded, barsVersion],
   );
@@ -553,7 +560,7 @@ export default function StockSimPage() {
         <span><strong>买：</strong>{strategy.buyRule}</span>
         <span><strong>卖：</strong>{strategy.sellRule}</span>
         <span className="stock-sim-rules-note">
-          空仓全仓买 / 持仓一次卖，按信号根 15m 收盘价成交，不计费用；数据=新浪 15m{strategy.needs60m ? "+60m" : ""} 最近约 {MINUTE_LIMIT_MAX} 根
+          空仓全仓买 / 持仓按信号卖出（可分批），按信号根 15m 收盘价成交，不计费用；数据=新浪 15m{strategy.needs60m ? "+60m" : ""} 最近约 {MINUTE_LIMIT_MAX} 根
         </span>
       </div>
 
@@ -708,10 +715,18 @@ export default function StockSimPage() {
               </button>
               {expanded === r.code && expandedResult && (
                 <div className="stock-sim-detail">
-                  {expandedBars && expandedBars.length > 0 ? (
-                    <ExpandedChart code={r.code} name={r.name} bars={expandedBars} result={expandedResult} />
+                  {expandedPair?.m15?.length ? (
+                    <>
+                      <ExpandedChart label="15m" code={r.code} name={r.name} bars={expandedPair.m15} result={expandedResult} visibleCount={160} height={560} />
+                      {expandedPair.m30?.length ? (
+                        <ExpandedChart label="30m" code={r.code} name={r.name} bars={expandedPair.m30} result={expandedResult} visibleCount={110} height={440} />
+                      ) : null}
+                      {expandedPair.m60?.length ? (
+                        <ExpandedChart label="60m" code={r.code} name={r.name} bars={expandedPair.m60} result={expandedResult} visibleCount={80} height={440} />
+                      ) : null}
+                    </>
                   ) : (
-                    <div className="stock-status">没有缓存的 15m 行情</div>
+                    <div className="stock-status">15m/30m/60m 行情拉取中或拉取失败</div>
                   )}
                   <ul className="stock-paper-list stock-sim-trades">
                     {[...r.trades].reverse().map((t, i) => (
@@ -733,7 +748,7 @@ export default function StockSimPage() {
       )}
 
       <div className="stock-footer">
-        <p>模拟口径：每只股票独立本金，空仓时信号成立即全仓买（100 股整手），持仓时信号成立一次卖完，成交价 = 信号根 15 分钟收盘价，不计佣金印花税。</p>
+        <p>模拟口径：每只股票独立本金，空仓时信号成立即全仓买（100 股整手），持仓时按卖出信号卖出（双周期共振为 J&gt;95 卖 1/3 → J 跌破 70 卖 1/3 → 破 MA26 清仓），成交价 = 信号根 15 分钟收盘价，不计佣金印花税。</p>
         <p>60m 过滤按「最近一根已收 60m K」判定：DIF&gt;0 且 MA4 金叉 MA7 距今 ≤12 根 60m 线（约 3 个交易日）。</p>
         <p>历史区间取决于新浪分钟线长度（15m 约最近 3 个月）。纸面模拟，非投资建议。</p>
       </div>
@@ -741,11 +756,14 @@ export default function StockSimPage() {
   );
 }
 
-function ExpandedChart({ code, name, bars, result }: {
+function ExpandedChart({ label, code, name, bars, result, visibleCount, height }: {
+  label: string;
   code: string;
   name: string;
   bars: KLine[];
   result: SimResult;
+  visibleCount: number;
+  height: number;
 }) {
   const macd = useMemo(() => calcMacd(bars), [bars]);
   const kdj = useMemo(() => calcKdj(bars), [bars]);
@@ -757,9 +775,9 @@ function ExpandedChart({ code, name, bars, result }: {
   }));
   return (
     <div className="stock-chart">
-      <KLineChart klines={bars} macd={macd} kdj={kdj} markers={markers} visibleCount={160} height={560} />
+      <KLineChart klines={bars} macd={macd} kdj={kdj} markers={markers} visibleCount={visibleCount} height={height} />
       <div className="stock-sim-status">
-        {name}（{code}）15m，最近 {Math.min(160, bars.length)} 根，共 {bars.length} 根
+        {name}（{code}）{label}，最近 {Math.min(visibleCount, bars.length)} 根，共 {bars.length} 根
       </div>
     </div>
   );

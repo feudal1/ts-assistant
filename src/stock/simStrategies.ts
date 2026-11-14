@@ -1,4 +1,5 @@
 import type { KLine } from "./types";
+import { calcKdj } from "./calc";
 
 /** 模拟页一次最多跑的股票数 */
 export const SIM_MAX_STOCKS = 100;
@@ -143,10 +144,14 @@ interface Position {
   entry: number;
   peak: number;
   reason: string;
+  /** 买入发生在第几根 15m bar（策略用它区分持仓批次，重置分批卖出状态） */
+  since: number;
 }
 
 type BuyCheck = (i: number) => string | null;
-type SellCheck = (i: number, pos: Position) => string | null;
+/** 返回 string = 清仓；{frac} = 卖出当前持仓的 frac 比例（分批卖出用） */
+type SellSignal = string | { reason: string; frac: number };
+type SellCheck = (i: number, pos: Position) => SellSignal | null;
 
 function simulateOne(ctx: SimContext, onBuy: BuyCheck, onSell: SellCheck): SimResult {
   const bars = ctx.bars15;
@@ -154,10 +159,12 @@ function simulateOne(ctx: SimContext, onBuy: BuyCheck, onSell: SellCheck): SimRe
   let shares = 0;
   let entry = 0;
   let peak = 0;
+  let since = -1;
   let openReason = "";
   let realized = 0;
   let trips = 0;
   let winTrips = 0;
+  let tripPnl = 0;
   const trades: SimTrade[] = [];
   const curve: Array<{ t: string; eq: number }> = [];
 
@@ -173,24 +180,35 @@ function simulateOne(ctx: SimContext, onBuy: BuyCheck, onSell: SellCheck): SimRe
           shares = lots;
           entry = price;
           peak = price;
+          since = i;
+          tripPnl = 0;
           openReason = reason;
           trades.push({ side: "buy", day: bars[i].date, price, shares: lots, reason });
         }
       }
     } else {
       peak = Math.max(peak, price);
-      const reason = onSell(i, { entry, peak, reason: openReason });
-      if (reason) {
-        cash += shares * price;
-        const pnl = shares * (price - entry);
+      const sig = onSell(i, { entry, peak, reason: openReason, since });
+      if (sig) {
+        const reason = typeof sig === "string" ? sig : sig.reason;
+        const frac = typeof sig === "string" ? 1 : Math.min(1, Math.max(0, sig.frac));
+        const qty = frac >= 1 ? shares : Math.max(1, Math.floor(shares * frac));
+        cash += qty * price;
+        const pnl = qty * (price - entry);
         realized += pnl;
-        trips += 1;
-        if (pnl > 0) winTrips += 1;
-        trades.push({ side: "sell", day: bars[i].date, price, shares, reason });
-        shares = 0;
-        entry = 0;
-        peak = 0;
-        openReason = "";
+        tripPnl += pnl;
+        trades.push({ side: "sell", day: bars[i].date, price, shares: qty, reason });
+        shares -= qty;
+        if (shares <= 0) {
+          shares = 0;
+          entry = 0;
+          peak = 0;
+          since = -1;
+          openReason = "";
+          trips += 1;
+          if (tripPnl > 0) winTrips += 1;
+          tripPnl = 0;
+        }
       }
     }
     curve.push({ t: bars[i].date, eq: cash + shares * price });
@@ -252,7 +270,7 @@ export const SIM_STRATEGIES: SimStrategy[] = [
     id: "dual-tf-ma4x7",
     name: "双周期共振：60m+15m MA4×MA7（DIF>0）",
     buyRule: "60分钟 DIF>0 且 MA4 金叉 MA7 在 3 个交易日内；15分钟 DIF>0 且 MA4 金叉 MA7 —— 两者同时满足",
-    sellRule: "15分钟收盘跌破 MA26",
+    sellRule: "15m J>95 卖 1/3 → J 跌破 70 再卖 1/3 → 收盘跌破 MA26 清仓（每档一次）",
     needs60m: true,
     run(ctx) {
       const c = closesOf(ctx.bars15);
@@ -263,6 +281,15 @@ export const SIM_STRATEGIES: SimStrategy[] = [
       const gold = crossUp(ma4, ma7);
       const gate60 = make60mGate(ctx.bars60);
       const broke26 = breakMa26(c, ma26);
+      // 15m KDJ 的 J 值（calcKdj 从第 9 根开始出值，对齐回 bars 下标）
+      const jArr = new Array<number>(c.length).fill(Number.NaN);
+      calcKdj(ctx.bars15).forEach((k, idx) => {
+        jArr[idx + 8] = k.j;
+      });
+      // 每个持仓批次里 J>95 / J 破 70 各只触发一次，靠 pos.since 识别新买入
+      let stageKey = -1;
+      let soldJ95 = false;
+      let soldJ70 = false;
       return simulateOne(
         ctx,
         (i) => {
@@ -271,7 +298,25 @@ export const SIM_STRATEGIES: SimStrategy[] = [
           if (!g.ok) return null;
           return `15m MA4金叉MA7 且 DIF>0；60m ${g.crossDay.slice(5, 16)} 金叉(3日内) DIF>0`;
         },
-        (i) => (broke26(i) ? "15m 收盘跌破 MA26" : null),
+        (i, pos) => {
+          if (pos.since !== stageKey) {
+            stageKey = pos.since;
+            soldJ95 = false;
+            soldJ70 = false;
+          }
+          const j = jArr[i];
+          const jp = jArr[i - 1];
+          if (!soldJ95 && Number.isFinite(j) && j > 95) {
+            soldJ95 = true;
+            return { frac: 1 / 3, reason: `15m J=${j.toFixed(1)}>95 止盈卖 1/3` };
+          }
+          if (!soldJ70 && Number.isFinite(j) && Number.isFinite(jp) && jp >= 70 && j < 70) {
+            soldJ70 = true;
+            return { frac: 1 / 3, reason: `15m J 跌破 70(${j.toFixed(1)}) 卖 1/3` };
+          }
+          if (broke26(i)) return "15m 收盘跌破 MA26 清仓";
+          return null;
+        },
       );
     },
   },
