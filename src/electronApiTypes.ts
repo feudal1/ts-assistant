@@ -1164,7 +1164,7 @@ export interface ElectronApi {
   ) => () => void;
   /** 按股票代码拉日线（前复权）。名称可空，空则用行情里的名称。 */
   fetchStockDaily: (code: string, name?: string) => Promise<import("./stock/types").StockDailyResult>;
-  fetchStockMinute: (code: string, scale?: 15 | 30, name?: string) => Promise<import("./stock/types").StockDailyResult>;
+  fetchStockMinute: (code: string, scale?: import("./stock/quote").MinuteScale, name?: string) => Promise<import("./stock/types").StockDailyResult>;
   fetchSelfSimLedger: () => Promise<import("./stock/selfSimTypes").SelfSimLedgerFile>;
   /** 挑股筛选：年报/季报盈利 + 大银行（内地+香港）近期增持（东方财富 F10）。 */
   fetchStockPickFilters: (code: string) => Promise<import("./stock/pickFilters").PickFilterResult>;

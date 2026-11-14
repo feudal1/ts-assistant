@@ -1,0 +1,512 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { loadCustomStocks } from "./stocks";
+import type { KLine, StockInfo } from "./types";
+import { calcKdj, calcMacd } from "./calc";
+import { fetchStockMinuteInBrowser, MINUTE_LIMIT_MAX, type MinuteScale } from "./quote";
+import {
+  SIM_DEFAULT_PRINCIPAL,
+  SIM_MAX_STOCKS,
+  SIM_STRATEGIES,
+  simStrategyById,
+  type SimResult,
+} from "./simStrategies";
+import KLineChart, { type ChartMarker } from "./KLineChart";
+import "./stock.css";
+
+const STORAGE_KEY = "stock-sim-selection-v1";
+const CONCURRENCY = 4;
+
+interface StoredSimSelection {
+  codes?: string[];
+  strategyId?: string;
+  cash0?: number;
+}
+
+function loadStoredSelection(): StoredSimSelection {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    return parsed as StoredSimSelection;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredSelection(sel: StoredSimSelection): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sel));
+  } catch {
+    /* 隐私模式写失败就算了 */
+  }
+}
+
+/** 从任意文本里抠出 6 位代码（支持「600519 茅台，000157」这种粘贴） */
+function parseCodes(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.match(/\d{6}/g) ?? []) {
+    if (!out.includes(m)) out.push(m);
+  }
+  return out;
+}
+
+interface BarsPair {
+  m15?: KLine[];
+  m60?: KLine[];
+  name?: string;
+}
+
+export default function StockSimPage() {
+  const stored = useMemo(loadStoredSelection, []);
+  const [pool, setPool] = useState<StockInfo[]>(() => {
+    const custom = loadCustomStocks();
+    const extras = (stored.codes ?? [])
+      .filter((c) => !custom.some((s) => s.code === c))
+      .map((c) => ({ code: c, name: c }));
+    return [...custom, ...extras];
+  });
+  const [selected, setSelected] = useState<Set<string>>(
+    () => new Set((stored.codes ?? []).slice(0, SIM_MAX_STOCKS)),
+  );
+  const [strategyId, setStrategyId] = useState(
+    stored.strategyId && SIM_STRATEGIES.some((s) => s.id === stored.strategyId)
+      ? stored.strategyId
+      : SIM_STRATEGIES[0].id,
+  );
+  const [cash0, setCash0] = useState(stored.cash0 ?? SIM_DEFAULT_PRINCIPAL);
+  const [draft, setDraft] = useState("");
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [results, setResults] = useState<SimResult[]>([]);
+  const [ranStrategyId, setRanStrategyId] = useState("");
+  const [expanded, setExpanded] = useState("");
+  const [statusMsg, setStatusMsg] = useState("");
+
+  const barsCache = useRef(new Map<string, BarsPair>());
+  const runIdRef = useRef(0);
+
+  const strategy = simStrategyById(strategyId);
+  const selectedCodes = useMemo(
+    () => pool.filter((s) => selected.has(s.code)).map((s) => s.code),
+    [pool, selected],
+  );
+
+  useEffect(() => {
+    saveStoredSelection({ codes: selectedCodes, strategyId, cash0 });
+  }, [selectedCodes, strategyId, cash0]);
+
+  function toggle(code: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(code)) {
+        next.delete(code);
+      } else if (next.size < SIM_MAX_STOCKS) {
+        next.add(code);
+      }
+      return next;
+    });
+  }
+
+  function addCodes(e: FormEvent) {
+    e.preventDefault();
+    const codes = parseCodes(draft);
+    if (codes.length === 0) {
+      setStatusMsg("没识别到 6 位股票代码");
+      return;
+    }
+    setPool((prev) => {
+      const next = [...prev];
+      for (const c of codes) {
+        if (!next.some((s) => s.code === c)) next.push({ code: c, name: c });
+      }
+      return next;
+    });
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const c of codes) {
+        if (next.size >= SIM_MAX_STOCKS) break;
+        next.add(c);
+      }
+      return next;
+    });
+    setDraft("");
+    setStatusMsg(`已加入 ${codes.length} 只`);
+  }
+
+  async function fetchBars(code: string, name: string, scale: MinuteScale): Promise<KLine[]> {
+    const res = await fetchStockMinuteInBrowser(code, scale, name, MINUTE_LIMIT_MAX);
+    if (res.error || res.klines.length < 30) {
+      throw new Error(res.error || `${scale}m 数据太少`);
+    }
+    return res.klines;
+  }
+
+  async function runSim(refresh: boolean) {
+    if (running) return;
+    const codes = selectedCodes.slice(0, SIM_MAX_STOCKS);
+    if (codes.length === 0) {
+      setStatusMsg("先勾选要模拟的股票（最多 100 只）");
+      return;
+    }
+    if (refresh) barsCache.current.clear();
+    const runId = ++runIdRef.current;
+    setRunning(true);
+    setStatusMsg("");
+    setResults([]);
+    setProgress({ done: 0, total: codes.length });
+    const acc: SimResult[] = [];
+    let cursor = 0;
+
+    async function worker() {
+      while (cursor < codes.length && runIdRef.current === runId) {
+        const code = codes[cursor++];
+        const info = pool.find((s) => s.code === code);
+        const pair = barsCache.current.get(code) ?? {};
+        let result: SimResult;
+        try {
+          if (!pair.m15) pair.m15 = await fetchBars(code, info?.name ?? code, 15);
+          if (strategy.needs60m && !pair.m60) {
+            pair.m60 = await fetchBars(code, info?.name ?? code, 60);
+          }
+          pair.name = info?.name || pair.name || code;
+          barsCache.current.set(code, pair);
+          result = strategy.run({
+            code,
+            name: pair.name,
+            bars15: pair.m15,
+            bars60: pair.m60,
+            cash0,
+          });
+        } catch (err) {
+          result = emptyResult(code, info?.name ?? code, err instanceof Error ? err.message : "数据拉取失败");
+        }
+        acc.push(result);
+        if (runIdRef.current !== runId) return;
+        setResults(sortResults([...acc]));
+        setProgress((p) => ({ ...p, done: p.done + 1 }));
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, codes.length) }, worker));
+    if (runIdRef.current === runId) {
+      setRanStrategyId(strategy.id);
+      setRunning(false);
+      setStatusMsg(`模拟完成：${codes.length} 只`);
+    }
+  }
+
+  function stopSim() {
+    runIdRef.current += 1;
+    setRunning(false);
+    setStatusMsg("已停止");
+  }
+
+  /** 换方法：已有缓存行情就直接重算 */
+  function onStrategyChange(id: string) {
+    setStrategyId(id);
+    setExpanded("");
+    const next = simStrategyById(id);
+    const codes = selectedCodes;
+    if (
+      codes.length > 0 &&
+      codes.every((code) => {
+        const p = barsCache.current.get(code);
+        return p?.m15 && (!next.needs60m || p.m60);
+      })
+    ) {
+      const out = codes.map((code) => {
+        const p = barsCache.current.get(code)!;
+        const name = p.name || pool.find((s) => s.code === code)?.name || code;
+        try {
+          return next.run({ code, name, bars15: p.m15!, bars60: p.m60, cash0 });
+        } catch (err) {
+          return emptyResult(code, name, err instanceof Error ? err.message : "模拟失败");
+        }
+      });
+      setResults(sortResults(out));
+      setRanStrategyId(next.id);
+      setStatusMsg("已用缓存行情切换方法重算");
+    } else if (results.length > 0) {
+      setStatusMsg("该方法需要 60m 行情，点「开始模拟」拉取后重算");
+    }
+  }
+
+  const totals = useMemo(() => {
+    let pnl = 0;
+    let equity = 0;
+    let trips = 0;
+    let wins = 0;
+    let buys = 0;
+    let sells = 0;
+    let holding = 0;
+    for (const r of results) {
+      if (r.error) continue;
+      pnl += r.cumPnl;
+      equity += r.equity;
+      trips += r.trips;
+      wins += r.winTrips;
+      buys += r.trades.filter((t) => t.side === "buy").length;
+      sells += r.trades.filter((t) => t.side === "sell").length;
+      if (r.shares > 0) holding += 1;
+    }
+    return { pnl, equity, trips, wins, buys, sells, holding };
+  }, [results]);
+
+  const expandedResult = results.find((r) => r.code === expanded);
+  const expandedBars = expanded ? barsCache.current.get(expanded)?.m15 : undefined;
+
+  return (
+    <div className="stock-page">
+      <div className="stock-header">
+        <h2>股票买卖模拟</h2>
+        <label className="stock-sim-field">
+          买卖方法
+          <select
+            className="stock-sim-select"
+            value={strategyId}
+            disabled={running}
+            onChange={(e) => onStrategyChange(e.target.value)}
+          >
+            {SIM_STRATEGIES.map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="stock-sim-field">
+          每股本金
+          <input
+            className="stock-sim-input"
+            type="number"
+            min={10000}
+            step={10000}
+            value={cash0}
+            disabled={running}
+            onChange={(e) => setCash0(Math.max(0, Number(e.target.value) || SIM_DEFAULT_PRINCIPAL))}
+          />
+        </label>
+        {running ? (
+          <button className="stock-tab" onClick={stopSim}>停止</button>
+        ) : (
+          <>
+            <button className="stock-tab stock-add-confirm" onClick={() => void runSim(false)}>
+              开始模拟（{selectedCodes.length} 只）
+            </button>
+            <button
+              className="stock-tab"
+              title="清空缓存重新拉行情"
+              onClick={() => void runSim(true)}
+            >
+              重拉行情
+            </button>
+          </>
+        )}
+        {running && (
+          <span className="stock-sim-progress">
+            拉取/计算中 {progress.done}/{progress.total}
+          </span>
+        )}
+        {statusMsg && <span className="stock-sim-status">{statusMsg}</span>}
+      </div>
+
+      <div className="stock-sim-rules">
+        <span><strong>买：</strong>{strategy.buyRule}</span>
+        <span><strong>卖：</strong>{strategy.sellRule}</span>
+        <span className="stock-sim-rules-note">
+          空仓全仓买 / 持仓一次卖，按信号根 15m 收盘价成交，不计费用；数据=新浪 15m{strategy.needs60m ? "+60m" : ""} 最近约 {MINUTE_LIMIT_MAX} 根
+        </span>
+      </div>
+
+      <div className="stock-sim-poolbar">
+        <form className="stock-add-form" onSubmit={addCodes}>
+          <input
+            className="stock-add-input stock-sim-code-input"
+            placeholder="粘贴/输入代码，如 600519,000157"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <button className="stock-tab stock-add-confirm" type="submit">加入并选中</button>
+        </form>
+        <button className="stock-tab" onClick={() => setSelected(new Set(pool.slice(0, SIM_MAX_STOCKS).map((s) => s.code)))}>
+          全选（前 {SIM_MAX_STOCKS}）
+        </button>
+        <button className="stock-tab" onClick={() => setSelected(new Set())}>清空</button>
+        <span className="stock-sim-status">已选 {selected.size}/{SIM_MAX_STOCKS} · 自选股与手动添加都在下面</span>
+      </div>
+
+      <div className="stock-sim-pool">
+        {pool.length === 0 && <span className="stock-status">股票池为空：去「股票行情」页加自选股，或在上面粘贴代码。</span>}
+        {pool.map((s) => (
+          <label key={s.code} className={`stock-sim-chip${selected.has(s.code) ? " active" : ""}`}>
+            <input
+              type="checkbox"
+              checked={selected.has(s.code)}
+              onChange={() => toggle(s.code)}
+            />
+            {s.code} {s.name !== s.code ? s.name : ""}
+          </label>
+        ))}
+      </div>
+
+      {results.length > 0 && (
+        <div className="stock-sim-results">
+          <div className="stock-summary">
+            <div className="summary-item">
+              <span className="label">方法</span>
+              <span className="value">{simStrategyById(ranStrategyId || strategyId).name}</span>
+            </div>
+            <div className="summary-item">
+              <span className="label">模拟只数</span>
+              <span className="value">{results.filter((r) => !r.error).length}</span>
+            </div>
+            <div className="summary-item">
+              <span className="label">总盈亏（含浮动）</span>
+              <span className={`value ${totals.pnl >= 0 ? "up" : "down"}`}>
+                {fmtSigned(totals.pnl)}
+              </span>
+            </div>
+            <div className="summary-item">
+              <span className="label">完整回合 / 胜率</span>
+              <span className="value">
+                {totals.trips} / {totals.trips ? `${Math.round((totals.wins / totals.trips) * 100)}%` : "—"}
+              </span>
+            </div>
+            <div className="summary-item">
+              <span className="label">买 / 卖 笔数</span>
+              <span className="value">{totals.buys} / {totals.sells}</span>
+            </div>
+            <div className="summary-item">
+              <span className="label">当前持仓只数</span>
+              <span className="value">{totals.holding}</span>
+            </div>
+          </div>
+
+          <div className="stock-sim-table-head stock-sim-row">
+            <span className="c-code">代码</span>
+            <span className="c-name">名称</span>
+            <span className="c-num">买/卖</span>
+            <span className="c-num">胜率</span>
+            <span className="c-num">已实现</span>
+            <span className="c-num">浮动/持仓</span>
+            <span className="c-num">盈亏</span>
+            <span className="c-sig">最近信号</span>
+          </div>
+          {results.map((r) => (
+            <div key={r.code}>
+              <button
+                type="button"
+                className={`stock-sim-row${expanded === r.code ? " active" : ""}`}
+                onClick={() => setExpanded(expanded === r.code ? "" : r.code)}
+              >
+                <span className="c-code">{r.code}</span>
+                <span className="c-name">{r.name}</span>
+                {r.error ? (
+                  <span className="c-sig stock-sim-err" style={{ gridColumn: "3 / -1" }}>{r.error}</span>
+                ) : (
+                  <>
+                    <span className="c-num">
+                      {r.trades.filter((t) => t.side === "buy").length}/
+                      {r.trades.filter((t) => t.side === "sell").length}
+                    </span>
+                    <span className="c-num">
+                      {r.trips ? `${r.winTrips}/${r.trips}` : "—"}
+                    </span>
+                    <span className={`c-num ${r.realized >= 0 ? "up" : "down"}`}>{fmtSigned(r.realized)}</span>
+                    <span className="c-num">
+                      {r.shares > 0 ? `${r.shares}股 ${fmtPct(r.lastClose / r.entry - 1)}` : "空仓"}
+                    </span>
+                    <span className={`c-num ${r.cumPnl >= 0 ? "up" : "down"}`}>{fmtSigned(r.cumPnl)}</span>
+                    <span className="c-sig" title={lastTradeText(r)}>
+                      {lastTradeText(r)}
+                    </span>
+                  </>
+                )}
+              </button>
+              {expanded === r.code && expandedResult && (
+                <div className="stock-sim-detail">
+                  {expandedBars && expandedBars.length > 0 ? (
+                    <ExpandedChart code={r.code} name={r.name} bars={expandedBars} result={expandedResult} />
+                  ) : (
+                    <div className="stock-status">没有缓存的 15m 行情</div>
+                  )}
+                  <ul className="stock-paper-list stock-sim-trades">
+                    {[...r.trades].reverse().map((t, i) => (
+                      <li key={i} className="stock-paper-item">
+                        <span className="date">{t.day.slice(0, 16)}</span>
+                        <span className={`qty ${t.side === "buy" ? "up" : "down"}`}>
+                          {t.side === "buy" ? "买" : "卖"} {t.shares}股 @{t.price.toFixed(2)}
+                        </span>
+                        <span className="detail">{t.reason}</span>
+                      </li>
+                    ))}
+                    {r.trades.length === 0 && <li className="stock-paper-empty">这段行情里没触发过信号</li>}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="stock-footer">
+        <p>模拟口径：每只股票独立本金，空仓时信号成立即全仓买（100 股整手），持仓时信号成立一次卖完，成交价 = 信号根 15 分钟收盘价，不计佣金印花税。</p>
+        <p>60m 过滤按「最近一根已收 60m K」判定：DIF&gt;0 且 MA4 金叉 MA7 距今 ≤12 根 60m 线（约 3 个交易日）。</p>
+        <p>历史区间取决于新浪分钟线长度（15m 约最近 3 个月）。纸面模拟，非投资建议。</p>
+      </div>
+    </div>
+  );
+}
+
+function ExpandedChart({ code, name, bars, result }: {
+  code: string;
+  name: string;
+  bars: KLine[];
+  result: SimResult;
+}) {
+  const macd = useMemo(() => calcMacd(bars), [bars]);
+  const kdj = useMemo(() => calcKdj(bars), [bars]);
+  const markers: ChartMarker[] = result.trades.map((t) => ({
+    date: t.day,
+    side: t.side,
+    price: t.price,
+    label: t.side === "buy" ? "买" : "卖",
+  }));
+  return (
+    <div className="stock-chart">
+      <KLineChart klines={bars} macd={macd} kdj={kdj} markers={markers} visibleCount={160} height={560} />
+      <div className="stock-sim-status">
+        {name}（{code}）15m，最近 {Math.min(160, bars.length)} 根，共 {bars.length} 根
+      </div>
+    </div>
+  );
+}
+
+function emptyResult(code: string, name: string, error: string): SimResult {
+  return {
+    code, name, error,
+    trades: [], cash: 0, shares: 0, entry: 0, lastClose: 0, lastBar: "",
+    realized: 0, equity: 0, cumPnl: 0, trips: 0, winTrips: 0,
+  };
+}
+
+function sortResults(list: SimResult[]): SimResult[] {
+  return [...list].sort((a, b) => (b.cumPnl - a.cumPnl) || a.code.localeCompare(b.code));
+}
+
+function lastTradeText(r: SimResult): string {
+  if (r.shares > 0 && r.openReason) return `持有中 · ${r.openReason}`;
+  const t = r.trades.at(-1);
+  if (!t) return "无信号";
+  return `${t.side === "buy" ? "买" : "卖"} ${t.day.slice(5, 16)} · ${t.reason}`;
+}
+
+function fmtSigned(n: number): string {
+  const abs = Math.abs(n);
+  const sign = n > 0 ? "+" : n < 0 ? "-" : "";
+  return `${sign}${abs >= 10000 ? `${(abs / 10000).toFixed(2)}万` : abs.toFixed(0)}`;
+}
+
+function fmtPct(x: number): string {
+  if (!Number.isFinite(x)) return "";
+  return `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}%`;
+}

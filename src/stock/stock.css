@@ -739,3 +739,130 @@
 }
 .stock-paper-item .qty.up { color: #ef5350; }
 .stock-paper-item .qty.down { color: #26c6da; }
+
+/* 股票买卖模拟页 */
+.stock-sim-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #aaa;
+}
+.stock-sim-select,
+.stock-sim-input {
+  background: #1e1e1e;
+  color: #eee;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  max-width: 320px;
+}
+.stock-sim-input { width: 90px; }
+.stock-sim-select:focus,
+.stock-sim-input:focus {
+  outline: none;
+  border-color: #42a5f5;
+}
+.stock-sim-progress,
+.stock-sim-status {
+  font-size: 12px;
+  color: #9ecbff;
+}
+.stock-sim-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  background: #252525;
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: #ccc;
+}
+.stock-sim-rules strong { color: #ddd; }
+.stock-sim-rules-note { color: #888; font-size: 11px; }
+.stock-sim-poolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.stock-sim-code-input { width: 200px; }
+.stock-sim-pool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+  background: #1e1e1e;
+  border: 1px solid #333;
+  border-radius: 6px;
+  padding: 8px;
+  margin-bottom: 12px;
+}
+.stock-sim-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #2a2a2a;
+  color: #ccc;
+  border: 1px solid #444;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.stock-sim-chip.active {
+  background: #16324f;
+  border-color: #42a5f5;
+  color: #fff;
+}
+.stock-sim-chip input { accent-color: #42a5f5; margin: 0; }
+.stock-sim-results { margin-bottom: 12px; }
+.stock-sim-row {
+  display: grid;
+  grid-template-columns: 72px 110px 60px 64px 90px 120px 90px 1fr;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #2c2c2c;
+  color: #ccc;
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 6px;
+  cursor: pointer;
+}
+.stock-sim-table-head {
+  color: #888;
+  font-size: 11px;
+  border-bottom: 1px solid #444;
+  cursor: default;
+}
+.stock-sim-row:hover:not(.stock-sim-table-head) { background: #1e1e1e; }
+.stock-sim-row.active { background: #16324f; }
+.stock-sim-row .c-num { font-variant-numeric: tabular-nums; }
+.stock-sim-row .c-sig {
+  color: #999;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stock-sim-row .up { color: #ef5350; }
+.stock-sim-row .down { color: #26c6da; }
+.stock-sim-err { color: #ef9a9a; }
+.stock-sim-detail {
+  background: #1a1a1a;
+  border: 1px solid #333;
+  border-radius: 6px;
+  padding: 8px;
+  margin: 4px 0 8px;
+}
+.stock-sim-trades { max-height: 200px; }
+

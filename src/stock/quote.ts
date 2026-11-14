@@ -63,6 +63,9 @@ export function parseTencentDaily(body: TencentPayload, code: string, fallbackNa
 
 /** 新浪分钟线：scale=15/30/60/120/240，datalen 最多约 1023。 */
 export const MINUTE_LIMIT = 480;
+/** 模拟回测要更长历史时用的上限（新浪上限约 1023 根）。 */
+export const MINUTE_LIMIT_MAX = 1023;
+export type MinuteScale = 15 | 30 | 60 | 120 | 240;
 
 export function sinaMinuteSymbol(code: string): string {
   return (code.startsWith("6") || code.startsWith("9") || code.startsWith("68") ? "sh" : "sz") + code;
@@ -101,18 +104,19 @@ export function parseSinaMinuteBars(rows: unknown, code: string, name: string): 
   return { code, name, klines };
 }
 
-/** 浏览器开发态走 Vite 代理拉新浪 15/30 分钟线。 */
+/** 浏览器开发态走 Vite 代理拉新浪分钟线（15/30/60/120/240）。 */
 export async function fetchStockMinuteInBrowser(
   code: string,
-  scale: 15 | 30 = 15,
+  scale: MinuteScale = 15,
   name = "",
+  datalen: number = MINUTE_LIMIT,
 ): Promise<StockDailyResult> {
   const symbol = sinaMinuteSymbol(code);
   const q = new URLSearchParams({
     symbol,
     scale: String(scale),
     ma: "no",
-    datalen: String(MINUTE_LIMIT),
+    datalen: String(Math.min(MINUTE_LIMIT_MAX, datalen)),
   });
   const resp = await fetch(`/api/stock-minute?${q.toString()}`);
   if (!resp.ok) throw new Error(`分钟线接口返回 ${resp.status}`);

@@ -70,6 +70,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   modelSettings: "chr_1061.png", // 帝王光辉
   generalSettings: "chr_1062.png", // 待兼诗歌剧
   stock: "chr_1007.png", // 黄金船
+  stockSim: "chr_1007.png", // 黄金船（与股票行情共用）
   supervisorAgent: "chr_1063.png", // 生野狄杜斯
   sketch: "chr_1064.png", // 目白善信
   kaoyanMath: "chr_1065.png", // 大拓太阳神

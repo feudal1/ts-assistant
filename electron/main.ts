@@ -5725,7 +5725,7 @@ ipcMain.handle("stock:fetch-daily", async (_e, rawCode: unknown, rawName: unknow
 });
 
 
-ipcMain.handle("stock:fetch-minute", async (_e, code: string, scale: 15 | 30 = 15, name = "") => {
+ipcMain.handle("stock:fetch-minute", async (_e, code: string, scale: number = 15, name = "") => {
   const symbol = sinaMinuteSymbol(String(code || "").trim());
   const q = new URLSearchParams({
     symbol,
