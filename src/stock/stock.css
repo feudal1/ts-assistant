@@ -880,3 +880,56 @@
   overflow-x: auto;
 }
 
+/* 模拟仓列表 */
+.stock-sim-whbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.stock-sim-whlabel {
+  font-size: 12px;
+  color: #888;
+}
+.stock-sim-wh {
+  display: inline-flex;
+  align-items: stretch;
+}
+.stock-sim-wh-open {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  background: #2a2a2a;
+  color: #ccc;
+  border: 1px solid #444;
+  border-right: none;
+  border-radius: 4px 0 0 4px;
+  padding: 3px 4px 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.stock-sim-wh-open em {
+  font-style: normal;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.stock-sim-wh-open em.up { color: #ef5350; }
+.stock-sim-wh-open em.down { color: #26c6da; }
+.stock-sim-wh-del {
+  background: #2a2a2a;
+  color: #888;
+  border: 1px solid #444;
+  border-radius: 0 4px 4px 0;
+  padding: 0 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.stock-sim-wh-del:hover { background: #4a2020; color: #ffcdd2; }
+.stock-sim-wh.active .stock-sim-wh-open,
+.stock-sim-wh.active .stock-sim-wh-del {
+  background: #16324f;
+  border-color: #42a5f5;
+  color: #fff;
+}
+

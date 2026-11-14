@@ -15,7 +15,66 @@ import KLineChart, { type ChartMarker } from "./KLineChart";
 import "./stock.css";
 
 const STORAGE_KEY = "stock-sim-selection-v1";
+const WH_KEY = "stock-sim-warehouses-v1";
+const WH_SEQ_KEY = "stock-sim-wseq-v1";
+const WH_MAX = 10;
 const CONCURRENCY = 4;
+
+/** 一个「模拟仓」= 一次完整模拟的快照，按「M-D 第N仓」命名留着翻 */
+interface SimWarehouse {
+  id: string;
+  name: string;
+  createdAt: number;
+  strategyId: string;
+  strategyName: string;
+  cash0: number;
+  codes: StockInfo[];
+  /** results 里 per-stock curve 存储时剥掉省空间，聚合曲线单独存 aggCurve */
+  results: SimResult[];
+  aggCurve: Array<{ t: string; eq: number }>;
+  principal: number;
+}
+
+function loadWarehouses(): SimWarehouse[] {
+  try {
+    const raw = localStorage.getItem(WH_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as SimWarehouse[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveWarehouses(list: SimWarehouse[]): void {
+  let cur = list.slice(0, WH_MAX);
+  for (let attempt = 0; attempt < WH_MAX; attempt++) {
+    try {
+      localStorage.setItem(WH_KEY, JSON.stringify(cur));
+      return;
+    } catch {
+      // 超配额：丢最老的再试
+      cur = cur.slice(0, -1);
+      if (cur.length === 0) return;
+    }
+  }
+}
+
+/** 「M-D 第N仓」：当天序号用单独计数器，删了仓也不重号 */
+function nextWarehouseName(): string {
+  const now = new Date();
+  const day = `${now.getMonth() + 1}-${now.getDate()}`;
+  let seq = 1;
+  try {
+    const raw = localStorage.getItem(WH_SEQ_KEY);
+    const parsed = raw ? (JSON.parse(raw) as { day?: string; seq?: number }) : {};
+    seq = parsed.day === day ? (parsed.seq ?? 0) + 1 : 1;
+    localStorage.setItem(WH_SEQ_KEY, JSON.stringify({ day, seq }));
+  } catch {
+    /* 计数失败就用 1 */
+  }
+  return `${day} 第${seq}仓`;
+}
 
 interface StoredSimSelection {
   codes?: string[];
@@ -84,6 +143,10 @@ export default function StockSimPage() {
   const [ranStrategyId, setRanStrategyId] = useState("");
   const [expanded, setExpanded] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
+  const [warehouses, setWarehouses] = useState<SimWarehouse[]>(() => loadWarehouses());
+  const [activeWhId, setActiveWhId] = useState("");
+  const [aggOverride, setAggOverride] = useState<Array<{ t: string; eq: number }> | null>(null);
+  const [barsVersion, setBarsVersion] = useState(0);
 
   const barsCache = useRef(new Map<string, BarsPair>());
   const runIdRef = useRef(0);
@@ -156,6 +219,7 @@ export default function StockSimPage() {
     setRunning(true);
     setStatusMsg("");
     setResults([]);
+    setAggOverride(null);
     setProgress({ done: 0, total: codes.length });
     const acc: SimResult[] = [];
     let cursor = 0;
@@ -195,7 +259,36 @@ export default function StockSimPage() {
       setRanStrategyId(strategy.id);
       setRunning(false);
       setStatusMsg(`模拟完成：${codes.length} 只`);
+      finishAsWarehouse(acc, codes, names);
     }
+  }
+
+  /** 模拟跑完自动落成一个「模拟仓」存 localStorage */
+  function finishAsWarehouse(acc: SimResult[], codes: string[], names?: Map<string, string>) {
+    const okResults = acc.filter((r) => !r.error);
+    if (okResults.length === 0) return;
+    const wh: SimWarehouse = {
+      id: `wh-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: nextWarehouseName(),
+      createdAt: Date.now(),
+      strategyId: strategy.id,
+      strategyName: strategy.name,
+      cash0,
+      codes: codes.map((c) => ({
+        code: c,
+        name: names?.get(c) ?? pool.find((s) => s.code === c)?.name ?? c,
+      })),
+      results: acc.map((r) => ({ ...r, curve: [] })),
+      aggCurve: aggregateEquity(acc),
+      principal: okResults.reduce((s, r) => s + r.cash0, 0),
+    };
+    setWarehouses((prev) => {
+      const next = [wh, ...prev].slice(0, WH_MAX);
+      saveWarehouses(next);
+      return next;
+    });
+    setActiveWhId(wh.id);
+    setStatusMsg(`模拟完成：${codes.length} 只 → 已存「${wh.name}」`);
   }
 
   function stopSim() {
@@ -233,10 +326,40 @@ export default function StockSimPage() {
     }
   }
 
+  /** 载入一个已存模拟仓：票池、结果、曲线全部恢复，可直接再用别的方法重跑 */
+  function loadWarehouse(wh: SimWarehouse) {
+    setPool((prev) => {
+      const next = [...prev];
+      for (const s of wh.codes) {
+        const i = next.findIndex((x) => x.code === s.code);
+        if (i < 0) next.push(s);
+        else if (next[i].name === next[i].code) next[i] = s;
+      }
+      return next;
+    });
+    setSelected(new Set(wh.codes.map((s) => s.code)));
+    setResults(wh.results);
+    setAggOverride(wh.aggCurve.length > 1 ? wh.aggCurve : null);
+    setRanStrategyId(wh.strategyId);
+    setExpanded("");
+    setActiveWhId(wh.id);
+    setStatusMsg(`已载入「${wh.name}」（${wh.strategyName}）`);
+  }
+
+  function delWarehouse(id: string) {
+    setWarehouses((prev) => {
+      const next = prev.filter((w) => w.id !== id);
+      saveWarehouses(next);
+      return next;
+    });
+    if (activeWhId === id) setActiveWhId("");
+  }
+
   /** 换方法：已有缓存行情就直接重算 */
   function onStrategyChange(id: string) {
     setStrategyId(id);
     setExpanded("");
+    setAggOverride(null);
     const next = simStrategyById(id);
     const codes = selectedCodes;
     if (
@@ -284,11 +407,42 @@ export default function StockSimPage() {
     return { pnl, equity, trips, wins, buys, sells, holding };
   }, [results]);
 
-  const expandedResult = results.find((r) => r.code === expanded);
-  const expandedBars = expanded ? barsCache.current.get(expanded)?.m15 : undefined;
+  /** 展开行但没缓存行情（载入旧仓）时，单只补拉 15m */
+  useEffect(() => {
+    if (!expanded) return;
+    if (barsCache.current.get(expanded)?.m15?.length) return;
+    const name = pool.find((s) => s.code === expanded)?.name ?? expanded;
+    let cancelled = false;
+    fetchBars(expanded, name, 15)
+      .then((klines) => {
+        if (cancelled) return;
+        const pair = barsCache.current.get(expanded) ?? {};
+        pair.m15 = klines;
+        pair.name = name;
+        barsCache.current.set(expanded, pair);
+        setBarsVersion((v) => v + 1);
+      })
+      .catch(() => {
+        if (!cancelled) setStatusMsg(`${expanded} 的 15m 行情拉取失败`);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expanded]);
 
-  /** 所有成功个股权益曲线按时间戳对齐求和 = 组合总权益曲线 */
-  const aggCurve = useMemo(() => aggregateEquity(results), [results]);
+  const expandedResult = results.find((r) => r.code === expanded);
+  const expandedBars = useMemo(
+    () => (expanded ? barsCache.current.get(expanded)?.m15 : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [expanded, barsVersion],
+  );
+
+  /** 所有成功个股权益曲线按时间戳对齐求和 = 组合总权益曲线（载入旧仓用快照里存的） */
+  const aggCurve = useMemo(
+    () => aggOverride ?? aggregateEquity(results),
+    [results, aggOverride],
+  );
   const principal = results.reduce((s, r) => s + (r.error ? 0 : r.cash0), 0);
 
   return (
@@ -336,11 +490,11 @@ export default function StockSimPage() {
             </button>
             <button
               className="stock-tab stock-sim-random"
-              title="从全 A 随机抽 100 只直接开跑"
+              title="从全 A 随机抽 100 只，跑完存成一个新模拟仓"
               disabled={randomLoading}
               onClick={() => void randomHundred()}
             >
-              {randomLoading ? "抽股中…" : "随机100只"}
+              {randomLoading ? "抽股中…" : "＋新建模拟仓"}
             </button>
           </>
         )}
@@ -359,6 +513,36 @@ export default function StockSimPage() {
           空仓全仓买 / 持仓一次卖，按信号根 15m 收盘价成交，不计费用；数据=新浪 15m{strategy.needs60m ? "+60m" : ""} 最近约 {MINUTE_LIMIT_MAX} 根
         </span>
       </div>
+
+      {warehouses.length > 0 && (
+        <div className="stock-sim-whbar">
+          <span className="stock-sim-whlabel">模拟仓</span>
+          {warehouses.map((w) => {
+            const pnl = w.results.reduce((s, r) => s + (r.error ? 0 : r.cumPnl), 0);
+            return (
+              <span key={w.id} className={`stock-sim-wh${activeWhId === w.id ? " active" : ""}`}>
+                <button
+                  type="button"
+                  className="stock-sim-wh-open"
+                  title={`${w.name} · ${w.strategyName}\n${w.codes.length} 只 · 总盈亏 ${fmtSigned(pnl)} · ${new Date(w.createdAt).toLocaleString()}`}
+                  onClick={() => loadWarehouse(w)}
+                >
+                  {w.name}
+                  <em className={pnl >= 0 ? "up" : "down"}>{fmtSigned(pnl)}</em>
+                </button>
+                <button
+                  type="button"
+                  className="stock-sim-wh-del"
+                  title="删掉这个模拟仓"
+                  onClick={() => delWarehouse(w.id)}
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
 
       <div className="stock-sim-poolbar">
         <form className="stock-add-form" onSubmit={addCodes}>
