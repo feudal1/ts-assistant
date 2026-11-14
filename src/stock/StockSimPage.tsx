@@ -336,9 +336,16 @@ export default function StockSimPage() {
   /** 单股模拟：输入框第一个 6 位代码直接跑当前方法；这只的缓存行情旧了先重抓，跑完自动展开看图 */
   async function simSingle() {
     if (running) return;
-    const code = parseCodes(draft)[0];
+    let code = parseCodes(draft)[0];
     if (!code) {
-      setStatusMsg("先在输入框填一个 6 位代码再点单股模拟");
+      // 没输满 6 位：池子里按前缀唯一匹配的也算（输 30083 → 300083）；或恰有一只被勾选
+      const digits = draft.replace(/\D/g, "");
+      const hits = digits ? pool.filter((s) => s.code.startsWith(digits)) : [];
+      if (hits.length === 1) code = hits[0].code;
+      else if (!digits && selected.size === 1) code = [...selected][0];
+    }
+    if (!code) {
+      setStatusMsg("输入一个代码（输前几位也行，池子里唯一匹配即可）再点单股模拟");
       return;
     }
     const poolName = pool.find((s) => s.code === code)?.name;
