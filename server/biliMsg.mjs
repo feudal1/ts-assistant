@@ -329,6 +329,8 @@ async function fetchNewReplies() {
     // title=被回复的主题（视频/动态标题或我的评论），source_content/target_reply_content=对端内容
     const mine = String(item.source_content || item.title || "").replace(/\s+/g, " ").slice(0, 60);
     const theirs = String(item.target_reply_content || "").replace(/\s+/g, " ").slice(0, 120);
+    // 内容全是表情包/收藏集占位符（[Hiiro收藏集_点赞] 之类）的跳过——本质是点赞不是回复
+    if (theirs && !theirs.replace(/\[[^\[\]]{1,30}\]/g, "").trim()) continue;
     events.push({
       kind: "回复",
       who: String(it?.user?.nickname || "有人"),
