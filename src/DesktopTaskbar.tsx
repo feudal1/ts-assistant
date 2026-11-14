@@ -1158,9 +1158,11 @@ function TaskbarChrome() {
         ) : null}
       </div>
       <NotifyButton />
-      <p className="desktop-taskbar-notice" title={notice}>
-        {notice}
-      </p>
+      {notice ? (
+        <p className="desktop-taskbar-notice" title={notice}>
+          {notice}
+        </p>
+      ) : null}
       <BtHeadsetButton />
       <BuddyPowerButton />
       <button
