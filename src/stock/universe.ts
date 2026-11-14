@@ -1,13 +1,15 @@
 import type { StockInfo } from "./types";
 
 /**
- * 全 A 股票池：东方财富 clist 一次一页 100 只（接口上限），分页拉完缓存 24h。
- * 买卖模拟页「随机100只」从这里抽样。
+ * 全 A 股票池：新浪 Market_Center.getHQNodeData 分页拉（与 stock-sim-qqbot
+ * 同一接口，Node 代理可用；东财 clist 会掐 Node 连接返回 500，不用）。
+ * 一页 80 只约 70 页，拉完缓存 24h。买卖模拟页「随机」从这里抽样。
  */
 const CACHE_KEY = "stock-universe-v1";
 const CACHE_TTL_MS = 24 * 3600 * 1000;
-const PAGE_SIZE = 100;
-const CONCURRENCY = 6;
+const PAGE_SIZE = 80;
+const BATCH = 5;
+const BATCH_GAP_MS = 120;
 
 interface CachedUniverse {
   at: number;
@@ -45,26 +47,45 @@ function keepStock(code: string, name: string): boolean {
   return !up.includes("ST") && !name.includes("退");
 }
 
-type ClistBody = {
-  data?: { total?: number; diff?: Array<{ f12?: string; f14?: string }> } | null;
-};
+type SinaRow = { code?: string | number; name?: string; symbol?: string };
 
-async function fetchPage(pn: number): Promise<ClistBody> {
-  const q = new URLSearchParams({
-    pn: String(pn),
-    pz: String(PAGE_SIZE),
-    po: "1",
-    np: "1",
-    fltt: "2",
-    invt: "2",
-    fid: "f3",
-    fs: "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
-    fields: "f12,f14",
-  });
-  const resp = await fetch(`/api/stock-clist?${q.toString()}`);
-  if (!resp.ok) throw new Error(`股票池接口返回 ${resp.status}`);
-  return (await resp.json()) as ClistBody;
+async function fetchCount(): Promise<number> {
+  try {
+    const resp = await fetch("/api/stock-sina/Market_Center.getHQNodeStockCount?node=hs_a");
+    if (resp.ok) {
+      const n = Number((await resp.text()).trim());
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  } catch {
+    /* 用下面的兜底 */
+  }
+  return 5600;
 }
+
+async function fetchPage(pn: number): Promise<StockInfo[]> {
+  const q = new URLSearchParams({
+    page: String(pn),
+    num: String(PAGE_SIZE),
+    sort: "symbol",
+    asc: "1",
+    node: "hs_a",
+    symbol: "",
+    _s_r_a: "init",
+  });
+  const resp = await fetch(`/api/stock-sina/Market_Center.getHQNodeData?${q.toString()}`);
+  if (!resp.ok) throw new Error(`股票池接口返回 ${resp.status}`);
+  const rows = (await resp.json()) as unknown;
+  if (!Array.isArray(rows)) return [];
+  const out: StockInfo[] = [];
+  for (const r of rows as SinaRow[]) {
+    const code = String(r?.code ?? "").padStart(6, "0");
+    const name = String(r?.name ?? "").trim() || code;
+    if (keepStock(code, name)) out.push({ code, name });
+  }
+  return out;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** 拉全 A 股票池（有 24h 本地缓存）。onProgress(已拉/总数) 可选。 */
 export async function fetchAllStocksInBrowser(
@@ -75,28 +96,28 @@ export async function fetchAllStocksInBrowser(
     onProgress?.(cached.length, cached.length);
     return cached;
   }
-  const first = await fetchPage(1);
-  const total = Math.max(0, first.data?.total ?? 0);
+  const total = await fetchCount();
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const out: StockInfo[] = [];
-  const pushRows = (body: ClistBody) => {
-    for (const r of body.data?.diff ?? []) {
-      const code = String(r.f12 ?? "");
-      const name = String(r.f14 ?? "").trim() || code;
-      if (keepStock(code, name) && !out.some((s) => s.code === code)) {
-        out.push({ code, name });
+  const seen = new Set<string>();
+  const pushRows = (rows: StockInfo[]) => {
+    for (const s of rows) {
+      if (!seen.has(s.code)) {
+        seen.add(s.code);
+        out.push(s);
       }
     }
   };
-  pushRows(first);
-  onProgress?.(out.length, total);
-  for (let pn = 2; pn <= pages; pn += CONCURRENCY) {
+  for (let pn = 1; pn <= pages; pn += BATCH) {
     const batch = await Promise.all(
-      Array.from({ length: Math.min(CONCURRENCY, pages - pn + 1) }, (_, k) => fetchPage(pn + k)),
+      Array.from({ length: Math.min(BATCH, pages - pn + 1) }, (_, k) =>
+        fetchPage(pn + k).catch(() => [] as StockInfo[])),
     );
     batch.forEach(pushRows);
     onProgress?.(out.length, total);
+    if (pn + BATCH <= pages) await sleep(BATCH_GAP_MS);
   }
+  if (out.length === 0) throw new Error("股票池一只都没拉到");
   writeCache(out);
   return out;
 }

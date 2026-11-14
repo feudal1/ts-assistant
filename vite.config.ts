@@ -485,12 +485,14 @@ function buildApiProxy() {
           "/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb",
         ),
     },
-    /** 东方财富·全 A 股票列表（买卖模拟页随机抽股用） */
-    "/api/stock-clist": {
-      target: "https://push2.eastmoney.com",
+    /** 新浪·通用 json_v2 接口（买卖模拟页全 A 股票池 getHQNode* 等）。
+     *  注：东财 push2 掐 Node 连接会 500，股票池不走东财 clist。 */
+    "/api/stock-sina": {
+      target: "https://vip.stock.finance.sina.com.cn",
       changeOrigin: true,
-      headers: { Referer: "https://quote.eastmoney.com/" },
-      rewrite: (path: string) => path.replace(/^\/api\/stock-clist/, "/api/qt/clist/get"),
+      headers: { Referer: "https://finance.sina.com.cn/" },
+      rewrite: (path: string) =>
+        path.replace(/^\/api\/stock-sina/, "/quotes_service/api/json_v2.php"),
     },
     /** 新浪·分钟 K 线（15/30 等） */
     "/api/stock-minute": {

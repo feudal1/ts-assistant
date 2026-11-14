@@ -79,7 +79,7 @@
 - 「经验」按钮 = 买股票经验记录：数据在仓库 `src/stock/experience.json`（git 管理），接口 chat-proxy `/api/stock-experience` GET/PUT（PUT 保存后服务端顺手只 commit 这一个文件，失败不阻塞保存）。页面弹窗可增删，存 `{"id","date","title","content","tags"}`。
 - 用户说「记住股票经验…」→ 直接往 `src/stock/experience.json` 加一条并 commit + push，同时提交代码记忆；不要写到 `C:\my_data\ai_memory`（AI 记忆库是另一份东西）。
 - 「AI自选跟盘」账本 = `src/stock/self_sim_ledger.json`（页面 `/api/self-sim-ledger` 读最新，JSON 内置作兜底）。每笔 `trades[]` 成交要加 `reason` 字段 = 该次触发的判断标准（如「金叉入场：MA8上穿MA15且15均线上行，crash分0.124<veto0.147」），页面显示在策略名后面；缺省时页面按策略通用规则兜底（`src/stock/selfSim.ts` 的 `STRATEGY_RULES`）。`books[].trades[]` 与 `daily[].actions[].trades[]` 两处都要写。历史成交补 reason 可用 `E:\code\stock-sim-qqbot\data\lab\backfill_trade_reasons.py`。
-- 「买卖模拟」页 = `src/stock/StockSimPage.tsx`（行情→买卖模拟，路径 `/stock-sim`）：买卖方法下拉可多选对比（方法库在 `src/stock/simStrategies.ts`，执行周期一律 15m），最多选 100 只跑纸面模拟；「随机100只」按钮从全 A 抽样直接开跑（股票池 = 东财 clist `/api/stock-clist` 分页拉全量，`src/stock/universe.ts`，localStorage 缓存 24h）；结果上方画组合总权益曲线（各股 15m 权益按时间戳并集对齐求和）。浏览器内拉新浪分钟线（`/api/stock-minute`，`quote.ts` 的 `MinuteScale` 15/30/60/120/240、datalen≤1023），行情缓存在页面 ref，换方法直接用缓存重算。离线冒烟 `npx tsx scripts/sim-smoke.mts`（打 localhost:5173 代理）。
+- 「买卖模拟」页 = `src/stock/StockSimPage.tsx`（行情→买卖模拟，路径 `/stock-sim`）：买卖方法下拉可多选对比（方法库在 `src/stock/simStrategies.ts`，执行周期一律 15m），最多选 100 只跑纸面模拟；「随机100只」按钮从全 A 抽样直接开跑（股票池 = 新浪 `Market_Center.getHQNodeData` 分页拉全量，`src/stock/universe.ts`，走 `/api/stock-sina/*` 通用代理，localStorage 缓存 24h；**别用东财 clist——push2 系会掐 Node 连接返回 500**）；结果上方画组合总权益曲线（各股 15m 权益按时间戳并集对齐求和）。浏览器内拉新浪分钟线（`/api/stock-minute`，`quote.ts` 的 `MinuteScale` 15/30/60/120/240、datalen≤1023），行情缓存在页面 ref，换方法直接用缓存重算。离线冒烟 `npx tsx scripts/sim-smoke.mts`（打 localhost:5173 代理）。
 
 ## 监督代理
 
