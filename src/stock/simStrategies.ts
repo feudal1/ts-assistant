@@ -28,6 +28,10 @@ export interface SimResult {
   /** 完整一买一卖次数 / 其中盈利次数 */
   trips: number;
   winTrips: number;
+  /** 每根 15m 收盘后的权益（现金+持仓按收盘浮动计价），聚合画组合曲线用 */
+  curve: Array<{ t: string; eq: number }>;
+  /** 每股本金，聚合曲线给数据缺口补平用 */
+  cash0: number;
   openReason?: string;
   error?: string;
 }
@@ -155,6 +159,7 @@ function simulateOne(ctx: SimContext, onBuy: BuyCheck, onSell: SellCheck): SimRe
   let trips = 0;
   let winTrips = 0;
   const trades: SimTrade[] = [];
+  const curve: Array<{ t: string; eq: number }> = [];
 
   for (let i = 0; i < bars.length; i++) {
     const price = bars[i].close;
@@ -188,6 +193,7 @@ function simulateOne(ctx: SimContext, onBuy: BuyCheck, onSell: SellCheck): SimRe
         openReason = "";
       }
     }
+    curve.push({ t: bars[i].date, eq: cash + shares * price });
   }
 
   const last = bars.at(-1);
@@ -207,6 +213,8 @@ function simulateOne(ctx: SimContext, onBuy: BuyCheck, onSell: SellCheck): SimRe
     cumPnl: equity - ctx.cash0,
     trips,
     winTrips,
+    curve,
+    cash0: ctx.cash0,
     openReason: shares > 0 ? openReason : undefined,
   };
 }

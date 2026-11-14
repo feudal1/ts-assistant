@@ -865,4 +865,18 @@
   margin: 4px 0 8px;
 }
 .stock-sim-trades { max-height: 200px; }
+.stock-sim-random {
+  background: #5b3a8c;
+  border-color: #9a6fd0;
+  color: #fff;
+}
+.stock-sim-random:hover { background: #6d47a3; }
+.stock-sim-random:disabled { opacity: 0.6; cursor: default; }
+.stock-sim-chart {
+  background: #252525;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  overflow-x: auto;
+}
 

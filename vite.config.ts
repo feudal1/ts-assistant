@@ -485,6 +485,13 @@ function buildApiProxy() {
           "/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb",
         ),
     },
+    /** 东方财富·全 A 股票列表（买卖模拟页随机抽股用） */
+    "/api/stock-clist": {
+      target: "https://push2.eastmoney.com",
+      changeOrigin: true,
+      headers: { Referer: "https://quote.eastmoney.com/" },
+      rewrite: (path: string) => path.replace(/^\/api\/stock-clist/, "/api/qt/clist/get"),
+    },
     /** 新浪·分钟 K 线（15/30 等） */
     "/api/stock-minute": {
       target: "https://money.finance.sina.com.cn",

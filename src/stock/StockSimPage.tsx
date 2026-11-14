@@ -10,6 +10,7 @@ import {
   simStrategyById,
   type SimResult,
 } from "./simStrategies";
+import { fetchAllStocksInBrowser, randomPick } from "./universe";
 import KLineChart, { type ChartMarker } from "./KLineChart";
 import "./stock.css";
 
@@ -77,6 +78,7 @@ export default function StockSimPage() {
   const [cash0, setCash0] = useState(stored.cash0 ?? SIM_DEFAULT_PRINCIPAL);
   const [draft, setDraft] = useState("");
   const [running, setRunning] = useState(false);
+  const [randomLoading, setRandomLoading] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [results, setResults] = useState<SimResult[]>([]);
   const [ranStrategyId, setRanStrategyId] = useState("");
@@ -142,9 +144,9 @@ export default function StockSimPage() {
     return res.klines;
   }
 
-  async function runSim(refresh: boolean) {
+  async function runSim(refresh: boolean, codesOverride?: string[], names?: Map<string, string>) {
     if (running) return;
-    const codes = selectedCodes.slice(0, SIM_MAX_STOCKS);
+    const codes = (codesOverride ?? selectedCodes).slice(0, SIM_MAX_STOCKS);
     if (codes.length === 0) {
       setStatusMsg("先勾选要模拟的股票（最多 100 只）");
       return;
@@ -161,15 +163,15 @@ export default function StockSimPage() {
     async function worker() {
       while (cursor < codes.length && runIdRef.current === runId) {
         const code = codes[cursor++];
-        const info = pool.find((s) => s.code === code);
+        const infoName = names?.get(code) ?? pool.find((s) => s.code === code)?.name ?? code;
         const pair = barsCache.current.get(code) ?? {};
         let result: SimResult;
         try {
-          if (!pair.m15) pair.m15 = await fetchBars(code, info?.name ?? code, 15);
+          if (!pair.m15) pair.m15 = await fetchBars(code, infoName, 15);
           if (strategy.needs60m && !pair.m60) {
-            pair.m60 = await fetchBars(code, info?.name ?? code, 60);
+            pair.m60 = await fetchBars(code, infoName, 60);
           }
-          pair.name = info?.name || pair.name || code;
+          pair.name = infoName || pair.name || code;
           barsCache.current.set(code, pair);
           result = strategy.run({
             code,
@@ -179,7 +181,7 @@ export default function StockSimPage() {
             cash0,
           });
         } catch (err) {
-          result = emptyResult(code, info?.name ?? code, err instanceof Error ? err.message : "数据拉取失败");
+          result = emptyResult(code, infoName, err instanceof Error ? err.message : "数据拉取失败");
         }
         acc.push(result);
         if (runIdRef.current !== runId) return;
@@ -200,6 +202,35 @@ export default function StockSimPage() {
     runIdRef.current += 1;
     setRunning(false);
     setStatusMsg("已停止");
+  }
+
+  /** 随机抽 100 只全 A（剔除 ST/退市/北交所）并直接开跑 */
+  async function randomHundred() {
+    if (running || randomLoading) return;
+    setRandomLoading(true);
+    setStatusMsg("拉全 A 股票池…");
+    try {
+      const all = await fetchAllStocksInBrowser((d, t) => {
+        setStatusMsg(`拉股票池 ${d}/${t}`);
+      });
+      const picks = randomPick(all, SIM_MAX_STOCKS);
+      const names = new Map(picks.map((p) => [p.code, p.name]));
+      setPool((prev) => {
+        const next = [...prev];
+        for (const p of picks) {
+          if (!next.some((s) => s.code === p.code)) next.push(p);
+        }
+        return next;
+      });
+      const codes = picks.map((p) => p.code);
+      setSelected(new Set(codes));
+      setStatusMsg(`随机抽了 ${codes.length} 只，开始模拟…`);
+      setRandomLoading(false);
+      await runSim(false, codes, names);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "股票池拉取失败");
+      setRandomLoading(false);
+    }
   }
 
   /** 换方法：已有缓存行情就直接重算 */
@@ -256,6 +287,10 @@ export default function StockSimPage() {
   const expandedResult = results.find((r) => r.code === expanded);
   const expandedBars = expanded ? barsCache.current.get(expanded)?.m15 : undefined;
 
+  /** 所有成功个股权益曲线按时间戳对齐求和 = 组合总权益曲线 */
+  const aggCurve = useMemo(() => aggregateEquity(results), [results]);
+  const principal = results.reduce((s, r) => s + (r.error ? 0 : r.cash0), 0);
+
   return (
     <div className="stock-page">
       <div className="stock-header">
@@ -298,6 +333,14 @@ export default function StockSimPage() {
               onClick={() => void runSim(true)}
             >
               重拉行情
+            </button>
+            <button
+              className="stock-tab stock-sim-random"
+              title="从全 A 随机抽 100 只直接开跑"
+              disabled={randomLoading}
+              onClick={() => void randomHundred()}
+            >
+              {randomLoading ? "抽股中…" : "随机100只"}
             </button>
           </>
         )}
@@ -380,6 +423,12 @@ export default function StockSimPage() {
               <span className="value">{totals.holding}</span>
             </div>
           </div>
+
+          {aggCurve.length > 1 && (
+            <div className="stock-sim-chart">
+              <EquityChart curve={aggCurve} principal={principal} />
+            </div>
+          )}
 
           <div className="stock-sim-table-head stock-sim-row">
             <span className="c-code">代码</span>
@@ -486,6 +535,7 @@ function emptyResult(code: string, name: string, error: string): SimResult {
     code, name, error,
     trades: [], cash: 0, shares: 0, entry: 0, lastClose: 0, lastBar: "",
     realized: 0, equity: 0, cumPnl: 0, trips: 0, winTrips: 0,
+    curve: [], cash0: 0,
   };
 }
 
@@ -498,6 +548,132 @@ function lastTradeText(r: SimResult): string {
   const t = r.trades.at(-1);
   if (!t) return "无信号";
   return `${t.side === "buy" ? "买" : "卖"} ${t.day.slice(5, 16)} · ${t.reason}`;
+}
+
+/** 把各股票 15m 权益曲线对齐到时间戳并集求和；缺数据段用该票本金/最后权益补平 */
+function aggregateEquity(results: SimResult[]): Array<{ t: string; eq: number }> {
+  const books = results.filter((r) => !r.error && r.curve.length > 0 && r.cash0 > 0);
+  if (books.length === 0) return [];
+  const times = [...new Set(books.flatMap((b) => b.curve.map((p) => p.t)))].sort();
+  const ptr = new Array<number>(books.length).fill(0);
+  const lastEq = new Array<number>(books.length).fill(Number.NaN);
+  const out: Array<{ t: string; eq: number }> = [];
+  for (const t of times) {
+    let sum = 0;
+    for (let k = 0; k < books.length; k++) {
+      const c = books[k].curve;
+      let p = ptr[k];
+      while (p < c.length && c[p].t <= t) {
+        lastEq[k] = c[p].eq;
+        p += 1;
+      }
+      ptr[k] = p;
+      sum += Number.isFinite(lastEq[k]) ? lastEq[k] : books[k].cash0;
+    }
+    out.push({ t, eq: sum });
+  }
+  return out;
+}
+
+/** 组合总权益曲线（canvas 折线 + 本金基准线） */
+function EquityChart({ curve, principal }: {
+  curve: Array<{ t: string; eq: number }>;
+  principal: number;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const W = 960;
+  const H = 240;
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas || curve.length < 2) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    canvas.style.width = `${W}px`;
+    canvas.style.height = `${H}px`;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, W, H);
+
+    const padL = 64;
+    const padR = 12;
+    const padT = 26;
+    const padB = 20;
+    const eqs = curve.map((p) => p.eq);
+    const hi = Math.max(...eqs, principal);
+    const lo = Math.min(...eqs, principal);
+    const range = (hi - lo) || 1;
+    const xAt = (i: number) => padL + ((W - padL - padR) * i) / (curve.length - 1);
+    const yAt = (v: number) => padT + (H - padT - padB) * (1 - (v - lo) / range);
+
+    ctx.strokeStyle = "#333";
+    ctx.lineWidth = 0.5;
+    ctx.fillStyle = "#999";
+    ctx.font = "10px sans-serif";
+    ctx.textAlign = "right";
+    for (let i = 0; i <= 4; i++) {
+      const v = lo + (range * i) / 4;
+      const y = yAt(v);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      ctx.fillText(fmtAxis(v), padL - 5, y + 3);
+    }
+    // 本金基准线
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = "#777";
+    ctx.beginPath();
+    ctx.moveTo(padL, yAt(principal));
+    ctx.lineTo(W - padR, yAt(principal));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const last = curve[curve.length - 1].eq;
+    const up = last >= principal;
+    ctx.strokeStyle = up ? "#ef5350" : "#26c6da";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    curve.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(xAt(0), yAt(p.eq));
+      else ctx.lineTo(xAt(i), yAt(p.eq));
+    });
+    ctx.stroke();
+
+    // x 轴日期 + 标题信息
+    ctx.fillStyle = "#888";
+    ctx.textAlign = "center";
+    const step = Math.max(1, Math.floor(curve.length / 8));
+    for (let i = 0; i < curve.length; i += step) {
+      ctx.fillText(curve[i].t.slice(5, 10), xAt(i), H - 6);
+    }
+    let peak = -Infinity;
+    let maxDd = 0;
+    for (const p of curve) {
+      peak = Math.max(peak, p.eq);
+      maxDd = Math.min(maxDd, p.eq / peak - 1);
+    }
+    ctx.textAlign = "left";
+    ctx.font = "bold 11px sans-serif";
+    ctx.fillStyle = up ? "#ef5350" : "#26c6da";
+    ctx.fillText(
+      `组合总权益  ${fmtAxis(last)}（${fmtSigned(last - principal)}）  最大回撤 ${(maxDd * 100).toFixed(1)}%`,
+      padL + 4,
+      padT - 10,
+    );
+    ctx.fillStyle = "#777";
+    ctx.font = "10px sans-serif";
+    ctx.fillText(`${curve[0].t.slice(0, 16)} → ${curve.at(-1)!.t.slice(0, 16)}`, padL + 4 + 330, padT - 10);
+  }, [curve, principal]);
+  return <canvas ref={ref} style={{ display: "block", background: "#1a1a1a", borderRadius: 6 }} />;
+}
+
+function fmtAxis(v: number): string {
+  const abs = Math.abs(v);
+  if (abs >= 1e8) return `${(v / 1e8).toFixed(2)}亿`;
+  if (abs >= 1e4) return `${(v / 1e4).toFixed(1)}万`;
+  return v.toFixed(0);
 }
 
 function fmtSigned(n: number): string {
