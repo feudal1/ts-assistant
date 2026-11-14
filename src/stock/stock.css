@@ -889,6 +889,26 @@
 }
 .stock-chart-density { width: 140px; }
 .stock-chart-scrollbar { flex: 1; }
+.stock-chart-tip {
+  position: absolute;
+  z-index: 5;
+  background: rgba(20, 20, 20, 0.96);
+  border: 1px solid #555;
+  border-radius: 6px;
+  padding: 6px 9px;
+  font-size: 11px;
+  color: #ddd;
+  pointer-events: none;
+  max-width: 240px;
+  line-height: 1.6;
+}
+.stock-chart-tip b.up { color: #ef5350; margin-right: 5px; }
+.stock-chart-tip b.down { color: #26c6da; margin-right: 5px; }
+.stock-chart-tip-reason {
+  color: #9ecbff;
+  margin-top: 3px;
+  white-space: normal;
+}
 .stock-sim-random {
   background: #5b3a8c;
   border-color: #9a6fd0;

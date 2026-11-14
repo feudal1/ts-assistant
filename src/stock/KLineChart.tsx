@@ -7,6 +7,8 @@ export interface ChartMarker {
   side: "buy" | "sell";
   price?: number;
   label?: string;
+  /** 点击标记弹出的触发说明（买卖条件/原因） */
+  detail?: string;
 }
 
 interface Props {
@@ -31,6 +33,10 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
   /** end = 视窗右缘距最新一根多少根（0=最新）；count=显示根数（滚轮缩放改） */
   const [view, setView] = useState<{ count?: number; end: number }>({ end: 0 });
   const dragRef = useRef<{ x: number; end: number } | null>(null);
+  const movedRef = useRef(false);
+  /** 画标记时记下的命中框（CSS 像素坐标），点击气泡用 */
+  const hitRef = useRef<Array<{ x1: number; y1: number; x2: number; y2: number; m: ChartMarker }>>([]);
+  const [tip, setTip] = useState<{ x: number; y: number; m: ChartMarker } | null>(null);
   const periods = maPeriods ?? MA_PERIODS;
 
   // 换数据重置回最新视图
@@ -66,6 +72,7 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
       const count = view.count ?? Math.min(n, Math.max(1, visibleCount ?? Math.floor(chartW / 6)));
       const slot = chartW / Math.max(count, 1);
       const dxBars = Math.round((e.clientX - drag.x) / slot);
+      if (dxBars !== 0) movedRef.current = true;
       setView({ count: view.count, end: Math.min(Math.max(0, drag.end + dxBars), Math.max(0, n - count)) });
     };
     const onUp = () => {
@@ -91,7 +98,8 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
     if (!ctx) return;
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
-    drawChart(ctx, klines, macd, kdj, width, height, visibleCount, markers, view, periods);
+    hitRef.current = [];
+    drawChart(ctx, klines, macd, kdj, width, height, visibleCount, markers, view, periods, hitRef.current);
   }, [klines, macd, kdj, markers, width, height, visibleCount, view, periods]);
   const n = klines.length;
   const chartW = width - 68;
@@ -102,14 +110,42 @@ export default function KLineChart({ klines, macd, kdj, markers, visibleCount, m
   const maxEnd = Math.max(0, n - effCount);
   const effEnd = Math.min(Math.max(0, view.end), maxEnd);
   return (
-    <div>
+    <div style={{ position: "relative" }}>
       <canvas
         ref={canvasRef}
         style={{ display: "block", background: "#1a1a1a", borderRadius: 6, cursor: "grab", touchAction: "none" }}
         onMouseDown={(e) => {
+          movedRef.current = false;
           dragRef.current = { x: e.clientX, end: view.end };
         }}
+        onClick={(e) => {
+          if (movedRef.current) {
+            movedRef.current = false;
+            return;
+          }
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const rect = canvas.getBoundingClientRect();
+          const cx = e.clientX - rect.left;
+          const cy = e.clientY - rect.top;
+          const hit = hitRef.current.find((h) => cx >= h.x1 && cx <= h.x2 && cy >= h.y1 && cy <= h.y2);
+          setTip(hit ? { x: cx, y: cy, m: hit.m } : null);
+        }}
       />
+      {tip && (
+        <div
+          className="stock-chart-tip"
+          style={{ left: Math.min(tip.x + 14, width - 200), top: Math.max(4, tip.y - 8) }}
+        >
+          <b className={tip.m.side === "buy" ? "up" : "down"}>{tip.m.side === "buy" ? "买" : "卖"}</b>
+          <span>{tip.m.date.slice(0, 16)}</span>
+          {tip.m.price !== undefined && <span> @{tip.m.price.toFixed(2)}</span>}
+          {tip.m.label && tip.m.label !== (tip.m.side === "buy" ? "买" : "卖") && (
+            <span> · {tip.m.label}</span>
+          )}
+          {tip.m.detail && <div className="stock-chart-tip-reason">{tip.m.detail}</div>}
+        </div>
+      )}
       {n > 12 && (
         <div className="stock-chart-viewbar">
           <span className="stock-chart-viewlbl">密度</span>
@@ -156,6 +192,7 @@ function drawChart(
   markers?: ChartMarker[],
   view?: { count?: number; end: number },
   maPeriods: number[] = MA_PERIODS,
+  hitOut?: Array<{ x1: number; y1: number; x2: number; y2: number; m: ChartMarker }>,
 ) {
   const padLeft = 56;
   const padRight = 12;
@@ -350,6 +387,17 @@ function drawChart(
       ctx.textBaseline = "middle";
       ctx.fillText(label, x, by + bh / 2 + 0.5);
       ctx.textBaseline = "alphabetic";
+      // 三角+牌子的整体命中框，点哪边都算点到这个标记
+      const triTop = isBuy ? y + 1 : y - size - 5;
+      const triBot = isBuy ? y + size + 5 : y - 1;
+      const half = Math.max(size, bw / 2) + 4;
+      hitOut?.push({
+        x1: x - half,
+        x2: x + half,
+        y1: Math.min(triTop, by),
+        y2: Math.max(triBot, by + bh),
+        m,
+      });
     });
   }
 

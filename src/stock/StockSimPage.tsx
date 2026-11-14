@@ -822,6 +822,7 @@ function ExpandedChart({ label, code, name, bars, result, visibleCount, height }
     side: t.side,
     price: t.price,
     label: t.side === "buy" ? "买" : "卖",
+    detail: t.reason,
   }));
   return (
     <div className="stock-chart">
