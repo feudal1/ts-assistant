@@ -6,6 +6,14 @@ export const SIM_MAX_STOCKS = 100;
 export const SIM_DEFAULT_PRINCIPAL = 100_000;
 const LOT = 100;
 
+/** 模拟页统一指标口径：MACD(4,10,17)、KDJ(9,5,6)，策略和图都用这套 */
+export const SIM_MACD_FAST = 4;
+export const SIM_MACD_SLOW = 10;
+export const SIM_MACD_SIGNAL = 17;
+export const SIM_KDJ_N = 9;
+export const SIM_KDJ_M1 = 5;
+export const SIM_KDJ_M2 = 6;
+
 export interface SimTrade {
   side: "buy" | "sell";
   day: string;
@@ -86,14 +94,14 @@ function emaSeries(values: number[], period: number): number[] {
   return out;
 }
 
-function difOf(values: number[]): number[] {
-  const e12 = emaSeries(values, 12);
-  const e26 = emaSeries(values, 26);
+function difOf(values: number[], fast = 12, slow = 26): number[] {
+  const e12 = emaSeries(values, fast);
+  const e26 = emaSeries(values, slow);
   return values.map((_, i) => e12[i] - e26[i]);
 }
 
-function deaOf(dif: number[]): number[] {
-  return emaSeries(dif, 9);
+function deaOf(dif: number[], period = 9): number[] {
+  return emaSeries(dif, period);
 }
 
 /** i 处短线上穿长线（前一根 a<=b，本根 a>b） */
@@ -245,13 +253,12 @@ function breakMa26(closes: number[], ma26: number[]) {
     closes[i - 1] >= ma26[i - 1] && closes[i] < ma26[i];
 }
 
-/** 60m 过滤：DIF>0 且 MA4 金叉 MA7 距今 ≤12 根 60m 线（约 3 个交易日） */
-function make60mGate(bars60: KLine[] | undefined) {
-  if (!bars60 || bars60.length === 0) return null;
+/** 60m 过滤：DIF>0 且 MA4 金叉 MA7 距今 ≤12 根 60m 线（约 3 个交易日）。dif 由调用方按统一口径算好传入 */
+function make60mGate(bars60: KLine[] | undefined, dif: number[] | undefined) {
+  if (!bars60 || bars60.length === 0 || !dif) return null;
   const c60 = closesOf(bars60);
   const ma4 = smaSeries(c60, 4);
   const ma7 = smaSeries(c60, 7);
-  const dif = difOf(c60);
   const gold = crossUp(ma4, ma7);
   return (t: string): { ok: boolean; crossDay: string } => {
     const j = lastIndexLE(bars60, t);
@@ -277,14 +284,17 @@ export const SIM_STRATEGIES: SimStrategy[] = [
       const ma4 = smaSeries(c, 4);
       const ma7 = smaSeries(c, 7);
       const ma26 = smaSeries(c, 26);
-      const dif = difOf(c);
+      const dif = difOf(c, SIM_MACD_FAST, SIM_MACD_SLOW);
       const gold = crossUp(ma4, ma7);
-      const gate60 = make60mGate(ctx.bars60);
+      const gate60 = make60mGate(
+        ctx.bars60,
+        ctx.bars60 ? difOf(closesOf(ctx.bars60), SIM_MACD_FAST, SIM_MACD_SLOW) : undefined,
+      );
       const broke26 = breakMa26(c, ma26);
-      // 15m KDJ 的 J 值（calcKdj 从第 9 根开始出值，对齐回 bars 下标）
+      // 15m KDJ(9,5,6) 的 J 值（calcKdj 从第 9 根开始出值，对齐回 bars 下标）
       const jArr = new Array<number>(c.length).fill(Number.NaN);
-      calcKdj(ctx.bars15).forEach((k, idx) => {
-        jArr[idx + 8] = k.j;
+      calcKdj(ctx.bars15, SIM_KDJ_N, SIM_KDJ_M1, SIM_KDJ_M2).forEach((k, idx) => {
+        jArr[idx + SIM_KDJ_N - 1] = k.j;
       });
       // 每个持仓批次里 J>95 / J 破 70 各只触发一次，靠 pos.since 识别新买入
       let stageKey = -1;
@@ -330,7 +340,7 @@ export const SIM_STRATEGIES: SimStrategy[] = [
       const ma4 = smaSeries(c, 4);
       const ma7 = smaSeries(c, 7);
       const ma26 = smaSeries(c, 26);
-      const dif = difOf(c);
+      const dif = difOf(c, SIM_MACD_FAST, SIM_MACD_SLOW);
       const gold = crossUp(ma4, ma7);
       const broke26 = breakMa26(c, ma26);
       return simulateOne(
@@ -349,8 +359,8 @@ export const SIM_STRATEGIES: SimStrategy[] = [
       const c = closesOf(ctx.bars15);
       const ma8 = smaSeries(c, 8);
       const ma15 = smaSeries(c, 15);
-      const dif = difOf(c);
-      const dea = deaOf(dif);
+      const dif = difOf(c, SIM_MACD_FAST, SIM_MACD_SLOW);
+      const dea = deaOf(dif, SIM_MACD_SIGNAL);
       const gold = crossUp(ma8, ma15);
       const macdDeath = crossDown(dif, dea);
       const ma15Up = (i: number) =>

@@ -5,6 +5,12 @@ import { calcKdj, calcMacd } from "./calc";
 import { fetchStockMinuteInBrowser, MINUTE_LIMIT_MAX, type MinuteScale } from "./quote";
 import {
   SIM_DEFAULT_PRINCIPAL,
+  SIM_KDJ_M1,
+  SIM_KDJ_M2,
+  SIM_KDJ_N,
+  SIM_MACD_FAST,
+  SIM_MACD_SIGNAL,
+  SIM_MACD_SLOW,
   SIM_MAX_STOCKS,
   SIM_STRATEGIES,
   simStrategyById,
@@ -800,7 +806,7 @@ export default function StockSimPage() {
       <div className="stock-footer">
         <p>模拟口径：每只股票独立本金，空仓时信号成立即全仓买（100 股整手），持仓时按卖出信号卖出（双周期共振为 J&gt;95 卖 1/3 → J 跌破 70 卖 1/3 → 破 MA26 清仓），成交价 = 信号根 15 分钟收盘价，不计佣金印花税。</p>
         <p>60m 过滤按「最近一根已收 60m K」判定：DIF&gt;0 且 MA4 金叉 MA7 距今 ≤12 根 60m 线（约 3 个交易日）。</p>
-        <p>历史区间取决于新浪分钟线长度（15m 约最近 3 个月）。纸面模拟，非投资建议。</p>
+        <p>历史区间取决于新浪分钟线长度（15m 约最近 3 个月）。指标口径：MACD(4,10,17)、KDJ(9,5,6)、图上均线 MA4/7/15/27。纸面模拟，非投资建议。</p>
       </div>
     </div>
   );
@@ -815,8 +821,8 @@ function ExpandedChart({ label, code, name, bars, result, visibleCount, height }
   visibleCount: number;
   height: number;
 }) {
-  const macd = useMemo(() => calcMacd(bars), [bars]);
-  const kdj = useMemo(() => calcKdj(bars), [bars]);
+  const macd = useMemo(() => calcMacd(bars, SIM_MACD_FAST, SIM_MACD_SLOW, SIM_MACD_SIGNAL), [bars]);
+  const kdj = useMemo(() => calcKdj(bars, SIM_KDJ_N, SIM_KDJ_M1, SIM_KDJ_M2), [bars]);
   const markers: ChartMarker[] = result.trades.map((t) => ({
     date: t.day,
     side: t.side,
