@@ -15,6 +15,7 @@ import {
 } from "./rootTabs";
 import { openRootTabAsPopup } from "./openRootTabAsPopup";
 import { openDshWeb } from "./dshWeb";
+import { openStockWeb } from "./stockWeb";
 import { pageIconUrl } from "./pageIcons";
 
 type MenuHomePageProps = {
@@ -36,6 +37,9 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
   const [dshBusy, setDshBusy] = useState(false);
   const [dshError, setDshError] = useState("");
   const [dshUrl, setDshUrl] = useState("");
+  const [stockBusy, setStockBusy] = useState(false);
+  const [stockError, setStockError] = useState("");
+  const [stockUrl, setStockUrl] = useState("");
   const chili3dProjectPath = useChili3dProjectPath();
 
   // 未配置 Chili3D 本地项目地址时不显示对应页（配置入口在通用设置）
@@ -76,6 +80,26 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
     }
   }, [dshBusy]);
 
+  const openStock = useCallback(async () => {
+    if (stockBusy) return;
+    setStockBusy(true);
+    setStockError("");
+    setStockUrl("");
+    try {
+      const result = await openStockWeb();
+      if (!result.ok) {
+        setStockError(result.message);
+        return;
+      }
+      if (result.opened === false) {
+        setStockError(result.message || "浏览器拦截了自动打开，请点下面的链接：");
+        setStockUrl(result.url || "");
+      }
+    } finally {
+      setStockBusy(false);
+    }
+  }, [stockBusy]);
+
   const kw = search.trim().toLowerCase();
   const tabHit = (id: RootTab) => ROOT_TAB_LABELS[id].toLowerCase().includes(kw);
 
@@ -105,6 +129,20 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
           onClick={() => void openDsh()}
         >
           {dshBusy ? "正在启动…" : link.label}
+        </button>
+      );
+    }
+    if (link.id === "stock-web") {
+      return (
+        <button
+          key={link.id}
+          type="button"
+          className="menu-home-item"
+          title={stockError || link.title}
+          disabled={stockBusy}
+          onClick={() => void openStock()}
+        >
+          {stockBusy ? "正在启动…" : link.label}
         </button>
       );
     }
@@ -180,6 +218,16 @@ export default function MenuHomePage({ tab, selectTab }: MenuHomePageProps) {
                   {dshUrl ? (
                     <a href={dshUrl} target="dsh_web" rel="noreferrer">
                       打开 DeepSeek Harness
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+              {sec.links.some((link) => link.id === "stock-web") && stockError ? (
+                <div className="menu-home-link-error">
+                  {stockError}
+                  {stockUrl ? (
+                    <a href={stockUrl} target="stock_web" rel="noreferrer">
+                      打开 股票模拟
                     </a>
                   ) : null}
                 </div>

@@ -31,6 +31,7 @@ import { handleHexapod } from "./feudalworldHexapod.mjs";
 import { handleCompanion } from "./feudalworldCompanion.mjs";
 import { handleTeacher } from "./feudalworldTeacher.mjs";
 import { ensureDshWeb } from "./dshWeb.mjs";
+import { ensureStockWeb } from "./stockWeb.mjs";
 import { handleChatLite, handleChatLiteCapture, handleChatLiteHistory } from "./chatLiteHarness.mjs";
 import dotenv from "dotenv";
 import { XMLParser } from "fast-xml-parser";
@@ -6661,6 +6662,22 @@ const server = createServer(async (req, res) => {
       json(res, 500, {
         ok: false,
         url: "http://127.0.0.1:3080",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  // 菜单「股票模拟」：5174 未响应时后台拉起 stock-sim-qqbot/web 的 vite，就绪后由页面打开。
+  const stockWebPath = String(req.url || "").split(/[?#]/)[0];
+  if (stockWebPath === "/api/stock-web" && (req.method === "POST" || req.method === "GET")) {
+    try {
+      const result = await ensureStockWeb();
+      json(res, result.ok ? 200 : 500, result);
+    } catch (err) {
+      json(res, 500, {
+        ok: false,
+        url: "http://localhost:5174",
         message: err instanceof Error ? err.message : String(err),
       });
     }

@@ -295,6 +295,11 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             title: "打开 http://127.0.0.1:3080；服务未启动时先启动再打开",
           },
           {
+            id: "stock-web",
+            label: "股票模拟",
+            title: "打开 http://localhost:5174（stock-sim-qqbot/web）；服务未启动时先启动再打开",
+          },
+          {
             id: "mod-site",
             label: "Mod 下载站",
             url: "https://feudalmodmake.ifree.page/",
