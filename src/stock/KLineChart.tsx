@@ -241,8 +241,14 @@ function drawChart(
   const n = klines.length;
   const visibleCount = Math.min(n, Math.max(1, view?.count ?? requestedCount ?? Math.floor(chartW / 6)));
   const startIdx = Math.min(Math.max(0, n - (view?.end ?? 0) - visibleCount), n - 1);
-  const visibleKlines = klines.slice(startIdx, startIdx + visibleCount);
-  const count = visibleKlines.length;
+  const windowKlines = klines.slice(startIdx, startIdx + visibleCount);
+  // 遮蔽：maskAt 之后的数据直接不参与绘制/量程/标记对齐（不是画完再盖）
+  const keepCount =
+    maskAt === undefined
+      ? windowKlines.length
+      : Math.min(windowKlines.length, Math.max(0, maskAt - startIdx + 1));
+  const visibleKlines = windowKlines.slice(0, keepCount);
+  const count = windowKlines.length;
   const slot = chartW / Math.max(count, 1);
   const xAt = (i: number) => padLeft + slot * (i + 0.5);
   const dateIndex = new Map(visibleKlines.map((k, i) => [k.date, i]));
@@ -251,8 +257,8 @@ function drawChart(
   const kdjH = H * 0.2;
   const gap = 8;
   const prices = visibleKlines.flatMap((k) => [k.high, k.low]);
-  const maxP = Math.max(...prices) * 1.01;
-  const minP = Math.min(...prices) * 0.99;
+  const maxP = prices.length ? Math.max(...prices) * 1.01 : 1;
+  const minP = prices.length ? Math.min(...prices) * 0.99 : 0;
   const priceRange = maxP - minP || 1;
   const yMain = (p: number) => padTop + mainH - ((p - minP) / priceRange) * mainH;
   const visibleMacd = macd.filter((m) => dateIndex.has(m.date));
@@ -322,7 +328,7 @@ function drawChart(
   maPeriods.forEach((period, idx) => {
     const series = sma(closes, period);
     const points: LinePoint[] = [];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < visibleKlines.length; i++) {
       const v = series[startIdx + i];
       if (!Number.isNaN(v)) points.push({ i, v });
     }
@@ -460,12 +466,10 @@ function drawChart(
   ctx.textAlign = "right";
   ctx.fillText("滚轮缩放 · 拖动平移", W - padRight - 4, H - 6);
 
-  // 遮蔽：maskAt 之后的记录整片盖住（K线/指标/标记都在未来，不许偷看）
+  // 遮蔽边界：maskAt 右缘一条虚线标「已遮蔽」（之后的压根没画，不存在泄漏）
   if (maskAt !== undefined && maskAt < startIdx + count) {
-    const rel = maskAt - startIdx;
-    const xEdge = rel >= 0 ? xAt(rel) + slot / 2 : padLeft;
-    ctx.fillStyle = "#1a1a1a";
-    ctx.fillRect(xEdge, 0, W - padRight - xEdge, H - 14);
+    const rel = Math.max(0, maskAt - startIdx);
+    const xEdge = rel < count ? xAt(rel) + slot / 2 : padLeft;
     ctx.setLineDash([4, 4]);
     ctx.strokeStyle = "#ffa726";
     ctx.lineWidth = 1;
