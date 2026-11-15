@@ -211,8 +211,7 @@ export function defaultSchedule(date: string): DailySchedule {
     generatedBy: "template",
     generatedAt: new Date().toISOString(),
     items: sortScheduleItems([
-      { start: "09:00", end: "10:30", title: "学习 · 线性代数", category: "study", note: "矩阵运算、向量空间，配一节习题" },
-      { start: "10:45", end: "12:00", title: "学习 · 概率论", category: "study", note: "随机变量与常见分布，公式手推一遍" },
+      { start: "09:00", end: "12:00", title: "学习 · 数学", category: "study", note: "线性代数 + 概率论，公式手推 + 配习题" },
       { start: "12:00", end: "13:30", title: "午餐 + 午休", category: "life" },
       { start: "14:00", end: "15:00", title: "下午散步", category: "exercise", note: "一小时，出门走走晒晒太阳" },
       { start: "15:30", end: "17:00", title: "学习 · 机器学习", category: "study", note: "推公式 + 跑一个小例子" },
