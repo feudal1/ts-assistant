@@ -5972,6 +5972,7 @@ const server = createServer(async (req, res) => {
   if (await handleSimpleRobot(req, res)) return;
   if (await handleGameBuddy(req, res)) return;
   if (await handleBiliMsg(req, res)) return;
+  if (await handleIfreeTodo(req, res)) return;
   if (await handleRadarTeach(req, res)) return;
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
@@ -9535,6 +9536,8 @@ server.listen(PORT, HOST, () => {
   // B站私信/回复/艾特监听：有新消息 → 8796 bili_msg → 陪玩字幕+朗读提醒，
   // 同时投任务栏铃铛队列（onTaskbarNotice → /api/taskbar-notify）
   startBiliMsgWatcher({ onTaskbarNotice: appendTaskbarNotice });
+  // ifree 待办页：每天 FTP 读一次 feudal.ifree.page/todo，有内容投任务栏铃铛
+  startIfreeTodoWatcher({ onTaskbarNotice: appendTaskbarNotice });
   // dist-web（公网隧道/iPad 的打包页）：启动查一遍，之后每 5 分钟巡检，源码更新就后台重打
   void ensureDistWebFresh("startup");
   setInterval(() => void ensureDistWebFresh("interval"), 300_000).unref();
@@ -9629,6 +9632,7 @@ import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
 import { handleGameBuddy, startGameBuddyWatcher, startGameBuddyHotkeyStub } from "./gameBuddy.mjs";
 import { handleBiliMsg, startBiliMsgWatcher } from "./biliMsg.mjs";
+import { handleIfreeTodo, startIfreeTodoWatcher } from "./ifreeTodo.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";
 import { handleHinaStory, startHinaStoryListener } from "./hinaStoryProxy.mjs";
 import { handleCustomStory } from "./customStory.mjs";

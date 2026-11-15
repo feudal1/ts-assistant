@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getElectronApi } from "./electronApi";
+import { getElectronApi, openUrlInDefaultBrowser } from "./electronApi";
 import {
   getChatProxyOrigin,
   getGameBuddyActivityApiUrl,
@@ -534,6 +534,26 @@ function BuddyMenuSection() {
 function SystemMenuSection() {
   const api = getElectronApi();
   const items: { label: string; run: () => void }[] = [];
+  // ifree 待办页：公网存任务，关机前写，第二天铃铛读到（chat-proxy /api/ifree-todo 给带 key 的地址）
+  items.push({
+    label: "待办页",
+    run: () => {
+      void (async () => {
+        try {
+          const res = await fetch(`${getChatProxyOrigin()}/api/ifree-todo`, { cache: "no-store" });
+          const j = await res.json();
+          const url = String(j?.url || "");
+          if (!url) return;
+          const a = getElectronApi();
+          // C# 宿主没有 openExternalUrl，借 launchTaskbarShortcut（ShellOpen http → 默认浏览器）
+          if (a?.launchTaskbarShortcut) void a.launchTaskbarShortcut(url);
+          else openUrlInDefaultBrowser(url);
+        } catch {
+          /* 8787 没起就拉倒 */
+        }
+      })();
+    },
+  });
   if (api?.toggleTouchKeyboard) items.push({ label: "虚拟键盘", run: () => void api.toggleTouchKeyboard() });
   if (api?.openBluetoothSettings) items.push({ label: "蓝牙设置", run: () => void api.openBluetoothSettings?.() });
   if (api?.openTaskManager) items.push({ label: "任务管理器", run: () => void api.openTaskManager() });

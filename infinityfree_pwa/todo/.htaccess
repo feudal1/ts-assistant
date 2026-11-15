@@ -1,0 +1,6 @@
+<Files "todo-data.json">
+  Require all denied
+</Files>
+<Files "key.php">
+  Require all denied
+</Files>
