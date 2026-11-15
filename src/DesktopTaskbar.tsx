@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { getElectronApi, openUrlInDefaultBrowser } from "./electronApi";
 import {
   getChatProxyOrigin,
@@ -22,9 +22,9 @@ import {
   SCHEDULE_CATEGORY_COLORS,
   defaultSchedule,
   loadDailySchedule,
-  loadScheduleGoal,
+  loadScheduleGoals,
   saveDailySchedule,
-  saveScheduleGoal,
+  saveScheduleGoals,
   shiftDateStr,
   sortScheduleItems,
   todayDateStr,
@@ -98,9 +98,9 @@ function SchedulePopup() {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  /** 当期目标（goal.json）：头部徽章展示，点击就地改，Enter 落盘 Esc 放弃 */
-  const [goal, setGoal] = useState("");
-  const [goalEdit, setGoalEdit] = useState<string | null>(null);
+  /** 当期目标列表（goal.json）：头部逐条徽章，点击就地改（清空=删），+ 新增 */
+  const [goals, setGoals] = useState<string[]>([]);
+  const [goalEdit, setGoalEdit] = useState<{ index: number; text: string } | null>(null);
   const today = todayDateStr();
 
   // 本周一~周日
@@ -109,11 +109,11 @@ function SchedulePopup() {
 
   const load = useCallback(async () => {
     try {
-      const [goalText, ...got] = await Promise.all([
-        loadScheduleGoal(),
+      const [goalList, ...got] = await Promise.all([
+        loadScheduleGoals(),
         ...weekDates.map((d) => loadDailySchedule(d)),
       ]);
-      setGoal(goalText);
+      setGoals(goalList);
       // 没文件的日子用默认作息模板填满，课表永远有东西看；
       // 点格子勾完成会把当天模板落成正式文件
       setWeek(got.map((g) => (g.exists ? g.schedule : defaultSchedule(g.schedule.date))));
@@ -157,6 +157,27 @@ function SchedulePopup() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [saving, today, load],
   );
+
+  /** 目标徽章 Enter 落盘：index<长度=改（空文本=删），index==长度=新增 */
+  const commitGoalEdit = (event: KeyboardEvent<HTMLInputElement>, index: number) => {
+    if (event.key === "Escape") {
+      setGoalEdit(null);
+      return;
+    }
+    if (event.key !== "Enter") return;
+    const text = event.currentTarget.value.trim();
+    const next = goals.slice();
+    if (index < next.length) {
+      if (text) next[index] = text;
+      else next.splice(index, 1);
+    } else if (text) {
+      next.push(text);
+    }
+    void saveScheduleGoals(next).then((ok) => {
+      if (ok) setGoals(next);
+      setGoalEdit(null);
+    });
+  };
 
   // 每天的条目按时间排序，定时/不定时分桶
   const dayItems = week.map((sch) => sortScheduleItems(sch.items));
@@ -235,37 +256,53 @@ function SchedulePopup() {
           课程表 · {weekDates[0].slice(5).replace("-", "/")}~
           {weekDates[6].slice(5).replace("-", "/")}
         </span>
-        {goalEdit === null ? (
-          <button
-            type="button"
-            className={"schedule-popup-goal" + (goal ? "" : " is-empty")}
-            title="当期目标 · 点击修改"
-            onClick={() => setGoalEdit(goal)}
-          >
-            目标 · {goal || "未设置"}
-          </button>
-        ) : (
-          <input
-            className="schedule-popup-goal-input"
-            value={goalEdit}
-            autoFocus
-            placeholder="输入当期目标，Enter 保存"
-            onChange={(event) => setGoalEdit(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setGoalEdit(null);
-                return;
+        <span className="schedule-popup-goals" title="当期目标 · 点徽章改（清空=删），+ 新增">
+          {goals.map((g, i) =>
+            goalEdit?.index === i ? (
+              <input
+                key={i}
+                className="schedule-popup-goal-input"
+                value={goalEdit.text}
+                autoFocus
+                placeholder="目标（清空=删除），Enter 保存"
+                onChange={(event) => setGoalEdit({ index: i, text: event.target.value })}
+                onKeyDown={(event) => commitGoalEdit(event, i)}
+                onBlur={() => setGoalEdit(null)}
+              />
+            ) : (
+              <button
+                type="button"
+                key={i}
+                className="schedule-popup-goal"
+                onClick={() => setGoalEdit({ index: i, text: g })}
+              >
+                {g}
+              </button>
+            ),
+          )}
+          {goalEdit?.index === goals.length ? (
+            <input
+              className="schedule-popup-goal-input"
+              value={goalEdit.text}
+              autoFocus
+              placeholder="新目标，Enter 保存"
+              onChange={(event) =>
+                setGoalEdit({ index: goals.length, text: event.target.value })
               }
-              if (event.key !== "Enter") return;
-              const next = goalEdit.trim();
-              void saveScheduleGoal(next).then((ok) => {
-                if (ok) setGoal(next);
-                setGoalEdit(null);
-              });
-            }}
-            onBlur={() => setGoalEdit(null)}
-          />
-        )}
+              onKeyDown={(event) => commitGoalEdit(event, goals.length)}
+              onBlur={() => setGoalEdit(null)}
+            />
+          ) : (
+            <button
+              type="button"
+              className="schedule-popup-goal schedule-popup-goal--add"
+              title="新增当期目标"
+              onClick={() => setGoalEdit({ index: goals.length, text: "" })}
+            >
+              +
+            </button>
+          )}
+        </span>
         <button
           type="button"
           className="schedule-popup-close"

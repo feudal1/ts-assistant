@@ -70,7 +70,7 @@ import {
   formatAiMemoriesText,
 } from "./aiMemoryStore.mjs";
 import { getAiToolsMemoryDir, listAiToolsMemories, readAiToolsMemory } from "./aiToolsMemory.mjs";
-import { readDailySchedule, writeDailySchedule, readScheduleGoal, writeScheduleGoal } from "./dailyScheduleStore.mjs";
+import { readDailySchedule, writeDailySchedule, readScheduleGoals, writeScheduleGoals } from "./dailyScheduleStore.mjs";
 import {
   queryPartDrawingDimensions as queryPartDrawingDimensionsFromDb,
   readPartDrawingDimensionFilePath,
@@ -6446,20 +6446,20 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  // 日程「当期目标」：daily_schedule/goal.json，日程弹窗头部展示
+  // 日程「当期目标」列表：daily_schedule/goal.json，日程弹窗头部逐条徽章展示
   if ((req.method === "GET" || req.method === "PUT") && String(req.url || "").split(/[?#]/)[0] === "/api/schedule-goal") {
     if (req.method === "GET") {
-      const result = await readScheduleGoal();
+      const result = await readScheduleGoals();
       if (!result.ok) {
         json(res, 500, { success: false, message: result.reason });
         return;
       }
-      json(res, 200, { success: true, goal: result.goal });
+      json(res, 200, { success: true, goals: result.goals });
       return;
     }
     try {
       const body = await readJsonBody(req);
-      const result = await writeScheduleGoal(body?.goal);
+      const result = await writeScheduleGoals(body?.goals);
       if (!result.ok) {
         json(res, 400, { success: false, message: result.reason });
         return;

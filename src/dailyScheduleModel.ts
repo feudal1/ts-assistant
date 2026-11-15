@@ -320,24 +320,25 @@ export async function saveDailySchedule(schedule: DailySchedule): Promise<Schedu
   return electronAvailable() ? electronWrite(schedule) : httpWrite(schedule);
 }
 
-// ---------- 当期目标（daily_schedule/goal.json，弹窗头部徽章） ----------
+// ---------- 当期目标列表（daily_schedule/goal.json {"goals":[...]}，弹窗头部逐条徽章） ----------
 
-export async function loadScheduleGoal(): Promise<string> {
+export async function loadScheduleGoals(): Promise<string[]> {
   try {
     const res = await fetch("/api/schedule-goal", { cache: "no-store" });
-    const data = (await res.json()) as { success?: boolean; goal?: unknown };
-    return res.ok && data.success && typeof data.goal === "string" ? data.goal : "";
+    const data = (await res.json()) as { success?: boolean; goals?: unknown };
+    if (!res.ok || !data.success || !Array.isArray(data.goals)) return [];
+    return data.goals.map((g) => (typeof g === "string" ? g : "")).filter(Boolean);
   } catch {
-    return "";
+    return [];
   }
 }
 
-export async function saveScheduleGoal(goal: string): Promise<boolean> {
+export async function saveScheduleGoals(goals: string[]): Promise<boolean> {
   try {
     const res = await fetch("/api/schedule-goal", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ goal }),
+      body: JSON.stringify({ goals }),
     });
     return res.ok;
   } catch {
