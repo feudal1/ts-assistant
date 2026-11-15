@@ -3,6 +3,7 @@ import { isElectron } from "./electronApi";
 import { useFleetHeartbeat } from "./fleetMachinesApi";
 
 const AiChatLitePage = lazy(() => import("./AiChatLitePage"));
+const DevinCliPage = lazy(() => import("./DevinCliPage"));
 const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
 const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
 const EhentaiPage = lazy(() => import("./EhentaiPage"));
@@ -511,6 +512,8 @@ export default function App() {
       <MenuHomePage tab={tab} selectTab={selectTab} />
     ) : tab === "chatLite" ? (
       <AiChatLitePage />
+    ) : tab === "devinCli" ? (
+      <DevinCliPage />
     ) : tab === "workflowHall" ? (
       <WorkflowHallPage />
     ) : tab === "aiWorkflow" ? (

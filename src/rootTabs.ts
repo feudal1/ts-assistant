@@ -3,6 +3,7 @@ import { readScopedLocal, writeScopedLocal } from "./instanceScope";
 export type RootTab =
   | "home"
   | "chatLite"
+  | "devinCli"
   | "workflowHall"
   | "aiWorkflow"
   | "modelingWorkflow"
@@ -74,6 +75,7 @@ export type RootTab =
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "home",
   "chatLite",
+  "devinCli",
   "workflowHall",
   "aiWorkflow",
   "modelingWorkflow",
@@ -146,6 +148,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   home: "菜单",
   chatLite: "AI 聊天",
+  devinCli: "Devin",
   workflowHall: "流程大厅",
   aiWorkflow: "AI 工作流程",
   modelingWorkflow: "建模工作流",
@@ -277,6 +280,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
         label: "常用",
         tabs: [
           "chatLite",
+          "devinCli",
           "sketch",
           "todoTask",
           "dailySchedule",

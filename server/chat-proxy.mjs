@@ -5971,6 +5971,7 @@ const server = createServer(async (req, res) => {
   if (await handleMusicRoom(req, res)) return;
   if (await handleSimpleRobot(req, res)) return;
   if (await handleGameBuddy(req, res)) return;
+  if (await handleDevinAgent(req, res)) return;
   if (await handleBiliMsg(req, res)) return;
   if (await handleIfreeTodo(req, res)) return;
   if (await handleRadarTeach(req, res)) return;
@@ -9631,6 +9632,7 @@ import { ensureSkyrimLiveProxy, handleSkyrimLive } from "./skyrimLiveProxy.mjs";
 import { handleMusicRoom } from "./musicRoom.mjs";
 import { handleSimpleRobot } from "./simpleRobot.mjs";
 import { handleGameBuddy, startGameBuddyWatcher, startGameBuddyHotkeyStub } from "./gameBuddy.mjs";
+import { handleDevinAgent } from "./devinAgent.mjs";
 import { handleBiliMsg, startBiliMsgWatcher } from "./biliMsg.mjs";
 import { handleIfreeTodo, startIfreeTodoWatcher } from "./ifreeTodo.mjs";
 import { handleRadarTeach } from "./radarTeachControl.mjs";

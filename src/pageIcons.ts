@@ -77,6 +77,7 @@ export const PAGE_ICON_FILE_BY_TAB: Record<RootTab, string> = {
   kaoyanMechanical: "chr_1067.png", // 里见光钻
   musicRoom: "chr_1068.png", // 北部玄驹
   aiMonitor: "chr_1069.png", // 樱花千代王
+  devinCli: "chr_1070.png",
 };
 
 /** 页面图标完整 URL：兼容 Vite 开发（http 路径式地址）与 Electron 打包（file:// 相对路径） */
