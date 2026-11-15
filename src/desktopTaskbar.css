@@ -716,6 +716,11 @@ html.desktop-taskbar-root #root {
   overflow: hidden;
 }
 
+.schedule-week-item.is-template {
+  border-style: dashed;
+  opacity: 0.8;
+}
+
 .schedule-week-item.is-done {
   opacity: 0.45;
 }

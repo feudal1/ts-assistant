@@ -20,6 +20,7 @@ import type {
 import { ROOT_NAV_ITEMS, ROOT_TAB_LABELS, isRootTabOpenAsPopup, type RootTab } from "./rootTabs";
 import {
   SCHEDULE_CATEGORY_COLORS,
+  defaultSchedule,
   loadDailySchedule,
   saveDailySchedule,
   shiftDateStr,
@@ -91,6 +92,7 @@ type ScheduleDayCell = {
  *  底部「完整页」才进浏览器打开整页（可选项目/推荐那套都在那边）。Esc/× 关闭。 */
 function SchedulePopup() {
   const [week, setWeek] = useState<DailySchedule[]>([]);
+  const [weekReal, setWeekReal] = useState<boolean[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -103,7 +105,10 @@ function SchedulePopup() {
   const load = useCallback(async () => {
     try {
       const got = await Promise.all(weekDates.map((d) => loadDailySchedule(d)));
-      setWeek(got.map((g) => g.schedule));
+      // 没文件的日子用默认作息模板填满，课表永远有东西看；
+      // 点格子勾完成会把当天模板落成正式文件
+      setWeek(got.map((g) => (g.exists ? g.schedule : defaultSchedule(g.schedule.date))));
+      setWeekReal(got.map((g) => g.exists));
       setLoaded(true);
       setError("");
     } catch (err) {
@@ -125,12 +130,13 @@ function SchedulePopup() {
       setSaving(true);
       void (async () => {
         try {
-          // 改动前重读，避免覆盖 ZCode 刚生成的日程
+          // 改动前重读，避免覆盖 ZCode 刚生成的日程；没文件的日子以模板为底落盘
           const fresh = await loadDailySchedule(weekDates[dayIdx]);
-          const items = sortScheduleItems(fresh.schedule.items).map((it, i) =>
+          const base = fresh.exists ? fresh.schedule : defaultSchedule(weekDates[dayIdx]);
+          const items = sortScheduleItems(base.items).map((it, i) =>
             i === index ? { ...it, done: !it.done } : it,
           );
-          await saveDailySchedule({ ...fresh.schedule, items });
+          await saveDailySchedule({ ...base, items });
           await load();
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err));
@@ -187,12 +193,16 @@ function SchedulePopup() {
     <button
       type="button"
       key={`${item.start}-${item.title}-${index}`}
-      className={"schedule-week-item" + (item.done ? " is-done" : "")}
+      className={
+        "schedule-week-item" +
+        (item.done ? " is-done" : "") +
+        (weekReal[dayIdx] === false ? " is-template" : "")
+      }
       style={{
         background: `${SCHEDULE_CATEGORY_COLORS[item.category]}1f`,
         borderColor: SCHEDULE_CATEGORY_COLORS[item.category],
       }}
-      title={`${item.title}${item.end ? `（${item.start}–${item.end}）` : ""} · 点击${item.done ? "取消完成" : "标为完成"}`}
+      title={`${item.title}${item.end ? `（${item.start}–${item.end}）` : ""}${weekReal[dayIdx] === false ? " · 默认模板" : ""} · 点击${item.done ? "取消完成" : "标为完成"}`}
       disabled={saving}
       onClick={() => toggleDone(dayIdx, index)}
     >
