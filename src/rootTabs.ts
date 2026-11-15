@@ -277,6 +277,18 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
     tabs: [],
     sections: [
       {
+        label: "置顶",
+        tabs: ["kaoyanMath"],
+        links: [
+          {
+            id: "lazystones-mech",
+            label: "懒石图纸",
+            url: "https://www.lazystones.com/project?category_type=mechanical_equipment&drawing_type=free",
+            title: "懒石网 · 机械设备免费图纸/模型下载",
+          },
+        ],
+      },
+      {
         label: "常用",
         tabs: [
           "chatLite",
