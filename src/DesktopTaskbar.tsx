@@ -71,13 +71,33 @@ function isScheduleWindow(): boolean {
   }
 }
 
-/** 日程表精简弹窗（?schedule=1，任务栏「日程」键唤出）：只看今天时间轴 + 勾选完成，
+/** 「HH:MM」→ 分钟数，解析不了返回 null */
+function hhmmToMin(s: string | undefined): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((s ?? "").trim());
+  return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
+}
+
+const SCHEDULE_GRID_PX_PER_MIN = 44 / 60;
+
+type ScheduleGridBlock = {
+  item: DailySchedule["items"][number];
+  index: number;
+  startMin: number;
+  endMin: number;
+  lane: number;
+  lanes: number;
+};
+
+/** 日程表精简弹窗（?schedule=1，任务栏「日程」键唤出）：课程表式时刻网格，
+ *  色块按 start–end 时长铺开，点块勾选完成，红线 = 现在时刻。
  *  底部「完整页」才进浏览器打开整页（可选项目/推荐那套都在那边）。Esc/× 关闭。 */
 function SchedulePopup() {
   const [schedule, setSchedule] = useState<DailySchedule | null>(null);
   const [exists, setExists] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const scrolledRef = useRef(false);
   const today = todayDateStr();
 
   const load = useCallback(async () => {
@@ -122,6 +142,79 @@ function SchedulePopup() {
 
   const items = schedule ? sortScheduleItems(schedule.items) : [];
   const doneCount = items.filter((it) => it.done).length;
+
+  // 课程表网格：定时的排成时长块（重叠的分列），不定时的聚到底部一行
+  const timed = items
+    .map((item, index) => {
+      const startMin = hhmmToMin(item.start);
+      if (startMin == null) return null;
+      let endMin = item.end ? hhmmToMin(item.end) : null;
+      if (endMin == null || endMin <= startMin) endMin = startMin + 60;
+      return { item, index, startMin, endMin };
+    })
+    .filter((t): t is { item: DailySchedule["items"][number]; index: number; startMin: number; endMin: number } => t !== null);
+  const untimed = items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => hhmmToMin(item.start) == null);
+
+  const blocks: ScheduleGridBlock[] = [];
+  {
+    let cluster: typeof timed = [];
+    let clusterEnd = -1;
+    const flush = () => {
+      if (!cluster.length) return;
+      const laneEnds: number[] = [];
+      const laneOf = new Map<number, number>();
+      for (const t of cluster) {
+        let lane = laneEnds.findIndex((e) => e <= t.startMin);
+        if (lane < 0) {
+          lane = laneEnds.length;
+          laneEnds.push(0);
+        }
+        laneEnds[lane] = t.endMin;
+        laneOf.set(t.index, lane);
+      }
+      for (const t of cluster) {
+        blocks.push({ ...t, lane: laneOf.get(t.index) ?? 0, lanes: laneEnds.length });
+      }
+      cluster = [];
+    };
+    for (const t of timed) {
+      if (cluster.length && t.startMin >= clusterEnd) {
+        flush();
+        clusterEnd = -1;
+      }
+      cluster.push(t);
+      clusterEnd = Math.max(clusterEnd, t.endMin);
+    }
+    flush();
+  }
+
+  const DAY_MIN = 24 * 60;
+  const rangeStart = timed.length
+    ? Math.floor(Math.min(...timed.map((t) => t.startMin)) / 60) * 60
+    : 8 * 60;
+  const rangeEnd = timed.length
+    ? Math.min(DAY_MIN, Math.ceil(Math.max(...timed.map((t) => t.endMin)) / 60) * 60)
+    : 22 * 60;
+  const gridHeight = (rangeEnd - rangeStart) * SCHEDULE_GRID_PX_PER_MIN;
+  const hourCount = Math.max(1, Math.round((rangeEnd - rangeStart) / 60));
+
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const nowVisible = timed.length > 0 && nowMin >= rangeStart && nowMin <= rangeEnd;
+
+  // 首次渲染后滚到「现在」或第一节课附近，课程表一打开就落在当前时段
+  useEffect(() => {
+    if (scrolledRef.current || !bodyRef.current || !timed.length) return;
+    scrolledRef.current = true;
+    const focusMin = nowVisible ? nowMin : timed[0].startMin;
+    bodyRef.current.scrollTop = Math.max(
+      0,
+      (focusMin - rangeStart) * SCHEDULE_GRID_PX_PER_MIN - 70,
+    );
+  });
+
   return (
     <div
       className="schedule-popup"
@@ -143,35 +236,90 @@ function SchedulePopup() {
           ×
         </button>
       </div>
-      <div className="schedule-popup-body">
+      <div className="schedule-popup-body" ref={bodyRef}>
         {error ? <p className="schedule-popup-error">{error}</p> : null}
         {!exists && !error ? (
           <p className="schedule-popup-empty">今天还没有日程文件</p>
         ) : null}
-        {items.map((item, index) => (
-          <label key={`${item.start}-${item.title}-${index}`} className="schedule-popup-item">
-            <input
-              type="checkbox"
-              checked={Boolean(item.done)}
-              disabled={saving}
-              onChange={() => toggleDone(index)}
-            />
-            <span className="schedule-popup-item-time">
-              {item.start}{item.end ? `–${item.end}` : ""}
-            </span>
-            <span
-              className="schedule-popup-item-dot"
-              style={{ background: SCHEDULE_CATEGORY_COLORS[item.category] }}
-              title={SCHEDULE_CATEGORY_LABELS[item.category]}
-            />
-            <span className={"schedule-popup-item-title" + (item.done ? " is-done" : "")}>
-              {item.title}
-              {item.note ? <span className="schedule-popup-item-note">{item.note}</span> : null}
-            </span>
-          </label>
-        ))}
         {exists && items.length === 0 && !error ? (
           <p className="schedule-popup-empty">还没有条目</p>
+        ) : null}
+        {timed.length > 0 ? (
+          <div className="schedule-grid" style={{ height: gridHeight }}>
+            {Array.from({ length: hourCount + 1 }, (_, k) => {
+              const m = rangeStart + k * 60;
+              const hh = String(Math.floor(m / 60)).padStart(2, "0");
+              return (
+                <div
+                  key={m}
+                  className="schedule-grid-hour"
+                  style={{ top: k * 60 * SCHEDULE_GRID_PX_PER_MIN }}
+                >
+                  <span className="schedule-grid-hour-label">{hh}:00</span>
+                </div>
+              );
+            })}
+            {nowVisible ? (
+              <div
+                className="schedule-grid-now"
+                style={{ top: (nowMin - rangeStart) * SCHEDULE_GRID_PX_PER_MIN }}
+              />
+            ) : null}
+            <div className="schedule-grid-lane-area">
+              {blocks.map(({ item, index, startMin, endMin, lane, lanes }) => (
+                <label
+                  key={`${item.start}-${item.title}-${index}`}
+                  className={"schedule-grid-block" + (item.done ? " is-done" : "")}
+                  style={{
+                    top: (startMin - rangeStart) * SCHEDULE_GRID_PX_PER_MIN,
+                    height: Math.max(18, (endMin - startMin) * SCHEDULE_GRID_PX_PER_MIN - 2),
+                    left: `calc(${(lane / lanes) * 100}% + 1px)`,
+                    width: `calc(${100 / lanes}% - 3px)`,
+                    background: `${SCHEDULE_CATEGORY_COLORS[item.category]}1f`,
+                    borderColor: SCHEDULE_CATEGORY_COLORS[item.category],
+                  }}
+                  title={`${item.start}${item.end ? `–${item.end}` : ""} ${item.title}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(item.done)}
+                    disabled={saving}
+                    onChange={() => toggleDone(index)}
+                  />
+                  <span className="schedule-grid-block-text">
+                    <span className="schedule-grid-block-time">
+                      {item.start}
+                      {item.end ? `–${item.end}` : ""}
+                    </span>
+                    <span className="schedule-grid-block-title">{item.title}</span>
+                    {item.note ? (
+                      <span className="schedule-grid-block-note">{item.note}</span>
+                    ) : null}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {untimed.length > 0 ? (
+          <div className="schedule-untimed">
+            {untimed.map(({ item, index }) => (
+              <label
+                key={`untimed-${item.title}-${index}`}
+                className={"schedule-untimed-chip" + (item.done ? " is-done" : "")}
+                style={{ borderColor: SCHEDULE_CATEGORY_COLORS[item.category] }}
+                title={SCHEDULE_CATEGORY_LABELS[item.category]}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(item.done)}
+                  disabled={saving}
+                  onChange={() => toggleDone(index)}
+                />
+                {item.title}
+              </label>
+            ))}
+          </div>
         ) : null}
       </div>
       <div className="schedule-popup-foot">
