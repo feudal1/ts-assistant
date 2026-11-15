@@ -614,142 +614,130 @@ html.desktop-taskbar-root #root {
   padding: 8px 10px;
 }
 
-/* 课程表式网格：左列小时刻度 + 时长色块 + 现在时刻红线 */
-.schedule-grid {
-  position: relative;
-  margin: 2px 0 8px;
+/* 课程表式周网格：行=时间段、列=周一~周日 */
+.schedule-week {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+  background: #fff;
 }
 
-.schedule-grid-hour {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 0;
-  border-top: 1px solid #e8eaee;
-}
-
-.schedule-grid-hour-label {
-  position: absolute;
-  top: -7px;
-  left: 0;
-  width: 42px;
-  font-family: monospace;
-  font-size: 10px;
-  line-height: 14px;
-  color: #94a3b8;
-  background: #f6f7f9;
-}
-
-.schedule-grid-now {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 0;
-  border-top: 2px solid #ef4444;
-  z-index: 2;
-  pointer-events: none;
-}
-
-.schedule-grid-now::before {
-  content: "";
-  position: absolute;
-  top: -5px;
-  left: 40px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #ef4444;
-}
-
-.schedule-grid-lane-area {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 48px;
-  right: 14px;
-}
-
-.schedule-grid-block {
-  position: absolute;
-  box-sizing: border-box;
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 3px 6px;
-  border: 1px solid;
-  border-left-width: 3px;
-  border-radius: 6px;
-  cursor: pointer;
+.schedule-week th,
+.schedule-week td {
+  border: 1px solid #e5e6eb;
+  padding: 2px;
+  vertical-align: top;
   overflow: hidden;
+}
+
+.schedule-week th {
+  background: #f0f2f5;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #33404f;
+  text-align: center;
+  padding: 4px 2px;
+  position: sticky;
+  top: 0;
   z-index: 1;
 }
 
-.schedule-grid-block input {
-  flex: 0 0 auto;
-  margin-top: 1px;
+.schedule-week th .schedule-week-date {
+  display: block;
+  font-size: 10px;
+  font-weight: 400;
+  color: #86909c;
 }
 
-.schedule-grid-block-text {
-  flex: 1;
-  min-width: 0;
+.schedule-week th.is-today {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.schedule-week td.is-today {
+  background: #f0f7ff;
+}
+
+.schedule-week-time-col {
+  width: 52px;
+  text-align: center;
+  font-family: monospace;
+  font-size: 11px;
+  color: #64748b;
+  vertical-align: middle;
+  background: #f7f8fa;
+}
+
+.schedule-week-cell {
+  height: 34px;
+}
+
+.schedule-week-item {
+  appearance: none;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-}
-
-.schedule-grid-block-time {
-  font-family: monospace;
-  font-size: 10px;
-  line-height: 1.3;
-  color: #64748b;
-  white-space: nowrap;
-}
-
-.schedule-grid-block-title {
-  font-size: 12px;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.schedule-grid-block-note {
-  font-size: 10px;
-  line-height: 1.3;
-  color: #64748b;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.schedule-grid-block.is-done {
-  opacity: 0.5;
-}
-
-.schedule-grid-block.is-done .schedule-grid-block-title {
-  text-decoration: line-through;
-}
-
-.schedule-untimed {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
-
-.schedule-untimed-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
+  align-items: flex-start;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 2px;
+  padding: 3px 4px;
   border: 1px solid;
-  border-radius: 999px;
-  background: #fff;
+  border-left-width: 3px;
+  border-radius: 5px;
+  font: inherit;
   font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
   cursor: pointer;
 }
 
-.schedule-untimed-chip.is-done {
-  opacity: 0.5;
+.schedule-week-item:last-child {
+  margin-bottom: 0;
+}
+
+.schedule-week-item:disabled {
+  cursor: default;
+}
+
+.schedule-week-item-time {
+  font-family: monospace;
+  font-size: 10px;
+  color: #64748b;
+  line-height: 1.2;
+}
+
+.schedule-week-item-time:empty {
+  display: none;
+}
+
+.schedule-week-item-title {
+  overflow: hidden;
+}
+
+.schedule-week-item.is-done {
+  opacity: 0.45;
+}
+
+.schedule-week-item.is-done .schedule-week-item-title {
+  text-decoration: line-through;
+}
+
+.schedule-week-merged {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.schedule-week-merged .schedule-week-item--merged {
+  display: inline-block;
+  width: auto;
+  padding: 3px 14px;
+  text-align: center;
+}
+
+.schedule-week-merged.is-done .schedule-week-item--merged {
+  opacity: 0.45;
   text-decoration: line-through;
 }
 

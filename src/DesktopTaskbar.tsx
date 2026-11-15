@@ -20,9 +20,9 @@ import type {
 import { ROOT_NAV_ITEMS, ROOT_TAB_LABELS, isRootTabOpenAsPopup, type RootTab } from "./rootTabs";
 import {
   SCHEDULE_CATEGORY_COLORS,
-  SCHEDULE_CATEGORY_LABELS,
   loadDailySchedule,
   saveDailySchedule,
+  shiftDateStr,
   sortScheduleItems,
   todayDateStr,
   type DailySchedule,
@@ -77,38 +77,40 @@ function hhmmToMin(s: string | undefined): number | null {
   return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
 }
 
-const SCHEDULE_GRID_PX_PER_MIN = 44 / 60;
+const SCHEDULE_WEEKDAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
 
-type ScheduleGridBlock = {
-  item: DailySchedule["items"][number];
+type ScheduleDayCell = {
+  /** 当天 sort 后的下标（toggleDone 用） */
   index: number;
-  startMin: number;
-  endMin: number;
-  lane: number;
-  lanes: number;
+  item: DailySchedule["items"][number];
 };
 
-/** 日程表精简弹窗（?schedule=1，任务栏「日程」键唤出）：课程表式时刻网格，
- *  色块按 start–end 时长铺开，点块勾选完成，红线 = 现在时刻。
+/** 日程表精简弹窗（?schedule=1，任务栏「日程」键唤出）：课程表式周网格，
+ *  行=时间段、列=周一~周日（今天的列高亮），每天全同的时段合并成整行（午休那种），
+ *  点格子勾选完成；不定时的条目聚在底部「不限时」行。
  *  底部「完整页」才进浏览器打开整页（可选项目/推荐那套都在那边）。Esc/× 关闭。 */
 function SchedulePopup() {
-  const [schedule, setSchedule] = useState<DailySchedule | null>(null);
-  const [exists, setExists] = useState(true);
+  const [week, setWeek] = useState<DailySchedule[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const scrolledRef = useRef(false);
   const today = todayDateStr();
+
+  // 本周一~周日
+  const todayDow = (new Date().getDay() + 6) % 7; // 0=周一
+  const weekDates = Array.from({ length: 7 }, (_, i) => shiftDateStr(today, i - todayDow));
 
   const load = useCallback(async () => {
     try {
-      const got = await loadDailySchedule(today);
-      setSchedule(got.schedule);
-      setExists(got.exists);
+      const got = await Promise.all(weekDates.map((d) => loadDailySchedule(d)));
+      setWeek(got.map((g) => g.schedule));
+      setLoaded(true);
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+    // weekDates 由 today 推出，只在跨天时变化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [today]);
 
   useEffect(() => {
@@ -118,13 +120,13 @@ function SchedulePopup() {
   }, [load]);
 
   const toggleDone = useCallback(
-    (index: number) => {
+    (dayIdx: number, index: number) => {
       if (saving) return;
       setSaving(true);
       void (async () => {
         try {
           // 改动前重读，避免覆盖 ZCode 刚生成的日程
-          const fresh = await loadDailySchedule(today);
+          const fresh = await loadDailySchedule(weekDates[dayIdx]);
           const items = sortScheduleItems(fresh.schedule.items).map((it, i) =>
             i === index ? { ...it, done: !it.done } : it,
           );
@@ -137,83 +139,69 @@ function SchedulePopup() {
         }
       })();
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [saving, today, load],
   );
 
-  const items = schedule ? sortScheduleItems(schedule.items) : [];
-  const doneCount = items.filter((it) => it.done).length;
+  // 每天的条目按时间排序，定时/不定时分桶
+  const dayItems = week.map((sch) => sortScheduleItems(sch.items));
+  const dayTimed: ScheduleDayCell[][] = dayItems.map((items) =>
+    items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => hhmmToMin(item.start) != null),
+  );
+  const dayUntimed: ScheduleDayCell[][] = dayItems.map((items) =>
+    items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => hhmmToMin(item.start) == null),
+  );
 
-  // 课程表网格：定时的排成时长块（重叠的分列），不定时的聚到底部一行
-  const timed = items
-    .map((item, index) => {
-      const startMin = hhmmToMin(item.start);
-      if (startMin == null) return null;
-      let endMin = item.end ? hhmmToMin(item.end) : null;
-      if (endMin == null || endMin <= startMin) endMin = startMin + 60;
-      return { item, index, startMin, endMin };
-    })
-    .filter((t): t is { item: DailySchedule["items"][number]; index: number; startMin: number; endMin: number } => t !== null);
-  const untimed = items
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => hhmmToMin(item.start) == null);
+  // 行 = 全周出现过的所有开始时间（去重排序）
+  const rowStarts = [
+    ...new Set(
+      dayTimed.flat().map(({ item }) => item.start),
+    ),
+  ].sort();
 
-  const blocks: ScheduleGridBlock[] = [];
-  {
-    let cluster: typeof timed = [];
-    let clusterEnd = -1;
-    const flush = () => {
-      if (!cluster.length) return;
-      const laneEnds: number[] = [];
-      const laneOf = new Map<number, number>();
-      for (const t of cluster) {
-        let lane = laneEnds.findIndex((e) => e <= t.startMin);
-        if (lane < 0) {
-          lane = laneEnds.length;
-          laneEnds.push(0);
-        }
-        laneEnds[lane] = t.endMin;
-        laneOf.set(t.index, lane);
-      }
-      for (const t of cluster) {
-        blocks.push({ ...t, lane: laneOf.get(t.index) ?? 0, lanes: laneEnds.length });
-      }
-      cluster = [];
-    };
-    for (const t of timed) {
-      if (cluster.length && t.startMin >= clusterEnd) {
-        flush();
-        clusterEnd = -1;
-      }
-      cluster.push(t);
-      clusterEnd = Math.max(clusterEnd, t.endMin);
+  // 每行每列的格子：start -> day -> cells
+  const cellsAt = (start: string, dayIdx: number) =>
+    dayTimed[dayIdx]?.filter((c) => c.item.start === start) ?? [];
+
+  // 全周每天同一时段只有一条且标题相同 → 合并整行（像「午休时间」）
+  const rowMerged = (start: string): ScheduleDayCell | null => {
+    const first = cellsAt(start, 0);
+    if (first.length !== 1) return null;
+    for (let d = 1; d < 7; d++) {
+      const c = cellsAt(start, d);
+      if (c.length !== 1 || c[0].item.title !== first[0].item.title) return null;
     }
-    flush();
-  }
+    return first[0];
+  };
 
-  const DAY_MIN = 24 * 60;
-  const rangeStart = timed.length
-    ? Math.floor(Math.min(...timed.map((t) => t.startMin)) / 60) * 60
-    : 8 * 60;
-  const rangeEnd = timed.length
-    ? Math.min(DAY_MIN, Math.ceil(Math.max(...timed.map((t) => t.endMin)) / 60) * 60)
-    : 22 * 60;
-  const gridHeight = (rangeEnd - rangeStart) * SCHEDULE_GRID_PX_PER_MIN;
-  const hourCount = Math.max(1, Math.round((rangeEnd - rangeStart) / 60));
+  const hasAny = rowStarts.length > 0 || dayUntimed.some((d) => d.length > 0);
+  const todayIdx = weekDates.indexOf(today);
+  const todayItems = todayIdx >= 0 ? (dayItems[todayIdx] ?? []) : [];
+  const doneCount = todayItems.filter((it) => it.done).length;
 
-  const now = new Date();
-  const nowMin = now.getHours() * 60 + now.getMinutes();
-  const nowVisible = timed.length > 0 && nowMin >= rangeStart && nowMin <= rangeEnd;
-
-  // 首次渲染后滚到「现在」或第一节课附近，课程表一打开就落在当前时段
-  useEffect(() => {
-    if (scrolledRef.current || !bodyRef.current || !timed.length) return;
-    scrolledRef.current = true;
-    const focusMin = nowVisible ? nowMin : timed[0].startMin;
-    bodyRef.current.scrollTop = Math.max(
-      0,
-      (focusMin - rangeStart) * SCHEDULE_GRID_PX_PER_MIN - 70,
-    );
-  });
+  const renderItem = (dayIdx: number, { item, index }: ScheduleDayCell) => (
+    <button
+      type="button"
+      key={`${item.start}-${item.title}-${index}`}
+      className={"schedule-week-item" + (item.done ? " is-done" : "")}
+      style={{
+        background: `${SCHEDULE_CATEGORY_COLORS[item.category]}1f`,
+        borderColor: SCHEDULE_CATEGORY_COLORS[item.category],
+      }}
+      title={`${item.title}${item.end ? `（${item.start}–${item.end}）` : ""} · 点击${item.done ? "取消完成" : "标为完成"}`}
+      disabled={saving}
+      onClick={() => toggleDone(dayIdx, index)}
+    >
+      <span className="schedule-week-item-time">
+        {item.end ? `–${item.end}` : ""}
+      </span>
+      <span className="schedule-week-item-title">{item.title}</span>
+    </button>
+  );
 
   return (
     <div
@@ -225,7 +213,8 @@ function SchedulePopup() {
     >
       <div className="schedule-popup-head">
         <span className="schedule-popup-title">
-          日程表 · {today.slice(5)} 周{"日一二三四五六"[new Date().getDay()]}
+          课程表 · {weekDates[0].slice(5).replace("-", "/")}~
+          {weekDates[6].slice(5).replace("-", "/")}
         </span>
         <button
           type="button"
@@ -236,95 +225,87 @@ function SchedulePopup() {
           ×
         </button>
       </div>
-      <div className="schedule-popup-body" ref={bodyRef}>
+      <div className="schedule-popup-body">
         {error ? <p className="schedule-popup-error">{error}</p> : null}
-        {!exists && !error ? (
-          <p className="schedule-popup-empty">今天还没有日程文件</p>
+        {loaded && !hasAny && !error ? (
+          <p className="schedule-popup-empty">这周还没有日程</p>
         ) : null}
-        {exists && items.length === 0 && !error ? (
-          <p className="schedule-popup-empty">还没有条目</p>
-        ) : null}
-        {timed.length > 0 ? (
-          <div className="schedule-grid" style={{ height: gridHeight }}>
-            {Array.from({ length: hourCount + 1 }, (_, k) => {
-              const m = rangeStart + k * 60;
-              const hh = String(Math.floor(m / 60)).padStart(2, "0");
-              return (
-                <div
-                  key={m}
-                  className="schedule-grid-hour"
-                  style={{ top: k * 60 * SCHEDULE_GRID_PX_PER_MIN }}
-                >
-                  <span className="schedule-grid-hour-label">{hh}:00</span>
-                </div>
-              );
-            })}
-            {nowVisible ? (
-              <div
-                className="schedule-grid-now"
-                style={{ top: (nowMin - rangeStart) * SCHEDULE_GRID_PX_PER_MIN }}
-              />
-            ) : null}
-            <div className="schedule-grid-lane-area">
-              {blocks.map(({ item, index, startMin, endMin, lane, lanes }) => (
-                <label
-                  key={`${item.start}-${item.title}-${index}`}
-                  className={"schedule-grid-block" + (item.done ? " is-done" : "")}
-                  style={{
-                    top: (startMin - rangeStart) * SCHEDULE_GRID_PX_PER_MIN,
-                    height: Math.max(18, (endMin - startMin) * SCHEDULE_GRID_PX_PER_MIN - 2),
-                    left: `calc(${(lane / lanes) * 100}% + 1px)`,
-                    width: `calc(${100 / lanes}% - 3px)`,
-                    background: `${SCHEDULE_CATEGORY_COLORS[item.category]}1f`,
-                    borderColor: SCHEDULE_CATEGORY_COLORS[item.category],
-                  }}
-                  title={`${item.start}${item.end ? `–${item.end}` : ""} ${item.title}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(item.done)}
-                    disabled={saving}
-                    onChange={() => toggleDone(index)}
-                  />
-                  <span className="schedule-grid-block-text">
-                    <span className="schedule-grid-block-time">
-                      {item.start}
-                      {item.end ? `–${item.end}` : ""}
-                    </span>
-                    <span className="schedule-grid-block-title">{item.title}</span>
-                    {item.note ? (
-                      <span className="schedule-grid-block-note">{item.note}</span>
-                    ) : null}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        {untimed.length > 0 ? (
-          <div className="schedule-untimed">
-            {untimed.map(({ item, index }) => (
-              <label
-                key={`untimed-${item.title}-${index}`}
-                className={"schedule-untimed-chip" + (item.done ? " is-done" : "")}
-                style={{ borderColor: SCHEDULE_CATEGORY_COLORS[item.category] }}
-                title={SCHEDULE_CATEGORY_LABELS[item.category]}
-              >
-                <input
-                  type="checkbox"
-                  checked={Boolean(item.done)}
-                  disabled={saving}
-                  onChange={() => toggleDone(index)}
-                />
-                {item.title}
-              </label>
-            ))}
-          </div>
+        {hasAny ? (
+          <table className="schedule-week">
+            <thead>
+              <tr>
+                <th className="schedule-week-time-col">时间</th>
+                {weekDates.map((d, i) => (
+                  <th key={d} className={d === today ? "is-today" : ""}>
+                    周{SCHEDULE_WEEKDAY_LABELS[i]}
+                    <span className="schedule-week-date">{d.slice(5).replace("-", "/")}</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rowStarts.map((start) => {
+                const merged = rowMerged(start);
+                return (
+                  <tr key={start}>
+                    <td className="schedule-week-time-col">{start}</td>
+                    {merged ? (
+                      <td
+                        colSpan={7}
+                        className={
+                          "schedule-week-merged" + (merged.item.done ? " is-done" : "")
+                        }
+                        style={{
+                          background: `${SCHEDULE_CATEGORY_COLORS[merged.item.category]}14`,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="schedule-week-item schedule-week-item--merged"
+                          style={{ borderColor: SCHEDULE_CATEGORY_COLORS[merged.item.category] }}
+                          title={`${merged.item.title} · 点击切换今天这项的完成状态`}
+                          disabled={saving}
+                          onClick={() => {
+                            const c = todayIdx >= 0 ? cellsAt(start, todayIdx)[0] : undefined;
+                            if (c) toggleDone(todayIdx, c.index);
+                          }}
+                        >
+                          {merged.item.title}
+                        </button>
+                      </td>
+                    ) : (
+                      weekDates.map((d, dayIdx) => (
+                        <td
+                          key={d}
+                          className={"schedule-week-cell" + (d === today ? " is-today" : "")}
+                        >
+                          {cellsAt(start, dayIdx).map((c) => renderItem(dayIdx, c))}
+                        </td>
+                      ))
+                    )}
+                  </tr>
+                );
+              })}
+              {dayUntimed.some((d) => d.length > 0) ? (
+                <tr>
+                  <td className="schedule-week-time-col">不限时</td>
+                  {weekDates.map((d, dayIdx) => (
+                    <td
+                      key={d}
+                      className={"schedule-week-cell" + (d === today ? " is-today" : "")}
+                    >
+                      {dayUntimed[dayIdx].map((c) => renderItem(dayIdx, c))}
+                    </td>
+                  ))}
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
         ) : null}
       </div>
       <div className="schedule-popup-foot">
         <span className="schedule-popup-progress">
-          完成 {doneCount}/{items.length}
+          今日完成 {doneCount}/{todayItems.length}
         </span>
         <button type="button" onClick={() => void load()}>
           刷新
