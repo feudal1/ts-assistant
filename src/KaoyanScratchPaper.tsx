@@ -306,7 +306,7 @@ export default function KaoyanScratchPaper({
     answer: string;
     analysis: string;
   } | null;
-  /** 点「下一题」：出题页生成新题并换过来（草稿纸组件因题目 id 变化整体重挂） */
+  /** 点「下一题」：题库题跳到列表下一道、AI 出的题让 AI 出新题（草稿纸组件因题目 id 变化整体重挂） */
   onNextQuestion?: () => Promise<void>;
   /** 点「不会做」：当前题记入出题页的「不会做」清单，然后出下一题 */
   onSkipQuestion?: () => Promise<void>;
@@ -1054,7 +1054,7 @@ export default function KaoyanScratchPaper({
             }}
             disabled={nextBusy}
             style={toolBtn}
-            title="这题记进「不会做」清单（出题页「不会做清单」可查看/点回看），然后按上面难度出下一题"
+            title="这题记进「不会做」清单（出题页「不会做清单」可查看/点回看），然后切到下一题（题库按列表顺序跳，AI 出的题让 AI 出新题）"
           >
             {nextBusy ? "跳题中…" : "不会做"}
           </button>
@@ -1071,9 +1071,9 @@ export default function KaoyanScratchPaper({
             }}
             disabled={nextBusy}
             style={toolBtn}
-            title="让 AI 直接出下一题，草稿纸跟着换到新题（当前草稿已自动保存）；出错时错误显示在后面的出题页上"
+            title="题库题跳到列表下一道，AI 出的题让 AI 出新题，草稿纸跟着换（当前草稿已自动保存）；出错时错误显示在后面的出题页上"
           >
-            {nextBusy ? "出题中…" : "下一题"}
+            {nextBusy ? "切题中…" : "下一题"}
           </button>
         ) : null}
         <span style={{ flex: 1 }} />

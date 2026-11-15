@@ -556,10 +556,27 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     }
   }
 
-  /** 「不会做」：当前题记进清单，然后按当前难度出下一题 */
+  /** 下一题：当前是题库题（import）就按当前文件夹视图跳到下一道（到底绕回开头）；
+   *  AI 出的题 / 没题 / 题库空才让 AI 出新题 */
+  async function nextQuestion() {
+    if (question?.source === "import") {
+      const list = shownQuestions.filter((h) => h.source === "import");
+      const idx = list.findIndex((h) => h.id === question.id);
+      const next = list.length ? list[idx < 0 ? 0 : (idx + 1) % list.length] : null;
+      if (next) {
+        setQuestion(next);
+        setShowAnalysis(false);
+        setCopied(false);
+        return;
+      }
+    }
+    await generate();
+  }
+
+  /** 「不会做」：当前题记进清单，然后切到下一题 */
   async function markWontDo() {
     recordWontDo();
-    await generate();
+    await nextQuestion();
   }
 
   function removeSkipEntry(id: string) {
@@ -724,7 +741,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
           onClick={() => void markWontDo()}
           disabled={!question || busy}
           style={btn(accent, false)}
-          title="把这题记进「不会做」清单（本机保存，可随时点回看），然后按上方难度出下一题"
+          title="把这题记进「不会做」清单（本机保存，可随时点回看），然后切到下一题（题库按列表顺序跳，AI 出的题让 AI 出新题）"
         >
           不会做·下一题
         </button>
@@ -1149,7 +1166,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
             questionId={question.id}
             subject={subject}
             question={question}
-            onNextQuestion={() => generate()}
+            onNextQuestion={() => nextQuestion()}
             onSkipQuestion={() => markWontDo()}
             onGradedAllCorrect={(score) => recordGradedDone(score)}
             onGradedWrong={() => recordWontDo()}
