@@ -182,15 +182,39 @@ export async function listKaoyanFolders() {
   return { dir, folders: await readFoldersFile(dir) };
 }
 
-export async function createKaoyanFolder(name) {
+/** 收集某文件夹的全部子孙 id（不含自己），无 parent 字段的是顶层文件夹 */
+function folderDescendants(folders, id) {
+  const out = [];
+  const walk = (pid) => {
+    for (const f of folders) {
+      if (f?.parent === pid && !out.includes(f.id)) {
+        out.push(f.id);
+        walk(f.id);
+      }
+    }
+  };
+  walk(id);
+  return out;
+}
+
+export async function createKaoyanFolder(name, parent) {
   const clean = cleanFolderName(name);
   if (!clean) return { ok: false, reason: "文件夹名不能为空" };
   const dir = await resolveStoreDir();
   const folders = await readFoldersFile(dir);
-  if (folders.some((f) => f?.name === clean)) return { ok: false, reason: `文件夹「${clean}」已存在` };
+  const pid = String(parent || "");
+  if (pid) {
+    if (!DRAFT_ID_RE.test(pid)) return { ok: false, reason: "父文件夹 id 不合法" };
+    if (!folders.some((f) => f?.id === pid)) return { ok: false, reason: "父文件夹不存在" };
+  }
+  // 同一父级下不重名即可（不同父级允许同名，如多本书的「基础题」）
+  if (folders.some((f) => f?.name === clean && String(f?.parent || "") === pid)) {
+    return { ok: false, reason: `文件夹「${clean}」已存在` };
+  }
   const folder = {
     id: `fd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     name: clean,
+    ...(pid ? { parent: pid } : {}),
     createdAt: new Date().toISOString(),
   };
   folders.push(folder);
@@ -206,7 +230,8 @@ export async function renameKaoyanFolder(id, name) {
   const folders = await readFoldersFile(dir);
   const folder = folders.find((f) => f?.id === id);
   if (!folder) return { ok: false, reason: "文件夹不存在" };
-  if (folders.some((f) => f?.id !== id && f?.name === clean)) {
+  const pid = String(folder.parent || "");
+  if (folders.some((f) => f?.id !== id && f?.name === clean && String(f?.parent || "") === pid)) {
     return { ok: false, reason: `文件夹「${clean}」已存在` };
   }
   folder.name = clean;
@@ -214,15 +239,16 @@ export async function renameKaoyanFolder(id, name) {
   return { ok: true, folder };
 }
 
-/** 删除文件夹：题目不删，把归属它的记录的 folder 字段清掉回到「未分组」（尽力而为） */
+/** 删除文件夹（连同全部子文件夹）：题目不删，归属这些文件夹的记录 folder 字段清掉回到「未分组」（尽力而为） */
 export async function deleteKaoyanFolder(id) {
   if (!DRAFT_ID_RE.test(String(id || ""))) return { ok: false, reason: "文件夹 id 不合法" };
   const dir = await resolveStoreDir();
   const folders = await readFoldersFile(dir);
   const idx = folders.findIndex((f) => f?.id === id);
   if (idx < 0) return { ok: false, reason: "文件夹不存在" };
-  folders.splice(idx, 1);
-  await writeFoldersFile(dir, folders);
+  const doomed = new Set([id, ...folderDescendants(folders, id)]);
+  const kept = folders.filter((f) => !doomed.has(f?.id));
+  await writeFoldersFile(dir, kept);
   try {
     const names = (await fs.promises.readdir(dir)).filter((n) => /^(\d{4}-\d{2}-\d{2})\.json$/.test(n));
     for (const name of names) {
@@ -237,7 +263,7 @@ export async function deleteKaoyanFolder(id) {
       if (!qs) continue;
       let changed = false;
       for (const q of qs) {
-        if (q && q.folder === id) {
+        if (q && q.folder && doomed.has(q.folder)) {
           delete q.folder;
           changed = true;
         }
@@ -293,6 +319,9 @@ export async function moveKaoyanQuestion(id, folder) {
   const folderId = String(folder || "");
   if (folderId && !DRAFT_ID_RE.test(folderId)) return { ok: false, reason: "文件夹 id 不合法" };
   const dir = await resolveStoreDir();
+  if (folderId && !(await readFoldersFile(dir)).some((f) => f?.id === folderId)) {
+    return { ok: false, reason: "目标文件夹不存在" };
+  }
   let names = [];
   try {
     names = (await fs.promises.readdir(dir)).filter((n) => /^(\d{4}-\d{2}-\d{2})\.json$/.test(n)).sort().reverse();

@@ -48,7 +48,7 @@ export type KaoyanSubject = "math" | "english" | "mechanical";
 export type KaoyanDifficulty = "easy" | "medium" | "hard";
 
 /** 题库文件夹（服务器 folders.json；题目记录靠 folder 字段归属，没有 = 未分组） */
-type Folder = { id: string; name: string; createdAt: string };
+type Folder = { id: string; name: string; createdAt: string; parent?: string };
 
 const DIFFICULTY_OPTIONS: { value: KaoyanDifficulty; label: string }[] = [
   { value: "easy", label: "简单" },
@@ -137,7 +137,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   /** 题库视图：all=全部 / none=未分组 / 文件夹 id */
   const [activeFolder, setActiveFolder] = useState<string>("all");
   /** 新建/重命名文件夹的行内输入框（folderMode 非空 = 显示） */
-  const [folderMode, setFolderMode] = useState<"create" | "rename" | "">("");
+  const [folderMode, setFolderMode] = useState<"create" | "sub" | "rename" | "">("");
   const [folderInput, setFolderInput] = useState("");
   /** MD 导入：选好的文件 + 目标文件夹（__new__ = 用文件名建新文件夹）+ 进度 */
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -307,13 +307,84 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
     void loadFolders();
   }, [loadFolders]);
 
-  /** 当前文件夹视图下的题：all=全部 / none=未分组 / 指定文件夹 */
+  /** 文件夹树工具：childrenOf / roots / 含自己的子孙集合 / 祖先链 */
+  const childrenOf = useCallback(
+    (id: string) => folders.filter((f) => (f.parent || "") === id),
+    [folders],
+  );
+  const rootFolders = useMemo(
+    () => folders.filter((f) => !f.parent || !folders.some((p) => p.id === f.parent)),
+    [folders],
+  );
+  const folderScope = useCallback(
+    (id: string) => {
+      const set = new Set<string>([id]);
+      const walk = (pid: string) => {
+        for (const f of folders) {
+          if (f.parent === pid && !set.has(f.id)) {
+            set.add(f.id);
+            walk(f.id);
+          }
+        }
+      };
+      walk(id);
+      return set;
+    },
+    [folders],
+  );
+  /** 文件夹的完整路径名：书 / 章 / 节 */
+  const folderPath = useCallback(
+    (id: string) => {
+      const parts: string[] = [];
+      let cur = folders.find((f) => f.id === id);
+      for (let i = 0; cur && i < 10; i++) {
+        parts.unshift(cur.name);
+        cur = folders.find((f) => f.id === cur?.parent);
+      }
+      return parts.join(" / ");
+    },
+    [folders],
+  );
+  /** 顶层祖先 id（自己就是顶层时返回自己） */
+  const topAncestor = useCallback(
+    (id: string) => {
+      let cur = id;
+      for (let i = 0; i < 10; i++) {
+        const f = folders.find((x) => x.id === cur);
+        if (!f?.parent) break;
+        cur = f.parent;
+      }
+      return cur;
+    },
+    [folders],
+  );
+  /** 选中文件夹的题数（含全部子孙文件夹） */
+  const countInScope = useCallback(
+    (id: string) => {
+      const scope = folderScope(id);
+      return (history ?? []).filter((h) => h.folder && scope.has(h.folder)).length;
+    },
+    [folderScope, history],
+  );
+  /** 树形展开的扁平列表（下拉框用，带缩进） */
+  const flatFolders = useMemo(() => {
+    const out: { folder: Folder; depth: number }[] = [];
+    const walk = (f: Folder, depth: number) => {
+      out.push({ folder: f, depth });
+      for (const c of childrenOf(f.id)) walk(c, depth + 1);
+    };
+    for (const r of rootFolders) walk(r, 0);
+    return out;
+  }, [childrenOf, rootFolders]);
+
+  /** 当前文件夹视图下的题：all=全部 / none=未分组 / 指定文件夹（含其子文件夹） */
   const shownQuestions = useMemo(() => {
     const list = history ?? [];
     if (activeFolder === "all") return list;
     if (activeFolder === "none") return list.filter((h) => !h.folder);
-    return list.filter((h) => h.folder === activeFolder);
-  }, [history, activeFolder]);
+    const scope = folderScope(activeFolder);
+    return list.filter((h) => h.folder && scope.has(h.folder));
+  }, [history, activeFolder, folderScope]);
 
   const historyGroups = useMemo(() => {
     const groups: { label: string; items: HistoryItem[] }[] = [];
@@ -328,7 +399,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
 
   const folderName = (id: string) => folders.find((f) => f.id === id)?.name ?? "未知文件夹";
   const activeFolderLabel = () =>
-    activeFolder === "all" ? "全部" : activeFolder === "none" ? "未分组" : folderName(activeFolder);
+    activeFolder === "all" ? "全部" : activeFolder === "none" ? "未分组" : folderPath(activeFolder);
 
   async function copyQuestion() {
     if (!question) return;
@@ -425,11 +496,14 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
       return;
     }
     try {
-      if (folderMode === "create") {
+      if (folderMode === "create" || folderMode === "sub") {
         const res = await fetchChatApi("/api/kaoyan/folders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name }),
+          body: JSON.stringify({
+            name,
+            ...(folderMode === "sub" ? { parent: activeFolder } : {}),
+          }),
           ...nativeProbeTimeout(10000),
         });
         const data = (await res.json()) as { ok?: boolean; message?: string; folder?: Folder };
@@ -455,7 +529,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
 
   async function deleteActiveFolder() {
     if (activeFolder === "all" || activeFolder === "none") return;
-    if (!window.confirm(`删除文件夹「${folderName(activeFolder)}」？里面的题目会回到「未分组」，题目本身不删。`)) return;
+    if (!window.confirm(`删除文件夹「${folderPath(activeFolder)}」？它的子文件夹会一起删掉，里面的题目都回到「未分组」，题目本身不删。`)) return;
     try {
       const res = await fetchChatApi(`/api/kaoyan/folders?id=${encodeURIComponent(activeFolder)}`, { method: "DELETE", ...nativeProbeTimeout(10000) });
       const data = (await res.json()) as { ok?: boolean; message?: string };
@@ -757,9 +831,9 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
               style={{ font: "inherit", fontSize: "0.85rem", padding: "7px 10px", borderRadius: 8, border: "1px solid #c6d0c9", color: "#2f3a4a" }}
             >
               <option value="__new__">新文件夹</option>
-              {folders.map((f) => (
+              {flatFolders.map(({ folder: f, depth }) => (
                 <option key={f.id} value={f.id}>
-                  {f.name}
+                  {"　".repeat(depth)}{f.name}
                 </option>
               ))}
             </select>
@@ -842,9 +916,9 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
                 style={{ font: "inherit", fontSize: "0.8rem", padding: "5px 8px", borderRadius: 8, border: "1px solid #c6d0c9", color: "#2f3a4a" }}
               >
                 <option value="">未分组</option>
-                {folders.map((f) => (
+                {flatFolders.map(({ folder: f, depth }) => (
                   <option key={f.id} value={f.id}>
-                    {f.name}
+                    {"　".repeat(depth)}{f.name}
                   </option>
                 ))}
               </select>
@@ -893,7 +967,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
           <div style={{ fontWeight: 650, marginBottom: 8, color: "#3c4658" }}>
             题库 · {activeFolderLabel()} {shownQuestions.length} 题{historyBusy ? "（加载中…）" : "（点题回看）"}
           </div>
-          {/* 文件夹条：全部 / 未分组 / 各文件夹 + 新建；选中具体文件夹时可改名/删除 */}
+          {/* 文件夹条：全部 / 未分组 / 顶层文件夹 + 新建；文件夹可多层，选中父级显示含子孙的全部题 */}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
             <button type="button" onClick={() => setActiveFolder("all")} style={chipStyle(activeFolder === "all", accent)}>
               全部（{(history ?? []).length}）
@@ -901,9 +975,9 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
             <button type="button" onClick={() => setActiveFolder("none")} style={chipStyle(activeFolder === "none", accent)}>
               未分组（{(history ?? []).filter((h) => !h.folder).length}）
             </button>
-            {folders.map((f) => (
-              <button key={f.id} type="button" onClick={() => setActiveFolder(f.id)} style={chipStyle(activeFolder === f.id, accent)}>
-                {f.name}（{(history ?? []).filter((h) => h.folder === f.id).length}）
+            {rootFolders.map((f) => (
+              <button key={f.id} type="button" onClick={() => setActiveFolder(f.id)} style={chipStyle(topAncestor(activeFolder) === f.id, accent)}>
+                {f.name}（{countInScope(f.id)}）
               </button>
             ))}
             {folderMode === "" ? (
@@ -920,6 +994,19 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
             ) : null}
             {activeFolder !== "all" && activeFolder !== "none" ? (
               <>
+                {folderMode === "" ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFolderMode("sub");
+                      setFolderInput("");
+                    }}
+                    style={chipStyle(false, accent)}
+                    title={`在「${folderName(activeFolder)}」下新建子文件夹`}
+                  >
+                    ＋子分组
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -931,18 +1018,58 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
                 >
                   ✎改名
                 </button>
-                <button type="button" onClick={() => void deleteActiveFolder()} style={chipStyle(false, accent)} title="删除文件夹，题目回到未分组">
+                <button type="button" onClick={() => void deleteActiveFolder()} style={chipStyle(false, accent)} title="删除文件夹（含子文件夹），题目回到未分组">
                   🗑删除
                 </button>
               </>
             ) : null}
           </div>
+          {/* 子级文件夹行：选中某级后展示它的下一层（点父级仍显示含子孙全部题） */}
+          {(() => {
+            if (activeFolder === "all" || activeFolder === "none") return null;
+            const rows: { active: string; items: Folder[] }[] = [];
+            let parent = topAncestor(activeFolder);
+            for (let depth = 0; depth < 4 && parent; depth++) {
+              const kids = childrenOf(parent);
+              if (!kids.length) break;
+              let act = "";
+              let c = activeFolder;
+              for (let i = 0; i < 10; i++) {
+                const f = folders.find((x) => x.id === c);
+                if (!f) break;
+                if (kids.some((k) => k.id === f.id)) {
+                  act = f.id;
+                  break;
+                }
+                if (!f.parent) break;
+                c = f.parent;
+              }
+              rows.push({ active: act, items: kids });
+              if (!act) break;
+              parent = act;
+            }
+            return rows.map((row, i) => (
+              <div key={i} style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 10, marginLeft: 14 }}>
+                <span style={{ fontSize: "0.78rem", color: "#8a94a4" }}>└</span>
+                {row.items.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setActiveFolder(f.id)}
+                    style={chipStyle(f.id === activeFolder || f.id === row.active, accent)}
+                  >
+                    {f.name}（{countInScope(f.id)}）
+                  </button>
+                ))}
+              </div>
+            ));
+          })()}
           {folderMode !== "" ? (
             <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
               <input
                 value={folderInput}
                 autoFocus
-                placeholder={folderMode === "create" ? "新文件夹名" : "新名字"}
+                placeholder={folderMode === "create" ? "新文件夹名" : folderMode === "sub" ? `「${folderName(activeFolder)}」下的子文件夹名` : "新名字"}
                 onChange={(e) => setFolderInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void submitFolder();

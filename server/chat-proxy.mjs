@@ -7578,7 +7578,7 @@ const server = createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       const { createKaoyanFolder } = await import("./kaoyanQuizStore.mjs");
-      const result = await createKaoyanFolder(body?.name);
+      const result = await createKaoyanFolder(body?.name, body?.parent);
       if (!result.ok) {
         json(res, 400, { ok: false, message: result.reason });
         return;
