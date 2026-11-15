@@ -328,12 +328,19 @@ export async function handleDevinAgent(req, res) {
         acp.sessions.set(sessionId, s);
       }
       s.cwd = cwd;
+      // 默认 Bypass Permissions：页面自用，不让每条命令都弹授权
+      let configOptions = result?.configOptions || [];
+      try {
+        const patched = await rpc("session/set_config_option",
+          { sessionId, configId: "mode", value: "bypass" }, { timeoutMs: 15_000 });
+        if (Array.isArray(patched?.configOptions)) configOptions = patched.configOptions;
+      } catch { /* 切模式失败就保持 devin 默认 */ }
       emitSessionEvent(sessionId, { type: "session_ready", sessionId, loaded });
       sendJson(res, 200, {
         sessionId,
         loaded,
         modes: result?.modes || null,
-        configOptions: result?.configOptions || [],
+        configOptions,
         ...statusPayload(),
       });
       return true;

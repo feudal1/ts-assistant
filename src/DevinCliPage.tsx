@@ -400,7 +400,8 @@ export default function DevinCliPage() {
       <div className="chat-header-row">
         <p className="chat-intro">
           Devin CLI 对话页：chat-proxy 常驻拉起 <code>devin.exe acp</code>（Agent Client Protocol），
-          消息流式回显；思考过程、工具调用、权限确认都在对话里。工作目录可改，模式/模型随时切。
+          消息流式回显；思考过程、工具调用都在对话里，默认 Bypass Permissions 自动放行。
+          工作目录可改，模式/模型随时切。
         </p>
       </div>
 
