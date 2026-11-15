@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi, openUrlInDefaultBrowser } from "./electronApi";
 import {
   getChatProxyOrigin,
@@ -18,6 +18,15 @@ import type {
   TaskbarVolume,
 } from "./electronApiTypes";
 import { ROOT_NAV_ITEMS, ROOT_TAB_LABELS, isRootTabOpenAsPopup, type RootTab } from "./rootTabs";
+import {
+  SCHEDULE_CATEGORY_COLORS,
+  SCHEDULE_CATEGORY_LABELS,
+  loadDailySchedule,
+  saveDailySchedule,
+  sortScheduleItems,
+  todayDateStr,
+  type DailySchedule,
+} from "./dailyScheduleModel";
 import { openRootTabAsPopup } from "./openRootTabAsPopup";
 import { useClickVsDrag } from "./useClickVsDrag";
 import "./desktopTaskbar.css";
@@ -62,13 +71,57 @@ function isScheduleWindow(): boolean {
   }
 }
 
-/** 日程表整页懒加载：App.css 只在这个弹窗里注入，不污染任务栏条和其它弹窗。 */
-const SchedulePageLazy = lazy(() =>
-  Promise.all([import("./App.css"), import("./DailySchedulePage")]).then(([, mod]) => mod),
-);
-
-/** 日程表弹窗（?schedule=1，任务栏「日程」键唤出）：复用日程表整页，Esc/× 关闭。 */
+/** 日程表精简弹窗（?schedule=1，任务栏「日程」键唤出）：只看今天时间轴 + 勾选完成，
+ *  底部「完整页」才进浏览器打开整页（可选项目/推荐那套都在那边）。Esc/× 关闭。 */
 function SchedulePopup() {
+  const [schedule, setSchedule] = useState<DailySchedule | null>(null);
+  const [exists, setExists] = useState(true);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const today = todayDateStr();
+
+  const load = useCallback(async () => {
+    try {
+      const got = await loadDailySchedule(today);
+      setSchedule(got.schedule);
+      setExists(got.exists);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [today]);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 15_000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const toggleDone = useCallback(
+    (index: number) => {
+      if (saving) return;
+      setSaving(true);
+      void (async () => {
+        try {
+          // 改动前重读，避免覆盖 ZCode 刚生成的日程
+          const fresh = await loadDailySchedule(today);
+          const items = sortScheduleItems(fresh.schedule.items).map((it, i) =>
+            i === index ? { ...it, done: !it.done } : it,
+          );
+          await saveDailySchedule({ ...fresh.schedule, items });
+          await load();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        } finally {
+          setSaving(false);
+        }
+      })();
+    },
+    [saving, today, load],
+  );
+
+  const items = schedule ? sortScheduleItems(schedule.items) : [];
+  const doneCount = items.filter((it) => it.done).length;
   return (
     <div
       className="schedule-popup"
@@ -78,7 +131,9 @@ function SchedulePopup() {
       }}
     >
       <div className="schedule-popup-head">
-        <span className="schedule-popup-title">日程表</span>
+        <span className="schedule-popup-title">
+          日程表 · {today.slice(5)} 周{"日一二三四五六"[new Date().getDay()]}
+        </span>
         <button
           type="button"
           className="schedule-popup-close"
@@ -89,9 +144,53 @@ function SchedulePopup() {
         </button>
       </div>
       <div className="schedule-popup-body">
-        <Suspense fallback={<p className="schedule-popup-loading">加载中…</p>}>
-          <SchedulePageLazy />
-        </Suspense>
+        {error ? <p className="schedule-popup-error">{error}</p> : null}
+        {!exists && !error ? (
+          <p className="schedule-popup-empty">今天还没有日程文件</p>
+        ) : null}
+        {items.map((item, index) => (
+          <label key={`${item.start}-${item.title}-${index}`} className="schedule-popup-item">
+            <input
+              type="checkbox"
+              checked={Boolean(item.done)}
+              disabled={saving}
+              onChange={() => toggleDone(index)}
+            />
+            <span className="schedule-popup-item-time">
+              {item.start}{item.end ? `–${item.end}` : ""}
+            </span>
+            <span
+              className="schedule-popup-item-dot"
+              style={{ background: SCHEDULE_CATEGORY_COLORS[item.category] }}
+              title={SCHEDULE_CATEGORY_LABELS[item.category]}
+            />
+            <span className={"schedule-popup-item-title" + (item.done ? " is-done" : "")}>
+              {item.title}
+              {item.note ? <span className="schedule-popup-item-note">{item.note}</span> : null}
+            </span>
+          </label>
+        ))}
+        {exists && items.length === 0 && !error ? (
+          <p className="schedule-popup-empty">还没有条目</p>
+        ) : null}
+      </div>
+      <div className="schedule-popup-foot">
+        <span className="schedule-popup-progress">
+          完成 {doneCount}/{items.length}
+        </span>
+        <button type="button" onClick={() => void load()}>
+          刷新
+        </button>
+        <button
+          type="button"
+          title="在浏览器里打开完整日程表页"
+          onClick={() => {
+            void getElectronApi()?.openAppPage?.("dailySchedule");
+            window.close();
+          }}
+        >
+          完整页
+        </button>
       </div>
     </div>
   );
