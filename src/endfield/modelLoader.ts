@@ -545,7 +545,9 @@ export type VmdData = {
 export function chooseMotionForModel<T extends { file: string }>(modelPath: string, motions: T[]): T | undefined {
   const modelName = modelPath.replaceAll("\\", "/").split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
   const own = motions.filter((motion) => motion.file.startsWith(`${modelName}·`));
-  const candidates = own.length ? own : motions.filter((motion) => !motion.file.includes("·"));
+  const generic = motions.filter((motion) => !motion.file.includes("·"));
+  // 专属在前：同类动作优先专属，缺的槽位（走路/跑步）由通用动作补位。
+  const candidates = [...own, ...generic];
   return candidates.find((motion) => /走路|walk/i.test(motion.file)) ??
     candidates.find((motion) => /跑步|run/i.test(motion.file)) ?? candidates[0];
 }
