@@ -598,8 +598,10 @@ root.traverse(o => {
   const conv = mats.map(m => {
     if (!m || m.isMeshStandardMaterial) return m;
     if (matFix.has(m)) return matFix.get(m);
+    // 缺失贴图加载失败后 Texture 对象还在但 image 为空，导出会整个报错——剥掉
+    const map = m.map?.image ? m.map : null;
     const s = new THREE.MeshStandardMaterial({
-      map: m.map ?? null, color: m.color?.clone() ?? new THREE.Color(0xffffff),
+      map, color: m.color?.clone() ?? new THREE.Color(0xffffff),
       transparent: !!m.transparent, opacity: m.opacity ?? 1, side: m.side ?? THREE.FrontSide,
       roughness: 0.85, metalness: 0,
     });
