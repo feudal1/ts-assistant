@@ -216,6 +216,7 @@ export function defaultSchedule(date: string): DailySchedule {
       { start: "12:00", end: "13:30", title: "午餐 + 午休", category: "life" },
       { start: "14:00", end: "15:00", title: "下午散步", category: "exercise", note: "一小时，出门走走晒晒太阳" },
       { start: "15:30", end: "17:00", title: "学习 · 机器学习", category: "study", note: "推公式 + 跑一个小例子" },
+      { start: "17:15", end: "18:45", title: "机械建模", category: "study", note: "Feudal3D / SolidWorks 建模练习" },
       { start: "19:00", end: "20:00", title: "看动漫", category: "fun", note: "从本页推荐清单里挑一部" },
       { start: "20:00", end: "22:00", title: "约会大作战 galgame", category: "fun", note: "精灵路线慢慢推" },
       { start: "22:30", title: "洗漱休息", category: "life" },
