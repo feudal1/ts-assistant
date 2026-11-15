@@ -260,10 +260,11 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
             return;
           }
         }
-        // Only Feudal3D APIs go through Vite proxy; never expose other /api/* on public Host
-        const feudalApi =
-          urlPath.startsWith("/api/feudal3d") || urlPath.startsWith("/api/feudal-tunnel");
-        if (feudalApi) {
+        // /api 全量交给 chat-proxy 代理：公网隧道 Host 在上面的 isFeudal3dPublicPath
+        // 关卡已把非 feudal3d 路径 403 掉，能走到这里的公网请求只剩 feudal3d/tunnel 接口；
+        // mesh(100.x/*.ts.net) 是私有组网，按注释本意应服务完整助手 API（此前把
+        // /api/* 当静态路径处理回 index.html 200，导致页面 postJson 解析出空对象）
+        if (urlPath.startsWith("/api/")) {
           next();
           return;
         }
