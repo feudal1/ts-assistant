@@ -216,6 +216,18 @@ if (!target) throw new Error("模型里找不到 SkinnedMesh（未绑骨？）")
 target.userData.bindPose ??= target.skeleton.bones.map(b => b.position.clone());
 root.updateMatrixWorld(true);
 const tBones = bonesOf(target);
+// 目标绑定姿势世界旋转：retargetClip 的绝对朝向拷贝假定两边骨轴一致，
+// 实际要靠 localOffsets 把它换算成「绑定→姿势」的世界增量转移。
+const tBindWorldQ = new Map(tBones.map(b => [b.name, b.getWorldQuaternion(new THREE.Quaternion())]));
+const tBindWorldP = tBones.map(b => b.getWorldPosition(new THREE.Vector3()));
+const tBindLocalQ = tBones.map(b => b.quaternion.clone());
+const tBindLocalP = tBones.map(b => b.position.clone());
+const tIndexOf = new Map(tBones.map((b, i) => [b, i]));
+const tParentIdx = tBones.map(b => (b.parent && tIndexOf.has(b.parent) ? tIndexOf.get(b.parent) : -1));
+const tOrder = [...tBones.keys()].sort((a, b) => {
+  const dep = (i) => { let d = 0; for (let p = tParentIdx[i]; p >= 0; p = tParentIdx[p]) d++; return d; };
+  return dep(a) - dep(b);
+});
 log("target bones", tBones.length);
 
 // 目标髋骨世界高（用于髋部平移缩放）
@@ -251,15 +263,99 @@ function retargetOne(srcObj, sBones, clip, clipName) {
   // 源髋骨 = 带根平移的骨：MMD 是 センター(center)，Mixamo 系是 Hips(hips)
   const sHipBone = ["center", "hips", "lowerbody"].map(k => sByKey.get(k)).find(Boolean);
   srcObj.updateMatrixWorld(true);
+  if (!srcObj.userData.bindWorldQ) {
+    srcObj.userData.bindWorldQ = new Map(sBones.map(b => [b.name, b.getWorldQuaternion(new THREE.Quaternion())]));
+  }
   const sHipY = sHipBone ? sHipBone.getWorldPosition(new THREE.Vector3()).y : 1;
   const scale = sHipY !== 0 ? tHipY / sHipY : 1;
   log(clipName, "mapped", Object.keys(names).length, "/", tBones.length, "bones; hip", sHipBone?.name, "scale", scale.toFixed(3));
   if (missed.length) log("unmatched target bones:", missed.slice(0, 12).join(", "));
   if (REPORT) log("name map:", JSON.stringify(names));
-  const rc = retargetClip(target, srcObj, clip, {
-    names, hip: sHipBone?.name ?? "hips", scale, fps: 30, useTargetMatrix: true,
-  });
-  rc.name = clipName;
+
+  // ===== 方向匹配重定向：目标骨逐帧对准源骨「指向下一关节」的世界方向 =====
+  // 增量转移会继承两边绑定姿势差（PMX A-pose vs Mixamo T-pose → 手臂内卷进身体），
+  // 朝向拷贝又要求两边骨骼本地轴一致。方向对准对两者都免疫。
+  const sByName = new Map(sBones.map(b => [b.name, b]));
+  const mapped = new Map(); // tIdx -> source bone
+  for (const [tName, sName] of Object.entries(names)) {
+    const tb = tBones.find(b => b.name === tName);
+    const sb = sByName.get(sName);
+    if (tb && sb) mapped.set(tIndexOf.get(tb), sb);
+  }
+  // 指向关节 = 骨骼链上最近的被映射后代（手臂链 腕→ひじ→手首 依此类推）
+  const tChildren = tBones.map(() => []);
+  for (let i = 0; i < tBones.length; i++) { const p = tParentIdx[i]; if (p >= 0) tChildren[p].push(i); }
+  const aimChild = new Map(); // tIdx -> tIdx
+  for (const ti of mapped.keys()) {
+    const queue = [...tChildren[ti]];
+    while (queue.length) {
+      const c = queue.shift();
+      if (mapped.has(c)) { aimChild.set(ti, c); break; }
+      queue.push(...tChildren[c]);
+    }
+  }
+  // 源绑定姿态（世界旋转 + 世界坐标），只在首次见到该骨架时采集
+  if (!srcObj.userData.bindWorldP) {
+    srcObj.userData.bindWorldP = new Map(sBones.map(b => [b.name, b.getWorldPosition(new THREE.Vector3())]));
+  }
+  const sBindQ = srcObj.userData.bindWorldQ, sBindP = srcObj.userData.bindWorldP;
+
+  const mixer = new THREE.AnimationMixer(srcObj);
+  mixer.clipAction(clip).play();
+  const fps = 30, frames = Math.max(2, Math.ceil(clip.duration * fps) + 1);
+  const times = new Float32Array(frames);
+  const qOut = new Map([...mapped.keys()].map(i => [i, new Float32Array(frames * 4)]));
+  const worldQ = new Array(tBones.length);
+  const q = new THREE.Quaternion(), aim = new THREE.Quaternion(), dq = new THREE.Quaternion();
+  const va = new THREE.Vector3(), vb = new THREE.Vector3();
+  const tHipIdx = tHip ? tIndexOf.get(tHip) : -1;
+  const hipPos = tHipIdx >= 0 && sHipBone ? new Float32Array(frames * 3) : null;
+  for (let f = 0; f < frames; f++) {
+    const t = Math.min(f / fps, clip.duration);
+    times[f] = t;
+    mixer.setTime(t);
+    srcObj.updateMatrixWorld(true);
+    for (const i of tOrder) {
+      const pi = tParentIdx[i];
+      const parentQ = pi >= 0 ? worldQ[pi] : q.identity();
+      const sb = mapped.get(i);
+      let desired;
+      if (sb) {
+        const ac = aimChild.get(i);
+        const sChild = ac !== undefined ? mapped.get(ac) : null;
+        if (sChild) {
+          // 最短弧：目标绑定指向 → 源当前指向
+          sChild.getWorldPosition(va).sub(sb.getWorldPosition(vb)).normalize();
+          aim.setFromUnitVectors(vb.copy(tBindWorldP[ac]).sub(tBindWorldP[i]).normalize(), va);
+          desired = aim.multiply(tBindWorldQ.get(tBones[i].name));
+        } else {
+          // 叶骨（手/头/指）：退化为世界旋转增量转移
+          sb.getWorldQuaternion(dq).multiply(srcObj.userData.bindWorldQ.get(sb.name).clone().invert());
+          desired = dq.multiply(tBindWorldQ.get(tBones[i].name));
+        }
+      }
+      worldQ[i] = desired ? desired.clone() : parentQ.clone().multiply(tBindLocalQ[i]);
+      if (sb) {
+        const local = parentQ.clone().invert().multiply(worldQ[i]);
+        local.toArray(qOut.get(i), f * 4);
+      }
+    }
+    if (hipPos) {
+      // 髋骨平移 = 源髋世界位移 × 身高比，叠加在目标绑定本地位姿上（父骨视为不动）
+      sHipBone.getWorldPosition(va).sub(sBindP.get(sHipBone.name)).multiplyScalar(scale);
+      vb.copy(tBindLocalP[tHipIdx]).add(va);
+      vb.toArray(hipPos, f * 3);
+    }
+  }
+  const tracks = [];
+  for (const [i, values] of qOut) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(\`\${tBones[i].name}.quaternion\`, Array.from(times), Array.from(values)));
+  }
+  if (hipPos) {
+    tracks.push(new THREE.VectorKeyframeTrack(\`\${tBones[tHipIdx].name}.position\`, Array.from(times), Array.from(hipPos)));
+  }
+  mixer.uncacheClip(clip);
+  const rc = new THREE.AnimationClip(clipName, clip.duration, tracks);
   log("retargeted", rc.name, rc.duration.toFixed(2) + "s", rc.tracks.length, "tracks");
   return rc;
 }

@@ -68,7 +68,7 @@ npm run megascan-town            # = node scripts/build-megascan-town.mjs（加 
 
 脚本两阶段：先把每个源 GLB 缓存优化到 `C:/my_data/endfield_mods/_megatown-cache`（webp1024 贴图 + 焊接 + 简化），再按布局表摆实例、生成地面/河道/水面导出单文件。摆位坐标 = 各资产包围盒中心；注意源 GLB 的 leaf 节点普遍烘了 -90°X 旋转，居中只能改平移列（`scripts/build-megascan-town.mjs` 里有注释）。外部场景同样无碰撞。
 
-跨骨架动作重定向：`scripts/retarget-motion.mjs` 把任意人物模型（pmx/fbx/glb）+ 任意来源动作（vmd 直接绑、fbx/glb 走 SkeletonUtils.retargetClip 世界空间重定向）烘成单文件带动画 GLB——两侧骨名先归一到标准人形键（hips/spine/arm/leg…，mixamorig 前缀与 MMD 日文名都能认），目标骨长和绑定姿势自动保留，髋部平移按两侧髋高比缩放，配不上的骨名用 `--map <json>`（标准键→源骨名）手动补：
+跨骨架动作重定向：`scripts/retarget-motion.mjs` 把任意人物模型（pmx/fbx/glb）+ 任意来源动作（vmd 直接绑、fbx/glb 走方向匹配重定向——每帧逐骨把目标骨「指向下一关节」的世界方向对准源骨对应方向，叶骨用世界旋转增量转移；对两边绑定姿势差（PMX A-pose vs Mixamo T-pose）和骨骼本地轴差异都免疫）烘成单文件带动画 GLB——两侧骨名先归一到标准人形键（hips/spine/arm/leg…，mixamorig 前缀与 MMD 日文名都能认），目标骨长和绑定姿势自动保留，髋部平移按两侧髋高比缩放，配不上的骨名用 `--map <json>`（标准键→源骨名）手动补：
 
 ```powershell
 npm run retarget-motion -- <模型.pmx|fbx|glb> <输出.glb> <动作1> [动作2...] [--in-place] [--map m.json] [--report]
