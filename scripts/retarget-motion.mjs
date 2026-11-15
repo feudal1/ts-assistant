@@ -94,6 +94,7 @@ import { FBXLoader } from "/nm/three/examples/jsm/loaders/FBXLoader.js";
 import { retargetClip } from "/nm/three/examples/jsm/utils/SkeletonUtils.js";
 import { GLTFExporter } from "/nm/three/examples/jsm/exporters/GLTFExporter.js";
 import { MMDLoader } from "/nm/three-stdlib/loaders/MMDLoader.js";
+import { MMDAnimationHelper } from "/nm/three-stdlib/animation/MMDAnimationHelper.js";
 
 const MODEL = ${JSON.stringify(`/f/model/${modelName}`)};
 const MOTIONS = ${JSON.stringify(motionPaths.map((m) => `/f/${path.basename(m)}`))};
@@ -246,6 +247,9 @@ function buildBindingMesh(skinned) {
       })),
       getBoneByName: (n) => m.skeleton.bones.find(b => b.name === n),
     },
+    // 真实 VMD 带表情轨（如 base/まばたき），buildMorphAnimation 要查这个表；
+    // 给空表 = 跳过全部表情轨（表情不在本次重定向范围）
+    morphTargetDictionary: {},
   };
   return m;
 }
@@ -360,6 +364,51 @@ function retargetOne(srcObj, sBones, clip, clipName) {
   return rc;
 }
 
+// VMD 走 MMDAnimationHelper 逐帧解算（IK + grant）再采样烘轨：
+// 真实 MMD 动作的腿部在 IK 轨道里，直接绑只动了 IK 目标骨、腿不动；
+// 解算后 FK 结果落地，D 骨也经 grant 自然跟上。只保留偏离快照姿势的骨轨。
+function bakeSolvedClip(clip, mesh, bones, clipName) {
+  const snapshot = bones.map(b => ({ q: b.quaternion.clone(), p: b.position.clone() }));
+  const helper = new MMDAnimationHelper();
+  helper.add(mesh, { animation: clip, physics: false });
+  const fps = 30, frames = Math.max(2, Math.ceil(clip.duration * fps) + 1);
+  const times = new Float32Array(frames);
+  const qData = bones.map(() => new Float32Array(frames * 4));
+  const pData = bones.map(() => new Float32Array(frames * 3));
+  for (let f = 0; f < frames; f++) {
+    times[f] = Math.min(f / fps, clip.duration);
+    helper.update(f === 0 ? 0 : 1 / fps);
+    for (let i = 0; i < bones.length; i++) {
+      bones[i].quaternion.toArray(qData[i], f * 4);
+      bones[i].position.toArray(pData[i], f * 3);
+    }
+  }
+  helper.remove(mesh);
+  for (let i = 0; i < bones.length; i++) { bones[i].quaternion.copy(snapshot[i].q); bones[i].position.copy(snapshot[i].p); }
+  mesh.updateMatrixWorld(true);
+  const tracks = [];
+  const moved = (arr, stride, ref, eps) => {
+    for (let f = 0; f < frames; f++) {
+      for (let c = 0; c < stride; c++) {
+        if (Math.abs(arr[f * stride + c] - ref[c]) > eps) return true;
+      }
+    }
+    return false;
+  };
+  for (let i = 0; i < bones.length; i++) {
+    if (!bones[i].name) continue;
+    if (moved(qData[i], 4, snapshot[i].q.toArray(), 1e-4)) {
+      tracks.push(new THREE.QuaternionKeyframeTrack(\`\${bones[i].name}.quaternion\`, Array.from(times), Array.from(qData[i])));
+    }
+    if (moved(pData[i], 3, snapshot[i].p.toArray(), 1e-4)) {
+      tracks.push(new THREE.VectorKeyframeTrack(\`\${bones[i].name}.position\`, Array.from(times), Array.from(pData[i])));
+    }
+  }
+  const rc = new THREE.AnimationClip(clipName, clip.duration, tracks);
+  log("solved", clipName, rc.duration.toFixed(2) + "s", tracks.length, "tracks");
+  return rc;
+}
+
 const viaModel = VIA ? await loadAny(VIA) : null;
 if (viaModel) {
   if (!viaModel.skinned) throw new Error("--via 模型里找不到 SkinnedMesh");
@@ -379,14 +428,15 @@ for (const url of MOTIONS) {
       const { vmd: bound, matched, unmatched } = bindVmdToTarget(vmd, viaModel.skinned);
       log(clipName, "vmd→via matched", matched, unmatched.length ? "unmatched:" + unmatched.slice(0, 5).join(",") : "");
       const clip = new MMDLoader().animationBuilder.build(bound, buildBindingMesh(viaModel.skinned));
-      outClips.push(retargetOne(viaModel.skinned, viaModel.skinned.skeleton.bones, clip, clipName));
+      const solvedVia = bakeSolvedClip(clip, viaModel.skinned, viaModel.skinned.skeleton.bones, clipName);
+      outClips.push(retargetOne(viaModel.skinned, viaModel.skinned.skeleton.bones, solvedVia, clipName));
       continue;
     }
     const { vmd: bound, matched, unmatched } = bindVmdToTarget(vmd, target);
     log(clipName, "vmd matched", matched, unmatched.length ? "unmatched:" + unmatched.slice(0, 5).join(",") : "");
     const clip = new MMDLoader().animationBuilder.build(bound, buildBindingMesh(target));
     clip.name = clipName;
-    outClips.push(clip);
+    outClips.push(bakeSolvedClip(clip, target, tBones, clipName));
     continue;
   }
   // FBX/GLB：源骨架 + 源 clip → retargetClip
@@ -582,7 +632,7 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
-  page.on("pageerror", (e) => console.error("[pageerror]", e.message));
+  page.on("pageerror", (e) => console.error("[pageerror]", e.stack || e.message));
   page.on("console", (m) => { const t = m.text(); if (t.startsWith("[rt]")) console.error(t); });
   await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
   await page.waitForFunction(() => window.__DONE === true, null, { timeout: 300000 });
