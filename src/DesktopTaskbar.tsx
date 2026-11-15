@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { getElectronApi, openUrlInDefaultBrowser } from "./electronApi";
 import {
   getChatProxyOrigin,
@@ -52,6 +52,49 @@ function isNotifyWindow(): boolean {
   } catch {
     return false;
   }
+}
+
+function isScheduleWindow(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get("schedule") === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** 日程表整页懒加载：App.css 只在这个弹窗里注入，不污染任务栏条和其它弹窗。 */
+const SchedulePageLazy = lazy(() =>
+  Promise.all([import("./App.css"), import("./DailySchedulePage")]).then(([, mod]) => mod),
+);
+
+/** 日程表弹窗（?schedule=1，任务栏「日程」键唤出）：复用日程表整页，Esc/× 关闭。 */
+function SchedulePopup() {
+  return (
+    <div
+      className="schedule-popup"
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") window.close();
+      }}
+    >
+      <div className="schedule-popup-head">
+        <span className="schedule-popup-title">日程表</span>
+        <button
+          type="button"
+          className="schedule-popup-close"
+          title="关闭（Esc）"
+          onClick={() => window.close()}
+        >
+          ×
+        </button>
+      </div>
+      <div className="schedule-popup-body">
+        <Suspense fallback={<p className="schedule-popup-loading">加载中…</p>}>
+          <SchedulePageLazy />
+        </Suspense>
+      </div>
+    </div>
+  );
 }
 
 function PageMenu() {
@@ -1205,6 +1248,28 @@ function TaskbarChrome() {
         ) : null}
       </div>
       <NotifyButton />
+      <button
+        type="button"
+        className="desktop-taskbar-btn desktop-taskbar-key"
+        title="日程表"
+        onClick={() => {
+          const api = getElectronApi();
+          if (api?.toggleSchedulePopup) {
+            void api.toggleSchedulePopup().catch(() => {
+              void api.openAppPage?.("dailySchedule");
+            });
+          } else {
+            void api?.openAppPage?.("dailySchedule");
+          }
+        }}
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
+          <rect x="3.5" y="5" width="17" height="15.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M3.5 9.5h17M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M7.5 13h3v3h-3z" fill="currentColor" />
+          <path d="M13.5 13h3M13.5 16h3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      </button>
       {notice ? (
         <p className="desktop-taskbar-notice" title={notice}>
           {notice}
@@ -1307,5 +1372,6 @@ export default function DesktopTaskbar() {
   if (isVolumeWindow()) return <VolumePopup />;
   if (isActivityWindow()) return <ActivityPopup />;
   if (isNotifyWindow()) return <NotifyPopup />;
+  if (isScheduleWindow()) return <SchedulePopup />;
   return <TaskbarChrome />;
 }

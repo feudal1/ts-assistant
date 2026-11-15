@@ -152,6 +152,24 @@ export type OptionalScheduleItem = {
 
 export const OPTIONAL_SCHEDULE_ITEMS: OptionalScheduleItem[] = [
   {
+    title: "数学",
+    durationHours: 1.5,
+    category: "study",
+    note: "数学学习 / 做题",
+  },
+  {
+    title: "机械建模",
+    durationHours: 2,
+    category: "study",
+    note: "Feudal3D / SolidWorks 建模",
+  },
+  {
+    title: "六足机器人",
+    durationHours: 2,
+    category: "study",
+    note: "六足机器人项目推进",
+  },
+  {
     title: "测试 feudal3",
     durationHours: 1,
     category: "other",

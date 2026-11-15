@@ -558,6 +558,69 @@ html.desktop-taskbar-root #root {
   color: #86909c;
 }
 
+/* 日程表弹窗（独立小窗 ?schedule=1）：复用日程表整页，App.css 由页面懒加载注入 */
+.schedule-popup {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #f0f2f5;
+  color: #1d2129;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  outline: none;
+}
+
+.schedule-popup-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 4px 12px;
+  background: #fff;
+  border-bottom: 1px solid #e2e6ea;
+}
+
+.schedule-popup-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #33404f;
+}
+
+.schedule-popup-close {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #4e5969;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.schedule-popup-close:hover {
+  background: #f2f3f5;
+}
+
+/* 弹窗里整页接管滚动：page 自己 flex:1 撑满、内部时间轴区滚动 */
+.schedule-popup-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+}
+
+.schedule-popup-loading {
+  margin: 24px;
+  font-size: 13px;
+  color: #86909c;
+}
+
 .desktop-taskbar-battery {
   display: inline-flex;
   align-items: center;

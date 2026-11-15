@@ -685,6 +685,8 @@ export type TaskbarPinnedShortcut = {
   name: string;
   lnkPath: string;
   iconDataUrl: string;
+  /** 快捷方式指向的目标 exe 全路径（C# 宿主提供；用于和已开窗口按 exe 合并） */
+  target?: string;
 };
 
 /** 当前打开的顶层窗口，显示在自绘任务栏上 */
@@ -694,6 +696,8 @@ export type TaskbarOpenWindow = {
   minimized: boolean;
   active: boolean;
   iconDataUrl: string;
+  /** 窗口进程 exe 全路径（C# 宿主提供；固定在任务栏/打开新窗口用） */
+  exePath?: string;
 };
 
 /** 自绘托盘里正在运行、并固定到通知区的图标 */
@@ -1116,6 +1120,10 @@ export interface ElectronApi {
   launchTaskbarShortcut: (lnkPath: string) => Promise<ShellRunResult>;
   /** 删除一条任务栏固定快捷方式（仅 C# 宿主实现；限 Quick Launch\User Pinned\TaskBar 内的 .lnk） */
   removeTaskbarShortcut?: (lnkPath: string) => Promise<ShellRunResult>;
+  /** 把窗口的 exe 固定到任务栏快捷方式区（仅 C# 宿主实现） */
+  pinTaskbarShortcut?: (exePath: string) => Promise<ShellRunResult>;
+  /** 按 exe 路径再开一个程序实例（仅 C# 宿主实现） */
+  launchExePath?: (exePath: string) => Promise<ShellRunResult>;
   /** 任务栏原生小弹窗：单按钮提示（仅 C# 宿主实现；替代 window.confirm——会被全屏窗口挡住） */
   taskbarAlert?: (message: string) => Promise<ShellRunResult>;
   /** 任务栏原生小弹窗：取消/确定确认框，ok=是否点了确定（仅 C# 宿主实现） */
@@ -1138,6 +1146,22 @@ export interface ElectronApi {
   toggleOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
   /** 关闭该窗口（右键任务栏窗口按钮；发 WM_CLOSE，程序走正常退出流程） */
   closeOpenWindow: (hwnd: string) => Promise<ShellRunResult>;
+  /** 窗口按钮右键菜单：固定在任务栏/打开新窗口/关闭窗口，action 返回用户选的动作（仅 C# 宿主实现） */
+  openWindowMenu?: (canPin: boolean) => Promise<ShellRunResult & { action?: string }>;
+  /** 托盘图标右键菜单：打开/关闭应用，action 返回用户选的动作（仅 C# 宿主实现） */
+  trayIconMenu?: () => Promise<ShellRunResult & { action?: string }>;
+  /** 托盘图标右键「关闭应用」：结束该应用全部进程（仅 C# 宿主实现） */
+  closeTrayApp?: (id: string) => Promise<ShellRunResult>;
+  /** 条当前形态：strip = 原生托盘条带正露着（仅 C# 宿主实现） */
+  barInfo?: () => Promise<{ success?: boolean; strip?: boolean }>;
+  /** 打开系统蓝牙设置页（仅 C# 宿主实现） */
+  openBluetoothSettings?: () => Promise<ShellRunResult>;
+  /** 蓝牙设备状态：是否找到/已连接/设备名（仅 C# 宿主实现） */
+  btHeadsetStatus?: () => Promise<{ found: boolean; connected: boolean; name: string }>;
+  /** 蓝牙设备连/断切换，返回切换后状态（仅 C# 宿主实现） */
+  toggleBtHeadset?: () => Promise<{ found: boolean; connected: boolean; name: string }>;
+  /** 蓝牙设备选择菜单：列出全部配对设备，点哪台切哪台的连/断（仅 C# 宿主实现） */
+  btHeadsetMenu?: () => Promise<ShellRunResult>;
   /** 唤起或收起 Windows 触摸键盘 */
   toggleTouchKeyboard: () => Promise<ShellRunResult>;
   /** 一键熄屏：启动屏保并关闭显示器，动鼠标/键盘恢复（WebView2 宿主实现，Electron 下缺省） */
@@ -1155,6 +1179,8 @@ export interface ElectronApi {
   toggleActivityPopup: () => Promise<boolean>;
   /** 打开/收起任务栏「提示队列」弹窗；返回弹窗是否打开 */
   toggleNotifyPopup: () => Promise<boolean>;
+  /** 打开/收起任务栏「日程表」弹窗（WebView2 宿主实现，Electron 下缺省 → 回退 openAppPage） */
+  toggleSchedulePopup?: () => Promise<ShellRunResult>;
   /** 打开 Windows 搜索（与任务栏搜索按钮相同） */
   openWindowsSearch: () => Promise<ShellRunResult>;
   /** 退出应用；退出前恢复 Windows 任务栏 */
