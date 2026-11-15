@@ -1,10 +1,10 @@
 {
-  "id": "/?initialTab=feudal3d",
-  "name": "Feudal3D",
-  "short_name": "Feudal3D",
-  "description": "Feudal3D 装配建模（工作项目助手）",
+  "id": "/",
+  "name": "工作项目助手",
+  "short_name": "工作项目助手",
+  "description": "工作项目助手 · 菜单主页",
   "lang": "zh-CN",
-  "start_url": "/?initialTab=feudal3d",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": ["fullscreen", "standalone"],
@@ -12,9 +12,8 @@
   "background_color": "#f2f4f8",
   "theme_color": "#2563eb",
   "icons": [
-    { "src": "/pwa/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/pwa/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
-    { "src": "/pwa/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/pwa/tabs/home-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa/tabs/home-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa/tabs/home-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

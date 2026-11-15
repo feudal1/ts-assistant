@@ -9,6 +9,8 @@ import react from "@vitejs/plugin-react";
 import { lazystonesProxyPlugin } from "./vite-lazystones-proxy";
 import { feudal3dPracticePlugin } from "./vite-feudal3d-practice";
 import { feudal3dSketchLogPlugin } from "./vite-feudal3d-sketch-log";
+import { isPackedBuildHost, isPublicTunnelHost } from "./vite-hosts";
+import { pwaTabManifestPlugin } from "./vite-pwa-manifest";
 
 // 东方财富 push2his 等域名的 IPv6 端点会掐断 Node 出站连接（curl 正常），
 // 进程级 IPv4 优先，避免 dev 代理偶发 socket hang up。
@@ -68,35 +70,6 @@ function swPluginLogProxyStatePlugin(): Plugin {
  * 开发态与生产预览（vite preview）共用的代理规则：SW API 经 chat-proxy(8787)；
  * 插件日志直连插件 HTTP(8789)。抽成函数避免 server/preview 两处配置漂移。
  */
-function isPublicTunnelHost(hostHeader: string): boolean {
-  const host = hostHeader.split(":")[0].toLowerCase();
-  return (
-    host.endsWith(".trycloudflare.com") ||
-    host.endsWith(".tunnelmole.net") ||
-    host.endsWith(".tunnelmole.com") ||
-    host.endsWith(".free.pinggy.net") ||
-    host.endsWith(".run.pinggy-free.link") ||
-    host.endsWith(".a.free.pinggy.link") ||
-    host.endsWith(".a.pinggy.link") ||
-    host.endsWith(".pinggy.io") ||
-    host.endsWith(".ngrok-free.app") ||
-    host.endsWith(".ngrok-free.dev") ||
-    host.endsWith(".ngrok.app") ||
-    host.endsWith(".ngrok.io") ||
-    host.endsWith(".lhr.life") ||
-    host.endsWith(".localhost.run") ||
-    host.endsWith(".serveo.net") ||
-    host.endsWith(".loclx.io")
-  );
-}
-
-/** Packed static build for high-latency links: public tunnels and Tailscale mesh. */
-function isPackedBuildHost(hostHeader: string): boolean {
-  const host = hostHeader.split(":")[0].toLowerCase();
-  return isPublicTunnelHost(host) || host.endsWith(".ts.net") || host.startsWith("100.");
-}
-
-
 function isFeudal3dPublicPath(rawUrl: string): boolean {
   let pathName = "/";
   let search = "";
@@ -576,6 +549,8 @@ export default defineConfig(({ mode }) => ({
     lazystonesProxyPlugin(),
     feudal3dPracticePlugin(),
     feudal3dSketchLogPlugin(),
+    /** 每页签 PWA manifest；须在 servePackedBuildOnTunnelPlugin 之前（组网/隧道也走这里） */
+    pwaTabManifestPlugin(),
     servePackedBuildOnTunnelPlugin(),
     swPluginLogProxyStatePlugin(),
     feudal3dPracticePlugin(),

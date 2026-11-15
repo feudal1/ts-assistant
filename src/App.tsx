@@ -167,6 +167,15 @@ export default function App() {
     };
   }, []);
 
+  // 手机「添加到主屏幕/安装应用」：manifest 跟当前页签走（vite-pwa-manifest 插件按页签发），
+  // 在哪页安装就固定直达哪页，桌面图标 = 该页专属头像
+  useEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (link) link.href = `/pwa/manifest-${tab}.webmanifest`;
+    const appleTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    if (appleTitle) appleTitle.content = tab === DEFAULT_ROOT_TAB ? APP_DISPLAY_NAME : ROOT_TAB_LABELS[tab];
+  }, [tab]);
+
   // 遗留公网隧道宿主：健康探测连续失败时引导到 feudal.ifree.page 组网页（不碰 localhost / Tailscale）
   useEffect(() => {
     if (typeof window === "undefined") return;
