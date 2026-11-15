@@ -66,27 +66,59 @@ export async function readScheduleGoals() {
   const filePath = path.join(dir, GOAL_FILE);
   try {
     const raw = JSON.parse(await fs.promises.readFile(filePath, "utf8"));
-    let goals = [];
-    if (Array.isArray(raw?.goals)) {
-      goals = raw.goals.map((g) => (typeof g === "string" ? g.trim() : "")).filter(Boolean);
-    } else if (typeof raw?.goal === "string" && raw.goal.trim()) {
-      goals = [raw.goal.trim()];
-    }
-    return { ok: true, dir, path: filePath, goals };
+    return { ok: true, dir, path: filePath, ...parseScheduleMeta(raw) };
   } catch (err) {
-    if (err && err.code === "ENOENT") return { ok: true, dir, path: filePath, goals: [] };
+    if (err && err.code === "ENOENT") return { ok: true, dir, path: filePath, goals: [], links: [] };
     return { ok: false, reason: err instanceof Error ? err.message : String(err), dir, path: filePath };
   }
 }
 
-export async function writeScheduleGoals(goals) {
-  const list = (Array.isArray(goals) ? goals : [])
-    .map((g) => String(g ?? "").trim())
-    .filter(Boolean)
+function parseScheduleMeta(raw) {
+  let goals = [];
+  if (Array.isArray(raw?.goals)) {
+    goals = raw.goals.map((g) => (typeof g === "string" ? g.trim() : "")).filter(Boolean);
+  } else if (typeof raw?.goal === "string" && raw.goal.trim()) {
+    goals = [raw.goal.trim()];
+  }
+  const links = (Array.isArray(raw?.links) ? raw.links : [])
+    .map((l) =>
+      l && typeof l === "object" && typeof l.title === "string" && typeof l.url === "string"
+        ? { title: l.title.trim(), url: l.url.trim() }
+        : null,
+    )
+    .filter((l) => l && l.title && l.url)
     .slice(0, 10);
+  return { goals, links };
+}
+
+/** goals/links 任一参数省略时保留文件里的现值（PUT 只传一边不丢另一边） */
+export async function writeScheduleGoals(goals, links) {
+  const cur = await readScheduleGoals();
+  const nextGoals =
+    goals === undefined
+      ? cur.goals ?? []
+      : (Array.isArray(goals) ? goals : [])
+          .map((g) => String(g ?? "").trim())
+          .filter(Boolean)
+          .slice(0, 10);
+  const nextLinks =
+    links === undefined
+      ? cur.links ?? []
+      : (Array.isArray(links) ? links : [])
+          .map((l) =>
+            l && typeof l === "object" && typeof l.title === "string" && typeof l.url === "string"
+              ? { title: l.title.trim(), url: l.url.trim() }
+              : null,
+          )
+          .filter((l) => l && l.title && l.url)
+          .slice(0, 10);
   const dir = await resolveScheduleDir();
   const filePath = path.join(dir, GOAL_FILE);
   await fs.promises.mkdir(dir, { recursive: true });
-  await fs.promises.writeFile(filePath, `${JSON.stringify({ goals: list }, null, 2)}\n`, "utf8");
+  await fs.promises.writeFile(
+    filePath,
+    `${JSON.stringify({ goals: nextGoals, links: nextLinks }, null, 2)}\n`,
+    "utf8",
+  );
   return { ok: true, dir, path: filePath };
 }

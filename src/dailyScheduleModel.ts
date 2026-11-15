@@ -320,16 +320,28 @@ export async function saveDailySchedule(schedule: DailySchedule): Promise<Schedu
   return electronAvailable() ? electronWrite(schedule) : httpWrite(schedule);
 }
 
-// ---------- 当期目标列表（daily_schedule/goal.json {"goals":[...]}，弹窗头部逐条徽章） ----------
+// ---------- 当期目标 + 链接直达（daily_schedule/goal.json {"goals":[...],"links":[...]}） ----------
 
-export async function loadScheduleGoals(): Promise<string[]> {
+export type ScheduleLink = { title: string; url: string };
+
+export async function loadScheduleMeta(): Promise<{ goals: string[]; links: ScheduleLink[] }> {
   try {
     const res = await fetch("/api/schedule-goal", { cache: "no-store" });
-    const data = (await res.json()) as { success?: boolean; goals?: unknown };
-    if (!res.ok || !data.success || !Array.isArray(data.goals)) return [];
-    return data.goals.map((g) => (typeof g === "string" ? g : "")).filter(Boolean);
+    const data = (await res.json()) as { success?: boolean; goals?: unknown; links?: unknown };
+    if (!res.ok || !data.success) return { goals: [], links: [] };
+    const goals = Array.isArray(data.goals)
+      ? data.goals.map((g) => (typeof g === "string" ? g : "")).filter(Boolean)
+      : [];
+    const links = (Array.isArray(data.links) ? data.links : [])
+      .map((l) =>
+        l && typeof l === "object" && typeof (l as ScheduleLink).title === "string" && typeof (l as ScheduleLink).url === "string"
+          ? { title: (l as ScheduleLink).title, url: (l as ScheduleLink).url }
+          : null,
+      )
+      .filter((l): l is ScheduleLink => Boolean(l && l.title && l.url));
+    return { goals, links };
   } catch {
-    return [];
+    return { goals: [], links: [] };
   }
 }
 

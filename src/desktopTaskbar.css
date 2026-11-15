@@ -652,6 +652,23 @@ html.desktop-taskbar-root #root {
   outline: none;
 }
 
+.schedule-popup-link {
+  appearance: none;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #fff;
+  color: #1a56c4;
+  font-size: 12px;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.schedule-popup-link:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
 .schedule-popup-body {
   flex: 1;
   min-height: 0;

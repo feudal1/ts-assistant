@@ -6454,12 +6454,12 @@ const server = createServer(async (req, res) => {
         json(res, 500, { success: false, message: result.reason });
         return;
       }
-      json(res, 200, { success: true, goals: result.goals });
+      json(res, 200, { success: true, goals: result.goals, links: result.links ?? [] });
       return;
     }
     try {
       const body = await readJsonBody(req);
-      const result = await writeScheduleGoals(body?.goals);
+      const result = await writeScheduleGoals(body?.goals, body?.links);
       if (!result.ok) {
         json(res, 400, { success: false, message: result.reason });
         return;

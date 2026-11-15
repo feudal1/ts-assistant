@@ -22,9 +22,10 @@ import {
   SCHEDULE_CATEGORY_COLORS,
   defaultSchedule,
   loadDailySchedule,
-  loadScheduleGoals,
+  loadScheduleMeta,
   saveDailySchedule,
   saveScheduleGoals,
+  type ScheduleLink,
   shiftDateStr,
   sortScheduleItems,
   todayDateStr,
@@ -101,6 +102,8 @@ function SchedulePopup() {
   /** 当期目标列表（goal.json）：头部逐条徽章，点击就地改（清空=删），+ 新增 */
   const [goals, setGoals] = useState<string[]>([]);
   const [goalEdit, setGoalEdit] = useState<{ index: number; text: string } | null>(null);
+  /** 链接直达（goal.json links）：底部一排按钮，默认浏览器打开 */
+  const [links, setLinks] = useState<ScheduleLink[]>([]);
   const today = todayDateStr();
 
   // 本周一~周日
@@ -109,11 +112,12 @@ function SchedulePopup() {
 
   const load = useCallback(async () => {
     try {
-      const [goalList, ...got] = await Promise.all([
-        loadScheduleGoals(),
+      const [meta, ...got] = await Promise.all([
+        loadScheduleMeta(),
         ...weekDates.map((d) => loadDailySchedule(d)),
       ]);
-      setGoals(goalList);
+      setGoals(meta.goals);
+      setLinks(meta.links);
       // 没文件的日子用默认作息模板填满，课表永远有东西看；
       // 点格子勾完成会把当天模板落成正式文件
       setWeek(got.map((g) => (g.exists ? g.schedule : defaultSchedule(g.schedule.date))));
@@ -407,6 +411,17 @@ function SchedulePopup() {
         >
           完整页
         </button>
+        {links.map((l) => (
+          <button
+            key={l.url}
+            type="button"
+            className="schedule-popup-link"
+            title={l.url}
+            onClick={() => openUrlInDefaultBrowser(l.url)}
+          >
+            {l.title}
+          </button>
+        ))}
       </div>
     </div>
   );
