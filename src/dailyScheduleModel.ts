@@ -319,3 +319,28 @@ export async function loadDailySchedule(date: string): Promise<ScheduleLoadResul
 export async function saveDailySchedule(schedule: DailySchedule): Promise<ScheduleTransport> {
   return electronAvailable() ? electronWrite(schedule) : httpWrite(schedule);
 }
+
+// ---------- 当期目标（daily_schedule/goal.json，弹窗头部徽章） ----------
+
+export async function loadScheduleGoal(): Promise<string> {
+  try {
+    const res = await fetch("/api/schedule-goal", { cache: "no-store" });
+    const data = (await res.json()) as { success?: boolean; goal?: unknown };
+    return res.ok && data.success && typeof data.goal === "string" ? data.goal : "";
+  } catch {
+    return "";
+  }
+}
+
+export async function saveScheduleGoal(goal: string): Promise<boolean> {
+  try {
+    const res = await fetch("/api/schedule-goal", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ goal }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

@@ -56,3 +56,26 @@ export async function writeDailySchedule(schedule) {
   await fs.promises.writeFile(filePath, `${JSON.stringify(schedule, null, 2)}\n`, "utf8");
   return { ok: true, dir, path: filePath };
 }
+
+const GOAL_FILE = "goal.json";
+
+/** 「当期目标」：<my_data>/daily_schedule/goal.json（{"goal":"..."}），日程弹窗头部展示 */
+export async function readScheduleGoal() {
+  const dir = await resolveScheduleDir();
+  const filePath = path.join(dir, GOAL_FILE);
+  try {
+    const raw = JSON.parse(await fs.promises.readFile(filePath, "utf8"));
+    return { ok: true, dir, path: filePath, goal: typeof raw?.goal === "string" ? raw.goal : "" };
+  } catch (err) {
+    if (err && err.code === "ENOENT") return { ok: true, dir, path: filePath, goal: "" };
+    return { ok: false, reason: err instanceof Error ? err.message : String(err), dir, path: filePath };
+  }
+}
+
+export async function writeScheduleGoal(goal) {
+  const dir = await resolveScheduleDir();
+  const filePath = path.join(dir, GOAL_FILE);
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(filePath, `${JSON.stringify({ goal: String(goal ?? "") }, null, 2)}\n`, "utf8");
+  return { ok: true, dir, path: filePath };
+}

@@ -64,7 +64,7 @@
 
 ## 日程表
 
-- 「日程表」页读 `C:\my_data\daily_schedule\` 下 `YYYY-MM-DD.json`，页面 15 秒自动重读。用户说「**生成今天日程表**」→ 按当天日期整体写入该 JSON，`generatedBy` 写 `"zcode"`。
+- 「日程表」页读 `C:\my_data\daily_schedule\` 下 `YYYY-MM-DD.json`，页面 15 秒自动重读。「当期目标」存同目录 `goal.json`（`{"goal":"..."}`），日程弹窗头部徽章展示，点击可就地改；接口 `GET/PUT /api/schedule-goal`。用户说「**生成今天日程表**」→ 按当天日期整体写入该 JSON，`generatedBy` 写 `"zcode"`。
 - 格式：`{"date","summary","generatedBy","generatedAt","items":[{"start":"HH:MM","end":"HH:MM","title","category":"study|exercise|life|fun|other","note","done":false}]}`。不要动 `done`（用户勾选状态）。
 - 页面双通道：Electron 端直读磁盘；**浏览器 web 版走 chat-proxy(8787) 的 `/api/daily-schedule`**（GET `?date=` / PUT）。应用以 web 版为主。
 - 默认作息模板：上午线性代数 + 概率论、下午机器学习 + 散步一小时、晚上看动漫 + 约会大作战 galgame。用户日常偏好：喜欢日漫（尤其后宫/恋爱喜剧/galgame 改编）和约会大作战 galgame，推荐动漫时按这个口味来。

@@ -22,7 +22,9 @@ import {
   SCHEDULE_CATEGORY_COLORS,
   defaultSchedule,
   loadDailySchedule,
+  loadScheduleGoal,
   saveDailySchedule,
+  saveScheduleGoal,
   shiftDateStr,
   sortScheduleItems,
   todayDateStr,
@@ -96,6 +98,9 @@ function SchedulePopup() {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  /** 当期目标（goal.json）：头部徽章展示，点击就地改，Enter 落盘 Esc 放弃 */
+  const [goal, setGoal] = useState("");
+  const [goalEdit, setGoalEdit] = useState<string | null>(null);
   const today = todayDateStr();
 
   // 本周一~周日
@@ -104,7 +109,11 @@ function SchedulePopup() {
 
   const load = useCallback(async () => {
     try {
-      const got = await Promise.all(weekDates.map((d) => loadDailySchedule(d)));
+      const [goalText, ...got] = await Promise.all([
+        loadScheduleGoal(),
+        ...weekDates.map((d) => loadDailySchedule(d)),
+      ]);
+      setGoal(goalText);
       // 没文件的日子用默认作息模板填满，课表永远有东西看；
       // 点格子勾完成会把当天模板落成正式文件
       setWeek(got.map((g) => (g.exists ? g.schedule : defaultSchedule(g.schedule.date))));
@@ -226,6 +235,37 @@ function SchedulePopup() {
           课程表 · {weekDates[0].slice(5).replace("-", "/")}~
           {weekDates[6].slice(5).replace("-", "/")}
         </span>
+        {goalEdit === null ? (
+          <button
+            type="button"
+            className={"schedule-popup-goal" + (goal ? "" : " is-empty")}
+            title="当期目标 · 点击修改"
+            onClick={() => setGoalEdit(goal)}
+          >
+            目标 · {goal || "未设置"}
+          </button>
+        ) : (
+          <input
+            className="schedule-popup-goal-input"
+            value={goalEdit}
+            autoFocus
+            placeholder="输入当期目标，Enter 保存"
+            onChange={(event) => setGoalEdit(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setGoalEdit(null);
+                return;
+              }
+              if (event.key !== "Enter") return;
+              const next = goalEdit.trim();
+              void saveScheduleGoal(next).then((ok) => {
+                if (ok) setGoal(next);
+                setGoalEdit(null);
+              });
+            }}
+            onBlur={() => setGoalEdit(null)}
+          />
+        )}
         <button
           type="button"
           className="schedule-popup-close"
