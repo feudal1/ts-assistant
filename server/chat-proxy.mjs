@@ -7465,7 +7465,7 @@ const server = createServer(async (req, res) => {
       const folder =
         folderParam === "none" || /^[A-Za-z0-9_-]{1,80}$/.test(folderParam) ? folderParam : undefined;
       const days = Math.min(3650, Math.max(1, Number(params.get("days")) || 7));
-      const limit = Math.min(2000, Math.max(1, Number(params.get("limit")) || 100));
+      const limit = Math.min(5000, Math.max(1, Number(params.get("limit")) || 100));
       const { readKaoyanHistory } = await import("./kaoyanQuizStore.mjs");
       const history = await readKaoyanHistory({ subject, folder, days, limit });
       json(res, 200, { ok: true, count: history.questions.length, questions: history.questions });

@@ -245,7 +245,7 @@ export default function KaoyanQuizPage({ subject, initialQuestion, onQuestionCha
   const loadHistory = useCallback(async () => {
     setHistoryBusy(true);
     try {
-      const res = await fetchChatApi(`/api/kaoyan/history?subject=${subject}&days=3650&limit=2000`, nativeProbeTimeout(10000));
+      const res = await fetchChatApi(`/api/kaoyan/history?subject=${subject}&days=3650&limit=5000`, nativeProbeTimeout(10000));
       const data = (await res.json()) as {
         ok?: boolean;
         message?: string;
