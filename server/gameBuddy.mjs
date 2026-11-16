@@ -136,6 +136,7 @@ const GAME_PROCESS_PATTERNS = [
   /^fivem.*\.exe$/i,
   /^left4dead2\.exe$/i,
   /^monsterhunterworld\.exe$/i,
+  /^re4\.exe$/i,
 ];
 
 // Sifu 专属侧车：游戏内 dsound.dll 只读写 %TEMP%\GameBuddySifu 的文件，
