@@ -7,7 +7,6 @@ import {
   getGameBuddyChatInputApiUrl,
   getGameBuddyIdleCamApiUrl,
   getGameBuddyIdleLookApiUrl,
-  getGameBuddyStartApiUrl,
   getGameBuddyStopApiUrl,
   getTaskbarNotifyApiUrl,
 } from "./chatProxyUrl";
@@ -992,7 +991,7 @@ function BtHeadsetButton() {
   );
 }
 
-/** 任务栏「陪玩程序」键：点一下打开 game-buddy 对话窗（没在跑先拉起、上线自动弹）。
+/** 任务栏「陪玩程序」键：点一下打开 game-buddy 对话窗（没在跑不拉起，点了没反应）。
  *  对话窗顶部有 AI陪玩开关 + 「闲时看」应用窗口选择；右键 = 整个进程退出。
  *  亮 = 在跑，暗 = 没在跑；状态轮询 idle-cam 的 online 字段。 */
 function BuddyPowerButton() {
@@ -1024,40 +1023,10 @@ function BuddyPowerButton() {
   }, []);
 
   const toggle = useCallback(() => {
-    if (busy || online === null) return;
+    if (busy || !online) return;
     setBusy(true);
-    if (online) {
-      void openChat().finally(() => setBusy(false));
-      return;
-    }
-    void fetch(getGameBuddyStartApiUrl(), { method: "POST" })
-      .catch(() => undefined)
-      .then(() => {
-        // 拉起要几秒：轮询上线后顺手把对话窗弹出来；30 秒没上来就放弃
-        let tries = 0;
-        const tick = async () => {
-          try {
-            const res = await fetch(getGameBuddyIdleCamApiUrl(), { cache: "no-store" });
-            const data = (await res.json()) as { online?: boolean };
-            if (data?.online) {
-              void openChat();
-              void load();
-              setBusy(false);
-              return;
-            }
-          } catch {
-            /* 还没起 */
-          }
-          if (++tries >= 15) {
-            void load();
-            setBusy(false);
-            return;
-          }
-          window.setTimeout(() => void tick(), 2000);
-        };
-        window.setTimeout(() => void tick(), 3000);
-      });
-  }, [busy, online, load, openChat]);
+    void openChat().finally(() => setBusy(false));
+  }, [busy, online, openChat]);
 
   const stop = useCallback(() => {
     if (busy || !online) return;
@@ -1082,7 +1051,7 @@ function BuddyPowerButton() {
           ? "陪玩程序状态查询中…"
           : online
             ? "陪玩程序在跑：点一下打开对话窗（窗上可关陪玩/选AI看的窗口），右键退出陪玩"
-            : "陪玩程序没在跑：点一下启动并打开对话窗"
+            : "陪玩程序没在跑"
       }
       disabled={busy || online === null}
       onClick={toggle}
