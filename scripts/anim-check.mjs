@@ -27,6 +27,7 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color("#e8ecf1");
 scene.add(new THREE.HemisphereLight(0xf7f8fb, 0x6a7264, 0.8));
 const d = new THREE.DirectionalLight(0xfff4e4, 1.6); d.position.set(3, 6, 5); scene.add(d);
 scene.add(root);
+root.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });
 root.updateMatrixWorld(true);
 const box = new THREE.Box3().setFromObject(root);
 const size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
@@ -43,7 +44,13 @@ for (const clip of wanted.slice(0, 4)) {
   for (const t of [0, 0.25, 0.5, 0.75].map(f => clip.duration * f)) {
     mixer.setTime(t);
     root.updateMatrixWorld(true);
-    const b2 = new THREE.Box3().setFromObject(root);
+    // 蒙皮顶点在 shader 里跟骨骼走，geometry 包围盒永远是绑定姿势——跳舞这种带
+    // 舞台位移的动作会把模型甩出按绑定盒摆的相机。骨骼世界位置的并集才是真姿态范围。
+    const b2 = new THREE.Box3();
+    let boneCount = 0;
+    const bv = new THREE.Vector3();
+    root.traverse(o => { if (o.isBone) { b2.expandByPoint(o.getWorldPosition(bv)); boneCount++; } });
+    if (boneCount < 2) b2.setFromObject(root);
     const mid = b2.getCenter(new THREE.Vector3()), s = b2.getSize(new THREE.Vector3());
     cam.position.set(mid.x + Math.max(s.x, s.y, s.z) * 1.9, mid.y + s.y * 0.12, mid.z);
     cam.lookAt(mid);

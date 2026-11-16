@@ -518,6 +518,9 @@ export async function loadPmxFromUrl(url: string): Promise<THREE.SkinnedMesh> {
     );
   });
   preparePmxMaterials(mesh);
+  // 蒙皮网格的包围球按绑定姿势算；跳大幅度动作时骨骼把人甩出球外会被整只剔除，
+  // 直接关掉蒙皮网格的视锥剔除（MMD 人物就一只，裁剪省不了多少）。
+  mesh.frustumCulled = false;
   pmxCache.set(url, mesh);
   mesh.userData.bindPose = mesh.skeleton.bones.map((b) => b.position.clone());
   return mesh;

@@ -42,6 +42,7 @@ const d2 = new THREE.DirectionalLight(0xd5e0ee, 0.45); d2.position.set(-12, 8, -
 const d3 = new THREE.DirectionalLight(0xffffff, 0.35); d3.position.set(0, 6, 12); scene.add(d3);
 scene.add(new THREE.AmbientLight(0xffffff, 0.32));
 scene.add(root);
+root.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });
 root.updateMatrixWorld(true);
 const box = new THREE.Box3().setFromObject(root);
 console.log("world bbox", JSON.stringify(box.min.toArray()), JSON.stringify(box.max.toArray()));

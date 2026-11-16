@@ -65,6 +65,7 @@ for (const item of items) {
     const fill = new THREE.DirectionalLight(0xbfd4ff, 0.7); fill.position.set(-4, 3, -4); scene.add(fill);
     const model = gltf.scene;
     scene.add(model);
+    model.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; });
     model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(model);
     const size = box.getSize(new THREE.Vector3());

@@ -43,6 +43,7 @@ for (const job of jobs) {
     model.scale.set(...job.scale);
     model.position.set(...job.translate);
     scene.add(model);
+    model.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; });
     scene.updateMatrixWorld(true);
     const meshes = [];
     model.traverse((n) => { if (n.isMesh) meshes.push(n); });
