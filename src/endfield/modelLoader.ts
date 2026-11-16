@@ -404,6 +404,21 @@ export async function loadSceneFromGlbUrl(url: string): Promise<THREE.Group> {
     }
   });
   placeDenseGroundAtOrigin(root);
+  // 场景作者可以在 GLB 里放一个名为 spawn 的空节点指定出生点；
+  // 顶点最密地面只是兜底，可能落在房子里（河湾·中世纪镇就落进了北屋）。
+  {
+    const spawnNode = root.getObjectByName("spawn") ?? root.getObjectByName("__spawn");
+    if (spawnNode) {
+      root.updateWorldMatrix(true, true);
+      const wp = new THREE.Vector3();
+      spawnNode.getWorldPosition(wp);
+      const wq = new THREE.Quaternion();
+      spawnNode.getWorldQuaternion(wq);
+      const yaw = new THREE.Euler().setFromQuaternion(wq, "YXZ").y;
+      root.userData.feudalworldSpawn = { x: wp.x, z: wp.z, yaw };
+      spawnNode.visible = false;
+    }
+  }
   // 对齐完再禁点选，避免射线贴地时被关掉
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;
@@ -670,6 +685,12 @@ function isRootMotionBone(name: string): boolean {
   return ["root", "center", "hips", "groove", "controlroot"].includes(key);
 }
 
+/** 只承载整人根位移的骨（センター/全ての親/グルーブ）。aux 跟随里遇到它们要继续找真正的挂载骨。 */
+function isRootOnlyBone(name: string): boolean {
+  const key = normalizeBoneKey(name);
+  return ["root", "center", "groove", "controlroot"].includes(key);
+}
+
 /** Match raw VMD names before MMDLoader builds tracks, which otherwise discards non-exact names. */
 export function bindVmdToRig(
   source: VmdData,
@@ -786,19 +807,33 @@ export function augmentClipWithAuxFollow(clip: THREE.AnimationClip, mesh: THREE.
   });
   const order = [...bones.keys()].sort((a, b) => depth[a] - depth[b]);
   const donated = new Set<number>();
+  const donorOf = new Map<number, number>();
   let added = 0;
   for (const i of order) {
     const bone = bones[i];
     const pi = parentIndex[i];
     if (!bone.name || !weighted[i] || tracked(i) || ancestorOfTracked[i]) continue;
     if (pi >= 0 && (tracked(pi) || donated.has(pi))) continue;
-    let donorIdx = -1, best = Infinity;
-    for (let j = 0; j < bones.length; j++) {
-      if (!tracked(j)) continue;
-      const d = bindWorldPos[i].distanceToSquared(bindWorldPos[j]);
-      if (d < best) { best = d; donorIdx = j; }
+    // 沿父链找最近的「已被带动」祖先：
+    //  - 祖先有轨且不是根骨 → 本骨已随父链刚体继承，无需补（裙摆下段链的常态）
+    //  - 祖先已补 → 沿用同一供体，让裙摆/飘带/头纱整条链跟随它的挂载点，
+    //    否则链子末端的骨按距离选到会选到腿骨，走路时整条像翅膀一样乱甩
+    let donorIdx = -1;
+    let inherited = false;
+    for (let p = pi; p >= 0; p = parentIndex[p]) {
+      if (tracked(p)) { inherited = !isRootOnlyBone(bones[p].name); break; }
+      if (donated.has(p)) { donorIdx = donorOf.get(p) ?? -1; break; }
     }
-    const donor = quatTracks.get(bones[donorIdx].name);
+    if (inherited) continue;
+    if (donorIdx < 0) {
+      let best = Infinity;
+      for (let j = 0; j < bones.length; j++) {
+        if (!tracked(j) || isRootOnlyBone(bones[j].name)) continue;
+        const d = bindWorldPos[i].distanceToSquared(bindWorldPos[j]);
+        if (d < best) { best = d; donorIdx = j; }
+      }
+    }
+    const donor = donorIdx >= 0 ? quatTracks.get(bones[donorIdx].name) : undefined;
     if (!donor) continue;
     // q_aux(t) = qBind_aux · qBind_donor⁻¹ · q_donor(t)：把供体局部增量叠到自己的绑定旋转上
     const qb = bindLocalQ[i];
@@ -814,6 +849,7 @@ export function augmentClipWithAuxFollow(clip: THREE.AnimationClip, mesh: THREE.
     }
     clip.tracks.push(new THREE.QuaternionKeyframeTrack(`.bones[${bone.name}].quaternion`, Array.from(donor.times), Array.from(values)));
     donated.add(i);
+    donorOf.set(i, donorIdx);
     added++;
   }
   return added;

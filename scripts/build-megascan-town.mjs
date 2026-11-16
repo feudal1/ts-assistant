@@ -569,6 +569,9 @@ groundPlane("riverbed", RIVER_X - RIVER_W / 2 - 0.6, RIVER_X + RIVER_W / 2 + 0.6
 }
 
 /* --------------------------------- 输出 --------------------------------- */
+// 出生点标记：加载器优先用名为 spawn 的节点（米制坐标），不放就靠顶点最密地面兜底。
+// (0,7) 在广场南缘、井南，朝 -Z 望过整个广场；顶点最密地面会落到北屋里挡视线。
+scene.addChild(town.createNode("spawn").setTranslation([0, 0, 7]).setRotation([0, 1, 0, 0]));
 town.getRoot().setDefaultScene(scene);
 await town.transform(dedup(), prune(), unpartition());
 const outFile = path.join(OUT_DIR, "scene.glb");

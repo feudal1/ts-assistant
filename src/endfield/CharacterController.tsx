@@ -86,7 +86,7 @@ export function CharacterController({
   /** 第一人称视野（FOV，度） */
   fpFov?: number;
   worldCollision?: WorldCollision;
-  worldSpawn?: { x: number; z: number };
+  worldSpawn?: { x: number; z: number; yaw?: number };
 }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as OrbitLike | null;
@@ -168,7 +168,7 @@ export function CharacterController({
     } else {
       object.position.copy(spawnRef.current);
     }
-    yawRef.current = worldSpawn ? Math.PI : 0;
+    yawRef.current = worldSpawn ? (worldSpawn.yaw ?? Math.PI) : 0;
     object.rotation.y = yawRef.current;
     jumpRef.current = { time: -1, ground: object.position.y, pressed: false, velocity: 0 };
     // Resetting always puts the rider back on foot; the horse stays where it was left.

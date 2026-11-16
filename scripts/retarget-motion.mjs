@@ -511,19 +511,32 @@ function augmentClipWithAuxFollow(clip) {
   const depth = bones.map((_, i) => { let d = 0; for (let p = parentIndex[i]; p >= 0; p = parentIndex[p]) d++; return d; });
   const order = [...bones.keys()].sort((a, b) => depth[a] - depth[b]);
   const donated = new Set();
+  const donorOf = new Map();
+  const isRootOnly = (n) => ["root", "center", "groove", "controlroot"].includes(normalizeBoneKey(n));
   let added = 0;
   for (const i of order) {
     const bone = bones[i];
     const pi = parentIndex[i];
     if (!bone.name || !weighted[i] || tracked(i) || ancestorOfTracked[i]) continue;
     if (pi >= 0 && (tracked(pi) || donated.has(pi))) continue;
-    let donorIdx = -1, best = Infinity;
-    for (let j = 0; j < bones.length; j++) {
-      if (!tracked(j)) continue;
-      const d = bindWorldPos[i].distanceToSquared(bindWorldPos[j]);
-      if (d < best) { best = d; donorIdx = j; }
+    // 沿父链找最近的「已被带动」祖先：有轨非根骨 → 本骨已刚体继承不补；
+    // 已补 → 沿用同一供体，裙摆/飘带/头纱整条链才不会末端各跟各的腿骨乱甩
+    let donorIdx = -1;
+    let inherited = false;
+    for (let p = pi; p >= 0; p = parentIndex[p]) {
+      if (tracked(p)) { inherited = !isRootOnly(bones[p].name); break; }
+      if (donated.has(p)) { donorIdx = donorOf.get(p) ?? -1; break; }
     }
-    const donor = quatTracks.get(bones[donorIdx].name);
+    if (inherited) continue;
+    if (donorIdx < 0) {
+      let best = Infinity;
+      for (let j = 0; j < bones.length; j++) {
+        if (!tracked(j) || isRootOnly(bones[j].name)) continue;
+        const d = bindWorldPos[i].distanceToSquared(bindWorldPos[j]);
+        if (d < best) { best = d; donorIdx = j; }
+      }
+    }
+    const donor = donorIdx >= 0 ? quatTracks.get(bones[donorIdx].name) : undefined;
     if (!donor) continue;
     const qb = bindLocalQ[i];
     const qbdInv = bindLocalQ[donorIdx].clone().invert();
@@ -538,6 +551,7 @@ function augmentClipWithAuxFollow(clip) {
     }
     clip.tracks.push(new THREE.QuaternionKeyframeTrack(\`\${bone.name}.quaternion\`, Array.from(donor.times), Array.from(values)));
     donated.add(i);
+    donorOf.set(i, donorIdx);
     added++;
   }
   if (added) log("aux follow bones +", added);
@@ -590,16 +604,55 @@ if (VMD_OUT) {
   }));
 }
 
-// Toon 材质 GLTFExporter 不认，换成 Standard 保留贴图和颜色
+// Toon 材质 GLTFExporter 不认，换成 Standard 保留贴图和颜色。
+// 顺带剥掉表情 morph——每个 morph target 都复制一份顶点，
+// 莉莉 964 骨 + 上百表情把 GLB 撑到 500MB+，验收文件用不到。
 const matFix = new Map();
 root.traverse(o => {
   if (!o.isMesh) return;
+  if (o.geometry?.morphAttributes) {
+    o.geometry.morphAttributes = {};
+    o.geometry.morphTargetsRelative = false;
+    o.updateMorphTargets?.();
+  }
   const mats = Array.isArray(o.material) ? o.material : [o.material];
   const conv = mats.map(m => {
     if (!m || m.isMeshStandardMaterial) return m;
     if (matFix.has(m)) return matFix.get(m);
-    // 缺失贴图加载失败后 Texture 对象还在但 image 为空，导出会整个报错——剥掉
-    const map = m.map?.image ? m.map : null;
+    // 缺失贴图加载失败后 Texture 对象还在但 image 为空，导出会整个报错——剥掉。
+    // PMX 的 DataTexture（image 是 {data,w,h} 裸对象，drawImage 不认同样报错）；
+    // 大图统一压到 1024——莉莉 15 张 2048 贴图导出了 506MB，btoa 传不回 node。
+    let map = null;
+    const img = m.map?.image;
+    if (img && img.width > 0 && img.height > 0) {
+      try {
+        const MAX = 1024;
+        const k = Math.min(1, MAX / Math.max(img.width, img.height));
+        const cv = document.createElement("canvas");
+        cv.width = Math.max(1, Math.round(img.width * k));
+        cv.height = Math.max(1, Math.round(img.height * k));
+        const ctx = cv.getContext("2d");
+        if (img instanceof ImageBitmap || img instanceof HTMLImageElement ||
+            img instanceof HTMLCanvasElement || (typeof OffscreenCanvas !== "undefined" && img instanceof OffscreenCanvas)) {
+          ctx.drawImage(img, 0, 0, cv.width, cv.height);
+        } else if (img.data) {
+          const px = img.data instanceof Uint8ClampedArray ? img.data
+            : new Uint8ClampedArray(img.data.buffer ? img.data.buffer : img.data);
+          const tmp = new ImageData(px, img.width, img.height);
+          if (k < 1) {
+            const raw = document.createElement("canvas");
+            raw.width = img.width; raw.height = img.height;
+            raw.getContext("2d").putImageData(tmp, 0, 0);
+            ctx.drawImage(raw, 0, 0, cv.width, cv.height);
+          } else ctx.putImageData(tmp, 0, 0);
+        } else cv.width = 0;
+        if (cv.width > 0) {
+          map = new THREE.CanvasTexture(cv);
+          map.flipY = m.map.flipY; map.colorSpace = m.map.colorSpace;
+          map.wrapS = m.map.wrapS; map.wrapT = m.map.wrapT;
+        }
+      } catch { map = null; }
+    }
     const s = new THREE.MeshStandardMaterial({
       map, color: m.color?.clone() ?? new THREE.Color(0xffffff),
       transparent: !!m.transparent, opacity: m.opacity ?? 1, side: m.side ?? THREE.FrontSide,
@@ -612,9 +665,10 @@ root.traverse(o => {
 
 const glbBuf = await new Promise((res, rej) =>
   new GLTFExporter().parse(root, (r) => res(r), rej, { binary: true, animations: outClips }));
-const bytes = new Uint8Array(glbBuf);
-let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-window.__RESULT = btoa(bin);
+console.log("[rt] glb type", glbBuf?.constructor?.name, "len", glbBuf?.byteLength ?? glbBuf?.size ?? -1);
+// 大文件走 PUT 回传——btoa 拼 500MB 字符串会炸，evaluate 也吃不下大返回值
+const putRes = await fetch("/out.bin", { method: "PUT", body: new Blob([glbBuf]) });
+if (!putRes.ok) throw new Error("GLB 回传失败 " + putRes.status);
 window.__REPORT = JSON.stringify({ clips: outClips.map(c => ({ name: c.name, duration: c.duration, tracks: c.tracks.length })), bones: tBones.length });
 window.__DONE = true;
 </script>`);
@@ -622,6 +676,12 @@ window.__DONE = true;
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json" };
 const serve = (mounts) => http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  if (req.method === "PUT" && url === "/out.bin") {
+    req.pipe(fs.createWriteStream(path.join(appDir, "out.bin")));
+    req.on("end", () => { res.writeHead(200); res.end("ok"); });
+    req.on("error", () => { res.writeHead(500); res.end(); });
+    return;
+  }
   const m = Object.entries(mounts).find(([k]) => url.startsWith(k));
   if (!m) { res.writeHead(404); res.end(); return; }
   const p = path.join(m[1], url.slice(m[0].length));
@@ -638,7 +698,7 @@ try {
   page.on("console", (m) => { const t = m.text(); if (t.startsWith("[rt]")) console.error(t); });
   await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
   await page.waitForFunction(() => window.__DONE === true, null, { timeout: 300000 });
-  const glb = Buffer.from(await page.evaluate(() => window.__RESULT), "base64");
+  const glb = fs.readFileSync(path.join(appDir, "out.bin"));
   fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
   fs.writeFileSync(outPath, glb);
   console.log(JSON.parse(await page.evaluate(() => window.__REPORT)));
