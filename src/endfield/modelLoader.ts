@@ -457,12 +457,13 @@ function preparePmxMaterials(mesh: THREE.SkinnedMesh): void {
       old.map.needsUpdate = true;
     }
     const transparent = !!old.transparent || (old.opacity ?? 1) < 0.999;
-    // 引用缺失贴图时 Texture 对象还在但 image 为空，挂上会渲成黑块——剥掉只留底色
-    const map = old.map?.image ? old.map : null;
+    // image 为空的贴图引用挂上会渲黑：先用底色，贴图若仍在异步加载（MMDLoader 不阻塞 onLoad），
+    // 到位后再补回 map；超时视为真缺失保持底色
+    const pending = old.map && !old.map.image ? old.map : null;
     const std = new THREE.MeshStandardMaterial({
       name: old.name,
       color: old.color?.clone() ?? new THREE.Color(0xffffff),
-      map,
+      map: old.map?.image ? old.map : null,
       transparent,
       opacity: old.opacity ?? 1,
       side: old.side ?? THREE.FrontSide,
@@ -475,6 +476,20 @@ function preparePmxMaterials(mesh: THREE.SkinnedMesh): void {
       fog: true,
     });
     old.dispose();
+    if (pending) {
+      let tries = 0;
+      const poll = () => {
+        const img = pending.image as { width?: number } | null;
+        if (img && (img.width ?? 0) > 0) {
+          pending.colorSpace = THREE.SRGBColorSpace;
+          std.map = pending;
+          std.needsUpdate = true;
+          return;
+        }
+        if (++tries < 240) requestAnimationFrame(poll);
+      };
+      requestAnimationFrame(poll);
+    }
     return std;
   });
   mesh.material = next.length === 1 ? next[0]! : next;
