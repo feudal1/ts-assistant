@@ -150,11 +150,11 @@ async function readModelDirs(root) {
     const files = await walkFiles(modelsDir, path.join(modelsDir, entry.name));
     const meshFiles = files.filter((f) => {
       const low = f.toLowerCase();
-      return low.endsWith(".pmx") || low.endsWith(".obj");
+      return low.endsWith(".pmx") || low.endsWith(".pmd") || low.endsWith(".obj");
     });
     if (meshFiles.length === 0) continue;
     const character =
-      entry.name.includes("游戏模型") || meshFiles.some((f) => f.toLowerCase().endsWith(".pmx"));
+      entry.name.includes("游戏模型") || meshFiles.some((f) => /\.(pmx|pmd)$/i.test(f));
     rows.push({ name: entry.name, meshFiles, fileCount: files.length, character });
   }
   rows.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
@@ -212,7 +212,7 @@ async function listScenes(root) {
     const hasVegetation = await isDirectory(path.join(sceneDir, "vegetation"));
     const kind = files.some((f) => /\.glb$|\.gltf$/i.test(f))
       ? "glb"
-      : files.some((f) => f.toLowerCase().endsWith(".pmx"))
+      : files.some((f) => /\.(pmx|pmd)$/i.test(f))
         ? "pmx"
         : "obj";
     scenes.push({ name: entry.name, files, kind, hasVegetation });
@@ -224,7 +224,7 @@ async function listScenes(root) {
 function firstCharacterFile(rows) {
   for (const row of rows) {
     if (!row.character) continue;
-    const pmx = row.meshFiles.find((f) => f.toLowerCase().endsWith(".pmx"));
+    const pmx = row.meshFiles.find((f) => /\.(pmx|pmd)$/i.test(f));
     if (pmx) return pmx;
   }
   return rows.find((row) => row.character)?.meshFiles[0] ?? "";

@@ -1030,7 +1030,7 @@ export default function EndfieldPage() {
         (file) => `/api/endfield/scenes/${file.split("/").map((part) => encodeURIComponent(part)).join("/")}`,
       );
       const glbUrl = urls.find((u) => /\.glb(?:$|\?)/i.test(u) || /\.gltf(?:$|\?)/i.test(u));
-      const pmxUrl = urls.find((u) => /\.pmx(?:$|\?)/i.test(u));
+      const pmxUrl = urls.find((u) => /\.(pmx|pmd)(?:$|\?)/i.test(u));
       const objUrls = urls.filter((u) => /\.obj(?:$|\?)/i.test(u));
       const group = entry.kind === "builtin" ? createVillageWorld().group : glbUrl
         ? await loadSceneFromGlbUrl(glbUrl)

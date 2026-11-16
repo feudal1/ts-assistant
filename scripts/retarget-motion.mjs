@@ -159,7 +159,7 @@ function findSkinned(root) {
 }
 async function loadAny(url) {
   const ext = url.toLowerCase().split(".").pop();
-  if (ext === "pmx") {
+  if (ext === "pmx" || ext === "pmd") {
     const mesh = await new MMDLoader().loadAsync(url);
     return { root: mesh, skinned: mesh };
   }
@@ -648,7 +648,10 @@ try {
     fs.mkdirSync(vmdDir, { recursive: true });
     const modelName = path.basename(modelPath).replace(/\.[^.]+$/, "");
     for (const clip of JSON.parse(await page.evaluate(() => window.__VMD_CLIPS ?? "[]"))) {
-      const f = path.join(vmdDir, `${clip.name}.vmd`);
+      // 文件名按「目标模型·动作」命名：clip.name 来自源动作文件，可能带原作者前缀
+      // （如 洛克茜·待机），不剥掉会给别的模型写出错误的归属名，甚至覆盖原作者文件。
+      const action = clip.name.split("·").pop() || clip.name;
+      const f = path.join(vmdDir, `${modelName}·${action}.vmd`);
       writeVmdFile(f, modelName, clip.motions);
       console.log("wrote", f, clip.motions.length, "keys");
     }

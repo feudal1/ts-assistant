@@ -7,7 +7,7 @@ import { geometryFromObj } from "./objMesh";
 
 const FBX_EXT = /\.fbx$/i;
 const GLTF_EXT = /\.(glb|gltf)$/i;
-const PMX_EXT = /\.pmx$/i;
+const PMX_EXT = /\.(pmx|pmd)$/i;
 
 export type SupportedModelKind = "fbx" | "glb" | "gltf";
 
@@ -457,10 +457,12 @@ function preparePmxMaterials(mesh: THREE.SkinnedMesh): void {
       old.map.needsUpdate = true;
     }
     const transparent = !!old.transparent || (old.opacity ?? 1) < 0.999;
+    // 引用缺失贴图时 Texture 对象还在但 image 为空，挂上会渲成黑块——剥掉只留底色
+    const map = old.map?.image ? old.map : null;
     const std = new THREE.MeshStandardMaterial({
       name: old.name,
       color: old.color?.clone() ?? new THREE.Color(0xffffff),
-      map: old.map ?? null,
+      map,
       transparent,
       opacity: old.opacity ?? 1,
       side: old.side ?? THREE.FrontSide,

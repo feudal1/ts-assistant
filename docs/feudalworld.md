@@ -68,10 +68,10 @@ npm run megascan-town            # = node scripts/build-megascan-town.mjs（加 
 
 脚本两阶段：先把每个源 GLB 缓存优化到 `C:/my_data/endfield_mods/_megatown-cache`（webp1024 贴图 + 焊接 + 简化），再按布局表摆实例、生成地面/河道/水面导出单文件。摆位坐标 = 各资产包围盒中心；注意源 GLB 的 leaf 节点普遍烘了 -90°X 旋转，居中只能改平移列（`scripts/build-megascan-town.mjs` 里有注释）。外部场景同样无碰撞。
 
-跨骨架动作重定向：`scripts/retarget-motion.mjs` 把任意人物模型（pmx/fbx/glb）+ 任意来源动作（vmd 直接绑、fbx/glb 走方向匹配重定向——每帧逐骨把目标骨「指向下一关节」的世界方向对准源骨对应方向，叶骨用世界旋转增量转移；对两边绑定姿势差（PMX A-pose vs Mixamo T-pose）和骨骼本地轴差异都免疫）烘成单文件带动画 GLB——两侧骨名先归一到标准人形键（hips/spine/arm/leg…，mixamorig 前缀与 MMD 日文名都能认），目标骨长和绑定姿势自动保留，髋部平移按两侧髋高比缩放，配不上的骨名用 `--map <json>`（标准键→源骨名）手动补：
+跨骨架动作重定向：`scripts/retarget-motion.mjs` 把任意人物模型（pmx/pmd/fbx/glb）+ 任意来源动作（vmd 直接绑、fbx/glb 走方向匹配重定向——每帧逐骨把目标骨「指向下一关节」的世界方向对准源骨对应方向，叶骨用世界旋转增量转移；对两边绑定姿势差（PMX A-pose vs Mixamo T-pose）和骨骼本地轴差异都免疫）烘成单文件带动画 GLB——两侧骨名先归一到标准人形键（hips/spine/arm/leg…，mixamorig 前缀与 MMD 日文名都能认），目标骨长和绑定姿势自动保留，髋部平移按两侧髋高比缩放，配不上的骨名用 `--map <json>`（标准键→源骨名）手动补：
 
 ```powershell
-npm run retarget-motion -- <模型.pmx|fbx|glb> <输出.glb> <动作1> [动作2...] [--in-place] [--map m.json] [--report]
+npm run retarget-motion -- <模型.pmx|pmd|fbx|glb> <输出.glb> <动作1> [动作2...] [--in-place] [--map m.json] [--report]
 node scripts/anim-check.mjs <输出.glb> <截图前缀> [clip名]   # 验收：侧面 0/25/50/75% 帧 + 骨架图
 ```
 
@@ -81,7 +81,9 @@ VMD 输入会先经 MMDAnimationHelper 逐帧解算（IK + grant）再烘轨—�
 
 补充参数：`--via <模型>` 把 VMD 先绑到动作原作者的骨架、再重定向到目标（动作是为别的绑定做的、直接绑会摆位崩时用）；`--vmd-out <目录>` 把每个输出 clip 另写成贴合目标骨架的 .vmd（可直接放进 `endfield_mods/motions` 走应用内 MMD 链路；D 骨轨道不落盘，留给 grant 解算传播避免旋转加倍）。注意 PMX 的 D 骨（左足首D 等）才是蒙皮实际跟随的形变骨、和普通骨是平行链：导出的 GLB 已把旋转直接烘到 D 骨上；应用内 VMD 链路靠 MMDAnimationHelper 的 grant 解算传播，`bindVmdToRig` 对没有 grant 的 D 骨会自动补轨。袖/装饰等辅助形变骨（左腕袖→左ひじ袖 这类平行链，MMD 里原本靠刚体物理摆动）在没物理的环境会冻结拉皮：加载动作后 `augmentClipWithAuxFollow` 会给「带蒙皮权重、无旋转轨、无轨后代」的子树顶骨补一条跟随轨（复制最近有轨骨的旋转增量），烘焙脚本同样内置此步——主干骨（有轨骨的祖先，如 肩C）不补以免改变躯干姿态。
 
-动作命名约定：`模型名·动作.vmd` 只配该模型；**不带 `·` 的文件名（待机.vmd / 走路.vmd / 跑步.vmd）是通用动作**，模型没有专属动作时自动兜底（默认取走路，Shift 跑步预载跑步）。通用 VMD 用 `--vmd-out` 从标准 MMD 骨架烘出即可获得标准骨名，绝大多数 PMX 直绑。
+动作命名约定：`模型名·动作.vmd` 只配该模型；**不带 `·` 的文件名（待机.vmd / 走路.vmd / 跑步.vmd）是通用动作**，模型没有专属动作时自动兜底（默认取走路，Shift 跑步预载跑步）。注意通用 VMD 是本地四元数，只在绑定姿势相近的标准 MMD 骨架间通用——绑定姿势差得远（如 Roxy 烘的待机套到 miku_v2）会整体歪斜，此时给该模型烘专属动作。
+
+基准配套：`models/初音ミク/初音ミク.pmd`（three.js MMDLoader 官方示例模型，带材质/眼球贴图）+ 通用 `走路.vmd`/`跑步.vmd`（同示例的 higuchuu4 经典走跑，`motions/_lib/` 留原件）是模型-骨架-动作真配套基准链，验证动作问题先在她身上看；`初音ミク·待机.vmd` 是生成的静态绑定姿势（绑定姿势本身就是自然站姿）。模型库同时认 `.pmx` 和 `.pmd`（服务端扫描、`detectModelKind`、场景 kind、`loadPmxFromUrl` 走 MMDLoader 两种都解析）；PMX/PMD 引用缺失贴图时材质只留底色（`preparePmxMaterials` 会剥掉 image 为空的 map，缺贴图不再渲成黑块）。
 
 ## 资源单独下载
 
