@@ -370,6 +370,11 @@ export function getGameBuddyStopApiUrl(): string {
   return `${getChatProxyOrigin()}/api/game-buddy/stop`;
 }
 
+/** 任务栏「陪玩程序」键：POST 弹 game-buddy 对话窗（chat-proxy → 8796 {"cmd":"chat_input"}） */
+export function getGameBuddyChatInputApiUrl(): string {
+  return `${getChatProxyOrigin()}/api/game-buddy/chat-input`;
+}
+
 /** GTA陪玩页：对话正本（chat-proxy 透传 game-buddy 8797 /api/chat-history，可按 source 过滤） */
 export function getGameBuddyChatHistoryApiUrl(params?: { source?: string; limit?: number }): string {
   const qs = new URLSearchParams();

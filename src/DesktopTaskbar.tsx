@@ -4,6 +4,7 @@ import {
   getChatProxyOrigin,
   getGameBuddyActivityApiUrl,
   getGameBuddyAiBuddyApiUrl,
+  getGameBuddyChatInputApiUrl,
   getGameBuddyIdleCamApiUrl,
   getGameBuddyIdleLookApiUrl,
   getGameBuddyStartApiUrl,
@@ -991,8 +992,8 @@ function BtHeadsetButton() {
   );
 }
 
-/** 任务栏「陪玩程序」键：进程级启动/停止 game-buddy（跟菜单里「AI陪玩」语音开关、
- *  息屏自动暂停不冲突——那两个是活动闸门，这个是整个进程在不在）。
+/** 任务栏「陪玩程序」键：点一下打开 game-buddy 对话窗（没在跑先拉起、上线自动弹）。
+ *  对话窗顶部有 AI陪玩开关 + 「闲时看」应用窗口选择；右键 = 整个进程退出。
  *  亮 = 在跑，暗 = 没在跑；状态轮询 idle-cam 的 online 字段。 */
 function BuddyPowerButton() {
   const [online, setOnline] = useState<boolean | null>(null);
@@ -1014,19 +1015,61 @@ function BuddyPowerButton() {
     return () => window.clearInterval(timer);
   }, [load]);
 
+  const openChat = useCallback(async () => {
+    try {
+      await fetch(getGameBuddyChatInputApiUrl(), { method: "POST" });
+    } catch {
+      /* 8787 没起就拉倒，下轮轮询照样亮状态 */
+    }
+  }, []);
+
   const toggle = useCallback(() => {
     if (busy || online === null) return;
     setBusy(true);
-    void fetch(online ? getGameBuddyStopApiUrl() : getGameBuddyStartApiUrl(), {
-      method: "POST",
-    })
+    if (online) {
+      void openChat().finally(() => setBusy(false));
+      return;
+    }
+    void fetch(getGameBuddyStartApiUrl(), { method: "POST" })
+      .catch(() => undefined)
+      .then(() => {
+        // 拉起要几秒：轮询上线后顺手把对话窗弹出来；30 秒没上来就放弃
+        let tries = 0;
+        const tick = async () => {
+          try {
+            const res = await fetch(getGameBuddyIdleCamApiUrl(), { cache: "no-store" });
+            const data = (await res.json()) as { online?: boolean };
+            if (data?.online) {
+              void openChat();
+              void load();
+              setBusy(false);
+              return;
+            }
+          } catch {
+            /* 还没起 */
+          }
+          if (++tries >= 15) {
+            void load();
+            setBusy(false);
+            return;
+          }
+          window.setTimeout(() => void tick(), 2000);
+        };
+        window.setTimeout(() => void tick(), 3000);
+      });
+  }, [busy, online, load, openChat]);
+
+  const stop = useCallback(() => {
+    if (busy || !online) return;
+    setBusy(true);
+    void fetch(getGameBuddyStopApiUrl(), { method: "POST" })
       .catch(() => undefined)
       .finally(() => {
-        // 拉起要几秒（8797 绑定好才亮），退出也要一小会：3 秒后回读真实状态
+        // 退出也要一小会：2 秒后回读真实状态
         window.setTimeout(() => {
           void load();
           setBusy(false);
-        }, 3000);
+        }, 2000);
       });
   }, [busy, online, load]);
 
@@ -1038,11 +1081,15 @@ function BuddyPowerButton() {
         online === null
           ? "陪玩程序状态查询中…"
           : online
-            ? "陪玩程序在跑：点一下整个退出"
-            : "陪玩程序没在跑：点一下启动"
+            ? "陪玩程序在跑：点一下打开对话窗（窗上可关陪玩/选AI看的窗口），右键退出陪玩"
+            : "陪玩程序没在跑：点一下启动并打开对话窗"
       }
       disabled={busy || online === null}
       onClick={toggle}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        stop();
+      }}
     >
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
         <rect x="2.5" y="7.5" width="19" height="10" rx="5" fill="none" stroke="currentColor" strokeWidth="1.6" />

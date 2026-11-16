@@ -6,6 +6,7 @@
 //   POST /api/game-buddy/idle-look → 往 game-buddy 8796 命令口发 {"cmd":"idle_look"}，立刻看一眼
 //   POST /api/game-buddy/ai-buddy  → body {on:boolean} → 8796 {"cmd":"ai_buddy","on":...}，AI陪玩开/关
 //                                     （关 = 不主动说话：游戏内巡视 + 闲时看一眼都停，热键照常）
+//   POST /api/game-buddy/chat-input → 8796 {"cmd":"chat_input"}，弹 game-buddy 对话窗（= Ctrl+Alt+G）
 //   POST /api/game-buddy/activity  → body {level} → 8796 {"cmd":"activity","level":...}，活跃度挡位
 //                                     （high/medium/low = 把节奏夹进挡位区间；摄像头第一次看到/没看到人
 //                                      时 game-buddy 自动切到中挡，2026-11-03 全距 auto 挡已移除）
@@ -420,6 +421,19 @@ export async function handleGameBuddy(req, res) {
     try {
       await pushGameBuddyCommand({ cmd: "ai_buddy", on });
       sendJson(res, 200, { ok: true, on, message: on ? "AI陪玩已开启" : "AI陪玩已关闭" });
+    } catch (error) {
+      sendJson(res, 503, {
+        ok: false,
+        message: `game-buddy 不在线（${error instanceof Error ? error.message : String(error)}）`,
+      });
+    }
+    return true;
+  }
+  if (url.pathname === "/api/game-buddy/chat-input" && req.method === "POST") {
+    // 任务栏「陪玩程序」键：弹 game-buddy 对话窗（陪玩开关/闲时看窗口选择都在窗上）
+    try {
+      await pushGameBuddyCommand({ cmd: "chat_input" });
+      sendJson(res, 200, { ok: true, message: "已弹出陪玩对话窗" });
     } catch (error) {
       sendJson(res, 503, {
         ok: false,
