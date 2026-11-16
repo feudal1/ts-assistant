@@ -85,6 +85,13 @@ VMD 输入会先经 MMDAnimationHelper 逐帧解算（IK + grant）再烘轨—�
 
 基准配套：`models/初音ミク/初音ミク.pmd`（three.js MMDLoader 官方示例模型，带材质/眼球贴图）+ 通用 `走路.vmd`/`跑步.vmd`（同示例的 higuchuu4 经典走跑，`motions/_lib/` 留原件）是模型-骨架-动作真配套基准链，验证动作问题先在她身上看；`初音ミク·待机.vmd` 是生成的静态绑定姿势（绑定姿势本身就是自然站姿）。模型库同时认 `.pmx` 和 `.pmd`（服务端扫描、`detectModelKind`、场景 kind、`loadPmxFromUrl` 走 MMDLoader 两种都解析）；PMX/PMD 引用缺失贴图时材质只留底色（`preparePmxMaterials` 会剥掉 image 为空的 map，缺贴图不再渲成黑块）。
 
+已验证可直接下载的成套/资产源（GitHub，blob API 拉文件，>1MB 走 git blob 拿 base64）：
+
+- **Zhengyan1224/Zhengyan.DigitalWife** `assets/mmd/samples/`：真·整套——`Character/Body/标准身体.pmx` + `Motion/Basic/basic_{stand,wait,walk,run}.vmd` + `Motion/Dance/Lamb/Lamb.vmd`，同仓原配。已装 `models/标准身体/` + `标准身体·{待机,等待,走路,跑步,跳舞}.vmd`。
+- **Carlutic/snowbreak** `chars/`：尘白禁区角色 PMX + 全套贴图（已装 卜卜、芬妮；还有 Acacia/Enya/Katya 等同构目录可同法装）。**模型仓不含 VMD**——动作要配通用套或 motions 仓。
+- **Carlutic/motions**（及 motions2~motions8）：VMD 动作库，无配套模型——标准 MMD 骨名通用。已装 `tracks/1Motion/Motion.vmd`→`跳舞.vmd`、`tracks/AOA_-_Good_Luck/Good Luck.vmd`→`好运舞.vmd`（165s/76s 舞台舞蹈，带大幅度センター根位移）。
+- 跳舞类动作带舞台根位移是正常现象：应用内播时角色会在原地周边真实走位。验收截图注意 anim-check 相机已按骨骼世界位置取景（bind 几何包围盒跟不上位移）。
+
 ## 资源单独下载
 
 现有角色、动作、武器和大场景已放在独立的[私有 Gitee 资源库](https://gitee.com/feudal_1/feudalworld-assets)。首版压缩约 439.92 MiB，分成 16 个不超过 40 MiB 的包；源码仓库不保存这些二进制文件。
