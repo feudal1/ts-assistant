@@ -17,6 +17,29 @@ export function createLocomotionClips(object: THREE.Object3D): Record<Locomotion
   const limbs: THREE.Object3D[] = [];
   object.traverse((child) => { if (child.userData.limb) limbs.push(child); });
   const bones = mesh.skeleton?.bones ?? limbs;
+  // 「手臂放下」纠正量按绑定姿势自适应：T-pose（手臂横平）需要整段 ±72°，
+  // A-pose/垂手骨架（如 miku_v2）绑定姿势手臂已经下垂，再转 72° 会折进身体过中线。
+  // 用 boneInverses 反推绑定世界坐标，量上臂→肘方向与「竖直向下」的夹角换算 0~1 系数。
+  const armDrop = new Map<string, number>();
+  if (mesh.skeleton) {
+    const idx = new Map(bones.map((b, i) => [b, i]));
+    const bindPos = mesh.skeleton.boneInverses.map((m) => new THREE.Vector3().setFromMatrixPosition(m.clone().invert()));
+    const isDescendant = (a: THREE.Object3D, p: THREE.Object3D) => {
+      for (let n: THREE.Object3D | null = a.parent; n; n = n.parent) if (n === p) return true;
+      return false;
+    };
+    const down = new THREE.Vector3(0, -1, 0);
+    for (const bone of bones) {
+      const key = normalizeBoneKey(bone.name);
+      if (!/^upperarm[LR]$/.test(key)) continue;
+      const side = key.slice(-1);
+      const elbow = bones.find((b) => normalizeBoneKey(b.name) === `forearm${side}` && isDescendant(b, bone));
+      if (!elbow) continue;
+      const dir = bindPos[idx.get(elbow)!].clone().sub(bindPos[idx.get(bone)!]).normalize();
+      const downness = dir.dot(down); // 1=已竖直下垂 0=水平
+      armDrop.set(bone.name, THREE.MathUtils.clamp((0.8 - downness) / 0.8, 0, 1));
+    }
+  }
   const make = (state: LocomotionState) => {
     const duration = state === "jump" ? JUMP_DURATION : state === "run" ? 0.56 : 0.9;
     const tracks: THREE.KeyframeTrack[] = [];
@@ -31,7 +54,7 @@ export function createLocomotionClips(object: THREE.Object3D): Record<Locomotion
         const swing = Math.sin(phase);
         const running = state === "run";
         let x = 0, z = 0;
-        if (mesh.skeleton && key.startsWith("upperarm")) z = (right ? 1 : -1) * 1.25;
+        if (mesh.skeleton && key.startsWith("upperarm")) z = (right ? 1 : -1) * 1.25 * (armDrop.get(bone.name) ?? 1);
         if (state === "walk" || running) {
           if (key.startsWith("upperleg")) x = swing * (running ? 0.8 : 0.42);
           if (key.startsWith("lowerleg")) x = -Math.max(0, swing) * (running ? 1.3 : 0.6);
