@@ -981,6 +981,11 @@ const TASKBAR_NOTIFY_PATH = path.resolve(
   process.cwd(),
   "相关文档/设计笔记/taskbar-notify.json",
 );
+/** SmsForwarder 手机转发事件历史（来电/短信/App 通知，铃铛消除后仍可查） */
+const PHONE_EVENTS_LOG_PATH = path.resolve(
+  process.cwd(),
+  "相关文档/设计笔记/phone-events.jsonl",
+);
 /** 模型通过工具维护的「会话流程」时间线（Markdown，与对话中的 SW 插件行、用户步骤对应） */
 const SESSION_WORKFLOW_MD_PATH = path.resolve(
   process.cwd(),
@@ -1804,6 +1809,20 @@ async function writeTaskbarNotices(items) {
     `${JSON.stringify({ items }, null, 2)}\n`,
     "utf8",
   );
+}
+
+/** 手机转发事件落一行 jsonl 历史；失败不挡主流程 */
+async function appendPhoneEventLog(entry) {
+  try {
+    await ensureChatHistoryDir();
+    await fs.appendFile(
+      PHONE_EVENTS_LOG_PATH,
+      `${JSON.stringify({ t: Date.now(), ...entry })}\n`,
+      "utf8",
+    );
+  } catch {
+    /* 历史日志失败不挡主流程 */
+  }
 }
 
 /** 追加一条任务栏提示（HTTP POST 与 biliMsg 内部投递共用）；path 可选，任务栏渲染成可点击打开的文件链接 */
@@ -7129,6 +7148,54 @@ const server = createServer(async (req, res) => {
         text,
         typeof body.path === "string" ? body.path : "",
       );
+      json(res, 200, { ok: true, count });
+    } catch (err) {
+      text(res, 500, err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  // SmsForwarder（短信转发器 App）webhook：手机来电/短信/App 通知 → 任务栏铃铛。
+  // 手机端：发送通道=Webhook，方式 POST，地址 http://<电脑IP>:8787/api/sms-forwarder；
+  //   webParams 留空 = 默认 form（from/content/timestamp/sign），
+  //   也可填 JSON 模板（{"from":"[from]","content":"[org_content]","title":"[title]"}）
+  //   或直接 {"text":"..."} 整段自定。
+  if (req.method === "POST" && req.url === "/api/sms-forwarder") {
+    try {
+      const raw = (await readRawBody(req)).toString("utf8");
+      let body = {};
+      if (raw.trim()) {
+        if (String(req.headers["content-type"] || "").includes("form-urlencoded")) {
+          body = Object.fromEntries(new URLSearchParams(raw));
+        } else {
+          body = JSON.parse(raw);
+        }
+      }
+      const pick = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+      let noticeText = pick(body.text);
+      if (!noticeText) {
+        const from = pick(body.from);
+        const title = pick(body.title ?? body.card_slot);
+        const content = pick(body.content ?? body.msg ?? body.org_content);
+        const parts = [];
+        if (from && !content.includes(from)) parts.push(from);
+        if (title && !content.includes(title)) parts.push(title);
+        if (content) parts.push(content);
+        noticeText = parts.join("：");
+      }
+      if (!noticeText) {
+        json(res, 400, { error: "需要 text 或 from/content" });
+        return;
+      }
+      const line = `[手机] ${noticeText}`.slice(0, 200);
+      const count = await appendTaskbarNotice(line);
+      await appendPhoneEventLog({
+        from: pick(body.from),
+        title: pick(body.title ?? body.card_slot),
+        content: pick(body.content ?? body.msg ?? body.org_content),
+        time: pick(body.receive_time ?? body.time),
+        text: line,
+      });
       json(res, 200, { ok: true, count });
     } catch (err) {
       text(res, 500, err instanceof Error ? err.message : String(err));
