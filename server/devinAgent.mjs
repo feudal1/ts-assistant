@@ -320,7 +320,8 @@ export async function handleDevinAgent(req, res) {
       } else {
         result = await rpc("session/new", { cwd, mcpServers: [] }, { timeoutMs: 60_000 });
       }
-      const sessionId = result?.sessionId;
+      // session/load 按 ACP 规范不回显 sessionId（客户端自己知道），成功时用 requestedId
+      const sessionId = result?.sessionId || (loaded ? requestedId : "");
       if (!sessionId) throw new Error("devin 未返回 sessionId");
       let s = acp.sessions.get(sessionId);
       if (!s) {
