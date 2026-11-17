@@ -1,0 +1,155 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getChatProxyOrigin } from "./chatProxyUrl";
+
+type ModStep = {
+  seq: number;
+  label: string;
+  note?: string;
+  ts: string;
+  meshes?: string[];
+  bones?: boolean;
+  views?: string[];
+  ver?: number;
+};
+type ModProject = { id: string; steps: ModStep[] };
+
+const VIEW_LABELS: Record<string, string> = {
+  front: "正面",
+  back: "背面",
+  side: "侧面",
+  top: "俯视",
+};
+const DEFAULT_VIEWS = ["front", "back", "side", "top"];
+const POLL_MS = 4000;
+
+function imgUrl(project: string, step: ModStep, view: string): string {
+  return `${getChatProxyOrigin()}/api/mod-monitor/img?p=${encodeURIComponent(project)}&s=${step.seq}&v=${view}&t=${step.ver ?? 0}`;
+}
+
+export default function ModMonitorPage() {
+  const [projects, setProjects] = useState<ModProject[]>([]);
+  const [projectId, setProjectId] = useState<string>("");
+  const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
+  const [followLatest, setFollowLatest] = useState(true);
+  const [error, setError] = useState("");
+  const [lastPoll, setLastPoll] = useState("");
+  const followRef = useRef(followLatest);
+  const projectRef = useRef(projectId);
+  followRef.current = followLatest;
+  projectRef.current = projectId;
+
+  const refresh = useCallback(async () => {
+    try {
+      const r = await fetch(`${getChatProxyOrigin()}/api/mod-monitor`, { cache: "no-store" });
+      const data = (await r.json()) as { projects?: ModProject[] };
+      const list = Array.isArray(data.projects) ? data.projects : [];
+      setProjects(list);
+      setError("");
+      setLastPoll(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
+      const pid = projectRef.current && list.some((p) => p.id === projectRef.current)
+        ? projectRef.current
+        : (list[0]?.id ?? "");
+      if (pid !== projectRef.current) setProjectId(pid);
+      if (followRef.current) {
+        const proj = list.find((p) => p.id === pid);
+        const max = Math.max(0, ...(proj?.steps.map((s) => s.seq) ?? [0]));
+        setSelectedSeq(max || null);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const t = window.setInterval(() => void refresh(), POLL_MS);
+    return () => window.clearInterval(t);
+  }, [refresh]);
+
+  const project = projects.find((p) => p.id === projectId) ?? projects[0];
+  const steps = project?.steps ?? [];
+  const step = steps.find((s) => s.seq === selectedSeq) ?? steps[steps.length - 1];
+  const views = step?.views?.length ? step.views : DEFAULT_VIEWS;
+
+  return (
+    <div style={{ display: "flex", height: "100%", minHeight: 0, fontSize: 14, color: "#1f2329" }}>
+      <aside style={{ width: 280, borderRight: "1px solid #dee0e3", display: "flex", flexDirection: "column", flexShrink: 0 }}>
+        <div style={{ padding: "10px 12px", borderBottom: "1px solid #dee0e3" }}>
+          <div style={{ fontWeight: 600, marginBottom: 6 }}>Mod 制作监控</div>
+          <select
+            value={project?.id ?? ""}
+            onChange={(e) => { setProjectId(e.target.value); setSelectedSeq(null); }}
+            style={{ width: "100%", padding: "4px 6px" }}
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>{p.id}（{p.steps.length} 步）</option>
+            ))}
+          </select>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, fontSize: 13 }}>
+            <input type="checkbox" checked={followLatest} onChange={(e) => setFollowLatest(e.target.checked)} />
+            跟随最新步骤
+          </label>
+        </div>
+        <div style={{ flex: 1, overflowY: "auto" }}>
+          {[...steps].reverse().map((s) => (
+            <button
+              key={s.seq}
+              onClick={() => { setSelectedSeq(s.seq); setFollowLatest(false); }}
+              style={{
+                display: "block", width: "100%", textAlign: "left", padding: "8px 12px",
+                border: "none", borderBottom: "1px solid #f0f0f0", cursor: "pointer",
+                background: s.seq === step?.seq ? "#e8f3ff" : "#fff",
+                borderLeft: s.seq === step?.seq ? "3px solid #3370ff" : "3px solid transparent",
+              }}
+            >
+              <div style={{ fontWeight: s.seq === step?.seq ? 600 : 400 }}>
+                #{s.seq} {s.label}
+                {s.bones ? <span style={{ color: "#d4380d", marginLeft: 4, fontSize: 12 }}>骨</span> : null}
+              </div>
+              <div style={{ fontSize: 12, color: "#8f959e" }}>{s.ts}</div>
+            </button>
+          ))}
+          {!steps.length ? (
+            <div style={{ padding: 16, color: "#8f959e" }}>
+              暂无快照。mod 脚本每步变换后跑 python run\snap_3view.py "步骤名" 即会出现在这里。
+            </div>
+          ) : null}
+        </div>
+      </aside>
+      <main style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 16 }}>
+        {error ? <div style={{ color: "#c03639", marginBottom: 8 }}>读取失败：{error}（chat-proxy 8787 没在跑？）</div> : null}
+        {step && project ? (
+          <>
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 18, fontWeight: 600 }}>#{step.seq} {step.label}</div>
+              <div style={{ color: "#646a73", marginTop: 4 }}>
+                {step.ts}
+                {step.note ? ` · ${step.note}` : ""}
+                {lastPoll ? ` · 上次刷新 ${lastPoll}` : ""}
+              </div>
+              {step.meshes?.length ? (
+                <div style={{ color: "#8f959e", fontSize: 12, marginTop: 4 }}>网格：{step.meshes.join("、")}</div>
+              ) : null}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 12 }}>
+              {views.map((v) => (
+                <figure key={v} style={{ margin: 0 }}>
+                  <img
+                    src={imgUrl(project.id, step, v)}
+                    alt={VIEW_LABELS[v] ?? v}
+                    style={{ width: "100%", borderRadius: 6, border: "1px solid #dee0e3", background: "#f5f6f7", display: "block" }}
+                  />
+                  <figcaption style={{ textAlign: "center", color: "#646a73", padding: "4px 0" }}>
+                    {VIEW_LABELS[v] ?? v}
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div style={{ color: "#8f959e" }}>等待第一份快照…（每 {POLL_MS / 1000} 秒自动刷新{lastPoll ? `，上次 ${lastPoll}` : ""}）</div>
+        )}
+      </main>
+    </div>
+  );
+}

@@ -10,7 +10,7 @@ process.on("uncaughtException", (error) => {
 });
 
 import net from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createServer, request as httpRequest } from "node:http";
 import { closeSync, createReadStream, existsSync, openSync, promises as fs, readFileSync, statSync, watch as fsWatch, watchFile, writeFileSync } from "node:fs";
@@ -1655,6 +1655,30 @@ async function copyFilesToClipboardWin(filePaths) {
   await execFileAsync("powershell.exe", ["-NoProfile", "-STA", "-Command", ps], {
     windowsHide: true,
   });
+}
+
+/** Windows：将 PNG 二进制写入系统剪贴板（浏览器 clipboard.write 不可用时由页面兜底调用） */
+async function copyImageToClipboardWin(pngBuffer) {
+  const tmpFile = path.join(tmpdir(), `chat-proxy-clip-${randomUUID()}.png`);
+  await fs.writeFile(tmpFile, pngBuffer);
+  try {
+    const esc = tmpFile.replace(/'/g, "''");
+    const ps = [
+      "Add-Type -AssemblyName System.Windows.Forms",
+      "Add-Type -AssemblyName System.Drawing",
+      `$img = [System.Drawing.Image]::FromFile('${esc}')`,
+      "try {",
+      "  [System.Windows.Forms.Clipboard]::SetImage($img)",
+      "} finally {",
+      "  $img.Dispose()",
+      "}",
+    ].join("\n");
+    await execFileAsync("powershell.exe", ["-NoProfile", "-STA", "-Command", ps], {
+      windowsHide: true,
+    });
+  } finally {
+    await fs.unlink(tmpFile).catch(() => {});
+  }
 }
 
 async function ensureGraphDir() {
@@ -7092,6 +7116,30 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // 手绘页「复制图片」兜底：body = PNG 二进制，写入本机系统剪贴板
+  if (req.method === "POST" && String(req.url || "").split(/[?#]/)[0] === "/api/clipboard-image") {
+    try {
+      if (process.platform !== "win32") {
+        json(res, 501, { ok: false, error: "当前平台不支持写入剪贴板图片" });
+        return;
+      }
+      const buf = await readRawBody(req);
+      if (!buf || buf.length < 8 || buf.length > 64 * 1024 * 1024) {
+        json(res, 400, { ok: false, error: "需要 PNG 图片数据" });
+        return;
+      }
+      if (buf.readUInt32BE(0) !== 0x89504e47 || buf.readUInt32BE(4) !== 0x0d0a1a0a) {
+        json(res, 400, { ok: false, error: "不是 PNG 图片" });
+        return;
+      }
+      await copyImageToClipboardWin(buf);
+      json(res, 200, { ok: true });
+    } catch (err) {
+      json(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/api/sw-command-enqueue") {
     try {
       const body = await readJsonBody(req);
@@ -8142,6 +8190,72 @@ const server = createServer(async (req, res) => {
         json(res, 404, { error: "文件不存在" });
         return;
       }
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  // Mod 制作监控：mod 管线脚本每次骨骼/网格变换后调 run\snap_3view.py，
+  // 在 MOD_MONITOR_ROOT\<项目>\<seq:03d>\ 落 {front,back,side,top}.png 并追加 steps.json
+  const MOD_MONITOR_ROOT = (process.env.MOD_MONITOR_DIR || "E:\\mod_make\\mod_monitor").trim();
+  if (req.method === "GET" && pathname === "/api/mod-monitor") {
+    try {
+      const projects = [];
+      if (existsSync(MOD_MONITOR_ROOT)) {
+        for (const ent of await fs.readdir(MOD_MONITOR_ROOT, { withFileTypes: true })) {
+          if (!ent.isDirectory()) continue;
+          const stepsFile = path.join(MOD_MONITOR_ROOT, ent.name, "steps.json");
+          if (!existsSync(stepsFile)) continue;
+          try {
+            const data = JSON.parse(await fs.readFile(stepsFile, "utf-8"));
+            const steps = Array.isArray(data?.steps) ? data.steps : [];
+            for (const s of steps) {
+              try {
+                const dir = path.join(MOD_MONITOR_ROOT, ent.name, String(Math.floor(Number(s.seq) || 0)).padStart(3, "0"));
+                s.ver = Math.floor((await fs.stat(dir)).mtimeMs);
+              } catch {
+                s.ver = 0;
+              }
+            }
+            projects.push({ id: ent.name, steps });
+          } catch {
+            // 单项目 steps.json 损坏不拖垮整个列表
+          }
+        }
+      }
+      json(res, 200, { projects });
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/mod-monitor/img") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const p = String(u.searchParams.get("p") || "");
+      const s = String(u.searchParams.get("s") || "");
+      const v = String(u.searchParams.get("v") || "");
+      if (!/^[A-Za-z0-9_-]+$/.test(p) || !/^\d+$/.test(s) || !/^[a-z]+$/.test(v)) {
+        json(res, 400, { error: "参数非法" });
+        return;
+      }
+      const rootResolved = path.resolve(MOD_MONITOR_ROOT);
+      const file = path.resolve(rootResolved, p, s.padStart(3, "0"), `${v}.png`);
+      if (!file.startsWith(rootResolved + path.sep)) {
+        json(res, 400, { error: "参数非法" });
+        return;
+      }
+      if (!existsSync(file)) {
+        json(res, 404, { error: "无图片" });
+        return;
+      }
+      const buf = await fs.readFile(file);
+      res.writeHead(200, {
+        "Content-Type": "image/png",
+        "Access-Control-Allow-Origin": ALLOW_ORIGIN,
+        "Cache-Control": "no-store",
+      });
+      res.end(buf);
+    } catch (err) {
       json(res, 500, { error: err instanceof Error ? err.message : String(err) });
     }
     return;
