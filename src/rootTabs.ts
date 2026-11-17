@@ -71,7 +71,8 @@ export type RootTab =
   | "kaoyanEnglish"
   | "kaoyanMechanical"
   | "musicRoom"
-  | "aiMonitor";
+  | "aiMonitor"
+  | "mathVideos";
 
 export const ROOT_TAB_IDS: readonly RootTab[] = [
   "home",
@@ -145,6 +146,7 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "kaoyanMechanical",
   "musicRoom",
   "aiMonitor",
+  "mathVideos",
 ];
 
 export const ROOT_TAB_LABELS: Record<RootTab, string> = {
@@ -219,6 +221,7 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   kaoyanMechanical: "考研机械设计基础",
   musicRoom: "B站听歌",
   aiMonitor: "AI 监控室",
+  mathVideos: "数学视频",
 };
 
 /** 主导航常用页：标签旁显示彩色 * */
@@ -332,7 +335,7 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           },
         ],
       },
-      { label: "学习", tabs: ["musicRoom", "aiMonitor"] },
+      { label: "学习", tabs: ["musicRoom", "aiMonitor", "mathVideos"] },
       {
         label: "工作流",
         tabs: ["workflowHall", "aiWorkflow", "modelingWorkflow", "chili3d", "feudal3d", "simpleRobot", "radarTeach", "hexabot", "endfield", "skyrimAi", "gtaBuddy"],

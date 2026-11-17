@@ -7442,6 +7442,121 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // 「数学视频」页：讲题视频仓库（phil_video_build / mech_video_build，媒体不进 git，只扫磁盘）
+  const mathVideoRepoRoots = () => {
+    const codeRoot = path.resolve(PROJECT_ROOT, "..");
+    return [
+      { name: "phil_video_build", dir: path.join(codeRoot, "phil_video_build") },
+      { name: "mech_video_build", dir: path.join(codeRoot, "mech_video_build") },
+    ];
+  };
+  // id = "<repo>/<仓库内相对路径>.mp4"；只允许落在白名单仓库内，防 ../ 越界读盘
+  const mathVideoFilePath = (id) => {
+    const segs = String(id).split("/");
+    const root = mathVideoRepoRoots().find((r) => r.name === segs[0]);
+    if (!root || segs.length < 2) return "";
+    const rel = segs.slice(1).join("/");
+    if (!rel.toLowerCase().endsWith(".mp4")) return "";
+    const rootDir = path.resolve(root.dir);
+    const full = path.resolve(rootDir, rel);
+    return full.startsWith(rootDir + path.sep) ? full : "";
+  };
+  if (req.method === "GET" && pathname === "/api/math-videos") {
+    try {
+      const items = [];
+      const collect = async (root, dir, lesson) => {
+        let names = [];
+        try {
+          names = await fs.readdir(dir);
+        } catch {
+          return;
+        }
+        for (const name of names) {
+          if (!name.toLowerCase().endsWith(".mp4")) continue;
+          const full = path.join(dir, name);
+          try {
+            const st = await fs.stat(full);
+            if (!st.isFile()) continue;
+            items.push({
+              id: `${root.name}/${path.relative(root.dir, full).replace(/\\/g, "/")}`,
+              repo: root.name,
+              lesson,
+              file: name,
+              title: name.replace(/\.mp4$/i, ""),
+              size: st.size,
+              mtimeMs: st.mtimeMs,
+            });
+          } catch { /* 单文件读取失败跳过 */ }
+        }
+      };
+      // seg/subs/audio/clear 是管线中间产物目录、_ 前缀是测试目录，都不算成片
+      const SKIP_LESSON_DIRS = new Set(["audio", "seg", "subs", "clear"]);
+      for (const root of mathVideoRepoRoots()) {
+        if (!existsSync(root.dir)) continue;
+        await collect(root, root.dir, ""); // 仓库根散放的 mp4
+        const entries = await fs.readdir(root.dir, { withFileTypes: true });
+        for (const ent of entries) {
+          if (
+            !ent.isDirectory() ||
+            ent.name.startsWith(".") ||
+            ent.name.startsWith("_") ||
+            SKIP_LESSON_DIRS.has(ent.name)
+          ) continue;
+          await collect(root, path.join(root.dir, ent.name), ent.name);
+        }
+      }
+      items.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      json(res, 200, { ok: true, items });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/math-videos/file") {
+    try {
+      const u = new URL(req.url || "", "http://127.0.0.1");
+      const filePath = mathVideoFilePath(u.searchParams.get("id") ?? "");
+      if (!filePath || !existsSync(filePath)) {
+        json(res, 404, { error: "视频不存在或路径非法" });
+        return;
+      }
+      const total = (await fs.stat(filePath)).size;
+      res.setHeader("Access-Control-Allow-Origin", ALLOW_ORIGIN);
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Cache-Control", "no-store");
+      const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ""));
+      if (range) {
+        let start;
+        let end;
+        if (range[1] === "") {
+          // bytes=-N：取末尾 N 字节
+          start = Math.max(0, total - Math.max(0, parseInt(range[2] || "0", 10)));
+          end = total - 1;
+        } else {
+          start = parseInt(range[1], 10);
+          end = range[2] === "" ? total - 1 : Math.min(parseInt(range[2], 10), total - 1);
+        }
+        if (start >= total || start > end) {
+          res.writeHead(416, { "Content-Range": `bytes */${total}` });
+          res.end();
+          return;
+        }
+        res.writeHead(206, {
+          "Content-Type": "video/mp4",
+          "Content-Range": `bytes ${start}-${end}/${total}`,
+          "Content-Length": end - start + 1,
+        });
+        createReadStream(filePath, { start, end }).pipe(res);
+      } else {
+        res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": total });
+        createReadStream(filePath).pipe(res);
+      }
+    } catch (err) {
+      json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/api/kaoyan/check") {
     try {
       const body = await readJsonBody(req);

@@ -71,6 +71,7 @@ const SketchPage = lazy(() => import("./SketchPage"));
 const KaoyanQuizPage = lazy(() => import("./KaoyanQuizPage"));
 const MusicRoomPage = lazy(() => import("./MusicRoomPage"));
 const AiMonitorRoomPage = lazy(() => import("./AiMonitorRoomPage"));
+const MathVideosPage = lazy(() => import("./MathVideosPage"));
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
 import {
@@ -659,6 +660,8 @@ export default function App() {
       <KaoyanQuizPage subject="mechanical" />
     ) : tab === "aiMonitor" ? (
       <AiMonitorRoomPage />
+    ) : tab === "mathVideos" ? (
+      <MathVideosPage />
     ) : null;
 
   // musicRoom 不进上面的三元：常驻实例切页签不卸载（B站 iframe 重载会从头播）
