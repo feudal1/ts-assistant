@@ -7396,7 +7396,7 @@ const server = createServer(async (req, res) => {
         ? body.choices.map((c) => `${c?.key ?? ""}. ${c?.text ?? ""}`).join("　")
         : "（无选项）";
       // 管线随仓库走：ts-assistant 上一级就是主仓库（本机 E:/code/code，主讲机 E:/code），别写死盘符
-      const repoRoot = path.resolve(__dirname, "..");
+      const repoRoot = path.resolve(PROJECT_ROOT, "..");
       const pipeline = path.join(repoRoot, "python-tools", "phil_video");
       if (!existsSync(path.join(pipeline, "MATH_VIDEO.md"))) {
         json(res, 500, { ok: false, message: `讲题管线不在 ${pipeline}（缺 MATH_VIDEO.md），请先在本机检出 python-tools` });
