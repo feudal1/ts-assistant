@@ -57,6 +57,7 @@ const Chili3dPage = lazy(() => import("./Chili3dPage"));
 const Feudal3dPage = lazy(() => import("./Feudal3dPage"));
 const SimpleRobotPage = lazy(() => import("./SimpleRobotPage"));
 const RadarTeachPage = lazy(() => import("./RadarTeachPage"));
+const HexabotPage = lazy(() => import("./HexabotPage"));
 const EndfieldPage = lazy(() => import("./EndfieldPage"));
 const SkyrimAiPage = lazy(() => import("./SkyrimAiPage"));
 const GtaBuddyPage = lazy(() => import("./GtaBuddyPage"));
@@ -415,6 +416,7 @@ export default function App() {
   const isGraphTab = tab === "knowledgeGraph";
   const isFeudal3dTab = tab === "feudal3d";
   const isRadarTeachTab = tab === "radarTeach";
+  const isHexabotTab = tab === "hexabot";
   const isEndfieldTab = tab === "endfield";
   const isSketchTab = tab === "sketch";
   const isKagurataisenTab = tab === "kagurataisen";
@@ -506,6 +508,8 @@ export default function App() {
         ? "root-main root-main--feudal3d-tab"
         : isRadarTeachTab
           ? "root-main root-main--radar-teach-tab"
+          : isHexabotTab
+            ? "root-main root-main--hexabot-tab"
           : isEndfieldTab
             ? "root-main root-main--endfield-tab"
             : isSketchTab
@@ -543,6 +547,8 @@ export default function App() {
       <SimpleRobotPage />
     ) : tab === "radarTeach" ? (
       <RadarTeachPage />
+    ) : tab === "hexabot" ? (
+      <HexabotPage />
     ) : tab === "endfield" ? (
       <EndfieldPage />
     ) : tab === "skyrimAi" ? (

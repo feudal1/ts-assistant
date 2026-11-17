@@ -1780,7 +1780,8 @@ html.detached-window-orb #root {
 
 /* Feudal3D 三维建模：画布铺满，禁止整页滚动（触摸拖动要留给视图/草图操作） */
 .root-main--feudal3d-tab,
-.root-main--radar-teach-tab {
+.root-main--radar-teach-tab,
+.root-main--hexabot-tab {
   overflow: hidden;
   flex: 1;
   min-height: 0;
