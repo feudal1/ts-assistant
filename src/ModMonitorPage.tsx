@@ -11,6 +11,7 @@ type ModStep = {
   bones?: boolean;
   views?: string[];
   ver?: number;
+  changes?: { bone_moves?: number; vg_changes?: number; lines?: string[] };
 };
 type ModProject = { id: string; steps: ModStep[] };
 
@@ -106,6 +107,11 @@ export default function ModMonitorPage() {
               <div style={{ fontWeight: s.seq === step?.seq ? 600 : 400 }}>
                 #{s.seq} {s.label}
                 {s.bones ? <span style={{ color: "#d4380d", marginLeft: 4, fontSize: 12 }}>骨</span> : null}
+                {s.changes && (s.changes.bone_moves || s.changes.vg_changes) ? (
+                  <span style={{ color: "#3370ff", marginLeft: 4, fontSize: 12 }}>
+                    Δ{s.changes.bone_moves ?? 0}骨/{s.changes.vg_changes ?? 0}权
+                  </span>
+                ) : null}
               </div>
               <div style={{ fontSize: 12, color: "#8f959e" }}>
                 {s.ts}
@@ -134,6 +140,16 @@ export default function ModMonitorPage() {
               {step.caller ? (
                 <div style={{ color: "#8f959e", fontSize: 12, marginTop: 4 }}>
                   改动来源：<code>{step.caller}</code>
+                </div>
+              ) : null}
+              {step.changes?.lines?.length ? (
+                <div style={{ marginTop: 6, fontSize: 12, color: "#646a73", background: "#f5f6f7", borderRadius: 6, padding: "6px 10px" }}>
+                  {(step.changes.bone_moves ?? 0) > 0 || (step.changes.vg_changes ?? 0) > 0 ? (
+                    <div style={{ fontWeight: 600, marginBottom: 2 }}>
+                      骨骼变化 {step.changes.bone_moves ?? 0} · 权重变化 {step.changes.vg_changes ?? 0}
+                    </div>
+                  ) : null}
+                  {step.changes.lines.map((l, i) => <div key={i}>{l}</div>)}
                 </div>
               ) : null}
               {step.meshes?.length ? (
