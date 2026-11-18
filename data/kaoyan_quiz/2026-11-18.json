@@ -1,0 +1,53 @@
+{
+  "date": "2026-11-18",
+  "questions": [
+    {
+      "id": "kq_mwld9tth_s727_zhpj",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T00:12:08.112Z",
+      "source": "import",
+      "origin": "线代视频·特征值与特征向量（BV1SksB6sE4T P5）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $A=\\begin{pmatrix}4 & 1\\\\ 2 & 3\\end{pmatrix}$，求 $A$ 的全部特征值与对应的特征向量。",
+      "answer": "$\\lambda_1=5,\\ \\xi_1=(1,1)^{T}$；$\\lambda_2=2,\\ \\xi_2=(1,-2)^{T}$（均相差非零常数倍）",
+      "analysis": "【本课原题：求特征值与全部特征向量】$|\\lambda I-A|=\\lambda^2-7\\lambda+10=(\\lambda-5)(\\lambda-2)$。$\\lambda=5$：$A-5E=\\begin{pmatrix}-1&1\\\\2&-2\\end{pmatrix}$，得 $\\xi_1=(1,1)^{T}$；$\\lambda=2$：$\\begin{pmatrix}2&1\\\\2&1\\end{pmatrix}$，得 $\\xi_2=(1,-2)^{T}$。验算：两根之和 $7=\\mathrm{tr}(A)$，之积 $10=|A|$。",
+      "copyText": "设 $A=\\begin{pmatrix}4 & 1\\\\ 2 & 3\\end{pmatrix}$，求 $A$ 的全部特征值与对应的特征向量。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwld9tth_2l18_ql7i",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T00:12:08.112Z",
+      "source": "import",
+      "origin": "线代视频·特征值与特征向量（BV1SksB6sE4T P5）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $B=\\begin{pmatrix}2 & 1\\\\ 1 & 2\\end{pmatrix}$，求 $B$ 的全部特征值与对应的特征向量。",
+      "answer": "$\\lambda_1=3,\\ \\xi_1=(1,1)^{T}$；$\\lambda_2=1,\\ \\xi_2=(1,-1)^{T}$",
+      "analysis": "【变式：先用迹与行列式预估两根】$|\\lambda I-B|=\\lambda^2-4\\lambda+3=(\\lambda-3)(\\lambda-1)$。先用迹 $4$ 与行列式 $3$ 预估两根 $3,1$，再分别代回解方程组。",
+      "copyText": "设 $B=\\begin{pmatrix}2 & 1\\\\ 1 & 2\\end{pmatrix}$，求 $B$ 的全部特征值与对应的特征向量。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwld9tth_pq3r_ch9a",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T00:12:08.112Z",
+      "source": "import",
+      "origin": "线代视频·特征值与特征向量（BV1SksB6sE4T P5）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $C=\\begin{pmatrix}1 & 2\\\\ 2 & 1\\end{pmatrix}$，求 $C$ 的全部特征值与对应的特征向量。",
+      "answer": "$\\lambda_1=3,\\ \\xi_1=(1,1)^{T}$；$\\lambda_2=-1,\\ \\xi_2=(1,-1)^{T}$",
+      "analysis": "【课后：这一题会出现负的特征值】$|\\lambda I-C|=\\lambda^2-2\\lambda-3=(\\lambda-3)(\\lambda+1)$。出现负特征值也照常解：$\\lambda=-1$ 时 $C-(-1)E=\\begin{pmatrix}2&2\\\\2&2\\end{pmatrix}$，得 $(1,-1)^{T}$。",
+      "copyText": "设 $C=\\begin{pmatrix}1 & 2\\\\ 2 & 1\\end{pmatrix}$，求 $C$ 的全部特征值与对应的特征向量。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
