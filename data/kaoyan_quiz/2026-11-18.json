@@ -288,6 +288,54 @@
       "difficulty": "课后题",
       "model": "",
       "req": ""
+    },
+    {
+      "id": "kq_mwm2e2sl_8oov_e1wd",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T11:55:16.771Z",
+      "source": "import",
+      "origin": "线代视频·逆矩阵（BV1SksB6sE4T P11）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $A=\\begin{pmatrix}3 & 1\\\\ 5 & 2\\end{pmatrix}$，求 $A^{-1}$。",
+      "answer": "$A^{-1}=\\begin{pmatrix}2 & -1\\\\ -5 & 3\\end{pmatrix}$",
+      "analysis": "【本课原题：det=1，套公式直接出】$\\det A=3\\cdot2-1\\cdot5=1$。主对角交换、副对角变号、除以行列式：$A^{-1}=\\frac{1}{1}\\begin{pmatrix}2&-1\\\\-5&3\\end{pmatrix}$。验算 $AA^{-1}=E$。",
+      "copyText": "设 $A=\\begin{pmatrix}3 & 1\\\\ 5 & 2\\end{pmatrix}$，求 $A^{-1}$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwm2e2sl_1z43_espw",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T11:55:16.771Z",
+      "source": "import",
+      "origin": "线代视频·逆矩阵（BV1SksB6sE4T P11）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $B=\\begin{pmatrix}2 & 1\\\\ 4 & 3\\end{pmatrix}$，求 $B^{-1}$。",
+      "answer": "$B^{-1}=\\frac{1}{2}\\begin{pmatrix}3 & -1\\\\ -4 & 2\\end{pmatrix}=\\begin{pmatrix}3/2 & -1/2\\\\ -2 & 1\\end{pmatrix}$",
+      "analysis": "【变式：det=2，分母这回不是 1】$\\det B=2\\cdot3-1\\cdot4=2$，这回分母不是 1：$B^{-1}=\\frac{1}{2}\\begin{pmatrix}3&-1\\\\-4&2\\end{pmatrix}$。",
+      "copyText": "设 $B=\\begin{pmatrix}2 & 1\\\\ 4 & 3\\end{pmatrix}$，求 $B^{-1}$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwm2e2sm_zn16_b016",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T11:55:16.771Z",
+      "source": "import",
+      "origin": "线代视频·逆矩阵（BV1SksB6sE4T P11）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $C=\\begin{pmatrix}1 & 2\\\\ 2 & 4\\end{pmatrix}$，求 $C^{-1}$。",
+      "answer": "$C^{-1}$ 不存在——$\\det C=1\\cdot4-2\\cdot2=0$，奇异阵",
+      "analysis": "【课后：先算 det 再动手】先算 $\\det C=0$，不可逆。第二行是第一行的 2 倍，两行相关，变换把平面压成直线，救不回来。",
+      "copyText": "设 $C=\\begin{pmatrix}1 & 2\\\\ 2 & 4\\end{pmatrix}$，求 $C^{-1}$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
     }
   ]
 }
