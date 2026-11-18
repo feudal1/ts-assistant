@@ -12,6 +12,7 @@ type ModStep = {
   branch?: string;
   bad?: boolean;
   views?: string[];
+  bviews?: string[];
   ver?: number;
   changes?: { bone_moves?: number; vg_changes?: number; lines?: string[] };
 };
@@ -65,6 +66,7 @@ export default function ModMonitorPage() {
   const [error, setError] = useState("");
   const [lastPoll, setLastPoll] = useState("");
   const [zoomView, setZoomView] = useState<string | null>(null);
+  const [showBones, setShowBones] = useState(false);
   const followRef = useRef(followLatest);
   const projectRef = useRef(projectId);
   followRef.current = followLatest;
@@ -116,6 +118,7 @@ export default function ModMonitorPage() {
     : allSteps.filter((s) => (s.branch ?? "main") === line);
   const step = steps.find((s) => s.seq === selectedSeq) ?? steps[steps.length - 1];
   const views = step?.views?.length ? step.views : DEFAULT_VIEWS;
+  const viewSrc = (v: string) => (showBones && step?.bviews?.includes(v) ? `${v}_b` : v);
 
   return (
     <div style={{ display: "flex", height: "100%", minHeight: 0, fontSize: 14, color: "#1f2329" }}>
@@ -219,11 +222,29 @@ export default function ModMonitorPage() {
                 <div style={{ color: "#8f959e", fontSize: 12, marginTop: 4 }}>网格：{step.meshes.join("、")}</div>
               ) : null}
             </div>
+            <div style={{ marginBottom: 8, display: "flex", gap: 8, alignItems: "center" }}>
+              <button
+                onClick={() => setShowBones(!showBones)}
+                disabled={!step.bviews?.length}
+                title={step.bviews?.length ? "切换骨骼标记显示" : "此步骤无骨骼标记图（旧快照）"}
+                style={{
+                  padding: "3px 12px", borderRadius: 5, cursor: step.bviews?.length ? "pointer" : "not-allowed",
+                  border: "1px solid #dee0e3", fontSize: 13,
+                  background: showBones ? "#3370ff" : "#fff", color: showBones ? "#fff" : "#1f2329",
+                  opacity: step.bviews?.length ? 1 : 0.5,
+                }}
+              >
+                骨骼标记：{showBones ? "开" : "关"}
+              </button>
+              {step.bviews?.length ? null : (
+                <span style={{ fontSize: 12, color: "#8f959e" }}>旧快照骨骼已烘焙进图，新快照起可切换</span>
+              )}
+            </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 12 }}>
               {views.map((v) => (
                 <figure key={v} style={{ margin: 0 }}>
                   <img
-                    src={imgUrl(project.id, step, v)}
+                    src={imgUrl(project.id, step, viewSrc(v))}
                     alt={VIEW_LABELS[v] ?? v}
                     onClick={() => setZoomView(v)}
                     title="点击放大"
@@ -250,7 +271,7 @@ export default function ModMonitorPage() {
           }}
         >
           <img
-            src={imgUrl(project.id, step, zoomView)}
+            src={imgUrl(project.id, step, viewSrc(zoomView))}
             alt={VIEW_LABELS[zoomView] ?? zoomView}
             style={{ maxWidth: "96vw", maxHeight: "90vh", objectFit: "contain", borderRadius: 6, boxShadow: "0 8px 40px rgba(0,0,0,0.5)" }}
           />
