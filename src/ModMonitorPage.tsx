@@ -40,6 +40,9 @@ const VIEW_LABELS: Record<string, string> = {
   elbow_front: "折肘90°·正",
   elbow_back: "折肘90°·背",
   elbow_side: "折肘90°·侧",
+  elbowu_front: "屈肘向上90°·正",
+  elbowu_back: "屈肘向上90°·背",
+  elbowu_side: "屈肘向上90°·侧",
 };
 const DEFAULT_VIEWS = ["front", "back", "side", "top"];
 const POLL_MS = 4000;
