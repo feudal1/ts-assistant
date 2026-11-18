@@ -56,16 +56,7 @@ function ok($data) {
 function looks_like_minor($title, $extra = "") {
   $text = $title . " " . $extra;
   $pats = [
-    '/\bloli(?:ta|con|cons)?\b/i',
-    '/\bshota(?:con|cons)?\b/i',
-    '/\bunder[\s-]?age\b/i',
-    '/\bpre[\s-]?teens?\b/i',
-    '/\b(?:child|children)\b/i',
-    '/\bkids?\b/i',
-    '/\boppai[\s-]?loli\b/i',
-    '/\blittle[\s-]+(?:girl|boy|child|children)\b/i',
-    '/幼女|幼男|萝莉|蘿莉|罗莉|羅莉|正太/u',
-    '/ロリ(?:コン)?|ショタ(?:コン)?/u',
+    
   ];
   foreach ($pats as $re) {
     if (preg_match($re, $text)) return true;
