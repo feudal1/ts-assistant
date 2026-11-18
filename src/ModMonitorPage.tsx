@@ -28,9 +28,15 @@ const VIEW_LABELS: Record<string, string> = {
   pose_rot2_back: "改动骨侧弯·背",
   pose_rot2_front: "改动骨侧弯·正",
   pose_rot2_side: "改动骨侧弯·侧",
-  phys_chest: "物理·胸",
-  phys_veil: "物理·头纱",
-  phys_sleeve: "物理·袖",
+  phys_chest_front: "物理·胸·正",
+  phys_chest_side: "物理·胸·侧",
+  phys_chest_back: "物理·胸·背",
+  phys_veil_front: "物理·头纱·正",
+  phys_veil_side: "物理·头纱·侧",
+  phys_veil_back: "物理·头纱·背",
+  phys_sleeve_front: "物理·袖·正",
+  phys_sleeve_side: "物理·袖·侧",
+  phys_sleeve_back: "物理·袖·背",
 };
 const DEFAULT_VIEWS = ["front", "back", "side", "top"];
 const POLL_MS = 4000;
