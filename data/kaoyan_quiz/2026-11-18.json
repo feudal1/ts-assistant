@@ -96,6 +96,54 @@
       "difficulty": "课后题",
       "model": "",
       "req": ""
+    },
+    {
+      "id": "kq_mwlnvo15_iig2_xflu",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T05:09:03.208Z",
+      "source": "import",
+      "origin": "线代视频·施密特正交化（BV1SksB6sE4T P7）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "用施密特正交化把 $\\alpha_1=\\begin{pmatrix}1\\\\2\\\\1\\end{pmatrix},\\alpha_2=\\begin{pmatrix}0\\\\1\\\\1\\end{pmatrix},\\alpha_3=\\begin{pmatrix}1\\\\3\\\\2\\end{pmatrix}$ 化为正交向量组。",
+      "answer": "$\\beta_1=(1,2,1)^{T}$，$\\beta_2=(-1,0,1)^{T}$，$\\beta_3=\\boldsymbol{0}$（$\\alpha_3$ 线性相关被自动剔除）",
+      "analysis": "【本课原题：正交化，留意 β3 出零】$\\beta_1=\\alpha_1$；$\\alpha_2\\cdot\\beta_1=3$、$\\beta_1\\cdot\\beta_1=6$，$\\beta_2=\\alpha_2-\\frac{1}{2}\\beta_1=(-\\frac{1}{2},0,\\frac{1}{2})^{T}\\sim(-1,0,1)^{T}$；$\\alpha_3\\cdot\\beta_1=9$、$\\alpha_3\\cdot\\beta_2=1$，$\\beta_3=\\alpha_3-\\frac{3}{2}\\beta_1-\\frac{1}{2}\\beta_2=(0,0,0)^{T}$——因为 $\\alpha_3=\\alpha_1+\\alpha_2$ 本来就在平面内。",
+      "copyText": "用施密特正交化把 $\\alpha_1=\\begin{pmatrix}1\\\\2\\\\1\\end{pmatrix},\\alpha_2=\\begin{pmatrix}0\\\\1\\\\1\\end{pmatrix},\\alpha_3=\\begin{pmatrix}1\\\\3\\\\2\\end{pmatrix}$ 化为正交向量组。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwlnvo15_xcj2_6046",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T05:09:03.208Z",
+      "source": "import",
+      "origin": "线代视频·施密特正交化（BV1SksB6sE4T P7）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "用施密特正交化把 $c_1=\\begin{pmatrix}1\\\\1\\\\0\\end{pmatrix},c_2=\\begin{pmatrix}1\\\\0\\\\1\\end{pmatrix},c_3=\\begin{pmatrix}0\\\\1\\\\1\\end{pmatrix}$ 化为正交向量组。",
+      "answer": "$\\beta_1=(1,1,0)^{T}$，$\\beta_2=(1,-1,2)^{T}$，$\\beta_3=(-1,1,1)^{T}$（三个无关向量出三根 β）",
+      "analysis": "【变式：三个无关向量，能出三根 β】$c_2\\cdot\\beta_1=1$，$\\beta_2=c_2-\\frac{1}{2}\\beta_1=(\\frac{1}{2},-\\frac{1}{2},1)^{T}\\sim(1,-1,2)^{T}$；$c_3\\cdot\\beta_1=1$、$c_3\\cdot\\beta_2=1$，$\\beta_3=c_3-\\frac{1}{2}\\beta_1-\\frac{1}{6}\\beta_2=(-\\frac{2}{3},\\frac{2}{3},\\frac{2}{3})^{T}\\sim(-1,1,1)^{T}$。验证两两内积均为 0。",
+      "copyText": "用施密特正交化把 $c_1=\\begin{pmatrix}1\\\\1\\\\0\\end{pmatrix},c_2=\\begin{pmatrix}1\\\\0\\\\1\\end{pmatrix},c_3=\\begin{pmatrix}0\\\\1\\\\1\\end{pmatrix}$ 化为正交向量组。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwlnvo15_2blq_s3ze",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T05:09:03.208Z",
+      "source": "import",
+      "origin": "线代视频·施密特正交化（BV1SksB6sE4T P7）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $a_1=\\begin{pmatrix}1\\\\0\\\\1\\end{pmatrix},a_2=\\begin{pmatrix}2\\\\1\\\\0\\end{pmatrix}$，$A=(a_1,a_2)$，求 $A$ 的 $QR$ 分解。",
+      "answer": "$Q=\\begin{pmatrix}1/\\sqrt{2}&1/\\sqrt{3}\\\\0&1/\\sqrt{3}\\\\1/\\sqrt{2}&-1/\\sqrt{3}\\end{pmatrix}$，$R=\\begin{pmatrix}\\sqrt{2}&\\sqrt{2}\\\\0&\\sqrt{3}\\end{pmatrix}$",
+      "analysis": "【课后：做 QR 分解，写出 R 的上三角】$\\beta_1=a_1$，$\\|\\beta_1\\|=\\sqrt{2}$；$a_2\\cdot\\beta_1=2$，$\\beta_2=a_2-\\beta_1=(1,1,-1)^{T}$，$\\|\\beta_2\\|=\\sqrt{3}$。$Q$ 为两列单位化，$R$ 的对角是 $\\|\\beta_i\\|$、右上是 $a_2\\cdot e_1=\\sqrt{2}$。",
+      "copyText": "设 $a_1=\\begin{pmatrix}1\\\\0\\\\1\\end{pmatrix},a_2=\\begin{pmatrix}2\\\\1\\\\0\\end{pmatrix}$，$A=(a_1,a_2)$，求 $A$ 的 $QR$ 分解。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
     }
   ]
 }
