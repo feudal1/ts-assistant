@@ -37,6 +37,9 @@ const VIEW_LABELS: Record<string, string> = {
   phys_sleeve_front: "物理·袖·正",
   phys_sleeve_side: "物理·袖·侧",
   phys_sleeve_back: "物理·袖·背",
+  elbow_front: "折肘90°·正",
+  elbow_back: "折肘90°·背",
+  elbow_side: "折肘90°·侧",
 };
 const DEFAULT_VIEWS = ["front", "back", "side", "top"];
 const POLL_MS = 4000;
