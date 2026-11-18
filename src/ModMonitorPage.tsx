@@ -53,6 +53,7 @@ export default function ModMonitorPage() {
   const [line, setLine] = useState<string>("main");
   const [error, setError] = useState("");
   const [lastPoll, setLastPoll] = useState("");
+  const [zoomView, setZoomView] = useState<string | null>(null);
   const followRef = useRef(followLatest);
   const projectRef = useRef(projectId);
   followRef.current = followLatest;
@@ -86,6 +87,15 @@ export default function ModMonitorPage() {
     const t = window.setInterval(() => void refresh(), POLL_MS);
     return () => window.clearInterval(t);
   }, [refresh]);
+
+  useEffect(() => {
+    if (!zoomView) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setZoomView(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomView]);
 
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const allSteps = project?.steps ?? [];
@@ -204,7 +214,9 @@ export default function ModMonitorPage() {
                   <img
                     src={imgUrl(project.id, step, v)}
                     alt={VIEW_LABELS[v] ?? v}
-                    style={{ width: "100%", borderRadius: 6, border: "1px solid #dee0e3", background: "#f5f6f7", display: "block" }}
+                    onClick={() => setZoomView(v)}
+                    title="点击放大"
+                    style={{ width: "100%", borderRadius: 6, border: "1px solid #dee0e3", background: "#f5f6f7", display: "block", cursor: "zoom-in" }}
                   />
                   <figcaption style={{ textAlign: "center", color: "#646a73", padding: "4px 0" }}>
                     {VIEW_LABELS[v] ?? v}
@@ -217,6 +229,25 @@ export default function ModMonitorPage() {
           <div style={{ color: "#8f959e" }}>等待第一份快照…（每 {POLL_MS / 1000} 秒自动刷新{lastPoll ? `，上次 ${lastPoll}` : ""}）</div>
         )}
       </main>
+      {zoomView && step ? (
+        <div
+          onClick={() => setZoomView(null)}
+          style={{
+            position: "fixed", inset: 0, zIndex: 1000, background: "rgba(15,17,20,0.82)",
+            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+            cursor: "zoom-out", padding: 24,
+          }}
+        >
+          <img
+            src={imgUrl(project.id, step, zoomView)}
+            alt={VIEW_LABELS[zoomView] ?? zoomView}
+            style={{ maxWidth: "96vw", maxHeight: "90vh", objectFit: "contain", borderRadius: 6, boxShadow: "0 8px 40px rgba(0,0,0,0.5)" }}
+          />
+          <div style={{ color: "#e8eaed", marginTop: 10, fontSize: 13 }}>
+            {VIEW_LABELS[zoomView] ?? zoomView} · 点击任意处或 Esc 关闭
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
