@@ -659,6 +659,11 @@
       readerMeta.textContent = images.length ? `${images.length} 页${extra}` : "";
       if (data.title) readerTitle.textContent = data.title;
       if (data.url) readerOrigin.href = data.url;
+      if (Array.isArray(data.tags) && data.tags.length) {
+        g.tags = data.tags;
+        renderReaderAuthors(data.tags);
+        patchStoredTags(g.gid || g.id, g.token, authorOnlyTags(data.tags));
+      }
       if (!images.length) {
         readerPages.innerHTML = '<p class="empty">没有可显示的图片。可用右上角打开原站。</p>';
         return;
@@ -699,6 +704,74 @@
     try { history.back(); } catch { /* ignore */ }
   }
 
+
+  function patchStoredTags(gid, token, tags) {
+    const keyOf = (x) => `${x.gid || x.id}:${x.token}`;
+    const want = `${gid}:${token}`;
+    let changed = false;
+    const apply = (storageKey) => {
+      const list = loadJson(storageKey);
+      let hit = false;
+      const next = list.map((x) => {
+        if (keyOf(x) !== want) return x;
+        hit = true;
+        return { ...x, tags };
+      });
+      if (hit) {
+        saveJson(storageKey, next);
+        changed = true;
+      }
+      return next;
+    };
+    apply(FAVORITES_KEY);
+    apply(HISTORY_KEY);
+    return changed;
+  }
+
+  const tagAttempted = new Set();
+  let tagInflight = 0;
+  const TAG_CONCURRENCY = 3;
+
+  function attachAuthorButtons(g) {
+    const key = itemKey(g);
+    const wrap = [...document.querySelectorAll(".card-wrap")].find((el) => el.dataset.key === key);
+    if (!wrap) return;
+    const actions = wrap.querySelector(".card-actions");
+    if (!actions || actions.querySelector(".eh-author-row")) return;
+    const row = authorButtonsEl(g.tags);
+    if (row) actions.appendChild(row);
+  }
+
+  function fillSavedTags(items) {
+    const pending = (items || []).filter((g) => g.tags === undefined && !tagAttempted.has(itemKey(g)));
+    const startNext = () => {
+      while (tagInflight < TAG_CONCURRENCY) {
+        const item = pending.find((g) => !tagAttempted.has(itemKey(g)));
+        if (!item) return;
+        const key = itemKey(item);
+        tagAttempted.add(key);
+        tagInflight += 1;
+        fetch(apiUrl({ action: "meta", gid: item.gid || item.id, token: item.token }))
+          .then((r) => r.json())
+          .then((data) => {
+            if (!data || !data.ok || !Array.isArray(data.tags)) return;
+            const tags = authorOnlyTags(data.tags);
+            item.tags = tags;
+            patchStoredTags(item.gid || item.id, item.token, tags);
+            attachAuthorButtons(item);
+          })
+          .catch(() => {
+            tagAttempted.delete(key);
+          })
+          .finally(() => {
+            tagInflight -= 1;
+            startNext();
+          });
+      }
+    };
+    startNext();
+  }
+
   function renderSaved(mode) {
     const isHistory = mode === "history";
     const items = isHistory ? readHistory() : readFavorites();
@@ -712,6 +785,7 @@
       items.forEach((g) => frag.appendChild(cardEl(g, { inSaved: true })));
       savedGrid.appendChild(frag);
       refreshStars();
+      fillSavedTags(items);
     }
   }
 

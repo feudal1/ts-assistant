@@ -34,6 +34,8 @@ if ($action === "list") {
   handle_list();
 } elseif ($action === "detail") {
   handle_detail();
+} elseif ($action === "meta") {
+  handle_meta();
 } elseif ($action === "image") {
   handle_image_json();
 } else {
@@ -284,7 +286,11 @@ function merge_search($user, $opts = []) {
   if ($base !== "") $parts[] = $base;
   $excludeAi = !array_key_exists("excludeAi", $opts) || $opts["excludeAi"] !== false;
   $excludeGay = !array_key_exists("excludeGay", $opts) || $opts["excludeGay"] !== false;
+  $chineseOnly = !empty($opts["chineseOnly"]);
   $extras = [];
+  if ($chineseOnly && strpos($lower, "language:chinese") === false) {
+    $extras[] = "language:chinese$";
+  }
   if ($excludeAi) $extras = array_merge($extras, $AI_SEARCH_EXCLUDES);
   if ($excludeGay) $extras = array_merge($extras, $GAY_SEARCH_EXCLUDES);
   foreach (($opts["customExcludes"] ?? []) as $term) {
@@ -379,6 +385,23 @@ function gallery_passes($g, $opts = []) {
   foreach (($opts["customExcludes"] ?? []) as $term) {
     if (gallery_hits_exclude_term($g, $term)) return false;
   }
+  if (!empty($opts["chineseOnly"]) && !gallery_is_chinese($g)) return false;
+  return true;
+}
+
+/** Same leftover heuristic as ehContentFilters.tsx hasChineseLanguage. */
+function gallery_is_chinese($g) {
+  $langTags = [];
+  foreach (($g["tags"] ?? []) as $t) {
+    $low = strtolower(trim((string)$t));
+    if (strpos($low, "language:") === 0) $langTags[] = $low;
+  }
+  if ($langTags) return in_array("language:chinese", $langTags, true);
+  $title = (string)($g["title"] ?? "");
+  if (preg_match('/[\[【(（]\s*(?:chinese(?:\s*translated)?|中文|漢化|汉化|中国翻訳|中国翻译)\s*[\]】)）]/iu', $title)) {
+    return true;
+  }
+  // No language:* tags: keep (official f_search already applied language:chinese$).
   return true;
 }
 
@@ -402,11 +425,13 @@ function handle_list() {
   $next = preg_match('/^\d+$/', (string)($_GET["next"] ?? "")) ? (string)$_GET["next"] : "";
   $excludeAi = parse_bool_query("excludeAi", true);
   $excludeGay = parse_bool_query("excludeGay", true);
+  $chineseOnly = parse_bool_query("chinese", false);
   $customExcludes = parse_custom_excludes();
   $filterOpts = [
     "excludeAi" => $excludeAi,
     "excludeGay" => $excludeGay,
     "customExcludes" => $customExcludes,
+    "chineseOnly" => $chineseOnly,
   ];
   $search = merge_search($searchRaw, $filterOpts);
 
@@ -454,9 +479,41 @@ function handle_list() {
       "excludeGay" => $excludeGay,
       "custom" => $customExcludes,
       "excludeMinor" => true,
+      "chineseOnly" => $chineseOnly,
     ],
     "resultCount" => $resultCount,
   ]);
+}
+
+
+function parse_gallery_tags($html) {
+  $found = [];
+  $seen = [];
+  $block = "";
+  if (preg_match('/id="taglist"[\s\S]*?<\/table>/i', (string)$html, $m)) $block = $m[0];
+  if ($block === "") return $found;
+  $add = function ($raw) use (&$found, &$seen) {
+    $t = decode_ent($raw);
+    $t = str_replace("+", " ", $t);
+    $t = preg_replace("/\\s+/", " ", trim($t));
+    if (!preg_match("/^[a-z][a-z0-9]*:.+/i", $t)) return;
+    $key = strtolower($t);
+    if (isset($seen[$key])) return;
+    $seen[$key] = true;
+    $found[] = $t;
+  };
+  if (preg_match_all('/\\bid="(?:ta_|td_)([^"]+)"/i', $block, $ms)) {
+    foreach ($ms[1] as $raw) $add($raw);
+  }
+  if (!$found) {
+    if (preg_match_all('/\\btitle="([^"]+)"/i', $block, $ms)) {
+      foreach ($ms[1] as $raw) $add($raw);
+    }
+    if (preg_match_all('#/tag/([^"?#\\s]+)#i', $block, $ms)) {
+      foreach ($ms[1] as $raw) $add(rawurldecode(str_replace("+", " ", $raw)));
+    }
+  }
+  return $found;
 }
 
 function parse_gallery_html($html, $gid) {
@@ -498,7 +555,28 @@ function parse_gallery_html($html, $gid) {
       $thumbPageLast = max(0, max(array_map("intval", $lm[1])) - 1);
     }
   }
-  return ["title" => $title, "fileCount" => $fileCount, "pages" => $pages, "thumbPageLast" => $thumbPageLast];
+  return ["title" => $title, "fileCount" => $fileCount, "pages" => $pages, "thumbPageLast" => $thumbPageLast, "tags" => parse_gallery_tags($html)];
+}
+
+
+function handle_meta() {
+  global $EH;
+  $gid = trim((string)($_GET["gid"] ?? $_GET["id"] ?? ""));
+  $token = trim((string)($_GET["token"] ?? ""));
+  if (!preg_match('/^\d+$/', $gid) || !preg_match('/^[a-f0-9]+$/i', $token)) {
+    fail(400, "gid and token required");
+  }
+  $firstUrl = "{$EH}/g/{$gid}/{$token}/";
+  [$ok, $status, $html, $err] = eh_fetch($firstUrl, 25);
+  if (!$ok) fail($status >= 400 ? $status : 502, $err, ["blocked" => $status === 503]);
+  $head = parse_gallery_html($html, $gid);
+  ok([
+    "gid" => (int)$gid,
+    "token" => $token,
+    "title" => $head["title"],
+    "fileCount" => $head["fileCount"],
+    "tags" => $head["tags"],
+  ]);
 }
 
 function handle_detail() {
@@ -540,6 +618,7 @@ function handle_detail() {
     "url" => $firstUrl,
     "fileCount" => $fileCount ?: count($pages),
     "truncated" => $truncated,
+    "tags" => $head["tags"] ?? [],
     "images" => array_map(function ($p) {
       return [
         "index" => $p["index"],
@@ -715,7 +794,7 @@ function handle_image_action($action) {
     return;
   }
   header("Content-Type: " . ($ctype ?: "image/jpeg"));
-  header("Cache-Control: public, max-age=300");
+  header("Cache-Control: public, max-age=604800");
   header("X-Robots-Tag: noindex, nofollow");
   echo $body;
 }

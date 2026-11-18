@@ -22,6 +22,21 @@
     } catch { /* ignore */ }
   }
 
+  const CHINESE_KEY = "ehentai.direct.chinese.v1";
+  function readChineseOnly() {
+    try {
+      const raw = localStorage.getItem(CHINESE_KEY);
+      return raw === "1" || raw === "true";
+    } catch {
+      return false;
+    }
+  }
+  function persistChineseOnly(v) {
+    try {
+      localStorage.setItem(CHINESE_KEY, v ? "1" : "0");
+    } catch { /* ignore */ }
+  }
+
   const FILTERS_KEY = "eh.contentFilters.v1";
   const MAX_CUSTOM_TERM_LEN = 80;
   const MAX_CUSTOM_TERMS = 30;
@@ -95,6 +110,7 @@
     else if (filters.excludeAi) parts.push("已排除 AI Generated");
     else if (filters.excludeGay) parts.push("已排除 Gay（yaoi）");
     if (filters.custom.length) parts.push(`已排除 ${filters.custom.length} 项自定义`);
+    if (state.chineseOnly) parts.push("仅中文翻译");
     parts.push("已过滤疑似未成年标签");
     return `用本地网络打开，不经过组网。${parts.join(" · ")}。图片来自原站。`;
   }
@@ -105,8 +121,9 @@
     if (filters.excludeGay) excl.push("Gay");
     if (filters.custom.length) excl.push(`${filters.custom.length} 项自定义`);
     if (CONTENT_KIND === "manga") excl.push("疑似未成年标签");
-    if (!excl.length) return `没有匹配的画廊（${head}）`;
-    return `没有匹配的画廊（${head}，已排除 ${excl.join(" / ")}）`;
+    const zh = state.chineseOnly ? "，仅中文翻译" : "";
+    if (!excl.length) return `没有匹配的画廊（${head}${zh}）`;
+    return `没有匹配的画廊（${head}，已排除 ${excl.join(" / ")}${zh}）`;
   }
   function compactFilterSummary(filters) {
     if (filters.excludeAi || filters.excludeGay || filters.custom.length) {
@@ -122,6 +139,7 @@
   const state = {
     search: "",
     minRating: readMinRating(),
+    chineseOnly: readChineseOnly(),
     contentFilters: { excludeAi: true, excludeGay: true, custom: [] },
     next: "",
     loading: false,
@@ -154,6 +172,7 @@
   const readerAuthors = $("readerAuthors");
   const sentinel = $("sentinel");
   const starsEl = $("stars");
+  const chineseBtn = $("chineseBtn");
 
 
   function authorOnlyTags(tags) {
@@ -322,6 +341,13 @@
     });
   }
 
+  function markChinese() {
+    if (!chineseBtn) return;
+    chineseBtn.classList.toggle("is-active", state.chineseOnly);
+    chineseBtn.setAttribute("aria-pressed", state.chineseOnly ? "true" : "false");
+    chineseBtn.title = state.chineseOnly ? "关闭中文筛选（显示全部语言）" : "只显示中文翻译";
+  }
+
   function apiUrl(params) {
     const u = new URL("api.php", window.location.href);
     Object.entries(params).forEach(([k, v]) => {
@@ -351,8 +377,9 @@
   function statusText() {
     const q = state.search ? ` · 搜索「${state.search}」` : "";
     const star = state.minRating != null ? ` · ≥ ${state.minRating}★` : " · 不限星级";
+    const zh = state.chineseOnly ? " · 仅中文" : "";
     const tail = state.loading ? " · 加载中…" : state.hasMore ? "" : " · 已全部加载";
-    return `按时间 · 已加载 ${state.items.length} 条${star}${q}${tail}`;
+    return `按时间 · 已加载 ${state.items.length} 条${star}${zh}${q}${tail}`;
   }
 
 
@@ -572,6 +599,7 @@
       moreEl.textContent = "加载更多…";
     }
     markStars();
+    markChinese();
     try {
       const filters = state.contentFilters;
       const params = {
@@ -579,6 +607,7 @@
         search: state.search,
         excludeAi: filters.excludeAi ? "1" : "0",
         excludeGay: filters.excludeGay ? "1" : "0",
+        chinese: state.chineseOnly ? "1" : "0",
         exclude: filters.custom,
       };
       if (state.minRating != null) params.minRating = state.minRating;
@@ -630,15 +659,257 @@
     return loadList({ append: false });
   }
 
-  async function openGallery(g) {
-    pushHistory(g);
+  const READER_CACHE_MAX_GALLERIES = 6;
+  const READER_CACHE_MAX_BYTES = 200 * 1024 * 1024;
+  const READER_META_SS_KEY = "ehentai.direct.readerMeta.v1";
+  const IMAGE_FETCH_CONCURRENCY = 4;
+  const readerCache = new Map();
+  let readerCacheBytes = 0;
+  let readerCacheProtectedKey = null;
+  let readerObjectUrls = [];
+  let readerOpenKey = null;
+  let readerEpoch = 0;
+  const readerFillInflight = new Map();
+
+  function readerCacheKey(gid, token) {
+    return `${gid}-${token}`;
+  }
+
+  function revokeReaderObjectUrls() {
+    for (const u of readerObjectUrls) {
+      try { URL.revokeObjectURL(u); } catch { /* ignore */ }
+    }
+    readerObjectUrls = [];
+  }
+
+  function touchReaderCache(entry) {
+    entry.lastAccess = Date.now();
+    readerCache.delete(entry.key);
+    readerCache.set(entry.key, entry);
+  }
+
+  function evictReaderCache() {
+    while (readerCache.size > READER_CACHE_MAX_GALLERIES || readerCacheBytes > READER_CACHE_MAX_BYTES) {
+      let oldest = null;
+      for (const e of readerCache.values()) {
+        if (e.key === readerCacheProtectedKey) continue;
+        if (!oldest || e.lastAccess < oldest.lastAccess) oldest = e;
+      }
+      if (!oldest) break;
+      readerCacheBytes -= oldest.bytes;
+      readerCache.delete(oldest.key);
+    }
+  }
+
+  function getReaderCache(gid, token) {
+    const e = readerCache.get(readerCacheKey(gid, token));
+    if (!e) return null;
+    touchReaderCache(e);
+    return e;
+  }
+
+  function isGalleryFullyCached(gid, token) {
+    const e = getReaderCache(gid, token);
+    return Boolean(e && e.meta.pages.length > 0 && e.images.size >= e.meta.pages.length);
+  }
+
+  function persistReaderMeta(key, meta) {
+    try {
+      const raw = sessionStorage.getItem(READER_META_SS_KEY);
+      const all = raw ? JSON.parse(raw) : {};
+      all[key] = meta;
+      const keys = Object.keys(all);
+      if (keys.length > 40) {
+        for (const k of keys.slice(0, keys.length - 40)) delete all[k];
+      }
+      sessionStorage.setItem(READER_META_SS_KEY, JSON.stringify(all));
+    } catch { /* quota */ }
+  }
+
+  function compactReaderMeta(meta) {
+    return {
+      title: meta.title || "",
+      tags: Array.isArray(meta.tags) ? meta.tags : [],
+      fileCount: meta.fileCount ?? null,
+      url: meta.url || "",
+      truncated: Boolean(meta.truncated),
+      pages: (meta.pages || []).map((im) => ({
+        index: im.index,
+        viewPath: im.viewPath,
+      })),
+    };
+  }
+
+  function putReaderMeta(gid, token, meta) {
+    const key = readerCacheKey(gid, token);
+    const stored = compactReaderMeta(meta);
+    let e = readerCache.get(key);
+    if (!e) {
+      e = { key, meta: stored, images: new Map(), bytes: 0, lastAccess: Date.now() };
+      readerCache.set(key, e);
+    } else {
+      e.meta = stored;
+      touchReaderCache(e);
+    }
+    persistReaderMeta(key, stored);
+    evictReaderCache();
+    return e;
+  }
+
+  function getReaderMetaFromSession(gid, token) {
+    try {
+      const raw = sessionStorage.getItem(READER_META_SS_KEY);
+      if (!raw) return null;
+      const all = JSON.parse(raw);
+      const meta = all[readerCacheKey(gid, token)];
+      if (!meta || !Array.isArray(meta.pages) || !meta.pages.length) return null;
+      return compactReaderMeta(meta);
+    } catch {
+      return null;
+    }
+  }
+
+  function putReaderImage(gid, token, index, blob) {
+    const key = readerCacheKey(gid, token);
+    let e = readerCache.get(key);
+    if (!e) {
+      e = {
+        key,
+        meta: { title: "", tags: [], fileCount: null, url: "", truncated: false, pages: [] },
+        images: new Map(),
+        bytes: 0,
+        lastAccess: Date.now(),
+      };
+      readerCache.set(key, e);
+    }
+    const prev = e.images.get(index);
+    if (prev) {
+      e.bytes -= prev.size;
+      readerCacheBytes -= prev.size;
+    }
+    e.images.set(index, blob);
+    e.bytes += blob.size;
+    readerCacheBytes += blob.size;
+    touchReaderCache(e);
+    evictReaderCache();
+  }
+
+  async function fetchReaderImageBlob(src) {
+    const res = await fetch(src, { credentials: "omit" });
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (!res.ok || ct.includes("application/json") || ct.includes("text/html")) {
+      throw new Error(`bad image ${res.status}`);
+    }
+    const blob = await res.blob();
+    if (!blob.size) throw new Error("empty image");
+    return blob;
+  }
+
+  function applyBlobToOpenReader(key, index, blob) {
+    if (readerOpenKey !== key || readerEl.hidden) return;
+    const img = readerPages.querySelector(`img[data-page="${index}"]`);
+    if (!img) return;
+    if (img.src && img.src.startsWith("blob:")) {
+      try { URL.revokeObjectURL(img.src); } catch { /* ignore */ }
+      readerObjectUrls = readerObjectUrls.filter((u) => u !== img.src);
+    }
+    const url = URL.createObjectURL(blob);
+    readerObjectUrls.push(url);
+    img.src = url;
+  }
+
+  function renderReaderPages(pages, imagesMap, key) {
+    revokeReaderObjectUrls();
+    const frag = document.createDocumentFragment();
+    pages.forEach((im) => {
+      const fig = document.createElement("figure");
+      fig.className = "reader-page";
+      const img = document.createElement("img");
+      img.alt = `第 ${im.index} 页`;
+      img.dataset.page = String(im.index);
+      img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
+      const blob = imagesMap && imagesMap.get(im.index);
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        readerObjectUrls.push(url);
+        img.src = url;
+      }
+      const cap = document.createElement("figcaption");
+      cap.textContent = String(im.index);
+      fig.appendChild(img);
+      fig.appendChild(cap);
+      frag.appendChild(fig);
+    });
+    readerPages.innerHTML = "";
+    readerPages.appendChild(frag);
+    readerOpenKey = key;
+  }
+
+  async function fillImagesIntoCache(gid, token, pages) {
+    const key = readerCacheKey(gid, token);
+    const prevProtect = readerCacheProtectedKey;
+    readerCacheProtectedKey = key;
+    try {
+      const pending = pages.filter((im) => {
+        const e = readerCache.get(key);
+        return !e || !e.images.has(im.index);
+      });
+      let cursor = 0;
+      const n = Math.min(IMAGE_FETCH_CONCURRENCY, Math.max(pending.length, 0));
+      const workers = Array.from({ length: n }, async () => {
+        while (cursor < pending.length) {
+          const im = pending[cursor++];
+          if (!im) return;
+          const existing = readerCache.get(key);
+          if (existing && existing.images.has(im.index)) {
+            applyBlobToOpenReader(key, im.index, existing.images.get(im.index));
+            continue;
+          }
+          try {
+            const blob = await fetchReaderImageBlob(apiUrl({ action: "imgfile", view: im.viewPath }));
+            putReaderImage(gid, token, im.index, blob);
+            applyBlobToOpenReader(key, im.index, blob);
+          } catch {
+            /* leave placeholder; reopen can retry */
+          }
+        }
+      });
+      await Promise.all(workers);
+    } finally {
+      if (readerCacheProtectedKey === key) readerCacheProtectedKey = prevProtect;
+    }
+  }
+
+  function ensureImagesCached(gid, token, pages) {
+    const key = readerCacheKey(gid, token);
+    if (readerFillInflight.has(key)) return readerFillInflight.get(key);
+    const p = fillImagesIntoCache(gid, token, pages).finally(() => {
+      if (readerFillInflight.get(key) === p) readerFillInflight.delete(key);
+    });
+    readerFillInflight.set(key, p);
+    return p;
+  }
+
+  function applyGalleryChrome(g, meta) {
+    if (meta && meta.title) readerTitle.textContent = meta.title;
+    else readerTitle.textContent = g.title || "";
+    const url = (meta && meta.url) || g.url || `https://e-hentai.org/g/${g.gid || g.id}/${g.token}/`;
+    readerOrigin.href = url;
+    const pages = (meta && meta.pages) || [];
+    const extra = meta && meta.truncated ? "（部分页因超时未全部列出）" : "";
+    readerMeta.textContent = pages.length ? `${pages.length} 页${extra}` : "";
+    const tags = (meta && Array.isArray(meta.tags) && meta.tags.length) ? meta.tags : g.tags;
+    if (meta && Array.isArray(meta.tags) && meta.tags.length) {
+      g.tags = meta.tags;
+      patchStoredTags(g.gid || g.id, g.token, authorOnlyTags(meta.tags));
+    }
+    renderReaderAuthors(tags);
+  }
+
+  function showReaderShell(g) {
     readerEl.hidden = false;
-    readerTitle.textContent = g.title || "";
-    readerOrigin.href = g.url || `https://e-hentai.org/g/${g.gid || g.id}/${g.token}/`;
-    readerOrigin.style.display = "";
-    readerPages.innerHTML = '<p class="empty">读取页列表…</p>';
-    readerMeta.textContent = "";
-    renderReaderAuthors(g.tags);
+    applyGalleryChrome(g, null);
     document.documentElement.style.overflow = "hidden";
     try {
       const base = window.history.state && typeof window.history.state === "object" ? window.history.state : {};
@@ -647,48 +918,76 @@
     } catch {
       state.readerPushed = false;
     }
+  }
+
+  async function openGallery(g) {
+    pushHistory(g);
+    const gid = g.gid || g.id;
+    const token = g.token;
+    const key = readerCacheKey(gid, token);
+    const epoch = ++readerEpoch;
+    readerOpenKey = key;
+    showReaderShell(g);
+
+    if (isGalleryFullyCached(gid, token)) {
+      const e = getReaderCache(gid, token);
+      applyGalleryChrome(g, e.meta);
+      renderReaderPages(e.meta.pages, e.images, key);
+      return;
+    }
+
+    let meta = null;
+    const mem = readerCache.get(key);
+    if (mem && mem.meta && mem.meta.pages && mem.meta.pages.length) meta = mem.meta;
+    if (!meta) meta = getReaderMetaFromSession(gid, token);
+    if (meta && meta.pages && meta.pages.length) {
+      const e = putReaderMeta(gid, token, meta);
+      applyGalleryChrome(g, e.meta);
+      renderReaderPages(e.meta.pages, e.images, key);
+      ensureImagesCached(gid, token, e.meta.pages);
+      return;
+    }
+
+    readerPages.innerHTML = '<p class="empty">读取页列表…</p>';
+    readerMeta.textContent = "";
     try {
       const data = await (await fetch(apiUrl({
         action: "detail",
-        gid: g.gid || g.id,
-        token: g.token,
+        gid,
+        token,
       }))).json();
+      if (epoch !== readerEpoch) return;
       if (!data.ok) throw new Error(data.error || "打开失败");
       const images = data.images || [];
-      const extra = data.truncated ? "（部分页因超时未全部列出）" : "";
-      readerMeta.textContent = images.length ? `${images.length} 页${extra}` : "";
-      if (data.title) readerTitle.textContent = data.title;
-      if (data.url) readerOrigin.href = data.url;
+      const detailMeta = {
+        title: data.title || g.title || "",
+        tags: Array.isArray(data.tags) ? data.tags : [],
+        fileCount: data.fileCount ?? images.length,
+        url: data.url || "",
+        truncated: Boolean(data.truncated),
+        pages: images,
+      };
       if (!images.length) {
+        applyGalleryChrome(g, detailMeta);
         readerPages.innerHTML = '<p class="empty">没有可显示的图片。可用右上角打开原站。</p>';
         return;
       }
-      const frag = document.createDocumentFragment();
-      images.forEach((im) => {
-        const fig = document.createElement("figure");
-        fig.className = "reader-page";
-        const img = document.createElement("img");
-        img.alt = `第 ${im.index} 页`;
-        img.loading = "lazy";
-        img.referrerPolicy = "no-referrer";
-        img.src = apiUrl({ action: "imgfile", view: im.viewPath });
-        const cap = document.createElement("figcaption");
-        cap.textContent = String(im.index);
-        fig.appendChild(img);
-        fig.appendChild(cap);
-        frag.appendChild(fig);
-      });
-      readerPages.innerHTML = "";
-      readerPages.appendChild(frag);
+      const e = putReaderMeta(gid, token, detailMeta);
+      applyGalleryChrome(g, e.meta);
+      renderReaderPages(e.meta.pages, e.images, key);
+      ensureImagesCached(gid, token, e.meta.pages);
     } catch (err) {
+      if (epoch !== readerEpoch) return;
       readerPages.innerHTML = `<p class="error">${escapeHtml(err && err.message ? err.message : String(err))}</p>`;
     }
   }
 
   function hideReader() {
     readerEl.hidden = true;
+    revokeReaderObjectUrls();
     readerPages.innerHTML = "";
     readerAuthors.innerHTML = "";
+    readerOpenKey = null;
     document.documentElement.style.overflow = "";
   }
 
@@ -697,6 +996,74 @@
     if (!state.readerPushed) return;
     state.readerPushed = false;
     try { history.back(); } catch { /* ignore */ }
+  }
+
+
+  function patchStoredTags(gid, token, tags) {
+    const keyOf = (x) => `${x.gid || x.id}:${x.token}`;
+    const want = `${gid}:${token}`;
+    let changed = false;
+    const apply = (storageKey) => {
+      const list = loadJson(storageKey);
+      let hit = false;
+      const next = list.map((x) => {
+        if (keyOf(x) !== want) return x;
+        hit = true;
+        return { ...x, tags };
+      });
+      if (hit) {
+        saveJson(storageKey, next);
+        changed = true;
+      }
+      return next;
+    };
+    apply(FAVORITES_KEY);
+    apply(HISTORY_KEY);
+    return changed;
+  }
+
+  const tagAttempted = new Set();
+  let tagInflight = 0;
+  const TAG_CONCURRENCY = 3;
+
+  function attachAuthorButtons(g) {
+    const key = itemKey(g);
+    const wrap = [...document.querySelectorAll(".card-wrap")].find((el) => el.dataset.key === key);
+    if (!wrap) return;
+    const actions = wrap.querySelector(".card-actions");
+    if (!actions || actions.querySelector(".eh-author-row")) return;
+    const row = authorButtonsEl(g.tags);
+    if (row) actions.appendChild(row);
+  }
+
+  function fillSavedTags(items) {
+    const pending = (items || []).filter((g) => g.tags === undefined && !tagAttempted.has(itemKey(g)));
+    const startNext = () => {
+      while (tagInflight < TAG_CONCURRENCY) {
+        const item = pending.find((g) => !tagAttempted.has(itemKey(g)));
+        if (!item) return;
+        const key = itemKey(item);
+        tagAttempted.add(key);
+        tagInflight += 1;
+        fetch(apiUrl({ action: "meta", gid: item.gid || item.id, token: item.token }))
+          .then((r) => r.json())
+          .then((data) => {
+            if (!data || !data.ok || !Array.isArray(data.tags)) return;
+            const tags = authorOnlyTags(data.tags);
+            item.tags = tags;
+            patchStoredTags(item.gid || item.id, item.token, tags);
+            attachAuthorButtons(item);
+          })
+          .catch(() => {
+            tagAttempted.delete(key);
+          })
+          .finally(() => {
+            tagInflight -= 1;
+            startNext();
+          });
+      }
+    };
+    startNext();
   }
 
   function renderSaved(mode) {
@@ -712,6 +1079,7 @@
       items.forEach((g) => frag.appendChild(cardEl(g, { inSaved: true })));
       savedGrid.appendChild(frag);
       refreshStars();
+      fillSavedTags(items);
     }
   }
 
@@ -782,6 +1150,16 @@
     leaveSaved();
     resetAndLoad();
   });
+  if (chineseBtn) {
+    chineseBtn.addEventListener("click", () => {
+      state.chineseOnly = !state.chineseOnly;
+      persistChineseOnly(state.chineseOnly);
+      markChinese();
+      updateIntro();
+      leaveSaved();
+      resetAndLoad();
+    });
+  }
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !readerEl.hidden) closeReader();
   });
@@ -811,6 +1189,7 @@
 
   updateIntro();
   markStars();
+  markChinese();
   updateSavedButtons();
   loadList({ append: false });
 })();

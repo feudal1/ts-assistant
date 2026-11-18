@@ -8,7 +8,7 @@ header("X-Robots-Tag: noindex, nofollow");
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>E-Hentai 直连图库</title>
-  <link rel="stylesheet" href="style.css?v=20261118-no-filter-btn">
+  <link rel="stylesheet" href="style.css?v=20261118-zh-cache">
 </head>
 <body>
   <div class="shell">
@@ -22,6 +22,7 @@ header("X-Robots-Tag: noindex, nofollow");
         <button type="submit">搜索</button>
         <button type="button" id="homeBtn">首页</button>
         <button type="button" id="reloadBtn">刷新</button>
+        <button type="button" id="chineseBtn" aria-pressed="false" title="只显示中文翻译">中文</button>
         <button type="button" id="historyBtn">历史</button>
         <button type="button" id="favBtn">收藏</button>
         <span class="muted" id="status"></span>
@@ -62,6 +63,6 @@ header("X-Robots-Tag: noindex, nofollow");
     </div>
     <div class="reader-scroll" id="readerPages"></div>
   </div>
-  <script src="app.js?v=20261118-no-filter-btn"></script>
+  <script src="app.js?v=20261118-zh-cache"></script>
 </body>
 </html>

@@ -293,7 +293,7 @@ function saveJsonList<T>(key: string, items: T[]): void {
 type SavableGallery = Pick<EhGallery, "gid" | "token" | "title" | "thumb" | "rating" | "path"> & { tags?: string[] };
 
 function toSavedItem(g: SavableGallery): EhSavedItem {
-  return {
+  const item: EhSavedItem = {
     gid: g.gid,
     token: g.token,
     title: g.title || "",
@@ -301,6 +301,9 @@ function toSavedItem(g: SavableGallery): EhSavedItem {
     rating: typeof g.rating === "number" ? g.rating : 0,
     path: g.path || `/g/${g.gid}/${g.token}/`,
   };
+  const known = authorOnlyTags(g.tags);
+  if (g.tags && g.tags.length) item.tags = known;
+  return item;
 }
 
 function savedToGallery(item: EhSavedItem): EhGallery {
@@ -2956,6 +2959,7 @@ function EhFavoritesPage({
       const url = new URL(`${EH_PROXY_PREFIX}/api/gallery`, window.location.origin);
       url.searchParams.set("gid", String(item.gid));
       url.searchParams.set("token", item.token);
+      url.searchParams.set("meta", "1");
       void fetchEhJson<{ ok?: boolean; tags?: string[] }>(url.toString())
         .then(({ ok, data }) => {
           if (!ok || !data.ok || !Array.isArray(data.tags)) return;

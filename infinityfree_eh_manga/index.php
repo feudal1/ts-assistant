@@ -8,7 +8,7 @@ header("X-Robots-Tag: noindex, nofollow");
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>E-Hentai 中文漫画直连</title>
-  <link rel="stylesheet" href="style.css?v=20261118-eh-manga-no-filter-btn">
+  <link rel="stylesheet" href="style.css?v=20261118-eh-manga-fav-authors">
 </head>
 <body>
   <div class="shell">
@@ -62,6 +62,6 @@ header("X-Robots-Tag: noindex, nofollow");
     </div>
     <div class="reader-scroll" id="readerPages"></div>
   </div>
-  <script src="app.js?v=20261118-eh-manga-no-filter-btn"></script>
+  <script src="app.js?v=20261118-eh-manga-fav-authors"></script>
 </body>
 </html>

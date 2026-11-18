@@ -44,6 +44,8 @@ if ($action === "list") {
   handle_list();
 } elseif ($action === "detail") {
   handle_detail();
+} elseif ($action === "meta") {
+  handle_meta();
 } elseif ($action === "image") {
   handle_image_json();
 } else {
@@ -488,6 +490,37 @@ function handle_list() {
   ]);
 }
 
+
+function parse_gallery_tags($html) {
+  $found = [];
+  $seen = [];
+  $block = "";
+  if (preg_match('/id="taglist"[\s\S]*?<\/table>/i', (string)$html, $m)) $block = $m[0];
+  if ($block === "") return $found;
+  $add = function ($raw) use (&$found, &$seen) {
+    $t = decode_ent($raw);
+    $t = str_replace("+", " ", $t);
+    $t = preg_replace("/\\s+/", " ", trim($t));
+    if (!preg_match("/^[a-z][a-z0-9]*:.+/i", $t)) return;
+    $key = strtolower($t);
+    if (isset($seen[$key])) return;
+    $seen[$key] = true;
+    $found[] = $t;
+  };
+  if (preg_match_all('/\\bid="(?:ta_|td_)([^"]+)"/i', $block, $ms)) {
+    foreach ($ms[1] as $raw) $add($raw);
+  }
+  if (!$found) {
+    if (preg_match_all('/\\btitle="([^"]+)"/i', $block, $ms)) {
+      foreach ($ms[1] as $raw) $add($raw);
+    }
+    if (preg_match_all('#/tag/([^"?#\\s]+)#i', $block, $ms)) {
+      foreach ($ms[1] as $raw) $add(rawurldecode(str_replace("+", " ", $raw)));
+    }
+  }
+  return $found;
+}
+
 function parse_gallery_html($html, $gid) {
   $title = "";
   if (preg_match('/<h1 id="gn">([\s\S]*?)<\/h1>/i', $html, $m)) {
@@ -527,7 +560,28 @@ function parse_gallery_html($html, $gid) {
       $thumbPageLast = max(0, max(array_map("intval", $lm[1])) - 1);
     }
   }
-  return ["title" => $title, "fileCount" => $fileCount, "pages" => $pages, "thumbPageLast" => $thumbPageLast];
+  return ["title" => $title, "fileCount" => $fileCount, "pages" => $pages, "thumbPageLast" => $thumbPageLast, "tags" => parse_gallery_tags($html)];
+}
+
+
+function handle_meta() {
+  global $EH;
+  $gid = trim((string)($_GET["gid"] ?? $_GET["id"] ?? ""));
+  $token = trim((string)($_GET["token"] ?? ""));
+  if (!preg_match('/^\d+$/', $gid) || !preg_match('/^[a-f0-9]+$/i', $token)) {
+    fail(400, "gid and token required");
+  }
+  $firstUrl = "{$EH}/g/{$gid}/{$token}/";
+  [$ok, $status, $html, $err] = eh_fetch($firstUrl, 25);
+  if (!$ok) fail($status >= 400 ? $status : 502, $err, ["blocked" => $status === 503]);
+  $head = parse_gallery_html($html, $gid);
+  ok([
+    "gid" => (int)$gid,
+    "token" => $token,
+    "title" => $head["title"],
+    "fileCount" => $head["fileCount"],
+    "tags" => $head["tags"],
+  ]);
 }
 
 function handle_detail() {
@@ -569,6 +623,7 @@ function handle_detail() {
     "url" => $firstUrl,
     "fileCount" => $fileCount ?: count($pages),
     "truncated" => $truncated,
+    "tags" => $head["tags"] ?? [],
     "images" => array_map(function ($p) {
       return [
         "index" => $p["index"],
