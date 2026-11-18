@@ -8234,7 +8234,7 @@ const server = createServer(async (req, res) => {
       const p = String(u.searchParams.get("p") || "");
       const s = String(u.searchParams.get("s") || "");
       const v = String(u.searchParams.get("v") || "");
-      if (!/^[A-Za-z0-9_-]+$/.test(p) || !/^\d+$/.test(s) || !/^[a-z]+$/.test(v)) {
+      if (!/^[A-Za-z0-9_-]+$/.test(p) || !/^\d+$/.test(s) || !/^[a-z_]+$/.test(v)) {
         json(res, 400, { error: "参数非法" });
         return;
       }
