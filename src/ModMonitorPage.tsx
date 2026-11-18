@@ -22,6 +22,8 @@ const VIEW_LABELS: Record<string, string> = {
   back: "背面",
   side: "侧面",
   top: "俯视",
+  pose_rot: "改动骨前弯30°",
+  pose_rot2: "改动骨侧弯-30°",
 };
 const DEFAULT_VIEWS = ["front", "back", "side", "top"];
 const POLL_MS = 4000;
