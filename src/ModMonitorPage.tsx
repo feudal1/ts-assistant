@@ -9,6 +9,7 @@ type ModStep = {
   ts: string;
   meshes?: string[];
   bones?: boolean;
+  branch?: string;
   views?: string[];
   ver?: number;
   changes?: { bone_moves?: number; vg_changes?: number; lines?: string[] };
@@ -33,6 +34,7 @@ export default function ModMonitorPage() {
   const [projectId, setProjectId] = useState<string>("");
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [followLatest, setFollowLatest] = useState(true);
+  const [mainOnly, setMainOnly] = useState(true);
   const [error, setError] = useState("");
   const [lastPoll, setLastPoll] = useState("");
   const followRef = useRef(followLatest);
@@ -54,7 +56,8 @@ export default function ModMonitorPage() {
       if (pid !== projectRef.current) setProjectId(pid);
       if (followRef.current) {
         const proj = list.find((p) => p.id === pid);
-        const max = Math.max(0, ...(proj?.steps.map((s) => s.seq) ?? [0]));
+        const mainSteps = (proj?.steps ?? []).filter((s) => s.branch !== "bad");
+        const max = Math.max(0, ...(mainSteps.map((s) => s.seq) ?? [0]));
         setSelectedSeq(max || null);
       }
     } catch (e) {
@@ -69,7 +72,8 @@ export default function ModMonitorPage() {
   }, [refresh]);
 
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
-  const steps = project?.steps ?? [];
+  const allSteps = project?.steps ?? [];
+  const steps = mainOnly ? allSteps.filter((s) => s.branch !== "bad") : allSteps;
   const step = steps.find((s) => s.seq === selectedSeq) ?? steps[steps.length - 1];
   const views = step?.views?.length ? step.views : DEFAULT_VIEWS;
 
@@ -91,6 +95,10 @@ export default function ModMonitorPage() {
             <input type="checkbox" checked={followLatest} onChange={(e) => setFollowLatest(e.target.checked)} />
             跟随最新步骤
           </label>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 4, fontSize: 13 }}>
+            <input type="checkbox" checked={mainOnly} onChange={(e) => setMainOnly(e.target.checked)} />
+            只看主线（隐藏坏线分支）
+          </label>
         </div>
         <div style={{ flex: 1, overflowY: "auto" }}>
           {[...steps].reverse().map((s) => (
@@ -100,12 +108,14 @@ export default function ModMonitorPage() {
               style={{
                 display: "block", width: "100%", textAlign: "left", padding: "8px 12px",
                 border: "none", borderBottom: "1px solid #f0f0f0", cursor: "pointer",
-                background: s.seq === step?.seq ? "#e8f3ff" : "#fff",
+                background: s.seq === step?.seq ? "#e8f3ff" : (s.branch === "bad" ? "#fafafa" : "#fff"),
                 borderLeft: s.seq === step?.seq ? "3px solid #3370ff" : "3px solid transparent",
+                opacity: s.branch === "bad" ? 0.55 : 1,
               }}
             >
               <div style={{ fontWeight: s.seq === step?.seq ? 600 : 400 }}>
                 #{s.seq} {s.label}
+                {s.branch === "bad" ? <span style={{ color: "#fff", background: "#c03639", borderRadius: 3, padding: "0 4px", marginLeft: 4, fontSize: 11 }}>坏线</span> : null}
                 {s.bones ? <span style={{ color: "#d4380d", marginLeft: 4, fontSize: 12 }}>骨</span> : null}
                 {s.changes && (s.changes.bone_moves || s.changes.vg_changes) ? (
                   <span style={{ color: "#3370ff", marginLeft: 4, fontSize: 12 }}>
@@ -131,7 +141,10 @@ export default function ModMonitorPage() {
         {step && project ? (
           <>
             <div style={{ marginBottom: 12 }}>
-              <div style={{ fontSize: 18, fontWeight: 600 }}>#{step.seq} {step.label}</div>
+              <div style={{ fontSize: 18, fontWeight: 600 }}>
+              #{step.seq} {step.label}
+              {step.branch === "bad" ? <span style={{ color: "#fff", background: "#c03639", borderRadius: 4, padding: "1px 6px", marginLeft: 8, fontSize: 12 }}>坏线分支</span> : null}
+            </div>
               <div style={{ color: "#646a73", marginTop: 4 }}>
                 {step.ts}
                 {step.note ? ` · ${step.note}` : ""}
