@@ -34,7 +34,7 @@ export default function ModMonitorPage() {
   const [projectId, setProjectId] = useState<string>("");
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [followLatest, setFollowLatest] = useState(true);
-  const [mainOnly, setMainOnly] = useState(true);
+  const [line, setLine] = useState<"main" | "bad" | "all">("main");
   const [error, setError] = useState("");
   const [lastPoll, setLastPoll] = useState("");
   const followRef = useRef(followLatest);
@@ -73,7 +73,9 @@ export default function ModMonitorPage() {
 
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const allSteps = project?.steps ?? [];
-  const steps = mainOnly ? allSteps.filter((s) => s.branch !== "bad") : allSteps;
+  const steps = line === "all" ? allSteps
+    : allSteps.filter((s) => (line === "bad" ? s.branch === "bad" : s.branch !== "bad"));
+  const badCount = allSteps.filter((s) => s.branch === "bad").length;
   const step = steps.find((s) => s.seq === selectedSeq) ?? steps[steps.length - 1];
   const views = step?.views?.length ? step.views : DEFAULT_VIEWS;
 
@@ -95,10 +97,20 @@ export default function ModMonitorPage() {
             <input type="checkbox" checked={followLatest} onChange={(e) => setFollowLatest(e.target.checked)} />
             跟随最新步骤
           </label>
-          <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 4, fontSize: 13 }}>
-            <input type="checkbox" checked={mainOnly} onChange={(e) => setMainOnly(e.target.checked)} />
-            只看主线（隐藏坏线分支）
-          </label>
+          <div style={{ display: "flex", gap: 4, marginTop: 8 }}>
+            {([["main", `主线 ${allSteps.length - badCount}`], ["bad", `坏线 ${badCount}`], ["all", `全部 ${allSteps.length}`]] as const).map(([k, t]) => (
+              <button
+                key={k}
+                onClick={() => setLine(k)}
+                style={{
+                  flex: 1, padding: "3px 0", fontSize: 12, cursor: "pointer",
+                  border: "1px solid #dee0e3", borderRadius: 4,
+                  background: line === k ? (k === "bad" ? "#c03639" : "#3370ff") : "#fff",
+                  color: line === k ? "#fff" : "#1f2329",
+                }}
+              >{t}</button>
+            ))}
+          </div>
         </div>
         <div style={{ flex: 1, overflowY: "auto" }}>
           {[...steps].reverse().map((s) => (
