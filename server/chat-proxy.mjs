@@ -8239,7 +8239,12 @@ const server = createServer(async (req, res) => {
         return;
       }
       const rootResolved = path.resolve(MOD_MONITOR_ROOT);
-      const file = path.resolve(rootResolved, p, s.padStart(3, "0"), `${v}.png`);
+      let file = path.resolve(rootResolved, p, s.padStart(3, "0"), `${v}.png`);
+      let ctype = "image/png";
+      if (!existsSync(file)) {
+        const alt = file.replace(/\.png$/, ".gif");
+        if (existsSync(alt)) { file = alt; ctype = "image/gif"; }
+      }
       if (!file.startsWith(rootResolved + path.sep)) {
         json(res, 400, { error: "参数非法" });
         return;
@@ -8250,7 +8255,7 @@ const server = createServer(async (req, res) => {
       }
       const buf = await fs.readFile(file);
       res.writeHead(200, {
-        "Content-Type": "image/png",
+        "Content-Type": ctype,
         "Access-Control-Allow-Origin": ALLOW_ORIGIN,
         "Cache-Control": "no-store",
       });

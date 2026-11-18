@@ -22,8 +22,15 @@ const VIEW_LABELS: Record<string, string> = {
   back: "背面",
   side: "侧面",
   top: "俯视",
-  pose_rot: "改动骨前弯30°",
-  pose_rot2: "改动骨侧弯-30°",
+  pose_rot_back: "改动骨前弯·背",
+  pose_rot_front: "改动骨前弯·正",
+  pose_rot_side: "改动骨前弯·侧",
+  pose_rot2_back: "改动骨侧弯·背",
+  pose_rot2_front: "改动骨侧弯·正",
+  pose_rot2_side: "改动骨侧弯·侧",
+  phys_chest: "物理·胸",
+  phys_veil: "物理·头纱",
+  phys_sleeve: "物理·袖",
 };
 const DEFAULT_VIEWS = ["front", "back", "side", "top"];
 const POLL_MS = 4000;
