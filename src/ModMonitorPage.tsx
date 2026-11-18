@@ -46,6 +46,8 @@ const VIEW_LABELS: Record<string, string> = {
   elbow1_front: "右肘特写·前",
   elbow1_side: "右肘特写·侧",
   elbow1_back: "右肘特写·后",
+  phys_elbow_side: "折肘物理·侧",
+  phys_elbow_front: "折肘物理·前",
 };
 const DEFAULT_VIEWS = ["front", "back", "side", "top"];
 const POLL_MS = 4000;
