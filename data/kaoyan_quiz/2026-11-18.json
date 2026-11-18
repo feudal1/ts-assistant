@@ -144,6 +144,54 @@
       "difficulty": "课后题",
       "model": "",
       "req": ""
+    },
+    {
+      "id": "kq_mwlnvrfo_fewp_3woj",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T05:09:07.620Z",
+      "source": "import",
+      "origin": "线代视频·实对称矩阵正交对角化（BV1SksB6sE4T P8）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $A=\\begin{pmatrix}2 & 1 & 1\\\\ 1 & 2 & 1\\\\ 1 & 1 & 2\\end{pmatrix}$，求正交矩阵 $Q$ 使 $Q^{T}AQ=\\Lambda$ 为对角阵。",
+      "answer": "$\\Lambda=\\begin{pmatrix}1&0&0\\\\0&1&0\\\\0&0&4\\end{pmatrix}$，$Q=\\begin{pmatrix}1/\\sqrt{2}&1/\\sqrt{6}&1/\\sqrt{3}\\\\-1/\\sqrt{2}&1/\\sqrt{6}&1/\\sqrt{3}\\\\0&-2/\\sqrt{6}&1/\\sqrt{3}\\end{pmatrix}$",
+      "analysis": "【本课原题：λ=1 重根空间要施密特】$|\\lambda E-A|=(\\lambda-1)^2(\\lambda-4)$，$\\lambda=1$（二重）、$4$。$\\lambda=1$：$x_1+x_2+x_3=0$，取 $u_1=(1,-1,0)^{T},u_2=(1,0,-1)^{T}$，施密特 $v_2=u_2-\\frac{1}{2}u_1=(\\frac{1}{2},\\frac{1}{2},-1)^{T}\\sim(1,1,-2)^{T}$；$\\lambda=4$：$u_3=(1,1,1)^{T}$。单位化后拼成 $Q$。",
+      "copyText": "设 $A=\\begin{pmatrix}2 & 1 & 1\\\\ 1 & 2 & 1\\\\ 1 & 1 & 2\\end{pmatrix}$，求正交矩阵 $Q$ 使 $Q^{T}AQ=\\Lambda$ 为对角阵。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwlnvrfo_949x_sr0y",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T05:09:07.620Z",
+      "source": "import",
+      "origin": "线代视频·实对称矩阵正交对角化（BV1SksB6sE4T P8）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $B=\\begin{pmatrix}0 & 1 & 1\\\\ 1 & 0 & 1\\\\ 1 & 1 & 0\\end{pmatrix}$，求正交矩阵 $Q$ 使 $Q^{T}BQ=\\Lambda$。",
+      "answer": "$\\Lambda=\\begin{pmatrix}-1&0&0\\\\0&-1&0\\\\0&0&2\\end{pmatrix}$，$Q$ 可与本课原题取同一个",
+      "analysis": "【变式：λ=−1 二重，同一个垂直平面】$B=J-I$：$\\lambda=-1$（二重，同一平面 $x_1+x_2+x_3=0$）、$2$（$(1,1,1)^{T}$）。特征空间与上一题完全相同，$Q$ 直接复用，只是 $\\Lambda$ 换成 $(-1,-1,2)$。",
+      "copyText": "设 $B=\\begin{pmatrix}0 & 1 & 1\\\\ 1 & 0 & 1\\\\ 1 & 1 & 0\\end{pmatrix}$，求正交矩阵 $Q$ 使 $Q^{T}BQ=\\Lambda$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwlnvrfo_g9tg_g0rq",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T05:09:07.620Z",
+      "source": "import",
+      "origin": "线代视频·实对称矩阵正交对角化（BV1SksB6sE4T P8）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $C=\\begin{pmatrix}2 & 0 & 0\\\\ 0 & 3 & 2\\\\ 0 & 2 & 3\\end{pmatrix}$，求正交矩阵 $Q$ 使 $Q^{T}CQ=\\Lambda$。",
+      "answer": "$\\Lambda=\\begin{pmatrix}1&0&0\\\\0&2&0\\\\0&0&5\\end{pmatrix}$，$Q=\\begin{pmatrix}0&1&0\\\\1/\\sqrt{2}&0&1/\\sqrt{2}\\\\-1/\\sqrt{2}&0&1/\\sqrt{2}\\end{pmatrix}$",
+      "analysis": "【课后：特征值全不同，不用施密特】$\\lambda=1,2,5$ 全不同（$\\mathrm{tr}=8$、$\\det=10$ 验证），特征向量 $(0,1,-1)^{T},(1,0,0)^{T},(0,1,1)^{T}$ 天然两两垂直，单位化即可，不用施密特。",
+      "copyText": "设 $C=\\begin{pmatrix}2 & 0 & 0\\\\ 0 & 3 & 2\\\\ 0 & 2 & 3\\end{pmatrix}$，求正交矩阵 $Q$ 使 $Q^{T}CQ=\\Lambda$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
     }
   ]
 }
