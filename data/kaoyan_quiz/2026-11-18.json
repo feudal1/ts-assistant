@@ -336,6 +336,54 @@
       "difficulty": "课后题",
       "model": "",
       "req": ""
+    },
+    {
+      "id": "kq_mwm2e6bh_93rb_5o0j",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T11:55:21.341Z",
+      "source": "import",
+      "origin": "线代视频·消元法（BV1SksB6sE4T P12）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "用消元法解 $\\begin{cases}3x_1+x_2=5\\\\5x_1+2x_2=9\\end{cases}$。",
+      "answer": "$x_1=1$，$x_2=2$",
+      "analysis": "【本课原题：消元求解，和逆矩阵对答案 (1,2)】增广阵 $\\begin{pmatrix}3&1&|&5\\\\5&2&|&9\\end{pmatrix}$，$r_2-\\frac{5}{3}r_1$ 得 $(0,\\frac{1}{3}\\,|\\,\\frac{2}{3})$，即 $x_2=2$；回代 $3x_1+2=5$ 得 $x_1=1$。与逆矩阵课同一题，答案对上。",
+      "copyText": "用消元法解 $\\begin{cases}3x_1+x_2=5\\\\5x_1+2x_2=9\\end{cases}$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwm2e6bh_01d2_2z0o",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T11:55:21.341Z",
+      "source": "import",
+      "origin": "线代视频·消元法（BV1SksB6sE4T P12）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "用消元法解 $\\begin{cases}x_1+x_2+x_3=6\\\\x_1+2x_2+3x_3=14\\\\x_1+4x_2+9x_3=36\\end{cases}$。",
+      "answer": "$x_1=1$，$x_2=2$，$x_3=3$",
+      "analysis": "【变式：3×3，消元回代走全程】$r_2-r_1$：$x_2+2x_3=8$；$r_3-r_1$：$3x_2+8x_3=30$。后者减前者 3 倍：$2x_3=6$，$x_3=3$。回代 $x_2=2$、$x_1=1$。验算三式全对。",
+      "copyText": "用消元法解 $\\begin{cases}x_1+x_2+x_3=6\\\\x_1+2x_2+3x_3=14\\\\x_1+4x_2+9x_3=36\\end{cases}$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwm2e6bh_qlme_5a39",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T11:55:21.341Z",
+      "source": "import",
+      "origin": "线代视频·消元法（BV1SksB6sE4T P12）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "判断方程组 $\\begin{cases}x_1+2x_2=3\\\\2x_1+4x_2=7\\end{cases}$ 是否有解。",
+      "answer": "无解——消元出矛盾行 $0=1$",
+      "analysis": "【课后：先别算，看会不会出矛盾行】$r_2-2r_1$ 得 $\\begin{pmatrix}1&2&|&3\\\\0&0&|&1\\end{pmatrix}$，第二行 $0=1$ 矛盾。系数矩阵两行成比例，$r(A)=1<r(A|b)=2$。",
+      "copyText": "判断方程组 $\\begin{cases}x_1+2x_2=3\\\\2x_1+4x_2=7\\end{cases}$ 是否有解。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
     }
   ]
 }
