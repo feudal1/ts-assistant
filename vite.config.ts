@@ -233,11 +233,24 @@ function servePackedBuildOnTunnelPlugin(): Plugin {
             return;
           }
         }
-        // /api 全量交给 chat-proxy 代理：公网隧道 Host 在上面的 isFeudal3dPublicPath
-        // 关卡已把非 feudal3d 路径 403 掉，能走到这里的公网请求只剩 feudal3d/tunnel 接口；
-        // mesh(100.x/*.ts.net) 是私有组网，按注释本意应服务完整助手 API（此前把
-        // /api/* 当静态路径处理回 index.html 200，导致页面 postJson 解析出空对象）
-        if (urlPath.startsWith("/api/")) {
+        // Backend proxies must reach Vite's proxy, not the packed SPA shell.
+        // /api 全量交给 chat-proxy：此前把 /api/* 当静态路径处理回 index.html，
+        // 导致页面 postJson 解析出空对象。公网隧道 Host 在上面的
+        // isFeudal3dPublicPath 关卡已把非 feudal3d 路径 403 掉。
+        const proxyPass =
+          urlPath === "/eh-proxy" ||
+          urlPath.startsWith("/eh-proxy/") ||
+          urlPath === "/cosplay-proxy" ||
+          urlPath.startsWith("/cosplay-proxy/") ||
+          urlPath === "/github-proxy" ||
+          urlPath.startsWith("/github-proxy/") ||
+          urlPath === "/kagura-proxy" ||
+          urlPath.startsWith("/kagura-proxy/") ||
+          urlPath === "/hina-story" ||
+          urlPath.startsWith("/hina-story/") ||
+          urlPath === "/api" ||
+          urlPath.startsWith("/api/");
+        if (proxyPass) {
           next();
           return;
         }
@@ -312,6 +325,22 @@ function buildApiProxy() {
       // Large gallery strips (100MB+ PNG) must not die at 60s over mesh/mobile.
       timeout: 900_000,
       proxyTimeout: 900_000,
+    },
+    /** Cosplay 聚合代理（cosplay-proxy :8804）；五个可直连站点 + 图片同域转发 */
+    "/cosplay-proxy": {
+      target: "http://127.0.0.1:8804",
+      changeOrigin: true,
+      rewrite: (path: string) => path.replace(/^\/cosplay-proxy/, "") || "/",
+      timeout: 180_000,
+      proxyTimeout: 180_000,
+      configure: (proxy: any) => {
+        proxy.on("error", (_err: Error, _req: any, res: any) => {
+          if (res && "writeHead" in res && !res.headersSent && !res.writableEnded) {
+            res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Cosplay 代理未启动：cd /workspace/cosplay-proxy && bash run-forever.sh");
+          }
+        });
+      },
     },
     /** GitHub 本机反向代理（github-proxy :8802）；客户端连不上 github.com 时经盒子出口 */
     "/github-proxy": {

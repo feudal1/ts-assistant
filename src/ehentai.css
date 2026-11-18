@@ -238,6 +238,33 @@ html.eh-reader-open .desktop-taskbar {
   color: #f2f3f5;
 }
 
+.eh-reader-fab {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 2010;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+}
+.eh-reader-fab button {
+  pointer-events: auto;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #3a4452;
+  background: rgba(28, 33, 40, 0.92);
+  color: #f2f3f5;
+  cursor: pointer;
+}
+.eh-reader-fab button:hover,
+.eh-reader-bar .eh-reader-zip-btn:hover,
+.eh-reader-bar .eh-reader-strip-btn:hover {
+  background: #3a4452;
+}
+
 .eh-reader-bar {
   display: none;
   align-items: center;
@@ -617,7 +644,10 @@ html.eh-reader-open .desktop-taskbar {
   display: block;
 }
 
-/* Non-blocking multi-download dock (minimizable). */
+/* Non-blocking multi-download dock (minimizable).
+   The dock itself is bottom-anchored and grows upward. Do NOT put
+   justify-content:flex-end on the same box as max-height + overflow-y:
+   that combo collapses used height and paints every row on top of each other. */
 .eh-dl-dock {
   position: fixed;
   right: 10px;
@@ -625,42 +655,53 @@ html.eh-reader-open .desktop-taskbar {
   z-index: 2000;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 0;
+  justify-content: flex-end;
+  align-items: stretch;
+  gap: 6px;
+  width: min(320px, calc(100vw - 20px));
   max-width: min(320px, calc(100vw - 20px));
+  height: auto;
+  overflow: visible;
   pointer-events: none;
+  box-sizing: border-box;
 }
 
 .eh-dl-dock > * {
   pointer-events: auto;
 }
 
-/* Normal column: DOM order = top→bottom; ready rows first, loading last (nearest bottom). */
+/* In-flow column with real row height. Scroll is here (flex-start), not flex-end. */
 .eh-dock-stack {
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: flex-start;
   align-items: stretch;
-  gap: 0;
-  width: min(320px, calc(100vw - 20px));
+  gap: 6px;
+  width: 100%;
+  height: auto;
   max-height: min(70vh, 520px);
   overflow-x: hidden;
   overflow-y: auto;
   pointer-events: none;
+  box-sizing: border-box;
 }
 
 .eh-dock-stack > * {
-  position: relative;
-  inset: auto;
+  position: static !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  inset: auto !important;
+  float: none !important;
   pointer-events: auto;
   flex: 0 0 auto;
   width: 100%;
-  min-height: 0;
-}
-
-/* gap fallback for older WebViews that ignore flex gap */
-.eh-dock-stack > * + * {
-  margin-top: 6px;
+  height: auto !important;
+  min-height: min-content;
+  max-height: none;
+  overflow: visible;
+  box-sizing: border-box;
 }
 
 .eh-dl-card {
@@ -811,15 +852,24 @@ html.eh-reader-open .desktop-taskbar {
 }
 
 
-/* Completed strips — click to open InfinityFree (no auto tab); removed after open. */
-.eh-ready-dock {
-  position: relative;
+/* Completed strips — click to open InfinityFree (no auto tab); removed after open.
+   Rows are direct in-flow children of .eh-dock-stack (no absolute / no nested 0-height wrap). */
+.eh-ready-dock,
+.eh-ready-list {
+  position: static;
   inset: auto;
   z-index: auto;
-  width: 100%;
-  max-height: none;
   display: flex;
   flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   background: transparent;
   color: #f2f3f5;
   border-radius: 0;
@@ -828,31 +878,23 @@ html.eh-reader-open .desktop-taskbar {
   pointer-events: auto;
   flex: 0 0 auto;
 }
-/* Normal column; JSX renders oldest→newest so newest sits just above the loading row. */
-.eh-ready-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow: visible;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-  width: 100%;
-}
 .eh-ready-item {
-  position: relative;
-  inset: auto;
+  position: static !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  inset: auto !important;
+  float: none !important;
   display: flex;
   align-items: stretch;
   gap: 3px;
   flex: 0 0 auto;
   width: 100%;
-  min-height: 32px;
+  height: auto;
+  min-height: 36px;
   box-sizing: border-box;
-}
-.eh-ready-item + .eh-ready-item {
-  margin-top: 6px;
+  overflow: visible;
 }
 .eh-ready-open {
   flex: 1;
@@ -921,19 +963,22 @@ html.eh-reader-open .desktop-taskbar {
 
 /* Non-blocking bottom-right progress panel (no full-screen modal). */
 .eh-preload {
-  position: relative;
-  inset: auto;
-  top: auto;
-  right: auto;
-  bottom: auto;
-  left: auto;
+  position: static !important;
+  inset: auto !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
   z-index: auto;
   display: block;
   background: transparent;
   padding: 0;
   box-sizing: border-box;
   width: 100%;
+  height: auto !important;
+  min-height: min-content;
   flex: 0 0 auto;
+  overflow: visible;
   pointer-events: auto;
 }
 .eh-preload-card {

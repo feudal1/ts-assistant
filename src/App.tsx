@@ -7,6 +7,8 @@ const DevinCliPage = lazy(() => import("./DevinCliPage"));
 const YesterdayReviewPage = lazy(() => import("./YesterdayReviewPage"));
 const ArxivReaderPage = lazy(() => import("./ArxivReaderPage"));
 const EhentaiPage = lazy(() => import("./EhentaiPage"));
+const EhMangaPage = lazy(() => import("./EhMangaPage"));
+const CosplayPage = lazy(() => import("./CosplayPage"));
 const HinaStoryPage = lazy(() => import("./HinaStoryPage"));
 const CustomStoryPage = lazy(() => import("./CustomStoryPage"));
 const KagurataisenPage = lazy(() => import("./KagurataisenPage"));
@@ -613,6 +615,10 @@ export default function App() {
       <ArxivReaderPage />
     ) : tab === "ehentai" ? (
       <EhentaiPage />
+    ) : tab === "ehManga" ? (
+      <EhMangaPage />
+    ) : tab === "cosplay" ? (
+      <CosplayPage />
     ) : tab === "hinaStory" ? (
       <HinaStoryPage />
     ) : tab === "customStory" ? (

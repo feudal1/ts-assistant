@@ -46,6 +46,8 @@ export type RootTab =
   | "yesterdayReview"
   | "arxivReader"
   | "ehentai"
+  | "ehManga"
+  | "cosplay"
   | "hinaStory"
   | "customStory"
   | "kagurataisen"
@@ -121,6 +123,8 @@ export const ROOT_TAB_IDS: readonly RootTab[] = [
   "yesterdayReview",
   "arxivReader",
   "ehentai",
+  "ehManga",
+  "cosplay",
   "hinaStory",
   "customStory",
   "kagurataisen",
@@ -197,6 +201,8 @@ export const ROOT_TAB_LABELS: Record<RootTab, string> = {
   yesterdayReview: "昨日复盘",
   arxivReader: "arXiv 阅读",
   ehentai: "E-Hentai",
+  ehManga: "中文漫画",
+  cosplay: "Cosplay",
   hinaStory: "日奈剧情演绎",
   customStory: "自定义剧情",
   kagurataisen: "神楽大戦",
@@ -336,6 +342,12 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
             url: "https://feudalmodmake.ifree.page/voice/",
             title: "GPT-SoVITS 角色语音模型下载（feudalmodmake.ifree.page/voice）",
           },
+          {
+            id: "kancolle-mod-review",
+            label: "舰c魔改筛选页面",
+            url: "http://100.98.16.77:8934/",
+            title: "舰C魔改立绘筛选（与本机筛选页同步）",
+          },
         ],
       },
       { label: "学习", tabs: ["musicRoom", "aiMonitor", "mathVideos"] },
@@ -372,6 +384,8 @@ export const ROOT_NAV_ITEMS: readonly RootNavItem[] = [
           "yesterdayReview",
           "arxivReader",
           "ehentai",
+          "ehManga",
+          "cosplay",
           "hinaStory",
           "customStory",
           "kagurataisen",
