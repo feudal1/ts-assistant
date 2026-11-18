@@ -240,6 +240,54 @@
       "difficulty": "课后题",
       "model": "",
       "req": ""
+    },
+    {
+      "id": "kq_mwly9rqa_bx5m_mxu5",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T09:59:57.346Z",
+      "source": "import",
+      "origin": "线代视频·奇异值分解（BV1SksB6sE4T P10）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $A=\\begin{pmatrix}2 & 2\\\\ -1 & 1\\end{pmatrix}$，求 $A$ 的奇异值分解 $A=U\\Sigma V^{T}$。",
+      "answer": "$\\sigma_1=2\\sqrt{2}$、$\\sigma_2=\\sqrt{2}$；$V=\\frac{1}{\\sqrt{2}}\\begin{pmatrix}1&1\\\\1&-1\\end{pmatrix}$，$U=\\begin{pmatrix}1&0\\\\0&-1\\end{pmatrix}$，$\\Sigma=\\begin{pmatrix}2\\sqrt{2}&0\\\\0&\\sqrt{2}\\end{pmatrix}$",
+      "analysis": "【本课原题：σ=2√2,√2，注意 U 有翻轴】$A^{T}A=\\begin{pmatrix}5&3\\\\3&5\\end{pmatrix}$，$\\lambda=8,2$（重根无），$v_1=(1,1)^{T}/\\sqrt{2}$、$v_2=(1,-1)^{T}/\\sqrt{2}$。$u_1=Av_1/\\sigma_1=(1,0)^{T}$，$u_2=Av_2/\\sigma_2=(0,-1)^{T}$——U 右列带负号是翻轴，仍列正交。",
+      "copyText": "设 $A=\\begin{pmatrix}2 & 2\\\\ -1 & 1\\end{pmatrix}$，求 $A$ 的奇异值分解 $A=U\\Sigma V^{T}$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwly9rqa_r8lv_cawx",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T09:59:57.346Z",
+      "source": "import",
+      "origin": "线代视频·奇异值分解（BV1SksB6sE4T P10）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $B=\\begin{pmatrix}3 & 1\\\\ 1 & 3\\end{pmatrix}$，求 $B$ 的 SVD，并说明对称正定阵的 SVD 与特征分解的关系。",
+      "answer": "$\\sigma=4,2$ 恰等于特征值；$B=Q\\Lambda Q^{T}$ 本身就是 SVD（$U=V=Q$）",
+      "analysis": "【变式：对称阵的 SVD 和特征分解什么关系】$B^{T}B=B^{2}$ 的特征值是 $B$ 特征值的平方 $16,4$，开方 $\\sigma=4,2$。对称正定阵特征值全正，特征分解 $Q\\Lambda Q^{T}$ 直接就是 SVD；若有负特征值，U 对应列要翻号。",
+      "copyText": "设 $B=\\begin{pmatrix}3 & 1\\\\ 1 & 3\\end{pmatrix}$，求 $B$ 的 SVD，并说明对称正定阵的 SVD 与特征分解的关系。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwly9rqa_pskm_uq8j",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T09:59:57.346Z",
+      "source": "import",
+      "origin": "线代视频·奇异值分解（BV1SksB6sE4T P10）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $C=\\begin{pmatrix}1 & 1\\\\ 0 & 1\\\\ 1 & 0\\end{pmatrix}$（3×2），求 $C$ 的奇异值分解。",
+      "answer": "$\\sigma_1=\\sqrt{3}$、$\\sigma_2=1$；$\\Sigma=\\begin{pmatrix}\\sqrt{3}&0\\\\0&1\\\\0&0\\end{pmatrix}$，$U$ 是 3 阶正交阵（第三列补 $\\frac{1}{\\sqrt{3}}(-1,1,1)^{T}$）",
+      "analysis": "【课后：3×2 长方阵，Σ 是补零的对角块】$C^{T}C=\\begin{pmatrix}2&1\\\\1&2\\end{pmatrix}$，$\\lambda=3,1$。$u_1=(2,1,1)^{T}/\\sqrt{6}$，$u_2=(0,-1,1)^{T}/\\sqrt{2}$，再补一根与二者垂直的单位向量凑满 3×3 的 U。",
+      "copyText": "设 $C=\\begin{pmatrix}1 & 1\\\\ 0 & 1\\\\ 1 & 0\\end{pmatrix}$（3×2），求 $C$ 的奇异值分解。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
     }
   ]
 }
