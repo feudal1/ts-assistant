@@ -5,6 +5,7 @@ type ModStep = {
   seq: number;
   label: string;
   note?: string;
+  caller?: string;
   ts: string;
   meshes?: string[];
   bones?: boolean;
@@ -106,7 +107,10 @@ export default function ModMonitorPage() {
                 #{s.seq} {s.label}
                 {s.bones ? <span style={{ color: "#d4380d", marginLeft: 4, fontSize: 12 }}>骨</span> : null}
               </div>
-              <div style={{ fontSize: 12, color: "#8f959e" }}>{s.ts}</div>
+              <div style={{ fontSize: 12, color: "#8f959e" }}>
+                {s.ts}
+                {s.caller ? ` · ${s.caller}` : ""}
+              </div>
             </button>
           ))}
           {!steps.length ? (
@@ -127,6 +131,11 @@ export default function ModMonitorPage() {
                 {step.note ? ` · ${step.note}` : ""}
                 {lastPoll ? ` · 上次刷新 ${lastPoll}` : ""}
               </div>
+              {step.caller ? (
+                <div style={{ color: "#8f959e", fontSize: 12, marginTop: 4 }}>
+                  改动来源：<code>{step.caller}</code>
+                </div>
+              ) : null}
               {step.meshes?.length ? (
                 <div style={{ color: "#8f959e", fontSize: 12, marginTop: 4 }}>网格：{step.meshes.join("、")}</div>
               ) : null}
