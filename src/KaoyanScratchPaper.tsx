@@ -334,7 +334,7 @@ export default function KaoyanScratchPaper({
   const [imageWarn, setImageWarn] = useState("");
   /** 「下一题」生成中：换题前禁用按钮防连点 */
   const [nextBusy, setNextBusy] = useState(false);
-  /** 「AI 出教学视频」下发中/下发结果提示：ZCode 出片窗口在桌面弹出，进度看窗口，本页不等 */
+  /** 「AI 出教学视频」下发中/下发结果提示：Devin 出片窗口在桌面弹出，进度看窗口，本页不等 */
   const [videoBusy, setVideoBusy] = useState(false);
   const [videoMsg, setVideoMsg] = useState("");
   const saveTimer = useRef<number | null>(null);
@@ -884,7 +884,7 @@ export default function KaoyanScratchPaper({
     }
   }
 
-  /** 把当前题面交给 ZCode 出片窗口（有头，phil_video 管线，约半小时）；本页只下发不等结果 */
+  /** 把当前题面交给 Devin 出片窗口（有头，phil_video 管线，约半小时）；本页只下发不等结果 */
   async function requestTeachVideo() {
     if (!question || videoBusy) return;
     setVideoBusy(true);
@@ -999,7 +999,7 @@ export default function KaoyanScratchPaper({
             onClick={() => void requestTeachVideo()}
             disabled={videoBusy}
             style={toolBtn}
-            title="把题目交给桌面弹出的 ZCode 出片窗口，走 python-tools/phil_video 管线自动出讲题教学视频（日语旁白 + 中文字幕 + 板书，天津风音色，约半小时）"
+            title="把题目交给桌面弹出的 Devin 出片窗口，走 python-tools/phil_video 管线自动出讲题教学视频（日语旁白 + 中文字幕 + 板书，天津风音色，约半小时）"
           >
             {videoBusy ? "下发中…" : "AI 出教学视频"}
           </button>

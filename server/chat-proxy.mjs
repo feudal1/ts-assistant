@@ -7421,7 +7421,7 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  // 草稿纸「AI 出教学视频」：把题目丢给 ZCode 无头会话，走 phil_video_build 讲题管线
+  // 草稿纸「AI 出教学视频」：把题目丢给 Devin CLI 出片会话（可见窗口），走 phil_video 讲题管线
   //（日语旁白 + 中文字幕 + 印刷体板书，米浴音色）自动出片。出片要 20-40 分钟，
   // detached 发射后不管，HTTP 立即返回；任务单落 video-tasks/ 供排查。
   if (req.method === "POST" && pathname === "/api/kaoyan/teach-video") {
@@ -7473,7 +7473,7 @@ const server = createServer(async (req, res) => {
       const promptFile = saved.path.replace(/\.json$/, ".prompt.txt");
       const resultFile = saved.path.replace(/\.json$/, ".result.txt");
       await fs.writeFile(promptFile, prompt, "utf8");
-      // cmd start 开可见控制台窗口跑 ZCode（有头，进度全程可见）；detached 让会话独立跑到出片，本进程退出不受影响
+      // cmd start 开可见控制台窗口跑 Devin CLI（有头，进度全程可见）；detached 让会话独立跑到出片，本进程退出不受影响
       const child = spawn(
         "cmd",
         ["/c", "start", `天津风出片 ${saved.taskId}`, process.execPath, path.join(__dirname, "..", "scripts", "teach-video-window.mjs"), promptFile, resultFile, repoRoot],
@@ -8234,7 +8234,7 @@ const server = createServer(async (req, res) => {
       const p = String(u.searchParams.get("p") || "");
       const s = String(u.searchParams.get("s") || "");
       const v = String(u.searchParams.get("v") || "");
-      if (!/^[A-Za-z0-9_-]+$/.test(p) || !/^\d+$/.test(s) || !/^[a-z_]+$/.test(v)) {
+      if (!/^[A-Za-z0-9_-]+$/.test(p) || !/^\d+$/.test(s) || !/^[a-z0-9_]+$/.test(v)) {
         json(res, 400, { error: "参数非法" });
         return;
       }
