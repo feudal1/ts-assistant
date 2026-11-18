@@ -192,6 +192,54 @@
       "difficulty": "课后题",
       "model": "",
       "req": ""
+    },
+    {
+      "id": "kq_mwly9k07_qthl_aubx",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T09:59:47.334Z",
+      "source": "import",
+      "origin": "线代视频·最小二乘法（BV1SksB6sE4T P9）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "设 $A=\\begin{pmatrix}1 & 0\\\\ 2 & 1\\\\ 1 & 1\\end{pmatrix}$，$b=\\begin{pmatrix}1\\\\0\\\\1\\end{pmatrix}$，$b$ 不在 $A$ 的列空间里，求最小二乘解 $\\hat{x}$ 与残差。",
+      "answer": "$\\hat{x}=(\\frac{1}{3},0)^{T}$，残差 $r=b-A\\hat{x}=(\\frac{2}{3},-\\frac{2}{3},\\frac{2}{3})^{T}$，且 $r\\perp$ 两列",
+      "analysis": "【本课原题：b 不在列空间里，求最小二乘解与残差】$A^{T}A=\\begin{pmatrix}6&3\\\\3&2\\end{pmatrix}$，$A^{T}b=(2,1)^{T}$，解 $\\begin{pmatrix}6&3\\\\3&2\\end{pmatrix}\\hat{x}=\\begin{pmatrix}2\\\\1\\end{pmatrix}$ 得 $\\hat{x}=(\\frac{1}{3},0)^{T}$。投影 $p=A\\hat{x}=(\\frac{1}{3},\\frac{2}{3},\\frac{1}{3})^{T}$，$r=b-p$，验证 $r$ 与 $\\alpha_1,\\alpha_2$ 内积均为 0。",
+      "copyText": "设 $A=\\begin{pmatrix}1 & 0\\\\ 2 & 1\\\\ 1 & 1\\end{pmatrix}$，$b=\\begin{pmatrix}1\\\\0\\\\1\\end{pmatrix}$，$b$ 不在 $A$ 的列空间里，求最小二乘解 $\\hat{x}$ 与残差。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwly9k07_80b4_hasz",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T09:59:47.334Z",
+      "source": "import",
+      "origin": "线代视频·最小二乘法（BV1SksB6sE4T P9）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "同上 $A=\\begin{pmatrix}1 & 0\\\\ 2 & 1\\\\ 1 & 1\\end{pmatrix}$，换成 $b=\\begin{pmatrix}0\\\\0\\\\1\\end{pmatrix}$，求最小二乘解 $\\hat{x}$。",
+      "answer": "$\\hat{x}=(-\\frac{1}{3},1)^{T}$，这次 $\\alpha_2$ 用上了",
+      "analysis": "【变式：换 b=(0,0,1)，解会用到 α2】$A^{T}b=(1,1)^{T}$，解 $\\begin{pmatrix}6&3\\\\3&2\\end{pmatrix}\\hat{x}=\\begin{pmatrix}1\\\\1\\end{pmatrix}$ 得 $\\hat{x}=(-\\frac{1}{3},1)^{T}$。投影 $p=(-\\frac{1}{3},\\frac{1}{3},\\frac{2}{3})^{T}$，残差 $(\\frac{1}{3},-\\frac{1}{3},\\frac{1}{3})^{T}$ 仍与两列垂直。",
+      "copyText": "同上 $A=\\begin{pmatrix}1 & 0\\\\ 2 & 1\\\\ 1 & 1\\end{pmatrix}$，换成 $b=\\begin{pmatrix}0\\\\0\\\\1\\end{pmatrix}$，求最小二乘解 $\\hat{x}$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwly9k07_0m5x_o6ng",
+      "date": "2026-11-18",
+      "generatedAt": "2026-11-18T09:59:47.334Z",
+      "source": "import",
+      "origin": "线代视频·最小二乘法（BV1SksB6sE4T P9）",
+      "folder": "fd_mwkorztx_5gnx",
+      "subject": "math",
+      "stem": "用最小二乘给四点 $(0,0),(1,1),(2,2),(3,2)$ 配直线 $y=b+ax$。",
+      "answer": "$a=\\frac{7}{10}$，$b=\\frac{1}{5}$，即 $y=\\frac{1}{5}+\\frac{7}{10}x$",
+      "analysis": "【课后：四点配直线，A^TA=[[4,6],[6,14]]】设计矩阵 $A=\\begin{pmatrix}1&0\\\\1&1\\\\1&2\\\\1&3\\end{pmatrix}$，$A^{T}A=\\begin{pmatrix}4&6\\\\6&14\\end{pmatrix}$，$A^{T}y=(5,11)^{T}$。解正规方程得 $a=\\frac{7}{10}$、$b=\\frac{1}{5}$。",
+      "copyText": "用最小二乘给四点 $(0,0),(1,1),(2,2),(3,2)$ 配直线 $y=b+ax$。",
+      "difficulty": "课后题",
+      "model": "",
+      "req": ""
     }
   ]
 }
