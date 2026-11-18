@@ -99,33 +99,18 @@ export default function ModMonitorPage() {
             <input type="checkbox" checked={followLatest} onChange={(e) => setFollowLatest(e.target.checked)} />
             跟随最新步骤
           </label>
-          <div style={{ display: "flex", gap: 4, marginTop: 8, flexWrap: "wrap" }}>
+          <select
+            value={line}
+            onChange={(e) => { setLine(e.target.value); setSelectedSeq(null); }}
+            style={{ width: "100%", padding: "4px 6px", marginTop: 8 }}
+          >
             {branchNames.map((k) => {
               const n = allSteps.filter((s) => (s.branch ?? "main") === k).length;
               const badN = allSteps.filter((s) => (s.branch ?? "main") === k && s.bad).length;
-              return (
-                <button
-                  key={k}
-                  onClick={() => setLine(k)}
-                  style={{
-                    flex: 1, padding: "3px 4px", fontSize: 12, cursor: "pointer",
-                    border: "1px solid #dee0e3", borderRadius: 4,
-                    background: line === k ? "#3370ff" : "#fff",
-                    color: line === k ? "#fff" : "#1f2329",
-                  }}
-                >{k} {n}{badN ? `(${badN}坏)` : ""}</button>
-              );
+              return <option key={k} value={k}>{k}（{n} 步{badN ? `，${badN} 坏` : ""}）</option>;
             })}
-            <button
-              onClick={() => setLine("all")}
-              style={{
-                flex: 1, padding: "3px 4px", fontSize: 12, cursor: "pointer",
-                border: "1px solid #dee0e3", borderRadius: 4,
-                background: line === "all" ? "#3370ff" : "#fff",
-                color: line === "all" ? "#fff" : "#1f2329",
-              }}
-            >全部 {allSteps.length}</button>
-          </div>
+            <option value="all">全部（{allSteps.length} 步）</option>
+          </select>
         </div>
         <div style={{ flex: 1, overflowY: "auto" }}>
           {[...steps].reverse().map((s) => (
