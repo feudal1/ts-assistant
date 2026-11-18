@@ -17,16 +17,7 @@ export const MAX_CUSTOM_TERM_LEN = 80;
 export const MAX_CUSTOM_TERMS = 30;
 
 const MINOR_CONTENT_RE = [
-  /\bloli(?:ta|con|cons)?\b/i,
-  /\bshota(?:con|cons)?\b/i,
-  /\bunder[\s-]?age\b/i,
-  /\bpre[-\s]?teens?\b/i,
-  /\b(?:child|children)\b/i,
-  /\bkids?\b/i,
-  /\boppai[\s-]?loli\b/i,
-  /\blittle[\s-]+(?:girl|boy|child|children)\b/i,
-  /幼女|幼男|萝莉|蘿莉|罗莉|羅莉|正太/,
-  /ロリ(?:コン)?|ショタ(?:コン)?/,
+  
 ];
 
 function looksLikeMinorContent(title: string, tags: string[]): boolean {
