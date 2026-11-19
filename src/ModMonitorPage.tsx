@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { getChatProxyOrigin } from "./chatProxyUrl";
 
 type ModStep = {
@@ -69,6 +69,7 @@ export default function ModMonitorPage() {
   const [zoomView, setZoomView] = useState<string | null>(null);
   const [showBones, setShowBones] = useState(false);
   const [showBad, setShowBad] = useState(false);
+  const [stepMenu, setStepMenu] = useState<{ x: number; y: number; seq: number } | null>(null);
   const followRef = useRef(followLatest);
   const projectRef = useRef(projectId);
   const lineRef = useRef(line);
@@ -168,7 +169,7 @@ export default function ModMonitorPage() {
           {[...steps].reverse().map((s) => (
             <button
               key={s.seq}
-              onClick={() => { setSelectedSeq(s.seq); setFollowLatest(false); }}
+              onClick={(e) => { setSelectedSeq(s.seq); setFollowLatest(false); setStepMenu({ x: e.clientX, y: e.clientY, seq: s.seq }); }}
               style={{
                 display: "block", width: "100%", textAlign: "left", padding: "8px 12px",
                 border: "none", borderBottom: "1px solid #f0f0f0", cursor: "pointer",
@@ -276,6 +277,27 @@ export default function ModMonitorPage() {
           <div style={{ color: "#8f959e" }}>等待第一份快照…（每 {POLL_MS / 1000} 秒自动刷新{lastPoll ? `，上次 ${lastPoll}` : ""}）</div>
         )}
       </main>
+      {stepMenu ? (() => {
+        const ms = allSteps.find((x) => x.seq === stepMenu.seq);
+        const mi: CSSProperties = { display: "block", width: "100%", textAlign: "left", padding: "8px 14px", border: "none", background: "none", cursor: "pointer", fontSize: 13 };
+        const copy = (t?: string) => { if (t) void navigator.clipboard.writeText(t); setStepMenu(null); };
+        return (
+          <div style={{ position: "fixed", inset: 0, zIndex: 900 }} onClick={() => setStepMenu(null)}>
+            <div
+              style={{
+                position: "fixed", left: Math.min(stepMenu.x, window.innerWidth - 220), top: Math.min(stepMenu.y, window.innerHeight - 160),
+                background: "#fff", border: "1px solid #dee0e3", borderRadius: 8,
+                boxShadow: "0 4px 16px rgba(0,0,0,.15)", minWidth: 170, padding: 4,
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button style={mi} onClick={() => copy(ms?.caller || ms?.label)}>复制方法名{ms?.caller ? `（${ms.caller}）` : ""}</button>
+              <button style={mi} onClick={() => copy(`#${stepMenu.seq} ${ms?.label ?? ""}`)}>复制步骤名</button>
+              {ms?.note ? <button style={mi} onClick={() => copy(ms.note)}>复制备注</button> : null}
+            </div>
+          </div>
+        );
+      })() : null}
       {zoomView && step ? (
         <div
           onClick={() => setZoomView(null)}
