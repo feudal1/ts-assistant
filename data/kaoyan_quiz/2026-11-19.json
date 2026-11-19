@@ -1,0 +1,55 @@
+{
+  "date": "2026-11-19",
+  "questions": [
+    {
+      "id": "kq_mwn06ahy_u7jt_d516",
+      "date": "2026-11-19",
+      "generatedAt": "2026-11-19T03:41:00.454Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-19",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设曲线积分 \\(I=\\oint_L (e^x\\sin y-y^3)\\,dx+(e^x\\cos y+x^3)\\,dy\\)，其中 \\(L\\) 为圆 \\(x^2+y^2=2x\\) 的正向一周。则 \\(I\\) 的值为（ ）",
+      "answer": "C",
+      "analysis": "由格林公式，\\(I=\\iint_D[(e^x\\cos y+3x^2)-(e^x\\cos y-3y^2)]\\,dxdy=3\\iint_D(x^2+y^2)\\,dxdy\\)，其中 \\(D:x^2+y^2\\le2x\\)。令 \\(x=r\\cos\\theta,\\ y=r\\sin\\theta\\)，则 \\(D\\) 对应 \\(-\\frac{\\pi}{2}\\le\\theta\\le\\frac{\\pi}{2},\\ 0\\le r\\le2\\cos\\theta\\)。于是 \\(I=3\\int_{-\\pi/2}^{\\pi/2}\\int_0^{2\\cos\\theta}r^3\\,dr\\,d\\theta=9\\pi\\)。故答案为 C。",
+      "copyText": "设曲线积分 \\(I=\\oint_L (e^x\\sin y-y^3)\\,dx+(e^x\\cos y+x^3)\\,dy\\)，其中 \\(L\\) 为圆 \\(x^2+y^2=2x\\) 的正向一周。则 \\(I\\) 的值为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(3\\pi\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(6\\pi\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(9\\pi\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(12\\pi\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwn06ahy_1dfn_uy1y",
+      "date": "2026-11-19",
+      "generatedAt": "2026-11-19T03:41:00.454Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-19",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设随机变量 \\(X\\sim U(0,1)\\)，在 \\(X=x\\) 的条件下随机变量 \\(Y\\sim U(0,x)\\)。求 \\(E(Y)\\) 与 \\(P(X+Y\\le 1)\\)。",
+      "answer": "\\(E(Y)=\\frac{1}{4}\\)，\\(P(X+Y\\le 1)=\\ln 2\\)",
+      "analysis": "联合密度为 \\(f(x,y)=\\frac{1}{x}\\)（\\(0<y<x<1\\)）。边缘密度 \\(f_Y(y)=\\int_y^1\\frac{1}{x}\\,dx=-\\ln y\\)，故 \\(E(Y)=\\int_0^1 y(-\\ln y)\\,dy=\\frac{1}{4}\\)。又 \\(P(X+Y\\le1)=\\int_0^{1/2}1\\,dx+\\int_{1/2}^1\\frac{1-x}{x}\\,dx=\\ln 2\\)。",
+      "copyText": "设随机变量 \\(X\\sim U(0,1)\\)，在 \\(X=x\\) 的条件下随机变量 \\(Y\\sim U(0,x)\\)。求 \\(E(Y)\\) 与 \\(P(X+Y\\le 1)\\)。",
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
