@@ -91,7 +91,8 @@ export default function ModMonitorPage() {
       if (pid !== projectRef.current) setProjectId(pid);
       if (followRef.current) {
         const proj = list.find((p) => p.id === pid);
-        const vis = (proj?.steps ?? []).filter((s) => !s.bad);
+        // 只跟随 main 活线最新步：prev/弃线分支编号可能更大（存档 9000+），跨分支取 max 会把视图拽过去
+        const vis = (proj?.steps ?? []).filter((s) => !s.bad && (s.branch ?? "main") === "main");
         const newest = vis.reduce<ModStep | null>((a, s) => (s.seq > (a?.seq ?? -1) ? s : a), null);
         if (newest) {
           const nb = newest.branch ?? "main";
