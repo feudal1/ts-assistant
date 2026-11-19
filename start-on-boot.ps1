@@ -51,12 +51,15 @@ function Start-DailyQuiz {
   $today = Get-Date -Format 'yyyy-MM-dd'
   $dirs = @('C:\my_data\kaoyan_quiz', 'E:\my_data\kaoyan_quiz') | Where-Object { Test-Path $_ }
   $store = if ($dirs.Count -gt 0) { $dirs[0] } else { 'C:\my_data\kaoyan_quiz' }
-  if (Test-Path (Join-Path $store "daily\$today.done")) {
-    "daily-quiz skipped: $today already done" | Out-File -FilePath $status -Append -Encoding utf8
+  if (Test-Path (Join-Path $store "daily\$today.bili.done")) {
+    "daily-quiz skipped: $today already on bilibili" | Out-File -FilePath $status -Append -Encoding utf8
     return
   }
-  Start-Process 'http://localhost:5173/?initialTab=dailyQuiz' | Out-Null
-  "daily-quiz opened at " + (Get-Date -Format 'HH:mm:ss') | Out-File -FilePath $status -Append -Encoding utf8
+  # 后台跑互动视频管线：出题 -> 渲染卡 -> 13P 上传 -> 提交剧情树
+  # （需 chat-proxy 起好出题；B站分P限速重试可能要十几分钟）
+  Start-Process -FilePath 'conhost' -ArgumentList '--headless','py','-3.12','-X','utf8','E:\tools\biliup\daily_quiz_video.py' `
+    -WorkingDirectory 'E:\tools\biliup' | Out-Null
+  "daily-quiz bili pipeline launched at " + (Get-Date -Format 'HH:mm:ss') | Out-File -FilePath $status -Append -Encoding utf8
 }
 
 function Start-SideServices {
