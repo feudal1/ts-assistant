@@ -101,6 +101,40 @@ async function pickQuestions(dir, date) {
   return picked;
 }
 
+/** AI 现场出的题顺手进题库「每日两题」文件夹（考研数学页面可见可复习）；
+ * 题库兜底抽的题本来就在库�?，不重复推。*/
+async function pushDailyToBank(date, questions) {
+  const ai = questions.filter((q) => q.origin === "AI现场出题" && q.stem);
+  if (!ai.length) return;
+  const { createKaoyanFolder, appendImportedKaoyanQuestions, listKaoyanFolders } =
+    await import("./kaoyanQuizStore.mjs");
+  const folders = (await listKaoyanFolders()).folders;
+  let folder = folders.find((f) => f?.name === "每日两题" && !f.parent);
+  if (!folder) folder = (await createKaoyanFolder("每日两题")).folder;
+  if (!folder) return;
+  await appendImportedKaoyanQuestions({
+    subject: "math",
+    folder: folder.id,
+    origin: `每日两题 ${date}`,
+    questions: ai.map((q) => ({
+      subject: "math",
+      stem: q.stem,
+      answer: q.answer,
+      analysis: q.analysis,
+      copyText: q.stem,
+      ...(Array.isArray(q.choices) ? { choices: q.choices } : {}),
+      difficulty: "中等",
+      model: "",
+      req: "",
+    })),
+  });
+  // 与 push_questions 同款：异�? git 同步题库目录
+  try {
+    const { syncKaoyanQuizDay } = await import("./kaoyanQuizGit.mjs");
+    syncKaoyanQuizDay(date).catch(() => {});
+  } catch { /* git 同步失败不入库失败 */ }
+}
+
 // AI 现场出题要几十秒到几分钟，不能让 GET 干等：首访后台生成、返回 pending，前端轮询
 let genPromise = null;
 
@@ -116,6 +150,9 @@ async function generateDay(dir, date) {
   };
   await fs.promises.writeFile(file, JSON.stringify(day, null, 1), "utf-8");
   await markUsed(dir, questions.map((q) => q.id));
+  await pushDailyToBank(date, questions).catch((err) =>
+    console.warn("[daily-quiz] 题库入库失败:", err instanceof Error ? err.message : String(err)),
+  );
   return day;
 }
 
