@@ -68,6 +68,7 @@ export default function ModMonitorPage() {
   const [lastPoll, setLastPoll] = useState("");
   const [zoomView, setZoomView] = useState<string | null>(null);
   const [showBones, setShowBones] = useState(false);
+  const [showBad, setShowBad] = useState(false);
   const followRef = useRef(followLatest);
   const projectRef = useRef(projectId);
   const lineRef = useRef(line);
@@ -121,8 +122,9 @@ export default function ModMonitorPage() {
   const allSteps = project?.steps ?? [];
   const branchNames = [...new Set(allSteps.map((s) => s.branch ?? "main"))].sort(
     (a, b) => (a === "main" ? -1 : b === "main" ? 1 : a.localeCompare(b)));
-  const steps = line === "all" ? allSteps
-    : allSteps.filter((s) => (s.branch ?? "main") === line);
+  const steps = (line === "all" ? allSteps
+    : allSteps.filter((s) => (s.branch ?? "main") === line))
+    .filter((s) => showBad || !s.bad);
   const step = steps.find((s) => s.seq === selectedSeq) ?? steps[steps.length - 1];
   const views = step?.views?.length ? step.views : DEFAULT_VIEWS;
   const viewSrc = (v: string) => (showBones && step?.bviews?.includes(v) ? `${v}_b` : v);
@@ -144,6 +146,10 @@ export default function ModMonitorPage() {
           <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, fontSize: 13 }}>
             <input type="checkbox" checked={followLatest} onChange={(e) => setFollowLatest(e.target.checked)} />
             跟随最新步骤
+          </label>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, fontSize: 13 }}>
+            <input type="checkbox" checked={showBad} onChange={(e) => { setShowBad(e.target.checked); setSelectedSeq(null); }} />
+            显示坏步骤（{allSteps.filter((s) => s.bad).length}）
           </label>
           <select
             value={line}
