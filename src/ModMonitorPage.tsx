@@ -10,6 +10,7 @@ type ModStep = {
   meshes?: string[];
   bones?: boolean;
   branch?: string;
+  base?: number | null;
   bad?: boolean;
   views?: string[];
   bviews?: string[];
@@ -69,8 +70,10 @@ export default function ModMonitorPage() {
   const [showBones, setShowBones] = useState(false);
   const followRef = useRef(followLatest);
   const projectRef = useRef(projectId);
+  const lineRef = useRef(line);
   followRef.current = followLatest;
   projectRef.current = projectId;
+  lineRef.current = line;
 
   const refresh = useCallback(async () => {
     try {
@@ -86,9 +89,13 @@ export default function ModMonitorPage() {
       if (pid !== projectRef.current) setProjectId(pid);
       if (followRef.current) {
         const proj = list.find((p) => p.id === pid);
-        const mainSteps = (proj?.steps ?? []).filter((s) => (s.branch ?? "main") === "main" && !s.bad);
-        const max = Math.max(0, ...(mainSteps.map((s) => s.seq) ?? [0]));
-        setSelectedSeq(max || null);
+        const vis = (proj?.steps ?? []).filter((s) => !s.bad);
+        const newest = vis.reduce<ModStep | null>((a, s) => (s.seq > (a?.seq ?? -1) ? s : a), null);
+        if (newest) {
+          const nb = newest.branch ?? "main";
+          if (lineRef.current !== "all" && nb !== lineRef.current) setLine(nb);
+          setSelectedSeq(newest.seq);
+        }
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -168,6 +175,7 @@ export default function ModMonitorPage() {
                 #{s.seq} {s.label}
                 {s.bad ? <span style={{ color: "#fff", background: "#c03639", borderRadius: 3, padding: "0 4px", marginLeft: 4, fontSize: 11 }}>坏</span> : null}
                 {(s.branch ?? "main") !== "main" ? <span style={{ color: "#646a73", border: "1px solid #dee0e3", borderRadius: 3, padding: "0 4px", marginLeft: 4, fontSize: 11 }}>{s.branch}</span> : null}
+                {s.base ? <span style={{ color: "#a15c07", border: "1px solid #f0d9b5", borderRadius: 3, padding: "0 4px", marginLeft: 4, fontSize: 11 }}>基点#{s.base}</span> : null}
                 {s.bones ? <span style={{ color: "#d4380d", marginLeft: 4, fontSize: 12 }}>骨</span> : null}
                 {s.changes && (s.changes.bone_moves || s.changes.vg_changes) ? (
                   <span style={{ color: "#3370ff", marginLeft: 4, fontSize: 12 }}>
@@ -197,6 +205,7 @@ export default function ModMonitorPage() {
               #{step.seq} {step.label}
               {step.bad ? <span style={{ color: "#fff", background: "#c03639", borderRadius: 4, padding: "1px 6px", marginLeft: 8, fontSize: 12 }}>坏</span> : null}
               {(step.branch ?? "main") !== "main" ? <span style={{ color: "#646a73", border: "1px solid #dee0e3", borderRadius: 4, padding: "1px 6px", marginLeft: 8, fontSize: 12 }}>{step.branch}</span> : null}
+        {step?.base ? <span style={{ color: "#a15c07", border: "1px solid #f0d9b5", borderRadius: 4, padding: "1px 6px", marginLeft: 6, fontSize: 12 }}>分叉自 #{step.base}</span> : null}
             </div>
               <div style={{ color: "#646a73", marginTop: 4 }}>
                 {step.ts}
