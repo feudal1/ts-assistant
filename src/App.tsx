@@ -74,6 +74,7 @@ const KaoyanQuizPage = lazy(() => import("./KaoyanQuizPage"));
 const MusicRoomPage = lazy(() => import("./MusicRoomPage"));
 const AiMonitorRoomPage = lazy(() => import("./AiMonitorRoomPage"));
 const MathVideosPage = lazy(() => import("./MathVideosPage"));
+const DailyQuizPage = lazy(() => import("./DailyQuizPage"));
 const ModMonitorPage = lazy(() => import("./ModMonitorPage"));
 import { installAgentPageApi, setAgentPageState } from "./agentPageApi";
 import { startFeudal3dViewSync } from "./feudal3dViewSync";
@@ -669,6 +670,8 @@ export default function App() {
       <AiMonitorRoomPage />
     ) : tab === "mathVideos" ? (
       <MathVideosPage />
+    ) : tab === "dailyQuiz" ? (
+      <DailyQuizPage />
     ) : tab === "modMonitor" ? (
       <ModMonitorPage />
     ) : null;

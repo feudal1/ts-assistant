@@ -7605,6 +7605,28 @@ const server = createServer(async (req, res) => {
     return;
   }
 
+  // 「每日两题」开机互动视频：每天抽 2 道中等题，分段视频 + 暂停做题 + 自评对错分支。
+  // 片段 mp4 在 phil_video_build/_quiz/（下划线目录不进「数学视频」列表），复用 /api/math-videos/file 流。
+  if (req.method === "GET" && pathname === "/api/daily-quiz") {
+    try {
+      const { getDailyQuiz } = await import("./dailyQuiz.mjs");
+      json(res, 200, { ok: true, ...(await getDailyQuiz()) });
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/daily-quiz/result") {
+    try {
+      const body = await readJsonBody(req);
+      const { recordDailyQuizResult } = await import("./dailyQuiz.mjs");
+      json(res, 200, await recordDailyQuizResult(body?.id, body?.correct));
+    } catch (err) {
+      json(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/api/kaoyan/check") {
     try {
       const body = await readJsonBody(req);

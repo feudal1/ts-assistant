@@ -45,8 +45,23 @@ function Start-TaskbarHost {
   "taskbar-host launched at " + (Get-Date -Format 'HH:mm:ss') | Out-File -FilePath $status -Append -Encoding utf8
 }
 
+# 每日两题（互动视频出题）：今天 .done 标记不存在就开 5173 的 dailyQuiz 页。
+# 标记在 <my_data>/kaoyan_quiz/daily/YYYY-MM-DD.done，两题都自评完由 chat-proxy 写入。
+function Start-DailyQuiz {
+  $today = Get-Date -Format 'yyyy-MM-dd'
+  $dirs = @('C:\my_data\kaoyan_quiz', 'E:\my_data\kaoyan_quiz') | Where-Object { Test-Path $_ }
+  $store = if ($dirs.Count -gt 0) { $dirs[0] } else { 'C:\my_data\kaoyan_quiz' }
+  if (Test-Path (Join-Path $store "daily\$today.done")) {
+    "daily-quiz skipped: $today already done" | Out-File -FilePath $status -Append -Encoding utf8
+    return
+  }
+  Start-Process 'http://localhost:5173/?initialTab=dailyQuiz' | Out-Null
+  "daily-quiz opened at " + (Get-Date -Format 'HH:mm:ss') | Out-File -FilePath $status -Append -Encoding utf8
+}
+
 function Start-SideServices {
   Start-TaskbarHost
+  Start-DailyQuiz
 }
 
 "triggered at " + $now | Out-File -FilePath $status -Append -Encoding utf8
