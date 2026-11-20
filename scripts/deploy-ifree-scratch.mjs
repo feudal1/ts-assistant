@@ -4,9 +4,10 @@
  * B站互动视频配套：简介放 https://<域名>/?v=<日期>&q=<题号>，一视频一题一张纸，
  * 笔迹只存访客 localStorage，服务器不写数据、不需要访问 key。
  *
- * 用法：node scripts/deploy-ifree-scratch.mjs <域名>
- *   域名 = ifree 面板新建的网站子域名（如 caogao.xxx.rf.gd）。
- *   上传到 <域名>/htdocs/scratch/（子目录，不盖根 index）。
+ * 用法：node scripts/deploy-ifree-scratch.mjs <域名> [--root]
+ *   域名 = ifree 面板里的网站域名（如 feudalscratch.infy.click）。
+ *   默认传 <域名>/htdocs/scratch/（借用别人站时不盖根 index）；
+ *   专用域名带 --root 传 <域名>/htdocs/ 根目录。
  * Env: IFREE_FTP_USER / IFREE_FTP_PASS（缺省回落 .local/ifree-todo.json 凭据，
  *      IFREE_FTP_HOST 默认 ftpupload.net）。ifree FTP 对所有域名同一套凭据。
  */
@@ -39,7 +40,9 @@ if (!user || !pass) {
   process.exit(1);
 }
 
-let domain = (process.argv[2] || "").trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+const args = process.argv.slice(2);
+const toRoot = args.includes("--root");
+let domain = (args.find((a) => !a.startsWith("--")) || "").trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
 if (!domain && existsSync(confPath)) {
   try { domain = JSON.parse(readFileSync(confPath, "utf8")).domain || ""; } catch { /* 忽略 */ }
 }
@@ -48,17 +51,19 @@ if (!domain) {
   process.exit(1);
 }
 
+const base = `ftp://${host}/${domain}/htdocs` + (toRoot ? "" : "/scratch");
 for (const f of readdirSync(dir)) {
   const local = join(dir, f);
   if (!statSync(local).isFile()) continue;
   execFileSync(
     "curl",
     ["-sS", "--connect-timeout", "30", "--ftp-create-dirs", "-u", `${user}:${pass}`,
-     "-T", local, `ftp://${host}/${domain}/htdocs/scratch/${f}`],
+     "-T", local, `${base}/${f}`],
     { stdio: "inherit" },
   );
-  console.log(`uploaded ${domain}/scratch/${f}`);
+  console.log(`uploaded ${domain}${toRoot ? "" : "/scratch"}/${f}`);
 }
 mkdirSync(dirname(confPath), { recursive: true });
-writeFileSync(confPath, JSON.stringify({ domain, url: `https://${domain}/scratch/` }, null, 2) + "\n");
-console.log(`→ https://${domain}/scratch/?v=<日期>&q=<题号>`);
+const path = toRoot ? "/" : "/scratch/";
+writeFileSync(confPath, JSON.stringify({ domain, url: `https://${domain}${path}` }, null, 2) + "\n");
+console.log(`→ https://${domain}${path}?v=<日期>&q=<题号>`);
