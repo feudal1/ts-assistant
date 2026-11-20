@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-20",
+  "questions": [
+    {
+      "id": "kq_mwo9oluq_0xb8_68ly",
+      "date": "2026-11-20",
+      "generatedAt": "2026-11-20T00:54:57.697Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-20",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "设随机变量 \\(X,Y\\) 相互独立且均服从标准正态分布 \\(N(0,1)\\)，令 \\(Z=\\max(X,Y)\\)。则 \\(E[Z]+P(Z\\le 0)=\\)（ ）",
+      "answer": "B",
+      "analysis": "由 \\(Z=\\frac{X+Y+|X-Y|}{2}\\)，且 \\(E(X+Y)=0\\)，\\(X-Y\\sim N(0,2)\\)，故 \\(E[Z]=\\frac12 E|X-Y|=\\frac{1}{\\sqrt{\\pi}}\\)。又 \\(P(Z\\le0)=P(X\\le0,Y\\le0)=\\frac14\\)，所以结果为 \\(\\frac{1}{\\sqrt{\\pi}}+\\frac14\\)。",
+      "copyText": "设随机变量 \\(X,Y\\) 相互独立且均服从标准正态分布 \\(N(0,1)\\)，令 \\(Z=\\max(X,Y)\\)。则 \\(E[Z]+P(Z\\le 0)=\\)（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(\\frac{1}{\\sqrt{2\\pi}}+\\frac14\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(\\frac{1}{\\sqrt{\\pi}}+\\frac14\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(\\frac{2}{\\sqrt{\\pi}}+\\frac14\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(\\frac{1}{\\sqrt{\\pi}}+\\frac12\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    },
+    {
+      "id": "kq_mwo9olv1_zhzu_2yr0",
+      "date": "2026-11-20",
+      "generatedAt": "2026-11-20T00:54:57.697Z",
+      "source": "import",
+      "origin": "每日两题 2026-11-20",
+      "folder": "fd_mwn06ahn_ko7u",
+      "subject": "math",
+      "stem": "幂级数 \\(\\sum_{n=1}^{\\infty}\\frac{n^2+n+1}{n!}2^n\\) 的值为（ ）",
+      "answer": "A",
+      "analysis": "令 \\(S(x)=\\sum_{n=1}^{\\infty}\\frac{n^2+n+1}{n!}x^n\\)。利用 \\(\\sum_{n=0}^{\\infty}\\frac{x^n}{n!}=e^x\\)，分解 \\(n^2+n+1=n(n+1)+1\\)，可得 \\(S(x)=e^x(x+1)^2-1\\)。令 \\(x=2\\)，得原式 \\(=S(2)=9e^2-1\\)。",
+      "copyText": "幂级数 \\(\\sum_{n=1}^{\\infty}\\frac{n^2+n+1}{n!}2^n\\) 的值为（ ）",
+      "choices": [
+        {
+          "key": "A",
+          "text": "\\(9e^2-1\\)"
+        },
+        {
+          "key": "B",
+          "text": "\\(9e^2\\)"
+        },
+        {
+          "key": "C",
+          "text": "\\(8e^2-1\\)"
+        },
+        {
+          "key": "D",
+          "text": "\\(e^2-1\\)"
+        }
+      ],
+      "difficulty": "中等",
+      "model": "",
+      "req": ""
+    }
+  ]
+}
