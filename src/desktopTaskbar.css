@@ -134,8 +134,8 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-window img {
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   flex: 0 0 auto;
 }
 
@@ -330,8 +330,8 @@ html.desktop-taskbar-root #root {
 }
 
 .desktop-taskbar-shortcut img {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   display: block;
 }
 
