@@ -1,0 +1,196 @@
+<!doctype html>
+<!--
+  每日两题草稿纸：B站互动视频配套手写草稿页。
+  ?v=2026-11-19&q=1 → 每天每题一张独立草稿纸；?q=1/2 页头可互切。
+  笔迹只存访客 localStorage（本机浏览器），服务器不写数据、不需要访问 key。
+  部署：node scripts/deploy-ifree-scratch.mjs <域名>
+-->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#141a2a">
+<title>草稿纸</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; overflow:hidden; overscroll-behavior:none;
+    font-family:"Microsoft YaHei","微软雅黑",sans-serif; }
+  body { display:flex; flex-direction:column; background:#141a2a; }
+  #bar { display:flex; align-items:center; gap:6px; padding:6px 8px;
+    background:#141a2a; color:#f6f1e8; flex-wrap:wrap; user-select:none; }
+  #bar .t { font-size:14px; font-weight:600; margin-right:2px; white-space:nowrap; }
+  #bar .qs { font-size:12px; color:#b0b8cc; white-space:nowrap; }
+  #bar .qs a { color:#e3b97e; text-decoration:none; margin-left:6px; }
+  #bar .sp { flex:1; }
+  .btn { border:1px solid #3a4258; background:#1e2536; color:#f6f1e8;
+    border-radius:7px; padding:6px 10px; font-size:13px; cursor:pointer; }
+  .btn.on { background:#e3b97e; color:#20180c; border-color:#e3b97e; }
+  .pen { width:30px; height:30px; padding:0; border-radius:50%; }
+  .pen.on { outline:2px solid #e3b97e; outline-offset:2px; }
+  #wrap { position:relative; flex:1; margin:0 8px 8px;
+    border-radius:10px; overflow:hidden;
+    background:
+      linear-gradient(rgba(70,90,140,.10) 1px, transparent 1px) 0 0/100% 28px,
+      linear-gradient(90deg, rgba(70,90,140,.10) 1px, transparent 1px) 0 0/28px 100%,
+      #f8f6ef; }
+  #cv { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:crosshair; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span class="t" id="title">草稿纸</span>
+  <span class="qs" id="qs"></span>
+  <span class="sp"></span>
+  <button class="btn pen" data-c="#1a1a1a" style="background:#1a1a1a" title="黑笔"></button>
+  <button class="btn pen" data-c="#c0392b" style="background:#c0392b" title="红笔"></button>
+  <button class="btn pen" data-c="#2050a0" style="background:#2050a0" title="蓝笔"></button>
+  <button class="btn" id="thin">细</button>
+  <button class="btn" id="eraser">橡皮</button>
+  <button class="btn" id="undo">撤销</button>
+  <button class="btn" id="clear">清空</button>
+  <button class="btn" id="save">存图</button>
+</div>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<script>
+(function () {
+  var P = new URLSearchParams(location.search);
+  var v = (P.get("v") || "").replace(/[^\w-]/g, "").slice(0, 32) || "misc";
+  var q = (P.get("q") || "").replace(/[^\w-]/g, "").slice(0, 8) || "1";
+  var KEY = "scratchpad:" + v + ":" + q;
+
+  document.getElementById("title").textContent =
+    "草稿纸 · " + (v === "misc" ? "自由" : v) + " · 第 " + q + " 题";
+  if (v !== "misc") {
+    document.getElementById("qs").innerHTML =
+      [1, 2].map(function (n) {
+        return n == q
+          ? '<b style="color:#e3b97e;margin-left:6px">第' + n + '题</b>'
+          : '<a href="?v=' + v + '&q=' + n + '">第' + n + '题</a>';
+      }).join("");
+  }
+  document.title = "草稿纸 " + v + " q" + q;
+
+  var cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+  var wrap = document.getElementById("wrap");
+  var DPR = Math.min(window.devicePixelRatio || 1, 3);
+  var strokes = [];           // {c, w, e, pts:[[fx,fy]..]}  坐标=相对纸面 0..1
+  var cur = null;             // 正在画的一笔
+  var color = "#1a1a1a", penW = 3, erasing = false;
+
+  function size() {
+    var r = wrap.getBoundingClientRect();
+    cv.width = Math.round(r.width * DPR);
+    cv.height = Math.round(r.height * DPR);
+    redraw();
+  }
+
+  function drawStroke(s) {
+    if (s.pts.length < 1) return;
+    ctx.globalCompositeOperation = s.e ? "destination-out" : "source-over";
+    ctx.strokeStyle = s.c; ctx.fillStyle = s.c;
+    ctx.lineWidth = s.w * DPR; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    var X = function (p) { return p[0] * cv.width; };
+    var Y = function (p) { return p[1] * cv.height; };
+    if (s.pts.length === 1) {           // 点一下 = 一个圆点
+      ctx.beginPath();
+      ctx.arc(X(s.pts[0]), Y(s.pts[0]), s.w * DPR / 2, 0, 7);
+      ctx.fill(); return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(X(s.pts[0]), Y(s.pts[0]));
+    for (var i = 1; i < s.pts.length; i++) ctx.lineTo(X(s.pts[i]), Y(s.pts[i]));
+    ctx.stroke();
+  }
+
+  function redraw() {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    for (var i = 0; i < strokes.length; i++) drawStroke(strokes[i]);
+  }
+
+  var t = null;
+  function save() {
+    clearTimeout(t);
+    t = setTimeout(function () {
+      try { localStorage.setItem(KEY, JSON.stringify(strokes)); } catch (e) {}
+    }, 200);
+  }
+
+  function pos(e) {
+    var r = cv.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
+            Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  }
+
+  cv.addEventListener("pointerdown", function (e) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    cv.setPointerCapture(e.pointerId);
+    cur = { c: color, w: erasing ? 26 : penW, e: erasing, pts: [pos(e)] };
+    drawStroke(cur);
+    e.preventDefault();
+  });
+  cv.addEventListener("pointermove", function (e) {
+    if (!cur) return;
+    var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (var i = 0; i < evs.length; i++) {
+      var p = pos(evs[i]), last = cur.pts[cur.pts.length - 1];
+      if (Math.abs(p[0] - last[0]) + Math.abs(p[1] - last[1]) < 0.0015) continue;
+      cur.pts.push(p);
+      var seg = { c: cur.c, w: cur.w, e: cur.e, pts: [last, p] };
+      drawStroke(seg);                 // 增量画，不重放整页
+    }
+    e.preventDefault();
+  });
+  function lift() {
+    if (!cur) return;
+    strokes.push(cur); cur = null; save();
+  }
+  cv.addEventListener("pointerup", lift);
+  cv.addEventListener("pointercancel", lift);
+
+  // 工具
+  var pens = document.querySelectorAll(".pen");
+  function pick(c) {
+    color = c; erasing = false;
+    pens.forEach(function (b) { b.classList.toggle("on", b.dataset.c === c); });
+    document.getElementById("eraser").classList.remove("on");
+  }
+  pens.forEach(function (b) { b.onclick = function () { pick(b.dataset.c); }; });
+  document.getElementById("thin").onclick = function () {
+    penW = penW === 3 ? 6 : 3;
+    this.classList.toggle("on", penW === 6); this.textContent = penW === 6 ? "粗" : "细";
+  };
+  document.getElementById("eraser").onclick = function () {
+    erasing = !erasing;
+    this.classList.toggle("on", erasing);
+    if (erasing) pens.forEach(function (b) { b.classList.remove("on"); });
+    else pick(color);
+  };
+  document.getElementById("undo").onclick = function () { strokes.pop(); redraw(); save(); };
+  document.getElementById("clear").onclick = function () {
+    if (strokes.length && confirm("清空这张草稿纸？")) { strokes = []; redraw(); save(); }
+  };
+  document.getElementById("save").onclick = function () {
+    var o = document.createElement("canvas");
+    o.width = cv.width; o.height = cv.height;
+    var c2 = o.getContext("2d");
+    c2.fillStyle = "#f8f6ef"; c2.fillRect(0, 0, o.width, o.height);
+    c2.strokeStyle = "rgba(70,90,140,.10)"; c2.lineWidth = DPR;
+    for (var x = 0; x < o.width; x += 28 * DPR) { c2.beginPath(); c2.moveTo(x, 0); c2.lineTo(x, o.height); c2.stroke(); }
+    for (var y = 0; y < o.height; y += 28 * DPR) { c2.beginPath(); c2.moveTo(0, y); c2.lineTo(o.width, y); c2.stroke(); }
+    c2.drawImage(cv, 0, 0);
+    var a = document.createElement("a");
+    a.download = "scratch-" + v + "-q" + q + ".png";
+    a.href = o.toDataURL("image/png");
+    a.click();
+  };
+
+  pick("#1a1a1a");
+  try { strokes = JSON.parse(localStorage.getItem(KEY) || "[]") || []; } catch (e) {}
+  window.addEventListener("resize", size);
+  window.addEventListener("orientationchange", function () { setTimeout(size, 300); });
+  size();
+})();
+</script>
+</body>
+</html>
