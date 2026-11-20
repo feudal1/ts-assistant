@@ -1,0 +1,2 @@
+rootProject.name = 'apk-phone'
+include ':app'
