@@ -5,8 +5,8 @@
  * 笔迹只存访客 localStorage，服务器不写数据、不需要访问 key。
  *
  * 用法：node scripts/deploy-ifree-scratch.mjs <域名>
- *   域名 = ifree 面板新建的网站子域名（如 caogao.xxx.rf.gd），上传到 <域名>/htdocs/。
- *   不带参数时读 .local/ifree-scratch.json 里上次的域名。
+ *   域名 = ifree 面板新建的网站子域名（如 caogao.xxx.rf.gd）。
+ *   上传到 <域名>/htdocs/scratch/（子目录，不盖根 index）。
  * Env: IFREE_FTP_USER / IFREE_FTP_PASS（缺省回落 .local/ifree-todo.json 凭据，
  *      IFREE_FTP_HOST 默认 ftpupload.net）。ifree FTP 对所有域名同一套凭据。
  */
@@ -54,11 +54,11 @@ for (const f of readdirSync(dir)) {
   execFileSync(
     "curl",
     ["-sS", "--connect-timeout", "30", "--ftp-create-dirs", "-u", `${user}:${pass}`,
-     "-T", local, `ftp://${host}/${domain}/htdocs/${f}`],
+     "-T", local, `ftp://${host}/${domain}/htdocs/scratch/${f}`],
     { stdio: "inherit" },
   );
-  console.log(`uploaded ${domain}/${f}`);
+  console.log(`uploaded ${domain}/scratch/${f}`);
 }
 mkdirSync(dirname(confPath), { recursive: true });
-writeFileSync(confPath, JSON.stringify({ domain, url: `https://${domain}/` }, null, 2) + "\n");
-console.log(`→ https://${domain}/?v=<日期>&q=<题号>`);
+writeFileSync(confPath, JSON.stringify({ domain, url: `https://${domain}/scratch/` }, null, 2) + "\n");
+console.log(`→ https://${domain}/scratch/?v=<日期>&q=<题号>`);
