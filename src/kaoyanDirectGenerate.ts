@@ -320,7 +320,11 @@ async function chatOnceSingle(
   cfg: DirectLlmConfig,
   images: string[],
 ): Promise<string> {
-  const url = `${cfg.baseUrl}/v1/chat/completions`;
+  // base 以 /chat/completions 结尾视为完整端点（智谱 /api/paas/v4、coding plan /api/coding/paas/v4
+  // 这类非 /v1 路径只能靠完整端点表达），否则按惯例拼 /v1/chat/completions
+  const url = /\/chat\/completions$/i.test(cfg.baseUrl)
+    ? cfg.baseUrl
+    : `${cfg.baseUrl}/v1/chat/completions`;
   const headers = { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" };
   const userContent = images.length
     ? [
