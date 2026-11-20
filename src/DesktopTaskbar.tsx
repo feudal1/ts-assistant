@@ -1152,11 +1152,21 @@ function NotifyPopup() {
     <div className="desktop-taskbar-notify-popup">
       <div className="desktop-taskbar-notify-popup-head">
         <span>提示（{items.length}）</span>
-        {items.length ? (
-          <button type="button" onClick={() => dismiss()}>
-            全部清除
+        <div className="desktop-taskbar-notify-popup-actions">
+          {items.length ? (
+            <button type="button" onClick={() => dismiss()}>
+              全部清除
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="desktop-taskbar-notify-popup-close"
+            title="关闭"
+            onClick={() => window.close()}
+          >
+            ×
           </button>
-        ) : null}
+        </div>
       </div>
       {items.length ? (
         items.map((item) => (

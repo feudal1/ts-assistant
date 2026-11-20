@@ -208,6 +208,23 @@ html.desktop-taskbar-root #root {
   cursor: pointer;
 }
 
+.desktop-taskbar-notify-popup-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.desktop-taskbar-notify-popup-head .desktop-taskbar-notify-popup-close {
+  padding: 0 2px;
+  color: #8a97a5;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.desktop-taskbar-notify-popup-head .desktop-taskbar-notify-popup-close:hover {
+  color: #33404f;
+}
+
 .desktop-taskbar-notify-row-wrap {
   display: flex;
   align-items: stretch;
